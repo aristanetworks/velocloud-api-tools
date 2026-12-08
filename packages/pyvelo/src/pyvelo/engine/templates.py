@@ -8,7 +8,7 @@ from typing import Final, Literal, cast
 from pyvelo.engine.json import ABSENT, Absent, Json, Value, copy_json, is_dict
 from pyvelo.engine.normalize import is_owned
 from pyvelo.engine.owned import OwnedPattern, matches, parse_owned
-from pyvelo.engine.paths import Path
+from pyvelo.engine.paths import FieldStep, Path
 from pyvelo.engine.places import Place, Scope, field_place
 from pyvelo.engine.schema import MODULE_ROOTS, Object, node_objects, schema_of
 
@@ -221,6 +221,27 @@ def template_of(place: Place, scope: Scope, value: Value) -> dict[str, Json] | N
         for steps, put in template.sets.get(switched, ()):
             rule = _changed(rule, steps, put)
     return rule
+
+
+def switch_path(place: Place, scope: Scope, value: Value) -> Path | None:
+    """The path of the template switch when *value* sets it off the template's own."""
+    row = _declared(place, scope)
+    if row is None or not isinstance(place.node, Object):
+        return None
+    template = loaded(row.file)
+    held = held_at(place.node, value, template.switch)
+    if not template.switch or isinstance(held, Absent):
+        return None
+    if held == held_at(place.node, template.rule, template.switch):
+        return None
+    path, node = place.path, place.node
+    for step in template.switch:
+        found = node.by_key(step)
+        path = path.child(FieldStep(step if found is None else found.wire))
+        below = [] if found is None else node_objects(found.node)
+        if len(below) == 1:
+            node = below[0]
+    return path
 
 
 def templated(

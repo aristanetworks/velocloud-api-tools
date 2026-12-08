@@ -1151,8 +1151,21 @@ def _expressible(
     return None
 
 
+def _exported(
+    root: Object, value: Json, scope: Scope, rng: Chooser, *, complete: bool
+) -> Json:
+    found = named(root, value, scope)
+    if complete and rng.random() < 0.5:
+        event("complete export")
+        return found
+    assert is_dict(found)
+    return {key: item for key, item in found.items() if key != "_form"}
+
+
 @st.composite
-def patches(draw: st.DrawFn, root: Object, s: Json, scope: Scope) -> Json:
+def patches(
+    draw: st.DrawFn, root: Object, s: Json, scope: Scope, *, complete: bool = True
+) -> Json:
     rng = draw(st.randoms(use_true_random=False))
     stripped = strip_secrets(root, s)
     form = rng.randrange(1, 5)
@@ -1160,10 +1173,10 @@ def patches(draw: st.DrawFn, root: Object, s: Json, scope: Scope) -> Json:
     if form == 1:
         t = own_layer(root, strip_secrets(root, edit(root, stripped, rng)), scope.layer)
         t = kept_addresses(root, stripped, t)
-        return strip_extras(named(root, t, scope))
+        return strip_extras(_exported(root, t, scope, rng, complete=complete))
     found = _expressible(root, stripped, scope, rng)
     if found is None:
-        return named(root, stripped, scope)
+        return _exported(root, stripped, scope, rng, complete=complete)
     doc = found[1]
     if form == 2:
         return doc

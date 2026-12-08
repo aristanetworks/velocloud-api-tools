@@ -12,7 +12,7 @@ from pyvelo.client.models.configuration.device_settings.segment import (
     SegmentBgp,
 )
 from pyvelo.client.models.configuration.profile_segments import segment_template
-from pyvelo.engine import choices, export, layers
+from pyvelo.engine import layers
 from pyvelo.engine.diff import Add, Edit, Locator, Remove, Set, apply, place_at
 from pyvelo.engine.document import (
     Context,
@@ -23,7 +23,7 @@ from pyvelo.engine.document import (
     read_document,
     target,
 )
-from pyvelo.engine.fallbacks import fallback
+from pyvelo.engine.fallbacks import baseline
 from pyvelo.engine.json import (
     ABSENT,
     Absent,
@@ -35,7 +35,6 @@ from pyvelo.engine.json import (
 )
 from pyvelo.engine.normalize import (
     default_of,
-    holds_default,
     is_dead,
     is_owned,
     new_item_id_field,
@@ -69,9 +68,10 @@ from pyvelo.engine.schema import (
 )
 from pyvelo.engine.secrets import MASK, is_secret
 from pyvelo.engine.stated import stated
+from pyvelo.engine.templates import template_of
 from pyvelo.engine.text import key_text
 
-from .document_support import PROFILE_QOS, QOS, RULES, qos
+from .document_support import PROFILE_QOS, QOS
 from .generate import Gen
 from .laws import judged
 from .strategies import (
@@ -85,7 +85,6 @@ from .strategies import (
     strip_secrets,
 )
 from .test_names import LOOKUP
-from .test_target_lists import rule
 
 _ATTEMPTS = 6
 
@@ -121,10 +120,10 @@ def cases_of_one(draw: st.DrawFn) -> OneCase:
 
 
 @st.composite
-def cases_with_patch(draw: st.DrawFn) -> Case:
+def cases_with_patch(draw: st.DrawFn, *, complete: bool = True) -> Case:
     root, ctx, s = draw(cases_of_one())
     for _ in range(_ATTEMPTS):
-        d = draw(patches(root, s, ctx.scope))
+        d = draw(patches(root, s, ctx.scope, complete=complete))
         try:
             _ = target(root, d, s, ctx=ctx)
         except DocumentError as error:
@@ -477,7 +476,7 @@ def _returns_with_a_site_edit() -> Case:
 @example(_new_zscaler_config())
 @example(_new_snmp_config())
 @example(_returns_with_a_site_edit())
-@given(cases_with_patch())
+@given(cases_with_patch(complete=False))
 def test_c2_every_edit_is_held_by_what_the_document_states(case: Case) -> None:
     root, ctx, s, d = case
     reading = read_document(root, d, s, ctx=ctx)
@@ -669,106 +668,6 @@ def _builds_edge_only(root: Object, edit: Edit) -> bool:
 
 
 @PROPERTY_SETTINGS
-@given(cases_of_one())
-def test_c3_the_export_plans_nothing(case: OneCase) -> None:
-    root, ctx, s = case
-    scope = ctx.scope
-    reading = read_document(root, named(root, s, scope), s, ctx=ctx)
-    judged()
-    assert plan_edits(root, s, reading, scope) == ()
-
-
-def _derived_flags(place: Place, value: Json, scope: Scope) -> frozenset[str]:
-    chosen = variant(place, value)
-    if chosen is None or not isinstance(chosen.node, Object):
-        return frozenset()
-    return export.derived_flags(chosen, chosen.node, scope)
-
-
-def _taken(place: Place, value: Json, scope: Scope) -> frozenset[Path]:
-    chosen = variant(place, value)
-    if (
-        scope.layer != "edge"
-        or chosen is None
-        or not isinstance(chosen.node, Object)
-        or not is_dict(value)
-    ):
-        return frozenset()
-    if chosen.field is not None:
-        return export.taken_section_paths(chosen, value, scope)
-    if not layers.inherits_item(chosen.node, value):
-        return frozenset()
-    return frozenset(layers.taken_from_profile(chosen, value, scope))
-
-
-_NONE_TAKEN: frozenset[Path] = frozenset()
-
-
-def _given(place: Place, value: Json, scope: Scope) -> frozenset[Path]:
-    chosen = variant(place, value)
-    if chosen is None or not isinstance(chosen.node, Object) or not is_dict(value):
-        return frozenset()
-    return export.left_out(chosen, choices.exported(chosen, scope, value))
-
-
-def _under_any(path: Path, above: frozenset[Path]) -> bool:
-    return any(Path(path.steps[:end]) in above for end in range(len(path.steps) + 1))
-
-
-def _stateable(
-    place: Place,
-    value: Json,
-    scope: Scope,
-    taken: frozenset[Path] = _NONE_TAKEN,
-    given: frozenset[Path] = _NONE_TAKEN,
-) -> Iterator[tuple[Place, Json]]:
-    flags = _derived_flags(place, value, scope)
-    taken = taken | _taken(place, value, scope)
-    given = given | _given(place, value, scope)
-    for child, item in _below(place, value, scope):
-        field = child.field
-        if (
-            is_secret(field)
-            or is_owned(child, scope)
-            or (field is not None and not layers.writable(field, scope.layer))
-            or (field is not None and field.wire in flags)
-            or child.path in taken
-            or (_under_any(child.path, given) and holds_default(child, item, scope))
-        ):
-            continue
-        yield child, item
-        yield from _stateable(child, item, scope, taken, given)
-
-
-def _stateable_leaves(root: Object, s: Json, scope: Scope) -> list[tuple[Path, Json]]:
-    found: list[tuple[Path, Json]] = []
-    for place, value in _stateable(root_place(root), s, scope):
-        chosen = variant(place, value)
-        if (
-            place.field is None
-            or chosen is None
-            or not isinstance(chosen.node, Scalar)
-            or (
-                value is None
-                and layers.null_reads_as(place.field, scope) not in {"inherit", "null"}
-            )
-        ):
-            continue
-        found.append((place.path, value))
-    return found
-
-
-def unstated_leaves(root: Object, scope: Scope, s: Json, exported: Json) -> list[Path]:
-    found = stated(root, exported, s, scope)
-    return [
-        path
-        for path, value in _stateable_leaves(root, s, scope)
-        if not found.says(path)
-        and not (path in found.fills and same_json(found.fills[path], value))
-    ]
-
-
-@PROPERTY_SETTINGS
 @given(cases_with_place())
 def test_c4_stating_the_held_value_is_no_edit(case: PlaceCase) -> None:
     root, ctx, s, path, held = case
@@ -805,7 +704,7 @@ def test_n4_a_mask_with_nothing_stored_is_refused() -> None:
 
 
 @pytest.mark.parametrize("layer", _LAYERS)
-def test_c3_a_field_stored_under_two_spellings_exports_the_value_read(
+def test_c10_a_field_stored_under_two_spellings_exports_the_value_read(
     layer: Layer,
 ) -> None:
     root = schema_of(SegmentBgp)
@@ -818,22 +717,11 @@ def test_c3_a_field_stored_under_two_spellings_exports_the_value_read(
     assert plan_edits(root, s, reading, scope) == ()
 
 
-@PROPERTY_SETTINGS
-@given(st.data())
-def test_c3_every_stateable_leaf_is_under_a_place_the_export_states(
-    data: st.DataObject,
-) -> None:
-    root, ctx, s = data.draw(cases_of_one())
-    exported = named(root, s, ctx.scope)
-    judged()
-    assert unstated_leaves(root, ctx.scope, s, exported) == []
-
-
 @pytest.mark.parametrize(
     "held",
     [{"name": None}, {"logicalId": None}, {"backhaulEdgesAutoSelection": False}],
 )
-def test_c3_a_default_route_cfg_a_choice_gives_away_is_not_a_missing_leaf(
+def test_c10_a_default_route_cfg_a_choice_gives_away_exports_and_plans_nothing(
     held: dict[str, Json],
 ) -> None:
     root = schema_of(MODULE_ROOTS["QOS"])
@@ -853,126 +741,8 @@ def test_c3_a_default_route_cfg_a_choice_gives_away_is_not_a_missing_leaf(
         ]
     }
     exported = named(root, s, scope)
-    assert unstated_leaves(root, scope, s, exported) == []
     reading = read_document(root, exported, s, ctx=Context(scope))
     assert plan_edits(root, s, reading, scope) == ()
-
-
-def test_c3_completeness_finds_an_export_that_drops_a_kept_site_field() -> None:
-    root = schema_of(MODULE_ROOTS["deviceSettings"])
-    scope = Scope("edge", "deviceSettings")
-    service = "a0000000-0000-4000-8000-00000000000a"
-    site = "c0000000-0000-4000-8000-00000000000c"
-    link = "d0000000-0000-4000-8000-00000000000d"
-    stored: Json = {
-        "segments": [
-            {
-                "segment": {"name": "S0"},
-                "edgeDirect": {
-                    "enabled": True,
-                    "override": False,
-                    "providers": [
-                        {
-                            "logicalId": service,
-                            "config": {"enabled": True},
-                            "sites": [
-                                {
-                                    "logicalId": site,
-                                    "data": {
-                                        "enabled": False,
-                                        "linkInternalLogicalId": link,
-                                    },
-                                }
-                            ],
-                        }
-                    ],
-                },
-            }
-        ]
-    }
-    doc = export.named(root, stored, scope)
-    assert unstated_leaves(root, scope, stored, doc) == []
-
-    assert is_dict(doc)
-    segments = doc["segments"]
-    assert isinstance(segments, list)
-    segment = segments[0]
-    assert is_dict(segment)
-    direct = segment["edge_direct"]
-    assert is_dict(direct)
-    providers = direct["providers"]
-    assert isinstance(providers, list)
-    provider = providers[0]
-    assert is_dict(provider)
-    sites = provider["sites"]
-    assert isinstance(sites, list)
-    row = sites[0]
-    assert is_dict(row)
-    data = row["data"]
-    assert is_dict(data)
-    del data["enabled"]
-
-    assert unstated_leaves(root, scope, stored, doc) == [
-        Path(
-            (
-                FieldStep("segments"),
-                ItemStep("S0"),
-                FieldStep("edgeDirect"),
-                FieldStep("providers"),
-                ItemStep(service),
-                FieldStep("sites"),
-                ItemStep(site),
-                FieldStep("data"),
-                FieldStep("enabled"),
-            )
-        )
-    ]
-
-
-def test_c3_completeness_fails_for_an_export_that_leaves_out_a_leaf(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    root = schema_of(MODULE_ROOTS["firewall"])
-    scope = Scope("profile", "firewall")
-    s: Json = {"firewall_enabled": True, "syslog_forwarding": False}
-    assert unstated_leaves(root, scope, s, export.named(root, s, scope)) == []
-    original = export.named
-
-    def forgetful(root: Object, value: Json, scope: Scope) -> Json:
-        found = original(root, value, scope)
-        assert is_dict(found)
-        return {k: v for k, v in found.items() if k != "firewall_enabled"}
-
-    monkeypatch.setattr(export, "named", forgetful)
-    lacking = unstated_leaves(root, scope, s, export.named(root, s, scope))
-    assert lacking == [Path((FieldStep("firewall_enabled"),))]
-
-
-def test_c3_completeness_finds_an_export_that_drops_a_leaf_inside_a_rule(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    s = qos(rule("Web", match={"dport_low": 80}), rule("Mail", match={"dport_low": 25}))
-    assert unstated_leaves(QOS, PROFILE_QOS, s, export.named(QOS, s, PROFILE_QOS)) == []
-    original = export.named
-
-    def forgetful(root: Object, value: Json, scope: Scope) -> Json:
-        found = original(root, value, scope)
-        assert is_dict(found)
-        segments = found["segments"]
-        assert is_list(segments)
-        segment = segments[0]
-        assert is_dict(segment)
-        rules = segment["rules"]
-        assert is_list(rules)
-        match = rules[1]["match"] if is_dict(rules[1]) else None
-        assert is_dict(match)
-        del match["destination_port_low"]
-        return found
-
-    monkeypatch.setattr(export, "named", forgetful)
-    lacking = unstated_leaves(QOS, PROFILE_QOS, s, export.named(QOS, s, PROFILE_QOS))
-    mail = RULES.child(ItemStep("Mail"))
-    assert lacking == [mail.child(FieldStep("match")).child(FieldStep("dport_low"))]
 
 
 def test_a_rule_whose_name_is_another_rules_id_is_named_by_its_position() -> None:
@@ -1000,19 +770,64 @@ def test_a_rule_whose_name_is_another_rules_id_is_named_by_its_position() -> Non
 def _complete_of(root: Object, s: Json, scope: Scope) -> dict[str, Json]:
     exported = named(root, s, scope)
     assert is_dict(exported)
-    return {"_form": "complete", **exported}
+    return exported
 
 
 @PROPERTY_SETTINGS
 @given(cases_of_one())
 def test_c10_the_export_plans_nothing(case: OneCase) -> None:
     root, ctx, s = case
-    reading = read_document(root, _complete_of(root, s, ctx.scope), s, ctx=ctx)
+    reading = read_document(root, named(root, s, ctx.scope), s, ctx=ctx)
     judged()
     assert plan_edits(root, s, reading, ctx.scope) == ()
 
 
-type _LeftOut = tuple[dict[str, Json], str, Object, Field]
+type _Stated = tuple[dict[str, Json], str]
+
+
+def _stated_places(document: Json) -> Iterator[_Stated]:
+    if is_dict(document):
+        for key, value in document.items():
+            if key != "_form":
+                yield document, key
+                yield from _stated_places(value)
+    elif is_list(document):
+        for value in document:
+            yield from _stated_places(value)
+
+
+def _without(document: Json, chosen: _Stated) -> Json:
+    holder, key = chosen
+    if is_dict(document) and holder is document:
+        return {k: v for k, v in document.items() if k != key}
+    if is_dict(document):
+        return {k: _without(v, chosen) for k, v in document.items()}
+    if is_list(document):
+        return [_without(v, chosen) for v in document]
+    return document
+
+
+@PROPERTY_SETTINGS
+@given(cases_of_one(), st.randoms(use_true_random=False))
+def test_c12_the_export_states_nothing_that_reads_the_same_left_out(
+    case: OneCase, rng: random.Random
+) -> None:
+    root, ctx, s = case
+    document = named(root, s, ctx.scope)
+    whole = target(root, document, s, ctx=ctx)
+    places = list(_stated_places(document))
+    assume(places)
+    judged()
+    for chosen in rng.sample(places, min(20, len(places))):
+        try:
+            left = target(root, _without(document, chosen), s, ctx=ctx)
+        except DocumentError as error:
+            event(f"left out place refused: {error.rule}")
+            continue
+        assert not same_json(left, whole), chosen[1]
+
+
+type _LeftOut = tuple[dict[str, Json], str, Object, Field, Value]
 
 
 def _keys_of(place: Place) -> tuple[Field, ...]:
@@ -1020,17 +835,24 @@ def _keys_of(place: Place) -> tuple[Field, ...]:
 
 
 def _stated_fields(
-    place: Place, document: Json, scope: Scope, keys: tuple[Field, ...] = ()
+    place: Place,
+    document: Json,
+    scope: Scope,
+    keys: tuple[Field, ...] = (),
+    template: Value = ABSENT,
 ) -> Iterator[_LeftOut]:
     objects = node_objects(place.node)
     if is_dict(document) and len(objects) == 1:
         obj = objects[0]
         at = Place(place.path, obj, place.field)
+        own = template_of(at, scope, document)
+        template = template if own is None else own
         flags = layers.flag_fields(obj)
         for key, value in document.items():
             found = obj.by_key(key)
             if found is None:
                 continue
+            below = found.held_value(template) if is_dict(template) else ABSENT
             there = field_place(at, found)
             chosen = variant(there, value) if is_dict(value) else None
             if not (
@@ -1041,8 +863,8 @@ def _stated_fields(
                 or found in flags
                 or layers.refused_at(there, scope) is not None
             ):
-                yield document, key, obj, found
-            yield from _stated_fields(there, value, scope, keys)
+                yield document, key, obj, found, template
+            yield from _stated_fields(there, value, scope, keys, below)
         return
     node = place.node
     if isinstance(node, List) and is_list(document):
@@ -1063,9 +885,9 @@ def test_c14_a_complete_document_is_refused_where_a_left_out_field_has_no_fallba
     document = _complete_of(root, s, ctx.scope)
     candidates = list(_stated_fields(root_place(root), document, ctx.scope))
     assume(candidates)
-    holder, key, obj, left = rng.choice(candidates)
+    holder, key, obj, left, template = rng.choice(candidates)
     del holder[key]
-    expected = fallback(obj, left, ctx.scope).kind == "none"
+    expected = baseline(obj, left, template, ctx.scope).kind == "none"
     event(f"left out field refused: {expected}")
     where: Step | None = None
     try:

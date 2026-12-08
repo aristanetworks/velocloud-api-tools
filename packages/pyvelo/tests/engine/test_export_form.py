@@ -1,0 +1,69 @@
+from typing import cast
+
+from pyvelo.engine.export import named
+from pyvelo.engine.json import Json, is_dict
+
+from .document_support import PROFILE_QOS, QOS, built_rule, qos, rules_of, stored
+from .test_complete_form import COS_MAPPING
+from .test_target_lists import rule
+
+
+def _with_segment(value: Json, **extra: Json) -> Json:
+    assert is_dict(value)
+    segments = cast("list[dict[str, Json]]", value["segments"])
+    return {**value, "segments": [{**segments[0], **extra}, *segments[1:]]}
+
+
+def _segment_of(value: Json) -> dict[str, Json]:
+    assert is_dict(value)
+    segments = value["segments"]
+    assert isinstance(segments, list)
+    segment = segments[0]
+    assert is_dict(segment)
+    return segment
+
+
+def test_an_export_starts_with_the_complete_marker() -> None:
+    exported = named(QOS, qos(), PROFILE_QOS)
+    assert next(iter(cast("dict[str, Json]", exported))) == "_form"
+
+
+def test_an_empty_module_exports_as_the_marker_alone() -> None:
+    assert named(QOS, {}, PROFILE_QOS) == {"_form": "complete"}
+
+
+def test_a_rule_at_its_template_exports_its_name_alone() -> None:
+    (shown,) = rules_of(named(QOS, qos(built_rule(rule("voice"))), PROFILE_QOS))
+    assert shown == {"name": "voice"}
+
+
+def test_a_match_field_off_its_sentinel_is_the_only_match_field_exported() -> None:
+    held = built_rule(rule("voice"))
+    match = held["match"]
+    assert is_dict(match)
+    match["dscp"] = 46
+    (shown,) = rules_of(named(QOS, qos(held), PROFILE_QOS))
+    assert is_dict(shown)
+    assert shown["match"] == {"dscp": 46}
+
+
+def test_choice_keys_replace_the_route_actions_they_set() -> None:
+    held = stored(
+        PROFILE_QOS, network_service="direct", priority="high", service_class="bulk"
+    )
+    (shown,) = rules_of(named(QOS, qos(held), PROFILE_QOS))
+    assert is_dict(shown)
+    assert {"network_service", "priority", "service_class"} <= shown.keys()
+    action = shown.get("action", {})
+    assert is_dict(action)
+    assert "edge_to_cloud_route_action" not in action
+
+
+def test_a_field_with_no_fallback_is_always_exported() -> None:
+    value = _with_segment(qos(built_rule(rule("a"))), cosMapping=COS_MAPPING)
+    segment = _segment_of(named(QOS, value, PROFILE_QOS))
+    mapping = segment["cos_mapping"]
+    assert is_dict(mapping)
+    transactional = mapping["transactional"]
+    assert is_dict(transactional)
+    assert transactional["high"] == {"value": 20}

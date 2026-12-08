@@ -1,13 +1,21 @@
+from dataclasses import dataclass, replace
 from typing import cast
 
 from pyvelo.engine import choices, layers
+from pyvelo.engine.annotations import NewItemId
 from pyvelo.engine.derive import with_row_values
+from pyvelo.engine.fallbacks import baseline
 from pyvelo.engine.json import (
+    ABSENT,
+    Absent,
     Json,
+    Value,
     copy_json,
     is_dict,
     is_list,
+    same_json,
 )
+from pyvelo.engine.names import NameLookup
 from pyvelo.engine.normalize import (
     identity_id_field,
     is_owned,
@@ -27,6 +35,7 @@ from pyvelo.engine.places import (
     Place,
     Scope,
     entry_place,
+    field_place,
     item_place,
     object_children,
     root_place,
@@ -44,6 +53,9 @@ from pyvelo.engine.schema import (
     section_flag,
 )
 from pyvelo.engine.secrets import masked
+from pyvelo.engine.templates import switch_path, template_of
+
+type _Held = tuple[frozenset[Path], frozenset[Path]]
 
 
 def _key_paths(place: Place, item: Path) -> frozenset[Path]:
@@ -100,7 +112,7 @@ def _named_item(
     step: AtStep | ItemStep,
     item: Json,
     scope: Scope,
-    held: tuple[frozenset[Path], frozenset[Path]],
+    held: _Held,
 ) -> Json:
     kept, left = held
     at = item_place(place, step)
@@ -109,6 +121,7 @@ def _named_item(
         item,
         scope,
         (kept | _key_paths(place, at.path), left | _taken(place, at, item, scope)),
+        ABSENT,
     )
 
 
@@ -185,11 +198,74 @@ def _prefixes(paths: frozenset[Path]) -> frozenset[Path]:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class _Within:
+    place: Place
+    obj: Object
+    value: dict[str, Json]
+    template: Value
+
+
+def _reads_the_same(within: _Within, child: Place, shown: Json, scope: Scope) -> bool:
+    named = cast("Field", child.field)
+    if (
+        named.annotation(NewItemId) is not None
+        or layers.refused_at(child, scope) is not None
+    ):
+        return False
+    found = baseline(within.obj, named, within.template, scope)
+    if found.kind == "inherit":
+        return False
+    stored = named.held_value(within.value)
+    chosen = place_variant(child, stored) if is_dict(stored) else None
+    if chosen is not None and isinstance(chosen.node, Object):
+        return shown == {}
+    return found.kind == "value" and same_json(stored, found.value)
+
+
+def _leaf_reads_the_same(within: _Within, steps: tuple[str, ...], scope: Scope) -> bool:
+    here, held, below = within.place, cast("Json", within.value), within.template
+    for index, step in enumerate(steps):
+        obj = here.node
+        found = obj.by_key(step) if isinstance(obj, Object) else None
+        if found is None or not is_dict(held):
+            return False
+        stored = found.held_value(held)
+        if index == len(steps) - 1:
+            if isinstance(stored, Absent):
+                return True
+            if found.annotation(NewItemId) is not None:
+                return False
+            fell = baseline(cast("Object", obj), found, below, scope)
+            return fell.kind == "value" and same_json(stored, fell.value)
+        objects = node_objects(found.node)
+        if len(objects) != 1:
+            return False
+        here = Place(field_place(here, found).path, objects[0], found)
+        held = {} if isinstance(stored, Absent) else stored
+        below = found.held_value(below) if is_dict(below) else ABSENT
+    return False
+
+
+def _kept_picks(
+    within: _Within, scope: Scope, giving: choices.Giving
+) -> choices.Giving:
+    picks = {
+        name: pick
+        for name, pick in giving.picks.items()
+        if name not in giving.sets
+        or not all(
+            _leaf_reads_the_same(within, steps, scope) for steps in giving.sets[name]
+        )
+    }
+    return replace(giving, picks=picks)
+
+
 def _named_list(
     place: Place,
     value: list[Json],
     scope: Scope,
-    held: tuple[frozenset[Path], frozenset[Path]],
+    held: _Held,
 ) -> list[Json]:
     kept, outside = held
     at = place.path.steps
@@ -213,11 +289,51 @@ def _named_list(
     return shown
 
 
+def _named_object(within: _Within, scope: Scope, held: _Held) -> Json:
+    kept, outside = held
+    place, node, value = within.place, within.obj, within.value
+    own = template_of(place, scope, value)
+    if own is not None:
+        within = replace(within, template=own)
+    switch = switch_path(place, scope, value)
+    if switch is not None:
+        kept |= {switch}
+    derived = derived_flags(place, node, scope)
+    flags = {f.wire for f in layers.flag_fields(node)}
+    giving = choices.exported(place, scope, value)
+    left = outside | left_out(place, giving) | taken_section_paths(place, value, scope)
+    above = _prefixes(left)
+    out: dict[str, Json] = {}
+    for key, child in object_children(place, value):
+        if (
+            child.field is not None
+            and child.field.held_key(value) == key
+            and child.field.wire not in derived
+            and child.path not in left
+            and (child.path in kept or not is_owned(child, scope))
+            and not unstatable_null(child.field, value[key], scope)
+        ):
+            template = within.template
+            below = child.field.held_value(template) if is_dict(template) else ABSENT
+            shown = _named(child, value[key], scope, (kept, left), below)
+            if (child.path in above and shown == {}) or (
+                child.path not in kept
+                and child.field.wire not in flags
+                and _reads_the_same(within, child, shown, scope)
+            ):
+                continue
+            out[child.field.attr] = shown
+    for flag in inheriting_flags(place, node, value, scope):
+        out[flag] = False
+    return choices.shown_with(node, out, _kept_picks(within, scope, giving))
+
+
 def _named(
     place: Place,
     value: Json,
     scope: Scope,
-    held: tuple[frozenset[Path], frozenset[Path]],
+    held: _Held,
+    template: Value,
 ) -> Json:
     kept, outside = held
     chosen = place_variant(place, value)
@@ -225,52 +341,34 @@ def _named(
         return copy_json(value)
     node = chosen.node
     if isinstance(node, Object) and is_dict(value):
-        out: dict[str, Json] = {}
-        derived = derived_flags(chosen, node, scope)
-        giving = choices.exported(chosen, scope, value)
-        left = (
-            outside
-            | left_out(chosen, giving)
-            | taken_section_paths(chosen, value, scope)
-        )
-        above = _prefixes(left)
-        for key, child in object_children(chosen, value):
-            if (
-                child.field is not None
-                and child.field.held_key(value) == key
-                and child.field.wire not in derived
-                and child.path not in left
-                and (child.path in kept or not is_owned(child, scope))
-                and not unstatable_null(child.field, value[key], scope)
-            ):
-                shown = _named(child, value[key], scope, (kept, left))
-                if child.path in above and shown == {}:
-                    continue
-                out[child.field.attr] = shown
-        for flag in inheriting_flags(chosen, node, value, scope):
-            out[flag] = False
-        return choices.shown_with(node, out, giving)
+        return _named_object(_Within(chosen, node, value, template), scope, held)
     if isinstance(node, List) and is_list(value):
         return _named_list(chosen, value, scope, held)
     if isinstance(node, Tuple) and is_list(value):
         return [
-            _named(tuple_place(chosen, index), item, scope, (kept, outside))
+            _named(tuple_place(chosen, index), item, scope, (kept, outside), ABSENT)
             if index < len(node.items)
             else copy_json(item)
             for index, item in enumerate(value)
         ]
     if isinstance(node, Map) and is_dict(value):
         return {
-            key: _named(entry_place(chosen, key), item, scope, (kept, outside))
+            key: _named(entry_place(chosen, key), item, scope, (kept, outside), ABSENT)
             for key, item in value.items()
         }
     return copy_json(value)
 
 
-def named(root: Object, value: Json, scope: Scope) -> Json:
-    return _named(
+def named(
+    root: Object, value: Json, scope: Scope, *, names: NameLookup | None = None
+) -> Json:
+    """*value* as a complete document stating only what its fallbacks do not give."""
+    del names
+    body = _named(
         root_place(root),
         masked(root, with_row_values(root, value, {}, None, scope.layer), scope),
         scope,
         (frozenset(), frozenset()),
+        ABSENT,
     )
+    return {"_form": "complete", **body} if is_dict(body) else body

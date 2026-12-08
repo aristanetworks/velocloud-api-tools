@@ -1417,6 +1417,9 @@ class Giving:
     picks: Mapping[str, Json]
     omit: tuple[Steps, ...]
     under: Mapping[str, Steps] = field(default_factory=dict[str, Steps])
+    sets: Mapping[str, tuple[Steps, ...]] = field(
+        default_factory=dict[str, tuple[Steps, ...]]
+    )
 
 
 NOTHING: Final = Giving({}, ())
@@ -1475,6 +1478,7 @@ def _giving(
         {name: value for name, (value, _) in given.items()},
         tuple(steps for _, omit in given.values() for steps in omit),
         {n: o.under for n in given if (o := cast("Option", table.spelled(n))).under},
+        {name: tuple(omit) for name, (_, omit) in given.items()},
     )
 
 

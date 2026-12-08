@@ -152,7 +152,7 @@ def test_form_inside_a_module_of_a_configuration_is_refused(
 def _complete(root: Object, stored: Json, scope: Scope) -> dict[str, Json]:
     exported = named(root, stored, scope)
     assert is_dict(exported)
-    return {"_form": "complete", **exported}
+    return exported
 
 
 def _segment(document: dict[str, Json]) -> dict[str, Json]:
@@ -224,7 +224,7 @@ def test_a_complete_document_with_an_added_item_applied_twice_changes_nothing() 
     assert twice.value == once
 
 
-def test_a_rebuilt_segment_keeps_the_ids_of_its_rules() -> None:
+def test_a_merged_segment_keeps_the_ids_of_its_rules() -> None:
     stored = qos(built_rule(rule("a", ruleLogicalId="L1")))
     document = _complete(QOS, stored, PROFILE_QOS)
     _rule_of(document)["match"] = {"dscp": 10}
@@ -252,7 +252,7 @@ def test_a_stated_list_deletes_the_items_it_leaves_out() -> None:
     assert names_of(value) == ["a"]
 
 
-def test_a_stated_item_is_rebuilt_from_its_template_keeping_its_ids() -> None:
+def test_a_stated_item_merges_over_its_stored_item_keeping_its_ids() -> None:
     held = built_rule(rule("a", match={"dscp": 10}, ruleLogicalId="L1"))
     stored = qos(held)
     document = _complete(QOS, stored, PROFILE_QOS)
@@ -324,12 +324,7 @@ def test_a_complete_list_keeps_vco_generated_items() -> None:
     ]
     value = read_document(WAN, document, stored, ctx=Context(EDGE_WAN)).value
     assert is_dict(value)
-    links = value["links"]
-    assert is_list(links)
-    first = links[0]
-    assert is_dict(first)
-    assert {key: first[key] for key in MPLS} == MPLS
-    assert links[1] == COMCAST
+    assert value["links"] == [MPLS, COMCAST]
     assert value["networks"] == [MPLS_NET, COMCAST_NET]
 
 
@@ -372,7 +367,9 @@ def test_owns_resets_or_enforce_off_with_a_complete_document_are_refused(
 
 
 def test_three_way_with_a_complete_after_reads_as_the_two_way_target() -> None:
-    now = qos(built_rule(rule("a")), built_rule(rule("b")))
+    first = built_rule(rule("a"))
+    _action(first)["edgeToEdgeEncryption"] = False
+    now = qos(first, built_rule(rule("b")))
     before = named(QOS, now, PROFILE_QOS)
     after = _complete(QOS, now, PROFILE_QOS)
     rules = _segment(after)["rules"]
