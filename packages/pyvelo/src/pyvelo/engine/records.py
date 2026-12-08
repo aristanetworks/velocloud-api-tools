@@ -83,9 +83,17 @@ PROFILE_NEEDED = (
     "change cannot tell whether what the edge stores here is kept or removed; "
     "give the profile to make the change"
 )
+FILLED_FROM_PROFILE = (
+    "the edge stated only some fields of an item its profile runs, so the rest "
+    "were copied from the profile's item instead of falling to defaults that would "
+    "drop what the Edge runs, such as its WAN overlay; state every field the edge "
+    "needs when it overrides the item"
+)
 
 
-type ReadingNote = Literal["nothing_to_delete", "close_name", "not_idempotent"]
+type ReadingNote = Literal[
+    "nothing_to_delete", "close_name", "not_idempotent", "filled_from_profile"
+]
 type NoteRule = ReadingNote | Literal["ref_row_disagrees", "likely_rename", "released"]
 
 
@@ -108,6 +116,7 @@ class Note:
     path: Path
     rule: NoteRule
     names: tuple[str, ...] = ()
+    why: str = ""
 
 
 def new_uuid(_: Path) -> Json:

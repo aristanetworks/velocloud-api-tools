@@ -130,6 +130,7 @@ from pyvelo.engine.places import (
 )
 from pyvelo.engine.places import variant as place_variant
 from pyvelo.engine.records import (
+    FILLED_FROM_PROFILE,
     FLAG_CONTRADICTS,
     ID_FREED_AND_TAKEN,
     MARKER_STATED,
@@ -1589,6 +1590,9 @@ class Reader:
     ) -> Json:
         if not _is_mapping(given):
             return self.scalar(here, unparse(given), None)
+        taken = self.taken_over(here, given, profile, text)
+        if taken is not None:
+            return taken
         self.building += whole
         try:
             value = self.plain(here, given, ABSENT, profile)
@@ -1611,6 +1615,29 @@ class Reader:
                 self.ctx.new_id(here.path) if isinstance(held, Absent) else held
             )
         return filled
+
+    def taken_over(
+        self, here: Place, given: Statement, profile: Value, text: str
+    ) -> Json | None:
+        """A new edge item overriding its profile counterpart, read over its copy."""
+        chosen = place_variant(here, profile) if is_dict(profile) else None
+        if (
+            self.scope.layer != "edge"
+            or chosen is None
+            or not isinstance(chosen.node, Object)
+            or here.path in self.rebuilds
+        ):
+            return None
+        flags = [f for f in layers.flag_fields(chosen.node) if not layers.is_marker(f)]
+        if not flags or not is_dict(profile):
+            return None
+        base = {**copy_json(profile), **{f.wire: True for f in flags}}
+        value = self.item(here, given, base, profile)
+        names = (text,) if text else ()
+        self.notes.append(
+            Note(here.path, "filled_from_profile", names, FILLED_FROM_PROFILE)
+        )
+        return value
 
     def rebuilding_below(self, place: Place, obj: Object) -> None:
         base = self.rebuilds.get(place.path)

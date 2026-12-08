@@ -31,6 +31,8 @@ class Finding:
 def of_note(unit: Path, note: Note) -> Finding:
     severity: Severity = "warning" if note.rule in _WARNINGS else "note"
     data: dict[str, Json] = {"names": list(note.names)} if note.names else {}
+    if note.why:
+        data["why"] = note.why
     return Finding(unit, note.path, note.rule, severity, data)
 
 
