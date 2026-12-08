@@ -127,6 +127,7 @@ class LanWirelessInterface(LanInterfaceBase):
     passphrase: Annotated[str, Lenient(_none_to_vcsecret), Secret()]
     ssid: str
     security_mode: WirelessSecurityMode = "WPA2Personal"
+    authentication_type: str = "none"
 
 
 def _lan_interface_discriminator(v: Any) -> str:
@@ -201,17 +202,11 @@ class LanDhcpRelayV6(VcoModel):
     servers: list[str] = Field(default_factory=list)
 
 
-def _none_to_default_netmask(v: Any) -> Any:
-    return "ffff:ffff:ffff:ffff:0000:0000:0000:0000" if v is None else v
-
-
 class LanAddressingV6(VcoModel):
     cidr_ip: str | None = None
     cidr_prefix: int | None = 64
     interface_address: str | None = None
-    netmask: Annotated[str, Lenient(_none_to_default_netmask)] = (
-        "ffff:ffff:ffff:ffff:0000:0000:0000:0000"
-    )
+    netmask: str | None = None
     tag_logical_id: Annotated[
         uuid.UUID | None,
         rules.UsedOnlyWhen("type", ("DHCP_PD",), required=True),
@@ -278,8 +273,8 @@ class LanSecondaryIP(VcoModel):
     ping_response: bool = True
 
 
-def _none_empty_str_to_false(v: Any) -> Any:
-    return False if v is None or (isinstance(v, str) and v == "") else v
+def _empty_str_to_false(v: Any) -> Any:
+    return False if v == "" else v
 
 
 def _none_to_default_multicast(v: Any) -> Any:
@@ -344,7 +339,7 @@ class LanNetwork(VcoModel):
         default_factory=LanV6Details
     )
     vlan_id: int
-    vnf_insertion: Annotated[bool, Lenient(_none_empty_str_to_false)] = False
+    vnf_insertion: Annotated[bool | None, Lenient(_empty_str_to_false)] = None
     secondary_ips: Annotated[
         list[LanSecondaryIP] | MISSING,
         Alias("secondaryIp"),
