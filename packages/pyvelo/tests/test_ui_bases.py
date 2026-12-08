@@ -14,10 +14,12 @@ from ui_bases import (
     EdgeFamily,
     ui_edge,
     ui_module,
+    ui_new_rule,
     ui_profile,
     ui_routed,
     ui_rule,
     ui_segment_entry,
+    ui_wan_link,
 )
 from ui_shape import Layer, key_table, shape_gaps
 
@@ -135,6 +137,20 @@ def test_ui_module_and_rule_return_independent_copies() -> None:
     rule = ui_rule("QOS", "rules", "r1")
     rule["match"]["changed"] = True
     assert "changed" not in ui_rule("QOS", "rules", "r1")["match"]
+
+
+def test_ui_new_rule_has_no_logical_id() -> None:
+    rule = ui_new_rule("QOS", "rules", "r1", layer="edge")
+    assert "ruleLogicalId" not in rule
+    assert rule["name"] == "r1"
+    assert "ruleLogicalId" in ui_rule("QOS", "rules", "r1", layer="edge")
+
+
+def test_ui_wan_link_returns_an_independent_copy() -> None:
+    link = ui_wan_link()
+    link["classesOfService"]["classesOfService"].clear()
+    assert ui_wan_link()["classesOfService"]["classesOfService"]
+    assert ui_wan_link() == ui_edge()["WAN"]["links"][0]
 
 
 def test_ui_routed_returns_an_independent_copy() -> None:

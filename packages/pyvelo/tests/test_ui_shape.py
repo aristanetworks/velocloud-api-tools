@@ -13,6 +13,17 @@ from segment_helpers import GLOBAL, ds_entry, firewall_entry, profile_rows, qos_
 from ui_shape import Layer, key_table, row_gaps, shape_gaps
 
 from .engine.document_support import qos
+from .engine.test_check import _wan as check_wan  # pyright: ignore[reportPrivateUsage]
+from .engine.test_selector_order import (
+    BRONZE,
+    GOLD,
+    _class,  # pyright: ignore[reportPrivateUsage]
+    _two_links,  # pyright: ignore[reportPrivateUsage]
+)
+from .engine.test_selector_order import (
+    _wan as selector_wan,  # pyright: ignore[reportPrivateUsage]
+)
+from .test_laws_save import _wan as save_wan  # pyright: ignore[reportPrivateUsage]
 
 KEYS_FILE = Path(__file__).parent / "fixtures" / "ui" / "keys.json"
 
@@ -183,6 +194,31 @@ def _enterprise_gaps() -> list[str]:
             id="world",
         ),
         pytest.param(_enterprise_gaps, id="enterprise_client"),
+        pytest.param(
+            lambda: shape_gaps(
+                "edge", "WAN", selector_wan(_class("Gold", GOLD)), release="7.0.1.1"
+            ),
+            id="selector_order_wan",
+        ),
+        pytest.param(
+            lambda: shape_gaps(
+                "edge",
+                "WAN",
+                _two_links(_class("Gold", GOLD), _class("Bronze", BRONZE))["WAN"],
+                release="7.0.1.1",
+            ),
+            id="selector_order_two_links",
+        ),
+        pytest.param(
+            lambda: shape_gaps("edge", "WAN", check_wan(), release="7.0.1.1"),
+            id="check_wan",
+        ),
+        pytest.param(
+            lambda: shape_gaps(
+                "edge", "WAN", save_wan([], wire=True), release="7.0.1.1"
+            ),
+            id="laws_save_wan",
+        ),
     ],
 )
 def test_shared_builder_holds_ui_keys(gaps: Callable[[], list[str]]) -> None:

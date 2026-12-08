@@ -124,6 +124,26 @@ def ui_rule(
     return rule
 
 
+def ui_new_rule(
+    module: str,
+    key: str,
+    name: str,
+    *,
+    layer: Layer = "profile",
+    family: EdgeFamily = "edge6X0",
+) -> dict[str, Any]:
+    """``ui_rule`` without its ``ruleLogicalId``, as a document adds it."""
+    rule = ui_rule(module, key, name, layer=layer, family=family)
+    del rule["ruleLogicalId"]
+    return rule
+
+
+def ui_wan_link(family: EdgeFamily = "edge6X0") -> dict[str, Any]:
+    """A copy of the WAN link in the edge base of *family*."""
+    (link,) = _read(DEFAULT_RELEASE, f"edge-{family}")["WAN"]["links"]
+    return copy.deepcopy(link)
+
+
 def ui_routed(name: str, *, family: EdgeFamily = "edge6X0") -> dict[str, Any]:
     """A copy of the routed interface row named *name* in the edge base of *family*."""
     base = _read(DEFAULT_RELEASE, f"edge-{family}")

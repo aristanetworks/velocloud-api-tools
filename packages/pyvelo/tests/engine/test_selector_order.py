@@ -1,6 +1,7 @@
 from collections.abc import Mapping
 from typing import Any, Final
 
+import ui_bases
 from pyvelo.engine.configuration import Unit, plan_configuration
 from pyvelo.engine.contracts import ModuleStep
 from pyvelo.engine.facts import Facts, SegmentFact
@@ -9,7 +10,7 @@ from pyvelo.engine.paths import FieldStep, Path, render
 from pyvelo.engine.records import Context
 from pyvelo.engine.schedule import Plan
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
-from segment_helpers import GLOBAL, descriptor, ds_entry, firewall_entry, qos_entry
+from segment_helpers import GLOBAL, descriptor, ds_entry, qos_entry
 
 type Raw = dict[str, Any]
 
@@ -20,9 +21,39 @@ FACTS: Final = Facts(
     segments={GLOBAL[0]: SegmentFact(GLOBAL[3], GLOBAL[1], GLOBAL[2])},
     models={CONFIG: "edge6X0"},
 )
-PROFILE: Final[Raw] = {"deviceSettings": {"segments": [ds_entry(GLOBAL)]}}
+PROFILE: Final[Raw] = {
+    "deviceSettings": ui_bases.ui_module("deviceSettings", [ds_entry(GLOBAL)])
+}
 SEGMENT: Final = GLOBAL[1]
 DELETE: Final[Raw] = {"_op": "delete"}
+
+
+def _uuid(n: int) -> str:
+    return f"{n:08x}-0000-4000-8000-{n:012x}"
+
+
+def _subinterface(subinterface: int) -> Raw:
+    return {
+        "subinterfaceId": subinterface,
+        "segmentId": -1,
+        "vlanId": None,
+        "subinterfaceType": "SUB_INTERFACE",
+    }
+
+
+def _give_subinterfaces(rows: list[Raw], given: Mapping[str, list[int]]) -> None:
+    for row in rows:
+        if row["name"] in given:
+            row["subinterfaces"] = [_subinterface(i) for i in given[row["name"]]]
+
+
+def _merged(held: Raw, given: Mapping[str, Any]) -> Raw:
+    for key, value in given.items():
+        if isinstance(value, Mapping) and isinstance(held.get(key), dict):
+            _merged(held[key], value)
+        else:
+            held[key] = value
+    return held
 
 
 def _network(vlan: int) -> Raw:
@@ -37,7 +68,9 @@ def _edge(
     qos: list[Raw] | None = None,
     firewall: list[Raw] | None = None,
 ) -> Raw:
-    segment: Raw = {"segment": descriptor(GLOBAL)}
+    segment = ui_bases.ui_segment_entry(
+        "deviceSettings", descriptor(GLOBAL), layer="edge"
+    )
     if probes:
         probe = {
             "name": "p",
@@ -47,26 +80,23 @@ def _edge(
             "threshold": 3,
             "vlanId": -1,
         }
-        segment["routes"] = {"icmpProbes": [probe]}
-    settings: Raw = {
-        "segments": [segment],
-        "routedInterfaces": [
-            {
-                "name": name,
-                "subinterfaces": [
-                    {"subinterfaceId": i, "segmentId": -1, "vlanId": None} for i in ids
-                ],
-            }
-            for name, ids in (subinterfaces or {"GE3": []}).items()
-        ],
-        "lan": {"interfaces": [], "networks": [_network(v) for v in vlans or []]},
-    }
-    fw = firewall_entry(GLOBAL)
+        segment["routes"]["icmpProbes"] = [probe]
+    settings = ui_bases.ui_module("deviceSettings", [segment], layer="edge")
+    _give_subinterfaces(settings["routedInterfaces"], subinterfaces or {})
+    for row in settings["routedInterfaces"]:
+        if "subinterfaces" in row:
+            row["override"] = True
+    settings["lan"]["networks"] = [_network(v) for v in vlans or []]
+    fw = ui_bases.ui_segment_entry("firewall", descriptor(GLOBAL), layer="edge")
     fw["outbound"] = [*(firewall or []), *fw["outbound"]]
+    rules = ui_bases.ui_segment_entry("QOS", descriptor(GLOBAL), layer="edge")
+    rules["rules"] = [
+        {"ruleLogicalId": _uuid(0xD0 + n), **rule} for n, rule in enumerate(qos or [])
+    ]
     return {
         "deviceSettings": settings,
-        "QOS": {"segments": [qos_entry(GLOBAL, rules=qos)]},
-        "firewall": {"segments": [fw]},
+        "QOS": ui_bases.ui_module("QOS", [rules], layer="edge"),
+        "firewall": ui_bases.ui_module("firewall", [fw], layer="edge"),
     }
 
 
@@ -80,7 +110,9 @@ def _watching(probe: str) -> list[Raw]:
 
 
 def _qos_rule(**held: Any) -> Raw:
-    return {"name": "Via", "match": {}, "action": {"routeType": "edge2Cloud"}} | held
+    rule = ui_bases.ui_new_rule("QOS", "rules", "Via", layer="edge")
+    rule["action"]["routeType"] = "edge2Cloud"
+    return _merged(rule, held)
 
 
 def _matching(**match: Any) -> list[Raw]:
@@ -328,47 +360,42 @@ def test_an_edge_given_a_port_of_its_family_is_one_write() -> None:
 
 
 def _profile_with(
-    *, networks: list[Raw] | None = None, block: Raw | None = None
+    *,
+    networks: list[Raw] | None = None,
+    subinterfaces: Mapping[str, list[int]] | None = None,
 ) -> Raw:
-    settings: Raw = {"segments": [ds_entry(GLOBAL)]}
+    settings = ui_bases.ui_module("deviceSettings", [ds_entry(GLOBAL)])
     if networks is not None:
-        settings["lan"] = {"interfaces": [], "networks": networks}
-    if block is not None:
-        settings["models"] = {"edge6X0": block}
+        settings["lan"]["networks"] = networks
+    block = settings["models"]["edge6X0"]
+    _give_subinterfaces(block["routedInterfaces"], subinterfaces or {})
     return {"deviceSettings": settings}
 
 
+def _profile_port(name: str) -> Raw:
+    block = ui_bases.ui_profile()["deviceSettings"]["models"]["edge6X0"]
+    (port,) = [p for p in block["lan"]["interfaces"] if p["name"] == name]
+    return port
+
+
 def test_an_edge_dropping_a_subinterface_its_profile_also_has_keeps_the_route() -> None:
-    subinterface = {"subinterfaceId": 10, "segmentId": -1, "vlanId": None}
-    block = {
-        "routedInterfaces": [{"name": "GE3", "subinterfaces": [subinterface]}],
-        "lan": {"interfaces": []},
-    }
+    stored = _edge(subinterfaces={"GE3": [10]}, qos=_route_via("GE3", 10))
+    del stored["deviceSettings"]["routedInterfaces"][0]["override"]
     plan = _plan(
-        stored=_edge(subinterfaces={"GE3": [10]}, qos=_route_via("GE3", 10)),
+        stored=stored,
         documents={"deviceSettings": _drop_subinterface("GE3", 10)},
-        profile=_profile_with(block=block),
+        profile=_profile_with(subinterfaces={"GE3": [10]}),
     )
     assert _rounds(plan) == [["deviceSettings"]]
 
 
 def test_an_edge_dropping_a_port_row_its_profile_also_has_keeps_the_rule() -> None:
-    port = {
-        "name": "LAN2",
-        "type": "wired",
-        "portMode": "access",
-        "untaggedId": 1,
-        "vlanIds": [1],
-        "disabled": False,
-    }
-    stored = _edge(qos=[_qos_rule(match={"sInterface": "LAN2"})])
-    stored["deviceSettings"]["lan"]["interfaces"] = [dict(port)]
+    stored = _edge(qos=[_qos_rule(match={"sInterface": "GE2"})])
+    stored["deviceSettings"]["lan"]["interfaces"] = [_profile_port("GE2")]
     plan = _plan(
         stored=stored,
-        documents={"deviceSettings": {"lan": {"interfaces": {"LAN2": DELETE}}}},
-        profile=_profile_with(
-            block={"routedInterfaces": [], "lan": {"interfaces": [port]}}
-        ),
+        documents={"deviceSettings": {"lan": {"interfaces": {"GE2": DELETE}}}},
+        profile=_profile_with(),
     )
     assert _rounds(plan) == [["deviceSettings"]]
 
@@ -407,12 +434,6 @@ def test_a_profile_vlan_hidden_by_an_edge_list_waits_for_the_rule_naming_it() ->
 
 def test_a_profile_subinterface_an_edge_stops_hiding_goes_before_its_route() -> None:
     stored = _edge(subinterfaces={"GE3": [10]})
-    stored["deviceSettings"]["routedInterfaces"][0]["override"] = True
-    subinterface = {"subinterfaceId": 20, "segmentId": -1, "vlanId": None}
-    block = {
-        "routedInterfaces": [{"name": "GE3", "subinterfaces": [subinterface]}],
-        "lan": {"interfaces": []},
-    }
     (rule,) = _route_via("GE3", 20)
     plan = _plan(
         stored=stored,
@@ -420,7 +441,7 @@ def test_a_profile_subinterface_an_edge_stops_hiding_goes_before_its_route() -> 
             "deviceSettings": {"routedInterfaces": {"GE3": {"override": False}}},
             "QOS": {"segments": {SEGMENT: {"rules": {"Via": {"_op": "add", **rule}}}}},
         },
-        profile=_profile_with(block=block),
+        profile=_profile_with(subinterfaces={"GE3": [20]}),
     )
     assert _rounds(plan) == [["deviceSettings"], ["QOS"]]
 
@@ -442,22 +463,31 @@ OTHER_LINK: Final = "00000000-0000-4000-8000-0000000000a2"
 
 
 def _class(name: str, class_id: str) -> Raw:
-    return {"name": name, "id": class_id, "dscpTags": [], "bandwidthPct": 50}
+    (held,) = ui_bases.ui_wan_link()["classesOfService"]["classesOfService"]
+    return held | {
+        "name": name,
+        "id": class_id,
+        "dscpTags": [],
+        "bandwidthPct": 50,
+        "defaultClassOfService": False,
+    }
+
+
+def _link(
+    logical_id: str, internal_id: str, name: str, interface: str, classes: list[Raw]
+) -> Raw:
+    link = ui_bases.ui_wan_link()
+    link["classesOfService"]["classesOfService"] = classes
+    return link | {
+        "logicalId": logical_id,
+        "internalId": internal_id,
+        "name": name,
+        "interfaces": [interface],
+    }
 
 
 def _wan(*classes: Raw) -> Raw:
-    link = {
-        "logicalId": "logical-MPLS",
-        "internalId": LINK,
-        "addressingVersion": "IPv4",
-        "discovery": "USER_DEFINED",
-        "mode": "PRIVATE",
-        "type": "WIRED",
-        "name": "MPLS",
-        "interfaces": ["GE3"],
-        "classesOfService": {"classesOfService": list(classes)},
-    }
-    return {"links": [link], "networks": []}
+    return {"links": [_link(_uuid(0xB1), LINK, "MPLS", "GE3", list(classes))]}
 
 
 def _via_class(class_id: str) -> list[Raw]:
@@ -537,15 +567,8 @@ def test_a_profile_rule_naming_a_class_is_refused_as_profiles_hold_no_links() ->
 
 def _two_links(on_first: Raw, on_other: Raw, qos: list[Raw] | None = None) -> Raw:
     wan = _wan(on_first)
-    other = {
-        **wan["links"][0],
-        "logicalId": "logical-Cable",
-        "internalId": OTHER_LINK,
-        "name": "Cable",
-        "interfaces": ["GE4"],
-        "classesOfService": {"classesOfService": [on_other]},
-    }
-    return {**_edge(qos=qos), "WAN": {"links": [*wan["links"], other], "networks": []}}
+    other = _link(_uuid(0xB2), OTHER_LINK, "Cable", "GE4", [on_other])
+    return {**_edge(qos=qos), "WAN": {"links": [*wan["links"], other]}}
 
 
 def _add_rule(link: str, class_id: str) -> Raw:

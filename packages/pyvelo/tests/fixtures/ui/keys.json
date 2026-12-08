@@ -109,6 +109,85 @@
             "svlan"
           ]
         }
+      },
+      "WAN": {
+        "": {
+          "always": [
+            "links"
+          ]
+        },
+        "links[]": {
+          "always": [
+            "MTU",
+            "addressingVersion",
+            "backupOnly",
+            "bwMeasurement",
+            "classesOfService",
+            "classesofServiceEnabled",
+            "customVlanId",
+            "description",
+            "discovery",
+            "downstreamMbps",
+            "dscpTag",
+            "dynamicBwAdjustmentEnabled",
+            "enable8021P",
+            "encryptOverlay",
+            "hotStandby",
+            "interfaces",
+            "internalId",
+            "isp",
+            "lastActive",
+            "logicalId",
+            "minActiveLinks",
+            "mode",
+            "name",
+            "nextHopIpAddress",
+            "overheadBytes",
+            "pmtudDisabled",
+            "priority8021P",
+            "publicIpAddress",
+            "sourceIpAddress",
+            "staticSLA",
+            "staticSlaEnabled",
+            "strictIpPrecedence",
+            "type",
+            "udpHolePunching",
+            "upstreamMbps",
+            "virtualIpAddress",
+            "vlanId"
+          ]
+        },
+        "links[].classesOfService": {
+          "always": [
+            "classesOfService"
+          ]
+        },
+        "links[].classesOfService.classesOfService[]": {
+          "always": [
+            "bandwidthGuaranteed",
+            "bandwidthPct",
+            "defaultClassOfService",
+            "dscpTags",
+            "id",
+            "name",
+            "policing",
+            "staticSLA"
+          ]
+        },
+        "links[].classesOfService.classesOfService[].staticSLA": {
+          "always": [
+            "jitterMs",
+            "latencyMs",
+            "lossPct"
+          ]
+        },
+        "links[].staticSLA": {
+          "always": [
+            "jitterMs",
+            "latencyMs",
+            "lossPct"
+          ]
+        }
       }
     },
     "profile": {
@@ -271,6 +350,15 @@
             "always": [
               "hostedLoggingEnabled",
               "syslogForwardingEnabled"
+            ]
+          }
+        },
+        "WAN": {
+          "links[]": {
+            "always": [
+              "enhancedDBA",
+              "severelyRateLimited",
+              "wirelessAccessType"
             ]
           }
         }

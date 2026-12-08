@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from itertools import count
 from typing import Any, Final, get_args
 
+import ui_bases
 from hypothesis import event, given, reject
 from hypothesis import strategies as st
 from pyvelo.client.engine_save import secret_run
@@ -246,29 +247,23 @@ def test_s4_no_placeholder_mask_or_secret_token_is_sent(save: Save) -> None:
 
 
 def _wan(classes: list[Json], *, wire: bool) -> Json:
-    if wire:
-        return {
-            "links": [
-                {
-                    "internalId": "00000000-0000-0000-0000-000000000043",
-                    "addressingVersion": "IPv4",
-                    "type": "WIRED",
-                    "name": "w",
-                    "classesOfService": {"classId": "c", "classesOfService": classes},
-                }
-            ]
-        }
-    return {
+    link = ui_bases.ui_wan_link()
+    link["classesOfService"]["classesOfService"] = classes if wire else []
+    wan: Json = {
         "links": [
-            {
-                "internal_id": "00000000-0000-0000-0000-000000000043",
-                "addressing_version": "IPv4",
-                "type_": "WIRED",
-                "name": "w",
-                "classes_of_service": {"class_id": "c", "classes_of_service": classes},
-            }
+            link | {"internalId": "00000000-0000-0000-0000-000000000043", "name": "w"}
         ]
     }
+    if wire:
+        return wan
+    document = named(schema_of(MODULE_ROOTS["WAN"]), wan, Scope("edge", "WAN"))
+    assert is_dict(document)
+    links = document["links"]
+    assert is_list(links)
+    (exported,) = links
+    assert is_dict(exported)
+    exported["classes_of_service"] = {"class_id": None, "classes_of_service": classes}
+    return document
 
 
 def test_a_class_inserted_before_an_edited_class_saves_ok() -> None:

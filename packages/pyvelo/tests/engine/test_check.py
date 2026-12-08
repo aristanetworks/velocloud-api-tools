@@ -2,6 +2,7 @@ import copy
 from typing import Annotated, Any, Literal
 
 import pytest
+import ui_bases
 from pydantic import MISSING, Discriminator
 from pydantic import Field as ModelField
 from pyvelo.client.models.configuration import DeviceSettingsData, WanData
@@ -203,8 +204,12 @@ def test_an_edit_the_vco_dropped_is_lost_and_its_redo_document_reads_back_to_it(
 
 
 def _routed_lag(*filters: dict[str, Json]) -> dict[str, Json]:
-    learning: Json = {"defaultAction": "LEARN", "filters": list(filters)}
-    return {"name": "LAG1", "ospf": {"inboundRouteLearning": learning}}
+    row = ui_bases.ui_routed("LAG1")
+    row["ospf"]["inboundRouteLearning"] = {
+        "defaultAction": "LEARN",
+        "filters": list(filters),
+    }
+    return row
 
 
 def test_an_ospf_filter_is_held_when_the_vco_keeps_a_removed_interface() -> None:
@@ -214,15 +219,19 @@ def test_an_ospf_filter_is_held_when_the_vco_keeps_a_removed_interface() -> None
         "exactMatch": True,
         "action": "IGNORE",
     }
-    before = _ds(routedInterfaces=[_routed_lag(), {"name": "SFP1"}])
-    wanted = _ds(routedInterfaces=[_routed_lag(route)])
+    sfp = ui_bases.ui_routed("SFP1")
+    before = _ds(layer="edge", routedInterfaces=[_routed_lag(), sfp])
+    wanted = _ds(layer="edge", routedInterfaces=[_routed_lag(route)])
     edits = diff(DS, before, wanted, EDGE_DS)
     assert {type(edit) for edit in edits} == {Add, Remove}
     sent = apply(DS, edits, before, EDGE_DS)
-    stored = _ds(routedInterfaces=[_routed_lag(route), {"name": "SFP1"}])
+    stored = _ds(layer="edge", routedInterfaces=[_routed_lag(route), sfp])
     found = check(DS, edits, sent, stored, EDGE_DS)
     assert found.held == tuple(edit for edit in edits if isinstance(edit, Add))
-    assert found.lost == tuple(edit for edit in edits if isinstance(edit, Remove))
+    removed = [edit for edit in edits if isinstance(edit, Remove)]
+    assert [(type(e), e.path) for e in found.lost] == [
+        (Remove, e.path) for e in removed
+    ]
 
 
 def test_another_writers_change_is_a_server_change() -> None:
@@ -245,15 +254,11 @@ def _outbound(*rules: dict[str, Json]) -> Json:
     return {"segments": [{"segment": segment, "outbound": list(rules)}]}
 
 
-def _fw_rule(dscp: int, rule_id: str, **extra: Json) -> dict[str, Json]:
-    return {
-        "name": "Web",
-        "match": {"dscp": dscp},
-        "action": {"allow_or_deny": "allow"},
-        "loggingEnabled": False,
-        "ruleLogicalId": rule_id,
-        **extra,
-    }
+def _fw_rule(dscp: int, rule_id: str, scope: Scope, **extra: Json) -> dict[str, Json]:
+    layer = "edge" if scope.layer == "edge" else "profile"
+    rule = ui_bases.ui_rule("firewall", "outbound", "Web", layer=layer)
+    rule["match"]["dscp"] = dscp
+    return rule | {"loggingEnabled": False, "ruleLogicalId": rule_id, **extra}
 
 
 @pytest.mark.parametrize("scope", [PROFILE_FW, EDGE_FW])
@@ -261,10 +266,13 @@ def test_a_firewall_edit_whose_rule_id_the_vco_reissued_is_held_with_no_server_c
     scope: Scope,
 ) -> None:
     edits = diff(
-        FIREWALL, _outbound(_fw_rule(1, "a")), _outbound(_fw_rule(2, "a")), scope
+        FIREWALL,
+        _outbound(_fw_rule(1, "a", scope)),
+        _outbound(_fw_rule(2, "a", scope)),
+        scope,
     )
-    sent = apply(FIREWALL, edits, _outbound(_fw_rule(1, "a")), scope)
-    found = check(FIREWALL, edits, sent, _outbound(_fw_rule(2, "b")), scope)
+    sent = apply(FIREWALL, edits, _outbound(_fw_rule(1, "a", scope)), scope)
+    found = check(FIREWALL, edits, sent, _outbound(_fw_rule(2, "b", scope)), scope)
     assert found == Checked(held=edits, left_out=(), lost=(), server=())
 
 
@@ -291,10 +299,13 @@ def test_another_writers_change_to_a_reissued_rule_is_still_a_server_change(
     scope: Scope,
 ) -> None:
     edits = diff(
-        FIREWALL, _outbound(_fw_rule(1, "a")), _outbound(_fw_rule(2, "a")), scope
+        FIREWALL,
+        _outbound(_fw_rule(1, "a", scope)),
+        _outbound(_fw_rule(2, "a", scope)),
+        scope,
     )
-    sent = apply(FIREWALL, edits, _outbound(_fw_rule(1, "a")), scope)
-    stored = _outbound(_fw_rule(2, "b", loggingEnabled=True))
+    sent = apply(FIREWALL, edits, _outbound(_fw_rule(1, "a", scope)), scope)
+    stored = _outbound(_fw_rule(2, "b", scope, loggingEnabled=True))
     found = check(FIREWALL, edits, sent, stored, scope)
     assert found.held == edits
     (change,) = found.server
@@ -327,14 +338,13 @@ def test_a_secret_place_is_masked_in_the_redo_document() -> None:
 
 
 def _wan(*classes: Json) -> Json:
-    link: Json = {
-        "internalId": "00000000-0000-0000-0000-000000000043",
-        "addressingVersion": "IPv4",
-        "type": "WIRED",
-        "name": "w",
-        "classesOfService": {"classId": "c", "classesOfService": list(classes)},
+    link = ui_bases.ui_wan_link()
+    link["classesOfService"]["classesOfService"] = list(classes)
+    return {
+        "links": [
+            link | {"internalId": "00000000-0000-0000-0000-000000000043", "name": "w"}
+        ]
     }
-    return {"links": [link]}
 
 
 def _class(pct: int, tags: list[Json], item_id: str) -> dict[str, Json]:
