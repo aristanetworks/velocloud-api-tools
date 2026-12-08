@@ -11,6 +11,7 @@ from pyvelo.client.schemas.edge import (
 from pyvelo.config import build_default_pipeline
 from pyvelo.engine.diff import Add, Remove, Set
 from pyvelo.engine.effective import compare_effective, effective
+from pyvelo.engine.effective_comparison import project
 from pyvelo.engine.inventory import block_view
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
@@ -137,6 +138,15 @@ async def test_compare_effective_names_the_difference_from_the_composed_settings
         inherited["deviceSettings"].raw,
         "edge520",
     ).value
+    project(
+        seen,
+        loaded.units["deviceSettings"].raw,
+        "edge520",
+        loaded.units["deviceSettings"].refs,
+        inherited["deviceSettings"].refs,
+        merged=True,
+        country=None,
+    )
     changed = copy.deepcopy(seen)
     assert isinstance(changed, dict)
     segments = changed["segments"]
