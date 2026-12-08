@@ -23,7 +23,7 @@ from pyvelo.client.models.configuration.device_settings.routed_interface import 
 )
 from pyvelo.client.models.configuration.device_settings.segment import (
     DeviceSegment,
-    SegmentMulticast,
+    EdgeToEdgeDetail,
 )
 from pyvelo.client.models.configuration.qos.rule import QosRule
 from pyvelo.client.models.enterprise.service_data import AwsNvsBackupServer
@@ -170,7 +170,7 @@ def test_the_roots_are_the_configuration_modules_then_the_enterprise_models() ->
 
 
 def test_a_field_typed_only_none_is_a_nullable_scalar_with_no_types() -> None:
-    field = schema_of(SegmentMulticast).field("igmp_max_query_response")
+    field = schema_of(EdgeToEdgeDetail).field("isolation_group_id")
     assert field.node == Scalar(())
     assert field.nullable
 

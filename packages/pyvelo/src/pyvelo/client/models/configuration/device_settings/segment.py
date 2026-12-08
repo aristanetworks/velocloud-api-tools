@@ -369,14 +369,10 @@ class SegmentMulticast(VcoModel):
         default_factory=MulticastRp
     )
     pim_on_wan_overlay: PimOnWanOverlay = Field(default_factory=PimOnWanOverlay)
-    pim_keep_alive_timer_seconds: Annotated[
-        int, Lenient(lambda v: 210 if v is None else v)
-    ] = 210
-    pim_prune_interval_seconds: Annotated[
-        int, Lenient(lambda v: 5 if v is None else v)
-    ] = 5
-    igmp_host_query_interval_seconds: None = None
-    igmp_max_query_response: None = None
+    pim_keep_alive_timer_seconds: int | None = None
+    pim_prune_interval_seconds: int | None = None
+    igmp_host_query_interval_seconds: int | None = None
+    igmp_max_query_response: int | None = None
     override: Annotated[bool, MARKER] = True
 
 
