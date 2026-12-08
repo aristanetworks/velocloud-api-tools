@@ -9,9 +9,8 @@ from typing import Final, Literal, cast, final
 
 from pyvelo.engine import choices, layers
 from pyvelo.engine.compose import compose
-from pyvelo.engine.diff import diff
+from pyvelo.engine.diff import Remove, diff
 from pyvelo.engine.document import target
-from pyvelo.engine.grammar import OP
 from pyvelo.engine.json import (
     ABSENT,
     Absent,
@@ -684,7 +683,7 @@ def _invalid_areas(root: Object, stored: Json, scope: Scope) -> list[Repair]:
                 reason: Json = {"id": area, "why": HELD_AREA}
                 found.append(Repair(path, "invalid_area", reason, None))
             else:
-                fix = nest(path, {OP: "delete"})
+                fix = document(root, (Remove(path, item),), stored, scope)
                 found.append(Repair(path, "invalid_area", {"id": area}, fix))
 
     walk = _Walk(scope, None, at)
