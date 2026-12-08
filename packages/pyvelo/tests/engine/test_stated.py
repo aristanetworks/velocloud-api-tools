@@ -390,6 +390,7 @@ def test_a_css_provider_a_document_builds_adds_only_its_fixed_ref() -> None:
 def test_a_vpn_section_with_hubs_a_document_builds_adds_only_its_fixed_refs() -> None:
     scope = Scope("profile", "deviceSettings")
     stored = _ds(_seg(0))
+    del stored["segments"][0]["vpn"]
     doc: Json = {
         "segments": {"S0": {"vpn": {"enabled": True, "edgeToEdgeHub": {"vpnHubs": []}}}}
     }

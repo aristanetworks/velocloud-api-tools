@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final, Literal
 
 import pytest
+import ui_bases
 from pyvelo.engine.configuration import (
     Unit,
     judge_save,
@@ -58,17 +59,30 @@ UI_NAT: Final[Raw] = {
 }
 
 
-def _seg(number: int, **sections: Any) -> Raw:
+def _seg(number: int, layer: Layer = "profile", **sections: Any) -> Raw:
     descriptor = {"segmentId": number, "name": f"S{number}", "type": "REGULAR"}
-    return {"segment": descriptor, "nat": copy.deepcopy(UI_NAT), **sections}
+    entry = ui_bases.ui_segment_entry("deviceSettings", descriptor, layer=layer)
+    if layer == "profile":
+        entry["nat"] = copy.deepcopy(UI_NAT)
+    entry.update(sections)
+    return entry
 
 
-def _ds(*segments: Raw, **root: Any) -> Raw:
-    return {"segments": list(segments) or [_seg(0)], **root}
+def _ds(*segments: Raw, layer: Layer = "profile", **root: Any) -> Raw:
+    data = ui_bases.ui_module(
+        "deviceSettings", list(segments) or [_seg(0, layer)], layer=layer
+    )
+    for key, value in root.items():
+        held = data.get(key)
+        if isinstance(held, dict) and isinstance(value, dict):
+            held.update(value)
+        else:
+            data[key] = value
+    return data
 
 
-def _global(**sections: Any) -> Raw:
-    return _ds(_seg(0, **sections))
+def _global(layer: Layer = "profile", **sections: Any) -> Raw:
+    return _ds(_seg(0, layer, **sections), layer=layer)
 
 
 def _at(raw: Raw, *steps: str | int) -> Any:
@@ -135,9 +149,9 @@ def _route(cidr: str = "10.9.0.0", prefix: str = "16", **held: Any) -> Raw:
     }
 
 
-def _nsd(*routes: Raw) -> Raw:
+def _nsd(*routes: Raw, layer: Layer = "profile") -> Raw:
     held = list(routes) or [_route(), _route("10.8.0.0")]
-    return _global(routes={"nsd": held})
+    return _global(layer, routes={"nsd": held})
 
 
 def _network(vlan: int, *ports: str, **held: Any) -> Raw:
@@ -148,8 +162,8 @@ def _port(name: str, *vlans: int, **held: Any) -> Raw:
     return {"name": name, "vlanIds": list(vlans), **held}
 
 
-def _lan(networks: list[Raw], ports: list[Raw]) -> Raw:
-    return _ds(lan={"networks": networks, "interfaces": ports})
+def _lan(networks: list[Raw], ports: list[Raw], layer: Layer = "profile") -> Raw:
+    return _ds(lan={"networks": networks, "interfaces": ports}, layer=layer)
 
 
 def _probe(name: str, vlan: int = -1, **held: Any) -> Raw:
@@ -175,8 +189,8 @@ def _static(**held: Any) -> Raw:
     }
 
 
-def _edge_routes(**routes: Any) -> Raw:
-    return _global(routes=routes)
+def _edge_routes(layer: Layer = "profile", **routes: Any) -> Raw:
+    return _global(layer, routes=routes)
 
 
 def _syslog(*collectors: Raw) -> Raw:
@@ -227,7 +241,7 @@ RULES: Final = (
     ),
     RuleCase(
         "models_on_an_edge",
-        _ds(),
+        _ds(layer="edge"),
         _set("models", value={"edge510": {"lan": {"interfaces": []}}}),
         "models",
         "wrong_layer",
@@ -263,7 +277,7 @@ RULES: Final = (
     ),
     RuleCase(
         "vpn_on_an_edge",
-        _ds(),
+        _ds(layer="edge"),
         _set("segments", 0, "vpn", value={"enabled": True}),
         f"{S0}.vpn",
         "wrong_layer",
@@ -271,7 +285,7 @@ RULES: Final = (
     ),
     RuleCase(
         "ospf_on_an_edge",
-        _ds(),
+        _ds(layer="edge"),
         _set("segments", 0, "ospf", value=_areas(1)),
         f"{S0}.ospf",
         "wrong_layer",
@@ -279,7 +293,7 @@ RULES: Final = (
     ),
     RuleCase(
         "hub_interconnect_on_an_edge",
-        _ds(),
+        _ds(layer="edge"),
         _set("segments", 0, "hubInterconnect", value={"enabled": True}),
         f"{S0}.hubInterconnect",
         "wrong_layer",
@@ -378,7 +392,7 @@ RULES: Final = (
     ),
     RuleCase(
         "loopback_area_none_while_on",
-        _ds(loopbackInterfaces={"LO1": {"cidrIp": "10.0.0.1"}}),
+        _ds(loopbackInterfaces={"LO1": {"cidrIp": "10.0.0.1"}}, layer="edge"),
         _set("loopbackInterfaces", "LO1", "ospf", value={"enabled": True, "area": []}),
         "loopbackInterfaces.LO1.ospf.area",
         "too_few_items",
@@ -519,7 +533,7 @@ RULES: Final = (
     ),
     RuleCase(
         "nsd_route_added",
-        _nsd(),
+        _nsd(layer="edge"),
         lambda raw: _at(raw, "segments", 0, "routes", "nsd").append(_route("10.6.0.0")),
         NSD_LIST,
         "fixed_list_item_added",
@@ -528,7 +542,7 @@ RULES: Final = (
     ),
     RuleCase(
         "nsd_route_removed",
-        _nsd(),
+        _nsd(layer="edge"),
         lambda raw: _at(raw, "segments", 0, "routes", "nsd").pop(),
         NSD_LIST,
         "fixed_list_item_removed",
@@ -537,7 +551,7 @@ RULES: Final = (
     ),
     RuleCase(
         "nsd_route_moved",
-        _nsd(),
+        _nsd(layer="edge"),
         lambda raw: _at(raw, "segments", 0, "routes", "nsd").reverse(),
         NSD_LIST,
         "fixed_list_order",
@@ -546,7 +560,7 @@ RULES: Final = (
     ),
     RuleCase(
         "nsd_route_kind_changed",
-        _nsd(),
+        _nsd(layer="edge"),
         _set("segments", 0, "routes", "nsd", 0, "nsdType", value="dataCenter"),
         NSD_LIST,
         "fixed_list_item_added",
@@ -555,7 +569,7 @@ RULES: Final = (
     ),
     RuleCase(
         "nsd_route_metric_changed",
-        _nsd(),
+        _nsd(layer="edge"),
         _set("segments", 0, "routes", "nsd", 0, "metric", value=9),
         NSD_LIST,
         "fixed_list_item_changed",
@@ -564,7 +578,7 @@ RULES: Final = (
     ),
     RuleCase(
         "zero_route_advertised",
-        _nsd(_route("0.0.0.0", "32")),
+        _nsd(_route("0.0.0.0", "32"), layer="edge"),
         _set("segments", 0, "routes", "nsd", 0, "advertise", value=True),
         f'{NSD_LIST}[{NSD},null,PRIMARY,"0.0.0.0","32"].advertise',
         "zero_route_not_advertised",
@@ -572,7 +586,7 @@ RULES: Final = (
     ),
     RuleCase(
         "port_vlan_unknown",
-        _lan([_network(1, "GE1")], [_port("GE1", 1)]),
+        _lan([_network(1, "GE1")], [_port("GE1", 1)], layer="edge"),
         _set("lan", "interfaces", 0, "vlanIds", value=[2]),
         "lan.interfaces[GE1].vlanIds[2]",
         "reference_unknown",
@@ -580,7 +594,7 @@ RULES: Final = (
     ),
     RuleCase(
         "access_port_two_vlans",
-        _lan([_network(1, "GE1"), _network(2)], [_port("GE1", 1)]),
+        _lan([_network(1, "GE1"), _network(2)], [_port("GE1", 1)], layer="edge"),
         _set("lan", "interfaces", 0, "vlanIds", value=[1, 2]),
         "lan.interfaces[GE1].vlanIds",
         "access_port_one_vlan",
@@ -591,6 +605,7 @@ RULES: Final = (
         _lan(
             [_network(1, "WLAN1"), _network(2)],
             [_port("WLAN1", 1, ssid="s", securityMode="Open")],
+            layer="edge",
         ),
         _set("lan", "interfaces", 0, "vlanIds", value=[1, 2]),
         "lan.interfaces[WLAN1].vlanIds",
@@ -602,6 +617,7 @@ RULES: Final = (
         _lan(
             [_network(1, "GE1"), _network(2, "GE1"), _network(3)],
             [_port("GE1", 1, 2, portMode="trunk", untaggedVlan=1)],
+            layer="edge",
         ),
         _set("lan", "interfaces", 0, "untaggedVlan", value=3),
         "lan.interfaces[GE1].untaggedVlan",
@@ -636,7 +652,7 @@ RULES: Final = (
     ),
     RuleCase(
         "prefix_length_over_target",
-        _ds(routedInterfaces=[_routed()]),
+        _ds(routedInterfaces=[_routed()], layer="edge"),
         _set(
             "routedInterfaces",
             0,
@@ -669,7 +685,7 @@ RULES: Final = (
     ),
     RuleCase(
         "static_route_probe_unknown",
-        _edge_routes(icmpProbes=[_probe("p1")], static=[_static()]),
+        _edge_routes(icmpProbes=[_probe("p1")], static=[_static()], layer="edge"),
         _set("segments", 0, "routes", "static", 0, "icmpProbeLogicalId", value=OTHER),
         f'{S0}.routes.static["10.7.0.0","16","10.0.0.1",""].icmpProbeLogicalId',
         "reference_unknown",
@@ -677,7 +693,7 @@ RULES: Final = (
     ),
     RuleCase(
         "static_route_vlan_without_source",
-        _edge_routes(static=[_static()]),
+        _edge_routes(static=[_static()], layer="edge"),
         _set("segments", 0, "routes", "static", 0, "vlanId", value=5),
         f'{S0}.routes.static["10.7.0.0","16","10.0.0.1",""].sourceIp',
         "active_field_missing",
@@ -685,7 +701,7 @@ RULES: Final = (
     ),
     RuleCase(
         "probe_vlan_without_source",
-        _edge_routes(icmpProbes=[_probe("p1")]),
+        _edge_routes(icmpProbes=[_probe("p1")], layer="edge"),
         _set("segments", 0, "routes", "icmpProbes", 0, "vlanId", value=5),
         f"{S0}.routes.icmpProbes[p1].sourceIp",
         "active_field_missing",
@@ -693,7 +709,10 @@ RULES: Final = (
     ),
     RuleCase(
         "probes_not_unique",
-        _edge_routes(icmpProbes=[_probe("p1"), _probe("p2", destinationIp="9.9.9.9")]),
+        _edge_routes(
+            icmpProbes=[_probe("p1"), _probe("p2", destinationIp="9.9.9.9")],
+            layer="edge",
+        ),
         _set(
             "segments", 0, "routes", "icmpProbes", 1, "destinationIp", value="8.8.8.8"
         ),
@@ -761,7 +780,8 @@ RULES: Final = (
             loopbackInterfaces={
                 "LO1": {"cidrIp": "10.0.0.1"},
                 "LO2": {"cidrIp": "10.0.0.2"},
-            }
+            },
+            layer="edge",
         ),
         _set("loopbackInterfaces", "LO2", "cidrIp", value="10.0.0.1"),
         "loopbackInterfaces.LO2",
@@ -851,18 +871,18 @@ def test_the_valid_module_breaks_nothing(case: RuleCase) -> None:
 
 
 def test_an_edited_nsd_cost_is_valid() -> None:
-    edited = _nsd()
+    edited = _nsd(layer="edge")
     edited["segments"][0]["routes"]["nsd"][0]["cost"] = 9
-    assert _judged(_nsd(), edited, "edge") == set()
+    assert _judged(_nsd(layer="edge"), edited, "edge") == set()
 
 
 def test_a_stored_metric_other_than_its_cost_is_no_finding() -> None:
-    stored = _nsd(_route(metric=1, cost=9))
+    stored = _nsd(_route(metric=1, cost=9), layer="edge")
     assert _judged(stored, stored, "edge") == set()
 
 
 def test_stored_nsd_routes_repeated_under_the_key_are_a_repair() -> None:
-    stored = _nsd(_route(cost=5), _route(cost=6))
+    stored = _nsd(_route(cost=5), _route(cost=6), layer="edge")
     assert _repair_rules(stored, "edge") == {"fixed_list_item_repeated"}
     assert _judged(stored, stored, "edge") == set()
 
@@ -894,7 +914,7 @@ def test_an_unrelated_edit_over_broken_stored_data_refuses_nothing() -> None:
 
 
 def test_a_wrong_layer_fix_leaves_no_wrong_layer_repair() -> None:
-    stored = _ds(_seg(0, ospf=_areas(1)))
+    stored = _ds(_seg(0, "edge", ospf=_areas(1)), layer="edge")
     (repair,) = stored_repairs(DS, stored, _scope("edge"))
     assert (repair.kind, repair.reason) == ("wrong_layer", {"field": "ospf"})
     fixed = plan_row("deviceSettings", stored, repair.fix, Context(_scope("edge")))
@@ -946,7 +966,7 @@ def test_a_port_in_neither_list_of_an_edge510_block_is_refused() -> None:
 def test_prefix_delegation_without_a_tag_on_a_network_with_ipv6_off_is_valid(
     layer: Layer,
 ) -> None:
-    stored = _ds(lan={"networks": [_network(1, disableV6=True)]})
+    stored = _ds(lan={"networks": [_network(1, disableV6=True)]}, layer=layer)
     edited = copy.deepcopy(stored)
     edited["lan"]["networks"][0]["v6Detail"] = {"addressing": {"type": "DHCP_PD"}}
     assert _judged(stored, edited, layer) == set()
@@ -956,7 +976,7 @@ def test_prefix_delegation_without_a_tag_on_a_network_with_ipv6_off_is_valid(
 def test_a_prefix_length_over_its_target_on_a_network_with_ipv6_off_is_refused(
     layer: Layer,
 ) -> None:
-    stored = _ds(lan={"networks": [_network(1, disableV6=True)]})
+    stored = _ds(lan={"networks": [_network(1, disableV6=True)]}, layer=layer)
     edited = copy.deepcopy(stored)
     entry = {
         "poolname": "p",
@@ -969,3 +989,13 @@ def test_a_prefix_length_over_its_target_on_a_network_with_ipv6_off_is_refused(
     }
     found = _judged(stored, edited, layer)
     assert any(rule == "relation_broken" for _, rule, _ in found)
+
+
+def test_ds_root_keyword_updates_the_base_section() -> None:
+    base = ui_bases.ui_module("deviceSettings")
+    raw = _ds(lan={"managementTraffic": {}})
+    assert raw["lan"]["networks"] == base["lan"]["networks"]
+    assert raw["lan"]["managementTraffic"] == {}
+    renamed = _ds(lan={"networks": []})
+    assert renamed["lan"]["networks"] == []
+    assert renamed["lan"]["interfaces"] == base["lan"]["interfaces"]

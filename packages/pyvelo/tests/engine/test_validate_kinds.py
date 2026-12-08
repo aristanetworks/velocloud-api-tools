@@ -2,6 +2,7 @@ import copy
 from typing import Annotated, Any, Final
 
 import pytest
+import ui_bases
 from pydantic import MISSING, Field
 from pyvelo.client.models.configuration.device_settings.routed_interface import (
     RoutedInterfaceOspf,
@@ -20,6 +21,7 @@ from pyvelo.engine.places import Scope
 from pyvelo.engine.records import DocumentError
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from pyvelo.engine.validate import Violation, judge, provided, too_many, violations
+from ui_shape import Layer
 
 DS: Final = schema_of(MODULE_ROOTS["deviceSettings"])
 PROFILE: Final = Scope(layer="profile", module="deviceSettings")
@@ -49,9 +51,11 @@ STORED_MULTICAST: Final[dict[str, Any]] = {
 }
 
 
-def _segment(number: int, **sections: Any) -> dict[str, Any]:
+def _segment(number: int, layer: Layer = "profile", **sections: Any) -> dict[str, Any]:
     descriptor = {"segmentId": number, "name": f"S{number}", "type": "REGULAR"}
-    return {"segment": descriptor, **sections}
+    entry = ui_bases.ui_segment_entry("deviceSettings", descriptor, layer=layer)
+    entry.update(sections)
+    return entry
 
 
 def _areas(ids: list[int]) -> dict[str, Any]:
@@ -60,27 +64,38 @@ def _areas(ids: list[int]) -> dict[str, Any]:
 
 def _interface(routed: dict[str, Any]) -> Json:
     ospf = dict(routed)
-    held = {"segmentId": ospf.pop("segmentId")} if "segmentId" in ospf else {}
-    return {"name": "GE3", **held, "ospf": ospf}
+    row = ui_bases.ui_routed("GE3")
+    if "segmentId" in ospf:
+        row["segmentId"] = ospf.pop("segmentId")
+    row["ospf"] = {**row["ospf"], **ospf}
+    return row
 
 
 def _ds(
     profile_areas: dict[int, list[int]] | None = None,
     routed: dict[str, Any] | None = None,
+    layer: Layer = "profile",
 ) -> dict[str, Json]:
     areas = profile_areas or {}
-    raw: dict[str, Json] = {
-        "segments": [_segment(n, ospf=_areas(ids)) for n, ids in areas.items()]
-    }
+    raw: dict[str, Json] = ui_bases.ui_module(
+        "deviceSettings",
+        [_segment(n, layer, ospf=_areas(ids)) for n, ids in areas.items()],
+        layer=layer,
+    )
     if routed is not None:
         raw["routedInterfaces"] = [_interface(routed)]
     return raw
 
 
-def _edge(routed: dict[str, Any], *, segments: list[Json] | None = None) -> Json:
-    raw: dict[str, Json] = {"routedInterfaces": [_interface(routed)]}
-    raw["segments"] = segments if segments is not None else [_segment(0)]
+def _edge(routed: dict[str, Any], *, segments: list[Any] | None = None) -> Json:
+    raw: dict[str, Json] = ui_bases.ui_module("deviceSettings", [], layer="edge")
+    raw["routedInterfaces"] = [_interface(routed)]
+    raw["segments"] = segments if segments is not None else [_segment(0, "edge")]
     return raw
+
+
+def _edge_module(*segments: dict[str, Any]) -> dict[str, Any]:
+    return ui_bases.ui_module("deviceSettings", list(segments), layer="edge")
 
 
 def _rules(found: tuple[Violation, ...]) -> list[str]:
@@ -231,7 +246,7 @@ def test_dns_on_a_non_global_segment_is_refused() -> None:
 
 
 def test_the_default_form_on_a_non_global_segment_passes() -> None:
-    sections: dict[str, Json] = {
+    sections: dict[str, Any] = {
         "dns": DNS_STUBS,
         "authentication": {"ref": "deviceSettings:authentication"},
         "multicast": STORED_MULTICAST,
@@ -290,7 +305,7 @@ def test_an_authentication_service_off_the_global_segment_is_refused() -> None:
 
 
 def test_the_stored_default_form_on_segment_one_passes() -> None:
-    sections: dict[str, Json] = {
+    sections: dict[str, Any] = {
         "dns": {
             **DNS_STUBS,
             "primaryProvider": {**DNS_STUBS["primaryProvider"], "service": None},
@@ -303,12 +318,12 @@ def test_the_stored_default_form_on_segment_one_passes() -> None:
 
 
 def test_an_edge_hub_interconnect_enabled_is_wrong_layer() -> None:
-    raw: dict[str, Any] = {"segments": [_segment(0, hubInterconnect={"enabled": True})]}
+    raw = _edge_module(_segment(0, "edge", hubInterconnect={"enabled": True}))
     assert _rules(violations(DS, raw, EDGE, stored=ABSENT)) == ["wrong_layer"]
 
 
 def _bgp(**bgp: Any) -> dict[str, Any]:
-    return {"segments": [_segment(0, bgp=bgp)]}
+    return _edge_module(_segment(0, "edge", bgp=bgp))
 
 
 def test_hold_time_under_three_keepalives_breaks_the_relation() -> None:
@@ -327,17 +342,17 @@ def test_a_neighbour_hold_time_under_its_keepalive_breaks_the_relation() -> None
     raw = _bgp(neighbors=[neighbour])
     assert _rules(violations(DS, raw, EDGE, stored=ABSENT)) == ["relation_broken"]
     neighbour["holdtime"] = "60"
-    assert violations(DS, raw, EDGE, stored=ABSENT) == ()
+    valid = _bgp(neighbors=[neighbour])
+    assert violations(DS, valid, EDGE, stored=ABSENT) == ()
 
 
 def _loopbacks(*held: tuple[str, int]) -> dict[str, Any]:
-    return {
-        "segments": [_segment(0), _segment(1)],
-        "loopbackInterfaces": {
-            f"LO{n}": {"cidrIp": ip, "segmentId": segment}
-            for n, (ip, segment) in enumerate(held, start=1)
-        },
+    raw = _edge_module(_segment(0, "edge"), _segment(1, "edge"))
+    raw["loopbackInterfaces"] = {
+        f"LO{n}": {"cidrIp": ip, "segmentId": segment}
+        for n, (ip, segment) in enumerate(held, start=1)
     }
+    return raw
 
 
 def test_two_loopbacks_with_one_address_in_a_segment_are_not_unique() -> None:
@@ -411,10 +426,11 @@ def test_each_relation(data: Json, broken: list[str]) -> None:
 
 
 def test_ospf_on_an_edge_is_wrong_layer() -> None:
-    raw: dict[str, Any] = {"segments": [_segment(0, ospf=_areas([1]))]}
+    raw = _edge_module(_segment(0, "edge", ospf=_areas([1])))
     found = violations(DS, raw, EDGE, stored=ABSENT)
     assert _rules(found) == ["wrong_layer"]
-    assert violations(DS, raw, PROFILE, stored=ABSENT) == ()
+    profile = _ds(profile_areas={0: [1]})
+    assert violations(DS, profile, PROFILE, stored=ABSENT) == ()
 
 
 def test_a_field_is_misplaced_only_on_the_other_layer() -> None:
