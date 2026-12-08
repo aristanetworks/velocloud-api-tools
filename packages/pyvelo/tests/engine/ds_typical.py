@@ -290,6 +290,11 @@ class _Build:
         if self.layer == "profile":
             held = cast("Raw", copy_json((self.base or {}).get("models", {})))
             doc["models"] = {**held, block_key(self.family): self.block()}
+            if chance(self.rng, 0.5):
+                doc["fips"] = {"enabled": chance(self.rng, 0.3)}
+            if chance(self.rng, 0.5):
+                seconds = self.rng.choice([60, 600, 3600])
+                doc["lldp"] = {"lldpSummarySeconds": seconds}
             return doc
         doc["routedInterfaces"] = self.lag_members(
             [self.routed(p) for p in self.routed_ports()]
@@ -411,7 +416,8 @@ class _Build:
         held = self.plan.areas[self.segment_of(number)]
         ospf["enabled"] = bool(held) and chance(self.rng, 0.7)
         if ospf["enabled"]:
-            ospf["area"] = [self.rng.choice(held)]
+            area = self.rng.choice(held)
+            ospf["area"] = area if chance(self.rng, 0.3) else [area]
         return ospf
 
     def subinterface(self, number: int, parent: int) -> Raw:
@@ -568,6 +574,8 @@ class _Build:
         bgp["filters"] = [f for f, _ in filters]
         keepalive = self.rng.choice([10, 30, 60])
         bgp.update({"keepalive": str(keepalive), "holdtime": str(keepalive * 3)})
+        if chance(self.rng, 0.5):
+            bgp["ASN"] = str(64512 + number)
         by_family = {
             family: [
                 cast("str", f["id"]) for f, kind in filters if kind in (family, None)

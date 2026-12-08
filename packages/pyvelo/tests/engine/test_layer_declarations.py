@@ -352,6 +352,14 @@ def _root(table: Table) -> None:
     table[root, "loopback_interfaces"] = [Layering("edge_only"), _default({}, ON_EDGE)]
     table[root, "routed_interfaces"] = [_default([], ON_EDGE)]
     table[root, "models"] = [Layering("profile_only"), _default({}, ON_PROFILE)]
+    table[root, "fips"] = [
+        Layering("profile_only"),
+        _default({"enabled": False}, ON_PROFILE),
+    ]
+    table[root, "lldp"] = [
+        Layering("profile_only"),
+        _default({"lldpSummarySeconds": 3600}, ON_PROFILE),
+    ]
     table[root, "ntp"] = [_default(NTP, ON_PROFILE)]
     table[root, "ntp_server"] = [_default(NTP_SERVER, ON_PROFILE)]
     table[root, "snmp"] = [_default(SNMP, ON_PROFILE)]

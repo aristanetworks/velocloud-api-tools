@@ -37,6 +37,7 @@ MODULE_TABLE: dict[str, tuple[Kind, str | None]] = {
     "atp_enabled": (INHERITABLE, "atp"),
     "stateful_firewall_enabled": (INHERITABLE, "stateful"),
     "security_features": (INHERITABLE, "atp"),
+    "etm": (INHERITABLE, None),
     "services": (INHERITABLE, None),
     "network_protection_settings": (INHERITABLE, "network_protection"),
     "network_protection_settings_v6": (INHERITABLE, "network_protection"),

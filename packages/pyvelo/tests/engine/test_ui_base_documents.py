@@ -5,13 +5,15 @@ import pytest
 from pyvelo.client.models.configuration.device_settings.root import (
     ModelLanInterfaces,
 )
+from pyvelo.client.models.configuration.device_settings.segment import SegmentBgp
 from pyvelo.engine import layers
 from pyvelo.engine.configuration import judge_save
 from pyvelo.engine.diff import diff
-from pyvelo.engine.document import Context, read_document
+from pyvelo.engine.document import Context, plan_edits, read_document
 from pyvelo.engine.json import Json
 from pyvelo.engine.paths import FieldStep, Path
 from pyvelo.engine.places import Scope
+from pyvelo.engine.records import DocumentError
 from pyvelo.engine.schema import (
     MODULE_ROOTS,
     List,
@@ -28,6 +30,8 @@ from ui_shape import Layer
 
 DS: Final = schema_of(MODULE_ROOTS["deviceSettings"])
 WAN: Final = schema_of(MODULE_ROOTS["WAN"])
+FIREWALL: Final = schema_of(MODULE_ROOTS["firewall"])
+GLOBAL: Final = "Global Segment"
 HA_INTERFACE: Final = Path((FieldStep("ha"), FieldStep("interface")))
 FAMILIES: Final[tuple[EdgeFamily, ...]] = ("edge6X0", "virtual", "edge7105g")
 
@@ -173,3 +177,130 @@ def test_ha_interface_is_not_checked_while_ha_is_disabled(family: EdgeFamily) ->
     assert [(f.rule, f.severity, f.path, f.data) for f in found] == [
         ("reference_unknown", "refusal", HA_INTERFACE, unknown)
     ]
+
+
+def _section(module: str, steps: tuple[str, ...]) -> tuple[Object, Json, Json]:
+    root = schema_of(MODULE_ROOTS[module])
+    held = ui_profile(release="7.0.1.1")[module]
+    node: Node = root
+    value: Any = held
+    for step in steps:
+        obj = _object(node, value)
+        assert obj is not None
+        field = obj.by_key(step)
+        assert field is not None, step
+        node, value = field.node, value[step]
+    return root, held, _stated(node, value, "profile")
+
+
+def _nested(steps: tuple[str, ...], leaf: Json) -> Json:
+    for step in reversed(steps):
+        leaf = {step: leaf}
+    return leaf
+
+
+SECTIONS: Final = [
+    pytest.param("deviceSettings", ("fips",), id="fips"),
+    pytest.param("deviceSettings", ("lldp",), id="lldp"),
+    pytest.param("firewall", ("etm",), id="etm"),
+]
+
+
+@pytest.mark.parametrize(("module", "steps"), SECTIONS)
+def test_a_base_profile_section_restated_is_accepted(
+    module: str, steps: tuple[str, ...]
+) -> None:
+    root, held, stated = _section(module, steps)
+    _restated(root, Scope("profile", module), held, _nested(steps, stated))
+
+
+def test_the_base_global_segment_bgp_restated_is_accepted() -> None:
+    held = ui_profile(release="7.0.1.1")["deviceSettings"]
+    (entry,) = [s for s in held["segments"] if s["segment"]["name"] == GLOBAL]
+    assert "asn" in entry["bgp"]
+    stated = _stated(schema_of(SegmentBgp), entry["bgp"], "profile")
+    document: Json = {"segments": {GLOBAL: {"bgp": stated}}}
+    _restated(DS, Scope("profile", "deviceSettings"), held, document)
+
+
+EDITS: Final = [
+    pytest.param(
+        "deviceSettings", {"fips": {"enabled": True}}, ("fips", "enabled"), id="fips"
+    ),
+    pytest.param(
+        "deviceSettings",
+        {"lldp": {"lldp_summary_seconds": 60}},
+        ("lldp", "lldpSummarySeconds"),
+        id="lldp",
+    ),
+    pytest.param("firewall", {"etm": {"enabled": True}}, ("etm", "enabled"), id="etm"),
+    pytest.param(
+        "firewall",
+        {"etm": {"security_features": {"idps_enabled": True}}},
+        ("etm", "securityFeatures", "idpsEnabled"),
+        id="etm-security-features",
+    ),
+]
+
+
+@pytest.mark.parametrize(("module", "document", "wires"), EDITS)
+def test_an_edit_to_a_modelled_profile_key_plans_a_write(
+    module: str, document: Json, wires: tuple[str, ...]
+) -> None:
+    root = schema_of(MODULE_ROOTS[module])
+    held = ui_profile(release="7.0.1.1")[module]
+    scope = Scope("profile", module)
+    reading = read_document(root, document, held, ctx=Context(scope))
+    (edit,) = plan_edits(root, held, reading, scope)
+    assert edit.path == Path(tuple(FieldStep(w) for w in wires))
+
+
+def test_an_edit_to_the_stub_asn_writes_the_asn_the_edge_reads() -> None:
+    held = ui_profile(release="7.0.1.1")["deviceSettings"]
+    scope = Scope("profile", "deviceSettings")
+    document: Json = {"segments": {GLOBAL: {"bgp": {"asn": "65000"}}}}
+    reading = read_document(DS, document, held, ctx=Context(scope))
+    assert plan_edits(DS, held, reading, scope) != ()
+    value: Any = reading.value
+    (entry,) = [s for s in value["segments"] if s["segment"]["name"] == GLOBAL]
+    assert entry["bgp"]["ASN"] == "65000"
+    assert "asn" not in entry["bgp"]
+
+
+def test_an_edge_document_stating_fips_is_refused() -> None:
+    held = ui_edge("edge6X0", release="7.0.1.1")["deviceSettings"]
+    with pytest.raises(DocumentError) as raised:
+        _ = read_document(
+            DS,
+            {"fips": {"enabled": True}},
+            held,
+            ctx=Context(Scope("edge", "deviceSettings")),
+        )
+    assert raised.value.rule == "layer"
+
+
+def _with_area(area: Json) -> Json:
+    held = ui_edge("edge6X0", release="7.0.1.1")["deviceSettings"]
+    for row in held["routedInterfaces"]:
+        if row["name"] == "GE3":
+            row["ospf"] = {**row["ospf"], "enabled": True, "area": area}
+    return held
+
+
+def _area_edits(stored: Json, area: Json) -> tuple[object, ...]:
+    scope = Scope("edge", "deviceSettings")
+    document: Json = {"routedInterfaces": {"GE3": {"ospf": {"area": area}}}}
+    reading = read_document(DS, document, stored, ctx=Context(scope))
+    return plan_edits(DS, stored, reading, scope)
+
+
+@pytest.mark.parametrize(("stored", "stated"), [(5, [5]), ([5], 5), (0, []), ("", 0)])
+def test_the_scalar_and_list_forms_of_one_area_are_one_value(
+    stored: Json, stated: Json
+) -> None:
+    assert _area_edits(_with_area(stored), stated) == ()
+
+
+@pytest.mark.parametrize("stated", [6, [6]])
+def test_an_edit_to_a_scalar_area_plans_a_write(stated: Json) -> None:
+    assert _area_edits(_with_area(5), stated) != ()

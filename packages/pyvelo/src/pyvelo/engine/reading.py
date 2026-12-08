@@ -465,19 +465,29 @@ def _reading_of(stmt: Statement, node: Node) -> Fields:
     return found
 
 
+def _placed(
+    wire: str, key: str | None, held: dict[str, Json], out: Json | Absent
+) -> tuple[tuple[str, Json | Absent], ...]:
+    """Where *out* goes: a changed value under another spelling moves to *wire*."""
+    if isinstance(out, Absent):
+        return () if key is None else ((key, out),)
+    if key is None:
+        return ((wire, out),)
+    if held[key] is out:
+        return ()
+    if key == wire or same_json(held[key], out):
+        return ((key, out),)
+    return ((key, ABSENT), (wire, out))
+
+
 def _assembled(
     obj: Object, held: dict[str, Json], outcomes: dict[str, _Outcome]
 ) -> dict[str, Json] | None:
     changes: list[tuple[str, Json | Absent]] = []
     for wire, out in outcomes.items():
-        if isinstance(out, _Keep):
-            continue
-        key = obj.by_wire_or_key[wire].held_key(held)
-        if isinstance(out, Absent):
-            if key is not None:
-                changes.append((key, out))
-        elif key is None or held[key] is not out:
-            changes.append((wire if key is None else key, out))
+        if not isinstance(out, _Keep):
+            key = obj.by_wire_or_key[wire].held_key(held)
+            changes.extend(_placed(wire, key, held, out))
     if not changes:
         return None
     result = {key: copy_json(value) for key, value in held.items()}

@@ -7,6 +7,7 @@ from enum import Enum
 from functools import cache
 from typing import Literal, cast, get_args, get_origin
 
+from pyvelo.engine.annotations import Equivalent
 from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict, is_list, same_json
 from pyvelo.engine.schema import (
     Field,
@@ -185,6 +186,13 @@ def _wires(node: Object) -> dict[str, Field]:
     return {f.wire: f for f in node.fields}
 
 
+def _field_conforms(field: Field, value: Json) -> bool:
+    if conforms(field.node, value):
+        return True
+    equivalent = field.annotation(Equivalent)
+    return equivalent is not None and conforms(field.node, equivalent.canon(value))
+
+
 def _conforms_object(node: Object, value: Json) -> bool:
     if not is_dict(value):
         return False
@@ -193,7 +201,7 @@ def _conforms_object(node: Object, value: Json) -> bool:
         if key.startswith(("__extra_", "__added_")):
             continue
         f = wires.get(key)
-        if f is None or not ((item is None and f.nullable) or conforms(f.node, item)):
+        if f is None or not ((item is None and f.nullable) or _field_conforms(f, item)):
             return False
     return all(f.wire in value for f in node.fields if f.required)
 

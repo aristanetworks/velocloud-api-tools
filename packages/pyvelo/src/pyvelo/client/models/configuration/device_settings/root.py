@@ -339,6 +339,14 @@ class EdgeWirelessLinkManagement(VcoModel):
     limit_control_traffic_frequency: bool = False
 
 
+class FipsSettings(VcoModel):
+    enabled: bool = False
+
+
+class LldpSettings(VcoModel):
+    lldp_summary_seconds: int = 3600
+
+
 class ModelLanInterfaces(VcoModel):
     interfaces: Annotated[
         list[SerializeAsAny[LanInterface]],
@@ -534,6 +542,18 @@ class DeviceSettingsData(VcoModel):
         _INHERITS_OR_NULL,
         WireOmit.EDGE,
         rules.Default({"limitControlTrafficFrequency": False}, ON_PROFILE),
+    ] = MISSING
+    fips: Annotated[
+        FipsSettings | MISSING,
+        WireOmit.OTHER_LAYER,
+        rules.Layering("profile_only"),
+        rules.Default({"enabled": False}, ON_PROFILE),
+    ] = MISSING
+    lldp: Annotated[
+        LldpSettings | MISSING,
+        WireOmit.OTHER_LAYER,
+        rules.Layering("profile_only"),
+        rules.Default({"lldpSummarySeconds": 3600}, ON_PROFILE),
     ] = MISSING
 
     def get_segment(
