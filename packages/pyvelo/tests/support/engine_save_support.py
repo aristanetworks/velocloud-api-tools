@@ -4,12 +4,12 @@ from collections.abc import Sequence
 from typing import Any, Final, NamedTuple, cast
 
 import hub_helpers
+import ui_bases
 from hub_helpers import CLUSTER, HUB_A, HUB_B
 from hub_state import hub_pipeline, hub_profile_state, profile_hub_rows
 from pydantic import MISSING
 from pyvelo.client.engine_save import plan_configuration_document
 from pyvelo.client.hub_reads import BACKHAUL_REF
-from pyvelo.client.models.configuration.profile_segments import segment_template
 from pyvelo.client.plan_send import (
     ConfigurationPlan,
     ModuleTarget,
@@ -39,6 +39,7 @@ from segment_helpers import (
     profile_rows,
     qos_entry,
 )
+from ui_shape import Layer
 
 EDGE_ID: Final = 7
 EDGE_CONFIG: Final = 50
@@ -142,32 +143,35 @@ def rule_id(letter: str) -> str:
 
 
 def firewall_rule(name: str, letter: str, action: str = "allow") -> dict[str, Any]:
-    return {
-        "name": name,
-        "action": {"allow_or_deny": action},
-        "match": {},
-        "ruleLogicalId": rule_id(letter),
-    }
-
-
-def qos_rule(name: str, letter: str) -> dict[str, Any]:
-    rule = segment_template("QOS")["rules"][0]
-    rule["name"] = name
+    rule = ui_bases.ui_rule("firewall", "outbound", name)
+    rule["match"].update(proto=-1, dport_low=-1, dport_high=-1)
+    rule["action"] = {"allow_or_deny": action}
     rule["ruleLogicalId"] = rule_id(letter)
     return rule
 
 
-def firewall_global() -> dict[str, Any]:
-    return {
-        "segment": descriptor(GLOBAL),
-        "outbound": [firewall_rule("a", "a"), firewall_rule("b", "b")],
-    }
+def qos_rule(name: str, letter: str) -> dict[str, Any]:
+    rule = ui_bases.ui_rule("QOS", "rules", name)
+    rule["ruleLogicalId"] = rule_id(letter)
+    return rule
+
+
+def firewall_global(layer: Layer = "profile") -> dict[str, Any]:
+    entry = ui_bases.ui_segment_entry("firewall", descriptor(GLOBAL), layer=layer)
+    entry["outbound"] = [firewall_rule("a", "a"), firewall_rule("b", "b")]
+    return entry
 
 
 def qos_global(*more: dict[str, Any]) -> dict[str, Any]:
     return qos_entry(
         GLOBAL, rules=[qos_rule("voice", "c"), qos_rule("web", "d"), *more]
     )
+
+
+def edge_qos_global(*more: dict[str, Any]) -> dict[str, Any]:
+    entry = ui_bases.ui_segment_entry("QOS", descriptor(GLOBAL), layer="edge")
+    entry["rules"] = [qos_rule("voice", "c"), qos_rule("web", "d"), *more]
+    return entry
 
 
 def world(  # noqa: PLR0913 (what a test varies of the profile and the edge)
@@ -205,18 +209,22 @@ def world(  # noqa: PLR0913 (what a test varies of the profile and the edge)
             "modules": [
                 make_module_json(
                     "firewall",
-                    {
-                        "segments": [firewall_global()]
+                    ui_bases.ui_module(
+                        "firewall",
+                        [firewall_global("edge")]
                         if edge_firewall is None
-                        else edge_firewall
-                    },
+                        else edge_firewall,
+                        layer="edge",
+                    ),
                     module_id=EDGE_FW_ID,
                     configuration_id=EDGE_CONFIG,
                     version="e1",
                 ),
                 make_module_json(
                     "QOS",
-                    {"segments": [qos_global(*qos_rules)]},
+                    ui_bases.ui_module(
+                        "QOS", [edge_qos_global(*qos_rules)], layer="edge"
+                    ),
                     module_id=EDGE_QOS_ID,
                     configuration_id=EDGE_CONFIG,
                     version="e2",

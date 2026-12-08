@@ -1,6 +1,7 @@
 import itertools
 from typing import cast
 
+import ui_bases
 from pyvelo.client.models.configuration import FirewallData, QosData
 from pyvelo.engine.document import Context, nest, read_document, target
 from pyvelo.engine.json import Absent, Json, copy_json, is_dict
@@ -8,7 +9,6 @@ from pyvelo.engine.pairing import item_step
 from pyvelo.engine.paths import AtStep, FieldStep, Path
 from pyvelo.engine.places import Place, Scope, field_place, item_place, root_place
 from pyvelo.engine.schema import Object, schema_of
-from pyvelo.engine.segments import template_entry
 from pyvelo.engine.templates import template_for
 
 QOS = schema_of(QosData)
@@ -21,17 +21,13 @@ EDGE_FW = Scope(layer="edge", module="firewall")
 
 def _segment(*rules: dict[str, Json]) -> dict[str, Json]:
     descriptor: dict[str, Json] = {"segmentId": 0, "name": "Global Segment"}
-    held = template_entry("QOS", descriptor)
-    defaults = held.get("defaults") if is_dict(held) else None
-    return {
-        "segment": descriptor,
-        "rules": list(rules),
-        "defaults": copy_json(defaults),
-    }
+    entry = ui_bases.ui_segment_entry("QOS", descriptor)
+    entry["rules"] = list(rules)
+    return entry
 
 
 def qos(*rules: dict[str, Json]) -> Json:
-    return {"segments": [_segment(*rules)]}
+    return ui_bases.ui_module("QOS", [_segment(*rules)])
 
 
 def _rules_path() -> Path:

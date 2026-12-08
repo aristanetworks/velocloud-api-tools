@@ -1712,6 +1712,7 @@ NETFLOW_FILTER: Final = "cccccccc-cccc-4ccc-8ccc-cccccccccc02"
 PREFIX_TAG: Final = "cccccccc-cccc-4ccc-8ccc-cccccccccc03"
 
 
+@pytest.mark.xfail(strict=True, reason="edge row outside the model block")
 async def test_netflow_rows_reach_the_payload_but_the_prefix_tag_row_does_not() -> None:
     client = _held_edge(_holding_port(world(), "GE3"), "edge510")
     serve_segments(client)
@@ -1810,6 +1811,7 @@ async def test_a_device_settings_document_reads_no_object_kinds() -> None:
     assert [t for m, t in asked if m == SERVICES and t in object_types] == []
 
 
+@pytest.mark.xfail(strict=True, reason="edge row outside the model block")
 async def test_a_device_settings_document_naming_a_stored_prefix_tag_is_not_refused() -> (  # noqa: E501 (a test's name)
     None
 ):

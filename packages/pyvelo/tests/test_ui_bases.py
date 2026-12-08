@@ -13,7 +13,9 @@ from segment_helpers import GLOBAL, VOICE, descriptor
 from ui_bases import (
     EdgeFamily,
     ui_edge,
+    ui_module,
     ui_profile,
+    ui_rule,
     ui_segment_entry,
 )
 from ui_shape import Layer, key_table, shape_gaps
@@ -95,6 +97,29 @@ def test_profile_segments_follow_the_given_descriptors() -> None:
     profile = ui_profile(given)
     for module in ("deviceSettings", "QOS", "firewall"):
         assert [e["segment"] for e in profile[module]["segments"]] == given
+
+
+def test_ui_module_replaces_only_segments() -> None:
+    marker = {"segment": descriptor(GLOBAL), "outbound": []}
+    built = ui_module("firewall", [marker])
+    base = ui_profile()["firewall"]
+    assert built["segments"] == [marker]
+    assert {k: v for k, v in built.items() if k != "segments"} == {
+        k: v for k, v in base.items() if k != "segments"
+    }
+
+
+def test_ui_rule_takes_the_callers_name() -> None:
+    assert ui_rule("firewall", "outbound", "r1")["name"] == "r1"
+
+
+def test_ui_module_and_rule_return_independent_copies() -> None:
+    module = ui_module("QOS")
+    module["segments"].clear()
+    assert ui_module("QOS")["segments"]
+    rule = ui_rule("QOS", "rules", "r1")
+    rule["match"]["changed"] = True
+    assert "changed" not in ui_rule("QOS", "rules", "r1")["match"]
 
 
 def test_unknown_release_is_refused() -> None:

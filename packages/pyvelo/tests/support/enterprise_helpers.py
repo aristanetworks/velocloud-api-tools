@@ -1,6 +1,7 @@
 import uuid
 from typing import Any, Final
 
+import ui_bases
 from hub_helpers import ds_with_vpn
 from pyvelo.client.plan_send import SavePlan
 from pyvelo.client.schemas import NetworkSegment
@@ -8,7 +9,8 @@ from pyvelo.client.schemas.enterprise import InsertEnterpriseService
 from pyvelo.engine.json import Json
 from pyvelo.testing import MockVcoClient, make_module_json, network_segment_wire
 from refs_helpers import dns, segment_row
-from segment_helpers import GLOBAL, GUEST, firewall_entry, qos_entry
+from segment_helpers import GLOBAL, GUEST, descriptor, firewall_entry, qos_entry
+from ui_shape import Layer
 
 P1: Final = 100
 P2: Final = 200
@@ -32,8 +34,10 @@ def _segment_rows(config: int, entries: list[dict[str, Any]]) -> dict[str, Any]:
     return {"deviceSettings:segment": rows[0] if len(rows) == 1 else rows}
 
 
-def _profile(config: int, name: str, ds: list[dict[str, Any]]) -> dict[str, Any]:
-    data = {"lan": {"networks": [], "interfaces": []}, "segments": ds}
+def _profile(
+    config: int, name: str, ds: list[dict[str, Any]], layer: Layer = "profile"
+) -> dict[str, Any]:
+    data = ui_bases.ui_module("deviceSettings", ds, layer=layer)
     return {
         "id": config,
         "name": name,
@@ -48,13 +52,13 @@ def _profile(config: int, name: str, ds: list[dict[str, Any]]) -> dict[str, Any]
             ),
             make_module_json(
                 "QOS",
-                {"segments": [qos_entry(GLOBAL)]},
+                ui_bases.ui_module("QOS", [qos_entry(GLOBAL)]),
                 module_id=config + 11,
                 configuration_id=config,
             ),
             make_module_json(
                 "firewall",
-                {"segments": [firewall_entry(GLOBAL)]},
+                ui_bases.ui_module("firewall", [firewall_entry(GLOBAL)]),
                 module_id=config + 12,
                 configuration_id=config,
             ),
@@ -102,9 +106,11 @@ def add_edge_configuration(
     client: MockVcoClient, edge_id: int, config: int, profile: int
 ) -> None:
     client.store.add_edge(edge_id, logical_id=str(uuid.UUID(int=edge_id)), name="Hub")
-    entry = ds_with_vpn(GLOBAL)
+    entry = ui_bases.ui_segment_entry(
+        "deviceSettings", descriptor(GLOBAL), layer="edge"
+    )
     entry["dns"] = dns()
-    held = _profile(config, "Edge Specific Profile", [entry])
+    held = _profile(config, "Edge Specific Profile", [entry], layer="edge")
     held["modules"] = held["modules"][:1]
     client.store.add_configuration(held)
     client.store.add_stack(config, profile, edge_id=edge_id)

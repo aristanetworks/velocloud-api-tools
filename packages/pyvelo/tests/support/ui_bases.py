@@ -84,3 +84,35 @@ def ui_segment_entry(
     """The segment entry of *module* for *descriptor*, from the base of *layer*."""
     base = _read(release, "profile" if layer == "profile" else f"edge-{family}")
     return _entry_for(base[module]["segments"], descriptor)
+
+
+def ui_module(
+    module: str,
+    segments: Sequence[Mapping[str, Any]] | None = None,
+    *,
+    layer: Layer = "profile",
+    family: EdgeFamily = "edge6X0",
+    release: Release = DEFAULT_RELEASE,
+) -> dict[str, Any]:
+    """The module data of the base of *layer*, holding the given *segments* if any."""
+    base = _read(release, "profile" if layer == "profile" else f"edge-{family}")
+    data = copy.deepcopy(base[module])
+    if segments is not None:
+        data["segments"] = copy.deepcopy(list(segments))
+    return data
+
+
+def ui_rule(
+    module: str,
+    key: str,
+    name: str,
+    *,
+    layer: Layer = "profile",
+    family: EdgeFamily = "edge6X0",
+) -> dict[str, Any]:
+    """A copy of the first rule in the global segment's *key* list, named *name*."""
+    base = _read(DEFAULT_RELEASE, "profile" if layer == "profile" else f"edge-{family}")
+    (entry,) = [e for e in base[module]["segments"] if _is_global(e)]
+    rule = copy.deepcopy(entry[key][0])
+    rule["name"] = name
+    return rule

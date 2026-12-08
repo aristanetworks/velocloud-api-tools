@@ -136,6 +136,15 @@ def ds_entry(segment: Segment) -> dict[str, Any]:
 _ONE_ROW_PER_ENTRY: Final[dict[str, Any]] = {}
 
 
+def _ds_root(
+    ds: list[dict[str, Any]], networks: list[dict[str, Any]] | None
+) -> dict[str, Any]:
+    root = ui_bases.ui_module("deviceSettings", ds)
+    if networks is not None:
+        root["lan"]["networks"] = copy.deepcopy(networks)
+    return root
+
+
 def profile_rows(  # noqa: PLR0913 (existing: split it when it next changes)
     ds: list[dict[str, Any]],
     qos: list[dict[str, Any]],
@@ -172,24 +181,21 @@ def profile_rows(  # noqa: PLR0913 (existing: split it when it next changes)
     return [
         make_module_json(
             "deviceSettings",
-            {
-                "lan": {"networks": copy.deepcopy(networks or []), "interfaces": []},
-                "segments": copy.deepcopy(ds),
-            },
+            _ds_root(ds, networks),
             module_id=DS_ID,
             configuration_id=CONFIG,
             refs=copy.deepcopy(refs),
         ),
         make_module_json(
             "QOS",
-            {"segments": copy.deepcopy(qos)},
+            ui_bases.ui_module("QOS", qos),
             module_id=QOS_ID,
             configuration_id=CONFIG,
             refs=copy.deepcopy(qos_refs),
         ),
         make_module_json(
             "firewall",
-            {"segments": copy.deepcopy(firewall)},
+            ui_bases.ui_module("firewall", firewall),
             module_id=FW_ID,
             configuration_id=CONFIG,
         ),
