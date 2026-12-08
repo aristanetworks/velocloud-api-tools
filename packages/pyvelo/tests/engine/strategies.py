@@ -97,6 +97,7 @@ from pyvelo.engine.secrets import (
     is_secret,
     reference,
 )
+from pyvelo.engine.segment_ids import entry_segment
 from pyvelo.engine.stated import StatedPlaces
 from pyvelo.engine.templates import (
     TABLE,
@@ -453,7 +454,7 @@ def _with_segment_id(index: int, entry: Json) -> Json:
     segment = entry.get("segment") if is_dict(entry) else None
     if not is_dict(entry) or not is_dict(segment):
         return entry
-    if type(segment.get("segmentId")) is int:
+    if entry_segment(entry) is not None:
         return entry
     return {**entry, "segment": {**segment, "segmentId": index}}
 
