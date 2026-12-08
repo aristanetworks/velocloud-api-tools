@@ -838,6 +838,7 @@ class Reader:
     building: int = 0
     index: OwnedIndex | None = None
     exact_lists: set[Path] = field(default_factory=set[Path])
+    operation_lists: set[Path] = field(default_factory=set[Path])
     left: dict[Path, list[Json]] = field(default_factory=dict[Path, list[Json]])
     rebuilds: dict[Path, Json] = field(default_factory=dict[Path, Json])
     items: ItemNames = NO_ITEMS
@@ -932,13 +933,13 @@ class Reader:
         switched = self.switched(within, stated)
         for named in obj.fields:
             held = named.held_value(within.held)
+            if isinstance(held, Absent):
+                continue
             there = field_place(place, named)
-            if not (
-                named.wire in stated
-                or named.wire in flags
+            kept = (
+                named.wire in flags
                 or is_new_item_id(named)
                 or fixed_record(named) is not None
-                or isinstance(held, Absent)
                 or export.unstatable_null(named, held, self.scope)
                 or there.path in self.as_stored
                 or layers.refused_at(there, self.scope) is not None
@@ -946,7 +947,11 @@ class Reader:
                     switched is not None
                     and section_off(named, (obj, switched[-1]), switched, self.scope)
                 )
-            ):
+            )
+            if named.wire in stated:
+                if kept and isinstance(stated[named.wire][1], Items):
+                    self.operation_lists.add(there.path)
+            elif not kept:
                 found = self.fallen_back(within, named, there, held, stated)
                 if found is not None:
                     result[named.wire] = (named, found)
@@ -2376,10 +2381,10 @@ class _Items:
 
     @property
     def exact(self) -> bool:
+        path = self.here.path
         return (
-            self.reader.completes(self.here.path)
-            or self.here.path in self.reader.exact_lists
-        )
+            self.reader.completes(path) and path not in self.reader.operation_lists
+        ) or path in self.reader.exact_lists
 
     def reach_owned(self) -> None:
         if not self.reader.owns or self.whole:

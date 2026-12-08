@@ -1240,6 +1240,8 @@ def test_c8c_the_earlier_level_holds_outside_the_later(case: Pair) -> None:
     if not _idempotent(reading):
         event("the earlier level is not idempotent")
         return
+    if _complete(q):
+        event("the later level is complete, so it owns every place")
     earlier = _reading(root, ctx, p, s)
     between = None if earlier is None else earlier.value
     judged()
@@ -1317,6 +1319,8 @@ def test_c8d_nothing_else_changes(case: Pair) -> None:
         return
     earlier = _reading(root, ctx, p, s)
     between = None if earlier is None else earlier.value
+    if _complete(q):
+        event("the later level is complete, so it owns every place")
     judged()
     held = stated(root, p, s, ctx.scope) | stated(root, q, s, ctx.scope)
     outside = c8d_outside(root, ctx.scope, (p, q), (s, between, t))
@@ -1668,3 +1672,23 @@ def test_a_patch_over_a_complete_level_stays_complete() -> None:
 def test_a_complete_document_composed_with_itself_is_itself() -> None:
     p: Json = {"_form": "complete", "service_rate_limit": {"input_type": "rate"}}
     assert compose(QOS, p, p) == p
+
+
+def test_item_operations_under_a_kept_section_compose_as_applied_in_turn() -> None:
+    root = schema_of(DeviceSettingsData)
+    scope = Scope("profile", "deviceSettings")
+    filters: list[Json] = [
+        {"id": f"00000000-0000-4000-9000-00000000000{n}", "name": f"F{n}", "rules": []}
+        for n in range(2)
+    ]
+    segment: Json = {"segmentId": 0, "name": "Global Segment", "type": "REGULAR"}
+    bgp: Json = {"enabled": False, "filters": filters}
+    s: Json = {"segments": [{"segment": segment, "bgp": bgp}]}
+    p: Json = {"_form": "complete", "segments": {"Global Segment": {}}}
+    q: Json = {
+        "segments": {"Global Segment": {"bgp": {"filters": {"F0": {"rules": []}}}}}
+    }
+    ctx = Context(scope)
+    in_turn = target(root, q, target(root, p, s, ctx=ctx), ctx=ctx)
+    composed = target(root, compose(root, p, q), s, ctx=ctx)
+    assert composed == in_turn

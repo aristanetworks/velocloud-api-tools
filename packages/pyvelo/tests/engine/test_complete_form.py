@@ -101,6 +101,7 @@ def _sla_owner() -> Object:
 
 EDGE_DS = Scope(layer="edge", module="deviceSettings")
 PROFILE_DS = Scope(layer="profile", module="deviceSettings")
+ROOT_DS = schema_of(DeviceSettingsData)
 
 
 @pytest.mark.parametrize(
@@ -433,3 +434,58 @@ def test_a_left_out_zscaler_config_on_an_edge_inherits_the_profiles(
     zscaler = after["zscaler"]
     assert is_dict(zscaler)
     assert zscaler["config"] == {**ZSCALER, "override": False, "cloud": "a"}
+
+
+GLOBAL_SEGMENT: Json = {"segmentId": 0, "name": "Global Segment", "type": "REGULAR"}
+FILTER_IDS = (
+    "00000000-0000-4000-9000-0000000000f0",
+    "00000000-0000-4000-9000-0000000000f1",
+)
+
+
+def _bgp_stored(*, enabled: bool) -> Json:
+    filters: list[Json] = [
+        {"id": ident, "name": f"F{index}", "rules": []}
+        for index, ident in enumerate(FILTER_IDS)
+    ]
+    bgp: Json = {"enabled": enabled, "filters": filters}
+    return {"segments": [{"segment": GLOBAL_SEGMENT, "bgp": bgp}]}
+
+
+def _filter_names(value: Json) -> list[Json]:
+    bgp = _segment(cast("dict[str, Json]", value))["bgp"]
+    assert is_dict(bgp)
+    filters = bgp["filters"]
+    assert is_list(filters)
+    return [f["name"] for f in filters if is_dict(f)]
+
+
+def _bgp_document(filters: Json, **held: Json) -> Json:
+    bgp: Json = {**held, "filters": filters}
+    segment: Json = {"segment": {"segment_id": 0}, "bgp": bgp}
+    return {"_form": "complete", "segments": [segment]}
+
+
+@pytest.mark.parametrize(
+    ("filters", "expected"),
+    [({"F0": {}}, ["F0", "F1"]), ([{"name": "F0"}], ["F0"])],
+    ids=["item_operations", "plain_list"],
+)
+def test_a_list_kept_as_stored_reads_item_operations_over_it_and_a_plain_list_exactly(
+    filters: Json, expected: list[Json]
+) -> None:
+    stored = _bgp_stored(enabled=False)
+    value = target(ROOT_DS, _bgp_document(filters), stored, ctx=Context(PROFILE_DS))
+    assert _filter_names(value) == expected
+
+
+@pytest.mark.parametrize(
+    "filters", [{"F0": {}}, [{"name": "F0"}]], ids=["item_operations", "plain_list"]
+)
+def test_a_list_left_out_as_its_default_reads_either_form_exactly(
+    filters: Json,
+) -> None:
+    stored = _bgp_stored(enabled=True)
+    document = _bgp_document(filters, enabled=True)
+    value = target(ROOT_DS, document, stored, ctx=Context(PROFILE_DS))
+    assert _filter_names(value) == ["F0"]
