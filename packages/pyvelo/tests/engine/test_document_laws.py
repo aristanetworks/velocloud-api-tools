@@ -13,6 +13,7 @@ from pyvelo.client.models.configuration.device_settings.segment import (
 )
 from pyvelo.client.models.configuration.profile_segments import segment_template
 from pyvelo.engine import layers
+from pyvelo.engine.annotations import NewItemId
 from pyvelo.engine.diff import Add, Edit, Locator, Remove, Set, apply, place_at
 from pyvelo.engine.document import (
     Context,
@@ -35,11 +36,12 @@ from pyvelo.engine.json import (
 )
 from pyvelo.engine.normalize import (
     default_of,
+    fixed_record,
     is_dead,
     is_owned,
     new_item_id_field,
 )
-from pyvelo.engine.pairing import index_of, item_step, key_fields
+from pyvelo.engine.pairing import index_of, item_step, key_fields, value_at
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path, Step
 from pyvelo.engine.places import (
     Layer,
@@ -782,52 +784,7 @@ def test_c10_the_export_plans_nothing(case: OneCase) -> None:
     assert plan_edits(root, s, reading, ctx.scope) == ()
 
 
-type _Stated = tuple[dict[str, Json], str]
-
-
-def _stated_places(document: Json) -> Iterator[_Stated]:
-    if is_dict(document):
-        for key, value in document.items():
-            if key != "_form":
-                yield document, key
-                yield from _stated_places(value)
-    elif is_list(document):
-        for value in document:
-            yield from _stated_places(value)
-
-
-def _without(document: Json, chosen: _Stated) -> Json:
-    holder, key = chosen
-    if is_dict(document) and holder is document:
-        return {k: v for k, v in document.items() if k != key}
-    if is_dict(document):
-        return {k: _without(v, chosen) for k, v in document.items()}
-    if is_list(document):
-        return [_without(v, chosen) for v in document]
-    return document
-
-
-@PROPERTY_SETTINGS
-@given(cases_of_one(), st.randoms(use_true_random=False))
-def test_c12_the_export_states_nothing_that_reads_the_same_left_out(
-    case: OneCase, rng: random.Random
-) -> None:
-    root, ctx, s = case
-    document = named(root, s, ctx.scope)
-    whole = target(root, document, s, ctx=ctx)
-    places = list(_stated_places(document))
-    assume(places)
-    judged()
-    for chosen in rng.sample(places, min(20, len(places))):
-        try:
-            left = target(root, _without(document, chosen), s, ctx=ctx)
-        except DocumentError as error:
-            event(f"left out place refused: {error.rule}")
-            continue
-        assert not same_json(left, whole), chosen[1]
-
-
-type _LeftOut = tuple[dict[str, Json], str, Object, Field, Value]
+type _LeftOut = tuple[dict[str, Json], str, Object, Field, Value, Path]
 
 
 def _keys_of(place: Place) -> tuple[Field, ...]:
@@ -840,7 +797,7 @@ def _stated_fields(
     scope: Scope,
     keys: tuple[Field, ...] = (),
     template: Value = ABSENT,
-) -> Iterator[_LeftOut]:
+) -> Iterator[tuple[_LeftOut, bool]]:
     objects = node_objects(place.node)
     if is_dict(document) and len(objects) == 1:
         obj = objects[0]
@@ -856,24 +813,53 @@ def _stated_fields(
             there = field_place(at, found)
             chosen = variant(there, value) if is_dict(value) else None
             if not (
-                isinstance(found.node, Object)
-                or (chosen is not None and isinstance(chosen.node, Object))
-                or any(found is k for k in keys)
+                any(found is k for k in keys)
                 or layers.is_marker(found)
                 or found in flags
                 or layers.refused_at(there, scope) is not None
             ):
-                yield document, key, obj, found, template
+                whole = isinstance(found.node, Object) or (
+                    chosen is not None and isinstance(chosen.node, Object)
+                )
+                yield (document, key, obj, found, template, there.path), whole
             yield from _stated_fields(there, value, scope, keys, below)
         return
     node = place.node
     if isinstance(node, List) and is_list(document):
         for index, item in enumerate(document):
-            at = item_place(place, AtStep(index))
+            at = item_place(place, item_step(place, document, index, scope))
             yield from _stated_fields(at, item, scope, _keys_of(place))
     elif isinstance(node, Map) and is_dict(document):
         for key, item in document.items():
             yield from _stated_fields(entry_place(place, key), item, scope)
+
+
+def _fallback_value(left: _LeftOut, scope: Scope) -> Value:
+    _, _, obj, found, template, _ = left
+    if found.annotation(NewItemId) is not None or fixed_record(found) is not None:
+        return ABSENT
+    fell = baseline(obj, found, template, scope)
+    return fell.value if fell.kind == "value" else ABSENT
+
+
+@PROPERTY_SETTINGS
+@given(cases_of_one())
+def test_c12_the_export_states_no_place_at_the_value_it_falls_back_to(
+    case: OneCase,
+) -> None:
+    root, ctx, s = case
+    document = named(root, s, ctx.scope)
+    places = [
+        (left[5], fell)
+        for left, _ in _stated_fields(root_place(root), document, ctx.scope)
+        if not isinstance(fell := _fallback_value(left, ctx.scope), Absent)
+    ]
+    assume(places)
+    whole = target(root, document, s, ctx=ctx)
+    judged()
+    for path, fell in places:
+        read = value_at(root, whole, path, scope=ctx.scope)
+        assert isinstance(read, Absent) or not same_json(read, fell), path
 
 
 @PROPERTY_SETTINGS
@@ -883,9 +869,13 @@ def test_c14_a_complete_document_is_refused_where_a_left_out_field_has_no_fallba
 ) -> None:
     root, ctx, s = case
     document = _complete_of(root, s, ctx.scope)
-    candidates = list(_stated_fields(root_place(root), document, ctx.scope))
+    candidates = [
+        left
+        for left, whole in _stated_fields(root_place(root), document, ctx.scope)
+        if not whole and fixed_record(left[3]) is None
+    ]
     assume(candidates)
-    holder, key, obj, left, template = rng.choice(candidates)
+    holder, key, obj, left, template, _ = rng.choice(candidates)
     del holder[key]
     expected = baseline(obj, left, template, ctx.scope).kind == "none"
     event(f"left out field refused: {expected}")

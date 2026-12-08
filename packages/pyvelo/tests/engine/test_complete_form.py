@@ -186,7 +186,7 @@ def _with_segment(stored: Json, **extra: Json) -> Json:
 
 COS_MAPPING: Json = {
     "transactional": {
-        "high": {"value": 20, "ratelimit": False},
+        "high": {"value": 21, "ratelimit": False},
         "normal": {"value": 7, "ratelimit": False},
         "low": {"value": 1, "ratelimit": False},
     }
@@ -222,6 +222,21 @@ def test_a_complete_document_with_an_added_item_applied_twice_changes_nothing() 
     twice = read_document(QOS, document, once, ctx=ctx)
     assert plan_edits(QOS, once, twice, PROFILE_QOS) == ()
     assert twice.value == once
+
+
+def test_an_added_interface_read_again_reads_its_sections_as_their_defaults() -> None:
+    root = schema_of(DeviceSettingsData)
+    stored: Json = {
+        "models": {"edge6X0": {"routedInterfaces": [{"name": "GE3", "segmentId": -1}]}}
+    }
+    document: Json = {
+        "_form": "complete",
+        "models": {"edge6X0": {"routed_interfaces": [{"name": "LAG0"}]}},
+    }
+    ctx = Context(PROFILE_DS)
+    once = target(root, document, stored, ctx=ctx)
+    twice = read_document(root, document, once, ctx=ctx)
+    assert plan_edits(root, once, twice, PROFILE_DS) == ()
 
 
 def test_a_merged_segment_keeps_the_ids_of_its_rules() -> None:

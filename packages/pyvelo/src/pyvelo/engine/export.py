@@ -35,7 +35,6 @@ from pyvelo.engine.places import (
     Place,
     Scope,
     entry_place,
-    field_place,
     item_place,
     object_children,
     root_place,
@@ -206,7 +205,9 @@ class _Within:
     template: Value
 
 
-def _reads_the_same(within: _Within, child: Place, shown: Json, scope: Scope) -> bool:
+def _reads_the_same(
+    within: _Within, child: Place, shown: Json, scope: Scope, held: _Held
+) -> bool:
     named = cast("Field", child.field)
     if (
         named.annotation(NewItemId) is not None
@@ -218,47 +219,14 @@ def _reads_the_same(within: _Within, child: Place, shown: Json, scope: Scope) ->
         return False
     stored = named.held_value(within.value)
     chosen = place_variant(child, stored) if is_dict(stored) else None
-    if chosen is not None and isinstance(chosen.node, Object):
+    if is_dict(stored) and chosen is not None and isinstance(chosen.node, Object):
+        given = (
+            named.held_value(within.template) if is_dict(within.template) else ABSENT
+        )
+        if found.kind == "value" and is_dict(found.value) and isinstance(given, Absent):
+            return _named(child, stored, scope, held, found.value) == {}
         return shown == {}
     return found.kind == "value" and same_json(stored, found.value)
-
-
-def _leaf_reads_the_same(within: _Within, steps: tuple[str, ...], scope: Scope) -> bool:
-    here, held, below = within.place, cast("Json", within.value), within.template
-    for index, step in enumerate(steps):
-        obj = here.node
-        found = obj.by_key(step) if isinstance(obj, Object) else None
-        if found is None or not is_dict(held):
-            return False
-        stored = found.held_value(held)
-        if index == len(steps) - 1:
-            if isinstance(stored, Absent):
-                return True
-            if found.annotation(NewItemId) is not None:
-                return False
-            fell = baseline(cast("Object", obj), found, below, scope)
-            return fell.kind == "value" and same_json(stored, fell.value)
-        objects = node_objects(found.node)
-        if len(objects) != 1:
-            return False
-        here = Place(field_place(here, found).path, objects[0], found)
-        held = {} if isinstance(stored, Absent) else stored
-        below = found.held_value(below) if is_dict(below) else ABSENT
-    return False
-
-
-def _kept_picks(
-    within: _Within, scope: Scope, giving: choices.Giving
-) -> choices.Giving:
-    picks = {
-        name: pick
-        for name, pick in giving.picks.items()
-        if name not in giving.sets
-        or not all(
-            _leaf_reads_the_same(within, steps, scope) for steps in giving.sets[name]
-        )
-    }
-    return replace(giving, picks=picks)
 
 
 def _named_list(
@@ -319,13 +287,13 @@ def _named_object(within: _Within, scope: Scope, held: _Held) -> Json:
             if (child.path in above and shown == {}) or (
                 child.path not in kept
                 and child.field.wire not in flags
-                and _reads_the_same(within, child, shown, scope)
+                and _reads_the_same(within, child, shown, scope, (kept, left))
             ):
                 continue
             out[child.field.attr] = shown
     for flag in inheriting_flags(place, node, value, scope):
         out[flag] = False
-    return choices.shown_with(node, out, _kept_picks(within, scope, giving))
+    return choices.shown_with(node, out, giving)
 
 
 def _named(

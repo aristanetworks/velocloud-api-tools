@@ -7,7 +7,7 @@ from pyvelo.core.identity import NetworkServiceIdentity, SegmentIdentity
 from pyvelo.engine.contracts import RowIds, RowPlan, plan_row
 from pyvelo.engine.derive import RowKey
 from pyvelo.engine.diff import Move, diff
-from pyvelo.engine.document import document
+from pyvelo.engine.document import document, plan_edits, read_document
 from pyvelo.engine.export import named
 from pyvelo.engine.facts import Facts, SegmentFact, ServiceFact
 from pyvelo.engine.json import Json, copy_json
@@ -308,6 +308,24 @@ def test_exported_provider_list_replays_without_dropping_associations(
     assert replay.rows.removed == frozenset()
     assert replay.edits == ()
     assert replay.payload == raw
+
+
+def test_a_complete_provider_list_naming_a_provider_keeps_its_stored_service() -> None:
+    stored = _stored(
+        "privateProviders", [{"ref": PRIVATE, "name": "First", "service": FIRST}]
+    )
+    doc: Json = {
+        "_form": "complete",
+        "segments": [
+            {
+                "segment": {"name": "Global", "segment_logical_id": SEGMENT},
+                "dns": {"private_providers": [{"ref": PRIVATE, "name": "First"}]},
+            }
+        ],
+    }
+    root = schema_of(MODULE_ROOTS["deviceSettings"])
+    reading = read_document(root, doc, stored, ctx=CTX)
+    assert plan_edits(root, stored, reading, SCOPE) == ()
 
 
 def test_editing_a_provider_label_keeps_both_associations_readable() -> None:

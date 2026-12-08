@@ -1,5 +1,7 @@
 from typing import cast
 
+from pyvelo.client.models.configuration.qos.segment import CosMapping
+from pyvelo.engine.document import Context, plan_edits, read_document
 from pyvelo.engine.export import named
 from pyvelo.engine.json import Json, is_dict
 
@@ -32,9 +34,14 @@ def test_an_empty_module_exports_as_the_marker_alone() -> None:
     assert named(QOS, {}, PROFILE_QOS) == {"_form": "complete"}
 
 
-def test_a_rule_at_its_template_exports_its_name_alone() -> None:
+def test_a_rule_at_its_template_exports_its_name_and_its_choices() -> None:
     (shown,) = rules_of(named(QOS, qos(built_rule(rule("voice"))), PROFILE_QOS))
-    assert shown == {"name": "voice"}
+    assert shown == {
+        "name": "voice",
+        "match": {"destination": "any"},
+        "priority": "low",
+        "service_class": "transactional",
+    }
 
 
 def test_a_match_field_off_its_sentinel_is_the_only_match_field_exported() -> None:
@@ -44,7 +51,7 @@ def test_a_match_field_off_its_sentinel_is_the_only_match_field_exported() -> No
     match["dscp"] = 46
     (shown,) = rules_of(named(QOS, qos(held), PROFILE_QOS))
     assert is_dict(shown)
-    assert shown["match"] == {"dscp": 46}
+    assert shown["match"] == {"dscp": 46, "destination": "any"}
 
 
 def test_choice_keys_replace_the_route_actions_they_set() -> None:
@@ -66,4 +73,14 @@ def test_a_field_with_no_fallback_is_always_exported() -> None:
     assert is_dict(mapping)
     transactional = mapping["transactional"]
     assert is_dict(transactional)
-    assert transactional["high"] == {"value": 20}
+    assert transactional["high"] == {"value": 21}
+    assert transactional["normal"] == {"value": 7}
+
+
+def test_a_section_at_its_default_is_left_out_and_reads_back_as_its_default() -> None:
+    default = CosMapping().model_dump(mode="json", by_alias=True)
+    value = _with_segment(qos(built_rule(rule("a"))), cosMapping=default)
+    document = named(QOS, value, PROFILE_QOS)
+    assert "cos_mapping" not in _segment_of(document)
+    reading = read_document(QOS, document, value, ctx=Context(PROFILE_QOS))
+    assert plan_edits(QOS, value, reading, PROFILE_QOS) == ()

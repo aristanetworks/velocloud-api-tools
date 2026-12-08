@@ -916,6 +916,7 @@ class Reader:
                 named.wire in stated
                 or named.wire in flags
                 or named.annotation(NewItemId) is not None
+                or fixed_record(named) is not None
                 or isinstance(held, Absent)
                 or export.unstatable_null(named, held, self.scope)
                 or there.path in self.as_stored
@@ -938,6 +939,8 @@ class Reader:
                 else parse_at(there, value, self.scope)
             )
         if _object_place(there, held) is not None:
+            if found.kind == "value" and is_dict(found.value):
+                self.templates[there.path] = found.value
             return parse_value(there, {}, self.scope)
         if found.kind == "absent":
             return Null(there.path, "remove")
