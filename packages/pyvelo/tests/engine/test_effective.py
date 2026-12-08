@@ -152,12 +152,8 @@ def test_a_selector_object_with_its_flag_false_runs_the_profiles() -> None:
     assert seen.value["zscaler"] == {"config": ZSCALER_PROFILE}
 
 
-@pytest.mark.parametrize("flag", [True, False])
-def test_a_present_lan_visibility_runs_as_stored_whatever_its_flag(
-    flag: bool,  # noqa: FBT001 (a parametrized flag)
-) -> None:
-    held: Json = {"override": flag, "mode": "IP"}
-    edge = _edge(lan={"networks": [], "visibility": held})
+def test_a_lan_visibility_stored_with_its_flag_false_runs_the_profiles() -> None:
+    edge = _edge(lan={"networks": [], "visibility": {"override": False, "mode": "IP"}})
     profile = _profile(
         lan={"networks": [], "visibility": {"override": False, "mode": "MAC"}}
     )
@@ -167,7 +163,9 @@ def test_a_present_lan_visibility_runs_as_stored_whatever_its_flag(
     assert isinstance(seen.value, dict)
     lan = seen.value["lan"]
     assert isinstance(lan, dict)
-    assert lan["visibility"] == held
+    assert lan["visibility"] == {"override": False, "mode": "MAC"}
+    without = effective(DS, _edge(lan={"networks": []}), profile, "edge840")
+    assert without.value == seen.value
 
 
 def test_an_edge_without_lan_visibility_runs_the_profiles() -> None:

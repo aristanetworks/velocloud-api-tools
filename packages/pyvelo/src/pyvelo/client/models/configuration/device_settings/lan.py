@@ -364,7 +364,7 @@ class LanSettings(VcoModel):
     ] = Field(default_factory=EdgeManagementTraffic)
     visibility: Annotated[
         EdgeClientVisibility | MISSING,
-        rules.Layering("inheritable", rules.Flag("override", presence_wins=True)),
+        rules.Layering("inheritable", rules.Flag("override", inherit_removes=True)),
         rules.Default({"mode": "MAC", "override": False}, ON_PROFILE),
         rules.Check("copy_not_overriding", copy_not_overriding, layer="edge"),
     ] = MISSING

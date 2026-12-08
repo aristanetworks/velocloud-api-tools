@@ -197,6 +197,7 @@ type Table = dict[tuple[str, str], list[Annotation]]
 
 EDGE_ONLY = Layering("edge_only")
 PRESENCE_WINS = Layering("inheritable", Flag("override", presence_wins=True))
+INHERIT_REMOVES = Layering("inheritable", Flag("override", inherit_removes=True))
 V4_DHCP_EDGE = {
     "baseDhcpAddr": 13,
     "enabled": False,
@@ -295,7 +296,7 @@ def _lan(table: Table) -> None:
     table["lan.LanSettings", "interfaces"] = [_default([], ON_EDGE)]
     table["lan.LanSettings", "management_traffic"] = [Layering("edge_only")]
     table["lan.LanSettings", "visibility"] = [
-        PRESENCE_WINS,
+        INHERIT_REMOVES,
         _default({"mode": "MAC", "override": False}, ON_PROFILE),
     ]
     table["root.RadioSettings", "override"] = _selector()

@@ -305,14 +305,23 @@ def _kept(field: Field, edge: Value) -> bool:
     return isinstance(encoding, Flag) and encoding.presence_wins and is_dict(edge)
 
 
-def presence_selects(field: Field) -> bool:
-    """Whether a present object of *field* overrides, whatever its flag says."""
+def writes_by_presence(field: Field) -> bool:
+    """Whether an edge holds *field* to override it and leaves it out to inherit."""
     encoding = _encoding(field)
-    return isinstance(encoding, Flag) and encoding.presence_wins
+    return isinstance(encoding, Flag) and (
+        encoding.presence_wins or encoding.inherit_removes
+    )
 
 
 def runs_local(field: Field, edge: Value) -> bool:
     return is_local(field, edge) or _kept(field, edge)
+
+
+def inherit_changes(field: Field, edge: Value) -> bool:
+    """Whether inheriting *field* changes what the edge stores."""
+    return runs_local(field, edge) or (
+        writes_by_presence(field) and not isinstance(edge, Absent)
+    )
 
 
 def _without_flag(field: Field, value: Value) -> Value:
@@ -354,7 +363,7 @@ def inherit(field: Field, edge: Value, profile: Value) -> Value:
     if encoding.inherit_as is not None:
         return copy_json(encoding.inherit_as)
     # VCO: a present object on a presence_wins field is run with whatever its flag says
-    if encoding.presence_wins or not is_dict(edge):
+    if writes_by_presence(field) or not is_dict(edge):
         return ABSENT
     declaration = section_flag(field)
     place = Place(Path(), field.node, field)

@@ -919,18 +919,26 @@ def stored_repairs(  # noqa: PLR0913 (the stored module, how its names, backhaul
         if row.module == scope.module and row.layer in {"both", scope.layer}:
             ahead = pattern(row.module, row.place).steps
             walk.descend(root_place(root), stored, ahead, ())
+    broken = (
+        _broken_rules(root, stored, scope, sets) if scope.module in RULE_REPAIRS else []
+    )
+    removed = {r.path for r in broken if r.fix == nest(r.path, None)}
     return (
         *walk.found,
         *_missing_items(root, stored, scope, conditional_backhaul),
         *_numbers_as_text(root, stored, scope),
-        *_stale_inherited(root, stored, profile, scope),
-        *_switched_off(root, stored, Context(scope, profile=profile, names=names)),
         *(
-            _broken_rules(root, stored, scope, sets)
-            if scope.module in RULE_REPAIRS
-            else ()
+            r
+            for r in _stale_inherited(root, stored, profile, scope)
+            if not any(_within(r.path, gone) for gone in removed)
         ),
+        *_switched_off(root, stored, Context(scope, profile=profile, names=names)),
+        *broken,
     )
+
+
+def _within(path: Path, above: Path) -> bool:
+    return path.steps[: len(above.steps)] == above.steps
 
 
 def repair_document(root: Object, repairs: Sequence[Repair]) -> Json:

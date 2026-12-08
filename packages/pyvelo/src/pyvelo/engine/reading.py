@@ -1609,7 +1609,7 @@ class Reader:
             return reset
         match stmt.reading:
             case "inherit" if not pinned:
-                if layers.runs_local(named, slot.old):
+                if layers.inherit_changes(named, slot.old):
                     return layers.inherit(named, slot.old, slot.profile)
                 return _KEEP
             case "null":

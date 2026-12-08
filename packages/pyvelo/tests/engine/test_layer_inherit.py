@@ -1348,13 +1348,13 @@ def test_k2_inherit_then_take_over_retains_sites_for_shared_providers(
     ]
 
 
-def test_a_lan_visibility_equal_to_a_stored_copy_with_its_flag_false_is_no_change() -> (
-    None
-):
+def test_a_lan_visibility_equal_to_a_stored_flag_false_copy_takes_it_over() -> None:
     stored = _ds(lan={"visibility": {"mode": "MAC", "override": False}})
     doc: Json = {"lan": {"visibility": {"mode": "MAC"}}}
-    edits, _ = _read(stored, doc, VISIBILITY_PROFILE)
-    assert edits == ()
+    edits, saved = _read(stored, doc, VISIBILITY_PROFILE)
+    assert _sets(edits) == {_at("lan", "visibility", "override"): True}
+    assert is_dict(saved)
+    assert saved["lan"] == {"visibility": {"mode": "MAC", "override": True}}
 
 
 ZSCALER_STALE: Final = _ds(
