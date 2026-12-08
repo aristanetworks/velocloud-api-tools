@@ -14,6 +14,8 @@ from pyvelo.client.models.configuration.device_settings.segment import (
     SegmentBgp,
 )
 from pyvelo.client.models.configuration.profile_segments import segment_template
+from pyvelo.core.enums import NetworkSegmentType
+from pyvelo.core.identity import SegmentIdentity
 from pyvelo.engine import export, layers, pairing
 from pyvelo.engine.annotations import NewItemId, UsedOnlyWhen
 from pyvelo.engine.diff import Add, Edit, Locator, Remove, Set, apply, diff, place_at
@@ -114,9 +116,11 @@ def _root_and_scope(draw: st.DrawFn) -> tuple[Object, Scope]:
 
 
 @st.composite
-def _context(draw: st.DrawFn, root: Object, scope: Scope) -> Context:
+def _context(
+    draw: st.DrawFn, root: Object, scope: Scope, *, profiled: bool = False
+) -> Context:
     profile: Value = ABSENT
-    if scope.layer == "edge" and draw(st.booleans()):
+    if scope.layer == "edge" and (profiled or draw(st.booleans())):
         profile = strip_secrets(root, draw(documents(root, "profile")))
         event("edge with a profile")
     return Context(scope, profile=profile, names=LOOKUP)
@@ -974,7 +978,7 @@ def test_c1_a_complete_document_with_added_and_dropped_items_read_twice_plans_no
 @st.composite
 def cases_of_two(draw: st.DrawFn) -> Case:
     root, scope = draw(_root_and_scope())
-    ctx = draw(_context(root, scope))
+    ctx = draw(_context(root, scope, profiled=True))
     s, s2 = (
         strip_secrets(root, draw(documents(root, scope.layer, profile=ctx.profile)))
         for _ in range(2)
@@ -1119,6 +1123,47 @@ def differing_places(root: Object, scope: Scope, a: Json, b: Json) -> list[Path]
     return found
 
 
+def _segments_drawn(document: Value) -> Iterator[tuple[int, str, str] | None]:
+    held = document.get("segments") if is_dict(document) else None
+    for entry in held if is_list(held) else []:
+        meta = entry.get("segment") if is_dict(entry) else None
+        if not is_dict(meta):
+            continue
+        number, name, kind = segment_of(meta), meta.get("name"), meta.get("type")
+        if not isinstance(number, int) or not isinstance(name, str):
+            yield None
+        else:
+            yield number, name, kind if isinstance(kind, str) else "REGULAR"
+
+
+def _drawn_names(*documents: Value) -> StubLookup | None:
+    found: dict[int, tuple[str, str]] = {}
+    for document in documents:
+        for drawn in _segments_drawn(document):
+            if drawn is None:
+                return None
+            number, name, kind = drawn
+            if found.setdefault(number, (name, kind)) != (name, kind):
+                return None
+    folded = [name.casefold() for name, _ in found.values()]
+    if len(set(folded)) != len(folded) or any(
+        kind not in NetworkSegmentType for _, kind in found.values()
+    ):
+        return None
+    segments = (
+        SegmentIdentity(
+            name,
+            number,
+            10_000 + number,
+            UUID(int=2**64 + number),
+            NetworkSegmentType(kind),
+        )
+        for number, (name, kind) in found.items()
+    )
+    others = (i for i in LAW_NAMES.known if not isinstance(i, SegmentIdentity))
+    return StubLookup(*segments, *others, tables=LAW_NAMES.tables)
+
+
 def _holds_a_mask(document: Json) -> bool:
     if is_dict(document):
         return any(_holds_a_mask(item) for item in document.values())
@@ -1130,18 +1175,21 @@ def _holds_a_mask(document: Json) -> bool:
 @pytest.mark.xfail(
     strict=True,
     reason=(
-        "open: a complete document cannot state a field the source leaves out, "
-        "a new item's segment must be a known record, an inheriting edge section "
-        "needs the profile, and a held choice drops leaves its row does not give"
+        "open: no complete document states that the source leaves out a field "
+        "its baseline gives, an older choice layout reads back as the current "
+        "row, an edge's inherited copy reads back as the stored null, and an "
+        "edge section inheriting what its profile lacks is refused"
     ),
 )
 @PROPERTY_SETTINGS
-@given(cases_of_two(), st.sampled_from((LAW_NAMES, None)))
+@given(cases_of_two(), st.sampled_from(("by name", "by id")))
 def test_c11_an_export_applied_elsewhere_rebuilds_the_source(
-    case: Case, names: StubLookup | None
+    case: Case, stated: str
 ) -> None:
     root, ctx, s, s2 = case
-    ctx = replace(ctx, names=names)
+    names = _drawn_names(ctx.profile, s, s2)
+    assume(names is not None)
+    ctx = replace(ctx, names=names if stated == "by name" else None)
     exported = named(root, s, ctx.scope, names=ctx.names)
     assume(not _holds_a_mask(exported))
     t = target(root, exported, s2, ctx=ctx)
