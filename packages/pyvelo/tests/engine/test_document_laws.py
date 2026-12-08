@@ -63,7 +63,6 @@ from pyvelo.engine.schema import (
     Field,
     List,
     Map,
-    Node,
     Object,
     Scalar,
     Tuple,
@@ -1174,34 +1173,55 @@ def _switchable(document: Json, scope: Scope, root: Object) -> list[_Switchable]
     return list(found.values())
 
 
-def _switched(node: Node, seen: set[type]) -> bool:
-    match node:
-        case Object() if node.cls not in seen:
-            seen.add(node.cls)
-            return any(
-                isinstance(used, UsedOnlyWhen) and used.section
+def _section_switched(named: Field) -> bool:
+    return any(
+        isinstance(used, UsedOnlyWhen) and used.section for used in named.annotations
+    )
+
+
+def _writable_switch(place: Place, scope: Scope, seen: frozenset[type]) -> bool:
+    match place.node:
+        case Object() as node if node.cls not in seen:
+            seen = seen | {node.cls}
+            open_places = [
+                (f, here)
                 for f in node.fields
-                for used in f.annotations
-            ) or any(_switched(f.node, seen) for f in node.fields)
-        case List(item) | Map(_, item):
-            return _switched(item, seen)
-        case Tuple(items) | Union(items):
-            return any(_switched(n, seen) for n in items)
+                if layers.refused_at(here := field_place(place, f), scope) is None
+            ]
+            return any(_section_switched(f) for f, _ in open_places) or any(
+                _writable_switch(here, scope, seen) for _, here in open_places
+            )
+        case List():
+            return _writable_switch(item_place(place, AtStep(0)), scope, seen)
+        case Map():
+            return _writable_switch(entry_place(place, "k"), scope, seen)
+        case Tuple(items):
+            return any(
+                _writable_switch(tuple_place(place, i), scope, seen)
+                for i in range(len(items))
+            )
+        case Union(items):
+            return any(
+                _writable_switch(Place(place.path, n, place.field), scope, seen)
+                for n in items
+            )
         case _:
             return False
 
 
-_SWITCHED_MODULES = tuple(
-    module
+_SWITCHED_SCOPES: tuple[tuple[str, Layer], ...] = tuple(
+    (module, layer)
     for module in LAW_MODULES
-    if _switched(schema_of(MODULE_ROOTS[module]), set())
+    for layer in _LAYERS
+    if _writable_switch(
+        root_place(schema_of(MODULE_ROOTS[module])), Scope(layer, module), frozenset()
+    )
 )
 
 
 @st.composite
 def cases_with_switches(draw: st.DrawFn) -> Case:
-    module = draw(st.sampled_from(_SWITCHED_MODULES))
-    layer = draw(st.sampled_from(_LAYERS))
+    module, layer = draw(st.sampled_from(_SWITCHED_SCOPES))
     root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
     ctx = draw(_context(root, scope))
     s = strip_secrets(root, draw(documents(root, layer, profile=ctx.profile)))
@@ -1217,7 +1237,8 @@ def test_c13_a_switched_off_section_keeps_its_stored_values(
     root, ctx, s, s2 = case
     document = _complete_of(root, s, ctx.scope)
     candidates = _switchable(document, ctx.scope, root)
-    if candidates and rng.random() < 0.5:
+    switched = bool(candidates) and rng.random() < 0.5
+    if switched:
         holder, _, _, switch, under = rng.choice(candidates)
         event(f"switched off: {switch}")
         holder[switch] = False
@@ -1237,6 +1258,7 @@ def test_c13_a_switched_off_section_keeps_its_stored_values(
         if is_dict(value_at(root, s2, Path(path.steps[:-1]), scope=ctx.scope))
     ]
     assume(kept)
+    event(f"judged: {'switched off' if switched else 'stored off'}")
     for path in kept:
         read = value_at(root, t, path, scope=ctx.scope)
         held = value_at(root, s2, path, scope=ctx.scope)

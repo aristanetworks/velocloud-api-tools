@@ -132,3 +132,37 @@ def test_validate_skips_a_field_whose_condition_is_false_as_before() -> None:
     on = violations(ROOT, _interface_ospf(enabled=True), SCOPE, stored=ABSENT)
     assert [v.rule for v in on] == ["too_many_items"]
     assert violations(ROOT, _interface_ospf(enabled=False), SCOPE, stored=ABSENT) == ()
+
+
+def test_a_complete_document_turning_a_section_off_keeps_its_stored_values() -> None:
+    stored = _stored({"enabled": True, "areas": [{"id": 1}], "defaultRoutes": "ALWAYS"})
+    document = _complete({"segment": {"segment_id": 0}, "ospf": {"enabled": False}})
+    ospf = _ospf_of(target(ROOT, document, stored, ctx=CTX))
+    assert ospf["enabled"] is False
+    assert ospf["areas"] == [{"id": 1}]
+    assert ospf["defaultRoutes"] == "ALWAYS"
+
+
+def _off_area_named(*, enabled: bool) -> Json:
+    interface: Json = {
+        "name": "GE3",
+        "segmentId": 0,
+        "ospf": {"enabled": enabled, "area": [1]},
+    }
+    return {
+        "segments": [
+            {"segment": GLOBAL, "ospf": {"enabled": False, "areas": [{"id": 1}]}}
+        ],
+        "models": {"edge6X0": {"routedInterfaces": [interface]}},
+    }
+
+
+def test_validate_counts_the_areas_a_switched_off_section_provides() -> None:
+    for enabled in (True, False):
+        data = _off_area_named(enabled=enabled)
+        assert violations(ROOT, data, SCOPE, stored=ABSENT) == ()
+
+
+def test_validate_skips_a_switched_off_section_as_before() -> None:
+    repeated: Json = {"enabled": False, "areas": [{"id": 1}, {"id": 1}]}
+    assert violations(ROOT, _stored(repeated), SCOPE, stored=ABSENT) == ()

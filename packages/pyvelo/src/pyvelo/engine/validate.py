@@ -21,7 +21,7 @@ from pyvelo.engine.annotations import (
     Unique,
     UsedOnlyWhen,
 )
-from pyvelo.engine.fallbacks import field_used, sibling
+from pyvelo.engine.fallbacks import field_used, section_off, sibling
 from pyvelo.engine.findings import Finding, Severity
 from pyvelo.engine.json import (
     ABSENT,
@@ -522,7 +522,11 @@ class _Walk:
             below = (*trail, FieldStep(found.wire))
             if self.misplaced(here, held, below):
                 continue
-            if self.inactive and not self.used(found, (node, value), within):
+            if (
+                self.inactive
+                or section_off(found, (node, value), within.holders, self.scope)
+            ) and not self.used(found, (node, value), within):
+                judging, self.judging = self.judging, False
                 self.unused += 1
                 try:
                     self.walk_field(
@@ -530,6 +534,7 @@ class _Walk:
                     )
                 finally:
                     self.unused -= 1
+                    self.judging = judging
             elif self.inactive or self.active(
                 found, (node, value), held, below, within
             ):
@@ -1017,7 +1022,7 @@ class _Walk:
         named = {name for (name, _), members in sets.items() if members}
         for pending in self.pending:
             refers = pending.refers
-            if not _judged(refers, self.scope.layer, given):
+            if not pending.in_use or not _judged(refers, self.scope.layer, given):
                 continue
             if not whole and refers.set not in named:
                 continue

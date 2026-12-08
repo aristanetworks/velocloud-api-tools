@@ -969,7 +969,11 @@ class Reader:
         view = _with_given(within.held, stated)
         for wire in switches:
             named = obj.by_wire_or_key.get(wire)
-            if named is None or named.wire in stated:
+            if (
+                named is None
+                or named.wire in stated
+                or isinstance(named.held_value(within.held), Absent)
+            ):
                 continue
             found = baseline(obj, named, template, self.scope)
             if found.kind == "value":
