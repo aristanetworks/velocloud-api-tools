@@ -215,6 +215,22 @@ STALE_ROUTES: dict[str, dict[str, str]] = {
 }
 
 
+DOCUMENT_ROUTES: dict[str, str] = {
+    "edge2EdgeRouteAction": ROUTE_ACTIONS[0],
+    "edge2DataCenterRouteAction": ROUTE_ACTIONS[1],
+    "edge2CloudRouteAction": ROUTE_ACTIONS[2],
+}
+
+
+def stating_used_routes(rule: dict[str, Json], route_type: str) -> dict[str, Json]:
+    for route, shown in DOCUMENT_ROUTES.items():
+        if shown in USED_ROUTES[route_type]:
+            action = at(rule, f"action.{route}")
+            assert is_dict(action)
+            action["serviceGroup"] = "PUBLIC_WIRED"
+    return rule
+
+
 def with_stale_routes(scope: Scope, route_type: str) -> dict[str, Json]:
     rule = TYPICAL_ROUTES[route_type](scope)
     for route, policy in STALE_ROUTES[route_type].items():
@@ -240,24 +256,9 @@ def _route_actions(scope: Scope, rule: dict[str, Json]) -> set[str]:
 def test_a_typical_rule_exports_no_route_action_it_does_not_use(
     scope: Scope, route_type: str
 ) -> None:
-    rule = TYPICAL_ROUTES[route_type](scope)
+    rule = stating_used_routes(TYPICAL_ROUTES[route_type](scope), route_type)
     assert at(rule, "action.routeType") == route_type
-    assert _route_actions(scope, rule) <= USED_ROUTES[route_type]
-
-
-def test_an_edge_to_edge_rule_exports_only_its_edge_to_edge_route_action() -> None:
-    rule = TYPICAL_ROUTES["edge2Edge"](PROFILE_QOS)
-    edge = at(rule, "action.edge2EdgeRouteAction")
-    assert is_dict(edge)
-    edge["serviceGroup"] = "PUBLIC_WIRED"
-    assert _route_actions(PROFILE_QOS, rule) == {"edge_to_edge_route_action"}
-
-
-DOCUMENT_ROUTES: dict[str, str] = {
-    "edge2EdgeRouteAction": ROUTE_ACTIONS[0],
-    "edge2DataCenterRouteAction": ROUTE_ACTIONS[1],
-    "edge2CloudRouteAction": ROUTE_ACTIONS[2],
-}
+    assert _route_actions(scope, rule) == USED_ROUTES[route_type]
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -265,13 +266,13 @@ DOCUMENT_ROUTES: dict[str, str] = {
 def test_stale_unused_route_actions_are_exported_until_repaired(
     scope: Scope, route_type: str
 ) -> None:
-    rule = with_stale_routes(scope, route_type)
+    rule = stating_used_routes(with_stale_routes(scope, route_type), route_type)
     stale = {DOCUMENT_ROUTES[route] for route in STALE_ROUTES[route_type]}
-    assert stale <= _route_actions(scope, rule)
+    assert _route_actions(scope, rule) == stale | USED_ROUTES[route_type]
     held = qos(rule)
     fix = repair_document(QOS, stored_repairs(QOS, held, scope, NSD_NAMES))
     assert fix != {}
     repaired = target(QOS, fix, held, ctx=ctx_of(scope))
     (after,) = rules_of(repaired)
     assert is_dict(after)
-    assert _route_actions(scope, after) <= USED_ROUTES[route_type]
+    assert _route_actions(scope, after) == USED_ROUTES[route_type]
