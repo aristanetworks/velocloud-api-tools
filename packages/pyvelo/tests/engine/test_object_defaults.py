@@ -1,4 +1,4 @@
-from typing import Final
+from typing import Final, cast
 
 import pytest
 from pyvelo.client.models.configuration import DeviceSettingsData
@@ -8,7 +8,7 @@ from pyvelo.engine.document import Context, plan_edits, read_document, target
 from pyvelo.engine.export import named
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import refusals
-from pyvelo.engine.json import Json, is_dict
+from pyvelo.engine.json import Json, copy_json, is_dict
 from pyvelo.engine.places import Scope
 from pyvelo.engine.repairs import stored_repairs
 from pyvelo.engine.schema import schema_of
@@ -115,6 +115,19 @@ def test_an_edge_overrides_visibility_or_radio_settings_by_presence(
     assert _without_lan(target(DS, stated, {}, ctx=ctx)) == written
     assert _without_lan(target(DS, removed, written, ctx=ctx)) == {}
     assert _without_lan(target(DS, LEFT_OUT, written, ctx=ctx)) == {}
+
+
+def test_an_edge_radio_copy_takes_the_profiles_radios_not_the_default() -> None:
+    radios = cast("list[Json]", copy_json(cast("dict[str, Json]", RADIO)["radios"]))
+    second = cast("dict[str, Json]", radios[1])
+    second["isEnabled"] = True
+    second["channel"] = 36
+    profile: Json = {"radioSettings": {"country": "auto", "radios": radios}}
+    ctx = Context(EDGE, profile=profile)
+    written = target(DS, {"radioSettings": {"country": "US"}}, {}, ctx=ctx)
+    assert _without_lan(written) == {
+        "radioSettings": {"country": "US", "radios": radios, "override": True}
+    }
 
 
 @pytest.mark.parametrize(
