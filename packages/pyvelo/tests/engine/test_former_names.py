@@ -511,7 +511,7 @@ def _ways(case: RuleCase) -> list[Json]:
     ways = [case.document({case.fresh: {"_was": [case.old]}})]
     alt = alt_of(case.place, case.stored, case.scope)
     identity = cast("Keyed", cast("List", case.place.node).identity)
-    if identity.lasting and isinstance(alt, str) and alt:
+    if identity.lasting and isinstance(alt, str) and alt and alt != case.old:
         ways.append(case.document({alt: {"name": case.fresh}}))
     return ways
 
