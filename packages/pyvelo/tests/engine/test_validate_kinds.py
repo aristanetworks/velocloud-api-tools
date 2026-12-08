@@ -611,3 +611,27 @@ def test_a_save_stating_an_allow_list_address_twice_is_refused_before_sending() 
     ends = _allow_list("a", "b", "a")
     found = judge_save("edge", {"firewall": stored}, {"firewall": ends})
     assert [(f.rule) for f in refusals(found)] == ["not_unique"]
+
+
+def test_a_profile_lag_row_may_hold_an_empty_member_list() -> None:
+    row = ui_bases.ui_routed("LAG1")
+    stored: dict[str, Any] = {"routedInterfaces": [row]}
+    document: Json = {
+        "routedInterfaces": {"LAG1": {"_op": "replace", **copy.deepcopy(row)}}
+    }
+    reading = read_document(DS, document, stored, ctx=Context(PROFILE))
+    assert plan_edits(DS, stored, reading, PROFILE) == ()
+
+
+def test_a_profile_lag_row_with_members_is_refused() -> None:
+    row = ui_bases.ui_routed("LAG1")
+    stored: dict[str, Any] = {"routedInterfaces": [row]}
+    members: Json = [{"name": "GE3"}]
+    document: Json = {
+        "routedInterfaces": {
+            "LAG1": {"_op": "replace", **copy.deepcopy(row), "slaveInterfaces": members}
+        }
+    }
+    with pytest.raises(DocumentError) as raised:
+        read_document(DS, document, stored, ctx=Context(PROFILE))
+    assert raised.value.rule == "layer"

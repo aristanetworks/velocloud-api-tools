@@ -1266,7 +1266,13 @@ class Reader:
                 and self.scope.module in RULE_REPAIRS
             ):
                 return outcome
-            raise DocumentError(slot.here.path, "layer")
+            if not (
+                layers.kind(named) == "edge_only"
+                and isinstance(named.node, List)
+                and is_list(outcome)
+                and not outcome
+            ):
+                raise DocumentError(slot.here.path, "layer")
         if pinned:
             self.pins.append(slot.here.path)
         return outcome
