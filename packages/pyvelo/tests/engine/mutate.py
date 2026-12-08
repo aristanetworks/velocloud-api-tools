@@ -1,6 +1,6 @@
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
-from typing import NamedTuple, Self, cast
+from typing import Final, NamedTuple, Self, cast
 
 from pyvelo.engine.json import (
     ABSENT,
@@ -218,8 +218,44 @@ def _intact(doc: Json, tags: Tags) -> bool:
     return True
 
 
+_BARRED_EMPTY: Final = (
+    "services",
+    "networkProtectionSettings",
+    "networkProtectionSettingsV6",
+)
+
+
+def _barred(value: Json, *, top: bool = True) -> int:
+    if is_list(value):
+        return sum(_barred(item, top=False) for item in value)
+    if not is_dict(value):
+        return 0
+    count = sum(is_dict(value.get(key)) for key in _BARRED_EMPTY) if top else 0
+    config = value.get("routeCfg")
+    if is_dict(config):
+        policy = value.get("routePolicy")
+        count += policy == "direct" and config.get("bypassGateway") is False
+        count += policy == "auto" and bool(
+            config.get("backhaulEdges") or config.get("backhaulEdgesAutoSelection")
+        )
+    return count + sum(_barred(item, top=False) for item in value.values())
+
+
+def _globals(doc: Json) -> int:
+    held = doc.get("segments") if is_dict(doc) else None
+    entries = held if is_list(held) else []
+    return sum(
+        is_dict(segment := entry.get("segment"))
+        and (segment.get("segmentId") == 0 or segment.get("name") == "Global Segment")
+        for entry in entries
+        if is_dict(entry)
+    )
+
+
 def _checked(doc: Json, new: Json, tags: Tags) -> Value:
     if same_json(doc, new) or not _intact(new, tags):
+        return ABSENT
+    if _barred(new) > _barred(doc) or _globals(new) < _globals(doc):
         return ABSENT
     return new
 

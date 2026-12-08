@@ -780,11 +780,11 @@ def test_c3_a_field_stored_under_two_spellings_exports_the_value_read(
 
 
 @PROPERTY_SETTINGS
-@given(cases_of_one())
+@given(st.data())
 def test_c3_every_stateable_leaf_is_under_a_place_the_export_states(
-    case: OneCase,
+    data: st.DataObject,
 ) -> None:
-    root, ctx, s = case
+    root, ctx, s = data.draw(cases_of_one())
     exported = named(root, s, ctx.scope)
     judged()
     assert unstated_leaves(root, ctx.scope, s, exported) == []

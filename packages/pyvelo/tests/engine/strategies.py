@@ -109,7 +109,7 @@ from pyvelo.engine.templates import (
     templated,
 )
 from pyvelo.engine.text import KeyScalar
-from ui_bases import ui_module
+from ui_bases import ui_module, ui_segment_entry
 
 from .backhaul_support import GW, VE, nsd_rule_parts, route_config
 from .chooser import Chooser, chance
@@ -311,7 +311,7 @@ def values(node: Node, *, max_depth: int = 6) -> st.SearchStrategy[Json]:
     )
 
 
-UI_SHARE: Final = float(os.environ.get("PYVELO_UI_SHARE", "0.2"))
+UI_SHARE: Final = float(os.environ.get("PYVELO_UI_SHARE", "0.1"))
 _BASE_MODULES: Final = {"QOS": "rules", "firewall": "outbound"}
 
 
@@ -346,6 +346,24 @@ def base_module(root: Object, rng: Chooser, layer: Layer | None) -> Json | None:
     return edit(root, doc, rng) if chance(rng, 0.5) else doc
 
 
+_GLOBAL: Final = {"name": "Global Segment", "segmentId": 0, "type": "REGULAR"}
+
+
+def _holding_global(root: Object, doc: Json, layer: Layer | None) -> Json:
+    module = next(
+        (m for m in _BASE_MODULES if schema_of(MODULE_ROOTS[m]) is root), None
+    )
+    held = doc.get("segments") if is_dict(doc) else None
+    if module is None or layer != "profile" or not is_dict(doc) or not is_list(held):
+        return doc
+    for entry in held:
+        segment = entry.get("segment") if is_dict(entry) else None
+        if is_dict(segment) and segment.get("segmentId") == 0:
+            return doc
+    entry = ui_segment_entry(module, _GLOBAL, layer=layer)
+    return {**doc, "segments": [entry, *held]}
+
+
 def drawn(
     root: Object,
     rng: Chooser,
@@ -365,7 +383,7 @@ def drawn(
         )
     elif layer is not None:
         found = stored_sections(root, found, layer, profile)
-    return own_layer(root, found, layer)
+    return _holding_global(root, own_layer(root, found, layer), layer)
 
 
 def documents(

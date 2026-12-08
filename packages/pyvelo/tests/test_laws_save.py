@@ -194,8 +194,11 @@ def requests_of(client: MockVcoClient) -> list[dict[str, Any]]:
 
 
 @PROPERTY_SETTINGS
-@given(save=saves())
-def test_s2_a_saved_document_plans_nothing_after_a_fresh_read(save: Save) -> None:
+@given(data=st.data())
+def test_s2_a_saved_document_plans_nothing_after_a_fresh_read(
+    data: st.DataObject,
+) -> None:
+    save = data.draw(saves())
     planned = first_plan(save)
     event(f"writes: {writes_of(planned)}")
     client = store_for(save)
@@ -206,10 +209,11 @@ def test_s2_a_saved_document_plans_nothing_after_a_fresh_read(save: Save) -> Non
 
 
 @PROPERTY_SETTINGS
-@given(save=saves())
+@given(data=st.data())
 def test_s3_a_save_failed_at_any_step_then_run_again_ends_as_an_unbroken_save(
-    save: Save,
+    data: st.DataObject,
 ) -> None:
+    save = data.draw(saves())
     planned = first_plan(save)
     writes = writes_of(planned)
     event(f"writes: {writes}")
@@ -230,8 +234,9 @@ def test_s3_a_save_failed_at_any_step_then_run_again_ends_as_an_unbroken_save(
 
 
 @PROPERTY_SETTINGS
-@given(save=saves())
-def test_s4_no_placeholder_mask_or_secret_token_is_sent(save: Save) -> None:
+@given(data=st.data())
+def test_s4_no_placeholder_mask_or_secret_token_is_sent(data: st.DataObject) -> None:
+    save = data.draw(saves())
     planned = first_plan(save)
     writes = writes_of(planned)
     clients: list[MockVcoClient] = []
