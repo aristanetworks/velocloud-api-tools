@@ -1445,8 +1445,12 @@ class Reader:
         slot = self.slot(within, named)
         pinned, stmt = _without_pin(slot.here.path, stmt)
         whole = self.whole(within, named)
+        pins = len(self.pins)
         outcome = self.pin_value(slot, stmt, pinned=pinned, whole=whole)
-        if not pinned and not built and self.same(within.place, slot, outcome):
+        pinned_below = len(self.pins) > pins
+        if not (pinned or pinned_below or built) and self.same(
+            within.place, slot, outcome
+        ):
             outcome = _KEEP
         _refuse_too_many(slot, outcome)
         if names_items(named) and not isinstance(outcome, _Keep | Absent):
@@ -2323,10 +2327,15 @@ class Reader:
         pinned, stmt = _without_pin(slot.here.path, stmt)
         if pinned:
             self.pins.append(slot.here.path)
+        pins = len(self.pins)
         out = self.pin_value(slot, stmt, pinned=pinned, whole=whole, local=True)
-        equal = not pinned and (
-            isinstance(out, _Keep)
-            or (not isinstance(out, Absent) and self.runs_as(slot, out))
+        equal = (
+            not pinned
+            and len(self.pins) == pins
+            and (
+                isinstance(out, _Keep)
+                or (not isinstance(out, Absent) and self.runs_as(slot, out))
+            )
         )
         return out, equal
 

@@ -11,6 +11,7 @@ from pyvelo.engine import choices, layers
 from pyvelo.engine.compose import compose
 from pyvelo.engine.diff import Remove, diff
 from pyvelo.engine.document import target
+from pyvelo.engine.grammar import pinned
 from pyvelo.engine.json import (
     ABSENT,
     Absent,
@@ -119,6 +120,18 @@ NUMBERS_AS_TEXT: Final[tuple[tuple[str, str], ...]] = (
     *AREA_REFERENCES,
 )
 
+_ATTACKS: Final = ("tcpBasedAttacks", "icmpBasedAttacks", "ipBasedAttacks")
+_SERVICES: Final = ("ssh", "snmp", "localUi", "console", "post")
+
+DEFAULTS_ADDED: Final[tuple[tuple[str, str], ...]] = (
+    *(
+        ("firewall", f"{settings}.{attacks}")
+        for settings in ("networkProtectionSettings", "networkProtectionSettingsV6")
+        for attacks in _ATTACKS
+    ),
+    *(("firewall", f"services.{service}") for service in _SERVICES),
+)
+
 INVALID_AREAS: Final = (
     ("deviceSettings", "segments[*].ospf.areas"),
     ("deviceSettings", "segments[*].ospf.v6Detail.areas"),
@@ -143,6 +156,7 @@ type RepairKind = Literal[
     "unused_route_action",
     "switched_off",
     "invalid_area",
+    "default_missing",
 ]
 type Steps = tuple[str, ...]
 
@@ -693,6 +707,48 @@ def _invalid_areas(root: Object, stored: Json, scope: Scope) -> list[Repair]:
     return found
 
 
+def _runs_local(root: Object, stored: Json, wire: str, scope: Scope) -> bool:
+    named = root.by_wire_or_key.get(wire)
+    if named is None or not is_dict(stored) or not layers.inherits_here(named, scope):
+        return True
+    group = next((g for g in root.groups if named.attr in g.members), None)
+    selector = named if group is None else root.field(group.anchor)
+    return layers.runs_local(selector, selector.held_value(stored))
+
+
+def _defaults_added(root: Object, stored: Json, scope: Scope) -> list[Repair]:
+    found: list[Repair] = []
+
+    def at(wire: str) -> Callable[[Place, Json, _Trail], None]:
+        def holder(place: Place, value: Json, trail: _Trail) -> None:
+            named = (
+                place.node.by_wire_or_key.get(wire)
+                if isinstance(place.node, Object)
+                else None
+            )
+            if named is None or not is_dict(value) or wire in value:
+                return
+            default = default_of(named, scope)
+            if isinstance(default, Absent):
+                return
+            steps = (*trail, FieldStep(wire))
+            path = Path(tuple(s() if callable(s) else s for s in steps))
+            fix = nest(path, pinned(default))
+            found.append(Repair(path, "default_missing", {"field": wire}, fix))
+
+        return holder
+
+    for module, place in DEFAULTS_ADDED:
+        if module != scope.module:
+            continue
+        *ahead, last = _pattern_steps(place)
+        if not _runs_local(root, stored, cast("FieldStep", ahead[0]).wire, scope):
+            continue
+        walk = _Walk(scope, None, at(cast("FieldStep", last).wire))
+        walk.descend(root_place(root), stored, tuple(ahead), ())
+    return found
+
+
 def _bare_address(value: Json) -> str | None:
     if not isinstance(value, str):
         return None
@@ -1005,6 +1061,7 @@ def stored_repairs(  # noqa: PLR0913 (the stored module, how its names, backhaul
         *_missing_items(root, stored, scope, conditional_backhaul),
         *_numbers_as_text(root, stored, scope),
         *_invalid_areas(root, stored, scope),
+        *_defaults_added(root, stored, scope),
         *(
             r
             for r in _stale_inherited(root, stored, profile, scope)
