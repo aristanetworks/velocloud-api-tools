@@ -520,6 +520,25 @@ def test_c9_a_built_object_the_reading_fills_is_the_kind_listed_for_it() -> None
     assert error.path == Path((FieldStep("ha"),))
 
 
+def test_c9_turning_on_atp_on_an_inheriting_edge_firewall_reads_back() -> None:
+    root, scope = schema_of(MODULE_ROOTS["firewall"]), Scope("edge", "firewall")
+    entry: Json = {
+        "segment": {"segment_id": 0, "name": "Global Segment", "type_": "REGULAR"},
+        "firewall_logging_enabled": None,
+        "outbound": [],
+    }
+    s: Json = {"inbound": [], "inboundV6": [], "segments": [entry]}
+    t = completed(root, {**s, "atp_enabled": True}, scope, s)
+    assert is_dict(t)
+    assert t["securityFeatures"] == {
+        "idpsEnabled": False,
+        "urlFilteringEnabled": False,
+        "maliciousIpFilteringEnabled": False,
+    }
+    doc = document(root, diff(root, s, t, scope), s, scope)
+    assert diff(root, t, target(root, doc, s, ctx=Context(scope)), scope) == ()
+
+
 @st.composite
 def edits_to_state(draw: st.DrawFn) -> tuple[str, Layer, Json, Json]:
     module = draw(st.sampled_from(LAW_MODULES))

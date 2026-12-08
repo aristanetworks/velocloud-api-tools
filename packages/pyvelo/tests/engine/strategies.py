@@ -492,7 +492,9 @@ def _completed(place: Place, value: Json, scope: Scope, held: Value) -> Json:
             for key, child in object_children(chosen, value)
         }
         if is_dict(held):
-            return _one_family(chosen, scope, done, held)
+            return _made_local(
+                chosen, scope, _one_family(chosen, scope, done, held), held
+            )
         return templated(chosen, scope, done)
     if isinstance(node, List) and is_list(value):
         before = held if is_list(held) else []
@@ -536,6 +538,51 @@ def _one_family(
         (was, family),
         lambda steps: steps not in dropped and changed(steps),
     )
+    return result
+
+
+def _made_local(
+    place: Place, scope: Scope, value: dict[str, Json], held: dict[str, Json]
+) -> dict[str, Json]:
+    node = place.node
+    if scope.layer != "edge" or not isinstance(node, Object):
+        return value
+    result = value
+    for group in node.groups:
+        anchor = node.field(group.anchor)
+        if layers.is_local(anchor, anchor.held_value(held)):
+            continue
+        members = [node.field(attr) for attr in group.members]
+        stated = [
+            m
+            for m in members
+            if m.wire in value
+            and not same_json(value[m.wire], held.get(m.wire, ABSENT))
+        ]
+        if not stated or not all(layers.is_local(m, value[m.wire]) for m in stated):
+            continue
+        if all(
+            layers.runs_as(
+                field_place(place, m),
+                held.get(m.wire, ABSENT),
+                ABSENT,
+                value[m.wire],
+                scope,
+            )
+            for m in stated
+        ):
+            continue
+        result = dict(result)
+        for m in members:
+            old = value.get(m.wire, ABSENT)
+            if m in stated or layers.is_local(m, old):
+                continue
+            try:
+                result[m.wire] = layers.group_copy(
+                    field_place(place, m), old, ABSENT, scope, group
+                )
+            except DocumentError:
+                continue
     return result
 
 
