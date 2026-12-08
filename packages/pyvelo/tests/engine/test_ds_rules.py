@@ -771,7 +771,7 @@ RULES: Final = (
     ),
     RuleCase(
         "dhcp_server_on_without_a_pool",
-        _ds(routedInterfaces=[_routed(dhcpServer={"enabled": False})]),
+        _ds(routedInterfaces=[_routed(dhcpServer={"enabled": False})], layer="edge"),
         _set("routedInterfaces", 0, "dhcpServer", "enabled", value=True),
         "routedInterfaces[GE3].dhcpServer.enabled",
         "dhcp_server_enabled_needs_pool",
@@ -791,7 +791,8 @@ RULES: Final = (
                         }
                     ]
                 )
-            ]
+            ],
+            layer="edge",
         ),
         _set(
             "routedInterfaces",
