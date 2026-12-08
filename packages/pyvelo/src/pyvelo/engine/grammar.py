@@ -1,7 +1,7 @@
 import math
 from collections.abc import Iterator
 from dataclasses import replace
-from typing import Final, cast
+from typing import cast
 
 from pyvelo.engine import choices
 from pyvelo.engine.json import (
@@ -22,6 +22,7 @@ from pyvelo.engine.pairing import (
     written_key,
 )
 from pyvelo.engine.parsed import (
+    FORM,
     Choice,
     Chosen,
     Edge,
@@ -112,9 +113,6 @@ EXACT = "_exact"
 
 
 WAS = "_was"
-
-
-FORM: Final = "_form"
 
 
 def is_complete(document: Json) -> bool:

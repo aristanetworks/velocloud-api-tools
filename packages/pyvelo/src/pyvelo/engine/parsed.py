@@ -163,6 +163,8 @@ type Statement = (
 
 type Form = Literal["patch", "complete"]
 
+FORM: Final = "_form"
+
 
 @dataclass(frozen=True, slots=True)
 class Parsed:

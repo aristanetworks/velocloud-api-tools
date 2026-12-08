@@ -1,11 +1,11 @@
 from dataclasses import dataclass
 
 from pyvelo.engine import layers
-from pyvelo.engine.grammar import FORM
 from pyvelo.engine.json import (
     Json,
     is_dict,
 )
+from pyvelo.engine.parsed import FORM
 from pyvelo.engine.paths import (
     AtStep,
     EntryStep,
