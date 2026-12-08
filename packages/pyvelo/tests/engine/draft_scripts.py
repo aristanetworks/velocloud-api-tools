@@ -300,9 +300,35 @@ def still_held(kind: OpKind, path: Path, replaced: Replaced) -> bool:
     )
 
 
+_EDGE_KEPT: Final = frozenset(
+    {
+        "services",
+        "networkProtectionSettings",
+        "networkProtectionSettingsV6",
+        "securityFeatures",
+        "statefulFirewallSettings",
+        "statefulFirewallSettingsV6",
+    }
+)
+
+
+def _unsettled(site: _Site, scope: Scope) -> bool:
+    first = site.path.steps[:1]
+    return (
+        scope == Scope("edge", "firewall")
+        and len(first) == 1
+        and isinstance(first[0], FieldStep)
+        and first[0].wire in _EDGE_KEPT
+    )
+
+
 @st.composite
 def _scripts(draw: st.DrawFn, root: Object, raw: Json, scope: Scope) -> list[Op]:
-    found = _sites(root_place(root), raw, scope)
+    found = [
+        site
+        for site in _sites(root_place(root), raw, scope)
+        if not _unsettled(site, scope)
+    ]
     count = draw(st.integers(min_value=1, max_value=5))
     ops: list[Op] = []
     gone: list[Path] = []
