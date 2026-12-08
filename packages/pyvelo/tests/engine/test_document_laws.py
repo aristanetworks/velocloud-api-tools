@@ -22,6 +22,7 @@ from pyvelo.engine.diff import Add, Edit, Locator, Remove, Set, apply, diff, pla
 from pyvelo.engine.document import (
     Context,
     DocumentError,
+    Reading,
     named,
     nest,
     plan_edits,
@@ -72,10 +73,11 @@ from pyvelo.engine.schema import (
     Tuple,
     Union,
     Whole,
+    check_value,
     node_objects,
     schema_of,
 )
-from pyvelo.engine.secrets import MASK, is_secret
+from pyvelo.engine.secrets import MASK, is_secret, unreferenced
 from pyvelo.engine.segment_ids import segment_of
 from pyvelo.engine.stated import stated
 from pyvelo.engine.templates import template_of
@@ -975,14 +977,66 @@ def test_c1_a_complete_document_with_added_and_dropped_items_read_twice_plans_no
     assert plan_edits(root, t, again, ctx.scope) == ()
 
 
+def _orphan(place: Place, value: Json, profile: Value, scope: Scope) -> bool:
+    if not isinstance(profile, Absent):
+        return False
+    named = place.field
+    if (
+        named is not None
+        and layers.inherits_here(named, scope)
+        and layers.flag_key(named) is not None
+    ):
+        return not layers.runs_local(named, value)
+    chosen = variant(place, value)
+    return (
+        isinstance(place.path.steps[-1], ItemStep)
+        and chosen is not None
+        and isinstance(chosen.node, Object)
+        and layers.inherits_item(chosen.node, value)
+    )
+
+
+def _without_orphans(place: Place, value: Json, profile: Value, scope: Scope) -> Json:
+    chosen = variant(place, value)
+    node = None if chosen is None else chosen.node
+    if chosen is not None and isinstance(node, Object) and is_dict(value):
+        kept = dict(value)
+        for key, child in object_children(chosen, value):
+            if child.field is None:
+                continue
+            theirs = layers.counterpart(place, profile, FieldStep(key), None, scope)
+            if _orphan(child, value[key], theirs, scope):
+                del kept[key]
+            else:
+                kept[key] = _without_orphans(child, value[key], theirs, scope)
+        return kept
+    if chosen is not None and isinstance(node, List) and is_list(value):
+        items: list[Json] = []
+        for child, item in _list_items(chosen, node, value, scope):
+            step = child.path.steps[-1]
+            theirs = layers.counterpart(place, profile, step, item, scope)
+            if not _orphan(child, item, theirs, scope):
+                items.append(_without_orphans(child, item, theirs, scope))
+        return value if isinstance(node.identity, Whole) else items
+    return value
+
+
+@st.composite
+def _matching(draw: st.DrawFn, root: Object, ctx: Context) -> Json:
+    s = strip_secrets(root, draw(documents(root, ctx.scope.layer, profile=ctx.profile)))
+    if ctx.scope.layer == "edge":
+        return _without_orphans(root_place(root), s, ctx.profile, ctx.scope)
+    return s
+
+
 @st.composite
 def cases_of_two(draw: st.DrawFn) -> Case:
     root, scope = draw(_root_and_scope())
     ctx = draw(_context(root, scope, profiled=True))
-    s, s2 = (
-        strip_secrets(root, draw(documents(root, scope.layer, profile=ctx.profile)))
-        for _ in range(2)
-    )
+    s, s2 = draw(_matching(root, ctx)), draw(_matching(root, ctx))
+    if check_value(root, unreferenced(s), scope.layer):
+        event("invalid source")
+        reject()
     return root, ctx, s, s2
 
 
@@ -1123,32 +1177,38 @@ def differing_places(root: Object, scope: Scope, a: Json, b: Json) -> list[Path]
     return found
 
 
-def _segments_drawn(document: Value) -> Iterator[tuple[int, str, str] | None]:
+type _DrawnSegment = tuple[object, object, str]
+
+
+def _segments_drawn(document: Value) -> Iterator[_DrawnSegment]:
     held = document.get("segments") if is_dict(document) else None
     for entry in held if is_list(held) else []:
         meta = entry.get("segment") if is_dict(entry) else None
-        if not is_dict(meta):
-            continue
-        number, name, kind = segment_of(meta), meta.get("name"), meta.get("type")
-        if not isinstance(number, int) or not isinstance(name, str):
-            yield None
-        else:
-            yield number, name, kind if isinstance(kind, str) else "REGULAR"
+        if is_dict(meta):
+            kind = meta.get("type")
+            yield (
+                segment_of(meta),
+                meta.get("name"),
+                kind if isinstance(kind, str) else "REGULAR",
+            )
 
 
 def _drawn_names(*documents: Value) -> StubLookup | None:
     found: dict[int, tuple[str, str]] = {}
-    for document in documents:
-        for drawn in _segments_drawn(document):
-            if drawn is None:
-                return None
-            number, name, kind = drawn
-            if found.setdefault(number, (name, kind)) != (name, kind):
-                return None
+    drawn = [segment for document in documents for segment in _segments_drawn(document)]
+    for number, name, kind in drawn:
+        if not isinstance(number, int) or not isinstance(name, str):
+            event("names: a segment without an id or a name")
+            return None
+        if found.setdefault(number, (name, kind)) != (name, kind):
+            event("names: one segment id with two names or types")
+            return None
     folded = [name.casefold() for name, _ in found.values()]
-    if len(set(folded)) != len(folded) or any(
-        kind not in NetworkSegmentType for _, kind in found.values()
-    ):
+    if len(set(folded)) != len(folded):
+        event("names: one segment name with two ids")
+        return None
+    if any(kind not in NetworkSegmentType for _, kind in found.values()):
+        event("names: an unknown segment type")
         return None
     segments = (
         SegmentIdentity(
@@ -1175,10 +1235,10 @@ def _holds_a_mask(document: Json) -> bool:
 @pytest.mark.xfail(
     strict=True,
     reason=(
-        "open: no complete document states that the source leaves out a field "
-        "its baseline gives, an older choice layout reads back as the current "
-        "row, an edge's inherited copy reads back as the stored null, and an "
-        "edge section inheriting what its profile lacks is refused"
+        "open: the diff counts as changes an edge's inheriting copy against an "
+        "absent section, a stored null against an absent or profile-equal "
+        "value, a left-out field against its template value or the Default "
+        "its parent object gives, and a segment's logical id against none"
     ),
 )
 @PROPERTY_SETTINGS
@@ -1187,15 +1247,23 @@ def test_c11_an_export_applied_elsewhere_rebuilds_the_source(
     case: Case, stated: str
 ) -> None:
     root, ctx, s, s2 = case
-    names = _drawn_names(ctx.profile, s, s2)
-    assume(names is not None)
-    ctx = replace(ctx, names=names if stated == "by name" else None)
+    names = None
+    if stated == "by name":
+        names = _drawn_names(ctx.profile, s, s2)
+        assume(names is not None)
+    ctx = replace(ctx, names=names)
     exported = named(root, s, ctx.scope, names=ctx.names)
     assume(not _holds_a_mask(exported))
     t = target(root, exported, s2, ctx=ctx)
     result = apply(root, diff(root, s2, t, ctx.scope), s2, ctx.scope)
     judged()
-    assert differing_places(root, ctx.scope, s, result) == []
+    judged_at = differing_places(root, ctx.scope, s, result)
+    planned = [
+        edit
+        for edit in plan_edits(root, result, Reading(s), ctx.scope)
+        if any(is_prefix(at, edit.path) or is_prefix(edit.path, at) for at in judged_at)
+    ]
+    assert planned == [], planned
 
 
 type _Switchable = tuple[dict[str, Json], str, tuple[tuple[str, ...], ...]]
