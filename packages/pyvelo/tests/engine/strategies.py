@@ -438,7 +438,7 @@ def strip_extras(value: Json) -> Json:
         return {
             key: strip_extras(item)
             for key, item in value.items()
-            if not key.startswith("__extra_")
+            if not key.startswith("extra_")
         }
     if is_list(value):
         return [strip_extras(item) for item in value]
@@ -939,7 +939,7 @@ def expected_refusal(
     return (
         error.rule in {"directive", "unknown_key"}
         and isinstance(last, FieldStep)
-        and last.wire.startswith(("__extra_", "__added_"))
+        and last.wire.startswith(("extra_", "added_"))
     )
 
 

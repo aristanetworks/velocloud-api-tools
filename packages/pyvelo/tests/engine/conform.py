@@ -198,7 +198,7 @@ def _conforms_object(node: Object, value: Json) -> bool:
         return False
     wires = _wires(node)
     for key, item in value.items():
-        if key.startswith(("__extra_", "__added_")):
+        if key.startswith(("extra_", "added_")):
             continue
         f = wires.get(key)
         if f is None or not ((item is None and f.nullable) or _field_conforms(f, item)):

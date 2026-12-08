@@ -573,6 +573,6 @@ def edit(root: Object, doc: Json, rng: Chooser) -> Json:
     if same_json(current, doc):
         if not is_dict(doc):
             raise ValueError("no edit applies to this document")
-        n = next(n for n in range(len(doc) + 1) if f"__added_{n}" not in doc)
-        current = {**doc, f"__added_{n}": opaque(rng, 3)}
+        n = next(n for n in range(len(doc) + 1) if f"added_{n}" not in doc)
+        current = {**doc, f"added_{n}": opaque(rng, 3)}
     return copy_json(current)

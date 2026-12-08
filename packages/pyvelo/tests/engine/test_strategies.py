@@ -287,7 +287,7 @@ def test_every_variant_of_a_callable_tagged_union_is_generated() -> None:
 def test_documents_carry_extra_keys() -> None:
     _ = find(
         documents(QOS),
-        lambda doc: "__extra_1" in cast("dict[str, Json]", doc),
+        lambda doc: "extra_1" in cast("dict[str, Json]", doc),
         settings=PROPERTY_SETTINGS,
     )
 

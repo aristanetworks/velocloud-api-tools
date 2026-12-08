@@ -64,7 +64,7 @@ def _tag_extras(value: Json, tags: Iterator[int]) -> Json:
     if is_dict(value):
         return {
             key: f"{_TAG}{next(tags)}"
-            if key.startswith("__extra_")
+            if key.startswith("extra_")
             else _tag_extras(item, tags)
             for key, item in value.items()
         }

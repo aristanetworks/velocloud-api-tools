@@ -808,7 +808,7 @@ _MAIL_ID = "22222222-2222-4222-8222-222222222222"
 
 def _stored_with_ids() -> Json:
     return qos(
-        rule("Web", ruleLogicalId=_WEB_ID, __extra_0="kept"),
+        rule("Web", ruleLogicalId=_WEB_ID, extra_0="kept"),
         rule("Mail", ruleLogicalId=_MAIL_ID),
     )
 
@@ -850,7 +850,7 @@ def test_a_rename_after_a_list_value_that_states_the_rule_id_keeps_the_rule() ->
         ("Web2", _WEB_ID),
         ("Mail", _MAIL_ID),
     ]
-    assert found[0]["__extra_0"] == "kept"
+    assert found[0]["extra_0"] == "kept"
 
 
 @PROPERTY_SETTINGS
@@ -875,7 +875,7 @@ def test_any_rename_after_a_list_value_keeps_the_rule_or_is_refused(
         return
     want = _rules_read(s, p, q)
     assert _rules_read(s, compose(QOS, p, q)) == want
-    assert want[0] == {**rule(name, ruleLogicalId=_WEB_ID), "__extra_0": "kept"}
+    assert want[0] == {**rule(name, ruleLogicalId=_WEB_ID), "extra_0": "kept"}
 
 
 @pytest.mark.parametrize("first_key", ["Ftp", "Web"])

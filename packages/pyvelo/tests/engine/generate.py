@@ -288,7 +288,7 @@ class Gen:
             _without_backhaul(out)
         if self.extras and chance(self.rng, EXTRAS):
             for n in range(self.rng.randrange(1, 3)):
-                out[f"__extra_{n}"] = opaque(self.rng, 3)
+                out[f"extra_{n}"] = opaque(self.rng, 3)
         return out
 
     def misplaced(self, f: Field) -> bool:

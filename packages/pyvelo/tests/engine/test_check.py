@@ -587,7 +587,7 @@ def _sub_location(extra: Json, properties: Json, name: str) -> Json:
 
 
 def test_a_dropped_edit_beside_a_renamed_sub_location_is_the_only_loss() -> None:
-    raw = _sub_location({"__extra_0": 1}, {}, "a")
+    raw = _sub_location({"extra_0": 1}, {}, "a")
     edits = diff(DS, raw, _sub_location({}, {"": None}, "a1"), EDGE_DS)
     assert len(edits) == 3
     (dropped,) = [e for e in edits if e.path.steps[0] == FieldStep("lan")]
