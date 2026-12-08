@@ -104,3 +104,12 @@ def test_a_local_edge_zscaler_config_at_its_default_is_exported_and_kept() -> No
     profile: Json = {"zscaler": {"config": {"enabled": True, "override": False}}}
     reading = read_document(root, document, value, ctx=Context(scope, profile=profile))
     assert plan_edits(root, value, reading, scope) == ()
+
+
+def test_a_field_stored_on_the_wrong_layer_is_left_out_and_kept() -> None:
+    edge = Scope(layer="edge", module="QOS")
+    value = with_segment(qos(), defaults=[])
+    document = named(QOS, value, edge)
+    assert "defaults" not in _segment_of(document)
+    reading = read_document(QOS, document, value, ctx=Context(edge))
+    assert plan_edits(QOS, value, reading, edge) == ()
