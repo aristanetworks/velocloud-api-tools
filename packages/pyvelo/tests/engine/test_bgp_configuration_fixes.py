@@ -9,7 +9,7 @@ from pyvelo.engine.document import plan_edits, read_document
 from pyvelo.engine.effective import effective
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import refusals
-from pyvelo.engine.json import Json, is_dict, is_list
+from pyvelo.engine.json import Json, copy_json, is_dict, is_list
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import Context
 from pyvelo.engine.repairs import repair_document, stored_repairs
@@ -24,8 +24,16 @@ PROFILE_FILTER: Final = "87654321-0000-4000-8000-000000000004"
 type Family = Literal["v4", "v6"]
 
 
-def _stored(bgp: Json) -> Json:
-    return {"segments": [{"segment": descriptor(GLOBAL), "bgp": bgp}]}
+UI_NAT: Final[Json] = {
+    "rules": [],
+    "dualRules": [],
+    "lanSideNat": {"lanToLanEnabled": False},
+}
+
+
+def _stored(bgp: Json, layer: Layer = "profile") -> Json:
+    nat: dict[str, Json] = {"nat": copy_json(UI_NAT)} if layer == "profile" else {}
+    return {"segments": [{"segment": descriptor(GLOBAL), **nat, "bgp": bgp}]}
 
 
 def _neighbors(at: Family, *items: Json) -> dict[str, Json]:
@@ -49,7 +57,7 @@ def _context(layer: Layer) -> Context:
 def test_a_document_requires_a_bare_neighbor_address(
     layer: Layer, at: Family, address: str
 ) -> None:
-    units = {"deviceSettings": Unit("deviceSettings", 10, 5, _stored({}), {})}
+    units = {"deviceSettings": Unit("deviceSettings", 10, 5, _stored({}, layer), {})}
     document: Json = {
         "segments": {GLOBAL[1]: {"bgp": _neighbors(at, _neighbor(address))}}
     }
@@ -78,7 +86,7 @@ def test_a_stored_prefixed_neighbor_has_a_fix_that_keeps_its_other_fields(
     held = {**_neighbor(address + prefix), "id": NEIGHBOR, "keepalive": "30"}
     sibling = _neighbor(other)
     override: dict[str, Json] = {"override": True} if layer == "edge" else {}
-    raw = _stored({**_neighbors(at, held, sibling), **override})
+    raw = _stored({**_neighbors(at, held, sibling), **override}, layer)
     ctx = _context(layer)
 
     plan = plan_row("deviceSettings", raw, {}, ctx)
@@ -90,7 +98,7 @@ def test_a_stored_prefixed_neighbor_has_a_fix_that_keeps_its_other_fields(
 
     fixed = plan_row("deviceSettings", raw, repair.fix, ctx).payload
     expected = _neighbors(at, {**held, "neighborIp": address}, sibling)
-    assert fixed == _stored({**expected, **override})
+    assert fixed == _stored({**expected, **override}, layer)
     units = {"deviceSettings": Unit("deviceSettings", 10, 5, raw, {})}
     checked = plan_configuration(
         layer, 10, units, {"deviceSettings": repair.fix}, Facts(), ctx
@@ -180,7 +188,7 @@ def test_bgp_definition_ids_resolve_across_layers_into_route_maps() -> None:
         ],
     }
 
-    edge = _stored(edge_bgp)
+    edge = _stored(edge_bgp, "edge")
     profile = _stored(profile_bgp)
     composed = effective(DS, edge, profile, "edge840").value
 
@@ -253,7 +261,7 @@ def test_a_stored_bgp_filter_can_be_edited_by_name_or_id(
         "segments": {GLOBAL[1]: {"bgp": {"filters": {selector: {"rules": []}}}}}
     }
 
-    plan = plan_row("deviceSettings", _stored(held), document, _context(layer))
+    plan = plan_row("deviceSettings", _stored(held, layer), document, _context(layer))
 
     assert is_dict(chosen)
     bgp = _bgp_of(plan.payload)

@@ -162,6 +162,7 @@ _COMPOSED_RULES = {
     "subinterface_needs_segment",
     "secondary_ip_follows_parent",
     "wan_overlay_interface_global_only",
+    "edge_nat_needs_profile_nat",
 }
 
 

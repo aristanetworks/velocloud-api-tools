@@ -269,6 +269,14 @@ def changed(
     )
 
 
+def _made_local(obj: Object, before: dict[str, Json], after: dict[str, Json]) -> bool:
+    return any(
+        not isinstance(now := f.held_value(after), Absent)
+        and f.held_value(before) != now
+        for f in layers.inheritable_children(obj)
+    )
+
+
 def turn_on_flags(  # noqa: PLR0913 (the place and base are optional)
     obj: Object,
     before: Value,
@@ -283,7 +291,11 @@ def turn_on_flags(  # noqa: PLR0913 (the place and base are optional)
     if scope.layer != "edge" or not flags:
         return after
     compared = before if base is None else base
-    if is_dict(before) and not changed(obj, compared, after, scope, place=place):
+    if (
+        is_dict(before)
+        and not changed(obj, compared, after, scope, place=place)
+        and not _made_local(obj, before, after)
+    ):
         return after
     turned = copy_json(after)
     for flag in flags:

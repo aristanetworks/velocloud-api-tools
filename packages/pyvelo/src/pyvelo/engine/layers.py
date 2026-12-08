@@ -141,6 +141,19 @@ def judged_fields(obj: Object) -> tuple[Judged, ...]:
     return tuple(j for j in found if kind(j.field) != "edge_only")
 
 
+def inheritable_children(obj: Object) -> tuple[Field, ...]:
+    """The fields of *obj* each inherited by its own presence."""
+    return tuple(f for f in obj.fields if kind(f) == "inheritable")
+
+
+def turns_flags_on(obj: Object) -> frozenset[str]:
+    """The attrs of *obj* whose change or local copy turns its flags on."""
+    return frozenset(
+        {j.field.attr for j in judged_fields(obj)}
+        | {f.attr for f in inheritable_children(obj)}
+    )
+
+
 def _encoding(field: Field) -> Presence | Flag:
     found = field.annotation(Layering)
     if found is None or found.encoding is None:

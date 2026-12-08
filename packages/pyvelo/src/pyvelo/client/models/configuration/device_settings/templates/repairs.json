@@ -1,0 +1,10 @@
+{
+  "repairs": [
+    {
+      "kind": "nat_missing",
+      "names": {"absent": ["nat"]},
+      "reason": "missing",
+      "fix": {"nat": {"rules": [], "dual_rules": []}}
+    }
+  ]
+}

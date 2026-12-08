@@ -51,9 +51,16 @@ class RuleCase:
         return raw
 
 
+UI_NAT: Final[Raw] = {
+    "rules": [],
+    "dualRules": [],
+    "lanSideNat": {"lanToLanEnabled": False},
+}
+
+
 def _seg(number: int, **sections: Any) -> Raw:
     descriptor = {"segmentId": number, "name": f"S{number}", "type": "REGULAR"}
-    return {"segment": descriptor, **sections}
+    return {"segment": descriptor, "nat": copy.deepcopy(UI_NAT), **sections}
 
 
 def _ds(*segments: Raw, **root: Any) -> Raw:

@@ -224,6 +224,18 @@ def test_a_change_to_a_kept_network_path_leaves_its_marker() -> None:
     assert _flag_sets(edits) == []
 
 
+def test_making_lan_side_nat_local_sets_the_nat_marker() -> None:
+    stored: Json = {"segments": [_seg(nat={"override": False, "rules": []})]}
+    doc: Json = {
+        "segments": {"S0": {"nat": {"lan_side_nat": {"lan_to_lan_enabled": True}}}}
+    }
+    _, saved = _read_and_apply(stored, doc, profile=stored)
+    nat = _held(saved, ("segments", 0, "nat"))
+    assert is_dict(nat)
+    assert nat["override"] is True
+    assert nat["lanSideNat"] == {"lanToLanEnabled": True}
+
+
 def test_a_change_under_a_nested_marker_sets_both_markers() -> None:
     stored, keys, change, _ = MARKERS["lan.networks.dhcp"]
     edits, saved = _read_and_apply(stored, _nest(keys, change))
