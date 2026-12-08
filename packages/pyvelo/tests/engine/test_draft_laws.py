@@ -29,6 +29,7 @@ from .strategies import (
     PROPERTY_SETTINGS,
     documents,
     raw_and_edits,
+    strip_extras,
     strip_secrets,
 )
 from .test_draft_layers import c6_holds
@@ -60,7 +61,7 @@ def test_c6_a_drafts_document_reads_back_to_its_edits(
     root, scope, key = schema_of(cls), Scope(layer, module), UnitKey(module, layer)
     raw = distinct_segment_ids(data.draw(raw_and_edits(root, layer=layer))[0])
     profile = (
-        strip_secrets(root, data.draw(documents(root, "profile")))
+        strip_secrets(root, strip_extras(data.draw(documents(root, "profile"))))
         if layer == "edge"
         else None
     )

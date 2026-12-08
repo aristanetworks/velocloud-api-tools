@@ -160,11 +160,25 @@ def _family_kept(
         return site
 
     whole = (*place.path.steps, *at)
-    return [
-        kept(site)
-        for site in sites
-        if not (isinstance(held, Absent) and site.path.steps == whole)
-    ]
+    default_family = (
+        family_changed(
+            place,
+            scope,
+            item,
+            (held_family(place, scope, item), "IPv4"),
+            lambda _: False,
+        )[0]
+        == item
+    )
+
+    def dropped(site: _Site) -> bool:
+        if site.path.steps != whole:
+            return False
+        return isinstance(held, Absent) or (
+            site.kind == "delete" and not default_family
+        )
+
+    return [kept(site) for site in sites if not dropped(site)]
 
 
 def _family_held(site: _Site, value: Json) -> Json:
