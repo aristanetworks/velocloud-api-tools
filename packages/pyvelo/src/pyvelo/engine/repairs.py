@@ -10,6 +10,7 @@ from typing import Final, Literal, cast, final
 from pyvelo.engine import choices, layers
 from pyvelo.engine.compose import compose
 from pyvelo.engine.diff import diff
+from pyvelo.engine.document import target
 from pyvelo.engine.json import (
     ABSENT,
     Absent,
@@ -21,15 +22,30 @@ from pyvelo.engine.json import (
     same_json,
 )
 from pyvelo.engine.names import NameLookup, service_named
-from pyvelo.engine.normalize import default_of
+from pyvelo.engine.normalize import default_of, normalize_at
 from pyvelo.engine.owned import AnyItem, PatternStep, nest
 from pyvelo.engine.pairing import ListKeys, place_at, read_attr, typed_text, value_at
-from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path, Step
-from pyvelo.engine.places import Place, Scope, field_place, item_place, root_place
+from pyvelo.engine.paths import (
+    AtStep,
+    FieldStep,
+    ItemStep,
+    Path,
+    Step,
+    render,
+)
+from pyvelo.engine.places import (
+    Place,
+    Scope,
+    entry_place,
+    field_place,
+    item_place,
+    root_place,
+)
 from pyvelo.engine.places import variant as place_variant
-from pyvelo.engine.records import DocumentError
+from pyvelo.engine.records import Context, DocumentError
 from pyvelo.engine.schema import (
     List,
+    Map,
     NetworkServiceIdentity,
     Node,
     Object,
@@ -50,6 +66,8 @@ from pyvelo.engine.validate import (
     Sets,
     Violation,
     fixed_repeats,
+    off_switches,
+    switched_fields,
     violations,
 )
 from pyvelo.engine.writing import document
@@ -89,6 +107,7 @@ type RepairKind = Literal[
     "number_as_text",
     "stale_inherited",
     "unused_route_action",
+    "switched_off",
 ]
 type Steps = tuple[str, ...]
 
@@ -713,6 +732,112 @@ def _stale_inherited(
     return stale.found
 
 
+@functools.cache
+def _switched_below(node: Node) -> bool:
+    return any_below(
+        node, lambda found: isinstance(found, Object) and bool(switched_fields(found))
+    )
+
+
+@final
+class _SwitchedOff:
+    def __init__(self, scope: Scope) -> None:
+        self.scope: Scope = scope
+        self.switches: dict[Path, dict[str, Json]] = {}
+        self.off: dict[Path, list[Path]] = {}
+
+    def walk(
+        self,
+        place: Place,
+        value: Json,
+        holders: tuple[tuple[Path, dict[str, Json]], ...],
+    ) -> None:
+        chosen = place_variant(place, value)
+        if chosen is None or not _switched_below(chosen.node):
+            return
+        node = chosen.node
+        if isinstance(node, List) and is_list(value):
+            keyed = _Keyed(chosen, value, self.scope)
+            for index, item in enumerate(value):
+                step = cast("ItemStep | AtStep", keyed.step(index))
+                self.walk(item_place(chosen, step), item, holders)
+        elif isinstance(node, Map) and is_dict(value):
+            for key, item in value.items():
+                self.walk(entry_place(chosen, key), item, holders)
+        elif (
+            isinstance(node, Object)
+            and is_dict(value)
+            and not (self.scope.layer == "edge" and layers.inherits_item(node, value))
+        ):
+            self.fields(chosen, (node, value), (*holders, (chosen.path, value)))
+
+    def fields(
+        self,
+        place: Place,
+        at: tuple[Object, dict[str, Json]],
+        holders: tuple[tuple[Path, dict[str, Json]], ...],
+    ) -> None:
+        node, value = at
+        views = tuple(held for _, held in holders)
+        for named in node.fields:
+            held = named.held_value(value)
+            there = field_place(place, named)
+            if (
+                isinstance(held, Absent)
+                or layers.refused_at(there, self.scope) is not None
+                or (
+                    layers.inherits_here(named, self.scope)
+                    and not layers.runs_local(named, held)
+                )
+            ):
+                continue
+            switches = off_switches(named, at, views, self.scope)
+            if not switches:
+                self.walk(there, held, holders)
+            for above, wire in switches:
+                path, holder = holders[-1 - above]
+                if wire in holder:
+                    self.switches.setdefault(path, {})[wire] = holder[wire]
+                    self.off.setdefault(path, []).append(there.path)
+
+
+def _stale(root: Object, values: tuple[Json, Json], path: Path, scope: Scope) -> bool:
+    before, after = (place_at(root, v, path, scope=scope) for v in values)
+    if before is None or after is None:
+        return before is not after
+    place, held = before
+    if isinstance(held, Absent) or isinstance(after[1], Absent):
+        return not isinstance(held, Absent)
+    return not same_json(
+        normalize_at(place, held, scope), normalize_at(after[0], after[1], scope)
+    )
+
+
+def _switched_off(root: Object, stored: Json, ctx: Context) -> list[Repair]:
+    scope = ctx.scope
+    if not _switched_below(root):
+        return []
+    sections = _SwitchedOff(scope)
+    sections.walk(root_place(root), stored, ())
+    if not sections.off:
+        return []
+    fixes = {
+        holder: nest(holder, cast("Json", switches))
+        for holder, switches in sections.switches.items()
+    }
+    whole: Json = {}
+    for fix in fixes.values():
+        whole = _merged(whole, fix)
+    repaired = target(root, whole, stored, ctx=ctx)
+    found: list[Repair] = []
+    for holder, off in sections.off.items():
+        stale = [p for p in off if _stale(root, (stored, repaired), p, scope)]
+        if stale:
+            reason: Json = {"cleared": [render(p, root) for p in stale]}
+            found.append(Repair(holder, "switched_off", reason, fixes[holder]))
+    return found
+
+
 def stored_repairs(  # noqa: PLR0913 (the stored module, how its names, backhaul, sets and profile are read)
     root: Object,
     stored: Json,
@@ -734,6 +859,7 @@ def stored_repairs(  # noqa: PLR0913 (the stored module, how its names, backhaul
         *_missing_items(root, stored, scope, conditional_backhaul),
         *_numbers_as_text(root, stored, scope),
         *_stale_inherited(root, stored, profile, scope),
+        *_switched_off(root, stored, Context(scope, profile=profile, names=names)),
         *(
             _broken_rules(root, stored, scope, sets)
             if scope.module in RULE_REPAIRS

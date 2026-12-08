@@ -177,18 +177,13 @@ def _none_empty_str_to_true(v: Any) -> Any:
     return True if v is None or (isinstance(v, str) and v == "") else v
 
 
-_LAN_OSPF_ON = rules.UsedOnlyWhen("enabled", (True,), section=True)
-
-
 class LanOspf(VcoModel):
     enabled: bool = False
     override: Annotated[bool, rules.LayerFlag(shown=False)] = True
-    passive_interface: Annotated[
-        bool, Lenient(_none_empty_str_to_true), _LAN_OSPF_ON
-    ] = True
+    passive_interface: Annotated[bool, Lenient(_none_empty_str_to_true)] = True
     area: Annotated[
         int | str,
-        _LAN_OSPF_ON,
+        rules.UsedOnlyWhen("enabled", (True,)),
         rules.RefersTo("ospf_area", scope="segment", segment_at="segmentId"),
     ] = ""
 
@@ -197,7 +192,7 @@ class LanOspfV6(LanOspf):
     override: Annotated[bool, NoneIsFalse, rules.LayerFlag(shown=False)] = True
     area: Annotated[
         int | str,
-        _LAN_OSPF_ON,
+        rules.UsedOnlyWhen("enabled", (True,)),
         rules.RefersTo("ospf6_area", scope="segment", segment_at="segmentId"),
     ] = ""
 

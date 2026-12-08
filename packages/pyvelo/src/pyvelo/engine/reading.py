@@ -1,6 +1,6 @@
 import functools
 import json
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Literal, cast, get_args, get_origin
 
@@ -197,7 +197,8 @@ from pyvelo.engine.validate import (
     missing_required,
     names_items,
     section_off,
-    section_switches,
+    switched_fields,
+    switched_near,
     too_many,
 )
 
@@ -414,6 +415,17 @@ _KEEP = _Keep()
 type _Outcome = Json | Absent | _Keep
 
 type _Given = dict[str, tuple[Field, Statement]]
+type _SwitchView = tuple[tuple[dict[str, Json], ...], tuple[Collection[str], ...]]
+
+
+def _kept_left_out(there: Place, held: Json, scope: Scope) -> bool:
+    named = cast("Field", there.field)
+    return (
+        is_new_item_id(named)
+        or fixed_record(named) is not None
+        or export.unstatable_null(named, held, scope)
+        or layers.refused_at(there, scope) is not None
+    )
 
 
 def _with_given(held: dict[str, Json], stated: _Given) -> dict[str, Json]:
@@ -829,6 +841,7 @@ class Reader:
     applied: bool = False
     complete: bool = False
     complete_at: frozenset[tuple[Step, ...]] = frozenset({()})
+    cleared_at: set[tuple[Step, ...]] = field(default_factory=set[tuple[Step, ...]])
     as_stored: set[Path] = field(default_factory=set[Path])
     templates: dict[Path, Json] = field(default_factory=dict[Path, Json])
     pins: list[Path] = field(default_factory=list[Path])
@@ -858,8 +871,10 @@ class Reader:
 
     def completes(self, path: Path) -> bool:
         steps = path.steps
-        return self.complete and any(
-            steps[:size] in self.complete_at for size in range(len(steps) + 1)
+        return any(
+            (self.complete and steps[:size] in self.complete_at)
+            or steps[:size] in self.cleared_at
+            for size in range(len(steps) + 1)
         )
 
     def owns_place(self, path: Path) -> bool:
@@ -930,7 +945,6 @@ class Reader:
             *(f.wire for f in layers.flag_fields(obj)),
         }
         result = dict(stated)
-        switched = self.switched(within, stated)
         for named in obj.fields:
             held = named.held_value(within.held)
             if isinstance(held, Absent):
@@ -938,15 +952,8 @@ class Reader:
             there = field_place(place, named)
             kept = (
                 named.wire in flags
-                or is_new_item_id(named)
-                or fixed_record(named) is not None
-                or export.unstatable_null(named, held, self.scope)
                 or there.path in self.as_stored
-                or layers.refused_at(there, self.scope) is not None
-                or (
-                    switched is not None
-                    and section_off(named, (obj, switched[-1]), switched, self.scope)
-                )
+                or _kept_left_out(there, held, self.scope)
             )
             if named.wire in stated:
                 if kept and isinstance(stated[named.wire][1], Items):
@@ -957,30 +964,55 @@ class Reader:
                     result[named.wire] = (named, found)
         return result
 
-    def switched(
-        self, within: _Within, stated: _Given
-    ) -> tuple[dict[str, Json], ...] | None:
-        """The objects holding *within*, with the switch values a reading gives."""
+    def with_switched_off(self, within: _Within, stated: _Given) -> _Given:
+        """Each place a stated switch turns off that a patch leaves out, cleared."""
         obj = within.obj
-        switches = section_switches(obj)
-        if not switches:
-            return None
-        template = self.template_at(within.place)
-        view = _with_given(within.held, stated)
-        for wire in switches:
-            named = obj.by_wire_or_key.get(wire)
-            if (
-                named is None
-                or named.wire in stated
-                or isinstance(named.held_value(within.held), Absent)
+        if not switched_near(obj):
+            return stated
+        view: _SwitchView | None = None
+        result = dict(stated)
+        for named in obj.fields:
+            held = named.held_value(within.held)
+            if named.wire in stated or isinstance(held, Absent):
+                continue
+            there = field_place(within.place, named)
+            below = _object_place(there, held)
+            inner = None if below is None else cast("Object", below.node)
+            if named not in switched_fields(obj) and not (
+                inner is not None and switched_fields(inner)
             ):
                 continue
-            found = baseline(obj, named, template, self.scope)
-            if found.kind == "value":
-                view[named.wire] = found.value
-            elif found.kind == "absent":
-                view.pop(named.wire, None)
-        return (*(_with_given(h, given) for h, given in self.holders), view)
+            view = view or self.switch_view(within, stated)
+            holders, given = view
+            if inner is not None and named not in switched_fields(obj):
+                value = cast("dict[str, Json]", held)
+                if any(
+                    section_off(
+                        child,
+                        (inner, value),
+                        (*holders, value),
+                        self.scope,
+                        (*given, ()),
+                    )
+                    for child in switched_fields(inner)
+                ):
+                    result[named.wire] = (named, parse_value(there, {}, self.scope))
+            elif section_off(
+                named, (obj, holders[-1]), holders, self.scope, given
+            ) and not _kept_left_out(there, held, self.scope):
+                self.cleared_at.add(there.path.steps)
+                found = self.fallen_back(within, named, there, held, stated)
+                if found is not None:
+                    result[named.wire] = (named, found)
+        return result
+
+    def switch_view(self, within: _Within, stated: _Given) -> _SwitchView:
+        """The objects holding *within* as read, and the fields each states."""
+        holders = (
+            *(_with_given(h, given) for h, given in self.holders),
+            _with_given(within.held, stated),
+        )
+        return holders, (*(given.keys() for _, given in self.holders), stated.keys())
 
     def fallen_back(
         self, within: _Within, named: Field, there: Place, held: Json, stated: _Given
@@ -1135,6 +1167,8 @@ class Reader:
         stated = self.with_owned(within, given)
         if self.completes(place.path):
             stated = self.with_fallbacks(within, fields, stated)
+        else:
+            stated = self.with_switched_off(within, stated)
         stated = self.with_removal_resets(within, stated, original, exact=fields.exact)
         outcomes: dict[str, _Outcome] = {}
         if self.scope.layer == "edge":
@@ -2188,6 +2222,7 @@ class Reader:
             owns=self.owns,
             complete=self.complete,
             complete_at=self.complete_at,
+            cleared_at=self.cleared_at,
             templates=self.templates,
             building=self.building,
             index=self.index,

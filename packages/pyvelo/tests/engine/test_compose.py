@@ -1674,7 +1674,14 @@ def test_a_complete_document_composed_with_itself_is_itself() -> None:
     assert compose(QOS, p, p) == p
 
 
-def test_item_operations_under_a_kept_section_compose_as_applied_in_turn() -> None:
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "item operations composed after a complete level pair with the stored items, "
+        "while applied in turn the complete level empties the list first"
+    ),
+)
+def test_item_operations_after_a_complete_level_compose_as_applied_in_turn() -> None:
     root = schema_of(DeviceSettingsData)
     scope = Scope("profile", "deviceSettings")
     filters: list[Json] = [

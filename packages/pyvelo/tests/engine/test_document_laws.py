@@ -14,7 +14,7 @@ from pyvelo.client.models.configuration.device_settings.segment import (
     SegmentBgp,
 )
 from pyvelo.client.models.configuration.profile_segments import segment_template
-from pyvelo.engine import export, layers
+from pyvelo.engine import export, layers, pairing
 from pyvelo.engine.annotations import NewItemId, UsedOnlyWhen
 from pyvelo.engine.diff import Add, Edit, Locator, Remove, Set, apply, diff, place_at
 from pyvelo.engine.document import (
@@ -32,6 +32,7 @@ from pyvelo.engine.json import (
     Absent,
     Json,
     Value,
+    copy_json,
     is_dict,
     is_list,
     same_json,
@@ -40,6 +41,7 @@ from pyvelo.engine.normalize import (
     default_of,
     fixed_record,
     is_dead,
+    holds_default,
     is_owned,
     new_item_id_field,
 )
@@ -72,10 +74,11 @@ from pyvelo.engine.schema import (
     schema_of,
 )
 from pyvelo.engine.secrets import MASK, is_secret
+from pyvelo.engine.segment_ids import segment_of
 from pyvelo.engine.stated import stated
 from pyvelo.engine.templates import template_of
 from pyvelo.engine.text import key_text
-from pyvelo.engine.validate import section_off
+from pyvelo.engine.validate import off_switches
 
 from .document_support import PROFILE_QOS, QOS
 from .generate import Gen
@@ -1083,37 +1086,37 @@ def _differing(
     _differing_below(chosen, a, b, scope, found)
 
 
+type _Off = dict[Path, tuple[Object, Field, tuple[tuple[int, str], ...]]]
+
+
 def _off_places(
     place: Place,
     value: Json,
     scope: Scope,
     holders: tuple[dict[str, Json], ...],
-    found: set[Path],
+    found: _Off,
 ) -> None:
     chosen = variant(place, value)
     if chosen is None:
         return
     node = chosen.node
     if isinstance(node, Object) and is_dict(value):
+        if scope.layer == "edge" and layers.inherits_item(node, value):
+            return
         holders = (*holders, value)
         for named in node.fields:
-            if section_off(named, (node, value), holders, scope):
-                found.add(field_place(chosen, named).path)
+            switches = off_switches(named, (node, value), holders, scope)
+            if switches:
+                found[field_place(chosen, named).path] = (node, named, switches)
     for child, item in _below(place, value, scope):
         if child.path not in found:
             _off_places(child, item, scope, holders, found)
 
 
-def differing_places(
-    root: Object, scope: Scope, a: Json, b: Json, off_in: Json | None = None
-) -> list[Path]:
+def differing_places(root: Object, scope: Scope, a: Json, b: Json) -> list[Path]:
     found: list[Path] = []
     _differing(root_place(root), a, b, scope, found)
-    if off_in is None:
-        return found
-    off: set[Path] = set()
-    _off_places(root_place(root), off_in, scope, (), off)
-    return [path for path in found if not any(is_prefix(o, path) for o in off)]
+    return found
 
 
 def _holds_a_mask(document: Json) -> bool:
@@ -1144,34 +1147,92 @@ def test_c11_an_export_applied_elsewhere_rebuilds_the_source(
     t = target(root, exported, s2, ctx=ctx)
     result = apply(root, diff(root, s2, t, ctx.scope), s2, ctx.scope)
     judged()
-    assert differing_places(root, ctx.scope, s, result, off_in=s) == []
+    assert differing_places(root, ctx.scope, s, result) == []
 
 
-type _Switchable = tuple[dict[str, Json], Object, Path, str, tuple[Field, ...]]
+type _Switchable = tuple[dict[str, Json], str, tuple[tuple[str, ...], ...]]
+
+
+def _switched_by(
+    obj: Object, wire: str, above: int, depth: int = 0
+) -> tuple[tuple[str, ...], ...]:
+    def by(named: Field) -> bool:
+        return any(
+            isinstance(used, UsedOnlyWhen)
+            and used.section
+            and used.field == wire
+            and used.above == above
+            and used.values == (True,)
+            for used in named.annotations
+        )
+
+    if depth == above:
+        return tuple((f.attr,) for f in obj.fields if by(f))
+    return tuple(
+        (f.attr, *under)
+        for f in obj.fields
+        for inner in node_objects(f.node)
+        for under in _switched_by(inner, wire, above, depth + 1)
+    )
 
 
 def _switchable(document: Json, scope: Scope, root: Object) -> list[_Switchable]:
-    found: dict[int, _Switchable] = {}
+    found: dict[tuple[int, str], _Switchable] = {}
     for left, _ in _stated_fields(root_place(root), document, scope):
-        holder, _, obj, _, _, path = left
-        switches = [
-            used
-            for child in obj.fields
-            for used in child.annotations
-            if isinstance(used, UsedOnlyWhen)
-            and used.section
-            and not used.above
-            and used.values == (True,)
-        ]
-        if id(holder) in found or not switches:
-            continue
-        used = switches[0]
-        switch = obj.by_wire_or_key.get(used.field)
-        if switch is not None:
-            under = tuple(f for f in obj.fields if used in f.annotations)
-            at = Path(path.steps[:-1])
-            found[id(holder)] = (holder, obj, at, switch.attr, under)
+        holder, _, obj, _, _, _ = left
+        for switch in obj.fields:
+            under = (
+                *_switched_by(obj, switch.wire, 0),
+                *_switched_by(obj, switch.wire, 1),
+            )
+            if under:
+                found[id(holder), switch.wire] = (holder, switch.attr, under)
     return list(found.values())
+
+
+def _segment_keys(stored: Json) -> dict[str, Json]:
+    held = stored.get("segments") if is_dict(stored) else None
+    numbers = [
+        number
+        for segment in (held if is_list(held) else [])
+        if is_dict(segment)
+        and "vpn" in segment
+        and isinstance(number := segment_of(segment.get("segment")), int)
+    ]
+    return {"segments": [{"segment": {"segment_id": n}} for n in numbers]}
+
+
+def _states_a_hub_flag_off(document: dict[str, Json], rng: random.Random) -> bool:
+    held = document.get("segments")
+    found = held if is_list(held) else list(held.values()) if is_dict(held) else []
+    segments = [segment for segment in found if is_dict(segment)]
+    if not segments:
+        return False
+    vpn = rng.choice(segments).setdefault("vpn", {})
+    if not is_dict(vpn):
+        return False
+    if rng.random() < 0.5:
+        hubs = vpn.setdefault("hub_edges", {})
+        if not is_dict(hubs):
+            return False
+        hubs["enabled"] = False
+        hubs.pop("vpn_hubs", None)
+        return True
+    vpn["edge_to_edge"] = False
+    detail = vpn.get("edge_to_edge_detail")
+    if is_dict(detail):
+        detail.pop("vpn_hubs", None)
+    return True
+
+
+def _pop(holder: dict[str, Json], under: tuple[str, ...]) -> None:
+    *steps, last = under
+    for step in steps:
+        inner = holder.get(step)
+        if not is_dict(inner):
+            return
+        holder = inner
+    holder.pop(last, None)
 
 
 def _section_switched(named: Field) -> bool:
@@ -1227,42 +1288,121 @@ def cases_with_switches(draw: st.DrawFn) -> Case:
     ctx = draw(_context(root, scope))
     s = strip_secrets(root, draw(documents(root, layer, profile=ctx.profile)))
     edited = draw(reachable_edits(root, s, scope))
-    return root, ctx, s, strip_secrets(root, completed(root, edited, scope, s))
+    s2 = strip_secrets(root, completed(root, edited, scope, s))
+    return root, ctx, s, _with_stored_hubs(draw, s2)
+
+
+_STALE_HUB: Json = {
+    "name": "hub",
+    "type": "edgeHub",
+    "logicalId": "00000000-0000-4000-9000-0000000000aa",
+}
+
+
+def _with_stored_hubs(draw: st.DrawFn, stored: Json) -> Json:
+    segments = stored.get("segments") if is_dict(stored) else None
+    if not is_list(segments) or not segments or draw(st.integers(0, 3)) == 0:
+        return stored
+    value = copy_json(stored)
+    assert is_dict(value)
+    held = value["segments"]
+    assert is_list(held)
+    segment = held[draw(st.integers(0, len(held) - 1))]
+    if not is_dict(segment):
+        return stored
+    vpn = segment.setdefault("vpn", {})
+    if not is_dict(vpn):
+        return stored
+    on = draw(st.booleans())
+    if draw(st.booleans()):
+        vpn["edgeToEdgeHub"] = {"enabled": on, "vpnHubs": [_STALE_HUB]}
+    else:
+        detail = vpn.setdefault("edgeToEdgeDetail", {})
+        if not is_dict(detail):
+            return stored
+        vpn["edgeToEdge"] = on
+        detail["vpnHubs"] = [_STALE_HUB]
+    event("stored hubs planted")
+    return value
+
+
+def _holds_baseline(
+    root: Object, value: Json, path: Path, at: tuple[Object, Field], scope: Scope
+) -> bool:
+    obj, named = at
+    fell = baseline(obj, named, ABSENT, scope)
+    found = pairing.place_at(root, value, path, scope=scope)
+    read = ABSENT if found is None else found[1]
+    if fell.kind == "absent":
+        return isinstance(read, Absent)
+    if (
+        fell.kind != "value"
+        or isinstance(read, Absent)
+        or export.unstatable_null(named, read, scope)
+    ):
+        return True
+    return same_json(read, fell.value) or (
+        found is not None
+        and same_json(fell.value, default_of(named, scope))
+        and holds_default(found[0], read, scope)
+    )
+
+
+def _touches(places: frozenset[Path], path: Path) -> bool:
+    return any(is_prefix(path, p) or is_prefix(p, path) for p in places)
 
 
 @PROPERTY_SETTINGS
 @given(cases_with_switches(), st.randoms(use_true_random=False))
-def test_c13_a_switched_off_section_keeps_its_stored_values(
+def test_c13_a_hub_list_under_its_off_flag_reads_empty(
     case: Case, rng: random.Random
 ) -> None:
     root, ctx, s, s2 = case
-    document = _complete_of(root, s, ctx.scope)
+    form = rng.choice(("complete", "patch", "flag only"))
+    document = (
+        _segment_keys(s2) if form == "flag only" else _complete_of(root, s, ctx.scope)
+    )
+    complete = form == "complete"
+    if form == "patch":
+        del document["_form"]
+    event(f"form: {form}")
+    if (form == "flag only" or rng.random() < 0.5) and _states_a_hub_flag_off(
+        document, rng
+    ):
+        event("a hub flag stated off")
     candidates = _switchable(document, ctx.scope, root)
-    switched = bool(candidates) and rng.random() < 0.5
-    if switched:
-        holder, _, _, switch, under = rng.choice(candidates)
+    if candidates and rng.random() < 0.5:
+        holder, switch, under = rng.choice(candidates)
         event(f"switched off: {switch}")
         holder[switch] = False
         for hidden in under:
-            holder.pop(hidden.attr, None)
+            _pop(holder, hidden)
+    if not complete and candidates and rng.random() < 0.5:
+        holder, switch, _ = rng.choice(candidates)
+        if holder.pop(switch, None) is not None:
+            event("a switch left unstated")
     try:
         t = target(root, document, s2, ctx=ctx)
     except DocumentError as error:
         event(f"document refused: {error.rule}")
         reject()
     judged()
-    off: set[Path] = set()
+    found = stated(root, document, s2, ctx.scope)
+    off: _Off = {}
     _off_places(root_place(root), t, ctx.scope, (), off)
-    kept = [
-        path
-        for path in off
-        if is_dict(value_at(root, s2, Path(path.steps[:-1]), scope=ctx.scope))
+    cleared = [
+        (path, obj, field)
+        for path, (obj, field, switches) in off.items()
+        if not _touches(found.places, path)
+        and (
+            complete
+            or any(
+                Path((*path.steps[: -1 - above], FieldStep(wire))) in found.places
+                for above, wire in switches
+            )
+        )
     ]
-    assume(kept)
-    event(f"judged: {'switched off' if switched else 'stored off'}")
-    for path in kept:
-        read = value_at(root, t, path, scope=ctx.scope)
-        held = value_at(root, s2, path, scope=ctx.scope)
-        assert (isinstance(read, Absent) and isinstance(held, Absent)) or same_json(
-            read, held
-        ), path
+    assume(cleared)
+    event(f"judged: {'complete' if complete else 'patch stating the switch'}")
+    for path, obj, field in cleared:
+        assert _holds_baseline(root, t, path, (obj, field), ctx.scope), path

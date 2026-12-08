@@ -11,170 +11,17 @@ from pyvelo.engine.json import (
     same_json,
 )
 from pyvelo.engine.places import Scope
+from pyvelo.engine.repairs import Repair, repair_document, stored_repairs
 from pyvelo.engine.schema import schema_of
 from pyvelo.engine.validate import violations
 
 ROOT = schema_of(DeviceSettingsData)
 SCOPE = Scope("profile", "deviceSettings")
+EDGE = Scope("edge", "deviceSettings")
 CTX = Context(SCOPE)
 GLOBAL: Json = {"segmentId": 0, "name": "Global Segment", "type": "REGULAR"}
-
-
-def _stored(ospf: Json) -> Json:
-    return {"segments": [{"segment": GLOBAL, "ospf": ospf}]}
-
-
-STORED = _stored({"enabled": False, "areas": [{"id": 1}]})
-
-
-def _one(value: Json, key: str) -> dict[str, Json]:
-    assert is_dict(value)
-    found = value[key]
-    assert is_list(found)
-    item = found[0]
-    assert is_dict(item)
-    return item
-
-
-def _ospf_of(value: Json) -> dict[str, Json]:
-    found = _one(value, "segments")["ospf"]
-    assert is_dict(found)
-    return found
-
-
-def _complete(segment: Json) -> Json:
-    return {"_form": "complete", "segments": [segment]}
-
-
-def _addressing(value: Json, interfaces: str, detail: str) -> dict[str, Json]:
-    assert is_dict(value)
-    models = value["models"]
-    assert is_dict(models)
-    found = _one(models["edge6X0"], interfaces)[detail]
-    assert is_dict(found)
-    addressing = found["addressing"]
-    assert is_dict(addressing)
-    return addressing
-
-
-STALE_TAG: Json = {
-    "models": {
-        "edge6X0": {
-            "routedInterfaces": [
-                {
-                    "name": "GE3",
-                    "segmentId": -1,
-                    "v6Detail": {"addressing": {"type": "STATIC", "tag": "t1"}},
-                }
-            ]
-        }
-    }
-}
-
-
-def test_an_export_drops_a_switched_off_section() -> None:
-    exported = named(ROOT, STORED, SCOPE)
-    assert "ospf" not in _one(exported, "segments")
-
-
-def test_a_complete_document_keeps_a_switched_off_section_as_stored() -> None:
-    document = _complete({"segment": {"segment_id": 0}})
-    value = target(ROOT, document, STORED, ctx=CTX)
-    assert _ospf_of(value)["areas"] == [{"id": 1}]
-
-
-def test_a_complete_document_turning_a_section_on_defaults_what_it_leaves_out() -> None:
-    document = _complete({"segment": {"segment_id": 0}, "ospf": {"enabled": True}})
-    value = target(ROOT, document, STORED, ctx=CTX)
-    assert _ospf_of(value)["enabled"] is True
-    assert _ospf_of(value)["areas"] == []
-
-
-def test_a_patch_turning_a_section_on_keeps_its_stored_values() -> None:
-    document: Json = {
-        "segments": [{"segment": {"segment_id": 0}, "ospf": {"enabled": True}}]
-    }
-    value = target(ROOT, document, STORED, ctx=CTX)
-    assert _ospf_of(value)["areas"] == [{"id": 1}]
-
-
-def test_a_switched_off_section_exported_reads_back_without_edits() -> None:
-    exported = named(ROOT, STORED, SCOPE)
-    reading = read_document(ROOT, exported, STORED, ctx=CTX)
-    assert plan_edits(ROOT, STORED, reading, SCOPE) == ()
-
-
-def test_a_field_condition_left_out_reads_its_fallback() -> None:
-    document: Json = {
-        "_form": "complete",
-        "models": {
-            "edge6X0": {
-                "routed_interfaces": [
-                    {"name": "GE3", "v6_detail": {"addressing": {"type": "STATIC"}}}
-                ]
-            }
-        },
-    }
-    value = target(ROOT, document, STALE_TAG, ctx=CTX)
-    assert _addressing(value, "routedInterfaces", "v6Detail").get("tag") is None
-
-
-def test_a_field_condition_with_a_stale_value_is_exported() -> None:
-    exported = named(ROOT, STALE_TAG, SCOPE)
-    assert _addressing(exported, "routed_interfaces", "v6_detail")["tag"] == "t1"
-
-
-def _interface_ospf(*, enabled: bool) -> Json:
-    interface: Json = {
-        "name": "GE3",
-        "segmentId": 0,
-        "ospf": {"enabled": enabled, "area": [1, 2]},
-    }
-    ospf: Json = {"enabled": True, "areas": [{"id": 1}, {"id": 2}]}
-    return {
-        "segments": [{"segment": GLOBAL, "ospf": ospf}],
-        "models": {"edge6X0": {"routedInterfaces": [interface]}},
-    }
-
-
-def test_validate_skips_a_field_whose_condition_is_false_as_before() -> None:
-    on = violations(ROOT, _interface_ospf(enabled=True), SCOPE, stored=ABSENT)
-    assert [v.rule for v in on] == ["too_many_items"]
-    assert violations(ROOT, _interface_ospf(enabled=False), SCOPE, stored=ABSENT) == ()
-
-
-def test_a_complete_document_turning_a_section_off_keeps_its_stored_values() -> None:
-    stored = _stored({"enabled": True, "areas": [{"id": 1}], "defaultRoutes": "ALWAYS"})
-    document = _complete({"segment": {"segment_id": 0}, "ospf": {"enabled": False}})
-    ospf = _ospf_of(target(ROOT, document, stored, ctx=CTX))
-    assert ospf["enabled"] is False
-    assert ospf["areas"] == [{"id": 1}]
-    assert ospf["defaultRoutes"] == "ALWAYS"
-
-
-def _off_area_named(*, enabled: bool) -> Json:
-    interface: Json = {
-        "name": "GE3",
-        "segmentId": 0,
-        "ospf": {"enabled": enabled, "area": [1]},
-    }
-    return {
-        "segments": [
-            {"segment": GLOBAL, "ospf": {"enabled": False, "areas": [{"id": 1}]}}
-        ],
-        "models": {"edge6X0": {"routedInterfaces": [interface]}},
-    }
-
-
-def test_validate_counts_the_areas_a_switched_off_section_provides() -> None:
-    for enabled in (True, False):
-        data = _off_area_named(enabled=enabled)
-        assert violations(ROOT, data, SCOPE, stored=ABSENT) == ()
-
-
-def test_validate_skips_a_switched_off_section_as_before() -> None:
-    repeated: Json = {"enabled": False, "areas": [{"id": 1}, {"id": 1}]}
-    assert violations(ROOT, _stored(repeated), SCOPE, stored=ABSENT) == ()
+HUB_ID = "00000000-0000-4000-9000-000000000001"
+HUB: Json = {"name": "hub", "type": "edgeHub", "logicalId": HUB_ID}
 
 
 def _at(value: Json, *steps: str | int) -> Json | Absent:
@@ -200,14 +47,37 @@ def _routed_family(ospf: Json) -> Json:
     return {"models": {"edge6X0": {"routedInterfaces": [interface]}}}
 
 
-HUB_ID = "00000000-0000-4000-9000-000000000001"
-SEGMENT_DOCUMENT: Json = _complete({"segment": {"segment_id": 0}})
-ROUTED_DOCUMENT: Json = {
-    "_form": "complete",
-    "models": {"edge6X0": {"routed_interfaces": [{"name": "GE3"}]}},
-}
+def _complete(segment: Json) -> Json:
+    return {"_form": "complete", "segments": [segment]}
 
-FAMILIES: dict[str, tuple[Json, Json, tuple[str | int, ...], tuple[str | int, ...]]] = {
+
+def _patch(**section: Json) -> Json:
+    return {"segments": [{"segment": {"segment_id": 0}, **section}]}
+
+
+def _off_repairs(data: Json, scope: Scope = SCOPE) -> list[Repair]:
+    return [r for r in stored_repairs(ROOT, data, scope) if r.kind == "switched_off"]
+
+
+def _repaired(data: Json) -> Json:
+    return target(ROOT, repair_document(ROOT, _off_repairs(data)), data, ctx=CTX)
+
+
+def _switched(data: Json, switch: tuple[str | int, ...], *, on: bool) -> Json:
+    value = copy_json(data)
+    *steps, last = switch
+    holder = _at(value, *steps)
+    assert is_dict(holder)
+    assert isinstance(last, str)
+    holder[last] = on
+    return value
+
+
+SEGMENT_DOCUMENT: Json = _complete({"segment": {"segment_id": 0}})
+
+SHUTDOWN: dict[
+    str, tuple[Json, Json, tuple[str | int, ...], tuple[str | int, ...], Json]
+] = {
     "syslog": (
         _segment_family(
             "syslog",
@@ -220,20 +90,33 @@ FAMILIES: dict[str, tuple[Json, Json, tuple[str | int, ...], tuple[str | int, ..
         SEGMENT_DOCUMENT,
         ("segments", 0, "syslog", "collectors"),
         ("segments", 0, "syslog", "collectors"),
+        _patch(syslog={"enabled": False}),
     ),
     "bgp": (
+        _segment_family(
+            "bgp",
+            {"enabled": False, "ASN": "65000", "routerId": "10.0.0.1"},
+        ),
+        SEGMENT_DOCUMENT,
+        ("segments", 0, "bgp", "ASN"),
+        ("segments", 0, "bgp", "asn"),
+        _patch(bgp={"enabled": False}),
+    ),
+    "bgp v6": (
         _segment_family(
             "bgp",
             {
                 "enabled": False,
                 "ASN": "65000",
-                "routerId": "10.0.0.1",
-                "keepalive": "30",
+                "v6Detail": {
+                    "neighbors": [{"neighborIp": "2001:db8::1", "neighborAS": "65001"}]
+                },
             },
         ),
         SEGMENT_DOCUMENT,
-        ("segments", 0, "bgp", "ASN"),
-        ("segments", 0, "bgp", "asn"),
+        ("segments", 0, "bgp", "v6Detail", "neighbors"),
+        ("segments", 0, "bgp", "v6_detail", "neighbors"),
+        _patch(bgp={"enabled": False}),
     ),
     "multicast": (
         _segment_family(
@@ -252,31 +135,16 @@ FAMILIES: dict[str, tuple[Json, Json, tuple[str | int, ...], tuple[str | int, ..
         SEGMENT_DOCUMENT,
         ("segments", 0, "multicast", "pimKeepAliveTimerSeconds"),
         ("segments", 0, "multicast", "pim_keep_alive_timer_seconds"),
+        _patch(multicast={"enabled": False}),
     ),
-    "vpn hub": (
+    "segment ospf": (
         _segment_family(
-            "vpn",
-            {
-                "edgeToEdgeHub": {
-                    "enabled": False,
-                    "vpnHubs": [
-                        {"name": "hub", "type": "edgeHub", "logicalId": HUB_ID}
-                    ],
-                }
-            },
+            "ospf", {"enabled": False, "areas": [{"id": 1}], "defaultRoutes": "ALWAYS"}
         ),
         SEGMENT_DOCUMENT,
-        ("segments", 0, "vpn", "edgeToEdgeHub", "vpnHubs"),
-        ("segments", 0, "vpn", "hub_edges", "vpn_hubs"),
-    ),
-    "edge to edge": (
-        _segment_family(
-            "vpn",
-            {"edgeToEdge": False, "edgeToEdgeDetail": {"useCloudGateway": False}},
-        ),
-        SEGMENT_DOCUMENT,
-        ("segments", 0, "vpn", "edgeToEdgeDetail", "useCloudGateway"),
-        ("segments", 0, "vpn", "edge_to_edge_detail"),
+        ("segments", 0, "ospf", "areas"),
+        ("segments", 0, "ospf", "areas"),
+        _patch(ospf={"enabled": False}),
     ),
     "lan ospf": (
         {
@@ -286,11 +154,7 @@ FAMILIES: dict[str, tuple[Json, Json, tuple[str | int, ...], tuple[str | int, ..
                         "name": "Corporate",
                         "vlanId": 1,
                         "segmentId": 0,
-                        "ospf": {
-                            "enabled": False,
-                            "passiveInterface": False,
-                            "area": 1,
-                        },
+                        "ospf": {"enabled": False, "passiveInterface": False},
                     }
                 ]
             }
@@ -301,149 +165,354 @@ FAMILIES: dict[str, tuple[Json, Json, tuple[str | int, ...], tuple[str | int, ..
         },
         ("lan", "networks", 0, "ospf", "passiveInterface"),
         ("lan", "networks", 0, "ospf", "passive_interface"),
-    ),
-    "interface ospf": (
-        _routed_family({"enabled": False, "cost": 5, "area": [1]}),
-        ROUTED_DOCUMENT,
-        ("models", "edge6X0", "routedInterfaces", 0, "ospf", "cost"),
-        ("models", "edge6X0", "routed_interfaces", 0, "ospf", "cost"),
-    ),
-}
-
-
-@pytest.mark.parametrize("family", FAMILIES)
-def test_an_export_drops_each_switched_off_section(family: str) -> None:
-    data, _document, _stored_at, exported_at = FAMILIES[family]
-    assert _at(named(ROOT, data, SCOPE), *exported_at) is ABSENT
-
-
-@pytest.mark.parametrize("family", FAMILIES)
-def test_a_complete_document_keeps_each_switched_off_section(family: str) -> None:
-    data, document, stored_at, _exported_at = FAMILIES[family]
-    value = target(ROOT, document, data, ctx=CTX)
-    assert same_json(_at(value, *stored_at), _at(data, *stored_at))
-    assert _at(value, *stored_at) is not ABSENT
-
-
-@pytest.mark.parametrize("family", FAMILIES)
-def test_each_switched_off_section_exported_reads_back_without_edits(
-    family: str,
-) -> None:
-    data = FAMILIES[family][0]
-    exported = named(ROOT, data, SCOPE)
-    reading = read_document(ROOT, exported, data, ctx=CTX)
-    assert plan_edits(ROOT, data, reading, SCOPE) == ()
-
-
-def test_an_unstated_switch_stored_absent_reads_as_the_export_does() -> None:
-    data = _stored({"areas": [{"id": 1}]})
-    exported = named(ROOT, data, SCOPE)
-    assert _at(exported, "segments", 0, "ospf", "areas") is ABSENT
-    value = target(ROOT, SEGMENT_DOCUMENT, data, ctx=CTX)
-    assert _ospf_of(value).get("areas") == [{"id": 1}]
-    reading = read_document(ROOT, exported, data, ctx=CTX)
-    assert plan_edits(ROOT, data, reading, SCOPE) == ()
-
-
-SWITCHES: dict[str, tuple[str | int, ...]] = {
-    "syslog": ("segments", 0, "syslog", "enabled"),
-    "bgp": ("segments", 0, "bgp", "enabled"),
-    "multicast": ("segments", 0, "multicast", "enabled"),
-    "vpn hub": ("segments", 0, "vpn", "edgeToEdgeHub", "enabled"),
-    "edge to edge": ("segments", 0, "vpn", "edgeToEdge"),
-    "lan ospf": ("lan", "networks", 0, "ospf", "enabled"),
-    "interface ospf": ("models", "edge6X0", "routedInterfaces", 0, "ospf", "enabled"),
-}
-
-
-def _switched(data: Json, switch: tuple[str | int, ...], *, on: bool) -> Json:
-    value = copy_json(data)
-    *steps, last = switch
-    holder = _at(value, *steps)
-    assert is_dict(holder)
-    assert isinstance(last, str)
-    holder[last] = on
-    return value
-
-
-def _with_global(data: Json, **held: Json) -> Json:
-    assert is_dict(data)
-    return {"segments": [{"segment": GLOBAL, **held}], **data}
-
-
-INVALID: dict[str, Json] = {
-    "syslog": _segment_family(
-        "syslog",
-        {
-            "enabled": False,
-            "collectors": [
-                {"host": f"10.0.0.{n}", "port": 514, "protocol": "UDP"}
-                for n in range(3)
-            ],
-        },
-    ),
-    "bgp": _segment_family(
-        "bgp",
-        {
-            "enabled": False,
-            "ASN": "65000",
-            "neighbors": [{"neighborIp": "not-an-ip", "neighborAS": "65001"}],
-        },
-    ),
-    "multicast": _segment_family(
-        "multicast", {"enabled": False, "rp": {"type": "STATIC", "staticGroups": []}}
-    ),
-    "vpn hub": _segment_family(
-        "vpn",
-        {
-            "enabled": True,
-            "edgeToEdgeHub": {
-                "enabled": False,
-                "vpnHubs": [
-                    {"name": "hub", "type": "edgeHub", "logicalId": HUB_ID},
-                    {"name": "hub", "type": "edgeHub", "logicalId": HUB_ID},
-                ],
-            },
-        },
-    ),
-    "edge to edge": _segment_family(
-        "vpn", {"edgeToEdge": False, "edgeToEdgeDetail": {"isolationGroups": [1]}}
-    ),
-    "lan ospf": _with_global(
         {
             "lan": {
                 "networks": [
-                    {
-                        "name": "Corporate",
-                        "vlanId": 1,
-                        "segmentId": 0,
-                        "ospf": {"enabled": False, "area": 9},
-                    }
+                    {"name": "Corporate", "vlan_id": 1, "ospf": {"enabled": False}}
                 ]
             }
-        }
+        },
     ),
-    "interface ospf": _with_global(
-        _routed_family({"enabled": False, "area": [1, 2]}),
-        ospf={"enabled": True, "areas": [{"id": 1}]},
+    "interface ospf": (
+        _routed_family({"enabled": False, "cost": 5}),
+        {
+            "_form": "complete",
+            "models": {"edge6X0": {"routed_interfaces": [{"name": "GE3"}]}},
+        },
+        ("models", "edge6X0", "routedInterfaces", 0, "ospf", "cost"),
+        ("models", "edge6X0", "routed_interfaces", 0, "ospf", "cost"),
+        {
+            "models": {
+                "edge6X0": {
+                    "routed_interfaces": [{"name": "GE3", "ospf": {"enabled": False}}]
+                }
+            }
+        },
+    ),
+    "edge to edge detail": (
+        _segment_family(
+            "vpn", {"edgeToEdge": False, "edgeToEdgeDetail": {"useCloudGateway": False}}
+        ),
+        SEGMENT_DOCUMENT,
+        ("segments", 0, "vpn", "edgeToEdgeDetail", "useCloudGateway"),
+        ("segments", 0, "vpn", "edge_to_edge_detail", "use_cloud_gateway"),
+        _patch(vpn={"edge_to_edge": False}),
     ),
 }
 
-_HUB_CHECKS = pytest.mark.xfail(
-    strict=True,
-    reason="the VPN checks read the hub list whatever the hub switch says",
-)
+
+@pytest.mark.parametrize("family", SHUTDOWN)
+def test_an_export_states_the_config_under_each_shut_down_switch(family: str) -> None:
+    data, _document, _stored_at, exported_at, _patched = SHUTDOWN[family]
+    assert _at(named(ROOT, data, SCOPE), *exported_at) is not ABSENT
 
 
-@pytest.mark.parametrize(
-    "family",
-    [pytest.param(f, marks=_HUB_CHECKS) if f == "vpn hub" else f for f in INVALID],
-)
-def test_validate_skips_invalid_data_in_each_switched_off_section(family: str) -> None:
-    data = INVALID[family]
-    on = _switched(data, SWITCHES[family], on=True)
-    assert violations(ROOT, on, SCOPE, stored=ABSENT) != ()
+@pytest.mark.parametrize("family", SHUTDOWN)
+def test_a_shut_down_section_exported_reads_back_without_edits(family: str) -> None:
+    data = SHUTDOWN[family][0]
+    reading = read_document(ROOT, named(ROOT, data, SCOPE), data, ctx=CTX)
+    assert plan_edits(ROOT, data, reading, SCOPE) == ()
+
+
+@pytest.mark.parametrize("family", SHUTDOWN)
+def test_a_complete_document_leaving_out_shut_down_config_reads_its_baseline(
+    family: str,
+) -> None:
+    data, document, stored_at, _exported_at, _patched = SHUTDOWN[family]
+    value = target(ROOT, document, data, ctx=CTX)
+    assert not same_json(_at(value, *stored_at), _at(data, *stored_at))
+
+
+@pytest.mark.parametrize("family", SHUTDOWN)
+def test_a_patch_stating_a_shutdown_switch_off_keeps_the_config_under_it(
+    family: str,
+) -> None:
+    data, _document, stored_at, _exported_at, patched = SHUTDOWN[family]
+    value = target(ROOT, patched, data, ctx=CTX)
+    assert same_json(_at(value, *stored_at), _at(data, *stored_at))
+
+
+@pytest.mark.parametrize("family", SHUTDOWN)
+def test_a_shut_down_section_needs_no_repair(family: str) -> None:
+    assert _off_repairs(SHUTDOWN[family][0]) == []
+
+
+def test_a_patch_turning_ospf_off_and_on_again_keeps_its_areas() -> None:
+    data = _segment_family("ospf", {"enabled": True, "areas": [{"id": 1}]})
+    off = target(ROOT, _patch(ospf={"enabled": False}), data, ctx=CTX)
+    on = target(ROOT, _patch(ospf={"enabled": True}), off, ctx=CTX)
+    assert _at(on, "segments", 0, "ospf", "areas") == [{"id": 1}]
+
+
+INVALID_WHILE_OFF: dict[str, tuple[Json, tuple[str | int, ...]]] = {
+    "syslog": (
+        _segment_family(
+            "syslog",
+            {
+                "enabled": False,
+                "collectors": [
+                    {"host": f"10.0.0.{n}", "port": 514, "protocol": "UDP"}
+                    for n in range(3)
+                ],
+            },
+        ),
+        ("segments", 0, "syslog", "enabled"),
+    ),
+    "bgp": (
+        _segment_family(
+            "bgp",
+            {
+                "enabled": False,
+                "ASN": "65000",
+                "neighbors": [{"neighborIp": "not-an-ip", "neighborAS": "65001"}],
+            },
+        ),
+        ("segments", 0, "bgp", "enabled"),
+    ),
+    "bgp v6": (
+        _segment_family(
+            "bgp",
+            {
+                "enabled": False,
+                "ASN": "65000",
+                "v6Detail": {
+                    "neighbors": [{"neighborIp": "not-an-ip", "neighborAS": "65001"}]
+                },
+            },
+        ),
+        ("segments", 0, "bgp", "enabled"),
+    ),
+    "edge to edge detail": (
+        _segment_family(
+            "vpn", {"edgeToEdge": False, "edgeToEdgeDetail": {"isolationGroups": [1]}}
+        ),
+        ("segments", 0, "vpn", "edgeToEdge"),
+    ),
+}
+
+
+@pytest.mark.parametrize("family", INVALID_WHILE_OFF)
+def test_validate_checks_the_config_under_each_shut_down_switch(family: str) -> None:
+    data, switch = INVALID_WHILE_OFF[family]
+    off = {v.rule for v in violations(ROOT, data, SCOPE, stored=ABSENT)}
+    on_data = _switched(data, switch, on=True)
+    on = {v.rule for v in violations(ROOT, on_data, SCOPE, stored=ABSENT)}
+    assert off
+    assert off == on
+
+
+def _interface_area(*, segment_ospf: bool, interface_ospf: bool) -> Json:
+    interface: Json = {
+        "name": "GE3",
+        "segmentId": 0,
+        "ospf": {"enabled": interface_ospf, "area": [1]},
+    }
+    ospf: Json = {"enabled": segment_ospf, "areas": [{"id": 1}]}
+    return {
+        "segments": [{"segment": GLOBAL, "ospf": ospf}],
+        "models": {"edge6X0": {"routedInterfaces": [interface]}},
+    }
+
+
+def test_a_shut_down_segment_ospf_still_provides_its_areas() -> None:
+    data = _interface_area(segment_ospf=False, interface_ospf=True)
     assert violations(ROOT, data, SCOPE, stored=ABSENT) == ()
+
+
+def _two_areas(*, enabled: bool) -> Json:
+    interface: Json = {
+        "name": "GE3",
+        "segmentId": 0,
+        "ospf": {"enabled": enabled, "area": [1, 2]},
+    }
+    ospf: Json = {"enabled": True, "areas": [{"id": 1}, {"id": 2}]}
+    return {
+        "segments": [{"segment": GLOBAL, "ospf": ospf}],
+        "models": {"edge6X0": {"routedInterfaces": [interface]}},
+    }
+
+
+def test_validate_skips_an_ospf_area_whose_condition_is_false_as_before() -> None:
+    on = violations(ROOT, _two_areas(enabled=True), SCOPE, stored=ABSENT)
+    assert [v.rule for v in on] == ["too_many_items"]
+    assert violations(ROOT, _two_areas(enabled=False), SCOPE, stored=ABSENT) == ()
+
+
+STALE_TAG: Json = {
+    "models": {
+        "edge6X0": {
+            "routedInterfaces": [
+                {
+                    "name": "GE3",
+                    "segmentId": -1,
+                    "v6Detail": {"addressing": {"type": "STATIC", "tag": "t1"}},
+                }
+            ]
+        }
+    }
+}
+
+
+def _addressing(value: Json, interfaces: str) -> dict[str, Json]:
+    found = _at(value, "models", "edge6X0", interfaces, 0)
+    assert is_dict(found)
+    detail = found.get("v6Detail", found.get("v6_detail"))
+    addressing = _at(detail if detail is not None else {}, "addressing")
+    assert is_dict(addressing)
+    return addressing
+
+
+def test_a_field_condition_left_out_reads_its_fallback() -> None:
+    document: Json = {
+        "_form": "complete",
+        "models": {
+            "edge6X0": {
+                "routed_interfaces": [
+                    {"name": "GE3", "v6_detail": {"addressing": {"type": "STATIC"}}}
+                ]
+            }
+        },
+    }
+    value = target(ROOT, document, STALE_TAG, ctx=CTX)
+    assert _addressing(value, "routedInterfaces").get("tag") is None
+
+
+def test_a_field_condition_with_a_stale_value_is_exported() -> None:
+    exported = named(ROOT, STALE_TAG, SCOPE)
+    assert _addressing(exported, "routed_interfaces")["tag"] == "t1"
+
+
+HUB_LISTS: dict[
+    str, tuple[Json, tuple[str | int, ...], tuple[str | int, ...], Json]
+] = {
+    "vpn hub": (
+        _segment_family(
+            "vpn",
+            {"enabled": True, "edgeToEdgeHub": {"enabled": False, "vpnHubs": [HUB]}},
+        ),
+        ("segments", 0, "vpn", "edgeToEdgeHub", "vpnHubs"),
+        ("segments", 0, "vpn", "hub_edges", "vpn_hubs"),
+        _patch(vpn={"hub_edges": {"enabled": False}}),
+    ),
+    "edge to edge hub": (
+        _segment_family(
+            "vpn",
+            {
+                "enabled": True,
+                "edgeToEdge": False,
+                "edgeToEdgeDetail": {"useCloudGateway": False, "vpnHubs": [HUB]},
+            },
+        ),
+        ("segments", 0, "vpn", "edgeToEdgeDetail", "vpnHubs"),
+        ("segments", 0, "vpn", "edge_to_edge_detail", "vpn_hubs"),
+        _patch(vpn={"edge_to_edge": False}),
+    ),
+}
+
+
+@pytest.mark.parametrize("family", HUB_LISTS)
+def test_an_export_states_stale_hubs_under_an_off_flag_until_repaired(
+    family: str,
+) -> None:
+    data, _stored_at, exported_at, _patched = HUB_LISTS[family]
+    assert _at(named(ROOT, data, SCOPE), *exported_at) is not ABSENT
+    assert _at(named(ROOT, _repaired(data), SCOPE), *exported_at) is ABSENT
+
+
+@pytest.mark.parametrize("family", HUB_LISTS)
+def test_stale_hubs_exported_read_back_without_edits(family: str) -> None:
+    data = HUB_LISTS[family][0]
+    reading = read_document(ROOT, named(ROOT, data, SCOPE), data, ctx=CTX)
+    assert plan_edits(ROOT, data, reading, SCOPE) == ()
+
+
+@pytest.mark.parametrize("family", HUB_LISTS)
+def test_a_complete_document_leaving_out_hubs_under_an_off_flag_clears_them(
+    family: str,
+) -> None:
+    data, stored_at, _exported_at, _patched = HUB_LISTS[family]
+    value = target(ROOT, SEGMENT_DOCUMENT, data, ctx=CTX)
+    assert _at(value, *stored_at) == []
+    assert _off_repairs(value) == []
+
+
+@pytest.mark.parametrize("family", HUB_LISTS)
+def test_a_patch_stating_the_flag_off_clears_the_hub_list(family: str) -> None:
+    data, stored_at, _exported_at, patched = HUB_LISTS[family]
+    assert _at(target(ROOT, patched, data, ctx=CTX), *stored_at) == []
+
+
+@pytest.mark.parametrize("family", HUB_LISTS)
+def test_a_patch_leaving_the_flag_unstated_keeps_stale_hubs(family: str) -> None:
+    data, stored_at, _exported_at, _patched = HUB_LISTS[family]
+    value = target(ROOT, _patch(syslog={"enabled": False}), data, ctx=CTX)
+    assert _at(value, *stored_at) == [HUB]
+
+
+@pytest.mark.parametrize("family", HUB_LISTS)
+def test_the_hub_list_repair_clears_only_the_hub_list(family: str) -> None:
+    data, stored_at, _exported_at, _patched = HUB_LISTS[family]
+    (repair,) = _off_repairs(data)
+    cleared = f'segments["Global Segment"].vpn.{_name(family)}'
+    assert repair.reason == {"cleared": [cleared]}
+    expected = copy_json(data)
+    *steps, last = stored_at
+    holder = _at(expected, *steps)
+    assert is_dict(holder)
+    assert isinstance(last, str)
+    holder[last] = []
+    assert same_json(_repaired(data), expected)
+
+
+def _name(family: str) -> str:
+    return {
+        "vpn hub": "hub_edges.vpn_hubs",
+        "edge to edge hub": "edge_to_edge_detail.vpn_hubs",
+    }[family]
+
+
+@pytest.mark.parametrize("family", HUB_LISTS)
+def test_the_hub_checks_flag_stale_hubs_until_repaired(family: str) -> None:
+    data = HUB_LISTS[family][0]
+    assert violations(ROOT, data, SCOPE, stored=ABSENT) != ()
+    assert violations(ROOT, _repaired(data), SCOPE, stored=ABSENT) == ()
+
+
+def test_turning_edge_to_edge_off_keeps_the_rest_of_its_detail() -> None:
+    data = HUB_LISTS["edge to edge hub"][0]
+    value = target(ROOT, _patch(vpn={"edge_to_edge": False}), data, ctx=CTX)
+    detail = _at(value, "segments", 0, "vpn", "edgeToEdgeDetail")
+    assert is_dict(detail)
+    assert detail["useCloudGateway"] is False
+    assert detail["vpnHubs"] == []
+
+
+TYPICAL_HUBS: dict[str, Json] = {
+    "vpn hub": _segment_family(
+        "vpn", {"edgeToEdgeHub": {"enabled": False, "vpnHubs": []}}
+    ),
+    "edge to edge hub": _segment_family(
+        "vpn",
+        {"edgeToEdge": False, "edgeToEdgeDetail": {"dynamic": {"enabled": True}}},
+    ),
+}
+
+
+@pytest.mark.parametrize("family", TYPICAL_HUBS)
+def test_a_typical_off_hub_list_needs_no_repair(family: str) -> None:
+    assert _off_repairs(TYPICAL_HUBS[family]) == []
+
+
+@pytest.mark.parametrize("family", HUB_LISTS)
+def test_hubs_under_an_on_flag_are_kept_and_exported(family: str) -> None:
+    data, stored_at, exported_at, _patched = HUB_LISTS[family]
+    switch = (*stored_at[:-1], "enabled")
+    if family == "edge to edge hub":
+        switch = ("segments", 0, "vpn", "edgeToEdge")
+    on = _switched(data, switch, on=True)
+    assert _off_repairs(on) == []
+    assert _at(named(ROOT, on, SCOPE), *exported_at) is not ABSENT
+    assert _at(target(ROOT, SEGMENT_DOCUMENT, on, ctx=CTX), *stored_at) == []
 
 
 FILTER_ID = "00000000-0000-4000-9000-0000000000f0"
@@ -461,41 +530,28 @@ EDGE_DIRECT_SITE: Json = {
         },
     },
 }
+EDGE_DIRECT_PROVIDER: dict[str, Json] = {
+    "config": {},
+    "logicalId": "55555555-5555-4555-8555-555555555555",
+    "sites": [EDGE_DIRECT_SITE],
+}
+OFF_BGP: Json = {
+    "enabled": False,
+    "ASN": "65000",
+    "filters": [{"id": FILTER_ID, "name": "F0", "rules": []}],
+}
 
 
-def test_validate_counts_the_filters_a_switched_off_bgp_provides() -> None:
-    provider: Json = {
-        "config": {},
-        "logicalId": "55555555-5555-4555-8555-555555555555",
-        "sites": [EDGE_DIRECT_SITE],
+def _edge_direct(**held: Json) -> Json:
+    edge_direct: Json = {
+        "enabled": True,
+        "override": True,
+        "providers": [EDGE_DIRECT_PROVIDER],
     }
-    bgp: Json = {
-        "enabled": False,
-        "filters": [{"id": FILTER_ID, "name": "F0", "rules": []}],
-    }
-    segment: Json = {
-        "segment": GLOBAL,
-        "bgp": bgp,
-        "edgeDirect": {"enabled": True, "providers": [provider]},
-    }
-    data: Json = {"segments": [segment]}
+    return {"segments": [{"segment": GLOBAL, "edgeDirect": edge_direct, **held}]}
+
+
+def test_bgp_filters_stay_known_while_bgp_is_off_for_edge_direct_neighbours() -> None:
+    data = _edge_direct(bgp=OFF_BGP)
     assert violations(ROOT, data, SCOPE, stored=ABSENT) == ()
-
-
-@pytest.mark.parametrize("family", FAMILIES)
-def test_an_export_keeps_each_switched_on_section(family: str) -> None:
-    data, _document, stored_at, exported_at = FAMILIES[family]
-    on = _switched(data, SWITCHES[family], on=True)
-    exported = _at(named(ROOT, on, SCOPE), *exported_at)
-    assert exported is not ABSENT
-    assert _at(on, *stored_at) is not ABSENT
-
-
-@pytest.mark.parametrize("switch", ["on", "off"])
-def test_bgp_v6_detail_is_exported_only_while_bgp_is_on(switch: str) -> None:
-    on = switch == "on"
-    neighbour: Json = {"neighborIp": "2001:db8::1", "neighborAS": "65001"}
-    bgp: Json = {"enabled": on, "ASN": "65000", "v6Detail": {"neighbors": [neighbour]}}
-    exported = named(ROOT, _segment_family("bgp", bgp), SCOPE)
-    v6_detail = _at(exported, "segments", 0, "bgp", "v6_detail")
-    assert (v6_detail is not ABSENT) is on
+    assert violations(ROOT, data, EDGE, stored=ABSENT) == ()

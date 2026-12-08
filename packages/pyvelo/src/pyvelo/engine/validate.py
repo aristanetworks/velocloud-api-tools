@@ -4,7 +4,7 @@ import json
 import re
 import uuid
 from collections import Counter
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Final, Literal, cast, final, get_origin
@@ -62,6 +62,7 @@ from pyvelo.engine.schema import (
     Union,
     any_below,
     fields_reaching,
+    node_objects,
     reaches,
     required_items_below,
     schema_of,
@@ -290,13 +291,42 @@ def field_used(
     )
 
 
-def section_switches(obj: Object) -> frozenset[str]:
-    """The fields that switch a section of *obj* on or off."""
-    return frozenset(
-        used.field
+@functools.cache
+def switched_fields(obj: Object) -> tuple[Field, ...]:
+    """The fields of *obj* that a section switch can turn off."""
+    return tuple(
+        named
         for named in obj.fields
+        if any(
+            isinstance(used, UsedOnlyWhen) and used.section
+            for used in named.annotations
+        )
+    )
+
+
+@functools.cache
+def switched_near(obj: Object) -> bool:
+    """Whether a section switch can turn off a field of *obj* or of its objects."""
+    return bool(switched_fields(obj)) or any(
+        switched_fields(inner)
+        for named in obj.fields
+        for inner in node_objects(named.node)
+    )
+
+
+def off_switches(
+    named: Field,
+    at: Holding,
+    holders: Sequence[Mapping[str, Json]],
+    scope: Scope,
+) -> tuple[tuple[int, str], ...]:
+    """How many holders up, and which, each section switch turning *named* off is."""
+    return tuple(
+        (used.above, used.field)
         for used in named.annotations
-        if isinstance(used, UsedOnlyWhen) and used.section
+        if isinstance(used, UsedOnlyWhen)
+        and used.section
+        and not condition_holds(used, at, holders, scope)
     )
 
 
@@ -305,13 +335,12 @@ def section_off(
     at: Holding,
     holders: Sequence[Mapping[str, Json]],
     scope: Scope,
+    stated: Sequence[Collection[str]] | None = None,
 ) -> bool:
-    """Whether a section switch of *named* turns it off."""
+    """Whether a section switch of *named* turns it off, if *stated* in its holder."""
     return any(
-        isinstance(used, UsedOnlyWhen)
-        and used.section
-        and not condition_holds(used, at, holders, scope)
-        for used in named.annotations
+        stated is None or (len(stated) > above and wire in stated[-1 - above])
+        for above, wire in off_switches(named, at, holders, scope)
     )
 
 

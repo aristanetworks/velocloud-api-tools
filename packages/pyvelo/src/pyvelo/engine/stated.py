@@ -76,6 +76,7 @@ from pyvelo.engine.schema import (
     node_objects,
 )
 from pyvelo.engine.text import key_text
+from pyvelo.engine.validate import section_off, switched_fields, switched_near
 
 
 @dataclass(frozen=True, slots=True)
@@ -713,6 +714,7 @@ class _Walk:
         self.fills.update(reach.fills)
         self.emptied.update(reach.emptied)
         self.consequences.update(_following(here, obj, named))
+        self.consequences.update(_switched_off(here, recognized, body, self.scope))
 
     def list_value(self, at: Place, exact: Exact, held: Value) -> None:
         self.list_values.add(at.path)
@@ -870,6 +872,42 @@ def _following(here: Place, obj: Object, named: set[str]) -> set[Path]:
         if flag is not None:
             inner = here.path.child(FieldStep(obj.field(attr).wire))
             found.add(inner.child(FieldStep(flag)))
+    return found
+
+
+def _switched_off(
+    here: Place, fields: Fields, held: Mapping[str, Json], scope: Scope
+) -> set[Path]:
+    obj = cast("Object", here.node)
+    given = {e.field.wire for e in fields.stated if isinstance(e, Stated)}
+    found: set[Path] = set()
+    if not given or not switched_near(obj):
+        return found
+    view = dict(held)
+    for entry in fields.stated:
+        if isinstance(entry, Stated) and isinstance(entry.value, Given):
+            view[entry.field.wire] = entry.value.value
+    for named in obj.fields:
+        there = here.path.child(FieldStep(named.wire))
+        if named in switched_fields(obj):
+            if named.wire not in given and section_off(
+                named, (obj, view), (view,), scope, (given,)
+            ):
+                found.add(there)
+            continue
+        inner = view.get(named.wire)
+        if not is_dict(inner):
+            continue
+        below = variant(field_place(here, named), inner)
+        if below is None or not isinstance(below.node, Object):
+            continue
+        found.update(
+            there.child(FieldStep(child.wire))
+            for child in switched_fields(below.node)
+            if section_off(
+                child, (below.node, inner), (view, inner), scope, (given, ())
+            )
+        )
     return found
 
 

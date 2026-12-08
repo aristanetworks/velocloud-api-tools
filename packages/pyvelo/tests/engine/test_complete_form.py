@@ -467,16 +467,12 @@ def _bgp_document(filters: Json, **held: Json) -> Json:
 
 
 @pytest.mark.parametrize(
-    ("filters", "expected"),
-    [({"F0": {}}, ["F0", "F1"]), ([{"name": "F0"}], ["F0"])],
-    ids=["item_operations", "plain_list"],
+    "filters", [{"F0": {}}, [{"name": "F0"}]], ids=["item_operations", "plain_list"]
 )
-def test_a_list_kept_as_stored_reads_item_operations_over_it_and_a_plain_list_exactly(
-    filters: Json, expected: list[Json]
-) -> None:
+def test_bgp_filters_while_bgp_is_off_read_either_form_exactly(filters: Json) -> None:
     stored = _bgp_stored(enabled=False)
     value = target(ROOT_DS, _bgp_document(filters), stored, ctx=Context(PROFILE_DS))
-    assert _filter_names(value) == expected
+    assert _filter_names(value) == ["F0"]
 
 
 @pytest.mark.parametrize(
