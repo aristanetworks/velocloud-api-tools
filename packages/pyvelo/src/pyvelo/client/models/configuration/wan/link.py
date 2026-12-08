@@ -120,6 +120,9 @@ class WanLink(VcoModel):
     # MPLS network
     mpls_network: str | MISSING = ""
     private_network: dict[str, Any] | None = None
+    enhanced_dba: Annotated[bool, Alias("enhancedDBA")] = False
+    severely_rate_limited: bool = False
+    wireless_access_type: str = "TERRESTRIAL"
 
     @field_validator("last_active", mode="before")
     @classmethod

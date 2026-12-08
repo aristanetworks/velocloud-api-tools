@@ -119,6 +119,10 @@ PortSpeed = Literal["10M", "100M", "1000M", "2500M"]
 ProbeInterval = Literal["1", "3", "5", "10"]
 
 
+class InterfaceLldp(VcoModel):
+    enabled: bool = False
+
+
 class InterfaceL2(VcoModel):
     autonegotiation: bool = True
     speed: Annotated[PortSpeed, DefaultingScalar(PortSpeed, default="100M")] = "100M"
@@ -126,6 +130,7 @@ class InterfaceL2(VcoModel):
     mtu: Annotated[int, Alias("MTU")] = 1500
     los_detection: bool = False
     probe_interval: ProbeInterval | None = "3"
+    lldp: InterfaceLldp = Field(default_factory=InterfaceLldp)
 
 
 class MacBypassEntry(VcoModel):

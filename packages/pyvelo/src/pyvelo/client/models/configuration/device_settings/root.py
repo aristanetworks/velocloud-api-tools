@@ -67,6 +67,7 @@ class EdgeHaSettings(VcoModel):
         WireOmit.OTHER_LAYER,
         _HA_EDGE,
         rules.Default("GE1", ON_EDGE),
+        rules.UsedOnlyWhen("enabled", (True,)),
         rules.RefersTo("interface", none=("",)),
     ] = "GE1"
     unique_lan_macs: Annotated[
