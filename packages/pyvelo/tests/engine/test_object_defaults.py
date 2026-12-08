@@ -148,6 +148,15 @@ def test_an_edge_copy_stored_with_its_flag_false_is_repaired_away(
     assert stored_repairs(DS, fixed, EDGE, profile=PROFILE_SECTIONS) == ()
 
 
+def test_no_stale_inherited_repair_is_reported_under_a_copy_a_repair_removes() -> None:
+    stored: Json = {"lan": {"visibility": {"mode": "IP", "override": False}}}
+    profile: Json = {"lan": {"networks": []}}
+    found = stored_repairs(DS, stored, EDGE, profile=profile)
+    assert [(r.kind, r.fix) for r in found] == [
+        ("rule_broken", {"lan": {"visibility": None}})
+    ]
+
+
 def _interface(**extra: Json) -> Json:
     return {"name": "GE3", "override": True, "addressing": {"type": "DHCP"}, **extra}
 
