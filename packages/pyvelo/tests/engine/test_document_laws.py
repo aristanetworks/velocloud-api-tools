@@ -1,3 +1,4 @@
+import copy
 import random
 from collections.abc import Iterator
 from uuid import UUID
@@ -10,7 +11,8 @@ from pyvelo.client.models.configuration.device_settings.segment import (
     BgpNeighbor,
     SegmentBgp,
 )
-from pyvelo.engine import export, layers
+from pyvelo.client.models.configuration.profile_segments import segment_template
+from pyvelo.engine import choices, export, layers
 from pyvelo.engine.diff import Add, Edit, Locator, Remove, Set, apply, place_at
 from pyvelo.engine.document import (
     Context,
@@ -30,7 +32,13 @@ from pyvelo.engine.json import (
     is_list,
     same_json,
 )
-from pyvelo.engine.normalize import default_of, is_dead, is_owned, new_item_id_field
+from pyvelo.engine.normalize import (
+    default_of,
+    holds_default,
+    is_dead,
+    is_owned,
+    new_item_id_field,
+)
 from pyvelo.engine.pairing import index_of, item_step
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import (
@@ -682,11 +690,27 @@ def _taken(place: Place, value: Json, scope: Scope) -> frozenset[Path]:
 _NONE_TAKEN: frozenset[Path] = frozenset()
 
 
+def _given(place: Place, value: Json, scope: Scope) -> frozenset[Path]:
+    chosen = variant(place, value)
+    if chosen is None or not isinstance(chosen.node, Object) or not is_dict(value):
+        return frozenset()
+    return export.left_out(chosen, choices.exported(chosen, scope, value))
+
+
+def _under_any(path: Path, above: frozenset[Path]) -> bool:
+    return any(Path(path.steps[:end]) in above for end in range(len(path.steps) + 1))
+
+
 def _stateable(
-    place: Place, value: Json, scope: Scope, taken: frozenset[Path] = _NONE_TAKEN
+    place: Place,
+    value: Json,
+    scope: Scope,
+    taken: frozenset[Path] = _NONE_TAKEN,
+    given: frozenset[Path] = _NONE_TAKEN,
 ) -> Iterator[tuple[Place, Json]]:
     flags = _derived_flags(place, value, scope)
     taken = taken | _taken(place, value, scope)
+    given = given | _given(place, value, scope)
     for child, item in _below(place, value, scope):
         field = child.field
         if (
@@ -695,10 +719,11 @@ def _stateable(
             or (field is not None and not layers.writable(field, scope.layer))
             or (field is not None and field.wire in flags)
             or child.path in taken
+            or (_under_any(child.path, given) and holds_default(child, item, scope))
         ):
             continue
         yield child, item
-        yield from _stateable(child, item, scope, taken)
+        yield from _stateable(child, item, scope, taken, given)
 
 
 def _stateable_leaves(root: Object, s: Json, scope: Scope) -> list[tuple[Path, Json]]:
@@ -788,6 +813,35 @@ def test_c3_every_stateable_leaf_is_under_a_place_the_export_states(
     exported = named(root, s, ctx.scope)
     judged()
     assert unstated_leaves(root, ctx.scope, s, exported) == []
+
+
+@pytest.mark.parametrize(
+    "held",
+    [{"name": None}, {"logicalId": None}, {"backhaulEdgesAutoSelection": False}],
+)
+def test_c3_a_default_route_cfg_a_choice_gives_away_is_not_a_missing_leaf(
+    held: dict[str, Json],
+) -> None:
+    root = schema_of(MODULE_ROOTS["QOS"])
+    scope = Scope("profile", "QOS")
+    rule = copy.deepcopy(segment_template("QOS")["rules"][0])
+    rule["action"]["edge2EdgeRouteAction"]["routeCfg"] = held
+    s: Json = {
+        "segments": [
+            {
+                "segment": {
+                    "segmentId": 0,
+                    "name": "Global Segment",
+                    "type": "REGULAR",
+                },
+                "rules": [rule],
+            }
+        ]
+    }
+    exported = named(root, s, scope)
+    assert unstated_leaves(root, scope, s, exported) == []
+    reading = read_document(root, exported, s, ctx=Context(scope))
+    assert plan_edits(root, s, reading, scope) == ()
 
 
 def test_c3_completeness_finds_an_export_that_drops_a_kept_site_field() -> None:
