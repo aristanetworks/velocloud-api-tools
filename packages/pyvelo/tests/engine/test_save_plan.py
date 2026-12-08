@@ -4,6 +4,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from typing import Any, Final, get_args
 
+import ui_bases
 from engine_save_support import qos_rule
 from hub_helpers import HUB_A, HUB_B, NOT_A_HUB, Hub, ds_with_vpn
 from hypothesis import event, given
@@ -67,14 +68,32 @@ def _ids(config: int) -> dict[str, int]:
     return {"deviceSettings": config + 10, "QOS": config + 11, "firewall": config + 12}
 
 
-def _profile(config: int, settings: Json | None = None) -> dict[str, Unit]:
+def _units(
+    config: int,
+    ds: list[dict[str, Any]],
+    qos: list[dict[str, Any]],
+    firewall: list[dict[str, Any]],
+) -> dict[str, Unit]:
     stored: dict[str, Json] = {
-        "deviceSettings": settings or {"segments": [ds_with_vpn(GLOBAL)]},
-        "QOS": {"segments": [qos_entry(GLOBAL)]},
-        "firewall": {"segments": [firewall_entry(GLOBAL, rule_logical_id=FW_RULE)]},
+        "deviceSettings": ui_bases.ui_module("deviceSettings", ds),
+        "QOS": ui_bases.ui_module("QOS", qos),
+        "firewall": ui_bases.ui_module("firewall", firewall),
     }
     ids = _ids(config)
     return {m: Unit(m, ids[m], 5, data, {}) for m, data in stored.items()}
+
+
+def _profile(config: int, settings: Json | None = None) -> dict[str, Unit]:
+    units = _units(
+        config,
+        [ds_with_vpn(GLOBAL)],
+        [qos_entry(GLOBAL)],
+        [firewall_entry(GLOBAL, rule_logical_id=FW_RULE)],
+    )
+    if settings is not None:
+        held = units["deviceSettings"]
+        units["deviceSettings"] = Unit(held.module, held.id, held.version, settings, {})
+    return units
 
 
 def _python(entry: dict[str, Any]) -> dict[str, Any]:
@@ -270,7 +289,7 @@ ROWS: Final[dict[str, list[Json]]] = {
 def _using_corp() -> dict[str, Unit]:
     entry = ds_entry(GLOBAL)
     entry["dns"] = {"primaryProvider": {"ref": PRIMARY}}
-    units = _profile(P1, {"segments": [entry]})
+    units = _profile(P1, ui_bases.ui_module("deviceSettings", [entry]))
     settings = units["deviceSettings"]
     refs: dict[str, Json] = {PRIMARY: [_dns_row(CORP, 5)]}
     units["deviceSettings"] = Unit(
@@ -389,9 +408,9 @@ def test_jobs_with_an_address_name_their_configuration() -> None:
         "id": 110,
         "version": 1,
         "configurationId": P1,
-        "data": {"segments": [ds_with_vpn(GLOBAL)]},
+        "data": ui_bases.ui_module("deviceSettings", [ds_with_vpn(GLOBAL)]),
     }
-    end: Json = {"segments": [ds_with_vpn(GLOBAL, backhaul=(HUB_A,))]}
+    end = ui_bases.ui_module("deviceSettings", [ds_with_vpn(GLOBAL, backhaul=(HUB_A,))])
     root, scope = schema_of(MODULE_ROOTS["deviceSettings"]), Scope("profile")
     pending = {"deviceSettings": diff(root, record["data"], end, scope)}
     state = SimState({"deviceSettings": record}, {}, FACTS, "profile")
@@ -447,18 +466,12 @@ def _guest_segment() -> ObjectPlan:
 
 
 def _on_guest(config: int) -> dict[str, Unit]:
-    stored: dict[str, Json] = {
-        "deviceSettings": {"segments": [ds_with_vpn(GLOBAL), ds_with_vpn(GUEST)]},
-        "QOS": {"segments": [qos_entry(GLOBAL), qos_entry(GUEST)]},
-        "firewall": {
-            "segments": [
-                firewall_entry(GLOBAL, rule_logical_id=FW_RULE),
-                firewall_entry(GUEST),
-            ]
-        },
-    }
-    ids = _ids(config)
-    return {m: Unit(m, ids[m], 5, data, {}) for m, data in stored.items()}
+    return _units(
+        config,
+        [ds_with_vpn(GLOBAL), ds_with_vpn(GUEST)],
+        [qos_entry(GLOBAL), qos_entry(GUEST)],
+        [firewall_entry(GLOBAL, rule_logical_id=FW_RULE), firewall_entry(GUEST)],
+    )
 
 
 RENAMED: Final = "segments[Guest Wifi]"

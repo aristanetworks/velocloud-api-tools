@@ -1,6 +1,7 @@
-from typing import Final
+from typing import Any, Final
 
 import pytest
+import ui_bases
 from pyvelo.engine.configuration import Unit, judge_save, plan_configuration
 from pyvelo.engine.document import Context
 from pyvelo.engine.export import named
@@ -43,11 +44,20 @@ def _route(family: str, **edits: Json) -> dict[str, Json]:
     }
 
 
-def _segment(number: int, name: str, **sections: Json) -> Json:
-    return {
-        "segment": {"segmentId": number, "name": name, "type": "REGULAR"},
-        **sections,
-    }
+def _segment(number: int, name: str, **sections: Json) -> dict[str, Any]:
+    descriptor = {"segmentId": number, "name": name, "type": "REGULAR"}
+    entry = ui_bases.ui_segment_entry(MODULE, descriptor, layer="edge")
+    for key, value in sections.items():
+        held = entry.get(key)
+        if isinstance(held, dict) and isinstance(value, dict):
+            held.update(value)
+        else:
+            entry[key] = value
+    return entry
+
+
+def _module(*segments: dict[str, Any]) -> dict[str, Any]:
+    return ui_bases.ui_module(MODULE, list(segments), layer="edge")
 
 
 def _plan(stored: Json, document: Json) -> Plan:
@@ -62,17 +72,14 @@ def _plan(stored: Json, document: Json) -> Plan:
 
 
 @pytest.mark.parametrize("family", ["nsd", "nsdV6"])
-@pytest.mark.parametrize("existing", ["collection", "routes", "segment", "missing"])
+@pytest.mark.parametrize("existing", ["collection", "segment", "missing"])
 def test_adding_an_nsd_route_is_refused(family: str, existing: str) -> None:
     global_segment = _segment(0, "Global")
     guest = {
         "collection": _segment(2, "Guest", routes={family: []}),
-        "routes": _segment(2, "Guest", routes={}),
         "segment": _segment(2, "Guest"),
     }.get(existing)
-    stored: Json = {
-        "segments": [global_segment] if guest is None else [global_segment, guest]
-    }
+    stored = _module(*([global_segment] if guest is None else [global_segment, guest]))
     route = _route(family)
     edited = _segment(2, "Guest", routes={family: [route]})
     plan = _plan(stored, {"segments": [global_segment, edited]})
@@ -102,9 +109,7 @@ def test_removing_an_nsd_route_or_changing_its_kind_is_refused(
 ) -> None:
     global_segment = _segment(0, "Global")
     route = _route(family)
-    stored: Json = {
-        "segments": [global_segment, _segment(2, "Guest", routes={family: [route]})]
-    }
+    stored = _module(global_segment, _segment(2, "Guest", routes={family: [route]}))
     document: Json
     if operation == "routes":
         document = {"segments": {"Guest": {"_op": "replace"}}}
@@ -131,14 +136,14 @@ def test_an_edge_can_edit_nsd_route_settings_and_read_them_back(
         route.update(nsdType=kind, gatewayLogicalId=GATEWAY, nextHop=[])
         del route["gateway"]
         del route["metric"]
-    stored: Json = {"segments": [_segment(0, "Global", routes={family: [route]})]}
+    stored = _module(_segment(0, "Global", routes={family: [route]}))
     changed = {**route, "cost": 17, "preferred": False, "advertise": True}
     plan = _plan(stored, {"segments": {"Global": {"routes": {family: [changed]}}}})
     assert refusals(plan.findings) == ()
     assert plan.rounds
-    assert plan.ends[MODULE] == {
-        "segments": [_segment(0, "Global", routes={family: [changed]})]
-    }
+    assert plan.ends[MODULE] == _module(
+        _segment(0, "Global", routes={family: [changed]})
+    )
     saved = plan.ends[MODULE]
     read_back = _plan(saved, named(ROOT, saved, EDGE))
     assert refusals(read_back.findings) == ()
@@ -148,11 +153,12 @@ def test_an_edge_can_edit_nsd_route_settings_and_read_them_back(
 @pytest.mark.parametrize("family", ["nsd", "nsdV6"])
 def test_renaming_a_segment_keeps_its_nsd_route(family: str) -> None:
     route = _route(family)
-    stored: Json = {"segments": [_segment(2, "Guest", routes={family: [route]})]}
-    renamed: Json = {"segments": [_segment(2, "Visitors", routes={family: [route]})]}
+    home = _segment(0, "Global")
+    stored = _module(home, _segment(2, "Guest", routes={family: [route]}))
+    renamed = _module(home, _segment(2, "Visitors", routes={family: [route]}))
     assert judge_save("edge", {MODULE: stored}, {MODULE: renamed}) == ()
 
-    no_routes: Json = {"segments": [_segment(2, "Visitors")]}
+    no_routes = _module(home, _segment(2, "Visitors"))
     (blocked,) = refusals(judge_save("edge", {MODULE: stored}, {MODULE: no_routes}))
     assert blocked.rule == "fixed_list_item_removed"
     assert blocked.path == Path(
@@ -168,13 +174,11 @@ def test_renaming_a_segment_keeps_its_nsd_route(family: str) -> None:
 def test_deleting_an_edge_segment_can_drop_its_nsd_routes() -> None:
     global_segment = _segment(0, "Global")
     route = _route("nsd")
-    stored: Json = {
-        "segments": [global_segment, _segment(2, "Guest", routes={"nsd": [route]})]
-    }
+    stored = _module(global_segment, _segment(2, "Guest", routes={"nsd": [route]}))
     plan = _plan(stored, {"segments": {"Guest": {"_op": "delete"}}})
     assert refusals(plan.findings) == ()
     assert plan.rounds
-    assert plan.ends[MODULE] == {"segments": [global_segment]}
+    assert plan.ends[MODULE] == _module(global_segment)
 
 
 @pytest.mark.parametrize("family", ["nsd", "nsdV6"])
@@ -192,9 +196,7 @@ def test_every_occurrence_of_a_repeated_nsd_route_is_fixed(
     first = _route(family)
     middle = _route(family, gateway="BACKUP0")
     last = _route(family, metric=7)
-    stored: Json = {
-        "segments": [_segment(0, "Global", routes={family: [first, middle, last]})]
-    }
+    stored = _module(_segment(0, "Global", routes={family: [first, middle, last]}))
     edited: list[Json] = [first, middle]
     if change == "metric":
         edited.append({**last, "metric": 9})
@@ -210,13 +212,13 @@ def test_every_occurrence_of_a_repeated_nsd_route_is_fixed(
 def test_a_repeated_nsd_route_can_keep_an_edit_to_its_cost() -> None:
     first = _route("nsd")
     last = _route("nsd", metric=7)
-    stored: Json = {"segments": [_segment(0, "Global", routes={"nsd": [first, last]})]}
+    stored = _module(_segment(0, "Global", routes={"nsd": [first, last]}))
     changed = {**last, "cost": 9}
     plan = _plan(
         stored, {"segments": {"Global": {"routes": {"nsd": [first, changed]}}}}
     )
     assert refusals(plan.findings) == ()
     assert plan.rounds
-    assert plan.ends[MODULE] == {
-        "segments": [_segment(0, "Global", routes={"nsd": [first, changed]})]
-    }
+    assert plan.ends[MODULE] == _module(
+        _segment(0, "Global", routes={"nsd": [first, changed]})
+    )

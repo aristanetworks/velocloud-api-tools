@@ -1,6 +1,8 @@
+import copy
 from typing import Any, Final
 
 import pytest
+import ui_bases
 from pyvelo.engine.configuration import Unit, plan_configuration
 from pyvelo.engine.contracts import ModuleStep
 from pyvelo.engine.document import Context
@@ -20,25 +22,23 @@ type Raw = dict[str, Any]
 
 
 def _port(name: str, *vlans: int, **held: Any) -> Raw:
-    return {
-        "name": name,
-        "type": "wired",
-        "portMode": "access",
-        "vlanIds": list(vlans),
-        **held,
-    }
+    block = ui_bases.ui_module("deviceSettings")["models"][MODEL]
+    row = copy.deepcopy(block["lan"]["interfaces"][0])
+    return {**row, "name": name, "vlanIds": list(vlans), **held}
 
 
 def _network(name: str, vlan: int, *ports: str) -> Raw:
-    return {"name": name, "vlanId": vlan, "interfaces": list(ports)}
+    row = copy.deepcopy(ui_bases.ui_module("deviceSettings")["lan"]["networks"][0])
+    return {**row, "name": name, "vlanId": vlan, "interfaces": list(ports)}
 
 
 def _settings(ports: list[Raw] | None, networks: list[Raw]) -> Raw:
-    lan: Raw = {"networks": networks}
+    data = ui_bases.ui_module("deviceSettings", layer="edge")
+    lan = {**data["lan"], "networks": networks}
     if ports is not None:
         lan["interfaces"] = ports
-    segment = {"segmentId": 0, "name": "S0", "type": "REGULAR"}
-    return {"segments": [{"segment": segment}], "lan": lan}
+    data["lan"] = lan
+    return data
 
 
 def _stored() -> Raw:
@@ -148,13 +148,9 @@ def test_network_interfaces_read_back_plans_nothing() -> None:
 
 
 def test_an_edge_without_ports_of_its_own_lists_its_profile_s_ports() -> None:
-    profile = {
-        "segments": [{"segment": {"segmentId": 0, "name": "S0", "type": "REGULAR"}}],
-        "lan": {"networks": [_network("north", 41)]},
-        "models": {
-            MODEL: {"lan": {"interfaces": [_port("GE3", 41), _port("GE4", 41)]}}
-        },
-    }
+    profile = ui_bases.ui_module("deviceSettings")
+    profile["lan"]["networks"] = [_network("north", 41)]
+    profile["models"][MODEL]["lan"]["interfaces"] = [_port("GE3", 41), _port("GE4", 41)]
     stored = _settings(None, [_network("north", 41)])
     doc = {"lan": {"networks": {"north": {"cost": 7}}}}
     plan = _plan(stored, doc, profile, MODEL)
@@ -169,15 +165,24 @@ def test_a_save_that_writes_no_device_settings_leaves_stored_lists_alone() -> No
 
 
 def _routed(name: str, *members: str, **held: Any) -> Raw:
-    row: Raw = {"name": name, **held}
+    row = ui_bases.ui_routed(name)
     if name.startswith("LAG"):
         row["slaveInterfaces"] = [{"name": m} for m in members]
-    return row
+    return {**row, **held}
+
+
+def _model_row(name: str, *members: str) -> Raw:
+    block = ui_bases.ui_module("deviceSettings")["models"][MODEL]
+    (row,) = (r for r in block["routedInterfaces"] if r["name"] == name)
+    if name.startswith("LAG"):
+        row["slaveInterfaces"] = [{"name": m} for m in members]
+    return copy.deepcopy(row)
 
 
 def _lag_settings(*rows: Raw) -> Raw:
-    segment = {"segmentId": 0, "name": "S0", "type": "REGULAR"}
-    return {"segments": [{"segment": segment}], "routedInterfaces": list(rows)}
+    data = ui_bases.ui_module("deviceSettings", layer="edge")
+    data["routedInterfaces"] = list(rows)
+    return data
 
 
 def _slaves(plan: Plan) -> dict[str, Json]:
@@ -208,12 +213,12 @@ def test_a_lag_member_is_written_as_a_slave_and_a_removed_member_is_not() -> Non
 def test_slave_flags_follow_effective_lag_membership(
     *, override: bool, flags: dict[str, Json]
 ) -> None:
-    profile = _lag_settings()
-    profile["models"] = {
-        MODEL: {
-            "routedInterfaces": [_routed("GE5"), _routed("GE6"), _routed("LAG1", "GE5")]
-        }
-    }
+    profile = ui_bases.ui_module("deviceSettings")
+    profile["models"][MODEL]["routedInterfaces"] = [
+        _model_row("GE5"),
+        _model_row("GE6"),
+        _model_row("LAG1", "GE5"),
+    ]
     stored = _lag_settings(
         _routed("GE5"),
         _routed("GE6", slave=True),

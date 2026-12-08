@@ -97,13 +97,9 @@ async def test_a_view_of_an_edge_sees_its_model_block_as_reading_does(
         if row.get("name") == "deviceSettings" and row.get("configurationId") == CONFIG
     ]
     data = client.store.rows[profile_id]["data"]
-    data["routedInterfaces"] = [{"name": "ROOT", "segmentId": -1}]
-    data["models"] = {
-        families.block_key(MODEL): {
-            "routedInterfaces": [{"name": "GE3", "segmentId": -1, "override": False}],
-            "lan": {"interfaces": [], "networks": []},
-        }
-    }
+    block = data["models"][families.block_key(MODEL, data["models"])]
+    (held,) = [r for r in block["routedInterfaces"] if r["name"] == "GE3"]
+    data["routedInterfaces"] = [{**copy.deepcopy(held), "name": "ROOT"}]
     state = await build_default_pipeline(client).load(EDGE_ID)
     seen: dict[str, Any] = {}
 
