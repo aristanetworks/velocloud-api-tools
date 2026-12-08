@@ -3,14 +3,16 @@
 The Edge does not use the ICMP service: ``icmp`` is dead, kept as stored.
 """
 
-from typing import Annotated, cast
+from typing import TYPE_CHECKING, Annotated, cast
 
 from pydantic import MISSING
 
 from pyvelo.client.models.configuration.profile_segments import module_template_value
 from pyvelo.core import Alias, ServerOwned, VcoModel
 from pyvelo.engine import annotations as rules
-from pyvelo.engine.json import Json
+
+if TYPE_CHECKING:
+    from pyvelo.engine.json import Json
 
 _ONCE = rules.Unique(("",), scope="configuration")
 _TEMPLATE = cast("dict[str, Json]", module_template_value("firewall", "services"))

@@ -1,13 +1,15 @@
 """The firewall's network protection settings: TCP, ICMP and IP based attack checks."""
 
-from typing import Annotated, cast
+from typing import TYPE_CHECKING, Annotated, cast
 
 from pydantic import Field
 
 from pyvelo.client.models.configuration.profile_segments import module_template_value
 from pyvelo.core import VcoModel
 from pyvelo.engine import annotations as rules
-from pyvelo.engine.json import Json
+
+if TYPE_CHECKING:
+    from pyvelo.engine.json import Json
 
 _TEMPLATE = cast(
     "dict[str, Json]", module_template_value("firewall", "networkProtectionSettings")
@@ -21,7 +23,7 @@ class TcpBasedAttacks(VcoModel):
 
 
 class IcmpBasedAttacks(VcoModel):
-    enable_ping_of_death: bool = False
+    enable_ping_of_death: bool = True
     enable_fragment: bool = False
 
 
