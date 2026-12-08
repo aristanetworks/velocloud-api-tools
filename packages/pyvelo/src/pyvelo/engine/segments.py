@@ -288,10 +288,18 @@ def shared_segments(
         )
         at = Scope(scope.layer, module)
         stated = (n for n in now[module] if n not in was.get(module, {}))
+        added = _added(module, items, wanted, at)
+        held = given.get(module)
+        start = (
+            (Set(Path((FieldStep(SEGMENTS),)), ABSENT, []),)
+            if added and is_dict(held) and SEGMENTS not in held
+            else ()
+        )
         found = (
             *_described(module, items, named, at),
             *_completed(module, items, stated, at),
-            *_added(module, items, wanted, at),
+            *start,
+            *added,
         )
         if found:
             edits[module] = found

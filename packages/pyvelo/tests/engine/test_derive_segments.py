@@ -3,13 +3,20 @@ from typing import Any, Final
 
 import pytest
 from pyvelo.client.models.configuration.profile_segments import new_segment_entry
+from pyvelo.engine.configuration import Unit, plan_configuration
 from pyvelo.engine.diff import Add, Set, apply
-from pyvelo.engine.findings import Finding
+from pyvelo.engine.facts import Facts
+from pyvelo.engine.findings import Finding, refusals
 from pyvelo.engine.json import ABSENT, Json
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
+from pyvelo.engine.records import Context
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
-from pyvelo.engine.segments import inherited_segments, shared_segments
+from pyvelo.engine.segments import (
+    inherited_segments,
+    segment_numbers,
+    shared_segments,
+)
 from segment_helpers import (
     GLOBAL,
     GUEST,
@@ -321,3 +328,18 @@ def test_a_module_left_out_is_its_stored_data() -> None:
             ),
         ),
     }
+
+
+def test_a_first_profile_save_of_firewall_and_empty_qos_plans() -> None:
+    entry: Json = {
+        "segment": {"segment_id": 0, "name": "Global Segment", "type_": "REGULAR"},
+        "outbound": [],
+    }
+    units = {m: Unit(m, None, None, {}, {}) for m in (FIREWALL, QOS)}
+    documents: dict[str, Json] = {FIREWALL: {"segments": [entry]}, QOS: {}}
+
+    plan = plan_configuration("profile", 100, units, documents, Facts(), Context())
+
+    assert refusals(plan.findings) == ()
+    assert segment_numbers(plan.ends[FIREWALL]) == {0}
+    assert segment_numbers(plan.ends[QOS]) == {0}
