@@ -4,8 +4,14 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Literal, cast, get_args, get_origin
 
-from pyvelo.engine import choices, layers
-from pyvelo.engine.annotations import DEAD_FIELD, AddedHolds, BelongsTo, Generated
+from pyvelo.engine import choices, export, layers
+from pyvelo.engine.annotations import (
+    DEAD_FIELD,
+    AddedHolds,
+    BelongsTo,
+    Generated,
+    ResetOnRemove,
+)
 from pyvelo.engine.derive import named_ref_key, row_type
 from pyvelo.engine.diff import (
     differs,
@@ -790,6 +796,9 @@ class Reader:
     ctx: Context
     owns: Owns = ()
     applied: bool = False
+    complete: bool = False
+    address: tuple[Step, ...] = ()
+    as_stored: set[Path] = field(default_factory=set[Path])
     pins: list[Path] = field(default_factory=list[Path])
     pinning: int = 0
     notes: list[Note] = field(default_factory=list[Note])
@@ -813,6 +822,9 @@ class Reader:
         if self.index is None:
             self.index = owned_index(self.owns)
         return self.index
+
+    def completes(self, path: Path) -> bool:
+        return self.complete and path.steps[: len(self.address)] == self.address
 
     def owns_place(self, path: Path) -> bool:
         return bool(self.owns) and self.owned_at.pattern(path)
@@ -867,6 +879,57 @@ class Reader:
                 )
         return result
 
+    def with_fallbacks(self, within: _Within, fields: Fields, stated: _Given) -> _Given:
+        """Every field a complete document leaves out, read as its fallback."""
+        place, obj = within.place, within.obj
+        reach = choices.reach(place, self.scope, fields, within.held)
+        self.as_stored.update(reach.places, reach.fills, reach.emptied)
+        if place.path.steps:
+            self.as_stored.update(export.profile_taken(place, within.held, self.scope))
+        flags = {
+            *export.derived_flags(place, obj, self.scope),
+            *(f.wire for f in layers.flag_fields(obj)),
+        }
+        result = dict(stated)
+        for named in obj.fields:
+            held = named.held_value(within.held)
+            there = field_place(place, named)
+            if not (
+                named.wire in stated
+                or named.wire in flags
+                or isinstance(held, Absent)
+                or export.unstatable_null(named, held, self.scope)
+                or there.path in self.as_stored
+                or layers.refused_at(there, self.scope) is not None
+            ):
+                found = self.fallen_back(within, named, there, held, stated)
+                if found is not None:
+                    result[named.wire] = (named, found)
+        return result
+
+    def fallen_back(
+        self, within: _Within, named: Field, there: Place, held: Json, stated: _Given
+    ) -> Statement | None:
+        found = fallback(within.obj, named, self.scope)
+        if found.kind == "inherit":
+            value = self.unstated(within, named, there.path, stated, owned=True)
+            return (
+                None
+                if isinstance(value, Absent)
+                else parse_at(there, value, self.scope)
+            )
+        if found.kind == "absent":
+            return Null(there.path, "remove")
+        if isinstance(named.node, Object) and is_dict(held):
+            return parse_value(there, {}, self.scope)
+        if found.kind == "value":
+            return parse_at(there, found.value, self.scope)
+        data: dict[str, Json] = {"field": named.attr}
+        reset = named.annotation(ResetOnRemove)
+        if reset is not None:
+            data["why"] = layers.retained(reset)
+        raise DocumentError(there.path, "unstated_without_default", data)
+
     def left_out(
         self, within: _Within, named: Field, there: Place, stated: _Given
     ) -> Statement | None:
@@ -875,7 +938,7 @@ class Reader:
             return None
         if layers.refused_at(there, self.scope) is not None:
             return None
-        found = fallback(within.obj, named, there.path, self.scope)
+        found = fallback(within.obj, named, self.scope)
         match found.kind:
             case "inherit":
                 value = self.unstated(within, named, there.path, stated, owned=True)
@@ -975,9 +1038,10 @@ class Reader:
         _refuse_markers(place, given)
         if not is_dict(original):
             self.rebuilding_below(place, obj)
-        stated = self.with_removal_resets(
-            within, self.with_owned(within, given), original, exact=fields.exact
-        )
+        stated = self.with_owned(within, given)
+        if self.completes(place.path):
+            stated = self.with_fallbacks(within, fields, stated)
+        stated = self.with_removal_resets(within, stated, original, exact=fields.exact)
         outcomes: dict[str, _Outcome] = {}
         if self.scope.layer == "edge":
             for group in obj.groups:
@@ -1796,7 +1860,7 @@ class Reader:
             )
             if isinstance(item, Refused):
                 raise DocumentError(at.path, item.rule)
-            if isinstance(node.identity, Positional):
+            if isinstance(node.identity, Positional) and not self.completes(here.path):
                 held = ABSENT if was is None else stored[was]
                 self.refuse_incomplete(at, given[index], held)
             if was is None:
@@ -1938,12 +2002,13 @@ class Reader:
         entry_names = functools.cache(lambda: CloseNames(stored))
         named = {entry.key for entry in entries.entries}
         held = ((key, entry_place(here, key)) for key in stored if key not in named)
+        complete = self.completes(here.path)
         owned = [
             EntryStatement(at.path, key, "delete", None)
-            if self.place_owned(at.path)
+            if complete or self.place_owned(at.path)
             else EntryStatement(at.path, key, "merge", parse_value(at, {}, self.scope))
             for key, at in held
-            if self.leads_to_owned(at.path)
+            if complete or self.leads_to_owned(at.path)
         ]
         for entry in (*entries.entries, *owned):
             key = cast("str", entry.key)
@@ -1989,7 +2054,12 @@ class Reader:
             return True
         held = old[then.wire]
         trial = Reader(
-            self.ctx, owns=self.owns, building=self.building, index=self.index
+            self.ctx,
+            owns=self.owns,
+            complete=self.complete,
+            address=self.address,
+            building=self.building,
+            index=self.index,
         )
         there = field_place(was, then)
         try:
@@ -2180,7 +2250,10 @@ class _Items:
 
     @property
     def exact(self) -> bool:
-        return self.here.path in self.reader.exact_lists
+        return (
+            self.reader.completes(self.here.path)
+            or self.here.path in self.reader.exact_lists
+        )
 
     def reach_owned(self) -> None:
         if not self.reader.owns or self.whole:
@@ -2311,7 +2384,10 @@ class _Items:
     ) -> None:
         step = self.index.step(self.stored, index)
         where = self.here.path.child(step)
-        exact = statement.op in {"add", "merge"} and self.exact
+        exact = (
+            statement.op in {"add", "merge"}
+            and self.here.path in self.reader.exact_lists
+        )
         if exact:
             statement = replace(statement, op="replace")
         if statement.op == "add" and self.reader.applied:
@@ -2828,13 +2904,14 @@ def read_item(
     return Reader(ctx).item(here, stmt, old, profile)
 
 
-def read_parsed(
+def read_parsed(  # noqa: PLR0913 (the document, what it is read against, how it is read)
     parsed: Parsed,
     stored: Json,
     *,
     owns: Owns = (),
     ctx: Context = NO_CONTEXT,
     applied: bool = False,
+    at: Path | None = None,
 ) -> Reading:
     if parsed.scope != ctx.scope:
         raise TypeError("a document is read under the scope it was parsed under")
@@ -2842,6 +2919,8 @@ def read_parsed(
         ctx,
         owns=owns,
         applied=applied,
+        complete=parsed.form == "complete",
+        address=() if at is None else at.steps,
         items=item_names(root_place(parsed.root), stored, ctx.scope) | ctx.items,
     )
     value = reader.object(root_place(parsed.root), parsed.body, stored, ctx.profile)

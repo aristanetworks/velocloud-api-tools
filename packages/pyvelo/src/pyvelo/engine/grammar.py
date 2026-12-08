@@ -117,6 +117,10 @@ WAS = "_was"
 FORM: Final = "_form"
 
 
+def is_complete(document: Json) -> bool:
+    return is_dict(document) and document.get(FORM) == "complete"
+
+
 _DIRECTIVES = frozenset((OP, POSITION))
 
 

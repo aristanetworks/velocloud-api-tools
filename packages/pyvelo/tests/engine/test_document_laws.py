@@ -23,6 +23,7 @@ from pyvelo.engine.document import (
     read_document,
     target,
 )
+from pyvelo.engine.fallbacks import fallback
 from pyvelo.engine.json import (
     ABSENT,
     Absent,
@@ -39,8 +40,8 @@ from pyvelo.engine.normalize import (
     is_owned,
     new_item_id_field,
 )
-from pyvelo.engine.pairing import index_of, item_step
-from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
+from pyvelo.engine.pairing import index_of, item_step, key_fields
+from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path, Step
 from pyvelo.engine.places import (
     Layer,
     Place,
@@ -56,6 +57,7 @@ from pyvelo.engine.places import (
 from pyvelo.engine.schema import (
     MODULE_ROOTS,
     WRITTEN_ROOTS,
+    Field,
     List,
     Map,
     Object,
@@ -993,3 +995,82 @@ def test_a_rule_whose_name_is_another_rules_id_is_named_by_its_position() -> Non
     assert named == Path((*rules, AtStep(1), FieldStep("name")))
     reading = read_document(QOS, nest(named, "a"), s, ctx=Context(PROFILE_QOS))
     assert plan_edits(QOS, s, reading, PROFILE_QOS) == ()
+
+
+def _complete_of(root: Object, s: Json, scope: Scope) -> dict[str, Json]:
+    exported = named(root, s, scope)
+    assert is_dict(exported)
+    return {"_form": "complete", **exported}
+
+
+@PROPERTY_SETTINGS
+@given(cases_of_one())
+def test_c10_the_export_plans_nothing(case: OneCase) -> None:
+    root, ctx, s = case
+    reading = read_document(root, _complete_of(root, s, ctx.scope), s, ctx=ctx)
+    judged()
+    assert plan_edits(root, s, reading, ctx.scope) == ()
+
+
+type _LeftOut = tuple[dict[str, Json], str, Object, Field]
+
+
+def _keys_of(place: Place) -> tuple[Field, ...]:
+    return tuple(named for chain in key_fields(place) or () for named in chain)
+
+
+def _stated_fields(
+    place: Place, document: Json, scope: Scope, keys: tuple[Field, ...] = ()
+) -> Iterator[_LeftOut]:
+    objects = node_objects(place.node)
+    if is_dict(document) and len(objects) == 1:
+        obj = objects[0]
+        at = Place(place.path, obj, place.field)
+        flags = layers.flag_fields(obj)
+        for key, value in document.items():
+            found = obj.by_key(key)
+            if found is None:
+                continue
+            there = field_place(at, found)
+            if not (
+                isinstance(found.node, Object)
+                or any(found is k for k in keys)
+                or layers.is_marker(found)
+                or found in flags
+                or layers.refused_at(there, scope) is not None
+            ):
+                yield document, key, obj, found
+            yield from _stated_fields(there, value, scope, keys)
+        return
+    node = place.node
+    if isinstance(node, List) and is_list(document):
+        for index, item in enumerate(document):
+            at = item_place(place, AtStep(index))
+            yield from _stated_fields(at, item, scope, _keys_of(place))
+    elif isinstance(node, Map) and is_dict(document):
+        for key, item in document.items():
+            yield from _stated_fields(entry_place(place, key), item, scope)
+
+
+@PROPERTY_SETTINGS
+@given(cases_of_one(), st.randoms(use_true_random=False))
+def test_c14_a_complete_document_is_refused_where_a_left_out_field_has_no_fallback(
+    case: OneCase, rng: random.Random
+) -> None:
+    root, ctx, s = case
+    document = _complete_of(root, s, ctx.scope)
+    candidates = list(_stated_fields(root_place(root), document, ctx.scope))
+    assume(candidates)
+    holder, key, obj, left = rng.choice(candidates)
+    del holder[key]
+    expected = fallback(obj, left, ctx.scope).kind == "none"
+    event(f"left out field refused: {expected}")
+    where: Step | None = None
+    try:
+        read_document(root, document, s, ctx=ctx)
+    except DocumentError as error:
+        if error.rule == "unstated_without_default":
+            where = error.path.steps[-1]
+    judged()
+    assert (where is not None) == expected
+    assert where in {None, FieldStep(left.wire)}

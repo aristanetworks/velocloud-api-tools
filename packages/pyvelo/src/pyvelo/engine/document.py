@@ -101,7 +101,7 @@ def read_document(  # noqa: PLR0913 (the reading's inputs, as target takes them)
     where = address(root, at)
     check_json(document, where)
     parsed = parse(root, nest(where, document), ctx.scope)
-    reading = read_parsed(parsed, stored, owns=owns, ctx=ctx, applied=applied)
+    reading = read_parsed(parsed, stored, owns=owns, ctx=ctx, applied=applied, at=where)
     if reading.value is not stored:
         check_valid(root, reading.value, stored, ctx.scope)
     return reading

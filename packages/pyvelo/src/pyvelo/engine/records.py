@@ -60,6 +60,8 @@ type DocumentRule = Literal[
     "vco_generated",
     "reference_not_secret",
     "form_unknown",
+    "unstated_without_default",
+    "complete_redundant",
     "literal_secret",
     "profile_needed",
 ]

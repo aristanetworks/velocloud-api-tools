@@ -76,18 +76,23 @@ def _identity_paths(place: Place, at: Place, item: Json) -> frozenset[Path]:
 
 def _taken(place: Place, at: Place, item: Json, scope: Scope) -> frozenset[Path]:
     """What an inheriting edge item takes from its profile copy, left out of export."""
-    chosen = place_variant(at, item)
+    return profile_taken(at, item, scope) - _identity_paths(place, at, item)
+
+
+def profile_taken(place: Place, value: Json, scope: Scope) -> frozenset[Path]:
+    """The paths an export leaves out of an edge object its profile copy gives."""
+    if place.field is not None:
+        return taken_section_paths(place, value, scope)
+    chosen = place_variant(place, value)
     if (
         scope.layer != "edge"
         or chosen is None
         or not isinstance(chosen.node, Object)
-        or not is_dict(item)
-        or not layers.inherits_item(chosen.node, item)
+        or not is_dict(value)
+        or not layers.inherits_item(chosen.node, value)
     ):
         return frozenset()
-    return frozenset(layers.taken_from_profile(chosen, item, scope)) - _identity_paths(
-        place, at, item
-    )
+    return frozenset(layers.taken_from_profile(chosen, value, scope))
 
 
 def _named_item(
@@ -152,7 +157,7 @@ def taken_section_paths(place: Place, value: Json, scope: Scope) -> frozenset[Pa
     return frozenset(layers.taken_from_profile(place, value, scope))
 
 
-def _unstatable_null(named: Field, value: Json, scope: Scope) -> bool:
+def unstatable_null(named: Field, value: Json, scope: Scope) -> bool:
     return value is None and layers.null_reads_as(named, scope) not in {
         "inherit",
         "null",
@@ -236,7 +241,7 @@ def _named(
                 and child.field.wire not in derived
                 and child.path not in left
                 and (child.path in kept or not is_owned(child, scope))
-                and not _unstatable_null(child.field, value[key], scope)
+                and not unstatable_null(child.field, value[key], scope)
             ):
                 shown = _named(child, value[key], scope, (kept, left))
                 if child.path in above and shown == {}:

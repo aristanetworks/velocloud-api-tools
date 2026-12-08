@@ -1,16 +1,20 @@
+import functools
 from typing import cast
 
 import pytest
 from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.client.models.configuration.device_settings.common import InterfaceL2
 from pyvelo.client.models.configuration.device_settings.segment import (
+    EdgeDirectSite,
     EdgeDirectSiteData,
 )
-from pyvelo.engine.document import Context, nest, read_document
+from pyvelo.engine.change import three_way
+from pyvelo.engine.document import Context, nest, read_document, target
+from pyvelo.engine.export import named
 from pyvelo.engine.fallbacks import Fallback, fallback
 from pyvelo.engine.grammar import parse, unparse
-from pyvelo.engine.json import Json, is_dict
-from pyvelo.engine.owned import configuration_documents
+from pyvelo.engine.json import Json, is_dict, is_list
+from pyvelo.engine.owned import OwnedPlace, configuration_documents
 from pyvelo.engine.paths import FieldStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.records import DocumentError
@@ -24,8 +28,10 @@ from .document_support import (
     RULES,
     built_rule,
     qos,
+    rules_of,
 )
-from .test_target_lists import rule
+from .test_target_lists import ACTION, names_of, object_map, rule
+from .test_wan_links import COMCAST, COMCAST_NET, EDGE_WAN, MPLS, MPLS_NET, WAN
 
 
 def test_form_complete_is_recorded_and_removed_by_parse() -> None:
@@ -64,12 +70,12 @@ def test_form_at_the_top_of_a_document_read_at_an_address_stays_at_the_top() -> 
     assert nested["_form"] == "complete"
 
 
-def test_form_at_an_address_is_read_as_the_form_of_the_whole_document() -> None:
+def test_form_at_an_address_applies_to_the_place_at_the_address() -> None:
     stored = qos(built_rule(rule("a")))
     reading = read_document(
         QOS, {"_form": "complete"}, stored, ctx=Context(PROFILE_QOS), at=RULES
     )
-    assert reading.value == stored
+    assert reading.value == qos()
 
 
 def test_form_beside_module_names_is_copied_into_each_module() -> None:
@@ -111,7 +117,7 @@ def test_fallback_order_on_each_kind_of_field(
     obj: Object, attr: str, scope: Scope, expected: Fallback
 ) -> None:
     named = obj.field(attr)
-    assert fallback(obj, named, Path((FieldStep(named.wire),)), scope) == expected
+    assert fallback(obj, named, scope) == expected
 
 
 @pytest.mark.parametrize(
@@ -130,4 +136,234 @@ def test_form_inside_a_module_of_a_configuration_is_refused(
     assert (raised.value.rule, raised.value.path) == (
         "directive",
         Path((FieldStep("QOS"), FieldStep("_form"))),
+    )
+
+
+def _complete(root: Object, stored: Json, scope: Scope) -> dict[str, Json]:
+    exported = named(root, stored, scope)
+    assert is_dict(exported)
+    return {"_form": "complete", **exported}
+
+
+def _segment(document: dict[str, Json]) -> dict[str, Json]:
+    segments = document["segments"]
+    assert is_list(segments)
+    found = segments[0]
+    assert is_dict(found)
+    return found
+
+
+def _rule_of(document: dict[str, Json], index: int = 0) -> dict[str, Json]:
+    found = _segment(document)["rules"]
+    assert is_list(found)
+    item = found[index]
+    assert is_dict(item)
+    return item
+
+
+def _action(item: Json) -> dict[str, Json]:
+    assert is_dict(item)
+    found = item["action"]
+    assert is_dict(found)
+    return found
+
+
+def _with_segment(stored: Json, **extra: Json) -> Json:
+    assert is_dict(stored)
+    segments = cast("list[dict[str, Json]]", stored["segments"])
+    return {**stored, "segments": [{**segments[0], **extra}, *segments[1:]]}
+
+
+COS_MAPPING: Json = {
+    "transactional": {
+        "high": {"value": 20, "ratelimit": False},
+        "normal": {"value": 7, "ratelimit": False},
+        "low": {"value": 1, "ratelimit": False},
+    }
+}
+
+
+def test_a_left_out_field_reads_as_its_default() -> None:
+    action = {**cast("dict[str, Json]", ACTION), "edgeToEdgeEncryption": False}
+    stored = qos(built_rule(rule("a", action=action)))
+    document = _complete(QOS, stored, PROFILE_QOS)
+    del _action(_rule_of(document))["edge_to_edge_encryption"]
+    value = target(QOS, document, stored, ctx=Context(PROFILE_QOS))
+    assert _action(rules_of(value)[0])["edgeToEdgeEncryption"] is True
+
+
+def test_a_left_out_optional_field_without_default_is_removed() -> None:
+    stored = qos(built_rule(rule("a")))
+    assert "sla" in _action(rules_of(stored)[0])
+    document = _complete(QOS, stored, PROFILE_QOS)
+    del _action(_rule_of(document))["sla"]
+    value = target(QOS, document, stored, ctx=Context(PROFILE_QOS))
+    assert "sla" not in _action(rules_of(value)[0])
+
+
+def test_a_left_out_list_with_an_empty_default_is_emptied() -> None:
+    stored = qos(built_rule(rule("a")), built_rule(rule("b")))
+    document = _complete(QOS, stored, PROFILE_QOS)
+    del _segment(document)["rules"]
+    value = target(QOS, document, stored, ctx=Context(PROFILE_QOS))
+    assert rules_of(value) == []
+
+
+def test_a_stated_list_deletes_the_items_it_leaves_out() -> None:
+    stored = qos(built_rule(rule("a")), built_rule(rule("b")))
+    document = _complete(QOS, stored, PROFILE_QOS)
+    rules = _segment(document)["rules"]
+    assert is_list(rules)
+    _segment(document)["rules"] = rules[:1]
+    value = target(QOS, document, stored, ctx=Context(PROFILE_QOS))
+    assert names_of(value) == ["a"]
+
+
+def test_a_stated_item_reads_its_left_out_fields_as_fallbacks_keeping_its_ids() -> None:
+    held = built_rule(rule("a", match={"dscp": 10}, ruleLogicalId="L1"))
+    stored = qos(held)
+    document = _complete(QOS, stored, PROFILE_QOS)
+    _segment(document)["rules"] = [{"name": "a"}]
+    value = target(QOS, document, stored, ctx=Context(PROFILE_QOS))
+    found = rules_of(value)[0]
+    assert is_dict(found)
+    assert found["ruleLogicalId"] == "L1"
+    match = found["match"]
+    assert is_dict(match)
+    assert match["dscp"] == -1
+
+
+def test_a_left_out_required_field_without_default_is_refused() -> None:
+    stored = _with_segment(qos(built_rule(rule("a"))), cosMapping=COS_MAPPING)
+    document = _complete(QOS, stored, PROFILE_QOS)
+    mapping = _segment(document)["cos_mapping"]
+    assert is_dict(mapping)
+    transactional = mapping["transactional"]
+    assert is_dict(transactional)
+    high = transactional["high"]
+    assert is_dict(high)
+    del high["value"]
+    with pytest.raises(DocumentError) as raised:
+        read_document(QOS, document, stored, ctx=Context(PROFILE_QOS))
+    assert raised.value.rule == "unstated_without_default"
+    assert raised.value.path.steps[-4:] == (
+        FieldStep("cosMapping"),
+        FieldStep("transactional"),
+        FieldStep("high"),
+        FieldStep("value"),
+    )
+    assert raised.value.data == {"field": "value"}
+
+
+SITE: Json = {
+    "logicalId": "11111111-1111-4111-8111-111111111111",
+    "data": {
+        "enabled": True,
+        "linkInternalLogicalId": "22222222-2222-4222-8222-222222222222",
+        "interfaceLogicalName": "GE3",
+    },
+}
+
+
+def test_a_left_out_reset_without_a_value_is_refused() -> None:
+    site = schema_of(EdgeDirectSite)
+    document = _complete(site, SITE, Scope())
+    data = document["data"]
+    assert is_dict(data)
+    del data["interface_logical_name"]
+    with pytest.raises(DocumentError) as raised:
+        read_document(site, document, SITE)
+    assert (raised.value.rule, raised.value.path) == (
+        "unstated_without_default",
+        Path((FieldStep("data"), FieldStep("interfaceLogicalName"))),
+    )
+    assert raised.value.data["field"] == "interface_logical_name"
+    assert "state a replacement or delete the site" in str(raised.value.data["why"])
+
+
+def test_a_complete_list_keeps_vco_generated_items() -> None:
+    stored: Json = {"links": [MPLS, COMCAST], "networks": [MPLS_NET, COMCAST_NET]}
+    document = _complete(WAN, stored, EDGE_WAN)
+    links = document["links"]
+    assert is_list(links)
+    document["links"] = [
+        item for item in links if is_dict(item) and item.get("name") == "MPLS"
+    ]
+    value = read_document(WAN, document, stored, ctx=Context(EDGE_WAN)).value
+    assert is_dict(value)
+    assert value["links"] == [MPLS, COMCAST]
+    assert value["networks"] == [MPLS_NET, COMCAST_NET]
+
+
+def _outcome(document: Json, stored: Json, ctx: Context) -> Json:
+    try:
+        return target(QOS, document, stored, ctx=ctx)
+    except DocumentError as error:
+        return error.rule
+
+
+def test_a_complete_edge_document_without_a_profile_reads_as_a_null_would() -> None:
+    held: Json = {"enabled": True, "inputType": "percent", "value": 40}
+    base = qos(built_rule(rule("a"), EDGE_QOS))
+    assert is_dict(base)
+    stored: Json = {**base, "serviceRateLimit": held}
+    ctx = Context(EDGE_QOS)
+    document = _complete(QOS, stored, EDGE_QOS)
+    del document["service_rate_limit"]
+    assert _outcome(document, stored, ctx) == _outcome(
+        {"service_rate_limit": None}, stored, ctx
+    )
+
+
+@pytest.mark.parametrize("option", ["owns", "resets", "enforce"])
+def test_owns_resets_or_enforce_off_with_a_complete_document_are_refused(
+    option: str,
+) -> None:
+    stored = qos(built_rule(rule("a")))
+    after = _complete(QOS, stored, PROFILE_QOS)
+    places = (OwnedPlace(RULES),)
+    call = {
+        "owns": functools.partial(three_way, owns=places),
+        "resets": functools.partial(three_way, resets=places),
+        "enforce": functools.partial(three_way, enforce=False),
+    }[option]
+    with pytest.raises(DocumentError) as raised:
+        call(QOS, {}, after, stored, ctx=Context(PROFILE_QOS))
+    assert (raised.value.rule, raised.value.path) == ("complete_redundant", Path())
+    assert raised.value.data["option"] == option
+
+
+def test_three_way_with_a_complete_after_reads_as_the_two_way_target() -> None:
+    now = qos(built_rule(rule("a")), built_rule(rule("b")))
+    before = named(QOS, now, PROFILE_QOS)
+    after = _complete(QOS, now, PROFILE_QOS)
+    rules = _segment(after)["rules"]
+    assert is_list(rules)
+    _segment(after)["rules"] = rules[:1]
+    del _action(rules[0])["edge_to_edge_encryption"]
+    ctx = Context(PROFILE_QOS)
+    assert three_way(QOS, before, after, now, ctx=ctx).payload == target(
+        QOS, after, now, ctx=ctx
+    )
+
+
+def test_a_stated_map_keeps_only_the_entries_it_names() -> None:
+    root, field, entry = object_map()
+    stored: Json = {
+        field.wire: {
+            "a": {"cidrIp": "10.0.0.1", "description": "d"},
+            "b": {"cidrIp": "10.0.0.2"},
+        }
+    }
+    document: Json = {"_form": "complete", field.wire: {"a": {"cidrIp": "10.0.0.1"}}}
+    value = target(root, document, stored)
+    assert is_dict(value)
+    entries = value[field.wire]
+    assert is_dict(entries)
+    assert set(entries) == {"a"}
+    left = fallback(entry, entry.field("description"), Scope())
+    assert entries["a"] == (
+        {"cidrIp": "10.0.0.1"}
+        if left.kind == "absent"
+        else {"cidrIp": "10.0.0.1", "description": left.value}
     )

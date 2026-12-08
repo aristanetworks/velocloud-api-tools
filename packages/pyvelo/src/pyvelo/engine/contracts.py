@@ -3,7 +3,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Final, Literal
 
-from pyvelo.engine.change import Change, reset_places, three_way
+from pyvelo.engine.change import Change, refuse_redundant, reset_places, three_way
 from pyvelo.engine.derive import (
     KeyOf,
     RowKey,
@@ -250,6 +250,7 @@ def _read(  # noqa: PLR0913 (the document, what it is read against, how it is re
 ) -> RowRead:
     resets, enforce = how
     if before is None:
+        refuse_redundant(document, (), resets, enforce=enforce)
         owned = reset_places(root, raw, resets, ctx.scope)
         reading = read_document(root, document, raw, owns=owned, ctx=ctx)
         edits = plan_edits(root, raw, reading, ctx.scope)

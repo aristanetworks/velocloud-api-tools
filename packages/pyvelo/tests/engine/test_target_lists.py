@@ -135,7 +135,7 @@ def _composite_list() -> tuple[Object, Field, Object, tuple[Field, ...]]:
     raise AssertionError
 
 
-def _object_map() -> tuple[Object, Field, Object]:
+def object_map() -> tuple[Object, Field, Object]:
     return next(
         (schema_of(cls), field, field.node.value)
         for cls in reachable_classes(tuple(MODULE_ROOTS.values()))
@@ -500,7 +500,7 @@ def test_a_new_item_gets_a_new_id() -> None:
 
 
 def test_a_map_entry_is_added_and_deleted() -> None:
-    root, field, _ = _object_map()
+    root, field, _ = object_map()
     entry: Json = {"cidrIp": "10.0.0.1"}
     stored: Json = {field.wire: {"a": entry}}
     doc = {field.wire: {"b": {"_op": "add", **entry}, "a": {"_op": "delete"}}}
@@ -1019,7 +1019,7 @@ def test_a_replace_equal_to_the_stored_rule_plans_nothing() -> None:
 
 
 def test_a_replaced_map_entry_is_its_new_body() -> None:
-    root, field, _ = _object_map()
+    root, field, _ = object_map()
     stored: Json = {field.wire: {"a": {"cidrIp": "10.0.0.1", "description": "d"}}}
     doc = {field.wire: {"a": {"_op": "replace", "cidrIp": "10.0.0.2"}}}
     assert target(root, doc, stored) == {field.wire: {"a": {"cidrIp": "10.0.0.2"}}}

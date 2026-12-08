@@ -19,6 +19,7 @@ from pyvelo.engine.diff import (
     place_at,
 )
 from pyvelo.engine.document import plan_edits, read_document
+from pyvelo.engine.grammar import is_complete
 from pyvelo.engine.json import Absent, Json, is_dict, is_list
 from pyvelo.engine.owned import (
     OwnedPattern,
@@ -301,6 +302,17 @@ def _release_appended_lists(  # noqa: PLR0913 (the three-way values and their ex
     )
 
 
+def refuse_redundant(after: Json, owns: Owns, resets: Owns, *, enforce: bool) -> None:
+    """Refuse the options a complete document already says."""
+    if not is_complete(after):
+        return
+    for option, given in (("owns", bool(owns)), ("resets", bool(resets))):
+        if given:
+            raise DocumentError(Path(), "complete_redundant", {"option": option})
+    if not enforce:
+        raise DocumentError(Path(), "complete_redundant", {"option": "enforce"})
+
+
 def three_way(  # noqa: PLR0913 (the three documents, what is owned, the context)
     root: Object,
     before: Json | None,
@@ -313,6 +325,7 @@ def three_way(  # noqa: PLR0913 (the three documents, what is owned, the context
     ctx: Context = NO_CONTEXT,
 ) -> Change:
     """Read a document against the one applied before it and what is stored now."""
+    refuse_redundant(after, owns, resets, enforce=enforce)
     scope = ctx.scope
     was = {} if before is None else before
     ids = _Ids(ctx)
@@ -327,7 +340,7 @@ def three_way(  # noqa: PLR0913 (the three documents, what is owned, the context
     base = read.value
     places = (
         *owns,
-        *(OwnedPlace(p) for p in held.owned),
+        *(() if is_complete(after) else (OwnedPlace(p) for p in held.owned)),
         *reset_places(root, now, resets, scope),
     )
     goal = read_document(
