@@ -1,4 +1,5 @@
 import copy
+import uuid
 from dataclasses import replace
 from typing import Any, Final, cast
 
@@ -7,6 +8,7 @@ import pytest
 from engine_save_support import EDGE_CONFIG as EDGE_MODULE_CONFIG
 from engine_save_support import (
     EDGE_FW_ID,
+    EDGE_ID,
     GLOBAL_NAME,
     MODULE_IDS,
     TARGETS,
@@ -58,6 +60,7 @@ from pyvelo.engine.secrets import HeldSecrets, SecretProvider, as_provider, refe
 from pyvelo.testing import MockVcoClient, answers, make_module_json
 from refs_helpers import CONFIG, DNS_A, DS_ID, PRIMARY, SEG0, SEG0_OBJECT, service_row
 from segment_helpers import GLOBAL, GUEST, descriptor
+from ui_bases import ui_edge
 
 UPDATE: Final = "configuration/updateConfigurationModule"
 INSERT: Final = "configuration/insertConfigurationModule"
@@ -102,13 +105,17 @@ def all_held(result: SaveResult) -> bool:
 
 def _site_world() -> MockVcoClient:
     client = world()
+    client.store.add_edge(
+        EDGE_ID,
+        logical_id=str(uuid.UUID(int=EDGE_ID)),
+        name="E",
+        model_number="edge610",
+    )
     client.store.rows[EDGE_DS_ID] = make_module_json(
         "deviceSettings",
         {
             "lan": {"networks": []},
-            "routedInterfaces": [
-                {"name": "GE1", "wanOverlay": "AUTO_DISCOVERED", "disabled": False}
-            ],
+            "routedInterfaces": ui_edge()["deviceSettings"]["routedInterfaces"],
             "segments": [
                 {
                     "segment": descriptor(GLOBAL),

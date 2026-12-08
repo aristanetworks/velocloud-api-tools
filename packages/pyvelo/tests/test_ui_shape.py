@@ -15,9 +15,6 @@ from ui_shape import Layer, key_table, row_gaps, shape_gaps
 from .engine.document_support import qos
 
 KEYS_FILE = Path(__file__).parent / "fixtures" / "ui" / "keys.json"
-PREDATES_UI_BASES = pytest.mark.xfail(
-    strict=True, reason="builder predates the UI bases"
-)
 
 
 def _all(layer: Layer, module: str, path: str, **overrides: Any) -> dict[str, Any]:
@@ -167,12 +164,10 @@ def _enterprise_gaps() -> list[str]:
                 at="segments[].outbound[]",
             ),
             id="firewall_rule",
-            marks=PREDATES_UI_BASES,
         ),
         pytest.param(
             lambda: shape_gaps("profile", "QOS", qos()),
             id="document_support_qos",
-            marks=PREDATES_UI_BASES,
         ),
         pytest.param(
             lambda: row_gaps(
@@ -182,14 +177,12 @@ def _enterprise_gaps() -> list[str]:
                 (),
             ),
             id="profile_rows",
-            marks=PREDATES_UI_BASES,
         ),
         pytest.param(
             lambda: row_gaps(world().store.rows.values(), {EDGE_CONFIG}),
             id="world",
-            marks=PREDATES_UI_BASES,
         ),
-        pytest.param(_enterprise_gaps, id="enterprise_client", marks=PREDATES_UI_BASES),
+        pytest.param(_enterprise_gaps, id="enterprise_client"),
     ],
 )
 def test_shared_builder_holds_ui_keys(gaps: Callable[[], list[str]]) -> None:

@@ -797,6 +797,7 @@ def test_c9_a_pinned_object_reads_back_pinned() -> None:
     assert held.pins == (WEB_MATCH,)
     assert plan_edits(QOS, s, held, PROFILE_QOS) == ()
     qoe = Path((FieldStep("qoe"),))
+    del cast("dict[str, Json]", s)["qoe"]
     unset = read_document(QOS, document(QOS, [], s, PROFILE_QOS, [qoe]), s, ctx=ctx)
     fallback = default_of(QOS.field("qoe"), PROFILE_QOS)
     assert plan_edits(QOS, s, unset, PROFILE_QOS) == (Set(qoe, ABSENT, fallback),)

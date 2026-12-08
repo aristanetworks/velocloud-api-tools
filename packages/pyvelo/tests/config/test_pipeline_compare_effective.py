@@ -18,6 +18,7 @@ from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from pyvelo.engine.views import view as real_view
 from pyvelo.testing import MockVcoClient, make_module_json
 from refs_helpers import CONFIG
+from ui_bases import ui_routed
 
 if TYPE_CHECKING:
     from pyvelo.engine.json import Json
@@ -26,6 +27,7 @@ STACK: Final = "edge/getEdgeConfigurationStack"
 EDGE_DS_ID: Final = 77
 COMPOSED: Final = "edge/getEdgeConfigurationModules"
 EDGE_NAME: Final = "Branch One"
+MODEL: Final = "edge610"
 SETTINGS: Final[dict[str, Any]] = {
     "segments": [
         {
@@ -33,7 +35,7 @@ SETTINGS: Final[dict[str, Any]] = {
             "routes": {"static": [], "staticV6": []},
         }
     ],
-    "routedInterfaces": [{"name": "GE3", "segmentId": -1}],
+    "routedInterfaces": [ui_routed("GE3")],
     "lan": {"interfaces": [], "networks": []},
 }
 
@@ -50,7 +52,7 @@ def stocked() -> MockVcoClient:
         EDGE_ID,
         logical_id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
         name=EDGE_NAME,
-        model_number="edge520",
+        model_number=MODEL,
     )
     composed = copy.deepcopy(SETTINGS)
     composed["segments"][0]["segment"]["serviceVlan"] = None
@@ -77,7 +79,7 @@ async def test_compare_effective_reads_the_stack_and_the_composed_once() -> None
         held,
         inherited["deviceSettings"].raw,
         cast("Json", client.store.composed[EDGE_ID]["deviceSettings"]),
-        "edge520",
+        MODEL,
         edge_refs=state.loaded.units["deviceSettings"].refs,
         profile_refs=inherited["deviceSettings"].refs,
     )
@@ -97,7 +99,7 @@ async def test_a_view_of_an_edge_sees_its_model_block_as_reading_does(
     data = client.store.rows[profile_id]["data"]
     data["routedInterfaces"] = [{"name": "ROOT", "segmentId": -1}]
     data["models"] = {
-        families.block_key("edge520"): {
+        families.block_key(MODEL): {
             "routedInterfaces": [{"name": "GE3", "segmentId": -1, "override": False}],
             "lan": {"interfaces": [], "networks": []},
         }
@@ -136,12 +138,12 @@ async def test_compare_effective_names_the_difference_from_the_composed_settings
         schema_of(MODULE_ROOTS["deviceSettings"]),
         loaded.units["deviceSettings"].raw,
         inherited["deviceSettings"].raw,
-        "edge520",
+        MODEL,
     ).value
     project(
         seen,
         loaded.units["deviceSettings"].raw,
-        "edge520",
+        MODEL,
         loaded.units["deviceSettings"].refs,
         inherited["deviceSettings"].refs,
         merged=True,
@@ -160,19 +162,13 @@ async def test_compare_effective_names_the_difference_from_the_composed_settings
     assert isinstance(interfaces, list)
     interface = interfaces[0]
     assert isinstance(interface, dict)
+    ge3 = copy.deepcopy(interface)
     interface["name"] = "GE4"
     client.store.composed[EDGE_ID] = {"deviceSettings": changed}
     edits = await pipeline.compare_effective(EDGE_ID)
     assert edits == (
-        Remove(
-            Path((FieldStep("routedInterfaces"), ItemStep("GE3"))),
-            {"name": "GE3", "segmentId": -1},
-        ),
-        Add(
-            Path((FieldStep("routedInterfaces"),)),
-            {"name": "GE4", "segmentId": -1},
-            None,
-        ),
+        Remove(Path((FieldStep("routedInterfaces"), ItemStep("GE3"))), ge3),
+        Add(Path((FieldStep("routedInterfaces"),)), {**ge3, "name": "GE4"}, None),
     )
 
 

@@ -13,7 +13,10 @@ from segment_helpers import GLOBAL, VOICE, descriptor
 from ui_bases import (
     EdgeFamily,
     ui_edge,
+    ui_module,
     ui_profile,
+    ui_routed,
+    ui_rule,
     ui_segment_entry,
 )
 from ui_shape import Layer, key_table, shape_gaps
@@ -95,6 +98,55 @@ def test_profile_segments_follow_the_given_descriptors() -> None:
     profile = ui_profile(given)
     for module in ("deviceSettings", "QOS", "firewall"):
         assert [e["segment"] for e in profile[module]["segments"]] == given
+
+
+def test_ui_module_replaces_only_segments() -> None:
+    marker = {"segment": descriptor(GLOBAL), "outbound": []}
+    built = ui_module("firewall", [marker])
+    base = ui_profile()["firewall"]
+    assert built["segments"] == [marker]
+    assert {k: v for k, v in built.items() if k != "segments"} == {
+        k: v for k, v in base.items() if k != "segments"
+    }
+
+
+def test_ui_module_keeps_only_the_model_of_the_family() -> None:
+    base = ui_profile()["deviceSettings"]["models"]
+    for family in FAMILIES:
+        built = ui_module("deviceSettings", family=family)
+        assert built["models"] == {family: base[family]}
+
+
+def test_ui_module_keeps_the_named_models_in_base_order() -> None:
+    base = ui_profile()["deviceSettings"]["models"]
+    built = ui_module("deviceSettings", models=["edge840", "edge510"])
+    assert list(built["models"]) == [k for k in base if k in {"edge840", "edge510"}]
+    assert built["models"] == {k: base[k] for k in built["models"]}
+
+
+def test_ui_rule_takes_the_callers_name() -> None:
+    assert ui_rule("firewall", "outbound", "r1")["name"] == "r1"
+
+
+def test_ui_module_and_rule_return_independent_copies() -> None:
+    module = ui_module("QOS")
+    module["segments"].clear()
+    assert ui_module("QOS")["segments"]
+    rule = ui_rule("QOS", "rules", "r1")
+    rule["match"]["changed"] = True
+    assert "changed" not in ui_rule("QOS", "rules", "r1")["match"]
+
+
+def test_ui_routed_returns_an_independent_copy() -> None:
+    row = ui_routed("GE3")
+    row["l2"]["MTU"] = 9000
+    assert ui_routed("GE3")["l2"]["MTU"] != 9000
+    assert ui_routed("GE3")["name"] == "GE3"
+
+
+def test_ui_routed_refuses_an_unknown_name() -> None:
+    with pytest.raises(KeyError, match="GE1"):
+        ui_routed("GE1")
 
 
 def test_unknown_release_is_refused() -> None:

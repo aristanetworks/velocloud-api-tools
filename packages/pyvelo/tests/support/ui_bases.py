@@ -84,3 +84,50 @@ def ui_segment_entry(
     """The segment entry of *module* for *descriptor*, from the base of *layer*."""
     base = _read(release, "profile" if layer == "profile" else f"edge-{family}")
     return _entry_for(base[module]["segments"], descriptor)
+
+
+def ui_module(  # noqa: PLR0913 - keyword-only selectors
+    module: str,
+    segments: Sequence[Mapping[str, Any]] | None = None,
+    *,
+    layer: Layer = "profile",
+    family: EdgeFamily = "edge6X0",
+    release: Release = DEFAULT_RELEASE,
+    models: Sequence[str] | None = None,
+) -> dict[str, Any]:
+    """The *layer* base module with *segments* and only *models* (default *family*)."""
+    base = _read(release, "profile" if layer == "profile" else f"edge-{family}")
+    held = base[module]
+    if "models" in held:
+        keep = (family,) if models is None else tuple(models)
+        kept = {k: v for k, v in held["models"].items() if k in keep}
+        held = {**held, "models": kept}
+    data = copy.deepcopy(held)
+    if segments is not None:
+        data["segments"] = copy.deepcopy(list(segments))
+    return data
+
+
+def ui_rule(
+    module: str,
+    key: str,
+    name: str,
+    *,
+    layer: Layer = "profile",
+    family: EdgeFamily = "edge6X0",
+) -> dict[str, Any]:
+    """A copy of the first rule in the global segment's *key* list, named *name*."""
+    base = _read(DEFAULT_RELEASE, "profile" if layer == "profile" else f"edge-{family}")
+    (entry,) = [e for e in base[module]["segments"] if _is_global(e)]
+    rule = copy.deepcopy(entry[key][0])
+    rule["name"] = name
+    return rule
+
+
+def ui_routed(name: str, *, family: EdgeFamily = "edge6X0") -> dict[str, Any]:
+    """A copy of the routed interface row named *name* in the edge base of *family*."""
+    base = _read(DEFAULT_RELEASE, f"edge-{family}")
+    for row in base["deviceSettings"]["routedInterfaces"]:
+        if row["name"] == name:
+            return copy.deepcopy(row)
+    raise KeyError(f"no routed interface {name} in the {family} base")

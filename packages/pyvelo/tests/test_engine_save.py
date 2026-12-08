@@ -75,6 +75,7 @@ from segment_helpers import (
     descriptor,
     ds_entry,
 )
+from ui_bases import ui_routed
 
 type Document = dict[str, Any]
 
@@ -1529,7 +1530,7 @@ def _held_edge(client: MockVcoClient, model: str | None) -> MockVcoClient:
 def _holding_port(client: MockVcoClient, port: str) -> MockVcoClient:
     data = {
         "segments": [ds_entry(GLOBAL)],
-        "routedInterfaces": [{"name": port, "segmentId": -1}],
+        "routedInterfaces": [ui_routed(port)],
         "lan": {"interfaces": [], "networks": []},
     }
     client.store.rows[EDGE_DS_ID] = make_module_json(
@@ -1713,7 +1714,7 @@ PREFIX_TAG: Final = "cccccccc-cccc-4ccc-8ccc-cccccccccc03"
 
 
 async def test_netflow_rows_reach_the_payload_but_the_prefix_tag_row_does_not() -> None:
-    client = _held_edge(_holding_port(world(), "GE3"), "edge510")
+    client = _held_edge(_holding_port(world(), "GE3"), "edge610")
     serve_segments(client)
     for object_id, logical_id, name, type_ in (
         (801, NETFLOW_COLLECTOR, "Flows", "netflowCollector"),
@@ -1813,7 +1814,7 @@ async def test_a_device_settings_document_reads_no_object_kinds() -> None:
 async def test_a_device_settings_document_naming_a_stored_prefix_tag_is_not_refused() -> (  # noqa: E501 (a test's name)
     None
 ):
-    client = _held_edge(_holding_port(world(), "GE3"), "edge510")
+    client = _held_edge(_holding_port(world(), "GE3"), "edge610")
     serve_segments(client)
     client.add_service(803, logical_id=PREFIX_TAG, name="Delegated", type_="prefixTag")
     tagged: dict[str, Any] = {
