@@ -126,7 +126,7 @@ def test_the_rule_a_switch_writes_exports_as_the_choice_it_was_given(
             "edge2CloudRouteAction",
             {"bypassGateway": False, "backhaulEdgesAutoSelection": False},
         ),
-        ("gw", "direct", "edge2DataCenterRouteAction", {"bypassGateway": False}),
+        ("gw", "direct", "edge2DataCenterRouteAction", {}),
         (CLOUD_SS, "gw", "edge2CloudRouteAction", {"bypassGateway": False}),
     ],
 )

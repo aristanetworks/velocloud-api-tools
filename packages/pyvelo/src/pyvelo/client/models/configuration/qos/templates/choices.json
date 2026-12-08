@@ -214,8 +214,7 @@
       "whole": {
         "action.edge2DataCenterRouteAction.routeCfg": {
           "name": "{name}",
-          "logicalId": "{logical_id}",
-          "bypassGateway": false
+          "logicalId": "{logical_id}"
         }
       },
       "fills": {
@@ -236,17 +235,10 @@
       "values": {
         "via_edge": {
           "sets": {"action": {"edge2DataCenterRouteAction": {"routePolicy": "direct"}}},
-          "whole": {"action.edge2DataCenterRouteAction.routeCfg": {"bypassGateway": true}},
-          "family": "service",
-          "holds": [
-            {"action": {"edge2DataCenterRouteAction": {"routeCfg": {"bypassGateway": false}}}}
-          ]
+          "family": "service"
         },
         "via_gateway": {
-          "sets": {"action": {"edge2DataCenterRouteAction": {"routePolicy": "gateway"}}},
-          "holds": [
-            {"action": {"edge2DataCenterRouteAction": {"routeCfg": {"bypassGateway": true}}}}
-          ]
+          "sets": {"action": {"edge2DataCenterRouteAction": {"routePolicy": "gateway"}}}
         }
       }
     },

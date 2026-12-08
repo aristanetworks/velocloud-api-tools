@@ -402,6 +402,12 @@ class DeviceSettingsData(VcoModel):
         rules.Unique(("v6Detail.cidrIp",), scope="segment", segment_at="segmentId"),
     ] = Field(default_factory=dict)
     tacacs: Annotated[dict[str, Any] | MISSING, rules.Dead()] = MISSING
+    analytics_settings: Annotated[dict[str, Any] | MISSING, rules.Dead()] = MISSING
+    analytics_settings_override: Annotated[bool | MISSING, rules.Dead()] = MISSING
+    client_connector: Annotated[dict[str, Any] | MISSING, rules.Dead()] = MISSING
+    client_connector_override: Annotated[bool | MISSING, rules.Dead()] = MISSING
+    software_update: Annotated[dict[str, Any] | MISSING, rules.Dead()] = MISSING
+    wan: Annotated[dict[str, Any] | MISSING, rules.Dead()] = MISSING
     ntp: Annotated[
         Ntp | MISSING,
         _INHERITS,

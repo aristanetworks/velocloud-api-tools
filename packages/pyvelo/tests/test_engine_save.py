@@ -404,7 +404,6 @@ def _css_rule(service: Service) -> dict[str, Any]:
         "type": service.type_,
         "name": service.name,
         "logicalId": service.logical_id,
-        "bypassGateway": False,
     }
     return rule
 
@@ -416,7 +415,6 @@ def _nsd_rule(service: Service) -> dict[str, Any]:
     rule["action"][DATA_CENTER_ROUTE]["routeCfg"] = {
         "name": service.name,
         "logicalId": service.logical_id,
-        "bypassGateway": False,
     }
     return rule
 
@@ -979,7 +977,6 @@ async def test_a_switch_from_direct_to_a_backhaul_target_sends_its_row_and_its_c
                     "type": service.type_,
                     "name": service.name,
                     "logicalId": service.logical_id,
-                    "bypassGateway": False,
                 }
             },
         )
@@ -1025,7 +1022,6 @@ async def test_a_switch_from_a_css_rule_to_an_nsd_sends_its_row_and_its_choice(
     center = {
         "name": service.name,
         "logicalId": service.logical_id,
-        "bypassGateway": kind == "edge",
     }
     assert _reads_as(layer, sent, {ROUTE: {}, DATA_CENTER_ROUTE: center, CLOUD: {}})
     assert sent_refs(client)[NSD] == [_row_of(layer, NSD, service)]
@@ -1101,7 +1097,6 @@ async def test_a_rule_given_its_nsd_alone_is_saved_in_one_write_with_its_row(
     assert center["routeCfg"] == {
         "name": service.name,
         "logicalId": service.logical_id,
-        "bypassGateway": kind == "edge",
     }
     assert rule["action"]["allowConditionalBh"] is False
     assert rule["action"]["userDisableConditionalBh"] is True

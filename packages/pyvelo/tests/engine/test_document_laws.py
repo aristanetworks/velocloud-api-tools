@@ -30,7 +30,7 @@ from pyvelo.engine.json import (
     is_list,
     same_json,
 )
-from pyvelo.engine.normalize import default_of, is_owned, new_item_id_field
+from pyvelo.engine.normalize import default_of, is_dead, is_owned, new_item_id_field
 from pyvelo.engine.pairing import index_of, item_step
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import (
@@ -171,7 +171,7 @@ def _below(place: Place, value: Json, scope: Scope) -> Iterator[tuple[Place, Jso
 
 def _walk(place: Place, value: Json, scope: Scope) -> Iterator[tuple[Place, Json]]:
     for child, item in _below(place, value, scope):
-        if is_secret(child.field):
+        if is_secret(child.field) or is_dead(child):
             continue
         yield child, item
         yield from _walk(child, item, scope)

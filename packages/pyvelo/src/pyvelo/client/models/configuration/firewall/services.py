@@ -1,7 +1,6 @@
 """The Edge services the firewall allows: SSH, SNMP, the local UI, the console.
 
-The Edge does not use the ICMP service, so no model reads ``icmp``: a stored one is
-kept as read.
+The Edge does not use the ICMP service: ``icmp`` is dead, kept as stored.
 """
 
 from typing import Annotated
@@ -53,4 +52,5 @@ class FirewallServices(VcoModel):
     local_ui: LocalUiService | MISSING = MISSING
     console: ConsoleService | MISSING = MISSING
     post: ConsoleService | MISSING = MISSING
+    icmp: Annotated[FirewallServicesGroup | MISSING, rules.Dead()] = MISSING
     usb_disabled: Annotated[bool | MISSING, Alias("usb.disabled")] = MISSING

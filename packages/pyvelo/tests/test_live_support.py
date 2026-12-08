@@ -3984,12 +3984,13 @@ async def test_a_restore_that_inserts_again_accepts_only_what_the_vco_owns_on_in
     assert run.noted == [
         (
             "restore: the firewall module was inserted again; the Orchestrator's "
-            "own on an insert: ~ services.icmp; ~ services.ssh.ruleLogicalId"
+            "own on an insert: ~ services.icmp.ruleLogicalId; "
+            "~ services.ssh.ruleLogicalId"
         )
     ]
 
 
-@pytest.mark.parametrize("service", ["ssh", "icmp"])
+@pytest.mark.parametrize("service", ["ssh"])
 async def test_a_restore_that_inserts_again_still_fails_on_any_other_difference(
     monkeypatch: pytest.MonkeyPatch, service: str
 ) -> None:
