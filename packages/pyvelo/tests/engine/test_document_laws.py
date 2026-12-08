@@ -1,6 +1,7 @@
 import copy
 import random
 from collections.abc import Iterator
+from dataclasses import replace
 from uuid import UUID
 
 import pytest
@@ -12,9 +13,9 @@ from pyvelo.client.models.configuration.device_settings.segment import (
     SegmentBgp,
 )
 from pyvelo.client.models.configuration.profile_segments import segment_template
-from pyvelo.engine import layers
+from pyvelo.engine import export, layers
 from pyvelo.engine.annotations import NewItemId
-from pyvelo.engine.diff import Add, Edit, Locator, Remove, Set, apply, place_at
+from pyvelo.engine.diff import Add, Edit, Locator, Remove, Set, apply, diff, place_at
 from pyvelo.engine.document import (
     Context,
     DocumentError,
@@ -86,7 +87,7 @@ from .strategies import (
     patches,
     strip_secrets,
 )
-from .test_names import LOOKUP
+from .test_names import LAW_NAMES, LOOKUP, StubLookup
 
 _ATTEMPTS = 6
 
@@ -954,3 +955,158 @@ def test_c1_a_complete_document_with_added_and_dropped_items_read_twice_plans_no
     t = apply(root, plan_edits(root, s, first, ctx.scope), s, ctx.scope)
     again = read_document(root, document, t, ctx=ctx)
     assert plan_edits(root, t, again, ctx.scope) == ()
+
+
+@st.composite
+def cases_of_two(draw: st.DrawFn) -> Case:
+    root, scope = draw(_root_and_scope())
+    ctx = draw(_context(root, scope))
+    s, s2 = (
+        strip_secrets(root, draw(documents(root, scope.layer, profile=ctx.profile)))
+        for _ in range(2)
+    )
+    return root, ctx, s, s2
+
+
+def _kept_as_stored(
+    place: Place, obj: Object, named: Field, values: tuple[Value, Value], scope: Scope
+) -> bool:
+    return (
+        is_secret(named)
+        or layers.is_marker(named)
+        or named.wire in export.derived_flags(place, obj, scope)
+        or named.annotation(NewItemId) is not None
+        or fixed_record(named) is not None
+        or layers.refused_at(field_place(place, named), scope) is not None
+        or any(
+            not isinstance(v, Absent) and export.unstatable_null(named, v, scope)
+            for v in values
+        )
+    )
+
+
+def _item_steps(place: Place, items: list[Json], scope: Scope) -> list[Step]:
+    return [item_step(place, items, index, scope) for index in range(len(items))]
+
+
+def _differing_items(
+    place: Place, a: list[Json], b: list[Json], scope: Scope, found: list[Path]
+) -> None:
+    node = place.node
+    assert isinstance(node, List)
+    steps_a, steps_b = _item_steps(place, a, scope), _item_steps(place, b, scope)
+    keyed = not isinstance(node.identity, Whole) and not any(
+        isinstance(step, AtStep) for step in (*steps_a, *steps_b)
+    )
+    if not keyed:
+        if len(a) != len(b):
+            found.append(place.path)
+            return
+        for index, (x, y) in enumerate(zip(a, b, strict=True)):
+            _differing(item_place(place, AtStep(index)), x, y, scope, found)
+        return
+    if steps_a != steps_b:
+        found.append(place.path)
+    by_b = dict(zip(steps_b, b, strict=True))
+    for step, x in zip(steps_a, a, strict=True):
+        if step in by_b:
+            assert isinstance(step, ItemStep)
+            _differing(item_place(place, step), x, by_b[step], scope, found)
+
+
+def _differing_fields(
+    place: Place,
+    a: dict[str, Json],
+    b: dict[str, Json],
+    scope: Scope,
+    found: list[Path],
+) -> None:
+    node = place.node
+    assert isinstance(node, Object)
+    taken = (
+        export.profile_taken(place, a, scope) | export.profile_taken(place, b, scope)
+        if place.path.steps
+        else frozenset[Path]()
+    )
+    for child in node.fields:
+        there = field_place(place, child)
+        pair = (child.held_value(a), child.held_value(b))
+        if there.path in taken or _kept_as_stored(place, node, child, pair, scope):
+            continue
+        _differing(there, *pair, scope, found)
+
+
+def _differing_below(
+    place: Place, a: Json, b: Json, scope: Scope, found: list[Path]
+) -> None:
+    node = place.node
+    if isinstance(node, Object) and is_dict(a) and is_dict(b):
+        _differing_fields(place, a, b, scope, found)
+    elif isinstance(node, List) and is_list(a) and is_list(b):
+        _differing_items(place, a, b, scope, found)
+    elif isinstance(node, Map) and is_dict(a) and is_dict(b):
+        for key in sorted({*a, *b}):
+            entry = entry_place(place, _entry_key(place, key))
+            _differing(entry, a.get(key, ABSENT), b.get(key, ABSENT), scope, found)
+    elif isinstance(node, Tuple) and is_list(a) and is_list(b) and len(a) == len(b):
+        for index, (x, y) in enumerate(zip(a, b, strict=True)):
+            _differing(tuple_place(place, index), x, y, scope, found)
+    else:
+        found.append(place.path)
+
+
+def _differing(
+    place: Place, a: Value, b: Value, scope: Scope, found: list[Path]
+) -> None:
+    if isinstance(a, Absent) and isinstance(b, Absent):
+        return
+    if isinstance(a, Absent) or isinstance(b, Absent):
+        found.append(place.path)
+        return
+    if same_json(a, b):
+        return
+    chosen, other = variant(place, a), variant(place, b)
+    if chosen is None or other is None or chosen.node is not other.node:
+        found.append(place.path)
+        return
+    _differing_below(chosen, a, b, scope, found)
+
+
+def differing_places(
+    root: Object, scope: Scope, a: Json, b: Json, off_in: Json | None = None
+) -> list[Path]:
+    del off_in
+    found: list[Path] = []
+    _differing(root_place(root), a, b, scope, found)
+    return found
+
+
+def _holds_a_mask(document: Json) -> bool:
+    if is_dict(document):
+        return any(_holds_a_mask(item) for item in document.values())
+    if is_list(document):
+        return any(_holds_a_mask(item) for item in document)
+    return document == MASK
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "open: a complete document cannot state a field the source leaves out, "
+        "a new item's segment must be a known record, an inheriting edge section "
+        "needs the profile, and a held choice drops leaves its row does not give"
+    ),
+)
+@PROPERTY_SETTINGS
+@given(cases_of_two(), st.sampled_from((LAW_NAMES, None)))
+def test_c11_an_export_applied_elsewhere_rebuilds_the_source(
+    case: Case, names: StubLookup | None
+) -> None:
+    root, ctx, s, s2 = case
+    ctx = replace(ctx, names=names)
+    exported = named(root, s, ctx.scope, names=ctx.names)
+    assume(not _holds_a_mask(exported))
+    t = target(root, exported, s2, ctx=ctx)
+    result = apply(root, diff(root, s2, t, ctx.scope), s2, ctx.scope)
+    judged()
+    assert differing_places(root, ctx.scope, s, result) == []
