@@ -6,7 +6,7 @@ Zscaler, VNFs and more.
 """
 
 import uuid
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Final, Literal
 
 from pydantic import MISSING, Field, SerializeAsAny
 
@@ -32,6 +32,7 @@ from pyvelo.core.fields import (
 from pyvelo.core.identity import SegmentIdentity
 from pyvelo.engine import annotations as rules
 from pyvelo.engine.checks import copy_not_overriding
+from pyvelo.engine.json import Json
 
 from .common import (
     ON_EDGE,
@@ -215,6 +216,31 @@ class RadioSettings(VcoModel):
     radios: Annotated[list[RadioSettingsItem], KeyField("radio_id")] = Field(
         default_factory=list
     )
+
+
+PROFILE_RADIO_SETTINGS: Final[Json] = {
+    "country": "auto",
+    "radios": [
+        {
+            "radioId": 0,
+            "isEnabled": True,
+            "name": "Radio1",
+            "band": "2.4",
+            "channel": "auto",
+            "width": "auto",
+            "mode": "n",
+        },
+        {
+            "radioId": 1,
+            "isEnabled": False,
+            "name": "Radio2",
+            "band": "5",
+            "channel": "auto",
+            "width": "auto",
+            "mode": "ac",
+        },
+    ],
+}
 
 
 class Layer2Settings(VcoModel):
@@ -437,7 +463,7 @@ class DeviceSettingsData(VcoModel):
     radio_settings: Annotated[
         RadioSettings | MISSING,
         rules.Layering("inheritable", rules.Flag("override", presence_wins=True)),
-        rules.Default({"country": "auto", "radios": []}, ON_PROFILE),
+        rules.Default(PROFILE_RADIO_SETTINGS, ON_PROFILE),
         rules.Check("copy_not_overriding", copy_not_overriding, layer="edge"),
     ] = MISSING
     l2_settings: Annotated[

@@ -20,6 +20,7 @@ from pyvelo.engine.stated import stated
 
 from .test_ds_rules import _ds, _seg  # pyright: ignore[reportPrivateUsage]
 from .test_names import LOOKUP
+from .test_object_defaults import RADIO
 from .test_three_way import _three_way, _unheld_and_unnamed  # pyright: ignore[reportPrivateUsage]
 
 if TYPE_CHECKING:
@@ -150,10 +151,7 @@ def test_inheritable_root_documents_default_or_keep_stated_values() -> None:
     }
     assert default_of(root.field("models"), profile) == {}
     assert default_of(root.field("radio_settings"), edge) is ABSENT
-    assert default_of(root.field("radio_settings"), profile) == {
-        "country": "auto",
-        "radios": [],
-    }
+    assert default_of(root.field("radio_settings"), profile) == RADIO
     assert target(root, {"ntp": {"enabled": True}}, {}, ctx=Context(edge)) == {
         "ntp": {"override": True, "enabled": True, "servers": []}
     }

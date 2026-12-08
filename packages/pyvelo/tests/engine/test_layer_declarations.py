@@ -27,6 +27,7 @@ from pyvelo.engine.annotations import (
 from pyvelo.engine.schema import ROOTS, Field, Keyed, List, Object, schema_of
 
 from .schema_support import reachable_classes
+from .test_object_defaults import RADIO
 
 MODELS = "pyvelo.client.models.configuration"
 
@@ -404,7 +405,7 @@ def _root(table: Table) -> None:
     ]
     table[root, "radio_settings"] = [
         PRESENCE_WINS,
-        _default({"country": "auto", "radios": []}, ON_PROFILE),
+        _default(RADIO, ON_PROFILE),
     ]
     table[root, "vnfs"] = [_default({}, ON_PROFILE)]
     for attr in INHERITING_ROOT:

@@ -17,7 +17,29 @@ DS: Final = schema_of(DeviceSettingsData)
 PROFILE: Final = Scope("profile", "deviceSettings")
 EDGE: Final = Scope("edge", "deviceSettings")
 VISIBILITY: Final[Json] = {"mode": "MAC", "override": False}
-RADIO: Final[Json] = {"country": "auto", "radios": []}
+RADIO: Final[Json] = {
+    "country": "auto",
+    "radios": [
+        {
+            "radioId": 0,
+            "isEnabled": True,
+            "name": "Radio1",
+            "band": "2.4",
+            "channel": "auto",
+            "width": "auto",
+            "mode": "n",
+        },
+        {
+            "radioId": 1,
+            "isEnabled": False,
+            "name": "Radio2",
+            "band": "5",
+            "channel": "auto",
+            "width": "auto",
+            "mode": "ac",
+        },
+    ],
+}
 DHCP: Final[Json] = {
     "baseDhcpAddr": 13,
     "enabled": False,
@@ -53,7 +75,7 @@ OVERRIDES: Final[list[tuple[Json, Json, Json]]] = [
     ),
     (
         {"radioSettings": {"country": "US"}},
-        {"radioSettings": {"country": "US", "radios": [], "override": True}},
+        {"radioSettings": {**RADIO, "country": "US", "override": True}},
         {"radioSettings": None},
     ),
 ]
