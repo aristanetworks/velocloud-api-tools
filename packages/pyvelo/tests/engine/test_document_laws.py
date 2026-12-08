@@ -777,10 +777,11 @@ def _complete_of(root: Object, s: Json, scope: Scope) -> dict[str, Json]:
 
 
 @PROPERTY_SETTINGS
-@given(cases_of_one())
-def test_c10_the_export_plans_nothing(case: OneCase) -> None:
+@given(cases_of_one(), st.sampled_from((LAW_NAMES, None)))
+def test_c10_the_export_plans_nothing(case: OneCase, names: StubLookup | None) -> None:
     root, ctx, s = case
-    reading = read_document(root, named(root, s, ctx.scope), s, ctx=ctx)
+    ctx = replace(ctx, names=LAW_NAMES)
+    reading = read_document(root, named(root, s, ctx.scope, names=names), s, ctx=ctx)
     judged()
     assert plan_edits(root, s, reading, ctx.scope) == ()
 

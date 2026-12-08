@@ -1,11 +1,14 @@
 from typing import cast
 
+import pytest
 from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.client.models.configuration.qos.segment import CosMapping
+from pyvelo.core.identity import ApplicationIdentity, HubIdentity, SegmentIdentity
 from pyvelo.engine.document import Context, plan_edits, read_document
 from pyvelo.engine.export import named
 from pyvelo.engine.fallbacks import fallback
 from pyvelo.engine.json import Json, is_dict
+from pyvelo.engine.names import NameLookup
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import schema_of
 
@@ -19,7 +22,28 @@ from .document_support import (
     stored,
     with_segment,
 )
+from .test_names import GLOBAL, StubLookup, StubTable
 from .test_target_lists import rule
+
+SKYPE = ApplicationIdentity("Skype", 767)
+LOADED = {
+    SegmentIdentity: StubTable(),
+    HubIdentity: StubTable(),
+    ApplicationIdentity: StubTable(),
+}
+NAMES = StubLookup(GLOBAL, SKYPE, tables=LOADED)
+
+
+def _application(names: NameLookup | None, appid: int) -> Json:
+    held = built_rule(rule("voice"))
+    match = held["match"]
+    assert is_dict(match)
+    match["appid"] = appid
+    (shown,) = rules_of(named(QOS, qos(held), PROFILE_QOS, names=names))
+    assert is_dict(shown)
+    match = shown["match"]
+    assert is_dict(match)
+    return match["application_id"]
 
 
 def _segment_of(value: Json) -> dict[str, Json]:
@@ -113,3 +137,40 @@ def test_a_field_stored_on_the_wrong_layer_is_left_out_and_kept() -> None:
     assert "defaults" not in _segment_of(document)
     reading = read_document(QOS, document, value, ctx=Context(edge))
     assert plan_edits(QOS, value, reading, edge) == ()
+
+
+def test_an_application_id_with_a_name_is_exported_as_the_name() -> None:
+    assert _application(NAMES, 767) == "Skype"
+
+
+def test_an_export_without_names_writes_the_id() -> None:
+    assert _application(None, 767) == 767
+
+
+@pytest.mark.parametrize(
+    ("names", "appid"),
+    [
+        (NAMES, 999),
+        (StubLookup(GLOBAL, SKYPE, tables={SegmentIdentity: StubTable()}), 767),
+        (
+            StubLookup(GLOBAL, SKYPE, ApplicationIdentity("Skype", 768), tables=LOADED),
+            768,
+        ),
+    ],
+    ids=["unknown", "table-unloaded", "name-shared"],
+)
+def test_an_id_whose_name_does_not_round_trip_is_exported_as_the_id(
+    names: NameLookup, appid: int
+) -> None:
+    assert _application(names, appid) == appid
+
+
+def test_an_exported_application_name_reads_back_to_its_id() -> None:
+    held = built_rule(rule("voice"))
+    match = held["match"]
+    assert is_dict(match)
+    match["appid"] = 767
+    value = qos(held)
+    exported = named(QOS, value, PROFILE_QOS, names=NAMES)
+    reading = read_document(QOS, exported, value, ctx=Context(PROFILE_QOS, names=NAMES))
+    assert plan_edits(QOS, value, reading, PROFILE_QOS) == ()

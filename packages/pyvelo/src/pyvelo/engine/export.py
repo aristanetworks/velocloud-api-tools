@@ -1,6 +1,7 @@
 from dataclasses import dataclass, replace
 from typing import cast
 
+from pyvelo.core.identity import ApplicationIdentity
 from pyvelo.engine import choices, layers
 from pyvelo.engine.annotations import NewItemId
 from pyvelo.engine.derive import with_row_values
@@ -15,7 +16,7 @@ from pyvelo.engine.json import (
     is_list,
     same_json,
 )
-from pyvelo.engine.names import NameLookup
+from pyvelo.engine.names import NameLookup, name_of, names_of
 from pyvelo.engine.normalize import (
     identity_id_field,
     is_owned,
@@ -54,7 +55,15 @@ from pyvelo.engine.schema import (
 from pyvelo.engine.secrets import masked
 from pyvelo.engine.templates import switch_path, template_of
 
+_NAMED_IN_EXPORTS = frozenset({ApplicationIdentity})
+
 type _Held = tuple[frozenset[Path], frozenset[Path]]
+
+
+@dataclass(frozen=True, slots=True)
+class _Walk:
+    scope: Scope
+    names: NameLookup | None
 
 
 def _key_paths(place: Place, item: Path) -> frozenset[Path]:
@@ -110,15 +119,16 @@ def _named_item(
     place: Place,
     step: AtStep | ItemStep,
     item: Json,
-    scope: Scope,
+    walk: _Walk,
     held: _Held,
 ) -> Json:
     kept, left = held
+    scope = walk.scope
     at = item_place(place, step)
     return _named(
         at,
         item,
-        scope,
+        walk,
         (kept | _key_paths(place, at.path), left | _taken(place, at, item, scope)),
         ABSENT,
     )
@@ -206,8 +216,13 @@ class _Within:
 
 
 def _reads_the_same(
-    within: _Within, child: Place, shown: Json, scope: Scope, held: _Held
+    within: _Within,
+    child: Place,
+    shown: Json,
+    walk: _Walk,
+    held: _Held,
 ) -> bool:
+    scope = walk.scope
     field = cast("Field", child.field)
     if (
         field.annotation(NewItemId) is not None
@@ -224,7 +239,7 @@ def _reads_the_same(
             field.held_value(within.template) if is_dict(within.template) else ABSENT
         )
         if found.kind == "value" and is_dict(found.value) and isinstance(given, Absent):
-            return _named(child, stored, scope, held, found.value) == {}
+            return _named(child, stored, walk, held, found.value) == {}
         return shown == {}
     return found.kind == "value" and same_json(stored, found.value)
 
@@ -232,9 +247,10 @@ def _reads_the_same(
 def _named_list(
     place: Place,
     value: list[Json],
-    scope: Scope,
+    walk: _Walk,
     held: _Held,
 ) -> list[Json]:
+    scope = walk.scope
     kept, outside = held
     at = place.path.steps
     index = len(at)
@@ -253,11 +269,12 @@ def _named_list(
     for index, item in enumerate(value):
         step = AtStep(index) if keys is None else keys.step(value, index)
         left = frozenset(omissions.get(step, ()))
-        shown.append(_named_item(place, step, item, scope, (kept, left)))
+        shown.append(_named_item(place, step, item, walk, (kept, left)))
     return shown
 
 
-def _named_object(within: _Within, scope: Scope, held: _Held) -> Json:
+def _named_object(within: _Within, walk: _Walk, held: _Held) -> Json:
+    scope = walk.scope
     kept, outside = held
     place, node, value = within.place, within.obj, within.value
     own = template_of(place, scope, value)
@@ -284,11 +301,11 @@ def _named_object(within: _Within, scope: Scope, held: _Held) -> Json:
         ):
             template = within.template
             below = child.field.held_value(template) if is_dict(template) else ABSENT
-            shown = _named(child, value[key], scope, (kept, left), below)
+            shown = _named(child, value[key], walk, (kept, left), below)
             if (child.path in above and shown == {}) or (
                 child.path not in kept
                 and child.field.wire not in flags
-                and _reads_the_same(within, child, shown, scope, (kept, left))
+                and _reads_the_same(within, child, shown, walk, (kept, left))
             ):
                 continue
             out[child.field.attr] = shown
@@ -297,10 +314,20 @@ def _named_object(within: _Within, scope: Scope, held: _Held) -> Json:
     return choices.shown_with(node, out, giving)
 
 
+def _scalar(place: Place, value: Json, names: NameLookup | None) -> Json:
+    field = place.field
+    found = names_of(field)
+    if field is not None and found is not None and found.identity in _NAMED_IN_EXPORTS:
+        text = name_of(field, value, names)
+        if text is not None:
+            return text
+    return copy_json(value)
+
+
 def _named(
     place: Place,
     value: Json,
-    scope: Scope,
+    walk: _Walk,
     held: _Held,
     template: Value,
 ) -> Json:
@@ -310,33 +337,32 @@ def _named(
         return copy_json(value)
     node = chosen.node
     if isinstance(node, Object) and is_dict(value):
-        return _named_object(_Within(chosen, node, value, template), scope, held)
+        return _named_object(_Within(chosen, node, value, template), walk, held)
     if isinstance(node, List) and is_list(value):
-        return _named_list(chosen, value, scope, held)
+        return _named_list(chosen, value, walk, held)
     if isinstance(node, Tuple) and is_list(value):
         return [
-            _named(tuple_place(chosen, index), item, scope, (kept, outside), ABSENT)
+            _named(tuple_place(chosen, index), item, walk, (kept, outside), ABSENT)
             if index < len(node.items)
             else copy_json(item)
             for index, item in enumerate(value)
         ]
     if isinstance(node, Map) and is_dict(value):
         return {
-            key: _named(entry_place(chosen, key), item, scope, (kept, outside), ABSENT)
+            key: _named(entry_place(chosen, key), item, walk, (kept, outside), ABSENT)
             for key, item in value.items()
         }
-    return copy_json(value)
+    return _scalar(chosen, value, walk.names)
 
 
 def named(
     root: Object, value: Json, scope: Scope, *, names: NameLookup | None = None
 ) -> Json:
     """*value* as a complete document stating only what its fallbacks do not give."""
-    del names
     body = _named(
         root_place(root),
         masked(root, with_row_values(root, value, {}, None, scope.layer), scope),
-        scope,
+        _Walk(scope, names),
         (frozenset(), frozenset()),
         ABSENT,
     )
