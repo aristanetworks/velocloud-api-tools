@@ -7,7 +7,7 @@ from pyvelo.engine.contracts import ObjectStep, read_edits
 from pyvelo.engine.diff import Add, Edit, Locator, Set
 from pyvelo.engine.export import named
 from pyvelo.engine.findings import Finding, of_error
-from pyvelo.engine.grammar import split_form
+from pyvelo.engine.grammar import WAS, split_form
 from pyvelo.engine.jobs import EditJob, Pointer
 from pyvelo.engine.json import (
     ABSENT,
@@ -316,12 +316,32 @@ def _read_form(
     if form == "patch":
         return rows, None
     return rows, frozenset(
-        _item_path(kind, name)
+        _item_path(kind, paired)
         for kind in OBJECT_KINDS
         if is_dict(entries := _stated(rows, kind))
-        for name in entries
+        for name, entry in entries.items()
         if not name.startswith("_")
+        for paired in _paired_names(kind, name, entry, stored)
     )
+
+
+def _paired_names(kind: str, name: str, entry: Json, stored: Json) -> set[str]:
+    """The entry's name and the stored names it may pair with, by `_was` or ID."""
+    out = {name}
+    if not is_dict(entry):
+        return out
+    was = entry.get(WAS)
+    if is_list(was):
+        out.update(former for former in was if isinstance(former, str))
+    stated = entry.get("logicalId")
+    if isinstance(stated, str):
+        out.update(
+            _name(row)
+            for row in _rows(stored, _steps(kind))
+            if isinstance(found := _logical_id(row), str)
+            and found.lower() == stated.lower()
+        )
+    return out
 
 
 def _split_derived(kind: str, name: str, entry: Json, derived: _Derived) -> Json:

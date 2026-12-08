@@ -1,7 +1,7 @@
 from typing import Final, cast
 
 import pytest
-from hypothesis import assume, given
+from hypothesis import assume, example, given
 from pyvelo.engine.findings import Finding, refusals
 from pyvelo.engine.json import Json, is_dict, is_list
 from pyvelo.engine.objects import (
@@ -17,7 +17,21 @@ from .laws import judged
 from .strategies import OBJECT_LAW_KINDS, PROPERTY_SETTINGS, stored_object_rows
 
 CTX: Final = Context()
+# TACACS is left out: its required shared secret is never exported.
 REBUILT: Final = tuple(k for k in OBJECT_LAW_KINDS if k != "services.tacacs")
+_UNTYPED_GROUP: Final = stored_objects(
+    {
+        "object_groups.address": [
+            {
+                "id": 1,
+                "logicalId": "L1",
+                "name": "Servers",
+                "type": "address_group",
+                "data": [{"ip": "198.51.100.0", "mask": "255.255.255.0"}],
+            }
+        ]
+    }
+)
 
 
 def _row(row_id: int, logical_id: str, name: str, data: Json, **row: Json) -> Json:
@@ -54,6 +68,11 @@ def _by_name(rows: list[dict[str, Json]]) -> dict[str, dict[str, Json]]:
 def _data(row: Json) -> Json:
     assert is_dict(row)
     return row["data"]
+
+
+def _name_of(row: Json) -> Json:
+    assert is_dict(row)
+    return row["name"]
 
 
 def _ended(plan: ObjectPlan) -> dict[str, list[dict[str, Json]]]:
@@ -176,6 +195,34 @@ def test_a_complete_objects_entry_resets_what_it_leaves_out() -> None:
     assert _data(unit.end) == {"ipv4Servers": ["10.0.0.1"]}
 
 
+def test_a_complete_renamed_entry_resets_what_it_leaves_out() -> None:
+    rows = {"services.dns": [_dns(1, "L1", "Old", isPrivate=True)]}
+    paired: tuple[dict[str, Json], ...] = ({"_was": ["Old"]}, {"logicalId": "L1"})
+    for entry in paired:
+        document: Json = {
+            "_form": "complete",
+            "services": {"dns": {"New": {**entry, "ipv4_servers": ["10.0.0.2"]}}},
+        }
+        plan = _plan(rows, document)
+        assert not plan.findings
+        (unit,) = plan.units.values()
+        assert _name_of(unit.end) == "New"
+        assert _data(unit.end) == {"ipv4Servers": ["10.0.0.2"]}
+
+
+def test_a_complete_rename_drops_what_the_before_stated() -> None:
+    rows = {"services.dns": [_dns(1, "L1", "Old", isPrivate=True)]}
+    before: Json = {"services": {"dns": {"Old": {"is_private": True}}}}
+    document: Json = {
+        "_form": "complete",
+        "services": {"dns": {"New": {"_was": ["Old"], "ipv4_servers": ["10.0.0.2"]}}},
+    }
+    plan = plan_objects(stored_objects(rows), document, CTX, before=before)
+    assert not plan.findings
+    (unit,) = plan.units.values()
+    assert _data(unit.end) == {"ipv4Servers": ["10.0.0.2"]}
+
+
 def test_a_complete_objects_document_adds_a_new_entry() -> None:
     document: Json = {
         "_form": "complete",
@@ -221,6 +268,7 @@ def test_c15_the_objects_export_plans_nothing(stored: Json) -> None:
     ),
 )
 @PROPERTY_SETTINGS
+@example(_UNTYPED_GROUP, stored_objects({}))
 @given(stored_object_rows(REBUILT), stored_object_rows(REBUILT))
 def test_c15_the_objects_export_applied_elsewhere_rebuilds_what_it_names(
     s: Json, s2: Json
