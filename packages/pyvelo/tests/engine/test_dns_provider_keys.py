@@ -314,16 +314,11 @@ def test_a_complete_provider_list_naming_a_provider_keeps_its_stored_service() -
     stored = _stored(
         "privateProviders", [{"ref": PRIVATE, "name": "First", "service": FIRST}]
     )
-    doc: Json = {
-        "_form": "complete",
-        "segments": [
-            {
-                "segment": {"name": "Global", "segment_logical_id": SEGMENT},
-                "dns": {"private_providers": [{"ref": PRIVATE, "name": "First"}]},
-            }
-        ],
-    }
     root = schema_of(MODULE_ROOTS["deviceSettings"])
+    doc = cast("dict[str, Any]", named(root, stored, SCOPE))
+    assert doc["_form"] == "complete"
+    (segment,) = doc["segments"]
+    segment["dns"]["private_providers"] = [{"ref": PRIVATE, "name": "First"}]
     reading = read_document(root, doc, stored, ctx=CTX)
     assert plan_edits(root, stored, reading, SCOPE) == ()
 
