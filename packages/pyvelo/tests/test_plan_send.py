@@ -103,6 +103,37 @@ def all_held(result: SaveResult) -> bool:
     )
 
 
+EDGE_SEGMENT_BGP: Final[Json] = {
+    "aggregation": [],
+    "enabled": False,
+    "override": True,
+    "isEdge": True,
+    "routerId": None,
+    "ASN": None,
+    "networks": [],
+    "neighbors": [],
+    "overlayPrefix": True,
+    "disableASPathCarryOver": False,
+    "uplinkCommunity": None,
+    "connectedRoutes": True,
+    "propagateUplink": False,
+    "enableGracefulRestart": False,
+    "ospf": {"enabled": False, "metric": 20},
+    "defaultRoute": {"enabled": False, "advertise": "CONDITIONAL"},
+    "v6Detail": {
+        "aggregation": [],
+        "networks": [],
+        "connectedRoutes": True,
+        "defaultRoute": {"enabled": False, "advertise": "CONDITIONAL"},
+        "overlayPrefix": True,
+        "disableASPathCarryOver": False,
+        "propagateUplink": False,
+        "neighbors": [],
+        "ospf": {"enabled": False, "metric": 20},
+    },
+}
+
+
 def _site_world() -> MockVcoClient:
     client = world()
     client.store.add_edge(
@@ -119,6 +150,7 @@ def _site_world() -> MockVcoClient:
             "segments": [
                 {
                     "segment": descriptor(GLOBAL),
+                    "bgp": EDGE_SEGMENT_BGP,
                     "edgeDirect": {
                         "override": True,
                         "enabled": True,
