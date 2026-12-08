@@ -205,15 +205,11 @@ def _merged(
     return result
 
 
-def templated(
-    place: Place,
-    scope: Scope,
-    value: dict[str, Json],
-    stated: Container[Path] = NONE_STATED,
-) -> dict[str, Json]:
+def template_of(place: Place, scope: Scope, value: Value) -> dict[str, Json] | None:
+    """The template an item at *place* is built from, for the variant *value* states."""
     row = _declared(place, scope)
     if row is None or not isinstance(place.node, Object):
-        return value
+        return None
     template = loaded(row.file)
     rule = copy_json(template.rule)
     switched = held_at(place.node, value, template.switch)
@@ -224,6 +220,18 @@ def templated(
             _pruned(rule, steps)
         for steps, put in template.sets.get(switched, ()):
             rule = _changed(rule, steps, put)
+    return rule
+
+
+def templated(
+    place: Place,
+    scope: Scope,
+    value: dict[str, Json],
+    stated: Container[Path] = NONE_STATED,
+) -> dict[str, Json]:
+    rule = template_of(place, scope, value)
+    if rule is None:
+        return value
     return _merged(place, scope, rule, value, stated)
 
 

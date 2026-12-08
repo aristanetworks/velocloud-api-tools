@@ -1032,8 +1032,10 @@ def _stated_fields(
             if found is None:
                 continue
             there = field_place(at, found)
+            chosen = variant(there, value) if is_dict(value) else None
             if not (
                 isinstance(found.node, Object)
+                or (chosen is not None and isinstance(chosen.node, Object))
                 or any(found is k for k in keys)
                 or layers.is_marker(found)
                 or found in flags

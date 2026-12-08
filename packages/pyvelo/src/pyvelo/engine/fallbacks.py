@@ -3,7 +3,7 @@ from typing import Literal
 
 from pyvelo.engine import layers
 from pyvelo.engine.annotations import ResetOnRemove
-from pyvelo.engine.json import Absent, Json
+from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict
 from pyvelo.engine.normalize import default_of
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import Field, Object
@@ -36,3 +36,11 @@ def fallback(obj: Object, named: Field, scope: Scope) -> Fallback:
     if not named.required:
         return Fallback("absent")
     return Fallback("none")
+
+
+def baseline(obj: Object, named: Field, template: Value, scope: Scope) -> Fallback:
+    """What a left-out field reads as: its item template's value, else its fallback."""
+    held = named.held_value(template) if is_dict(template) else ABSENT
+    if not isinstance(held, Absent):
+        return Fallback("value", held)
+    return fallback(obj, named, scope)
