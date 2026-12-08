@@ -250,7 +250,7 @@ def _backhauled_off_cloud(value: Json) -> int:
     for route in _OFF_CLOUD:
         action = value.get(route)
         config = action.get("routeCfg") if is_dict(action) else None
-        count += is_dict(config) and bool(config.get("backhaulEdges"))
+        count += is_dict(config) and "backhaulEdges" in config
     return count + sum(_backhauled_off_cloud(item) for item in value.values())
 
 

@@ -1229,7 +1229,7 @@ def c8b_changes(root: Object, ctx: Context, q: Json, t: Json) -> tuple[Edit, ...
 @PROPERTY_SETTINGS
 @given(pairs())
 def test_c8c_the_earlier_level_holds_outside_the_later(case: Pair) -> None:
-    root, ctx, _, (p, q) = case
+    root, ctx, s, (p, q) = case
     t = _composed_target(case)
     if t is None:
         return
@@ -1240,8 +1240,72 @@ def test_c8c_the_earlier_level_holds_outside_the_later(case: Pair) -> None:
     if not _idempotent(reading):
         event("the earlier level is not idempotent")
         return
+    earlier = _reading(root, ctx, p, s)
+    between = None if earlier is None else earlier.value
     judged()
-    assert c8c_outside(root, ctx.scope, (p, q), (t, reading.value)) == []
+    outside = c8c_outside(root, ctx.scope, (p, q), (t, reading.value), between)
+    assert outside == []
+
+
+_GLOBAL = '"Global Segment"'
+_ADDED_RULE: Json = {
+    "segments": {
+        _GLOBAL: {
+            "_op": "replace",
+            "cos_mapping": {},
+            "rules": {
+                "__fresh_1": {
+                    "match": {"sAddressGroup": "00000000-0000-0000-0000-000000000000"},
+                    "action": {
+                        "routePolicy": "",
+                        "edge2EdgeRouteAction": {},
+                        "edge2DataCenterRouteAction": {},
+                        "edge2CloudRouteAction": {},
+                        "QoS": {},
+                    },
+                }
+            },
+        }
+    }
+}
+
+
+@pytest.mark.parametrize(
+    "route", ["edge2DataCenterRouteAction", "edge2CloudRouteAction"]
+)
+def test_c8c_a_later_empty_backhaul_list_is_the_later_s(route: str) -> None:
+    s: Json = {
+        "segments": [
+            {
+                "segment": {
+                    "segmentId": 0,
+                    "name": "Global Segment",
+                    "type": "REGULAR",
+                },
+                "rules": [],
+            }
+        ]
+    }
+    backhaul: Json = {"routeCfg": {"backhaulEdges": []}}
+    q: Json = {
+        "segments": {_GLOBAL: {"rules": {"__fresh_1": {"action": {route: backhaul}}}}}
+    }
+    ctx = Context(EDGE_QOS)
+    t = target(QOS, compose(QOS, _ADDED_RULE, q), s, ctx=ctx)
+    assert t == target(QOS, q, target(QOS, _ADDED_RULE, s, ctx=ctx), ctx=ctx)
+    again = read_document(QOS, _ADDED_RULE, t, ctx=ctx).value
+    assert c8c_outside(QOS, EDGE_QOS, (_ADDED_RULE, q), (t, again)) == []
+
+
+def test_c8c_the_masks_a_later_family_takes_are_the_later_s() -> None:
+    s = qos(rule("Web"))
+    p = nest(RULES, {"Web": {"match": {"ipVersion": "IPv4"}}})
+    q = nest(RULES, {"Web": {"match": {"ipVersion": "IPv6"}}})
+    t = _read_in(PROFILE_QOS, compose(QOS, p, q), s)
+    between = _read_in(PROFILE_QOS, p, s)
+    assert t == _read_in(PROFILE_QOS, q, between)
+    again = _read_in(PROFILE_QOS, p, t)
+    assert c8c_outside(QOS, PROFILE_QOS, (p, q), (t, again), between) == []
 
 
 @PROPERTY_SETTINGS
@@ -1282,15 +1346,21 @@ def test_sequence_agreement_report(case: Pair) -> None:
 
 
 def c8c_outside(
-    root: Object, scope: Scope, docs: tuple[Json, Json], reads: tuple[Json, Json]
+    root: Object,
+    scope: Scope,
+    docs: tuple[Json, Json],
+    reads: tuple[Json, Json],
+    between: Json | None = None,
 ) -> list[Edit]:
     (p, q), (t, again) = docs, reads
     later = stated(root, q, t, scope)
     held = later | StatedPlaces(places=replaced_rows(stated(root, p, t, scope), later))
+    if between is not None:
+        held |= StatedPlaces(consequences=stated(root, q, between, scope).consequences)
     return [
         e
         for e in held.unheld(diff(root, t, again, scope))
-        if not _above(e, later.places | later.items | later.merged)
+        if not _above(e, later.places | later.items | later.merged | later.list_values)
         and not _readds_a_removed_item(e, later)
     ]
 
