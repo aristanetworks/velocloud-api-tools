@@ -3,6 +3,7 @@ from typing import TYPE_CHECKING, Any, Final, cast
 from uuid import UUID
 
 import pytest
+import ui_bases
 from hypothesis import given
 from hypothesis import strategies as st
 from layered_models import Holder
@@ -62,11 +63,16 @@ SUB: Final = schema_of(RoutedSubInterface)
 
 
 def _seg(**sections: Json) -> dict[str, Json]:
-    return {"segment": {"segmentId": 0, "name": "S0", "type": "REGULAR"}, **sections}
+    descriptor = {"segmentId": 0, "name": "S0", "type": "REGULAR"}
+    entry = ui_bases.ui_segment_entry("deviceSettings", descriptor, layer="edge")
+    entry.update(sections)
+    return entry
 
 
 def _ds(**root: Json) -> dict[str, Json]:
-    return {"segments": [_seg()], **root}
+    data = ui_bases.ui_module("deviceSettings", [_seg()], layer="edge")
+    data.update(root)
+    return data
 
 
 def _read(stored: Any, doc: Json, profile: Any) -> tuple[tuple[Edit, ...], Json]:

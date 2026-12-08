@@ -1,11 +1,10 @@
 import copy
-import json
 from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, Final, Literal, cast
 
 import pytest
+import ui_bases
 from pyvelo.engine import checks
 from pyvelo.engine.configuration import (
     Unit,
@@ -38,10 +37,22 @@ type Raw = dict[str, Any]
 
 
 def _typical() -> tuple[Raw, Raw]:
-    fixture = f"interface_rules_{MODEL}.json"
-    text = (Path(__file__).parent.parent / "fixtures" / fixture).read_text()
-    held = cast("dict[str, Raw]", json.loads(text))
-    return held["profile"], held["edge"]
+    profile = ui_bases.ui_profile()["deviceSettings"]
+    edge = ui_bases.ui_edge(MODEL)["deviceSettings"]
+    block = profile["models"][MODEL]
+    edge["lan"]["interfaces"] = copy.deepcopy(block["lan"]["interfaces"])
+    network = copy.deepcopy(edge["lan"]["networks"][0])
+    edge["lan"]["networks"].append({**network, "name": "v3952", "vlanId": 3952})
+    ge4 = next(r for r in edge["routedInterfaces"] if r["name"] == "GE4")
+    ge4["override"] = True
+    ge4["subinterfaces"] = [
+        {"subinterfaceId": 1, "segmentId": 0, "subinterfaceType": "SUB_INTERFACE"}
+    ]
+    ge5 = next(r for r in block["routedInterfaces"] if r["name"] == "GE5")
+    ge5["subinterfaces"] = [
+        {"subinterfaceId": 2, "segmentId": 0, "subinterfaceType": "SUB_INTERFACE"}
+    ]
+    return profile, edge
 
 
 PROFILE_DS, EDGE_DS = _typical()
@@ -394,7 +405,7 @@ _SELECTORS: Final = (
     RuleCase(
         "firewall_inbound_unknown_segment",
         _firewall(inbound=_inbound(interface="GE3", segmentId=OTHER_SEGMENT)),
-        _inbound_action(segmentId=9),
+        _inbound_action(segmentId=99),
         "inbound[r].action.segmentId",
         "reference_unknown",
         repaired=False,
