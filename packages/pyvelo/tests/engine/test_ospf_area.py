@@ -280,3 +280,56 @@ def test_a_bare_area_stored_as_numeric_text_is_repaired_to_the_number() -> None:
     fixed = target(DEVICE, repair_document(DEVICE, [found]), stored, ctx=Context(EDGE))
     assert _at(fixed, LIST_AREA) == 34
     assert _text_repairs(fixed, EDGE) == []
+
+
+def _area_repairs(stored: Json) -> list[Repair]:
+    found = stored_repairs(DEVICE, stored, PROFILE)
+    return [r for r in found if r.kind in {"invalid_area", "number_as_text"}]
+
+
+def _segment(v4: list[Json], v6: list[Json]) -> Json:
+    ospf: Json = {
+        "enabled": True,
+        "areas": [{"id": a, "name": ""} for a in v4],
+        "v6Detail": {"enabled": True, "areas": [{"id": a, "name": ""} for a in v6]},
+    }
+    return {"segments": [{"segment": GLOBAL, "ospf": ospf}]}
+
+
+def _areas(held: Json, *steps: str) -> list[Json]:
+    (segment,) = cast(
+        "list[dict[str, Json]]", cast("dict[str, Json]", held)["segments"]
+    )
+    found = segment["ospf"]
+    for step in steps:
+        found = cast("dict[str, Json]", found)[step]
+    return [cast("dict[str, Json]", a)["id"] for a in cast("list[Json]", found)]
+
+
+@pytest.mark.parametrize("bad", ["x", "0.0.0.1 ", -1, 2**32])
+def test_a_stored_segment_area_with_an_invalid_id_is_removed(bad: Json) -> None:
+    stored = _segment([bad, 1], [bad, "0.0.0.2"])
+    found = _area_repairs(stored)
+    assert [(r.kind, r.reason) for r in found] == [("invalid_area", {"id": bad})] * 2
+    fixed = target(DEVICE, repair_document(DEVICE, found), stored, ctx=Context(PROFILE))
+    assert _areas(fixed, "areas") == [1]
+    assert _areas(fixed, "v6Detail", "areas") == ["0.0.0.2"]
+    assert _area_repairs(fixed) == []
+
+
+def test_a_stored_invalid_area_an_interface_names_is_held_back() -> None:
+    stored = cast("dict[str, Json]", _segment(["x"], []))
+    lan: Json = {"enabled": True, "area": "x"}
+    stored["lan"] = {"networks": [{"name": "n", "vlanId": 1, "ospf": lan}]}
+    (found,) = _area_repairs(stored)
+    assert (found.kind, found.fix) == ("invalid_area", None)
+    assert cast("dict[str, Json]", found.reason)["id"] == "x"
+    assert "why" in cast("dict[str, Json]", found.reason)
+
+
+def test_a_stored_area_id_in_numeric_text_is_converted_not_removed() -> None:
+    stored = _segment(["34"], ["35"])
+    found = _area_repairs(stored)
+    assert {r.kind for r in found} == {"number_as_text"}
+    fixed = target(DEVICE, repair_document(DEVICE, found), stored, ctx=Context(PROFILE))
+    assert (_areas(fixed, "areas"), _areas(fixed, "v6Detail", "areas")) == ([34], [35])

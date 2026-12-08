@@ -11,6 +11,7 @@ from pyvelo.engine import choices, layers
 from pyvelo.engine.compose import compose
 from pyvelo.engine.diff import diff
 from pyvelo.engine.document import target
+from pyvelo.engine.grammar import OP
 from pyvelo.engine.json import (
     ABSENT,
     Absent,
@@ -45,12 +46,14 @@ from pyvelo.engine.places import (
 from pyvelo.engine.places import variant as place_variant
 from pyvelo.engine.records import Context, DocumentError
 from pyvelo.engine.schema import (
+    FieldValueError,
     List,
     Map,
     NetworkServiceIdentity,
     Node,
     Object,
     any_below,
+    read_field,
 )
 from pyvelo.engine.segment_ids import entry_segment
 from pyvelo.engine.segments import TEMPLATE_FILE, template_entry
@@ -102,15 +105,29 @@ _ROUTED_AREAS: Final = tuple(
     for area in _INTERFACE_AREAS
 )
 
+AREA_REFERENCES: Final[tuple[tuple[str, str], ...]] = (
+    *(("deviceSettings", place) for place in _ROUTED_AREAS),
+    *(("deviceSettings", f"models[*].{place}") for place in _ROUTED_AREAS),
+    *(("deviceSettings", f"loopbackInterfaces[*].{a}") for a in _INTERFACE_AREAS),
+    *(("deviceSettings", f"lan.networks[*].{a}") for a in _INTERFACE_AREAS),
+)
+
 NUMBERS_AS_TEXT: Final[tuple[tuple[str, str], ...]] = (
     ("deviceSettings", "routedInterfaces[*].addressing.cidrPrefix"),
     ("deviceSettings", "routedInterfaces[*].v6Detail.addressing.cidrPrefix"),
     ("deviceSettings", "segments[*].ospf.areas[*].id"),
     ("deviceSettings", "segments[*].ospf.v6Detail.areas[*].id"),
-    *(("deviceSettings", place) for place in _ROUTED_AREAS),
-    *(("deviceSettings", f"models[*].{place}") for place in _ROUTED_AREAS),
-    *(("deviceSettings", f"loopbackInterfaces[*].{a}") for a in _INTERFACE_AREAS),
-    *(("deviceSettings", f"lan.networks[*].{a}") for a in _INTERFACE_AREAS),
+    *AREA_REFERENCES,
+)
+
+INVALID_AREAS: Final = (
+    ("deviceSettings", "segments[*].ospf.areas"),
+    ("deviceSettings", "segments[*].ospf.v6Detail.areas"),
+)
+HELD_AREA: Final = (
+    "this area id is neither a number nor a dotted quad, but an interface, "
+    "loopback or LAN network names it: move that reference to a valid area, "
+    "then the area is removed"
 )
 
 type RepairKind = Literal[
@@ -126,6 +143,7 @@ type RepairKind = Literal[
     "stale_inherited",
     "unused_route_action",
     "switched_off",
+    "invalid_area",
 ]
 type Steps = tuple[str, ...]
 
@@ -616,6 +634,66 @@ def _numbers_as_text(root: Object, stored: Json, scope: Scope) -> list[Repair]:
     return found
 
 
+def _area_references(root: Object, stored: Json, scope: Scope) -> frozenset[str]:
+    found: set[str] = set()
+
+    def at(_place: Place, value: Json, _trail: _Trail) -> None:
+        for area in value if is_list(value) else [value]:
+            if isinstance(area, str | int) and not isinstance(area, bool):
+                found.add(str(area))
+
+    walk = _Walk(scope, None, at)
+    for module, place in AREA_REFERENCES:
+        if module == scope.module:
+            walk.descend(root_place(root), stored, _pattern_steps(place), ())
+    return frozenset(found)
+
+
+def _valid_area(obj: Object, item: Json) -> bool:
+    named = obj.by_wire_or_key.get("id")
+    if named is None or not is_dict(item) or "id" not in item:
+        return True
+    value = item["id"]
+    if _number_of(named.node, value) is not None:
+        return True
+    try:
+        _ = read_field(obj, named, value)
+    except FieldValueError:
+        return False
+    return True
+
+
+def _invalid_areas(root: Object, stored: Json, scope: Scope) -> list[Repair]:
+    found: list[Repair] = []
+    named = functools.cache(lambda: _area_references(root, stored, scope))
+
+    def at(place: Place, value: Json, trail: _Trail) -> None:
+        if not (isinstance(place.node, List) and is_list(value)):
+            return
+        obj = place.node.item
+        if not isinstance(obj, Object):
+            return
+        keyed = _Keyed(place, value, scope)
+        for index, item in enumerate(value):
+            if _valid_area(obj, item):
+                continue
+            area = cast("dict[str, Json]", item)["id"]
+            steps = (*trail, keyed.step(index))
+            path = Path(tuple(s() if callable(s) else s for s in steps))
+            if str(area) in named():
+                reason: Json = {"id": area, "why": HELD_AREA}
+                found.append(Repair(path, "invalid_area", reason, None))
+            else:
+                fix = nest(path, {OP: "delete"})
+                found.append(Repair(path, "invalid_area", {"id": area}, fix))
+
+    walk = _Walk(scope, None, at)
+    for module, place in INVALID_AREAS:
+        if module == scope.module:
+            walk.descend(root_place(root), stored, _pattern_steps(place), ())
+    return found
+
+
 def _bare_address(value: Json) -> str | None:
     if not isinstance(value, str):
         return None
@@ -927,6 +1005,7 @@ def stored_repairs(  # noqa: PLR0913 (the stored module, how its names, backhaul
         *walk.found,
         *_missing_items(root, stored, scope, conditional_backhaul),
         *_numbers_as_text(root, stored, scope),
+        *_invalid_areas(root, stored, scope),
         *(
             r
             for r in _stale_inherited(root, stored, profile, scope)
