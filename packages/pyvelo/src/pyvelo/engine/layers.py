@@ -362,7 +362,6 @@ def inherit(field: Field, edge: Value, profile: Value) -> Value:
         return ABSENT
     if encoding.inherit_as is not None:
         return copy_json(encoding.inherit_as)
-    # VCO: a present object on a presence_wins field is run with whatever its flag says
     if writes_by_presence(field) or not is_dict(edge):
         return ABSENT
     declaration = section_flag(field)

@@ -155,6 +155,19 @@ def _layered(**fields: object) -> type[Layered[Edge]]:
             {"x": Annotated[int, Layering("structural", Presence())]},
             r"_Declared\.x: an encoding is declared for an inheritable field",
         ),
+        (
+            {
+                "x": Annotated[
+                    Inheritable[bool],
+                    Layering(
+                        "inheritable",
+                        Flag("override", presence_wins=True, inherit_removes=True),
+                    ),
+                    DisplayDefault(False),
+                ]
+            },
+            r"_Declared\.x: a Flag declares both presence_wins",
+        ),
     ],
 )
 def test_a_layering_declaration_that_is_wrong_is_refused(
