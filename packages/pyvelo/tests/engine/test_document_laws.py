@@ -15,7 +15,7 @@ from pyvelo.client.models.configuration.device_settings.segment import (
 )
 from pyvelo.client.models.configuration.profile_segments import segment_template
 from pyvelo.engine import export, layers
-from pyvelo.engine.annotations import NewItemId
+from pyvelo.engine.annotations import NewItemId, UsedOnlyWhen
 from pyvelo.engine.diff import Add, Edit, Locator, Remove, Set, apply, diff, place_at
 from pyvelo.engine.document import (
     Context,
@@ -26,7 +26,7 @@ from pyvelo.engine.document import (
     read_document,
     target,
 )
-from pyvelo.engine.fallbacks import baseline
+from pyvelo.engine.fallbacks import baseline, section_off
 from pyvelo.engine.json import (
     ABSENT,
     Absent,
@@ -63,9 +63,11 @@ from pyvelo.engine.schema import (
     Field,
     List,
     Map,
+    Node,
     Object,
     Scalar,
     Tuple,
+    Union,
     Whole,
     node_objects,
     schema_of,
@@ -81,11 +83,13 @@ from .laws import judged
 from .strategies import (
     LAW_MODULES,
     PROPERTY_SETTINGS,
+    completed,
     documents,
     fields_at,
     fills_its_layer_defaults,
     follows_section_transition,
     patches,
+    reachable_edits,
     strip_secrets,
 )
 from .test_names import LAW_NAMES, LOOKUP, StubLookup
@@ -1079,13 +1083,37 @@ def _differing(
     _differing_below(chosen, a, b, scope, found)
 
 
+def _off_places(
+    place: Place,
+    value: Json,
+    scope: Scope,
+    holders: tuple[dict[str, Json], ...],
+    found: set[Path],
+) -> None:
+    chosen = variant(place, value)
+    if chosen is None:
+        return
+    node = chosen.node
+    if isinstance(node, Object) and is_dict(value):
+        holders = (*holders, value)
+        for named in node.fields:
+            if section_off(named, (node, value), holders, scope):
+                found.add(field_place(chosen, named).path)
+    for child, item in _below(place, value, scope):
+        if child.path not in found:
+            _off_places(child, item, scope, holders, found)
+
+
 def differing_places(
     root: Object, scope: Scope, a: Json, b: Json, off_in: Json | None = None
 ) -> list[Path]:
-    del off_in
     found: list[Path] = []
     _differing(root_place(root), a, b, scope, found)
-    return found
+    if off_in is None:
+        return found
+    off: set[Path] = set()
+    _off_places(root_place(root), off_in, scope, (), off)
+    return [path for path in found if not any(is_prefix(o, path) for o in off)]
 
 
 def _holds_a_mask(document: Json) -> bool:
@@ -1116,4 +1144,102 @@ def test_c11_an_export_applied_elsewhere_rebuilds_the_source(
     t = target(root, exported, s2, ctx=ctx)
     result = apply(root, diff(root, s2, t, ctx.scope), s2, ctx.scope)
     judged()
-    assert differing_places(root, ctx.scope, s, result) == []
+    assert differing_places(root, ctx.scope, s, result, off_in=s) == []
+
+
+type _Switchable = tuple[dict[str, Json], Object, Path, str, tuple[Field, ...]]
+
+
+def _switchable(document: Json, scope: Scope, root: Object) -> list[_Switchable]:
+    found: dict[int, _Switchable] = {}
+    for left, _ in _stated_fields(root_place(root), document, scope):
+        holder, _, obj, _, _, path = left
+        switches = [
+            used
+            for child in obj.fields
+            for used in child.annotations
+            if isinstance(used, UsedOnlyWhen)
+            and used.section
+            and not used.above
+            and used.values == (True,)
+        ]
+        if id(holder) in found or not switches:
+            continue
+        used = switches[0]
+        switch = obj.by_wire_or_key.get(used.field)
+        if switch is not None:
+            under = tuple(f for f in obj.fields if used in f.annotations)
+            at = Path(path.steps[:-1])
+            found[id(holder)] = (holder, obj, at, switch.attr, under)
+    return list(found.values())
+
+
+def _switched(node: Node, seen: set[type]) -> bool:
+    match node:
+        case Object() if node.cls not in seen:
+            seen.add(node.cls)
+            return any(
+                isinstance(used, UsedOnlyWhen) and used.section
+                for f in node.fields
+                for used in f.annotations
+            ) or any(_switched(f.node, seen) for f in node.fields)
+        case List(item) | Map(_, item):
+            return _switched(item, seen)
+        case Tuple(items) | Union(items):
+            return any(_switched(n, seen) for n in items)
+        case _:
+            return False
+
+
+_SWITCHED_MODULES = tuple(
+    module
+    for module in LAW_MODULES
+    if _switched(schema_of(MODULE_ROOTS[module]), set())
+)
+
+
+@st.composite
+def cases_with_switches(draw: st.DrawFn) -> Case:
+    module = draw(st.sampled_from(_SWITCHED_MODULES))
+    layer = draw(st.sampled_from(_LAYERS))
+    root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
+    ctx = draw(_context(root, scope))
+    s = strip_secrets(root, draw(documents(root, layer, profile=ctx.profile)))
+    edited = draw(reachable_edits(root, s, scope))
+    return root, ctx, s, strip_secrets(root, completed(root, edited, scope, s))
+
+
+@PROPERTY_SETTINGS
+@given(cases_with_switches(), st.randoms(use_true_random=False))
+def test_c13_a_switched_off_section_keeps_its_stored_values(
+    case: Case, rng: random.Random
+) -> None:
+    root, ctx, s, s2 = case
+    document = _complete_of(root, s, ctx.scope)
+    candidates = _switchable(document, ctx.scope, root)
+    if candidates and rng.random() < 0.5:
+        holder, _, _, switch, under = rng.choice(candidates)
+        event(f"switched off: {switch}")
+        holder[switch] = False
+        for hidden in under:
+            holder.pop(hidden.attr, None)
+    try:
+        t = target(root, document, s2, ctx=ctx)
+    except DocumentError as error:
+        event(f"document refused: {error.rule}")
+        reject()
+    judged()
+    off: set[Path] = set()
+    _off_places(root_place(root), t, ctx.scope, (), off)
+    kept = [
+        path
+        for path in off
+        if is_dict(value_at(root, s2, Path(path.steps[:-1]), scope=ctx.scope))
+    ]
+    assume(kept)
+    for path in kept:
+        read = value_at(root, t, path, scope=ctx.scope)
+        held = value_at(root, s2, path, scope=ctx.scope)
+        assert (isinstance(read, Absent) and isinstance(held, Absent)) or same_json(
+            read, held
+        ), path

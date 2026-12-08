@@ -4,7 +4,7 @@ from typing import cast
 from pyvelo.engine import choices, layers
 from pyvelo.engine.annotations import NewItemId
 from pyvelo.engine.derive import with_row_values
-from pyvelo.engine.fallbacks import baseline
+from pyvelo.engine.fallbacks import baseline, section_off
 from pyvelo.engine.json import (
     ABSENT,
     Absent,
@@ -61,6 +61,7 @@ type _Held = tuple[frozenset[Path], frozenset[Path]]
 class _Walk:
     scope: Scope
     names: NameLookup | None
+    holders: tuple[dict[str, Json], ...] = ()
 
 
 def _key_paths(place: Place, item: Path) -> frozenset[Path]:
@@ -285,11 +286,13 @@ def _named_object(within: _Within, walk: _Walk, held: _Held) -> Json:
     giving = choices.exported(place, scope, value)
     left = outside | left_out(place, giving) | taken_section_paths(place, value, scope)
     above = _prefixes(left)
+    walk = replace(walk, holders=(*walk.holders, value))
     out: dict[str, Json] = {}
     for key, child in object_children(place, value):
         if (
             child.field is not None
             and child.field.held_key(value) == key
+            and not section_off(child.field, (node, value), walk.holders, scope)
             and child.field.wire not in derived
             and child.path not in left
             and (child.path in kept or not is_owned(child, scope))

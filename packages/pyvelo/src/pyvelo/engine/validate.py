@@ -21,6 +21,7 @@ from pyvelo.engine.annotations import (
     Unique,
     UsedOnlyWhen,
 )
+from pyvelo.engine.fallbacks import field_used, sibling
 from pyvelo.engine.findings import Finding, Severity
 from pyvelo.engine.json import (
     ABSENT,
@@ -594,12 +595,7 @@ class _Walk:
         return True
 
     def sibling(self, at: tuple[Object, dict[str, Json]], wire: str) -> Value:
-        node, value = at
-        named = node.by_wire_or_key.get(wire)
-        if named is None:
-            return value.get(wire, ABSENT)
-        held = named.held_value(value)
-        return default_of(named, self.scope) if isinstance(held, Absent) else held
+        return sibling(at, wire, self.scope)
 
     def used(
         self,
@@ -607,31 +603,8 @@ class _Walk:
         at: tuple[Object, dict[str, Json]],
         within: _Within | None = None,
     ) -> bool:
-        return all(
-            self.condition(used, at, within)
-            for used in found.annotations
-            if isinstance(used, UsedOnlyWhen)
-        )
-
-    def condition(
-        self,
-        used: UsedOnlyWhen,
-        at: tuple[Object, dict[str, Json]],
-        within: _Within | None,
-    ) -> bool:
-        if used.above:
-            holders = () if within is None else within.holders
-            if len(holders) <= used.above:
-                return True
-            now = holders[-1 - used.above].get(used.field, ABSENT)
-        else:
-            now = self.sibling(at, used.field)
-
-        def among(values: tuple[Json, ...]) -> bool:
-            held = not isinstance(now, Absent)
-            return held and any(same_json(now, v) for v in values)
-
-        return not ((used.values and not among(used.values)) or among(used.unless))
+        holders = () if within is None else within.holders
+        return field_used(found, at, holders, self.scope)
 
     def active(
         self,

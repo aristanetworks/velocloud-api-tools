@@ -397,20 +397,24 @@ class SegmentOspfArea(VcoModel):
     type_: Annotated[OspfAreaType, Alias("type")] = "normal"
 
 
+_OSPF_ON = rules.UsedOnlyWhen("enabled", (True,), section=True)
+
+
 class SegmentOspfBase(VcoModel):
     aggregation: Annotated[
-        list[OspfAggregation], KeyField("prefix", "prefix_length")
+        list[OspfAggregation], KeyField("prefix", "prefix_length"), _OSPF_ON
     ] = Field(default_factory=list)
     enabled: bool = False
     areas: Annotated[
         list[SegmentOspfArea],
         KeyField("id_", label="name"),
         rules.Provides("ospf6_area", key="id_", scope="segment"),
+        _OSPF_ON,
     ] = Field(default_factory=list)
-    default_routes: AdvertiseDefaultRoutes = "NONE"
-    default_prefixes: bool = False
-    bgp: OspfBgpConfig = Field(default_factory=OspfBgpConfig)
-    default_route_advertise: AdvertiseDefaultRoutesMethod = "NONE"
+    default_routes: Annotated[AdvertiseDefaultRoutes, _OSPF_ON] = "NONE"
+    default_prefixes: Annotated[bool, _OSPF_ON] = False
+    bgp: Annotated[OspfBgpConfig, _OSPF_ON] = Field(default_factory=OspfBgpConfig)
+    default_route_advertise: Annotated[AdvertiseDefaultRoutesMethod, _OSPF_ON] = "NONE"
 
 
 class SegmentOspf(SegmentOspfBase):
@@ -418,8 +422,9 @@ class SegmentOspf(SegmentOspfBase):
         list[SegmentOspfArea],
         KeyField("id_", label="name"),
         rules.Provides("ospf_area", key="id_", scope="segment"),
+        _OSPF_ON,
     ] = Field(default_factory=list)
-    v6_detail: Annotated[SegmentOspfBase, Readded()] = Field(
+    v6_detail: Annotated[SegmentOspfBase, Readded(), _OSPF_ON] = Field(
         default_factory=SegmentOspfBase
     )
 

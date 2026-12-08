@@ -12,12 +12,13 @@ from pyvelo.engine.annotations import (
     Generated,
     NewItemId,
     ResetOnRemove,
+    UsedOnlyWhen,
 )
 from pyvelo.engine.derive import named_ref_key, row_type
 from pyvelo.engine.diff import (
     differs,
 )
-from pyvelo.engine.fallbacks import baseline, fallback
+from pyvelo.engine.fallbacks import baseline, fallback, section_off
 from pyvelo.engine.grammar import (
     exactly,
     is_exact,
@@ -413,6 +414,14 @@ _KEEP = _Keep()
 type _Outcome = Json | Absent | _Keep
 
 type _Given = dict[str, tuple[Field, Statement]]
+
+
+def _with_given(held: dict[str, Json], stated: _Given) -> dict[str, Json]:
+    view = dict(held)
+    for wire, (_, value) in stated.items():
+        if isinstance(value, Given):
+            view[wire] = value.value
+    return view
 
 
 def _is_mapping(stmt: Statement) -> bool:
@@ -920,6 +929,7 @@ class Reader:
             *(f.wire for f in layers.flag_fields(obj)),
         }
         result = dict(stated)
+        switched = self.switched(within, stated)
         for named in obj.fields:
             held = named.held_value(within.held)
             there = field_place(place, named)
@@ -932,11 +942,41 @@ class Reader:
                 or export.unstatable_null(named, held, self.scope)
                 or there.path in self.as_stored
                 or layers.refused_at(there, self.scope) is not None
+                or (
+                    switched is not None
+                    and section_off(named, (obj, switched[-1]), switched, self.scope)
+                )
             ):
                 found = self.fallen_back(within, named, there, held, stated)
                 if found is not None:
                     result[named.wire] = (named, found)
         return result
+
+    def switched(
+        self, within: _Within, stated: _Given
+    ) -> tuple[dict[str, Json], ...] | None:
+        """The objects holding *within*, with the switch values a reading gives."""
+        obj = within.obj
+        switches = {
+            used.field
+            for named in obj.fields
+            for used in named.annotations
+            if isinstance(used, UsedOnlyWhen) and used.section
+        }
+        if not switches:
+            return None
+        template = self.template_at(within.place)
+        view = _with_given(within.held, stated)
+        for wire in switches:
+            named = obj.by_wire_or_key.get(wire)
+            if named is None or named.wire in stated:
+                continue
+            found = baseline(obj, named, template, self.scope)
+            if found.kind == "value":
+                view[named.wire] = found.value
+            elif found.kind == "absent":
+                view.pop(named.wire, None)
+        return (*(_with_given(h, given) for h, given in self.holders), view)
 
     def fallen_back(
         self, within: _Within, named: Field, there: Place, held: Json, stated: _Given

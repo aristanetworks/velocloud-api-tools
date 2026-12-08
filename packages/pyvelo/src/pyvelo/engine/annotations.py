@@ -232,6 +232,7 @@ class UsedOnlyWhen:
     unless: tuple[Json, ...] = ()
     required: bool = False
     above: int = 0
+    section: bool = False
 
 
 @dataclass(frozen=True, slots=True)
