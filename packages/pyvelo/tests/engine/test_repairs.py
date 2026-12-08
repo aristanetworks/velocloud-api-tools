@@ -170,6 +170,19 @@ def test_two_fixes_of_one_item_are_reported_as_a_conflict(scope: Scope) -> None:
     assert caught.value.data == {"repairs": ["hubs_auto", "nsd_via_edge_auto"]}
 
 
+@pytest.mark.parametrize("scope", SCOPES)
+def test_two_fixes_of_one_item_stating_other_fields_are_a_conflict_unless_one_resets(
+    scope: Scope,
+) -> None:
+    held = qos(auto_rule(scope))
+    (repair,) = stored_repairs(QOS, held, scope)
+    nsd = nest(repair.path, {"match": {"nsd": "ve"}})
+    other = Repair(repair.path, "nsd_via_edge_auto", {"nsd": "ve"}, nsd)
+    with pytest.raises(DocumentError) as caught:
+        _ = repair_document(QOS, [repair, other])
+    assert caught.value.data == {"repairs": ["hubs_auto", "nsd_via_edge_auto"]}
+
+
 QOS_REPAIRS = "qos/templates/repairs.json"
 
 

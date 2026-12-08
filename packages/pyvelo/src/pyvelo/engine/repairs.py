@@ -897,7 +897,7 @@ def stored_repairs(  # noqa: PLR0913 (the stored module, how its names, backhaul
 
 
 def repair_document(root: Object, repairs: Sequence[Repair]) -> Json:
-    """One document of every fix, refusing two fixes of one item stating one field."""
+    """One document of every fix, refusing two fixes of one item but a reset beside."""
     # A reset composes first: a choice a later fix names replaces the fields it sets.
     resets = {d.kind for row in TABLE for d in loaded(row.file) if d.resets is not None}
     stated: dict[Path, list[tuple[RepairKind, set[Steps]]]] = {}
@@ -907,7 +907,7 @@ def repair_document(root: Object, repairs: Sequence[Repair]) -> Json:
             continue
         leaves = {steps for steps, _ in _leaves(repair.fix)}
         for kind, earlier in stated.get(repair.path, []):
-            if leaves & earlier:
+            if (leaves & earlier) or resets.isdisjoint({kind, repair.kind}):
                 both: list[Json] = [kind, repair.kind]
                 raise DocumentError(repair.path, "compose", {"repairs": both})
         stated.setdefault(repair.path, []).append((repair.kind, leaves))
