@@ -1,0 +1,86 @@
+"""Profile and edge configurations made through the VCO UI, as test bases."""
+
+import copy
+import functools
+import json
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any, Final, Literal
+
+from ui_shape import Layer, Release
+
+type EdgeFamily = Literal["edge6X0", "virtual", "edge7105g"]
+
+DEFAULT_RELEASE: Final[Release] = "7.0.1.1"
+BASE_RELEASES: Final[frozenset[Release]] = frozenset({"7.0.1.1"})
+
+_ROOT: Final = Path(__file__).parents[1] / "fixtures" / "ui"
+
+
+@functools.cache
+def _read(release: Release, name: str) -> dict[str, Any]:
+    if release not in BASE_RELEASES:
+        raise ValueError(f"no UI base for release {release}")
+    return json.loads((_ROOT / release / f"{name}.json").read_text())
+
+
+def _is_global(entry: Mapping[str, Any]) -> bool:
+    return entry["segment"]["segmentId"] == 0
+
+
+def _entry_for(
+    entries: Sequence[Mapping[str, Any]], descriptor: Mapping[str, Any]
+) -> dict[str, Any]:
+    wanted_global = descriptor["segmentId"] == 0
+    for entry in entries:
+        if _is_global(entry) == wanted_global:
+            found = copy.deepcopy(dict(entry))
+            break
+    else:
+        found = copy.deepcopy(dict(entries[0]))
+    found["segment"] = copy.deepcopy(dict(descriptor))
+    return found
+
+
+def _with_segments(
+    base: dict[str, Any], segments: Sequence[Mapping[str, Any]] | None
+) -> dict[str, Any]:
+    result = copy.deepcopy(base)
+    if segments is None:
+        return result
+    for data in result.values():
+        if isinstance(data, dict) and "segments" in data:
+            data["segments"] = [_entry_for(data["segments"], d) for d in segments]
+    return result
+
+
+def ui_profile(
+    segments: Sequence[Mapping[str, Any]] | None = None,
+    *,
+    release: Release = DEFAULT_RELEASE,
+) -> dict[str, Any]:
+    """The profile base, with a segment entry per given descriptor if any."""
+    return _with_segments(_read(release, "profile"), segments)
+
+
+def ui_edge(
+    family: EdgeFamily = "edge6X0",
+    *,
+    segments: Sequence[Mapping[str, Any]] | None = None,
+    release: Release = DEFAULT_RELEASE,
+) -> dict[str, Any]:
+    """The edge base of *family*, with a segment entry per given descriptor if any."""
+    return _with_segments(_read(release, f"edge-{family}"), segments)
+
+
+def ui_segment_entry(
+    module: str,
+    descriptor: Mapping[str, Any],
+    *,
+    layer: Layer = "profile",
+    family: EdgeFamily = "edge6X0",
+    release: Release = DEFAULT_RELEASE,
+) -> dict[str, Any]:
+    """The segment entry of *module* for *descriptor*, from the base of *layer*."""
+    base = _read(release, "profile" if layer == "profile" else f"edge-{family}")
+    return _entry_for(base[module]["segments"], descriptor)

@@ -1,0 +1,300 @@
+{
+  "common": {
+    "edge": {
+      "QOS": {
+        "segments[]": {
+          "always": [
+            "segment",
+            "rules"
+          ],
+          "never": [
+            "defaults",
+            "cosMapping"
+          ]
+        },
+        "segments[].rules[].action": {
+          "always": [
+            "QoS",
+            "routeType",
+            "edge2CloudRouteAction",
+            "edge2DataCenterRouteAction",
+            "edge2EdgeRouteAction",
+            "edgeToEdgeEncryption",
+            "nat",
+            "sla"
+          ]
+        },
+        "segments[].rules[].match": {
+          "always": [
+            "appid",
+            "classid",
+            "dip",
+            "dport_high",
+            "dport_low",
+            "dscp",
+            "dsm",
+            "dvlan",
+            "hostname",
+            "ipVersion",
+            "os_version",
+            "proto",
+            "sip",
+            "sport_high",
+            "sport_low",
+            "ssm",
+            "svlan"
+          ]
+        }
+      },
+      "deviceSettings": {
+        "": {
+          "always": [
+            "ha",
+            "lan",
+            "routedInterfaces",
+            "loopbackInterfaces",
+            "segments"
+          ]
+        },
+        "segments[]": {
+          "always": [
+            "segment",
+            "routes"
+          ],
+          "never": [
+            "vpn",
+            "ospf",
+            "hubInterconnect",
+            "ntp",
+            "snmp",
+            "ecmp",
+            "multicast"
+          ]
+        },
+        "segments[].routes": {
+          "always": [
+            "static",
+            "staticV6"
+          ]
+        }
+      },
+      "firewall": {
+        "segments[].outbound[]": {
+          "always": [
+            "name",
+            "ruleLogicalId",
+            "action",
+            "match"
+          ]
+        },
+        "segments[].outbound[].match": {
+          "always": [
+            "appid",
+            "classid",
+            "d_rule_type",
+            "dport_high",
+            "dport_low",
+            "dscp",
+            "dsm",
+            "dvlan",
+            "hostname",
+            "ipVersion",
+            "os_version",
+            "proto",
+            "s_rule_type",
+            "smac",
+            "sport_high",
+            "sport_low",
+            "ssm",
+            "svlan"
+          ]
+        }
+      }
+    },
+    "profile": {
+      "QOS": {
+        "": {
+          "always": [
+            "segments",
+            "serviceRateLimit"
+          ]
+        },
+        "segments[]": {
+          "always": [
+            "segment",
+            "rules",
+            "defaults",
+            "webProxy",
+            "cosMapping"
+          ]
+        },
+        "segments[].rules[].action": {
+          "always": [
+            "QoS",
+            "routeType",
+            "edge2CloudRouteAction",
+            "edge2DataCenterRouteAction",
+            "edge2EdgeRouteAction",
+            "edgeToEdgeEncryption"
+          ]
+        },
+        "segments[].rules[].match": {
+          "always": [
+            "appid",
+            "classid",
+            "dip",
+            "dport_high",
+            "dport_low",
+            "dscp",
+            "dsm",
+            "dvlan",
+            "hostname",
+            "ipVersion",
+            "os_version",
+            "proto",
+            "sip",
+            "sport_high",
+            "sport_low",
+            "ssm",
+            "svlan"
+          ]
+        }
+      },
+      "deviceSettings": {
+        "": {
+          "always": [
+            "ccFirewall",
+            "globalIPv6Settings",
+            "l2Settings",
+            "lan",
+            "models",
+            "radioSettings",
+            "segments",
+            "softwareUpdate"
+          ]
+        },
+        "segments[]": {
+          "always": [
+            "segment",
+            "authentication",
+            "bgp",
+            "dns",
+            "ecmp",
+            "hubInterconnect",
+            "multicast",
+            "nat",
+            "netflow",
+            "ospf",
+            "syslog",
+            "vpn",
+            "ntp",
+            "snmp",
+            "vqm"
+          ]
+        },
+        "segments[].nat": {
+          "always": [
+            "rules",
+            "dualRules"
+          ]
+        },
+        "segments[].vpn": {
+          "always": [
+            "enabled",
+            "ref",
+            "edgeToEdge",
+            "edgeToEdgeDetail",
+            "edgeToEdgeHub",
+            "edgeToDataCenter"
+          ]
+        }
+      },
+      "firewall": {
+        "": {
+          "always": [
+            "firewall_enabled",
+            "inbound",
+            "inboundV6",
+            "segments",
+            "services"
+          ]
+        },
+        "segments[]": {
+          "always": [
+            "segment",
+            "outbound",
+            "firewall_logging_enabled"
+          ]
+        },
+        "segments[].outbound[]": {
+          "always": [
+            "name",
+            "ruleLogicalId",
+            "action",
+            "match"
+          ]
+        },
+        "segments[].outbound[].action": {
+          "always": [
+            "allow_or_deny"
+          ]
+        },
+        "segments[].outbound[].match": {
+          "always": [
+            "appid",
+            "classid",
+            "dip",
+            "dport_high",
+            "dport_low",
+            "dscp",
+            "dsm",
+            "dvlan",
+            "hostname",
+            "ipVersion",
+            "os_version",
+            "proto",
+            "sip",
+            "sport_high",
+            "sport_low",
+            "ssm",
+            "svlan"
+          ]
+        }
+      }
+    }
+  },
+  "since": {
+    "7.0.1.1": {
+      "edge": {
+        "firewall": {
+          "segments[].outbound[]": {
+            "always": [
+              "hostedLoggingEnabled",
+              "syslogForwardingEnabled"
+            ]
+          }
+        }
+      },
+      "profile": {
+        "deviceSettings": {
+          "": {
+            "always": [
+              "fips",
+              "lldp"
+            ]
+          },
+          "segments[]": {
+            "always": [
+              "orc"
+            ]
+          },
+          "segments[].nat": {
+            "always": [
+              "lanSideNat"
+            ]
+          }
+        }
+      }
+    }
+  }
+}
