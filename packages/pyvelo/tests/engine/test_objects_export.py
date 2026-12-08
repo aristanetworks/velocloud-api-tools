@@ -1,17 +1,22 @@
 from typing import Final, cast
 
-import pytest
-from hypothesis import assume, example, given
+from hypothesis import assume, event, given, reject
+from pyvelo.engine.diff import Edit, diff_at
 from pyvelo.engine.findings import Finding, refusals
 from pyvelo.engine.json import Json, is_dict, is_list
 from pyvelo.engine.objects import (
     OBJECT_KINDS,
+    ROOT,
     ObjectPlan,
     named_objects,
     plan_objects,
+    row_schema,
     stored_objects,
 )
+from pyvelo.engine.places import field_place, root_place
 from pyvelo.engine.records import Context
+from pyvelo.engine.schema import check_value
+from pyvelo.engine.secrets import unreferenced
 
 from .laws import judged
 from .strategies import OBJECT_LAW_KINDS, PROPERTY_SETTINGS, stored_object_rows
@@ -260,20 +265,29 @@ def test_c15_the_objects_export_plans_nothing(stored: Json) -> None:
     judged()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "open: a complete document cannot state a field the source leaves out, "
-        "so a new address group entry reads its entry type default"
-    ),
-)
+def test_an_entry_the_engine_refuses_is_refused_where_it_is_new() -> None:
+    plan = plan_objects(stored_objects({}), named_objects(_UNTYPED_GROUP), CTX)
+    (found,) = refusals(plan.findings)
+    assert found.rule == "unstated_without_default"
+    assert found.data == {"field": "rule_type"}
+
+
+def _data_changes(kind: str, after: Json, source: Json) -> tuple[Edit, ...]:
+    row = row_schema(kind)
+    data = row.by_key("data")
+    assert data is not None
+    return diff_at(field_place(root_place(row), data), after, source, CTX.scope)
+
+
 @PROPERTY_SETTINGS
-@example(_UNTYPED_GROUP, stored_objects({}))
 @given(stored_object_rows(REBUILT), stored_object_rows(REBUILT))
 def test_c15_the_objects_export_applied_elsewhere_rebuilds_what_it_names(
     s: Json, s2: Json
 ) -> None:
     assume(not any(_case_variants(s, s2, kind) for kind in REBUILT))
+    if check_value(ROOT, unreferenced(s), None):
+        event("invalid source")
+        reject()
     plan = plan_objects(s2, named_objects(s), CTX)
     assert refusals(plan.findings) == ()
     ended = _ended(plan)
@@ -282,7 +296,8 @@ def test_c15_the_objects_export_applied_elsewhere_rebuilds_what_it_names(
         before = _by_name(_rows_of(s2, kind))
         after = _by_name(ended[kind])
         for name, row in source.items():
-            assert after[name]["data"] == row["data"], (kind, name)
+            changes = _data_changes(kind, after[name]["data"], row["data"])
+            assert changes == (), (kind, name, changes)
         for name, row in before.items():
             if name not in source:
                 assert after[name] == row, (kind, name)
