@@ -21,7 +21,7 @@ from pyvelo.engine.annotations import (
     Unique,
     UsedOnlyWhen,
 )
-from pyvelo.engine.fallbacks import field_used, section_off, sibling
+from pyvelo.engine.fallbacks import Holding, sibling
 from pyvelo.engine.findings import Finding, Severity
 from pyvelo.engine.json import (
     ABSENT,
@@ -254,6 +254,65 @@ def _overlay_named(pending: _Pending, number: int) -> Violation:
         ),
     }
     return Violation(_path(pending.trail), "wan_overlay_interface_global_only", data)
+
+
+def condition_holds(
+    used: UsedOnlyWhen,
+    at: Holding,
+    holders: Sequence[Mapping[str, Json]],
+    scope: Scope,
+) -> bool:
+    """Whether *used* holds; *holders* ends with the object holding the field."""
+    if used.above:
+        if len(holders) <= used.above:
+            return True
+        now = holders[-1 - used.above].get(used.field, ABSENT)
+    else:
+        now = sibling(at, used.field, scope)
+
+    def among(values: tuple[Json, ...]) -> bool:
+        return not isinstance(now, Absent) and any(same_json(now, v) for v in values)
+
+    return not ((used.values and not among(used.values)) or among(used.unless))
+
+
+def field_used(
+    named: Field,
+    at: Holding,
+    holders: Sequence[Mapping[str, Json]],
+    scope: Scope,
+) -> bool:
+    """Whether every ``UsedOnlyWhen`` condition of *named* holds."""
+    return all(
+        condition_holds(used, at, holders, scope)
+        for used in named.annotations
+        if isinstance(used, UsedOnlyWhen)
+    )
+
+
+def section_switches(obj: Object) -> frozenset[str]:
+    """The fields that switch a section of *obj* on or off."""
+    return frozenset(
+        used.field
+        for named in obj.fields
+        for used in named.annotations
+        if isinstance(used, UsedOnlyWhen) and used.section
+    )
+
+
+def section_off(
+    named: Field,
+    at: Holding,
+    holders: Sequence[Mapping[str, Json]],
+    scope: Scope,
+) -> bool:
+    """Whether a section switch of *named* turns it off."""
+    return any(
+        isinstance(used, UsedOnlyWhen)
+        and used.section
+        and not condition_holds(used, at, holders, scope)
+        for used in named.annotations
+    )
 
 
 @dataclass(frozen=True, slots=True)

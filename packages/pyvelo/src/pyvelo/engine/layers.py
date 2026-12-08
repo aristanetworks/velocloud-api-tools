@@ -238,9 +238,24 @@ def null_reads_as(field: Field, scope: Scope) -> NullReading:
     return "refused"
 
 
-def retained(reset: ResetOnRemove) -> str:
-    """Why a field whose reset has no value cannot be left out."""
+def _retained(reset: ResetOnRemove) -> str:
     return f"The VCO retains omitted values. To change this field, {reset.replacement}."
+
+
+def retained(field: Field) -> str | None:
+    """Why a field whose reset has no value cannot be left out, if it resets."""
+    reset = field.annotation(ResetOnRemove)
+    return None if reset is None else _retained(reset)
+
+
+def resets_on_remove(field: Field) -> bool:
+    return field.annotation(ResetOnRemove) is not None
+
+
+def reset_json(field: Field) -> Value:
+    """What *field* resets to when removed; absent when it has no reset value."""
+    reset = field.annotation(ResetOnRemove)
+    return ABSENT if reset is None else reset.json
 
 
 def removal_reset(field: Field, path: Path) -> Value:
@@ -253,7 +268,7 @@ def removal_reset(field: Field, path: Path) -> Value:
             "not_expressible",
             {
                 "kind": "a_removed_field_with_no_default_and_no_absent_reading",
-                "why": retained(reset),
+                "why": _retained(reset),
             },
         )
     return copy_json(reset.json)

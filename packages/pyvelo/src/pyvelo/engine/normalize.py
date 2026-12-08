@@ -269,8 +269,12 @@ def canon(place: Place, value: Json, scope: Scope) -> Json:
     return ipv6_text(out) if _rules(scope).ipv6 else out
 
 
+def is_new_item_id(field: Field) -> bool:
+    return field.annotation(NewItemId) is not None
+
+
 def new_item_id_field(obj: Object) -> Field | None:
-    return next((f for f in obj.fields if f.annotation(NewItemId) is not None), None)
+    return next((f for f in obj.fields if is_new_item_id(f)), None)
 
 
 def identity_id_field(obj: Object) -> Field | None:

@@ -2,9 +2,8 @@ from dataclasses import dataclass, replace
 from typing import cast
 
 from pyvelo.engine import choices, layers
-from pyvelo.engine.annotations import NewItemId
 from pyvelo.engine.derive import with_row_values
-from pyvelo.engine.fallbacks import baseline, section_off
+from pyvelo.engine.fallbacks import baseline
 from pyvelo.engine.json import (
     ABSENT,
     Absent,
@@ -18,6 +17,7 @@ from pyvelo.engine.json import (
 from pyvelo.engine.names import NameLookup, name_of, names_of
 from pyvelo.engine.normalize import (
     identity_id_field,
+    is_new_item_id,
     is_owned,
 )
 from pyvelo.engine.pairing import (
@@ -53,6 +53,7 @@ from pyvelo.engine.schema import (
 )
 from pyvelo.engine.secrets import masked
 from pyvelo.engine.templates import switch_path, template_of
+from pyvelo.engine.validate import section_off
 
 type _Held = tuple[frozenset[Path], frozenset[Path]]
 
@@ -222,10 +223,7 @@ def _reads_the_same(
 ) -> bool:
     scope = walk.scope
     field = cast("Field", child.field)
-    if (
-        field.annotation(NewItemId) is not None
-        or layers.refused_at(child, scope) is not None
-    ):
+    if is_new_item_id(field) or layers.refused_at(child, scope) is not None:
         return False
     found = baseline(within.obj, field, within.template, scope)
     if found.kind == "inherit":

@@ -26,7 +26,7 @@ from pyvelo.engine.document import (
     read_document,
     target,
 )
-from pyvelo.engine.fallbacks import baseline, section_off
+from pyvelo.engine.fallbacks import baseline
 from pyvelo.engine.json import (
     ABSENT,
     Absent,
@@ -75,6 +75,7 @@ from pyvelo.engine.secrets import MASK, is_secret
 from pyvelo.engine.stated import stated
 from pyvelo.engine.templates import template_of
 from pyvelo.engine.text import key_text
+from pyvelo.engine.validate import section_off
 
 from .document_support import PROFILE_QOS, QOS
 from .generate import Gen

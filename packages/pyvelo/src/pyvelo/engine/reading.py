@@ -10,15 +10,12 @@ from pyvelo.engine.annotations import (
     AddedHolds,
     BelongsTo,
     Generated,
-    NewItemId,
-    ResetOnRemove,
-    UsedOnlyWhen,
 )
 from pyvelo.engine.derive import named_ref_key, row_type
 from pyvelo.engine.diff import (
     differs,
 )
-from pyvelo.engine.fallbacks import baseline, fallback, section_off
+from pyvelo.engine.fallbacks import baseline, fallback
 from pyvelo.engine.grammar import (
     exactly,
     is_exact,
@@ -67,6 +64,7 @@ from pyvelo.engine.normalize import (
     fixed_change,
     fixed_record,
     is_dead,
+    is_new_item_id,
     is_owned,
     new_item_id_field,
     own_order,
@@ -198,6 +196,8 @@ from pyvelo.engine.validate import (
     item_names,
     missing_required,
     names_items,
+    section_off,
+    section_switches,
     too_many,
 )
 
@@ -936,7 +936,7 @@ class Reader:
             if not (
                 named.wire in stated
                 or named.wire in flags
-                or named.annotation(NewItemId) is not None
+                or is_new_item_id(named)
                 or fixed_record(named) is not None
                 or isinstance(held, Absent)
                 or export.unstatable_null(named, held, self.scope)
@@ -957,12 +957,7 @@ class Reader:
     ) -> tuple[dict[str, Json], ...] | None:
         """The objects holding *within*, with the switch values a reading gives."""
         obj = within.obj
-        switches = {
-            used.field
-            for named in obj.fields
-            for used in named.annotations
-            if isinstance(used, UsedOnlyWhen) and used.section
-        }
+        switches = section_switches(obj)
         if not switches:
             return None
         template = self.template_at(within.place)
@@ -1005,9 +1000,9 @@ class Reader:
 
     def unstated_refusal(self, named: Field, there: Place) -> DocumentError:
         data: dict[str, Json] = {"field": named.attr}
-        reset = named.annotation(ResetOnRemove)
-        if reset is not None:
-            data["why"] = layers.retained(reset)
+        why = layers.retained(named)
+        if why is not None:
+            data["why"] = why
         return DocumentError(there.path, "unstated_without_default", data)
 
     def template_at(self, place: Place) -> Value:
