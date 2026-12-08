@@ -237,6 +237,17 @@ def cases_with_place(draw: st.DrawFn) -> PlaceCase:
     return root, ctx, s, path, held
 
 
+def _without_dead(place: Place, value: Json) -> Json:
+    chosen = variant(place, value)
+    if chosen is None or not isinstance(chosen.node, Object) or not is_dict(value):
+        return value
+    return {
+        key: _without_dead(child, value[key])
+        for key, child in object_children(chosen, value)
+        if not is_dead(child)
+    }
+
+
 def _absent_defaults(root: Object, s: Json, scope: Scope) -> list[tuple[Path, Json]]:
     found: list[tuple[Path, Json]] = []
     places = [(root_place(root), s), *_walk(root_place(root), s, scope)]
@@ -249,12 +260,13 @@ def _absent_defaults(root: Object, s: Json, scope: Scope) -> list[tuple[Path, Js
             fallback = default_of(child, scope)
             if isinstance(fallback, Absent) or fallback is None:
                 continue
-            fallback = layers.without_markers(here, fallback)
+            fallback = _without_dead(here, layers.without_markers(here, fallback))
             if (
                 not any(k in value for k in (child.wire, *child.keys))
                 and layers.writable(child, scope.layer)
                 and not is_owned(here, scope)
                 and not is_secret(child)
+                and not is_dead(here)
             ):
                 found.append((here.path, fallback))
     return found

@@ -40,7 +40,8 @@ from engine_save_support import (
     world,
 )
 from enterprise_helpers import add_security_object
-from hub_helpers import CLUSTER, HUB_A, HUB_B, backhaul_entry, backhaul_rule
+from hub_helpers import CLUSTER, HUB_A, HUB_B, backhaul_entry
+from hub_helpers import backhaul_rule as _edge_backhaul_rule
 from pydantic import MISSING
 from pyvelo.client import engine_save
 from pyvelo.client.engine_save import (
@@ -374,6 +375,13 @@ def hub_row_of(layer: str) -> dict[str, Any]:
     )
 
 
+def backhaul_rule(name: str, *entries: dict[str, Any]) -> dict[str, Any]:
+    rule = _edge_backhaul_rule(name, *entries)
+    action = rule["action"]
+    action[CLOUD_ROUTE]["routeCfg"] = action[ROUTE].pop("routeCfg")
+    return rule
+
+
 def backhaul_world() -> Any:
     return service_world(
         qos_rules=(backhaul_rule("hubbed", backhaul_entry(HUB_A, SERVICE)),),
@@ -383,12 +391,12 @@ def backhaul_world() -> Any:
 
 
 def route(edges: dict[str, Any]) -> Document:
-    return {"action": {ROUTE: {"routeCfg": {"backhaulEdges": edges}}}}
+    return {"action": {CLOUD_ROUTE: {"routeCfg": {"backhaulEdges": edges}}}}
 
 
 def _new_hub_rule() -> dict[str, Any]:
     rule = _new_qos_rule()
-    rule["action"][ROUTE]["routeCfg"] = {
+    rule["action"][CLOUD_ROUTE]["routeCfg"] = {
         "type": "edge",
         "backhaulEdges": {HUB_A.logical_id: backhaul_entry(HUB_A, SERVICE)},
     }
@@ -1048,7 +1056,7 @@ async def test_a_hub_entry_with_no_service_is_refused_naming_the_hub_by_its_name
     client = service_world()
     entry = backhaul_entry(HUB_A, str(uuid.UUID(int=99)))
     rule = _new_qos_rule()
-    rule["action"][ROUTE]["routeCfg"] = {
+    rule["action"][CLOUD_ROUTE]["routeCfg"] = {
         "type": "edge",
         "backhaulEdges": {HUB_A.logical_id: entry},
     }
