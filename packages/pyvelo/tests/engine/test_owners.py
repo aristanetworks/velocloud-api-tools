@@ -492,6 +492,9 @@ CHECKS_NO_DECLARATION_FITS: Final = {
     "bgp_filter_family": (
         "a relation across a filter's rules and the neighbours naming it"
     ),
+    "backhaul_edges_on_cloud_action_only": (
+        "a field of a model shared by three actions, allowed under one of them"
+    ),
     "models_block_known": "a data table",
     "models_block_ports": "a data table",
     "lag_members": "each LAG's members across the rows of one list",

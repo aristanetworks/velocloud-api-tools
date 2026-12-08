@@ -235,10 +235,23 @@ def _barred(value: Json, *, top: bool = True) -> int:
     if is_dict(config):
         policy = value.get("routePolicy")
         count += policy == "direct" and config.get("bypassGateway") is False
-        count += policy == "auto" and bool(
-            config.get("backhaulEdges") or config.get("backhaulEdgesAutoSelection")
-        )
     return count + sum(_barred(item, top=False) for item in value.values())
+
+
+_OFF_CLOUD: Final = ("edge2DataCenterRouteAction", "edge2EdgeRouteAction")
+
+
+def _backhauled_off_cloud(value: Json) -> int:
+    if is_list(value):
+        return sum(_backhauled_off_cloud(item) for item in value)
+    if not is_dict(value):
+        return 0
+    count = 0
+    for route in _OFF_CLOUD:
+        action = value.get(route)
+        config = action.get("routeCfg") if is_dict(action) else None
+        count += is_dict(config) and bool(config.get("backhaulEdges"))
+    return count + sum(_backhauled_off_cloud(item) for item in value.values())
 
 
 def _globals(doc: Json) -> int:
@@ -256,6 +269,8 @@ def _checked(doc: Json, new: Json, tags: Tags) -> Value:
     if same_json(doc, new) or not _intact(new, tags):
         return ABSENT
     if _barred(new) > _barred(doc) or _globals(new) < _globals(doc):
+        return ABSENT
+    if _backhauled_off_cloud(new) > _backhauled_off_cloud(doc):
         return ABSENT
     return new
 

@@ -642,6 +642,18 @@ ENGINE_CHECKS: Mapping[tuple[type[BaseModel], str], tuple[Check, ...]] = (
                     refused_if_stated=True,
                 ),
             ),
+            **{
+                (QosRuleAction, wire): (
+                    Check(
+                        checks.backhaul_edges_on_cloud_action_only.__name__,
+                        checks.backhaul_edges_on_cloud_action_only,
+                    ),
+                )
+                for wire in (
+                    "edge_to_edge_route_action",
+                    "edge_to_data_center_route_action",
+                )
+            },
             (BgpNeighbor, "max_hop"): (
                 Check("invalid_bgp_max_hop", checks.invalid_bgp_max_hop),
             ),
