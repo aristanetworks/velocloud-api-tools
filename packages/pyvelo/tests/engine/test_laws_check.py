@@ -128,7 +128,7 @@ def test_s1_edits_applied_by_the_vco_are_all_held(
     module: str, layer: Layer, rules: Rules, data: st.DataObject
 ) -> None:
     root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
-    raw, wanted = data.draw(raw_and_edits(root))
+    raw, wanted = data.draw(raw_and_edits(root, layer=layer))
     edits = diff(root, raw, wanted, scope, rules)
     assume(not _renames_segments(edits))
     sent = apply(root, edits, raw, scope)
@@ -148,7 +148,7 @@ def test_s1_an_edit_left_out_of_stored_is_lost(
     module: str, layer: Layer, data: st.DataObject
 ) -> None:
     root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
-    raw, wanted = data.draw(raw_and_edits(root))
+    raw, wanted = data.draw(raw_and_edits(root, layer=layer))
     edits = diff(root, raw, wanted, scope)
     sent = apply(root, edits, raw, scope)
     droppable: list[tuple[int, Json]] = []

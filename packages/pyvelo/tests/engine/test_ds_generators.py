@@ -11,10 +11,9 @@ from pyvelo.engine.document import Context, document, target
 from pyvelo.engine.json import ABSENT, Json, Value, is_dict, is_list
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
-from pyvelo.engine.validate import Sets, violations
+from pyvelo.engine.validate import violations
 
 from .ds_typical import (
-    SelectorCase,
     device_settings_cases,
     ds_typical,
     inactive_places,
@@ -28,6 +27,7 @@ from .ds_typical import (
 from .laws import judged
 from .strategies import (
     PROPERTY_SETTINGS,
+    UI_SHARE,
     _drifted,  # pyright: ignore[reportPrivateUsage]
     strip_secrets,
 )
@@ -130,21 +130,20 @@ def _scope(layer: Layer) -> Scope:
     return Scope(layer, "deviceSettings")
 
 
-@given(device_settings_cases())
+@given(st.data())
 @PROPERTY_SETTINGS
-def test_v1_every_drawn_device_settings_value_is_valid(
-    case: tuple[Layer, Json, Sets],
-) -> None:
-    layer, value, sets = case
+def test_v1_every_drawn_device_settings_value_is_valid(data: st.DataObject) -> None:
+    layer, value, sets = data.draw(device_settings_cases(UI_SHARE))
     judged()
     edge = layer == "edge"
     found = violations(DS, value, _scope(layer), sets, stored=ABSENT, complete=edge)
     assert found == ()
 
 
-@given(selector_cases())
+@given(st.data())
 @PROPERTY_SETTINGS
-def test_v1_holds_for_drawn_selectors(case: SelectorCase) -> None:
+def test_v1_holds_for_drawn_selectors(data: st.DataObject) -> None:
+    case = data.draw(selector_cases(UI_SHARE))
     event("names a member" if case.named else "sentinels only")
     judged()
     modules = case.modules
@@ -168,12 +167,12 @@ def _fixed_part(route: Json) -> Json:
     return {k: v for k, v in route.items() if k not in EDITABLE}
 
 
-@given(device_settings_cases(), st.data())
+@given(st.data())
 @PROPERTY_SETTINGS
 def test_v3_a_document_changes_only_the_editable_fields_of_nsd_routes(
-    case: tuple[Layer, Json, Sets], data: st.DataObject
+    data: st.DataObject,
 ) -> None:
-    layer, value, sets = case
+    layer, value, sets = data.draw(device_settings_cases(UI_SHARE))
     scope = _scope(layer)
     s = strip_secrets(DS, value)
     t = nsd_edited(data.draw(st.randoms(use_true_random=False)), s)
@@ -191,12 +190,10 @@ def test_v3_a_document_changes_only_the_editable_fields_of_nsd_routes(
     assert [v for v in found if v.rule in FIXED] == []
 
 
-@given(device_settings_cases(), st.data())
+@given(st.data())
 @PROPERTY_SETTINGS
-def test_v2_an_inactive_field_changes_no_violation(
-    case: tuple[Layer, Json, Sets], data: st.DataObject
-) -> None:
-    layer, value, sets = case
+def test_v2_an_inactive_field_changes_no_violation(data: st.DataObject) -> None:
+    layer, value, sets = data.draw(device_settings_cases(UI_SHARE))
     scope = _scope(layer)
     places = inactive_places(DS, value, scope)
     if not places:

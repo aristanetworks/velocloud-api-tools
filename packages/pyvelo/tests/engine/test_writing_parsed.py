@@ -492,7 +492,7 @@ def test_a_write_from_a_shared_value_is_the_write_from_a_copied_one(
     module: str, layer: Layer, data: st.DataObject
 ) -> None:
     root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
-    stored = data.draw(documents(root))
+    stored = data.draw(documents(root, layer))
     after = data.draw(edited(root, stored))
     shared = _written(root, stored, after, scope)
     with pytest.MonkeyPatch.context() as patch:

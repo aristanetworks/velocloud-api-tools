@@ -68,7 +68,7 @@ def saves(draw: st.DrawFn) -> Save:
         if layer == "profile" and module in EDGE_ONLY:
             continue
         root = schema_of(MODULE_ROOTS[module])
-        raw, wanted = draw(raw_and_edits(root))
+        raw, wanted = draw(raw_and_edits(root, layer=layer))
         present = module == "WAN" or draw(st.booleans())
         stored[module] = strip_secrets(root, raw) if present else None
         documents[module] = referenced_secrets(

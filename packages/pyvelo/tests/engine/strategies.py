@@ -109,6 +109,7 @@ from pyvelo.engine.templates import (
     templated,
 )
 from pyvelo.engine.text import KeyScalar
+from ui_bases import ui_module
 
 from .backhaul_support import GW, VE, nsd_rule_parts, route_config
 from .chooser import Chooser, chance
@@ -310,6 +311,41 @@ def values(node: Node, *, max_depth: int = 6) -> st.SearchStrategy[Json]:
     )
 
 
+UI_SHARE: Final = float(os.environ.get("PYVELO_UI_SHARE", "0.2"))
+_BASE_MODULES: Final = {"QOS": "rules", "firewall": "outbound"}
+
+
+def _rule_subset(rng: Chooser, items: list[Json]) -> list[Json]:
+    return [item for item in items if chance(rng, 0.5)]
+
+
+def base_module(root: Object, rng: Chooser, layer: Layer | None) -> Json | None:
+    module = next(
+        (m for m in _BASE_MODULES if schema_of(MODULE_ROOTS[m]) is root), None
+    )
+    if module is None or layer is None or not chance(rng, UI_SHARE):
+        return None
+    doc = cast(
+        "dict[str, Json]",
+        ui_module(
+            module,
+            layer=layer,
+            family=rng.choice(("edge6X0", "virtual", "edge7105g")),
+        ),
+    )
+    entries = cast("list[dict[str, Json]]", doc["segments"])
+    doc["segments"] = [entries[0], *(e for e in entries[1:] if chance(rng, 0.5))]
+    for entry in cast("list[dict[str, Json]]", doc["segments"]):
+        items = entry.get(_BASE_MODULES[module])
+        if is_list(items):
+            entry[_BASE_MODULES[module]] = _rule_subset(rng, items)
+    for key in ("inbound", "inboundV6"):
+        items = doc.get(key)
+        if is_list(items):
+            doc[key] = _rule_subset(rng, items)
+    return edit(root, doc, rng) if chance(rng, 0.5) else doc
+
+
 def drawn(
     root: Object,
     rng: Chooser,
@@ -318,8 +354,11 @@ def drawn(
     layer: Layer | None = None,
     profile: Value = ABSENT,
 ) -> Json:
-    found = typical_document(root, rng, layer)
+    found = typical_document(root, rng, layer, 0.0 if layer is None else UI_SHARE)
     if found is None:
+        found = base_module(root, rng, layer)
+        if found is not None:
+            return found
         raw = generate(root, rng, max_depth=max_depth, extras=True)
         found = stored_sections(
             root, typical_parts(root, raw), layer or "edge", profile
@@ -341,16 +380,18 @@ def edited(root: Object, doc: Json) -> st.SearchStrategy[Json]:
     return st.randoms(use_true_random=False).map(lambda rng: edit(root, doc, rng))
 
 
-def _document_and_edit(root: Object, rng: Chooser, max_depth: int) -> tuple[Json, Json]:
-    doc = drawn(root, rng, max_depth=max_depth)
+def _document_and_edit(
+    root: Object, rng: Chooser, max_depth: int, layer: Layer | None
+) -> tuple[Json, Json]:
+    doc = drawn(root, rng, max_depth=max_depth, layer=layer)
     return doc, edit(root, doc, rng)
 
 
 def documents_and_edits(
-    root: Object, *, max_depth: int = 6
+    root: Object, *, max_depth: int = 6, layer: Layer | None = None
 ) -> st.SearchStrategy[tuple[Json, Json]]:
     return st.randoms(use_true_random=False).map(
-        lambda rng: _document_and_edit(root, rng, max_depth)
+        lambda rng: _document_and_edit(root, rng, max_depth, layer)
     )
 
 
@@ -385,18 +426,20 @@ def _with_segment_ids(raw: Json) -> Json:
     return {**raw, "segments": [_with_segment_id(i, e) for i, e in enumerate(held)]}
 
 
-def _raw_and_edit(root: Object, rng: Chooser, max_depth: int) -> tuple[Json, Json]:
-    raw = drawn(root, rng, max_depth=max_depth)
+def _raw_and_edit(
+    root: Object, rng: Chooser, max_depth: int, layer: Layer | None
+) -> tuple[Json, Json]:
+    raw = drawn(root, rng, max_depth=max_depth, layer=layer)
     if any(root is held for held in _SEGMENT_ROOTS):
         raw = _with_segment_ids(raw)
     return raw, typical_parts(root, edit(root, strip_extras(raw), rng))
 
 
 def raw_and_edits(
-    root: Object, *, max_depth: int = 6
+    root: Object, *, max_depth: int = 6, layer: Layer | None = None
 ) -> st.SearchStrategy[tuple[Json, Json]]:
     return st.randoms(use_true_random=False).map(
-        lambda rng: _raw_and_edit(root, rng, max_depth)
+        lambda rng: _raw_and_edit(root, rng, max_depth, layer)
     )
 
 
