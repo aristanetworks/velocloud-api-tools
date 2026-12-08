@@ -1,4 +1,4 @@
-from typing import Final, cast
+from typing import Final, Literal, cast
 
 import pytest
 import ui_bases
@@ -29,6 +29,7 @@ from pyvelo.engine.records import FLAG_CONTRADICTS
 from pyvelo.engine.schema import (
     Field,
     List,
+    Map,
     Node,
     Object,
     node_objects,
@@ -49,15 +50,22 @@ def routed_interface_fields() -> tuple[Object, str, Field]:
     return obj, flag.wire, sibling
 
 
-def _seg(**sections: Json) -> dict[str, Json]:
+type _Layer = Literal["profile", "edge"]
+_MODEL: Final = "edge6X0"
+
+
+def _seg(layer: _Layer = "edge", **sections: Json) -> dict[str, Json]:
     descriptor = {"segmentId": 0, "name": "S0", "type": "REGULAR"}
-    entry = ui_bases.ui_segment_entry("deviceSettings", descriptor, layer="edge")
+    entry = ui_bases.ui_segment_entry("deviceSettings", descriptor, layer=layer)
     entry.update(sections)
     return entry
 
 
-def _ds(**root: Json) -> Json:
-    data = ui_bases.ui_module("deviceSettings", [_seg()], layer="edge")
+def _ds(layer: _Layer = "edge", **root: Json) -> Json:
+    data = ui_bases.ui_module("deviceSettings", [_seg(layer)], layer=layer)
+    if layer == "profile" and "routedInterfaces" in root:
+        root = dict(root)
+        data["models"][_MODEL]["routedInterfaces"] = root.pop("routedInterfaces")
     for key, value in root.items():
         held = data.get(key)
         if isinstance(held, dict) and isinstance(value, dict):
@@ -107,84 +115,115 @@ _NAT_RULE: Final[Json] = {
 type _Marker = tuple[Json, tuple[str, ...], dict[str, Json], tuple[str | int, ...]]
 
 
-def _section(wire: str, held: dict[str, Json], change: dict[str, Json]) -> _Marker:
-    stored: Json = _ds(segments=[_seg(**{wire: {**held, "override": False}})])
+def _section(
+    layer: _Layer, wire: str, held: dict[str, Json], change: dict[str, Json]
+) -> _Marker:
+    seg = _seg(layer, **{wire: {**held, "override": False}})
+    stored: Json = _ds(layer, segments=[seg])
     return stored, ("segments", "S0", wire), change, ("segments", 0, wire)
 
 
 def _in_network(
-    keys: tuple[str, ...], held: dict[str, Json], change: dict[str, Json]
+    layer: _Layer, keys: tuple[str, ...], held: dict[str, Json], change: dict[str, Json]
 ) -> _Marker:
     inner = cast("Json", {**held, "override": False})
     network = cast("dict[str, Json]", _nest(keys, inner) if keys else inner)
-    stored = _ds(lan={"networks": [_network(**network)]})
+    stored = _ds(layer, lan={"networks": [_network(**network)]})
     where = ("lan", "networks", 0, *keys)
     return stored, ("lan", "networks", "v1", *keys), change, where
 
 
-MARKERS: Final[dict[str, _Marker]] = {
-    "ntp": (
-        _ds(ntp={"enabled": False, "override": False}),
-        ("ntp",),
-        {"enabled": True},
-        ("ntp",),
-    ),
-    "ntpServer": (
-        _ds(ntpServer={"enabled": False, "override": False}),
-        ("ntpServer",),
-        {"enabled": True},
-        ("ntpServer",),
-    ),
-    "lan.managementTraffic": (
-        _ds(lan={"managementTraffic": {"sourceInterface": "GE1", "override": False}}),
-        ("lan", "managementTraffic"),
-        {"source_interface": "GE2"},
-        ("lan", "managementTraffic"),
-    ),
-    "lan.interfaces wired": (
-        _ds(
-            lan={"interfaces": [{"name": "GE1", "disabled": False, "override": False}]}
+def _markers(layer: _Layer) -> dict[str, _Marker]:
+    return {
+        "ntp": (
+            _ds(layer, ntp={"enabled": False, "override": False}),
+            ("ntp",),
+            {"enabled": True},
+            ("ntp",),
         ),
-        ("lan", "interfaces", "GE1"),
-        {"disabled": True},
-        ("lan", "interfaces", 0),
-    ),
-    "lan.interfaces wireless": (
-        _ds(
-            lan={
-                "interfaces": [{"name": "WLAN1", "disabled": False, "override": False}]
-            }
+        "ntpServer": (
+            _ds(layer, ntpServer={"enabled": False, "override": False}),
+            ("ntpServer",),
+            {"enabled": True},
+            ("ntpServer",),
         ),
-        ("lan", "interfaces", "WLAN1"),
-        {"disabled": True},
-        ("lan", "interfaces", 0),
-    ),
-    "lan.networks": _in_network((), {"advertise": False}, {"advertise": True}),
-    "lan.networks.dhcp": _in_network(("dhcp",), {"enabled": False}, {"enabled": True}),
-    "lan.networks.ospf": _in_network(("ospf",), {"enabled": False}, {"enabled": True}),
-    "lan.networks.v6Detail": _in_network(
-        ("v6Detail",), {"advertise": False}, {"advertise": True}
-    ),
-    "lan.networks.v6Detail.ospf": _in_network(
-        ("v6Detail", "ospf"), {"enabled": False}, {"enabled": True}
-    ),
-    "segments.bfd": _section("bfd", {"enabled": False}, {"enabled": True}),
-    "segments.nat": _section("nat", {"rules": []}, {"rules": [_NAT_RULE]}),
-    "segments.dns": _section(
-        "dns", {"sourceInterface": "GE1"}, {"source_interface": "GE2"}
-    ),
-    "segments.syslog": _section("syslog", {"enabled": False}, {"enabled": True}),
-    "segments.netflow": _section("netflow", {"version": 10}, {"version": 9}),
-    "segments.ecmp": _section(
-        "ecmp", {"enabledForNSD": False}, {"enabled_for_nsd": True}
-    ),
-    "segments.multicast": _section("multicast", {"enabled": False}, {"enabled": True}),
-    "segments.handOffGateways": _section(
-        "handOffGateways", {"autoSelect": False}, {"auto_select": True}
-    ),
-    "segments.css": _section("css", {"enabled": False}, {"enabled": True}),
-    "segments.bgp": _section("bgp", {"enabled": False}, {"enabled": True}),
-}
+        "lan.managementTraffic": (
+            _ds(
+                layer,
+                lan={
+                    "managementTraffic": {"sourceInterface": "GE1", "override": False}
+                },
+            ),
+            ("lan", "managementTraffic"),
+            {"source_interface": "GE2"},
+            ("lan", "managementTraffic"),
+        ),
+        "lan.interfaces wired": (
+            _ds(
+                layer,
+                lan={
+                    "interfaces": [
+                        {"name": "GE1", "disabled": False, "override": False}
+                    ]
+                },
+            ),
+            ("lan", "interfaces", "GE1"),
+            {"disabled": True},
+            ("lan", "interfaces", 0),
+        ),
+        "lan.interfaces wireless": (
+            _ds(
+                layer,
+                lan={
+                    "interfaces": [
+                        {"name": "WLAN1", "disabled": False, "override": False}
+                    ]
+                },
+            ),
+            ("lan", "interfaces", "WLAN1"),
+            {"disabled": True},
+            ("lan", "interfaces", 0),
+        ),
+        "lan.networks": _in_network(
+            layer, (), {"advertise": False}, {"advertise": True}
+        ),
+        "lan.networks.dhcp": _in_network(
+            layer, ("dhcp",), {"enabled": False}, {"enabled": True}
+        ),
+        "lan.networks.ospf": _in_network(
+            layer, ("ospf",), {"enabled": False}, {"enabled": True}
+        ),
+        "lan.networks.v6Detail": _in_network(
+            layer, ("v6Detail",), {"advertise": False}, {"advertise": True}
+        ),
+        "lan.networks.v6Detail.ospf": _in_network(
+            layer, ("v6Detail", "ospf"), {"enabled": False}, {"enabled": True}
+        ),
+        "segments.bfd": _section(layer, "bfd", {"enabled": False}, {"enabled": True}),
+        "segments.nat": _section(layer, "nat", {"rules": []}, {"rules": [_NAT_RULE]}),
+        "segments.dns": _section(
+            layer, "dns", {"sourceInterface": "GE1"}, {"source_interface": "GE2"}
+        ),
+        "segments.syslog": _section(
+            layer, "syslog", {"enabled": False}, {"enabled": True}
+        ),
+        "segments.netflow": _section(layer, "netflow", {"version": 10}, {"version": 9}),
+        "segments.ecmp": _section(
+            layer, "ecmp", {"enabledForNSD": False}, {"enabled_for_nsd": True}
+        ),
+        "segments.multicast": _section(
+            layer, "multicast", {"enabled": False}, {"enabled": True}
+        ),
+        "segments.handOffGateways": _section(
+            layer, "handOffGateways", {"autoSelect": False}, {"auto_select": True}
+        ),
+        "segments.css": _section(layer, "css", {"enabled": False}, {"enabled": True}),
+        "segments.bgp": _section(layer, "bgp", {"enabled": False}, {"enabled": True}),
+    }
+
+
+MARKERS: Final = _markers("edge")
+PROFILE_MARKERS: Final = _markers("profile")
 
 
 def _read_and_apply(
@@ -219,7 +258,7 @@ def test_an_edge_document_restating_the_object_leaves_the_marker(marker: str) ->
 @pytest.mark.parametrize("layer", ["edge", "profile"])
 @pytest.mark.parametrize("marker", MARKERS)
 def test_a_stated_marker_is_refused(marker: str, layer: Layer) -> None:
-    stored, keys, change, _ = MARKERS[marker]
+    stored, keys, change, _ = _markers(layer)[marker]
     scope = Scope(layer=layer, module="deviceSettings")
     doc = _nest(keys, {**change, "override": True})
     with pytest.raises(DocumentError) as raised:
@@ -229,7 +268,7 @@ def test_a_stated_marker_is_refused(marker: str, layer: Layer) -> None:
 
 
 def test_a_profile_change_sets_no_marker() -> None:
-    stored, keys, change, _ = MARKERS["lan.networks"]
+    stored, keys, change, _ = PROFILE_MARKERS["lan.networks"]
     edits, _ = _read_and_apply(stored, _nest(keys, change), PROFILE_DS)
     assert edits != ()
     assert _flag_sets(edits) == []
@@ -266,8 +305,13 @@ def test_a_change_under_a_nested_marker_sets_both_markers() -> None:
     assert len(_flag_sets(edits)) == 2
 
 
-def _routed(**held: Json) -> dict[str, Json]:
-    return {**ui_bases.ui_routed("GE3"), "segmentId": -1, "advertise": False, **held}
+def _routed(layer: _Layer = "edge", **held: Json) -> dict[str, Json]:
+    if layer == "profile":
+        models = ui_bases.ui_module("deviceSettings")["models"]
+        (row,) = [r for r in models[_MODEL]["routedInterfaces"] if r["name"] == "GE3"]
+    else:
+        row = ui_bases.ui_routed("GE3")
+    return {**row, "segmentId": -1, "advertise": False, **held}
 
 
 def _sub(**held: Json) -> dict[str, Json]:
@@ -284,36 +328,42 @@ def _sub(**held: Json) -> dict[str, Json]:
 type _Selector = tuple[Json, tuple[str, ...], dict[str, Json], dict[str, Json]]
 
 
-def _selector_stored(*, flag: bool) -> dict[str, _Selector]:
-    ge = _routed(addressing={"cidrIp": "10.0.0.1"}, override=flag)
+def _selector_stored(*, flag: bool, layer: _Layer = "edge") -> dict[str, _Selector]:
+    ge = _routed(layer, addressing={"cidrIp": "10.0.0.1"}, override=flag)
     sub = _sub(override=flag)
     return {
         "routed parent": (
-            _ds(routedInterfaces=[ge]),
+            _ds(layer, routedInterfaces=[ge]),
             ("routedInterfaces", "GE3"),
             {"advertise": True},
             {"addressing": {"cidr_ip": "10.0.0.2"}},
         ),
         "routed subinterface": (
-            _ds(routedInterfaces=[_routed(override=True, subinterfaces=[sub])]),
+            _ds(
+                layer,
+                routedInterfaces=[_routed(layer, override=True, subinterfaces=[sub])],
+            ),
             ("routedInterfaces", "GE3", "subinterfaces", "1"),
             {"advertise": True},
             {"disabled": True},
         ),
         "lan.visibility": (
-            _ds(lan={"visibility": {"mode": "IP", "override": flag}}),
+            _ds(layer, lan={"visibility": {"mode": "IP", "override": flag}}),
             ("lan", "visibility"),
             {"mode": "MAC"},
             {},
         ),
         "segments.edgeDirect": (
-            _ds(segments=[_seg(edgeDirect={"enabled": False, "override": flag})]),
+            _ds(
+                layer,
+                segments=[_seg(layer, edgeDirect={"enabled": False, "override": flag})],
+            ),
             ("segments", "S0", "edgeDirect"),
             {"enabled": True},
             {},
         ),
         "zscaler.config": (
-            _ds(zscaler={"config": {"enabled": False, "override": flag}}),
+            _ds(layer, zscaler={"config": {"enabled": False, "override": flag}}),
             ("zscaler", "config"),
             {"enabled": True},
             {},
@@ -376,7 +426,7 @@ def test_a_selector_stated_false_beside_a_change_is_refused(selector: str) -> No
 
 def test_a_subinterface_added_to_an_inherited_parent_leaves_the_parent_flag() -> None:
     stored = _ds(routedInterfaces=[_routed(override=False)])
-    profile = _ds(routedInterfaces=[_routed()])
+    profile = _ds("profile", routedInterfaces=[_routed("profile")])
     sub = {**_sub(), "_op": "add"}
     doc: Json = {"routedInterfaces": {"GE3": {"subinterfaces": {"1": sub}}}}
     edits, saved = _read_and_apply(stored, doc, profile=profile)
@@ -397,7 +447,9 @@ def _replaced_parent(**sub: Json) -> tuple[Json, Json, Json]:
     stored = _ds(
         routedInterfaces=[_routed(override=True, subinterfaces=[_sub(override=False)])]
     )
-    profile = _ds(routedInterfaces=[_routed(subinterfaces=[_sub()])])
+    profile = _ds(
+        "profile", routedInterfaces=[_routed("profile", subinterfaces=[_sub()])]
+    )
     body = {"_op": "replace", **_routed(subinterfaces=[_sub(**sub)])}
     return stored, profile, {"routedInterfaces": {"GE3": body}}
 
@@ -506,7 +558,7 @@ def test_an_added_edge_item_is_created_with_its_flag_on() -> None:
 
 
 def test_a_profile_segment_given_bgp_sends_only_what_is_stated() -> None:
-    seg0 = _seg()
+    seg0 = _seg("profile")
     seg1: Json = {"segment": {"segmentId": 1, "name": "S1", "type": "REGULAR"}}
     stored: Json = {"segments": [seg0, seg1]}
     doc: Json = {"segments": [{"segment": {"name": "S1"}, "bgp": {"enabled": False}}]}
@@ -686,8 +738,7 @@ def test_an_exact_object_that_drops_a_compared_field_changes_it(layer: Layer) ->
     assert any(e.path == at for e in edits)
 
 
-def _exported_at(exported: Json, where: tuple[str | int, ...]) -> Json:
-    node: Node = DS
+def _exported_at(exported: Json, where: tuple[str | int, ...], node: Node = DS) -> Json:
     for step in where:
         if isinstance(step, int):
             assert isinstance(exported, list)
@@ -703,7 +754,7 @@ def _exported_at(exported: Json, where: tuple[str | int, ...]) -> Json:
 @pytest.mark.parametrize("layer", ["edge", "profile"])
 @pytest.mark.parametrize("marker", MARKERS)
 def test_an_export_holds_no_marker(marker: str, layer: Layer) -> None:
-    stored, _, _, where = MARKERS[marker]
+    stored, _, _, where = _markers(layer)[marker]
     exported = named(DS, stored, Scope(layer=layer, module="deviceSettings"))
     held = _exported_at(exported, where)
     assert is_dict(held)
@@ -721,15 +772,25 @@ SELECTOR_AT: Final[dict[str, tuple[str | int, ...]]] = {
 
 @pytest.mark.parametrize("selector", SELECTORS)
 def test_a_profile_export_holds_the_selector(selector: str) -> None:
-    stored, _, _, _ = _selector_stored(flag=True)[selector]
-    held = _exported_at(named(DS, stored, PROFILE_DS), SELECTOR_AT[selector])
+    stored, _, _, _ = _selector_stored(flag=True, layer="profile")[selector]
+    exported = named(DS, stored, PROFILE_DS)
+    where = SELECTOR_AT[selector]
+    if where[0] == "routedInterfaces":
+        models = DS.field("models").node
+        assert isinstance(models, Map)
+        assert is_dict(exported)
+        block = exported["models"]
+        assert is_dict(block)
+        held = _exported_at(block[_MODEL], where, models.value)
+    else:
+        held = _exported_at(exported, where)
     assert is_dict(held)
     assert "override" in held
 
 
 @pytest.mark.parametrize("marker", MARKERS)
 def test_a_profile_export_read_back_plans_nothing(marker: str) -> None:
-    stored, _, _, _ = MARKERS[marker]
+    stored, _, _, _ = PROFILE_MARKERS[marker]
     exported = named(DS, stored, PROFILE_DS)
     reading = read_document(DS, exported, stored, ctx=Context(PROFILE_DS))
     assert plan_edits(DS, stored, reading, PROFILE_DS) == ()
@@ -737,7 +798,7 @@ def test_a_profile_export_read_back_plans_nothing(marker: str) -> None:
 
 @pytest.mark.parametrize("selector", SELECTORS)
 def test_a_profile_export_of_a_selector_read_back_plans_nothing(selector: str) -> None:
-    stored, _, _, _ = _selector_stored(flag=False)[selector]
+    stored, _, _, _ = _selector_stored(flag=False, layer="profile")[selector]
     exported = named(DS, stored, PROFILE_DS)
     reading = read_document(DS, exported, stored, ctx=Context(PROFILE_DS))
     assert plan_edits(DS, stored, reading, PROFILE_DS) == ()
