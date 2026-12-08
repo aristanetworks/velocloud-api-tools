@@ -770,6 +770,43 @@ RULES: Final = (
         "netflow_enabled_needs_collector",
     ),
     RuleCase(
+        "dhcp_server_on_without_a_pool",
+        _ds(routedInterfaces=[_routed(dhcpServer={"enabled": False})]),
+        _set("routedInterfaces", 0, "dhcpServer", "enabled", value=True),
+        "routedInterfaces[GE3].dhcpServer.enabled",
+        "dhcp_server_enabled_needs_pool",
+        "edge",
+    ),
+    RuleCase(
+        "subinterface_dhcp_server_on_without_a_pool",
+        _ds(
+            routedInterfaces=[
+                _routed(
+                    subinterfaces=[
+                        {
+                            "subinterfaceId": 10,
+                            "segmentId": 0,
+                            "subinterfaceType": "SUB_INTERFACE",
+                            "dhcpServer": {"enabled": False},
+                        }
+                    ]
+                )
+            ]
+        ),
+        _set(
+            "routedInterfaces",
+            0,
+            "subinterfaces",
+            0,
+            "dhcpServer",
+            "enabled",
+            value=True,
+        ),
+        "routedInterfaces[GE3].subinterfaces[10].dhcpServer.enabled",
+        "dhcp_server_enabled_needs_pool",
+        "edge",
+    ),
+    RuleCase(
         "ntp_md5_without_keys",
         _ds(ntpServer={"enabled": True, "authentication": "NONE", "keys": []}),
         _set("ntpServer", "authentication", value="MD5"),

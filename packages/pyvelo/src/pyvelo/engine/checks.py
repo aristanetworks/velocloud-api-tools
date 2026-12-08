@@ -310,6 +310,19 @@ def netflow_enabled_needs_collector(netflow: Json) -> Broken:
     return (("netflow_enabled_needs_collector", {}),)
 
 
+def dhcp_server_enabled_needs_pool(server: Json) -> Broken:
+    if _held(server, "enabled") is not True:
+        return ()
+    count = _held(server, "numDhcpAddr")
+    if _held(server, "baseDhcpAddr") != "" and count not in (None, 0):
+        return ()
+    why = (
+        "an interface's DHCP server would be turned on with no address pool;"
+        " state baseDhcpAddr and numDhcpAddr"
+    )
+    return (("dhcp_server_enabled_needs_pool", {"why": why}),)
+
+
 def css_enabled_needs_provider(css: Json) -> Broken:
     provider = _held(css, "provider")
     logical = (

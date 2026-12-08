@@ -2,6 +2,7 @@ from typing import Final, cast
 
 import pytest
 from pyvelo.client.models.configuration.profile_segments import module_template_value
+from pyvelo.engine.configuration import judge_save
 from pyvelo.engine.document import Context, plan_edits, read_document
 from pyvelo.engine.export import named
 from pyvelo.engine.json import Json
@@ -143,3 +144,83 @@ def test_a_dns_provider_stored_as_an_empty_list_is_repaired_to_its_ref(
     document = named(DS, reading.value, DS_PROFILE)
     again = read_document(DS, document, reading.value, ctx=Context(DS_PROFILE))
     assert plan_edits(DS, reading.value, again, DS_PROFILE) == ()
+
+
+DS_EDGE: Final = Scope("edge", "deviceSettings")
+DHCP_OFF: Final[dict[str, Json]] = {
+    "baseDhcpAddr": "",
+    "enabled": False,
+    "leaseTimeSeconds": 3600,
+    "numDhcpAddr": 0,
+    "options": [],
+    "staticReserved": 10,
+}
+POOL: Final[dict[str, Json]] = {"baseDhcpAddr": 13, "numDhcpAddr": 10}
+
+
+def _routed(dhcp: dict[str, Json] | None = None) -> dict[str, Json]:
+    routed: dict[str, Json] = {"name": "GE3", "segmentId": 0, "override": True}
+    if dhcp is not None:
+        routed["dhcpServer"] = dhcp
+    return {"segments": [{"segment": GLOBAL}], "routedInterfaces": [routed]}
+
+
+def _dhcp_of(value: Json) -> Json:
+    held = cast("dict[str, list[dict[str, Json]]]", value)
+    return held["routedInterfaces"][0].get("dhcpServer")
+
+
+def _judged(stored: Json, end: Json) -> set[tuple[str, str]]:
+    found = judge_save("edge", {"deviceSettings": stored}, {"deviceSettings": end})
+    return {(f.rule, f.severity) for f in found}
+
+
+def test_a_complete_document_leaving_out_a_dhcp_server_reads_it_disabled() -> None:
+    stored = _routed({**DHCP_OFF, **POOL, "enabled": True})
+    document = cast("dict[str, list[dict[str, Json]]]", named(DS, stored, DS_EDGE))
+    del document["routed_interfaces"][0]["dhcp_server"]
+    reading = read_document(DS, cast("Json", document), stored, ctx=Context(DS_EDGE))
+    assert _dhcp_of(reading.value) == DHCP_OFF
+
+
+def test_a_stored_disabled_dhcp_server_exports_to_absent_and_plans_nothing() -> None:
+    stored = _routed(DHCP_OFF)
+    document = cast("dict[str, list[dict[str, Json]]]", named(DS, stored, DS_EDGE))
+    assert "dhcp_server" not in document["routed_interfaces"][0]
+    reading = read_document(DS, cast("Json", document), stored, ctx=Context(DS_EDGE))
+    assert plan_edits(DS, stored, reading, DS_EDGE) == ()
+
+
+@pytest.mark.parametrize("stored_dhcp", [None, DHCP_OFF], ids=["absent", "disabled"])
+def test_turning_a_dhcp_server_on_without_a_pool_is_refused(
+    stored_dhcp: dict[str, Json] | None,
+) -> None:
+    stored = _routed(stored_dhcp)
+    document: Json = {
+        "routedInterfaces": [{"name": "GE3", "dhcpServer": {"enabled": True}}]
+    }
+    reading = read_document(DS, document, stored, ctx=Context(DS_EDGE))
+    assert _judged(stored, reading.value) == {
+        ("dhcp_server_enabled_needs_pool", "refusal")
+    }
+
+
+def test_turning_a_dhcp_server_on_with_a_pool_is_valid() -> None:
+    stored = _routed(DHCP_OFF)
+    turned: Json = {"enabled": True, **POOL}
+    document: Json = {"routedInterfaces": [{"name": "GE3", "dhcpServer": turned}]}
+    reading = read_document(DS, document, stored, ctx=Context(DS_EDGE))
+    assert _judged(stored, reading.value) == set()
+
+
+def test_an_edit_leaving_a_stored_enabled_empty_dhcp_server_on_refuses_nothing() -> (
+    None
+):
+    stored = _routed({**DHCP_OFF, "enabled": True})
+    lease: Json = {"leaseTimeSeconds": 7200}
+    document: Json = {"routedInterfaces": [{"name": "GE3", "dhcpServer": lease}]}
+    reading = read_document(DS, document, stored, ctx=Context(DS_EDGE))
+    assert _dhcp_of(reading.value) == {**DHCP_OFF, "enabled": True, **lease}
+    assert _judged(stored, reading.value) == {
+        ("dhcp_server_enabled_needs_pool", "warning")
+    }

@@ -50,6 +50,7 @@ from pyvelo.client.models.configuration.device_settings import (
     NetflowCollector,
     NetflowCollectorFilter,
     RoutedInterfaceAddressingV6,
+    RoutedInterfaceDhcpServer,
     SegmentVpn,
 )
 from pyvelo.client.models.configuration.device_settings.lan import (
@@ -618,6 +619,10 @@ ENGINE_CHECKS: Mapping[tuple[type[BaseModel], str], tuple[Check, ...]] = (
                     ((NsdVcgRoute, "advertise"), checks.zero_route_not_advertised),
                     ((LanWiredInterface, "vlan_ids"), checks.access_port_one_vlan),
                     ((SegmentCss, "enabled"), checks.css_enabled_needs_provider),
+                    (
+                        (RoutedInterfaceDhcpServer, "enabled"),
+                        checks.dhcp_server_enabled_needs_pool,
+                    ),
                     (
                         (DeviceSettingsData, "segments"),
                         checks.radius_needs_global_authentication,
