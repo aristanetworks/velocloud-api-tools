@@ -306,7 +306,8 @@ def test_shared_segments_of_fifty_segments_take_under_50_ms() -> None:
 
     (edits, findings), took = fastest(lambda: shared_segments(edited, stored, PROFILE))
 
-    assert findings == ()
+    assert {f.rule for f in findings} == {"shared_segment_added"}
+    assert len(findings) == 50
     assert len(edits[QOS]) == 50
     assert took < 0.05
 
