@@ -105,6 +105,16 @@ def test_a_pin_below_a_value_that_reads_the_same_is_still_written() -> None:
     }
 
 
+def test_a_child_lacking_a_key_its_default_holds_is_exported_not_trimmed() -> None:
+    held: Json = {"enabled": False, "portNumber": 80}
+    stored: Json = {"services": {"loggingEnabled": True, "localUi": held}}
+    document = cast("dict[str, dict[str, Json]]", named(FW, stored, PROFILE))
+    assert document["services"]["local_ui"] == {"enabled": False, "port_number": 80}
+    elsewhere: Json = {"services": {"loggingEnabled": True}}
+    reading = read_document(FW, document, elsewhere, ctx=Context(PROFILE))
+    assert reading.value == stored
+
+
 DS: Final = schema_of(MODULE_ROOTS["deviceSettings"])
 DS_PROFILE: Final = Scope("profile", "deviceSettings")
 GLOBAL: Final[Json] = {"segmentId": 0, "name": "Global Segment", "type": "REGULAR"}

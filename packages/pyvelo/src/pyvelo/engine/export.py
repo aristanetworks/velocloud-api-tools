@@ -16,6 +16,7 @@ from pyvelo.engine.json import (
 )
 from pyvelo.engine.names import NameLookup, name_of, names_of
 from pyvelo.engine.normalize import (
+    holds_default,
     identity_id_field,
     is_new_item_id,
     is_owned,
@@ -233,7 +234,9 @@ def _reads_the_same(
             field.held_value(within.template) if is_dict(within.template) else ABSENT
         )
         if found.kind == "value" and is_dict(found.value) and isinstance(given, Absent):
-            return _named(child, stored, walk, held, found.value) == {}
+            return _named(child, stored, walk, held, found.value) == {} and (
+                holds_default(child, stored, scope)
+            )
         return found.kind != "absent" and field.node is chosen.node and shown == {}
     return found.kind == "value" and same_json(stored, found.value)
 
