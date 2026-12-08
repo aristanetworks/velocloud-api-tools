@@ -1419,6 +1419,7 @@ def test_c8d_a_vpn_section_a_later_document_builds_adds_only_its_fixed_ref() -> 
     scope = Scope("profile", "deviceSettings")
     ctx = Context(scope)
     stored = _ds(_seg(0), _seg(1))
+    del stored["segments"][1]["vpn"]
     p: Json = {"segments": {"S1": {"ospf": {"defaultPrefixes": False}}}}
     detail: Json = {"edgeToEdgeDetail": {"encryptionProtocol": "AES_128_GCM"}}
     q: Json = {"segments": {"S1": {"vpn": detail}}}

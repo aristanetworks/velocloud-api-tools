@@ -1,7 +1,9 @@
+import copy
 from collections.abc import Callable, Mapping
-from typing import Final
+from typing import Any, Final
 
 import pytest
+import ui_bases
 from pyvelo.engine import checks, schema
 from pyvelo.engine.checks import Broken
 from pyvelo.engine.configuration import (
@@ -14,6 +16,7 @@ from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import refusals
 from pyvelo.engine.json import Json, is_dict
 from pyvelo.engine.objects import ObjectPlan
+from pyvelo.engine.places import Layer
 from pyvelo.engine.records import Context
 from pyvelo.engine.save import ConfigurationPart, plan_save
 from pyvelo.engine.schedule import Plan
@@ -82,12 +85,63 @@ def test_a_stored_composed_break_the_document_leaves_alone_is_a_warning() -> Non
     ]
 
 
-def _routed(*, overlay: str = "DISABLED", **extra: Json) -> Json:
-    return {"name": "GE1", "wanOverlay": overlay, "disabled": False, **extra}
+PORT: Final = "GE3"
+MODEL: Final = "edge6X0"
+GLOBAL_SEGMENT: Final[dict[str, Any]] = {
+    "segmentId": 0,
+    "name": "Global Segment",
+    "type": "REGULAR",
+}
 
 
-def _segment() -> Json:
-    return {"segment": {"segmentId": 0, "name": "Global Segment", "type": "REGULAR"}}
+def _merged(base: dict[str, Any], extra: Mapping[str, Json]) -> dict[str, Any]:
+    result = copy.deepcopy(base)
+    for key, value in extra.items():
+        held = result.get(key) if is_dict(result) else None
+        if is_dict(held) and is_dict(value):
+            result[key] = _merged(held, value)
+        else:
+            result[key] = value
+    return result
+
+
+def _routed(
+    name: str = PORT, *, overlay: str = "DISABLED", **extra: Json
+) -> dict[str, Any]:
+    return _merged(ui_bases.ui_routed(name), {"wanOverlay": overlay, **extra})
+
+
+def _model_routed(*, overlay: str = "DISABLED", **extra: Json) -> dict[str, Any]:
+    block = ui_bases.ui_module("deviceSettings")["models"][MODEL]
+    (row,) = (r for r in block["routedInterfaces"] if r["name"] == PORT)
+    return _merged(row, {"wanOverlay": overlay, **extra})
+
+
+def _segment(number: int = 0, **sections: Json) -> dict[str, Any]:
+    descriptor = {**GLOBAL_SEGMENT, "segmentId": number}
+    entry = ui_bases.ui_segment_entry(DS, descriptor, layer="edge")
+    return _merged(entry, sections)
+
+
+def _profile_segment(number: int = 0, **sections: Json) -> dict[str, Any]:
+    descriptor = {**GLOBAL_SEGMENT, "segmentId": number}
+    return _merged(ui_bases.ui_segment_entry(DS, descriptor), sections)
+
+
+def _settings(**root: Json) -> dict[str, Any]:
+    return _merged(ui_bases.ui_module(DS, layer="edge"), root)
+
+
+def _profile(rows: list[dict[str, Any]] | None = None, **root: Json) -> dict[str, Any]:
+    data = ui_bases.ui_module(DS)
+    if rows is not None:
+        data["models"][MODEL]["routedInterfaces"] = rows
+    return _merged(data, root)
+
+
+def _lan_port(**held: Json) -> dict[str, Any]:
+    block = ui_bases.ui_module(DS)["models"][MODEL]
+    return {**copy.deepcopy(block["lan"]["interfaces"][0]), "name": "GE1", **held}
 
 
 @pytest.mark.parametrize("planner", [plan_configuration, prepare_configuration])
@@ -97,47 +151,43 @@ def test_ha_on_a_routed_port_is_refused_naming_the_port(
     plan = planner(
         "edge",
         EDGE,
-        _units({"routedInterfaces": [_routed()]}),
-        {DS: {"ha": {"enabled": True, "interface": "GE1"}}},
+        _units(_settings(routedInterfaces=[_routed()])),
+        {DS: {"ha": {"enabled": True, "interface": PORT}}},
         Facts(),
         Context(),
     )
     (found,) = refusals(plan.findings)
     assert found.rule == "ha_on_switched_access_port"
-    assert found.data["interface"] == "GE1"
+    assert found.data["interface"] == PORT
 
 
 @pytest.mark.parametrize(
     ("port", "broken"),
     [
-        ({"name": "GE1", "type": "wired", "portMode": "access"}, False),
-        (
-            {"name": "GE1", "type": "wired", "portMode": "access", "disabled": True},
-            True,
-        ),
-        ({"name": "GE1", "type": "wired", "portMode": "access", "slave": True}, True),
-        ({"name": "GE1", "type": "wired", "portMode": "trunk"}, True),
+        (_lan_port(), False),
+        (_lan_port(disabled=True), True),
+        (_lan_port(slave=True), True),
+        (_lan_port(portMode="trunk"), True),
     ],
 )
 def test_ha_on_an_effective_switched_port(port: Json, *, broken: bool) -> None:
-    settings: Json = {
-        "lan": {"interfaces": [port]},
-        "ha": {"enabled": True, "interface": "GE1"},
-    }
+    settings = _settings(
+        lan={"interfaces": [port]}, ha={"enabled": True, "interface": "GE1"}
+    )
     plan = plan_configuration("edge", EDGE, _units(settings), {}, Facts(), Context())
     assert any(f.rule == "ha_on_switched_access_port" for f in plan.findings) is broken
 
 
 def test_disabling_the_last_wan_overlay_on_a_segment_based_edge_is_refused() -> None:
-    settings: Json = {
-        "segments": [_segment()],
-        "routedInterfaces": [_routed(overlay="AUTO_DISCOVERED")],
-    }
+    settings = _settings(
+        segments=[_segment()],
+        routedInterfaces=[_routed(overlay="AUTO_DISCOVERED")],
+    )
     plan = plan_configuration(
         "edge",
         EDGE,
         _units(settings),
-        {DS: {"routed_interfaces": {"GE1": {"wan_overlay": "DISABLED"}}}},
+        {DS: {"routed_interfaces": {PORT: {"wan_overlay": "DISABLED"}}}},
         Facts(),
         Context(),
     )
@@ -145,13 +195,16 @@ def test_disabling_the_last_wan_overlay_on_a_segment_based_edge_is_refused() -> 
 
 
 def test_an_inherited_wan_overlay_counts() -> None:
-    settings: Json = {"segments": [_segment()], "routedInterfaces": [_routed()]}
-    profile: Json = {
-        "segments": [_segment()],
-        "routedInterfaces": [_routed(overlay="AUTO_DISCOVERED")],
-    }
+    settings = _settings(segments=[_segment()], routedInterfaces=[_routed()])
+    profile = _profile([_model_routed(overlay="AUTO_DISCOVERED")])
     plan = plan_configuration(
-        "edge", EDGE, _units(settings), {}, Facts(), Context(), profile={DS: profile}
+        "edge",
+        EDGE,
+        _units(settings),
+        {},
+        Facts(models={EDGE: MODEL}),
+        Context(),
+        profile={DS: profile},
     )
     assert "segment_edge_needs_wan_overlay" not in {f.rule for f in plan.findings}
 
@@ -164,13 +217,13 @@ def test_one_to_one_nat_is_judged_against_the_wan_overlay(overlay: str) -> None:
                 "name": "publish",
                 "action": {
                     "type": "one_to_one_nat",
-                    "interface": "GE1",
+                    "interface": PORT,
                 },
             }
         ]
     }
     units = {
-        **_units({"routedInterfaces": [_routed(overlay=overlay)]}),
+        **_units(_settings(routedInterfaces=[_routed(overlay=overlay)])),
         "firewall": Unit("firewall", 2, 1, firewall, {}),
     }
     plan = plan_configuration("edge", EDGE, units, {}, Facts(), Context())
@@ -195,15 +248,14 @@ def _composed_findings(settings: Json) -> set[str]:
 def test_bfd_single_hop_requires_a_local_address(
     local: str, *, multihop: bool, broken: bool
 ) -> None:
-    settings: Json = {
-        "routedInterfaces": [
+    settings = _settings(
+        routedInterfaces=[
             _routed(segmentId=0, addressing={"cidrIp": "192.0.2.6", "cidrPrefix": 24}),
-            {"name": "GE2", "segmentId": 1, "addressing": {"cidrIp": "192.0.2.7"}},
+            _routed("GE4", segmentId=1, addressing={"cidrIp": "192.0.2.7"}),
         ],
-        "segments": [
-            {
-                "segment": {"segmentId": 0},
-                "bfd": {
+        segments=[
+            _segment(
+                bfd={
                     "enabled": True,
                     "rules": [
                         {
@@ -212,10 +264,10 @@ def test_bfd_single_hop_requires_a_local_address(
                             "multiHop": multihop,
                         }
                     ],
-                },
-            }
+                }
+            )
         ],
-    }
+    )
     assert ("bfd_local_address_owned" in _composed_findings(settings)) is broken
 
 
@@ -225,8 +277,8 @@ def test_bfd_single_hop_requires_a_local_address(
 def test_a_static_route_can_omit_its_interface_for_a_gateway_on_the_segment(
     gateway: str, *, broken: bool
 ) -> None:
-    settings: Json = {
-        "lan": {
+    settings = _settings(
+        lan={
             "networks": [
                 {
                     "name": "north",
@@ -246,15 +298,12 @@ def test_a_static_route_can_omit_its_interface_for_a_gateway_on_the_segment(
                 },
             ]
         },
-        "segments": [
-            {
-                "segment": {"segmentId": 0},
-                "routes": {
-                    "static": [{"destination": "203.0.113.0", "gateway": gateway}]
-                },
-            }
+        segments=[
+            _segment(
+                routes={"static": [{"destination": "203.0.113.0", "gateway": gateway}]}
+            )
         ],
-    }
+    )
     assert ("static_route_interface_needed" in _composed_findings(settings)) is broken
 
 
@@ -262,12 +311,10 @@ def test_a_static_route_can_omit_its_interface_for_a_gateway_on_the_segment(
 def test_an_interface_ospf_area_must_be_in_its_segment(
     area: int, *, broken: bool
 ) -> None:
-    settings: Json = {
-        "routedInterfaces": [
-            _routed(segmentId=0, ospf={"enabled": True, "area": [area]})
-        ],
-        "segments": [{"segment": {"segmentId": 0}, "ospf": {"areas": [{"id": 1}]}}],
-    }
+    settings = _settings(
+        routedInterfaces=[_routed(segmentId=0, ospf={"enabled": True, "area": [area]})],
+        segments=[_segment(ospf={"areas": [{"id": 1}]})],
+    )
     assert ("ospf_area_known" in _composed_findings(settings)) is broken
 
 
@@ -275,18 +322,14 @@ def test_an_interface_ospf_area_must_be_in_its_segment(
 def test_an_ipv6_ospf_area_is_read_from_the_profiles_v6_detail(
     area: int, *, broken: bool
 ) -> None:
-    metadata: Json = {"segmentId": 0, "name": "Global Segment", "type": "REGULAR"}
-    profile: Json = {
-        "segments": [
-            {
-                "segment": metadata,
-                "ospf": {"enabled": True, "v6Detail": {"areas": [{"id": 1}]}},
-            }
+    profile = _profile(
+        segments=[
+            _profile_segment(ospf={"enabled": True, "v6Detail": {"areas": [{"id": 1}]}})
         ]
-    }
-    settings: Json = {
-        "segments": [{"segment": metadata, "ospf": {"enabled": True}}],
-        "routedInterfaces": [
+    )
+    settings = _settings(
+        segments=[_segment(ospf={"enabled": True})],
+        routedInterfaces=[
             _routed(
                 override=True,
                 segmentId=0,
@@ -294,7 +337,7 @@ def test_an_ipv6_ospf_area_is_read_from_the_profiles_v6_detail(
                 v6Detail={"ospf": {"enabled": True, "area": [area]}},
             )
         ],
-    }
+    )
     plan = plan_configuration(
         "edge", EDGE, _units(settings), {}, Facts(), Context(), profile={DS: profile}
     )
@@ -304,20 +347,17 @@ def test_an_ipv6_ospf_area_is_read_from_the_profiles_v6_detail(
 def _global_ospf_plan(
     ospf: Json, edits: Mapping[str, Json], segment: int | None = None
 ) -> Plan:
-    metadata: Json = {"segmentId": 0, "name": "Global Segment", "type": "REGULAR"}
-    profile: Json = {
-        "segments": [
-            {"segment": metadata, "ospf": {"enabled": True, "areas": [{"id": 1}]}}
-        ]
-    }
-    settings: Json = {
-        "segments": [{"segment": metadata, "ospf": {"enabled": True}}],
-        "routedInterfaces": [
+    profile = _profile(
+        segments=[_profile_segment(ospf={"enabled": True, "areas": [{"id": 1}]})]
+    )
+    settings = _settings(
+        segments=[_segment(ospf={"enabled": True})],
+        routedInterfaces=[
             _routed(override=True, ospf=ospf)
             if segment is None
             else _routed(override=True, ospf=ospf, segmentId=segment)
         ],
-    }
+    )
     return plan_configuration(
         "edge", EDGE, _units(settings), edits, Facts(), Context(), profile={DS: profile}
     )
@@ -341,7 +381,7 @@ def test_an_unbound_parent_may_enable_ospf_with_a_global_area(
     area: int, *, broken: bool
 ) -> None:
     edits: Mapping[str, Json] = {
-        DS: {"routed_interfaces": {"GE1": {"ospf": {"enabled": True, "area": [area]}}}}
+        DS: {"routed_interfaces": {PORT: {"ospf": {"enabled": True, "area": [area]}}}}
     }
     plan = _global_ospf_plan({"enabled": False, "area": [1]}, edits, -1)
     refused = refusals(plan.findings)
@@ -356,21 +396,20 @@ def test_an_unbound_parent_may_enable_ospf_with_a_global_area(
 
 def test_a_missing_routed_segment_id_reads_as_the_global_segment() -> None:
     edits: Mapping[str, Json] = {
-        DS: {"routed_interfaces": {"GE1": {"ospf": {"enabled": True, "area": [1]}}}}
+        DS: {"routed_interfaces": {PORT: {"ospf": {"enabled": True, "area": [1]}}}}
     }
     plan = _global_ospf_plan({"enabled": False, "area": [1]}, edits)
     assert "ospf_area_known" not in {f.rule for f in plan.findings}
 
 
 def test_single_hop_bfd_on_an_unbound_parents_address_is_global() -> None:
-    settings: Json = {
-        "routedInterfaces": [
+    settings = _settings(
+        routedInterfaces=[
             _routed(segmentId=-1, addressing={"cidrIp": "192.0.2.1", "cidrPrefix": 24})
         ],
-        "segments": [
-            {
-                "segment": {"segmentId": 0},
-                "bfd": {
+        segments=[
+            _segment(
+                bfd={
                     "enabled": True,
                     "rules": [
                         {
@@ -379,36 +418,30 @@ def test_single_hop_bfd_on_an_unbound_parents_address_is_global() -> None:
                             "multiHop": False,
                         }
                     ],
-                },
-            }
+                }
+            )
         ],
-    }
+    )
     assert "bfd_local_address_owned" not in _composed_findings(settings)
 
 
 def test_an_unknown_area_on_an_unbound_parent_names_the_global_segment() -> None:
     def segment(number: int, name: str, area: int) -> Json:
-        return {
-            "segment": {"segmentId": number, "name": name, "type": "REGULAR"},
-            "ospf": {"enabled": True, "areas": [{"id": area, "name": f"a{area}"}]},
-        }
+        entry = _profile_segment(
+            number,
+            ospf={"enabled": True, "areas": [{"id": area, "name": f"a{area}"}]},
+        )
+        entry["segment"]["name"] = name
+        return entry
 
-    row: Json = {
-        "name": "GE1",
-        "wanOverlay": "AUTO_DISCOVERED",
-        "segmentId": -1,
-        "ospf": {"enabled": True, "area": [1]},
-    }
-    settings: Json = {
-        "segments": [segment(0, "Global Segment", 1), segment(2, "Guest", 2)],
-        "models": {"edge6X0": {"routedInterfaces": [row]}},
-    }
+    row = _model_routed(
+        overlay="AUTO_DISCOVERED", segmentId=-1, ospf={"enabled": True, "area": [1]}
+    )
+    settings = _profile(
+        [row], segments=[segment(0, "Global Segment", 1), segment(2, "Guest", 2)]
+    )
     edits: Json = {
-        DS: {
-            "models": {
-                "edge6X0": {"routed_interfaces": {"GE1": {"ospf": {"area": [2]}}}}
-            }
-        }
+        DS: {"models": {MODEL: {"routed_interfaces": {PORT: {"ospf": {"area": [2]}}}}}}
     }
     plan = plan_configuration(
         "profile", PROFILE, _units(settings), edits, Facts(), Context()
@@ -429,15 +462,20 @@ NAT_RULE: Final[Json] = {
 }
 
 
-def _nat_segment(**held: Json) -> Json:
-    return {"segment": {"segmentId": 0, "name": "S0", "type": "REGULAR"}, **held}
+def _nat_segment(layer: Layer = "edge", **held: Json) -> dict[str, Any]:
+    descriptor = {"segmentId": 0, "name": "S0", "type": "REGULAR"}
+    entry = ui_bases.ui_segment_entry(DS, descriptor, layer=layer)
+    return _merged(entry, held)
 
 
 def _edge_nat_findings(
     stored: Json, document: Json, profile_nat: Json | None
 ) -> list[tuple[str, str, Json]]:
     held: dict[str, Json] = {} if profile_nat is None else {"nat": profile_nat}
-    profile: Json = {"segments": [_nat_segment(**held)]}
+    entry = _nat_segment("profile", **held)
+    if profile_nat is None:
+        del entry["nat"]
+    profile = _profile(segments=[entry])
     plan = plan_configuration(
         "edge",
         EDGE,
@@ -456,14 +494,14 @@ def _edge_nat_findings(
 
 def test_new_edge_nat_under_a_profile_segment_without_nat_is_refused() -> None:
     document: Json = {"segments": {"S0": {"nat": {"rules": [NAT_RULE]}}}}
-    found = _edge_nat_findings({"segments": [_nat_segment()]}, document, None)
+    found = _edge_nat_findings(_settings(segments=[_nat_segment()]), document, None)
     assert found == [("edge_nat_needs_profile_nat", "refusal", 0)]
 
 
 def test_stored_edge_nat_under_a_profile_segment_without_nat_warns() -> None:
-    stored: Json = {
-        "segments": [_nat_segment(nat={"override": True, "rules": [NAT_RULE]})]
-    }
+    stored = _settings(
+        segments=[_nat_segment(nat={"override": True, "rules": [NAT_RULE]})]
+    )
     found = _edge_nat_findings(stored, {}, None)
     assert found == [("edge_nat_needs_profile_nat", "warning", 0)]
 
@@ -471,10 +509,10 @@ def test_stored_edge_nat_under_a_profile_segment_without_nat_warns() -> None:
 def test_edge_nat_under_an_empty_profile_nat_is_not_judged() -> None:
     document: Json = {"segments": {"S0": {"nat": {"rules": [NAT_RULE]}}}}
     empty: Json = {"rules": [], "dualRules": []}
-    found = _edge_nat_findings({"segments": [_nat_segment()]}, document, empty)
+    found = _edge_nat_findings(_settings(segments=[_nat_segment()]), document, empty)
     assert found == []
 
 
 def test_edge_nat_is_not_judged_without_the_profile() -> None:
-    settings: Json = {"segments": [_nat_segment(nat={"rules": [NAT_RULE]})]}
+    settings = _settings(segments=[_nat_segment(nat={"rules": [NAT_RULE]})])
     assert checks.edge_nat_needs_profile_nat(settings, None) == ()

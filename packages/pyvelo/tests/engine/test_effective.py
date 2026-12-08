@@ -1,9 +1,13 @@
+import copy
+from typing import Final
+
 import pytest
+import ui_bases
 from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.engine.diff import Set
 from pyvelo.engine.effective import compare_effective, effective
 from pyvelo.engine.effective_comparison import project
-from pyvelo.engine.json import Json
+from pyvelo.engine.json import Json, is_dict
 from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path, Step
 from pyvelo.engine.schema import schema_of
 
@@ -37,7 +41,62 @@ def at(*steps: str | int) -> Path:
 
 
 def _edge(**extra: Json) -> dict[str, Json]:
-    return {"lan": {"networks": []}, "segments": [], **extra}
+    data = ui_bases.ui_module("deviceSettings", [], layer="edge")
+    data.update(extra)
+    return data
+
+
+def _profile(**extra: Json) -> dict[str, Json]:
+    data = ui_bases.ui_module("deviceSettings", [], models=["edge840", "edge6X0"])
+    data.update(extra)
+    return data
+
+
+def _vnfs(**held: Json) -> dict[str, Json]:
+    return {**ui_bases.ui_module("deviceSettings", layer="edge")["vnfs"], **held}
+
+
+_PROFILE_RUNS: Final = (
+    "l2Settings",
+    "ntp",
+    "ntpServer",
+    "radioSettings",
+    "globalIPv6Settings",
+    "ccFirewall",
+    "snmp",
+    "lldp",
+    "softwareUpdate",
+    "wan",
+    "analyticsSettingsOverride",
+    "analyticsSettings",
+    "clientConnector",
+    "clientConnectorOverride",
+    "wirelessLinkManagement",
+)
+
+
+def _composed(block: str = "edge840", **extra: Json) -> dict[str, Json]:
+    profile = ui_bases.ui_module("deviceSettings", models=[block])
+    data = ui_bases.ui_module("deviceSettings", [], layer="edge")
+    for key in _PROFILE_RUNS:
+        data.setdefault(key, profile[key])
+    lan = data["lan"]
+    lan.setdefault("visibility", profile["lan"]["visibility"])
+    lan["interfaces"] = profile["models"][block]["lan"]["interfaces"]
+    data.update(copy.deepcopy(extra))
+    rows = data.get("routedInterfaces")
+    for row in rows if isinstance(rows, list) else []:
+        if not is_dict(row) or row.pop("override", None) is True:
+            continue
+        row.setdefault("subinterfaces", [])
+        addressing = row.get("addressing")
+        if is_dict(addressing):
+            addressing.setdefault("username", None)
+            addressing.setdefault("password", None)
+    vnfs = data.get("vnfs")
+    if is_dict(vnfs) and vnfs.get("securityVnf") is None:
+        vnfs.setdefault("info", {"msg": ["deviceSettings security VNF not found"]})
+    return data
 
 
 def test_an_edge_with_no_profile_is_its_own_effective_view() -> None:
@@ -49,14 +108,14 @@ def test_an_edge_with_no_profile_is_its_own_effective_view() -> None:
 
 
 def test_a_presence_section_the_edge_lacks_runs_the_profiles() -> None:
-    seen = effective(DS, _edge(), _edge(ntp=NTP_PROFILE), "edge840")
+    seen = effective(DS, _edge(), _profile(ntp=NTP_PROFILE), "edge840")
 
     assert isinstance(seen.value, dict)
     assert seen.value["ntp"] == NTP_PROFILE_RUN
 
 
 def test_a_presence_section_the_edge_holds_is_the_edges() -> None:
-    profile = _edge(ntp={**NTP_PROFILE, "profileOnlyKey": 1})
+    profile = _profile(ntp={**NTP_PROFILE, "profileOnlyKey": 1})
 
     seen = effective(DS, _edge(ntp=NTP_EDGE), profile, "edge840")
 
@@ -69,7 +128,7 @@ def test_a_selector_object_with_its_flag_true_is_the_edges() -> None:
         lan={"networks": [], "visibility": {"override": True, "mode": "IP"}},
         zscaler={"config": ZSCALER_EDGE},
     )
-    profile = _edge(
+    profile = _profile(
         lan={"networks": [], "visibility": {"override": True, "mode": "MAC"}},
         zscaler={"config": ZSCALER_PROFILE},
     )
@@ -77,10 +136,9 @@ def test_a_selector_object_with_its_flag_true_is_the_edges() -> None:
     seen = effective(DS, edge, profile, "edge840")
 
     assert isinstance(seen.value, dict)
-    assert seen.value["lan"] == {
-        "networks": [],
-        "visibility": {"override": True, "mode": "IP"},
-    }
+    lan = seen.value["lan"]
+    assert isinstance(lan, dict)
+    assert lan["visibility"] == {"override": True, "mode": "IP"}
     assert seen.value["zscaler"] == {"config": ZSCALER_EDGE}
 
 
@@ -89,7 +147,7 @@ def test_a_selector_object_with_its_flag_false_runs_the_profiles() -> None:
         lan={"networks": [], "visibility": {"override": False, "mode": "IP"}},
         zscaler={"config": {**ZSCALER_EDGE, "override": False}},
     )
-    profile = _edge(
+    profile = _profile(
         lan={"networks": [], "visibility": {"override": True, "mode": "MAC"}},
         zscaler={"config": ZSCALER_PROFILE},
     )
@@ -97,17 +155,16 @@ def test_a_selector_object_with_its_flag_false_runs_the_profiles() -> None:
     seen = effective(DS, edge, profile, "edge840")
 
     assert isinstance(seen.value, dict)
-    assert seen.value["lan"] == {
-        "networks": [],
-        "visibility": {"override": True, "mode": "MAC"},
-    }
+    lan = seen.value["lan"]
+    assert isinstance(lan, dict)
+    assert lan["visibility"] == {"override": True, "mode": "MAC"}
     assert seen.value["zscaler"] == {"config": ZSCALER_PROFILE}
 
 
 def test_a_selector_flag_false_with_no_profile_section_runs_the_default() -> None:
     edge = _edge(zscaler={"config": {**ZSCALER_EDGE, "override": False}})
 
-    seen = effective(DS, edge, _edge(zscaler={}), "edge840")
+    seen = effective(DS, edge, _profile(zscaler={}), "edge840")
 
     assert isinstance(seen.value, dict)
     zscaler = seen.value["zscaler"]
@@ -154,9 +211,12 @@ def test_a_profile_without_lan_leaves_the_edges_lan_whole_unless_a_block_matches
         "edgeOnlyKey": 1,
     }
     edge = _edge(lan=lan)
-    block: dict[str, Json] = {"segments": [], "models": {"edge840": {}}}
+    bare = _profile()
+    del bare["lan"], bare["models"]
+    block = _profile(models={"edge840": {}})
+    del block["lan"]
 
-    seen = effective(DS, edge, {"segments": []}, "edge840")
+    seen = effective(DS, edge, bare, "edge840")
     flattened = effective(DS, edge, block, "edge840")
 
     assert isinstance(seen.value, dict)
@@ -167,7 +227,8 @@ def test_a_profile_without_lan_leaves_the_edges_lan_whole_unless_a_block_matches
 
 def test_a_root_section_only_one_layer_holds_is_that_layers() -> None:
     edge = _edge(autoSimSwitchover={"enabled": True})
-    profile = _edge(snmp={"port": 161}, ha={"enabled": False})
+    del edge["ha"]
+    profile = _profile(snmp={"port": 161}, ha={"enabled": False})
 
     seen = effective(DS, edge, profile, "edge840")
 
@@ -178,7 +239,7 @@ def test_a_root_section_only_one_layer_holds_is_that_layers() -> None:
 
 
 def test_a_null_wireless_link_management_runs_the_profiles() -> None:
-    profile = _edge(wirelessLinkManagement={"limitControlTrafficFrequency": True})
+    profile = _profile(wirelessLinkManagement={"limitControlTrafficFrequency": True})
 
     seen = effective(DS, _edge(wirelessLinkManagement=None), profile, "edge840")
 
@@ -189,7 +250,7 @@ def test_a_null_wireless_link_management_runs_the_profiles() -> None:
 
 
 def test_the_profile_is_seen_through_the_edges_model_block() -> None:
-    profile = _edge(
+    profile = _profile(
         models={"edge840": {"routedInterfaces": [{"name": "GE3"}]}},
         routedInterfaces=[{"name": "GE9"}],
     )
@@ -197,7 +258,7 @@ def test_the_profile_is_seen_through_the_edges_model_block() -> None:
     seen = effective(DS, _edge(), profile, "edge840")
 
     assert isinstance(seen.value, dict)
-    assert seen.value["routedInterfaces"] == [{"name": "GE3"}]
+    assert seen.value["routedInterfaces"] == [{"name": "GE3", "subinterfaces": []}]
     assert "models" not in seen.value
 
 
@@ -216,12 +277,18 @@ def _addressing(kind: str, ip: str, prefix: int, gateway: str) -> dict[str, Json
 
 
 def _block(**block: Json) -> dict[str, Json]:
-    return {"models": {"edge840": block}}
+    models = ui_bases.ui_module("deviceSettings", models=["edge840"])["models"]
+    models["edge840"].update(block)
+    return {"models": models}
+
+
+def _routing(rows: list[Json], **extra: Json) -> dict[str, Json]:
+    return _profile(**_block(routedInterfaces=rows), **extra)
 
 
 def test_an_edge_lan_networks_list_is_taken_whole() -> None:
     edge = _edge(lan={"networks": [{"vlanId": 1, "name": "edge", "override": False}]})
-    profile = _edge(
+    profile = _profile(
         lan={
             "networks": [
                 {"vlanId": 1, "name": "profile", "cidrIp": "10.0.0.1"},
@@ -241,9 +308,7 @@ def test_an_edge_lan_networks_list_is_taken_whole() -> None:
 def test_an_edge_routed_interfaces_list_is_taken_whole() -> None:
     own = _ge("GE1", override=True, trusted=True)
     edge = _edge(routedInterfaces=[own])
-    profile = _edge(
-        routedInterfaces=[_ge("GE1", trusted=False), _ge("GE2", trusted=False)]
-    )
+    profile = _routing([_ge("GE1", trusted=False), _ge("GE2", trusted=False)])
 
     seen = effective(DS, edge, profile, "edge840")
 
@@ -262,7 +327,7 @@ def test_an_inheriting_routed_interface_the_profile_lacks_is_dropped() -> None:
             _ge("GE6", override=0),
         ]
     )
-    profile = _edge(routedInterfaces=[_ge("GE1")])
+    profile = _routing([_ge("GE1")])
 
     seen = effective(DS, edge, profile, "edge840")
 
@@ -279,7 +344,7 @@ def test_without_an_edge_list_the_profile_block_for_the_model_is_used() -> None:
         "routedInterfaces": [_ge("GE3")],
         "lan": {"networks": [{"vlanId": 7, "name": "block"}], "interfaces": []},
     }
-    profile = _edge(**_block(**block), routedInterfaces=[_ge("GE9")])
+    profile = _profile(**_block(**block), routedInterfaces=[_ge("GE9")])
 
     seen = effective(DS, edge, profile, "edge840")
 
@@ -291,7 +356,7 @@ def test_without_an_edge_list_the_profile_block_for_the_model_is_used() -> None:
 
 
 def test_another_familys_block_never_appears() -> None:
-    profile = _edge(
+    profile = _profile(
         models={
             "edge840": {"routedInterfaces": [_ge("GE3")], "lan": {"interfaces": []}},
             "edge6X0": {"routedInterfaces": [_ge("GE6")], "lan": {"interfaces": []}},
@@ -310,8 +375,8 @@ def test_the_profiles_models_stay_when_no_block_matches() -> None:
     models: dict[str, Json] = {"edge6X0": {"routedInterfaces": []}}
     edge = _edge(models={"edge840": {}})
 
-    seen = effective(DS, edge, _edge(models=models), "edge840")
-    matched = effective(DS, edge, _edge(models={"edge840": {}}), "edge840")
+    seen = effective(DS, edge, _profile(models=models), "edge840")
+    matched = effective(DS, edge, _profile(models={"edge840": {}}), "edge840")
 
     assert isinstance(seen.value, dict)
     assert seen.value["models"] == models
@@ -320,7 +385,7 @@ def test_the_profiles_models_stay_when_no_block_matches() -> None:
 
 
 def test_a_root_vpn_never_reaches_the_view() -> None:
-    profile = _edge(vpn={"enabled": True})
+    profile = _profile(vpn={"enabled": True})
 
     seen = effective(DS, _edge(), profile, "edge840")
     held = effective(DS, _edge(vpn={"enabled": False}), profile, "edge840")
@@ -344,8 +409,8 @@ def test_an_inherited_routed_interface_keeps_the_edges_kept_fields() -> None:
             )
         ]
     )
-    profile = _edge(
-        routedInterfaces=[
+    profile = _routing(
+        [
             _ge(
                 "GE3",
                 addressing=_addressing("STATIC", "10.0.0.1", 24, "10.0.0.254"),
@@ -376,7 +441,7 @@ def test_an_inherited_routed_interface_keeps_the_edges_kept_fields() -> None:
 
 def test_an_inherited_parent_takes_the_profiles_override() -> None:
     edge = _edge(routedInterfaces=[{"name": "GE3"}])
-    profile = _edge(routedInterfaces=[_ge("GE3", override=True)])
+    profile = _routing([_ge("GE3", override=True)])
 
     seen = effective(DS, edge, profile, "edge840")
 
@@ -411,7 +476,7 @@ def test_an_inherited_parent_distinguishes_ipv4_addressing_shapes(
     edge = _edge(
         routedInterfaces=[_ge("GE3", segmentId=0, addressing={"type": "DHCP"})]
     )
-    profile = _edge(
+    profile = _profile(
         **_block(routedInterfaces=[_ge("GE3", segmentId=0, **profile_fields)])
     )
 
@@ -434,8 +499,8 @@ def test_an_inherited_parent_keeps_edge_addresses_only_by_the_profiles_type() ->
             _ge("GE4", addressing={"type": "PPPOE", "username": "u", "cidrIp": "x"}),
         ]
     )
-    profile = _edge(
-        routedInterfaces=[
+    profile = _routing(
+        [
             _ge(
                 "GE3",
                 addressing=_addressing("DHCP", "10.0.0.1", 24, "10.0.0.254"),
@@ -485,8 +550,8 @@ def test_a_subinterface_with_override_true_is_the_edges() -> None:
             )
         ]
     )
-    profile = _edge(
-        routedInterfaces=[
+    profile = _routing(
+        [
             _ge(
                 "GE3",
                 subinterfaces=[
@@ -528,12 +593,13 @@ def test_lan_and_bgp_compose_field_by_field_with_the_edge_winning() -> None:
         },
         bgp={"ASN": "65001", "routerId": None, "neighbors": []},
     )
-    profile = _edge(
+    interfaces: list[Json] = [
+        {"name": "GE1", "type": "trunk"},
+        {"name": "GE2", "type": "wired"},
+    ]
+    profile = _profile(
+        **_block(lan={"interfaces": interfaces}),
         lan={
-            "interfaces": [
-                {"name": "GE1", "type": "trunk"},
-                {"name": "GE2", "type": "wired"},
-            ],
             "networks": [{"vlanId": 1}],
             "management": {"cidrIp": "192.168.1.1", "cidrPrefix": 32},
             "managementTraffic": {"sourceInterface": "GE2"},
@@ -576,7 +642,7 @@ def test_lan_and_bgp_compose_field_by_field_with_the_edge_winning() -> None:
 
 
 def test_an_edge_bgp_without_neighbours_runs_the_profiles_from_a_null_edge() -> None:
-    profile = _edge(
+    profile = _profile(
         bgp={
             "ASN": "65000",
             "neighbors": [{"neighborIp": "10.0.0.2"}],
@@ -601,7 +667,7 @@ def test_an_edge_bgp_without_neighbours_runs_the_profiles_from_a_null_edge() -> 
 
 
 def test_an_edge_or_profile_that_is_not_settings_leaves_the_edge_as_stored() -> None:
-    odd = effective(DS, ["not", "settings"], _edge(), "edge840")
+    odd = effective(DS, ["not", "settings"], _profile(), "edge840")
     unread = effective(DS, _edge(ntp=NTP_EDGE), ["not", "settings"], "edge840")
 
     assert odd.value == ["not", "settings"]
@@ -611,7 +677,7 @@ def test_an_edge_or_profile_that_is_not_settings_leaves_the_edge_as_stored() -> 
 def test_an_inherited_parent_without_edge_subinterfaces_runs_the_profiles() -> None:
     edge = _edge(routedInterfaces=[{"name": "GE3", "override": False}])
     sub: dict[str, Json] = {"subinterfaceId": 1, "trusted": False}
-    profile = _edge(routedInterfaces=[_ge("GE3", subinterfaces=[sub])])
+    profile = _routing([_ge("GE3", subinterfaces=[sub])])
 
     seen = effective(DS, edge, profile, "edge840")
 
@@ -621,8 +687,8 @@ def test_an_inherited_parent_without_edge_subinterfaces_runs_the_profiles() -> N
 
 def test_a_matched_block_without_a_routed_list_runs_no_routed_interfaces() -> None:
     lan: dict[str, Json] = {"interfaces": []}
-    profile = _edge(models={"edge840": {"lan": lan}}, routedInterfaces=[_ge("GE9")])
-    nulled = _edge(models={"edge840": None}, routedInterfaces=[_ge("GE9")])
+    profile = _profile(models={"edge840": {"lan": lan}}, routedInterfaces=[_ge("GE9")])
+    nulled = _profile(models={"edge840": None}, routedInterfaces=[_ge("GE9")])
 
     seen = effective(DS, {"segments": []}, profile, "edge840")
     empty = effective(DS, {"segments": []}, nulled, "edge840")
@@ -653,8 +719,8 @@ def test_an_inherited_parent_runs_ipv6_addresses_by_the_profiles_type() -> None:
             _ge("GE5"),
         ]
     )
-    profile = _edge(
-        routedInterfaces=[
+    profile = _routing(
+        [
             _ge("GE3", v6Detail=v6("STATIC", "fd00::", "profile")),
             _ge("GE4", v6Detail=v6("DHCP_STATELESS", "fd00::", "profile")),
             _ge("GE5", v6Detail=v6("STATIC", "fd00::", "profile")),
@@ -682,7 +748,10 @@ def test_an_inherited_parent_runs_ipv6_addresses_by_the_profiles_type() -> None:
 
 
 def _segment(segment_id: int, **held: Json) -> Json:
-    return {"segment": {"segmentId": segment_id, "name": f"S{segment_id}"}, **held}
+    descriptor = {"segmentId": segment_id, "name": f"S{segment_id}"}
+    entry = ui_bases.ui_segment_entry("deviceSettings", descriptor, layer="edge")
+    entry.update(held)
+    return entry
 
 
 def _using(*segment_ids: int) -> dict[str, Json]:
@@ -750,7 +819,7 @@ def test_segments_pair_by_segment_id() -> None:
             _segment(0, ecmp={"override": True, "enabledForNSD": True}),
         ],
     )
-    profile = _edge(
+    profile = _profile(
         segments=[
             _segment(0, syslog={"enabled": False, "override": True, "collectors": []}),
             _segment(2, syslog={"enabled": False, "override": True, "collectors": []}),
@@ -772,7 +841,7 @@ def test_segments_pair_by_segment_id() -> None:
 
 def test_a_profile_segment_the_edge_lacks_is_not_run() -> None:
     edge = _edge(segments=[_segment(0)])
-    profile = _edge(segments=[_segment(0), _segment(5, syslog={"enabled": True})])
+    profile = _profile(segments=[_segment(0), _segment(5, syslog={"enabled": True})])
 
     seen = effective(DS, edge, profile, "edge840")
 
@@ -783,7 +852,7 @@ def test_a_profile_segment_the_edge_lacks_is_not_run() -> None:
 
 
 def test_an_edge_without_segments_runs_none_of_its_profiles() -> None:
-    seen = effective(DS, _edge(), _edge(segments=[_segment(0)]), "edge840")
+    seen = effective(DS, _edge(), _profile(segments=[_segment(0)]), "edge840")
 
     assert _segments(seen.value) == []
 
@@ -792,7 +861,7 @@ def test_an_edge_segment_the_profile_lacks_stays_as_the_edge_holds_it() -> None:
     edge = _edge(
         lan=_using(7), segments=[_segment(0), _segment(7, syslog={"enabled": True})]
     )
-    profile = _edge(segments=[_segment(0, syslog={"enabled": False})])
+    profile = _profile(segments=[_segment(0, syslog={"enabled": False})])
 
     seen = effective(DS, edge, profile, "edge840")
 
@@ -803,7 +872,7 @@ def test_an_edge_segment_the_profile_lacks_stays_as_the_edge_holds_it() -> None:
 
 def test_a_segments_bgp_composes_like_the_roots() -> None:
     edge = _edge(segments=[_segment(0, bgp={"ASN": "65001"})])
-    profile = _edge(
+    profile = _profile(
         segments=[
             _segment(
                 0,
@@ -826,7 +895,7 @@ def test_a_segments_bgp_composes_like_the_roots() -> None:
 def test_a_disabled_segment_ospf_runs_no_aggregation() -> None:
     edge = _edge(segments=[_segment(0), _segment(1)])
     ospf: dict[str, Json] = {"enabled": False, "aggregation": [{"cidrIp": "1.1.1.0"}]}
-    profile = _edge(segments=[_segment(0, ospf=ospf), _segment(1)])
+    profile = _profile(segments=[_segment(0, ospf=ospf), _segment(1)])
 
     seen = effective(DS, edge, profile, "edge840")
 
@@ -846,7 +915,7 @@ def test_effective_with_a_profile_never_holds_a_marker_or_a_models_block() -> No
         ],
         models={"edge840": {"routedInterfaces": []}},
     )
-    profile = _edge(
+    profile = _profile(
         segments=[_segment(0, ecmp={"override": True, "enabledForNSD": True})],
         models={"edge840": {"routedInterfaces": []}},
     )
@@ -865,7 +934,7 @@ def test_effective_with_a_profile_never_holds_a_marker_or_a_models_block() -> No
 def test_a_matched_segment_whose_profile_holds_css_drops_the_edges_css() -> None:
     css: dict[str, Json] = {"override": True, "enabled": True}
     edge = _edge(lan=_using(1), segments=[_segment(0, css=css), _segment(1, css=css)])
-    profile = _edge(segments=[_segment(0, css={"enabled": False}), _segment(1)])
+    profile = _profile(segments=[_segment(0, css={"enabled": False}), _segment(1)])
 
     seen = effective(DS, edge, profile, "edge840")
 
@@ -882,7 +951,7 @@ def test_nat_on_a_matched_pair_is_hoisted_to_nat_rules() -> None:
             _segment(0, nat={"override": True, "rules": [{"type": "x"}]}),
         ]
     )
-    profile = _edge(
+    profile = _profile(
         segments=[
             _segment(
                 0,
@@ -906,7 +975,7 @@ def _nat_found(edge_nat: Json | None, profile_nat: Json | None) -> dict[str, Jso
     edge_held: dict[str, Json] = {} if edge_nat is None else {"nat": edge_nat}
     profile_held: dict[str, Json] = {} if profile_nat is None else {"nat": profile_nat}
     edge = _edge(segments=[_segment(0, **edge_held)])
-    profile = _edge(segments=[_segment(0, **profile_held)])
+    profile = _profile(segments=[_segment(0, **profile_held)])
     found = _segments(effective(DS, edge, profile, "edge840").value)[0]
     assert isinstance(found, dict)
     return found
@@ -933,7 +1002,7 @@ def test_an_empty_profile_nat_composes_the_edges_own_rules() -> None:
 def test_an_unmatched_edge_segment_keeps_its_nat_unhoisted() -> None:
     nat: dict[str, Json] = {"override": True, "rules": [{"type": "x"}]}
     edge = _edge(lan=_using(1), segments=[_segment(0), _segment(1, nat=nat)])
-    profile = _edge(segments=[_segment(0, nat={"rules": []})])
+    profile = _profile(segments=[_segment(0, nat={"rules": []})])
     found = _segments(effective(DS, edge, profile, "edge840").value)
     assert isinstance(found[1], dict)
     assert "nat" in found[1]
@@ -975,7 +1044,7 @@ def test_a_profile_nat_without_lan_side_nat_composes_the_default() -> None:
 
 def test_a_null_edge_nat_runs_the_profiles_nat_lists() -> None:
     edge = _edge(segments=[_segment(0, nat=None)])
-    profile = _edge(
+    profile = _profile(
         segments=[_segment(0, nat={"rules": [{"type": "p"}], "dualRules": []})]
     )
     found = _segments(effective(DS, edge, profile, "edge840").value)[0]
@@ -1004,7 +1073,7 @@ def test_an_edge_held_segment_ospf_is_rebuilt_field_by_field() -> None:
         "defaultPrefixes": 1,
         "aggregation": None,
     }
-    profile = _edge(segments=[_segment(0, ospf=held), _segment(1, ospf=held)])
+    profile = _profile(segments=[_segment(0, ospf=held), _segment(1, ospf=held)])
 
     seen = effective(DS, edge, profile, "edge840")
 
@@ -1032,7 +1101,7 @@ def test_disabled_ospf_runs_an_empty_aggregation_even_when_absent() -> None:
             _segment(3),
         ],
     )
-    profile = _edge(
+    profile = _profile(
         segments=[
             _segment(0, ospf={"aggregation": [{"cidrIp": "1.1.1.0"}]}),
             _segment(1, ospf={"enabled": False}),
@@ -1056,10 +1125,10 @@ def test_disabled_ospf_runs_an_empty_aggregation_even_when_absent() -> None:
 def test_edge_direct_is_gone_from_a_composed_segment() -> None:
     direct: dict[str, Json] = {"override": False, "enabled": True, "providers": []}
     edge = _edge(lan=_using(1), segments=[_segment(0, edgeDirect=direct), _segment(1)])
-    profile = _edge(
+    profile = _profile(
         segments=[_segment(0, edgeDirect=direct), _segment(1, edgeDirect=direct)]
     )
-    unpaired = _edge(ntp=NTP_PROFILE)
+    unpaired = _profile(ntp=NTP_PROFILE)
 
     seen = effective(DS, edge, profile, "edge840")
     alone = effective(DS, edge, unpaired, "edge840")
@@ -1081,16 +1150,18 @@ def test_composed_segments_are_those_in_use_in_number_order() -> None:
             ]
         },
         routedInterfaces=[
-            {"name": "GE5", "segmentId": 3, "disabled": "false"},
+            {"name": "GE5", "segmentId": 3, "disabled": "false", "override": True},
             {
                 "name": "GE6",
                 "segmentId": 0,
                 "disabled": "TRUE",
+                "override": True,
                 "subinterfaces": [{"subinterfaceId": 1, "segmentId": 7}],
             },
             {
                 "name": "GE7",
                 "segmentId": -1,
+                "override": True,
                 "subinterfaces": [
                     {"subinterfaceId": 1, "segmentId": 2},
                     {"subinterfaceId": 2, "segmentId": 10, "disabled": True},
@@ -1111,7 +1182,7 @@ def test_composed_segments_are_those_in_use_in_number_order() -> None:
             _segment(0),
         ],
     )
-    profile = _edge(segments=[_segment(5, syslog={"enabled": False})])
+    profile = _profile(segments=[_segment(5, syslog={"enabled": False})])
 
     seen = effective(DS, edge, profile, "edge840")
 
@@ -1129,7 +1200,7 @@ def test_segment_bgp_holds_route_maps_and_v6_detail() -> None:
             _segment(1, routeMaps=[{"name": "kept"}]),
         ],
     )
-    profile = _edge(
+    profile = _profile(
         segments=[
             _segment(
                 0,
@@ -1158,7 +1229,7 @@ def test_segment_bgp_holds_route_maps_and_v6_detail() -> None:
 def test_an_edge_only_segment_ospf_stays_as_stored() -> None:
     ospf: dict[str, Json] = {"enabled": "yes", "areas": [{"id": 1}], "extra": 1}
     edge = _edge(segments=[_segment(0, ospf=ospf)])
-    profile = _edge(segments=[_segment(0, syslog={"enabled": True})])
+    profile = _profile(segments=[_segment(0, syslog={"enabled": True})])
 
     seen = effective(DS, edge, profile, "edge840")
 
@@ -1169,7 +1240,7 @@ def test_an_edge_only_segment_ospf_stays_as_stored() -> None:
 
 def test_an_edge_bgp_that_is_not_an_object_still_owns_the_rebuild() -> None:
     edge = _edge(segments=[_segment(0, bgp=[])])
-    profile = _edge(
+    profile = _profile(
         segments=[
             _segment(
                 0,
@@ -1192,17 +1263,17 @@ def test_an_edge_bgp_that_is_not_an_object_still_owns_the_rebuild() -> None:
 
 def test_a_composed_configuration_equal_to_the_view_compares_empty() -> None:
     edge = _edge(ntp=NTP_EDGE)
-    profile = _edge(ntp=NTP_PROFILE)
-    composed = _edge(ntp=NTP_EDGE_RUN)
+    profile = _profile(ntp=NTP_PROFILE)
+    composed = _composed(ntp=NTP_EDGE_RUN)
 
     assert compare_effective(DS, edge, profile, composed, "edge840") == ()
 
 
 def test_a_value_composed_differently_is_one_edit_at_its_path() -> None:
     edge = _edge(ntp=NTP_EDGE)
-    composed = _edge(ntp={**NTP_EDGE_RUN, "enabled": False})
+    composed = _composed(ntp={**NTP_EDGE_RUN, "enabled": False})
 
-    edits = compare_effective(DS, edge, _edge(ntp=NTP_PROFILE), composed, "edge840")
+    edits = compare_effective(DS, edge, _profile(ntp=NTP_PROFILE), composed, "edge840")
 
     assert edits == (Set(at("ntp", "enabled"), before=True, after=False),)
 
@@ -1222,8 +1293,8 @@ def test_comparison_omits_hidden_markers_and_preserves_other_differences() -> No
         },
         routedInterfaces=[],
     )
-    profile = _block(lan={"networks": [], "visibility": {"mode": "MAC"}})
-    composed = _edge(
+    profile = _profile(**_block(lan={"networks": [], "visibility": {"mode": "MAC"}}))
+    composed = _composed(
         lan={
             "networks": [
                 {
@@ -1268,16 +1339,25 @@ def test_compare_effective_normalizes_inherited_radios() -> None:
         "channel": "6",
     }
     high: dict[str, Json] = {"band": "5", "mode": "ac", "isEnabled": True}
-    profile = _edge(radioSettings={"radios": [high, low]})
+    profile = _profile(radioSettings={"radios": [high, low]})
+    stated = _composed("edge6X0", radioSettings={"radios": [high, low]})
     normalized = {**low, "band": "5", "mode": "ac", "isEnabled": True}
-    composed = _edge(radioSettings={"radios": [normalized]})
+    composed = _composed("edge6X0", radioSettings={"radios": [normalized]})
     assert (
         compare_effective(DS, _edge(), profile, composed, "edge620", country="US") == ()
     )
-    wrong = _edge(radioSettings={"radios": [{**normalized, "channel": "9"}]})
+    wrong = _composed(
+        "edge6X0", radioSettings={"radios": [{**normalized, "channel": "9"}]}
+    )
     assert compare_effective(DS, _edge(), profile, wrong, "edge620", country="US")
-    assert compare_effective(DS, profile, _edge(), profile, "edge620") == ()
-    assert compare_effective(DS, _edge(), profile, profile, None) == ()
+    own = _edge(radioSettings={"radios": [high, low]})
+    assert compare_effective(DS, own, _profile(), stated, "edge620") == ()
+    unmatched = compare_effective(DS, _edge(), profile, stated, None)
+    assert [e for e in unmatched if e.path.steps[0] == FieldStep("radioSettings")] == []
+    normalized_unmatched = compare_effective(DS, _edge(), profile, composed, None)
+    assert [
+        e for e in normalized_unmatched if e.path.steps[0] == FieldStep("radioSettings")
+    ] != []
     assert compare_effective(DS, _edge(), profile, composed, "edge620")
     assert compare_effective(DS, _edge(), profile, composed, "edge620", country="ZZ")
 
@@ -1285,19 +1365,20 @@ def test_compare_effective_normalizes_inherited_radios() -> None:
 def test_compare_effective_expands_dns_and_retains_drift() -> None:
     selector = "deviceSettings:dns:primaryProvider"
     private = "deviceSettings:dns:privateProviders"
-    settings = _edge(
-        segments=[
-            {
-                "segment": {"segmentId": 0, "name": "Global Segment"},
-                "dns": {
-                    "primaryProvider": {"ref": selector},
-                    "privateProviders": {"ref": private},
-                },
-            }
-        ]
-    )
+    held: list[Json] = [
+        {
+            "segment": {"segmentId": 0, "name": "Global Segment"},
+            "dns": {
+                "primaryProvider": {"ref": selector},
+                "privateProviders": {"ref": private},
+            },
+        }
+    ]
+    settings = _edge(segments=held)
+    profile = _profile(segments=held)
     row: dict[str, Json] = {"data": {"primary": "192.0.2.1"}, "name": "Example"}
-    composed = _edge(
+    composed = _composed(
+        "edge6X0",
         segments=[
             {
                 "segment": {"segmentId": 0, "name": "Global Segment"},
@@ -1306,7 +1387,7 @@ def test_compare_effective_expands_dns_and_retains_drift() -> None:
                     "privateProviders": {},
                 },
             }
-        ]
+        ],
     )
     edge_refs: dict[str, Json] = {selector: [row]}
     profile_refs: dict[str, Json] = {private: row}
@@ -1314,7 +1395,7 @@ def test_compare_effective_expands_dns_and_retains_drift() -> None:
         compare_effective(
             DS,
             settings,
-            settings,
+            profile,
             composed,
             "edge620",
             edge_refs=edge_refs,
@@ -1322,7 +1403,8 @@ def test_compare_effective_expands_dns_and_retains_drift() -> None:
         )
         == ()
     )
-    wrong = _edge(
+    wrong = _composed(
+        "edge6X0",
         segments=[
             {
                 "segment": {"segmentId": 0, "name": "Global Segment"},
@@ -1331,25 +1413,25 @@ def test_compare_effective_expands_dns_and_retains_drift() -> None:
                     "privateProviders": {},
                 },
             }
-        ]
+        ],
     )
     assert compare_effective(
         DS,
         settings,
-        settings,
+        profile,
         wrong,
         "edge620",
         edge_refs=edge_refs,
         profile_refs=profile_refs,
     )
-    assert compare_effective(DS, settings, settings, composed, "edge620")
+    assert compare_effective(DS, settings, profile, composed, "edge620")
 
 
 def test_compare_effective_uses_segment_associations() -> None:
     selector = "deviceSettings:authentication"
     segment: dict[str, Json] = {"segmentId": 0, "name": "Global Segment"}
     edge = _edge(segments=[{"segment": segment}])
-    profile = _edge(
+    profile = _profile(
         segments=[{"segment": segment, "authentication": {"ref": selector}}]
     )
     refs: dict[str, Json] = {
@@ -1359,19 +1441,21 @@ def test_compare_effective_uses_segment_associations() -> None:
             "logicalId": "global",
         }
     }
-    composed = _edge(
+    composed = _composed(
+        "edge6X0",
         segments=[
             {
                 "segment": {**segment, "serviceVlan": 42},
                 "authentication": {},
             }
-        ]
+        ],
     )
     assert (
         compare_effective(DS, edge, profile, composed, "edge620", edge_refs=refs) == ()
     )
-    wrong = _edge(
-        segments=[{"segment": {**segment, "serviceVlan": 43}, "authentication": {}}]
+    wrong = _composed(
+        "edge6X0",
+        segments=[{"segment": {**segment, "serviceVlan": 43}, "authentication": {}}],
     )
     assert compare_effective(DS, edge, profile, wrong, "edge620", edge_refs=refs)
     auth: dict[str, Json] = {
@@ -1380,13 +1464,14 @@ def test_compare_effective_uses_segment_associations() -> None:
         "name": "Example",
         "data": {"server": "192.0.2.1"},
     }
-    expanded = _edge(
+    expanded = _composed(
+        "edge6X0",
         segments=[
             {
                 "segment": {**segment, "serviceVlan": 42},
                 "authentication": {"server": "192.0.2.1", "name": "Example"},
             }
-        ]
+        ],
     )
     assert (
         compare_effective(
@@ -1412,37 +1497,38 @@ def test_compare_effective_uses_segment_associations() -> None:
 
 
 def test_compare_effective_derives_vnf_missing_security_diagnostic() -> None:
-    profile = _edge(vnfs={})
-    composed = _edge(vnfs={"info": {"msg": ["deviceSettings security VNF not found"]}})
-    assert compare_effective(DS, _edge(), profile, composed, "edge620") == ()
-    assert compare_effective(
-        DS, _edge(), profile, _edge(vnfs={"info": {"msg": []}}), "edge620"
+    profile = _profile(vnfs={})
+    assert (
+        compare_effective(DS, _edge(), profile, _composed("edge6X0"), "edge620") == ()
     )
-    configured = _edge(vnfs={"securityVnf": {"vms": []}})
-    generated = _edge(
-        vnfs={
-            "securityVnf": {"vms": []},
-            "info": {"msg": ["Unmodeled diagnostic"]},
-        }
+    unexplained = _composed("edge6X0", vnfs=_vnfs(info={"msg": []}))
+    assert compare_effective(DS, _edge(), profile, unexplained, "edge620")
+    configured = _edge(vnfs=_vnfs(securityVnf={"vms": []}))
+    generated = _composed(
+        "edge6X0",
+        vnfs=_vnfs(securityVnf={"vms": []}, info={"msg": ["Unmodeled diagnostic"]}),
     )
-    assert compare_effective(DS, _edge(), configured, generated, "edge620")
+    run = _composed("edge6X0", vnfs=_vnfs(securityVnf={"vms": []}))
+    assert compare_effective(DS, configured, profile, run, "edge620") == ()
+    assert compare_effective(DS, configured, profile, generated, "edge620")
 
 
 def test_compare_effective_a_null_dns_row_only_shadows_its_category() -> None:
     primary = "deviceSettings:dns:primaryProvider"
     private = "deviceSettings:dns:privateProviders"
-    edge = _edge(
-        segments=[
-            {
-                "segment": {"segmentId": 0, "name": "Global Segment"},
-                "dns": {
-                    "primaryProvider": {"ref": primary},
-                    "privateProviders": {"ref": private},
-                },
-            }
-        ]
-    )
-    observed = _edge(
+    held: list[Json] = [
+        {
+            "segment": {"segmentId": 0, "name": "Global Segment"},
+            "dns": {
+                "primaryProvider": {"ref": primary},
+                "privateProviders": {"ref": private},
+            },
+        }
+    ]
+    edge = _edge(segments=held)
+    profile = _profile(segments=held)
+    observed = _composed(
+        "edge6X0",
         segments=[
             {
                 "segment": {"segmentId": 0, "name": "Global Segment"},
@@ -1451,13 +1537,13 @@ def test_compare_effective_a_null_dns_row_only_shadows_its_category() -> None:
                     "privateProviders": {"primary": "192.0.2.1"},
                 },
             }
-        ]
+        ],
     )
     assert (
         compare_effective(
             DS,
             edge,
-            edge,
+            profile,
             observed,
             "edge620",
             edge_refs={primary: None},
@@ -1495,18 +1581,21 @@ def test_compare_effective_keeps_first_segment_binding_for_authentication() -> N
     bindings = "deviceSettings:segment"
     global_segment: dict[str, Json] = {"segmentId": 0, "name": "Global Segment"}
     branch: dict[str, Json] = {"segmentId": 1, "name": "Branch"}
-    routed: list[Json] = [{"name": "GE3", "segmentId": 1}]
+    routed: list[Json] = [
+        {**ui_bases.ui_routed("GE3"), "segmentId": 1, "override": True}
+    ]
     edge = _edge(
         segments=[{"segment": branch}, {"segment": global_segment}],
         routedInterfaces=routed,
     )
-    profile = _edge(
+    profile = _profile(
         segments=[
             {"segment": global_segment, "authentication": {"ref": selector}},
             {"segment": branch, "authentication": {"ref": selector}},
         ]
     )
-    observed = _edge(
+    observed = _composed(
+        "edge6X0",
         segments=[
             {
                 "segment": {**global_segment, "serviceVlan": 42},
@@ -1543,7 +1632,7 @@ def test_compare_effective_keeps_first_segment_binding_for_authentication() -> N
 
 def test_an_edge_segment_with_a_text_id_pairs_with_the_profile_entry() -> None:
     ospf: dict[str, Json] = {"enabled": True, "areas": [{"id": 0}]}
-    profile = _edge(segments=[_segment(1, ospf=ospf)])
+    profile = _profile(segments=[_segment(1, ospf=ospf)])
 
     def run(number: Json) -> dict[str, Json]:
         held = _segment(1)

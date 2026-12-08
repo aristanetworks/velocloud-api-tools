@@ -2,6 +2,7 @@ from dataclasses import replace
 from typing import Any, Final
 
 import pytest
+import ui_bases
 from pyvelo.engine.configuration import Unit, plan_configuration, profile_sets
 from pyvelo.engine.contracts import ModuleStep
 from pyvelo.engine.effective import edge_sets
@@ -29,6 +30,7 @@ from pyvelo.engine.validate import (
     violations,
 )
 from segment_helpers import GLOBAL, descriptor, ds_entry, firewall_entry
+from ui_shape import Layer
 
 DS: Final = schema_of(MODULE_ROOTS["deviceSettings"])
 FW: Final = schema_of(MODULE_ROOTS["firewall"])
@@ -38,9 +40,11 @@ PROFILE: Final = Scope(layer="profile", module="deviceSettings")
 EDGE_QOS: Final = Scope(layer="edge", module="QOS")
 
 
-def _segment(number: int, **sections: Any) -> dict[str, Json]:
+def _segment(number: int, layer: Layer = "profile", **sections: Any) -> dict[str, Json]:
     descriptor: Json = {"segmentId": number, "name": f"S{number}", "type": "REGULAR"}
-    return {"segment": descriptor, **sections}
+    entry = ui_bases.ui_segment_entry("deviceSettings", descriptor, layer=layer)
+    entry.update(sections)
+    return entry
 
 
 def _ge(name: str, subinterfaces: list[int] | None = None) -> dict[str, Json]:
@@ -54,16 +58,26 @@ def _ge(name: str, subinterfaces: list[int] | None = None) -> dict[str, Json]:
 
 def _ds(
     loopbacks: dict[str, Json] | None = None,
-    routed: list[Json] | None = None,
+    routed: list[dict[str, Any]] | None = None,
     lan_interfaces: list[str] | None = None,
+    layer: Layer = "profile",
 ) -> dict[str, Json]:
-    raw: dict[str, Json] = {"segments": [_segment(0)]}
+    raw: dict[str, Any] = ui_bases.ui_module(
+        "deviceSettings", [_segment(0, layer)], layer=layer
+    )
     if loopbacks is not None:
         raw["loopbackInterfaces"] = loopbacks
     if routed is not None:
         raw["routedInterfaces"] = routed
+        names = {row["name"] for row in routed}
+        for entry in raw["segments"]:
+            routes = entry.get("routes")
+            if isinstance(routes, dict):
+                routes["static"] = [
+                    r for r in routes["static"] if r["wanInterface"] in names
+                ]
     if lan_interfaces is not None:
-        raw["lan"] = {"interfaces": [{"name": n} for n in lan_interfaces]}
+        raw["lan"]["interfaces"] = [{"name": n} for n in lan_interfaces]
     return raw
 
 
@@ -71,6 +85,7 @@ def _ds_segment(
     number: int,
     bgp_neighbor_source: str | None = None,
     syslog_source: str | None = None,
+    layer: Layer = "profile",
 ) -> dict[str, Json]:
     sections: dict[str, Json] = {}
     if bgp_neighbor_source is not None:
@@ -83,7 +98,9 @@ def _ds_segment(
     if syslog_source is not None:
         collector: Json = {"host": "10.0.0.9", "sourceInterface": syslog_source}
         sections["syslog"] = {"collectors": [collector]}
-    return {"segments": [_segment(number, **sections)]}
+    data = ui_bases.ui_module("deviceSettings", layer=layer)
+    data["segments"] = [_segment(number, layer, **sections)]
+    return data
 
 
 def _models(**blocks: list[str]) -> dict[str, Json]:
@@ -116,17 +133,19 @@ def _rules(found: tuple[Violation, ...]) -> list[str]:
 
 
 def test_a_map_entry_key_is_a_member() -> None:
-    raw = _ds(loopbacks={"LO1": {"segmentId": 0, "cidrIp": "10.0.0.1"}})
+    raw = _ds(loopbacks={"LO1": {"segmentId": 0, "cidrIp": "10.0.0.1"}}, layer="edge")
     assert ("loopback", 0) in provided(DS, raw, EDGE)
 
 
 def test_a_subinterface_member_is_parent_and_id() -> None:
-    raw = _ds(routed=[_ge("GE3", subinterfaces=[10])])
+    raw = _ds(routed=[_ge("GE3", subinterfaces=[10])], layer="edge")
     assert "ge3:10" in provided(DS, raw, EDGE)[("interface", None)]
 
 
 def test_a_pair_referrer_names_the_subinterface_only_when_numbered() -> None:
-    sets = provided(DS, _ds(routed=[_ge("GE3", subinterfaces=[10])]), EDGE)
+    sets = provided(
+        DS, _ds(routed=[_ge("GE3", subinterfaces=[10])], layer="edge"), EDGE
+    )
     assert violations(QOS, _route_via("GE3", 10), EDGE_QOS, sets, stored=ABSENT) == ()
     assert _rules(
         violations(QOS, _route_via("GE3", 11), EDGE_QOS, sets, stored=ABSENT)
@@ -148,12 +167,14 @@ def test_an_unknown_model_joins_every_block_and_gives_no_ports() -> None:
 
 
 def test_a_legacy_profile_without_models_gives_its_top_level_lists() -> None:
-    profile = {"deviceSettings": _ds(lan_interfaces=["LAN2"])}
+    settings = _ds(lan_interfaces=["LAN2"])
+    del settings["models"]
+    profile = {"deviceSettings": settings}
     assert "lan2" in profile_sets(profile, "edge510")[("interface", None)]
 
 
 def test_a_port_row_of_another_family_is_refused_on_an_edge() -> None:
-    raw = _ds(routed=[_ge("GE9")])
+    raw = _ds(routed=[_ge("GE9")], layer="edge")
     found = violations(
         DS, raw, EDGE, port_members("edge510"), stored=ABSENT, whole=True
     )
@@ -161,15 +182,17 @@ def test_a_port_row_of_another_family_is_refused_on_an_edge() -> None:
 
 
 def test_ports_are_not_judged_without_a_model_or_on_a_profile() -> None:
-    raw = _ds(routed=[_ge("GE9")])
+    raw = _ds(routed=[_ge("GE9")], layer="edge")
     assert violations(DS, raw, EDGE, stored=ABSENT, whole=True) == ()
-    assert violations(DS, raw, PROFILE, stored=ABSENT) == ()
+    profile = _ds(routed=[_ge("GE9")])
+    assert violations(DS, profile, PROFILE, stored=ABSENT) == ()
 
 
 def test_a_profile_never_judges_or_points_at_a_loopback() -> None:
     raw = _ds_segment(0, bgp_neighbor_source="LO1")
     assert violations(DS, raw, PROFILE, stored=ABSENT) == ()
-    assert located(DS, raw, PROFILE, given={})[1] == ()
+    pointers = located(DS, raw, PROFILE, given={})[1]
+    assert not [p for p in pointers if p.set[0] in {"loopback", "source_interface"}]
 
 
 def test_a_profile_service_naming_a_loopback_is_no_finding() -> None:
@@ -178,14 +201,14 @@ def test_a_profile_service_naming_a_loopback_is_no_finding() -> None:
 
 
 def test_a_field_may_provide_two_sets() -> None:
-    raw = _ds(loopbacks={"LO1": {"segmentId": -1}})
+    raw = _ds(loopbacks={"LO1": {"segmentId": -1}}, layer="edge")
     sets = provided(DS, raw, EDGE)
     assert "lo1" in sets[("loopback", 0)]
     assert "lo1" in sets[("source_interface", None)]
 
 
 def test_an_edge_judges_a_loopback_it_lacks() -> None:
-    raw = _ds_segment(0, bgp_neighbor_source="LO2")
+    raw = _ds_segment(0, bgp_neighbor_source="LO2", layer="edge")
     raw["loopbackInterfaces"] = {"LO1": {"segmentId": 0}}
     assert _rules(violations(DS, raw, EDGE, stored=ABSENT, whole=True)) == [
         "reference_unknown"
@@ -261,7 +284,7 @@ def test_an_edge_plan_judges_its_rows_against_its_models_ports() -> None:
 
 
 def test_a_wired_lan_row_names_a_port_and_a_wireless_one_does_not() -> None:
-    raw = _ds(lan_interfaces=["LAN42", "WLAN1"])
+    raw = _ds(lan_interfaces=["LAN42", "WLAN1"], routed=[], layer="edge")
     found = violations(
         DS, raw, EDGE, port_members("edge5X0"), stored=ABSENT, whole=True
     )
@@ -269,7 +292,7 @@ def test_a_wired_lan_row_names_a_port_and_a_wireless_one_does_not() -> None:
 
 
 def test_a_pair_referrer_without_its_sibling_names_the_interface() -> None:
-    sets = provided(DS, _ds(routed=[_ge("GE3")]), EDGE)
+    sets = provided(DS, _ds(routed=[_ge("GE3")], layer="edge"), EDGE)
     assert violations(QOS, _route_via("GE3", None), EDGE_QOS, sets, stored=ABSENT) == ()
 
 
@@ -351,7 +374,7 @@ def test_a_set_the_view_drops_keeps_its_stored_members() -> None:
 
 
 def _lag_ds(*rows: dict[str, Json], ha: str | None = None) -> dict[str, Json]:
-    raw = _ds(routed=list(rows))
+    raw = _ds(routed=list(rows), layer="edge")
     if ha is not None:
         raw["ha"] = {"enabled": True, "interface": ha}
     return raw

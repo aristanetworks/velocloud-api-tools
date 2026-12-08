@@ -145,14 +145,14 @@ class RoutedInterfaceOspfBase(VcoModel):
         default_factory=list
     )
     enable_bfd: bool = False
-
-
-class RoutedInterfaceOspf(RoutedInterfaceOspfBase):
-    area: OspfAreaV4 = Field(default_factory=lambda: [0])
     authentication: bool = False
     authentication_id: Annotated[int | str, Alias("authId")] = 0
     authentication_passphrase: Annotated[str, Alias("authPassphrase"), Secret()] = ""
     md5_authentication: bool = False
+
+
+class RoutedInterfaceOspf(RoutedInterfaceOspfBase):
+    area: OspfAreaV4 = Field(default_factory=lambda: [0])
 
 
 class RoutedInterfaceDhcpServerV6(VcoModel):
@@ -221,7 +221,6 @@ class RoutedInterfaceV6Detail(VcoModel):
     )
     advertise: bool = False
     nat_direct: bool = True
-    # IPv6 OSPF lacks the auth fields that the v4 variant carries.
     ospf: RoutedInterfaceOspfBase = Field(default_factory=RoutedInterfaceOspfBase)
 
 
@@ -513,6 +512,7 @@ RoutedInterfaceSfp = Annotated[
 
 class RoutedInterfaceCell(RoutedInterfaceCommon):
     cellular: RoutedInterfaceCellular | None | MISSING = MISSING
+    evdsl_modem_attached: Annotated[bool, NoneIsFalse] = False
 
 
 class RoutedInterfaceLag(RoutedInterfaceCommon):

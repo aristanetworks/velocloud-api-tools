@@ -75,7 +75,7 @@ from segment_helpers import (
     descriptor,
     ds_entry,
 )
-from ui_bases import ui_routed
+from ui_bases import ui_module, ui_routed, ui_segment_entry
 
 type Document = dict[str, Any]
 
@@ -1593,12 +1593,13 @@ async def test_an_edge_whose_read_has_no_model_is_planned_without_ports(
     assert not _ports_flagged(planned)
 
 
-def _ge3(**held: Any) -> dict[str, Any]:
-    return {"name": "GE3", "segmentId": -1, **held}
-
-
 def _static(cidr: str, prefix: int) -> dict[str, Any]:
     return {"type": "STATIC", "cidrIp": cidr, "cidrPrefix": prefix}
+
+
+def _ge3(row: dict[str, Any], **held: Any) -> dict[str, Any]:
+    addressing = {**row["addressing"], **held.pop("addressing", {})}
+    return {**row, **held, "addressing": addressing}
 
 
 def _inheriting_ge3(client: MockVcoClient) -> MockVcoClient:
@@ -1607,38 +1608,38 @@ def _inheriting_ge3(client: MockVcoClient) -> MockVcoClient:
         for row in client.store.rows.values()
         if row["name"] == "deviceSettings" and row["configurationId"] == CONFIG
     ]
-    profile["data"] = {
-        **profile["data"],
-        "routedInterfaces": [_ge3(override=False, natDirect=False)],
-        "models": {
-            "edge510": {
-                "routedInterfaces": [
-                    _ge3(
-                        override=False,
-                        advertise=False,
-                        natDirect=True,
-                        addressing=_static("1.1.1.1", 30),
-                    )
-                ],
-                "lan": {"interfaces": [], "networks": []},
-            }
-        },
-    }
-    edge = _ge3(
-        override=False,
-        advertise=False,
-        natDirect=False,
-        addressing=_static("10.0.0.1", 24),
+    blocks = ui_module("deviceSettings", models=["edge510"])["models"]
+    (held,) = [r for r in blocks["edge510"]["routedInterfaces"] if r["name"] == "GE3"]
+    blocks["edge510"]["routedInterfaces"] = [
+        _ge3(
+            held,
+            override=False,
+            advertise=False,
+            natDirect=True,
+            addressing=_static("1.1.1.1", 30),
+        )
+    ]
+    profile["data"] = {**profile["data"], "models": blocks}
+    data = ui_module(
+        "deviceSettings",
+        [ui_segment_entry("deviceSettings", descriptor(GLOBAL), layer="edge")],
+        layer="edge",
     )
-    data = {
-        "segments": [ds_entry(GLOBAL)],
-        "routedInterfaces": [edge],
-        "lan": {"interfaces": [], "networks": []},
-    }
+    data["routedInterfaces"] = [_stored_ge3()]
     client.store.rows[EDGE_DS_ID] = make_module_json(
         "deviceSettings", data, module_id=EDGE_DS_ID, configuration_id=EDGE_CONFIG
     )
     return client
+
+
+def _stored_ge3(**held: Any) -> dict[str, Any]:
+    base = {
+        "override": False,
+        "advertise": False,
+        "natDirect": False,
+        "addressing": _static("10.0.0.1", 24),
+    }
+    return _ge3(ui_routed("GE3"), **{**base, **held})
 
 
 async def test_an_edge_save_takes_a_routed_interface_over_from_its_model_block() -> (
@@ -1654,12 +1655,7 @@ async def test_an_edge_save_takes_a_routed_interface_over_from_its_model_block()
     assert isinstance(step, ModuleStep)
     data: Any = step.data
     assert data["routedInterfaces"] == [
-        _ge3(
-            override=True,
-            advertise=True,
-            natDirect=True,
-            addressing=_static("10.0.0.1", 24),
-        )
+        _stored_ge3(override=True, advertise=True, natDirect=True)
     ]
 
 

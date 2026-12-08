@@ -2,6 +2,7 @@ import uuid
 from typing import Any, Final, cast
 
 import pytest
+import ui_bases
 from pyvelo.core.identity import NetworkServiceIdentity, SegmentIdentity
 from pyvelo.engine.contracts import RowIds, RowPlan, plan_row
 from pyvelo.engine.derive import RowKey
@@ -48,24 +49,12 @@ def _row(ref: str, logical_id: str, object_id: int, name: str) -> dict[str, Json
 
 
 def _stored(arm: str, providers: Json) -> Json:
-    return {
-        "segments": [
-            {
-                "segment": {
-                    "segmentId": 0,
-                    "name": "Global",
-                    "segmentLogicalId": SEGMENT,
-                },
-                "dns": {
-                    "primaryProvider": {},
-                    "backupProvider": {},
-                    "privateProviders": {},
-                    "override": True,
-                    arm: providers,
-                },
-            }
-        ]
-    }
+    entry = ui_bases.ui_segment_entry(
+        "deviceSettings",
+        {"segmentId": 0, "name": "Global", "segmentLogicalId": SEGMENT},
+    )
+    entry["dns"] = {**entry["dns"], "override": True, arm: providers}
+    return ui_bases.ui_module("deviceSettings", [entry])
 
 
 def _plan_document(

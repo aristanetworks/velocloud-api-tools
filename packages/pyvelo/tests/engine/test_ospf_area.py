@@ -1,4 +1,5 @@
 import pytest
+import ui_bases
 from pyvelo.engine.document import Context, plan_edits, read_document
 from pyvelo.engine.json import Json
 from pyvelo.engine.paths import EntryStep, FieldStep, ItemStep, Path
@@ -19,11 +20,11 @@ ROUTED_AREA = Path(
 
 
 def _stored(*area: int) -> Json:
-    return {
-        "routedInterfaces": [
-            {"name": "GE3", "ospf": {"enabled": True, "area": list(area)}}
-        ]
-    }
+    data = ui_bases.ui_module("deviceSettings", layer="edge")
+    for row in data["routedInterfaces"]:
+        if row["name"] == "GE3":
+            row["ospf"] = {**row["ospf"], "enabled": True, "area": list(area)}
+    return data
 
 
 def _routed(ospf: Json) -> Json:
@@ -56,7 +57,7 @@ def test_a_loopback_stating_two_areas_is_refused() -> None:
             "LO1": {"cidr_ip": "10.0.0.1", "ospf": {"area": [1, 2]}}
         }
     }
-    error = _refusal(document, {})
+    error = _refusal(document, ui_bases.ui_module("deviceSettings", layer="edge"))
     assert error.rule == "invalid"
     assert error.path == Path(
         (

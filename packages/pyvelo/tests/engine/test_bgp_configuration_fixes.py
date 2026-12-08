@@ -2,6 +2,7 @@ import json
 from typing import Any, Final, Literal, cast
 
 import pytest
+import ui_bases
 from pyvelo.engine.configuration import Unit, plan_configuration
 from pyvelo.engine.contracts import plan_row
 from pyvelo.engine.diff import apply
@@ -24,16 +25,11 @@ PROFILE_FILTER: Final = "87654321-0000-4000-8000-000000000004"
 type Family = Literal["v4", "v6"]
 
 
-UI_NAT: Final[Json] = {
-    "rules": [],
-    "dualRules": [],
-    "lanSideNat": {"lanToLanEnabled": False},
-}
-
-
-def _stored(bgp: Json, layer: Layer = "profile") -> Json:
-    nat: dict[str, Json] = {"nat": copy_json(UI_NAT)} if layer == "profile" else {}
-    return {"segments": [{"segment": descriptor(GLOBAL), **nat, "bgp": bgp}]}
+def _stored(bgp: dict[str, Json], layer: Layer = "profile") -> Json:
+    entry = ui_bases.ui_segment_entry("deviceSettings", descriptor(GLOBAL), layer=layer)
+    base = ui_bases.ui_segment_entry("deviceSettings", descriptor(GLOBAL))["bgp"]
+    entry["bgp"] = {**base, **copy_json(bgp)}
+    return ui_bases.ui_module("deviceSettings", [entry], layer=layer)
 
 
 def _neighbors(at: Family, *items: Json) -> dict[str, Json]:

@@ -1,4 +1,5 @@
 import pytest
+import ui_bases
 from pyvelo.engine.diff import diff
 from pyvelo.engine.document import Context, read_document
 from pyvelo.engine.export import named
@@ -14,14 +15,16 @@ def _neighbour(ip: str) -> dict[str, Json]:
     return {"neighborIp": ip, "neighborAS": "65000", "id": SHARED_ID}
 
 
-def _stored(at: str) -> Json:
+def _stored(at: str, layer: Layer) -> Json:
     neighbours: list[Json] = [_neighbour("10.0.0.1"), _neighbour("10.0.0.2")]
-    bgp: dict[str, Json] = (
-        {"neighbors": neighbours}
-        if at == "v4"
-        else {"v6Detail": {"neighbors": neighbours}}
-    )
-    return {"segments": [{"segment": descriptor(GLOBAL), "bgp": bgp}]}
+    entry = ui_bases.ui_segment_entry("deviceSettings", descriptor(GLOBAL), layer=layer)
+    bgp = ui_bases.ui_segment_entry("deviceSettings", descriptor(GLOBAL))["bgp"]
+    if at == "v4":
+        bgp["neighbors"] = neighbours
+    else:
+        bgp["v6Detail"]["neighbors"] = neighbours
+    entry["bgp"] = bgp
+    return ui_bases.ui_module("deviceSettings", [entry], layer=layer)
 
 
 @pytest.mark.parametrize("layer", ["edge", "profile"])
@@ -31,7 +34,7 @@ def test_neighbours_sharing_an_id_exported_and_applied_plan_nothing(
 ) -> None:
     root = schema_of(MODULE_ROOTS["deviceSettings"])
     scope = Scope(layer, "deviceSettings")
-    stored = _stored(at)
+    stored = _stored(at, layer)
     exported = named(root, stored, scope)
     value = read_document(root, exported, stored, ctx=Context(scope)).value
     assert diff(root, stored, value, scope) == ()

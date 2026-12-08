@@ -1,5 +1,6 @@
 import hashlib
 
+import ui_bases
 from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.engine.effective import effective
 from pyvelo.engine.json import Json
@@ -11,11 +12,16 @@ PERMIT: dict[str, Json] = {"type": "PERMIT", "values": []}
 
 
 def _edge(**extra: Json) -> dict[str, Json]:
-    return {"lan": {"networks": []}, "segments": [], **extra}
+    data = ui_bases.ui_module("deviceSettings", [], layer="edge")
+    data.update(extra)
+    return data
 
 
 def _segment(segment_id: int, **held: Json) -> Json:
-    return {"segment": {"segmentId": segment_id, "name": f"S{segment_id}"}, **held}
+    descriptor = {"segmentId": segment_id, "name": f"S{segment_id}"}
+    entry = ui_bases.ui_segment_entry("deviceSettings", descriptor, layer="edge")
+    entry.update(held)
+    return entry
 
 
 def _hash(*names: str) -> str:
