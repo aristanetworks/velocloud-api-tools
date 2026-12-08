@@ -4,6 +4,7 @@ set -uo pipefail
 
 cd "$(dirname "$0")/.." || exit 0
 
+export PYVELO_UI_SHARE="${PYVELO_UI_SHARE:-0.9}"
 examples="${EXAMPLES:-2000}"
 tests=(packages/pyvelo/tests/engine packages/pyvelo/tests/test_laws_save.py)
 
