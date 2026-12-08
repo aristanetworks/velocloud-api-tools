@@ -45,6 +45,9 @@ from pyvelo.engine.records import PROFILE_NEEDED, Context, DocumentError, Note
 from pyvelo.engine.schema import Keyed, List, Map, Object, Positional
 from pyvelo.engine.stated import StatedPlaces, stated
 from pyvelo.engine.text import key_text
+from pyvelo.engine.writing import within
+
+type CompleteAt = tuple[frozenset[Path] | None, frozenset[Path] | None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -323,15 +326,22 @@ def three_way(  # noqa: PLR0913 (the three documents, what is owned, the context
     resets: Owns = (),
     enforce: bool = True,
     ctx: Context = NO_CONTEXT,
+    complete_at: CompleteAt = (None, None),
 ) -> Change:
     """Read a document against the one applied before it and what is stored now."""
     refuse_redundant(after, owns, resets, enforce=enforce)
     scope = ctx.scope
     was = {} if before is None else before
     ids = _Ids(ctx)
+    items, was_items = complete_at
     try:
         read = read_document(
-            root, was, now, ctx=replace(ctx, new_id=ids.record), applied=True
+            root,
+            was,
+            now,
+            ctx=replace(ctx, new_id=ids.record),
+            applied=True,
+            complete_at=was_items,
         )
         held = stated(root, was, now, scope, names=ctx.names)
     except DocumentError as error:
@@ -340,11 +350,24 @@ def three_way(  # noqa: PLR0913 (the three documents, what is owned, the context
     base = read.value
     places = (
         *owns,
-        *(() if is_complete(after) else (OwnedPlace(p) for p in held.owned)),
+        *(
+            ()
+            if is_complete(after)
+            else (
+                OwnedPlace(p)
+                for p in held.owned
+                if items is None or not any(within(p, at) for at in items)
+            )
+        ),
         *reset_places(root, now, resets, scope),
     )
     goal = read_document(
-        root, after, now, owns=places, ctx=replace(ctx, new_id=ids.replay)
+        root,
+        after,
+        now,
+        owns=places,
+        ctx=replace(ctx, new_id=ids.replay),
+        complete_at=items,
     )
     intent = plan_edits(root, base, goal, scope)
     stating = stated(root, after, now, scope, names=ctx.names)

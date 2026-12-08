@@ -1,3 +1,5 @@
+from collections.abc import Iterable
+
 from pyvelo.engine.compose import compose
 from pyvelo.engine.diff import (
     Add,
@@ -96,12 +98,21 @@ def read_document(  # noqa: PLR0913 (the reading's inputs, as target takes them)
     ctx: Context = NO_CONTEXT,
     at: str | Path | None = None,
     applied: bool = False,
+    complete_at: Iterable[Path] | None = None,
 ) -> Reading:
     check_owns(root, owns, ctx.scope.layer)
     where = address(root, at)
     check_json(document, where)
     parsed = parse(root, nest(where, document), ctx.scope)
-    reading = read_parsed(parsed, stored, owns=owns, ctx=ctx, applied=applied, at=where)
+    reading = read_parsed(
+        parsed,
+        stored,
+        owns=owns,
+        ctx=ctx,
+        applied=applied,
+        at=where,
+        complete_at=complete_at,
+    )
     if reading.value is not stored:
         check_valid(root, reading.value, stored, ctx.scope)
     return reading

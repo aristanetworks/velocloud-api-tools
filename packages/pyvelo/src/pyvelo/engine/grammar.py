@@ -562,16 +562,18 @@ def parse(root: Object, document: Json, scope: Scope | None) -> Parsed:
     check_json(document, Path())
     if not is_dict(document):
         raise DocumentError(Path(), "not_json")
-    form: Form = "patch"
-    if FORM in document:
-        given = document[FORM]
-        if given != "complete":
-            raise DocumentError(
-                Path((FieldStep(FORM),)), "form_unknown", {"value": given}
-            )
-        form = "complete"
-        document = {k: v for k, v in document.items() if k != FORM}
+    form, document = split_form(document)
     return Parsed(root, scope, _fields(root_place(root), root, document, scope), form)
+
+
+def split_form(document: dict[str, Json]) -> tuple[Form, dict[str, Json]]:
+    """The form a document's top level states, and the document without it."""
+    if FORM not in document:
+        return "patch", document
+    given = document[FORM]
+    if given != "complete":
+        raise DocumentError(Path((FieldStep(FORM),)), "form_unknown", {"value": given})
+    return "complete", {k: v for k, v in document.items() if k != FORM}
 
 
 def _mapped(

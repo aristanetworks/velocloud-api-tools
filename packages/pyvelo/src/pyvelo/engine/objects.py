@@ -5,7 +5,9 @@ from typing import Final, Literal, cast
 
 from pyvelo.engine.contracts import ObjectStep, read_edits
 from pyvelo.engine.diff import Add, Edit, Locator, Set
+from pyvelo.engine.export import named
 from pyvelo.engine.findings import Finding, of_error
+from pyvelo.engine.grammar import split_form
 from pyvelo.engine.jobs import EditJob, Pointer
 from pyvelo.engine.json import (
     ABSENT,
@@ -17,6 +19,8 @@ from pyvelo.engine.json import (
 )
 from pyvelo.engine.normalize import derived_wires, strip_owned, without_stale_derived
 from pyvelo.engine.order import Job
+from pyvelo.engine.pairing import ListKeys
+from pyvelo.engine.parsed import FORM, Form
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope, field_place, root_place
 from pyvelo.engine.records import Context, DocumentError
@@ -29,6 +33,7 @@ from pyvelo.engine.requires import (
 )
 from pyvelo.engine.schema import (
     OBJECTS_ROOT,
+    Field,
     List,
     Node,
     Object,
@@ -150,6 +155,22 @@ def _held(value: Json, steps: Sequence[str]) -> Json:
     for wire in steps:
         value = value.get(wire) if is_dict(value) else None
     return value
+
+
+def _stated(document: Json, kind: str) -> Json:
+    """The entries *document* states for *kind*, under attribute or wire names."""
+    node: Node = ROOT
+    for wire in _steps(kind):
+        if not isinstance(node, Object) or not is_dict(document):
+            return None
+        held = node.by_key(wire)
+        if held is None:
+            return None
+        document = next(
+            (v for k, v in document.items() if _wire_of(node, k) == wire), None
+        )
+        node = held.node
+    return document
 
 
 def _completed(value: Json, rows: Mapping[str, Sequence[Json]]) -> Json:
@@ -282,6 +303,25 @@ def _rows_document(document: Json, stored: Json, derived: _Derived) -> Json:
             inner[sub] = _kind_entries(steps, entries, stored, derived)
         out[key] = inner
     return out
+
+
+def _read_form(
+    document: Json, stored: Json, derived: _Derived
+) -> tuple[Json, frozenset[Path] | None]:
+    """The rows document, and the entries it reads complete when its form is."""
+    form: Form = "patch"
+    if is_dict(document):
+        form, document = split_form(document)
+    rows = _rows_document(document, stored, derived)
+    if form == "patch":
+        return rows, None
+    return rows, frozenset(
+        _item_path(kind, name)
+        for kind in OBJECT_KINDS
+        if is_dict(entries := _stated(rows, kind))
+        for name in entries
+        if not name.startswith("_")
+    )
 
 
 def _split_derived(kind: str, name: str, entry: Json, derived: _Derived) -> Json:
@@ -502,7 +542,7 @@ def _stated_kinds(rows: Json) -> tuple[str, ...]:
     return tuple(
         kind
         for kind in OBJECT_KINDS
-        if is_dict(held := _held(rows, _steps(kind)))
+        if is_dict(held := _stated(rows, kind))
         and any(not key.startswith("_") for key in held)
     )
 
@@ -514,15 +554,17 @@ def plan_objects(
     stored = _completed(stored, {})
     derived: _Derived = {}
     try:
-        rows = _rows_document(document, stored, derived)
-        was = None if before is None else _rows_document(before, stored, {})
+        rows, items = _read_form(document, stored, derived)
+        was, was_items = (
+            (None, None) if before is None else _read_form(before, stored, {})
+        )
     except _ReadOnly as refused:
         return ObjectPlan({}, (refused.finding,), stored)
     except DocumentError as error:
         return ObjectPlan({}, (of_error(Path(()), error),), stored)
     stated = _stated_kinds(rows)
     try:
-        edits = read_edits(ROOT, stored, rows, ctx, was)
+        edits = read_edits(ROOT, stored, rows, ctx, was, complete_at=(items, was_items))
     except DocumentError as error:
         held = _temporary_rows(stored, stated)
         return ObjectPlan({}, (of_error(Path(()), error), *held), stored)
@@ -547,6 +589,61 @@ def plan_objects(
     if gated:
         return ObjectPlan({}, gated, stored)
     return ObjectPlan(MappingProxyType(units), tuple(findings), stored)
+
+
+def named_objects(stored: Json) -> Json:
+    """The objects as a complete document, by kind and name, in attribute names."""
+    value = _completed(stored, {})
+    shown = named(ROOT, value, _SCOPE)
+    out: dict[str, Json] = {FORM: "complete"}
+    for kind in OBJECT_KINDS:
+        steps = _steps(kind)
+        held = _held(value, steps)
+        attrs = _attrs(steps)
+        exported = _held(shown, attrs)
+        if not is_list(held) or not is_list(exported) or not held:
+            continue
+        place = Locator(ROOT, value, _SCOPE).place_at(
+            Path(tuple(FieldStep(s) for s in steps))
+        )
+        keys = None if place is None else ListKeys(place, held, _SCOPE)
+        entries: dict[str, Json] = {}
+        for index, (row, entry) in enumerate(zip(held, exported, strict=True)):
+            step = None if keys is None else keys.step(held, index)
+            key = (
+                step.key
+                if isinstance(step, ItemStep) and isinstance(step.key, str)
+                else _name(row)
+            )
+            entries[key] = _flat_entry(kind, entry, keep_name=key != _name(row))
+        here = out
+        for attr in attrs[:-1]:
+            here = cast("dict[str, Json]", here.setdefault(attr, {}))
+        here[attrs[-1]] = entries
+    return out
+
+
+def _attrs(steps: Sequence[str]) -> tuple[str, ...]:
+    out: list[str] = []
+    obj = ROOT
+    for wire in steps:
+        field = cast("Field", obj.by_key(wire))
+        out.append(field.attr)
+        if isinstance(field.node, Object):
+            obj = field.node
+    return tuple(out)
+
+
+def _flat_entry(kind: str, entry: Json, *, keep_name: bool) -> Json:
+    if not is_dict(entry):
+        return entry
+    row = _row_of(kind)
+    out = {k: v for k, v in entry.items() if keep_name or k != "name"}
+    data = out.get("data")
+    if is_dict(data) and all(row.by_key(k) is None for k in data):
+        del out["data"]
+        out.update(data)
+    return out
 
 
 def _read_only_writes(units: Iterable[ObjectUnit]) -> tuple[Finding, ...]:

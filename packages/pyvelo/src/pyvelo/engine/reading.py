@@ -1,6 +1,6 @@
 import functools
 import json
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Literal, cast, get_args, get_origin
 
@@ -449,6 +449,14 @@ def _refuse_markers(place: Place, given: _Given) -> None:
             )
 
 
+def _key_leaves(here: Place, item: Path) -> list[Path]:
+    """The key fields of a stored item a document selected, kept as stored."""
+    return [
+        Path((*item.steps, *(FieldStep(f.wire) for f in chain)))
+        for chain in key_fields(here) or ()
+    ]
+
+
 def _as_stored(entry: Refused, stored: Value) -> bool:
     """Whether a pin restates a key the model does not know as *stored* holds it."""
     key = entry.key
@@ -811,7 +819,7 @@ class Reader:
     owns: Owns = ()
     applied: bool = False
     complete: bool = False
-    address: tuple[Step, ...] = ()
+    complete_at: frozenset[tuple[Step, ...]] = frozenset({()})
     as_stored: set[Path] = field(default_factory=set[Path])
     templates: dict[Path, Json] = field(default_factory=dict[Path, Json])
     pins: list[Path] = field(default_factory=list[Path])
@@ -839,7 +847,10 @@ class Reader:
         return self.index
 
     def completes(self, path: Path) -> bool:
-        return self.complete and path.steps[: len(self.address)] == self.address
+        steps = path.steps
+        return self.complete and any(
+            steps[:size] in self.complete_at for size in range(len(steps) + 1)
+        )
 
     def owns_place(self, path: Path) -> bool:
         return bool(self.owns) and self.owned_at.pattern(path)
@@ -2132,7 +2143,7 @@ class Reader:
             self.ctx,
             owns=self.owns,
             complete=self.complete,
-            address=self.address,
+            complete_at=self.complete_at,
             templates=self.templates,
             building=self.building,
             index=self.index,
@@ -2694,6 +2705,8 @@ class _Items:
             if entry.exact:
                 value = _with_held_unknown(at, item, value)
         else:
+            if self.reader.completes(at.path):
+                self.reader.as_stored.update(_key_leaves(self.here, at.path))
             value = self.reader.item(at, _body(entry.statement), item, prof)
         self.reader.refuse_fixed(self.here, at, item, value)
         renamed = key_of(self.here, value, self.scope)
@@ -2988,15 +3001,21 @@ def read_parsed(  # noqa: PLR0913 (the document, what it is read against, how it
     ctx: Context = NO_CONTEXT,
     applied: bool = False,
     at: Path | None = None,
+    complete_at: Iterable[Path] | None = None,
 ) -> Reading:
+    """*parsed* read over *stored*; places under *complete_at* read as complete."""
     if parsed.scope != ctx.scope:
         raise TypeError("a document is read under the scope it was parsed under")
     reader = Reader(
         ctx,
         owns=owns,
         applied=applied,
-        complete=parsed.form == "complete",
-        address=() if at is None else at.steps,
+        complete=parsed.form == "complete" or complete_at is not None,
+        complete_at=frozenset(
+            ((() if at is None else at.steps),)
+            if complete_at is None
+            else (p.steps for p in complete_at)
+        ),
         items=item_names(root_place(parsed.root), stored, ctx.scope) | ctx.items,
     )
     value = reader.object(root_place(parsed.root), parsed.body, stored, ctx.profile)

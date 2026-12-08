@@ -50,7 +50,7 @@ from pyvelo.engine.normalize import (
     layer_default,
     new_item_id_field,
 )
-from pyvelo.engine.objects import stored_objects
+from pyvelo.engine.objects import OBJECT_KINDS, stored_objects
 from pyvelo.engine.pairing import (
     item_step,
     key_fields,
@@ -164,6 +164,7 @@ __all__ = [
     "raw_and_edits",
     "reachable",
     "referenced_secrets",
+    "stored_object_rows",
     "stored_qos",
     "strip_extras",
     "strip_secrets",
@@ -1863,6 +1864,39 @@ def object_cases(draw: st.DrawFn) -> ObjectCase:
     provider = draw(st.none() | st.sampled_from(ends)) if ends else None
     event(f"provider: {'named' if provider else 'none'}")
     return ObjectCase(stored, cast("Json", document), provider)
+
+
+def _secretless(value: Json) -> Json:
+    if is_dict(value):
+        return {
+            k: _secretless(v)
+            for k, v in value.items()
+            if not (is_dict(v) and "_secret" in v)
+        }
+    if is_list(value):
+        return [_secretless(v) for v in value]
+    return value
+
+
+@st.composite
+def stored_object_rows(
+    draw: st.DrawFn, kinds: tuple[str, ...] = OBJECT_LAW_KINDS
+) -> Json:
+    ids = count(1)
+    rows: dict[str, list[Json]] = {}
+    for kind in kinds:
+        names = _drawn_names(draw, list(_OBJECT_NAMES), 3)
+        rows[kind] = [
+            {
+                "id": (number := next(ids)),
+                "logicalId": f"00000000-0000-4000-8000-{number:012d}",
+                "name": name,
+                "type": OBJECT_KINDS[kind].type_text,
+                "data": _secretless(draw(_object_data(kind))),
+            }
+            for name in names
+        ]
+    return stored_objects(rows)
 
 
 def _section_profile_at(
