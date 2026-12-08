@@ -346,25 +346,33 @@ def base_module(root: Object, rng: Chooser, layer: Layer | None) -> Json | None:
     return edit(root, doc, rng) if chance(rng, 0.5) else doc
 
 
-_GLOBAL: Final = {"name": "Global Segment", "segmentId": 0, "type": "REGULAR"}
+def _base_descriptors() -> list[dict[str, Any]]:
+    held = ui_module("firewall", layer="profile")["segments"]
+    return [dict(entry["segment"]) for entry in held]
 
 
-def _holding_global(root: Object, doc: Json, layer: Layer | None) -> Json:
+def _shared_segments(root: Object, doc: Json, layer: Layer | None) -> Json:
     module = next(
         (m for m in _BASE_MODULES if schema_of(MODULE_ROOTS[m]) is root), None
     )
     held = doc.get("segments") if is_dict(doc) else None
     if module is None or layer != "profile" or not is_dict(doc) or not is_list(held):
         return doc
-    for entry in held:
+    by_id: dict[object, Json] = {}
+    for entry in reversed(held):
         segment = entry.get("segment") if is_dict(entry) else None
-        if is_dict(segment) and segment.get("segmentId") == 0:
-            return doc
-    entry = ui_segment_entry(module, _GLOBAL, layer=layer)
-    return {**doc, "segments": [entry, *held]}
+        if is_dict(segment):
+            by_id[segment.get("segmentId")] = entry
+    return {
+        **doc,
+        "segments": [
+            by_id.get(d["segmentId"]) or ui_segment_entry(module, d, layer=layer)
+            for d in _base_descriptors()
+        ],
+    }
 
 
-def drawn(
+def _drawn(
     root: Object,
     rng: Chooser,
     *,
@@ -383,7 +391,19 @@ def drawn(
         )
     elif layer is not None:
         found = stored_sections(root, found, layer, profile)
-    return _holding_global(root, own_layer(root, found, layer), layer)
+    return own_layer(root, found, layer)
+
+
+def drawn(
+    root: Object,
+    rng: Chooser,
+    *,
+    max_depth: int = 6,
+    layer: Layer | None = None,
+    profile: Value = ABSENT,
+) -> Json:
+    found = _drawn(root, rng, max_depth=max_depth, layer=layer, profile=profile)
+    return _shared_segments(root, found, layer)
 
 
 def documents(
@@ -402,7 +422,7 @@ def _document_and_edit(
     root: Object, rng: Chooser, max_depth: int, layer: Layer | None
 ) -> tuple[Json, Json]:
     doc = drawn(root, rng, max_depth=max_depth, layer=layer)
-    return doc, edit(root, doc, rng)
+    return doc, _shared_segments(root, edit(root, doc, rng), layer)
 
 
 def documents_and_edits(
@@ -450,7 +470,8 @@ def _raw_and_edit(
     raw = drawn(root, rng, max_depth=max_depth, layer=layer)
     if any(root is held for held in _SEGMENT_ROOTS):
         raw = _with_segment_ids(raw)
-    return raw, typical_parts(root, edit(root, strip_extras(raw), rng))
+    changed = _shared_segments(root, edit(root, strip_extras(raw), rng), layer)
+    return raw, typical_parts(root, changed)
 
 
 def raw_and_edits(
