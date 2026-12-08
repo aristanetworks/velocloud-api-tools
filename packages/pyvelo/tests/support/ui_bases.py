@@ -86,17 +86,23 @@ def ui_segment_entry(
     return _entry_for(base[module]["segments"], descriptor)
 
 
-def ui_module(
+def ui_module(  # noqa: PLR0913 - keyword-only selectors
     module: str,
     segments: Sequence[Mapping[str, Any]] | None = None,
     *,
     layer: Layer = "profile",
     family: EdgeFamily = "edge6X0",
     release: Release = DEFAULT_RELEASE,
+    models: Sequence[str] | None = None,
 ) -> dict[str, Any]:
-    """The module data of the base of *layer*, holding the given *segments* if any."""
+    """The *layer* base module with *segments* and only *models* (default *family*)."""
     base = _read(release, "profile" if layer == "profile" else f"edge-{family}")
-    data = copy.deepcopy(base[module])
+    held = base[module]
+    if "models" in held:
+        keep = (family,) if models is None else tuple(models)
+        kept = {k: v for k, v in held["models"].items() if k in keep}
+        held = {**held, "models": kept}
+    data = copy.deepcopy(held)
     if segments is not None:
         data["segments"] = copy.deepcopy(list(segments))
     return data

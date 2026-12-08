@@ -110,6 +110,20 @@ def test_ui_module_replaces_only_segments() -> None:
     }
 
 
+def test_ui_module_keeps_only_the_model_of_the_family() -> None:
+    base = ui_profile()["deviceSettings"]["models"]
+    for family in FAMILIES:
+        built = ui_module("deviceSettings", family=family)
+        assert built["models"] == {family: base[family]}
+
+
+def test_ui_module_keeps_the_named_models_in_base_order() -> None:
+    base = ui_profile()["deviceSettings"]["models"]
+    built = ui_module("deviceSettings", models=["edge840", "edge510"])
+    assert list(built["models"]) == [k for k in base if k in {"edge840", "edge510"}]
+    assert built["models"] == {k: base[k] for k in built["models"]}
+
+
 def test_ui_rule_takes_the_callers_name() -> None:
     assert ui_rule("firewall", "outbound", "r1")["name"] == "r1"
 
