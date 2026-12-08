@@ -162,18 +162,10 @@ def _resets(file: str, names: dict[str, Json]) -> tuple[tuple[str, Json], ...]:
             f"{file}: a reset of {fields} names the choice row it resets to in 'from'"
         )
     ((choice, value),) = row.items()
-    rows = next(
-        (
-            c.file
-            for c in choices.TABLE
-            for r in TABLE
-            if r.file == file and (c.module, c.place) == (r.module, r.place)
-        ),
-        None,
-    )
+    rules = next(r for r in TABLE if r.file == file)
     found: list[tuple[str, Json]] = []
     for text in fields:
-        given = ABSENT if rows is None else choices.gives(rows, choice, value, text)
+        given = choices.gives(rules, choice, value, text)
         if isinstance(given, Absent):
             raise RepairDeclarationError(
                 f"{file}: the choice row {choice}: {value} gives nothing at {text}"

@@ -815,9 +815,12 @@ def _stated(patch: Json, steps: Steps) -> Value:
     return patch
 
 
-def gives(file: str, choice: str, value: str, at: str) -> Value:
+def gives(rules: Declared, choice: str, value: str, at: str) -> Value:
     """What a choice value's row, over its option's common row, puts at a place."""
-    option = loaded(file).spelled(choice)
+    found = next(
+        (d for d in TABLE if (d.module, d.place) == (rules.module, rules.place)), None
+    )
+    option = None if found is None else loaded(found.file).spelled(choice)
     if option is None or value not in option.values:
         return ABSENT
     row = (
