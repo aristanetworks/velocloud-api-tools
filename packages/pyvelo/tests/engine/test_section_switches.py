@@ -1,7 +1,15 @@
 import pytest
 from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.engine.document import Context, named, plan_edits, read_document, target
-from pyvelo.engine.json import ABSENT, Absent, Json, is_dict, is_list, same_json
+from pyvelo.engine.json import (
+    ABSENT,
+    Absent,
+    Json,
+    copy_json,
+    is_dict,
+    is_list,
+    same_json,
+)
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import schema_of
 from pyvelo.engine.validate import violations
@@ -375,3 +383,159 @@ def test_a_rule_with_unused_route_actions_exported_reads_back_without_edits(
     exported = named(QOS, data, PROFILE_QOS)
     reading = read_document(QOS, exported, data, ctx=Context(PROFILE_QOS))
     assert plan_edits(QOS, data, reading, PROFILE_QOS) == ()
+
+
+SWITCHES: dict[str, tuple[str | int, ...]] = {
+    "syslog": ("segments", 0, "syslog", "enabled"),
+    "bgp": ("segments", 0, "bgp", "enabled"),
+    "multicast": ("segments", 0, "multicast", "enabled"),
+    "vpn hub": ("segments", 0, "vpn", "edgeToEdgeHub", "enabled"),
+    "edge to edge": ("segments", 0, "vpn", "edgeToEdge"),
+    "lan ospf": ("lan", "networks", 0, "ospf", "enabled"),
+    "interface ospf": ("models", "edge6X0", "routedInterfaces", 0, "ospf", "enabled"),
+}
+
+
+def _switched(data: Json, switch: tuple[str | int, ...], *, on: bool) -> Json:
+    value = copy_json(data)
+    *steps, last = switch
+    holder = _at(value, *steps)
+    assert is_dict(holder)
+    assert isinstance(last, str)
+    holder[last] = on
+    return value
+
+
+def _with_global(data: Json, **held: Json) -> Json:
+    assert is_dict(data)
+    return {"segments": [{"segment": GLOBAL, **held}], **data}
+
+
+INVALID: dict[str, Json] = {
+    "syslog": _segment_family(
+        "syslog",
+        {
+            "enabled": False,
+            "collectors": [
+                {"host": f"10.0.0.{n}", "port": 514, "protocol": "UDP"}
+                for n in range(3)
+            ],
+        },
+    ),
+    "bgp": _segment_family(
+        "bgp",
+        {
+            "enabled": False,
+            "ASN": "65000",
+            "neighbors": [{"neighborIp": "not-an-ip", "neighborAS": "65001"}],
+        },
+    ),
+    "multicast": _segment_family(
+        "multicast", {"enabled": False, "rp": {"type": "STATIC", "staticGroups": []}}
+    ),
+    "vpn hub": _segment_family(
+        "vpn",
+        {
+            "enabled": True,
+            "edgeToEdgeHub": {
+                "enabled": False,
+                "vpnHubs": [
+                    {"name": "hub", "type": "edgeHub", "logicalId": HUB_ID},
+                    {"name": "hub", "type": "edgeHub", "logicalId": HUB_ID},
+                ],
+            },
+        },
+    ),
+    "edge to edge": _segment_family(
+        "vpn", {"edgeToEdge": False, "edgeToEdgeDetail": {"isolationGroups": [1]}}
+    ),
+    "lan ospf": _with_global(
+        {
+            "lan": {
+                "networks": [
+                    {
+                        "name": "Corporate",
+                        "vlanId": 1,
+                        "segmentId": 0,
+                        "ospf": {"enabled": False, "area": 9},
+                    }
+                ]
+            }
+        }
+    ),
+    "interface ospf": _with_global(
+        _routed_family({"enabled": False, "area": [1, 2]}),
+        ospf={"enabled": True, "areas": [{"id": 1}]},
+    ),
+}
+
+_HUB_CHECKS = pytest.mark.xfail(
+    strict=True,
+    reason="the VPN checks read the hub list whatever the hub switch says",
+)
+
+
+@pytest.mark.parametrize(
+    "family",
+    [pytest.param(f, marks=_HUB_CHECKS) if f == "vpn hub" else f for f in INVALID],
+)
+def test_validate_skips_invalid_data_in_each_switched_off_section(family: str) -> None:
+    data = INVALID[family]
+    on = _switched(data, SWITCHES[family], on=True)
+    assert violations(ROOT, on, SCOPE, stored=ABSENT) != ()
+    assert violations(ROOT, data, SCOPE, stored=ABSENT) == ()
+
+
+FILTER_ID = "00000000-0000-4000-9000-0000000000f0"
+EDGE_DIRECT_SITE: Json = {
+    "logicalId": "11111111-1111-4111-8111-111111111111",
+    "data": {
+        "linkInternalLogicalId": "22222222-2222-4222-8222-222222222222",
+        "interfaceLogicalName": "GE3",
+        "innerCidrIp": "192.0.2.0",
+        "innerCidrPrefix": 30,
+        "primaryTunnel": {
+            "bgpNeighbor": [
+                {"neighborIp": "192.0.2.2", "inboundFilter": {"ids": [FILTER_ID]}}
+            ]
+        },
+    },
+}
+
+
+def test_validate_counts_the_filters_a_switched_off_bgp_provides() -> None:
+    provider: Json = {
+        "config": {},
+        "logicalId": "55555555-5555-4555-8555-555555555555",
+        "sites": [EDGE_DIRECT_SITE],
+    }
+    bgp: Json = {
+        "enabled": False,
+        "filters": [{"id": FILTER_ID, "name": "F0", "rules": []}],
+    }
+    segment: Json = {
+        "segment": GLOBAL,
+        "bgp": bgp,
+        "edgeDirect": {"enabled": True, "providers": [provider]},
+    }
+    data: Json = {"segments": [segment]}
+    assert violations(ROOT, data, SCOPE, stored=ABSENT) == ()
+
+
+@pytest.mark.parametrize("family", FAMILIES)
+def test_an_export_keeps_each_switched_on_section(family: str) -> None:
+    data, _document, stored_at, exported_at = FAMILIES[family]
+    on = _switched(data, SWITCHES[family], on=True)
+    exported = _at(named(ROOT, on, SCOPE), *exported_at)
+    assert exported is not ABSENT
+    assert _at(on, *stored_at) is not ABSENT
+
+
+@pytest.mark.parametrize("switch", ["on", "off"])
+def test_bgp_v6_detail_is_exported_only_while_bgp_is_on(switch: str) -> None:
+    on = switch == "on"
+    neighbour: Json = {"neighborIp": "2001:db8::1", "neighborAS": "65001"}
+    bgp: Json = {"enabled": on, "ASN": "65000", "v6Detail": {"neighbors": [neighbour]}}
+    exported = named(ROOT, _segment_family("bgp", bgp), SCOPE)
+    v6_detail = _at(exported, "segments", 0, "bgp", "v6_detail")
+    assert (v6_detail is not ABSENT) is on

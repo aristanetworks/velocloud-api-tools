@@ -122,11 +122,14 @@ class EdgeBfdSettings(VcoModel):
     rules_v6: list[EdgeBfdRule] | None = None
 
 
+_ENABLED_ON = rules.UsedOnlyWhen("enabled", (True,), section=True)
+
+
 class LoopbackOspf(VcoModel):
     enabled: bool = False
     area: Annotated[
         list[int | str],
-        rules.UsedOnlyWhen("enabled", (True,), section=True),
+        _ENABLED_ON,
         rules.MostItems(1, least=1),
         rules.RefersTo("ospf_area", scope="segment", segment_at="segmentId"),
     ] = Field(default_factory=list)
@@ -135,7 +138,7 @@ class LoopbackOspf(VcoModel):
 class LoopbackOspfV6(LoopbackOspf):
     area: Annotated[
         list[int | str],
-        rules.UsedOnlyWhen("enabled", (True,), section=True),
+        _ENABLED_ON,
         rules.MostItems(1, least=1),
         rules.RefersTo("ospf6_area", scope="segment", segment_at="segmentId"),
     ] = Field(default_factory=list)

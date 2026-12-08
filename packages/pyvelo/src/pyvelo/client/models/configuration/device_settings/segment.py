@@ -315,6 +315,9 @@ class EdgeToEdgeDetail(VcoModel):
     profile_isolation: VpnProfileIsolation | MISSING = MISSING
 
 
+_ENABLED_ON = rules.UsedOnlyWhen("enabled", (True,), section=True)
+
+
 class EdgeToEdgeHub(VcoModel):
     enabled: bool = False
     ref: DeviceSettingsRef = "deviceSettings:vpn:edgeHub"
@@ -322,7 +325,7 @@ class EdgeToEdgeHub(VcoModel):
         list[VpnHub],
         KeyField("logical_id", label="name"),
         HubRole("hub"),
-        rules.UsedOnlyWhen("enabled", (True,), section=True),
+        _ENABLED_ON,
     ] = Field(default_factory=list)
 
 
@@ -368,19 +371,16 @@ class PimOnWanOverlay(VcoModel):
     source_interface: str | None = None
 
 
-_MULTICAST_ON = rules.UsedOnlyWhen("enabled", (True,), section=True)
-
-
 class SegmentMulticast(VcoModel):
     enabled: bool = False
-    rp: Annotated[MulticastRp, _MULTICAST_ON] = Field(default_factory=MulticastRp)
-    pim_on_wan_overlay: Annotated[PimOnWanOverlay, _MULTICAST_ON] = Field(
+    rp: Annotated[MulticastRp, _ENABLED_ON] = Field(default_factory=MulticastRp)
+    pim_on_wan_overlay: Annotated[PimOnWanOverlay, _ENABLED_ON] = Field(
         default_factory=PimOnWanOverlay
     )
-    pim_keep_alive_timer_seconds: Annotated[int | None, _MULTICAST_ON] = None
-    pim_prune_interval_seconds: Annotated[int | None, _MULTICAST_ON] = None
-    igmp_host_query_interval_seconds: Annotated[int | None, _MULTICAST_ON] = None
-    igmp_max_query_response: Annotated[int | None, _MULTICAST_ON] = None
+    pim_keep_alive_timer_seconds: Annotated[int | None, _ENABLED_ON] = None
+    pim_prune_interval_seconds: Annotated[int | None, _ENABLED_ON] = None
+    igmp_host_query_interval_seconds: Annotated[int | None, _ENABLED_ON] = None
+    igmp_max_query_response: Annotated[int | None, _ENABLED_ON] = None
     override: Annotated[bool, MARKER] = True
 
 
@@ -405,24 +405,23 @@ class SegmentOspfArea(VcoModel):
     type_: Annotated[OspfAreaType, Alias("type")] = "normal"
 
 
-_OSPF_ON = rules.UsedOnlyWhen("enabled", (True,), section=True)
-
-
 class SegmentOspfBase(VcoModel):
     aggregation: Annotated[
-        list[OspfAggregation], KeyField("prefix", "prefix_length"), _OSPF_ON
+        list[OspfAggregation], KeyField("prefix", "prefix_length"), _ENABLED_ON
     ] = Field(default_factory=list)
     enabled: bool = False
     areas: Annotated[
         list[SegmentOspfArea],
         KeyField("id_", label="name"),
         rules.Provides("ospf6_area", key="id_", scope="segment"),
-        _OSPF_ON,
+        _ENABLED_ON,
     ] = Field(default_factory=list)
-    default_routes: Annotated[AdvertiseDefaultRoutes, _OSPF_ON] = "NONE"
-    default_prefixes: Annotated[bool, _OSPF_ON] = False
-    bgp: Annotated[OspfBgpConfig, _OSPF_ON] = Field(default_factory=OspfBgpConfig)
-    default_route_advertise: Annotated[AdvertiseDefaultRoutesMethod, _OSPF_ON] = "NONE"
+    default_routes: Annotated[AdvertiseDefaultRoutes, _ENABLED_ON] = "NONE"
+    default_prefixes: Annotated[bool, _ENABLED_ON] = False
+    bgp: Annotated[OspfBgpConfig, _ENABLED_ON] = Field(default_factory=OspfBgpConfig)
+    default_route_advertise: Annotated[AdvertiseDefaultRoutesMethod, _ENABLED_ON] = (
+        "NONE"
+    )
 
 
 class SegmentOspf(SegmentOspfBase):
@@ -430,9 +429,9 @@ class SegmentOspf(SegmentOspfBase):
         list[SegmentOspfArea],
         KeyField("id_", label="name"),
         rules.Provides("ospf_area", key="id_", scope="segment"),
-        _OSPF_ON,
+        _ENABLED_ON,
     ] = Field(default_factory=list)
-    v6_detail: Annotated[SegmentOspfBase, Readded(), _OSPF_ON] = Field(
+    v6_detail: Annotated[SegmentOspfBase, Readded(), _ENABLED_ON] = Field(
         default_factory=SegmentOspfBase
     )
 
@@ -965,9 +964,6 @@ SyslogSeverity = Literal[
 SyslogRole = Literal["EDGE EVENT", "FIREWALL EVENT", "EDGE AND FIREWALL EVENT"]
 
 
-_SYSLOG_ON = rules.UsedOnlyWhen("enabled", (True,), section=True)
-
-
 class SyslogCollector(VcoModel):
     host: str
     port: int = 514
@@ -982,13 +978,13 @@ class SyslogCollector(VcoModel):
 
 
 class SegmentSyslog(VcoModel):
-    facility_code: Annotated[str, _SYSLOG_ON] = "local0"
+    facility_code: Annotated[str, _ENABLED_ON] = "local0"
     enabled: bool = False
     collectors: Annotated[
         list[SyslogCollector],
         KeyField("host", "protocol", "port"),
         rules.MostItems(2),
-        _SYSLOG_ON,
+        _ENABLED_ON,
     ] = Field(default_factory=list)
     override: Annotated[bool, MARKER] = True
 
