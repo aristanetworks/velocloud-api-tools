@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from typing import cast
 
 import pytest
@@ -12,6 +13,7 @@ from pyvelo.engine.names import NameLookup
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import schema_of
 
+from .backhaul_support import VE
 from .document_support import (
     COS_MAPPING,
     PROFILE_QOS,
@@ -22,7 +24,10 @@ from .document_support import (
     stored,
     with_segment,
 )
+from .test_backhaul import HUBS, at, read_rule
+from .test_destination import to
 from .test_names import GLOBAL, StubLookup, StubTable
+from .test_nsd import SCOPES, ctx_of, stored_nsd
 from .test_target_lists import rule
 
 SKYPE = ApplicationIdentity("Skype", 767)
@@ -32,6 +37,11 @@ LOADED = {
     ApplicationIdentity: StubTable(),
 }
 NAMES = StubLookup(GLOBAL, SKYPE, tables=LOADED)
+ROUTE_ACTIONS = (
+    "edge_to_edge_route_action",
+    "edge_to_data_center_route_action",
+    "edge_to_cloud_route_action",
+)
 
 
 def _application(names: NameLookup | None, appid: int) -> Json:
@@ -174,3 +184,46 @@ def test_an_exported_application_name_reads_back_to_its_id() -> None:
     exported = named(QOS, value, PROFILE_QOS, names=NAMES)
     reading = read_document(QOS, exported, value, ctx=Context(PROFILE_QOS, names=NAMES))
     assert plan_edits(QOS, value, reading, PROFILE_QOS) == ()
+
+
+TYPICAL_ROUTES: dict[str, Callable[[Scope], dict[str, Json]]] = {
+    "edge2Any": lambda s: read_rule(s, None, to("any", network_service="multipath")),
+    "edge2Cloud": lambda s: read_rule(s, None, to("internet", network_service=HUBS)),
+    "edge2Edge": lambda s: read_rule(s, None, to("edge", network_service="multipath")),
+    "edge2DataCenter": lambda s: stored_nsd(s, VE),
+}
+USED_ROUTES = {
+    "edge2Any": set(ROUTE_ACTIONS),
+    "edge2Cloud": {"edge_to_cloud_route_action"},
+    "edge2Edge": {"edge_to_edge_route_action"},
+    "edge2DataCenter": {"edge_to_data_center_route_action"},
+}
+
+
+def _route_actions(scope: Scope, rule: dict[str, Json]) -> set[str]:
+    data = qos(rule)
+    ctx = ctx_of(scope)
+    exported = named(QOS, data, scope, names=ctx.names)
+    reading = read_document(QOS, exported, data, ctx=ctx)
+    assert plan_edits(QOS, data, reading, scope) == ()
+    (shown,) = rules_of(exported)
+    action = at(shown, "action")
+    return set(action) & set(ROUTE_ACTIONS) if is_dict(action) else set()
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize("route_type", TYPICAL_ROUTES)
+def test_a_typical_rule_exports_no_route_action_it_does_not_use(
+    scope: Scope, route_type: str
+) -> None:
+    rule = TYPICAL_ROUTES[route_type](scope)
+    assert at(rule, "action.routeType") == route_type
+    assert _route_actions(scope, rule) <= USED_ROUTES[route_type]
+
+
+def test_an_edge_to_edge_rule_exports_only_its_edge_to_edge_route_action() -> None:
+    rule = TYPICAL_ROUTES["edge2Edge"](PROFILE_QOS)
+    edge = at(rule, "action.edge2EdgeRouteAction")
+    assert is_dict(edge)
+    edge["serviceGroup"] = "PUBLIC_WIRED"
+    assert _route_actions(PROFILE_QOS, rule) == {"edge_to_edge_route_action"}

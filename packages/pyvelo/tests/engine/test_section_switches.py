@@ -14,8 +14,6 @@ from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import schema_of
 from pyvelo.engine.validate import violations
 
-from .document_support import PROFILE_QOS, QOS, layout, qos, stored
-
 ROOT = schema_of(DeviceSettingsData)
 SCOPE = Scope("profile", "deviceSettings")
 CTX = Context(SCOPE)
@@ -345,44 +343,6 @@ def test_an_unstated_switch_stored_absent_reads_as_the_export_does() -> None:
     assert _ospf_of(value).get("areas") == [{"id": 1}]
     reading = read_document(ROOT, exported, data, ctx=CTX)
     assert plan_edits(ROOT, data, reading, SCOPE) == ()
-
-
-def _rule(route_type: str, edge: str, center: str, cloud: str) -> Json:
-    rule = layout(stored(PROFILE_QOS), edge, center, cloud)
-    action = rule["action"]
-    assert is_dict(action)
-    action["routeType"] = route_type
-    return qos(rule)
-
-
-@pytest.mark.xfail(
-    strict=True,
-    reason="route actions are not switched sections: network service choices "
-    "would write into the unused ones on reading",
-)
-def test_an_edge_to_edge_rule_exports_only_its_edge_to_edge_route_action() -> None:
-    data = _rule("edge2Edge", "gateway", "backhaul", "direct")
-    action = _at(named(QOS, data, PROFILE_QOS), "segments", 0, "rules", 0, "action")
-    assert is_dict(action)
-    assert "edge_to_edge_route_action" in action
-    assert "edge_to_data_center_route_action" not in action
-    assert "edge_to_cloud_route_action" not in action
-
-
-@pytest.mark.parametrize(
-    "shape",
-    [
-        ("edge2Edge", "gateway", "backhaul", "direct"),
-        ("edge2Cloud", "gateway", "gateway", "backhaul"),
-    ],
-)
-def test_a_rule_with_unused_route_actions_exported_reads_back_without_edits(
-    shape: tuple[str, str, str, str],
-) -> None:
-    data = _rule(*shape)
-    exported = named(QOS, data, PROFILE_QOS)
-    reading = read_document(QOS, exported, data, ctx=Context(PROFILE_QOS))
-    assert plan_edits(QOS, data, reading, PROFILE_QOS) == ()
 
 
 SWITCHES: dict[str, tuple[str | int, ...]] = {
