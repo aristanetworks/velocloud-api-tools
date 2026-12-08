@@ -27,7 +27,6 @@ from .strategies import (
     cases_of_two,
     documents,
     edited,
-    strip_secrets,
 )
 from .test_document_of_edits import HOPS
 from .test_target_lists import rule
@@ -368,7 +367,6 @@ def test_c7_a_generated_document_of_edits_parses_to_itself(
 ) -> None:
     module, layer, s, t = case
     root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
-    s, t = strip_secrets(root, s), strip_secrets(root, t)
     written = document_parsed(root, diff(root, s, t, scope), s, scope)
     judged()
     assert parse(root, unparse(written), scope) == written

@@ -948,7 +948,7 @@ _LAYERS: tuple[Layer, ...] = ("edge", "profile")
 
 @st.composite
 def reachable_edits(draw: st.DrawFn, root: Object, s: Json, scope: Scope) -> Json:
-    drawn = draw(edited(root, s))
+    drawn = strip_secrets(root, draw(edited(root, s)))
     t = reachable(root, s, drawn, scope)
     for rule in _UNREACHABLE:
         if not same_json(reachable(root, s, drawn, scope, rule), t):
@@ -962,22 +962,19 @@ def cases_of_two(draw: st.DrawFn) -> tuple[str, Layer, Json, Json]:
     module = draw(st.sampled_from(LAW_MODULES))
     layer = draw(st.sampled_from(_LAYERS))
     root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
-    s = draw(documents(root, layer))
+    s = strip_secrets(root, draw(documents(root, layer)))
     t = completed(root, draw(reachable_edits(root, s, scope)), scope, s)
-    stripped_s, stripped_t = strip_secrets(root, s), strip_secrets(root, t)
     try:
-        doc = document(
-            root, diff(root, stripped_s, stripped_t, scope), stripped_s, scope
-        )
+        doc = document(root, diff(root, s, t, scope), s, scope)
     except DocumentError as error:
         if error.rule != "not_expressible":
             raise
         event("not expressible")
         reject()
     try:
-        _ = target(root, doc, stripped_s, ctx=Context(scope))
+        _ = target(root, doc, s, ctx=Context(scope))
     except DocumentError as error:
-        if not expected_refusal(root, error, stripped_s, stripped_t, scope):
+        if not expected_refusal(root, error, s, t, scope):
             raise
         event(f"document refused: {error.rule}")
         reject()
