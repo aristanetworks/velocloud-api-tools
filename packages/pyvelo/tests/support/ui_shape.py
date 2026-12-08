@@ -25,7 +25,7 @@ def _version(release: str) -> tuple[int, ...]:
 
 
 @functools.cache
-def _keys() -> dict[str, Any]:
+def captured_keys() -> dict[str, Any]:
     return json.loads(_KEYS_FILE.read_text())
 
 
@@ -48,7 +48,7 @@ def key_table(
     release: Release | None = None,
 ) -> Mapping[tuple[Layer, str, str], Rule]:
     """The common rules, plus the ``since`` rules of every release up to *release*."""
-    keys = _keys()
+    keys = captured_keys()
     table: dict[tuple[Layer, str, str], Rule] = {}
     _merge(table, keys["common"])
     if release is not None:
@@ -58,11 +58,11 @@ def key_table(
     return MappingProxyType(table)
 
 
-def _steps(path: str) -> list[str]:
+def path_steps(path: str) -> list[str]:
     return path.split(".") if path else []
 
 
-def _places(data: Any, steps: list[str], place: str) -> Iterator[tuple[str, Any]]:
+def path_places(data: Any, steps: list[str], place: str) -> Iterator[tuple[str, Any]]:
     if not steps:
         yield place, data
         return
@@ -75,9 +75,9 @@ def _places(data: Any, steps: list[str], place: str) -> Iterator[tuple[str, Any]
         items = data.get(name)
         if isinstance(items, list):
             for index, item in enumerate(items):
-                yield from _places(item, rest, f"{prefix}{name}[{index}]")
+                yield from path_places(item, rest, f"{prefix}{name}[{index}]")
     elif step in data:
-        yield from _places(data[step], rest, f"{prefix}{step}")
+        yield from path_places(data[step], rest, f"{prefix}{step}")
 
 
 def _node_gaps(node: Mapping[str, Any], rule: Rule) -> Iterator[str]:
@@ -99,15 +99,15 @@ def shape_gaps(
     release: Release | None = None,
 ) -> list[str]:
     """The places in *data*, found at *at*, that break the key rules of *module*."""
-    at_steps = _steps(at)
+    at_steps = path_steps(at)
     gaps: list[str] = []
     for (rule_layer, rule_module, path), rule in sorted(key_table(release).items()):
-        steps = _steps(path)
+        steps = path_steps(path)
         if (rule_layer, rule_module) != (layer, module) or steps[
             : len(at_steps)
         ] != at_steps:
             continue
-        for place, node in _places(data, steps[len(at_steps) :], ""):
+        for place, node in path_places(data, steps[len(at_steps) :], ""):
             if isinstance(node, Mapping):
                 where = f"{layer} {module} {place}" if place else f"{layer} {module}"
                 gaps.extend(f"{where}: {gap}" for gap in _node_gaps(node, rule))

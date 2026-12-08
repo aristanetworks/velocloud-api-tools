@@ -1,3 +1,4 @@
+import copy
 from collections.abc import Iterator, Mapping
 from typing import Any, Final
 
@@ -21,15 +22,38 @@ from ui_bases import (
     ui_segment_entry,
     ui_wan_link,
 )
-from ui_shape import Layer, key_table, shape_gaps
+from ui_shape import (
+    Layer,
+    Release,
+    captured_keys,
+    key_table,
+    path_places,
+    path_steps,
+    shape_gaps,
+)
 
-RELEASE: Final = "7.0.1.1"
+RELEASE: Final[Release] = "7.0.1.1"
+RELEASES: Final[tuple[Release, ...]] = ("6.4", RELEASE)
 FAMILIES: Final[tuple[EdgeFamily, ...]] = ("edge6X0", "virtual", "edge7105g")
 BASES: Final[list[tuple[Layer, str, dict[str, Any]]]] = [
     ("profile", "profile", ui_profile()),
     *(("edge", family, ui_edge(family)) for family in FAMILIES),
 ]
-BASE_PARAMS: Final = [pytest.param(layer, base, id=name) for layer, name, base in BASES]
+BASES_64: Final[list[tuple[Layer, str, dict[str, Any]]]] = [
+    ("profile", "profile", ui_profile(release="6.4")),
+    *(("edge", family, ui_edge(family, release="6.4")) for family in FAMILIES),
+]
+SINCE: Final[dict[str, Any]] = captured_keys()["since"][RELEASE]
+SINCE_PATHS: Final = [
+    (layer, module, path, leaf["always"])
+    for layer, modules in SINCE.items()
+    for module, paths in modules.items()
+    for path, leaf in paths.items()
+]
+SINCE_PARAMS: Final = [
+    pytest.param(layer, module, path, id=f"{layer}-{module}-{path}")
+    for layer, module, path, _ in SINCE_PATHS
+]
 
 
 def _strings(value: Any) -> Iterator[str]:
@@ -60,39 +84,98 @@ def _resolve(data: Any, steps: list[str]) -> Iterator[Any]:
         yield from _resolve(data[step], rest)
 
 
-def _bases_of(layer: Layer) -> list[dict[str, Any]]:
-    return [base for base_layer, _, base in BASES if base_layer == layer]
+def _bases_of(layer: Layer, release: Release = RELEASE) -> list[dict[str, Any]]:
+    bases = BASES if release == RELEASE else BASES_64
+    return [base for base_layer, _, base in bases if base_layer == layer]
 
 
-@pytest.mark.parametrize(("layer", "base"), BASE_PARAMS)
-def test_bases_conform(layer: Layer, base: dict[str, Any]) -> None:
-    for module, data in base.items():
-        assert shape_gaps(layer, module, data, release=RELEASE) == []
+def _without_since_keys(base: dict[str, Any], layer: Layer) -> dict[str, Any]:
+    result = copy.deepcopy(base)
+    for module, paths in SINCE.get(layer, {}).items():
+        for path, leaf in paths.items():
+            for _, node in path_places(result.get(module), path_steps(path), ""):
+                for key in leaf["always"]:
+                    node.pop(key, None)
+    return result
 
 
+@pytest.mark.parametrize("release", RELEASES)
+@pytest.mark.parametrize("layer", ["profile", "edge"])
+def test_bases_conform(layer: Layer, release: Release) -> None:
+    for base in _bases_of(layer, release):
+        for module, data in base.items():
+            assert shape_gaps(layer, module, data, release=release) == []
+
+
+@pytest.mark.parametrize("release", RELEASES)
 @pytest.mark.parametrize(
     ("layer", "module", "path"), sorted(key_table(RELEASE)), ids=str
 )
-def test_every_key_path_reaches_a_base(layer: Layer, module: str, path: str) -> None:
+def test_every_key_path_reaches_a_base(
+    layer: Layer, module: str, path: str, release: Release
+) -> None:
     steps = path.split(".") if path else []
+    assert any(
+        isinstance(node, Mapping)
+        for base in _bases_of(layer, release)
+        if module in base
+        for node in _resolve(base[module], steps)
+    )
+
+
+@pytest.mark.parametrize("release", RELEASES)
+def test_loaders_return_independent_copies(release: Release) -> None:
+    first = ui_profile(release=release)
+    first["deviceSettings"]["segments"].clear()
+    assert ui_profile(release=release)["deviceSettings"]["segments"]
+    edge = ui_edge(release=release)
+    edge["deviceSettings"]["segments"].clear()
+    assert ui_edge(release=release)["deviceSettings"]["segments"]
+    entry = ui_segment_entry("QOS", descriptor(GLOBAL), release=release)
+    entry["segment"]["name"] = "changed"
+    changed = ui_segment_entry("QOS", descriptor(GLOBAL), release=release)
+    assert changed["segment"]["name"] != "changed"
+
+
+@pytest.mark.parametrize(
+    ("layer", "base"), [pytest.param(lay, b, id=n) for lay, n, b in BASES_64]
+)
+def test_a_derived_base_lacks_the_since_keys(
+    layer: Layer, base: dict[str, Any]
+) -> None:
+    for module, paths in SINCE.get(layer, {}).items():
+        for path, leaf in paths.items():
+            for _, node in path_places(base.get(module), path_steps(path), ""):
+                assert not set(leaf["always"]) & set(node)
+
+
+@pytest.mark.parametrize(
+    ("layer", "name", "base"),
+    [(*b,) for b in BASES],
+    ids=lambda v: v if isinstance(v, str) else "",
+)
+def test_a_derived_base_differs_only_by_the_since_keys(
+    layer: Layer, name: str, base: dict[str, Any]
+) -> None:
+    derived = next(b for _, n, b in BASES_64 if n == name)
+    assert _without_since_keys(base, layer) == derived
+
+
+def test_deriving_leaves_the_captured_base_whole() -> None:
+    ui_profile(release="6.4")
+    nat = ui_profile()["deviceSettings"]["segments"][0]["nat"]
+    assert "lanSideNat" in nat
+
+
+@pytest.mark.parametrize(("layer", "module", "path"), SINCE_PARAMS)
+def test_every_since_path_reaches_a_base(layer: Layer, module: str, path: str) -> None:
+    steps = path_steps(path)
     assert any(
         isinstance(node, Mapping)
         for base in _bases_of(layer)
         if module in base
         for node in _resolve(base[module], steps)
     )
-
-
-def test_loaders_return_independent_copies() -> None:
-    first = ui_profile()
-    first["deviceSettings"]["segments"].clear()
-    assert ui_profile()["deviceSettings"]["segments"]
-    edge = ui_edge()
-    edge["deviceSettings"]["segments"].clear()
-    assert ui_edge()["deviceSettings"]["segments"]
-    entry = ui_segment_entry("QOS", descriptor(GLOBAL))
-    entry["segment"]["name"] = "changed"
-    assert ui_segment_entry("QOS", descriptor(GLOBAL))["segment"]["name"] != "changed"
 
 
 def test_profile_segments_follow_the_given_descriptors() -> None:
@@ -163,11 +246,6 @@ def test_ui_routed_returns_an_independent_copy() -> None:
 def test_ui_routed_refuses_an_unknown_name() -> None:
     with pytest.raises(KeyError, match="GE1"):
         ui_routed("GE1")
-
-
-def test_unknown_release_is_refused() -> None:
-    with pytest.raises(ValueError, match=r"no UI base for release 6\.4"):
-        ui_profile(release="6.4")
 
 
 @pytest.mark.parametrize(
