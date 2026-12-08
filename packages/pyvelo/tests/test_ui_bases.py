@@ -15,6 +15,7 @@ from ui_bases import (
     ui_edge,
     ui_module,
     ui_profile,
+    ui_routed,
     ui_rule,
     ui_segment_entry,
 )
@@ -120,6 +121,18 @@ def test_ui_module_and_rule_return_independent_copies() -> None:
     rule = ui_rule("QOS", "rules", "r1")
     rule["match"]["changed"] = True
     assert "changed" not in ui_rule("QOS", "rules", "r1")["match"]
+
+
+def test_ui_routed_returns_an_independent_copy() -> None:
+    row = ui_routed("GE3")
+    row["l2"]["MTU"] = 9000
+    assert ui_routed("GE3")["l2"]["MTU"] != 9000
+    assert ui_routed("GE3")["name"] == "GE3"
+
+
+def test_ui_routed_refuses_an_unknown_name() -> None:
+    with pytest.raises(KeyError, match="GE1"):
+        ui_routed("GE1")
 
 
 def test_unknown_release_is_refused() -> None:

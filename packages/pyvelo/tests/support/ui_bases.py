@@ -116,3 +116,12 @@ def ui_rule(
     rule = copy.deepcopy(entry[key][0])
     rule["name"] = name
     return rule
+
+
+def ui_routed(name: str, *, family: EdgeFamily = "edge6X0") -> dict[str, Any]:
+    """A copy of the routed interface row named *name* in the edge base of *family*."""
+    base = _read(DEFAULT_RELEASE, f"edge-{family}")
+    for row in base["deviceSettings"]["routedInterfaces"]:
+        if row["name"] == name:
+            return copy.deepcopy(row)
+    raise KeyError(f"no routed interface {name} in the {family} base")

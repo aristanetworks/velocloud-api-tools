@@ -75,7 +75,7 @@ from segment_helpers import (
     descriptor,
     ds_entry,
 )
-from ui_bases import ui_edge
+from ui_bases import ui_routed
 
 type Document = dict[str, Any]
 
@@ -1530,11 +1530,7 @@ def _held_edge(client: MockVcoClient, model: str | None) -> MockVcoClient:
 def _holding_port(client: MockVcoClient, port: str) -> MockVcoClient:
     data = {
         "segments": [ds_entry(GLOBAL)],
-        "routedInterfaces": [
-            row
-            for row in ui_edge()["deviceSettings"]["routedInterfaces"]
-            if row["name"] == port
-        ],
+        "routedInterfaces": [ui_routed(port)],
         "lan": {"interfaces": [], "networks": []},
     }
     client.store.rows[EDGE_DS_ID] = make_module_json(

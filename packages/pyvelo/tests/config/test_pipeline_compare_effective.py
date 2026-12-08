@@ -18,7 +18,7 @@ from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from pyvelo.engine.views import view as real_view
 from pyvelo.testing import MockVcoClient, make_module_json
 from refs_helpers import CONFIG
-from ui_bases import ui_edge
+from ui_bases import ui_routed
 
 if TYPE_CHECKING:
     from pyvelo.engine.json import Json
@@ -35,11 +35,7 @@ SETTINGS: Final[dict[str, Any]] = {
             "routes": {"static": [], "staticV6": []},
         }
     ],
-    "routedInterfaces": [
-        row
-        for row in ui_edge()["deviceSettings"]["routedInterfaces"]
-        if row["name"] == "GE3"
-    ],
+    "routedInterfaces": [ui_routed("GE3")],
     "lan": {"interfaces": [], "networks": []},
 }
 
