@@ -24,7 +24,8 @@ from .backhaul_support import (
     nsd_rule_parts,
 )
 from .document_support import EDGE_FW, EDGE_QOS, FIREWALL, QOS, RULES, qos, rules_of
-from .test_backhaul import auto_rule, other_rule
+from .test_backhaul import at, auto_rule, other_rule, read_rule
+from .test_destination import to
 from .test_export_form import STALE_ROUTES, TYPICAL_ROUTES, with_stale_routes
 from .test_nsd import SCOPES, in_layout, stored_nsd, via_edge_layout
 from .test_templates import SEGMENT
@@ -195,6 +196,45 @@ def test_an_unused_route_action_repair_leaves_the_used_actions(
     assert is_dict(before)
     kept = {k: v for k, v in before.items() if k not in STALE_ROUTES[route_type]}
     assert {k: action[k] for k in kept} == kept
+    assert layout_repairs(repaired, scope, NSD_NAMES) == ()
+
+
+def _with_policies(rule: dict[str, Json], **policies: str) -> dict[str, Json]:
+    action = rule["action"]
+    assert is_dict(action)
+    for route, policy in policies.items():
+        held = action[route]
+        assert is_dict(held)
+        held["routePolicy"] = policy
+    return rule
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_an_unused_route_action_an_older_form_of_the_rule_holds_is_not_repaired(
+    scope: Scope,
+) -> None:
+    rule = read_rule(scope, None, to("internet", network_service="multipath"))
+    stale = _with_policies(
+        rule, edge2EdgeRouteAction="gateway", edge2DataCenterRouteAction="gateway"
+    )
+    assert at(stale, "action.routeType") == "edge2Cloud"
+    assert layout_repairs(qos(stale), scope, NSD_NAMES) == ()
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_rule_with_auto_hubs_and_unused_route_actions_takes_both_fixes(
+    scope: Scope,
+) -> None:
+    rule = _with_policies(
+        auto_rule(scope),
+        edge2EdgeRouteAction="gateway",
+        edge2DataCenterRouteAction="gateway",
+    )
+    held = qos(rule)
+    found = layout_repairs(held, scope, NSD_NAMES)
+    assert sorted(r.kind for r in found) == ["hubs_auto", "unused_route_action"]
+    fix = repair_document(QOS, found)
+    repaired = target(QOS, fix, held, ctx=context(scope, NSD_NAMES))
     assert layout_repairs(repaired, scope, NSD_NAMES) == ()
 
 

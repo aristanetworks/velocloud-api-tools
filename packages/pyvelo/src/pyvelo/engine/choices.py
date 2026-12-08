@@ -791,6 +791,53 @@ def kinds(place: Place, scope: Scope | None, choice: str) -> Mapping[str, str]:
     return {} if option is None else option.kinds
 
 
+def _stated(patch: Json, steps: Steps) -> Value:
+    for step in steps:
+        if not is_dict(patch) or step not in patch:
+            return ABSENT
+        patch = patch[step]
+    return patch
+
+
+def gives(place: Place, scope: Scope | None, choice: str, value: str, at: str) -> Value:
+    """What a choice value's row, over its option's common row, sets at a place."""
+    table = _table(place, scope)
+    option = None if table is None else table.spelled(choice)
+    row = None if option is None else option.values.get(value)
+    if option is None or row is None:
+        return ABSENT
+    rows = (row,) if option.common is None else (option.common, row)
+    body: Json = {}
+    for each in rows:
+        body = _merged(_merged(body, each.sets), each.entry)
+    return _stated(body, _steps(at))
+
+
+def accepts(place: Place, scope: Scope | None, stored: Value, at: str) -> bool:
+    """Whether a held row, or an older form of it, states the value stored there."""
+    table = _table(place, scope)
+    if table is None or not isinstance(place.node, Object):
+        return False
+    look, steps = _Look(place, scope or Scope()), _steps(at)
+    found = held(place, scope, stored)
+    for option in table.options:
+        name = found.get(option.name)
+        if option.common is not None:
+            value = held_kind(place, scope, stored, option.name)
+        else:
+            value = next(iter(name)) if is_dict(name) else name
+        row = option.values.get(value) if isinstance(value, str) else None
+        if row is not None:
+            forms = (row.sets, *(_merged(row.sets, over) for over in row.holds))
+            if any(
+                not isinstance(_stated(form, steps), Absent)
+                and _contains(look, stored, form)
+                for form in forms
+            ):
+                return True
+    return False
+
+
 def _at(statement: Statement, steps: Steps) -> Statement | None:
     if not steps:
         return statement

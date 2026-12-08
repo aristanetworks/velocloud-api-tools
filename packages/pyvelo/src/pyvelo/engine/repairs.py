@@ -110,7 +110,7 @@ class _Declared:
     family: str | None
     fields: tuple[bool, tuple[str, ...]] | None
     values: tuple[tuple[str, tuple[str, ...]], ...] | None
-    resets: tuple[tuple[str, Json], ...] | None
+    resets: tuple[tuple[str, ...], str, str] | None
     listed: Steps | None
     held: str | None
     held_with: Json
@@ -137,7 +137,8 @@ def _declared(entry: dict[str, Json]) -> _Declared:
     held = next((h for h in ("present", "absent") if h in names), None)
     fields = None if held is None else cast("list[str]", names[held])
     values = cast("dict[str, list[str]] | None", names.get("value"))
-    resets = cast("dict[str, Json] | None", names.get("reset"))
+    resets = cast("list[str] | None", names.get("reset"))
+    row = cast("dict[str, str]", names.get("from", {}))
     return _Declared(
         cast("RepairKind", entry["kind"]),
         tuple(_leaves(entry.get("when", {}))),
@@ -146,7 +147,7 @@ def _declared(entry: dict[str, Json]) -> _Declared:
         None
         if values is None
         else tuple((text, tuple(prefixes)) for text, prefixes in values.items()),
-        None if resets is None else tuple(resets.items()),
+        None if resets is None else (tuple(resets), *next(iter(row.items()))),
         _steps(listed) if isinstance(listed, str) else None,
         cast("str | None", names.get("held")),
         names.get("with", {}),
@@ -207,6 +208,20 @@ def _foreign(
     return not (isinstance(value, str) and value.startswith(ok))
 
 
+def _unused(
+    found: _Declared, place: Place, scope: Scope, stored: dict[str, Json]
+) -> list[Json]:
+    fields, choice, value = cast("tuple[tuple[str, ...], str, str]", found.resets)
+    obj = cast("Object", place.node)
+    return [
+        text
+        for text in fields
+        if not isinstance(held := held_at(obj, stored, _steps(text)), Absent)
+        and not same_json(held, choices.gives(place, scope, choice, value, text))
+        and not choices.accepts(place, scope, stored, text)
+    ]
+
+
 def _fielded(
     found: _Declared, obj: Object, stored: dict[str, Json]
 ) -> list[Json] | None:
@@ -220,13 +235,6 @@ def _fielded(
         ]
     elif found.values is not None:
         given = [text for text, ok in found.values if _foreign(obj, stored, text, ok)]
-    elif found.resets is not None:
-        given = [
-            text
-            for text, reset in found.resets
-            if not isinstance(held := held_at(obj, stored, _steps(text)), Absent)
-            and not same_json(held, reset)
-        ]
     return given or None
 
 
@@ -238,7 +246,9 @@ def _names(
     names: NameLookup | None,
 ) -> list[Json] | None:
     obj = cast("Object", place.node)
-    if any(f is not None for f in (found.fields, found.values, found.resets)):
+    if found.resets is not None:
+        return _unused(found, place, scope, stored) or None
+    if found.fields is not None or found.values is not None:
         return _fielded(found, obj, stored)
     if found.listed is not None:
         listed = held_at(obj, stored, found.listed)
@@ -261,12 +271,13 @@ def _names(
     return [name]
 
 
-def _reset(resets: tuple[tuple[str, Json], ...], given: list[str]) -> Json:
+def _reset(found: _Declared, place: Place, scope: Scope, given: list[str]) -> Json:
+    _, choice, value = cast("tuple[tuple[str, ...], str, str]", found.resets)
     fix: Json = {}
-    for text, value in resets:
-        if text in given:
-            at = Path(tuple(FieldStep(step) for step in _steps(text)))
-            fix = _merged(fix, nest(at, value))
+    for text in given:
+        reset = cast("Json", choices.gives(place, scope, choice, value, text))
+        at = Path(tuple(FieldStep(step) for step in _steps(text)))
+        fix = _merged(fix, nest(at, reset))
     return fix
 
 
@@ -291,7 +302,7 @@ def _found(
         held: Json = {"family": found.family, found.reason: given}
         return held, None if found.fix is None else _filled(found.fix, given)
     if found.resets is not None:
-        fix = _reset(found.resets, cast("list[str]", given))
+        fix = _reset(found, place, scope, cast("list[str]", given))
     elif bool(given) and all(isinstance(name, str) for name in given):
         fix = _filled(found.fix, given)
     else:
@@ -732,16 +743,20 @@ def stored_repairs(  # noqa: PLR0913 (the stored module, how its names, backhaul
 
 
 def repair_document(root: Object, repairs: Sequence[Repair]) -> Json:
-    """One document of every fix, refusing two fixes of one item."""
-    kinds: dict[Path, RepairKind] = {}
+    """One document of every fix, refusing two fixes of one item stating one field."""
+    # A reset composes first: a choice a later fix names replaces the fields it sets.
+    resets = {d.kind for row in TABLE for d in loaded(row.file) if d.resets is not None}
+    stated: dict[Path, list[tuple[RepairKind, set[Steps]]]] = {}
     fixes: list[Json] = []
-    for repair in repairs:
+    for repair in sorted(repairs, key=lambda r: r.kind not in resets):
         if repair.fix is None:
             continue
-        if repair.path in kinds:
-            both: list[Json] = [kinds[repair.path], repair.kind]
-            raise DocumentError(repair.path, "compose", {"repairs": both})
-        kinds[repair.path] = repair.kind
+        leaves = {steps for steps, _ in _leaves(repair.fix)}
+        for kind, earlier in stated.get(repair.path, []):
+            if leaves & earlier:
+                both: list[Json] = [kind, repair.kind]
+                raise DocumentError(repair.path, "compose", {"repairs": both})
+        stated.setdefault(repair.path, []).append((repair.kind, leaves))
         fixes.append(repair.fix)
     while len(fixes) > 1:
         pairs = range(0, len(fixes) - 1, 2)
