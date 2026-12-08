@@ -1,6 +1,7 @@
 from typing import Final, cast
 
 import pytest
+import ui_bases
 from pyvelo.client.models.configuration.profile_segments import module_template_value
 from pyvelo.engine.configuration import judge_save
 from pyvelo.engine.document import Context, plan_edits, read_document
@@ -125,7 +126,9 @@ PROVIDERS: Final = ("primaryProvider", "backupProvider", "privateProviders")
 
 def _dns(**held: Json) -> Json:
     dns: dict[str, Json] = {k: {"ref": f"deviceSettings:dns:{k}"} for k in PROVIDERS}
-    return {"segments": [{"segment": GLOBAL, "dns": {**dns, **held}}]}
+    entry = ui_bases.ui_segment_entry("deviceSettings", GLOBAL)
+    entry["dns"] = {**entry["dns"], **dns, **held}
+    return {"segments": [entry]}
 
 
 @pytest.mark.parametrize("key", PROVIDERS)
