@@ -38,12 +38,14 @@ from pyvelo.engine.pairing import (
     select_all,
 )
 from pyvelo.engine.parsed import (
+    FORM,
     Choice,
     Chosen,
     Entries,
     EntryStatement,
     Exact,
     Fields,
+    Form,
     Given,
     ItemOp,
     Items,
@@ -881,8 +883,16 @@ def _scope_of(root: Object) -> Scope:
 
 
 def _composed(root: Object, p: Parsed, q: Parsed) -> Json:
+    if q.form == "complete":
+        return _formed(unparse(q.body), "complete")
     composer = _Composer(root, scope=_scope_of(root))
-    return unparse(composer.object(root_place(root), p.body, q.body))
+    return _formed(unparse(composer.object(root_place(root), p.body, q.body)), p.form)
+
+
+def _formed(body: Json, form: Form) -> Json:
+    if form == "patch" or not is_dict(body):
+        return body
+    return {FORM: form, **body}
 
 
 def compose(root: Object, p: Json, q: Json) -> Json:

@@ -1353,6 +1353,8 @@ def c8c_outside(
     between: Json | None = None,
 ) -> list[Edit]:
     (p, q), (t, again) = docs, reads
+    if _complete(q):
+        return []
     later = stated(root, q, t, scope)
     held = later | StatedPlaces(places=replaced_rows(stated(root, p, t, scope), later))
     if between is not None:
@@ -1401,11 +1403,32 @@ def c8d_outside(
     reads: tuple[Json, Json | None, Json],
 ) -> list[Edit]:
     (p, q), (s, between, t) = docs, reads
+    if _complete(q):
+        return []
     earlier = stated(root, p, s, scope)
     places = earlier | stated(root, q, s, scope)
     if between is not None:
         places |= renamed_back(stated(root, q, between, scope), earlier)
-    return places.unheld(diff(root, s, t, scope))
+    owned = (
+        frozenset(e.path for e in diff(root, s, between, scope))
+        if _complete(p) and between is not None
+        else frozenset[Path]()
+    )
+    return [
+        e for e in places.unheld(diff(root, s, t, scope)) if not _near(e.path, owned)
+    ]
+
+
+def _complete(document: Json) -> bool:
+    return is_dict(document) and document.get("_form") == "complete"
+
+
+def _near(path: Path, owned: frozenset[Path]) -> bool:
+    return any(
+        path.steps[: len(o.steps)] == o.steps
+        or o.steps[: len(path.steps)] == path.steps
+        for o in owned
+    )
 
 
 def _moved(paths: frozenset[Path], new: Path, old: Path) -> frozenset[Path]:
@@ -1619,3 +1642,29 @@ def test_a_later_item_of_another_untagged_kind_is_a_composition_refusal() -> Non
         _ = compose(root, p, q)
     assert raised.value.rule == "compose"
     assert compose(root, p, p) == p
+
+
+def test_a_later_complete_level_holds_over_an_earlier_complete_one() -> None:
+    s: Json = {"serviceRateLimit": {"inputType": "percent"}}
+    p: Json = {"_form": "complete", "service_rate_limit": {"input_type": "rate"}}
+    q: Json = {"_form": "complete"}
+    composed = compose(QOS, p, q)
+    assert composed == q
+    t = _read_in(PROFILE_QOS, composed, s)
+    assert t == _read_in(PROFILE_QOS, q, _read_in(PROFILE_QOS, p, s))
+
+
+def test_a_patch_over_a_complete_level_stays_complete() -> None:
+    p: Json = {"_form": "complete", "service_rate_limit": {"input_type": "rate"}}
+    q: Json = {"service_rate_limit": {"input_type": "percent"}}
+    composed = compose(QOS, p, q)
+    assert composed == {
+        "_form": "complete",
+        "service_rate_limit": {"input_type": "percent"},
+    }
+    assert compose(QOS, q, p) == p
+
+
+def test_a_complete_document_composed_with_itself_is_itself() -> None:
+    p: Json = {"_form": "complete", "service_rate_limit": {"input_type": "rate"}}
+    assert compose(QOS, p, p) == p
