@@ -1074,3 +1074,69 @@ def test_c14_a_complete_document_is_refused_where_a_left_out_field_has_no_fallba
     judged()
     assert (where is not None) == expected
     assert where in {None, FieldStep(left.wire)}
+
+
+type _KeyedList = tuple[Place, list[Json]]
+
+
+def _keyed_lists(place: Place, document: Json) -> Iterator[_KeyedList]:
+    node = place.node
+    if isinstance(node, List) and is_list(document):
+        if document and key_fields(place):
+            yield place, document
+        for index, item in enumerate(document):
+            yield from _keyed_lists(item_place(place, AtStep(index)), item)
+        return
+    objects = node_objects(node)
+    if is_dict(document) and len(objects) == 1:
+        at = Place(place.path, objects[0], place.field)
+        for key, value in document.items():
+            found = objects[0].by_key(key)
+            if found is not None:
+                yield from _keyed_lists(field_place(at, found), value)
+
+
+def _key_only(place: Place, item: Json) -> dict[str, Json] | None:
+    body: dict[str, Json] = {}
+    renamed = False
+    for chain in key_fields(place) or ():
+        source, target = item, body
+        for step in chain[:-1]:
+            source = source.get(step.attr) if is_dict(source) else None
+            below = target.setdefault(step.attr, {})
+            assert is_dict(below)
+            target = below
+        leaf = chain[-1]
+        part = source.get(leaf.attr) if is_dict(source) else None
+        if isinstance(part, str) and not renamed:
+            part, renamed = f"{part}x", True
+        target[leaf.attr] = part
+    return body if renamed else None
+
+
+@PROPERTY_SETTINGS
+@given(cases_of_one(), st.randoms(use_true_random=False))
+def test_c1_a_complete_document_with_added_and_dropped_items_read_twice_plans_nothing(
+    case: OneCase, rng: random.Random
+) -> None:
+    root, ctx, s = case
+    document = _complete_of(root, s, ctx.scope)
+    lists = list(_keyed_lists(root_place(root), document))
+    if lists:
+        place, items = rng.choice(lists)
+        index = rng.randrange(len(items))
+        added = _key_only(place, items[index])
+        del items[index]
+        if added is not None:
+            items.append(added)
+        event(f"item added: {added is not None}")
+    try:
+        first = read_document(root, document, s, ctx=ctx)
+    except DocumentError as error:
+        event(f"document refused: {error.rule}")
+        return
+    assume(not any(n.rule == "not_idempotent" for n in first.notes))
+    judged()
+    t = apply(root, plan_edits(root, s, first, ctx.scope), s, ctx.scope)
+    again = read_document(root, document, t, ctx=ctx)
+    assert plan_edits(root, t, again, ctx.scope) == ()

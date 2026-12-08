@@ -9,7 +9,8 @@ from pyvelo.client.models.configuration.device_settings.segment import (
     EdgeDirectSiteData,
 )
 from pyvelo.engine.change import three_way
-from pyvelo.engine.document import Context, nest, read_document, target
+from pyvelo.engine.diff import diff
+from pyvelo.engine.document import Context, nest, plan_edits, read_document, target
 from pyvelo.engine.export import named
 from pyvelo.engine.fallbacks import Fallback, fallback
 from pyvelo.engine.grammar import parse, unparse
@@ -74,6 +75,15 @@ def test_form_at_an_address_applies_to_the_place_at_the_address() -> None:
     stored = qos(built_rule(rule("a")))
     reading = read_document(
         QOS, {"_form": "complete"}, stored, ctx=Context(PROFILE_QOS), at=RULES
+    )
+    assert reading.value == qos()
+
+
+def test_form_at_a_text_address_naming_an_item_by_key_applies_there() -> None:
+    stored = qos(built_rule(rule("a")))
+    at = 'segments["Global Segment"].rules'
+    reading = read_document(
+        QOS, {"_form": "complete"}, stored, ctx=Context(PROFILE_QOS), at=at
     )
     assert reading.value == qos()
 
@@ -192,13 +202,36 @@ def test_a_left_out_field_reads_as_its_default() -> None:
     assert _action(rules_of(value)[0])["edgeToEdgeEncryption"] is True
 
 
-def test_a_left_out_optional_field_without_default_is_removed() -> None:
-    stored = qos(built_rule(rule("a")))
-    assert "sla" in _action(rules_of(stored)[0])
+def test_a_left_out_field_of_a_stated_item_reads_as_its_template_gives_it() -> None:
+    template = _action(built_rule(rule("a")))["sla"]
+    held: Json = {"latencyMs": "100", "jitterMs": "5", "lossPct": "1.0"}
+    action = {**cast("dict[str, Json]", ACTION), "sla": held}
+    stored = qos(built_rule(rule("a", action=action)))
     document = _complete(QOS, stored, PROFILE_QOS)
     del _action(_rule_of(document))["sla"]
     value = target(QOS, document, stored, ctx=Context(PROFILE_QOS))
-    assert "sla" not in _action(rules_of(value)[0])
+    assert _action(rules_of(value)[0])["sla"] == template != held
+
+
+def test_a_complete_document_with_an_added_item_applied_twice_changes_nothing() -> None:
+    stored = qos(built_rule(rule("b")))
+    document = _complete(QOS, stored, PROFILE_QOS)
+    _segment(document)["rules"] = [{"name": "a"}]
+    ctx = Context(PROFILE_QOS)
+    once = target(QOS, document, stored, ctx=ctx)
+    twice = read_document(QOS, document, once, ctx=ctx)
+    assert plan_edits(QOS, once, twice, PROFILE_QOS) == ()
+    assert twice.value == once
+
+
+def test_a_rebuilt_segment_keeps_the_ids_of_its_rules() -> None:
+    stored = qos(built_rule(rule("a", ruleLogicalId="L1")))
+    document = _complete(QOS, stored, PROFILE_QOS)
+    _rule_of(document)["match"] = {"dscp": 10}
+    value = target(QOS, document, stored, ctx=Context(PROFILE_QOS))
+    found = rules_of(value)[0]
+    assert is_dict(found)
+    assert found["ruleLogicalId"] == "L1"
 
 
 def test_a_left_out_list_with_an_empty_default_is_emptied() -> None:
@@ -219,7 +252,7 @@ def test_a_stated_list_deletes_the_items_it_leaves_out() -> None:
     assert names_of(value) == ["a"]
 
 
-def test_a_stated_item_reads_its_left_out_fields_as_fallbacks_keeping_its_ids() -> None:
+def test_a_stated_item_is_rebuilt_from_its_template_keeping_its_ids() -> None:
     held = built_rule(rule("a", match={"dscp": 10}, ruleLogicalId="L1"))
     stored = qos(held)
     document = _complete(QOS, stored, PROFILE_QOS)
@@ -291,7 +324,12 @@ def test_a_complete_list_keeps_vco_generated_items() -> None:
     ]
     value = read_document(WAN, document, stored, ctx=Context(EDGE_WAN)).value
     assert is_dict(value)
-    assert value["links"] == [MPLS, COMCAST]
+    links = value["links"]
+    assert is_list(links)
+    first = links[0]
+    assert is_dict(first)
+    assert {key: first[key] for key in MPLS} == MPLS
+    assert links[1] == COMCAST
     assert value["networks"] == [MPLS_NET, COMCAST_NET]
 
 
@@ -342,9 +380,8 @@ def test_three_way_with_a_complete_after_reads_as_the_two_way_target() -> None:
     _segment(after)["rules"] = rules[:1]
     del _action(rules[0])["edge_to_edge_encryption"]
     ctx = Context(PROFILE_QOS)
-    assert three_way(QOS, before, after, now, ctx=ctx).payload == target(
-        QOS, after, now, ctx=ctx
-    )
+    payload = three_way(QOS, before, after, now, ctx=ctx).payload
+    assert diff(QOS, payload, target(QOS, after, now, ctx=ctx), PROFILE_QOS) == ()
 
 
 def test_a_stated_map_keeps_only_the_entries_it_names() -> None:

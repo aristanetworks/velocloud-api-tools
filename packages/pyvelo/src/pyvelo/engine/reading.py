@@ -507,6 +507,13 @@ def _assembled(
     return result
 
 
+def _object_place(there: Place, value: Value) -> Place | None:
+    chosen = place_variant(there, value) if is_dict(value) else None
+    if chosen is None or not isinstance(chosen.node, Object):
+        return None
+    return chosen
+
+
 def _with_held_unknown(at: Place, item: Json, value: Json) -> Json:
     was, now = place_variant(at, item), place_variant(at, value)
     if (
@@ -775,6 +782,16 @@ class _Within:
 
 
 @dataclass(frozen=True, slots=True)
+class _Built:
+    place: Place
+    obj: Object
+    read: Value
+    base: Value
+    flags: frozenset[str]
+    taken: frozenset[Path]
+
+
+@dataclass(frozen=True, slots=True)
 class _Slot:
     here: Place
     named: Field
@@ -825,6 +842,25 @@ class Reader:
 
     def completes(self, path: Path) -> bool:
         return self.complete and path.steps[: len(self.address)] == self.address
+
+    def pinned_against(self, place: Place, original: Value) -> Value:
+        if not self.pinning:
+            return ABSENT
+        if is_dict(original) or not self.completes(place.path):
+            return original
+        return self.rebuilds.get(place.path, ABSENT)
+
+    def rebuilds_item(self, at: Place, item: Json) -> bool:
+        """Whether a complete document rebuilds a stored item it states."""
+        if not self.completes(at.path):
+            return False
+        chosen = place_variant(at, item)
+        return (
+            self.scope.layer != "edge"
+            or chosen is None
+            or not isinstance(chosen.node, Object)
+            or not layers.inherits_item(chosen.node, item)
+        )
 
     def owns_place(self, path: Path) -> bool:
         return bool(self.owns) and self.owned_at.pattern(path)
@@ -907,6 +943,142 @@ class Reader:
                     result[named.wire] = (named, found)
         return result
 
+    def with_rebuilt_owned(
+        self, within: _Within, original: Value, stated: _Given
+    ) -> _Given:
+        """A rebuilt item's fields the export leaves as stored, as it held them."""
+        place = within.place
+        base = self.rebuilds.get(place.path)
+        if is_dict(original) or not is_dict(base):
+            return stated
+        taken = export.profile_taken(place, base, self.scope)
+        result = dict(stated)
+        for named in within.obj.fields:
+            held = named.held_value(base)
+            there = field_place(place, named)
+            if not (
+                named.wire in stated
+                or isinstance(held, Absent)
+                or (
+                    layers.refused_at(there, self.scope) is None
+                    and there.path not in taken
+                )
+            ):
+                result[named.wire] = (named, parse_at(there, held, self.scope))
+        return result
+
+    def completed(
+        self,
+        place: Place,
+        obj: Object,
+        value: dict[str, Json],
+        read: Value,
+        base: Value,
+    ) -> dict[str, Json]:
+        """A built object of a complete document, left-out fields read by fallback."""
+        built = _Built(
+            place,
+            obj,
+            read,
+            base,
+            frozenset(
+                {
+                    *export.derived_flags(place, obj, self.scope),
+                    *(f.wire for f in layers.flag_fields(obj)),
+                }
+            ),
+            export.profile_taken(place, base, self.scope)
+            if is_dict(base) and place.path.steps
+            else frozenset[Path](),
+        )
+        result = dict(value)
+        for named in obj.fields:
+            self.completed_field(built, named, result)
+        if is_dict(base):
+            result.update(
+                (key, copy_json(held))
+                for key, held in base.items()
+                if key not in result and obj.by_key(key) is None
+            )
+        return result
+
+    def completed_field(
+        self, built: _Built, named: Field, result: dict[str, Json]
+    ) -> None:
+        there = field_place(built.place, named)
+        base = built.base
+        stored = named.held_value(base) if is_dict(base) else ABSENT
+        given = named.held_value(built.read) if is_dict(built.read) else ABSENT
+        key = named.held_key(result)
+        restored = there.path in built.taken or (
+            is_dict(base)
+            and (
+                there.path in self.as_stored
+                or (
+                    not isinstance(stored, Absent)
+                    and export.unstatable_null(named, stored, self.scope)
+                )
+            )
+        )
+        if restored or (
+            named.wire in built.flags
+            or there.path in self.as_stored
+            or layers.refused_at(there, self.scope) is not None
+        ):
+            if restored and key is not None:
+                del result[key]
+            if (restored or key is None) and not isinstance(stored, Absent):
+                result[named.wire] = copy_json(stored)
+        elif is_dict(base) and isinstance(stored, Absent):
+            if key is not None and isinstance(given, Absent):
+                del result[key]
+        elif key is not None:
+            chosen = _object_place(there, result[key])
+            if chosen is not None:
+                held = cast("dict[str, Json]", result[key])
+                node = cast("Object", chosen.node)
+                result[key] = self.completed(chosen, node, held, given, stored)
+        elif (chosen := _object_place(there, stored)) is not None:
+            node = cast("Object", chosen.node)
+            result[named.wire] = self.completed(chosen, node, {}, ABSENT, stored)
+        else:
+            result.update(self.fallen_back_built(built.obj, named, there))
+
+    def fallen_back_built(
+        self, obj: Object, named: Field, there: Place
+    ) -> dict[str, Json]:
+        found = fallback(obj, named, self.scope)
+        if found.kind == "value":
+            return {named.wire: copy_json(found.value)}
+        if found.kind == "none" and isinstance(named.node, Object):
+            return {named.wire: self.completed(there, named.node, {}, ABSENT, ABSENT)}
+        if found.kind == "none":
+            raise self.unstated_refusal(named, there)
+        return {}
+
+    def unstated_refusal(self, named: Field, there: Place) -> DocumentError:
+        data: dict[str, Json] = {"field": named.attr}
+        reset = named.annotation(ResetOnRemove)
+        if reset is not None:
+            data["why"] = layers.retained(reset)
+        return DocumentError(there.path, "unstated_without_default", data)
+
+    def rebuilt_held(self, slot: _Slot) -> Value:
+        """What a rebuilt item holds where reading judges against what is stored."""
+        here = slot.here
+        if (
+            not isinstance(slot.old, Absent)
+            or not self.completes(here.path)
+            or not (
+                layers.refused_at(here, self.scope) is not None
+                or layers.inherits_here(slot.named, self.scope)
+                or is_secret(slot.named)
+            )
+        ):
+            return ABSENT
+        base = self.rebuilds.get(Path(here.path.steps[:-1]))
+        return slot.named.held_value(base) if is_dict(base) else ABSENT
+
     def fallen_back(
         self, within: _Within, named: Field, there: Place, held: Json, stated: _Given
     ) -> Statement | None:
@@ -918,17 +1090,13 @@ class Reader:
                 if isinstance(value, Absent)
                 else parse_at(there, value, self.scope)
             )
-        if found.kind == "absent":
-            return Null(there.path, "remove")
         if isinstance(named.node, Object) and is_dict(held):
             return parse_value(there, {}, self.scope)
+        if found.kind == "absent":
+            return Null(there.path, "remove")
         if found.kind == "value":
             return parse_at(there, found.value, self.scope)
-        data: dict[str, Json] = {"field": named.attr}
-        reset = named.annotation(ResetOnRemove)
-        if reset is not None:
-            data["why"] = layers.retained(reset)
-        raise DocumentError(there.path, "unstated_without_default", data)
+        raise self.unstated_refusal(named, there)
 
     def left_out(
         self, within: _Within, named: Field, there: Place, stated: _Given
@@ -1034,13 +1202,14 @@ class Reader:
         original = stored
         stored = self.cleared(place, obj, fields, stored if runs is None else runs)
         within = _Within(place, obj, stored if is_dict(stored) else {}, profile)
-        given = _given(place, fields, original if self.pinning else ABSENT)
+        given = _given(place, fields, self.pinned_against(place, original))
         _refuse_markers(place, given)
         if not is_dict(original):
             self.rebuilding_below(place, obj)
         stated = self.with_owned(within, given)
         if self.completes(place.path):
             stated = self.with_fallbacks(within, fields, stated)
+            stated = self.with_rebuilt_owned(within, original, stated)
         stated = self.with_removal_resets(within, stated, original, exact=fields.exact)
         outcomes: dict[str, _Outcome] = {}
         if self.scope.layer == "edge":
@@ -1313,11 +1482,24 @@ class Reader:
         self, within: _Within, named: Field, stmt: Statement, *, built: bool
     ) -> _Outcome:
         slot = self.slot(within, named)
+        rebuilt = self.rebuilt_held(slot)
+        if not isinstance(rebuilt, Absent):
+            slot = replace(slot, old=rebuilt)
         pinned, stmt = _without_pin(slot.here.path, stmt)
         whole = self.whole(within, named)
-        outcome = self.pin_value(slot, stmt, pinned=pinned, whole=whole)
-        if not pinned and not built and self.same(within.place, slot, outcome):
-            outcome = _KEEP
+        complete = self.complete
+        if layers.refused_at(slot.here, self.scope) is not None:
+            self.complete = False
+        try:
+            outcome = self.pin_value(slot, stmt, pinned=pinned, whole=whole)
+        finally:
+            self.complete = complete
+        kept = not built or not isinstance(rebuilt, Absent)
+        if not pinned and kept and self.same(within.place, slot, outcome):
+            if isinstance(rebuilt, Absent):
+                outcome = _KEEP
+            else:
+                return copy_json(rebuilt)
         _refuse_too_many(slot, outcome)
         if names_items(named) and not isinstance(outcome, _Keep | Absent):
             segment = self.segments[-1] if self.segments else None
@@ -1680,18 +1862,21 @@ class Reader:
         if chosen is None or not isinstance(chosen.node, Object) or not is_dict(value):
             return value
         places = places_at(here, given, ABSENT, self.scope)
+        read = value
         value = templated(chosen, self.scope, value, _Reached(places, self.owns_place))
         defaulted = (
             layers.with_defaults(chosen.node, value, self.scope, sections=True) or value
         )
         filled = self.filled(here, chosen.node, defaulted, text)
+        base = self.rebuilds.get(here.path, ABSENT)
         id_field = new_item_id_field(chosen.node)
         if id_field is not None and id_field.held_key(filled) is None:
-            base = self.rebuilds.get(here.path, ABSENT)
             held = id_field.held_value(base) if is_dict(base) else ABSENT
             filled[id_field.wire] = (
                 self.ctx.new_id(here.path) if isinstance(held, Absent) else held
             )
+        if self.completes(here.path):
+            filled = self.completed(chosen, chosen.node, filled, read, base)
         return filled
 
     def taken_over(
@@ -1880,7 +2065,7 @@ class Reader:
                 self.close(here, at.path, result[-1], view)
                 if _unkeyed(node, here, result[-1], self.scope):
                     self.note(at.path, "not_idempotent")
-            elif here.path in self.exact_lists:
+            elif here.path in self.exact_lists or self.rebuilds_item(at, stored[was]):
                 replaced = self.replaced(here, at, item, stored[was], prof)
                 result.append(_with_held_unknown(at, stored[was], replaced))
                 self.refuse_fixed(here, at, stored[was], result[-1])
@@ -2386,7 +2571,13 @@ class _Items:
         where = self.here.path.child(step)
         exact = (
             statement.op in {"add", "merge"}
-            and self.here.path in self.reader.exact_lists
+            and self.objects
+            and (
+                self.here.path in self.reader.exact_lists
+                or self.reader.rebuilds_item(
+                    item_place(self.here, step), self.stored[index]
+                )
+            )
         )
         if exact:
             statement = replace(statement, op="replace")
