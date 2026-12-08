@@ -1,4 +1,5 @@
-from typing import Final
+import copy
+from typing import Any, Final, cast
 
 import pytest
 from pyvelo.client.models.configuration import DeviceSettingsData
@@ -7,13 +8,18 @@ from pyvelo.client.models.configuration.device_settings.segment import (
     EdgeDirectSite,
     SegmentEdgeDirectProviderConfig,
 )
+from pyvelo.engine.annotations import DEAD_FIELD
+from pyvelo.engine.contracts import plan_row
+from pyvelo.engine.diff import Edit
 from pyvelo.engine.document import Context, DocumentError, read_document
 from pyvelo.engine.export import named
+from pyvelo.engine.findings import refusals
 from pyvelo.engine.json import Json, is_dict
 from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import schema_of
 from pyvelo.engine.secrets import MASK
+from ui_bases import ui_profile, ui_segment_entry
 
 SCHEMA = schema_of(EdgeDirectSite)
 UNSCOPED = Scope()
@@ -21,6 +27,7 @@ SITE_ID: Final = "11111111-1111-4111-8111-111111111111"
 LINK_ID: Final = "22222222-2222-4222-8222-222222222222"
 IN_FILTER: Final = "33333333-3333-4333-8333-333333333333"
 OUT_FILTER: Final = "44444444-4444-4444-8444-444444444444"
+GLOBAL_SEGMENT: Final = {"segmentId": 0, "name": "Global Segment", "type": "REGULAR"}
 
 
 def test_ipsec_site_round_trips_with_ike_auth_and_keepalive() -> None:
@@ -220,3 +227,75 @@ def test_missing_all_public_wan_links_defaults_to_true() -> None:
     assert not SegmentEdgeDirectProviderConfig.model_validate(
         {"useAllPublicWanLinks": False}
     ).use_all_public_wan_links
+
+
+BASE_VQM: Final[Json] = {
+    "enabled": False,
+    "protocol": "RFC6035",
+    "collectors": [{"address": "", "port": 4739}],
+}
+PROFILE_DS: Final = Context(scope=Scope("profile", "deviceSettings"))
+
+
+def _stored_profile() -> dict[str, Any]:
+    entries = ui_profile()["deviceSettings"]["segments"]
+    stored = {"segments": [{"segment": e["segment"], "vqm": e["vqm"]} for e in entries]}
+    assert all(entry["vqm"] == BASE_VQM for entry in stored["segments"])
+    return stored
+
+
+def _without_vqm(stored: dict[str, Any]) -> dict[str, Any]:
+    document = copy.deepcopy(stored)
+    for entry in document["segments"]:
+        del entry["vqm"]
+    return document
+
+
+def _touches_vqm(edit: Edit) -> bool:
+    return FieldStep("vqm") in edit.path.steps
+
+
+def test_stored_vqm_is_kept_as_read() -> None:
+    stored = _stored_profile()
+    planned = plan_row("deviceSettings", stored, _without_vqm(stored), PROFILE_DS)
+    assert is_dict(planned.payload)
+    segments = cast("list[dict[str, Json]]", planned.payload["segments"])
+    assert [entry["vqm"] for entry in segments] == [BASE_VQM] * len(segments)
+    assert not any(_touches_vqm(edit) for edit in planned.edits)
+
+
+def test_export_does_not_show_vqm() -> None:
+    entry = ui_segment_entry("deviceSettings", GLOBAL_SEGMENT)
+    assert entry["vqm"] == BASE_VQM
+    exported = named(schema_of(DeviceSegment), entry, Scope("profile"))
+    assert is_dict(exported)
+    assert "vqm" not in exported
+
+
+def test_a_restated_unchanged_vqm_is_accepted() -> None:
+    stored = _stored_profile()
+    planned = plan_row("deviceSettings", stored, copy.deepcopy(stored), PROFILE_DS)
+    assert not planned.edits
+    assert not refusals(planned.findings)
+    assert planned.payload == stored
+
+
+@pytest.mark.parametrize(
+    ("stored_vqm", "stated"),
+    [
+        (BASE_VQM, {**cast("dict[str, Json]", BASE_VQM), "enabled": True}),
+        (None, BASE_VQM),
+    ],
+    ids=["changed", "added"],
+)
+def test_a_changed_or_added_vqm_is_refused(stored_vqm: Json, stated: Json) -> None:
+    stored = _stored_profile()
+    if stored_vqm is None:
+        stored = _without_vqm(stored)
+    document = copy.deepcopy(stored)
+    document["segments"][0]["vqm"] = stated
+    with pytest.raises(DocumentError) as raised:
+        plan_row("deviceSettings", stored, document, PROFILE_DS)
+    assert raised.value.rule == "server_owned"
+    assert raised.value.path.steps[-1] == FieldStep("vqm")
+    assert raised.value.data["why"] == DEAD_FIELD

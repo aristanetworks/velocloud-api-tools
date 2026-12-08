@@ -5,7 +5,7 @@ from dataclasses import dataclass, field, replace
 from typing import Literal, cast, get_args, get_origin
 
 from pyvelo.engine import choices, layers
-from pyvelo.engine.annotations import AddedHolds, BelongsTo, Generated
+from pyvelo.engine.annotations import AddedHolds, BelongsTo, Generated, ServerOwned
 from pyvelo.engine.derive import named_ref_key, row_type
 from pyvelo.engine.diff import (
     differs,
@@ -1380,7 +1380,11 @@ class Reader:
         shown: Json = None if isinstance(old, Absent) else old
         if is_secret(slot.named) and shown is not None:
             shown = MASK
-        raise DocumentError(slot.here.path, "server_owned", {"stored": shown})
+        owned = slot.named.annotation(ServerOwned)
+        why: dict[str, Json] = (
+            {} if owned is None or owned.why is None else {"why": owned.why}
+        )
+        raise DocumentError(slot.here.path, "server_owned", {"stored": shown, **why})
 
     def null(self, slot: _Slot, stmt: Null, *, pinned: bool) -> _Outcome:
         named = slot.named

@@ -59,9 +59,14 @@ class OwnOrder:
     pass
 
 
+DEAD_FIELD = (
+    "the Edge ignores this field, so a change to it would do nothing; leave it out"
+)
+
+
 @dataclass(frozen=True, slots=True)
 class ServerOwned:
-    pass
+    why: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
