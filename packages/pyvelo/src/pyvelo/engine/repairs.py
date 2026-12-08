@@ -129,7 +129,7 @@ class _Declared:
     family: str | None
     fields: tuple[bool, tuple[str, ...]] | None
     values: tuple[tuple[str, tuple[str, ...]], ...] | None
-    resets: tuple[tuple[str, ...], str, str] | None
+    resets: tuple[tuple[str, Json], ...] | None
     listed: Steps | None
     held: str | None
     held_with: Json
@@ -150,14 +150,44 @@ def _leaves(patch: Json, steps: Steps = ()) -> Iterator[tuple[Steps, Json]]:
         yield steps, patch
 
 
-def _declared(entry: dict[str, Json]) -> _Declared:
+class RepairDeclarationError(ValueError):
+    pass
+
+
+def _resets(file: str, names: dict[str, Json]) -> tuple[tuple[str, Json], ...]:
+    fields = cast("list[str]", names["reset"])
+    row = cast("dict[str, str]", names.get("from", {}))
+    if len(row) != 1:
+        raise RepairDeclarationError(
+            f"{file}: a reset of {fields} names the choice row it resets to in 'from'"
+        )
+    ((choice, value),) = row.items()
+    rows = next(
+        (
+            c.file
+            for c in choices.TABLE
+            for r in TABLE
+            if r.file == file and (c.module, c.place) == (r.module, r.place)
+        ),
+        None,
+    )
+    found: list[tuple[str, Json]] = []
+    for text in fields:
+        given = ABSENT if rows is None else choices.gives(rows, choice, value, text)
+        if isinstance(given, Absent):
+            raise RepairDeclarationError(
+                f"{file}: the choice row {choice}: {value} gives nothing at {text}"
+            )
+        found.append((text, given))
+    return tuple(found)
+
+
+def _declared(file: str, entry: dict[str, Json]) -> _Declared:
     names = cast("dict[str, Json]", entry["names"])
     listed = names.get("listed")
     held = next((h for h in ("present", "absent") if h in names), None)
     fields = None if held is None else cast("list[str]", names[held])
     values = cast("dict[str, list[str]] | None", names.get("value"))
-    resets = cast("list[str] | None", names.get("reset"))
-    row = cast("dict[str, str]", names.get("from", {}))
     return _Declared(
         cast("RepairKind", entry["kind"]),
         tuple(_leaves(entry.get("when", {}))),
@@ -166,7 +196,7 @@ def _declared(entry: dict[str, Json]) -> _Declared:
         None
         if values is None
         else tuple((text, tuple(prefixes)) for text, prefixes in values.items()),
-        None if resets is None else (tuple(resets), *next(iter(row.items()))),
+        _resets(file, names) if "reset" in names else None,
         _steps(listed) if isinstance(listed, str) else None,
         cast("str | None", names.get("held")),
         names.get("with", {}),
@@ -180,7 +210,7 @@ def _declared(entry: dict[str, Json]) -> _Declared:
 def loaded(file: str) -> tuple[_Declared, ...]:
     text = files(PACKAGE).joinpath(file).read_text(encoding="utf-8")
     data = cast("dict[str, list[dict[str, Json]]]", json.loads(text))
-    return tuple(_declared(entry) for entry in data["repairs"])
+    return tuple(_declared(file, entry) for entry in data["repairs"])
 
 
 def _merged(body: Json, over: Json) -> Json:
@@ -230,13 +260,12 @@ def _foreign(
 def _unused(
     found: _Declared, place: Place, scope: Scope, stored: dict[str, Json]
 ) -> list[Json]:
-    fields, choice, value = cast("tuple[tuple[str, ...], str, str]", found.resets)
     obj = cast("Object", place.node)
     return [
         text
-        for text in fields
+        for text, reset in found.resets or ()
         if not isinstance(held := held_at(obj, stored, _steps(text)), Absent)
-        and not same_json(held, choices.gives(place, scope, choice, value, text))
+        and not same_json(held, reset)
         and not choices.accepts(place, scope, stored, text)
     ]
 
@@ -290,13 +319,12 @@ def _names(
     return [name]
 
 
-def _reset(found: _Declared, place: Place, scope: Scope, given: list[str]) -> Json:
-    _, choice, value = cast("tuple[tuple[str, ...], str, str]", found.resets)
+def _reset(found: _Declared, given: list[str]) -> Json:
     fix: Json = {}
-    for text in given:
-        reset = cast("Json", choices.gives(place, scope, choice, value, text))
-        at = Path(tuple(FieldStep(step) for step in _steps(text)))
-        fix = _merged(fix, nest(at, reset))
+    for text, reset in found.resets or ():
+        if text in given:
+            at = Path(tuple(FieldStep(step) for step in _steps(text)))
+            fix = _merged(fix, nest(at, reset))
     return fix
 
 
@@ -321,7 +349,7 @@ def _found(
         held: Json = {"family": found.family, found.reason: given}
         return held, None if found.fix is None else _filled(found.fix, given)
     if found.resets is not None:
-        fix = _reset(found, place, scope, cast("list[str]", given))
+        fix = _reset(found, cast("list[str]", given))
     elif bool(given) and all(isinstance(name, str) for name in given):
         fix = _filled(found.fix, given)
     else:

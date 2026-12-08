@@ -170,6 +170,44 @@ def test_two_fixes_of_one_item_are_reported_as_a_conflict(scope: Scope) -> None:
     assert caught.value.data == {"repairs": ["hubs_auto", "nsd_via_edge_auto"]}
 
 
+QOS_REPAIRS = "qos/templates/repairs.json"
+
+
+@pytest.mark.parametrize(
+    ("names", "text"),
+    [
+        (
+            {"reset": ["action.edge2EdgeRouteAction.routePolicy"]},
+            "names the choice row it resets to in 'from'",
+        ),
+        (
+            {
+                "reset": ["action.edge2EdgeRouteAction.linkPolicy"],
+                "from": {"network_service": "multipath"},
+            },
+            "network_service: multipath gives nothing at action.edge2EdgeRouteAction",
+        ),
+        (
+            {
+                "reset": ["action.edge2EdgeRouteAction.routePolicy"],
+                "from": {"nsd": "via_nowhere"},
+            },
+            "nsd: via_nowhere gives nothing",
+        ),
+    ],
+    ids=["no-row", "field-not-given", "unknown-row"],
+)
+def test_a_reset_its_row_does_not_give_fails_to_load(names: Json, text: str) -> None:
+    entry: dict[str, Json] = {
+        "kind": "unused_route_action",
+        "names": names,
+        "reason": "unused",
+        "fix": None,
+    }
+    with pytest.raises(repairs.RepairDeclarationError, match=text):
+        _ = repairs._declared(QOS_REPAIRS, entry)  # pyright: ignore[reportPrivateUsage] (one entry is the case)
+
+
 @pytest.mark.parametrize("scope", SCOPES)
 @pytest.mark.parametrize("route_type", TYPICAL_ROUTES)
 def test_a_typical_rule_needs_no_unused_route_action_repair(

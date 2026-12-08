@@ -590,14 +590,20 @@ def _contains(look: _Look, stored: Value, patch: Json) -> bool:
     return is_dict(stored) and look.agrees(look.place, stored, patch)
 
 
+def _forms(row: Row) -> Iterator[Json]:
+    """A row's sets, then each older form of them."""
+    yield row.sets
+    for over in row.holds:
+        yield _merged(row.sets, over)
+
+
 def _holds(look: _Look, stored: Value, row: Row, *, older: bool) -> bool:
-    if _contains(look, stored, row.sets) and not any(
+    forms = _forms(row)
+    if _contains(look, stored, next(forms)) and not any(
         _gone(look.at(stored, steps)) for steps, _ in _leaves(row.fills)
     ):
         return True
-    return older and any(
-        _contains(look, stored, _merged(row.sets, over)) for over in row.holds
-    )
+    return older and any(_contains(look, stored, form) for form in forms)
 
 
 def _nested(steps: Steps, value: Json) -> Json:
@@ -684,22 +690,32 @@ def _formatted(value: Json, bound: Bound) -> Json:
     return value
 
 
-def bound_row(option: Option, bound: Bound) -> Row:
-    """The row of a choice bound to the target it names, in the rule's family."""
-    common, kind = cast("Row", option.common), option.values[bound.kind]
-    marked = _merged(common.sets, option.by_family.get(bound.family, {}))
+def _over_common(option: Option, kind: str, family: str | None) -> Row:
+    common, row = cast("Row", option.common), option.values[kind]
+    marked = _merged(common.sets, option.by_family.get(family or "", {}))
     return Row(
-        _formatted(_merged(marked, kind.sets), bound),
-        _merged(common.fills, kind.fills),
-        tuple(_formatted(over, bound) for over in kind.holds),
+        _merged(marked, row.sets),
+        _merged(common.fills, row.fills),
+        row.holds,
         {},
         (),
         tuple(
-            (steps, _formatted(_merged(value, dict(kind.whole).get(steps, {})), bound))
+            (steps, _merged(value, dict(row.whole).get(steps, {})))
             for steps, value in common.whole
         ),
         common.entry,
-        family=kind.family,
+        family=row.family,
+    )
+
+
+def bound_row(option: Option, bound: Bound) -> Row:
+    """The row of a choice bound to the target it names, in the rule's family."""
+    row = _over_common(option, bound.kind, bound.family)
+    return replace(
+        row,
+        sets=_formatted(row.sets, bound),
+        holds=tuple(_formatted(over, bound) for over in row.holds),
+        whole=tuple((steps, _formatted(value, bound)) for steps, value in row.whole),
     )
 
 
@@ -799,18 +815,17 @@ def _stated(patch: Json, steps: Steps) -> Value:
     return patch
 
 
-def gives(place: Place, scope: Scope | None, choice: str, value: str, at: str) -> Value:
-    """What a choice value's row, over its option's common row, sets at a place."""
-    table = _table(place, scope)
-    option = None if table is None else table.spelled(choice)
-    row = None if option is None else option.values.get(value)
-    if option is None or row is None:
+def gives(file: str, choice: str, value: str, at: str) -> Value:
+    """What a choice value's row, over its option's common row, puts at a place."""
+    option = loaded(file).spelled(choice)
+    if option is None or value not in option.values:
         return ABSENT
-    rows = (row,) if option.common is None else (option.common, row)
-    body: Json = {}
-    for each in rows:
-        body = _merged(_merged(body, each.sets), each.entry)
-    return _stated(body, _steps(at))
+    row = (
+        option.values[value]
+        if option.common is None
+        else _over_common(option, value, None)
+    )
+    return _stated(_merged(row.sets, row.entry), _steps(at))
 
 
 def accepts(place: Place, scope: Scope | None, stored: Value, at: str) -> bool:
@@ -827,14 +842,12 @@ def accepts(place: Place, scope: Scope | None, stored: Value, at: str) -> bool:
         else:
             value = next(iter(name)) if is_dict(name) else name
         row = option.values.get(value) if isinstance(value, str) else None
-        if row is not None:
-            forms = (row.sets, *(_merged(row.sets, over) for over in row.holds))
-            if any(
-                not isinstance(_stated(form, steps), Absent)
-                and _contains(look, stored, form)
-                for form in forms
-            ):
-                return True
+        if row is not None and any(
+            not isinstance(_stated(form, steps), Absent)
+            and _contains(look, stored, form)
+            for form in _forms(row)
+        ):
+            return True
     return False
 
 
