@@ -155,6 +155,11 @@ VPN = {
         "autoSelectVpnHubs": False,
         "isolationGroupId": None,
         "isolationGroups": [],
+        "profileIsolation": {
+            "enabled": False,
+            "profileLogicalId": None,
+            "isolateDynamic": True,
+        },
     },
     "backHaulEdges": [],
 }

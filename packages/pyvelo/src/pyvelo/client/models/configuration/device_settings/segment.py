@@ -291,6 +291,12 @@ class DynamicVpnConfig(VcoModel):
     isolation: IsolationConfig = Field(default_factory=IsolationConfig)
 
 
+class VpnProfileIsolation(VcoModel):
+    enabled: bool = False
+    profile_logical_id: str | None = None
+    isolate_dynamic: bool = True
+
+
 class EdgeToEdgeDetail(VcoModel):
     isolation: IsolationConfig = Field(default_factory=IsolationConfig)
     use_cloud_gateway: bool = True
@@ -306,6 +312,7 @@ class EdgeToEdgeDetail(VcoModel):
     isolation_groups: Annotated[list[Any], rules.MostItems(0)] = Field(
         default_factory=list
     )
+    profile_isolation: VpnProfileIsolation = Field(default_factory=VpnProfileIsolation)
 
 
 class EdgeToEdgeHub(VcoModel):
@@ -1212,6 +1219,16 @@ class SegmentCss(VcoModel):
         return sites
 
 
+class SegmentOrc(VcoModel):
+    enabled: bool = False
+    network_prefix_v4_enabled: bool = False
+    network_prefix_v6_enabled: bool = False
+    community: str | None = None
+    as_path_action: Annotated[
+        Literal["DEFAULT", "CARRY_OWN_AS_ONLY"], Alias("ASPathAction")
+    ] = "CARRY_OWN_AS_ONLY"
+
+
 class DeviceSegment(VcoModel):
     """A segment of a device settings module.
 
@@ -1274,6 +1291,11 @@ class DeviceSegment(VcoModel):
                     "autoSelectVpnHubs": False,
                     "isolationGroupId": None,
                     "isolationGroups": [],
+                    "profileIsolation": {
+                        "enabled": False,
+                        "profileLogicalId": None,
+                        "isolateDynamic": True,
+                    },
                 },
                 "backHaulEdges": [],
             },
@@ -1285,6 +1307,7 @@ class DeviceSegment(VcoModel):
     ] = MISSING
     ospf: Annotated[SegmentOspf | MISSING, rules.Layering("profile_only")] = MISSING
     bgp: SegmentBgp | MISSING = MISSING
+    orc: SegmentOrc | MISSING = MISSING
     route_maps_version: Annotated[str | MISSING, ServerOwned()] = MISSING
     vqm: Annotated[dict[str, Any] | MISSING, rules.Dead()] = MISSING
     ntp: Annotated[dict[str, Any] | MISSING, rules.Dead()] = MISSING
