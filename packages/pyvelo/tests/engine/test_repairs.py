@@ -610,13 +610,16 @@ def test_an_inheriting_zscaler_config_its_profile_lacks_is_stale_once() -> None:
     assert (repair.path, repair.kind) == (ZSCALER, "stale_inherited")
 
 
-@pytest.mark.parametrize(("mode", "found"), [("IP", 1), ("MAC", 0)])
-def test_an_inheriting_lan_visibility_is_stale_only_when_it_differs_from_the_default(
-    mode: str, found: int
+@pytest.mark.parametrize("mode", ["IP", "MAC"])
+def test_a_lan_visibility_stored_with_its_flag_false_is_removed_not_stale(
+    mode: str,
 ) -> None:
     held: Json = {"lan": {"visibility": {"mode": mode, "override": False}}}
+    found = stored_repairs(DS, held, EDGE_DS, profile={"lan": {}})
     visibility = Path((FieldStep("lan"), FieldStep("visibility")))
-    assert [r.path for r in stale(held, {"lan": {}})] == [visibility] * found
+    assert [(r.path, r.kind, r.fix) for r in found] == [
+        (visibility, "rule_broken", {"lan": {"visibility": None}})
+    ]
 
 
 def test_firewall_and_qos_edges_report_nothing_stale() -> None:

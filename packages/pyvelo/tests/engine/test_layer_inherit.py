@@ -582,28 +582,27 @@ def test_an_edge_reads_its_profile_through_its_model_block() -> None:
 VISIBILITY_PROFILE: Final = _ds(lan={"visibility": {"mode": "IP", "override": True}})
 
 
-def test_a_change_takes_lan_visibility_over_from_the_profiles_value() -> None:
-    stored = _ds(lan={"visibility": {"mode": "MAC", "override": False}})
+def test_a_change_takes_an_inherited_lan_visibility_over_from_the_profiles_value() -> (
+    None
+):
     doc: Json = {"lan": {"visibility": {"override": True}}}
-    _, saved = _read(stored, doc, VISIBILITY_PROFILE)
+    _, saved = _read(_ds(lan={}), doc, VISIBILITY_PROFILE)
     assert is_dict(saved)
     assert saved["lan"] == {"visibility": {"mode": "IP", "override": True}}
 
 
-def test_null_hands_lan_visibility_back_with_its_flag_false() -> None:
-    stored = _ds(lan={"visibility": {"mode": "MAC", "override": True}})
-    edits, _ = _read(stored, {"lan": {"visibility": None}}, VISIBILITY_PROFILE)
-    assert _sets(edits) == {_at("lan", "visibility", "override"): False}
-
-
-@pytest.mark.parametrize(
-    "held", [{}, {"mode": "IP"}, {"mode": "MAC", "override": False}]
-)
-def test_null_on_a_lan_visibility_that_already_inherits_is_no_change(
-    held: Json,
+@pytest.mark.parametrize("flag", [True, False])
+def test_null_hands_lan_visibility_back_by_removing_it(
+    flag: bool,  # noqa: FBT001 (a parametrized flag)
 ) -> None:
+    held: Json = {"mode": "MAC", "override": flag}
     stored = _ds(lan={"visibility": held})
     edits, _ = _read(stored, {"lan": {"visibility": None}}, VISIBILITY_PROFILE)
+    assert edits == (Set(_at("lan", "visibility"), held, ABSENT),)
+
+
+def test_null_on_a_lan_visibility_that_already_inherits_is_no_change() -> None:
+    edits, _ = _read(_ds(lan={}), {"lan": {"visibility": None}}, VISIBILITY_PROFILE)
     assert edits == ()
 
 
@@ -1349,12 +1348,13 @@ def test_k2_inherit_then_take_over_retains_sites_for_shared_providers(
     ]
 
 
-def test_a_lan_visibility_equal_to_a_stale_stored_copy_takes_it_over() -> None:
+def test_a_lan_visibility_equal_to_a_stored_copy_with_its_flag_false_is_no_change() -> (
+    None
+):
     stored = _ds(lan={"visibility": {"mode": "MAC", "override": False}})
     doc: Json = {"lan": {"visibility": {"mode": "MAC"}}}
-    _, saved = _read(stored, doc, VISIBILITY_PROFILE)
-    assert is_dict(saved)
-    assert saved["lan"] == {"visibility": {"mode": "MAC", "override": True}}
+    edits, _ = _read(stored, doc, VISIBILITY_PROFILE)
+    assert edits == ()
 
 
 ZSCALER_STALE: Final = _ds(

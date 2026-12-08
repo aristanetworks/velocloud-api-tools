@@ -143,13 +143,23 @@ def test_a_selector_object_with_its_flag_true_is_the_edges() -> None:
 
 
 def test_a_selector_object_with_its_flag_false_runs_the_profiles() -> None:
-    edge = _edge(
-        lan={"networks": [], "visibility": {"override": False, "mode": "IP"}},
-        zscaler={"config": {**ZSCALER_EDGE, "override": False}},
-    )
+    edge = _edge(zscaler={"config": {**ZSCALER_EDGE, "override": False}})
+    profile = _profile(zscaler={"config": ZSCALER_PROFILE})
+
+    seen = effective(DS, edge, profile, "edge840")
+
+    assert isinstance(seen.value, dict)
+    assert seen.value["zscaler"] == {"config": ZSCALER_PROFILE}
+
+
+@pytest.mark.parametrize("flag", [True, False])
+def test_a_present_lan_visibility_runs_as_stored_whatever_its_flag(
+    flag: bool,  # noqa: FBT001 (a parametrized flag)
+) -> None:
+    held: Json = {"override": flag, "mode": "IP"}
+    edge = _edge(lan={"networks": [], "visibility": held})
     profile = _profile(
-        lan={"networks": [], "visibility": {"override": True, "mode": "MAC"}},
-        zscaler={"config": ZSCALER_PROFILE},
+        lan={"networks": [], "visibility": {"override": False, "mode": "MAC"}}
     )
 
     seen = effective(DS, edge, profile, "edge840")
@@ -157,8 +167,20 @@ def test_a_selector_object_with_its_flag_false_runs_the_profiles() -> None:
     assert isinstance(seen.value, dict)
     lan = seen.value["lan"]
     assert isinstance(lan, dict)
-    assert lan["visibility"] == {"override": True, "mode": "MAC"}
-    assert seen.value["zscaler"] == {"config": ZSCALER_PROFILE}
+    assert lan["visibility"] == held
+
+
+def test_an_edge_without_lan_visibility_runs_the_profiles() -> None:
+    profile = _profile(
+        lan={"networks": [], "visibility": {"override": False, "mode": "IP"}}
+    )
+
+    seen = effective(DS, _edge(), profile, "edge840")
+
+    assert isinstance(seen.value, dict)
+    lan = seen.value["lan"]
+    assert isinstance(lan, dict)
+    assert lan["visibility"] == {"override": False, "mode": "IP"}
 
 
 def test_a_selector_flag_false_with_no_profile_section_runs_the_default() -> None:
@@ -205,11 +227,7 @@ def test_a_selector_flag_false_with_no_profile_parent_runs_the_default() -> None
 def test_a_profile_without_lan_leaves_the_edges_lan_whole_unless_a_block_matches() -> (
     None
 ):
-    lan: dict[str, Json] = {
-        "networks": [],
-        "visibility": {"override": False, "mode": "IP"},
-        "edgeOnlyKey": 1,
-    }
+    lan: dict[str, Json] = {"networks": [], "edgeOnlyKey": 1}
     edge = _edge(lan=lan)
     bare = _profile()
     del bare["lan"], bare["models"]

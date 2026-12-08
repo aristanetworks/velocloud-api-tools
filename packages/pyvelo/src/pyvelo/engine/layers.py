@@ -305,6 +305,12 @@ def _kept(field: Field, edge: Value) -> bool:
     return isinstance(encoding, Flag) and encoding.presence_wins and is_dict(edge)
 
 
+def presence_selects(field: Field) -> bool:
+    """Whether a present object of *field* overrides, whatever its flag says."""
+    encoding = _encoding(field)
+    return isinstance(encoding, Flag) and encoding.presence_wins
+
+
 def runs_local(field: Field, edge: Value) -> bool:
     return is_local(field, edge) or _kept(field, edge)
 

@@ -1246,7 +1246,9 @@ class DeviceSegment(VcoModel):
         SegmentEdgeDirect | MISSING, Layering("inheritable", rules.Flag("override"))
     ] = MISSING
     hub_interconnect: Annotated[
-        SegmentHubInterconnect | MISSING, rules.Layering("profile_only")
+        SegmentHubInterconnect | MISSING,
+        rules.Layering("profile_only"),
+        rules.Default({"enabled": False}, ON_PROFILE),
     ] = MISSING
     handoff_controllers: Annotated[
         SegmentHandoffGateways | MISSING, Alias("handOffControllers"), _INHERITS

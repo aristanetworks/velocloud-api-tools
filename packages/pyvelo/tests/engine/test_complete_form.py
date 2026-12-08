@@ -272,9 +272,10 @@ def test_a_stated_item_merges_over_its_stored_item_keeping_its_ids() -> None:
 
 
 def test_a_left_out_optional_object_without_a_default_reads_as_absent() -> None:
-    stored: Json = {"lan": {"visibility": {}}}
-    document: Json = {"_form": "complete", "lan": {}}
-    assert target(ROOT_DS, document, stored, ctx=Context(PROFILE_DS)) == {"lan": {}}
+    stored: Json = {"autoSimSwitchover": {}}
+    document: Json = {"_form": "complete"}
+    edge = Scope("edge", "deviceSettings")
+    assert target(ROOT_DS, document, stored, ctx=Context(edge)) == {}
 
 
 def test_a_left_out_ecmp_section_on_a_profile_reads_as_its_default() -> None:

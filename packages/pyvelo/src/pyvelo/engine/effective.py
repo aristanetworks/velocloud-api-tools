@@ -202,7 +202,8 @@ def _lan(node: Node | None, mine: Value, theirs: Value, at: Here) -> Value:
     visibility = node.by_key("visibility") if isinstance(node, Object) else None
     if visibility is not None:
         own, other = visibility.held_value(mine), visibility.held_value(held)
-        put(out, visibility.wire, _inherited(visibility, own, other))
+        if not (isinstance(own, Absent) and isinstance(other, Absent)):
+            put(out, visibility.wire, _inherited(visibility, own, other))
     return out
 
 

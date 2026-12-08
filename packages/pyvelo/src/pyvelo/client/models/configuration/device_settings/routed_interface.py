@@ -30,6 +30,7 @@ from pyvelo.core import (
 from pyvelo.core.fields import Lenient, RefersTo, WireOmit
 from pyvelo.core.identity import SegmentIdentity
 from pyvelo.engine import annotations as rules
+from pyvelo.engine.checks import router_advertisement_with_static_address
 
 from .common import (
     ON_EDGE,
@@ -213,9 +214,14 @@ class RoutedInterfaceV6Detail(VcoModel):
     wan_overlay: WanOverlay | None = "AUTO_DISCOVERED"
     trusted: bool = False
     rpf: ReversePathFilter = "SPECIFIC"
-    router_advertisement_host_settings: RouterAdvertisementHostSettings | MISSING = (
-        MISSING
-    )
+    router_advertisement_host_settings: Annotated[
+        RouterAdvertisementHostSettings | MISSING,
+        rules.Check(
+            "router_advertisement_with_static_address",
+            router_advertisement_with_static_address,
+            holder=True,
+        ),
+    ] = MISSING
     advertise: bool = False
     nat_direct: bool = True
     ospf: RoutedInterfaceOspfBase = Field(default_factory=RoutedInterfaceOspfBase)
@@ -376,7 +382,17 @@ class RoutedInterfaceBase(VcoModel):
         RoutedInterfaceDhcpServer | MISSING,
         Lenient(_none_is_missing_dhcp_server),
         WireOmit.PROFILE,
-        rules.NoDefault(),
+        rules.Default(
+            {
+                "baseDhcpAddr": 13,
+                "enabled": False,
+                "leaseTimeSeconds": 3600,
+                "numDhcpAddr": 10,
+                "options": [],
+                "staticReserved": 10,
+            },
+            ON_EDGE,
+        ),
     ] = MISSING
     description: Annotated[str | MISSING, WireOmit.PROFILE, rules.NoDefault()] = MISSING
     dns_proxy: bool = False

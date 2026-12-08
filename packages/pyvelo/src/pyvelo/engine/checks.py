@@ -867,3 +867,16 @@ def edge_nat_needs_profile_nat(settings: Json, profile: Json) -> Broken:
         )
         found.append(("edge_nat_needs_profile_nat", {"segment": number, "why": why}))
     return tuple(found)
+
+
+def copy_not_overriding(value: Json) -> Broken:
+    if not is_dict(value) or value.get("override") is not False:
+        return ()
+    return (("copy_not_overriding", {}),)
+
+
+def router_advertisement_with_static_address(v6: Json) -> Broken:
+    addressing = v6.get("addressing") if is_dict(v6) else None
+    if not is_dict(addressing) or addressing.get("type") != "STATIC":
+        return ()
+    return (("router_advertisement_with_static_address", {}),)

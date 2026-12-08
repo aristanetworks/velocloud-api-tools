@@ -196,6 +196,15 @@ LAN_MARKERS = (
 type Table = dict[tuple[str, str], list[Annotation]]
 
 EDGE_ONLY = Layering("edge_only")
+PRESENCE_WINS = Layering("inheritable", Flag("override", presence_wins=True))
+V4_DHCP_EDGE = {
+    "baseDhcpAddr": 13,
+    "enabled": False,
+    "leaseTimeSeconds": 3600,
+    "numDhcpAddr": 10,
+    "options": [],
+    "staticReserved": 10,
+}
 
 
 def _selector(
@@ -228,13 +237,15 @@ def _routed(table: Table) -> None:
             EDGE_ONLY,
             *_selector(keep=PARENT_KEEP),
         ]
-        table[f"routed_interface.{name}", "dhcp_server"] = [NoDefault()]
+        table[f"routed_interface.{name}", "dhcp_server"] = [
+            _default(V4_DHCP_EDGE, ON_EDGE)
+        ]
         table[f"routed_interface.{name}", "description"] = [NoDefault()]
     for name in PORTS:
         table[f"routed_interface.{name}", "slave"] = [NoDefault()]
     sub = "routed_interface.RoutedSubInterface"
     table[sub, "override"] = [EDGE_ONLY, *_selector(inherits=SUBINTERFACE_INHERITS)]
-    table[sub, "dhcp_server"] = [NoDefault()]
+    table[sub, "dhcp_server"] = [_default(V4_DHCP_EDGE, ON_EDGE)]
     table[sub, "description"] = [NoDefault()]
     v6 = "routed_interface.RoutedInterfaceDhcpServerV6"
     table["routed_interface.RoutedInterfaceV6Detail", "dhcp_server"] = [
@@ -283,7 +294,11 @@ def _lan(table: Table) -> None:
     ]
     table["lan.LanSettings", "interfaces"] = [_default([], ON_EDGE)]
     table["lan.LanSettings", "management_traffic"] = [Layering("edge_only")]
-    table["lan.LanSettings", "visibility"] = [Layering("inheritable", Flag("override"))]
+    table["lan.LanSettings", "visibility"] = [
+        PRESENCE_WINS,
+        _default({"mode": "MAC", "override": False}, ON_PROFILE),
+    ]
+    table["root.RadioSettings", "override"] = _selector()
     table["root.EdgeZscaler.ZscalerConfig", "override"] = _selector()
     table["root.EdgeZscaler", "config_"] = [
         Layering("inheritable", Flag("override", absent_local=True))
@@ -298,7 +313,6 @@ INHERITING_ROOT = (
     "l2_settings",
     "global_ipv6_settings",
     "cc_firewall",
-    "radio_settings",
     "vnfs",
 )
 ECMP = {
@@ -342,7 +356,10 @@ def _segment(table: Table) -> None:
         Layering("profile_only"),
         _default(VPN, ON_PROFILE),
     ]
-    table["segment.DeviceSegment", "hub_interconnect"] = [Layering("profile_only")]
+    table["segment.DeviceSegment", "hub_interconnect"] = [
+        Layering("profile_only"),
+        _default({"enabled": False}, ON_PROFILE),
+    ]
     table["segment.DeviceSegment", "ospf"] = [Layering("profile_only")]
     table["segment.DeviceSegment", "routes"] = [Layering("edge_only")]
     table["segment.DeviceSegment", "edge_direct"] = [
@@ -384,7 +401,10 @@ def _root(table: Table) -> None:
     table[root, "wireless_link_management"] = [
         _default({"limitControlTrafficFrequency": False}, ON_PROFILE)
     ]
-    table[root, "radio_settings"] = [NoDefault()]
+    table[root, "radio_settings"] = [
+        PRESENCE_WINS,
+        _default({"country": "auto", "radios": []}, ON_PROFILE),
+    ]
     table[root, "vnfs"] = [_default({}, ON_PROFILE)]
     for attr in INHERITING_ROOT:
         table[root, attr] = [INHERITS, *table[root, attr]]
@@ -537,7 +557,7 @@ def test_every_declared_flag_path_names_a_field() -> None:
             assert isinstance(required.item, Object)
 
 
-def test_the_flag_fields_are_the_five_selectors_and_the_markers() -> None:
+def test_the_flag_fields_are_the_selectors_and_the_markers() -> None:
     flags = _flag_fields()
     selectors = {obj.cls.__name__ for obj, _f, flag in flags if flag.shown}
     markers = [obj.cls.__name__ for obj, _f, flag in flags if not flag.shown]
@@ -545,6 +565,7 @@ def test_the_flag_fields_are_the_five_selectors_and_the_markers() -> None:
         *ROUTED_PARENTS,
         "RoutedSubInterface",
         "EdgeClientVisibility",
+        "RadioSettings",
         "SegmentEdgeDirect",
         "ZscalerConfig",
     }

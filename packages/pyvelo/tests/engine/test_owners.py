@@ -508,6 +508,10 @@ CHECKS_NO_DECLARATION_FITS: Final = {
     "secondary_ip_follows_parent": (
         "a nested item's value bound to its parent's by the item's type"
     ),
+    "copy_not_overriding": "a flag value inside a presence-selected object; one layer",
+    "router_advertisement_with_static_address": (
+        "a field's presence against a value inside a sibling object"
+    ),
 }
 
 

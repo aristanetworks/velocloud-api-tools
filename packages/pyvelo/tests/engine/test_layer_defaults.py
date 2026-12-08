@@ -149,8 +149,11 @@ def test_inheritable_root_documents_default_or_keep_stated_values() -> None:
         "servers": [],
     }
     assert default_of(root.field("models"), profile) == {}
-    for scope in (edge, profile):
-        assert default_of(root.field("radio_settings"), scope) is ABSENT
+    assert default_of(root.field("radio_settings"), edge) is ABSENT
+    assert default_of(root.field("radio_settings"), profile) == {
+        "country": "auto",
+        "radios": [],
+    }
     assert target(root, {"ntp": {"enabled": True}}, {}, ctx=Context(edge)) == {
         "ntp": {"override": True, "enabled": True, "servers": []}
     }
@@ -159,4 +162,4 @@ def test_inheritable_root_documents_default_or_keep_stated_values() -> None:
         {"radioSettings": {"country": "CA"}},
         {"radioSettings": {"country": "US"}},
         ctx=Context(edge),
-    ) == {"radioSettings": {"country": "CA"}}
+    ) == {"radioSettings": {"country": "CA", "override": True}}

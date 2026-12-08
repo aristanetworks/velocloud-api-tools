@@ -1673,7 +1673,7 @@ class Reader:
         whole: bool = False,
         returning: bool = False,
     ) -> _Outcome:
-        local = layers.is_local(slot.named, slot.old)
+        local = layers.runs_local(slot.named, slot.old)
         if _blank(stmt) and not pinned and not local:
             return _KEEP
         key = layers.flag_key(slot.named)

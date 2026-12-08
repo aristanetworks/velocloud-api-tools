@@ -1,0 +1,223 @@
+from typing import Final
+
+import pytest
+from pyvelo.client.models.configuration import DeviceSettingsData
+from pyvelo.engine.configuration import Unit, plan_configuration
+from pyvelo.engine.contracts import plan_row
+from pyvelo.engine.document import Context, plan_edits, read_document, target
+from pyvelo.engine.export import named
+from pyvelo.engine.facts import Facts
+from pyvelo.engine.findings import refusals
+from pyvelo.engine.json import Json, is_dict
+from pyvelo.engine.places import Scope
+from pyvelo.engine.repairs import stored_repairs
+from pyvelo.engine.schema import schema_of
+
+DS: Final = schema_of(DeviceSettingsData)
+PROFILE: Final = Scope("profile", "deviceSettings")
+EDGE: Final = Scope("edge", "deviceSettings")
+VISIBILITY: Final[Json] = {"mode": "MAC", "override": False}
+RADIO: Final[Json] = {"country": "auto", "radios": []}
+DHCP: Final[Json] = {
+    "baseDhcpAddr": 13,
+    "enabled": False,
+    "leaseTimeSeconds": 3600,
+    "numDhcpAddr": 10,
+    "options": [],
+    "staticReserved": 10,
+}
+RA: Final[Json] = {
+    "mtu": True,
+    "defaultRoutes": True,
+    "specificRoutes": True,
+    "nd6Timers": True,
+}
+GLOBAL: Final[Json] = {"segmentId": 0, "name": "Global Segment", "type": "REGULAR"}
+SECTIONS: Final[list[tuple[Json, Json]]] = [
+    (
+        {"lan": {"visibility": {"mode": "IP", "override": False}}},
+        {"lan": {"visibility": VISIBILITY}},
+    ),
+    ({"radioSettings": {"country": "US", "radios": []}}, {"radioSettings": RADIO}),
+]
+PROFILE_SECTIONS: Final[Json] = {
+    "lan": {"visibility": VISIBILITY},
+    "radioSettings": RADIO,
+}
+LEFT_OUT: Final[Json] = {"_form": "complete", "lan": {}}
+OVERRIDES: Final[list[tuple[Json, Json, Json]]] = [
+    (
+        {"lan": {"visibility": {"mode": "IP"}}},
+        {"lan": {"visibility": {"mode": "IP", "override": True}}},
+        {"lan": {"visibility": None}},
+    ),
+    (
+        {"radioSettings": {"country": "US"}},
+        {"radioSettings": {"country": "US", "radios": [], "override": True}},
+        {"radioSettings": None},
+    ),
+]
+
+
+def _plans_nothing(stored: Json, scope: Scope) -> None:
+    document = named(DS, stored, scope)
+    reading = read_document(DS, document, stored, ctx=Context(scope))
+    assert plan_edits(DS, stored, reading, scope) == ()
+
+
+def _without_lan(value: Json) -> Json:
+    assert is_dict(value)
+    out = dict(value)
+    lan = out.pop("lan", {})
+    assert is_dict(lan)
+    visibility = lan.get("visibility")
+    return out if visibility is None else {**out, "lan": {"visibility": visibility}}
+
+
+@pytest.mark.parametrize(("stored", "expected"), SECTIONS, ids=["visibility", "radio"])
+def test_a_profile_leaving_out_visibility_or_radio_settings_reads_its_default(
+    stored: Json, expected: Json
+) -> None:
+    found = target(DS, LEFT_OUT, stored, ctx=Context(PROFILE))
+    assert _without_lan(found) == expected
+    assert named(DS, found, PROFILE) == {"_form": "complete"}
+
+
+@pytest.mark.parametrize(
+    ("stated", "written", "removed"), OVERRIDES, ids=["visibility", "radio"]
+)
+def test_an_edge_overrides_visibility_or_radio_settings_by_presence(
+    stated: Json, written: Json, removed: Json
+) -> None:
+    ctx = Context(EDGE, profile=PROFILE_SECTIONS)
+    assert _without_lan(target(DS, stated, {}, ctx=ctx)) == written
+    assert _without_lan(target(DS, removed, written, ctx=ctx)) == {}
+    assert _without_lan(target(DS, LEFT_OUT, written, ctx=ctx)) == {}
+
+
+@pytest.mark.parametrize(
+    ("stored", "fix"),
+    [
+        (
+            {"lan": {"visibility": {"mode": "IP", "override": False}}},
+            {"lan": {"visibility": None}},
+        ),
+        (
+            {"radioSettings": {"country": "US", "radios": [], "override": False}},
+            {"radioSettings": None},
+        ),
+    ],
+    ids=["visibility", "radio"],
+)
+def test_an_edge_copy_stored_with_its_flag_false_is_repaired_away(
+    stored: Json, fix: Json
+) -> None:
+    ctx = Context(EDGE, profile=PROFILE_SECTIONS)
+    plan = plan_row("deviceSettings", stored, {}, ctx)
+    assert plan.payload == stored
+    (repair,) = plan.repairs
+    assert (repair.kind, repair.reason, repair.fix) == (
+        "rule_broken",
+        {"rule": "copy_not_overriding"},
+        fix,
+    )
+    fixed = plan_row("deviceSettings", stored, fix, ctx).payload
+    assert _without_lan(fixed) == {}
+    assert stored_repairs(DS, fixed, EDGE, profile=PROFILE_SECTIONS) == ()
+
+
+def _interface(**extra: Json) -> Json:
+    return {"name": "GE3", "override": True, "addressing": {"type": "DHCP"}, **extra}
+
+
+def test_an_edge_routed_interface_dhcp_server_reads_its_default_when_left_out() -> None:
+    held = {**DHCP, "enabled": True, "numDhcpAddr": 20}
+    stored: Json = {"routedInterfaces": [_interface(dhcpServer=held)]}
+    document: Json = {"_form": "complete", "routedInterfaces": [{"name": "GE3"}]}
+    found = target(DS, document, stored, ctx=Context(EDGE))
+    assert is_dict(found)
+    (interface,) = found["routedInterfaces"]  # pyright: ignore[reportGeneralTypeIssues]
+    assert is_dict(interface)
+    assert interface["dhcpServer"] == DHCP
+
+
+@pytest.mark.parametrize("held", [DHCP, None], ids=["at its default", "absent"])
+def test_an_edge_dhcp_server_at_its_default_or_absent_exports_nothing(
+    held: Json,
+) -> None:
+    extra: dict[str, Json] = {} if held is None else {"dhcpServer": held}
+    stored: Json = {"routedInterfaces": [_interface(**extra)]}
+    document = named(DS, stored, EDGE)
+    assert is_dict(document)
+    (interface,) = document["routed_interfaces"]  # pyright: ignore[reportGeneralTypeIssues]
+    assert is_dict(interface)
+    assert "dhcp_server" not in interface
+    _plans_nothing(stored, EDGE)
+
+
+def _v6(kind: str, **extra: Json) -> Json:
+    addressing: Json = {"type": kind}
+    if kind == "STATIC":
+        addressing = {"type": kind, "cidrIp": "2001:db8::1", "cidrPrefix": 64}
+    return {"addressing": addressing, **extra}
+
+
+def test_router_advertisement_settings_under_static_v6_are_repaired_away() -> None:
+    stored: Json = {
+        "routedInterfaces": [
+            _interface(v6Detail=_v6("STATIC", routerAdvertisementHostSettings=RA))
+        ]
+    }
+    ctx = Context(EDGE)
+    plan = plan_row("deviceSettings", stored, {}, ctx)
+    (repair,) = plan.repairs
+    assert repair.reason == {"rule": "router_advertisement_with_static_address"}
+    assert repair.fix == {
+        "routedInterfaces": {
+            "GE3": {"v6Detail": {"routerAdvertisementHostSettings": None}}
+        }
+    }
+    fixed = plan_row("deviceSettings", stored, repair.fix, ctx).payload
+    assert fixed == {"routedInterfaces": [_interface(v6Detail=_v6("STATIC"))]}
+    assert stored_repairs(DS, fixed, EDGE) == ()
+
+
+def test_router_advertisement_settings_stated_under_static_v6_are_refused() -> None:
+    stored: Json = {"routedInterfaces": [_interface(v6Detail=_v6("STATIC"))]}
+    units = {"deviceSettings": Unit("deviceSettings", 10, 5, stored, {})}
+    stated: Json = {"v6Detail": {"routerAdvertisementHostSettings": RA}}
+    document: Json = {"routedInterfaces": {"GE3": stated}}
+    plan = plan_configuration(
+        "edge", 10, units, {"deviceSettings": document}, Facts(), Context(EDGE)
+    )
+    assert [f.rule for f in refusals(plan.findings)] == [
+        "router_advertisement_with_static_address"
+    ]
+
+
+def test_router_advertisement_settings_under_dhcp_v6_are_kept() -> None:
+    stored: Json = {
+        "routedInterfaces": [
+            _interface(
+                v6Detail=_v6("DHCP_STATELESS", routerAdvertisementHostSettings=RA)
+            )
+        ]
+    }
+    assert stored_repairs(DS, stored, EDGE) == ()
+    _plans_nothing(stored, EDGE)
+
+
+def test_a_profile_segment_leaving_out_hub_interconnect_reads_it_disabled() -> None:
+    stored: Json = {
+        "segments": [{"segment": GLOBAL, "hubInterconnect": {"enabled": True}}]
+    }
+    document: Json = {"_form": "complete", "segments": [{"segment": {"segment_id": 0}}]}
+    found = target(DS, document, stored, ctx=Context(PROFILE))
+    assert found == {
+        "segments": [{"segment": GLOBAL, "hubInterconnect": {"enabled": False}}]
+    }
+    exported = named(DS, found, PROFILE)
+    assert exported == {
+        "_form": "complete",
+        "segments": [{"segment": {"name": "Global Segment"}}],
+    }

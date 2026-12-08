@@ -293,8 +293,9 @@ def test_an_explicit_dump_level_reaches_nested_and_default_children() -> None:
     ).for_edge()
     selected = {"ha", "ntp", "radio_settings", "models"}
     edge = settings.model_dump(include=selected)
-    assert set(edge) == {"ha"}
+    assert set(edge) == {"ha", "radioSettings"}
     assert edge["ha"]["interface"] == "GE1"
+    assert edge["radioSettings"] == {"country": "US", "override": True, "radios": []}
     assert settings.model_dump(
         include=selected, context={"config_level": ConfigContext.PROFILE}
     ) == {

@@ -278,7 +278,15 @@ def _named_object(within: _Within, walk: _Walk, held: _Held) -> Json:
     if switch is not None:
         kept |= {switch}
     derived = derived_flags(place, node, scope)
-    flags = {f.wire for f in layers.flag_fields(node)}
+    here = place.field
+    plain = (
+        layers.flag_key(here)
+        if scope.layer == "profile"
+        and here is not None
+        and layers.presence_selects(here)
+        else None
+    )
+    flags = {f.wire for f in layers.flag_fields(node)} - {plain}
     giving = choices.exported(place, scope, value)
     left = outside | left_out(place, giving) | taken_section_paths(place, value, scope)
     above = _prefixes(left)

@@ -146,10 +146,11 @@ PROFILE_DS = Scope(layer="profile", module="deviceSettings")
 
 def test_an_optional_object_at_its_baseline_is_exported_as_empty() -> None:
     root = schema_of(DeviceSettingsData)
-    value: Json = {"lan": {"visibility": {}}}
-    document = named(root, value, PROFILE_DS)
-    assert document == {"_form": "complete", "lan": {"visibility": {}}}
-    elsewhere = target(root, document, {"lan": {}}, ctx=Context(PROFILE_DS))
+    edge = Scope("edge", "deviceSettings")
+    value: Json = {"autoSimSwitchover": {}}
+    document = named(root, value, edge)
+    assert document == {"_form": "complete", "auto_sim_switchover": {}}
+    elsewhere = target(root, document, {}, ctx=Context(edge))
     assert elsewhere == value
 
 

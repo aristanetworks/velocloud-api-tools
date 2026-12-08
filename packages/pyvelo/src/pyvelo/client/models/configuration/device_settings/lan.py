@@ -25,9 +25,11 @@ from pyvelo.core.fields import (
 )
 from pyvelo.core.identity import SegmentIdentity
 from pyvelo.engine import annotations as rules
+from pyvelo.engine.checks import copy_not_overriding
 
 from .common import (
     ON_EDGE,
+    ON_PROFILE,
     DhcpServerOption,
     InterfaceL2,
     IPv6AddressingType,
@@ -362,7 +364,9 @@ class LanSettings(VcoModel):
     ] = Field(default_factory=EdgeManagementTraffic)
     visibility: Annotated[
         EdgeClientVisibility | MISSING,
-        rules.Layering("inheritable", rules.Flag("override")),
+        rules.Layering("inheritable", rules.Flag("override", presence_wins=True)),
+        rules.Default({"mode": "MAC", "override": False}, ON_PROFILE),
+        rules.Check("copy_not_overriding", copy_not_overriding, layer="edge"),
     ] = MISSING
     interfaces: Annotated[
         list[SerializeAsAny[LanInterface]],

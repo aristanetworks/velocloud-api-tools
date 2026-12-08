@@ -91,6 +91,10 @@ MISSING_ITEMS: Final[tuple[Declared, ...]] = (
     Declared("QOS", "profile", "segments[*].defaults", TEMPLATE_FILE),
 )
 
+REMOVED_BY_REPAIR: Final = frozenset(
+    {"copy_not_overriding", "router_advertisement_with_static_address"}
+)
+
 _INTERFACE_AREAS: Final = ("ospf.area", "v6Detail.ospf.area")
 _ROUTED_AREAS: Final = tuple(
     f"{routed}.{area}"
@@ -683,6 +687,8 @@ def _broken_rules(
             fix = (
                 _neighbor_fix(broken, addresses)
                 if broken.rule == "invalid_bgp_neighbor_ip"
+                else nest(broken.path, None)
+                if broken.rule in REMOVED_BY_REPAIR
                 else None
             )
             found.append(Repair(broken.path, "rule_broken", reason, fix))
