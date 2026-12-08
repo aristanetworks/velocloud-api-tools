@@ -220,6 +220,7 @@ def test_generated_route_maps_and_versions_are_omitted_from_the_document() -> No
     assert named(schema_of(DeviceSegment), stored, UNSCOPED) == {
         "_form": "complete",
         "segment": {"name": "Global"},
+        "edge_direct": {},
     }
 
 

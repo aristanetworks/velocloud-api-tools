@@ -141,6 +141,47 @@ def test_a_local_edge_zscaler_config_at_its_default_is_exported_and_kept() -> No
     assert plan_edits(root, value, reading, scope) == ()
 
 
+PROFILE_DS = Scope(layer="profile", module="deviceSettings")
+
+
+def test_an_optional_object_at_its_baseline_is_exported_as_empty() -> None:
+    root = schema_of(DeviceSettingsData)
+    value: Json = {"lan": {"visibility": {}}}
+    document = named(root, value, PROFILE_DS)
+    assert document == {"_form": "complete", "lan": {"visibility": {}}}
+    elsewhere = target(root, document, {"lan": {}}, ctx=Context(PROFILE_DS))
+    assert elsewhere == value
+
+
+def test_an_object_of_a_field_holding_an_object_or_a_list_is_exported_when_empty() -> (
+    None
+):
+    root = schema_of(DeviceSettingsData)
+    providers: Json = {"primaryProvider": {}, "backupProvider": {}}
+    segment: Json = {
+        "segment": {"segmentId": 0, "name": "Global Segment", "type": "REGULAR"},
+        "dns": {**providers, "privateProviders": {}},
+    }
+    names = StubLookup(GLOBAL)
+    document = named(root, {"segments": [segment]}, PROFILE_DS, names=names)
+    assert is_dict(document)
+    (shown,) = cast("list[Json]", document["segments"])
+    assert is_dict(shown)
+    assert shown["dns"] == {
+        "primary_provider": {},
+        "backup_provider": {},
+        "private_providers": {},
+    }
+    ctx = Context(PROFILE_DS, names=names)
+    elsewhere = target(root, document, {"segments": []}, ctx=ctx)
+    assert is_dict(elsewhere)
+    (built,) = cast("list[Json]", elsewhere["segments"])
+    assert is_dict(built)
+    dns = built["dns"]
+    assert is_dict(dns)
+    assert dns["privateProviders"] == {}
+
+
 def test_a_field_stored_on_the_wrong_layer_is_left_out_and_kept() -> None:
     edge = Scope(layer="edge", module="QOS")
     value = with_segment(qos(), defaults=[])

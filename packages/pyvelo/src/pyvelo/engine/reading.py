@@ -1025,12 +1025,12 @@ class Reader:
                 if isinstance(value, Absent)
                 else parse_at(there, value, self.scope)
             )
+        if found.kind == "absent":
+            return Null(there.path, "remove")
         if _object_place(there, held) is not None:
             if found.kind == "value" and is_dict(found.value):
                 self.templates[there.path] = found.value
             return parse_value(there, {}, self.scope)
-        if found.kind == "absent":
-            return Null(there.path, "remove")
         if found.kind == "value":
             return parse_at(there, found.value, self.scope)
         raise self.unstated_refusal(named, there)

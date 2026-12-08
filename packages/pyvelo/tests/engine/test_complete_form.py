@@ -5,6 +5,7 @@ import pytest
 from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.client.models.configuration.device_settings.common import InterfaceL2
 from pyvelo.client.models.configuration.device_settings.segment import (
+    DeviceSegment,
     EdgeDirectSite,
     EdgeDirectSiteData,
 )
@@ -102,6 +103,7 @@ def _sla_owner() -> Object:
 EDGE_DS = Scope(layer="edge", module="deviceSettings")
 PROFILE_DS = Scope(layer="profile", module="deviceSettings")
 ROOT_DS = schema_of(DeviceSettingsData)
+ROOT_DS_SEGMENT = schema_of(DeviceSegment)
 
 
 @pytest.mark.parametrize(
@@ -267,6 +269,26 @@ def test_a_stated_item_merges_over_its_stored_item_keeping_its_ids() -> None:
     match = found["match"]
     assert is_dict(match)
     assert match["dscp"] == -1
+
+
+def test_a_left_out_optional_object_without_a_default_reads_as_absent() -> None:
+    stored: Json = {"lan": {"visibility": {}}}
+    document: Json = {"_form": "complete", "lan": {}}
+    assert target(ROOT_DS, document, stored, ctx=Context(PROFILE_DS)) == {"lan": {}}
+
+
+def test_a_left_out_ecmp_section_on_a_profile_reads_as_its_default() -> None:
+    default = fallback(ROOT_DS_SEGMENT, ROOT_DS_SEGMENT.field("ecmp"), PROFILE_DS)
+    assert default.kind == "value"
+    assert is_dict(default.value)
+    ecmp = {**default.value, "maximumPaths": 4}
+    stored: Json = {"segments": [{"segment": {"segmentId": 0}, "ecmp": ecmp}]}
+    document: Json = {"_form": "complete", "segments": [{"segment": {"segment_id": 0}}]}
+    value = target(ROOT_DS, document, stored, ctx=Context(PROFILE_DS))
+    assert is_dict(value)
+    (segment,) = cast("list[Json]", value["segments"])
+    assert is_dict(segment)
+    assert segment["ecmp"] == default.value
 
 
 def test_a_left_out_required_field_without_default_is_refused() -> None:

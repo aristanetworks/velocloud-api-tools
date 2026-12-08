@@ -234,7 +234,7 @@ def _reads_the_same(
         )
         if found.kind == "value" and is_dict(found.value) and isinstance(given, Absent):
             return _named(child, stored, walk, held, found.value) == {}
-        return shown == {}
+        return found.kind != "absent" and field.node is chosen.node and shown == {}
     return found.kind == "value" and same_json(stored, found.value)
 
 
