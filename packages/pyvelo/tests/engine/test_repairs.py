@@ -1,3 +1,4 @@
+import functools
 from collections.abc import Callable
 from typing import cast
 
@@ -7,7 +8,7 @@ from pyvelo.engine import repairs
 from pyvelo.engine.contracts import plan_row
 from pyvelo.engine.diff import diff
 from pyvelo.engine.document import Context, DocumentError, document, nest, target
-from pyvelo.engine.json import Json, copy_json
+from pyvelo.engine.json import Json, copy_json, is_dict
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.repairs import Repair, repair_document, stored_repairs
@@ -22,8 +23,9 @@ from .backhaul_support import (
     in_family,
     nsd_rule_parts,
 )
-from .document_support import EDGE_FW, EDGE_QOS, FIREWALL, QOS, RULES, qos
+from .document_support import EDGE_FW, EDGE_QOS, FIREWALL, QOS, RULES, qos, rules_of
 from .test_backhaul import auto_rule, other_rule
+from .test_export_form import STALE_ROUTES, TYPICAL_ROUTES, with_stale_routes
 from .test_nsd import SCOPES, in_layout, stored_nsd, via_edge_layout
 from .test_templates import SEGMENT
 
@@ -61,6 +63,40 @@ KINDS: list[tuple[Rule, str, Json, Json]] = [
         "nsd_kind_layout",
         {"nsd": "ve"},
         {"Web": {"match": {"nsd": "ve"}}},
+    ),
+    *(
+        (
+            functools.partial(with_stale_routes, route_type=route_type),
+            "unused_route_action",
+            {"unused": [f"action.{route}.routePolicy" for route in stale]},
+            {
+                "Web": {
+                    "action": {
+                        route: {"routePolicy": reset} for route, reset in resets.items()
+                    }
+                }
+            },
+        )
+        for route_type, stale, resets in (
+            (
+                "edge2Cloud",
+                STALE_ROUTES["edge2Cloud"],
+                {"edge2EdgeRouteAction": "auto", "edge2DataCenterRouteAction": "auto"},
+            ),
+            (
+                "edge2Edge",
+                STALE_ROUTES["edge2Edge"],
+                {
+                    "edge2DataCenterRouteAction": "auto",
+                    "edge2CloudRouteAction": "gateway",
+                },
+            ),
+            (
+                "edge2DataCenter",
+                STALE_ROUTES["edge2DataCenter"],
+                {"edge2EdgeRouteAction": "auto", "edge2CloudRouteAction": "gateway"},
+            ),
+        )
     ),
 ]
 
@@ -131,6 +167,35 @@ def test_two_fixes_of_one_item_are_reported_as_a_conflict(scope: Scope) -> None:
     assert caught.value.rule == "compose"
     assert caught.value.path == repair.path
     assert caught.value.data == {"repairs": ["hubs_auto", "nsd_via_edge_auto"]}
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize("route_type", TYPICAL_ROUTES)
+def test_a_typical_rule_needs_no_unused_route_action_repair(
+    scope: Scope, route_type: str
+) -> None:
+    held = qos(TYPICAL_ROUTES[route_type](scope))
+    found = stored_repairs(QOS, held, scope, NSD_NAMES)
+    assert [r for r in found if r.kind == "unused_route_action"] == []
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize("route_type", STALE_ROUTES)
+def test_an_unused_route_action_repair_leaves_the_used_actions(
+    scope: Scope, route_type: str
+) -> None:
+    rule = with_stale_routes(scope, route_type)
+    held = qos(rule)
+    (repair,) = layout_repairs(held, scope, NSD_NAMES)
+    repaired = target(QOS, repair.fix, held, ctx=context(scope, NSD_NAMES))
+    (after,) = rules_of(repaired)
+    assert is_dict(after)
+    action, before = after["action"], rule["action"]
+    assert is_dict(action)
+    assert is_dict(before)
+    kept = {k: v for k, v in before.items() if k not in STALE_ROUTES[route_type]}
+    assert {k: action[k] for k in kept} == kept
+    assert layout_repairs(repaired, scope, NSD_NAMES) == ()
 
 
 def test_every_declared_kind_is_covered() -> None:

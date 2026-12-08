@@ -5,15 +5,16 @@ import pytest
 from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.client.models.configuration.qos.segment import CosMapping
 from pyvelo.core.identity import ApplicationIdentity, HubIdentity, SegmentIdentity
-from pyvelo.engine.document import Context, plan_edits, read_document
+from pyvelo.engine.document import Context, plan_edits, read_document, target
 from pyvelo.engine.export import named
 from pyvelo.engine.fallbacks import fallback
 from pyvelo.engine.json import Json, is_dict
 from pyvelo.engine.names import NameLookup
 from pyvelo.engine.places import Scope
+from pyvelo.engine.repairs import repair_document, stored_repairs
 from pyvelo.engine.schema import schema_of
 
-from .backhaul_support import VE
+from .backhaul_support import NSD_NAMES, VE
 from .document_support import (
     COS_MAPPING,
     PROFILE_QOS,
@@ -198,6 +199,29 @@ USED_ROUTES = {
     "edge2Edge": {"edge_to_edge_route_action"},
     "edge2DataCenter": {"edge_to_data_center_route_action"},
 }
+STALE_ROUTES: dict[str, dict[str, str]] = {
+    "edge2Cloud": {
+        "edge2EdgeRouteAction": "gateway",
+        "edge2DataCenterRouteAction": "gateway",
+    },
+    "edge2Edge": {
+        "edge2DataCenterRouteAction": "gateway",
+        "edge2CloudRouteAction": "direct",
+    },
+    "edge2DataCenter": {
+        "edge2EdgeRouteAction": "gateway",
+        "edge2CloudRouteAction": "direct",
+    },
+}
+
+
+def with_stale_routes(scope: Scope, route_type: str) -> dict[str, Json]:
+    rule = TYPICAL_ROUTES[route_type](scope)
+    for route, policy in STALE_ROUTES[route_type].items():
+        action = at(rule, f"action.{route}")
+        assert is_dict(action)
+        action["routePolicy"] = policy
+    return rule
 
 
 def _route_actions(scope: Scope, rule: dict[str, Json]) -> set[str]:
@@ -227,3 +251,27 @@ def test_an_edge_to_edge_rule_exports_only_its_edge_to_edge_route_action() -> No
     assert is_dict(edge)
     edge["serviceGroup"] = "PUBLIC_WIRED"
     assert _route_actions(PROFILE_QOS, rule) == {"edge_to_edge_route_action"}
+
+
+DOCUMENT_ROUTES: dict[str, str] = {
+    "edge2EdgeRouteAction": ROUTE_ACTIONS[0],
+    "edge2DataCenterRouteAction": ROUTE_ACTIONS[1],
+    "edge2CloudRouteAction": ROUTE_ACTIONS[2],
+}
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize("route_type", STALE_ROUTES)
+def test_stale_unused_route_actions_are_exported_until_repaired(
+    scope: Scope, route_type: str
+) -> None:
+    rule = with_stale_routes(scope, route_type)
+    stale = {DOCUMENT_ROUTES[route] for route in STALE_ROUTES[route_type]}
+    assert stale <= _route_actions(scope, rule)
+    held = qos(rule)
+    fix = repair_document(QOS, stored_repairs(QOS, held, scope, NSD_NAMES))
+    assert fix != {}
+    repaired = target(QOS, fix, held, ctx=ctx_of(scope))
+    (after,) = rules_of(repaired)
+    assert is_dict(after)
+    assert _route_actions(scope, after) <= USED_ROUTES[route_type]

@@ -88,6 +88,7 @@ type RepairKind = Literal[
     "nat_missing",
     "number_as_text",
     "stale_inherited",
+    "unused_route_action",
 ]
 type Steps = tuple[str, ...]
 
@@ -109,6 +110,7 @@ class _Declared:
     family: str | None
     fields: tuple[bool, tuple[str, ...]] | None
     values: tuple[tuple[str, tuple[str, ...]], ...] | None
+    resets: tuple[tuple[str, Json], ...] | None
     listed: Steps | None
     held: str | None
     held_with: Json
@@ -135,6 +137,7 @@ def _declared(entry: dict[str, Json]) -> _Declared:
     held = next((h for h in ("present", "absent") if h in names), None)
     fields = None if held is None else cast("list[str]", names[held])
     values = cast("dict[str, list[str]] | None", names.get("value"))
+    resets = cast("dict[str, Json] | None", names.get("reset"))
     return _Declared(
         cast("RepairKind", entry["kind"]),
         tuple(_leaves(entry.get("when", {}))),
@@ -143,6 +146,7 @@ def _declared(entry: dict[str, Json]) -> _Declared:
         None
         if values is None
         else tuple((text, tuple(prefixes)) for text, prefixes in values.items()),
+        None if resets is None else tuple(resets.items()),
         _steps(listed) if isinstance(listed, str) else None,
         cast("str | None", names.get("held")),
         names.get("with", {}),
@@ -216,6 +220,13 @@ def _fielded(
         ]
     elif found.values is not None:
         given = [text for text, ok in found.values if _foreign(obj, stored, text, ok)]
+    elif found.resets is not None:
+        given = [
+            text
+            for text, reset in found.resets
+            if not isinstance(held := held_at(obj, stored, _steps(text)), Absent)
+            and not same_json(held, reset)
+        ]
     return given or None
 
 
@@ -227,7 +238,7 @@ def _names(
     names: NameLookup | None,
 ) -> list[Json] | None:
     obj = cast("Object", place.node)
-    if found.fields is not None or found.values is not None:
+    if any(f is not None for f in (found.fields, found.values, found.resets)):
         return _fielded(found, obj, stored)
     if found.listed is not None:
         listed = held_at(obj, stored, found.listed)
@@ -250,6 +261,15 @@ def _names(
     return [name]
 
 
+def _reset(resets: tuple[tuple[str, Json], ...], given: list[str]) -> Json:
+    fix: Json = {}
+    for text, value in resets:
+        if text in given:
+            at = Path(tuple(FieldStep(step) for step in _steps(text)))
+            fix = _merged(fix, nest(at, value))
+    return fix
+
+
 def _found(
     found: _Declared,
     place: Place,
@@ -270,9 +290,14 @@ def _found(
     if found.family is not None:
         held: Json = {"family": found.family, found.reason: given}
         return held, None if found.fix is None else _filled(found.fix, given)
-    reason: Json = given if found.listed is not None else given[0]
-    fixable = bool(given) and all(isinstance(name, str) for name in given)
-    return {found.reason: reason}, _filled(found.fix, given) if fixable else None
+    if found.resets is not None:
+        fix = _reset(found.resets, cast("list[str]", given))
+    elif bool(given) and all(isinstance(name, str) for name in given):
+        fix = _filled(found.fix, given)
+    else:
+        fix = None
+    whole = found.listed is not None or found.resets is not None
+    return {found.reason: given if whole else given[0]}, fix
 
 
 def _table(place: Place, scope: Scope) -> tuple[_Declared, ...]:

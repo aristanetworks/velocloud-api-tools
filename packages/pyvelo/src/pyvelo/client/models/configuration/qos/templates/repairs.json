@@ -34,6 +34,42 @@
       "fix": {"match": {"nsd": "{name}"}}
     },
     {
+      "kind": "unused_route_action",
+      "when": {"action": {"routeType": "edge2Cloud"}},
+      "names": {
+        "reset": {
+          "action.edge2EdgeRouteAction.routePolicy": "auto",
+          "action.edge2DataCenterRouteAction.routePolicy": "auto"
+        }
+      },
+      "reason": "unused",
+      "fix": null
+    },
+    {
+      "kind": "unused_route_action",
+      "when": {"action": {"routeType": "edge2Edge"}},
+      "names": {
+        "reset": {
+          "action.edge2DataCenterRouteAction.routePolicy": "auto",
+          "action.edge2CloudRouteAction.routePolicy": "gateway"
+        }
+      },
+      "reason": "unused",
+      "fix": null
+    },
+    {
+      "kind": "unused_route_action",
+      "when": {"action": {"routeType": "edge2DataCenter"}},
+      "names": {
+        "reset": {
+          "action.edge2EdgeRouteAction.routePolicy": "auto",
+          "action.edge2CloudRouteAction.routePolicy": "gateway"
+        }
+      },
+      "reason": "unused",
+      "fix": null
+    },
+    {
       "kind": "family_addresses",
       "family": "IPv4",
       "names": {"present": ["match.sipV6", "match.dipV6"]},
