@@ -497,6 +497,13 @@ def exported_rule(scope: Scope, rule: dict[str, Json]) -> dict[str, Json]:
     return shown
 
 
+def reads_back_unchanged(scope: Scope, rule: dict[str, Json]) -> bool:
+    reading = read_document(
+        QOS, named(QOS, qos(rule), scope), qos(rule), ctx=Context(scope)
+    )
+    return plan_edits(QOS, qos(rule), reading, scope) == ()
+
+
 CLOUD_TAG = "action.edge_to_cloud_route_action.link_outer_dscp_tag"
 EDGE_TAG = "action.edge_to_edge_route_action.link_outer_dscp_tag"
 CLOUD_POLICY = "action.edge_to_cloud_route_action.route_policy"
@@ -568,11 +575,16 @@ def test_the_export_of_a_direct_rule_with_an_outer_tag_is_the_choice_and_the_tag
 
 
 @pytest.mark.parametrize("scope", SCOPES)
-def test_the_export_of_a_direct_rule_states_its_tags_as_held(scope: Scope) -> None:
-    shown = exported_rule(scope, stored(scope, **DIRECT))
+def test_the_export_of_a_direct_rule_leaves_out_its_null_tags_and_reads_them_back(
+    scope: Scope,
+) -> None:
+    held = stored(scope, **DIRECT)
+    shown = exported_rule(scope, held)
     assert shown["network_service"] == "direct"
-    assert at(shown, CLOUD_TAG) is None
-    assert at(shown, EDGE_TAG) is None
+    assert at(shown, CLOUD_TAG) is ABSENT
+    assert at(shown, EDGE_TAG) is ABSENT
+    assert tags(held) == (None, None, None)
+    assert reads_back_unchanged(scope, held)
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -582,7 +594,9 @@ def test_the_export_of_a_gateway_rule_with_no_outer_tag_is_its_fields(
     held = layout(stored(scope, **DIRECT), "auto", "auto", "gateway")
     shown = exported_rule(scope, held)
     assert "network_service" not in shown
-    assert at(shown, CLOUD_POLICY) == "gateway"
+    assert at(shown, CLOUD_POLICY) is ABSENT
+    assert at(held, "action.edge2CloudRouteAction.routePolicy") == "gateway"
+    assert reads_back_unchanged(scope, held)
     template = exported_rule(scope, stored(scope))
     assert "network_service" not in template
 
@@ -606,7 +620,7 @@ def test_an_older_multipath_rule_with_no_outer_tag_exports_multipath(
     shown = exported_rule(scope, held)
     assert shown["network_service"] == "multipath"
     assert at(shown, CLOUD_POLICY) is ABSENT
-    assert at(shown, EDGE_TAG) == tag
+    assert at(shown, EDGE_TAG) is ABSENT
     reading = read_document(
         QOS, named(QOS, qos(held), scope), qos(held), ctx=Context(scope)
     )
@@ -645,8 +659,9 @@ def test_a_rule_with_different_priorities_exports_the_fields(scope: Scope) -> No
     tx["priority"] = "low"
     shown = exported_rule(scope, held)
     assert "priority" not in shown
-    assert at(shown, "action.qos.tx_scheduler.priority") == "low"
+    assert at(shown, "action.qos.tx_scheduler.priority") is ABSENT
     assert at(shown, "action.qos.rx_scheduler.priority") == "high"
+    assert reads_back_unchanged(scope, held)
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -739,7 +754,9 @@ def test_a_rule_to_a_network_service_exports_no_path_choice(scope: Scope) -> Non
     shown = exported_rule(scope, held)
     assert "network_service" not in shown
     assert shown["priority"] == "high"
-    assert at(shown, CLOUD_POLICY) == "gateway"
+    assert at(shown, CLOUD_POLICY) is ABSENT
+    assert at(held, "action.edge2CloudRouteAction.routePolicy") == "gateway"
+    assert reads_back_unchanged(scope, held)
 
 
 @pytest.mark.parametrize("scope", SCOPES)

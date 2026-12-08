@@ -212,11 +212,13 @@ def test_named_uses_attributes() -> None:
 def test_named_masks_a_secret() -> None:
     root, secret = _secret_holder()
     out = named(root, {secret.wire: "hunter2"}, Scope())
-    assert out == {secret.attr: MASK}
+    assert out == {"_form": "complete", secret.attr: MASK}
 
 
 def test_named_drops_unknown_keys() -> None:
-    assert named(QOS, {"__other": {"a": [1]}, "x": 1}, PROFILE_QOS) == {}
+    assert named(QOS, {"__other": {"a": [1]}, "x": 1}, PROFILE_QOS) == {
+        "_form": "complete"
+    }
 
 
 def test_the_export_of_unknown_keys_plans_nothing() -> None:
@@ -267,14 +269,14 @@ def test_named_keeps_a_server_owned_key() -> None:
     }
     out = named(WAN, stored, EDGE_WAN)
     assert out == {
+        "_form": "complete",
         "links": [
             {
                 "internal_id": link_id,
                 "addressing_version": "IPv4",
-                "type_": "WIRED",
                 "name": "Link 1",
             }
-        ]
+        ],
     }
     reading = read(WAN, out, stored, ctx=Context(EDGE_WAN))
     assert plan_edits(WAN, stored, reading, EDGE_WAN) == ()

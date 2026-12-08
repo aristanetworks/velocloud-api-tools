@@ -1459,7 +1459,6 @@ def test_an_inheriting_edge_exports_sites_and_writes_their_stored_ids(
     shown = {
         "logical_id": SITE_ID,
         "data": {
-            "enabled": True,
             "link_internal_logical_id": "d0000000-0000-4000-8000-00000000000d",
         },
     }
@@ -1467,7 +1466,7 @@ def test_an_inheriting_edge_exports_sites_and_writes_their_stored_ids(
         "override": False,
         "providers": [
             {"logical_id": NSD_A, "sites": [shown]},
-            {"logical_id": NSD_B, "sites": []},
+            {"logical_id": NSD_B},
         ],
     }
     assert _read(stored, doc, profile) == ((), stored)
@@ -1505,12 +1504,12 @@ def test_a_local_edge_exports_its_site_and_provider_configuration() -> None:
 
     assert is_dict(exported)
     assert exported["enabled"] is True
-    assert exported["provider"] == direct["provider"]
+    assert "provider" not in exported
     providers = exported["providers"]
     assert isinstance(providers, list)
     row = providers[0]
     assert is_dict(row)
-    assert row["config"] == {"enabled": True, "use_all_public_wan_links": True}
+    assert row["config"] == {"enabled": True}
     sites = row["sites"]
     assert isinstance(sites, list)
     site = sites[0]
@@ -1605,7 +1604,7 @@ SUB_STORED: Final = _ds(
                 _sub(
                     trusted=False,
                     advertise=True,
-                    disabled=False,
+                    disabled=True,
                     v6Detail={"trusted": True, "rpf": "SPECIFIC"},
                 )
             ],
@@ -1622,11 +1621,11 @@ def test_an_inheriting_subinterface_exports_all_but_what_it_inherits() -> None:
     assert set(sub) == {
         "subinterface_id",
         "subinterface_type",
-        "segment_id",
         "disabled",
         "override",
     }
     assert sub["override"] is False
+    assert sub["disabled"] is True
     profile = _ds(routedInterfaces=[_ge(subinterfaces=[PROFILE_SUB])])
     assert _read_back(SUB_STORED, profile) == ()
 

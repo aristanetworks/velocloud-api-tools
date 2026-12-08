@@ -217,8 +217,8 @@ def test_generated_route_maps_and_versions_are_omitted_from_the_document() -> No
     parsed = DeviceSegment.model_validate(stored)
     assert parsed.model_dump(mode="json", exclude_unset=True) == stored
     assert named(schema_of(DeviceSegment), stored, UNSCOPED) == {
-        "segment": {"segment_id": 0, "name": "Global", "type_": "REGULAR"},
-        "edge_direct": {},
+        "_form": "complete",
+        "segment": {"name": "Global"},
     }
 
 

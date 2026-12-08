@@ -77,7 +77,12 @@ def test_a_generated_module_as_stored_still_reads_and_exports() -> None:
     scope = Scope("edge", "controlPlane")
     assert view(ControlPlaneData, GATEWAYS).gateway_selection.mode == "dynamic"
     assert named(root, GATEWAYS, scope) == {
-        "gateway_selection": {"primary": "auto", "secondary": "auto", "mode": "dynamic"}
+        "_form": "complete",
+        "gateway_selection": {
+            "primary": "auto",
+            "secondary": "auto",
+            "mode": "dynamic",
+        },
     }
     assert normalize(root, GATEWAYS, scope) == GATEWAYS
 
@@ -87,7 +92,7 @@ STORED_QOE: Json = {"qoe": {"eventTime": "1", "voice": {"latency": {"yellow": 1}
 
 def test_the_qoe_event_time_is_left_out_of_exports_and_comparisons() -> None:
     without: Json = {"qoe": {"voice": {"latency": {"yellow": 1}}}}
-    assert named(QOS, STORED_QOE, PROFILE) == without
+    assert named(QOS, STORED_QOE, PROFILE) == {"_form": "complete", **without}
     assert normalize(QOS, STORED_QOE, PROFILE) == without
 
 

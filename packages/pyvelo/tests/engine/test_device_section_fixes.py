@@ -70,7 +70,10 @@ def test_ha_node_serial_numbers_are_readable_but_omitted_from_exports() -> None:
     ha: Json = {"nodes": [{"instanceId": 1, "serialNumber": "synthetic-serial"}]}
     model = EdgeHaSettings.model_validate(ha)
     assert model.model_dump(by_alias=True, exclude_unset=True) == ha
-    assert named(DS, {"ha": ha}, EDGE) == {"ha": {"nodes": [{"instance_id": 1}]}}
+    assert named(DS, {"ha": ha}, EDGE) == {
+        "_form": "complete",
+        "ha": {"nodes": [{"instance_id": 1}]},
+    }
 
 
 def test_a_stated_ha_node_serial_number_is_refused() -> None:

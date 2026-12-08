@@ -672,7 +672,10 @@ def test_the_export_states_no_flag() -> None:
         "segments": [{"segment": {"name": ""}, "ecmp": {"override": False}}]
     }
     exported = named(DS, stored, EDGE_DS)
-    assert exported == {"segments": [{"segment": {"name": ""}, "ecmp": {}}]}
+    assert exported == {
+        "_form": "complete",
+        "segments": [{"segment": {"name": ""}, "ecmp": {}}],
+    }
 
 
 def test_an_edited_export_converges_after_one_apply() -> None:
@@ -680,9 +683,8 @@ def test_an_edited_export_converges_after_one_apply() -> None:
     stored = qos_edge({"lsInputType": "weight", "override": False})
     document = named(root, stored, EDGE_QOS)
     assert document == {
-        "segments": [
-            {"segment": {"name": ""}, "cos_mapping": {"ls_input_type": "weight"}}
-        ]
+        "_form": "complete",
+        "segments": [{"segment": {"name": ""}, "cos_mapping": {}}],
     }
     edited: Json = {
         "segments": [
