@@ -24,6 +24,7 @@ from pyvelo.engine.json import (
 )
 from pyvelo.engine.normalize import (
     default_of,
+    is_dead,
     is_owned,
     layer_default,
     strip_owned,
@@ -200,11 +201,13 @@ def placed_below(node: Node) -> bool:
     )
 
 
-type PlaceRefusal = Literal["server_owned", "layer"]
+type PlaceRefusal = Literal["server_owned", "dead_field", "layer"]
 
 
 def refused_at(place: Place, scope: Scope) -> PlaceRefusal | None:
     """Why no document may write a place, if none may."""
+    if is_dead(place):
+        return "dead_field"
     if is_owned(place, scope):
         return "server_owned"
     field, layer = place.field, scope.layer

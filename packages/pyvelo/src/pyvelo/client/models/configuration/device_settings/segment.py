@@ -291,6 +291,12 @@ class DynamicVpnConfig(VcoModel):
     isolation: IsolationConfig = Field(default_factory=IsolationConfig)
 
 
+class VpnProfileIsolation(VcoModel):
+    enabled: bool = False
+    profile_logical_id: str | None = None
+    isolate_dynamic: bool = True
+
+
 class EdgeToEdgeDetail(VcoModel):
     isolation: IsolationConfig = Field(default_factory=IsolationConfig)
     use_cloud_gateway: bool = True
@@ -306,6 +312,7 @@ class EdgeToEdgeDetail(VcoModel):
     isolation_groups: Annotated[list[Any], rules.MostItems(0)] = Field(
         default_factory=list
     )
+    profile_isolation: VpnProfileIsolation | MISSING = MISSING
 
 
 class EdgeToEdgeHub(VcoModel):
@@ -362,14 +369,10 @@ class SegmentMulticast(VcoModel):
         default_factory=MulticastRp
     )
     pim_on_wan_overlay: PimOnWanOverlay = Field(default_factory=PimOnWanOverlay)
-    pim_keep_alive_timer_seconds: Annotated[
-        int, Lenient(lambda v: 210 if v is None else v)
-    ] = 210
-    pim_prune_interval_seconds: Annotated[
-        int, Lenient(lambda v: 5 if v is None else v)
-    ] = 5
-    igmp_host_query_interval_seconds: None = None
-    igmp_max_query_response: None = None
+    pim_keep_alive_timer_seconds: int | None = None
+    pim_prune_interval_seconds: int | None = None
+    igmp_host_query_interval_seconds: int | None = None
+    igmp_max_query_response: int | None = None
     override: Annotated[bool, MARKER] = True
 
 
@@ -1212,6 +1215,16 @@ class SegmentCss(VcoModel):
         return sites
 
 
+class SegmentOrc(VcoModel):
+    enabled: bool = False
+    network_prefix_v4_enabled: bool = False
+    network_prefix_v6_enabled: bool = False
+    community: str | None = None
+    as_path_action: Annotated[
+        Literal["DEFAULT", "CARRY_OWN_AS_ONLY"], Alias("ASPathAction")
+    ] = "CARRY_OWN_AS_ONLY"
+
+
 class DeviceSegment(VcoModel):
     """A segment of a device settings module.
 
@@ -1285,7 +1298,14 @@ class DeviceSegment(VcoModel):
     ] = MISSING
     ospf: Annotated[SegmentOspf | MISSING, rules.Layering("profile_only")] = MISSING
     bgp: SegmentBgp | MISSING = MISSING
+    orc: SegmentOrc | MISSING = MISSING
     route_maps_version: Annotated[str | MISSING, ServerOwned()] = MISSING
+    vqm: Annotated[dict[str, Any] | MISSING, rules.Dead()] = MISSING
+    ntp: Annotated[dict[str, Any] | MISSING, rules.Dead()] = MISSING
+    snmp: Annotated[dict[str, Any] | MISSING, rules.Dead()] = MISSING
+    analytics_settings: Annotated[dict[str, Any] | MISSING, rules.Dead()] = MISSING
+    multi_source_qos: Annotated[dict[str, Any] | MISSING, rules.Dead()] = MISSING
+    auth_override: Annotated[bool | MISSING, rules.Dead()] = MISSING
     ecmp: Annotated[SegmentEcmp | MISSING, Readded(("profile",)), _INHERITS] = MISSING
     routes: Annotated[SegmentRoutes | MISSING, rules.Layering("edge_only")] = Field(
         default_factory=SegmentRoutes

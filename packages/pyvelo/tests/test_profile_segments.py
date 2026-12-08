@@ -12,6 +12,8 @@ from typing import Any
 import pytest
 import refs_helpers
 import segment_helpers
+import ui_bases
+from hub_helpers import Hub, ds_with_vpn, hub_entry
 from pydantic import MISSING
 from pyvelo.client.models.configuration.profile_segments import (
     DEFAULT_NAMES,
@@ -149,6 +151,48 @@ def test_the_descriptor_and_the_identity_describe_one_segment() -> None:
     )
 
 
+def expected_ds_entry(segment: segment_helpers.Segment) -> dict[str, Any]:
+    entry = ui_bases.ui_segment_entry(
+        "deviceSettings", segment_helpers.descriptor(segment)
+    )
+    segment_helpers.hubless_vpn(entry["vpn"])
+    return entry
+
+
+def test_ds_entry_is_the_profile_base_entry() -> None:
+    entry = segment_helpers.ds_entry(GUEST)
+    assert entry == expected_ds_entry(GUEST)
+    assert entry["segment"] == segment_helpers.descriptor(GUEST)
+    base = ui_bases.ui_segment_entry(
+        "deviceSettings", segment_helpers.descriptor(GUEST)
+    )
+    for key in ("vqm", "nat", "authentication"):
+        assert (key in entry) == (key in base)
+
+
+def test_builders_hold_no_hub() -> None:
+    hub = Hub("edge", 5, refs_helpers.SEG1, "Hub Five")
+    for vpn in (
+        segment_helpers.ds_entry(GLOBAL)["vpn"],
+        refs_helpers.segment_entry(0, "Global Segment", refs_helpers.SEG0)["vpn"],
+    ):
+        assert vpn["edgeToEdgeHub"]["vpnHubs"] == []
+        assert vpn["edgeToEdge"] is False
+        assert vpn["backHaulEdges"] == []
+    with_hub = ds_with_vpn(GLOBAL, hubs=(hub,))["vpn"]["edgeToEdgeHub"]["vpnHubs"]
+    assert with_hub == [hub_entry(hub)]
+
+
+def test_a_segment_id_the_base_lacks_takes_the_callers_descriptor() -> None:
+    entry = refs_helpers.segment_entry(7, "Seven", refs_helpers.SEG1)
+    assert entry["segment"] == {
+        "segmentId": 7,
+        "name": "Seven",
+        "type": "REGULAR",
+        "segmentLogicalId": refs_helpers.SEG1,
+    }
+
+
 def test_the_helper_entries_are_the_factory_entries() -> None:
     qos = segment_helpers.qos_entry(GUEST)
     assert qos["segment"] == segment_helpers.descriptor(GUEST)
@@ -163,9 +207,7 @@ def test_the_helper_entries_are_the_factory_entries() -> None:
     assert [r["name"] for r in firewall["outbound"]] == ["AllowAny"]
     assert firewall["outbound"][0]["ruleLogicalId"]
     ds = segment_helpers.ds_entry(GUEST)
-    assert ds["segment"] == segment_helpers.descriptor(GUEST)
-    assert ds["vpn"] == {"conditionalBackhaul": False}
-    assert {"ospf", "syslog"} <= set(ds)
+    assert ds == expected_ds_entry(GUEST)
 
 
 def test_the_helper_defaults_are_not_shared_between_entries() -> None:

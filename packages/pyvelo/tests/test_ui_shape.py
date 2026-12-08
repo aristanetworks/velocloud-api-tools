@@ -133,14 +133,12 @@ def _enterprise_gaps() -> list[str]:
                 "profile", "deviceSettings", ds_entry(GLOBAL), at="segments[]"
             ),
             id="ds_entry",
-            marks=PREDATES_UI_BASES,
         ),
         pytest.param(
             lambda: shape_gaps(
                 "profile", "deviceSettings", ds_with_vpn(GLOBAL), at="segments[]"
             ),
             id="ds_with_vpn",
-            marks=PREDATES_UI_BASES,
         ),
         pytest.param(
             lambda: shape_gaps(
@@ -150,7 +148,6 @@ def _enterprise_gaps() -> list[str]:
                 at="segments[]",
             ),
             id="segment_entry",
-            marks=PREDATES_UI_BASES,
         ),
         pytest.param(
             lambda: shape_gaps("profile", "QOS", qos_entry(GLOBAL), at="segments[]"),

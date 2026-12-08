@@ -30,6 +30,7 @@ type DocumentRule = Literal[
     "secret_unreadable",
     "reference_not_scalar",
     "server_owned",
+    "dead_field",
     "layer",
     "invalid",
     "names",

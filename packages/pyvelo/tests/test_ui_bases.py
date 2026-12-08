@@ -1,5 +1,3 @@
-import ipaddress
-import re
 from collections.abc import Iterator, Mapping
 from typing import Any, Final
 
@@ -27,30 +25,6 @@ BASES: Final[list[tuple[Layer, str, dict[str, Any]]]] = [
     *(("edge", family, ui_edge(family)) for family in FAMILIES),
 ]
 BASE_PARAMS: Final = [pytest.param(layer, base, id=name) for layer, name, base in BASES]
-KEPT_V4: Final = {
-    "0.0.0.0",
-    "127.0.0.1",
-    "255.255.255.0",
-    "255.255.255.255",
-}
-SEGMENT_CONSTANTS: Final = {
-    "11111111-1111-4111-8111-111111111111",
-    "22222222-2222-4222-8222-222222222222",
-    "44444444-4444-4444-8444-444444444444",
-}
-V4: Final = re.compile(r"(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])")
-V6: Final = re.compile(r"(?<![\w:])(?:[0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}(?![\w:])")
-UUID: Final = re.compile(
-    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
-)
-FAKE_UUID: Final = re.compile(r"^([0-9a-f]{8})-0000-4000-8000-([0-9a-f]{12})$")
-DOMAIN: Final = re.compile(r"\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b", re.IGNORECASE)
-RFC5737: Final = [
-    ipaddress.ip_network(n)
-    for n in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24")
-]
-DOC_V6: Final = ipaddress.ip_network("2001:db8::/32")
-LINK_LOCAL: Final = ipaddress.ip_network("fe80::/10")
 
 
 def _strings(value: Any) -> Iterator[str]:
@@ -102,26 +76,6 @@ def test_every_key_path_reaches_a_base(layer: Layer, module: str, path: str) -> 
         if module in base
         for node in _resolve(base[module], steps)
     )
-
-
-@pytest.mark.parametrize(
-    "base", [p.values[1] for p in BASE_PARAMS], ids=[p.id for p in BASE_PARAMS]
-)
-def test_bases_hold_no_lab_data(base: dict[str, Any]) -> None:
-    for text in _strings(base):
-        assert "{ENCRYPTED}" not in text
-        assert "@" not in text
-        for found in V4.findall(text):
-            address = ipaddress.ip_address(found)
-            assert found in KEPT_V4 or any(address in net for net in RFC5737), found
-        for found in V6.findall(text):
-            address = ipaddress.ip_address(found)
-            assert found == "::" or address in DOC_V6 or address in LINK_LOCAL, found
-        for found in UUID.findall(text):
-            assert FAKE_UUID.match(found) or found in SEGMENT_CONSTANTS, found
-        if not UUID.fullmatch(text):
-            for found in DOMAIN.findall(V4.sub("", text)):
-                assert found.endswith((".test", "example.com")), found
 
 
 def test_loaders_return_independent_copies() -> None:

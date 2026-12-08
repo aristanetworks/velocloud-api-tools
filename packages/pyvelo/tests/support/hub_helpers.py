@@ -95,21 +95,17 @@ def ds_with_vpn(  # noqa: PLR0913 (existing: split it when it next changes)
     when there are *hubs*, unless given.
     """
     entry = segment_helpers.ds_entry(segment)
-    entry["vpn"] = {
-        "enabled": enabled,
-        "edgeToEdgeHub": {
-            "enabled": bool(hubs) if hub_list_enabled is None else hub_list_enabled,
-            "ref": "deviceSettings:vpn:edgeHub",
-            "vpnHubs": [hub_entry(h) for h in hubs],
-        },
-        "edgeToEdge": edge_to_edge,
-        "edgeToEdgeDetail": {
-            "useCloudGateway": cloud_gateway,
-            "vpnHubs": [hub_entry(h) for h in bridges],
-        },
-        "backHaulEdges": [hub_entry(h) for h in backhaul],
-        "conditionalBackhaul": False,
-    }
+    vpn = entry["vpn"]
+    vpn["enabled"] = enabled
+    vpn["edgeToEdgeHub"]["enabled"] = (
+        bool(hubs) if hub_list_enabled is None else hub_list_enabled
+    )
+    vpn["edgeToEdgeHub"]["vpnHubs"] = [hub_entry(h) for h in hubs]
+    vpn["edgeToEdge"] = edge_to_edge
+    vpn["edgeToEdgeDetail"]["useCloudGateway"] = cloud_gateway
+    vpn["edgeToEdgeDetail"]["vpnHubs"] = [hub_entry(h) for h in bridges]
+    vpn["backHaulEdges"] = [hub_entry(h) for h in backhaul]
+    vpn["conditionalBackhaul"] = False
     return entry
 
 

@@ -373,6 +373,7 @@ def test_the_three_rows_are_declared_and_a_new_service_plans_its_row() -> None:
     assert tag.name == "deviceSettings:interface:prefixTag"
     raw: dict[str, Any] = {"segments": [ds_entry(GLOBAL)]}
     netflow: dict[str, Any] = {
+        **raw["segments"][0]["netflow"],
         "enabled": True,
         "collectors": [
             {

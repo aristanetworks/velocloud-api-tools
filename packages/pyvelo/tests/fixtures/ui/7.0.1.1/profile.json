@@ -30,7 +30,7 @@
       "networks": [
         {
           "vlanId": 1,
-          "name": "amber",
+          "name": "Corporate",
           "segmentId": 0,
           "disabled": false,
           "advertise": true,
@@ -121,7 +121,7 @@
       },
       "managementTraffic": {},
       "management": {
-        "cidrIp": "192.0.2.1",
+        "cidrIp": "192.168.1.1",
         "cidrPrefix": 32
       }
     },
@@ -11459,16 +11459,16 @@
         {
           "radioId": 0,
           "isEnabled": true,
-          "name": "birch",
+          "name": "Radio1",
           "band": "2.4",
           "channel": "auto",
           "width": "auto",
           "mode": "n"
         },
         {
-          "radioId": 9000,
+          "radioId": 1,
           "isEnabled": false,
-          "name": "cedar",
+          "name": "Radio2",
           "band": "5",
           "channel": "auto",
           "width": "auto",
@@ -11545,8 +11545,8 @@
             "ref": "deviceSettings:vpn:edgeHub",
             "vpnHubs": [
               {
-                "logicalId": "00000001-0000-4000-8000-000000000001",
-                "name": "delta",
+                "logicalId": "526d9f87-a631-44ed-a033-62b14b4ce22b",
+                "name": "ui-base-virtual_11811_59058_26614",
                 "type": "edgeHub"
               }
             ]
@@ -11696,7 +11696,7 @@
             "enabled": false,
             "users": [
               {
-                "name": "ember",
+                "name": "admin",
                 "passphrase": "velocloud",
                 "authAlg": "MD5",
                 "privacy": false,
@@ -11759,8 +11759,8 @@
       },
       {
         "segment": {
-          "segmentId": 2,
-          "name": "Guest",
+          "segmentId": 8,
+          "name": "ui-base-seg-1",
           "type": "REGULAR"
         },
         "analyticsSettings": {
@@ -11934,7 +11934,7 @@
               {
                 "authAlg": "MD5",
                 "encrAlg": "DES",
-                "name": "ember",
+                "name": "admin",
                 "passphrase": null,
                 "authentication": false,
                 "privacy": false
@@ -12012,8 +12012,8 @@
       },
       {
         "segment": {
-          "segmentId": 4,
-          "name": "Voice",
+          "segmentId": 9,
+          "name": "ui-base-seg-2",
           "type": "REGULAR"
         },
         "analyticsSettings": {
@@ -12187,7 +12187,7 @@
               {
                 "authAlg": "MD5",
                 "encrAlg": "DES",
-                "name": "ember",
+                "name": "admin",
                 "passphrase": null,
                 "authentication": false,
                 "privacy": false
@@ -12277,7 +12277,7 @@
           "segmentId": 0,
           "name": "Global Segment",
           "type": "REGULAR",
-          "segmentLogicalId": "11111111-1111-4111-8111-111111111111"
+          "segmentLogicalId": "5f9474bd-85db-46e5-81af-4131d4bc5f6f"
         },
         "firewall_logging_enabled": false,
         "outbound": [
@@ -12313,7 +12313,7 @@
             "action": {
               "allow_or_deny": "allow"
             },
-            "ruleLogicalId": "yO/CjGrrSkOhsiqA4zUHUA",
+            "ruleLogicalId": "xftHVUuLRqSuZi9s2rhynQ",
             "securityServiceGroup": null,
             "comments": null,
             "loggingEnabled": false,
@@ -12321,7 +12321,7 @@
             "syslogForwardingEnabled": false
           },
           {
-            "name": "fjord",
+            "name": "AllowAny",
             "match": {
               "ipVersion": "IPv4v6",
               "sipV6": "any",
@@ -12346,7 +12346,7 @@
             "action": {
               "allow_or_deny": "allow"
             },
-            "ruleLogicalId": "4STm0drFTJ2y0dcE2cGASA",
+            "ruleLogicalId": "5v0XIzWqTwSPLYe7qPpxkw",
             "securityServiceGroup": null,
             "comments": null,
             "hostedLoggingEnabled": false,
@@ -12409,33 +12409,33 @@
       "loggingEnabled": false,
       "post": {
         "enabled": false,
-        "ruleLogicalId": "RX7y8mEcQ8GN7IAT7oANFw"
+        "ruleLogicalId": "+aXlKpbRTWa91LUlylxUrg"
       },
       "ssh": {
         "enabled": false,
         "allowSelectedIp": [],
-        "ruleLogicalId": "jD4roZaHS7iJYCceX1pIwA"
+        "ruleLogicalId": "pS7ll1vPQlWWlDxjyaQqxg"
       },
       "localUi": {
         "enabled": false,
         "allowSelectedIp": [],
         "portNumber": 80,
-        "ruleLogicalId": "J/Jfm/5sTIGH+oClqcd0Tg"
+        "ruleLogicalId": "PEHoe23mS22hwMmn5w1Xvg"
       },
       "console": {
         "enabled": false,
-        "ruleLogicalId": "Y41fMzlOS6GHDFMCU4xVkg"
+        "ruleLogicalId": "vddUI+BtTcmAmRC/AC2umg"
       },
       "snmp": {
         "enabled": false,
         "allowSelectedIp": [],
-        "ruleLogicalId": "KRz+dlndTeqfayS5JplsJg"
+        "ruleLogicalId": "zhXPW+KPSJivPRDB31YVvA"
       },
       "icmp": {
         "enabled": false,
         "allowSelectedIp": [],
         "allowSelectedIpV6": [],
-        "ruleLogicalId": "k8h2geKKSsW1J4bYtI8cZw"
+        "ruleLogicalId": "dPigOyhfSaiae32DN4FsMQ"
       }
     },
     "statefulFirewallSettings": {
@@ -12592,10 +12592,10 @@
               "allowConditionalBh": false,
               "userDisableConditionalBh": false
             },
-            "ruleLogicalId": "00000002-0000-4000-8000-000000000002"
+            "ruleLogicalId": "58fb9d68-fa01-4fd2-bc66-42b637688afe"
           },
           {
-            "name": "garnet",
+            "name": "Box",
             "match": {
               "classid": -1,
               "sip": "any",
@@ -12670,10 +12670,10 @@
               "routeType": "edge2Any",
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "00000003-0000-4000-8000-000000000003"
+            "ruleLogicalId": "f63df95c-1f16-4ef6-92db-811483216e9c"
           },
           {
-            "name": "harbor",
+            "name": "Speedtest",
             "match": {
               "appid": 1465,
               "classid": -1,
@@ -12749,10 +12749,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "00000004-0000-4000-8000-000000000004"
+            "ruleLogicalId": "49b12b19-aa2e-444c-b72b-c23fa1d51c4e"
           },
           {
-            "name": "indigo",
+            "name": "Skype",
             "match": {
               "appid": 183,
               "classid": -1,
@@ -12828,10 +12828,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "00000005-0000-4000-8000-000000000005"
+            "ruleLogicalId": "edde7ad5-bb29-4a3c-a095-59d5e062eab3"
           },
           {
-            "name": "juniper",
+            "name": "Business Application",
             "match": {
               "appid": -1,
               "classid": 4,
@@ -12907,10 +12907,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "00000006-0000-4000-8000-000000000006"
+            "ruleLogicalId": "29cf4810-2861-492f-b045-7c007d0afff1"
           },
           {
-            "name": "kestrel",
+            "name": "Remote Desktop",
             "match": {
               "appid": -1,
               "classid": 15,
@@ -12986,10 +12986,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "00000007-0000-4000-8000-000000000007"
+            "ruleLogicalId": "d046a671-28c2-4953-90b8-db4f80195232"
           },
           {
-            "name": "lagoon",
+            "name": "Business Collaboration",
             "match": {
               "appid": -1,
               "classid": 5,
@@ -13065,10 +13065,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "00000008-0000-4000-8000-000000000008"
+            "ruleLogicalId": "5a98ab00-315f-45b4-b0fd-aa8b0a6fa2f0"
           },
           {
-            "name": "maple",
+            "name": "Email bulk/DATA",
             "match": {
               "appid": -1,
               "classid": 6,
@@ -13144,10 +13144,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "00000009-0000-4000-8000-000000000009"
+            "ruleLogicalId": "816d72ba-2d1e-4364-af3d-812bd70cd1df"
           },
           {
-            "name": "nectar",
+            "name": "Infrastructure",
             "match": {
               "appid": -1,
               "classid": 9,
@@ -13223,10 +13223,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "0000000a-0000-4000-8000-00000000000a"
+            "ruleLogicalId": "ef31170b-b42f-4f4b-aeb5-e4bd26a1ed11"
           },
           {
-            "name": "onyx",
+            "name": "Web",
             "match": {
               "appid": -1,
               "classid": 19,
@@ -13302,10 +13302,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "0000000b-0000-4000-8000-00000000000b"
+            "ruleLogicalId": "6bfb511b-9aaa-4994-847d-bc4c630e22df"
           },
           {
-            "name": "pebble",
+            "name": "Authentication",
             "match": {
               "appid": -1,
               "classid": 3,
@@ -13381,10 +13381,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "0000000c-0000-4000-8000-00000000000c"
+            "ruleLogicalId": "9feb0dab-3f02-4d4e-b252-245cb9999657"
           },
           {
-            "name": "quartz",
+            "name": "Management",
             "match": {
               "appid": -1,
               "classid": 11,
@@ -13460,10 +13460,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "0000000d-0000-4000-8000-00000000000d"
+            "ruleLogicalId": "48b02f44-6234-40e7-a46b-e1e70dbeb140"
           },
           {
-            "name": "raven",
+            "name": "Network Service",
             "match": {
               "appid": -1,
               "classid": 13,
@@ -13539,10 +13539,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "0000000e-0000-4000-8000-00000000000e"
+            "ruleLogicalId": "3d96f58a-a8ff-48cf-8448-34d8a339493f"
           },
           {
-            "name": "sierra",
+            "name": "Tunneling and VPN",
             "match": {
               "appid": -1,
               "classid": 18,
@@ -13618,10 +13618,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "0000000f-0000-4000-8000-00000000000f"
+            "ruleLogicalId": "5021f415-7e20-4ec4-91ef-d39b778e48db"
           },
           {
-            "name": "tundra",
+            "name": "Audio/Video",
             "match": {
               "appid": -1,
               "classid": 2,
@@ -13697,10 +13697,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "00000010-0000-4000-8000-000000000010"
+            "ruleLogicalId": "710d2cc1-4c2f-4502-be1b-af2b2f62e80d"
           },
           {
-            "name": "amber-1",
+            "name": "File Sharing",
             "match": {
               "appid": -1,
               "classid": 7,
@@ -13776,10 +13776,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "00000011-0000-4000-8000-000000000011"
+            "ruleLogicalId": "cb385b64-99a6-4313-8696-ecfcfcbeb9a7"
           },
           {
-            "name": "birch-1",
+            "name": "Internet Instant Messaging",
             "match": {
               "appid": -1,
               "classid": 10,
@@ -13855,10 +13855,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "00000012-0000-4000-8000-000000000012"
+            "ruleLogicalId": "0eeb4ecd-1685-4911-92ae-a774b0f421d0"
           },
           {
-            "name": "cedar-1",
+            "name": "Anonymizers And Proxies",
             "match": {
               "appid": -1,
               "classid": 1,
@@ -13934,10 +13934,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "00000013-0000-4000-8000-000000000013"
+            "ruleLogicalId": "80b11127-b798-4165-9187-9438a1425a4e"
           },
           {
-            "name": "delta-1",
+            "name": "Gaming",
             "match": {
               "appid": -1,
               "classid": 8,
@@ -14013,10 +14013,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "00000014-0000-4000-8000-000000000014"
+            "ruleLogicalId": "12f868ba-830d-442b-9baa-f37c83f7b047"
           },
           {
-            "name": "ember-1",
+            "name": "Media",
             "match": {
               "appid": -1,
               "classid": 12,
@@ -14092,10 +14092,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "00000015-0000-4000-8000-000000000015"
+            "ruleLogicalId": "95ef70f7-c4f7-455a-8cfd-1e6acac064aa"
           },
           {
-            "name": "fjord-1",
+            "name": "Social Networking",
             "match": {
               "appid": -1,
               "classid": 16,
@@ -14171,10 +14171,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "00000016-0000-4000-8000-000000000016"
+            "ruleLogicalId": "bbdc8801-e3bd-4a63-ad96-9c25255892af"
           },
           {
-            "name": "garnet-1",
+            "name": "Peer to Peer",
             "match": {
               "appid": -1,
               "classid": 14,
@@ -14250,10 +14250,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "00000017-0000-4000-8000-000000000017"
+            "ruleLogicalId": "e38a4ca1-7585-4bc1-a5b7-b6887d2bf149"
           },
           {
-            "name": "harbor-1",
+            "name": "Storage and Backup",
             "match": {
               "appid": -1,
               "classid": 17,
@@ -14329,12 +14329,12 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "00000018-0000-4000-8000-000000000018"
+            "ruleLogicalId": "bb6059ec-6055-45e3-9694-735e26c25fc8"
           }
         ],
         "defaults": [
           {
-            "name": "indigo-1",
+            "name": "Default-Internet-UDP",
             "match": {
               "classid": -1,
               "sip": "any",
@@ -14414,10 +14414,10 @@
               },
               "routeType": "edge2Cloud"
             },
-            "ruleLogicalId": "00000019-0000-4000-8000-000000000019"
+            "ruleLogicalId": "e1864f7f-21f4-4ed3-b7a7-85d34ab2a5b4"
           },
           {
-            "name": "juniper-1",
+            "name": "Default-Internet-Other",
             "match": {
               "classid": -1,
               "sip": "any",
@@ -14497,10 +14497,10 @@
               },
               "routeType": "edge2Cloud"
             },
-            "ruleLogicalId": "0000001a-0000-4000-8000-00000000001a"
+            "ruleLogicalId": "d6a6114f-8b70-4083-91aa-761bd6760fc8"
           },
           {
-            "name": "kestrel-1",
+            "name": "Default-Any-UDP",
             "match": {
               "classid": -1,
               "sip": "any",
@@ -14580,10 +14580,10 @@
               },
               "routeType": "edge2Any"
             },
-            "ruleLogicalId": "0000001b-0000-4000-8000-00000000001b"
+            "ruleLogicalId": "e5e9b615-4042-4911-89e2-0ff62ca887cd"
           },
           {
-            "name": "lagoon-1",
+            "name": "Default-Any-Other",
             "match": {
               "classid": -1,
               "sip": "any",
@@ -14663,7 +14663,7 @@
               },
               "routeType": "edge2Any"
             },
-            "ruleLogicalId": "0000001c-0000-4000-8000-00000000001c"
+            "ruleLogicalId": "e6278cd1-fb93-42dc-8063-8b4099b84a25"
           }
         ],
         "webProxy": {
@@ -14717,10 +14717,10 @@
       },
       {
         "segment": {
-          "segmentId": 2,
-          "name": "Guest",
+          "segmentId": 8,
+          "name": "ui-base-seg-1",
           "type": "REGULAR",
-          "segmentLogicalId": "22222222-2222-4222-8222-222222222222"
+          "segmentLogicalId": "60d9a3e9-ce47-41cd-b110-e0845600e024"
         },
         "cosMapping": {
           "lsInputType": "weight",
@@ -14769,7 +14769,7 @@
         },
         "rules": [
           {
-            "name": "garnet",
+            "name": "Box",
             "match": {
               "classid": -1,
               "sip": "any",
@@ -14844,10 +14844,10 @@
               "routeType": "edge2Any",
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "0000001d-0000-4000-8000-00000000001d"
+            "ruleLogicalId": "7bfb5c44-f6a7-4c06-86d0-233c81f430f9"
           },
           {
-            "name": "harbor",
+            "name": "Speedtest",
             "match": {
               "appid": 1465,
               "classid": -1,
@@ -14923,10 +14923,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "0000001e-0000-4000-8000-00000000001e"
+            "ruleLogicalId": "fa9a7057-5259-4224-a926-6ed33c645364"
           },
           {
-            "name": "indigo",
+            "name": "Skype",
             "match": {
               "appid": 183,
               "classid": -1,
@@ -15002,10 +15002,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "0000001f-0000-4000-8000-00000000001f"
+            "ruleLogicalId": "16bdaacd-ce7f-4d43-82bf-31eaa70638c5"
           },
           {
-            "name": "juniper",
+            "name": "Business Application",
             "match": {
               "appid": -1,
               "classid": 4,
@@ -15081,10 +15081,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "00000020-0000-4000-8000-000000000020"
+            "ruleLogicalId": "091961ed-94a2-4d4c-9326-d81a3048bb3b"
           },
           {
-            "name": "kestrel",
+            "name": "Remote Desktop",
             "match": {
               "appid": -1,
               "classid": 15,
@@ -15160,10 +15160,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "00000021-0000-4000-8000-000000000021"
+            "ruleLogicalId": "4b430692-1593-4d8b-82c8-92caba50af44"
           },
           {
-            "name": "lagoon",
+            "name": "Business Collaboration",
             "match": {
               "appid": -1,
               "classid": 5,
@@ -15239,10 +15239,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "00000022-0000-4000-8000-000000000022"
+            "ruleLogicalId": "8c5b76d4-5b54-4b7b-8d49-509ebc30f02b"
           },
           {
-            "name": "maple",
+            "name": "Email bulk/DATA",
             "match": {
               "appid": -1,
               "classid": 6,
@@ -15318,10 +15318,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "00000023-0000-4000-8000-000000000023"
+            "ruleLogicalId": "1c9cc3e0-4b94-49d8-a4e2-cd6d4c6fa269"
           },
           {
-            "name": "nectar",
+            "name": "Infrastructure",
             "match": {
               "appid": -1,
               "classid": 9,
@@ -15397,10 +15397,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "00000024-0000-4000-8000-000000000024"
+            "ruleLogicalId": "b0c8ba46-bf1b-4507-bc69-368ba90be2a4"
           },
           {
-            "name": "onyx",
+            "name": "Web",
             "match": {
               "appid": -1,
               "classid": 19,
@@ -15476,10 +15476,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "00000025-0000-4000-8000-000000000025"
+            "ruleLogicalId": "bf6e9b54-c8e6-4df0-8c2f-04816499be8a"
           },
           {
-            "name": "pebble",
+            "name": "Authentication",
             "match": {
               "appid": -1,
               "classid": 3,
@@ -15555,10 +15555,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "00000026-0000-4000-8000-000000000026"
+            "ruleLogicalId": "55fdcef3-ebc5-4bfc-8159-26b004f92804"
           },
           {
-            "name": "quartz",
+            "name": "Management",
             "match": {
               "appid": -1,
               "classid": 11,
@@ -15634,10 +15634,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "00000027-0000-4000-8000-000000000027"
+            "ruleLogicalId": "7c780fb8-4b8a-4a76-942a-a22c5aa888e6"
           },
           {
-            "name": "raven",
+            "name": "Network Service",
             "match": {
               "appid": -1,
               "classid": 13,
@@ -15713,10 +15713,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "00000028-0000-4000-8000-000000000028"
+            "ruleLogicalId": "1445ba47-836d-4443-b2cf-01d9e0a960cd"
           },
           {
-            "name": "sierra",
+            "name": "Tunneling and VPN",
             "match": {
               "appid": -1,
               "classid": 18,
@@ -15792,10 +15792,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "00000029-0000-4000-8000-000000000029"
+            "ruleLogicalId": "a8079c9a-21a7-4531-a8bc-b20a0b739012"
           },
           {
-            "name": "tundra",
+            "name": "Audio/Video",
             "match": {
               "appid": -1,
               "classid": 2,
@@ -15871,10 +15871,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "0000002a-0000-4000-8000-00000000002a"
+            "ruleLogicalId": "aaf38cfd-fac4-45f1-9d00-10e222feca11"
           },
           {
-            "name": "amber-1",
+            "name": "File Sharing",
             "match": {
               "appid": -1,
               "classid": 7,
@@ -15950,10 +15950,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "0000002b-0000-4000-8000-00000000002b"
+            "ruleLogicalId": "7788f7d8-b798-4695-b886-e2b208338798"
           },
           {
-            "name": "birch-1",
+            "name": "Internet Instant Messaging",
             "match": {
               "appid": -1,
               "classid": 10,
@@ -16029,10 +16029,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "0000002c-0000-4000-8000-00000000002c"
+            "ruleLogicalId": "893606e9-dfe0-488e-814b-86158e474dad"
           },
           {
-            "name": "cedar-1",
+            "name": "Anonymizers And Proxies",
             "match": {
               "appid": -1,
               "classid": 1,
@@ -16108,10 +16108,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "0000002d-0000-4000-8000-00000000002d"
+            "ruleLogicalId": "20f0d225-0f70-41ad-bad9-529c3293d807"
           },
           {
-            "name": "delta-1",
+            "name": "Gaming",
             "match": {
               "appid": -1,
               "classid": 8,
@@ -16187,10 +16187,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "0000002e-0000-4000-8000-00000000002e"
+            "ruleLogicalId": "d98b1fb6-e2f9-4e24-8394-727a4a7e84f0"
           },
           {
-            "name": "ember-1",
+            "name": "Media",
             "match": {
               "appid": -1,
               "classid": 12,
@@ -16266,10 +16266,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "0000002f-0000-4000-8000-00000000002f"
+            "ruleLogicalId": "df35081a-5b42-41b4-8c51-da9c8c6d94cf"
           },
           {
-            "name": "fjord-1",
+            "name": "Social Networking",
             "match": {
               "appid": -1,
               "classid": 16,
@@ -16345,10 +16345,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "00000030-0000-4000-8000-000000000030"
+            "ruleLogicalId": "2587a1a5-7e3c-4e56-b6de-a2da61e61c5d"
           },
           {
-            "name": "garnet-1",
+            "name": "Peer to Peer",
             "match": {
               "appid": -1,
               "classid": 14,
@@ -16424,10 +16424,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "00000031-0000-4000-8000-000000000031"
+            "ruleLogicalId": "4ef6f959-320b-4f37-9f57-4d4766d6cb09"
           },
           {
-            "name": "harbor-1",
+            "name": "Storage and Backup",
             "match": {
               "appid": -1,
               "classid": 17,
@@ -16503,7 +16503,7 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "00000032-0000-4000-8000-000000000032"
+            "ruleLogicalId": "68049cc9-e4be-44a0-9a23-7ce576fc394d"
           }
         ],
         "defaults": [
@@ -16569,7 +16569,7 @@
               },
               "routeType": "edge2Cloud"
             },
-            "name": "indigo-1",
+            "name": "Default-Internet-UDP",
             "match": {
               "classid": -1,
               "sip": "any",
@@ -16588,7 +16588,7 @@
               "dip": "any",
               "dvlan": -1
             },
-            "ruleLogicalId": "00000033-0000-4000-8000-000000000033"
+            "ruleLogicalId": "cb1ae09b-6682-4248-a261-0e9945aff551"
           },
           {
             "action": {
@@ -16652,7 +16652,7 @@
               },
               "routeType": "edge2Cloud"
             },
-            "name": "juniper-1",
+            "name": "Default-Internet-Other",
             "match": {
               "classid": -1,
               "sip": "any",
@@ -16671,7 +16671,7 @@
               "dip": "any",
               "dvlan": -1
             },
-            "ruleLogicalId": "00000034-0000-4000-8000-000000000034"
+            "ruleLogicalId": "9aa7be29-34e5-4cd0-b434-98bbd2dedbbc"
           },
           {
             "action": {
@@ -16735,7 +16735,7 @@
               },
               "routeType": "edge2Any"
             },
-            "name": "kestrel-1",
+            "name": "Default-Any-UDP",
             "match": {
               "classid": -1,
               "sip": "any",
@@ -16754,7 +16754,7 @@
               "dip": "any",
               "dvlan": -1
             },
-            "ruleLogicalId": "00000035-0000-4000-8000-000000000035"
+            "ruleLogicalId": "0908214b-9a51-4125-8bcb-fd9731f58718"
           },
           {
             "action": {
@@ -16818,7 +16818,7 @@
               },
               "routeType": "edge2Any"
             },
-            "name": "lagoon-1",
+            "name": "Default-Any-Other",
             "match": {
               "classid": -1,
               "sip": "any",
@@ -16837,7 +16837,7 @@
               "dip": "any",
               "dvlan": -1
             },
-            "ruleLogicalId": "00000036-0000-4000-8000-000000000036"
+            "ruleLogicalId": "e2c4c375-472e-4bd7-9b7f-68840cc80d5b"
           }
         ],
         "webProxy": {
@@ -16846,10 +16846,10 @@
       },
       {
         "segment": {
-          "segmentId": 4,
-          "name": "Voice",
+          "segmentId": 9,
+          "name": "ui-base-seg-2",
           "type": "REGULAR",
-          "segmentLogicalId": "44444444-4444-4444-8444-444444444444"
+          "segmentLogicalId": "a3a81920-5945-4fe8-b12f-7737565523e2"
         },
         "cosMapping": {
           "lsInputType": "weight",
@@ -16898,7 +16898,7 @@
         },
         "rules": [
           {
-            "name": "garnet",
+            "name": "Box",
             "match": {
               "classid": -1,
               "sip": "any",
@@ -16973,10 +16973,10 @@
               "routeType": "edge2Any",
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "00000037-0000-4000-8000-000000000037"
+            "ruleLogicalId": "0ed2b917-419b-4e00-81cf-86d2dfe56abe"
           },
           {
-            "name": "harbor",
+            "name": "Speedtest",
             "match": {
               "appid": 1465,
               "classid": -1,
@@ -17052,10 +17052,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "00000038-0000-4000-8000-000000000038"
+            "ruleLogicalId": "8b2d6b2d-4a0c-46c6-ab1d-1f559867ecf3"
           },
           {
-            "name": "indigo",
+            "name": "Skype",
             "match": {
               "appid": 183,
               "classid": -1,
@@ -17131,10 +17131,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "00000039-0000-4000-8000-000000000039"
+            "ruleLogicalId": "6c0a49ed-1e77-47b0-a257-5d13c8aeffb4"
           },
           {
-            "name": "juniper",
+            "name": "Business Application",
             "match": {
               "appid": -1,
               "classid": 4,
@@ -17210,10 +17210,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "0000003a-0000-4000-8000-00000000003a"
+            "ruleLogicalId": "5c3742cb-db24-48cf-aeec-43dcad5e0371"
           },
           {
-            "name": "kestrel",
+            "name": "Remote Desktop",
             "match": {
               "appid": -1,
               "classid": 15,
@@ -17289,10 +17289,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "0000003b-0000-4000-8000-00000000003b"
+            "ruleLogicalId": "00f05b68-7292-48af-8e43-18166751a3a9"
           },
           {
-            "name": "lagoon",
+            "name": "Business Collaboration",
             "match": {
               "appid": -1,
               "classid": 5,
@@ -17368,10 +17368,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "0000003c-0000-4000-8000-00000000003c"
+            "ruleLogicalId": "1554756a-457d-4009-8e1d-4dc6cbef5ca0"
           },
           {
-            "name": "maple",
+            "name": "Email bulk/DATA",
             "match": {
               "appid": -1,
               "classid": 6,
@@ -17447,10 +17447,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "0000003d-0000-4000-8000-00000000003d"
+            "ruleLogicalId": "430c32cf-75d3-43b8-8e64-02a399efba72"
           },
           {
-            "name": "nectar",
+            "name": "Infrastructure",
             "match": {
               "appid": -1,
               "classid": 9,
@@ -17526,10 +17526,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "0000003e-0000-4000-8000-00000000003e"
+            "ruleLogicalId": "a9f9b6ab-9f26-4c26-8c84-d99c2d9afbf1"
           },
           {
-            "name": "onyx",
+            "name": "Web",
             "match": {
               "appid": -1,
               "classid": 19,
@@ -17605,10 +17605,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "0000003f-0000-4000-8000-00000000003f"
+            "ruleLogicalId": "fd994f26-c6ea-4281-95dc-45b259b3a675"
           },
           {
-            "name": "pebble",
+            "name": "Authentication",
             "match": {
               "appid": -1,
               "classid": 3,
@@ -17684,10 +17684,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "00000040-0000-4000-8000-000000000040"
+            "ruleLogicalId": "d691d207-1b70-435a-aaac-f8fd2fe1c90d"
           },
           {
-            "name": "quartz",
+            "name": "Management",
             "match": {
               "appid": -1,
               "classid": 11,
@@ -17763,10 +17763,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "00000041-0000-4000-8000-000000000041"
+            "ruleLogicalId": "0d861472-a11f-4d40-a5da-5a6d469f6474"
           },
           {
-            "name": "raven",
+            "name": "Network Service",
             "match": {
               "appid": -1,
               "classid": 13,
@@ -17842,10 +17842,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "00000042-0000-4000-8000-000000000042"
+            "ruleLogicalId": "d7d60e4d-5460-407b-b924-8261c10080ac"
           },
           {
-            "name": "sierra",
+            "name": "Tunneling and VPN",
             "match": {
               "appid": -1,
               "classid": 18,
@@ -17921,10 +17921,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "00000043-0000-4000-8000-000000000043"
+            "ruleLogicalId": "3ec5b37c-eccb-45bf-95b6-8592d4ea7524"
           },
           {
-            "name": "tundra",
+            "name": "Audio/Video",
             "match": {
               "appid": -1,
               "classid": 2,
@@ -18000,10 +18000,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "00000044-0000-4000-8000-000000000044"
+            "ruleLogicalId": "58960bec-7a18-4b41-8032-5b89370c85f1"
           },
           {
-            "name": "amber-1",
+            "name": "File Sharing",
             "match": {
               "appid": -1,
               "classid": 7,
@@ -18079,10 +18079,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "00000045-0000-4000-8000-000000000045"
+            "ruleLogicalId": "c17bc7f1-c444-42d5-8552-e35ec37213ba"
           },
           {
-            "name": "birch-1",
+            "name": "Internet Instant Messaging",
             "match": {
               "appid": -1,
               "classid": 10,
@@ -18158,10 +18158,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "00000046-0000-4000-8000-000000000046"
+            "ruleLogicalId": "8eeaa3d9-6dea-4495-860b-662383693be8"
           },
           {
-            "name": "cedar-1",
+            "name": "Anonymizers And Proxies",
             "match": {
               "appid": -1,
               "classid": 1,
@@ -18237,10 +18237,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "00000047-0000-4000-8000-000000000047"
+            "ruleLogicalId": "fd5c726c-c424-40d9-98a7-cf2749149d56"
           },
           {
-            "name": "delta-1",
+            "name": "Gaming",
             "match": {
               "appid": -1,
               "classid": 8,
@@ -18316,10 +18316,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "00000048-0000-4000-8000-000000000048"
+            "ruleLogicalId": "5b5e87c9-564d-44ce-8bbf-78363b41e4e1"
           },
           {
-            "name": "ember-1",
+            "name": "Media",
             "match": {
               "appid": -1,
               "classid": 12,
@@ -18395,10 +18395,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "00000049-0000-4000-8000-000000000049"
+            "ruleLogicalId": "b70ecf8b-fc87-4701-b3a0-b86d67c901ca"
           },
           {
-            "name": "fjord-1",
+            "name": "Social Networking",
             "match": {
               "appid": -1,
               "classid": 16,
@@ -18474,10 +18474,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "0000004a-0000-4000-8000-00000000004a"
+            "ruleLogicalId": "536736b2-61dc-48cc-97c5-14df4657073f"
           },
           {
-            "name": "garnet-1",
+            "name": "Peer to Peer",
             "match": {
               "appid": -1,
               "classid": 14,
@@ -18553,10 +18553,10 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "0000004b-0000-4000-8000-00000000004b"
+            "ruleLogicalId": "fad016b6-eb33-4fa5-b44a-091373c910c9"
           },
           {
-            "name": "harbor-1",
+            "name": "Storage and Backup",
             "match": {
               "appid": -1,
               "classid": 17,
@@ -18632,7 +18632,7 @@
               },
               "edgeToEdgeEncryption": true
             },
-            "ruleLogicalId": "0000004c-0000-4000-8000-00000000004c"
+            "ruleLogicalId": "dc0e2d35-e8bd-4b39-8aba-1ee8ee21f588"
           }
         ],
         "defaults": [
@@ -18698,7 +18698,7 @@
               },
               "routeType": "edge2Cloud"
             },
-            "name": "indigo-1",
+            "name": "Default-Internet-UDP",
             "match": {
               "classid": -1,
               "sip": "any",
@@ -18717,7 +18717,7 @@
               "dip": "any",
               "dvlan": -1
             },
-            "ruleLogicalId": "0000004d-0000-4000-8000-00000000004d"
+            "ruleLogicalId": "2735411f-fc1c-49af-bf60-22ed57f4789a"
           },
           {
             "action": {
@@ -18781,7 +18781,7 @@
               },
               "routeType": "edge2Cloud"
             },
-            "name": "juniper-1",
+            "name": "Default-Internet-Other",
             "match": {
               "classid": -1,
               "sip": "any",
@@ -18800,7 +18800,7 @@
               "dip": "any",
               "dvlan": -1
             },
-            "ruleLogicalId": "0000004e-0000-4000-8000-00000000004e"
+            "ruleLogicalId": "59a9bf37-d805-4eb3-818f-2c344e89a098"
           },
           {
             "action": {
@@ -18864,7 +18864,7 @@
               },
               "routeType": "edge2Any"
             },
-            "name": "kestrel-1",
+            "name": "Default-Any-UDP",
             "match": {
               "classid": -1,
               "sip": "any",
@@ -18883,7 +18883,7 @@
               "dip": "any",
               "dvlan": -1
             },
-            "ruleLogicalId": "0000004f-0000-4000-8000-00000000004f"
+            "ruleLogicalId": "a14694c3-81c7-45dc-a728-002f26b0d24d"
           },
           {
             "action": {
@@ -18947,7 +18947,7 @@
               },
               "routeType": "edge2Any"
             },
-            "name": "lagoon-1",
+            "name": "Default-Any-Other",
             "match": {
               "classid": -1,
               "sip": "any",
@@ -18966,7 +18966,7 @@
               "dip": "any",
               "dvlan": -1
             },
-            "ruleLogicalId": "00000050-0000-4000-8000-000000000050"
+            "ruleLogicalId": "73897e64-f9c4-40e0-8859-20b534c594de"
           }
         ],
         "webProxy": {

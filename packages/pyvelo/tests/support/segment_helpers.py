@@ -11,6 +11,7 @@ import uuid
 from typing import Any, Final
 
 import refs_helpers
+import ui_bases
 from pydantic import MISSING
 from pyvelo.client.models.configuration.profile_segments import (
     default_rules,
@@ -122,18 +123,14 @@ def firewall_entry(
     return entry
 
 
-def ds_entry(segment: Segment) -> dict[str, Any]:
-    """A device settings segment entry for *segment*.
+hubless_vpn = refs_helpers.hubless_vpn
 
-    The template's ``ospf`` and ``syslog``, and ``vpn``.
-    """
-    template = segment_template("deviceSettings")
-    return {
-        "segment": descriptor(segment),
-        "ospf": template["ospf"],
-        "syslog": template["syslog"],
-        "vpn": {"conditionalBackhaul": False},
-    }
+
+def ds_entry(segment: Segment) -> dict[str, Any]:
+    """A device settings segment entry for *segment*, from the UI-made profile."""
+    entry = ui_bases.ui_segment_entry("deviceSettings", descriptor(segment))
+    refs_helpers.hubless_vpn(entry["vpn"])
+    return entry
 
 
 _ONE_ROW_PER_ENTRY: Final[dict[str, Any]] = {}

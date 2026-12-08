@@ -1,3 +1,4 @@
+import copy
 from typing import Annotated, Any, Final
 
 import pytest
@@ -9,7 +10,8 @@ from pyvelo.client.models.configuration.firewall import FirewallData
 from pyvelo.core.base import VcoModel
 from pyvelo.engine.annotations import Related, UsedOnlyWhen
 from pyvelo.engine.configuration import judge_save
-from pyvelo.engine.document import Context, read_document
+from pyvelo.engine.diff import Set
+from pyvelo.engine.document import Context, plan_edits, read_document
 from pyvelo.engine.findings import refusals
 from pyvelo.engine.json import ABSENT, Json
 from pyvelo.engine.layers import misplaced
@@ -238,6 +240,29 @@ def test_the_default_form_on_a_non_global_segment_passes() -> None:
         "segments": [_segment(0, **sections), _segment(1, **sections)]
     }
     assert violations(DS, raw, PROFILE, stored=ABSENT) == ()
+
+
+def _multicast_world() -> dict[str, Any]:
+    segment = {"segmentId": 0, "name": "Global Segment", "type": "REGULAR"}
+    return {"segments": [{"segment": segment, "multicast": STORED_MULTICAST}]}
+
+
+def test_the_stored_multicast_timers_are_accepted_and_round_trip() -> None:
+    stored = _multicast_world()
+    ctx = Context(PROFILE)
+    reading = read_document(DS, copy.deepcopy(stored), stored, ctx=ctx)
+    assert reading.value == stored
+    assert plan_edits(DS, stored, reading, PROFILE) == ()
+
+
+def test_a_stated_multicast_timer_plans_that_edit() -> None:
+    stored = _multicast_world()
+    document = copy.deepcopy(stored)
+    document["segments"][0]["multicast"]["pimKeepAliveTimerSeconds"] = 300
+    reading = read_document(DS, document, stored, ctx=Context(PROFILE))
+    (edit,) = plan_edits(DS, stored, reading, PROFILE)
+    assert isinstance(edit, Set)
+    assert (edit.before, edit.after) == (None, 300)
 
 
 def test_multicast_on_off_the_global_segment_is_refused() -> None:

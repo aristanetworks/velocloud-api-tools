@@ -13,6 +13,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, cast
 
 import httpx
+import ui_bases
 from pydantic import MISSING
 from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.client.models.configuration.device_settings.segment import (
@@ -53,19 +54,31 @@ BACKUP = "deviceSettings:dns:backupProvider"
 SEGMENT = "deviceSettings:segment"
 
 
+def hubless_vpn(vpn: dict[str, Any]) -> None:
+    """Empty every hub list of *vpn* and turn edge to edge off."""
+    vpn["edgeToEdge"] = False
+    vpn["edgeToEdgeHub"]["enabled"] = False
+    vpn["edgeToEdgeHub"]["vpnHubs"] = []
+    vpn["edgeToEdgeDetail"]["vpnHubs"] = []
+    if "backHaulEdges" in vpn:
+        vpn["backHaulEdges"] = []
+
+
 def segment_entry(
     segment_id: int, name: str, logical_id: str, **sections: Any
 ) -> dict[str, Any]:
     """A device settings segment entry as JSON; *sections* are its other keys."""
-    return {
-        "segment": {
+    entry = ui_bases.ui_segment_entry(
+        "deviceSettings",
+        {
             "segmentId": segment_id,
             "name": name,
             "type": "REGULAR",
             "segmentLogicalId": logical_id,
         },
-        **sections,
-    }
+    )
+    hubless_vpn(entry["vpn"])
+    return {**entry, **sections}
 
 
 def dns(*, primary: bool = False, backup: bool = False) -> dict[str, Any]:
