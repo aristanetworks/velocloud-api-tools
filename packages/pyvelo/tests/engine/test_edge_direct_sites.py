@@ -296,6 +296,72 @@ def test_a_changed_or_added_vqm_is_refused(stored_vqm: Json, stated: Json) -> No
     document["segments"][0]["vqm"] = stated
     with pytest.raises(DocumentError) as raised:
         plan_row("deviceSettings", stored, document, PROFILE_DS)
-    assert raised.value.rule == "server_owned"
+    assert raised.value.rule == "dead_field"
     assert raised.value.path.steps[-1] == FieldStep("vqm")
     assert raised.value.data["why"] == DEAD_FIELD
+
+
+DEAD_SEGMENT_KEYS: Final = (
+    "vqm",
+    "ntp",
+    "snmp",
+    "analyticsSettings",
+    "multiSourceQos",
+    "authOverride",
+)
+
+
+def _dead_base(key: str) -> dict[str, Any]:
+    settings = ui_profile()["deviceSettings"]
+    if key == "tacacs":
+        return {"tacacs": settings["tacacs"]}
+    entries = [
+        {"segment": entry["segment"], key: entry[key]}
+        for entry in settings["segments"]
+        if key in entry
+    ]
+    assert entries
+    return {"segments": entries}
+
+
+def _holders(document: dict[str, Any], key: str) -> list[dict[str, Any]]:
+    return [document] if key == "tacacs" else document["segments"]
+
+
+@pytest.mark.parametrize("key", [*DEAD_SEGMENT_KEYS, "tacacs"])
+def test_a_dead_key_is_kept_unexported_restatable_and_unchangeable(key: str) -> None:
+    stored = _dead_base(key)
+    held = _holders(stored, key)
+    without = copy.deepcopy(stored)
+    for holder in _holders(without, key):
+        del holder[key]
+    planned = plan_row("deviceSettings", stored, without, PROFILE_DS)
+    assert is_dict(planned.payload)
+    assert planned.payload == stored
+    assert not any(FieldStep(key) in edit.path.steps for edit in planned.edits)
+
+    restated = plan_row("deviceSettings", stored, copy.deepcopy(stored), PROFILE_DS)
+    assert not restated.edits
+    assert restated.payload == stored
+
+    for holder in held:
+        exported = named(
+            schema_of(DeviceSettingsData if key == "tacacs" else DeviceSegment),
+            holder if key == "tacacs" else {**holder},
+            Scope("profile"),
+        )
+        assert is_dict(exported)
+        assert key not in exported
+
+    changed = copy.deepcopy(stored)
+    first = _holders(changed, key)[0]
+    first[key] = (
+        not first[key] if isinstance(first[key], bool) else {**first[key], "x": 1}
+    )
+    added = copy.deepcopy(stored)
+    for refused_document, base in ((changed, stored), (added, without)):
+        with pytest.raises(DocumentError) as raised:
+            plan_row("deviceSettings", base, refused_document, PROFILE_DS)
+        assert raised.value.rule == "dead_field"
+        assert raised.value.path.steps[-1] == FieldStep(key)
+        assert raised.value.data["why"] == DEAD_FIELD

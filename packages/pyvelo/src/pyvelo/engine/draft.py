@@ -5,6 +5,7 @@ from types import MappingProxyType
 from typing import cast, final
 
 from pyvelo.engine import choices
+from pyvelo.engine.annotations import DEAD_FIELD
 from pyvelo.engine.diff import (
     Add,
     Edit,
@@ -622,7 +623,11 @@ class _Unit:
             raise DocumentError(*at.locked)
         refusal = None if place is None else refused_at(place, at.scope)
         if place is not None and refusal is not None:
-            raise DocumentError(place.path, refusal)
+            raise DocumentError(
+                place.path,
+                refusal,
+                {"why": DEAD_FIELD} if refusal == "dead_field" else None,
+            )
 
     def set_attr(self, at: At, name: str, value: object) -> None:
         obj = cast("Object", at.place.node)

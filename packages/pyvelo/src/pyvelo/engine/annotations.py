@@ -66,7 +66,12 @@ DEAD_FIELD = (
 
 @dataclass(frozen=True, slots=True)
 class ServerOwned:
-    why: str | None = None
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class Dead:
+    pass
 
 
 @dataclass(frozen=True, slots=True)
@@ -312,6 +317,7 @@ type Annotation = (
     | Readded
     | OwnOrder
     | ServerOwned
+    | Dead
     | DerivedFrom
     | FixedOnceStored
     | MostItems
@@ -348,6 +354,7 @@ OWNERS: Mapping[type, str] = {
     ResetOnRemove: "pyvelo.engine.layers",
     LayerFlag: "pyvelo.engine.layers",
     ServerOwned: "pyvelo.engine.normalize",
+    Dead: "pyvelo.engine.normalize",
     DerivedFrom: "pyvelo.engine.normalize",
     FixedOnceStored: "pyvelo.engine.normalize",
     MostItems: "pyvelo.engine.validate",

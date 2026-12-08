@@ -6,6 +6,7 @@ from types import MappingProxyType
 from typing import cast
 
 from pyvelo.engine.annotations import (
+    Dead,
     Default,
     DerivedFrom,
     Equivalent,
@@ -157,10 +158,15 @@ def is_owned(place: Place, scope: Scope) -> bool:
     field = place.field
     if field is not None and (
         field.annotation(ServerOwned) is not None
+        or field.annotation(Dead) is not None
         or field.annotation(DerivedFrom) is not None
     ):
         return True
     return _matches_any(place.path, _rules(scope).server_owned)
+
+
+def is_dead(place: Place) -> bool:
+    return place.field is not None and place.field.annotation(Dead) is not None
 
 
 def fixed_record(named: Field | None, *, selector_only: bool = False) -> str | None:

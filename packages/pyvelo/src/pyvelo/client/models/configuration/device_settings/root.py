@@ -400,6 +400,7 @@ class DeviceSettingsData(VcoModel):
         rules.Unique(("cidrIp",), scope="segment", segment_at="segmentId"),
         rules.Unique(("v6Detail.cidrIp",), scope="segment", segment_at="segmentId"),
     ] = Field(default_factory=dict)
+    tacacs: Annotated[dict[str, Any] | MISSING, rules.Dead()] = MISSING
     ntp: Annotated[
         Ntp | MISSING,
         _INHERITS,

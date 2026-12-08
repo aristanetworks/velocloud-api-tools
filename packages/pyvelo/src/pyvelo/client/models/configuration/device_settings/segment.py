@@ -54,7 +54,7 @@ from pyvelo.core.identity import (
     SegmentIdentity,
 )
 from pyvelo.engine import annotations as rules
-from pyvelo.engine.annotations import DEAD_FIELD, Default, LayerFlag, Layering, Readded
+from pyvelo.engine.annotations import Default, LayerFlag, Layering, Readded
 from pyvelo.engine.checks import invalid_bgp_neighbor_ip
 
 from .common import (
@@ -1216,8 +1216,7 @@ class DeviceSegment(VcoModel):
     """A segment of a device settings module.
 
     At the profile level ``segment`` owns the module's ``deviceSettings:segment``
-    ref row: the row goes with the segment ID. ``vqm`` is a dead section the UI
-    still writes: it is kept as read, and a document may only restate it.
+    ref row: the row goes with the segment ID.
     """
 
     bfd: Annotated[SegmentBfd | MISSING, _INHERITS] = MISSING
@@ -1287,7 +1286,12 @@ class DeviceSegment(VcoModel):
     ospf: Annotated[SegmentOspf | MISSING, rules.Layering("profile_only")] = MISSING
     bgp: SegmentBgp | MISSING = MISSING
     route_maps_version: Annotated[str | MISSING, ServerOwned()] = MISSING
-    vqm: Annotated[dict[str, Any] | MISSING, rules.ServerOwned(DEAD_FIELD)] = MISSING
+    vqm: Annotated[dict[str, Any] | MISSING, rules.Dead()] = MISSING
+    ntp: Annotated[dict[str, Any] | MISSING, rules.Dead()] = MISSING
+    snmp: Annotated[dict[str, Any] | MISSING, rules.Dead()] = MISSING
+    analytics_settings: Annotated[dict[str, Any] | MISSING, rules.Dead()] = MISSING
+    multi_source_qos: Annotated[dict[str, Any] | MISSING, rules.Dead()] = MISSING
+    auth_override: Annotated[bool | MISSING, rules.Dead()] = MISSING
     ecmp: Annotated[SegmentEcmp | MISSING, Readded(("profile",)), _INHERITS] = MISSING
     routes: Annotated[SegmentRoutes | MISSING, rules.Layering("edge_only")] = Field(
         default_factory=SegmentRoutes
