@@ -427,7 +427,7 @@ def is_mask(value: Value) -> bool:
 
 def _walk(place: Place, value: Json) -> Json:
     if is_secret(place.field) and value is not None:
-        return MASK
+        return value if value == "" else MASK
     chosen = variant(place, value)
     if is_list(value) and _objects(place.node) and not _fits_list(chosen):
         return [
@@ -525,4 +525,6 @@ def masked_at(place: Place, value: Value, *, secret: bool = False) -> Value:
     """*value* at *place* with each secret in it masked; all of it when *secret*."""
     if isinstance(value, Absent) or value is None:
         return value
-    return MASK if secret else _walk(place, value)
+    if secret:
+        return value if value == "" else MASK
+    return _walk(place, value)
