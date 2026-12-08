@@ -1,6 +1,7 @@
 from typing import Final, cast
 
 import pytest
+import ui_bases
 from pyvelo.client.models.configuration import DeviceSettingsData, QosData
 from pyvelo.client.models.configuration.device_settings.routed_interface import (
     RoutedInterfaceAddressing,
@@ -25,7 +26,15 @@ from pyvelo.engine.layers import flag_fields
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import FLAG_CONTRADICTS
-from pyvelo.engine.schema import Field, Object, schema_of
+from pyvelo.engine.schema import (
+    Field,
+    List,
+    Node,
+    Object,
+    node_objects,
+    node_variants,
+    schema_of,
+)
 from pyvelo.engine.stated import stated
 
 EDGE_DS = Scope(layer="edge", module="deviceSettings")
@@ -41,11 +50,21 @@ def routed_interface_fields() -> tuple[Object, str, Field]:
 
 
 def _seg(**sections: Json) -> dict[str, Json]:
-    return {"segment": {"segmentId": 0, "name": "S0", "type": "REGULAR"}, **sections}
+    descriptor = {"segmentId": 0, "name": "S0", "type": "REGULAR"}
+    entry = ui_bases.ui_segment_entry("deviceSettings", descriptor, layer="edge")
+    entry.update(sections)
+    return entry
 
 
 def _ds(**root: Json) -> Json:
-    return {"segments": [_seg()], **root}
+    data = ui_bases.ui_module("deviceSettings", [_seg()], layer="edge")
+    for key, value in root.items():
+        held = data.get(key)
+        if isinstance(held, dict) and isinstance(value, dict):
+            held.update(value)
+        else:
+            data[key] = value
+    return data
 
 
 def _nest(keys: tuple[str, ...], leaf: Json) -> Json:
@@ -89,7 +108,7 @@ type _Marker = tuple[Json, tuple[str, ...], dict[str, Json], tuple[str | int, ..
 
 
 def _section(wire: str, held: dict[str, Json], change: dict[str, Json]) -> _Marker:
-    stored: Json = {"segments": [_seg(**{wire: {**held, "override": False}})]}
+    stored: Json = _ds(segments=[_seg(**{wire: {**held, "override": False}})])
     return stored, ("segments", "S0", wire), change, ("segments", 0, wire)
 
 
@@ -225,7 +244,7 @@ def test_a_change_to_a_kept_network_path_leaves_its_marker() -> None:
 
 
 def test_making_lan_side_nat_local_sets_the_nat_marker() -> None:
-    stored: Json = {"segments": [_seg(nat={"override": False, "rules": []})]}
+    stored: Json = _ds(segments=[_seg(nat={"override": False, "rules": []})])
     doc: Json = {
         "segments": {"S0": {"nat": {"lan_side_nat": {"lan_to_lan_enabled": True}}}}
     }
@@ -248,7 +267,7 @@ def test_a_change_under_a_nested_marker_sets_both_markers() -> None:
 
 
 def _routed(**held: Json) -> dict[str, Json]:
-    return {"name": "GE3", "segmentId": -1, "advertise": False, **held}
+    return {**ui_bases.ui_routed("GE3"), "segmentId": -1, "advertise": False, **held}
 
 
 def _sub(**held: Json) -> dict[str, Json]:
@@ -288,7 +307,7 @@ def _selector_stored(*, flag: bool) -> dict[str, _Selector]:
             {},
         ),
         "segments.edgeDirect": (
-            {"segments": [_seg(edgeDirect={"enabled": False, "override": flag})]},
+            _ds(segments=[_seg(edgeDirect={"enabled": False, "override": flag})]),
             ("segments", "S0", "edgeDirect"),
             {"enabled": True},
             {},
@@ -667,26 +686,45 @@ def test_an_exact_object_that_drops_a_compared_field_changes_it(layer: Layer) ->
     assert any(e.path == at for e in edits)
 
 
-def _holds_key(value: Json, key: str) -> bool:
-    if is_dict(value):
-        return key in value or any(_holds_key(v, key) for v in value.values())
-    if isinstance(value, list):
-        return any(_holds_key(v, key) for v in value)
-    return False
+def _exported_at(exported: Json, where: tuple[str | int, ...]) -> Json:
+    node: Node = DS
+    for step in where:
+        if isinstance(step, int):
+            assert isinstance(exported, list)
+            (listed,) = [v for v in node_variants(node) if isinstance(v, List)]
+            exported, node = exported[step], listed.item
+        else:
+            assert is_dict(exported)
+            found = [f for o in node_objects(node) if (f := o.by_key(step))]
+            exported, node = exported[found[0].attr], found[0].node
+    return exported
 
 
 @pytest.mark.parametrize("layer", ["edge", "profile"])
 @pytest.mark.parametrize("marker", MARKERS)
 def test_an_export_holds_no_marker(marker: str, layer: Layer) -> None:
-    stored, _, _, _ = MARKERS[marker]
+    stored, _, _, where = MARKERS[marker]
     exported = named(DS, stored, Scope(layer=layer, module="deviceSettings"))
-    assert not _holds_key(exported, "override")
+    held = _exported_at(exported, where)
+    assert is_dict(held)
+    assert "override" not in held
+
+
+SELECTOR_AT: Final[dict[str, tuple[str | int, ...]]] = {
+    "routed parent": ("routedInterfaces", 0),
+    "routed subinterface": ("routedInterfaces", 0, "subinterfaces", 0),
+    "lan.visibility": ("lan", "visibility"),
+    "segments.edgeDirect": ("segments", 0, "edgeDirect"),
+    "zscaler.config": ("zscaler", "config"),
+}
 
 
 @pytest.mark.parametrize("selector", SELECTORS)
 def test_a_profile_export_holds_the_selector(selector: str) -> None:
     stored, _, _, _ = _selector_stored(flag=True)[selector]
-    assert _holds_key(named(DS, stored, PROFILE_DS), "override")
+    held = _exported_at(named(DS, stored, PROFILE_DS), SELECTOR_AT[selector])
+    assert is_dict(held)
+    assert "override" in held
 
 
 @pytest.mark.parametrize("marker", MARKERS)
