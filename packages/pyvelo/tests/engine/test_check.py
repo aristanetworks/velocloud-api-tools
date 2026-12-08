@@ -294,6 +294,35 @@ def test_a_qos_edit_whose_rule_id_the_vco_reissued_is_held_with_no_server_change
     assert found == Checked(held=edits, left_out=(), lost=(), server=())
 
 
+def test_a_rename_beside_a_new_rule_taking_its_old_name_is_told_apart_by_id() -> None:
+    def rule(name: str, rule_id: str, dport: int | None = None) -> dict[str, Json]:
+        match: dict[str, Json] = {} if dport is None else {"dport_low": dport}
+        return built_rule(
+            {"name": name, "match": match, "ruleLogicalId": rule_id}, EDGE_QOS
+        )
+
+    web, web_new = (
+        "00000000-0000-4000-8000-000000000001",
+        "00000000-0000-4000-8000-000000000003",
+    )
+    other = "00000000-0000-4000-8000-000000000002"
+    raw = qos(rule("web", web, 80), rule("other", other))
+    wanted = qos(
+        rule("web-old", web, 443), rule("web", web_new, 80), rule("other", other)
+    )
+    edits = diff(QOS, raw, wanted, EDGE_QOS)
+    sent = apply(QOS, edits, raw, EDGE_QOS)
+    dropped = next(
+        e
+        for e in edits
+        if isinstance(e, Set) and e.path.steps[-1] == FieldStep("dport_low")
+    )
+    stored = apply(QOS, tuple(e for e in edits if e != dropped), raw, EDGE_QOS)
+    found = check(QOS, edits, sent, stored, EDGE_QOS)
+    assert found.lost == (dropped,)
+    assert found.held == tuple(e for e in edits if e != dropped)
+
+
 @pytest.mark.parametrize("scope", [PROFILE_FW, EDGE_FW])
 def test_another_writers_change_to_a_reissued_rule_is_still_a_server_change(
     scope: Scope,
