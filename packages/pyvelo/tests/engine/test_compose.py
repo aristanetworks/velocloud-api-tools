@@ -557,10 +557,54 @@ def test_a_flag_turned_off_beside_a_change_is_refused() -> None:
     p: Json = {"segments": {"": {"ecmp": {"loadSharing": {"hashParams": {}}}}}}
     q: Json = {"segments": {"": {"ecmp": {"override": False}}}}
     at = Path((FieldStep("segments"), ItemStep(""), FieldStep("ecmp")))
-    for first, then in ((p, q), (q, p)):
-        with pytest.raises(DocumentError) as raised:
-            _ = compose(root, first, then)
-        assert (raised.value.rule, raised.value.path) == ("compose", at)
+    with pytest.raises(DocumentError) as raised:
+        _ = compose(root, p, q)
+    assert (raised.value.rule, raised.value.path) == ("compose", at)
+
+
+def _visibility(**fields: Json) -> Json:
+    return {"lan": {"visibility": {"mode": "IP", **fields}}}
+
+
+_VISIBILITY_LEVELS: list[Json] = [
+    _visibility(override=False),
+    _visibility(),
+    {"lan": {"visibility": {"mode": "MAC"}}},
+    {"lan": {"visibility": {"mode": "MAC", "override": False}}},
+    _visibility(override=True),
+    {"lan": {"visibility": {"override": True}}},
+]
+
+
+@pytest.mark.parametrize(
+    "profile",
+    [ABSENT, _visibility(), {"lan": {"visibility": {"mode": "MAC"}}}],
+    ids=["no profile", "profile IP", "profile MAC"],
+)
+@pytest.mark.parametrize(
+    ("s", "local"),
+    [
+        (_visibility(override=True), True),
+        (_visibility(override=False), False),
+        ({"lan": {"visibility": {"mode": "MAC", "override": False}}}, False),
+    ],
+    ids=str,
+)
+def test_a_later_restatement_after_a_flag_turned_off_takes_the_section_over(
+    profile: Value, s: Json, *, local: bool
+) -> None:
+    root = schema_of(DeviceSettingsData)
+    ctx = Context(EDGE_DS, profile=profile)
+    pairs = [(_VISIBILITY_LEVELS[0], q) for q in _VISIBILITY_LEVELS]
+    if local:
+        pairs += [(_visibility(), _VISIBILITY_LEVELS[0])]
+    for p, q in pairs:
+        try:
+            want = target(root, q, target(root, p, s, ctx=ctx), ctx=ctx)
+        except DocumentError:
+            continue
+        got = target(root, compose(root, p, q), s, ctx=ctx)
+        assert diff(root, want, got, EDGE_DS) == (), (p, q)
 
 
 def test_an_item_of_several_kinds_keeps_the_first_s_fields() -> None:

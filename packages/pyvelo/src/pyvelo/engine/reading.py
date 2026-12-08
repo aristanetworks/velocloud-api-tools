@@ -1485,7 +1485,11 @@ class Reader:
         base = self.base(slot, whole=whole) if _is_mapping(stmt) else ABSENT
         new = self.plain(slot.here, stmt, base, slot.profile)
         if not pinned and not _takes_over(slot.named, stmt):
-            if self.runs_as(slot, new):
+            if (
+                key is None or states_false or layers.runs_local(slot.named, slot.old)
+            ) and self.runs_as(slot, new):
+                if key is not None and not local and not returning and is_dict(new):
+                    return {**new, key: False}
                 return _KEEP
             if not local and is_dict(new):
                 kept = layers.kept_into(slot.here, slot.old, new)

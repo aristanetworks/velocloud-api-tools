@@ -312,6 +312,7 @@ def _reorders(at: Place, items: Items) -> bool:
 
 
 def _flag_off_beside_change(obj: Object, flagged: _Held, other: _Held) -> bool:
+    """Whether *other* changes beside a flag *flagged* turns off."""
     flags = {f.wire for f in layers.flag_fields(obj)}
     if not flags:
         return False
@@ -328,6 +329,28 @@ def _flag_off_beside_change(obj: Object, flagged: _Held, other: _Held) -> bool:
         wire(key) not in flags
         and not (wire(key) in own and same_json(own[wire(key)], _json(entry)))
         for key, entry in other.items()
+    )
+
+
+def _taken_back(here: Place, obj: Object, first: _Held, then: _Held) -> bool:
+    """Whether *then* takes over a section whose flag *first* turns off."""
+    named = here.field
+    if named is None or layers.flag_key(named) is None:
+        return False
+    flags = {f.wire for f in layers.flag_fields(obj)}
+
+    def stated(held: _Held) -> dict[str, Json]:
+        return {
+            found.wire: _json(entry)
+            for key, entry in held.items()
+            if (found := obj.by_key(key)) is not None and found.wire in flags
+        }
+
+    off = any(value is not True for value in stated(first).values())
+    later = stated(then)
+    return off and (
+        any(value is True for value in later.values())
+        or len(later) < sum(obj.by_key(key) is not None for key in then)
     )
 
 
@@ -520,10 +543,13 @@ class _Composer:
         pf, qf = self.choosing(chosen, pf, qf)
         obj = cast("Object", chosen.node)
         first, then = _held(pf), _held(qf)
-        if _flag_off_beside_change(obj, first, then) or _flag_off_beside_change(
-            obj, then, first
-        ):
+        taken = _taken_back(chosen, obj, first, then)
+        if not taken and _flag_off_beside_change(obj, then, first):
             raise self.refuse(qf.path, pf.path)
+        if taken:
+            first = {
+                key: entry for key, entry in first.items() if obj.by_key(key) is None
+            }
         out, held = _kept(obj, first, retagged=retagged)
         for key, entry in then.items():
             named = obj.by_key(key)
@@ -539,7 +565,7 @@ class _Composer:
             )
             out[mine] = Stated(mine, named, merged)
         self.groups(chosen, (first, pf.path), (then, qf.path), out)
-        return Fields(here.path, tuple(out.values()), exact=pf.exact)
+        return Fields(here.path, tuple(out.values()), exact=pf.exact or taken)
 
     def choosing(self, at: Place, pf: Fields, qf: Fields) -> tuple[Fields, Fields]:
         pf = choices.recognized_in(at, self.scope, pf)
