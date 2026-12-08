@@ -21,8 +21,8 @@ from pyvelo.engine.document import (
     read_document,
     turn_on_flags,
 )
-from pyvelo.engine.json import ABSENT, Json, Value, is_dict
-from pyvelo.engine.layers import flag_fields
+from pyvelo.engine.json import ABSENT, Json, Value, copy_json, is_dict
+from pyvelo.engine.layers import flag_fields, writable
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import FLAG_CONTRADICTS
@@ -753,14 +753,64 @@ def _exported_at(exported: Json, where: tuple[str | int, ...], node: Node = DS) 
     return exported
 
 
+def _writable_at(where: tuple[str | int, ...], layer: Layer) -> bool:
+    node: Node = DS
+    for step in where:
+        if isinstance(step, int):
+            (listed,) = [v for v in node_variants(node) if isinstance(v, List)]
+            node = listed.item
+            continue
+        (found,) = [f for o in node_objects(node) if (f := o.by_key(step))]
+        if not writable(found, layer):
+            return False
+        node = found.node
+    return True
+
+
+def _states(exported: Json, where: tuple[str | int, ...]) -> bool:
+    try:
+        _ = _exported_at(exported, where)
+    except KeyError:
+        return False
+    return True
+
+
+def _changed_at(
+    stored: Json, where: tuple[str | int, ...], change: dict[str, Json]
+) -> Json:
+    changed = copy_json(stored)
+    held, node = changed, DS
+    for step in where:
+        if isinstance(step, int):
+            assert isinstance(held, list)
+            (listed,) = [v for v in node_variants(node) if isinstance(v, List)]
+            held, node = held[step], listed.item
+        else:
+            assert is_dict(held)
+            found = [f for o in node_objects(node) if (f := o.by_key(step))]
+            held, node = held[found[0].wire], found[0].node
+    assert is_dict(held)
+    for key, value in change.items():
+        found = [f for o in node_objects(node) if (f := o.by_key(key))]
+        held[found[0].wire] = copy_json(value)
+    return changed
+
+
 @pytest.mark.parametrize("layer", ["edge", "profile"])
 @pytest.mark.parametrize("marker", MARKERS)
 def test_an_export_holds_no_marker(marker: str, layer: Layer) -> None:
-    stored, _, _, where = _markers(layer)[marker]
-    exported = named(DS, stored, Scope(layer=layer, module="deviceSettings"))
-    held = _exported_at(exported, where)
-    assert is_dict(held)
-    assert "override" not in held
+    held, _, change, where = _markers(layer)[marker]
+    scope = Scope(layer=layer, module="deviceSettings")
+    stating = [
+        exported
+        for stored in (held, _changed_at(held, where, change))
+        if _states(exported := named(DS, stored, scope), where)
+    ]
+    assert stating or not _writable_at(where, layer)
+    for exported in stating:
+        found = _exported_at(exported, where)
+        assert is_dict(found)
+        assert "override" not in found
 
 
 SELECTOR_AT: Final[dict[str, tuple[str | int, ...]]] = {
