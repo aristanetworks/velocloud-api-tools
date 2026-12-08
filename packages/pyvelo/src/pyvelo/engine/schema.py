@@ -850,7 +850,10 @@ _MARKER_READERS: tuple[_Reader, ...] = (
         lambda m: RefRow(m.default, row_only=True, match_item=m.match_item),
     ),
     _marker(markers.get_hub_role, lambda m: ENGINE_HUB_ROLES[m.role]),
-    _marker(markers.get_resolvable, lambda m: Names(m.identity_type, m.attribute)),
+    _marker(
+        markers.get_resolvable,
+        lambda m: Names(m.identity_type, m.attribute, m.exported_by_name),
+    ),
     _marker(markers.get_name_of, lambda m: Names(m, None)),
 )
 

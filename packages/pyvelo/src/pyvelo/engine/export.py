@@ -1,7 +1,6 @@
 from dataclasses import dataclass, replace
 from typing import cast
 
-from pyvelo.core.identity import ApplicationIdentity
 from pyvelo.engine import choices, layers
 from pyvelo.engine.annotations import NewItemId
 from pyvelo.engine.derive import with_row_values
@@ -54,8 +53,6 @@ from pyvelo.engine.schema import (
 )
 from pyvelo.engine.secrets import masked
 from pyvelo.engine.templates import switch_path, template_of
-
-_NAMED_IN_EXPORTS = frozenset({ApplicationIdentity})
 
 type _Held = tuple[frozenset[Path], frozenset[Path]]
 
@@ -315,10 +312,9 @@ def _named_object(within: _Within, walk: _Walk, held: _Held) -> Json:
 
 
 def _scalar(place: Place, value: Json, names: NameLookup | None) -> Json:
-    field = place.field
-    found = names_of(field)
-    if field is not None and found is not None and found.identity in _NAMED_IN_EXPORTS:
-        text = name_of(field, value, names)
+    found = names_of(place.field)
+    if place.field is not None and found is not None and found.exported_by_name:
+        text = name_of(place.field, value, names)
         if text is not None:
             return text
     return copy_json(value)

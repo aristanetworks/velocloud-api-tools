@@ -306,6 +306,7 @@ class AlsoChanges:
 class Names:
     identity: type
     attribute: str | None
+    exported_by_name: bool = False
 
 
 type Annotation = (

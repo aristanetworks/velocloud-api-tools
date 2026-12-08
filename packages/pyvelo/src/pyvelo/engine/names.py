@@ -236,8 +236,8 @@ def name_of(field: Field, value: Json, names: NameLookup | None) -> str | None:
         return None
 
     def read(identity: object) -> object:
-        found: object = getattr(identity, attribute)
-        return found
+        read_value: object = getattr(identity, attribute)
+        return read_value
 
     try:
         identity = names.lookup_by(found.identity, read, held)

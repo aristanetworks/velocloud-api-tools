@@ -1,4 +1,5 @@
 import copy
+import json
 import random
 from collections.abc import Iterator
 from dataclasses import replace
@@ -778,10 +779,15 @@ def _complete_of(root: Object, s: Json, scope: Scope) -> dict[str, Json]:
 
 @PROPERTY_SETTINGS
 @given(cases_of_one(), st.sampled_from((LAW_NAMES, None)))
-def test_c10_the_export_plans_nothing(case: OneCase, names: StubLookup | None) -> None:
+def test_c10_the_export_plans_nothing(
+    case: OneCase, export_names: StubLookup | None
+) -> None:
     root, ctx, s = case
     ctx = replace(ctx, names=LAW_NAMES)
-    reading = read_document(root, named(root, s, ctx.scope, names=names), s, ctx=ctx)
+    exported = named(root, s, ctx.scope, names=export_names)
+    if '"application_id": "' in json.dumps(exported):
+        event("an application exported by name")
+    reading = read_document(root, exported, s, ctx=ctx)
     judged()
     assert plan_edits(root, s, reading, ctx.scope) == ()
 

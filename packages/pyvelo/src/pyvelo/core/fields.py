@@ -475,15 +475,26 @@ class Resolvable[IdentityT]:
     marker is built: it must read exactly one field of *identity_type* and
     return it, as in ``lambda i: i.segment_id``. That field's name is kept as
     ``attribute``. ``apply_vco_markers`` then refuses, at class creation, a
-    field whose type cannot hold what the accessor returns.
+    field whose type cannot hold what the accessor returns. *exported_by_name*
+    makes an export write the identity's name where it reads back to the ID.
     """
 
-    __slots__: ClassVar[tuple[str, ...]] = ("accessor", "attribute", "identity_type")
+    __slots__: ClassVar[tuple[str, ...]] = (
+        "accessor",
+        "attribute",
+        "exported_by_name",
+        "identity_type",
+    )
 
     def __init__(
-        self, identity_type: type[IdentityT], accessor: Callable[[IdentityT], object]
+        self,
+        identity_type: type[IdentityT],
+        accessor: Callable[[IdentityT], object],
+        *,
+        exported_by_name: bool = False,
     ) -> None:
         """Probe *accessor* for the one field it reads, kept as ``attribute``."""
+        self.exported_by_name: bool = exported_by_name
         self.identity_type: type[IdentityT] = identity_type
         self.accessor: Callable[[IdentityT], object] = accessor
         self.attribute: str = _probe_accessor(identity_type, accessor)
@@ -817,6 +828,7 @@ class _ProcessedResolvable:
     identity_type: type[object]
     accessor: Callable[[Any], object]
     attribute: str
+    exported_by_name: bool = False
 
 
 @dataclass(frozen=True)
@@ -1052,6 +1064,7 @@ def _process_identity_marker(
                 identity_type=resolvable.identity_type,
                 accessor=resolvable.accessor,
                 attribute=resolvable.attribute,
+                exported_by_name=resolvable.exported_by_name,
             )
         )
         already.add(_ProcessedResolvable)

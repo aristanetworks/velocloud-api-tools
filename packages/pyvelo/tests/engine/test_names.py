@@ -23,6 +23,8 @@ from pyvelo.engine.names import (
 from pyvelo.engine.schema import schema_of
 from ui_bases import ui_profile
 
+from .generate import KNOWN_APPLICATION_IDS
+
 SEGMENT = schema_of(SegmentMetadata)
 HUB = schema_of(VpnHub)
 GLOBAL = SegmentIdentity(
@@ -122,8 +124,8 @@ LAW_NAMES = StubLookup(
     GUEST,
     HUB_ONE,
     *_base_segments(),
-    ApplicationIdentity("Skype", 767),
-    ApplicationIdentity("Zoom", 768),
+    ApplicationIdentity("Skype", KNOWN_APPLICATION_IDS[0]),
+    ApplicationIdentity("Zoom", KNOWN_APPLICATION_IDS[1]),
     tables={
         SegmentIdentity: StubTable(),
         HubIdentity: StubTable(),

@@ -9,6 +9,7 @@ from pyvelo.engine.annotations import (
     Check,
     FixedList,
     MostItems,
+    Names,
     OnlyOnGlobalSegment,
     Provides,
     RefersTo,
@@ -87,6 +88,7 @@ SELECTOR_SETS: Final = frozenset(
     {"interface", "vlan", "icmp_probe", "loopback", "source_interface"}
 )
 VLAN_IDS: Final = range(1, 4095)
+KNOWN_APPLICATION_IDS: Final = (767, 768)
 BUILT: tuple[type, ...] = (
     RefersTo,
     Provides,
@@ -302,6 +304,14 @@ class Gen:
             return None
         rest = Want(force=tuple(p for p in below if p))
         found = self.counted(f, self.value(f.node, depth + 1, rest), depth)
+        named = f.annotation(Names)
+        if (
+            named is not None
+            and named.exported_by_name
+            and isinstance(found, int)
+            and chance(self.rng, 0.3)
+        ):
+            return pick(self.rng, KNOWN_APPLICATION_IDS)
         if found == "" and (f.wire == RULE_ID or any(not p for p in below)):
             return text(self.rng, named=True)
         return found
