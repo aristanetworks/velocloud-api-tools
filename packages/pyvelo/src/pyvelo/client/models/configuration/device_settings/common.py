@@ -6,7 +6,7 @@ types, the Edge model names, and the ref names of ``ProviderRef``.
 
 from typing import Annotated, Literal
 
-from pydantic import MISSING, AfterValidator, Field
+from pydantic import MISSING, AfterValidator, Field, Strict
 
 from pyvelo.core import Alias, Positional, VcoModel
 from pyvelo.core.fields import DefaultingScalar, DottedQuad, KeyField
@@ -45,7 +45,9 @@ def _area_number(area: int | str) -> int | str:
     return area
 
 
-OspfAreaId = Annotated[int | DottedQuad, AfterValidator(_area_number)]
+OspfAreaId = Annotated[
+    Annotated[int, Strict()] | DottedQuad, AfterValidator(_area_number)
+]
 
 LanSideNatRuleType = Literal["source", "destination"]
 

@@ -98,7 +98,7 @@ class OspfRoute(VcoModel):
 def _normalize_ospf_area(v: Any) -> Any:
     if v in ("", "0", 0, [], [0]):
         return [0]
-    if isinstance(v, (int, str)):
+    if isinstance(v, (int, float, str)):
         return [v]
     return v
 

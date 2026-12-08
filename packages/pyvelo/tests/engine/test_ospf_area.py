@@ -212,7 +212,22 @@ def test_an_area_id_stated_as_numeric_text_reads_as_the_number(
 
 
 @pytest.mark.parametrize(
-    "area", ["x", -1, 2**32, "1.2.3", "0.0.0.05", "256.0.0.1", "0.0.0.1 "]
+    "area",
+    [
+        "x",
+        -1,
+        2**32,
+        "1.2.3",
+        "0.0.0.05",
+        "256.0.0.1",
+        "0.0.0.1 ",
+        " 34",
+        "34 ",
+        "+34",
+        "034",
+        "1_000",
+        3.0,
+    ],
 )
 @pytest.mark.parametrize("place", range(5))
 def test_an_area_id_neither_a_number_nor_a_dotted_quad_is_refused(
@@ -254,3 +269,14 @@ def test_an_area_id_stored_as_a_number_a_dotted_quad_or_other_text_needs_no_repa
     scope: Scope, area: Json
 ) -> None:
     assert _text_repairs(_held(scope, area), scope) == []
+
+
+def test_a_bare_area_stored_as_numeric_text_is_repaired_to_the_number() -> None:
+    stored: Json = {
+        "routedInterfaces": [{"name": "GE3", "ospf": {"enabled": True, "area": "34"}}]
+    }
+    (found,) = _text_repairs(stored, EDGE)
+    assert (found.path, found.reason) == (ROUTED_AREA, {"text": "34"})
+    fixed = target(DEVICE, repair_document(DEVICE, [found]), stored, ctx=Context(EDGE))
+    assert _at(fixed, LIST_AREA) == 34
+    assert _text_repairs(fixed, EDGE) == []
