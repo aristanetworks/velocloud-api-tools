@@ -41,10 +41,10 @@ RADIO: Final[Json] = {
     ],
 }
 DHCP: Final[Json] = {
-    "baseDhcpAddr": 13,
+    "baseDhcpAddr": "",
     "enabled": False,
     "leaseTimeSeconds": 3600,
-    "numDhcpAddr": 10,
+    "numDhcpAddr": 0,
     "options": [],
     "staticReserved": 10,
 }

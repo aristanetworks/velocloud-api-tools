@@ -294,11 +294,11 @@ class RoutedInterfaceDhcpServer(VcoModel):
         int | Literal[""],
         Alias("baseDhcpAddr"),
         WireOmit.PROFILE,
-        rules.Default(13, ON_EDGE),
-    ] = 13
+        rules.Default("", ON_EDGE),
+    ] = ""
     enabled: Annotated[
-        bool, WireOmit.PROFILE, rules.Default(json=True, layers=ON_EDGE)
-    ] = True
+        bool, WireOmit.PROFILE, rules.Default(json=False, layers=ON_EDGE)
+    ] = False
     lease_time_seconds: Annotated[
         int, WireOmit.PROFILE, rules.Default(3600, ON_EDGE)
     ] = 3600
@@ -307,8 +307,8 @@ class RoutedInterfaceDhcpServer(VcoModel):
         Alias("numDhcpAddr"),
         NoneIsZero,
         WireOmit.PROFILE,
-        rules.Default(10, ON_EDGE),
-    ] = 10
+        rules.Default(0, ON_EDGE),
+    ] = 0
     options: Annotated[
         list[DhcpServerOption] | None,
         WireOmit.PROFILE,
@@ -384,10 +384,10 @@ class RoutedInterfaceBase(VcoModel):
         WireOmit.PROFILE,
         rules.Default(
             {
-                "baseDhcpAddr": 13,
+                "baseDhcpAddr": "",
                 "enabled": False,
                 "leaseTimeSeconds": 3600,
-                "numDhcpAddr": 10,
+                "numDhcpAddr": 0,
                 "options": [],
                 "staticReserved": 10,
             },

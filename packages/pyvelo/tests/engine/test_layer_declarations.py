@@ -200,10 +200,10 @@ EDGE_ONLY = Layering("edge_only")
 PRESENCE_WINS = Layering("inheritable", Flag("override", presence_wins=True))
 INHERIT_REMOVES = Layering("inheritable", Flag("override", inherit_removes=True))
 V4_DHCP_EDGE = {
-    "baseDhcpAddr": 13,
+    "baseDhcpAddr": "",
     "enabled": False,
     "leaseTimeSeconds": 3600,
-    "numDhcpAddr": 10,
+    "numDhcpAddr": 0,
     "options": [],
     "staticReserved": 10,
 }
@@ -265,10 +265,10 @@ def _routed(table: Table) -> None:
         table[v6, attr] = [_default(value, ON_EDGE)]
     v4 = "routed_interface.RoutedInterfaceDhcpServer"
     for attr, value in (
-        ("base_dhcp_address", 13),
-        ("enabled", True),
+        ("base_dhcp_address", ""),
+        ("enabled", False),
         ("lease_time_seconds", 3600),
-        ("dhcp_address_count", 10),
+        ("dhcp_address_count", 0),
         ("options", []),
         ("static_reserved", 10),
     ):
