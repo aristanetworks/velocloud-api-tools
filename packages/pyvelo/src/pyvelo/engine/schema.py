@@ -665,6 +665,14 @@ ENGINE_CHECKS: Mapping[tuple[type[BaseModel], str], tuple[Check, ...]] = (
                     layer="profile",
                 ),
             ),
+            (DeviceSegment, "edge_direct"): (
+                Check(
+                    checks.edge_direct_bgp_needs_segment_bgp.__name__,
+                    checks.edge_direct_bgp_needs_segment_bgp,
+                    holder=True,
+                    layer="edge",
+                ),
+            ),
             (DeviceSettingsData, "models"): tuple(
                 Check(fn.__name__, fn)
                 for fn in (checks.models_block_known, checks.models_block_ports)

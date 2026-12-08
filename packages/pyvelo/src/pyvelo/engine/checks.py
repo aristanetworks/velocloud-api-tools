@@ -245,6 +245,28 @@ def edge_direct_off_with_providers(edge_direct: Json) -> Broken:
     return (("edge_direct_off_with_providers", {}),)
 
 
+def _neighbours(value: Json | None) -> list[Json]:
+    return [n for n in (value if is_list(value) else [value]) if is_dict(n) and n]
+
+
+def edge_direct_bgp_needs_segment_bgp(segment: Json) -> Broken:
+    if _held(segment, "bgp") is not None:
+        return ()
+    sites = (
+        _held(site, "data", tunnel, "bgpNeighbor")
+        for provider in _items(_held(segment, "edgeDirect", "providers"))
+        for site in _items(_held(provider, "sites"))
+        for tunnel in ("primaryTunnel", "backupTunnel")
+    )
+    if not any(_neighbours(found) for found in sites):
+        return ()
+    why = (
+        "an edge-direct BGP neighbour uses this segment's BGP filters, so the edge "
+        "must override segment BGP first: state the segment's bgp on this edge"
+    )
+    return (("edge_direct_bgp_needs_segment_bgp", {"why": why}),)
+
+
 def edge_direct_removed(stored: Json, end: Json) -> tuple[tuple[int, str, str], ...]:
     """Each NSD via edge a profile's *end* drops from a segment it ran in *stored*."""
     ended = {_segment_key(s): s for s in _items(_held(end, "segments"))}

@@ -488,6 +488,9 @@ CHECKS_NO_DECLARATION_FITS: Final = {
     "lan_management_needs_ipv4": "active management depends on its address and prefix",
     "netflow_enabled_needs_collector": "non-empty condition",
     "edge_direct_off_with_providers": "non-empty condition; one layer",
+    "edge_direct_bgp_needs_segment_bgp": (
+        "neighbours nested in sites, against a sibling section's presence; one layer"
+    ),
     "interconnect_needs_hub_and_no_dynamic": "three fields across two objects",
     "bgp_filter_family": (
         "a relation across a filter's rules and the neighbours naming it"
