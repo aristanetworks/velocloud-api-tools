@@ -38,6 +38,7 @@ from .common import (
     IPv4AddressingType,
     IPv6AddressingType,
     MulticastConfiguration,
+    OspfAreaId,
     OspfMode,
     OspfRouteAction,
     PrefixDelegation,
@@ -103,7 +104,7 @@ def _normalize_ospf_area(v: Any) -> Any:
 
 
 OspfAreaV4 = Annotated[
-    list[int | str],
+    list[OspfAreaId],
     BeforeValidator(_normalize_ospf_area),
     rules.Equivalent("_one_area", _normalize_ospf_area, sent_as_stated=True),
     Positional(),
@@ -112,7 +113,7 @@ OspfAreaV4 = Annotated[
     rules.RefersTo("ospf_area", scope="segment", segment_at="segmentId"),
 ]
 OspfAreaV6 = Annotated[
-    list[int | str],
+    list[OspfAreaId],
     BeforeValidator(_normalize_ospf_area),
     rules.Equivalent("_one_area", _normalize_ospf_area, sent_as_stated=True),
     Positional(),

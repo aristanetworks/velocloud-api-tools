@@ -64,6 +64,7 @@ from .common import (
     AdvertiseDefaultRoutesMethod,
     DeviceSettingsRef,
     LanSideNatRuleType,
+    OspfAreaId,
     OspfAreaType,
     OspfExternalRouteType,
     ProviderRef,
@@ -398,7 +399,7 @@ class OspfBgpConfig(VcoModel):
 
 
 class SegmentOspfArea(VcoModel):
-    id_: Annotated[int | str, Alias("id")]
+    id_: Annotated[OspfAreaId, Alias("id")]
     name: Annotated[str, DefaultingScalar(str, default="")] = ""
     type_: Annotated[OspfAreaType, Alias("type")] = "normal"
 

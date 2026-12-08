@@ -613,6 +613,8 @@ def _takes_bool(node: Node) -> bool:
 
 
 def _typed(node: Node, text: str) -> Json:
+    if isinstance(node, List) and isinstance(node.item, Scalar):
+        node = node.item
     if not all(isinstance(v, Scalar) for v in node_variants(node)):
         return text
     typed = typed_text(text, node)
@@ -1771,6 +1773,8 @@ class Reader:
     def scalar(self, here: Place, value: Json, named: Field | None) -> Json:
         if isinstance(value, bool) and not _takes_bool(here.node):
             raise DocumentError(here.path, "invalid", {"type": "bool_as_number"})
+        if isinstance(value, str):
+            value = _typed(here.node, value)
         if named is None or not isinstance(value, str):
             return copy_json(value)
         item = replace(named, node=here.node)

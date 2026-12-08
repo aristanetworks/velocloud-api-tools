@@ -2060,7 +2060,7 @@ def composed_edges(draw: st.DrawFn, *, local_ntp: bool | None = None) -> Compose
     )
     global_segment, guest = segment_descriptors(draw(st.randoms()), 1)
     vlan = draw(st.integers(2, 4094))
-    area = draw(st.integers(1, 255))
+    area = draw(st.integers(1, 255) | st.ip_addresses(v=4).map(str))
     local = f"192.0.2.{draw(st.integers(2, 200))}"
     network = {
         "name": "branch",

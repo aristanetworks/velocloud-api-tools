@@ -6,10 +6,10 @@ types, the Edge model names, and the ref names of ``ProviderRef``.
 
 from typing import Annotated, Literal
 
-from pydantic import MISSING, Field
+from pydantic import MISSING, AfterValidator, Field
 
 from pyvelo.core import Alias, Positional, VcoModel
-from pyvelo.core.fields import DefaultingScalar, KeyField
+from pyvelo.core.fields import DefaultingScalar, DottedQuad, KeyField
 from pyvelo.engine import annotations as rules
 
 ON_EDGE: tuple[rules.LayerName, ...] = ("edge", "composed")
@@ -36,6 +36,16 @@ AdvertiseDefaultRoutes = Literal["OE1", "OE2", "NONE"]
 AdvertiseDefaultRoutesMethod = Literal["ALWAYS", "CONDITIONAL", "NONE"]
 OspfExternalRouteType = Literal["E1", "E2"]
 OspfAreaType = Literal["normal"]
+OSPF_AREA_MOST: int = 2**32 - 1
+
+
+def _area_number(area: int | str) -> int | str:
+    if isinstance(area, int) and not 0 <= area <= OSPF_AREA_MOST:
+        raise ValueError(f"an OSPF area number is from 0 to {OSPF_AREA_MOST}")
+    return area
+
+
+OspfAreaId = Annotated[int | DottedQuad, AfterValidator(_area_number)]
 
 LanSideNatRuleType = Literal["source", "destination"]
 

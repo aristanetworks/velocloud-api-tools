@@ -1,3 +1,4 @@
+import ipaddress
 import json
 import math
 import re
@@ -7,6 +8,7 @@ from enum import Enum
 from functools import cache
 from typing import Literal, cast, get_args, get_origin
 
+from pyvelo.core import DottedQuad
 from pyvelo.engine.annotations import Equivalent
 from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict, is_list, same_json
 from pyvelo.engine.schema import (
@@ -170,7 +172,17 @@ def _fits(tp: object, value: Json) -> bool:
         )
     if tp is uuid.UUID:
         return isinstance(value, str) and _is_uuid(value)
+    if tp is DottedQuad:
+        return isinstance(value, str) and _is_dotted_quad(value)
     return isinstance(value, str)
+
+
+def _is_dotted_quad(text: str) -> bool:
+    try:
+        _ = ipaddress.IPv4Address(text)
+    except ValueError:
+        return False
+    return True
 
 
 def _is_uuid(text: str) -> bool:

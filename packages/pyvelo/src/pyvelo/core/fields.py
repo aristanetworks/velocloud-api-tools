@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 import difflib
+import ipaddress
 from dataclasses import KW_ONLY, dataclass, field
 from enum import Enum, StrEnum
 from types import UnionType
@@ -39,12 +40,12 @@ from pydantic import (
     ValidationError,
     ValidationInfo,
 )
+from pydantic_core import CoreSchema, core_schema
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from pydantic.fields import FieldInfo
-    from pydantic_core import CoreSchema
 
 
 class ConfigContext(StrEnum):
@@ -366,6 +367,29 @@ else:
             from .layers import Kind, carrier  # noqa: PLC0415 (layers imports this module)
 
             return carrier(Kind.PROFILE_ONLY, item)
+
+
+def _dotted_quad(text: str) -> str:
+    try:
+        _ = ipaddress.IPv4Address(text)
+    except ValueError:
+        raise ValueError("not four dotted numbers from 0 to 255") from None
+    return text
+
+
+class DottedQuad(str):
+    """Text of four dotted decimal numbers from 0 to 255, such as ``0.0.0.1``."""
+
+    __slots__: ClassVar[tuple[str, ...]] = ()
+
+    @classmethod
+    def __get_pydantic_core_schema__(
+        cls, source_type: Any, handler: GetCoreSchemaHandler
+    ) -> CoreSchema:
+        """Validate text as a dotted quad and hold it as plain text."""
+        return core_schema.no_info_after_validator_function(
+            _dotted_quad, core_schema.str_schema()
+        )
 
 
 class OptionalPath(str):

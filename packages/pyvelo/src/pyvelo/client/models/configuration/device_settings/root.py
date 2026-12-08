@@ -36,6 +36,7 @@ from .common import (
     ON_EDGE,
     ON_PROFILE,
     DeviceSettingsRef,
+    OspfAreaId,
     RadioBand,
     RadioMode,
     SnmpV3AuthenticationAlgorithm,
@@ -125,7 +126,7 @@ class EdgeBfdSettings(VcoModel):
 class LoopbackOspf(VcoModel):
     enabled: bool = False
     area: Annotated[
-        list[int | str],
+        list[OspfAreaId],
         rules.UsedOnlyWhen("enabled", (True,)),
         rules.MostItems(1, least=1),
         rules.RefersTo("ospf_area", scope="segment", segment_at="segmentId"),
@@ -134,7 +135,7 @@ class LoopbackOspf(VcoModel):
 
 class LoopbackOspfV6(LoopbackOspf):
     area: Annotated[
-        list[int | str],
+        list[OspfAreaId],
         rules.UsedOnlyWhen("enabled", (True,)),
         rules.MostItems(1, least=1),
         rules.RefersTo("ospf6_area", scope="segment", segment_at="segmentId"),

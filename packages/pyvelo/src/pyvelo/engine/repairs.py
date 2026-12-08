@@ -27,6 +27,7 @@ from pyvelo.engine.owned import AnyItem, PatternStep, nest
 from pyvelo.engine.pairing import ListKeys, place_at, read_attr, typed_text, value_at
 from pyvelo.engine.paths import (
     AtStep,
+    EntryStep,
     FieldStep,
     ItemStep,
     Path,
@@ -90,9 +91,22 @@ MISSING_ITEMS: Final[tuple[Declared, ...]] = (
     Declared("QOS", "profile", "segments[*].defaults", TEMPLATE_FILE),
 )
 
-NUMBERS_AS_TEXT: Final[tuple[tuple[str, str, str], ...]] = (
-    ("deviceSettings", "routedInterfaces", "addressing.cidrPrefix"),
-    ("deviceSettings", "routedInterfaces", "v6Detail.addressing.cidrPrefix"),
+_INTERFACE_AREAS: Final = ("ospf.area", "v6Detail.ospf.area")
+_ROUTED_AREAS: Final = tuple(
+    f"{routed}.{area}"
+    for routed in ("routedInterfaces[*]", "routedInterfaces[*].subinterfaces[*]")
+    for area in _INTERFACE_AREAS
+)
+
+NUMBERS_AS_TEXT: Final[tuple[tuple[str, str], ...]] = (
+    ("deviceSettings", "routedInterfaces[*].addressing.cidrPrefix"),
+    ("deviceSettings", "routedInterfaces[*].v6Detail.addressing.cidrPrefix"),
+    ("deviceSettings", "segments[*].ospf.areas[*].id"),
+    ("deviceSettings", "segments[*].ospf.v6Detail.areas[*].id"),
+    *(("deviceSettings", place) for place in _ROUTED_AREAS),
+    *(("deviceSettings", f"models[*].{place}") for place in _ROUTED_AREAS),
+    *(("deviceSettings", f"loopbackInterfaces[*].{a}") for a in _INTERFACE_AREAS),
+    *(("deviceSettings", f"lan.networks[*].{a}") for a in _INTERFACE_AREAS),
 )
 
 type RepairKind = Literal[
@@ -401,6 +415,10 @@ class _Walk:
                 at = item_place(chosen, AtStep(index))
                 step = functools.partial(keyed.step, index)
                 self.descend(at, item, ahead[1:], (*trail, step))
+        elif isinstance(chosen.node, Map) and is_dict(value):
+            for key, entry in value.items():
+                at = entry_place(chosen, key)
+                self.descend(at, entry, ahead[1:], (*trail, EntryStep(key)))
 
     def field(
         self,
@@ -552,24 +570,45 @@ def _missing_items(
     return found
 
 
+def _number_of(node: Node, value: Json) -> int | None:
+    if not isinstance(value, str):
+        return None
+    number = typed_text(value, node)
+    return number if type(number) is int else None
+
+
+def _pattern_steps(text: str) -> tuple[PatternStep, ...]:
+    found: list[PatternStep] = []
+    for part in _steps(text):
+        wire, star, _ = part.partition("[*]")
+        found.append(FieldStep(wire))
+        if star:
+            found.append(AnyItem())
+    return tuple(found)
+
+
 def _numbers_as_text(root: Object, stored: Json, scope: Scope) -> list[Repair]:
     found: list[Repair] = []
 
     def at(place: Place, value: Json, trail: _Trail) -> None:
-        if not isinstance(value, str):
-            return
-        number = typed_text(value, place.node)
-        if isinstance(number, int) and not isinstance(number, bool):
+        texts: list[Json] = []
+        fixed: Json = None
+        reason: Json = None
+        if isinstance(place.node, List) and is_list(value):
+            numbers = [_number_of(place.node.item, item) for item in value]
+            texts = [v for v, n in zip(value, numbers, strict=True) if n is not None]
+            fixed = [v if n is None else n for v, n in zip(value, numbers, strict=True)]
+            reason = {"text": texts}
+        elif (fixed := _number_of(place.node, value)) is not None:
+            texts, reason = [value], {"text": value}
+        if texts:
             path = Path(tuple(s() if callable(s) else s for s in trail))
-            reason: Json = {"text": value}
-            found.append(Repair(path, "number_as_text", reason, nest(path, number)))
+            found.append(Repair(path, "number_as_text", reason, nest(path, fixed)))
 
     walk = _Walk(scope, None, at)
-    for module, place, below in NUMBERS_AS_TEXT:
+    for module, place in NUMBERS_AS_TEXT:
         if module == scope.module:
-            fields = tuple(FieldStep(wire) for wire in _steps(below))
-            ahead = (*pattern(module, place).steps, AnyItem(), *fields)
-            walk.descend(root_place(root), stored, ahead, ())
+            walk.descend(root_place(root), stored, _pattern_steps(place), ())
     return found
 
 

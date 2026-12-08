@@ -155,26 +155,31 @@ def _some[T](rng: Chooser, items: list[T], most: int | None = None) -> list[T]:
     return [pool.pop(rng.randrange(len(pool))) for _ in range(size)]
 
 
+type Area = int | str
+
+_AREAS: Final[list[Area]] = [*range(40), *(f"0.0.{n}.{n}" for n in range(1, 21))]
+
+
 @dataclass(frozen=True, slots=True)
 class _Plan:
     segments: tuple[Raw, ...]
-    areas: dict[int, list[int]]
-    areas_v6: dict[int, list[int]]
+    areas: dict[int, list[Area]]
+    areas_v6: dict[int, list[Area]]
     vlans: dict[int, int]
 
 
-def _numbers(held: Json) -> list[int]:
+def _numbers(held: Json) -> list[Area]:
     return [
         found
         for a in (held if is_list(held) else [])
-        if is_dict(a) and isinstance(found := a.get("id"), int)
+        if is_dict(a) and isinstance(found := a.get("id"), int | str)
     ]
 
 
 def _plan_of(profile: Raw) -> _Plan:
     segments = cast("list[Raw]", profile["segments"])
-    areas: dict[int, list[int]] = {}
-    areas_v6: dict[int, list[int]] = {}
+    areas: dict[int, list[Area]] = {}
+    areas_v6: dict[int, list[Area]] = {}
     for entry in segments:
         number = cast("int", cast("Raw", entry["segment"])["segmentId"])
         ospf = entry.get("ospf")
@@ -222,8 +227,8 @@ def _new_plan(rng: Chooser, count: int, base: Raw | None = None) -> _Plan:
         if base is None
         else _base_descriptors(rng, count, base)
     )
-    areas: dict[int, list[int]] = {}
-    areas_v6: dict[int, list[int]] = {}
+    areas: dict[int, list[Area]] = {}
+    areas_v6: dict[int, list[Area]] = {}
     vlans: dict[int, int] = {}
     if base is not None:
         for network in cast("list[Raw]", cast("Raw", base["lan"]).get("networks", [])):
@@ -231,8 +236,8 @@ def _new_plan(rng: Chooser, count: int, base: Raw | None = None) -> _Plan:
     free = [v for v in range(1, 4095) if v not in vlans]
     for descriptor in segments:
         number = cast("int", descriptor["segmentId"])
-        areas[number] = _some(rng, list(range(40)), 3) if chance(rng, 0.5) else []
-        areas_v6[number] = _some(rng, list(range(40)), 2) if chance(rng, 0.2) else []
+        areas[number] = _some(rng, _AREAS, 3) if chance(rng, 0.5) else []
+        areas_v6[number] = _some(rng, _AREAS, 2) if chance(rng, 0.2) else []
         for _ in range(rng.randrange(0, 4)):
             vlans[free.pop(rng.randrange(len(free)))] = number
     return _Plan(segments, areas, areas_v6, vlans)

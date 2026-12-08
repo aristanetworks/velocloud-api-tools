@@ -32,6 +32,7 @@ from .common import (
     InterfaceL2,
     IPv6AddressingType,
     MulticastConfiguration,
+    OspfAreaId,
     RadiusAuthentication,
 )
 
@@ -182,7 +183,7 @@ class LanOspf(VcoModel):
     override: Annotated[bool, rules.LayerFlag(shown=False)] = True
     passive_interface: Annotated[bool, Lenient(_none_empty_str_to_true)] = True
     area: Annotated[
-        int | str,
+        OspfAreaId | Literal[""],
         rules.UsedOnlyWhen("enabled", (True,)),
         rules.RefersTo("ospf_area", scope="segment", segment_at="segmentId"),
     ] = ""
@@ -191,7 +192,7 @@ class LanOspf(VcoModel):
 class LanOspfV6(LanOspf):
     override: Annotated[bool, NoneIsFalse, rules.LayerFlag(shown=False)] = True
     area: Annotated[
-        int | str,
+        OspfAreaId | Literal[""],
         rules.UsedOnlyWhen("enabled", (True,)),
         rules.RefersTo("ospf6_area", scope="segment", segment_at="segmentId"),
     ] = ""

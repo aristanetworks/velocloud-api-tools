@@ -346,13 +346,22 @@ def test_a_static_route_can_omit_its_interface_for_a_gateway_on_the_segment(
     assert ("static_route_interface_needed" in _composed_findings(settings)) is broken
 
 
-@pytest.mark.parametrize(("area", "broken"), [(1, False), (2, True)])
+@pytest.mark.parametrize(
+    ("defined", "area", "broken"),
+    [
+        (1, 1, False),
+        (1, 2, True),
+        ("0.0.0.1", "0.0.0.1", False),
+        ("0.0.0.1", 1, True),
+        (1, "0.0.0.1", True),
+    ],
+)
 def test_an_interface_ospf_area_must_be_in_its_segment(
-    area: int, *, broken: bool
+    defined: Json, area: Json, *, broken: bool
 ) -> None:
     settings = _settings(
         routedInterfaces=[_routed(segmentId=0, ospf={"enabled": True, "area": [area]})],
-        segments=[_segment(ospf={"areas": [{"id": 1}]})],
+        segments=[_segment(ospf={"areas": [{"id": defined}]})],
     )
     assert ("ospf_area_known" in _composed_findings(settings)) is broken
 

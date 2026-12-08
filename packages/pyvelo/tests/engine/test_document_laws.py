@@ -43,8 +43,8 @@ from pyvelo.engine.json import (
 from pyvelo.engine.normalize import (
     default_of,
     fixed_record,
-    is_dead,
     holds_default,
+    is_dead,
     is_owned,
     new_item_id_field,
 )
