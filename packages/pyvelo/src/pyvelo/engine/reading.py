@@ -2053,9 +2053,41 @@ class Reader:
             item,
             functools.partial(self.built, at, body, profile, text, whole=False),
         )
-        for chain in (*owned, *alt_fields(here, item)):
+        kept = self.left_out_attributes(at, body, item)
+        for chain in (*owned, *alt_fields(here, item), *kept):
             value = _restored(value, item, chain)
         return value
+
+    def left_out_attributes(
+        self, at: Place, body: Statement | Absent, item: Json
+    ) -> list[tuple[Field, ...]]:
+        """The named attributes without a default value that *body* leaves out."""
+        place = place_variant(at, item)
+        if place is None or not isinstance(place.node, Object) or not is_dict(item):
+            return []
+        stated = (
+            {s.field.wire: s.value for s in body.stated if isinstance(s, Stated)}
+            if isinstance(body, Fields)
+            else None
+        )
+        if stated is None and not isinstance(body, Absent):
+            return []
+        found: list[tuple[Field, ...]] = []
+        for named in place.node.fields:
+            held = named.held_value(item)
+            if isinstance(held, Absent):
+                continue
+            given: Statement | Absent = (
+                ABSENT if stated is None else stated.get(named.wire, ABSENT)
+            )
+            if is_dict(held):
+                below = self.left_out_attributes(field_place(place, named), given, held)
+                found.extend((named, *chain) for chain in below)
+            elif isinstance(given, Absent) and is_named_attribute(named):
+                default = baseline(place.node, named, ABSENT, self.scope)
+                if default.kind == "value" and default.value is None:
+                    found.append((named,))
+        return found
 
     def owned_chain(self, at: Place, item: Json, chain: tuple[Field, ...]) -> bool:
         place: Place | None = place_variant(at, item)

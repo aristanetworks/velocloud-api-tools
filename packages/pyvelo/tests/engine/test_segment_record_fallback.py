@@ -82,3 +82,16 @@ def test_a_stored_global_segment_with_a_null_logical_id_exports_to_no_change() -
     exported = named(QOS, stored, EDGE_QOS, names=LOOKUP)
     reading = read_document(QOS, exported, stored, ctx=ctx)
     assert plan_edits(QOS, stored, reading, EDGE_QOS) == ()
+
+
+@pytest.mark.parametrize("logical_id", [str(uuid.UUID(int=99)), None])
+def test_a_replaced_stored_segment_row_keeps_its_left_out_logical_id(
+    logical_id: str | None,
+) -> None:
+    stored = _stored(GUEST.logical_id)
+    descriptor = cast("dict[str, Any]", stored)["segments"][0]["segment"]
+    descriptor["segmentLogicalId"] = logical_id
+    document: Json = {"segments": {f'"{GUEST.name}"': {"_op": "replace"}}}
+    reading = read_document(QOS, document, stored, ctx=Context(EDGE_QOS, names=LOOKUP))
+    (row,) = cast("Any", reading.value)["segments"]
+    assert row["segment"]["segmentLogicalId"] == logical_id

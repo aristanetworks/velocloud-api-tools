@@ -2214,6 +2214,33 @@ def test_c8b_a_value_a_later_level_sets_inside_a_list_item_holds() -> None:
     assert c8b_changes(DS, ctx, q, t) == ()
 
 
+def test_c8b_a_later_level_replacing_a_stored_segment_row_holds() -> None:
+    logical = "5f9474bd-85db-46e5-81af-4131d4bc5f6f"
+    descriptor: Json = {
+        "segmentId": 0,
+        "name": "Global Segment",
+        "type": "REGULAR",
+        "segmentLogicalId": logical,
+    }
+    s: Json = {"segments": [{"segment": descriptor, "outbound": []}]}
+    p: Json = {
+        "_form": "complete",
+        "segments": [
+            {
+                "segment": {
+                    "name": "Global Segment",
+                    "type_": "CDE",
+                    "segment_logical_id": logical,
+                }
+            }
+        ],
+    }
+    q: Json = {"segments": {'"Global Segment"': {"_op": "replace"}}}
+    ctx = Context(Scope("edge", "firewall"))
+    t = target(FIREWALL, composed_held(FIREWALL, p, q, ctx=ctx, stored=s), s, ctx=ctx)
+    assert c8b_changes(FIREWALL, ctx, q, t) == ()
+
+
 def test_c8b_a_new_edge_segment_s_cos_mapping_with_no_profile_refuses_alike() -> None:
     s: Json = {"segments": [{"segment": {"name": "1"}, "cosMapping": {}}]}
     p: Json = {"_form": "complete"}
