@@ -362,6 +362,12 @@ def _fill(
     return identity
 
 
+def is_named_attribute(named: Field) -> bool:
+    """Whether *named* holds an attribute of the record its object names."""
+    found = names_of(named)
+    return found is not None and found.attribute is not None
+
+
 def named_attribute(
     obj: Object, named: Field, item: dict[str, Json], names: NameLookup | None
 ) -> Json | Absent:
