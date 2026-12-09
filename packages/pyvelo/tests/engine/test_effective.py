@@ -961,6 +961,14 @@ def test_a_matched_segment_whose_profile_holds_css_drops_the_edges_css() -> None
     assert found[1]["css"] == {"enabled": True}
 
 
+def test_an_edge_copy_of_hub_interconnect_runs_with_the_profiles_value() -> None:
+    edge = _edge(segments=[_segment(0, hubInterconnect={"enabled": True})])
+    profile = _profile(segments=[_segment(0, hubInterconnect={"enabled": False})])
+    found = _segments(effective(DS, edge, profile, "edge840").value)
+    assert isinstance(found[0], dict)
+    assert found[0]["hubInterconnect"] == {"enabled": False}
+
+
 def test_nat_on_a_matched_pair_is_hoisted_to_nat_rules() -> None:
     edge = _edge(
         segments=[

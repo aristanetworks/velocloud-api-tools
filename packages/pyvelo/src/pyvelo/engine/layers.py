@@ -3,6 +3,7 @@ from collections.abc import Hashable, Iterator, Mapping
 from typing import Literal, NamedTuple, cast
 
 from pyvelo.engine.annotations import (
+    CopiedToEdge,
     Flag,
     LayerFlag,
     Layering,
@@ -190,6 +191,11 @@ def misplaced(field: Field, layer: Layer) -> bool:
     """Whether the field belongs only to the other layer."""
     found = kind(field)
     return (found, layer) in {("edge_only", "profile"), ("profile_only", "edge")}
+
+
+def copied_to_edge(field: Field) -> bool:
+    """Whether an edge copy of *field* is a UI leftover: kept, never run."""
+    return kind(field) == "profile_only" and field.annotation(CopiedToEdge) is not None
 
 
 _PLACED: tuple[LayerKind, ...] = ("edge_only", "profile_only")

@@ -171,6 +171,11 @@ def declared_layer_kind(marker: object) -> Literal["flag"] | LayerKind | None:
 
 
 @dataclass(frozen=True, slots=True)
+class CopiedToEdge:
+    """The UI copies this profile-only value into the edge on every edge save."""
+
+
+@dataclass(frozen=True, slots=True)
 class Member:
     group: str
     anchor: bool = False
@@ -332,6 +337,7 @@ type Annotation = (
     | BelongsTo
     | AddedHolds
     | Layering
+    | CopiedToEdge
     | Member
     | Resolve
     | FixedList
@@ -371,6 +377,7 @@ OWNERS: Mapping[type, str] = {
     BelongsTo: "pyvelo.engine.reading",
     AddedHolds: "pyvelo.engine.reading",
     Layering: "pyvelo.engine.layers",
+    CopiedToEdge: "pyvelo.engine.layers",
     Member: "pyvelo.engine.layers",
     Resolve: "pyvelo.engine.layers",
     FixedList: "pyvelo.engine.validate",

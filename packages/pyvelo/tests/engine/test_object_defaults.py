@@ -4,14 +4,21 @@ import pytest
 from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.engine.configuration import Unit, plan_configuration
 from pyvelo.engine.contracts import plan_row
-from pyvelo.engine.document import Context, plan_edits, read_document, target
+from pyvelo.engine.document import (
+    Context,
+    DocumentError,
+    plan_edits,
+    read_document,
+    target,
+)
 from pyvelo.engine.export import named
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import refusals
-from pyvelo.engine.json import Json, copy_json, is_dict
+from pyvelo.engine.json import Json, copy_json, is_dict, is_list
 from pyvelo.engine.places import Scope
 from pyvelo.engine.repairs import stored_repairs
 from pyvelo.engine.schema import schema_of
+from pyvelo.engine.validate import violations
 
 DS: Final = schema_of(DeviceSettingsData)
 PROFILE: Final = Scope("profile", "deviceSettings")
@@ -258,3 +265,36 @@ def test_a_profile_segment_leaving_out_hub_interconnect_reads_it_disabled() -> N
         "_form": "complete",
         "segments": [{"segment": {"name": "Global Segment"}}],
     }
+
+
+def _hub_interconnect(*, enabled: bool) -> Json:
+    return {"segments": [{"segment": GLOBAL, "hubInterconnect": {"enabled": enabled}}]}
+
+
+def test_an_edge_copy_of_hub_interconnect_is_no_finding_and_no_repair() -> None:
+    stored = _hub_interconnect(enabled=True)
+    profile = _hub_interconnect(enabled=False)
+    assert violations(DS, stored, EDGE, stored=stored) == ()
+    assert stored_repairs(DS, stored, EDGE, profile=profile) == ()
+
+
+def test_an_edge_save_keeps_a_stored_hub_interconnect_copy() -> None:
+    stored = _hub_interconnect(enabled=True)
+    ctx = Context(EDGE, profile=_hub_interconnect(enabled=False))
+    complete: Json = {"_form": "complete", "segments": [{"segment": {"segment_id": 0}}]}
+    assert target(DS, complete, stored, ctx=ctx) == stored
+    assert target(DS, {"segments": {"Global Segment": {}}}, stored, ctx=ctx) == stored
+    exported = named(DS, stored, EDGE)
+    assert is_dict(exported)
+    segments = exported["segments"]
+    assert is_list(segments)
+    assert all(is_dict(s) and "hubInterconnect" not in s for s in segments)
+
+
+def test_an_edge_document_stating_hub_interconnect_is_refused() -> None:
+    stored = _hub_interconnect(enabled=True)
+    copy: Json = {"hubInterconnect": {"enabled": False}}
+    stated: Json = {"segments": {"Global Segment": copy}}
+    with pytest.raises(DocumentError) as raised:
+        read_document(DS, stated, stored, ctx=Context(EDGE))
+    assert raised.value.rule == "layer"

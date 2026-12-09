@@ -124,6 +124,8 @@ def _walk(
         merge = merges.get(field.wire)
         if merge is not None:
             put(out, key, merge(field.node, mine, theirs, here))
+        elif layers.copied_to_edge(field):
+            put(out, key, here.take(theirs))
         elif layers.inherits_here(field, _SCOPE):
             put(out, key, _inherited(field, mine, theirs))
         elif _descends(field) and is_dict(mine):

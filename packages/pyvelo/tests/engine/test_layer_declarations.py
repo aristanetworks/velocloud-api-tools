@@ -14,6 +14,7 @@ from pyvelo.core.fields import (
 from pyvelo.engine.annotations import (
     IPV6_TEXT,
     Annotation,
+    CopiedToEdge,
     Default,
     Equivalent,
     Flag,
@@ -370,6 +371,7 @@ def _segment(table: Table) -> None:
     ]
     table["segment.DeviceSegment", "hub_interconnect"] = [
         Layering("profile_only"),
+        CopiedToEdge(),
         _default({"enabled": False}, ON_PROFILE),
     ]
     table["segment.DeviceSegment", "ospf"] = [Layering("profile_only")]
@@ -472,7 +474,10 @@ def _declared(field: Field) -> list[Annotation]:
     return [
         a
         for a in field.annotations
-        if (isinstance(a, LayerFlag | Layering | Equivalent) and a != IPV6_TEXT)
+        if (
+            isinstance(a, LayerFlag | Layering | CopiedToEdge | Equivalent)
+            and a != IPV6_TEXT
+        )
         or (isinstance(a, NoDefault) and not flagged)
         or (isinstance(a, Default) and a.layers is not None)
     ]

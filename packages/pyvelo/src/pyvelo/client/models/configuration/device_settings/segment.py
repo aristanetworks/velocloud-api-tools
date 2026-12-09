@@ -1249,6 +1249,7 @@ class DeviceSegment(VcoModel):
     hub_interconnect: Annotated[
         SegmentHubInterconnect | MISSING,
         rules.Layering("profile_only"),
+        rules.CopiedToEdge(),
         rules.Default({"enabled": False}, ON_PROFILE),
     ] = MISSING
     handoff_controllers: Annotated[

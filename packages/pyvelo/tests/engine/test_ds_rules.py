@@ -294,14 +294,6 @@ RULES: Final = (
         "edge",
     ),
     RuleCase(
-        "hub_interconnect_on_an_edge",
-        _ds(layer="edge"),
-        _set("segments", 0, "hubInterconnect", value={"enabled": True}),
-        f"{S0}.hubInterconnect",
-        "wrong_layer",
-        "edge",
-    ),
-    RuleCase(
         "routes_on_a_profile",
         _ds(),
         _set("segments", 0, "routes", value={"static": [_static()]}),

@@ -682,6 +682,8 @@ class _Walk:
             return False
         if not layers.misplaced(found, layer):
             return False
+        if layer == "edge" and layers.copied_to_edge(found):
+            return True
         owner = Scope("edge" if layer == "profile" else "profile", self.scope.module)
         if self.judging and not self.plain(place, held, owner):
             self.found.append(Violation(_path(trail), "wrong_layer"))
