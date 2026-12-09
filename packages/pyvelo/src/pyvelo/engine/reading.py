@@ -853,6 +853,20 @@ class _Within:
     profile: Value
 
 
+def _moved_items(
+    dotted: str | None, held: dict[str, Json], read: Mapping[str, _Outcome]
+) -> list[Json]:
+    """The items of the list at *dotted* in the holder as read, else as held."""
+    if dotted is None:
+        return []
+    first, _, rest = dotted.partition(".")
+    above = read.get(first, ABSENT)
+    if not is_dict(above):
+        above = held.get(first, ABSENT)
+    found = layers.wire_value(above, rest) if rest else above
+    return list(found) if is_list(found) else []
+
+
 @dataclass(frozen=True, slots=True)
 class _Slot:
     here: Place
@@ -1237,20 +1251,7 @@ class Reader:
         if self.scope.layer == "edge":
             for group in obj.groups:
                 outcomes.update(self.group(within, group, stated))
-        read: dict[str, _Outcome] = {}
-        self.holders.append((within.held, stated))
-        try:
-            for wire, (named, value) in sorted(
-                stated.items(), key=lambda entry: not names_items(entry[1][0])
-            ):
-                if wire not in outcomes:
-                    read[wire] = self.list_written(
-                        within,
-                        named,
-                        self.field(within, named, value, built=not is_dict(stored)),
-                    )
-        finally:
-            self.holders.pop()
+        read = self.read_stated(within, stated, outcomes, built=not is_dict(stored))
         outcomes.update((wire, read[wire]) for wire in stated if wire in read)
         result = self.assembled(place, obj, stored, outcomes)
         result = self.chosen(place, fields, stored, result)
@@ -1311,17 +1312,50 @@ class Reader:
                 result[named.wire] = (named, parse_at(child, reset, self.scope))
         return result
 
+    def read_stated(
+        self,
+        within: _Within,
+        stated: _Given,
+        outcomes: Mapping[str, _Outcome],
+        *,
+        built: bool,
+    ) -> dict[str, _Outcome]:
+        """Each stated field of *within* not in *outcomes*, read."""
+        read: dict[str, _Outcome] = {}
+        self.holders.append((within.held, stated))
+        try:
+            for wire, (named, value) in sorted(
+                stated.items(), key=lambda entry: not names_items(entry[1][0])
+            ):
+                if wire not in outcomes:
+                    read[wire] = self.field(within, named, value, built=built)
+            for wire, (named, _) in stated.items():
+                if wire in read:
+                    read[wire] = self.list_written(within, named, (read[wire], read))
+        finally:
+            self.holders.pop()
+        return read
+
     def list_written(
-        self, within: _Within, named: Field, outcome: _Outcome
+        self,
+        within: _Within,
+        named: Field,
+        written: tuple[_Outcome, Mapping[str, _Outcome]],
     ) -> _Outcome:
         """*outcome* refused when it drops a profile item, and absent when empty."""
+        outcome, read = written
         if self.scope.layer != "edge" or not is_list(outcome):
             return outcome
-        if named.annotation(ProfileItemsReturn) is not None:
+        returns = named.annotation(ProfileItemsReturn)
+        if returns is not None:
             slot = self.slot(within, named)
             before = slot.profile if isinstance(slot.old, Absent) else slot.old
+            moved = _moved_items(returns.moved_to, within.held, read)
             dropped = layers.returning_items(
-                slot.here, before if is_list(before) else [], outcome, slot.profile
+                slot.here,
+                before if is_list(before) else [],
+                [*outcome, *moved],
+                slot.profile,
             )
             if dropped:
                 raise DocumentError(

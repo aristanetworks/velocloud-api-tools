@@ -150,6 +150,8 @@ class Flag:
 class ProfileItemsReturn:
     """A profile item missing from the edge's list comes back at the next change."""
 
+    moved_to: str | None = None
+
 
 @dataclass(frozen=True, slots=True)
 class ProfileRefreshes:

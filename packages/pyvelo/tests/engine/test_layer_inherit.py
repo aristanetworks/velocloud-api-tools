@@ -629,6 +629,13 @@ def test_removing_an_edge_routed_row_the_profile_holds_is_refused() -> None:
     assert raised.value.rule == "profile_item_returns"
 
 
+def test_moving_a_profile_routed_port_to_the_edges_switched_ports_is_allowed() -> None:
+    stored = _ds(routedInterfaces=[{**ROW_GE3, "override": False}, ROW_GE4])
+    switched: Json = {"interfaces": [{"name": "GE4", "type": "wired"}]}
+    doc: Json = {"routedInterfaces": {"GE4": DELETE}, "lan": switched}
+    _ = _read(stored, doc, TWO_ROUTED)
+
+
 def test_removing_an_edge_only_routed_row_is_allowed() -> None:
     stored = _ds(routedInterfaces=[ROW_GE3, ROW_GE4, EDGE_ONLY_ROW])
     _, saved = _read(stored, {"routedInterfaces": {"GE5": DELETE}}, TWO_ROUTED)
