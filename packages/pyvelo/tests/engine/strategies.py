@@ -477,9 +477,9 @@ def _with_segment_ids(raw: Json) -> Json:
 
 
 def _raw_and_edit(
-    root: Object, rng: Chooser, max_depth: int, layer: Layer | None
+    root: Object, rng: Chooser, max_depth: int, layer: Layer | None, profile: Value
 ) -> tuple[Json, Json]:
-    raw = drawn(root, rng, max_depth=max_depth, layer=layer)
+    raw = drawn(root, rng, max_depth=max_depth, layer=layer, profile=profile)
     if any(root is held for held in _SEGMENT_ROOTS):
         raw = _with_segment_ids(raw)
     changed = _shared_segments(root, edit(root, strip_extras(raw), rng), layer)
@@ -487,10 +487,14 @@ def _raw_and_edit(
 
 
 def raw_and_edits(
-    root: Object, *, max_depth: int = 6, layer: Layer | None = None
+    root: Object,
+    *,
+    max_depth: int = 6,
+    layer: Layer | None = None,
+    profile: Value = ABSENT,
 ) -> st.SearchStrategy[tuple[Json, Json]]:
     return st.randoms(use_true_random=False).map(
-        lambda rng: _raw_and_edit(root, rng, max_depth, layer)
+        lambda rng: _raw_and_edit(root, rng, max_depth, layer, profile)
     )
 
 
