@@ -1108,8 +1108,15 @@ def _within(path: Path, above: Path) -> bool:
     return path.steps[: len(above.steps)] == above.steps
 
 
-def repair_document(root: Object, repairs: Sequence[Repair]) -> Json:
+def repair_document(
+    root: Object,
+    repairs: Sequence[Repair],
+    *,
+    ctx: Context | None = None,
+    stored: Json | None = None,
+) -> Json:
     """One document of every fix, refusing two fixes of one item but a reset beside."""
+    held = Context() if ctx is None else ctx
     # A reset composes first: a choice a later fix names replaces the fields it sets.
     resets = {d.kind for row in TABLE for d in loaded(row.file) if d.resets is not None}
     stated: dict[Path, list[tuple[RepairKind, set[Steps]]]] = {}
@@ -1126,6 +1133,9 @@ def repair_document(root: Object, repairs: Sequence[Repair]) -> Json:
         fixes.append(repair.fix)
     while len(fixes) > 1:
         pairs = range(0, len(fixes) - 1, 2)
-        paired = [compose(root, fixes[i], fixes[i + 1]) for i in pairs]
+        paired = [
+            compose(root, fixes[i], fixes[i + 1], ctx=held, stored=stored)
+            for i in pairs
+        ]
         fixes = [*paired, *fixes[len(paired) * 2 :]]
     return fixes[0] if fixes else {}

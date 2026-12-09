@@ -463,7 +463,7 @@ class _Planning:
         ]
         if not found:
             return []
-        fix = repair_document(root, found)
+        fix = repair_document(root, found, ctx=ctx, stored=payload)
         reading = read_document(root, fix, payload, ctx=ctx)
         return list(plan_edits(root, payload, reading, ctx.scope))
 
