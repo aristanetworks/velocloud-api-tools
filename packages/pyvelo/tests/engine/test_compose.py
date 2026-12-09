@@ -2032,3 +2032,15 @@ def test_an_exact_section_after_a_complete_level_drops_a_key_the_model_lacks(
     in_turn = target(QOS, q, target(QOS, p, s, ctx=ctx), ctx=ctx)
     composed = compose(QOS, p, q, ctx=ctx, stored=s)
     assert target(QOS, composed, s, ctx=ctx) == in_turn
+
+
+def test_a_composition_credits_a_renamed_item_s_name_to_the_level_that_renamed_it() -> (
+    None
+):
+    s = qos(rule("Web", ruleLogicalId="web-id"))
+    p: Json = {"_form": "complete", **_dict(nest(RULES, [rule("Web")]))}
+    q = nest(RULES, {"Web": {"name": "a"}})
+    found = compose_levels(QOS, (p, q), ctx=Context(PROFILE_QOS), stored=s)
+    renamed = RULES.child(ItemStep("a"))
+    assert found.provenance[renamed] == 1
+    assert found.provenance[renamed.child(FieldStep("name"))] == 1

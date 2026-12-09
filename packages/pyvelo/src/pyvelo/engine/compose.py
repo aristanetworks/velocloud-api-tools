@@ -920,7 +920,7 @@ class Composition:
 def compose_parsed(root: Object, p: Parsed, q: Parsed) -> Parsed:
     if p.scope is not None or q.scope is not None:
         raise TypeError("composition takes documents parsed offline")
-    return parse(root, _levels(root, (p, q), NO_CONTEXT, {}), None)
+    return parse(root, _levels(root, (p, q), NO_CONTEXT, {})[0], None)
 
 
 def _scope_of(root: Object) -> Scope:
@@ -946,13 +946,15 @@ def _last_complete(levels: Sequence[Parsed]) -> int | None:
     return max((i for i, p in enumerate(levels) if p.form == "complete"), default=None)
 
 
-def _levels(root: Object, levels: Sequence[Parsed], ctx: Context, stored: Json) -> Json:
+def _levels(
+    root: Object, levels: Sequence[Parsed], ctx: Context, stored: Json
+) -> tuple[Json, _Renames]:
     last = _last_complete(levels)
     if last is None:
-        return _merged(root, levels)
+        return _merged(root, levels), {}
     later = [i for i in range(last + 1, len(levels)) if levels[i].body.stated]
     if not later:
-        return unparse(levels[last])
+        return unparse(levels[last]), {}
     minted: list[Json] = []
 
     def mint(path: Path) -> Json:
@@ -974,10 +976,10 @@ def _levels(root: Object, levels: Sequence[Parsed], ctx: Context, stored: Json) 
     )
     document = named(root, value, ctx.scope, names=ctx.names, internal=Internal(exact))
     if not renames and not exact:
-        return document
+        return document, renames
     found = parse(root, document, None)
     body = _Restating(renames, exact).statement(found.body, Path())
-    return unparse(replace(found, body=body))
+    return unparse(replace(found, body=body)), renames
 
 
 def _find_renames(
@@ -1172,14 +1174,16 @@ def compose_levels(
 ) -> Composition:
     """*levels* in order; from the last complete one on, read over *stored* or empty."""
     parsed = [parse(root, level, None) for level in levels]
-    document = copy_json(_levels(root, parsed, ctx, {} if stored is None else stored))
-    return Composition(document, _provenance(root, parsed, document))
+    found, renames = _levels(root, parsed, ctx, {} if stored is None else stored)
+    document = copy_json(found)
+    return Composition(document, _provenance(root, parsed, document, renames))
 
 
 def _provenance(
     root: Object,
     levels: Sequence[Parsed],
     document: Json,
+    renames: Mapping[Path, Mapping[str, str]],
 ) -> dict[Path, int]:
     last = _last_complete(levels)
     owner: dict[Path, int] = {}
@@ -1187,7 +1191,7 @@ def _provenance(
         if level.form == "complete":
             owner.clear()
         for path in _places(level.body, Path()):
-            owner[path] = index
+            owner[_moved(path, renames)] = index
     found: dict[Path, int] = {}
     for path in _places(parse(root, document, None).body, Path()):
         if not path.steps:
