@@ -1005,6 +1005,10 @@ def _levels(
     )
     changed = frozenset(
         _moved(e.path, renames) for e in edits if isinstance(e, Set) and _leaf(e.after)
+    ) | frozenset(
+        _moved(path, renames)
+        for level in levels[last:]
+        for path in _replaced_places(level.body, Path())
     )
     document = named(
         root,
@@ -1100,6 +1104,28 @@ def _exact_places(statement: Statement | None, at: Path) -> Iterator[Path]:
                 yield at
             for below, there in _below(statement, at):
                 yield from _exact_places(below, there)
+        case _:
+            return
+
+
+def _replaced_places(statement: Statement | None, at: Path) -> Iterator[Path]:
+    match statement:
+        case Pin(value=value):
+            yield from _replaced_places(value, at)
+        case Choice(readings=readings):
+            for _, reading in readings:
+                yield from _replaced_places(reading, at)
+        case Items(entries=listed) | Entries(entries=listed):
+            for entry in listed:
+                if isinstance(entry, Refused):
+                    continue
+                there = at.child(_last(entry.path))
+                if entry.op == "replace":
+                    yield there
+                yield from _replaced_places(entry.body, there)
+        case Fields() | Exact():
+            for below, there in _below(statement, at):
+                yield from _replaced_places(below, there)
         case _:
             return
 

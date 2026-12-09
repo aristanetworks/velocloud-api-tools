@@ -1923,6 +1923,19 @@ def test_a_profile_composition_after_a_complete_level_reads_alike_over_empty_or_
     _alike(root, ctx, s, over_empty, over_stored)
 
 
+def test_a_composition_after_a_complete_level_reads_a_replaced_item_as_in_turn() -> (
+    None
+):
+    s = qos(rule("a"))
+    p = named(QOS, s, PROFILE_QOS)
+    q: Json = {"segments": {'"Global Segment"': {"rules": {"a": {"_op": "replace"}}}}}
+    in_turn = _read_in(PROFILE_QOS, q, _read_in(PROFILE_QOS, p, s))
+    for stored in (None, s):
+        composed = compose_held(QOS, (p, q), ctx=Context(PROFILE_QOS), stored=stored)
+        reading = _read_in(PROFILE_QOS, composed.document, s)
+        assert diff(QOS, reading, in_turn, PROFILE_QOS) == ()
+
+
 def test_a_composition_reads_alike_over_empty_or_stored_when_a_level_renames() -> None:
     port: Json = {"match": {}, "action": {"type": "port_forwarding"}}
     s: Json = {
