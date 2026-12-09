@@ -534,6 +534,16 @@ def test_an_export_without_a_profile_keeps_by_the_edge_rows_own_addressing_type(
     assert exported["routed_interfaces"] == [{"name": "GE3", "override": False}]
 
 
+def test_an_export_without_a_profile_reads_back_what_the_rows_own_type_leaves_out() -> (
+    None
+):
+    v6: Json = {"addressing": {"type": "DHCP_STATELESS", "netmask": ""}}
+    stored = _ds(routedInterfaces=[{"name": "GE3", "v6Detail": v6}])
+    exported = named(DS, stored, EDGE)
+    reading = read_document(DS, exported, stored, ctx=Context(EDGE))
+    assert plan_edits(DS, stored, reading, EDGE) == ()
+
+
 def test_an_export_without_a_profile_or_type_states_every_kept_value() -> None:
     stored = _ds(
         routedInterfaces=[{"name": "GE3", "dhcpServer": {"staticReserved": 0}}]

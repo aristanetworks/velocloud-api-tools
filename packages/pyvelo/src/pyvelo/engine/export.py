@@ -110,14 +110,13 @@ def _taken(
     place: Place, at: Place, item: Json, scope: Scope, profile: Value
 ) -> frozenset[Path]:
     """What an inheriting edge item takes from its profile copy, left out of export."""
-    by = profile if is_dict(profile) else item
-    return profile_taken(at, item, scope, by=by) - _identity_paths(place, at, item)
+    return profile_taken(at, item, scope, by=profile) - _identity_paths(place, at, item)
 
 
 def profile_taken(
     place: Place, value: Json, scope: Scope, *, by: Value = ABSENT
 ) -> frozenset[Path]:
-    """The paths an export leaves out of an edge object its profile copy *by* gives."""
+    """The paths an edge item leaves to its profile copy *by*, else by its own kind."""
     if place.field is not None:
         return taken_section_paths(place, value, scope)
     chosen = place_variant(place, value)
@@ -129,7 +128,8 @@ def profile_taken(
         or not layers.inherits_item(chosen.node, value)
     ):
         return frozenset()
-    return frozenset(layers.taken_from_profile(chosen, value, scope, by=by))
+    chooser = by if is_dict(by) else value
+    return frozenset(layers.taken_from_profile(chosen, value, scope, by=chooser))
 
 
 def _wire_path(
