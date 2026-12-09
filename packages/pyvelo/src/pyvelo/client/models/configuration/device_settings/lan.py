@@ -336,6 +336,7 @@ class LanNetwork(VcoModel):
                 "cost",
                 "v6Detail.dhcpServer.fixedIp",
             ),
+            inherit_form=("dhcp.override", "ospf.override"),
         ),
     ] = False
     ping_response: bool | None = True

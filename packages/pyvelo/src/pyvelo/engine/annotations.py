@@ -152,6 +152,7 @@ class LayerFlag:
     keep: tuple[str, ...] = ()
     inherits: tuple[str, ...] | None = None
     drop_without: str | None = None
+    inherit_form: tuple[str, ...] | None = None
 
 
 type Encoding = Presence | Flag

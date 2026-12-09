@@ -290,7 +290,13 @@ def _lan(table: Table) -> None:
     for name in LAN_MARKERS:
         table[name, "override"] = _marker()
     table["lan.EdgeClientVisibility", "override"] = _selector()
-    table["lan.LanNetwork", "override"] = _marker(keep=NETWORK_KEEP)
+    table["lan.LanNetwork", "override"] = [
+        LayerFlag(
+            shown=False,
+            keep=NETWORK_KEEP,
+            inherit_form=("dhcp.override", "ospf.override"),
+        )
+    ]
     table["lan.LanNetwork", "secondary_ips"] = [NoDefault()]
     table["lan.EdgeManagementTraffic", "source_interface"] = [
         Layering("edge_only"),

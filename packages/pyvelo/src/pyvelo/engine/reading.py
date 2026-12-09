@@ -462,6 +462,30 @@ def _without_pin(path: Path, stmt: Statement) -> tuple[bool, Statement]:
     return (True, stmt.value) if isinstance(stmt, Pin) else (False, stmt)
 
 
+def _only_kept(
+    stated: Sequence[Stated | Chosen | Refused],
+    kept: tuple[tuple[str, ...], ...],
+    held: Json,
+) -> bool:
+    """Whether *stated* names only kept paths or restates what *held* holds."""
+    for entry in stated:
+        if not isinstance(entry, Stated):
+            return False
+        wire = entry.field.wire
+        value = held.get(wire, ABSENT) if is_dict(held) else ABSENT
+        if (wire,) in kept or (
+            not isinstance(value, Absent) and same_json(unparse(entry.value), value)
+        ):
+            continue
+        below = tuple(path[1:] for path in kept if len(path) > 1 and path[0] == wire)
+        inner = entry.value
+        if not below or not isinstance(inner, Fields):
+            return False
+        if not _only_kept(inner.stated, below, value if is_dict(value) else {}):
+            return False
+    return True
+
+
 def _refuse_markers(place: Place, given: _Given) -> None:
     for wire, (named, _) in given.items():
         if layers.is_marker(named):
@@ -1179,6 +1203,14 @@ class Reader:
     def read_object(
         self, place: Place, fields: Fields, stored: Value, profile: Value
     ) -> Json:
+        form = self.stated_inheriting(place, fields, (stored, profile))
+        return (
+            self.read_fields(place, fields, stored, profile) if form is None else form
+        )
+
+    def read_fields(
+        self, place: Place, fields: Fields, stored: Value, profile: Value
+    ) -> Json:
         obj = place.node
         if not isinstance(obj, Object):
             raise TypeError(f"{type(obj).__name__} has no fields")
@@ -1222,6 +1254,46 @@ class Reader:
         result = self.belonging(place, obj, original, result)
         result = self.stubbed(obj, original, result)
         return self.flagged(place, obj, stated, (original, profile), result)
+
+    def stated_inheriting(
+        self, place: Place, fields: Fields, held: tuple[Value, Value]
+    ) -> Json | None:
+        """The UI's inheriting form of an edge item whose marker is stated off."""
+        obj = place.node
+        if not isinstance(obj, Object) or self.scope.layer != "edge":
+            return None
+        declared = layers.inherit_form(obj)
+        if declared is None or place.field is not None:
+            return None
+        flag, cleared = declared
+        original, profile = held
+        given = _given(place, fields, original if self.pinning else ABSENT)
+        stated = given.get(flag.wire)
+        if stated is None or not (
+            isinstance(stated[1], Given) and stated[1].value is False
+        ):
+            return None
+        at = place.path.child(FieldStep(flag.wire))
+        if not is_dict(profile):
+            raise DocumentError(at, "profile_needed")
+        base = layers.localize_base(place, original, profile, self.scope, whole=True)
+        if not is_dict(base):
+            raise DocumentError(at, "profile_needed")
+        rest = tuple(
+            e for e in fields.stated if not (isinstance(e, Stated) and e.field is flag)
+        )
+        kept = tuple(tuple(path.split(".")) for path in layers.kept_paths(obj))
+        if not _only_kept(rest, kept, base):
+            raise DocumentError(at, "flag_contradicts", {"why": FLAG_OFF_BESIDE_VALUES})
+        base[flag.wire] = False
+        for dotted in cleared:
+            *parents, wire = dotted.split(".")
+            holder: Json = base
+            for step in parents:
+                holder = holder.get(step) if is_dict(holder) else None
+            if is_dict(holder):
+                holder[wire] = False
+        return self.read_fields(place, replace(fields, stated=rest), base, profile)
 
     def with_removal_resets(
         self, within: _Within, stated: _Given, original: Value, *, exact: bool

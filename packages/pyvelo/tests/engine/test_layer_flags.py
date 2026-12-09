@@ -933,3 +933,90 @@ def test_the_places_of_a_change_include_its_marker(marker: str) -> None:
     assert flags != []
     found = stated(DS, doc, stored, EDGE_DS)
     assert all(found.holds(flag) for flag in flags)
+
+
+def _overridden_network() -> tuple[Json, Json]:
+    edge = _network(
+        override=True,
+        description="edge",
+        cost=30,
+        cidrIp="10.0.0.1",
+        baseDhcpAddr=50,
+        advertise=False,
+        dhcp={"enabled": True, "leaseTimeSeconds": 600, "override": True},
+        ospf={"enabled": False, "override": True},
+    )
+    profile = _network(
+        override=False,
+        description="profile",
+        cost=10,
+        cidrIp="10.9.0.1",
+        baseDhcpAddr=13,
+        advertise=True,
+        dhcp={"enabled": True, "leaseTimeSeconds": 86400},
+        ospf={"enabled": False},
+    )
+    return _ds(lan={"networks": [edge]}), _ds("profile", lan={"networks": [profile]})
+
+
+def test_a_network_stated_inheriting_writes_the_unoverride_form() -> None:
+    stored, profile = _overridden_network()
+    doc: Json = {"lan": {"networks": {"v1": {"override": False}}}}
+    _, saved = _read_and_apply(stored, doc, profile=profile)
+    network = _held(saved, ("lan", "networks", 0))
+    assert is_dict(network)
+    dhcp, ospf = network["dhcp"], network["ospf"]
+    assert is_dict(dhcp)
+    assert is_dict(ospf)
+    assert (network["override"], dhcp["override"], ospf["override"]) == (
+        False,
+        False,
+        False,
+    )
+    assert (network["description"], network["advertise"]) == ("profile", True)
+    assert dhcp["leaseTimeSeconds"] == 86400
+    assert (network["cost"], network["cidrIp"], network["baseDhcpAddr"]) == (
+        30,
+        "10.0.0.1",
+        50,
+    )
+
+
+def test_a_network_stated_inheriting_takes_its_stated_kept_values() -> None:
+    stored, profile = _overridden_network()
+    doc: Json = {"lan": {"networks": {"v1": {"override": False, "baseDhcpAddr": 60}}}}
+    _, saved = _read_and_apply(stored, doc, profile=profile)
+    network = _held(saved, ("lan", "networks", 0))
+    assert is_dict(network)
+    assert (network["override"], network["baseDhcpAddr"]) == (False, 60)
+    assert network["description"] == "profile"
+
+
+def test_a_network_stated_inheriting_beside_a_value_it_does_not_keep_is_refused() -> (
+    None
+):
+    stored, profile = _overridden_network()
+    doc: Json = {
+        "lan": {"networks": {"v1": {"override": False, "description": "other"}}}
+    }
+    with pytest.raises(DocumentError) as raised:
+        read_document(DS, doc, stored, ctx=Context(EDGE_DS, profile=profile))
+    assert raised.value.rule == "flag_contradicts"
+    assert raised.value.path.steps[-1] == FieldStep("override")
+    assert raised.value.data == {"why": FLAG_OFF_BESIDE_VALUES}
+
+
+def test_a_network_stated_inheriting_without_its_profile_is_refused() -> None:
+    stored, _ = _overridden_network()
+    doc: Json = {"lan": {"networks": {"v1": {"override": False}}}}
+    with pytest.raises(DocumentError) as raised:
+        read_document(DS, doc, stored, ctx=Context(EDGE_DS))
+    assert raised.value.rule == "profile_needed"
+
+
+def test_a_network_stated_inheriting_as_stored_is_no_change() -> None:
+    stored, profile = _overridden_network()
+    doc: Json = {"lan": {"networks": {"v1": {"override": False}}}}
+    _, saved = _read_and_apply(stored, doc, profile=profile)
+    edits, _ = _read_and_apply(saved, doc, profile=profile)
+    assert edits == ()

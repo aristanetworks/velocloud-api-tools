@@ -89,6 +89,14 @@ def kept_paths(obj: Object) -> tuple[str, ...]:
     return tuple(path for _, flag in _layer_flags(obj) for path in flag.keep)
 
 
+def inherit_form(obj: Object) -> tuple[Field, tuple[str, ...]] | None:
+    """The marker whose stated false inherits, and the nested flags it clears."""
+    for found, flag in _layer_flags(obj):
+        if flag.inherit_form is not None:
+            return found, flag.inherit_form
+    return None
+
+
 def inherited_paths(obj: Object) -> tuple[str, ...] | None:
     """The only paths the profile decides, when a flag of *obj* names them."""
     found = [
