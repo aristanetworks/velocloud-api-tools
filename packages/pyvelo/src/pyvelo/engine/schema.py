@@ -254,9 +254,17 @@ class Field:
     required: bool
     nullable: bool
     annotations: tuple[Annotation, ...]
+    _found: dict[type, object] = dataclasses.field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
 
     def annotation[A](self, kind: type[A]) -> A | None:
-        return next((a for a in self.annotations if isinstance(a, kind)), None)
+        found = self._found
+        if kind not in found:
+            found[kind] = next(
+                (a for a in self.annotations if isinstance(a, kind)), None
+            )
+        return cast("A | None", found[kind])
 
     def held_key(self, value: Mapping[str, object]) -> str | None:
         return next((k for k in (self.wire, *self.keys) if k in value), None)
