@@ -5,7 +5,7 @@ from collections.abc import Callable, Iterator
 from typing import Annotated, Any, cast
 
 import pytest
-from hypothesis import event, given, reject
+from hypothesis import event, example, given, reject
 from hypothesis import strategies as st
 from pydantic import MISSING
 from pydantic import Field as ModelField
@@ -1149,6 +1149,28 @@ def _alike(root: Object, ctx: Context, s: Json, one: Json, other: Json) -> None:
     assert lasting_ids(root, s, a) == lasting_ids(root, s, b)
 
 
+_OFF_BESIDE: Json = {"lan": {"visibility": {"mode": "MAC", "override": False}}}
+_OFF_BESIDE_STORED: list[tuple[Layer, Json]] = [
+    ("edge", {"lan": {"visibility": {"mode": "IP", "override": True}}}),
+    ("profile", {"lan": {"visibility": {"mode": "IP"}}}),
+]
+_OFF_BESIDE_LATER: list[tuple[Json, Json]] = [
+    ({"lan": {"visibility": {"override": False}}}, _visibility(override=True)),
+    ({"lan": {"visibility": {"override": False}}}, {"lan": {"visibility": None}}),
+    ({"lan": {"visibility": {"mode": "IP"}}}, {"lan": {"visibility": None}}),
+]
+
+
+def _off_beside_pinned[F: Callable[..., None]](test: F) -> F:
+    root = schema_of(DeviceSettingsData)
+    for layer, s in _OFF_BESIDE_STORED:
+        ctx = Context(Scope(layer, "deviceSettings"))
+        for q, r in _OFF_BESIDE_LATER:
+            test = example(case=(root, ctx, s, (_OFF_BESIDE, q, r)))(test)
+    return test
+
+
+@_off_beside_pinned
 @PROPERTY_SETTINGS
 @given(triples())
 def test_c8a_both_bracketings_read_alike_and_refuse_alike(case: Pair) -> None:
