@@ -5,6 +5,7 @@ from uuid import UUID
 import pytest
 from hypothesis import event, given
 from hypothesis import strategies as st
+from pyvelo.engine.annotations import UsedOnlyWhen
 from pyvelo.engine.configuration import judge_save
 from pyvelo.engine.diff import diff
 from pyvelo.engine.document import Context, document, target
@@ -195,7 +196,11 @@ def test_v3_a_document_changes_only_the_editable_fields_of_nsd_routes(
 def test_v2_an_inactive_field_changes_no_violation(data: st.DataObject) -> None:
     layer, value, sets = data.draw(device_settings_cases(UI_SHARE))
     scope = _scope(layer)
-    places = inactive_places(DS, value, scope)
+    places = [
+        (at, f)
+        for at, f in inactive_places(DS, value, scope)
+        if (used := f.annotation(UsedOnlyWhen)) is None or not used.section
+    ]
     if not places:
         event("no inactive field")
         return
