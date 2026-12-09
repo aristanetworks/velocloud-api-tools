@@ -1282,3 +1282,31 @@ def test_a_network_differing_from_its_unoverride_form_exports_in_full() -> None:
     exported = _held(named(DS, saved, EDGE_DS, profile=profile), ("lan", "networks", 0))
     assert is_dict(exported)
     assert exported["advertise"] is False
+
+
+def _new_network_marker(
+    scope: Scope, network: dict[str, Json], wire: str, *, complete: bool
+) -> Value:
+    doc: dict[str, Json] = {"lan": {"networks": [network]}}
+    if complete:
+        doc["_form"] = "complete"
+    stored: Json = {"lan": {"networks": []}}
+    read = read_document(DS, doc, stored, ctx=Context(scope)).value
+    found = _held(read, ("lan", "networks", 0, wire))
+    return found.get("override", ABSENT) if is_dict(found) else ABSENT
+
+
+@pytest.mark.parametrize("layer", ["profile", "edge"])
+@pytest.mark.parametrize("wire", ["ospf", "dhcp", "v6Detail"])
+def test_a_new_networks_section_markers_read_alike_in_any_form(
+    layer: Layer, wire: str
+) -> None:
+    scope = Scope(layer=layer, module="deviceSettings")
+    plain: dict[str, Json] = {"name": "a", "vlan_id": 3}
+    stated: dict[str, Json] = {**plain, wire: {}}
+    found = [
+        _new_network_marker(scope, stated, wire, complete=False),
+        _new_network_marker(scope, stated, wire, complete=True),
+        _new_network_marker(scope, plain, wire, complete=True),
+    ]
+    assert found == [True, True, True]

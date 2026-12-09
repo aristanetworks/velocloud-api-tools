@@ -2693,3 +2693,26 @@ def test_a_new_item_keeps_a_section_stated_empty_that_leaving_out_would_fill() -
         }
     }
     _composed_reads_as_in_turn(DS, Scope("profile", "deviceSettings"), s, p, q)
+
+
+def test_a_new_item_reads_the_markers_of_a_stated_section_as_when_left_out() -> None:
+    p: Json = {"_form": "complete", "lan": {"networks": [{"name": "a", "vlan_id": 34}]}}
+    q: Json = {
+        "lan": {
+            "networks": {
+                "34": {
+                    "v6Detail": {"dhcpServer": {"prefixDelegation": {"enabled": False}}}
+                }
+            }
+        }
+    }
+    _composed_reads_as_in_turn(DS, Scope("profile", "deviceSettings"), {}, p, q)
+
+
+def test_a_new_item_of_a_patch_after_a_complete_level_reads_its_markers_alike() -> None:
+    s: Json = {"lan": {"networks": []}}
+    p: Json = {"_form": "complete"}
+    q: Json = {
+        "lan": {"networks": [{"name": "38", "vlan_id": 38, "ospf": {"enabled": True}}]}
+    }
+    _composed_reads_as_in_turn(DS, Scope("profile", "deviceSettings"), s, p, q)

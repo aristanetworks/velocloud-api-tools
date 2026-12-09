@@ -17,7 +17,11 @@ from pyvelo.engine.derive import named_ref_key, row_type
 from pyvelo.engine.diff import (
     differs,
 )
-from pyvelo.engine.fallbacks import baseline, fallback
+from pyvelo.engine.fallbacks import (
+    baseline,
+    fallback,
+    sections_with_baseline_markers,
+)
 from pyvelo.engine.grammar import (
     exactly,
     is_exact,
@@ -2068,7 +2072,7 @@ class Reader:
             )
         if self.completes(here.path):
             filled = self.with_baselines(chosen, chosen.node, filled)
-        return filled
+        return sections_with_baseline_markers(chosen, filled, self.scope)
 
     def taken_over(
         self, here: Place, given: Statement, profile: Value, text: str
