@@ -761,7 +761,7 @@ class Analytics:
     # Group 12: QoE (keep as-is)
     # -----------------------------------------------------------------------
 
-    async def get_edge_qoe_series(  # noqa: C901, PLR0913 (existing: split it when it next changes)
+    async def get_edge_qoe_series(  # noqa: C901, PLR0913 (C901: split it when it next changes; PLR0913: one argument per VCO request field)
         self,
         edge_id: int,
         interval: ApiInterval,

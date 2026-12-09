@@ -1395,7 +1395,10 @@ class FirewallIdpsMetricsItem(VcoModel):
     signature_id: int | MISSING = MISSING
     signature_category: str | MISSING = MISSING
     threat_impact: str | MISSING = MISSING
-    edge_logical_id: str | MISSING = MISSING
+    threat_impact_alias: str | MISSING = MISSING
+    edge_logical_id: Annotated[
+        uuid.UUID | MISSING, Resolvable(EdgeIdentity, lambda i: i.logical_id)
+    ] = MISSING
 
 
 # ---------------------------------------------------------------------------
@@ -1451,7 +1454,9 @@ class FirewallMaliciousIpMetricsItem(VcoModel):
     threats_count: int | MISSING = MISSING
     monitored_threats_count: int | MISSING = MISSING
     blocked_threats_count: int | MISSING = MISSING
-    edge_logical_id: str | MISSING = MISSING
+    edge_logical_id: Annotated[
+        uuid.UUID | MISSING, Resolvable(EdgeIdentity, lambda i: i.logical_id)
+    ] = MISSING
 
 
 # ---------------------------------------------------------------------------
@@ -1479,7 +1484,9 @@ class FirewallUrlCategoryMetricsItem(VcoModel):
     urls_blocked_count: int | MISSING = MISSING
     urls_monitored_count: int | MISSING = MISSING
     urls_allowed_count: int | MISSING = MISSING
-    edge_logical_id: str | MISSING = MISSING
+    edge_logical_id: Annotated[
+        uuid.UUID | MISSING, Resolvable(EdgeIdentity, lambda i: i.logical_id)
+    ] = MISSING
 
 
 # ---------------------------------------------------------------------------
@@ -1510,7 +1517,9 @@ class FirewallUrlReputationMetricsItem(VcoModel):
     urls_blocked_count: int | MISSING = MISSING
     urls_monitored_count: int | MISSING = MISSING
     urls_allowed_count: int | MISSING = MISSING
-    edge_logical_id: str | MISSING = MISSING
+    edge_logical_id: Annotated[
+        uuid.UUID | MISSING, Resolvable(EdgeIdentity, lambda i: i.logical_id)
+    ] = MISSING
 
 
 # ---------------------------------------------------------------------------

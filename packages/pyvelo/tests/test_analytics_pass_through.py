@@ -39,7 +39,8 @@ FIREWALL_ITEMS: dict[EnterpriseFirewallType, type[Any]] = {
     EnterpriseFirewallType.URL_REPUTATION: FirewallUrlReputationMetricsItem,
 }
 
-EDGE_LOGICAL_IDS = ["e-1", "e-2"]
+EDGE_UUID = UUID(int=1)
+EDGE_LOGICAL_IDS = [str(EDGE_UUID), str(UUID(int=2))]
 FILTERS: list[dict[str, Any]] = [{"field": "x"}]
 WITH = ["edgeLogicalId"]
 
@@ -99,10 +100,10 @@ class Stub:
 
     async def _firewall(self, request: Any, item: type[Any]) -> list[Any]:
         self.requests.append(request)
-        logical_id = (
-            "e-1" if item is not FirewallEdgeSummaryMetricsItem else str(UUID(int=1))
-        )
-        return [item.model_validate({"name": "n", "edgeLogicalId": logical_id})]
+        payload: dict[str, Any] = {"name": "n", "edgeLogicalId": str(EDGE_UUID)}
+        if item is FirewallIdpsMetricsItem:
+            payload["threatImpactAlias"] = "High"
+        return [item.model_validate(payload)]
 
     async def get_enterprise_firewall_idps_metrics(self, request: Any) -> list[Any]:
         return await self._firewall(request, FirewallIdpsMetricsItem)
@@ -292,7 +293,7 @@ async def test_firewall_with_edge_logical_id_adds_column(
     )
 
     assert frame.columns[-1] == "edge_logical_id"
-    assert frame.to_polars()["edge_logical_id"].to_list() == ["e-1"]
+    assert frame.rows[0]["edge_logical_id"] == EDGE_UUID
 
 
 @pytest.mark.anyio
@@ -307,3 +308,17 @@ async def test_firewall_with_does_not_duplicate_existing_column(
 
     assert frame.columns.count("signature_id") == 1
     assert frame.columns[-1] == "edge_logical_id"
+
+
+@pytest.mark.anyio
+async def test_idps_with_threat_impact_alias_fills_column(
+    interval: ApiInterval,
+) -> None:
+    stub = Stub()
+
+    frame = await stub.analytics.get_enterprise_firewall_metrics(
+        interval, EnterpriseFirewallType.IDPS, with_=["threatImpactAlias"]
+    )
+
+    assert frame.columns[-1] == "threat_impact_alias"
+    assert frame.rows[0]["threat_impact_alias"] == "High"
