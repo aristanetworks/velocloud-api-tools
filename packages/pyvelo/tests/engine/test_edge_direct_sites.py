@@ -311,10 +311,21 @@ DEAD_SEGMENT_KEYS: Final = (
 )
 
 
-def _dead_base(key: str) -> dict[str, Any]:
+DEAD_ROOT_KEYS: Final = (
+    "tacacs",
+    "analyticsSettings",
+    "analyticsSettingsOverride",
+    "clientConnector",
+    "clientConnectorOverride",
+    "softwareUpdate",
+    "wan",
+)
+
+
+def _dead_base(key: str, *, root: bool) -> dict[str, Any]:
     settings = ui_profile()["deviceSettings"]
-    if key == "tacacs":
-        return {"tacacs": settings["tacacs"]}
+    if root:
+        return {key: settings[key]}
     entries = [
         {"segment": entry["segment"], key: entry[key]}
         for entry in settings["segments"]
@@ -324,16 +335,22 @@ def _dead_base(key: str) -> dict[str, Any]:
     return {"segments": entries}
 
 
-def _holders(document: dict[str, Any], key: str) -> list[dict[str, Any]]:
-    return [document] if key == "tacacs" else document["segments"]
+def _holders(document: dict[str, Any], *, root: bool) -> list[dict[str, Any]]:
+    return [document] if root else document["segments"]
 
 
-@pytest.mark.parametrize("key", [*DEAD_SEGMENT_KEYS, "tacacs"])
-def test_a_dead_key_is_kept_unexported_restatable_and_unchangeable(key: str) -> None:
-    stored = _dead_base(key)
-    held = _holders(stored, key)
+@pytest.mark.parametrize(
+    ("key", "root"),
+    [(key, False) for key in DEAD_SEGMENT_KEYS]
+    + [(key, True) for key in DEAD_ROOT_KEYS],
+)
+def test_a_dead_key_is_kept_unexported_restatable_and_unchangeable(
+    key: str, *, root: bool
+) -> None:
+    stored = _dead_base(key, root=root)
+    held = _holders(stored, root=root)
     without = copy.deepcopy(stored)
-    for holder in _holders(without, key):
+    for holder in _holders(without, root=root):
         del holder[key]
     planned = plan_row("deviceSettings", stored, without, PROFILE_DS)
     assert is_dict(planned.payload)
@@ -346,15 +363,15 @@ def test_a_dead_key_is_kept_unexported_restatable_and_unchangeable(key: str) -> 
 
     for holder in held:
         exported = named(
-            schema_of(DeviceSettingsData if key == "tacacs" else DeviceSegment),
-            holder if key == "tacacs" else {**holder},
+            schema_of(DeviceSettingsData if root else DeviceSegment),
+            holder,
             Scope("profile"),
         )
         assert is_dict(exported)
         assert key not in exported
 
     changed = copy.deepcopy(stored)
-    first = _holders(changed, key)[0]
+    first = _holders(changed, root=root)[0]
     first[key] = (
         not first[key] if isinstance(first[key], bool) else {**first[key], "x": 1}
     )

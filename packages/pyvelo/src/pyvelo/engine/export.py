@@ -159,7 +159,7 @@ def _unstatable_null(named: Field, value: Json, scope: Scope) -> bool:
     }
 
 
-def _left_out(place: Place, giving: choices.Giving) -> frozenset[Path]:
+def left_out(place: Place, giving: choices.Giving) -> frozenset[Path]:
     obj = cast("Object", place.node)
     paths: set[Path] = set()
     for steps in giving.omit:
@@ -225,7 +225,7 @@ def _named(
         giving = choices.exported(chosen, scope, value)
         left = (
             outside
-            | _left_out(chosen, giving)
+            | left_out(chosen, giving)
             | taken_section_paths(chosen, value, scope)
         )
         above = _prefixes(left)

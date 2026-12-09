@@ -552,7 +552,7 @@ def test_a_place_localized_and_inherited_again_leaves_its_null_as_stored() -> No
 def test_a_pinned_qos_object_holding_an_unknown_key_reads_back() -> None:
     raw: Json = {
         "serviceRateLimit": {"inputType": "percent"},
-        "qoe": {"video": {"latency": {"yellow": 0, "red": 0}, "__extra_0": None}},
+        "qoe": {"video": {"latency": {"yellow": 0, "red": 0}, "extra_0": None}},
     }
     profile: Json = {"serviceRateLimit": {"inputType": "percent"}, "qoe": {}}
     with edit_one(QosData[Edge], raw, layer="edge", profile=profile) as (qos, d):
@@ -561,7 +561,7 @@ def test_a_pinned_qos_object_holding_an_unknown_key_reads_back() -> None:
 
 
 def test_a_pinned_firewall_object_holding_an_unknown_key_reads_back() -> None:
-    raw: Json = {"services": {"localUi": {"enabled": False, "__extra_0": None}}}
+    raw: Json = {"services": {"localUi": {"enabled": False, "extra_0": None}}}
     profile: Json = {"services": {}}
     with edit_one(FirewallData[Edge], raw, layer="edge", profile=profile) as (fw, d):
         _ = fw.services.localize()

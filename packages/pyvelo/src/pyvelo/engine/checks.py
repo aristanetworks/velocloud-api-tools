@@ -301,6 +301,17 @@ def css_enabled_needs_provider(css: Json) -> Broken:
     return (("css_enabled_needs_provider", {"why": why}),)
 
 
+def backhaul_edges_on_cloud_action_only(action: Json) -> Broken:
+    edges = _held(action, "routeCfg", "backhaulEdges")
+    if not is_list(edges) or not edges:
+        return ()
+    why = (
+        "Backhaul hubs are chosen on the cloud route action only; state them under"
+        " edge2CloudRouteAction. Here the VCO would ignore them."
+    )
+    return (("backhaul_edges_on_cloud_action_only", {"why": why}),)
+
+
 def interconnect_needs_hub_and_no_dynamic(segment: Json) -> Broken:
     if _held(segment, "hubInterconnect", "enabled") is not True:
         return ()

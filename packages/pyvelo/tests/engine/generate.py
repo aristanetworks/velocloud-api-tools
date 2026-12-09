@@ -3,6 +3,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Final, cast
 
+from pyvelo.client.models.configuration.qos import QosRuleAction
 from pyvelo.engine import layers
 from pyvelo.engine.annotations import (
     Check,
@@ -225,6 +226,14 @@ class Want:
 ANY = Want()
 
 
+def _without_backhaul(action: dict[str, Json]) -> None:
+    for route in ("edge2DataCenterRouteAction", "edge2EdgeRouteAction"):
+        held = action.get(route)
+        config = held.get("routeCfg") if is_dict(held) else None
+        if is_dict(config):
+            config.pop("backhaulEdges", None)
+
+
 @dataclass(frozen=True, slots=True)
 class Gen:
     rng: Chooser
@@ -275,9 +284,11 @@ class Gen:
             self.conditional(node, out, f, depth)
         if is_qos_rule(node) and chance(self.rng, ROW):
             out = apply_row(out, self.rng)
+        if node.cls is QosRuleAction:
+            _without_backhaul(out)
         if self.extras and chance(self.rng, EXTRAS):
             for n in range(self.rng.randrange(1, 3)):
-                out[f"__extra_{n}"] = opaque(self.rng, 3)
+                out[f"extra_{n}"] = opaque(self.rng, 3)
         return out
 
     def misplaced(self, f: Field) -> bool:

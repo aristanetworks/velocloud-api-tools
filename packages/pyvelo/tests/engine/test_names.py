@@ -21,6 +21,7 @@ from pyvelo.engine.names import (
     resolve_text,
 )
 from pyvelo.engine.schema import schema_of
+from ui_bases import ui_profile
 
 SEGMENT = schema_of(SegmentMetadata)
 HUB = schema_of(VpnHub)
@@ -99,7 +100,23 @@ class StubLookup:
         raise KeyError(value)
 
 
-LOOKUP = StubLookup(GLOBAL, GUEST, HUB_ONE)
+def _base_segments() -> list[SegmentIdentity]:
+    found: dict[int, SegmentIdentity] = {}
+    for module in ui_profile().values():
+        for entry in module.get("segments", []) if isinstance(module, dict) else []:
+            held = entry["segment"]
+            if held["segmentId"] and "segmentLogicalId" in held:
+                found[held["segmentId"]] = SegmentIdentity(
+                    name=held["name"],
+                    segment_id=held["segmentId"],
+                    object_id=100 + held["segmentId"],
+                    logical_id=uuid.UUID(held["segmentLogicalId"]),
+                    type_=NetworkSegmentType.REGULAR,
+                )
+    return list(found.values())
+
+
+LOOKUP = StubLookup(GLOBAL, GUEST, HUB_ONE, *_base_segments())
 UNLOADED = StubLookup(
     GLOBAL,
     GUEST,

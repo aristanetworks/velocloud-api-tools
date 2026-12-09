@@ -15,7 +15,7 @@ from pyvelo.engine.json import (
     is_list,
     same_json,
 )
-from pyvelo.engine.normalize import default_of, field_names, holds_default
+from pyvelo.engine.normalize import default_of, field_names, holds_default, is_dead
 from pyvelo.engine.parsed import (
     Choice,
     Chosen,
@@ -510,7 +510,7 @@ class _Look:
         return {
             key: value[key]
             for key, child in object_children(place, value)
-            if not holds_default(child, value[key], self.scope)
+            if not is_dead(child) and not holds_default(child, value[key], self.scope)
         }
 
     def bare(self, body: Value, steps: Steps) -> Value:

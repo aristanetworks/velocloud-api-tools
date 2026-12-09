@@ -339,6 +339,14 @@ class EdgeWirelessLinkManagement(VcoModel):
     limit_control_traffic_frequency: bool = False
 
 
+class FipsSettings(VcoModel):
+    enabled: bool = False
+
+
+class LldpSettings(VcoModel):
+    lldp_summary_seconds: int = 3600
+
+
 class ModelLanInterfaces(VcoModel):
     interfaces: Annotated[
         list[SerializeAsAny[LanInterface]],
@@ -402,6 +410,12 @@ class DeviceSettingsData(VcoModel):
         rules.Unique(("v6Detail.cidrIp",), scope="segment", segment_at="segmentId"),
     ] = Field(default_factory=dict)
     tacacs: Annotated[dict[str, Any] | MISSING, rules.Dead()] = MISSING
+    analytics_settings: Annotated[dict[str, Any] | MISSING, rules.Dead()] = MISSING
+    analytics_settings_override: Annotated[bool | MISSING, rules.Dead()] = MISSING
+    client_connector: Annotated[dict[str, Any] | MISSING, rules.Dead()] = MISSING
+    client_connector_override: Annotated[bool | MISSING, rules.Dead()] = MISSING
+    software_update: Annotated[dict[str, Any] | MISSING, rules.Dead()] = MISSING
+    wan: Annotated[dict[str, Any] | MISSING, rules.Dead()] = MISSING
     ntp: Annotated[
         Ntp | MISSING,
         _INHERITS,
@@ -528,6 +542,18 @@ class DeviceSettingsData(VcoModel):
         _INHERITS_OR_NULL,
         WireOmit.EDGE,
         rules.Default({"limitControlTrafficFrequency": False}, ON_PROFILE),
+    ] = MISSING
+    fips: Annotated[
+        FipsSettings | MISSING,
+        WireOmit.OTHER_LAYER,
+        rules.Layering("profile_only"),
+        rules.Default({"enabled": False}, ON_PROFILE),
+    ] = MISSING
+    lldp: Annotated[
+        LldpSettings | MISSING,
+        WireOmit.OTHER_LAYER,
+        rules.Layering("profile_only"),
+        rules.Default({"lldpSummarySeconds": 3600}, ON_PROFILE),
     ] = MISSING
 
     def get_segment(

@@ -25,7 +25,11 @@ from pyvelo.core.layers import L
 from pyvelo.engine.annotations import Layering, Member, Presence, RefersTo
 
 from .rules import FirewallInboundRule, FirewallInboundRuleV6
-from .security_features import NetworkProtectionSettings, SecurityFeatureSettings
+from .security_features import (
+    EtmSettings,
+    NetworkProtectionSettings,
+    SecurityFeatureSettings,
+)
 from .segment import FirewallSegment
 from .services import FirewallServices
 from .stateful import StatefulFirewallSettings
@@ -111,6 +115,12 @@ class FirewallData(Layered[L]):
                 SecurityFeatureSettings, "firewall", "securityFeatures"
             )
         ),
+    ] = Field(default=...)
+
+    etm: Annotated[
+        Inheritable[EtmSettings],
+        Layering("inheritable", Presence(null_inherits=True)),
+        Default(factory=template_default(EtmSettings, "firewall", "etm")),
     ] = Field(default=...)
 
     services: Annotated[

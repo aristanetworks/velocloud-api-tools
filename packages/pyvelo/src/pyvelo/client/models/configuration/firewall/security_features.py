@@ -43,3 +43,13 @@ class SecurityFeatureSettings(VcoModel):
     idps_enabled: bool = False
     url_filtering_enabled: bool = False
     malicious_ip_filtering_enabled: bool = False
+
+
+class EtmSettings(VcoModel):
+    etm_security_profile: str = ""
+    etm_security_profile_name: str = ""
+    description: str = ""
+    enabled: bool = False
+    security_features: SecurityFeatureSettings = Field(
+        default_factory=SecurityFeatureSettings
+    )

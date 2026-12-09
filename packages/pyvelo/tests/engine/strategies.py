@@ -109,6 +109,7 @@ from pyvelo.engine.templates import (
     templated,
 )
 from pyvelo.engine.text import KeyScalar
+from ui_bases import ui_module, ui_segment_entry
 
 from .backhaul_support import GW, VE, nsd_rule_parts, route_config
 from .chooser import Chooser, chance
@@ -310,6 +311,89 @@ def values(node: Node, *, max_depth: int = 6) -> st.SearchStrategy[Json]:
     )
 
 
+UI_SHARE: Final = float(os.environ.get("PYVELO_UI_SHARE", "0.1"))
+_BASE_MODULES: Final = {"QOS": "rules", "firewall": "outbound"}
+
+
+def _rule_subset(rng: Chooser, items: list[Json]) -> list[Json]:
+    return [item for item in items if chance(rng, 0.5)]
+
+
+def base_module(root: Object, rng: Chooser, layer: Layer | None) -> Json | None:
+    module = next(
+        (m for m in _BASE_MODULES if schema_of(MODULE_ROOTS[m]) is root), None
+    )
+    if module is None or layer is None or not chance(rng, UI_SHARE):
+        return None
+    doc = cast(
+        "dict[str, Json]",
+        ui_module(
+            module,
+            layer=layer,
+            family=rng.choice(("edge6X0", "virtual", "edge7105g")),
+        ),
+    )
+    entries = cast("list[dict[str, Json]]", doc["segments"])
+    doc["segments"] = [entries[0], *(e for e in entries[1:] if chance(rng, 0.5))]
+    for entry in cast("list[dict[str, Json]]", doc["segments"]):
+        items = entry.get(_BASE_MODULES[module])
+        if is_list(items):
+            entry[_BASE_MODULES[module]] = _rule_subset(rng, items)
+    for key in ("inbound", "inboundV6"):
+        items = doc.get(key)
+        if is_list(items):
+            doc[key] = _rule_subset(rng, items)
+    return edit(root, doc, rng) if chance(rng, 0.5) else doc
+
+
+def _base_descriptors() -> list[dict[str, Any]]:
+    held = ui_module("firewall", layer="profile")["segments"]
+    return [dict(entry["segment"]) for entry in held]
+
+
+def _shared_segments(root: Object, doc: Json, layer: Layer | None) -> Json:
+    module = next(
+        (m for m in _BASE_MODULES if schema_of(MODULE_ROOTS[m]) is root), None
+    )
+    held = doc.get("segments") if is_dict(doc) else None
+    if module is None or layer != "profile" or not is_dict(doc) or not is_list(held):
+        return doc
+    by_id: dict[object, Json] = {}
+    for entry in reversed(held):
+        segment = entry.get("segment") if is_dict(entry) else None
+        if is_dict(segment):
+            by_id[segment.get("segmentId")] = entry
+    return {
+        **doc,
+        "segments": [
+            by_id.get(d["segmentId"]) or ui_segment_entry(module, d, layer=layer)
+            for d in _base_descriptors()
+        ],
+    }
+
+
+def _drawn(
+    root: Object,
+    rng: Chooser,
+    *,
+    max_depth: int = 6,
+    layer: Layer | None = None,
+    profile: Value = ABSENT,
+) -> Json:
+    found = typical_document(root, rng, layer, 0.0 if layer is None else UI_SHARE)
+    if found is None:
+        found = base_module(root, rng, layer)
+        if found is not None:
+            return found
+        raw = generate(root, rng, max_depth=max_depth, extras=True)
+        found = stored_sections(
+            root, typical_parts(root, raw), layer or "edge", profile
+        )
+    elif layer is not None:
+        found = stored_sections(root, found, layer, profile)
+    return own_layer(root, found, layer)
+
+
 def drawn(
     root: Object,
     rng: Chooser,
@@ -318,15 +402,8 @@ def drawn(
     layer: Layer | None = None,
     profile: Value = ABSENT,
 ) -> Json:
-    found = typical_document(root, rng, layer)
-    if found is None:
-        raw = generate(root, rng, max_depth=max_depth, extras=True)
-        found = stored_sections(
-            root, typical_parts(root, raw), layer or "edge", profile
-        )
-    elif layer is not None:
-        found = stored_sections(root, found, layer, profile)
-    return own_layer(root, found, layer)
+    found = _drawn(root, rng, max_depth=max_depth, layer=layer, profile=profile)
+    return _shared_segments(root, found, layer)
 
 
 def documents(
@@ -341,16 +418,18 @@ def edited(root: Object, doc: Json) -> st.SearchStrategy[Json]:
     return st.randoms(use_true_random=False).map(lambda rng: edit(root, doc, rng))
 
 
-def _document_and_edit(root: Object, rng: Chooser, max_depth: int) -> tuple[Json, Json]:
-    doc = drawn(root, rng, max_depth=max_depth)
-    return doc, edit(root, doc, rng)
+def _document_and_edit(
+    root: Object, rng: Chooser, max_depth: int, layer: Layer | None
+) -> tuple[Json, Json]:
+    doc = drawn(root, rng, max_depth=max_depth, layer=layer)
+    return doc, _shared_segments(root, edit(root, doc, rng), layer)
 
 
 def documents_and_edits(
-    root: Object, *, max_depth: int = 6
+    root: Object, *, max_depth: int = 6, layer: Layer | None = None
 ) -> st.SearchStrategy[tuple[Json, Json]]:
     return st.randoms(use_true_random=False).map(
-        lambda rng: _document_and_edit(root, rng, max_depth)
+        lambda rng: _document_and_edit(root, rng, max_depth, layer)
     )
 
 
@@ -359,7 +438,7 @@ def strip_extras(value: Json) -> Json:
         return {
             key: strip_extras(item)
             for key, item in value.items()
-            if not key.startswith("__extra_")
+            if not key.startswith("extra_")
         }
     if is_list(value):
         return [strip_extras(item) for item in value]
@@ -385,18 +464,21 @@ def _with_segment_ids(raw: Json) -> Json:
     return {**raw, "segments": [_with_segment_id(i, e) for i, e in enumerate(held)]}
 
 
-def _raw_and_edit(root: Object, rng: Chooser, max_depth: int) -> tuple[Json, Json]:
-    raw = drawn(root, rng, max_depth=max_depth)
+def _raw_and_edit(
+    root: Object, rng: Chooser, max_depth: int, layer: Layer | None
+) -> tuple[Json, Json]:
+    raw = drawn(root, rng, max_depth=max_depth, layer=layer)
     if any(root is held for held in _SEGMENT_ROOTS):
         raw = _with_segment_ids(raw)
-    return raw, typical_parts(root, edit(root, strip_extras(raw), rng))
+    changed = _shared_segments(root, edit(root, strip_extras(raw), rng), layer)
+    return raw, typical_parts(root, changed)
 
 
 def raw_and_edits(
-    root: Object, *, max_depth: int = 6
+    root: Object, *, max_depth: int = 6, layer: Layer | None = None
 ) -> st.SearchStrategy[tuple[Json, Json]]:
     return st.randoms(use_true_random=False).map(
-        lambda rng: _raw_and_edit(root, rng, max_depth)
+        lambda rng: _raw_and_edit(root, rng, max_depth, layer)
     )
 
 
@@ -449,7 +531,9 @@ def _completed(place: Place, value: Json, scope: Scope, held: Value) -> Json:
             for key, child in object_children(chosen, value)
         }
         if is_dict(held):
-            return _one_family(chosen, scope, done, held)
+            return _made_local(
+                chosen, scope, _one_family(chosen, scope, done, held), held
+            )
         return templated(chosen, scope, done)
     if isinstance(node, List) and is_list(value):
         before = held if is_list(held) else []
@@ -493,6 +577,51 @@ def _one_family(
         (was, family),
         lambda steps: steps not in dropped and changed(steps),
     )
+    return result
+
+
+def _made_local(
+    place: Place, scope: Scope, value: dict[str, Json], held: dict[str, Json]
+) -> dict[str, Json]:
+    node = place.node
+    if scope.layer != "edge" or not isinstance(node, Object):
+        return value
+    result = value
+    for group in node.groups:
+        anchor = node.field(group.anchor)
+        if layers.is_local(anchor, anchor.held_value(held)):
+            continue
+        members = [node.field(attr) for attr in group.members]
+        stated = [
+            m
+            for m in members
+            if m.wire in value
+            and not same_json(value[m.wire], held.get(m.wire, ABSENT))
+        ]
+        if not stated or not all(layers.is_local(m, value[m.wire]) for m in stated):
+            continue
+        if all(
+            layers.runs_as(
+                field_place(place, m),
+                held.get(m.wire, ABSENT),
+                ABSENT,
+                value[m.wire],
+                scope,
+            )
+            for m in stated
+        ):
+            continue
+        result = dict(result)
+        for m in members:
+            old = value.get(m.wire, ABSENT)
+            if m in stated or layers.is_local(m, old):
+                continue
+            try:
+                result[m.wire] = layers.group_copy(
+                    field_place(place, m), old, ABSENT, scope, group
+                )
+            except DocumentError:
+                continue
     return result
 
 
@@ -810,7 +939,7 @@ def expected_refusal(
     return (
         error.rule in {"directive", "unknown_key"}
         and isinstance(last, FieldStep)
-        and last.wire.startswith(("__extra_", "__added_"))
+        and last.wire.startswith(("extra_", "added_"))
     )
 
 
@@ -819,7 +948,7 @@ _LAYERS: tuple[Layer, ...] = ("edge", "profile")
 
 @st.composite
 def reachable_edits(draw: st.DrawFn, root: Object, s: Json, scope: Scope) -> Json:
-    drawn = draw(edited(root, s))
+    drawn = strip_secrets(root, draw(edited(root, s)))
     t = reachable(root, s, drawn, scope)
     for rule in _UNREACHABLE:
         if not same_json(reachable(root, s, drawn, scope, rule), t):
@@ -833,22 +962,19 @@ def cases_of_two(draw: st.DrawFn) -> tuple[str, Layer, Json, Json]:
     module = draw(st.sampled_from(LAW_MODULES))
     layer = draw(st.sampled_from(_LAYERS))
     root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
-    s = draw(documents(root, layer))
+    s = strip_secrets(root, draw(documents(root, layer)))
     t = completed(root, draw(reachable_edits(root, s, scope)), scope, s)
-    stripped_s, stripped_t = strip_secrets(root, s), strip_secrets(root, t)
     try:
-        doc = document(
-            root, diff(root, stripped_s, stripped_t, scope), stripped_s, scope
-        )
+        doc = document(root, diff(root, s, t, scope), s, scope)
     except DocumentError as error:
         if error.rule != "not_expressible":
             raise
         event("not expressible")
         reject()
     try:
-        _ = target(root, doc, stripped_s, ctx=Context(scope))
+        _ = target(root, doc, s, ctx=Context(scope))
     except DocumentError as error:
-        if not expected_refusal(root, error, stripped_s, stripped_t, scope):
+        if not expected_refusal(root, error, s, t, scope):
             raise
         event(f"document refused: {error.rule}")
         reject()

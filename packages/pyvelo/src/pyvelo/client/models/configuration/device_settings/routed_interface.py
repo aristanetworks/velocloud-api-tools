@@ -102,14 +102,10 @@ def _normalize_ospf_area(v: Any) -> Any:
     return v
 
 
-def _one_area(v: Any) -> Any:
-    return [0] if v in ("", "0", 0, [], [0]) else v
-
-
 OspfAreaV4 = Annotated[
     list[int | str],
     BeforeValidator(_normalize_ospf_area),
-    rules.Equivalent("_one_area", _one_area, sent_as_stated=True),
+    rules.Equivalent("_one_area", _normalize_ospf_area, sent_as_stated=True),
     Positional(),
     rules.UsedOnlyWhen("enabled", (True,)),
     rules.MostItems(1, least=1),
@@ -118,7 +114,7 @@ OspfAreaV4 = Annotated[
 OspfAreaV6 = Annotated[
     list[int | str],
     BeforeValidator(_normalize_ospf_area),
-    rules.Equivalent("_one_area", _one_area, sent_as_stated=True),
+    rules.Equivalent("_one_area", _normalize_ospf_area, sent_as_stated=True),
     Positional(),
     rules.UsedOnlyWhen("enabled", (True,)),
     rules.MostItems(1, least=1),

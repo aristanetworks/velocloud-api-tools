@@ -209,6 +209,45 @@ def test_an_inherited_wan_overlay_counts() -> None:
     assert "segment_edge_needs_wan_overlay" not in {f.rule for f in plan.findings}
 
 
+def _partial_override(stored: Json, rows: list[dict[str, Any]]) -> Prepared | Plan:
+    doc: Json = {
+        "routedInterfaces": [{"name": PORT, "segmentId": -1, "natDirect": False}]
+    }
+    return prepare_configuration(
+        "edge",
+        EDGE,
+        _units(_settings(segments=[_segment()], routedInterfaces=stored)),
+        {DS: doc},
+        Facts(models={EDGE: MODEL}),
+        Context(),
+        profile={DS: _profile(rows)},
+    )
+
+
+def test_a_partial_edge_override_row_copies_the_inherited_row() -> None:
+    inherited = _model_routed(overlay="AUTO_DISCOVERED")
+    other = {**inherited, "name": "GE4"}
+    prepared = _partial_override([_routed("GE4")], [inherited, other])
+    assert isinstance(prepared, Prepared)
+    assert [(f.rule, f.severity, f.names) for f in prepared.findings] == [
+        ("filled_from_profile", "note", (PORT,))
+    ]
+    settings = prepared.ends[DS]
+    assert is_dict(settings)
+    assert settings["routedInterfaces"] == [
+        {**inherited, "natDirect": False, "override": True}
+    ]
+
+
+def test_a_partial_row_with_no_inherited_row_is_still_refused() -> None:
+    other = _routed("GE4", overlay="AUTO_DISCOVERED", override=True)
+    prepared = _partial_override([other], [])
+    assert "segment_edge_needs_wan_overlay" in {
+        f.rule for f in refusals(prepared.findings)
+    }
+    assert "filled_from_profile" not in {f.rule for f in prepared.findings}
+
+
 @pytest.mark.parametrize("overlay", ["AUTO_DISCOVERED", "DISABLED"])
 def test_one_to_one_nat_is_judged_against_the_wan_overlay(overlay: str) -> None:
     firewall: Json = {

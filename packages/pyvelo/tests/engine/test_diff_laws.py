@@ -64,7 +64,7 @@ def _tag_extras(value: Json, tags: Iterator[int]) -> Json:
     if is_dict(value):
         return {
             key: f"{_TAG}{next(tags)}"
-            if key.startswith("__extra_")
+            if key.startswith("extra_")
             else _tag_extras(item, tags)
             for key, item in value.items()
         }
@@ -92,7 +92,7 @@ def test_w1_no_edit_changes_nothing(
     module: str, layer: Layer, data: st.DataObject
 ) -> None:
     root, scope = _setup(module, layer)
-    r = data.draw(documents(root))
+    r = data.draw(documents(root, layer))
     kept = copy_json(r)
     judged()
     assert same_json(apply(root, (), r, scope), r)
@@ -107,7 +107,7 @@ def test_d1_a_value_has_no_difference_with_itself(
     module: str, layer: Layer, rules: Rules, data: st.DataObject
 ) -> None:
     root, scope = _setup(module, layer)
-    a = data.draw(documents(root))
+    a = data.draw(documents(root, layer))
     judged()
     assert diff(root, a, a, scope, rules) == ()
 
@@ -119,7 +119,7 @@ def test_d2_exact_applying_the_difference_gives_the_other_value(
     module: str, layer: Layer, data: st.DataObject
 ) -> None:
     root, scope = _setup(module, layer)
-    a, b = data.draw(documents_and_edits(root))
+    a, b = data.draw(documents_and_edits(root, layer=layer))
     judged()
     assert same_json(apply(root, diff(root, a, b, scope, "exact"), a, scope), b)
 
@@ -131,7 +131,7 @@ def test_d2_vco_applying_the_difference_leaves_no_difference(
     module: str, layer: Layer, data: st.DataObject
 ) -> None:
     root, scope = _setup(module, layer)
-    a, b = data.draw(documents_and_edits(root))
+    a, b = data.draw(documents_and_edits(root, layer=layer))
     applied = apply(root, diff(root, a, b, scope), a, scope)
     judged()
     assert diff(root, applied, b, scope) == ()
@@ -144,7 +144,7 @@ def test_d3_applying_to_the_raw_value_touches_only_the_edits(
     module: str, layer: Layer, data: st.DataObject
 ) -> None:
     root, scope = _setup(module, layer)
-    raw, b = data.draw(raw_and_edits(root))
+    raw, b = data.draw(raw_and_edits(root, layer=layer))
     r = _tag_extras(raw, count())
     a = strip_extras(r)
     edits = diff(root, a, b, scope, "exact")
@@ -173,7 +173,7 @@ def test_d4_a_value_and_its_normal_form_do_not_differ(
     module: str, layer: Layer, data: st.DataObject
 ) -> None:
     root, scope = _setup(module, layer)
-    a = data.draw(documents(root))
+    a = data.draw(documents(root, layer))
     judged()
     assert diff(root, a, normalize(root, a, scope), scope) == ()
 
@@ -227,7 +227,7 @@ def test_a_value_differs_where_its_difference_has_an_edit(
     module: str, layer: Layer, rules: Rules, data: st.DataObject
 ) -> None:
     root, scope = _setup(module, layer)
-    a = data.draw(documents(root))
+    a = data.draw(documents(root, layer))
     b = data.draw(edited(root, a))
     for place, x, y in _pairs_below(root_place(root), a, b, scope):
         assert differs(place, x, y, scope, rules) == bool(
@@ -243,7 +243,7 @@ def test_applying_with_sharing_gives_the_same_value_and_leaves_the_value_alone(
     module: str, layer: Layer, rules: Rules, data: st.DataObject
 ) -> None:
     root, scope = _setup(module, layer)
-    a = data.draw(documents(root))
+    a = data.draw(documents(root, layer))
     b = data.draw(edited(root, a))
     edits = diff(root, a, b, scope, rules)
     kept = copy_json(a)

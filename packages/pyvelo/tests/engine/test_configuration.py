@@ -888,14 +888,19 @@ def test_a_segment_added_with_its_firewall_entry_writes_device_settings_first() 
     assert [r["name"] for r in guest["outbound"]] == ["tmp"]
 
 
-def test_a_segment_removed_from_device_settings_with_entries_left_is_refused() -> None:
+def test_a_segment_removed_from_device_settings_alone_is_added_back() -> None:
     stored = profile_of(GLOBAL, GUEST)
     documents: dict[str, Json] = {
         "deviceSettings": {"segments": {GUEST[1]: {"_op": "delete"}}}
     }
-    found = refusals(plan(stored, documents).findings)
-    assert _unassigned("QOS") in found
-    assert _unassigned("firewall") in found
+    found = plan(stored, documents)
+    assert refusals(found.findings) == ()
+    assert [
+        (f.severity, f.data["segment"], f.data["modules"])
+        for f in found.findings
+        if f.rule == "shared_segment_added"
+    ] == [("note", GUEST[1], ["deviceSettings"])]
+    assert found.rounds == ()
 
 
 @pytest.mark.parametrize("module", ["QOS", "firewall"])

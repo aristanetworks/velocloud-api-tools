@@ -8,7 +8,7 @@ from typing import Final, cast
 
 from pyvelo.engine.annotations import InheritedItems, SharedAcross
 from pyvelo.engine.diff import Add, Edit, Set
-from pyvelo.engine.findings import Finding
+from pyvelo.engine.findings import Finding, Severity
 from pyvelo.engine.json import ABSENT, Json, copy_json, is_dict, is_list
 from pyvelo.engine.pairing import ListKeys
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
@@ -27,6 +27,9 @@ EMPTY_LISTS: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType(
 )
 SEGMENTS: Final = "segments"
 _WHOLE_NUMBER: Final = re.compile(r"-?\d+")
+_SEVERITIES: Final[Mapping[str, Severity]] = MappingProxyType(
+    {"segments_disagree": "warning", "shared_segment_added": "note"}
+)
 _NO_EDITS: Mapping[str, tuple[Edit, ...]] = MappingProxyType({})
 
 type _Held = dict[int, tuple[str, dict[str, Json]]]
@@ -109,8 +112,7 @@ def _at(name: str) -> Path:
 
 
 def _finding(name: str, rule: str, data: dict[str, Json]) -> Finding:
-    severity = "warning" if rule == "segments_disagree" else "refusal"
-    return Finding(Path(()), _at(name), rule, severity, data)
+    return Finding(Path(()), _at(name), rule, _SEVERITIES.get(rule, "refusal"), data)
 
 
 def _added(
@@ -226,30 +228,25 @@ def _renamed(
     return found
 
 
-def _removed(now: Mapping[str, _Held], was: Mapping[str, _Held]) -> list[Finding]:
+def _union_notes(
+    added: Mapping[int, list[str]], names: Mapping[int, str]
+) -> list[Finding]:
     found: list[Finding] = []
-    numbers = dict.fromkeys(n for held in was.values() for n in held)
-    for number in numbers:
-        gone = [
-            module
-            for module, held in was.items()
-            if number in held and module in now and number not in now[module]
-        ]
-        if gone and any(number in held for held in now.values()):
-            name = was[gone[0]][number][0]
-            data: dict[str, Json] = {
-                "segment": name,
-                "segment_id": number,
-                "modules": list(gone),
-            }
-            found.append(_finding(name, "shared_item_removed", data))
+    for number, modules in added.items():
+        name = names[number]
+        data: dict[str, Json] = {
+            "segment": name,
+            "segment_id": number,
+            "modules": list(modules),
+        }
+        found.append(_finding(name, "shared_segment_added", data))
     return found
 
 
 def shared_segments(
     modules: Mapping[str, Json], stored: Mapping[str, Json], scope: Scope
 ) -> tuple[Mapping[str, tuple[Edit, ...]], tuple[Finding, ...]]:
-    """What each segment new to one shared module gives every shared module."""
+    """Segments each shared module takes: new to another, or read and left out."""
     group = shared_modules()
     if scope.layer == "edge" or not group:
         return _NO_EDITS, ()
@@ -259,42 +256,67 @@ def shared_segments(
         if m in modules or m in stored
     }
     now = {m: _held(value) for m, value in given.items()}
-    was = {m: _held(stored[m]) for m in group if m in stored}
-    findings = [
-        *_disagreements(was),
-        *_renamed(now, was, group[0]),
-        *_removed(now, was),
-    ]
-    new: dict[int, Json] = {}
+    was = {
+        m: _held(stored[m])
+        for m in group
+        if is_dict(row := stored.get(m)) and SEGMENTS in row
+    }
+    findings = [*_disagreements(was), *_renamed(now, was, group[0])]
+    every: dict[int, Json] = {}
+    new: set[int] = set()
+    names: dict[int, str] = {}
     for module, held in now.items():
-        for number, (_, entry) in held.items():
+        for number, (name, entry) in held.items():
+            every.setdefault(number, entry["segment"])
+            names.setdefault(number, name)
             if number not in was.get(module, {}):
-                new.setdefault(number, entry["segment"])
+                new.add(number)
     known = {
         name: (number, entry["segment"])
         for held in now.values()
         for number, (name, entry) in held.items()
     }
     edits: dict[str, tuple[Edit, ...]] = {}
+    taken: dict[int, list[str]] = {}
     for module in group:
         items = _items(given.get(module))
         if module not in now or items is None:
             continue
         named = _named(items, known)
+        read = was.get(module)
+        missing = [
+            n
+            for n in every
+            if n not in now[module]
+            and n not in named
+            and (read is None or n in new or n in read)
+        ]
+        for number in missing:
+            taken.setdefault(number, []).append(module)
         wanted = (
-            template_entry(module, descriptor)
-            for number, descriptor in new.items()
-            if number not in now[module] and number not in named
+            copy_json(read[n][1])
+            if read is not None and n in read
+            else template_entry(module, every[n])
+            for n in missing
         )
         at = Scope(scope.layer, module)
         stated = (n for n in now[module] if n not in was.get(module, {}))
+        added = _added(module, items, wanted, at)
+        held = given.get(module)
+        start = (
+            (Set(Path((FieldStep(SEGMENTS),)), ABSENT, []),)
+            if added and is_dict(held) and SEGMENTS not in held
+            else ()
+        )
         found = (
             *_described(module, items, named, at),
             *_completed(module, items, stated, at),
-            *_added(module, items, wanted, at),
+            *start,
+            *added,
         )
         if found:
             edits[module] = found
+    findings.extend(_union_notes(taken, names))
     return edits, tuple(findings)
 
 

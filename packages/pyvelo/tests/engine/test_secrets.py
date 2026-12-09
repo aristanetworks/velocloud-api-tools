@@ -79,6 +79,12 @@ def test_masked_leaves_null_as_null() -> None:
     assert same_json(masked(root, value, UNSCOPED), value)
 
 
+def test_masked_shows_an_empty_secret_as_empty() -> None:
+    root, secret = _secret_holder()
+    value: dict[str, Json] = {secret.wire: ""}
+    assert same_json(masked(root, value, UNSCOPED), value)
+
+
 def test_masked_walks_into_list_items() -> None:
     root, field, secret = _secret_in_items()
     value: dict[str, Json] = {field.wire: [{secret.wire: "a"}, {secret.wire: None}]}

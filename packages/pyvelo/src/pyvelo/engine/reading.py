@@ -130,6 +130,7 @@ from pyvelo.engine.places import (
 )
 from pyvelo.engine.places import variant as place_variant
 from pyvelo.engine.records import (
+    FILLED_FROM_PROFILE,
     FLAG_CONTRADICTS,
     ID_FREED_AND_TAKEN,
     MARKER_STATED,
@@ -465,19 +466,29 @@ def _reading_of(stmt: Statement, node: Node) -> Fields:
     return found
 
 
+def _placed(
+    wire: str, key: str | None, held: dict[str, Json], out: Json | Absent
+) -> tuple[tuple[str, Json | Absent], ...]:
+    """Where *out* goes: a changed value under another spelling moves to *wire*."""
+    if isinstance(out, Absent):
+        return () if key is None else ((key, out),)
+    if key is None:
+        return ((wire, out),)
+    if held[key] is out:
+        return ()
+    if key == wire or same_json(held[key], out):
+        return ((key, out),)
+    return ((key, ABSENT), (wire, out))
+
+
 def _assembled(
     obj: Object, held: dict[str, Json], outcomes: dict[str, _Outcome]
 ) -> dict[str, Json] | None:
     changes: list[tuple[str, Json | Absent]] = []
     for wire, out in outcomes.items():
-        if isinstance(out, _Keep):
-            continue
-        key = obj.by_wire_or_key[wire].held_key(held)
-        if isinstance(out, Absent):
-            if key is not None:
-                changes.append((key, out))
-        elif key is None or held[key] is not out:
-            changes.append((wire if key is None else key, out))
+        if not isinstance(out, _Keep):
+            key = obj.by_wire_or_key[wire].held_key(held)
+            changes.extend(_placed(wire, key, held, out))
     if not changes:
         return None
     result = {key: copy_json(value) for key, value in held.items()}
@@ -1255,7 +1266,13 @@ class Reader:
                 and self.scope.module in RULE_REPAIRS
             ):
                 return outcome
-            raise DocumentError(slot.here.path, "layer")
+            if not (
+                layers.kind(named) == "edge_only"
+                and isinstance(named.node, List)
+                and is_list(outcome)
+                and not outcome
+            ):
+                raise DocumentError(slot.here.path, "layer")
         if pinned:
             self.pins.append(slot.here.path)
         return outcome
@@ -1468,7 +1485,11 @@ class Reader:
         base = self.base(slot, whole=whole) if _is_mapping(stmt) else ABSENT
         new = self.plain(slot.here, stmt, base, slot.profile)
         if not pinned and not _takes_over(slot.named, stmt):
-            if self.runs_as(slot, new):
+            if (
+                key is None or states_false or layers.runs_local(slot.named, slot.old)
+            ) and self.runs_as(slot, new):
+                if key is not None and not local and not returning and is_dict(new):
+                    return {**new, key: False}
                 return _KEEP
             if not local and is_dict(new):
                 kept = layers.kept_into(slot.here, slot.old, new)
@@ -1579,6 +1600,9 @@ class Reader:
     ) -> Json:
         if not _is_mapping(given):
             return self.scalar(here, unparse(given), None)
+        taken = self.taken_over(here, given, profile, text)
+        if taken is not None:
+            return taken
         self.building += whole
         try:
             value = self.plain(here, given, ABSENT, profile)
@@ -1601,6 +1625,29 @@ class Reader:
                 self.ctx.new_id(here.path) if isinstance(held, Absent) else held
             )
         return filled
+
+    def taken_over(
+        self, here: Place, given: Statement, profile: Value, text: str
+    ) -> Json | None:
+        """A new edge item overriding its profile counterpart, read over its copy."""
+        chosen = place_variant(here, profile) if is_dict(profile) else None
+        if (
+            self.scope.layer != "edge"
+            or chosen is None
+            or not isinstance(chosen.node, Object)
+            or here.path in self.rebuilds
+        ):
+            return None
+        flags = [f for f in layers.flag_fields(chosen.node) if not layers.is_marker(f)]
+        if not flags or not is_dict(profile):
+            return None
+        base = {**copy_json(profile), **{f.wire: True for f in flags}}
+        value = self.item(here, given, base, profile)
+        names = (text,) if text else ()
+        self.notes.append(
+            Note(here.path, "filled_from_profile", names, FILLED_FROM_PROFILE)
+        )
+        return value
 
     def rebuilding_below(self, place: Place, obj: Object) -> None:
         base = self.rebuilds.get(place.path)

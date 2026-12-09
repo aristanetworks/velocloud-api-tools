@@ -172,7 +172,7 @@ class RouteConfig(VcoModel):
     type_: Annotated[RouteConfigType | MISSING, Alias("type")] = MISSING
     name: str | None = None
     logical_id: uuid.UUID | None = None
-    bypass_gateway: bool = False
+    bypass_gateway: Annotated[bool, rules.Dead()] = False
     backhaul_edges: Annotated[
         list[BackhaulEdge] | MISSING,
         KeyField("edge_logical_id", alt="logical_id", label="edge_name"),

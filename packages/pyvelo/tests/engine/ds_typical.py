@@ -41,6 +41,7 @@ from pyvelo.engine.schema import (
 from pyvelo.engine.segments import template_entry
 from pyvelo.engine.validate import Sets, provided
 from segment_helpers import firewall_entry, qos_entry
+from ui_bases import ui_module
 
 from .chooser import Chooser, chance
 from .generate import Gen, Members, generate, spelling, with_members
@@ -59,6 +60,71 @@ STAND_IN: Final[Mapping[str, Json]] = {"loopback": "LO1", "source_interface": "L
 
 type Raw = dict[str, Any]
 type Steps = tuple[str | int, ...]
+
+EDGE_BASES: Final = ("edge6X0", "virtual", "edge7105g")
+
+
+def ds_base(layer: Layer, family: str, rng: Chooser, share: float) -> Raw | None:
+    if not chance(rng, share):
+        return None
+    chosen = family if family in EDGE_BASES else "edge6X0"
+    held = ui_module(MODULE, layer=layer, family=cast("Any", chosen))
+    return cast("Raw", own_layer(DS, held, layer))
+
+
+def _is_variant(prefix: tuple[str, ...], wanted: str, item: Json) -> bool:
+    node = node_at(*prefix)
+    if not isinstance(node, Union):
+        return True
+    chosen = _variant(node, item)
+    return isinstance(chosen, Object) and chosen.cls.__name__ == wanted[1:]
+
+
+def _base_at(value: Json, steps: tuple[str, ...]) -> Raw | None:
+    for index, step in enumerate(steps):
+        if step.startswith("|"):
+            continue
+        if step == "[]":
+            if not is_list(value):
+                return None
+            after = steps[index + 1] if index + 1 < len(steps) else ""
+            found = [
+                i
+                for i in value
+                if is_dict(i)
+                and (
+                    not after.startswith("|")
+                    or _is_variant(steps[: index + 1], after, i)
+                )
+            ]
+            if not found:
+                return None
+            value = found[0]
+        else:
+            if not is_dict(value) or step not in value:
+                return None
+            value = value[step]
+    return cast("Raw", copy_json(value)) if is_dict(value) else None
+
+
+def _stub_only(value: Json) -> bool:
+    if not is_dict(value) or not value:
+        return False
+    return all(key == "ref" or _stub_only(item) for key, item in value.items())
+
+
+def _base_entry(base: Raw, descriptor: Raw) -> Raw:
+    entries = cast("list[Raw]", base["segments"])
+    wanted = descriptor["segmentId"] == 0
+    found = next(
+        (e for e in entries if (e["segment"]["segmentId"] == 0) == wanted), entries[0]
+    )
+    entry = copy_json(found)
+    entry["segment"] = copy_json(descriptor)
+    if descriptor["segmentId"] != 0:
+        for key in [k for k, v in entry.items() if _stub_only(v)]:
+            del entry[key]
+    return entry
 
 
 def _child(node: Node, step: str) -> Node:
@@ -135,12 +201,34 @@ def segment_descriptors(rng: Chooser, count: int) -> tuple[Raw, ...]:
     return tuple(found)
 
 
-def _new_plan(rng: Chooser, count: int) -> _Plan:
-    segments = segment_descriptors(rng, count)
+def _base_descriptors(rng: Chooser, count: int, base: Raw) -> tuple[Raw, ...]:
+    held = [cast("Raw", e["segment"]) for e in cast("list[Raw]", base["segments"])]
+    pool = held[1:]
+    chosen = [pool.pop(rng.randrange(len(pool))) for _ in range(min(count, len(pool)))]
+    taken = {cast("int", d["segmentId"]) for d in held}
+    while len(chosen) < count:
+        number = max(taken) + 1
+        taken.add(number)
+        chosen.append(
+            {"segmentId": number, "name": f"Segment {number}", "type": "REGULAR"}
+        )
+    chosen.sort(key=lambda d: cast("int", d["segmentId"]))
+    return (copy_json(held[0]), *chosen)
+
+
+def _new_plan(rng: Chooser, count: int, base: Raw | None = None) -> _Plan:
+    segments = (
+        segment_descriptors(rng, count)
+        if base is None
+        else _base_descriptors(rng, count, base)
+    )
     areas: dict[int, list[int]] = {}
     areas_v6: dict[int, list[int]] = {}
     vlans: dict[int, int] = {}
-    free = list(range(1, 4095))
+    if base is not None:
+        for network in cast("list[Raw]", cast("Raw", base["lan"]).get("networks", [])):
+            vlans[cast("int", network["vlanId"])] = 0
+    free = [v for v in range(1, 4095) if v not in vlans]
     for descriptor in segments:
         number = cast("int", descriptor["segmentId"])
         areas[number] = _some(rng, list(range(40)), 3) if chance(rng, 0.5) else []
@@ -156,15 +244,28 @@ class _Build:
     layer: Layer
     family: str
     plan: _Plan
+    base: Raw | None = None
     gen: Gen = field(init=False)
     serial: int = 0
     ids: set[str] = field(default_factory=set[str])
+    rows: dict[str, Raw] = field(default_factory=dict[str, Raw])
 
     def __post_init__(self) -> None:
         self.gen = Gen(self.rng, 4, extras=False, scope=Scope(self.layer, MODULE))
+        if self.base is None:
+            return
+        block = cast("Raw", self.base.get("models", {})).get(block_key(self.family), {})
+        held = [
+            *cast("list[Raw]", self.base.get("routedInterfaces") or []),
+            *cast("list[Raw]", block.get("routedInterfaces") or []),
+            *cast("list[Raw]", (block.get("lan") or {}).get("interfaces") or []),
+        ]
+        self.rows = {cast("str", r["name"]): r for r in held}
 
     def fill(self, *steps: str) -> Raw:
-        found = self.gen.value(node_at(*steps), 1)
+        found = None if self.base is None else _base_at(self.base, steps)
+        if found is None:
+            found = self.gen.value(node_at(*steps), 1)
         assert is_dict(found)
         return found
 
@@ -187,7 +288,13 @@ class _Build:
         doc["segments"] = [self.segment(d) for d in self.plan.segments]
         doc["lan"] = self.lan()
         if self.layer == "profile":
-            doc["models"] = {block_key(self.family): self.block()}
+            held = cast("Raw", copy_json((self.base or {}).get("models", {})))
+            doc["models"] = {**held, block_key(self.family): self.block()}
+            if chance(self.rng, 0.5):
+                doc["fips"] = {"enabled": chance(self.rng, 0.3)}
+            if chance(self.rng, 0.5):
+                seconds = self.rng.choice([60, 600, 3600])
+                doc["lldp"] = {"lldpSummarySeconds": seconds}
             return doc
         doc["routedInterfaces"] = self.lag_members(
             [self.routed(p) for p in self.routed_ports()]
@@ -222,8 +329,15 @@ class _Build:
         return [p for p in ports(self.family) if p.mode == "SWITCHED"]
 
     def block(self) -> Raw:
+        wired = [self.port(p) for p in self.switched_ports()]
+        names = {r["name"] for r in wired}
+        others = [
+            copy_json(r)
+            for r in self.rows.values()
+            if r.get("type") == "wireless" and r["name"] not in names
+        ]
         return {
-            "lan": {"interfaces": [self.port(p) for p in self.switched_ports()]},
+            "lan": {"interfaces": [*wired, *others]},
             "routedInterfaces": [self.routed(p) for p in self.routed_ports()],
         }
 
@@ -250,7 +364,12 @@ class _Build:
         return ospf
 
     def port(self, port: Port) -> Raw:
-        held = self.fill("lan", "interfaces", "[]", "|LanWiredInterface")
+        row = self.rows.get(port.name)
+        if row is not None and row.get("type") == "wired":
+            held = copy_json(row)
+            held.pop("untaggedVlan", None)
+        else:
+            held = self.fill("lan", "interfaces", "[]", "|LanWiredInterface")
         held.update({"name": port.name, "type": "wired"})
         vlans = list(self.plan.vlans)
         if vlans and chance(self.rng, 0.6):
@@ -270,6 +389,9 @@ class _Build:
         assert node.tag is not None
         order = list(range(len(node.variants)))
         held: Raw = {"name": port.name}
+        if port.name in self.rows:
+            held = copy_json(self.rows[port.name])
+            order = []
         while order:
             index = order.pop(self.rng.randrange(len(order)))
             found = self.gen.value(node.variants[index], 1)
@@ -294,7 +416,8 @@ class _Build:
         held = self.plan.areas[self.segment_of(number)]
         ospf["enabled"] = bool(held) and chance(self.rng, 0.7)
         if ospf["enabled"]:
-            ospf["area"] = [self.rng.choice(held)]
+            area = self.rng.choice(held)
+            ospf["area"] = area if chance(self.rng, 0.3) else [area]
         return ospf
 
     def subinterface(self, number: int, parent: int) -> Raw:
@@ -332,10 +455,13 @@ class _Build:
 
     def segment(self, descriptor: Raw) -> Raw:
         number = cast("int", descriptor["segmentId"])
-        entry = cast("Raw", template_entry(MODULE, descriptor))
-        extra = self.fill("segments", "[]")
-        entry.update({k: v for k, v in extra.items() if k != "segment"})
-        entry["segment"] = copy_json(descriptor)
+        if self.base is not None:
+            entry = _base_entry(self.base, descriptor)
+        else:
+            entry = cast("Raw", template_entry(MODULE, descriptor))
+            extra = self.fill("segments", "[]")
+            entry.update({k: v for k, v in extra.items() if k != "segment"})
+            entry["segment"] = copy_json(descriptor)
         if self.layer == "profile":
             entry["ospf"] = self.segment_ospf(cast("Raw", entry["ospf"]), number)
         else:
@@ -448,6 +574,8 @@ class _Build:
         bgp["filters"] = [f for f, _ in filters]
         keepalive = self.rng.choice([10, 30, 60])
         bgp.update({"keepalive": str(keepalive), "holdtime": str(keepalive * 3)})
+        if chance(self.rng, 0.5):
+            bgp["ASN"] = str(64512 + number)
         by_family = {
             family: [
                 cast("str", f["id"]) for f, kind in filters if kind in (family, None)
@@ -687,24 +815,28 @@ def stored_sections(
     return {**value, field.wire: segments}
 
 
-def ds_typical(
+def ds_typical(  # noqa: PLR0913 (the draw and its two optional inputs)
     rng: Chooser,
     layer: Layer,
     family: str,
     segments: int,
     *,
     profile: Json = None,
+    ui_share: float = 0.0,
 ) -> Json:
+    base = ds_base(layer, family, rng, ui_share)
     if layer == "profile":
         built = _typical_parts(
-            _Build(rng, layer, family, _new_plan(rng, segments)).document()
+            _Build(rng, layer, family, _new_plan(rng, segments, base), base).document()
         )
         members = Members({}, layer, 0.3, named=SOURCES, stand_in=STAND_IN)
         return stored_sections(DS, _sourced(rng, built, members, 0.3), layer)
     if not is_dict(profile):
-        profile = ds_typical(rng, "profile", family, segments)
+        profile = ds_typical(rng, "profile", family, segments, ui_share=ui_share)
     assert is_dict(profile)
-    built = _typical_parts(_Build(rng, layer, family, _plan_of(profile)).document())
+    built = _typical_parts(
+        _Build(rng, layer, family, _plan_of(profile), base).document()
+    )
     built = stored_sections(DS, built, layer, profile)
     sets = _running(built, profile, family)
     members = Members(sets, layer, 0.3, spelling(built, profile), named=SOURCES)
@@ -712,12 +844,12 @@ def ds_typical(
 
 
 def _case(
-    rng: Chooser, layer: Layer, family: str, count: int
+    rng: Chooser, layer: Layer, family: str, count: int, ui_share: float
 ) -> tuple[Layer, Json, Sets]:
-    profile = ds_typical(rng, "profile", family, count)
+    profile = ds_typical(rng, "profile", family, count, ui_share=ui_share)
     if layer == "profile":
         return layer, profile, {}
-    edge = ds_typical(rng, "edge", family, count, profile=profile)
+    edge = ds_typical(rng, "edge", family, count, profile=profile, ui_share=ui_share)
     return layer, edge, _running(edge, profile, family)
 
 
@@ -788,19 +920,29 @@ def kept_addresses(root: Object, s: Json, t: Json) -> Json:
     return t
 
 
-def typical_document(root: Object, rng: Chooser, layer: Layer | None) -> Json | None:
+def typical_document(
+    root: Object, rng: Chooser, layer: Layer | None, ui_share: float = 0.0
+) -> Json | None:
     if root.cls is not DS.cls or not chance(rng, TYPICAL):
         return None
     chosen = rng.choice(LAYERS) if layer is None else layer
-    return ds_typical(rng, chosen, rng.choice(sorted(FAMILIES)), rng.randrange(0, 3))
+    return ds_typical(
+        rng,
+        chosen,
+        rng.choice(sorted(FAMILIES)),
+        rng.randrange(0, 3),
+        ui_share=ui_share,
+    )
 
 
 @st.composite
-def device_settings_cases(draw: st.DrawFn) -> tuple[Layer, Json, Sets]:
+def device_settings_cases(
+    draw: st.DrawFn, ui_share: float = 0.0
+) -> tuple[Layer, Json, Sets]:
     rng = draw(st.randoms(use_true_random=False))
     layer = draw(st.sampled_from(LAYERS))
     family = draw(st.sampled_from(sorted(FAMILIES)))
-    return _case(rng, layer, family, draw(st.integers(0, 2)))
+    return _case(rng, layer, family, draw(st.integers(0, 2)), ui_share)
 
 
 def nsd_lists(value: Json) -> dict[tuple[str, str], list[Json]]:
@@ -868,6 +1010,8 @@ def _inactive_fields(
     node: Object, value: Raw, at: Steps, scope: Scope
 ) -> Iterator[Inactive]:
     for f in node.fields:
+        if scope.layer is not None and layers.misplaced(f, scope.layer):
+            continue
         used = f.annotation(UsedOnlyWhen)
         if used is not None and not _active(node, value, used, scope):
             yield (*at, f.wire), f
@@ -975,15 +1119,17 @@ def with_selectors(
     return found, named
 
 
-def selector_case(rng: Chooser) -> SelectorCase:
+def selector_case(rng: Chooser, ui_share: float = 0.0) -> SelectorCase:
     kind = rng.choice(LAYERS)
     family = rng.choice(sorted(FAMILIES))
     count = rng.randrange(0, 3)
-    profile = ds_typical(rng, "profile", family, count)
+    profile = ds_typical(rng, "profile", family, count, ui_share=ui_share)
     settings, held = profile, None
     sets = provided(DS, profile, Scope("profile", MODULE))
     if kind == "edge":
-        settings = ds_typical(rng, "edge", family, count, profile=profile)
+        settings = ds_typical(
+            rng, "edge", family, count, profile=profile, ui_share=ui_share
+        )
         held = {MODULE: profile}
         sets = _running(settings, profile, family)
     modules = {MODULE: settings, **selected_modules(rng, settings)}
@@ -994,5 +1140,7 @@ def selector_case(rng: Chooser) -> SelectorCase:
     return SelectorCase(kind, modules, held, family, named)
 
 
-def selector_cases() -> st.SearchStrategy[SelectorCase]:
-    return st.randoms(use_true_random=False).map(selector_case)
+def selector_cases(ui_share: float = 0.0) -> st.SearchStrategy[SelectorCase]:
+    return st.randoms(use_true_random=False).map(
+        lambda rng: selector_case(rng, ui_share)
+    )

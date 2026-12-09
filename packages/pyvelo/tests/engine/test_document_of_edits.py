@@ -54,6 +54,7 @@ from .strategies import (
     completed,
     documents,
     expected_refusal,
+    reachable,
     reachable_edits,
     strip_secrets,
 )
@@ -520,25 +521,59 @@ def test_c9_a_built_object_the_reading_fills_is_the_kind_listed_for_it() -> None
     assert error.path == Path((FieldStep("ha"),))
 
 
+def test_c9_turning_on_atp_on_an_inheriting_edge_firewall_reads_back() -> None:
+    root, scope = schema_of(MODULE_ROOTS["firewall"]), Scope("edge", "firewall")
+    entry: Json = {
+        "segment": {"segment_id": 0, "name": "Global Segment", "type_": "REGULAR"},
+        "firewall_logging_enabled": None,
+        "outbound": [],
+    }
+    s: Json = {"inbound": [], "inboundV6": [], "segments": [entry]}
+    t = completed(root, {**s, "atp_enabled": True}, scope, s)
+    assert is_dict(t)
+    assert t["securityFeatures"] == {
+        "idpsEnabled": False,
+        "urlFilteringEnabled": False,
+        "maliciousIpFilteringEnabled": False,
+    }
+    doc = document(root, diff(root, s, t, scope), s, scope)
+    assert diff(root, t, target(root, doc, s, ctx=Context(scope)), scope) == ()
+
+
+def test_c9_a_secret_edit_turns_on_no_hidden_marker_the_case_cannot_state() -> None:
+    root = schema_of(MODULE_ROOTS["deviceSettings"])
+    scope = Scope("edge", "deviceSettings")
+    ntp: Json = {"override": False, "keys": [{"keyNumber": 0, "key": ""}]}
+    stored: Json = {"lan": {}, "ntpServer": ntp, "segments": []}
+    s = strip_secrets(root, stored)
+    edited: Json = {
+        **stored,
+        "ntpServer": {**ntp, "keys": [{"keyNumber": 0, "key": "1"}]},
+    }
+    t = completed(
+        root, reachable(root, s, strip_secrets(root, edited), scope), scope, s
+    )
+    assert t == s
+    doc = document(root, diff(root, s, t, scope), s, scope)
+    assert diff(root, t, target(root, doc, s, ctx=Context(scope)), scope) == ()
+
+
 @st.composite
 def edits_to_state(draw: st.DrawFn) -> tuple[str, Layer, Json, Json]:
     module = draw(st.sampled_from(LAW_MODULES))
     layer = draw(st.sampled_from(("edge", "profile")))
     root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
-    s = draw(documents(root, layer))
+    s = strip_secrets(root, draw(documents(root, layer)))
     t = completed(root, draw(reachable_edits(root, s, scope)), scope, s)
-    stripped_s, stripped_t = strip_secrets(root, s), strip_secrets(root, t)
     try:
-        doc = document(
-            root, diff(root, stripped_s, stripped_t, scope), stripped_s, scope
-        )
+        doc = document(root, diff(root, s, t, scope), s, scope)
     except DocumentError as error:
         event(f"not expressible: {listed_kind(error)}")
         reject()
     try:
-        _ = target(root, doc, stripped_s, ctx=Context(scope))
+        _ = target(root, doc, s, ctx=Context(scope))
     except DocumentError as error:
-        if not expected_refusal(root, error, stripped_s, stripped_t, scope):
+        if not expected_refusal(root, error, s, t, scope):
             raise
         event(f"outside the domain, refused on reading: {error.rule}")
         reject()
@@ -553,7 +588,6 @@ def test_c9_the_document_of_edits_reads_back_to_the_value_it_states(
 ) -> None:
     module, layer, s, t = case
     root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
-    s, t = strip_secrets(root, s), strip_secrets(root, t)
     doc = document(root, diff(root, s, t, scope), s, scope)
     judged()
     read = target(root, doc, s, ctx=Context(scope))

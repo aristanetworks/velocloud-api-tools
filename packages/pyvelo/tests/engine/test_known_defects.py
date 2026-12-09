@@ -42,19 +42,19 @@ START: Json = {
     "ha": {
         "vmacoverride": False,
         "nodes": [
-            {"instanceId": 1, "__extra_0": {"": None}, "__extra_1": [None, None, None]}
+            {"instanceId": 1, "extra_0": {"": None}, "extra_1": [None, None, None]}
         ],
     },
-    "lan": {"visibility": {"mode": "IP", "__extra_0": 0, "__extra_1": False}},
-    "radioSettings": {"country": "", "__extra_0": None},
+    "lan": {"visibility": {"mode": "IP", "extra_0": 0, "extra_1": False}},
+    "radioSettings": {"country": "", "extra_0": None},
     "segments": [
-        {"edgeDirect": {"__extra_0": None}, "segment": {"name": ""}},
+        {"edgeDirect": {"extra_0": None}, "segment": {"name": ""}},
         {
             "handOffGateways": {
                 "autoSelect": False,
                 "gateways": [{"logicalId": ""}],
-                "__extra_0": None,
-                "__extra_1": "",
+                "extra_0": None,
+                "extra_1": "",
             },
             "segment": {"name": "a"},
             "vpn": {"enabled": False},

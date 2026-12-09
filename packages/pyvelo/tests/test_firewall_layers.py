@@ -37,6 +37,7 @@ MODULE_TABLE: dict[str, tuple[Kind, str | None]] = {
     "atp_enabled": (INHERITABLE, "atp"),
     "stateful_firewall_enabled": (INHERITABLE, "stateful"),
     "security_features": (INHERITABLE, "atp"),
+    "etm": (INHERITABLE, None),
     "services": (INHERITABLE, None),
     "network_protection_settings": (INHERITABLE, "network_protection"),
     "network_protection_settings_v6": (INHERITABLE, "network_protection"),
@@ -128,11 +129,6 @@ def test_each_default_equals_the_template_value() -> None:
         value = getattr(profile, attribute)
         dumped = value.model_dump(mode="json", by_alias=True)
         expected = module_template_value("firewall", key)
-        if key == "services":
-            # The model does not hold the ICMP service, which the Edge does not use.
-            assert isinstance(expected, dict)
-            assert "icmp" in expected
-            del expected["icmp"]
         assert dumped == expected
 
 

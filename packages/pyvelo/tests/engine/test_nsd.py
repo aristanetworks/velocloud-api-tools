@@ -178,6 +178,14 @@ def css_rule(scope: Scope, **flags: Json) -> dict[str, Json]:
     return rule
 
 
+def unread(rule: Json) -> Json:
+    stripped = copy_json(rule)
+    center = at(stripped, CENTER)
+    assert is_dict(center)
+    cast("dict[str, Json]", center["routeCfg"]).pop("bypassGateway", None)
+    return stripped
+
+
 def flags_of(rule: Json) -> tuple[Json, Json]:
     return at(rule, FLAGS[0]), at(rule, FLAGS[1])
 
@@ -196,7 +204,7 @@ def leaf_paths(value: Json, prefix: str = "") -> dict[str, Json]:
 def test_a_rule_stating_only_its_destination_via_gateway_is_the_wire_rule(
     scope: Scope,
 ) -> None:
-    assert read_rule(scope, None, to("gw")) == wire_rule(scope, GW)
+    assert read_rule(scope, None, to("gw")) == unread(wire_rule(scope, GW))
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -204,16 +212,16 @@ def test_a_rule_stating_only_its_destination_via_edge_is_the_wire_rule(
     scope: Scope,
 ) -> None:
     read = read_rule(scope, None, to("ve"))
-    assert read == wire_rule(scope, VE)
+    assert read == unread(wire_rule(scope, VE))
     captured = over(
-        wire_rule(scope, VE),
+        unread(wire_rule(scope, VE)),
         {
             "action": {
                 "allowConditionalBh": False,
                 "userDisableConditionalBh": False,
                 "edge2DataCenterRouteAction": {
                     "routePolicy": "auto",
-                    "routeCfg": {"bypassGateway": False},
+                    "routeCfg": {},
                 },
             }
         },
@@ -226,11 +234,10 @@ def test_a_rule_stating_only_its_destination_via_edge_is_the_wire_rule(
     assert differ == {
         FLAGS[1],
         f"{CENTER}.routePolicy",
-        f"{CENTER}.routeCfg.bypassGateway",
     }
     assert flags_of(read) == (False, True)
     assert at(read, f"{CENTER}.routePolicy") == "direct"
-    assert at(read, f"{CENTER}.routeCfg.bypassGateway") is True
+    assert at(read, f"{CENTER}.routeCfg.bypassGateway") is None
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -242,7 +249,6 @@ def test_the_two_kinds_differ_only_in_policy_and_target(scope: Scope) -> None:
     assert {path for path in ve if gw[path] != ve[path]} == {
         "match.ipVersion",
         "match.dip",
-        f"{CENTER}.routeCfg.bypassGateway",
         f"{CENTER}.routeCfg.logicalId",
         f"{CENTER}.routeCfg.name",
         f"{CENTER}.routePolicy",
@@ -664,7 +670,13 @@ def as_fields(
         action |= {"allowConditionalBh": False, "userDisableConditionalBh": True}
     for route in ROUTES:
         found = cast("dict[str, Json]", wire[route])
-        given: dict[str, Json] = {"routeCfg": found["routeCfg"]}
+        given: dict[str, Json] = {
+            "routeCfg": {
+                key: value
+                for key, value in cast("dict[str, Json]", found["routeCfg"]).items()
+                if key != "bypassGateway"
+            }
+        }
         if route == "edge2DataCenterRouteAction" or becomes:
             given["routePolicy"] = found["routePolicy"]
         if at(rule, f"action.{route}.linkOuterDscpTag") is None:
@@ -685,7 +697,7 @@ def test_k1_an_nsd_choice_reads_as_its_row(scope: Scope, data: st.DataObject) ->
         found["routeCfg"] = {}
     center = at(cleared, CENTER)
     assert is_dict(center)
-    center["routeCfg"] = {"bypassGateway": False}
+    center["routeCfg"] = {}
     first = attempt(web(to(nsd.name)), qos(held), ctx_of(scope))
     judged()
     if nsd is VE and at(held, "match.ipVersion") != family_of(VE):
@@ -783,12 +795,8 @@ def test_an_auto_via_edge_layout_exports_fields_and_restating_it_writes_direct(
     plan = plan_row("QOS", held, web(to("ve")), ctx_of(scope))
     (sent,) = rules_of(plan.payload)
     assert at(sent, f"{CENTER}.routePolicy") == "direct"
-    assert at(sent, f"{CENTER}.routeCfg.bypassGateway") is True
-    assert [e.path.steps[-1] for e in plan.edits] == (
-        [FieldStep("routePolicy")]
-        if bypass
-        else [FieldStep("routePolicy"), FieldStep("bypassGateway")]
-    )
+    assert at(sent, f"{CENTER}.routeCfg.bypassGateway") is bypass
+    assert [e.path.steps[-1] for e in plan.edits] == [FieldStep("routePolicy")]
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -1018,7 +1026,7 @@ def test_an_nsd_in_the_other_kinds_layout_is_not_held_by_its_name(
     assert plan.changed
     (sent,) = rules_of(plan.payload)
     assert at(sent, f"{CENTER}.routePolicy") == written[0]
-    assert at(sent, f"{CENTER}.routeCfg.bypassGateway") is written[1]
+    assert at(sent, f"{CENTER}.routeCfg.bypassGateway") is layout[1]
     again = plan_row("QOS", plan.payload, web(to(nsd.name)), ctx_of(scope))
     assert not again.changed
 

@@ -607,6 +607,38 @@ def test_null_on_a_lan_visibility_that_already_inherits_is_no_change(
     assert edits == ()
 
 
+def test_a_restatement_after_a_flag_turned_off_takes_the_section_over_equal_to_the_profile() -> (  # noqa: E501 (a test's name)
+    None
+):
+    stored = _ds(lan={"visibility": {"mode": "IP", "override": True}})
+    _, off = _read(
+        stored,
+        {"lan": {"visibility": {"mode": "IP", "override": False}}},
+        VISIBILITY_PROFILE,
+    )
+    _, saved = _read(off, {"lan": {"visibility": {"mode": "IP"}}}, VISIBILITY_PROFILE)
+    assert is_dict(saved)
+    assert saved["lan"] == {"visibility": {"mode": "IP", "override": True}}
+
+
+@pytest.mark.parametrize("held", [{"mode": "IP", "override": False}, {}])
+def test_a_value_equal_to_the_profiles_takes_an_inheriting_section_over(
+    held: Json,
+) -> None:
+    stored = _ds(lan={"visibility": held})
+    doc: Json = {"lan": {"visibility": {"mode": "IP"}}}
+    edits, _ = _read(stored, doc, VISIBILITY_PROFILE)
+    assert _sets(edits)[_at("lan", "visibility", "override")] is True
+
+
+def test_values_stated_with_the_flag_off_are_written_to_the_inheriting_copy() -> None:
+    stored = _ds(lan={"visibility": {"mode": "MAC", "override": False}})
+    doc: Json = {"lan": {"visibility": {"mode": "IP", "override": False}}}
+    _, saved = _read(stored, doc, VISIBILITY_PROFILE)
+    assert is_dict(saved)
+    assert saved["lan"] == {"visibility": {"mode": "IP", "override": False}}
+
+
 EDGE_DIRECT_STORED: Final = _ds(
     segments=[_seg(edgeDirect={"enabled": True, "override": False})]
 )

@@ -68,7 +68,7 @@ def saves(draw: st.DrawFn) -> Save:
         if layer == "profile" and module in EDGE_ONLY:
             continue
         root = schema_of(MODULE_ROOTS[module])
-        raw, wanted = draw(raw_and_edits(root))
+        raw, wanted = draw(raw_and_edits(root, layer=layer))
         present = module == "WAN" or draw(st.booleans())
         stored[module] = strip_secrets(root, raw) if present else None
         documents[module] = referenced_secrets(
@@ -194,8 +194,11 @@ def requests_of(client: MockVcoClient) -> list[dict[str, Any]]:
 
 
 @PROPERTY_SETTINGS
-@given(save=saves())
-def test_s2_a_saved_document_plans_nothing_after_a_fresh_read(save: Save) -> None:
+@given(data=st.data())
+def test_s2_a_saved_document_plans_nothing_after_a_fresh_read(
+    data: st.DataObject,
+) -> None:
+    save = data.draw(saves())
     planned = first_plan(save)
     event(f"writes: {writes_of(planned)}")
     client = store_for(save)
@@ -206,10 +209,11 @@ def test_s2_a_saved_document_plans_nothing_after_a_fresh_read(save: Save) -> Non
 
 
 @PROPERTY_SETTINGS
-@given(save=saves())
+@given(data=st.data())
 def test_s3_a_save_failed_at_any_step_then_run_again_ends_as_an_unbroken_save(
-    save: Save,
+    data: st.DataObject,
 ) -> None:
+    save = data.draw(saves())
     planned = first_plan(save)
     writes = writes_of(planned)
     event(f"writes: {writes}")
@@ -230,8 +234,9 @@ def test_s3_a_save_failed_at_any_step_then_run_again_ends_as_an_unbroken_save(
 
 
 @PROPERTY_SETTINGS
-@given(save=saves())
-def test_s4_no_placeholder_mask_or_secret_token_is_sent(save: Save) -> None:
+@given(data=st.data())
+def test_s4_no_placeholder_mask_or_secret_token_is_sent(data: st.DataObject) -> None:
+    save = data.draw(saves())
     planned = first_plan(save)
     writes = writes_of(planned)
     clients: list[MockVcoClient] = []
@@ -284,3 +289,27 @@ def test_a_class_inserted_before_an_edited_class_saves_ok() -> None:
     result = saved(store_for(save), save)
     assert result.failed is None
     assert result.ok
+
+
+def test_a_first_profile_save_failed_then_run_again_holds_the_qos_segments() -> None:
+    entry: Json = {
+        "segment": {"segment_id": 0, "name": "Global Segment", "type_": "REGULAR"},
+        "outbound": [],
+    }
+    save = Save(
+        "profile",
+        {"firewall": None, "QOS": None},
+        {
+            "firewall": {"segments": [entry]},
+            "QOS": {"service_rate_limit": {"input_type": "rate"}, "qoe": {}},
+        },
+    )
+    unbroken = store_for(save)
+    assert saved(unbroken, save).ok
+    for fault in range(1, writes_of(plan_of(store_for(save), save)) + 1):
+        client = store_for(save)
+        client.store.fail_writes = {fault}
+        assert saved(client, save).failed is not None
+        client.store.fail_writes = set()
+        assert saved(client, save).ok
+        assert lasting_rows(client, save) == lasting_rows(unbroken, save)

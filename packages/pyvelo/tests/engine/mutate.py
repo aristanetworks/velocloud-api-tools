@@ -1,6 +1,6 @@
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
-from typing import NamedTuple, Self, cast
+from typing import Final, NamedTuple, Self, cast
 
 from pyvelo.engine.json import (
     ABSENT,
@@ -218,8 +218,59 @@ def _intact(doc: Json, tags: Tags) -> bool:
     return True
 
 
+_BARRED_EMPTY: Final = (
+    "services",
+    "networkProtectionSettings",
+    "networkProtectionSettingsV6",
+)
+
+
+def _barred(value: Json, *, top: bool = True) -> int:
+    if is_list(value):
+        return sum(_barred(item, top=False) for item in value)
+    if not is_dict(value):
+        return 0
+    count = sum(is_dict(value.get(key)) for key in _BARRED_EMPTY) if top else 0
+    config = value.get("routeCfg")
+    if is_dict(config):
+        policy = value.get("routePolicy")
+        count += policy == "direct" and config.get("bypassGateway") is False
+    return count + sum(_barred(item, top=False) for item in value.values())
+
+
+_OFF_CLOUD: Final = ("edge2DataCenterRouteAction", "edge2EdgeRouteAction")
+
+
+def _backhauled_off_cloud(value: Json) -> int:
+    if is_list(value):
+        return sum(_backhauled_off_cloud(item) for item in value)
+    if not is_dict(value):
+        return 0
+    count = 0
+    for route in _OFF_CLOUD:
+        action = value.get(route)
+        config = action.get("routeCfg") if is_dict(action) else None
+        count += is_dict(config) and "backhaulEdges" in config
+    return count + sum(_backhauled_off_cloud(item) for item in value.values())
+
+
+def _globals(doc: Json) -> int:
+    held = doc.get("segments") if is_dict(doc) else None
+    entries = held if is_list(held) else []
+    return sum(
+        is_dict(segment := entry.get("segment"))
+        and (segment.get("segmentId") == 0 or segment.get("name") == "Global Segment")
+        for entry in entries
+        if is_dict(entry)
+    )
+
+
 def _checked(doc: Json, new: Json, tags: Tags) -> Value:
     if same_json(doc, new) or not _intact(new, tags):
+        return ABSENT
+    if _barred(new) > _barred(doc) or _globals(new) < _globals(doc):
+        return ABSENT
+    if _backhauled_off_cloud(new) > _backhauled_off_cloud(doc):
         return ABSENT
     return new
 
@@ -522,6 +573,6 @@ def edit(root: Object, doc: Json, rng: Chooser) -> Json:
     if same_json(current, doc):
         if not is_dict(doc):
             raise ValueError("no edit applies to this document")
-        n = next(n for n in range(len(doc) + 1) if f"__added_{n}" not in doc)
-        current = {**doc, f"__added_{n}": opaque(rng, 3)}
+        n = next(n for n in range(len(doc) + 1) if f"added_{n}" not in doc)
+        current = {**doc, f"added_{n}": opaque(rng, 3)}
     return copy_json(current)

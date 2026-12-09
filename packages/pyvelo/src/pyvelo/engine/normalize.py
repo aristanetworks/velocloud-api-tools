@@ -74,7 +74,7 @@ MODULE_RULES: Mapping[str, ModuleRules] = MappingProxyType(
             readded=(
                 # VCO: BgpBase.ospf is shared by bgp.ospf, which is not re-added
                 ("segments", "*", "bgp", "v6Detail", "ospf"),
-                # VCO: no path is known for fips
+                # VCO: re-adds fips wherever it is removed
                 ("**", "fips"),
             ),
             # VCO: rewrites IPv6 text anywhere in the module; no field marks which

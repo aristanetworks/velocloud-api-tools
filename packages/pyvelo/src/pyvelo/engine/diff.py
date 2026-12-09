@@ -20,7 +20,7 @@ from pyvelo.engine.normalize import (
     normalize_at,
     own_order,
 )
-from pyvelo.engine.pairing import ListKeys, key_fields, key_of, pair_items
+from pyvelo.engine.pairing import ListKeys, alt_of, key_fields, key_of, pair_items
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path, Step
 from pyvelo.engine.places import (
     Place,
@@ -439,6 +439,7 @@ class _Checked:
     shared: frozenset[Move] = frozenset()
     renames: tuple[Set | Replace, ...] = ()
     clashes: list[Clash] = field(default_factory=list[Clash])
+    pending: dict[Path, set[str]] = field(default_factory=dict[Path, set[str]])
 
     def alike(self, place: Place, step: Step | None, a: Value, b: Value) -> bool:
         if isinstance(a, Absent) or isinstance(b, Absent):
@@ -481,6 +482,14 @@ class _Checked:
     def reach(
         self, work: Json, steps: Sequence[Step], edit: Edit
     ) -> tuple[Place, Json] | None:
+        found = self.walked(work, steps, edit)
+        if found is None or (self.pending and self.hides(work, steps, edit)):
+            return None
+        return found
+
+    def walked(
+        self, work: Json, steps: Sequence[Step], edit: Edit
+    ) -> tuple[Place, Json] | None:
         try:
             place, holder, _ = self.applier.walk(
                 root_place(self.root), work, steps, edit
@@ -488,6 +497,30 @@ class _Checked:
         except EditError:
             return None
         return place, holder
+
+    def hides(self, work: Json, steps: Sequence[Step], edit: Edit) -> bool:
+        """Whether the path passes through an item a later Add brings, by logical ID."""
+        for at, step in enumerate(steps):
+            alts = self.pending.get(Path(tuple(steps[:at])))
+            if not alts or not isinstance(step, ItemStep):
+                continue
+            found = self.walked(work, steps[:at], edit)
+            if found is None:
+                continue
+            item = self.held(found[0], found[1], step, edit)
+            alt = (
+                None if isinstance(item, Absent) else alt_of(found[0], item, self.scope)
+            )
+            if alt is not None and key_text(alt) in alts:
+                return True
+        return False
+
+    def adds(self, work: Json, edit: Add) -> str | None:
+        found = self.walked(work, edit.path.steps, edit)
+        if found is None or not isinstance(found[0].node, List):
+            return None
+        alt = alt_of(found[0], edit.item, self.scope)
+        return None if alt is None else key_text(alt)
 
     def clash(self, path: Path, before: Value, after: Value, stored: Value) -> None:
         self.clashes.append(Clash(path, before, after, stored))
@@ -761,8 +794,17 @@ def judge_each(
     for edit in edits:
         if isinstance(edit, Add):
             added.setdefault(edit.path, []).append(edit)
+    brought = {
+        index: alt
+        for index, edit in enumerate(edits)
+        if isinstance(edit, Add) and (alt := checked.adds(work, edit)) is not None
+    }
+    for index, alt in brought.items():
+        checked.pending.setdefault(edits[index].path, set()).add(alt)
     keys: dict[Path, set[KeyValue | None]] = {}
     for index, edit in enumerate(edits):
+        if index in brought:
+            checked.pending[edit.path].discard(brought[index])
         clashes = len(checked.clashes)
         if index in unplaced:
             held.append(None)
