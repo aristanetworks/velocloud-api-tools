@@ -1466,13 +1466,15 @@ def c8c_outside(
         return []
     later = stated(root, q, t, scope)
     held = later | StatedPlaces(places=replaced_rows(stated(root, p, t, scope), later))
-    if between is not None:
-        held |= StatedPlaces(consequences=stated(root, q, between, scope).consequences)
+    in_turn = None if between is None else stated(root, q, between, scope)
+    if in_turn is not None:
+        held |= StatedPlaces(consequences=in_turn.consequences)
     return [
         e
         for e in held.unheld(diff(root, t, again, scope))
         if not _above(e, later.places | later.items | later.merged | later.list_values)
         and not _readds_a_removed_item(e, later)
+        and not (in_turn is not None and _readds_a_removed_item(e, in_turn))
     ]
 
 
@@ -2059,3 +2061,15 @@ def test_a_rename_after_a_complete_level_onto_a_name_it_removed_keeps_the_rule()
     composed = compose_levels(QOS, (p, q), ctx=ctx, stored=s).document
     assert rules_of(in_turn) == [{**rule("Mail"), "ruleLogicalId": "web-id"}]
     assert diff(QOS, in_turn, target(QOS, composed, s, ctx=ctx), PROFILE_QOS) == ()
+
+
+def test_c8c_a_complete_level_re_adding_a_name_the_later_renamed_is_held() -> None:
+    s = qos(rule("Web", ruleLogicalId="web-id"), rule("Mail", ruleLogicalId="mail-id"))
+    p: Json = {"_form": "complete", **_dict(nest(RULES, [rule("Web"), rule("Mail")]))}
+    q = nest(RULES, {"Web": {"name": "a"}})
+    ctx = Context(PROFILE_QOS)
+    t = target(QOS, compose(QOS, p, q, ctx=ctx, stored=s), s, ctx=ctx)
+    again = target(QOS, p, t, ctx=ctx)
+    between = target(QOS, p, s, ctx=ctx)
+    assert diff(QOS, t, again, PROFILE_QOS) != ()
+    assert c8c_outside(QOS, PROFILE_QOS, (p, q), (t, again), between) == []
