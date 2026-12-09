@@ -45,6 +45,7 @@ from pyvelo.engine.json import (
 from pyvelo.engine.names import NameLookup
 from pyvelo.engine.normalize import (
     default_of,
+    is_dead,
     is_owned,
     is_readded,
     layer_default,
@@ -658,6 +659,28 @@ def referenced_secrets(
     return document
 
 
+def _dead_differs(place: Place, a: Value, b: Value) -> bool:
+    if is_dead(place):
+        return isinstance(a, Absent) != isinstance(b, Absent) or not same_json(
+            cast("Json", a), cast("Json", b)
+        )
+    chosen = place_variant(place, b) if is_dict(b) else None
+    if chosen is None or not isinstance(chosen.node, Object) or not is_dict(b):
+        return False
+    held = a if is_dict(a) else {}
+    return any(
+        _dead_differs(child, held.get(key, ABSENT), b[key])
+        for key, child in object_children(chosen, b)
+    )
+
+
+def _default_changes_dead(child: Place, held: Json, scope: Scope) -> bool:
+    if child.field is None:
+        return False
+    default = default_of(child.field, scope)
+    return not isinstance(default, Absent) and _dead_differs(child, held, default)
+
+
 def _null_removes(named: Field | None, scope: Scope) -> bool:
     return named is not None and layers.null_reads_as(named, scope) == "remove"
 
@@ -682,7 +705,7 @@ class _Reachable:
         if isinstance(node, Object) and is_dict(b):
             was = place_variant(place, a) if is_dict(a) else None
             rebuilt = was is not None and was.node != node
-            return self.object(chosen, ABSENT if rebuilt else a, b)
+            return self.object(chosen, ABSENT if rebuilt else a, b, before=a)
         if isinstance(node, List) and is_list(b):
             return self.items(chosen, a, b)
         if isinstance(node, Map) and is_dict(b):
@@ -693,7 +716,9 @@ class _Reachable:
             }
         return b
 
-    def object(self, chosen: Place, a: Value, b: dict[str, Json]) -> Json:
+    def object(
+        self, chosen: Place, a: Value, b: dict[str, Json], *, before: Value
+    ) -> Json:
         held = a if is_dict(a) else {}
         out: dict[str, Json] = {}
         for key, child in object_children(chosen, b):
@@ -708,6 +733,10 @@ class _Reachable:
             found = self.field(child, held.get(key, ABSENT), b[key])
             if not isinstance(found, Absent):
                 out[key] = found
+        was = before if is_dict(before) else {}
+        for key, child in object_children(chosen, was):
+            if key not in b and _default_changes_dead(child, was[key], self.scope):
+                out[key] = was[key]
         if self.rule == "readded removed":
             for key, child in object_children(chosen, held):
                 if key not in b and is_readded(child, self.scope):

@@ -589,3 +589,24 @@ def test_generated_and_edited_ospf_areas_hold_at_most_one_id() -> None:
             drawn += sum(1 for area in areas if area)
             doc = edit(DEVICE, doc, rng)
     assert drawn > 50
+
+
+def _sfp1(**fields: Json) -> Json:
+    interface: dict[str, Json] = {"name": "SFP1", "segmentId": 1, "l2": {}, **fields}
+    return {"models": {"edge710": {"routedInterfaces": [interface]}}}
+
+
+def test_a_reachable_edit_rebuilding_an_item_keeps_a_dead_field_unchanged() -> None:
+    root, scope = schema_of(DeviceSettingsData), Scope("profile", "deviceSettings")
+    s = _sfp1(
+        multicast={"pimHelloTimerSeconds": 18},
+        sfpType="dsl",
+        dslSettings={"mode": "vdsl2", "properties": {"profile": "17a"}},
+    )
+    drawn = _sfp1(
+        sfpType="gpon",
+        gponSettings={"subscriberLocationId": "x", "subscriberLocationMode": "HEX"},
+    )
+    t = reachable(root, s, drawn, scope)
+    doc = document(root, diff(root, s, t, scope), s, scope)
+    _ = target(root, doc, s, ctx=Context(scope))
