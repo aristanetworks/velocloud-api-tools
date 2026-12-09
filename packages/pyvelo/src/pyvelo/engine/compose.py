@@ -3,6 +3,7 @@ from dataclasses import dataclass, field, replace
 from typing import NoReturn, cast
 
 from pyvelo.engine import choices, layers
+from pyvelo.engine.diff import Set, diff
 from pyvelo.engine.export import Internal, named
 from pyvelo.engine.grammar import (
     entry_step,
@@ -24,6 +25,7 @@ from pyvelo.engine.grammar import (
 from pyvelo.engine.json import (
     Absent,
     Json,
+    Value,
     copy_json,
     is_dict,
     is_list,
@@ -997,12 +999,17 @@ def _levels(
         for level in levels[last:]
         for path in _exact_places(level.body, Path())
     )
+    changed = frozenset(
+        e.path
+        for e in diff(root, stored, value, ctx.scope)
+        if isinstance(e, Set) and _leaf(e.after)
+    )
     document = named(
         root,
         value,
         ctx.scope,
         names=ctx.names,
-        internal=Internal(exact),
+        internal=Internal(exact | changed),
         profile=ctx.profile,
     )
     if not renames and not exact:
@@ -1141,6 +1148,11 @@ def _by_key(
         where = at.path.child(selector_step(key))
         entries.append(ItemStatement(where, selector, "merge", item, position, was))
     return Items(at.path, cast("List", at.node), tuple(entries))
+
+
+def _leaf(value: Value) -> bool:
+    """Whether *value* holds no object, so stating it in full states only itself."""
+    return not is_dict(value) and not (is_list(value) and any(map(is_dict, value)))
 
 
 def _unminted(place: Place, value: Json, minted: Sequence[Json]) -> Json:

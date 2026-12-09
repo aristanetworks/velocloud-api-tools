@@ -2157,6 +2157,17 @@ def test_c8b_a_new_edge_segment_s_default_cos_mapping_stays_local() -> None:
     assert c8b_changes(QOS, ctx, q, t) == ()
 
 
+def test_c8b_a_list_a_later_level_states_in_a_switched_off_service_holds() -> None:
+    s: Json = {"services": {"ssh": {"enabled": False, "ruleLogicalId": "ssh-id"}}}
+    p: Json = {"_form": "complete", "services": {"ssh": {"enabled": False}}}
+    q: Json = {"services": {"ssh": {"allowSelectedIp": []}}}
+    ctx = Context(PROFILE_FW)
+    in_turn = target(FIREWALL, q, target(FIREWALL, p, s, ctx=ctx), ctx=ctx)
+    t = target(FIREWALL, composed_held(FIREWALL, p, q, ctx=ctx, stored=s), s, ctx=ctx)
+    assert diff(FIREWALL, t, in_turn, PROFILE_FW) == ()
+    assert c8b_changes(FIREWALL, ctx, q, t) == ()
+
+
 def test_c8b_a_new_edge_segment_s_cos_mapping_with_no_profile_refuses_alike() -> None:
     s: Json = {"segments": [{"segment": {"name": "1"}, "cosMapping": {}}]}
     p: Json = {"_form": "complete"}
