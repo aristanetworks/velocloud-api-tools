@@ -1018,10 +1018,11 @@ def test_a_written_network_derives_its_nested_ipv4_flags_from_its_root(
     ("edge", "change", "flags"),
     [
         ({}, {"cidrIp": "10.0.0.9"}, (ABSENT, ABSENT)),
-        ({}, {"advertise": False}, (True, True)),
+        ({}, {"advertise": False}, (ABSENT, ABSENT)),
+        ({}, {"disableV4": True}, (ABSENT, ABSENT)),
         ({"override": True}, {"dhcp": {"leaseTimeSeconds": 600}}, (True, ABSENT)),
     ],
-    ids=["kept change", "root turned on", "dhcp change"],
+    ids=["kept change", "root turned on", "ipv4 off", "dhcp change"],
 )
 def test_a_written_network_writes_a_nested_flag_it_lacks_only_when_it_is_touched(
     edge: dict[str, Json], change: dict[str, Json], flags: tuple[Value, Value]
