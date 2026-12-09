@@ -1227,6 +1227,8 @@ class Draft:
         if made.scope.module not in {None, key.module}:
             raise ValueError(f"{cls.__name__} is the {made.scope.module} module")
         given = self._ctx if ctx is None else ctx
+        if profile is not None and isinstance(given.profile, Absent):
+            given = replace(given, profile=profile)
         unit = self._units[key] = _Unit(self, made, raw, given)
         return cast("M", node(made.at(unit)))
 

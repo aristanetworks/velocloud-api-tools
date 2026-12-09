@@ -215,7 +215,7 @@ def test_an_object_after_a_null_composes_to_the_exact_object() -> None:
     composed = compose(FIREWALL, {SERVICES: None}, {SERVICES: later})
     assert composed == {SERVICES: {"_exact": later}}
     held: Json = {SERVICES: {"loggingEnabled": False, "ssh": {"enabled": True}}}
-    ctx = Context(EDGE_FW)
+    ctx = Context(EDGE_FW, profile={})
     found = target(FIREWALL, composed, held, ctx=ctx)
     in_turn = target(
         FIREWALL,
@@ -2079,6 +2079,6 @@ def test_c8b_a_new_edge_segment_s_default_cos_mapping_stays_local() -> None:
     s: Json = {"segments": [{"segment": {"name": "1"}, "cosMapping": {}}]}
     p: Json = {"_form": "complete"}
     q: Json = {"segments": {"New": {"cos_mapping": {"override": False}}}}
-    ctx = Context(EDGE_QOS)
+    ctx = Context(EDGE_QOS, profile={})
     t = target(QOS, compose(QOS, p, q, ctx=ctx, stored=s), s, ctx=ctx)
     assert c8b_changes(QOS, ctx, q, t) == ()

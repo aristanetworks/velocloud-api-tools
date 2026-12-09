@@ -537,7 +537,8 @@ def test_c9_turning_on_atp_on_an_inheriting_edge_firewall_reads_back() -> None:
         "maliciousIpFilteringEnabled": False,
     }
     doc = document(root, diff(root, s, t, scope), s, scope)
-    assert diff(root, t, target(root, doc, s, ctx=Context(scope)), scope) == ()
+    ctx = Context(scope, profile={})
+    assert diff(root, t, target(root, doc, s, ctx=ctx), scope) == ()
 
 
 def test_c9_a_secret_edit_turns_on_no_hidden_marker_the_case_cannot_state() -> None:

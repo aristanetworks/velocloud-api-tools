@@ -107,7 +107,7 @@ def test_an_explicitly_restated_invalid_edge_management_address_is_refused() -> 
         "lan": {"management": {"cidr_ip": "bad-address"}},
         "ntp": {"enabled": True},
     }
-    found = _plan("edge", stored, document)
+    found = _plan("edge", stored, document, profile={})
     assert found.rounds == ()
     (refused,) = refusals(found.findings)
     assert "IPv4" in str(refused.data["why"])
@@ -223,7 +223,7 @@ def test_css_sites_keep_their_wire_variant_and_accept_an_edit(
     assert model.model_dump(mode="json", by_alias=True, exclude_unset=True) == css
 
     stored = _with_css({**css, "override": True} if layer == "edge" else css)
-    untouched = _payload(_plan(layer, stored, {"ntp": {"enabled": True}}))
+    untouched = _payload(_plan(layer, stored, {"ntp": {"enabled": True}}, profile={}))
     assert isinstance(untouched, dict)
     assert untouched["segments"] == stored["segments"]
 

@@ -25,7 +25,11 @@ from pyvelo.engine.json import ABSENT, Json, Value, copy_json, is_dict
 from pyvelo.engine.layers import flag_fields, writable
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Layer, Scope
-from pyvelo.engine.records import FLAG_CONTRADICTS, FLAG_OFF_BESIDE_VALUES
+from pyvelo.engine.records import (
+    FLAG_CONTRADICTS,
+    FLAG_OFF_BESIDE_VALUES,
+    PROFILE_NEEDED_TO_OVERRIDE,
+)
 from pyvelo.engine.schema import (
     Field,
     List,
@@ -1020,3 +1024,64 @@ def test_a_network_stated_inheriting_as_stored_is_no_change() -> None:
     _, saved = _read_and_apply(stored, doc, profile=profile)
     edits, _ = _read_and_apply(saved, doc, profile=profile)
     assert edits == ()
+
+
+_CSS_CONFIG: Final[dict[str, Json]] = {
+    "encryptionAlgorithm": "none",
+    "authenticationAlgorithm": "SHA_1",
+}
+
+
+@pytest.mark.parametrize(
+    ("stored_section", "doc_section", "path"),
+    [
+        (
+            {"override": False, "config": {**_CSS_CONFIG, "IPSECPROP": {}}},
+            {"config": _CSS_CONFIG},
+            ("segments", "S0", "css"),
+        ),
+        (
+            {"override": False, "providers": []},
+            {"override": True},
+            ("segments", "S0", "edgeDirect"),
+        ),
+    ],
+)
+def test_a_partial_edit_taking_over_a_section_without_the_profile_is_refused(
+    stored_section: dict[str, Json], doc_section: dict[str, Json], path: tuple[str, ...]
+) -> None:
+    section = path[-1]
+    stored: Json = {
+        "segments": [
+            {"segment": {"name": "S0", "type": "REGULAR"}, section: stored_section}
+        ]
+    }
+    doc: Json = {"segments": {"S0": {section: doc_section}}}
+    with pytest.raises(DocumentError) as raised:
+        read_document(DS, doc, stored, ctx=Context(EDGE_DS))
+    assert raised.value.rule == "profile_needed"
+    assert raised.value.data == {"why": PROFILE_NEEDED_TO_OVERRIDE}
+    assert raised.value.path == Path(
+        (FieldStep("segments"), ItemStep("S0"), FieldStep(section))
+    )
+
+
+def test_a_partial_edit_taking_over_a_new_section_without_the_profile_is_refused() -> (
+    None
+):
+    doc: Json = {"zscaler": {"config_": {"cloud": "1"}}}
+    with pytest.raises(DocumentError) as raised:
+        read_document(DS, doc, {"lan": {}, "segments": []}, ctx=Context(EDGE_DS))
+    assert raised.value.rule == "profile_needed"
+
+
+def test_a_partial_edit_over_a_section_its_profile_lacks_starts_from_defaults() -> None:
+    doc: Json = {"zscaler": {"config_": {"cloud": "1"}}}
+    reading = read_document(
+        DS, doc, {"lan": {}, "segments": []}, ctx=Context(EDGE_DS, profile={})
+    )
+    zscaler = reading.value["zscaler"] if is_dict(reading.value) else None
+    assert is_dict(zscaler)
+    config = zscaler["config"]
+    assert is_dict(config)
+    assert config["cloud"] == "1"

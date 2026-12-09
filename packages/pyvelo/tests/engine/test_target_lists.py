@@ -620,7 +620,7 @@ def test_a_list_value_reads_under_the_list_variant_its_items_fit() -> None:
     }
     stored: Json = {"segments": [{"segment": {"segmentId": 0, "name": "g"}}]}
     doc: Json = {"segments": {"g": {"css": {"sites": [site]}}}}
-    reading = read_document(root, doc, stored, ctx=Context(scope))
+    reading = read_document(root, doc, stored, ctx=Context(scope, profile=stored))
     value = cast("dict[str, Any]", reading.value)
     assert value["segments"][0]["css"]["sites"] == [site]
 

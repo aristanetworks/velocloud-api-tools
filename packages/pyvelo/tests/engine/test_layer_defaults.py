@@ -152,7 +152,9 @@ def test_inheritable_root_documents_default_or_keep_stated_values() -> None:
     assert default_of(root.field("models"), profile) == {}
     assert default_of(root.field("radio_settings"), edge) is ABSENT
     assert default_of(root.field("radio_settings"), profile) == RADIO
-    assert target(root, {"ntp": {"enabled": True}}, {}, ctx=Context(edge)) == {
+    assert target(
+        root, {"ntp": {"enabled": True}}, {}, ctx=Context(edge, profile={})
+    ) == {
         "ntp": {"override": True, "enabled": True, "servers": []},
         "ntpServer": {
             "override": True,

@@ -110,10 +110,10 @@ def test_an_edge_change_takes_ntp_over_from_the_profiles_value() -> None:
     }
 
 
-def test_an_edge_ntp_taken_over_with_no_profile_starts_from_the_profile_default() -> (
+def test_an_edge_ntp_taken_over_from_a_profile_without_ntp_starts_from_default() -> (
     None
 ):
-    _, saved = _read(_ds(), {"ntp": {"sourceInterface": "091"}}, ABSENT)
+    _, saved = _read(_ds(), {"ntp": {"sourceInterface": "091"}}, {})
     assert is_dict(saved)
     assert saved["ntp"] == {
         "override": True,

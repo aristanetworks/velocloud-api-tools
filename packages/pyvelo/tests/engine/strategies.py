@@ -73,6 +73,7 @@ from pyvelo.engine.places import (
 from pyvelo.engine.places import (
     variant as place_variant,
 )
+from pyvelo.engine.records import PROFILE_NEEDED_TO_OVERRIDE
 from pyvelo.engine.schema import (
     MODULE_ROOTS,
     OBJECTS_ROOT,
@@ -954,10 +955,23 @@ def fills_its_layer_defaults(
     return False
 
 
+def takes_over_without_a_profile(
+    root: Object, error: DocumentError, scope: Scope
+) -> bool:
+    return (
+        error.rule == "profile_needed"
+        and scope.layer == "edge"
+        and error.data.get("why") == PROFILE_NEEDED_TO_OVERRIDE
+        and any(layers.inherits_here(f, scope) for f in fields_at(root, error.path))
+    )
+
+
 def expected_refusal(
     root: Object, error: DocumentError, s: Json, t: Json, scope: Scope
 ) -> bool:
     last = error.path.steps[-1] if error.path.steps else None
+    if takes_over_without_a_profile(root, error, scope):
+        return True
     if error.rule == "invalid":
         return error.data.get("type") in _invalid_in(root, s, t, scope)
     if error.rule == "deprecated":

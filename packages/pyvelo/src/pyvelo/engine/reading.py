@@ -144,6 +144,7 @@ from pyvelo.engine.records import (
     ID_FREED_AND_TAKEN,
     MARKER_STATED,
     NO_ITEMS,
+    PROFILE_NEEDED_TO_OVERRIDE,
     Context,
     DocumentError,
     DocumentRule,
@@ -1627,7 +1628,7 @@ class Reader:
         ):
             return self.returned(slot, stmt, pinned=pinned, whole=whole)
         if inherits and (whole or not layers.is_local(named, slot.old)):
-            return self.inherited(slot, stmt, pinned=pinned, whole=whole)
+            return self.taken_or_inherited(slot, stmt, pinned=pinned, whole=whole)
         new = self.plain(slot.here, stmt, slot.old, slot.profile)
         return layers.make_local(named, new) if pinned and inherits else new
 
@@ -1835,6 +1836,24 @@ class Reader:
                 {"why": FLAG_CONTRADICTS},
             )
         return layers.make_local(slot.named, new)
+
+    def taken_or_inherited(
+        self, slot: _Slot, stmt: Statement, *, pinned: bool, whole: bool
+    ) -> _Outcome:
+        """An edit of an inheriting section; a partial take-over needs the profile."""
+        outcome = self.inherited(slot, stmt, pinned=pinned, whole=whole)
+        if (
+            not whole
+            and isinstance(self.ctx.profile, Absent)
+            and _is_mapping(stmt)
+            and not isinstance(outcome, _Keep | Absent)
+            and layers.runs_local(slot.named, outcome)
+            and not layers.runs_local(slot.named, slot.old)
+        ):
+            raise DocumentError(
+                slot.here.path, "profile_needed", {"why": PROFILE_NEEDED_TO_OVERRIDE}
+            )
+        return outcome
 
     def restates(self, slot: _Slot, stmt: Statement) -> bool:
         """Whether *stmt* read over the edge's inheriting copy leaves it as stored."""

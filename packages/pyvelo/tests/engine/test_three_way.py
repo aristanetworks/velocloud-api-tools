@@ -299,7 +299,7 @@ def test_omitting_dns_after_stating_empty_providers_hands_it_back(empty: Json) -
         "privateProviders": empty,
     }
     raw: Json = {"segments": [GLOBAL]}
-    ctx = Context(Scope("edge", "deviceSettings"))
+    ctx = Context(Scope("edge", "deviceSettings"), profile=raw)
     before = _segment_feature("dns", providers)
 
     first = plan_row("deviceSettings", raw, before, ctx)

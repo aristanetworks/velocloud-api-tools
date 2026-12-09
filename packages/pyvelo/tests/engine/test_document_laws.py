@@ -98,6 +98,7 @@ from .strategies import (
     patches,
     reachable_edits,
     strip_secrets,
+    takes_over_without_a_profile,
 )
 from .test_names import LAW_NAMES, LOOKUP, StubLookup
 
@@ -416,7 +417,7 @@ def _inheriting_without_a_profile() -> Case:
 def _new_zscaler_config() -> Case:
     return (
         schema_of(MODULE_ROOTS["deviceSettings"]),
-        Context(Scope("edge", "deviceSettings")),
+        Context(Scope("edge", "deviceSettings"), profile={}),
         {"lan": {}, "segments": []},
         {"lan": {}, "segments": [], "zscaler": {"config_": {"cloud": "1"}}},
     )
@@ -425,7 +426,7 @@ def _new_zscaler_config() -> Case:
 def _new_snmp_config() -> Case:
     return (
         schema_of(MODULE_ROOTS["deviceSettings"]),
-        Context(Scope("edge", "deviceSettings")),
+        Context(Scope("edge", "deviceSettings"), profile={}),
         {"lan": {}, "segments": []},
         {"snmp": {"v2c": {"enabled": True}}},
     )
@@ -488,12 +489,21 @@ def _returns_with_a_site_edit() -> Case:
     return root, Context(scope, profile=profile), stored, doc
 
 
-def _flagless_css_edited() -> Case:
+def _read_or_refused(
+    root: Object, d: Json, s: Json, ctx: Context
+) -> Reading | DocumentError:
+    try:
+        return read_document(root, d, s, ctx=ctx)
+    except DocumentError as error:
+        return error
+
+
+def _css_edited(flag: dict[str, Json]) -> Case:
     config: dict[str, Json] = {
         "encryptionAlgorithm": "none",
         "authenticationAlgorithm": "SHA_1",
     }
-    css: Json = {"config": {**config, "IPSECPROP": {"lifeTimeSeconds": 2}}}
+    css: Json = {"config": {**config, "IPSECPROP": {"lifeTimeSeconds": 2}}, **flag}
     return (
         schema_of(MODULE_ROOTS["deviceSettings"]),
         Context(Scope("edge", "deviceSettings")),
@@ -507,11 +517,17 @@ def _flagless_css_edited() -> Case:
 @example(_new_zscaler_config())
 @example(_new_snmp_config())
 @example(_returns_with_a_site_edit())
-@example(_flagless_css_edited())
+@example(_css_edited({}))
+@example(_css_edited({"override": False}))
 @given(cases_with_patch(complete=False))
 def test_c2_every_edit_is_held_by_what_the_document_states(case: Case) -> None:
     root, ctx, s, d = case
-    reading = read_document(root, d, s, ctx=ctx)
+    reading = _read_or_refused(root, d, s, ctx)
+    if isinstance(reading, DocumentError):
+        assert isinstance(ctx.profile, Absent)
+        assert takes_over_without_a_profile(root, reading, ctx.scope), reading
+        event("a take-over without the profile, refused")
+        return
     found = stated(root, d, s, ctx.scope)
     edits = plan_edits(root, s, reading, ctx.scope)
     if ctx.scope.layer == "profile" and any(_builds_edge_only(root, e) for e in edits):

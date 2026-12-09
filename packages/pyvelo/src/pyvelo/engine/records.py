@@ -91,6 +91,12 @@ PROFILE_NEEDED = (
     "change cannot tell whether what the edge stores here is kept or removed; "
     "give the profile to make the change"
 )
+PROFILE_NEEDED_TO_OVERRIDE = (
+    "this section inherits from the edge's profile, and an edit of part of it makes "
+    "the edge's own copy of what the profile runs; without the profile that copy "
+    "would start from defaults and drop what the Edge runs; give the profile to "
+    "make the change"
+)
 FILLED_FROM_PROFILE = (
     "the edge stated only some fields of an item its profile runs, so the rest "
     "were copied from the profile's item instead of falling to defaults that would "
