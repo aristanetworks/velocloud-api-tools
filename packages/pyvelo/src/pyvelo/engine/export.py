@@ -5,7 +5,7 @@ from typing import cast
 from pyvelo.engine import choices, layers
 from pyvelo.engine.derive import with_row_values
 from pyvelo.engine.diff import differs
-from pyvelo.engine.fallbacks import baseline, fallback
+from pyvelo.engine.fallbacks import baseline
 from pyvelo.engine.json import (
     ABSENT,
     Absent,
@@ -24,6 +24,7 @@ from pyvelo.engine.normalize import (
     identity_id_field,
     is_new_item_id,
     is_owned,
+    normalize_at,
 )
 from pyvelo.engine.pairing import (
     ListKeys,
@@ -78,6 +79,10 @@ class _Walk:
     def states_whole(self, path: Path) -> bool:
         """Whether *path* lies in a section the export states in full."""
         return any(path.steps[: len(at.steps)] == at.steps for at in self.whole)
+
+    def states_below(self, path: Path) -> bool:
+        """Whether a section the export states in full lies below *path*."""
+        return any(at.steps[: len(path.steps)] == path.steps for at in self.whole)
 
 
 def _key_paths(place: Place, item: Path) -> frozenset[Path]:
@@ -316,12 +321,18 @@ def _reads_the_same(
 ) -> bool:
     scope = walk.scope
     field = cast("Field", child.field)
-    if is_new_item_id(field) or layers.refused_at(child, scope) is not None:
-        return False
     found = baseline(within.obj, field, within.template, scope)
-    if found.kind == "inherit":
+    if (
+        is_new_item_id(field)
+        or layers.refused_at(child, scope) is not None
+        or found.kind == "inherit"
+    ):
         return False
     stored = field.held_value(within.value)
+    if within.start is not None and (
+        walk.new_item or isinstance(_below_start(within.start, field), Absent)
+    ):
+        return _left_out_reads_back(within, child, stored, walk)
     chosen = place_variant(child, stored) if is_dict(stored) else None
     if is_dict(stored) and chosen is not None and isinstance(chosen.node, Object):
         given = (
@@ -331,30 +342,50 @@ def _reads_the_same(
             return _named(child, stored, walk, held, found.value) == {} and (
                 holds_default(child, stored, scope)
             )
-        return (
-            found.kind != "absent"
-            and field.node is chosen.node
-            and shown == {}
-            and not (walk.new_item and _lacks_baseline_keys(stored, found.value))
-        )
+        return found.kind != "absent" and field.node is chosen.node and shown == {}
     if found.kind != "value" or isinstance(stored, Absent):
         return False
     return _same_scalar(child, stored, found.value, scope)
 
 
-def _lacks_baseline_keys(stored: dict[str, Json], baseline: Value) -> bool:
-    """Whether *stored* leaves out a key a new item's left-out baseline fills."""
-    return is_dict(baseline) and not baseline.keys() <= stored.keys()
-
-
-def _left_out_at_start(within: _Within, field: Field, walk: _Walk) -> bool:
-    """Whether leaving *field* out reads over the start as its baseline."""
-    return (
-        within.start is None
-        or walk.new_item
-        or not isinstance(_below_start(within.start, field), Absent)
-        or fallback(within.obj, field, walk.scope).kind == "value"
+def _left_out_reads_back(
+    within: _Within, child: Place, stored: Value, walk: _Walk
+) -> bool:
+    """Whether leaving out a field new to the start reads back as *stored*."""
+    field = cast("Field", child.field)
+    if isinstance(stored, Absent) or walk.states_below(child.path):
+        return False
+    if walk.new_item:
+        read = _new_item_baseline(within.obj, field, child, within.template, walk.scope)
+    else:
+        key = field.held_key(within.value) or field.wire
+        return not differs(within.place, {key: stored}, {}, walk.scope)
+    return not isinstance(read, Absent) and same_json(
+        normalize_at(child, stored, walk.scope), normalize_at(child, read, walk.scope)
     )
+
+
+def _new_item_baseline(
+    obj: Object, field: Field, place: Place, template: Value, scope: Scope
+) -> Value:
+    """What a new item reads a left-out field as: its template or Default, filled."""
+    found = baseline(obj, field, template, scope)
+    if found.kind == "value":
+        return copy_json(found.value)
+    if found.kind != "none" or not isinstance(field.node, Object):
+        return ABSENT
+    node = field.node
+    below = field.held_value(template) if is_dict(template) else ABSENT
+    flags = {f.wire for f in layers.flag_fields(node)}
+    filled: dict[str, Json] = {}
+    for named in node.fields:
+        there = field_place(place, named)
+        if named.wire in flags or layers.refused_at(there, scope) is not None:
+            continue
+        value = _new_item_baseline(node, named, there, below, scope)
+        if not isinstance(value, Absent):
+            filled[named.wire] = value
+    return filled
 
 
 def _same_scalar(place: Place, stored: Json, fell: Json, scope: Scope) -> bool:
@@ -508,7 +539,6 @@ def _named_object(within: _Within, walk: _Walk, held: _Held) -> Json:
                 child.path not in kept
                 and child.field.wire not in flags
                 and not walk.states_whole(child.path)
-                and _left_out_at_start(within, child.field, walk)
                 and _reads_the_same(within, child, shown, walk, (kept, left))
             ):
                 continue
@@ -585,7 +615,9 @@ def _named(  # noqa: PLR0913 (the place, its value, the walk and what lies besid
             key: _named(
                 entry_place(chosen, key),
                 item,
-                walk,
+                walk
+                if not isinstance(_entry_start(start, key), Absent)
+                else replace(walk, new_item=True),
                 (kept, outside),
                 ABSENT,
                 profile=layers.counterpart(

@@ -2690,3 +2690,20 @@ def test_a_whole_restatement_states_no_record_id_a_level_left_to_a_default() -> 
         "type_": "REGULAR",
         "segment_logical_id": None,
     }
+
+
+def test_a_new_item_keeps_a_section_stated_empty_that_leaving_out_would_fill() -> None:
+    s: Json = {"models": {"": {"routedInterfaces": [], "lan": {"interfaces": []}}}}
+    p: Json = {
+        "_form": "complete",
+        "models": {"": {"routed_interfaces": [], "lan": {"interfaces": []}}},
+    }
+    q: Json = {
+        "models": {
+            "1": {
+                "routedInterfaces": [{"name": "1", "v6Detail": {}}],
+                "lan": {"interfaces": []},
+            }
+        }
+    }
+    _composed_reads_as_in_turn(DS, Scope("profile", "deviceSettings"), s, p, q)
