@@ -132,6 +132,24 @@ def test_a_network_list_adding_an_access_port_without_its_old_vlan_is_refused() 
     )
     (refused,) = refusals(plan.findings)
     assert refused.rule == "access_port_one_vlan"
+    why = cast("str", cast("dict[str, Json]", refused.data)["why"])
+    assert "[42, 41]" in why
+    assert "give the port one VLAN in its vlanIds" in why
+    assert "take it off its old VLAN's list" in why
+
+
+def test_a_trunk_port_taken_off_its_untagged_vlan_is_refused() -> None:
+    trunk = _port("GE3", 41, 42, portMode="trunk", untaggedVlan=41)
+    stored = _settings(
+        [trunk, _port("GE4", 42)],
+        [_network("north", 41, "GE3"), _network("south", 42, "GE3", "GE4")],
+    )
+    plan = _plan(stored, {"lan": {"networks": {"north": {"interfaces": []}}}})
+    (refused,) = refusals(plan.findings)
+    assert refused.rule == "relation_broken"
+    why = cast("str", cast("dict[str, Json]", refused.data)["why"])
+    assert "untaggedVlan" in why
+    assert "set the port's untaggedVlan" in why
 
 
 @pytest.mark.parametrize(

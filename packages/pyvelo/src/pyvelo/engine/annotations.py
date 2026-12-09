@@ -284,6 +284,7 @@ class Related:
     fields: tuple[str, ...]
     factor: int = 1
     none: tuple[Json, ...] = ()
+    why: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

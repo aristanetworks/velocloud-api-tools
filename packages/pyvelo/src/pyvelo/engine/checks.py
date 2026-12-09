@@ -170,7 +170,13 @@ def access_port_one_vlan(port: Json) -> Broken:
         return ()
     if not is_list(vlans) or len(vlans) == 1:
         return ()
-    return (("access_port_one_vlan", {"vlanIds": vlans}),)
+    why = (
+        f"an access port runs in one VLAN, so with vlanIds {vlans} the VLAN lists "
+        "would name the port on VLANs it does not run in; give the port one VLAN "
+        "in its vlanIds, or set portMode to trunk to carry several; a move made "
+        "with VLAN lists must also take it off its old VLAN's list"
+    )
+    return (("access_port_one_vlan", {"vlanIds": vlans, "why": why}),)
 
 
 def _ports(lan: Json) -> list[dict[str, Json]]:

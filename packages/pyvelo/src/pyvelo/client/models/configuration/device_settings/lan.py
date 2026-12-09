@@ -97,6 +97,14 @@ class MacAllowList(VcoModel):
     ] = False
 
 
+_UNTAGGED_OFF_ITS_VLANS = (
+    "a trunk port's untaggedVlan names a VLAN its vlanIds do not hold, so the "
+    "port would send untagged traffic to a VLAN it is not on, and that VLAN's "
+    "interface list would leave the port out; set the port's untaggedVlan to one "
+    "of its vlanIds or to drop, or keep the VLAN in its vlanIds"
+)
+
+
 class LanWiredInterface(LanInterfaceBase):
     override: Annotated[bool, NoneIsFalse, rules.LayerFlag(shown=False)] = True
     name: Annotated[str, rules.RefersTo("port")]
@@ -108,7 +116,12 @@ class LanWiredInterface(LanInterfaceBase):
     untagged_vlan: Annotated[
         DropUntagged | int | None,
         rules.UsedOnlyWhen("portMode", ("trunk",)),
-        rules.Related("member_of", ("untaggedVlan", "vlanIds"), none=("drop", [])),
+        rules.Related(
+            "member_of",
+            ("untaggedVlan", "vlanIds"),
+            none=("drop", []),
+            why=_UNTAGGED_OFF_ITS_VLANS,
+        ),
     ] = "drop"  # may be None if interface is disabled
 
 

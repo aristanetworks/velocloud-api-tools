@@ -742,6 +742,8 @@ class _Walk:
                 "rule": related.rule,
                 "fields": list(related.fields),
             }
+            if related.why is not None:
+                data["why"] = related.why
             self.found.append(Violation(_path(trail), "relation_broken", data))
 
     def segments(self, place: Place, items: list[Json], trail: _Trail) -> None:
