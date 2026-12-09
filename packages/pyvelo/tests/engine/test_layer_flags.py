@@ -1039,13 +1039,37 @@ def test_a_written_network_writes_a_nested_flag_it_lacks_when_its_root_or_it_cha
     assert (dhcp.get("override", ABSENT), ospf.get("override", ABSENT)) == flags
 
 
-def test_a_written_edge_network_takes_its_profile_networks_name() -> None:
+@pytest.mark.parametrize(
+    "change",
+    [{"advertise": False}, {"name": "old", "advertise": False}],
+    ids=["unstated", "stale restated"],
+)
+def test_a_write_to_an_edge_network_keeps_its_stale_stored_name(
+    change: dict[str, Json],
+) -> None:
     stored, profile = _inherited_network(override=True, name="old")
-    doc: Json = {"lan": {"networks": {"1": {"advertise": False}}}}
+    doc: Json = {"lan": {"networks": {"1": change}}}
     _, saved = _read_and_apply(stored, doc, profile=profile)
     network = _held(saved, ("lan", "networks", 0))
     assert is_dict(network)
-    assert network["name"] == "v1"
+    assert network["name"] == "old"
+    again, _ = _read_and_apply(saved, doc, profile=profile)
+    assert again == ()
+
+
+def test_an_edge_network_restating_its_stale_stored_name_is_no_change() -> None:
+    stored, profile = _inherited_network(override=True, name="old")
+    doc: Json = {"lan": {"networks": {"1": {"name": "old"}}}}
+    edits, _ = _read_and_apply(stored, doc, profile=profile)
+    assert edits == ()
+
+
+def test_an_edge_network_name_other_than_its_stored_or_profiles_is_refused() -> None:
+    stored, profile = _inherited_network(override=True, name="old")
+    doc: Json = {"lan": {"networks": {"1": {"name": "mine"}}}}
+    with pytest.raises(DocumentError) as raised:
+        _read_and_apply(stored, doc, profile=profile)
+    assert raised.value.rule == "profile_refreshes"
 
 
 def test_an_edge_network_name_other_than_its_profiles_is_refused() -> None:

@@ -1430,43 +1430,37 @@ class Reader:
                     )
         if self.scope.layer != "edge":
             return turned
-        turned = self.refreshed(place, obj, stated, (base, profile), turned)
+        self.check_refreshed(place, obj, stated, (base, profile), turned)
         return layers.derived_nested(obj, turned, base)
 
-    def refreshed(
+    def check_refreshed(
         self,
         place: Place,
         obj: Object,
         stated: _Given,
         held: tuple[Value, Value],
         result: dict[str, Json],
-    ) -> dict[str, Json]:
-        """*result* holding the values the profile's item refreshes, refusing others."""
+    ) -> None:
+        """Refuse a stated value the profile refreshes that neither copy holds."""
         base, profile = held
         if place.field is not None or not is_dict(profile):
-            return result
-        out = result
+            return
         for named in obj.fields:
             theirs = named.held_value(profile)
-            if named.annotation(ProfileRefreshes) is None or isinstance(theirs, Absent):
+            if (
+                named.annotation(ProfileRefreshes) is None
+                or isinstance(theirs, Absent)
+                or named.wire not in stated
+            ):
                 continue
             mine = named.held_value(result)
             was = named.held_value(base) if is_dict(base) else ABSENT
-            if (
-                named.wire in stated
-                and not same_json(mine, theirs)
-                and not same_json(mine, was)
-            ):
+            if not same_json(mine, theirs) and not same_json(mine, was):
                 raise DocumentError(
                     place.path.child(FieldStep(named.wire)),
                     "profile_refreshes",
                     {"why": PROFILE_REFRESHES},
                 )
-            if not (is_dict(base) and same_json(result, base)) and not same_json(
-                mine, theirs
-            ):
-                out = {**out, named.wire: copy_json(theirs)}
-        return out
 
     def stubbed(
         self, obj: Object, original: Value, result: dict[str, Json]
