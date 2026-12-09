@@ -423,3 +423,10 @@ def test_a_taken_over_port_is_the_profile_row_with_its_flag_on() -> None:
     ports = field_place(lan, cast("Object", lan.node).by_wire_or_key["interfaces"])
     at = item_place(ports, ItemStep("GE2"))
     assert layers.taken_over_row(at, _port("GE2", 1), EDGE) == _own("GE2", 1)
+
+
+def test_a_profile_port_addressed_by_name_is_taken_over() -> None:
+    saved = _saved(_edge(), {"lan": {"interfaces": {"GE1": {"vlanIds": [2]}}}})
+    by_vlans = _saved(_edge(), _vlans(Corporate=["GE2"], Guest=["GE1"]))
+    assert _ports(saved) == [_own("GE1", 2)] == _ports(by_vlans)
+    assert _members(saved) == {1: ["GE2"], 2: ["GE1"]}

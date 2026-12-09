@@ -2790,7 +2790,7 @@ class _Items:
             self.existing(found.positions[0], statement, unstable=unstable, kept=kept)
         elif self.find(self.added_values(), selector).positions:
             raise DocumentError(where, "duplicate")
-        else:
+        elif not self.take_over(statement):
             self.missing(where, statement)
 
     def paired(self, where: Path, statement: ItemStatement) -> Selection:
@@ -2921,6 +2921,33 @@ class _Items:
         else:
             given = Given(where, cast("KeyScalar", selector.key))
         self.add(where, statement, given, selector.text)
+
+    def take_over(self, statement: ItemStatement) -> bool:
+        """Take over the profile's item a merge names that the edge does not hold."""
+        row = self.profile_row(statement)
+        key = None if row is None else key_of(self.here, row, self.scope)
+        at = None if key is None else item_place(self.here, ItemStep(key))
+        chosen = None if at is None else place_variant(at, row)
+        if (
+            at is None
+            or row is None
+            or chosen is None
+            or not isinstance(chosen.node, Object)
+            or not layers.flag_fields(chosen.node)
+        ):
+            return False
+        self.stored = [*self.stored, layers.taken_over_row(at, row, self.scope)]
+        self.built = None
+        self.shown = None
+        self.existing(len(self.stored) - 1, statement, unstable=False)
+        return True
+
+    def profile_row(self, statement: ItemStatement) -> Json | None:
+        if statement.op != "merge" or self.scope.layer != "edge":
+            return None
+        theirs = cast("list[Json]", self.profile) if is_list(self.profile) else []
+        found = self.find(theirs, statement.selector).positions
+        return theirs[found[0]] if len(found) == 1 else None
 
     @property
     def objects(self) -> bool:
