@@ -1,6 +1,6 @@
 """``ModuleStore``: a fake VCO that holds configuration module rows as JSON.
 
-The store is an ``httpx`` handler, so a client built over it runs its own request
+The store is an ``httpx2`` handler, so a client built over it runs its own request
 building, parsing and error mapping. It serves module updates and inserts,
 ``configuration/getConfiguration``, ``configuration/getConfigurationModules``,
 ``enterprise/getEnterpriseServices``, ``enterprise/getSecurityObjects`` for the
@@ -49,7 +49,7 @@ import uuid
 from collections.abc import Callable, Mapping
 from typing import Any, cast
 
-import httpx
+import httpx2
 from pydantic import MISSING
 
 from pyvelo.client.exceptions import PRECONDITION_FAILED
@@ -187,7 +187,7 @@ class ModuleStore:
     """The 1-based numbers of the writes answered with an error."""
     lose_answers: set[int]
     """The 1-based numbers of the writes that are handled and then not answered: the
-    request raises ``httpx.ReadTimeout``."""
+    request raises ``httpx2.ReadTimeout``."""
     conditional_check: bool
     return_data: bool
     enterprise_id: int | None
@@ -442,8 +442,8 @@ class ModuleStore:
             )
         return serve(params)
 
-    def __call__(self, request: httpx.Request) -> httpx.Response:
-        """Record and answer one JSON-RPC *request*, as an ``httpx`` handler.
+    def __call__(self, request: httpx2.Request) -> httpx2.Response:
+        """Record and answer one JSON-RPC *request*, as an ``httpx2`` handler.
 
         A write whose number is in ``lose_answers`` is stored and its answer
         lost, as a ``ReadTimeout``.
@@ -461,8 +461,8 @@ class ModuleStore:
             )
         else:
             if self._writes != writes_before and self._writes in self.lose_answers:
-                raise httpx.ReadTimeout("the answer was lost", request=request)
-        return httpx.Response(200, json=answer)
+                raise httpx2.ReadTimeout("the answer was lost", request=request)
+        return httpx2.Response(200, json=answer)
 
     # -- methods ------------------------------------------------------------
 

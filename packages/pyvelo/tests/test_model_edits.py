@@ -160,7 +160,7 @@ def test_an_object_of_a_class_no_model_is_named_is_not_found() -> None:
             fw.segments = []
             rule = FirewallOutboundRule(name="a")
             rule.name = "b"
-            http = cast("httpx.AsyncClient", factory())
+            http = cast("httpx2.AsyncClient", factory())
             http.post = None
             fw2 = cast("FirewallData", raw)
             fw2.segments = []

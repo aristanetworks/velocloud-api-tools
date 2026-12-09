@@ -2,7 +2,7 @@ import asyncio
 import json
 from typing import Any, Final
 
-import httpx
+import httpx2
 import pytest
 from engine_save_support import (
     EDGE_CONFIG,
@@ -407,7 +407,7 @@ async def test_an_insert_whose_answer_was_lost_is_found_by_the_next_save() -> No
     client.store.lose_answers = {1}
     result = await pipeline.save(state)
     assert result.failed is not None
-    assert isinstance(result.failed[1], httpx.TimeoutException)
+    assert isinstance(result.failed[1], httpx2.TimeoutException)
     client.store.requests.clear()
     again = await pipeline.apply(await pipeline.load(EDGE_ID), DENY_B, at="firewall")
     assert (await pipeline.plan(again)).plan.rounds == ()

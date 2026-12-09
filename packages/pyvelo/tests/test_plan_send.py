@@ -3,7 +3,7 @@ import uuid
 from dataclasses import replace
 from typing import Any, Final, cast
 
-import httpx
+import httpx2
 import pytest
 from engine_save_support import EDGE_CONFIG as EDGE_MODULE_CONFIG
 from engine_save_support import (
@@ -467,7 +467,7 @@ async def test_site_read_back_verifies_tunnel_secrets_without_exposing_them(
 
     async def decode(_enterprise: object, encrypted: str) -> str:
         if outcome == "decode_unavailable":
-            raise httpx.ReadTimeout("test decode timeout")
+            raise httpx2.ReadTimeout("test decode timeout")
         return values[encrypted]
 
     monkeypatch.setattr(client, "decode_enterprise_key", decode)

@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from typing import cast
 
-import httpx
+import httpx2
 import pytest
 from pyvelo.client.enums import UserType
 from pyvelo.client.exceptions import VcoUserTypeUnknownError
@@ -17,11 +17,11 @@ from ._type_support import (
 
 
 def _make_handler(
-    responses: dict[str, httpx.Response], call_order: list[str] | None = None
-) -> Callable[[httpx.Request], httpx.Response]:
+    responses: dict[str, httpx2.Response], call_order: list[str] | None = None
+) -> Callable[[httpx2.Request], httpx2.Response]:
     """Return a handler that dispatches by JSON-RPC method name."""
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         body = parse_json_object(request.content)
         method = body.get("method")
         if not isinstance(method, str):
@@ -33,12 +33,12 @@ def _make_handler(
     return handler
 
 
-def _success(result: JsonValue) -> httpx.Response:
-    return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": result})
+def _success(result: JsonValue) -> httpx2.Response:
+    return httpx2.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": result})
 
 
-def _error(code: int = -32600, message: str = "Not authorized") -> httpx.Response:
-    return httpx.Response(
+def _error(code: int = -32600, message: str = "Not authorized") -> httpx2.Response:
+    return httpx2.Response(
         200,
         json={"jsonrpc": "2.0", "id": 1, "error": {"code": code, "message": message}},
     )
@@ -161,7 +161,7 @@ class TestDetermineUserType:
         """The operator probe should NOT send networkId (let VCO infer from token)."""
         captured_params: dict[str, JsonObject] = {}
 
-        def handler(request: httpx.Request) -> httpx.Response:
+        def handler(request: httpx2.Request) -> httpx2.Response:
             body = parse_json_object(request.content)
             method = body.get("method")
             params = body.get("params")

@@ -3,7 +3,7 @@
 import datetime as dt
 from typing import cast
 
-import httpx
+import httpx2
 import pytest
 from pydantic import MISSING, ValidationError
 from pyvelo.client.enums.metrics import FilterFieldOperator, FlowVisibilityFilterField
@@ -111,7 +111,7 @@ class TestOperation:
     ) -> None:
         sent: list[str | None] = []
 
-        def handler(request: httpx.Request) -> httpx.Response:
+        def handler(request: httpx2.Request) -> httpx2.Response:
             body = parse_json_object(request.content)
             assert body["method"] == "metrics/getEdgeFlowVisibilityMetrics"
             params = cast("JsonObject", body["params"])
@@ -119,7 +119,7 @@ class TestOperation:
             assert cursor is None or isinstance(cursor, str)
             sent.append(cursor)
             first = cursor is None
-            return httpx.Response(
+            return httpx2.Response(
                 200,
                 json={
                     "result": {
@@ -159,13 +159,13 @@ class TestOperation:
     ) -> None:
         sent: list[str | None] = []
 
-        def handler(request: httpx.Request) -> httpx.Response:
+        def handler(request: httpx2.Request) -> httpx2.Response:
             body = parse_json_object(request.content)
             params = cast("JsonObject", body["params"])
             cursor = params.get("nextPageLink")
             assert cursor is None or isinstance(cursor, str)
             sent.append(cursor)
-            return httpx.Response(
+            return httpx2.Response(
                 200,
                 json={
                     "result": {
@@ -189,8 +189,8 @@ class TestOperation:
     async def test_no_filter_fallback_returns_no_flows(
         self, mock_vco_client: MockVcoClientFactory
     ) -> None:
-        def handler(_request: httpx.Request) -> httpx.Response:
-            return httpx.Response(
+        def handler(_request: httpx2.Request) -> httpx2.Response:
+            return httpx2.Response(
                 200,
                 json={
                     "result": {

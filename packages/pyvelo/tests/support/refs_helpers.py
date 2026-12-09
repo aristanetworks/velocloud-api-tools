@@ -12,7 +12,7 @@ import uuid
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, cast
 
-import httpx
+import httpx2
 import ui_bases
 from pydantic import MISSING
 from pyvelo.client.models.configuration import DeviceSettingsData
@@ -248,11 +248,11 @@ def store_with_services() -> ModuleStore:
 
 
 def changing_after_the_version_read(
-    handler: Callable[[httpx.Request], httpx.Response],
+    handler: Callable[[httpx2.Request], httpx2.Response],
     store: ModuleStore,
     module_id: int,
     edit: Callable[[dict[str, Any]], None],
-) -> Callable[[httpx.Request], httpx.Response]:
+) -> Callable[[httpx2.Request], httpx2.Response]:
     """A handler that answers with *handler*.
 
     After the version read it has another writer *edit* module *module_id* of *store*.
@@ -263,7 +263,7 @@ def changing_after_the_version_read(
     *handler* is *store* or a handler that sends to it.
     """
 
-    def racing(request: httpx.Request) -> httpx.Response:
+    def racing(request: httpx2.Request) -> httpx2.Response:
         response = handler(request)
         if json.loads(request.content)["method"] == (
             "configuration/getConfigurationModules"

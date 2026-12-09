@@ -10,7 +10,7 @@ from pydantic import MISSING, BaseModel
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
 
-    import httpx
+    import httpx2
     from pyvelo.client import VcoClient
     from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.config.resolvers.segment import SegmentResolver
@@ -32,7 +32,7 @@ class JsonRpcResponseFactory(Protocol):
 class MockVcoClientFactory(Protocol):
     def __call__(
         self,
-        handler: Callable[[httpx.Request], httpx.Response],
+        handler: Callable[[httpx2.Request], httpx2.Response],
         *,
         max_retries: int = 5,
         max_concurrent_requests: int | None = None,

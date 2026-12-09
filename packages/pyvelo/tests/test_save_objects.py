@@ -3,7 +3,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import Any, Final
 
-import httpx
+import httpx2
 import pytest
 from enterprise_helpers import (
     EDGE,
@@ -357,7 +357,7 @@ async def test_an_ambiguous_service_delete_checks_the_raw_category_by_id(
         if method == "enterprise/deleteEnterpriseService":
             deleted = True
             if reply == "timeout":
-                raise httpx.ReadTimeout("the delete answer was lost")
+                raise httpx2.ReadTimeout("the delete answer was lost")
             return {"rows": 0} if reply == "zero" else {}
         if deleted and method == "enterprise/getEnterpriseServices":
             row = dict(client.store.objects[candidate])
@@ -717,7 +717,7 @@ async def test_a_lost_insert_answer_is_not_taken_from_a_row_named_in_other_case(
             "enterprise/insertEnterpriseService",
             {"type": "dns", "name": "CORP", "data": dict(SERVERS)},
         )
-        raise httpx.ReadTimeout("the answer was lost")
+        raise httpx2.ReadTimeout("the answer was lost")
 
     client.insert_enterprise_service = lost  # pyright: ignore[reportAttributeAccessIssue] (an insert whose answer is lost)
     result = await send_save(client, planned)
