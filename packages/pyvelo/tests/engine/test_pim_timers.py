@@ -152,23 +152,19 @@ def test_a_timer_the_edge_ignores_is_dead(place: _Place, wire: str) -> None:
     assert raised.value.rule == "dead_field"
 
 
-@pytest.mark.parametrize(
-    ("stored", "document"),
-    [
+def _replaced_rows(wire: str, value: Json) -> list[tuple[Json, Json]]:
+    multicast: Json = {wire: value}
+    return [
         (
-            _interface({"pimKeepAliveTimerSeconds": None}),
+            _interface(multicast),
             {
                 "routedInterfaces": {
-                    "GE3": {
-                        "_op": "replace",
-                        "name": "GE3",
-                        "multicast": {"pimKeepAliveTimerSeconds": None},
-                    }
+                    "GE3": {"_op": "replace", "name": "GE3", "multicast": multicast}
                 }
             },
         ),
         (
-            _network({"pimPruneIntervalSeconds": None}),
+            _network(multicast),
             {
                 "lan": {
                     "networks": {
@@ -176,16 +172,34 @@ def test_a_timer_the_edge_ignores_is_dead(place: _Place, wire: str) -> None:
                             "_op": "replace",
                             "vlanId": 1,
                             "name": "C",
-                            "multicast": {"pimPruneIntervalSeconds": None},
+                            "multicast": multicast,
                         }
                     }
                 }
             },
         ),
-    ],
+    ]
+
+
+@pytest.mark.parametrize(
+    "wire", ["pimKeepAliveTimerSeconds", "pimPruneIntervalSeconds"]
 )
-def test_a_dead_timer_stated_null_in_a_replaced_row_is_no_change(
-    stored: Json, document: Json
+@pytest.mark.parametrize("value", [None, 7])
+def test_a_dead_timer_restated_in_a_replaced_row_is_no_change(
+    wire: str, value: Json
 ) -> None:
-    reading = read_document(DS, document, stored, ctx=Context(PROFILE))
-    assert plan_edits(DS, stored, reading, PROFILE) == ()
+    for stored, document in _replaced_rows(wire, value):
+        reading = read_document(DS, document, stored, ctx=Context(PROFILE))
+        assert plan_edits(DS, stored, reading, PROFILE) == ()
+
+
+@pytest.mark.parametrize(
+    "wire", ["pimKeepAliveTimerSeconds", "pimPruneIntervalSeconds"]
+)
+def test_a_dead_timer_changed_in_a_replaced_row_is_refused(wire: str) -> None:
+    stored_rows = _replaced_rows(wire, 7)
+    changed_rows = _replaced_rows(wire, 8)
+    for (stored, _), (_, document) in zip(stored_rows, changed_rows, strict=True):
+        with pytest.raises(DocumentError) as raised:
+            _ = read_document(DS, document, stored, ctx=Context(PROFILE))
+        assert raised.value.rule == "dead_field"

@@ -1622,19 +1622,21 @@ class Reader:
         except (NameNotFound, NamesNotLoaded) as error:
             raise _names_refused(slot.here.path, error, text) from None
 
+    def replaced_value(self, slot: _Slot) -> Value:
+        """The value the stored row a replace reads as new holds at *slot*."""
+        steps = slot.here.path.steps
+        base = self.rebuilds.get(type(slot.here.path)(steps[:-1])) if steps else None
+        return slot.named.held_value(base) if is_dict(base) else ABSENT
+
     def owned(self, slot: _Slot, value: Json) -> _Outcome:
         old = slot.old
+        replaced = isinstance(old, Absent)
+        if replaced:
+            old = self.replaced_value(slot)
         if not isinstance(old, Absent) and same_json(
             canon(slot.here, value, self.scope), canon(slot.here, old, self.scope)
         ):
-            return _KEEP
-        if isinstance(old, Absent) and is_dead(slot.here):
-            default = default_of(slot.named, self.scope)
-            if not isinstance(default, Absent) and same_json(
-                canon(slot.here, value, self.scope),
-                canon(slot.here, default, self.scope),
-            ):
-                return default
+            return copy_json(old) if replaced else _KEEP
         shown: Json = None if isinstance(old, Absent) else old
         if is_secret(slot.named) and shown is not None:
             shown = MASK
