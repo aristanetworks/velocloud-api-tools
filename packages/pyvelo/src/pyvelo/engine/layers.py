@@ -449,6 +449,17 @@ def holds_as(place: Place, edge: Value, new: Json, scope: Scope) -> bool:
     return not differs(place, was, now, scope)
 
 
+def runs_own_items(obj: Object, held: Value, field: Field) -> bool:
+    """Whether the flagged items under *field* of a taken-over item run as stored."""
+    shown = any(flag.shown for _, flag in _layer_flags(obj))
+    return (
+        shown
+        and is_dict(held)
+        and not inherits_item(obj, held)
+        and _holds_flagged_items(field.node)
+    )
+
+
 def inherits_item(obj: Object, item: Value) -> bool:
     """Whether the list item *item* runs with its profile counterpart."""
     shown = [f for f, flag in _layer_flags(obj) if flag.shown]

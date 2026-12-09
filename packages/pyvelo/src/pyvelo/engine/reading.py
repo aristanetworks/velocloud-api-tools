@@ -875,6 +875,7 @@ class Reader:
     cleared_at: set[tuple[Step, ...]] = field(default_factory=set[tuple[Step, ...]])
     as_stored: set[Path] = field(default_factory=set[Path])
     inherit_forms: set[Path] = field(default_factory=set[Path])
+    own_items: set[Path] = field(default_factory=set[Path])
     templates: dict[Path, Json] = field(default_factory=dict[Path, Json])
     pins: list[Path] = field(default_factory=list[Path])
     pinning: int = 0
@@ -972,7 +973,7 @@ class Reader:
             self.templates[place.path] = template
         reach = choices.reach(place, self.scope, fields, within.held)
         self.as_stored.update(reach.places, reach.fills, reach.emptied)
-        if place.path.steps:
+        if place.path.steps and Path(place.path.steps[:-1]) not in self.own_items:
             self.as_stored.update(
                 export.profile_taken(place, within.held, self.scope, by=within.profile)
             )
@@ -1523,15 +1524,17 @@ class Reader:
         return layers.with_defaults(obj, result or {}, self.scope) or result
 
     def slot(self, within: _Within, named: Field) -> _Slot:
-        profile = layers.profile_counterpart(
-            within.place, within.profile, FieldStep(named.wire), None, self.scope
-        )
-        return _Slot(
-            field_place(within.place, named),
-            named,
-            named.held_value(within.held),
-            profile,
-        )
+        here = field_place(within.place, named)
+        if self.scope.layer == "edge" and layers.runs_own_items(
+            within.obj, within.held, named
+        ):
+            self.own_items.add(here.path)
+            profile: Value = ABSENT
+        else:
+            profile = layers.profile_counterpart(
+                within.place, within.profile, FieldStep(named.wire), None, self.scope
+            )
+        return _Slot(here, named, named.held_value(within.held), profile)
 
     def field(
         self, within: _Within, named: Field, stmt: Statement, *, built: bool

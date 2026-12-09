@@ -71,6 +71,7 @@ class _Walk:
     names: NameLookup | None
     whole: frozenset[Path] = frozenset()
     internal: bool = False
+    own_items: frozenset[Path] = frozenset()
 
     def states_whole(self, path: Path) -> bool:
         """Whether *path* lies in a section the export states in full."""
@@ -201,15 +202,13 @@ def _named_item(  # noqa: PLR0913 (the list, the item, the walk and its profile 
     stated = _inherit_statement(place, at, item, walk, profile)
     if stated is not None:
         return stated
+    taken = (
+        frozenset()
+        if place.path in walk.own_items
+        else _taken(place, at, item, scope, profile)
+    )
     return _named(
-        at,
-        item,
-        walk,
-        (
-            kept | _key_paths(place, at.path),
-            left | _taken(place, at, item, scope, profile),
-        ),
-        ABSENT,
+        at, item, walk, (kept | _key_paths(place, at.path), left | taken), ABSENT
     )
 
 
@@ -425,12 +424,24 @@ def _named_object(within: _Within, walk: _Walk, held: _Held) -> Json:
         ):
             template = within.template
             below = child.field.held_value(template) if is_dict(template) else ABSENT
-            theirs = layers.counterpart(
-                place, within.profile, FieldStep(child.field.wire), None, scope
+            own = scope.layer == "edge" and layers.runs_own_items(
+                node, value, child.field
+            )
+            theirs = (
+                ABSENT
+                if own
+                else layers.counterpart(
+                    place, within.profile, FieldStep(child.field.wire), None, scope
+                )
+            )
+            below_walk = (
+                replace(walk, own_items=walk.own_items | {child.path}) if own else walk
             )
             shown = document_form(
                 child.field,
-                _named(child, value[key], walk, (kept, left), below, profile=theirs),
+                _named(
+                    child, value[key], below_walk, (kept, left), below, profile=theirs
+                ),
             )
             if (child.path in above and shown == {}) or (
                 child.path not in kept

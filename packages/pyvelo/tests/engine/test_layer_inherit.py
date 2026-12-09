@@ -634,7 +634,7 @@ RUNS_SUB: Final = _sub(override=False, trusted=True, advertise=False, disabled=F
 
 def _subinterface(doc: Json) -> tuple[tuple[Edit, ...], dict[str, Json]]:
     edits, saved = _read(
-        _ds(routedInterfaces=[_ge(override=True, subinterfaces=[STORED_SUB])]),
+        _ds(routedInterfaces=[_ge(override=False, subinterfaces=[STORED_SUB])]),
         {"routedInterfaces": {"GE3": {"subinterfaces": doc}}},
         _ds(routedInterfaces=[_ge(subinterfaces=[PROFILE_SUB])]),
     )
@@ -659,6 +659,20 @@ def test_a_kept_subinterface_change_leaves_it_inherited() -> None:
     edits, item = _subinterface({"1": {"disabled": True}})
     assert item == {**STORED_SUB, "disabled": True}
     assert len(edits) == 1
+
+
+def test_a_subinterface_under_a_taken_over_parent_reads_as_stored() -> None:
+    edits, saved = _read(
+        _ds(routedInterfaces=[_ge(override=True, subinterfaces=[STORED_SUB])]),
+        {"routedInterfaces": {"GE3": {"subinterfaces": {"1": {"trusted": True}}}}},
+        _ds(routedInterfaces=[_ge(subinterfaces=[PROFILE_SUB])]),
+    )
+    assert is_dict(saved)
+    (parent,) = cast("list[dict[str, Json]]", saved["routedInterfaces"])
+    (item,) = cast("list[dict[str, Json]]", parent["subinterfaces"])
+    assert edits
+    assert item["trusted"] is True
+    assert item["disabled"] is False
 
 
 def test_override_false_hands_a_local_subinterface_back_writing_only_the_flag() -> None:
@@ -1840,7 +1854,7 @@ def test_an_inheriting_item_exports_its_identity_id() -> None:
 SUB_STORED: Final = _ds(
     routedInterfaces=[
         _ge(
-            override=True,
+            override=False,
             subinterfaces=[
                 _sub(
                     trusted=False,
@@ -1869,6 +1883,19 @@ def test_an_inheriting_subinterface_exports_all_but_what_it_inherits() -> None:
     assert sub["disabled"] is True
     profile = _ds(routedInterfaces=[_ge(subinterfaces=[PROFILE_SUB])])
     assert _read_back(SUB_STORED, profile) == ()
+
+
+def test_a_subinterface_under_a_taken_over_parent_exports_as_stored() -> None:
+    (parent,) = cast("list[dict[str, Json]]", SUB_STORED["routedInterfaces"])
+    stored = _ds(routedInterfaces=[{**parent, "override": True}])
+    exported = named(DS, stored, EDGE)
+    assert is_dict(exported)
+    (shown,) = cast("list[dict[str, Json]]", exported["routed_interfaces"])
+    (sub,) = cast("list[dict[str, Json]]", shown["subinterfaces"])
+    assert sub["advertise"] is True
+    assert sub["v6_detail"] == {"trusted": True}
+    profile = _ds(routedInterfaces=[_ge(subinterfaces=[PROFILE_SUB])])
+    assert _read_back(stored, profile) == ()
 
 
 KEPT_ABSENT_CASES: Final = [
