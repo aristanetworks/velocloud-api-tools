@@ -640,6 +640,28 @@ def localize_base(
     return (with_defaults(node, {}, scope) or {}) if isinstance(node, Object) else {}
 
 
+def inherit_row(
+    place: Place, edge: Value, profile: Value, scope: Scope
+) -> dict[str, Json] | None:
+    """The UI's inheriting form of an edge item: its profile's, with its kept values."""
+    declared = inherit_form(place.node) if isinstance(place.node, Object) else None
+    if declared is None or not is_dict(profile):
+        return None
+    base = localize_base(place, edge, profile, scope, whole=True)
+    if not is_dict(base):
+        return None
+    flag, cleared = declared
+    base[flag.wire] = False
+    for dotted in cleared:
+        *parents, wire = dotted.split(".")
+        holder: Json = base
+        for step in parents:
+            holder = holder.get(step) if is_dict(holder) else None
+        if is_dict(holder):
+            holder[wire] = False
+    return base
+
+
 def runs_as(place: Place, edge: Value, profile: Value, new: Json, scope: Scope) -> bool:
     """Whether the edge already runs with *new* at the inheritable field *place*."""
     field = cast("Field", place.field)

@@ -974,7 +974,14 @@ def _levels(
         for level in levels[last:]
         for path in _exact_places(level.body, Path())
     )
-    document = named(root, value, ctx.scope, names=ctx.names, internal=Internal(exact))
+    document = named(
+        root,
+        value,
+        ctx.scope,
+        names=ctx.names,
+        internal=Internal(exact),
+        profile=ctx.profile,
+    )
     if not renames and not exact:
         return document, renames
     found = parse(root, document, None)

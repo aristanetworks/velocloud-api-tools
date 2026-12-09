@@ -1085,3 +1085,46 @@ def test_a_partial_edit_over_a_section_its_profile_lacks_starts_from_defaults() 
     config = zscaler["config"]
     assert is_dict(config)
     assert config["cloud"] == "1"
+
+
+def _inheriting_network() -> tuple[Json, Json]:
+    stored, profile = _overridden_network()
+    doc: Json = {"lan": {"networks": {"v1": {"override": False}}}}
+    _, saved = _read_and_apply(stored, doc, profile=profile)
+    return saved, profile
+
+
+def test_an_inheriting_network_exports_its_inherit_statement() -> None:
+    saved, profile = _inheriting_network()
+    exported = named(DS, saved, EDGE_DS, profile=profile)
+    assert _held(exported, ("lan", "networks", 0)) == {
+        "vlan_id": 1,
+        "cidr_ip": "10.0.0.1",
+        "base_dhcp_address": 50,
+        "cost": 30,
+        "override": False,
+    }
+
+
+def test_an_inheriting_network_export_reads_back_as_no_change() -> None:
+    saved, profile = _inheriting_network()
+    exported = named(DS, saved, EDGE_DS, profile=profile)
+    edits, _ = _read_and_apply(saved, exported, profile=profile)
+    assert edits == ()
+
+
+def test_an_inheriting_network_exports_in_full_without_its_profile() -> None:
+    saved, _ = _inheriting_network()
+    network = _held(named(DS, saved, EDGE_DS), ("lan", "networks", 0))
+    assert is_dict(network)
+    assert network["description"] == "profile"
+
+
+def test_a_network_differing_from_its_unoverride_form_exports_in_full() -> None:
+    saved, profile = _inheriting_network()
+    network = _held(saved, ("lan", "networks", 0))
+    assert is_dict(network)
+    network["advertise"] = False
+    exported = _held(named(DS, saved, EDGE_DS, profile=profile), ("lan", "networks", 0))
+    assert is_dict(exported)
+    assert exported["advertise"] is False

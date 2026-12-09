@@ -4,6 +4,7 @@ from typing import cast
 
 from pyvelo.engine import choices, layers
 from pyvelo.engine.derive import with_row_values
+from pyvelo.engine.diff import differs
 from pyvelo.engine.fallbacks import baseline
 from pyvelo.engine.json import (
     ABSENT,
@@ -31,6 +32,7 @@ from pyvelo.engine.pairing import (
 )
 from pyvelo.engine.paths import (
     AtStep,
+    EntryStep,
     FieldStep,
     ItemStep,
     Path,
@@ -39,6 +41,7 @@ from pyvelo.engine.places import (
     Place,
     Scope,
     entry_place,
+    field_place,
     item_place,
     object_children,
     root_place,
@@ -122,16 +125,76 @@ def profile_taken(place: Place, value: Json, scope: Scope) -> frozenset[Path]:
     return frozenset(layers.taken_from_profile(chosen, value, scope))
 
 
-def _named_item(
+def _wire_path(
+    at: Place, value: Json, wires: tuple[str, ...]
+) -> tuple[Place, tuple[str, ...], Json] | None:
+    here, attrs = at, list[str]()
+    for wire in wires:
+        chosen = place_variant(here, value)
+        if chosen is None or not isinstance(chosen.node, Object) or not is_dict(value):
+            return None
+        field = chosen.node.by_key(wire)
+        found = ABSENT if field is None else field.held_value(value)
+        if field is None or isinstance(found, Absent):
+            return None
+        here, value = field_place(chosen, field), found
+        attrs.append(field.attr)
+    return here, tuple(attrs), value
+
+
+def _inherit_statement(
+    place: Place, at: Place, item: Json, walk: _Walk, profile: Value
+) -> Json | None:
+    """An edge item in the UI's inheriting form: its key, flag and own kept values."""
+    chosen = place_variant(at, item)
+    if (
+        walk.scope.layer != "edge"
+        or chosen is None
+        or not is_dict(item)
+        or not is_dict(profile)
+    ):
+        return None
+    form = layers.inherit_row(chosen, item, profile, walk.scope)
+    if form is None or differs(chosen, form, item, walk.scope):
+        return None
+    declared = layers.inherit_form(cast("Object", chosen.node))
+    flag = cast("tuple[Field, tuple[str, ...]]", declared)[0]
+    stated = [tuple(f.wire for f in chain) for chain in key_fields(place) or ()]
+    for dotted in layers.kept_paths(cast("Object", chosen.node)):
+        wires = tuple(dotted.split("."))
+        mine = _wire_path(chosen, item, wires)
+        theirs = _wire_path(chosen, profile, wires)
+        if mine is not None and (theirs is None or not same_json(mine[2], theirs[2])):
+            stated.append(wires)
+    out: dict[str, Json] = {}
+    for wires in stated:
+        found = _wire_path(chosen, item, wires)
+        if found is not None:
+            here, attrs, value = found
+            *parents, last = attrs
+            holder = out
+            for attr in parents:
+                holder = cast("dict[str, Json]", holder.setdefault(attr, {}))
+            holder[last] = _named(here, value, walk, (frozenset(), frozenset()), ABSENT)
+    out[flag.attr] = False
+    return out
+
+
+def _named_item(  # noqa: PLR0913 (the list, the item, the walk and its profile item)
     place: Place,
     step: AtStep | ItemStep,
     item: Json,
     walk: _Walk,
     held: _Held,
+    *,
+    profile: Value,
 ) -> Json:
     kept, left = held
     scope = walk.scope
     at = item_place(place, step)
+    stated = _inherit_statement(place, at, item, walk, profile)
+    if stated is not None:
+        return stated
     return _named(
         at,
         item,
@@ -224,6 +287,7 @@ class _Within:
     obj: Object
     value: dict[str, Json]
     template: Value
+    profile: Value = ABSENT
 
 
 def _reads_the_same(
@@ -268,6 +332,7 @@ def _named_list(
     value: list[Json],
     walk: _Walk,
     held: _Held,
+    profile: Value,
 ) -> list[Json]:
     scope = walk.scope
     kept, outside = held
@@ -288,7 +353,8 @@ def _named_list(
     for index, item in enumerate(value):
         step = AtStep(index) if keys is None else keys.step(value, index)
         left = frozenset(omissions.get(step, ()))
-        shown.append(_named_item(place, step, item, walk, (kept, left)))
+        theirs = layers.counterpart(place, profile, step, item, scope)
+        shown.append(_named_item(place, step, item, walk, (kept, left), profile=theirs))
     return shown
 
 
@@ -332,8 +398,12 @@ def _named_object(within: _Within, walk: _Walk, held: _Held) -> Json:
         ):
             template = within.template
             below = child.field.held_value(template) if is_dict(template) else ABSENT
+            theirs = layers.counterpart(
+                place, within.profile, FieldStep(child.field.wire), None, scope
+            )
             shown = document_form(
-                child.field, _named(child, value[key], walk, (kept, left), below)
+                child.field,
+                _named(child, value[key], walk, (kept, left), below, profile=theirs),
             )
             if (child.path in above and shown == {}) or (
                 child.path not in kept
@@ -376,12 +446,14 @@ def _scalar(place: Place, value: Json, names: NameLookup | None) -> Json:
     return copy_json(value)
 
 
-def _named(
+def _named(  # noqa: PLR0913 (the place, its value, the walk and what lies beside it)
     place: Place,
     value: Json,
     walk: _Walk,
     held: _Held,
     template: Value,
+    *,
+    profile: Value = ABSENT,
 ) -> Json:
     kept, outside = held
     chosen = place_variant(place, value)
@@ -389,9 +461,10 @@ def _named(
         return copy_json(value)
     node = chosen.node
     if isinstance(node, Object) and is_dict(value):
-        return _named_object(_Within(chosen, node, value, template), walk, held)
+        within = _Within(chosen, node, value, template, profile)
+        return _named_object(within, walk, held)
     if isinstance(node, List) and is_list(value):
-        return _named_list(chosen, value, walk, held)
+        return _named_list(chosen, value, walk, held, profile)
     if isinstance(node, Tuple) and is_list(value):
         return [
             _named(tuple_place(chosen, index), item, walk, (kept, outside), ABSENT)
@@ -401,7 +474,16 @@ def _named(
         ]
     if isinstance(node, Map) and is_dict(value):
         return {
-            key: _named(entry_place(chosen, key), item, walk, (kept, outside), ABSENT)
+            key: _named(
+                entry_place(chosen, key),
+                item,
+                walk,
+                (kept, outside),
+                ABSENT,
+                profile=layers.counterpart(
+                    chosen, profile, EntryStep(key), None, walk.scope
+                ),
+            )
             for key, item in value.items()
         }
     return _scalar(chosen, value, walk.names)
@@ -414,13 +496,14 @@ class Internal:
     whole: frozenset[Path]
 
 
-def named(
+def named(  # noqa: PLR0913 (the value, its scope and three optional readings)
     root: Object,
     value: Json,
     scope: Scope,
     *,
     names: NameLookup | None = None,
     internal: Internal | None = None,
+    profile: Value = ABSENT,
 ) -> Json:
     """*value* as a complete document stating only what its fallbacks do not give."""
     rows = with_row_values(root, value, {}, None, scope.layer)
@@ -432,5 +515,6 @@ def named(
         else _Walk(scope, names, internal.whole, internal=True),
         (frozenset(), frozenset()),
         ABSENT,
+        profile=profile,
     )
     return {"_form": "complete", **body} if is_dict(body) else body

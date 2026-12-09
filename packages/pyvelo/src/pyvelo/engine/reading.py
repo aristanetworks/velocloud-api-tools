@@ -872,6 +872,7 @@ class Reader:
     complete_at: frozenset[tuple[Step, ...]] = frozenset({()})
     cleared_at: set[tuple[Step, ...]] = field(default_factory=set[tuple[Step, ...]])
     as_stored: set[Path] = field(default_factory=set[Path])
+    inherit_forms: set[Path] = field(default_factory=set[Path])
     templates: dict[Path, Json] = field(default_factory=dict[Path, Json])
     pins: list[Path] = field(default_factory=list[Path])
     pinning: int = 0
@@ -962,7 +963,7 @@ class Reader:
     def with_fallbacks(self, within: _Within, fields: Fields, stated: _Given) -> _Given:
         """Every field a complete document leaves out, read as its baseline."""
         place, obj = within.place, within.obj
-        if self.inherited_copy(place, within.held):
+        if self.inherited_copy(place, within.held) or place.path in self.inherit_forms:
             return stated
         template = template_of(place, self.scope, unparse(fields))
         if template is not None:
@@ -1266,7 +1267,7 @@ class Reader:
         declared = layers.inherit_form(obj)
         if declared is None or place.field is not None:
             return None
-        flag, cleared = declared
+        flag, _ = declared
         original, profile = held
         given = _given(place, fields, original if self.pinning else ABSENT)
         stated = given.get(flag.wire)
@@ -1275,10 +1276,8 @@ class Reader:
         ):
             return None
         at = place.path.child(FieldStep(flag.wire))
-        if not is_dict(profile):
-            raise DocumentError(at, "profile_needed")
-        base = layers.localize_base(place, original, profile, self.scope, whole=True)
-        if not is_dict(base):
+        base = layers.inherit_row(place, original, profile, self.scope)
+        if base is None:
             raise DocumentError(at, "profile_needed")
         rest = tuple(
             e for e in fields.stated if not (isinstance(e, Stated) and e.field is flag)
@@ -1286,14 +1285,7 @@ class Reader:
         kept = tuple(tuple(path.split(".")) for path in layers.kept_paths(obj))
         if not _only_kept(rest, kept, base):
             raise DocumentError(at, "flag_contradicts", {"why": FLAG_OFF_BESIDE_VALUES})
-        base[flag.wire] = False
-        for dotted in cleared:
-            *parents, wire = dotted.split(".")
-            holder: Json = base
-            for step in parents:
-                holder = holder.get(step) if is_dict(holder) else None
-            if is_dict(holder):
-                holder[wire] = False
+        self.inherit_forms.add(place.path)
         return self.read_fields(place, replace(fields, stated=rest), base, profile)
 
     def with_removal_resets(
