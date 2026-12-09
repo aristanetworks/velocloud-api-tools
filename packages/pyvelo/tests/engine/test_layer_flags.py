@@ -314,6 +314,15 @@ def test_an_inherited_network_runs_the_profiles_v6_address() -> None:
     assert _flag_sets(edits) != []
 
 
+def test_a_network_description_change_takes_the_network_over() -> None:
+    stored = _ds(lan={"networks": [_network(description="old", override=False)]})
+    doc: Json = {"lan": {"networks": {"v1": {"description": "new"}}}}
+    _, saved = _read_and_apply(stored, doc)
+    network = _held(saved, ("lan", "networks", 0))
+    assert is_dict(network)
+    assert (network["description"], network["override"]) == ("new", True)
+
+
 def test_making_lan_side_nat_local_sets_the_nat_marker() -> None:
     stored: Json = _ds(segments=[_seg(nat={"override": False, "rules": []})])
     doc: Json = {

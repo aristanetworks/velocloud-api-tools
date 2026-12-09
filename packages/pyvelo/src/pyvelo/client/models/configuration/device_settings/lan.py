@@ -298,6 +298,7 @@ class LanNetwork(VcoModel):
     cidr_ip: str | None = None
     cidr_prefix: int | None = None
     cost: int = 10
+    description: str | None | MISSING = MISSING
     dhcp: EdgeLanDhcp = Field(default_factory=EdgeLanDhcp)
     disable_ipv4: Annotated[bool, Alias("disableV4")] = False
     disable_ipv6: Annotated[bool, Alias("disableV6")] = True
