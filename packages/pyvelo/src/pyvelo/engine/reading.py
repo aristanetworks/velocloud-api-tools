@@ -153,6 +153,7 @@ from pyvelo.engine.records import (
     NO_ITEMS,
     NOTHING_TO_INHERIT,
     PROFILE_ITEM_RETURNS,
+    PROFILE_LIST_CLEARED,
     PROFILE_NEEDED,
     PROFILE_NEEDED_TO_OVERRIDE,
     PROFILE_REFRESHES,
@@ -1360,6 +1361,21 @@ class Reader:
             slot = self.slot(within, named)
             before = slot.old if layers.is_local(named, slot.old) else slot.profile
             moved = _moved_items(returns.moved_to, read)
+            if (
+                not outcome
+                and omits_empty(named)
+                and layers.returning_items(
+                    slot.here,
+                    slot.profile if is_list(slot.profile) else [],
+                    moved,
+                    slot.profile,
+                )
+            ):
+                raise DocumentError(
+                    slot.here.path,
+                    "profile_item_returns",
+                    {"why": PROFILE_LIST_CLEARED},
+                )
             dropped = layers.returning_items(
                 slot.here,
                 before if is_list(before) else [],

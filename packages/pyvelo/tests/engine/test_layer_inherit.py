@@ -698,6 +698,30 @@ def test_dropping_a_profile_routed_port_already_switched_on_the_edge_is_refused(
     assert raised.value.rule == "profile_item_returns"
 
 
+@pytest.mark.parametrize("form", ["patch", "complete"])
+def test_emptying_an_edge_routed_list_while_the_profile_holds_rows_is_refused(
+    form: str,
+) -> None:
+    stored = _ds(routedInterfaces=[EDGE_ONLY_ROW])
+    doc: Json = {"routedInterfaces": []}
+    if form == "complete":
+        doc = {"_form": "complete", "routedInterfaces": [], "segments": []}
+    with pytest.raises(DocumentError) as raised:
+        _read(stored, doc, TWO_ROUTED)
+    assert raised.value.rule == "profile_item_returns"
+    assert "every routed interface its profile defines" in str(raised.value.data["why"])
+
+
+def test_removing_the_last_edge_routed_row_under_a_profile_with_rows_is_refused() -> (
+    None
+):
+    stored = _ds(routedInterfaces=[EDGE_ONLY_ROW])
+    with pytest.raises(DocumentError) as raised:
+        _read(stored, {"routedInterfaces": {"GE5": DELETE}}, TWO_ROUTED)
+    assert raised.value.rule == "profile_item_returns"
+    assert "every routed interface its profile defines" in str(raised.value.data["why"])
+
+
 def test_removing_an_edge_only_routed_row_is_allowed() -> None:
     stored = _ds(routedInterfaces=[ROW_GE3, ROW_GE4, EDGE_ONLY_ROW])
     _, saved = _read(stored, {"routedInterfaces": {"GE5": DELETE}}, TWO_ROUTED)
@@ -707,7 +731,7 @@ def test_removing_an_edge_only_routed_row_is_allowed() -> None:
 
 def test_removing_the_last_routed_row_writes_the_list_absent() -> None:
     stored = _ds(routedInterfaces=[EDGE_ONLY_ROW])
-    _, saved = _read(stored, {"routedInterfaces": {"GE5": DELETE}}, TWO_ROUTED)
+    _, saved = _read(stored, {"routedInterfaces": {"GE5": DELETE}}, _without_routed())
     assert is_dict(saved)
     assert "routedInterfaces" not in saved
 

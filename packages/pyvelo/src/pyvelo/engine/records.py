@@ -125,6 +125,11 @@ PROFILE_ITEM_RETURNS = (
     "the removal would silently undo itself; state override: false to run the "
     "profile's item, or take the item over and disable it to stop it"
 )
+PROFILE_LIST_CLEARED = (
+    "an edge with no routed interfaces of its own runs every routed interface its "
+    "profile defines, with the profile's settings; to stop one, list it on the edge "
+    "and disable it"
+)
 PROFILE_REFRESHES = (
     "the VCO copies the profile's value here into the edge at every profile change, "
     "so an edge value would silently go back to the profile's; change it on the "
