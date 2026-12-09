@@ -2044,3 +2044,16 @@ def test_a_composition_credits_a_renamed_item_s_name_to_the_level_that_renamed_i
     renamed = RULES.child(ItemStep("a"))
     assert found.provenance[renamed] == 1
     assert found.provenance[renamed.child(FieldStep("name"))] == 1
+
+
+def test_a_rename_after_a_complete_level_onto_a_name_it_removed_keeps_the_rule() -> (
+    None
+):
+    s = qos(rule("Web", ruleLogicalId="web-id"), rule("Mail", ruleLogicalId="mail-id"))
+    p: Json = {"_form": "complete", **_dict(nest(RULES, [rule("Web")]))}
+    q = nest(RULES, {"Web": {"name": "Mail"}})
+    ctx = Context(PROFILE_QOS)
+    in_turn = target(QOS, q, target(QOS, p, s, ctx=ctx), ctx=ctx)
+    composed = compose_levels(QOS, (p, q), ctx=ctx, stored=s).document
+    assert rules_of(in_turn) == [{**rule("Mail"), "ruleLogicalId": "web-id"}]
+    assert diff(QOS, in_turn, target(QOS, composed, s, ctx=ctx), PROFILE_QOS) == ()

@@ -42,6 +42,7 @@ from .document_support import (
     QOS,
     RULES,
     qos,
+    rules_of,
 )
 from .laws import judged
 from .strategies import LAW_MODULES, PROPERTY_SETTINGS, documents, strip_secrets
@@ -586,3 +587,25 @@ def test_r2_anchors_only_on_a_rule_its_name_selects() -> None:
     }
     case = RuleCase(FIREWALL, Context(EDGE_FW, names=LOOKUP), s, 0, 0, "renamed a")
     assert _others(case) == ["b"]
+
+
+def test_a_former_name_onto_a_stored_name_the_document_removes_renames() -> None:
+    stored = qos(rule("Web", ruleLogicalId=WEB_ID), rule("Mail", ruleLogicalId=MAIL_ID))
+    document = nest(RULES, {MAIL_ID: {"_op": "delete"}, "Mail": {"_was": ["Web"]}})
+    found = target(QOS, document, stored, ctx=CTX)
+    wanted = qos(rule("Mail", ruleLogicalId=WEB_ID))
+    assert diff(QOS, wanted, found, PROFILE_QOS) == ()
+
+
+def test_a_former_name_onto_a_stored_name_a_complete_document_leaves_out_renames() -> (
+    None
+):
+    stored = qos(rule("Web", ruleLogicalId=WEB_ID), rule("Mail", ruleLogicalId=MAIL_ID))
+    document: Json = {
+        "_form": "complete",
+        **cast("dict[str, Json]", nest(RULES, {"Mail": {"_was": ["Web"]}})),
+    }
+    found = cast(
+        "list[dict[str, Json]]", rules_of(target(QOS, document, stored, ctx=CTX))
+    )
+    assert [(r["name"], r["ruleLogicalId"]) for r in found] == [("Mail", WEB_ID)]

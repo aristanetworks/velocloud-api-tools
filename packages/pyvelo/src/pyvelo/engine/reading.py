@@ -2511,6 +2511,9 @@ class _Items:
     fresh_values: list[Json] = field(default_factory=list[Json])
     fresh_keys: ListKeys | None = None
     replaced_keys: ListKeys | None = None
+    claimed: list[tuple[Path, dict[str, Json], tuple[int, ...]]] = field(
+        default_factory=list[tuple[Path, dict[str, Json], tuple[int, ...]]]
+    )
 
     @property
     def scope(self) -> Scope:
@@ -2631,10 +2634,11 @@ class _Items:
         former = by_former_name(self.here, self.stored, statement.was, self.scope)
         if found.positions:
             other = next((t for t, i in former if i not in found.positions), None)
-            if other is not None:
-                data: dict[str, Json] = {"name": statement.selector.text, "was": other}
-                raise DocumentError(where, "both_names", data)
-            return found
+            if other is None:
+                return found
+            data: dict[str, Json] = {"name": statement.selector.text, "was": other}
+            self.claimed.append((where, data, found.positions))
+            former = [(t, i) for t, i in former if i not in found.positions]
         return Selection(tuple(dict.fromkeys(i for _, i in former)), "was")
 
     def renamed(self, statement: ItemStatement) -> ItemStatement:
@@ -2885,6 +2889,9 @@ class _Items:
 
     def check(self) -> None:
         deleted = self.deleted()
+        for where, data, held in self.claimed:
+            if not deleted.issuperset(held):
+                raise DocumentError(where, "both_names", data)
         for entry in self.entries:
             held = (
                 () if entry.key is None else self.index.holding(self.stored, entry.key)
