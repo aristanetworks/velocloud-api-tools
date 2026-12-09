@@ -76,18 +76,20 @@ SUBINTERFACE_INHERITS = (
     "v6Detail.rpf",
 )
 NETWORK_KEEP = (
-    "cidrIp",
-    "cidrPrefix",
-    "netmask",
     "fixedIp",
     "interfaceAddress",
     "secondaryIp",
-    "baseDhcpAddr",
-    "numDhcpAddr",
-    "staticReserved",
     "interfaces",
     "cost",
     "v6Detail.dhcpServer.fixedIp",
+)
+NETWORK_ADDRESS = (
+    "cidrIp",
+    "cidrPrefix",
+    "netmask",
+    "baseDhcpAddr",
+    "numDhcpAddr",
+    "staticReserved",
 )
 
 HA_EDGE = {
@@ -306,6 +308,14 @@ def _lan(table: Table) -> None:
         LayerFlag(
             shown=False,
             keep=NETWORK_KEEP,
+            keep_by=(
+                KeepBy(
+                    at="bindEdgeAddress",
+                    clears=(),
+                    kinds=((False, NETWORK_ADDRESS),),
+                    missing=False,
+                ),
+            ),
             inherit_form=("dhcp.override", "ospf.override"),
             derived_off_by="disableV4",
         )

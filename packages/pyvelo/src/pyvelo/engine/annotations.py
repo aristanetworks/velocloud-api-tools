@@ -167,8 +167,9 @@ class KeepBy:
 
     at: str
     clears: tuple[str, ...]
-    kinds: tuple[tuple[str, tuple[str, ...]], ...]
+    kinds: tuple[tuple[Json, tuple[str, ...]], ...]
     within: str | None = None
+    missing: Json = None
 
 
 @dataclass(frozen=True, slots=True)

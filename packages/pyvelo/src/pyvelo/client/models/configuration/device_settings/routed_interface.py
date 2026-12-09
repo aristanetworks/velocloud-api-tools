@@ -30,7 +30,10 @@ from pyvelo.core import (
 from pyvelo.core.fields import Lenient, RefersTo, WireOmit
 from pyvelo.core.identity import SegmentIdentity
 from pyvelo.engine import annotations as rules
-from pyvelo.engine.checks import router_advertisement_with_static_address
+from pyvelo.engine.checks import (
+    bfd_outside_global_segment,
+    router_advertisement_with_static_address,
+)
 
 from .common import (
     ON_EDGE,
@@ -357,6 +360,14 @@ def _none_is_missing_dhcp_server(v: Any) -> Any:
     return MISSING if v is None else v
 
 
+_BFD_ON_GLOBAL = rules.Check(
+    "bfd_outside_global_segment",
+    bfd_outside_global_segment,
+    holder=True,
+    refused_if_stated=True,
+)
+
+
 class RoutedInterfaceBase(VcoModel):
     advertise: bool = False
     disabled: bool = False
@@ -369,7 +380,9 @@ class RoutedInterfaceBase(VcoModel):
     ping_response: bool = True
     trusted: bool = False
     rpf: ReversePathFilter = "SPECIFIC"
-    ospf: RoutedInterfaceOspf = Field(default_factory=RoutedInterfaceOspf)
+    ospf: Annotated[RoutedInterfaceOspf, _BFD_ON_GLOBAL] = Field(
+        default_factory=RoutedInterfaceOspf
+    )
     vlan_id: int | None = None
     segment_id: Annotated[
         int,
@@ -459,6 +472,7 @@ class RoutedSubInterface(RoutedInterfaceBase):
     ospf: Annotated[
         RoutedInterfaceOspf,
         rules.UsedOnlyWhen("subinterfaceType", ("SUB_INTERFACE",)),
+        _BFD_ON_GLOBAL,
     ] = Field(default_factory=RoutedInterfaceOspf)
     subinterface_id: int
     subinterface_type: SubInterfaceType | MISSING

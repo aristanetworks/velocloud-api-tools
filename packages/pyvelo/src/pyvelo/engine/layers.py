@@ -101,9 +101,11 @@ def wire_value(value: Value, dotted: str) -> Value:
 def chosen_keep(table: KeepBy, by: Value) -> tuple[str, ...]:
     """The paths *table* keeps for the profile copy *by*; all kinds when it has none."""
     kind = wire_value(by, table.at)
-    if not isinstance(kind, str):
+    if isinstance(kind, Absent) or kind is None:
+        kind = table.missing
+    if kind is None:
         return tuple(path for _, paths in table.kinds for path in paths)
-    return next((paths for name, paths in table.kinds if name == kind), ())
+    return next((paths for name, paths in table.kinds if same_json(name, kind)), ())
 
 
 def wire_holder(value: Json, dotted: str) -> tuple[dict[str, Json], str] | None:

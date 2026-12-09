@@ -1287,7 +1287,7 @@ class Reader:
         rest = tuple(
             e for e in fields.stated if not (isinstance(e, Stated) and e.field is flag)
         )
-        kept = tuple(tuple(path.split(".")) for path in layers.kept_paths(obj))
+        kept = tuple(tuple(path.split(".")) for path in layers.kept_paths(obj, profile))
         if not _only_kept(rest, kept, base):
             raise DocumentError(at, "flag_contradicts", {"why": FLAG_OFF_BESIDE_VALUES})
         self.inherit_forms.add(place.path)

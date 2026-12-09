@@ -893,3 +893,48 @@ def router_advertisement_with_static_address(v6: Json) -> Broken:
     if not is_dict(addressing) or addressing.get("type") != "STATIC":
         return ()
     return (("router_advertisement_with_static_address", {}),)
+
+
+_PD_PREFIX = 64
+_PD_WHY = (
+    "a prefix-delegated VLAN takes its addresses from the delegated prefix, and the "
+    "UI always stores it with the DHCPv6 server off, prefix 64, no netmask and no "
+    "fixed addresses, so any other form is one the VCO never gets from the UI; set "
+    "dhcpServer.enabled false, cidrPrefix 64, netmask null and fixedIp []"
+)
+
+
+def prefix_delegated_form(v6: Json) -> Broken:
+    addressing = v6.get("addressing") if is_dict(v6) else None
+    if (
+        not is_dict(v6)
+        or not is_dict(addressing)
+        or addressing.get("type") != "DHCP_PD"
+    ):
+        return ()
+    server = v6.get("dhcpServer")
+    held = server if is_dict(server) else {}
+    if (
+        held.get("enabled", True) is False
+        and held.get("fixedIp", []) == []
+        and addressing.get("cidrPrefix", _PD_PREFIX) == _PD_PREFIX
+        and addressing.get("netmask") is None
+    ):
+        return ()
+    return (("prefix_delegated_form", {"why": _PD_WHY}),)
+
+
+_BFD_WHY = (
+    "the VCO runs interface OSPF BFD only on the global segment, and the UI turns it "
+    "off elsewhere, so the setting would silently do nothing; turn enableBfd off or "
+    "move the interface to the global segment"
+)
+
+
+def bfd_outside_global_segment(row: Json) -> Broken:
+    ospf = row.get("ospf") if is_dict(row) else None
+    if not is_dict(row) or not is_dict(ospf) or ospf.get("enableBfd") is not True:
+        return ()
+    if row.get("segmentId", -1) in (0, -1):
+        return ()
+    return (("bfd_outside_global_segment", {"why": _BFD_WHY}),)

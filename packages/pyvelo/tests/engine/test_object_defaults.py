@@ -298,3 +298,38 @@ def test_an_edge_document_stating_hub_interconnect_is_refused() -> None:
     with pytest.raises(DocumentError) as raised:
         read_document(DS, stated, stored, ctx=Context(EDGE))
     assert raised.value.rule == "layer"
+
+
+MAC_ROW: Final[Json] = {"macAddress": "00:00:00:00:00:01", "lanIp": "fd00::5"}
+BFD: Final = "bfd_outside_global_segment"
+PD: Final = "prefix_delegated_form"
+
+
+def _rules(data: Json, rule: str) -> set[str]:
+    return {v.rule for v in violations(DS, data, EDGE, stored=data)} & {rule}
+
+
+@pytest.mark.parametrize(("segment", "found"), [(-1, set()), (0, set()), (2, {BFD})])
+def test_interface_ospf_bfd_runs_only_on_the_global_segment(
+    segment: int, found: set[str]
+) -> None:
+    row = _interface(segmentId=segment, ospf={"enableBfd": True})
+    assert _rules({"routedInterfaces": [row]}, BFD) == found
+
+
+def _pd_network(**server: Json) -> Json:
+    v6: Json = {
+        "addressing": {"type": "DHCP_PD", "cidrPrefix": 64, "netmask": None},
+        "dhcpServer": {"enabled": False, "fixedIp": [], **server},
+    }
+    return {"lan": {"networks": [{"name": "v1", "vlanId": 1, "v6Detail": v6}]}}
+
+
+@pytest.mark.parametrize(
+    ("server", "found"),
+    [({}, set()), ({"enabled": True}, {PD}), ({"fixedIp": [MAC_ROW]}, {PD})],
+)
+def test_a_prefix_delegated_vlan_keeps_the_ui_form(
+    server: dict[str, Json], found: set[str]
+) -> None:
+    assert _rules(_pd_network(**server), PD) == found

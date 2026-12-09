@@ -973,7 +973,8 @@ def _inherited_network(**edge: Json) -> tuple[Json, Json]:
         "ospf": {"enabled": False, "override": False},
     }
     stored = _ds(lan={"networks": [_network(**{**held, **edge})]})
-    return stored, _ds("profile", lan={"networks": [_network(**held)]})
+    bound = {k: v for k, v in edge.items() if k == "bindEdgeAddress"}
+    return stored, _ds("profile", lan={"networks": [_network(**held, **bound)]})
 
 
 def _nested_flags(saved: Json) -> tuple[Json, Json, Json]:
@@ -1023,6 +1024,21 @@ def test_an_edge_network_name_other_than_its_profiles_is_refused() -> None:
     with pytest.raises(DocumentError) as raised:
         _read_and_apply(stored, doc, profile=profile)
     assert raised.value.rule == "profile_refreshes"
+
+
+@pytest.mark.parametrize(
+    ("binding", "flags"),
+    [({}, (False, False, False)), ({"bindEdgeAddress": True}, (True, True, True))],
+    ids=["unbound", "bound"],
+)
+def test_an_edge_network_address_takes_it_over_only_when_its_profile_binds(
+    binding: dict[str, Json], flags: tuple[bool, ...]
+) -> None:
+    stored, _ = _inherited_network()
+    _, profile = _inherited_network(**binding)
+    doc: Json = {"lan": {"networks": {"v1": {"cidrIp": "10.0.0.9"}}}}
+    _, saved = _read_and_apply(stored, doc, profile=profile)
+    assert _nested_flags(saved) == flags
 
 
 def test_a_network_stated_inheriting_writes_the_unoverride_form() -> None:

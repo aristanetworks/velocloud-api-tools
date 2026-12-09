@@ -513,6 +513,12 @@ CHECKS_NO_DECLARATION_FITS: Final = {
     "router_advertisement_with_static_address": (
         "a field's presence against a value inside a sibling object"
     ),
+    "prefix_delegated_form": (
+        "four values across two sibling objects fixed by a third's value"
+    ),
+    "bfd_outside_global_segment": (
+        "a value inside a nested object against a sibling's set of values"
+    ),
 }
 
 

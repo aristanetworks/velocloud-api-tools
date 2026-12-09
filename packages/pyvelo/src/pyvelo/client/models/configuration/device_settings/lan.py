@@ -25,7 +25,7 @@ from pyvelo.core.fields import (
 )
 from pyvelo.core.identity import SegmentIdentity
 from pyvelo.engine import annotations as rules
-from pyvelo.engine.checks import copy_not_overriding
+from pyvelo.engine.checks import copy_not_overriding, prefix_delegated_form
 
 from .common import (
     ON_EDGE,
@@ -260,7 +260,15 @@ class LanDhcpServerV6(VcoModel):
 
 
 class LanV6Details(VcoModel):
-    addressing: LanAddressingV6 = Field(default_factory=LanAddressingV6)
+    addressing: Annotated[
+        LanAddressingV6,
+        rules.Check(
+            "prefix_delegated_form",
+            prefix_delegated_form,
+            holder=True,
+            refused_if_stated=True,
+        ),
+    ] = Field(default_factory=LanAddressingV6)
     advertise: bool = True
     bind_edge_address: Literal[False] = False
     dhcp_server: LanDhcpServerV6 = Field(default_factory=LanDhcpServerV6)
@@ -323,18 +331,32 @@ class LanNetwork(VcoModel):
         rules.LayerFlag(
             shown=False,
             keep=(
-                "cidrIp",
-                "cidrPrefix",
-                "netmask",
                 "fixedIp",
                 "interfaceAddress",
                 "secondaryIp",
-                "baseDhcpAddr",
-                "numDhcpAddr",
-                "staticReserved",
                 "interfaces",
                 "cost",
                 "v6Detail.dhcpServer.fixedIp",
+            ),
+            keep_by=(
+                rules.KeepBy(
+                    at="bindEdgeAddress",
+                    clears=(),
+                    kinds=(
+                        (
+                            False,
+                            (
+                                "cidrIp",
+                                "cidrPrefix",
+                                "netmask",
+                                "baseDhcpAddr",
+                                "numDhcpAddr",
+                                "staticReserved",
+                            ),
+                        ),
+                    ),
+                    missing=False,
+                ),
             ),
             inherit_form=("dhcp.override", "ospf.override"),
             derived_off_by="disableV4",

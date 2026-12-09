@@ -167,7 +167,7 @@ def _inherit_statement(
     declared = layers.inherit_form(cast("Object", chosen.node))
     flag = cast("tuple[Field, tuple[str, ...]]", declared)[0]
     stated = [tuple(f.wire for f in chain) for chain in key_fields(place) or ()]
-    for dotted in layers.kept_paths(cast("Object", chosen.node)):
+    for dotted in layers.kept_paths(cast("Object", chosen.node), profile):
         wires = tuple(dotted.split("."))
         mine = _wire_path(chosen, item, wires)
         theirs = _wire_path(chosen, profile, wires)
