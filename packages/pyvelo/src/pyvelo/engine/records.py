@@ -65,6 +65,7 @@ type DocumentRule = Literal[
     "literal_secret",
     "profile_needed",
     "profile_item_returns",
+    "membership_disagrees",
     "profile_refreshes",
 ]
 

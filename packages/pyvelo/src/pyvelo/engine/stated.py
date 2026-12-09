@@ -2,7 +2,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import cast
 
-from pyvelo.engine import choices, layers
+from pyvelo.engine import choices, layers, membership
 from pyvelo.engine.derive import named_ref_key
 from pyvelo.engine.diff import Add, Edit, Move, Remove, Replace, Set
 from pyvelo.engine.grammar import (
@@ -716,6 +716,7 @@ class _Walk:
         self.fills.update(reach.fills)
         self.emptied.update(reach.emptied)
         self.consequences.update(_following(here, obj, named, self.profile_copy(here)))
+        self.consequences.update(membership.follows(here, obj, named, held, self.scope))
         self.consequences.update(_switched_off(here, recognized, body, self.scope))
 
     def profile_copy(self, here: Place) -> Value:

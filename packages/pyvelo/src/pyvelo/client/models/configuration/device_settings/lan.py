@@ -411,4 +411,11 @@ class LanSettings(VcoModel):
         list[LanNetwork],
         KeyField("vlan_id", label="name"),
         rules.Provides("vlan", key="vlan_id"),
+        rules.Membership(
+            members="interfaces",
+            key="vlanId",
+            of="interfaces",
+            named_by="name",
+            by="vlanIds",
+        ),
     ] = Field(default_factory=list)

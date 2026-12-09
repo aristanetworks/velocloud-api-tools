@@ -4,7 +4,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Literal, cast, get_args, get_origin
 
-from pyvelo.engine import choices, export, layers
+from pyvelo.engine import choices, export, layers, membership
 from pyvelo.engine.annotations import (
     DEAD_FIELD,
     AddedHolds,
@@ -1258,6 +1258,7 @@ class Reader:
         if result is None:
             result = dict(cast("dict[str, Json]", stored))
         result = self.belonging(place, obj, original, result)
+        result = self.members(place, obj, (original, profile), stated, result)
         result = self.stubbed(obj, original, result)
         return self.flagged(place, obj, stated, (original, profile), result)
 
@@ -2390,6 +2391,33 @@ class Reader:
                 result = {**result, named.wire: kept}
         return result
 
+    def members(
+        self,
+        place: Place,
+        obj: Object,
+        held: tuple[Value, Value],
+        stated: _Given,
+        result: dict[str, Json],
+    ) -> dict[str, Json]:
+        """*result* with each membership's two sides written together."""
+        if not membership.declared(obj):
+            return result
+        body = held[0] if is_dict(held[0]) else {}
+        said: set[Path] = set()
+        for named, statement in stated.values():
+            child = field_place(place, named)
+            if isinstance(statement, Exact):
+                said.add(child.path)
+            else:
+                said.update(
+                    places_at(child, statement, named.held_value(body), self.scope)
+                )
+
+        def says(path: Path) -> bool:
+            return any(_along_path(path, at) or _along_path(at, path) for at in said)
+
+        return membership.written_together(place, obj, held, result, says, self.scope)
+
     def refuse_incomplete(self, at: Place, given: Json, stored: Value) -> None:
         """Refuse an item stated whole dropping a required field its stored one held."""
         held = set(missing_required(at, stored, self.scope))
@@ -3165,6 +3193,10 @@ def refuse_generated(at: Place, value: Json) -> None:
             continue
         where = at.path.child(FieldStep(named.wire))
         raise DocumentError(where, "vco_generated", {"value": held})
+
+
+def _along_path(path: Path, above: Path) -> bool:
+    return path.steps[: len(above.steps)] == above.steps
 
 
 _BELONGING: dict[int, tuple[Object, tuple[Field, ...]]] = {}

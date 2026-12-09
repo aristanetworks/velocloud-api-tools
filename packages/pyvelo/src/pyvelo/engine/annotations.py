@@ -287,6 +287,18 @@ class Related:
 
 
 @dataclass(frozen=True, slots=True)
+class Membership:
+    """Each item's *members* names the rows of list *of* whose *by* holds its *key*."""
+
+    members: str
+    key: str
+    of: str
+    named_by: str
+    by: str
+    layer: LayerName = "edge"
+
+
+@dataclass(frozen=True, slots=True)
 class Unique:
     paths: tuple[str, ...]
     scope: Literal["configuration", "segment"]
@@ -381,6 +393,7 @@ type Annotation = (
     | UsedOnlyWhen
     | OnlyOnGlobalSegment
     | Related
+    | Membership
     | Unique
     | RefRow
     | HubRole
@@ -424,6 +437,7 @@ OWNERS: Mapping[type, str] = {
     UsedOnlyWhen: "pyvelo.engine.validate",
     OnlyOnGlobalSegment: "pyvelo.engine.validate",
     Related: "pyvelo.engine.validate",
+    Membership: "pyvelo.engine.membership",
     Unique: "pyvelo.engine.validate",
     RefRow: "pyvelo.engine.derive",
     HubRole: "pyvelo.engine.roles",

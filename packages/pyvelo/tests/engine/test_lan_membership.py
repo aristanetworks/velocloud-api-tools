@@ -1,0 +1,177 @@
+import copy
+from typing import Any, Final, Literal
+
+import pytest
+import ui_bases
+from pyvelo.client.models.configuration import DeviceSettingsData
+from pyvelo.engine.diff import apply
+from pyvelo.engine.document import (
+    Context,
+    DocumentError,
+    plan_edits,
+    read_document,
+)
+from pyvelo.engine.json import ABSENT, Json, Value
+from pyvelo.engine.places import Scope
+from pyvelo.engine.schema import schema_of
+from pyvelo.engine.stated import stated
+
+EDGE: Final = Scope(layer="edge", module="deviceSettings")
+DS: Final = schema_of(DeviceSettingsData)
+DELETE: Final[Json] = {"_op": "delete"}
+
+
+def _port(name: str, *vlans: int, **held: Json) -> dict[str, Json]:
+    row: dict[str, Json] = {
+        "name": name,
+        "type": "wired",
+        "cwp": False,
+        "portMode": "access",
+        "vlanIds": list(vlans),
+        "disabled": False,
+    }
+    row.update(held)
+    return row
+
+
+def _network(vlan: int, name: str, *ports: str, **held: Json) -> dict[str, Json]:
+    base = ui_bases.ui_module("deviceSettings", [], layer="edge")["lan"]["networks"][0]
+    row = copy.deepcopy(base)
+    row.update(vlanId=vlan, name=name, interfaces=list(ports), override=True)
+    if vlan != 1:
+        row.update(cidrIp=f"10.0.{vlan}.1")
+    row.update(held)
+    return row
+
+
+def _ds(layer: Literal["edge", "profile"], lan: dict[str, Any]) -> dict[str, Any]:
+    data = ui_bases.ui_module("deviceSettings", [], layer=layer)
+    data["lan"] = {**data["lan"], **lan}
+    return data
+
+
+def _profile() -> dict[str, Any]:
+    networks = [_network(1, "Corporate"), _network(2, "Guest")]
+    for row in networks:
+        row.pop("interfaces")
+        row.pop("override")
+    return _ds(
+        "profile",
+        {"interfaces": [_port("GE1", 1), _port("GE2", 1)], "networks": networks},
+    )
+
+
+def _edge(
+    networks: list[dict[str, Json]] | None = None,
+    ports: list[dict[str, Json]] | None = None,
+) -> dict[str, Any]:
+    lan: dict[str, Json] = {
+        "networks": [
+            *(
+                networks
+                or [_network(1, "Corporate", "GE1", "GE2"), _network(2, "Guest")]
+            )
+        ]
+    }
+    if ports is not None:
+        lan["interfaces"] = list(ports)
+    return _ds("edge", lan)
+
+
+def _saved(stored: Any, doc: Json) -> dict[str, Any]:
+    reading = read_document(DS, doc, stored, ctx=Context(EDGE, profile=_profile()))
+    edits = plan_edits(DS, stored, reading, EDGE)
+    saved = apply(DS, edits, stored, EDGE)
+    assert isinstance(saved, dict)
+    return saved
+
+
+def _members(saved: dict[str, Any]) -> dict[int, Value]:
+    return {n["vlanId"]: n.get("interfaces", ABSENT) for n in saved["lan"]["networks"]}
+
+
+def _ports(saved: dict[str, Any]) -> Value:
+    return saved["lan"].get("interfaces", ABSENT)
+
+
+def _own(name: str, *vlans: int, **held: Json) -> dict[str, Json]:
+    return {**_port(name, *vlans, **held), "override": True}
+
+
+def test_a_port_moved_to_another_vlan_moves_in_the_vlans_lists() -> None:
+    stored = _edge(ports=[_own("GE1", 1)])
+    saved = _saved(stored, {"lan": {"interfaces": {"GE1": {"vlanIds": [2]}}}})
+    assert _ports(saved) == [_own("GE1", 2)]
+    assert _members(saved) == {1: ["GE2"], 2: ["GE1"]}
+
+
+def test_a_profile_port_taken_over_into_another_vlan_moves_in_the_vlans_lists() -> None:
+    saved = _saved(_edge(), {"lan": {"interfaces": [_port("GE2", 2)]}})
+    assert _ports(saved) == [_own("GE2", 2)]
+    assert _members(saved) == {1: ["GE1"], 2: ["GE2"]}
+
+
+def _vlans(**lists: list[str]) -> Any:
+    return {
+        "lan": {
+            "networks": {name: {"interfaces": ports} for name, ports in lists.items()}
+        }
+    }
+
+
+def test_a_vlans_list_moving_a_profile_port_takes_the_port_over() -> None:
+    saved = _saved(_edge(), _vlans(Corporate=["GE2"], Guest=["GE1"]))
+    assert _ports(saved) == [_own("GE1", 2)]
+    assert _members(saved) == {1: ["GE2"], 2: ["GE1"]}
+
+
+def test_a_vlans_list_adding_an_edge_port_adds_the_vlan_to_the_port() -> None:
+    stored = _edge(ports=[_own("GE1", 1, portMode="trunk", untaggedVlan=1)])
+    saved = _saved(stored, _vlans(Guest=["GE1"]))
+    assert _ports(saved) == [_own("GE1", 1, 2, portMode="trunk", untaggedVlan=1)]
+    assert _members(saved) == {1: ["GE1", "GE2"], 2: ["GE1"]}
+
+
+def test_a_port_and_the_vlans_lists_stated_alike_are_written_as_stated() -> None:
+    stored = _edge(ports=[_own("GE1", 1)])
+    doc: Json = {
+        "lan": {
+            "interfaces": {"GE1": {"vlanIds": [2]}},
+            "networks": {
+                "Corporate": {"interfaces": ["GE2"]},
+                "Guest": {"interfaces": ["GE1"]},
+            },
+        }
+    }
+    saved = _saved(stored, doc)
+    assert _ports(saved) == [_own("GE1", 2)]
+    assert _members(saved) == {1: ["GE2"], 2: ["GE1"]}
+
+
+@pytest.mark.parametrize(
+    "networks",
+    [{"Guest": {"interfaces": []}}, {"Corporate": {"interfaces": ["GE1", "GE2"]}}],
+    ids=["new vlan", "old vlan"],
+)
+def test_a_port_and_a_vlans_list_stated_differently_are_refused(networks: Json) -> None:
+    stored = _edge(ports=[_own("GE1", 1)])
+    doc: Json = {"lan": {"interfaces": {"GE1": {"vlanIds": [2]}}, "networks": networks}}
+    with pytest.raises(DocumentError) as raised:
+        _saved(stored, doc)
+    assert raised.value.rule == "membership_disagrees"
+
+
+@pytest.mark.parametrize(
+    "doc",
+    [
+        {"lan": {"interfaces": {"GE1": {"vlanIds": [2]}}}},
+        _vlans(Corporate=["GE2"], Guest=["GE1"]),
+    ],
+    ids=["port", "vlans"],
+)
+def test_c2_the_other_side_of_a_membership_is_held_by_the_statement(doc: Json) -> None:
+    stored = _edge(ports=[_own("GE1", 1)])
+    reading = read_document(DS, doc, stored, ctx=Context(EDGE, profile=_profile()))
+    edits = plan_edits(DS, stored, reading, EDGE)
+    assert edits
+    assert stated(DS, doc, stored, EDGE).unheld(edits) == []

@@ -95,27 +95,35 @@ def test_a_new_network_lists_the_ports_already_on_its_vlan() -> None:
     assert _lists(plan) == {41: ["GE3"], 43: ["GE3"]}
 
 
-def test_a_stated_network_interface_list_that_differs_from_the_ports_is_refused() -> (
-    None
-):
-    plan = _plan(_stored(), {"lan": {"networks": {"north": {"interfaces": ["GE4"]}}}})
+def test_stated_network_interface_lists_move_the_ports_they_name() -> None:
+    networks = {"north": {"interfaces": ["GE4"]}, "south": {"interfaces": ["GE3"]}}
+    plan = _plan(_stored(), {"lan": {"networks": networks}})
+    assert refusals(plan.findings) == ()
+    assert _lists(plan) == {41: ["GE4"], 42: ["GE3"]}
+    ports = {p["name"]: p["vlanIds"] for p in _ends(plan)["lan"]["interfaces"]}
+    assert ports == {"GE3": [42], "GE4": [41]}
+
+
+def test_a_new_network_listing_a_port_moves_the_port_onto_it() -> None:
+    doc = {
+        "lan": {
+            "networks": {
+                "north": {"interfaces": []},
+                "43": {"name": "east", "interfaces": ["GE3"]},
+            }
+        }
+    }
+    plan = _plan(_stored(), doc)
+    assert refusals(plan.findings) == ()
+    assert _lists(plan) == {41: [], 42: ["GE4"], 43: ["GE3"]}
+
+
+def test_a_network_list_adding_an_access_port_without_its_old_vlan_is_refused() -> None:
+    plan = _plan(
+        _stored(), {"lan": {"networks": {"north": {"interfaces": ["GE3", "GE4"]}}}}
+    )
     (refused,) = refusals(plan.findings)
-    assert refused.rule == "network_interfaces_follow_ports"
-    assert refused.data["ports"] == ["GE3"]
-    why = str(refused.data["why"])
-    assert "stated ports not on it are GE4" in why
-    assert "missing from the list are GE3" in why
-    assert "change the VLANs of the ports instead" in why
-
-
-def test_a_stated_list_for_a_new_network_that_differs_is_refused() -> None:
-    doc = {"lan": {"networks": {"43": {"name": "east", "interfaces": ["GE3"]}}}}
-    (refused,) = refusals(_plan(_stored(), doc).findings)
-    assert refused.rule == "network_interfaces_follow_ports"
-    assert refused.data["ports"] == []
-    why = str(refused.data["why"])
-    assert "not on it are GE3" in why
-    assert "missing from the list are none" in why
+    assert refused.rule == "access_port_one_vlan"
 
 
 @pytest.mark.parametrize(
