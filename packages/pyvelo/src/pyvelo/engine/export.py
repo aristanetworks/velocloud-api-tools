@@ -5,7 +5,7 @@ from typing import cast
 from pyvelo.engine import choices, layers
 from pyvelo.engine.derive import with_row_values
 from pyvelo.engine.diff import differs
-from pyvelo.engine.fallbacks import baseline
+from pyvelo.engine.fallbacks import baseline, fallback
 from pyvelo.engine.json import (
     ABSENT,
     Absent,
@@ -73,6 +73,7 @@ class _Walk:
     whole: frozenset[Path] = frozenset()
     internal: bool = False
     own_items: frozenset[Path] = frozenset()
+    new_item: bool = False
 
     def states_whole(self, path: Path) -> bool:
         """Whether *path* lies in a section the export states in full."""
@@ -336,6 +337,16 @@ def _reads_the_same(
     return _same_scalar(child, stored, found.value, scope)
 
 
+def _left_out_at_start(within: _Within, field: Field, walk: _Walk) -> bool:
+    """Whether leaving *field* out reads over the start as its baseline."""
+    return (
+        within.start is None
+        or walk.new_item
+        or not isinstance(_below_start(within.start, field), Absent)
+        or fallback(within.obj, field, walk.scope).kind == "value"
+    )
+
+
 def _same_scalar(place: Place, stored: Json, fell: Json, scope: Scope) -> bool:
     """Whether *stored* reads as *fell*: scalars in canon form, lists as held."""
     if is_list(stored):
@@ -396,7 +407,9 @@ def _named_list(  # noqa: PLR0913 (the list, the walk and what lies beside it)
                 place,
                 step,
                 item,
-                walk,
+                walk
+                if starts is None or index in starts
+                else replace(walk, new_item=True),
                 (kept, left),
                 profile=theirs,
                 start=None if starts is None else starts.get(index, ABSENT),
@@ -485,6 +498,7 @@ def _named_object(within: _Within, walk: _Walk, held: _Held) -> Json:
                 child.path not in kept
                 and child.field.wire not in flags
                 and not walk.states_whole(child.path)
+                and _left_out_at_start(within, child.field, walk)
                 and _reads_the_same(within, child, shown, walk, (kept, left))
             ):
                 continue

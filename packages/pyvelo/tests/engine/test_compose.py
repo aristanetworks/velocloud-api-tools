@@ -2638,3 +2638,12 @@ def test_a_key_a_later_level_changes_in_a_list_without_renames_is_a_new_item() -
         }
     }
     _composed_reads_as_in_turn(QOS, PROFILE_QOS, {}, p, q)
+
+
+def test_a_required_section_a_later_level_adds_is_kept_over_a_start_lacking_it() -> (
+    None
+):
+    s: Json = {"lan": {}}
+    p: Json = {"_form": "complete"}
+    q: Json = {"lan": {"networks": []}}
+    _composed_reads_as_in_turn(DS, Scope("profile", "deviceSettings"), s, p, q)
