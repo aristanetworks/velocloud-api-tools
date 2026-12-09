@@ -7,7 +7,7 @@ from types import MappingProxyType
 from typing import ClassVar, Final, Literal, Protocol, cast, get_args, get_origin
 
 from pyvelo.engine.annotations import Names
-from pyvelo.engine.json import ABSENT, Absent, Json, copy_json, is_dict
+from pyvelo.engine.json import Json, copy_json, is_dict
 from pyvelo.engine.schema import (
     AddressGroupIdentity,
     Field,
@@ -366,35 +366,6 @@ def is_named_attribute(named: Field) -> bool:
     """Whether *named* holds an attribute of the record its object names."""
     found = names_of(named)
     return found is not None and found.attribute is not None
-
-
-def named_attribute(
-    obj: Object, named: Field, item: dict[str, Json], names: NameLookup | None
-) -> Json | Absent:
-    """*named*'s value from the record *item*'s stated ids, else its name, picks."""
-    found = names_of(named)
-    if names is None or found is None or found.attribute is None:
-        return ABSENT
-    siblings = [
-        (field, given.attribute)
-        for field in obj.fields
-        if field is not named
-        and (given := names_of(field)) is not None
-        and given.identity is found.identity
-    ]
-    try:
-        identity = _by_id(
-            [(f, a) for f, a in siblings if a is not None], item, found.identity, names
-        )
-        if identity is None:
-            name_field = next((f for f, a in siblings if a is None), None)
-            name = None if name_field is None else name_field.held_value(item)
-            if not isinstance(name, str) or _state(names, found.identity) != "ready":
-                return ABSENT
-            identity = names.lookup(found.identity, name)
-    except LookupError:
-        return ABSENT
-    return _attribute(identity, found.attribute)
 
 
 def fill_named(
