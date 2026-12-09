@@ -218,7 +218,7 @@ class Analytics:
         *filter_values* narrows the groups as in ``get_edge_flow_metrics``. The VCO
         ignores *limit* for applications, devices and destinations, *metrics* for
         destinations, and *limit*, *sort* and *max_samples* for APP_LINK; those are
-        refused.
+        refused. The VCO's last "other" entry, the groups past its top ten, is dropped.
         """
         return await _flow_series(
             self._client,
@@ -644,7 +644,7 @@ class Analytics:
         *view_by* groups the rows, with the VCO method's own default when it is None.
         *edge_logical_ids* limits the rows to those edges, *filters* narrows them, and
         *with_* adds a column per value (``edgeLogicalId`` gives ``edge_logical_id``).
-        A type whose VCO method takes none of these refuses it.
+        An argument the type's VCO method does not take is refused.
         """
         return await _ent_fw_metrics(
             self._client,
@@ -777,7 +777,7 @@ class Analytics:
         """An edge's link quality (QoE) over *interval*, one row per link and sample.
 
         *minutes_per_sample* sets the sample width.
-        *individual_scores* asks for per-sample scores.
+        *individual_scores* is sent as the VCO's individual-scores flag.
 
         Each row has the quality before and after per traffic type
         (``quality_before_<type>``, ``quality_after_<type>``) and the link's score per
@@ -948,7 +948,8 @@ class Analytics:
 
         *event_types* and *severity* keep the events of those types and severities,
         and *string_filters* add filters of their own; an event must match them all.
-        *edge_ids* keeps the events of those edges.
+        *edge_ids* keeps the events of those edges. A read cut by *max_items* logs a
+        warning.
         """
         filters: list[
             EnterpriseEventTypeFilter

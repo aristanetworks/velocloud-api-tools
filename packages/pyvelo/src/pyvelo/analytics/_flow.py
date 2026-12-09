@@ -78,7 +78,7 @@ def _convert_metrics(
     group_by: FlowGroupBy,
     metrics: list[FlowMetric] | None,
 ) -> list[Any] | MISSING:
-    if metrics is None:
+    if not metrics:
         return MISSING
     enum_cls = _METRIC_ENUM_MAP[group_by]
     return [enum_cls(m.value) for m in metrics]
@@ -94,6 +94,17 @@ def _flow_columns(group_by: FlowGroupBy, metrics: list[FlowMetric] | None) -> li
     ]
 
 
+def _series_columns(
+    group_by: FlowGroupBy, metrics: list[FlowMetric] | None
+) -> list[str]:
+    return ["timestamp", *_flow_columns(group_by, metrics)]
+
+
+def _series_frame(items: Sequence[Any], columns: list[str]) -> MetricFrame:
+    frame = denormalize_timeseries(list(items), "name", drop_synthetic_other=True)
+    return frame if len(frame) else MetricFrame(columns=columns, rows=[])
+
+
 def _convert_sort(
     group_by: FlowGroupBy,
     sort: FlowMetric | None,
@@ -106,7 +117,7 @@ def _convert_sort(
 
 def _refuse_ignored(group_by: FlowGroupBy, ignored: dict[str, object]) -> None:
     for argument, value in ignored.items():
-        if value is not None:
+        if value is not None and value != []:
             raise ValueError(
                 f"{argument} is not sent for group_by={group_by.value}: "
                 "the VCO ignores it for this grouping, "
@@ -288,7 +299,7 @@ async def get_edge_flow_series(  # noqa: PLR0913 (existing: split it when it nex
             filters=filters,
         )
     except VcoEmptyResultError:
-        return MetricFrame(columns=_flow_columns(group_by, metrics), rows=[])
+        return MetricFrame(columns=_series_columns(group_by, metrics), rows=[])
 
 
 async def _get_edge_flow_series(  # noqa: PLR0913 (existing: split it when it next changes)
@@ -313,6 +324,7 @@ async def _get_edge_flow_series(  # noqa: PLR0913 (existing: split it when it ne
         _refuse_ignored(group_by, {"limit": limit, "metrics": metrics})
     elif group_by in (FlowGroupBy.APP, FlowGroupBy.SOURCE):
         _refuse_ignored(group_by, {"limit": limit})
+    columns = _series_columns(group_by, metrics)
     converted_metrics = _convert_metrics(group_by, metrics)
     converted_sort = _convert_sort(group_by, sort)
     limit_val = limit if limit is not None else MISSING
@@ -335,9 +347,7 @@ async def _get_edge_flow_series(  # noqa: PLR0913 (existing: split it when it ne
                 filters=filters_val,
             )
             result = await client.get_edge_app_series(request)
-            return denormalize_timeseries(
-                list(result), "name", drop_synthetic_other=True
-            )
+            return _series_frame(result, columns)
 
         case FlowGroupBy.SOURCE:
             devices = [str(v) for v in filter_values] if filter_values else MISSING
@@ -353,9 +363,7 @@ async def _get_edge_flow_series(  # noqa: PLR0913 (existing: split it when it ne
                 filters=filters_val,
             )
             result = await client.get_edge_device_series(request)
-            return denormalize_timeseries(
-                list(result), "name", drop_synthetic_other=True
-            )
+            return _series_frame(result, columns)
 
         case FlowGroupBy.CATEGORY:
             cats = [int(v) for v in filter_values] if filter_values else MISSING
@@ -371,9 +379,7 @@ async def _get_edge_flow_series(  # noqa: PLR0913 (existing: split it when it ne
                 filters=filters_val,
             )
             result = await client.get_edge_category_series(request)
-            return denormalize_timeseries(
-                list(result), "name", drop_synthetic_other=True
-            )
+            return _series_frame(result, columns)
 
         case FlowGroupBy.DEST_IP | FlowGroupBy.DEST_FQDN | FlowGroupBy.DEST_DOMAIN:
             dests = [str(v) for v in filter_values] if filter_values else MISSING
@@ -388,9 +394,7 @@ async def _get_edge_flow_series(  # noqa: PLR0913 (existing: split it when it ne
                 filters=filters_val,
             )
             result = await client.get_edge_dest_series(request)
-            return denormalize_timeseries(
-                list(result), "name", drop_synthetic_other=True
-            )
+            return _series_frame(result, columns)
 
         case FlowGroupBy.SEGMENT:
             segs = [int(v) for v in filter_values] if filter_values else MISSING
@@ -406,9 +410,7 @@ async def _get_edge_flow_series(  # noqa: PLR0913 (existing: split it when it ne
                 filters=filters_val,
             )
             result = await client.get_edge_segment_series(request)
-            return denormalize_timeseries(
-                list(result), "name", drop_synthetic_other=True
-            )
+            return _series_frame(result, columns)
 
         case FlowGroupBy.APP_LINK:
             links = [int(v) for v in filter_values] if filter_values else MISSING
@@ -421,9 +423,7 @@ async def _get_edge_flow_series(  # noqa: PLR0913 (existing: split it when it ne
                 filters=filters_val,
             )
             result = await client.get_edge_app_link_series(request)
-            return denormalize_timeseries(
-                list(result), "name", drop_synthetic_other=True
-            )
+            return _series_frame(result, columns)
 
     raise ValueError(f"Unknown group_by: {group_by}")  # pyright: ignore[reportUnreachable]  # a caller may pass a value outside the enum
 

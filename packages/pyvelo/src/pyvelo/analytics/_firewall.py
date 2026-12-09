@@ -155,8 +155,8 @@ async def get_enterprise_firewall_metrics(  # noqa: PLR0913 (existing: split it 
     )
     limit_val = limit if limit is not None else MISSING
     eid = enterprise_id if enterprise_id is not None else MISSING
-    logical_ids = edge_logical_ids if edge_logical_ids is not None else MISSING
-    filters_val = filters if filters is not None else MISSING
+    logical_ids = edge_logical_ids or MISSING
+    filters_val = filters or MISSING
 
     match type_:
         case EnterpriseFirewallType.IDPS:
@@ -289,7 +289,7 @@ _TAKES: dict[str, frozenset[EnterpriseFirewallType]] = {
 
 def _refuse_unsent(type_: EnterpriseFirewallType, **given: object) -> None:
     for argument, value in given.items():
-        if value is not None and type_ not in _TAKES[argument]:
+        if value and type_ not in _TAKES[argument]:
             raise ValueError(
                 f"{argument} is not sent for type {type_.value}: "
                 f"the VCO method for it takes no {argument}; leave it out"
@@ -297,17 +297,11 @@ def _refuse_unsent(type_: EnterpriseFirewallType, **given: object) -> None:
 
 
 def _idps_with(with_: list[str] | None) -> list[EnterpriseFirewallIdpsWith] | Any:
-    return (
-        [EnterpriseFirewallIdpsWith(w) for w in with_] if with_ is not None else MISSING
-    )
+    return [EnterpriseFirewallIdpsWith(w) for w in with_] if with_ else MISSING
 
 
 def _metrics_with(with_: list[str] | None) -> list[EnterpriseFirewallMetricsWith] | Any:
-    return (
-        [EnterpriseFirewallMetricsWith(w) for w in with_]
-        if with_ is not None
-        else MISSING
-    )
+    return [EnterpriseFirewallMetricsWith(w) for w in with_] if with_ else MISSING
 
 
 def _with_columns(fields: list[str], with_: list[str] | None) -> list[str]:

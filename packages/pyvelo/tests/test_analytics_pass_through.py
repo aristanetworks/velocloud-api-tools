@@ -98,6 +98,10 @@ class Stub:
         self.requests.append(request)
         return []
 
+    async def get_enterprise_firewall_edge_count_metrics(self, request: Any) -> object:
+        self.requests.append(request)
+        return SimpleNamespace(total_edges_count=2, impacted_edges_count=1)
+
     async def _firewall(self, request: Any, item: type[Any]) -> list[Any]:
         self.requests.append(request)
         payload: dict[str, Any] = {"name": "n", "edgeLogicalId": str(EDGE_UUID)}
@@ -266,6 +270,36 @@ async def test_firewall_omitted_stay_missing(
     assert sent.edge_logical_ids is MISSING
     assert sent.with_ is MISSING
     assert getattr(sent, "filters", MISSING) is MISSING
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("type_", list(FIREWALL_ITEMS))
+async def test_firewall_empty_lists_are_not_given(
+    interval: ApiInterval, type_: EnterpriseFirewallType
+) -> None:
+    stub = Stub()
+
+    frame = await stub.analytics.get_enterprise_firewall_metrics(
+        interval, type_, edge_logical_ids=[], filters=[], with_=[]
+    )
+
+    sent = stub.requests[0]
+    assert sent.edge_logical_ids is MISSING
+    assert getattr(sent, "with_", MISSING) is MISSING
+    assert getattr(sent, "filters", MISSING) is MISSING
+    plain = await stub.analytics.get_enterprise_firewall_metrics(interval, type_)
+    assert frame.columns == plain.columns
+
+
+@pytest.mark.anyio
+async def test_firewall_edge_count_accepts_empty_lists(interval: ApiInterval) -> None:
+    stub = Stub()
+
+    _ = await stub.analytics.get_enterprise_firewall_metrics(
+        interval, EnterpriseFirewallType.EDGE_COUNT, edge_logical_ids=[]
+    )
+
+    assert len(stub.requests) == 1
 
 
 @pytest.mark.anyio

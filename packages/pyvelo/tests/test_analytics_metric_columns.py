@@ -213,6 +213,64 @@ async def test_flow_metrics_empty_result_keeps_columns(interval: ApiInterval) ->
 
 
 @pytest.mark.anyio
+async def test_flow_metrics_empty_metrics_list_is_not_given(
+    interval: ApiInterval,
+) -> None:
+    stub = Stub(items=[EdgeAppMetricsItem.model_validate({"name": "a", "bytesRx": 1})])
+
+    frame = await Analytics(stub.protocol).get_edge_flow_metrics(
+        1, interval, FlowGroupBy.APP, metrics=[]
+    )
+
+    assert stub.requests[0].metrics is MISSING
+    assert frame.columns == ["name", *(camel_to_snake(m.value) for m in AppMetric)]
+
+
+@pytest.mark.anyio
+async def test_flow_metrics_flow_count_is_a_narrowing_choice(
+    interval: ApiInterval,
+) -> None:
+    stub = Stub(
+        items=[EdgeAppMetricsItem.model_validate({"name": "a", "flowCount": 3})]
+    )
+
+    frame = await Analytics(stub.protocol).get_edge_flow_metrics(
+        1, interval, FlowGroupBy.APP, metrics=[FlowMetric.FLOW_COUNT]
+    )
+
+    assert frame.columns == ["name", "flow_count"]
+    assert list(frame) == [{"name": "a", "flow_count": 3}]
+
+
+@pytest.mark.anyio
+async def test_flow_series_empty_result_keeps_timestamp_and_metric_columns(
+    interval: ApiInterval,
+) -> None:
+    stub = Stub(empty=True)
+
+    frame = await Analytics(stub.protocol).get_edge_flow_series(
+        1, interval, FlowGroupBy.APP, metrics=[FlowMetric.BYTES_TX]
+    )
+
+    assert frame.columns == ["timestamp", "name", "bytes_tx"]
+    assert len(frame) == 0
+
+
+@pytest.mark.anyio
+async def test_flow_series_empty_list_keeps_timestamp_and_metric_columns(
+    interval: ApiInterval,
+) -> None:
+    stub = Stub(items=[])
+
+    frame = await Analytics(stub.protocol).get_edge_flow_series(
+        1, interval, FlowGroupBy.APP, metrics=[FlowMetric.BYTES_TX]
+    )
+
+    assert frame.columns == ["timestamp", "name", "bytes_tx"]
+    assert len(frame) == 0
+
+
+@pytest.mark.anyio
 async def test_flow_metrics_synthetic_other_judged_on_narrowed_columns(
     interval: ApiInterval,
 ) -> None:

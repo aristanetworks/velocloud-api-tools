@@ -46,6 +46,10 @@ class FlowStub:
         self.requests.append(request)
         return []
 
+    async def get_edge_dest_series(self, request: object) -> Sequence[object]:
+        self.requests.append(request)
+        return []
+
     async def get_edge_app_link_series(self, request: object) -> Sequence[object]:
         self.requests.append(request)
         return []
@@ -109,3 +113,16 @@ async def test_app_link_series_keeps_filter_values(interval: ApiInterval) -> Non
     )
 
     assert getattr(client.requests[0], "links") == [7]  # noqa: B009
+
+
+@pytest.mark.anyio
+async def test_dest_series_empty_metrics_list_is_not_refused(
+    interval: ApiInterval,
+) -> None:
+    client = FlowStub()
+
+    _ = await Analytics(client.protocol).get_edge_flow_series(
+        1, interval, FlowGroupBy.DEST_IP, metrics=[]
+    )
+
+    assert len(client.requests) == 1
