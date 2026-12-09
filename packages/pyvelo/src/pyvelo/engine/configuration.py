@@ -382,7 +382,7 @@ class _Planning:
         ran = self.runs(payload)
         places: StatedPlaces | None = None
         edits: list[Edit] = []
-        for item, path, have, want, refusal in (*_slave_flags(payload, ran),):
+        for item, path, have, want, refusal in _slave_flags(payload, ran):
             if places is None:
                 places = stated(
                     _root(DEVICE_SETTINGS),
