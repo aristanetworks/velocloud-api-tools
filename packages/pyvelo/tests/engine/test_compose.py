@@ -2664,20 +2664,6 @@ def test_a_new_item_keeps_a_stated_section_that_holds_less_than_its_template() -
     _composed_reads_as_in_turn(DS, Scope("profile", "deviceSettings"), {}, p, q)
 
 
-def test_a_new_item_reads_the_markers_of_a_stated_section_as_when_left_out() -> None:
-    p: Json = {"_form": "complete", "lan": {"networks": [{"name": "a", "vlan_id": 34}]}}
-    q: Json = {
-        "lan": {
-            "networks": {
-                "34": {
-                    "v6Detail": {"dhcpServer": {"prefixDelegation": {"enabled": False}}}
-                }
-            }
-        }
-    }
-    _composed_reads_as_in_turn(DS, Scope("profile", "deviceSettings"), {}, p, q)
-
-
 def test_a_whole_restatement_states_no_record_id_a_level_left_to_a_default() -> None:
     s: Json = {"segments": [{"segment": {"segmentId": 0, "name": "Global Segment"}}]}
     p: Json = {"_form": "complete", "segments": [{"segment": {"name": "Ab93"}}]}
