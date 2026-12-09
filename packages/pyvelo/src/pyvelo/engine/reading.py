@@ -2416,7 +2416,10 @@ class Reader:
         def says(path: Path) -> bool:
             return any(_along_path(path, at) or _along_path(at, path) for at in said)
 
-        return membership.written_together(place, obj, held, result, says, self.scope)
+        known = not isinstance(self.ctx.profile, Absent)
+        return membership.written_together(
+            place, obj, held, result, says, self.scope, known=known
+        )
 
     def refuse_incomplete(self, at: Place, given: Json, stored: Value) -> None:
         """Refuse an item stated whole dropping a required field its stored one held."""

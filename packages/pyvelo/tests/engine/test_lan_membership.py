@@ -12,10 +12,14 @@ from pyvelo.engine.document import (
     read_document,
 )
 from pyvelo.engine.json import ABSENT, Json, Value
+from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
+from pyvelo.engine.records import PROFILE_NEEDED_TO_OVERRIDE
 from pyvelo.engine.repairs import repair_document, stored_repairs
 from pyvelo.engine.schema import schema_of
 from pyvelo.engine.stated import stated
+
+from .strategies import takes_over_without_a_profile
 
 EDGE: Final = Scope(layer="edge", module="deviceSettings")
 DS: Final = schema_of(DeviceSettingsData)
@@ -272,3 +276,14 @@ def test_c2_an_empty_port_list_written_absent_is_held_by_the_statement() -> None
     edits = plan_edits(DS, stored, reading, EDGE)
     assert edits
     assert stated(DS, doc, stored, EDGE).unheld(edits) == []
+
+
+def test_a_vlans_list_moving_profile_ports_without_the_profile_is_refused() -> None:
+    doc = _vlans(Corporate=["GE2"], Guest=["GE1"])
+    with pytest.raises(DocumentError) as raised:
+        read_document(DS, doc, _edge(), ctx=Context(EDGE))
+    assert raised.value.rule == "profile_needed"
+    assert raised.value.data == {"why": PROFILE_NEEDED_TO_OVERRIDE}
+    port = (FieldStep("lan"), FieldStep("interfaces"), ItemStep("GE1"))
+    assert raised.value.path == Path(port)
+    assert takes_over_without_a_profile(DS, raised.value, EDGE)

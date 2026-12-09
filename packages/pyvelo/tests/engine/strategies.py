@@ -1005,8 +1005,19 @@ def takes_over_without_a_profile(
         error.rule == "profile_needed"
         and scope.layer == "edge"
         and error.data.get("why") == PROFILE_NEEDED_TO_OVERRIDE
-        and any(layers.inherits_here(f, scope) for f in fields_at(root, error.path))
+        and (
+            any(layers.inherits_here(f, scope) for f in fields_at(root, error.path))
+            or _flagged_item(root, error.path)
+        )
     )
+
+
+def _flagged_item(root: Object, path: Path) -> bool:
+    if not path.steps or not isinstance(path.steps[-1], ItemStep):
+        return False
+    lists = [f.node for f in fields_at(root, Path(path.steps[:-1]))]
+    items = [n.item for n in flat(lists) if isinstance(n, List)]
+    return any(isinstance(n, Object) and layers.flag_fields(n) for n in flat(items))
 
 
 def expected_refusal(

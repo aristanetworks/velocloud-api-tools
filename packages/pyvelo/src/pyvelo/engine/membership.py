@@ -8,9 +8,9 @@ from pyvelo.engine import layers
 from pyvelo.engine.annotations import Membership
 from pyvelo.engine.json import ABSENT, Json, Value, copy_json, is_dict, is_list
 from pyvelo.engine.pairing import ListKeys
-from pyvelo.engine.paths import FieldStep, Path
+from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Place, Scope, field_place, variant
-from pyvelo.engine.records import DocumentError
+from pyvelo.engine.records import PROFILE_NEEDED_TO_OVERRIDE, DocumentError
 from pyvelo.engine.schema import Field, List, Object
 from pyvelo.engine.validate import field_used
 
@@ -200,6 +200,8 @@ def written_together(  # noqa: PLR0913, PLR0917 (the holder, both copies, the wr
     result: dict[str, Json],
     stated: Callable[[Path], bool],
     scope: Scope,
+    *,
+    known: bool,
 ) -> dict[str, Json]:
     """*result* with each side of its memberships following the other's change."""
     stored, profile = held
@@ -207,7 +209,7 @@ def written_together(  # noqa: PLR0913, PLR0917 (the holder, both copies, the wr
     for rows in declared(obj):
         if rows.declared.layer == scope.layer:
             theirs = profile.get(rows.rows.wire, ABSENT) if is_dict(profile) else ABSENT
-            write = _Write(here, rows, stated, scope)
+            write = _Write(here, rows, stated, scope, known=known)
             result = write.together(before, result, theirs)
     return result
 
@@ -218,6 +220,7 @@ class _Write:
     rows: Declared
     stated: Callable[[Path], bool]
     scope: Scope
+    known: bool
 
     def together(
         self, before: dict[str, Json], result: dict[str, Json], theirs: Value
@@ -286,6 +289,12 @@ class _Write:
         for name in sorted({n for n, _ in (*added, *gone)}):
             at = next((i for i, r in enumerate(own) if r.get(named_by) == name), None)
             row = own[at] if at is not None else theirs.get(name)
+            if row is None and not self.known:
+                at_port = self.here.path.child(FieldStep(self.rows.rows.wire))
+                why: Json = {"why": PROFILE_NEEDED_TO_OVERRIDE}
+                raise DocumentError(
+                    at_port.child(ItemStep(name)), "profile_needed", why
+                )
             if row is None:
                 continue
             held_groups = row.get(by)
