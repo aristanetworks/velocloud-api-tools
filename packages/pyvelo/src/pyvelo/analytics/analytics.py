@@ -166,7 +166,8 @@ class Analytics:
         *filter_values* narrows the groups to those named: applications, devices,
         categories, destinations or segments, by the grouping. The VCO's last "other"
         entry, which totals the groups past *limit*, is dropped; an empty VCO result
-        gives an empty frame.
+        gives an empty frame. With APP_LINK the VCO takes no *limit*, *sort* or
+        *filter_values*; they are refused.
         """
         return await _flow_metrics(
             self._client,
@@ -196,7 +197,10 @@ class Analytics:
     ) -> MetricFrame:
         """An edge's flow series, one row per group of *group_by* and sample.
 
-        *filter_values* narrows the groups as in ``get_edge_flow_metrics``.
+        *filter_values* narrows the groups as in ``get_edge_flow_metrics``. The VCO
+        ignores *limit* for applications, devices and destinations, *metrics* for
+        destinations, and *limit*, *sort* and *max_samples* for APP_LINK; those are
+        refused.
         """
         return await _flow_series(
             self._client,

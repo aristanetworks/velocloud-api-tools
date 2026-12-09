@@ -102,6 +102,16 @@ def _convert_sort(
     return enum_cls(sort.value)
 
 
+def _refuse_ignored(group_by: FlowGroupBy, ignored: dict[str, object]) -> None:
+    for argument, value in ignored.items():
+        if value is not None:
+            raise ValueError(
+                f"{argument} is not sent for group_by={group_by.value}: "
+                "the VCO ignores it for this grouping, "
+                "so the result would not reflect it; leave it out"
+            )
+
+
 async def get_edge_flow_metrics(  # noqa: PLR0913 (existing: split it when it next changes)
     client: VcoClientProtocol,
     edge_id: int,
@@ -145,6 +155,10 @@ async def _get_edge_flow_metrics(  # noqa: PLR0913 (existing: split it when it n
     filter_values: list[str | int] | None = None,
     filters: list[EnterpriseFlowMetricsFilter] | None = None,
 ) -> MetricFrame:
+    if group_by is FlowGroupBy.APP_LINK:
+        _refuse_ignored(
+            group_by, {"limit": limit, "sort": sort, "filter_values": filter_values}
+        )
     converted_metrics = _convert_metrics(group_by, metrics)
     converted_sort = _convert_sort(group_by, sort)
     limit_val = limit if limit is not None else MISSING
@@ -288,6 +302,14 @@ async def _get_edge_flow_series(  # noqa: PLR0913 (existing: split it when it ne
     filter_values: list[str | int] | None = None,
     filters: list[EnterpriseFlowMetricsFilter] | None = None,
 ) -> MetricFrame:
+    if group_by is FlowGroupBy.APP_LINK:
+        _refuse_ignored(
+            group_by, {"limit": limit, "sort": sort, "max_samples": max_samples}
+        )
+    elif group_by in _DEST_ATTR_MAP:
+        _refuse_ignored(group_by, {"limit": limit, "metrics": metrics})
+    elif group_by in (FlowGroupBy.APP, FlowGroupBy.SOURCE):
+        _refuse_ignored(group_by, {"limit": limit})
     converted_metrics = _convert_metrics(group_by, metrics)
     converted_sort = _convert_sort(group_by, sort)
     limit_val = limit if limit is not None else MISSING
