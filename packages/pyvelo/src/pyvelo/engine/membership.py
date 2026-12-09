@@ -1,13 +1,15 @@
 """Group lists naming the sibling rows that name the group, written together."""
 
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import cast
 
 from pyvelo.engine import layers
 from pyvelo.engine.annotations import Membership
+from pyvelo.engine.grammar import unparse
 from pyvelo.engine.json import ABSENT, Json, Value, copy_json, is_dict, is_list
 from pyvelo.engine.pairing import ListKeys
+from pyvelo.engine.parsed import Statement
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Place, Scope, field_place, variant
 from pyvelo.engine.records import PROFILE_NEEDED_TO_OVERRIDE, DocumentError
@@ -172,24 +174,61 @@ def _names(rows: Declared, ran: Rows) -> list[str]:
     return [n for r in ran if isinstance(n := r.get(rows.declared.named_by), str)]
 
 
-def follows(
-    here: Place, obj: Object, named: Iterable[str], held: Value, scope: Scope
+def follows(  # noqa: PLR0913, PLR0917 (the holder, what is stated, held and said)
+    here: Place,
+    obj: Object,
+    stated: Mapping[str, Statement],
+    held: Value,
+    scope: Scope,
+    said: Callable[[Path], bool],
 ) -> set[Path]:
     """The places a statement of one side of a membership writes on the other."""
-    stated, found = set(named), set[Path]()
+    found = set[Path]()
     body = held if is_dict(held) else {}
     for rows in declared(obj):
         if rows.declared.layer != scope.layer:
             continue
+        groups = _rows(body.get(rows.groups.wire))
         if rows.groups.attr in stated:
-            found.add(here.path.child(FieldStep(rows.rows.wire)))
+            names = set(
+                _named(unparse(stated[rows.groups.attr]), rows.declared.members)
+            )
+            for index, group in enumerate(groups):
+                if said(_member_path(here, rows, groups, index, scope)):
+                    names.update(m for m, _ in _listed(rows, [group]))
+            found.update(_moved(here, rows, _rows(body.get(rows.rows.wire)), names))
         if rows.rows.attr in stated:
             found.update(
                 _member_path(here, rows, groups, index, scope)
-                for groups in (_rows(body.get(rows.groups.wire)),)
                 for index in range(len(groups))
             )
     return found
+
+
+def _named(value: Json, members: str) -> list[str]:
+    if is_list(value):
+        return [n for item in value for n in _named(item, members)]
+    if not is_dict(value):
+        return []
+    listed = value.get(members)
+    found = [m for m in listed if isinstance(m, str)] if is_list(listed) else []
+    return [
+        *found,
+        *(n for v in value.values() if is_dict(v) for n in _named(v, members)),
+    ]
+
+
+def _moved(here: Place, rows: Declared, own: Rows, names: set[str]) -> set[Path]:
+    at = here.path.child(FieldStep(rows.rows.wire))
+    if names and not own:
+        return {at}
+    mine = {r.get(rows.declared.named_by) for r in own}
+    return {
+        at.child(ItemStep(n)).child(FieldStep(rows.declared.by))
+        if n in mine
+        else at.child(ItemStep(n))
+        for n in names
+    }
 
 
 def _member_path(

@@ -688,6 +688,7 @@ class _Walk:
         here = Place(place.path, obj, place.field)
         body = held if is_dict(held) else {}
         named = set[str]()
+        given: dict[str, Statement] = {}
         recognized = choices.recognized_in(here, self.scope, fields)
         flag = (
             layers.flag_key(place.field)
@@ -698,6 +699,7 @@ class _Walk:
             match entry:
                 case Stated(field=f, value=value):
                     named.add(f.attr)
+                    given[f.attr] = value
                     child = field_place(here, f)
                     self.statement(child, value, f.held_value(body))
                     if f.wire == flag:
@@ -718,8 +720,15 @@ class _Walk:
         self.fills.update(reach.fills)
         self.emptied.update(reach.emptied)
         self.consequences.update(_following(here, obj, named, self.profile_copy(here)))
-        self.consequences.update(membership.follows(here, obj, named, held, self.scope))
+        self.consequences.update(
+            membership.follows(here, obj, given, held, self.scope, self.said)
+        )
         self.consequences.update(_switched_off(here, recognized, body, self.scope))
+
+    def said(self, path: Path) -> bool:
+        return any(
+            path in held for held in (self.places, self.list_values, self.created)
+        )
 
     def profile_copy(self, here: Place) -> Value:
         """The profile's copy of the object at *here*, where its keep depends on it."""

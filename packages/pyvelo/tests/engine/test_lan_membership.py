@@ -5,7 +5,7 @@ import pytest
 import ui_bases
 from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.engine.configuration import Unit, plan_configuration
-from pyvelo.engine.diff import apply
+from pyvelo.engine.diff import Set, apply
 from pyvelo.engine.document import (
     Context,
     DocumentError,
@@ -379,3 +379,31 @@ def test_a_vlan_list_naming_a_disabled_port_is_refused() -> None:
     data = raised.value.data
     assert (data["port"], data["vlan"]) == ("GE2", 2)
     assert "disabled" in cast("str", data["why"])
+
+
+@pytest.mark.parametrize(
+    "doc",
+    [
+        _vlans(Corporate=["GE2"], Guest=["GE1"]),
+        {"lan": {"networks": {"Guest": {"cost": 7}}}},
+    ],
+    ids=["other port", "no list"],
+)
+def test_c2_a_vlan_statement_holds_no_edit_of_a_port_it_does_not_move(
+    doc: Json,
+) -> None:
+    stored = _edge(ports=[_own("GE1", 1), _own("GE3", 1)])
+    cwp = Path(
+        (FieldStep("lan"), FieldStep("interfaces"), ItemStep("GE3"), FieldStep("cwp"))
+    )
+    edit = Set(cwp, before=False, after=True)
+    assert stated(DS, doc, stored, EDGE).unheld([edit]) == [edit]
+
+
+def test_c2_a_profile_port_taken_over_by_a_vlan_list_is_held() -> None:
+    doc = _vlans(Corporate=["GE2"], Guest=["GE1"])
+    stored = _edge()
+    reading = read_document(DS, doc, stored, ctx=Context(EDGE, profile=_profile()))
+    edits = plan_edits(DS, stored, reading, EDGE)
+    assert edits
+    assert stated(DS, doc, stored, EDGE).unheld(edits) == []
