@@ -16,7 +16,7 @@ from pyvelo.client.models.configuration.device_settings.segment import (
 from pyvelo.client.models.configuration.profile_segments import segment_template
 from pyvelo.core.enums import NetworkSegmentType
 from pyvelo.core.identity import SegmentIdentity
-from pyvelo.engine import export, layers, pairing
+from pyvelo.engine import choices, export, layers, pairing
 from pyvelo.engine.annotations import NewItemId, UsedOnlyWhen
 from pyvelo.engine.diff import Add, Edit, Locator, Remove, Set, apply, diff, place_at
 from pyvelo.engine.document import (
@@ -906,6 +906,49 @@ def _fallback_value(left: _LeftOut, scope: Scope) -> Value:
     return fell.value if fell.kind == "value" else ABSENT
 
 
+_ROUTE: dict[str, Json] = {
+    "interface": "auto",
+    "linkInternalLogicalId": "auto",
+    "linkPolicy": "auto",
+    "routeCfg": {},
+    "routePolicy": "gateway",
+    "serviceGroup": "ALL",
+    "vlanId": -1,
+    "wanlink": "auto",
+}
+_BACKHAUL_TO_A_DATA_CENTER: Json = {
+    "segments": [
+        {
+            "segment": {"segmentId": 0, "name": "Global Segment", "type": "REGULAR"},
+            "rules": [
+                {
+                    "name": "Business Application",
+                    "match": {"classid": 4},
+                    "action": {
+                        "routePolicy": "auto",
+                        "routeType": "edge2Any",
+                        "edge2EdgeRouteAction": _ROUTE,
+                        "edge2DataCenterRouteAction": _ROUTE,
+                        "edge2CloudRouteAction": {
+                            **_ROUTE,
+                            "routeCfg": {"type": "dataCenter"},
+                        },
+                    },
+                    "ruleLogicalId": "29cf4810-2861-492f-b045-7c007d0afff1",
+                }
+            ],
+        }
+    ]
+}
+
+
+@example(
+    case=(
+        schema_of(MODULE_ROOTS["QOS"]),
+        Context(Scope("profile", "QOS")),
+        _BACKHAUL_TO_A_DATA_CENTER,
+    )
+)
 @PROPERTY_SETTINGS
 @given(cases_of_one())
 def test_c12_the_export_states_no_place_at_the_value_it_falls_back_to(
@@ -923,8 +966,26 @@ def test_c12_the_export_states_no_place_at_the_value_it_falls_back_to(
     whole = target(root, document, s, ctx=ctx)
     judged()
     for path, fell in places:
+        if _kept_for_a_given_choice(root, s, path, ctx.scope):
+            event("a field a given choice needs, kept at its fallback")
+            continue
         read = value_at(root, whole, path, scope=ctx.scope)
         assert isinstance(read, Absent) or not same_json(read, fell), path
+
+
+def _kept_for_a_given_choice(root: Object, s: Json, path: Path, scope: Scope) -> bool:
+    steps = path.steps
+    for size in range(len(steps) - 1, 0, -1):
+        above = Path(steps[:size])
+        place = place_at(root, s, above, scope)
+        if place is None or not choices.has_table(place, scope):
+            continue
+        below = tuple(step.wire for step in steps[size:] if isinstance(step, FieldStep))
+        if len(below) != len(steps) - size:
+            return False
+        held = value_at(root, s, above, scope=scope)
+        return below in choices.exported(place, scope, held).keeps
+    return False
 
 
 @PROPERTY_SETTINGS
