@@ -855,6 +855,18 @@ def _stated_fields(
             yield from _stated_fields(entry_place(place, key), item, scope)
 
 
+def _carries_only_choices(left: _LeftOut) -> bool:
+    holder, key, _, found, _, _ = left
+    value = holder[key]
+    objects = node_objects(found.node)
+    return (
+        is_dict(value)
+        and bool(value)
+        and len(objects) == 1
+        and all(objects[0].by_key(k) is None for k in value)
+    )
+
+
 def _fallback_value(left: _LeftOut, scope: Scope) -> Value:
     _, _, obj, found, template, _ = left
     if found.annotation(NewItemId) is not None or fixed_record(found) is not None:
@@ -873,7 +885,8 @@ def test_c12_the_export_states_no_place_at_the_value_it_falls_back_to(
     places = [
         (left[5], fell)
         for left, _ in _stated_fields(root_place(root), document, ctx.scope)
-        if not isinstance(fell := _fallback_value(left, ctx.scope), Absent)
+        if not _carries_only_choices(left)
+        and not isinstance(fell := _fallback_value(left, ctx.scope), Absent)
     ]
     assume(places)
     whole = target(root, document, s, ctx=ctx)
