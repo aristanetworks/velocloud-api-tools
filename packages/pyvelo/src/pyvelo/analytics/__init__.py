@@ -1,17 +1,17 @@
 """VCO analytics as ``MetricFrame`` tables over Polars.
 
-Needs the ``analytics`` extra (polars); importing the package without it raises
-``ModuleNotFoundError``. ``Analytics`` holds the calls, and the enums and filter
-schemas its parameters take are re-exported here.
+Needs the ``analytics`` extra (polars and pyarrow); importing the package without
+it raises ``ModuleNotFoundError``. ``Analytics`` holds the calls, and the enums and
+filter schemas its parameters take are re-exported here.
 """
 
 import importlib.util
 
-if importlib.util.find_spec("polars") is None:
+if not all(importlib.util.find_spec(m) for m in ("polars", "pyarrow")):
     raise ModuleNotFoundError(
-        "pyvelo.analytics requires polars; "
-        "install it with: pip install 'pyvelo[analytics]'",
-        name="polars",
+        "pyvelo.analytics requires polars and pyarrow; "
+        "install them with: pip install 'pyvelo[analytics]'",
+        name="pyarrow" if importlib.util.find_spec("polars") else "polars",
     )
 
 from pyvelo.analytics.analytics import Analytics

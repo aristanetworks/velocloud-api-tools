@@ -6,6 +6,8 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Any, ClassVar, Final, cast, override
 
 import polars as pl
+import pyarrow as pa
+import pyarrow.parquet as pq
 from pydantic_core import to_jsonable_python
 
 from pyvelo.analytics.meta import (
@@ -18,7 +20,10 @@ from pyvelo.analytics.meta import (
 )
 
 if TYPE_CHECKING:
+    import os
     from collections.abc import Iterator
+
+_META_KEY: Final = b"pyvelo"
 
 
 class GroupByProxy:
@@ -304,6 +309,40 @@ class MetricFrame:
     def to_dataframe(self) -> pl.DataFrame:
         """The Polars ``DataFrame`` the frame holds; the same as ``to_polars``."""
         return self._df
+
+    def to_arrow(self) -> pa.Table:  # pyright: ignore[reportUnknownParameterType]  # pyarrow ships no stubs
+        """The frame as an Arrow table, with ``meta`` as JSON in the schema metadata."""
+        table = self._df.to_arrow()
+        if self._meta is None:
+            return table
+        meta = self._meta.model_dump_json().encode()
+        return table.replace_schema_metadata(
+            (table.schema.metadata or {}) | {_META_KEY: meta}
+        )
+
+    @classmethod
+    def from_arrow(cls, table: pa.Table) -> MetricFrame:  # pyright: ignore[reportUnknownParameterType]  # pyarrow ships no stubs
+        """A frame from an Arrow table; its ``meta`` comes from the schema metadata."""
+        df = cast("pl.DataFrame", pl.from_arrow(table))
+        raw = (table.schema.metadata or {}).get(_META_KEY)
+        if raw is None:
+            return cls.from_polars(df)
+        meta = FrameMeta.model_validate_json(raw)
+        names = [c.name for c in meta.columns]
+        if names != df.columns:
+            raise ValueError(
+                f"meta describes columns {names}, but the table has {df.columns}"
+            )
+        return cls.from_polars(df, meta)
+
+    def write_parquet(self, path: str | os.PathLike[str]) -> None:
+        """Write the frame, with its ``meta``, to a Parquet file at *path*."""
+        pq.write_table(self.to_arrow(), path)
+
+    @classmethod
+    def read_parquet(cls, path: str | os.PathLike[str]) -> MetricFrame:
+        """The frame in the Parquet file at *path*, with its ``meta``."""
+        return cls.from_arrow(pq.read_table(path))
 
     def to_dict(
         self,
