@@ -7,11 +7,11 @@ from typing import cast
 from pyvelo.engine import layers
 from pyvelo.engine.annotations import Membership
 from pyvelo.engine.grammar import unparse
-from pyvelo.engine.json import ABSENT, Json, Value, copy_json, is_dict, is_list
+from pyvelo.engine.json import ABSENT, Json, Value, is_dict, is_list
 from pyvelo.engine.pairing import ListKeys
 from pyvelo.engine.parsed import Statement
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
-from pyvelo.engine.places import Place, Scope, field_place, variant
+from pyvelo.engine.places import Place, Scope, field_place, item_place, variant
 from pyvelo.engine.records import PROFILE_NEEDED_TO_OVERRIDE, DocumentError
 from pyvelo.engine.schema import Field, List, Object
 from pyvelo.engine.validate import field_used
@@ -367,7 +367,15 @@ class _Write:
             if kept == listed:
                 continue
             if at is None:
-                own.append(_taken_over(self.rows, row))
+                at_port = item_place(
+                    field_place(self.here, self.rows.rows), ItemStep(name)
+                )
+                own.append(
+                    cast(
+                        "dict[str, Json]",
+                        layers.taken_over_row(at_port, row, self.scope),
+                    )
+                )
                 at = len(own) - 1
             path = _row_path(self.here, self.rows, own, at, self.scope)
             if self.stated(path):
@@ -376,11 +384,3 @@ class _Write:
             own[at] = {**own[at], by: kept}
             changed = True
         return own if changed else None
-
-
-def _taken_over(rows: Declared, row: dict[str, Json]) -> dict[str, Json]:
-    taken = copy_json(row)
-    obj = _row_object(rows, taken)
-    for flag in () if obj is None else layers.flag_fields(obj):
-        taken[flag.wire] = True
-    return taken

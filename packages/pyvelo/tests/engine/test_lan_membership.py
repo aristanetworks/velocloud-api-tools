@@ -4,6 +4,7 @@ from typing import Any, Final, Literal, cast
 import pytest
 import ui_bases
 from pyvelo.client.models.configuration import DeviceSettingsData
+from pyvelo.engine import layers
 from pyvelo.engine.configuration import Unit, plan_configuration
 from pyvelo.engine.diff import Set, apply
 from pyvelo.engine.document import (
@@ -16,10 +17,10 @@ from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import refusals
 from pyvelo.engine.json import ABSENT, Json, Value
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
-from pyvelo.engine.places import Scope
+from pyvelo.engine.places import Scope, field_place, item_place, root_place
 from pyvelo.engine.records import PROFILE_NEEDED_TO_OVERRIDE
 from pyvelo.engine.repairs import repair_document, stored_repairs
-from pyvelo.engine.schema import schema_of
+from pyvelo.engine.schema import Object, schema_of
 from pyvelo.engine.stated import stated
 
 from .strategies import takes_over_without_a_profile
@@ -415,3 +416,10 @@ def test_c2_a_non_empty_port_list_written_absent_is_not_held() -> None:
     ports = Path((FieldStep("lan"), FieldStep("interfaces")))
     edit = Set(ports, before=[_own("GE1", 1)], after=ABSENT)
     assert stated(DS, doc, stored, EDGE).unheld([edit]) == [edit]
+
+
+def test_a_taken_over_port_is_the_profile_row_with_its_flag_on() -> None:
+    lan = field_place(root_place(DS), DS.by_wire_or_key["lan"])
+    ports = field_place(lan, cast("Object", lan.node).by_wire_or_key["interfaces"])
+    at = item_place(ports, ItemStep("GE2"))
+    assert layers.taken_over_row(at, _port("GE2", 1), EDGE) == _own("GE2", 1)

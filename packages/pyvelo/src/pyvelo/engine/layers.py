@@ -759,6 +759,15 @@ def localize_base(
     return (with_defaults(node, {}, scope) or {}) if isinstance(node, Object) else {}
 
 
+def taken_over_row(place: Place, profile: Json, scope: Scope) -> Json:
+    """The edge's own copy of the profile item *profile* at *place*, flags on."""
+    base = localize_base(place, ABSENT, profile, scope, whole=True)
+    chosen = variant(place, base) if is_dict(base) else None
+    if chosen is None or not isinstance(chosen.node, Object) or not is_dict(base):
+        return copy_json(profile)
+    return {**base, **{f.wire: True for f in flag_fields(chosen.node)}}
+
+
 def inherit_row(
     place: Place, edge: Value, profile: Value, scope: Scope
 ) -> dict[str, Json] | None:
