@@ -201,10 +201,6 @@ async def test_two_applies_hold_the_levels_as_stated_and_plan_the_new_secret() -
     snmp = client.store.rows[DS_ID]["data"]["snmp"]["snmpv2c"]
     snmp["community"] = "{ENCRYPTED}old-community"
     snmp["communityList"] = [OLD_LISTED]
-    for model in client.store.rows[DS_ID]["data"]["models"].values():
-        for interface in model["lan"]["interfaces"]:
-            if interface.get("passphrase"):
-                interface["passphrase"] = "{ENCRYPTED}wlan"
     pipeline = ConfigPipeline(client)
     loaded = await pipeline.load_profile(CONFIG)
     root = schema_of(MODULE_ROOTS[DEVICE_SETTINGS])
@@ -229,3 +225,14 @@ async def test_two_applies_hold_the_levels_as_stated_and_plan_the_new_secret() -
     ]
     sent = cast("Any", step.data)["snmp"]["snmpv2c"]
     assert (sent["community"], sent["communityList"]) == (NEW_ENCRYPTED, [OLD_LISTED])
+    held = _passphrases(client.store.rows[DS_ID]["data"])
+    assert any(held)
+    assert _passphrases(cast("Any", step.data)) == held
+
+
+def _passphrases(data: Any) -> list[str | None]:
+    return [
+        interface.get("passphrase")
+        for model in data["models"].values()
+        for interface in model["lan"]["interfaces"]
+    ]

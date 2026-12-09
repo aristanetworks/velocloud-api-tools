@@ -124,6 +124,7 @@ type _Held = dict[str, Stated | Chosen | Refused]
 type _Renames = dict[Path, dict[str, str]]
 
 _NO_KEYS: frozenset[str] = frozenset()
+_NO_PATHS: frozenset[Path] = frozenset()
 
 
 def _object_at(here: Place, p: dict[str, Json], q: dict[str, Json]) -> Place:
@@ -1213,82 +1214,159 @@ def compose_held(
     ctx: Context = NO_CONTEXT,
     stored: Json | None = None,
 ) -> Composition:
-    """Internal to planning and repairs: *levels* composed with secrets as held."""
+    """Internal to planning and repairs: *levels* composed with stated secrets held."""
     parsed = [parse(root, level, None) for level in levels]
     found, renames = _levels(root, parsed, ctx, {} if stored is None else stored)
     document = copy_json(found)
+    last = _last_complete(parsed)
+    if last is not None:
+        placed = _placed(parsed[last:], renames, _secret_places)
+        document = _masked(root, document, frozenset(p for ps in placed for p in ps))
     return Composition(document, _provenance(root, parsed, document, renames))
 
 
-def _masked(root: Object, document: Json) -> Json:
+def _masked(root: Object, document: Json, kept: frozenset[Path] = _NO_PATHS) -> Json:
     found = parse(root, document, None)
-    body = _masking(found.body, secret=False)
+    body = _masking(found.body, Path(), secret=False, kept=kept)
     return document if body == found.body else unparse(replace(found, body=body))
 
 
 def _masking[S: Statement](
-    statement: S, *, secret: bool, keys: frozenset[str] = _NO_KEYS
+    statement: S,
+    at: Path,
+    *,
+    secret: bool,
+    kept: frozenset[Path],
+    keys: frozenset[str] = _NO_KEYS,
 ) -> S:
     match statement:
-        case Given(path=path, value=value) if secret:
-            hidden = _hidden(value)
-            return cast("S", Mask(path) if hidden == MASK else Given(path, hidden))
+        case Given(path=path) | Exact(path=path) if secret and at not in kept:
+            return cast(
+                "S", Mask(path) if _hidden(unparse(statement)) == MASK else statement
+            )
         case Pin(value=value):
-            return replace(statement, value=_masking(value, secret=secret))
+            return replace(
+                statement, value=_masking(value, at, secret=secret, kept=kept)
+            )
         case Choice(readings=readings):
-            keys = frozenset(k for _, r in readings for k in _secret_keys(r))
+            keys = frozenset(k for _, r in readings for k in _secret_keys(r, at, kept))
             found = tuple(
-                (n, _masking(r, secret=secret, keys=keys)) for n, r in readings
+                (n, _masking(r, at, secret=secret, kept=kept, keys=keys))
+                for n, r in readings
             )
             return replace(statement, readings=found)
         case Fields(stated=stated):
-            done = tuple(_masked_entry(e, keys) for e in stated)
+            done = tuple(_masked_entry(e, at, keys, kept) for e in stated)
             return replace(statement, stated=done)
         case Exact() | Items() | Entries():
-            return cast("S", _masked_items(statement, secret=secret))
+            return cast("S", _masked_items(statement, at, secret=secret, kept=kept))
         case _:
             return statement
 
 
 def _masked_items(
-    statement: Exact | Items | Entries, *, secret: bool
+    statement: Exact | Items | Entries,
+    at: Path,
+    *,
+    secret: bool,
+    kept: frozenset[Path],
 ) -> Exact | Items | Entries:
     if isinstance(statement, Exact):
-        done = tuple(_masking(item, secret=secret) for item in statement.items)
+        done = tuple(
+            _masking(cast("Statement", item), there, secret=secret, kept=kept)
+            for item, there in _below(statement, at)
+        )
         return replace(statement, items=done)
     listed = tuple(
         e
         if isinstance(e, Refused) or e.body is None
-        else replace(e, body=_masking(e.body, secret=secret))
+        else replace(
+            e,
+            body=_masking(e.body, at.child(_last(e.path)), secret=secret, kept=kept),
+        )
         for e in statement.entries
     )
     return replace(statement, entries=listed)
 
 
 def _masked_entry(
-    entry: Stated | Chosen | Refused, keys: frozenset[str]
+    entry: Stated | Chosen | Refused,
+    at: Path,
+    keys: frozenset[str],
+    kept: frozenset[Path],
 ) -> Stated | Chosen | Refused:
     match entry:
-        case Stated(field=field, value=value):
-            return replace(entry, value=_masking(value, secret=is_secret(field)))
+        case Stated(field=field, value=value) if not isinstance(value, Refused):
+            there = at.child(_last(value.path))
+            return replace(
+                entry,
+                value=_masking(value, there, secret=is_secret(field), kept=kept),
+            )
         case Refused(key=str() as key, source=source) if key in keys:
             return replace(entry, source=_hidden(source))
         case _:
             return entry
 
 
-def _secret_keys(statement: Statement) -> Iterator[str]:
-    """The keys a variant's reading states as secrets, which another may refuse."""
+def _secret_keys(
+    statement: Statement, at: Path, kept: frozenset[Path]
+) -> Iterator[str]:
+    """The secret keys a variant's reading leaves unkept, which another may refuse."""
     if isinstance(statement, Fields):
         for entry in statement.stated:
-            if isinstance(entry, Stated) and is_secret(entry.field):
+            if not isinstance(entry, Stated) or not is_secret(entry.field):
+                continue
+            value = entry.value
+            if isinstance(value, Refused) or at.child(_last(value.path)) not in kept:
                 yield entry.key
+
+
+def _secret_places(
+    statement: Statement | None, at: Path, *, secret: bool = False
+) -> Iterator[Path]:
+    """The places *statement* states a secret's value at."""
+    match statement:
+        case Given() | Exact() if secret:
+            yield at
+        case Pin(value=value):
+            yield from _secret_places(value, at, secret=secret)
+        case Choice(readings=readings):
+            for _, reading in readings:
+                yield from _secret_places(reading, at, secret=secret)
+        case Fields(stated=stated):
+            for entry in stated:
+                if isinstance(entry, Stated) and not isinstance(entry.value, Refused):
+                    there = at.child(_last(entry.value.path))
+                    yield from _secret_places(
+                        entry.value, there, secret=is_secret(entry.field)
+                    )
+        case Exact() | Items() | Entries():
+            for below, there in _below(statement, at):
+                yield from _secret_places(below, there, secret=secret)
+        case _:
+            return
 
 
 def _hidden(value: Json) -> Json:
     if is_list(value):
-        return [_hidden(item) for item in value]
-    return MASK if isinstance(value, str) and value not in ("", MASK) else value
+        return MASK if any(_hidden(item) == MASK for item in value) else value
+    return MASK if isinstance(value, str) and value != "" else value
+
+
+def _placed(
+    levels: Sequence[Parsed],
+    renames: Mapping[Path, Mapping[str, str]],
+    places: Callable[[Statement | None, Path], Iterator[Path]],
+) -> list[list[Path]]:
+    """Each level's *places*, in level order, under the keys the levels end with."""
+    keys: _Renames = {}
+    placed: list[list[Path]] = []
+    for level in reversed(levels):
+        _level_renames(level.body, Path(), keys)
+        placed.append(
+            [_moved(_forward(p, keys), renames) for p in places(level.body, Path())]
+        )
+    return placed[::-1]
 
 
 def _provenance(
@@ -1298,18 +1376,12 @@ def _provenance(
     renames: Mapping[Path, Mapping[str, str]],
 ) -> dict[Path, int]:
     last = _last_complete(levels)
-    keys: _Renames = {}
-    placed: list[list[Path]] = []
-    for level in reversed(levels):
-        _level_renames(level.body, Path(), keys)
-        placed.append(
-            [_moved(_forward(p, keys), renames) for p in _places(level.body, Path())]
-        )
+    placed = _placed(levels, renames, _places)
     owner: dict[Path, int] = {}
     for index, level in enumerate(levels):
         if level.form == "complete":
             owner.clear()
-        for path in placed[len(levels) - 1 - index]:
+        for path in placed[index]:
             owner[path] = index
     found: dict[Path, int] = {}
     for path in _places(parse(root, document, None).body, Path()):
