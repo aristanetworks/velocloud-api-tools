@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import TYPE_CHECKING, cast
 from uuid import UUID
@@ -12,7 +12,9 @@ import pytest
 from pyvelo.analytics import _flow
 from pyvelo.analytics._helpers import is_other_bucket
 from pyvelo.analytics._series import denormalize_timeseries
+from pyvelo.analytics.columns import Col, declared_frame
 from pyvelo.analytics.frame import MetricFrame
+from pyvelo.analytics.meta import ColumnMeta, FrameMeta
 from pyvelo.client.schemas.metrics import EdgeAppMetricsItem
 
 if TYPE_CHECKING:
@@ -401,3 +403,206 @@ class TestOtherBucketFiltering:
         ]
         frame = denormalize_timeseries(items, "name")
         assert [row["name"] for row in frame] == ["app1", "app1"]
+
+
+T0 = datetime(2026, 1, 1, tzinfo=UTC)
+T1 = datetime(2026, 1, 2, tzinfo=UTC)
+
+LINK_COLUMNS = [
+    Col(ColumnMeta(name="enterprise_id", role="id"), pl.Int64),
+    Col(ColumnMeta(name="edge_id", role="id"), pl.Int64),
+    Col(ColumnMeta(name="link_id", role="id"), pl.Utf8),
+    Col(ColumnMeta(name="link_name", role="label"), pl.Utf8),
+    Col(ColumnMeta(name="bytes_rx", role="measure", unit="bytes", agg="sum"), pl.Int64),
+]
+LINK_ROWS = [
+    {
+        "enterprise_id": 1,
+        "edge_id": 10,
+        "link_id": "a",
+        "link_name": "A",
+        "bytes_rx": 5,
+    },
+    {
+        "enterprise_id": 1,
+        "edge_id": 10,
+        "link_id": "b",
+        "link_name": "B",
+        "bytes_rx": 7,
+    },
+    {
+        "enterprise_id": 1,
+        "edge_id": 11,
+        "link_id": "c",
+        "link_name": "C",
+        "bytes_rx": 1,
+    },
+]
+
+
+def _links(rows: list[dict[str, object]] | None = None) -> MetricFrame:
+    return declared_frame(
+        LINK_ROWS if rows is None else rows,
+        LINK_COLUMNS,
+        kind="totals",
+        entity="link",
+        grain=["enterprise_id", "edge_id", "link_id"],
+        interval_start=T0,
+        interval_end=T1,
+        source={"method": "monitoring/getX", "params": {}},
+    )
+
+
+def _meta(frame: MetricFrame) -> FrameMeta:
+    assert frame.meta is not None
+    return frame.meta
+
+
+class TestDeclaredFrame:
+    def test_declared_frame_types_do_not_depend_on_rows(self) -> None:
+        empty = _links([])
+        nulls = _links([{}, {}])
+        full = _links()
+        assert empty.to_polars().schema == full.to_polars().schema
+        assert nulls.to_polars().schema == full.to_polars().schema
+        assert len(empty) == 0
+        assert nulls.rows[0]["link_name"] is None
+
+    def test_offset_datetime_stored_as_utc_instant(self) -> None:
+        plus5 = timezone(timedelta(hours=5))
+        frame = declared_frame(
+            [{"ts": datetime(2026, 1, 1, 5, tzinfo=plus5)}],
+            [Col(ColumnMeta(name="ts", role="time"), pl.Datetime("us", "UTC"))],
+            kind="series",
+            entity="edge",
+            grain=["ts"],
+            interval_start=T0,
+            interval_end=T1,
+            bucket_s=300,
+            source={"method": "m", "params": {}},
+        )
+        assert frame.rows == [{"ts": datetime(2026, 1, 1, 0, tzinfo=UTC)}]
+        assert frame.to_polars().schema["ts"] == pl.Datetime("us", "UTC")
+
+    def test_to_dict_includes_meta(self) -> None:
+        d = _links().to_dict()
+        assert d["meta"]["format"] == "pyvelo.frame/1"
+        assert [c["name"] for c in d["meta"]["columns"]] == _links().columns
+        assert "meta" not in MetricFrame(columns=["a"], rows=[]).to_dict()
+
+    def test_frames_without_meta_stay_without(self) -> None:
+        f = MetricFrame(columns=["a"], rows=[{"a": 1}])
+        assert f.filter("a", "==", 1).meta is None
+        assert f.select(["a"]).meta is None
+        assert f.group_by("a").agg(count="n").meta is None
+
+
+class TestMetaThroughOperations:
+    def test_filter_then_select_keeps_meta_for_selected_columns(self) -> None:
+        frame = _links().filter("edge_id", "==", 10).select(["link_id", "link_name"])
+        meta = _meta(frame)
+        assert [c.name for c in meta.columns] == frame.columns
+        assert meta.column("link_name").role == "label"
+
+    def test_sort_head_tail_top_n_keep_meta(self) -> None:
+        frame = _links()
+        for result in (
+            frame.sort("bytes_rx"),
+            frame.head(2),
+            frame.tail(2),
+            frame.top_n(2, by="bytes_rx"),
+        ):
+            assert result.meta == frame.meta
+
+    def test_select_without_grain_column_empties_grain(self) -> None:
+        meta = _meta(_links().select(["link_name", "bytes_rx"]))
+        assert meta.grain == []
+        assert "pruned" in meta.warnings
+
+    def test_drop_prunes_meta(self) -> None:
+        frame = _links().drop(["link_name"])
+        assert [c.name for c in _meta(frame).columns] == frame.columns
+
+
+class TestGroupByMeta:
+    def test_group_by_agg_carries_role_and_unit(self) -> None:
+        frame = (
+            _links()
+            .group_by(["enterprise_id", "edge_id"])
+            .agg(sum_="bytes_rx", count="links")
+        )
+        meta = _meta(frame)
+        assert [c.name for c in meta.columns] == frame.columns
+        assert meta.grain == ["enterprise_id", "edge_id"]
+        assert meta.entity == "group"
+        assert meta.kind == "totals"
+        assert meta.column("bytes_rx_sum").unit == "bytes"
+        assert meta.column("bytes_rx_sum").agg == "sum"
+        assert meta.column("bytes_rx_sum").stat == "sum"
+        assert meta.column("links").unit == "count"
+        assert meta.column("links").agg == "sum"
+        assert meta.column("enterprise_id").role == "id"
+        assert "pruned" in meta.warnings
+        assert "grouped by enterprise_id, edge_id" in meta.warnings
+
+    def test_group_by_functions_and_expressions(self) -> None:
+        frame = (
+            _links()
+            .group_by("edge_id")
+            .agg(
+                pl.col("link_name").first().alias("first_link"),
+                mean="bytes_rx",
+                min_="bytes_rx",
+                max_="bytes_rx",
+            )
+        )
+        meta = _meta(frame)
+        assert meta.column("bytes_rx_mean").agg == "none"
+        assert meta.column("bytes_rx_min").agg == "min"
+        assert meta.column("bytes_rx_max").agg == "max"
+        assert meta.column("bytes_rx_mean").unit == "bytes"
+        assert meta.column("first_link").role == "attribute"
+        assert meta.column("first_link").agg == "none"
+
+    def test_sum_of_a_non_summing_column_does_not_sum_further(self) -> None:
+        columns = [
+            Col(ColumnMeta(name="k", role="id"), pl.Int64),
+            Col(ColumnMeta(name="lat", role="measure", unit="ms"), pl.Float64),
+        ]
+        frame = declared_frame(
+            [{"k": 1, "lat": 2.0}],
+            columns,
+            kind="snapshot",
+            entity="edge",
+            grain=["k"],
+            as_of=T1,
+            source={"method": "m", "params": {}},
+        )
+        assert (
+            _meta(frame.group_by("k").agg(sum_="lat")).column("lat_sum").agg == "none"
+        )
+
+    def test_series_grouped_with_and_without_ts(self) -> None:
+        columns = [
+            Col(ColumnMeta(name="edge_id", role="id"), pl.Int64),
+            Col(ColumnMeta(name="ts", role="time"), pl.Datetime("us", "UTC")),
+            Col(
+                ColumnMeta(name="b", role="measure", unit="bytes", agg="sum"), pl.Int64
+            ),
+        ]
+        series = declared_frame(
+            [{"edge_id": 1, "ts": T0, "b": 1}, {"edge_id": 1, "ts": T1, "b": 2}],
+            columns,
+            kind="series",
+            entity="edge",
+            grain=["edge_id", "ts"],
+            interval_start=T0,
+            interval_end=T1,
+            bucket_s=300,
+            source={"method": "m", "params": {}},
+        )
+        by_ts = _meta(series.group_by("ts").agg(sum_="b"))
+        assert (by_ts.kind, by_ts.bucket_s, by_ts.grain) == ("series", 300, ["ts"])
+        totals = _meta(series.group_by("edge_id").agg(sum_="b"))
+        assert (totals.kind, totals.bucket_s) == ("totals", None)
+        assert FrameMeta.model_validate_json(totals.model_dump_json()) == totals

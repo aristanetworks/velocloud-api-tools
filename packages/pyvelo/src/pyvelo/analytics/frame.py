@@ -3,10 +3,19 @@
 from __future__ import annotations
 
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, ClassVar, override
+from typing import TYPE_CHECKING, Any, ClassVar, Final, cast, override
 
 import polars as pl
 from pydantic_core import to_jsonable_python
+
+from pyvelo.analytics.meta import (
+    IRREGULAR,
+    PRUNED,
+    Agg,
+    ColumnMeta,
+    FrameMeta,
+    Stat,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -15,12 +24,15 @@ if TYPE_CHECKING:
 class GroupByProxy:
     """The keys of a ``MetricFrame.group_by``, waiting for ``agg``."""
 
-    __slots__: ClassVar[tuple[str, ...]] = ("_df", "_keys")
+    __slots__: ClassVar[tuple[str, ...]] = ("_df", "_keys", "_meta")
 
-    def __init__(self, df: pl.DataFrame, keys: list[str]) -> None:
-        """A grouping of *df* by the columns in *keys*."""
+    def __init__(
+        self, df: pl.DataFrame, keys: list[str], meta: FrameMeta | None = None
+    ) -> None:
+        """A grouping of *df* by the columns in *keys*, with the frame's *meta*."""
         self._df: pl.DataFrame = df
         self._keys: list[str] = keys
+        self._meta: FrameMeta | None = meta
 
     def agg(
         self,
@@ -36,10 +48,17 @@ class GroupByProxy:
         *exprs* are Polars expressions, used as given. *count* names a column for
         the group's row count. *sum*, *mean*, *min* and *max* each name a column or
         columns, and give one result column per name, called ``<column>_<function>``.
+        The result has metadata when the frame has: the keys keep theirs, each
+        function result is a measure with the unit of its column, and an *exprs* result
+        is an attribute.
         """
         agg_exprs: list[pl.Expr] = list(exprs)
+        derived: dict[str, ColumnMeta] = {}
         if count:
             agg_exprs.append(pl.len().alias(count))
+            derived[count] = ColumnMeta(
+                name=count, role="measure", unit="count", stat="count", agg="sum"
+            )
         for label, func in [
             (sum_, "sum"),
             (mean, "mean"),
@@ -52,8 +71,88 @@ class GroupByProxy:
             agg_exprs.extend(
                 getattr(pl.col(c), func)().alias(f"{c}_{func}") for c in cols
             )
+            if self._meta is not None:
+                for c in cols:
+                    derived[f"{c}_{func}"] = _function_meta(self._meta.column(c), func)
         result = self._df.group_by(self._keys).agg(agg_exprs)
-        return MetricFrame.from_polars(result)
+        if self._meta is None:
+            return MetricFrame.from_polars(result)
+        return MetricFrame.from_polars(
+            result, _grouped_meta(self._meta, self._keys, result.columns, derived)
+        )
+
+
+_FUNCTION_AGG: Final[dict[str, Agg]] = {"min": "min", "max": "max", "mean": "none"}
+
+
+def _function_meta(source: ColumnMeta, func: str) -> ColumnMeta:
+    agg: Agg = (
+        ("sum" if source.agg == "sum" else "none")
+        if func == "sum"
+        else _FUNCTION_AGG[func]
+    )
+    return ColumnMeta(
+        name=f"{source.name}_{func}",
+        role="measure",
+        unit=source.unit,
+        stat=cast("Stat", func),
+        agg=agg,
+        metric=source.metric,
+        facets=source.facets,
+    )
+
+
+def _grouped_meta(
+    meta: FrameMeta,
+    keys: list[str],
+    result_columns: list[str],
+    derived: dict[str, ColumnMeta],
+) -> FrameMeta:
+    key_set = set(keys)
+    by_name: dict[str, ColumnMeta] = {}
+    for k in keys:
+        column = meta.column(k)
+        if column.defined_at is not None and not key_set.issuperset(column.defined_at):
+            column = column.model_copy(update={"defined_at": None})
+        by_name[k] = column
+    by_name |= derived
+    columns = [
+        by_name.get(name) or ColumnMeta(name=name, role="attribute", agg="none")
+        for name in result_columns
+    ]
+    kind = meta.kind
+    bucket_s = meta.bucket_s
+    warnings = [w for w in meta.warnings if w != PRUNED]
+    if kind == "series" and "ts" not in key_set:
+        kind, bucket_s = "totals", None
+    elif kind == "events":
+        if "ts" in key_set:
+            kind = "series"
+            warnings.append(IRREGULAR)
+        else:
+            kind = "totals"
+    vantage = meta.vantage
+    if (
+        vantage is not None
+        and vantage.column is not None
+        and vantage.column not in key_set
+    ):
+        vantage = None
+    warnings = [*warnings, f"grouped by {', '.join(keys)}", PRUNED]
+    fields: dict[str, Any] = {n: getattr(meta, n) for n in FrameMeta.model_fields}
+    return FrameMeta.model_validate(
+        fields
+        | {
+            "kind": kind,
+            "entity": "group",
+            "grain": keys,
+            "bucket_s": bucket_s,
+            "vantage": vantage,
+            "warnings": warnings,
+            "others": None,
+            "columns": columns,
+        }
+    )
 
 
 class MetricFrame:
@@ -63,17 +162,21 @@ class MetricFrame:
     for anything the operations here do not cover.
     """
 
-    __slots__: ClassVar[tuple[str, ...]] = ("_df",)
+    __slots__: ClassVar[tuple[str, ...]] = ("_df", "_meta")
 
     def __init__(
         self,
         columns: list[str],
         rows: list[dict[str, Any]],
+        *,
+        meta: FrameMeta | None = None,
     ) -> None:
         """A frame of *rows*, each a dict read by the names in *columns*.
 
         A key a row lacks gives null. With no rows, every column is a string column.
+        *meta* describes the columns.
         """
+        self._meta: FrameMeta | None = meta
         if rows:
             data = {c: [row.get(c) for row in rows] for c in columns}
             self._df: pl.DataFrame = pl.DataFrame(data)
@@ -81,11 +184,19 @@ class MetricFrame:
             self._df = pl.DataFrame(schema=dict.fromkeys(columns, pl.Utf8))
 
     @classmethod
-    def from_polars(cls, df: pl.DataFrame) -> MetricFrame:
-        """A ``MetricFrame`` over *df*, as it is."""
+    def from_polars(
+        cls, df: pl.DataFrame, meta: FrameMeta | None = None
+    ) -> MetricFrame:
+        """A ``MetricFrame`` over *df*, as it is, described by *meta*."""
         frame = object.__new__(cls)
         frame._df = df
+        frame._meta = meta
         return frame
+
+    @property
+    def meta(self) -> FrameMeta | None:
+        """The frame's metadata; ``None`` for a frame no method declared."""
+        return self._meta
 
     # -- backward-compat properties -------------------------------------------
 
@@ -98,6 +209,9 @@ class MetricFrame:
     def rows(self) -> list[dict[str, Any]]:
         """Every row as a dict, column name to value."""
         return self._df.to_dicts()
+
+    def _pruned(self, names: list[str]) -> FrameMeta | None:
+        return None if self._meta is None else self._meta.pruned(names)
 
     # -- core operations (return new MetricFrame) -----------------------------
 
@@ -130,12 +244,12 @@ class MetricFrame:
                 f"Unknown operator {operator!r}. Supported: {', '.join(sorted(ops))}"
             )
         expr = builder(pl.col(field), value)
-        return MetricFrame.from_polars(self._df.filter(expr))
+        return MetricFrame.from_polars(self._df.filter(expr), self._meta)
 
     def group_by(self, fields: str | list[str]) -> GroupByProxy:
         """A grouping by the column or columns *fields*; ``agg`` makes the frame."""
         keys = [fields] if isinstance(fields, str) else list(fields)
-        return GroupByProxy(self._df, keys)
+        return GroupByProxy(self._df, keys, self._meta)
 
     def top_n(
         self,
@@ -146,27 +260,31 @@ class MetricFrame:
     ) -> MetricFrame:
         """The first *n* rows by column *by*, largest first when *descending*."""
         sorted_df = self._df.sort(by, descending=descending)
-        return MetricFrame.from_polars(sorted_df.head(n))
+        return MetricFrame.from_polars(sorted_df.head(n), self._meta)
 
     def sort(self, field: str, *, descending: bool = False) -> MetricFrame:
         """The rows sorted by column *field*."""
-        return MetricFrame.from_polars(self._df.sort(field, descending=descending))
+        return MetricFrame.from_polars(
+            self._df.sort(field, descending=descending), self._meta
+        )
 
     def select(self, columns: list[str]) -> MetricFrame:
         """Only *columns*, in that order."""
-        return MetricFrame.from_polars(self._df.select(columns))
+        df = self._df.select(columns)
+        return MetricFrame.from_polars(df, self._pruned(df.columns))
 
     def drop(self, columns: list[str]) -> MetricFrame:
         """Every column but *columns*."""
-        return MetricFrame.from_polars(self._df.drop(columns))
+        df = self._df.drop(columns)
+        return MetricFrame.from_polars(df, self._pruned(df.columns))
 
     def head(self, n: int = 5) -> MetricFrame:
         """The first *n* rows."""
-        return MetricFrame.from_polars(self._df.head(n))
+        return MetricFrame.from_polars(self._df.head(n), self._meta)
 
     def tail(self, n: int = 5) -> MetricFrame:
         """The last *n* rows."""
-        return MetricFrame.from_polars(self._df.tail(n))
+        return MetricFrame.from_polars(self._df.tail(n), self._meta)
 
     # -- export ---------------------------------------------------------------
 
@@ -215,6 +333,8 @@ class MetricFrame:
         if truncated:
             result["truncated"] = True
             result["showing"] = max_rows
+        if self._meta is not None:
+            result["meta"] = self._meta.model_dump(mode="json")
         if include_schema:
             result["schema"] = {
                 name: str(dtype)
