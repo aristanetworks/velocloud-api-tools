@@ -160,6 +160,13 @@ type Area = int | str
 _AREAS: Final[list[Area]] = [*range(40), *(f"0.0.{n}.{n}" for n in range(1, 21))]
 
 
+def _bfd_on_global(row: Raw) -> Raw:
+    ospf = row.get("ospf")
+    if is_dict(ospf) and row.get("segmentId", -1) not in (0, -1):
+        ospf["enableBfd"] = False
+    return row
+
+
 @dataclass(frozen=True, slots=True)
 class _Plan:
     segments: tuple[Raw, ...]
@@ -414,7 +421,7 @@ class _Build:
             held["subinterfaces"] = [
                 self.subinterface(n, number) for n in range(rng_count(self.rng))
             ]
-        return held
+        return _bfd_on_global(held)
 
     def interface_ospf(self, number: int, *steps: str) -> Raw:
         ospf = self.fill(*steps)
@@ -438,7 +445,7 @@ class _Build:
         else:
             held["subinterfaceType"] = "SECONDARY_IP"
             held["segmentId"] = max(parent, 0)
-        return held
+        return _bfd_on_global(held)
 
     def loopbacks(self) -> Raw:
         found: Raw = {}

@@ -5,6 +5,7 @@ from uuid import UUID
 import pytest
 from hypothesis import event, given
 from hypothesis import strategies as st
+from pyvelo.client.models.configuration.device_settings.families import FAMILIES
 from pyvelo.engine.annotations import UsedOnlyWhen
 from pyvelo.engine.configuration import judge_save
 from pyvelo.engine.diff import diff
@@ -232,3 +233,23 @@ def test_the_builder_gives_each_bgp_filter_its_own_id(seed: int) -> None:
         filters = bgp.get("filters") if is_dict(bgp) else None
         ids = [f["id"] for f in filters if is_dict(f)] if is_list(filters) else []
         assert len(ids) == len(set(ids))
+
+
+def _interface_rows(value: Json) -> list[Json]:
+    rows = value.get("routedInterfaces") if is_dict(value) else None
+    found = list(rows) if is_list(rows) else []
+    for row in list(found):
+        subs = row.get("subinterfaces") if is_dict(row) else None
+        found.extend(subs if is_list(subs) else [])
+    return found
+
+
+def test_drawn_interfaces_run_bfd_only_on_the_global_segment() -> None:
+    for seed in range(300):
+        rng = random.Random(seed)
+        value = ds_typical(rng, "edge", rng.choice(sorted(FAMILIES)), 2)
+        for row in _interface_rows(value):
+            assert is_dict(row)
+            ospf = row.get("ospf")
+            if is_dict(ospf) and ospf.get("enableBfd") is True:
+                assert row.get("segmentId", -1) in (0, -1), seed
