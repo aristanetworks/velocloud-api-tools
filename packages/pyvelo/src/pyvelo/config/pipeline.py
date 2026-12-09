@@ -262,6 +262,7 @@ class ConfigPipeline:
 
     @contextlib.asynccontextmanager
     async def _edited(self, state: ConfigState) -> AsyncGenerator[StateDraft]:
+        state = await self._with_profile(state)
         ctx = Context(names=state.names, route_services=state.facts)
         ends = (
             (await self.plan(state, in_use="warn")).plan.ends if state.documents else {}

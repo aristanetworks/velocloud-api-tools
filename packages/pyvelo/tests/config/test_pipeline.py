@@ -17,8 +17,10 @@ from engine_save_support import (
     world,
 )
 from hub_helpers import HUB_A
-from pyvelo.client.plan_send import PlanChanged, Sent
+from pyvelo.client.engine_save import load_configuration
+from pyvelo.client.plan_send import ModuleTarget, PlanChanged, Sent
 from pyvelo.config import ConfigPipeline, ConfigState
+from pyvelo.config import pipeline as pipeline_module
 from pyvelo.engine.compose import compose_held
 from pyvelo.engine.contracts import CallStep, ModuleStep
 from pyvelo.engine.diff import diff
@@ -502,3 +504,22 @@ async def test_an_edge_take_over_plans_with_the_profile_units_apply_loads() -> N
         replace(state, profile_units=None), taken, at="firewall"
     )
     assert found.documents["firewall"] == (taken,)
+
+
+async def test_an_edit_loads_the_profile_s_units_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pipeline = ConfigPipeline(world())
+    state = await pipeline.load(EDGE_ID)
+    applied = in_global("rules", {"web": {"match": {"dscp": 9}}})
+    state = await pipeline.apply(state, applied, at="QOS")
+    targets: list[ModuleTarget] = []
+
+    async def counted(client: Any, target: ModuleTarget) -> Any:
+        targets.append(target)
+        return await load_configuration(client, target)
+
+    monkeypatch.setattr(pipeline_module, "load_configuration", counted)
+    async with pipeline.edit(replace(state, profile_units=None)) as draft:
+        items(segment_entry(draft.qos, GLOBAL_NAME).rules)["web"].match.dscp = 5
+    assert len([t for t in targets if t.profile_id is not None]) == 1
