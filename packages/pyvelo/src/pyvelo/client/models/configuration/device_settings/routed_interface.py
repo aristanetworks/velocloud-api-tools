@@ -47,6 +47,7 @@ from .common import (
     ReversePathFilter,
     SubInterfaceType,
     WanOverlay,
+    bare_area,
 )
 
 
@@ -107,7 +108,7 @@ def _normalize_ospf_area(v: Any) -> Any:
 OspfAreaV4 = Annotated[
     list[OspfAreaId],
     BeforeValidator(_normalize_ospf_area),
-    rules.Equivalent("_one_area", _normalize_ospf_area, sent_as_stated=True),
+    rules.Equivalent("_one_area", _normalize_ospf_area, shown=bare_area),
     Positional(),
     rules.UsedOnlyWhen("enabled", (True,)),
     rules.MostItems(1, least=1),
@@ -116,7 +117,7 @@ OspfAreaV4 = Annotated[
 OspfAreaV6 = Annotated[
     list[OspfAreaId],
     BeforeValidator(_normalize_ospf_area),
-    rules.Equivalent("_one_area", _normalize_ospf_area, sent_as_stated=True),
+    rules.Equivalent("_one_area", _normalize_ospf_area, shown=bare_area),
     Positional(),
     rules.UsedOnlyWhen("enabled", (True,)),
     rules.MostItems(1, least=1),

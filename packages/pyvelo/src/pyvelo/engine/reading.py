@@ -1584,6 +1584,9 @@ class Reader:
             raise DocumentError(slot.here.path, "invalid", {"type": "bool_as_number"})
         if isinstance(value, str):
             value = _typed(slot.here.node, value)
+        elif is_list(value) and isinstance(slot.here.node, Scalar):
+            node = slot.here.node
+            value = [_typed(node, v) if isinstance(v, str) else v for v in value]
         value = written_form(slot.named, value)
         if isinstance(value, str) and is_name(slot.named, value):
             return self.resolved(slot, value)

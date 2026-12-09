@@ -276,15 +276,15 @@ def _routed(table: Table) -> None:
     table["routed_interface.RoutedInterfaceDhcpRelay", "servers"] = [
         _default([], ON_EDGE)
     ]
-    table["routed_interface.RoutedInterfaceOspf", "area"] = [
-        Equivalent("_one_area", str, sent_as_stated=True)
-    ]
-    table["routed_interface.RoutedInterfaceOspfBase", "area"] = [
-        Equivalent("_one_area", str, sent_as_stated=True)
-    ]
+    for name in ("RoutedInterfaceOspf", "RoutedInterfaceOspfBase"):
+        table[f"routed_interface.{name}", "area"] = [Equivalent("_one_area", str)]
+    for name in ("LoopbackOspf", "LoopbackOspfV6"):
+        table[f"root.{name}", "area"] = [Equivalent("_listed_area", str)]
 
 
 def _lan(table: Table) -> None:
+    for name in ("LanOspf", "LanOspfV6"):
+        table[f"lan.{name}", "area"] = [Equivalent("_bare_area", str)]
     for name in LAN_MARKERS:
         table[name, "override"] = _marker()
     table["lan.EdgeClientVisibility", "override"] = _selector()

@@ -4,7 +4,7 @@ Radio, OSPF, multicast, DHCP option, port speed and duplex, RADIUS and sub-inter
 types, the Edge model names, and the ref names of ``ProviderRef``.
 """
 
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import MISSING, AfterValidator, Field, Strict
 
@@ -48,6 +48,17 @@ def _area_number(area: int | str) -> int | str:
 OspfAreaId = Annotated[
     Annotated[int, Strict()] | DottedQuad, AfterValidator(_area_number)
 ]
+
+
+def bare_area(value: Any) -> Any:
+    """An OSPF area as a document states it: a one-item list as its item."""
+    return value[0] if isinstance(value, list) and len(value) == 1 else value
+
+
+def listed_area(value: Any) -> Any:
+    """An OSPF area in the one-item list a list place stores."""
+    return value if isinstance(value, list) else [value]
+
 
 LanSideNatRuleType = Literal["source", "destination"]
 

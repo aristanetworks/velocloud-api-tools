@@ -17,6 +17,7 @@ from pyvelo.engine.json import (
 from pyvelo.engine.names import NameLookup, name_of, names_of
 from pyvelo.engine.normalize import (
     canon,
+    document_form,
     holds_default,
     identity_id_field,
     is_new_item_id,
@@ -319,7 +320,9 @@ def _named_object(within: _Within, walk: _Walk, held: _Held) -> Json:
         ):
             template = within.template
             below = child.field.held_value(template) if is_dict(template) else ABSENT
-            shown = _named(child, value[key], walk, (kept, left), below)
+            shown = document_form(
+                child.field, _named(child, value[key], walk, (kept, left), below)
+            )
             if (child.path in above and shown == {}) or (
                 child.path not in kept
                 and child.field.wire not in flags

@@ -7,7 +7,7 @@ wired or wireless by discriminator; and LAN management and client visibility.
 import uuid
 from typing import Annotated, Any, Literal
 
-from pydantic import MISSING, Discriminator, Field, SerializeAsAny, Tag
+from pydantic import MISSING, BeforeValidator, Discriminator, Field, SerializeAsAny, Tag
 
 from pyvelo.core import (
     Alias,
@@ -36,6 +36,7 @@ from .common import (
     MulticastConfiguration,
     OspfAreaId,
     RadiusAuthentication,
+    bare_area,
 )
 
 VisibilityMode = Literal["IP", "MAC"]
@@ -186,6 +187,8 @@ class LanOspf(VcoModel):
     passive_interface: Annotated[bool, Lenient(_none_empty_str_to_true)] = True
     area: Annotated[
         OspfAreaId | Literal[""],
+        BeforeValidator(bare_area),
+        rules.Equivalent("_bare_area", bare_area),
         rules.UsedOnlyWhen("enabled", (True,)),
         rules.RefersTo("ospf_area", scope="segment", segment_at="segmentId"),
     ] = ""
@@ -195,6 +198,8 @@ class LanOspfV6(LanOspf):
     override: Annotated[bool, NoneIsFalse, rules.LayerFlag(shown=False)] = True
     area: Annotated[
         OspfAreaId | Literal[""],
+        BeforeValidator(bare_area),
+        rules.Equivalent("_bare_area", bare_area),
         rules.UsedOnlyWhen("enabled", (True,)),
         rules.RefersTo("ospf6_area", scope="segment", segment_at="segmentId"),
     ] = ""

@@ -263,6 +263,14 @@ def written_form(field: Field, value: Json) -> Json:
     return equivalent.canon(value)
 
 
+def document_form(field: Field, value: Json) -> Json:
+    """*value* in the form a document states for *field*."""
+    equivalent = field.annotation(Equivalent)
+    if equivalent is None or equivalent.shown is None:
+        return value
+    return equivalent.shown(value)
+
+
 def canon(place: Place, value: Json, scope: Scope) -> Json:
     equivalent = None if place.field is None else place.field.annotation(Equivalent)
     out = value if equivalent is None else equivalent.canon(value)

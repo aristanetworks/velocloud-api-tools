@@ -8,7 +8,7 @@ Zscaler, VNFs and more.
 import uuid
 from typing import Annotated, Any, Final, Literal
 
-from pydantic import MISSING, Field, SerializeAsAny
+from pydantic import MISSING, BeforeValidator, Field, SerializeAsAny
 
 from pyvelo.client.models.configuration.common import (
     find_segment,
@@ -43,6 +43,8 @@ from .common import (
     RadioMode,
     SnmpV3AuthenticationAlgorithm,
     SnmpV3EncryptionAlgorithm,
+    bare_area,
+    listed_area,
 )
 from .lan import LanInterface, LanSettings
 from .routed_interface import RoutedInterface, inside_a_lag
@@ -129,6 +131,8 @@ class LoopbackOspf(VcoModel):
     enabled: bool = False
     area: Annotated[
         list[OspfAreaId],
+        BeforeValidator(listed_area),
+        rules.Equivalent("_listed_area", listed_area, shown=bare_area),
         rules.UsedOnlyWhen("enabled", (True,)),
         rules.MostItems(1, least=1),
         rules.RefersTo("ospf_area", scope="segment", segment_at="segmentId"),
@@ -138,6 +142,8 @@ class LoopbackOspf(VcoModel):
 class LoopbackOspfV6(LoopbackOspf):
     area: Annotated[
         list[OspfAreaId],
+        BeforeValidator(listed_area),
+        rules.Equivalent("_listed_area", listed_area, shown=bare_area),
         rules.UsedOnlyWhen("enabled", (True,)),
         rules.MostItems(1, least=1),
         rules.RefersTo("ospf6_area", scope="segment", segment_at="segmentId"),

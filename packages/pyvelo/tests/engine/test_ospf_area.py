@@ -1,8 +1,9 @@
-from typing import NamedTuple, cast
+from typing import Any, NamedTuple, cast
 
 import pytest
 import ui_bases
 from pyvelo.engine.document import Context, plan_edits, read_document, target
+from pyvelo.engine.export import named
 from pyvelo.engine.json import Json
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
@@ -155,21 +156,34 @@ class Stating(NamedTuple):
     path: Path
     written: Json
     refused_at: Path
+    listed: bool = False
 
 
 def _stating(area: Json) -> list[Stating]:
     segment: Json = {
         '"Global Segment"': {"ospf": {"areas": [{"id": area, "name": "a"}]}}
     }
-    loopback: Json = {"loopback_interfaces": {"LO1": {"ospf": {"area": [area]}}}}
-    lan: Json = {"lan": {"networks": {"n": {"ospf": {"area": area}}}}}
+
+    def loopback(given: Json) -> Json:
+        return {"loopback_interfaces": {"LO1": {"ospf": {"area": given}}}}
+
+    def lan(given: Json) -> Json:
+        return {"lan": {"networks": {"n": {"ospf": {"area": given}}}}}
+
     routed_item = LIST_AREA.child(AtStep(0))
+    loopback_item = LOOPBACK_AREA.child(AtStep(0))
     return [
         Stating(PROFILE, {"segments": segment}, SEGMENT_AREA, area, SEGMENT_AREA),
-        Stating(EDGE, _routed({"area": [area]}), LIST_AREA, [area], routed_item),
-        Stating(EDGE, _routed({"area": area}), LIST_AREA, area, routed_item),
-        Stating(EDGE, loopback, LOOPBACK_AREA, [area], LOOPBACK_AREA.child(AtStep(0))),
-        Stating(EDGE, lan, LAN_AREA, area, LAN_AREA),
+        Stating(EDGE, _routed({"area": area}), LIST_AREA, [area], routed_item),
+        Stating(EDGE, loopback(area), LOOPBACK_AREA, [area], loopback_item),
+        Stating(EDGE, lan(area), LAN_AREA, area, LAN_AREA),
+        Stating(
+            EDGE, _routed({"area": [area]}), LIST_AREA, [area], routed_item, listed=True
+        ),
+        Stating(
+            EDGE, loopback([area]), LOOPBACK_AREA, [area], loopback_item, listed=True
+        ),
+        Stating(EDGE, lan([area]), LAN_AREA, area, LAN_AREA, listed=True),
     ]
 
 
@@ -186,8 +200,8 @@ def _at(value: Json, path: Path) -> Json:
 
 
 @pytest.mark.parametrize(("area", "other"), [(34, "0.0.0.7"), ("0.0.0.34", 7)])
-@pytest.mark.parametrize("place", range(5))
-def test_an_area_id_is_held_in_the_form_stated_over_a_different_stored_area(
+@pytest.mark.parametrize("place", range(7))
+def test_an_area_id_is_written_in_the_form_its_place_stores(
     place: int, area: Json, other: Json
 ) -> None:
     stating = _stating(area)[place]
@@ -197,7 +211,7 @@ def test_an_area_id_is_held_in_the_form_stated_over_a_different_stored_area(
 
 
 @pytest.mark.parametrize("area", [34, "0.0.0.34"])
-@pytest.mark.parametrize("place", range(5))
+@pytest.mark.parametrize("place", range(7))
 def test_an_area_id_stated_equal_to_the_stored_area_keeps_the_stored_form(
     place: int, area: Json
 ) -> None:
@@ -208,7 +222,7 @@ def test_an_area_id_stated_equal_to_the_stored_area_keeps_the_stored_form(
 
 
 @pytest.mark.parametrize("stored", [34, 7])
-@pytest.mark.parametrize("place", range(5))
+@pytest.mark.parametrize("place", range(7))
 def test_an_area_id_stated_as_numeric_text_reads_as_the_number(
     place: int, stored: int
 ) -> None:
@@ -240,7 +254,7 @@ def test_an_area_id_stated_as_numeric_text_reads_as_the_number(
         3.0,
     ],
 )
-@pytest.mark.parametrize("place", range(5))
+@pytest.mark.parametrize("place", range(7))
 def test_an_area_id_neither_a_number_nor_a_dotted_quad_is_refused(
     place: int, area: Json
 ) -> None:
@@ -263,11 +277,7 @@ def test_an_area_id_stored_as_numeric_text_is_repaired_to_the_number(
     stored = _held(scope, "34")
     found = _text_repairs(stored, scope)
     fixed = target(DEVICE, repair_document(DEVICE, found), stored, ctx=Context(scope))
-    places = [
-        s
-        for s in _stating(34)
-        if s.scope == scope and s.document != _routed({"area": 34})
-    ]
+    places = [s for s in _stating(34) if s.scope == scope and not s.listed]
     assert len(found) == len(places)
     for place in places:
         assert _at(fixed, place.path) == place.written
@@ -282,14 +292,14 @@ def test_an_area_id_stored_as_a_number_a_dotted_quad_or_other_text_needs_no_repa
     assert _text_repairs(_held(scope, area), scope) == []
 
 
-def test_a_bare_area_stored_as_numeric_text_is_repaired_to_the_number() -> None:
+def test_a_bare_text_area_is_repaired_to_the_number_in_a_list() -> None:
     stored: Json = {
         "routedInterfaces": [{"name": "GE3", "ospf": {"enabled": True, "area": "34"}}]
     }
     (found,) = _text_repairs(stored, EDGE)
     assert (found.path, found.reason) == (ROUTED_AREA, {"text": "34"})
     fixed = target(DEVICE, repair_document(DEVICE, [found]), stored, ctx=Context(EDGE))
-    assert _at(fixed, LIST_AREA) == 34
+    assert _at(fixed, LIST_AREA) == [34]
     assert _text_repairs(fixed, EDGE) == []
 
 
@@ -344,3 +354,19 @@ def test_a_stored_area_id_in_numeric_text_is_converted_not_removed() -> None:
     assert {r.kind for r in found} == {"number_as_text"}
     fixed = target(DEVICE, repair_document(DEVICE, found), stored, ctx=Context(PROFILE))
     assert (_areas(fixed, "areas"), _areas(fixed, "v6Detail", "areas")) == ([34], [35])
+
+
+@pytest.mark.parametrize("area", [34, "0.0.0.34"])
+def test_an_export_states_an_interface_area_bare(area: Json) -> None:
+    held = cast("dict[str, Json]", _held(PROFILE, area))
+    profile = cast("dict[str, Any]", ui_bases.ui_profile()["deviceSettings"])
+    family = next(iter(profile["models"]))
+    routed = profile["models"][family]["routedInterfaces"][0]
+    routed["ospf"].update(enabled=True, area=[area])
+    stored: Json = {**profile, "segments": held["segments"]}
+    exported = cast("dict[str, Any]", named(DEVICE, stored, PROFILE))
+    shown = exported["models"][family]["routed_interfaces"]
+    assert shown[0]["ospf"]["area"] == area
+    ctx = Context(PROFILE)
+    reading = read_document(DEVICE, exported, stored, ctx=ctx)
+    assert plan_edits(DEVICE, stored, reading, PROFILE) == ()

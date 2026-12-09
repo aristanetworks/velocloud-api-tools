@@ -32,6 +32,7 @@ class Equivalent:
     name: str
     canon: Callable[[Json], Json] = field(compare=False)
     sent_as_stated: bool = False
+    shown: Callable[[Json], Json] | None = field(default=None, compare=False)
 
 
 def ipv6_text(value: Json) -> Json:
