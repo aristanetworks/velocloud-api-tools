@@ -1198,42 +1198,48 @@ _OFF_BESIDE_LATER: list[tuple[Json, Json]] = [
 
 
 _GLOBAL_LOGICAL_ID = "00000000-0000-4000-8000-000000000001"
-_COMPLETE_TAKE_OVER: Pair = (
-    FIREWALL,
-    Context(EDGE_FW),
-    {
-        "inbound": [],
-        "inboundV6": [],
-        "segments": [
-            {
-                "segment": {
-                    "segmentId": 0,
-                    "name": "Global Segment",
-                    "type": "REGULAR",
-                    "segmentLogicalId": _GLOBAL_LOGICAL_ID,
-                },
-                "firewall_logging_enabled": None,
-                "outbound": [],
-            }
-        ],
-    },
-    (
+
+
+def _complete_take_over(stated: str) -> Pair:
+    return (
+        FIREWALL,
+        Context(EDGE_FW),
         {
-            "_form": "complete",
+            "inbound": [],
+            "inboundV6": [],
             "segments": [
                 {
                     "segment": {
+                        "segmentId": 0,
                         "name": "Global Segment",
-                        "segment_logical_id": _GLOBAL_LOGICAL_ID,
-                    }
+                        "type": "REGULAR",
+                        "segmentLogicalId": _GLOBAL_LOGICAL_ID,
+                    },
+                    "firewall_logging_enabled": None,
+                    "outbound": [],
                 }
             ],
-            "atp_enabled": True,
         },
-        {"segments": {'"Global Segment"': {"segment": {"type": "CDE"}}}},
-        {"segments": {'"Global Segment"': {"segment": {"type": "REGULAR"}}}},
-    ),
-)
+        (
+            {
+                "_form": "complete",
+                "segments": [
+                    {
+                        "segment": {
+                            "name": "Global Segment",
+                            "segment_logical_id": _GLOBAL_LOGICAL_ID,
+                        }
+                    }
+                ],
+                stated: True,
+            },
+            {"segments": {'"Global Segment"': {"segment": {"type": "CDE"}}}},
+            {"segments": {'"Global Segment"': {"segment": {"type": "REGULAR"}}}},
+        ),
+    )
+
+
+_COMPLETE_TAKE_OVER = _complete_take_over("atp_enabled")
 
 
 def _off_beside_pinned[F: Callable[..., None]](test: F) -> F:
@@ -1247,6 +1253,7 @@ def _off_beside_pinned[F: Callable[..., None]](test: F) -> F:
 
 @_off_beside_pinned
 @example(case=_COMPLETE_TAKE_OVER)
+@example(case=_complete_take_over("stateful_firewall_enabled"))
 @example(
     case=(
         QOS,
@@ -2403,3 +2410,23 @@ def test_c8c_a_raw_edit_beside_a_complete_level_s_choice_takes_its_rows() -> Non
     again = target(QOS, p, t, ctx=ctx)
     assert diff(QOS, t, again, PROFILE_QOS) != ()
     assert c8c_outside(QOS, PROFILE_QOS, (p, q), (t, again), between) == []
+
+
+@pytest.mark.parametrize(
+    ("stated", "later"),
+    [
+        ("atp_enabled", {}),
+        ("stateful_firewall_enabled", {}),
+        (
+            "atp_enabled",
+            {"atp_enabled": True, "security_features": {"idps_enabled": True}},
+        ),
+    ],
+)
+def test_c8a_a_composed_take_over_of_an_inheriting_section_reads_as_in_turn(
+    stated: str, later: Json
+) -> None:
+    root, ctx, s, (p, q, _) = _complete_take_over(stated)
+    q = {**cast("dict[str, Json]", q), **cast("dict[str, Json]", later)}
+    composed = composed_held(root, p, q, ctx=ctx, stored=s)
+    assert target(root, composed, s, ctx=ctx) == _sequential(root, ctx.scope, s, p, q)

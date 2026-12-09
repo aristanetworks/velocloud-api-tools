@@ -3,7 +3,7 @@ from dataclasses import dataclass, field, replace
 from typing import NoReturn, cast
 
 from pyvelo.engine import choices, layers
-from pyvelo.engine.diff import Set, diff
+from pyvelo.engine.diff import Edit, Set, diff, place_at
 from pyvelo.engine.export import Internal, named
 from pyvelo.engine.grammar import (
     entry_step,
@@ -995,15 +995,16 @@ def _levels(
     renames: _Renames = {}
     _find_renames(root_place(root), value, stored, ctx.scope, renames)
     _add_level_renames(levels[last:], renames)
+    edits = diff(root, stored, value, ctx.scope)
     exact = frozenset(
         _moved(path, renames)
         for level in levels[last:]
         for path in _exact_places(level.body, Path())
+    ) | frozenset(
+        _moved(e.path, renames) for e in edits if _taken_over(root, value, e, ctx.scope)
     )
     changed = frozenset(
-        _moved(e.path, renames)
-        for e in diff(root, stored, value, ctx.scope)
-        if isinstance(e, Set) and _leaf(e.after)
+        _moved(e.path, renames) for e in edits if isinstance(e, Set) and _leaf(e.after)
     )
     document = named(
         root,
@@ -1018,6 +1019,20 @@ def _levels(
     found = parse(root, document, None)
     body = _Restating(renames, exact).statement(found.body, Path())
     return unparse(replace(found, body=body)), renames
+
+
+def _taken_over(root: Object, value: Json, edit: Edit, scope: Scope) -> bool:
+    """Whether *edit* takes an inheriting edge section over."""
+    if not isinstance(edit, Set) or scope.layer != "edge":
+        return False
+    place = place_at(root, value, edit.path, scope)
+    field = None if place is None else place.field
+    return (
+        field is not None
+        and layers.inherits_here(field, scope)
+        and layers.runs_local(field, edit.after)
+        and not layers.runs_local(field, edit.before)
+    )
 
 
 def _find_renames(
