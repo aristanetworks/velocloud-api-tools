@@ -7,9 +7,9 @@ from dataclasses import dataclass
 from importlib.resources import files
 from typing import Final, Literal, cast, final
 
-from pyvelo.engine import choices, layers
+from pyvelo.engine import choices, layers, membership
 from pyvelo.engine.compose import compose_held
-from pyvelo.engine.diff import Remove, diff
+from pyvelo.engine.diff import Remove, Set, diff
 from pyvelo.engine.document import target
 from pyvelo.engine.grammar import pinned
 from pyvelo.engine.json import (
@@ -168,6 +168,7 @@ type RepairKind = Literal[
     "unused_route_action",
     "switched_off",
     "port_handed_back",
+    "membership_disagrees",
     "invalid_area",
     "default_missing",
     "old_form",
@@ -765,6 +766,34 @@ def _ports_handed_back(root: Object, stored: Json, scope: Scope) -> list[Repair]
     return found
 
 
+MEMBERSHIP_REPAIRED: Final = (
+    "the edge stores this VLAN's interface list unlike its ports' VLAN IDs; the "
+    "VCO runs the ports' VLANs, and the next write rebuilds the list from them: "
+    "the fix writes the list from the ports, which the UI edits"
+)
+
+
+def _along(value: Value, path: Path) -> Value:
+    for step in path.steps:
+        if not (isinstance(step, FieldStep) and is_dict(value)):
+            return ABSENT
+        value = value.get(step.wire, ABSENT)
+    return value
+
+
+def _memberships_disagree(
+    root: Object, stored: Json, scope: Scope, profile: Value
+) -> list[Repair]:
+    found: list[Repair] = []
+    for here in membership.holders(root_place(root)):
+        held, theirs = _along(stored, here.path), _along(profile, here.path)
+        for path, listed, wanted in membership.disagreements(here, held, theirs, scope):
+            fix = document(root, (Set(path, listed, wanted),), stored, scope)
+            reason: Json = {"interfaces": wanted, "why": MEMBERSHIP_REPAIRED}
+            found.append(Repair(path, "membership_disagrees", reason, fix))
+    return found
+
+
 def _runs_local(root: Object, stored: Json, wire: str, scope: Scope) -> bool:
     named = root.by_wire_or_key.get(wire)
     if named is None or not is_dict(stored) or not layers.inherits_here(named, scope):
@@ -1139,6 +1168,7 @@ def stored_repairs(  # noqa: PLR0913 (the stored module, how its names, backhaul
         *_numbers_as_text(root, stored, scope),
         *_invalid_areas(root, stored, scope),
         *_ports_handed_back(root, stored, scope),
+        *_memberships_disagree(root, stored, scope, profile),
         *_defaults_added(root, stored, scope),
         *_forms_replaced(root, stored, scope),
         *(

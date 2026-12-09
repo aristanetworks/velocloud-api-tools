@@ -1,5 +1,5 @@
 import copy
-from typing import Any, Final, Literal
+from typing import Any, Final, Literal, cast
 
 import pytest
 import ui_bases
@@ -13,6 +13,7 @@ from pyvelo.engine.document import (
 )
 from pyvelo.engine.json import ABSENT, Json, Value
 from pyvelo.engine.places import Scope
+from pyvelo.engine.repairs import repair_document, stored_repairs
 from pyvelo.engine.schema import schema_of
 from pyvelo.engine.stated import stated
 
@@ -224,3 +225,29 @@ def test_a_membership_change_keeps_an_inherited_vlan_inherited(doc: Json) -> Non
     saved = _saved(_edge(networks), doc)
     assert _members(saved) == {1: ["GE2"], 2: ["GE1"]}
     assert [n["override"] for n in saved["lan"]["networks"]] == [False, False]
+
+
+def test_stored_vlan_lists_unlike_the_ports_are_repaired_from_the_ports() -> None:
+    networks = [_network(1, "Corporate", "GE1", "GE3"), _network(2, "Guest")]
+    stored = _edge(networks, ports=[_own("GE2", 2)])
+    found = [
+        r
+        for r in stored_repairs(DS, stored, EDGE, profile=_profile())
+        if r.kind == "membership_disagrees"
+    ]
+    assert [cast("dict[str, Json]", r.reason)["interfaces"] for r in found] == [
+        ["GE1"],
+        ["GE2"],
+    ]
+    fix = repair_document(
+        DS, found, ctx=Context(EDGE, profile=_profile()), stored=stored
+    )
+    saved = _saved(stored, fix)
+    assert _members(saved) == {1: ["GE1"], 2: ["GE2"]}
+    assert _ports(saved) == [_own("GE2", 2)]
+
+
+def test_stored_vlan_lists_are_not_judged_without_the_profile() -> None:
+    stored = _edge(ports=[_own("GE2", 2)])
+    found = stored_repairs(DS, stored, EDGE)
+    assert [r for r in found if r.kind == "membership_disagrees"] == []
