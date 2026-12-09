@@ -22,6 +22,7 @@ from pyvelo.engine.grammar import (
     unparse,
 )
 from pyvelo.engine.json import (
+    Absent,
     Json,
     copy_json,
     is_dict,
@@ -91,6 +92,7 @@ from pyvelo.engine.reading import (
 )
 from pyvelo.engine.records import (
     FLAG_OFF_BESIDE_VALUES,
+    PROFILE_NEEDED_TO_OVERRIDE,
     UNSCOPED,
     Context,
     DocumentError,
@@ -523,6 +525,7 @@ def _members(obj: Object, group: Group, doc: Mapping[str, object]) -> list[str]:
 class _Composer:
     root: Object
     scope: Scope = UNSCOPED
+    needs_profile: bool = False
 
     def refuse(self, at: Path, first: Path, **more: Json) -> DocumentError:
         data: dict[str, Json] = {"first": _wire_text(first, self.root), **more}
@@ -539,11 +542,25 @@ class _Composer:
         if is_exact(q_value):
             inner = q_value
         elif after_null is not None:
+            self.take_over(here, q_value, p.path)
             inner = cast("_Value", after_null)
         else:
             inner = self.inner(here, p_value, q_value)
         pinned = isinstance(p, Pin) or isinstance(q, Pin)
         return Pin(p.path, inner) if pinned else inner
+
+    def take_over(self, here: Place, q: _Value, first: Path) -> None:
+        """Refuse a partial take-over of an inheriting edge section with no profile."""
+        named = here.field
+        if (
+            not self.needs_profile
+            or named is None
+            or not layers.inherits_here(named, replace(self.scope, layer="edge"))
+        ):
+            return
+        key, stated = layers.flag_key(named), unparse(q)
+        if key is None or not is_dict(stated) or stated.get(key, True) is True:
+            raise self.refuse(q.path, first, why=PROFILE_NEEDED_TO_OVERRIDE)
 
     def field(
         self,
@@ -589,6 +606,7 @@ class _Composer:
         if not taken and _flag_off_beside_change(obj, then, first):
             raise self.refuse(qf.path, pf.path)
         if taken:
+            self.take_over(here, qf, pf.path)
             first = {
                 key: entry for key, entry in first.items() if obj.by_key(key) is None
             }
@@ -930,18 +948,19 @@ def _scope_of(root: Object) -> Scope:
     return Scope(None, module_of(root))
 
 
-def _composed(root: Object, p: Parsed, q: Parsed) -> Json:
+def _composed(root: Object, p: Parsed, q: Parsed, ctx: Context) -> Json:
     if q.form == "complete":
         return unparse(q)
-    composer = _Composer(root, scope=_scope_of(root))
+    needs = ctx.scope.layer == "edge" and isinstance(ctx.profile, Absent)
+    composer = _Composer(root, scope=_scope_of(root), needs_profile=needs)
     return unparse(composer.object(root_place(root), p.body, q.body))
 
 
-def _merged(root: Object, levels: Sequence[Parsed]) -> Json:
+def _merged(root: Object, levels: Sequence[Parsed], ctx: Context) -> Json:
     merged = unparse(levels[0])
     for at, level in enumerate(levels[1:]):
         held = levels[0] if at == 0 else parse(root, merged, None)
-        merged = _composed(root, held, level)
+        merged = _composed(root, held, level, ctx)
     return merged
 
 
@@ -954,7 +973,7 @@ def _levels(
 ) -> tuple[Json, _Renames]:
     last = _last_complete(levels)
     if last is None:
-        return _merged(root, levels), {}
+        return _merged(root, levels, ctx), {}
     later = [i for i in range(last + 1, len(levels)) if levels[i].body.stated]
     if not later:
         return unparse(levels[last]), {}

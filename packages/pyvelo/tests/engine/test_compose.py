@@ -30,6 +30,7 @@ from pyvelo.engine.pairing import key_of
 from pyvelo.engine.paths import FieldStep, ItemStep, Path, render
 from pyvelo.engine.places import Layer, Place, Scope, field_place, root_place
 from pyvelo.engine.reading import NO_CONTEXT
+from pyvelo.engine.records import PROFILE_NEEDED_TO_OVERRIDE
 from pyvelo.engine.schema import (
     MODULE_ROOTS,
     Object,
@@ -225,12 +226,26 @@ def test_an_add_after_a_reorder_composes_to_an_add_placed_last() -> None:
     )
 
 
+def test_an_object_after_a_null_with_no_profile_refuses_as_in_turn() -> None:
+    later: Json = {"loggingEnabled": True}
+    held: Json = {SERVICES: {"loggingEnabled": False, "ssh": {"enabled": True}}}
+    ctx = Context(EDGE_FW)
+    between = target(FIREWALL, {SERVICES: None}, held, ctx=ctx)
+    with pytest.raises(DocumentError) as in_turn:
+        _ = target(FIREWALL, {SERVICES: later}, between, ctx=ctx)
+    with pytest.raises(DocumentError) as composed:
+        _ = composed_held(FIREWALL, {SERVICES: None}, {SERVICES: later}, ctx=ctx)
+    assert in_turn.value.rule == "profile_needed"
+    assert composed.value.rule == "compose"
+    assert composed.value.data["why"] == PROFILE_NEEDED_TO_OVERRIDE
+
+
 def test_an_object_after_a_null_composes_to_the_exact_object() -> None:
     later: Json = {"loggingEnabled": True}
-    composed = composed_held(FIREWALL, {SERVICES: None}, {SERVICES: later})
+    ctx = Context(EDGE_FW, profile={})
+    composed = composed_held(FIREWALL, {SERVICES: None}, {SERVICES: later}, ctx=ctx)
     assert composed == {SERVICES: {"_exact": later}}
     held: Json = {SERVICES: {"loggingEnabled": False, "ssh": {"enabled": True}}}
-    ctx = Context(EDGE_FW, profile={})
     found = target(FIREWALL, composed, held, ctx=ctx)
     in_turn = target(
         FIREWALL,
@@ -621,9 +636,9 @@ def test_a_later_restatement_after_a_flag_turned_off_reads_as_the_levels_in_turn
             want = target(root, q, target(root, p, s, ctx=ctx), ctx=ctx)
         except DocumentError:
             with pytest.raises(DocumentError):
-                _ = target(root, composed_held(root, p, q), s, ctx=ctx)
+                _ = target(root, composed_held(root, p, q, ctx=ctx), s, ctx=ctx)
             continue
-        got = target(root, composed_held(root, p, q), s, ctx=ctx)
+        got = target(root, composed_held(root, p, q, ctx=ctx), s, ctx=ctx)
         assert diff(root, want, got, EDGE_DS) == (), (p, q)
 
 
@@ -1188,6 +1203,18 @@ def _off_beside_pinned[F: Callable[..., None]](test: F) -> F:
 
 
 @_off_beside_pinned
+@example(
+    case=(
+        QOS,
+        Context(EDGE_QOS),
+        {},
+        (
+            {"_form": "complete"},
+            {"qoe": None},
+            {"qoe": {"voice": {"latency": {"yellow": 0, "red": 0}}}},
+        ),
+    )
+)
 @PROPERTY_SETTINGS
 @given(triples())
 def test_c8a_both_bracketings_read_alike_and_refuse_alike(case: Pair) -> None:
@@ -2133,6 +2160,22 @@ def test_c8b_a_new_edge_segment_s_default_cos_mapping_stays_local() -> None:
     ctx = Context(EDGE_QOS, profile={})
     t = target(QOS, composed_held(QOS, p, q, ctx=ctx, stored=s), s, ctx=ctx)
     assert c8b_changes(QOS, ctx, q, t) == ()
+
+
+def test_c8b_a_new_edge_segment_s_cos_mapping_with_no_profile_refuses_alike() -> None:
+    s: Json = {"segments": [{"segment": {"name": "1"}, "cosMapping": {}}]}
+    p: Json = {"_form": "complete"}
+    q: Json = {"segments": {"New": {"cos_mapping": {"override": False}}}}
+    ctx = Context(EDGE_QOS)
+    in_turn = _bracketed(lambda: target(QOS, q, target(QOS, p, s, ctx=ctx), ctx=ctx))
+    composed = _bracketed(
+        lambda: target(QOS, composed_held(QOS, p, q, ctx=ctx, stored=s), s, ctx=ctx)
+    )
+    if isinstance(in_turn, DocumentError) or isinstance(composed, DocumentError):
+        assert isinstance(in_turn, DocumentError)
+        assert isinstance(composed, DocumentError)
+    else:
+        assert diff(QOS, in_turn, composed, EDGE_QOS) == ()
 
 
 def test_c8c_a_raw_edit_beside_a_complete_level_s_choice_takes_its_rows() -> None:
