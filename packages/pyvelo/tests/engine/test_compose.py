@@ -1547,13 +1547,8 @@ def rows_a_raw_edit_takes(
     taken: set[Path] = set()
     for was in earlier.chosen:
         reach = choices.reach(was.place, later.scope, was.fields, was.held)
-        rows = reach.places | reach.fills.keys() | reach.emptied
-        holders = {Path(row.steps[:-1]) for row in rows}
-        if any(
-            place.steps[: len(holder.steps)] == holder.steps
-            for place in later.places
-            for holder in holders
-        ):
+        rows = frozenset(reach.places | reach.fills.keys() | reach.emptied)
+        if any(_near(place, rows) for place in later.places):
             taken |= rows
     return frozenset(taken)
 
@@ -2176,6 +2171,41 @@ def test_c8b_a_new_edge_segment_s_cos_mapping_with_no_profile_refuses_alike() ->
         assert isinstance(composed, DocumentError)
     else:
         assert diff(QOS, in_turn, composed, EDGE_QOS) == ()
+
+
+def test_c8c_a_raw_edit_off_a_complete_level_s_choice_rows_takes_none() -> None:
+    route: Json = {"routeCfg": {}, "routePolicy": "gateway"}
+    action: Json = {
+        "routePolicy": "auto",
+        "edge2EdgeRouteAction": route,
+        "edge2DataCenterRouteAction": route,
+        "edge2CloudRouteAction": {"routeCfg": {}, "routePolicy": "direct"},
+        "QoS": {"txScheduler": {"bandwidthCapPct": 10}},
+    }
+    s = qos(rule("Media", ruleLogicalId="media-id", action=action))
+    chosen: Json = {
+        "name": "Media",
+        "match": {"application_class_id": 12},
+        "action": {"route_policy": "auto"},
+        "network_service": "direct",
+        "conditional_backhaul": True,
+        "priority": "low",
+        "service_class": "transactional",
+    }
+    p: Json = {"_form": "complete", **_dict(nest(RULES, [chosen]))}
+    q = nest(
+        RULES, {"Media": {"action": {"QoS": {"txScheduler": {"bandwidthCapPct": 40}}}}}
+    )
+    ctx = Context(PROFILE_QOS)
+    t = target(QOS, composed_held(QOS, p, q, ctx=ctx, stored=s), s, ctx=ctx)
+    between = target(QOS, p, s, ctx=ctx)
+    assert diff(QOS, t, target(QOS, q, between, ctx=ctx), PROFILE_QOS) == ()
+    earlier = stated(QOS, p, t, PROFILE_QOS)
+    later = stated(QOS, q, t, PROFILE_QOS)
+    assert earlier.chosen
+    assert rows_a_raw_edit_takes(earlier, later) == frozenset()
+    again = target(QOS, p, t, ctx=ctx)
+    assert c8c_outside(QOS, PROFILE_QOS, (p, q), (t, again), between) == []
 
 
 def test_c8c_a_raw_edit_beside_a_complete_level_s_choice_takes_its_rows() -> None:
