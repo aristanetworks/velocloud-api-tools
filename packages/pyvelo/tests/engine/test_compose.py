@@ -1480,7 +1480,11 @@ def c8c_outside(
     if _complete(q):
         return []
     later = stated(root, q, t, scope)
-    held = later | StatedPlaces(places=replaced_rows(stated(root, p, t, scope), later))
+    earlier = stated(root, p, t, scope)
+    taken = replaced_rows(earlier, later)
+    if _complete(p):
+        taken |= rows_a_raw_edit_takes(earlier, later)
+    held = later | StatedPlaces(places=taken)
     in_turn = None if between is None else stated(root, q, between, scope)
     if in_turn is not None:
         held |= StatedPlaces(consequences=in_turn.consequences)
@@ -1508,6 +1512,23 @@ def _above(edit: Edit, places: frozenset[Path]) -> bool:
     return not isinstance(edit, Add) and any(
         place.steps[:size] == edit.path.steps for place in places
     )
+
+
+def rows_a_raw_edit_takes(
+    earlier: StatedPlaces, later: StatedPlaces
+) -> frozenset[Path]:
+    taken: set[Path] = set()
+    for was in earlier.chosen:
+        reach = choices.reach(was.place, later.scope, was.fields, was.held)
+        rows = reach.places | reach.fills.keys() | reach.emptied
+        holders = {Path(row.steps[:-1]) for row in rows}
+        if any(
+            place.steps[: len(holder.steps)] == holder.steps
+            for place in later.places
+            for holder in holders
+        ):
+            taken |= rows
+    return frozenset(taken)
 
 
 def replaced_rows(earlier: StatedPlaces, later: StatedPlaces) -> frozenset[Path]:
@@ -2097,3 +2118,39 @@ def test_c8b_a_new_edge_segment_s_default_cos_mapping_stays_local() -> None:
     ctx = Context(EDGE_QOS, profile={})
     t = target(QOS, composed_held(QOS, p, q, ctx=ctx, stored=s), s, ctx=ctx)
     assert c8b_changes(QOS, ctx, q, t) == ()
+
+
+def test_c8c_a_raw_edit_beside_a_complete_level_s_choice_takes_its_rows() -> None:
+    route: Json = {"routeCfg": {}, "routePolicy": "gateway"}
+    action: Json = {
+        "routePolicy": "auto",
+        "edge2EdgeRouteAction": route,
+        "edge2DataCenterRouteAction": route,
+        "edge2CloudRouteAction": {"routeCfg": {}, "routePolicy": "direct"},
+    }
+    s = qos(rule("Media", ruleLogicalId="media-id", action=action))
+    chosen: Json = {
+        "name": "Media",
+        "match": {"application_class_id": 12},
+        "action": {"route_policy": "auto"},
+        "network_service": "direct",
+        "conditional_backhaul": True,
+        "priority": "low",
+        "service_class": "transactional",
+    }
+    p: Json = {"_form": "complete", **_dict(nest(RULES, [chosen]))}
+    q = nest(
+        RULES,
+        {
+            "Media": {
+                "action": {"edge2EdgeRouteAction": {"routeCfg": {"type": "dataCenter"}}}
+            }
+        },
+    )
+    ctx = Context(PROFILE_QOS)
+    t = target(QOS, composed_held(QOS, p, q, ctx=ctx, stored=s), s, ctx=ctx)
+    between = target(QOS, p, s, ctx=ctx)
+    assert diff(QOS, t, target(QOS, q, between, ctx=ctx), PROFILE_QOS) == ()
+    again = target(QOS, p, t, ctx=ctx)
+    assert diff(QOS, t, again, PROFILE_QOS) != ()
+    assert c8c_outside(QOS, PROFILE_QOS, (p, q), (t, again), between) == []
