@@ -86,8 +86,9 @@ def _edge(
     return _ds("edge", lan)
 
 
-def _saved(stored: Any, doc: Json) -> dict[str, Any]:
-    reading = read_document(DS, doc, stored, ctx=Context(EDGE, profile=_profile()))
+def _saved(stored: Any, doc: Json, profile: Any = None) -> dict[str, Any]:
+    held = _profile() if profile is None else profile
+    reading = read_document(DS, doc, stored, ctx=Context(EDGE, profile=held))
     edits = plan_edits(DS, stored, reading, EDGE)
     saved = apply(DS, edits, stored, EDGE)
     assert isinstance(saved, dict)
@@ -190,7 +191,7 @@ def test_removing_an_edge_port_hands_it_back_to_the_profiles_vlans() -> None:
     stored = _edge(networks, ports=[_own("GE1", 2)])
     saved = _saved(stored, {"lan": {"interfaces": {"GE1": DELETE}}})
     assert _ports(saved) is ABSENT
-    assert _members(saved) == {1: ["GE1", "GE2"], 2: []}
+    assert _members(saved) == {1: ["GE2", "GE1"], 2: []}
 
 
 def test_removing_one_of_two_edge_ports_keeps_the_other() -> None:
@@ -206,7 +207,7 @@ def test_an_empty_edge_port_list_is_written_absent() -> None:
     stored = _edge(networks, ports=[_own("GE1", 2)])
     saved = _saved(stored, {"lan": {"interfaces": []}})
     assert _ports(saved) is ABSENT
-    assert _members(saved) == {1: ["GE1", "GE2"], 2: []}
+    assert _members(saved) == {1: ["GE2", "GE1"], 2: []}
 
 
 @pytest.mark.parametrize(
@@ -303,3 +304,30 @@ def test_a_vlans_list_moving_profile_ports_without_the_profile_is_refused() -> N
     port = (FieldStep("lan"), FieldStep("interfaces"), ItemStep("GE1"))
     assert raised.value.path == Path(port)
     assert takes_over_without_a_profile(DS, raised.value, EDGE)
+
+
+def test_vlan_lists_stated_in_another_order_are_the_same_membership() -> None:
+    profile = _profile()
+    profile["lan"]["interfaces"].append(_port("GE3", 1))
+    networks = [_network(1, "Corporate", "GE1", "GE2", "GE3"), _network(2, "Guest")]
+    stored = _edge(networks, ports=[_own("GE3", 1)])
+    doc: Json = {
+        "lan": {
+            "interfaces": [_port("GE3", 1), _port("GE2", 2)],
+            "networks": {
+                "Corporate": {"interfaces": ["GE1", "GE3"]},
+                "Guest": {"interfaces": ["GE2"]},
+            },
+        }
+    }
+    saved = _saved(stored, doc, profile)
+    assert _members(saved) == {1: ["GE1", "GE3"], 2: ["GE2"]}
+
+
+def test_a_written_vlan_list_keeps_its_order_and_appends_new_ports() -> None:
+    networks = [_network(1, "Corporate", "GE2", "GE1"), _network(2, "Guest", "GE3")]
+    profile = _profile()
+    profile["lan"]["interfaces"].append(_port("GE3", 1))
+    stored = _edge(networks, ports=[_own("GE3", 2)])
+    saved = _saved(stored, {"lan": {"interfaces": {"GE3": {"vlanIds": [1]}}}}, profile)
+    assert _members(saved) == {1: ["GE2", "GE1", "GE3"], 2: []}

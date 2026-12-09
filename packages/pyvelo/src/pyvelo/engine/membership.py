@@ -267,8 +267,7 @@ class _Write:
             listed: list[Json] = list(members) if is_list(members) else []
             kept = [m for m in listed if not (isinstance(m, str) and (m, key) in gone)]
             kept.extend(m for m in order if (m, key) in added and m not in kept)
-            kept.sort(key=lambda m: order.index(m) if m in order else len(order))
-            if kept == listed:
+            if set(map(str, kept)) == set(map(str, listed)):
                 out.append(group)
                 continue
             path = _member_path(self.here, self.rows, groups, index, self.scope)
