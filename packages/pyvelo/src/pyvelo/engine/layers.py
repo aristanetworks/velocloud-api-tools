@@ -628,7 +628,8 @@ def localize_base(
     default = ABSENT if field is None else _display_default(field, scope)
     if not isinstance(default, Absent):
         return strip_owned(place, default, scope)
-    return {}
+    node = place.node
+    return (with_defaults(node, {}, scope) or {}) if isinstance(node, Object) else {}
 
 
 def runs_as(place: Place, edge: Value, profile: Value, new: Json, scope: Scope) -> bool:

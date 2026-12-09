@@ -732,6 +732,25 @@ def test_an_edge_authentication_removed_inherits_and_drops_its_row() -> None:
     assert plan.refs == {SEGMENT_REF: [SEGMENT_ROW]}
 
 
+def test_an_edge_authentication_over_a_profile_without_one_blanks_its_source() -> None:
+    plan = plan_row(
+        DS,
+        ds_raw(),
+        {"segments": {GLOBAL: {"authentication": {"service": AUTH_SERVICE}}}},
+        Context(scope=Scope("edge", DS), profile=ds_raw()),
+        refs=SEGMENTS_READ,
+        facts=FACTS,
+        send_refs=True,
+        ids=IDS,
+    )
+    assert plan.findings == ()
+    assert _global_segment(plan)["authentication"] == {
+        "ref": AUTH,
+        "override": True,
+        "sourceInterface": "",
+    }
+
+
 def test_a_flagless_stored_edge_authentication_runs_local() -> None:
     old: Json = {**AUTH_ROW, "id": 3, "logicalId": AUTH_SERVICE}
     stored = _with_authentication(ds_raw(), {"ref": AUTH, "sourceInterface": ""})

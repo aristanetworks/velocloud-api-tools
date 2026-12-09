@@ -833,7 +833,7 @@ class SegmentAuthentication(VcoModel):
     # converting it to MISSING, because this model is also used for updates.
     ref: DeviceSettingsRef | MISSING = MISSING
     override: Annotated[bool, SELECTOR] = True
-    source_interface: Annotated[str, _SOURCE_INTERFACE] = ""
+    source_interface: Annotated[str, _SOURCE_INTERFACE, Default("", ON_EDGE)] = ""
     service: Annotated[
         uuid.UUID | None | MISSING,
         RefOnly(default="deviceSettings:authentication"),
