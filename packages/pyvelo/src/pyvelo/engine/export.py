@@ -331,10 +331,20 @@ def _reads_the_same(
             return _named(child, stored, walk, held, found.value) == {} and (
                 holds_default(child, stored, scope)
             )
-        return found.kind != "absent" and field.node is chosen.node and shown == {}
+        return (
+            found.kind != "absent"
+            and field.node is chosen.node
+            and shown == {}
+            and not (walk.new_item and _lacks_baseline_keys(stored, found.value))
+        )
     if found.kind != "value" or isinstance(stored, Absent):
         return False
     return _same_scalar(child, stored, found.value, scope)
+
+
+def _lacks_baseline_keys(stored: dict[str, Json], baseline: Value) -> bool:
+    """Whether *stored* leaves out a key a new item's left-out baseline fills."""
+    return is_dict(baseline) and not baseline.keys() <= stored.keys()
 
 
 def _left_out_at_start(within: _Within, field: Field, walk: _Walk) -> bool:

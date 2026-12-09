@@ -2647,3 +2647,18 @@ def test_a_required_section_a_later_level_adds_is_kept_over_a_start_lacking_it()
     p: Json = {"_form": "complete"}
     q: Json = {"lan": {"networks": []}}
     _composed_reads_as_in_turn(DS, Scope("profile", "deviceSettings"), s, p, q)
+
+
+def test_a_new_item_keeps_a_stated_section_that_holds_less_than_its_template() -> None:
+    p: Json = {
+        "_form": "complete",
+        "models": {"edge6X0": {"lan": {"interfaces": []}, "routed_interfaces": []}},
+    }
+    q: Json = {
+        "models": {
+            "edge6X0": {
+                "routedInterfaces": [{"name": "GE3", "v6Detail": {"dhcpServer": {}}}]
+            }
+        }
+    }
+    _composed_reads_as_in_turn(DS, Scope("profile", "deviceSettings"), {}, p, q)
