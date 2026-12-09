@@ -75,7 +75,7 @@ OVERRIDES: Final[list[tuple[Json, Json, Json]]] = [
     ),
     (
         {"radioSettings": {"country": "US"}},
-        {"radioSettings": {**RADIO, "country": "US", "override": True}},
+        {"radioSettings": {**RADIO, "country": "US"}},
         {"radioSettings": None},
     ),
 ]
@@ -126,27 +126,13 @@ def test_an_edge_radio_copy_takes_the_profiles_radios_not_the_default() -> None:
     ctx = Context(EDGE, profile=profile)
     written = target(DS, {"radioSettings": {"country": "US"}}, {}, ctx=ctx)
     assert _without_lan(written) == {
-        "radioSettings": {"country": "US", "radios": radios, "override": True}
+        "radioSettings": {"country": "US", "radios": radios}
     }
 
 
-@pytest.mark.parametrize(
-    ("stored", "fix"),
-    [
-        (
-            {"lan": {"visibility": {"mode": "IP", "override": False}}},
-            {"lan": {"visibility": None}},
-        ),
-        (
-            {"radioSettings": {"country": "US", "radios": [], "override": False}},
-            {"radioSettings": None},
-        ),
-    ],
-    ids=["visibility", "radio"],
-)
-def test_an_edge_copy_stored_with_its_flag_false_is_repaired_away(
-    stored: Json, fix: Json
-) -> None:
+def test_an_edge_visibility_stored_with_its_flag_false_is_repaired_away() -> None:
+    stored: Json = {"lan": {"visibility": {"mode": "IP", "override": False}}}
+    fix: Json = {"lan": {"visibility": None}}
     ctx = Context(EDGE, profile=PROFILE_SECTIONS)
     plan = plan_row("deviceSettings", stored, {}, ctx)
     assert plan.payload == stored
@@ -159,6 +145,13 @@ def test_an_edge_copy_stored_with_its_flag_false_is_repaired_away(
     fixed = plan_row("deviceSettings", stored, fix, ctx).payload
     assert _without_lan(fixed) == {}
     assert stored_repairs(DS, fixed, EDGE, profile=PROFILE_SECTIONS) == ()
+
+
+def test_an_edge_radio_copy_runs_local_by_presence_and_is_not_repaired() -> None:
+    stored: Json = {"radioSettings": {"country": "US", "radios": [], "override": False}}
+    assert stored_repairs(DS, stored, EDGE, profile=PROFILE_SECTIONS) == ()
+    ctx = Context(EDGE, profile=PROFILE_SECTIONS)
+    assert _without_lan(target(DS, {"radioSettings": None}, stored, ctx=ctx)) == {}
 
 
 def test_no_stale_inherited_repair_is_reported_under_a_copy_a_repair_removes() -> None:

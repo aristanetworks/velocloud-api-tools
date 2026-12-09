@@ -31,7 +31,6 @@ from pyvelo.core.fields import (
 )
 from pyvelo.core.identity import SegmentIdentity
 from pyvelo.engine import annotations as rules
-from pyvelo.engine.checks import copy_not_overriding
 from pyvelo.engine.json import Json
 
 from .common import (
@@ -218,7 +217,6 @@ class RadioSettingsItem(VcoModel):
 
 class RadioSettings(VcoModel):
     country: str
-    override: Annotated[bool, rules.LayerFlag(shown=True)] = True
     radios: Annotated[list[RadioSettingsItem], KeyField("radio_id")] = Field(
         default_factory=list
     )
@@ -468,9 +466,8 @@ class DeviceSettingsData(VcoModel):
     ] = MISSING
     radio_settings: Annotated[
         RadioSettings | MISSING,
-        rules.Layering("inheritable", rules.Flag("override", presence_wins=True)),
+        _INHERITS,
         rules.Default(PROFILE_RADIO_SETTINGS, ON_PROFILE),
-        rules.Check("copy_not_overriding", copy_not_overriding, layer="edge"),
     ] = MISSING
     l2_settings: Annotated[
         Layer2Settings | MISSING,

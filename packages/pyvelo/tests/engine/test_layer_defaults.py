@@ -160,4 +160,4 @@ def test_inheritable_root_documents_default_or_keep_stated_values() -> None:
         {"radioSettings": {"country": "CA"}},
         {"radioSettings": {"country": "US"}},
         ctx=Context(edge),
-    ) == {"radioSettings": {"country": "CA", "override": True}}
+    ) == {"radioSettings": {"country": "CA"}}

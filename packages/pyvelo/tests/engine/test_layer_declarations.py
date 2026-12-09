@@ -197,7 +197,6 @@ LAN_MARKERS = (
 type Table = dict[tuple[str, str], list[Annotation]]
 
 EDGE_ONLY = Layering("edge_only")
-PRESENCE_WINS = Layering("inheritable", Flag("override", presence_wins=True))
 INHERIT_REMOVES = Layering("inheritable", Flag("override", inherit_removes=True))
 V4_DHCP_EDGE = {
     "baseDhcpAddr": "",
@@ -300,7 +299,6 @@ def _lan(table: Table) -> None:
         INHERIT_REMOVES,
         _default({"mode": "MAC", "override": False}, ON_PROFILE),
     ]
-    table["root.RadioSettings", "override"] = _selector()
     table["root.EdgeZscaler.ZscalerConfig", "override"] = _selector()
     table["root.EdgeZscaler", "config_"] = [
         Layering("inheritable", Flag("override", absent_local=True))
@@ -417,10 +415,7 @@ def _root(table: Table) -> None:
     table[root, "wireless_link_management"] = [
         _default({"limitControlTrafficFrequency": False}, ON_PROFILE)
     ]
-    table[root, "radio_settings"] = [
-        PRESENCE_WINS,
-        _default(RADIO, ON_PROFILE),
-    ]
+    table[root, "radio_settings"] = [INHERITS, _default(RADIO, ON_PROFILE)]
     table[root, "vnfs"] = [_default({}, ON_PROFILE)]
     for attr in INHERITING_ROOT:
         table[root, attr] = [INHERITS, *table[root, attr]]
@@ -581,7 +576,6 @@ def test_the_flag_fields_are_the_selectors_and_the_markers() -> None:
         *ROUTED_PARENTS,
         "RoutedSubInterface",
         "EdgeClientVisibility",
-        "RadioSettings",
         "SegmentEdgeDirect",
         "ZscalerConfig",
     }
