@@ -2009,3 +2009,26 @@ def test_a_plain_export_still_masks_a_secret() -> None:
     value = _wlan_profile({**_WLAN, "passphrase": "{ENCRYPTED}a"})
     exported = named(root, value, Scope("profile", "deviceSettings"))
     assert _passphrases(exported) == ["***"]
+
+
+_LATENCY: Json = {"yellow": 0, "red": 0}
+
+
+@pytest.mark.parametrize(
+    "q",
+    [
+        {"qoe": {"_exact": {"voice": {"latency": _LATENCY}}}},
+        {"qoe": {"transactional": {"_exact": {"latency": {"yellow": 50, "red": 80}}}}},
+    ],
+    ids=["exact_qoe", "exact_section_at_its_default"],
+)
+def test_an_exact_section_after_a_complete_level_drops_a_key_the_model_lacks(
+    q: Json,
+) -> None:
+    latency = _LATENCY
+    s: Json = {"qoe": {"trans": {"latency": {**_dict(latency), "extra_0": None}}}}
+    p: Json = {"_form": "complete", "qoe": {"transactional": {"latency": latency}}}
+    ctx = Context(EDGE_QOS)
+    in_turn = target(QOS, q, target(QOS, p, s, ctx=ctx), ctx=ctx)
+    composed = compose(QOS, p, q, ctx=ctx, stored=s)
+    assert target(QOS, composed, s, ctx=ctx) == in_turn

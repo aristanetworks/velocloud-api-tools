@@ -65,6 +65,11 @@ type _Held = tuple[frozenset[Path], frozenset[Path]]
 class _Walk:
     scope: Scope
     names: NameLookup | None
+    whole: frozenset[Path] = frozenset()
+
+    def states_whole(self, path: Path) -> bool:
+        """Whether *path* lies in a section the export states in full."""
+        return any(path.steps[: len(at.steps)] == at.steps for at in self.whole)
 
 
 def _key_paths(place: Place, item: Path) -> frozenset[Path]:
@@ -332,6 +337,7 @@ def _named_object(within: _Within, walk: _Walk, held: _Held) -> Json:
             if (child.path in above and shown == {}) or (
                 child.path not in kept
                 and child.field.wire not in flags
+                and not walk.states_whole(child.path)
                 and _reads_the_same(within, child, shown, walk, (kept, left))
             ):
                 continue
@@ -384,20 +390,27 @@ def _named(
     return _scalar(chosen, value, walk.names)
 
 
+@dataclass(frozen=True, slots=True)
+class Internal:
+    """An export read back by the engine: secrets as held, *whole* sections in full."""
+
+    whole: frozenset[Path]
+
+
 def named(
     root: Object,
     value: Json,
     scope: Scope,
     *,
     names: NameLookup | None = None,
-    mask: bool = True,
+    internal: Internal | None = None,
 ) -> Json:
     """*value* as a complete document stating only what its fallbacks do not give."""
     rows = with_row_values(root, value, {}, None, scope.layer)
     body = _named(
         root_place(root),
-        masked(root, rows, scope) if mask else rows,
-        _Walk(scope, names),
+        masked(root, rows, scope) if internal is None else rows,
+        _Walk(scope, names, frozenset() if internal is None else internal.whole),
         (frozenset(), frozenset()),
         ABSENT,
     )

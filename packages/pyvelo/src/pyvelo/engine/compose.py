@@ -3,7 +3,7 @@ from dataclasses import dataclass, field, replace
 from typing import NoReturn, cast
 
 from pyvelo.engine import choices, layers
-from pyvelo.engine.export import named
+from pyvelo.engine.export import Internal, named
 from pyvelo.engine.grammar import (
     entry_step,
     exactly,
@@ -117,6 +117,8 @@ type _Value = Given | Null | Mask | Pin | Fields | Choice | Exact | Items | Entr
 type _Mapping = Fields | Items | Entries | Choice
 
 type _Held = dict[str, Stated | Chosen | Refused]
+
+type _Renames = dict[Path, dict[str, str]]
 
 
 def _object_at(here: Place, p: dict[str, Json], q: dict[str, Json]) -> Place:
@@ -963,13 +965,19 @@ def _levels(root: Object, levels: Sequence[Parsed], ctx: Context, stored: Json) 
     for index in (last, *later):
         value = _read_level(root, levels[index], value, reading, index)
     value = _unminted(root_place(root), value, minted)
-    renames: dict[Path, dict[str, str]] = {}
+    renames: _Renames = {}
     _find_renames(root_place(root), value, stored, ctx.scope, renames)
-    document = named(root, value, ctx.scope, names=ctx.names, mask=False)
-    if not renames:
+    exact = frozenset(
+        _moved(path, renames)
+        for level in levels[last:]
+        for path in _exact_places(level.body, Path())
+    )
+    document = named(root, value, ctx.scope, names=ctx.names, internal=Internal(exact))
+    if not renames and not exact:
         return document
     found = parse(root, document, None)
-    return unparse(replace(found, body=_renaming(found.body, Path(), renames)))
+    body = _Restating(renames, exact).statement(found.body, Path())
+    return unparse(replace(found, body=body))
 
 
 def _find_renames(
@@ -997,50 +1005,93 @@ def _find_renames(
             _find_renames(item_place(at, step), value[j], stored[i], scope, renames)
 
 
-def _renaming(
-    statement: Statement, at: Path, renames: Mapping[Path, Mapping[str, str]]
-) -> Statement:
-    """*statement* with each list holding a renamed item stated by key and position."""
+def _moved(path: Path, renames: Mapping[Path, Mapping[str, str]]) -> Path:
+    """*path* with each item a level names by its former key under its new key."""
+    steps: list[Step] = []
+    for step in path.steps:
+        former = renames.get(Path(tuple(steps)))
+        if former is not None and isinstance(step, ItemStep):
+            now = {was: new for new, was in former.items()}.get(key_text(step.key))
+            steps.append(step if now is None else selector_step(now))
+        else:
+            steps.append(step)
+    return Path(tuple(steps))
+
+
+def _exact_places(statement: Statement | None, at: Path) -> Iterator[Path]:
     match statement:
         case Pin(value=value):
-            return replace(statement, value=_renaming(value, at, renames))
+            yield from _exact_places(value, at)
         case Choice(readings=readings):
-            return replace(
-                statement,
-                readings=tuple((n, _renaming(r, at, renames)) for n, r in readings),
-            )
-        case Fields(stated=stated):
-            return replace(
-                statement,
-                stated=tuple(
-                    replace(
-                        e,
-                        value=_renaming(
-                            e.value, at.child(_last(e.value.path)), renames
-                        ),
-                    )
-                    if isinstance(e, Stated) and not isinstance(e.value, Refused)
-                    else e
-                    for e in stated
-                ),
-            )
-        case Exact(node=node, items=items):
-            list_at = Place(at, node, None)
-            keys = [key_of(list_at, unparse(item), UNSCOPED) for item in items]
-            items = tuple(
-                _renaming(
-                    item, at.child(AtStep(j) if k is None else ItemStep(k)), renames
-                )
-                for j, (item, k) in enumerate(zip(items, keys, strict=True))
-            )
-            former = renames.get(at)
-            if former is None or None in keys:
-                return replace(statement, items=items)
-            return _by_key(
-                list_at, items, [key_text(k) for k in keys if k is not None], former
-            )
+            if is_exact(statement):
+                yield at
+            for _, reading in readings:
+                yield from _exact_places(reading, at)
+        case Fields() | Exact() | Items() | Entries():
+            if is_exact(statement):
+                yield at
+            for below, there in _below(statement, at):
+                yield from _exact_places(below, there)
         case _:
-            return statement
+            return
+
+
+@dataclass(frozen=True, slots=True)
+class _Restating:
+    renames: Mapping[Path, Mapping[str, str]]
+    exact: frozenset[Path]
+
+    def statement(self, statement: Statement, at: Path) -> Statement:
+        """*statement* with renamed lists by key and position, exact places exact."""
+        found = self.inside(statement, at)
+        if at in self.exact and isinstance(found, Fields | Choice):
+            return cast("Statement", exactly(found))
+        return found
+
+    def inside(self, statement: Statement, at: Path) -> Statement:
+        match statement:
+            case Pin(value=value):
+                return replace(statement, value=self.statement(value, at))
+            case Choice(readings=readings):
+                return replace(
+                    statement,
+                    readings=tuple((n, self.statement(r, at)) for n, r in readings),
+                )
+            case Fields(stated=stated):
+                return replace(
+                    statement,
+                    stated=tuple(
+                        replace(
+                            e,
+                            value=self.statement(
+                                e.value, at.child(_last(e.value.path))
+                            ),
+                        )
+                        if isinstance(e, Stated) and not isinstance(e.value, Refused)
+                        else e
+                        for e in stated
+                    ),
+                )
+            case Exact(node=node, items=items):
+                return self.items(statement, at, node, items)
+            case _:
+                return statement
+
+    def items(
+        self, statement: Exact, at: Path, node: List, items: Sequence[Statement]
+    ) -> Statement:
+        list_at = Place(at, node, None)
+        keys = [key_of(list_at, unparse(item), UNSCOPED) for item in items]
+        done = tuple(
+            self.statement(item, at.child(AtStep(j) if k is None else ItemStep(k)))
+            for j, (item, k) in enumerate(zip(items, keys, strict=True))
+        )
+        former = self.renames.get(at)
+        if former is None or None in keys:
+            return replace(statement, items=done)
+        return _by_key(
+            list_at, done, [key_text(k) for k in keys if k is not None], former
+        )
 
 
 def _by_key(
@@ -1126,7 +1177,9 @@ def compose_levels(
 
 
 def _provenance(
-    root: Object, levels: Sequence[Parsed], document: Json
+    root: Object,
+    levels: Sequence[Parsed],
+    document: Json,
 ) -> dict[Path, int]:
     last = _last_complete(levels)
     owner: dict[Path, int] = {}
