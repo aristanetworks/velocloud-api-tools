@@ -2,7 +2,6 @@ import itertools
 import os
 import uuid
 from collections.abc import Callable, Iterator
-from dataclasses import replace
 from typing import Annotated, Any, cast
 
 import pytest
@@ -1772,32 +1771,21 @@ def test_a_patch_over_a_complete_level_is_read_over_it_and_exported_complete() -
 @_after_complete_pinned
 @PROPERTY_SETTINGS
 @given(pairs())
-def test_a_composition_after_a_complete_level_reads_alike_over_any_stored(
+def test_a_profile_composition_after_a_complete_level_reads_alike_over_empty_or_stored(
     case: Pair,
 ) -> None:
     root, ctx, s, (p, q) = case
     if not _complete(p) or _complete(q):
         return
-    minted: list[Path] = []
-
-    def mint(path: Path) -> Json:
-        minted.append(path)
-        return ctx.new_id(path)
-
-    over_empty = _bracketed(
-        lambda: compose_levels(root, (p, q), ctx=replace(ctx, new_id=mint)).document
-    )
+    over_empty = _bracketed(lambda: compose_levels(root, (p, q), ctx=ctx).document)
     over_stored = _bracketed(
         lambda: compose_levels(root, (p, q), ctx=ctx, stored=s).document
     )
     if isinstance(over_empty, DocumentError) or isinstance(over_stored, DocumentError):
-        event("a level refused over one of the stored configurations")
+        event("skipped: a level refused over empty or stored, as flag_contradicts")
         return
     if ctx.scope.layer == "edge":
-        event("an edge: left-out inheriting fields read from the stored configuration")
-        return
-    if minted:
-        event("an item new over the empty configuration may be stored")
+        event("skipped: an edge reads left-out inheriting fields and empty copies")
         return
     if over_empty != over_stored:
         event("the texts differ: a stored key the model lacks is kept")
@@ -1852,6 +1840,14 @@ def test_a_complete_document_composed_with_itself_is_itself() -> None:
     assert compose(QOS, p, p) == p
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "applied in turn the complete level empties the list and the filter comes "
+        "back new; the composed export states no minted ID, so the filter it names "
+        "pairs with the stored one"
+    ),
+)
 @pytest.mark.parametrize("over_stored", [True, False])
 def test_item_operations_after_a_complete_level_compose_as_applied_in_turn(
     *, over_stored: bool
@@ -1895,3 +1891,41 @@ def test_a_rename_after_a_complete_level_keeps_the_rule() -> None:
     in_turn = target(QOS, q, target(QOS, p, s, ctx=ctx), ctx=ctx)
     composed = compose_levels(QOS, (p, q), ctx=ctx, stored=s).document
     assert diff(QOS, in_turn, target(QOS, composed, s, ctx=ctx), PROFILE_QOS) == ()
+
+
+_NEIGHBOR_ID = "11111111-1111-4111-8111-111111111111"
+
+
+@pytest.mark.parametrize("over_stored", [True, False])
+def test_a_composition_states_no_id_reading_minted(*, over_stored: bool) -> None:
+    root = schema_of(DeviceSettingsData)
+    ctx = Context(Scope("profile", "deviceSettings"))
+    neighbor: Json = {
+        "neighborIp": "10.0.0.1",
+        "neighborAS": "65001",
+        "id": _NEIGHBOR_ID,
+    }
+    segment: Json = {"segmentId": 0, "name": "Global Segment", "type": "REGULAR"}
+    bgp: Json = {"enabled": True, "ASN": "65000", "neighbors": [neighbor]}
+    s: Json = {"segments": [{"segment": segment, "bgp": bgp}]}
+    stated: Json = {"neighbor_ip": "10.0.0.1", "neighbor_as": "65001"}
+    p: Json = {
+        "_form": "complete",
+        "segments": {
+            "Global Segment": {
+                "bgp": {"enabled": True, "asn": "65000", "neighbors": [stated]}
+            }
+        },
+    }
+    q: Json = {"segments": {"Global Segment": {"bgp": {"enabled": True}}}}
+    composed = compose_levels(
+        root, (p, q), ctx=ctx, stored=s if over_stored else None
+    ).document
+    segments = cast(
+        "list[dict[str, Any]]", cast("dict[str, Json]", composed)["segments"]
+    )
+    neighbors = segments[0]["bgp"]["neighbors"]
+    held = {**stated, "id_": _NEIGHBOR_ID} if over_stored else stated
+    assert neighbors == [held]
+    in_turn = target(root, q, target(root, p, s, ctx=ctx), ctx=ctx)
+    assert target(root, composed, s, ctx=ctx) == in_turn

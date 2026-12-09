@@ -25,9 +25,11 @@ from pyvelo.engine.json import (
     Json,
     copy_json,
     is_dict,
+    is_list,
     same_json,
 )
 from pyvelo.engine.normalize import (
+    is_new_item_id,
     own_order,
 )
 from pyvelo.engine.pairing import (
@@ -75,6 +77,7 @@ from pyvelo.engine.places import (
     field_place,
     item_place,
     kind_change,
+    object_children,
     root_place,
 )
 from pyvelo.engine.places import variant as place_variant
@@ -948,10 +951,44 @@ def _levels(root: Object, levels: Sequence[Parsed], ctx: Context, stored: Json) 
     later = [i for i in range(last + 1, len(levels)) if levels[i].body.stated]
     if not later:
         return unparse(levels[last])
+    minted: list[Json] = []
+
+    def mint(path: Path) -> Json:
+        made = ctx.new_id(path)
+        minted.append(made)
+        return made
+
+    reading = replace(ctx, new_id=mint)
     value = stored
     for index in (last, *later):
-        value = _read_level(root, levels[index], value, ctx, index)
+        value = _read_level(root, levels[index], value, reading, index)
+    value = _unminted(root_place(root), value, minted)
     return named(root, value, ctx.scope, names=ctx.names)
+
+
+def _unminted(place: Place, value: Json, minted: Sequence[Json]) -> Json:
+    """*value* without the new item IDs reading minted."""
+    chosen = place_variant(place, value)
+    node = None if chosen is None else chosen.node
+    if isinstance(node, Object) and is_dict(value):
+        out: dict[str, Json] = {}
+        for key, child in object_children(cast("Place", chosen), value):
+            held = value[key]
+            if child.field is None or not is_new_item_id(child.field):
+                out[key] = _unminted(child, held, minted)
+            elif held not in minted:
+                out[key] = held
+        return out
+    if isinstance(node, List) and is_list(value):
+        at = cast("Place", chosen)
+        return [
+            _unminted(item_place(at, AtStep(j)), item, minted)
+            for j, item in enumerate(value)
+        ]
+    if isinstance(node, Map) and is_dict(value):
+        at = cast("Place", chosen)
+        return {k: _unminted(entry_place(at, k), v, minted) for k, v in value.items()}
+    return value
 
 
 def _read_level(
