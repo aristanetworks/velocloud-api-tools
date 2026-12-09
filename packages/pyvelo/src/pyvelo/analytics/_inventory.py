@@ -18,6 +18,12 @@ from pyvelo.analytics.identity import (
     EDGE_NAME,
     ENTERPRISE_ID,
     ENTITY_KEYS,
+    INTERFACE,
+    ISP,
+    LINK_ID,
+    LINK_LOGICAL_ID,
+    LINK_NAME,
+    link_name,
 )
 from pyvelo.analytics.meta import ColumnMeta
 
@@ -28,7 +34,7 @@ if TYPE_CHECKING:
 
     from pyvelo.analytics.frame import MetricFrame
     from pyvelo.analytics.meta import Source
-    from pyvelo.client.schemas.edge import Site
+    from pyvelo.client.schemas.edge import EdgeLink, Site
     from pyvelo.client.schemas.enterprise import GetEnterpriseEdgesItem
 
 TIME_ZONE_OMITTED: Final = "time_zone omitted: install pyvelo[tz]"
@@ -188,4 +194,92 @@ def edges_frame(
         as_of=as_of,
         source=source,
         warnings=[] if with_tz else [TIME_ZONE_OMITTED],
+    )
+
+
+LINK_COLUMNS: Final[Sequence[Col]] = (
+    ENTERPRISE_ID,
+    EDGE_ID,
+    EDGE_NAME,
+    EDGE_LOGICAL_ID,
+    LINK_ID,
+    LINK_NAME,
+    LINK_LOGICAL_ID,
+    INTERFACE,
+    ISP,
+    _attr("link_state", pl.Utf8, "The link's connection state."),
+    _attr("link_mode", pl.Utf8, "The link's mode: active, backup or hot standby."),
+    _attr("link_type", pl.Utf8, "The side of the network the link is on."),
+    _attr("last_active", _UTC, "When the link was last active."),
+)
+
+
+def _link_row(
+    item: GetEnterpriseEdgesItem, link: EdgeLink, analytics_id: int | None
+) -> dict[str, object]:
+    link_id, isp = plain(link.id_), plain(link.isp)
+    return {
+        "enterprise_id": row_enterprise_id(plain(item.enterprise_id), analytics_id),
+        "edge_id": plain(item.id_),
+        "edge_name": plain(item.name),
+        "edge_logical_id": plain(item.logical_id),
+        "link_id": link_id,
+        "link_name": link_name(
+            _text(plain(link.display_name)),
+            _text(isp),
+            link_id if isinstance(link_id, int) else None,
+        ),
+        "link_logical_id": plain(link.logical_id),
+        "interface": plain(link.interface),
+        "isp": isp,
+        "link_state": plain(link.state),
+        "link_mode": plain(link.link_mode),
+        "link_type": plain(link.network_side),
+        "last_active": plain(link.last_active),
+    }
+
+
+def _text(value: object) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def link_rows(
+    item: GetEnterpriseEdgesItem, analytics_id: int | None
+) -> tuple[list[dict[str, object]], list[str]]:
+    """The link rows of one edge, and a warning for each link dropped for no ID."""
+    links = item.links
+    if links is MISSING or links is None:
+        return [], []
+    rows: list[dict[str, object]] = []
+    warnings: list[str] = []
+    for link in links:
+        if plain(link.id_) is None:
+            warnings.append(f"link without id on edge {plain(item.id_)} dropped")
+        else:
+            rows.append(_link_row(item, link, analytics_id))
+    return rows, warnings
+
+
+def links_frame(
+    rows: Sequence[dict[str, object]],
+    *,
+    analytics_id: int | None,
+    as_of: datetime,
+    source: Source,
+    warnings: Sequence[str] = (),
+) -> MetricFrame:
+    """The link snapshot of *rows*."""
+    return declared_frame(
+        rows,
+        LINK_COLUMNS,
+        kind="snapshot",
+        entity="link",
+        grain=list(ENTITY_KEYS["link"]),
+        enterprise_id=frame_enterprise_id(
+            analytics_id,
+            [i for r in rows if isinstance(i := r["enterprise_id"], int)],
+        ),
+        as_of=as_of,
+        source=source,
+        warnings=list(warnings),
     )

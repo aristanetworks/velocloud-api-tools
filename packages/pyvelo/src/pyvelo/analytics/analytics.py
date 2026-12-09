@@ -38,7 +38,12 @@ from pyvelo.analytics._health import (
     get_edge_health_series as _health_series,
 )
 from pyvelo.analytics._helpers import get_field, items_to_frame
-from pyvelo.analytics._inventory import edges_frame, snapshot_time
+from pyvelo.analytics._inventory import (
+    edges_frame,
+    link_rows,
+    links_frame,
+    snapshot_time,
+)
 from pyvelo.analytics._link import get_aggregate_link_metrics as _aggregate_link_metrics
 from pyvelo.analytics._series import (
     denormalize_flat_series,
@@ -1051,6 +1056,42 @@ class Analytics:
             items = [i for i in items if i.service_state in service_state]
         return edges_frame(
             items, analytics_id=self._enterprise_id, as_of=as_of, source=source
+        )
+
+    async def collect_links(
+        self, *, edge_ids: list[int] | None = None, max_items: int = 10_000
+    ) -> MetricFrame:
+        """One row per WAN link; one VCO call per page of 200 edges."""
+        source = Source(
+            method="collect_links",
+            params=source_params(edge_ids=edge_ids, max_items=max_items),
+        )
+        request = GetEnterpriseEdges(
+            enterprise_id=(
+                self._enterprise_id if self._enterprise_id is not None else MISSING
+            ),
+            with_=[GetEdgesWith.LINKS],
+            edge_ids=edge_ids or MISSING,
+        )
+        as_of = snapshot_time()
+        pages = self._client.portal_paginated(
+            "enterprise/getEnterpriseEdges", request, GetEnterpriseEdgesItem
+        )
+        rows: list[dict[str, object]] = []
+        warnings: list[str] = []
+        async for page in pages:
+            for item in page:
+                item_rows, item_warnings = link_rows(item, self._enterprise_id)
+                rows.extend(item_rows)
+                warnings.extend(item_warnings)
+            if len(rows) >= max_items:
+                break
+        return links_frame(
+            rows[:max_items],
+            analytics_id=self._enterprise_id,
+            as_of=as_of,
+            source=source,
+            warnings=warnings,
         )
 
     # -----------------------------------------------------------------------
