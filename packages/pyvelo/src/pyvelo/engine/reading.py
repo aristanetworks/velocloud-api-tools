@@ -1542,7 +1542,9 @@ class Reader:
             return self.null(slot, stmt, pinned=pinned)
         inherits = layers.inherits_here(named, self.scope)
         if inherits and layers.inherit_removes(named):
-            _refuse_flag_off_beside_values(slot.here, named, stmt)
+            removed = _removed_by_flag_off(slot, stmt, pinned=pinned)
+            if removed is not None:
+                return removed
         if inherits and (
             is_exact(stmt)
             or (
@@ -3056,6 +3058,31 @@ def _refuse_flag_off_beside_values(here: Place, named: Field, stmt: Statement) -
             "flag_contradicts",
             {"why": FLAG_OFF_BESIDE_VALUES},
         )
+
+
+def _removed_by_flag_off(
+    slot: _Slot, stmt: Statement, *, pinned: bool
+) -> _Outcome | None:
+    """What a flag stated off alone leaves of a copy that inherits by its absence."""
+    named = slot.named
+    _refuse_flag_off_beside_values(slot.here, named, stmt)
+    if not _flag_off_alone(named, stmt):
+        return None
+    if layers.runs_local(named, slot.old):
+        return layers.inherit(named, slot.old, slot.profile)
+    if isinstance(slot.old, Absent):
+        return ABSENT if pinned else _KEEP
+    return None
+
+
+def _flag_off_alone(named: Field, stmt: Statement) -> bool:
+    key = layers.flag_key(named)
+    return (
+        key is not None
+        and isinstance(stmt, Fields)
+        and _states_flag(named, stmt, key, true=False)
+        and all(e.field.wire == key for e in stmt.stated if isinstance(e, Stated))
+    )
 
 
 def _takes_over(named: Field, stmt: Statement) -> bool:

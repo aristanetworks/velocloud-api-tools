@@ -648,6 +648,34 @@ def test_values_stated_with_the_flag_off_are_refused(
     assert "state the field as null to inherit" in str(raised.value.data["why"])
 
 
+@pytest.mark.parametrize("form", [None, "complete"])
+def test_the_flag_off_alone_hands_a_local_lan_visibility_back_by_removing_it(
+    form: str | None,
+) -> None:
+    held: Json = {"mode": "MAC", "override": True}
+    stored = _ds(lan={"visibility": held})
+    doc: Json = {"lan": {"visibility": {"override": False}}}
+    if form is not None:
+        doc = {"_form": form, **cast("dict[str, Json]", named(DS, stored, EDGE)), **doc}
+    edits, _ = _read(stored, doc, VISIBILITY_PROFILE)
+    assert edits == (Set(_at("lan", "visibility"), held, ABSENT),)
+
+
+@pytest.mark.parametrize("form", [None, "complete"])
+@pytest.mark.parametrize(
+    "held", [{"visibility": {"mode": "MAC", "override": False}}, {}]
+)
+def test_the_flag_off_alone_over_an_inheriting_lan_visibility_is_no_change(
+    held: Json, form: str | None
+) -> None:
+    stored = _ds(lan=held)
+    doc: Json = {"lan": {"visibility": {"override": False}}}
+    if form is not None:
+        doc = {"_form": form, **cast("dict[str, Json]", named(DS, stored, EDGE)), **doc}
+    edits, _ = _read(stored, doc, VISIBILITY_PROFILE)
+    assert edits == ()
+
+
 EDGE_DIRECT_STORED: Final = _ds(
     segments=[_seg(edgeDirect={"enabled": True, "override": False})]
 )
