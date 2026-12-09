@@ -424,7 +424,7 @@ OWNERS: Mapping[type, str] = {
     BelongsTo: "pyvelo.engine.reading",
     AddedHolds: "pyvelo.engine.reading",
     ProfileItemsReturn: "pyvelo.engine.reading",
-    EmptyOmitted: "pyvelo.engine.reading",
+    EmptyOmitted: "pyvelo.engine.normalize",
     ProfileRefreshes: "pyvelo.engine.reading",
     Layering: "pyvelo.engine.layers",
     CopiedToEdge: "pyvelo.engine.layers",

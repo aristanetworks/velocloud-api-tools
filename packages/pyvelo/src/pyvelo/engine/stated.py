@@ -26,7 +26,7 @@ from pyvelo.engine.json import (
     same_json,
 )
 from pyvelo.engine.names import NameLookup
-from pyvelo.engine.normalize import default_of, is_owned
+from pyvelo.engine.normalize import default_of, is_owned, omits_empty
 from pyvelo.engine.owned import Owns, covers
 from pyvelo.engine.pairing import (
     ListKeys,
@@ -338,8 +338,6 @@ class StatedPlaces:
     def _set(self, path: Path, before: Value, after: Value) -> bool:
         gone = isinstance(before, Absent) or isinstance(after, Absent)
         if gone and path in self.removed:
-            return True
-        if isinstance(after, Absent) and is_list(before) and path in self.lists:
             return True
         if is_dict(before) or not is_dict(after):
             return False
@@ -741,6 +739,8 @@ class _Walk:
 
     def list_value(self, at: Place, exact: Exact, held: Value) -> None:
         self.list_values.add(at.path)
+        if not exact.items and at.field is not None and omits_empty(at.field):
+            self.emptied.add(at.path)
         stored = held if is_list(held) else []
         given = [unparse(item) for item in exact.items]
         if not _by_index(at, stored, given, self.scope):

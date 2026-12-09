@@ -9,7 +9,6 @@ from pyvelo.engine.annotations import (
     DEAD_FIELD,
     AddedHolds,
     BelongsTo,
-    EmptyOmitted,
     Generated,
     ProfileItemsReturn,
     ProfileRefreshes,
@@ -71,6 +70,7 @@ from pyvelo.engine.normalize import (
     is_new_item_id,
     is_owned,
     new_item_id_field,
+    omits_empty,
     own_order,
     written_form,
 )
@@ -1363,7 +1363,7 @@ class Reader:
                     "profile_item_returns",
                     {"why": PROFILE_ITEM_RETURNS},
                 )
-        if not outcome and named.annotation(EmptyOmitted) is not None:
+        if not outcome and omits_empty(named):
             return ABSENT
         return outcome
 
@@ -1966,7 +1966,7 @@ class Reader:
         return layers.holds_as(slot.here, slot.old, held, self.scope)
 
     def runs_as(self, slot: _Slot, new: Json) -> bool:
-        if new == [] and slot.named.annotation(EmptyOmitted) is not None:
+        if new == [] and omits_empty(slot.named):
             runs = layers.runs_with(slot.named, slot.old, slot.profile, self.scope)
             if isinstance(runs, Absent):
                 return True

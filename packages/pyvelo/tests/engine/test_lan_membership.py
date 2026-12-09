@@ -407,3 +407,11 @@ def test_c2_a_profile_port_taken_over_by_a_vlan_list_is_held() -> None:
     edits = plan_edits(DS, stored, reading, EDGE)
     assert edits
     assert stated(DS, doc, stored, EDGE).unheld(edits) == []
+
+
+def test_c2_a_non_empty_port_list_written_absent_is_not_held() -> None:
+    stored = _edge(ports=[_own("GE1", 1)])
+    doc: Json = {"lan": {"interfaces": [_port("GE1", 2)]}}
+    ports = Path((FieldStep("lan"), FieldStep("interfaces")))
+    edit = Set(ports, before=[_own("GE1", 1)], after=ABSENT)
+    assert stated(DS, doc, stored, EDGE).unheld([edit]) == [edit]

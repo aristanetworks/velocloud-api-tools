@@ -9,6 +9,7 @@ from pyvelo.engine.annotations import (
     Dead,
     Default,
     DerivedFrom,
+    EmptyOmitted,
     Equivalent,
     FixedOnceStored,
     NewItemId,
@@ -568,3 +569,8 @@ def holds_default(place: Place, value: Json, scope: Scope) -> bool:
 
 def normalize(root: Object, value: Json, scope: Scope) -> Json:
     return _walk(root_place(root), value, scope)
+
+
+def omits_empty(named: Field) -> bool:
+    """Whether *named*, left empty on an edge, is written absent."""
+    return named.annotation(EmptyOmitted) is not None
