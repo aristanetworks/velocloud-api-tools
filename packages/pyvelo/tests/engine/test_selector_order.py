@@ -1,5 +1,5 @@
 from collections.abc import Mapping
-from typing import Any, Final
+from typing import Any, Final, cast
 
 import ui_bases
 from pyvelo.engine.configuration import Unit, plan_configuration
@@ -354,12 +354,18 @@ def test_a_loopback_and_the_neighbour_naming_it_go_in_one_write() -> None:
 def test_an_edge_given_a_port_of_its_family_is_one_write() -> None:
     stored = _edge()
     held: list[Raw] = stored["deviceSettings"]["routedInterfaces"]
+    held[:] = [row for row in held if row["name"] != "GE4"]
     rows = [{"name": row["name"]} for row in held]
-    rows[0]["description"] = "given"
+    rows.insert(1, {"name": "GE4"})
     plan = _plan(
         stored=stored, documents={"deviceSettings": {"routedInterfaces": rows}}
     )
     assert _rounds(plan) == [["deviceSettings"]]
+    (step,) = [s for each in plan.rounds for s in each if isinstance(s, ModuleStep)]
+    assert isinstance(step.data, dict)
+    written = cast("list[Raw]", step.data["routedInterfaces"])
+    assert [row["name"] for row in written] == [row["name"] for row in rows]
+    assert written[0] == held[0]
 
 
 def _profile_with(
