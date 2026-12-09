@@ -30,7 +30,13 @@ from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict, is_list
 from pyvelo.engine.owned import Owns
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope, root_place
-from pyvelo.engine.records import Context, DocumentError, ItemNames
+from pyvelo.engine.records import (
+    Context,
+    Document,
+    DocumentError,
+    ItemNames,
+    Levels,
+)
 from pyvelo.engine.repairs import Repair, repair_document, stored_repairs
 from pyvelo.engine.requires import StoredRows
 from pyvelo.engine.roles import (
@@ -51,7 +57,7 @@ from pyvelo.engine.segments import (
     inherited_segments,
     shared_segments,
 )
-from pyvelo.engine.stated import StatedPlaces, stated
+from pyvelo.engine.stated import stated
 from pyvelo.engine.validate import (
     Sets,
     composed_violations,
@@ -261,7 +267,7 @@ class _Planning:
     kind: Literal["edge", "profile"]
     configuration_id: int
     units: Mapping[str, Unit]
-    documents: Mapping[str, Json]
+    documents: Mapping[str, Document]
     facts: Facts
     ctx: Context
     profile: Mapping[str, Json]
@@ -279,7 +285,8 @@ class _Planning:
     )
 
     def ctx_of(self, module: str) -> Context:
-        held = self.profile.get(module, ABSENT) if self.kind == "edge" else ABSENT
+        lacking: Value = {} if self.loaded else ABSENT
+        held = self.profile.get(module, lacking) if self.kind == "edge" else ABSENT
         model = self.facts.models.get(self.configuration_id)
         held = edge_profile(module, held, model)
         items = self.ctx.items
@@ -380,15 +387,15 @@ class _Planning:
         if payload == self.bases.get(DEVICE_SETTINGS, unit.raw):
             return []
         ran = self.runs(payload)
-        places: StatedPlaces | None = None
+        places: _Stated | None = None
         edits: list[Edit] = []
         for item, path, have, want, refusal in _slave_flags(payload, ran):
             if places is None:
-                places = stated(
+                places = _stated(
                     _root(DEVICE_SETTINGS),
                     self.documents.get(DEVICE_SETTINGS, {}),
                     unit.raw,
-                    Scope(self.kind, DEVICE_SETTINGS),
+                    self.ctx_of(DEVICE_SETTINGS),
                 )
             if path in places.places or (
                 item in places.new_items and not isinstance(have, Absent)
@@ -425,13 +432,9 @@ class _Planning:
         if document is None:
             return found
         if module not in named:
-            places = stated(
-                _root(module),
-                document,
-                self.units[module].raw,
-                Scope(self.kind, module),
-            )
-            named[module] = places.places | places.created | places.selecting
+            named[module] = _stated(
+                _root(module), document, self.units[module].raw, self.ctx_of(module)
+            ).named
         depth = len(found.path.steps)
         if any(p.steps[:depth] == found.path.steps for p in named[module]):
             return replace(found, severity="refusal")
@@ -459,6 +462,32 @@ class _Planning:
         fix = repair_document(root, found, ctx=ctx, stored=payload)
         reading = read_document(root, fix, payload, ctx=ctx)
         return list(plan_edits(root, payload, reading, ctx.scope))
+
+
+@dataclass(frozen=True, slots=True)
+class _Stated:
+    places: frozenset[Path]
+    new_items: frozenset[Path]
+    named: frozenset[Path]
+
+
+def _stated(root: Object, document: Document, raw: Json, ctx: Context) -> _Stated:
+    """The places *document* states, each level's over what it is read over."""
+    places: set[Path] = set()
+    new_items: set[Path] = set()
+    named: set[Path] = set()
+    levels = document.levels if isinstance(document, Levels) else (document,)
+    for at, level in enumerate(levels):
+        found = stated(root, level, raw, ctx.scope)
+        places |= found.places
+        new_items |= found.new_items
+        named |= found.places | found.created | found.selecting
+        if at + 1 < len(levels):
+            try:
+                raw = read_document(root, level, raw, ctx=ctx).value
+            except DocumentError:
+                break
+    return _Stated(frozenset(places), frozenset(new_items), frozenset(named))
 
 
 type _Derived = tuple[Path, Path, Value, Value, Finding]
@@ -789,7 +818,7 @@ def prepare_configuration(  # noqa: PLR0913, PLR0917 (the units, their documents
     kind: Literal["edge", "profile"],
     configuration_id: int,
     units: Mapping[str, Unit],
-    documents: Mapping[str, Json],
+    documents: Mapping[str, Document],
     facts: Facts,
     ctx: Context,
     *,

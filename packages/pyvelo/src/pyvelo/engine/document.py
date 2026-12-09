@@ -49,6 +49,7 @@ from pyvelo.engine.records import (
     Context,
     DocumentError,
     DocumentRule,
+    Levels,
     Note,
     NoteRule,
     Reading,
@@ -83,6 +84,7 @@ __all__ = [
     "parse_owned",
     "plan_edits",
     "read_document",
+    "read_levels",
     "target",
     "turn_on_flags",
     "under",
@@ -116,6 +118,31 @@ def read_document(  # noqa: PLR0913 (the reading's inputs, as target takes them)
     if reading.value is not stored:
         check_valid(root, reading.value, stored, ctx.scope)
     return reading
+
+
+def read_levels(
+    root: Object, levels: Levels, stored: Json, *, ctx: Context = NO_CONTEXT
+) -> Reading:
+    """Each level read over what the one before it gives; a refusal names its level."""
+    value = stored
+    notes: dict[Note, None] = {}
+    pins: dict[Path, None] = {}
+    for index, level in enumerate(levels.levels):
+        try:
+            reading = read_document(root, level, value, ctx=ctx)
+        except DocumentError as error:
+            raise DocumentError(
+                error.path, error.rule, {**error.data, "level": index}
+            ) from None
+        value = reading.value
+        notes.update(dict.fromkeys(reading.notes))
+        pins.update(dict.fromkeys(reading.pins))
+    held = tuple(
+        pin
+        for pin in pins
+        if not isinstance(value_at(root, value, pin, scope=ctx.scope), Absent)
+    )
+    return Reading(value, tuple(notes), held)
 
 
 def target(  # noqa: PLR0913 (the reading's inputs)

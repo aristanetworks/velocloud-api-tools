@@ -57,7 +57,7 @@ from pyvelo.engine.configuration import (
     prepare_configuration,
     scheduled,
 )
-from pyvelo.engine.contracts import RowPlan, plan_row
+from pyvelo.engine.contracts import RowPlan, document_key, plan_row
 from pyvelo.engine.draft import Draft, UnitKey, edit
 from pyvelo.engine.facts import (
     EdgeFact,
@@ -67,7 +67,7 @@ from pyvelo.engine.findings import Finding, refusals
 from pyvelo.engine.json import ABSENT, Absent, Json, is_dict, whole
 from pyvelo.engine.owned import Owns
 from pyvelo.engine.places import Layer, Scope
-from pyvelo.engine.records import Context, DocumentError
+from pyvelo.engine.records import Context, Document, DocumentError
 from pyvelo.engine.requires import StoredRows
 from pyvelo.engine.roles import HubKind, Role, RoleKey, role_places
 from pyvelo.engine.schedule import Plan
@@ -248,7 +248,7 @@ def _served(
 
 def _settings_row(  # noqa: PLR0913 (the document, what it is read against, how it is read)
     unit: Unit | None,
-    document: Json | None,
+    document: Document | None,
     ctx: Context,
     before: Json | None,
     facts: Facts,
@@ -398,7 +398,9 @@ async def _with_roles(client: VcoClientProtocol, loaded: Loaded) -> Loaded:
     return replace(loaded, facts=facts, roles=served.roles)
 
 
-def _planned_units(loaded: Loaded, documents: Mapping[str, Json]) -> dict[str, Unit]:
+def _planned_units(
+    loaded: Loaded, documents: Mapping[str, Document]
+) -> dict[str, Unit]:
     units = dict(loaded.units)
     for name in documents:
         if name not in units and name in MODULE_ROOTS:
@@ -412,14 +414,14 @@ def _profile_raw(loaded: Loaded) -> dict[str, Json] | None:
 
 
 def _settings_key(
-    documents: Mapping[str, Json],
+    documents: Mapping[str, Document],
     before: Mapping[str, Json] | None,
     resets: Mapping[str, Owns] | None,
     *,
     enforce: bool,
 ) -> Json:
     return [
-        documents.get("deviceSettings"),
+        document_key(documents.get("deviceSettings")),
         (before or {}).get("deviceSettings"),
         [str(r) for r in (resets or {}).get("deviceSettings", ())],
         enforce,
@@ -429,7 +431,7 @@ def _settings_key(
 def _settings_read(  # noqa: PLR0913 (the documents and how they are read)
     loaded: Loaded,
     units: Mapping[str, Unit],
-    documents: Mapping[str, Json],
+    documents: Mapping[str, Document],
     before: Mapping[str, Json] | None,
     resets: Mapping[str, Owns] | None,
     *,
@@ -462,7 +464,7 @@ def _settings_read(  # noqa: PLR0913 (the documents and how they are read)
 async def with_documents(  # noqa: PLR0913 (the documents and how they are read)
     client: VcoClientProtocol,
     loaded: Loaded,
-    documents: Mapping[str, Json],
+    documents: Mapping[str, Document],
     *,
     before: Mapping[str, Json] | None = None,
     resets: Mapping[str, Owns] | None = None,
@@ -505,7 +507,7 @@ async def with_documents(  # noqa: PLR0913 (the documents and how they are read)
 
 def plan_loaded(  # noqa: PLR0913 (a public operation: each argument is an option of the plan)
     loaded: Loaded,
-    documents: Mapping[str, Json],
+    documents: Mapping[str, Document],
     *,
     before: Mapping[str, Json] | None = None,
     in_use: Literal["refuse", "warn"] = "refuse",
