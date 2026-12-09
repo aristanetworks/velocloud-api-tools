@@ -343,3 +343,39 @@ def test_a_written_vlan_list_keeps_its_order_and_appends_new_ports() -> None:
     stored = _edge(networks, ports=[_own("GE3", 2)])
     saved = _saved(stored, {"lan": {"interfaces": {"GE3": {"vlanIds": [1]}}}}, profile)
     assert _members(saved) == {1: ["GE2", "GE1", "GE3"], 2: []}
+
+
+def _disagreeing(stored: Any, profile: Any) -> list[Json]:
+    return [
+        cast("dict[str, Json]", r.reason)["interfaces"]
+        for r in stored_repairs(DS, stored, EDGE, profile=profile)
+        if r.kind == "membership_disagrees"
+    ]
+
+
+def _disabled_ge2() -> Any:
+    profile = _profile()
+    profile["lan"]["interfaces"][1]["disabled"] = True
+    return profile
+
+
+def test_a_disabled_port_is_on_no_vlan_list() -> None:
+    profile = _disabled_ge2()
+    stored = _edge([_network(1, "Corporate", "GE1"), _network(2, "Guest")])
+    assert _disagreeing(stored, profile) == []
+    saved = _saved(
+        stored, {"lan": {"interfaces": [_port("GE2", 2, disabled=True)]}}, profile
+    )
+    assert _ports(saved) == [_own("GE2", 2, disabled=True)]
+    assert _members(saved) == {1: ["GE1"], 2: []}
+    assert _disagreeing(saved, profile) == []
+
+
+def test_a_vlan_list_naming_a_disabled_port_is_refused() -> None:
+    stored = _edge([_network(1, "Corporate", "GE1"), _network(2, "Guest")])
+    with pytest.raises(DocumentError) as raised:
+        _saved(stored, _vlans(Guest=["GE2"]), _disabled_ge2())
+    assert raised.value.rule == "membership_disagrees"
+    data = raised.value.data
+    assert (data["port"], data["vlan"]) == ("GE2", 2)
+    assert "disabled" in cast("str", data["why"])

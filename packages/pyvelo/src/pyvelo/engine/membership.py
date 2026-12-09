@@ -76,13 +76,27 @@ def _row_object(rows: Declared, row: dict[str, Json]) -> Object | None:
     )
 
 
-def _held_groups(rows: Declared, row: dict[str, Json], scope: Scope) -> list[Json]:
+def _counts(rows: Declared, row: dict[str, Json], scope: Scope) -> Field | None:
     obj = _row_object(rows, row)
     named = None if obj is None else obj.by_wire_or_key.get(rows.declared.by)
     if obj is None or named is None or not field_used(named, (obj, row), (), scope):
-        return []
-    held = named.held_value(row)
+        return None
+    return named
+
+
+def _held_groups(rows: Declared, row: dict[str, Json], scope: Scope) -> list[Json]:
+    named = _counts(rows, row, scope)
+    held = ABSENT if named is None else named.held_value(row)
     return list(held) if is_list(held) else []
+
+
+def _off(port: str, group: Json) -> str:
+    return (
+        f"{port} is disabled, and a disabled port is on no VLAN's interface list "
+        f"while its vlanIds stay as they are, so naming it on VLAN {group}'s list "
+        f"would leave the list and the port disagreeing; change {port}'s vlanIds "
+        "instead, or enable it"
+    )
 
 
 def _pairs(rows: Declared, running_rows: Rows, scope: Scope) -> set[Pair]:
@@ -300,6 +314,13 @@ class _Write:
                 )
             if row is None:
                 continue
+            if _counts(self.rows, row, self.scope) is None:
+                group = min((g for n, g in (*added, *gone) if n == name), key=str)
+                at_port = self.here.path.child(FieldStep(self.rows.rows.wire))
+                reason: Json = {"port": name, "vlan": group, "why": _off(name, group)}
+                raise DocumentError(
+                    at_port.child(ItemStep(name)), "membership_disagrees", reason
+                )
             held_groups = row.get(by)
             listed: list[Json] = list(held_groups) if is_list(held_groups) else []
             kept = [g for g in listed if (name, g) not in gone]
