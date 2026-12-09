@@ -1395,6 +1395,7 @@ class FirewallIdpsMetricsItem(VcoModel):
     signature_id: int | MISSING = MISSING
     signature_category: str | MISSING = MISSING
     threat_impact: str | MISSING = MISSING
+    edge_logical_id: str | MISSING = MISSING
 
 
 # ---------------------------------------------------------------------------
@@ -1450,6 +1451,7 @@ class FirewallMaliciousIpMetricsItem(VcoModel):
     threats_count: int | MISSING = MISSING
     monitored_threats_count: int | MISSING = MISSING
     blocked_threats_count: int | MISSING = MISSING
+    edge_logical_id: str | MISSING = MISSING
 
 
 # ---------------------------------------------------------------------------
@@ -1477,6 +1479,7 @@ class FirewallUrlCategoryMetricsItem(VcoModel):
     urls_blocked_count: int | MISSING = MISSING
     urls_monitored_count: int | MISSING = MISSING
     urls_allowed_count: int | MISSING = MISSING
+    edge_logical_id: str | MISSING = MISSING
 
 
 # ---------------------------------------------------------------------------
@@ -1507,6 +1510,7 @@ class FirewallUrlReputationMetricsItem(VcoModel):
     urls_blocked_count: int | MISSING = MISSING
     urls_monitored_count: int | MISSING = MISSING
     urls_allowed_count: int | MISSING = MISSING
+    edge_logical_id: str | MISSING = MISSING
 
 
 # ---------------------------------------------------------------------------

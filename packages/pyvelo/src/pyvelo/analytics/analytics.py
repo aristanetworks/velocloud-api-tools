@@ -113,6 +113,7 @@ from pyvelo.client.schemas.metrics import (
 from pyvelo.client.schemas.monitoring import (
     GetEnterpriseNniMetrics,
     GetEnterpriseNniSeries,
+    NniIdentifier,
 )
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
 
@@ -243,10 +244,12 @@ class Analytics:
         limit: int | None = None,
         sort: DestMetric | None = None,
         metrics: list[DestMetric] | None = None,
+        exclude_edge_hubs: bool | None = None,
     ) -> MetricFrame:
         """The enterprise's flow totals over *interval*, one row per group of *view_by*.
 
         An empty VCO result gives an empty frame.
+        *exclude_edge_hubs* leaves hub edges out.
         """
         request = GetEnterpriseFlowMetrics(
             interval=interval,
@@ -258,6 +261,9 @@ class Analytics:
             limit=limit if limit is not None else MISSING,
             sort=sort or MISSING,
             metrics=metrics or MISSING,
+            exclude_edge_hubs=(
+                exclude_edge_hubs if exclude_edge_hubs is not None else MISSING
+            ),
         )
         cols = ["name", *metric_columns(metrics or list(DestMetric))]
         try:
@@ -618,7 +624,7 @@ class Analytics:
     # Group 9: Enterprise Firewall (6 → 1)
     # -----------------------------------------------------------------------
 
-    async def get_enterprise_firewall_metrics(
+    async def get_enterprise_firewall_metrics(  # noqa: PLR0913 (one argument per VCO request field)
         self,
         interval: ApiInterval,
         type_: EnterpriseFirewallType,
@@ -626,10 +632,16 @@ class Analytics:
         *,
         limit: int | None = None,
         sort: str | None = None,
+        edge_logical_ids: list[str] | None = None,
+        filters: list[dict[str, Any]] | None = None,
+        with_: list[str] | None = None,
     ) -> MetricFrame:
         """The enterprise's firewall statistics of *type* over *interval*.
 
         *view_by* groups the rows, with the VCO method's own default when it is None.
+        *edge_logical_ids* limits the rows to those edges, *filters* narrows them, and
+        *with_* adds a column per value (``edgeLogicalId`` gives ``edge_logical_id``).
+        A type whose VCO method takes none of these refuses it.
         """
         return await _ent_fw_metrics(
             self._client,
@@ -639,6 +651,9 @@ class Analytics:
             enterprise_id=self._enterprise_id,
             limit=limit,
             sort=sort,
+            edge_logical_ids=edge_logical_ids,
+            filters=filters,
+            with_=with_,
         )
 
     # -----------------------------------------------------------------------
@@ -746,15 +761,20 @@ class Analytics:
     # Group 12: QoE (keep as-is)
     # -----------------------------------------------------------------------
 
-    async def get_edge_qoe_series(  # noqa: C901 (existing: split it when it next changes)
+    async def get_edge_qoe_series(  # noqa: C901, PLR0913 (existing: split it when it next changes)
         self,
         edge_id: int,
         interval: ApiInterval,
         *,
         max_samples: int | None = None,
         links: list[int] | None = None,
+        minutes_per_sample: int | None = None,
+        individual_scores: bool | None = None,
     ) -> MetricFrame:
         """An edge's link quality (QoE) over *interval*, one row per link and sample.
+
+        *minutes_per_sample* sets the sample width.
+        *individual_scores* asks for per-sample scores.
 
         Each row has the quality before and after per traffic type
         (``quality_before_<type>``, ``quality_after_<type>``) and the link's score per
@@ -768,6 +788,12 @@ class Analytics:
             ),
             max_samples=max_samples if max_samples is not None else MISSING,
             links=links or MISSING,
+            minutes_per_sample=(
+                minutes_per_sample if minutes_per_sample is not None else MISSING
+            ),
+            individual_scores=(
+                individual_scores if individual_scores is not None else MISSING
+            ),
         )
         result = await self._client.get_link_quality_events(request)
 
@@ -844,8 +870,13 @@ class Analytics:
         *,
         metrics: list[NniMetric] | None = None,
         limit: int | None = None,
+        sort: NniMetric | None = None,
+        nnis: list[NniIdentifier] | None = None,
     ) -> MetricFrame:
-        """The enterprise's NNI series, one row per gateway NNI and sample."""
+        """The enterprise's NNI series, one row per gateway NNI and sample.
+
+        *sort* orders the NNIs and *nnis* limits the series to those NNIs.
+        """
         request = GetEnterpriseNniSeries(
             enterprise_id=(
                 self._enterprise_id if self._enterprise_id is not None else MISSING
@@ -853,6 +884,8 @@ class Analytics:
             interval=interval,
             metrics=metrics or MISSING,
             limit=limit if limit is not None else MISSING,
+            sort=sort or MISSING,
+            nnis=nnis or MISSING,
         )
         result = await self._client.get_enterprise_nni_series(request)
 
