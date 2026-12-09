@@ -167,6 +167,7 @@ type RepairKind = Literal[
     "stale_inherited",
     "unused_route_action",
     "switched_off",
+    "port_handed_back",
     "invalid_area",
     "default_missing",
     "old_form",
@@ -720,6 +721,40 @@ def _invalid_areas(root: Object, stored: Json, scope: Scope) -> list[Repair]:
     return found
 
 
+PORTS_HANDED_BACK: Final = (("deviceSettings", "lan.interfaces"),)
+PORT_HANDED_BACK: Final = (
+    "the edge stores this switched port with its override off: it runs today, "
+    "but the next save of the edge's interface page in the UI drops it and hands "
+    "the port back to the profile; no document states the flag: re-save the port "
+    "as overridden in the UI"
+)
+
+
+def _ports_handed_back(root: Object, stored: Json, scope: Scope) -> list[Repair]:
+    found: list[Repair] = []
+
+    def at(place: Place, value: Json, trail: _Trail) -> None:
+        if not (isinstance(place.node, List) and is_list(value)):
+            return
+        keyed = _Keyed(place, value, scope)
+        for index, item in enumerate(value):
+            if not (is_dict(item) and item.get("override", True) in (False, None)):
+                continue
+            steps = (*trail, keyed.step(index))
+            path = Path(tuple(s() if callable(s) else s for s in steps))
+            found.append(
+                Repair(path, "port_handed_back", {"why": PORT_HANDED_BACK}, None)
+            )
+
+    if scope.layer != "edge":
+        return found
+    walk = _Walk(scope, None, at)
+    for module, place in PORTS_HANDED_BACK:
+        if module == scope.module:
+            walk.descend(root_place(root), stored, _pattern_steps(place), ())
+    return found
+
+
 def _runs_local(root: Object, stored: Json, wire: str, scope: Scope) -> bool:
     named = root.by_wire_or_key.get(wire)
     if named is None or not is_dict(stored) or not layers.inherits_here(named, scope):
@@ -1092,6 +1127,7 @@ def stored_repairs(  # noqa: PLR0913 (the stored module, how its names, backhaul
         *_missing_items(root, stored, scope, conditional_backhaul),
         *_numbers_as_text(root, stored, scope),
         *_invalid_areas(root, stored, scope),
+        *_ports_handed_back(root, stored, scope),
         *_defaults_added(root, stored, scope),
         *_forms_replaced(root, stored, scope),
         *(

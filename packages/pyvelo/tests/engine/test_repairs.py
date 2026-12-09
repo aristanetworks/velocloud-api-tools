@@ -668,3 +668,35 @@ def test_a_profile_segment_without_nat_is_repaired_to_an_empty_nat() -> None:
 def test_an_edge_segment_without_nat_needs_no_repair() -> None:
     held: Json = {"segments": [nat_segment(0, "Global Segment")]}
     assert nat_missing(held, EDGE_DS) == ()
+
+
+def _port(**held: Json) -> Json:
+    return {
+        "name": "GE1",
+        "type": "wired",
+        "portMode": "access",
+        "vlanIds": [1],
+        **held,
+    }
+
+
+@pytest.mark.parametrize("flag", [False, None])
+def test_a_stored_edge_port_with_its_flag_off_is_reported_with_no_fix(
+    flag: Json,
+) -> None:
+    held: Json = {"lan": {"interfaces": [_port(override=flag), _port(name="GE2")]}}
+    found = [
+        r for r in stored_repairs(DS, held, EDGE_DS) if r.kind == "port_handed_back"
+    ]
+    port = Path((FieldStep("lan"), FieldStep("interfaces"), ItemStep("GE1")))
+    assert [(r.path, r.reason, r.fix) for r in found] == [
+        (port, {"why": repairs.PORT_HANDED_BACK}, None)
+    ]
+    assert repair_document(DS, found) == {}
+
+
+def test_a_profile_port_with_its_flag_off_is_not_reported() -> None:
+    held: Json = {"lan": {"interfaces": [_port(override=False)]}}
+    profile = Scope("profile", "deviceSettings")
+    found = stored_repairs(DS, held, profile)
+    assert [r for r in found if r.kind == "port_handed_back"] == []
