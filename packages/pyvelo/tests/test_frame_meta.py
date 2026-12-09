@@ -1,0 +1,290 @@
+import json
+from datetime import UTC, datetime, timedelta, timezone
+
+import pytest
+from pydantic import BaseModel, ValidationError
+from pyvelo.analytics import (
+    FRAME_FORMAT,
+    ColumnMeta,
+    Facets,
+    FrameMeta,
+    Source,
+    Vantage,
+    source_params,
+)
+from pyvelo.analytics.meta import IRREGULAR, PRUNED
+from pyvelo.client.enums.metrics import BasicMetricViewBy
+from pyvelo.core import ApiInterval
+
+T0 = datetime(2026, 1, 1, tzinfo=UTC)
+T1 = datetime(2026, 1, 2, tzinfo=UTC)
+SOURCE = Source(method="monitoring/getX", params={"a": 1})
+
+
+def _col(name: str, role: str = "attribute", **kw: object) -> ColumnMeta:
+    return ColumnMeta.model_validate({"name": name, "role": role, **kw})
+
+
+def _meta(**kw: object) -> FrameMeta:
+    base: dict[str, object] = {
+        "kind": "snapshot",
+        "entity": "edge",
+        "grain": ["edge_id"],
+        "as_of": T1,
+        "source": SOURCE,
+        "columns": [_col("edge_id", "id", agg="none")],
+    }
+    return FrameMeta.model_validate(base | kw)
+
+
+def _series(**kw: object) -> FrameMeta:
+    base: dict[str, object] = {
+        "kind": "series",
+        "grain": ["edge_id", "ts"],
+        "as_of": None,
+        "interval_start": T0,
+        "interval_end": T1,
+        "bucket_s": 300,
+        "columns": [_col("edge_id", "id"), _col("ts", "time")],
+    }
+    return _meta(**(base | kw))
+
+
+def test_plain_measure_metric_defaults_to_its_name() -> None:
+    c = ColumnMeta(name="bytes_rx", role="measure", unit="bytes", agg="sum")
+    assert c.metric == "bytes_rx"
+    assert c.facets.model_dump() == {}
+
+
+def test_rate_cannot_sum() -> None:
+    with pytest.raises(ValidationError):
+        ColumnMeta(name="latency_ms", role="measure", unit="ms", agg="sum")
+
+
+def test_duration_may_sum() -> None:
+    assert ColumnMeta(name="up_s", role="measure", unit="s", agg="sum").agg == "sum"
+
+
+def test_p95_cannot_roll_up() -> None:
+    with pytest.raises(ValidationError):
+        ColumnMeta(name="q", role="measure", stat="p95", agg="mean")
+
+
+def test_vantage_needs_exactly_one_of_id_and_column() -> None:
+    with pytest.raises(ValidationError):
+        Vantage(entity="edge", id=5, column="edge_id")
+    with pytest.raises(ValidationError):
+        Vantage(entity="edge")
+    assert Vantage(entity="edge", id=5).id == 5
+
+
+def test_snapshot_kind_rules() -> None:
+    assert _meta().kind == "snapshot"
+    with pytest.raises(ValidationError):
+        _meta(interval_start=T0, interval_end=T1)
+    with pytest.raises(ValidationError):
+        _meta(as_of=None)
+    with pytest.raises(ValidationError):
+        _meta(
+            grain=["edge_id", "ts"],
+            columns=[_col("edge_id", "id"), _col("ts", "time")],
+        )
+
+
+def test_series_kind_rules() -> None:
+    assert _series().bucket_s == 300
+    with pytest.raises(ValidationError):
+        _series(grain=["edge_id"])
+    with pytest.raises(ValidationError):
+        _series(bucket_s=None)
+    assert _series(bucket_s=None, warnings=["irregular"]).bucket_s is None
+
+
+def test_totals_and_events_kind_rules() -> None:
+    totals = _meta(
+        kind="totals", as_of=None, interval_start=T0, interval_end=T1, grain=["edge_id"]
+    )
+    assert totals.kind == "totals"
+    with pytest.raises(ValidationError):
+        _meta(kind="totals", as_of=None, interval_start=T0, interval_end=T1, bucket_s=5)
+    events = _meta(
+        kind="events",
+        entity="event",
+        as_of=None,
+        interval_start=T0,
+        interval_end=T1,
+        grain=["event_id"],
+        columns=[_col("event_id", "id"), _col("ts", "time")],
+    )
+    assert events.grain == ["event_id"]
+    with pytest.raises(ValidationError):
+        _meta(
+            kind="events",
+            as_of=None,
+            interval_start=T0,
+            interval_end=T1,
+            grain=["edge_id"],
+            columns=[_col("edge_id", "id"), _col("ts", "time")],
+        )
+
+
+def test_directed_column_requires_vantage() -> None:
+    directed = _col(
+        "bytes_rx", "measure", unit="bytes", agg="sum", facets={"direction": "rx"}
+    )
+    columns = [_col("edge_id", "id"), directed]
+    with pytest.raises(ValidationError):
+        _meta(columns=columns)
+    assert _meta(columns=columns, vantage=Vantage(entity="edge", id=1)).vantage
+
+
+def test_vantage_column_must_name_a_column() -> None:
+    with pytest.raises(ValidationError):
+        _meta(vantage=Vantage(entity="edge", column="nope"))
+    assert _meta(vantage=Vantage(entity="edge", column="edge_id")).vantage
+
+
+def test_grain_must_name_columns() -> None:
+    with pytest.raises(ValidationError):
+        _meta(grain=["edge_id", "missing"])
+
+
+def test_column_names_unique() -> None:
+    with pytest.raises(ValidationError):
+        _meta(columns=[_col("edge_id", "id"), _col("edge_id", "id")])
+
+
+def test_datetimes_become_utc() -> None:
+    m = _meta(as_of=datetime(2026, 1, 1, 5, tzinfo=timezone(timedelta(hours=5))))
+    assert m.as_of == datetime(2026, 1, 1, 0, tzinfo=UTC)
+    assert m.as_of is not None
+    assert m.as_of.tzinfo == UTC
+
+
+def test_json_round_trip() -> None:
+    m = _series(
+        entity="link",
+        vantage=Vantage(entity="edge", id=7, name="e7"),
+        others={"avg": 1.5, "n": [1, None]},
+        warnings=["w"],
+        columns=[
+            _col("edge_id", "id"),
+            _col("ts", "time"),
+            _col(
+                "loss_pct_rx",
+                "measure",
+                unit="pct",
+                agg="mean",
+                weight_by="packets_rx",
+                metric="loss_pct",
+                facets=Facets(direction="rx", stage="after"),
+                defined_at=["edge_id"],
+                description="d",
+            ),
+        ],
+    )
+    text = m.model_dump_json()
+    assert json.loads(text)["format"] == "pyvelo.frame/1" == FRAME_FORMAT
+    assert FrameMeta.model_validate_json(text) == m
+
+
+def test_column_lookup() -> None:
+    assert _meta().column("edge_id").role == "id"
+    with pytest.raises(KeyError):
+        _meta().column("nope")
+
+
+def test_pruned_drops_grain_and_keeps_order() -> None:
+    m = _meta(
+        grain=["enterprise_id", "edge_id"],
+        columns=[
+            _col("enterprise_id", "id"),
+            _col("edge_id", "id"),
+            _col("edge_name", "label"),
+        ],
+    )
+    p = m.pruned(["edge_name", "edge_id"])
+    assert [c.name for c in p.columns] == ["edge_name", "edge_id"]
+    assert p.grain == []
+    assert any(w.startswith("grain dropped") for w in p.warnings)
+    assert p.warnings.count("pruned") == 1
+    assert p.pruned(["edge_id"]).warnings.count("pruned") == 1
+    assert FrameMeta.model_validate_json(p.model_dump_json()) == p
+
+
+def test_pruned_series_without_ts_round_trips() -> None:
+    p = _series().pruned(["edge_id"])
+    assert p.grain == []
+    assert FrameMeta.model_validate_json(p.model_dump_json()) == p
+
+
+def test_pruned_drops_defined_at_and_vantage() -> None:
+    m = _meta(
+        grain=["edge_id"],
+        vantage=Vantage(entity="edge", column="edge_id"),
+        columns=[
+            _col("edge_id", "id"),
+            _col("up", "measure", defined_at=["edge_id"]),
+            _col("other", "attribute"),
+        ],
+    )
+    p = m.pruned(["up", "other"])
+    assert p.column("up").defined_at is None
+    assert p.vantage is None
+    assert FrameMeta.model_validate_json(p.model_dump_json()) == p
+
+
+def test_source_params_are_json() -> None:
+    params = source_params(
+        interval=ApiInterval(start=T0),
+        view_by=BasicMetricViewBy.APPLICATION,
+        edge_ids=None,
+    )
+    assert isinstance(params["interval"], dict)
+    assert isinstance(params["interval"]["start"], str)
+    assert isinstance(params["view_by"], str)
+    assert params["edge_ids"] is None
+    json.dumps(params)
+
+
+def test_interval_kinds_need_both_ends() -> None:
+    with pytest.raises(ValidationError):
+        _series(interval_end=None)
+    with pytest.raises(ValidationError):
+        _meta(kind="totals", as_of=None, interval_start=T0, interval_end=None)
+    with pytest.raises(ValidationError):
+        _meta(interval_end=T1)
+
+
+def test_pruned_refuses_duplicate_names() -> None:
+    with pytest.raises(ValueError, match="unique"):
+        _series().pruned(["edge_id", "edge_id"])
+
+
+def test_irregular_warning_matches_by_equality() -> None:
+    assert _series(bucket_s=None, warnings=[IRREGULAR]).bucket_s is None
+    with pytest.raises(ValidationError):
+        _series(bucket_s=None, warnings=["not irregular at all"])
+
+
+def test_pruned_constant_marks_pruned_frames() -> None:
+    assert _series().pruned(["edge_id"]).warnings == [
+        "grain dropped: ts",
+        PRUNED,
+    ]
+
+
+def test_column_meta_is_hashable_and_its_facets_frozen() -> None:
+    c = _col("bytes_rx", "measure", unit="bytes", facets={"direction": "rx"})
+    assert hash(c) == hash(c.model_copy())
+    with pytest.raises(ValidationError):
+        c.facets.direction = "tx"  # pyright: ignore[reportAttributeAccessIssue]  # frozen on purpose
+    assert c.facets.direction == "rx"
+
+
+@pytest.mark.parametrize("model", [FrameMeta, ColumnMeta, Vantage, Source, Facets])
+def test_every_field_is_described(model: type[BaseModel]) -> None:
+    undescribed = [n for n, f in model.model_fields.items() if not f.description]
+    assert undescribed == []
+    schema = model.model_json_schema()
+    assert all(p.get("description") for p in schema["properties"].values())

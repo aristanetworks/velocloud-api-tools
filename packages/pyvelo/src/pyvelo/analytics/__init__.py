@@ -1,17 +1,18 @@
 """VCO analytics as ``MetricFrame`` tables over Polars.
 
-Needs the ``analytics`` extra (polars); importing the package without it raises
-``ModuleNotFoundError``. ``Analytics`` holds the calls, and the enums and filter
-schemas its parameters take are re-exported here.
+Needs the ``analytics`` extra (polars and pyarrow); importing the package without
+it raises ``ModuleNotFoundError``. ``Analytics`` holds the calls, and the enums and
+filter schemas its parameters take are re-exported here. Each frame's ``meta``
+describes it; ``pyvelo.analytics.meta`` defines the terms it uses.
 """
 
 import importlib.util
 
-if importlib.util.find_spec("polars") is None:
+if not all(importlib.util.find_spec(m) for m in ("polars", "pyarrow")):
     raise ModuleNotFoundError(
-        "pyvelo.analytics requires polars; "
-        "install it with: pip install 'pyvelo[analytics]'",
-        name="polars",
+        "pyvelo.analytics requires polars and pyarrow; "
+        "install them with: pip install 'pyvelo[analytics]'",
+        name="pyarrow" if importlib.util.find_spec("polars") else "polars",
     )
 
 from pyvelo.analytics.analytics import Analytics
@@ -22,6 +23,24 @@ from pyvelo.analytics.enums import (
     FlowMetric,
 )
 from pyvelo.analytics.frame import MetricFrame
+from pyvelo.analytics.meta import (
+    FRAME_FORMAT,
+    Agg,
+    ColumnMeta,
+    Direction,
+    Facets,
+    FrameMeta,
+    Kind,
+    Role,
+    Severity,
+    Source,
+    Stage,
+    Stat,
+    Unit,
+    Vantage,
+    VantageEntity,
+    source_params,
+)
 from pyvelo.client.enums.edge import (
     ActivationState,
     EdgeServiceState,
@@ -37,8 +56,12 @@ from pyvelo.client.schemas.event import (
 from pyvelo.client.schemas.metrics import EnterpriseFlowMetricsFilter
 
 __all__ = [
+    "FRAME_FORMAT",
     "ActivationState",
+    "Agg",
     "Analytics",
+    "ColumnMeta",
+    "Direction",
     "EdgeServiceState",
     "EdgeState",
     "EnterpriseEventStringValueFilter",
@@ -47,11 +70,23 @@ __all__ = [
     "EventSeverity",
     "EventSorting",
     "EventType",
+    "Facets",
     "FilterFieldOperator",
     "FirewallType",
     "FlowFilterField",
     "FlowGroupBy",
     "FlowMetric",
+    "FrameMeta",
     "HaState",
+    "Kind",
     "MetricFrame",
+    "Role",
+    "Severity",
+    "Source",
+    "Stage",
+    "Stat",
+    "Unit",
+    "Vantage",
+    "VantageEntity",
+    "source_params",
 ]
