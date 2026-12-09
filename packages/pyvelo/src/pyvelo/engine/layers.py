@@ -763,10 +763,10 @@ def localize_base(
     field = place.field
     if not whole and field is not None and is_dict(edge) and _kept(field, edge):
         return copy_json(edge)
-    if field is not None and copies_default(field):
-        profile = ABSENT
     if profile is None:
         return ABSENT
+    if field is not None and copies_default(field):
+        profile = ABSENT
     if not isinstance(profile, Absent):
         return _with_kept(place, edge, strip_owned(place, profile, scope))
     default = ABSENT if field is None else _display_default(field, scope)
