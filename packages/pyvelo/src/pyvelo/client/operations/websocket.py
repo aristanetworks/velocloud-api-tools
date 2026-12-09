@@ -58,7 +58,7 @@ class RemoteDiagnosticsMixin(Protocol):
             self._ws_cleanup_tasks.add(cleanup_task)
             cleanup_task.add_done_callback(self._on_stale_websocket_closed)
 
-        ws = VcoWebSocket(self._vco_fqdn, self._http_client())
+        ws = VcoWebSocket(self._vco_fqdn, self._http_client(), read_only=self.read_only)
         self._ws_cache = ws
         return ws
 

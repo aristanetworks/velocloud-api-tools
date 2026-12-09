@@ -37,6 +37,7 @@ class MockVcoClientFactory(Protocol):
         max_retries: int = 5,
         max_concurrent_requests: int | None = None,
         max_requests_per_window: int | None = None,
+        read_only: bool = False,
     ) -> Awaitable[VcoClient]: ...
 
 

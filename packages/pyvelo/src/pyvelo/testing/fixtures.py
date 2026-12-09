@@ -281,6 +281,7 @@ def mock_vco_client_factory() -> Callable[..., Any]:
         max_retries: int = 5,
         max_concurrent_requests: int | None = None,
         max_requests_per_window: int | None = None,
+        read_only: bool = False,
     ) -> VcoClient:
         return VcoClient(
             "test.velocloud.net",
@@ -289,6 +290,7 @@ def mock_vco_client_factory() -> Callable[..., Any]:
             max_concurrent_requests=max_concurrent_requests,
             max_requests_per_window=max_requests_per_window,
             transport=make_transport(handler),
+            read_only=read_only,
         )
 
     return _factory

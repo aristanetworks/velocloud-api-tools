@@ -27,7 +27,9 @@ from pyvelo.client.exceptions import (
     VcoEmptyResultError,
     VcoHttpError,
     VcoOperationError,
+    VcoReadOnlyError,
 )
+from pyvelo.client.method_classes import is_read
 from pyvelo.client.operations.alert import AlertMixin
 from pyvelo.client.operations.branding import BrandingMixin
 from pyvelo.client.operations.composite_role import CompositeRoleMixin
@@ -179,6 +181,16 @@ class VcoClientProtocol(
     _request_index: int = 0
     _ws_cache: Any = None
     _ws_cleanup_tasks: set[asyncio.Task[None]]
+    _read_only: bool = False
+
+    @property
+    def read_only(self) -> bool:
+        """True when the client refuses every method that can change VCO state."""
+        return self._read_only
+
+    def _refuse_writes(self, method: str) -> None:
+        if self._read_only and not is_read(method):
+            raise VcoReadOnlyError(method)
 
     async def __aenter__(self) -> Self:
         """The client, with its HTTP client opened."""
@@ -329,6 +341,7 @@ class VcoClientProtocol(
         ``page_next_link`` so a caller that stops early can resume from that
         cursor. The caller's ``next_page_link`` is left unchanged.
         """
+        self._refuse_writes(method)
         more = True
         request.record_page_cursor(None)
         page_request = request.model_copy()
@@ -385,6 +398,7 @@ class VcoClientProtocol(
         2xx raises ``VcoHttpError``, a JSON-RPC error ``VcoOperationError`` and
         an empty result ``VcoEmptyResultError``.
         """
+        self._refuse_writes(method)
         rpc_request = JsonRpcRequest(method=method, params=request)
         content = rpc_request.model_dump_json(by_alias=True)
         response = await self._send_request(
@@ -422,6 +436,7 @@ class VcoClientProtocol(
         envelope is unwrapped; an incomplete one raises, because following
         cursors belongs to :meth:`portal_paginated_list`.
         """
+        self._refuse_writes(method)
         rpc_request = JsonRpcRequest(method=method, params=request)
         content = rpc_request.model_dump_json(by_alias=True)
         response = await self._send_request(
