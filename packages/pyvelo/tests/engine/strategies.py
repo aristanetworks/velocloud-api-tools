@@ -4,7 +4,7 @@ from collections.abc import Iterator, Mapping
 from itertools import count
 from typing import Any, Final, Literal, cast, get_args
 
-from hypothesis import event, reject, settings
+from hypothesis import Phase, event, reject, settings
 from hypothesis import strategies as st
 from pairing_oracles import selector_of
 from pyvelo.client.models.configuration.device_settings.families import block_key, ports
@@ -182,6 +182,10 @@ __all__ = [
 PROPERTY_SETTINGS = settings(
     deadline=None,
     max_examples=int(os.environ.get("HYPOTHESIS_MAX_EXAMPLES", "100")),
+)
+
+KNOWN_FAILURE_SETTINGS = settings(
+    PROPERTY_SETTINGS, phases=(Phase.explicit, Phase.reuse, Phase.generate)
 )
 
 LAW_MODULES: tuple[str, ...] = ("QOS", "firewall", "deviceSettings")

@@ -88,6 +88,7 @@ from .document_support import PROFILE_QOS, QOS
 from .generate import Gen
 from .laws import judged
 from .strategies import (
+    KNOWN_FAILURE_SETTINGS,
     LAW_MODULES,
     PROPERTY_SETTINGS,
     completed,
@@ -1346,7 +1347,7 @@ def _holds_a_mask(document: Json) -> bool:
         "its parent object gives, and a segment's logical id against none"
     ),
 )
-@PROPERTY_SETTINGS
+@KNOWN_FAILURE_SETTINGS
 @given(cases_of_two(), st.sampled_from(("by name", "by id")))
 def test_c11_an_export_applied_elsewhere_rebuilds_the_source(
     case: Case, stated: str
