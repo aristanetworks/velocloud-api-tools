@@ -168,6 +168,28 @@ def test_an_edge_radio_copy_stating_only_radios_takes_the_defaults_country(
     }
 
 
+@pytest.mark.parametrize("document", [{}, LEFT_OUT], ids=["partial", "complete"])
+def test_an_edge_stating_empty_radio_settings_holds_a_copy_at_the_default(
+    document: Json,
+) -> None:
+    ctx = Context(EDGE, profile={"radioSettings": _other_radios()})
+    stated: Json = {**cast("dict[str, Json]", document), "radioSettings": {}}
+    assert _without_lan(target(DS, stated, {}, ctx=ctx)) == {"radioSettings": RADIO}
+
+
+def test_an_exported_radio_copy_at_the_default_reads_back_over_an_inheriting_edge() -> (
+    None
+):
+    document = named(DS, {"radioSettings": copy_json(RADIO)}, EDGE)
+    ctx = Context(EDGE, profile={"radioSettings": _other_radios()})
+    assert _without_lan(target(DS, document, {}, ctx=ctx)) == {"radioSettings": RADIO}
+
+
+def test_an_edge_radio_copy_needs_no_profile() -> None:
+    written = target(DS, {"radioSettings": {"country": "US"}}, {}, ctx=Context(EDGE))
+    assert _without_lan(written) == {"radioSettings": {**RADIO, "country": "US"}}
+
+
 def test_an_edge_visibility_stored_with_its_flag_false_is_repaired_away() -> None:
     stored: Json = {"lan": {"visibility": {"mode": "IP", "override": False}}}
     fix: Json = {"lan": {"visibility": None}}

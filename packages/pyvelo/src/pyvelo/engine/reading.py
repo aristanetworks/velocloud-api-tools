@@ -1888,7 +1888,12 @@ class Reader:
         returning: bool = False,
     ) -> _Outcome:
         local = layers.runs_local(slot.named, slot.old)
-        if _blank(stmt) and not pinned and not local:
+        if (
+            _blank(stmt)
+            and not pinned
+            and not local
+            and not _takes_over(slot.named, stmt)
+        ):
             return _KEEP
         key = layers.flag_key(slot.named)
         states_false = key is not None and _states_false(slot.named, stmt, key)
@@ -1942,6 +1947,7 @@ class Reader:
         if (
             not whole
             and isinstance(self.ctx.profile, Absent)
+            and not layers.copies_default(slot.named)
             and _is_mapping(stmt)
             and not isinstance(outcome, _Keep | Absent)
             and layers.runs_local(slot.named, outcome)
@@ -3383,6 +3389,8 @@ def _flag_off_alone(named: Field, stmt: Statement) -> bool:
 
 
 def _takes_over(named: Field, stmt: Statement) -> bool:
+    if layers.copies_default(named):
+        return _is_mapping(stmt)
     key = layers.flag_key(named)
     return key is not None and _states_flag(named, stmt, key, true=True)
 
