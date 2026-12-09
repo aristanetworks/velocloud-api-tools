@@ -1040,6 +1040,19 @@ def test_a_written_network_writes_a_nested_flag_it_lacks_when_its_root_or_it_cha
 
 
 @pytest.mark.parametrize(
+    "change", [{"disableV4": True}, {"advertise": False}], ids=["ipv4 off", "root"]
+)
+def test_the_nested_flags_a_root_flag_change_writes_are_held_by_the_document(
+    change: dict[str, Json],
+) -> None:
+    held: Json = _network(dhcp={"enabled": True}, ospf={"enabled": False})
+    stored = _ds(lan={"networks": [held]})
+    doc: Json = {"lan": {"networks": {"v1": change}}}
+    edits, _ = _read_and_apply(stored, doc)
+    assert stated(DS, doc, stored, EDGE_DS).unheld(edits) == []
+
+
+@pytest.mark.parametrize(
     "change",
     [{"advertise": False}, {"name": "old", "advertise": False}],
     ids=["unstated", "stale restated"],

@@ -875,9 +875,17 @@ def _following(here: Place, obj: Object, named: set[str], by: Value) -> set[Path
         for attr in group.members
         if attr not in named
     ]
-    if named & layers.turns_flags_on(obj, by):
+    flags_follow = bool(named & layers.turns_flags_on(obj, by))
+    if flags_follow:
         wires.extend(flag.wire for flag in layers.flag_fields(obj))
     found = {here.path.child(FieldStep(wire)) for wire in wires}
+    given = {obj.field(attr).wire for attr in named}
+    for roots, nested in layers.nested_flags(obj):
+        if flags_follow or given & set(roots):
+            found.update(
+                Path((*here.path.steps, *(FieldStep(w) for w in d.split("."))))
+                for d in nested
+            )
     for attr in named:
         flag = layers.flag_key(obj.field(attr))
         if flag is not None:

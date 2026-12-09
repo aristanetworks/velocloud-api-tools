@@ -116,6 +116,15 @@ def wire_holder(value: Json, dotted: str) -> tuple[dict[str, Json], str] | None:
     return (value, last) if is_dict(value) else None
 
 
+def nested_flags(obj: Object) -> tuple[tuple[tuple[str, str], tuple[str, ...]], ...]:
+    """Each root flag pair of *obj* and the nested flags derived from it."""
+    return tuple(
+        ((found.wire, flag.derived_off_by), flag.inherit_form)
+        for found, flag in _layer_flags(obj)
+        if flag.derived_off_by is not None and flag.inherit_form is not None
+    )
+
+
 def derived_nested(
     obj: Object, value: dict[str, Json], before: Value
 ) -> dict[str, Json]:

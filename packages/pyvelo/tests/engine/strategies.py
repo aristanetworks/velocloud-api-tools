@@ -779,7 +779,10 @@ class _Reachable:
                 if flag.wire in held:
                     out[flag.wire] = held[flag.wire]
         before = held if is_dict(a) else ABSENT
-        return turn_on_flags(node, before, out, self.scope, place=chosen)
+        turned = turn_on_flags(node, before, out, self.scope, place=chosen)
+        if self.scope.layer != "edge":
+            return turned
+        return layers.derived_nested(node, turned, before)
 
     def field(self, child: Place, a: Value, b: Json) -> Value:
         named = child.field
