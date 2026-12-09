@@ -134,9 +134,8 @@ def derived_nested(
         out = copy_json(out)
         for dotted in flag.inherit_form:
             held = wire_holder(out, dotted)
-            holds = not isinstance(wire_value(before, dotted), Absent)
             if held is not None and (
-                (flags_touched and holds) or _subtree_touched(value, before, dotted)
+                flags_touched or _subtree_touched(value, before, dotted)
             ):
                 held[0][held[1]] = on
     return out
