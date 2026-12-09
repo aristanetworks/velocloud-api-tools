@@ -1279,12 +1279,19 @@ def _provenance(
     renames: Mapping[Path, Mapping[str, str]],
 ) -> dict[Path, int]:
     last = _last_complete(levels)
+    keys: _Renames = {}
+    placed: list[list[Path]] = []
+    for level in reversed(levels):
+        _level_renames(level.body, Path(), keys)
+        placed.append(
+            [_moved(_forward(p, keys), renames) for p in _places(level.body, Path())]
+        )
     owner: dict[Path, int] = {}
     for index, level in enumerate(levels):
         if level.form == "complete":
             owner.clear()
-        for path in _places(level.body, Path()):
-            owner[_moved(path, renames)] = index
+        for path in placed[len(levels) - 1 - index]:
+            owner[path] = index
     found: dict[Path, int] = {}
     for path in _places(parse(root, document, None).body, Path()):
         if not path.steps:
@@ -1294,6 +1301,52 @@ def _provenance(
             held = last if last is not None else _nearest(owner, path)
         found[path] = held
     return found
+
+
+def _forward(path: Path, keys: Mapping[Path, Mapping[str, str]]) -> Path:
+    """*path* with each item key a level names it by under the key it ends with."""
+    steps: list[Step] = []
+    for step in path.steps:
+        held = keys.get(Path(tuple(steps)))
+        now = (
+            held.get(key_text(step.key))
+            if held is not None and isinstance(step, ItemStep)
+            else None
+        )
+        steps.append(step if now is None else selector_step(now))
+    return Path(tuple(steps))
+
+
+def _level_renames(statement: Statement | None, at: Path, keys: _Renames) -> None:
+    """Add the renames one level states to *keys*, each to the key it ends with."""
+    if isinstance(statement, Items):
+        _items_renames(statement, at, keys)
+    match statement:
+        case Pin(value=value):
+            _level_renames(value, at, keys)
+        case Choice(readings=readings):
+            for _, reading in readings:
+                _level_renames(reading, at, keys)
+        case Fields() | Exact() | Items() | Entries():
+            for below, there in _below(statement, at):
+                _level_renames(below, there, keys)
+        case _:
+            return
+
+
+def _items_renames(statement: Items, at: Path, keys: _Renames) -> None:
+    place = Place(at, statement.node, None)
+    held = keys.setdefault(_forward(at, keys), {})
+    for entry in statement.entries:
+        if isinstance(entry, Refused):
+            continue
+        step = _last(entry.path)
+        if not isinstance(step, ItemStep):
+            continue
+        key, new = key_text(step.key), _new_name(place, entry)
+        end = held.get(new or key, new or key)
+        for former in (*entry.was, *(() if new is None else (key,))):
+            held[former] = end
 
 
 def _nearest(owner: Mapping[Path, int], path: Path) -> int:

@@ -2086,6 +2086,21 @@ def test_a_composition_credits_a_renamed_item_s_name_to_the_level_that_renamed_i
     assert found.provenance[renamed.child(FieldStep("name"))] == 1
 
 
+def test_a_composition_credits_places_through_chained_renames() -> None:
+    s = qos(rule("Web", ruleLogicalId="web-id"))
+    p: Json = {"_form": "complete", **_dict(nest(RULES, [rule("Web")]))}
+    first = nest(RULES, {"Web": {"name": "a", "match": {"dscp": 5}}})
+    second = nest(RULES, {"a": {"name": "b"}})
+    found = compose_held(QOS, (p, first, second), ctx=Context(PROFILE_QOS), stored=s)
+    renamed = RULES.child(ItemStep("b"))
+    assert found.provenance[renamed] == 2
+    assert found.provenance[renamed.child(FieldStep("name"))] == 2
+    assert (
+        found.provenance[renamed.child(FieldStep("match")).child(FieldStep("dscp"))]
+        == 1
+    )
+
+
 def test_a_rename_after_a_complete_level_onto_a_name_it_removed_keeps_the_rule() -> (
     None
 ):
