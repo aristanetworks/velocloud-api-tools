@@ -608,6 +608,31 @@ def test_a_kept_change_without_an_edge_list_writes_every_row_inheriting() -> Non
     assert flags == {"GE3": False, "GE4": False}
 
 
+DELETE: Final[Json] = {"_op": "delete"}
+EDGE_ONLY_ROW: Final = {**_ge(override=True), "name": "GE5"}
+
+
+def test_removing_an_edge_routed_row_the_profile_holds_is_refused() -> None:
+    stored = _ds(routedInterfaces=[{**ROW_GE3, "override": False}, ROW_GE4])
+    with pytest.raises(DocumentError) as raised:
+        _read(stored, {"routedInterfaces": {"GE4": DELETE}}, TWO_ROUTED)
+    assert raised.value.rule == "profile_item_returns"
+
+
+def test_removing_an_edge_only_routed_row_is_allowed() -> None:
+    stored = _ds(routedInterfaces=[ROW_GE3, ROW_GE4, EDGE_ONLY_ROW])
+    _, saved = _read(stored, {"routedInterfaces": {"GE5": DELETE}}, TWO_ROUTED)
+    assert is_dict(saved)
+    assert saved["routedInterfaces"] == [ROW_GE3, ROW_GE4]
+
+
+def test_removing_the_last_routed_row_writes_the_list_absent() -> None:
+    stored = _ds(routedInterfaces=[EDGE_ONLY_ROW])
+    _, saved = _read(stored, {"routedInterfaces": {"GE5": DELETE}}, TWO_ROUTED)
+    assert is_dict(saved)
+    assert "routedInterfaces" not in saved
+
+
 REPRODUCED: Final = [
     {k: v for k, v in RUNS_GE.items() if k != "override"},
     STORED_GE,

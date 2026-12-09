@@ -801,6 +801,21 @@ def _paired(
     return index.get(_name_token(place, identity, edge_item), ABSENT)
 
 
+def returning_items(
+    place: Place, before: list[Json], after: list[Json], profile: Value
+) -> list[Json]:
+    """The items of *before* that *after* drops and the profile list *profile* holds."""
+    if not is_list(profile):
+        return []
+    held, kept = _profile_index(place, profile), _profile_index(place, after)
+    return [
+        item
+        for item in before
+        if not isinstance(_paired(place, held, item), Absent)
+        and isinstance(_paired(place, kept, item), Absent)
+    ]
+
+
 def _item(
     place: Place, profile: list[Json], step: Step, edge_item: Json | None, scope: Scope
 ) -> Value:

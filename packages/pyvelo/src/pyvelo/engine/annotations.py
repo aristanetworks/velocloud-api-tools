@@ -147,6 +147,16 @@ class Flag:
 
 
 @dataclass(frozen=True, slots=True)
+class ProfileItemsReturn:
+    """A profile item missing from the edge's list comes back at the next change."""
+
+
+@dataclass(frozen=True, slots=True)
+class EmptyOmitted:
+    """An edge list left empty is written absent, as the UI saves it."""
+
+
+@dataclass(frozen=True, slots=True)
 class KeepBy:
     """Paths an inheriting item keeps, chosen by its profile copy's value at *at*."""
 
@@ -348,6 +358,8 @@ type Annotation = (
     | Generated
     | BelongsTo
     | AddedHolds
+    | ProfileItemsReturn
+    | EmptyOmitted
     | Layering
     | CopiedToEdge
     | Member
@@ -388,6 +400,8 @@ OWNERS: Mapping[type, str] = {
     Generated: "pyvelo.engine.reading",
     BelongsTo: "pyvelo.engine.reading",
     AddedHolds: "pyvelo.engine.reading",
+    ProfileItemsReturn: "pyvelo.engine.reading",
+    EmptyOmitted: "pyvelo.engine.reading",
     Layering: "pyvelo.engine.layers",
     CopiedToEdge: "pyvelo.engine.layers",
     Member: "pyvelo.engine.layers",

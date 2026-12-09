@@ -515,6 +515,8 @@ class DeviceSettingsData(VcoModel):
         WireOmit.PROFILE,
         _INHERITS_OR_NULL,
         rules.NoDefault(),
+        rules.ProfileItemsReturn(),
+        rules.EmptyOmitted(),
         KeyField("name"),
         rules.Provides("interface", key="name", skip=inside_a_lag),
         rules.Provides("routed_row", key="name"),

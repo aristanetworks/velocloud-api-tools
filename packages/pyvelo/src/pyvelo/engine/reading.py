@@ -9,7 +9,9 @@ from pyvelo.engine.annotations import (
     DEAD_FIELD,
     AddedHolds,
     BelongsTo,
+    EmptyOmitted,
     Generated,
+    ProfileItemsReturn,
 )
 from pyvelo.engine.derive import named_ref_key, row_type
 from pyvelo.engine.diff import (
@@ -144,6 +146,7 @@ from pyvelo.engine.records import (
     ID_FREED_AND_TAKEN,
     MARKER_STATED,
     NO_ITEMS,
+    PROFILE_ITEM_RETURNS,
     PROFILE_NEEDED_TO_OVERRIDE,
     Context,
     DocumentError,
@@ -1239,8 +1242,10 @@ class Reader:
                 stated.items(), key=lambda entry: not names_items(entry[1][0])
             ):
                 if wire not in outcomes:
-                    read[wire] = self.field(
-                        within, named, value, built=not is_dict(stored)
+                    read[wire] = self.list_written(
+                        within,
+                        named,
+                        self.field(within, named, value, built=not is_dict(stored)),
                     )
         finally:
             self.holders.pop()
@@ -1303,6 +1308,28 @@ class Reader:
             if not isinstance(reset, Absent):
                 result[named.wire] = (named, parse_at(child, reset, self.scope))
         return result
+
+    def list_written(
+        self, within: _Within, named: Field, outcome: _Outcome
+    ) -> _Outcome:
+        """*outcome* refused when it drops a profile item, and absent when empty."""
+        if self.scope.layer != "edge" or not is_list(outcome):
+            return outcome
+        if named.annotation(ProfileItemsReturn) is not None:
+            slot = self.slot(within, named)
+            before = slot.profile if isinstance(slot.old, Absent) else slot.old
+            dropped = layers.returning_items(
+                slot.here, before if is_list(before) else [], outcome, slot.profile
+            )
+            if dropped:
+                raise DocumentError(
+                    slot.here.path,
+                    "profile_item_returns",
+                    {"why": PROFILE_ITEM_RETURNS},
+                )
+        if not outcome and named.annotation(EmptyOmitted) is not None:
+            return ABSENT
+        return outcome
 
     def runs_with(
         self, place: Place, obj: Object, stored: Value, profile: Value

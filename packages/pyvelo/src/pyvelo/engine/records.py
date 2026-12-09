@@ -64,6 +64,7 @@ type DocumentRule = Literal[
     "complete_redundant",
     "literal_secret",
     "profile_needed",
+    "profile_item_returns",
 ]
 
 
@@ -96,6 +97,11 @@ PROFILE_NEEDED_TO_OVERRIDE = (
     "the edge's own copy of what the profile runs; without the profile that copy "
     "would start from defaults and drop what the Edge runs; give the profile to "
     "make the change"
+)
+PROFILE_ITEM_RETURNS = (
+    "the profile has this item and adds it back to the edge at its next change, so "
+    "the removal would silently undo itself; state override: false to run the "
+    "profile's item, or take the item over and disable it to stop it"
 )
 FILLED_FROM_PROFILE = (
     "the edge stated only some fields of an item its profile runs, so the rest "
