@@ -853,16 +853,14 @@ class _Within:
     profile: Value
 
 
-def _moved_items(
-    dotted: str | None, held: dict[str, Json], read: Mapping[str, _Outcome]
-) -> list[Json]:
-    """The items of the list at *dotted* in the holder as read, else as held."""
+def _moved_items(dotted: str | None, read: Mapping[str, _Outcome]) -> list[Json]:
+    """The items of the list at *dotted* in what this write reads into the holder."""
     if dotted is None:
         return []
     first, _, rest = dotted.partition(".")
     above = read.get(first, ABSENT)
-    if not is_dict(above):
-        above = held.get(first, ABSENT)
+    if isinstance(above, _Keep):
+        return []
     found = layers.wire_value(above, rest) if rest else above
     return list(found) if is_list(found) else []
 
@@ -1350,7 +1348,7 @@ class Reader:
         if returns is not None:
             slot = self.slot(within, named)
             before = slot.old if layers.is_local(named, slot.old) else slot.profile
-            moved = _moved_items(returns.moved_to, within.held, read)
+            moved = _moved_items(returns.moved_to, read)
             dropped = layers.returning_items(
                 slot.here,
                 before if is_list(before) else [],

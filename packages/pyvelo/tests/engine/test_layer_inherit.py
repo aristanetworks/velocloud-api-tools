@@ -678,7 +678,24 @@ def test_moving_a_profile_routed_port_to_the_edges_switched_ports_is_allowed() -
     stored = _ds(routedInterfaces=[{**ROW_GE3, "override": False}, ROW_GE4])
     switched: Json = {"interfaces": [{"name": "GE4", "type": "wired"}]}
     doc: Json = {"routedInterfaces": {"GE4": DELETE}, "lan": switched}
-    _ = _read(stored, doc, TWO_ROUTED)
+    _, saved = _read(stored, doc, TWO_ROUTED)
+    assert is_dict(saved)
+    assert saved["routedInterfaces"] == [{**ROW_GE3, "override": False}]
+    lan = saved["lan"]
+    assert is_dict(lan)
+    assert lan["interfaces"] == [{"name": "GE4", "type": "wired", "override": True}]
+
+
+def test_dropping_a_profile_routed_port_already_switched_on_the_edge_is_refused() -> (
+    None
+):
+    stored = _ds(routedInterfaces=[{**ROW_GE3, "override": False}, ROW_GE4])
+    lan = stored["lan"]
+    assert is_dict(lan)
+    lan["interfaces"] = [{"name": "GE4", "type": "wired", "override": True}]
+    with pytest.raises(DocumentError) as raised:
+        _read(stored, {"routedInterfaces": {"GE4": DELETE}}, TWO_ROUTED)
+    assert raised.value.rule == "profile_item_returns"
 
 
 def test_removing_an_edge_only_routed_row_is_allowed() -> None:

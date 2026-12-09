@@ -725,7 +725,7 @@ class _Walk:
         root, profile = self.profile
         if isinstance(profile, Absent):
             return ABSENT
-        return value_at(root, cast("Json", profile), here.path, scope=self.scope)
+        return value_at(root, profile, here.path, scope=self.scope)
 
     def list_value(self, at: Place, exact: Exact, held: Value) -> None:
         self.list_values.add(at.path)
