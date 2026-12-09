@@ -1,5 +1,6 @@
 import itertools
 import os
+import sys
 import uuid
 from collections.abc import Callable, Iterator
 from typing import Annotated, Any, cast
@@ -63,6 +64,7 @@ from .strategies import (
     LAW_MODULES,
     PROPERTY_SETTINGS,
     choice_documents,
+    completed,
     documents,
     expected_refusal,
     fills_its_layer_defaults,
@@ -696,7 +698,9 @@ def _start(draw: st.DrawFn) -> tuple[Object, Scope, Json]:
 def _written(
     draw: st.DrawFn, root: Object, scope: Scope, s: Json, ids: Iterator[int]
 ) -> tuple[Json, Json]:
-    t = strip_secrets(root, draw(reachable_edits(root, s, scope)))
+    t = completed(
+        root, strip_secrets(root, draw(reachable_edits(root, s, scope))), scope, s
+    )
     built = _read(root, _expressed(root, scope, s, t), s, t, _numbered(scope, ids))
     doc = _expressed(root, scope, s, built)
     return doc, _read(root, doc, s, built, Context(scope))
@@ -1776,6 +1780,19 @@ def test_c8a_a_group_stated_half_null_composes_as_it_reads() -> None:
     except DocumentError:
         refused = True
     assert refused
+
+
+def test_a_written_level_hands_a_group_back_whole_when_its_anchor_is_removed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = schema_of(DeviceSettingsData)
+    s: Json = {"ntp": {}, "ntpServer": {"enabled": False}}
+    drawn: Json = {"ntpServer": {"enabled": True, "override": True}}
+    monkeypatch.setattr(sys.modules[__name__], "reachable_edits", lambda *_: drawn)
+    draw = cast("st.DrawFn", lambda found: found)
+    doc, built = _written(draw, root, EDGE_DS, s, itertools.count())
+    assert doc == {"ntp": None, "ntpServer": None}
+    assert built == {}
 
 
 def test_a_rename_then_an_empty_replace_then_an_anchor_refuse_alike() -> None:
