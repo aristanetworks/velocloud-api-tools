@@ -261,6 +261,21 @@ def _encoding(field: Field) -> Presence | Flag:
     return found.encoding
 
 
+def copies_default(field: Field) -> bool:
+    """Whether an edge copy of *field* is built from its Default, never the profile."""
+    found = _encoding(field)
+    return isinstance(found, Presence) and found.copies_default
+
+
+def edge_copy_template(place: Place, scope: Scope) -> dict[str, Json] | None:
+    """The Default an edge copy at *place* reads its left-out fields from."""
+    field = place.field
+    if scope.layer != "edge" or field is None or not copies_default(field):
+        return None
+    found = _display_default(field, scope)
+    return copy_json(found) if is_dict(found) else None
+
+
 def inherits_on_owned_omission(field: Field) -> bool:
     found = _encoding(field)
     return isinstance(found, Presence) and found.inherit_on_owned_omission
@@ -748,6 +763,8 @@ def localize_base(
     field = place.field
     if not whole and field is not None and is_dict(edge) and _kept(field, edge):
         return copy_json(edge)
+    if field is not None and copies_default(field):
+        profile = ABSENT
     if profile is None:
         return ABSENT
     if not isinstance(profile, Absent):

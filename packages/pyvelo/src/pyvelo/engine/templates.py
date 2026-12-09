@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from importlib.resources import files
 from typing import Final, Literal, cast
 
+from pyvelo.engine import layers
 from pyvelo.engine.json import ABSENT, Absent, Json, Value, copy_json, is_dict
 from pyvelo.engine.normalize import is_owned
 from pyvelo.engine.owned import OwnedPattern, matches, parse_owned
@@ -221,6 +222,14 @@ def template_of(place: Place, scope: Scope, value: Value) -> dict[str, Json] | N
         for steps, put in template.sets.get(switched, ()):
             rule = _changed(rule, steps, put)
     return rule
+
+
+def left_out_template(
+    place: Place, scope: Scope, value: Value
+) -> dict[str, Json] | None:
+    """The values fields a document leaves out of the object at *place* read as."""
+    found = template_of(place, scope, value)
+    return found if found is not None else layers.edge_copy_template(place, scope)
 
 
 def switch_path(place: Place, scope: Scope, value: Value) -> Path | None:

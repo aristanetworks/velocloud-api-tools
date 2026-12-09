@@ -135,6 +135,7 @@ type LayerKind = Literal[
 class Presence:
     null_inherits: bool = False
     inherit_on_owned_omission: bool = False
+    copies_default: bool = False
 
 
 @dataclass(frozen=True, slots=True)

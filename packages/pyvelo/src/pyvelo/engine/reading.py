@@ -194,7 +194,7 @@ from pyvelo.engine.templates import (
     family_changed,
     held_at,
     held_family,
-    template_of,
+    left_out_template,
     templated,
 )
 from pyvelo.engine.text import KeyScalar, KeyValue, key_text
@@ -987,7 +987,7 @@ class Reader:
         place, obj = within.place, within.obj
         if self.inherited_copy(place, within.held) or place.path in self.inherit_forms:
             return stated
-        template = template_of(place, self.scope, unparse(fields))
+        template = left_out_template(place, self.scope, unparse(fields))
         if template is not None:
             self.templates[place.path] = template
         reach = choices.reach(place, self.scope, fields, within.held)

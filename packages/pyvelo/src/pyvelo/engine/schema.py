@@ -132,6 +132,7 @@ from pyvelo.engine.annotations import (
     NewItemId,
     NoDefault,
     OwnOrder,
+    Presence,
     Provides,
     RefersTo,
     RefRow,
@@ -142,7 +143,7 @@ from pyvelo.engine.annotations import (
     ServerOwned,
     SharedAcross,
 )
-from pyvelo.engine.json import ABSENT, Value
+from pyvelo.engine.json import ABSENT, Value, is_dict
 from pyvelo.engine.order import components
 
 
@@ -958,6 +959,19 @@ def _check_copied(where: str, found: tuple[Annotation, ...]) -> None:
         raise SchemaError(f"{where}: CopiedToEdge on a field that is not profile_only")
 
 
+def _check_copies_default(where: str, found: tuple[Annotation, ...]) -> None:
+    copies = any(
+        isinstance(a, Layering)
+        and isinstance(a.encoding, Presence)
+        and a.encoding.copies_default
+        for a in found
+    )
+    if copies and not any(isinstance(a, Default) and is_dict(a.json) for a in found):
+        raise SchemaError(
+            f"{where}: an edge copy built from its Default declares no object Default"
+        )
+
+
 def _overlap(a: Default, b: Default) -> bool:
     return a.layers is None or b.layers is None or bool(set(a.layers) & set(b.layers))
 
@@ -1009,6 +1023,7 @@ def _annotations(
         out.append(NoDefault())
     _check_derived(cls, where, tuple(out))
     _check_copied(where, tuple(out))
+    _check_copies_default(where, tuple(out))
     return tuple(out)
 
 

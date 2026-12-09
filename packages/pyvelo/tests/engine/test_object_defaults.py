@@ -124,16 +124,47 @@ def test_an_edge_overrides_visibility_or_radio_settings_by_presence(
     assert _without_lan(target(DS, LEFT_OUT, written, ctx=ctx)) == {}
 
 
-def test_an_edge_radio_copy_takes_the_profiles_radios_not_the_default() -> None:
+def _other_radios() -> Json:
     radios = cast("list[Json]", copy_json(cast("dict[str, Json]", RADIO)["radios"]))
     second = cast("dict[str, Json]", radios[1])
     second["isEnabled"] = True
     second["channel"] = 36
-    profile: Json = {"radioSettings": {"country": "auto", "radios": radios}}
-    ctx = Context(EDGE, profile=profile)
-    written = target(DS, {"radioSettings": {"country": "US"}}, {}, ctx=ctx)
+    return {"country": "GB", "radios": radios}
+
+
+@pytest.mark.parametrize(
+    ("document", "stored"),
+    [
+        ({"radioSettings": {"country": "US"}}, {}),
+        ({**LEFT_OUT, "radioSettings": {"country": "US"}}, {}),
+        (
+            {**LEFT_OUT, "radioSettings": {"country": "US"}},
+            {"radioSettings": _other_radios()},
+        ),
+    ],
+    ids=["partial", "complete", "complete over a stored copy"],
+)
+def test_an_edge_radio_copy_takes_the_defaults_radios_never_the_profiles(
+    document: Json, stored: Json
+) -> None:
+    ctx = Context(EDGE, profile={"radioSettings": _other_radios()})
+    written = target(DS, document, stored, ctx=ctx)
+    assert _without_lan(written) == {"radioSettings": {**RADIO, "country": "US"}}
+
+
+@pytest.mark.parametrize("document", [{}, LEFT_OUT], ids=["partial", "complete"])
+def test_an_edge_radio_copy_stating_only_radios_takes_the_defaults_country(
+    document: Json,
+) -> None:
+    radios = cast("dict[str, Json]", _other_radios())["radios"]
+    ctx = Context(EDGE, profile={"radioSettings": _other_radios()})
+    stated: Json = {
+        **cast("dict[str, Json]", document),
+        "radioSettings": {"radios": radios},
+    }
+    written = target(DS, stated, {}, ctx=ctx)
     assert _without_lan(written) == {
-        "radioSettings": {"country": "US", "radios": radios}
+        "radioSettings": {"country": "auto", "radios": radios}
     }
 
 

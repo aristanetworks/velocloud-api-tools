@@ -80,7 +80,7 @@ from pyvelo.engine.schema import (
 from pyvelo.engine.secrets import MASK, is_secret, unreferenced
 from pyvelo.engine.segment_ids import segment_of
 from pyvelo.engine.stated import stated
-from pyvelo.engine.templates import template_of
+from pyvelo.engine.templates import left_out_template
 from pyvelo.engine.text import key_text
 from pyvelo.engine.validate import off_switches
 
@@ -854,7 +854,7 @@ def _stated_fields(
     if is_dict(document) and len(objects) == 1:
         obj = objects[0]
         at = Place(place.path, obj, place.field)
-        own = template_of(at, scope, document)
+        own = left_out_template(at, scope, document)
         template = template if own is None else own
         flags = layers.flag_fields(obj)
         for key, value in document.items():

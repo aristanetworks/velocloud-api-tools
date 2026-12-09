@@ -468,7 +468,7 @@ class DeviceSettingsData(VcoModel):
     ] = MISSING
     radio_settings: Annotated[
         RadioSettings | MISSING,
-        _INHERITS,
+        rules.Layering("inheritable", rules.Presence(copies_default=True)),
         rules.Default(PROFILE_RADIO_SETTINGS, ON_PROFILE),
     ] = MISSING
     l2_settings: Annotated[

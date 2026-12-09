@@ -60,7 +60,7 @@ from pyvelo.engine.schema import (
     section_flag,
 )
 from pyvelo.engine.secrets import masked
-from pyvelo.engine.templates import switch_path, template_of
+from pyvelo.engine.templates import left_out_template, switch_path
 
 type _Held = tuple[frozenset[Path], frozenset[Path]]
 
@@ -388,7 +388,7 @@ def _named_object(within: _Within, walk: _Walk, held: _Held) -> Json:
     scope = walk.scope
     kept, outside = held
     place, node, value = within.place, within.obj, within.value
-    own = template_of(place, scope, value)
+    own = left_out_template(place, scope, value)
     if own is not None:
         within = replace(within, template=own)
     switch = switch_path(place, scope, value)

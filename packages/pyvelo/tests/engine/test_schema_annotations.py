@@ -173,6 +173,16 @@ def _layered(**fields: object) -> type[Layered[Edge]]:
             },
             r"_Declared\.x: a Flag declares both presence_wins",
         ),
+        (
+            {
+                "x": Annotated[
+                    Inheritable[bool],
+                    Layering("inheritable", Presence(copies_default=True)),
+                    DisplayDefault(False),
+                ]
+            },
+            r"_Declared\.x: an edge copy built from its Default declares no object",
+        ),
     ],
 )
 def test_a_layering_declaration_that_is_wrong_is_refused(

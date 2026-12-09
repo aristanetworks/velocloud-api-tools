@@ -338,6 +338,7 @@ def _lan(table: Table) -> None:
 
 
 INHERITS = Layering("inheritable", Presence())
+COPIES_DEFAULT = Layering("inheritable", Presence(copies_default=True))
 INHERITING_ROOT = (
     "ntp",
     "ntp_server",
@@ -463,7 +464,7 @@ def _root(table: Table) -> None:
     table[root, "wireless_link_management"] = [
         _default({"limitControlTrafficFrequency": False}, ON_PROFILE)
     ]
-    table[root, "radio_settings"] = [INHERITS, _default(RADIO, ON_PROFILE)]
+    table[root, "radio_settings"] = [COPIES_DEFAULT, _default(RADIO, ON_PROFILE)]
     table[root, "vnfs"] = [_default({}, ON_PROFILE)]
     for attr in INHERITING_ROOT:
         table[root, attr] = [INHERITS, *table[root, attr]]
