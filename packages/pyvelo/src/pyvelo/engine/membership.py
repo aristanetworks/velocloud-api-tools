@@ -195,7 +195,7 @@ def _moved(here: Place, rows: MemberLists, own: Rows, names: set[str]) -> set[Pa
     at = here.path.child(FieldStep(rows.rows.wire))
     if names and not own:
         return {at}
-    mine = {r.get(rows.declared.named_by) for r in own}
+    mine = {n for r in own if isinstance(n := r.get(rows.declared.named_by), str)}
     return {
         at.child(ItemStep(n)).child(FieldStep(rows.declared.by))
         if n in mine
@@ -294,7 +294,9 @@ class _Write:
         """New groups listing the rows already on them, and what they start from."""
         p_was, p_now, now = pairs
         declared_ = self.rows.declared
-        held = {g.get(declared_.key) for g in old_groups}
+        held = {
+            k for g in old_groups if isinstance(k := g.get(declared_.key), int | str)
+        }
         n_was = _listed(self.rows, old_groups)
         groups = _rows(result.get(self.rows.groups.wire))
         out: Rows = []
