@@ -12,6 +12,7 @@ from pyvelo.analytics import (
     Vantage,
     source_params,
 )
+from pyvelo.analytics.meta import IRREGULAR, PRUNED
 from pyvelo.client.enums.metrics import BasicMetricViewBy
 from pyvelo.core import ApiInterval
 
@@ -244,3 +245,30 @@ def test_source_params_are_json() -> None:
     assert isinstance(params["view_by"], str)
     assert params["edge_ids"] is None
     json.dumps(params)
+
+
+def test_interval_kinds_need_both_ends() -> None:
+    with pytest.raises(ValidationError):
+        _series(interval_end=None)
+    with pytest.raises(ValidationError):
+        _meta(kind="totals", as_of=None, interval_start=T0, interval_end=None)
+    with pytest.raises(ValidationError):
+        _meta(interval_end=T1)
+
+
+def test_pruned_refuses_duplicate_names() -> None:
+    with pytest.raises(ValueError, match="unique"):
+        _series().pruned(["edge_id", "edge_id"])
+
+
+def test_irregular_warning_matches_by_equality() -> None:
+    assert _series(bucket_s=None, warnings=[IRREGULAR]).bucket_s is None
+    with pytest.raises(ValidationError):
+        _series(bucket_s=None, warnings=["not irregular at all"])
+
+
+def test_pruned_constant_marks_pruned_frames() -> None:
+    assert _series().pruned(["edge_id"]).warnings == [
+        "grain dropped: ts",
+        PRUNED,
+    ]

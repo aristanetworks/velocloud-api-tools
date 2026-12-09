@@ -30,7 +30,8 @@ type Severity = Literal["fair", "critical", "total"]
 type VantageEntity = Literal["edge", "gateway", "enterprise"]
 
 _NO_SUM_UNITS: Final = frozenset({"ms", "pct", "bps", "kbps", "score", "dbm"})
-_PRUNED: Final = "pruned"
+PRUNED: Final = "pruned"
+IRREGULAR: Final = "irregular"
 
 
 class Facets(BaseModel):
@@ -126,7 +127,7 @@ class FrameMeta(BaseModel, frozen=True):
                 raise ValueError(f"grain names no column: {g}")
         if self.vantage is not None and self.vantage.column not in {None, *names}:
             raise ValueError(f"vantage column names no column: {self.vantage.column}")
-        if _PRUNED in self.warnings:
+        if PRUNED in self.warnings:
             return self
         if self.vantage is None and any(c.facets.direction for c in self.columns):
             raise ValueError("a directed column requires a vantage")
@@ -135,7 +136,7 @@ class FrameMeta(BaseModel, frozen=True):
 
     def _check_kind(self, names: list[str]) -> None:
         has_ts = "ts" in names
-        has_interval = self.interval_start is not None
+        has_interval = self.interval_start is not None and self.interval_end is not None
         match self.kind:
             case "totals":
                 ok = (
@@ -145,7 +146,7 @@ class FrameMeta(BaseModel, frozen=True):
                     and self.as_of is None
                 )
             case "series":
-                irregular = any("irregular" in w for w in self.warnings)
+                irregular = IRREGULAR in self.warnings
                 ok = (
                     has_ts
                     and ("ts" in self.grain or not self.grain)
@@ -181,6 +182,8 @@ class FrameMeta(BaseModel, frozen=True):
 
     def pruned(self, names: Sequence[str]) -> Self:
         """Keep only the columns *names*, in that order, dropping what they orphan."""
+        if len(set(names)) != len(names):
+            raise ValueError("pruned names must be unique")
         columns = [self.column(n) for n in names]
         kept = {c.name for c in columns}
         warnings = list(self.warnings)
@@ -202,8 +205,8 @@ class FrameMeta(BaseModel, frozen=True):
             and vantage.column not in kept
         ):
             vantage = None
-        if _PRUNED not in warnings:
-            warnings.append(_PRUNED)
+        if PRUNED not in warnings:
+            warnings.append(PRUNED)
         return self.model_copy(
             update={
                 "columns": columns,
