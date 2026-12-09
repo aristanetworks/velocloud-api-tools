@@ -1,4 +1,42 @@
-"""Frame and column metadata models (format ``pyvelo.frame/1``)."""
+"""Frame and column metadata models (format ``pyvelo.frame/1``).
+
+Terms used by every frame:
+
+- entity: what one row describes, apart from time (an edge, a link, a path).
+- keys: an entity's integer ID column and its parents' (a link: enterprise_id,
+  edge_id, link_id).
+- grain: the columns that together are unique per row: the entity's keys, any
+  dimension, and ``ts`` in a series.
+- kind: series (a row per entity and time bucket, ``ts`` the bucket start),
+  totals (a row per entity over the whole interval), events (a row per event,
+  ``ts`` its time), snapshot (a row per entity's current state, read at
+  ``as_of``).
+
+Column roles:
+
+- id: an entity's integer ID (``edge_id``); frames join on these.
+- label: another name for an entity (``edge_name``, ``edge_logical_id``).
+- time: the timestamp that places a row in time (``ts``).
+- dimension: a value the VCO breaks an entity's rows down by, not an entity
+  itself (``traffic_type``); part of the grain.
+- measure: a number measured or counted (``bytes_rx``, ``latency_ms``).
+- attribute: any other property of the entity (``model_number``,
+  ``last_contact``); never rolled up.
+
+Measures:
+
+- metric: a measure without its facets (``packet_loss_pct`` for
+  ``packet_loss_pct_rx``).
+- facet: an axis a metric's columns differ on: direction (rx, tx), stage
+  (before, after SD-WAN), severity (fair, critical, total).
+- vantage: the entity whose side directed measures are seen from; rx is what
+  it received.
+- stat: how the VCO computed a value (a p95, a sum).
+- agg: how a value may be rolled up further; none forbids it.
+- defined_at: the coarser grain a value belongs to when the frame repeats it on
+  finer rows (a link's uptime on each of its traffic-type rows); roll it up
+  once per that grain, never per row.
+"""
 
 from collections.abc import Sequence
 from datetime import UTC, datetime
@@ -70,7 +108,7 @@ class ColumnMeta(BaseModel, frozen=True, use_attribute_docstrings=True):
     facets: Facets = Facets()
     """Which value of the metric this column holds."""
     defined_at: list[str] | None = None
-    """Coarser grain the value belongs to, repeated on each row within it."""
+    """Coarser grain the value belongs to; the frame repeats it on finer rows."""
     description: str | None = None
     """One-line meaning of the column."""
 

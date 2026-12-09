@@ -2,7 +2,8 @@
 
 Needs the ``analytics`` extra (polars and pyarrow); importing the package without
 it raises ``ModuleNotFoundError``. ``Analytics`` holds the calls, and the enums and
-filter schemas its parameters take are re-exported here.
+filter schemas its parameters take are re-exported here. Each frame's ``meta``
+describes it; ``pyvelo.analytics.meta`` defines the terms it uses.
 """
 
 import importlib.util
