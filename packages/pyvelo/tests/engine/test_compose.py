@@ -1924,9 +1924,26 @@ def test_a_patch_over_a_complete_level_is_read_over_it_and_exported_complete() -
     assert composed_held(QOS, q, p, ctx=ctx) == p
 
 
+@st.composite
+def _patch_after_a_complete_level(draw: st.DrawFn) -> Pair:
+    module = draw(st.sampled_from(LAW_MODULES))
+    root, scope = schema_of(MODULE_ROOTS[module]), Scope("profile", module)
+    s = strip_secrets(root, draw(documents(root, "profile")))
+    t = completed(
+        root, strip_secrets(root, draw(reachable_edits(root, s, scope))), scope, s
+    )
+    p = named(root, t, scope)
+    ctx = Context(scope)
+    between = _reading(root, ctx, p, s)
+    if between is None:
+        reject()
+    q = draw(patches(root, between.value, scope, complete=False))
+    return root, ctx, s, (p, q)
+
+
 @_after_complete_pinned
 @PROPERTY_SETTINGS
-@given(pairs())
+@given(_patch_after_a_complete_level())
 def test_a_profile_composition_after_a_complete_level_reads_alike_over_empty_or_stored(
     case: Pair,
 ) -> None:
