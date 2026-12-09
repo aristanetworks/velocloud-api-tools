@@ -43,6 +43,7 @@ from pyvelo.engine.json import (
     is_list,
     same_json,
 )
+from pyvelo.engine.membership import disagreements, holders
 from pyvelo.engine.names import NameLookup
 from pyvelo.engine.normalize import (
     default_of,
@@ -114,6 +115,7 @@ from pyvelo.engine.templates import (
     templated,
 )
 from pyvelo.engine.text import KeyScalar
+from pyvelo.engine.validate import MemberLists, memberships
 from ui_bases import ui_module, ui_segment_entry
 
 from .backhaul_support import GW, VE, nsd_rule_parts, route_config
@@ -863,9 +865,52 @@ def _strings(value: Json) -> Iterator[str]:
 def reachable(
     root: Object, s: Json, t: Json, scope: Scope, rule: _Unreachable | None = None
 ) -> Json:
-    return _Reachable(scope, rule, taken=frozenset(_strings(s))).value(
+    found = _Reachable(scope, rule, taken=frozenset(_strings(s))).value(
         root_place(root), s, t
     )
+    for here in holders(root_place(root)):
+        found = _members_following(here, s, found, scope)
+    return found
+
+
+def _wanted(
+    here: Place, rows: MemberLists, held: Json | None, key: Json, scope: Scope
+) -> Json:
+    if not is_dict(held) or not is_list(groups := held.get(rows.groups.wire)):
+        return None
+    one: list[Json] = [
+        g for g in groups if is_dict(g) and g.get(rows.declared.key) == key
+    ]
+    alone: dict[str, Json] = {**held, rows.groups.wire: one}
+    at = FieldStep(rows.groups.wire)
+    for path, listed, wanted in disagreements(here, alone, ABSENT, scope):
+        if path.steps[len(here.path.steps)] == at:
+            return [listed, wanted]
+    return None
+
+
+def _members_following(here: Place, s: Json, t: Json, scope: Scope) -> Json:
+    keys = tuple(step.wire for step in here.path.steps if isinstance(step, FieldStep))
+    found_held, stored = _at_keys(t, keys), _at_keys(s, keys)
+    if not isinstance(here.node, Object) or not is_dict(found_held):
+        return t
+    held: dict[str, Json] = found_held
+    for rows in memberships(here.node):
+        groups = held.get(rows.groups.wire)
+        if not is_list(groups):
+            continue
+        out: list[Json] = []
+        for group in groups:
+            key = group.get(rows.declared.key) if is_dict(group) else None
+            found = _wanted(here, rows, held, key, scope)
+            if not is_list(found) or found == _wanted(here, rows, stored, key, scope):
+                out.append(group)
+            else:
+                out.append(
+                    {**cast("dict[str, Json]", group), rows.declared.members: found[1]}
+                )
+        held = {**held, rows.groups.wire: out}
+    return _put_at(t, keys, held)
 
 
 def fields_at(root: Object, path: Path) -> list[Field]:

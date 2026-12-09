@@ -637,6 +637,25 @@ def test_a_reachable_edit_emptying_an_edge_routed_list_leaves_the_key_absent(
     assert reachable(root, stored, {"routedInterfaces": []}, scope) == kept
 
 
+def _vlan_lan(networks: list[str], **vlans: list[int]) -> Json:
+    interfaces: list[Json] = [
+        {"name": name, "portMode": "access", "vlanIds": list(ids), "disabled": False}
+        for name, ids in vlans.items()
+    ]
+    network: Json = {"name": "Corp", "vlanId": 1, "interfaces": list(networks)}
+    return {"lan": {"interfaces": interfaces, "networks": [network]}}
+
+
+def test_a_reachable_edit_lists_a_vlans_ports_as_the_ports_name_it() -> None:
+    root, scope = schema_of(DeviceSettingsData), Scope("edge", "deviceSettings")
+    s = _vlan_lan(["GE1", "GE2"], GE1=[1], GE2=[1], GE3=[])
+    drawn = _vlan_lan(["GE1", "GE2", "GE3"], GE1=[1], GE2=[], GE3=[])
+    t = reachable(root, s, drawn, scope)
+    assert cast("Any", t)["lan"]["networks"][0]["interfaces"] == ["GE1"]
+    doc = document(root, diff(root, s, t, scope), s, scope)
+    _ = target(root, doc, s, ctx=Context(scope))
+
+
 def _route_cfg(config: Json) -> Json:
     action: Json = {"edge2CloudRouteAction": {"routeCfg": config}}
     return {"segments": [{"rules": [{"name": "A", "action": action}]}]}
