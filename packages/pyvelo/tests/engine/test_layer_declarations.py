@@ -430,7 +430,10 @@ def _root(table: Table) -> None:
     table[root, "ha"] = [_default(HA_EDGE, ON_EDGE), _default({}, ("profile",))]
     table[root, "auto_sim_switchover"] = [Layering("edge_only"), NoDefault()]
     table[root, "loopback_interfaces"] = [Layering("edge_only"), _default({}, ON_EDGE)]
-    table[root, "routed_interfaces"] = [_default([], ON_EDGE)]
+    table[root, "routed_interfaces"] = [
+        Layering("inheritable", Presence(null_inherits=True)),
+        NoDefault(),
+    ]
     table[root, "models"] = [Layering("profile_only"), _default({}, ON_PROFILE)]
     table[root, "fips"] = [
         Layering("profile_only"),

@@ -41,7 +41,7 @@ from pyvelo.engine.effective import (
 )
 from pyvelo.engine.export import named
 from pyvelo.engine.facts import Facts, SegmentFact
-from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict
+from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict, is_list
 from pyvelo.engine.owned import Owns, parse_owned
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
@@ -563,6 +563,49 @@ def test_the_effective_routed_parent_completes_by_the_profiles_addressing_type()
         "password": "p",
     }
     assert "dhcpServer" not in item
+
+
+def _without_routed() -> dict[str, Json]:
+    stored = _ds()
+    _ = stored.pop("routedInterfaces", None)
+    return stored
+
+
+ROW_GE3: Final = _ge(addressing=_addressing("1.1.1.1", 30))
+ROW_GE4: Final = {**_ge(addressing=_addressing("2.2.2.2", 30)), "name": "GE4"}
+TWO_ROUTED: Final = _ds(routedInterfaces=[ROW_GE3, ROW_GE4])
+
+
+def _routed_rows(doc: Json) -> Value:
+    _, saved = _read(_without_routed(), {"routedInterfaces": doc}, TWO_ROUTED)
+    assert is_dict(saved)
+    return saved.get("routedInterfaces", ABSENT)
+
+
+def test_an_edge_without_routed_interfaces_reads_them_as_the_profiles_inheriting() -> (
+    None
+):
+    assert _routed_rows({"GE3": {"segmentId": -1}}) is ABSENT
+
+
+def test_a_take_over_without_an_edge_list_writes_every_profile_row() -> None:
+    rows = _routed_rows({"GE3": {"advertise": True}})
+    assert is_list(rows)
+    by_name = {cast("dict[str, Json]", r)["name"]: r for r in rows}
+    assert by_name == {
+        "GE3": {**ROW_GE3, "advertise": True, "override": True},
+        "GE4": {**ROW_GE4, "override": False},
+    }
+
+
+def test_a_kept_change_without_an_edge_list_writes_every_row_inheriting() -> None:
+    rows = _routed_rows({"GE3": {"addressing": {"cidrIp": "10.0.0.9"}}})
+    assert is_list(rows)
+    flags = {
+        cast("dict[str, Json]", r)["name"]: cast("dict[str, Json]", r)["override"]
+        for r in rows
+    }
+    assert flags == {"GE3": False, "GE4": False}
 
 
 REPRODUCED: Final = [

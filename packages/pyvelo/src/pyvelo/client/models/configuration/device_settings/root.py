@@ -513,7 +513,8 @@ class DeviceSettingsData(VcoModel):
     routed_interfaces: Annotated[
         list[SerializeAsAny[RoutedInterface]] | None,
         WireOmit.PROFILE,
-        rules.Default([], ON_EDGE),
+        _INHERITS_OR_NULL,
+        rules.NoDefault(),
         KeyField("name"),
         rules.Provides("interface", key="name", skip=inside_a_lag),
         rules.Provides("routed_row", key="name"),

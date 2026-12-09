@@ -55,6 +55,7 @@ from pyvelo.engine.schema import (
     Union,
     any_below,
     is_layered,
+    node_objects,
     section_flag,
 )
 
@@ -437,7 +438,22 @@ def make_local(field: Field, value: Json) -> Json:
     if isinstance(node, Object) and is_dict(value):
         markers = {f.wire: True for f in flag_fields(node) if is_marker(f)}
         return {**copy_json(value), **markers}
+    if isinstance(node, List) and is_list(value):
+        return [_inheriting_item(node, item) for item in value]
     return copy_json(value)
+
+
+def _inheriting_item(node: List, item: Json) -> Json:
+    """*item* of a local copy of a profile list, in the UI's inheriting form."""
+    if not is_dict(item):
+        return copy_json(item)
+    shown = {
+        f.wire: False
+        for obj in node_objects(node.item)
+        for f, flag in _layer_flags(obj)
+        if flag.shown
+    }
+    return {**shown, **copy_json(item)}
 
 
 def holds_as(place: Place, edge: Value, new: Json, scope: Scope) -> bool:
