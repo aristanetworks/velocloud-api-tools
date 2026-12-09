@@ -73,14 +73,19 @@ class PimConfiguration(VcoModel):
     type_: Annotated[Literal["PIM_SM"], Alias("type")] = "PIM_SM"
 
 
+def null_is_default(number: int) -> rules.Equivalent:
+    """A stored null, the UI's form of the VCO default, and *number* are one value."""
+    return rules.Equivalent(f"_null_is_{number}", lambda v: None if v == number else v)
+
+
 class MulticastConfiguration(VcoModel):
     igmp: IgmpConfiguration = Field(default_factory=IgmpConfiguration)
-    igmp_host_query_interval_seconds: int | None = None
-    igmp_max_query_response: int | None = None
+    igmp_host_query_interval_seconds: Annotated[int | None, null_is_default(125)] = None
+    igmp_max_query_response: Annotated[int | None, null_is_default(10)] = None
     pim: PimConfiguration = Field(default_factory=PimConfiguration)
-    pim_hello_timer_seconds: int | None = None
-    pim_keep_alive_timer_seconds: int | None = None
-    pim_prune_interval_seconds: int | None = None
+    pim_hello_timer_seconds: Annotated[int | None, null_is_default(30)] = None
+    pim_keep_alive_timer_seconds: Annotated[int | None, rules.Dead()] = None
+    pim_prune_interval_seconds: Annotated[int | None, rules.Dead()] = None
 
 
 class PrefixDelegationEntry(VcoModel):

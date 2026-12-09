@@ -347,8 +347,16 @@ def _segment(table: Table) -> None:
         Equivalent("_null_is_210", str)
     ]
     table["segment.SegmentMulticast", "pim_prune_interval_seconds"] = [
-        Equivalent("_null_is_5", str)
+        Equivalent("_null_is_60", str)
     ]
+    for attr, number in (
+        ("igmp_host_query_interval_seconds", 125),
+        ("igmp_max_query_response", 10),
+        ("pim_hello_timer_seconds", 30),
+    ):
+        table["common.MulticastConfiguration", attr] = [
+            Equivalent(f"_null_is_{number}", str)
+        ]
     for name in SEGMENT_MARKERS:
         table[f"segment.{name}", "override"] = _marker()
     table["segment.SegmentEdgeDirect", "override"] = [

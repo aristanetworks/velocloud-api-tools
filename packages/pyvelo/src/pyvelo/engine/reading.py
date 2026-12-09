@@ -1628,6 +1628,13 @@ class Reader:
             canon(slot.here, value, self.scope), canon(slot.here, old, self.scope)
         ):
             return _KEEP
+        if isinstance(old, Absent) and is_dead(slot.here):
+            default = default_of(slot.named, self.scope)
+            if not isinstance(default, Absent) and same_json(
+                canon(slot.here, value, self.scope),
+                canon(slot.here, default, self.scope),
+            ):
+                return default
         shown: Json = None if isinstance(old, Absent) else old
         if is_secret(slot.named) and shown is not None:
             shown = MASK
