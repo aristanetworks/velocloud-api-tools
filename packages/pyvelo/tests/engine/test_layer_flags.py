@@ -281,6 +281,39 @@ def test_a_change_to_a_kept_network_path_leaves_its_marker() -> None:
     assert _flag_sets(edits) == []
 
 
+@pytest.mark.parametrize(
+    ("held", "change"),
+    [
+        ({"baseDhcpAddr": 13}, {"base_dhcp_address": 20}),
+        ({"numDhcpAddr": 242}, {"dhcp_address_count": 100}),
+        ({"staticReserved": 10}, {"static_reserved": 20}),
+        ({"interfaces": ["GE1"]}, {"interfaces": ["GE1", "GE2"]}),
+        ({"cost": 10}, {"cost": 20}),
+    ],
+)
+def test_an_edge_local_network_value_leaves_an_inherited_network_inherited(
+    held: dict[str, Json], change: dict[str, Json]
+) -> None:
+    stored = _ds(lan={"networks": [_network(**held, override=False)]})
+    doc: Json = {"lan": {"networks": {"v1": change}}}
+    edits, _ = _read_and_apply(stored, doc)
+    assert edits != ()
+    assert _flag_sets(edits) == []
+
+
+def test_an_inherited_network_runs_the_profiles_v6_address() -> None:
+    v6: dict[str, Json] = {"addressing": {"cidrIp": "fd00::1", "cidrPrefix": 64}}
+    stored = _ds(lan={"networks": [_network(v6Detail=v6, override=False)]})
+    doc: Json = {
+        "lan": {"networks": {"v1": {"v6Detail": {"addressing": {"cidrIp": "fd00::2"}}}}}
+    }
+    edits, saved = _read_and_apply(stored, doc)
+    network = _held(saved, ("lan", "networks", 0))
+    assert is_dict(network)
+    assert network["override"] is True
+    assert _flag_sets(edits) != []
+
+
 def test_making_lan_side_nat_local_sets_the_nat_marker() -> None:
     stored: Json = _ds(segments=[_seg(nat={"override": False, "rules": []})])
     doc: Json = {

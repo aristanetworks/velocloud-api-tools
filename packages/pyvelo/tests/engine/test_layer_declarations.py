@@ -70,8 +70,11 @@ NETWORK_KEEP = (
     "fixedIp",
     "interfaceAddress",
     "secondaryIp",
-    "v6Detail.addressing.cidrIp",
-    "v6Detail.addressing.cidrPrefix",
+    "baseDhcpAddr",
+    "numDhcpAddr",
+    "staticReserved",
+    "interfaces",
+    "cost",
     "v6Detail.dhcpServer.fixedIp",
 )
 
