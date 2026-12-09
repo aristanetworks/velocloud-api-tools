@@ -22,6 +22,24 @@ from pyvelo.analytics.enums import (
     FlowMetric,
 )
 from pyvelo.analytics.frame import MetricFrame
+from pyvelo.analytics.meta import (
+    FRAME_FORMAT,
+    Agg,
+    ColumnMeta,
+    Direction,
+    Facets,
+    FrameMeta,
+    Kind,
+    Role,
+    Severity,
+    Source,
+    Stage,
+    Stat,
+    Unit,
+    Vantage,
+    VantageEntity,
+    source_params,
+)
 from pyvelo.client.enums.edge import (
     ActivationState,
     EdgeServiceState,
@@ -37,8 +55,12 @@ from pyvelo.client.schemas.event import (
 from pyvelo.client.schemas.metrics import EnterpriseFlowMetricsFilter
 
 __all__ = [
+    "FRAME_FORMAT",
     "ActivationState",
+    "Agg",
     "Analytics",
+    "ColumnMeta",
+    "Direction",
     "EdgeServiceState",
     "EdgeState",
     "EnterpriseEventStringValueFilter",
@@ -47,11 +69,23 @@ __all__ = [
     "EventSeverity",
     "EventSorting",
     "EventType",
+    "Facets",
     "FilterFieldOperator",
     "FirewallType",
     "FlowFilterField",
     "FlowGroupBy",
     "FlowMetric",
+    "FrameMeta",
     "HaState",
+    "Kind",
     "MetricFrame",
+    "Role",
+    "Severity",
+    "Source",
+    "Stage",
+    "Stat",
+    "Unit",
+    "Vantage",
+    "VantageEntity",
+    "source_params",
 ]
