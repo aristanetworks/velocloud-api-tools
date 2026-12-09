@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import uuid
+from contextlib import aclosing
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING, Final
@@ -28,7 +29,7 @@ from pyvelo.analytics.identity import (
 from pyvelo.analytics.meta import ColumnMeta
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
+    from collections.abc import AsyncGenerator, Iterable, Sequence
 
     from timezonefinder import TimezoneFinder
 
@@ -36,6 +37,7 @@ if TYPE_CHECKING:
     from pyvelo.analytics.meta import Source
     from pyvelo.client.schemas.edge import EdgeLink, Site
     from pyvelo.client.schemas.enterprise import GetEnterpriseEdgesItem
+    from pyvelo.core import PaginatedVcoModel
 
 TIME_ZONE_OMITTED: Final = "time_zone omitted: install pyvelo[tz]"
 
@@ -56,6 +58,11 @@ def time_zone_at(lat: float | None, lon: float | None) -> str | None:
     if finder is None or lat is None or lon is None:
         return None
     return finder.timezone_at(lng=lon, lat=lat)
+
+
+def truncated_warning(max_items: int) -> str:
+    """The warning a snapshot carries when *max_items* cut it short."""
+    return f"truncated at max_items={max_items}"
 
 
 def snapshot_time() -> datetime:
@@ -176,6 +183,7 @@ def edges_frame(
     analytics_id: int | None,
     as_of: datetime,
     source: Source,
+    warnings: Sequence[str] = (),
 ) -> MetricFrame:
     """The edge snapshot of *items*, with ``time_zone`` when the extra is installed."""
     with_tz = timezone_finder() is not None
@@ -193,7 +201,7 @@ def edges_frame(
         ),
         as_of=as_of,
         source=source,
-        warnings=[] if with_tz else [TIME_ZONE_OMITTED],
+        warnings=[*([] if with_tz else [TIME_ZONE_OMITTED]), *warnings],
     )
 
 
@@ -246,19 +254,50 @@ def _text(value: object) -> str | None:
 
 
 def link_rows(
-    item: GetEnterpriseEdgesItem, analytics_id: int | None
-) -> tuple[list[dict[str, object]], list[str]]:
-    """The link rows of one edge, and a warning for each link dropped for no ID."""
+    item: GetEnterpriseEdgesItem, analytics_id: int | None, *, limit: int
+) -> tuple[list[dict[str, object]], list[str], bool]:
+    """Up to *limit* link rows of an edge, warnings before the cut, and whether cut."""
     links = item.links
     if links is MISSING or links is None:
-        return [], []
+        return [], [], False
     rows: list[dict[str, object]] = []
     warnings: list[str] = []
-    for link in links:
+    for index, link in enumerate(links):
+        if len(rows) >= limit:
+            return rows, warnings, any(plain(k.id_) is not None for k in links[index:])
         if plain(link.id_) is None:
             warnings.append(f"link without id on edge {plain(item.id_)} dropped")
         else:
             rows.append(_link_row(item, link, analytics_id))
+    return rows, warnings, False
+
+
+async def read_link_rows(
+    pages: AsyncGenerator[list[GetEnterpriseEdgesItem]],
+    request: PaginatedVcoModel,
+    analytics_id: int | None,
+    *,
+    max_items: int,
+) -> tuple[list[dict[str, object]], list[str]]:
+    """The first *max_items* link rows of *pages*, and the warnings for them."""
+    rows: list[dict[str, object]] = []
+    warnings: list[str] = []
+    async with aclosing(pages):
+        async for page in pages:
+            for item in page:
+                if len(rows) >= max_items:
+                    if link_rows(item, analytics_id, limit=0)[2]:
+                        return rows, [*warnings, truncated_warning(max_items)]
+                    continue
+                item_rows, item_warnings, cut = link_rows(
+                    item, analytics_id, limit=max_items - len(rows)
+                )
+                rows.extend(item_rows)
+                warnings.extend(item_warnings)
+                if cut:
+                    return rows, [*warnings, truncated_warning(max_items)]
+            if len(rows) >= max_items and request.page_has_more:
+                return rows, [*warnings, truncated_warning(max_items)]
     return rows, warnings
 
 

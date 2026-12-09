@@ -45,7 +45,7 @@ ENTITY_KEYS: Final[Mapping[str, tuple[str, ...]]] = {
     "enterprise": ("enterprise_id",),
     "edge": ("enterprise_id", "edge_id"),
     "link": ("enterprise_id", "edge_id", "link_id"),
-    "path": ("enterprise_id", "edge_id", "peer_id"),
+    "path": ("enterprise_id", "edge_id", "peer_type", "peer_id"),
     "segment": ("enterprise_id", "segment_id"),
     "app": ("enterprise_id", "edge_id", "app_id"),
     "isp": ("enterprise_id", "isp"),

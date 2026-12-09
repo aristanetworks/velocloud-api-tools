@@ -333,7 +333,12 @@ def test_identity_columns_have_spec_types_and_roles() -> None:
 
 def test_entity_keys_name_declared_identity_columns() -> None:
     names = {c.name for c in [*IDS, *LABELS]}
-    assert identity.ENTITY_KEYS["path"] == ("enterprise_id", "edge_id", "peer_id")
+    assert identity.ENTITY_KEYS["path"] == (
+        "enterprise_id",
+        "edge_id",
+        "peer_type",
+        "peer_id",
+    )
     assert identity.ENTITY_KEYS["event"] == ("event_id",)
     for keys in identity.ENTITY_KEYS.values():
         assert set(keys) <= names

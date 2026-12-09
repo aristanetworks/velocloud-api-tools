@@ -179,6 +179,42 @@ class TestCollectEdgesEarlyTermination:
         assert len(pages_yielded) == 2
 
     @pytest.mark.anyio
+    async def test_cut_short_says_so_and_closes_the_pages(self) -> None:
+        page1 = [_make_edge(id_=i) for i in range(5)]
+        page2 = [_make_edge(id_=i) for i in range(5, 10)]
+        for cap in (3, 5):
+            client = _make_client([page1, page2])
+            analytics = Analytics(client.protocol, enterprise_id=1)
+            result = await analytics.collect_edges(max_items=cap)
+            assert result.meta is not None
+            assert f"truncated at max_items={cap}" in result.meta.warnings
+            assert client.closed_early
+
+    @pytest.mark.anyio
+    async def test_not_cut_has_no_truncation_warning(self) -> None:
+        client = _make_client([[_make_edge(id_=i) for i in range(5)]])
+        analytics = Analytics(client.protocol, enterprise_id=1)
+        for cap in (5, 6):
+            result = await analytics.collect_edges(max_items=cap)
+            assert result.meta is not None
+            assert not any("truncated" in w for w in result.meta.warnings)
+
+    @pytest.mark.anyio
+    async def test_empty_edge_ids_reads_nothing(self) -> None:
+        pages_read: list[int] = []
+        client = _make_client([[_make_edge()]], on_page=pages_read.append)
+        analytics = Analytics(client.protocol, enterprise_id=1)
+        empty = await analytics.collect_edges(edge_ids=[])
+        assert client.captured_requests == []
+        assert pages_read == []
+        full = await analytics.collect_edges()
+        assert len(empty) == 0
+        assert empty.to_polars().schema == full.to_polars().schema
+        assert empty.meta is not None
+        assert empty.meta.kind == "snapshot"
+        assert [c.name for c in empty.meta.columns] == empty.columns
+
+    @pytest.mark.anyio
     async def test_exact_max_items(self) -> None:
         page = [_make_edge(id_=i) for i in range(5)]
         client = _make_client([page])

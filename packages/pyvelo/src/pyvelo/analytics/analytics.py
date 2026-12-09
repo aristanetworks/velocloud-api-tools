@@ -40,9 +40,10 @@ from pyvelo.analytics._health import (
 from pyvelo.analytics._helpers import get_field, items_to_frame
 from pyvelo.analytics._inventory import (
     edges_frame,
-    link_rows,
     links_frame,
+    read_link_rows,
     snapshot_time,
+    truncated_warning,
 )
 from pyvelo.analytics._link import get_aggregate_link_metrics as _aggregate_link_metrics
 from pyvelo.analytics._series import (
@@ -1046,16 +1047,26 @@ class Analytics:
             filters=EdgeFiltersAnd(and_=filters) if filters else MISSING,
         )
         as_of = snapshot_time()
+        if edge_ids == []:
+            return edges_frame(
+                [], analytics_id=self._enterprise_id, as_of=as_of, source=source
+            )
         pages = self._client.portal_paginated(
             "enterprise/getEnterpriseEdges",
             request,
             GetEnterpriseEdgesItem,
         )
-        items = await collect_items(pages, max_items=max_items)
+        items, truncated = await collect_items(
+            pages, max_items=max_items, request=request
+        )
         if service_state:
             items = [i for i in items if i.service_state in service_state]
         return edges_frame(
-            items, analytics_id=self._enterprise_id, as_of=as_of, source=source
+            items,
+            analytics_id=self._enterprise_id,
+            as_of=as_of,
+            source=source,
+            warnings=[truncated_warning(max_items)] if truncated else [],
         )
 
     async def collect_links(
@@ -1074,20 +1085,17 @@ class Analytics:
             edge_ids=edge_ids or MISSING,
         )
         as_of = snapshot_time()
-        pages = self._client.portal_paginated(
-            "enterprise/getEnterpriseEdges", request, GetEnterpriseEdgesItem
-        )
         rows: list[dict[str, object]] = []
         warnings: list[str] = []
-        async for page in pages:
-            for item in page:
-                item_rows, item_warnings = link_rows(item, self._enterprise_id)
-                rows.extend(item_rows)
-                warnings.extend(item_warnings)
-            if len(rows) >= max_items:
-                break
+        if edge_ids != []:
+            pages = self._client.portal_paginated(
+                "enterprise/getEnterpriseEdges", request, GetEnterpriseEdgesItem
+            )
+            rows, warnings = await read_link_rows(
+                pages, request, self._enterprise_id, max_items=max_items
+            )
         return links_frame(
-            rows[:max_items],
+            rows,
             analytics_id=self._enterprise_id,
             as_of=as_of,
             source=source,

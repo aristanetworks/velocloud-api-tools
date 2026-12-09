@@ -144,6 +144,74 @@ class TestCollectLinks:
         assert frame.to_polars()["link_id"].to_list() == [11, 12]
 
     @pytest.mark.anyio
+    async def test_cut_short_says_so_without_warnings_past_the_cut(self) -> None:
+        client = _client(
+            [[_edge(1, [_link(11), _link(12), _link(None)]), _edge(2, [_link(None)])]]
+        )
+        analytics = Analytics(client.protocol, enterprise_id=1)
+        frame = await analytics.collect_links(max_items=2)
+        meta = frame.meta
+        assert meta is not None
+        assert frame.to_polars()["link_id"].to_list() == [11, 12]
+        assert meta.warnings == []
+
+        client = _client([[_edge(1, [_link(11), _link(None), _link(12), _link(13)])]])
+        frame = await Analytics(client.protocol, enterprise_id=1).collect_links(
+            max_items=2
+        )
+        meta = frame.meta
+        assert meta is not None
+        assert frame.to_polars()["link_id"].to_list() == [11, 12]
+        assert meta.warnings == [
+            "link without id on edge 1 dropped",
+            "truncated at max_items=2",
+        ]
+
+    @pytest.mark.anyio
+    async def test_cut_at_a_page_end_with_pages_left_is_truncated(self) -> None:
+        pages_read: list[int] = []
+        client = _client(
+            [[_edge(1, [_link(11), _link(12)])], [_edge(2, [_link(21)])]],
+            pages_read.append,
+        )
+        frame = await Analytics(client.protocol, enterprise_id=1).collect_links(
+            max_items=2
+        )
+        meta = frame.meta
+        assert meta is not None
+        assert pages_read == [0]
+        assert meta.warnings == ["truncated at max_items=2"]
+        assert client.closed_early
+
+    @pytest.mark.anyio
+    async def test_not_cut_has_no_truncation_warning(self) -> None:
+        client = _client([[_edge(1, [_link(11)])], [_edge(2, [_link(21)])]])
+        frame = await Analytics(client.protocol, enterprise_id=1).collect_links(
+            max_items=2
+        )
+        meta = frame.meta
+        assert meta is not None
+        assert len(frame) == 2
+        assert meta.warnings == []
+        assert not client.closed_early
+
+    @pytest.mark.anyio
+    async def test_empty_edge_ids_reads_nothing(self) -> None:
+        pages_read: list[int] = []
+        client = _client([[_edge(1, [_link(11)])]], pages_read.append)
+        frame = await Analytics(client.protocol, enterprise_id=1).collect_links(
+            edge_ids=[]
+        )
+        full = await _collect([_edge(1, [_link(11)])])
+        assert client.captured_requests == []
+        assert pages_read == []
+        assert len(frame) == 0
+        assert frame.to_polars().schema == full.to_polars().schema
+        assert frame.meta is not None
+        assert frame.meta.kind == "snapshot"
+        assert [c.name for c in frame.meta.columns] == frame.columns
+
+    @pytest.mark.anyio
     async def test_edge_ids_pushed_down(self) -> None:
         client = _client([[_edge(1, [_link(11)])]])
         analytics = Analytics(client.protocol, enterprise_id=1)
