@@ -338,8 +338,24 @@ def test_a_delete_of_nothing_from_a_list_stored_as_null_leaves_it_null() -> None
     root, scope = schema_of(DeviceSettingsData), Scope("edge", "deviceSettings")
     stored: Json = {"routedInterfaces": None}
     document: Json = {"routed_interfaces": {"x": {"_op": "delete"}}}
-    ctx = Context(scope, profile={"routedInterfaces": []})
-    reading = read(root, document, stored, ctx=ctx)
+    reading = read(root, document, stored, ctx=Context(scope))
+    assert reading.value == stored
+    assert [n.rule for n in reading.notes] == ["nothing_to_delete"]
+    assert plan_edits(root, stored, reading, scope) == ()
+
+
+@pytest.mark.parametrize(
+    "profile",
+    [{}, {"routedInterfaces": []}, {"routedInterfaces": [{"name": "GE3"}]}],
+    ids=["no list", "empty", "rows"],
+)
+def test_a_delete_of_nothing_from_a_null_list_leaves_it_null_whatever_the_profile(
+    profile: Json,
+) -> None:
+    root, scope = schema_of(DeviceSettingsData), Scope("edge", "deviceSettings")
+    stored: Json = {"routedInterfaces": None}
+    document: Json = {"routed_interfaces": {"x": {"_op": "delete"}}}
+    reading = read(root, document, stored, ctx=Context(scope, profile=profile))
     assert reading.value == stored
     assert [n.rule for n in reading.notes] == ["nothing_to_delete"]
     assert plan_edits(root, stored, reading, scope) == ()

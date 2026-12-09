@@ -1972,6 +1972,10 @@ class Reader:
         return layers.holds_as(slot.here, slot.old, held, self.scope)
 
     def runs_as(self, slot: _Slot, new: Json) -> bool:
+        if new == [] and slot.named.annotation(EmptyOmitted) is not None:
+            runs = layers.runs_with(slot.named, slot.old, slot.profile, self.scope)
+            if isinstance(runs, Absent):
+                return True
         return layers.runs_as(slot.here, slot.old, slot.profile, new, self.scope)
 
     def plain(self, here: Place, stmt: Statement, old: Value, profile: Value) -> Json:
