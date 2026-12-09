@@ -66,6 +66,7 @@ class _Walk:
     scope: Scope
     names: NameLookup | None
     whole: frozenset[Path] = frozenset()
+    internal: bool = False
 
     def states_whole(self, path: Path) -> bool:
         """Whether *path* lies in a section the export states in full."""
@@ -341,6 +342,8 @@ def _named_object(within: _Within, walk: _Walk, held: _Held) -> Json:
                 and _reads_the_same(within, child, shown, walk, (kept, left))
             ):
                 continue
+            if shown == {} and walk.internal:
+                shown = _presence_flag(child.field, value[key], scope)
             out[child.field.attr] = shown
     off = inheriting_flags(place, node, value, scope)
     if off and here is not None and layers.inherit_removes(here):
@@ -348,6 +351,20 @@ def _named_object(within: _Within, walk: _Walk, held: _Held) -> Json:
     for flag in off:
         out[flag] = False
     return choices.shown_with(node, out, giving)
+
+
+def _presence_flag(field: Field, held: Json, scope: Scope) -> Json:
+    """An edge copy held by presence and stated empty, as its flag: it reads local."""
+    key = layers.flag_key(field)
+    if (
+        scope.layer != "edge"
+        or key is None
+        or not layers.writes_by_presence(field)
+        or not is_dict(held)
+        or key not in held
+    ):
+        return {}
+    return {key: copy_json(held[key])}
 
 
 def _scalar(place: Place, value: Json, names: NameLookup | None) -> Json:
@@ -410,7 +427,9 @@ def named(
     body = _named(
         root_place(root),
         masked(root, rows, scope) if internal is None else rows,
-        _Walk(scope, names, frozenset() if internal is None else internal.whole),
+        _Walk(scope, names)
+        if internal is None
+        else _Walk(scope, names, internal.whole, internal=True),
         (frozenset(), frozenset()),
         ABSENT,
     )

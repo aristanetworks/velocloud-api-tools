@@ -2073,3 +2073,12 @@ def test_c8c_a_complete_level_re_adding_a_name_the_later_renamed_is_held() -> No
     between = target(QOS, p, s, ctx=ctx)
     assert diff(QOS, t, again, PROFILE_QOS) != ()
     assert c8c_outside(QOS, PROFILE_QOS, (p, q), (t, again), between) == []
+
+
+def test_c8b_a_new_edge_segment_s_default_cos_mapping_stays_local() -> None:
+    s: Json = {"segments": [{"segment": {"name": "1"}, "cosMapping": {}}]}
+    p: Json = {"_form": "complete"}
+    q: Json = {"segments": {"New": {"cos_mapping": {"override": False}}}}
+    ctx = Context(EDGE_QOS)
+    t = target(QOS, compose(QOS, p, q, ctx=ctx, stored=s), s, ctx=ctx)
+    assert c8b_changes(QOS, ctx, q, t) == ()
