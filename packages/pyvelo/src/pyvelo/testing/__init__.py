@@ -2,7 +2,7 @@
 
 Importable from any test suite that depends on pyvelo. Exposes minimal
 fakes (``FakeSegment``, ``FakeEdge``), a JSON-RPC envelope builder, a
-``mock_vco_client`` factory backed by ``httpx.MockTransport``, and
+``mock_vco_client`` factory backed by ``httpx2.MockTransport``, and
 ``ModuleStore``, a fake VCO that holds configuration module rows and serves
 their reads and writes to a client built over it. For the configuration
 pipeline there is ``MockVcoClient``, a client that holds such a store, and the

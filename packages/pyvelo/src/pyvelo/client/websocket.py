@@ -16,11 +16,10 @@ import logging
 import uuid
 from typing import TYPE_CHECKING, Any, Self, overload
 
-from httpx_ws import (
+from httpx2.websockets import (
     AsyncWebSocketSession,
     HTTPXWSException,
     WebSocketDisconnect,
-    aconnect_ws,
 )
 
 from pyvelo.client.exceptions import (
@@ -36,7 +35,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Coroutine, Generator
     from types import TracebackType
 
-    import httpx
+    import httpx2
 
 logger = logging.getLogger(__name__)
 
@@ -153,14 +152,14 @@ class VcoWebSocket:
     def __init__(
         self,
         vco_fqdn: str,
-        http_client: httpx.AsyncClient,
+        http_client: httpx2.AsyncClient,
     ) -> None:
         """A connection to the VCO at *vco_fqdn*, made with *http_client* on entry."""
         self._vco_fqdn: str = vco_fqdn
-        self._http: httpx.AsyncClient = http_client
+        self._http: httpx2.AsyncClient = http_client
 
         self._ws: AsyncWebSocketSession | None = None
-        self._ws_cm: Any = None  # contextmanager handle for aconnect_ws
+        self._ws_cm: Any = None  # contextmanager handle for the client's websocket()
         self._token: str | None = None
         self._reader_task: asyncio.Task[None] | None = None
         self._pending: dict[_Key, asyncio.Future[dict[str, Any]]] = {}
@@ -204,7 +203,7 @@ class VcoWebSocket:
         """
         ws_url = f"wss://{self._vco_fqdn}/ws/"
         logger.info("Connecting WebSocket to %s", ws_url)
-        self._ws_cm = aconnect_ws(ws_url, client=self._http)
+        self._ws_cm = self._http.websocket(ws_url)
         ws = await self._ws_cm.__aenter__()
         self._ws = ws
         logger.debug("WebSocket transport established, awaiting noop token")

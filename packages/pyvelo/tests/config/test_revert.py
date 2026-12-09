@@ -8,7 +8,7 @@ import copy
 from collections.abc import Callable
 from typing import Any, override
 
-import httpx
+import httpx2
 import pytest
 from profile_state import profile_state
 from pyvelo.client.exceptions import (
@@ -127,7 +127,7 @@ async def lost_insert(client: MockVcoClient, state: ConfigState) -> ConfigPipeli
     """A pipeline over *client*, after a save whose QoS insert was stored unanswered."""
     client.store.lose_answers = {1}
     pipeline = await with_a_new_qos_rule(client, state)
-    with pytest.raises(httpx.ReadTimeout):
+    with pytest.raises(httpx2.ReadTimeout):
         _ = await pipeline.save(state)
     assert state.unconfirmed_inserts == {"QOS"}
     client.store.requests.clear()
@@ -476,7 +476,7 @@ async def stored_firewall_insert(
         path="outbound",
         patch={"web": add(copy.deepcopy(WEB_RULE))},
     )
-    with pytest.raises(httpx.ReadTimeout):
+    with pytest.raises(httpx2.ReadTimeout):
         _ = await pipeline.save(state)
     (stored_id,) = [
         i

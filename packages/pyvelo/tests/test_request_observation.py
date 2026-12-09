@@ -8,7 +8,7 @@ from dataclasses import asdict
 from typing import TypedDict, Unpack, cast
 from unittest.mock import patch
 
-import httpx
+import httpx2
 import pytest
 from pyvelo.client import RequestObservation, RequestObserver, VcoClient
 from pyvelo.client.exceptions import (
@@ -42,7 +42,7 @@ class ClientOptions(TypedDict, total=False):
 
 @asynccontextmanager
 async def observed_client(
-    handler: Callable[[httpx.Request], httpx.Response],
+    handler: Callable[[httpx2.Request], httpx2.Response],
     observer: RequestObserver,
     **options: Unpack[ClientOptions],
 ) -> AsyncGenerator[VcoClient]:
@@ -50,7 +50,7 @@ async def observed_client(
         "example.test",
         "private-token",
         request_observer=observer,
-        transport=httpx.MockTransport(handler),
+        transport=httpx2.MockTransport(handler),
         **options,
     )
 
@@ -59,14 +59,14 @@ async def test_retry_after_and_limiter_waits_match_actual_attempts() -> None:
     clock: list[float] = [0.0]
     sleeps: list[float] = []
     records: list[RequestObservation] = []
-    calls: list[httpx.Request] = []
+    calls: list[httpx2.Request] = []
 
-    def handle(request: httpx.Request) -> httpx.Response:
+    def handle(request: httpx2.Request) -> httpx2.Response:
         calls.append(request)
         clock[0] += 0.2
         if len(calls) == 1:
-            return httpx.Response(429, headers={"Retry-After": "2.5"})
-        return httpx.Response(200, json={"result": {"value": 1}})
+            return httpx2.Response(429, headers={"Retry-After": "2.5"})
+        return httpx2.Response(200, json={"result": {"value": 1}})
 
     async def sleep(seconds: float) -> None:
         sleeps.append(seconds)
@@ -106,7 +106,7 @@ async def test_exhaustion_records_all_attempts_with_no_extra_retry() -> None:
 
     with patch("pyvelo.client.vco_client.asyncio.sleep", side_effect=sleep):
         async with observed_client(
-            lambda _: httpx.Response(429, headers={"Retry-After": "0"}),
+            lambda _: httpx2.Response(429, headers={"Retry-After": "0"}),
             records.append,
             max_retries=2,
         ) as client:
@@ -121,11 +121,11 @@ async def test_exhaustion_records_all_attempts_with_no_extra_retry() -> None:
 async def test_timeout_is_one_attempt_and_does_not_trigger_retries() -> None:
     records: list[RequestObservation] = []
 
-    def handle(request: httpx.Request) -> httpx.Response:
-        raise httpx.ReadTimeout("private diagnostic", request=request)
+    def handle(request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ReadTimeout("private diagnostic", request=request)
 
     async with observed_client(handle, records.append) as client:
-        with pytest.raises(httpx.ReadTimeout):
+        with pytest.raises(httpx2.ReadTimeout):
             _ = await client.portal("test/get", Request(), Result)
     assert records[0].http_attempts == 1
     assert records[0].outcome == "transport_error"
@@ -143,7 +143,7 @@ async def test_cancelled_retry_wait_is_accounted_and_not_retried() -> None:
 
     with patch("pyvelo.client.vco_client.asyncio.sleep", side_effect=sleep):
         async with observed_client(
-            lambda _: httpx.Response(429, headers={"Retry-After": "3"}), records.append
+            lambda _: httpx2.Response(429, headers={"Retry-After": "3"}), records.append
         ) as client:
             task = asyncio.create_task(client.portal("test/get", Request(), Result))
             _ = await sleeping.wait()
@@ -161,12 +161,12 @@ async def test_pagination_records_separate_source_requests_and_cursor_presence()
 ):
     records: list[RequestObservation] = []
 
-    def handle(request: httpx.Request) -> httpx.Response:
+    def handle(request: httpx2.Request) -> httpx2.Response:
         body = parse_json_object(request.content)
         params = body["params"]
         assert isinstance(params, dict)
         continued = "nextPageLink" in params
-        return httpx.Response(
+        return httpx2.Response(
             200,
             json={
                 "result": {
@@ -199,7 +199,7 @@ async def test_observer_failure_does_not_change_source_result_or_log_exception(
         raise ValueError("private credential")
 
     async with observed_client(
-        lambda _: httpx.Response(200, json={"result": {"value": 1}}), observer
+        lambda _: httpx2.Response(200, json={"result": {"value": 1}}), observer
     ) as client:
         assert (await client.portal("test/get", Request(), Result)).value == 1
     assert "private credential" not in caplog.text
@@ -210,14 +210,16 @@ async def test_observer_preparation_failure_preserves_source_error(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     records: list[RequestObservation] = []
-    failure = httpx.InvalidURL("original transport error")
-    async with observed_client(lambda _: httpx.Response(200), records.append) as client:
+    failure = httpx2.InvalidURL("original transport error")
+    async with observed_client(
+        lambda _: httpx2.Response(200), records.append
+    ) as client:
         with patch.object(VcoClientProtocol, "_send_request", side_effect=failure):
             send_request = cast(
-                "Callable[[str, str], Awaitable[httpx.Response]]",
+                "Callable[[str, str], Awaitable[httpx2.Response]]",
                 client._send_request,  # pyright: ignore[reportPrivateUsage]  # observation is made in the transport call
             )
-            with pytest.raises(httpx.InvalidURL) as error:
+            with pytest.raises(httpx2.InvalidURL) as error:
                 _ = await send_request("POST", "https://[invalid")
     assert error.value is failure
     assert records == []
@@ -240,9 +242,11 @@ async def test_uninitialized_client_records_no_http_attempt() -> None:
 
 async def test_observation_strips_host_query_and_payload() -> None:
     records: list[RequestObservation] = []
-    async with observed_client(lambda _: httpx.Response(200), records.append) as client:
+    async with observed_client(
+        lambda _: httpx2.Response(200), records.append
+    ) as client:
         send_request = cast(
-            "Callable[[str, str], Awaitable[httpx.Response]]",
+            "Callable[[str, str], Awaitable[httpx2.Response]]",
             client._send_request,  # pyright: ignore[reportPrivateUsage]  # observation is made in the transport call
         )
         _ = await send_request(
@@ -255,7 +259,9 @@ async def test_observation_strips_host_query_and_payload() -> None:
 async def test_rpc_error_is_distinct_from_http_success() -> None:
     records: list[RequestObservation] = []
     async with observed_client(
-        lambda _: httpx.Response(200, json={"error": {"code": 1, "message": "failed"}}),
+        lambda _: httpx2.Response(
+            200, json={"error": {"code": 1, "message": "failed"}}
+        ),
         records.append,
     ) as client:
         with pytest.raises(VcoOperationError):

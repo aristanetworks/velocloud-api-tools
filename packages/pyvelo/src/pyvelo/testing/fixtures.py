@@ -5,7 +5,7 @@ from collections.abc import Callable, Iterable, Sequence
 from typing import Any
 from unittest.mock import AsyncMock
 
-import httpx
+import httpx2
 from pydantic import MISSING
 
 from pyvelo.client import VcoClient
@@ -41,10 +41,10 @@ def make_jsonrpc_response(
 
 
 def make_transport(
-    handler: Callable[[httpx.Request], httpx.Response],
-) -> httpx.MockTransport:
+    handler: Callable[[httpx2.Request], httpx2.Response],
+) -> httpx2.MockTransport:
     """Wrap a handler into a mock transport."""
-    return httpx.MockTransport(handler)
+    return httpx2.MockTransport(handler)
 
 
 def make_module_json(  # noqa: PLR0913 (existing: split it when it next changes)
@@ -276,7 +276,7 @@ def mock_vco_client_factory() -> Callable[..., Any]:
     """
 
     async def _factory(
-        handler: Callable[[httpx.Request], httpx.Response],
+        handler: Callable[[httpx2.Request], httpx2.Response],
         *,
         max_retries: int = 5,
         max_concurrent_requests: int | None = None,

@@ -1,6 +1,6 @@
 from unittest.mock import AsyncMock
 
-import httpx
+import httpx2
 import pytest
 from pydantic import ValidationError
 from pyvelo.client import VcoClient
@@ -97,7 +97,7 @@ class TestGetEnterpriseEdgeListOperation:
         sent: list[JsonValue] = []
         pages = iter(
             [
-                httpx.Response(
+                httpx2.Response(
                     200,
                     json={
                         "result": {
@@ -109,7 +109,7 @@ class TestGetEnterpriseEdgeListOperation:
                         }
                     },
                 ),
-                httpx.Response(
+                httpx2.Response(
                     200,
                     json={
                         "result": {
@@ -121,7 +121,7 @@ class TestGetEnterpriseEdgeListOperation:
             ]
         )
 
-        def handler(http_request: httpx.Request) -> httpx.Response:
+        def handler(http_request: httpx2.Request) -> httpx2.Response:
             params = parse_json_object(http_request.content).get("params")
             if not isinstance(params, dict):
                 raise TypeError("JSON-RPC request did not include params")

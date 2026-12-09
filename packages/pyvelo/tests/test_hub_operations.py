@@ -5,7 +5,7 @@ The services read parses a source-shaped answer.
 
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 from pydantic import MISSING
 from pyvelo.client.enums.enterprise import (
@@ -37,8 +37,8 @@ EDGE_ARGS: dict[str, Any] = {
 CLUSTER_ARGS: dict[str, Any] = {**EDGE_ARGS, "id_": 41}
 
 
-def answer_null(_request: httpx.Request) -> httpx.Response:
-    return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": None})
+def answer_null(_request: httpx2.Request) -> httpx2.Response:
+    return httpx2.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": None})
 
 
 async def test_an_edge_hub_disable_answered_null_returns_none(
@@ -68,14 +68,14 @@ async def test_an_edge_backhaul_disable_answered_null_returns_none(
 async def test_an_edge_disable_answered_with_a_service_returns_it(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
-    def answer(_request: httpx.Request) -> httpx.Response:
+    def answer(_request: httpx2.Request) -> httpx2.Response:
         service = {
             "id": 7,
             "logicalId": "a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1",
             "name": "Hub-A",
             "created": "2024-01-01T00:00:00.000Z",
         }
-        return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": service})
+        return httpx2.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": service})
 
     client = await mock_vco_client(answer)
     got = await client.disable_edge_backhaul(DisableEdgeBackHaul(**EDGE_ARGS))
@@ -135,8 +135,8 @@ async def test_services_with_a_source_shaped_qos_usage_parse(
         ],
     }
 
-    def answer(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
+    def answer(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
             200, json={"jsonrpc": "2.0", "id": 1, "result": [service]}
         )
 

@@ -58,7 +58,7 @@ from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
-import httpx
+import httpx2
 import pytest
 from live_support import (
     SERVER_ASSIGNED_KEYS,
@@ -765,7 +765,7 @@ async def _save_unanswered(
     )
     with kit.monkeypatch.context() as patch:
         inserted = losing_the_insert_answer(kit.lab.client, patch, sent=sent)
-        with pytest.raises(httpx.ReadTimeout):
+        with pytest.raises(httpx2.ReadTimeout):
             _ = await kit.pipeline.save(state)
     check(
         name.value in state.unconfirmed_inserts and state.module(name).is_new,

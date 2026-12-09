@@ -2,7 +2,7 @@
 
 from typing import cast
 
-import httpx
+import httpx2
 import pytest
 from pydantic import MISSING
 from pyvelo.client.enums.configuration import ConfigurationModuleName
@@ -134,7 +134,7 @@ async def test_mock_client_under_async_with_still_talks_to_its_store() -> None:
         # Checked before anything is sent: without the store's transport a
         # request would leave the machine.
         http = client._http_client()  # pyright: ignore[reportPrivateUsage]
-        assert isinstance(http._transport, httpx.MockTransport)  # pyright: ignore[reportPrivateUsage]
+        assert isinstance(http._transport, httpx2.MockTransport)  # pyright: ignore[reportPrivateUsage]
         assert state.edge_config is not None
         state.edge_config.firewall.data.firewall_enabled.set_local(False)
         _ = await ConfigPipeline(client).save(state)

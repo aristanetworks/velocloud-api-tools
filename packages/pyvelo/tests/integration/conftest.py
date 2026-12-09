@@ -14,7 +14,7 @@ import time
 from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
-import httpx
+import httpx2
 import live_support as live
 import pytest
 import pytest_asyncio
@@ -145,5 +145,5 @@ def skip_on_vco_limitation() -> Generator[None]:
         if "invalid enterprise context" in msg:
             pytest.skip(f"Requires operator context: {exc}")
         raise
-    except httpx.ReadTimeout:
+    except httpx2.ReadTimeout:
         pytest.skip("VCO request timed out")

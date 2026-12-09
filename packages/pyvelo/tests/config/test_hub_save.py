@@ -15,7 +15,7 @@ import copy
 import uuid
 from typing import Any, Literal, cast
 
-import httpx
+import httpx2
 import pytest
 from hub_helpers import (
     CLUSTER,
@@ -893,7 +893,7 @@ async def test_a_module_the_version_read_finds_stored_is_not_written_again() -> 
 
     with pytest.raises(SaveStepError) as lost:
         _ = await pipeline.save(state)
-    assert isinstance(lost.value.__cause__, httpx.ReadTimeout)
+    assert isinstance(lost.value.__cause__, httpx2.ReadTimeout)
     stored_version = store.rows[DS_ID]["version"]
     store.requests.clear()
 

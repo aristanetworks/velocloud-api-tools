@@ -14,7 +14,7 @@ import uuid
 from collections.abc import Callable
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 from pydantic import MISSING
 from pyvelo.client.enums.configuration import ConfigurationModuleName
@@ -229,7 +229,7 @@ async def test_a_retry_after_a_lost_answer_passes_without_a_second_update(
     store = a_store_holding(module)
     store.lose_answers.add(1)
     client = await mock_vco_client(store, max_retries=0)
-    with pytest.raises(httpx.ReadTimeout):
+    with pytest.raises(httpx2.ReadTimeout):
         _ = await client.write_module(module, plan)
     store.requests.clear()
     write = await client.write_module(module, plan)
@@ -376,14 +376,14 @@ async def test_a_module_that_is_gone_is_a_conflict_with_no_module(
 
 def failing(
     store: ModuleStore, method: str
-) -> Callable[[httpx.Request], httpx.Response]:
+) -> Callable[[httpx2.Request], httpx2.Response]:
     """A handler that answers *method* with an error and sends the rest to *store*."""
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if parse_json_object(request.content)["method"] != method:
             return store(request)
         store.requests.append((method, {}))
-        return httpx.Response(
+        return httpx2.Response(
             200,
             json=make_jsonrpc_response(error={"code": -32000, "message": "denied"}),
         )

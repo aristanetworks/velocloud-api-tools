@@ -3,7 +3,7 @@
 from collections.abc import Generator
 from typing import override
 
-import httpx
+import httpx2
 
 from pyvelo.client.exceptions import VcoCredentialsError
 
@@ -35,8 +35,8 @@ def clean_token(token: str) -> str:
     return cleaned
 
 
-class VcoAuth(httpx.Auth):
-    """The ``httpx`` auth that sets the ``Authorization`` header from an API token."""
+class VcoAuth(httpx2.Auth):
+    """The ``httpx2`` auth that sets the ``Authorization`` header from an API token."""
 
     def __init__(self, token: str) -> None:
         """Check *token* with ``clean_token`` and make its header value.
@@ -52,7 +52,7 @@ class VcoAuth(httpx.Auth):
 
     @override
     def auth_flow(
-        self, request: httpx.Request
-    ) -> Generator[httpx.Request, httpx.Response]:
+        self, request: httpx2.Request
+    ) -> Generator[httpx2.Request, httpx2.Response]:
         request.headers["Authorization"] = self._auth_header
         yield request
