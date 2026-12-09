@@ -28,17 +28,19 @@ class Col:
         return self.meta.name
 
 
-def _utc(value: object) -> object:
-    if isinstance(value, datetime) and value.tzinfo is not None:
-        return value.astimezone(UTC)
-    return value
+def _utc(name: str, value: object) -> object:
+    if not isinstance(value, datetime):
+        return value
+    if value.tzinfo is None:
+        raise ValueError(f"{name}: naive datetime; give a timezone")
+    return value.astimezone(UTC)
 
 
 def declared_frame(
     rows: Sequence[Mapping[str, object]], columns: Sequence[Col], **meta: Any
 ) -> MetricFrame:
     """A frame of *rows* typed by *columns*, with ``FrameMeta(columns=..., **meta)``."""
-    data = {c.name: [_utc(row.get(c.name)) for row in rows] for c in columns}
+    data = {c.name: [_utc(c.name, row.get(c.name)) for row in rows] for c in columns}
     schema = {c.name: c.dtype for c in columns}
     df = pl.DataFrame(data, schema=schema, strict=True)
     return MetricFrame.from_polars(

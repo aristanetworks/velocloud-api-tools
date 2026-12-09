@@ -484,6 +484,20 @@ class TestDeclaredFrame:
         assert frame.rows == [{"ts": datetime(2026, 1, 1, 0, tzinfo=UTC)}]
         assert frame.to_polars().schema["ts"] == pl.Datetime("us", "UTC")
 
+    def test_naive_datetime_is_refused_naming_the_column(self) -> None:
+        with pytest.raises(ValueError, match="ts"):
+            declared_frame(
+                [{"ts": datetime(2026, 1, 1, 5)}],  # noqa: DTZ001  # naive on purpose
+                [Col(ColumnMeta(name="ts", role="time"), pl.Datetime("us", "UTC"))],
+                kind="series",
+                entity="edge",
+                grain=["ts"],
+                interval_start=T0,
+                interval_end=T1,
+                bucket_s=300,
+                source={"method": "m", "params": {}},
+            )
+
     def test_to_dict_includes_meta(self) -> None:
         d = _links().to_dict()
         assert d["meta"]["format"] == "pyvelo.frame/1"
@@ -581,6 +595,45 @@ class TestGroupByMeta:
         assert (
             _meta(frame.group_by("k").agg(sum_="lat")).column("lat_sum").agg == "none"
         )
+
+    def test_sum_over_a_coarser_grain_column_is_not_summable(self) -> None:
+        columns = [
+            Col(ColumnMeta(name="link_id", role="id"), pl.Utf8),
+            Col(ColumnMeta(name="kind", role="dimension"), pl.Utf8),
+            Col(
+                ColumnMeta(
+                    name="up_s",
+                    role="measure",
+                    unit="s",
+                    agg="sum",
+                    defined_at=["link_id"],
+                ),
+                pl.Int64,
+            ),
+        ]
+        frame = declared_frame(
+            [
+                {"link_id": "a", "kind": "x", "up_s": 9},
+                {"link_id": "a", "kind": "y", "up_s": 9},
+            ],
+            columns,
+            kind="totals",
+            entity="link",
+            grain=["link_id", "kind"],
+            interval_start=T0,
+            interval_end=T1,
+            source={"method": "m", "params": {}},
+        )
+        meta = _meta(frame.group_by("link_id").agg(sum_="up_s"))
+        assert meta.column("up_s_sum").agg == "none"
+        assert "up_s_sum double-counts up_s, defined at link_id" in meta.warnings
+
+    def test_unknown_aggregate_column_raises_the_polars_error(self) -> None:
+        plain = MetricFrame(columns=["a", "b"], rows=[{"a": 1, "b": 2}])
+        with pytest.raises(pl.exceptions.ColumnNotFoundError):
+            plain.group_by("a").agg(sum_="nope")
+        with pytest.raises(pl.exceptions.ColumnNotFoundError):
+            _links().group_by("edge_id").agg(sum_="nope")
 
     def test_series_grouped_with_and_without_ts(self) -> None:
         columns = [

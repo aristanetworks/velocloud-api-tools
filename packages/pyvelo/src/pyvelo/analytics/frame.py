@@ -53,12 +53,9 @@ class GroupByProxy:
         is an attribute.
         """
         agg_exprs: list[pl.Expr] = list(exprs)
-        derived: dict[str, ColumnMeta] = {}
         if count:
             agg_exprs.append(pl.len().alias(count))
-            derived[count] = ColumnMeta(
-                name=count, role="measure", unit="count", stat="count", agg="sum"
-            )
+        functions: list[tuple[str, str]] = []
         for label, func in [
             (sum_, "sum"),
             (mean, "mean"),
@@ -71,14 +68,25 @@ class GroupByProxy:
             agg_exprs.extend(
                 getattr(pl.col(c), func)().alias(f"{c}_{func}") for c in cols
             )
-            if self._meta is not None:
-                for c in cols:
-                    derived[f"{c}_{func}"] = _function_meta(self._meta.column(c), func)
+            functions.extend((c, func) for c in cols)
         result = self._df.group_by(self._keys).agg(agg_exprs)
         if self._meta is None:
             return MetricFrame.from_polars(result)
+        derived: dict[str, ColumnMeta] = {}
+        warnings: list[str] = []
+        if count:
+            derived[count] = ColumnMeta(
+                name=count, role="measure", unit="count", stat="count", agg="sum"
+            )
+        for c, func in functions:
+            source = self._meta.column(c)
+            derived[f"{c}_{func}"] = _function_meta(source, func)
+            if func == "sum" and source.defined_at is not None:
+                at = ", ".join(source.defined_at)
+                warnings.append(f"{c}_sum double-counts {c}, defined at {at}")
         return MetricFrame.from_polars(
-            result, _grouped_meta(self._meta, self._keys, result.columns, derived)
+            result,
+            _grouped_meta(self._meta, self._keys, result.columns, derived, warnings),
         )
 
 
@@ -87,7 +95,7 @@ _FUNCTION_AGG: Final[dict[str, Agg]] = {"min": "min", "max": "max", "mean": "non
 
 def _function_meta(source: ColumnMeta, func: str) -> ColumnMeta:
     agg: Agg = (
-        ("sum" if source.agg == "sum" else "none")
+        ("sum" if source.agg == "sum" and source.defined_at is None else "none")
         if func == "sum"
         else _FUNCTION_AGG[func]
     )
@@ -107,6 +115,7 @@ def _grouped_meta(
     keys: list[str],
     result_columns: list[str],
     derived: dict[str, ColumnMeta],
+    extra_warnings: list[str],
 ) -> FrameMeta:
     key_set = set(keys)
     by_name: dict[str, ColumnMeta] = {}
@@ -138,7 +147,7 @@ def _grouped_meta(
         and vantage.column not in key_set
     ):
         vantage = None
-    warnings = [*warnings, f"grouped by {', '.join(keys)}", PRUNED]
+    warnings = [*warnings, *extra_warnings, f"grouped by {', '.join(keys)}", PRUNED]
     fields: dict[str, Any] = {n: getattr(meta, n) for n in FrameMeta.model_fields}
     return FrameMeta.model_validate(
         fields
