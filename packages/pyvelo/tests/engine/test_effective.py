@@ -961,6 +961,17 @@ def test_a_matched_segment_whose_profile_holds_css_drops_the_edges_css() -> None
     assert found[1]["css"] == {"enabled": True}
 
 
+def test_an_edge_css_copy_with_its_flag_off_runs_the_profiles_css() -> None:
+    css: dict[str, Json] = {"override": False, "enabled": True, "sites": []}
+    edge = _edge(segments=[_segment(0, css=css)])
+    profile = _profile(segments=[_segment(0)])
+
+    found = _segments(effective(DS, edge, profile, "edge840").value)
+
+    assert isinstance(found[0], dict)
+    assert "css" not in found[0]
+
+
 def test_an_edge_copy_of_hub_interconnect_runs_with_the_profiles_value() -> None:
     edge = _edge(segments=[_segment(0, hubInterconnect={"enabled": True})])
     profile = _profile(segments=[_segment(0, hubInterconnect={"enabled": False})])

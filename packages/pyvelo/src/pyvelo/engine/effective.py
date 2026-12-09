@@ -123,6 +123,8 @@ def _walk(
         here = at.child(key)
         merge = merges.get(field.wire)
         if merge is not None:
+            if layers.inherits_here(field, _SCOPE) and not layers.runs_local(field, mine):
+                mine = ABSENT
             put(out, key, merge(field.node, mine, theirs, here))
         elif layers.copied_to_edge(field):
             put(out, key, here.take(theirs))
