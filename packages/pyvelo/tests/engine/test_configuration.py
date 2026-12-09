@@ -124,6 +124,14 @@ def test_an_edge_plan_writes_each_changed_module_once() -> None:
     assert rule["loggingEnabled"] is True
 
 
+NTP_SERVER_DEFAULT: Final[Json] = {
+    "override": True,
+    "enabled": False,
+    "authentication": "NONE",
+    "keys": [],
+}
+
+
 def test_written_ntp_takeover_sends_the_explicit_false_from_the_original_plan() -> None:
     module = "deviceSettings"
     root, scope = schema_of(MODULE_ROOTS[module]), Scope("edge", module)
@@ -135,6 +143,7 @@ def test_written_ntp_takeover_sends_the_explicit_false_from_the_original_plan() 
     expected: Json = {
         **edge,
         "ntp": {"override": True, "enabled": False, "servers": servers},
+        "ntpServer": NTP_SERVER_DEFAULT,
     }
     stored: dict[str, Json] = {module: edge}
     intent: Json = {"ntp": {"enabled": False}}

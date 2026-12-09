@@ -452,12 +452,14 @@ class DeviceSettingsData(VcoModel):
     ntp: Annotated[
         Ntp | MISSING,
         _INHERITS,
+        rules.Member("ntp", anchor=True),
         WireOmit.EDGE,
         rules.Default({"override": True, "enabled": False, "servers": []}, ON_PROFILE),
     ] = MISSING
     ntp_server: Annotated[
         NtpServer | MISSING,
         _INHERITS,
+        rules.Member("ntp"),
         WireOmit.EDGE,
         rules.Default(
             {"override": True, "enabled": False, "authentication": "NONE", "keys": []},

@@ -140,6 +140,32 @@ def test_null_hands_ntp_back_to_the_profile() -> None:
     assert [e.path for e in edits] == [_at("ntp")]
 
 
+def test_an_edge_ntp_server_change_takes_ntp_over_with_it() -> None:
+    doc: Json = {"ntpServer": {"enabled": True}}
+    _, saved = _read(_ds(), doc, NTP_PROFILE)
+    assert is_dict(saved)
+    assert saved["ntp"] == {
+        "enabled": False,
+        "servers": [{"server": "a"}],
+        "override": True,
+    }
+    assert saved["ntpServer"] == {
+        "override": True,
+        "enabled": True,
+        "authentication": "NONE",
+        "keys": [],
+    }
+
+
+@pytest.mark.parametrize("wire", ["ntp", "ntpServer"])
+def test_null_on_either_ntp_section_hands_both_back(wire: str) -> None:
+    stored = _ds(ntp={"enabled": True}, ntpServer={"enabled": True})
+    _, saved = _read(stored, {wire: None}, NTP_PROFILE)
+    assert is_dict(saved)
+    assert "ntp" not in saved
+    assert "ntpServer" not in saved
+
+
 def test_ntp_runs_with_the_edges_copy_else_the_profiles() -> None:
     field = DS.field("ntp")
     profile = NTP_PROFILE["ntp"]

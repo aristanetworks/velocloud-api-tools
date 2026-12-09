@@ -2116,6 +2116,12 @@ def composed_edges(draw: st.DrawFn, *, local_ntp: bool | None = None) -> Compose
             "override": True,
             "servers": [{"server": "profile.example"}],
         },
+        "ntpServer": {
+            "override": True,
+            "enabled": False,
+            "authentication": "NONE",
+            "keys": [],
+        },
     }
     edge: dict[str, Any] = {
         "lan": {"interfaces": []},
@@ -2156,6 +2162,7 @@ def composed_edges(draw: st.DrawFn, *, local_ntp: bool | None = None) -> Compose
         local_ntp = draw(st.booleans())
     if local_ntp:
         edge["ntp"] = {**profile["ntp"], "servers": [{"server": "edge.example"}]}
+        edge["ntpServer"] = dict(profile["ntpServer"])
         edge["lan"]["networks"] = [{**network, "name": "branch-local"}]
     rule = {
         "name": "guest",
