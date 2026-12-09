@@ -104,6 +104,12 @@ def _inherited(field: Field, edge: Value, profile: Value) -> Value:
     return ABSENT if isinstance(runs, Absent) else runs
 
 
+def _runs_mine(field: Field, mine: Value) -> Value:
+    if layers.inherits_here(field, _SCOPE) and not layers.runs_local(field, mine):
+        return ABSENT
+    return mine
+
+
 def _walk(
     node: Node,
     edge: dict[str, Json],
@@ -123,9 +129,7 @@ def _walk(
         here = at.child(key)
         merge = merges.get(field.wire)
         if merge is not None:
-            if layers.inherits_here(field, _SCOPE) and not layers.runs_local(field, mine):
-                mine = ABSENT
-            put(out, key, merge(field.node, mine, theirs, here))
+            put(out, key, merge(field.node, _runs_mine(field, mine), theirs, here))
         elif layers.copied_to_edge(field):
             put(out, key, here.take(theirs))
         elif layers.inherits_here(field, _SCOPE):
