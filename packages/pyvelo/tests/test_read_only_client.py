@@ -8,6 +8,8 @@ from typing import Any
 
 import httpx2
 import pytest
+import pyvelo
+from pyvelo import analytics as analytics_package
 from pyvelo.analytics import Analytics
 from pyvelo.analytics.enums import EnterpriseFirewallType, FirewallType, FlowGroupBy
 from pyvelo.client import VcoClient, VcoReadOnlyError
@@ -33,7 +35,8 @@ _FIREWALL_VIEW_BY = {
     FirewallType.URL_CATEGORY: "action",
     FirewallType.URL_REPUTATION: "domainName",
 }
-_METHOD_PATTERN = re.compile(r'"([a-zA-Z]+/[a-zA-Z0-9]+)"')
+_METHOD_PATTERN = re.compile(r'"(?!application/)([a-zA-Z]+/[a-zA-Z0-9]+)"')
+_PORTAL_CALL = re.compile(r"\.portal\w*\(")
 
 
 class _Empty(VcoModel):
@@ -131,13 +134,29 @@ async def test_read_only_flag_is_exposed(
     assert from_fixture.read_only is False
 
 
-def test_read_and_write_lists_are_disjoint_and_cover_every_operation() -> None:
-    sources = Path(next(iter(operations_package.__path__))).glob("*.py")
+def _method_sources() -> set[Path]:
+    src = Path(next(iter(pyvelo.__path__)))
+    callers = {
+        path
+        for path in src.rglob("*.py")
+        if _PORTAL_CALL.search(path.read_text(encoding="utf-8"))
+    }
+    return {
+        *Path(next(iter(operations_package.__path__))).glob("*.py"),
+        *Path(next(iter(analytics_package.__path__))).glob("*.py"),
+        *callers,
+    }
+
+
+def test_read_and_write_lists_are_disjoint_and_cover_every_method_in_pyvelo() -> None:
+    sources = _method_sources()
     used = {
         method
         for path in sources
         for method in _METHOD_PATTERN.findall(path.read_text(encoding="utf-8"))
     }
+
+    assert {p.name for p in sources} >= {"analytics.py", "_link.py", "protocol.py"}
 
     assert not READ_METHODS & WRITE_METHODS
     assert used == READ_METHODS | WRITE_METHODS
