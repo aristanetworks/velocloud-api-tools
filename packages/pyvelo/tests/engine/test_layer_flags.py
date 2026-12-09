@@ -995,10 +995,15 @@ def _nested_flags(saved: Json) -> tuple[Json, Json, Json]:
         (
             {"dhcp": {"enabled": True, "override": True}},
             {"cidrIp": "10.0.0.9"},
-            (False, False, False),
+            (False, True, False),
+        ),
+        (
+            {"dhcp": {"enabled": True, "override": True}},
+            {"disableV4": True},
+            (True, False, False),
         ),
     ],
-    ids=["root change", "dhcp change", "ipv4 off", "kept change"],
+    ids=["root change", "dhcp change", "ipv4 off", "kept change", "flag change"],
 )
 def test_a_written_network_derives_its_nested_ipv4_flags_from_its_root(
     edge: dict[str, Json], change: dict[str, Json], flags: tuple[bool, ...]
@@ -1007,6 +1012,30 @@ def test_a_written_network_derives_its_nested_ipv4_flags_from_its_root(
     doc: Json = {"lan": {"networks": {"v1": change}}}
     _, saved = _read_and_apply(stored, doc, profile=profile)
     assert _nested_flags(saved) == flags
+
+
+@pytest.mark.parametrize(
+    ("edge", "change", "flags"),
+    [
+        ({}, {"cidrIp": "10.0.0.9"}, (ABSENT, ABSENT)),
+        ({}, {"advertise": False}, (True, True)),
+        ({"override": True}, {"dhcp": {"leaseTimeSeconds": 600}}, (True, ABSENT)),
+    ],
+    ids=["kept change", "root turned on", "dhcp change"],
+)
+def test_a_written_network_writes_a_nested_flag_it_lacks_only_when_it_is_touched(
+    edge: dict[str, Json], change: dict[str, Json], flags: tuple[Value, Value]
+) -> None:
+    held: Json = _network(dhcp={"enabled": True}, ospf={"enabled": False}, **edge)
+    stored = _ds(lan={"networks": [held]})
+    doc: Json = {"lan": {"networks": {"v1": change}}}
+    _, saved = _read_and_apply(stored, doc)
+    network = _held(saved, ("lan", "networks", 0))
+    assert is_dict(network)
+    dhcp, ospf = network["dhcp"], network["ospf"]
+    assert is_dict(dhcp)
+    assert is_dict(ospf)
+    assert (dhcp.get("override", ABSENT), ospf.get("override", ABSENT)) == flags
 
 
 def test_a_written_edge_network_takes_its_profile_networks_name() -> None:

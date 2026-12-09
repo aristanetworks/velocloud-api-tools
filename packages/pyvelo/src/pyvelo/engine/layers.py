@@ -119,22 +119,39 @@ def wire_holder(value: Json, dotted: str) -> tuple[dict[str, Json], str] | None:
 def derived_nested(
     obj: Object, value: dict[str, Json], before: Value
 ) -> dict[str, Json]:
-    """*value*, when it changes, with the nested flags its root flag derives."""
+    """*value* with the nested flags its root derives, where the write touches them."""
     if is_dict(before) and same_json(value, before):
         return value
     out = value
     for found, flag in _layer_flags(obj):
         if flag.derived_off_by is None or flag.inherit_form is None:
             continue
-        on = (
-            value.get(found.wire) is True and value.get(flag.derived_off_by) is not True
+        roots = (found.wire, flag.derived_off_by)
+        on = value.get(roots[0]) is True and value.get(roots[1]) is not True
+        flags_touched = not is_dict(before) or any(
+            not same_json(wire_value(value, w), wire_value(before, w)) for w in roots
         )
         out = copy_json(out)
         for dotted in flag.inherit_form:
             held = wire_holder(out, dotted)
-            if held is not None:
+            if held is not None and (
+                flags_touched or _subtree_touched(value, before, dotted)
+            ):
                 held[0][held[1]] = on
     return out
+
+
+def _subtree_touched(value: Json, before: Value, dotted: str) -> bool:
+    """Whether the object holding the flag *dotted* differs outside that flag."""
+    *steps, last = dotted.split(".")
+    holder = ".".join(steps)
+    now, was = wire_value(value, holder), wire_value(before, holder)
+    if not is_dict(now) or not is_dict(was):
+        return not same_json(now, was)
+    return not same_json(
+        {k: v for k, v in now.items() if k != last},
+        {k: v for k, v in was.items() if k != last},
+    )
 
 
 def kept_paths(obj: Object, by: Value = ABSENT) -> tuple[str, ...]:
