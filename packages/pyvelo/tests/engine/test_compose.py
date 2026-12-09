@@ -1959,6 +1959,18 @@ def _turn(root: Object, ctx: Context, start: Json, p: Json, q: Json) -> Json | N
     return None if second is None else second.value
 
 
+def test_a_value_a_later_level_states_is_kept_over_a_start_without_it() -> None:
+    s: Json = {"services": {"ssh": {"enabled": False}}}
+    p: Json = {"_form": "complete", "services": {"ssh": {"enabled": False}}}
+    q: Json = {"services": {"ssh": {"allowSelectedIp": []}}}
+    ctx = Context(PROFILE_FW)
+    over_empty = compose_held(FIREWALL, (p, q), ctx=ctx).document
+    in_turn = _turn(FIREWALL, ctx, s, p, q)
+    found = target(FIREWALL, over_empty, s, ctx=ctx)
+    assert in_turn is not None
+    assert diff(FIREWALL, found, in_turn, PROFILE_FW) == ()
+
+
 def test_a_later_field_under_an_older_form_choice_reads_as_in_turn_per_start() -> None:
     held = older_untagged(PROFILE_QOS, ("gateway", "gateway", "gateway"), ABSENT)
     s = qos(held)

@@ -5,6 +5,7 @@ from typing import NoReturn, cast
 from pyvelo.engine import choices, layers
 from pyvelo.engine.diff import Edit, Set, diff, place_at
 from pyvelo.engine.export import Internal, named
+from pyvelo.engine.fallbacks import fallback
 from pyvelo.engine.grammar import (
     entry_step,
     exactly,
@@ -1003,12 +1004,23 @@ def _levels(
     ) | frozenset(
         _moved(e.path, renames) for e in edits if _taken_over(root, value, e, ctx.scope)
     )
-    changed = frozenset(
-        _moved(e.path, renames) for e in edits if isinstance(e, Set) and _leaf(e.after)
-    ) | frozenset(
-        _moved(path, renames)
-        for level in levels[last:]
-        for path in _replaced_places(level.body, Path())
+    changed = (
+        frozenset(
+            _moved(e.path, renames)
+            for e in edits
+            if isinstance(e, Set) and _leaf(e.after)
+        )
+        | frozenset(
+            _moved(path, renames)
+            for level in levels[last:]
+            for path in _replaced_places(level.body, Path())
+        )
+        | frozenset(
+            moved
+            for index in later
+            for path in _given_leaves(levels[index].body, Path())
+            if _left_out_absent(root, value, moved := _moved(path, renames), ctx.scope)
+        )
     )
     document = named(
         root,
@@ -1105,6 +1117,36 @@ def _exact_places(statement: Statement | None, at: Path) -> Iterator[Path]:
                 yield at
             for below, there in _below(statement, at):
                 yield from _exact_places(below, there)
+        case _:
+            return
+
+
+def _left_out_absent(root: Object, value: Json, path: Path, scope: Scope) -> bool:
+    """Whether the optional field at *path* has no Default of its own."""
+    above = place_at(root, value, Path(path.steps[:-1]), scope)
+    here = place_at(root, value, path, scope)
+    if above is None or here is None or here.field is None:
+        return False
+    if not isinstance(above.node, Object):
+        return False
+    return fallback(above.node, here.field, scope).kind == "absent"
+
+
+def _given_leaves(statement: Statement | None, at: Path) -> Iterator[Path]:
+    """Each place *statement* gives a value holding no object."""
+    match statement:
+        case Pin(value=value):
+            yield from _given_leaves(value, at)
+        case Choice(readings=readings):
+            for _, reading in readings:
+                yield from _given_leaves(reading, at)
+        case Given(value=value) if _leaf(value):
+            yield at
+        case Exact(items=items) if _leaf([unparse(item) for item in items]):
+            yield at
+        case Fields() | Exact() | Items() | Entries():
+            for below, there in _below(statement, at):
+                yield from _given_leaves(below, there)
         case _:
             return
 
