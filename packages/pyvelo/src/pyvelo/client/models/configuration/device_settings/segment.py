@@ -59,14 +59,17 @@ from pyvelo.engine.checks import invalid_bgp_neighbor_ip
 
 from .common import (
     ON_EDGE,
+    ON_EVERY,
     ON_PROFILE,
     AdvertiseDefaultRoutes,
     AdvertiseDefaultRoutesMethod,
     DeviceSettingsRef,
     LanSideNatRuleType,
+    OspfAreaId,
     OspfAreaType,
     OspfExternalRouteType,
     ProviderRef,
+    null_is_default,
 )
 
 MARKER = LayerFlag(shown=False)
@@ -305,7 +308,10 @@ class EdgeToEdgeDetail(VcoModel):
     )
     dynamic: DynamicVpnConfig = Field(default_factory=DynamicVpnConfig)
     vpn_hubs: Annotated[
-        list[VpnHub], KeyField("logical_id", label="name"), HubRole("bridge")
+        list[VpnHub],
+        KeyField("logical_id", label="name"),
+        HubRole("bridge"),
+        rules.UsedOnlyWhen("edgeToEdge", (True,), above=1, section=True),
     ] = Field(default_factory=list)
     auto_select_vpn_hubs: bool = False
     isolation_group_id: None = None
@@ -319,7 +325,10 @@ class EdgeToEdgeHub(VcoModel):
     enabled: bool = False
     ref: DeviceSettingsRef = "deviceSettings:vpn:edgeHub"
     vpn_hubs: Annotated[
-        list[VpnHub], KeyField("logical_id", label="name"), HubRole("hub")
+        list[VpnHub],
+        KeyField("logical_id", label="name"),
+        HubRole("hub"),
+        rules.UsedOnlyWhen("enabled", (True,), section=True),
     ] = Field(default_factory=list)
 
 
@@ -369,10 +378,10 @@ class SegmentMulticast(VcoModel):
         default_factory=MulticastRp
     )
     pim_on_wan_overlay: PimOnWanOverlay = Field(default_factory=PimOnWanOverlay)
-    pim_keep_alive_timer_seconds: int | None = None
-    pim_prune_interval_seconds: int | None = None
-    igmp_host_query_interval_seconds: int | None = None
-    igmp_max_query_response: int | None = None
+    pim_keep_alive_timer_seconds: Annotated[int | None, null_is_default(210)] = None
+    pim_prune_interval_seconds: Annotated[int | None, null_is_default(60)] = None
+    igmp_host_query_interval_seconds: Annotated[int | None, rules.Dead()] = None
+    igmp_max_query_response: Annotated[int | None, rules.Dead()] = None
     override: Annotated[bool, MARKER] = True
 
 
@@ -392,7 +401,7 @@ class OspfBgpConfig(VcoModel):
 
 
 class SegmentOspfArea(VcoModel):
-    id_: Annotated[int | str, Alias("id")]
+    id_: Annotated[OspfAreaId, Alias("id")]
     name: Annotated[str, DefaultingScalar(str, default="")] = ""
     type_: Annotated[OspfAreaType, Alias("type")] = "normal"
 
@@ -824,7 +833,8 @@ class SegmentAuthentication(VcoModel):
     # service is resolved. Keep that object round-trippable instead of
     # converting it to MISSING, because this model is also used for updates.
     ref: DeviceSettingsRef | MISSING = MISSING
-    source_interface: Annotated[str, _SOURCE_INTERFACE] = ""
+    override: Annotated[bool, SELECTOR] = True
+    source_interface: Annotated[str, _SOURCE_INTERFACE, Default("", ON_EVERY)] = ""
     service: Annotated[
         uuid.UUID | None | MISSING,
         RefOnly(default="deviceSettings:authentication"),
@@ -961,7 +971,9 @@ class SegmentSyslog(VcoModel):
     facility_code: str = "local0"
     enabled: bool = False
     collectors: Annotated[
-        list[SyslogCollector], KeyField("host", "protocol", "port"), rules.MostItems(2)
+        list[SyslogCollector],
+        KeyField("host", "protocol", "port"),
+        rules.MostItems(2),
     ] = Field(default_factory=list)
     override: Annotated[bool, MARKER] = True
 
@@ -1196,7 +1208,7 @@ CssSite = Annotated[
 
 class SegmentCss(VcoModel):
     enabled: bool | MISSING = MISSING
-    override: Annotated[bool, MARKER] = False
+    override: Annotated[bool, LayerFlag(shown=True, keep=("sites",))] = False
     provider: CssProviderRef | MISSING = MISSING
     config: CssConfig | MISSING = MISSING
     sites: Annotated[
@@ -1237,7 +1249,10 @@ class DeviceSegment(VcoModel):
         SegmentEdgeDirect | MISSING, Layering("inheritable", rules.Flag("override"))
     ] = MISSING
     hub_interconnect: Annotated[
-        SegmentHubInterconnect | MISSING, rules.Layering("profile_only")
+        SegmentHubInterconnect | MISSING,
+        rules.Layering("profile_only"),
+        rules.CopiedToEdge(),
+        rules.Default({"enabled": False}, ON_PROFILE),
     ] = MISSING
     handoff_controllers: Annotated[
         SegmentHandoffGateways | MISSING, Alias("handOffControllers"), _INHERITS
@@ -1306,12 +1321,39 @@ class DeviceSegment(VcoModel):
     analytics_settings: Annotated[dict[str, Any] | MISSING, rules.Dead()] = MISSING
     multi_source_qos: Annotated[dict[str, Any] | MISSING, rules.Dead()] = MISSING
     auth_override: Annotated[bool | MISSING, rules.Dead()] = MISSING
-    ecmp: Annotated[SegmentEcmp | MISSING, Readded(("profile",)), _INHERITS] = MISSING
+    ecmp: Annotated[
+        SegmentEcmp | MISSING,
+        Readded(("profile",)),
+        _INHERITS,
+        rules.Default(
+            {
+                "enabledForNSD": False,
+                "enabledForInterface": False,
+                "maximumPaths": 2,
+                "loadSharing": {
+                    "hashParams": {
+                        "srcIp": True,
+                        "destIp": True,
+                        "srcPort": True,
+                        "destPort": True,
+                        "protocol": True,
+                    }
+                },
+                "asPathMultipathRelax": False,
+            },
+            ON_PROFILE,
+        ),
+    ] = MISSING
     routes: Annotated[SegmentRoutes | MISSING, rules.Layering("edge_only")] = Field(
         default_factory=SegmentRoutes
     )
     authentication: Annotated[
-        SegmentAuthentication | MISSING, rules.OnlyOnGlobalSegment()
+        SegmentAuthentication | MISSING,
+        rules.OnlyOnGlobalSegment(),
+        Layering(
+            "inheritable",
+            rules.Flag("override", absent_local=True, inherit_removes=True),
+        ),
     ] = MISSING
     nat: SegmentNat | MISSING = MISSING
     netflow: Annotated[SegmentNetflow | MISSING, _INHERITS_WHEN_OMITTED] = MISSING
@@ -1319,4 +1361,7 @@ class DeviceSegment(VcoModel):
     dns: Annotated[
         SegmentDns | MISSING, rules.OnlyOnGlobalSegment(), _INHERITS_WHEN_OMITTED
     ] = MISSING
-    css: Annotated[SegmentCss | MISSING, _INHERITS] = MISSING
+    css: Annotated[
+        SegmentCss | MISSING,
+        Layering("inheritable", rules.Flag("override", absent_local=True)),
+    ] = MISSING

@@ -7,9 +7,11 @@ from dataclasses import dataclass
 from importlib.resources import files
 from typing import Final, Literal, cast, final
 
-from pyvelo.engine import choices, layers
-from pyvelo.engine.compose import compose
-from pyvelo.engine.diff import diff
+from pyvelo.engine import choices, layers, membership
+from pyvelo.engine.compose import compose_held
+from pyvelo.engine.diff import Remove, Set, diff
+from pyvelo.engine.document import target
+from pyvelo.engine.grammar import pinned
 from pyvelo.engine.json import (
     ABSENT,
     Absent,
@@ -21,19 +23,37 @@ from pyvelo.engine.json import (
     same_json,
 )
 from pyvelo.engine.names import NameLookup, service_named
-from pyvelo.engine.normalize import default_of
+from pyvelo.engine.normalize import default_of, normalize_at
 from pyvelo.engine.owned import AnyItem, PatternStep, nest
 from pyvelo.engine.pairing import ListKeys, place_at, read_attr, typed_text, value_at
-from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path, Step
-from pyvelo.engine.places import Place, Scope, field_place, item_place, root_place
+from pyvelo.engine.paths import (
+    AtStep,
+    EntryStep,
+    FieldStep,
+    ItemStep,
+    Path,
+    Step,
+    render,
+)
+from pyvelo.engine.places import (
+    Place,
+    Scope,
+    entry_place,
+    field_place,
+    item_place,
+    root_place,
+)
 from pyvelo.engine.places import variant as place_variant
-from pyvelo.engine.records import DocumentError
+from pyvelo.engine.records import Context, DocumentError
 from pyvelo.engine.schema import (
+    FieldValueError,
     List,
+    Map,
     NetworkServiceIdentity,
     Node,
     Object,
     any_below,
+    read_field,
 )
 from pyvelo.engine.segment_ids import entry_segment
 from pyvelo.engine.segments import TEMPLATE_FILE, template_entry
@@ -47,12 +67,19 @@ from pyvelo.engine.templates import (
 )
 from pyvelo.engine.validate import (
     RULE_REPAIRS,
+    Member,
+    SetKey,
     Sets,
     Violation,
     fixed_repeats,
+    located,
+    off_switches,
+    places_referring,
+    sets_provided_at,
+    switched_fields,
     violations,
 )
-from pyvelo.engine.writing import document
+from pyvelo.engine.writing import document, within
 
 TABLE: Final[tuple[Declared, ...]] = (
     Declared("QOS", "both", "segments[*].rules", "qos/templates/repairs.json"),
@@ -72,9 +99,67 @@ MISSING_ITEMS: Final[tuple[Declared, ...]] = (
     Declared("QOS", "profile", "segments[*].defaults", TEMPLATE_FILE),
 )
 
-NUMBERS_AS_TEXT: Final[tuple[tuple[str, str, str], ...]] = (
-    ("deviceSettings", "routedInterfaces", "addressing.cidrPrefix"),
-    ("deviceSettings", "routedInterfaces", "v6Detail.addressing.cidrPrefix"),
+REMOVED_BY_REPAIR: Final = frozenset(
+    {"copy_not_overriding", "router_advertisement_with_static_address"}
+)
+
+NUMBERS_AS_TEXT: Final[tuple[tuple[str, str], ...]] = (
+    ("deviceSettings", "routedInterfaces[*].addressing.cidrPrefix"),
+    ("deviceSettings", "routedInterfaces[*].v6Detail.addressing.cidrPrefix"),
+    ("deviceSettings", "segments[*].ospf.areas[*].id"),
+    ("deviceSettings", "segments[*].ospf.v6Detail.areas[*].id"),
+)
+
+_ATTACKS: Final = ("tcpBasedAttacks", "icmpBasedAttacks", "ipBasedAttacks")
+_SERVICES: Final = ("ssh", "snmp", "localUi", "console", "post")
+
+DEFAULTS_ADDED: Final[tuple[tuple[str, str], ...]] = (
+    *(
+        ("firewall", f"{settings}.{attacks}")
+        for settings in ("networkProtectionSettings", "networkProtectionSettingsV6")
+        for attacks in _ATTACKS
+    ),
+    *(("firewall", f"services.{service}") for service in _SERVICES),
+)
+
+_DNS_PROVIDERS: Final = ("primaryProvider", "backupProvider", "privateProviders")
+
+FORMS_REPLACED: Final[tuple[tuple[str, str, Json, Json], ...]] = tuple(
+    (
+        "deviceSettings",
+        f"segments[*].dns.{key}",
+        [],
+        {"ref": f"deviceSettings:dns:{key}"},
+    )
+    for key in _DNS_PROVIDERS
+)
+
+INVALID_AREAS: Final = (
+    ("deviceSettings", "segments[*].ospf.areas"),
+    ("deviceSettings", "segments[*].ospf.v6Detail.areas"),
+)
+
+
+@functools.cache
+def _area_sets(module: str | None) -> frozenset[str]:
+    places = frozenset(place for row, place in INVALID_AREAS if row == module)
+    return frozenset() if module is None else sets_provided_at(module, places)
+
+
+@functools.cache
+def area_references() -> tuple[tuple[str, str], ...]:
+    """The places that name an area of the lists ``INVALID_AREAS`` declares."""
+    return tuple(
+        (module, place)
+        for module in dict.fromkeys(module for module, _ in INVALID_AREAS)
+        for place in places_referring(module, _area_sets(module))
+    )
+
+
+HELD_AREA: Final = (
+    "this area id is neither a number nor a dotted quad, but an interface, "
+    "loopback or LAN network names it: move that reference to a valid area, "
+    "then the area is removed"
 )
 
 type RepairKind = Literal[
@@ -88,6 +173,13 @@ type RepairKind = Literal[
     "nat_missing",
     "number_as_text",
     "stale_inherited",
+    "unused_route_action",
+    "switched_off",
+    "port_handed_back",
+    "membership_disagrees",
+    "invalid_area",
+    "default_missing",
+    "old_form",
 ]
 type Steps = tuple[str, ...]
 
@@ -109,6 +201,7 @@ class _Declared:
     family: str | None
     fields: tuple[bool, tuple[str, ...]] | None
     values: tuple[tuple[str, tuple[str, ...]], ...] | None
+    resets: tuple[tuple[str, Json], ...] | None
     listed: Steps | None
     held: str | None
     held_with: Json
@@ -129,7 +222,31 @@ def _leaves(patch: Json, steps: Steps = ()) -> Iterator[tuple[Steps, Json]]:
         yield steps, patch
 
 
-def _declared(entry: dict[str, Json]) -> _Declared:
+class RepairDeclarationError(ValueError):
+    pass
+
+
+def _resets(file: str, names: dict[str, Json]) -> tuple[tuple[str, Json], ...]:
+    fields = cast("list[str]", names["reset"])
+    row = cast("dict[str, str]", names.get("from", {}))
+    if len(row) != 1:
+        raise RepairDeclarationError(
+            f"{file}: a reset of {fields} names the choice row it resets to in 'from'"
+        )
+    ((choice, value),) = row.items()
+    rules = next(r for r in TABLE if r.file == file)
+    found: list[tuple[str, Json]] = []
+    for text in fields:
+        given = choices.gives(rules, choice, value, text)
+        if isinstance(given, Absent):
+            raise RepairDeclarationError(
+                f"{file}: the choice row {choice}: {value} gives nothing at {text}"
+            )
+        found.append((text, given))
+    return tuple(found)
+
+
+def _declared(file: str, entry: dict[str, Json]) -> _Declared:
     names = cast("dict[str, Json]", entry["names"])
     listed = names.get("listed")
     held = next((h for h in ("present", "absent") if h in names), None)
@@ -143,6 +260,7 @@ def _declared(entry: dict[str, Json]) -> _Declared:
         None
         if values is None
         else tuple((text, tuple(prefixes)) for text, prefixes in values.items()),
+        _resets(file, names) if "reset" in names else None,
         _steps(listed) if isinstance(listed, str) else None,
         cast("str | None", names.get("held")),
         names.get("with", {}),
@@ -156,7 +274,7 @@ def _declared(entry: dict[str, Json]) -> _Declared:
 def loaded(file: str) -> tuple[_Declared, ...]:
     text = files(PACKAGE).joinpath(file).read_text(encoding="utf-8")
     data = cast("dict[str, list[dict[str, Json]]]", json.loads(text))
-    return tuple(_declared(entry) for entry in data["repairs"])
+    return tuple(_declared(file, entry) for entry in data["repairs"])
 
 
 def _merged(body: Json, over: Json) -> Json:
@@ -203,6 +321,19 @@ def _foreign(
     return not (isinstance(value, str) and value.startswith(ok))
 
 
+def _unused(
+    found: _Declared, place: Place, scope: Scope, stored: dict[str, Json]
+) -> list[Json]:
+    obj = cast("Object", place.node)
+    return [
+        text
+        for text, reset in found.resets or ()
+        if not isinstance(held := held_at(obj, stored, _steps(text)), Absent)
+        and not same_json(held, reset)
+        and not choices.accepts(place, scope, stored, text)
+    ]
+
+
 def _fielded(
     found: _Declared, obj: Object, stored: dict[str, Json]
 ) -> list[Json] | None:
@@ -227,6 +358,8 @@ def _names(
     names: NameLookup | None,
 ) -> list[Json] | None:
     obj = cast("Object", place.node)
+    if found.resets is not None:
+        return _unused(found, place, scope, stored) or None
     if found.fields is not None or found.values is not None:
         return _fielded(found, obj, stored)
     if found.listed is not None:
@@ -250,6 +383,15 @@ def _names(
     return [name]
 
 
+def _reset(found: _Declared, given: list[str]) -> Json:
+    fix: Json = {}
+    for text, reset in found.resets or ():
+        if text in given:
+            at = Path(tuple(FieldStep(step) for step in _steps(text)))
+            fix = _merged(fix, nest(at, reset))
+    return fix
+
+
 def _found(
     found: _Declared,
     place: Place,
@@ -270,9 +412,14 @@ def _found(
     if found.family is not None:
         held: Json = {"family": found.family, found.reason: given}
         return held, None if found.fix is None else _filled(found.fix, given)
-    reason: Json = given if found.listed is not None else given[0]
-    fixable = bool(given) and all(isinstance(name, str) for name in given)
-    return {found.reason: reason}, _filled(found.fix, given) if fixable else None
+    if found.resets is not None:
+        fix = _reset(found, cast("list[str]", given))
+    elif bool(given) and all(isinstance(name, str) for name in given):
+        fix = _filled(found.fix, given)
+    else:
+        fix = None
+    whole = found.listed is not None or found.resets is not None
+    return {found.reason: given if whole else given[0]}, fix
 
 
 def _table(place: Place, scope: Scope) -> tuple[_Declared, ...]:
@@ -326,6 +473,10 @@ class _Walk:
                 at = item_place(chosen, AtStep(index))
                 step = functools.partial(keyed.step, index)
                 self.descend(at, item, ahead[1:], (*trail, step))
+        elif isinstance(chosen.node, Map) and is_dict(value):
+            for key, entry in value.items():
+                at = entry_place(chosen, key)
+                self.descend(at, entry, ahead[1:], (*trail, EntryStep(key)))
 
     def field(
         self,
@@ -477,24 +628,231 @@ def _missing_items(
     return found
 
 
+def _number_of(node: Node, value: Json) -> int | None:
+    if not isinstance(value, str):
+        return None
+    number = typed_text(value, node)
+    return number if type(number) is int else None
+
+
+def _pattern_steps(text: str) -> tuple[PatternStep, ...]:
+    found: list[PatternStep] = []
+    for part in _steps(text):
+        wire, star, _ = part.partition("[*]")
+        found.append(FieldStep(wire))
+        if star:
+            found.append(AnyItem())
+    return tuple(found)
+
+
 def _numbers_as_text(root: Object, stored: Json, scope: Scope) -> list[Repair]:
     found: list[Repair] = []
 
     def at(place: Place, value: Json, trail: _Trail) -> None:
-        if not isinstance(value, str):
-            return
-        number = typed_text(value, place.node)
-        if isinstance(number, int) and not isinstance(number, bool):
+        texts: list[Json] = []
+        fixed: Json = None
+        reason: Json = None
+        if isinstance(place.node, List) and is_list(value):
+            numbers = [_number_of(place.node.item, item) for item in value]
+            texts = [v for v, n in zip(value, numbers, strict=True) if n is not None]
+            fixed = [v if n is None else n for v, n in zip(value, numbers, strict=True)]
+            reason = {"text": texts}
+        elif (fixed := _number_of(place.node, value)) is not None:
+            texts, reason = [value], {"text": value}
+        if texts:
             path = Path(tuple(s() if callable(s) else s for s in trail))
-            reason: Json = {"text": value}
-            found.append(Repair(path, "number_as_text", reason, nest(path, number)))
+            found.append(Repair(path, "number_as_text", reason, nest(path, fixed)))
 
     walk = _Walk(scope, None, at)
-    for module, place, below in NUMBERS_AS_TEXT:
+    for module, place in (*NUMBERS_AS_TEXT, *area_references()):
         if module == scope.module:
-            fields = tuple(FieldStep(wire) for wire in _steps(below))
-            ahead = (*pattern(module, place).steps, AnyItem(), *fields)
-            walk.descend(root_place(root), stored, ahead, ())
+            walk.descend(root_place(root), stored, _pattern_steps(place), ())
+    return found
+
+
+def _area_references(
+    root: Object, stored: Json, scope: Scope
+) -> tuple[Mapping[Path, tuple[SetKey, Member]], frozenset[tuple[SetKey, Member]]]:
+    provided, referred = located(root, stored, scope)
+    areas = _area_sets(scope.module)
+    return (
+        {p.path: (p.set, p.member) for p in provided if p.set[0] in areas},
+        frozenset((r.set, r.member) for r in referred if r.set[0] in areas),
+    )
+
+
+def _valid_area(obj: Object, item: Json) -> bool:
+    named = obj.by_wire_or_key.get("id")
+    if named is None or not is_dict(item) or "id" not in item:
+        return True
+    value = item["id"]
+    if _number_of(named.node, value) is not None:
+        return True
+    try:
+        _ = read_field(obj, named, value)
+    except FieldValueError:
+        return False
+    return True
+
+
+def _invalid_areas(root: Object, stored: Json, scope: Scope) -> list[Repair]:
+    found: list[Repair] = []
+    named = functools.cache(lambda: _area_references(root, stored, scope))
+
+    def at(place: Place, value: Json, trail: _Trail) -> None:
+        if not (isinstance(place.node, List) and is_list(value)):
+            return
+        obj = place.node.item
+        if not isinstance(obj, Object):
+            return
+        keyed = _Keyed(place, value, scope)
+        for index, item in enumerate(value):
+            if _valid_area(obj, item):
+                continue
+            area = cast("dict[str, Json]", item)["id"]
+            steps = (*trail, keyed.step(index))
+            path = Path(tuple(s() if callable(s) else s for s in steps))
+            areas, names = named()
+            if areas.get(path) in names:
+                reason: Json = {"id": area, "why": HELD_AREA}
+                found.append(Repair(path, "invalid_area", reason, None))
+            else:
+                fix = document(root, (Remove(path, item),), stored, scope)
+                found.append(Repair(path, "invalid_area", {"id": area}, fix))
+
+    walk = _Walk(scope, None, at)
+    for module, place in INVALID_AREAS:
+        if module == scope.module:
+            walk.descend(root_place(root), stored, _pattern_steps(place), ())
+    return found
+
+
+PORTS_HANDED_BACK: Final = (("deviceSettings", "lan.interfaces"),)
+PORT_HANDED_BACK: Final = (
+    "the edge stores this switched port with its override off: it runs today, "
+    "but the next save of the edge's interface page in the UI drops it and hands "
+    "the port back to the profile; no document states the flag: re-save the port "
+    "as overridden in the UI"
+)
+
+
+def _flag_off(node: Node, item: dict[str, Json]) -> bool:
+    chosen = place_variant(Place(Path(), node, None), item)
+    if chosen is None or not isinstance(chosen.node, Object):
+        return False
+    return any(
+        flag.held_value(item) in (False, None)
+        for flag in layers.flag_fields(chosen.node)
+    )
+
+
+def _ports_handed_back(root: Object, stored: Json, scope: Scope) -> list[Repair]:
+    found: list[Repair] = []
+
+    def at(place: Place, value: Json, trail: _Trail) -> None:
+        if not (isinstance(place.node, List) and is_list(value)):
+            return
+        keyed = _Keyed(place, value, scope)
+        for index, item in enumerate(value):
+            if not (is_dict(item) and _flag_off(place.node.item, item)):
+                continue
+            steps = (*trail, keyed.step(index))
+            path = Path(tuple(s() if callable(s) else s for s in steps))
+            found.append(
+                Repair(path, "port_handed_back", {"why": PORT_HANDED_BACK}, None)
+            )
+
+    if scope.layer != "edge":
+        return found
+    walk = _Walk(scope, None, at)
+    for module, place in PORTS_HANDED_BACK:
+        if module == scope.module:
+            walk.descend(root_place(root), stored, _pattern_steps(place), ())
+    return found
+
+
+MEMBERSHIP_REPAIRED: Final = (
+    "the edge stores this VLAN's interface list unlike its ports' VLAN IDs; the "
+    "VCO runs the ports' VLANs, and the next write rebuilds the list from them: "
+    "the fix writes the list from the ports, which the UI edits"
+)
+
+
+def _memberships_disagree(
+    root: Object, stored: Json, scope: Scope, profile: Value
+) -> list[Repair]:
+    found: list[Repair] = []
+    for here in membership.holders(root_place(root)):
+        held = value_at(root, stored, here.path, scope=scope)
+        theirs = (
+            value_at(root, profile, here.path, scope=scope)
+            if is_dict(profile)
+            else ABSENT
+        )
+        for path, listed, wanted in membership.disagreements(here, held, theirs, scope):
+            fix = document(root, (Set(path, listed, wanted),), stored, scope)
+            reason: Json = {"interfaces": wanted, "why": MEMBERSHIP_REPAIRED}
+            found.append(Repair(path, "membership_disagrees", reason, fix))
+    return found
+
+
+def _runs_local(root: Object, stored: Json, wire: str, scope: Scope) -> bool:
+    named = root.by_wire_or_key.get(wire)
+    if named is None or not is_dict(stored) or not layers.inherits_here(named, scope):
+        return True
+    group = next((g for g in root.groups if named.attr in g.members), None)
+    selector = named if group is None else root.field(group.anchor)
+    return layers.runs_local(selector, selector.held_value(stored))
+
+
+def _defaults_added(root: Object, stored: Json, scope: Scope) -> list[Repair]:
+    found: list[Repair] = []
+
+    def at(wire: str) -> Callable[[Place, Json, _Trail], None]:
+        def holder(place: Place, value: Json, trail: _Trail) -> None:
+            named = (
+                place.node.by_wire_or_key.get(wire)
+                if isinstance(place.node, Object)
+                else None
+            )
+            if named is None or not is_dict(value) or wire in value:
+                return
+            default = default_of(named, scope)
+            if isinstance(default, Absent):
+                return
+            steps = (*trail, FieldStep(wire))
+            path = Path(tuple(s() if callable(s) else s for s in steps))
+            fix = nest(path, pinned(default))
+            found.append(Repair(path, "default_missing", {"field": wire}, fix))
+
+        return holder
+
+    for module, place in DEFAULTS_ADDED:
+        if module != scope.module:
+            continue
+        *ahead, last = _pattern_steps(place)
+        if not _runs_local(root, stored, cast("FieldStep", ahead[0]).wire, scope):
+            continue
+        walk = _Walk(scope, None, at(cast("FieldStep", last).wire))
+        walk.descend(root_place(root), stored, tuple(ahead), ())
+    return found
+
+
+def _forms_replaced(root: Object, stored: Json, scope: Scope) -> list[Repair]:
+    found: list[Repair] = []
+    for module, place, old, new in FORMS_REPLACED:
+        if module != scope.module:
+            continue
+
+        def at(
+            _place: Place, value: Json, trail: _Trail, old: Json = old, new: Json = new
+        ) -> None:
+            if same_json(value, old):
+                path = Path(tuple(s() if callable(s) else s for s in trail))
+                found.append(Repair(path, "old_form", {"held": old}, nest(path, new)))
+
+        walk = _Walk(scope, None, at)
+        walk.descend(root_place(root), stored, _pattern_steps(place), ())
     return found
 
 
@@ -569,6 +927,8 @@ def _broken_rules(
             fix = (
                 _neighbor_fix(broken, addresses)
                 if broken.rule == "invalid_bgp_neighbor_ip"
+                else nest(broken.path, None)
+                if broken.rule in REMOVED_BY_REPAIR
                 else None
             )
             found.append(Repair(broken.path, "rule_broken", reason, fix))
@@ -653,7 +1013,8 @@ class _Stale:
         ):
             return
         reported: set[Path] = set()
-        for path in layers.taken_from_profile(chosen, held, self.scope):
+        by = value_at(self.root, self.profile, place.path, scope=self.scope)
+        for path in layers.taken_from_profile(chosen, held, self.scope, by=by):
             below = path.steps[len(place.path.steps) :]
             listed = any(isinstance(step, ItemStep | AtStep) for step in below)
             if not listed and self.runs_as_is(path):
@@ -677,6 +1038,112 @@ def _stale_inherited(
     return stale.found
 
 
+@functools.cache
+def _switched_below(node: Node) -> bool:
+    return any_below(
+        node, lambda found: isinstance(found, Object) and bool(switched_fields(found))
+    )
+
+
+@final
+class _SwitchedOff:
+    def __init__(self, scope: Scope) -> None:
+        self.scope: Scope = scope
+        self.switches: dict[Path, dict[str, Json]] = {}
+        self.off: dict[Path, list[Path]] = {}
+
+    def walk(
+        self,
+        place: Place,
+        value: Json,
+        holders: tuple[tuple[Path, dict[str, Json]], ...],
+    ) -> None:
+        chosen = place_variant(place, value)
+        if chosen is None or not _switched_below(chosen.node):
+            return
+        node = chosen.node
+        if isinstance(node, List) and is_list(value):
+            keyed = _Keyed(chosen, value, self.scope)
+            for index, item in enumerate(value):
+                step = cast("ItemStep | AtStep", keyed.step(index))
+                self.walk(item_place(chosen, step), item, holders)
+        elif isinstance(node, Map) and is_dict(value):
+            for key, item in value.items():
+                self.walk(entry_place(chosen, key), item, holders)
+        elif (
+            isinstance(node, Object)
+            and is_dict(value)
+            and not (self.scope.layer == "edge" and layers.inherits_item(node, value))
+        ):
+            self.fields(chosen, (node, value), (*holders, (chosen.path, value)))
+
+    def fields(
+        self,
+        place: Place,
+        at: tuple[Object, dict[str, Json]],
+        holders: tuple[tuple[Path, dict[str, Json]], ...],
+    ) -> None:
+        node, value = at
+        views = tuple(held for _, held in holders)
+        for named in node.fields:
+            held = named.held_value(value)
+            there = field_place(place, named)
+            if (
+                isinstance(held, Absent)
+                or layers.refused_at(there, self.scope) is not None
+                or (
+                    layers.inherits_here(named, self.scope)
+                    and not layers.runs_local(named, held)
+                )
+            ):
+                continue
+            switches = off_switches(named, at, views, self.scope)
+            if not switches:
+                self.walk(there, held, holders)
+            for above, wire in switches:
+                path, holder = holders[-1 - above]
+                if wire in holder:
+                    self.switches.setdefault(path, {})[wire] = holder[wire]
+                    self.off.setdefault(path, []).append(there.path)
+
+
+def _stale(root: Object, values: tuple[Json, Json], path: Path, scope: Scope) -> bool:
+    before, after = (place_at(root, v, path, scope=scope) for v in values)
+    if before is None or after is None:
+        return before is not after
+    place, held = before
+    if isinstance(held, Absent) or isinstance(after[1], Absent):
+        return not isinstance(held, Absent)
+    return not same_json(
+        normalize_at(place, held, scope), normalize_at(after[0], after[1], scope)
+    )
+
+
+def _switched_off(root: Object, stored: Json, ctx: Context) -> list[Repair]:
+    scope = ctx.scope
+    if not _switched_below(root):
+        return []
+    sections = _SwitchedOff(scope)
+    sections.walk(root_place(root), stored, ())
+    if not sections.off:
+        return []
+    fixes = {
+        holder: nest(holder, cast("Json", switches))
+        for holder, switches in sections.switches.items()
+    }
+    whole: Json = {}
+    for fix in fixes.values():
+        whole = _merged(whole, fix)
+    repaired = target(root, whole, stored, ctx=ctx)
+    found: list[Repair] = []
+    for holder, off in sections.off.items():
+        stale = [p for p in off if _stale(root, (stored, repaired), p, scope)]
+        if stale:
+            reason: Json = {"cleared": [render(p, root) for p in stale]}
+            found.append(Repair(holder, "switched_off", reason, fixes[holder]))
+    return found
+
+
 def stored_repairs(  # noqa: PLR0913 (the stored module, how its names, backhaul, sets and profile are read)
     root: Object,
     stored: Json,
@@ -693,33 +1160,59 @@ def stored_repairs(  # noqa: PLR0913 (the stored module, how its names, backhaul
         if row.module == scope.module and row.layer in {"both", scope.layer}:
             ahead = pattern(row.module, row.place).steps
             walk.descend(root_place(root), stored, ahead, ())
+    broken = (
+        _broken_rules(root, stored, scope, sets) if scope.module in RULE_REPAIRS else []
+    )
+    removed = {r.path for r in broken if r.fix == nest(r.path, None)}
     return (
         *walk.found,
         *_missing_items(root, stored, scope, conditional_backhaul),
         *_numbers_as_text(root, stored, scope),
-        *_stale_inherited(root, stored, profile, scope),
+        *_invalid_areas(root, stored, scope),
+        *_ports_handed_back(root, stored, scope),
+        *_memberships_disagree(root, stored, scope, profile),
+        *_defaults_added(root, stored, scope),
+        *_forms_replaced(root, stored, scope),
         *(
-            _broken_rules(root, stored, scope, sets)
-            if scope.module in RULE_REPAIRS
-            else ()
+            r
+            for r in _stale_inherited(root, stored, profile, scope)
+            if not any(within(r.path, gone) for gone in removed)
         ),
+        *_switched_off(root, stored, Context(scope, profile=profile, names=names)),
+        *broken,
     )
 
 
-def repair_document(root: Object, repairs: Sequence[Repair]) -> Json:
-    """One document of every fix, refusing two fixes of one item."""
-    kinds: dict[Path, RepairKind] = {}
+def repair_document(
+    root: Object,
+    repairs: Sequence[Repair],
+    *,
+    ctx: Context | None = None,
+    stored: Json | None = None,
+) -> Json:
+    """One document of every fix, refusing two fixes of one item but a reset beside."""
+    held = Context() if ctx is None else ctx
+    # A reset composes first: a choice a later fix names replaces the fields it sets.
+    resets = {d.kind for row in TABLE for d in loaded(row.file) if d.resets is not None}
+    stated: dict[Path, list[tuple[RepairKind, set[Steps]]]] = {}
     fixes: list[Json] = []
-    for repair in repairs:
+    for repair in sorted(repairs, key=lambda r: r.kind not in resets):
         if repair.fix is None:
             continue
-        if repair.path in kinds:
-            both: list[Json] = [kinds[repair.path], repair.kind]
-            raise DocumentError(repair.path, "compose", {"repairs": both})
-        kinds[repair.path] = repair.kind
+        leaves = {steps for steps, _ in _leaves(repair.fix)}
+        for kind, earlier in stated.get(repair.path, []):
+            if (leaves & earlier) or resets.isdisjoint({kind, repair.kind}):
+                both: list[Json] = [kind, repair.kind]
+                raise DocumentError(repair.path, "compose", {"repairs": both})
+        stated.setdefault(repair.path, []).append((repair.kind, leaves))
         fixes.append(repair.fix)
     while len(fixes) > 1:
         pairs = range(0, len(fixes) - 1, 2)
-        paired = [compose(root, fixes[i], fixes[i + 1]) for i in pairs]
+        paired = [
+            compose_held(
+                root, (fixes[i], fixes[i + 1]), ctx=held, stored=stored
+            ).document
+            for i in pairs
+        ]
         fixes = [*paired, *fixes[len(paired) * 2 :]]
     return fixes[0] if fixes else {}

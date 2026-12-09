@@ -2,7 +2,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import cast
 
-from pyvelo.engine import choices, layers
+from pyvelo.engine import choices, layers, membership
 from pyvelo.engine.derive import named_ref_key
 from pyvelo.engine.diff import Add, Edit, Move, Remove, Replace, Set
 from pyvelo.engine.grammar import (
@@ -26,7 +26,7 @@ from pyvelo.engine.json import (
     same_json,
 )
 from pyvelo.engine.names import NameLookup
-from pyvelo.engine.normalize import default_of, is_owned
+from pyvelo.engine.normalize import default_of, is_owned, omits_empty
 from pyvelo.engine.owned import Owns, covers
 from pyvelo.engine.pairing import (
     ListKeys,
@@ -38,6 +38,7 @@ from pyvelo.engine.pairing import (
     pair_items,
     selector_fields,
     selects_record,
+    value_at,
 )
 from pyvelo.engine.parsed import (
     Choice,
@@ -76,6 +77,7 @@ from pyvelo.engine.schema import (
     node_objects,
 )
 from pyvelo.engine.text import key_text
+from pyvelo.engine.validate import section_off, switched_fields, switched_near
 
 
 @dataclass(frozen=True, slots=True)
@@ -503,6 +505,7 @@ class _Walk:
     scope: Scope
     following: bool = True
     names: NameLookup | None = None
+    profile: tuple[Object, Value] | None = None
     places: set[Path] = field(default_factory=set[Path])
     items: set[Path] = field(default_factory=set[Path])
     lists: set[Path] = field(default_factory=set[Path])
@@ -683,6 +686,7 @@ class _Walk:
         here = Place(place.path, obj, place.field)
         body = held if is_dict(held) else {}
         named = set[str]()
+        given: dict[str, Statement] = {}
         recognized = choices.recognized_in(here, self.scope, fields)
         flag = (
             layers.flag_key(place.field)
@@ -693,6 +697,7 @@ class _Walk:
             match entry:
                 case Stated(field=f, value=value):
                     named.add(f.attr)
+                    given[f.attr] = value
                     child = field_place(here, f)
                     self.statement(child, value, f.held_value(body))
                     if f.wire == flag:
@@ -712,10 +717,30 @@ class _Walk:
         self.consequences.update(reach.places)
         self.fills.update(reach.fills)
         self.emptied.update(reach.emptied)
-        self.consequences.update(_following(here, obj, named))
+        self.consequences.update(_following(here, obj, named, self.profile_copy(here)))
+        self.consequences.update(
+            membership.follows(here, obj, given, held, self.scope, self.said)
+        )
+        self.consequences.update(_switched_off(here, recognized, body, self.scope))
+
+    def said(self, path: Path) -> bool:
+        return any(
+            path in held for held in (self.places, self.list_values, self.created)
+        )
+
+    def profile_copy(self, here: Place) -> Value:
+        """The profile's copy of the object at *here*, where its keep depends on it."""
+        if self.profile is None or not layers.keep_tables(cast("Object", here.node)):
+            return ABSENT
+        root, profile = self.profile
+        if isinstance(profile, Absent):
+            return ABSENT
+        return value_at(root, profile, here.path, scope=self.scope)
 
     def list_value(self, at: Place, exact: Exact, held: Value) -> None:
         self.list_values.add(at.path)
+        if not exact.items and at.field is not None and omits_empty(at.field):
+            self.emptied.add(at.path)
         stored = held if is_list(held) else []
         given = [unparse(item) for item in exact.items]
         if not _by_index(at, stored, given, self.scope):
@@ -854,7 +879,7 @@ class _Walk:
                 self.statement(here, entry.body, body.get(entry.key, ABSENT))
 
 
-def _following(here: Place, obj: Object, named: set[str]) -> set[Path]:
+def _following(here: Place, obj: Object, named: set[str], by: Value) -> set[Path]:
     wires = [
         obj.field(attr).wire
         for group in obj.groups
@@ -862,9 +887,17 @@ def _following(here: Place, obj: Object, named: set[str]) -> set[Path]:
         for attr in group.members
         if attr not in named
     ]
-    if named & layers.turns_flags_on(obj):
+    flags_follow = bool(named & layers.turns_flags_on(obj, by))
+    if flags_follow:
         wires.extend(flag.wire for flag in layers.flag_fields(obj))
     found = {here.path.child(FieldStep(wire)) for wire in wires}
+    given = {obj.field(attr).wire for attr in named}
+    for roots, nested in layers.nested_flags(obj):
+        if flags_follow or given & set(roots):
+            found.update(
+                Path((*here.path.steps, *(FieldStep(w) for w in d.split("."))))
+                for d in nested
+            )
     for attr in named:
         flag = layers.flag_key(obj.field(attr))
         if flag is not None:
@@ -873,16 +906,53 @@ def _following(here: Place, obj: Object, named: set[str]) -> set[Path]:
     return found
 
 
-def stated(
+def _switched_off(
+    here: Place, fields: Fields, held: Mapping[str, Json], scope: Scope
+) -> set[Path]:
+    obj = cast("Object", here.node)
+    given = {e.field.wire for e in fields.stated if isinstance(e, Stated)}
+    found: set[Path] = set()
+    if not given or not switched_near(obj):
+        return found
+    view = dict(held)
+    for entry in fields.stated:
+        if isinstance(entry, Stated) and isinstance(entry.value, Given):
+            view[entry.field.wire] = entry.value.value
+    for named in obj.fields:
+        there = here.path.child(FieldStep(named.wire))
+        if named in switched_fields(obj):
+            if named.wire not in given and section_off(
+                named, (obj, view), (view,), scope, (given,)
+            ):
+                found.add(there)
+            continue
+        inner = view.get(named.wire)
+        if not is_dict(inner):
+            continue
+        below = variant(field_place(here, named), inner)
+        if below is None or not isinstance(below.node, Object):
+            continue
+        found.update(
+            there.child(FieldStep(child.wire))
+            for child in switched_fields(below.node)
+            if section_off(
+                child, (below.node, inner), (view, inner), scope, (given, ())
+            )
+        )
+    return found
+
+
+def stated(  # noqa: PLR0913 (the names and profile are optional)
     root: Object,
     document: Json,
     held: Json,
     scope: Scope,
     *,
     names: NameLookup | None = None,
+    profile: Value = ABSENT,
 ) -> StatedPlaces:
     """The places a document states over what is held, in the held data's terms."""
-    walk = _Walk(scope, names=names)
+    walk = _Walk(scope, names=names, profile=(root, profile))
     walk.fields(root_place(root), parse(root, document, None).body, held)
     return walk.found()
 

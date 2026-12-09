@@ -41,7 +41,7 @@ from pyvelo.engine.effective import (
 )
 from pyvelo.engine.export import named
 from pyvelo.engine.facts import Facts, SegmentFact
-from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict
+from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict, is_list
 from pyvelo.engine.owned import Owns, parse_owned
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
@@ -110,10 +110,10 @@ def test_an_edge_change_takes_ntp_over_from_the_profiles_value() -> None:
     }
 
 
-def test_an_edge_ntp_taken_over_with_no_profile_starts_from_the_profile_default() -> (
+def test_an_edge_ntp_taken_over_from_a_profile_without_ntp_starts_from_default() -> (
     None
 ):
-    _, saved = _read(_ds(), {"ntp": {"sourceInterface": "091"}}, ABSENT)
+    _, saved = _read(_ds(), {"ntp": {"sourceInterface": "091"}}, {})
     assert is_dict(saved)
     assert saved["ntp"] == {
         "override": True,
@@ -138,6 +138,32 @@ def test_null_hands_ntp_back_to_the_profile() -> None:
     assert is_dict(saved)
     assert "ntp" not in saved
     assert [e.path for e in edits] == [_at("ntp")]
+
+
+def test_an_edge_ntp_server_change_takes_ntp_over_with_it() -> None:
+    doc: Json = {"ntpServer": {"enabled": True}}
+    _, saved = _read(_ds(), doc, NTP_PROFILE)
+    assert is_dict(saved)
+    assert saved["ntp"] == {
+        "enabled": False,
+        "servers": [{"server": "a"}],
+        "override": True,
+    }
+    assert saved["ntpServer"] == {
+        "override": True,
+        "enabled": True,
+        "authentication": "NONE",
+        "keys": [],
+    }
+
+
+@pytest.mark.parametrize("wire", ["ntp", "ntpServer"])
+def test_null_on_either_ntp_section_hands_both_back(wire: str) -> None:
+    stored = _ds(ntp={"enabled": True}, ntpServer={"enabled": True})
+    _, saved = _read(stored, {wire: None}, NTP_PROFILE)
+    assert is_dict(saved)
+    assert "ntp" not in saved
+    assert "ntpServer" not in saved
 
 
 def test_ntp_runs_with_the_edges_copy_else_the_profiles() -> None:
@@ -421,6 +447,295 @@ def test_restating_what_a_routed_parent_stores_is_no_change() -> None:
     assert edits == ()
 
 
+STALE_STATIC: Final = _ge(
+    override=False,
+    addressing={
+        "type": "STATIC",
+        "cidrIp": "10.0.0.1",
+        "cidrPrefix": 24,
+        "username": "u",
+        "password": "p",
+    },
+    dhcpServer={"enabled": True},
+)
+
+
+def _typed(kind: str, **more: Json) -> dict[str, Json]:
+    return _ge(override=False, addressing={"type": kind, "cidrIp": None}, **more)
+
+
+@pytest.mark.parametrize(
+    ("kind", "kept"),
+    [
+        ("DHCP", {"type": "DHCP", "cidrIp": None}),
+        ("PPPOE", {"type": "PPPOE", "cidrIp": None, "username": "u", "password": "p"}),
+        ("STATIC", {"type": "STATIC", "cidrIp": "10.0.0.1", "cidrPrefix": 24}),
+    ],
+)
+def test_an_inherited_routed_parent_keeps_what_its_profile_addressing_type_completes(
+    kind: str, kept: Json
+) -> None:
+    runs = layers.item_runs_with(GE, STALE_STATIC, _typed(kind))
+    assert is_dict(runs)
+    assert runs["addressing"] == kept
+    assert ("dhcpServer" in runs) is (kind == "STATIC")
+
+
+def test_an_inherited_v6_static_routed_parent_keeps_its_v6_address_and_server() -> None:
+    v6: Json = {
+        "addressing": {"type": "STATIC", "cidrIp": "fd00::1", "cidrPrefix": 64},
+        "dhcpServer": {"enabled": True},
+    }
+    stored = {**STALE_STATIC, "v6Detail": v6}
+    static = _typed("DHCP", v6Detail={"addressing": {"type": "STATIC"}})
+    dhcp = _typed("DHCP", v6Detail={"addressing": {"type": "DHCPv6"}})
+    runs, other = (layers.item_runs_with(GE, stored, p) for p in (static, dhcp))
+    assert is_dict(runs)
+    assert is_dict(other)
+    assert runs["v6Detail"] == v6
+    assert other["v6Detail"] == {"addressing": {"type": "DHCPv6"}}
+
+
+def test_a_take_over_of_a_dhcp_routed_parent_seeds_no_stale_address_or_server() -> None:
+    _, saved = _read(
+        _ds(routedInterfaces=[STALE_STATIC]),
+        {"routedInterfaces": {"GE3": {"override": True}}},
+        _ds(routedInterfaces=[_typed("DHCP")]),
+    )
+    assert is_dict(saved)
+    (item,) = cast("list[dict[str, Json]]", saved["routedInterfaces"])
+    assert item["addressing"] == {"type": "DHCP", "cidrIp": None}
+    assert "dhcpServer" not in item
+
+
+def test_a_dhcp_server_on_an_inherited_dhcp_routed_parent_takes_it_over() -> None:
+    edits, _ = _read(
+        _ds(routedInterfaces=[_typed("DHCP")]),
+        {"routedInterfaces": {"GE3": {"dhcpServer": {"enabled": True}}}},
+        _ds(routedInterfaces=[_typed("DHCP")]),
+    )
+    assert _sets(edits)[_routed_at("override")] is True
+
+
+@pytest.mark.parametrize(
+    ("kind", "follows"),
+    [("DHCP", {_routed_at("override")}), ("STATIC", set[Path]())],
+    ids=["dhcp", "static"],
+)
+def test_a_dhcp_server_change_states_the_flag_only_where_the_profiles_type_takes_over(
+    kind: str, follows: set[Path]
+) -> None:
+    stored = _ds(routedInterfaces=[_typed(kind)])
+    doc: Json = {"routedInterfaces": {"GE3": {"dhcpServer": {"enabled": True}}}}
+    held = stated(DS, doc, stored, EDGE, profile=stored)
+    assert held.consequences & {_routed_at("override")} == follows
+
+
+def test_an_inherited_dhcp_routed_parent_exports_no_stale_address() -> None:
+    profile = _ds(routedInterfaces=[_typed("DHCP")])
+    stored = _ds(routedInterfaces=[STALE_STATIC])
+    exported = named(DS, stored, EDGE, profile=profile)
+    assert is_dict(exported)
+    assert exported["routed_interfaces"] == [{"name": "GE3", "override": False}]
+
+
+def test_an_export_without_a_profile_keeps_by_the_edge_rows_own_addressing_type() -> (
+    None
+):
+    dhcp: Json = {**STALE_STATIC, "addressing": {"type": "DHCP", "cidrIp": "10.0.0.1"}}
+    exported = named(DS, _ds(routedInterfaces=[dhcp]), EDGE)
+    assert is_dict(exported)
+    assert exported["routed_interfaces"] == [{"name": "GE3", "override": False}]
+
+
+def test_an_export_without_a_profile_reads_back_what_the_rows_own_type_leaves_out() -> (
+    None
+):
+    v6: Json = {"addressing": {"type": "DHCP_STATELESS", "netmask": ""}}
+    stored = _ds(routedInterfaces=[{"name": "GE3", "v6Detail": v6}])
+    exported = named(DS, stored, EDGE)
+    reading = read_document(DS, exported, stored, ctx=Context(EDGE))
+    assert plan_edits(DS, stored, reading, EDGE) == ()
+
+
+def test_an_export_without_a_profile_or_type_states_every_kept_value() -> None:
+    stored = _ds(
+        routedInterfaces=[{"name": "GE3", "dhcpServer": {"staticReserved": 0}}]
+    )
+    exported = named(DS, stored, EDGE)
+    assert is_dict(exported)
+    (row,) = cast("list[dict[str, Json]]", exported["routed_interfaces"])
+    assert "dhcp_server" in row
+    reading = read_document(DS, exported, stored, ctx=Context(EDGE))
+    assert plan_edits(DS, stored, reading, EDGE) == ()
+
+
+def test_the_effective_routed_parent_completes_by_the_profiles_addressing_type() -> (
+    None
+):
+    profile = _ds(routedInterfaces=[_typed("PPPOE")])
+    ran = effective(DS, _ds(routedInterfaces=[STALE_STATIC]), profile, None).value
+    assert is_dict(ran)
+    (item,) = cast("list[dict[str, Json]]", ran["routedInterfaces"])
+    assert item["addressing"] == {
+        "type": "PPPOE",
+        "cidrIp": None,
+        "cidrPrefix": None,
+        "netmask": None,
+        "gateway": None,
+        "username": "u",
+        "password": "p",
+    }
+    assert "dhcpServer" not in item
+
+
+def _without_routed() -> dict[str, Json]:
+    stored = _ds()
+    _ = stored.pop("routedInterfaces", None)
+    return stored
+
+
+ROW_GE3: Final = _ge(addressing=_addressing("1.1.1.1", 30))
+ROW_GE4: Final = {**_ge(addressing=_addressing("2.2.2.2", 30)), "name": "GE4"}
+TWO_ROUTED: Final = _ds(routedInterfaces=[ROW_GE3, ROW_GE4])
+
+
+def _routed_rows(doc: Json) -> Value:
+    _, saved = _read(_without_routed(), {"routedInterfaces": doc}, TWO_ROUTED)
+    assert is_dict(saved)
+    return saved.get("routedInterfaces", ABSENT)
+
+
+def test_an_edge_without_routed_interfaces_reads_them_as_the_profiles_inheriting() -> (
+    None
+):
+    assert _routed_rows({"GE3": {"segmentId": -1}}) is ABSENT
+
+
+def test_a_take_over_without_an_edge_list_writes_every_profile_row() -> None:
+    rows = _routed_rows({"GE3": {"advertise": True}})
+    assert is_list(rows)
+    by_name = {cast("dict[str, Json]", r)["name"]: r for r in rows}
+    assert by_name == {
+        "GE3": {**ROW_GE3, "advertise": True, "override": True},
+        "GE4": {**ROW_GE4, "override": False},
+    }
+
+
+def test_a_kept_change_without_an_edge_list_writes_every_row_inheriting() -> None:
+    rows = _routed_rows({"GE3": {"addressing": {"cidrIp": "10.0.0.9"}}})
+    assert is_list(rows)
+    flags = {
+        cast("dict[str, Json]", r)["name"]: cast("dict[str, Json]", r)["override"]
+        for r in rows
+    }
+    assert flags == {"GE3": False, "GE4": False}
+
+
+DELETE: Final[Json] = {"_op": "delete"}
+EDGE_ONLY_ROW: Final = {**_ge(override=True), "name": "GE5"}
+
+
+def test_removing_an_edge_routed_row_the_profile_holds_is_refused() -> None:
+    stored = _ds(routedInterfaces=[{**ROW_GE3, "override": False}, ROW_GE4])
+    with pytest.raises(DocumentError) as raised:
+        _read(stored, {"routedInterfaces": {"GE4": DELETE}}, TWO_ROUTED)
+    assert raised.value.rule == "profile_item_returns"
+
+
+INHERITING_LISTS: Final = [_without_routed(), _ds(routedInterfaces=None)]
+DROPPING_GE4: Final[list[Json]] = [
+    [{**ROW_GE3, "override": True, "advertise": True}],
+    {"GE4": DELETE},
+]
+
+
+@pytest.mark.parametrize("stored", INHERITING_LISTS, ids=["absent", "null"])
+@pytest.mark.parametrize("doc", DROPPING_GE4, ids=["list", "delete"])
+def test_dropping_a_profile_row_from_an_inheriting_edge_list_is_refused(
+    stored: dict[str, Json], doc: Json
+) -> None:
+    with pytest.raises(DocumentError) as raised:
+        _read(stored, {"routedInterfaces": doc}, TWO_ROUTED)
+    assert raised.value.rule == "profile_item_returns"
+
+
+@pytest.mark.parametrize("stored", INHERITING_LISTS, ids=["absent", "null"])
+def test_a_take_over_of_an_inheriting_edge_list_writes_every_profile_row(
+    stored: dict[str, Json],
+) -> None:
+    _, saved = _read(
+        stored, {"routedInterfaces": {"GE3": {"advertise": True}}}, TWO_ROUTED
+    )
+    assert is_dict(saved)
+    assert saved["routedInterfaces"] == [
+        {**ROW_GE3, "advertise": True, "override": True},
+        {**ROW_GE4, "override": False},
+    ]
+
+
+def test_moving_a_profile_routed_port_to_the_edges_switched_ports_is_allowed() -> None:
+    stored = _ds(routedInterfaces=[{**ROW_GE3, "override": False}, ROW_GE4])
+    switched: Json = {"interfaces": [{"name": "GE4", "type": "wired"}]}
+    doc: Json = {"routedInterfaces": {"GE4": DELETE}, "lan": switched}
+    _, saved = _read(stored, doc, TWO_ROUTED)
+    assert is_dict(saved)
+    assert saved["routedInterfaces"] == [{**ROW_GE3, "override": False}]
+    lan = saved["lan"]
+    assert is_dict(lan)
+    assert lan["interfaces"] == [{"name": "GE4", "type": "wired", "override": True}]
+
+
+def test_dropping_a_profile_routed_port_already_switched_on_the_edge_is_refused() -> (
+    None
+):
+    stored = _ds(routedInterfaces=[{**ROW_GE3, "override": False}, ROW_GE4])
+    lan = stored["lan"]
+    assert is_dict(lan)
+    lan["interfaces"] = [{"name": "GE4", "type": "wired", "override": True}]
+    with pytest.raises(DocumentError) as raised:
+        _read(stored, {"routedInterfaces": {"GE4": DELETE}}, TWO_ROUTED)
+    assert raised.value.rule == "profile_item_returns"
+
+
+@pytest.mark.parametrize("form", ["patch", "complete"])
+def test_emptying_an_edge_routed_list_while_the_profile_holds_rows_is_refused(
+    form: str,
+) -> None:
+    stored = _ds(routedInterfaces=[EDGE_ONLY_ROW])
+    doc: Json = {"routedInterfaces": []}
+    if form == "complete":
+        doc = {"_form": "complete", "routedInterfaces": [], "segments": []}
+    with pytest.raises(DocumentError) as raised:
+        _read(stored, doc, TWO_ROUTED)
+    assert raised.value.rule == "profile_item_returns"
+    assert "every routed interface its profile defines" in str(raised.value.data["why"])
+
+
+def test_removing_the_last_edge_routed_row_under_a_profile_with_rows_is_refused() -> (
+    None
+):
+    stored = _ds(routedInterfaces=[EDGE_ONLY_ROW])
+    with pytest.raises(DocumentError) as raised:
+        _read(stored, {"routedInterfaces": {"GE5": DELETE}}, TWO_ROUTED)
+    assert raised.value.rule == "profile_item_returns"
+    assert "every routed interface its profile defines" in str(raised.value.data["why"])
+
+
+def test_removing_an_edge_only_routed_row_is_allowed() -> None:
+    stored = _ds(routedInterfaces=[ROW_GE3, ROW_GE4, EDGE_ONLY_ROW])
+    _, saved = _read(stored, {"routedInterfaces": {"GE5": DELETE}}, TWO_ROUTED)
+    assert is_dict(saved)
+    assert saved["routedInterfaces"] == [ROW_GE3, ROW_GE4]
+
+
+def test_removing_the_last_routed_row_writes_the_list_absent() -> None:
+    stored = _ds(routedInterfaces=[EDGE_ONLY_ROW])
+    _, saved = _read(stored, {"routedInterfaces": {"GE5": DELETE}}, _without_routed())
+    assert is_dict(saved)
+    assert "routedInterfaces" not in saved
+
+
 REPRODUCED: Final = [
     {k: v for k, v in RUNS_GE.items() if k != "override"},
     STORED_GE,
@@ -490,7 +805,7 @@ RUNS_SUB: Final = _sub(override=False, trusted=True, advertise=False, disabled=F
 
 def _subinterface(doc: Json) -> tuple[tuple[Edit, ...], dict[str, Json]]:
     edits, saved = _read(
-        _ds(routedInterfaces=[_ge(override=True, subinterfaces=[STORED_SUB])]),
+        _ds(routedInterfaces=[_ge(override=False, subinterfaces=[STORED_SUB])]),
         {"routedInterfaces": {"GE3": {"subinterfaces": doc}}},
         _ds(routedInterfaces=[_ge(subinterfaces=[PROFILE_SUB])]),
     )
@@ -515,6 +830,20 @@ def test_a_kept_subinterface_change_leaves_it_inherited() -> None:
     edits, item = _subinterface({"1": {"disabled": True}})
     assert item == {**STORED_SUB, "disabled": True}
     assert len(edits) == 1
+
+
+def test_a_subinterface_under_a_taken_over_parent_reads_as_stored() -> None:
+    edits, saved = _read(
+        _ds(routedInterfaces=[_ge(override=True, subinterfaces=[STORED_SUB])]),
+        {"routedInterfaces": {"GE3": {"subinterfaces": {"1": {"trusted": True}}}}},
+        _ds(routedInterfaces=[_ge(subinterfaces=[PROFILE_SUB])]),
+    )
+    assert is_dict(saved)
+    (parent,) = cast("list[dict[str, Json]]", saved["routedInterfaces"])
+    (item,) = cast("list[dict[str, Json]]", parent["subinterfaces"])
+    assert edits
+    assert item["trusted"] is True
+    assert item["disabled"] is False
 
 
 def test_override_false_hands_a_local_subinterface_back_writing_only_the_flag() -> None:
@@ -582,28 +911,27 @@ def test_an_edge_reads_its_profile_through_its_model_block() -> None:
 VISIBILITY_PROFILE: Final = _ds(lan={"visibility": {"mode": "IP", "override": True}})
 
 
-def test_a_change_takes_lan_visibility_over_from_the_profiles_value() -> None:
-    stored = _ds(lan={"visibility": {"mode": "MAC", "override": False}})
+def test_a_change_takes_an_inherited_lan_visibility_over_from_the_profiles_value() -> (
+    None
+):
     doc: Json = {"lan": {"visibility": {"override": True}}}
-    _, saved = _read(stored, doc, VISIBILITY_PROFILE)
+    _, saved = _read(_ds(lan={}), doc, VISIBILITY_PROFILE)
     assert is_dict(saved)
     assert saved["lan"] == {"visibility": {"mode": "IP", "override": True}}
 
 
-def test_null_hands_lan_visibility_back_with_its_flag_false() -> None:
-    stored = _ds(lan={"visibility": {"mode": "MAC", "override": True}})
-    edits, _ = _read(stored, {"lan": {"visibility": None}}, VISIBILITY_PROFILE)
-    assert _sets(edits) == {_at("lan", "visibility", "override"): False}
-
-
-@pytest.mark.parametrize(
-    "held", [{}, {"mode": "IP"}, {"mode": "MAC", "override": False}]
-)
-def test_null_on_a_lan_visibility_that_already_inherits_is_no_change(
-    held: Json,
+@pytest.mark.parametrize("flag", [True, False])
+def test_null_hands_lan_visibility_back_by_removing_it(
+    flag: bool,  # noqa: FBT001 (a parametrized flag)
 ) -> None:
+    held: Json = {"mode": "MAC", "override": flag}
     stored = _ds(lan={"visibility": held})
     edits, _ = _read(stored, {"lan": {"visibility": None}}, VISIBILITY_PROFILE)
+    assert edits == (Set(_at("lan", "visibility"), held, ABSENT),)
+
+
+def test_null_on_a_lan_visibility_that_already_inherits_is_no_change() -> None:
+    edits, _ = _read(_ds(lan={}), {"lan": {"visibility": None}}, VISIBILITY_PROFILE)
     assert edits == ()
 
 
@@ -612,9 +940,7 @@ def test_a_restatement_after_a_flag_turned_off_takes_the_section_over_equal_to_t
 ):
     stored = _ds(lan={"visibility": {"mode": "IP", "override": True}})
     _, off = _read(
-        stored,
-        {"lan": {"visibility": {"mode": "IP", "override": False}}},
-        VISIBILITY_PROFILE,
+        stored, {"lan": {"visibility": {"override": False}}}, VISIBILITY_PROFILE
     )
     _, saved = _read(off, {"lan": {"visibility": {"mode": "IP"}}}, VISIBILITY_PROFILE)
     assert is_dict(saved)
@@ -631,12 +957,52 @@ def test_a_value_equal_to_the_profiles_takes_an_inheriting_section_over(
     assert _sets(edits)[_at("lan", "visibility", "override")] is True
 
 
-def test_values_stated_with_the_flag_off_are_written_to_the_inheriting_copy() -> None:
-    stored = _ds(lan={"visibility": {"mode": "MAC", "override": False}})
+@pytest.mark.parametrize("form", [None, "complete"])
+@pytest.mark.parametrize(
+    "held", [{"mode": "MAC", "override": False}, {"mode": "MAC", "override": True}]
+)
+def test_values_stated_with_the_flag_off_are_refused(
+    held: Json, form: str | None
+) -> None:
+    stored = _ds(lan={"visibility": held})
     doc: Json = {"lan": {"visibility": {"mode": "IP", "override": False}}}
-    _, saved = _read(stored, doc, VISIBILITY_PROFILE)
-    assert is_dict(saved)
-    assert saved["lan"] == {"visibility": {"mode": "IP", "override": False}}
+    if form is not None:
+        doc = {"_form": form, **cast("dict[str, Json]", named(DS, stored, EDGE)), **doc}
+    with pytest.raises(DocumentError) as raised:
+        _ = _read(stored, doc, VISIBILITY_PROFILE)
+    assert (raised.value.rule, raised.value.path) == (
+        "flag_contradicts",
+        _at("lan", "visibility", "override"),
+    )
+    assert "state the field as null to inherit" in str(raised.value.data["why"])
+
+
+@pytest.mark.parametrize("form", [None, "complete"])
+def test_the_flag_off_alone_hands_a_local_lan_visibility_back_by_removing_it(
+    form: str | None,
+) -> None:
+    held: Json = {"mode": "MAC", "override": True}
+    stored = _ds(lan={"visibility": held})
+    doc: Json = {"lan": {"visibility": {"override": False}}}
+    if form is not None:
+        doc = {"_form": form, **cast("dict[str, Json]", named(DS, stored, EDGE)), **doc}
+    edits, _ = _read(stored, doc, VISIBILITY_PROFILE)
+    assert edits == (Set(_at("lan", "visibility"), held, ABSENT),)
+
+
+@pytest.mark.parametrize("form", [None, "complete"])
+@pytest.mark.parametrize(
+    "held", [{"visibility": {"mode": "MAC", "override": False}}, {}]
+)
+def test_the_flag_off_alone_over_an_inheriting_lan_visibility_is_no_change(
+    held: Json, form: str | None
+) -> None:
+    stored = _ds(lan=held)
+    doc: Json = {"lan": {"visibility": {"override": False}}}
+    if form is not None:
+        doc = {"_form": form, **cast("dict[str, Json]", named(DS, stored, EDGE)), **doc}
+    edits, _ = _read(stored, doc, VISIBILITY_PROFILE)
+    assert edits == ()
 
 
 EDGE_DIRECT_STORED: Final = _ds(
@@ -744,6 +1110,58 @@ def test_a_site_without_a_logical_id_is_added_beside_the_stored_ones() -> None:
     _, saved = _read(stored, doc, profile)
     edge_direct = cast("dict[str, Json]", _segment(saved)["edgeDirect"])
     assert edge_direct["providers"] == [_nsd(NSD_A, sites=[SITE, added])]
+
+
+CSS_SITE: Final[Json] = {
+    "logicalId": SITE_ID,
+    "data": {"ikeId": "edge@example.com", "ikeIdType": "FQDN", "pskType": "alpha"},
+}
+CSS_PROVIDER: Final[Json] = {"logicalId": "", "ref": "deviceSettings:css:provider"}
+
+
+def _css(*sites: Json, override: bool) -> dict[str, Json]:
+    css: Json = {
+        "enabled": False,
+        "override": override,
+        "provider": CSS_PROVIDER,
+        "sites": list(sites),
+    }
+    return _ds(segments=[_seg(css=css)])
+
+
+def _css_of(saved: Json) -> Value:
+    return _segment(saved).get("css", ABSENT)
+
+
+@pytest.mark.parametrize("stated", [None, {"override": False}], ids=["null", "flag"])
+def test_inheriting_css_writes_its_flag_off_and_keeps_the_edges_sites(
+    stated: Json,
+) -> None:
+    stored = _css(CSS_SITE, override=True)
+    doc: Json = {"segments": {"S0": {"css": stated}}}
+    _, saved = _read(stored, doc, _css(override=False))
+    assert _css_of(saved) == {
+        **cast("dict[str, Json]", _segment(stored)["css"]),
+        "override": False,
+    }
+
+
+def test_a_css_stored_with_its_flag_off_reads_as_inheriting() -> None:
+    stored = _css(CSS_SITE, override=False)
+    field = schema_of(DeviceSegment).field("css")
+    assert not layers.runs_local(field, _segment(stored)["css"])
+    edits, _ = _read(stored, {"segments": {"S0": {"css": None}}}, _css(override=False))
+    assert edits == ()
+
+
+def test_taking_css_over_writes_its_flag_on_and_keeps_the_edges_sites() -> None:
+    stored = _css(CSS_SITE, override=False)
+    doc: Json = {"segments": {"S0": {"css": {"override": True}}}}
+    _, saved = _read(stored, doc, _css(override=False))
+    assert _css_of(saved) == {
+        **cast("dict[str, Json]", _segment(stored)["css"]),
+        "override": True,
+    }
 
 
 def _site_write(
@@ -1349,10 +1767,11 @@ def test_k2_inherit_then_take_over_retains_sites_for_shared_providers(
     ]
 
 
-def test_a_lan_visibility_equal_to_a_stale_stored_copy_takes_it_over() -> None:
+def test_a_lan_visibility_equal_to_a_stored_flag_false_copy_takes_it_over() -> None:
     stored = _ds(lan={"visibility": {"mode": "MAC", "override": False}})
     doc: Json = {"lan": {"visibility": {"mode": "MAC"}}}
-    _, saved = _read(stored, doc, VISIBILITY_PROFILE)
+    edits, saved = _read(stored, doc, VISIBILITY_PROFILE)
+    assert _sets(edits) == {_at("lan", "visibility", "override"): True}
     assert is_dict(saved)
     assert saved["lan"] == {"visibility": {"mode": "MAC", "override": True}}
 
@@ -1459,7 +1878,6 @@ def test_an_inheriting_edge_exports_sites_and_writes_their_stored_ids(
     shown = {
         "logical_id": SITE_ID,
         "data": {
-            "enabled": True,
             "link_internal_logical_id": "d0000000-0000-4000-8000-00000000000d",
         },
     }
@@ -1467,7 +1885,7 @@ def test_an_inheriting_edge_exports_sites_and_writes_their_stored_ids(
         "override": False,
         "providers": [
             {"logical_id": NSD_A, "sites": [shown]},
-            {"logical_id": NSD_B, "sites": []},
+            {"logical_id": NSD_B},
         ],
     }
     assert _read(stored, doc, profile) == ((), stored)
@@ -1505,12 +1923,12 @@ def test_a_local_edge_exports_its_site_and_provider_configuration() -> None:
 
     assert is_dict(exported)
     assert exported["enabled"] is True
-    assert exported["provider"] == direct["provider"]
+    assert "provider" not in exported
     providers = exported["providers"]
     assert isinstance(providers, list)
     row = providers[0]
     assert is_dict(row)
-    assert row["config"] == {"enabled": True, "use_all_public_wan_links": True}
+    assert row["config"] == {"enabled": True}
     sites = row["sites"]
     assert isinstance(sites, list)
     site = sites[0]
@@ -1564,7 +1982,14 @@ CELL_STORED: Final = _ds(
     ]
 )
 CELL_PROFILE: Final = _ds(
-    routedInterfaces=[{"name": "CELL1", "segmentId": -1, "override": False}]
+    routedInterfaces=[
+        {
+            "name": "CELL1",
+            "segmentId": -1,
+            "override": False,
+            "addressing": {"type": "PPPOE"},
+        }
+    ]
 )
 
 
@@ -1600,12 +2025,12 @@ def test_an_inheriting_item_exports_its_identity_id() -> None:
 SUB_STORED: Final = _ds(
     routedInterfaces=[
         _ge(
-            override=True,
+            override=False,
             subinterfaces=[
                 _sub(
                     trusted=False,
                     advertise=True,
-                    disabled=False,
+                    disabled=True,
                     v6Detail={"trusted": True, "rpf": "SPECIFIC"},
                 )
             ],
@@ -1622,13 +2047,26 @@ def test_an_inheriting_subinterface_exports_all_but_what_it_inherits() -> None:
     assert set(sub) == {
         "subinterface_id",
         "subinterface_type",
-        "segment_id",
         "disabled",
         "override",
     }
     assert sub["override"] is False
+    assert sub["disabled"] is True
     profile = _ds(routedInterfaces=[_ge(subinterfaces=[PROFILE_SUB])])
     assert _read_back(SUB_STORED, profile) == ()
+
+
+def test_a_subinterface_under_a_taken_over_parent_exports_as_stored() -> None:
+    (parent,) = cast("list[dict[str, Json]]", SUB_STORED["routedInterfaces"])
+    stored = _ds(routedInterfaces=[{**parent, "override": True}])
+    exported = named(DS, stored, EDGE)
+    assert is_dict(exported)
+    (shown,) = cast("list[dict[str, Json]]", exported["routed_interfaces"])
+    (sub,) = cast("list[dict[str, Json]]", shown["subinterfaces"])
+    assert sub["advertise"] is True
+    assert sub["v6_detail"] == {"trusted": True}
+    profile = _ds(routedInterfaces=[_ge(subinterfaces=[PROFILE_SUB])])
+    assert _read_back(stored, profile) == ()
 
 
 KEPT_ABSENT_CASES: Final = [
@@ -1725,3 +2163,14 @@ def test_an_inheriting_lags_new_slave_interface_leaves_its_flag_alone() -> None:
             _lag(slaveInterfaces=[*_SLAVES, {"name": "GE3"}]),
         ]
     )
+
+
+@pytest.mark.parametrize(
+    "held", [{"mode": "IP"}, {"mode": "IP", "override": False}, {"override": False}]
+)
+def test_an_inheriting_lan_visibility_exports_its_flag_off_alone(held: Json) -> None:
+    stored = _ds(lan={"visibility": held})
+    exported = cast("dict[str, Any]", named(DS, stored, EDGE))
+    assert exported["lan"]["visibility"] == {"override": False}
+    edits, _ = _read(stored, exported, VISIBILITY_PROFILE)
+    assert edits == ()

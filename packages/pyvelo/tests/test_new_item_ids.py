@@ -51,7 +51,7 @@ def target(layer: Layer) -> ModuleTarget:
 
 def ds_stored(bgp: Any) -> Json:
     return {
-        "segments": [{"segment": descriptor(GLOBAL), "bgp": bgp}],
+        "segments": [{"segment": descriptor(GLOBAL), "bgp": {"enabled": True, **bgp}}],
         "lan": {"interfaces": [], "networks": []},
     }
 

@@ -21,11 +21,17 @@ from pyvelo.engine.document import (
     read_document,
     turn_on_flags,
 )
-from pyvelo.engine.json import ABSENT, Json, Value, is_dict
-from pyvelo.engine.layers import flag_fields
+from pyvelo.engine.json import ABSENT, Json, Value, copy_json, is_dict
+from pyvelo.engine.layers import flag_fields, writable
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Layer, Scope
-from pyvelo.engine.records import FLAG_CONTRADICTS
+from pyvelo.engine.records import (
+    FLAG_CONTRADICTS,
+    FLAG_OFF_BESIDE_VALUES,
+    NOTHING_TO_INHERIT,
+    PROFILE_NEEDED,
+    PROFILE_NEEDED_TO_OVERRIDE,
+)
 from pyvelo.engine.schema import (
     Field,
     List,
@@ -217,7 +223,6 @@ def _markers(layer: _Layer) -> dict[str, _Marker]:
         "segments.handOffGateways": _section(
             layer, "handOffGateways", {"autoSelect": False}, {"auto_select": True}
         ),
-        "segments.css": _section(layer, "css", {"enabled": False}, {"enabled": True}),
         "segments.bgp": _section(layer, "bgp", {"enabled": False}, {"enabled": True}),
     }
 
@@ -282,6 +287,57 @@ def test_a_change_to_a_kept_network_path_leaves_its_marker() -> None:
     assert _flag_sets(edits) == []
 
 
+@pytest.mark.parametrize(
+    ("held", "change"),
+    [
+        ({"baseDhcpAddr": 13}, {"base_dhcp_address": 20}),
+        ({"numDhcpAddr": 242}, {"dhcp_address_count": 100}),
+        ({"staticReserved": 10}, {"static_reserved": 20}),
+        ({"cost": 10}, {"cost": 20}),
+    ],
+)
+def test_an_edge_local_network_value_leaves_an_inherited_network_inherited(
+    held: dict[str, Json], change: dict[str, Json]
+) -> None:
+    stored = _ds(lan={"networks": [_network(**held, override=False)]})
+    doc: Json = {"lan": {"networks": {"v1": change}}}
+    edits, _ = _read_and_apply(stored, doc)
+    assert edits != ()
+    assert _flag_sets(edits) == []
+
+
+def test_a_vlan_list_edit_leaves_an_inherited_network_inherited() -> None:
+    port: Json = {"name": "GE2", "type": "wired", "vlanIds": [], "override": True}
+    network = _network(interfaces=["GE1"], override=False)
+    stored = _ds(lan={"networks": [network], "interfaces": [port]})
+    doc: Json = {"lan": {"networks": {"v1": {"interfaces": ["GE1", "GE2"]}}}}
+    edits, _ = _read_and_apply(stored, doc)
+    assert edits != ()
+    assert _flag_sets(edits) == []
+
+
+def test_an_inherited_network_runs_the_profiles_v6_address() -> None:
+    v6: dict[str, Json] = {"addressing": {"cidrIp": "fd00::1", "cidrPrefix": 64}}
+    stored = _ds(lan={"networks": [_network(v6Detail=v6, override=False)]})
+    doc: Json = {
+        "lan": {"networks": {"v1": {"v6Detail": {"addressing": {"cidrIp": "fd00::2"}}}}}
+    }
+    edits, saved = _read_and_apply(stored, doc)
+    network = _held(saved, ("lan", "networks", 0))
+    assert is_dict(network)
+    assert network["override"] is True
+    assert _flag_sets(edits) != []
+
+
+def test_a_network_description_change_takes_the_network_over() -> None:
+    stored = _ds(lan={"networks": [_network(description="old", override=False)]})
+    doc: Json = {"lan": {"networks": {"v1": {"description": "new"}}}}
+    _, saved = _read_and_apply(stored, doc)
+    network = _held(saved, ("lan", "networks", 0))
+    assert is_dict(network)
+    assert (network["description"], network["override"]) == ("new", True)
+
+
 def test_making_lan_side_nat_local_sets_the_nat_marker() -> None:
     stored: Json = _ds(segments=[_seg(nat={"override": False, "rules": []})])
     doc: Json = {
@@ -329,8 +385,15 @@ type _Selector = tuple[Json, tuple[str, ...], dict[str, Json], dict[str, Json]]
 
 
 def _selector_stored(*, flag: bool, layer: _Layer = "edge") -> dict[str, _Selector]:
-    ge = _routed(layer, addressing={"cidrIp": "10.0.0.1"}, override=flag)
+    ge = _routed(
+        layer, addressing={"type": "STATIC", "cidrIp": "10.0.0.1"}, override=flag
+    )
     sub = _sub(override=flag)
+    auth: Json = {
+        "ref": "deviceSettings:authentication",
+        "override": flag,
+        "sourceInterface": "",
+    }
     return {
         "routed parent": (
             _ds(layer, routedInterfaces=[ge]),
@@ -366,6 +429,23 @@ def _selector_stored(*, flag: bool, layer: _Layer = "edge") -> dict[str, _Select
             _ds(layer, zscaler={"config": {"enabled": False, "override": flag}}),
             ("zscaler", "config"),
             {"enabled": True},
+            {},
+        ),
+        "segments.css": (
+            _ds(
+                layer,
+                segments=[
+                    _seg(layer, css={"enabled": False, "override": flag, "sites": []})
+                ],
+            ),
+            ("segments", "S0", "css"),
+            {"enabled": True},
+            {"sites": []},
+        ),
+        "segments.authentication": (
+            _ds(layer, segments=[_seg(layer, authentication=auth)]),
+            ("segments", "S0", "authentication"),
+            {"sourceInterface": "GE3"},
             {},
         ),
     }
@@ -421,7 +501,9 @@ def test_a_selector_stated_false_beside_a_change_is_refused(selector: str) -> No
         read_document(DS, doc, stored, ctx=Context(EDGE_DS, profile=profile))
     assert raised.value.rule == "flag_contradicts"
     assert raised.value.path.steps[-1] == FieldStep("override")
-    assert raised.value.data == {"why": FLAG_CONTRADICTS}
+    removes = {"lan.visibility", "segments.authentication"}
+    why = FLAG_OFF_BESIDE_VALUES if selector in removes else FLAG_CONTRADICTS
+    assert raised.value.data == {"why": why}
 
 
 def test_a_subinterface_added_to_an_inherited_parent_leaves_the_parent_flag() -> None:
@@ -672,7 +754,10 @@ def test_the_export_states_no_flag() -> None:
         "segments": [{"segment": {"name": ""}, "ecmp": {"override": False}}]
     }
     exported = named(DS, stored, EDGE_DS)
-    assert exported == {"segments": [{"segment": {"name": ""}, "ecmp": {}}]}
+    assert exported == {
+        "_form": "complete",
+        "segments": [{"segment": {"name": ""}, "ecmp": {}}],
+    }
 
 
 def test_an_edited_export_converges_after_one_apply() -> None:
@@ -680,9 +765,8 @@ def test_an_edited_export_converges_after_one_apply() -> None:
     stored = qos_edge({"lsInputType": "weight", "override": False})
     document = named(root, stored, EDGE_QOS)
     assert document == {
-        "segments": [
-            {"segment": {"name": ""}, "cos_mapping": {"ls_input_type": "weight"}}
-        ]
+        "_form": "complete",
+        "segments": [{"segment": {"name": ""}, "cos_mapping": {}}],
     }
     edited: Json = {
         "segments": [
@@ -751,14 +835,64 @@ def _exported_at(exported: Json, where: tuple[str | int, ...], node: Node = DS) 
     return exported
 
 
+def _writable_at(where: tuple[str | int, ...], layer: Layer) -> bool:
+    node: Node = DS
+    for step in where:
+        if isinstance(step, int):
+            (listed,) = [v for v in node_variants(node) if isinstance(v, List)]
+            node = listed.item
+            continue
+        (found,) = [f for o in node_objects(node) if (f := o.by_key(step))]
+        if not writable(found, layer):
+            return False
+        node = found.node
+    return True
+
+
+def _states(exported: Json, where: tuple[str | int, ...]) -> bool:
+    try:
+        _ = _exported_at(exported, where)
+    except KeyError:
+        return False
+    return True
+
+
+def _changed_at(
+    stored: Json, where: tuple[str | int, ...], change: dict[str, Json]
+) -> Json:
+    changed = copy_json(stored)
+    held, node = changed, DS
+    for step in where:
+        if isinstance(step, int):
+            assert isinstance(held, list)
+            (listed,) = [v for v in node_variants(node) if isinstance(v, List)]
+            held, node = held[step], listed.item
+        else:
+            assert is_dict(held)
+            found = [f for o in node_objects(node) if (f := o.by_key(step))]
+            held, node = held[found[0].wire], found[0].node
+    assert is_dict(held)
+    for key, value in change.items():
+        found = [f for o in node_objects(node) if (f := o.by_key(key))]
+        held[found[0].wire] = copy_json(value)
+    return changed
+
+
 @pytest.mark.parametrize("layer", ["edge", "profile"])
 @pytest.mark.parametrize("marker", MARKERS)
 def test_an_export_holds_no_marker(marker: str, layer: Layer) -> None:
-    stored, _, _, where = _markers(layer)[marker]
-    exported = named(DS, stored, Scope(layer=layer, module="deviceSettings"))
-    held = _exported_at(exported, where)
-    assert is_dict(held)
-    assert "override" not in held
+    held, _, change, where = _markers(layer)[marker]
+    scope = Scope(layer=layer, module="deviceSettings")
+    stating = [
+        exported
+        for stored in (held, _changed_at(held, where, change))
+        if _states(exported := named(DS, stored, scope), where)
+    ]
+    assert stating or not _writable_at(where, layer)
+    for exported in stating:
+        found = _exported_at(exported, where)
+        assert is_dict(found)
+        assert "override" not in found
 
 
 SELECTOR_AT: Final[dict[str, tuple[str | int, ...]]] = {
@@ -767,6 +901,8 @@ SELECTOR_AT: Final[dict[str, tuple[str | int, ...]]] = {
     "lan.visibility": ("lan", "visibility"),
     "segments.edgeDirect": ("segments", 0, "edgeDirect"),
     "zscaler.config": ("zscaler", "config"),
+    "segments.css": ("segments", 0, "css"),
+    "segments.authentication": ("segments", 0, "authentication"),
 }
 
 
@@ -814,3 +950,416 @@ def test_the_places_of_a_change_include_its_marker(marker: str) -> None:
     assert flags != []
     found = stated(DS, doc, stored, EDGE_DS)
     assert all(found.holds(flag) for flag in flags)
+
+
+def _overridden_network() -> tuple[Json, Json]:
+    edge = _network(
+        override=True,
+        description="edge",
+        cost=30,
+        cidrIp="10.0.0.1",
+        baseDhcpAddr=50,
+        advertise=False,
+        dhcp={"enabled": True, "leaseTimeSeconds": 600, "override": True},
+        ospf={"enabled": False, "override": True},
+    )
+    profile = _network(
+        override=False,
+        description="profile",
+        cost=10,
+        cidrIp="10.9.0.1",
+        baseDhcpAddr=13,
+        advertise=True,
+        dhcp={"enabled": True, "leaseTimeSeconds": 86400},
+        ospf={"enabled": False},
+    )
+    return _ds(lan={"networks": [edge]}), _ds("profile", lan={"networks": [profile]})
+
+
+def _inherited_network(**edge: Json) -> tuple[Json, Json]:
+    held: dict[str, Json] = {
+        "override": False,
+        "advertise": True,
+        "dhcp": {"enabled": True, "override": False},
+        "ospf": {"enabled": False, "override": False},
+    }
+    stored = _ds(lan={"networks": [_network(**{**held, **edge})]})
+    bound = {k: v for k, v in edge.items() if k == "bindEdgeAddress"}
+    return stored, _ds("profile", lan={"networks": [_network(**held, **bound)]})
+
+
+def _nested_flags(saved: Json) -> tuple[Json, Json, Json]:
+    network = _held(saved, ("lan", "networks", 0))
+    assert is_dict(network)
+    dhcp, ospf = network["dhcp"], network["ospf"]
+    assert is_dict(dhcp)
+    assert is_dict(ospf)
+    return network["override"], dhcp["override"], ospf["override"]
+
+
+@pytest.mark.parametrize(
+    ("edge", "change", "flags"),
+    [
+        ({}, {"advertise": False}, (True, True, True)),
+        ({}, {"dhcp": {"leaseTimeSeconds": 600}}, (True, True, True)),
+        ({"disableV4": True}, {"advertise": False}, (True, False, False)),
+        (
+            {"dhcp": {"enabled": True, "override": True}},
+            {"cidrIp": "10.0.0.9"},
+            (False, True, False),
+        ),
+        (
+            {"dhcp": {"enabled": True, "override": True}},
+            {"disableV4": True},
+            (True, False, False),
+        ),
+    ],
+    ids=["root change", "dhcp change", "ipv4 off", "kept change", "flag change"],
+)
+def test_a_written_network_derives_its_nested_ipv4_flags_from_its_root(
+    edge: dict[str, Json], change: dict[str, Json], flags: tuple[bool, ...]
+) -> None:
+    stored, profile = _inherited_network(**edge)
+    doc: Json = {"lan": {"networks": {"v1": change}}}
+    _, saved = _read_and_apply(stored, doc, profile=profile)
+    assert _nested_flags(saved) == flags
+
+
+@pytest.mark.parametrize(
+    ("edge", "change", "flags"),
+    [
+        ({}, {"cidrIp": "10.0.0.9"}, (ABSENT, ABSENT)),
+        ({}, {"advertise": False}, (True, True)),
+        ({}, {"disableV4": True}, (False, False)),
+        ({"override": True}, {"dhcp": {"leaseTimeSeconds": 600}}, (True, ABSENT)),
+    ],
+    ids=["kept change", "root turned on", "ipv4 off", "dhcp change"],
+)
+def test_a_written_network_writes_a_nested_flag_it_lacks_when_its_root_or_it_changes(
+    edge: dict[str, Json], change: dict[str, Json], flags: tuple[Value, Value]
+) -> None:
+    held: Json = _network(dhcp={"enabled": True}, ospf={"enabled": False}, **edge)
+    stored = _ds(lan={"networks": [held]})
+    doc: Json = {"lan": {"networks": {"v1": change}}}
+    _, saved = _read_and_apply(stored, doc)
+    network = _held(saved, ("lan", "networks", 0))
+    assert is_dict(network)
+    dhcp, ospf = network["dhcp"], network["ospf"]
+    assert is_dict(dhcp)
+    assert is_dict(ospf)
+    assert (dhcp.get("override", ABSENT), ospf.get("override", ABSENT)) == flags
+
+
+@pytest.mark.parametrize(
+    "change", [{"disableV4": True}, {"advertise": False}], ids=["ipv4 off", "root"]
+)
+def test_the_nested_flags_a_root_flag_change_writes_are_held_by_the_document(
+    change: dict[str, Json],
+) -> None:
+    held: Json = _network(dhcp={"enabled": True}, ospf={"enabled": False})
+    stored = _ds(lan={"networks": [held]})
+    doc: Json = {"lan": {"networks": {"v1": change}}}
+    edits, _ = _read_and_apply(stored, doc)
+    assert stated(DS, doc, stored, EDGE_DS).unheld(edits) == []
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"advertise": False}, {"name": "old", "advertise": False}],
+    ids=["unstated", "stale restated"],
+)
+def test_a_write_to_an_edge_network_keeps_its_stale_stored_name(
+    change: dict[str, Json],
+) -> None:
+    stored, profile = _inherited_network(override=True, name="old")
+    doc: Json = {"lan": {"networks": {"1": change}}}
+    _, saved = _read_and_apply(stored, doc, profile=profile)
+    network = _held(saved, ("lan", "networks", 0))
+    assert is_dict(network)
+    assert network["name"] == "old"
+    again, _ = _read_and_apply(saved, doc, profile=profile)
+    assert again == ()
+
+
+def test_an_edge_network_restating_its_stale_stored_name_is_no_change() -> None:
+    stored, profile = _inherited_network(override=True, name="old")
+    doc: Json = {"lan": {"networks": {"1": {"name": "old"}}}}
+    edits, _ = _read_and_apply(stored, doc, profile=profile)
+    assert edits == ()
+
+
+def test_an_edge_network_name_other_than_its_stored_or_profiles_is_refused() -> None:
+    stored, profile = _inherited_network(override=True, name="old")
+    doc: Json = {"lan": {"networks": {"1": {"name": "mine"}}}}
+    with pytest.raises(DocumentError) as raised:
+        _read_and_apply(stored, doc, profile=profile)
+    assert raised.value.rule == "profile_refreshes"
+
+
+def test_an_edge_network_name_other_than_its_profiles_is_refused() -> None:
+    stored, profile = _inherited_network(override=True)
+    doc: Json = {"lan": {"networks": {"v1": {"name": "mine"}}}}
+    with pytest.raises(DocumentError) as raised:
+        _read_and_apply(stored, doc, profile=profile)
+    assert raised.value.rule == "profile_refreshes"
+
+
+@pytest.mark.parametrize(
+    ("binding", "flags"),
+    [({}, (False, False, False)), ({"bindEdgeAddress": True}, (True, True, True))],
+    ids=["unbound", "bound"],
+)
+def test_an_edge_network_address_takes_it_over_only_when_its_profile_binds(
+    binding: dict[str, Json], flags: tuple[bool, ...]
+) -> None:
+    stored, _ = _inherited_network()
+    _, profile = _inherited_network(**binding)
+    doc: Json = {"lan": {"networks": {"v1": {"cidrIp": "10.0.0.9"}}}}
+    _, saved = _read_and_apply(stored, doc, profile=profile)
+    assert _nested_flags(saved) == flags
+
+
+def test_a_network_stated_inheriting_writes_the_unoverride_form() -> None:
+    stored, profile = _overridden_network()
+    doc: Json = {"lan": {"networks": {"v1": {"override": False}}}}
+    _, saved = _read_and_apply(stored, doc, profile=profile)
+    network = _held(saved, ("lan", "networks", 0))
+    assert is_dict(network)
+    dhcp, ospf = network["dhcp"], network["ospf"]
+    assert is_dict(dhcp)
+    assert is_dict(ospf)
+    assert (network["override"], dhcp["override"], ospf["override"]) == (
+        False,
+        False,
+        False,
+    )
+    assert (network["description"], network["advertise"]) == ("profile", True)
+    assert dhcp["leaseTimeSeconds"] == 86400
+    assert (network["cost"], network["cidrIp"], network["baseDhcpAddr"]) == (
+        30,
+        "10.0.0.1",
+        50,
+    )
+
+
+def test_a_network_stated_inheriting_takes_its_stated_kept_values() -> None:
+    stored, profile = _overridden_network()
+    doc: Json = {"lan": {"networks": {"v1": {"override": False, "baseDhcpAddr": 60}}}}
+    _, saved = _read_and_apply(stored, doc, profile=profile)
+    network = _held(saved, ("lan", "networks", 0))
+    assert is_dict(network)
+    assert (network["override"], network["baseDhcpAddr"]) == (False, 60)
+    assert network["description"] == "profile"
+
+
+def test_a_network_stated_inheriting_beside_a_value_it_does_not_keep_is_refused() -> (
+    None
+):
+    stored, profile = _overridden_network()
+    doc: Json = {
+        "lan": {"networks": {"v1": {"override": False, "description": "other"}}}
+    }
+    with pytest.raises(DocumentError) as raised:
+        read_document(DS, doc, stored, ctx=Context(EDGE_DS, profile=profile))
+    assert raised.value.rule == "flag_contradicts"
+    assert raised.value.path.steps[-1] == FieldStep("override")
+    assert raised.value.data == {"why": FLAG_OFF_BESIDE_VALUES}
+
+
+def test_a_network_stated_inheriting_without_its_profile_is_refused() -> None:
+    stored, _ = _overridden_network()
+    doc: Json = {"lan": {"networks": {"v1": {"override": False}}}}
+    with pytest.raises(DocumentError) as raised:
+        read_document(DS, doc, stored, ctx=Context(EDGE_DS))
+    assert raised.value.rule == "profile_needed"
+    assert raised.value.data == {"why": PROFILE_NEEDED}
+
+
+def test_an_edge_only_network_stated_inheriting_has_nothing_to_inherit() -> None:
+    stored, _ = _overridden_network()
+    profile = _ds("profile", lan={"networks": []})
+    doc: Json = {"lan": {"networks": {"v1": {"override": False}}}}
+    with pytest.raises(DocumentError) as raised:
+        read_document(DS, doc, stored, ctx=Context(EDGE_DS, profile=profile))
+    assert raised.value.rule == "nothing_to_inherit"
+    assert raised.value.data == {"why": NOTHING_TO_INHERIT}
+    assert raised.value.path.steps[-1] == FieldStep("override")
+
+
+def test_a_network_stated_inheriting_as_stored_is_no_change() -> None:
+    stored, profile = _overridden_network()
+    doc: Json = {"lan": {"networks": {"v1": {"override": False}}}}
+    _, saved = _read_and_apply(stored, doc, profile=profile)
+    edits, _ = _read_and_apply(saved, doc, profile=profile)
+    assert edits == ()
+
+
+_CSS_CONFIG: Final[dict[str, Json]] = {
+    "encryptionAlgorithm": "none",
+    "authenticationAlgorithm": "SHA_1",
+}
+
+
+@pytest.mark.parametrize(
+    ("stored_section", "doc_section", "path"),
+    [
+        (
+            {"override": False, "config": {**_CSS_CONFIG, "IPSECPROP": {}}},
+            {"config": _CSS_CONFIG},
+            ("segments", "S0", "css"),
+        ),
+        (
+            {"override": False, "providers": []},
+            {"override": True},
+            ("segments", "S0", "edgeDirect"),
+        ),
+    ],
+)
+def test_a_partial_edit_taking_over_a_section_without_the_profile_is_refused(
+    stored_section: dict[str, Json], doc_section: dict[str, Json], path: tuple[str, ...]
+) -> None:
+    section = path[-1]
+    stored: Json = {
+        "segments": [
+            {"segment": {"name": "S0", "type": "REGULAR"}, section: stored_section}
+        ]
+    }
+    doc: Json = {"segments": {"S0": {section: doc_section}}}
+    with pytest.raises(DocumentError) as raised:
+        read_document(DS, doc, stored, ctx=Context(EDGE_DS))
+    assert raised.value.rule == "profile_needed"
+    assert raised.value.data == {"why": PROFILE_NEEDED_TO_OVERRIDE}
+    assert raised.value.path == Path(
+        (FieldStep("segments"), ItemStep("S0"), FieldStep(section))
+    )
+
+
+def test_a_partial_edit_taking_over_a_new_section_without_the_profile_is_refused() -> (
+    None
+):
+    doc: Json = {"zscaler": {"config_": {"cloud": "1"}}}
+    with pytest.raises(DocumentError) as raised:
+        read_document(DS, doc, {"lan": {}, "segments": []}, ctx=Context(EDGE_DS))
+    assert raised.value.rule == "profile_needed"
+
+
+def test_a_partial_edit_over_a_section_its_profile_lacks_starts_from_defaults() -> None:
+    doc: Json = {"zscaler": {"config_": {"cloud": "1"}}}
+    reading = read_document(
+        DS, doc, {"lan": {}, "segments": []}, ctx=Context(EDGE_DS, profile={})
+    )
+    zscaler = reading.value["zscaler"] if is_dict(reading.value) else None
+    assert is_dict(zscaler)
+    config = zscaler["config"]
+    assert is_dict(config)
+    assert config["cloud"] == "1"
+
+
+def _inheriting_network() -> tuple[Json, Json]:
+    stored, profile = _overridden_network()
+    doc: Json = {"lan": {"networks": {"v1": {"override": False}}}}
+    _, saved = _read_and_apply(stored, doc, profile=profile)
+    return saved, profile
+
+
+def test_an_inheriting_network_exports_its_inherit_statement() -> None:
+    saved, profile = _inheriting_network()
+    exported = named(DS, saved, EDGE_DS, profile=profile)
+    assert _held(exported, ("lan", "networks", 0)) == {
+        "vlan_id": 1,
+        "cidr_ip": "10.0.0.1",
+        "base_dhcp_address": 50,
+        "cost": 30,
+        "override": False,
+    }
+
+
+def test_an_inheriting_network_export_reads_back_as_no_change() -> None:
+    saved, profile = _inheriting_network()
+    exported = named(DS, saved, EDGE_DS, profile=profile)
+    edits, _ = _read_and_apply(saved, exported, profile=profile)
+    assert edits == ()
+
+
+def test_an_inheriting_network_exports_in_full_without_its_profile() -> None:
+    saved, _ = _inheriting_network()
+    network = _held(named(DS, saved, EDGE_DS), ("lan", "networks", 0))
+    assert is_dict(network)
+    assert network["description"] == "profile"
+
+
+def test_a_network_differing_from_its_unoverride_form_exports_in_full() -> None:
+    saved, profile = _inheriting_network()
+    network = _held(saved, ("lan", "networks", 0))
+    assert is_dict(network)
+    network["advertise"] = False
+    exported = _held(named(DS, saved, EDGE_DS, profile=profile), ("lan", "networks", 0))
+    assert is_dict(exported)
+    assert exported["advertise"] is False
+
+
+def _new_network_marker(
+    scope: Scope, network: dict[str, Json], wire: str, *, complete: bool
+) -> Value:
+    doc: dict[str, Json] = {"lan": {"networks": [network]}}
+    if complete:
+        doc["_form"] = "complete"
+    stored: Json = {"lan": {"networks": []}}
+    read = read_document(DS, doc, stored, ctx=Context(scope)).value
+    found = _held(read, ("lan", "networks", 0, wire))
+    return found.get("override", ABSENT) if is_dict(found) else ABSENT
+
+
+@pytest.mark.parametrize("layer", ["profile", "edge"])
+@pytest.mark.parametrize("wire", ["ospf", "dhcp", "v6Detail"])
+def test_a_new_networks_section_markers_read_alike_in_any_form(
+    layer: Layer, wire: str
+) -> None:
+    scope = Scope(layer=layer, module="deviceSettings")
+    plain: dict[str, Json] = {"name": "a", "vlan_id": 3}
+    stated: dict[str, Json] = {**plain, wire: {}}
+    found = [
+        _new_network_marker(scope, stated, wire, complete=False),
+        _new_network_marker(scope, stated, wire, complete=True),
+        _new_network_marker(scope, plain, wire, complete=True),
+    ]
+    assert found == [True, True, True]
+
+
+@pytest.mark.parametrize("wire", ["ospf", "dhcp"])
+def test_a_new_edge_networks_derived_markers_read_alike_in_any_form(wire: str) -> None:
+    plain: dict[str, Json] = {"name": "a", "vlan_id": 3, "disableV4": True}
+    stated: dict[str, Json] = {**plain, wire: {}}
+    found = [
+        _new_network_marker(EDGE_DS, stated, wire, complete=False),
+        _new_network_marker(EDGE_DS, stated, wire, complete=True),
+        _new_network_marker(EDGE_DS, plain, wire, complete=True),
+    ]
+    assert found == [False, False, False]
+
+
+def _replaced_network(ospf: dict[str, Json], stored_ospf: dict[str, Json]) -> Json:
+    stored: Json = {
+        "lan": {"networks": [{"name": "a", "vlanId": 3, "ospf": stored_ospf}]}
+    }
+    doc: Json = {
+        "lan": {
+            "networks": {
+                "3": {"_op": "replace", "name": "a", "vlan_id": 3, "ospf": ospf}
+            }
+        }
+    }
+    scope = Scope(layer="profile", module="deviceSettings")
+    read = read_document(DS, doc, stored, ctx=Context(scope)).value
+    return _held(read, ("lan", "networks", 0, "ospf"))
+
+
+def test_a_replace_restating_a_stored_network_adds_no_marker() -> None:
+    stored_ospf: dict[str, Json] = {"enabled": False}
+    assert _replaced_network({"enabled": False}, stored_ospf) == stored_ospf
+
+
+def test_a_replace_changing_a_field_keeps_the_stored_markers() -> None:
+    stored_ospf: dict[str, Json] = {"enabled": False, "override": False}
+    read = _replaced_network({"enabled": True}, stored_ospf)
+    assert read == {"enabled": True, "override": False}

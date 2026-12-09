@@ -85,7 +85,8 @@ def ciphered(client: MockVcoClient, answer: Callable[[int, str], str]) -> int:
 
 
 def secret_saves() -> st.SearchStrategy[Save]:
-    return saves().filter(
+    # Only the edge-only WAN module holds secret fields.
+    return saves(layers=("edge",)).filter(
         lambda save: any(reference_keys(d) for d in save.documents.values())
     )
 

@@ -104,6 +104,12 @@ def _inherited(field: Field, edge: Value, profile: Value) -> Value:
     return ABSENT if isinstance(runs, Absent) else runs
 
 
+def _runs_mine(field: Field, mine: Value) -> Value:
+    if layers.inherits_here(field, _SCOPE) and not layers.runs_local(field, mine):
+        return ABSENT
+    return mine
+
+
 def _walk(
     node: Node,
     edge: dict[str, Json],
@@ -123,7 +129,9 @@ def _walk(
         here = at.child(key)
         merge = merges.get(field.wire)
         if merge is not None:
-            put(out, key, merge(field.node, mine, theirs, here))
+            put(out, key, merge(field.node, _runs_mine(field, mine), theirs, here))
+        elif layers.copied_to_edge(field):
+            put(out, key, here.take(theirs))
         elif layers.inherits_here(field, _SCOPE):
             put(out, key, _inherited(field, mine, theirs))
         elif _descends(field) and is_dict(mine):
@@ -202,7 +210,8 @@ def _lan(node: Node | None, mine: Value, theirs: Value, at: Here) -> Value:
     visibility = node.by_key("visibility") if isinstance(node, Object) else None
     if visibility is not None:
         own, other = visibility.held_value(mine), visibility.held_value(held)
-        put(out, visibility.wire, _inherited(visibility, own, other))
+        if not (isinstance(own, Absent) and isinstance(other, Absent)):
+            put(out, visibility.wire, _inherited(visibility, own, other))
     return out
 
 
@@ -224,8 +233,12 @@ def _ospf(_node: Node | None, mine: Value, theirs: Value, at: Here) -> Value:
     return out
 
 
-def _css(_node: Node | None, mine: Value, theirs: Value, here: Here) -> Value:
-    return here.take(mine) if isinstance(theirs, Absent) else ABSENT
+def _css(node: Node | None, mine: Value, theirs: Value, here: Here) -> Value:
+    if not isinstance(theirs, Absent):
+        return ABSENT
+    if not is_dict(mine) or not isinstance(node, Object):
+        return here.take(mine)
+    return without(mine, *(f.wire for f in layers.flag_fields(node)))
 
 
 def _kept(_node: Node | None, mine: Value, _theirs: Value, here: Here) -> Value:

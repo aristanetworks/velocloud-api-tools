@@ -155,26 +155,38 @@ def _some[T](rng: Chooser, items: list[T], most: int | None = None) -> list[T]:
     return [pool.pop(rng.randrange(len(pool))) for _ in range(size)]
 
 
+type Area = int | str
+
+_AREAS: Final[list[Area]] = [*range(40), *(f"0.0.{n}.{n}" for n in range(1, 21))]
+
+
+def _bfd_on_global(row: Raw) -> Raw:
+    ospf = row.get("ospf")
+    if is_dict(ospf) and row.get("segmentId", -1) not in (0, -1):
+        ospf["enableBfd"] = False
+    return row
+
+
 @dataclass(frozen=True, slots=True)
 class _Plan:
     segments: tuple[Raw, ...]
-    areas: dict[int, list[int]]
-    areas_v6: dict[int, list[int]]
+    areas: dict[int, list[Area]]
+    areas_v6: dict[int, list[Area]]
     vlans: dict[int, int]
 
 
-def _numbers(held: Json) -> list[int]:
+def _numbers(held: Json) -> list[Area]:
     return [
         found
         for a in (held if is_list(held) else [])
-        if is_dict(a) and isinstance(found := a.get("id"), int)
+        if is_dict(a) and isinstance(found := a.get("id"), int | str)
     ]
 
 
 def _plan_of(profile: Raw) -> _Plan:
     segments = cast("list[Raw]", profile["segments"])
-    areas: dict[int, list[int]] = {}
-    areas_v6: dict[int, list[int]] = {}
+    areas: dict[int, list[Area]] = {}
+    areas_v6: dict[int, list[Area]] = {}
     for entry in segments:
         number = cast("int", cast("Raw", entry["segment"])["segmentId"])
         ospf = entry.get("ospf")
@@ -222,8 +234,8 @@ def _new_plan(rng: Chooser, count: int, base: Raw | None = None) -> _Plan:
         if base is None
         else _base_descriptors(rng, count, base)
     )
-    areas: dict[int, list[int]] = {}
-    areas_v6: dict[int, list[int]] = {}
+    areas: dict[int, list[Area]] = {}
+    areas_v6: dict[int, list[Area]] = {}
     vlans: dict[int, int] = {}
     if base is not None:
         for network in cast("list[Raw]", cast("Raw", base["lan"]).get("networks", [])):
@@ -231,8 +243,8 @@ def _new_plan(rng: Chooser, count: int, base: Raw | None = None) -> _Plan:
     free = [v for v in range(1, 4095) if v not in vlans]
     for descriptor in segments:
         number = cast("int", descriptor["segmentId"])
-        areas[number] = _some(rng, list(range(40)), 3) if chance(rng, 0.5) else []
-        areas_v6[number] = _some(rng, list(range(40)), 2) if chance(rng, 0.2) else []
+        areas[number] = _some(rng, _AREAS, 3) if chance(rng, 0.5) else []
+        areas_v6[number] = _some(rng, _AREAS, 2) if chance(rng, 0.2) else []
         for _ in range(rng.randrange(0, 4)):
             vlans[free.pop(rng.randrange(len(free)))] = number
     return _Plan(segments, areas, areas_v6, vlans)
@@ -409,7 +421,7 @@ class _Build:
             held["subinterfaces"] = [
                 self.subinterface(n, number) for n in range(rng_count(self.rng))
             ]
-        return held
+        return _bfd_on_global(held)
 
     def interface_ospf(self, number: int, *steps: str) -> Raw:
         ospf = self.fill(*steps)
@@ -433,7 +445,7 @@ class _Build:
         else:
             held["subinterfaceType"] = "SECONDARY_IP"
             held["segmentId"] = max(parent, 0)
-        return held
+        return _bfd_on_global(held)
 
     def loopbacks(self) -> Raw:
         found: Raw = {}
@@ -992,7 +1004,13 @@ def _variant(node: Union, value: Json) -> Node | None:
     )
 
 
-def _active(node: Object, value: Raw, used: UsedOnlyWhen, scope: Scope) -> bool:
+type _Holders = tuple[tuple[Object, Raw], ...]
+
+
+def _active(holders: _Holders, used: UsedOnlyWhen, scope: Scope) -> bool:
+    if used.above >= len(holders):
+        return True
+    node, value = holders[-1 - used.above]
     named = node.by_wire_or_key.get(used.field)
     now: Json | Absent = (
         value.get(used.field, ABSENT) if named is None else named.held_value(value)
@@ -1007,35 +1025,38 @@ def _active(node: Object, value: Raw, used: UsedOnlyWhen, scope: Scope) -> bool:
 
 
 def _inactive_fields(
-    node: Object, value: Raw, at: Steps, scope: Scope
+    node: Object, value: Raw, at: Steps, scope: Scope, holders: _Holders
 ) -> Iterator[Inactive]:
+    holders = (*holders, (node, value))
     for f in node.fields:
         if scope.layer is not None and layers.misplaced(f, scope.layer):
             continue
         used = f.annotation(UsedOnlyWhen)
-        if used is not None and not _active(node, value, used, scope):
+        if used is not None and not _active(holders, used, scope):
             yield (*at, f.wire), f
             continue
         held = f.held_value(value)
         if not isinstance(held, Absent):
             yield from _inactive(
-                f.node, held, (*at, f.held_key(value) or f.wire), scope
+                f.node, held, (*at, f.held_key(value) or f.wire), scope, holders
             )
 
 
-def _inactive(node: Node, value: Json, at: Steps, scope: Scope) -> Iterator[Inactive]:
+def _inactive(
+    node: Node, value: Json, at: Steps, scope: Scope, holders: _Holders = ()
+) -> Iterator[Inactive]:
     if isinstance(node, Union):
         chosen = _variant(node, value)
         if chosen is not None:
-            yield from _inactive(chosen, value, at, scope)
+            yield from _inactive(chosen, value, at, scope, holders)
     elif isinstance(node, Object) and is_dict(value):
-        yield from _inactive_fields(node, value, at, scope)
+        yield from _inactive_fields(node, value, at, scope, holders)
     elif isinstance(node, List) and is_list(value):
         for index, item in enumerate(value):
-            yield from _inactive(node.item, item, (*at, index), scope)
+            yield from _inactive(node.item, item, (*at, index), scope, holders)
     elif isinstance(node, Map) and is_dict(value):
         for key, item in value.items():
-            yield from _inactive(node.value, item, (*at, key), scope)
+            yield from _inactive(node.value, item, (*at, key), scope, holders)
 
 
 def inactive_places(root: Object, value: Json, scope: Scope) -> list[Inactive]:

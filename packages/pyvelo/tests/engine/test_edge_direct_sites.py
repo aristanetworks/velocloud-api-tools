@@ -14,11 +14,12 @@ from pyvelo.engine.diff import Edit
 from pyvelo.engine.document import Context, DocumentError, read_document
 from pyvelo.engine.export import named
 from pyvelo.engine.findings import refusals
-from pyvelo.engine.json import Json, is_dict
+from pyvelo.engine.json import ABSENT, Json, is_dict
 from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import schema_of
 from pyvelo.engine.secrets import MASK
+from pyvelo.engine.validate import violations
 from ui_bases import ui_profile, ui_segment_entry
 
 SCHEMA = schema_of(EdgeDirectSite)
@@ -217,7 +218,8 @@ def test_generated_route_maps_and_versions_are_omitted_from_the_document() -> No
     parsed = DeviceSegment.model_validate(stored)
     assert parsed.model_dump(mode="json", exclude_unset=True) == stored
     assert named(schema_of(DeviceSegment), stored, UNSCOPED) == {
-        "segment": {"segment_id": 0, "name": "Global", "type_": "REGULAR"},
+        "_form": "complete",
+        "segment": {"name": "Global"},
         "edge_direct": {},
     }
 
@@ -382,3 +384,56 @@ def test_a_dead_key_is_kept_unexported_restatable_and_unchangeable(
         assert raised.value.rule == "dead_field"
         assert raised.value.path.steps[-1] == FieldStep(key)
         assert raised.value.data["why"] == DEAD_FIELD
+
+
+DEVICE_SETTINGS = schema_of(DeviceSettingsData)
+EDGE = Scope("edge", "deviceSettings")
+GLOBAL: Json = {"segmentId": 0, "name": "Global Segment", "type": "REGULAR"}
+
+
+def _edge_direct(primary: Json, **held: Json) -> Json:
+    site: Json = {
+        "logicalId": SITE_ID,
+        "data": {
+            "linkInternalLogicalId": LINK_ID,
+            "interfaceLogicalName": "GE3",
+            "innerCidrIp": "192.0.2.0",
+            "innerCidrPrefix": 30,
+            "primaryTunnel": primary,
+        },
+    }
+    provider: Json = {
+        "config": {},
+        "logicalId": "55555555-5555-4555-8555-555555555555",
+        "sites": [site],
+    }
+    edge_direct: Json = {"enabled": True, "override": True, "providers": [provider]}
+    return {"segments": [{"segment": GLOBAL, "edgeDirect": edge_direct, **held}]}
+
+
+NEIGHBOUR: Json = {"bgpNeighbor": [{"neighborIp": "192.0.2.2"}]}
+
+
+def test_an_edge_direct_bgp_neighbour_needs_the_edge_to_override_segment_bgp() -> None:
+    data = _edge_direct(NEIGHBOUR)
+    (found,) = violations(DEVICE_SETTINGS, data, EDGE, stored=ABSENT)
+    assert found.rule == "edge_direct_bgp_needs_segment_bgp"
+    assert "must override segment BGP first" in str(found.data["why"])
+
+
+def test_an_edge_direct_bgp_neighbour_on_an_edge_overriding_segment_bgp_is_kept() -> (
+    None
+):
+    data = _edge_direct(NEIGHBOUR, bgp={"enabled": False, "ASN": "65000"})
+    assert violations(DEVICE_SETTINGS, data, EDGE, stored=ABSENT) == ()
+
+
+def test_an_edge_direct_site_with_no_bgp_neighbour_needs_no_segment_bgp() -> None:
+    data = _edge_direct({})
+    assert violations(DEVICE_SETTINGS, data, EDGE, stored=ABSENT) == ()
+
+
+def test_a_profile_edge_direct_bgp_neighbour_needs_no_override() -> None:
+    data = _edge_direct(NEIGHBOUR)
+    profile = Scope("profile", "deviceSettings")
+    assert violations(DEVICE_SETTINGS, data, profile, stored=ABSENT) == ()

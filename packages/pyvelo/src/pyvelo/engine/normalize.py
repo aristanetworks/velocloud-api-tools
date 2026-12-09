@@ -9,6 +9,7 @@ from pyvelo.engine.annotations import (
     Dead,
     Default,
     DerivedFrom,
+    EmptyOmitted,
     Equivalent,
     FixedOnceStored,
     NewItemId,
@@ -16,6 +17,7 @@ from pyvelo.engine.annotations import (
     OwnOrder,
     Readded,
     ServerOwned,
+    declared_default,
     ipv6_text,
 )
 from pyvelo.engine.json import (
@@ -145,13 +147,7 @@ def layer_default(field: Field, scope: Scope) -> Value:
 
 
 def default_of(field: Field, scope: Scope) -> Value:
-    found = layer_default(field, scope)
-    if not isinstance(found, Absent):
-        return found
-    for default in field.annotations:
-        if isinstance(default, Default) and default.layers is None:
-            return default.json
-    return ABSENT
+    return declared_default(field.annotations, scope.layer)
 
 
 def is_owned(place: Place, scope: Scope) -> bool:
@@ -263,14 +259,26 @@ def written_form(field: Field, value: Json) -> Json:
     return equivalent.canon(value)
 
 
+def document_form(field: Field, value: Json) -> Json:
+    """*value* in the form a document states for *field*."""
+    equivalent = field.annotation(Equivalent)
+    if equivalent is None or equivalent.shown is None:
+        return value
+    return equivalent.shown(value)
+
+
 def canon(place: Place, value: Json, scope: Scope) -> Json:
     equivalent = None if place.field is None else place.field.annotation(Equivalent)
     out = value if equivalent is None else equivalent.canon(value)
     return ipv6_text(out) if _rules(scope).ipv6 else out
 
 
+def is_new_item_id(field: Field) -> bool:
+    return field.annotation(NewItemId) is not None
+
+
 def new_item_id_field(obj: Object) -> Field | None:
-    return next((f for f in obj.fields if f.annotation(NewItemId) is not None), None)
+    return next((f for f in obj.fields if is_new_item_id(f)), None)
 
 
 def identity_id_field(obj: Object) -> Field | None:
@@ -556,3 +564,8 @@ def holds_default(place: Place, value: Json, scope: Scope) -> bool:
 
 def normalize(root: Object, value: Json, scope: Scope) -> Json:
     return _walk(root_place(root), value, scope)
+
+
+def omits_empty(named: Field) -> bool:
+    """Whether *named*, left empty on an edge, is written absent."""
+    return named.annotation(EmptyOmitted) is not None

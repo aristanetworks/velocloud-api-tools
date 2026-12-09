@@ -14,10 +14,12 @@ from pyvelo.core.fields import (
 from pyvelo.engine.annotations import (
     IPV6_TEXT,
     Annotation,
+    CopiedToEdge,
     Default,
     Equivalent,
     Flag,
     Json,
+    KeepBy,
     LayerFlag,
     Layering,
     LayerName,
@@ -27,25 +29,37 @@ from pyvelo.engine.annotations import (
 from pyvelo.engine.schema import ROOTS, Field, Keyed, List, Object, schema_of
 
 from .schema_support import reachable_classes
+from .test_object_defaults import RADIO
 
 MODELS = "pyvelo.client.models.configuration"
 
 ON_EDGE: tuple[LayerName, ...] = ("edge", "composed")
 ON_PROFILE: tuple[LayerName, ...] = ("profile", "composed")
+ON_EVERY: tuple[LayerName, ...] = ("profile", "edge", "composed")
 
-PARENT_KEEP = (
+V4_ADDRESS = (
     "addressing.cidrIp",
     "addressing.cidrPrefix",
     "addressing.netmask",
     "addressing.gateway",
-    "addressing.username",
-    "addressing.password",
-    "dhcpServer",
-    "v6Detail.addressing.cidrIp",
-    "v6Detail.addressing.cidrPrefix",
-    "v6Detail.addressing.netmask",
-    "v6Detail.addressing.gateway",
-    "v6Detail.dhcpServer",
+)
+V4_CREDENTIALS = ("addressing.username", "addressing.password")
+V6_ADDRESS = tuple(f"v6Detail.{path}" for path in V4_ADDRESS)
+PARENT_KEEP_BY = (
+    KeepBy(
+        at="addressing.type",
+        clears=(*V4_ADDRESS, *V4_CREDENTIALS),
+        kinds=(
+            ("STATIC", (*V4_ADDRESS, "dhcpServer")),
+            ("PPPOE", V4_CREDENTIALS),
+        ),
+    ),
+    KeepBy(
+        at="v6Detail.addressing.type",
+        clears=V6_ADDRESS,
+        kinds=(("STATIC", (*V6_ADDRESS, "v6Detail.dhcpServer")),),
+        within="v6Detail",
+    ),
 )
 SUBINTERFACE_INHERITS = (
     "trusted",
@@ -62,15 +76,20 @@ SUBINTERFACE_INHERITS = (
     "v6Detail.rpf",
 )
 NETWORK_KEEP = (
-    "cidrIp",
-    "cidrPrefix",
-    "netmask",
     "fixedIp",
     "interfaceAddress",
     "secondaryIp",
-    "v6Detail.addressing.cidrIp",
-    "v6Detail.addressing.cidrPrefix",
+    "interfaces",
+    "cost",
     "v6Detail.dhcpServer.fixedIp",
+)
+NETWORK_ADDRESS = (
+    "cidrIp",
+    "cidrPrefix",
+    "netmask",
+    "baseDhcpAddr",
+    "numDhcpAddr",
+    "staticReserved",
 )
 
 HA_EDGE = {
@@ -172,7 +191,6 @@ PORTS = ROUTED_PARENTS[:4]
 SEGMENT_MARKERS = (
     "SegmentBfd",
     "SegmentBgp",
-    "SegmentCss",
     "SegmentDns",
     "SegmentEcmp",
     "SegmentHandoffGateways",
@@ -196,6 +214,15 @@ LAN_MARKERS = (
 type Table = dict[tuple[str, str], list[Annotation]]
 
 EDGE_ONLY = Layering("edge_only")
+INHERIT_REMOVES = Layering("inheritable", Flag("override", inherit_removes=True))
+V4_DHCP_EDGE = {
+    "baseDhcpAddr": "",
+    "enabled": False,
+    "leaseTimeSeconds": 3600,
+    "numDhcpAddr": 0,
+    "options": [],
+    "staticReserved": 10,
+}
 
 
 def _selector(
@@ -226,15 +253,17 @@ def _routed(table: Table) -> None:
     for name in ROUTED_PARENTS:
         table[f"routed_interface.{name}", "override"] = [
             EDGE_ONLY,
-            *_selector(keep=PARENT_KEEP),
+            LayerFlag(shown=True, keep_by=PARENT_KEEP_BY),
         ]
-        table[f"routed_interface.{name}", "dhcp_server"] = [NoDefault()]
+        table[f"routed_interface.{name}", "dhcp_server"] = [
+            _default(V4_DHCP_EDGE, ON_EDGE)
+        ]
         table[f"routed_interface.{name}", "description"] = [NoDefault()]
     for name in PORTS:
         table[f"routed_interface.{name}", "slave"] = [NoDefault()]
     sub = "routed_interface.RoutedSubInterface"
     table[sub, "override"] = [EDGE_ONLY, *_selector(inherits=SUBINTERFACE_INHERITS)]
-    table[sub, "dhcp_server"] = [NoDefault()]
+    table[sub, "dhcp_server"] = [_default(V4_DHCP_EDGE, ON_EDGE)]
     table[sub, "description"] = [NoDefault()]
     v6 = "routed_interface.RoutedInterfaceDhcpServerV6"
     table["routed_interface.RoutedInterfaceV6Detail", "dhcp_server"] = [
@@ -252,10 +281,10 @@ def _routed(table: Table) -> None:
         table[v6, attr] = [_default(value, ON_EDGE)]
     v4 = "routed_interface.RoutedInterfaceDhcpServer"
     for attr, value in (
-        ("base_dhcp_address", 13),
-        ("enabled", True),
+        ("base_dhcp_address", ""),
+        ("enabled", False),
         ("lease_time_seconds", 3600),
-        ("dhcp_address_count", 10),
+        ("dhcp_address_count", 0),
         ("options", []),
         ("static_reserved", 10),
     ):
@@ -263,19 +292,34 @@ def _routed(table: Table) -> None:
     table["routed_interface.RoutedInterfaceDhcpRelay", "servers"] = [
         _default([], ON_EDGE)
     ]
-    table["routed_interface.RoutedInterfaceOspf", "area"] = [
-        Equivalent("_one_area", str, sent_as_stated=True)
-    ]
-    table["routed_interface.RoutedInterfaceOspfBase", "area"] = [
-        Equivalent("_one_area", str, sent_as_stated=True)
-    ]
+    for name in ("RoutedInterfaceOspf", "RoutedInterfaceOspfBase"):
+        table[f"routed_interface.{name}", "area"] = [Equivalent("_one_area", str)]
+    for name in ("LoopbackOspf", "LoopbackOspfV6"):
+        table[f"root.{name}", "area"] = [Equivalent("_listed_area", str)]
 
 
 def _lan(table: Table) -> None:
+    for name in ("LanOspf", "LanOspfV6"):
+        table[f"lan.{name}", "area"] = [Equivalent("_bare_area", str)]
     for name in LAN_MARKERS:
         table[name, "override"] = _marker()
     table["lan.EdgeClientVisibility", "override"] = _selector()
-    table["lan.LanNetwork", "override"] = _marker(keep=NETWORK_KEEP)
+    table["lan.LanNetwork", "override"] = [
+        LayerFlag(
+            shown=False,
+            keep=NETWORK_KEEP,
+            keep_by=(
+                KeepBy(
+                    at="bindEdgeAddress",
+                    clears=(),
+                    kinds=((False, NETWORK_ADDRESS),),
+                    missing=False,
+                ),
+            ),
+            inherit_form=("dhcp.override", "ospf.override"),
+            derived_off_by="disableV4",
+        )
+    ]
     table["lan.LanNetwork", "secondary_ips"] = [NoDefault()]
     table["lan.EdgeManagementTraffic", "source_interface"] = [
         Layering("edge_only"),
@@ -283,7 +327,10 @@ def _lan(table: Table) -> None:
     ]
     table["lan.LanSettings", "interfaces"] = [_default([], ON_EDGE)]
     table["lan.LanSettings", "management_traffic"] = [Layering("edge_only")]
-    table["lan.LanSettings", "visibility"] = [Layering("inheritable", Flag("override"))]
+    table["lan.LanSettings", "visibility"] = [
+        INHERIT_REMOVES,
+        _default({"mode": "MAC", "override": False}, ON_PROFILE),
+    ]
     table["root.EdgeZscaler.ZscalerConfig", "override"] = _selector()
     table["root.EdgeZscaler", "config_"] = [
         Layering("inheritable", Flag("override", absent_local=True))
@@ -291,6 +338,7 @@ def _lan(table: Table) -> None:
 
 
 INHERITS = Layering("inheritable", Presence())
+COPIES_DEFAULT = Layering("inheritable", Presence(copies_default=True))
 INHERITING_ROOT = (
     "ntp",
     "ntp_server",
@@ -298,21 +346,47 @@ INHERITING_ROOT = (
     "l2_settings",
     "global_ipv6_settings",
     "cc_firewall",
-    "radio_settings",
     "vnfs",
 )
+ECMP = {
+    "enabledForNSD": False,
+    "enabledForInterface": False,
+    "maximumPaths": 2,
+    "loadSharing": {
+        "hashParams": {
+            "srcIp": True,
+            "destIp": True,
+            "srcPort": True,
+            "destPort": True,
+            "protocol": True,
+        }
+    },
+    "asPathMultipathRelax": False,
+}
 INHERITING_SEGMENT = (
     "bfd",
     "syslog",
-    "ecmp",
     "multicast",
     "handoff_gateways",
     "handoff_controllers",
-    "css",
 )
 
 
 def _segment(table: Table) -> None:
+    table["segment.SegmentMulticast", "pim_keep_alive_timer_seconds"] = [
+        Equivalent("_null_is_210", str)
+    ]
+    table["segment.SegmentMulticast", "pim_prune_interval_seconds"] = [
+        Equivalent("_null_is_60", str)
+    ]
+    for attr, number in (
+        ("igmp_host_query_interval_seconds", 125),
+        ("igmp_max_query_response", 10),
+        ("pim_hello_timer_seconds", 30),
+    ):
+        table["common.MulticastConfiguration", attr] = [
+            Equivalent(f"_null_is_{number}", str)
+        ]
     for name in SEGMENT_MARKERS:
         table[f"segment.{name}", "override"] = _marker()
     table["segment.SegmentEdgeDirect", "override"] = [
@@ -328,17 +402,35 @@ def _segment(table: Table) -> None:
         Layering("profile_only"),
         _default(VPN, ON_PROFILE),
     ]
-    table["segment.DeviceSegment", "hub_interconnect"] = [Layering("profile_only")]
+    table["segment.DeviceSegment", "hub_interconnect"] = [
+        Layering("profile_only"),
+        CopiedToEdge(),
+        _default({"enabled": False}, ON_PROFILE),
+    ]
     table["segment.DeviceSegment", "ospf"] = [Layering("profile_only")]
     table["segment.DeviceSegment", "routes"] = [Layering("edge_only")]
     table["segment.DeviceSegment", "edge_direct"] = [
         Layering("inheritable", Flag("override"))
     ]
+    table["segment.DeviceSegment", "css"] = [
+        Layering("inheritable", Flag("override", absent_local=True))
+    ]
+    table["segment.DeviceSegment", "authentication"] = [
+        Layering(
+            "inheritable", Flag("override", absent_local=True, inherit_removes=True)
+        )
+    ]
+    table["segment.SegmentAuthentication", "override"] = _selector()
+    table["segment.SegmentAuthentication", "source_interface"] = [
+        _default("", ON_EVERY)
+    ]
+    table["segment.SegmentCss", "override"] = [LayerFlag(shown=True, keep=("sites",))]
     for attr in INHERITING_SEGMENT:
         table["segment.DeviceSegment", attr] = [INHERITS]
     for attr in ("rules", "dual_rules"):
         table["segment.SegmentNat", attr] = [INHERITS, _default([], ON_PROFILE)]
     table["segment.SegmentNat", "lan_side_nat"] = [INHERITS]
+    table["segment.DeviceSegment", "ecmp"] = [INHERITS, _default(ECMP, ON_PROFILE)]
     for attr in ("dns", "netflow"):
         table["segment.DeviceSegment", attr] = [
             Layering("inheritable", Presence(inherit_on_owned_omission=True))
@@ -350,7 +442,10 @@ def _root(table: Table) -> None:
     table[root, "ha"] = [_default(HA_EDGE, ON_EDGE), _default({}, ("profile",))]
     table[root, "auto_sim_switchover"] = [Layering("edge_only"), NoDefault()]
     table[root, "loopback_interfaces"] = [Layering("edge_only"), _default({}, ON_EDGE)]
-    table[root, "routed_interfaces"] = [_default([], ON_EDGE)]
+    table[root, "routed_interfaces"] = [
+        Layering("inheritable", Presence(null_inherits=True)),
+        NoDefault(),
+    ]
     table[root, "models"] = [Layering("profile_only"), _default({}, ON_PROFILE)]
     table[root, "fips"] = [
         Layering("profile_only"),
@@ -369,7 +464,7 @@ def _root(table: Table) -> None:
     table[root, "wireless_link_management"] = [
         _default({"limitControlTrafficFrequency": False}, ON_PROFILE)
     ]
-    table[root, "radio_settings"] = [NoDefault()]
+    table[root, "radio_settings"] = [COPIES_DEFAULT, _default(RADIO, ON_PROFILE)]
     table[root, "vnfs"] = [_default({}, ON_PROFILE)]
     for attr in INHERITING_ROOT:
         table[root, attr] = [INHERITS, *table[root, attr]]
@@ -426,7 +521,10 @@ def _declared(field: Field) -> list[Annotation]:
     return [
         a
         for a in field.annotations
-        if (isinstance(a, LayerFlag | Layering | Equivalent) and a != IPV6_TEXT)
+        if (
+            isinstance(a, LayerFlag | Layering | CopiedToEdge | Equivalent)
+            and a != IPV6_TEXT
+        )
         or (isinstance(a, NoDefault) and not flagged)
         or (isinstance(a, Default) and a.layers is not None)
     ]
@@ -522,7 +620,7 @@ def test_every_declared_flag_path_names_a_field() -> None:
             assert isinstance(required.item, Object)
 
 
-def test_the_flag_fields_are_the_five_selectors_and_the_markers() -> None:
+def test_the_flag_fields_are_the_selectors_and_the_markers() -> None:
     flags = _flag_fields()
     selectors = {obj.cls.__name__ for obj, _f, flag in flags if flag.shown}
     markers = [obj.cls.__name__ for obj, _f, flag in flags if not flag.shown]
@@ -530,6 +628,8 @@ def test_the_flag_fields_are_the_five_selectors_and_the_markers() -> None:
         *ROUTED_PARENTS,
         "RoutedSubInterface",
         "EdgeClientVisibility",
+        "SegmentAuthentication",
+        "SegmentCss",
         "SegmentEdgeDirect",
         "ZscalerConfig",
     }

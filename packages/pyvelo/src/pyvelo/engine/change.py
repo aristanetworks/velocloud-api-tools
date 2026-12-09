@@ -19,6 +19,7 @@ from pyvelo.engine.diff import (
     place_at,
 )
 from pyvelo.engine.document import plan_edits, read_document
+from pyvelo.engine.grammar import is_complete
 from pyvelo.engine.json import Absent, Json, is_dict, is_list
 from pyvelo.engine.owned import (
     OwnedPattern,
@@ -40,10 +41,19 @@ from pyvelo.engine.places import (
     variant,
 )
 from pyvelo.engine.reading import NO_CONTEXT
-from pyvelo.engine.records import PROFILE_NEEDED, Context, DocumentError, Note
+from pyvelo.engine.records import (
+    COMPLETE_REDUNDANT,
+    PROFILE_NEEDED,
+    Context,
+    DocumentError,
+    Note,
+)
 from pyvelo.engine.schema import Keyed, List, Map, Object, Positional
 from pyvelo.engine.stated import StatedPlaces, stated
 from pyvelo.engine.text import key_text
+from pyvelo.engine.writing import within
+
+type CompleteAt = tuple[frozenset[Path] | None, frozenset[Path] | None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -301,6 +311,21 @@ def _release_appended_lists(  # noqa: PLR0913 (the three-way values and their ex
     )
 
 
+def refuse_redundant(after: Json, owns: Owns, resets: Owns, *, enforce: bool) -> None:
+    """Refuse the options a complete document already says."""
+    if not is_complete(after):
+        return
+    for option, given in (("owns", bool(owns)), ("resets", bool(resets))):
+        if given:
+            raise DocumentError(Path(), "complete_redundant", _redundant(option))
+    if not enforce:
+        raise DocumentError(Path(), "complete_redundant", _redundant("enforce"))
+
+
+def _redundant(option: str) -> dict[str, Json]:
+    return {"option": option, "why": COMPLETE_REDUNDANT}
+
+
 def three_way(  # noqa: PLR0913 (the three documents, what is owned, the context)
     root: Object,
     before: Json | None,
@@ -311,30 +336,51 @@ def three_way(  # noqa: PLR0913 (the three documents, what is owned, the context
     resets: Owns = (),
     enforce: bool = True,
     ctx: Context = NO_CONTEXT,
+    complete_at: CompleteAt = (None, None),
 ) -> Change:
     """Read a document against the one applied before it and what is stored now."""
+    refuse_redundant(after, owns, resets, enforce=enforce)
     scope = ctx.scope
     was = {} if before is None else before
     ids = _Ids(ctx)
+    items, was_items = complete_at
     try:
         read = read_document(
-            root, was, now, ctx=replace(ctx, new_id=ids.record), applied=True
+            root,
+            was,
+            now,
+            ctx=replace(ctx, new_id=ids.record),
+            applied=True,
+            complete_at=was_items,
         )
-        held = stated(root, was, now, scope, names=ctx.names)
+        held = stated(root, was, now, scope, names=ctx.names, profile=ctx.profile)
     except DocumentError as error:
         data = {**error.data, "document": "before"}
         raise DocumentError(error.path, error.rule, data) from error
     base = read.value
     places = (
         *owns,
-        *(OwnedPlace(p) for p in held.owned),
+        *(
+            ()
+            if is_complete(after)
+            else (
+                OwnedPlace(p)
+                for p in held.owned
+                if items is None or not any(within(p, at) for at in items)
+            )
+        ),
         *reset_places(root, now, resets, scope),
     )
     goal = read_document(
-        root, after, now, owns=places, ctx=replace(ctx, new_id=ids.replay)
+        root,
+        after,
+        now,
+        owns=places,
+        ctx=replace(ctx, new_id=ids.replay),
+        complete_at=items,
     )
     intent = plan_edits(root, base, goal, scope)
-    stating = stated(root, after, now, scope, names=ctx.names)
+    stating = stated(root, after, now, scope, names=ctx.names, profile=ctx.profile)
     _check_profile_given(root, _left_out(held, stating), now, goal.value, ctx)
     keys = _key_sets(root, base, intent, stating)
     if keys:

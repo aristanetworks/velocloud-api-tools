@@ -5,6 +5,7 @@ from pyvelo.engine.json import (
     Json,
     is_dict,
 )
+from pyvelo.engine.parsed import FORM
 from pyvelo.engine.paths import (
     AtStep,
     EntryStep,
@@ -93,10 +94,14 @@ def step_name(step: Step) -> str:
 
 
 def nest(path: Path, document: Json) -> Json:
+    form: dict[str, Json] = {}
+    if path.steps and is_dict(document) and FORM in document:
+        form = {FORM: document[FORM]}
+        document = {k: v for k, v in document.items() if k != FORM}
     nested: Json = document
     for step in reversed(path.steps):
         nested = {step_name(step): nested}
-    return nested
+    return {**form, **nested} if form and is_dict(nested) else nested
 
 
 def address(root: Object, at: str | Path | None) -> Path:
@@ -119,7 +124,10 @@ def configuration_documents(document: Json) -> dict[str, Json]:
         raise DocumentError(Path(), "not_json")
     vco_names = set(MODULE_NAMES.values())
     split: dict[str, Json] = {}
+    form = {FORM: document[FORM]} if FORM in document else {}
     for key, value in document.items():
+        if key == FORM:
+            continue
         here = Path((FieldStep(key),))
         module = MODULE_NAMES.get(key, key)
         if module not in vco_names:
@@ -128,7 +136,9 @@ def configuration_documents(document: Json) -> dict[str, Json]:
             raise DocumentError(here, "duplicate")
         if not is_dict(value):
             raise DocumentError(here, "not_json")
-        split[module] = value
+        if FORM in value:
+            raise DocumentError(here.child(FieldStep(FORM)), "directive")
+        split[module] = {**form, **value}
     return split
 
 

@@ -496,6 +496,16 @@ def test_a_completed_family_change_resets_what_the_edit_left_as_held(
     assert diff(FIREWALL, t, read, EDGE_FW) == ()
 
 
+def test_completing_a_hand_back_of_one_group_member_hands_back_every_member() -> None:
+    s: Json = {"ntp": {}, "ntpServer": {}}
+    t: Json = {"ntpServer": {}}
+    done = cast(
+        "dict[str, Json]", completed(DEVICE, t, Scope("edge", "deviceSettings"), s)
+    )
+    assert "ntp" not in done
+    assert "ntpServer" not in done
+
+
 def test_a_completed_family_change_keeps_a_mask_the_edit_states() -> None:
     s = _firewall({"ipVersion": "IPv4", "dsm": "any"})
     changed: dict[str, Json] = {"ipVersion": "IPv6", "dsm": "ffff:ffff:ffff:ffff::"}
@@ -589,3 +599,69 @@ def test_generated_and_edited_ospf_areas_hold_at_most_one_id() -> None:
             drawn += sum(1 for area in areas if area)
             doc = edit(DEVICE, doc, rng)
     assert drawn > 50
+
+
+def _sfp1(**fields: Json) -> Json:
+    interface: dict[str, Json] = {"name": "SFP1", "segmentId": 1, "l2": {}, **fields}
+    return {"models": {"edge710": {"routedInterfaces": [interface]}}}
+
+
+def test_a_reachable_edit_rebuilding_an_item_keeps_a_dead_field_unchanged() -> None:
+    root, scope = schema_of(DeviceSettingsData), Scope("profile", "deviceSettings")
+    s = _sfp1(
+        multicast={"pimHelloTimerSeconds": 18},
+        sfpType="dsl",
+        dslSettings={"mode": "vdsl2", "properties": {"profile": "17a"}},
+    )
+    drawn = _sfp1(
+        sfpType="gpon",
+        gponSettings={"subscriberLocationId": "x", "subscriberLocationMode": "HEX"},
+    )
+    t = reachable(root, s, drawn, scope)
+    doc = document(root, diff(root, s, t, scope), s, scope)
+    _ = target(root, doc, s, ctx=Context(scope))
+
+
+@pytest.mark.parametrize(
+    ("stored", "kept"),
+    [
+        ({}, {}),
+        ({"routedInterfaces": [{"name": "GE3", "segmentId": 0}]}, {}),
+        ({"routedInterfaces": []}, {"routedInterfaces": []}),
+    ],
+)
+def test_a_reachable_edit_emptying_an_edge_routed_list_leaves_the_key_absent(
+    stored: Json, kept: Json
+) -> None:
+    root, scope = schema_of(DeviceSettingsData), Scope("edge", "deviceSettings")
+    assert reachable(root, stored, {"routedInterfaces": []}, scope) == kept
+
+
+def _vlan_lan(networks: list[str], **vlans: list[int]) -> Json:
+    interfaces: list[Json] = [
+        {"name": name, "portMode": "access", "vlanIds": list(ids), "disabled": False}
+        for name, ids in vlans.items()
+    ]
+    network: Json = {"name": "Corp", "vlanId": 1, "interfaces": list(networks)}
+    return {"lan": {"interfaces": interfaces, "networks": [network]}}
+
+
+def test_a_reachable_edit_lists_a_vlans_ports_as_the_ports_name_it() -> None:
+    root, scope = schema_of(DeviceSettingsData), Scope("edge", "deviceSettings")
+    s = _vlan_lan(["GE1", "GE2"], GE1=[1], GE2=[1], GE3=[])
+    drawn = _vlan_lan(["GE1", "GE2", "GE3"], GE1=[1], GE2=[], GE3=[])
+    t = reachable(root, s, drawn, scope)
+    assert cast("Any", t)["lan"]["networks"][0]["interfaces"] == ["GE1"]
+    doc = document(root, diff(root, s, t, scope), s, scope)
+    _ = target(root, doc, s, ctx=Context(scope))
+
+
+def _route_cfg(config: Json) -> Json:
+    action: Json = {"edge2CloudRouteAction": {"routeCfg": config}}
+    return {"segments": [{"rules": [{"name": "A", "action": action}]}]}
+
+
+def test_a_reachable_edit_leaves_a_field_declared_deprecated_as_stored() -> None:
+    s = _route_cfg({})
+    drawn = _route_cfg({"backhaulEdgesAutoSelection": True})
+    assert reachable(QOS, s, drawn, EDGE_QOS) == s

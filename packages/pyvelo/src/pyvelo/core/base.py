@@ -58,6 +58,7 @@ from pyvelo.engine.json import same_json as same_json  # noqa: PLC0414 (re-expor
 from .fields import (
     Alias,
     ConfigContext,
+    DottedQuad,
     WireOmit,
     apply_vco_markers,
     get_key_spec,
@@ -517,7 +518,8 @@ def _collect_models(annotation: object, found: dict[type[VcoModel], None]) -> No
 def is_value_type(member: object) -> bool:
     """Whether a list of *member* is a list of values, told apart by value."""
     return (
-        any(member is t for t in (str, int, uuid.UUID)) or get_origin(member) is Literal
+        any(member is t for t in (str, int, uuid.UUID, DottedQuad))
+        or get_origin(member) is Literal
     )
 
 

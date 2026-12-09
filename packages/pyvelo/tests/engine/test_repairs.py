@@ -1,3 +1,4 @@
+import functools
 from collections.abc import Callable
 from typing import cast
 
@@ -7,7 +8,7 @@ from pyvelo.engine import repairs
 from pyvelo.engine.contracts import plan_row
 from pyvelo.engine.diff import diff
 from pyvelo.engine.document import Context, DocumentError, document, nest, target
-from pyvelo.engine.json import Json, copy_json
+from pyvelo.engine.json import Json, copy_json, is_dict
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.repairs import Repair, repair_document, stored_repairs
@@ -22,8 +23,10 @@ from .backhaul_support import (
     in_family,
     nsd_rule_parts,
 )
-from .document_support import EDGE_FW, EDGE_QOS, FIREWALL, QOS, RULES, qos
-from .test_backhaul import auto_rule, other_rule
+from .document_support import EDGE_FW, EDGE_QOS, FIREWALL, QOS, RULES, qos, rules_of
+from .test_backhaul import at, auto_rule, other_rule, read_rule
+from .test_destination import to
+from .test_export_form import STALE_ROUTES, TYPICAL_ROUTES, with_stale_routes
 from .test_nsd import SCOPES, in_layout, stored_nsd, via_edge_layout
 from .test_templates import SEGMENT
 
@@ -61,6 +64,40 @@ KINDS: list[tuple[Rule, str, Json, Json]] = [
         "nsd_kind_layout",
         {"nsd": "ve"},
         {"Web": {"match": {"nsd": "ve"}}},
+    ),
+    *(
+        (
+            functools.partial(with_stale_routes, route_type=route_type),
+            "unused_route_action",
+            {"unused": [f"action.{route}.routePolicy" for route in stale]},
+            {
+                "Web": {
+                    "action": {
+                        route: {"routePolicy": reset} for route, reset in resets.items()
+                    }
+                }
+            },
+        )
+        for route_type, stale, resets in (
+            (
+                "edge2Cloud",
+                STALE_ROUTES["edge2Cloud"],
+                {"edge2EdgeRouteAction": "auto", "edge2DataCenterRouteAction": "auto"},
+            ),
+            (
+                "edge2Edge",
+                STALE_ROUTES["edge2Edge"],
+                {
+                    "edge2DataCenterRouteAction": "auto",
+                    "edge2CloudRouteAction": "gateway",
+                },
+            ),
+            (
+                "edge2DataCenter",
+                STALE_ROUTES["edge2DataCenter"],
+                {"edge2EdgeRouteAction": "auto", "edge2CloudRouteAction": "gateway"},
+            ),
+        )
     ),
 ]
 
@@ -131,6 +168,125 @@ def test_two_fixes_of_one_item_are_reported_as_a_conflict(scope: Scope) -> None:
     assert caught.value.rule == "compose"
     assert caught.value.path == repair.path
     assert caught.value.data == {"repairs": ["hubs_auto", "nsd_via_edge_auto"]}
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_two_fixes_of_one_item_stating_other_fields_are_a_conflict_unless_one_resets(
+    scope: Scope,
+) -> None:
+    held = qos(auto_rule(scope))
+    (repair,) = stored_repairs(QOS, held, scope)
+    nsd = nest(repair.path, {"match": {"nsd": "ve"}})
+    other = Repair(repair.path, "nsd_via_edge_auto", {"nsd": "ve"}, nsd)
+    with pytest.raises(DocumentError) as caught:
+        _ = repair_document(QOS, [repair, other])
+    assert caught.value.data == {"repairs": ["hubs_auto", "nsd_via_edge_auto"]}
+
+
+QOS_REPAIRS = "qos/templates/repairs.json"
+
+
+@pytest.mark.parametrize(
+    ("names", "text"),
+    [
+        (
+            {"reset": ["action.edge2EdgeRouteAction.routePolicy"]},
+            "names the choice row it resets to in 'from'",
+        ),
+        (
+            {
+                "reset": ["action.edge2EdgeRouteAction.linkPolicy"],
+                "from": {"network_service": "multipath"},
+            },
+            "network_service: multipath gives nothing at action.edge2EdgeRouteAction",
+        ),
+        (
+            {
+                "reset": ["action.edge2EdgeRouteAction.routePolicy"],
+                "from": {"nsd": "via_nowhere"},
+            },
+            "nsd: via_nowhere gives nothing",
+        ),
+    ],
+    ids=["no-row", "field-not-given", "unknown-row"],
+)
+def test_a_reset_its_row_does_not_give_fails_to_load(names: Json, text: str) -> None:
+    entry: dict[str, Json] = {
+        "kind": "unused_route_action",
+        "names": names,
+        "reason": "unused",
+        "fix": None,
+    }
+    with pytest.raises(repairs.RepairDeclarationError, match=text):
+        _ = repairs._declared(QOS_REPAIRS, entry)  # pyright: ignore[reportPrivateUsage] (one entry is the case)
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize("route_type", TYPICAL_ROUTES)
+def test_a_typical_rule_needs_no_unused_route_action_repair(
+    scope: Scope, route_type: str
+) -> None:
+    held = qos(TYPICAL_ROUTES[route_type](scope))
+    found = stored_repairs(QOS, held, scope, NSD_NAMES)
+    assert [r for r in found if r.kind == "unused_route_action"] == []
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize("route_type", STALE_ROUTES)
+def test_an_unused_route_action_repair_leaves_the_used_actions(
+    scope: Scope, route_type: str
+) -> None:
+    rule = with_stale_routes(scope, route_type)
+    held = qos(rule)
+    (repair,) = layout_repairs(held, scope, NSD_NAMES)
+    repaired = target(QOS, repair.fix, held, ctx=context(scope, NSD_NAMES))
+    (after,) = rules_of(repaired)
+    assert is_dict(after)
+    action, before = after["action"], rule["action"]
+    assert is_dict(action)
+    assert is_dict(before)
+    kept = {k: v for k, v in before.items() if k not in STALE_ROUTES[route_type]}
+    assert {k: action[k] for k in kept} == kept
+    assert layout_repairs(repaired, scope, NSD_NAMES) == ()
+
+
+def _with_policies(rule: dict[str, Json], **policies: str) -> dict[str, Json]:
+    action = rule["action"]
+    assert is_dict(action)
+    for route, policy in policies.items():
+        held = action[route]
+        assert is_dict(held)
+        held["routePolicy"] = policy
+    return rule
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_an_unused_route_action_an_older_form_of_the_rule_holds_is_not_repaired(
+    scope: Scope,
+) -> None:
+    rule = read_rule(scope, None, to("internet", network_service="multipath"))
+    stale = _with_policies(
+        rule, edge2EdgeRouteAction="gateway", edge2DataCenterRouteAction="gateway"
+    )
+    assert at(stale, "action.routeType") == "edge2Cloud"
+    assert layout_repairs(qos(stale), scope, NSD_NAMES) == ()
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_rule_with_auto_hubs_and_unused_route_actions_takes_both_fixes(
+    scope: Scope,
+) -> None:
+    rule = _with_policies(
+        auto_rule(scope),
+        edge2EdgeRouteAction="gateway",
+        edge2DataCenterRouteAction="gateway",
+    )
+    held = qos(rule)
+    found = layout_repairs(held, scope, NSD_NAMES)
+    assert sorted(r.kind for r in found) == ["hubs_auto", "unused_route_action"]
+    fix = repair_document(QOS, found)
+    repaired = target(QOS, fix, held, ctx=context(scope, NSD_NAMES))
+    assert layout_repairs(repaired, scope, NSD_NAMES) == ()
 
 
 def test_every_declared_kind_is_covered() -> None:
@@ -454,13 +610,16 @@ def test_an_inheriting_zscaler_config_its_profile_lacks_is_stale_once() -> None:
     assert (repair.path, repair.kind) == (ZSCALER, "stale_inherited")
 
 
-@pytest.mark.parametrize(("mode", "found"), [("IP", 1), ("MAC", 0)])
-def test_an_inheriting_lan_visibility_is_stale_only_when_it_differs_from_the_default(
-    mode: str, found: int
+@pytest.mark.parametrize("mode", ["IP", "MAC"])
+def test_a_lan_visibility_stored_with_its_flag_false_is_removed_not_stale(
+    mode: str,
 ) -> None:
     held: Json = {"lan": {"visibility": {"mode": mode, "override": False}}}
+    found = stored_repairs(DS, held, EDGE_DS, profile={"lan": {}})
     visibility = Path((FieldStep("lan"), FieldStep("visibility")))
-    assert [r.path for r in stale(held, {"lan": {}})] == [visibility] * found
+    assert [(r.path, r.kind, r.fix) for r in found] == [
+        (visibility, "rule_broken", {"lan": {"visibility": None}})
+    ]
 
 
 def test_firewall_and_qos_edges_report_nothing_stale() -> None:
@@ -509,3 +668,35 @@ def test_a_profile_segment_without_nat_is_repaired_to_an_empty_nat() -> None:
 def test_an_edge_segment_without_nat_needs_no_repair() -> None:
     held: Json = {"segments": [nat_segment(0, "Global Segment")]}
     assert nat_missing(held, EDGE_DS) == ()
+
+
+def _port(**held: Json) -> Json:
+    return {
+        "name": "GE1",
+        "type": "wired",
+        "portMode": "access",
+        "vlanIds": [1],
+        **held,
+    }
+
+
+@pytest.mark.parametrize("flag", [False, None])
+def test_a_stored_edge_port_with_its_flag_off_is_reported_with_no_fix(
+    flag: Json,
+) -> None:
+    held: Json = {"lan": {"interfaces": [_port(override=flag), _port(name="GE2")]}}
+    found = [
+        r for r in stored_repairs(DS, held, EDGE_DS) if r.kind == "port_handed_back"
+    ]
+    port = Path((FieldStep("lan"), FieldStep("interfaces"), ItemStep("GE1")))
+    assert [(r.path, r.reason, r.fix) for r in found] == [
+        (port, {"why": repairs.PORT_HANDED_BACK}, None)
+    ]
+    assert repair_document(DS, found) == {}
+
+
+def test_a_profile_port_with_its_flag_off_is_not_reported() -> None:
+    held: Json = {"lan": {"interfaces": [_port(override=False)]}}
+    profile = Scope("profile", "deviceSettings")
+    found = stored_repairs(DS, held, profile)
+    assert [r for r in found if r.kind == "port_handed_back"] == []

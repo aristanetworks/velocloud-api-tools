@@ -22,6 +22,7 @@ from pyvelo.engine.pairing import (
     written_key,
 )
 from pyvelo.engine.parsed import (
+    FORM,
     Choice,
     Chosen,
     Edge,
@@ -29,6 +30,7 @@ from pyvelo.engine.parsed import (
     EntryStatement,
     Exact,
     Fields,
+    Form,
     Given,
     ItemOp,
     Items,
@@ -60,7 +62,7 @@ from pyvelo.engine.places import (
     root_place,
     variant,
 )
-from pyvelo.engine.records import DocumentError, DocumentRule
+from pyvelo.engine.records import FORM_UNKNOWN, DocumentError, DocumentRule
 from pyvelo.engine.schema import (
     VCO_GENERATED,
     Field,
@@ -111,6 +113,10 @@ EXACT = "_exact"
 
 
 WAS = "_was"
+
+
+def is_complete(document: Json) -> bool:
+    return is_dict(document) and document.get(FORM) == "complete"
 
 
 _DIRECTIVES = frozenset((OP, POSITION))
@@ -556,7 +562,19 @@ def parse(root: Object, document: Json, scope: Scope | None) -> Parsed:
     check_json(document, Path())
     if not is_dict(document):
         raise DocumentError(Path(), "not_json")
-    return Parsed(root, scope, _fields(root_place(root), root, document, scope))
+    form, document = split_form(document)
+    return Parsed(root, scope, _fields(root_place(root), root, document, scope), form)
+
+
+def split_form(document: dict[str, Json]) -> tuple[Form, dict[str, Json]]:
+    """The form a document's top level states, and the document without it."""
+    if FORM not in document:
+        return "patch", document
+    given = document[FORM]
+    if given != "complete":
+        data: dict[str, Json] = {"value": given, "why": FORM_UNKNOWN}
+        raise DocumentError(Path((FieldStep(FORM),)), "form_unknown", data)
+    return "complete", {k: v for k, v in document.items() if k != FORM}
 
 
 def _mapped(
@@ -621,6 +639,9 @@ def _composite(statement: Pin | Fields | Items | Entries | Choice | Exact) -> Js
 
 def unparse(statement: Statement | Parsed) -> Json:
     match statement:
+        case Parsed(body=body, form="complete"):
+            shown = unparse(body)
+            return {FORM: "complete", **shown} if is_dict(shown) else shown
         case Parsed(body=body):
             return unparse(body)
         case Given(value=value) | Refused(source=value):

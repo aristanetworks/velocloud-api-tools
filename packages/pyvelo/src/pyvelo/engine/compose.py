@@ -1,8 +1,11 @@
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import NoReturn, cast
 
 from pyvelo.engine import choices, layers
+from pyvelo.engine.diff import Edit, Set, diff, place_at
+from pyvelo.engine.export import Internal, named
+from pyvelo.engine.fallbacks import fallback
 from pyvelo.engine.grammar import (
     entry_step,
     exactly,
@@ -21,20 +24,26 @@ from pyvelo.engine.grammar import (
     unparse,
 )
 from pyvelo.engine.json import (
+    Absent,
     Json,
+    Value,
     copy_json,
     is_dict,
+    is_list,
     same_json,
 )
 from pyvelo.engine.normalize import (
+    is_new_item_id,
     own_order,
 )
 from pyvelo.engine.pairing import (
+    alt_attr,
     alt_of,
     holding,
     key_fields,
     key_of,
     pair_document,
+    read_attr,
     select_all,
 )
 from pyvelo.engine.parsed import (
@@ -61,8 +70,10 @@ from pyvelo.engine.parsed import (
 from pyvelo.engine.paths import (
     AtStep,
     FieldStep,
+    ItemStep,
     Path,
     PathError,
+    Step,
     render,
 )
 from pyvelo.engine.places import (
@@ -72,11 +83,25 @@ from pyvelo.engine.places import (
     field_place,
     item_place,
     kind_change,
+    object_children,
     root_place,
 )
 from pyvelo.engine.places import variant as place_variant
-from pyvelo.engine.reading import To, place_slot, placing
-from pyvelo.engine.records import UNSCOPED, DocumentError
+from pyvelo.engine.reading import (
+    NO_CONTEXT,
+    To,
+    check_valid,
+    place_slot,
+    placing,
+    read_parsed,
+)
+from pyvelo.engine.records import (
+    FLAG_OFF_BESIDE_VALUES,
+    PROFILE_NEEDED_TO_OVERRIDE,
+    UNSCOPED,
+    Context,
+    DocumentError,
+)
 from pyvelo.engine.schema import (
     ByValue,
     Field,
@@ -92,6 +117,7 @@ from pyvelo.engine.schema import (
     node_objects,
     node_variants,
 )
+from pyvelo.engine.secrets import MASK, is_secret
 from pyvelo.engine.text import KeyScalar, key_text
 
 type _Value = Given | Null | Mask | Pin | Fields | Choice | Exact | Items | Entries
@@ -99,6 +125,11 @@ type _Value = Given | Null | Mask | Pin | Fields | Choice | Exact | Items | Entr
 type _Mapping = Fields | Items | Entries | Choice
 
 type _Held = dict[str, Stated | Chosen | Refused]
+
+type _Renames = dict[Path, dict[str, str]]
+
+_NO_KEYS: frozenset[str] = frozenset()
+_NO_PATHS: frozenset[Path] = frozenset()
 
 
 def _object_at(here: Place, p: dict[str, Json], q: dict[str, Json]) -> Place:
@@ -332,6 +363,19 @@ def _flag_off_beside_change(obj: Object, flagged: _Held, other: _Held) -> bool:
     )
 
 
+def _flag_off_beside_values(here: Place, obj: Object, level: Fields) -> bool:
+    named = here.field
+    key = None if named is None else layers.flag_key(named)
+    if named is None or key is None or not layers.inherit_removes(named):
+        return False
+    wires = {
+        found.wire: entry
+        for name, entry in _held(level).items()
+        if (found := obj.by_key(name)) is not None
+    }
+    return key in wires and _json(wires[key]) is False and len(wires) > 1
+
+
 def _taken_back(here: Place, obj: Object, first: _Held, then: _Held) -> bool:
     """Whether *then* takes over a section whose flag *first* turns off."""
     named = here.field
@@ -487,6 +531,7 @@ def _members(obj: Object, group: Group, doc: Mapping[str, object]) -> list[str]:
 class _Composer:
     root: Object
     scope: Scope = UNSCOPED
+    needs_profile: bool = False
 
     def refuse(self, at: Path, first: Path, **more: Json) -> DocumentError:
         data: dict[str, Json] = {"first": _wire_text(first, self.root), **more}
@@ -503,11 +548,25 @@ class _Composer:
         if is_exact(q_value):
             inner = q_value
         elif after_null is not None:
+            self.take_over(here, q_value, p.path)
             inner = cast("_Value", after_null)
         else:
             inner = self.inner(here, p_value, q_value)
         pinned = isinstance(p, Pin) or isinstance(q, Pin)
         return Pin(p.path, inner) if pinned else inner
+
+    def take_over(self, here: Place, q: _Value, first: Path) -> None:
+        """Refuse a partial take-over of an inheriting edge section with no profile."""
+        named = here.field
+        if (
+            not self.needs_profile
+            or named is None
+            or not layers.inherits_here(named, replace(self.scope, layer="edge"))
+        ):
+            return
+        key, stated = layers.flag_key(named), unparse(q)
+        if key is None or not is_dict(stated) or stated.get(key, True) is True:
+            raise self.refuse(q.path, first, why=PROFILE_NEEDED_TO_OVERRIDE)
 
     def field(
         self,
@@ -542,11 +601,18 @@ class _Composer:
         pf, qf = _as(chosen, p, Fields), _as(chosen, q, Fields)
         pf, qf = self.choosing(chosen, pf, qf)
         obj = cast("Object", chosen.node)
+        if unparse(pf) != unparse(qf):
+            for level, other in ((pf, qf), (qf, pf)):
+                if _flag_off_beside_values(chosen, obj, level):
+                    raise self.refuse(
+                        level.path, other.path, why=FLAG_OFF_BESIDE_VALUES
+                    )
         first, then = _held(pf), _held(qf)
         taken = _taken_back(chosen, obj, first, then)
         if not taken and _flag_off_beside_change(obj, then, first):
             raise self.refuse(qf.path, pf.path)
         if taken:
+            self.take_over(here, qf, pf.path)
             first = {
                 key: entry for key, entry in first.items() if obj.by_key(key) is None
             }
@@ -870,24 +936,767 @@ _RULES: dict[tuple[type[object], type[object]], Callable[..., _Value]] = {
 }
 
 
+@dataclass(frozen=True, slots=True)
+class Composition:
+    """A composed document and the level that last stated each of its places."""
+
+    document: Json
+    provenance: Mapping[Path, int]
+
+
 def compose_parsed(root: Object, p: Parsed, q: Parsed) -> Parsed:
     if p.scope is not None or q.scope is not None:
         raise TypeError("composition takes documents parsed offline")
-    return parse(root, _composed(root, p, q), None)
+    return parse(root, _levels(root, (p, q), NO_CONTEXT, {})[0], None)
 
 
 def _scope_of(root: Object) -> Scope:
     return Scope(None, module_of(root))
 
 
-def _composed(root: Object, p: Parsed, q: Parsed) -> Json:
-    composer = _Composer(root, scope=_scope_of(root))
+def _composed(root: Object, p: Parsed, q: Parsed, ctx: Context) -> Json:
+    if q.form == "complete":
+        return unparse(q)
+    needs = ctx.scope.layer == "edge" and isinstance(ctx.profile, Absent)
+    composer = _Composer(root, scope=_scope_of(root), needs_profile=needs)
     return unparse(composer.object(root_place(root), p.body, q.body))
 
 
-def compose(root: Object, p: Json, q: Json) -> Json:
-    first, then = parse(root, p, None), parse(root, q, None)
-    return copy_json(_composed(root, first, then))
+def _merged(root: Object, levels: Sequence[Parsed], ctx: Context) -> Json:
+    merged = unparse(levels[0])
+    for at, level in enumerate(levels[1:]):
+        held = levels[0] if at == 0 else parse(root, merged, None)
+        merged = _composed(root, held, level, ctx)
+    return merged
+
+
+def _last_complete(levels: Sequence[Parsed]) -> int | None:
+    return max((i for i, p in enumerate(levels) if p.form == "complete"), default=None)
+
+
+def _levels(
+    root: Object, levels: Sequence[Parsed], ctx: Context, stored: Json
+) -> tuple[Json, _Renames]:
+    last = _last_complete(levels)
+    if last is None:
+        return _merged(root, levels, ctx), {}
+    later = [i for i in range(last + 1, len(levels)) if levels[i].body.stated]
+    if not later:
+        return unparse(levels[last]), {}
+    minted: list[Json] = []
+
+    def mint(path: Path) -> Json:
+        made = ctx.new_id(path)
+        minted.append(made)
+        return made
+
+    reading = replace(ctx, new_id=mint)
+    value = stored
+    for index in (last, *later):
+        value = _read_level(root, levels[index], value, reading, index)
+    value = _unminted(root_place(root), value, minted)
+    renames: _Renames = {}
+    _find_renames(root_place(root), value, stored, ctx.scope, renames)
+    _add_level_renames(levels[last:], renames)
+    edits = diff(root, stored, value, ctx.scope)
+    exact = frozenset(
+        _moved(path, renames)
+        for level in levels[last:]
+        for path in _exact_places(level.body, Path())
+    ) | frozenset(
+        _moved(e.path, renames) for e in edits if _taken_over(root, value, e, ctx.scope)
+    )
+    changed = (
+        frozenset(
+            _moved(e.path, renames)
+            for e in edits
+            if isinstance(e, Set) and _leaf(e.after)
+        )
+        | frozenset(
+            _moved(path, renames)
+            for level in levels[last:]
+            for path in _replaced_places(level.body, Path())
+        )
+        | frozenset(
+            moved
+            for index in later
+            for path in _given_leaves(levels[index].body, Path())
+            if _left_out_absent(root, value, moved := _moved(path, renames), ctx.scope)
+        )
+    )
+    stated = frozenset(
+        _moved(path, renames)
+        for level in levels[last:]
+        for path in _places(level.body, Path())
+    )
+    document = named(
+        root,
+        _unfilled(root_place(root), value, stored, _Filled(stated, renames, ctx.scope)),
+        ctx.scope,
+        names=ctx.names,
+        internal=Internal(exact | changed),
+        profile=ctx.profile,
+        start=stored,
+    )
+    if not renames and not exact:
+        return document, renames
+    found = parse(root, document, None)
+    body = _Restating(renames, exact).statement(found.body, Path())
+    return unparse(replace(found, body=body)), renames
+
+
+def _taken_over(root: Object, value: Json, edit: Edit, scope: Scope) -> bool:
+    """Whether *edit* takes an inheriting edge section over."""
+    if not isinstance(edit, Set) or scope.layer != "edge":
+        return False
+    place = place_at(root, value, edit.path, scope)
+    field = None if place is None else place.field
+    return (
+        field is not None
+        and layers.inherits_here(field, scope)
+        and layers.runs_local(field, edit.after)
+        and not layers.runs_local(field, edit.before)
+    )
+
+
+def _find_renames(
+    place: Place,
+    value: Json,
+    stored: Json,
+    scope: Scope,
+    renames: dict[Path, dict[str, str]],
+) -> None:
+    """Each item of *value* that pairs with a stored item of another key, by list."""
+    chosen = place_variant(place, value)
+    node = None if chosen is None else chosen.node
+    if isinstance(node, Object) and is_dict(value) and is_dict(stored):
+        for key, child in object_children(cast("Place", chosen), value):
+            if child.field is not None and key in stored:
+                _find_renames(child, value[key], stored[key], scope, renames)
+    elif isinstance(node, List) and is_list(value) and is_list(stored):
+        at = cast("Place", chosen)
+        renamed = isinstance(node.identity, Keyed) and node.identity.renames
+        for i, j in pair_document(at, stored, value, scope).pairs:
+            was, now = key_of(at, stored[i], scope), key_of(at, value[j], scope)
+            if renamed and was is not None and now is not None and was != now:
+                renames.setdefault(at.path, {})[key_text(now)] = key_text(was)
+            step = AtStep(j) if now is None else ItemStep(now)
+            _find_renames(item_place(at, step), value[j], stored[i], scope, renames)
+
+
+def _add_level_renames(levels: Sequence[Parsed], renames: _Renames) -> None:
+    """Add to *renames* the renames the levels state that pairing did not find."""
+    keys: _Renames = {}
+    into: dict[Path, set[str]] = {}
+    for level in reversed(levels):
+        _level_renames(level.body, Path(), keys, into)
+    for at, held in keys.items():
+        named = into.get(at, set[str]())
+        for former, end in sorted(held.items(), key=lambda item: item[0] in named):
+            if former != end:
+                renames.setdefault(at, {}).setdefault(end, former)
+
+
+def _moved(path: Path, renames: Mapping[Path, Mapping[str, str]]) -> Path:
+    """*path* with each item a level names by its former key under its new key."""
+    steps: list[Step] = []
+    for step in path.steps:
+        former = renames.get(Path(tuple(steps)))
+        if former is not None and isinstance(step, ItemStep):
+            now = {was: new for new, was in former.items()}.get(key_text(step.key))
+            steps.append(step if now is None else selector_step(now))
+        else:
+            steps.append(step)
+    return Path(tuple(steps))
+
+
+def _exact_places(statement: Statement | None, at: Path) -> Iterator[Path]:
+    match statement:
+        case Pin(value=value):
+            yield from _exact_places(value, at)
+        case Choice(readings=readings):
+            if is_exact(statement):
+                yield at
+            for _, reading in readings:
+                yield from _exact_places(reading, at)
+        case Fields() | Exact() | Items() | Entries():
+            if is_exact(statement):
+                yield at
+            for below, there in _below(statement, at):
+                yield from _exact_places(below, there)
+        case _:
+            return
+
+
+def _left_out_absent(root: Object, value: Json, path: Path, scope: Scope) -> bool:
+    """Whether the optional field at *path* has no Default of its own."""
+    above = place_at(root, value, Path(path.steps[:-1]), scope)
+    here = place_at(root, value, path, scope)
+    if above is None or here is None or here.field is None:
+        return False
+    if not isinstance(above.node, Object):
+        return False
+    return fallback(above.node, here.field, scope).kind == "absent"
+
+
+def _given_leaves(statement: Statement | None, at: Path) -> Iterator[Path]:
+    """Each place *statement* gives a value holding no object."""
+    match statement:
+        case Pin(value=value):
+            yield from _given_leaves(value, at)
+        case Choice(readings=readings):
+            for _, reading in readings:
+                yield from _given_leaves(reading, at)
+        case Given(value=value) if _leaf(value):
+            yield at
+        case Exact(items=items) if _leaf([unparse(item) for item in items]):
+            yield at
+        case Fields() | Exact() | Items() | Entries():
+            for below, there in _below(statement, at):
+                yield from _given_leaves(below, there)
+        case _:
+            return
+
+
+def _replaced_places(statement: Statement | None, at: Path) -> Iterator[Path]:
+    match statement:
+        case Pin(value=value):
+            yield from _replaced_places(value, at)
+        case Choice(readings=readings):
+            for _, reading in readings:
+                yield from _replaced_places(reading, at)
+        case Items(entries=listed) | Entries(entries=listed):
+            for entry in listed:
+                if isinstance(entry, Refused):
+                    continue
+                there = at.child(_last(entry.path))
+                if entry.op == "replace":
+                    yield there
+                yield from _replaced_places(entry.body, there)
+        case Fields() | Exact():
+            for below, there in _below(statement, at):
+                yield from _replaced_places(below, there)
+        case _:
+            return
+
+
+@dataclass(frozen=True, slots=True)
+class _Restating:
+    renames: Mapping[Path, Mapping[str, str]]
+    exact: frozenset[Path]
+
+    def statement(self, statement: Statement, at: Path) -> Statement:
+        """*statement* with renamed lists by key and position, exact places exact."""
+        found = self.inside(statement, at)
+        if at in self.exact and isinstance(found, Fields | Choice):
+            return cast("Statement", exactly(found))
+        return found
+
+    def inside(self, statement: Statement, at: Path) -> Statement:
+        match statement:
+            case Pin(value=value):
+                return replace(statement, value=self.statement(value, at))
+            case Choice(readings=readings):
+                return replace(
+                    statement,
+                    readings=tuple((n, self.statement(r, at)) for n, r in readings),
+                )
+            case Fields(stated=stated):
+                return replace(
+                    statement,
+                    stated=tuple(
+                        replace(
+                            e,
+                            value=self.statement(
+                                e.value, at.child(_last(e.value.path))
+                            ),
+                        )
+                        if isinstance(e, Stated) and not isinstance(e.value, Refused)
+                        else e
+                        for e in stated
+                    ),
+                )
+            case Exact(node=node, items=items):
+                return self.items(statement, at, node, items)
+            case _:
+                return statement
+
+    def items(
+        self, statement: Exact, at: Path, node: List, items: Sequence[Statement]
+    ) -> Statement:
+        list_at = Place(at, node, None)
+        keys = [key_of(list_at, unparse(item), UNSCOPED) for item in items]
+        done = tuple(
+            self.statement(item, at.child(AtStep(j) if k is None else ItemStep(k)))
+            for j, (item, k) in enumerate(zip(items, keys, strict=True))
+        )
+        former = self.renames.get(at)
+        renaming = isinstance(node.identity, Keyed) and node.identity.renames
+        if former is None or not renaming or None in keys:
+            return replace(statement, items=done)
+        return _by_key(
+            list_at, done, [key_text(k) for k in keys if k is not None], former
+        )
+
+
+def _by_key(
+    at: Place,
+    items: Sequence[Statement],
+    keys: Sequence[str],
+    former: Mapping[str, str],
+) -> Items:
+    entries: list[ItemStatement | Refused] = []
+    for j, (item, key) in enumerate(zip(items, keys, strict=True)):
+        anchor = None if j == 0 else selector_at(at, keys[j - 1])
+        position = Position("first" if anchor is None else "after", anchor)
+        was = (former[key],) if key in former else ()
+        selector = selector_at(at, key)
+        where = at.path.child(selector_step(key))
+        entries.append(ItemStatement(where, selector, "merge", item, position, was))
+    return Items(at.path, cast("List", at.node), tuple(entries))
+
+
+def _leaf(value: Value) -> bool:
+    """Whether *value* holds no object, so stating it in full states only itself."""
+    return not is_dict(value) and not (is_list(value) and any(map(is_dict, value)))
+
+
+def _unminted(place: Place, value: Json, minted: Sequence[Json]) -> Json:
+    """*value* without the new item IDs reading minted."""
+    chosen = place_variant(place, value)
+    node = None if chosen is None else chosen.node
+    if isinstance(node, Object) and is_dict(value):
+        out: dict[str, Json] = {}
+        for key, child in object_children(cast("Place", chosen), value):
+            held = value[key]
+            if child.field is None or not is_new_item_id(child.field):
+                out[key] = _unminted(child, held, minted)
+            elif held not in minted:
+                out[key] = held
+        return out
+    if isinstance(node, List) and is_list(value):
+        at = cast("Place", chosen)
+        return [
+            _unminted(item_place(at, AtStep(j)), item, minted)
+            for j, item in enumerate(value)
+        ]
+    if isinstance(node, Map) and is_dict(value):
+        at = cast("Place", chosen)
+        return {k: _unminted(entry_place(at, k), v, minted) for k, v in value.items()}
+    return value
+
+
+@dataclass(frozen=True, slots=True)
+class _Filled:
+    stated: frozenset[Path]
+    renames: _Renames
+    scope: Scope
+
+
+def _unfilled(place: Place, value: Json, stored: Json, filled: _Filled) -> Json:
+    """*value* without the record IDs no level states and the start does not hold."""
+    chosen = place_variant(place, value)
+    node = None if chosen is None else chosen.node
+    if isinstance(node, Object) and is_dict(value):
+        held = stored if is_dict(stored) else {}
+        return {
+            key: _unfilled(child, value[key], held.get(key), filled)
+            for key, child in object_children(cast("Place", chosen), value)
+        }
+    if isinstance(node, List) and is_list(value):
+        at = cast("Place", chosen)
+        return [
+            _unfilled_item(at, j, item, stored, filled) for j, item in enumerate(value)
+        ]
+    if isinstance(node, Map) and is_dict(value):
+        at = cast("Place", chosen)
+        held = stored if is_dict(stored) else {}
+        return {
+            k: _unfilled(entry_place(at, k), v, held.get(k), filled)
+            for k, v in value.items()
+        }
+    return value
+
+
+def _unfilled_item(
+    at: Place, j: int, item: Json, stored: Json, filled: _Filled
+) -> Json:
+    scope = filled.scope
+    key = key_of(at, item, scope)
+    here = item_place(at, AtStep(j) if key is None else ItemStep(key))
+    former = None if key is None else key_text(key)
+    former = filled.renames.get(at.path, {}).get(former or "", former)
+    was = next(
+        (
+            held
+            for held in (stored if is_list(stored) else [])
+            if former is not None
+            and (found := key_of(at, held, scope)) is not None
+            and key_text(found) == former
+        ),
+        None,
+    )
+    out = _unfilled(here, item, was, filled)
+    dotted = alt_attr(at, item, scope)
+    found = None if dotted is None else read_attr(here, item, dotted)
+    if (
+        dotted is None
+        or found is None
+        or found[0].path in filled.stated
+        or (was is not None and alt_of(at, was, scope) == alt_of(at, item, scope))
+    ):
+        return out
+    return _without(here, out, dotted.split("."))
+
+
+def _without(place: Place, value: Json, attrs: Sequence[str]) -> Json:
+    chosen = place_variant(place, value)
+    if chosen is None or not isinstance(chosen.node, Object) or not is_dict(value):
+        return value
+    field = chosen.node.by_attr(attrs[0])
+    if field is None:
+        return value
+    key = field.held_key(value) or field.wire
+    if key not in value:
+        return value
+    if len(attrs) == 1:
+        return {k: v for k, v in value.items() if k != key}
+    below = _without(field_place(chosen, field), value[key], attrs[1:])
+    return {**value, key: below}
+
+
+def _read_level(
+    root: Object, level: Parsed, stored: Json, ctx: Context, index: int
+) -> Json:
+    try:
+        parsed = parse(root, unparse(level), ctx.scope)
+        value = read_parsed(parsed, stored, ctx=ctx).value
+        if value is not stored:
+            check_valid(root, value, stored, ctx.scope)
+    except DocumentError as error:
+        raise DocumentError(
+            error.path, error.rule, {**error.data, "level": index}
+        ) from None
+    return value
+
+
+def compose(
+    root: Object,
+    p: Json,
+    q: Json,
+    *,
+    ctx: Context = NO_CONTEXT,
+    stored: Json | None = None,
+) -> Json:
+    """*q* over *p*, each secret masked; after a complete *p*, read over *stored*."""
+    return compose_levels(root, (p, q), ctx=ctx, stored=stored).document
+
+
+def compose_levels(
+    root: Object,
+    levels: Sequence[Json],
+    *,
+    ctx: Context = NO_CONTEXT,
+    stored: Json | None = None,
+) -> Composition:
+    """*levels* in order with each secret masked, as a user export states them."""
+    found = compose_held(root, levels, ctx=ctx, stored=stored)
+    return replace(found, document=_masked(root, found.document))
+
+
+def compose_held(
+    root: Object,
+    levels: Sequence[Json],
+    *,
+    ctx: Context = NO_CONTEXT,
+    stored: Json | None = None,
+) -> Composition:
+    """Internal to planning and repairs: *levels* composed with stated secrets held."""
+    parsed = [parse(root, level, None) for level in levels]
+    found, renames = _levels(root, parsed, ctx, {} if stored is None else stored)
+    document = copy_json(found)
+    last = _last_complete(parsed)
+    if last is not None:
+        placed = _placed(parsed[last:], renames, _secret_places)
+        document = _masked(root, document, frozenset(p for ps in placed for p in ps))
+    return Composition(document, _provenance(root, parsed, document, renames))
+
+
+def _masked(root: Object, document: Json, kept: frozenset[Path] = _NO_PATHS) -> Json:
+    found = parse(root, document, None)
+    body = _masking(found.body, Path(), secret=False, kept=kept)
+    return document if body == found.body else unparse(replace(found, body=body))
+
+
+def _masking[S: Statement](
+    statement: S,
+    at: Path,
+    *,
+    secret: bool,
+    kept: frozenset[Path],
+    keys: frozenset[str] = _NO_KEYS,
+) -> S:
+    match statement:
+        case Given(path=path) | Exact(path=path) if secret and at not in kept:
+            return cast(
+                "S", Mask(path) if _hidden(unparse(statement)) == MASK else statement
+            )
+        case Pin(value=value):
+            return replace(
+                statement, value=_masking(value, at, secret=secret, kept=kept)
+            )
+        case Choice(readings=readings):
+            keys = frozenset(k for _, r in readings for k in _secret_keys(r, at, kept))
+            found = tuple(
+                (n, _masking(r, at, secret=secret, kept=kept, keys=keys))
+                for n, r in readings
+            )
+            return replace(statement, readings=found)
+        case Fields(stated=stated):
+            done = tuple(_masked_entry(e, at, keys, kept) for e in stated)
+            return replace(statement, stated=done)
+        case Exact() | Items() | Entries():
+            return cast("S", _masked_items(statement, at, secret=secret, kept=kept))
+        case _:
+            return statement
+
+
+def _masked_items(
+    statement: Exact | Items | Entries,
+    at: Path,
+    *,
+    secret: bool,
+    kept: frozenset[Path],
+) -> Exact | Items | Entries:
+    if isinstance(statement, Exact):
+        done = tuple(
+            _masking(cast("Statement", item), there, secret=secret, kept=kept)
+            for item, there in _below(statement, at)
+        )
+        return replace(statement, items=done)
+    listed = tuple(
+        e
+        if isinstance(e, Refused) or e.body is None
+        else replace(
+            e,
+            body=_masking(e.body, at.child(_last(e.path)), secret=secret, kept=kept),
+        )
+        for e in statement.entries
+    )
+    return replace(statement, entries=listed)
+
+
+def _masked_entry(
+    entry: Stated | Chosen | Refused,
+    at: Path,
+    keys: frozenset[str],
+    kept: frozenset[Path],
+) -> Stated | Chosen | Refused:
+    match entry:
+        case Stated(field=field, value=value) if not isinstance(value, Refused):
+            there = at.child(_last(value.path))
+            return replace(
+                entry,
+                value=_masking(value, there, secret=is_secret(field), kept=kept),
+            )
+        case Refused(key=str() as key, source=source) if key in keys:
+            return replace(entry, source=_hidden(source))
+        case _:
+            return entry
+
+
+def _secret_keys(
+    statement: Statement, at: Path, kept: frozenset[Path]
+) -> Iterator[str]:
+    """The secret keys a variant's reading leaves unkept, which another may refuse."""
+    if isinstance(statement, Fields):
+        for entry in statement.stated:
+            if not isinstance(entry, Stated) or not is_secret(entry.field):
+                continue
+            value = entry.value
+            if isinstance(value, Refused) or at.child(_last(value.path)) not in kept:
+                yield entry.key
+
+
+def _secret_places(
+    statement: Statement | None, at: Path, *, secret: bool = False
+) -> Iterator[Path]:
+    """The places *statement* states a secret's value at."""
+    match statement:
+        case Given() | Exact() if secret:
+            yield at
+        case Pin(value=value):
+            yield from _secret_places(value, at, secret=secret)
+        case Choice(readings=readings):
+            for _, reading in readings:
+                yield from _secret_places(reading, at, secret=secret)
+        case Fields(stated=stated):
+            for entry in stated:
+                if isinstance(entry, Stated) and not isinstance(entry.value, Refused):
+                    there = at.child(_last(entry.value.path))
+                    yield from _secret_places(
+                        entry.value, there, secret=is_secret(entry.field)
+                    )
+        case Exact() | Items() | Entries():
+            for below, there in _below(statement, at):
+                yield from _secret_places(below, there, secret=secret)
+        case _:
+            return
+
+
+def _hidden(value: Json) -> Json:
+    if is_list(value):
+        return MASK if any(_hidden(item) == MASK for item in value) else value
+    return MASK if isinstance(value, str) and value != "" else value
+
+
+def _placed(
+    levels: Sequence[Parsed],
+    renames: Mapping[Path, Mapping[str, str]],
+    places: Callable[[Statement | None, Path], Iterator[Path]],
+) -> list[list[Path]]:
+    """Each level's *places*, in level order, under the keys the levels end with."""
+    keys: _Renames = {}
+    placed: list[list[Path]] = []
+    for level in reversed(levels):
+        _level_renames(level.body, Path(), keys)
+        placed.append(
+            [_moved(_forward(p, keys), renames) for p in places(level.body, Path())]
+        )
+    return placed[::-1]
+
+
+def _provenance(
+    root: Object,
+    levels: Sequence[Parsed],
+    document: Json,
+    renames: Mapping[Path, Mapping[str, str]],
+) -> dict[Path, int]:
+    last = _last_complete(levels)
+    placed = _placed(levels, renames, _places)
+    owner: dict[Path, int] = {}
+    for index, level in enumerate(levels):
+        if level.form == "complete":
+            owner.clear()
+        for path in placed[index]:
+            owner[path] = index
+    found: dict[Path, int] = {}
+    for path in _places(parse(root, document, None).body, Path()):
+        if not path.steps:
+            continue
+        held = owner.get(path)
+        if held is None:
+            held = last if last is not None else _nearest(owner, path)
+        found[path] = held
+    return found
+
+
+def _forward(path: Path, keys: Mapping[Path, Mapping[str, str]]) -> Path:
+    """*path* with each item key a level names it by under the key it ends with."""
+    steps: list[Step] = []
+    for step in path.steps:
+        held = keys.get(Path(tuple(steps)))
+        now = (
+            held.get(key_text(step.key))
+            if held is not None and isinstance(step, ItemStep)
+            else None
+        )
+        steps.append(step if now is None else selector_step(now))
+    return Path(tuple(steps))
+
+
+def _level_renames(
+    statement: Statement | None,
+    at: Path,
+    keys: _Renames,
+    into: dict[Path, set[str]] | None = None,
+) -> None:
+    """Add the renames one level states to *keys*, each to the key it ends with."""
+    if isinstance(statement, Items):
+        _items_renames(statement, at, keys, into)
+    match statement:
+        case Pin(value=value):
+            _level_renames(value, at, keys, into)
+        case Choice(readings=readings):
+            for _, reading in readings:
+                _level_renames(reading, at, keys, into)
+        case Fields() | Exact() | Items() | Entries():
+            for below, there in _below(statement, at):
+                _level_renames(below, there, keys, into)
+        case _:
+            return
+
+
+def _items_renames(
+    statement: Items, at: Path, keys: _Renames, into: dict[Path, set[str]] | None
+) -> None:
+    place = Place(at, statement.node, None)
+    forward = _forward(at, keys)
+    held = keys.setdefault(forward, {})
+    named = set[str]() if into is None else into.setdefault(forward, set[str]())
+    for entry in statement.entries:
+        if isinstance(entry, Refused):
+            continue
+        step = _last(entry.path)
+        if not isinstance(step, ItemStep):
+            continue
+        key, new = key_text(step.key), _new_name(place, entry)
+        end = held.get(new or key, new or key)
+        named.update((*(() if new is None else (new,)), *((key,) if entry.was else ())))
+        for former in (*entry.was, *(() if new is None else (key,))):
+            held[former] = end
+
+
+def _nearest(owner: Mapping[Path, int], path: Path) -> int:
+    for size in range(len(path.steps) - 1, -1, -1):
+        held = owner.get(Path(path.steps[:size]))
+        if held is not None:
+            return held
+    return max(owner.values(), default=0)
+
+
+def _places(statement: Statement | None, at: Path) -> Iterator[Path]:
+    match statement:
+        case Pin(value=value):
+            yield from _places(value, at)
+        case Choice(readings=readings):
+            for _, reading in readings:
+                yield from _places(reading, at)
+        case Given() | Null() | Mask() | Fields() | Exact() | Items() | Entries():
+            yield at
+            for below, there in _below(statement, at):
+                yield from _places(below, there)
+        case None:
+            yield at
+        case _:
+            return
+
+
+def _below(
+    statement: Fields | Exact | Items | Entries | Given | Null | Mask, at: Path
+) -> Iterator[tuple[Statement | None, Path]]:
+    match statement:
+        case Fields(stated=stated):
+            for entry in stated:
+                if isinstance(entry, Stated) and not isinstance(entry.value, Refused):
+                    yield entry.value, at.child(_last(entry.value.path))
+                elif isinstance(entry, Chosen):
+                    yield None, at.child(_last(entry.path))
+        case Exact(node=node, items=items):
+            list_at = Place(at, node, None)
+            for j, item in enumerate(items):
+                key = key_of(list_at, unparse(item), UNSCOPED)
+                yield item, at.child(AtStep(j) if key is None else ItemStep(key))
+        case Items(entries=listed) | Entries(entries=listed):
+            for entry in listed:
+                if not isinstance(entry, Refused):
+                    yield entry.body, at.child(_last(entry.path))
+        case _:
+            return
+
+
+def _last(path: Path) -> Step:
+    return path.steps[-1]
 
 
 def _stated[E: ItemStatement | EntryStatement](entry: E | Refused, at: Path) -> E:

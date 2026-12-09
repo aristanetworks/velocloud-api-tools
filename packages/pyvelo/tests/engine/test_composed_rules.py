@@ -1,6 +1,6 @@
 import copy
 from collections.abc import Callable, Mapping
-from typing import Any, Final
+from typing import Any, Final, cast
 
 import pytest
 import ui_bases
@@ -210,8 +210,12 @@ def test_an_inherited_wan_overlay_counts() -> None:
 
 
 def _partial_override(stored: Json, rows: list[dict[str, Any]]) -> Prepared | Plan:
+    kept = [{"name": row["name"]} for row in rows if row["name"] != PORT]
     doc: Json = {
-        "routedInterfaces": [{"name": PORT, "segmentId": -1, "natDirect": False}]
+        "routedInterfaces": [
+            {"name": PORT, "segmentId": -1, "natDirect": False},
+            *kept,
+        ]
     }
     return prepare_configuration(
         "edge",
@@ -234,9 +238,9 @@ def test_a_partial_edge_override_row_copies_the_inherited_row() -> None:
     ]
     settings = prepared.ends[DS]
     assert is_dict(settings)
-    assert settings["routedInterfaces"] == [
-        {**inherited, "natDirect": False, "override": True}
-    ]
+    rows = cast("list[Json]", settings["routedInterfaces"])
+    assert rows[0] == {**inherited, "natDirect": False, "override": True}
+    assert rows[1:] == [_routed("GE4")]
 
 
 def test_a_partial_row_with_no_inherited_row_is_still_refused() -> None:
@@ -346,13 +350,22 @@ def test_a_static_route_can_omit_its_interface_for_a_gateway_on_the_segment(
     assert ("static_route_interface_needed" in _composed_findings(settings)) is broken
 
 
-@pytest.mark.parametrize(("area", "broken"), [(1, False), (2, True)])
+@pytest.mark.parametrize(
+    ("defined", "area", "broken"),
+    [
+        (1, 1, False),
+        (1, 2, True),
+        ("0.0.0.1", "0.0.0.1", False),
+        ("0.0.0.1", 1, True),
+        (1, "0.0.0.1", True),
+    ],
+)
 def test_an_interface_ospf_area_must_be_in_its_segment(
-    area: int, *, broken: bool
+    defined: Json, area: Json, *, broken: bool
 ) -> None:
     settings = _settings(
         routedInterfaces=[_routed(segmentId=0, ospf={"enabled": True, "area": [area]})],
-        segments=[_segment(ospf={"areas": [{"id": 1}]})],
+        segments=[_segment(ospf={"areas": [{"id": defined}]})],
     )
     assert ("ospf_area_known" in _composed_findings(settings)) is broken
 

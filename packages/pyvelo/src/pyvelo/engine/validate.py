@@ -4,7 +4,7 @@ import json
 import re
 import uuid
 from collections import Counter
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Final, Literal, cast, final, get_origin
@@ -13,6 +13,7 @@ from pyvelo.engine import layers, schema
 from pyvelo.engine.annotations import (
     Check,
     FixedList,
+    Membership,
     MostItems,
     OnlyOnGlobalSegment,
     Provides,
@@ -21,6 +22,7 @@ from pyvelo.engine.annotations import (
     Unique,
     UsedOnlyWhen,
 )
+from pyvelo.engine.fallbacks import Holding, sibling
 from pyvelo.engine.findings import Finding, Severity
 from pyvelo.engine.json import (
     ABSENT,
@@ -61,6 +63,7 @@ from pyvelo.engine.schema import (
     Union,
     any_below,
     fields_reaching,
+    node_objects,
     reaches,
     required_items_below,
     schema_of,
@@ -255,6 +258,93 @@ def _overlay_named(pending: _Pending, number: int) -> Violation:
     return Violation(_path(pending.trail), "wan_overlay_interface_global_only", data)
 
 
+def condition_holds(
+    used: UsedOnlyWhen,
+    at: Holding,
+    holders: Sequence[Mapping[str, Json]],
+    scope: Scope,
+) -> bool:
+    """Whether *used* holds; *holders* ends with the object holding the field."""
+    if used.above:
+        if len(holders) <= used.above:
+            return True
+        now = holders[-1 - used.above].get(used.field, ABSENT)
+    else:
+        now = sibling(at, used.field, scope)
+
+    def among(values: tuple[Json, ...]) -> bool:
+        return not isinstance(now, Absent) and any(same_json(now, v) for v in values)
+
+    return not ((used.values and not among(used.values)) or among(used.unless))
+
+
+def field_used(
+    named: Field,
+    at: Holding,
+    holders: Sequence[Mapping[str, Json]],
+    scope: Scope,
+) -> bool:
+    """Whether every ``UsedOnlyWhen`` condition of *named* holds."""
+    return all(
+        condition_holds(used, at, holders, scope)
+        for used in named.annotations
+        if isinstance(used, UsedOnlyWhen)
+    )
+
+
+@functools.cache
+def switched_fields(obj: Object) -> tuple[Field, ...]:
+    """The fields of *obj* that a section switch can turn off."""
+    return tuple(
+        named
+        for named in obj.fields
+        if any(
+            isinstance(used, UsedOnlyWhen) and used.section
+            for used in named.annotations
+        )
+    )
+
+
+@functools.cache
+def switched_near(obj: Object) -> bool:
+    """Whether a section switch can turn off a field of *obj* or of its objects."""
+    return bool(switched_fields(obj)) or any(
+        switched_fields(inner)
+        for named in obj.fields
+        for inner in node_objects(named.node)
+    )
+
+
+def off_switches(
+    named: Field,
+    at: Holding,
+    holders: Sequence[Mapping[str, Json]],
+    scope: Scope,
+) -> tuple[tuple[int, str], ...]:
+    """How many holders up, and which, each section switch turning *named* off is."""
+    return tuple(
+        (used.above, used.field)
+        for used in named.annotations
+        if isinstance(used, UsedOnlyWhen)
+        and used.section
+        and not condition_holds(used, at, holders, scope)
+    )
+
+
+def section_off(
+    named: Field,
+    at: Holding,
+    holders: Sequence[Mapping[str, Json]],
+    scope: Scope,
+    stated: Sequence[Collection[str]] | None = None,
+) -> bool:
+    """Whether a section switch of *named* turns it off, if *stated* in its holder."""
+    return any(
+        stated is None or (len(stated) > above and wire in stated[-1 - above])
+        for above, wire in off_switches(named, at, holders, scope)
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class _Within:
     segment: int | None
@@ -280,6 +370,29 @@ def _number(value: Json | Absent) -> int | None:
 def _same_member(a: Json, b: Json) -> bool:
     found = _member(a)
     return same_json(a, b) if found is None else found == _member(b)
+
+
+@dataclass(frozen=True, slots=True)
+class MemberLists:
+    groups: Field
+    rows: Field
+    declared: Membership
+
+
+_MEMBERSHIPS: dict[int, tuple[Object, tuple[MemberLists, ...]]] = {}
+
+
+def memberships(obj: Object) -> tuple[MemberLists, ...]:
+    """The memberships declared on *obj*'s group lists."""
+    found = _MEMBERSHIPS.get(id(obj))
+    if found is None or found[0] is not obj:
+        made = tuple(
+            MemberLists(named, obj.by_wire_or_key[m.of], m)
+            for named in obj.fields
+            if (m := named.annotation(Membership)) is not None
+        )
+        found = _MEMBERSHIPS[id(obj)] = (obj, made)
+    return found[1]
 
 
 def _broken(related: Related, values: list[Json]) -> bool:
@@ -521,7 +634,11 @@ class _Walk:
             below = (*trail, FieldStep(found.wire))
             if self.misplaced(here, held, below):
                 continue
-            if self.inactive and not self.used(found, (node, value), within):
+            if (
+                self.inactive
+                or section_off(found, (node, value), within.holders, self.scope)
+            ) and not self.used(found, (node, value), within):
+                judging, self.judging = self.judging, False
                 self.unused += 1
                 try:
                     self.walk_field(
@@ -529,6 +646,7 @@ class _Walk:
                     )
                 finally:
                     self.unused -= 1
+                    self.judging = judging
             elif self.inactive or self.active(
                 found, (node, value), held, below, within
             ):
@@ -588,18 +706,15 @@ class _Walk:
             return False
         if not layers.misplaced(found, layer):
             return False
+        if layer == "edge" and layers.copied_to_edge(found):
+            return True
         owner = Scope("edge" if layer == "profile" else "profile", self.scope.module)
         if self.judging and not self.plain(place, held, owner):
             self.found.append(Violation(_path(trail), "wrong_layer"))
         return True
 
     def sibling(self, at: tuple[Object, dict[str, Json]], wire: str) -> Value:
-        node, value = at
-        named = node.by_wire_or_key.get(wire)
-        if named is None:
-            return value.get(wire, ABSENT)
-        held = named.held_value(value)
-        return default_of(named, self.scope) if isinstance(held, Absent) else held
+        return sibling(at, wire, self.scope)
 
     def used(
         self,
@@ -607,31 +722,8 @@ class _Walk:
         at: tuple[Object, dict[str, Json]],
         within: _Within | None = None,
     ) -> bool:
-        return all(
-            self.condition(used, at, within)
-            for used in found.annotations
-            if isinstance(used, UsedOnlyWhen)
-        )
-
-    def condition(
-        self,
-        used: UsedOnlyWhen,
-        at: tuple[Object, dict[str, Json]],
-        within: _Within | None,
-    ) -> bool:
-        if used.above:
-            holders = () if within is None else within.holders
-            if len(holders) <= used.above:
-                return True
-            now = holders[-1 - used.above].get(used.field, ABSENT)
-        else:
-            now = self.sibling(at, used.field)
-
-        def among(values: tuple[Json, ...]) -> bool:
-            held = not isinstance(now, Absent)
-            return held and any(same_json(now, v) for v in values)
-
-        return not ((used.values and not among(used.values)) or among(used.unless))
+        holders = () if within is None else within.holders
+        return field_used(found, at, holders, self.scope)
 
     def active(
         self,
@@ -674,6 +766,8 @@ class _Walk:
                 "rule": related.rule,
                 "fields": list(related.fields),
             }
+            if related.why is not None:
+                data["why"] = related.why
             self.found.append(Violation(_path(trail), "relation_broken", data))
 
     def segments(self, place: Place, items: list[Json], trail: _Trail) -> None:
@@ -1044,7 +1138,7 @@ class _Walk:
         named = {name for (name, _), members in sets.items() if members}
         for pending in self.pending:
             refers = pending.refers
-            if not _judged(refers, self.scope.layer, given):
+            if not pending.in_use or not _judged(refers, self.scope.layer, given):
                 continue
             if not whole and refers.set not in named:
                 continue
@@ -1174,24 +1268,23 @@ def _provides_named(node: Node) -> bool:
     return isinstance(node, Object) and any(_names_here(f) for f in node.fields)
 
 
-def _provider_paths(
+def _annotated_paths(
     node: Node, at: str, seen: frozenset[type]
-) -> Iterator[tuple[str, str]]:
+) -> Iterator[tuple[object, str]]:
     match node:
         case Object() if node.cls not in seen:
             for named in node.fields:
                 here = f"{at}.{named.wire}" if at else named.wire
-                for provides in named.annotations:
-                    if isinstance(provides, Provides):
-                        yield provides.set, here
-                yield from _provider_paths(named.node, here, seen | {node.cls})
+                for annotation in named.annotations:
+                    yield annotation, here
+                yield from _annotated_paths(named.node, here, seen | {node.cls})
         case List(item):
-            yield from _provider_paths(item, f"{at}[]", seen)
+            yield from _annotated_paths(item, f"{at}[]", seen)
         case Map(_, item):
-            yield from _provider_paths(item, f"{at}{{}}", seen)
+            yield from _annotated_paths(item, f"{at}{{}}", seen)
         case Tuple(items) | Union(items):
             for each in items:
-                yield from _provider_paths(each, at, seen)
+                yield from _annotated_paths(each, at, seen)
         case _:
             pass
 
@@ -1201,11 +1294,37 @@ def _provider_lists() -> Mapping[str, str]:
     found: dict[str, list[str]] = {}
     for module in sorted(MODULE_ROOTS):
         root = schema_of(MODULE_ROOTS[module])
-        for name, at in _provider_paths(root, "", frozenset()):
-            held = found.setdefault(name, [])
-            if at not in held:
-                held.append(at)
+        for provides, at in _annotated_paths(root, "", frozenset()):
+            if isinstance(provides, Provides):
+                held = found.setdefault(provides.set, [])
+                if at not in held:
+                    held.append(at)
     return MappingProxyType({name: ", ".join(ats) for name, ats in found.items()})
+
+
+@functools.cache
+def _declared_places(
+    module: str, kind: type[RefersTo | Provides]
+) -> tuple[tuple[str, str], ...]:
+    root = schema_of(MODULE_ROOTS[module])
+    found: dict[tuple[str, str], None] = {}
+    for annotation, at in _annotated_paths(root, "", frozenset()):
+        if isinstance(annotation, kind):
+            place = at.replace("[]", "[*]").replace("{}", "[*]")
+            found[annotation.set, place] = None
+    return tuple(found)
+
+
+def sets_provided_at(module: str, places: frozenset[str]) -> frozenset[str]:
+    """The sets the lists at *places* in *module* provide."""
+    return frozenset(
+        name for name, at in _declared_places(module, Provides) if at in places
+    )
+
+
+def places_referring(module: str, sets: frozenset[str]) -> tuple[str, ...]:
+    """The places in *module* whose reference names one of *sets*, as patterns."""
+    return tuple(at for name, at in _declared_places(module, RefersTo) if name in sets)
 
 
 @functools.cache

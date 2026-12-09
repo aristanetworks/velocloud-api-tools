@@ -30,6 +30,10 @@ from pyvelo.core import (
 from pyvelo.core.fields import Lenient, RefersTo, WireOmit
 from pyvelo.core.identity import SegmentIdentity
 from pyvelo.engine import annotations as rules
+from pyvelo.engine.checks import (
+    bfd_outside_global_segment,
+    router_advertisement_with_static_address,
+)
 
 from .common import (
     ON_EDGE,
@@ -38,6 +42,7 @@ from .common import (
     IPv4AddressingType,
     IPv6AddressingType,
     MulticastConfiguration,
+    OspfAreaId,
     OspfMode,
     OspfRouteAction,
     PrefixDelegation,
@@ -45,6 +50,7 @@ from .common import (
     ReversePathFilter,
     SubInterfaceType,
     WanOverlay,
+    bare_area,
 )
 
 
@@ -97,24 +103,24 @@ class OspfRoute(VcoModel):
 def _normalize_ospf_area(v: Any) -> Any:
     if v in ("", "0", 0, [], [0]):
         return [0]
-    if isinstance(v, (int, str)):
+    if isinstance(v, (int, float, str)):
         return [v]
     return v
 
 
 OspfAreaV4 = Annotated[
-    list[int | str],
+    list[OspfAreaId],
     BeforeValidator(_normalize_ospf_area),
-    rules.Equivalent("_one_area", _normalize_ospf_area, sent_as_stated=True),
+    rules.Equivalent("_one_area", _normalize_ospf_area, shown=bare_area),
     Positional(),
     rules.UsedOnlyWhen("enabled", (True,)),
     rules.MostItems(1, least=1),
     rules.RefersTo("ospf_area", scope="segment", segment_at="segmentId"),
 ]
 OspfAreaV6 = Annotated[
-    list[int | str],
+    list[OspfAreaId],
     BeforeValidator(_normalize_ospf_area),
-    rules.Equivalent("_one_area", _normalize_ospf_area, sent_as_stated=True),
+    rules.Equivalent("_one_area", _normalize_ospf_area, shown=bare_area),
     Positional(),
     rules.UsedOnlyWhen("enabled", (True,)),
     rules.MostItems(1, least=1),
@@ -212,9 +218,14 @@ class RoutedInterfaceV6Detail(VcoModel):
     wan_overlay: WanOverlay | None = "AUTO_DISCOVERED"
     trusted: bool = False
     rpf: ReversePathFilter = "SPECIFIC"
-    router_advertisement_host_settings: RouterAdvertisementHostSettings | MISSING = (
-        MISSING
-    )
+    router_advertisement_host_settings: Annotated[
+        RouterAdvertisementHostSettings | MISSING,
+        rules.Check(
+            "router_advertisement_with_static_address",
+            router_advertisement_with_static_address,
+            holder=True,
+        ),
+    ] = MISSING
     advertise: bool = False
     nat_direct: bool = True
     ospf: RoutedInterfaceOspfBase = Field(default_factory=RoutedInterfaceOspfBase)
@@ -287,11 +298,11 @@ class RoutedInterfaceDhcpServer(VcoModel):
         int | Literal[""],
         Alias("baseDhcpAddr"),
         WireOmit.PROFILE,
-        rules.Default(13, ON_EDGE),
-    ] = 13
+        rules.Default("", ON_EDGE),
+    ] = ""
     enabled: Annotated[
-        bool, WireOmit.PROFILE, rules.Default(json=True, layers=ON_EDGE)
-    ] = True
+        bool, WireOmit.PROFILE, rules.Default(json=False, layers=ON_EDGE)
+    ] = False
     lease_time_seconds: Annotated[
         int, WireOmit.PROFILE, rules.Default(3600, ON_EDGE)
     ] = 3600
@@ -300,8 +311,8 @@ class RoutedInterfaceDhcpServer(VcoModel):
         Alias("numDhcpAddr"),
         NoneIsZero,
         WireOmit.PROFILE,
-        rules.Default(10, ON_EDGE),
-    ] = 10
+        rules.Default(0, ON_EDGE),
+    ] = 0
     options: Annotated[
         list[DhcpServerOption] | None,
         WireOmit.PROFILE,
@@ -349,6 +360,14 @@ def _none_is_missing_dhcp_server(v: Any) -> Any:
     return MISSING if v is None else v
 
 
+_BFD_ON_GLOBAL = rules.Check(
+    "bfd_outside_global_segment",
+    bfd_outside_global_segment,
+    holder=True,
+    refused_if_stated=True,
+)
+
+
 class RoutedInterfaceBase(VcoModel):
     advertise: bool = False
     disabled: bool = False
@@ -361,7 +380,9 @@ class RoutedInterfaceBase(VcoModel):
     ping_response: bool = True
     trusted: bool = False
     rpf: ReversePathFilter = "SPECIFIC"
-    ospf: RoutedInterfaceOspf = Field(default_factory=RoutedInterfaceOspf)
+    ospf: Annotated[RoutedInterfaceOspf, _BFD_ON_GLOBAL] = Field(
+        default_factory=RoutedInterfaceOspf
+    )
     vlan_id: int | None = None
     segment_id: Annotated[
         int,
@@ -375,12 +396,27 @@ class RoutedInterfaceBase(VcoModel):
         RoutedInterfaceDhcpServer | MISSING,
         Lenient(_none_is_missing_dhcp_server),
         WireOmit.PROFILE,
-        rules.NoDefault(),
+        rules.Default(
+            {
+                "baseDhcpAddr": "",
+                "enabled": False,
+                "leaseTimeSeconds": 3600,
+                "numDhcpAddr": 0,
+                "options": [],
+                "staticReserved": 10,
+            },
+            ON_EDGE,
+        ),
     ] = MISSING
     description: Annotated[str | MISSING, WireOmit.PROFILE, rules.NoDefault()] = MISSING
     dns_proxy: bool = False
     edge_to_edge_encryption: bool = True
 
+
+_ADDRESS = ("cidrIp", "cidrPrefix", "netmask", "gateway")
+_V4_ADDRESS = tuple(f"addressing.{slot}" for slot in _ADDRESS)
+_V4_CREDENTIALS = ("addressing.username", "addressing.password")
+_V6_ADDRESS = tuple(f"v6Detail.addressing.{slot}" for slot in _ADDRESS)
 
 RoutedParentFlag = Annotated[
     bool,
@@ -388,19 +424,21 @@ RoutedParentFlag = Annotated[
     rules.Layering("edge_only"),
     rules.LayerFlag(
         shown=True,
-        keep=(
-            "addressing.cidrIp",
-            "addressing.cidrPrefix",
-            "addressing.netmask",
-            "addressing.gateway",
-            "addressing.username",
-            "addressing.password",
-            "dhcpServer",
-            "v6Detail.addressing.cidrIp",
-            "v6Detail.addressing.cidrPrefix",
-            "v6Detail.addressing.netmask",
-            "v6Detail.addressing.gateway",
-            "v6Detail.dhcpServer",
+        keep_by=(
+            rules.KeepBy(
+                at="addressing.type",
+                clears=(*_V4_ADDRESS, *_V4_CREDENTIALS),
+                kinds=(
+                    ("STATIC", (*_V4_ADDRESS, "dhcpServer")),
+                    ("PPPOE", _V4_CREDENTIALS),
+                ),
+            ),
+            rules.KeepBy(
+                at="v6Detail.addressing.type",
+                clears=_V6_ADDRESS,
+                kinds=(("STATIC", (*_V6_ADDRESS, "v6Detail.dhcpServer")),),
+                within="v6Detail",
+            ),
         ),
     ),
 ]
@@ -434,6 +472,7 @@ class RoutedSubInterface(RoutedInterfaceBase):
     ospf: Annotated[
         RoutedInterfaceOspf,
         rules.UsedOnlyWhen("subinterfaceType", ("SUB_INTERFACE",)),
+        _BFD_ON_GLOBAL,
     ] = Field(default_factory=RoutedInterfaceOspf)
     subinterface_id: int
     subinterface_type: SubInterfaceType | MISSING

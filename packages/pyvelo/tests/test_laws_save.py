@@ -19,7 +19,7 @@ from pyvelo.engine.contracts import ModuleStep
 from pyvelo.engine.export import named
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import refusals
-from pyvelo.engine.json import Json, is_dict, is_list
+from pyvelo.engine.json import ABSENT, Json, Value, is_dict, is_list
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import Context
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
@@ -30,6 +30,7 @@ from .engine.laws import judged
 from .engine.strategies import (
     PROPERTY_SETTINGS,
     STORED_PLACEHOLDER,
+    documents,
     raw_and_edits,
     referenced_secrets,
     strip_secrets,
@@ -41,6 +42,7 @@ CONFIG: Final = 100
 SAVED: Final = ("firewall", "QOS", "WAN")
 EDGE_ONLY: Final = ("WAN",)
 IDS: Final = {"firewall": 11, "QOS": 12, "WAN": 13}
+LAYERS: Final[tuple[Layer, ...]] = get_args(Layer.__value__)
 
 
 @dataclass(frozen=True)
@@ -48,6 +50,7 @@ class Save:
     layer: Layer
     stored: Mapping[str, Json | None]
     documents: Mapping[str, Json]
+    profile: Mapping[str, Json] | None = None
     held: HeldSecrets = field(default_factory=HeldSecrets, compare=False)
 
     @property
@@ -58,24 +61,30 @@ class Save:
 
 
 @st.composite
-def saves(draw: st.DrawFn) -> Save:
-    layer = draw(st.sampled_from(get_args(Layer.__value__)))
+def saves(draw: st.DrawFn, layers: tuple[Layer, ...] = LAYERS) -> Save:
+    layer = draw(st.sampled_from(layers))
     stored: dict[str, Json | None] = {}
-    documents: dict[str, Json] = {}
+    wanted_documents: dict[str, Json] = {}
+    profile: dict[str, Json] | None = {} if layer == "edge" else None
     held = HeldSecrets()
     numbers = count()
     for module in SAVED:
         if layer == "profile" and module in EDGE_ONLY:
             continue
         root = schema_of(MODULE_ROOTS[module])
-        raw, wanted = draw(raw_and_edits(root, layer=layer))
+        inherited: Value = ABSENT
+        if profile is not None and module not in EDGE_ONLY:
+            inherited = profile[module] = strip_secrets(
+                root, draw(documents(root, "profile"))
+            )
+        raw, wanted = draw(raw_and_edits(root, layer=layer, profile=inherited))
         present = module == "WAN" or draw(st.booleans())
         stored[module] = strip_secrets(root, raw) if present else None
-        documents[module] = referenced_secrets(
+        wanted_documents[module] = referenced_secrets(
             named(root, wanted, Scope(layer, module)), held, numbers
         )
         event(f"{module}: {'stored' if present else 'inserted'}")
-    return Save(layer, stored, documents, held)
+    return Save(layer, stored, wanted_documents, profile, held)
 
 
 def store_for(save: Save) -> MockVcoClient:
@@ -121,6 +130,7 @@ async def planned_with(client: MockVcoClient, save: Save) -> ConfigurationPlan:
             save.documents,
             Facts(),
             Context(names=LOOKUP, secrets=run),
+            profile=save.profile,
         )
         if not await run.resolve():
             return ConfigurationPlan(plan, units_of(client), CONFIG, run)

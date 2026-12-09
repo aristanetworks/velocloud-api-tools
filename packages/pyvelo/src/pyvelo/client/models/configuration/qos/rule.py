@@ -111,7 +111,9 @@ class QosRuleMatch(VcoModel):
 
     # Application and traffic classification
     application_id: Annotated[
-        int, Alias("appid"), Resolvable(ApplicationIdentity, lambda i: i.id)
+        int,
+        Alias("appid"),
+        Resolvable(ApplicationIdentity, lambda i: i.id, exported_by_name=True),
     ] = -1
     application_class_id: Annotated[int, Alias("classid")] = -1
     dscp: int = -1

@@ -6,9 +6,9 @@ Zscaler, VNFs and more.
 """
 
 import uuid
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Final, Literal
 
-from pydantic import MISSING, Field, SerializeAsAny
+from pydantic import MISSING, BeforeValidator, Field, SerializeAsAny
 
 from pyvelo.client.models.configuration.common import (
     find_segment,
@@ -31,15 +31,19 @@ from pyvelo.core.fields import (
 )
 from pyvelo.core.identity import SegmentIdentity
 from pyvelo.engine import annotations as rules
+from pyvelo.engine.json import Json
 
 from .common import (
     ON_EDGE,
     ON_PROFILE,
     DeviceSettingsRef,
+    OspfAreaId,
     RadioBand,
     RadioMode,
     SnmpV3AuthenticationAlgorithm,
     SnmpV3EncryptionAlgorithm,
+    bare_area,
+    listed_area,
 )
 from .lan import LanInterface, LanSettings
 from .routed_interface import RoutedInterface, inside_a_lag
@@ -125,7 +129,9 @@ class EdgeBfdSettings(VcoModel):
 class LoopbackOspf(VcoModel):
     enabled: bool = False
     area: Annotated[
-        list[int | str],
+        list[OspfAreaId],
+        BeforeValidator(listed_area),
+        rules.Equivalent("_listed_area", listed_area, shown=bare_area),
         rules.UsedOnlyWhen("enabled", (True,)),
         rules.MostItems(1, least=1),
         rules.RefersTo("ospf_area", scope="segment", segment_at="segmentId"),
@@ -134,7 +140,9 @@ class LoopbackOspf(VcoModel):
 
 class LoopbackOspfV6(LoopbackOspf):
     area: Annotated[
-        list[int | str],
+        list[OspfAreaId],
+        BeforeValidator(listed_area),
+        rules.Equivalent("_listed_area", listed_area, shown=bare_area),
         rules.UsedOnlyWhen("enabled", (True,)),
         rules.MostItems(1, least=1),
         rules.RefersTo("ospf6_area", scope="segment", segment_at="segmentId"),
@@ -212,6 +220,31 @@ class RadioSettings(VcoModel):
     radios: Annotated[list[RadioSettingsItem], KeyField("radio_id")] = Field(
         default_factory=list
     )
+
+
+PROFILE_RADIO_SETTINGS: Final[Json] = {
+    "country": "auto",
+    "radios": [
+        {
+            "radioId": 0,
+            "isEnabled": True,
+            "name": "Radio1",
+            "band": "2.4",
+            "channel": "auto",
+            "width": "auto",
+            "mode": "n",
+        },
+        {
+            "radioId": 1,
+            "isEnabled": False,
+            "name": "Radio2",
+            "band": "5",
+            "channel": "auto",
+            "width": "auto",
+            "mode": "ac",
+        },
+    ],
+}
 
 
 class Layer2Settings(VcoModel):
@@ -419,12 +452,14 @@ class DeviceSettingsData(VcoModel):
     ntp: Annotated[
         Ntp | MISSING,
         _INHERITS,
+        rules.Member("ntp", anchor=True),
         WireOmit.EDGE,
         rules.Default({"override": True, "enabled": False, "servers": []}, ON_PROFILE),
     ] = MISSING
     ntp_server: Annotated[
         NtpServer | MISSING,
         _INHERITS,
+        rules.Member("ntp"),
         WireOmit.EDGE,
         rules.Default(
             {"override": True, "enabled": False, "authentication": "NONE", "keys": []},
@@ -433,9 +468,8 @@ class DeviceSettingsData(VcoModel):
     ] = MISSING
     radio_settings: Annotated[
         RadioSettings | MISSING,
-        _INHERITS,
-        WireOmit.EDGE,
-        rules.NoDefault(),
+        rules.Layering("inheritable", rules.Presence(copies_default=True)),
+        rules.Default(PROFILE_RADIO_SETTINGS, ON_PROFILE),
     ] = MISSING
     l2_settings: Annotated[
         Layer2Settings | MISSING,
@@ -479,7 +513,10 @@ class DeviceSettingsData(VcoModel):
     routed_interfaces: Annotated[
         list[SerializeAsAny[RoutedInterface]] | None,
         WireOmit.PROFILE,
-        rules.Default([], ON_EDGE),
+        _INHERITS_OR_NULL,
+        rules.NoDefault(),
+        rules.ProfileItemsReturn(moved_to="lan.interfaces"),
+        rules.EmptyOmitted(),
         KeyField("name"),
         rules.Provides("interface", key="name", skip=inside_a_lag),
         rules.Provides("routed_row", key="name"),

@@ -4,16 +4,17 @@ Radio, OSPF, multicast, DHCP option, port speed and duplex, RADIUS and sub-inter
 types, the Edge model names, and the ref names of ``ProviderRef``.
 """
 
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import MISSING, Field
+from pydantic import MISSING, AfterValidator, Field, Strict
 
 from pyvelo.core import Alias, Positional, VcoModel
-from pyvelo.core.fields import DefaultingScalar, KeyField
+from pyvelo.core.fields import DefaultingScalar, DottedQuad, KeyField
 from pyvelo.engine import annotations as rules
 
 ON_EDGE: tuple[rules.LayerName, ...] = ("edge", "composed")
 ON_PROFILE: tuple[rules.LayerName, ...] = ("profile", "composed")
+ON_EVERY: tuple[rules.LayerName, ...] = ("profile", "edge", "composed")
 
 RadioMode = Literal["n", "ac", "ax"]
 RadioBand = Literal["2.4", "5"]
@@ -36,6 +37,29 @@ AdvertiseDefaultRoutes = Literal["OE1", "OE2", "NONE"]
 AdvertiseDefaultRoutesMethod = Literal["ALWAYS", "CONDITIONAL", "NONE"]
 OspfExternalRouteType = Literal["E1", "E2"]
 OspfAreaType = Literal["normal"]
+OSPF_AREA_MOST: int = 2**32 - 1
+
+
+def _area_number(area: int | str) -> int | str:
+    if isinstance(area, int) and not 0 <= area <= OSPF_AREA_MOST:
+        raise ValueError(f"an OSPF area number is from 0 to {OSPF_AREA_MOST}")
+    return area
+
+
+OspfAreaId = Annotated[
+    Annotated[int, Strict()] | DottedQuad, AfterValidator(_area_number)
+]
+
+
+def bare_area(value: Any) -> Any:
+    """An OSPF area as a document states it: a one-item list as its item."""
+    return value[0] if isinstance(value, list) and len(value) == 1 else value
+
+
+def listed_area(value: Any) -> Any:
+    """An OSPF area in the one-item list a list place stores."""
+    return value if isinstance(value, list) else [value]
+
 
 LanSideNatRuleType = Literal["source", "destination"]
 
@@ -50,14 +74,19 @@ class PimConfiguration(VcoModel):
     type_: Annotated[Literal["PIM_SM"], Alias("type")] = "PIM_SM"
 
 
+def null_is_default(number: int) -> rules.Equivalent:
+    """A stored null, the UI's form of the VCO default, and *number* are one value."""
+    return rules.Equivalent(f"_null_is_{number}", lambda v: None if v == number else v)
+
+
 class MulticastConfiguration(VcoModel):
     igmp: IgmpConfiguration = Field(default_factory=IgmpConfiguration)
-    igmp_host_query_interval_seconds: int | None = None
-    igmp_max_query_response: int | None = None
+    igmp_host_query_interval_seconds: Annotated[int | None, null_is_default(125)] = None
+    igmp_max_query_response: Annotated[int | None, null_is_default(10)] = None
     pim: PimConfiguration = Field(default_factory=PimConfiguration)
-    pim_hello_timer_seconds: int | None = None
-    pim_keep_alive_timer_seconds: int | None = None
-    pim_prune_interval_seconds: int | None = None
+    pim_hello_timer_seconds: Annotated[int | None, null_is_default(30)] = None
+    pim_keep_alive_timer_seconds: Annotated[int | None, rules.Dead()] = None
+    pim_prune_interval_seconds: Annotated[int | None, rules.Dead()] = None
 
 
 class PrefixDelegationEntry(VcoModel):

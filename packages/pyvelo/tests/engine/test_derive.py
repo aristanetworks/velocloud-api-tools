@@ -666,6 +666,130 @@ def test_an_unknown_service_is_refused() -> None:
     )
 
 
+AUTH: Final = "deviceSettings:authentication"
+AUTH_ROW: Final[Json] = {
+    "configurationId": 100,
+    "moduleId": 10,
+    "enterpriseObjectId": 702,
+    "ref": AUTH,
+    "segmentObjectId": 501,
+}
+
+
+def _global_segment(plan: RowPlan) -> dict[str, Json]:
+    payload = cast("dict[str, Any]", plan.payload)
+    return payload["segments"][0]
+
+
+def _with_authentication(raw: Json, authentication: Json) -> Json:
+    found = cast("dict[str, Any]", copy_json(raw))
+    found["segments"][0]["authentication"] = authentication
+    return found
+
+
+def test_an_edge_authentication_writes_its_flag_and_its_service_row() -> None:
+    document: Json = {
+        "segments": {GLOBAL: {"authentication": {"service": AUTH_SERVICE}}}
+    }
+    profile = _with_authentication(ds_raw(), {"ref": AUTH, "sourceInterface": ""})
+    plan = plan_row(
+        DS,
+        ds_raw(),
+        document,
+        Context(scope=Scope("edge", DS), profile=profile),
+        refs=SEGMENTS_READ,
+        facts=FACTS,
+        send_refs=True,
+        ids=IDS,
+    )
+    assert plan.findings == ()
+    assert _global_segment(plan)["authentication"] == {
+        "ref": AUTH,
+        "override": True,
+        "sourceInterface": "",
+    }
+    assert plan.rows.added == {RowKey(AUTH, AUTH_SERVICE, 0)}
+    assert plan.refs == {SEGMENT_REF: [SEGMENT_ROW], AUTH: [AUTH_ROW]}
+
+
+def test_an_edge_authentication_removed_inherits_and_drops_its_row() -> None:
+    old: Json = {**AUTH_ROW, "id": 3, "logicalId": AUTH_SERVICE}
+    stored = _with_authentication(
+        ds_raw(), {"ref": AUTH, "override": True, "sourceInterface": ""}
+    )
+    plan = plan_row(
+        DS,
+        stored,
+        {"segments": {GLOBAL: {"authentication": None}}},
+        Context(scope=Scope("edge", DS)),
+        refs={SEGMENT_REF: [SEGMENT_ROW], AUTH: [old]},
+        facts=FACTS,
+        send_refs=True,
+        ids=IDS,
+    )
+    assert "authentication" not in _global_segment(plan)
+    assert plan.rows.removed == {RowKey(AUTH, AUTH_SERVICE, 0)}
+    assert plan.refs == {SEGMENT_REF: [SEGMENT_ROW]}
+
+
+def test_an_edge_authentication_over_a_profile_without_one_blanks_its_source() -> None:
+    plan = plan_row(
+        DS,
+        ds_raw(),
+        {"segments": {GLOBAL: {"authentication": {"service": AUTH_SERVICE}}}},
+        Context(scope=Scope("edge", DS), profile=ds_raw()),
+        refs=SEGMENTS_READ,
+        facts=FACTS,
+        send_refs=True,
+        ids=IDS,
+    )
+    assert plan.findings == ()
+    assert _global_segment(plan)["authentication"] == {
+        "ref": AUTH,
+        "override": True,
+        "sourceInterface": "",
+    }
+
+
+def test_a_profile_authentication_blanks_its_source_by_default() -> None:
+    plan = plan_row(
+        DS,
+        ds_raw(),
+        {"segments": {GLOBAL: {"authentication": {"service": AUTH_SERVICE}}}},
+        Context(scope=Scope("profile", DS)),
+        refs=SEGMENTS_READ,
+        facts=FACTS,
+        send_refs=True,
+        ids=IDS,
+    )
+    assert plan.findings == ()
+    assert _global_segment(plan)["authentication"] == {
+        "ref": AUTH,
+        "sourceInterface": "",
+    }
+
+
+def test_a_flagless_stored_edge_authentication_runs_local() -> None:
+    old: Json = {**AUTH_ROW, "id": 3, "logicalId": AUTH_SERVICE}
+    stored = _with_authentication(ds_raw(), {"ref": AUTH, "sourceInterface": ""})
+    plan = plan_row(
+        DS,
+        stored,
+        {"ntp": {"enabled": True}},
+        Context(scope=Scope("edge", DS), profile=ds_raw()),
+        refs={SEGMENT_REF: [SEGMENT_ROW], AUTH: [old]},
+        facts=FACTS,
+        send_refs=True,
+        ids=IDS,
+    )
+    assert plan.repairs == ()
+    assert plan.rows.removed == set()
+    assert _global_segment(plan)["authentication"] == {
+        "ref": AUTH,
+        "sourceInterface": "",
+    }
+
+
 def test_a_service_ref_naming_another_kind_is_refused_and_plans_no_row() -> None:
     wrong = "deviceSettings:segment:netflowFilters"
     read = ds_raw()

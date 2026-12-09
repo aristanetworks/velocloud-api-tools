@@ -4,11 +4,13 @@ from collections.abc import Iterator, Mapping
 from itertools import count
 from typing import Any, Final, Literal, cast, get_args
 
-from hypothesis import event, reject, settings
+from hypothesis import Phase, event, reject, settings
 from hypothesis import strategies as st
 from pairing_oracles import selector_of
 from pyvelo.client.models.configuration.device_settings.families import block_key, ports
 from pyvelo.engine import choices, layers
+from pyvelo.engine.annotations import EmptyOmitted
+from pyvelo.engine.compose import compose_held
 from pyvelo.engine.diff import (
     Add,
     Edit,
@@ -25,7 +27,6 @@ from pyvelo.engine.diff import (
 from pyvelo.engine.document import (
     Context,
     DocumentError,
-    compose,
     document,
     named,
     read_document,
@@ -42,15 +43,17 @@ from pyvelo.engine.json import (
     is_list,
     same_json,
 )
+from pyvelo.engine.membership import disagreements, holders
 from pyvelo.engine.names import NameLookup
 from pyvelo.engine.normalize import (
     default_of,
+    is_dead,
     is_owned,
     is_readded,
     layer_default,
     new_item_id_field,
 )
-from pyvelo.engine.objects import stored_objects
+from pyvelo.engine.objects import OBJECT_KINDS, stored_objects
 from pyvelo.engine.pairing import (
     item_step,
     key_fields,
@@ -72,11 +75,13 @@ from pyvelo.engine.places import (
 from pyvelo.engine.places import (
     variant as place_variant,
 )
+from pyvelo.engine.records import PROFILE_NEEDED_TO_OVERRIDE
 from pyvelo.engine.schema import (
     MODULE_ROOTS,
     OBJECTS_ROOT,
     ByValue,
     Field,
+    Group,
     Keyed,
     List,
     Map,
@@ -97,6 +102,7 @@ from pyvelo.engine.secrets import (
     is_secret,
     reference,
 )
+from pyvelo.engine.segment_ids import entry_segment
 from pyvelo.engine.stated import StatedPlaces
 from pyvelo.engine.templates import (
     TABLE,
@@ -109,6 +115,7 @@ from pyvelo.engine.templates import (
     templated,
 )
 from pyvelo.engine.text import KeyScalar
+from pyvelo.engine.validate import MemberLists, memberships
 from ui_bases import ui_module, ui_segment_entry
 
 from .backhaul_support import GW, VE, nsd_rule_parts, route_config
@@ -164,6 +171,7 @@ __all__ = [
     "raw_and_edits",
     "reachable",
     "referenced_secrets",
+    "stored_object_rows",
     "stored_qos",
     "strip_extras",
     "strip_secrets",
@@ -174,6 +182,10 @@ __all__ = [
 PROPERTY_SETTINGS = settings(
     deadline=None,
     max_examples=int(os.environ.get("HYPOTHESIS_MAX_EXAMPLES", "100")),
+)
+
+KNOWN_FAILURE_SETTINGS = settings(
+    PROPERTY_SETTINGS, phases=(Phase.explicit, Phase.reuse, Phase.generate)
 )
 
 LAW_MODULES: tuple[str, ...] = ("QOS", "firewall", "deviceSettings")
@@ -452,7 +464,7 @@ def _with_segment_id(index: int, entry: Json) -> Json:
     segment = entry.get("segment") if is_dict(entry) else None
     if not is_dict(entry) or not is_dict(segment):
         return entry
-    if type(segment.get("segmentId")) is int:
+    if entry_segment(entry) is not None:
         return entry
     return {**entry, "segment": {**segment, "segmentId": index}}
 
@@ -465,9 +477,9 @@ def _with_segment_ids(raw: Json) -> Json:
 
 
 def _raw_and_edit(
-    root: Object, rng: Chooser, max_depth: int, layer: Layer | None
+    root: Object, rng: Chooser, max_depth: int, layer: Layer | None, profile: Value
 ) -> tuple[Json, Json]:
-    raw = drawn(root, rng, max_depth=max_depth, layer=layer)
+    raw = drawn(root, rng, max_depth=max_depth, layer=layer, profile=profile)
     if any(root is held for held in _SEGMENT_ROOTS):
         raw = _with_segment_ids(raw)
     changed = _shared_segments(root, edit(root, strip_extras(raw), rng), layer)
@@ -475,10 +487,14 @@ def _raw_and_edit(
 
 
 def raw_and_edits(
-    root: Object, *, max_depth: int = 6, layer: Layer | None = None
+    root: Object,
+    *,
+    max_depth: int = 6,
+    layer: Layer | None = None,
+    profile: Value = ABSENT,
 ) -> st.SearchStrategy[tuple[Json, Json]]:
     return st.randoms(use_true_random=False).map(
-        lambda rng: _raw_and_edit(root, rng, max_depth, layer)
+        lambda rng: _raw_and_edit(root, rng, max_depth, layer, profile)
     )
 
 
@@ -580,6 +596,29 @@ def _one_family(
     return result
 
 
+def _handed_back(
+    value: dict[str, Json], node: Object, group: Group, held: dict[str, Json]
+) -> dict[str, Json]:
+    members = [node.field(attr) for attr in group.members]
+    gone = any(
+        layers.is_local(m, held.get(m.wire, ABSENT))
+        and not layers.is_local(m, value.get(m.wire, ABSENT))
+        for m in members
+    )
+    if not gone:
+        return value
+    result = dict(value)
+    for m in members:
+        if m.wire not in result or not layers.is_local(m, result[m.wire]):
+            continue
+        back = layers.inherit(m, result[m.wire], ABSENT)
+        if isinstance(back, Absent):
+            del result[m.wire]
+        else:
+            result[m.wire] = back
+    return result
+
+
 def _made_local(
     place: Place, scope: Scope, value: dict[str, Json], held: dict[str, Json]
 ) -> dict[str, Json]:
@@ -590,6 +629,7 @@ def _made_local(
     for group in node.groups:
         anchor = node.field(group.anchor)
         if layers.is_local(anchor, anchor.held_value(held)):
+            result = _handed_back(result, node, group, held)
             continue
         members = [node.field(attr) for attr in group.members]
         stated = [
@@ -656,6 +696,28 @@ def referenced_secrets(
     return document
 
 
+def _dead_differs(place: Place, a: Value, b: Value) -> bool:
+    if is_dead(place):
+        return isinstance(a, Absent) != isinstance(b, Absent) or not same_json(
+            cast("Json", a), cast("Json", b)
+        )
+    chosen = place_variant(place, b) if is_dict(b) else None
+    if chosen is None or not isinstance(chosen.node, Object) or not is_dict(b):
+        return False
+    held = a if is_dict(a) else {}
+    return any(
+        _dead_differs(child, held.get(key, ABSENT), b[key])
+        for key, child in object_children(chosen, b)
+    )
+
+
+def _default_changes_dead(child: Place, held: Json, scope: Scope) -> bool:
+    if child.field is None:
+        return False
+    default = default_of(child.field, scope)
+    return not isinstance(default, Absent) and _dead_differs(child, held, default)
+
+
 def _null_removes(named: Field | None, scope: Scope) -> bool:
     return named is not None and layers.null_reads_as(named, scope) == "remove"
 
@@ -680,7 +742,7 @@ class _Reachable:
         if isinstance(node, Object) and is_dict(b):
             was = place_variant(place, a) if is_dict(a) else None
             rebuilt = was is not None and was.node != node
-            return self.object(chosen, ABSENT if rebuilt else a, b)
+            return self.object(chosen, ABSENT if rebuilt else a, b, before=a)
         if isinstance(node, List) and is_list(b):
             return self.items(chosen, a, b)
         if isinstance(node, Map) and is_dict(b):
@@ -691,7 +753,9 @@ class _Reachable:
             }
         return b
 
-    def object(self, chosen: Place, a: Value, b: dict[str, Json]) -> Json:
+    def object(
+        self, chosen: Place, a: Value, b: dict[str, Json], *, before: Value
+    ) -> Json:
         held = a if is_dict(a) else {}
         out: dict[str, Json] = {}
         for key, child in object_children(chosen, b):
@@ -706,6 +770,10 @@ class _Reachable:
             found = self.field(child, held.get(key, ABSENT), b[key])
             if not isinstance(found, Absent):
                 out[key] = found
+        was = before if is_dict(before) else {}
+        for key, child in object_children(chosen, was):
+            if key not in b and _default_changes_dead(child, was[key], self.scope):
+                out[key] = was[key]
         if self.rule == "readded removed":
             for key, child in object_children(chosen, held):
                 if key not in b and is_readded(child, self.scope):
@@ -722,9 +790,26 @@ class _Reachable:
                 if flag.wire in held:
                     out[flag.wire] = held[flag.wire]
         before = held if is_dict(a) else ABSENT
-        return turn_on_flags(node, before, out, self.scope, place=chosen)
+        turned = turn_on_flags(node, before, out, self.scope, place=chosen)
+        if self.scope.layer != "edge":
+            return turned
+        return layers.derived_nested(node, turned, before)
 
     def field(self, child: Place, a: Value, b: Json) -> Value:
+        if choices.declared_deprecated(child, self.scope):
+            return a
+        found = self.chosen(child, a, b)
+        named = child.field
+        if (
+            named is not None
+            and named.annotation(EmptyOmitted) is not None
+            and found == []
+            and a != []
+        ):
+            return ABSENT
+        return found
+
+    def chosen(self, child: Place, a: Value, b: Json) -> Value:
         named = child.field
         if (
             self.rule != "inherited changed"
@@ -788,9 +873,52 @@ def _strings(value: Json) -> Iterator[str]:
 def reachable(
     root: Object, s: Json, t: Json, scope: Scope, rule: _Unreachable | None = None
 ) -> Json:
-    return _Reachable(scope, rule, taken=frozenset(_strings(s))).value(
+    found = _Reachable(scope, rule, taken=frozenset(_strings(s))).value(
         root_place(root), s, t
     )
+    for here in holders(root_place(root)):
+        found = _members_following(here, s, found, scope)
+    return found
+
+
+def _wanted(
+    here: Place, rows: MemberLists, held: Json | None, key: Json, scope: Scope
+) -> Json:
+    if not is_dict(held) or not is_list(groups := held.get(rows.groups.wire)):
+        return None
+    one: list[Json] = [
+        g for g in groups if is_dict(g) and g.get(rows.declared.key) == key
+    ]
+    alone: dict[str, Json] = {**held, rows.groups.wire: one}
+    at = FieldStep(rows.groups.wire)
+    for path, listed, wanted in disagreements(here, alone, ABSENT, scope):
+        if path.steps[len(here.path.steps)] == at:
+            return [listed, wanted]
+    return None
+
+
+def _members_following(here: Place, s: Json, t: Json, scope: Scope) -> Json:
+    keys = tuple(step.wire for step in here.path.steps if isinstance(step, FieldStep))
+    found_held, stored = _at_keys(t, keys), _at_keys(s, keys)
+    if not isinstance(here.node, Object) or not is_dict(found_held):
+        return t
+    held: dict[str, Json] = found_held
+    for rows in memberships(here.node):
+        groups = held.get(rows.groups.wire)
+        if not is_list(groups):
+            continue
+        out: list[Json] = []
+        for group in groups:
+            key = group.get(rows.declared.key) if is_dict(group) else None
+            found = _wanted(here, rows, held, key, scope)
+            if not is_list(found) or found == _wanted(here, rows, stored, key, scope):
+                out.append(group)
+            else:
+                out.append(
+                    {**cast("dict[str, Json]", group), rows.declared.members: found[1]}
+                )
+        held = {**held, rows.groups.wire: out}
+    return _put_at(t, keys, held)
 
 
 def fields_at(root: Object, path: Path) -> list[Field]:
@@ -923,10 +1051,34 @@ def fills_its_layer_defaults(
     return False
 
 
+def takes_over_without_a_profile(
+    root: Object, error: DocumentError, scope: Scope
+) -> bool:
+    return (
+        error.rule == "profile_needed"
+        and scope.layer == "edge"
+        and error.data.get("why") == PROFILE_NEEDED_TO_OVERRIDE
+        and (
+            any(layers.inherits_here(f, scope) for f in fields_at(root, error.path))
+            or _flagged_item(root, error.path)
+        )
+    )
+
+
+def _flagged_item(root: Object, path: Path) -> bool:
+    if not path.steps or not isinstance(path.steps[-1], ItemStep):
+        return False
+    lists = [f.node for f in fields_at(root, Path(path.steps[:-1]))]
+    items = [n.item for n in flat(lists) if isinstance(n, List)]
+    return any(isinstance(n, Object) and layers.flag_fields(n) for n in flat(items))
+
+
 def expected_refusal(
     root: Object, error: DocumentError, s: Json, t: Json, scope: Scope
 ) -> bool:
     last = error.path.steps[-1] if error.path.steps else None
+    if takes_over_without_a_profile(root, error, scope):
+        return True
     if error.rule == "invalid":
         return error.data.get("type") in _invalid_in(root, s, t, scope)
     if error.rule == "deprecated":
@@ -1151,8 +1303,21 @@ def _expressible(
     return None
 
 
+def _exported(
+    root: Object, value: Json, scope: Scope, rng: Chooser, *, complete: bool
+) -> Json:
+    found = named(root, value, scope)
+    if complete and rng.random() < 0.5:
+        event("complete export")
+        return found
+    assert is_dict(found)
+    return {key: item for key, item in found.items() if key != "_form"}
+
+
 @st.composite
-def patches(draw: st.DrawFn, root: Object, s: Json, scope: Scope) -> Json:
+def patches(
+    draw: st.DrawFn, root: Object, s: Json, scope: Scope, *, complete: bool = True
+) -> Json:
     rng = draw(st.randoms(use_true_random=False))
     stripped = strip_secrets(root, s)
     form = rng.randrange(1, 5)
@@ -1160,10 +1325,10 @@ def patches(draw: st.DrawFn, root: Object, s: Json, scope: Scope) -> Json:
     if form == 1:
         t = own_layer(root, strip_secrets(root, edit(root, stripped, rng)), scope.layer)
         t = kept_addresses(root, stripped, t)
-        return strip_extras(named(root, t, scope))
+        return strip_extras(_exported(root, t, scope, rng, complete=complete))
     found = _expressible(root, stripped, scope, rng)
     if found is None:
-        return named(root, stripped, scope)
+        return _exported(root, stripped, scope, rng, complete=complete)
     doc = found[1]
     if form == 2:
         return doc
@@ -1677,6 +1842,7 @@ def three_way_cases(
     *,
     drifting: bool = True,
     dropping: bool = False,
+    complete: bool = True,
 ) -> ThreeWayCase:
     module = draw(st.sampled_from(LAW_MODULES))
     layer = draw(st.sampled_from(_LAYERS))
@@ -1692,10 +1858,10 @@ def three_way_cases(
     ctx = Context(scope, names=names)
     s = own_layer(root, strip_secrets(root, draw(documents(root, layer))), layer)
     try:
-        before = draw(patches(root, s, scope))
+        before = draw(patches(root, s, scope, complete=complete))
         applied = _stored_read(root, ctx, target(root, before, s, ctx=ctx))
-        patch = draw(patches(root, applied, scope))
-        composed = compose(root, before, patch)
+        patch = draw(patches(root, applied, scope, complete=complete))
+        composed = compose_held(root, (before, patch), ctx=ctx, stored=s).document
     except DocumentError as error:
         event(f"case refused: {error.rule}")
         return reject()
@@ -1850,6 +2016,39 @@ def object_cases(draw: st.DrawFn) -> ObjectCase:
     provider = draw(st.none() | st.sampled_from(ends)) if ends else None
     event(f"provider: {'named' if provider else 'none'}")
     return ObjectCase(stored, cast("Json", document), provider)
+
+
+def _secretless(value: Json) -> Json:
+    if is_dict(value):
+        return {
+            k: _secretless(v)
+            for k, v in value.items()
+            if not (is_dict(v) and "_secret" in v)
+        }
+    if is_list(value):
+        return [_secretless(v) for v in value]
+    return value
+
+
+@st.composite
+def stored_object_rows(
+    draw: st.DrawFn, kinds: tuple[str, ...] = OBJECT_LAW_KINDS
+) -> Json:
+    ids = count(1)
+    rows: dict[str, list[Json]] = {}
+    for kind in kinds:
+        names = _drawn_names(draw, list(_OBJECT_NAMES), 3)
+        rows[kind] = [
+            {
+                "id": (number := next(ids)),
+                "logicalId": f"00000000-0000-4000-8000-{number:012d}",
+                "name": name,
+                "type": OBJECT_KINDS[kind].type_text,
+                "data": _secretless(draw(_object_data(kind))),
+            }
+            for name in names
+        ]
+    return stored_objects(rows)
 
 
 def _section_profile_at(
@@ -2012,7 +2211,7 @@ def composed_edges(draw: st.DrawFn, *, local_ntp: bool | None = None) -> Compose
     )
     global_segment, guest = segment_descriptors(draw(st.randoms()), 1)
     vlan = draw(st.integers(2, 4094))
-    area = draw(st.integers(1, 255))
+    area = draw(st.integers(1, 255) | st.ip_addresses(v=4).map(str))
     local = f"192.0.2.{draw(st.integers(2, 200))}"
     network = {
         "name": "branch",
@@ -2067,6 +2266,12 @@ def composed_edges(draw: st.DrawFn, *, local_ntp: bool | None = None) -> Compose
             "override": True,
             "servers": [{"server": "profile.example"}],
         },
+        "ntpServer": {
+            "override": True,
+            "enabled": False,
+            "authentication": "NONE",
+            "keys": [],
+        },
     }
     edge: dict[str, Any] = {
         "lan": {"interfaces": []},
@@ -2107,6 +2312,7 @@ def composed_edges(draw: st.DrawFn, *, local_ntp: bool | None = None) -> Compose
         local_ntp = draw(st.booleans())
     if local_ntp:
         edge["ntp"] = {**profile["ntp"], "servers": [{"server": "edge.example"}]}
+        edge["ntpServer"] = dict(profile["ntpServer"])
         edge["lan"]["networks"] = [{**network, "name": "branch-local"}]
     rule = {
         "name": "guest",

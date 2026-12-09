@@ -124,3 +124,18 @@ def css_config(*configs: Json) -> Json:
         for name, config in zip("abcdefgh", configs, strict=False)
     ]
     return {"segments": segments}
+
+
+def with_segment(value: Json, **extra: Json) -> Json:
+    assert is_dict(value)
+    segments = cast("list[dict[str, Json]]", value["segments"])
+    return {**value, "segments": [{**segments[0], **extra}, *segments[1:]]}
+
+
+COS_MAPPING: Json = {
+    "transactional": {
+        "high": {"value": 21, "ratelimit": False},
+        "normal": {"value": 7, "ratelimit": False},
+        "low": {"value": 1, "ratelimit": False},
+    }
+}

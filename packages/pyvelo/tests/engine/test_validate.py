@@ -699,6 +699,7 @@ def _bgp_with_hop(hops: str, *, local_ip: str = "10.1.1.1") -> dict[str, Json]:
             {
                 "segment": descriptor(GLOBAL),
                 "bgp": {
+                    "enabled": True,
                     "neighbors": [
                         {
                             "neighborIp": "10.0.0.1",
@@ -706,7 +707,7 @@ def _bgp_with_hop(hops: str, *, local_ip: str = "10.1.1.1") -> dict[str, Json]:
                             "localIP": local_ip,
                             "maxHop": hops,
                         }
-                    ]
+                    ],
                 },
             }
         )
@@ -784,6 +785,7 @@ BROKEN: Final[Json] = {
         {
             "segment": descriptor(GLOBAL),
             "bgp": {
+                "enabled": True,
                 "neighbors": [
                     {
                         "neighborIp": "10.0.0.1",
@@ -791,7 +793,7 @@ BROKEN: Final[Json] = {
                         "localIP": "10.1.1.1",
                         "maxHop": "--2",
                     }
-                ]
+                ],
             },
         }
     ],

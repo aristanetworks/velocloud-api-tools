@@ -254,6 +254,16 @@ def test_a_removed_field_with_a_default_writes_the_default() -> None:
     assert doc == {"qoe": {"video": default_of(qoe.field("video"), PROFILE_QOS)}}
 
 
+def test_a_new_edge_radio_copy_is_written_whole() -> None:
+    radio = default_of(
+        DEVICE.field("radio_settings"), Scope("profile", "deviceSettings")
+    )
+    assert is_dict(radio)
+    copy: Json = {**radio, "country": "US"}
+    edge = Scope("edge", "deviceSettings")
+    assert written(DEVICE, {}, {"radioSettings": copy}, edge) == {"radioSettings": copy}
+
+
 def test_a_required_secret_placeholder_lets_a_wireless_interface_be_added() -> None:
     root, scope = (
         schema_of(MODULE_ROOTS["deviceSettings"]),
@@ -537,7 +547,8 @@ def test_c9_turning_on_atp_on_an_inheriting_edge_firewall_reads_back() -> None:
         "maliciousIpFilteringEnabled": False,
     }
     doc = document(root, diff(root, s, t, scope), s, scope)
-    assert diff(root, t, target(root, doc, s, ctx=Context(scope)), scope) == ()
+    ctx = Context(scope, profile={})
+    assert diff(root, t, target(root, doc, s, ctx=ctx), scope) == ()
 
 
 def test_c9_a_secret_edit_turns_on_no_hidden_marker_the_case_cannot_state() -> None:

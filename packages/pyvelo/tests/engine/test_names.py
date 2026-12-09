@@ -8,7 +8,7 @@ from pyvelo.client.models.configuration.device_settings.segment import VpnHub
 from pyvelo.client.models.configuration.firewall.segment import FirewallSegment
 from pyvelo.config.resolver import ResolverRegistry
 from pyvelo.core.enums import NetworkSegmentType
-from pyvelo.core.identity import HubIdentity, SegmentIdentity
+from pyvelo.core.identity import ApplicationIdentity, HubIdentity, SegmentIdentity
 from pyvelo.engine.json import Json
 from pyvelo.engine.names import (
     NameLookup,
@@ -22,6 +22,8 @@ from pyvelo.engine.names import (
 )
 from pyvelo.engine.schema import schema_of
 from ui_bases import ui_profile
+
+from .generate import KNOWN_APPLICATION_IDS
 
 SEGMENT = schema_of(SegmentMetadata)
 HUB = schema_of(VpnHub)
@@ -117,6 +119,19 @@ def _base_segments() -> list[SegmentIdentity]:
 
 
 LOOKUP = StubLookup(GLOBAL, GUEST, HUB_ONE, *_base_segments())
+LAW_NAMES = StubLookup(
+    GLOBAL,
+    GUEST,
+    HUB_ONE,
+    *_base_segments(),
+    ApplicationIdentity("Skype", KNOWN_APPLICATION_IDS[0]),
+    ApplicationIdentity("Zoom", KNOWN_APPLICATION_IDS[1]),
+    tables={
+        SegmentIdentity: StubTable(),
+        HubIdentity: StubTable(),
+        ApplicationIdentity: StubTable(),
+    },
+)
 UNLOADED = StubLookup(
     GLOBAL,
     GUEST,

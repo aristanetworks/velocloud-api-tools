@@ -1,8 +1,19 @@
 """The firewall's network protection settings: TCP, ICMP and IP based attack checks."""
 
+from typing import TYPE_CHECKING, Annotated, cast
+
 from pydantic import Field
 
+from pyvelo.client.models.configuration.profile_segments import module_template_value
 from pyvelo.core import VcoModel
+from pyvelo.engine import annotations as rules
+
+if TYPE_CHECKING:
+    from pyvelo.engine.json import Json
+
+_TEMPLATE = cast(
+    "dict[str, Json]", module_template_value("firewall", "networkProtectionSettings")
+)
 
 
 class TcpBasedAttacks(VcoModel):
@@ -12,7 +23,7 @@ class TcpBasedAttacks(VcoModel):
 
 
 class IcmpBasedAttacks(VcoModel):
-    enable_ping_of_death: bool = False
+    enable_ping_of_death: bool = True
     enable_fragment: bool = False
 
 
@@ -28,13 +39,19 @@ class NetworkProtectionSettings(VcoModel):
     detection_time: int = 10
 
     tcp_based_attacks_enabled: bool = False
-    tcp_based_attacks: TcpBasedAttacks = Field(default_factory=TcpBasedAttacks)
+    tcp_based_attacks: Annotated[
+        TcpBasedAttacks, rules.Default(_TEMPLATE["tcpBasedAttacks"])
+    ] = Field(default_factory=TcpBasedAttacks)
 
     icmp_based_attacks_enabled: bool = False
-    icmp_based_attacks: IcmpBasedAttacks = Field(default_factory=IcmpBasedAttacks)
+    icmp_based_attacks: Annotated[
+        IcmpBasedAttacks, rules.Default(_TEMPLATE["icmpBasedAttacks"])
+    ] = Field(default_factory=IcmpBasedAttacks)
 
     ip_based_attacks_enabled: bool = False
-    ip_based_attacks: IpBasedAttacks = Field(default_factory=IpBasedAttacks)
+    ip_based_attacks: Annotated[
+        IpBasedAttacks, rules.Default(_TEMPLATE["ipBasedAttacks"])
+    ] = Field(default_factory=IpBasedAttacks)
 
     tcp_half_open_threshold_enabled: bool = False
 

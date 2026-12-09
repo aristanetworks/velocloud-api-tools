@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 import difflib
+import ipaddress
 from dataclasses import KW_ONLY, dataclass, field
 from enum import Enum, StrEnum
 from types import UnionType
@@ -39,12 +40,12 @@ from pydantic import (
     ValidationError,
     ValidationInfo,
 )
+from pydantic_core import CoreSchema, core_schema
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from pydantic.fields import FieldInfo
-    from pydantic_core import CoreSchema
 
 
 class ConfigContext(StrEnum):
@@ -368,6 +369,29 @@ else:
             return carrier(Kind.PROFILE_ONLY, item)
 
 
+def _dotted_quad(text: str) -> str:
+    try:
+        _ = ipaddress.IPv4Address(text)
+    except ValueError:
+        raise ValueError("not four dotted numbers from 0 to 255") from None
+    return text
+
+
+class DottedQuad(str):
+    """Text of four dotted decimal numbers from 0 to 255, such as ``0.0.0.1``."""
+
+    __slots__: ClassVar[tuple[str, ...]] = ()
+
+    @classmethod
+    def __get_pydantic_core_schema__(
+        cls, source_type: Any, handler: GetCoreSchemaHandler
+    ) -> CoreSchema:
+        """Validate text as a dotted quad and hold it as plain text."""
+        return core_schema.no_info_after_validator_function(
+            _dotted_quad, core_schema.str_schema()
+        )
+
+
 class OptionalPath(str):
     """A key path that reads as ``None`` in the key of an item that lacks it."""
 
@@ -475,15 +499,26 @@ class Resolvable[IdentityT]:
     marker is built: it must read exactly one field of *identity_type* and
     return it, as in ``lambda i: i.segment_id``. That field's name is kept as
     ``attribute``. ``apply_vco_markers`` then refuses, at class creation, a
-    field whose type cannot hold what the accessor returns.
+    field whose type cannot hold what the accessor returns. *exported_by_name*
+    makes an export write the identity's name where it reads back to the ID.
     """
 
-    __slots__: ClassVar[tuple[str, ...]] = ("accessor", "attribute", "identity_type")
+    __slots__: ClassVar[tuple[str, ...]] = (
+        "accessor",
+        "attribute",
+        "exported_by_name",
+        "identity_type",
+    )
 
     def __init__(
-        self, identity_type: type[IdentityT], accessor: Callable[[IdentityT], object]
+        self,
+        identity_type: type[IdentityT],
+        accessor: Callable[[IdentityT], object],
+        *,
+        exported_by_name: bool = False,
     ) -> None:
         """Probe *accessor* for the one field it reads, kept as ``attribute``."""
+        self.exported_by_name: bool = exported_by_name
         self.identity_type: type[IdentityT] = identity_type
         self.accessor: Callable[[IdentityT], object] = accessor
         self.attribute: str = _probe_accessor(identity_type, accessor)
@@ -817,6 +852,7 @@ class _ProcessedResolvable:
     identity_type: type[object]
     accessor: Callable[[Any], object]
     attribute: str
+    exported_by_name: bool = False
 
 
 @dataclass(frozen=True)
@@ -1052,6 +1088,7 @@ def _process_identity_marker(
                 identity_type=resolvable.identity_type,
                 accessor=resolvable.accessor,
                 attribute=resolvable.attribute,
+                exported_by_name=resolvable.exported_by_name,
             )
         )
         already.add(_ProcessedResolvable)

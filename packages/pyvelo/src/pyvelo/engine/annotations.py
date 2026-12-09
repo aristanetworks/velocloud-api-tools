@@ -1,4 +1,4 @@
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from ipaddress import IPv6Address, IPv6Interface
 from typing import Literal
@@ -14,6 +14,18 @@ type Role = Literal["hub", "bridge", "backhaul"]
 class Default:
     json: Json
     layers: tuple[LayerName, ...] | None = None
+
+
+def declared_default(annotations: Iterable[object], layer: LayerName | None) -> Value:
+    """The Default *annotations* declare for *layer*, else their layer-free one."""
+    found = tuple(a for a in annotations if isinstance(a, Default))
+    for default in found:
+        if default.layers is not None and layer in default.layers:
+            return default.json
+    for default in found:
+        if default.layers is None:
+            return default.json
+    return ABSENT
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,6 +44,7 @@ class Equivalent:
     name: str
     canon: Callable[[Json], Json] = field(compare=False)
     sent_as_stated: bool = False
+    shown: Callable[[Json], Json] | None = field(default=None, compare=False)
 
 
 def ipv6_text(value: Json) -> Json:
@@ -134,6 +147,7 @@ type LayerKind = Literal[
 class Presence:
     null_inherits: bool = False
     inherit_on_owned_omission: bool = False
+    copies_default: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,14 +156,46 @@ class Flag:
     presence_wins: bool = False
     inherit_as: Json | None = None
     absent_local: bool = False
+    inherit_removes: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ProfileItemsReturn:
+    """A profile item missing from the edge's list comes back at the next change."""
+
+    moved_to: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ProfileRefreshes:
+    """The VCO copies the profile item's value into its edge item at every change."""
+
+
+@dataclass(frozen=True, slots=True)
+class EmptyOmitted:
+    """An edge list left empty is written absent, as the UI saves it."""
+
+
+@dataclass(frozen=True, slots=True)
+class KeepBy:
+    """Paths an inheriting item keeps, chosen by its profile copy's value at *at*."""
+
+    at: str
+    clears: tuple[str, ...]
+    kinds: tuple[tuple[Json, tuple[str, ...]], ...]
+    within: str | None = None
+    missing: Json = None
 
 
 @dataclass(frozen=True, slots=True)
 class LayerFlag:
     shown: bool
     keep: tuple[str, ...] = ()
+    keep_by: tuple[KeepBy, ...] = ()
     inherits: tuple[str, ...] | None = None
     drop_without: str | None = None
+    inherit_form: tuple[str, ...] | None = None
+    derived_off_by: str | None = None
 
 
 type Encoding = Presence | Flag
@@ -166,6 +212,11 @@ def declared_layer_kind(marker: object) -> Literal["flag"] | LayerKind | None:
     if isinstance(marker, LayerFlag):
         return "flag"
     return marker.kind if isinstance(marker, Layering) else None
+
+
+@dataclass(frozen=True, slots=True)
+class CopiedToEdge:
+    """The UI copies this profile-only value into the edge on every edge save."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -232,6 +283,7 @@ class UsedOnlyWhen:
     unless: tuple[Json, ...] = ()
     required: bool = False
     above: int = 0
+    section: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -245,6 +297,19 @@ class Related:
     fields: tuple[str, ...]
     factor: int = 1
     none: tuple[Json, ...] = ()
+    why: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Membership:
+    """Each item's *members* names the rows of list *of* whose *by* holds its *key*."""
+
+    members: str
+    key: str
+    of: str
+    named_by: str
+    by: str
+    layer: LayerName = "edge"
 
 
 @dataclass(frozen=True, slots=True)
@@ -306,6 +371,7 @@ class AlsoChanges:
 class Names:
     identity: type
     attribute: str | None
+    exported_by_name: bool = False
 
 
 type Annotation = (
@@ -327,7 +393,11 @@ type Annotation = (
     | Generated
     | BelongsTo
     | AddedHolds
+    | ProfileItemsReturn
+    | EmptyOmitted
+    | ProfileRefreshes
     | Layering
+    | CopiedToEdge
     | Member
     | Resolve
     | FixedList
@@ -337,6 +407,7 @@ type Annotation = (
     | UsedOnlyWhen
     | OnlyOnGlobalSegment
     | Related
+    | Membership
     | Unique
     | RefRow
     | HubRole
@@ -366,7 +437,11 @@ OWNERS: Mapping[type, str] = {
     Generated: "pyvelo.engine.reading",
     BelongsTo: "pyvelo.engine.reading",
     AddedHolds: "pyvelo.engine.reading",
+    ProfileItemsReturn: "pyvelo.engine.reading",
+    EmptyOmitted: "pyvelo.engine.normalize",
+    ProfileRefreshes: "pyvelo.engine.reading",
     Layering: "pyvelo.engine.layers",
+    CopiedToEdge: "pyvelo.engine.layers",
     Member: "pyvelo.engine.layers",
     Resolve: "pyvelo.engine.layers",
     FixedList: "pyvelo.engine.validate",
@@ -376,6 +451,7 @@ OWNERS: Mapping[type, str] = {
     UsedOnlyWhen: "pyvelo.engine.validate",
     OnlyOnGlobalSegment: "pyvelo.engine.validate",
     Related: "pyvelo.engine.validate",
+    Membership: "pyvelo.engine.validate",
     Unique: "pyvelo.engine.validate",
     RefRow: "pyvelo.engine.derive",
     HubRole: "pyvelo.engine.roles",

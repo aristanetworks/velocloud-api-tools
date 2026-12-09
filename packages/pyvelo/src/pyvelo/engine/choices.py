@@ -327,6 +327,12 @@ def _option_at(
     return None if option is None or option.under != under else (table, option)
 
 
+def declared_deprecated(place: Place, scope: Scope | None) -> bool:
+    """Whether *place* is a field a choice table declares a deprecated form at."""
+    found = _within(place, scope)
+    return found is not None and any(e.at == found[1] for e in found[0].deprecated)
+
+
 def has_table(place: Place, scope: Scope | None) -> bool:
     return _table(place, scope) is not None
 
@@ -590,14 +596,20 @@ def _contains(look: _Look, stored: Value, patch: Json) -> bool:
     return is_dict(stored) and look.agrees(look.place, stored, patch)
 
 
+def _forms(row: Row) -> Iterator[Json]:
+    """A row's sets, then each older form of them."""
+    yield row.sets
+    for over in row.holds:
+        yield _merged(row.sets, over)
+
+
 def _holds(look: _Look, stored: Value, row: Row, *, older: bool) -> bool:
-    if _contains(look, stored, row.sets) and not any(
+    forms = _forms(row)
+    if _contains(look, stored, next(forms)) and not any(
         _gone(look.at(stored, steps)) for steps, _ in _leaves(row.fills)
     ):
         return True
-    return older and any(
-        _contains(look, stored, _merged(row.sets, over)) for over in row.holds
-    )
+    return older and any(_contains(look, stored, form) for form in forms)
 
 
 def _nested(steps: Steps, value: Json) -> Json:
@@ -684,22 +696,32 @@ def _formatted(value: Json, bound: Bound) -> Json:
     return value
 
 
-def bound_row(option: Option, bound: Bound) -> Row:
-    """The row of a choice bound to the target it names, in the rule's family."""
-    common, kind = cast("Row", option.common), option.values[bound.kind]
-    marked = _merged(common.sets, option.by_family.get(bound.family, {}))
+def _over_common(option: Option, kind: str, family: str | None) -> Row:
+    common, row = cast("Row", option.common), option.values[kind]
+    marked = _merged(common.sets, option.by_family.get(family or "", {}))
     return Row(
-        _formatted(_merged(marked, kind.sets), bound),
-        _merged(common.fills, kind.fills),
-        tuple(_formatted(over, bound) for over in kind.holds),
+        _merged(marked, row.sets),
+        _merged(common.fills, row.fills),
+        row.holds,
         {},
         (),
         tuple(
-            (steps, _formatted(_merged(value, dict(kind.whole).get(steps, {})), bound))
+            (steps, _merged(value, dict(row.whole).get(steps, {})))
             for steps, value in common.whole
         ),
         common.entry,
-        family=kind.family,
+        family=row.family,
+    )
+
+
+def bound_row(option: Option, bound: Bound) -> Row:
+    """The row of a choice bound to the target it names, in the rule's family."""
+    row = _over_common(option, bound.kind, bound.family)
+    return replace(
+        row,
+        sets=_formatted(row.sets, bound),
+        holds=tuple(_formatted(over, bound) for over in row.holds),
+        whole=tuple((steps, _formatted(value, bound)) for steps, value in row.whole),
     )
 
 
@@ -789,6 +811,53 @@ def kinds(place: Place, scope: Scope | None, choice: str) -> Mapping[str, str]:
     table = _table(place, scope)
     option = None if table is None else table.spelled(choice)
     return {} if option is None else option.kinds
+
+
+def _stated(patch: Json, steps: Steps) -> Value:
+    for step in steps:
+        if not is_dict(patch) or step not in patch:
+            return ABSENT
+        patch = patch[step]
+    return patch
+
+
+def gives(rules: Declared, choice: str, value: str, at: str) -> Value:
+    """What a choice value's row, over its option's common row, puts at a place."""
+    found = next(
+        (d for d in TABLE if (d.module, d.place) == (rules.module, rules.place)), None
+    )
+    option = None if found is None else loaded(found.file).spelled(choice)
+    if option is None or value not in option.values:
+        return ABSENT
+    row = (
+        option.values[value]
+        if option.common is None
+        else _over_common(option, value, None)
+    )
+    return _stated(_merged(row.sets, row.entry), _steps(at))
+
+
+def accepts(place: Place, scope: Scope | None, stored: Value, at: str) -> bool:
+    """Whether a held row, or an older form of it, states the value stored there."""
+    table = _table(place, scope)
+    if table is None or not isinstance(place.node, Object):
+        return False
+    look, steps = _Look(place, scope or Scope()), _steps(at)
+    found = held(place, scope, stored)
+    for option in table.options:
+        name = found.get(option.name)
+        if option.common is not None:
+            value = held_kind(place, scope, stored, option.name)
+        else:
+            value = next(iter(name)) if is_dict(name) else name
+        row = option.values.get(value) if isinstance(value, str) else None
+        if row is not None and any(
+            not isinstance(_stated(form, steps), Absent)
+            and _contains(look, stored, form)
+            for form in _forms(row)
+        ):
+            return True
+    return False
 
 
 def _at(statement: Statement, steps: Steps) -> Statement | None:
@@ -1140,7 +1209,7 @@ def expand(  # noqa: PLR0913, PLR0917 (the place, the choices, the document, wha
         if pick is None:
             continue
         expanding.checked(pick)
-        same = not restate and same_json(now.get(option.name, ABSENT), pick.stated)
+        same = not restate and _keeps(now, option.name, pick.stated)
         found = expanding.picked_row(pick, resolve, same=same)
         if found is None:
             continue
@@ -1417,6 +1486,7 @@ class Giving:
     picks: Mapping[str, Json]
     omit: tuple[Steps, ...]
     under: Mapping[str, Steps] = field(default_factory=dict[str, Steps])
+    keeps: tuple[Steps, ...] = ()
 
 
 NOTHING: Final = Giving({}, ())
@@ -1475,18 +1545,86 @@ def _giving(
         {name: value for name, (value, _) in given.items()},
         tuple(steps for _, omit in given.values() for steps in omit),
         {n: o.under for n in given if (o := cast("Option", table.spelled(n))).under},
+        _needed_fields(table, given, obj, body),
     )
 
 
-def exported(place: Place, scope: Scope | None, stored: Value) -> Giving:
+def _needed_fields(
+    table: Table, given: Mapping[str, object], obj: Object, body: Value
+) -> tuple[Steps, ...]:
+    """The fields a given choice needs that no given choice states, as held."""
+    keeps: list[Steps] = []
+    for name in given:
+        needs = cast("Option", table.spelled(name)).needs
+        if needs is None or needs.choice in given:
+            continue
+        for each in needs.alternatives:
+            if _requires(Needs(needs.choice, (each,)), _unplanned, obj, body):
+                keeps.extend(c.at for c in each)
+                break
+    return tuple(keeps)
+
+
+def exported(
+    place: Place, scope: Scope | None, stored: Value, start: Value | None = None
+) -> Giving:
     obj = cast("Object", place.node)
+    found = held(place, scope, stored)
+    if start is not None:
+        found = {
+            name: value
+            for name, value in found.items()
+            if _reads_back(place, scope, (start, stored), name, value)
+        }
     return _giving(
         place,
         scope,
         stored,
-        ({}, held(place, scope, stored)),
+        ({}, found),
         lambda steps, fill: _is(held_at(obj, stored, steps), fill),
     )
+
+
+def _keeps(now: Mapping[str, Json], name: str, stated: Json) -> bool:
+    """Whether a stated choice keeps the stored item: it holds a form of the choice."""
+    return same_json(now.get(name, ABSENT), stated)
+
+
+def _reads_back(
+    place: Place,
+    scope: Scope | None,
+    items: tuple[Value, Value],
+    name: str,
+    value: Json,
+) -> bool:
+    """Whether a held choice, read over the start, gives what the item leaves out."""
+    start, item = items
+    table = cast("Table", _table(place, scope))
+    option = cast("Option", table.spelled(name))
+    look = _Look(place, scope or Scope())
+    keeps = _keeps(held(place, scope, start), name, value)
+    if not keeps and not same_json(
+        held(place, scope, item, older=False).get(name, ABSENT), value
+    ):
+        return False
+    family = _family(look, table, item)
+    if keeps and any(
+        not _same_at(look.at(start, steps), look.at(item, steps))
+        for steps in _set_steps(option, value, family)
+    ):
+        return False
+    return all(
+        not _is(held_at(look.obj, item, steps), fill)
+        or _is(held_at(look.obj, start, steps), fill)
+        or (not keeps and _gone(held_at(look.obj, start, steps)))
+        for steps, fill in _leaves(_fills(option, value))
+    )
+
+
+def _same_at(one: Value, other: Value) -> bool:
+    if isinstance(one, Absent) or isinstance(other, Absent):
+        return isinstance(one, Absent) and isinstance(other, Absent)
+    return same_json(one, other)
 
 
 def written(place: Place, scope: Scope | None, before: Value, after: Json) -> Giving:

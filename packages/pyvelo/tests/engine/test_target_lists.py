@@ -135,7 +135,7 @@ def _composite_list() -> tuple[Object, Field, Object, tuple[Field, ...]]:
     raise AssertionError
 
 
-def _object_map() -> tuple[Object, Field, Object]:
+def object_map() -> tuple[Object, Field, Object]:
     return next(
         (schema_of(cls), field, field.node.value)
         for cls in reachable_classes(tuple(MODULE_ROOTS.values()))
@@ -344,6 +344,23 @@ def test_a_delete_of_nothing_from_a_list_stored_as_null_leaves_it_null() -> None
     assert plan_edits(root, stored, reading, scope) == ()
 
 
+@pytest.mark.parametrize(
+    "profile",
+    [{}, {"routedInterfaces": []}, {"routedInterfaces": [{"name": "GE3"}]}],
+    ids=["no list", "empty", "rows"],
+)
+def test_a_delete_of_nothing_from_a_null_list_leaves_it_null_whatever_the_profile(
+    profile: Json,
+) -> None:
+    root, scope = schema_of(DeviceSettingsData), Scope("edge", "deviceSettings")
+    stored: Json = {"routedInterfaces": None}
+    document: Json = {"routed_interfaces": {"x": {"_op": "delete"}}}
+    reading = read(root, document, stored, ctx=Context(scope, profile=profile))
+    assert reading.value == stored
+    assert [n.rule for n in reading.notes] == ["nothing_to_delete"]
+    assert plan_edits(root, stored, reading, scope) == ()
+
+
 def test_a_position_selector_is_not_idempotent() -> None:
     reading = read_document(QOS, nest(RULES, {"#0": {}}), qos(rule("Web")))
     assert [n.rule for n in reading.notes] == ["not_idempotent"]
@@ -500,7 +517,7 @@ def test_a_new_item_gets_a_new_id() -> None:
 
 
 def test_a_map_entry_is_added_and_deleted() -> None:
-    root, field, _ = _object_map()
+    root, field, _ = object_map()
     entry: Json = {"cidrIp": "10.0.0.1"}
     stored: Json = {field.wire: {"a": entry}}
     doc = {field.wire: {"b": {"_op": "add", **entry}, "a": {"_op": "delete"}}}
@@ -620,7 +637,7 @@ def test_a_list_value_reads_under_the_list_variant_its_items_fit() -> None:
     }
     stored: Json = {"segments": [{"segment": {"segmentId": 0, "name": "g"}}]}
     doc: Json = {"segments": {"g": {"css": {"sites": [site]}}}}
-    reading = read_document(root, doc, stored, ctx=Context(scope))
+    reading = read_document(root, doc, stored, ctx=Context(scope, profile=stored))
     value = cast("dict[str, Any]", reading.value)
     assert value["segments"][0]["css"]["sites"] == [site]
 
@@ -640,7 +657,8 @@ def test_an_item_change_reads_under_the_list_variant_the_stored_items_fit() -> N
         "secondaryAddressing": addressing,
     }
     segment: Json = {"segment": {"segmentId": 0, "name": "g"}}
-    stored: Json = {"segments": [{**segment, "css": {"sites": [{"data": data}]}}]}
+    css: Json = {"override": True, "sites": [{"data": data}]}
+    stored: Json = {"segments": [{**segment, "css": css}]}
     doc: Json = {"segments": {"g": {"css": {"sites": {"#0": {"data": data}}}}}}
     reading = read_document(root, doc, stored, ctx=Context(scope))
     assert same_json(reading.value, stored)
@@ -1019,7 +1037,7 @@ def test_a_replace_equal_to_the_stored_rule_plans_nothing() -> None:
 
 
 def test_a_replaced_map_entry_is_its_new_body() -> None:
-    root, field, _ = _object_map()
+    root, field, _ = object_map()
     stored: Json = {field.wire: {"a": {"cidrIp": "10.0.0.1", "description": "d"}}}
     doc = {field.wire: {"a": {"_op": "replace", "cidrIp": "10.0.0.2"}}}
     assert target(root, doc, stored) == {field.wire: {"a": {"cidrIp": "10.0.0.2"}}}

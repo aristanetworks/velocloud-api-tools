@@ -50,6 +50,7 @@ from pyvelo.client.models.configuration.device_settings import (
     NetflowCollector,
     NetflowCollectorFilter,
     RoutedInterfaceAddressingV6,
+    RoutedInterfaceDhcpServer,
     SegmentVpn,
 )
 from pyvelo.client.models.configuration.device_settings.lan import (
@@ -115,6 +116,7 @@ from pyvelo.engine.annotations import (
     AlsoChanges,
     Annotation,
     Check,
+    CopiedToEdge,
     Default,
     DerivedFrom,
     FixedList,
@@ -130,6 +132,7 @@ from pyvelo.engine.annotations import (
     NewItemId,
     NoDefault,
     OwnOrder,
+    Presence,
     Provides,
     RefersTo,
     RefRow,
@@ -139,8 +142,9 @@ from pyvelo.engine.annotations import (
     SegmentBinding,
     ServerOwned,
     SharedAcross,
+    declared_default,
 )
-from pyvelo.engine.json import ABSENT, Value
+from pyvelo.engine.json import ABSENT, Value, is_dict
 from pyvelo.engine.order import components
 
 
@@ -250,9 +254,17 @@ class Field:
     required: bool
     nullable: bool
     annotations: tuple[Annotation, ...]
+    _found: dict[type, object] = dataclasses.field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
 
     def annotation[A](self, kind: type[A]) -> A | None:
-        return next((a for a in self.annotations if isinstance(a, kind)), None)
+        found = self._found
+        if kind not in found:
+            found[kind] = next(
+                (a for a in self.annotations if isinstance(a, kind)), None
+            )
+        return cast("A | None", found[kind])
 
     def held_key(self, value: Mapping[str, object]) -> str | None:
         return next((k for k in (self.wire, *self.keys) if k in value), None)
@@ -275,10 +287,12 @@ class Object(_Item):
 
     @functools.cached_property
     def fields(self) -> tuple[Field, ...]:
-        return tuple(
+        found = tuple(
             _read_field(self.cls, attr, fi)
             for attr, fi in self.cls.model_fields.items()
         )
+        _check_inherit_forms(f"{self.cls.__module__}.{self.cls.__qualname__}", found)
+        return found
 
     @functools.cached_property
     def groups(self) -> tuple[Group, ...]:
@@ -619,6 +633,10 @@ ENGINE_CHECKS: Mapping[tuple[type[BaseModel], str], tuple[Check, ...]] = (
                     ((LanWiredInterface, "vlan_ids"), checks.access_port_one_vlan),
                     ((SegmentCss, "enabled"), checks.css_enabled_needs_provider),
                     (
+                        (RoutedInterfaceDhcpServer, "enabled"),
+                        checks.dhcp_server_enabled_needs_pool,
+                    ),
+                    (
                         (DeviceSettingsData, "segments"),
                         checks.radius_needs_global_authentication,
                     ),
@@ -663,6 +681,14 @@ ENGINE_CHECKS: Mapping[tuple[type[BaseModel], str], tuple[Check, ...]] = (
                     checks.edge_direct_off_with_providers,
                     holder=True,
                     layer="profile",
+                ),
+            ),
+            (DeviceSegment, "edge_direct"): (
+                Check(
+                    checks.edge_direct_bgp_needs_segment_bgp.__name__,
+                    checks.edge_direct_bgp_needs_segment_bgp,
+                    holder=True,
+                    layer="edge",
                 ),
             ),
             (DeviceSettingsData, "models"): tuple(
@@ -777,6 +803,13 @@ def _layering(
         raise SchemaError(
             f"{where}: an encoding is declared for an inheritable field and only there"
         )
+    flag = layering.encoding
+    if isinstance(flag, Flag) and flag.presence_wins and flag.inherit_removes:
+        raise SchemaError(
+            f"{where}: a Flag declares both presence_wins (a present copy runs "
+            "whatever its flag says) and inherit_removes (the flag selects); "
+            "declare one"
+        )
     return layering
 
 
@@ -850,7 +883,10 @@ _MARKER_READERS: tuple[_Reader, ...] = (
         lambda m: RefRow(m.default, row_only=True, match_item=m.match_item),
     ),
     _marker(markers.get_hub_role, lambda m: ENGINE_HUB_ROLES[m.role]),
-    _marker(markers.get_resolvable, lambda m: Names(m.identity_type, m.attribute)),
+    _marker(
+        markers.get_resolvable,
+        lambda m: Names(m.identity_type, m.attribute, m.exported_by_name),
+    ),
     _marker(markers.get_name_of, lambda m: Names(m, None)),
 )
 
@@ -883,6 +919,69 @@ def _check_derived(
             raise SchemaError(f"{where}: DerivedFrom names no field of it: {unknown}")
 
 
+def _inherit_form(field: Field) -> tuple[str, ...]:
+    flag = field.annotation(LayerFlag)
+    return () if flag is None or flag.inherit_form is None else flag.inherit_form
+
+
+def _names_a_flag(fields: tuple[Field, ...], wires: list[str]) -> bool:
+    head, *rest = wires
+    field = next((f for f in fields if f.wire == head), None)
+    if field is None:
+        return False
+    if not rest:
+        node = field.node
+        return isinstance(node, Scalar) and node.types == (bool,)
+    return isinstance(field.node, Object) and _names_a_flag(field.node.fields, rest)
+
+
+def _declares_form(cls: type[BaseModel]) -> bool:
+    return any(
+        isinstance(m, LayerFlag) and m.inherit_form is not None
+        for fi in cls.model_fields.values()
+        for m in fi.metadata
+    )
+
+
+def _check_inherit_forms(where: str, fields: tuple[Field, ...]) -> None:
+    for field in fields:
+        named = [
+            d for d in _inherit_form(field) if not _names_a_flag(fields, d.split("."))
+        ]
+        if named:
+            raise SchemaError(
+                f"{where}.{field.attr}: inherit_form names no flag: {named}"
+            )
+        objects = (
+            field.node.variants if isinstance(field.node, Union) else (field.node,)
+        )
+        if any(isinstance(obj, Object) and _declares_form(obj.cls) for obj in objects):
+            raise SchemaError(
+                f"{where}.{field.attr}: inherit_form on an object that is not a list"
+                " item"
+            )
+
+
+def _check_copied(where: str, found: tuple[Annotation, ...]) -> None:
+    copied = any(isinstance(a, CopiedToEdge) for a in found)
+    if copied and Layering("profile_only") not in found:
+        raise SchemaError(f"{where}: CopiedToEdge on a field that is not profile_only")
+
+
+def _check_copies_default(where: str, found: tuple[Annotation, ...]) -> None:
+    copies = any(
+        isinstance(a, Layering)
+        and isinstance(a.encoding, Presence)
+        and a.encoding.copies_default
+        for a in found
+    )
+    if copies and not is_dict(declared_default(found, "profile")):
+        raise SchemaError(
+            f"{where}: an edge copy built from its Default declares no object Default"
+            " on the profile layer"
+        )
+
+
 def _overlap(a: Default, b: Default) -> bool:
     return a.layers is None or b.layers is None or bool(set(a.layers) & set(b.layers))
 
@@ -894,7 +993,7 @@ def _check_defaults(where: str, written: list[Annotation]) -> None:
     flags = [m for m in written if isinstance(m, LayerFlag)]
     if defaults and flags:
         raise SchemaError(f"{where}: Default on a LayerFlag field")
-    if any(f.keep and f.inherits for f in flags):
+    if any((f.keep or f.keep_by) and f.inherits for f in flags):
         raise SchemaError(f"{where}: LayerFlag with both keep and inherits")
     for n, first in enumerate(defaults):
         if any(_overlap(first, other) for other in defaults[n + 1 :]):
@@ -933,6 +1032,8 @@ def _annotations(
     if any(isinstance(m, LayerFlag) for m in written):
         out.append(NoDefault())
     _check_derived(cls, where, tuple(out))
+    _check_copied(where, tuple(out))
+    _check_copies_default(where, tuple(out))
     return tuple(out)
 
 

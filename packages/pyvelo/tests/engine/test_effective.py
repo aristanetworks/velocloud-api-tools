@@ -143,13 +143,19 @@ def test_a_selector_object_with_its_flag_true_is_the_edges() -> None:
 
 
 def test_a_selector_object_with_its_flag_false_runs_the_profiles() -> None:
-    edge = _edge(
-        lan={"networks": [], "visibility": {"override": False, "mode": "IP"}},
-        zscaler={"config": {**ZSCALER_EDGE, "override": False}},
-    )
+    edge = _edge(zscaler={"config": {**ZSCALER_EDGE, "override": False}})
+    profile = _profile(zscaler={"config": ZSCALER_PROFILE})
+
+    seen = effective(DS, edge, profile, "edge840")
+
+    assert isinstance(seen.value, dict)
+    assert seen.value["zscaler"] == {"config": ZSCALER_PROFILE}
+
+
+def test_a_lan_visibility_stored_with_its_flag_false_runs_the_profiles() -> None:
+    edge = _edge(lan={"networks": [], "visibility": {"override": False, "mode": "IP"}})
     profile = _profile(
-        lan={"networks": [], "visibility": {"override": True, "mode": "MAC"}},
-        zscaler={"config": ZSCALER_PROFILE},
+        lan={"networks": [], "visibility": {"override": False, "mode": "MAC"}}
     )
 
     seen = effective(DS, edge, profile, "edge840")
@@ -157,8 +163,22 @@ def test_a_selector_object_with_its_flag_false_runs_the_profiles() -> None:
     assert isinstance(seen.value, dict)
     lan = seen.value["lan"]
     assert isinstance(lan, dict)
-    assert lan["visibility"] == {"override": True, "mode": "MAC"}
-    assert seen.value["zscaler"] == {"config": ZSCALER_PROFILE}
+    assert lan["visibility"] == {"override": False, "mode": "MAC"}
+    without = effective(DS, _edge(lan={"networks": []}), profile, "edge840")
+    assert without.value == seen.value
+
+
+def test_an_edge_without_lan_visibility_runs_the_profiles() -> None:
+    profile = _profile(
+        lan={"networks": [], "visibility": {"override": False, "mode": "IP"}}
+    )
+
+    seen = effective(DS, _edge(), profile, "edge840")
+
+    assert isinstance(seen.value, dict)
+    lan = seen.value["lan"]
+    assert isinstance(lan, dict)
+    assert lan["visibility"] == {"override": False, "mode": "IP"}
 
 
 def test_a_selector_flag_false_with_no_profile_section_runs_the_default() -> None:
@@ -205,11 +225,7 @@ def test_a_selector_flag_false_with_no_profile_parent_runs_the_default() -> None
 def test_a_profile_without_lan_leaves_the_edges_lan_whole_unless_a_block_matches() -> (
     None
 ):
-    lan: dict[str, Json] = {
-        "networks": [],
-        "visibility": {"override": False, "mode": "IP"},
-        "edgeOnlyKey": 1,
-    }
+    lan: dict[str, Json] = {"networks": [], "edgeOnlyKey": 1}
     edge = _edge(lan=lan)
     bare = _profile()
     del bare["lan"], bare["models"]
@@ -943,6 +959,35 @@ def test_a_matched_segment_whose_profile_holds_css_drops_the_edges_css() -> None
     assert isinstance(found[1], dict)
     assert "css" not in found[0]
     assert found[1]["css"] == {"enabled": True}
+
+
+def test_an_edge_css_copy_without_its_flag_runs() -> None:
+    edge = _edge(segments=[_segment(0, css={"enabled": True, "sites": []})])
+    profile = _profile(segments=[_segment(0)])
+
+    found = _segments(effective(DS, edge, profile, "edge840").value)
+
+    assert isinstance(found[0], dict)
+    assert found[0]["css"] == {"enabled": True, "sites": []}
+
+
+def test_an_edge_css_copy_with_its_flag_off_runs_the_profiles_css() -> None:
+    css: dict[str, Json] = {"override": False, "enabled": True, "sites": []}
+    edge = _edge(segments=[_segment(0, css=css)])
+    profile = _profile(segments=[_segment(0)])
+
+    found = _segments(effective(DS, edge, profile, "edge840").value)
+
+    assert isinstance(found[0], dict)
+    assert "css" not in found[0]
+
+
+def test_an_edge_copy_of_hub_interconnect_runs_with_the_profiles_value() -> None:
+    edge = _edge(segments=[_segment(0, hubInterconnect={"enabled": True})])
+    profile = _profile(segments=[_segment(0, hubInterconnect={"enabled": False})])
+    found = _segments(effective(DS, edge, profile, "edge840").value)
+    assert isinstance(found[0], dict)
+    assert found[0]["hubInterconnect"] == {"enabled": False}
 
 
 def test_nat_on_a_matched_pair_is_hoisted_to_nat_rules() -> None:

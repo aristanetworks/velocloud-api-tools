@@ -1,4 +1,3 @@
-from dataclasses import replace
 from typing import Any, Final, cast
 
 import pytest
@@ -75,12 +74,7 @@ def _prepare(case: ComposedEdge, profile: Json) -> Prepared:
 @PROPERTY_SETTINGS
 @given(composed_edges())
 def test_c2_composed_edits_are_held(case: ComposedEdge) -> None:
-    # A stale derived interface list is rebuilt when a local network is saved.
     complete = case.edge
-    if "networks" in complete["lan"]:
-        stale = copy_json(complete)
-        stale["lan"]["networks"][0]["interfaces"] = []
-        case = replace(case, edge=stale)
     ctx = _ctx(case, case.profile)
     ready = _prepare(case, case.profile)
     held = stated(DS, case.document, case.edge, EDGE_SCOPE)

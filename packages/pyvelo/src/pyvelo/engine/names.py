@@ -220,6 +220,36 @@ def resolve_text(
     return _attribute(_lookup(found.identity, text, names), found.attribute)
 
 
+def name_of(field: Field, value: Json, names: NameLookup | None) -> str | None:
+    """The name that reads back to *value* at *field*, or None if none does."""
+    found = names_of(field)
+    if (
+        found is None
+        or found.attribute is None
+        or names is None
+        or _state(names, found.identity) != "ready"
+    ):
+        return None
+    held = _id_value(field, value)
+    attribute = found.attribute
+    if held is None:
+        return None
+
+    def read(identity: object) -> object:
+        read_value: object = getattr(identity, attribute)
+        return read_value
+
+    try:
+        identity = names.lookup_by(found.identity, read, held)
+        text: object = getattr(identity, "name", None)
+        if not isinstance(text, str) or not is_name(field, text):
+            return None
+        back = resolve_text(field, text, names)
+    except LookupError:
+        return None
+    return text if back == _json(held) else None
+
+
 def canonical_key(field: Field, text: str, names: NameLookup | None) -> str | None:
     found = names_of(field)
     if found is None or found.attribute is not None or names is None:
@@ -330,6 +360,12 @@ def _fill(
     for field, attribute in missing:
         item[field.wire] = _attribute(identity, attribute)
     return identity
+
+
+def is_named_attribute(named: Field) -> bool:
+    """Whether *named* holds an attribute of the record its object names."""
+    found = names_of(named)
+    return found is not None and found.attribute is not None
 
 
 def fill_named(

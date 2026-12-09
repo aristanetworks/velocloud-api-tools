@@ -1,17 +1,20 @@
 import copy
-from typing import Any, Final
+from typing import Any, Final, cast
 
 import pytest
 import ui_bases
+from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.engine.configuration import Unit, plan_configuration
 from pyvelo.engine.contracts import ModuleStep
 from pyvelo.engine.document import Context
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import refusals
-from pyvelo.engine.inventory import network_interfaces
+from pyvelo.engine.inventory import block_view
 from pyvelo.engine.json import Json
 from pyvelo.engine.places import Scope
+from pyvelo.engine.repairs import stored_repairs
 from pyvelo.engine.schedule import Plan
+from pyvelo.engine.schema import schema_of
 
 DS: Final = "deviceSettings"
 EDGE: Final = Scope("edge", DS)
@@ -66,20 +69,25 @@ def _lists(plan: Plan) -> dict[int, Json]:
     return {n["vlanId"]: n.get("interfaces") for n in lan["networks"]}
 
 
-def test_network_interfaces_lists_each_vlan_s_ports_in_port_order() -> None:
-    lan: Json = {
-        "interfaces": [
-            _port("GE5", 42, 41),
-            _port("GE3", 41),
-            _port("GE6", 41, disabled=True),
-            _port("GE4", 43),
-        ]
-    }
-    assert network_interfaces(lan) == {41: ["GE5", "GE3"], 42: ["GE5"], 43: ["GE4"]}
+def test_a_new_network_lists_its_enabled_ports_in_port_order() -> None:
+    ports = [
+        _port("GE5", 42, 41),
+        _port("GE3", 41),
+        _port("GE6", 41, disabled=True),
+        _port("GE4", 43),
+    ]
+    stored = _settings(
+        ports, [_network("south", 42, "GE5"), _network("west", 43, "GE4")]
+    )
+    plan = _plan(stored, {"lan": {"networks": {"41": {"name": "north"}}}})
+    assert refusals(plan.findings) == ()
+    assert _lists(plan) == {41: ["GE5", "GE3"], 42: ["GE5"], 43: ["GE4"]}
 
 
-def test_a_lan_with_no_ports_has_no_network_interfaces() -> None:
-    assert network_interfaces({"networks": [_network("north", 41)]}) == {}
+def test_a_new_network_with_no_ports_on_its_vlan_lists_none() -> None:
+    plan = _plan(_stored(), {"lan": {"networks": {"43": {"name": "east"}}}})
+    assert refusals(plan.findings) == ()
+    assert _lists(plan) == {41: ["GE3"], 42: ["GE4"], 43: []}
 
 
 def test_a_port_given_a_vlan_lists_itself_on_that_network_in_the_payload() -> None:
@@ -95,27 +103,53 @@ def test_a_new_network_lists_the_ports_already_on_its_vlan() -> None:
     assert _lists(plan) == {41: ["GE3"], 43: ["GE3"]}
 
 
-def test_a_stated_network_interface_list_that_differs_from_the_ports_is_refused() -> (
-    None
-):
-    plan = _plan(_stored(), {"lan": {"networks": {"north": {"interfaces": ["GE4"]}}}})
+def test_stated_network_interface_lists_move_the_ports_they_name() -> None:
+    networks = {"north": {"interfaces": ["GE4"]}, "south": {"interfaces": ["GE3"]}}
+    plan = _plan(_stored(), {"lan": {"networks": networks}})
+    assert refusals(plan.findings) == ()
+    assert _lists(plan) == {41: ["GE4"], 42: ["GE3"]}
+    ports = {p["name"]: p["vlanIds"] for p in _ends(plan)["lan"]["interfaces"]}
+    assert ports == {"GE3": [42], "GE4": [41]}
+
+
+def test_a_new_network_listing_a_port_moves_the_port_onto_it() -> None:
+    doc = {
+        "lan": {
+            "networks": {
+                "north": {"interfaces": []},
+                "43": {"name": "east", "interfaces": ["GE3"]},
+            }
+        }
+    }
+    plan = _plan(_stored(), doc)
+    assert refusals(plan.findings) == ()
+    assert _lists(plan) == {41: [], 42: ["GE4"], 43: ["GE3"]}
+
+
+def test_a_network_list_adding_an_access_port_without_its_old_vlan_is_refused() -> None:
+    plan = _plan(
+        _stored(), {"lan": {"networks": {"north": {"interfaces": ["GE3", "GE4"]}}}}
+    )
     (refused,) = refusals(plan.findings)
-    assert refused.rule == "network_interfaces_follow_ports"
-    assert refused.data["ports"] == ["GE3"]
-    why = str(refused.data["why"])
-    assert "stated ports not on it are GE4" in why
-    assert "missing from the list are GE3" in why
-    assert "change the VLANs of the ports instead" in why
+    assert refused.rule == "access_port_one_vlan"
+    why = cast("str", cast("dict[str, Json]", refused.data)["why"])
+    assert "[42, 41]" in why
+    assert "give the port one VLAN in its vlanIds" in why
+    assert "take it off its old VLAN's list" in why
 
 
-def test_a_stated_list_for_a_new_network_that_differs_is_refused() -> None:
-    doc = {"lan": {"networks": {"43": {"name": "east", "interfaces": ["GE3"]}}}}
-    (refused,) = refusals(_plan(_stored(), doc).findings)
-    assert refused.rule == "network_interfaces_follow_ports"
-    assert refused.data["ports"] == []
-    why = str(refused.data["why"])
-    assert "not on it are GE3" in why
-    assert "missing from the list are none" in why
+def test_a_trunk_port_taken_off_its_untagged_vlan_is_refused() -> None:
+    trunk = _port("GE3", 41, 42, portMode="trunk", untaggedVlan=41)
+    stored = _settings(
+        [trunk, _port("GE4", 42)],
+        [_network("north", 41, "GE3"), _network("south", 42, "GE3", "GE4")],
+    )
+    plan = _plan(stored, {"lan": {"networks": {"north": {"interfaces": []}}}})
+    (refused,) = refusals(plan.findings)
+    assert refused.rule == "relation_broken"
+    why = cast("str", cast("dict[str, Json]", refused.data)["why"])
+    assert "untaggedVlan" in why
+    assert "set the port's untaggedVlan" in why
 
 
 @pytest.mark.parametrize(
@@ -134,7 +168,9 @@ def test_a_stated_list_for_a_new_network_that_differs_is_refused() -> None:
 def test_a_stated_list_equal_to_the_ports_is_accepted(doc: Any) -> None:
     plan = _plan(_stored(), doc)
     assert refusals(plan.findings) == ()
-    assert _lists(plan)[41] == network_interfaces(_ends(plan)["lan"])[41]
+    ports = _ends(plan)["lan"]["interfaces"]
+    on_41 = [p["name"] for p in ports if 41 in p["vlanIds"]]
+    assert sorted(cast("list[str]", _lists(plan)[41])) == sorted(on_41)
 
 
 def test_network_interfaces_read_back_plans_nothing() -> None:
@@ -147,15 +183,22 @@ def test_network_interfaces_read_back_plans_nothing() -> None:
     assert _ends(again)["lan"]["networks"][0]["cost"] == 7
 
 
-def test_an_edge_without_ports_of_its_own_lists_its_profile_s_ports() -> None:
+def test_an_edge_without_ports_of_its_own_is_judged_by_its_profile_s_ports() -> None:
     profile = ui_bases.ui_module("deviceSettings")
     profile["lan"]["networks"] = [_network("north", 41)]
     profile["models"][MODEL]["lan"]["interfaces"] = [_port("GE3", 41), _port("GE4", 41)]
     stored = _settings(None, [_network("north", 41)])
-    doc = {"lan": {"networks": {"north": {"cost": 7}}}}
-    plan = _plan(stored, doc, profile, MODEL)
-    assert refusals(plan.findings) == ()
-    assert _lists(plan) == {41: ["GE3", "GE4"]}
+    found = [
+        cast("dict[str, Json]", r.reason)["interfaces"]
+        for r in stored_repairs(
+            schema_of(DeviceSettingsData),
+            stored,
+            EDGE,
+            profile=block_view(profile, MODEL),
+        )
+        if r.kind == "membership_disagrees"
+    ]
+    assert found == [["GE3", "GE4"]]
 
 
 def test_a_save_that_writes_no_device_settings_leaves_stored_lists_alone() -> None:

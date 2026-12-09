@@ -487,7 +487,11 @@ CHECKS_NO_DECLARATION_FITS: Final = {
     "css_enabled_needs_provider": "an enable flag and provider selection in one object",
     "lan_management_needs_ipv4": "active management depends on its address and prefix",
     "netflow_enabled_needs_collector": "non-empty condition",
+    "dhcp_server_enabled_needs_pool": "an enable flag against two pool fields",
     "edge_direct_off_with_providers": "non-empty condition; one layer",
+    "edge_direct_bgp_needs_segment_bgp": (
+        "neighbours nested in sites, against a sibling section's presence; one layer"
+    ),
     "interconnect_needs_hub_and_no_dynamic": "three fields across two objects",
     "bgp_filter_family": (
         "a relation across a filter's rules and the neighbours naming it"
@@ -504,6 +508,17 @@ CHECKS_NO_DECLARATION_FITS: Final = {
     ),
     "secondary_ip_follows_parent": (
         "a nested item's value bound to its parent's by the item's type"
+    ),
+    "copy_not_overriding": "a flag value inside a presence-selected object; one layer",
+    "router_advertisement_with_static_address": (
+        "a field's presence against a value inside a sibling object"
+    ),
+    "prefix_delegated_form": (
+        "four values across two nested objects fixed by a third's value, "
+        "while a flag on the row holding them is on"
+    ),
+    "bfd_outside_global_segment": (
+        "a value inside a nested object against a sibling's set of values"
     ),
 }
 

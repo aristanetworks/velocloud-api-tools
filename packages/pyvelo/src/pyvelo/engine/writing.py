@@ -461,8 +461,7 @@ class _Writer:
                 return Null(child.path, layers.null_reads_as(named, self.scope))
         if local and not isinstance(before, Absent):
             return self.value(child, before, after, exact=exact)
-        # Only a retained edge copy gives the writer a known base for takeover.
-        # A matched profile may differ from every field of the display default.
+        # Only a retained edge copy gives a known base; any other copy is written whole.
         base = layers.localize_base(child, before, None, self.scope)
         if is_dict(base) and is_dict(after):
             found = self.value(child, base, after, exact=exact)

@@ -317,13 +317,13 @@ def test_the_stored_default_form_on_segment_one_passes() -> None:
     assert violations(DS, raw, PROFILE, stored=ABSENT) == ()
 
 
-def test_an_edge_hub_interconnect_enabled_is_wrong_layer() -> None:
+def test_an_edge_hub_interconnect_copy_is_no_violation() -> None:
     raw = _edge_module(_segment(0, "edge", hubInterconnect={"enabled": True}))
-    assert _rules(violations(DS, raw, EDGE, stored=ABSENT)) == ["wrong_layer"]
+    assert _rules(violations(DS, raw, EDGE, stored=ABSENT)) == []
 
 
 def _bgp(**bgp: Any) -> dict[str, Any]:
-    return _edge_module(_segment(0, "edge", bgp=bgp))
+    return _edge_module(_segment(0, "edge", bgp={"enabled": True, **bgp}))
 
 
 def test_hold_time_under_three_keepalives_breaks_the_relation() -> None:

@@ -7,7 +7,7 @@ wired or wireless by discriminator; and LAN management and client visibility.
 import uuid
 from typing import Annotated, Any, Literal
 
-from pydantic import MISSING, Discriminator, Field, SerializeAsAny, Tag
+from pydantic import MISSING, BeforeValidator, Discriminator, Field, SerializeAsAny, Tag
 
 from pyvelo.core import (
     Alias,
@@ -25,14 +25,18 @@ from pyvelo.core.fields import (
 )
 from pyvelo.core.identity import SegmentIdentity
 from pyvelo.engine import annotations as rules
+from pyvelo.engine.checks import copy_not_overriding, prefix_delegated_form
 
 from .common import (
     ON_EDGE,
+    ON_PROFILE,
     DhcpServerOption,
     InterfaceL2,
     IPv6AddressingType,
     MulticastConfiguration,
+    OspfAreaId,
     RadiusAuthentication,
+    bare_area,
 )
 
 VisibilityMode = Literal["IP", "MAC"]
@@ -93,6 +97,14 @@ class MacAllowList(VcoModel):
     ] = False
 
 
+_UNTAGGED_OFF_ITS_VLANS = (
+    "a trunk port's untaggedVlan names a VLAN its vlanIds do not hold, so the "
+    "port would send untagged traffic to a VLAN it is not on, and that VLAN's "
+    "interface list would leave the port out; set the port's untaggedVlan to one "
+    "of its vlanIds or to drop, or keep the VLAN in its vlanIds"
+)
+
+
 class LanWiredInterface(LanInterfaceBase):
     override: Annotated[bool, NoneIsFalse, rules.LayerFlag(shown=False)] = True
     name: Annotated[str, rules.RefersTo("port")]
@@ -104,7 +116,12 @@ class LanWiredInterface(LanInterfaceBase):
     untagged_vlan: Annotated[
         DropUntagged | int | None,
         rules.UsedOnlyWhen("portMode", ("trunk",)),
-        rules.Related("member_of", ("untaggedVlan", "vlanIds"), none=("drop", [])),
+        rules.Related(
+            "member_of",
+            ("untaggedVlan", "vlanIds"),
+            none=("drop", []),
+            why=_UNTAGGED_OFF_ITS_VLANS,
+        ),
     ] = "drop"  # may be None if interface is disabled
 
 
@@ -182,7 +199,9 @@ class LanOspf(VcoModel):
     override: Annotated[bool, rules.LayerFlag(shown=False)] = True
     passive_interface: Annotated[bool, Lenient(_none_empty_str_to_true)] = True
     area: Annotated[
-        int | str,
+        OspfAreaId | Literal[""],
+        BeforeValidator(bare_area),
+        rules.Equivalent("_bare_area", bare_area),
         rules.UsedOnlyWhen("enabled", (True,)),
         rules.RefersTo("ospf_area", scope="segment", segment_at="segmentId"),
     ] = ""
@@ -191,7 +210,9 @@ class LanOspf(VcoModel):
 class LanOspfV6(LanOspf):
     override: Annotated[bool, NoneIsFalse, rules.LayerFlag(shown=False)] = True
     area: Annotated[
-        int | str,
+        OspfAreaId | Literal[""],
+        BeforeValidator(bare_area),
+        rules.Equivalent("_bare_area", bare_area),
         rules.UsedOnlyWhen("enabled", (True,)),
         rules.RefersTo("ospf6_area", scope="segment", segment_at="segmentId"),
     ] = ""
@@ -290,6 +311,7 @@ class LanNetwork(VcoModel):
     cidr_ip: str | None = None
     cidr_prefix: int | None = None
     cost: int = 10
+    description: str | None | MISSING = MISSING
     dhcp: EdgeLanDhcp = Field(default_factory=EdgeLanDhcp)
     disable_ipv4: Annotated[bool, Alias("disableV4")] = False
     disable_ipv6: Annotated[bool, Alias("disableV6")] = True
@@ -300,11 +322,13 @@ class LanNetwork(VcoModel):
         KeyField("mac_address", fold_case=True),
     ] = Field(default_factory=list)
     interface_address: str | None = None
-    interfaces: list[str] = Field(default_factory=list)
+    interfaces: Annotated[
+        list[str], rules.RefersTo("switched_port", if_loaded=True)
+    ] = Field(default_factory=list)
     multicast: Annotated[
         MulticastConfiguration, Lenient(_none_to_default_multicast)
     ] = Field(default_factory=MulticastConfiguration)
-    name: str
+    name: Annotated[str, rules.ProfileRefreshes()]
     netmask: str = "255.255.255.0"
     dhcp_address_count: Annotated[int, Alias("numDhcpAddr")] = 242
     ospf: LanOspf = Field(default_factory=LanOspf)
@@ -314,16 +338,35 @@ class LanNetwork(VcoModel):
         rules.LayerFlag(
             shown=False,
             keep=(
-                "cidrIp",
-                "cidrPrefix",
-                "netmask",
                 "fixedIp",
                 "interfaceAddress",
                 "secondaryIp",
-                "v6Detail.addressing.cidrIp",
-                "v6Detail.addressing.cidrPrefix",
+                "interfaces",
+                "cost",
                 "v6Detail.dhcpServer.fixedIp",
             ),
+            keep_by=(
+                rules.KeepBy(
+                    at="bindEdgeAddress",
+                    clears=(),
+                    kinds=(
+                        (
+                            False,
+                            (
+                                "cidrIp",
+                                "cidrPrefix",
+                                "netmask",
+                                "baseDhcpAddr",
+                                "numDhcpAddr",
+                                "staticReserved",
+                            ),
+                        ),
+                    ),
+                    missing=False,
+                ),
+            ),
+            inherit_form=("dhcp.override", "ospf.override"),
+            derived_off_by="disableV4",
         ),
     ] = False
     ping_response: bool | None = True
@@ -335,9 +378,16 @@ class LanNetwork(VcoModel):
     ] = 0
     static_reserved: int = 10
     tag_logical_id: uuid.UUID | None = None
-    ipv6_details: Annotated[LanV6Details, Alias("v6Detail")] = Field(
-        default_factory=LanV6Details
-    )
+    ipv6_details: Annotated[
+        LanV6Details,
+        Alias("v6Detail"),
+        rules.Check(
+            "prefix_delegated_form",
+            prefix_delegated_form,
+            holder=True,
+            refused_if_stated=True,
+        ),
+    ] = Field(default_factory=LanV6Details)
     vlan_id: int
     vnf_insertion: Annotated[bool | None, Lenient(_empty_str_to_false)] = None
     secondary_ips: Annotated[
@@ -361,17 +411,28 @@ class LanSettings(VcoModel):
     ] = Field(default_factory=EdgeManagementTraffic)
     visibility: Annotated[
         EdgeClientVisibility | MISSING,
-        rules.Layering("inheritable", rules.Flag("override")),
+        rules.Layering("inheritable", rules.Flag("override", inherit_removes=True)),
+        rules.Default({"mode": "MAC", "override": False}, ON_PROFILE),
+        rules.Check("copy_not_overriding", copy_not_overriding, layer="edge"),
     ] = MISSING
     interfaces: Annotated[
         list[SerializeAsAny[LanInterface]],
         WireOmit.PROFILE,
         rules.Default([], ON_EDGE),
+        rules.EmptyOmitted(),
         KeyField("name"),
         rules.Provides("interface", key="name"),
+        rules.Provides("switched_port", key="name"),
     ] = Field(default_factory=list)
     networks: Annotated[
         list[LanNetwork],
         KeyField("vlan_id", label="name"),
         rules.Provides("vlan", key="vlan_id"),
+        rules.Membership(
+            members="interfaces",
+            key="vlanId",
+            of="interfaces",
+            named_by="name",
+            by="vlanIds",
+        ),
     ] = Field(default_factory=list)

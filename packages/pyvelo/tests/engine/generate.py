@@ -1,14 +1,16 @@
 import uuid
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Final, cast
 
 from pyvelo.client.models.configuration.qos import QosRuleAction
+from pyvelo.core import DottedQuad
 from pyvelo.engine import layers
 from pyvelo.engine.annotations import (
     Check,
     FixedList,
     MostItems,
+    Names,
     OnlyOnGlobalSegment,
     Provides,
     RefersTo,
@@ -87,6 +89,7 @@ SELECTOR_SETS: Final = frozenset(
     {"interface", "vlan", "icmp_probe", "loopback", "source_interface"}
 )
 VLAN_IDS: Final = range(1, 4095)
+KNOWN_APPLICATION_IDS: Final = (767, 768)
 BUILT: tuple[type, ...] = (
     RefersTo,
     Provides,
@@ -139,6 +142,12 @@ def holds(items: Sequence[Json], value: Json) -> bool:
     return any(same_json(item, value) for item in items)
 
 
+_FORMED: Final[Mapping[object, Callable[[Chooser], str]]] = {
+    uuid.UUID: lambda rng: str(uuid.UUID(int=rng.randrange(2**128))),
+    DottedQuad: lambda rng: ".".join(str(rng.randrange(256)) for _ in range(4)),
+}
+
+
 def scalar(node: Scalar, rng: Chooser, *, named: bool = False) -> Json:
     if not node.types:
         return None
@@ -150,9 +159,8 @@ def scalar(node: Scalar, rng: Chooser, *, named: bool = False) -> Json:
         return integer(rng)
     if tp is float:
         return rng.randrange(-100_000, 100_000) / 100
-    if tp is uuid.UUID:
-        return str(uuid.UUID(int=rng.randrange(2**128)))
-    return text(rng, named=named)
+    formed = _FORMED.get(tp)
+    return text(rng, named=named) if formed is None else formed(rng)
 
 
 def other_scalar(
@@ -302,6 +310,14 @@ class Gen:
             return None
         rest = Want(force=tuple(p for p in below if p))
         found = self.counted(f, self.value(f.node, depth + 1, rest), depth)
+        named = f.annotation(Names)
+        if (
+            named is not None
+            and named.exported_by_name
+            and isinstance(found, int)
+            and chance(self.rng, 0.3)
+        ):
+            return pick(self.rng, KNOWN_APPLICATION_IDS)
         if found == "" and (f.wire == RULE_ID or any(not p for p in below)):
             return text(self.rng, named=True)
         return found

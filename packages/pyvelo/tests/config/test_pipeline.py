@@ -1,5 +1,6 @@
 import copy
 from collections.abc import Sequence
+from dataclasses import replace
 from typing import Any, Final, cast
 
 import pytest
@@ -16,10 +17,14 @@ from engine_save_support import (
     world,
 )
 from hub_helpers import HUB_A
-from pyvelo.client.plan_send import PlanChanged, Sent
+from pyvelo.client.engine_save import load_configuration
+from pyvelo.client.plan_send import ModuleTarget, PlanChanged, Sent
 from pyvelo.config import ConfigPipeline, ConfigState
+from pyvelo.config import pipeline as pipeline_module
+from pyvelo.engine.compose import compose_held
 from pyvelo.engine.contracts import CallStep, ModuleStep
 from pyvelo.engine.diff import diff
+from pyvelo.engine.document import Context, target
 from pyvelo.engine.findings import PlanRefused, refusals
 from pyvelo.engine.json import Json
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
@@ -166,6 +171,33 @@ async def test_apply_composes_onto_the_modules_document_and_a_refusal_raises_at_
             ItemStep("a"),
             FieldStep("nonsense"),
         )
+    )
+
+
+@pytest.mark.parametrize(
+    "later",
+    [
+        {"stateful_firewall_settings": {}},
+        {"etm": {"etm_security_profile": "1"}},
+        {"services": {"ssh": {"enabled": True}}},
+    ],
+)
+async def test_a_patch_applied_after_a_complete_document_reads_as_both_in_turn(
+    later: Json,
+) -> None:
+    pipeline = ConfigPipeline(world())
+    state = await pipeline.load_profile(CONFIG)
+    root, scope = schema_of(MODULE_ROOTS["firewall"]), Scope("profile", "firewall")
+    ctx = Context(scope)
+    stored = state.units["firewall"].raw
+    complete: Json = {"_form": "complete", "firewall_enabled": True}
+    state = await pipeline.apply(state, complete, at="firewall")
+    state = await pipeline.apply(state, later, at="firewall")
+    assert state.documents["firewall"] == (complete, later)
+    held = compose_held(root, state.documents["firewall"], ctx=ctx, stored=stored)
+    in_turn = target(root, later, target(root, complete, stored, ctx=ctx), ctx=ctx)
+    assert (
+        diff(root, in_turn, target(root, held.document, stored, ctx=ctx), scope) == ()
     )
 
 
@@ -433,3 +465,61 @@ async def test_a_pipeline_apply_naming_an_unknown_address_group_is_refused() -> 
         )
     (found,) = caught.value.findings
     assert found.rule == "reference_unknown"
+
+
+_INHERITED: Json = {"lan": {"visibility": {"override": False}}}
+_TAKE_OVER: Json = {"lan": {"visibility": {"mode": "MAC"}}}
+
+
+async def test_an_edge_apply_loads_the_profile_s_units_when_they_are_not_loaded() -> (
+    None
+):
+    pipeline = ConfigPipeline(world())
+    state = await pipeline.load(EDGE_ID)
+    applied = in_global("rules", {"web": {"match": {"dscp": 9}}})
+    found = await pipeline.apply(replace(state, profile_units=None), applied, at="QOS")
+    assert found.profile_units == state.profile_units
+
+
+async def test_an_edge_take_over_starts_from_defaults_when_the_profile_lacks_it() -> (
+    None
+):
+    pipeline = ConfigPipeline(world())
+    state = await pipeline.load(EDGE_ID)
+    held = {
+        k: v for k, v in (state.profile_units or {}).items() if k != "deviceSettings"
+    }
+    found = await pipeline.apply(
+        replace(state, profile_units=held), _INHERITED, at="deviceSettings"
+    )
+    found = await pipeline.apply(found, _TAKE_OVER, at="deviceSettings")
+    assert found.documents["deviceSettings"] == (_INHERITED, _TAKE_OVER)
+
+
+async def test_an_edge_take_over_plans_with_the_profile_units_apply_loads() -> None:
+    pipeline = ConfigPipeline(world())
+    state = await pipeline.load(EDGE_ID)
+    taken: Json = {"securityFeatures": {}}
+    found = await pipeline.apply(
+        replace(state, profile_units=None), taken, at="firewall"
+    )
+    assert found.documents["firewall"] == (taken,)
+
+
+async def test_an_edit_loads_the_profile_s_units_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pipeline = ConfigPipeline(world())
+    state = await pipeline.load(EDGE_ID)
+    applied = in_global("rules", {"web": {"match": {"dscp": 9}}})
+    state = await pipeline.apply(state, applied, at="QOS")
+    targets: list[ModuleTarget] = []
+
+    async def counted(client: Any, target: ModuleTarget) -> Any:
+        targets.append(target)
+        return await load_configuration(client, target)
+
+    monkeypatch.setattr(pipeline_module, "load_configuration", counted)
+    async with pipeline.edit(replace(state, profile_units=None)) as draft:
+        items(segment_entry(draft.qos, GLOBAL_NAME).rules)["web"].match.dscp = 5
+    assert len([t for t in targets if t.profile_id is not None]) == 1

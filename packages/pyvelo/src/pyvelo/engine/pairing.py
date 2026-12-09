@@ -155,17 +155,24 @@ def _alt_path(place: Place, item: Json) -> str | None:
     return None if field is None else field.attr
 
 
-def alt_of(place: Place, item: Json, scope: Scope) -> KeyScalar | None:
+def alt_attr(place: Place, item: Json, scope: Scope) -> str | None:
+    """The dotted attribute an item's record ID is read from, if any."""
     identity = _identity(place)
     if identity is None:
         return None
     item_at = _item(place)
-    if isinstance(identity, Keyed) and identity.alt is not None:
-        found = _part(item_at, item, identity.alt, scope)
-        if found is not None:
-            return found
-    path = _alt_path(item_at, item)
-    return None if path is None else _part(item_at, item, path, scope)
+    if (
+        isinstance(identity, Keyed)
+        and identity.alt is not None
+        and _part(item_at, item, identity.alt, scope) is not None
+    ):
+        return identity.alt
+    return _alt_path(item_at, item)
+
+
+def alt_of(place: Place, item: Json, scope: Scope) -> KeyScalar | None:
+    path = alt_attr(place, item, scope)
+    return None if path is None else _part(_item(place), item, path, scope)
 
 
 def _as_held(part: KeyScalar | None, held: Json) -> KeyScalar | None:

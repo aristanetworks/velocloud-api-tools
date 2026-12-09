@@ -3,14 +3,19 @@
 The Edge does not use the ICMP service: ``icmp`` is dead, kept as stored.
 """
 
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated, cast
 
 from pydantic import MISSING
 
+from pyvelo.client.models.configuration.profile_segments import module_template_value
 from pyvelo.core import Alias, ServerOwned, VcoModel
 from pyvelo.engine import annotations as rules
 
+if TYPE_CHECKING:
+    from pyvelo.engine.json import Json
+
 _ONCE = rules.Unique(("",), scope="configuration")
+_TEMPLATE = cast("dict[str, Json]", module_template_value("firewall", "services"))
 
 
 class SshService(VcoModel):
@@ -47,10 +52,18 @@ class ConsoleService(VcoModel):
 
 class FirewallServices(VcoModel):
     logging_enabled: bool | MISSING = MISSING
-    ssh: SshService | MISSING = MISSING
-    snmp: FirewallServicesGroup | MISSING = MISSING
-    local_ui: LocalUiService | MISSING = MISSING
-    console: ConsoleService | MISSING = MISSING
-    post: ConsoleService | MISSING = MISSING
+    ssh: Annotated[SshService | MISSING, rules.Default(_TEMPLATE["ssh"])] = MISSING
+    snmp: Annotated[
+        FirewallServicesGroup | MISSING, rules.Default(_TEMPLATE["snmp"])
+    ] = MISSING
+    local_ui: Annotated[
+        LocalUiService | MISSING, rules.Default(_TEMPLATE["localUi"])
+    ] = MISSING
+    console: Annotated[
+        ConsoleService | MISSING, rules.Default(_TEMPLATE["console"])
+    ] = MISSING
+    post: Annotated[ConsoleService | MISSING, rules.Default(_TEMPLATE["post"])] = (
+        MISSING
+    )
     icmp: Annotated[FirewallServicesGroup | MISSING, rules.Dead()] = MISSING
     usb_disabled: Annotated[bool | MISSING, Alias("usb.disabled")] = MISSING

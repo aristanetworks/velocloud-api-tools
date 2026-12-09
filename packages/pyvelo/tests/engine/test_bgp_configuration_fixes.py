@@ -28,7 +28,7 @@ type Family = Literal["v4", "v6"]
 def _stored(bgp: dict[str, Json], layer: Layer = "profile") -> Json:
     entry = ui_bases.ui_segment_entry("deviceSettings", descriptor(GLOBAL), layer=layer)
     base = ui_bases.ui_segment_entry("deviceSettings", descriptor(GLOBAL))["bgp"]
-    entry["bgp"] = {**base, **copy_json(bgp)}
+    entry["bgp"] = {**base, "enabled": True, **copy_json(bgp)}
     return ui_bases.ui_module("deviceSettings", [entry], layer=layer)
 
 

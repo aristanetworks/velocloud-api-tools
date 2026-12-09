@@ -3,7 +3,13 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Final, Literal
 
-from pyvelo.engine.change import Change, reset_places, three_way
+from pyvelo.engine.change import (
+    Change,
+    CompleteAt,
+    refuse_redundant,
+    reset_places,
+    three_way,
+)
 from pyvelo.engine.derive import (
     KeyOf,
     RowKey,
@@ -247,18 +253,29 @@ def _read(  # noqa: PLR0913 (the document, what it is read against, how it is re
     before: Json | None,
     *,
     how: tuple[Owns, bool] = ((), True),
+    complete_at: CompleteAt = (None, None),
 ) -> RowRead:
     resets, enforce = how
     if before is None:
+        refuse_redundant(document, (), resets, enforce=enforce)
         owned = reset_places(root, raw, resets, ctx.scope)
-        reading = read_document(root, document, raw, owns=owned, ctx=ctx)
+        reading = read_document(
+            root, document, raw, owns=owned, ctx=ctx, complete_at=complete_at[0]
+        )
         edits = plan_edits(root, raw, reading, ctx.scope)
         payload = apply(root, edits, raw, ctx.scope)
         return RowRead(
             reading, edits, payload, None, raw, document, before, resets, enforce
         )
     change = three_way(
-        root, before, document, raw, resets=resets, enforce=enforce, ctx=ctx
+        root,
+        before,
+        document,
+        raw,
+        resets=resets,
+        enforce=enforce,
+        ctx=ctx,
+        complete_at=complete_at,
     )
     if change.clashes:
         raise _both_changed(root, change.clashes)
@@ -270,11 +287,17 @@ def _read(  # noqa: PLR0913 (the document, what it is read against, how it is re
     )
 
 
-def read_edits(
-    root: Object, raw: Json, document: Json, ctx: Context, before: Json | None
+def read_edits(  # noqa: PLR0913 (the document, what it is read against, how it is read)
+    root: Object,
+    raw: Json,
+    document: Json,
+    ctx: Context,
+    before: Json | None,
+    *,
+    complete_at: CompleteAt = (None, None),
 ) -> tuple[Edit, ...]:
     """The edits a document makes to *raw*, read against *before* when given."""
-    return _read(root, raw, document, ctx, before).edits
+    return _read(root, raw, document, ctx, before, complete_at=complete_at).edits
 
 
 def placeholder(kind: Literal["version", "answer"], step: int, *rest: Json) -> Json:

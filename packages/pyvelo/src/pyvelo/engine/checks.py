@@ -170,7 +170,13 @@ def access_port_one_vlan(port: Json) -> Broken:
         return ()
     if not is_list(vlans) or len(vlans) == 1:
         return ()
-    return (("access_port_one_vlan", {"vlanIds": vlans}),)
+    why = (
+        f"an access port runs in one VLAN, so with vlanIds {vlans} the VLAN lists "
+        "would name the port on VLANs it does not run in; give the port one VLAN "
+        "in its vlanIds, or set portMode to trunk to carry several; a move made "
+        "with VLAN lists must also take it off its old VLAN's list"
+    )
+    return (("access_port_one_vlan", {"vlanIds": vlans, "why": why}),)
 
 
 def _ports(lan: Json) -> list[dict[str, Json]]:
@@ -245,6 +251,28 @@ def edge_direct_off_with_providers(edge_direct: Json) -> Broken:
     return (("edge_direct_off_with_providers", {}),)
 
 
+def _neighbours(value: Json | None) -> list[Json]:
+    return [n for n in (value if is_list(value) else [value]) if is_dict(n) and n]
+
+
+def edge_direct_bgp_needs_segment_bgp(segment: Json) -> Broken:
+    if _held(segment, "bgp") is not None:
+        return ()
+    sites = (
+        _held(site, "data", tunnel, "bgpNeighbor")
+        for provider in _items(_held(segment, "edgeDirect", "providers"))
+        for site in _items(_held(provider, "sites"))
+        for tunnel in ("primaryTunnel", "backupTunnel")
+    )
+    if not any(_neighbours(found) for found in sites):
+        return ()
+    why = (
+        "an edge-direct BGP neighbour uses this segment's BGP filters, so the edge "
+        "must override segment BGP first: state the segment's bgp on this edge"
+    )
+    return (("edge_direct_bgp_needs_segment_bgp", {"why": why}),)
+
+
 def edge_direct_removed(stored: Json, end: Json) -> tuple[tuple[int, str, str], ...]:
     """Each NSD via edge a profile's *end* drops from a segment it ran in *stored*."""
     ended = {_segment_key(s): s for s in _items(_held(end, "segments"))}
@@ -286,6 +314,19 @@ def netflow_enabled_needs_collector(netflow: Json) -> Broken:
     if _held(netflow, "enabled") is not True or (is_list(collectors) and collectors):
         return ()
     return (("netflow_enabled_needs_collector", {}),)
+
+
+def dhcp_server_enabled_needs_pool(server: Json) -> Broken:
+    if _held(server, "enabled") is not True or _held(server, "dhcpRelay", "servers"):
+        return ()
+    count = _held(server, "numDhcpAddr")
+    if _held(server, "baseDhcpAddr") != "" and count not in (None, 0):
+        return ()
+    why = (
+        "an interface's DHCP server would be turned on with no address pool;"
+        " state baseDhcpAddr and numDhcpAddr, or dhcpRelay servers"
+    )
+    return (("dhcp_server_enabled_needs_pool", {"why": why}),)
 
 
 def css_enabled_needs_provider(css: Json) -> Broken:
@@ -845,3 +886,77 @@ def edge_nat_needs_profile_nat(settings: Json, profile: Json) -> Broken:
         )
         found.append(("edge_nat_needs_profile_nat", {"segment": number, "why": why}))
     return tuple(found)
+
+
+COPY_NOT_OVERRIDING: Final = (
+    "the edge stores its own copy with the override off, so the VCO ignores it and "
+    "runs the profile's value; the repair removes the copy, which changes nothing "
+    "the Edge runs; to run the edge's own value, state it with override on"
+)
+ROUTER_ADVERTISEMENT_UNDER_STATIC: Final = (
+    "router advertisement settings are not used while the interface's IPv6 "
+    "addressing is STATIC, so they never run; the repair removes them; to use "
+    "them, change the IPv6 addressing away from STATIC first"
+)
+
+
+def copy_not_overriding(value: Json) -> Broken:
+    if not is_dict(value) or value.get("override") is not False:
+        return ()
+    return (("copy_not_overriding", {"why": COPY_NOT_OVERRIDING}),)
+
+
+def router_advertisement_with_static_address(v6: Json) -> Broken:
+    addressing = v6.get("addressing") if is_dict(v6) else None
+    if not is_dict(addressing) or addressing.get("type") != "STATIC":
+        return ()
+    why = ROUTER_ADVERTISEMENT_UNDER_STATIC
+    return (("router_advertisement_with_static_address", {"why": why}),)
+
+
+_PD_PREFIX = 64
+_PD_WHY = (
+    "a prefix-delegated VLAN takes its addresses from the delegated prefix, and the "
+    "UI always stores it with the DHCPv6 server off, prefix 64, no netmask and no "
+    "fixed addresses, so any other form is one the VCO never gets from the UI; set "
+    "dhcpServer.enabled false, cidrPrefix 64, netmask null and fixedIp []"
+)
+
+
+def prefix_delegated_form(network: Json) -> Broken:
+    v6 = network.get("v6Detail") if is_dict(network) else None
+    addressing = v6.get("addressing") if is_dict(v6) else None
+    if (
+        not is_dict(network)
+        or network.get("disableV6", True) is not False
+        or not is_dict(v6)
+        or not is_dict(addressing)
+        or addressing.get("type") != "DHCP_PD"
+    ):
+        return ()
+    server = v6.get("dhcpServer")
+    held = server if is_dict(server) else {}
+    if (
+        held.get("enabled", True) is False
+        and held.get("fixedIp", []) == []
+        and addressing.get("cidrPrefix", _PD_PREFIX) == _PD_PREFIX
+        and addressing.get("netmask") is None
+    ):
+        return ()
+    return (("prefix_delegated_form", {"why": _PD_WHY}),)
+
+
+_BFD_WHY = (
+    "the VCO runs interface OSPF BFD only on the global segment, and the UI turns it "
+    "off elsewhere, so the setting would silently do nothing; turn enableBfd off or "
+    "move the interface to the global segment"
+)
+
+
+def bfd_outside_global_segment(row: Json) -> Broken:
+    ospf = row.get("ospf") if is_dict(row) else None
+    if not is_dict(row) or not is_dict(ospf) or ospf.get("enableBfd") is not True:
+        return ()
+    if row.get("segmentId", -1) in (0, -1):
+        return ()
+    return (("bfd_outside_global_segment", {"why": _BFD_WHY}),)

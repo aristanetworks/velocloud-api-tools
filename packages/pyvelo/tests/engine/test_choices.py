@@ -1,5 +1,5 @@
 from collections.abc import Iterator
-from typing import cast
+from typing import Any, cast
 
 import pytest
 from hypothesis import event, given, reject
@@ -497,6 +497,13 @@ def exported_rule(scope: Scope, rule: dict[str, Json]) -> dict[str, Json]:
     return shown
 
 
+def reads_back_unchanged(scope: Scope, rule: dict[str, Json]) -> bool:
+    reading = read_document(
+        QOS, named(QOS, qos(rule), scope), qos(rule), ctx=Context(scope)
+    )
+    return plan_edits(QOS, qos(rule), reading, scope) == ()
+
+
 CLOUD_TAG = "action.edge_to_cloud_route_action.link_outer_dscp_tag"
 EDGE_TAG = "action.edge_to_edge_route_action.link_outer_dscp_tag"
 CLOUD_POLICY = "action.edge_to_cloud_route_action.route_policy"
@@ -568,11 +575,16 @@ def test_the_export_of_a_direct_rule_with_an_outer_tag_is_the_choice_and_the_tag
 
 
 @pytest.mark.parametrize("scope", SCOPES)
-def test_the_export_of_a_direct_rule_states_its_tags_as_held(scope: Scope) -> None:
-    shown = exported_rule(scope, stored(scope, **DIRECT))
+def test_the_export_of_a_direct_rule_leaves_out_its_null_tags_and_reads_them_back(
+    scope: Scope,
+) -> None:
+    held = stored(scope, **DIRECT)
+    shown = exported_rule(scope, held)
     assert shown["network_service"] == "direct"
-    assert at(shown, CLOUD_TAG) is None
-    assert at(shown, EDGE_TAG) is None
+    assert at(shown, CLOUD_TAG) is ABSENT
+    assert at(shown, EDGE_TAG) is ABSENT
+    assert tags(held) == (None, None, None)
+    assert reads_back_unchanged(scope, held)
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -582,7 +594,9 @@ def test_the_export_of_a_gateway_rule_with_no_outer_tag_is_its_fields(
     held = layout(stored(scope, **DIRECT), "auto", "auto", "gateway")
     shown = exported_rule(scope, held)
     assert "network_service" not in shown
-    assert at(shown, CLOUD_POLICY) == "gateway"
+    assert at(shown, CLOUD_POLICY) is ABSENT
+    assert at(held, "action.edge2CloudRouteAction.routePolicy") == "gateway"
+    assert reads_back_unchanged(scope, held)
     template = exported_rule(scope, stored(scope))
     assert "network_service" not in template
 
@@ -606,11 +620,35 @@ def test_an_older_multipath_rule_with_no_outer_tag_exports_multipath(
     shown = exported_rule(scope, held)
     assert shown["network_service"] == "multipath"
     assert at(shown, CLOUD_POLICY) is ABSENT
-    assert at(shown, EDGE_TAG) == tag
+    assert at(shown, EDGE_TAG) is ABSENT
     reading = read_document(
         QOS, named(QOS, qos(held), scope), qos(held), ctx=Context(scope)
     )
     assert plan_edits(QOS, qos(held), reading, scope) == ()
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize(
+    ("layout_of", "start_of"),
+    [
+        (OLDER_MULTIPATH[0], OLDER_MULTIPATH[1]),
+        (OLDER_MULTIPATH[1], OLDER_MULTIPATH[0]),
+        (OLDER_MULTIPATH[0], None),
+    ],
+)
+def test_an_older_multipath_rule_over_a_start_it_does_not_keep_exports_fields(
+    scope: Scope,
+    layout_of: tuple[str, str, str],
+    start_of: tuple[str, str, str] | None,
+) -> None:
+    held = qos(older_untagged(scope, layout_of, ABSENT))
+    start = {} if start_of is None else qos(older_untagged(scope, start_of, ABSENT))
+    doc = named(QOS, held, scope, start=start)
+    (shown,) = rules_of(doc)
+    assert is_dict(shown)
+    assert "network_service" not in shown
+    reading = read_document(QOS, doc, start, ctx=Context(scope))
+    assert policies(rules_of(reading.value)[0]) == policies(rules_of(held)[0])
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -645,8 +683,9 @@ def test_a_rule_with_different_priorities_exports_the_fields(scope: Scope) -> No
     tx["priority"] = "low"
     shown = exported_rule(scope, held)
     assert "priority" not in shown
-    assert at(shown, "action.qos.tx_scheduler.priority") == "low"
+    assert at(shown, "action.qos.tx_scheduler.priority") is ABSENT
     assert at(shown, "action.qos.rx_scheduler.priority") == "high"
+    assert reads_back_unchanged(scope, held)
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -739,7 +778,9 @@ def test_a_rule_to_a_network_service_exports_no_path_choice(scope: Scope) -> Non
     shown = exported_rule(scope, held)
     assert "network_service" not in shown
     assert shown["priority"] == "high"
-    assert at(shown, CLOUD_POLICY) == "gateway"
+    assert at(shown, CLOUD_POLICY) is ABSENT
+    assert at(held, "action.edge2CloudRouteAction.routePolicy") == "gateway"
+    assert reads_back_unchanged(scope, held)
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -1157,7 +1198,9 @@ def test_k2_fails_for_an_export_that_never_states_conditional_backhaul(
     monkeypatch.setattr(
         choices,
         "exported",
-        lambda place, scope, value: without_backhaul(original(place, scope, value)),
+        lambda place, scope, value, start=None: without_backhaul(
+            original(place, scope, value, start)
+        ),
     )
     assert k2_disagreements(scope, held) == [
         ("conditional_backhaul", "true", False, True)
@@ -1347,3 +1390,30 @@ def test_k2_a_flag_row_half_held_and_half_absent_is_not_stated(scope: Scope) -> 
     after = target(QOS, document, qos(held), ctx=Context(scope))
     (found,) = rules_of(after)
     assert held_at(QOS_RULE, found, ("action", "allowConditionalBh")) is False
+
+
+def test_an_export_states_the_route_policy_its_conditional_backhaul_needs() -> None:
+    rule: Json = {
+        "name": "Web",
+        "match": {"application_id": 767, "destination": "any"},
+        "action": {
+            "edge_to_data_center_route_action": {"route_policy": "gateway"},
+            "edge_to_edge_route_action": {
+                "route_cfg": {"name": "a89"},
+                "route_policy": "gateway",
+            },
+        },
+        "conditional_backhaul": True,
+    }
+    doc: Json = {
+        "_form": "complete",
+        "segments": [{"segment": {"name": "Global Segment"}, "rules": [rule]}],
+    }
+    s = qos(layout(stored(PROFILE_QOS), "gateway", "gateway", "gateway"))
+    ctx = Context(PROFILE_QOS)
+    held = read_document(QOS, doc, s, ctx=ctx).value
+    exported = named(QOS, held, PROFILE_QOS)
+    assert read_document(QOS, exported, s, ctx=ctx).value == held
+    found = read_document(QOS, exported, {}, ctx=ctx).value
+    action = cast("dict[str, Any]", rules_of(found)[0])["action"]
+    assert action["edge2CloudRouteAction"]["routePolicy"] == "gateway"

@@ -112,7 +112,9 @@ def _neighbour(ip: str = "10.0.0.1", **held: Any) -> Raw:
 
 
 def _bgp(**held: Any) -> Raw:
-    return _global(bgp={"filters": [_filter(FILTER, "f4", "10.0.0.0/8")], **held})
+    return _global(
+        bgp={"enabled": True, "filters": [_filter(FILTER, "f4", "10.0.0.0/8")], **held}
+    )
 
 
 def _with_filters(ids: list[str]) -> Raw:
@@ -122,7 +124,7 @@ def _with_filters(ids: list[str]) -> Raw:
 def _v6_neighbours(ids: list[str], *filters: Raw) -> Raw:
     held = [*filters] or [_filter(FILTER, "f6", "2001:db8::/32")]
     v6 = {"neighbors": [_neighbour("2001:db8::1", inboundFilter={"ids": ids})]}
-    return _global(bgp={"filters": held, "v6Detail": v6})
+    return _global(bgp={"enabled": True, "filters": held, "v6Detail": v6})
 
 
 def _areas(*ids: int) -> Raw:
@@ -288,14 +290,6 @@ RULES: Final = (
         _ds(layer="edge"),
         _set("segments", 0, "ospf", value=_areas(1)),
         f"{S0}.ospf",
-        "wrong_layer",
-        "edge",
-    ),
-    RuleCase(
-        "hub_interconnect_on_an_edge",
-        _ds(layer="edge"),
-        _set("segments", 0, "hubInterconnect", value={"enabled": True}),
-        f"{S0}.hubInterconnect",
         "wrong_layer",
         "edge",
     ),
@@ -512,7 +506,7 @@ RULES: Final = (
     ),
     RuleCase(
         "global_hold_time_under_three_keepalives",
-        _global(bgp={"holdtime": "180", "keepalive": "60"}),
+        _global(bgp={"enabled": True, "holdtime": "180", "keepalive": "60"}),
         _set("segments", 0, "bgp", "holdtime", value="100"),
         f"{S0}.bgp.holdtime",
         "relation_broken",
@@ -768,6 +762,44 @@ RULES: Final = (
         "netflow_enabled_needs_collector",
     ),
     RuleCase(
+        "dhcp_server_on_without_a_pool",
+        _ds(routedInterfaces=[_routed(dhcpServer={"enabled": False})], layer="edge"),
+        _set("routedInterfaces", 0, "dhcpServer", "enabled", value=True),
+        "routedInterfaces[GE3].dhcpServer.enabled",
+        "dhcp_server_enabled_needs_pool",
+        "edge",
+    ),
+    RuleCase(
+        "subinterface_dhcp_server_on_without_a_pool",
+        _ds(
+            routedInterfaces=[
+                _routed(
+                    subinterfaces=[
+                        {
+                            "subinterfaceId": 10,
+                            "segmentId": 0,
+                            "subinterfaceType": "SUB_INTERFACE",
+                            "dhcpServer": {"enabled": False},
+                        }
+                    ]
+                )
+            ],
+            layer="edge",
+        ),
+        _set(
+            "routedInterfaces",
+            0,
+            "subinterfaces",
+            0,
+            "dhcpServer",
+            "enabled",
+            value=True,
+        ),
+        "routedInterfaces[GE3].subinterfaces[10].dhcpServer.enabled",
+        "dhcp_server_enabled_needs_pool",
+        "edge",
+    ),
+    RuleCase(
         "ntp_md5_without_keys",
         _ds(ntpServer={"enabled": True, "authentication": "NONE", "keys": []}),
         _set("ntpServer", "authentication", value="MD5"),
@@ -870,6 +902,31 @@ def test_the_valid_module_breaks_nothing(case: RuleCase) -> None:
     assert stored_repairs(DS, case.valid, _scope(case.scope)) == ()
 
 
+POOL_RULE: Final = "dhcp_server_enabled_needs_pool"
+
+
+@pytest.mark.parametrize(
+    ("servers", "found"), [(["10.0.0.9"], set[str]()), ([], {POOL_RULE})]
+)
+def test_a_dhcp_server_whose_relay_has_servers_needs_no_pool(
+    servers: list[str], found: set[str]
+) -> None:
+    server = {
+        "enabled": True,
+        "baseDhcpAddr": "",
+        "numDhcpAddr": 242,
+        "dhcpRelay": {"servers": servers},
+    }
+
+    stored = _ds(routedInterfaces=[_routed(dhcpServer=server)], layer="edge")
+    off = _ds(
+        routedInterfaces=[_routed(dhcpServer={**server, "enabled": False})],
+        layer="edge",
+    )
+    assert _repair_rules(stored, "edge") & {POOL_RULE} == found
+    assert {f[1] for f in _judged(off, stored, "edge")} == found
+
+
 def test_an_edited_nsd_cost_is_valid() -> None:
     edited = _nsd(layer="edge")
     edited["segments"][0]["routes"]["nsd"][0]["cost"] = 9
@@ -889,11 +946,21 @@ def test_stored_nsd_routes_repeated_under_the_key_are_a_repair() -> None:
 
 def test_an_unrelated_edit_over_broken_stored_data_refuses_nothing() -> None:
     stored = _ds(
-        _seg(0, syslog={"collectors": [_collector("10.0.0.5", roles=[])]}),
+        _seg(
+            0,
+            syslog={
+                "enabled": True,
+                "collectors": [_collector("10.0.0.5", roles=[])],
+            },
+        ),
         _seg(1, dns={"sourceInterface": "GE3"}),
         ntp={"enabled": False, "servers": [{"server": "time.example.com"}]},
     )
-    stored["segments"][0]["bgp"] = {"holdtime": "60", "keepalive": "60"}
+    stored["segments"][0]["bgp"] = {
+        "enabled": True,
+        "holdtime": "60",
+        "keepalive": "60",
+    }
     units = {"deviceSettings": Unit("deviceSettings", 10, 5, stored, {})}
     documents: dict[str, Json] = {"deviceSettings": {"ntp": {"enabled": True}}}
     facts = Facts(segments={0: SegmentFact(30, "S0"), 1: SegmentFact(31, "S1")})

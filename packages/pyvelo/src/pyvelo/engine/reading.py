@@ -1,14 +1,26 @@
 import functools
 import json
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Literal, cast, get_args, get_origin
 
-from pyvelo.engine import choices, layers
-from pyvelo.engine.annotations import DEAD_FIELD, AddedHolds, BelongsTo, Generated
+from pyvelo.engine import choices, export, layers, membership
+from pyvelo.engine.annotations import (
+    DEAD_FIELD,
+    AddedHolds,
+    BelongsTo,
+    Generated,
+    ProfileItemsReturn,
+    ProfileRefreshes,
+)
 from pyvelo.engine.derive import named_ref_key, row_type
 from pyvelo.engine.diff import (
     differs,
+)
+from pyvelo.engine.fallbacks import (
+    baseline,
+    fallback,
+    sections_with_baseline_markers,
 )
 from pyvelo.engine.grammar import (
     exactly,
@@ -46,6 +58,7 @@ from pyvelo.engine.names import (
     id_text,
     is_loaded,
     is_name,
+    is_named_attribute,
     loaded,
     names_of,
     record_of,
@@ -58,8 +71,10 @@ from pyvelo.engine.normalize import (
     fixed_change,
     fixed_record,
     is_dead,
+    is_new_item_id,
     is_owned,
     new_item_id_field,
+    omits_empty,
     own_order,
     written_form,
 )
@@ -132,9 +147,17 @@ from pyvelo.engine.places import variant as place_variant
 from pyvelo.engine.records import (
     FILLED_FROM_PROFILE,
     FLAG_CONTRADICTS,
+    FLAG_OFF_BESIDE_VALUES,
     ID_FREED_AND_TAKEN,
     MARKER_STATED,
     NO_ITEMS,
+    NOTHING_TO_INHERIT,
+    PROFILE_ITEM_RETURNS,
+    PROFILE_LIST_CLEARED,
+    PROFILE_NEEDED,
+    PROFILE_NEEDED_TO_OVERRIDE,
+    PROFILE_REFRESHES,
+    UNSTATED_WITHOUT_DEFAULT,
     Context,
     DocumentError,
     DocumentRule,
@@ -175,16 +198,27 @@ from pyvelo.engine.secrets import (
 )
 from pyvelo.engine.segment_ids import segment_of
 from pyvelo.engine.stated import places_at
-from pyvelo.engine.templates import family_changed, held_at, held_family, templated
+from pyvelo.engine.templates import (
+    family_changed,
+    held_at,
+    held_family,
+    left_out_template,
+    templated,
+)
 from pyvelo.engine.text import KeyScalar, KeyValue, key_text
 from pyvelo.engine.validate import (
     RULE_REPAIRS,
     item_lookup,
     item_names,
+    memberships,
     missing_required,
     names_items,
+    section_off,
+    switched_fields,
+    switched_near,
     too_many,
 )
+from pyvelo.engine.writing import within
 
 
 def _object_variant(
@@ -254,20 +288,21 @@ def _judged_items_changed(
     return False
 
 
-def changed(
+def changed(  # noqa: PLR0913 (the place and profile copy are optional)
     obj: Object,
     before: Value,
     after: dict[str, Json],
     scope: Scope,
     *,
     place: Place | None = None,
+    by: Value = ABSENT,
 ) -> bool:
     """Whether *after* differs from *before* outside the flags and kept paths."""
     here = root_place(obj) if place is None else place
     held = before if is_dict(before) else {}
     return any(
         _judged_changed(here, judged, held, after, scope)
-        for judged in layers.judged_fields(obj)
+        for judged in layers.judged_fields(obj, by)
     )
 
 
@@ -287,6 +322,7 @@ def turn_on_flags(  # noqa: PLR0913 (the place and base are optional)
     *,
     place: Place | None = None,
     base: Value = None,
+    by: Value = ABSENT,
 ) -> dict[str, Json]:
     """*after* with its flags on when an edge document creates or changes it."""
     flags = layers.flag_fields(obj)
@@ -295,7 +331,7 @@ def turn_on_flags(  # noqa: PLR0913 (the place and base are optional)
     compared = before if base is None else base
     if (
         is_dict(before)
-        and not changed(obj, compared, after, scope, place=place)
+        and not changed(obj, compared, after, scope, place=place, by=by)
         and not _made_local(obj, before, after)
     ):
         return after
@@ -399,6 +435,25 @@ _KEEP = _Keep()
 type _Outcome = Json | Absent | _Keep
 
 type _Given = dict[str, tuple[Field, Statement]]
+type _SwitchView = tuple[tuple[dict[str, Json], ...], tuple[Collection[str], ...]]
+
+
+def _kept_left_out(there: Place, held: Json, scope: Scope) -> bool:
+    named = cast("Field", there.field)
+    return (
+        is_new_item_id(named)
+        or fixed_record(named) is not None
+        or export.unstatable_null(named, held, scope)
+        or layers.refused_at(there, scope) is not None
+    )
+
+
+def _with_given(held: dict[str, Json], stated: _Given) -> dict[str, Json]:
+    view = dict(held)
+    for wire, (_, value) in stated.items():
+        if isinstance(value, Given):
+            view[wire] = value.value
+    return view
 
 
 def _is_mapping(stmt: Statement) -> bool:
@@ -425,6 +480,30 @@ def _without_pin(path: Path, stmt: Statement) -> tuple[bool, Statement]:
     return (True, stmt.value) if isinstance(stmt, Pin) else (False, stmt)
 
 
+def _only_kept(
+    stated: Sequence[Stated | Chosen | Refused],
+    kept: tuple[tuple[str, ...], ...],
+    held: Json,
+) -> bool:
+    """Whether *stated* names only kept paths or restates what *held* holds."""
+    for entry in stated:
+        if not isinstance(entry, Stated):
+            return False
+        wire = entry.field.wire
+        value = held.get(wire, ABSENT) if is_dict(held) else ABSENT
+        if (wire,) in kept or (
+            not isinstance(value, Absent) and same_json(unparse(entry.value), value)
+        ):
+            continue
+        below = tuple(path[1:] for path in kept if len(path) > 1 and path[0] == wire)
+        inner = entry.value
+        if not below or not isinstance(inner, Fields):
+            return False
+        if not _only_kept(inner.stated, below, value if is_dict(value) else {}):
+            return False
+    return True
+
+
 def _refuse_markers(place: Place, given: _Given) -> None:
     for wire, (named, _) in given.items():
         if layers.is_marker(named):
@@ -433,6 +512,14 @@ def _refuse_markers(place: Place, given: _Given) -> None:
                 "marker_stated",
                 {"why": MARKER_STATED},
             )
+
+
+def _key_leaves(here: Place, item: Path) -> list[Path]:
+    """The key fields of a stored item a document selected, kept as stored."""
+    return [
+        Path((*item.steps, *(FieldStep(f.wire) for f in chain)))
+        for chain in key_fields(here) or ()
+    ]
 
 
 def _as_stored(entry: Refused, stored: Value) -> bool:
@@ -500,6 +587,13 @@ def _assembled(
     return result
 
 
+def _object_place(there: Place, value: Value) -> Place | None:
+    chosen = place_variant(there, value) if is_dict(value) else None
+    if chosen is None or not isinstance(chosen.node, Object):
+        return None
+    return chosen
+
+
 def _with_held_unknown(at: Place, item: Json, value: Json) -> Json:
     was, now = place_variant(at, item), place_variant(at, value)
     if (
@@ -563,6 +657,8 @@ def _takes_bool(node: Node) -> bool:
 
 
 def _typed(node: Node, text: str) -> Json:
+    if isinstance(node, List) and isinstance(node.item, Scalar):
+        node = node.item
     if not all(isinstance(v, Scalar) for v in node_variants(node)):
         return text
     typed = typed_text(text, node)
@@ -767,6 +863,18 @@ class _Within:
     profile: Value
 
 
+def _moved_items(dotted: str | None, read: Mapping[str, _Outcome]) -> list[Json]:
+    """The items of the list at *dotted* in what this write reads into the holder."""
+    if dotted is None:
+        return []
+    first, _, rest = dotted.partition(".")
+    above = read.get(first, ABSENT)
+    if isinstance(above, _Keep):
+        return []
+    found = layers.wire_value(above, rest) if rest else above
+    return list(found) if is_list(found) else []
+
+
 @dataclass(frozen=True, slots=True)
 class _Slot:
     here: Place
@@ -789,6 +897,13 @@ class Reader:
     ctx: Context
     owns: Owns = ()
     applied: bool = False
+    complete: bool = False
+    complete_at: frozenset[tuple[Step, ...]] = frozenset({()})
+    cleared_at: set[tuple[Step, ...]] = field(default_factory=set[tuple[Step, ...]])
+    as_stored: set[Path] = field(default_factory=set[Path])
+    inherit_forms: set[Path] = field(default_factory=set[Path])
+    own_items: set[Path] = field(default_factory=set[Path])
+    templates: dict[Path, Json] = field(default_factory=dict[Path, Json])
     pins: list[Path] = field(default_factory=list[Path])
     pinning: int = 0
     notes: list[Note] = field(default_factory=list[Note])
@@ -796,6 +911,7 @@ class Reader:
     building: int = 0
     index: OwnedIndex | None = None
     exact_lists: set[Path] = field(default_factory=set[Path])
+    operation_lists: set[Path] = field(default_factory=set[Path])
     left: dict[Path, list[Json]] = field(default_factory=dict[Path, list[Json]])
     rebuilds: dict[Path, Json] = field(default_factory=dict[Path, Json])
     items: ItemNames = NO_ITEMS
@@ -812,6 +928,14 @@ class Reader:
         if self.index is None:
             self.index = owned_index(self.owns)
         return self.index
+
+    def completes(self, path: Path) -> bool:
+        steps = path.steps
+        return any(
+            (self.complete and steps[:size] in self.complete_at)
+            or steps[:size] in self.cleared_at
+            for size in range(len(steps) + 1)
+        )
 
     def owns_place(self, path: Path) -> bool:
         return bool(self.owns) and self.owned_at.pattern(path)
@@ -866,6 +990,147 @@ class Reader:
                 )
         return result
 
+    def with_fallbacks(self, within: _Within, fields: Fields, stated: _Given) -> _Given:
+        """Every field a complete document leaves out, read as its baseline."""
+        place, obj = within.place, within.obj
+        if self.inherited_copy(place, within.held) or place.path in self.inherit_forms:
+            return stated
+        template = left_out_template(place, self.scope, unparse(fields))
+        if template is not None:
+            self.templates[place.path] = template
+        reach = choices.reach(place, self.scope, fields, within.held)
+        self.as_stored.update(reach.places, reach.fills, reach.emptied)
+        if place.path.steps and Path(place.path.steps[:-1]) not in self.own_items:
+            self.as_stored.update(
+                export.profile_taken(place, within.held, self.scope, by=within.profile)
+            )
+        flags = {
+            *export.derived_flags(place, obj, self.scope),
+            *(f.wire for f in layers.flag_fields(obj)),
+        }
+        result = dict(stated)
+        for named in obj.fields:
+            held = named.held_value(within.held)
+            if isinstance(held, Absent):
+                continue
+            there = field_place(place, named)
+            kept = (
+                named.wire in flags
+                or there.path in self.as_stored
+                or _kept_left_out(there, held, self.scope)
+            )
+            if named.wire in stated:
+                if kept and isinstance(stated[named.wire][1], Items):
+                    self.operation_lists.add(there.path)
+            elif not kept:
+                found = self.fallen_back(within, named, there, held, stated)
+                if found is not None:
+                    result[named.wire] = (named, found)
+        return result
+
+    def with_switched_off(self, within: _Within, stated: _Given) -> _Given:
+        """Each place a stated switch turns off that a patch leaves out, cleared."""
+        obj = within.obj
+        if not switched_near(obj):
+            return stated
+        view: _SwitchView | None = None
+        result = dict(stated)
+        for named in obj.fields:
+            held = named.held_value(within.held)
+            if named.wire in stated or isinstance(held, Absent):
+                continue
+            there = field_place(within.place, named)
+            below = _object_place(there, held)
+            inner = None if below is None else cast("Object", below.node)
+            if named not in switched_fields(obj) and not (
+                inner is not None and switched_fields(inner)
+            ):
+                continue
+            view = view or self.switch_view(within, stated)
+            holders, given = view
+            if inner is not None and named not in switched_fields(obj):
+                value = cast("dict[str, Json]", held)
+                if any(
+                    section_off(
+                        child,
+                        (inner, value),
+                        (*holders, value),
+                        self.scope,
+                        (*given, ()),
+                    )
+                    for child in switched_fields(inner)
+                ):
+                    result[named.wire] = (named, parse_value(there, {}, self.scope))
+            elif section_off(
+                named, (obj, holders[-1]), holders, self.scope, given
+            ) and not _kept_left_out(there, held, self.scope):
+                self.cleared_at.add(there.path.steps)
+                found = self.fallen_back(within, named, there, held, stated)
+                if found is not None:
+                    result[named.wire] = (named, found)
+        return result
+
+    def inherited_copy(self, place: Place, held: Json) -> bool:
+        """Whether *held* is an edge copy that inherits, so its fields do not run."""
+        named = place.field
+        return (
+            self.scope.layer == "edge"
+            and named is not None
+            and layers.inherit_removes(named)
+            and is_dict(held)
+            and not layers.runs_local(named, held)
+        )
+
+    def switch_view(self, within: _Within, stated: _Given) -> _SwitchView:
+        """The objects holding *within* as read, and the fields each states."""
+        holders = (
+            *(_with_given(h, given) for h, given in self.holders),
+            _with_given(within.held, stated),
+        )
+        return holders, (*(given.keys() for _, given in self.holders), stated.keys())
+
+    def fallen_back(
+        self, within: _Within, named: Field, there: Place, held: Json, stated: _Given
+    ) -> Statement | None:
+        found = baseline(within.obj, named, self.template_at(within.place), self.scope)
+        if found.kind == "value" and found.value is None and is_named_attribute(named):
+            return parse_at(there, held, self.scope)
+        if found.kind == "inherit":
+            value = self.unstated(within, named, there.path, stated, owned=True)
+            return (
+                None
+                if isinstance(value, Absent)
+                else parse_at(there, value, self.scope)
+            )
+        if found.kind == "absent":
+            return Null(there.path, "remove")
+        if _object_place(there, held) is not None:
+            if found.kind == "value" and is_dict(found.value):
+                self.templates[there.path] = found.value
+            return parse_value(there, {}, self.scope)
+        if found.kind == "value":
+            return parse_at(there, found.value, self.scope)
+        raise self.unstated_refusal(named, there)
+
+    def unstated_refusal(self, named: Field, there: Place) -> DocumentError:
+        why = layers.retained(named) or UNSTATED_WITHOUT_DEFAULT
+        data: dict[str, Json] = {"field": named.attr, "why": why}
+        return DocumentError(there.path, "unstated_without_default", data)
+
+    def template_at(self, place: Place) -> Value:
+        """The template value at *place*, inside an item a complete document states."""
+        steps = place.path.steps
+        for size in range(len(steps), 0, -1):
+            value: Value = self.templates.get(Path(steps[:size]), ABSENT)
+            if isinstance(value, Absent):
+                continue
+            for step in steps[size:]:
+                if not (isinstance(step, FieldStep) and is_dict(value)):
+                    return ABSENT
+                value = value.get(step.wire, ABSENT)
+            return value
+        return ABSENT
+
     def left_out(
         self, within: _Within, named: Field, there: Place, stated: _Given
     ) -> Statement | None:
@@ -874,18 +1139,21 @@ class Reader:
             return None
         if layers.refused_at(there, self.scope) is not None:
             return None
-        if self.scope.layer == "edge" and (
-            layers.group_of(within.obj, named) is not None
-            or layers.kind(named) == "inheritable"
-        ):
-            value = self.unstated(within, named, there.path, stated, owned=True)
-        else:
-            value = layers.removal_reset(named, there.path)
-            if isinstance(value, Absent):
-                value = default_of(named, self.scope)
-            if isinstance(value, Absent):
-                self.notes.append(Note(there.path, "released"))
-        return None if isinstance(value, Absent) else parse_at(there, value, self.scope)
+        found = fallback(within.obj, named, self.scope)
+        match found.kind:
+            case "inherit":
+                value = self.unstated(within, named, there.path, stated, owned=True)
+                if isinstance(value, Absent):
+                    return None
+                return parse_at(there, value, self.scope)
+            case "value":
+                return parse_at(there, found.value, self.scope)
+            case "none":
+                _ = layers.removal_reset(named, there.path)
+            case "absent":
+                pass
+        self.notes.append(Note(there.path, "released"))
+        return None
 
     def unstated(
         self,
@@ -960,6 +1228,14 @@ class Reader:
     def read_object(
         self, place: Place, fields: Fields, stored: Value, profile: Value
     ) -> Json:
+        form = self.stated_inheriting(place, fields, (stored, profile))
+        return (
+            self.read_fields(place, fields, stored, profile) if form is None else form
+        )
+
+    def read_fields(
+        self, place: Place, fields: Fields, stored: Value, profile: Value
+    ) -> Json:
         obj = place.node
         if not isinstance(obj, Object):
             raise TypeError(f"{type(obj).__name__} has no fields")
@@ -971,25 +1247,17 @@ class Reader:
         _refuse_markers(place, given)
         if not is_dict(original):
             self.rebuilding_below(place, obj)
-        stated = self.with_removal_resets(
-            within, self.with_owned(within, given), original, exact=fields.exact
-        )
+        stated = self.with_owned(within, given)
+        if self.completes(place.path):
+            stated = self.with_fallbacks(within, fields, stated)
+        else:
+            stated = self.with_switched_off(within, stated)
+        stated = self.with_removal_resets(within, stated, original, exact=fields.exact)
         outcomes: dict[str, _Outcome] = {}
         if self.scope.layer == "edge":
             for group in obj.groups:
                 outcomes.update(self.group(within, group, stated))
-        read: dict[str, _Outcome] = {}
-        self.holders.append((within.held, stated))
-        try:
-            for wire, (named, value) in sorted(
-                stated.items(), key=lambda entry: not names_items(entry[1][0])
-            ):
-                if wire not in outcomes:
-                    read[wire] = self.field(
-                        within, named, value, built=not is_dict(stored)
-                    )
-        finally:
-            self.holders.pop()
+        read = self.read_stated(within, stated, outcomes, built=not is_dict(stored))
         outcomes.update((wire, read[wire]) for wire in stated if wire in read)
         result = self.assembled(place, obj, stored, outcomes)
         result = self.chosen(place, fields, stored, result)
@@ -998,8 +1266,42 @@ class Reader:
         if result is None:
             result = dict(cast("dict[str, Json]", stored))
         result = self.belonging(place, obj, original, result)
+        result = self.members(place, obj, (original, profile), stated, result)
         result = self.stubbed(obj, original, result)
         return self.flagged(place, obj, stated, (original, profile), result)
+
+    def stated_inheriting(
+        self, place: Place, fields: Fields, held: tuple[Value, Value]
+    ) -> Json | None:
+        """The UI's inheriting form of an edge item whose marker is stated off."""
+        obj = place.node
+        if not isinstance(obj, Object) or self.scope.layer != "edge":
+            return None
+        declared = layers.inherit_form(obj)
+        if declared is None or place.field is not None:
+            return None
+        flag, _ = declared
+        original, profile = held
+        given = _given(place, fields, original if self.pinning else ABSENT)
+        stated = given.get(flag.wire)
+        if stated is None or not (
+            isinstance(stated[1], Given) and stated[1].value is False
+        ):
+            return None
+        at = place.path.child(FieldStep(flag.wire))
+        base = layers.inherit_row(place, original, profile, self.scope)
+        if base is None and isinstance(self.ctx.profile, Absent):
+            raise DocumentError(at, "profile_needed", {"why": PROFILE_NEEDED})
+        if base is None:
+            raise DocumentError(at, "nothing_to_inherit", {"why": NOTHING_TO_INHERIT})
+        rest = tuple(
+            e for e in fields.stated if not (isinstance(e, Stated) and e.field is flag)
+        )
+        kept = tuple(tuple(path.split(".")) for path in layers.kept_paths(obj, profile))
+        if not _only_kept(rest, kept, base):
+            raise DocumentError(at, "flag_contradicts", {"why": FLAG_OFF_BESIDE_VALUES})
+        self.inherit_forms.add(place.path)
+        return self.read_fields(place, replace(fields, stated=rest), base, profile)
 
     def with_removal_resets(
         self, within: _Within, stated: _Given, original: Value, *, exact: bool
@@ -1018,6 +1320,77 @@ class Reader:
             if not isinstance(reset, Absent):
                 result[named.wire] = (named, parse_at(child, reset, self.scope))
         return result
+
+    def read_stated(
+        self,
+        within: _Within,
+        stated: _Given,
+        outcomes: Mapping[str, _Outcome],
+        *,
+        built: bool,
+    ) -> dict[str, _Outcome]:
+        """Each stated field of *within* not in *outcomes*, read."""
+        read: dict[str, _Outcome] = {}
+        self.holders.append((within.held, stated))
+        try:
+            for wire, (named, value) in sorted(
+                stated.items(), key=lambda entry: not names_items(entry[1][0])
+            ):
+                if wire not in outcomes:
+                    read[wire] = self.field(within, named, value, built=built)
+            for wire, (named, _) in stated.items():
+                if wire in read:
+                    read[wire] = self.list_written(within, named, read[wire], read=read)
+        finally:
+            self.holders.pop()
+        return read
+
+    def list_written(
+        self,
+        within: _Within,
+        named: Field,
+        outcome: _Outcome,
+        *,
+        read: Mapping[str, _Outcome],
+    ) -> _Outcome:
+        """*outcome* refused when it drops a profile item, and absent when empty."""
+        if self.scope.layer != "edge" or not is_list(outcome):
+            return outcome
+        returns = named.annotation(ProfileItemsReturn)
+        if returns is not None:
+            slot = self.slot(within, named)
+            before = slot.old if layers.is_local(named, slot.old) else slot.profile
+            moved = _moved_items(returns.moved_to, read)
+            if (
+                not outcome
+                and omits_empty(named)
+                and layers.returning_items(
+                    slot.here,
+                    slot.profile if is_list(slot.profile) else [],
+                    moved,
+                    slot.profile,
+                )
+            ):
+                raise DocumentError(
+                    slot.here.path,
+                    "profile_item_returns",
+                    {"why": PROFILE_LIST_CLEARED},
+                )
+            dropped = layers.returning_items(
+                slot.here,
+                before if is_list(before) else [],
+                [*outcome, *moved],
+                slot.profile,
+            )
+            if dropped:
+                raise DocumentError(
+                    slot.here.path,
+                    "profile_item_returns",
+                    {"why": PROFILE_ITEM_RETURNS},
+                )
+        if not outcome and omits_empty(named):
+            return ABSENT
+        return outcome
 
     def runs_with(
         self, place: Place, obj: Object, stored: Value, profile: Value
@@ -1049,16 +1422,24 @@ class Reader:
                 **result,
             }
         runs = self.runs_with(place, obj, base, profile)
-        turned = turn_on_flags(obj, base, result, self.scope, place=place, base=runs)
+        turned = turn_on_flags(
+            obj, base, result, self.scope, place=place, base=runs, by=profile
+        )
         if turned is not result and runs is not None and _states_off(flags, stated):
-            turned = turn_on_flags(obj, base, result, self.scope, place=place)
+            turned = turn_on_flags(
+                obj, base, result, self.scope, place=place, by=profile
+            )
         if (
             turned is result
             and place.field is None
             and is_dict(base)
             and layers.inherits_item(obj, result)
         ):
-            kept = result if runs is None else layers.item_runs_with(obj, result, base)
+            kept = (
+                result
+                if runs is None
+                else layers.item_runs_with(obj, result, base, by=profile)
+            )
             unset = {f.wire for f in flags if f.wire not in base}
             return {
                 k: v
@@ -1072,7 +1453,39 @@ class Reader:
                     raise DocumentError(
                         at, "flag_contradicts", {"why": FLAG_CONTRADICTS}
                     )
-        return turned
+        if self.scope.layer != "edge":
+            return turned
+        self.check_refreshed(place, obj, stated, (base, profile), turned)
+        return layers.derived_nested(obj, turned, base)
+
+    def check_refreshed(
+        self,
+        place: Place,
+        obj: Object,
+        stated: _Given,
+        held: tuple[Value, Value],
+        result: dict[str, Json],
+    ) -> None:
+        """Refuse a stated value the profile refreshes that neither copy holds."""
+        base, profile = held
+        if place.field is not None or not is_dict(profile):
+            return
+        for named in obj.fields:
+            theirs = named.held_value(profile)
+            if (
+                named.annotation(ProfileRefreshes) is None
+                or isinstance(theirs, Absent)
+                or named.wire not in stated
+            ):
+                continue
+            mine = named.held_value(result)
+            was = named.held_value(base) if is_dict(base) else ABSENT
+            if not same_json(mine, theirs) and not same_json(mine, was):
+                raise DocumentError(
+                    place.path.child(FieldStep(named.wire)),
+                    "profile_refreshes",
+                    {"why": PROFILE_REFRESHES},
+                )
 
     def stubbed(
         self, obj: Object, original: Value, result: dict[str, Json]
@@ -1231,15 +1644,17 @@ class Reader:
         return layers.with_defaults(obj, result or {}, self.scope) or result
 
     def slot(self, within: _Within, named: Field) -> _Slot:
-        profile = layers.profile_counterpart(
-            within.place, within.profile, FieldStep(named.wire), None, self.scope
-        )
-        return _Slot(
-            field_place(within.place, named),
-            named,
-            named.held_value(within.held),
-            profile,
-        )
+        here = field_place(within.place, named)
+        if self.scope.layer == "edge" and layers.runs_own_items(
+            within.obj, within.held, named
+        ):
+            self.own_items.add(here.path)
+            profile: Value = ABSENT
+        else:
+            profile = layers.profile_counterpart(
+                within.place, within.profile, FieldStep(named.wire), None, self.scope
+            )
+        return _Slot(here, named, named.held_value(within.held), profile)
 
     def field(
         self, within: _Within, named: Field, stmt: Statement, *, built: bool
@@ -1247,8 +1662,12 @@ class Reader:
         slot = self.slot(within, named)
         pinned, stmt = _without_pin(slot.here.path, stmt)
         whole = self.whole(within, named)
+        pins = len(self.pins)
         outcome = self.pin_value(slot, stmt, pinned=pinned, whole=whole)
-        if not pinned and not built and self.same(within.place, slot, outcome):
+        pinned_below = len(self.pins) > pins
+        if not (pinned or pinned_below or built) and self.same(
+            within.place, slot, outcome
+        ):
             outcome = _KEEP
         _refuse_too_many(slot, outcome)
         if names_items(named) and not isinstance(outcome, _Keep | Absent):
@@ -1315,6 +1734,10 @@ class Reader:
         if isinstance(stmt, Null):
             return self.null(slot, stmt, pinned=pinned)
         inherits = layers.inherits_here(named, self.scope)
+        if inherits and layers.inherit_removes(named):
+            removed = _removed_by_flag_off(slot, stmt, pinned=pinned)
+            if removed is not None:
+                return removed
         if inherits and (
             is_exact(stmt)
             or (
@@ -1325,7 +1748,7 @@ class Reader:
         ):
             return self.returned(slot, stmt, pinned=pinned, whole=whole)
         if inherits and (whole or not layers.is_local(named, slot.old)):
-            return self.inherited(slot, stmt, pinned=pinned, whole=whole)
+            return self.taken_or_inherited(slot, stmt, pinned=pinned, whole=whole)
         new = self.plain(slot.here, stmt, slot.old, slot.profile)
         return layers.make_local(named, new) if pinned and inherits else new
 
@@ -1366,6 +1789,9 @@ class Reader:
             raise DocumentError(slot.here.path, "invalid", {"type": "bool_as_number"})
         if isinstance(value, str):
             value = _typed(slot.here.node, value)
+        elif is_list(value) and isinstance(slot.here.node, Scalar):
+            node = slot.here.node
+            value = [_typed(node, v) if isinstance(v, str) else v for v in value]
         value = written_form(slot.named, value)
         if isinstance(value, str) and is_name(slot.named, value):
             return self.resolved(slot, value)
@@ -1389,12 +1815,21 @@ class Reader:
         except (NameNotFound, NamesNotLoaded) as error:
             raise _names_refused(slot.here.path, error, text) from None
 
+    def replaced_value(self, slot: _Slot) -> Value:
+        """The value the stored row a replace reads as new holds at *slot*."""
+        steps = slot.here.path.steps
+        base = self.rebuilds.get(type(slot.here.path)(steps[:-1])) if steps else None
+        return slot.named.held_value(base) if is_dict(base) else ABSENT
+
     def owned(self, slot: _Slot, value: Json) -> _Outcome:
         old = slot.old
+        replaced = isinstance(old, Absent)
+        if replaced:
+            old = self.replaced_value(slot)
         if not isinstance(old, Absent) and same_json(
             canon(slot.here, value, self.scope), canon(slot.here, old, self.scope)
         ):
-            return _KEEP
+            return copy_json(old) if replaced else _KEEP
         shown: Json = None if isinstance(old, Absent) else old
         if is_secret(slot.named) and shown is not None:
             shown = MASK
@@ -1411,7 +1846,7 @@ class Reader:
             return reset
         match stmt.reading:
             case "inherit" if not pinned:
-                if layers.runs_local(named, slot.old):
+                if layers.inherit_changes(named, slot.old):
                     return layers.inherit(named, slot.old, slot.profile)
                 return _KEEP
             case "null":
@@ -1475,8 +1910,13 @@ class Reader:
         whole: bool = False,
         returning: bool = False,
     ) -> _Outcome:
-        local = layers.is_local(slot.named, slot.old)
-        if _blank(stmt) and not pinned and not local:
+        local = layers.runs_local(slot.named, slot.old)
+        if (
+            _blank(stmt)
+            and not pinned
+            and not local
+            and not _takes_over(slot.named, stmt)
+        ):
             return _KEEP
         key = layers.flag_key(slot.named)
         states_false = key is not None and _states_false(slot.named, stmt, key)
@@ -1492,7 +1932,7 @@ class Reader:
                     return {**new, key: False}
                 return _KEEP
             if not local and is_dict(new):
-                kept = layers.kept_into(slot.here, slot.old, new)
+                kept = layers.kept_into(slot.here, slot.old, new, by=slot.profile)
                 chosen = place_variant(slot.here, new)
                 if (
                     not isinstance(kept, Absent)
@@ -1522,6 +1962,25 @@ class Reader:
             )
         return layers.make_local(slot.named, new)
 
+    def taken_or_inherited(
+        self, slot: _Slot, stmt: Statement, *, pinned: bool, whole: bool
+    ) -> _Outcome:
+        """An edit of an inheriting section; a partial take-over needs the profile."""
+        outcome = self.inherited(slot, stmt, pinned=pinned, whole=whole)
+        if (
+            not whole
+            and isinstance(self.ctx.profile, Absent)
+            and not layers.copies_default(slot.named)
+            and _is_mapping(stmt)
+            and not isinstance(outcome, _Keep | Absent)
+            and layers.runs_local(slot.named, outcome)
+            and not layers.runs_local(slot.named, slot.old)
+        ):
+            raise DocumentError(
+                slot.here.path, "profile_needed", {"why": PROFILE_NEEDED_TO_OVERRIDE}
+            )
+        return outcome
+
     def restates(self, slot: _Slot, stmt: Statement) -> bool:
         """Whether *stmt* read over the edge's inheriting copy leaves it as stored."""
         if not is_dict(slot.old):
@@ -1538,6 +1997,10 @@ class Reader:
         return layers.holds_as(slot.here, slot.old, held, self.scope)
 
     def runs_as(self, slot: _Slot, new: Json) -> bool:
+        if new == [] and omits_empty(slot.named):
+            runs = layers.runs_with(slot.named, slot.old, slot.profile, self.scope)
+            if isinstance(runs, Absent):
+                return True
         return layers.runs_as(slot.here, slot.old, slot.profile, new, self.scope)
 
     def plain(self, here: Place, stmt: Statement, old: Value, profile: Value) -> Json:
@@ -1575,6 +2038,8 @@ class Reader:
     def scalar(self, here: Place, value: Json, named: Field | None) -> Json:
         if isinstance(value, bool) and not _takes_bool(here.node):
             raise DocumentError(here.path, "invalid", {"type": "bool_as_number"})
+        if isinstance(value, str):
+            value = _typed(here.node, value)
         if named is None or not isinstance(value, str):
             return copy_json(value)
         item = replace(named, node=here.node)
@@ -1624,7 +2089,13 @@ class Reader:
             filled[id_field.wire] = (
                 self.ctx.new_id(here.path) if isinstance(held, Absent) else held
             )
-        return filled
+        if self.completes(here.path):
+            filled = self.with_baselines(chosen, chosen.node, filled)
+        if self.scope.layer == "edge":
+            before = self.rebuilds.get(here.path, ABSENT)
+            filled = layers.derived_nested(chosen.node, filled, before)
+        stored = self.rebuilds.get(here.path, ABSENT)
+        return sections_with_baseline_markers(chosen, filled, self.scope, stored)
 
     def taken_over(
         self, here: Place, given: Statement, profile: Value, text: str
@@ -1648,6 +2119,40 @@ class Reader:
             Note(here.path, "filled_from_profile", names, FILLED_FROM_PROFILE)
         )
         return value
+
+    def with_baselines(
+        self, place: Place, obj: Object, value: dict[str, Json]
+    ) -> dict[str, Json]:
+        """A new item of a complete document, its left-out fields at their baseline."""
+        result = dict(value)
+        flags = {
+            *export.derived_flags(place, obj, self.scope),
+            *(f.wire for f in layers.flag_fields(obj)),
+        }
+        for named in obj.fields:
+            there = field_place(place, named)
+            key = named.held_key(result)
+            if (
+                named.wire in flags
+                or there.path in self.as_stored
+                or layers.refused_at(there, self.scope) is not None
+            ):
+                continue
+            if key is not None:
+                chosen = _object_place(there, result[key])
+                if chosen is not None:
+                    below = cast("dict[str, Json]", result[key])
+                    node = cast("Object", chosen.node)
+                    result[key] = self.with_baselines(chosen, node, below)
+                continue
+            found = baseline(obj, named, ABSENT, self.scope)
+            if found.kind == "value":
+                result[named.wire] = copy_json(found.value)
+            elif found.kind == "none" and isinstance(named.node, Object):
+                result[named.wire] = self.with_baselines(there, named.node, {})
+            elif found.kind == "none":
+                raise self.unstated_refusal(named, there)
+        return result
 
     def rebuilding_below(self, place: Place, obj: Object) -> None:
         base = self.rebuilds.get(place.path)
@@ -1697,9 +2202,41 @@ class Reader:
             item,
             functools.partial(self.built, at, body, profile, text, whole=False),
         )
-        for chain in (*owned, *alt_fields(here, item)):
+        kept = self.left_out_attributes(at, body, item)
+        for chain in (*owned, *alt_fields(here, item), *kept):
             value = _restored(value, item, chain)
         return value
+
+    def left_out_attributes(
+        self, at: Place, body: Statement | Absent, item: Json
+    ) -> list[tuple[Field, ...]]:
+        """The named attributes without a default value that *body* leaves out."""
+        place = place_variant(at, item)
+        if place is None or not isinstance(place.node, Object) or not is_dict(item):
+            return []
+        stated = (
+            {s.field.wire: s.value for s in body.stated if isinstance(s, Stated)}
+            if isinstance(body, Fields)
+            else None
+        )
+        if stated is None and not isinstance(body, Absent):
+            return []
+        found: list[tuple[Field, ...]] = []
+        for named in place.node.fields:
+            held = named.held_value(item)
+            if isinstance(held, Absent):
+                continue
+            given: Statement | Absent = (
+                ABSENT if stated is None else stated.get(named.wire, ABSENT)
+            )
+            if is_dict(held):
+                below = self.left_out_attributes(field_place(place, named), given, held)
+                found.extend((named, *chain) for chain in below)
+            elif isinstance(given, Absent) and is_named_attribute(named):
+                default = baseline(place.node, named, ABSENT, self.scope)
+                if default.kind == "value" and default.value is None:
+                    found.append((named,))
+        return found
 
     def owned_chain(self, at: Place, item: Json, chain: tuple[Field, ...]) -> bool:
         place: Place | None = place_variant(at, item)
@@ -1792,7 +2329,7 @@ class Reader:
             )
             if isinstance(item, Refused):
                 raise DocumentError(at.path, item.rule)
-            if isinstance(node.identity, Positional):
+            if isinstance(node.identity, Positional) and not self.completes(here.path):
                 held = ABSENT if was is None else stored[was]
                 self.refuse_incomplete(at, given[index], held)
             if was is None:
@@ -1889,6 +2426,36 @@ class Reader:
                 result = {**result, named.wire: kept}
         return result
 
+    def members(
+        self,
+        place: Place,
+        obj: Object,
+        held: tuple[Value, Value],
+        stated: _Given,
+        result: dict[str, Json],
+    ) -> dict[str, Json]:
+        """*result* with each membership's two sides written together."""
+        if not memberships(obj):
+            return result
+        body = held[0] if is_dict(held[0]) else {}
+        said: set[Path] = set()
+        for named, statement in stated.values():
+            child = field_place(place, named)
+            if isinstance(statement, Exact):
+                said.add(child.path)
+            else:
+                said.update(
+                    places_at(child, statement, named.held_value(body), self.scope)
+                )
+
+        def says(path: Path) -> bool:
+            return any(within(path, at) or within(at, path) for at in said)
+
+        known = not isinstance(self.ctx.profile, Absent)
+        return membership.written_together(
+            place, obj, held, result, says, self.scope, known=known
+        )
+
     def refuse_incomplete(self, at: Place, given: Json, stored: Value) -> None:
         """Refuse an item stated whole dropping a required field its stored one held."""
         held = set(missing_required(at, stored, self.scope))
@@ -1934,12 +2501,13 @@ class Reader:
         entry_names = functools.cache(lambda: CloseNames(stored))
         named = {entry.key for entry in entries.entries}
         held = ((key, entry_place(here, key)) for key in stored if key not in named)
+        complete = self.completes(here.path)
         owned = [
             EntryStatement(at.path, key, "delete", None)
-            if self.place_owned(at.path)
+            if complete or self.place_owned(at.path)
             else EntryStatement(at.path, key, "merge", parse_value(at, {}, self.scope))
             for key, at in held
-            if self.leads_to_owned(at.path)
+            if complete or self.leads_to_owned(at.path)
         ]
         for entry in (*entries.entries, *owned):
             key = cast("str", entry.key)
@@ -1985,7 +2553,14 @@ class Reader:
             return True
         held = old[then.wire]
         trial = Reader(
-            self.ctx, owns=self.owns, building=self.building, index=self.index
+            self.ctx,
+            owns=self.owns,
+            complete=self.complete,
+            complete_at=self.complete_at,
+            cleared_at=self.cleared_at,
+            templates=self.templates,
+            building=self.building,
+            index=self.index,
         )
         there = field_place(was, then)
         try:
@@ -2079,10 +2654,15 @@ class Reader:
         pinned, stmt = _without_pin(slot.here.path, stmt)
         if pinned:
             self.pins.append(slot.here.path)
+        pins = len(self.pins)
         out = self.pin_value(slot, stmt, pinned=pinned, whole=whole, local=True)
-        equal = not pinned and (
-            isinstance(out, _Keep)
-            or (not isinstance(out, Absent) and self.runs_as(slot, out))
+        equal = (
+            not pinned
+            and len(self.pins) == pins
+            and (
+                isinstance(out, _Keep)
+                or (not isinstance(out, Absent) and self.runs_as(slot, out))
+            )
         )
         return out, equal
 
@@ -2146,6 +2726,9 @@ class _Items:
     fresh_values: list[Json] = field(default_factory=list[Json])
     fresh_keys: ListKeys | None = None
     replaced_keys: ListKeys | None = None
+    claimed: list[tuple[Path, dict[str, Json], tuple[int, ...]]] = field(
+        default_factory=list[tuple[Path, dict[str, Json], tuple[int, ...]]]
+    )
 
     @property
     def scope(self) -> Scope:
@@ -2176,7 +2759,10 @@ class _Items:
 
     @property
     def exact(self) -> bool:
-        return self.here.path in self.reader.exact_lists
+        path = self.here.path
+        return (
+            self.reader.completes(path) and path not in self.reader.operation_lists
+        ) or path in self.reader.exact_lists
 
     def reach_owned(self) -> None:
         if not self.reader.owns or self.whole:
@@ -2239,7 +2825,7 @@ class _Items:
             self.existing(found.positions[0], statement, unstable=unstable, kept=kept)
         elif self.find(self.added_values(), selector).positions:
             raise DocumentError(where, "duplicate")
-        else:
+        elif not self.take_over(statement):
             self.missing(where, statement)
 
     def paired(self, where: Path, statement: ItemStatement) -> Selection:
@@ -2263,10 +2849,11 @@ class _Items:
         former = by_former_name(self.here, self.stored, statement.was, self.scope)
         if found.positions:
             other = next((t for t, i in former if i not in found.positions), None)
-            if other is not None:
-                data: dict[str, Json] = {"name": statement.selector.text, "was": other}
-                raise DocumentError(where, "both_names", data)
-            return found
+            if other is None:
+                return found
+            data: dict[str, Json] = {"name": statement.selector.text, "was": other}
+            self.claimed.append((where, data, found.positions))
+            former = [(t, i) for t, i in former if i not in found.positions]
         return Selection(tuple(dict.fromkeys(i for _, i in former)), "was")
 
     def renamed(self, statement: ItemStatement) -> ItemStatement:
@@ -2307,7 +2894,10 @@ class _Items:
     ) -> None:
         step = self.index.step(self.stored, index)
         where = self.here.path.child(step)
-        exact = statement.op in {"add", "merge"} and self.exact
+        exact = (
+            statement.op in {"add", "merge"}
+            and self.here.path in self.reader.exact_lists
+        )
         if exact:
             statement = replace(statement, op="replace")
         if statement.op == "add" and self.reader.applied:
@@ -2346,6 +2936,7 @@ class _Items:
             names = self.close_view().near(selector.text)
             self.reader.note(where, "nothing_to_delete", names)
             return
+        self.refuse_unseen_profile(where, statement)
         if selector.key is None or selector.index is not None:
             raise DocumentError(where, "no_item")
         if in_id_form(self.here, selector.text):
@@ -2366,6 +2957,47 @@ class _Items:
         else:
             given = Given(where, cast("KeyScalar", selector.key))
         self.add(where, statement, given, selector.text)
+
+    def take_over(self, statement: ItemStatement) -> bool:
+        """Take over the profile's item a merge names that the edge does not hold."""
+        row = self.profile_row(statement)
+        key = None if row is None else key_of(self.here, row, self.scope)
+        at = None if key is None else item_place(self.here, ItemStep(key))
+        chosen = None if at is None else place_variant(at, row)
+        if (
+            at is None
+            or row is None
+            or chosen is None
+            or not isinstance(chosen.node, Object)
+            or not layers.flag_fields(chosen.node)
+        ):
+            return False
+        self.stored = [*self.stored, layers.taken_over_row(at, row, self.scope)]
+        self.built = None
+        self.shown = None
+        self.existing(len(self.stored) - 1, statement, unstable=False)
+        return True
+
+    def refuse_unseen_profile(self, where: Path, statement: ItemStatement) -> None:
+        """Refuse a merge naming an item only the unseen profile could hold."""
+        node = self.here.node
+        items = node_objects(node.item) if isinstance(node, List) else []
+        if (
+            statement.op == "merge"
+            and self.scope.layer == "edge"
+            and isinstance(self.reader.ctx.profile, Absent)
+            and key_fields(self.here) is None
+            and any(layers.flag_fields(item) for item in items)
+        ):
+            why: Json = {"why": PROFILE_NEEDED_TO_OVERRIDE}
+            raise DocumentError(where, "profile_needed", why)
+
+    def profile_row(self, statement: ItemStatement) -> Json | None:
+        if statement.op != "merge" or self.scope.layer != "edge":
+            return None
+        theirs = cast("list[Json]", self.profile) if is_list(self.profile) else []
+        found = self.find(theirs, statement.selector).positions
+        return theirs[found[0]] if len(found) == 1 else None
 
     @property
     def objects(self) -> bool:
@@ -2514,6 +3146,9 @@ class _Items:
 
     def check(self) -> None:
         deleted = self.deleted()
+        for where, data, held in self.claimed:
+            if not deleted.issuperset(held):
+                raise DocumentError(where, "both_names", data)
         for entry in self.entries:
             held = (
                 () if entry.key is None else self.index.holding(self.stored, entry.key)
@@ -2538,6 +3173,8 @@ class _Items:
             if entry.exact:
                 value = _with_held_unknown(at, item, value)
         else:
+            if self.reader.completes(at.path):
+                self.reader.as_stored.update(_key_leaves(self.here, at.path))
             value = self.reader.item(at, _body(entry.statement), item, prof)
         self.reader.refuse_fixed(self.here, at, item, value)
         renamed = key_of(self.here, value, self.scope)
@@ -2753,7 +3390,49 @@ def _states_off(flags: Sequence[Field], stated: _Given) -> bool:
     )
 
 
+def _refuse_flag_off_beside_values(here: Place, named: Field, stmt: Statement) -> None:
+    key = layers.flag_key(named)
+    if (
+        key is not None
+        and isinstance(stmt, Fields)
+        and _states_flag(named, stmt, key, true=False)
+        and any(isinstance(e, Stated) and e.field.wire != key for e in stmt.stated)
+    ):
+        raise DocumentError(
+            here.path.child(FieldStep(key)),
+            "flag_contradicts",
+            {"why": FLAG_OFF_BESIDE_VALUES},
+        )
+
+
+def _removed_by_flag_off(
+    slot: _Slot, stmt: Statement, *, pinned: bool
+) -> _Outcome | None:
+    """What a flag stated off alone leaves of a copy that inherits by its absence."""
+    named = slot.named
+    _refuse_flag_off_beside_values(slot.here, named, stmt)
+    if not _flag_off_alone(named, stmt):
+        return None
+    if layers.runs_local(named, slot.old):
+        return layers.inherit(named, slot.old, slot.profile)
+    if isinstance(slot.old, Absent):
+        return ABSENT if pinned else _KEEP
+    return None
+
+
+def _flag_off_alone(named: Field, stmt: Statement) -> bool:
+    key = layers.flag_key(named)
+    return (
+        key is not None
+        and isinstance(stmt, Fields)
+        and _states_flag(named, stmt, key, true=False)
+        and all(e.field.wire == key for e in stmt.stated if isinstance(e, Stated))
+    )
+
+
 def _takes_over(named: Field, stmt: Statement) -> bool:
+    if layers.copies_default(named):
+        return _is_mapping(stmt)
     key = layers.flag_key(named)
     return key is not None and _states_flag(named, stmt, key, true=True)
 
@@ -2824,20 +3503,29 @@ def read_item(
     return Reader(ctx).item(here, stmt, old, profile)
 
 
-def read_parsed(
+def read_parsed(  # noqa: PLR0913 (the document, what it is read against, how it is read)
     parsed: Parsed,
     stored: Json,
     *,
     owns: Owns = (),
     ctx: Context = NO_CONTEXT,
     applied: bool = False,
+    at: Path | None = None,
+    complete_at: Iterable[Path] | None = None,
 ) -> Reading:
+    """*parsed* read over *stored*; places under *complete_at* read as complete."""
     if parsed.scope != ctx.scope:
         raise TypeError("a document is read under the scope it was parsed under")
     reader = Reader(
         ctx,
         owns=owns,
         applied=applied,
+        complete=parsed.form == "complete" or complete_at is not None,
+        complete_at=frozenset(
+            ((() if at is None else at.steps),)
+            if complete_at is None
+            else (p.steps for p in complete_at)
+        ),
         items=item_names(root_place(parsed.root), stored, ctx.scope) | ctx.items,
     )
     value = reader.object(root_place(parsed.root), parsed.body, stored, ctx.profile)
