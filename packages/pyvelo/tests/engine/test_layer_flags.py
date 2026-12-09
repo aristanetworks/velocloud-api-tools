@@ -330,6 +330,11 @@ type _Selector = tuple[Json, tuple[str, ...], dict[str, Json], dict[str, Json]]
 def _selector_stored(*, flag: bool, layer: _Layer = "edge") -> dict[str, _Selector]:
     ge = _routed(layer, addressing={"cidrIp": "10.0.0.1"}, override=flag)
     sub = _sub(override=flag)
+    auth: Json = {
+        "ref": "deviceSettings:authentication",
+        "override": flag,
+        "sourceInterface": "",
+    }
     return {
         "routed parent": (
             _ds(layer, routedInterfaces=[ge]),
@@ -365,6 +370,23 @@ def _selector_stored(*, flag: bool, layer: _Layer = "edge") -> dict[str, _Select
             _ds(layer, zscaler={"config": {"enabled": False, "override": flag}}),
             ("zscaler", "config"),
             {"enabled": True},
+            {},
+        ),
+        "segments.css": (
+            _ds(
+                layer,
+                segments=[
+                    _seg(layer, css={"enabled": False, "override": flag, "sites": []})
+                ],
+            ),
+            ("segments", "S0", "css"),
+            {"enabled": True},
+            {"sites": []},
+        ),
+        "segments.authentication": (
+            _ds(layer, segments=[_seg(layer, authentication=auth)]),
+            ("segments", "S0", "authentication"),
+            {"sourceInterface": "GE3"},
             {},
         ),
     }
@@ -420,7 +442,8 @@ def test_a_selector_stated_false_beside_a_change_is_refused(selector: str) -> No
         read_document(DS, doc, stored, ctx=Context(EDGE_DS, profile=profile))
     assert raised.value.rule == "flag_contradicts"
     assert raised.value.path.steps[-1] == FieldStep("override")
-    why = FLAG_OFF_BESIDE_VALUES if selector == "lan.visibility" else FLAG_CONTRADICTS
+    removes = {"lan.visibility", "segments.authentication"}
+    why = FLAG_OFF_BESIDE_VALUES if selector in removes else FLAG_CONTRADICTS
     assert raised.value.data == {"why": why}
 
 
@@ -819,6 +842,8 @@ SELECTOR_AT: Final[dict[str, tuple[str | int, ...]]] = {
     "lan.visibility": ("lan", "visibility"),
     "segments.edgeDirect": ("segments", 0, "edgeDirect"),
     "zscaler.config": ("zscaler", "config"),
+    "segments.css": ("segments", 0, "css"),
+    "segments.authentication": ("segments", 0, "authentication"),
 }
 
 
