@@ -53,6 +53,7 @@ from pyvelo.engine.names import (
     is_loaded,
     is_name,
     loaded,
+    named_attribute,
     names_of,
     record_of,
     resolve_text,
@@ -1034,6 +1035,15 @@ class Reader:
         self, within: _Within, named: Field, there: Place, held: Json, stated: _Given
     ) -> Statement | None:
         found = baseline(within.obj, named, self.template_at(within.place), self.scope)
+        if found.kind == "value" and found.value is None:
+            given = {
+                wire: unparse(value)
+                for wire, (_, value) in stated.items()
+                if isinstance(value, Given)
+            }
+            record = named_attribute(within.obj, named, given, self.ctx.names)
+            if not isinstance(record, Absent):
+                return parse_at(there, record, self.scope)
         if found.kind == "inherit":
             value = self.unstated(within, named, there.path, stated, owned=True)
             return (
