@@ -1,5 +1,6 @@
 import copy
 from collections.abc import Sequence
+from dataclasses import replace
 from typing import Any, Final, cast
 
 import pytest
@@ -462,3 +463,32 @@ async def test_a_pipeline_apply_naming_an_unknown_address_group_is_refused() -> 
         )
     (found,) = caught.value.findings
     assert found.rule == "reference_unknown"
+
+
+_INHERITED: Json = {"lan": {"visibility": {"override": False}}}
+_TAKE_OVER: Json = {"lan": {"visibility": {"mode": "MAC"}}}
+
+
+async def test_an_edge_apply_loads_the_profile_s_units_when_they_are_not_loaded() -> (
+    None
+):
+    pipeline = ConfigPipeline(world())
+    state = await pipeline.load(EDGE_ID)
+    applied = in_global("rules", {"web": {"match": {"dscp": 9}}})
+    found = await pipeline.apply(replace(state, profile_units=None), applied, at="QOS")
+    assert found.profile_units == state.profile_units
+
+
+async def test_an_edge_take_over_starts_from_defaults_when_the_profile_lacks_it() -> (
+    None
+):
+    pipeline = ConfigPipeline(world())
+    state = await pipeline.load(EDGE_ID)
+    held = {
+        k: v for k, v in (state.profile_units or {}).items() if k != "deviceSettings"
+    }
+    found = await pipeline.apply(
+        replace(state, profile_units=held), _INHERITED, at="deviceSettings"
+    )
+    found = await pipeline.apply(found, _TAKE_OVER, at="deviceSettings")
+    assert found.documents["deviceSettings"] == (_INHERITED, _TAKE_OVER)

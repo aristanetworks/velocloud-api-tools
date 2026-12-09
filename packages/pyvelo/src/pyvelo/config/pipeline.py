@@ -40,7 +40,7 @@ from pyvelo.engine.draft import Draft, edit
 from pyvelo.engine.effective import compare_effective
 from pyvelo.engine.findings import PlanRefused, of_error, refusals
 from pyvelo.engine.inventory import block_view
-from pyvelo.engine.json import ABSENT, Json, is_dict
+from pyvelo.engine.json import ABSENT, Json, Value, is_dict
 from pyvelo.engine.paths import FieldStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.records import Context, DocumentError
@@ -233,7 +233,7 @@ class ConfigPipeline:
         """Compose *document* onto module *at*'s document; a refusal raises here."""
         if at not in MODULE_ROOTS:
             raise ValueError(f"{at!r} is not a module a document is applied to")
-        applied = state.with_document(at, document)
+        applied = (await self._with_profile(state)).with_document(at, document)
         try:
             documents = _composed(applied)
         except DocumentError as error:
@@ -245,6 +245,16 @@ class ConfigPipeline:
         if refused:
             raise PlanRefused(refused)
         return applied.with_loaded(loaded)
+
+    async def _with_profile(self, state: ConfigState) -> ConfigState:
+        owner = state.facts.edge_profiles.get(state.configuration_id)
+        if state.layer != "edge" or state.profile_units is not None or owner is None:
+            return state
+        target = ModuleTarget(
+            profile_id=owner, enterprise_id=state.target.enterprise_id
+        )
+        profile = await load_configuration(self._client, target)
+        return replace(state, profile_units=profile.units)
 
     def edit(self, state: ConfigState) -> AbstractAsyncContextManager[StateDraft]:
         """A draft over *state*; at its end each changed module is applied."""
@@ -268,6 +278,7 @@ class ConfigPipeline:
         self, state: ConfigState, *, in_use: InUse = "refuse"
     ) -> ConfigurationPlan:
         """The rounds from the state's units to its documents; reads what save reads."""
+        state = await self._with_profile(state)
         _, planned = await self._read(
             state.loaded, _composed(state), in_use=in_use, run=self._run(state)
         )
@@ -281,6 +292,7 @@ class ConfigPipeline:
         in_use: InUse = "refuse",
     ) -> SaveResult:
         """Plan the state's documents, reading what they need, and send the rounds."""
+        state = await self._with_profile(state)
 
         async def replan() -> ConfigurationPlan:
             fresh = await load_configuration(self._client, state.target)
@@ -319,11 +331,10 @@ def build_default_pipeline(client: VcoClientProtocol) -> ConfigPipeline:
 def _reading_ctx(state: ConfigState, at: str) -> Context:
     held = state.profile_units.get(at) if state.profile_units is not None else None
     model = state.facts.models.get(state.configuration_id)
-    profile = (
-        ABSENT
-        if held is None or state.layer != "edge"
-        else edge_profile(at, held.raw, model)
-    )
+    if state.layer != "edge" or state.profile_units is None:
+        profile: Value = ABSENT
+    else:
+        profile = {} if held is None else edge_profile(at, held.raw, model)
     return Context(
         Scope(state.layer, at),
         profile=profile,
