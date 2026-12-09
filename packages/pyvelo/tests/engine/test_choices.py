@@ -1,5 +1,5 @@
 from collections.abc import Iterator
-from typing import cast
+from typing import Any, cast
 
 import pytest
 from hypothesis import event, given, reject
@@ -1364,3 +1364,30 @@ def test_k2_a_flag_row_half_held_and_half_absent_is_not_stated(scope: Scope) -> 
     after = target(QOS, document, qos(held), ctx=Context(scope))
     (found,) = rules_of(after)
     assert held_at(QOS_RULE, found, ("action", "allowConditionalBh")) is False
+
+
+def test_an_export_states_the_route_policy_its_conditional_backhaul_needs() -> None:
+    rule: Json = {
+        "name": "Web",
+        "match": {"application_id": 767, "destination": "any"},
+        "action": {
+            "edge_to_data_center_route_action": {"route_policy": "gateway"},
+            "edge_to_edge_route_action": {
+                "route_cfg": {"name": "a89"},
+                "route_policy": "gateway",
+            },
+        },
+        "conditional_backhaul": True,
+    }
+    doc: Json = {
+        "_form": "complete",
+        "segments": [{"segment": {"name": "Global Segment"}, "rules": [rule]}],
+    }
+    s = qos(layout(stored(PROFILE_QOS), "gateway", "gateway", "gateway"))
+    ctx = Context(PROFILE_QOS)
+    held = read_document(QOS, doc, s, ctx=ctx).value
+    exported = named(QOS, held, PROFILE_QOS)
+    assert read_document(QOS, exported, s, ctx=ctx).value == held
+    found = read_document(QOS, exported, {}, ctx=ctx).value
+    action = cast("dict[str, Any]", rules_of(found)[0])["action"]
+    assert action["edge2CloudRouteAction"]["routePolicy"] == "gateway"

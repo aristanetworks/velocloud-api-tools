@@ -1480,6 +1480,7 @@ class Giving:
     picks: Mapping[str, Json]
     omit: tuple[Steps, ...]
     under: Mapping[str, Steps] = field(default_factory=dict[str, Steps])
+    keeps: tuple[Steps, ...] = ()
 
 
 NOTHING: Final = Giving({}, ())
@@ -1538,7 +1539,24 @@ def _giving(
         {name: value for name, (value, _) in given.items()},
         tuple(steps for _, omit in given.values() for steps in omit),
         {n: o.under for n in given if (o := cast("Option", table.spelled(n))).under},
+        _needed_fields(table, given, obj, body),
     )
+
+
+def _needed_fields(
+    table: Table, given: Mapping[str, object], obj: Object, body: Value
+) -> tuple[Steps, ...]:
+    """The fields a given choice needs that no given choice states, as held."""
+    keeps: list[Steps] = []
+    for name in given:
+        needs = cast("Option", table.spelled(name)).needs
+        if needs is None or needs.choice in given:
+            continue
+        for each in needs.alternatives:
+            if _requires(Needs(needs.choice, (each,)), _unplanned, obj, body):
+                keeps.extend(c.at for c in each)
+                break
+    return tuple(keeps)
 
 
 def exported(place: Place, scope: Scope | None, stored: Value) -> Giving:

@@ -1,3 +1,4 @@
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from typing import cast
 
@@ -187,9 +188,13 @@ def unstatable_null(named: Field, value: Json, scope: Scope) -> bool:
 
 
 def left_out(place: Place, giving: choices.Giving) -> frozenset[Path]:
+    return _step_paths(place, giving.omit)
+
+
+def _step_paths(place: Place, found: Iterable[tuple[str, ...]]) -> frozenset[Path]:
     obj = cast("Object", place.node)
     paths: set[Path] = set()
-    for steps in giving.omit:
+    for steps in found:
         here, node = place.path, obj
         for step in steps:
             named = node.by_key(step)
@@ -302,6 +307,7 @@ def _named_object(within: _Within, walk: _Walk, held: _Held) -> Json:
     )
     flags = {f.wire for f in layers.flag_fields(node)} - {plain}
     giving = choices.exported(place, scope, value)
+    kept |= _step_paths(place, giving.keeps)
     left = outside | left_out(place, giving) | taken_section_paths(place, value, scope)
     above = _prefixes(left)
     out: dict[str, Json] = {}
