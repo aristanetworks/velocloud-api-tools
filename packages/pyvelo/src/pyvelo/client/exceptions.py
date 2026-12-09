@@ -92,6 +92,18 @@ class VcoClientNotInitializedError(VcoError):
         )
 
 
+class VcoReadOnlyError(VcoError):
+    """Raised by a read-only client before it sends a method that can change state."""
+
+    def __init__(self, method: str) -> None:
+        """The error for the refused *method*."""
+        self.method: str = method
+        super().__init__(
+            f"read-only client refused {method}: it can change VCO state; "
+            "build the client with read_only=False to send it"
+        )
+
+
 class VcoApiError(VcoError):
     """Raised when the VCO API returns a JSON-RPC error response."""
 

@@ -52,6 +52,7 @@ class VcoClient(VcoClientProtocol):
         exchange_hook: ExchangeHook | None = None,
         request_observer: RequestObserver | None = None,
         transport: httpx2.AsyncBaseTransport | None = None,
+        read_only: bool = False,
     ) -> None:
         """A client of the VCO at *vco_fqdn*, signed in with the API *token*.
 
@@ -60,13 +61,15 @@ class VcoClient(VcoClientProtocol):
         ``None`` sets no cap. A request answered 429 is sent again up to
         *max_retries* times, after its ``Retry-After`` or a growing delay.
         *exchange_hook* sees each request and response, and *request_observer*
-        is given a ``RequestObservation`` of each request.
+        is given a ``RequestObservation`` of each request. A *read_only* client
+        raises ``VcoReadOnlyError`` before it sends a method that can change state.
         """
         self._vco_fqdn: str = vco_fqdn
         self._token: SecretStr = SecretStr(clean_token(token))
         self._verify_ssl: bool = verify_ssl
         self._timeout: float = timeout
         self._max_retries: int = max_retries
+        self._read_only: bool = read_only
         self._exchange_hook: ExchangeHook | None = exchange_hook
         self._request_observer: RequestObserver | None = request_observer
         self._ws_cleanup_tasks: set[asyncio.Task[None]] = set()
