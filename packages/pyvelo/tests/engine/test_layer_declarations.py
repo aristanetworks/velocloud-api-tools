@@ -379,7 +379,9 @@ def _segment(table: Table) -> None:
     table["segment.DeviceSegment", "edge_direct"] = [
         Layering("inheritable", Flag("override"))
     ]
-    table["segment.DeviceSegment", "css"] = [Layering("inheritable", Flag("override"))]
+    table["segment.DeviceSegment", "css"] = [
+        Layering("inheritable", Flag("override", absent_local=True))
+    ]
     table["segment.DeviceSegment", "authentication"] = [
         Layering("inheritable", Flag("override", absent_local=True, inherit_removes=True))
     ]

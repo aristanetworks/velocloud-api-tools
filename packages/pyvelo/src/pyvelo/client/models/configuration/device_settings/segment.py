@@ -1361,5 +1361,6 @@ class DeviceSegment(VcoModel):
         SegmentDns | MISSING, rules.OnlyOnGlobalSegment(), _INHERITS_WHEN_OMITTED
     ] = MISSING
     css: Annotated[
-        SegmentCss | MISSING, Layering("inheritable", rules.Flag("override"))
+        SegmentCss | MISSING,
+        Layering("inheritable", rules.Flag("override", absent_local=True)),
     ] = MISSING

@@ -488,11 +488,26 @@ def _returns_with_a_site_edit() -> Case:
     return root, Context(scope, profile=profile), stored, doc
 
 
+def _flagless_css_edited() -> Case:
+    config: dict[str, Json] = {
+        "encryptionAlgorithm": "none",
+        "authenticationAlgorithm": "SHA_1",
+    }
+    css: Json = {"config": {**config, "IPSECPROP": {"lifeTimeSeconds": 2}}}
+    return (
+        schema_of(MODULE_ROOTS["deviceSettings"]),
+        Context(Scope("edge", "deviceSettings")),
+        {"segments": [{"segment": {"name": "S0", "type": "REGULAR"}, "css": css}]},
+        {"segments": {"S0": {"css": {"config": config}}}},
+    )
+
+
 @PROPERTY_SETTINGS
 @example(_inheriting_without_a_profile())
 @example(_new_zscaler_config())
 @example(_new_snmp_config())
 @example(_returns_with_a_site_edit())
+@example(_flagless_css_edited())
 @given(cases_with_patch(complete=False))
 def test_c2_every_edit_is_held_by_what_the_document_states(case: Case) -> None:
     root, ctx, s, d = case
