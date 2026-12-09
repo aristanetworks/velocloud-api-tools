@@ -10,7 +10,7 @@ from http import HTTPStatus
 from typing import Any, override
 from urllib.parse import urlsplit
 
-import httpx
+import httpx2
 from pydantic import SecretStr
 
 from pyvelo.client.auth import clean_token
@@ -35,7 +35,7 @@ class VcoClient(VcoClientProtocol):
     the transport inside ``async with``; after the block it is closed like any
     client. ``verify_ssl`` has no effect with a transport. Leaving the block
     closes the transport, and entering a block again enters it again, so a
-    transport that can be entered again (an ``httpx`` one can) serves a second
+    transport that can be entered again (an ``httpx2`` one can) serves a second
     block.
     """
 
@@ -51,7 +51,7 @@ class VcoClient(VcoClientProtocol):
         max_requests_per_window: int | None = None,
         exchange_hook: ExchangeHook | None = None,
         request_observer: RequestObserver | None = None,
-        transport: httpx.AsyncBaseTransport | None = None,
+        transport: httpx2.AsyncBaseTransport | None = None,
     ) -> None:
         """A client of the VCO at *vco_fqdn*, signed in with the API *token*.
 
@@ -70,9 +70,9 @@ class VcoClient(VcoClientProtocol):
         self._exchange_hook: ExchangeHook | None = exchange_hook
         self._request_observer: RequestObserver | None = request_observer
         self._ws_cleanup_tasks: set[asyncio.Task[None]] = set()
-        self._transport: httpx.AsyncBaseTransport | None = transport
+        self._transport: httpx2.AsyncBaseTransport | None = transport
         if transport is not None:
-            self._http: httpx.AsyncClient | None = self._new_http_client()
+            self._http: httpx2.AsyncClient | None = self._new_http_client()
 
         if max_concurrent_requests is not None:
             self._concurrency_semaphore: asyncio.Semaphore | None = asyncio.Semaphore(
@@ -142,7 +142,7 @@ class VcoClient(VcoClientProtocol):
         params: dict[str, Any] | None = None,
         json_data: dict[str, Any] | None = None,
         content: str | None = None,
-    ) -> httpx.Response:
+    ) -> httpx2.Response:
         """Send an HTTP request.
 
         The request has rate limiting, concurrency control, and 429 retry.

@@ -8,7 +8,7 @@ import asyncio
 import copy
 from typing import Any, override
 
-import httpx
+import httpx2
 import pytest
 from pyvelo.client.exceptions import (
     ConfigConflictError,
@@ -76,7 +76,7 @@ async def test_an_insert_whose_answer_was_lost_is_not_sent_again() -> None:
     client.store.lose_answers = {1}
     pipeline = await with_a_new_qos_rule(client, state)
 
-    with pytest.raises(httpx.ReadTimeout):
+    with pytest.raises(httpx2.ReadTimeout):
         _ = await pipeline.save(state)
 
     assert state.module("business_policy").is_new
@@ -169,7 +169,7 @@ async def test_edits_made_after_the_lost_answer_are_lost_edits_of_the_next_save(
     client = MockVcoClient.for_state(state)
     client.store.lose_answers = {1}
     pipeline = await with_a_new_qos_rule(client, state)
-    with pytest.raises(httpx.ReadTimeout):
+    with pytest.raises(httpx2.ReadTimeout):
         _ = await pipeline.save(state)
     state.edge.qos.service_rate_limit.set_local(rate_limit())
 
@@ -195,7 +195,7 @@ async def test_a_dry_run_after_a_lost_answer_reads_nothing_and_warns() -> None:
     client = MockVcoClient.for_state(state)
     client.store.lose_answers = {1}
     pipeline = await with_a_new_qos_rule(client, state)
-    with pytest.raises(httpx.ReadTimeout):
+    with pytest.raises(httpx2.ReadTimeout):
         _ = await pipeline.save(state)
 
     result = await pipeline.save(state, dry_run=True)
@@ -222,7 +222,7 @@ async def test_an_update_whose_answer_was_lost_is_found_stored_by_the_next_save(
     pipeline = ConfigPipeline(client)
     state.edge.firewall.firewall_enabled.set_local(False)
 
-    with pytest.raises(httpx.ReadTimeout):
+    with pytest.raises(httpx2.ReadTimeout):
         _ = await pipeline.save(state)
 
     stored_version = client.store.rows[1]["version"]
@@ -266,7 +266,7 @@ async def test_an_update_retried_with_a_change_the_vco_stores_its_own_way(
     state.edge.firewall.segments[0].outbound[0].rule_logical_id = "l2"
     owned = 'segments["Global Segment"].outbound[web].ruleLogicalId'
 
-    with pytest.raises(httpx.ReadTimeout):
+    with pytest.raises(httpx2.ReadTimeout):
         _ = await pipeline.save(state)
     stored_version = client.store.rows[1]["version"]
 

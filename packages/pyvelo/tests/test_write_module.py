@@ -13,7 +13,7 @@ import json
 from collections.abc import Callable, Iterable
 from typing import Any, cast
 
-import httpx
+import httpx2
 import pytest
 from pydantic import MISSING, ValidationError
 from pyvelo.client.enums.configuration import ConfigurationModuleName
@@ -130,19 +130,19 @@ def elsewhere(row: dict[str, Any]) -> None:
 
 def reading(
     store: ModuleStore, modules: list[dict[str, Any]], configuration_id: int = 10
-) -> Callable[[httpx.Request], httpx.Response]:
+) -> Callable[[httpx2.Request], httpx2.Response]:
     """A handler that sends each request to *store*.
 
     But it answers a read of a configuration (10 unless given) with *modules*.
     """
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         method = parse_json_object(request.content)["method"]
         if method != "configuration/getConfiguration":
             return store(request)
         config = copy.deepcopy(store.configurations[configuration_id])
         config["modules"] = copy.deepcopy(modules)
-        return httpx.Response(200, json=make_jsonrpc_response(result=config))
+        return httpx2.Response(200, json=make_jsonrpc_response(result=config))
 
     return handler
 
@@ -716,20 +716,20 @@ def without_an_action(new: dict[str, Any], _old: dict[str, Any] | None) -> None:
 
 def returning(
     store: ModuleStore, change: Callable[[dict[str, Any]], None]
-) -> Callable[[httpx.Request], httpx.Response]:
+) -> Callable[[httpx2.Request], httpx2.Response]:
     """A handler that sends each request to *store*.
 
     It lets *change* edit the row a write returns.
     """
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         response = store(request)
         method = parse_json_object(request.content)["method"]
         if method == "configuration/getConfiguration":
             return response
         body: dict[str, Any] = json.loads(response.content)
         change(body["result"])
-        return httpx.Response(200, json=body)
+        return httpx2.Response(200, json=body)
 
     return handler
 
@@ -937,14 +937,14 @@ async def test_read_back_answer_that_does_not_parse_is_an_unknown_outcome(
     module = firewall_disabled()
     store = store_of(module, return_data=False)
 
-    def modules_as_text(request: httpx.Request) -> httpx.Response:
+    def modules_as_text(request: httpx2.Request) -> httpx2.Response:
         if (
             parse_json_object(request.content)["method"]
             != "configuration/getConfiguration"
         ):
             return store(request)
         config = {**store.configurations[10], "modules": "not a list"}
-        return httpx.Response(200, json=make_jsonrpc_response(result=config))
+        return httpx2.Response(200, json=make_jsonrpc_response(result=config))
 
     client = await mock_vco_client(modules_as_text)
     with pytest.raises(WriteOutcomeUnknownError) as exc:
@@ -1059,18 +1059,18 @@ REFUSAL: dict[str, Any] = {
 
 def refusing_with_status(
     store: ModuleStore, status: int
-) -> Callable[[httpx.Request], httpx.Response]:
+) -> Callable[[httpx2.Request], httpx2.Response]:
     """A handler that answers an update with the precondition refusal at HTTP *status*.
 
     It sends the rest to *store*.
     """
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         body = parse_json_object(request.content)
         if body["method"] != "configuration/updateConfigurationModule":
             return store(request)
         store.requests.append((str(body["method"]), {}))
-        return httpx.Response(status, json=make_jsonrpc_response(error=REFUSAL))
+        return httpx2.Response(status, json=make_jsonrpc_response(error=REFUSAL))
 
     return handler
 
@@ -1269,14 +1269,14 @@ async def test_if_absent_cannot_use_a_configuration_that_does_not_parse(
     plan = plan_module(module)
     store = store_of(module)
 
-    def modules_as_text(request: httpx.Request) -> httpx.Response:
+    def modules_as_text(request: httpx2.Request) -> httpx2.Response:
         if (
             parse_json_object(request.content)["method"]
             != "configuration/getConfiguration"
         ):
             return store(request)
         config = {**store.configurations[10], "modules": "not a list"}
-        return httpx.Response(200, json=make_jsonrpc_response(result=config))
+        return httpx2.Response(200, json=make_jsonrpc_response(result=config))
 
     client = await mock_vco_client(modules_as_text)
 

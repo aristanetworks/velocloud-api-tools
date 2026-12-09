@@ -501,7 +501,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         datefmt="%H:%M:%S",
     )
     if not args.verbose:
-        for noisy in ("pyvelo", "httpx"):
+        for noisy in ("pyvelo", "httpx2"):
             logging.getLogger(noisy).setLevel(logging.WARNING)
     with args.output.open("w", newline="", encoding="utf-8") as out:
         return asyncio.run(run(args, out))

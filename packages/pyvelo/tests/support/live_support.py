@@ -184,7 +184,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Annotated, Any, Literal, NoReturn, cast
 
-import httpx
+import httpx2
 import pytest
 from pydantic import MISSING, BaseModel, RootModel, ValidationError
 from pyvelo.client import (
@@ -806,12 +806,12 @@ def _stored_nothing(exc: BaseException, *, unsent: bool) -> bool:
 
 
 _CUT_OFF = (
-    httpx.ReadTimeout,
-    httpx.ReadError,
-    httpx.WriteTimeout,
-    httpx.WriteError,
-    httpx.RemoteProtocolError,
-    httpx.CloseError,
+    httpx2.ReadTimeout,
+    httpx2.ReadError,
+    httpx2.WriteTimeout,
+    httpx2.WriteError,
+    httpx2.RemoteProtocolError,
+    httpx2.CloseError,
 )
 """The transport errors of a request that was on its way, or whose answer was."""
 
@@ -2800,7 +2800,7 @@ def record_answers(client: VcoClient, monkeypatch: pytest.MonkeyPatch) -> list[A
         params: dict[str, object] | None = None,
         json_data: dict[str, object] | None = None,
         content: str | None = None,
-    ) -> httpx.Response:
+    ) -> httpx2.Response:
         response = await send(
             http_method, url, params=params, json_data=json_data, content=content
         )
@@ -2878,7 +2878,7 @@ def losing_the_insert_answer(
 ) -> list[int]:
     """Have the next module insert of *client* end as one whose answer is lost.
 
-    The caller gets ``httpx.ReadTimeout``, as from a request whose answer did
+    The caller gets ``httpx2.ReadTimeout``, as from a request whose answer did
     not arrive: the client passes a transport error on as it is, and a save
     then keeps the module new and its name in ``state.unconfirmed_inserts``.
 
@@ -2907,7 +2907,7 @@ def losing_the_insert_answer(
         if sent:
             stored = await insert(request, level=level)
             inserted.append(stored.id_)
-        raise httpx.ReadTimeout("the answer to the insert was lost")
+        raise httpx2.ReadTimeout("the answer to the insert was lost")
 
     monkeypatch.setattr(client, "insert_configuration_module", losing)
     return inserted

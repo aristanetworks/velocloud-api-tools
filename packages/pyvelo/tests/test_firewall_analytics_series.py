@@ -3,7 +3,7 @@
 from datetime import UTC, datetime, timedelta
 from typing import cast
 
-import httpx
+import httpx2
 from pyvelo.analytics import Analytics
 from pyvelo.core import ApiInterval
 
@@ -16,11 +16,11 @@ _INTERVAL = ApiInterval(start=_START)
 async def test_idps_series_aligns_wire_format_samples(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
-    def handle(request: httpx.Request) -> httpx.Response:
+    def handle(request: httpx2.Request) -> httpx2.Response:
         body = parse_json_object(request.content)
         assert body["method"] == "metrics/getEdgeFirewallIdpsSeries"
         assert cast("JsonObject", body["params"])["enterpriseId"] == 42
-        return httpx.Response(
+        return httpx2.Response(
             200,
             json={
                 "result": [
@@ -81,8 +81,8 @@ async def test_idps_series_aligns_wire_format_samples(
 async def test_idps_series_accepts_empty_and_missing_series(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
-    def handle(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
+    def handle(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
             200, json={"result": [{"name": "high", "series": []}, {"name": "low"}]}
         )
 

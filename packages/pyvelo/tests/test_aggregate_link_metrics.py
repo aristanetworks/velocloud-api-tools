@@ -2,7 +2,7 @@
 
 from typing import cast
 
-import httpx
+import httpx2
 import pytest
 from pyvelo.analytics import Analytics
 from pyvelo.client.enums.metrics import AggregateEdgeLinkMetric
@@ -40,7 +40,7 @@ async def test_scope_metrics_and_nested_identity_survive_mapping(
         },
     }
 
-    def handle(request: httpx.Request) -> httpx.Response:
+    def handle(request: httpx2.Request) -> httpx2.Response:
         body = parse_json_object(request.content)
         calls.append(body)
         assert body["method"] == "monitoring/getAggregateEdgeLinkMetrics"
@@ -50,7 +50,7 @@ async def test_scope_metrics_and_nested_identity_survive_mapping(
         else:
             assert params["enterpriseId"] == enterprise_id
         assert params["metrics"] == ["bytesRx", "p1BytesRx"]
-        return httpx.Response(200, json={"result": [item]})
+        return httpx2.Response(200, json={"result": [item]})
 
     client = await mock_vco_client(handle)
     frame = await Analytics(
@@ -85,7 +85,7 @@ async def test_missing_identity_and_duplicate_link_ids_are_not_invented_or_dropp
         {"linkId": 13},
     ]
     client = await mock_vco_client(
-        lambda _: httpx.Response(200, json={"result": items})
+        lambda _: httpx2.Response(200, json={"result": items})
     )
     rows = (await Analytics(client).get_aggregate_link_metrics(INTERVAL)).rows
     assert len(rows) == 4
@@ -109,7 +109,7 @@ async def test_conflicting_scope_and_identity_fail(
     mock_vco_client: MockVcoClientFactory, item: JsonObject, error: str
 ) -> None:
     client = await mock_vco_client(
-        lambda _: httpx.Response(200, json={"result": [item]})
+        lambda _: httpx2.Response(200, json={"result": [item]})
     )
     with pytest.raises(VcoOperationError, match=error):
         _ = await Analytics(client, enterprise_id=42).get_aggregate_link_metrics(
@@ -121,11 +121,11 @@ async def test_conflicting_scope_and_identity_fail(
 async def test_terminal_envelope_supported_and_partial_envelope_rejected(
     mock_vco_client: MockVcoClientFactory, *, more: bool
 ) -> None:
-    calls: list[httpx.Request] = []
+    calls: list[httpx2.Request] = []
 
-    def handle(request: httpx.Request) -> httpx.Response:
+    def handle(request: httpx2.Request) -> httpx2.Response:
         calls.append(request)
-        return httpx.Response(
+        return httpx2.Response(
             200,
             json={
                 "result": {
@@ -151,7 +151,7 @@ async def test_terminal_envelope_supported_and_partial_envelope_rejected(
 async def test_empty_results_keep_explicit_identity_schema(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
-    client = await mock_vco_client(lambda _: httpx.Response(200, json={"result": []}))
+    client = await mock_vco_client(lambda _: httpx2.Response(200, json={"result": []}))
     frame = await Analytics(client, enterprise_id=42).get_aggregate_link_metrics(
         INTERVAL
     )
@@ -164,7 +164,7 @@ async def test_empty_results_keep_explicit_identity_schema(
 async def test_paginated_list_rejects_missing_continuation_cursor(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
-    calls: list[httpx.Request] = []
+    calls: list[httpx2.Request] = []
 
     class Request(PaginatedVcoModel):
         pass
@@ -172,9 +172,9 @@ async def test_paginated_list_rejects_missing_continuation_cursor(
     class Item(VcoModel):
         value: int
 
-    def handle(request: httpx.Request) -> httpx.Response:
+    def handle(request: httpx2.Request) -> httpx2.Response:
         calls.append(request)
-        return httpx.Response(
+        return httpx2.Response(
             200,
             json={"result": {"data": [{"value": 1}], "metaData": {"more": True}}},
         )

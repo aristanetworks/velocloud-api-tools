@@ -7,7 +7,7 @@ of configuration 10, unless it says otherwise.
 import copy
 from typing import Any, cast
 
-import httpx
+import httpx2
 import pytest
 from pydantic import MISSING
 from pyvelo.client.enums.configuration import ConfigurationModuleName
@@ -477,7 +477,7 @@ async def test_lose_answers_stores_the_write_and_then_times_out(
         version="v1",
     )
 
-    with pytest.raises(httpx.ReadTimeout, match="the answer was lost"):
+    with pytest.raises(httpx2.ReadTimeout, match="the answer was lost"):
         _ = await client.update_configuration_module(request)
 
     assert store.rows[1]["data"] == EDITED
