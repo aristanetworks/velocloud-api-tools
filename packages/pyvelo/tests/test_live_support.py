@@ -20,7 +20,7 @@ import uuid
 from collections.abc import Callable, Generator
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, cast
 
-import httpx
+import httpx2
 import live_support as live
 import pytest
 import pyvelo
@@ -266,20 +266,20 @@ FIREWALL: dict[str, Any] = {"segments": [], "firewall_enabled": True, "future": 
 
 
 def client_over(
-    handler: Callable[[httpx.Request], httpx.Response], host: str = HOST
+    handler: Callable[[httpx2.Request], httpx2.Response], host: str = HOST
 ) -> VcoClient:
     """A client connected to *host*, whose requests go to *handler*."""
     return VcoClient(host, "test-token", transport=make_transport(handler))
 
 
-def held_elsewhere(store: ModuleStore) -> Callable[[httpx.Request], httpx.Response]:
+def held_elsewhere(store: ModuleStore) -> Callable[[httpx2.Request], httpx2.Response]:
     """*store*, but a read of configuration 10 finds no module in it."""
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if json.loads(request.content)["method"] != "configuration/getConfiguration":
             return store(request)
         config = {**store.configurations[10], "modules": []}
-        return httpx.Response(200, json=make_jsonrpc_response(result=config))
+        return httpx2.Response(200, json=make_jsonrpc_response(result=config))
 
     return handler
 
@@ -579,7 +579,7 @@ class FakeLab:
 
     A ``ModuleStore``, plus the edges, profiles and enterprise it lists.
 
-    It is an ``httpx`` handler, as the store is: a client built over it runs
+    It is an ``httpx2`` handler, as the store is: a client built over it runs
     its own request building and parsing. Module updates, inserts, deletes,
     ``getConfiguration`` and the configuration stack of an edge go to the
     store; the listings and the enterprise are answered here, and so is the
@@ -606,7 +606,7 @@ class FakeLab:
         """What the delete of a module is answered with, the module left where it is;
         with ``None`` the store deletes it and answers.
         """
-        self.insert_response: httpx.Response | None = None
+        self.insert_response: httpx2.Response | None = None
         """What the insert of a module is answered with, nothing stored; with ``None``
         the store inserts it and answers.
         """
@@ -658,23 +658,23 @@ class FakeLab:
         """The method of each request, without its namespace."""
         return [method.rsplit("/", 1)[-1] for method, _ in self.requests]
 
-    def _enterprise(self, params: dict[str, Any]) -> httpx.Response:
+    def _enterprise(self, params: dict[str, Any]) -> httpx2.Response:
         """The answer to ``enterprise/getEnterprise``, or how it fails."""
         if self.enterprise_failure == "http":
-            return httpx.Response(503, text="secret-lab-name is down")
+            return httpx2.Response(503, text="secret-lab-name is down")
         if self.enterprise_failure == "empty":
-            return httpx.Response(200, json=make_jsonrpc_response())
+            return httpx2.Response(200, json=make_jsonrpc_response())
         if self.enterprise_error:
             error = {"code": -32000, "message": "invalid enterprise context"}
-            return httpx.Response(200, json=make_jsonrpc_response(error=error))
+            return httpx2.Response(200, json=make_jsonrpc_response(error=error))
         result = (
             {}
             if self.enterprise_failure == "no_id"
             else {"id": params.get("enterpriseId", ENTERPRISE)}
         )
-        return httpx.Response(200, json=make_jsonrpc_response(result=result))
+        return httpx2.Response(200, json=make_jsonrpc_response(result=result))
 
-    def __call__(self, request: httpx.Request) -> httpx.Response:
+    def __call__(self, request: httpx2.Request) -> httpx2.Response:
         body: dict[str, Any] = json.loads(request.content)
         method: str = body["method"]
         params: dict[str, Any] = body.get("params") or {}
@@ -684,7 +684,7 @@ class FakeLab:
         result: object
         update = method == "configuration/updateConfigurationModule"
         if method in self.refused_methods or (update and params["id"] in self.refused):
-            return httpx.Response(200, json=make_jsonrpc_response(error=REFUSAL))
+            return httpx2.Response(200, json=make_jsonrpc_response(error=REFUSAL))
         if method == INSERT and self.insert_response is not None:
             return self.insert_response
         if method == "enterprise/getEnterprise":
@@ -704,7 +704,7 @@ class FakeLab:
             result = self.delete_answer
         else:
             return self.store(request)
-        return httpx.Response(200, json=make_jsonrpc_response(result=result))
+        return httpx2.Response(200, json=make_jsonrpc_response(result=result))
 
 
 PROBE_EDGE_ID = 900
@@ -1354,7 +1354,7 @@ async def test_a_restore_that_fails_alone_reports_as_it_did_and_no_text_of_its_e
 
     def fails(method: str) -> None:
         if method == "configuration/updateConfigurationModule":
-            raise httpx.ConnectError("secret-lab-name did not answer")
+            raise httpx2.ConnectError("secret-lab-name did not answer")
 
     with pytest.raises(pytest.fail.Exception) as caught:  # noqa: PT012  # restoring raises as it exits, so the block holds the run it restores
         async with live.restoring(site):
@@ -1763,14 +1763,14 @@ async def test_after_a_delete_that_raised_once_sent_the_module_found_is_put_righ
 
     def fails(method: str) -> None:
         if method == "configuration/deleteConfigurationModule":
-            raise httpx.ConnectError("the request did not arrive")
+            raise httpx2.ConnectError("the request did not arrive")
 
     async with live.restoring(site):
         if gone:
             fake.store.lose_answers = {1}  # the store's first write: done, unanswered
         else:
             fake.before = fails
-        with pytest.raises(httpx.TransportError):
+        with pytest.raises(httpx2.TransportError):
             _ = await lab.client.delete_configuration_module(module_delete(1))
         fake.before = None
         assert (1 in fake.store.rows) is not gone
@@ -1798,7 +1798,7 @@ async def test_after_a_delete_that_raised_once_sent_the_module_inserted_is_put_r
             fake.store.lose_answers = {2}  # the insert was the store's first write
         else:
             fake.refused_methods = {"configuration/deleteConfigurationModule"}
-        with pytest.raises((httpx.ReadTimeout, VcoOperationError)) as caught:
+        with pytest.raises((httpx2.ReadTimeout, VcoOperationError)) as caught:
             _ = await lab.client.delete_configuration_module(module_delete(added))
         fake.refused_methods = set()
         # A refusal of the Orchestrator carries its codes and no name of the lab.
@@ -2123,7 +2123,7 @@ async def test_an_insert_whose_answer_is_lost_is_sent_and_is_the_runs_own(
     run = live.run_of(lab.client)
     async with live.restoring(site):
         lost = live.losing_the_insert_answer(lab.client, monkeypatch, sent=True)
-        with pytest.raises(httpx.ReadTimeout):
+        with pytest.raises(httpx2.ReadTimeout):
             await live.insert_module(site, copy.deepcopy(QOS), None)
         (added,) = set(fake.store.rows) - {1, 2, 3}
         assert lost == [added]
@@ -2142,7 +2142,7 @@ async def test_an_insert_that_never_left_sends_nothing(
     async with live.restoring(site):
         sent = run.sent
         lost = live.losing_the_insert_answer(lab.client, monkeypatch, sent=False)
-        with pytest.raises(httpx.ReadTimeout):
+        with pytest.raises(httpx2.ReadTimeout):
             await live.insert_module(site, copy.deepcopy(QOS), None)
         assert lost == []
         assert run.sent == sent
@@ -2163,7 +2163,7 @@ async def test_only_the_next_insert_loses_its_answer(
     async with live.restoring(site):
         await live.delete_module(site, 1)
         lost = live.losing_the_insert_answer(lab.client, monkeypatch, sent=sent)
-        with pytest.raises(httpx.ReadTimeout):
+        with pytest.raises(httpx2.ReadTimeout):
             await live.insert_module(site, copy.deepcopy(QOS), None)
         for module_id in lost:
             await live.delete_module(site, module_id)
@@ -2196,7 +2196,7 @@ async def test_a_save_whose_insert_answer_is_lost_leaves_the_insert_unconfirmed(
         )
         assert [m.operation for m in state.plan().changed] == ["insert"]  # pyright: ignore[reportAttributeAccessIssue] (ported in the switch)
         lost = live.losing_the_insert_answer(lab.client, monkeypatch, sent=sent)
-        with pytest.raises(httpx.ReadTimeout):
+        with pytest.raises(httpx2.ReadTimeout):
             _ = await pipeline.save(state)
         assert state.unconfirmed_inserts == {"QOS"}  # pyright: ignore[reportAttributeAccessIssue] (ported in the switch)
         assert state.module("QOS").is_new  # pyright: ignore[reportAttributeAccessIssue] (ported in the switch)
@@ -2816,7 +2816,7 @@ async def test_after_a_write_whose_answer_was_lost_the_original_goes_back(
     site = lab.profile_site(20, Name.QOS)
     async with live.restoring(site):
         fake.store.lose_answers = {1}  # the store's first write: stored, not answered
-        with pytest.raises(httpx.ReadTimeout):
+        with pytest.raises(httpx2.ReadTimeout):
             await raise_limit(site, 2)
         assert fake.data(2)["serviceRateLimit"]["value"] == 2
     assert fake.data(2) == QOS
@@ -2962,7 +2962,7 @@ ANOTHER_MODULE = (
 def insert_not_answered(method: str) -> None:
     """A ``FakeLab.before``: an insert is sent, and neither stored nor answered."""
     if method == INSERT:
-        raise httpx.ReadTimeout("no answer came")
+        raise httpx2.ReadTimeout("no answer came")
 
 
 async def test_a_module_left_by_an_insert_that_got_no_answer_is_deleted(
@@ -2976,7 +2976,7 @@ async def test_a_module_left_by_an_insert_that_got_no_answer_is_deleted(
     async with live.restoring(site) as original:
         assert original is None
         fake.store.lose_answers = {1}  # the store's first write: stored, not answered
-        with pytest.raises(httpx.ReadTimeout):
+        with pytest.raises(httpx2.ReadTimeout):
             await live.insert_module(site, copy.deepcopy(QOS), None)
         (added,) = set(fake.store.rows) - {1, 2, 3}
         assert run.inserted == {}
@@ -2996,7 +2996,7 @@ async def test_the_original_is_written_over_a_module_left_by_an_insert_that_got_
     async with live.restoring(site):
         await live.delete_module(site, 1)
         fake.store.lose_answers = {2}  # the insert, the store's second write
-        with pytest.raises(httpx.ReadTimeout):
+        with pytest.raises(httpx2.ReadTimeout):
             await live.insert_module(site, {**QOS, "added": 1}, None)
         (added,) = set(fake.store.rows) - {2, 3}
         assert fake.data(added) == {**QOS, "added": 1}
@@ -3023,7 +3023,7 @@ async def test_an_insert_that_got_no_answer_and_stored_nothing_leaves_the_restor
         if deleted:
             await live.delete_module(site, 1)
         fake.before = insert_not_answered
-        with pytest.raises(httpx.ReadTimeout):
+        with pytest.raises(httpx2.ReadTimeout):
             await live.insert_module(site, copy.deepcopy(QOS), None)
         fake.before = None
         assert await site.read() is None
@@ -3100,7 +3100,7 @@ async def test_a_module_no_newer_than_one_the_run_knows_is_not_the_one_an_unansw
             if deleted:
                 await live.delete_module(site, 50)
             fake.before = insert_not_answered
-            with pytest.raises(httpx.ReadTimeout):
+            with pytest.raises(httpx2.ReadTimeout):
                 await live.insert_module(site, copy.deepcopy(QOS), None)
             fake.before = None
             fake.module(40, site.configuration_id, "QOS", theirs)
@@ -3124,7 +3124,7 @@ async def test_a_later_block_does_not_take_a_module_for_an_earlier_blocks_unansw
     site = lab.edge_site(lab.layouts[2], Name.QOS)
     async with live.restoring(site):
         fake.before = insert_not_answered
-        with pytest.raises(httpx.ReadTimeout):
+        with pytest.raises(httpx2.ReadTimeout):
             await live.insert_module(site, copy.deepcopy(QOS), None)
         fake.before = None
     with pytest.raises(pytest.fail.Exception) as caught:  # noqa: PT012 (restoring raises as it exits, so the block holds the run it restores)
@@ -3147,8 +3147,8 @@ async def test_an_insert_cancelled_once_it_was_sent_is_recorded_as_one_that_got_
     stores = ModuleStore.__call__
 
     def stores_then_cancels(
-        self: ModuleStore, request: httpx.Request
-    ) -> httpx.Response:
+        self: ModuleStore, request: httpx2.Request
+    ) -> httpx2.Response:
         answer = stores(self, request)
         if json.loads(request.content)["method"].endswith("insertConfigurationModule"):
             raise asyncio.CancelledError
@@ -3187,7 +3187,7 @@ async def test_a_second_module_that_was_there_when_the_block_opened_is_not_the_o
             assert original.module_id == 1
             await live.delete_module(site, 1)
             fake.before = insert_not_answered
-            with pytest.raises(httpx.ReadTimeout):
+            with pytest.raises(httpx2.ReadTimeout):
                 await live.insert_module(site, copy.deepcopy(QOS), None)
             fake.before = None
     (backup,) = backups.iterdir()
@@ -3198,31 +3198,31 @@ async def test_a_second_module_that_was_there_when_the_block_opened_is_not_the_o
     assert "updateConfigurationModule" not in fake.methods()
 
 
-def status(code: int) -> httpx.Response:
-    return httpx.Response(code, text="secret-lab-name says no")
+def status(code: int) -> httpx2.Response:
+    return httpx2.Response(code, text="secret-lab-name says no")
 
 
-def answered(**body: Any) -> httpx.Response:
-    return httpx.Response(200, json=make_jsonrpc_response(**body))
+def answered(**body: Any) -> httpx2.Response:
+    return httpx2.Response(200, json=make_jsonrpc_response(**body))
 
 
 type InsertEnd = tuple[
-    Callable[[], BaseException | httpx.Response], type[BaseException]
+    Callable[[], BaseException | httpx2.Response], type[BaseException]
 ]
 """How an insert ends, nothing stored: what the fake lab raises or answers, and what
 the client then raises.
 """
 
 UNANSWERED: dict[str, InsertEnd] = {
-    "ReadTimeout": (lambda: httpx.ReadTimeout("no answer"), httpx.ReadTimeout),
-    "ReadError": (lambda: httpx.ReadError("cut off"), httpx.ReadError),
-    "WriteTimeout": (lambda: httpx.WriteTimeout("slow"), httpx.WriteTimeout),
-    "WriteError": (lambda: httpx.WriteError("cut off"), httpx.WriteError),
+    "ReadTimeout": (lambda: httpx2.ReadTimeout("no answer"), httpx2.ReadTimeout),
+    "ReadError": (lambda: httpx2.ReadError("cut off"), httpx2.ReadError),
+    "WriteTimeout": (lambda: httpx2.WriteTimeout("slow"), httpx2.WriteTimeout),
+    "WriteError": (lambda: httpx2.WriteError("cut off"), httpx2.WriteError),
     "RemoteProtocolError": (
-        lambda: httpx.RemoteProtocolError("closed mid-answer"),
-        httpx.RemoteProtocolError,
+        lambda: httpx2.RemoteProtocolError("closed mid-answer"),
+        httpx2.RemoteProtocolError,
     ),
-    "CloseError": (lambda: httpx.CloseError("on closing"), httpx.CloseError),
+    "CloseError": (lambda: httpx2.CloseError("on closing"), httpx2.CloseError),
     "a cancellation": (asyncio.CancelledError, asyncio.CancelledError),
     "an interrupt": (KeyboardInterrupt, KeyboardInterrupt),
     "HTTP 500": (lambda: status(500), VcoHttpError),
@@ -3239,9 +3239,9 @@ PLAIN_ERROR: dict[str, Any] = {"code": -32603, "message": "secret-lab-name has o
 """An error of the Orchestrator with no list of codes."""
 
 ANSWERED: dict[str, InsertEnd] = {
-    "ConnectError": (lambda: httpx.ConnectError("refused"), httpx.ConnectError),
-    "ConnectTimeout": (lambda: httpx.ConnectTimeout("slow"), httpx.ConnectTimeout),
-    "PoolTimeout": (lambda: httpx.PoolTimeout("no connection"), httpx.PoolTimeout),
+    "ConnectError": (lambda: httpx2.ConnectError("refused"), httpx2.ConnectError),
+    "ConnectTimeout": (lambda: httpx2.ConnectTimeout("slow"), httpx2.ConnectTimeout),
+    "PoolTimeout": (lambda: httpx2.PoolTimeout("no connection"), httpx2.PoolTimeout),
     "HTTP 400": (lambda: status(400), VcoHttpError),
     "HTTP 401": (lambda: status(401), VcoHttpError),
     "an error with codes": (lambda: answered(error=REFUSAL), VcoOperationError),
@@ -3267,7 +3267,7 @@ async def insert_that_ends(fake: FakeLab, site: live.Site, end: InsertEnd) -> No
             raise failure
 
     fake.before = fails
-    fake.insert_response = failure if isinstance(failure, httpx.Response) else None
+    fake.insert_response = failure if isinstance(failure, httpx2.Response) else None
     with pytest.raises(raised):
         await live.insert_module(site, copy.deepcopy(QOS), None)
     fake.before = fake.insert_response = None
@@ -3362,7 +3362,7 @@ async def test_a_second_module_an_unanswered_insert_left_beside_the_original_is_
             fake.store.lose_answers = {
                 1
             }  # the store's first write: stored, not answered
-            with pytest.raises(httpx.ReadTimeout):
+            with pytest.raises(httpx2.ReadTimeout):
                 await live.insert_module(site, sent, None)
             (new,) = set(fake.store.rows) - {1, 2, 3}
             fake.store.rows = {new: fake.store.rows.pop(new), **fake.store.rows}
@@ -3426,8 +3426,8 @@ async def test_a_write_cancelled_after_it_was_stored_is_not_blamed_on_anyone(
     stores = ModuleStore.__call__
 
     def stores_then_cancels(
-        self: ModuleStore, request: httpx.Request
-    ) -> httpx.Response:
+        self: ModuleStore, request: httpx2.Request
+    ) -> httpx2.Response:
         answer = stores(self, request)
         if json.loads(request.content)["method"].endswith("updateConfigurationModule"):
             raise asyncio.CancelledError
@@ -3521,8 +3521,8 @@ def test_the_form_of_an_answer_shows_no_name_of_the_lab() -> None:
 async def test_a_refusal_with_an_http_error_status_is_recorded(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def refuse(_: httpx.Request) -> httpx.Response:
-        return httpx.Response(412, json={"jsonrpc": "2.0", "id": 1, **PRECONDITION})
+    def refuse(_: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(412, json={"jsonrpc": "2.0", "id": 1, **PRECONDITION})
 
     client = client_over(refuse)
     answers = live.record_answers(client, monkeypatch)

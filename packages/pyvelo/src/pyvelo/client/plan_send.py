@@ -4,7 +4,7 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Final, Literal, cast
 
-import httpx
+import httpx2
 from pydantic import MISSING, ValidationError
 
 from pyvelo.client.edge_direct_sites import (
@@ -1127,7 +1127,7 @@ class _Sender:
             findings, assigned = await sites.verify(
                 unit, cast("Json", data), self.secrets
             )
-        except (httpx.HTTPError, ValidationError, VcoOperationError):
+        except (httpx2.HTTPError, ValidationError, VcoOperationError):
             return (verification_unavailable(unit, "site_data_comparison_failed"),)
         if assigned:
             config = part.configuration_id
@@ -1174,7 +1174,7 @@ class _Sender:
             answer = await self.client.update_configuration_module(
                 request, level=part.level
             )
-        except httpx.TimeoutException:
+        except httpx2.TimeoutException:
             answer = None
         except ValidationError as error:
             if not all(
@@ -1309,7 +1309,7 @@ class _Sender:
     async def insert_object(self, kind: str, row: dict[str, Json]) -> Json:
         try:
             object_id = await self.inserted_id(kind, row)
-        except httpx.TimeoutException:
+        except httpx2.TimeoutException:
             found = await self.listed(kind, "name", row.get("name"))
             if found is None:
                 raise
@@ -1365,7 +1365,7 @@ class _Sender:
                         enterprise_id=self.enterprise_id,
                     )
                 )
-        except httpx.TimeoutException:
+        except httpx2.TimeoutException:
             pass
         found = await self.object_row(kind, object_id)
         if found is None:
@@ -1391,7 +1391,7 @@ class _Sender:
                         id_=object_id, enterprise_id=self.enterprise_id
                     )
                 )
-        except httpx.TimeoutException:
+        except httpx2.TimeoutException:
             if not await self.object_absent(kind, object_id):
                 raise
             return None

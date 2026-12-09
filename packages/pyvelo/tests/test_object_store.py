@@ -1,6 +1,6 @@
 from typing import Any, Final
 
-import httpx
+import httpx2
 import pytest
 from pyvelo.client.enums.enterprise import (
     EnterpriseServicesParamsWith,
@@ -491,7 +491,7 @@ async def test_object_writes_count_with_module_writes_for_fail_writes_and_lose_a
         _ = await dns(client)
     assert [o for o in client.store.objects.values() if o["type"] == DNS] == []
     client.store.lose_answers = {2}
-    with pytest.raises(httpx.ReadTimeout):
+    with pytest.raises(httpx2.ReadTimeout):
         _ = await dns(client)
     (held,) = [o for o in client.store.objects.values() if o["type"] == DNS]
     assert held["name"] == "Corp"

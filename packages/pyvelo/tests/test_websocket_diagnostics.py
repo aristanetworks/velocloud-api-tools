@@ -2,7 +2,7 @@ import asyncio
 import uuid
 from typing import Any, final, override
 
-import httpx
+import httpx2
 import pytest
 from pyvelo.client.exceptions import VcoWebSocketError
 from pyvelo.client.websocket import VcoWebSocket
@@ -12,7 +12,7 @@ EDGE = uuid.UUID(int=123)
 
 @final
 class DiagnosticSocket(VcoWebSocket):
-    def __init__(self, http: httpx.AsyncClient) -> None:
+    def __init__(self, http: httpx2.AsyncClient) -> None:
         super().__init__("example.invalid", http)
         self.sent = asyncio.Queue[str]()
         self.release_send = asyncio.Event()
@@ -34,7 +34,7 @@ class DiagnosticSocket(VcoWebSocket):
 
 
 async def test_duplicate_run_preserves_submitted_waiter() -> None:
-    async with httpx.AsyncClient() as http:
+    async with httpx2.AsyncClient() as http:
         socket = DiagnosticSocket(http)
         submit = asyncio.create_task(socket.submit_diagnostic(EDGE, "ARP"))
         assert await socket.sent.get() == "ARP"
@@ -49,7 +49,7 @@ async def test_duplicate_run_preserves_submitted_waiter() -> None:
 
 
 async def test_failed_send_releases_key_for_retry() -> None:
-    async with httpx.AsyncClient() as http:
+    async with httpx2.AsyncClient() as http:
         socket = DiagnosticSocket(http)
         socket.release_send.set()
         socket.fail_send = True
@@ -63,7 +63,7 @@ async def test_failed_send_releases_key_for_retry() -> None:
 
 
 async def test_cancellation_releases_key_and_preserves_independent_requests() -> None:
-    async with httpx.AsyncClient() as http:
+    async with httpx2.AsyncClient() as http:
         socket = DiagnosticSocket(http)
         socket.release_send.set()
         arp = asyncio.create_task(socket.run_diagnostic(EDGE, "ARP"))
@@ -81,7 +81,7 @@ async def test_cancellation_releases_key_and_preserves_independent_requests() ->
 
 
 async def test_cancelled_submitted_waiter_releases_key() -> None:
-    async with httpx.AsyncClient() as http:
+    async with httpx2.AsyncClient() as http:
         socket = DiagnosticSocket(http)
         socket.release_send.set()
         pending = await socket.submit_diagnostic(EDGE, "ARP")

@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     import asyncio
     from collections.abc import AsyncGenerator, Sequence
 
-    import httpx
+    import httpx2
 
     from pyvelo.core import PaginatedVcoModel, VcoModel
 
@@ -31,7 +31,7 @@ class VcoClientBaseProtocol(Protocol):
     _ws_cache: Any
     _ws_cleanup_tasks: set[asyncio.Task[None]]
 
-    def _http_client(self) -> httpx.AsyncClient: ...
+    def _http_client(self) -> httpx2.AsyncClient: ...
 
     async def portal[T: BaseModel](
         self,

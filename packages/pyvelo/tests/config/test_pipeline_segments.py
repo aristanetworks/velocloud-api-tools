@@ -1,6 +1,6 @@
 from typing import Any, Final
 
-import httpx
+import httpx2
 import pytest
 from engine_save_support import (
     EDGE_FW_ID,
@@ -145,7 +145,7 @@ async def test_an_edge_entry_the_profile_lacks_is_written_with_the_profiles_othe
                 "enterprise/getEnterpriseServices", "insufficient privileges"
             ),
         ),
-        ("get_enterprise_network_segments", httpx.ReadTimeout("timed out")),
+        ("get_enterprise_network_segments", httpx2.ReadTimeout("timed out")),
     ],
 )
 async def test_a_name_list_the_vco_refuses_to_read_raises_its_error(

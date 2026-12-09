@@ -19,7 +19,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any, ClassVar, Literal, Protocol, Self, cast
 
-import httpx
+import httpx2
 from pydantic import BaseModel, SecretStr, ValidationError
 
 from pyvelo.client.auth import VcoAuth
@@ -71,7 +71,7 @@ class Exchange:
     index: int
     method: str
     request_body: dict[str, Any] | list[Any] | str | None
-    response: httpx.Response
+    response: httpx2.Response
     result_type: type | None = None
     validation_error: ValidationError | None = None
 
@@ -227,8 +227,8 @@ class VcoClientProtocol(
     closes it and any remote diagnostics WebSocket.
     """
 
-    _http: httpx.AsyncClient | None = None
-    _transport: httpx.AsyncBaseTransport | None = None
+    _http: httpx2.AsyncClient | None = None
+    _transport: httpx2.AsyncBaseTransport | None = None
     _vco_fqdn: str
     _token: SecretStr
     _verify_ssl: bool
@@ -261,8 +261,8 @@ class VcoClientProtocol(
     async def _connect(self) -> None:
         self._http = await self._new_http_client().__aenter__()
 
-    def _new_http_client(self) -> httpx.AsyncClient:
-        return httpx.AsyncClient(
+    def _new_http_client(self) -> httpx2.AsyncClient:
+        return httpx2.AsyncClient(
             auth=VcoAuth(self._token.get_secret_value()),
             base_url=f"https://{self._vco_fqdn}",
             headers={"Content-Type": "application/json"},
@@ -271,7 +271,7 @@ class VcoClientProtocol(
             transport=self._transport,
         )
 
-    def _http_client(self) -> httpx.AsyncClient:
+    def _http_client(self) -> httpx2.AsyncClient:
         if self._http is not None:
             return self._http
         raise VcoClientNotInitializedError
@@ -296,7 +296,7 @@ class VcoClientProtocol(
     def _notify_exchange(
         self,
         content: str | None,
-        response: httpx.Response,
+        response: httpx2.Response,
         *,
         result_type: type | None = None,
         validation_error: ValidationError | None = None,
@@ -319,7 +319,7 @@ class VcoClientProtocol(
         )
 
     def _check_http_status(
-        self, response: httpx.Response, content: str, result_type: type
+        self, response: httpx2.Response, content: str, result_type: type
     ) -> None:
         """Raise :class:`VcoHttpError` for non-2xx responses.
 
@@ -350,7 +350,7 @@ class VcoClientProtocol(
         params: dict[str, Any] | None = None,
         json_data: dict[str, Any] | None = None,
         content: str | None = None,
-    ) -> httpx.Response:
+    ) -> httpx2.Response:
         """Dispatch an HTTP request via the underlying client.
 
         Subclasses override this to add retry, rate-limiting, and
@@ -380,7 +380,7 @@ class VcoClientProtocol(
 
     async def _send_portal_request(
         self, content: str, result_type: type
-    ) -> httpx.Response:
+    ) -> httpx2.Response:
         # Carry the expected type through the existing transport override. It is
         # only needed there if a retry exhausts before validation can run.
         token = self._portal_result_type.set(result_type)
