@@ -313,7 +313,7 @@ class LanNetwork(VcoModel):
     multicast: Annotated[
         MulticastConfiguration, Lenient(_none_to_default_multicast)
     ] = Field(default_factory=MulticastConfiguration)
-    name: str
+    name: Annotated[str, rules.ProfileRefreshes()]
     netmask: str = "255.255.255.0"
     dhcp_address_count: Annotated[int, Alias("numDhcpAddr")] = 242
     ospf: LanOspf = Field(default_factory=LanOspf)
@@ -337,6 +337,7 @@ class LanNetwork(VcoModel):
                 "v6Detail.dhcpServer.fixedIp",
             ),
             inherit_form=("dhcp.override", "ospf.override"),
+            derived_off_by="disableV4",
         ),
     ] = False
     ping_response: bool | None = True

@@ -40,23 +40,16 @@ def _first(pool: list[Json], key: str, item: dict[str, Json]) -> Value:
     )
 
 
-def _holder(value: Json, dotted: str) -> tuple[dict[str, Json], str] | None:
-    *steps, last = dotted.split(".")
-    for step in steps:
-        value = value.get(step) if is_dict(value) else None
-    return (value, last) if is_dict(value) else None
-
-
 def _completed(table: KeepBy, ran: dict[str, Json], mine: dict[str, Json]) -> None:
     if table.within is not None and not (
         is_dict(mine.get(table.within)) and is_dict(ran.get(table.within))
     ):
         return
-    if _holder(ran, table.at) is None:
+    if layers.wire_holder(ran, table.at) is None:
         return
     taken = layers.chosen_keep(table, ran)
     for dotted in (*table.clears, *taken):
-        found = _holder(ran, dotted)
+        found = layers.wire_holder(ran, dotted)
         if found is not None:
             held, last = found
             _ = held.pop(last, None)
@@ -64,7 +57,7 @@ def _completed(table: KeepBy, ran: dict[str, Json], mine: dict[str, Json]) -> No
                 held[last] = None
     for dotted in taken:
         own = layers.wire_value(mine, dotted)
-        found = _holder(ran, dotted)
+        found = layers.wire_holder(ran, dotted)
         if found is not None and not isinstance(own, Absent):
             held, last = found
             held[last] = copy_json(own)

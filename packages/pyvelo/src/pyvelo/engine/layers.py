@@ -23,6 +23,7 @@ from pyvelo.engine.json import (
     is_dict,
     is_list,
     json_token,
+    same_json,
 )
 from pyvelo.engine.normalize import (
     default_of,
@@ -103,6 +104,35 @@ def chosen_keep(table: KeepBy, by: Value) -> tuple[str, ...]:
     if not isinstance(kind, str):
         return tuple(path for _, paths in table.kinds for path in paths)
     return next((paths for name, paths in table.kinds if name == kind), ())
+
+
+def wire_holder(value: Json, dotted: str) -> tuple[dict[str, Json], str] | None:
+    """The object holding the last step of *dotted* in *value*, and that step."""
+    *steps, last = dotted.split(".")
+    for step in steps:
+        value = value.get(step) if is_dict(value) else None
+    return (value, last) if is_dict(value) else None
+
+
+def derived_nested(
+    obj: Object, value: dict[str, Json], before: Value
+) -> dict[str, Json]:
+    """*value*, when it changes, with the nested flags its root flag derives."""
+    if is_dict(before) and same_json(value, before):
+        return value
+    out = value
+    for found, flag in _layer_flags(obj):
+        if flag.derived_off_by is None or flag.inherit_form is None:
+            continue
+        on = (
+            value.get(found.wire) is True and value.get(flag.derived_off_by) is not True
+        )
+        out = copy_json(out)
+        for dotted in flag.inherit_form:
+            held = wire_holder(out, dotted)
+            if held is not None:
+                held[0][held[1]] = on
+    return out
 
 
 def kept_paths(obj: Object, by: Value = ABSENT) -> tuple[str, ...]:

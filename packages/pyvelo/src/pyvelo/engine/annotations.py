@@ -152,6 +152,11 @@ class ProfileItemsReturn:
 
 
 @dataclass(frozen=True, slots=True)
+class ProfileRefreshes:
+    """The VCO copies the profile item's value into its edge item at every change."""
+
+
+@dataclass(frozen=True, slots=True)
 class EmptyOmitted:
     """An edge list left empty is written absent, as the UI saves it."""
 
@@ -174,6 +179,7 @@ class LayerFlag:
     inherits: tuple[str, ...] | None = None
     drop_without: str | None = None
     inherit_form: tuple[str, ...] | None = None
+    derived_off_by: str | None = None
 
 
 type Encoding = Presence | Flag
@@ -360,6 +366,7 @@ type Annotation = (
     | AddedHolds
     | ProfileItemsReturn
     | EmptyOmitted
+    | ProfileRefreshes
     | Layering
     | CopiedToEdge
     | Member
@@ -402,6 +409,7 @@ OWNERS: Mapping[type, str] = {
     AddedHolds: "pyvelo.engine.reading",
     ProfileItemsReturn: "pyvelo.engine.reading",
     EmptyOmitted: "pyvelo.engine.reading",
+    ProfileRefreshes: "pyvelo.engine.reading",
     Layering: "pyvelo.engine.layers",
     CopiedToEdge: "pyvelo.engine.layers",
     Member: "pyvelo.engine.layers",

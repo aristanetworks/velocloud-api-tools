@@ -12,6 +12,7 @@ from pyvelo.engine.annotations import (
     EmptyOmitted,
     Generated,
     ProfileItemsReturn,
+    ProfileRefreshes,
 )
 from pyvelo.engine.derive import named_ref_key, row_type
 from pyvelo.engine.diff import (
@@ -148,6 +149,7 @@ from pyvelo.engine.records import (
     NO_ITEMS,
     PROFILE_ITEM_RETURNS,
     PROFILE_NEEDED_TO_OVERRIDE,
+    PROFILE_REFRESHES,
     Context,
     DocumentError,
     DocumentRule,
@@ -1392,7 +1394,45 @@ class Reader:
                     raise DocumentError(
                         at, "flag_contradicts", {"why": FLAG_CONTRADICTS}
                     )
-        return turned
+        if self.scope.layer != "edge":
+            return turned
+        turned = self.refreshed(place, obj, stated, (base, profile), turned)
+        return layers.derived_nested(obj, turned, base)
+
+    def refreshed(
+        self,
+        place: Place,
+        obj: Object,
+        stated: _Given,
+        held: tuple[Value, Value],
+        result: dict[str, Json],
+    ) -> dict[str, Json]:
+        """*result* holding the values the profile's item refreshes, refusing others."""
+        base, profile = held
+        if place.field is not None or not is_dict(profile):
+            return result
+        out = result
+        for named in obj.fields:
+            theirs = named.held_value(profile)
+            if named.annotation(ProfileRefreshes) is None or isinstance(theirs, Absent):
+                continue
+            mine = named.held_value(result)
+            was = named.held_value(base) if is_dict(base) else ABSENT
+            if (
+                named.wire in stated
+                and not same_json(mine, theirs)
+                and not same_json(mine, was)
+            ):
+                raise DocumentError(
+                    place.path.child(FieldStep(named.wire)),
+                    "profile_refreshes",
+                    {"why": PROFILE_REFRESHES},
+                )
+            if not (is_dict(base) and same_json(result, base)) and not same_json(
+                mine, theirs
+            ):
+                out = {**out, named.wire: copy_json(theirs)}
+        return out
 
     def stubbed(
         self, obj: Object, original: Value, result: dict[str, Json]

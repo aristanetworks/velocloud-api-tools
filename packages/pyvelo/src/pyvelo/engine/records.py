@@ -65,6 +65,7 @@ type DocumentRule = Literal[
     "literal_secret",
     "profile_needed",
     "profile_item_returns",
+    "profile_refreshes",
 ]
 
 
@@ -102,6 +103,11 @@ PROFILE_ITEM_RETURNS = (
     "the profile has this item and adds it back to the edge at its next change, so "
     "the removal would silently undo itself; state override: false to run the "
     "profile's item, or take the item over and disable it to stop it"
+)
+PROFILE_REFRESHES = (
+    "the VCO copies the profile's value here into the edge at every profile change, "
+    "so an edge value would silently go back to the profile's; change it on the "
+    "profile, or leave it out"
 )
 FILLED_FROM_PROFILE = (
     "the edge stated only some fields of an item its profile runs, so the rest "

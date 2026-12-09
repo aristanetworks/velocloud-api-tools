@@ -307,6 +307,7 @@ def _lan(table: Table) -> None:
             shown=False,
             keep=NETWORK_KEEP,
             inherit_form=("dhcp.override", "ospf.override"),
+            derived_off_by="disableV4",
         )
     ]
     table["lan.LanNetwork", "secondary_ips"] = [NoDefault()]
