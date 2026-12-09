@@ -1349,7 +1349,10 @@ class DeviceSegment(VcoModel):
     authentication: Annotated[
         SegmentAuthentication | MISSING,
         rules.OnlyOnGlobalSegment(),
-        Layering("inheritable", rules.Flag("override", inherit_removes=True)),
+        Layering(
+            "inheritable",
+            rules.Flag("override", absent_local=True, inherit_removes=True),
+        ),
     ] = MISSING
     nat: SegmentNat | MISSING = MISSING
     netflow: Annotated[SegmentNetflow | MISSING, _INHERITS_WHEN_OMITTED] = MISSING

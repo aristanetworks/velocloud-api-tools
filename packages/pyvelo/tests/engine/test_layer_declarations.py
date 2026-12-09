@@ -380,7 +380,9 @@ def _segment(table: Table) -> None:
         Layering("inheritable", Flag("override"))
     ]
     table["segment.DeviceSegment", "css"] = [Layering("inheritable", Flag("override"))]
-    table["segment.DeviceSegment", "authentication"] = [INHERIT_REMOVES]
+    table["segment.DeviceSegment", "authentication"] = [
+        Layering("inheritable", Flag("override", absent_local=True, inherit_removes=True))
+    ]
     table["segment.SegmentAuthentication", "override"] = _selector()
     table["segment.SegmentCss", "override"] = [LayerFlag(shown=True, keep=("sites",))]
     for attr in INHERITING_SEGMENT:
