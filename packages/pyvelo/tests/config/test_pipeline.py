@@ -492,3 +492,13 @@ async def test_an_edge_take_over_starts_from_defaults_when_the_profile_lacks_it(
     )
     found = await pipeline.apply(found, _TAKE_OVER, at="deviceSettings")
     assert found.documents["deviceSettings"] == (_INHERITED, _TAKE_OVER)
+
+
+async def test_an_edge_take_over_plans_with_the_profile_units_apply_loads() -> None:
+    pipeline = ConfigPipeline(world())
+    state = await pipeline.load(EDGE_ID)
+    taken: Json = {"securityFeatures": {}}
+    found = await pipeline.apply(
+        replace(state, profile_units=None), taken, at="firewall"
+    )
+    assert found.documents["firewall"] == (taken,)

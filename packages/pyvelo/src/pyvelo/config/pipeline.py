@@ -239,7 +239,7 @@ class ConfigPipeline:
         except DocumentError as error:
             raise PlanRefused([of_error(_unit(at), error)]) from None
         loaded, planned = await self._read(
-            state.loaded, documents, in_use="warn", run=self._run(state)
+            applied.loaded, documents, in_use="warn", run=self._run(applied)
         )
         refused = [f for f in refusals(planned.plan.findings) if f.unit == _unit(at)]
         if refused:
