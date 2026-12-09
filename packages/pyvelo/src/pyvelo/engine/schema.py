@@ -925,6 +925,14 @@ def _names_a_flag(fields: tuple[Field, ...], wires: list[str]) -> bool:
     return isinstance(field.node, Object) and _names_a_flag(field.node.fields, rest)
 
 
+def _declares_form(cls: type[BaseModel]) -> bool:
+    return any(
+        isinstance(m, LayerFlag) and m.inherit_form is not None
+        for fi in cls.model_fields.values()
+        for m in fi.metadata
+    )
+
+
 def _check_inherit_forms(where: str, fields: tuple[Field, ...]) -> None:
     for field in fields:
         named = [
@@ -937,10 +945,7 @@ def _check_inherit_forms(where: str, fields: tuple[Field, ...]) -> None:
         objects = (
             field.node.variants if isinstance(field.node, Union) else (field.node,)
         )
-        if any(
-            isinstance(obj, Object) and any(_inherit_form(f) for f in obj.fields)
-            for obj in objects
-        ):
+        if any(isinstance(obj, Object) and _declares_form(obj.cls) for obj in objects):
             raise SchemaError(
                 f"{where}.{field.attr}: inherit_form on an object that is not a list"
                 " item"
