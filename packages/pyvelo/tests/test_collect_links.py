@@ -277,7 +277,7 @@ class TestCollectLinks:
         assert frame.to_polars()["link_id"].to_list() == [21, 22]
         assert frame.meta is not None
         assert "truncated at max_items=2" in frame.meta.warnings
-        assert client.captured_requests[0].limit == _inventory.PAGE_LIMIT
+        assert client.captured_requests[0].limit == GetEnterpriseEdges.max_page_size
 
     @pytest.mark.anyio
     async def test_links_join_edges_with_no_orphans(self) -> None:

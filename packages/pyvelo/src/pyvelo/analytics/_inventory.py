@@ -26,14 +26,6 @@ from pyvelo.analytics.id_columns import (
 )
 from pyvelo.analytics.meta import ColumnMeta
 from pyvelo.client.enums.edge import EdgeField
-from pyvelo.client.schemas.edge_filters import (
-    EdgeActivationStateFilter,
-    EdgeFilter,
-    EdgeFiltersAnd,
-    EdgeHaStateFilter,
-    EdgeStateFilter,
-    EdgeStringValueFilter,
-)
 from pyvelo.core.identity import link_name
 
 if TYPE_CHECKING:
@@ -41,24 +33,9 @@ if TYPE_CHECKING:
 
     from pyvelo.analytics.frame import MetricFrame
     from pyvelo.analytics.meta import Source
-    from pyvelo.client.enums.edge import (
-        ActivationState,
-        EdgeServiceState,
-        EdgeState,
-        HaState,
-    )
     from pyvelo.client.schemas.edge import EdgeLink, Site
     from pyvelo.client.schemas.enterprise import GetEnterpriseEdgesItem
     from pyvelo.core import PaginatedVcoModel
-
-PAGE_LIMIT: Final = 2000
-"""The largest page the VCO serves for most paginated reads."""
-
-
-def page_limit(max_items: int) -> int:
-    """The page size for a read of at most *max_items* items."""
-    return max(1, min(max_items, PAGE_LIMIT))
-
 
 EDGE_FIELDS: Final = [
     EdgeField.ID,
@@ -88,51 +65,6 @@ LINK_EDGE_FIELDS: Final = [
     EdgeField.SERVICE_STATE,
 ]
 """The edge fields the link snapshot reads; ``links`` comes through ``with``."""
-
-
-def edge_filters(
-    *,
-    edge_state: Sequence[EdgeState] | None = None,
-    activation_state: Sequence[ActivationState] | None = None,
-    ha_state: Sequence[HaState] | None = None,
-    model_number: Sequence[str] | None = None,
-    name: str | None = None,
-) -> EdgeFiltersAnd | MISSING:
-    """The VCO filter for the given edge fields; ``MISSING`` when none is given."""
-    filters: list[EdgeFilter] = []
-    if edge_state:
-        filters.append(
-            EdgeStateFilter(field="edgeState", operator="in", value=list(edge_state))
-        )
-    if activation_state:
-        filters.append(
-            EdgeActivationStateFilter(
-                field="activationState", operator="in", value=list(activation_state)
-            )
-        )
-    if ha_state:
-        filters.append(
-            EdgeHaStateFilter(field="haState", operator="in", value=list(ha_state))
-        )
-    if model_number:
-        filters.append(
-            EdgeStringValueFilter(
-                field="modelNumber", operator="in", value=list(model_number)
-            )
-        )
-    if name:
-        filters.append(EdgeStringValueFilter(field="name", operator="is", value=name))
-    return EdgeFiltersAnd(and_=filters) if filters else MISSING
-
-
-def service_state_in(
-    states: Sequence[EdgeServiceState] | None,
-) -> Callable[[GetEnterpriseEdgesItem], bool] | None:
-    """A test that an edge's service state is one of *states*; ``None`` for any."""
-    if not states:
-        return None
-    wanted = set(states)
-    return lambda item: item.service_state in wanted
 
 
 def truncated_warning(max_items: int) -> str:

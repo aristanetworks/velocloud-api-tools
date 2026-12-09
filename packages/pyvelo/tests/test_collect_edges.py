@@ -82,7 +82,7 @@ class TestCollectEdgesFilterPushdown:
         assert req.filters is MISSING
         assert req.with_ == [GetEdgesWith.SITE]
         assert req.fields_needed == _inventory.EDGE_FIELDS
-        assert req.limit == _inventory.PAGE_LIMIT
+        assert req.limit == GetEnterpriseEdges.max_page_size
 
     @pytest.mark.anyio
     async def test_page_no_larger_than_max_items(self) -> None:
@@ -419,7 +419,7 @@ class TestCollectEdgesSnapshot:
         assert frame.to_polars()["edge_id"].to_list() == [2, 3]
         assert frame.meta is not None
         assert "truncated at max_items=2" in frame.meta.warnings
-        assert client.captured_requests[0].limit == _inventory.PAGE_LIMIT
+        assert client.captured_requests[0].limit == GetEnterpriseEdges.max_page_size
 
     @pytest.mark.anyio
     async def test_enterprise_id_from_rows_when_analytics_has_none(self) -> None:

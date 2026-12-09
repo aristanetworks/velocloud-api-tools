@@ -41,13 +41,9 @@ from pyvelo.analytics._helpers import get_field, items_to_frame
 from pyvelo.analytics._inventory import (
     EDGE_FIELDS,
     LINK_EDGE_FIELDS,
-    PAGE_LIMIT,
-    edge_filters,
     edges_frame,
     links_frame,
-    page_limit,
     read_link_rows,
-    service_state_in,
     snapshot_time,
     truncated_warning,
 )
@@ -78,6 +74,7 @@ from pyvelo.client.enums.metrics import (
 from pyvelo.client.enums.profiles import GetEnterpriseConfigurationsWith
 from pyvelo.client.exceptions import VcoEmptyResultError
 from pyvelo.client.schemas.configuration import EnterpriseConfigurationProfile
+from pyvelo.client.schemas.edge_filters import edge_filters, service_state_in
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdges, GetEnterpriseEdgesItem
 from pyvelo.client.schemas.event import (
     EnterpriseEventFiltersAnd,
@@ -1019,7 +1016,9 @@ class Analytics:
                 model_number=model_number,
                 name=name,
             ),
-            limit=PAGE_LIMIT if service_state else page_limit(max_items),
+            limit=GetEnterpriseEdges.page_size_for(
+                None if service_state else max_items
+            ),
         )
         as_of = snapshot_time()
         if edge_ids == []:
@@ -1091,7 +1090,9 @@ class Analytics:
                 model_number=model_number,
                 name=name,
             ),
-            limit=PAGE_LIMIT if service_state else page_limit(max_items),
+            limit=GetEnterpriseEdges.page_size_for(
+                None if service_state else max_items
+            ),
         )
         as_of = snapshot_time()
         rows: list[dict[str, object]] = []
