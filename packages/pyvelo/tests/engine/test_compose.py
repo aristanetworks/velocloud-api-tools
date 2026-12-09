@@ -72,7 +72,6 @@ from .strategies import (
     patches,
     reachable_edits,
     strip_secrets,
-    takes_over_without_a_profile,
 )
 from .test_ds_rules import _ds, _seg  # pyright: ignore[reportPrivateUsage]
 from .test_target_lists import body, names_of, rule
@@ -1280,33 +1279,13 @@ def test_c8a_both_bracketings_read_alike_and_refuse_alike(case: Pair) -> None:
         return
     if isinstance(left, DocumentError) or isinstance(right, DocumentError):
         refused = left if isinstance(left, DocumentError) else right
-        answered = right if isinstance(left, DocumentError) else left
         judged()
         assert isinstance(refused, DocumentError)
-        assert not isinstance(answered, DocumentError)
-        if takes_over_without_a_profile(root, refused, ctx.scope):
-            reading = _refusal_on_reading(root, ctx, answered, s)
-            assert reading is not None
-            assert takes_over_without_a_profile(root, reading, ctx.scope), reading
-            _bracketings(
-                ctx.scope, "one refused composing, one reading: profile_needed"
-            )
-            return
         assert refused.rule == "compose", refused
         _bracketings(ctx.scope, "one refused: compose")
         return
     _bracketings(ctx.scope, "both answered")
     _alike(root, ctx, s, left, right)
-
-
-def _refusal_on_reading(
-    root: Object, ctx: Context, doc: Json, s: Json
-) -> DocumentError | None:
-    try:
-        _ = read_document(root, doc, s, ctx=ctx)
-    except DocumentError as error:
-        return error
-    return None
 
 
 def _bracketings(scope: Scope, outcome: str) -> None:
