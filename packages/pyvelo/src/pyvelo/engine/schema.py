@@ -142,6 +142,7 @@ from pyvelo.engine.annotations import (
     SegmentBinding,
     ServerOwned,
     SharedAcross,
+    declared_default,
 )
 from pyvelo.engine.json import ABSENT, Value, is_dict
 from pyvelo.engine.order import components
@@ -966,9 +967,10 @@ def _check_copies_default(where: str, found: tuple[Annotation, ...]) -> None:
         and a.encoding.copies_default
         for a in found
     )
-    if copies and not any(isinstance(a, Default) and is_dict(a.json) for a in found):
+    if copies and not is_dict(declared_default(found, "profile")):
         raise SchemaError(
             f"{where}: an edge copy built from its Default declares no object Default"
+            " on the profile layer"
         )
 
 

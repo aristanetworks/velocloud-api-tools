@@ -17,6 +17,7 @@ from pyvelo.engine.annotations import (
     OwnOrder,
     Readded,
     ServerOwned,
+    declared_default,
     ipv6_text,
 )
 from pyvelo.engine.json import (
@@ -146,13 +147,7 @@ def layer_default(field: Field, scope: Scope) -> Value:
 
 
 def default_of(field: Field, scope: Scope) -> Value:
-    found = layer_default(field, scope)
-    if not isinstance(found, Absent):
-        return found
-    for default in field.annotations:
-        if isinstance(default, Default) and default.layers is None:
-            return default.json
-    return ABSENT
+    return declared_default(field.annotations, scope.layer)
 
 
 def is_owned(place: Place, scope: Scope) -> bool:

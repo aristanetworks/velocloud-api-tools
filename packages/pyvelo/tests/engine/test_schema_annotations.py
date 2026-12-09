@@ -183,6 +183,17 @@ def _layered(**fields: object) -> type[Layered[Edge]]:
             },
             r"_Declared\.x: an edge copy built from its Default declares no object",
         ),
+        (
+            {
+                "x": Annotated[
+                    Inheritable[bool],
+                    Layering("inheritable", Presence(copies_default=True)),
+                    Default({"a": 1}, ("edge", "composed")),
+                    DisplayDefault(False),
+                ]
+            },
+            r"_Declared\.x: an edge copy built from its Default declares no object",
+        ),
     ],
 )
 def test_a_layering_declaration_that_is_wrong_is_refused(

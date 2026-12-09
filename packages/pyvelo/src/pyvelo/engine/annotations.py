@@ -1,4 +1,4 @@
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from ipaddress import IPv6Address, IPv6Interface
 from typing import Literal
@@ -14,6 +14,18 @@ type Role = Literal["hub", "bridge", "backhaul"]
 class Default:
     json: Json
     layers: tuple[LayerName, ...] | None = None
+
+
+def declared_default(annotations: Iterable[object], layer: LayerName | None) -> Value:
+    """The Default *annotations* declare for *layer*, else their layer-free one."""
+    found = tuple(a for a in annotations if isinstance(a, Default))
+    for default in found:
+        if default.layers is not None and layer in default.layers:
+            return default.json
+    for default in found:
+        if default.layers is None:
+            return default.json
+    return ABSENT
 
 
 @dataclass(frozen=True, slots=True)
