@@ -2722,3 +2722,14 @@ def test_a_composition_states_a_value_the_vco_readds_when_the_start_lacks_it() -
     p: Json = {"_form": "complete", "fips": {"enabled": True}}
     q: Json = {"segments": {}}
     _composed_reads_as_in_turn(DS, Scope("profile", "deviceSettings"), {}, p, q)
+
+
+def test_a_new_rule_states_what_a_stated_choice_needs_that_its_baseline_holds() -> None:
+    action: Json = {"edge_to_cloud_route_action": {"route_policy": "gateway"}}
+    rule: Json = {"name": "Audio/Video", "action": action, "conditional_backhaul": True}
+    p: Json = {
+        "_form": "complete",
+        "segments": [{"segment": {"name": "Global Segment"}, "rules": [rule]}],
+    }
+    q: Json = {"segments": {}}
+    _composed_reads_as_in_turn(QOS, Scope("profile", "QOS"), {}, p, q)

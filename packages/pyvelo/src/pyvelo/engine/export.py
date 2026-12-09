@@ -491,7 +491,9 @@ def _named_object(within: _Within, walk: _Walk, held: _Held) -> Json:
     )
     flags = {f.wire for f in layers.flag_fields(node)} - {plain}
     giving = choices.exported(place, scope, value, within.start)
-    kept |= _step_paths(place, giving.keeps)
+    needed = _step_paths(place, giving.keeps)
+    depth = len(place.path.steps)
+    kept |= needed | {p for p in _prefixes(needed) if len(p.steps) > depth}
     left = outside | left_out(place, giving) | taken_section_paths(place, value, scope)
     above = _prefixes(left)
     out: dict[str, Json] = {}
