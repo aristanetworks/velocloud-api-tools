@@ -438,7 +438,7 @@ OWNERS: Mapping[type, str] = {
     UsedOnlyWhen: "pyvelo.engine.validate",
     OnlyOnGlobalSegment: "pyvelo.engine.validate",
     Related: "pyvelo.engine.validate",
-    Membership: "pyvelo.engine.membership",
+    Membership: "pyvelo.engine.validate",
     Unique: "pyvelo.engine.validate",
     RefRow: "pyvelo.engine.derive",
     HubRole: "pyvelo.engine.roles",

@@ -202,6 +202,7 @@ from pyvelo.engine.validate import (
     RULE_REPAIRS,
     item_lookup,
     item_names,
+    memberships,
     missing_required,
     names_items,
     section_off,
@@ -209,6 +210,7 @@ from pyvelo.engine.validate import (
     switched_near,
     too_many,
 )
+from pyvelo.engine.writing import within
 
 
 def _object_variant(
@@ -2400,7 +2402,7 @@ class Reader:
         result: dict[str, Json],
     ) -> dict[str, Json]:
         """*result* with each membership's two sides written together."""
-        if not membership.declared(obj):
+        if not memberships(obj):
             return result
         body = held[0] if is_dict(held[0]) else {}
         said: set[Path] = set()
@@ -2414,7 +2416,7 @@ class Reader:
                 )
 
         def says(path: Path) -> bool:
-            return any(_along_path(path, at) or _along_path(at, path) for at in said)
+            return any(within(path, at) or within(at, path) for at in said)
 
         known = not isinstance(self.ctx.profile, Absent)
         return membership.written_together(
@@ -3223,10 +3225,6 @@ def refuse_generated(at: Place, value: Json) -> None:
             continue
         where = at.path.child(FieldStep(named.wire))
         raise DocumentError(where, "vco_generated", {"value": held})
-
-
-def _along_path(path: Path, above: Path) -> bool:
-    return path.steps[: len(above.steps)] == above.steps
 
 
 _BELONGING: dict[int, tuple[Object, tuple[Field, ...]]] = {}

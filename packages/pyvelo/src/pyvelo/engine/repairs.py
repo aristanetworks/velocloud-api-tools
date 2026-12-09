@@ -74,7 +74,7 @@ from pyvelo.engine.validate import (
     switched_fields,
     violations,
 )
-from pyvelo.engine.writing import document
+from pyvelo.engine.writing import document, within
 
 TABLE: Final[tuple[Declared, ...]] = (
     Declared("QOS", "both", "segments[*].rules", "qos/templates/repairs.json"),
@@ -773,20 +773,17 @@ MEMBERSHIP_REPAIRED: Final = (
 )
 
 
-def _along(value: Value, path: Path) -> Value:
-    for step in path.steps:
-        if not (isinstance(step, FieldStep) and is_dict(value)):
-            return ABSENT
-        value = value.get(step.wire, ABSENT)
-    return value
-
-
 def _memberships_disagree(
     root: Object, stored: Json, scope: Scope, profile: Value
 ) -> list[Repair]:
     found: list[Repair] = []
     for here in membership.holders(root_place(root)):
-        held, theirs = _along(stored, here.path), _along(profile, here.path)
+        held = value_at(root, stored, here.path, scope=scope)
+        theirs = (
+            value_at(root, profile, here.path, scope=scope)
+            if is_dict(profile)
+            else ABSENT
+        )
         for path, listed, wanted in membership.disagreements(here, held, theirs, scope):
             fix = document(root, (Set(path, listed, wanted),), stored, scope)
             reason: Json = {"interfaces": wanted, "why": MEMBERSHIP_REPAIRED}
@@ -1174,15 +1171,11 @@ def stored_repairs(  # noqa: PLR0913 (the stored module, how its names, backhaul
         *(
             r
             for r in _stale_inherited(root, stored, profile, scope)
-            if not any(_within(r.path, gone) for gone in removed)
+            if not any(within(r.path, gone) for gone in removed)
         ),
         *_switched_off(root, stored, Context(scope, profile=profile, names=names)),
         *broken,
     )
-
-
-def _within(path: Path, above: Path) -> bool:
-    return path.steps[: len(above.steps)] == above.steps
 
 
 def repair_document(

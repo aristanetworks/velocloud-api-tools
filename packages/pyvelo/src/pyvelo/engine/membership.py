@@ -5,7 +5,6 @@ from dataclasses import dataclass
 from typing import cast
 
 from pyvelo.engine import layers
-from pyvelo.engine.annotations import Membership
 from pyvelo.engine.grammar import unparse
 from pyvelo.engine.json import ABSENT, Json, Value, is_dict, is_list
 from pyvelo.engine.pairing import ListKeys
@@ -14,7 +13,7 @@ from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Place, Scope, field_place, item_place, variant
 from pyvelo.engine.records import PROFILE_NEEDED_TO_OVERRIDE, DocumentError
 from pyvelo.engine.schema import Field, List, Object
-from pyvelo.engine.validate import field_used
+from pyvelo.engine.validate import MemberLists, field_used, memberships
 
 type Pair = tuple[str, int | str]
 type Rows = list[dict[str, Json]]
@@ -30,29 +29,6 @@ def _disagrees(port: str, group: Json) -> str:
     )
 
 
-@dataclass(frozen=True, slots=True)
-class Declared:
-    groups: Field
-    rows: Field
-    declared: Membership
-
-
-_DECLARED: dict[int, tuple[Object, tuple[Declared, ...]]] = {}
-
-
-def declared(obj: Object) -> tuple[Declared, ...]:
-    """The memberships declared on *obj*'s group lists."""
-    found = _DECLARED.get(id(obj))
-    if found is None or found[0] is not obj:
-        made = tuple(
-            Declared(named, obj.by_wire_or_key[m.of], m)
-            for named in obj.fields
-            if (m := named.annotation(Membership)) is not None
-        )
-        found = _DECLARED[id(obj)] = (obj, made)
-    return found[1]
-
-
 def _rows(value: Value) -> Rows:
     return (
         [cast("dict[str, Json]", r) for r in value if is_dict(r)]
@@ -61,14 +37,14 @@ def _rows(value: Value) -> Rows:
     )
 
 
-def running(rows: Declared, edge: Value, profile: Value) -> Rows:
+def running(rows: MemberLists, edge: Value, profile: Value) -> Rows:
     """The rows an edge runs: its own, then the profile's it does not name."""
     own, by = _rows(edge), rows.declared.named_by
     names = [r.get(by) for r in own]
     return [*own, *(r for r in _rows(profile) if r.get(by) not in names)]
 
 
-def _row_object(rows: Declared, row: dict[str, Json]) -> Object | None:
+def _row_object(rows: MemberLists, row: dict[str, Json]) -> Object | None:
     node = rows.rows.node
     if not isinstance(node, List):
         return None
@@ -78,7 +54,7 @@ def _row_object(rows: Declared, row: dict[str, Json]) -> Object | None:
     )
 
 
-def _counts(rows: Declared, row: dict[str, Json], scope: Scope) -> Field | None:
+def _counts(rows: MemberLists, row: dict[str, Json], scope: Scope) -> Field | None:
     obj = _row_object(rows, row)
     named = None if obj is None else obj.by_wire_or_key.get(rows.declared.by)
     if obj is None or named is None or not field_used(named, (obj, row), (), scope):
@@ -86,7 +62,7 @@ def _counts(rows: Declared, row: dict[str, Json], scope: Scope) -> Field | None:
     return named
 
 
-def _held_groups(rows: Declared, row: dict[str, Json], scope: Scope) -> list[Json]:
+def _held_groups(rows: MemberLists, row: dict[str, Json], scope: Scope) -> list[Json]:
     named = _counts(rows, row, scope)
     held = ABSENT if named is None else named.held_value(row)
     return list(held) if is_list(held) else []
@@ -101,7 +77,7 @@ def _off(port: str, group: Json) -> str:
     )
 
 
-def _pairs(rows: Declared, running_rows: Rows, scope: Scope) -> set[Pair]:
+def _pairs(rows: MemberLists, running_rows: Rows, scope: Scope) -> set[Pair]:
     found: set[Pair] = set()
     for row in running_rows:
         name = row.get(rows.declared.named_by)
@@ -114,7 +90,7 @@ def _pairs(rows: Declared, running_rows: Rows, scope: Scope) -> set[Pair]:
     return found
 
 
-def _listed(rows: Declared, groups: Rows) -> set[Pair]:
+def _listed(rows: MemberLists, groups: Rows) -> set[Pair]:
     found: set[Pair] = set()
     for group in groups:
         key, members = group.get(rows.declared.key), group.get(rows.declared.members)
@@ -128,7 +104,7 @@ def holders(place: Place) -> Iterator[Place]:
     obj = place.node
     if not isinstance(obj, Object):
         return
-    if declared(obj):
+    if memberships(obj):
         yield place
     for named in obj.fields:
         if isinstance(named.node, Object):
@@ -138,15 +114,12 @@ def holders(place: Place) -> Iterator[Place]:
 def disagreements(
     here: Place, held: Value, profile: Value, scope: Scope
 ) -> list[tuple[Path, list[Json], list[Json]]]:
-    """Each stored member list unlike the rows that name its group, with theirs.
-
-    Without the profile, only the edge's own rows are judged.
-    """
+    """Each stored member list unlike its rows' groups; no profile: own rows alone."""
     obj = here.node
     if not isinstance(obj, Object) or not is_dict(held):
         return []
     found: list[tuple[Path, list[Json], list[Json]]] = []
-    for rows in declared(obj):
+    for rows in memberships(obj):
         if rows.declared.layer != scope.layer:
             continue
         theirs = profile.get(rows.rows.wire, ABSENT) if is_dict(profile) else ABSENT
@@ -170,7 +143,7 @@ def disagreements(
     return found
 
 
-def _names(rows: Declared, ran: Rows) -> list[str]:
+def _names(rows: MemberLists, ran: Rows) -> list[str]:
     return [n for r in ran if isinstance(n := r.get(rows.declared.named_by), str)]
 
 
@@ -185,7 +158,7 @@ def follows(  # noqa: PLR0913, PLR0917 (the holder, what is stated, held and sai
     """The places a statement of one side of a membership writes on the other."""
     found = set[Path]()
     body = held if is_dict(held) else {}
-    for rows in declared(obj):
+    for rows in memberships(obj):
         if rows.declared.layer != scope.layer:
             continue
         groups = _rows(body.get(rows.groups.wire))
@@ -218,7 +191,7 @@ def _named(value: Json, members: str) -> list[str]:
     ]
 
 
-def _moved(here: Place, rows: Declared, own: Rows, names: set[str]) -> set[Path]:
+def _moved(here: Place, rows: MemberLists, own: Rows, names: set[str]) -> set[Path]:
     at = here.path.child(FieldStep(rows.rows.wire))
     if names and not own:
         return {at}
@@ -232,7 +205,7 @@ def _moved(here: Place, rows: Declared, own: Rows, names: set[str]) -> set[Path]
 
 
 def _member_path(
-    here: Place, rows: Declared, groups: Rows, index: int, scope: Scope
+    here: Place, rows: MemberLists, groups: Rows, index: int, scope: Scope
 ) -> Path:
     at = field_place(here, rows.groups)
     step = ListKeys(at, cast("list[Json]", groups), scope).step(
@@ -241,7 +214,9 @@ def _member_path(
     return at.path.child(step).child(FieldStep(rows.declared.members))
 
 
-def _row_path(here: Place, rows: Declared, own: Rows, index: int, scope: Scope) -> Path:
+def _row_path(
+    here: Place, rows: MemberLists, own: Rows, index: int, scope: Scope
+) -> Path:
     at = field_place(here, rows.rows)
     step = ListKeys(at, cast("list[Json]", own), scope).step(
         cast("list[Json]", own), index
@@ -262,7 +237,7 @@ def written_together(  # noqa: PLR0913, PLR0917 (the holder, both copies, the wr
     """*result* with each side of its memberships following the other's change."""
     stored, profile = held
     before = stored if is_dict(stored) else {}
-    for rows in declared(obj):
+    for rows in memberships(obj):
         if rows.declared.layer == scope.layer:
             theirs = profile.get(rows.rows.wire, ABSENT) if is_dict(profile) else ABSENT
             write = _Write(here, rows, stated, scope, known=known)
@@ -273,7 +248,7 @@ def written_together(  # noqa: PLR0913, PLR0917 (the holder, both copies, the wr
 @dataclass(frozen=True, slots=True)
 class _Write:
     here: Place
-    rows: Declared
+    rows: MemberLists
     stated: Callable[[Path], bool]
     scope: Scope
     known: bool

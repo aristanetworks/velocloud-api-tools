@@ -13,6 +13,7 @@ from pyvelo.engine import layers, schema
 from pyvelo.engine.annotations import (
     Check,
     FixedList,
+    Membership,
     MostItems,
     OnlyOnGlobalSegment,
     Provides,
@@ -369,6 +370,29 @@ def _number(value: Json | Absent) -> int | None:
 def _same_member(a: Json, b: Json) -> bool:
     found = _member(a)
     return same_json(a, b) if found is None else found == _member(b)
+
+
+@dataclass(frozen=True, slots=True)
+class MemberLists:
+    groups: Field
+    rows: Field
+    declared: Membership
+
+
+_MEMBERSHIPS: dict[int, tuple[Object, tuple[MemberLists, ...]]] = {}
+
+
+def memberships(obj: Object) -> tuple[MemberLists, ...]:
+    """The memberships declared on *obj*'s group lists."""
+    found = _MEMBERSHIPS.get(id(obj))
+    if found is None or found[0] is not obj:
+        made = tuple(
+            MemberLists(named, obj.by_wire_or_key[m.of], m)
+            for named in obj.fields
+            if (m := named.annotation(Membership)) is not None
+        )
+        found = _MEMBERSHIPS[id(obj)] = (obj, made)
+    return found[1]
 
 
 def _broken(related: Related, values: list[Json]) -> bool:
