@@ -2,6 +2,7 @@ import itertools
 import os
 import uuid
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from typing import Annotated, Any, cast
 
 import pytest
@@ -12,6 +13,7 @@ from pydantic import Field as ModelField
 from pyvelo.client.models.configuration import DeviceSettingsData, FirewallData
 from pyvelo.core import NewItemId, VcoModel
 from pyvelo.engine import choices, layers
+from pyvelo.engine.compose import compose_levels
 from pyvelo.engine.diff import Add, Edit, Locator, Set, diff
 from pyvelo.engine.document import (
     Context,
@@ -783,9 +785,11 @@ def side_by_side(draw: st.DrawFn) -> Case:
     return root, scope, s, (first, second)
 
 
-def _composed(root: Object, p: Json, q: Json) -> Json | None:
+def _composed(
+    root: Object, p: Json, q: Json, ctx: Context, s: Json = None
+) -> Json | None:
     try:
-        found = compose(root, p, q)
+        found = compose_levels(root, (p, q), ctx=ctx, stored=s).document
     except DocumentError as error:
         event(f"compose refused: {error.rule}")
         return None
@@ -1175,8 +1179,8 @@ def _off_beside_pinned[F: Callable[..., None]](test: F) -> F:
 @given(triples())
 def test_c8a_both_bracketings_read_alike_and_refuse_alike(case: Pair) -> None:
     root, ctx, s, (p, q, r) = case
-    left = _bracketed(lambda: compose(root, compose(root, p, q), r))
-    right = _bracketed(lambda: compose(root, p, compose(root, q, r)))
+    left = _bracketed(lambda: compose(root, compose(root, p, q, ctx=ctx), r, ctx=ctx))
+    right = _bracketed(lambda: compose(root, p, compose(root, q, r, ctx=ctx), ctx=ctx))
     if isinstance(left, DocumentError) and isinstance(right, DocumentError):
         rules = sorted({left.rule, right.rule})
         _bracketings(ctx.scope, f"both refused: {' and '.join(rules)}")
@@ -1208,8 +1212,8 @@ def _bracketed(composing: Callable[[], Json]) -> Json | DocumentError:
 @given(pairs())
 def test_c8a_the_empty_document_is_the_identity(case: Pair) -> None:
     root, ctx, s, (p, _) = case
-    _alike(root, ctx, s, compose(root, p, {}), p)
-    _alike(root, ctx, s, compose(root, {}, p), p)
+    _alike(root, ctx, s, compose(root, p, {}, ctx=ctx), p)
+    _alike(root, ctx, s, compose(root, {}, p, ctx=ctx), p)
 
 
 @PROPERTY_SETTINGS
@@ -1219,7 +1223,7 @@ def test_c8a_a_document_composed_with_itself_reads_as_itself(case: Pair) -> None
     reading = _reading(root, ctx, p, s)
     if reading is None or not _idempotent(reading):
         return
-    composed = _composed(root, p, p)
+    composed = _composed(root, p, p, ctx)
     assert composed is not None
     _alike(root, ctx, s, composed, p)
 
@@ -1237,7 +1241,7 @@ def _repeats(root: Object, ctx: Context, doc: Json, s: Json) -> bool:
 
 def _composed_target(case: Pair) -> Json | None:
     root, ctx, s, (p, q) = case
-    composed = _composed(root, p, q)
+    composed = _composed(root, p, q, ctx, s)
     reading = None if composed is None else _reading(root, ctx, composed, s)
     return None if reading is None else reading.value
 
@@ -1348,6 +1352,63 @@ def test_c8c_the_masks_a_later_family_takes_are_the_later_s() -> None:
     assert c8c_outside(QOS, PROFILE_QOS, (p, q), (t, again), between) == []
 
 
+_FW_PROFILE: Json = {
+    "firewall_enabled": False,
+    "syslog_forwarding": False,
+    "firewall_logging_enabled": False,
+    "atp_enabled": False,
+    "stateful_firewall_enabled": False,
+    "securityFeatures": {},
+    "etm": {"etmSecurityProfileName": "1"},
+    "services": {},
+    "networkProtectionSettings": {},
+    "networkProtectionSettingsV6": {},
+    "statefulFirewallSettings": {},
+    "statefulFirewallSettingsV6": {},
+}
+_CDE_LOGICAL_ID = "5f9474bd-85db-46e5-81af-4131d4bc5f6f"
+_CDE_SEGMENTS: Json = [
+    {
+        "segment": {
+            "name": "Global Segment",
+            "type_": "CDE",
+            "segment_logical_id": _CDE_LOGICAL_ID,
+        }
+    }
+]
+_FW_STORED: Json = {
+    "inbound": [],
+    "inboundV6": [],
+    "segments": [
+        {
+            "segment": {
+                "segmentId": 0,
+                "name": "Global Segment",
+                "type": "REGULAR",
+                "segmentLogicalId": _CDE_LOGICAL_ID,
+            },
+            "firewall_logging_enabled": None,
+            "outbound": [],
+        }
+    ],
+}
+_AFTER_COMPLETE: list[Json] = [
+    {"firewall_enabled": True, "stateful_firewall_settings": {}},
+    {"etm": {"etm_security_profile": "1"}},
+    {"services": {"ssh": {"enabled": True}}},
+]
+
+
+def _after_complete_pinned[F: Callable[..., None]](test: F) -> F:
+    ctx = Context(EDGE_FW, profile=_FW_PROFILE)
+    p: Json = {"_form": "complete", "segments": _CDE_SEGMENTS}
+    for later in _AFTER_COMPLETE:
+        q: Json = {"segments": _CDE_SEGMENTS, **cast("dict[str, Json]", later)}
+        test = example(case=(FIREWALL, ctx, _FW_STORED, (p, q)))(test)
+    return test
+
+
+@_after_complete_pinned
 @PROPERTY_SETTINGS
 @given(pairs())
 def test_c8d_nothing_else_changes(case: Pair) -> None:
@@ -1696,15 +1757,94 @@ def test_a_later_complete_level_holds_over_an_earlier_complete_one() -> None:
     assert t == _read_in(PROFILE_QOS, q, _read_in(PROFILE_QOS, p, s))
 
 
-def test_a_patch_over_a_complete_level_stays_complete() -> None:
+def test_a_patch_over_a_complete_level_is_read_over_it_and_exported_complete() -> None:
+    s: Json = {"serviceRateLimit": {"inputType": "rate"}}
     p: Json = {"_form": "complete", "service_rate_limit": {"input_type": "rate"}}
     q: Json = {"service_rate_limit": {"input_type": "percent"}}
-    composed = compose(QOS, p, q)
-    assert composed == {
-        "_form": "complete",
-        "service_rate_limit": {"input_type": "percent"},
+    ctx = Context(PROFILE_QOS)
+    composed = compose(QOS, p, q, ctx=ctx)
+    assert composed == {"_form": "complete"}
+    in_turn = _read_in(PROFILE_QOS, q, _read_in(PROFILE_QOS, p, s))
+    assert _read_in(PROFILE_QOS, composed, s) == in_turn
+    assert compose(QOS, q, p, ctx=ctx) == p
+
+
+@_after_complete_pinned
+@PROPERTY_SETTINGS
+@given(pairs())
+def test_a_composition_after_a_complete_level_reads_alike_over_any_stored(
+    case: Pair,
+) -> None:
+    root, ctx, s, (p, q) = case
+    if not _complete(p) or _complete(q):
+        return
+    minted: list[Path] = []
+
+    def mint(path: Path) -> Json:
+        minted.append(path)
+        return ctx.new_id(path)
+
+    over_empty = _bracketed(
+        lambda: compose_levels(root, (p, q), ctx=replace(ctx, new_id=mint)).document
+    )
+    over_stored = _bracketed(
+        lambda: compose_levels(root, (p, q), ctx=ctx, stored=s).document
+    )
+    if isinstance(over_empty, DocumentError) or isinstance(over_stored, DocumentError):
+        event("a level refused over one of the stored configurations")
+        return
+    if ctx.scope.layer == "edge":
+        event("an edge: left-out inheriting fields read from the stored configuration")
+        return
+    if minted:
+        event("an item new over the empty configuration may be stored")
+        return
+    if over_empty != over_stored:
+        event("the texts differ: a stored key the model lacks is kept")
+    _alike(root, ctx, s, over_empty, over_stored)
+
+
+def test_a_composition_names_the_level_that_last_stated_each_place() -> None:
+    ctx = Context(EDGE_FW, profile=_FW_PROFILE)
+    p: Json = {"_form": "complete", "segments": _CDE_SEGMENTS}
+    q: Json = {"etm": {"etm_security_profile": "1"}}
+    found = compose_levels(FIREWALL, (p, q), ctx=ctx)
+    etm = Path((FieldStep("etm"),))
+    segment = Path((FieldStep("segments"), ItemStep("Global Segment")))
+    assert found.provenance[etm] == 1
+    assert found.provenance[etm.child(FieldStep("etmSecurityProfile"))] == 1
+    assert found.provenance[etm.child(FieldStep("etmSecurityProfileName"))] == 0
+    assert found.provenance[segment] == 0
+    assert found.provenance[segment.child(FieldStep("segment"))] == 0
+
+
+def test_a_partial_composition_names_the_later_level_where_both_state_a_place() -> None:
+    p: Json = {"left": 1, "inner": {"alpha": 1}}
+    q: Json = {"right": 2, "inner": {"beta": 2}}
+    found = compose_levels(PAIR, (p, q))
+    inner = Path((FieldStep("inner"),))
+    assert found.document == compose(PAIR, p, q)
+    assert dict(found.provenance) == {
+        Path((FieldStep("left"),)): 0,
+        inner: 1,
+        inner.child(FieldStep("alpha")): 0,
+        inner.child(FieldStep("beta")): 1,
+        Path((FieldStep("right"),)): 1,
     }
-    assert compose(QOS, q, p) == p
+
+
+def test_a_refusal_reading_a_level_after_a_complete_one_names_the_level() -> None:
+    ctx = Context(PROFILE_QOS)
+    p: Json = {"_form": "complete"}
+    q: Json = {"service_rate_limit": {"input_type": "neither"}}
+    with pytest.raises(DocumentError) as raised:
+        _ = read_document(QOS, q, {}, ctx=ctx)
+    alone = raised.value
+    with pytest.raises(DocumentError) as raised:
+        _ = compose(QOS, p, q, ctx=ctx)
+    found = raised.value
+    assert (found.rule, found.path) == (alone.rule, alone.path)
+    assert found.data == {**alone.data, "level": 1}
 
 
 def test_a_complete_document_composed_with_itself_is_itself() -> None:
@@ -1712,14 +1852,10 @@ def test_a_complete_document_composed_with_itself_is_itself() -> None:
     assert compose(QOS, p, p) == p
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "item operations composed after a complete level pair with the stored items, "
-        "while applied in turn the complete level empties the list first"
-    ),
-)
-def test_item_operations_after_a_complete_level_compose_as_applied_in_turn() -> None:
+@pytest.mark.parametrize("over_stored", [True, False])
+def test_item_operations_after_a_complete_level_compose_as_applied_in_turn(
+    *, over_stored: bool
+) -> None:
     root = schema_of(DeviceSettingsData)
     scope = Scope("profile", "deviceSettings")
     filters: list[Json] = [
@@ -1735,5 +1871,27 @@ def test_item_operations_after_a_complete_level_compose_as_applied_in_turn() -> 
     }
     ctx = Context(scope)
     in_turn = target(root, q, target(root, p, s, ctx=ctx), ctx=ctx)
-    composed = target(root, compose(root, p, q), s, ctx=ctx)
-    assert composed == in_turn
+    held = s if over_stored else None
+    composed = target(
+        root, compose_levels(root, (p, q), ctx=ctx, stored=held).document, s, ctx=ctx
+    )
+    a, b = blank_new_ids(root, s, in_turn), blank_new_ids(root, s, composed)
+    assert diff(root, a, b, scope) == ()
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "the complete export names a renamed rule by its new name only, so read "
+        "over the stored configuration it is a new rule, not the stored one renamed"
+    ),
+)
+def test_a_rename_after_a_complete_level_keeps_the_rule() -> None:
+    s = qos(rule("Web", ruleLogicalId="web-id"))
+    rules = cast("dict[str, Json]", nest(RULES, [rule("Web")]))
+    p: Json = {"_form": "complete", **rules}
+    q = nest(RULES, {"Web": {"name": "a"}})
+    ctx = Context(PROFILE_QOS)
+    in_turn = target(QOS, q, target(QOS, p, s, ctx=ctx), ctx=ctx)
+    composed = compose_levels(QOS, (p, q), ctx=ctx, stored=s).document
+    assert diff(QOS, in_turn, target(QOS, composed, s, ctx=ctx), PROFILE_QOS) == ()

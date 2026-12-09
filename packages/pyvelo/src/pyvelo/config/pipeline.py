@@ -33,14 +33,16 @@ from pyvelo.config.resolvers.edge import EdgeResolver
 from pyvelo.config.resolvers.profile import ProfileResolver
 from pyvelo.config.state import ConfigState
 from pyvelo.core.identity import EdgeName, ProfileName
-from pyvelo.engine.compose import compose
+from pyvelo.engine.compose import compose_levels
+from pyvelo.engine.configuration import edge_profile
 from pyvelo.engine.diff import Edit
 from pyvelo.engine.draft import Draft, edit
 from pyvelo.engine.effective import compare_effective
 from pyvelo.engine.findings import PlanRefused, of_error, refusals
 from pyvelo.engine.inventory import block_view
-from pyvelo.engine.json import Json, is_dict
+from pyvelo.engine.json import ABSENT, Json, is_dict
 from pyvelo.engine.paths import FieldStep, Path
+from pyvelo.engine.places import Scope
 from pyvelo.engine.records import Context, DocumentError
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from pyvelo.engine.secrets import (
@@ -234,7 +236,16 @@ class ConfigPipeline:
         root = schema_of(MODULE_ROOTS[at])
         held = state.documents.get(at)
         try:
-            composed = document if held is None else compose(root, held, document)
+            composed = (
+                document
+                if held is None
+                else compose_levels(
+                    root,
+                    (held, document),
+                    ctx=_reading_ctx(state, at),
+                    stored=state.units[at].raw if at in state.units else None,
+                ).document
+            )
         except DocumentError as error:
             raise PlanRefused([of_error(_unit(at), error)]) from None
         documents = {**state.documents, at: composed}
@@ -314,3 +325,19 @@ def build_default_pipeline(client: VcoClientProtocol) -> ConfigPipeline:
     resolvers.register(EdgeResolver(client))
     resolvers.register(ProfileResolver(client))
     return ConfigPipeline(client, resolvers=resolvers)
+
+
+def _reading_ctx(state: ConfigState, at: str) -> Context:
+    held = state.profile_units.get(at) if state.profile_units is not None else None
+    model = state.facts.models.get(state.configuration_id)
+    profile = (
+        ABSENT
+        if held is None or state.layer != "edge"
+        else edge_profile(at, held.raw, model)
+    )
+    return Context(
+        Scope(state.layer, at),
+        profile=profile,
+        names=state.names,
+        route_services=state.facts,
+    )

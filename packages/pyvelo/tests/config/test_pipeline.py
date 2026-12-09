@@ -20,7 +20,9 @@ from pyvelo.client.plan_send import PlanChanged, Sent
 from pyvelo.config import ConfigPipeline, ConfigState
 from pyvelo.engine.contracts import CallStep, ModuleStep
 from pyvelo.engine.diff import diff
+from pyvelo.engine.document import Context, target
 from pyvelo.engine.findings import PlanRefused, refusals
+from pyvelo.engine.grammar import is_complete
 from pyvelo.engine.json import Json
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
@@ -167,6 +169,31 @@ async def test_apply_composes_onto_the_modules_document_and_a_refusal_raises_at_
             FieldStep("nonsense"),
         )
     )
+
+
+@pytest.mark.parametrize(
+    "later",
+    [
+        {"stateful_firewall_settings": {}},
+        {"etm": {"etm_security_profile": "1"}},
+        {"services": {"ssh": {"enabled": True}}},
+    ],
+)
+async def test_a_patch_applied_after_a_complete_document_reads_as_both_in_turn(
+    later: Json,
+) -> None:
+    pipeline = ConfigPipeline(world())
+    state = await pipeline.load_profile(CONFIG)
+    root, scope = schema_of(MODULE_ROOTS["firewall"]), Scope("profile", "firewall")
+    ctx = Context(scope)
+    stored = state.units["firewall"].raw
+    complete: Json = {"_form": "complete", "firewall_enabled": True}
+    state = await pipeline.apply(state, complete, at="firewall")
+    state = await pipeline.apply(state, later, at="firewall")
+    held = state.documents["firewall"]
+    assert is_complete(held)
+    in_turn = target(root, later, target(root, complete, stored, ctx=ctx), ctx=ctx)
+    assert diff(root, in_turn, target(root, held, stored, ctx=ctx), scope) == ()
 
 
 @pytest.mark.parametrize("draft_first", [False, True])

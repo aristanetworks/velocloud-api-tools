@@ -1,8 +1,9 @@
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import NoReturn, cast
 
 from pyvelo.engine import choices, layers
+from pyvelo.engine.export import named
 from pyvelo.engine.grammar import (
     entry_step,
     exactly,
@@ -38,14 +39,12 @@ from pyvelo.engine.pairing import (
     select_all,
 )
 from pyvelo.engine.parsed import (
-    FORM,
     Choice,
     Chosen,
     Entries,
     EntryStatement,
     Exact,
     Fields,
-    Form,
     Given,
     ItemOp,
     Items,
@@ -63,8 +62,10 @@ from pyvelo.engine.parsed import (
 from pyvelo.engine.paths import (
     AtStep,
     FieldStep,
+    ItemStep,
     Path,
     PathError,
+    Step,
     render,
 )
 from pyvelo.engine.places import (
@@ -77,8 +78,20 @@ from pyvelo.engine.places import (
     root_place,
 )
 from pyvelo.engine.places import variant as place_variant
-from pyvelo.engine.reading import To, place_slot, placing
-from pyvelo.engine.records import FLAG_OFF_BESIDE_VALUES, UNSCOPED, DocumentError
+from pyvelo.engine.reading import (
+    NO_CONTEXT,
+    To,
+    check_valid,
+    place_slot,
+    placing,
+    read_parsed,
+)
+from pyvelo.engine.records import (
+    FLAG_OFF_BESIDE_VALUES,
+    UNSCOPED,
+    Context,
+    DocumentError,
+)
 from pyvelo.engine.schema import (
     ByValue,
     Field,
@@ -891,10 +904,18 @@ _RULES: dict[tuple[type[object], type[object]], Callable[..., _Value]] = {
 }
 
 
+@dataclass(frozen=True, slots=True)
+class Composition:
+    """A composed document and the level that last stated each of its places."""
+
+    document: Json
+    provenance: Mapping[Path, int]
+
+
 def compose_parsed(root: Object, p: Parsed, q: Parsed) -> Parsed:
     if p.scope is not None or q.scope is not None:
         raise TypeError("composition takes documents parsed offline")
-    return parse(root, _composed(root, p, q), None)
+    return parse(root, _levels(root, (p, q), NO_CONTEXT, {}), None)
 
 
 def _scope_of(root: Object) -> Scope:
@@ -903,20 +924,141 @@ def _scope_of(root: Object) -> Scope:
 
 def _composed(root: Object, p: Parsed, q: Parsed) -> Json:
     if q.form == "complete":
-        return _formed(unparse(q.body), "complete")
+        return unparse(q)
     composer = _Composer(root, scope=_scope_of(root))
-    return _formed(unparse(composer.object(root_place(root), p.body, q.body)), p.form)
+    return unparse(composer.object(root_place(root), p.body, q.body))
 
 
-def _formed(body: Json, form: Form) -> Json:
-    if form == "patch" or not is_dict(body):
-        return body
-    return {FORM: form, **body}
+def _merged(root: Object, levels: Sequence[Parsed]) -> Json:
+    merged = unparse(levels[0])
+    for at, level in enumerate(levels[1:]):
+        held = levels[0] if at == 0 else parse(root, merged, None)
+        merged = _composed(root, held, level)
+    return merged
 
 
-def compose(root: Object, p: Json, q: Json) -> Json:
-    first, then = parse(root, p, None), parse(root, q, None)
-    return copy_json(_composed(root, first, then))
+def _last_complete(levels: Sequence[Parsed]) -> int | None:
+    return max((i for i, p in enumerate(levels) if p.form == "complete"), default=None)
+
+
+def _levels(root: Object, levels: Sequence[Parsed], ctx: Context, stored: Json) -> Json:
+    last = _last_complete(levels)
+    if last is None:
+        return _merged(root, levels)
+    later = [i for i in range(last + 1, len(levels)) if levels[i].body.stated]
+    if not later:
+        return unparse(levels[last])
+    value = stored
+    for index in (last, *later):
+        value = _read_level(root, levels[index], value, ctx, index)
+    return named(root, value, ctx.scope, names=ctx.names)
+
+
+def _read_level(
+    root: Object, level: Parsed, stored: Json, ctx: Context, index: int
+) -> Json:
+    try:
+        parsed = parse(root, unparse(level), ctx.scope)
+        value = read_parsed(parsed, stored, ctx=ctx).value
+        if value is not stored:
+            check_valid(root, value, stored, ctx.scope)
+    except DocumentError as error:
+        raise DocumentError(
+            error.path, error.rule, {**error.data, "level": index}
+        ) from None
+    return value
+
+
+def compose(root: Object, p: Json, q: Json, *, ctx: Context = NO_CONTEXT) -> Json:
+    """*q* over *p*; after a complete *p*, both are read over an empty configuration."""
+    levels = (parse(root, p, None), parse(root, q, None))
+    return copy_json(_levels(root, levels, ctx, {}))
+
+
+def compose_levels(
+    root: Object,
+    levels: Sequence[Json],
+    *,
+    ctx: Context = NO_CONTEXT,
+    stored: Json | None = None,
+) -> Composition:
+    """*levels* in order; from the last complete one on, read over *stored* or empty."""
+    parsed = [parse(root, level, None) for level in levels]
+    document = copy_json(_levels(root, parsed, ctx, {} if stored is None else stored))
+    return Composition(document, _provenance(root, parsed, document))
+
+
+def _provenance(
+    root: Object, levels: Sequence[Parsed], document: Json
+) -> dict[Path, int]:
+    last = _last_complete(levels)
+    owner: dict[Path, int] = {}
+    for index, level in enumerate(levels):
+        if level.form == "complete":
+            owner.clear()
+        for path in _places(level.body, Path()):
+            owner[path] = index
+    found: dict[Path, int] = {}
+    for path in _places(parse(root, document, None).body, Path()):
+        if not path.steps:
+            continue
+        held = owner.get(path)
+        if held is None:
+            held = last if last is not None else _nearest(owner, path)
+        found[path] = held
+    return found
+
+
+def _nearest(owner: Mapping[Path, int], path: Path) -> int:
+    for size in range(len(path.steps) - 1, -1, -1):
+        held = owner.get(Path(path.steps[:size]))
+        if held is not None:
+            return held
+    return max(owner.values(), default=0)
+
+
+def _places(statement: Statement | None, at: Path) -> Iterator[Path]:
+    match statement:
+        case Pin(value=value):
+            yield from _places(value, at)
+        case Choice(readings=readings):
+            for _, reading in readings:
+                yield from _places(reading, at)
+        case Given() | Null() | Mask() | Fields() | Exact() | Items() | Entries():
+            yield at
+            for below, there in _below(statement, at):
+                yield from _places(below, there)
+        case None:
+            yield at
+        case _:
+            return
+
+
+def _below(
+    statement: Fields | Exact | Items | Entries | Given | Null | Mask, at: Path
+) -> Iterator[tuple[Statement | None, Path]]:
+    match statement:
+        case Fields(stated=stated):
+            for entry in stated:
+                if isinstance(entry, Stated) and not isinstance(entry.value, Refused):
+                    yield entry.value, at.child(_last(entry.value.path))
+                elif isinstance(entry, Chosen):
+                    yield None, at.child(_last(entry.path))
+        case Exact(node=node, items=items):
+            list_at = Place(at, node, None)
+            for j, item in enumerate(items):
+                key = key_of(list_at, unparse(item), UNSCOPED)
+                yield item, at.child(AtStep(j) if key is None else ItemStep(key))
+        case Items(entries=listed) | Entries(entries=listed):
+            for entry in listed:
+                if not isinstance(entry, Refused):
+                    yield entry.body, at.child(_last(entry.path))
+        case _:
+            return
+
+
+def _last(path: Path) -> Step:
+    return path.steps[-1]
 
 
 def _stated[E: ItemStatement | EntryStatement](entry: E | Refused, at: Path) -> E:
