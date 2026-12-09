@@ -997,7 +997,13 @@ def _variant(node: Union, value: Json) -> Node | None:
     )
 
 
-def _active(node: Object, value: Raw, used: UsedOnlyWhen, scope: Scope) -> bool:
+type _Holders = tuple[tuple[Object, Raw], ...]
+
+
+def _active(holders: _Holders, used: UsedOnlyWhen, scope: Scope) -> bool:
+    if used.above >= len(holders):
+        return True
+    node, value = holders[-1 - used.above]
     named = node.by_wire_or_key.get(used.field)
     now: Json | Absent = (
         value.get(used.field, ABSENT) if named is None else named.held_value(value)
@@ -1012,35 +1018,38 @@ def _active(node: Object, value: Raw, used: UsedOnlyWhen, scope: Scope) -> bool:
 
 
 def _inactive_fields(
-    node: Object, value: Raw, at: Steps, scope: Scope
+    node: Object, value: Raw, at: Steps, scope: Scope, holders: _Holders
 ) -> Iterator[Inactive]:
+    holders = (*holders, (node, value))
     for f in node.fields:
         if scope.layer is not None and layers.misplaced(f, scope.layer):
             continue
         used = f.annotation(UsedOnlyWhen)
-        if used is not None and not _active(node, value, used, scope):
+        if used is not None and not _active(holders, used, scope):
             yield (*at, f.wire), f
             continue
         held = f.held_value(value)
         if not isinstance(held, Absent):
             yield from _inactive(
-                f.node, held, (*at, f.held_key(value) or f.wire), scope
+                f.node, held, (*at, f.held_key(value) or f.wire), scope, holders
             )
 
 
-def _inactive(node: Node, value: Json, at: Steps, scope: Scope) -> Iterator[Inactive]:
+def _inactive(
+    node: Node, value: Json, at: Steps, scope: Scope, holders: _Holders = ()
+) -> Iterator[Inactive]:
     if isinstance(node, Union):
         chosen = _variant(node, value)
         if chosen is not None:
-            yield from _inactive(chosen, value, at, scope)
+            yield from _inactive(chosen, value, at, scope, holders)
     elif isinstance(node, Object) and is_dict(value):
-        yield from _inactive_fields(node, value, at, scope)
+        yield from _inactive_fields(node, value, at, scope, holders)
     elif isinstance(node, List) and is_list(value):
         for index, item in enumerate(value):
-            yield from _inactive(node.item, item, (*at, index), scope)
+            yield from _inactive(node.item, item, (*at, index), scope, holders)
     elif isinstance(node, Map) and is_dict(value):
         for key, item in value.items():
-            yield from _inactive(node.value, item, (*at, key), scope)
+            yield from _inactive(node.value, item, (*at, key), scope, holders)
 
 
 def inactive_places(root: Object, value: Json, scope: Scope) -> list[Inactive]:
