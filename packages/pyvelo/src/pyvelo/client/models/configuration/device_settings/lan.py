@@ -404,6 +404,7 @@ class LanSettings(VcoModel):
         list[SerializeAsAny[LanInterface]],
         WireOmit.PROFILE,
         rules.Default([], ON_EDGE),
+        rules.EmptyOmitted(),
         KeyField("name"),
         rules.Provides("interface", key="name"),
     ] = Field(default_factory=list)

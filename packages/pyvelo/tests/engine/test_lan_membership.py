@@ -175,3 +175,27 @@ def test_c2_the_other_side_of_a_membership_is_held_by_the_statement(doc: Json) -
     edits = plan_edits(DS, stored, reading, EDGE)
     assert edits
     assert stated(DS, doc, stored, EDGE).unheld(edits) == []
+
+
+def test_removing_an_edge_port_hands_it_back_to_the_profiles_vlans() -> None:
+    networks = [_network(1, "Corporate", "GE2"), _network(2, "Guest", "GE1")]
+    stored = _edge(networks, ports=[_own("GE1", 2)])
+    saved = _saved(stored, {"lan": {"interfaces": {"GE1": DELETE}}})
+    assert _ports(saved) is ABSENT
+    assert _members(saved) == {1: ["GE1", "GE2"], 2: []}
+
+
+def test_removing_one_of_two_edge_ports_keeps_the_other() -> None:
+    networks = [_network(1, "Corporate"), _network(2, "Guest", "GE1", "GE2")]
+    stored = _edge(networks, ports=[_own("GE1", 2), _own("GE2", 2)])
+    saved = _saved(stored, {"lan": {"interfaces": {"GE1": DELETE}}})
+    assert _ports(saved) == [_own("GE2", 2)]
+    assert _members(saved) == {1: ["GE1"], 2: ["GE2"]}
+
+
+def test_an_empty_edge_port_list_is_written_absent() -> None:
+    networks = [_network(1, "Corporate", "GE2"), _network(2, "Guest", "GE1")]
+    stored = _edge(networks, ports=[_own("GE1", 2)])
+    saved = _saved(stored, {"lan": {"interfaces": []}})
+    assert _ports(saved) is ABSENT
+    assert _members(saved) == {1: ["GE1", "GE2"], 2: []}
