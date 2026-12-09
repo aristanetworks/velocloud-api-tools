@@ -29,15 +29,20 @@ async def collect_pages[T: BaseModel](
     max_items: int = 10_000,
 ) -> MetricFrame:
     extract = extractor or default_extractor(columns)
-    rows: list[dict[str, Any]] = []
+    rows = [extract(item) for item in await collect_items(pages, max_items=max_items)]
+    return MetricFrame(columns=columns, rows=rows)
+
+
+async def collect_items[T](
+    pages: AsyncGenerator[list[T]], *, max_items: int = 10_000
+) -> list[T]:
+    """The first *max_items* items of *pages*, reading no page past them."""
+    items: list[T] = []
     async for page in pages:
-        for item in page:
-            if len(rows) >= max_items:
-                break
-            rows.append(extract(item))
-        if len(rows) >= max_items:
+        items.extend(page[: max(max_items - len(items), 0)])
+        if len(items) >= max_items:
             log.debug(
-                "collect_pages: reached max_items=%d, stopping pagination", max_items
+                "collect_items: reached max_items=%d, stopping pagination", max_items
             )
             break
-    return MetricFrame(columns=columns, rows=rows)
+    return items

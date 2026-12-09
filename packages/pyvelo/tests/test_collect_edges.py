@@ -1,13 +1,21 @@
 from __future__ import annotations
 
+import zoneinfo
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
+import polars as pl
+import pyarrow as pa
 import pytest
 from pydantic import MISSING
+from pyvelo.analytics import _inventory
 from pyvelo.analytics.analytics import Analytics
+from pyvelo.analytics.frame import MetricFrame
 from pyvelo.client.enums.edge import (
     ActivationState,
+    EdgeServiceState,
     EdgeState,
+    GetEdgesWith,
 )
 from pyvelo.client.schemas.edge_filters import (
     EdgeActivationStateFilter,
@@ -21,6 +29,7 @@ from ._type_support import MockPaginatedClient
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
 
 def _make_edge(  # noqa: PLR0913, PLR0917 (existing: split it when it next changes)
@@ -33,9 +42,11 @@ def _make_edge(  # noqa: PLR0913, PLR0917 (existing: split it when it next chang
     model_number: str = "edge840",
     software_version: str = "5.4.0",
     serial_number: str = "SN001",
+    **extra: object,
 ) -> GetEnterpriseEdgesItem:
     return GetEnterpriseEdgesItem.model_validate(
         {
+            "logicalId": f"00000000-0000-0000-0000-{id_:012d}",
             "id": id_,
             "name": name,
             "edgeState": edge_state,
@@ -47,6 +58,7 @@ def _make_edge(  # noqa: PLR0913, PLR0917 (existing: split it when it next chang
             "serialNumber": serial_number,
             "enterpriseId": 1,
             "siteId": 10,
+            **extra,
         }
     )
 
@@ -68,6 +80,7 @@ class TestCollectEdgesFilterPushdown:
         assert len(result) == 1
         req = client.captured_requests[0]
         assert req.filters is MISSING
+        assert req.with_ == [GetEdgesWith.SITE]
 
     @pytest.mark.anyio
     async def test_edge_state_filter(self) -> None:
@@ -189,9 +202,10 @@ class TestCollectEdgesOutput:
         analytics = Analytics(client.protocol, enterprise_id=1)
         result = await analytics.collect_edges()
         expected = [
-            "id",
-            "logical_id",
-            "name",
+            "enterprise_id",
+            "edge_id",
+            "edge_name",
+            "edge_logical_id",
             "edge_state",
             "activation_state",
             "service_state",
@@ -204,6 +218,9 @@ class TestCollectEdgesOutput:
             "last_contact",
             "created",
             "site_id",
+            "site_latitude",
+            "site_longitude",
+            "time_zone",
         ]
         assert result.columns == expected
 
@@ -235,7 +252,7 @@ class TestCollectEdgesOutput:
         client = _make_client([[_make_edge(id_=42)]])
         analytics = Analytics(client.protocol, enterprise_id=1)
         result = await analytics.collect_edges()
-        assert result.rows[0]["id"] == 42
+        assert result.rows[0]["edge_id"] == 42
 
     @pytest.mark.anyio
     async def test_chainable_with_frame_ops(self) -> None:
@@ -249,5 +266,176 @@ class TestCollectEdgesOutput:
         result = await analytics.collect_edges()
         grouped = result.group_by("edge_state").agg(count="n")
         assert len(grouped) == 2
-        top = result.top_n(1, by="name", descending=True)
+        top = result.top_n(1, by="edge_name", descending=True)
         assert len(top) == 1
+
+
+def _site(lat: float | None, lon: float | None) -> dict[str, object]:
+    return {"id": 10, "lat": lat, "lon": lon}
+
+
+async def _collect(
+    edges: list[GetEnterpriseEdgesItem], enterprise_id: int | None = 1
+) -> MetricFrame:
+    client = _make_client([edges])
+    return await Analytics(client.protocol, enterprise_id=enterprise_id).collect_edges()
+
+
+class TestCollectEdgesSnapshot:
+    @pytest.mark.anyio
+    async def test_edges_are_a_snapshot_with_canonical_identity(self) -> None:
+        frame = await _collect([_make_edge(id_=7, name="edge-7")])
+        meta = frame.meta
+        assert meta is not None
+        assert meta.kind == "snapshot"
+        assert meta.entity == "edge"
+        assert meta.grain == ["enterprise_id", "edge_id"]
+        assert meta.enterprise_id == 1
+        assert meta.source.method == "collect_edges"
+        assert meta.source.params["max_items"] == 10_000
+        assert meta.as_of is not None
+        assert meta.as_of.utcoffset() is not None
+        assert meta.as_of.astimezone(UTC) == meta.as_of
+        assert [c.name for c in meta.columns] == frame.columns
+        df = frame.to_polars()
+        assert df.schema["edge_id"] == pl.Int64
+        assert df.schema["enterprise_id"] == pl.Int64
+        assert df.schema["edge_logical_id"] == pl.Utf8
+        assert not {"id", "name", "logical_id"} & set(frame.columns)
+        row = frame.rows[0]
+        assert row["edge_id"] == 7
+        assert row["edge_name"] == "edge-7"
+        assert row["edge_logical_id"] == "00000000-0000-0000-0000-000000000007"
+
+    @pytest.mark.anyio
+    async def test_grain_is_unique(self) -> None:
+        frame = await _collect([_make_edge(id_=i) for i in range(5)])
+        meta = frame.meta
+        assert meta is not None
+        df = frame.to_polars()
+        assert df.select(meta.grain).is_duplicated().sum() == 0
+
+    @pytest.mark.anyio
+    async def test_time_zone_from_site_coordinates(self) -> None:
+        frame = await _collect(
+            [
+                _make_edge(id_=1, site=_site(41.88, -87.63)),
+                _make_edge(id_=2, site=_site(0, 0)),
+                _make_edge(id_=3),
+                _make_edge(id_=4, site=_site(0.0, -30.0)),
+            ]
+        )
+        rows = {r["edge_id"]: r for r in frame.rows}
+        assert rows[1]["site_latitude"] == 41.88
+        assert rows[1]["site_longitude"] == -87.63
+        assert rows[1]["time_zone"] == "America/Chicago"
+        _ = zoneinfo.ZoneInfo(rows[1]["time_zone"])
+        for edge_id in (2, 3):
+            assert rows[edge_id]["site_latitude"] is None
+            assert rows[edge_id]["site_longitude"] is None
+            assert rows[edge_id]["time_zone"] is None
+        assert rows[4]["time_zone"] == "Etc/GMT+2"
+        meta = frame.meta
+        assert meta is not None
+        lat = meta.column("site_latitude")
+        assert (lat.role, lat.unit) == ("attribute", None)
+        assert frame.to_polars().schema["site_latitude"] == pl.Float64
+
+    @pytest.mark.anyio
+    async def test_without_tz_extra_column_absent_with_warning(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _inventory.timezone_finder.cache_clear()
+        monkeypatch.setattr(_inventory, "timezone_finder", lambda: None)
+        frame = await _collect([_make_edge(site=_site(41.88, -87.63))])
+        meta = frame.meta
+        assert meta is not None
+        assert "time_zone" not in frame.columns
+        assert "site_latitude" in frame.columns
+        assert "time_zone omitted: install pyvelo[tz]" in meta.warnings
+        assert [c.name for c in meta.columns] == frame.columns
+
+    @pytest.mark.anyio
+    async def test_service_state_filtered_locally(self) -> None:
+        client = _make_client(
+            [[_make_edge(id_=1), _make_edge(id_=2, service_state="OUT_OF_SERVICE")]]
+        )
+        analytics = Analytics(client.protocol, enterprise_id=1)
+        frame = await analytics.collect_edges(
+            service_state=[EdgeServiceState.OUT_OF_SERVICE]
+        )
+        assert frame.to_polars()["edge_id"].to_list() == [2]
+        meta = frame.meta
+        assert meta is not None
+        assert meta.source.params["service_state"] == ["OUT_OF_SERVICE"]
+
+    @pytest.mark.anyio
+    async def test_enterprise_id_from_rows_when_analytics_has_none(self) -> None:
+        frame = await _collect([_make_edge(id_=1), _make_edge(id_=2)], None)
+        meta = frame.meta
+        assert meta is not None
+        assert meta.enterprise_id == 1
+        assert frame.to_polars()["enterprise_id"].to_list() == [1, 1]
+
+    @pytest.mark.anyio
+    async def test_enterprise_id_none_when_rows_disagree(self) -> None:
+        frame = await _collect(
+            [_make_edge(id_=1), _make_edge(id_=2, enterpriseId=2)], None
+        )
+        meta = frame.meta
+        assert meta is not None
+        assert meta.enterprise_id is None
+
+    @pytest.mark.anyio
+    async def test_no_naive_datetimes(self) -> None:
+        frame = await _collect(
+            [
+                _make_edge(
+                    lastContact="2026-01-01T05:00:00+05:00",
+                    created="2025-06-01T00:00:00Z",
+                )
+            ]
+        )
+        df = frame.to_polars()
+        for name, dtype in df.schema.items():
+            if isinstance(dtype, pl.Datetime):
+                assert dtype.time_zone == "UTC", name
+        assert df.schema["last_contact"] == pl.Datetime("us", "UTC")
+        assert df["last_contact"][0] == datetime(2026, 1, 1, tzinfo=UTC)
+        meta = frame.meta
+        assert meta is not None
+        assert meta.column("last_contact").role == "attribute"
+
+    @pytest.mark.anyio
+    async def test_zero_rows_same_arrow_schema_as_full(self) -> None:
+        full = await _collect(
+            [
+                _make_edge(
+                    site=_site(41.88, -87.63),
+                    lastContact="2026-01-01T00:00:00Z",
+                    created="2025-06-01T00:00:00Z",
+                    description="d",
+                    deviceFamily="EDGE840",
+                )
+            ]
+        )
+        empty = await _collect([])
+        full_schema = full.to_arrow().schema
+        empty_schema = empty.to_arrow().schema
+        assert empty_schema.equals(full_schema, check_metadata=False)
+        assert not any(pa.types.is_null(t) for t in empty_schema.types)
+
+    @pytest.mark.anyio
+    async def test_parquet_round_trip(self, tmp_path: Path) -> None:
+        frame = await _collect(
+            [
+                _make_edge(id_=1, site=_site(41.88, -87.63)),
+                _make_edge(id_=2, lastContact="2026-01-01T00:00:00Z"),
+            ]
+        )
+        path = tmp_path / "edges.parquet"
+        frame.write_parquet(path)
+        back = MetricFrame.read_parquet(path)
+        assert back.to_polars().equals(frame.to_polars())
+        assert back.to_polars().schema == frame.to_polars().schema
+        assert back.meta == frame.meta

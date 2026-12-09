@@ -19,6 +19,9 @@ analytics = [
     "pyarrow>=26.0.1",
 ]
 dotenv = ["python-dotenv>=1.2.2"]
+tz = [
+    "timezonefinder>=9.2.0",
+]
 
 [project.urls]
 Repository = "https://github.com/aristanetworks/velocloud-api-tools"

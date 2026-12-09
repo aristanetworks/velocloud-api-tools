@@ -15,7 +15,7 @@ from typing import Any, ClassVar
 
 from pydantic import MISSING
 
-from pyvelo.analytics._collect import collect_pages
+from pyvelo.analytics._collect import collect_items, collect_pages
 from pyvelo.analytics._firewall import (
     get_edge_firewall_metrics as _edge_fw_metrics,
 )
@@ -38,6 +38,7 @@ from pyvelo.analytics._health import (
     get_edge_health_series as _health_series,
 )
 from pyvelo.analytics._helpers import get_field, items_to_frame
+from pyvelo.analytics._inventory import edges_frame, snapshot_time
 from pyvelo.analytics._link import get_aggregate_link_metrics as _aggregate_link_metrics
 from pyvelo.analytics._series import (
     denormalize_flat_series,
@@ -45,6 +46,8 @@ from pyvelo.analytics._series import (
     denormalize_timeseries,
 )
 from pyvelo.analytics.frame import MetricFrame
+from pyvelo.analytics.meta import Source, source_params
+from pyvelo.client.enums.edge import GetEdgesWith
 from pyvelo.client.enums.event import EventSeverity, EventType
 from pyvelo.client.enums.link_quality import QualityState, TrafficType
 from pyvelo.client.enums.metrics import (
@@ -972,25 +975,7 @@ class Analytics:
     # Group 15: Edge Collection
     # -----------------------------------------------------------------------
 
-    _EDGE_COLUMNS: typing.ClassVar[list[str]] = [
-        "id",
-        "logical_id",
-        "name",
-        "edge_state",
-        "activation_state",
-        "service_state",
-        "ha_state",
-        "model_number",
-        "device_family",
-        "software_version",
-        "serial_number",
-        "description",
-        "last_contact",
-        "created",
-        "site_id",
-    ]
-
-    async def collect_edges(  # noqa: C901, PLR0913 (existing: split it when it next changes)
+    async def collect_edges(  # noqa: PLR0913 (existing: split it when it next changes)
         self,
         *,
         edge_state: list[EdgeState] | None = None,
@@ -1034,42 +1019,39 @@ class Analytics:
                 EdgeStringValueFilter(field="name", operator="is", value=name)
             )
 
+        source = Source(
+            method="collect_edges",
+            params=source_params(
+                edge_state=edge_state,
+                activation_state=activation_state,
+                service_state=service_state,
+                ha_state=ha_state,
+                model_number=model_number,
+                name=name,
+                edge_ids=edge_ids,
+                max_items=max_items,
+            ),
+        )
         request = GetEnterpriseEdges(
             enterprise_id=(
                 self._enterprise_id if self._enterprise_id is not None else MISSING
             ),
+            with_=[GetEdgesWith.SITE],
             edge_ids=edge_ids or MISSING,
             filters=EdgeFiltersAnd(and_=filters) if filters else MISSING,
         )
+        as_of = snapshot_time()
         pages = self._client.portal_paginated(
             "enterprise/getEnterpriseEdges",
             request,
             GetEnterpriseEdgesItem,
         )
-
-        def _extract_edge(item: GetEnterpriseEdgesItem) -> dict[str, Any]:
-            row: dict[str, Any] = {}
-            for col in self._EDGE_COLUMNS:
-                attr = "id_" if col == "id" else col
-                val = getattr(item, attr, None)
-                if val is MISSING:
-                    val = None
-                if isinstance(val, StrEnum):
-                    val = str(val.value)
-                row[col] = val
-            return row
-
-        frame = await collect_pages(
-            pages,
-            columns=self._EDGE_COLUMNS,
-            extractor=_extract_edge,
-            max_items=max_items,
-        )
+        items = await collect_items(pages, max_items=max_items)
         if service_state:
-            frame = frame.filter(
-                "service_state", "in", [state.value for state in service_state]
-            )
-        return frame
+            items = [i for i in items if i.service_state in service_state]
+        return edges_frame(
+            items, analytics_id=self._enterprise_id, as_of=as_of, source=source
+        )
 
     # -----------------------------------------------------------------------
     # Group 16: Configuration Profile Collection
