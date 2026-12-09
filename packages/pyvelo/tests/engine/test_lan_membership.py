@@ -247,7 +247,18 @@ def test_stored_vlan_lists_unlike_the_ports_are_repaired_from_the_ports() -> Non
     assert _ports(saved) == [_own("GE2", 2)]
 
 
-def test_stored_vlan_lists_are_not_judged_without_the_profile() -> None:
+def test_without_the_profile_only_the_edges_own_ports_are_judged() -> None:
     stored = _edge(ports=[_own("GE2", 2)])
     found = stored_repairs(DS, stored, EDGE)
-    assert [r for r in found if r.kind == "membership_disagrees"] == []
+    wanted = [
+        cast("dict[str, Json]", r.reason)["interfaces"]
+        for r in found
+        if r.kind == "membership_disagrees"
+    ]
+    assert wanted == [["GE1"], ["GE2"]]
+
+
+def test_a_vlans_list_naming_a_port_with_no_row_changes_no_port() -> None:
+    saved = _saved(_edge(), _vlans(Guest=["GE9"]))
+    assert _ports(saved) is ABSENT
+    assert _members(saved) == {1: ["GE1", "GE2"], 2: ["GE9"]}

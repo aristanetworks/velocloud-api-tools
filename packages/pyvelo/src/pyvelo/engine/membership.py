@@ -119,11 +119,12 @@ def holders(place: Place) -> Iterator[Place]:
 def disagreements(
     here: Place, held: Value, profile: Value, scope: Scope
 ) -> list[tuple[Path, list[Json], list[Json]]]:
-    """Each stored member list unlike the rows that name its group, with theirs."""
+    """Each stored member list unlike the rows that name its group, with theirs.
+
+    Without the profile, only the edge's own rows are judged.
+    """
     obj = here.node
     if not isinstance(obj, Object) or not is_dict(held):
-        return []
-    if scope.layer == "edge" and not is_dict(profile):
         return []
     found: list[tuple[Path, list[Json], list[Json]]] = []
     for rows in declared(obj):
@@ -138,6 +139,12 @@ def disagreements(
             members = group.get(rows.declared.members)
             listed = list(members) if is_list(members) else []
             wanted: list[Json] = [m for m in order if (m, key) in pairs]
+            if not is_dict(profile):
+                unknown = [m for m in listed if m not in order]
+                wanted = sorted(
+                    [*unknown, *wanted],
+                    key=lambda m: listed.index(m) if m in listed else len(listed),
+                )
             if sorted(map(str, listed)) != sorted(map(str, wanted)):
                 path = _member_path(here, rows, groups, index, scope)
                 found.append((path, listed, wanted))
@@ -279,11 +286,6 @@ class _Write:
         for name in sorted({n for n, _ in (*added, *gone)}):
             at = next((i for i, r in enumerate(own) if r.get(named_by) == name), None)
             row = own[at] if at is not None else theirs.get(name)
-            if row is None and not is_list(profile):
-                raise DocumentError(
-                    self.here.path.child(FieldStep(self.rows.rows.wire)),
-                    "profile_needed",
-                )
             if row is None:
                 continue
             held_groups = row.get(by)
