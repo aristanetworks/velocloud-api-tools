@@ -963,7 +963,101 @@ def _levels(root: Object, levels: Sequence[Parsed], ctx: Context, stored: Json) 
     for index in (last, *later):
         value = _read_level(root, levels[index], value, reading, index)
     value = _unminted(root_place(root), value, minted)
-    return named(root, value, ctx.scope, names=ctx.names)
+    renames: dict[Path, dict[str, str]] = {}
+    _find_renames(root_place(root), value, stored, ctx.scope, renames)
+    document = named(root, value, ctx.scope, names=ctx.names)
+    if not renames:
+        return document
+    found = parse(root, document, None)
+    return unparse(replace(found, body=_renaming(found.body, Path(), renames)))
+
+
+def _find_renames(
+    place: Place,
+    value: Json,
+    stored: Json,
+    scope: Scope,
+    renames: dict[Path, dict[str, str]],
+) -> None:
+    """Each item of *value* that pairs with a stored item of another key, by list."""
+    chosen = place_variant(place, value)
+    node = None if chosen is None else chosen.node
+    if isinstance(node, Object) and is_dict(value) and is_dict(stored):
+        for key, child in object_children(cast("Place", chosen), value):
+            if child.field is not None and key in stored:
+                _find_renames(child, value[key], stored[key], scope, renames)
+    elif isinstance(node, List) and is_list(value) and is_list(stored):
+        at = cast("Place", chosen)
+        renamed = isinstance(node.identity, Keyed) and node.identity.renames
+        for i, j in pair_document(at, stored, value, scope).pairs:
+            was, now = key_of(at, stored[i], scope), key_of(at, value[j], scope)
+            if renamed and was is not None and now is not None and was != now:
+                renames.setdefault(at.path, {})[key_text(now)] = key_text(was)
+            step = AtStep(j) if now is None else ItemStep(now)
+            _find_renames(item_place(at, step), value[j], stored[i], scope, renames)
+
+
+def _renaming(
+    statement: Statement, at: Path, renames: Mapping[Path, Mapping[str, str]]
+) -> Statement:
+    """*statement* with each list holding a renamed item stated by key and position."""
+    match statement:
+        case Pin(value=value):
+            return replace(statement, value=_renaming(value, at, renames))
+        case Choice(readings=readings):
+            return replace(
+                statement,
+                readings=tuple((n, _renaming(r, at, renames)) for n, r in readings),
+            )
+        case Fields(stated=stated):
+            return replace(
+                statement,
+                stated=tuple(
+                    replace(
+                        e,
+                        value=_renaming(
+                            e.value, at.child(_last(e.value.path)), renames
+                        ),
+                    )
+                    if isinstance(e, Stated) and not isinstance(e.value, Refused)
+                    else e
+                    for e in stated
+                ),
+            )
+        case Exact(node=node, items=items):
+            list_at = Place(at, node, None)
+            keys = [key_of(list_at, unparse(item), UNSCOPED) for item in items]
+            items = tuple(
+                _renaming(
+                    item, at.child(AtStep(j) if k is None else ItemStep(k)), renames
+                )
+                for j, (item, k) in enumerate(zip(items, keys, strict=True))
+            )
+            former = renames.get(at)
+            if former is None or None in keys:
+                return replace(statement, items=items)
+            return _by_key(
+                list_at, items, [key_text(k) for k in keys if k is not None], former
+            )
+        case _:
+            return statement
+
+
+def _by_key(
+    at: Place,
+    items: Sequence[Statement],
+    keys: Sequence[str],
+    former: Mapping[str, str],
+) -> Items:
+    entries: list[ItemStatement | Refused] = []
+    for j, (item, key) in enumerate(zip(items, keys, strict=True)):
+        anchor = None if j == 0 else selector_at(at, keys[j - 1])
+        position = Position("first" if anchor is None else "after", anchor)
+        was = (former[key],) if key in former else ()
+        selector = selector_at(at, key)
+        where = at.path.child(selector_step(key))
+        entries.append(ItemStatement(where, selector, "merge", item, position, was))
+    return Items(at.path, cast("List", at.node), tuple(entries))
 
 
 def _unminted(place: Place, value: Json, minted: Sequence[Json]) -> Json:

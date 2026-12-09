@@ -25,6 +25,7 @@ from pyvelo.engine.document import (
     read_document,
     target,
 )
+from pyvelo.engine.export import named
 from pyvelo.engine.json import ABSENT, Json, Value, is_dict
 from pyvelo.engine.pairing import key_of
 from pyvelo.engine.paths import FieldStep, ItemStep, Path, render
@@ -1881,13 +1882,6 @@ def test_item_operations_after_a_complete_level_compose_as_applied_in_turn(
     assert diff(root, a, b, scope) == ()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "the complete export names a renamed rule by its new name only, so read "
-        "over the stored configuration it is a new rule, not the stored one renamed"
-    ),
-)
 def test_a_rename_after_a_complete_level_keeps_the_rule() -> None:
     s = qos(rule("Web", ruleLogicalId="web-id"))
     rules = cast("dict[str, Json]", nest(RULES, [rule("Web")]))
@@ -1933,3 +1927,22 @@ def test_a_composition_states_no_id_reading_minted(*, over_stored: bool) -> None
     assert neighbors == [held]
     in_turn = target(root, q, target(root, p, s, ctx=ctx), ctx=ctx)
     assert target(root, composed, s, ctx=ctx) == in_turn
+
+
+def test_a_rename_after_a_complete_level_states_the_former_name_in_order() -> None:
+    s = qos(rule("Web", ruleLogicalId="web-id"), rule("Mail", ruleLogicalId="mail-id"))
+    rules = cast("dict[str, Json]", nest(RULES, [rule("Mail"), rule("Web")]))
+    p: Json = {"_form": "complete", **rules}
+    q = nest(RULES, {"Web": {"name": "a"}})
+    ctx = Context(PROFILE_QOS)
+    composed = compose_levels(QOS, (p, q), ctx=ctx, stored=s).document
+    segments = cast(
+        "list[dict[str, Any]]", cast("dict[str, Json]", composed)["segments"]
+    )
+    stated = segments[0]["rules"]
+    assert list(stated) == ["Mail", "a"]
+    assert stated["a"]["_was"] == ["Web"]
+    assert "_was" not in stated["Mail"]
+    in_turn = target(QOS, q, target(QOS, p, s, ctx=ctx), ctx=ctx)
+    assert diff(QOS, in_turn, target(QOS, composed, s, ctx=ctx), PROFILE_QOS) == ()
+    assert "_was" not in str(named(QOS, in_turn, PROFILE_QOS))
