@@ -2716,3 +2716,9 @@ def test_a_new_item_of_a_patch_after_a_complete_level_reads_its_markers_alike() 
         "lan": {"networks": [{"name": "38", "vlan_id": 38, "ospf": {"enabled": True}}]}
     }
     _composed_reads_as_in_turn(DS, Scope("profile", "deviceSettings"), s, p, q)
+
+
+def test_a_composition_states_a_value_the_vco_readds_when_the_start_lacks_it() -> None:
+    p: Json = {"_form": "complete", "fips": {"enabled": True}}
+    q: Json = {"segments": {}}
+    _composed_reads_as_in_turn(DS, Scope("profile", "deviceSettings"), {}, p, q)

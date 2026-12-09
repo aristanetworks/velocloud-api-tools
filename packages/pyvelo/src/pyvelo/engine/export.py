@@ -359,7 +359,7 @@ def _left_out_reads_back(
         read = _new_item_baseline(within.obj, field, child, within.template, walk.scope)
     else:
         key = field.held_key(within.value) or field.wire
-        return not differs(within.place, {key: stored}, {}, walk.scope)
+        return not differs(within.place, {}, {key: stored}, walk.scope)
     return not isinstance(read, Absent) and same_json(
         normalize_at(child, stored, walk.scope), normalize_at(child, read, walk.scope)
     )
