@@ -14,6 +14,7 @@ from pyvelo.client.schemas.enterprise import GetEnterpriseEdges, GetEnterpriseEd
 from ._type_support import MockPaginatedClient
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 
@@ -25,7 +26,7 @@ def _link(id_: int | None, **extra: object) -> dict[str, object]:
         "displayName": f"wan-{id_}",
         "state": "STABLE",
         "linkMode": "ACTIVE",
-        "networkSide": "WAN",
+        "networkType": "ETHERNET",
         "lastActive": "2026-01-01T05:00:00+05:00",
         **extra,
     }
@@ -55,8 +56,9 @@ def _edge(
 
 def _client(
     pages: list[list[GetEnterpriseEdgesItem]],
+    on_page: Callable[[int], None] | None = None,
 ) -> MockPaginatedClient[GetEnterpriseEdges, GetEnterpriseEdgesItem]:
-    return MockPaginatedClient(pages)
+    return MockPaginatedClient(pages, on_page=on_page)
 
 
 async def _collect(
@@ -69,13 +71,16 @@ async def _collect(
 class TestCollectLinks:
     @pytest.mark.anyio
     async def test_links_of_every_edge_with_canonical_columns(self) -> None:
+        pages_read: list[int] = []
         client = _client(
             [
                 [_edge(1, [_link(11), _link(12, state="DOWN")]), _edge(2, [])],
                 [_edge(3, None)],
-            ]
+            ],
+            pages_read.append,
         )
         frame = await Analytics(client.protocol, enterprise_id=1).collect_links()
+        assert pages_read == [0, 1]
         assert len(client.captured_requests) == 1
         assert client.captured_requests[0].with_ == [GetEdgesWith.LINKS]
         assert frame.columns == [
@@ -104,7 +109,7 @@ class TestCollectLinks:
         assert df["link_logical_id"].to_list() == ["link-11", "link-12"]
         assert df["link_state"].to_list() == ["STABLE", "DOWN"]
         assert df["link_mode"].to_list() == ["ACTIVE", "ACTIVE"]
-        assert df["link_type"].to_list() == ["WAN", "WAN"]
+        assert df["link_type"].to_list() == ["ETHERNET", "ETHERNET"]
         assert df["last_active"][0] == datetime(2026, 1, 1, tzinfo=UTC)
 
     @pytest.mark.anyio

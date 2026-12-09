@@ -209,7 +209,9 @@ LINK_COLUMNS: Final[Sequence[Col]] = (
     ISP,
     _attr("link_state", pl.Utf8, "The link's connection state."),
     _attr("link_mode", pl.Utf8, "The link's mode: active, backup or hot standby."),
-    _attr("link_type", pl.Utf8, "The side of the network the link is on."),
+    _attr(
+        "link_type", pl.Utf8, "The link's network type: Ethernet, wireless or Wi-Fi."
+    ),
     _attr("last_active", _UTC, "When the link was last active."),
 )
 
@@ -234,7 +236,7 @@ def _link_row(
         "isp": isp,
         "link_state": plain(link.state),
         "link_mode": plain(link.link_mode),
-        "link_type": plain(link.network_side),
+        "link_type": plain(link.network_type),
         "last_active": plain(link.last_active),
     }
 
