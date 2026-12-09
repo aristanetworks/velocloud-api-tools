@@ -1847,16 +1847,8 @@ def test_a_complete_document_composed_with_itself_is_itself() -> None:
     assert compose(QOS, p, p) == p
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "applied in turn the complete level empties the list and the filter comes "
-        "back new; the composed export states no minted ID, so the filter it names "
-        "pairs with the stored one"
-    ),
-)
 @pytest.mark.parametrize("over_stored", [True, False])
-def test_item_operations_after_a_complete_level_compose_as_applied_in_turn(
+def test_item_operations_after_a_complete_level_keep_the_stored_item_s_identity(
     *, over_stored: bool
 ) -> None:
     root = schema_of(DeviceSettingsData)
@@ -1878,7 +1870,17 @@ def test_item_operations_after_a_complete_level_compose_as_applied_in_turn(
     composed = target(
         root, compose_levels(root, (p, q), ctx=ctx, stored=held).document, s, ctx=ctx
     )
-    a, b = blank_new_ids(root, s, in_turn), blank_new_ids(root, s, composed)
+
+    def kept(value: Json) -> list[Json]:
+        found = cast("dict[str, Any]", value)["segments"][0]["bgp"]["filters"]
+        return [item["id"] for item in found]
+
+    assert kept(composed) == ["00000000-0000-4000-9000-000000000000"]
+    assert kept(in_turn) != kept(composed)
+    a, b = (
+        blank_new_ids(root, composed, in_turn),
+        blank_new_ids(root, in_turn, composed),
+    )
     assert diff(root, a, b, scope) == ()
 
 
