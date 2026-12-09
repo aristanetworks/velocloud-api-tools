@@ -385,12 +385,18 @@ def _named(
 
 
 def named(
-    root: Object, value: Json, scope: Scope, *, names: NameLookup | None = None
+    root: Object,
+    value: Json,
+    scope: Scope,
+    *,
+    names: NameLookup | None = None,
+    mask: bool = True,
 ) -> Json:
     """*value* as a complete document stating only what its fallbacks do not give."""
+    rows = with_row_values(root, value, {}, None, scope.layer)
     body = _named(
         root_place(root),
-        masked(root, with_row_values(root, value, {}, None, scope.layer), scope),
+        masked(root, rows, scope) if mask else rows,
         _Walk(scope, names),
         (frozenset(), frozenset()),
         ABSENT,

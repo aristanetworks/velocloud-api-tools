@@ -965,7 +965,7 @@ def _levels(root: Object, levels: Sequence[Parsed], ctx: Context, stored: Json) 
     value = _unminted(root_place(root), value, minted)
     renames: dict[Path, dict[str, str]] = {}
     _find_renames(root_place(root), value, stored, ctx.scope, renames)
-    document = named(root, value, ctx.scope, names=ctx.names)
+    document = named(root, value, ctx.scope, names=ctx.names, mask=False)
     if not renames:
         return document
     found = parse(root, document, None)

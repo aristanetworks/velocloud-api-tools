@@ -1946,3 +1946,66 @@ def test_a_rename_after_a_complete_level_states_the_former_name_in_order() -> No
     in_turn = target(QOS, q, target(QOS, p, s, ctx=ctx), ctx=ctx)
     assert diff(QOS, in_turn, target(QOS, composed, s, ctx=ctx), PROFILE_QOS) == ()
     assert "_was" not in str(named(QOS, in_turn, PROFILE_QOS))
+
+
+def _dict(value: Json) -> dict[str, Json]:
+    return cast("dict[str, Json]", value)
+
+
+def _wlan_profile(*interfaces: Json) -> Json:
+    return {"models": {"edge710": {"lan": {"interfaces": list(interfaces)}}}}
+
+
+def _passphrases(value: Json) -> list[Json]:
+    found = cast("dict[str, Any]", value)["models"]["edge710"]["lan"]["interfaces"]
+    return [item.get("passphrase") for item in found]
+
+
+_WLAN: dict[str, Json] = {"name": "WLAN1", "ssid": "guest"}
+
+
+def test_a_secret_a_level_after_a_complete_one_states_is_composed_as_stated() -> None:
+    root = schema_of(DeviceSettingsData)
+    ctx = Context(Scope("profile", "deviceSettings"))
+    s = _wlan_profile({**_WLAN, "passphrase": "{ENCRYPTED}old"})
+    p: Json = {
+        "_form": "complete",
+        **_dict(_wlan_profile({**_WLAN, "passphrase": "***"})),
+    }
+    q = nest(
+        Path((FieldStep("models"),)),
+        {
+            "edge710": {
+                "lan": {"interfaces": {"WLAN1": {"passphrase": "{ENCRYPTED}new"}}}
+            }
+        },
+    )
+    in_turn = target(root, q, target(root, p, s, ctx=ctx), ctx=ctx)
+    composed = compose(root, p, q, ctx=ctx, stored=s)
+    assert _passphrases(in_turn) == ["{ENCRYPTED}new"]
+    assert _passphrases(target(root, composed, s, ctx=ctx)) == ["{ENCRYPTED}new"]
+
+
+def test_a_secret_of_an_item_a_complete_level_adds_is_composed_as_stated() -> None:
+    root = schema_of(DeviceSettingsData)
+    ctx = Context(Scope("profile", "deviceSettings"))
+    s = _wlan_profile()
+    p: Json = {
+        "_form": "complete",
+        **_dict(_wlan_profile({**_WLAN, "passphrase": "{ENCRYPTED}a"})),
+    }
+    q = nest(
+        Path((FieldStep("models"),)),
+        {"edge710": {"lan": {"interfaces": {"WLAN1": {"ssid": "staff"}}}}},
+    )
+    in_turn = target(root, q, target(root, p, s, ctx=ctx), ctx=ctx)
+    composed = compose(root, p, q, ctx=ctx, stored=s)
+    assert target(root, composed, s, ctx=ctx) == in_turn
+    assert _passphrases(in_turn) == ["{ENCRYPTED}a"]
+
+
+def test_a_plain_export_still_masks_a_secret() -> None:
+    root = schema_of(DeviceSettingsData)
+    value = _wlan_profile({**_WLAN, "passphrase": "{ENCRYPTED}a"})
+    exported = named(root, value, Scope("profile", "deviceSettings"))
+    assert _passphrases(exported) == ["***"]
