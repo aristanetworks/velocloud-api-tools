@@ -158,16 +158,28 @@ def test_a_port_and_the_vlans_lists_stated_alike_are_written_as_stated() -> None
 
 
 @pytest.mark.parametrize(
-    "networks",
-    [{"Guest": {"interfaces": []}}, {"Corporate": {"interfaces": ["GE1", "GE2"]}}],
+    ("networks", "vlan"),
+    [
+        ({"Guest": {"interfaces": []}}, 2),
+        ({"Corporate": {"interfaces": ["GE1", "GE2"]}}, 1),
+    ],
     ids=["new vlan", "old vlan"],
 )
-def test_a_port_and_a_vlans_list_stated_differently_are_refused(networks: Json) -> None:
+def test_a_port_and_a_vlans_list_stated_differently_are_refused(
+    networks: Json, vlan: int
+) -> None:
     stored = _edge(ports=[_own("GE1", 1)])
     doc: Json = {"lan": {"interfaces": {"GE1": {"vlanIds": [2]}}, "networks": networks}}
     with pytest.raises(DocumentError) as raised:
         _saved(stored, doc)
     assert raised.value.rule == "membership_disagrees"
+    data = raised.value.data
+    assert (data["port"], data["vlan"]) == ("GE1", vlan)
+    why = cast("str", data["why"])
+    assert f"GE1 on VLAN {vlan}" in why
+    assert "disagreeing" in why
+    assert "change GE1's vlanIds" in why
+    assert f"state VLAN {vlan}'s interface list to match" in why
 
 
 @pytest.mark.parametrize(

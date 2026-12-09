@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
-from typing import Final, cast
+from typing import cast
 
 from pyvelo.engine import layers
 from pyvelo.engine.annotations import Membership
@@ -17,12 +17,15 @@ from pyvelo.engine.validate import field_used
 type Pair = tuple[str, int | str]
 type Rows = list[dict[str, Json]]
 
-MEMBERSHIP_DISAGREES: Final = (
-    "the VCO stores a VLAN's ports twice, in the port's VLAN IDs and in the "
-    "VLAN's interface list, and runs a port in a VLAN only when both agree; "
-    "this document states the two differently: state the change on one side "
-    "and the other follows, or state both alike"
-)
+
+def _disagrees(port: str, group: Json) -> str:
+    """Why a write stating *port* in *group* differently on the two sides is refused."""
+    return (
+        f"this document states {port} on VLAN {group} differently in the port's "
+        "vlanIds and in the VLAN's interface list, so the save would leave the "
+        f"port's VLANs and the VLAN's port list disagreeing; change {port}'s "
+        f"vlanIds (or untaggedVlan), or state VLAN {group}'s interface list to match"
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -236,8 +239,8 @@ class _Write:
         n_add, n_gone = n_now - n_was, n_was - n_now
         clash = (p_add & n_gone) | (p_gone & n_add)
         if clash:
-            name, _ = min(clash, key=str)
-            self.refuse(self.here.path.child(FieldStep(rows.rows.wire)), name)
+            name, key = min(clash, key=str)
+            self.refuse(self.here.path.child(FieldStep(rows.rows.wire)), name, key)
         if p_add or p_gone:
             written = self.groups(groups, (p_add, p_gone, _names(rows, now)))
             if written is not None:
@@ -251,8 +254,8 @@ class _Write:
                 result = {**result, rows.rows.wire: cast("Json", own)}
         return result
 
-    def refuse(self, at: Path, name: str) -> None:
-        reason: Json = {"port": name, "why": MEMBERSHIP_DISAGREES}
+    def refuse(self, at: Path, name: str, group: Json) -> None:
+        reason: Json = {"port": name, "vlan": group, "why": _disagrees(name, group)}
         raise DocumentError(at, "membership_disagrees", reason)
 
     def groups(
@@ -272,7 +275,8 @@ class _Write:
                 continue
             path = _member_path(self.here, self.rows, groups, index, self.scope)
             if self.stated(path):
-                self.refuse(path, next(str(m) for m in (*listed, *kept)))
+                differ = set(map(str, kept)) ^ set(map(str, listed))
+                self.refuse(path, min(differ), key)
             out.append({**group, declared_.members: kept})
         return None if all(a is b for a, b in zip(out, groups, strict=True)) else out
 
@@ -307,7 +311,8 @@ class _Write:
                 at = len(own) - 1
             path = _row_path(self.here, self.rows, own, at, self.scope)
             if self.stated(path):
-                self.refuse(path, name)
+                moved = min((g for n, g in (*added, *gone) if n == name), key=str)
+                self.refuse(path, name, moved)
             own[at] = {**own[at], by: kept}
             changed = True
         return own if changed else None
