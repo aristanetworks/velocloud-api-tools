@@ -380,6 +380,8 @@ def _segment(table: Table) -> None:
         Layering("inheritable", Flag("override"))
     ]
     table["segment.DeviceSegment", "css"] = [Layering("inheritable", Flag("override"))]
+    table["segment.DeviceSegment", "authentication"] = [INHERIT_REMOVES]
+    table["segment.SegmentAuthentication", "override"] = _selector()
     table["segment.SegmentCss", "override"] = [LayerFlag(shown=True, keep=("sites",))]
     for attr in INHERITING_SEGMENT:
         table["segment.DeviceSegment", attr] = [INHERITS]
@@ -581,6 +583,7 @@ def test_the_flag_fields_are_the_selectors_and_the_markers() -> None:
         *ROUTED_PARENTS,
         "RoutedSubInterface",
         "EdgeClientVisibility",
+        "SegmentAuthentication",
         "SegmentCss",
         "SegmentEdgeDirect",
         "ZscalerConfig",

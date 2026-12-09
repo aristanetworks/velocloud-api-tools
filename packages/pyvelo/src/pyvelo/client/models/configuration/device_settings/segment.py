@@ -832,6 +832,7 @@ class SegmentAuthentication(VcoModel):
     # service is resolved. Keep that object round-trippable instead of
     # converting it to MISSING, because this model is also used for updates.
     ref: DeviceSettingsRef | MISSING = MISSING
+    override: Annotated[bool, SELECTOR] = True
     source_interface: Annotated[str, _SOURCE_INTERFACE] = ""
     service: Annotated[
         uuid.UUID | None | MISSING,
@@ -1346,7 +1347,9 @@ class DeviceSegment(VcoModel):
         default_factory=SegmentRoutes
     )
     authentication: Annotated[
-        SegmentAuthentication | MISSING, rules.OnlyOnGlobalSegment()
+        SegmentAuthentication | MISSING,
+        rules.OnlyOnGlobalSegment(),
+        Layering("inheritable", rules.Flag("override", inherit_removes=True)),
     ] = MISSING
     nat: SegmentNat | MISSING = MISSING
     netflow: Annotated[SegmentNetflow | MISSING, _INHERITS_WHEN_OMITTED] = MISSING
