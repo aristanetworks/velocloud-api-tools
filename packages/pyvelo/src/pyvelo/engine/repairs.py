@@ -67,10 +67,15 @@ from pyvelo.engine.templates import (
 )
 from pyvelo.engine.validate import (
     RULE_REPAIRS,
+    Member,
+    SetKey,
     Sets,
     Violation,
     fixed_repeats,
+    located,
     off_switches,
+    places_referring,
+    sets_provided_at,
     switched_fields,
     violations,
 )
@@ -98,26 +103,11 @@ REMOVED_BY_REPAIR: Final = frozenset(
     {"copy_not_overriding", "router_advertisement_with_static_address"}
 )
 
-_INTERFACE_AREAS: Final = ("ospf.area", "v6Detail.ospf.area")
-_ROUTED_AREAS: Final = tuple(
-    f"{routed}.{area}"
-    for routed in ("routedInterfaces[*]", "routedInterfaces[*].subinterfaces[*]")
-    for area in _INTERFACE_AREAS
-)
-
-AREA_REFERENCES: Final[tuple[tuple[str, str], ...]] = (
-    *(("deviceSettings", place) for place in _ROUTED_AREAS),
-    *(("deviceSettings", f"models[*].{place}") for place in _ROUTED_AREAS),
-    *(("deviceSettings", f"loopbackInterfaces[*].{a}") for a in _INTERFACE_AREAS),
-    *(("deviceSettings", f"lan.networks[*].{a}") for a in _INTERFACE_AREAS),
-)
-
 NUMBERS_AS_TEXT: Final[tuple[tuple[str, str], ...]] = (
     ("deviceSettings", "routedInterfaces[*].addressing.cidrPrefix"),
     ("deviceSettings", "routedInterfaces[*].v6Detail.addressing.cidrPrefix"),
     ("deviceSettings", "segments[*].ospf.areas[*].id"),
     ("deviceSettings", "segments[*].ospf.v6Detail.areas[*].id"),
-    *AREA_REFERENCES,
 )
 
 _ATTACKS: Final = ("tcpBasedAttacks", "icmpBasedAttacks", "ipBasedAttacks")
@@ -148,6 +138,24 @@ INVALID_AREAS: Final = (
     ("deviceSettings", "segments[*].ospf.areas"),
     ("deviceSettings", "segments[*].ospf.v6Detail.areas"),
 )
+
+
+@functools.cache
+def _area_sets(module: str | None) -> frozenset[str]:
+    places = frozenset(place for row, place in INVALID_AREAS if row == module)
+    return frozenset() if module is None else sets_provided_at(module, places)
+
+
+@functools.cache
+def area_references() -> tuple[tuple[str, str], ...]:
+    """The places that name an area of the lists ``INVALID_AREAS`` declares."""
+    return tuple(
+        (module, place)
+        for module in dict.fromkeys(module for module, _ in INVALID_AREAS)
+        for place in places_referring(module, _area_sets(module))
+    )
+
+
 HELD_AREA: Final = (
     "this area id is neither a number nor a dotted quad, but an interface, "
     "loopback or LAN network names it: move that reference to a valid area, "
@@ -656,25 +664,21 @@ def _numbers_as_text(root: Object, stored: Json, scope: Scope) -> list[Repair]:
             found.append(Repair(path, "number_as_text", reason, nest(path, fixed)))
 
     walk = _Walk(scope, None, at)
-    for module, place in NUMBERS_AS_TEXT:
+    for module, place in (*NUMBERS_AS_TEXT, *area_references()):
         if module == scope.module:
             walk.descend(root_place(root), stored, _pattern_steps(place), ())
     return found
 
 
-def _area_references(root: Object, stored: Json, scope: Scope) -> frozenset[str]:
-    found: set[str] = set()
-
-    def at(_place: Place, value: Json, _trail: _Trail) -> None:
-        for area in value if is_list(value) else [value]:
-            if isinstance(area, str | int) and not isinstance(area, bool):
-                found.add(str(area))
-
-    walk = _Walk(scope, None, at)
-    for module, place in AREA_REFERENCES:
-        if module == scope.module:
-            walk.descend(root_place(root), stored, _pattern_steps(place), ())
-    return frozenset(found)
+def _area_references(
+    root: Object, stored: Json, scope: Scope
+) -> tuple[Mapping[Path, tuple[SetKey, Member]], frozenset[tuple[SetKey, Member]]]:
+    provided, referred = located(root, stored, scope)
+    areas = _area_sets(scope.module)
+    return (
+        {p.path: (p.set, p.member) for p in provided if p.set[0] in areas},
+        frozenset((r.set, r.member) for r in referred if r.set[0] in areas),
+    )
 
 
 def _valid_area(obj: Object, item: Json) -> bool:
@@ -708,7 +712,8 @@ def _invalid_areas(root: Object, stored: Json, scope: Scope) -> list[Repair]:
             area = cast("dict[str, Json]", item)["id"]
             steps = (*trail, keyed.step(index))
             path = Path(tuple(s() if callable(s) else s for s in steps))
-            if str(area) in named():
+            areas, names = named()
+            if areas.get(path) in names:
                 reason: Json = {"id": area, "why": HELD_AREA}
                 found.append(Repair(path, "invalid_area", reason, None))
             else:

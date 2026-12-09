@@ -1268,24 +1268,23 @@ def _provides_named(node: Node) -> bool:
     return isinstance(node, Object) and any(_names_here(f) for f in node.fields)
 
 
-def _provider_paths(
+def _annotated_paths(
     node: Node, at: str, seen: frozenset[type]
-) -> Iterator[tuple[str, str]]:
+) -> Iterator[tuple[object, str]]:
     match node:
         case Object() if node.cls not in seen:
             for named in node.fields:
                 here = f"{at}.{named.wire}" if at else named.wire
-                for provides in named.annotations:
-                    if isinstance(provides, Provides):
-                        yield provides.set, here
-                yield from _provider_paths(named.node, here, seen | {node.cls})
+                for annotation in named.annotations:
+                    yield annotation, here
+                yield from _annotated_paths(named.node, here, seen | {node.cls})
         case List(item):
-            yield from _provider_paths(item, f"{at}[]", seen)
+            yield from _annotated_paths(item, f"{at}[]", seen)
         case Map(_, item):
-            yield from _provider_paths(item, f"{at}{{}}", seen)
+            yield from _annotated_paths(item, f"{at}{{}}", seen)
         case Tuple(items) | Union(items):
             for each in items:
-                yield from _provider_paths(each, at, seen)
+                yield from _annotated_paths(each, at, seen)
         case _:
             pass
 
@@ -1295,11 +1294,37 @@ def _provider_lists() -> Mapping[str, str]:
     found: dict[str, list[str]] = {}
     for module in sorted(MODULE_ROOTS):
         root = schema_of(MODULE_ROOTS[module])
-        for name, at in _provider_paths(root, "", frozenset()):
-            held = found.setdefault(name, [])
-            if at not in held:
-                held.append(at)
+        for provides, at in _annotated_paths(root, "", frozenset()):
+            if isinstance(provides, Provides):
+                held = found.setdefault(provides.set, [])
+                if at not in held:
+                    held.append(at)
     return MappingProxyType({name: ", ".join(ats) for name, ats in found.items()})
+
+
+@functools.cache
+def _declared_places(
+    module: str, kind: type[RefersTo | Provides]
+) -> tuple[tuple[str, str], ...]:
+    root = schema_of(MODULE_ROOTS[module])
+    found: dict[tuple[str, str], None] = {}
+    for annotation, at in _annotated_paths(root, "", frozenset()):
+        if isinstance(annotation, kind):
+            place = at.replace("[]", "[*]").replace("{}", "[*]")
+            found[annotation.set, place] = None
+    return tuple(found)
+
+
+def sets_provided_at(module: str, places: frozenset[str]) -> frozenset[str]:
+    """The sets the lists at *places* in *module* provide."""
+    return frozenset(
+        name for name, at in _declared_places(module, Provides) if at in places
+    )
+
+
+def places_referring(module: str, sets: frozenset[str]) -> tuple[str, ...]:
+    """The places in *module* whose reference names one of *sets*, as patterns."""
+    return tuple(at for name, at in _declared_places(module, RefersTo) if name in sets)
 
 
 @functools.cache

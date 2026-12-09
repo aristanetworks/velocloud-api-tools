@@ -8,7 +8,12 @@ from pyvelo.engine.json import Json
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.records import DocumentError
-from pyvelo.engine.repairs import Repair, repair_document, stored_repairs
+from pyvelo.engine.repairs import (
+    Repair,
+    area_references,
+    repair_document,
+    stored_repairs,
+)
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 
 DEVICE = schema_of(MODULE_ROOTS["deviceSettings"])
@@ -346,6 +351,55 @@ def test_a_stored_invalid_area_an_interface_names_is_held_back() -> None:
     assert (found.kind, found.fix) == ("invalid_area", None)
     assert cast("dict[str, Json]", found.reason)["id"] == "x"
     assert "why" in cast("dict[str, Json]", found.reason)
+
+
+def test_an_area_named_only_in_another_segment_is_removed() -> None:
+    other: Json = {"segmentId": 1, "name": "Other"}
+    ospf: Json = {"enabled": True, "areas": [{"id": "x", "name": ""}]}
+    stored: Json = {
+        "segments": [
+            {"segment": GLOBAL, "ospf": ospf},
+            {"segment": other, "ospf": ospf},
+        ],
+        "lan": {
+            "networks": [
+                {
+                    "name": "n",
+                    "vlanId": 1,
+                    "segmentId": 1,
+                    "ospf": {"enabled": True, "area": "x"},
+                }
+            ]
+        },
+    }
+    removed, held = _area_repairs(stored)
+    assert (removed.path.steps[:2], removed.reason) == (
+        (FieldStep("segments"), ItemStep("Global Segment")),
+        {"id": "x"},
+    )
+    assert removed.fix is not None
+    assert (held.path.steps[:2], held.fix) == (
+        (FieldStep("segments"), ItemStep("Other")),
+        None,
+    )
+
+
+def test_the_places_naming_an_area_are_the_declared_references() -> None:
+    interface = ("ospf.area", "v6Detail.ospf.area")
+    routed = [
+        f"{at}.{area}"
+        for at in ("routedInterfaces[*]", "routedInterfaces[*].subinterfaces[*]")
+        for area in interface
+    ]
+    expected = {
+        *routed,
+        *(f"models[*].{place}" for place in routed),
+        *(f"loopbackInterfaces[*].{area}" for area in interface),
+        *(f"lan.networks[*].{area}" for area in interface),
+    }
+    found = area_references()
+    assert {module for module, _ in found} == {"deviceSettings"}
+    assert {place for _, place in found} == expected
 
 
 def test_a_stored_area_id_in_numeric_text_is_converted_not_removed() -> None:
