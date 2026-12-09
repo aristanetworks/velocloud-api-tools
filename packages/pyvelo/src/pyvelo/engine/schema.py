@@ -277,10 +277,12 @@ class Object(_Item):
 
     @functools.cached_property
     def fields(self) -> tuple[Field, ...]:
-        return tuple(
+        found = tuple(
             _read_field(self.cls, attr, fi)
             for attr, fi in self.cls.model_fields.items()
         )
+        _check_inherit_forms(f"{self.cls.__module__}.{self.cls.__qualname__}", found)
+        return found
 
     @functools.cached_property
     def groups(self) -> tuple[Group, ...]:
@@ -905,6 +907,44 @@ def _check_derived(
         unknown = [attr for attr in derived.fields if attr not in cls.model_fields]
         if unknown or not derived.fields:
             raise SchemaError(f"{where}: DerivedFrom names no field of it: {unknown}")
+
+
+def _inherit_form(field: Field) -> tuple[str, ...]:
+    flag = field.annotation(LayerFlag)
+    return () if flag is None or flag.inherit_form is None else flag.inherit_form
+
+
+def _names_a_flag(fields: tuple[Field, ...], wires: list[str]) -> bool:
+    head, *rest = wires
+    field = next((f for f in fields if f.wire == head), None)
+    if field is None:
+        return False
+    if not rest:
+        node = field.node
+        return isinstance(node, Scalar) and node.types == (bool,)
+    return isinstance(field.node, Object) and _names_a_flag(field.node.fields, rest)
+
+
+def _check_inherit_forms(where: str, fields: tuple[Field, ...]) -> None:
+    for field in fields:
+        named = [
+            d for d in _inherit_form(field) if not _names_a_flag(fields, d.split("."))
+        ]
+        if named:
+            raise SchemaError(
+                f"{where}.{field.attr}: inherit_form names no flag: {named}"
+            )
+        objects = (
+            field.node.variants if isinstance(field.node, Union) else (field.node,)
+        )
+        if any(
+            isinstance(obj, Object) and any(_inherit_form(f) for f in obj.fields)
+            for obj in objects
+        ):
+            raise SchemaError(
+                f"{where}.{field.attr}: inherit_form on an object that is not a list"
+                " item"
+            )
 
 
 def _check_copied(where: str, found: tuple[Annotation, ...]) -> None:

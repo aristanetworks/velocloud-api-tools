@@ -407,3 +407,53 @@ def test_a_default_on_a_layer_flag_is_refused() -> None:
 def test_a_layer_flag_keeps_or_inherits_not_both() -> None:
     with pytest.raises(SchemaError, match=r"_KeepAndInherits\.flag"):
         _ = schema_of(_KeepAndInherits).fields
+
+
+class _Cleared(VcoModel):
+    override: bool = False
+
+
+class _FormItem(VcoModel):
+    override: Annotated[
+        bool, LayerFlag(shown=False, inherit_form=("dhcp.override",))
+    ] = False
+    dhcp: _Cleared = Field(default_factory=_Cleared)
+
+
+class _FormList(VcoModel):
+    items: list[_FormItem] = Field(default_factory=list)
+
+
+class _FormField(VcoModel):
+    item: _FormItem = Field(default_factory=_FormItem)
+
+
+class _FormNamingNothing(VcoModel):
+    override: Annotated[
+        bool, LayerFlag(shown=False, inherit_form=("dhcp.missing",))
+    ] = False
+    dhcp: _Cleared = Field(default_factory=_Cleared)
+
+
+class _FormNamingNoFlag(VcoModel):
+    override: Annotated[bool, LayerFlag(shown=False, inherit_form=("dhcp",))] = False
+    dhcp: _Cleared = Field(default_factory=_Cleared)
+
+
+def test_an_inherit_form_on_a_list_item_naming_its_flags_loads() -> None:
+    assert schema_of(_FormList).fields
+
+
+@pytest.mark.parametrize(
+    ("cls", "message"),
+    [
+        (_FormField, r"_FormField\.item: inherit_form on an object that is not a list"),
+        (_FormNamingNothing, r"_FormNamingNothing\.override: inherit_form names"),
+        (_FormNamingNoFlag, r"_FormNamingNoFlag\.override: inherit_form names"),
+    ],
+)
+def test_an_inherit_form_that_is_wrong_is_refused(
+    cls: type[VcoModel], message: str
+) -> None:
+    with pytest.raises(SchemaError, match=message):
+        _ = schema_of(cls).fields
