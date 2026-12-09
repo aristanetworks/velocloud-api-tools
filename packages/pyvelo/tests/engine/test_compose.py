@@ -610,6 +610,19 @@ def test_a_later_restatement_after_a_flag_turned_off_reads_as_the_levels_in_turn
         assert diff(root, want, got, EDGE_DS) == (), (p, q)
 
 
+def test_a_lan_visibility_level_stating_its_flag_off_beside_values_composes_with_itself() -> (  # noqa: E501 (a test's name)
+    None
+):
+    root = schema_of(DeviceSettingsData)
+    visibility: Json = {"mode": "MAC", "override": False}
+    level: Json = {"lan": {"visibility": visibility}}
+    assert compose(root, level, level) == {
+        "lan": {"visibility": {"_exact": visibility}}
+    }
+    with pytest.raises(DocumentError):
+        _ = compose(root, level, {"lan": {"visibility": {"override": True}}})
+
+
 def test_an_item_of_several_kinds_keeps_the_first_s_fields() -> None:
     root = schema_of(DeviceSettingsData)
     dsl: Json = {"mode": "vdsl2", "properties": {"profile": "17a"}}

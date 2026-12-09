@@ -562,8 +562,9 @@ class _Composer:
         pf, qf = _as(chosen, p, Fields), _as(chosen, q, Fields)
         pf, qf = self.choosing(chosen, pf, qf)
         obj = cast("Object", chosen.node)
-        _refuse_flag_off_beside_values(chosen, obj, pf)
-        _refuse_flag_off_beside_values(chosen, obj, qf)
+        if unparse(pf) != unparse(qf):
+            _refuse_flag_off_beside_values(chosen, obj, pf)
+            _refuse_flag_off_beside_values(chosen, obj, qf)
         first, then = _held(pf), _held(qf)
         taken = _taken_back(chosen, obj, first, then)
         if not taken and _flag_off_beside_change(obj, then, first):
