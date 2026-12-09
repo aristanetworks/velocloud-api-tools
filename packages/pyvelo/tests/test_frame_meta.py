@@ -11,7 +11,7 @@ from pyvelo.analytics import (
     FrameMeta,
     Source,
     Vantage,
-    identity,
+    id_columns,
     source_params,
 )
 from pyvelo.analytics.meta import IRREGULAR, PRUNED
@@ -293,28 +293,28 @@ def test_every_field_is_described(model: type[BaseModel]) -> None:
 
 
 IDS = [
-    identity.ENTERPRISE_ID,
-    identity.EDGE_ID,
-    identity.LINK_ID,
-    identity.SEGMENT_ID,
-    identity.APP_ID,
-    identity.EVENT_ID,
-    identity.PEER_ID,
+    id_columns.ENTERPRISE_ID,
+    id_columns.EDGE_ID,
+    id_columns.LINK_ID,
+    id_columns.SEGMENT_ID,
+    id_columns.APP_ID,
+    id_columns.EVENT_ID,
+    id_columns.PEER_ID,
 ]
 LABELS = [
-    identity.ENTERPRISE_NAME,
-    identity.EDGE_NAME,
-    identity.EDGE_LOGICAL_ID,
-    identity.LINK_NAME,
-    identity.LINK_LOGICAL_ID,
-    identity.INTERFACE,
-    identity.ISP,
-    identity.SEGMENT_NAME,
-    identity.APP_NAME,
-    identity.APP_CATEGORY,
-    identity.PEER_TYPE,
-    identity.PEER_NAME,
-    identity.PEER_LOGICAL_ID,
+    id_columns.ENTERPRISE_NAME,
+    id_columns.EDGE_NAME,
+    id_columns.EDGE_LOGICAL_ID,
+    id_columns.LINK_NAME,
+    id_columns.LINK_LOGICAL_ID,
+    id_columns.INTERFACE,
+    id_columns.ISP,
+    id_columns.SEGMENT_NAME,
+    id_columns.APP_NAME,
+    id_columns.APP_CATEGORY,
+    id_columns.PEER_TYPE,
+    id_columns.PEER_NAME,
+    id_columns.PEER_LOGICAL_ID,
 ]
 
 
@@ -333,19 +333,12 @@ def test_identity_columns_have_spec_types_and_roles() -> None:
 
 def test_entity_keys_name_declared_identity_columns() -> None:
     names = {c.name for c in [*IDS, *LABELS]}
-    assert identity.ENTITY_KEYS["path"] == (
+    assert id_columns.ENTITY_KEYS["path"] == (
         "enterprise_id",
         "edge_id",
         "peer_type",
         "peer_id",
     )
-    assert identity.ENTITY_KEYS["event"] == ("event_id",)
-    for keys in identity.ENTITY_KEYS.values():
+    assert id_columns.ENTITY_KEYS["event"] == ("event_id",)
+    for keys in id_columns.ENTITY_KEYS.values():
         assert set(keys) <= names
-
-
-def test_link_name_falls_back_to_isp_then_id() -> None:
-    assert identity.link_name("Primary", "Comcast", 7) == "Primary"
-    assert identity.link_name("", "Comcast", 7) == "Comcast"
-    assert identity.link_name(None, None, 7) == "7"
-    assert identity.link_name("", "", None) is None

@@ -1,4 +1,4 @@
-"""Canonical identity columns shared by every entity frame."""
+"""Frame columns that hold entity IDs and labels."""
 
 from collections.abc import Mapping
 from typing import Final
@@ -30,7 +30,7 @@ PEER_ID: Final = _id("peer_id", "The path peer's VCO ID (an edge or a gateway)."
 ENTERPRISE_NAME: Final = _label("enterprise_name", "The enterprise's name.")
 EDGE_NAME: Final = _label("edge_name", "The edge's name.")
 EDGE_LOGICAL_ID: Final = _label("edge_logical_id", "The edge's logical ID.")
-LINK_NAME: Final = _label("link_name", "The link's display name, else ISP, else ID.")
+LINK_NAME: Final = _label("link_name", "The link's display name, else its name.")
 LINK_LOGICAL_ID: Final = _label("link_logical_id", "The link's logical ID.")
 INTERFACE: Final = _label("interface", "The interface the link runs on.")
 ISP: Final = _label("isp", "The link's internet service provider.")
@@ -51,14 +51,3 @@ ENTITY_KEYS: Final[Mapping[str, tuple[str, ...]]] = {
     "isp": ("enterprise_id", "isp"),
     "event": ("event_id",),
 }
-
-
-def link_name(
-    display_name: str | None, isp: str | None, link_id: int | None
-) -> str | None:
-    """A link's display name, else its ISP, else its ID as text, else None."""
-    if display_name:
-        return display_name
-    if isp:
-        return isp
-    return None if link_id is None else str(link_id)

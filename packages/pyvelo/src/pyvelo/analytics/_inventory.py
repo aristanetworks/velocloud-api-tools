@@ -13,7 +13,7 @@ import polars as pl
 from pydantic import MISSING
 
 from pyvelo.analytics.columns import Col, declared_frame
-from pyvelo.analytics.identity import (
+from pyvelo.analytics.id_columns import (
     EDGE_ID,
     EDGE_LOGICAL_ID,
     EDGE_NAME,
@@ -24,9 +24,9 @@ from pyvelo.analytics.identity import (
     LINK_ID,
     LINK_LOGICAL_ID,
     LINK_NAME,
-    link_name,
 )
 from pyvelo.analytics.meta import ColumnMeta
+from pyvelo.core.identity import link_name
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Iterable, Sequence
@@ -235,9 +235,7 @@ def _link_row(
         "edge_logical_id": plain(item.logical_id),
         "link_id": link_id,
         "link_name": link_name(
-            _text(plain(link.display_name)),
-            _text(isp),
-            link_id if isinstance(link_id, int) else None,
+            _text(plain(link.display_name)), _text(plain(link.name))
         ),
         "link_logical_id": plain(link.logical_id),
         "interface": plain(link.interface),

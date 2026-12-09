@@ -120,13 +120,13 @@ class TestCollectLinks:
                     1,
                     [
                         _link(11),
-                        _link(12, displayName=None),
-                        _link(13, displayName=None, isp=None),
+                        _link(12, displayName=None, name="GE2"),
+                        _link(13, displayName="", name=None),
                     ],
                 )
             ]
         )
-        assert frame.to_polars()["link_name"].to_list() == ["wan-11", "Acme ISP", "13"]
+        assert frame.to_polars()["link_name"].to_list() == ["wan-11", "GE2", None]
 
     @pytest.mark.anyio
     async def test_link_without_id_dropped_with_warning(self) -> None:
