@@ -9,6 +9,7 @@ from hypothesis import strategies as st
 from pairing_oracles import selector_of
 from pyvelo.client.models.configuration.device_settings.families import block_key, ports
 from pyvelo.engine import choices, layers
+from pyvelo.engine.annotations import EmptyOmitted
 from pyvelo.engine.compose import compose_held
 from pyvelo.engine.diff import (
     Add,
@@ -785,6 +786,18 @@ class _Reachable:
         return layers.derived_nested(node, turned, before)
 
     def field(self, child: Place, a: Value, b: Json) -> Value:
+        found = self.chosen(child, a, b)
+        named = child.field
+        if (
+            named is not None
+            and named.annotation(EmptyOmitted) is not None
+            and found == []
+            and a != []
+        ):
+            return ABSENT
+        return found
+
+    def chosen(self, child: Place, a: Value, b: Json) -> Value:
         named = child.field
         if (
             self.rule != "inherited changed"

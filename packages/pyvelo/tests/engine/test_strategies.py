@@ -620,3 +620,18 @@ def test_a_reachable_edit_rebuilding_an_item_keeps_a_dead_field_unchanged() -> N
     t = reachable(root, s, drawn, scope)
     doc = document(root, diff(root, s, t, scope), s, scope)
     _ = target(root, doc, s, ctx=Context(scope))
+
+
+@pytest.mark.parametrize(
+    ("stored", "kept"),
+    [
+        ({}, {}),
+        ({"routedInterfaces": [{"name": "GE3", "segmentId": 0}]}, {}),
+        ({"routedInterfaces": []}, {"routedInterfaces": []}),
+    ],
+)
+def test_a_reachable_edit_emptying_an_edge_routed_list_leaves_the_key_absent(
+    stored: Json, kept: Json
+) -> None:
+    root, scope = schema_of(DeviceSettingsData), Scope("edge", "deviceSettings")
+    assert reachable(root, stored, {"routedInterfaces": []}, scope) == kept
