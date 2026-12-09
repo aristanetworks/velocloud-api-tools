@@ -730,6 +730,16 @@ PORT_HANDED_BACK: Final = (
 )
 
 
+def _flag_off(node: Node, item: dict[str, Json]) -> bool:
+    chosen = place_variant(Place(Path(), node, None), item)
+    if chosen is None or not isinstance(chosen.node, Object):
+        return False
+    return any(
+        flag.held_value(item) in (False, None)
+        for flag in layers.flag_fields(chosen.node)
+    )
+
+
 def _ports_handed_back(root: Object, stored: Json, scope: Scope) -> list[Repair]:
     found: list[Repair] = []
 
@@ -738,7 +748,7 @@ def _ports_handed_back(root: Object, stored: Json, scope: Scope) -> list[Repair]
             return
         keyed = _Keyed(place, value, scope)
         for index, item in enumerate(value):
-            if not (is_dict(item) and item.get("override", True) in (False, None)):
+            if not (is_dict(item) and _flag_off(place.node.item, item)):
                 continue
             steps = (*trail, keyed.step(index))
             path = Path(tuple(s() if callable(s) else s for s in steps))
