@@ -339,6 +339,8 @@ class StatedPlaces:
         gone = isinstance(before, Absent) or isinstance(after, Absent)
         if gone and path in self.removed:
             return True
+        if isinstance(after, Absent) and is_list(before) and path in self.lists:
+            return True
         if is_dict(before) or not is_dict(after):
             return False
         if path in self.created and all(self._entry(path, key) for key in after):

@@ -262,3 +262,13 @@ def test_a_vlans_list_naming_a_port_with_no_row_changes_no_port() -> None:
     saved = _saved(_edge(), _vlans(Guest=["GE9"]))
     assert _ports(saved) is ABSENT
     assert _members(saved) == {1: ["GE1", "GE2"], 2: ["GE9"]}
+
+
+def test_c2_an_empty_port_list_written_absent_is_held_by_the_statement() -> None:
+    networks = [_network(1, "Corporate", "GE2"), _network(2, "Guest", "GE1")]
+    stored = _edge(networks, ports=[_own("GE1", 2)])
+    doc: Json = {"lan": {"interfaces": []}}
+    reading = read_document(DS, doc, stored, ctx=Context(EDGE, profile=_profile()))
+    edits = plan_edits(DS, stored, reading, EDGE)
+    assert edits
+    assert stated(DS, doc, stored, EDGE).unheld(edits) == []
