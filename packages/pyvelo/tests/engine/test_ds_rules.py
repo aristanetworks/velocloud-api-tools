@@ -928,7 +928,6 @@ def test_a_dhcp_server_whose_relay_has_servers_needs_no_pool(
 
 
 def test_an_edited_nsd_cost_is_valid() -> None:
-
     edited = _nsd(layer="edge")
     edited["segments"][0]["routes"]["nsd"][0]["cost"] = 9
     assert _judged(_nsd(layer="edge"), edited, "edge") == set()
