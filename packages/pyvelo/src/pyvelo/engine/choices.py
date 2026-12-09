@@ -327,6 +327,12 @@ def _option_at(
     return None if option is None or option.under != under else (table, option)
 
 
+def declared_deprecated(place: Place, scope: Scope | None) -> bool:
+    """Whether *place* is a field a choice table declares a deprecated form at."""
+    found = _within(place, scope)
+    return found is not None and any(e.at == found[1] for e in found[0].deprecated)
+
+
 def has_table(place: Place, scope: Scope | None) -> bool:
     return _table(place, scope) is not None
 

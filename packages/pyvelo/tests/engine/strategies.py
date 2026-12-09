@@ -786,6 +786,8 @@ class _Reachable:
         return layers.derived_nested(node, turned, before)
 
     def field(self, child: Place, a: Value, b: Json) -> Value:
+        if choices.declared_deprecated(child, self.scope):
+            return a
         found = self.chosen(child, a, b)
         named = child.field
         if (

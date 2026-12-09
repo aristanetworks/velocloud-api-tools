@@ -635,3 +635,14 @@ def test_a_reachable_edit_emptying_an_edge_routed_list_leaves_the_key_absent(
 ) -> None:
     root, scope = schema_of(DeviceSettingsData), Scope("edge", "deviceSettings")
     assert reachable(root, stored, {"routedInterfaces": []}, scope) == kept
+
+
+def _route_cfg(config: Json) -> Json:
+    action: Json = {"edge2CloudRouteAction": {"routeCfg": config}}
+    return {"segments": [{"rules": [{"name": "A", "action": action}]}]}
+
+
+def test_a_reachable_edit_leaves_a_field_declared_deprecated_as_stored() -> None:
+    s = _route_cfg({})
+    drawn = _route_cfg({"backhaulEdgesAutoSelection": True})
+    assert reachable(QOS, s, drawn, EDGE_QOS) == s
