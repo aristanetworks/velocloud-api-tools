@@ -1630,11 +1630,11 @@ def c8d_outside(
     places = earlier | stated(root, q, s, scope)
     if between is not None:
         places |= renamed_back(stated(root, q, between, scope), earlier)
-    owned = (
-        frozenset(e.path for e in diff(root, s, between, scope))
-        if _complete(p) and between is not None
-        else frozenset[Path]()
-    )
+    owned = frozenset[Path]()
+    if _complete(p) and between is not None:
+        owned = frozenset(e.path for e in diff(root, s, between, scope))
+        for new, old in stated(root, q, between, scope).renames:
+            owned |= _moved(owned, old, new)
     return [
         e for e in places.unheld(diff(root, s, t, scope)) if not _near(e.path, owned)
     ]
@@ -1743,6 +1743,30 @@ def test_c8d_holds_an_earlier_choice_that_is_refused_alone() -> None:
     q = nest(RULES, {"Web": {"network_service": "direct"}})
     t = _read_in(PROFILE_QOS, composed_held(QOS, p, q), s)
     assert c8d_outside(QOS, PROFILE_QOS, (p, q), (s, None, t)) == []
+
+
+def test_c8d_holds_what_a_complete_level_resets_in_an_item_a_later_level_renames() -> (
+    None
+):
+    port: Json = {"type": "port_forwarding"}
+    s: Json = {
+        "inbound": [
+            {"name": "a", "match": {"dip": ""}, "action": port, "ruleLogicalId": "1"}
+        ]
+    }
+    p: Json = {
+        "_form": "complete",
+        "inbound": [{"name": "a", "match": {}, "action": {"type_": "port_forwarding"}}],
+    }
+    q: Json = {"inbound": {"a": {"name": "a1"}}}
+    ctx = Context(EDGE_FW)
+    invented: Json = {"inbound": {"a1": {"match": {"dscp": 7}}}}
+    between = target(FIREWALL, p, s, ctx=ctx)
+    composed = compose_held(FIREWALL, (p, q), ctx=ctx, stored=s).document
+    for level, extra in ((composed, False), (invented, True)):
+        t = target(FIREWALL, level, target(FIREWALL, composed, s, ctx=ctx), ctx=ctx)
+        found = c8d_outside(FIREWALL, EDGE_FW, (p, q), (s, between, t))
+        assert bool(found) is extra, found
 
 
 def test_c8d_finds_a_composer_that_invents_a_delete() -> None:
