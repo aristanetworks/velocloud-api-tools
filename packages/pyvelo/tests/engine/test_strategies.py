@@ -496,6 +496,16 @@ def test_a_completed_family_change_resets_what_the_edit_left_as_held(
     assert diff(FIREWALL, t, read, EDGE_FW) == ()
 
 
+def test_completing_a_hand_back_of_one_group_member_hands_back_every_member() -> None:
+    s: Json = {"ntp": {}, "ntpServer": {}}
+    t: Json = {"ntpServer": {}}
+    done = cast(
+        "dict[str, Json]", completed(DEVICE, t, Scope("edge", "deviceSettings"), s)
+    )
+    assert "ntp" not in done
+    assert "ntpServer" not in done
+
+
 def test_a_completed_family_change_keeps_a_mask_the_edit_states() -> None:
     s = _firewall({"ipVersion": "IPv4", "dsm": "any"})
     changed: dict[str, Json] = {"ipVersion": "IPv6", "dsm": "ffff:ffff:ffff:ffff::"}

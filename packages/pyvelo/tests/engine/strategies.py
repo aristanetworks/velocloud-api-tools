@@ -79,6 +79,7 @@ from pyvelo.engine.schema import (
     OBJECTS_ROOT,
     ByValue,
     Field,
+    Group,
     Keyed,
     List,
     Map,
@@ -584,6 +585,29 @@ def _one_family(
     return result
 
 
+def _handed_back(
+    value: dict[str, Json], node: Object, group: Group, held: dict[str, Json]
+) -> dict[str, Json]:
+    members = [node.field(attr) for attr in group.members]
+    gone = any(
+        layers.is_local(m, held.get(m.wire, ABSENT))
+        and not layers.is_local(m, value.get(m.wire, ABSENT))
+        for m in members
+    )
+    if not gone:
+        return value
+    result = dict(value)
+    for m in members:
+        if m.wire not in result or not layers.is_local(m, result[m.wire]):
+            continue
+        back = layers.inherit(m, result[m.wire], ABSENT)
+        if isinstance(back, Absent):
+            del result[m.wire]
+        else:
+            result[m.wire] = back
+    return result
+
+
 def _made_local(
     place: Place, scope: Scope, value: dict[str, Json], held: dict[str, Json]
 ) -> dict[str, Json]:
@@ -594,6 +618,7 @@ def _made_local(
     for group in node.groups:
         anchor = node.field(group.anchor)
         if layers.is_local(anchor, anchor.held_value(held)):
+            result = _handed_back(result, node, group, held)
             continue
         members = [node.field(attr) for attr in group.members]
         stated = [
