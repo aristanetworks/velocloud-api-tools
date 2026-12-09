@@ -1224,7 +1224,8 @@ class _Restating:
             for j, (item, k) in enumerate(zip(items, keys, strict=True))
         )
         former = self.renames.get(at)
-        if former is None or None in keys:
+        renaming = isinstance(node.identity, Keyed) and node.identity.renames
+        if former is None or not renaming or None in keys:
             return replace(statement, items=done)
         return _by_key(
             list_at, done, [key_text(k) for k in keys if k is not None], former

@@ -2604,3 +2604,37 @@ def test_c8a_a_composed_take_over_of_an_inheriting_section_reads_as_in_turn(
     q = {**cast("dict[str, Json]", q), **cast("dict[str, Json]", later)}
     composed = composed_held(root, p, q, ctx=ctx, stored=s)
     assert target(root, composed, s, ctx=ctx) == _sequential(root, ctx.scope, s, p, q)
+
+
+def _composed_reads_as_in_turn(
+    root: Object, scope: Scope, s: Json, p: Json, q: Json
+) -> None:
+    ctx = Context(scope)
+    empty: Json = {}
+    for start, stored in ((empty, None), (s, s)):
+        composed = compose_held(root, (p, q), ctx=ctx, stored=stored).document
+        in_turn = _turn(root, ctx, start, p, q)
+        reading = _reading(root, ctx, composed, start)
+        assert in_turn is not None
+        assert reading is not None
+        found = blank_new_ids(root, start, reading.value)
+        want = blank_new_ids(root, start, in_turn)
+        assert diff(root, found, want, scope) == ()
+
+
+def test_a_key_a_later_level_changes_in_a_list_without_renames_is_a_new_item() -> None:
+    p: Json = {
+        "_form": "complete",
+        "segments": [
+            {
+                "segment": {"name": "Global Segment"},
+                "defaults": [{"name": "Default-Internet-UDP"}],
+            }
+        ],
+    }
+    q: Json = {
+        "segments": {
+            _GLOBAL: {"defaults": {"Default-Internet-UDP": {"name": "Renamed"}}}
+        }
+    }
+    _composed_reads_as_in_turn(QOS, PROFILE_QOS, {}, p, q)
