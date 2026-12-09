@@ -1,6 +1,6 @@
 import copy
 from collections.abc import Callable, Mapping
-from typing import Any, Final
+from typing import Any, Final, cast
 
 import pytest
 import ui_bases
@@ -210,8 +210,12 @@ def test_an_inherited_wan_overlay_counts() -> None:
 
 
 def _partial_override(stored: Json, rows: list[dict[str, Any]]) -> Prepared | Plan:
+    kept = [{"name": row["name"]} for row in rows if row["name"] != PORT]
     doc: Json = {
-        "routedInterfaces": [{"name": PORT, "segmentId": -1, "natDirect": False}]
+        "routedInterfaces": [
+            {"name": PORT, "segmentId": -1, "natDirect": False},
+            *kept,
+        ]
     }
     return prepare_configuration(
         "edge",
@@ -234,9 +238,9 @@ def test_a_partial_edge_override_row_copies_the_inherited_row() -> None:
     ]
     settings = prepared.ends[DS]
     assert is_dict(settings)
-    assert settings["routedInterfaces"] == [
-        {**inherited, "natDirect": False, "override": True}
-    ]
+    rows = cast("list[Json]", settings["routedInterfaces"])
+    assert rows[0] == {**inherited, "natDirect": False, "override": True}
+    assert rows[1:] == [_routed("GE4")]
 
 
 def test_a_partial_row_with_no_inherited_row_is_still_refused() -> None:
