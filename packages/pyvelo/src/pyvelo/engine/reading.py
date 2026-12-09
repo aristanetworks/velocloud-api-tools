@@ -2094,7 +2094,7 @@ class Reader:
         return value
 
     def with_baselines(
-        self, place: Place, obj: Object, value: dict[str, Json]
+        self, place: Place, obj: Object, value: dict[str, Json], left: Value = ABSENT
     ) -> dict[str, Json]:
         """A new item of a complete document, its left-out fields at their baseline."""
         result = dict(value)
@@ -2105,18 +2105,27 @@ class Reader:
         for named in obj.fields:
             there = field_place(place, named)
             key = named.held_key(result)
-            if (
-                named.wire in flags
-                or there.path in self.as_stored
-                or layers.refused_at(there, self.scope) is not None
+            if there.path in self.as_stored or (
+                layers.refused_at(there, self.scope) is not None
             ):
+                continue
+            if named.wire in flags:
+                held = named.held_value(left) if is_dict(left) else ABSENT
+                if (
+                    key is None
+                    and layers.is_marker(named)
+                    and not isinstance(held, Absent)
+                ):
+                    result[named.wire] = copy_json(held)
                 continue
             if key is not None:
                 chosen = _object_place(there, result[key])
                 if chosen is not None:
                     below = cast("dict[str, Json]", result[key])
                     node = cast("Object", chosen.node)
-                    result[key] = self.with_baselines(chosen, node, below)
+                    found = baseline(obj, named, ABSENT, self.scope)
+                    whole = found.value if found.kind == "value" else ABSENT
+                    result[key] = self.with_baselines(chosen, node, below, whole)
                 continue
             found = baseline(obj, named, ABSENT, self.scope)
             if found.kind == "value":
