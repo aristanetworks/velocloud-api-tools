@@ -15,7 +15,11 @@ from typing import Any, ClassVar
 
 from pydantic import MISSING
 
-from pyvelo.analytics._collect import collect_items, collect_pages
+from pyvelo.analytics._collect import (
+    collect_items,
+    collect_pages,
+    truncated_warning,
+)
 from pyvelo.analytics._firewall import (
     get_edge_firewall_metrics as _edge_fw_metrics,
 )
@@ -50,7 +54,6 @@ from pyvelo.analytics._inventory import (
     links_frame,
     read_link_rows,
     snapshot_time,
-    truncated_warning,
 )
 from pyvelo.analytics._link import get_aggregate_link_metrics as _aggregate_link_metrics
 from pyvelo.analytics._series import (
@@ -975,6 +978,7 @@ class Analytics:
             edge_id=edge_ids or MISSING,
             filters=EnterpriseEventFiltersAnd(and_=filters) if filters else MISSING,
             sort_by=sort_by or MISSING,
+            limit=GetEnterpriseEvents.page_size_for(max_items),
         )
         pages = self._client.portal_paginated(
             "event/getEnterpriseEventsList",
@@ -998,6 +1002,7 @@ class Analytics:
             columns=self._EVENT_COLUMNS,
             extractor=_extract_event,
             max_items=max_items,
+            request=request,
         )
 
     # -----------------------------------------------------------------------

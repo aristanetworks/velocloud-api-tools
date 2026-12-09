@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import uuid
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
@@ -175,6 +176,45 @@ class TestCollectEventsEarlyTermination:
         analytics = Analytics(client.protocol, enterprise_id=1)
         result = await analytics.collect_events(interval, max_items=100)
         assert len(result) == 3
+
+
+class TestCollectEventsPaging:
+    @pytest.mark.anyio
+    async def test_page_size_follows_max_items(self, interval: ApiInterval) -> None:
+        small = _make_client([[_make_event()]])
+        _ = await Analytics(small.protocol, enterprise_id=1).collect_events(
+            interval, max_items=50
+        )
+        assert small.captured_requests[0].limit == 50
+
+        default = _make_client([[_make_event()]])
+        _ = await Analytics(default.protocol, enterprise_id=1).collect_events(interval)
+        assert default.captured_requests[0].limit == GetEnterpriseEvents.max_page_size
+
+    @pytest.mark.anyio
+    async def test_truncation_logged(
+        self, interval: ApiInterval, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        pages = [[_make_event() for _ in range(3)] for _ in range(2)]
+        client = _make_client(pages)
+        analytics = Analytics(client.protocol, enterprise_id=1)
+        with caplog.at_level(logging.WARNING, logger="pyvelo.analytics._collect"):
+            result = await analytics.collect_events(interval, max_items=4)
+        assert len(result) == 4
+        assert caplog.record_tuples == [
+            ("pyvelo.analytics._collect", logging.WARNING, "truncated at max_items=4")
+        ]
+
+    @pytest.mark.anyio
+    async def test_exact_end_not_logged(
+        self, interval: ApiInterval, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        client = _make_client([[_make_event() for _ in range(4)]])
+        analytics = Analytics(client.protocol, enterprise_id=1)
+        with caplog.at_level(logging.WARNING, logger="pyvelo.analytics._collect"):
+            result = await analytics.collect_events(interval, max_items=4)
+        assert len(result) == 4
+        assert not [r for r in caplog.records if r.levelno == logging.WARNING]
 
 
 class TestCollectEventsOutput:

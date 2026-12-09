@@ -202,3 +202,41 @@ class TestOperation:
 
         client = await mock_vco_client(handler)
         assert await client.get_edge_flow_visibility_metrics(request_with()) == []
+
+
+class TestPageSize:
+    @staticmethod
+    async def sent_limit(
+        mock_vco_client: MockVcoClientFactory, request: GetEdgeFlowVisibilityMetrics
+    ) -> object:
+        sent: list[object] = []
+
+        def handler(http_request: httpx2.Request) -> httpx2.Response:
+            body = parse_json_object(http_request.content)
+            sent.append(cast("JsonObject", body["params"]).get("limit"))
+            return httpx2.Response(
+                200, json={"result": {"data": [], "metaData": {"more": False}}}
+            )
+
+        client = await mock_vco_client(handler)
+        _ = await client.get_edge_flow_visibility_metrics(request)
+        return sent[0]
+
+    async def test_default_page_is_largest(
+        self, mock_vco_client: MockVcoClientFactory
+    ) -> None:
+        request = request_with()
+        limit = await self.sent_limit(mock_vco_client, request)
+        assert limit == GetEdgeFlowVisibilityMetrics.max_page_size
+        assert request.limit is MISSING
+
+    async def test_limit_clamped_and_caller_request_unchanged(
+        self, mock_vco_client: MockVcoClientFactory
+    ) -> None:
+        big = request_with(limit=100_000)
+        assert await self.sent_limit(mock_vco_client, big) == 60_000
+        assert big.limit == 100_000
+
+        small = request_with(limit=2)
+        assert await self.sent_limit(mock_vco_client, small) == 2
+        assert small.limit == 2
