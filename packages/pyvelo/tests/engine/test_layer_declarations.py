@@ -34,6 +34,7 @@ MODELS = "pyvelo.client.models.configuration"
 
 ON_EDGE: tuple[LayerName, ...] = ("edge", "composed")
 ON_PROFILE: tuple[LayerName, ...] = ("profile", "composed")
+ON_EVERY: tuple[LayerName, ...] = ("profile", "edge", "composed")
 
 PARENT_KEEP = (
     "addressing.cidrIp",
@@ -397,7 +398,9 @@ def _segment(table: Table) -> None:
         )
     ]
     table["segment.SegmentAuthentication", "override"] = _selector()
-    table["segment.SegmentAuthentication", "source_interface"] = [_default("", ON_EDGE)]
+    table["segment.SegmentAuthentication", "source_interface"] = [
+        _default("", ON_EVERY)
+    ]
     table["segment.SegmentCss", "override"] = [LayerFlag(shown=True, keep=("sites",))]
     for attr in INHERITING_SEGMENT:
         table["segment.DeviceSegment", attr] = [INHERITS]

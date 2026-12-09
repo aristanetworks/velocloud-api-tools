@@ -59,6 +59,7 @@ from pyvelo.engine.checks import invalid_bgp_neighbor_ip
 
 from .common import (
     ON_EDGE,
+    ON_EVERY,
     ON_PROFILE,
     AdvertiseDefaultRoutes,
     AdvertiseDefaultRoutesMethod,
@@ -833,7 +834,7 @@ class SegmentAuthentication(VcoModel):
     # converting it to MISSING, because this model is also used for updates.
     ref: DeviceSettingsRef | MISSING = MISSING
     override: Annotated[bool, SELECTOR] = True
-    source_interface: Annotated[str, _SOURCE_INTERFACE, Default("", ON_EDGE)] = ""
+    source_interface: Annotated[str, _SOURCE_INTERFACE, Default("", ON_EVERY)] = ""
     service: Annotated[
         uuid.UUID | None | MISSING,
         RefOnly(default="deviceSettings:authentication"),

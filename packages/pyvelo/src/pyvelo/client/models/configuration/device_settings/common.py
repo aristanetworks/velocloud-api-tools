@@ -14,6 +14,7 @@ from pyvelo.engine import annotations as rules
 
 ON_EDGE: tuple[rules.LayerName, ...] = ("edge", "composed")
 ON_PROFILE: tuple[rules.LayerName, ...] = ("profile", "composed")
+ON_EVERY: tuple[rules.LayerName, ...] = ("profile", "edge", "composed")
 
 RadioMode = Literal["n", "ac", "ax"]
 RadioBand = Literal["2.4", "5"]
