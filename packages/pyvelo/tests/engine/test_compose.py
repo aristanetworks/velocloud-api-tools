@@ -1859,6 +1859,25 @@ def test_a_profile_composition_after_a_complete_level_reads_alike_over_empty_or_
     _alike(root, ctx, s, over_empty, over_stored)
 
 
+def test_a_composition_reads_alike_over_empty_or_stored_when_a_level_renames() -> None:
+    port: Json = {"match": {}, "action": {"type": "port_forwarding"}}
+    s: Json = {
+        "inbound": [{"name": "1", **port}, {"name": "a", **port, "ruleLogicalId": "2"}]
+    }
+    p: Json = {
+        "_form": "complete",
+        "inbound": [
+            {"name": "1", "action": {"type_": "port_forwarding"}},
+            {"name": "a", "action": {"type_": "port_forwarding"}},
+        ],
+    }
+    q: Json = {"inbound": {"a": {"name": "a1"}}}
+    ctx = Context(PROFILE_FW)
+    over_empty = compose_held(FIREWALL, (p, q), ctx=ctx).document
+    over_stored = compose_held(FIREWALL, (p, q), ctx=ctx, stored=s).document
+    _alike(FIREWALL, ctx, s, over_empty, over_stored)
+
+
 def test_a_composition_names_the_level_that_last_stated_each_place() -> None:
     ctx = Context(EDGE_FW, profile=_FW_PROFILE)
     p: Json = {"_form": "complete", "segments": _CDE_SEGMENTS}

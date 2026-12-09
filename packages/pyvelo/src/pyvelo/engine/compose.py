@@ -994,6 +994,7 @@ def _levels(
     value = _unminted(root_place(root), value, minted)
     renames: _Renames = {}
     _find_renames(root_place(root), value, stored, ctx.scope, renames)
+    _add_level_renames(levels[last:], renames)
     exact = frozenset(
         _moved(path, renames)
         for level in levels[last:]
@@ -1042,6 +1043,17 @@ def _find_renames(
                 renames.setdefault(at.path, {})[key_text(now)] = key_text(was)
             step = AtStep(j) if now is None else ItemStep(now)
             _find_renames(item_place(at, step), value[j], stored[i], scope, renames)
+
+
+def _add_level_renames(levels: Sequence[Parsed], renames: _Renames) -> None:
+    """Add to *renames* the renames the levels state that pairing did not find."""
+    keys: _Renames = {}
+    for level in reversed(levels):
+        _level_renames(level.body, Path(), keys)
+    for at, held in keys.items():
+        for former, end in held.items():
+            if former != end:
+                renames.setdefault(at, {}).setdefault(end, former)
 
 
 def _moved(path: Path, renames: Mapping[Path, Mapping[str, str]]) -> Path:
