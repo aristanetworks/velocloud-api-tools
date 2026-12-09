@@ -1329,7 +1329,7 @@ class Reader:
                     read[wire] = self.field(within, named, value, built=built)
             for wire, (named, _) in stated.items():
                 if wire in read:
-                    read[wire] = self.list_written(within, named, (read[wire], read))
+                    read[wire] = self.list_written(within, named, read[wire], read=read)
         finally:
             self.holders.pop()
         return read
@@ -1338,10 +1338,11 @@ class Reader:
         self,
         within: _Within,
         named: Field,
-        written: tuple[_Outcome, Mapping[str, _Outcome]],
+        outcome: _Outcome,
+        *,
+        read: Mapping[str, _Outcome],
     ) -> _Outcome:
         """*outcome* refused when it drops a profile item, and absent when empty."""
-        outcome, read = written
         if self.scope.layer != "edge" or not is_list(outcome):
             return outcome
         returns = named.annotation(ProfileItemsReturn)
