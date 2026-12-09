@@ -343,7 +343,7 @@ def three_way(  # noqa: PLR0913 (the three documents, what is owned, the context
             applied=True,
             complete_at=was_items,
         )
-        held = stated(root, was, now, scope, names=ctx.names)
+        held = stated(root, was, now, scope, names=ctx.names, profile=ctx.profile)
     except DocumentError as error:
         data = {**error.data, "document": "before"}
         raise DocumentError(error.path, error.rule, data) from error
@@ -370,7 +370,7 @@ def three_way(  # noqa: PLR0913 (the three documents, what is owned, the context
         complete_at=items,
     )
     intent = plan_edits(root, base, goal, scope)
-    stating = stated(root, after, now, scope, names=ctx.names)
+    stating = stated(root, after, now, scope, names=ctx.names, profile=ctx.profile)
     _check_profile_given(root, _left_out(held, stating), now, goal.value, ctx)
     keys = _key_sets(root, base, intent, stating)
     if keys:

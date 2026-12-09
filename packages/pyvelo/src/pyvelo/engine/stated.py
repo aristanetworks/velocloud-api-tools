@@ -38,6 +38,7 @@ from pyvelo.engine.pairing import (
     pair_items,
     selector_fields,
     selects_record,
+    value_at,
 )
 from pyvelo.engine.parsed import (
     Choice,
@@ -504,6 +505,7 @@ class _Walk:
     scope: Scope
     following: bool = True
     names: NameLookup | None = None
+    profile: tuple[Object, Value] | None = None
     places: set[Path] = field(default_factory=set[Path])
     items: set[Path] = field(default_factory=set[Path])
     lists: set[Path] = field(default_factory=set[Path])
@@ -713,8 +715,17 @@ class _Walk:
         self.consequences.update(reach.places)
         self.fills.update(reach.fills)
         self.emptied.update(reach.emptied)
-        self.consequences.update(_following(here, obj, named))
+        self.consequences.update(_following(here, obj, named, self.profile_copy(here)))
         self.consequences.update(_switched_off(here, recognized, body, self.scope))
+
+    def profile_copy(self, here: Place) -> Value:
+        """The profile's copy of the object at *here*, where its keep depends on it."""
+        if self.profile is None or not layers.keep_tables(cast("Object", here.node)):
+            return ABSENT
+        root, profile = self.profile
+        if isinstance(profile, Absent):
+            return ABSENT
+        return value_at(root, cast("Json", profile), here.path, scope=self.scope)
 
     def list_value(self, at: Place, exact: Exact, held: Value) -> None:
         self.list_values.add(at.path)
@@ -856,7 +867,7 @@ class _Walk:
                 self.statement(here, entry.body, body.get(entry.key, ABSENT))
 
 
-def _following(here: Place, obj: Object, named: set[str]) -> set[Path]:
+def _following(here: Place, obj: Object, named: set[str], by: Value) -> set[Path]:
     wires = [
         obj.field(attr).wire
         for group in obj.groups
@@ -864,7 +875,7 @@ def _following(here: Place, obj: Object, named: set[str]) -> set[Path]:
         for attr in group.members
         if attr not in named
     ]
-    if named & layers.turns_flags_on(obj):
+    if named & layers.turns_flags_on(obj, by):
         wires.extend(flag.wire for flag in layers.flag_fields(obj))
     found = {here.path.child(FieldStep(wire)) for wire in wires}
     for attr in named:
@@ -911,16 +922,17 @@ def _switched_off(
     return found
 
 
-def stated(
+def stated(  # noqa: PLR0913 (the names and profile are optional)
     root: Object,
     document: Json,
     held: Json,
     scope: Scope,
     *,
     names: NameLookup | None = None,
+    profile: Value = ABSENT,
 ) -> StatedPlaces:
     """The places a document states over what is held, in the held data's terms."""
-    walk = _Walk(scope, names=names)
+    walk = _Walk(scope, names=names, profile=(root, profile))
     walk.fields(root_place(root), parse(root, document, None).body, held)
     return walk.found()
 

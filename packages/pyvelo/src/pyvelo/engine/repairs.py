@@ -972,7 +972,8 @@ class _Stale:
         ):
             return
         reported: set[Path] = set()
-        for path in layers.taken_from_profile(chosen, held, self.scope):
+        by = value_at(self.root, self.profile, place.path, scope=self.scope)
+        for path in layers.taken_from_profile(chosen, held, self.scope, by=by):
             below = path.steps[len(place.path.steps) :]
             listed = any(isinstance(step, ItemStep | AtStep) for step in below)
             if not listed and self.runs_as_is(path):

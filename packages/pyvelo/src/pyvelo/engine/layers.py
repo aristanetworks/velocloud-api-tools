@@ -237,10 +237,10 @@ def inheritable_children(obj: Object) -> tuple[Field, ...]:
     return tuple(f for f in obj.fields if kind(f) == "inheritable")
 
 
-def turns_flags_on(obj: Object) -> frozenset[str]:
-    """The attrs of *obj* whose change or local copy turns its flags on."""
+def turns_flags_on(obj: Object, by: Value = ABSENT) -> frozenset[str]:
+    """The attrs of *obj* whose change or local copy turns its flags on, by *by*."""
     return frozenset(
-        {j.field.attr for j in judged_fields(obj)}
+        {j.field.attr for j in judged_fields(obj, by)}
         | {f.attr for f in inheritable_children(obj)}
     )
 
@@ -701,7 +701,12 @@ def _lay_kept(
 
 
 def _with_kept(
-    place: Place, edge: Value, profile: Value, *, kept: list[Path] | None = None
+    place: Place,
+    edge: Value,
+    profile: Value,
+    *,
+    kept: list[Path] | None = None,
+    by: Value = ABSENT,
 ) -> Value:
     """The profile's copy with what the edge's flag keeps laid over it."""
     out = copy_json(profile)
@@ -709,21 +714,21 @@ def _with_kept(
     obj = None if chosen is None else chosen.node
     if not isinstance(obj, Object) or not is_dict(edge):
         return out
-    for path in kept_paths(obj, profile):
+    for path in kept_paths(obj, profile if isinstance(by, Absent) else by):
         _lay_kept(place, out, edge, tuple(path.split(".")), kept)
     return out
 
 
-def kept_into(place: Place, stored: Value, new: Json) -> Value:
-    """The stored inheriting section with its kept data updated."""
+def kept_into(place: Place, stored: Value, new: Json, *, by: Value = ABSENT) -> Value:
+    """The stored inheriting section with its kept data updated, by profile *by*."""
     field = place.field
     key = None if field is None else flag_key(field)
     chosen = variant(place, stored) if is_dict(stored) else None
     if key is None or chosen is None or not isinstance(chosen.node, Object):
         return ABSENT
-    if not kept_paths(chosen.node):
+    if not kept_paths(chosen.node, by):
         return ABSENT
-    out = cast("dict[str, Json]", _with_kept(chosen, new, stored))
+    out = cast("dict[str, Json]", _with_kept(chosen, new, stored, by=by))
     out[key] = False
     return out
 

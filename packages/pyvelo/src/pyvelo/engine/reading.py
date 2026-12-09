@@ -1902,7 +1902,7 @@ class Reader:
                     return {**new, key: False}
                 return _KEEP
             if not local and is_dict(new):
-                kept = layers.kept_into(slot.here, slot.old, new)
+                kept = layers.kept_into(slot.here, slot.old, new, by=slot.profile)
                 chosen = place_variant(slot.here, new)
                 if (
                     not isinstance(kept, Absent)

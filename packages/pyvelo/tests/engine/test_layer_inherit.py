@@ -517,6 +517,20 @@ def test_a_dhcp_server_on_an_inherited_dhcp_routed_parent_takes_it_over() -> Non
     assert _sets(edits)[_routed_at("override")] is True
 
 
+@pytest.mark.parametrize(
+    ("kind", "follows"),
+    [("DHCP", {_routed_at("override")}), ("STATIC", set[Path]())],
+    ids=["dhcp", "static"],
+)
+def test_a_dhcp_server_change_states_the_flag_only_where_the_profiles_type_takes_over(
+    kind: str, follows: set[Path]
+) -> None:
+    stored = _ds(routedInterfaces=[_typed(kind)])
+    doc: Json = {"routedInterfaces": {"GE3": {"dhcpServer": {"enabled": True}}}}
+    held = stated(DS, doc, stored, EDGE, profile=stored)
+    assert held.consequences & {_routed_at("override")} == follows
+
+
 def test_an_inherited_dhcp_routed_parent_exports_no_stale_address() -> None:
     profile = _ds(routedInterfaces=[_typed("DHCP")])
     stored = _ds(routedInterfaces=[STALE_STATIC])
