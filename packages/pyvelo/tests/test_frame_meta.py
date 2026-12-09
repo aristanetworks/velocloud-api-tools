@@ -2,7 +2,7 @@ import json
 from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 from pyvelo.analytics import (
     FRAME_FORMAT,
     ColumnMeta,
@@ -280,3 +280,11 @@ def test_column_meta_is_hashable_and_its_facets_frozen() -> None:
     with pytest.raises(ValidationError):
         c.facets.direction = "tx"  # pyright: ignore[reportAttributeAccessIssue]  # frozen on purpose
     assert c.facets.direction == "rx"
+
+
+@pytest.mark.parametrize("model", [FrameMeta, ColumnMeta, Vantage, Source, Facets])
+def test_every_field_is_described(model: type[BaseModel]) -> None:
+    undescribed = [n for n, f in model.model_fields.items() if not f.description]
+    assert undescribed == []
+    schema = model.model_json_schema()
+    assert all(p.get("description") for p in schema["properties"].values())

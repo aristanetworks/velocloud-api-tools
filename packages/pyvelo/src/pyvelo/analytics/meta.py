@@ -34,12 +34,15 @@ PRUNED: Final = "pruned"
 IRREGULAR: Final = "irregular"
 
 
-class Facets(BaseModel, frozen=True):
+class Facets(BaseModel, frozen=True, use_attribute_docstrings=True):
     """Which value of a measure along each facet axis a column holds."""
 
     direction: Direction | None = None
+    """rx: received by the vantage entity; tx: sent by it."""
     stage: Stage | None = None
+    """Before or after SD-WAN remediation."""
     severity: Severity | None = None
+    """Degradation severity: fair, critical, or total of both."""
 
     @model_serializer(mode="wrap")
     def _drop_none(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
@@ -47,19 +50,29 @@ class Facets(BaseModel, frozen=True):
         return {k: v for k, v in dumped.items() if v is not None}
 
 
-class ColumnMeta(BaseModel, frozen=True):
+class ColumnMeta(BaseModel, frozen=True, use_attribute_docstrings=True):
     """What one frame column holds and how it may be rolled up."""
 
     name: str
+    """Column name."""
     role: Role
+    """Part the column plays: id, label, time, dimension, measure or attribute."""
     unit: Unit | None = None
+    """Unit of the values; null when unitless."""
     stat: Stat | None = None
+    """How the VCO computed the value."""
     agg: Agg = "none"
+    """How the value may be rolled up further; none forbids it."""
     weight_by: str | None = None
+    """Column to weight a mean by when rolling it up."""
     metric: str | None = None
+    """The measure without its facets, shared by its facet columns."""
     facets: Facets = Facets()
+    """Which value of the metric this column holds."""
     defined_at: list[str] | None = None
+    """Coarser grain the value belongs to, repeated on each row within it."""
     description: str | None = None
+    """One-line meaning of the column."""
 
     @model_validator(mode="after")
     def _check(self) -> Self:
@@ -72,13 +85,17 @@ class ColumnMeta(BaseModel, frozen=True):
         return self
 
 
-class Vantage(BaseModel, frozen=True):
+class Vantage(BaseModel, frozen=True, use_attribute_docstrings=True):
     """The entity a frame's directed measures are seen from."""
 
     entity: VantageEntity
+    """Kind of entity the measures are seen from."""
     id: int | None = None
+    """ID of the fixed vantage: the entity queried."""
     name: str | None = None
+    """Name of the fixed vantage."""
     column: str | None = None
+    """Column holding each row's vantage, when it varies by row."""
 
     @model_validator(mode="after")
     def _one_of_id_and_column(self) -> Self:
@@ -87,30 +104,46 @@ class Vantage(BaseModel, frozen=True):
         return self
 
 
-class Source(BaseModel, frozen=True):
+class Source(BaseModel, frozen=True, use_attribute_docstrings=True):
     """The method and the JSON-able arguments a frame came from."""
 
     method: str
+    """Analytics method that built the frame."""
     params: dict[str, JsonValue]
+    """Its arguments as given, JSON-able, enough to re-run the call."""
 
 
-class FrameMeta(BaseModel, frozen=True):
+class FrameMeta(BaseModel, frozen=True, use_attribute_docstrings=True):
     """Self-description of a metric frame."""
 
     format: Literal["pyvelo.frame/1"] = FRAME_FORMAT
+    """Metadata format version."""
     kind: Kind
+    """Row per bucket (series), interval (totals), event (events) or now (snapshot)."""
     entity: str
+    """What one row describes, apart from time."""
     grain: list[str]
+    """Columns that together are unique per row."""
     enterprise_id: int | None = None
+    """Enterprise the frame covers, when one."""
     interval_start: AwareDatetime | None = None
+    """Start of the interval the VCO answered for, UTC."""
     interval_end: AwareDatetime | None = None
+    """End of the interval the VCO answered for, UTC."""
     bucket_s: int | None = None
+    """Series bucket size in seconds; null when samples are irregular."""
     as_of: AwareDatetime | None = None
+    """When a snapshot's state was read, UTC."""
     source: Source
+    """The call that produced the frame."""
     vantage: Vantage | None = None
+    """Whose side directed (rx/tx) measures are seen from."""
     warnings: list[str] = []
+    """Caveats about the rows, such as truncation or unresolved IDs."""
     others: dict[str, JsonValue] | None = None
+    """The VCO's aggregate others row, kept out of the rows."""
     columns: list[ColumnMeta]
+    """Metadata of each column, in frame order."""
 
     @field_validator("interval_start", "interval_end", "as_of")
     @classmethod
