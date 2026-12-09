@@ -9,6 +9,7 @@ from hypothesis import strategies as st
 from pairing_oracles import selector_of
 from pyvelo.client.models.configuration.device_settings.families import block_key, ports
 from pyvelo.engine import choices, layers
+from pyvelo.engine.compose import compose_held
 from pyvelo.engine.diff import (
     Add,
     Edit,
@@ -25,7 +26,6 @@ from pyvelo.engine.diff import (
 from pyvelo.engine.document import (
     Context,
     DocumentError,
-    compose,
     document,
     named,
     read_document,
@@ -1754,7 +1754,7 @@ def three_way_cases(
         before = draw(patches(root, s, scope, complete=complete))
         applied = _stored_read(root, ctx, target(root, before, s, ctx=ctx))
         patch = draw(patches(root, applied, scope, complete=complete))
-        composed = compose(root, before, patch, ctx=ctx, stored=s)
+        composed = compose_held(root, (before, patch), ctx=ctx, stored=s).document
     except DocumentError as error:
         event(f"case refused: {error.rule}")
         return reject()

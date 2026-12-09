@@ -68,7 +68,8 @@ def settings_step(planned: ConfigurationPlan) -> ModuleStep:
 
 async def test_a_secret_set_in_a_draft_is_a_reference_in_its_document() -> None:
     _, _, state = await drafted()
-    held = community(state.documents["deviceSettings"])
+    (document,) = state.documents["deviceSettings"]
+    held = community(document)
     assert isinstance(held, dict)
     assert set(held) == {"_secret"}
     key = held["_secret"]
@@ -80,9 +81,8 @@ async def test_a_secret_set_in_a_draft_is_a_reference_in_its_document() -> None:
 async def test_a_reference_is_filled_only_in_the_request_sent() -> None:
     client, pipeline, state = await drafted()
     planned = await pipeline.plan(state)
-    assert community(settings_step(planned).data) == community(
-        state.documents["deviceSettings"]
-    )
+    (document,) = state.documents["deviceSettings"]
+    assert community(settings_step(planned).data) == community(document)
     assert SECRET not in repr(planned)
     result = await pipeline.save(state)
     assert result.ok
@@ -144,9 +144,8 @@ async def test_a_list_of_secrets_set_in_a_draft_holds_a_reference_per_item() -> 
         snmp = cast("EdgeSnmp", draft.device_settings.snmp)
         snmp.v2c.community_list = [SECRET, "other"]
     assert draft.state is not None
-    listed = cast("Any", draft.state.documents["deviceSettings"])["snmp"]["snmpv2c"][
-        "communityList"
-    ]
+    (document,) = draft.state.documents["deviceSettings"]
+    listed = cast("Any", document)["snmp"]["snmpv2c"]["communityList"]
     assert [set(item) for item in listed] == [{"_secret"}, {"_secret"}]
     assert SECRET not in repr(draft.state)
     result = await pipeline.save(draft.state)

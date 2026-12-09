@@ -33,7 +33,7 @@ from pyvelo.config.resolvers.edge import EdgeResolver
 from pyvelo.config.resolvers.profile import ProfileResolver
 from pyvelo.config.state import ConfigState
 from pyvelo.core.identity import EdgeName, ProfileName
-from pyvelo.engine.compose import compose_levels
+from pyvelo.engine.compose import compose_held
 from pyvelo.engine.configuration import edge_profile
 from pyvelo.engine.diff import Edit
 from pyvelo.engine.draft import Draft, edit
@@ -233,29 +233,18 @@ class ConfigPipeline:
         """Compose *document* onto module *at*'s document; a refusal raises here."""
         if at not in MODULE_ROOTS:
             raise ValueError(f"{at!r} is not a module a document is applied to")
-        root = schema_of(MODULE_ROOTS[at])
-        held = state.documents.get(at)
+        applied = state.with_document(at, document)
         try:
-            composed = (
-                document
-                if held is None
-                else compose_levels(
-                    root,
-                    (held, document),
-                    ctx=_reading_ctx(state, at),
-                    stored=state.units[at].raw if at in state.units else None,
-                ).document
-            )
+            documents = _composed(applied)
         except DocumentError as error:
             raise PlanRefused([of_error(_unit(at), error)]) from None
-        documents = {**state.documents, at: composed}
         loaded, planned = await self._read(
             state.loaded, documents, in_use="warn", run=self._run(state)
         )
         refused = [f for f in refusals(planned.plan.findings) if f.unit == _unit(at)]
         if refused:
             raise PlanRefused(refused)
-        return state.with_loaded(loaded).with_document(at, composed)
+        return applied.with_loaded(loaded)
 
     def edit(self, state: ConfigState) -> AbstractAsyncContextManager[StateDraft]:
         """A draft over *state*; at its end each changed module is applied."""
@@ -280,7 +269,7 @@ class ConfigPipeline:
     ) -> ConfigurationPlan:
         """The rounds from the state's units to its documents; reads what save reads."""
         _, planned = await self._read(
-            state.loaded, dict(state.documents), in_use=in_use, run=self._run(state)
+            state.loaded, _composed(state), in_use=in_use, run=self._run(state)
         )
         return planned
 
@@ -296,13 +285,13 @@ class ConfigPipeline:
         async def replan() -> ConfigurationPlan:
             fresh = await load_configuration(self._client, state.target)
             _, planned = await self._read(
-                fresh, dict(state.documents), in_use=in_use, run=run
+                fresh, _composed(state), in_use=in_use, run=run
             )
             return planned
 
         run = self._run(state)
         _, planned = await self._read(
-            state.loaded, dict(state.documents), in_use=in_use, run=run
+            state.loaded, _composed(state), in_use=in_use, run=run
         )
         return await send_plan(
             self._client,
@@ -341,3 +330,17 @@ def _reading_ctx(state: ConfigState, at: str) -> Context:
         names=state.names,
         route_services=state.facts,
     )
+
+
+def _composed(state: ConfigState) -> dict[str, Json]:
+    return {
+        module: levels[0]
+        if len(levels) == 1
+        else compose_held(
+            schema_of(MODULE_ROOTS[module]),
+            levels,
+            ctx=_reading_ctx(state, module),
+            stored=state.units[module].raw if module in state.units else None,
+        ).document
+        for module, levels in state.documents.items()
+    }

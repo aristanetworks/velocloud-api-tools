@@ -110,6 +110,7 @@ from pyvelo.engine.schema import (
     node_objects,
     node_variants,
 )
+from pyvelo.engine.secrets import MASK, is_secret
 from pyvelo.engine.text import KeyScalar, key_text
 
 type _Value = Given | Null | Mask | Pin | Fields | Choice | Exact | Items | Entries
@@ -119,6 +120,8 @@ type _Mapping = Fields | Items | Entries | Choice
 type _Held = dict[str, Stated | Chosen | Refused]
 
 type _Renames = dict[Path, dict[str, str]]
+
+_NO_KEYS: frozenset[str] = frozenset()
 
 
 def _object_at(here: Place, p: dict[str, Json], q: dict[str, Json]) -> Place:
@@ -1168,7 +1171,7 @@ def compose(
     ctx: Context = NO_CONTEXT,
     stored: Json | None = None,
 ) -> Json:
-    """*q* over *p*; after a complete *p*, both are read over *stored* or empty."""
+    """*q* over *p*, each secret masked; after a complete *p*, read over *stored*."""
     return compose_levels(root, (p, q), ctx=ctx, stored=stored).document
 
 
@@ -1179,11 +1182,94 @@ def compose_levels(
     ctx: Context = NO_CONTEXT,
     stored: Json | None = None,
 ) -> Composition:
-    """*levels* in order; from the last complete one on, read over *stored* or empty."""
+    """*levels* in order with each secret masked, as a user export states them."""
+    found = compose_held(root, levels, ctx=ctx, stored=stored)
+    return replace(found, document=_masked(root, found.document))
+
+
+def compose_held(
+    root: Object,
+    levels: Sequence[Json],
+    *,
+    ctx: Context = NO_CONTEXT,
+    stored: Json | None = None,
+) -> Composition:
+    """Internal to planning and repairs: *levels* composed with secrets as held."""
     parsed = [parse(root, level, None) for level in levels]
     found, renames = _levels(root, parsed, ctx, {} if stored is None else stored)
     document = copy_json(found)
     return Composition(document, _provenance(root, parsed, document, renames))
+
+
+def _masked(root: Object, document: Json) -> Json:
+    found = parse(root, document, None)
+    body = _masking(found.body, secret=False)
+    return document if body == found.body else unparse(replace(found, body=body))
+
+
+def _masking[S: Statement](
+    statement: S, *, secret: bool, keys: frozenset[str] = _NO_KEYS
+) -> S:
+    match statement:
+        case Given(path=path, value=value) if secret:
+            hidden = _hidden(value)
+            return cast("S", Mask(path) if hidden == MASK else Given(path, hidden))
+        case Pin(value=value):
+            return replace(statement, value=_masking(value, secret=secret))
+        case Choice(readings=readings):
+            keys = frozenset(k for _, r in readings for k in _secret_keys(r))
+            found = tuple(
+                (n, _masking(r, secret=secret, keys=keys)) for n, r in readings
+            )
+            return replace(statement, readings=found)
+        case Fields(stated=stated):
+            done = tuple(_masked_entry(e, keys) for e in stated)
+            return replace(statement, stated=done)
+        case Exact() | Items() | Entries():
+            return cast("S", _masked_items(statement, secret=secret))
+        case _:
+            return statement
+
+
+def _masked_items(
+    statement: Exact | Items | Entries, *, secret: bool
+) -> Exact | Items | Entries:
+    if isinstance(statement, Exact):
+        done = tuple(_masking(item, secret=secret) for item in statement.items)
+        return replace(statement, items=done)
+    listed = tuple(
+        e
+        if isinstance(e, Refused) or e.body is None
+        else replace(e, body=_masking(e.body, secret=secret))
+        for e in statement.entries
+    )
+    return replace(statement, entries=listed)
+
+
+def _masked_entry(
+    entry: Stated | Chosen | Refused, keys: frozenset[str]
+) -> Stated | Chosen | Refused:
+    match entry:
+        case Stated(field=field, value=value):
+            return replace(entry, value=_masking(value, secret=is_secret(field)))
+        case Refused(key=str() as key, source=source) if key in keys:
+            return replace(entry, source=_hidden(source))
+        case _:
+            return entry
+
+
+def _secret_keys(statement: Statement) -> Iterator[str]:
+    """The keys a variant's reading states as secrets, which another may refuse."""
+    if isinstance(statement, Fields):
+        for entry in statement.stated:
+            if isinstance(entry, Stated) and is_secret(entry.field):
+                yield entry.key
+
+
+def _hidden(value: Json) -> Json:
+    if is_list(value):
+        return [_hidden(item) for item in value]
+    return MASK if isinstance(value, str) and value not in ("", MASK) else value
 
 
 def _provenance(

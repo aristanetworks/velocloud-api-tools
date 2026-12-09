@@ -117,10 +117,13 @@ def change_body(module: str) -> Document:
 
 
 async def applied(
-    pipeline: ConfigPipeline, state: ConfigState, documents: Mapping[str, Json]
+    pipeline: ConfigPipeline,
+    state: ConfigState,
+    documents: Mapping[str, tuple[Json, ...]],
 ) -> ConfigState:
-    for module, document in documents.items():
-        state = await pipeline.apply(state, document, at=module)
+    for module, levels in documents.items():
+        for document in levels:
+            state = await pipeline.apply(state, document, at=module)
     return state
 
 
@@ -143,7 +146,10 @@ async def saved(
 
 
 async def settled(
-    pipeline: ConfigPipeline, load: Loader, documents: Mapping[str, Json], label: str
+    pipeline: ConfigPipeline,
+    load: Loader,
+    documents: Mapping[str, tuple[Json, ...]],
+    label: str,
 ) -> None:
     state = await applied(pipeline, await load(), documents)
     check(
@@ -161,7 +167,7 @@ async def step(
 ) -> None:
     state = await pipeline.apply(await load(), cast("Json", document), at=module)
     _ = await saved(pipeline, state, label)
-    await settled(pipeline, load, {module: cast("Json", document)}, label)
+    await settled(pipeline, load, {module: (cast("Json", document),)}, label)
 
 
 async def rule_cycle(
@@ -183,7 +189,7 @@ async def rule_cycle(
         state = await pipeline.apply(await load(), renamed, at=module)
         _ = await saved(pipeline, state, f"{label} rename")
         was = cast("Json", doc({second: {"_was": [first]}}))
-        await settled(pipeline, load, {module: was}, f"{label} rename")
+        await settled(pipeline, load, {module: (was,)}, f"{label} rename")
         last = second
     await step(pipeline, load, module, doc({last: {"_op": "delete"}}), label)
 
@@ -258,7 +264,7 @@ async def test_l1_the_edges_firewall_module_deleted_is_inserted_again(
             "L1 insert: the plan does not insert the firewall module",
         )
         _ = await saved(pipeline, state, "L1 insert")
-        await settled(pipeline, load, {"firewall": exported}, "L1 insert")
+        await settled(pipeline, load, {"firewall": (exported,)}, "L1 insert")
 
 
 @pytest.mark.live_write
@@ -366,7 +372,7 @@ async def test_l5_an_ipv6_destination_in_another_form_plans_nothing_after_save(
             "L5: the first plan is not one write",
         )
         _ = await saved(pipeline, state, "L5")
-        await settled(pipeline, load, {"firewall": document}, "L5")
+        await settled(pipeline, load, {"firewall": (document,)}, "L5")
 
 
 def guest_of(state: ConfigState) -> str | None:
@@ -469,5 +475,5 @@ async def test_l6_l7_a_hub_added_to_a_segment_and_removed_again(
                 capsys, f"{label} findings: {sorted({f.rule for f in result.findings})}"
             )
             await settled(
-                pipeline, load, {"deviceSettings": cast("Json", document)}, label
+                pipeline, load, {"deviceSettings": (cast("Json", document),)}, label
             )

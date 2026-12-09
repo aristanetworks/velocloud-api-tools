@@ -5,8 +5,9 @@ from typing import cast
 
 from pyvelo.engine import choices, layers
 from pyvelo.engine.annotations import NewItemId
+from pyvelo.engine.compose import compose_held
 from pyvelo.engine.diff import Edit, Move, diff
-from pyvelo.engine.document import Context, DocumentError, compose, target
+from pyvelo.engine.document import Context, DocumentError, target
 from pyvelo.engine.json import Absent, Json, is_dict, is_list
 from pyvelo.engine.pairing import alt_of, key_of
 from pyvelo.engine.paths import AtStep, Path
@@ -173,7 +174,7 @@ def _cause(
 
 def judged(root: Object, ctx: Context, s: Json, p: Json, q: Json) -> str:
     try:
-        composed = compose(root, p, q, ctx=ctx, stored=s)
+        composed = compose_held(root, (p, q), ctx=ctx, stored=s).document
     except DocumentError as error:
         return f"composition refused: {error.rule}"
     in_turn = _read(root, ctx, s, p, q)

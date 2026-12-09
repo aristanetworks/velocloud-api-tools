@@ -17,7 +17,7 @@ from pyvelo.engine.schema import MODULE_ROOTS
 from pyvelo.engine.secrets import HeldSecrets
 from pyvelo.engine.views import view
 
-_NO_DOCUMENTS: Mapping[str, Json] = MappingProxyType({})
+_NO_DOCUMENTS: Mapping[str, tuple[Json, ...]] = MappingProxyType({})
 
 
 @dataclass(frozen=True)
@@ -31,7 +31,7 @@ class ConfigState:
     configuration_id: int
     names: ResolverRegistry
     roles: Mapping[RoleKey, Json] | None = None
-    documents: Mapping[str, Json] = _NO_DOCUMENTS
+    documents: Mapping[str, tuple[Json, ...]] = _NO_DOCUMENTS
     secrets: HeldSecrets = field(default_factory=HeldSecrets)
     objects: StoredRows | None = None
 
@@ -91,8 +91,9 @@ class ConfigState:
         )
 
     def with_document(self, module: str, document: Json) -> "ConfigState":
-        """The state with *document* as *module*'s applied document."""
-        return replace(self, documents={**self.documents, module: document})
+        """The state with *document* applied to *module* after its earlier documents."""
+        held = self.documents.get(module, ())
+        return replace(self, documents={**self.documents, module: (*held, document)})
 
     def without_document(self, module: str) -> "ConfigState":
         """The state with no document applied to *module*."""

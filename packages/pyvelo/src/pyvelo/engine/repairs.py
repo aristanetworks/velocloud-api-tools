@@ -8,7 +8,7 @@ from importlib.resources import files
 from typing import Final, Literal, cast, final
 
 from pyvelo.engine import choices, layers
-from pyvelo.engine.compose import compose
+from pyvelo.engine.compose import compose_held
 from pyvelo.engine.diff import Remove, diff
 from pyvelo.engine.document import target
 from pyvelo.engine.grammar import pinned
@@ -1134,7 +1134,9 @@ def repair_document(
     while len(fixes) > 1:
         pairs = range(0, len(fixes) - 1, 2)
         paired = [
-            compose(root, fixes[i], fixes[i + 1], ctx=held, stored=stored)
+            compose_held(
+                root, (fixes[i], fixes[i + 1]), ctx=held, stored=stored
+            ).document
             for i in pairs
         ]
         fixes = [*paired, *fixes[len(paired) * 2 :]]

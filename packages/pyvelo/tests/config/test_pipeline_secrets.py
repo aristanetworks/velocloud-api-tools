@@ -1,10 +1,16 @@
 import sys
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Final, cast
 
 from engine_save_support import world
 from pyvelo.config import ConfigPipeline
 from pyvelo.config.providers import CommandProvider
+from pyvelo.engine.compose import compose_levels
 from pyvelo.engine.contracts import ModuleStep
+from pyvelo.engine.document import Context, compose
+from pyvelo.engine.export import named
+from pyvelo.engine.places import Scope
+from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from pyvelo.engine.secrets import MASK
 from pyvelo.testing import MockVcoClient
 from refs_helpers import AUTH, CONFIG, DS_ID
@@ -16,6 +22,7 @@ if TYPE_CHECKING:
 STORED: Final = "st0red-community"
 NEW: Final = "n3w-community"
 UPDATE: Final = "configuration/updateConfigurationModule"
+DEVICE_SETTINGS: Final = "deviceSettings"
 
 
 def with_snmp(client: MockVcoClient) -> MockVcoClient:
@@ -183,3 +190,42 @@ async def test_a_replan_after_the_vco_changed_is_counted_in_the_one_run() -> Non
     assert [s["community"] for s in snmp_sent(client)] == ["pw"]
     assert provider.asked == ["k"]
     assert (result.secrets.asks, result.secrets.decrypts) == (1, 1)
+
+
+OLD_LISTED: Final = "{ENCRYPTED}old-listed"
+NEW_ENCRYPTED: Final = "{ENCRYPTED}new-community"
+
+
+async def test_two_applies_hold_the_levels_as_stated_and_plan_the_new_secret() -> None:
+    client = with_snmp(world())
+    snmp = client.store.rows[DS_ID]["data"]["snmp"]["snmpv2c"]
+    snmp["community"] = "{ENCRYPTED}old-community"
+    snmp["communityList"] = [OLD_LISTED]
+    for model in client.store.rows[DS_ID]["data"]["models"].values():
+        for interface in model["lan"]["interfaces"]:
+            if interface.get("passphrase"):
+                interface["passphrase"] = "{ENCRYPTED}wlan"
+    pipeline = ConfigPipeline(client)
+    loaded = await pipeline.load_profile(CONFIG)
+    root = schema_of(MODULE_ROOTS[DEVICE_SETTINGS])
+    scope = Scope("profile", DEVICE_SETTINGS)
+    exported = named(root, loaded.units[DEVICE_SETTINGS].raw, scope)
+    stated: Json = {"snmp": {"snmpv2c": {"community": NEW_ENCRYPTED}}}
+    state = await pipeline.apply(loaded, exported, at=DEVICE_SETTINGS)
+    state = await pipeline.apply(state, stated, at=DEVICE_SETTINGS)
+    assert state.documents == {DEVICE_SETTINGS: (exported, stated)}
+    assert "{ENCRYPTED}" not in repr(replace(state, documents={}))
+    ctx, raw = Context(scope), loaded.units[DEVICE_SETTINGS].raw
+    composed = compose_levels(root, (exported, stated), ctx=ctx, stored=raw)
+    assert "{ENCRYPTED}" not in repr(composed.document)
+    assert "{ENCRYPTED}" not in repr(
+        compose(root, exported, stated, ctx=ctx, stored=raw)
+    )
+    (step,) = [
+        s
+        for each in (await pipeline.plan(state)).plan.rounds
+        for s in each
+        if isinstance(s, ModuleStep) and s.module == DEVICE_SETTINGS
+    ]
+    sent = cast("Any", step.data)["snmp"]["snmpv2c"]
+    assert (sent["community"], sent["communityList"]) == (NEW_ENCRYPTED, [OLD_LISTED])
