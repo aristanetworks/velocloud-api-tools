@@ -24,6 +24,7 @@ from pyvelo.core import Default as DisplayDefault
 from pyvelo.core.layers import Edge
 from pyvelo.engine.annotations import (
     AlsoChanges,
+    CopiedToEdge,
     Default,
     Equivalent,
     Flag,
@@ -134,6 +135,10 @@ def _layered(**fields: object) -> type[Layered[Edge]]:
                 ],
             },
             r"group 'g' needs one anchor",
+        ),
+        (
+            {"x": Annotated[int, CopiedToEdge()]},
+            r"_Declared\.x: CopiedToEdge on a field that is not profile_only",
         ),
         (
             {"x": Annotated[int, Member("g", anchor=True)]},

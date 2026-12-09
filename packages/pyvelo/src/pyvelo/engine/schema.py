@@ -116,6 +116,7 @@ from pyvelo.engine.annotations import (
     AlsoChanges,
     Annotation,
     Check,
+    CopiedToEdge,
     Default,
     DerivedFrom,
     FixedList,
@@ -906,6 +907,12 @@ def _check_derived(
             raise SchemaError(f"{where}: DerivedFrom names no field of it: {unknown}")
 
 
+def _check_copied(where: str, found: tuple[Annotation, ...]) -> None:
+    copied = any(isinstance(a, CopiedToEdge) for a in found)
+    if copied and Layering("profile_only") not in found:
+        raise SchemaError(f"{where}: CopiedToEdge on a field that is not profile_only")
+
+
 def _overlap(a: Default, b: Default) -> bool:
     return a.layers is None or b.layers is None or bool(set(a.layers) & set(b.layers))
 
@@ -956,6 +963,7 @@ def _annotations(
     if any(isinstance(m, LayerFlag) for m in written):
         out.append(NoDefault())
     _check_derived(cls, where, tuple(out))
+    _check_copied(where, tuple(out))
     return tuple(out)
 
 
