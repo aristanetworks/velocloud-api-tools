@@ -400,25 +400,32 @@ class RoutedInterfaceBase(VcoModel):
     edge_to_edge_encryption: bool = True
 
 
+_ADDRESS = ("cidrIp", "cidrPrefix", "netmask", "gateway")
+_V4_ADDRESS = tuple(f"addressing.{slot}" for slot in _ADDRESS)
+_V4_CREDENTIALS = ("addressing.username", "addressing.password")
+_V6_ADDRESS = tuple(f"v6Detail.addressing.{slot}" for slot in _ADDRESS)
+
 RoutedParentFlag = Annotated[
     bool,
     NoneIsFalse,
     rules.Layering("edge_only"),
     rules.LayerFlag(
         shown=True,
-        keep=(
-            "addressing.cidrIp",
-            "addressing.cidrPrefix",
-            "addressing.netmask",
-            "addressing.gateway",
-            "addressing.username",
-            "addressing.password",
-            "dhcpServer",
-            "v6Detail.addressing.cidrIp",
-            "v6Detail.addressing.cidrPrefix",
-            "v6Detail.addressing.netmask",
-            "v6Detail.addressing.gateway",
-            "v6Detail.dhcpServer",
+        keep_by=(
+            rules.KeepBy(
+                at="addressing.type",
+                clears=(*_V4_ADDRESS, *_V4_CREDENTIALS),
+                kinds=(
+                    ("STATIC", (*_V4_ADDRESS, "dhcpServer")),
+                    ("PPPOE", _V4_CREDENTIALS),
+                ),
+            ),
+            rules.KeepBy(
+                at="v6Detail.addressing.type",
+                clears=_V6_ADDRESS,
+                kinds=(("STATIC", (*_V6_ADDRESS, "v6Detail.dhcpServer")),),
+                within="v6Detail",
+            ),
         ),
     ),
 ]

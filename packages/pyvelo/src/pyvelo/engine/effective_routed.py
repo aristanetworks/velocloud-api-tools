@@ -1,7 +1,6 @@
-from collections.abc import Mapping
-
 from pyvelo.client.models.configuration.device_settings import families
 from pyvelo.engine import layers
+from pyvelo.engine.annotations import KeepBy
 from pyvelo.engine.effective_base import Here, item_object, selected, without
 from pyvelo.engine.inventory import MODELS
 from pyvelo.engine.json import (
@@ -17,16 +16,9 @@ from pyvelo.engine.json import (
 from pyvelo.engine.schema import Keyed, List, Node, Object, node_objects
 
 _OVERRIDE = "override"
-_ADDRESSING = "addressing"
-_DHCP = "dhcpServer"
-_STATIC = "STATIC"
 SUBS = "subinterfaces"
 _SUB_KEY = "subinterfaceId"
 V6 = "v6Detail"
-_V4_SLOTS = ("cidrPrefix", "cidrIp", "netmask", "gateway", "username", "password")
-_V4_STATIC = ("netmask", "cidrIp", "cidrPrefix", "gateway")
-_V6_SLOTS = ("cidrPrefix", "cidrIp", "netmask", "gateway")
-_PPPOE = ("username", "password")
 
 
 def _key_wire(node: List) -> str | None:
@@ -48,35 +40,41 @@ def _first(pool: list[Json], key: str, item: dict[str, Json]) -> Value:
     )
 
 
-def _address(
-    ran: dict[str, Json],
-    mine: dict[str, Json],
-    slots: tuple[str, ...],
-    kinds: Mapping[str, tuple[str, ...]],
-) -> None:
-    held, own = ran.get(_ADDRESSING), mine.get(_ADDRESSING)
-    if not is_dict(held):
+def _holder(value: Json, dotted: str) -> tuple[dict[str, Json], str] | None:
+    *steps, last = dotted.split(".")
+    for step in steps:
+        value = value.get(step) if is_dict(value) else None
+    return (value, last) if is_dict(value) else None
+
+
+def _completed(table: KeepBy, ran: dict[str, Json], mine: dict[str, Json]) -> None:
+    if table.within is not None and not (
+        is_dict(mine.get(table.within)) and is_dict(ran.get(table.within))
+    ):
         return
-    for slot in slots:
-        held[slot] = None
-    kind = held.get("type")
-    taken = kinds.get(kind) if isinstance(kind, str) else None
-    for slot in taken or ():
-        if is_dict(own) and slot in own:
-            held[slot] = copy_json(own[slot])
-    if kind == _STATIC:
-        _ = ran.pop(_DHCP, None)
-        if _DHCP in mine:
-            ran[_DHCP] = copy_json(mine[_DHCP])
+    if _holder(ran, table.at) is None:
+        return
+    taken = layers.chosen_keep(table, ran)
+    for dotted in (*table.clears, *taken):
+        found = _holder(ran, dotted)
+        if found is not None:
+            held, last = found
+            _ = held.pop(last, None)
+            if dotted in table.clears:
+                held[last] = None
+    for dotted in taken:
+        own = layers.wire_value(mine, dotted)
+        found = _holder(ran, dotted)
+        if found is not None and not isinstance(own, Absent):
+            held, last = found
+            held[last] = copy_json(own)
 
 
 def _parent(node: List, mine: dict[str, Json], theirs: dict[str, Json]) -> Json:
     ran = copy_json(theirs)
-    _address(ran, mine, _V4_SLOTS, {_STATIC: _V4_STATIC, "PPPOE": _PPPOE})
-    own, held = mine.get(V6), ran.get(V6)
-    if is_dict(own) and is_dict(held):
-        _address(held, own, _V6_SLOTS, {_STATIC: _V6_SLOTS})
     obj = item_object(node, theirs)
+    for table in () if obj is None else layers.keep_tables(obj):
+        _completed(table, ran, mine)
     field = None if obj is None else obj.by_key(SUBS)
     subs = None if field is None else field.node
     own, held = mine.get(SUBS), theirs.get(SUBS)

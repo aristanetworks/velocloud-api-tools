@@ -374,7 +374,9 @@ type _Selector = tuple[Json, tuple[str, ...], dict[str, Json], dict[str, Json]]
 
 
 def _selector_stored(*, flag: bool, layer: _Layer = "edge") -> dict[str, _Selector]:
-    ge = _routed(layer, addressing={"cidrIp": "10.0.0.1"}, override=flag)
+    ge = _routed(
+        layer, addressing={"type": "STATIC", "cidrIp": "10.0.0.1"}, override=flag
+    )
     sub = _sub(override=flag)
     auth: Json = {
         "ref": "deviceSettings:authentication",

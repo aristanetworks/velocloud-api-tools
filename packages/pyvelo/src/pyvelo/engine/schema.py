@@ -969,7 +969,7 @@ def _check_defaults(where: str, written: list[Annotation]) -> None:
     flags = [m for m in written if isinstance(m, LayerFlag)]
     if defaults and flags:
         raise SchemaError(f"{where}: Default on a LayerFlag field")
-    if any(f.keep and f.inherits for f in flags):
+    if any((f.keep or f.keep_by) and f.inherits for f in flags):
         raise SchemaError(f"{where}: LayerFlag with both keep and inherits")
     for n, first in enumerate(defaults):
         if any(_overlap(first, other) for other in defaults[n + 1 :]):

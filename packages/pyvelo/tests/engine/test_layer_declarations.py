@@ -19,6 +19,7 @@ from pyvelo.engine.annotations import (
     Equivalent,
     Flag,
     Json,
+    KeepBy,
     LayerFlag,
     Layering,
     LayerName,
@@ -36,19 +37,29 @@ ON_EDGE: tuple[LayerName, ...] = ("edge", "composed")
 ON_PROFILE: tuple[LayerName, ...] = ("profile", "composed")
 ON_EVERY: tuple[LayerName, ...] = ("profile", "edge", "composed")
 
-PARENT_KEEP = (
+V4_ADDRESS = (
     "addressing.cidrIp",
     "addressing.cidrPrefix",
     "addressing.netmask",
     "addressing.gateway",
-    "addressing.username",
-    "addressing.password",
-    "dhcpServer",
-    "v6Detail.addressing.cidrIp",
-    "v6Detail.addressing.cidrPrefix",
-    "v6Detail.addressing.netmask",
-    "v6Detail.addressing.gateway",
-    "v6Detail.dhcpServer",
+)
+V4_CREDENTIALS = ("addressing.username", "addressing.password")
+V6_ADDRESS = tuple(f"v6Detail.{path}" for path in V4_ADDRESS)
+PARENT_KEEP_BY = (
+    KeepBy(
+        at="addressing.type",
+        clears=(*V4_ADDRESS, *V4_CREDENTIALS),
+        kinds=(
+            ("STATIC", (*V4_ADDRESS, "dhcpServer")),
+            ("PPPOE", V4_CREDENTIALS),
+        ),
+    ),
+    KeepBy(
+        at="v6Detail.addressing.type",
+        clears=V6_ADDRESS,
+        kinds=(("STATIC", (*V6_ADDRESS, "v6Detail.dhcpServer")),),
+        within="v6Detail",
+    ),
 )
 SUBINTERFACE_INHERITS = (
     "trusted",
@@ -240,7 +251,7 @@ def _routed(table: Table) -> None:
     for name in ROUTED_PARENTS:
         table[f"routed_interface.{name}", "override"] = [
             EDGE_ONLY,
-            *_selector(keep=PARENT_KEEP),
+            LayerFlag(shown=True, keep_by=PARENT_KEEP_BY),
         ]
         table[f"routed_interface.{name}", "dhcp_server"] = [
             _default(V4_DHCP_EDGE, ON_EDGE)

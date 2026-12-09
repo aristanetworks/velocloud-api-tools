@@ -147,9 +147,20 @@ class Flag:
 
 
 @dataclass(frozen=True, slots=True)
+class KeepBy:
+    """Paths an inheriting item keeps, chosen by its profile copy's value at *at*."""
+
+    at: str
+    clears: tuple[str, ...]
+    kinds: tuple[tuple[str, tuple[str, ...]], ...]
+    within: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class LayerFlag:
     shown: bool
     keep: tuple[str, ...] = ()
+    keep_by: tuple[KeepBy, ...] = ()
     inherits: tuple[str, ...] | None = None
     drop_without: str | None = None
     inherit_form: tuple[str, ...] | None = None

@@ -273,20 +273,21 @@ def _judged_items_changed(
     return False
 
 
-def changed(
+def changed(  # noqa: PLR0913 (the place and profile copy are optional)
     obj: Object,
     before: Value,
     after: dict[str, Json],
     scope: Scope,
     *,
     place: Place | None = None,
+    by: Value = ABSENT,
 ) -> bool:
     """Whether *after* differs from *before* outside the flags and kept paths."""
     here = root_place(obj) if place is None else place
     held = before if is_dict(before) else {}
     return any(
         _judged_changed(here, judged, held, after, scope)
-        for judged in layers.judged_fields(obj)
+        for judged in layers.judged_fields(obj, by)
     )
 
 
@@ -306,6 +307,7 @@ def turn_on_flags(  # noqa: PLR0913 (the place and base are optional)
     *,
     place: Place | None = None,
     base: Value = None,
+    by: Value = ABSENT,
 ) -> dict[str, Json]:
     """*after* with its flags on when an edge document creates or changes it."""
     flags = layers.flag_fields(obj)
@@ -314,7 +316,7 @@ def turn_on_flags(  # noqa: PLR0913 (the place and base are optional)
     compared = before if base is None else base
     if (
         is_dict(before)
-        and not changed(obj, compared, after, scope, place=place)
+        and not changed(obj, compared, after, scope, place=place, by=by)
         and not _made_local(obj, before, after)
     ):
         return after
@@ -971,7 +973,9 @@ class Reader:
         reach = choices.reach(place, self.scope, fields, within.held)
         self.as_stored.update(reach.places, reach.fills, reach.emptied)
         if place.path.steps:
-            self.as_stored.update(export.profile_taken(place, within.held, self.scope))
+            self.as_stored.update(
+                export.profile_taken(place, within.held, self.scope, by=within.profile)
+            )
         flags = {
             *export.derived_flags(place, obj, self.scope),
             *(f.wire for f in layers.flag_fields(obj)),
@@ -1329,16 +1333,24 @@ class Reader:
                 **result,
             }
         runs = self.runs_with(place, obj, base, profile)
-        turned = turn_on_flags(obj, base, result, self.scope, place=place, base=runs)
+        turned = turn_on_flags(
+            obj, base, result, self.scope, place=place, base=runs, by=profile
+        )
         if turned is not result and runs is not None and _states_off(flags, stated):
-            turned = turn_on_flags(obj, base, result, self.scope, place=place)
+            turned = turn_on_flags(
+                obj, base, result, self.scope, place=place, by=profile
+            )
         if (
             turned is result
             and place.field is None
             and is_dict(base)
             and layers.inherits_item(obj, result)
         ):
-            kept = result if runs is None else layers.item_runs_with(obj, result, base)
+            kept = (
+                result
+                if runs is None
+                else layers.item_runs_with(obj, result, base, by=profile)
+            )
             unset = {f.wire for f in flags if f.wire not in base}
             return {
                 k: v

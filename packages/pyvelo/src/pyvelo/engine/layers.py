@@ -5,6 +5,7 @@ from typing import Literal, NamedTuple, cast
 from pyvelo.engine.annotations import (
     CopiedToEdge,
     Flag,
+    KeepBy,
     LayerFlag,
     Layering,
     LayerKind,
@@ -85,8 +86,33 @@ def is_selector(field: Field) -> bool:
     return found is not None and found.shown
 
 
-def kept_paths(obj: Object) -> tuple[str, ...]:
-    return tuple(path for _, flag in _layer_flags(obj) for path in flag.keep)
+def keep_tables(obj: Object) -> tuple[KeepBy, ...]:
+    return tuple(table for _, flag in _layer_flags(obj) for table in flag.keep_by)
+
+
+def wire_value(value: Value, dotted: str) -> Value:
+    for step in dotted.split("."):
+        value = value.get(step, ABSENT) if is_dict(value) else ABSENT
+    return value
+
+
+def chosen_keep(table: KeepBy, by: Value) -> tuple[str, ...]:
+    """The paths *table* keeps for the profile copy *by*; all kinds when it has none."""
+    kind = wire_value(by, table.at)
+    if not isinstance(kind, str):
+        return tuple(path for _, paths in table.kinds for path in paths)
+    return next((paths for name, paths in table.kinds if name == kind), ())
+
+
+def kept_paths(obj: Object, by: Value = ABSENT) -> tuple[str, ...]:
+    return tuple(
+        path
+        for _, flag in _layer_flags(obj)
+        for path in (
+            *flag.keep,
+            *(p for table in flag.keep_by for p in chosen_keep(table, by)),
+        )
+    )
 
 
 def inherit_form(obj: Object) -> tuple[Field, tuple[str, ...]] | None:
@@ -148,9 +174,9 @@ def judged_below(
     return tuple(found)
 
 
-def judged_fields(obj: Object) -> tuple[Judged, ...]:
-    """The fields whose change turns the flags of *obj* on."""
-    found = judged_below(obj, kept_paths(obj), inherited_paths(obj))
+def judged_fields(obj: Object, by: Value = ABSENT) -> tuple[Judged, ...]:
+    """The fields whose change turns the flags of *obj* on, its profile copy *by*."""
+    found = judged_below(obj, kept_paths(obj, by), inherited_paths(obj))
     if not any(flag.shown for _, flag in _layer_flags(obj)):
         return found
     return tuple(j for j in found if kind(j.field) != "edge_only")
@@ -512,18 +538,21 @@ def _taken(
 
 
 def taken_from_profile(
-    place: Place, item: dict[str, Json], scope: Scope
+    place: Place, item: dict[str, Json], scope: Scope, *, by: Value = ABSENT
 ) -> tuple[Path, ...]:
-    """The paths an inheriting object takes from its profile copy."""
+    """The paths an inheriting object takes from its profile copy *by*."""
     obj = cast("Object", place.node)
-    return tuple(_taken(place, item, judged_fields(obj), scope))
+    return tuple(_taken(place, item, judged_fields(obj, by), scope))
 
 
-def item_runs_with(obj: Object, edge_item: Json, profile_item: Json) -> Json:
+def item_runs_with(
+    obj: Object, edge_item: Json, profile_item: Json, *, by: Value = ABSENT
+) -> Json:
     """The profile's item with what the edge keeps laid over it."""
     if not is_dict(edge_item) or not is_dict(profile_item):
         return copy_json(edge_item)
-    return _laid(edge_item, profile_item, judged_fields(obj))
+    chooser = profile_item if isinstance(by, Absent) else by
+    return _laid(edge_item, profile_item, judged_fields(obj, chooser))
 
 
 def _filter_list(
@@ -604,7 +633,7 @@ def _with_kept(
     obj = None if chosen is None else chosen.node
     if not isinstance(obj, Object) or not is_dict(edge):
         return out
-    for path in kept_paths(obj):
+    for path in kept_paths(obj, profile):
         _lay_kept(place, out, edge, tuple(path.split(".")), kept)
     return out
 

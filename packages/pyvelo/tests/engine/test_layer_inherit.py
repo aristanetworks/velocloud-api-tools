@@ -447,6 +447,124 @@ def test_restating_what_a_routed_parent_stores_is_no_change() -> None:
     assert edits == ()
 
 
+STALE_STATIC: Final = _ge(
+    override=False,
+    addressing={
+        "type": "STATIC",
+        "cidrIp": "10.0.0.1",
+        "cidrPrefix": 24,
+        "username": "u",
+        "password": "p",
+    },
+    dhcpServer={"enabled": True},
+)
+
+
+def _typed(kind: str, **more: Json) -> dict[str, Json]:
+    return _ge(override=False, addressing={"type": kind, "cidrIp": None}, **more)
+
+
+@pytest.mark.parametrize(
+    ("kind", "kept"),
+    [
+        ("DHCP", {"type": "DHCP", "cidrIp": None}),
+        ("PPPOE", {"type": "PPPOE", "cidrIp": None, "username": "u", "password": "p"}),
+        ("STATIC", {"type": "STATIC", "cidrIp": "10.0.0.1", "cidrPrefix": 24}),
+    ],
+)
+def test_an_inherited_routed_parent_keeps_what_its_profile_addressing_type_completes(
+    kind: str, kept: Json
+) -> None:
+    runs = layers.item_runs_with(GE, STALE_STATIC, _typed(kind))
+    assert is_dict(runs)
+    assert runs["addressing"] == kept
+    assert ("dhcpServer" in runs) is (kind == "STATIC")
+
+
+def test_an_inherited_v6_static_routed_parent_keeps_its_v6_address_and_server() -> None:
+    v6: Json = {
+        "addressing": {"type": "STATIC", "cidrIp": "fd00::1", "cidrPrefix": 64},
+        "dhcpServer": {"enabled": True},
+    }
+    stored = {**STALE_STATIC, "v6Detail": v6}
+    static = _typed("DHCP", v6Detail={"addressing": {"type": "STATIC"}})
+    dhcp = _typed("DHCP", v6Detail={"addressing": {"type": "DHCPv6"}})
+    runs, other = (layers.item_runs_with(GE, stored, p) for p in (static, dhcp))
+    assert is_dict(runs)
+    assert is_dict(other)
+    assert runs["v6Detail"] == v6
+    assert other["v6Detail"] == {"addressing": {"type": "DHCPv6"}}
+
+
+def test_a_take_over_of_a_dhcp_routed_parent_seeds_no_stale_address_or_server() -> None:
+    _, saved = _read(
+        _ds(routedInterfaces=[STALE_STATIC]),
+        {"routedInterfaces": {"GE3": {"override": True}}},
+        _ds(routedInterfaces=[_typed("DHCP")]),
+    )
+    assert is_dict(saved)
+    (item,) = cast("list[dict[str, Json]]", saved["routedInterfaces"])
+    assert item["addressing"] == {"type": "DHCP", "cidrIp": None}
+    assert "dhcpServer" not in item
+
+
+def test_a_dhcp_server_on_an_inherited_dhcp_routed_parent_takes_it_over() -> None:
+    edits, _ = _read(
+        _ds(routedInterfaces=[_typed("DHCP")]),
+        {"routedInterfaces": {"GE3": {"dhcpServer": {"enabled": True}}}},
+        _ds(routedInterfaces=[_typed("DHCP")]),
+    )
+    assert _sets(edits)[_routed_at("override")] is True
+
+
+def test_an_inherited_dhcp_routed_parent_exports_no_stale_address() -> None:
+    profile = _ds(routedInterfaces=[_typed("DHCP")])
+    stored = _ds(routedInterfaces=[STALE_STATIC])
+    exported = named(DS, stored, EDGE, profile=profile)
+    assert is_dict(exported)
+    assert exported["routed_interfaces"] == [{"name": "GE3", "override": False}]
+
+
+def test_an_export_without_a_profile_keeps_by_the_edge_rows_own_addressing_type() -> (
+    None
+):
+    dhcp: Json = {**STALE_STATIC, "addressing": {"type": "DHCP", "cidrIp": "10.0.0.1"}}
+    exported = named(DS, _ds(routedInterfaces=[dhcp]), EDGE)
+    assert is_dict(exported)
+    assert exported["routed_interfaces"] == [{"name": "GE3", "override": False}]
+
+
+def test_an_export_without_a_profile_or_type_states_every_kept_value() -> None:
+    stored = _ds(
+        routedInterfaces=[{"name": "GE3", "dhcpServer": {"staticReserved": 0}}]
+    )
+    exported = named(DS, stored, EDGE)
+    assert is_dict(exported)
+    (row,) = cast("list[dict[str, Json]]", exported["routed_interfaces"])
+    assert "dhcp_server" in row
+    reading = read_document(DS, exported, stored, ctx=Context(EDGE))
+    assert plan_edits(DS, stored, reading, EDGE) == ()
+
+
+def test_the_effective_routed_parent_completes_by_the_profiles_addressing_type() -> (
+    None
+):
+    profile = _ds(routedInterfaces=[_typed("PPPOE")])
+    ran = effective(DS, _ds(routedInterfaces=[STALE_STATIC]), profile, None).value
+    assert is_dict(ran)
+    (item,) = cast("list[dict[str, Json]]", ran["routedInterfaces"])
+    assert item["addressing"] == {
+        "type": "PPPOE",
+        "cidrIp": None,
+        "cidrPrefix": None,
+        "netmask": None,
+        "gateway": None,
+        "username": "u",
+        "password": "p",
+    }
+    assert "dhcpServer" not in item
+
+
 REPRODUCED: Final = [
     {k: v for k, v in RUNS_GE.items() if k != "override"},
     STORED_GE,
@@ -1679,7 +1797,14 @@ CELL_STORED: Final = _ds(
     ]
 )
 CELL_PROFILE: Final = _ds(
-    routedInterfaces=[{"name": "CELL1", "segmentId": -1, "override": False}]
+    routedInterfaces=[
+        {
+            "name": "CELL1",
+            "segmentId": -1,
+            "override": False,
+            "addressing": {"type": "PPPOE"},
+        }
+    ]
 )
 
 
