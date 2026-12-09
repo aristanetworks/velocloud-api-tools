@@ -2676,3 +2676,17 @@ def test_a_new_item_reads_the_markers_of_a_stated_section_as_when_left_out() -> 
         }
     }
     _composed_reads_as_in_turn(DS, Scope("profile", "deviceSettings"), {}, p, q)
+
+
+def test_a_whole_restatement_states_no_record_id_a_level_left_to_a_default() -> None:
+    s: Json = {"segments": [{"segment": {"segmentId": 0, "name": "Global Segment"}}]}
+    p: Json = {"_form": "complete", "segments": [{"segment": {"name": "Ab93"}}]}
+    q: Json = {"segments": {"Ab93": {"_op": "replace"}}}
+    _composed_reads_as_in_turn(QOS, PROFILE_QOS, s, p, q)
+    composed = compose_held(QOS, (p, q), ctx=Context(PROFILE_QOS), stored=s).document
+    segments = cast("dict[str, list[dict[str, Json]]]", composed)["segments"]
+    assert segments[0]["segment"] == {
+        "name": "Ab93",
+        "type_": "REGULAR",
+        "segment_logical_id": None,
+    }

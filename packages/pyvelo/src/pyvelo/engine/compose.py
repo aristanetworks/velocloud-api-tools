@@ -37,11 +37,13 @@ from pyvelo.engine.normalize import (
     own_order,
 )
 from pyvelo.engine.pairing import (
+    alt_attr,
     alt_of,
     holding,
     key_fields,
     key_of,
     pair_document,
+    read_attr,
     select_all,
 )
 from pyvelo.engine.parsed import (
@@ -1022,9 +1024,14 @@ def _levels(
             if _left_out_absent(root, value, moved := _moved(path, renames), ctx.scope)
         )
     )
+    stated = frozenset(
+        _moved(path, renames)
+        for level in levels[last:]
+        for path in _places(level.body, Path())
+    )
     document = named(
         root,
-        value,
+        _unfilled(root_place(root), value, stored, _Filled(stated, renames, ctx.scope)),
         ctx.scope,
         names=ctx.names,
         internal=Internal(exact | changed),
@@ -1277,6 +1284,85 @@ def _unminted(place: Place, value: Json, minted: Sequence[Json]) -> Json:
         at = cast("Place", chosen)
         return {k: _unminted(entry_place(at, k), v, minted) for k, v in value.items()}
     return value
+
+
+@dataclass(frozen=True, slots=True)
+class _Filled:
+    stated: frozenset[Path]
+    renames: _Renames
+    scope: Scope
+
+
+def _unfilled(place: Place, value: Json, stored: Json, filled: _Filled) -> Json:
+    """*value* without the record IDs no level states and the start does not hold."""
+    chosen = place_variant(place, value)
+    node = None if chosen is None else chosen.node
+    if isinstance(node, Object) and is_dict(value):
+        held = stored if is_dict(stored) else {}
+        return {
+            key: _unfilled(child, value[key], held.get(key), filled)
+            for key, child in object_children(cast("Place", chosen), value)
+        }
+    if isinstance(node, List) and is_list(value):
+        at = cast("Place", chosen)
+        return [
+            _unfilled_item(at, j, item, stored, filled) for j, item in enumerate(value)
+        ]
+    if isinstance(node, Map) and is_dict(value):
+        at = cast("Place", chosen)
+        held = stored if is_dict(stored) else {}
+        return {
+            k: _unfilled(entry_place(at, k), v, held.get(k), filled)
+            for k, v in value.items()
+        }
+    return value
+
+
+def _unfilled_item(
+    at: Place, j: int, item: Json, stored: Json, filled: _Filled
+) -> Json:
+    scope = filled.scope
+    key = key_of(at, item, scope)
+    here = item_place(at, AtStep(j) if key is None else ItemStep(key))
+    former = None if key is None else key_text(key)
+    former = filled.renames.get(at.path, {}).get(former or "", former)
+    was = next(
+        (
+            held
+            for held in (stored if is_list(stored) else [])
+            if former is not None
+            and (found := key_of(at, held, scope)) is not None
+            and key_text(found) == former
+        ),
+        None,
+    )
+    out = _unfilled(here, item, was, filled)
+    dotted = alt_attr(at, item, scope)
+    found = None if dotted is None else read_attr(here, item, dotted)
+    if (
+        dotted is None
+        or found is None
+        or found[0].path in filled.stated
+        or (was is not None and alt_of(at, was, scope) == alt_of(at, item, scope))
+    ):
+        return out
+    return _without(here, out, dotted.split("."))
+
+
+def _without(place: Place, value: Json, attrs: Sequence[str]) -> Json:
+    chosen = place_variant(place, value)
+    if chosen is None or not isinstance(chosen.node, Object) or not is_dict(value):
+        return value
+    field = chosen.node.by_attr(attrs[0])
+    if field is None:
+        return value
+    key = field.held_key(value) or field.wire
+    if key not in value:
+        return value
+    if len(attrs) == 1:
+        return {k: v for k, v in value.items() if k != key}
+    below = _without(field_place(chosen, field), value[key], attrs[1:])
+    return {**value, key: below}
 
 
 def _read_level(
