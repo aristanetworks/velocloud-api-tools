@@ -72,6 +72,7 @@ from .strategies import (
     patches,
     reachable_edits,
     strip_secrets,
+    takes_over_without_a_profile,
 )
 from .test_ds_rules import _ds, _seg  # pyright: ignore[reportPrivateUsage]
 from .test_target_lists import body, names_of, rule
@@ -1197,6 +1198,45 @@ _OFF_BESIDE_LATER: list[tuple[Json, Json]] = [
 ]
 
 
+_GLOBAL_LOGICAL_ID = "00000000-0000-4000-8000-000000000001"
+_COMPLETE_TAKE_OVER: Pair = (
+    FIREWALL,
+    Context(EDGE_FW),
+    {
+        "inbound": [],
+        "inboundV6": [],
+        "segments": [
+            {
+                "segment": {
+                    "segmentId": 0,
+                    "name": "Global Segment",
+                    "type": "REGULAR",
+                    "segmentLogicalId": _GLOBAL_LOGICAL_ID,
+                },
+                "firewall_logging_enabled": None,
+                "outbound": [],
+            }
+        ],
+    },
+    (
+        {
+            "_form": "complete",
+            "segments": [
+                {
+                    "segment": {
+                        "name": "Global Segment",
+                        "segment_logical_id": _GLOBAL_LOGICAL_ID,
+                    }
+                }
+            ],
+            "atp_enabled": True,
+        },
+        {"segments": {'"Global Segment"': {"segment": {"type": "CDE"}}}},
+        {"segments": {'"Global Segment"': {"segment": {"type": "REGULAR"}}}},
+    ),
+)
+
+
 def _off_beside_pinned[F: Callable[..., None]](test: F) -> F:
     root = schema_of(DeviceSettingsData)
     for layer, s in _OFF_BESIDE_STORED:
@@ -1207,6 +1247,7 @@ def _off_beside_pinned[F: Callable[..., None]](test: F) -> F:
 
 
 @_off_beside_pinned
+@example(case=_COMPLETE_TAKE_OVER)
 @example(
     case=(
         QOS,
@@ -1239,13 +1280,33 @@ def test_c8a_both_bracketings_read_alike_and_refuse_alike(case: Pair) -> None:
         return
     if isinstance(left, DocumentError) or isinstance(right, DocumentError):
         refused = left if isinstance(left, DocumentError) else right
+        answered = right if isinstance(left, DocumentError) else left
         judged()
         assert isinstance(refused, DocumentError)
+        assert not isinstance(answered, DocumentError)
+        if takes_over_without_a_profile(root, refused, ctx.scope):
+            reading = _refusal_on_reading(root, ctx, answered, s)
+            assert reading is not None
+            assert takes_over_without_a_profile(root, reading, ctx.scope), reading
+            _bracketings(
+                ctx.scope, "one refused composing, one reading: profile_needed"
+            )
+            return
         assert refused.rule == "compose", refused
         _bracketings(ctx.scope, "one refused: compose")
         return
     _bracketings(ctx.scope, "both answered")
     _alike(root, ctx, s, left, right)
+
+
+def _refusal_on_reading(
+    root: Object, ctx: Context, doc: Json, s: Json
+) -> DocumentError | None:
+    try:
+        _ = read_document(root, doc, s, ctx=ctx)
+    except DocumentError as error:
+        return error
+    return None
 
 
 def _bracketings(scope: Scope, outcome: str) -> None:
@@ -1418,7 +1479,7 @@ _FW_PROFILE: Json = {
     "statefulFirewallSettings": {},
     "statefulFirewallSettingsV6": {},
 }
-_CDE_LOGICAL_ID = "5f9474bd-85db-46e5-81af-4131d4bc5f6f"
+_CDE_LOGICAL_ID = "00000000-0000-4000-8000-0000000000a1"
 _CDE_SEGMENTS: Json = [
     {
         "segment": {
@@ -2252,7 +2313,7 @@ def test_c8b_a_value_a_later_level_sets_inside_a_list_item_holds() -> None:
 
 
 def test_c8b_a_later_level_replacing_a_stored_segment_row_holds() -> None:
-    logical = "5f9474bd-85db-46e5-81af-4131d4bc5f6f"
+    logical = "00000000-0000-4000-8000-0000000000a1"
     descriptor: Json = {
         "segmentId": 0,
         "name": "Global Segment",
