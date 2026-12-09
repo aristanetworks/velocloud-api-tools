@@ -354,6 +354,11 @@ class SegmentStaticGroup(VcoModel):
     rp_address: str
 
 
+def _vco_default(number: int) -> rules.Equivalent:
+    """A stored null, the UI's form of the VCO default, and *number* are one value."""
+    return rules.Equivalent(f"_null_is_{number}", lambda v: None if v == number else v)
+
+
 class MulticastRp(VcoModel):
     type_: Annotated[Literal["STATIC"], Alias("type")] = "STATIC"
     static_groups: Annotated[
@@ -376,8 +381,8 @@ class SegmentMulticast(VcoModel):
         default_factory=MulticastRp
     )
     pim_on_wan_overlay: PimOnWanOverlay = Field(default_factory=PimOnWanOverlay)
-    pim_keep_alive_timer_seconds: int | None = None
-    pim_prune_interval_seconds: int | None = None
+    pim_keep_alive_timer_seconds: Annotated[int | None, _vco_default(210)] = None
+    pim_prune_interval_seconds: Annotated[int | None, _vco_default(5)] = None
     igmp_host_query_interval_seconds: int | None = None
     igmp_max_query_response: int | None = None
     override: Annotated[bool, MARKER] = True

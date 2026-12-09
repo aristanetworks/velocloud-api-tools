@@ -16,6 +16,7 @@ from pyvelo.engine.json import (
 )
 from pyvelo.engine.names import NameLookup, name_of, names_of
 from pyvelo.engine.normalize import (
+    canon,
     holds_default,
     identity_id_field,
     is_new_item_id,
@@ -238,7 +239,16 @@ def _reads_the_same(
                 holds_default(child, stored, scope)
             )
         return found.kind != "absent" and field.node is chosen.node and shown == {}
-    return found.kind == "value" and same_json(stored, found.value)
+    if found.kind != "value" or isinstance(stored, Absent):
+        return False
+    return _same_scalar(child, stored, found.value, scope)
+
+
+def _same_scalar(place: Place, stored: Json, fell: Json, scope: Scope) -> bool:
+    """Whether *stored* reads as *fell*: scalars in canon form, lists as held."""
+    if is_list(stored):
+        return same_json(stored, fell)
+    return same_json(canon(place, stored, scope), canon(place, fell, scope))
 
 
 def _named_list(

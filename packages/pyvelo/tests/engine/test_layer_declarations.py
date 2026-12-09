@@ -343,6 +343,12 @@ INHERITING_SEGMENT = (
 
 
 def _segment(table: Table) -> None:
+    table["segment.SegmentMulticast", "pim_keep_alive_timer_seconds"] = [
+        Equivalent("_null_is_210", str)
+    ]
+    table["segment.SegmentMulticast", "pim_prune_interval_seconds"] = [
+        Equivalent("_null_is_5", str)
+    ]
     for name in SEGMENT_MARKERS:
         table[f"segment.{name}", "override"] = _marker()
     table["segment.SegmentEdgeDirect", "override"] = [
