@@ -187,13 +187,24 @@ def _at(value: Json, path: Path) -> Json:
 
 @pytest.mark.parametrize(("area", "other"), [(34, "0.0.0.7"), ("0.0.0.34", 7)])
 @pytest.mark.parametrize("place", range(5))
-def test_an_area_id_is_held_in_the_form_stated(
+def test_an_area_id_is_held_in_the_form_stated_over_a_different_stored_area(
     place: int, area: Json, other: Json
 ) -> None:
     stating = _stating(area)[place]
-    for stored in (_held(stating.scope, area), _held(stating.scope, other)):
-        written = target(DEVICE, stating.document, stored, ctx=Context(stating.scope))
-        assert _at(written, stating.path) == stating.written
+    stored = _held(stating.scope, other)
+    written = target(DEVICE, stating.document, stored, ctx=Context(stating.scope))
+    assert _at(written, stating.path) == stating.written
+
+
+@pytest.mark.parametrize("area", [34, "0.0.0.34"])
+@pytest.mark.parametrize("place", range(5))
+def test_an_area_id_stated_equal_to_the_stored_area_keeps_the_stored_form(
+    place: int, area: Json
+) -> None:
+    stating = _stating(area)[place]
+    stored = _held(stating.scope, area)
+    written = target(DEVICE, stating.document, stored, ctx=Context(stating.scope))
+    assert _at(written, stating.path) == _at(stored, stating.path)
 
 
 @pytest.mark.parametrize("stored", [34, 7])
