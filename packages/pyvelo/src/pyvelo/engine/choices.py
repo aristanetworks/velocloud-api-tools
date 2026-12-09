@@ -1209,7 +1209,7 @@ def expand(  # noqa: PLR0913, PLR0917 (the place, the choices, the document, wha
         if pick is None:
             continue
         expanding.checked(pick)
-        same = not restate and same_json(now.get(option.name, ABSENT), pick.stated)
+        same = not restate and _keeps(now, option.name, pick.stated)
         found = expanding.picked_row(pick, resolve, same=same)
         if found is None:
             continue
@@ -1565,15 +1565,66 @@ def _needed_fields(
     return tuple(keeps)
 
 
-def exported(place: Place, scope: Scope | None, stored: Value) -> Giving:
+def exported(
+    place: Place, scope: Scope | None, stored: Value, start: Value | None = None
+) -> Giving:
     obj = cast("Object", place.node)
+    found = held(place, scope, stored)
+    if start is not None:
+        found = {
+            name: value
+            for name, value in found.items()
+            if _reads_back(place, scope, (start, stored), name, value)
+        }
     return _giving(
         place,
         scope,
         stored,
-        ({}, held(place, scope, stored)),
+        ({}, found),
         lambda steps, fill: _is(held_at(obj, stored, steps), fill),
     )
+
+
+def _keeps(now: Mapping[str, Json], name: str, stated: Json) -> bool:
+    """Whether a stated choice keeps the stored item: it holds a form of the choice."""
+    return same_json(now.get(name, ABSENT), stated)
+
+
+def _reads_back(
+    place: Place,
+    scope: Scope | None,
+    items: tuple[Value, Value],
+    name: str,
+    value: Json,
+) -> bool:
+    """Whether a held choice, read over the start, gives what the item leaves out."""
+    start, item = items
+    table = cast("Table", _table(place, scope))
+    option = cast("Option", table.spelled(name))
+    look = _Look(place, scope or Scope())
+    keeps = _keeps(held(place, scope, start), name, value)
+    if not keeps and not same_json(
+        held(place, scope, item, older=False).get(name, ABSENT), value
+    ):
+        return False
+    family = _family(look, table, item)
+    if keeps and any(
+        not _same_at(look.at(start, steps), look.at(item, steps))
+        for steps in _set_steps(option, value, family)
+    ):
+        return False
+    return all(
+        not _is(held_at(look.obj, item, steps), fill)
+        or _is(held_at(look.obj, start, steps), fill)
+        or (not keeps and _gone(held_at(look.obj, start, steps)))
+        for steps, fill in _leaves(_fills(option, value))
+    )
+
+
+def _same_at(one: Value, other: Value) -> bool:
+    if isinstance(one, Absent) or isinstance(other, Absent):
+        return isinstance(one, Absent) and isinstance(other, Absent)
+    return same_json(one, other)
 
 
 def written(place: Place, scope: Scope | None, before: Value, after: Json) -> Giving:

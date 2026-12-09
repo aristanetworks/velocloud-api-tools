@@ -28,6 +28,7 @@ from pyvelo.engine.normalize import (
 from pyvelo.engine.pairing import (
     ListKeys,
     key_fields,
+    pair_document,
     read_attr,
 )
 from pyvelo.engine.paths import (
@@ -195,6 +196,7 @@ def _named_item(  # noqa: PLR0913 (the list, the item, the walk and its profile 
     held: _Held,
     *,
     profile: Value,
+    start: Value | None = None,
 ) -> Json:
     kept, left = held
     scope = walk.scope
@@ -208,7 +210,12 @@ def _named_item(  # noqa: PLR0913 (the list, the item, the walk and its profile 
         else _taken(place, at, item, scope, profile)
     )
     return _named(
-        at, item, walk, (kept | _key_paths(place, at.path), left | taken), ABSENT
+        at,
+        item,
+        walk,
+        (kept | _key_paths(place, at.path), left | taken),
+        ABSENT,
+        start=start,
     )
 
 
@@ -296,6 +303,7 @@ class _Within:
     value: dict[str, Json]
     template: Value
     profile: Value = ABSENT
+    start: Value | None = None
 
 
 def _reads_the_same(
@@ -335,12 +343,14 @@ def _same_scalar(place: Place, stored: Json, fell: Json, scope: Scope) -> bool:
     return same_json(canon(place, stored, scope), canon(place, fell, scope))
 
 
-def _named_list(
+def _named_list(  # noqa: PLR0913 (the list, the walk and what lies beside it)
     place: Place,
     value: list[Json],
     walk: _Walk,
     held: _Held,
     profile: Value,
+    *,
+    start: Value | None,
 ) -> list[Json]:
     scope = walk.scope
     kept, outside = held
@@ -375,13 +385,35 @@ def _named_list(
             if p.steps[index] in where
         )
         walk = replace(walk, whole=walk.whole | moved)
+    starts = _item_starts(place, value, start, scope)
     shown: list[Json] = []
     for index, item in enumerate(value):
         step = AtStep(index) if keys is None else keys.step(value, index)
         left = frozenset(omissions.get(step, ()))
         theirs = layers.counterpart(place, profile, step, item, scope)
-        shown.append(_named_item(place, step, item, walk, (kept, left), profile=theirs))
+        shown.append(
+            _named_item(
+                place,
+                step,
+                item,
+                walk,
+                (kept, left),
+                profile=theirs,
+                start=None if starts is None else starts.get(index, ABSENT),
+            )
+        )
     return shown
+
+
+def _item_starts(
+    place: Place, value: list[Json], start: Value | None, scope: Scope
+) -> dict[int, Json] | None:
+    """The start each item is read over, paired as reading pairs them."""
+    if start is None:
+        return None
+    if not is_list(start):
+        return {}
+    return {j: start[i] for i, j in pair_document(place, start, value, scope).pairs}
 
 
 def _named_object(within: _Within, walk: _Walk, held: _Held) -> Json:
@@ -404,7 +436,7 @@ def _named_object(within: _Within, walk: _Walk, held: _Held) -> Json:
         else None
     )
     flags = {f.wire for f in layers.flag_fields(node)} - {plain}
-    giving = choices.exported(place, scope, value)
+    giving = choices.exported(place, scope, value, within.start)
     kept |= _step_paths(place, giving.keeps)
     left = outside | left_out(place, giving) | taken_section_paths(place, value, scope)
     above = _prefixes(left)
@@ -440,7 +472,13 @@ def _named_object(within: _Within, walk: _Walk, held: _Held) -> Json:
             shown = document_form(
                 child.field,
                 _named(
-                    child, value[key], below_walk, (kept, left), below, profile=theirs
+                    child,
+                    value[key],
+                    below_walk,
+                    (kept, left),
+                    below,
+                    profile=theirs,
+                    start=_below_start(within.start, child.field),
                 ),
             )
             if (child.path in above and shown == {}) or (
@@ -492,6 +530,7 @@ def _named(  # noqa: PLR0913 (the place, its value, the walk and what lies besid
     template: Value,
     *,
     profile: Value = ABSENT,
+    start: Value | None = None,
 ) -> Json:
     kept, outside = held
     chosen = place_variant(place, value)
@@ -499,13 +538,20 @@ def _named(  # noqa: PLR0913 (the place, its value, the walk and what lies besid
         return copy_json(value)
     node = chosen.node
     if isinstance(node, Object) and is_dict(value):
-        within = _Within(chosen, node, value, template, profile)
+        within = _Within(chosen, node, value, template, profile, start)
         return _named_object(within, walk, held)
     if isinstance(node, List) and is_list(value):
-        return _named_list(chosen, value, walk, held, profile)
+        return _named_list(chosen, value, walk, held, profile, start=start)
     if isinstance(node, Tuple) and is_list(value):
         return [
-            _named(tuple_place(chosen, index), item, walk, (kept, outside), ABSENT)
+            _named(
+                tuple_place(chosen, index),
+                item,
+                walk,
+                (kept, outside),
+                ABSENT,
+                start=_at_start(start, index),
+            )
             if index < len(node.items)
             else copy_json(item)
             for index, item in enumerate(value)
@@ -521,10 +567,29 @@ def _named(  # noqa: PLR0913 (the place, its value, the walk and what lies besid
                 profile=layers.counterpart(
                     chosen, profile, EntryStep(key), None, walk.scope
                 ),
+                start=_entry_start(start, key),
             )
             for key, item in value.items()
         }
     return _scalar(chosen, value, walk.names)
+
+
+def _below_start(start: Value | None, field: Field) -> Value | None:
+    if start is None:
+        return None
+    return field.held_value(start) if is_dict(start) else ABSENT
+
+
+def _at_start(start: Value | None, index: int) -> Value | None:
+    if start is None:
+        return None
+    return start[index] if is_list(start) and index < len(start) else ABSENT
+
+
+def _entry_start(start: Value | None, key: str) -> Value | None:
+    if start is None:
+        return None
+    return start.get(key, ABSENT) if is_dict(start) else ABSENT
 
 
 @dataclass(frozen=True, slots=True)
@@ -534,7 +599,7 @@ class Internal:
     whole: frozenset[Path]
 
 
-def named(  # noqa: PLR0913 (the value, its scope and three optional readings)
+def named(  # noqa: PLR0913 (the value, its scope and four optional readings)
     root: Object,
     value: Json,
     scope: Scope,
@@ -542,8 +607,9 @@ def named(  # noqa: PLR0913 (the value, its scope and three optional readings)
     names: NameLookup | None = None,
     internal: Internal | None = None,
     profile: Value = ABSENT,
+    start: Json | None = None,
 ) -> Json:
-    """*value* as a complete document stating only what its fallbacks do not give."""
+    """*value* as a complete document read over *start*, by default over itself."""
     rows = with_row_values(root, value, {}, None, scope.layer)
     body = _named(
         root_place(root),
@@ -554,5 +620,8 @@ def named(  # noqa: PLR0913 (the value, its scope and three optional readings)
         (frozenset(), frozenset()),
         ABSENT,
         profile=profile,
+        start=None
+        if start is None
+        else with_row_values(root, start, {}, None, scope.layer),
     )
     return {"_form": "complete", **body} if is_dict(body) else body

@@ -1017,6 +1017,7 @@ def _levels(
         names=ctx.names,
         internal=Internal(exact | changed),
         profile=ctx.profile,
+        start=stored,
     )
     if not renames and not exact:
         return document, renames

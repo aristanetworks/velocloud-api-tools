@@ -1999,6 +1999,38 @@ def test_a_later_field_under_an_older_form_choice_reads_as_in_turn_per_start() -
     assert differing != ()
 
 
+@pytest.mark.parametrize(
+    ("stored_form", "later"),
+    [
+        (("gateway", "gateway", "gateway"), ("edge2DataCenterRouteAction", "auto")),
+        (("gateway", "auto", "gateway"), ("edge2DataCenterRouteAction", "gateway")),
+        (("gateway", "gateway", "gateway"), ("edge2EdgeRouteAction", "auto")),
+    ],
+)
+def test_a_later_level_moving_an_older_form_to_another_holds_over_stored(
+    stored_form: tuple[str, str, str], later: tuple[str, str]
+) -> None:
+    s = qos(older_untagged(PROFILE_QOS, stored_form, ABSENT))
+    p: Json = named(QOS, s, PROFILE_QOS)
+    (added,) = cast("list[dict[str, Json]]", rules_of(p))
+    action, policy = later
+    q: Json = {
+        "segments": {
+            '"Global Segment"': {
+                "rules": {
+                    str(added["name"]): {"action": {action: {"routePolicy": policy}}}
+                }
+            }
+        }
+    }
+    ctx = Context(PROFILE_QOS)
+    composed = compose_held(QOS, (p, q), ctx=ctx, stored=s).document
+    t = _read_in(PROFILE_QOS, composed, s)
+    assert c8b_changes(QOS, ctx, q, t) == ()
+    in_turn = _read_in(PROFILE_QOS, q, _read_in(PROFILE_QOS, p, s))
+    assert diff(QOS, t, in_turn, PROFILE_QOS) == ()
+
+
 def test_a_composition_after_a_complete_level_reads_a_replaced_item_as_in_turn() -> (
     None
 ):

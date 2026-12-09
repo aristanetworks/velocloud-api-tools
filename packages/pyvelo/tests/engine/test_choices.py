@@ -628,6 +628,30 @@ def test_an_older_multipath_rule_with_no_outer_tag_exports_multipath(
 
 
 @pytest.mark.parametrize("scope", SCOPES)
+@pytest.mark.parametrize(
+    ("layout_of", "start_of"),
+    [
+        (OLDER_MULTIPATH[0], OLDER_MULTIPATH[1]),
+        (OLDER_MULTIPATH[1], OLDER_MULTIPATH[0]),
+        (OLDER_MULTIPATH[0], None),
+    ],
+)
+def test_an_older_multipath_rule_over_a_start_it_does_not_keep_exports_fields(
+    scope: Scope,
+    layout_of: tuple[str, str, str],
+    start_of: tuple[str, str, str] | None,
+) -> None:
+    held = qos(older_untagged(scope, layout_of, ABSENT))
+    start = {} if start_of is None else qos(older_untagged(scope, start_of, ABSENT))
+    doc = named(QOS, held, scope, start=start)
+    (shown,) = rules_of(doc)
+    assert is_dict(shown)
+    assert "network_service" not in shown
+    reading = read_document(QOS, doc, start, ctx=Context(scope))
+    assert policies(rules_of(reading.value)[0]) == policies(rules_of(held)[0])
+
+
+@pytest.mark.parametrize("scope", SCOPES)
 @pytest.mark.parametrize("layout_of", OLDER_MULTIPATH)
 @pytest.mark.parametrize("tag", [ABSENT, None])
 def test_multipath_on_an_older_rule_with_no_outer_tag_is_no_change(
@@ -1174,7 +1198,9 @@ def test_k2_fails_for_an_export_that_never_states_conditional_backhaul(
     monkeypatch.setattr(
         choices,
         "exported",
-        lambda place, scope, value: without_backhaul(original(place, scope, value)),
+        lambda place, scope, value, start=None: without_backhaul(
+            original(place, scope, value, start)
+        ),
     )
     assert k2_disagreements(scope, held) == [
         ("conditional_backhaul", "true", False, True)
