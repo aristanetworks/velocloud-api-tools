@@ -1,5 +1,5 @@
 from collections.abc import Callable, Iterator
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from pyvelo.engine import layers
@@ -62,16 +62,15 @@ def _nest(path: tuple[str, ...], value: Json) -> Json:
 def _inheriting(named: Field, stored: dict[str, Any], path: tuple[str, ...]) -> Json:
     *above, last = path
     holder = _at(stored, tuple(above)) if above else stored
-    if holder is None:
-        return stored
-    section = holder.get(last, ABSENT)
+    section = ABSENT if holder is None else holder.get(last, ABSENT)
     key = layers.flag_key(named)
-    if layers.runs_local(named, section):
+    if holder is not None and layers.runs_local(named, section):
         if key is None or layers.inherit_removes(named):
             del holder[last]
         else:
-            holder[last] = {**section, key: False}
-    assert not layers.runs_local(named, holder.get(last, ABSENT))
+            holder[last] = {**cast("dict[str, Json]", section), key: False}
+        section = holder.get(last, ABSENT)
+    assert not layers.runs_local(named, section)
     return stored
 
 

@@ -1878,6 +1878,24 @@ def test_a_composition_reads_alike_over_empty_or_stored_when_a_level_renames() -
     _alike(FIREWALL, ctx, s, over_empty, over_stored)
 
 
+def test_a_composition_states_a_changed_value_of_a_renamed_item_under_its_new_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[frozenset[Path]] = []
+
+    def spy(*args: Any, **kwargs: Any) -> Json:
+        seen.append(kwargs["internal"].whole)
+        return named(*args, **kwargs)
+
+    monkeypatch.setattr("pyvelo.engine.compose.named", spy)
+    s = qos(rule("Web", ruleLogicalId="web-id"))
+    p: Json = {"_form": "complete", **_dict(nest(RULES, [rule("Web")]))}
+    q = nest(RULES, {"Web": {"name": "Mail"}})
+    compose_held(QOS, (p, q), ctx=Context(PROFILE_QOS), stored=s)
+    renamed = RULES.child(ItemStep("Mail")).child(FieldStep("name"))
+    assert renamed in seen[-1]
+
+
 def test_a_composition_names_the_level_that_last_stated_each_place() -> None:
     ctx = Context(EDGE_FW, profile=_FW_PROFILE)
     p: Json = {"_form": "complete", "segments": _CDE_SEGMENTS}

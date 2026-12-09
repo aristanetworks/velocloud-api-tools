@@ -1001,7 +1001,7 @@ def _levels(
         for path in _exact_places(level.body, Path())
     )
     changed = frozenset(
-        e.path
+        _moved(e.path, renames)
         for e in diff(root, stored, value, ctx.scope)
         if isinstance(e, Set) and _leaf(e.after)
     )
