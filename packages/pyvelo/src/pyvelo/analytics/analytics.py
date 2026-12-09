@@ -37,7 +37,12 @@ from pyvelo.analytics._health import (
 from pyvelo.analytics._health import (
     get_edge_health_series as _health_series,
 )
-from pyvelo.analytics._helpers import get_field, items_to_frame
+from pyvelo.analytics._helpers import (
+    camel_to_snake,
+    get_field,
+    items_to_frame,
+    metric_columns,
+)
 from pyvelo.analytics._inventory import (
     EDGE_FIELDS,
     LINK_EDGE_FIELDS,
@@ -90,6 +95,7 @@ from pyvelo.client.schemas.link_quality import (
     LinkQualityData,
 )
 from pyvelo.client.schemas.metrics import (
+    EdgeLinkMetricsItem,
     EnterpriseFlowMetricsFilter,
     GetEdgeLinkMetrics,
     GetEdgeLinkSeries,
@@ -123,6 +129,13 @@ if typing.TYPE_CHECKING:
     from pyvelo.client.enums.edge import EdgeServiceState, EdgeState, HaState
     from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.core import ApiInterval
+
+
+_LINK_DEFAULT = [
+    metric
+    for metric in LinkMetric
+    if camel_to_snake(metric.value) in EdgeLinkMetricsItem.model_fields
+]
 
 
 class Analytics:
@@ -166,7 +179,8 @@ class Analytics:
         *filter_values* narrows the groups to those named: applications, devices,
         categories, destinations or segments, by the grouping. The VCO's last "other"
         entry, which totals the groups past *limit*, is dropped; an empty VCO result
-        gives an empty frame. With APP_LINK the VCO takes no *limit*, *sort* or
+        gives an empty frame. The columns are *metrics*, else every metric of the
+        grouping. With APP_LINK the VCO takes no *limit*, *sort* or
         *filter_values*; they are refused.
         """
         return await _flow_metrics(
@@ -245,16 +259,7 @@ class Analytics:
             sort=sort or MISSING,
             metrics=metrics or MISSING,
         )
-        cols = [
-            "name",
-            "packets_rx",
-            "packets_tx",
-            "total_packets",
-            "bytes_rx",
-            "bytes_tx",
-            "total_bytes",
-            "flow_count",
-        ]
+        cols = ["name", *metric_columns(metrics or list(DestMetric))]
         try:
             result = await self._client.get_enterprise_flow_metrics(request)
         except VcoEmptyResultError:
@@ -275,7 +280,7 @@ class Analytics:
         sort: LinkMetric | None = None,
         links: list[int] | None = None,
     ) -> MetricFrame:
-        """An edge's traffic totals over *interval*, one row per WAN link."""
+        """An edge's link totals over *interval*, one row per WAN link."""
         request = GetEdgeLinkMetrics(
             edge_id=edge_id,
             interval=interval,
@@ -289,17 +294,7 @@ class Analytics:
         )
         result = await self._client.get_edge_link_metrics(request)
         return items_to_frame(
-            result,
-            [
-                "link_id",
-                "name",
-                "bytes_rx",
-                "bytes_tx",
-                "total_bytes",
-                "packets_rx",
-                "packets_tx",
-                "total_packets",
-            ],
+            result, ["link_id", "name", *metric_columns(metrics or _LINK_DEFAULT)]
         )
 
     async def get_edge_link_series(  # noqa: PLR0913 (existing: split it when it next changes)
@@ -657,7 +652,7 @@ class Analytics:
         *,
         metrics: list[StatusMetric] | None = None,
     ) -> MetricFrame:
-        """An edge's status metrics over *interval*: CPU, memory, flows, tunnels."""
+        """An edge's status metrics over *interval*; *metrics* picks the columns."""
         return await _health_metrics(
             self._client,
             edge_id,
@@ -673,7 +668,7 @@ class Analytics:
         *,
         metrics: list[StatusMetric] | None = None,
     ) -> MetricFrame:
-        """An edge's status series over *interval*, one row per sample."""
+        """An edge's status series over *interval*; *metrics* picks the columns."""
         return await _health_series(
             self._client,
             edge_id,

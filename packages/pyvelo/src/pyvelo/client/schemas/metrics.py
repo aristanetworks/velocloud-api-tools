@@ -338,6 +338,14 @@ class EdgeStatusMetricsResult(VcoModel):
     memory_pct: dict[str, float] | MISSING = MISSING
     flow_count: dict[str, float] | MISSING = MISSING
     handoff_queue_drops: dict[str, float] | MISSING = MISSING
+    tunnel_count_v6: dict[str, float] | MISSING = MISSING
+    cpu_core_temp: dict[str, float] | MISSING = MISSING
+    route_count: dict[str, float] | MISSING = MISSING
+    route_count_v6: dict[str, float] | MISSING = MISSING
+    nat_count: dict[str, float] | MISSING = MISSING
+    flow_util_pct: dict[str, float] | MISSING = MISSING
+    tunnel_util_pct: dict[str, float] | MISSING = MISSING
+    total: int | MISSING = MISSING
 
 
 # ---------------------------------------------------------------------------

@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
 _items_to_frame = cast(
-    "Callable[[Sequence[EdgeAppMetricsItem]], MetricFrame]",
+    "Callable[[Sequence[EdgeAppMetricsItem], list[str]], MetricFrame]",
     _flow._items_to_frame,  # pyright: ignore[reportPrivateUsage]  # the private builder is tested directly
 )
 
@@ -360,7 +360,7 @@ class TestOtherBucketFiltering:
             EdgeAppMetricsItem(name="other", bytes_rx=50, bytes_tx=75),
             EdgeAppMetricsItem(name="mail", bytes_rx=10, bytes_tx=20),
         ]
-        frame = _items_to_frame(items)
+        frame = _items_to_frame(items, ["name", "bytes_rx", "bytes_tx"])
         assert [r["name"] for r in frame] == ["chat", "other", "mail"]
 
     def test_denormalize_timeseries_drops_last_other(self) -> None:
