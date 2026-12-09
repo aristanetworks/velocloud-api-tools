@@ -42,7 +42,9 @@ def _typical() -> tuple[Raw, Raw]:
     block = profile["models"][MODEL]
     edge["lan"]["interfaces"] = copy.deepcopy(block["lan"]["interfaces"])
     network = copy.deepcopy(edge["lan"]["networks"][0])
-    edge["lan"]["networks"].append({**network, "name": "v3952", "vlanId": 3952})
+    edge["lan"]["networks"].append(
+        {**network, "name": "v3952", "vlanId": 3952, "interfaces": []}
+    )
     ge4 = next(r for r in edge["routedInterfaces"] if r["name"] == "GE4")
     ge4["override"] = True
     ge4["subinterfaces"] = [
