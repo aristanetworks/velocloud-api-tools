@@ -1322,3 +1322,30 @@ def test_a_new_edge_networks_derived_markers_read_alike_in_any_form(wire: str) -
         _new_network_marker(EDGE_DS, plain, wire, complete=True),
     ]
     assert found == [False, False, False]
+
+
+def _replaced_network(ospf: dict[str, Json], stored_ospf: dict[str, Json]) -> Json:
+    stored: Json = {
+        "lan": {"networks": [{"name": "a", "vlanId": 3, "ospf": stored_ospf}]}
+    }
+    doc: Json = {
+        "lan": {
+            "networks": {
+                "3": {"_op": "replace", "name": "a", "vlan_id": 3, "ospf": ospf}
+            }
+        }
+    }
+    scope = Scope(layer="profile", module="deviceSettings")
+    read = read_document(DS, doc, stored, ctx=Context(scope)).value
+    return _held(read, ("lan", "networks", 0, "ospf"))
+
+
+def test_a_replace_restating_a_stored_network_adds_no_marker() -> None:
+    stored_ospf: dict[str, Json] = {"enabled": False}
+    assert _replaced_network({"enabled": False}, stored_ospf) == stored_ospf
+
+
+def test_a_replace_changing_a_field_keeps_the_stored_markers() -> None:
+    stored_ospf: dict[str, Json] = {"enabled": False, "override": False}
+    read = _replaced_network({"enabled": True}, stored_ospf)
+    assert read == {"enabled": True, "override": False}
