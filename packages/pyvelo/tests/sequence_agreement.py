@@ -173,7 +173,7 @@ def _cause(
 
 def judged(root: Object, ctx: Context, s: Json, p: Json, q: Json) -> str:
     try:
-        composed = compose(root, p, q, ctx=ctx)
+        composed = compose(root, p, q, ctx=ctx, stored=s)
     except DocumentError as error:
         return f"composition refused: {error.rule}"
     in_turn = _read(root, ctx, s, p, q)

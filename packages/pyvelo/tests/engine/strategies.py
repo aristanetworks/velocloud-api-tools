@@ -1711,7 +1711,7 @@ def three_way_cases(
         before = draw(patches(root, s, scope, complete=complete))
         applied = _stored_read(root, ctx, target(root, before, s, ctx=ctx))
         patch = draw(patches(root, applied, scope, complete=complete))
-        composed = compose(root, before, patch, ctx=ctx)
+        composed = compose(root, before, patch, ctx=ctx, stored=s)
     except DocumentError as error:
         event(f"case refused: {error.rule}")
         return reject()

@@ -1006,10 +1006,16 @@ def _read_level(
     return value
 
 
-def compose(root: Object, p: Json, q: Json, *, ctx: Context = NO_CONTEXT) -> Json:
-    """*q* over *p*; after a complete *p*, both are read over an empty configuration."""
-    levels = (parse(root, p, None), parse(root, q, None))
-    return copy_json(_levels(root, levels, ctx, {}))
+def compose(
+    root: Object,
+    p: Json,
+    q: Json,
+    *,
+    ctx: Context = NO_CONTEXT,
+    stored: Json | None = None,
+) -> Json:
+    """*q* over *p*; after a complete *p*, both are read over *stored* or empty."""
+    return compose_levels(root, (p, q), ctx=ctx, stored=stored).document
 
 
 def compose_levels(

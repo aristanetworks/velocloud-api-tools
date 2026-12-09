@@ -784,9 +784,7 @@ def side_by_side(draw: st.DrawFn) -> Case:
     return root, scope, s, (first, second)
 
 
-def _composed(
-    root: Object, p: Json, q: Json, ctx: Context, s: Json = None
-) -> Json | None:
+def _composed(root: Object, p: Json, q: Json, ctx: Context, s: Json) -> Json | None:
     try:
         found = compose_levels(root, (p, q), ctx=ctx, stored=s).document
     except DocumentError as error:
@@ -1178,8 +1176,16 @@ def _off_beside_pinned[F: Callable[..., None]](test: F) -> F:
 @given(triples())
 def test_c8a_both_bracketings_read_alike_and_refuse_alike(case: Pair) -> None:
     root, ctx, s, (p, q, r) = case
-    left = _bracketed(lambda: compose(root, compose(root, p, q, ctx=ctx), r, ctx=ctx))
-    right = _bracketed(lambda: compose(root, p, compose(root, q, r, ctx=ctx), ctx=ctx))
+    left = _bracketed(
+        lambda: compose(
+            root, compose(root, p, q, ctx=ctx, stored=s), r, ctx=ctx, stored=s
+        )
+    )
+    right = _bracketed(
+        lambda: compose(
+            root, p, compose(root, q, r, ctx=ctx, stored=s), ctx=ctx, stored=s
+        )
+    )
     if isinstance(left, DocumentError) and isinstance(right, DocumentError):
         rules = sorted({left.rule, right.rule})
         _bracketings(ctx.scope, f"both refused: {' and '.join(rules)}")
@@ -1211,8 +1217,8 @@ def _bracketed(composing: Callable[[], Json]) -> Json | DocumentError:
 @given(pairs())
 def test_c8a_the_empty_document_is_the_identity(case: Pair) -> None:
     root, ctx, s, (p, _) = case
-    _alike(root, ctx, s, compose(root, p, {}, ctx=ctx), p)
-    _alike(root, ctx, s, compose(root, {}, p, ctx=ctx), p)
+    _alike(root, ctx, s, compose(root, p, {}, ctx=ctx, stored=s), p)
+    _alike(root, ctx, s, compose(root, {}, p, ctx=ctx, stored=s), p)
 
 
 @PROPERTY_SETTINGS
@@ -1222,7 +1228,7 @@ def test_c8a_a_document_composed_with_itself_reads_as_itself(case: Pair) -> None
     reading = _reading(root, ctx, p, s)
     if reading is None or not _idempotent(reading):
         return
-    composed = _composed(root, p, p, ctx)
+    composed = _composed(root, p, p, ctx, s)
     assert composed is not None
     _alike(root, ctx, s, composed, p)
 
@@ -1918,9 +1924,7 @@ def test_a_composition_states_no_id_reading_minted(*, over_stored: bool) -> None
         },
     }
     q: Json = {"segments": {"Global Segment": {"bgp": {"enabled": True}}}}
-    composed = compose_levels(
-        root, (p, q), ctx=ctx, stored=s if over_stored else None
-    ).document
+    composed = compose(root, p, q, ctx=ctx, stored=s if over_stored else None)
     segments = cast(
         "list[dict[str, Any]]", cast("dict[str, Json]", composed)["segments"]
     )
