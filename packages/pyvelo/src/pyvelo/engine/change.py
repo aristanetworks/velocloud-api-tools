@@ -41,7 +41,13 @@ from pyvelo.engine.places import (
     variant,
 )
 from pyvelo.engine.reading import NO_CONTEXT
-from pyvelo.engine.records import PROFILE_NEEDED, Context, DocumentError, Note
+from pyvelo.engine.records import (
+    COMPLETE_REDUNDANT,
+    PROFILE_NEEDED,
+    Context,
+    DocumentError,
+    Note,
+)
 from pyvelo.engine.schema import Keyed, List, Map, Object, Positional
 from pyvelo.engine.stated import StatedPlaces, stated
 from pyvelo.engine.text import key_text
@@ -311,9 +317,13 @@ def refuse_redundant(after: Json, owns: Owns, resets: Owns, *, enforce: bool) ->
         return
     for option, given in (("owns", bool(owns)), ("resets", bool(resets))):
         if given:
-            raise DocumentError(Path(), "complete_redundant", {"option": option})
+            raise DocumentError(Path(), "complete_redundant", _redundant(option))
     if not enforce:
-        raise DocumentError(Path(), "complete_redundant", {"option": "enforce"})
+        raise DocumentError(Path(), "complete_redundant", _redundant("enforce"))
+
+
+def _redundant(option: str) -> dict[str, Json]:
+    return {"option": option, "why": COMPLETE_REDUNDANT}
 
 
 def three_way(  # noqa: PLR0913 (the three documents, what is owned, the context)

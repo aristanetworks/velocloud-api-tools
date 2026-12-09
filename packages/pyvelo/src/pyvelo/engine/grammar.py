@@ -62,7 +62,7 @@ from pyvelo.engine.places import (
     root_place,
     variant,
 )
-from pyvelo.engine.records import DocumentError, DocumentRule
+from pyvelo.engine.records import FORM_UNKNOWN, DocumentError, DocumentRule
 from pyvelo.engine.schema import (
     VCO_GENERATED,
     Field,
@@ -572,7 +572,8 @@ def split_form(document: dict[str, Json]) -> tuple[Form, dict[str, Json]]:
         return "patch", document
     given = document[FORM]
     if given != "complete":
-        raise DocumentError(Path((FieldStep(FORM),)), "form_unknown", {"value": given})
+        data: dict[str, Json] = {"value": given, "why": FORM_UNKNOWN}
+        raise DocumentError(Path((FieldStep(FORM),)), "form_unknown", data)
     return "complete", {k: v for k, v in document.items() if k != FORM}
 
 

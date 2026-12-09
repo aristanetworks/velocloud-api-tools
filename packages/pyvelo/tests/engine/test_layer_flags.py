@@ -28,6 +28,8 @@ from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import (
     FLAG_CONTRADICTS,
     FLAG_OFF_BESIDE_VALUES,
+    NOTHING_TO_INHERIT,
+    PROFILE_NEEDED,
     PROFILE_NEEDED_TO_OVERRIDE,
 )
 from pyvelo.engine.schema import (
@@ -1170,6 +1172,18 @@ def test_a_network_stated_inheriting_without_its_profile_is_refused() -> None:
     with pytest.raises(DocumentError) as raised:
         read_document(DS, doc, stored, ctx=Context(EDGE_DS))
     assert raised.value.rule == "profile_needed"
+    assert raised.value.data == {"why": PROFILE_NEEDED}
+
+
+def test_an_edge_only_network_stated_inheriting_has_nothing_to_inherit() -> None:
+    stored, _ = _overridden_network()
+    profile = _ds("profile", lan={"networks": []})
+    doc: Json = {"lan": {"networks": {"v1": {"override": False}}}}
+    with pytest.raises(DocumentError) as raised:
+        read_document(DS, doc, stored, ctx=Context(EDGE_DS, profile=profile))
+    assert raised.value.rule == "nothing_to_inherit"
+    assert raised.value.data == {"why": NOTHING_TO_INHERIT}
+    assert raised.value.path.steps[-1] == FieldStep("override")
 
 
 def test_a_network_stated_inheriting_as_stored_is_no_change() -> None:

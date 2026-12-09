@@ -888,17 +888,30 @@ def edge_nat_needs_profile_nat(settings: Json, profile: Json) -> Broken:
     return tuple(found)
 
 
+COPY_NOT_OVERRIDING: Final = (
+    "the edge stores its own copy with the override off, so the VCO ignores it and "
+    "runs the profile's value; the repair removes the copy, which changes nothing "
+    "the Edge runs; to run the edge's own value, state it with override on"
+)
+ROUTER_ADVERTISEMENT_UNDER_STATIC: Final = (
+    "router advertisement settings are not used while the interface's IPv6 "
+    "addressing is STATIC, so they never run; the repair removes them; to use "
+    "them, change the IPv6 addressing away from STATIC first"
+)
+
+
 def copy_not_overriding(value: Json) -> Broken:
     if not is_dict(value) or value.get("override") is not False:
         return ()
-    return (("copy_not_overriding", {}),)
+    return (("copy_not_overriding", {"why": COPY_NOT_OVERRIDING}),)
 
 
 def router_advertisement_with_static_address(v6: Json) -> Broken:
     addressing = v6.get("addressing") if is_dict(v6) else None
     if not is_dict(addressing) or addressing.get("type") != "STATIC":
         return ()
-    return (("router_advertisement_with_static_address", {}),)
+    why = ROUTER_ADVERTISEMENT_UNDER_STATIC
+    return (("router_advertisement_with_static_address", {"why": why}),)
 
 
 _PD_PREFIX = 64

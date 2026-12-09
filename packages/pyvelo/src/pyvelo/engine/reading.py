@@ -151,9 +151,12 @@ from pyvelo.engine.records import (
     ID_FREED_AND_TAKEN,
     MARKER_STATED,
     NO_ITEMS,
+    NOTHING_TO_INHERIT,
     PROFILE_ITEM_RETURNS,
+    PROFILE_NEEDED,
     PROFILE_NEEDED_TO_OVERRIDE,
     PROFILE_REFRESHES,
+    UNSTATED_WITHOUT_DEFAULT,
     Context,
     DocumentError,
     DocumentRule,
@@ -1109,10 +1112,8 @@ class Reader:
         raise self.unstated_refusal(named, there)
 
     def unstated_refusal(self, named: Field, there: Place) -> DocumentError:
-        data: dict[str, Json] = {"field": named.attr}
-        why = layers.retained(named)
-        if why is not None:
-            data["why"] = why
+        why = layers.retained(named) or UNSTATED_WITHOUT_DEFAULT
+        data: dict[str, Json] = {"field": named.attr, "why": why}
         return DocumentError(there.path, "unstated_without_default", data)
 
     def template_at(self, place: Place) -> Value:
@@ -1288,8 +1289,10 @@ class Reader:
             return None
         at = place.path.child(FieldStep(flag.wire))
         base = layers.inherit_row(place, original, profile, self.scope)
+        if base is None and isinstance(self.ctx.profile, Absent):
+            raise DocumentError(at, "profile_needed", {"why": PROFILE_NEEDED})
         if base is None:
-            raise DocumentError(at, "profile_needed")
+            raise DocumentError(at, "nothing_to_inherit", {"why": NOTHING_TO_INHERIT})
         rest = tuple(
             e for e in fields.stated if not (isinstance(e, Stated) and e.field is flag)
         )

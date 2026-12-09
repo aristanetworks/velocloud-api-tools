@@ -2,6 +2,7 @@ from typing import Final, cast
 
 import pytest
 from pyvelo.client.models.configuration import DeviceSettingsData
+from pyvelo.engine.checks import COPY_NOT_OVERRIDING, ROUTER_ADVERTISEMENT_UNDER_STATIC
 from pyvelo.engine.configuration import Unit, plan_configuration
 from pyvelo.engine.contracts import plan_row
 from pyvelo.engine.document import (
@@ -199,7 +200,7 @@ def test_an_edge_visibility_stored_with_its_flag_false_is_repaired_away() -> Non
     (repair,) = plan.repairs
     assert (repair.kind, repair.reason, repair.fix) == (
         "rule_broken",
-        {"rule": "copy_not_overriding"},
+        {"rule": "copy_not_overriding", "why": COPY_NOT_OVERRIDING},
         fix,
     )
     fixed = plan_row("deviceSettings", stored, fix, ctx).payload
@@ -268,7 +269,10 @@ def test_router_advertisement_settings_under_static_v6_are_repaired_away() -> No
     ctx = Context(EDGE)
     plan = plan_row("deviceSettings", stored, {}, ctx)
     (repair,) = plan.repairs
-    assert repair.reason == {"rule": "router_advertisement_with_static_address"}
+    assert repair.reason == {
+        "rule": "router_advertisement_with_static_address",
+        "why": ROUTER_ADVERTISEMENT_UNDER_STATIC,
+    }
     assert repair.fix == {
         "routedInterfaces": {
             "GE3": {"v6Detail": {"routerAdvertisementHostSettings": None}}

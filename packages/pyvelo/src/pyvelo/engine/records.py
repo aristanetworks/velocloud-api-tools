@@ -67,6 +67,7 @@ type DocumentRule = Literal[
     "profile_item_returns",
     "membership_disagrees",
     "profile_refreshes",
+    "nothing_to_inherit",
 ]
 
 
@@ -99,6 +100,25 @@ PROFILE_NEEDED_TO_OVERRIDE = (
     "the edge's own copy of what the profile runs; without the profile that copy "
     "would start from defaults and drop what the Edge runs; give the profile to "
     "make the change"
+)
+NOTHING_TO_INHERIT = (
+    "the profile holds no such item, so an edge copy with its override off would "
+    "inherit nothing and silently drop what the Edge runs here; delete the item to "
+    "drop it, or leave out override to keep it the edge's own"
+)
+UNSTATED_WITHOUT_DEFAULT = (
+    "a complete document that leaves a field out says it takes its default, and "
+    "this field has none, so the change cannot tell what to write; state the field"
+)
+COMPLETE_REDUNDANT = (
+    "a complete document already owns every place it names and enforces it, so "
+    "this option would be silently ignored; drop owns, resets and enforce: false "
+    "from the call"
+)
+FORM_UNKNOWN = (
+    "the only form is complete, and any other would be read as a patch that "
+    "silently leaves out what the document means to own; state _form: complete, "
+    "or leave _form out for a patch"
 )
 PROFILE_ITEM_RETURNS = (
     "the profile has this item and adds it back to the edge at its next change, so "

@@ -14,7 +14,7 @@ from pyvelo.engine.objects import (
     stored_objects,
 )
 from pyvelo.engine.places import field_place, root_place
-from pyvelo.engine.records import Context
+from pyvelo.engine.records import UNSTATED_WITHOUT_DEFAULT, Context
 from pyvelo.engine.schema import check_value
 from pyvelo.engine.secrets import unreferenced
 
@@ -269,7 +269,7 @@ def test_an_entry_the_engine_refuses_is_refused_where_it_is_new() -> None:
     plan = plan_objects(stored_objects({}), named_objects(_UNTYPED_GROUP), CTX)
     (found,) = refusals(plan.findings)
     assert found.rule == "unstated_without_default"
-    assert found.data == {"field": "rule_type"}
+    assert found.data == {"field": "rule_type", "why": UNSTATED_WITHOUT_DEFAULT}
 
 
 def _data_changes(kind: str, after: Json, source: Json) -> tuple[Edit, ...]:

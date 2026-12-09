@@ -19,7 +19,12 @@ from pyvelo.engine.json import Json, is_dict, is_list
 from pyvelo.engine.owned import OwnedPlace, configuration_documents
 from pyvelo.engine.paths import FieldStep, Path
 from pyvelo.engine.places import Scope
-from pyvelo.engine.records import DocumentError
+from pyvelo.engine.records import (
+    COMPLETE_REDUNDANT,
+    FORM_UNKNOWN,
+    UNSTATED_WITHOUT_DEFAULT,
+    DocumentError,
+)
 from pyvelo.engine.schema import Object, schema_of
 
 from .document_support import (
@@ -57,7 +62,7 @@ def test_form_unknown_is_refused() -> None:
         "form_unknown",
         Path((FieldStep("_form"),)),
     )
-    assert raised.value.data == {"value": "full"}
+    assert raised.value.data == {"value": "full", "why": FORM_UNKNOWN}
 
 
 def test_form_below_the_top_is_refused_as_a_directive() -> None:
@@ -311,7 +316,7 @@ def test_a_left_out_required_field_without_default_is_refused() -> None:
         FieldStep("high"),
         FieldStep("value"),
     )
-    assert raised.value.data == {"field": "value"}
+    assert raised.value.data == {"field": "value", "why": UNSTATED_WITHOUT_DEFAULT}
 
 
 SITE: Json = {
@@ -389,7 +394,7 @@ def test_owns_resets_or_enforce_off_with_a_complete_document_are_refused(
     with pytest.raises(DocumentError) as raised:
         call(QOS, {}, after, stored, ctx=Context(PROFILE_QOS))
     assert (raised.value.rule, raised.value.path) == ("complete_redundant", Path())
-    assert raised.value.data["option"] == option
+    assert raised.value.data == {"option": option, "why": COMPLETE_REDUNDANT}
 
 
 def test_three_way_with_a_complete_after_reads_as_the_two_way_target() -> None:
