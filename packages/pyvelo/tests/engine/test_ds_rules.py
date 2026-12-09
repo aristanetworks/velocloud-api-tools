@@ -910,7 +910,33 @@ def test_the_valid_module_breaks_nothing(case: RuleCase) -> None:
     assert stored_repairs(DS, case.valid, _scope(case.scope)) == ()
 
 
+POOL_RULE: Final = "dhcp_server_enabled_needs_pool"
+
+
+@pytest.mark.parametrize(
+    ("servers", "found"), [(["10.0.0.9"], set[str]()), ([], {POOL_RULE})]
+)
+def test_a_dhcp_server_whose_relay_has_servers_needs_no_pool(
+    servers: list[str], found: set[str]
+) -> None:
+    server = {
+        "enabled": True,
+        "baseDhcpAddr": "",
+        "numDhcpAddr": 242,
+        "dhcpRelay": {"servers": servers},
+    }
+
+    stored = _ds(routedInterfaces=[_routed(dhcpServer=server)], layer="edge")
+    off = _ds(
+        routedInterfaces=[_routed(dhcpServer={**server, "enabled": False})],
+        layer="edge",
+    )
+    assert _repair_rules(stored, "edge") & {POOL_RULE} == found
+    assert {f[1] for f in _judged(off, stored, "edge")} == found
+
+
 def test_an_edited_nsd_cost_is_valid() -> None:
+
     edited = _nsd(layer="edge")
     edited["segments"][0]["routes"]["nsd"][0]["cost"] = 9
     assert _judged(_nsd(layer="edge"), edited, "edge") == set()

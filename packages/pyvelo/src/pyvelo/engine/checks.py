@@ -311,14 +311,14 @@ def netflow_enabled_needs_collector(netflow: Json) -> Broken:
 
 
 def dhcp_server_enabled_needs_pool(server: Json) -> Broken:
-    if _held(server, "enabled") is not True:
+    if _held(server, "enabled") is not True or _held(server, "dhcpRelay", "servers"):
         return ()
     count = _held(server, "numDhcpAddr")
     if _held(server, "baseDhcpAddr") != "" and count not in (None, 0):
         return ()
     why = (
         "an interface's DHCP server would be turned on with no address pool;"
-        " state baseDhcpAddr and numDhcpAddr"
+        " state baseDhcpAddr and numDhcpAddr, or dhcpRelay servers"
     )
     return (("dhcp_server_enabled_needs_pool", {"why": why}),)
 
