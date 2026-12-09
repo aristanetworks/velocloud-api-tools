@@ -7,21 +7,38 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final, Literal
 
-from ui_shape import Layer, Release
+from ui_shape import Layer, Release, captured_keys, path_places, path_steps
 
 type EdgeFamily = Literal["edge6X0", "virtual", "edge7105g"]
 
 DEFAULT_RELEASE: Final[Release] = "7.0.1.1"
-BASE_RELEASES: Final[frozenset[Release]] = frozenset({"7.0.1.1"})
+CAPTURED_RELEASE: Final[Release] = "7.0.1.1"
+BASE_RELEASES: Final[frozenset[Release]] = frozenset({"6.4", CAPTURED_RELEASE})
 
 _ROOT: Final = Path(__file__).parents[1] / "fixtures" / "ui"
+
+
+def _drop_since_keys(base: dict[str, Any], layer: Layer) -> None:
+    for module, paths in (
+        captured_keys()["since"][CAPTURED_RELEASE].get(layer, {}).items()
+    ):
+        if module not in base:
+            continue
+        for path, leaf in paths.items():
+            for _, node in path_places(base[module], path_steps(path), ""):
+                if isinstance(node, dict):
+                    for key in leaf["always"]:
+                        node.pop(key, None)
 
 
 @functools.cache
 def _read(release: Release, name: str) -> dict[str, Any]:
     if release not in BASE_RELEASES:
         raise ValueError(f"no UI base for release {release}")
-    return json.loads((_ROOT / release / f"{name}.json").read_text())
+    base = json.loads((_ROOT / CAPTURED_RELEASE / f"{name}.json").read_text())
+    if release != CAPTURED_RELEASE:
+        _drop_since_keys(base, "profile" if name == "profile" else "edge")
+    return base
 
 
 def _is_global(entry: Mapping[str, Any]) -> bool:

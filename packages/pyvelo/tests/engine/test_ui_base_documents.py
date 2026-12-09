@@ -26,7 +26,7 @@ from pyvelo.engine.schema import (
 from pyvelo.engine.secrets import MASK, is_held, is_secret
 from pyvelo.engine.writing import document as write_document
 from ui_bases import EdgeFamily, ui_edge, ui_profile
-from ui_shape import Layer
+from ui_shape import Layer, Release
 
 DS: Final = schema_of(MODULE_ROOTS["deviceSettings"])
 WAN: Final = schema_of(MODULE_ROOTS["WAN"])
@@ -34,6 +34,7 @@ FIREWALL: Final = schema_of(MODULE_ROOTS["firewall"])
 GLOBAL: Final = "Global Segment"
 HA_INTERFACE: Final = Path((FieldStep("ha"), FieldStep("interface")))
 FAMILIES: Final[tuple[EdgeFamily, ...]] = ("edge6X0", "virtual", "edge7105g")
+RELEASES: Final[tuple[Release, ...]] = ("6.4", "7.0.1.1")
 
 
 def _object(node: Node, value: dict[str, Any]) -> Object | None:
@@ -74,29 +75,45 @@ def _restated(root: Object, scope: Scope, held: Json, document: Json) -> None:
 
 def _routed_cases() -> list[Any]:
     cases: list[Any] = []
-    for family in FAMILIES:
-        rows = ui_edge(family)["deviceSettings"]["routedInterfaces"]
-        cases.extend(
-            pytest.param(family, None, r["name"], id=f"{family}-{r['name']}")
-            for r in rows
-        )
-    for model, block in ui_profile()["deviceSettings"]["models"].items():
-        cases.extend(
-            pytest.param(None, model, r["name"], id=f"profile-{model}-{r['name']}")
-            for r in block.get("routedInterfaces", [])
-        )
+    for release in RELEASES:
+        for family in FAMILIES:
+            rows = ui_edge(family, release=release)["deviceSettings"][
+                "routedInterfaces"
+            ]
+            cases.extend(
+                pytest.param(
+                    release,
+                    family,
+                    None,
+                    r["name"],
+                    id=f"{release}-{family}-{r['name']}",
+                )
+                for r in rows
+            )
+        profile = ui_profile(release=release)
+        for model, block in profile["deviceSettings"]["models"].items():
+            cases.extend(
+                pytest.param(
+                    release,
+                    None,
+                    model,
+                    r["name"],
+                    id=f"{release}-profile-{model}-{r['name']}",
+                )
+                for r in block.get("routedInterfaces", [])
+            )
     return cases
 
 
-@pytest.mark.parametrize(("family", "model", "name"), _routed_cases())
+@pytest.mark.parametrize(("release", "family", "model", "name"), _routed_cases())
 def test_a_base_routed_row_restated_is_accepted(
-    family: EdgeFamily | None, model: str | None, name: str
+    release: Release, family: EdgeFamily | None, model: str | None, name: str
 ) -> None:
     layer: Layer = "profile" if family is None else "edge"
     held = (
-        ui_edge(family)["deviceSettings"]
+        ui_edge(family, release=release)["deviceSettings"]
         if family is not None
-        else ui_profile()["deviceSettings"]
+        else ui_profile(release=release)["deviceSettings"]
     )
     owner = held if model is None else held["models"][model]
     (row,) = [r for r in owner["routedInterfaces"] if r["name"] == name]
@@ -108,9 +125,12 @@ def test_a_base_routed_row_restated_is_accepted(
     _restated(DS, Scope(layer, "deviceSettings"), held, document)
 
 
+@pytest.mark.parametrize("release", RELEASES)
 @pytest.mark.parametrize("family", FAMILIES)
-def test_a_base_wan_link_restated_is_accepted(family: EdgeFamily) -> None:
-    held = ui_edge(family)["WAN"]
+def test_a_base_wan_link_restated_is_accepted(
+    release: Release, family: EdgeFamily
+) -> None:
+    held = ui_edge(family, release=release)["WAN"]
     node = WAN.field("links").node
     for link in held["links"]:
         given = {k: v for k, v in link.items() if k != "internalId"}
@@ -119,13 +139,16 @@ def test_a_base_wan_link_restated_is_accepted(family: EdgeFamily) -> None:
         _restated(WAN, Scope("edge", "WAN"), held, document)
 
 
+@pytest.mark.parametrize("release", RELEASES)
 @pytest.mark.parametrize("family", [None, "edge6X0"])
-def test_a_copied_base_network_row_is_accepted(family: EdgeFamily | None) -> None:
+def test_a_copied_base_network_row_is_accepted(
+    release: Release, family: EdgeFamily | None
+) -> None:
     layer: Layer = "profile" if family is None else "edge"
     held = (
-        ui_profile()["deviceSettings"]
+        ui_profile(release=release)["deviceSettings"]
         if family is None
-        else ui_edge(family)["deviceSettings"]
+        else ui_edge(family, release=release)["deviceSettings"]
     )
     after = copy.deepcopy(held)
     networks = after["lan"]["networks"]
@@ -141,16 +164,21 @@ def test_a_copied_base_network_row_is_accepted(family: EdgeFamily | None) -> Non
 
 def _wireless_cases() -> list[Any]:
     return [
-        pytest.param(model, r["name"], id=f"{model}-{r['name']}")
-        for model, block in ui_profile()["deviceSettings"]["models"].items()
+        pytest.param(release, model, r["name"], id=f"{release}-{model}-{r['name']}")
+        for release in RELEASES
+        for model, block in ui_profile(release=release)["deviceSettings"][
+            "models"
+        ].items()
         for r in block.get("lan", {}).get("interfaces", [])
         if r["type"] == "wireless"
     ]
 
 
-@pytest.mark.parametrize(("model", "name"), _wireless_cases())
-def test_a_base_wireless_row_restated_is_accepted(model: str, name: str) -> None:
-    held = ui_profile()["deviceSettings"]
+@pytest.mark.parametrize(("release", "model", "name"), _wireless_cases())
+def test_a_base_wireless_row_restated_is_accepted(
+    release: Release, model: str, name: str
+) -> None:
+    held = ui_profile(release=release)["deviceSettings"]
     rows = held["models"][model]["lan"]["interfaces"]
     (row,) = [r for r in rows if r["name"] == name]
     node = schema_of(ModelLanInterfaces).field("interfaces").node
