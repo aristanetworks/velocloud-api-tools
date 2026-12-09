@@ -656,6 +656,14 @@ def test_a_reachable_edit_lists_a_vlans_ports_as_the_ports_name_it() -> None:
     _ = target(root, doc, s, ctx=Context(scope))
 
 
+def test_a_reachable_edit_drops_a_removed_port_from_a_vlans_ports() -> None:
+    root, scope = schema_of(DeviceSettingsData), Scope("edge", "deviceSettings")
+    s = _vlan_lan(["GE1", "GE2"], GE1=[1], GE2=[1])
+    drawn = _vlan_lan(["GE1", "GE2"], GE1=[1], GE9=[1])
+    t = reachable(root, s, drawn, scope)
+    assert cast("Any", t)["lan"]["networks"][0]["interfaces"] == ["GE1", "GE9"]
+
+
 def _route_cfg(config: Json) -> Json:
     action: Json = {"edge2CloudRouteAction": {"routeCfg": config}}
     return {"segments": [{"rules": [{"name": "A", "action": action}]}]}
