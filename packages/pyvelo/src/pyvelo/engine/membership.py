@@ -285,8 +285,11 @@ class _Write:
         was = running(rows, before.get(rows.rows.wire, ABSENT), theirs)
         now = running(rows, result.get(rows.rows.wire, ABSENT), theirs)
         p_was, p_now = _pairs(rows, was, scope), _pairs(rows, now, scope)
+        old_groups = _rows(before.get(rows.groups.wire))
+        written, n_was = self.new_groups(old_groups, result, (p_was, p_now, now))
+        if written is not None:
+            result = {**result, rows.groups.wire: cast("Json", written)}
         groups = _rows(result.get(rows.groups.wire))
-        n_was = _listed(rows, _rows(before.get(rows.groups.wire)))
         n_now = _listed(rows, groups)
         p_add, p_gone = p_now - p_was, p_was - p_now
         n_add, n_gone = n_now - n_was, n_was - n_now
@@ -306,6 +309,34 @@ class _Write:
             if own is not None:
                 result = {**result, rows.rows.wire: cast("Json", own)}
         return result
+
+    def new_groups(
+        self,
+        old_groups: Rows,
+        result: dict[str, Json],
+        pairs: tuple[set[Pair], set[Pair], Rows],
+    ) -> tuple[Rows | None, set[Pair]]:
+        """New groups listing the rows already on them, and what they start from."""
+        p_was, p_now, now = pairs
+        declared_ = self.rows.declared
+        held = {g.get(declared_.key) for g in old_groups}
+        n_was = _listed(self.rows, old_groups)
+        groups = _rows(result.get(self.rows.groups.wire))
+        out: Rows = []
+        for group in groups:
+            key = group.get(declared_.key)
+            if key in held or not isinstance(key, int | str):
+                out.append(group)
+                continue
+            if declared_.members in group:
+                n_was.update(p for p in p_was if p[1] == key)
+                out.append(group)
+                continue
+            on: list[Json] = [n for n in _names(self.rows, now) if (n, key) in p_now]
+            n_was.update((cast("str", n), key) for n in on)
+            out.append({**group, declared_.members: on})
+        same = all(a is b for a, b in zip(out, groups, strict=True))
+        return (None if same else out), n_was
 
     def refuse(self, at: Path, name: str, group: Json) -> None:
         reason: Json = {"port": name, "vlan": group, "why": _disagrees(name, group)}

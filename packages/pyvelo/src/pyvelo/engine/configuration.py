@@ -21,11 +21,9 @@ from pyvelo.engine.emit import Target
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import Finding, of_error, refusals
 from pyvelo.engine.inventory import (
-    LAN,
     ROUTED,
     block_view,
     lag_slaves,
-    network_interfaces,
     port_members,
 )
 from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict, is_list
@@ -66,8 +64,6 @@ from pyvelo.engine.validate import (
 from pyvelo.engine.validate import judge as judged
 
 DEVICE_SETTINGS: Final = "deviceSettings"
-_NETWORKS: Final = "networks"
-_INTERFACES: Final = "interfaces"
 _SLAVE: Final = "slave"
 ALWAYS_SEND_REFS: Final = frozenset({"deviceSettings", "QOS"})
 _NO_ROLES: Mapping[RoleKey, Json] = MappingProxyType({})
@@ -386,10 +382,7 @@ class _Planning:
         ran = self.runs(payload)
         places: StatedPlaces | None = None
         edits: list[Edit] = []
-        for item, path, have, want, refusal in (
-            *_network_lists(payload, ran),
-            *_slave_flags(payload, ran),
-        ):
+        for item, path, have, want, refusal in (*_slave_flags(payload, ran),):
             if places is None:
                 places = stated(
                     _root(DEVICE_SETTINGS),
@@ -471,29 +464,6 @@ class _Planning:
 type _Derived = tuple[Path, Path, Value, Value, Finding]
 
 
-def _network_lists(payload: dict[str, Json], ran: Json) -> Iterator[_Derived]:
-    """Each written network's interface list as the VCO rebuilds it."""
-    lan = payload.get(LAN)
-    networks = lan.get(_NETWORKS) if is_dict(lan) else None
-    ports = ran.get(LAN) if is_dict(ran) else None
-    held = ports.get(_INTERFACES) if is_dict(ports) else None
-    if not is_list(networks) or not is_list(held) or not held:
-        return
-    wanted = network_interfaces(ports)
-    for network in networks:
-        if not is_dict(network) or network.get("disabled") is True:
-            continue
-        vlan = network.get("vlanId")
-        if type(vlan) is not int:
-            continue
-        want: list[Json] = list(wanted.get(vlan, []))
-        have = network.get(_INTERFACES, ABSENT)
-        if have != want:
-            item = Path((FieldStep(LAN), FieldStep(_NETWORKS), ItemStep(vlan)))
-            path = item.child(FieldStep(_INTERFACES))
-            yield item, path, have, want, _list_stated(path, vlan, want, have)
-
-
 def _slave_flags(payload: dict[str, Json], ran: Json) -> Iterator[_Derived]:
     """Each written port's ``slave`` flag as the LAGs it runs set it."""
     rows = payload.get(ROUTED)
@@ -512,27 +482,6 @@ def _slave_flags(payload: dict[str, Json], ran: Json) -> Iterator[_Derived]:
             item = Path((FieldStep(ROUTED), ItemStep(name)))
             path = item.child(FieldStep(_SLAVE))
             yield item, path, have, want, _slave_stated(path, name, members.get(name))
-
-
-def _list_stated(path: Path, vlan: int, ports: list[Json], stated: Value) -> Finding:
-    given = list(stated) if is_list(stated) else []
-    extra = ", ".join(str(p) for p in given if p not in ports) or "none"
-    missing = ", ".join(str(p) for p in ports if p not in given) or "none"
-    why = (
-        "the VCO rebuilds a network's interface list from its ports' VLANs on every "
-        f"write, so a stated list that differs is overwritten without notice; on "
-        f"VLAN {vlan} the stated ports not on it are {extra} and the ports missing "
-        f"from the list are {missing}; leave the list out, or change the VLANs "
-        "of the ports instead"
-    )
-    data: dict[str, Json] = {"ports": ports, "why": why}
-    return Finding(
-        _unit_path(DEVICE_SETTINGS),
-        path,
-        "network_interfaces_follow_ports",
-        "refusal",
-        data,
-    )
 
 
 def _slave_stated(path: Path, port: str, lag: str | None) -> Finding:

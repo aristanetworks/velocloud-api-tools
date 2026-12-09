@@ -51,22 +51,6 @@ def port_members(model: str | None) -> Sets:
     return {(PORT, None): frozenset(n.lower() for n in names)}
 
 
-def network_interfaces(lan: Json) -> dict[int, list[str]]:
-    """Each VLAN ID to the names of the enabled ports whose ``vlanIds`` hold it."""
-    ports = lan.get(LAN_LISTS[0]) if is_dict(lan) else None
-    found: dict[int, list[str]] = {}
-    for port in ports if is_list(ports) else []:
-        if not is_dict(port) or port.get("disabled") is True:
-            continue
-        name, vlans = port.get("name"), port.get("vlanIds")
-        if not isinstance(name, str) or not is_list(vlans):
-            continue
-        for vlan in vlans:
-            if type(vlan) is int:
-                found.setdefault(vlan, []).append(name)
-    return found
-
-
 def lag_slaves(settings: Json) -> dict[str, str]:
     """Each port name to the LAG whose ``slaveInterfaces`` hold it."""
     rows = settings.get(ROUTED) if is_dict(settings) else None
