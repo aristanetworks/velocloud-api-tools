@@ -1310,3 +1310,15 @@ def test_a_new_networks_section_markers_read_alike_in_any_form(
         _new_network_marker(scope, plain, wire, complete=True),
     ]
     assert found == [True, True, True]
+
+
+@pytest.mark.parametrize("wire", ["ospf", "dhcp"])
+def test_a_new_edge_networks_derived_markers_read_alike_in_any_form(wire: str) -> None:
+    plain: dict[str, Json] = {"name": "a", "vlan_id": 3, "disableV4": True}
+    stated: dict[str, Json] = {**plain, wire: {}}
+    found = [
+        _new_network_marker(EDGE_DS, stated, wire, complete=False),
+        _new_network_marker(EDGE_DS, stated, wire, complete=True),
+        _new_network_marker(EDGE_DS, plain, wire, complete=True),
+    ]
+    assert found == [False, False, False]

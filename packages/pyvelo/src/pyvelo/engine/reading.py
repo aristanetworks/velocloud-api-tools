@@ -2072,6 +2072,9 @@ class Reader:
             )
         if self.completes(here.path):
             filled = self.with_baselines(chosen, chosen.node, filled)
+        if self.scope.layer == "edge":
+            before = self.rebuilds.get(here.path, ABSENT)
+            filled = layers.derived_nested(chosen.node, filled, before)
         return sections_with_baseline_markers(chosen, filled, self.scope)
 
     def taken_over(
