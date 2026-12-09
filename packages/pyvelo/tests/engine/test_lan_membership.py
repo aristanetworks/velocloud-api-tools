@@ -308,6 +308,16 @@ def test_c2_an_empty_port_list_written_absent_is_held_by_the_statement() -> None
     assert stated(DS, doc, stored, EDGE).unheld(edits) == []
 
 
+def test_a_port_named_by_key_without_the_profile_is_refused() -> None:
+    doc: Json = {"lan": {"interfaces": {"GE1": {"vlanIds": [2]}}}}
+    with pytest.raises(DocumentError) as raised:
+        read_document(DS, doc, _edge(), ctx=Context(EDGE))
+    assert raised.value.rule == "profile_needed"
+    assert raised.value.data == {"why": PROFILE_NEEDED_TO_OVERRIDE}
+    port = (FieldStep("lan"), FieldStep("interfaces"), ItemStep("GE1"))
+    assert raised.value.path == Path(port)
+
+
 def test_a_vlans_list_moving_profile_ports_without_the_profile_is_refused() -> None:
     doc = _vlans(Corporate=["GE2"], Guest=["GE1"])
     with pytest.raises(DocumentError) as raised:

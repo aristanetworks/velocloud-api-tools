@@ -2920,6 +2920,7 @@ class _Items:
             names = self.close_view().near(selector.text)
             self.reader.note(where, "nothing_to_delete", names)
             return
+        self.refuse_unseen_profile(where, statement)
         if selector.key is None or selector.index is not None:
             raise DocumentError(where, "no_item")
         if in_id_form(self.here, selector.text):
@@ -2960,6 +2961,20 @@ class _Items:
         self.shown = None
         self.existing(len(self.stored) - 1, statement, unstable=False)
         return True
+
+    def refuse_unseen_profile(self, where: Path, statement: ItemStatement) -> None:
+        """Refuse a merge naming an item only the unseen profile could hold."""
+        node = self.here.node
+        items = node_objects(node.item) if isinstance(node, List) else []
+        if (
+            statement.op == "merge"
+            and self.scope.layer == "edge"
+            and isinstance(self.reader.ctx.profile, Absent)
+            and key_fields(self.here) is None
+            and any(layers.flag_fields(item) for item in items)
+        ):
+            why: Json = {"why": PROFILE_NEEDED_TO_OVERRIDE}
+            raise DocumentError(where, "profile_needed", why)
 
     def profile_row(self, statement: ItemStatement) -> Json | None:
         if statement.op != "merge" or self.scope.layer != "edge":
