@@ -1878,6 +1878,26 @@ def test_a_composition_reads_alike_over_empty_or_stored_when_a_level_renames() -
     _alike(FIREWALL, ctx, s, over_empty, over_stored)
 
 
+def test_a_composition_reads_alike_over_empty_or_stored_over_two_renames() -> None:
+    port: Json = {"match": {}, "action": {"type": "port_forwarding"}}
+    s: Json = {
+        "inbound": [{"name": "1", **port}, {"name": "a", **port, "ruleLogicalId": "2"}]
+    }
+    p: Json = {
+        "_form": "complete",
+        "inbound": [
+            {"name": "1", "action": {"type_": "port_forwarding"}},
+            {"name": "a", "action": {"type_": "port_forwarding"}},
+        ],
+    }
+    q: Json = {"inbound": {"a": {"name": "a1"}}}
+    r: Json = {"inbound": {"a1": {"name": "a2"}}}
+    ctx = Context(PROFILE_FW)
+    over_empty = compose_held(FIREWALL, (p, q, r), ctx=ctx).document
+    over_stored = compose_held(FIREWALL, (p, q, r), ctx=ctx, stored=s).document
+    _alike(FIREWALL, ctx, s, over_empty, over_stored)
+
+
 def test_a_composition_states_a_changed_value_of_a_renamed_item_under_its_new_name(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

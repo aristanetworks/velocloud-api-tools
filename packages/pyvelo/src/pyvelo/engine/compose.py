@@ -1048,10 +1048,12 @@ def _find_renames(
 def _add_level_renames(levels: Sequence[Parsed], renames: _Renames) -> None:
     """Add to *renames* the renames the levels state that pairing did not find."""
     keys: _Renames = {}
+    into: dict[Path, set[str]] = {}
     for level in reversed(levels):
-        _level_renames(level.body, Path(), keys)
+        _level_renames(level.body, Path(), keys, into)
     for at, held in keys.items():
-        for former, end in held.items():
+        named = into.get(at, set[str]())
+        for former, end in sorted(held.items(), key=lambda item: item[0] in named):
             if former != end:
                 renames.setdefault(at, {}).setdefault(end, former)
 
@@ -1432,26 +1434,35 @@ def _forward(path: Path, keys: Mapping[Path, Mapping[str, str]]) -> Path:
     return Path(tuple(steps))
 
 
-def _level_renames(statement: Statement | None, at: Path, keys: _Renames) -> None:
+def _level_renames(
+    statement: Statement | None,
+    at: Path,
+    keys: _Renames,
+    into: dict[Path, set[str]] | None = None,
+) -> None:
     """Add the renames one level states to *keys*, each to the key it ends with."""
     if isinstance(statement, Items):
-        _items_renames(statement, at, keys)
+        _items_renames(statement, at, keys, into)
     match statement:
         case Pin(value=value):
-            _level_renames(value, at, keys)
+            _level_renames(value, at, keys, into)
         case Choice(readings=readings):
             for _, reading in readings:
-                _level_renames(reading, at, keys)
+                _level_renames(reading, at, keys, into)
         case Fields() | Exact() | Items() | Entries():
             for below, there in _below(statement, at):
-                _level_renames(below, there, keys)
+                _level_renames(below, there, keys, into)
         case _:
             return
 
 
-def _items_renames(statement: Items, at: Path, keys: _Renames) -> None:
+def _items_renames(
+    statement: Items, at: Path, keys: _Renames, into: dict[Path, set[str]] | None
+) -> None:
     place = Place(at, statement.node, None)
-    held = keys.setdefault(_forward(at, keys), {})
+    forward = _forward(at, keys)
+    held = keys.setdefault(forward, {})
+    named = set[str]() if into is None else into.setdefault(forward, set[str]())
     for entry in statement.entries:
         if isinstance(entry, Refused):
             continue
@@ -1460,6 +1471,7 @@ def _items_renames(statement: Items, at: Path, keys: _Renames) -> None:
             continue
         key, new = key_text(step.key), _new_name(place, entry)
         end = held.get(new or key, new or key)
+        named.update((*(() if new is None else (new,)), *((key,) if entry.was else ())))
         for former in (*entry.was, *(() if new is None else (key,))):
             held[former] = end
 
