@@ -568,6 +568,7 @@ def _visibility(**fields: Json) -> Json:
 
 _VISIBILITY_LEVELS: list[Json] = [
     _visibility(override=False),
+    {"lan": {"visibility": {"override": False}}},
     _visibility(),
     {"lan": {"visibility": {"mode": "MAC"}}},
     {"lan": {"visibility": {"mode": "MAC", "override": False}}},
@@ -590,18 +591,20 @@ _VISIBILITY_LEVELS: list[Json] = [
     ],
     ids=str,
 )
-def test_a_later_restatement_after_a_flag_turned_off_takes_the_section_over(
+def test_a_later_restatement_after_a_flag_turned_off_reads_as_the_levels_in_turn(
     profile: Value, s: Json, *, local: bool
 ) -> None:
     root = schema_of(DeviceSettingsData)
     ctx = Context(EDGE_DS, profile=profile)
-    pairs = [(_VISIBILITY_LEVELS[0], q) for q in _VISIBILITY_LEVELS]
+    pairs = [(p, q) for p in _VISIBILITY_LEVELS[:2] for q in _VISIBILITY_LEVELS]
     if local:
         pairs += [(_visibility(), _VISIBILITY_LEVELS[0])]
     for p, q in pairs:
         try:
             want = target(root, q, target(root, p, s, ctx=ctx), ctx=ctx)
         except DocumentError:
+            with pytest.raises(DocumentError):
+                _ = target(root, compose(root, p, q), s, ctx=ctx)
             continue
         got = target(root, compose(root, p, q), s, ctx=ctx)
         assert diff(root, want, got, EDGE_DS) == (), (p, q)

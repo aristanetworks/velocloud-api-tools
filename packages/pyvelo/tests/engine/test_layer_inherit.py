@@ -611,9 +611,7 @@ def test_a_restatement_after_a_flag_turned_off_takes_the_section_over_equal_to_t
 ):
     stored = _ds(lan={"visibility": {"mode": "IP", "override": True}})
     _, off = _read(
-        stored,
-        {"lan": {"visibility": {"mode": "IP", "override": False}}},
-        VISIBILITY_PROFILE,
+        stored, {"lan": {"visibility": {"override": False}}}, VISIBILITY_PROFILE
     )
     _, saved = _read(off, {"lan": {"visibility": {"mode": "IP"}}}, VISIBILITY_PROFILE)
     assert is_dict(saved)
@@ -630,12 +628,24 @@ def test_a_value_equal_to_the_profiles_takes_an_inheriting_section_over(
     assert _sets(edits)[_at("lan", "visibility", "override")] is True
 
 
-def test_values_stated_with_the_flag_off_are_written_to_the_inheriting_copy() -> None:
-    stored = _ds(lan={"visibility": {"mode": "MAC", "override": False}})
+@pytest.mark.parametrize("form", [None, "complete"])
+@pytest.mark.parametrize(
+    "held", [{"mode": "MAC", "override": False}, {"mode": "MAC", "override": True}]
+)
+def test_values_stated_with_the_flag_off_are_refused(
+    held: Json, form: str | None
+) -> None:
+    stored = _ds(lan={"visibility": held})
     doc: Json = {"lan": {"visibility": {"mode": "IP", "override": False}}}
-    _, saved = _read(stored, doc, VISIBILITY_PROFILE)
-    assert is_dict(saved)
-    assert saved["lan"] == {"visibility": {"mode": "IP", "override": False}}
+    if form is not None:
+        doc = {"_form": form, **cast("dict[str, Json]", named(DS, stored, EDGE)), **doc}
+    with pytest.raises(DocumentError) as raised:
+        _ = _read(stored, doc, VISIBILITY_PROFILE)
+    assert (raised.value.rule, raised.value.path) == (
+        "flag_contradicts",
+        _at("lan", "visibility", "override"),
+    )
+    assert "state the field as null to inherit" in str(raised.value.data["why"])
 
 
 EDGE_DIRECT_STORED: Final = _ds(
@@ -1724,3 +1734,14 @@ def test_an_inheriting_lags_new_slave_interface_leaves_its_flag_alone() -> None:
             _lag(slaveInterfaces=[*_SLAVES, {"name": "GE3"}]),
         ]
     )
+
+
+@pytest.mark.parametrize(
+    "held", [{"mode": "IP"}, {"mode": "IP", "override": False}, {"override": False}]
+)
+def test_an_inheriting_lan_visibility_exports_its_flag_off_alone(held: Json) -> None:
+    stored = _ds(lan={"visibility": held})
+    exported = cast("dict[str, Any]", named(DS, stored, EDGE))
+    assert exported["lan"]["visibility"] == {"override": False}
+    edits, _ = _read(stored, exported, VISIBILITY_PROFILE)
+    assert edits == ()

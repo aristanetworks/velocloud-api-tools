@@ -25,7 +25,7 @@ from pyvelo.engine.json import ABSENT, Json, Value, copy_json, is_dict
 from pyvelo.engine.layers import flag_fields, writable
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Layer, Scope
-from pyvelo.engine.records import FLAG_CONTRADICTS
+from pyvelo.engine.records import FLAG_CONTRADICTS, FLAG_OFF_BESIDE_VALUES
 from pyvelo.engine.schema import (
     Field,
     List,
@@ -421,7 +421,8 @@ def test_a_selector_stated_false_beside_a_change_is_refused(selector: str) -> No
         read_document(DS, doc, stored, ctx=Context(EDGE_DS, profile=profile))
     assert raised.value.rule == "flag_contradicts"
     assert raised.value.path.steps[-1] == FieldStep("override")
-    assert raised.value.data == {"why": FLAG_CONTRADICTS}
+    why = FLAG_OFF_BESIDE_VALUES if selector == "lan.visibility" else FLAG_CONTRADICTS
+    assert raised.value.data == {"why": why}
 
 
 def test_a_subinterface_added_to_an_inherited_parent_leaves_the_parent_flag() -> None:

@@ -71,6 +71,11 @@ MARKER_STATED = (
     "the VCO never reads this key and decides by presence; the engine sets it as "
     "the UI does when this object changes, so leave it out"
 )
+FLAG_OFF_BESIDE_VALUES = (
+    "an edge inherits this object by leaving its copy out, so a copy with its flag "
+    "off has no meaning; state the field as null to inherit, or leave out override "
+    "to override"
+)
 FLAG_CONTRADICTS = (
     "the change would never reach the Edge while this object inherits from its "
     "profile; state override: true or leave the flag out to make the object the "

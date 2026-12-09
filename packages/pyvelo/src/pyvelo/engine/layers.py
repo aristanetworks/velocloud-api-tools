@@ -313,6 +313,12 @@ def writes_by_presence(field: Field) -> bool:
     )
 
 
+def inherit_removes(field: Field) -> bool:
+    """Whether the edge inherits *field* by leaving its copy out."""
+    encoding = _encoding(field)
+    return isinstance(encoding, Flag) and encoding.inherit_removes
+
+
 def runs_local(field: Field, edge: Value) -> bool:
     return is_local(field, edge) or _kept(field, edge)
 

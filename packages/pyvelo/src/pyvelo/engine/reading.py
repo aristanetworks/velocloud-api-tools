@@ -139,6 +139,7 @@ from pyvelo.engine.places import variant as place_variant
 from pyvelo.engine.records import (
     FILLED_FROM_PROFILE,
     FLAG_CONTRADICTS,
+    FLAG_OFF_BESIDE_VALUES,
     ID_FREED_AND_TAKEN,
     MARKER_STATED,
     NO_ITEMS,
@@ -935,6 +936,8 @@ class Reader:
     def with_fallbacks(self, within: _Within, fields: Fields, stated: _Given) -> _Given:
         """Every field a complete document leaves out, read as its baseline."""
         place, obj = within.place, within.obj
+        if self.inherited_copy(place, within.held):
+            return stated
         template = template_of(place, self.scope, unparse(fields))
         if template is not None:
             self.templates[place.path] = template
@@ -1007,6 +1010,17 @@ class Reader:
                 if found is not None:
                     result[named.wire] = (named, found)
         return result
+
+    def inherited_copy(self, place: Place, held: Json) -> bool:
+        """Whether *held* is an edge copy that inherits, so its fields do not run."""
+        named = place.field
+        return (
+            self.scope.layer == "edge"
+            and named is not None
+            and layers.inherit_removes(named)
+            and is_dict(held)
+            and not layers.runs_local(named, held)
+        )
 
     def switch_view(self, within: _Within, stated: _Given) -> _SwitchView:
         """The objects holding *within* as read, and the fields each states."""
@@ -1517,6 +1531,8 @@ class Reader:
         if isinstance(stmt, Null):
             return self.null(slot, stmt, pinned=pinned)
         inherits = layers.inherits_here(named, self.scope)
+        if inherits and layers.inherit_removes(named):
+            _refuse_flag_off_beside_values(slot.here, named, stmt)
         if inherits and (
             is_exact(stmt)
             or (
@@ -3012,6 +3028,21 @@ def _states_off(flags: Sequence[Field], stated: _Given) -> bool:
         and given.value is False
         for f in flags
     )
+
+
+def _refuse_flag_off_beside_values(here: Place, named: Field, stmt: Statement) -> None:
+    key = layers.flag_key(named)
+    if (
+        key is not None
+        and isinstance(stmt, Fields)
+        and _states_flag(named, stmt, key, true=False)
+        and any(isinstance(e, Stated) and e.field.wire != key for e in stmt.stated)
+    ):
+        raise DocumentError(
+            here.path.child(FieldStep(key)),
+            "flag_contradicts",
+            {"why": FLAG_OFF_BESIDE_VALUES},
+        )
 
 
 def _takes_over(named: Field, stmt: Statement) -> bool:

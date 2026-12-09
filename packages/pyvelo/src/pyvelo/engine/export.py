@@ -327,7 +327,10 @@ def _named_object(within: _Within, walk: _Walk, held: _Held) -> Json:
             ):
                 continue
             out[child.field.attr] = shown
-    for flag in inheriting_flags(place, node, value, scope):
+    off = inheriting_flags(place, node, value, scope)
+    if off and here is not None and layers.inherit_removes(here):
+        out = {}
+    for flag in off:
         out[flag] = False
     return choices.shown_with(node, out, giving)
 

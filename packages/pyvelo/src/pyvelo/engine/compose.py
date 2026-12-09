@@ -78,7 +78,7 @@ from pyvelo.engine.places import (
 )
 from pyvelo.engine.places import variant as place_variant
 from pyvelo.engine.reading import To, place_slot, placing
-from pyvelo.engine.records import UNSCOPED, DocumentError
+from pyvelo.engine.records import FLAG_OFF_BESIDE_VALUES, UNSCOPED, DocumentError
 from pyvelo.engine.schema import (
     ByValue,
     Field,
@@ -334,6 +334,24 @@ def _flag_off_beside_change(obj: Object, flagged: _Held, other: _Held) -> bool:
     )
 
 
+def _refuse_flag_off_beside_values(here: Place, obj: Object, level: Fields) -> None:
+    named = here.field
+    key = None if named is None else layers.flag_key(named)
+    if named is None or key is None or not layers.inherit_removes(named):
+        return
+    wires = {
+        found.wire: entry
+        for name, entry in _held(level).items()
+        if (found := obj.by_key(name)) is not None
+    }
+    if key in wires and _json(wires[key]) is False and len(wires) > 1:
+        raise DocumentError(
+            level.path.child(FieldStep(key)),
+            "flag_contradicts",
+            {"why": FLAG_OFF_BESIDE_VALUES},
+        )
+
+
 def _taken_back(here: Place, obj: Object, first: _Held, then: _Held) -> bool:
     """Whether *then* takes over a section whose flag *first* turns off."""
     named = here.field
@@ -544,6 +562,8 @@ class _Composer:
         pf, qf = _as(chosen, p, Fields), _as(chosen, q, Fields)
         pf, qf = self.choosing(chosen, pf, qf)
         obj = cast("Object", chosen.node)
+        _refuse_flag_off_beside_values(chosen, obj, pf)
+        _refuse_flag_off_beside_values(chosen, obj, qf)
         first, then = _held(pf), _held(qf)
         taken = _taken_back(chosen, obj, first, then)
         if not taken and _flag_off_beside_change(obj, then, first):
