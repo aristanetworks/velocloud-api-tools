@@ -21,7 +21,7 @@ def _label(name: str, description: str) -> Col:
 
 ENTERPRISE_ID: Final = _id("enterprise_id", "The enterprise's VCO ID.")
 EDGE_ID: Final = _id("edge_id", "The edge's VCO ID.")
-LINK_ID: Final = _id("link_id", "The WAN link's VCO ID.")
+LINK_ID: Final = _id("link_id", "The link's VCO ID.")
 SEGMENT_ID: Final = _id("segment_id", "The segment's VCO ID.")
 APP_ID: Final = _id("app_id", "The application's VCO ID.")
 EVENT_ID: Final = _id("event_id", "The event's VCO ID.")
