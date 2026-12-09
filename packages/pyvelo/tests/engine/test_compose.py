@@ -2168,6 +2168,15 @@ def test_c8b_a_list_a_later_level_states_in_a_switched_off_service_holds() -> No
     assert c8b_changes(FIREWALL, ctx, q, t) == ()
 
 
+def test_c8b_a_value_a_later_level_sets_inside_a_list_item_holds() -> None:
+    s: Json = {"routedInterfaces": [{"name": "USB1", "pingResponse": False}]}
+    p: Json = {"_form": "complete", "routed_interfaces": [{"name": "USB1"}]}
+    q: Json = {"routedInterfaces": {"USB1": {"pingResponse": True}}}
+    ctx = Context(EDGE_DS)
+    t = target(DS, composed_held(DS, p, q, ctx=ctx, stored=s), s, ctx=ctx)
+    assert c8b_changes(DS, ctx, q, t) == ()
+
+
 def test_c8b_a_new_edge_segment_s_cos_mapping_with_no_profile_refuses_alike() -> None:
     s: Json = {"segments": [{"segment": {"name": "1"}, "cosMapping": {}}]}
     p: Json = {"_form": "complete"}

@@ -36,6 +36,7 @@ from pyvelo.engine.paths import (
     FieldStep,
     ItemStep,
     Path,
+    Step,
 )
 from pyvelo.engine.places import (
     Place,
@@ -349,6 +350,24 @@ def _named_list(
         if any(isinstance(step, ItemStep) for step in omissions)
         else None
     )
+    named_whole = [
+        path
+        for path in walk.whole
+        if len(path.steps) > index
+        and path.steps[:index] == at
+        and isinstance(path.steps[index], ItemStep)
+    ]
+    if named_whole:
+        listed = ListKeys(place, value, scope)
+        where: dict[Step, AtStep] = {
+            listed.step(value, i): AtStep(i) for i in range(len(value))
+        }
+        moved = frozenset(
+            Path((*p.steps[:index], where[p.steps[index]], *p.steps[index + 1 :]))
+            for p in named_whole
+            if p.steps[index] in where
+        )
+        walk = replace(walk, whole=walk.whole | moved)
     shown: list[Json] = []
     for index, item in enumerate(value):
         step = AtStep(index) if keys is None else keys.step(value, index)
