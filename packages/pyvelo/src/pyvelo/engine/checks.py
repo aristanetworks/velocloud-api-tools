@@ -904,10 +904,13 @@ _PD_WHY = (
 )
 
 
-def prefix_delegated_form(v6: Json) -> Broken:
+def prefix_delegated_form(network: Json) -> Broken:
+    v6 = network.get("v6Detail") if is_dict(network) else None
     addressing = v6.get("addressing") if is_dict(v6) else None
     if (
-        not is_dict(v6)
+        not is_dict(network)
+        or network.get("disableV6", True) is not False
+        or not is_dict(v6)
         or not is_dict(addressing)
         or addressing.get("type") != "DHCP_PD"
     ):

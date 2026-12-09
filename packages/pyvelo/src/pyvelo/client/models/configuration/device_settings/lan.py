@@ -260,15 +260,7 @@ class LanDhcpServerV6(VcoModel):
 
 
 class LanV6Details(VcoModel):
-    addressing: Annotated[
-        LanAddressingV6,
-        rules.Check(
-            "prefix_delegated_form",
-            prefix_delegated_form,
-            holder=True,
-            refused_if_stated=True,
-        ),
-    ] = Field(default_factory=LanAddressingV6)
+    addressing: LanAddressingV6 = Field(default_factory=LanAddressingV6)
     advertise: bool = True
     bind_edge_address: Literal[False] = False
     dhcp_server: LanDhcpServerV6 = Field(default_factory=LanDhcpServerV6)
@@ -371,9 +363,16 @@ class LanNetwork(VcoModel):
     ] = 0
     static_reserved: int = 10
     tag_logical_id: uuid.UUID | None = None
-    ipv6_details: Annotated[LanV6Details, Alias("v6Detail")] = Field(
-        default_factory=LanV6Details
-    )
+    ipv6_details: Annotated[
+        LanV6Details,
+        Alias("v6Detail"),
+        rules.Check(
+            "prefix_delegated_form",
+            prefix_delegated_form,
+            holder=True,
+            refused_if_stated=True,
+        ),
+    ] = Field(default_factory=LanV6Details)
     vlan_id: int
     vnf_insertion: Annotated[bool | None, Lenient(_empty_str_to_false)] = None
     secondary_ips: Annotated[

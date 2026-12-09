@@ -322,7 +322,8 @@ def _pd_network(**server: Json) -> Json:
         "addressing": {"type": "DHCP_PD", "cidrPrefix": 64, "netmask": None},
         "dhcpServer": {"enabled": False, "fixedIp": [], **server},
     }
-    return {"lan": {"networks": [{"name": "v1", "vlanId": 1, "v6Detail": v6}]}}
+    network: Json = {"name": "v1", "vlanId": 1, "disableV6": False, "v6Detail": v6}
+    return {"lan": {"networks": [network]}}
 
 
 @pytest.mark.parametrize(
@@ -333,3 +334,10 @@ def test_a_prefix_delegated_vlan_keeps_the_ui_form(
     server: dict[str, Json], found: set[str]
 ) -> None:
     assert _rules(_pd_network(**server), PD) == found
+
+
+def test_a_prefix_delegated_vlan_with_ipv6_off_is_not_judged() -> None:
+    data = _pd_network(enabled=True)
+    lan = cast("dict[str, Json]", cast("dict[str, Json]", data)["lan"])
+    cast("list[dict[str, Json]]", lan["networks"])[0]["disableV6"] = True
+    assert _rules(data, PD) == set()

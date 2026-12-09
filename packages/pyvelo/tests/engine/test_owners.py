@@ -514,7 +514,8 @@ CHECKS_NO_DECLARATION_FITS: Final = {
         "a field's presence against a value inside a sibling object"
     ),
     "prefix_delegated_form": (
-        "four values across two sibling objects fixed by a third's value"
+        "four values across two nested objects fixed by a third's value, "
+        "while a flag on the row holding them is on"
     ),
     "bfd_outside_global_segment": (
         "a value inside a nested object against a sibling's set of values"
