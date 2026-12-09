@@ -164,8 +164,9 @@ class Analytics:
         """An edge's flow totals over *interval*, one row per group of *group_by*.
 
         *filter_values* narrows the groups to those named: applications, devices,
-        categories, destinations or segments, by the grouping. Rows the VCO puts in
-        its "other" bucket are dropped; an empty VCO result gives an empty frame.
+        categories, destinations or segments, by the grouping. The VCO's last "other"
+        entry, which totals the groups past *limit*, is dropped; an empty VCO result
+        gives an empty frame.
         """
         return await _flow_metrics(
             self._client,
@@ -295,7 +296,6 @@ class Analytics:
                 "packets_tx",
                 "total_packets",
             ],
-            drop_other_bucket=False,
         )
 
     async def get_edge_link_series(  # noqa: PLR0913 (existing: split it when it next changes)
@@ -344,7 +344,7 @@ class Analytics:
                 ),
             }
             items.append(entry)
-        return denormalize_timeseries(items, "link_name", drop_other_bucket=False)
+        return denormalize_timeseries(items, "link_name")
 
     # -----------------------------------------------------------------------
     # Group 4: Aggregate Link (keep as-is)

@@ -12,10 +12,6 @@ if TYPE_CHECKING:
     from pyvelo.core.base import VcoModel
 
 
-def is_other_bucket(value: Any) -> bool:
-    return isinstance(value, str) and value.lower() == "other"
-
-
 def get_field(obj: VcoModel | dict[str, Any], field: str) -> Any:
     if isinstance(obj, dict):
         return obj.get(field)
@@ -25,22 +21,34 @@ def get_field(obj: VcoModel | dict[str, Any], field: str) -> Any:
     return val
 
 
+def without_synthetic_other[T: VcoModel | dict[str, Any]](
+    items: Sequence[T], measures: Sequence[str]
+) -> Sequence[T]:
+    """Drop the VCO's synthetic last "other" entry: no value in any of *measures*."""
+    if not items:
+        return items
+    last = items[-1]
+    if get_field(last, "name") != "other":
+        return items
+    if any(get_field(last, m) is not None for m in measures):
+        return items
+    return items[:-1]
+
+
 def items_to_frame(
     items: Sequence[VcoModel] | Sequence[dict[str, Any]],
     fields: list[str],
-    *,
-    drop_other_bucket: bool = True,
 ) -> MetricFrame:
     if not items:
         return MetricFrame(columns=fields, rows=[])
 
-    filter_by_name = drop_other_bucket and "name" in fields
+    kept = (
+        without_synthetic_other(items, [f for f in fields if f != "name"])
+        if "name" in fields
+        else items
+    )
     rows: list[dict[str, Any]] = []
-    for item in items:
-        if filter_by_name:
-            name = get_field(item, "name")
-            if is_other_bucket(name):
-                continue
+    for item in kept:
         row: dict[str, Any] = {}
         for field in fields:
             val = get_field(item, field)

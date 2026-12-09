@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import MISSING
 
-from pyvelo.analytics._helpers import is_other_bucket
+from pyvelo.analytics._helpers import without_synthetic_other
 from pyvelo.analytics._series import denormalize_timeseries
 from pyvelo.analytics.enums import FlowGroupBy, FlowMetric
 from pyvelo.analytics.frame import MetricFrame
@@ -310,7 +310,9 @@ async def _get_edge_flow_series(  # noqa: PLR0913 (existing: split it when it ne
                 filters=filters_val,
             )
             result = await client.get_edge_app_series(request)
-            return denormalize_timeseries(list(result), "name")
+            return denormalize_timeseries(
+                list(result), "name", drop_synthetic_other=True
+            )
 
         case FlowGroupBy.SOURCE:
             devices = [str(v) for v in filter_values] if filter_values else MISSING
@@ -326,7 +328,9 @@ async def _get_edge_flow_series(  # noqa: PLR0913 (existing: split it when it ne
                 filters=filters_val,
             )
             result = await client.get_edge_device_series(request)
-            return denormalize_timeseries(list(result), "name")
+            return denormalize_timeseries(
+                list(result), "name", drop_synthetic_other=True
+            )
 
         case FlowGroupBy.CATEGORY:
             cats = [int(v) for v in filter_values] if filter_values else MISSING
@@ -342,7 +346,9 @@ async def _get_edge_flow_series(  # noqa: PLR0913 (existing: split it when it ne
                 filters=filters_val,
             )
             result = await client.get_edge_category_series(request)
-            return denormalize_timeseries(list(result), "name")
+            return denormalize_timeseries(
+                list(result), "name", drop_synthetic_other=True
+            )
 
         case FlowGroupBy.DEST_IP | FlowGroupBy.DEST_FQDN | FlowGroupBy.DEST_DOMAIN:
             dests = [str(v) for v in filter_values] if filter_values else MISSING
@@ -357,7 +363,9 @@ async def _get_edge_flow_series(  # noqa: PLR0913 (existing: split it when it ne
                 filters=filters_val,
             )
             result = await client.get_edge_dest_series(request)
-            return denormalize_timeseries(list(result), "name")
+            return denormalize_timeseries(
+                list(result), "name", drop_synthetic_other=True
+            )
 
         case FlowGroupBy.SEGMENT:
             segs = [int(v) for v in filter_values] if filter_values else MISSING
@@ -373,7 +381,9 @@ async def _get_edge_flow_series(  # noqa: PLR0913 (existing: split it when it ne
                 filters=filters_val,
             )
             result = await client.get_edge_segment_series(request)
-            return denormalize_timeseries(list(result), "name")
+            return denormalize_timeseries(
+                list(result), "name", drop_synthetic_other=True
+            )
 
         case FlowGroupBy.APP_LINK:
             links = [int(v) for v in filter_values] if filter_values else MISSING
@@ -386,7 +396,9 @@ async def _get_edge_flow_series(  # noqa: PLR0913 (existing: split it when it ne
                 filters=filters_val,
             )
             result = await client.get_edge_app_link_series(request)
-            return denormalize_timeseries(list(result), "name")
+            return denormalize_timeseries(
+                list(result), "name", drop_synthetic_other=True
+            )
 
     raise ValueError(f"Unknown group_by: {group_by}")  # pyright: ignore[reportUnreachable]  # a caller may pass a value outside the enum
 
@@ -396,11 +408,9 @@ def _items_to_frame(items: _FlowMetricsItems) -> MetricFrame:
         return MetricFrame(columns=["name", *_METRICS_FIELDS], rows=[])
 
     rows: list[dict[str, Any]] = []
-    for item in items:
+    for item in without_synthetic_other(items, _METRICS_FIELDS):
         name = item.name
         if name is MISSING:
-            continue
-        if is_other_bucket(name):
             continue
         row: dict[str, Any] = {"name": name}
         for field in _METRICS_FIELDS:
