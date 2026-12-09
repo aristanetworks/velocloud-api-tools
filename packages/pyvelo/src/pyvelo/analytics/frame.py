@@ -169,6 +169,14 @@ def _grouped_meta(
     )
 
 
+def _check_meta_names(meta: FrameMeta | None, columns: list[str]) -> None:
+    if meta is None:
+        return
+    names = [c.name for c in meta.columns]
+    if names != columns:
+        raise ValueError(f"meta describes columns {names}, but the table has {columns}")
+
+
 class MetricFrame:
     """Analytics rows as a Polars ``DataFrame``, with operations that return new frames.
 
@@ -190,6 +198,7 @@ class MetricFrame:
         A key a row lacks gives null. With no rows, every column is a string column.
         *meta* describes the columns.
         """
+        _check_meta_names(meta, columns)
         self._meta: FrameMeta | None = meta
         if rows:
             data = {c: [row.get(c) for row in rows] for c in columns}
@@ -202,6 +211,7 @@ class MetricFrame:
         cls, df: pl.DataFrame, meta: FrameMeta | None = None
     ) -> MetricFrame:
         """A ``MetricFrame`` over *df*, as it is, described by *meta*."""
+        _check_meta_names(meta, df.columns)
         frame = object.__new__(cls)
         frame._df = df
         frame._meta = meta
@@ -327,13 +337,7 @@ class MetricFrame:
         raw = (table.schema.metadata or {}).get(_META_KEY)
         if raw is None:
             return cls.from_polars(df)
-        meta = FrameMeta.model_validate_json(raw)
-        names = [c.name for c in meta.columns]
-        if names != df.columns:
-            raise ValueError(
-                f"meta describes columns {names}, but the table has {df.columns}"
-            )
-        return cls.from_polars(df, meta)
+        return cls.from_polars(df, FrameMeta.model_validate_json(raw))
 
     def write_parquet(self, path: str | os.PathLike[str]) -> None:
         """Write the frame, with its ``meta``, to a Parquet file at *path*."""

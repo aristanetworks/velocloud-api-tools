@@ -40,6 +40,9 @@ def declared_frame(
     rows: Sequence[Mapping[str, object]], columns: Sequence[Col], **meta: Any
 ) -> MetricFrame:
     """A frame of *rows* typed by *columns*, with ``FrameMeta(columns=..., **meta)``."""
+    unknown = sorted(meta.keys() - FrameMeta.model_fields.keys())
+    if unknown:
+        raise TypeError(f"FrameMeta has no fields {unknown}")
     data = {c.name: [_utc(c.name, row.get(c.name)) for row in rows] for c in columns}
     schema = {c.name: c.dtype for c in columns}
     df = pl.DataFrame(data, schema=schema, strict=True)

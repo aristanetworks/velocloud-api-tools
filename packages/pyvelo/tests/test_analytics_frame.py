@@ -498,6 +498,31 @@ class TestDeclaredFrame:
                 source={"method": "m", "params": {}},
             )
 
+    def test_misspelled_meta_keyword_is_refused(self) -> None:
+        with pytest.raises(TypeError, match="other"):
+            declared_frame(
+                LINK_ROWS,
+                LINK_COLUMNS,
+                kind="totals",
+                entity="link",
+                grain=["enterprise_id", "edge_id", "link_id"],
+                interval_start=T0,
+                interval_end=T1,
+                source={"method": "monitoring/getX", "params": {}},
+                other={"Others": {}},
+            )
+
+    def test_meta_must_name_the_frame_columns(self) -> None:
+        meta = _meta(_links())
+        df = _links().to_polars()
+        with pytest.raises(ValueError, match="but the table has"):
+            MetricFrame.from_polars(df.drop("link_name"), meta)
+        with pytest.raises(ValueError, match="but the table has"):
+            MetricFrame.from_polars(df.select(reversed(df.columns)), meta)
+        with pytest.raises(ValueError, match="but the table has"):
+            MetricFrame(columns=["a"], rows=[{"a": 1}], meta=meta)
+        assert MetricFrame.from_polars(df, meta).meta == meta
+
     def test_to_dict_includes_meta(self) -> None:
         d = _links().to_dict()
         assert d["meta"]["format"] == "pyvelo.frame/1"

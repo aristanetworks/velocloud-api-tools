@@ -34,7 +34,7 @@ PRUNED: Final = "pruned"
 IRREGULAR: Final = "irregular"
 
 
-class Facets(BaseModel):
+class Facets(BaseModel, frozen=True):
     """Which value of a measure along each facet axis a column holds."""
 
     direction: Direction | None = None

@@ -272,3 +272,11 @@ def test_pruned_constant_marks_pruned_frames() -> None:
         "grain dropped: ts",
         PRUNED,
     ]
+
+
+def test_column_meta_is_hashable_and_its_facets_frozen() -> None:
+    c = _col("bytes_rx", "measure", unit="bytes", facets={"direction": "rx"})
+    assert hash(c) == hash(c.model_copy())
+    with pytest.raises(ValidationError):
+        c.facets.direction = "tx"  # pyright: ignore[reportAttributeAccessIssue]  # frozen on purpose
+    assert c.facets.direction == "rx"
