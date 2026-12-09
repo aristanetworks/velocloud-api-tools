@@ -50,11 +50,14 @@ async def collect_items[T](
     *,
     max_items: int = 10_000,
     request: PaginatedVcoModel | None = None,
+    keep: Callable[[T], bool] | None = None,
 ) -> Collected[T]:
-    """The first *max_items* items of *pages*, reading no page past them."""
+    """The first *max_items* items *keep* accepts, reading no page past them."""
     items: list[T] = []
     async with aclosing(pages):
         async for page in pages:
+            if keep is not None:
+                page = [item for item in page if keep(item)]  # noqa: PLW2901
             room = max(max_items - len(items), 0)
             items.extend(page[:room])
             if len(items) >= max_items:

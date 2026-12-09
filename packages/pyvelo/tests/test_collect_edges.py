@@ -81,6 +81,15 @@ class TestCollectEdgesFilterPushdown:
         req = client.captured_requests[0]
         assert req.filters is MISSING
         assert req.with_ == [GetEdgesWith.SITE]
+        assert req.fields_needed == _inventory.EDGE_FIELDS
+        assert req.limit == _inventory.PAGE_LIMIT
+
+    @pytest.mark.anyio
+    async def test_page_no_larger_than_max_items(self) -> None:
+        client = _make_client([[_make_edge()]])
+        analytics = Analytics(client.protocol, enterprise_id=1)
+        _ = await analytics.collect_edges(max_items=7)
+        assert client.captured_requests[0].limit == 7
 
     @pytest.mark.anyio
     async def test_edge_state_filter(self) -> None:
@@ -306,8 +315,10 @@ class TestCollectEdgesOutput:
         assert len(top) == 1
 
 
-def _site(lat: float | None, lon: float | None) -> dict[str, object]:
-    return {"id": 10, "lat": lat, "lon": lon}
+def _site(
+    lat: float | None, lon: float | None, timezone: str | None = None
+) -> dict[str, object]:
+    return {"id": 10, "lat": lat, "lon": lon, "timezone": timezone}
 
 
 async def _collect(
@@ -352,13 +363,13 @@ class TestCollectEdgesSnapshot:
         assert df.select(meta.grain).is_duplicated().sum() == 0
 
     @pytest.mark.anyio
-    async def test_time_zone_from_site_coordinates(self) -> None:
+    async def test_time_zone_is_the_sites(self) -> None:
         frame = await _collect(
             [
-                _make_edge(id_=1, site=_site(41.88, -87.63)),
+                _make_edge(id_=1, site=_site(41.88, -87.63, "America/Chicago")),
                 _make_edge(id_=2, site=_site(0, 0)),
                 _make_edge(id_=3),
-                _make_edge(id_=4, site=_site(0.0, -30.0)),
+                _make_edge(id_=4, site=_site(0.0, -30.0, "Etc/GMT+2")),
             ]
         )
         rows = {r["edge_id"]: r for r in frame.rows}
@@ -378,20 +389,6 @@ class TestCollectEdgesSnapshot:
         assert frame.to_polars().schema["site_latitude"] == pl.Float64
 
     @pytest.mark.anyio
-    async def test_without_tz_extra_column_absent_with_warning(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        _inventory.timezone_finder.cache_clear()
-        monkeypatch.setattr(_inventory, "timezone_finder", lambda: None)
-        frame = await _collect([_make_edge(site=_site(41.88, -87.63))])
-        meta = frame.meta
-        assert meta is not None
-        assert "time_zone" not in frame.columns
-        assert "site_latitude" in frame.columns
-        assert "time_zone omitted: install pyvelo[tz]" in meta.warnings
-        assert [c.name for c in meta.columns] == frame.columns
-
-    @pytest.mark.anyio
     async def test_service_state_filtered_locally(self) -> None:
         client = _make_client(
             [[_make_edge(id_=1), _make_edge(id_=2, service_state="OUT_OF_SERVICE")]]
@@ -404,6 +401,25 @@ class TestCollectEdgesSnapshot:
         meta = frame.meta
         assert meta is not None
         assert meta.source.params["service_state"] == ["OUT_OF_SERVICE"]
+
+    @pytest.mark.anyio
+    async def test_service_state_filtered_before_max_items(self) -> None:
+        out = "OUT_OF_SERVICE"
+        client = _make_client(
+            [
+                [_make_edge(id_=1), _make_edge(id_=2, service_state=out)],
+                [_make_edge(id_=3, service_state=out), _make_edge(id_=4)],
+                [_make_edge(id_=5, service_state=out)],
+            ]
+        )
+        analytics = Analytics(client.protocol, enterprise_id=1)
+        frame = await analytics.collect_edges(
+            service_state=[EdgeServiceState.OUT_OF_SERVICE], max_items=2
+        )
+        assert frame.to_polars()["edge_id"].to_list() == [2, 3]
+        assert frame.meta is not None
+        assert "truncated at max_items=2" in frame.meta.warnings
+        assert client.captured_requests[0].limit == _inventory.PAGE_LIMIT
 
     @pytest.mark.anyio
     async def test_enterprise_id_from_rows_when_analytics_has_none(self) -> None:

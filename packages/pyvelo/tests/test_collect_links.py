@@ -6,9 +6,17 @@ from typing import TYPE_CHECKING
 import polars as pl
 import pyarrow as pa
 import pytest
+from pydantic import MISSING
+from pyvelo.analytics import _inventory
 from pyvelo.analytics.analytics import Analytics
 from pyvelo.analytics.frame import MetricFrame
-from pyvelo.client.enums.edge import GetEdgesWith
+from pyvelo.client.enums.edge import (
+    ActivationState,
+    EdgeServiceState,
+    EdgeState,
+    GetEdgesWith,
+)
+from pyvelo.client.schemas.edge_filters import EdgeActivationStateFilter, EdgeFiltersAnd
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdges, GetEnterpriseEdgesItem
 
 from ._type_support import MockPaginatedClient
@@ -217,6 +225,59 @@ class TestCollectLinks:
         analytics = Analytics(client.protocol, enterprise_id=1)
         _ = await analytics.collect_links(edge_ids=[1, 2])
         assert client.captured_requests[0].edge_ids == [1, 2]
+
+    @pytest.mark.anyio
+    async def test_reads_activated_edges_with_only_the_fields_it_needs(self) -> None:
+        client = _client([[_edge(1, [_link(11)])]])
+        frame = await Analytics(client.protocol, enterprise_id=1).collect_links(
+            max_items=50
+        )
+        req = client.captured_requests[0]
+        assert isinstance(req.filters, EdgeFiltersAnd)
+        [only] = req.filters.and_
+        assert isinstance(only, EdgeActivationStateFilter)
+        assert only.value == [ActivationState.ACTIVATED]
+        assert req.fields_needed == _inventory.LINK_EDGE_FIELDS
+        assert req.with_ == [GetEdgesWith.LINKS]
+        assert req.limit == 50
+        assert frame.meta is not None
+        assert frame.meta.source.params["activation_state"] == ["ACTIVATED"]
+
+    @pytest.mark.anyio
+    async def test_activation_state_none_reads_every_edge(self) -> None:
+        client = _client([[_edge(1, [_link(11)])]])
+        analytics = Analytics(client.protocol, enterprise_id=1)
+        _ = await analytics.collect_links(activation_state=None)
+        assert client.captured_requests[0].filters is MISSING
+
+    @pytest.mark.anyio
+    async def test_edge_filters_pushed_down(self) -> None:
+        client = _client([[_edge(1, [_link(11)])]])
+        analytics = Analytics(client.protocol, enterprise_id=1)
+        _ = await analytics.collect_links(
+            edge_state=[EdgeState.CONNECTED], model_number=["edge840"], name="e1"
+        )
+        req = client.captured_requests[0]
+        assert isinstance(req.filters, EdgeFiltersAnd)
+        fields = [f.field for f in req.filters.and_]
+        assert fields == ["edgeState", "activationState", "modelNumber", "name"]
+
+    @pytest.mark.anyio
+    async def test_service_state_selects_edges_before_max_items(self) -> None:
+        out = {"serviceState": "OUT_OF_SERVICE"}
+        client = _client(
+            [
+                [_edge(1, [_link(11)], serviceState="IN_SERVICE")],
+                [_edge(2, [_link(21), _link(22)], **out), _edge(3, [_link(31)], **out)],
+            ]
+        )
+        frame = await Analytics(client.protocol, enterprise_id=1).collect_links(
+            service_state=[EdgeServiceState.OUT_OF_SERVICE], max_items=2
+        )
+        assert frame.to_polars()["link_id"].to_list() == [21, 22]
+        assert frame.meta is not None
+        assert "truncated at max_items=2" in frame.meta.warnings
+        assert client.captured_requests[0].limit == _inventory.PAGE_LIMIT
 
     @pytest.mark.anyio
     async def test_links_join_edges_with_no_orphans(self) -> None:

@@ -3,7 +3,7 @@ members = ["packages/pyvelo", "packages/pyvelo-examples"]
 
 [dependency-groups]
 dev = [
-    "pyvelo[analytics,dotenv,tz]",
+    "pyvelo[analytics,dotenv]",
     "basedpyright>=1.40.2",
     "pytest>=9.0.2",
     "pytest-asyncio>=1.3.0",

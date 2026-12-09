@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import functools
 import uuid
 from contextlib import aclosing
 from datetime import UTC, datetime
@@ -26,38 +25,114 @@ from pyvelo.analytics.id_columns import (
     LINK_NAME,
 )
 from pyvelo.analytics.meta import ColumnMeta
+from pyvelo.client.enums.edge import EdgeField
+from pyvelo.client.schemas.edge_filters import (
+    EdgeActivationStateFilter,
+    EdgeFilter,
+    EdgeFiltersAnd,
+    EdgeHaStateFilter,
+    EdgeStateFilter,
+    EdgeStringValueFilter,
+)
 from pyvelo.core.identity import link_name
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Iterable, Sequence
-
-    from timezonefinder import TimezoneFinder
+    from collections.abc import AsyncGenerator, Callable, Iterable, Sequence
 
     from pyvelo.analytics.frame import MetricFrame
     from pyvelo.analytics.meta import Source
+    from pyvelo.client.enums.edge import (
+        ActivationState,
+        EdgeServiceState,
+        EdgeState,
+        HaState,
+    )
     from pyvelo.client.schemas.edge import EdgeLink, Site
     from pyvelo.client.schemas.enterprise import GetEnterpriseEdgesItem
     from pyvelo.core import PaginatedVcoModel
 
-TIME_ZONE_OMITTED: Final = "time_zone omitted: install pyvelo[tz]"
+PAGE_LIMIT: Final = 2000
+"""The largest page the VCO serves for most paginated reads."""
 
 
-@functools.cache
-def timezone_finder() -> TimezoneFinder | None:
-    """The one ``TimezoneFinder``; ``None`` without the ``tz`` extra."""
-    try:
-        from timezonefinder import TimezoneFinder  # noqa: PLC0415 (optional extra)
-    except ImportError:
+def page_limit(max_items: int) -> int:
+    """The page size for a read of at most *max_items* items."""
+    return max(1, min(max_items, PAGE_LIMIT))
+
+
+EDGE_FIELDS: Final = [
+    EdgeField.ID,
+    EdgeField.NAME,
+    EdgeField.LOGICAL_ID,
+    EdgeField.ENTERPRISE_ID,
+    EdgeField.EDGE_STATE,
+    EdgeField.ACTIVATION_STATE,
+    EdgeField.SERVICE_STATE,
+    EdgeField.HA_STATE,
+    EdgeField.MODEL_NUMBER,
+    EdgeField.DEVICE_FAMILY,
+    EdgeField.SOFTWARE_VERSION,
+    EdgeField.SERIAL_NUMBER,
+    EdgeField.DESCRIPTION,
+    EdgeField.LAST_CONTACT,
+    EdgeField.CREATED,
+    EdgeField.SITE_ID,
+]
+"""The edge fields the edge snapshot reads; ``site`` comes through ``with``."""
+
+LINK_EDGE_FIELDS: Final = [
+    EdgeField.ID,
+    EdgeField.NAME,
+    EdgeField.LOGICAL_ID,
+    EdgeField.ENTERPRISE_ID,
+    EdgeField.SERVICE_STATE,
+]
+"""The edge fields the link snapshot reads; ``links`` comes through ``with``."""
+
+
+def edge_filters(
+    *,
+    edge_state: Sequence[EdgeState] | None = None,
+    activation_state: Sequence[ActivationState] | None = None,
+    ha_state: Sequence[HaState] | None = None,
+    model_number: Sequence[str] | None = None,
+    name: str | None = None,
+) -> EdgeFiltersAnd | MISSING:
+    """The VCO filter for the given edge fields; ``MISSING`` when none is given."""
+    filters: list[EdgeFilter] = []
+    if edge_state:
+        filters.append(
+            EdgeStateFilter(field="edgeState", operator="in", value=list(edge_state))
+        )
+    if activation_state:
+        filters.append(
+            EdgeActivationStateFilter(
+                field="activationState", operator="in", value=list(activation_state)
+            )
+        )
+    if ha_state:
+        filters.append(
+            EdgeHaStateFilter(field="haState", operator="in", value=list(ha_state))
+        )
+    if model_number:
+        filters.append(
+            EdgeStringValueFilter(
+                field="modelNumber", operator="in", value=list(model_number)
+            )
+        )
+    if name:
+        filters.append(EdgeStringValueFilter(field="name", operator="is", value=name))
+    return EdgeFiltersAnd(and_=filters) if filters else MISSING
+
+
+def service_state_in(
+    states: Sequence[EdgeServiceState] | None,
+) -> Callable[[GetEnterpriseEdgesItem], bool] | None:
+    """A test that an edge's service state is one of *states*; ``None`` for any."""
+    if not states:
         return None
-    return TimezoneFinder()
-
-
-def time_zone_at(lat: float | None, lon: float | None) -> str | None:
-    """The IANA zone name at *lat*, *lon*; ``None`` when unset or without the extra."""
-    finder = timezone_finder()
-    if finder is None or lat is None or lon is None:
-        return None
-    return finder.timezone_at(lng=lon, lat=lat)
+    wanted = set(states)
+    return lambda item: item.service_state in wanted
 
 
 def truncated_warning(max_items: int) -> str:
@@ -108,9 +183,7 @@ SITE_ID: Final = Col(
 )
 SITE_LATITUDE: Final = _attr("site_latitude", pl.Float64, "The site's latitude.")
 SITE_LONGITUDE: Final = _attr("site_longitude", pl.Float64, "The site's longitude.")
-TIME_ZONE: Final = _attr(
-    "time_zone", pl.Utf8, "The IANA time zone at the site's coordinates."
-)
+TIME_ZONE: Final = _attr("time_zone", pl.Utf8, "The site's IANA time zone.")
 
 EDGE_COLUMNS: Final[Sequence[Col]] = (
     ENTERPRISE_ID,
@@ -131,6 +204,7 @@ EDGE_COLUMNS: Final[Sequence[Col]] = (
     SITE_ID,
     SITE_LATITUDE,
     SITE_LONGITUDE,
+    TIME_ZONE,
 )
 
 _EDGE_FIELDS: Final = {
@@ -165,15 +239,13 @@ def site_coordinates(site: Site | None) -> tuple[float | None, float | None]:
 
 
 def _edge_row(
-    item: GetEnterpriseEdgesItem, analytics_id: int | None, *, with_tz: bool
+    item: GetEnterpriseEdgesItem, analytics_id: int | None
 ) -> dict[str, object]:
     row = {col: plain(getattr(item, attr)) for col, attr in _EDGE_FIELDS.items()}
     row["enterprise_id"] = row_enterprise_id(plain(item.enterprise_id), analytics_id)
-    site = item.site
-    lat, lon = site_coordinates(None if site is MISSING else site)
-    row["site_latitude"], row["site_longitude"] = lat, lon
-    if with_tz:
-        row["time_zone"] = time_zone_at(lat, lon)
+    site = None if item.site is MISSING else item.site
+    row["site_latitude"], row["site_longitude"] = site_coordinates(site)
+    row["time_zone"] = None if site is None else _text(plain(site.timezone))
     return row
 
 
@@ -185,14 +257,12 @@ def edges_frame(
     source: Source,
     warnings: Sequence[str] = (),
 ) -> MetricFrame:
-    """The edge snapshot of *items*, with ``time_zone`` when the extra is installed."""
-    with_tz = timezone_finder() is not None
-    rows = [_edge_row(item, analytics_id, with_tz=with_tz) for item in items]
-    columns = [*EDGE_COLUMNS, TIME_ZONE] if with_tz else list(EDGE_COLUMNS)
+    """The edge snapshot of *items*."""
+    rows = [_edge_row(item, analytics_id) for item in items]
     enterprise_ids = [r["enterprise_id"] for r in rows]
     return declared_frame(
         rows,
-        columns,
+        EDGE_COLUMNS,
         kind="snapshot",
         entity="edge",
         grain=list(ENTITY_KEYS["edge"]),
@@ -201,7 +271,7 @@ def edges_frame(
         ),
         as_of=as_of,
         source=source,
-        warnings=[*([] if with_tz else [TIME_ZONE_OMITTED]), *warnings],
+        warnings=list(warnings),
     )
 
 
@@ -276,13 +346,16 @@ async def read_link_rows(
     analytics_id: int | None,
     *,
     max_items: int,
+    keep: Callable[[GetEnterpriseEdgesItem], bool] | None = None,
 ) -> tuple[list[dict[str, object]], list[str]]:
-    """The first *max_items* link rows of *pages*, and the warnings for them."""
+    """The first *max_items* link rows of the edges of *pages* that *keep* accepts."""
     rows: list[dict[str, object]] = []
     warnings: list[str] = []
     async with aclosing(pages):
         async for page in pages:
             for item in page:
+                if keep is not None and not keep(item):
+                    continue
                 if len(rows) >= max_items:
                     if link_rows(item, analytics_id, limit=0)[2]:
                         return rows, [*warnings, truncated_warning(max_items)]
