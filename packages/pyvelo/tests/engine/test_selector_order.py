@@ -352,9 +352,12 @@ def test_a_loopback_and_the_neighbour_naming_it_go_in_one_write() -> None:
 
 
 def test_an_edge_given_a_port_of_its_family_is_one_write() -> None:
-    rows = [{"name": "GE3"}, {"name": "GE4"}]
+    stored = _edge()
+    held: list[Raw] = stored["deviceSettings"]["routedInterfaces"]
+    rows = [{"name": row["name"]} for row in held]
+    rows[0]["description"] = "given"
     plan = _plan(
-        stored=_edge(), documents={"deviceSettings": {"routedInterfaces": rows}}
+        stored=stored, documents={"deviceSettings": {"routedInterfaces": rows}}
     )
     assert _rounds(plan) == [["deviceSettings"]]
 
