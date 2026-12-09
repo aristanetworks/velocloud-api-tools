@@ -199,3 +199,28 @@ def test_an_empty_edge_port_list_is_written_absent() -> None:
     saved = _saved(stored, {"lan": {"interfaces": []}})
     assert _ports(saved) is ABSENT
     assert _members(saved) == {1: ["GE1", "GE2"], 2: []}
+
+
+@pytest.mark.parametrize(
+    "doc",
+    [
+        {"lan": {"interfaces": [_port("GE1", 2)]}},
+        {
+            "lan": {
+                "networks": {
+                    "Corporate": {"interfaces": ["GE2"]},
+                    "Guest": {"interfaces": ["GE1"]},
+                }
+            }
+        },
+    ],
+    ids=["port", "vlans"],
+)
+def test_a_membership_change_keeps_an_inherited_vlan_inherited(doc: Json) -> None:
+    networks = [
+        _network(1, "Corporate", "GE1", "GE2", override=False),
+        _network(2, "Guest", override=False),
+    ]
+    saved = _saved(_edge(networks), doc)
+    assert _members(saved) == {1: ["GE2"], 2: ["GE1"]}
+    assert [n["override"] for n in saved["lan"]["networks"]] == [False, False]
