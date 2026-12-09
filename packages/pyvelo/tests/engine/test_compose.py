@@ -73,6 +73,7 @@ from .strategies import (
     reachable_edits,
     strip_secrets,
 )
+from .test_choices import older_untagged
 from .test_ds_rules import _ds, _seg  # pyright: ignore[reportPrivateUsage]
 from .test_target_lists import body, names_of, rule
 
@@ -1918,9 +1919,84 @@ def test_a_profile_composition_after_a_complete_level_reads_alike_over_empty_or_
     if ctx.scope.layer == "edge":
         event("skipped: an edge reads left-out inheriting fields and empty copies")
         return
+    empty: Json = {}
+    turns = (_turn(root, ctx, empty, p, q), _turn(root, ctx, s, p, q))
+    if turns[0] is None or turns[1] is None:
+        event("skipped: the levels in turn are refused over empty or stored")
+        return
+    judged()
+    for start, composed, in_turn in (
+        (empty, over_empty, turns[0]),
+        (s, over_stored, turns[1]),
+    ):
+        reading = _reading(root, ctx, composed, start)
+        assert reading is not None
+        found = blank_new_ids(root, start, reading.value)
+        want = blank_new_ids(root, start, in_turn)
+        assert diff(root, found, want, ctx.scope) == ()
+    held = stated(root, p, s, ctx.scope) | stated(root, q, s, ctx.scope)
+    start_bound = [
+        e
+        for e in diff(
+            root,
+            blank_new_ids(root, s, turns[0]),
+            blank_new_ids(root, s, turns[1]),
+            ctx.scope,
+        )
+        if held.holds(e)
+    ]
+    if start_bound:
+        event("skipped: the levels in turn read differently over empty and stored")
+        return
     if over_empty != over_stored:
         event("the texts differ: a stored key the model lacks is kept")
     _alike(root, ctx, s, over_empty, over_stored)
+
+
+def _turn(root: Object, ctx: Context, start: Json, p: Json, q: Json) -> Json | None:
+    first = _reading(root, ctx, p, start)
+    second = None if first is None else _reading(root, ctx, q, first.value)
+    return None if second is None else second.value
+
+
+def test_a_later_field_under_an_older_form_choice_reads_as_in_turn_per_start() -> None:
+    held = older_untagged(PROFILE_QOS, ("gateway", "gateway", "gateway"), ABSENT)
+    s = qos(held)
+    complete = cast("dict[str, Json]", named(QOS, s, PROFILE_QOS))
+    p: Json = {"_form": "complete", **complete}
+    (added,) = cast("list[dict[str, Json]]", rules_of(p))
+    route: Json = {"routeCfg": {"logicalId": "00000000-0000-0000-0000-000000000042"}}
+    q: Json = {
+        "segments": {
+            '"Global Segment"': {
+                "rules": {
+                    str(added["name"]): {"action": {"edge2CloudRouteAction": route}}
+                }
+            }
+        }
+    }
+    ctx = Context(PROFILE_QOS)
+    composed = compose_held(QOS, (p, q), ctx=ctx).document
+    over_stored = compose_held(QOS, (p, q), ctx=ctx, stored=s).document
+    for start, level in (({}, composed), (s, over_stored)):
+        in_turn = _read_in(PROFILE_QOS, q, _read_in(PROFILE_QOS, p, start))
+        found = _read_in(PROFILE_QOS, level, start)
+        assert (
+            diff(
+                QOS,
+                blank_new_ids(QOS, start, found),
+                blank_new_ids(QOS, start, in_turn),
+                PROFILE_QOS,
+            )
+            == ()
+        )
+    differing = diff(
+        QOS,
+        blank_new_ids(QOS, s, _read_in(PROFILE_QOS, composed, s)),
+        blank_new_ids(QOS, s, _read_in(PROFILE_QOS, over_stored, s)),
+        PROFILE_QOS,
+    )
+    assert differing != ()
 
 
 def test_a_composition_after_a_complete_level_reads_a_replaced_item_as_in_turn() -> (
