@@ -217,7 +217,6 @@ def _markers(layer: _Layer) -> dict[str, _Marker]:
         "segments.handOffGateways": _section(
             layer, "handOffGateways", {"autoSelect": False}, {"auto_select": True}
         ),
-        "segments.css": _section(layer, "css", {"enabled": False}, {"enabled": True}),
         "segments.bgp": _section(layer, "bgp", {"enabled": False}, {"enabled": True}),
     }
 

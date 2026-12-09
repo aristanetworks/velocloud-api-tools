@@ -1206,7 +1206,7 @@ CssSite = Annotated[
 
 class SegmentCss(VcoModel):
     enabled: bool | MISSING = MISSING
-    override: Annotated[bool, MARKER] = False
+    override: Annotated[bool, LayerFlag(shown=True, keep=("sites",))] = False
     provider: CssProviderRef | MISSING = MISSING
     config: CssConfig | MISSING = MISSING
     sites: Annotated[
@@ -1353,4 +1353,6 @@ class DeviceSegment(VcoModel):
     dns: Annotated[
         SegmentDns | MISSING, rules.OnlyOnGlobalSegment(), _INHERITS_WHEN_OMITTED
     ] = MISSING
-    css: Annotated[SegmentCss | MISSING, _INHERITS] = MISSING
+    css: Annotated[
+        SegmentCss | MISSING, Layering("inheritable", rules.Flag("override"))
+    ] = MISSING

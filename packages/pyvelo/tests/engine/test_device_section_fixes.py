@@ -222,7 +222,7 @@ def test_css_sites_keep_their_wire_variant_and_accept_an_edit(
     assert model.sites[0].logical_id == uuid.UUID(SITE_ID)
     assert model.model_dump(mode="json", by_alias=True, exclude_unset=True) == css
 
-    stored = _with_css(css)
+    stored = _with_css({**css, "override": True} if layer == "edge" else css)
     untouched = _payload(_plan(layer, stored, {"ntp": {"enabled": True}}))
     assert isinstance(untouched, dict)
     assert untouched["segments"] == stored["segments"]

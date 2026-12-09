@@ -225,8 +225,12 @@ def _ospf(_node: Node | None, mine: Value, theirs: Value, at: Here) -> Value:
     return out
 
 
-def _css(_node: Node | None, mine: Value, theirs: Value, here: Here) -> Value:
-    return here.take(mine) if isinstance(theirs, Absent) else ABSENT
+def _css(node: Node | None, mine: Value, theirs: Value, here: Here) -> Value:
+    if not isinstance(theirs, Absent):
+        return ABSENT
+    if not is_dict(mine) or not isinstance(node, Object):
+        return here.take(mine)
+    return without(mine, *(f.wire for f in layers.flag_fields(node)))
 
 
 def _kept(_node: Node | None, mine: Value, _theirs: Value, here: Here) -> Value:

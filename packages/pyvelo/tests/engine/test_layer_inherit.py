@@ -783,6 +783,58 @@ def test_a_site_without_a_logical_id_is_added_beside_the_stored_ones() -> None:
     assert edge_direct["providers"] == [_nsd(NSD_A, sites=[SITE, added])]
 
 
+CSS_SITE: Final[Json] = {
+    "logicalId": SITE_ID,
+    "data": {"ikeId": "edge@example.com", "ikeIdType": "FQDN", "pskType": "alpha"},
+}
+CSS_PROVIDER: Final[Json] = {"logicalId": "", "ref": "deviceSettings:css:provider"}
+
+
+def _css(*sites: Json, override: bool) -> dict[str, Json]:
+    css: Json = {
+        "enabled": False,
+        "override": override,
+        "provider": CSS_PROVIDER,
+        "sites": list(sites),
+    }
+    return _ds(segments=[_seg(css=css)])
+
+
+def _css_of(saved: Json) -> Value:
+    return _segment(saved).get("css", ABSENT)
+
+
+@pytest.mark.parametrize("stated", [None, {"override": False}], ids=["null", "flag"])
+def test_inheriting_css_writes_its_flag_off_and_keeps_the_edges_sites(
+    stated: Json,
+) -> None:
+    stored = _css(CSS_SITE, override=True)
+    doc: Json = {"segments": {"S0": {"css": stated}}}
+    _, saved = _read(stored, doc, _css(override=False))
+    assert _css_of(saved) == {
+        **cast("dict[str, Json]", _segment(stored)["css"]),
+        "override": False,
+    }
+
+
+def test_a_css_stored_with_its_flag_off_reads_as_inheriting() -> None:
+    stored = _css(CSS_SITE, override=False)
+    field = schema_of(DeviceSegment).field("css")
+    assert not layers.runs_local(field, _segment(stored)["css"])
+    edits, _ = _read(stored, {"segments": {"S0": {"css": None}}}, _css(override=False))
+    assert edits == ()
+
+
+def test_taking_css_over_writes_its_flag_on_and_keeps_the_edges_sites() -> None:
+    stored = _css(CSS_SITE, override=False)
+    doc: Json = {"segments": {"S0": {"css": {"override": True}}}}
+    _, saved = _read(stored, doc, _css(override=False))
+    assert _css_of(saved) == {
+        **cast("dict[str, Json]", _segment(stored)["css"]),
+        "override": True,
+    }
+
+
 def _site_write(
     stored: Json,
     doc: Json,

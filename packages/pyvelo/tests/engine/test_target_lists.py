@@ -640,7 +640,8 @@ def test_an_item_change_reads_under_the_list_variant_the_stored_items_fit() -> N
         "secondaryAddressing": addressing,
     }
     segment: Json = {"segment": {"segmentId": 0, "name": "g"}}
-    stored: Json = {"segments": [{**segment, "css": {"sites": [{"data": data}]}}]}
+    css: Json = {"override": True, "sites": [{"data": data}]}
+    stored: Json = {"segments": [{**segment, "css": css}]}
     doc: Json = {"segments": {"g": {"css": {"sites": {"#0": {"data": data}}}}}}
     reading = read_document(root, doc, stored, ctx=Context(scope))
     assert same_json(reading.value, stored)

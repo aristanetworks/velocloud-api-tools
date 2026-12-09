@@ -173,7 +173,6 @@ PORTS = ROUTED_PARENTS[:4]
 SEGMENT_MARKERS = (
     "SegmentBfd",
     "SegmentBgp",
-    "SegmentCss",
     "SegmentDns",
     "SegmentEcmp",
     "SegmentHandoffGateways",
@@ -336,7 +335,6 @@ INHERITING_SEGMENT = (
     "multicast",
     "handoff_gateways",
     "handoff_controllers",
-    "css",
 )
 
 
@@ -379,6 +377,8 @@ def _segment(table: Table) -> None:
     table["segment.DeviceSegment", "edge_direct"] = [
         Layering("inheritable", Flag("override"))
     ]
+    table["segment.DeviceSegment", "css"] = [Layering("inheritable", Flag("override"))]
+    table["segment.SegmentCss", "override"] = [LayerFlag(shown=True, keep=("sites",))]
     for attr in INHERITING_SEGMENT:
         table["segment.DeviceSegment", attr] = [INHERITS]
     for attr in ("rules", "dual_rules"):
@@ -576,6 +576,7 @@ def test_the_flag_fields_are_the_selectors_and_the_markers() -> None:
         *ROUTED_PARENTS,
         "RoutedSubInterface",
         "EdgeClientVisibility",
+        "SegmentCss",
         "SegmentEdgeDirect",
         "ZscalerConfig",
     }
