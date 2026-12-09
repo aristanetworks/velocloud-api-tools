@@ -629,6 +629,37 @@ def test_removing_an_edge_routed_row_the_profile_holds_is_refused() -> None:
     assert raised.value.rule == "profile_item_returns"
 
 
+INHERITING_LISTS: Final = [_without_routed(), _ds(routedInterfaces=None)]
+DROPPING_GE4: Final[list[Json]] = [
+    [{**ROW_GE3, "override": True, "advertise": True}],
+    {"GE4": DELETE},
+]
+
+
+@pytest.mark.parametrize("stored", INHERITING_LISTS, ids=["absent", "null"])
+@pytest.mark.parametrize("doc", DROPPING_GE4, ids=["list", "delete"])
+def test_dropping_a_profile_row_from_an_inheriting_edge_list_is_refused(
+    stored: dict[str, Json], doc: Json
+) -> None:
+    with pytest.raises(DocumentError) as raised:
+        _read(stored, {"routedInterfaces": doc}, TWO_ROUTED)
+    assert raised.value.rule == "profile_item_returns"
+
+
+@pytest.mark.parametrize("stored", INHERITING_LISTS, ids=["absent", "null"])
+def test_a_take_over_of_an_inheriting_edge_list_writes_every_profile_row(
+    stored: dict[str, Json],
+) -> None:
+    _, saved = _read(
+        stored, {"routedInterfaces": {"GE3": {"advertise": True}}}, TWO_ROUTED
+    )
+    assert is_dict(saved)
+    assert saved["routedInterfaces"] == [
+        {**ROW_GE3, "advertise": True, "override": True},
+        {**ROW_GE4, "override": False},
+    ]
+
+
 def test_moving_a_profile_routed_port_to_the_edges_switched_ports_is_allowed() -> None:
     stored = _ds(routedInterfaces=[{**ROW_GE3, "override": False}, ROW_GE4])
     switched: Json = {"interfaces": [{"name": "GE4", "type": "wired"}]}

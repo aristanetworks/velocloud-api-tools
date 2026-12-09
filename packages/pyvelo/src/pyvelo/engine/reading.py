@@ -1349,7 +1349,7 @@ class Reader:
         returns = named.annotation(ProfileItemsReturn)
         if returns is not None:
             slot = self.slot(within, named)
-            before = slot.profile if isinstance(slot.old, Absent) else slot.old
+            before = slot.old if layers.is_local(named, slot.old) else slot.profile
             moved = _moved_items(returns.moved_to, within.held, read)
             dropped = layers.returning_items(
                 slot.here,
