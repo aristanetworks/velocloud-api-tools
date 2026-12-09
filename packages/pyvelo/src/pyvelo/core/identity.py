@@ -374,6 +374,11 @@ class LinkIdentity:
     edge_id: int
 
 
+def link_name(display_name: str | None, name: str | None) -> str | None:
+    """A link's display name, else its name; None when it has neither."""
+    return display_name or name or None
+
+
 @dataclass(frozen=True)
 class LinkId(IdentityKey[LinkIdentity]):
     """The key of a link by its ``id``."""

@@ -6,6 +6,7 @@ import json
 from typing import TYPE_CHECKING, Protocol, cast
 
 from pydantic import MISSING, BaseModel
+from pyvelo.core import PaginatedVcoModel
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
@@ -62,6 +63,7 @@ class MockPaginatedClient[RequestT: BaseModel, ItemT: BaseModel]:
         self.pages: list[list[ItemT]] = pages
         self.on_page: Callable[[int], None] | None = on_page
         self.captured_requests: list[RequestT] = []
+        self.closed_early: bool = False
 
     @property
     def protocol(self) -> VcoClientProtocol:
@@ -71,10 +73,17 @@ class MockPaginatedClient[RequestT: BaseModel, ItemT: BaseModel]:
         self, _method: str, request: RequestT, _item_type: type[ItemT]
     ) -> AsyncGenerator[list[ItemT]]:
         self.captured_requests.append(request)
-        for index, page in enumerate(self.pages):
-            if self.on_page is not None:
-                self.on_page(index)
-            yield page
+        last = len(self.pages) - 1
+        try:
+            for index, page in enumerate(self.pages):
+                if self.on_page is not None:
+                    self.on_page(index)
+                if isinstance(request, PaginatedVcoModel):
+                    request.record_page_cursor(None if index == last else f"p{index}")
+                yield page
+        except GeneratorExit:
+            self.closed_early = True
+            raise
 
 
 class MockListClient[RequestT: BaseModel, ItemT: BaseModel]:

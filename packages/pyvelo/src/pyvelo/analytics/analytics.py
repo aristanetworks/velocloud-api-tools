@@ -15,7 +15,7 @@ from typing import Any, ClassVar
 
 from pydantic import MISSING
 
-from pyvelo.analytics._collect import collect_pages
+from pyvelo.analytics._collect import collect_items, collect_pages
 from pyvelo.analytics._firewall import (
     get_edge_firewall_metrics as _edge_fw_metrics,
 )
@@ -38,6 +38,15 @@ from pyvelo.analytics._health import (
     get_edge_health_series as _health_series,
 )
 from pyvelo.analytics._helpers import get_field, items_to_frame
+from pyvelo.analytics._inventory import (
+    EDGE_FIELDS,
+    LINK_EDGE_FIELDS,
+    edges_frame,
+    links_frame,
+    read_link_rows,
+    snapshot_time,
+    truncated_warning,
+)
 from pyvelo.analytics._link import get_aggregate_link_metrics as _aggregate_link_metrics
 from pyvelo.analytics._series import (
     denormalize_flat_series,
@@ -45,6 +54,8 @@ from pyvelo.analytics._series import (
     denormalize_timeseries,
 )
 from pyvelo.analytics.frame import MetricFrame
+from pyvelo.analytics.meta import Source, source_params
+from pyvelo.client.enums.edge import ActivationState, GetEdgesWith
 from pyvelo.client.enums.event import EventSeverity, EventType
 from pyvelo.client.enums.link_quality import QualityState, TrafficType
 from pyvelo.client.enums.metrics import (
@@ -63,14 +74,7 @@ from pyvelo.client.enums.metrics import (
 from pyvelo.client.enums.profiles import GetEnterpriseConfigurationsWith
 from pyvelo.client.exceptions import VcoEmptyResultError
 from pyvelo.client.schemas.configuration import EnterpriseConfigurationProfile
-from pyvelo.client.schemas.edge_filters import (
-    EdgeActivationStateFilter,
-    EdgeFilter,
-    EdgeFiltersAnd,
-    EdgeHaStateFilter,
-    EdgeStateFilter,
-    EdgeStringValueFilter,
-)
+from pyvelo.client.schemas.edge_filters import edge_filters, service_state_in
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdges, GetEnterpriseEdgesItem
 from pyvelo.client.schemas.event import (
     EnterpriseEventFiltersAnd,
@@ -108,6 +112,7 @@ from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
 
 if typing.TYPE_CHECKING:
     import uuid
+    from collections.abc import Sequence
 
     from pyvelo.analytics.enums import (
         EnterpriseFirewallType,
@@ -115,12 +120,7 @@ if typing.TYPE_CHECKING:
         FlowGroupBy,
         FlowMetric,
     )
-    from pyvelo.client.enums.edge import (
-        ActivationState,
-        EdgeServiceState,
-        EdgeState,
-        HaState,
-    )
+    from pyvelo.client.enums.edge import EdgeServiceState, EdgeState, HaState
     from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.core import ApiInterval
 
@@ -972,25 +972,7 @@ class Analytics:
     # Group 15: Edge Collection
     # -----------------------------------------------------------------------
 
-    _EDGE_COLUMNS: typing.ClassVar[list[str]] = [
-        "id",
-        "logical_id",
-        "name",
-        "edge_state",
-        "activation_state",
-        "service_state",
-        "ha_state",
-        "model_number",
-        "device_family",
-        "software_version",
-        "serial_number",
-        "description",
-        "last_contact",
-        "created",
-        "site_id",
-    ]
-
-    async def collect_edges(  # noqa: C901, PLR0913 (existing: split it when it next changes)
+    async def collect_edges(  # noqa: PLR0913 (one keyword per edge filter)
         self,
         *,
         edge_state: list[EdgeState] | None = None,
@@ -1002,74 +984,137 @@ class Analytics:
         edge_ids: list[int] | None = None,
         max_items: int = 10_000,
     ) -> MetricFrame:
-        """Collect enterprise edges, applying state and identity filters.
+        """One row per edge; one VCO call per page of edges.
 
-        The edge-list filter schema supports ``haState`` but not
-        ``serviceState``. Service-state filtering is therefore applied to the
-        collected rows locally.
+        The VCO filters every argument but ``service_state``, which it cannot
+        filter; those edges are dropped as pages arrive.
         """
-        filters: list[EdgeFilter] = []
-        if edge_state:
-            filters.append(
-                EdgeStateFilter(field="edgeState", operator="in", value=edge_state)
-            )
-        if activation_state:
-            filters.append(
-                EdgeActivationStateFilter(
-                    field="activationState", operator="in", value=activation_state
-                )
-            )
-        if ha_state:
-            filters.append(
-                EdgeHaStateFilter(field="haState", operator="in", value=ha_state)
-            )
-        if model_number:
-            filters.append(
-                EdgeStringValueFilter(
-                    field="modelNumber", operator="in", value=model_number
-                )
-            )
-        if name:
-            filters.append(
-                EdgeStringValueFilter(field="name", operator="is", value=name)
-            )
-
+        source = Source(
+            method="collect_edges",
+            params=source_params(
+                edge_state=edge_state,
+                activation_state=activation_state,
+                service_state=service_state,
+                ha_state=ha_state,
+                model_number=model_number,
+                name=name,
+                edge_ids=edge_ids,
+                max_items=max_items,
+            ),
+        )
         request = GetEnterpriseEdges(
             enterprise_id=(
                 self._enterprise_id if self._enterprise_id is not None else MISSING
             ),
+            with_=[GetEdgesWith.SITE],
             edge_ids=edge_ids or MISSING,
-            filters=EdgeFiltersAnd(and_=filters) if filters else MISSING,
+            fields_needed=EDGE_FIELDS,
+            filters=edge_filters(
+                edge_state=edge_state,
+                activation_state=activation_state,
+                ha_state=ha_state,
+                model_number=model_number,
+                name=name,
+            ),
+            limit=GetEnterpriseEdges.page_size_for(
+                None if service_state else max_items
+            ),
         )
-        pages = self._client.portal_paginated(
-            "enterprise/getEnterpriseEdges",
-            request,
-            GetEnterpriseEdgesItem,
-        )
-
-        def _extract_edge(item: GetEnterpriseEdgesItem) -> dict[str, Any]:
-            row: dict[str, Any] = {}
-            for col in self._EDGE_COLUMNS:
-                attr = "id_" if col == "id" else col
-                val = getattr(item, attr, None)
-                if val is MISSING:
-                    val = None
-                if isinstance(val, StrEnum):
-                    val = str(val.value)
-                row[col] = val
-            return row
-
-        frame = await collect_pages(
-            pages,
-            columns=self._EDGE_COLUMNS,
-            extractor=_extract_edge,
-            max_items=max_items,
-        )
-        if service_state:
-            frame = frame.filter(
-                "service_state", "in", [state.value for state in service_state]
+        as_of = snapshot_time()
+        if edge_ids == []:
+            return edges_frame(
+                [], analytics_id=self._enterprise_id, as_of=as_of, source=source
             )
-        return frame
+        pages = self._client.portal_paginated(
+            "enterprise/getEnterpriseEdges", request, GetEnterpriseEdgesItem
+        )
+        items, truncated = await collect_items(
+            pages,
+            max_items=max_items,
+            request=request,
+            keep=service_state_in(service_state),
+        )
+        return edges_frame(
+            items,
+            analytics_id=self._enterprise_id,
+            as_of=as_of,
+            source=source,
+            warnings=[truncated_warning(max_items)] if truncated else [],
+        )
+
+    async def collect_links(  # noqa: PLR0913 (one keyword per edge filter)
+        self,
+        *,
+        edge_state: list[EdgeState] | None = None,
+        activation_state: Sequence[ActivationState] | None = (
+            ActivationState.ACTIVATED,
+        ),
+        service_state: list[EdgeServiceState] | None = None,
+        ha_state: list[HaState] | None = None,
+        model_number: list[str] | None = None,
+        name: str | None = None,
+        edge_ids: list[int] | None = None,
+        max_items: int = 10_000,
+    ) -> MetricFrame:
+        """One row per WAN link of the edges the filters select; one VCO call per page.
+
+        The filters are those of ``collect_edges``; only activated edges are read
+        unless *activation_state* says otherwise (``None`` reads every edge).
+        """
+        source = Source(
+            method="collect_links",
+            params=source_params(
+                edge_state=edge_state,
+                activation_state=None
+                if activation_state is None
+                else list(activation_state),
+                service_state=service_state,
+                ha_state=ha_state,
+                model_number=model_number,
+                name=name,
+                edge_ids=edge_ids,
+                max_items=max_items,
+            ),
+        )
+        request = GetEnterpriseEdges(
+            enterprise_id=(
+                self._enterprise_id if self._enterprise_id is not None else MISSING
+            ),
+            with_=[GetEdgesWith.LINKS],
+            edge_ids=edge_ids or MISSING,
+            fields_needed=LINK_EDGE_FIELDS,
+            filters=edge_filters(
+                edge_state=edge_state,
+                activation_state=activation_state,
+                ha_state=ha_state,
+                model_number=model_number,
+                name=name,
+            ),
+            limit=GetEnterpriseEdges.page_size_for(
+                None if service_state else max_items
+            ),
+        )
+        as_of = snapshot_time()
+        rows: list[dict[str, object]] = []
+        warnings: list[str] = []
+        if edge_ids != []:
+            pages = self._client.portal_paginated(
+                "enterprise/getEnterpriseEdges", request, GetEnterpriseEdgesItem
+            )
+            rows, warnings = await read_link_rows(
+                pages,
+                request,
+                self._enterprise_id,
+                max_items=max_items,
+                keep=service_state_in(service_state),
+            )
+        return links_frame(
+            rows,
+            analytics_id=self._enterprise_id,
+            as_of=as_of,
+            source=source,
+            warnings=warnings,
+        )
 
     # -----------------------------------------------------------------------
     # Group 16: Configuration Profile Collection

@@ -14,6 +14,7 @@ from pyvelo.core.identity import (
     LinkInternalId,
     LinkLogicalId,
     LinkName,
+    link_name,
 )
 
 
@@ -68,13 +69,10 @@ class LinkResolver(BaseResolver[LinkIdentity]):
         if not recent_links or recent_links is MISSING:
             return
         for link in recent_links:
-            name = (
-                link.display_name
-                if link.display_name and link.display_name is not MISSING
-                else None
+            name = link_name(
+                None if link.display_name is MISSING else link.display_name,
+                None if link.name is MISSING else link.name,
             )
-            if not name:
-                name = link.name if link.name and link.name is not MISSING else None
             if not name or link.id_ is None or link.id_ is MISSING:
                 continue
             logical_id = link.logical_id if link.logical_id is not MISSING else None

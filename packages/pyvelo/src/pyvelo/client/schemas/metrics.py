@@ -515,6 +515,7 @@ class FlowVisibilitySortSpec(VcoModel):
 
 
 class GetEdgeFlowVisibilityMetrics(PaginatedVcoModel):
+    max_page_size: ClassVar[int] = 60_000
     enterprise_id: int | MISSING = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"

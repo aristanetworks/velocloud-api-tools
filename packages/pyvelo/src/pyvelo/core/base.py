@@ -2025,6 +2025,8 @@ class PaginatedVcoModel(VcoModel):
     """
 
     next_page_link: str | MISSING = Field(default=MISSING)  # ty: ignore[invalid-type-form]
+    max_page_size: ClassVar[int] = 2000
+    """The largest page the VCO serves for this method."""
 
     _max_pages: int = PrivateAttr(default=0)
     _page_has_more: bool = PrivateAttr(default=False)
@@ -2054,6 +2056,13 @@ class PaginatedVcoModel(VcoModel):
         None when there is none.
         """
         return self._page_next_link
+
+    @classmethod
+    def page_size_for(cls, max_items: int | None) -> int:
+        """The page size for a read of at most *max_items* items; None for no cap."""
+        if max_items is None:
+            return cls.max_page_size
+        return max(1, min(max_items, cls.max_page_size))
 
     def record_page_cursor(self, next_page_link: str | None) -> None:
         """Record where paging over this request stopped.

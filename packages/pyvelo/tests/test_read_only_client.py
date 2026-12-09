@@ -167,6 +167,7 @@ def _analytics_calls() -> dict[str, list[tuple[tuple[Any, ...], dict[str, Any]]]
         "collect_configurations": [((), {})],
         "collect_edges": [((), {})],
         "collect_events": [((_INTERVAL,), {})],
+        "collect_links": [((), {})],
         "get_aggregate_link_metrics": [((_INTERVAL,), {})],
         "get_edge_firewall_metrics": [
             ((1, _INTERVAL, type_, view_by), {})

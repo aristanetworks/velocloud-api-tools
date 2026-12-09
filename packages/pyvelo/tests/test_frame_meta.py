@@ -1,6 +1,7 @@
 import json
 from datetime import UTC, datetime, timedelta, timezone
 
+import polars as pl
 import pytest
 from pydantic import BaseModel, ValidationError
 from pyvelo.analytics import (
@@ -10,6 +11,7 @@ from pyvelo.analytics import (
     FrameMeta,
     Source,
     Vantage,
+    id_columns,
     source_params,
 )
 from pyvelo.analytics.meta import IRREGULAR, PRUNED
@@ -288,3 +290,55 @@ def test_every_field_is_described(model: type[BaseModel]) -> None:
     assert undescribed == []
     schema = model.model_json_schema()
     assert all(p.get("description") for p in schema["properties"].values())
+
+
+IDS = [
+    id_columns.ENTERPRISE_ID,
+    id_columns.EDGE_ID,
+    id_columns.LINK_ID,
+    id_columns.SEGMENT_ID,
+    id_columns.APP_ID,
+    id_columns.EVENT_ID,
+    id_columns.PEER_ID,
+]
+LABELS = [
+    id_columns.ENTERPRISE_NAME,
+    id_columns.EDGE_NAME,
+    id_columns.EDGE_LOGICAL_ID,
+    id_columns.LINK_NAME,
+    id_columns.LINK_LOGICAL_ID,
+    id_columns.INTERFACE,
+    id_columns.ISP,
+    id_columns.SEGMENT_NAME,
+    id_columns.APP_NAME,
+    id_columns.APP_CATEGORY,
+    id_columns.PEER_TYPE,
+    id_columns.PEER_NAME,
+    id_columns.PEER_LOGICAL_ID,
+]
+
+
+def test_identity_columns_have_spec_types_and_roles() -> None:
+    for col in IDS:
+        assert col.dtype == pl.Int64
+        assert col.meta.role == "id"
+        assert col.meta.agg == "none"
+    for col in LABELS:
+        assert col.dtype == pl.Utf8
+        assert col.meta.role == "label"
+        assert col.meta.agg == "none"
+    for col in [*IDS, *LABELS]:
+        assert col.meta.description
+
+
+def test_entity_keys_name_declared_identity_columns() -> None:
+    names = {c.name for c in [*IDS, *LABELS]}
+    assert id_columns.ENTITY_KEYS["path"] == (
+        "enterprise_id",
+        "edge_id",
+        "peer_type",
+        "peer_id",
+    )
+    assert id_columns.ENTITY_KEYS["event"] == ("event_id",)
+    for keys in id_columns.ENTITY_KEYS.values():
+        assert set(keys) <= names
