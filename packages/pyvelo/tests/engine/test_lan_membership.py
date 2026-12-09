@@ -4,6 +4,7 @@ from typing import Any, Final, Literal, cast
 import pytest
 import ui_bases
 from pyvelo.client.models.configuration import DeviceSettingsData
+from pyvelo.engine.configuration import Unit, plan_configuration
 from pyvelo.engine.diff import apply
 from pyvelo.engine.document import (
     Context,
@@ -11,6 +12,8 @@ from pyvelo.engine.document import (
     plan_edits,
     read_document,
 )
+from pyvelo.engine.facts import Facts
+from pyvelo.engine.findings import refusals
 from pyvelo.engine.json import ABSENT, Json, Value
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
@@ -262,10 +265,23 @@ def test_without_the_profile_only_the_edges_own_ports_are_judged() -> None:
     assert wanted == [["GE1"], ["GE2"]]
 
 
-def test_a_vlans_list_naming_a_port_with_no_row_changes_no_port() -> None:
-    saved = _saved(_edge(), _vlans(Guest=["GE9"]))
-    assert _ports(saved) is ABSENT
-    assert _members(saved) == {1: ["GE1", "GE2"], 2: ["GE9"]}
+def test_a_vlans_list_naming_a_port_with_no_row_is_refused_before_the_save() -> None:
+    units = {"deviceSettings": Unit("deviceSettings", 10, 5, _edge(), {})}
+    plan = plan_configuration(
+        "edge",
+        100,
+        units,
+        {"deviceSettings": _vlans(Guest=["GE9"])},
+        Facts(),
+        Context(EDGE),
+        profile={"deviceSettings": _profile()},
+    )
+    unknown = [
+        cast("dict[str, Json]", r.data)["value"]
+        for r in refusals(plan.findings)
+        if r.rule == "reference_unknown"
+    ]
+    assert unknown == ["GE9"]
 
 
 def test_c2_an_empty_port_list_written_absent_is_held_by_the_statement() -> None:

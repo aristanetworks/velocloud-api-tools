@@ -152,7 +152,8 @@ def test_a_copied_base_network_row_is_accepted(
     )
     after = copy.deepcopy(held)
     networks = after["lan"]["networks"]
-    networks.append({**copy.deepcopy(networks[0]), "vlanId": 22, "name": "Second"})
+    copied = {**copy.deepcopy(networks[0]), "vlanId": 22, "name": "Second"}
+    networks.append({**copied, "interfaces": []})
     scope = Scope(layer, "deviceSettings")
     written = write_document(DS, diff(DS, held, after, scope), held, scope)
     value: Any = read_document(DS, written, held, ctx=Context(scope)).value

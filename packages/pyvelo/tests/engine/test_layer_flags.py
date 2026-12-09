@@ -291,7 +291,6 @@ def test_a_change_to_a_kept_network_path_leaves_its_marker() -> None:
         ({"baseDhcpAddr": 13}, {"base_dhcp_address": 20}),
         ({"numDhcpAddr": 242}, {"dhcp_address_count": 100}),
         ({"staticReserved": 10}, {"static_reserved": 20}),
-        ({"interfaces": ["GE1"]}, {"interfaces": ["GE1", "GE2"]}),
         ({"cost": 10}, {"cost": 20}),
     ],
 )
@@ -300,6 +299,16 @@ def test_an_edge_local_network_value_leaves_an_inherited_network_inherited(
 ) -> None:
     stored = _ds(lan={"networks": [_network(**held, override=False)]})
     doc: Json = {"lan": {"networks": {"v1": change}}}
+    edits, _ = _read_and_apply(stored, doc)
+    assert edits != ()
+    assert _flag_sets(edits) == []
+
+
+def test_a_vlan_list_edit_leaves_an_inherited_network_inherited() -> None:
+    port: Json = {"name": "GE2", "type": "wired", "vlanIds": [], "override": True}
+    network = _network(interfaces=["GE1"], override=False)
+    stored = _ds(lan={"networks": [network], "interfaces": [port]})
+    doc: Json = {"lan": {"networks": {"v1": {"interfaces": ["GE1", "GE2"]}}}}
     edits, _ = _read_and_apply(stored, doc)
     assert edits != ()
     assert _flag_sets(edits) == []

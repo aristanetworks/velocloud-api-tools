@@ -309,7 +309,9 @@ class LanNetwork(VcoModel):
         KeyField("mac_address", fold_case=True),
     ] = Field(default_factory=list)
     interface_address: str | None = None
-    interfaces: list[str] = Field(default_factory=list)
+    interfaces: Annotated[
+        list[str], rules.RefersTo("switched_port", if_loaded=True)
+    ] = Field(default_factory=list)
     multicast: Annotated[
         MulticastConfiguration, Lenient(_none_to_default_multicast)
     ] = Field(default_factory=MulticastConfiguration)
@@ -407,6 +409,7 @@ class LanSettings(VcoModel):
         rules.EmptyOmitted(),
         KeyField("name"),
         rules.Provides("interface", key="name"),
+        rules.Provides("switched_port", key="name"),
     ] = Field(default_factory=list)
     networks: Annotated[
         list[LanNetwork],
