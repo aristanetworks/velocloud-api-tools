@@ -270,11 +270,11 @@ def copies_default(field: Field) -> bool:
 
 def owned_when_stated(field: Field) -> bool:
     """Whether stating *field* on an edge makes it the edge's own, at any value."""
-    found = _encoding(field)
+    found = field.annotation(Layering)
     return (
-        kind(field) == "inheritable"
-        and isinstance(found, Presence)
-        and not found.profile_base
+        found is not None
+        and found.from_default
+        and isinstance(_encoding(field), Presence)
         and isinstance(field.node, Scalar)
     )
 
