@@ -2692,7 +2692,13 @@ class Reader:
         }
         anchor = within.obj.field(group.anchor)
         local = layers.is_local(anchor, anchor.held_value(within.held))
-        if not local and all(equal for _, equal in read.values()):
+        taken = any(
+            layers.copies_default(slot.named)
+            and _is_mapping(_without_pin(slot.here.path, given[slot.named.wire])[1])
+            for slot in slots
+            if slot.named.wire in given
+        )
+        if not local and not taken and all(equal for _, equal in read.values()):
             return dict.fromkeys(given, _KEEP)
         if not local:
             held = next(s for s in slots if s.named is anchor)

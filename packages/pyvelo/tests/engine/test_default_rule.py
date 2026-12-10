@@ -532,7 +532,7 @@ FLAG_CASES: Final = {
 
 
 @pytest.mark.parametrize("name", list(FLAG_CASES))
-def test_a_flag_section_taken_over_starts_from_its_default_and_kept_values(
+def test_a_flag_section_taken_over_starts_from_its_default(
     name: str,
 ) -> None:
     case = FLAG_CASES[name]
@@ -556,6 +556,22 @@ def test_taking_over_ntp_gives_ntp_server_its_default() -> None:
     written = target(DS, {"ntp": {"enabled": True}}, {}, ctx=ctx)
     assert is_dict(written)
     assert written["ntpServer"] == SECTIONS[1].default
+
+
+@pytest.mark.parametrize(
+    ("stated", "other"), [(0, 1), (1, 0)], ids=["ntp", "ntpServer"]
+)
+def test_an_ntp_member_stated_whole_at_the_profiles_value_is_taken_over(
+    stated: int, other: int
+) -> None:
+    profile: Json = {s.name: s.profile for s in SECTIONS[:2]}
+    member = SECTIONS[stated]
+    whole = {k: v for k, v in member.profile.items() if k != "override"}
+    ctx = Context(EDGE, profile=profile)
+    written = target(DS, {member.name: whole}, {}, ctx=ctx)
+    assert is_dict(written)
+    assert written[member.name] == member.profile
+    assert written[SECTIONS[other].name] == SECTIONS[other].default
 
 
 @pytest.mark.parametrize(

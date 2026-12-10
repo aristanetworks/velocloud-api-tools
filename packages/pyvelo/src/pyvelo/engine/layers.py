@@ -714,18 +714,18 @@ def _lay_kept(
 def _with_kept(
     place: Place,
     edge: Value,
-    profile: Value,
+    base: Value,
     *,
     kept: list[Path] | None = None,
     by: Value = ABSENT,
 ) -> Value:
-    """The *profile* copy (or Default) with what the edge's flag keeps laid over it."""
-    out = copy_json(profile)
+    """*base*, a profile copy or Default, with what the edge's flag keeps over it."""
+    out = copy_json(base)
     chosen = variant(place, out) if is_dict(out) else None
     obj = None if chosen is None else chosen.node
     if not isinstance(obj, Object) or not is_dict(edge):
         return out
-    for path in kept_paths(obj, profile if isinstance(by, Absent) else by):
+    for path in kept_paths(obj, base if isinstance(by, Absent) else by):
         _lay_kept(place, out, edge, tuple(path.split(".")), kept)
     return out
 
