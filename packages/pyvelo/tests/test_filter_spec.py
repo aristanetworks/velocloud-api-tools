@@ -6,6 +6,7 @@ import pytest
 from pyvelo.client import FilterError
 from pyvelo.client.filters.spec import (
     Bool,
+    Date,
     EnumOf,
     Field,
     FilterSpec,
@@ -323,3 +324,9 @@ def test_server_sort_needs_a_server_field() -> None:
     Field("count", Number, client("count"), sort="client")
     with pytest.raises(FilterError, match="sorts on the server"):
         Field("count", Number, param("counts"), sort="server")
+
+
+def test_server_sort_on_a_client_field_needs_sort_name() -> None:
+    Field("when", Date, client("when"), sort="server", sort_name="lastUpdated")
+    with pytest.raises(FilterError, match="sort_name"):
+        Field("when", Date, client("when"), sort="server")

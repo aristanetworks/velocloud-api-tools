@@ -443,13 +443,16 @@ def sort_split(
     sent: list[tuple[str, SortDir]] = []
     for key, field_ in keys:
         where = field_.where
+        vco_name = field_.sort_name or (
+            where.vco_name if isinstance(where, Server) else None
+        )
         if (
             len(sent) == spec.max_sort_keys
             or field_.sort != "server"
-            or not isinstance(where, Server)
+            or vco_name is None
         ):
             break
-        sent.append((field_.sort_name or where.vco_name, _DIRS[key.dir]))
+        sent.append((vco_name, _DIRS[key.dir]))
     report = FilterReport(
         sent=(),
         local=(),

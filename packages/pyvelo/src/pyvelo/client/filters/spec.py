@@ -197,12 +197,17 @@ class Field:
     item: str | None = dataclass_field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
-        """Refuse operators the type does not allow and a server sort off the server."""
-        if self.sort == "server" and not isinstance(self.where, Server):
+        """Refuse operators the type does not allow and a server sort with no name."""
+        if (
+            self.sort == "server"
+            and not isinstance(self.where, Server)
+            and self.sort_name is None
+        ):
             raise FilterError(
                 f"field {self.name!r} sorts on the server but is filtered by "
-                f"{type(self.where).__name__.lower()}: the VCO can only sort a field "
-                f"it filters by name, so the sort would be ignored"
+                f"{type(self.where).__name__.lower()}: without sort_name (the VCO's "
+                f"sort attribute) the VCO has no name to sort it by, so the sort "
+                f"would be ignored"
             )
         if self.ops is None:
             return

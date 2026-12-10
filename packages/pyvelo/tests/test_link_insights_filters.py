@@ -234,8 +234,13 @@ async def test_summary_sends_server_filter(
     }
 
 
-async def test_flap_summary_refuses_traffic_type(
-    mock_vco_client: MockVcoClientFactory,
+@pytest.mark.parametrize(
+    ("condition", "named"),
+    [(F.traffic_type == "VOICE", "'traffic_type'"), (F.uptime_pct > 1, "'uptime_pct'")],
+    ids=["traffic_type", "uptime_pct"],
+)
+async def test_flap_summary_refuses_fields_it_does_not_declare(
+    mock_vco_client: MockVcoClientFactory, condition: Filter, named: str
 ) -> None:
     recorder = _Recorder({"data": []})
     client = await mock_vco_client(recorder)
@@ -243,10 +248,10 @@ async def test_flap_summary_refuses_traffic_type(
         {"interval": INTERVAL, "viewBy": "link"}
     )
 
-    with pytest.raises(FilterError, match="'traffic_type'"):
-        _ = await client.get_link_flap_summary(
-            request, filters=F.traffic_type == "VOICE"
-        )
+    with pytest.raises(FilterError, match=named) as raised:
+        _ = await client.get_link_flap_summary(request, filters=condition)
+
+    assert "Declared fields" in str(raised.value)
 
     assert recorder.sent == []
 
@@ -331,12 +336,12 @@ async def test_details_sort_server_and_client(
 def test_details_server_sort_keys_are_the_vco_sort_attributes() -> None:
     spec = GetLinkDegradationDetails.filterable
     sent = {
-        f.where.vco_name
+        f.sort_name or (f.where.vco_name if isinstance(f.where, Server) else "")
         for f in spec.fields
-        if f.sort == "server" and isinstance(f.where, Server)
+        if f.sort == "server"
     }
 
-    assert sent == {a.value for a in DegradationDetailsSortAttribute} - {"lastUpdated"}
+    assert sent == {a.value for a in DegradationDetailsSortAttribute}
 
 
 @pytest.mark.parametrize(("name", "request_type"), SPECS, ids=[n for n, _ in SPECS])
