@@ -129,17 +129,14 @@ async def test_replay_serves_details_pages_in_order(
     )
 
     pages = [
-        page
-        async for page in client.portal_paginated(
-            "monitoring/getLinkDegradationDetails", request, DegradationDetailItem
-        )
+        page async for page in client.get_link_degradation_details(request).pages()
     ]
 
     expected = [
         DegradationDetailItem.model_validate(row)
         for row in recording("det_full")["data"]
     ]
-    assert [item for page in pages for item in page.data] == expected
+    assert [item for page in pages for item in page] == expected
     assert len(replay.requests) == 3
     for body in replay.requests:
         assert "interval" in body["params"]
