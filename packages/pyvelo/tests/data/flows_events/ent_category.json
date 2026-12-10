@@ -1,0 +1,23 @@
+{
+ "method": "metrics/getEnterpriseFlowMetrics",
+ "params": {
+  "interval": {
+   "start": 1796277600000,
+   "end": 1796882400000
+  },
+  "viewBy": "category"
+ },
+ "result": [
+  {
+   "bytesRx": 1988977445,
+   "bytesTx": 1693000253,
+   "totalBytes": 3681977698,
+   "packetsRx": 15791568,
+   "packetsTx": 16789307,
+   "totalPackets": 32580875,
+   "flowCount": 1053454,
+   "category": 20,
+   "name": 20
+  }
+ ]
+}

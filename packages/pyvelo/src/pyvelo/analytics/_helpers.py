@@ -7,7 +7,7 @@ from pyvelo.analytics.frame import MetricFrame
 from pyvelo.core import value_or
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Iterable, Mapping, Sequence
     from enum import StrEnum
 
     from pyvelo.core.base import VcoModel
@@ -42,18 +42,36 @@ def get_field(obj: VcoModel | dict[str, Any], field: str) -> Any:
     return value_or(getattr(obj, field, None), None)
 
 
+def field(model: object, name: str) -> object:
+    """*model*'s *name* field; null when *model* or the field is unset or absent."""
+    model = value_or(model, None)
+    return None if model is None else value_or(getattr(model, name, None), None)
+
+
+def cells(model: object, columns: Mapping[str, str]) -> dict[str, object]:
+    """One cell per column of *columns*, read from the field it names on *model*."""
+    return {column: field(model, name) for column, name in columns.items()}
+
+
+def split_synthetic_other[T: VcoModel | dict[str, Any]](
+    items: Sequence[T], measures: Sequence[str]
+) -> tuple[Sequence[T], T | None]:
+    """The items without the VCO's synthetic last "other" entry, and that entry."""
+    if not items:
+        return items, None
+    last = items[-1]
+    if get_field(last, "name") != "other":
+        return items, None
+    if any(get_field(last, m) is not None for m in measures):
+        return items, None
+    return items[:-1], last
+
+
 def without_synthetic_other[T: VcoModel | dict[str, Any]](
     items: Sequence[T], measures: Sequence[str]
 ) -> Sequence[T]:
     """Drop the VCO's synthetic last "other" entry: no value in any of *measures*."""
-    if not items:
-        return items
-    last = items[-1]
-    if get_field(last, "name") != "other":
-        return items
-    if any(get_field(last, m) is not None for m in measures):
-        return items
-    return items[:-1]
+    return split_synthetic_other(items, measures)[0]
 
 
 def items_to_frame(

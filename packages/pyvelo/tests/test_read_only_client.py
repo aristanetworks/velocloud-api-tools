@@ -180,10 +180,10 @@ def _analytics_calls() -> dict[str, list[tuple[tuple[Any, ...], dict[str, Any]]]
         ],
         "get_edge_firewall_series": [((1, _INTERVAL, 10), {})],
         "get_edge_flow_metrics": [
-            ((1, _INTERVAL, group_by), {}) for group_by in FlowGroupBy
+            ((1, _CLOSED, group_by), {}) for group_by in FlowGroupBy
         ],
         "get_edge_flow_series": [
-            ((1, _INTERVAL, group_by), {}) for group_by in FlowGroupBy
+            ((1, _CLOSED, group_by), {}) for group_by in FlowGroupBy
         ],
         "get_edge_health_metrics": [((1, _INTERVAL), {})],
         "get_edge_health_series": [((1, _INTERVAL), {})],

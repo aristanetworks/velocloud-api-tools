@@ -70,6 +70,7 @@ type VantageEntity = Literal["edge", "gateway", "enterprise"]
 _NO_SUM_UNITS: Final = frozenset({"ms", "pct", "bps", "kbps", "score", "dbm"})
 PRUNED: Final = "pruned"
 IRREGULAR: Final = "irregular"
+VANTAGE_UNKNOWN: Final = "vantage unknown: no enterprise_id"
 
 
 class Facets(BaseModel, frozen=True, use_attribute_docstrings=True):
@@ -200,7 +201,11 @@ class FrameMeta(BaseModel, frozen=True, use_attribute_docstrings=True):
             raise ValueError(f"vantage column names no column: {self.vantage.column}")
         if PRUNED in self.warnings:
             return self
-        if self.vantage is None and any(c.facets.direction for c in self.columns):
+        if (
+            self.vantage is None
+            and VANTAGE_UNKNOWN not in self.warnings
+            and any(c.facets.direction for c in self.columns)
+        ):
             raise ValueError("a directed column requires a vantage")
         self._check_kind(names)
         return self

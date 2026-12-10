@@ -4,14 +4,19 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, cast, final
 
 import pytest
+from pyvelo.analytics import _time
 from pyvelo.analytics.analytics import Analytics
 from pyvelo.analytics.enums import FlowGroupBy, FlowMetric
 from pyvelo.core import ApiInterval
+
+from ._replay import Replay
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from pyvelo.client.protocol import VcoClientProtocol
+
+    from ._type_support import MockVcoClientFactory
 
 DESTINATIONS = (FlowGroupBy.DEST_IP, FlowGroupBy.DEST_FQDN, FlowGroupBy.DEST_DOMAIN)
 LIMITLESS_SERIES = (FlowGroupBy.APP, FlowGroupBy.SOURCE, *DESTINATIONS)
@@ -30,7 +35,9 @@ REFUSED: list[tuple[bool, FlowGroupBy, str, Any]] = [
 
 @pytest.fixture
 def interval() -> ApiInterval:
-    return ApiInterval(start=datetime(2026, 1, 1, tzinfo=UTC))
+    return ApiInterval(
+        start=datetime(2026, 1, 1, tzinfo=UTC), end=datetime(2026, 1, 2, tzinfo=UTC)
+    )
 
 
 @final
@@ -93,36 +100,107 @@ async def test_refusal_message_is_exact(interval: ApiInterval) -> None:
     )
 
 
-@pytest.mark.anyio
-async def test_category_series_keeps_limit(interval: ApiInterval) -> None:
-    client = FlowStub()
+async def _sent(
+    mock_vco_client: MockVcoClientFactory,
+    method: str,
+    recording: str,
+    call: Any,
+) -> list[dict[str, Any]]:
+    replay = Replay(
+        {
+            method: recording,
+            "configuration/getApplications": "applications",
+            "enterprise/getEnterpriseEdges": "edges",
+        },
+        folder="flows_events",
+    )
+    _ = await call(Analytics(await mock_vco_client(replay.handler)))
+    return [r["params"] for r in replay.requests if r["method"] == method]
 
-    _ = await Analytics(client.protocol).get_edge_flow_series(
-        1, interval, FlowGroupBy.CATEGORY, limit=5
+
+@pytest.mark.anyio
+async def test_category_series_keeps_limit(
+    mock_vco_client: MockVcoClientFactory, interval: ApiInterval
+) -> None:
+    sent = await _sent(
+        mock_vco_client,
+        "metrics/getEdgeCategorySeries",
+        "e1_s_category_1d",
+        lambda a: a.get_edge_flow_series(1, interval, FlowGroupBy.CATEGORY, limit=5),
     )
 
-    assert getattr(client.requests[0], "limit") == 5  # noqa: B009
+    assert sent[0]["limit"] == 5
 
 
 @pytest.mark.anyio
-async def test_app_link_series_keeps_filter_values(interval: ApiInterval) -> None:
-    client = FlowStub()
-
-    _ = await Analytics(client.protocol).get_edge_flow_series(
-        1, interval, FlowGroupBy.APP_LINK, filter_values=[7]
+async def test_app_link_series_keeps_filter_values(
+    mock_vco_client: MockVcoClientFactory, interval: ApiInterval
+) -> None:
+    sent = await _sent(
+        mock_vco_client,
+        "metrics/getEdgeAppLinkSeries",
+        "e1_s_applink_1d",
+        lambda a: a.get_edge_flow_series(
+            1, interval, FlowGroupBy.APP_LINK, filter_values=[7]
+        ),
     )
 
-    assert getattr(client.requests[0], "links") == [7]  # noqa: B009
+    assert sent[0]["links"] == [7]
 
 
 @pytest.mark.anyio
 async def test_dest_series_empty_metrics_list_is_not_refused(
-    interval: ApiInterval,
+    mock_vco_client: MockVcoClientFactory, interval: ApiInterval
 ) -> None:
-    client = FlowStub()
-
-    _ = await Analytics(client.protocol).get_edge_flow_series(
-        1, interval, FlowGroupBy.DEST_IP, metrics=[]
+    sent = await _sent(
+        mock_vco_client,
+        "metrics/getEdgeDestSeries",
+        "e1_s_dest_destIp_1d",
+        lambda a: a.get_edge_flow_series(1, interval, FlowGroupBy.DEST_IP, metrics=[]),
     )
 
-    assert len(client.requests) == 1
+    assert len(sent) == 1
+    assert "metrics" not in sent[0]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("series", [False, True])
+async def test_interval_without_end_runs_to_now(
+    mock_vco_client: MockVcoClientFactory,
+    monkeypatch: pytest.MonkeyPatch,
+    series: bool,  # noqa: FBT001 (parametrized flag)
+) -> None:
+    now = datetime(2026, 1, 1, 6, 7, 13, tzinfo=UTC)
+    monkeypatch.setattr(_time, "utc_now", lambda: now)
+    method = "metrics/getEdgeCategory" + ("Series" if series else "Metrics")
+    open_interval = ApiInterval(start=datetime(2026, 1, 1, tzinfo=UTC))
+
+    sent = await _sent(
+        mock_vco_client,
+        method,
+        "e1_s_category_1d" if series else "e1_m_category",
+        lambda a: (a.get_edge_flow_series if series else a.get_edge_flow_metrics)(
+            1, open_interval, FlowGroupBy.CATEGORY
+        ),
+    )
+
+    assert sent[0]["interval"] == {
+        "start": "2026-01-01T00:00:00Z",
+        "end": "2026-01-01T06:10:00Z",
+    }
+
+
+@pytest.mark.anyio
+async def test_dest_series_sends_max_samples(
+    mock_vco_client: MockVcoClientFactory, interval: ApiInterval
+) -> None:
+    sent = await _sent(
+        mock_vco_client,
+        "metrics/getEdgeDestSeries",
+        "e1_s_dest_destIp_1d",
+        lambda a: a.get_edge_flow_series(
+            1, interval, FlowGroupBy.DEST_IP, max_samples=100
+        ),
+    )
+
+    assert sent[0]["maxSamples"] == 96

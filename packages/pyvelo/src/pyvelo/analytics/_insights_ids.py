@@ -69,6 +69,26 @@ class ResolvedIds:
             return None
 
 
+def edge_missing(logical_id: str) -> str:
+    """The warning for an edge logical ID that no edge has."""
+    return f"edge logical ID {logical_id} not found; edge_id left null"
+
+
+def link_missing(internal_id: str) -> str:
+    """The warning for a link internal ID that no link has."""
+    return f"link internal ID {internal_id} not found; link_id left null"
+
+
+def edge_id_missing(edge_id: int) -> str:
+    """The warning for a numeric edge ID that no edge has."""
+    return f"edge {edge_id} not found"
+
+
+def link_id_missing(link_id: int) -> str:
+    """The warning for a numeric link ID that no link has."""
+    return f"link {link_id} not found"
+
+
 def _uuid(text: str) -> uuid.UUID | None:
     try:
         return uuid.UUID(text)

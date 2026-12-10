@@ -1,0 +1,110 @@
+{
+ "method": "metrics/getEdgeDeviceMetrics",
+ "params": {
+  "edgeId": 102,
+  "interval": {
+   "start": 1796277600000,
+   "end": 1796882400000
+  }
+ },
+ "result": [
+  {
+   "bytesRx": 522246612,
+   "bytesTx": 44223518,
+   "totalBytes": 566470130,
+   "packetsRx": 476366,
+   "packetsTx": 228897,
+   "totalPackets": 705263,
+   "flowCount": 76601,
+   "sourceMac": "00:00:00:00:00:00",
+   "name": "00:00:00:00:00:00",
+   "info": {
+    "created": "2026-12-04 06:36:43",
+    "lastContact": "2026-12-04 06:36:43",
+    "modified": "2026-12-04 06:36:43",
+    "edgeLogicalId": "e0000006-0006-4000-8000-000000000006",
+    "enterpriseLogicalId": "e0000002-0002-4000-8000-000000000002",
+    "hostName": "192.0.2.4",
+    "ipAddress": "192.0.2.7",
+    "macAddress": "00:00:00:00:00:00",
+    "segmentId": 0,
+    "os": 0,
+    "osName": "",
+    "osVersion": "",
+    "deviceType": "",
+    "deviceModel": "",
+    "logicalId": "e0000007-0007-4000-8000-000000000007",
+    "edgeId": 102,
+    "enterpriseId": 1
+   },
+   "edgeInfo": {
+    "created": "2026-12-04 06:36:43",
+    "lastContact": "2026-12-04 06:36:43",
+    "modified": "2026-12-04 06:36:43",
+    "edgeLogicalId": "e0000006-0006-4000-8000-000000000006",
+    "enterpriseLogicalId": "e0000002-0002-4000-8000-000000000002",
+    "hostName": "192.0.2.4",
+    "ipAddress": "192.0.2.7",
+    "macAddress": "00:00:00:00:00:00",
+    "segmentId": 0,
+    "os": 0,
+    "osName": "",
+    "osVersion": "",
+    "deviceType": "",
+    "deviceModel": "",
+    "logicalId": "e0000007-0007-4000-8000-000000000007",
+    "edgeId": 102,
+    "enterpriseId": 1
+   }
+  },
+  {
+   "bytesRx": 1140482000,
+   "bytesTx": 1304553031,
+   "totalBytes": 2445035031,
+   "packetsRx": 11814119,
+   "packetsTx": 12858994,
+   "totalPackets": 24673113,
+   "flowCount": 787392,
+   "sourceMac": "02:00:00:00:00:01",
+   "name": "02:00:00:00:00:01",
+   "info": {
+    "created": "2026-12-04 06:24:36",
+    "lastContact": "2026-12-04 06:24:36",
+    "modified": "2026-12-04 06:24:36",
+    "edgeLogicalId": "e0000006-0006-4000-8000-000000000006",
+    "enterpriseLogicalId": "e0000002-0002-4000-8000-000000000002",
+    "hostName": "host-03.example.com",
+    "ipAddress": "0.0.0.0",
+    "macAddress": "02:00:00:00:00:01",
+    "segmentId": 0,
+    "os": 6,
+    "osName": "EDGE",
+    "osVersion": "",
+    "deviceType": "",
+    "deviceModel": "",
+    "logicalId": "e0000008-0008-4000-8000-000000000008",
+    "edgeId": 102,
+    "enterpriseId": 1
+   },
+   "edgeInfo": {
+    "created": "2026-12-04 06:24:36",
+    "lastContact": "2026-12-04 06:24:36",
+    "modified": "2026-12-04 06:24:36",
+    "edgeLogicalId": "e0000006-0006-4000-8000-000000000006",
+    "enterpriseLogicalId": "e0000002-0002-4000-8000-000000000002",
+    "hostName": "host-03.example.com",
+    "ipAddress": "0.0.0.0",
+    "macAddress": "02:00:00:00:00:01",
+    "segmentId": 0,
+    "os": 6,
+    "osName": "EDGE",
+    "osVersion": "",
+    "deviceType": "",
+    "deviceModel": "",
+    "logicalId": "e0000008-0008-4000-8000-000000000008",
+    "edgeId": 102,
+    "enterpriseId": 1
+   }
+  }
+ ]
+}

@@ -1,0 +1,133 @@
+{
+ "method": "event/getEnterpriseEventsList",
+ "params": {
+  "interval": {
+   "start": 1796277600000,
+   "end": 1796882400000
+  },
+  "limit": 50,
+  "nextPageLink": "page-token-1"
+ },
+ "result": {
+  "data": [
+   {
+    "logicalId": "e000001a-001a-4000-8000-00000000001a",
+    "eventTime": "2026-12-09T16:55:17.000Z",
+    "event": "LINK_SEVERE_DEGRADATION",
+    "category": "SYSTEM",
+    "severity": "WARNING",
+    "message": "LINK_SEVERE_DEGRADATION recorded for edge-5",
+    "detail": "{\"internalId\":\"00000003-0001-4000-8000-000000000001\",\"linkName\":\"link-h\",\"edgeName\":\"edge-5\",\"startTime\":\"2026-12-09T16:50:17.000Z\",\"endTime\":\"2026-12-09T16:55:17.000Z\",\"severity\":\"WARNING\",\"observed\":\"BEFORE_SDWAN\",\"state\":\"RED\",\"windowMinutes\":5,\"redMinutes\":5,\"metrics\":{\"latencyMsTx\":26,\"latencyMsRx\":26,\"jitterMsTx\":14,\"jitterMsRx\":1,\"lossPctTx\":0,\"lossPctRx\":0}}",
+    "enterpriseUsername": "",
+    "edgeName": "edge-5",
+    "segmentName": "",
+    "edgeId": 101,
+    "created": "2026-12-09T16:55:31.000Z",
+    "enterpriseName": "",
+    "id": 10008
+   },
+   {
+    "logicalId": "e000001b-001b-4000-8000-00000000001b",
+    "eventTime": "2026-12-09T16:46:36.000Z",
+    "event": "BROWSER_ENTERPRISE_LOGIN",
+    "category": "USER",
+    "severity": "INFO",
+    "message": "BROWSER_ENTERPRISE_LOGIN recorded for the enterprise",
+    "detail": "{\"userType\":\"ENTERPRISE\",\"username\":\"user-2@example.com\"}",
+    "enterpriseUsername": "user-2@example.com",
+    "edgeName": "",
+    "segmentName": "",
+    "edgeId": 0,
+    "created": "2026-12-09T16:46:35.000Z",
+    "enterpriseName": "enterprise-1",
+    "id": 10009
+   },
+   {
+    "logicalId": "e000001c-001c-4000-8000-00000000001c",
+    "eventTime": "2026-12-09T15:01:18.000Z",
+    "event": "EDIT_PROFILE",
+    "category": "CONFIGURATION",
+    "severity": "INFO",
+    "message": "EDIT_PROFILE recorded for edge-1",
+    "detail": "{\"principle\":\"user-2@example.com\",\"data\":{},\"diff\":{},\"change\":{}}",
+    "enterpriseUsername": "user-2@example.com",
+    "edgeName": "edge-1",
+    "segmentName": "",
+    "edgeId": 104,
+    "created": "2026-12-09T15:01:17.000Z",
+    "enterpriseName": "enterprise-1",
+    "id": 10010
+   },
+   {
+    "logicalId": "e000001d-001d-4000-8000-00000000001d",
+    "eventTime": "2026-12-09T12:07:17.000Z",
+    "event": "MGD_CONF_APPLIED",
+    "category": "EDGE",
+    "severity": "INFO",
+    "message": "MGD_CONF_APPLIED recorded for edge-5",
+    "detail": "{\"managementPlaneProxy\":{},\"heartBeatSeconds\":30,\"timeSliceSeconds\":300,\"statsUploadSeconds\":300,\"edgeSerialNumber\":\"text-3\"}",
+    "enterpriseUsername": "",
+    "edgeName": "edge-5",
+    "segmentName": "",
+    "edgeId": 101,
+    "created": "2026-12-09T12:07:38.000Z",
+    "enterpriseName": "enterprise-1",
+    "id": 10011
+   },
+   {
+    "logicalId": "e000001e-001e-4000-8000-00000000001e",
+    "eventTime": "2026-12-09T08:09:51.000Z",
+    "event": "EDIT_PROFILE",
+    "category": "CONFIGURATION",
+    "severity": "INFO",
+    "message": "EDIT_PROFILE recorded for the enterprise",
+    "detail": "{\"change\":\"\"}",
+    "enterpriseUsername": "user-2@example.com",
+    "edgeName": "",
+    "segmentName": "",
+    "edgeId": 0,
+    "created": "2026-12-09T08:09:50.000Z",
+    "enterpriseName": "enterprise-1",
+    "id": 10012
+   },
+   {
+    "logicalId": "e000001f-001f-4000-8000-00000000001f",
+    "eventTime": "2026-12-09T08:09:49.000Z",
+    "event": "EDIT_ENTERPRISE_NETWORK_SERVICE",
+    "category": "ENTERPRISE",
+    "severity": "INFO",
+    "message": "EDIT_ENTERPRISE_NETWORK_SERVICE recorded for the enterprise",
+    "detail": "{\"principle\":\"user-2@example.com\",\"data\":{},\"diff\":{}}",
+    "enterpriseUsername": "user-2@example.com",
+    "edgeName": "",
+    "segmentName": "",
+    "edgeId": 0,
+    "created": "2026-12-09T08:09:49.000Z",
+    "enterpriseName": "enterprise-1",
+    "id": 10013
+   },
+   {
+    "logicalId": "e0000020-0020-4000-8000-000000000020",
+    "eventTime": "2026-12-09T07:40:00.000Z",
+    "event": "CREATE_ENTERPRISE_NETWORK_SERVICE",
+    "category": "ENTERPRISE",
+    "severity": "INFO",
+    "message": "CREATE_ENTERPRISE_NETWORK_SERVICE recorded for the enterprise",
+    "detail": "{\"name\":\"text-4\",\"description\":\"text-5\",\"logicalId\":\"e0000021-0021-4000-8000-000000000021\",\"type\":\"text-6\",\"data\":\"text-7\",\"enterpriseId\":1,\"object\":\"NETWORK_SERVICE\"}",
+    "enterpriseUsername": "user-2@example.com",
+    "edgeName": "",
+    "segmentName": "",
+    "edgeId": 0,
+    "created": "2026-12-09T07:39:59.000Z",
+    "enterpriseName": "enterprise-1",
+    "id": 10014
+   }
+  ],
+  "metaData": {
+   "limit": 50,
+   "more": true,
+   "nextPageLink": "page-token-2",
+   "prevPageLink": "page-token-3"
+  }
+ }
+}

@@ -1,0 +1,46 @@
+{
+ "method": "metrics/getEdgeDestMetrics",
+ "params": {
+  "edgeId": 101,
+  "interval": {
+   "start": 1796796000000,
+   "end": 1796882400000
+  },
+  "attribute": "destFQDN"
+ },
+ "result": [
+  {
+   "bytesRx": 584640,
+   "bytesTx": 368916,
+   "totalBytes": 953556,
+   "packetsRx": 2880,
+   "packetsTx": 2884,
+   "totalPackets": 5764,
+   "flowCount": 2946,
+   "destFQDN": "192.0.2.1",
+   "name": "192.0.2.1"
+  },
+  {
+   "bytesRx": 17056384,
+   "bytesTx": 23998382,
+   "totalBytes": 41054766,
+   "packetsRx": 61382,
+   "packetsTx": 73945,
+   "totalPackets": 135327,
+   "flowCount": 60578,
+   "destFQDN": "192.0.2.2",
+   "name": "192.0.2.2"
+  },
+  {
+   "bytesRx": 5939906,
+   "bytesTx": 4822961,
+   "totalBytes": 10762867,
+   "packetsRx": 30046,
+   "packetsTx": 30099,
+   "totalPackets": 60145,
+   "flowCount": 1645,
+   "destFQDN": "192.0.2.3",
+   "name": "192.0.2.3"
+  }
+ ]
+}

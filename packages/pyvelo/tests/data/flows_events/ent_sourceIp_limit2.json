@@ -1,0 +1,35 @@
+{
+ "method": "metrics/getEnterpriseFlowMetrics",
+ "params": {
+  "interval": {
+   "start": 1796277600000,
+   "end": 1796882400000
+  },
+  "viewBy": "sourceIp",
+  "limit": 2
+ },
+ "result": [
+  {
+   "bytesRx": 1317787249,
+   "bytesTx": 1469572403,
+   "totalBytes": 2787359652,
+   "packetsRx": 14727371,
+   "packetsTx": 15889392,
+   "totalPackets": 30616763,
+   "flowCount": 0,
+   "sourceIp": "0.0.0.0",
+   "name": "0.0.0.0"
+  },
+  {
+   "bytesRx": 624870642,
+   "bytesTx": 164742299,
+   "totalBytes": 789612941,
+   "packetsRx": 879941,
+   "packetsTx": 689002,
+   "totalPackets": 1568943,
+   "flowCount": 863979,
+   "sourceIp": "192.0.2.7",
+   "name": "192.0.2.7"
+  }
+ ]
+}

@@ -34,7 +34,7 @@ from pyvelo.core.base import (
     ApiInterval,
 )
 
-from ._link_insights_replay import Replay, recording
+from ._replay import Replay, recording
 from ._type_support import MockVcoClientFactory
 
 EDGE_ID = 101
@@ -535,6 +535,7 @@ async def test_failed_ids_load_is_not_cached(
         await analytics._ids()  # pyright: ignore[reportPrivateUsage]
     ids = await analytics._ids()  # pyright: ignore[reportPrivateUsage]
     assert ids is await analytics._ids()  # pyright: ignore[reportPrivateUsage]
+    assert ids is await analytics._ids_cache.get()  # pyright: ignore[reportPrivateUsage]
     assert len(calls) == 2
 
 

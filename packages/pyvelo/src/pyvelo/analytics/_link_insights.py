@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING, Any, Final, Literal, Protocol
 
 import polars as pl
 
+from pyvelo.analytics._helpers import cells, field
+from pyvelo.analytics._insights_ids import edge_missing, link_missing
 from pyvelo.analytics._inventory import UTC_TIMESTAMP, attr, plain
 from pyvelo.analytics.columns import Col, declared_frame
 from pyvelo.analytics.id_columns import (
@@ -263,17 +265,6 @@ OVERVIEW_COLUMNS: Final[tuple[Col, ...]] = (
 )
 
 
-def field(model: object, name: str) -> object:
-    """*model*'s *name* field; null when *model* or the field is unset."""
-    model = value_or(model, None)
-    return None if model is None else value_or(getattr(model, name), None)
-
-
-def cells(model: object, columns: Mapping[str, str]) -> dict[str, object]:
-    """One cell per column of *columns*, read from the field it names on *model*."""
-    return {column: field(model, name) for column, name in columns.items()}
-
-
 def degradation_values(stage: Stage, minutes: object) -> dict[str, object]:
     """The three degradation cells of *stage* from the VCO's minutes."""
     return cells(
@@ -335,17 +326,14 @@ class InsightsResolution:
                 f"edge logical ID {logical_id} not found; "
                 f"edge_id taken from link {self._taken[logical_id]}"
             )
-        return f"edge logical ID {logical_id} not found; edge_id left null"
+        return edge_missing(logical_id)
 
     @property
     def warnings(self) -> list[str]:
         """One warning per distinct ID not found, edges first."""
         return [
             *(self._edge_warning(e) for e in self._edges),
-            *(
-                f"link internal ID {k} not found; link_id left null"
-                for k in self._links
-            ),
+            *(link_missing(k) for k in self._links),
         ]
 
 

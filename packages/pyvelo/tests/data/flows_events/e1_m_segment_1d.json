@@ -1,0 +1,11 @@
+{
+ "method": "metrics/getEdgeSegmentMetrics",
+ "params": {
+  "edgeId": 101,
+  "interval": {
+   "start": 1796796000000,
+   "end": 1796882400000
+  }
+ },
+ "result": []
+}

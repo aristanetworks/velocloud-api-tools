@@ -68,7 +68,7 @@ from pyvelo.resolvers.service_group import ServiceGroupResolver
 from pyvelo.testing import FakeEdge, FakeSegment, network_segment_wire
 from pyvelo.testing.fixtures import make_hub_resolver, make_network_service_resolver
 
-from ._link_insights_replay import Replay, recording
+from ._replay import Replay, recording
 from ._type_support import MockVcoClientFactory
 
 AG_UUID1 = uuid.UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
@@ -100,6 +100,8 @@ class FakeApp:
 class FakeAppResult:
     def __init__(self, applications: list[FakeApp]) -> None:
         self.applications: list[FakeApp] = applications
+        self.application_classes: list[str] = []
+        self.application_to_application_class: dict[str, int] = {}
 
 
 @final
@@ -974,3 +976,21 @@ async def test_a_failed_first_enterprise_wide_load_holds_nothing() -> None:
     assert not resolver.identities()
     with pytest.raises(ResolutionError, match="No link has id 1"):
         _ = resolver.lookup_key(LinkId(1))
+
+
+async def test_application_identity_has_its_category(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    replay = Replay(
+        {"configuration/getApplications": "applications"}, folder="flows_events"
+    )
+    resolver = ApplicationResolver(await mock_vco_client(replay.handler))
+    assert resolver.category_name(20) is None
+    await resolver.load(ResolverContext(enterprise_id=1))
+    identity = resolver.lookup_key(ApplicationId(4094))
+    assert identity.name == "SD-WAN Control"
+    assert identity.category == "SD-WAN"
+    assert resolver.category_name(20) == "SD-WAN"
+    assert resolver.category_name(99) is None
+    assert resolver.category_name(-1) is None
+    assert resolver.unloaded().category_name(20) is None

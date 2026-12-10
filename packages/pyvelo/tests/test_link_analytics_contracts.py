@@ -9,6 +9,7 @@ from pydantic import ValidationError
 from pyvelo.analytics import _series
 from pyvelo.analytics.analytics import Analytics
 from pyvelo.analytics.enums import FlowGroupBy
+from pyvelo.client.schemas.configuration import GetAllApplicationsResult
 from pyvelo.client.schemas.link_quality import (
     GetLinkQualityEvents,
     GetLinkQualityEventsResult,
@@ -25,6 +26,8 @@ from pyvelo.client.schemas.metrics import (
 )
 from pyvelo.core import ApiInterval
 
+from ._replay import recording
+
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
@@ -40,6 +43,10 @@ if TYPE_CHECKING:
 @pytest.fixture
 def interval() -> ApiInterval:
     return ApiInterval(start=datetime(2026, 1, 1, tzinfo=UTC))
+
+
+def _closed(interval: ApiInterval) -> ApiInterval:
+    return ApiInterval(start=interval.start, end=interval.start + timedelta(days=1))
 
 
 class TestLinkRequestSchemas:
@@ -442,6 +449,11 @@ class TestNamedWanLinks:
 
 
 class AppFlowTestClient:
+    async def get_applications(self, _request: object) -> GetAllApplicationsResult:
+        return GetAllApplicationsResult.model_validate(
+            recording("applications", "flows_events")
+        )
+
     async def get_edge_app_metrics(
         self, _request: GetEdgeAppMetrics
     ) -> list[EdgeAppMetricsItem]:
@@ -482,12 +494,9 @@ async def test_app_series_drops_only_the_last_other(
     analytics = Analytics(
         cast("VcoClientProtocol", cast("object", AppFlowTestClient()))
     )
-    frame = await analytics.get_edge_flow_series(2, interval, FlowGroupBy.APP)
+    frame = await analytics.get_edge_flow_series(2, _closed(interval), FlowGroupBy.APP)
 
-    assert [(row["name"], row["bytes_rx"]) for row in frame] == [
-        ("example", 10),
-        ("other", 20),
-    ]
+    assert [(row["app_id"], row["bytes_rx"]) for row in frame] == [(42, 10), (43, 20)]
 
 
 @pytest.mark.anyio
@@ -497,9 +506,8 @@ async def test_app_metrics_keep_app_named_other(
     analytics = Analytics(
         cast("VcoClientProtocol", cast("object", AppFlowTestClient()))
     )
-    frame = await analytics.get_edge_flow_metrics(2, interval, FlowGroupBy.APP)
+    frame = await analytics.get_edge_flow_metrics(2, _closed(interval), FlowGroupBy.APP)
 
-    assert [(row["name"], row["bytes_rx"]) for row in frame] == [
-        ("example", 10),
-        ("other", 20),
-    ]
+    assert [(row["app_id"], row["bytes_rx"]) for row in frame] == [(42, 10), (43, 20)]
+    assert frame.meta is not None
+    assert frame.meta.others is None

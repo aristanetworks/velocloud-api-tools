@@ -300,6 +300,7 @@ IDS = [
     id_columns.APP_ID,
     id_columns.EVENT_ID,
     id_columns.PEER_ID,
+    id_columns.APP_CATEGORY_ID,
 ]
 LABELS = [
     id_columns.ENTERPRISE_NAME,
@@ -315,6 +316,11 @@ LABELS = [
     id_columns.PEER_TYPE,
     id_columns.PEER_NAME,
     id_columns.PEER_LOGICAL_ID,
+    id_columns.SOURCE_IP,
+    id_columns.SOURCE_MAC,
+    id_columns.DEST_IP,
+    id_columns.DEST_FQDN,
+    id_columns.DEST_DOMAIN,
 ]
 
 
@@ -332,7 +338,9 @@ def test_identity_columns_have_spec_types_and_roles() -> None:
 
 
 def test_entity_keys_name_declared_identity_columns() -> None:
-    names = {c.name for c in [*IDS, *LABELS]}
+    names = {c.name for c in [*IDS, *LABELS, id_columns.DEST_PORT]}
+    assert id_columns.DEST_PORT.dtype == pl.Int64
+    assert id_columns.DEST_PORT.meta.role == "dimension"
     assert id_columns.ENTITY_KEYS["path"] == (
         "enterprise_id",
         "edge_id",

@@ -138,7 +138,7 @@ async def test_flow_exclude_edge_hubs_sent(interval: ApiInterval) -> None:
     stub = Stub()
 
     _ = await stub.analytics.get_enterprise_flow_metrics(
-        interval, BasicMetricViewBy.APPLICATION, exclude_edge_hubs=True
+        interval, BasicMetricViewBy.DEST_IP, exclude_edge_hubs=True
     )
 
     assert stub.requests[0].exclude_edge_hubs is True
@@ -151,11 +151,11 @@ async def test_flow_exclude_edge_hubs_omitted_stays_missing(
     stub = Stub()
 
     frame = await stub.analytics.get_enterprise_flow_metrics(
-        interval, BasicMetricViewBy.APPLICATION, metrics=[DestMetric.BYTES_RX]
+        interval, BasicMetricViewBy.DEST_IP, metrics=[DestMetric.BYTES_RX]
     )
 
     assert stub.requests[0].exclude_edge_hubs is MISSING
-    assert frame.columns[0] == "name"
+    assert frame.columns == ["enterprise_id", "dest_ip", "bytes_rx"]
 
 
 @pytest.mark.anyio

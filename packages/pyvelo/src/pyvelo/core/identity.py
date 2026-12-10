@@ -494,10 +494,14 @@ class ProfileName(IdentityKey[ProfileIdentity]):
 
 @dataclass(frozen=True)
 class ApplicationIdentity:
-    """A routable application, by its display name (else its name) and ``id``."""
+    """A routable application, by its display name (else its name) and ``id``.
+
+    *category* is the name of its class in the catalog, None when it has none.
+    """
 
     name: str
     id: int
+    category: str | None = None
 
 
 @dataclass(frozen=True)

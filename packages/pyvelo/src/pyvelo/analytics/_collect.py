@@ -1,49 +1,20 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncGenerator, Callable
 from contextlib import aclosing
-from typing import TYPE_CHECKING, Any, NamedTuple
-
-from pydantic import BaseModel
-
-from pyvelo.analytics._helpers import get_field
-from pyvelo.analytics.frame import MetricFrame
+from typing import TYPE_CHECKING, NamedTuple
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator, Callable
+
     from pyvelo.core import PaginatedVcoModel
 
 log = logging.getLogger(__name__)
-
-type FieldExtractor[T] = Callable[[T], dict[str, Any]]
-
-
-def default_extractor(columns: list[str]) -> FieldExtractor[Any]:
-    def _extract(item: Any) -> dict[str, Any]:
-        return {col: get_field(item, col) for col in columns}
-
-    return _extract
 
 
 def truncated_warning(max_items: int) -> str:
     """The warning a read carries when *max_items* cut it short."""
     return f"truncated at max_items={max_items}"
-
-
-async def collect_pages[T: BaseModel](
-    pages: AsyncGenerator[list[T]],
-    *,
-    columns: list[str],
-    extractor: FieldExtractor[T] | None = None,
-    max_items: int = 10_000,
-    request: PaginatedVcoModel | None = None,
-) -> MetricFrame:
-    extract = extractor or default_extractor(columns)
-    collected = await collect_items(pages, max_items=max_items, request=request)
-    if collected.truncated:
-        log.warning(truncated_warning(max_items))
-    rows = [extract(item) for item in collected.items]
-    return MetricFrame(columns=columns, rows=rows)
 
 
 class Collected[T](NamedTuple):
