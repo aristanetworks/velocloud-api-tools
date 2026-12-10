@@ -216,7 +216,7 @@ async def test_details_client_condition_filters_items_and_reports(
     report = paged.filter_report
     assert report is not None
     assert report.local == (condition,)
-    assert [c.field for c in report.sent] == ["uptime_pct"]
+    assert report.sent == (F.uptime_pct > 90,)
 
 
 async def test_details_client_id_condition_compares_logical_ids(
