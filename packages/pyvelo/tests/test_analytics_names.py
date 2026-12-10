@@ -1,51 +1,19 @@
 import asyncio
 import json
-import uuid
-from typing import Any, cast, override
+from typing import Any, cast
 
 import httpx2
 import pytest
 from pyvelo.analytics._names import Lazy, Names, load_applications, load_segments
 from pyvelo.analytics.analytics import Analytics
 from pyvelo.client.exceptions import VcoOperationError
-from pyvelo.testing import network_segment_wire
 
-from ._replay import Replay, recording_document
+from ._replay import Replay
 from ._type_support import MockVcoClientFactory
 
 APPS = "configuration/getApplications"
 SEGMENTS = "enterprise/getEnterpriseNetworkSegments"
-
-
-def _segments() -> list[dict[str, object]]:
-    return [
-        network_segment_wire(
-            row["name"],
-            row["data"]["segmentId"],
-            object_id=row["id"],
-            logical_id=uuid.UUID(row["logicalId"]),
-            type_=row["type"],
-        )
-        for row in cast(
-            "list[dict[str, Any]]",
-            recording_document("segments", "flows_events")["result"],
-        )
-    ]
-
-
-class Catalog(Replay):
-    def __init__(self) -> None:
-        super().__init__({APPS: "applications"}, folder="flows_events")
-
-    @override
-    def handler(self, request: httpx2.Request) -> httpx2.Response:
-        body = cast("dict[str, Any]", json.loads(request.content))
-        if body["method"] != SEGMENTS:
-            return super().handler(request)
-        self.requests.append(body)
-        return httpx2.Response(
-            200, json={"jsonrpc": "2.0", "id": body.get("id"), "result": _segments()}
-        )
+ROUTES = {APPS: "applications", SEGMENTS: "segments"}
 
 
 def _methods(replay: Replay) -> list[str]:
@@ -55,12 +23,12 @@ def _methods(replay: Replay) -> list[str]:
 async def _analytics(
     mock_vco_client: MockVcoClientFactory,
 ) -> tuple[Analytics, Replay]:
-    replay = Catalog()
+    replay = Replay(ROUTES, folder="flows_events")
     return Analytics(await mock_vco_client(replay.handler), enterprise_id=1), replay
 
 
 async def _names(mock_vco_client: MockVcoClientFactory) -> Names:
-    replay = Catalog()
+    replay = Replay(ROUTES, folder="flows_events")
     client = await mock_vco_client(replay.handler)
     apps, segments = await asyncio.gather(
         load_applications(client, 1), load_segments(client, 1)
@@ -90,7 +58,7 @@ async def test_names_load_each_resolver_once(
 async def test_failed_load_is_not_cached(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
-    replay = Catalog()
+    replay = Replay(ROUTES, folder="flows_events")
     answers: list[str] = []
 
     def handler(request: httpx2.Request) -> httpx2.Response:
