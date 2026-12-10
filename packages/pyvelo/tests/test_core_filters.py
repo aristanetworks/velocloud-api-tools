@@ -80,6 +80,12 @@ def test_value_rules_refuse(op: str, value: object) -> None:
         Condition.model_validate({"field": "x", "op": op, "value": value})
 
 
+@pytest.mark.parametrize("value", [[90, 10], [2.5, 1], ["b", "a"]])
+def test_between_refuses_high_before_low(value: list[object]) -> None:
+    with pytest.raises(ValidationError, match="low end first"):
+        Condition.model_validate({"field": "x", "op": "between", "value": value})
+
+
 @pytest.mark.parametrize(
     ("op", "value"),
     [
@@ -88,6 +94,9 @@ def test_value_rules_refuse(op: str, value: object) -> None:
         ("between", [1, 5]),
         ("is_null", None),
         ("is_not_null", None),
+        ("between", [5, 5]),
+        ("between", ["a", "b"]),
+        ("between", [10, "a"]),
         ("==", 0),
         ("==", False),
         ("starts_with", "a"),

@@ -23,7 +23,16 @@ A sort is a list of ``{"field": ..., "dir": "asc" | "desc"}``, most significant 
 
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from typing import Annotated, ClassVar, Final, Literal, Self, final, override
+from typing import (
+    Annotated,
+    ClassVar,
+    Final,
+    Literal,
+    Self,
+    TypeIs,
+    final,
+    override,
+)
 
 from pydantic import (
     BaseModel,
@@ -56,14 +65,24 @@ type Op = Literal[
     "between",
 ]
 
-_LIST_OPS: Final = frozenset({"in", "not_in"})
-_NULL_OPS: Final = frozenset({"is_null", "is_not_null"})
+LIST_OPS: Final[frozenset[Op]] = frozenset({"in", "not_in"})
+NULL_OPS: Final[frozenset[Op]] = frozenset({"is_null", "is_not_null"})
 _SCALARS: Final = (str, int, float, bool)
 _BETWEEN_ITEMS: Final = 2
 
 
 def _is_scalar(value: object) -> bool:
     return isinstance(value, _SCALARS)
+
+
+def _is_number(value: object) -> TypeIs[int | float]:
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
+def _reversed(low: object, high: object) -> bool:
+    if _is_number(low) and _is_number(high):
+        return low > high
+    return isinstance(low, str) and isinstance(high, str) and low > high
 
 
 def _tag(node: object) -> str | None:
@@ -116,13 +135,13 @@ class Condition(BaseModel):
     @model_validator(mode="after")
     def _check_value(self) -> Self:
         op, value = self.op, self.value
-        if op in _NULL_OPS:
+        if op in NULL_OPS:
             if value is not None:
                 raise ValueError(
                     f"{op} takes no value, got {value!r}: a value there is a sign the "
                     f"wrong operator was chosen, so == or in may be what was meant"
                 )
-        elif op in _LIST_OPS:
+        elif op in LIST_OPS:
             if (
                 not isinstance(value, list)
                 or not value
@@ -140,6 +159,12 @@ class Condition(BaseModel):
             ):
                 raise ValueError(
                     f"between takes [low, high], two scalars, got {value!r}"
+                )
+            low, high = value
+            if _reversed(low, high):
+                raise ValueError(
+                    f"between takes the low end first, got {value!r}: a range with "
+                    f"its high end first matches nothing. Use [{high!r}, {low!r}]"
                 )
         elif value is None:
             raise ValueError(
