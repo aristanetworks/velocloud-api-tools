@@ -38,7 +38,6 @@ if TYPE_CHECKING:
         DegradationDetailItem,
         DegradationSummaryDegradation,
         DegradationSummaryItem,
-        DegradationTime,
         GetLinkDegradationSummaryResult,
         GetLinkFlapSummaryResult,
         GetLinkInsightsOverviewResult,
@@ -232,6 +231,7 @@ _FLAP_COUNTS: Final[Mapping[DegradationViewBy, tuple[Col, ...]]] = {
         NUM_FLAPPING_EDGES,
     ),
 }
+_FLAP_DETAIL: Final = (NUM_LINKS, NUM_EDGES, NUM_FLAPPING_LINKS, NUM_FLAPPING_EDGES)
 _DETAIL_KEYS: Final[Mapping[str, str]] = {
     "numLinks": "num_links",
     "numEdges": "num_edges",
@@ -263,24 +263,23 @@ OVERVIEW_COLUMNS: Final[tuple[Col, ...]] = (
 )
 
 
-def degradation_values(
-    stage: Stage, minutes: DegradationTime | DegradationSummaryDegradation | None
-) -> dict[str, object]:
+def field(model: object, name: str) -> object:
+    """*model*'s *name* field; null when *model* or the field is unset."""
+    model = value_or(model, None)
+    return None if model is None else value_or(getattr(model, name), None)
+
+
+def cells(model: object, columns: Mapping[str, str]) -> dict[str, object]:
+    """One cell per column of *columns*, read from the field it names on *model*."""
+    return {column: field(model, name) for column, name in columns.items()}
+
+
+def degradation_values(stage: Stage, minutes: object) -> dict[str, object]:
     """The three degradation cells of *stage* from the VCO's minutes."""
-    total, critical, fair = (
-        (None, None, None)
-        if minutes is None
-        else (
-            value_or(minutes.total_minutes, None),
-            value_or(minutes.critical_minutes, None),
-            value_or(minutes.fair_minutes, None),
-        )
+    return cells(
+        minutes,
+        {f"degradation_min_{stage}_{s}": f"{s}_minutes" for s in SEVERITIES},
     )
-    return {
-        f"degradation_min_{stage}_fair": fair,
-        f"degradation_min_{stage}_critical": critical,
-        f"degradation_min_{stage}_total": total,
-    }
 
 
 class InsightsResolution:
@@ -509,37 +508,25 @@ def insights_frame(
     )
 
 
+_ENTITIES: Final = ("links", "edges", "isps")
+
+
 def overview_frame(
     result: GetLinkInsightsOverviewResult, ctx: InsightsContext
 ) -> MetricFrame:
     """The enterprise's link insights totals, one row."""
-    flapping = value_or(result.link_flapping, None)
-    degraded = value_or(result.link_degradation, None)
     row: dict[str, object] = {
         "enterprise_id": ctx.enterprise_id,
-        "total_links": value_or(result.total_links, None),
-        "total_edges": value_or(result.total_edges, None),
-        "total_isps": value_or(result.total_isps, None),
-        "flapping_links": None
-        if flapping is None
-        else value_or(flapping.affected_links, None),
-        "flapping_edges": None
-        if flapping is None
-        else value_or(flapping.affected_edges, None),
-        "flapping_isps": None
-        if flapping is None
-        else value_or(flapping.affected_isps, None),
-        "degraded_links": None
-        if degraded is None
-        else value_or(degraded.degraded_links, None),
-        "degraded_edges": None
-        if degraded is None
-        else value_or(degraded.degraded_edges, None),
-        "degraded_isps": None
-        if degraded is None
-        else value_or(degraded.degraded_isps, None),
-        **degradation_values("before", value_or(result.degradation_before, None)),
-        **degradation_values("after", value_or(result.degradation_after, None)),
+        **cells(result, {f"total_{e}": f"total_{e}" for e in _ENTITIES}),
+        **cells(
+            result.link_flapping, {f"flapping_{e}": f"affected_{e}" for e in _ENTITIES}
+        ),
+        **cells(
+            result.link_degradation,
+            {f"degraded_{e}": f"degraded_{e}" for e in _ENTITIES},
+        ),
+        **degradation_values("before", result.degradation_before),
+        **degradation_values("after", result.degradation_after),
     }
     return insights_frame(
         [row], OVERVIEW_COLUMNS, ctx, entity="enterprise", grain=["enterprise_id"]
@@ -609,17 +596,7 @@ def flap_summary_frame(
     def values(
         item: LinkFlapSummaryItem,
     ) -> tuple[dict[str, object], dict[str, object]]:
-        detail = value_or(item.detail, None)
-        counts: dict[str, object] = (
-            {}
-            if detail is None
-            else {
-                "num_links": value_or(detail.num_links, None),
-                "num_edges": value_or(detail.num_edges, None),
-                "num_flapping_links": value_or(detail.num_flapping_links, None),
-                "num_flapping_edges": value_or(detail.num_flapping_edges, None),
-            }
-        )
+        counts = cells(item.detail, {c.name: c.name for c in _FLAP_DETAIL})
         return counts, {"total_flaps": value_or(item.total_flaps, None)}
 
     return _summary_frame(
@@ -728,6 +705,36 @@ DETAILS_COLUMNS: Final[tuple[Col, ...]] = (
 )
 
 
+_LINK_LEVEL_FIELDS: Final = (
+    "uptime_pct",
+    "seconds_up",
+    "seconds_down",
+    "seconds_unknown",
+    "total_flaps",
+    "current_state",
+    "current_state_since",
+    "last_updated",
+)
+_QOE_FIELDS: Final = {
+    f"{metric}_{d}": f"{key}_{d}" for metric, _, key in _QOE for d in _DIRECTIONS
+}
+
+
+def _details_row(
+    item: DegradationDetailItem,
+    enterprise_id: int | None,
+    resolution: InsightsResolution,
+) -> dict[str, object]:
+    return {
+        **link_identity_row(item, enterprise_id, resolution),
+        "traffic_type": plain(item.traffic_type),
+        **degradation_values("before", field(item.degradation, "before")),
+        **degradation_values("after", field(item.degradation, "after")),
+        **cells(item, _QOE_FIELDS),
+        **{name: plain(getattr(item, name)) for name in _LINK_LEVEL_FIELDS},
+    }
+
+
 def details_frame(
     items: Sequence[DegradationDetailItem],
     ctx: InsightsContext,
@@ -736,41 +743,7 @@ def details_frame(
 ) -> MetricFrame:
     """One row per link and traffic type, with QoE p95 per direction."""
     resolution = InsightsResolution(ctx.ids)
-    rows: list[dict[str, object]] = []
-    for item in items:
-        degradation = value_or(item.degradation, None)
-        rows.append(
-            {
-                **link_identity_row(item, ctx.enterprise_id, resolution),
-                "traffic_type": plain(item.traffic_type),
-                **degradation_values(
-                    "before",
-                    None if degradation is None else value_or(degradation.before, None),
-                ),
-                **degradation_values(
-                    "after",
-                    None if degradation is None else value_or(degradation.after, None),
-                ),
-                **{
-                    f"{metric}_{d}": value_or(getattr(item, f"{key}_{d}"), None)
-                    for metric, _, key in _QOE
-                    for d in _DIRECTIONS
-                },
-                **{
-                    name: plain(getattr(item, name))
-                    for name in (
-                        "uptime_pct",
-                        "seconds_up",
-                        "seconds_down",
-                        "seconds_unknown",
-                        "total_flaps",
-                        "current_state",
-                        "current_state_since",
-                        "last_updated",
-                    )
-                },
-            }
-        )
+    rows = [_details_row(item, ctx.enterprise_id, resolution) for item in items]
     return insights_frame(
         rows,
         DETAILS_COLUMNS,
