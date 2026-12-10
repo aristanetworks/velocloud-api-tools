@@ -311,25 +311,68 @@ def test_a_profile_change_sets_no_marker() -> None:
     assert _flag_sets(edits) == []
 
 
-@pytest.mark.parametrize("held", [True, False], ids=["stored", "absent"])
-def test_a_profile_cos_mapping_write_holds_no_override(*, held: bool) -> None:
-    stored, keys, change, where = PROFILE_MARKERS[_COS]
+_NEW_SEGMENT: Final[Json] = {
+    "segment": {"name": "S0", "segment_id": 0},
+    "cos_mapping": {"ls_input_type": "bandwidth"},
+}
+
+
+def _new_segment_doc(segment: Json) -> Json:
+    return {"segments": [segment]}
+
+
+def _segments(module: Json) -> list[Json]:
+    assert is_dict(module)
+    held = module["segments"]
+    assert isinstance(held, list)
+    return held
+
+
+@pytest.mark.parametrize("cos_held", ["stored", "absent", "new segment"])
+def test_a_profile_cos_mapping_write_holds_no_override(cos_held: str) -> None:
+    held, keys, change, where = PROFILE_MARKERS[_COS]
+    stored = copy_json(held)
     segment = _held(stored, where[:-1])
     assert is_dict(segment)
-    if held:
+    doc = _nest(keys, change)
+    if cos_held == "stored":
         cos = segment["cosMapping"]
         assert is_dict(cos)
         del cos["override"]
-    else:
+    elif cos_held == "absent":
         del segment["cosMapping"]
+    else:
+        _segments(stored).clear()
+        doc = _new_segment_doc(_NEW_SEGMENT)
     scope = Scope("profile", "QOS")
-    edits, saved = _read_and_apply(stored, _nest(keys, change), scope, root=QOS)
+    edits, saved = _read_and_apply(stored, doc, scope, root=QOS)
     assert edits != ()
     assert _flag_sets(edits) == []
     written = _held(saved, where)
     assert is_dict(written)
     assert written["lsInputType"] == "bandwidth"
     assert "override" not in written
+
+
+@pytest.mark.parametrize("states_cos", [True, False], ids=["stated", "left out"])
+def test_a_new_edge_segment_marks_its_cos_mapping_only_when_stated(
+    *, states_cos: bool
+) -> None:
+    profile, _, _, where = PROFILE_MARKERS[_COS]
+    stored = copy_json(MARKERS[_COS][0])
+    _segments(stored).clear()
+    segment = dict(_NEW_SEGMENT) if states_cos else {"segment": _NEW_SEGMENT["segment"]}
+    _, saved = _read_and_apply(
+        stored, _new_segment_doc(segment), Scope("edge", "QOS"), profile, root=QOS
+    )
+    held = _segments(saved)[0]
+    assert is_dict(held)
+    if states_cos:
+        written = _held(saved, where)
+        assert is_dict(written)
+        assert written["override"] is True
+    else:
+        assert "cosMapping" not in held
 
 
 def test_a_change_to_a_kept_network_path_leaves_its_marker() -> None:
@@ -1388,7 +1431,8 @@ def test_a_new_networks_section_markers_read_alike_in_any_form(
         _new_network_marker(scope, stated, wire, complete=True),
         _new_network_marker(scope, plain, wire, complete=True),
     ]
-    assert found == [True, True, True]
+    want: Value = True if layer == "edge" else ABSENT
+    assert found == [want, want, want]
 
 
 @pytest.mark.parametrize("wire", ["ospf", "dhcp"])

@@ -2,7 +2,7 @@ from collections.abc import Iterator
 
 import pytest
 import pyvelo.engine.layers as layers_module
-from pyvelo.client.models.configuration import QosData
+from pyvelo.client.models.configuration import DeviceSettingsData, QosData
 from pyvelo.engine.annotations import Flag, Layering, Presence
 from pyvelo.engine.document import DocumentError, parse_owned
 from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict, same_json
@@ -33,6 +33,9 @@ from pyvelo.engine.schema import (
 )
 
 from .document_support import EDGE_FW, EDGE_QOS, FIREWALL, QOS
+
+DS = schema_of(DeviceSettingsData)
+EDGE_DS = Scope("edge", "deviceSettings")
 
 
 def _places(place: Place, seen: frozenset[type]) -> Iterator[Place]:
@@ -77,6 +80,7 @@ def _field(place: Place) -> Field:
 
 ENCODINGS = [
     pytest.param(FIREWALL, Presence, EDGE_FW, id="firewall-presence"),
+    pytest.param(DS, Flag, EDGE_DS, id="ds-flag"),
 ]
 
 

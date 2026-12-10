@@ -2088,6 +2088,8 @@ class Reader:
         if self.scope.layer == "edge":
             before = self.rebuilds.get(here.path, ABSENT)
             filled = layers.derived_nested(chosen.node, filled, before)
+        else:
+            filled = cast("dict[str, Json]", layers.without_markers(chosen, filled))
         stored = self.rebuilds.get(here.path, ABSENT)
         return sections_with_baseline_markers(chosen, filled, self.scope, stored)
 
