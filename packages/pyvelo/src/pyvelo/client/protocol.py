@@ -433,7 +433,7 @@ class VcoClientProtocol(
 
         Some list endpoints wrap their result in a paginated envelope. A complete
         envelope is unwrapped; an incomplete one raises, because following
-        cursors belongs to :meth:`portal_paginated_list`.
+        cursors belongs to :meth:`paged`.
         """
         self._refuse_writes(method)
         rpc_request = JsonRpcRequest(method=method, params=request)

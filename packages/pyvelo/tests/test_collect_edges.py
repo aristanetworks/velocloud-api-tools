@@ -422,6 +422,15 @@ class TestCollectEdgesSnapshot:
         assert client.captured_requests[0].limit == GetEnterpriseEdges.max_page_size
 
     @pytest.mark.anyio
+    async def test_service_state_pages_at_max_not_max_items(self) -> None:
+        client = _make_client([[_make_edge()]])
+        analytics = Analytics(client.protocol, enterprise_id=1)
+        _ = await analytics.collect_edges(
+            service_state=[EdgeServiceState.IN_SERVICE], max_items=5
+        )
+        assert client.captured_requests[0].limit == GetEnterpriseEdges.max_page_size
+
+    @pytest.mark.anyio
     async def test_enterprise_id_from_rows_when_analytics_has_none(self) -> None:
         frame = await _collect([_make_edge(id_=1), _make_edge(id_=2)], None)
         meta = frame.meta

@@ -17,10 +17,7 @@ from typing import Any, ClassVar
 
 from pydantic import MISSING
 
-from pyvelo.analytics._collect import (
-    collect_items,
-    truncated_warning,
-)
+from pyvelo.analytics._collect import truncated_warning
 from pyvelo.analytics._events import events_frame
 from pyvelo.analytics._firewall import (
     get_edge_firewall_metrics as _edge_fw_metrics,
@@ -113,7 +110,7 @@ from pyvelo.client.enums.monitoring import DegradationViewBy
 from pyvelo.client.enums.profiles import GetEnterpriseConfigurationsWith
 from pyvelo.client.schemas.configuration import EnterpriseConfigurationProfile
 from pyvelo.client.schemas.edge_filters import edge_filters, service_state_in
-from pyvelo.client.schemas.enterprise import GetEnterpriseEdges, GetEnterpriseEdgesItem
+from pyvelo.client.schemas.enterprise import GetEnterpriseEdges
 from pyvelo.client.schemas.event import (
     EnterpriseEventFiltersAnd,
     EnterpriseEventSeverityFilter,
@@ -121,7 +118,6 @@ from pyvelo.client.schemas.event import (
     EnterpriseEventTypeFilter,
     EventSorting,
     GetEnterpriseEvents,
-    GetEnterpriseEventsItem,
 )
 from pyvelo.client.schemas.link_quality import GetLinkQualityEvents
 from pyvelo.client.schemas.metrics import (
@@ -140,7 +136,6 @@ from pyvelo.client.schemas.metrics import (
     LinkPair,
 )
 from pyvelo.client.schemas.monitoring import (
-    DegradationDetailItem,
     GetEnterpriseNniMetrics,
     GetEnterpriseNniSeries,
     GetLinkDegradationDetails,
@@ -1090,15 +1085,8 @@ class Analytics:
             edge_id=edge_ids or MISSING,
             filters=EnterpriseEventFiltersAnd(and_=filters) if filters else MISSING,
             sort_by=sort_by or MISSING,
-            limit=GetEnterpriseEvents.page_size_for(max_items),
         )
-        pages = self._client.portal_paginated(
-            "event/getEnterpriseEventsList",
-            request,
-            GetEnterpriseEventsItem,
-        )
-
-        collected = await collect_items(pages, max_items=max_items, request=request)
+        collected = await self._client.get_enterprise_events(request).collect(max_items)
         source = Source(
             method="collect_events",
             params=source_params(
@@ -1167,24 +1155,20 @@ class Analytics:
                 model_number=model_number,
                 name=name,
             ),
-            limit=GetEnterpriseEdges.page_size_for(
-                None if service_state else max_items
-            ),
         )
+        if service_state:
+            request = request.model_copy(
+                update={"limit": GetEnterpriseEdges.max_page_size}
+            )
         as_of = snapshot_time()
         if edge_ids == []:
             return edges_frame(
                 [], analytics_id=self._enterprise_id, as_of=as_of, source=source
             )
-        pages = self._client.portal_paginated(
-            "enterprise/getEnterpriseEdges", request, GetEnterpriseEdgesItem
-        )
-        items, truncated = await collect_items(
-            pages,
-            max_items=max_items,
-            request=request,
-            keep=service_state_in(service_state),
-        )
+        paged = self._client.get_enterprise_edges(request)
+        if keep := service_state_in(service_state):
+            paged = paged.filter(keep)
+        items, truncated = await paged.collect(max_items)
         return edges_frame(
             items,
             analytics_id=self._enterprise_id,
@@ -1241,23 +1225,20 @@ class Analytics:
                 model_number=model_number,
                 name=name,
             ),
-            limit=GetEnterpriseEdges.page_size_for(
-                None if service_state else max_items
-            ),
         )
+        if service_state:
+            request = request.model_copy(
+                update={"limit": GetEnterpriseEdges.max_page_size}
+            )
         as_of = snapshot_time()
         rows: list[dict[str, object]] = []
         warnings: list[str] = []
         if edge_ids != []:
-            pages = self._client.portal_paginated(
-                "enterprise/getEnterpriseEdges", request, GetEnterpriseEdgesItem
-            )
+            paged = self._client.get_enterprise_edges(request)
+            if keep := service_state_in(service_state):
+                paged = paged.filter(keep)
             rows, warnings = await read_link_rows(
-                pages,
-                request,
-                self._enterprise_id,
-                max_items=max_items,
-                keep=service_state_in(service_state),
+                paged, self._enterprise_id, max_items=max_items
             )
         return links_frame(
             rows,
@@ -1492,13 +1473,11 @@ class Analytics:
             filters=_unsent(checked_filters(filters)),
             sort_by=sort_by or MISSING,
             quick_search=MISSING if quick_search is None else quick_search,
-            limit=GetLinkDegradationDetails.page_size_for(max_items),
         )
         ctx, sent = await self._insights(window, source, filters, resolve=True)
         request = request.model_copy(update={"filters": sent})
-        pages = self._client.portal_paginated(
-            "monitoring/getLinkDegradationDetails", request, DegradationDetailItem
+        collected = await self._client.get_link_degradation_details(request).collect(
+            max_items
         )
-        collected = await collect_items(pages, max_items=max_items, request=request)
         warnings = [truncated_warning(max_items)] if collected.truncated else []
         return details_frame(collected.items, ctx, warnings=warnings)

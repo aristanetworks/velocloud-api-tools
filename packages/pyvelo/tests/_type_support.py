@@ -6,6 +6,7 @@ import json
 from typing import TYPE_CHECKING, Protocol, cast
 
 from pydantic import MISSING, BaseModel
+from pyvelo.client.paged import Paged
 from pyvelo.core import PaginatedResult, PaginationMetadata
 
 if TYPE_CHECKING:
@@ -14,6 +15,7 @@ if TYPE_CHECKING:
     import httpx2
     from pyvelo.client import VcoClient
     from pyvelo.client.protocol import VcoClientProtocol
+    from pyvelo.core import PaginatedVcoModel
     from pyvelo.resolvers.segment import SegmentResolver
 
 type JsonScalar = None | bool | int | float | str
@@ -86,6 +88,23 @@ class MockPaginatedClient[RequestT: BaseModel, ItemT: BaseModel]:
         except GeneratorExit:
             self.closed_early = True
             raise
+
+    def _paged(self, method: str, request: RequestT) -> Paged[ItemT]:
+        return Paged(
+            lambda r: self.portal_paginated(
+                method, cast("RequestT", r), cast("type[ItemT]", BaseModel)
+            ),
+            cast("PaginatedVcoModel", request),
+        )
+
+    def get_enterprise_events(self, request: RequestT) -> Paged[ItemT]:
+        return self._paged("event/getEnterpriseEventsList", request)
+
+    def get_enterprise_edges(self, request: RequestT) -> Paged[ItemT]:
+        return self._paged("enterprise/getEnterpriseEdges", request)
+
+    def get_link_degradation_details(self, request: RequestT) -> Paged[ItemT]:
+        return self._paged("monitoring/getLinkDegradationDetails", request)
 
 
 class MockListClient[RequestT: BaseModel, ItemT: BaseModel]:

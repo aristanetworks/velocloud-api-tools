@@ -248,7 +248,7 @@ class TestCollectLinks:
         assert only.value == [ActivationState.ACTIVATED]
         assert req.fields_needed == _inventory.LINK_EDGE_FIELDS
         assert req.with_ == [GetEdgesWith.LINKS]
-        assert req.limit == 50
+        assert req.limit == GetEnterpriseEdges.max_page_size
         assert frame.meta is not None
         assert frame.meta.source.params["activation_state"] == ["ACTIVATED"]
 
