@@ -1,4 +1,5 @@
 import copy
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any, Final, cast
@@ -433,13 +434,41 @@ def test_an_inheriting_item_exports_as_its_key_and_edge_local_values(
     assert plan_edits(DS, case.stored, reading, EDGE) == ()
 
 
+def _exported_routed(doc: Json) -> Value:
+    return _held(doc, "routed_interfaces")
+
+
+def _exported_sub(doc: Json) -> Value:
+    rows = _held(doc, "routed_interfaces")
+    if not is_list(rows):
+        return ABSENT
+    return _held(_named(cast("list[Row]", rows), "GE3"), "subinterfaces")
+
+
+EXPORTED_TAKEN: Final[dict[str, tuple[Rows, tuple[str, Json], bool]]] = {
+    "routedInterfaces": (_exported_routed, ("name", "GE3"), True),
+    "lan.networks": (_networks, ("vlan_id", 1), False),
+    "lan.interfaces": (_ports, ("name", "GE1"), False),
+    "subinterfaces": (_exported_sub, ("subinterface_id", 1), True),
+}
+
+
+@pytest.mark.parametrize("name", list(CASES))
 @pytest.mark.parametrize("with_profile", [True, False], ids=["profile", "no profile"])
 def test_a_taken_over_item_exports_and_reads_back_with_no_plan(
-    case: Case, *, with_profile: bool
+    name: str, *, with_profile: bool
 ) -> None:
+    case = CASES[name]()
     saved = _saved(case)
     profile = case.profile if with_profile else ABSENT
     exported = named(DS, saved, EDGE, profile=profile)
+    rows, key, shown = EXPORTED_TAKEN[name]
+    row = _row(rows(exported), key)
+    assert is_dict(row)
+    assert row[case.stated[0]] == case.stated[1]
+    assert row.get("override") is (True if shown else None)
+    if case.kept is not None and not is_dict(case.kept[1]):
+        assert row[re.sub("([A-Z])", r"_\1", case.kept[0]).lower()] == case.kept[1]
     reading = read_document(DS, exported, saved, ctx=Context(EDGE, profile=profile))
     assert plan_edits(DS, saved, reading, EDGE) == ()
 
