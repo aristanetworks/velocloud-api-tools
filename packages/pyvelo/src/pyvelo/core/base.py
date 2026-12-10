@@ -2200,7 +2200,7 @@ type ApiGroupFilters = Annotated[
 ]
 
 
-_TREE_MAX_DEPTH: Final = 20
+TREE_MAX_DEPTH: Final = 20
 
 
 class ApiTreeFilter(VcoModel):
@@ -2226,9 +2226,9 @@ def _tree_depth(node: object) -> int:
 
 
 def _check_tree_depth(node: ApiTreeAnd | ApiTreeOr) -> None:
-    if _tree_depth(node) > _TREE_MAX_DEPTH:
+    if _tree_depth(node) > TREE_MAX_DEPTH:
         raise ValueError(
-            f"a tree filter nests at most {_TREE_MAX_DEPTH} levels: the VCO refuses "
+            f"a tree filter nests at most {TREE_MAX_DEPTH} levels: the VCO refuses "
             f"a deeper one, so split the conditions into fewer nested groups"
         )
 

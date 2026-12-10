@@ -2,7 +2,7 @@ import pytest
 from pydantic import TypeAdapter, ValidationError
 from pyvelo.client import FilterError
 from pyvelo.client.filters.wire import LINK_INSIGHTS_WIRE, TreeWire
-from pyvelo.core.base import ApiFilterTree
+from pyvelo.core.base import TREE_MAX_DEPTH, ApiFilterTree
 from pyvelo.core.filters import All, Any_, Condition, F, Filter
 
 _TREE = TypeAdapter(ApiFilterTree)
@@ -155,6 +155,12 @@ def test_max_depth_is_configurable() -> None:
     wire = TreeWire({"==": "is"}, max_depth=2)
     assert wire.carries(All(all=[F.a == "x", F.b == "y"]))
     assert not wire.carries(All(all=[F.a == "x", Any_(any=[F.b == "y", F.c == "z"])]))
+
+
+def test_max_depth_above_the_vco_limit_refused() -> None:
+    assert LINK_INSIGHTS_WIRE.max_depth == TREE_MAX_DEPTH
+    with pytest.raises(FilterError, match=f"at most {TREE_MAX_DEPTH}"):
+        _ = TreeWire({"==": "is"}, max_depth=TREE_MAX_DEPTH + 1)
 
 
 @pytest.mark.parametrize(

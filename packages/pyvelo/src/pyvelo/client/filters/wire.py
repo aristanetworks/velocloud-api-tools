@@ -8,14 +8,11 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Final
+from typing import Final
 
-from pyvelo.client.filters.spec import FilterError
+from pyvelo.client.filters.spec import FilterError, Json
+from pyvelo.core.base import TREE_MAX_DEPTH
 from pyvelo.core.filters import All, Any_, Condition, Filter, Op, iter_conditions
-
-type Json = dict[str, Any]
-
-_TREE_DEPTH: Final = 20
 
 
 def _depth(node: Json) -> int:
@@ -36,7 +33,16 @@ class TreeWire:
     """The nested and/or filter, with the VCO's name for each operator it takes."""
 
     ops: Mapping[Op, str]
-    max_depth: int = _TREE_DEPTH
+    max_depth: int = TREE_MAX_DEPTH
+
+    def __post_init__(self) -> None:
+        """Refuse a depth limit above the VCO's."""
+        if self.max_depth > TREE_MAX_DEPTH:
+            raise FilterError(
+                f"max_depth {self.max_depth} is above the VCO's limit of "
+                f"{TREE_MAX_DEPTH}: a filter that deep would be encoded and then "
+                f"refused by the VCO. Use at most {TREE_MAX_DEPTH}"
+            )
 
     def _refusal(self, filter: Filter) -> str | None:  # noqa: A002
         for condition in iter_conditions(filter):

@@ -33,13 +33,16 @@ from dataclasses import field as dataclass_field
 from enum import StrEnum
 from typing import Any, Final, Literal, Protocol
 
-from pyvelo.core.filters import Condition, Filter, Op
+from pyvelo.core.filters import LIST_OPS, NULL_OPS, Condition, Filter, Op
 
 type Json = dict[str, Any]
 
 
 class FilterError(ValueError):
-    """A filter or declaration the VCO would answer wrongly, or silently ignore."""
+    """A filter or declaration the VCO would answer wrongly, or silently ignore.
+
+    A wrong-shaped value raises pydantic ``ValidationError``; both are ``ValueError``.
+    """
 
 
 class WireForm(Protocol):
@@ -99,7 +102,6 @@ Bool: Final = BoolType()
 Date: Final = DateType()
 
 _EQUALITY: Final[tuple[Op, ...]] = ("==", "!=", "in", "not_in")
-_NULLS: Final[tuple[Op, ...]] = ("is_null", "is_not_null")
 _TEXT_OPS: Final[tuple[Op, ...]] = (
     *_EQUALITY,
     "contains",
@@ -108,7 +110,8 @@ _TEXT_OPS: Final[tuple[Op, ...]] = (
     "not_starts_with",
     "ends_with",
     "not_ends_with",
-    *_NULLS,
+    "is_null",
+    "is_not_null",
 )
 _ORDERED_OPS: Final[tuple[Op, ...]] = (
     "==",
@@ -120,9 +123,10 @@ _ORDERED_OPS: Final[tuple[Op, ...]] = (
     "between",
     "in",
     "not_in",
-    *_NULLS,
+    "is_null",
+    "is_not_null",
 )
-_LIST_OPS: Final[frozenset[Op]] = frozenset({"in", "not_in", "between"})
+_ARRAY_VALUE_OPS: Final[frozenset[Op]] = LIST_OPS | frozenset[Op]({"between"})
 
 
 def default_ops(type_: ValueType) -> tuple[Op, ...]:
@@ -214,14 +218,14 @@ class Field:
         if not self.ops:
             raise FilterError(
                 f"field {self.name!r} declares no operators: it could never be "
-                f"filtered. Omit ops to take {_listed(default_ops(self.type))}"
+                f"filtered. Omit ops to take {listed(default_ops(self.type))}"
             )
         outside = self.ops - set(default_ops(self.type))
         if outside:
             raise FilterError(
-                f"field {self.name!r} declares {_listed(sorted(outside))}, which its "
+                f"field {self.name!r} declares {listed(sorted(outside))}, which its "
                 f"type does not allow: the type allows "
-                f"{_listed(default_ops(self.type))}"
+                f"{listed(default_ops(self.type))}"
             )
 
     @property
@@ -248,11 +252,12 @@ class Field:
         if op not in self.effective_ops:
             raise FilterError(
                 f"field {self.name!r} does not take {op!r}: the read would ignore or "
-                f"misread it. Allowed: {_listed(self.effective_ops)}"
+                f"misread it. Allowed: {listed(self.effective_ops)}"
             )
 
 
-def _listed(items: Iterable[object]) -> str:
+def listed(items: Iterable[object]) -> str:
+    """The items' reprs, comma-separated, for refusal messages."""
     return ", ".join(repr(item) for item in items)
 
 
@@ -274,9 +279,9 @@ def _value_schema(field_: Field) -> Json | None:
     ops = field_.effective_ops
     scalar = _scalar_schema(field_.type)
     options: list[Json] = []
-    if any(op not in _LIST_OPS and op not in _NULLS for op in ops):
+    if any(op not in _ARRAY_VALUE_OPS and op not in NULL_OPS for op in ops):
         options.append(scalar)
-    if any(op in _LIST_OPS for op in ops):
+    if any(op in _ARRAY_VALUE_OPS for op in ops):
         options.append({"type": "array", "items": scalar, "minItems": 1})
     if not options:
         return None
@@ -356,7 +361,7 @@ class FilterSpec:
             raise FilterError(
                 f"field {field_.name!r} reads {field_.item_path!r} on each item, but "
                 f"the items have no {head!r}: tested here it would match nothing. "
-                f"Item attributes: {_listed(model_fields)}"
+                f"Item attributes: {listed(model_fields)}"
             )
 
     def native(self, field_: Field) -> Field:
@@ -388,7 +393,7 @@ class FilterSpec:
                 return field_
         raise FilterError(
             f"no filter field {name!r}: a condition on it would be dropped or "
-            f"misread. Declared fields: {_listed(f.name for f in self.fields)}"
+            f"misread. Declared fields: {listed(f.name for f in self.fields)}"
         )
 
     def json_schema(self) -> Json:

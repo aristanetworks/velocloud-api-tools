@@ -10,7 +10,7 @@ An ``Any_`` with a client child, or one the wire cannot carry, is tested here wh
 """
 
 import operator
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Sequence
 from datetime import datetime
 from enum import Enum
 from typing import Any, Final, Literal, NamedTuple, final, override
@@ -30,9 +30,11 @@ from pyvelo.client.filters.spec import (
     Param,
     Server,
     TextType,
+    listed,
 )
 from pyvelo.core.base import IdentityLookup
 from pyvelo.core.filters import (
+    NULL_OPS,
     All,
     Any_,
     Condition,
@@ -49,7 +51,6 @@ type SortDir = Literal["ASC", "DESC"]
 type SortKeyFn = Callable[[object], tuple[object, ...]]
 
 _PARAM_OPS: Final[frozenset[Op]] = frozenset({"==", "in"})
-_NULL_OPS: Final[frozenset[Op]] = frozenset({"is_null", "is_not_null"})
 _DIRS: Final[dict[str, SortDir]] = {"asc": "ASC", "desc": "DESC"}
 
 
@@ -69,10 +70,6 @@ class Split(NamedTuple):
     params: dict[str, list[object]]
     client: Predicate | None
     report: FilterReport
-
-
-def _listed(items: Iterable[object]) -> str:
-    return ", ".join(repr(item) for item in items)
 
 
 def _is_number(value: object) -> bool:
@@ -104,7 +101,7 @@ def _expected(field_: Field) -> tuple[str, Callable[[object], bool]]:
         )
     if isinstance(type_, EnumOf):
         values = [member.value for member in type_.enum]
-        return f"one of {_listed(values)}", lambda v: v in values
+        return f"one of {listed(values)}", lambda v: v in values
     return (
         "an integer pyvelo ID",
         lambda v: isinstance(v, int) and not isinstance(v, bool),
@@ -114,7 +111,7 @@ def _expected(field_: Field) -> tuple[str, Callable[[object], bool]]:
 def _check(condition: Condition, spec: FilterSpec) -> None:
     field_ = spec.field(condition.field)
     field_.check_op(condition.op)
-    if condition.op in _NULL_OPS:
+    if condition.op in NULL_OPS:
         return
     value = condition.value
     values = value if isinstance(value, list) else [value]
@@ -265,7 +262,7 @@ def split(
             _check(condition, spec)
     parts = _partition(children, spec)
     if spec.ranked and parts.local:
-        named = _listed(
+        named = listed(
             dict.fromkeys(
                 c.field for node in parts.local for c in iter_conditions(node)
             )
@@ -274,7 +271,7 @@ def split(
             f"this read is ranked by the VCO, which keeps its top rows before pyvelo "
             f"sees them: a condition on {named} "
             f"would run after that cut and silently drop rows. Filter on fields the "
-            f"VCO filters: {_listed(_server_names(spec))}"
+            f"VCO filters: {listed(_server_names(spec))}"
         )
     params = {
         name: _values(condition, spec, ids) for name, condition in parts.params.items()
@@ -363,7 +360,7 @@ def _test(
     field_ = spec.field(condition.field)
     get = _getter(field_)
     op, expected = condition.op, condition.value
-    as_id = isinstance(field_.type, IdOf) and op not in _NULL_OPS
+    as_id = isinstance(field_.type, IdOf) and op not in NULL_OPS
     if as_id:
         resolved = [str(value) for value in _values(condition, spec, ids)]
         expected = resolved if isinstance(condition.value, list) else resolved[0]
@@ -430,7 +427,7 @@ def _sortable(key: SortKey, spec: FilterSpec) -> Field:
         sortable = [f.name for f in spec.fields if f.sort is not None]
         raise FilterError(
             f"field {key.field!r} is not sortable: the read would ignore the order. "
-            f"Sortable fields: {_listed(sortable)}"
+            f"Sortable fields: {listed(sortable)}"
         )
     return field_
 

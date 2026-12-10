@@ -14,7 +14,7 @@ from pyvelo.analytics import (
     id_columns,
     source_params,
 )
-from pyvelo.analytics.meta import IRREGULAR, PRUNED
+from pyvelo.analytics.meta import IRREGULAR, PRUNED, AppliedFilter
 from pyvelo.client.enums.metrics import BasicMetricViewBy
 from pyvelo.core import ApiInterval
 
@@ -284,7 +284,9 @@ def test_column_meta_is_hashable_and_its_facets_frozen() -> None:
     assert c.facets.direction == "rx"
 
 
-@pytest.mark.parametrize("model", [FrameMeta, ColumnMeta, Vantage, Source, Facets])
+@pytest.mark.parametrize(
+    "model", [FrameMeta, ColumnMeta, Vantage, Source, Facets, AppliedFilter]
+)
 def test_every_field_is_described(model: type[BaseModel]) -> None:
     undescribed = [n for n, f in model.model_fields.items() if not f.description]
     assert undescribed == []
