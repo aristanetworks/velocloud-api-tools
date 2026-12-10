@@ -334,8 +334,8 @@ async def run_all_queries(
                     edge_id,
                     interval,
                     gb,
-                    limit=5,
-                    sort=FlowMetric.TOTAL_BYTES,
+                    limit=None if gb is FlowGroupBy.APP_LINK else 5,
+                    sort=None if gb is FlowGroupBy.APP_LINK else FlowMetric.TOTAL_BYTES,
                 ),
             )
             for gb in FlowGroupBy
@@ -351,8 +351,7 @@ async def run_all_queries(
                     edge_id,
                     interval,
                     gb,
-                    limit=5,
-                    sort=FlowMetric.TOTAL_BYTES,
+                    sort=None if gb is FlowGroupBy.APP_LINK else FlowMetric.TOTAL_BYTES,
                 ),
             )
             for gb in FlowGroupBy
