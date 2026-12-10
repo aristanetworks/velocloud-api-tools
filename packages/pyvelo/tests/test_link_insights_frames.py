@@ -12,13 +12,15 @@ from pyvelo.analytics._link_insights import (
     ZERO_UUID,
     InsightsContext,
     degradation_summary_frame,
+    details_frame,
     flap_summary_frame,
     overview_frame,
 )
 from pyvelo.analytics.frame import MetricFrame
-from pyvelo.analytics.meta import FrameMeta, Source, Stage
+from pyvelo.analytics.meta import FrameMeta, Source, Stage, Vantage
 from pyvelo.client.enums.monitoring import DegradationViewBy
 from pyvelo.client.schemas.monitoring import (
+    GetLinkDegradationDetailsResult,
     GetLinkDegradationSummaryResult,
     GetLinkFlapSummaryResult,
     GetLinkInsightsOverviewResult,
@@ -362,3 +364,147 @@ def test_empty_result_has_the_full_schema(view: DegradationViewBy) -> None:
     none = flap_summary_frame(GetLinkFlapSummaryResult.model_validate(empty), view, ctx)
     assert none.to_arrow().schema.equals(full.to_arrow().schema, check_metadata=False)
     assert not any(pl.Null == t for t in none.to_polars().schema.dtypes())
+
+
+DETAIL_DEFINED_AT = [
+    "uptime_pct",
+    "seconds_up",
+    "seconds_down",
+    "seconds_unknown",
+    "total_flaps",
+    "current_state",
+    "current_state_since",
+]
+
+
+def _details(name: str = "det_full") -> GetLinkDegradationDetailsResult:
+    return GetLinkDegradationDetailsResult.model_validate(recording(name))
+
+
+def _details_frame(name: str = "det_full", ids: DictIds | None = None) -> MetricFrame:
+    items = _details(name).data
+    assert isinstance(items, list)
+    return details_frame(items, _ctx(_recorded_ids() if ids is None else ids))
+
+
+def test_details_frame_on_recording() -> None:
+    frame = _details_frame()
+    meta = _meta(frame)
+    df = frame.to_polars()
+    assert df.height == 15
+    assert meta.kind == "totals"
+    assert meta.entity == "link"
+    assert meta.grain == [
+        "enterprise_id",
+        "edge_id",
+        "link_id",
+        "link_internal_id",
+        "traffic_type",
+    ]
+    assert not df.select(meta.grain).is_duplicated().any()
+    assert df["edge_id"].null_count() == 0
+    assert df["link_id"].null_count() == 0
+    assert meta.vantage == Vantage(entity="edge", column="edge_id")
+    directed: dict[str, set[str]] = {}
+    for column in meta.columns:
+        if column.facets.direction:
+            directed.setdefault(str(column.metric), set()).add(column.facets.direction)
+    assert directed.keys() == {"packet_loss_pct", "jitter_ms", "latency_ms"}
+    assert all(v == {"rx", "tx"} for v in directed.values())
+    assert [c.name for c in meta.columns if c.metric == "degradation_min"] == [
+        c.name for s in ("before", "after") for c in DEGRADATION_COLUMNS[s]
+    ]
+    raw = recording("det_full")["data"][0]
+    row = frame.rows[0]
+    assert row["traffic_type"] == "VIDEO"
+    assert (
+        row["degradation_min_after_critical"]
+        == raw["degradation"]["after"]["criticalMinutes"]
+    )
+    assert row["packet_loss_pct_rx"] == raw["packetLossRx"]
+    assert row["jitter_ms_tx"] == raw["jitterTx"]
+    assert row["latency_ms_rx"] == raw["latencyRx"]
+    assert row["current_state"] == "DISCONNECTED"
+    assert row["seconds_up"] == raw["secondsUp"]
+    cols = {c.name: c for c in meta.columns}
+    assert cols["jitter_ms_rx"].stat == "p95"
+    assert cols["jitter_ms_rx"].unit == "ms"
+    assert cols["packet_loss_pct_tx"].unit == "pct"
+    assert cols["traffic_type"].role == "dimension"
+    assert [c.name for c in meta.columns] == frame.columns
+    assert INTERVAL_AS_REQUESTED in meta.warnings
+
+
+def test_details_defined_at_columns_constant_per_link() -> None:
+    frame = _details_frame()
+    meta = _meta(frame)
+    df = frame.to_polars()
+    declared = [c.name for c in meta.columns if c.defined_at is not None]
+    assert declared == DETAIL_DEFINED_AT
+    assert all(
+        c.defined_at == ["enterprise_id", "edge_id", "link_id"]
+        for c in meta.columns
+        if c.name in DETAIL_DEFINED_AT
+    )
+    for name in DETAIL_DEFINED_AT:
+        per_link = df.group_by("edge_id", "link_id").agg(pl.col(name).n_unique())
+        assert per_link[name].to_list() == [1] * per_link.height
+
+
+def test_details_timestamps_are_utc() -> None:
+    frame = _details_frame()
+    schema = frame.to_polars().schema
+    for name in ("current_state_since", "last_updated"):
+        assert schema[name] == pl.Datetime("us", "UTC")
+    assert frame.rows[0]["last_updated"] == datetime(2026, 12, 8, 20, tzinfo=UTC)
+
+
+def test_details_empty() -> None:
+    full = _details_frame()
+    none = details_frame([], _ctx(_recorded_ids()))
+    assert len(none) == 0
+    assert none.to_arrow().schema.equals(full.to_arrow().schema, check_metadata=False)
+    assert not any(pl.Null == t for t in none.to_polars().schema.dtypes())
+
+
+def test_details_unresolved_ids_keep_the_row() -> None:
+    frame = _details_frame(ids=DictIds({}, {}))
+    df = frame.to_polars()
+    assert df.height == 15
+    assert df["edge_id"].null_count() == 15
+    assert df["link_id"].null_count() == 15
+    assert not df.select(_meta(frame).grain).is_duplicated().any()
+    unresolved = [w for w in _meta(frame).warnings if "not found" in w]
+    raw = recording("det_full")["data"]
+    edges = dict.fromkeys(i["edgeLogicalId"] for i in raw)
+    links = dict.fromkeys(i["linkLogicalId"] for i in raw)
+    assert unresolved == [
+        *(f"edge logical ID {e} not found; edge_id left null" for e in edges),
+        *(f"link internal ID {k} not found; link_id left null" for k in links),
+    ]
+
+
+def test_details_others_row_never_reaches_the_resolver() -> None:
+    raw = recording("det_full")["data"]
+    other = {**raw[0], "linkLogicalId": ZERO_UUID, "edgeLogicalId": ZERO_UUID}
+    result = GetLinkDegradationDetailsResult.model_validate({"data": [other]})
+    assert isinstance(result.data, list)
+    frame = details_frame(result.data, _ctx(DictIds({}, {})))
+    assert not any("not found" in w for w in _meta(frame).warnings)
+
+
+def test_edge_id_comes_from_the_resolved_link_when_the_edge_is_unknown() -> None:
+    ids = _recorded_ids()
+    ids.edges.clear()
+    raw = recording("deg_link")["data"]
+    frame = degradation_summary_frame(_deg("deg_link"), LINK, ["before"], _ctx(ids))
+    for row, item in zip(frame.rows, raw, strict=True):
+        assert row["edge_id"] == ids.links[item["linkLogicalId"]].edge_id
+        assert row["link_id"] == ids.links[item["linkLogicalId"]].id
+    edges = dict.fromkeys(i["edgeLogicalId"] for i in raw)
+    unresolved = [w for w in _meta(frame).warnings if "edge logical ID" in w]
+    assert unresolved == [
+        f"edge logical ID {e} not found; edge_id left null" for e in edges
+    ]
+    details = _details_frame(ids=ids)
+    assert details.to_polars()["edge_id"].null_count() == 0

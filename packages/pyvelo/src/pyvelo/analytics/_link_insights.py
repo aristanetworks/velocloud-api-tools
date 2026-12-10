@@ -23,7 +23,7 @@ from pyvelo.analytics.id_columns import (
     LINK_LOGICAL_ID,
     LINK_NAME,
 )
-from pyvelo.analytics.meta import ColumnMeta, Facets
+from pyvelo.analytics.meta import ColumnMeta, Facets, Vantage
 from pyvelo.client.enums.monitoring import DegradationViewBy
 
 if TYPE_CHECKING:
@@ -33,8 +33,9 @@ if TYPE_CHECKING:
     from pydantic import JsonValue
 
     from pyvelo.analytics.frame import MetricFrame
-    from pyvelo.analytics.meta import Severity, Source, Stage
+    from pyvelo.analytics.meta import Direction, Severity, Source, Stage
     from pyvelo.client.schemas.monitoring import (
+        DegradationDetailItem,
         DegradationSummaryDegradation,
         DegradationSummaryItem,
         DegradationTime,
@@ -99,7 +100,7 @@ class InsightsContext:
     ids: InsightsIds | None
 
 
-def _attr(name: str, dtype: type[pl.DataType], description: str) -> Col:
+def _attr(name: str, dtype: type[pl.DataType] | pl.DataType, description: str) -> Col:
     meta = ColumnMeta(name=name, role="attribute", agg="none", description=description)
     return Col(meta, dtype)
 
@@ -340,9 +341,10 @@ def link_identity_row(
     )
     edge = resolution.edge(edge_logical_id)
     link = resolution.link(internal_id)
+    edge_id = edge.id if edge is not None else None if link is None else link.edge_id
     return {
         "enterprise_id": enterprise_id,
-        "edge_id": None if edge is None else edge.id,
+        "edge_id": edge_id,
         "edge_name": _given(item.edge_name),
         "edge_logical_id": edge_logical_id,
         "link_id": None if link is None else link.id,
@@ -593,4 +595,151 @@ def flap_summary_frame(
             is_other=lambda item: _given(item.is_other),
             values=values,
         ),
+    )
+
+
+_UTC: Final = pl.Datetime("us", "UTC")
+_LINK_KEY: Final = ["enterprise_id", "edge_id", "link_id"]
+_DETAILS_GRAIN: Final = [
+    "enterprise_id",
+    "edge_id",
+    "link_id",
+    "link_internal_id",
+    "traffic_type",
+]
+_DIRECTIONS: Final[tuple[Direction, ...]] = ("rx", "tx")
+
+TRAFFIC_TYPE: Final = Col(
+    ColumnMeta(
+        name="traffic_type",
+        role="dimension",
+        agg="none",
+        description="The traffic class the row measures, such as VIDEO or VOICE.",
+    ),
+    pl.Utf8,
+)
+
+
+def _qoe(metric: str, unit: Literal["pct", "ms"], direction: Direction) -> Col:
+    meta = ColumnMeta(
+        name=f"{metric}_{direction}",
+        role="measure",
+        unit=unit,
+        stat="p95",
+        agg="none",
+        metric=metric,
+        facets=Facets(direction=direction),
+        description=f"95th percentile of {metric}, {direction} at the edge.",
+    )
+    return Col(meta, pl.Float64)
+
+
+def _link_level(
+    name: str,
+    dtype: type[pl.DataType] | pl.DataType,
+    description: str,
+    *,
+    unit: Literal["pct", "s", "count"] | None = None,
+) -> Col:
+    additive = unit in ("s", "count")
+    meta = ColumnMeta(
+        name=name,
+        role="measure" if unit is not None else "attribute",
+        unit=unit,
+        stat="sum" if additive else None,
+        agg="sum" if additive else "none",
+        defined_at=_LINK_KEY,
+        description=description,
+    )
+    return Col(meta, dtype)
+
+
+_QOE: Final[tuple[tuple[str, Literal["pct", "ms"], str], ...]] = (
+    ("packet_loss_pct", "pct", "packet_loss"),
+    ("jitter_ms", "ms", "jitter"),
+    ("latency_ms", "ms", "latency"),
+)
+QOE_COLUMNS: Final[tuple[Col, ...]] = tuple(
+    _qoe(metric, unit, direction)
+    for metric, unit, _ in _QOE
+    for direction in _DIRECTIONS
+)
+DETAILS_COLUMNS: Final[tuple[Col, ...]] = (
+    *LINK_IDENTITY_COLUMNS,
+    TRAFFIC_TYPE,
+    *DEGRADATION_COLUMNS["before"],
+    *DEGRADATION_COLUMNS["after"],
+    *QOE_COLUMNS,
+    _link_level(
+        "uptime_pct", pl.Float64, "Share of the interval the link was up.", unit="pct"
+    ),
+    _link_level("seconds_up", pl.Int64, "Seconds the link was up.", unit="s"),
+    _link_level("seconds_down", pl.Int64, "Seconds the link was down.", unit="s"),
+    _link_level(
+        "seconds_unknown", pl.Int64, "Seconds the link's state was unknown.", unit="s"
+    ),
+    _link_level(
+        "total_flaps",
+        pl.Int64,
+        "Times the link went down and up again.",
+        unit="count",
+    ),
+    _link_level("current_state", pl.Utf8, "The link's state when last updated."),
+    _link_level(
+        "current_state_since", _UTC, "When the link entered its current state."
+    ),
+    _attr("last_updated", _UTC, "When the VCO last updated the row."),
+)
+
+
+def details_frame(
+    items: Sequence[DegradationDetailItem],
+    ctx: InsightsContext,
+    *,
+    warnings: Sequence[str] = (),
+) -> MetricFrame:
+    """One row per link and traffic type, with QoE p95 per direction."""
+    resolution = InsightsResolution(ctx.ids)
+    rows: list[dict[str, object]] = []
+    for item in items:
+        degradation = _given(item.degradation)
+        rows.append(
+            {
+                **link_identity_row(item, ctx.enterprise_id, resolution),
+                "traffic_type": plain(item.traffic_type),
+                **degradation_values(
+                    "before",
+                    None if degradation is None else _given(degradation.before),
+                ),
+                **degradation_values(
+                    "after", None if degradation is None else _given(degradation.after)
+                ),
+                **{
+                    f"{metric}_{d}": _given(getattr(item, f"{key}_{d}"))
+                    for metric, _, key in _QOE
+                    for d in _DIRECTIONS
+                },
+                **{
+                    name: plain(getattr(item, name))
+                    for name in (
+                        "uptime_pct",
+                        "seconds_up",
+                        "seconds_down",
+                        "seconds_unknown",
+                        "total_flaps",
+                        "current_state",
+                        "current_state_since",
+                        "last_updated",
+                    )
+                },
+            }
+        )
+    return insights_frame(
+        rows,
+        DETAILS_COLUMNS,
+        ctx,
+        entity="link",
+        grain=_DETAILS_GRAIN,
+        vantage=Vantage(entity="edge", column="edge_id"),
+        warnings=[*resolution.warnings, *warnings],
     )
