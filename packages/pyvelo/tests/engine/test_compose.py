@@ -27,7 +27,7 @@ from pyvelo.engine.document import (
     target,
 )
 from pyvelo.engine.export import named
-from pyvelo.engine.json import ABSENT, Json, Value, is_dict
+from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict
 from pyvelo.engine.pairing import key_of
 from pyvelo.engine.paths import FieldStep, ItemStep, Path, render
 from pyvelo.engine.places import Layer, Place, Scope, field_place, root_place
@@ -691,11 +691,15 @@ def test_a_list_value_after_an_object_is_refused() -> None:
 
 
 @st.composite
-def _start(draw: st.DrawFn) -> tuple[Object, Scope, Json]:
+def _start(draw: st.DrawFn) -> tuple[Object, Scope, Json, Value]:
     module = draw(st.sampled_from(LAW_MODULES))
     layer = draw(st.sampled_from(_LAYERS))
     root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
-    return root, scope, strip_secrets(root, draw(documents(root, layer)))
+    profile: Value = ABSENT
+    if layer == "edge" and draw(st.booleans()):
+        profile = strip_secrets(root, draw(documents(root, "profile")))
+    s = strip_secrets(root, draw(documents(root, layer, profile=profile)))
+    return root, scope, s, profile
 
 
 def _written(
@@ -745,7 +749,7 @@ def _numbered(scope: Scope, ids: Iterator[int]) -> Context:
     return Context(scope, new_id=lambda _: f"00000000-0000-4000-9000-{next(ids):012d}")
 
 
-type Case = tuple[Object, Scope, Json, tuple[Json, ...]]
+type Case = tuple[Object, Scope, Json, tuple[Json, ...], Value]
 
 
 type _Source = Callable[
@@ -757,7 +761,7 @@ _SOURCES: tuple[_Source, ...] = (_written, _patched)
 
 @st.composite
 def successive(draw: st.DrawFn, count: int) -> Case:
-    root, scope, s = draw(_start())
+    root, scope, s, profile = draw(_start())
     source = draw(st.sampled_from(_SOURCES))
     docs: list[Json] = []
     here, ids = s, itertools.count()
@@ -767,7 +771,7 @@ def successive(draw: st.DrawFn, count: int) -> Case:
     rng = draw(st.randoms(use_true_random=False))
     for at in reversed(range(count - 1)):
         docs[at] = _null_before(root, scope, docs[at], docs[at + 1], rng)
-    return root, scope, s, tuple(docs)
+    return root, scope, s, tuple(docs), profile
 
 
 def _inheritable_objects(
@@ -814,12 +818,12 @@ def _null_before(root: Object, scope: Scope, p: Json, q: Json, rng: Chooser) -> 
 
 @st.composite
 def side_by_side(draw: st.DrawFn) -> Case:
-    root, scope, s = draw(_start())
+    root, scope, s, profile = draw(_start())
     source = draw(st.sampled_from(_SOURCES))
     ids = itertools.count()
     first, _ = source(draw, root, scope, s, ids)
     second, _ = source(draw, root, scope, s, ids)
-    return root, scope, s, (first, second)
+    return root, scope, s, (first, second), profile
 
 
 def _composed(root: Object, p: Json, q: Json, ctx: Context, s: Json) -> Json | None:
@@ -1114,8 +1118,11 @@ type Pair = tuple[Object, Context, Json, tuple[Json, ...]]
 
 @st.composite
 def _choice_pairs(draw: st.DrawFn, count: int) -> Case:
-    scope, s, docs = draw(choice_documents(count))
-    return QOS, scope, s, docs
+    profile: Value = ABSENT
+    if draw(st.booleans()):
+        profile = strip_secrets(QOS, draw(documents(QOS, "profile")))
+    scope, s, docs = draw(choice_documents(count, profile=profile))
+    return QOS, scope, s, docs, profile if scope.layer == "edge" else ABSENT
 
 
 def _mixes_a_group(obj: Object, doc: Json) -> bool:
@@ -1142,13 +1149,11 @@ def _mixes_a_group(obj: Object, doc: Json) -> bool:
 def _profiled(
     draw: st.DrawFn, cases: st.SearchStrategy[Case], names: Names | None = None
 ) -> Pair:
-    root, scope, s, docs = draw(cases)
+    root, scope, s, docs, profile = draw(cases)
     if scope.layer == "edge" and any(_mixes_a_group(root, d) for d in docs):
         event("a group stated half null (a pinned defect)")
         reject()
-    profile: Value = ABSENT
-    if scope.layer == "edge" and draw(st.booleans()):
-        profile = strip_secrets(root, draw(documents(root, "profile")))
+    if not isinstance(profile, Absent):
         event("edge with a profile")
     return root, Context(scope, profile=profile, names=names), s, docs
 

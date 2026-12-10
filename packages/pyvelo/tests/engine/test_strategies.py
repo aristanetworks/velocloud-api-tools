@@ -44,7 +44,12 @@ from pyvelo.engine.schema import (
 )
 
 from .document_support import EDGE_FW, EDGE_QOS, FIREWALL, qos
-from .ds_typical import allowed_addressing, ds_typical, ui_shaped
+from .ds_typical import (
+    allowed_addressing,
+    ds_typical,
+    typical_document,
+    ui_shaped,
+)
 from .generate import generate, text
 from .mutate import MUTATIONS, edit
 from .strategies import (
@@ -827,3 +832,47 @@ def test_a_reachable_edit_leaves_a_field_declared_deprecated_as_stored() -> None
     s = _route_cfg({})
     drawn = _route_cfg({"backhaulEdgesAutoSelection": True})
     assert reachable(QOS, s, drawn, EDGE_QOS) == s
+
+
+def _segment_ids(value: Json) -> set[object]:
+    held = value.get("segments") if is_dict(value) else None
+    return {
+        cast("object", segment.get("segmentId"))
+        for entry in (held if is_list(held) else [])
+        if is_dict(entry) and is_dict(segment := entry.get("segment"))
+    }
+
+
+def _routed_names(value: Json) -> set[object]:
+    held = value.get("routedInterfaces") if is_dict(value) else None
+    return {
+        cast("object", r.get("name"))
+        for r in (held if is_list(held) else [])
+        if is_dict(r)
+    }
+
+
+def test_an_edge_drawn_from_a_profile_holds_its_segments_and_interfaces() -> None:
+    checked = 0
+    for seed in range(200):
+        rng = random.Random(seed)
+        family = rng.choice(sorted(FAMILIES))
+        profile = ds_typical(rng, "profile", family, rng.randrange(0, 3), ui_share=0.5)
+        edge = typical_document(DEVICE, rng, "edge", 0.5, profile)
+        if edge is None:
+            continue
+        assert is_dict(profile)
+        assert _segment_ids(edge) <= _segment_ids(profile), seed
+        models: Any = profile["models"]
+        blocks = [b for key, b in models.items() if key in FAMILIES]
+        assert any(_routed_names(edge) <= _routed_names(b) for b in blocks), seed
+        checked += 1
+    assert checked > 100
+
+
+def test_an_edge_drawn_from_a_raw_profile_does_not_raise() -> None:
+    for seed in range(100):
+        rng = random.Random(seed)
+        profile = ui_shaped(DEVICE, generate(DEVICE, rng, extras=True), "profile")
+        _ = typical_document(DEVICE, rng, "edge", 0.5, profile)
+        _ = drawn(DEVICE, rng, layer="edge", profile=profile)

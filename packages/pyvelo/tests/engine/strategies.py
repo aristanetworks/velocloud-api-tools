@@ -393,7 +393,8 @@ def _drawn(
     layer: Layer | None = None,
     profile: Value = ABSENT,
 ) -> Json:
-    found = typical_document(root, rng, layer, 0.0 if layer is None else UI_SHARE)
+    share = 0.0 if layer is None else UI_SHARE
+    found = typical_document(root, rng, layer, share, profile)
     if found is None:
         found = base_module(root, rng, layer)
         if found is not None:
@@ -1638,12 +1639,36 @@ def _stating(rng: Chooser, scope: Scope, stored: Value) -> dict[str, Json]:
     return body
 
 
+def _profile_segments(stored: Json, profile: Value) -> Json:
+    held = profile.get("segments") if is_dict(profile) else None
+    if not is_dict(stored) or not is_list(held):
+        return stored
+    entries = cast("list[dict[str, Any]]", stored["segments"])
+    taken = {entry_segment(e) for e in entries}
+    names = {e["segment"].get("name") for e in entries}
+    for entry in held:
+        segment = entry.get("segment") if is_dict(entry) else None
+        number = entry_segment(entry)
+        if not is_dict(segment) or number is None or number in taken:
+            continue
+        if segment.get("name") in names:
+            continue
+        taken.add(number)
+        names.add(segment.get("name"))
+        entries.append(ui_segment_entry("QOS", segment))
+    return stored
+
+
 @st.composite
-def choice_documents(draw: st.DrawFn, count: int) -> DocumentCase:
+def choice_documents(
+    draw: st.DrawFn, count: int, profile: Value = ABSENT
+) -> DocumentCase:
     rng = draw(st.randoms(use_true_random=False))
     scope = rng.choice((EDGE_QOS, PROFILE_QOS))
     rules = [_stored_rule(f"Stored {i}", rng) for i in range(rng.randrange(1, 3))]
     stored = qos(*rules)
+    if scope.layer == "edge":
+        stored = _profile_segments(stored, profile)
     documents_: list[Json] = []
     added = False
     for number in range(count):

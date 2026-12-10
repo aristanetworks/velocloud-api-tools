@@ -372,6 +372,45 @@ def _numbers(held: Json) -> list[Area]:
     ]
 
 
+def _segment_number(entry: Json) -> int | None:
+    segment = entry.get("segment") if is_dict(entry) else None
+    number = segment.get("segmentId") if is_dict(segment) else None
+    return number if type(number) is int else None
+
+
+def _planned(profile: Raw) -> bool:
+    segments = profile.get("segments")
+    lan = profile.get("lan")
+    networks = lan.get("networks", []) if is_dict(lan) else None
+    if not is_list(segments) or not is_list(networks):
+        return False
+    numbers = [_segment_number(e) for e in segments]
+    return (
+        0 in numbers
+        and None not in numbers
+        and len(set(numbers)) == len(numbers)
+        and all(
+            is_dict(n)
+            and type(n.get("vlanId")) is int
+            and n.get("segmentId", 0) in numbers
+            for n in networks
+        )
+    )
+
+
+def _block_names(profile: Raw, family: str) -> frozenset[object] | None:
+    models = profile.get("models")
+    block = models.get(block_key(family)) if is_dict(models) else None
+    if not is_dict(block):
+        return None
+    lan = block.get("lan")
+    rows = [
+        *(found if is_list(found := block.get("routedInterfaces")) else []),
+        *(found if is_dict(lan) and is_list(found := lan.get("interfaces")) else []),
+    ]
+    return frozenset(r.get("name") for r in rows if is_dict(r))
+
+
 def _plan_of(profile: Raw) -> _Plan:
     segments = cast("list[Raw]", profile["segments"])
     areas: dict[int, list[Area]] = {}
@@ -446,6 +485,7 @@ class _Build:
     family: str
     plan: _Plan
     base: Raw | None = None
+    named: frozenset[object] | None = None
     gen: Gen = field(init=False)
     serial: int = 0
     ids: set[str] = field(default_factory=set[str])
@@ -553,11 +593,18 @@ class _Build:
     def numbers(self) -> list[int]:
         return [cast("int", d["segmentId"]) for d in self.plan.segments]
 
+    def held_ports(self, mode: str) -> list[Port]:
+        return [
+            p
+            for p in ports(self.family)
+            if p.mode == mode and (self.named is None or p.name in self.named)
+        ]
+
     def routed_ports(self) -> list[Port]:
-        return [p for p in ports(self.family) if p.mode == "ROUTED"]
+        return self.held_ports("ROUTED")
 
     def switched_ports(self) -> list[Port]:
-        return [p for p in ports(self.family) if p.mode == "SWITCHED"]
+        return self.held_ports("SWITCHED")
 
     def block(self) -> Raw:
         wired = [self.port(p) for p in self.switched_ports()]
@@ -1075,9 +1122,9 @@ def ds_typical(  # noqa: PLR0913 (the draw and its two optional inputs)
     if not is_dict(profile):
         profile = ds_typical(rng, "profile", family, segments, ui_share=ui_share)
     assert is_dict(profile)
-    built = _typical_parts(
-        _Build(rng, layer, family, _plan_of(profile), base).document()
-    )
+    plan = _plan_of(profile) if _planned(profile) else _new_plan(rng, segments, base)
+    named = _block_names(profile, family)
+    built = _typical_parts(_Build(rng, layer, family, plan, base, named).document())
     built = stored_sections(DS, built, layer, profile)
     sets = _running(built, profile, family)
     members = Members(sets, layer, 0.3, spelling(built, profile), named=SOURCES)
@@ -1161,17 +1208,28 @@ def kept_addresses(root: Object, s: Json, t: Json) -> Json:
     return t
 
 
+def _profile_families(profile: Value) -> list[str]:
+    models = profile.get("models") if is_dict(profile) else None
+    return sorted(key for key in models if key in FAMILIES) if is_dict(models) else []
+
+
 def typical_document(
-    root: Object, rng: Chooser, layer: Layer | None, ui_share: float = 0.0
+    root: Object,
+    rng: Chooser,
+    layer: Layer | None,
+    ui_share: float = 0.0,
+    profile: Value = ABSENT,
 ) -> Json | None:
     if root.cls is not DS.cls or not chance(rng, TYPICAL):
         return None
     chosen = rng.choice(LAYERS) if layer is None else layer
+    families = _profile_families(profile) if chosen == "edge" else []
     return ds_typical(
         rng,
         chosen,
-        rng.choice(sorted(FAMILIES)),
+        rng.choice(families or sorted(FAMILIES)),
         rng.randrange(0, 3),
+        profile=None if isinstance(profile, Absent) else profile,
         ui_share=ui_share,
     )
 
