@@ -64,6 +64,26 @@ type Steps = tuple[str | int, ...]
 EDGE_BASES: Final = ("edge6X0", "virtual", "edge7105g")
 
 
+def _kind(name: object) -> str:
+    return str(name).rstrip("0123456789")
+
+
+ADDRESSING: Final = ("DHCP", "STATIC", "PPPOE")
+
+
+def allowed_addressing(
+    name: str, subinterface_type: str | None = None
+) -> tuple[str, ...]:
+    if subinterface_type == "SECONDARY_IP":
+        return ("STATIC",)
+    if subinterface_type is not None:
+        return ("DHCP", "STATIC")
+    kind = _kind(name)
+    if kind == "LAG":
+        return ("DHCP", "STATIC")
+    return ("DHCP",) if kind == "CELL" else ADDRESSING
+
+
 def ds_base(layer: Layer, family: str, rng: Chooser, share: float) -> Raw | None:
     if not chance(rng, share):
         return None
@@ -322,14 +342,58 @@ class _Build:
         return doc
 
     def lag_members(self, rows: list[Raw]) -> list[Raw]:
-        free = [r["name"] for r in rows if not str(r["name"]).startswith("LAG")]
+        held = {
+            m["name"]
+            for r in rows
+            if _kind(r["name"]) == "LAG"
+            for m in r.get("slaveInterfaces") or []
+        }
+        free = [
+            r
+            for r in rows
+            if _kind(r["name"]) in ("GE", "SFP")
+            and r.get("disabled") is not True
+            and r["name"] not in held
+        ]
         for row in rows:
-            if not str(row["name"]).startswith("LAG") or not chance(self.rng, 0.3):
+            if (
+                _kind(row["name"]) != "LAG"
+                or row.get("disabled") is True
+                or not chance(self.rng, 0.3)
+            ):
                 continue
             taken = _some(self.rng, free, 2)
-            free = [name for name in free if name not in taken]
-            row["slaveInterfaces"] = [{**self.fill(*_LAG), "name": n} for n in taken]
+            free = [r for r in free if r not in taken]
+            row["slaveInterfaces"] = [
+                {**self.fill(*_LAG), "name": r["name"]} for r in taken
+            ]
+            for member in taken:
+                for key in ("addressing", "subinterfaces"):
+                    member.pop(key, None)
+                member.update({"slave": True, "override": True})
+            held.update(r["name"] for r in taken)
+        for row in rows:
+            if row["name"] not in held:
+                row.pop("slave", None)
         return rows
+
+    def addressed(self, row: Raw, allowed: tuple[str, ...]) -> Raw:
+        held = row.get("addressing")
+        kind = held.get("type", "DHCP") if is_dict(held) else "DHCP"
+        if kind in allowed and (allowed != ("STATIC",) or is_dict(held)):
+            return row
+        if self.rng.choice(allowed) == "DHCP":
+            row.pop("addressing", None)
+            return row
+        number = self.next()
+        row["addressing"] = {
+            "type": "STATIC",
+            "cidrIp": f"10.{number // 250 % 250}.{number % 250}.2",
+            "cidrPrefix": 24,
+            "netmask": "255.255.255.0",
+            "gateway": None,
+        }
+        return row
 
     def numbers(self) -> list[int]:
         return [cast("int", d["segmentId"]) for d in self.plan.segments]
@@ -383,6 +447,8 @@ class _Build:
         else:
             held = self.fill("lan", "interfaces", "[]", "|LanWiredInterface")
         held.update({"name": port.name, "type": "wired"})
+        if self.layer == "edge":
+            held["override"] = True
         vlans = list(self.plan.vlans)
         if vlans and chance(self.rng, 0.6):
             held.update({"portMode": "access", "vlanIds": [self.rng.choice(vlans)]})
@@ -412,6 +478,10 @@ class _Build:
             if node.tag.read(found) == index:
                 held = found
                 break
+        for key in ("slave", "slaveInterfaces"):
+            if port.name not in self.rows:
+                held.pop(key, None)
+        self.addressed(held, allowed_addressing(port.name))
         number = self.rng.choice([-1, *self.numbers()])
         held["segmentId"] = number
         fields = node_fields(node, held)
@@ -445,6 +515,7 @@ class _Build:
         else:
             held["subinterfaceType"] = "SECONDARY_IP"
             held["segmentId"] = max(parent, 0)
+        self.addressed(held, allowed_addressing("", held["subinterfaceType"]))
         return _bfd_on_global(held)
 
     def loopbacks(self) -> Raw:
