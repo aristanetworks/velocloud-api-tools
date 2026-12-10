@@ -6,7 +6,6 @@ import pytest
 from pyvelo.client.models.configuration.common import SegmentMetadata
 from pyvelo.client.models.configuration.device_settings.segment import VpnHub
 from pyvelo.client.models.configuration.firewall.segment import FirewallSegment
-from pyvelo.config.resolver import ResolverRegistry
 from pyvelo.core.enums import NetworkSegmentType
 from pyvelo.core.identity import ApplicationIdentity, HubIdentity, SegmentIdentity
 from pyvelo.engine.json import Json
@@ -21,6 +20,7 @@ from pyvelo.engine.names import (
     resolve_text,
 )
 from pyvelo.engine.schema import schema_of
+from pyvelo.resolvers.base import ResolverRegistry
 from ui_bases import ui_profile
 
 from .generate import KNOWN_APPLICATION_IDS

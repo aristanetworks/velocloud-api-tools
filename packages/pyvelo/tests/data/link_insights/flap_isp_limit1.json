@@ -1,0 +1,37 @@
+{
+ "method": "monitoring/getLinkFlapSummary",
+ "params": {
+  "interval": {
+   "start": 1796259600000,
+   "end": 1796864400000
+  },
+  "viewBy": "isp",
+  "limit": 1
+ },
+ "result": {
+  "data": [
+   {
+    "isp": "isp-a",
+    "totalFlaps": 2,
+    "isOther": false,
+    "detail": {
+     "numLinks": 3,
+     "numEdges": 3,
+     "numFlappingLinks": 1,
+     "numFlappingEdges": 1
+    }
+   },
+   {
+    "isp": "Others Avg",
+    "totalFlaps": 1,
+    "isOther": true,
+    "detail": {
+     "numLinks": 2,
+     "numEdges": 2,
+     "numFlappingLinks": 1,
+     "numFlappingEdges": 1
+    }
+   }
+  ]
+ }
+}

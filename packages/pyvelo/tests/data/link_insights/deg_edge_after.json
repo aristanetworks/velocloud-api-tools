@@ -1,0 +1,69 @@
+{
+ "method": "monitoring/getLinkDegradationSummary",
+ "params": {
+  "interval": {
+   "start": 1796259600000,
+   "end": 1796864400000
+  },
+  "viewBy": "edge",
+  "with": [
+   "after"
+  ]
+ },
+ "result": {
+  "data": [
+   {
+    "edgeLogicalId": "e0000001-0001-4000-8000-000000000001",
+    "edgeName": "edge-1",
+    "detail": {
+     "numLinks": 2,
+     "numDegradedLinks": 2
+    },
+    "degradation": {
+     "totalMinutes": 8224,
+     "criticalMinutes": 2,
+     "fairMinutes": 8222
+    }
+   },
+   {
+    "edgeLogicalId": "e0000002-0002-4000-8000-000000000002",
+    "edgeName": "edge-2",
+    "detail": {
+     "numLinks": 2,
+     "numDegradedLinks": 2
+    },
+    "degradation": {
+     "totalMinutes": 1836,
+     "criticalMinutes": 0,
+     "fairMinutes": 1836
+    }
+   },
+   {
+    "edgeLogicalId": "e0000003-0003-4000-8000-000000000003",
+    "edgeName": "edge-3",
+    "detail": {
+     "numLinks": 1,
+     "numDegradedLinks": 1
+    },
+    "degradation": {
+     "totalMinutes": 1643,
+     "criticalMinutes": 7,
+     "fairMinutes": 1636
+    }
+   },
+   {
+    "edgeLogicalId": "e0000001-0001-4000-8000-000000000001",
+    "edgeName": "edge-4",
+    "detail": {
+     "numLinks": 2,
+     "numDegradedLinks": 2
+    },
+    "degradation": {
+     "totalMinutes": 795,
+     "criticalMinutes": 17,
+     "fairMinutes": 778
+    }
+   }
+  ]
+ }
+}

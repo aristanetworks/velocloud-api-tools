@@ -7,7 +7,6 @@ from typing import Literal
 
 from pyvelo.client.engine_save import Loaded
 from pyvelo.client.plan_send import ModuleTarget
-from pyvelo.config.resolver import ResolverRegistry
 from pyvelo.engine.configuration import Unit, edge_profile
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.json import Absent, Json
@@ -16,6 +15,7 @@ from pyvelo.engine.roles import RoleKey
 from pyvelo.engine.schema import MODULE_ROOTS
 from pyvelo.engine.secrets import HeldSecrets
 from pyvelo.engine.views import view
+from pyvelo.resolvers.base import ResolverRegistry
 
 _NO_DOCUMENTS: Mapping[str, tuple[Json, ...]] = MappingProxyType({})
 

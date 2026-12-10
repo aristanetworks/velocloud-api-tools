@@ -1,7 +1,8 @@
 """The errors pyvelo raises, each a ``VcoError``.
 
-The client's: an HTTP status, a JSON-RPC error, an empty result, the rate
-limit, the WebSocket and the credentials; then the module write and layer errors.
+The client's: an HTTP status, a JSON-RPC error, an empty result, a scan budget
+stop, the rate limit, the WebSocket and the credentials; then the module write
+and layer errors.
 """
 
 from __future__ import annotations
@@ -56,6 +57,18 @@ class VcoClientNotInitializedError(VcoError):
         )
 
 
+class VcoReadOnlyError(VcoError):
+    """Raised by a read-only client before it sends a method that can change state."""
+
+    def __init__(self, method: str) -> None:
+        """The error for the refused *method*."""
+        self.method: str = method
+        super().__init__(
+            f"read-only client refused {method}: it can change VCO state; "
+            "build the client with read_only=False to send it"
+        )
+
+
 class VcoApiError(VcoError):
     """Raised when the VCO API returns a JSON-RPC error response."""
 
@@ -92,6 +105,21 @@ class VcoEmptyResultError(VcoError):
         if method:
             msg += f" for {method}"
         super().__init__(msg)
+
+
+class VcoScanBudgetError(VcoError):
+    """Raised when awaiting a read the scan budget stopped before its last page."""
+
+    def __init__(self, *, scanned: int, matched: int, scan_budget: int) -> None:
+        """The error for a read that stopped after *scanned* rows."""
+        self.scanned: int = scanned
+        self.matched: int = matched
+        self.scan_budget: int = scan_budget
+        super().__init__(
+            f"read stopped after {scanned} VCO rows (scan budget {scan_budget}) "
+            f"with {matched} items; use collect() for a partial result or "
+            "within(0) to read everything"
+        )
 
 
 class VcoOperationError(VcoError):

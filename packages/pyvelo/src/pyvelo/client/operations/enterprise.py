@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, Final, Protocol, overload
 from pydantic import MISSING, RootModel
 
 from pyvelo.client.enums import UserType
+from pyvelo.client.enums.edge import GetEdgesWith
 from pyvelo.client.exceptions import VcoError, VcoUserTypeUnknownError
 from pyvelo.client.operations._tagging import (
     ADMIN,
@@ -52,6 +53,7 @@ from pyvelo.client.schemas.enterprise import (
     EnterpriseCapabilitiesResult,
     EnterpriseDefaultOperatorConfigurationResult,
     EnterpriseDistributedCostCalculationResult,
+    EnterpriseEdgeLink,
     EnterpriseGatewayHandoffResult,
     EnterpriseMaximumSegmentsResult,
     EnterpriseOperatorConfigurationResult,
@@ -141,7 +143,8 @@ from pyvelo.client.schemas.enterprise_user import (
 )
 from pyvelo.client.schemas.event import (
     EnterpriseAlertItem,
-    GetEnterpriseAlerts,
+    GetEnterpriseAlertsList,
+    alerts_list_request,
 )
 from pyvelo.client.schemas.network import (
     GetNetworkEnterprises,
@@ -153,6 +156,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from pyvelo.client._client_protocol import VcoClientBaseProtocol
+    from pyvelo.client.paged import Paged
     from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
 
 
@@ -178,10 +182,10 @@ class EnterpriseMixin(Protocol):
     # --- enterprise/ endpoints ---
 
     @domain_tag(EDGE, PM_QOE, PM_HEALTH, CONFIG, SECURITY)
-    async def get_enterprise_edges(
+    def get_enterprise_edges(
         self: VcoClientBaseProtocol,
         request: GetEnterpriseEdges,
-    ) -> Sequence[GetEnterpriseEdgesItem]:
+    ) -> Paged[GetEnterpriseEdgesItem]:
         """List all Edge appliances in an enterprise with optional detail includes.
 
         Retrieves the full inventory of Edge CPE devices belonging to the enterprise.
@@ -190,31 +194,42 @@ class EnterpriseMixin(Protocol):
         request to include related data such as site info, WAN links, licenses, or
         the assigned configuration profile. Useful for fleet inventory, compliance
         auditing, and building Edge selection lists for downstream operations.
-
-        Returns:
-            Array of Edge objects with requested detail includes
         """
-        return await self.portal_paginated_list(
-            "enterprise/getEnterpriseEdges",
-            request,
-            GetEnterpriseEdgesItem,
+        return self.paged(
+            "enterprise/getEnterpriseEdges", request, GetEnterpriseEdgesItem
         )
 
     @domain_tag(EDGE, PM_QOE, PM_HEALTH, CONFIG, SECURITY)
-    async def get_enterprise_edge_list(
+    def get_enterprise_edge_links(
+        self: VcoClientBaseProtocol,
+        request: GetEnterpriseEdges,
+    ) -> Paged[EnterpriseEdgeLink]:
+        """The WAN links of the enterprise's edges, one item per link with its edge.
+
+        Reads ``enterprise/getEnterpriseEdges`` with ``links`` added to ``with_``;
+        edges without links yield nothing. ``scanned`` counts edges, ``matched``
+        links, and ``collect`` cut inside an edge's links reports truncation.
+        """
+        with_ = [] if request.with_ is MISSING else request.with_
+        if GetEdgesWith.LINKS not in with_:
+            request = request.model_copy(update={"with_": [*with_, GetEdgesWith.LINKS]})
+        return self.paged(
+            "enterprise/getEnterpriseEdges", request, GetEnterpriseEdgesItem
+        ).flat_map(EnterpriseEdgeLink.of_edge)
+
+    @domain_tag(EDGE, PM_QOE, PM_HEALTH, CONFIG, SECURITY)
+    def get_enterprise_edge_list(
         self: VcoClientBaseProtocol,
         request: GetEnterpriseEdgeList,
-    ) -> Sequence[GetEnterpriseEdgeListItem]:
+    ) -> Paged[GetEnterpriseEdgeListItem]:
         """List Edge appliances using the UI-oriented edge-list endpoint.
 
         This endpoint supports a broader ``with_`` enum than
         ``enterprise/getEnterpriseEdges`` and returns pruned edge objects intended
         for inventory-style lists.
         """
-        return await self.portal_paginated_list(
-            "enterprise/getEnterpriseEdgeList",
-            request,
-            GetEnterpriseEdgeListItem,
+        return self.paged(
+            "enterprise/getEnterpriseEdgeList", request, GetEnterpriseEdgeListItem
         )
 
     @domain_tag(CONFIG)
@@ -1055,27 +1070,18 @@ class EnterpriseMixin(Protocol):
         )
 
     @domain_tag(EVENTS)
-    async def get_enterprise_alerts(
+    def get_enterprise_alerts(
         self: VcoClientBaseProtocol,
-        request: GetEnterpriseAlerts,
-    ) -> Sequence[EnterpriseAlertItem]:
-        """Get past triggered alerts for an enterprise.
+        request: GetEnterpriseAlertsList,
+    ) -> Paged[EnterpriseAlertItem]:
+        """Read an enterprise's alerts in *interval*, newest first unless sorted.
 
-        Returns alerts that have been triggered for the specified enterprise, such as
-        edge offline alerts, link down alerts, HA failover alerts, and other configured
-        alert types. Each alert includes the trigger time, alert type, severity,
-        affected entity (edge, link), and current state. Alerts are generated when
-        enterprise-configured alert rules match detected events. Useful for monitoring
-        network health, investigating incidents, and reviewing historical alert
-        activity.
-
-        Returns:
-            Array of triggered alert objects with alertType, triggerTime, severity,
-            affected entity details, and alert state
+        Every alert comes back, built-in types and those from alert configurations,
+        whatever *filters* names.
         """
-        return await self.portal_list(
-            "enterprise/getEnterpriseAlerts",
-            request,
+        return self.paged(
+            "enterprise/getEnterpriseAlertsList",
+            alerts_list_request(request),
             EnterpriseAlertItem,
         )
 

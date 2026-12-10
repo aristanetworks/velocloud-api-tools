@@ -92,6 +92,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from pyvelo.client._client_protocol import VcoClientBaseProtocol
+    from pyvelo.client.paged import Paged
 
 
 class MetricsMixin(Protocol):
@@ -235,9 +236,9 @@ class MetricsMixin(Protocol):
         )
 
     @domain_tag(PM_FLOW)
-    async def get_edge_flow_visibility_metrics(
+    def get_edge_flow_visibility_metrics(
         self: VcoClientBaseProtocol, request: GetEdgeFlowVisibilityMetrics
-    ) -> Sequence[FlowVisibilityItem]:
+    ) -> Paged[FlowVisibilityItem]:
         """Get individual flow stats for an edge.
 
         Returns detailed per-flow statistics showing individual network flows
@@ -245,15 +246,11 @@ class MetricsMixin(Protocol):
         source/destination, application, bytes transferred, and routing information.
         Useful for deep traffic inspection and troubleshooting specific connections.
 
-        Returns:
-            Flow rows, without VCO's per-page "other" summary row
+        The VCO's per-page "other" summary row is dropped.
         """
-        items = await self.portal_paginated_list(
-            "metrics/getEdgeFlowVisibilityMetrics",
-            request,
-            FlowVisibilityItem,
-        )
-        return [item for item in items if not item.is_summary_row()]
+        return self.paged(
+            "metrics/getEdgeFlowVisibilityMetrics", request, FlowVisibilityItem
+        ).filter(lambda item: not item.is_summary_row(), budgeted=False)
 
     @domain_tag(PM_QOE)
     async def get_edge_link_series(

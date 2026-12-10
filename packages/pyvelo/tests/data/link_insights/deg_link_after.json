@@ -1,0 +1,153 @@
+{
+ "method": "monitoring/getLinkDegradationSummary",
+ "params": {
+  "interval": {
+   "start": 1796259600000,
+   "end": 1796864400000
+  },
+  "viewBy": "link",
+  "with": [
+   "after"
+  ]
+ },
+ "result": {
+  "data": [
+   {
+    "linkLogicalId": "00000003-0001-4000-8000-000000000001",
+    "edgeLogicalId": "e0000001-0001-4000-8000-000000000001",
+    "linkName": "isp-a",
+    "edgeName": "edge-1",
+    "interface": "GE3",
+    "linkIpAddress": "192.0.2.1",
+    "isp": "isp-a",
+    "wanLinkType": "WIRED",
+    "wanLinkMode": "PUBLIC",
+    "detail": {},
+    "degradation": {
+     "totalMinutes": 6184,
+     "criticalMinutes": 2,
+     "fairMinutes": 6182
+    }
+   },
+   {
+    "linkLogicalId": "00000003-0001-4000-8000-000000000001",
+    "edgeLogicalId": "e0000001-0001-4000-8000-000000000001",
+    "linkName": "isp-a",
+    "edgeName": "edge-1",
+    "interface": "GE3",
+    "linkIpAddress": "192.0.2.2",
+    "isp": "isp-a",
+    "wanLinkType": "WIRED",
+    "wanLinkMode": "PUBLIC",
+    "detail": {},
+    "degradation": {
+     "totalMinutes": 1991,
+     "criticalMinutes": 0,
+     "fairMinutes": 1991
+    }
+   },
+   {
+    "linkLogicalId": "00000003-0002-4000-8000-000000000002",
+    "edgeLogicalId": "e0000002-0002-4000-8000-000000000002",
+    "linkName": "isp-a",
+    "edgeName": "edge-2",
+    "interface": "GE3",
+    "linkIpAddress": "192.0.2.2",
+    "isp": "isp-a",
+    "wanLinkType": "WIRED",
+    "wanLinkMode": "PUBLIC",
+    "detail": {},
+    "degradation": {
+     "totalMinutes": 1826,
+     "criticalMinutes": 0,
+     "fairMinutes": 1826
+    }
+   },
+   {
+    "linkLogicalId": "00000003-0003-4000-8000-000000000003",
+    "edgeLogicalId": "e0000003-0003-4000-8000-000000000003",
+    "linkName": "isp-a",
+    "edgeName": "edge-3",
+    "interface": "GE3",
+    "linkIpAddress": "192.0.2.1",
+    "isp": "isp-a",
+    "wanLinkType": "WIRED",
+    "wanLinkMode": "PUBLIC",
+    "detail": {},
+    "degradation": {
+     "totalMinutes": 1643,
+     "criticalMinutes": 7,
+     "fairMinutes": 1636
+    }
+   },
+   {
+    "linkLogicalId": "00000003-0001-4000-8000-000000000001",
+    "edgeLogicalId": "e0000001-0001-4000-8000-000000000001",
+    "linkName": "Unknown Link",
+    "edgeName": "edge-4",
+    "interface": "",
+    "linkIpAddress": "",
+    "isp": "Unknown ISP",
+    "wanLinkType": "UNKNOWN",
+    "wanLinkMode": "UNKNOWN",
+    "detail": {},
+    "degradation": {
+     "totalMinutes": 789,
+     "criticalMinutes": 11,
+     "fairMinutes": 778
+    }
+   },
+   {
+    "linkLogicalId": "00000004-0001-4000-8000-000000000001",
+    "edgeLogicalId": "e0000001-0001-4000-8000-000000000001",
+    "linkName": "isp-b",
+    "edgeName": "edge-1",
+    "interface": "GE4",
+    "linkIpAddress": "192.0.2.3",
+    "isp": "isp-b",
+    "wanLinkType": "WIRED",
+    "wanLinkMode": "PUBLIC",
+    "detail": {},
+    "degradation": {
+     "totalMinutes": 49,
+     "criticalMinutes": 0,
+     "fairMinutes": 49
+    }
+   },
+   {
+    "linkLogicalId": "00000004-0002-4000-8000-000000000002",
+    "edgeLogicalId": "e0000002-0002-4000-8000-000000000002",
+    "linkName": "isp-b",
+    "edgeName": "edge-2",
+    "interface": "GE4",
+    "linkIpAddress": "192.0.2.3",
+    "isp": "isp-b",
+    "wanLinkType": "WIRED",
+    "wanLinkMode": "PUBLIC",
+    "detail": {},
+    "degradation": {
+     "totalMinutes": 10,
+     "criticalMinutes": 0,
+     "fairMinutes": 10
+    }
+   },
+   {
+    "linkLogicalId": "00000004-0001-4000-8000-000000000001",
+    "edgeLogicalId": "e0000001-0001-4000-8000-000000000001",
+    "linkName": "Unknown Link",
+    "edgeName": "edge-4",
+    "interface": "",
+    "linkIpAddress": "",
+    "isp": "Unknown ISP",
+    "wanLinkType": "UNKNOWN",
+    "wanLinkMode": "UNKNOWN",
+    "detail": {},
+    "degradation": {
+     "totalMinutes": 6,
+     "criticalMinutes": 6,
+     "fairMinutes": 0
+    }
+   }
+  ]
+ }
+}

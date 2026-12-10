@@ -45,15 +45,15 @@ from pyvelo.client.schemas.enterprise import (
     GetEnterpriseServices,
 )
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
-from pyvelo.config.resolver import ResolverContext
-from pyvelo.config.resolvers.license import LicenseResolver
-from pyvelo.config.resolvers.segment import SegmentResolver
 from pyvelo.core.enums import ModelNumber
 from pyvelo.core.identity import LicenseSku
 from pyvelo.engine.contracts import CallStep, CreateStep, ObjectStep
 from pyvelo.engine.findings import refusals
 from pyvelo.engine.json import is_dict, is_list
 from pyvelo.engine.objects import OBJECT_KINDS
+from pyvelo.resolvers.base import ResolverContext
+from pyvelo.resolvers.license import LicenseResolver
+from pyvelo.resolvers.segment import SegmentResolver
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator

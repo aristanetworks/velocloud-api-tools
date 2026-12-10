@@ -1,0 +1,65 @@
+{
+ "method": "configuration/getIdentifiableApplications",
+ "params": {},
+ "result": {
+  "applications": [
+   {
+    "id": 4094,
+    "name": "APP_VELOCLOUD_CTRL",
+    "displayName": "SD-WAN Control",
+    "class": 20,
+    "description": "SD-WAN Control Traffic",
+    "knownIpPortMapping": {},
+    "protocolPortMapping": {},
+    "doNotSlowLearn": 1
+   },
+   {
+    "id": 4095,
+    "name": "APP_VELOCLOUD_MGMT",
+    "displayName": "SD-WAN Management",
+    "class": 20,
+    "description": "SD-WAN Management Traffic",
+    "knownIpPortMapping": {},
+    "protocolPortMapping": {},
+    "doNotSlowLearn": 1
+   }
+  ],
+  "applicationClasses": [
+   "Category 0",
+   "Category 1",
+   "Category 2",
+   "Category 3",
+   "Category 4",
+   "Category 5",
+   "Category 6",
+   "Category 7",
+   "Category 8",
+   "Category 9",
+   "Category 10",
+   "Category 11",
+   "Category 12",
+   "Category 13",
+   "Category 14",
+   "Category 15",
+   "Category 16",
+   "Category 17",
+   "Category 18",
+   "Category 19",
+   "SD-WAN",
+   "Category 21"
+  ],
+  "applicationClassToApplication": {
+   "20": [
+    4094,
+    4095
+   ]
+  },
+  "applicationToApplicationClass": {
+   "4094": 20,
+   "4095": 20
+  },
+  "customAppIds": [
+   9999
+  ]
+ }
+}

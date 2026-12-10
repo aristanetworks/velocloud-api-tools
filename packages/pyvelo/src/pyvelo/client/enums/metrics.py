@@ -12,6 +12,13 @@ class BasicMetricViewBy(StrEnum):
     EDGE_LOGICAL_ID = "edgeLogicalId"
     SOURCE_IP = "sourceIp"
     DEST_FQDN = "destFQDN"
+    CATEGORY = "category"
+    DEST_IP = "destIp"
+    DEST_DOMAIN = "destDomain"
+    SOURCE_MAC = "sourceMac"
+    LINK_ID = "linkId"
+    SEGMENT_ID = "segmentId"
+    DEST_PORT = "destPort"
 
 
 class FlowFilterField(StrEnum):

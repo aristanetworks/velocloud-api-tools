@@ -2,13 +2,14 @@
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from contextlib import aclosing
 from types import CoroutineType
 from typing import ClassVar, Self, cast, override
 from unittest.mock import patch
 
 import httpx2
 import pytest
-from pyvelo.client import VcoAuth, VcoClient
+from pyvelo.client import Paged, VcoAuth, VcoClient
 from pyvelo.client.exceptions import (
     VcoApiError,
     VcoClientNotInitializedError,
@@ -19,6 +20,7 @@ from pyvelo.client.exceptions import (
     VcoRateLimitError,
 )
 from pyvelo.core import (
+    PaginatedResult,
     PaginatedVcoModel,
     VcoModel,
 )
@@ -30,6 +32,21 @@ from ._type_support import (
     MockVcoClientFactory,
     parse_json_object,
 )
+
+
+def _capped(
+    handler: Callable[[httpx2.Request], httpx2.Response],
+) -> Callable[[httpx2.Request], httpx2.Response]:
+    calls = 0
+
+    def capped(request: httpx2.Request) -> httpx2.Response:
+        nonlocal calls
+        calls += 1
+        if calls > 20:
+            raise AssertionError("paging did not stop")
+        return handler(request)
+
+    return capped
 
 
 class SampleRequest(VcoModel):
@@ -213,7 +230,7 @@ class TestPortalPaginated:
 
         client = await mock_vco_client(handler)
         pages: list[list[SampleResult]] = [
-            page
+            page.data
             async for page in client.portal_paginated(
                 "test/listStuff",
                 SamplePaginatedRequest(enterprise_id=1),
@@ -264,7 +281,7 @@ class TestPortalPaginated:
 
         client = await mock_vco_client(handler)
         pages: list[list[SampleResult]] = [
-            page
+            page.data
             async for page in client.portal_paginated(
                 "test/listStuff",
                 SamplePaginatedRequest(enterprise_id=1),
@@ -274,6 +291,124 @@ class TestPortalPaginated:
 
         assert len(pages) == 2
         assert call_count == 2
+
+    async def test_repeated_cursor_raises(
+        self,
+        mock_vco_client: MockVcoClientFactory,
+        json_rpc_response: JsonRpcResponseFactory,
+    ) -> None:
+        call_count = 0
+
+        def handler(_request: httpx2.Request) -> httpx2.Response:
+            nonlocal call_count
+            call_count += 1
+            return httpx2.Response(
+                200,
+                json=json_rpc_response(
+                    result={
+                        "metaData": {"more": True, "nextPageLink": "same"},
+                        "data": [{"name": "item", "value": call_count}],
+                    }
+                ),
+            )
+
+        client = await mock_vco_client(_capped(handler))
+        with pytest.raises(VcoOperationError, match="repeated"):
+            async for _ in client.portal_paginated(
+                "test/listStuff",
+                SamplePaginatedRequest(enterprise_id=1),
+                SampleResult,
+            ):
+                pass
+        assert call_count == 2
+
+    async def test_repeated_starting_cursor_raises(
+        self,
+        mock_vco_client: MockVcoClientFactory,
+        json_rpc_response: JsonRpcResponseFactory,
+    ) -> None:
+        def handler(_request: httpx2.Request) -> httpx2.Response:
+            return httpx2.Response(
+                200,
+                json=json_rpc_response(
+                    result={
+                        "metaData": {"more": True, "nextPageLink": "start"},
+                        "data": [{"name": "item", "value": 1}],
+                    }
+                ),
+            )
+
+        client = await mock_vco_client(_capped(handler))
+        request = SamplePaginatedRequest(enterprise_id=1, next_page_link="start")
+        with pytest.raises(VcoOperationError, match="repeated"):
+            async for _ in client.portal_paginated(
+                "test/listStuff", request, SampleResult
+            ):
+                pass
+
+    async def test_three_empty_pages_with_more_raise(
+        self,
+        mock_vco_client: MockVcoClientFactory,
+        json_rpc_response: JsonRpcResponseFactory,
+    ) -> None:
+        call_count = 0
+
+        def handler(_request: httpx2.Request) -> httpx2.Response:
+            nonlocal call_count
+            call_count += 1
+            return httpx2.Response(
+                200,
+                json=json_rpc_response(
+                    result={
+                        "metaData": {"more": True, "nextPageLink": f"p{call_count}"},
+                        "data": [],
+                    }
+                ),
+            )
+
+        client = await mock_vco_client(_capped(handler))
+        with pytest.raises(VcoOperationError, match="empty"):
+            async for _ in client.portal_paginated(
+                "test/listStuff",
+                SamplePaginatedRequest(enterprise_id=1),
+                SampleResult,
+            ):
+                pass
+        assert call_count == 3
+
+    async def test_empty_pages_below_the_limit_are_read_through(
+        self,
+        mock_vco_client: MockVcoClientFactory,
+        json_rpc_response: JsonRpcResponseFactory,
+    ) -> None:
+        call_count = 0
+
+        def handler(_request: httpx2.Request) -> httpx2.Response:
+            nonlocal call_count
+            call_count += 1
+            more = call_count != 6
+            return httpx2.Response(
+                200,
+                json=json_rpc_response(
+                    result={
+                        "metaData": {
+                            "more": more,
+                            "nextPageLink": f"p{call_count}" if more else None,
+                        },
+                        "data": [{"name": "item", "value": call_count}]
+                        if call_count in {3, 6}
+                        else [],
+                    }
+                ),
+            )
+
+        client = await mock_vco_client(_capped(handler))
+        rows = await client.paged(
+            "test/listStuff", SamplePaginatedRequest(enterprise_id=1), SampleResult
+        )
+
+        assert [row.value for row in rows] == [3, 6]
+        assert call_count == 6
 
     async def test_error_response_raises(
         self,
@@ -300,47 +435,42 @@ class TestPortalPaginated:
         assert exc_info.value.operation == "test/listStuff"
         assert isinstance(exc_info.value.__cause__, VcoApiError)
 
-    async def test_records_page_status_on_callers_request(
-        self,
-        mock_vco_client: MockVcoClientFactory,
-        json_rpc_response: JsonRpcResponseFactory,
-    ) -> None:
-        """A caller that stops after one page can resume from the recorded cursor."""
-        sent: list[str | None] = []
-        client = await mock_vco_client(paged_handler(json_rpc_response, 2, sent))
-        request = SamplePaginatedRequest(enterprise_id=1)
-
-        async for page in client.portal_paginated(
-            "test/listStuff", request, SampleResult
-        ):
-            assert [item.value for item in page] == [1]
-            assert request.page_has_more is True
-            assert request.page_next_link == "page2"
-            break
-
-        assert sent == [None]
-        assert "next_page_link" not in request.model_dump(exclude_unset=True)
-
-    async def test_terminal_page_clears_status(
+    async def test_leaves_the_request_alone(
         self,
         mock_vco_client: MockVcoClientFactory,
         json_rpc_response: JsonRpcResponseFactory,
     ) -> None:
         sent: list[str | None] = []
-        client = await mock_vco_client(paged_handler(json_rpc_response, 2, sent))
+        client = await mock_vco_client(paged_handler(json_rpc_response, 3, sent))
         request = SamplePaginatedRequest(enterprise_id=1)
 
-        pages = [
+        pages: list[PaginatedResult[SampleResult]] = [
             page
             async for page in client.portal_paginated(
                 "test/listStuff", request, SampleResult
             )
         ]
 
-        assert len(pages) == 2
-        assert sent == [None, "page2"]
-        assert request.page_has_more is False
-        assert request.page_next_link is None
+        assert [p.metadata.next_page_link for p in pages] == ["page2", "page3", None]
+        assert [p.metadata.more for p in pages] == [True, True, False]
+        assert sent == [None, "page2", "page3"]
+        assert "next_page_link" not in request.model_dump(exclude_unset=True)
+
+    async def test_stops_after_one_page_when_closed(
+        self,
+        mock_vco_client: MockVcoClientFactory,
+        json_rpc_response: JsonRpcResponseFactory,
+    ) -> None:
+        sent: list[str | None] = []
+        client = await mock_vco_client(paged_handler(json_rpc_response, 2, sent))
+
+        async for page in client.portal_paginated(
+            "test/listStuff", SamplePaginatedRequest(enterprise_id=1), SampleResult
+        ):
+            assert [item.value for item in page.data] == [1]
+            break
+
+        assert sent == [None]
 
     async def test_more_without_cursor_raises(
         self,
@@ -367,86 +497,67 @@ class TestPortalPaginated:
         assert calls == 1
 
 
-class TestPortalPaginatedList:
-    async def test_collects_every_page_without_cap(
+class TestPagedOverTransport:
+    @staticmethod
+    def read(client: VcoClient, request: SamplePaginatedRequest) -> Paged[SampleResult]:
+        return Paged(
+            lambda r: client.portal_paginated("test/listStuff", r, SampleResult),
+            request,
+        )
+
+    async def test_reads_every_page(
         self,
         mock_vco_client: MockVcoClientFactory,
         json_rpc_response: JsonRpcResponseFactory,
     ) -> None:
         sent: list[str | None] = []
         client = await mock_vco_client(paged_handler(json_rpc_response, 3, sent))
-        request = SamplePaginatedRequest(enterprise_id=1)
+        paged = self.read(client, SamplePaginatedRequest(enterprise_id=1))
 
-        items = await client.portal_paginated_list(
-            "test/listStuff", request, SampleResult
-        )
+        items = await paged
 
         assert [item.value for item in items] == [1, 2, 3]
         assert sent == [None, "page2", "page3"]
-        assert request.page_has_more is False
-        assert request.page_next_link is None
+        assert not paged.has_more
+        assert paged.next_page_link is None
 
-    @pytest.mark.parametrize("max_pages", [1, 2])
-    async def test_max_pages_stops_and_keeps_resume_cursor(
-        self,
-        mock_vco_client: MockVcoClientFactory,
-        json_rpc_response: JsonRpcResponseFactory,
-        max_pages: int,
-    ) -> None:
-        sent: list[str | None] = []
-        client = await mock_vco_client(paged_handler(json_rpc_response, 3, sent))
-        request = SamplePaginatedRequest(enterprise_id=1)
-        request.max_pages = max_pages
-
-        items = await client.portal_paginated_list(
-            "test/listStuff", request, SampleResult
-        )
-
-        assert [item.value for item in items] == list(range(1, max_pages + 1))
-        assert len(sent) == max_pages
-        assert request.page_has_more is True
-        assert request.page_next_link == (f"page{max_pages + 1}")
-
-    async def test_max_pages_reaching_last_page_reports_complete(
-        self,
-        mock_vco_client: MockVcoClientFactory,
-        json_rpc_response: JsonRpcResponseFactory,
-    ) -> None:
-        sent: list[str | None] = []
-        client = await mock_vco_client(paged_handler(json_rpc_response, 2, sent))
-        request = SamplePaginatedRequest(enterprise_id=1)
-        request.max_pages = 2
-
-        items = await client.portal_paginated_list(
-            "test/listStuff", request, SampleResult
-        )
-
-        assert len(items) == 2
-        assert request.page_has_more is False
-        assert request.page_next_link is None
-
-    async def test_resumes_from_recorded_cursor(
+    async def test_collect_stops_and_keeps_resume_cursor(
         self,
         mock_vco_client: MockVcoClientFactory,
         json_rpc_response: JsonRpcResponseFactory,
     ) -> None:
         sent: list[str | None] = []
         client = await mock_vco_client(paged_handler(json_rpc_response, 3, sent))
-        request = SamplePaginatedRequest(enterprise_id=1)
-        request.max_pages = 1
-        _ = await client.portal_paginated_list("test/listStuff", request, SampleResult)
+        paged = self.read(client, SamplePaginatedRequest(enterprise_id=1))
 
-        next_page_link = request.page_next_link
-        assert next_page_link is not None
-        resumed = SamplePaginatedRequest(enterprise_id=1, next_page_link=next_page_link)
-        resumed.max_pages = 1
-        items = await client.portal_paginated_list(
-            "test/listStuff", resumed, SampleResult
-        )
+        got = await paged.collect(2)
 
-        assert [item.value for item in items] == [2]
+        assert [item.value for item in got.items] == [1, 2]
+        assert got.truncated
         assert sent == [None, "page2"]
-        assert resumed.page_next_link == "page3"
+        assert paged.has_more
+        assert paged.next_page_link == "page3"
+
+    async def test_resumes_from_cursor(
+        self,
+        mock_vco_client: MockVcoClientFactory,
+        json_rpc_response: JsonRpcResponseFactory,
+    ) -> None:
+        sent: list[str | None] = []
+        client = await mock_vco_client(paged_handler(json_rpc_response, 3, sent))
+        first = self.read(client, SamplePaginatedRequest(enterprise_id=1))
+        _ = await first.collect(1)
+
+        cursor = first.next_page_link
+        assert cursor is not None
+        resumed = self.read(
+            client, SamplePaginatedRequest(enterprise_id=1, next_page_link=cursor)
+        )
+        got = await resumed.collect(1)
+
+        assert [item.value for item in got.items] == [2]
+        assert sent == [None, "page2"]
+        assert resumed.next_page_link == "page3"
 
 
 class TestPortalList:
@@ -562,7 +673,7 @@ class TestPortalList:
         ("request_model", "message"),
         [
             (SampleRequest(enterprise_id=1), "pagination is unsupported"),
-            (SamplePaginatedRequest(enterprise_id=1), "portal_paginated_list"),
+            (SamplePaginatedRequest(enterprise_id=1), "read with paged"),
         ],
     )
     async def test_incomplete_paginated_envelope_raises_without_following(
@@ -1008,7 +1119,7 @@ class TestVcoAuth:
     [
         (["A", "A"], 0, True),
         (["A", "B", "A"], 0, True),
-        (["A", "A"], 2, False),
+        (["A", "B"], 2, False),
     ],
 )
 async def test_pagination_never_requests_a_visited_cursor(
@@ -1040,12 +1151,17 @@ async def test_pagination_never_requests_a_visited_cursor(
 
     client = await mock_vco_client(handler)
     request = SamplePaginatedRequest(enterprise_id=1)
-    request.max_pages = max_pages
+    paged = client.paged("test/list", request, SampleResult)
     if refused:
-        with pytest.raises(VcoOperationError, match="repeated continuation cursor"):
-            _ = await client.portal_paginated_list("test/list", request, SampleResult)
+        with pytest.raises(VcoOperationError, match="repeated a page cursor"):
+            _ = await paged
     else:
-        items = await client.portal_paginated_list("test/list", request, SampleResult)
-        assert len(items) == max_pages
-        assert request.page_next_link == links[-1]
+        read: list[list[SampleResult]] = []
+        async with aclosing(paged.pages()) as pages:
+            async for page in pages:
+                read.append(page)
+                if len(read) == max_pages:
+                    break
+        assert len(read) == max_pages
+        assert paged.next_page_link == links[-1]
     assert sent == [None, *links[:-1]]

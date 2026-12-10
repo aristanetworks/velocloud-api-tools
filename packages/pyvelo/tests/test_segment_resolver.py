@@ -7,14 +7,15 @@ from typing import cast
 import pytest
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.enterprise import GetEnterpriseNetworkSegments
-from pyvelo.config.resolver import ResolverContext
-from pyvelo.config.resolvers.segment import SegmentResolver
 from pyvelo.core.identity import (
+    ResolutionError,
     SegmentId,
     SegmentIdentity,
     SegmentLogicalId,
     SegmentObjectId,
 )
+from pyvelo.resolvers.base import ResolverContext
+from pyvelo.resolvers.segment import SegmentResolver
 from pyvelo.testing import FakeSegment
 
 GLOBAL_UUID = uuid.UUID("12345678-1234-1234-1234-123456789abc")
@@ -106,3 +107,20 @@ class TestSegmentResolver:
         await r.load(ResolverContext())
         result = await r.resolve("Global Segment")
         assert result.segment_id == 0
+
+
+async def test_a_shared_name_asks_for_the_segment_id() -> None:
+    client = FakeSegmentClient(
+        [
+            FakeSegment(id_=100, name="Dup", logical_id=uuid.UUID(int=1), segment_id=5),
+            FakeSegment(id_=101, name="Dup", logical_id=uuid.UUID(int=2), segment_id=6),
+        ]
+    )
+    resolver = SegmentResolver(_client_protocol(client))
+    await resolver.load(ResolverContext(enterprise_id=42))
+
+    with pytest.raises(ResolutionError) as shared:
+        _ = resolver.lookup("Dup")
+
+    assert shared.value.candidates == ["5", "6"]
+    assert "give the segment ID of the one you mean" in str(shared.value)

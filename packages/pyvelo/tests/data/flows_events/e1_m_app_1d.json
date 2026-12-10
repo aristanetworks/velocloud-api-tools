@@ -1,0 +1,36 @@
+{
+ "method": "metrics/getEdgeAppMetrics",
+ "params": {
+  "edgeId": 101,
+  "interval": {
+   "start": 1796796000000,
+   "end": 1796882400000
+  }
+ },
+ "result": [
+  {
+   "bytesRx": 111862546,
+   "bytesTx": 110357072,
+   "totalBytes": 222219618,
+   "packetsRx": 1301942,
+   "packetsTx": 1304754,
+   "totalPackets": 2606696,
+   "flowCount": 0,
+   "application": 4094,
+   "category": 20,
+   "name": 4094
+  },
+  {
+   "bytesRx": 23584804,
+   "bytesTx": 29195333,
+   "totalBytes": 52780137,
+   "packetsRx": 94334,
+   "packetsTx": 106966,
+   "totalPackets": 201300,
+   "flowCount": 65186,
+   "application": 4095,
+   "category": 20,
+   "name": 4095
+  }
+ ]
+}

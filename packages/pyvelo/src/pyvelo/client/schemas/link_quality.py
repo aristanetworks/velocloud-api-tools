@@ -4,7 +4,7 @@ A link's QoE samples: per traffic type, the metrics of each sample and their qua
 states.
 """
 
-from typing import Annotated, ClassVar
+from typing import Annotated, Any, ClassVar
 
 from pydantic import MISSING, ConfigDict
 
@@ -92,6 +92,8 @@ class LinkQualitySample(VcoModel):
     before: dict[TrafficType, QualityState] | MISSING = MISSING
     after: dict[TrafficType, QualityState]
     metadata: LinkQualitySampleMetadata | MISSING = MISSING
+    score: dict[str, float] | MISSING = MISSING
+    distribution: dict[str, Any] | MISSING = MISSING
 
 
 class LinkQualityData(VcoModel):

@@ -26,13 +26,17 @@ from pyvelo.core.identity import (
     HubIdentity,
     HubServiceNotFoundError,
     NetworkServiceIdentity,
-    ResolverNotLoadedError,
 )
 from pyvelo.engine.findings import Finding, PlanRefused
 from pyvelo.engine.secrets import ChainProvider, HeldSecrets, SecretProvider
+from pyvelo.resolvers import (
+    ResolutionError,
+    ResolverContext,
+    ResolverNotLoadedError,
+    ResolverRegistry,
+)
 
 from .pipeline import ConfigPipeline, StateDraft, build_default_pipeline
-from .resolver import ResolutionError, ResolverContext, ResolverRegistry
 from .state import ConfigState
 
 __all__ = [

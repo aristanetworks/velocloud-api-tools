@@ -1,0 +1,45 @@
+{
+ "method": "metrics/getEnterpriseFlowMetrics",
+ "params": {
+  "interval": {
+   "start": 1796277600000,
+   "end": 1796882400000
+  },
+  "viewBy": "destFQDN"
+ },
+ "result": [
+  {
+   "bytesRx": 717,
+   "bytesTx": 717,
+   "totalBytes": 1434,
+   "packetsRx": 6,
+   "packetsTx": 6,
+   "totalPackets": 12,
+   "flowCount": 2,
+   "destFQDN": "host-04.example.com",
+   "name": "host-04.example.com"
+  },
+  {
+   "bytesRx": 643510,
+   "bytesTx": 406036,
+   "totalBytes": 1049546,
+   "packetsRx": 3170,
+   "packetsTx": 3174,
+   "totalPackets": 6344,
+   "flowCount": 3209,
+   "destFQDN": "192.0.2.1",
+   "name": "192.0.2.1"
+  },
+  {
+   "bytesRx": 894,
+   "bytesTx": 894,
+   "totalBytes": 1788,
+   "packetsRx": 6,
+   "packetsTx": 6,
+   "totalPackets": 12,
+   "flowCount": 1,
+   "destFQDN": "192.0.2.9",
+   "name": "192.0.2.9"
+  }
+ ]
+}

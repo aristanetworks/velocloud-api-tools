@@ -1,0 +1,149 @@
+{
+ "method": "metrics/getEdgeAppSeries",
+ "params": {
+  "edgeId": 101,
+  "interval": {
+   "start": 1796277600000,
+   "end": 1796882400000
+  },
+  "maxSamples": 10
+ },
+ "result": [
+  {
+   "name": 4094,
+   "series": [
+    {
+     "metric": "bytesRx",
+     "startTime": "2026-12-03T06:00:00.000Z",
+     "tickInterval": 60480000,
+     "data": [0, 0, 0, 0, 0, 0, 0, 0, 48535958, 74662154],
+     "total": 123198112,
+     "min": 48535958,
+     "max": 74662154
+    },
+    {
+     "metric": "bytesTx",
+     "startTime": "2026-12-03T06:00:00.000Z",
+     "tickInterval": 60480000,
+     "data": [0, 0, 0, 0, 0, 0, 0, 0, 47572769, 73812907],
+     "total": 121385676,
+     "min": 47572769,
+     "max": 73812907
+    },
+    {
+     "metric": "totalBytes",
+     "startTime": "2026-12-03T06:00:00.000Z",
+     "tickInterval": 60480000,
+     "data": [0, 0, 0, 0, 0, 0, 0, 0, 96108727, 148475061],
+     "total": 244583788,
+     "min": 96108727,
+     "max": 148475061
+    },
+    {
+     "metric": "packetsRx",
+     "startTime": "2026-12-03T06:00:00.000Z",
+     "tickInterval": 60480000,
+     "data": [0, 0, 0, 0, 0, 0, 0, 0, 568840, 867142],
+     "total": 1435982,
+     "min": 568840,
+     "max": 867142
+    },
+    {
+     "metric": "packetsTx",
+     "startTime": "2026-12-03T06:00:00.000Z",
+     "tickInterval": 60480000,
+     "data": [0, 0, 0, 0, 0, 0, 0, 0, 565242, 871840],
+     "total": 1437082,
+     "min": 565242,
+     "max": 871840
+    },
+    {
+     "metric": "totalPackets",
+     "startTime": "2026-12-03T06:00:00.000Z",
+     "tickInterval": 60480000,
+     "data": [0, 0, 0, 0, 0, 0, 0, 0, 1134082, 1738982],
+     "total": 2873064,
+     "min": 1134082,
+     "max": 1738982
+    },
+    {
+     "metric": "flowCount",
+     "startTime": "2026-12-03T06:00:00.000Z",
+     "tickInterval": 60480000,
+     "data": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+     "total": 0,
+     "min": 0,
+     "max": 0
+    }
+   ]
+  },
+  {
+   "name": 4095,
+   "series": [
+    {
+     "metric": "bytesRx",
+     "startTime": "2026-12-03T06:00:00.000Z",
+     "tickInterval": 60480000,
+     "data": [0, 0, 0, 0, 0, 0, 0, 0, 10066869, 16056662],
+     "total": 26123531,
+     "min": 10066869,
+     "max": 16056662
+    },
+    {
+     "metric": "bytesTx",
+     "startTime": "2026-12-03T06:00:00.000Z",
+     "tickInterval": 60480000,
+     "data": [0, 0, 0, 0, 0, 0, 0, 0, 15455353, 19707137],
+     "total": 35162490,
+     "min": 15455353,
+     "max": 19707137
+    },
+    {
+     "metric": "totalBytes",
+     "startTime": "2026-12-03T06:00:00.000Z",
+     "tickInterval": 60480000,
+     "data": [0, 0, 0, 0, 0, 0, 0, 0, 25522222, 35763799],
+     "total": 61286021,
+     "min": 25522222,
+     "max": 35763799
+    },
+    {
+     "metric": "packetsRx",
+     "startTime": "2026-12-03T06:00:00.000Z",
+     "tickInterval": 60480000,
+     "data": [0, 0, 0, 0, 0, 0, 0, 0, 40408, 64278],
+     "total": 104686,
+     "min": 40408,
+     "max": 64278
+    },
+    {
+     "metric": "packetsTx",
+     "startTime": "2026-12-03T06:00:00.000Z",
+     "tickInterval": 60480000,
+     "data": [0, 0, 0, 0, 0, 0, 0, 0, 47392, 72746],
+     "total": 120138,
+     "min": 47392,
+     "max": 72746
+    },
+    {
+     "metric": "totalPackets",
+     "startTime": "2026-12-03T06:00:00.000Z",
+     "tickInterval": 60480000,
+     "data": [0, 0, 0, 0, 0, 0, 0, 0, 87800, 137024],
+     "total": 224824,
+     "min": 87800,
+     "max": 137024
+    },
+    {
+     "metric": "flowCount",
+     "startTime": "2026-12-03T06:00:00.000Z",
+     "tickInterval": 60480000,
+     "data": [0, 0, 0, 0, 0, 0, 0, 0, 13440, 53304],
+     "total": 66744,
+     "min": 13440,
+     "max": 53304
+    }
+   ]
+  }
+ ]
+}

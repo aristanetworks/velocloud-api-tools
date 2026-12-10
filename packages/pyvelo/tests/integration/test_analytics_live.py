@@ -138,21 +138,16 @@ class TestEdgeFlowMetrics:
 
 
 # ---------------------------------------------------------------------------
-# Flow metrics — edge level, name column dtype
+# Flow metrics — edge level, group columns
 # ---------------------------------------------------------------------------
 
 
-class TestEdgeFlowMetricsNameDtype:
-    """Small limits provoke mixed-type name columns (int | str).
-
-    Verify polars handles it.
-    """
-
+class TestEdgeFlowMetricsGroupColumns:
     @pytest.mark.parametrize(
         "group_by", list(FlowGroupBy), ids=[group.name for group in FlowGroupBy]
     )
     @pytest.mark.parametrize("limit", [1, 3, 5])
-    async def test_name_column_dtype(
+    async def test_group_columns_dtype(
         self,
         analytics: Analytics,
         ctx: VcoTestContext,
@@ -160,24 +155,21 @@ class TestEdgeFlowMetricsNameDtype:
         group_by: FlowGroupBy,
         limit: int,
     ) -> None:
+        ranked = group_by is not FlowGroupBy.APP_LINK
         with skip_on_vco_limitation():
             frame = await analytics.get_edge_flow_metrics(
                 edge_id=ctx.first_edge.id,
                 interval=interval,
                 group_by=group_by,
-                limit=limit,
-                sort=FlowMetric.TOTAL_BYTES,
+                limit=limit if ranked else None,
+                sort=FlowMetric.TOTAL_BYTES if ranked else None,
             )
         assert_frame_valid(frame)
-        df = frame.to_polars()
-        if "name" in df.columns and len(df) > 0:
-            assert df["name"].dtype in (
-                pl.Utf8,
-                pl.String,
-                pl.Int64,
-                pl.UInt64,
-                pl.Int32,
-            )
+        assert "name" not in frame.columns
+        assert frame.meta is not None
+        schema = frame.to_polars().schema
+        for column in frame.meta.grain:
+            assert schema[column] in (pl.Utf8, pl.Int64), column
 
 
 # ---------------------------------------------------------------------------
@@ -203,7 +195,7 @@ class TestEdgeFlowSeries:
         )
         assert_frame_valid(frame)
 
-    async def test_with_limits(
+    async def test_with_max_samples(
         self, analytics: Analytics, ctx: VcoTestContext, interval: ApiInterval
     ) -> None:
         frame = await analytics.get_edge_flow_series(
@@ -211,9 +203,10 @@ class TestEdgeFlowSeries:
             interval=interval,
             group_by=FlowGroupBy.APP,
             max_samples=10,
-            limit=3,
         )
         assert_frame_valid(frame)
+        assert "timestamp" not in frame.columns
+        assert "ts" in frame.columns
 
 
 # ---------------------------------------------------------------------------
@@ -663,6 +656,9 @@ class TestEdgeQoeSeries:
             edge_id=ctx.first_edge.id, interval=interval
         )
         assert_frame_valid(frame, check_other=False)
+        assert {"ts", "traffic_type", "quality_before", "quality_after"} <= set(
+            frame.columns
+        )
 
     async def test_with_max_samples(
         self, analytics: Analytics, ctx: VcoTestContext, interval: ApiInterval
@@ -721,6 +717,8 @@ class TestCollectEvents:
     async def test_defaults(self, analytics: Analytics, interval: ApiInterval) -> None:
         frame = await analytics.collect_events(interval=interval, max_items=100)
         assert isinstance(frame, MetricFrame)
+        assert "ts" in frame.columns
+        assert "event_time" not in frame.columns
 
     async def test_with_event_types(
         self, analytics: Analytics, interval: ApiInterval

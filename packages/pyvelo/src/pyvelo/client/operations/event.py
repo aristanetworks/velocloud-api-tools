@@ -6,125 +6,134 @@ alerts.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Protocol
+from contextlib import aclosing
+from typing import TYPE_CHECKING, Any, Protocol
 
+from pydantic import MISSING
+
+from pyvelo.client.enums.event import SortingDirection
+from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.client.operations._tagging import EDGE, EVENTS, PM_QOE, domain_tag
+from pyvelo.client.paged import Fetch, Paged
 from pyvelo.client.schemas.event import (
+    AlertConfigurationFilter,
+    AlertTypeFilter,
     EnterpriseAlertItem,
+    EventListSorting,
     GetAlertsByType,
-    GetEnterpriseAlerts,
+    GetEnterpriseAlertsList,
     GetEnterpriseEvents,
     GetEnterpriseEventsItem,
-    GetOperatorEvents,
-    GetProxyEvents,
+    GetOperatorEventsList,
+    GetProxyEventsList,
     OperatorEventItem,
     ProxyEventItem,
+    alerts_list_request,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Sequence
+    from collections.abc import AsyncGenerator
 
     from pyvelo.client._client_protocol import VcoClientBaseProtocol
+    from pyvelo.core import PaginatedResult, PaginatedVcoModel
+
+_TYPE_REFUSED = "wrong value type for field 'type'"
+
+
+def _configured_when_type_refused(fetch: Fetch) -> Fetch:
+    """*fetch*, rereading configured alerts unfiltered when the VCO refuses the type."""
+
+    async def read(request: PaginatedVcoModel) -> AsyncGenerator[PaginatedResult[Any]]:
+        async with aclosing(fetch(request)) as pages:
+            try:
+                first = await anext(pages, None)
+            except VcoOperationError as error:
+                if _TYPE_REFUSED not in error.error:
+                    raise
+            else:
+                if first is not None:
+                    yield first
+                    async for page in pages:
+                        yield page
+                return
+        configured = AlertConfigurationFilter(operator="isNotNull")
+        async with aclosing(
+            fetch(request.model_copy(update={"filters": configured}))
+        ) as pages:
+            async for page in pages:
+                yield page
+
+    return read
+
+
+def _with_default_sort[R: GetOperatorEventsList | GetProxyEventsList](request: R) -> R:
+    """*request*, newest first unless the caller sorts it."""
+    if request.sort_by is not MISSING:
+        return request
+    # The VCO's own default order has no tie key, so its pages can skip or repeat rows.
+    newest = EventListSorting(attribute="eventTime", type_=SortingDirection.DESC)
+    return request.model_copy(update={"sort_by": [newest]})
 
 
 class EventMixin(Protocol):
     """Operations for event/ API endpoints."""
 
     @domain_tag(EVENTS, PM_QOE, EDGE)
-    async def get_enterprise_events(
+    def get_enterprise_events(
         self: VcoClientBaseProtocol,
         request: GetEnterpriseEvents,
-    ) -> Sequence[GetEnterpriseEventsItem]:
+    ) -> Paged[GetEnterpriseEventsItem]:
         """Retrieve enterprise events.
 
         These include alerts, edge state changes, and link events.
         """
-        return await self.portal_paginated_list(
-            "event/getEnterpriseEventsList",
-            request,
-            GetEnterpriseEventsItem,
+        return self.paged(
+            "event/getEnterpriseEventsList", request, GetEnterpriseEventsItem
         )
 
     @domain_tag(EVENTS)
-    async def get_alerts_by_type(
+    def get_alerts_by_type(
         self: VcoClientBaseProtocol,
         request: GetAlertsByType,
-    ) -> Sequence[EnterpriseAlertItem]:
-        """Get enterprise alerts filtered by alert type.
+    ) -> Paged[EnterpriseAlertItem]:
+        """Read an enterprise's alerts of one type (e.g. EDGE_DOWN), newest first.
 
-        Convenience wrapper around the enterprise alerts endpoint that pre-builds
-        a filter for a specific alert type (e.g. EDGE_DOWN, LINK_DOWN, HA_FAILOVER).
-        Alerts are triggered by VCO event processing rules and represent actionable
-        notifications distinct from the raw event log. Useful for building alert
-        dashboards or programmatically checking for active alerts of a particular type.
-
-        Returns:
-            Array of alert entries matching the specified alert type
+        The VCO filters built-in types; custom event types are read as configured
+        alerts and matched in pyvelo, so they spend the scan budget.
         """
-        alert_request = GetEnterpriseAlerts(
+        list_request = GetEnterpriseAlertsList(
             enterprise_id=request.enterprise_id,
             interval=request.interval,
-            limit=request.limit,
-            filter={
-                "rules": [{"field": "type", "op": "is", "values": [request.alert_type]}]
-            },
+            filters=AlertTypeFilter(operator="is", value=request.alert_type),
         )
-        return await self.portal_list(
-            "enterprise/getEnterpriseAlerts",
-            alert_request,
-            EnterpriseAlertItem,
+        fetch = _configured_when_type_refused(
+            lambda r: self.portal_paginated(
+                "enterprise/getEnterpriseAlertsList", r, EnterpriseAlertItem
+            )
+        )
+        alert_type = request.alert_type
+        return Paged(fetch, alerts_list_request(list_request)).filter(
+            lambda alert: alert.alert_type == alert_type
         )
 
     @domain_tag(EVENTS)
-    async def get_operator_events(
+    def get_operator_events(
         self: VcoClientBaseProtocol,
-        request: GetOperatorEvents,
-    ) -> AsyncGenerator[list[OperatorEventItem]]:
-        """Get operator-level events for a VeloCloud network.
-
-        Retrieves events scoped to the operator (network) context in the VeloCloud
-        Orchestrator (VCO). Operator events include infrastructure-level occurrences
-        such as gateway state changes, network configuration modifications, operator
-        user login activity, and system-level alerts. These events are distinct from
-        enterprise-level events and are typically used by network operators or service
-        providers managing the SD-WAN infrastructure. Optionally filter by event type or
-        specify a gateway ID to narrow results. If no end date is specified in the
-        interval, the current date is used.
-
-        Returns:
-            Object containing a "data" array of operator event objects (each with fields
-            like event type, severity, message, timestamp) and a "metaData" object with
-            pagination information (total record count, etc.)
-        """
-        return self.portal_paginated(
-            "event/getOperatorEvents",
-            request,
+        request: GetOperatorEventsList,
+    ) -> Paged[OperatorEventItem]:
+        """Read the operator's gateway, user and system events, newest first."""
+        return self.paged(
+            "event/getOperatorEventsList",
+            _with_default_sort(request),
             OperatorEventItem,
         )
 
     @domain_tag(EVENTS)
-    async def get_proxy_events(
+    def get_proxy_events(
         self: VcoClientBaseProtocol,
-        request: GetProxyEvents,
-    ) -> AsyncGenerator[list[ProxyEventItem]]:
-        """Fetch partner (MSP/proxy) events from the VeloCloud Orchestrator.
-
-        Retrieves events scoped to a partner or Managed Service Provider (MSP) context.
-        In the VeloCloud SD-WAN architecture, partners/MSPs manage multiple customer
-        enterprises. Partner events include actions such as enterprise provisioning,
-        partner user login activity, configuration changes made at the partner level,
-        and delegated enterprise management operations. Optionally filter by event type
-        or by a specific enterprise ID to narrow results to events affecting a
-        particular customer. If no end date is given in the interval, it defaults to the
-        current date.
-
-        Returns:
-            Object containing a "data" array of partner event objects (each with fields
-            like event type, severity, message, timestamp, and associated enterprise
-            info) and a "metaData" object with pagination information
-        """
-        return self.portal_paginated(
-            "event/getProxyEvents",
-            request,
-            ProxyEventItem,
+        request: GetProxyEventsList,
+    ) -> Paged[ProxyEventItem]:
+        """Read a partner's events across its enterprises, newest first."""
+        return self.paged(
+            "event/getProxyEventsList", _with_default_sort(request), ProxyEventItem
         )

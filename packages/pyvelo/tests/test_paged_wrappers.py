@@ -1,0 +1,238 @@
+import datetime as dt
+from collections.abc import Callable
+from typing import Any, cast
+
+import httpx2
+import pytest
+from pydantic import MISSING
+from pyvelo.client import Paged, VcoClient, VcoOperationError
+from pyvelo.client.schemas.enterprise import (
+    GetEnterpriseEdgeList,
+    GetEnterpriseEdges,
+    GetEnterpriseEdgesItem,
+)
+from pyvelo.client.schemas.event import (
+    GetAlertsByType,
+    GetEnterpriseAlertsList,
+    GetEnterpriseEvents,
+    GetOperatorEventsList,
+    GetProxyEventsList,
+)
+from pyvelo.client.schemas.firewall import GetEnterpriseFirewallLogsList
+from pyvelo.client.schemas.metrics import GetEdgeFlowVisibilityMetrics
+from pyvelo.client.schemas.monitoring import (
+    GetLinkDegradationDetails,
+    GetWssLocationCreationStatus,
+    LinkInsightsInterval,
+)
+from pyvelo.client.schemas.software_update import (
+    GetFirmwareUpdatesList,
+    GetSoftwareUpdatesList,
+)
+from pyvelo.core import ApiInterval
+
+from ._type_support import JsonObject, MockVcoClientFactory, parse_json_object
+from .test_edge_flow_visibility import SUMMARY_ROW, flow_row
+
+INTERVAL = ApiInterval.model_validate(
+    {"start": 1_717_200_000_000, "end": 1_717_203_600_000}
+)
+
+LINK_INTERVAL = LinkInsightsInterval(
+    start=dt.datetime(2024, 6, 1, tzinfo=dt.UTC),
+    end=dt.datetime(2024, 6, 2, tzinfo=dt.UTC),
+)
+
+WRAPPERS: list[tuple[str, Callable[[], Any]]] = [
+    ("get_enterprise_edges", GetEnterpriseEdges),
+    ("get_enterprise_edge_links", GetEnterpriseEdges),
+    ("get_enterprise_edge_list", GetEnterpriseEdgeList),
+    ("get_enterprise_events", GetEnterpriseEvents),
+    (
+        "get_enterprise_alerts",
+        lambda: GetEnterpriseAlertsList(interval=INTERVAL),
+    ),
+    (
+        "get_alerts_by_type",
+        lambda: GetAlertsByType(alert_type="EDGE_DOWN", interval=INTERVAL),
+    ),
+    ("get_operator_events", lambda: GetOperatorEventsList(network_id=1)),
+    ("get_proxy_events", lambda: GetProxyEventsList(enterprise_proxy_id=1)),
+    (
+        "get_enterprise_firewall_logs_list",
+        lambda: GetEnterpriseFirewallLogsList(interval=INTERVAL),
+    ),
+    ("get_software_updates_list", GetSoftwareUpdatesList),
+    ("get_firmware_updates_list", GetFirmwareUpdatesList),
+    (
+        "get_link_degradation_details",
+        lambda: GetLinkDegradationDetails(interval=LINK_INTERVAL),
+    ),
+    (
+        "get_edge_flow_visibility_metrics",
+        lambda: GetEdgeFlowVisibilityMetrics(edge_id=7, interval=INTERVAL),
+    ),
+    (
+        "get_wss_location_creation_status",
+        lambda: GetWssLocationCreationStatus(integration_id=1),
+    ),
+]
+
+
+def degradation_request(**kwargs: Any) -> GetLinkDegradationDetails:
+    return GetLinkDegradationDetails(
+        interval=LINK_INTERVAL,
+        **kwargs,
+    )
+
+
+def page_response(data: list[Any], *, more: bool = False) -> httpx2.Response:
+    return httpx2.Response(
+        200, json={"result": {"data": data, "metaData": {"more": more}}}
+    )
+
+
+@pytest.mark.parametrize(("name", "build"), WRAPPERS, ids=[n for n, _ in WRAPPERS])
+async def test_wrapper_returns_paged_without_sending(
+    name: str, build: Callable[[], Any], mock_vco_client: MockVcoClientFactory
+) -> None:
+    calls: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        calls.append(request)
+        return page_response([])
+
+    client = await mock_vco_client(handler)
+    assert isinstance(getattr(client, name)(build()), Paged)
+    assert calls == []
+
+
+async def test_flow_visibility_drops_summary_row_and_counts_kept(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    client = await mock_vco_client(
+        lambda _r: page_response([flow_row(1), SUMMARY_ROW, flow_row(2)])
+    )
+    request = GetEdgeFlowVisibilityMetrics(edge_id=7, interval=INTERVAL)
+    got = await client.get_edge_flow_visibility_metrics(request).collect(2)
+    assert len(got.items) == 2
+    assert not got.truncated
+
+
+async def test_flow_visibility_page_size_from_max_items(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    sent: list[JsonObject] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        sent.append(cast("JsonObject", parse_json_object(request.content)["params"]))
+        return page_response([])
+
+    client = await mock_vco_client(handler)
+    request = GetEdgeFlowVisibilityMetrics(edge_id=7, interval=INTERVAL)
+    _ = await client.get_edge_flow_visibility_metrics(request).collect(5)
+    assert sent[0]["limit"] == 5
+
+
+async def test_wss_status_unwraps_root(mock_vco_client: MockVcoClientFactory) -> None:
+    client = await mock_vco_client(lambda _r: page_response([{"a": 1}]))
+    request = GetWssLocationCreationStatus(integration_id=1)
+    assert await client.get_wss_location_creation_status(request) == [{"a": 1}]
+
+
+async def test_degradation_details_refuses_count(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    client = await mock_vco_client(lambda _r: page_response([]))
+    with pytest.raises(ValueError, match="count_link_degradation_details"):
+        _ = client.get_link_degradation_details(degradation_request(count=True))
+
+
+async def test_degradation_details_refuses_prev_page_link(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    client = await mock_vco_client(lambda _r: page_response([]))
+    with pytest.raises(ValueError, match="prev_page_link"):
+        _ = client.get_link_degradation_details(
+            degradation_request(prev_page_link="back")
+        )
+
+
+async def test_count_link_degradation_details(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    sent: list[JsonObject] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        sent.append(cast("JsonObject", parse_json_object(request.content)["params"]))
+        return httpx2.Response(200, json={"result": {"totalCount": 7}})
+
+    client = await mock_vco_client(handler)
+    assert await client.count_link_degradation_details(degradation_request()) == 7
+    assert sent[0]["_count"] is True
+
+
+async def test_count_link_degradation_details_without_total(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    client = await mock_vco_client(
+        lambda _r: httpx2.Response(200, json={"result": {"data": []}})
+    )
+    with pytest.raises(VcoOperationError):
+        _ = await client.count_link_degradation_details(degradation_request())
+
+
+async def test_paged_reads_portal_paginated_at_read_time(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    client = await mock_vco_client(lambda _r: page_response([]))
+    seen: list[str] = []
+    real = client.portal_paginated
+
+    def spy(method: str, request: Any, item_type: Any) -> Any:
+        seen.append(method)
+        return real(method, request, item_type)
+
+    pending = client.get_enterprise_edges(GetEnterpriseEdges())
+    vars(client)["portal_paginated"] = spy
+    _ = await pending
+    assert seen == ["enterprise/getEnterpriseEdges"]
+
+
+async def test_read_only_client_reads(mock_vco_client: MockVcoClientFactory) -> None:
+    client: VcoClient = await mock_vco_client(
+        lambda _r: page_response([{"id": 1, "name": "Edge 1"}]), read_only=True
+    )
+    edges = await client.get_enterprise_edges(GetEnterpriseEdges())
+    assert [e.id_ for e in edges] == [1]
+
+
+def test_degradation_request_default_limit_is_unset() -> None:
+    assert degradation_request().limit is MISSING
+
+
+async def test_paged_passes_scan_budget(mock_vco_client: MockVcoClientFactory) -> None:
+    calls: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        calls.append(request)
+        return httpx2.Response(
+            200,
+            json={
+                "result": {
+                    "data": [{"id": 1, "name": "E"}] * 2,
+                    "metaData": {"more": True, "nextPageLink": f"c{len(calls)}"},
+                }
+            },
+        )
+
+    client = await mock_vco_client(handler)
+    paged = client.paged(
+        "enterprise/getEnterpriseEdges",
+        GetEnterpriseEdges(),
+        GetEnterpriseEdgesItem,
+        scan_budget=3,
+    )
+    assert len([x async for x in paged]) == 4
+    assert len(calls) == 2
+    assert paged.truncated_reason == "scan_budget"

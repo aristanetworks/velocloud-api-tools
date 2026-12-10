@@ -1,0 +1,49 @@
+{
+ "method": "metrics/getEdgeDestMetrics",
+ "params": {
+  "edgeId": 101,
+  "interval": {
+   "start": 1796277600000,
+   "end": 1796882400000
+  },
+  "attribute": "destIp",
+  "limit": 2
+ },
+ "result": [
+  {
+   "bytesRx": 123198112,
+   "bytesTx": 121385676,
+   "totalBytes": 244583788,
+   "packetsRx": 1435982,
+   "packetsTx": 1437082,
+   "totalPackets": 2873064,
+   "flowCount": 0,
+   "destIp": "0.0.0.0",
+   "name": "0.0.0.0"
+  },
+  {
+   "bytesRx": 643510,
+   "bytesTx": 406036,
+   "totalBytes": 1049546,
+   "packetsRx": 3170,
+   "packetsTx": 3174,
+   "totalPackets": 6344,
+   "flowCount": 3209,
+   "destIp": "192.0.2.1",
+   "name": "192.0.2.1"
+  },
+  {
+   "name": "other",
+   "count": 7,
+   "metrics": {
+    "bytesRx": 25480021,
+    "bytesTx": 34756454,
+    "totalBytes": 60236475,
+    "packetsRx": 101516,
+    "packetsTx": 116964,
+    "totalPackets": 218480,
+    "flowCount": 63535
+   }
+  }
+ ]
+}

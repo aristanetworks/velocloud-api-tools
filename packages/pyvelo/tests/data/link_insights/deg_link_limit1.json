@@ -1,0 +1,52 @@
+{
+ "method": "monitoring/getLinkDegradationSummary",
+ "params": {
+  "interval": {
+   "start": 1796259600000,
+   "end": 1796864400000
+  },
+  "viewBy": "link",
+  "limit": 1
+ },
+ "result": {
+  "data": [
+   {
+    "linkLogicalId": "00000003-0001-4000-8000-000000000001",
+    "edgeLogicalId": "e0000001-0001-4000-8000-000000000001",
+    "linkName": "isp-a",
+    "edgeName": "edge-1",
+    "interface": "GE3",
+    "linkIpAddress": "192.0.2.1",
+    "isp": "isp-a",
+    "wanLinkType": "WIRED",
+    "wanLinkMode": "PUBLIC",
+    "detail": {},
+    "degradation": {
+     "totalMinutes": 18277.5,
+     "criticalMinutes": 5104.5,
+     "fairMinutes": 13173
+    }
+   },
+   {
+    "linkLogicalId": "00000000-0000-0000-0000-000000000000",
+    "edgeLogicalId": "00000000-0000-0000-0000-000000000000",
+    "linkName": "Others Avg",
+    "edgeName": "Unknown Edge",
+    "interface": "",
+    "linkIpAddress": "",
+    "isp": "Unknown ISP",
+    "wanLinkType": "UNKNOWN",
+    "wanLinkMode": "UNKNOWN",
+    "detail": {
+     "numLinks": 7,
+     "numDegradedLinks": 7
+    },
+    "degradation": {
+     "totalMinutes": 3210.0714285714284,
+     "criticalMinutes": 962.0714285714286,
+     "fairMinutes": 2248
+    }
+   }
+  ]
+ }
+}

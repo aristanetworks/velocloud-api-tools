@@ -14,6 +14,8 @@ from pyvelo.client.exceptions import (
     VcoHttpError,
     VcoOperationError,
     VcoRateLimitError,
+    VcoReadOnlyError,
+    VcoScanBudgetError,
     VcoWebSocketConnectionError,
     VcoWebSocketDisconnectedError,
     VcoWebSocketError,
@@ -21,6 +23,7 @@ from pyvelo.client.exceptions import (
     VcoWebSocketValidationError,
     VersionRequiredError,
 )
+from pyvelo.client.paged import Collected, Paged
 from pyvelo.client.protocol import (
     Exchange,
     ExchangeHook,
@@ -32,11 +35,13 @@ from pyvelo.client.vco_client import VcoClient
 from pyvelo.client.websocket import PendingDiagnostic, VcoWebSocket
 
 __all__ = [
+    "Collected",
     "ConfigConflictError",
     "Exchange",
     "ExchangeHook",
     "HubListError",
     "LayerUnknownError",
+    "Paged",
     "PendingDiagnostic",
     "RequestObservation",
     "RequestObserver",
@@ -51,6 +56,8 @@ __all__ = [
     "VcoHttpError",
     "VcoOperationError",
     "VcoRateLimitError",
+    "VcoReadOnlyError",
+    "VcoScanBudgetError",
     "VcoWebSocket",
     "VcoWebSocketConnectionError",
     "VcoWebSocketDisconnectedError",

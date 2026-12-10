@@ -12,18 +12,17 @@ from pyvelo.client.schemas.software_update import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
-
     from pyvelo.client._client_protocol import VcoClientBaseProtocol
+    from pyvelo.client.paged import Paged
 
 
 class SoftwareUpdateMixin(Protocol):
     """Operations for softwareUpdate/ API endpoints."""
 
     @domain_tag(SYSTEM)
-    async def get_software_updates_list(
+    def get_software_updates_list(
         self: VcoClientBaseProtocol, request: GetSoftwareUpdatesList
-    ) -> Sequence[GenericSoftwareUpdateResult]:
+    ) -> Paged[GenericSoftwareUpdateResult]:
         """Get all available software image packages for edge updates.
 
         Returns details of all software images uploaded to the VCO that are available
@@ -32,21 +31,17 @@ class SoftwareUpdateMixin(Protocol):
         hardware models, release notes, and deployment status. Useful for planning edge
         software upgrades, reviewing available versions, and understanding which images
         are available for deployment.
-
-        Returns:
-            Array of software image objects with version, supported models, release
-            date, and deployment status
         """
-        return await self.portal_paginated_list(
+        return self.paged(
             "softwareUpdate/getSoftwareUpdatesList",
             request,
             GenericSoftwareUpdateResult,
         )
 
     @domain_tag(SYSTEM)
-    async def get_firmware_updates_list(
+    def get_firmware_updates_list(
         self: VcoClientBaseProtocol, request: GetFirmwareUpdatesList
-    ) -> Sequence[GenericSoftwareUpdateResult]:
+    ) -> Paged[GenericSoftwareUpdateResult]:
         """Get all available firmware image packages for edge firmware updates.
 
         Returns details of all firmware images uploaded to the VCO that are available
@@ -55,12 +50,8 @@ class SoftwareUpdateMixin(Protocol):
         Firmware updates are less frequent than software updates and typically address
         hardware compatibility or security issues. Useful for planning firmware upgrades
         and reviewing available firmware versions.
-
-        Returns:
-            Array of firmware image objects with version, supported models, release
-            date, and deployment status
         """
-        return await self.portal_paginated_list(
+        return self.paged(
             "softwareUpdate/getFirmwareUpdatesList",
             request,
             GenericSoftwareUpdateResult,

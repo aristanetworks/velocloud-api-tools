@@ -1,0 +1,45 @@
+{
+ "method": "metrics/getEnterpriseFlowMetrics",
+ "params": {
+  "interval": {
+   "start": 1796277600000,
+   "end": 1796882400000
+  },
+  "viewBy": "destPort"
+ },
+ "result": [
+  {
+   "bytesRx": 758202,
+   "bytesTx": 495995,
+   "totalBytes": 1254197,
+   "packetsRx": 3786,
+   "packetsTx": 3802,
+   "totalPackets": 7588,
+   "flowCount": 3851,
+   "destPort": 53,
+   "name": 53
+  },
+  {
+   "bytesRx": 20683,
+   "bytesTx": 21428,
+   "totalBytes": 42111,
+   "packetsRx": 140,
+   "packetsTx": 145,
+   "totalPackets": 285,
+   "flowCount": 31,
+   "destPort": 123,
+   "name": 123
+  },
+  {
+   "bytesRx": 670411311,
+   "bytesTx": 222910427,
+   "totalBytes": 893321738,
+   "packetsRx": 1060271,
+   "packetsTx": 895968,
+   "totalPackets": 1956239,
+   "flowCount": 1049572,
+   "destPort": 443,
+   "name": 443
+  }
+ ]
+}

@@ -800,7 +800,7 @@ class LinkInsightsInterval(VcoModel):
     end: VcoTimestamp
 
 
-def _iter_api_filters(filters: ApiFilters) -> list[ApiFilter]:
+def iter_api_filters(filters: ApiFilters) -> list[ApiFilter]:
     if isinstance(filters, ApiFilter):
         return [filters]
     if isinstance(filters, ApiFiltersAnd):
@@ -826,7 +826,7 @@ class _LinkInsightsRequest(VcoModel):
             return value
         unsupported = {
             filter_.field
-            for filter_ in _iter_api_filters(value)
+            for filter_ in iter_api_filters(value)
             if filter_.field not in cls._allowed_filter_fields
         }
         if unsupported:
@@ -837,6 +837,10 @@ class _LinkInsightsRequest(VcoModel):
 
 class GetLinkInsightsOverview(_LinkInsightsRequest):
     interval: LinkInsightsInterval
+
+    _allowed_filter_fields: ClassVar[frozenset[str]] = (
+        _LINK_DEGRADATION_DETAIL_FILTER_FIELDS
+    )
 
 
 class LinkFlappingOverview(VcoModel):
@@ -905,6 +909,7 @@ class LinkFlapSummaryItem(VcoModel):
     wan_link_type: str | None | MISSING = MISSING
     wan_link_mode: str | None | MISSING = MISSING
     total_flaps: int | None | MISSING = MISSING
+    is_other: bool | None | MISSING = MISSING
     detail: LinkFlapSummaryDetail | None | MISSING = MISSING
 
 
@@ -922,6 +927,10 @@ class GetLinkDegradationSummary(_LinkInsightsRequest):
     with_: Annotated[
         list[DegradationWith] | MISSING, Field(max_length=2), Alias("with")
     ] = MISSING
+
+    _allowed_filter_fields: ClassVar[frozenset[str]] = (
+        _LINK_DEGRADATION_DETAIL_FILTER_FIELDS
+    )
 
     @field_validator("with_")
     @classmethod
@@ -967,48 +976,19 @@ class DegradationDetailsSortItem(VcoModel):
     type_: Annotated[SortDirection, Alias("type")]
 
 
-class GetLinkDegradationDetails(_LinkInsightsRequest):
+class GetLinkDegradationDetails(_LinkInsightsRequest, PaginatedVcoModel):
     model_config: ClassVar[ConfigDict] = ConfigDict(
-        json_schema_extra={
-            "oneOf": [
-                {
-                    "required": ["interval"],
-                    "not": {
-                        "anyOf": [
-                            {"required": ["nextPageLink"]},
-                            {"required": ["prevPageLink"]},
-                        ]
-                    },
-                },
-                {
-                    "required": ["nextPageLink"],
-                    "not": {
-                        "anyOf": [
-                            {"required": ["interval"]},
-                            {"required": ["prevPageLink"]},
-                        ]
-                    },
-                },
-                {
-                    "required": ["prevPageLink"],
-                    "not": {
-                        "anyOf": [
-                            {"required": ["interval"]},
-                            {"required": ["nextPageLink"]},
-                        ]
-                    },
-                },
-            ]
-        }
+        json_schema_extra={"not": {"required": ["nextPageLink", "prevPageLink"]}}
     )
 
-    interval: LinkInsightsInterval | MISSING = MISSING
+    max_page_size: ClassVar[int] = 2048
+
+    interval: LinkInsightsInterval
     limit: Annotated[int | MISSING, Field(ge=1, le=2048)] = MISSING
     sort_by: list[DegradationDetailsSortItem] | MISSING = MISSING
     quick_search: Annotated[str | MISSING, Field(min_length=1, max_length=255)] = (
         MISSING
     )
-    next_page_link: Annotated[str | MISSING, Field(min_length=1)] = MISSING
     prev_page_link: Annotated[str | MISSING, Field(min_length=1)] = MISSING
     count: Annotated[bool | MISSING, Alias("_count")] = MISSING
 
@@ -1016,19 +996,17 @@ class GetLinkDegradationDetails(_LinkInsightsRequest):
         _LINK_DEGRADATION_DETAIL_FILTER_FIELDS
     )
 
+    @field_validator("next_page_link")
+    @classmethod
+    def _require_non_empty_next_page_link(cls, value: str | MISSING) -> str | MISSING:
+        if value is not MISSING and not value:
+            raise ValueError("nextPageLink must not be empty")
+        return value
+
     @model_validator(mode="after")
-    def _require_interval_or_single_page_link(self) -> Self:
-        has_interval = self.interval is not MISSING
-        page_link_count = sum(
-            page_link is not MISSING
-            for page_link in (self.next_page_link, self.prev_page_link)
-        )
-        if page_link_count > 1:
+    def _require_at_most_one_page_link(self) -> Self:
+        if self.next_page_link is not MISSING and self.prev_page_link is not MISSING:
             raise ValueError("provide at most one of nextPageLink/prevPageLink")
-        if has_interval == (page_link_count == 1):
-            raise ValueError(
-                "provide exactly one of interval, nextPageLink, or prevPageLink"
-            )
         return self
 
 

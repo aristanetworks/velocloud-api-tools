@@ -53,10 +53,6 @@ from pyvelo.client.schemas.configuration import (
     EnterpriseConfigurationProfile,
 )
 from pyvelo.client.schemas.enterprise import GetEnterpriseServices
-from pyvelo.config.resolver import ResolverContext, ResolverRegistry
-from pyvelo.config.resolvers.hub import HubResolver
-from pyvelo.config.resolvers.network_service import NetworkServiceResolver
-from pyvelo.config.resolvers.segment import SegmentResolver
 from pyvelo.core.identity import HubIdentity, NetworkServiceIdentity, SegmentIdentity
 from pyvelo.engine.contracts import APPEND_ONLY_REF_NAMES
 from pyvelo.engine.diff import Add, Edit, Move, Remove, Set
@@ -70,6 +66,10 @@ from pyvelo.engine.templates import TABLE, loaded
 from pyvelo.engine.text import key_text
 from pyvelo.engine.views import items as keyed
 from pyvelo.engine.views import segment_entry, value_of
+from pyvelo.resolvers.base import ResolverContext, ResolverRegistry
+from pyvelo.resolvers.hub import HubResolver
+from pyvelo.resolvers.network_service import NetworkServiceResolver
+from pyvelo.resolvers.segment import SegmentResolver
 
 if TYPE_CHECKING:
     from pyvelo.client.protocol import VcoClientProtocol

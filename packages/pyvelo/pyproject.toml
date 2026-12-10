@@ -14,7 +14,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-analytics = ["polars>=1.41.1"]
+analytics = [
+    "polars>=1.41.1",
+    "pyarrow>=26.0.1",
+]
 dotenv = ["python-dotenv>=1.2.2"]
 
 [project.urls]

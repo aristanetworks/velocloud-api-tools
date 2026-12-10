@@ -19,9 +19,8 @@ from pyvelo.client.schemas.firewall import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
-
     from pyvelo.client._client_protocol import VcoClientBaseProtocol
+    from pyvelo.client.paged import Paged
 
 
 class FirewallMixin(Protocol):
@@ -56,9 +55,9 @@ class FirewallMixin(Protocol):
         )
 
     @domain_tag(SECURITY)
-    async def get_enterprise_firewall_logs_list(
+    def get_enterprise_firewall_logs_list(
         self: VcoClientBaseProtocol, request: GetEnterpriseFirewallLogsList
-    ) -> Sequence[GetEnterpriseFirewallLogsListItem]:
+    ) -> Paged[GetEnterpriseFirewallLogsListItem]:
         """Get firewall logs for an enterprise from the VeloCloud Orchestrator.
 
         Retrieves the stateful firewall log entries recorded by SD-WAN Edges in the
@@ -70,14 +69,8 @@ class FirewallMixin(Protocol):
         troubleshooting connectivity issues caused by firewall policies, and verifying
         that firewall rules are working as intended. Optionally filter by a specific
         Edge ID to see logs from a single site.
-
-        Returns:
-            Object containing a "data" array of firewall log entries (each with
-            source/dest IP, port, protocol, action, matching rule info, byte/packet
-            counts, timestamp), a "metaData" object with pagination info, and a "rules"
-            map of rule IDs to firewall rule definitions referenced in the log entries
         """
-        return await self.portal_paginated_list(
+        return self.paged(
             "firewall/getEnterpriseFirewallLogsList",
             request,
             GetEnterpriseFirewallLogsListItem,
