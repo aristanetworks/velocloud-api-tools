@@ -121,16 +121,18 @@ def test_an_owned_inheritable_unstated_inherits() -> None:
     assert not stated(FIREWALL, {}, {SYSLOG: True}, EDGE_FW).states(at(SYSLOG))
 
 
-def test_an_owned_inheritable_stated_with_the_profile_values_stays_inherited() -> None:
+def test_an_owned_inheritable_stated_with_the_profile_values_is_taken_over() -> None:
     owns = (parse_owned(SERVICES, FIREWALL),)
     profile: Json = {SERVICES: {"loggingEnabled": True}}
-    stored: Json = {}
     document: Json = {SERVICES: {"loggingEnabled": True}}
-    reading = read(FIREWALL, document, stored, owns=owns, ctx=edge(profile))
-    assert reading.value is stored
+    reading = read(FIREWALL, document, {}, owns=owns, ctx=edge(profile))
+    assert is_dict(reading.value)
+    services = reading.value[SERVICES]
+    assert is_dict(services)
+    assert services["loggingEnabled"] is True
 
 
-def test_an_owned_inheritable_stated_merges_into_the_profile_values() -> None:
+def test_an_owned_inheritable_stated_merges_into_its_default() -> None:
     owns = (parse_owned(SERVICES, FIREWALL),)
     profile: Json = {SERVICES: {"loggingEnabled": True}}
     stored: Json = {SERVICES: {"loggingEnabled": False, "ssh": {"enabled": True}}}
@@ -141,7 +143,8 @@ def test_an_owned_inheritable_stated_merges_into_the_profile_values() -> None:
     assert is_dict(owned)
     services = owned[SERVICES]
     assert is_dict(services)
-    assert services["loggingEnabled"] is True
+    assert services["loggingEnabled"] is False
+    assert services["ssh"] == {"enabled": True, "allowSelectedIp": []}
 
 
 def _held(
@@ -319,7 +322,7 @@ def test_the_export_plans_nothing() -> None:
     assert plan_edits(QOS, s, reading, PROFILE_QOS) == ()
 
 
-def test_an_owned_group_member_covers_its_group() -> None:
+def test_an_owned_firewall_key_covers_only_itself() -> None:
     enabled = FIREWALL.field("stateful_firewall_enabled").wire
     settings = FIREWALL.field("stateful_firewall_settings").wire
     settings_v6 = FIREWALL.field("stateful_firewall_settings_v6").wire
@@ -327,11 +330,7 @@ def test_an_owned_group_member_covers_its_group() -> None:
     stored: Json = {enabled: True, settings: {"udpFlowTimeout": 1}, settings_v6: {}}
     profile: Json = {enabled: False, settings: {"udpFlowTimeout": 9}, settings_v6: {}}
     reading = read(FIREWALL, {}, stored, owns=owns, ctx=edge(profile))
-    assert reading.value == {}
-    reading = read(FIREWALL, {enabled: True}, stored, owns=owns, ctx=edge(profile))
-    assert is_dict(reading.value)
-    assert reading.value[settings] == {"udpFlowTimeout": 9}
-    assert reading.value[enabled] is True
+    assert reading.value == {enabled: True, settings: {"udpFlowTimeout": 1}}
 
 
 def test_a_map_the_document_creates_states_its_entries_whole() -> None:

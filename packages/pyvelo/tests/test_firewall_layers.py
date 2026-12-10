@@ -1,4 +1,4 @@
-"""The firewall module's kinds, groups and display defaults as declared.
+"""The firewall module's kinds and display defaults as declared.
 
 And where they come from.
 """
@@ -22,27 +22,26 @@ from pyvelo.core import (
 from pyvelo.engine.annotations import Layering, Member, Presence
 from pyvelo.engine.schema import schema_of
 
-# name -> (kind, member of, wire key)
 INHERITABLE = Kind.INHERITABLE
 UNCONVERTED = Kind.UNCONVERTED
 STRUCTURAL = Kind.STRUCTURAL
 
-MODULE_TABLE: dict[str, tuple[Kind, str | None]] = {
-    "firewall_enabled": (INHERITABLE, None),
-    "inbound": (UNCONVERTED, None),
-    "inbound_v6": (UNCONVERTED, None),
-    "segments": (STRUCTURAL, None),
-    "syslog_forwarding": (INHERITABLE, None),
-    "firewall_logging_enabled": (INHERITABLE, None),
-    "atp_enabled": (INHERITABLE, "atp"),
-    "stateful_firewall_enabled": (INHERITABLE, "stateful"),
-    "security_features": (INHERITABLE, "atp"),
-    "etm": (INHERITABLE, None),
-    "services": (INHERITABLE, None),
-    "network_protection_settings": (INHERITABLE, "network_protection"),
-    "network_protection_settings_v6": (INHERITABLE, "network_protection"),
-    "stateful_firewall_settings": (INHERITABLE, "stateful"),
-    "stateful_firewall_settings_v6": (INHERITABLE, "stateful"),
+MODULE_TABLE: dict[str, Kind] = {
+    "firewall_enabled": INHERITABLE,
+    "inbound": UNCONVERTED,
+    "inbound_v6": UNCONVERTED,
+    "segments": STRUCTURAL,
+    "syslog_forwarding": INHERITABLE,
+    "firewall_logging_enabled": INHERITABLE,
+    "atp_enabled": INHERITABLE,
+    "stateful_firewall_enabled": INHERITABLE,
+    "security_features": INHERITABLE,
+    "etm": INHERITABLE,
+    "services": INHERITABLE,
+    "network_protection_settings": INHERITABLE,
+    "network_protection_settings_v6": INHERITABLE,
+    "stateful_firewall_settings": INHERITABLE,
+    "stateful_firewall_settings_v6": INHERITABLE,
 }
 SEGMENT_TABLE: dict[str, Kind] = {
     "segment": STRUCTURAL,
@@ -51,34 +50,17 @@ SEGMENT_TABLE: dict[str, Kind] = {
 }
 
 
-def group_of(name: str) -> str | None:
-    found = schema_of(FirewallData[Edge]).field(name).annotation(Member)
-    return None if found is None else found.group
-
-
-PROFILE_BASED = {
-    "security_features",
-    "etm",
-    "services",
-    "network_protection_settings",
-    "network_protection_settings_v6",
-    "stateful_firewall_settings",
-    "stateful_firewall_settings_v6",
-}
-
-
 def test_the_firewall_kinds_are_as_declared() -> None:
     fields = FirewallData[Edge].model_fields
     assert set(fields) == set(MODULE_TABLE)
-    for name, (kind, group) in MODULE_TABLE.items():
+    for name, kind in MODULE_TABLE.items():
         found = field_kind(fields[name])
         assert found.kind is kind, name
-        assert group_of(name) == group, name
+        declared = schema_of(FirewallData[Edge]).field(name)
+        assert declared.annotation(Member) is None, name
         if kind is INHERITABLE:
-            layering = schema_of(FirewallData[Edge]).field(name).annotation(Layering)
-            held = name in PROFILE_BASED
-            assert layering == Layering(
-                "inheritable", Presence(null_inherits=True, profile_base=held)
+            assert declared.annotation(Layering) == Layering(
+                "inheritable", Presence(null_inherits=True)
             )
             assert sum(isinstance(m, Default) for m in found.metadata) == 1, name
     # The unconverted fields are exactly these.
@@ -94,7 +76,7 @@ def test_the_firewall_kinds_are_as_declared() -> None:
     # The same on the profile layer: one declaration.
     assert {
         n: field_kind(f).kind for n, f in FirewallData[Profile].model_fields.items()
-    } == {n: k for n, (k, _) in MODULE_TABLE.items()}
+    } == MODULE_TABLE
 
 
 def test_firewall_enabled_has_the_profile_false_wins_authority() -> None:
@@ -156,8 +138,8 @@ def test_a_display_default_is_a_fresh_object() -> None:
 
 def test_an_edge_that_stores_nothing_holds_nothing() -> None:
     edge = FirewallData[Edge].model_validate({"segments": []})
-    for name in MODULE_TABLE:
-        if MODULE_TABLE[name][0] is INHERITABLE:
+    for name, kind in MODULE_TABLE.items():
+        if kind is INHERITABLE:
             owned = getattr(edge, name)
             assert owned.stored is MISSING
 

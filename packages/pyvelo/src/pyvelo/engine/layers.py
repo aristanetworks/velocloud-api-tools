@@ -53,6 +53,7 @@ from pyvelo.engine.schema import (
     Map,
     Node,
     Object,
+    Scalar,
     Union,
     any_below,
     is_layered,
@@ -265,6 +266,17 @@ def copies_default(field: Field) -> bool:
     """Whether an edge copy of *field* is built from its Default, never the profile."""
     found = field.annotation(Layering)
     return found is not None and found.from_default and isinstance(field.node, Object)
+
+
+def owned_when_stated(field: Field) -> bool:
+    """Whether stating *field* on an edge makes it the edge's own, at any value."""
+    found = _encoding(field)
+    return (
+        kind(field) == "inheritable"
+        and isinstance(found, Presence)
+        and not found.profile_base
+        and isinstance(field.node, Scalar)
+    )
 
 
 def section_template(place: Place, scope: Scope) -> dict[str, Json] | None:

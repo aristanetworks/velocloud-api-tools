@@ -541,11 +541,7 @@ def test_c9_turning_on_atp_on_an_inheriting_edge_firewall_reads_back() -> None:
     s: Json = {"inbound": [], "inboundV6": [], "segments": [entry]}
     t = completed(root, {**s, "atp_enabled": True}, scope, s)
     assert is_dict(t)
-    assert t["securityFeatures"] == {
-        "idpsEnabled": False,
-        "urlFilteringEnabled": False,
-        "maliciousIpFilteringEnabled": False,
-    }
+    assert "securityFeatures" not in t
     doc = document(root, diff(root, s, t, scope), s, scope)
     ctx = Context(scope, profile={})
     assert diff(root, t, target(root, doc, s, ctx=ctx), scope) == ()

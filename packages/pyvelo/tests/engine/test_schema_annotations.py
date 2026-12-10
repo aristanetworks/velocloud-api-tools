@@ -67,23 +67,8 @@ def test_an_inheritable_field_has_its_layering_and_display_default() -> None:
     assert field.annotation(Default) is not None
 
 
-def test_the_firewall_groups_have_their_anchors_and_members() -> None:
-    groups = {g.name: (g.anchor, g.members) for g in schema_of(FirewallData).groups}
-    assert groups == {
-        "atp": ("atp_enabled", ("atp_enabled", "security_features")),
-        "network_protection": (
-            "network_protection_settings",
-            ("network_protection_settings", "network_protection_settings_v6"),
-        ),
-        "stateful": (
-            "stateful_firewall_settings",
-            (
-                "stateful_firewall_enabled",
-                "stateful_firewall_settings",
-                "stateful_firewall_settings_v6",
-            ),
-        ),
-    }
+def test_the_firewall_declares_no_groups() -> None:
+    assert not schema_of(FirewallData).groups
 
 
 def test_the_qos_layering_is_as_declared() -> None:

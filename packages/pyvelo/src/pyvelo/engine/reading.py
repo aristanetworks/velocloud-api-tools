@@ -3517,6 +3517,8 @@ def _takes_over(named: Field, stmt: Statement) -> bool:
     key = layers.flag_key(named)
     if key is None and layers.copies_default(named):
         return _is_mapping(stmt)
+    if key is None and layers.owned_when_stated(named):
+        return True
     return key is not None and _states_flag(named, stmt, key, true=True)
 
 
