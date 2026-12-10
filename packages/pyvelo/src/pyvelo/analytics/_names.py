@@ -3,24 +3,27 @@
 from __future__ import annotations
 
 import asyncio
+import uuid
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from pyvelo.analytics._insights_ids import (
-    edge_id_missing,
-    edge_missing,
-    link_id_missing,
-    link_missing,
+from pyvelo.core.identity import (
+    ApplicationId,
+    EdgeId,
+    EdgeLogicalId,
+    LinkId,
+    LinkInternalId,
+    SegmentId,
 )
-from pyvelo.core.identity import ApplicationId, SegmentId
 from pyvelo.resolvers.application import ApplicationResolver
-from pyvelo.resolvers.base import ResolutionError, ResolverContext
+from pyvelo.resolvers.base import ResolutionError, ResolverContext, ResolverRegistry
+from pyvelo.resolvers.edge import EdgeResolver
+from pyvelo.resolvers.link import LinkResolver
 from pyvelo.resolvers.segment import SegmentResolver
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
-    from pyvelo.analytics._insights_ids import ResolvedIds
     from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.core.identity import (
         ApplicationIdentity,
@@ -28,6 +31,88 @@ if TYPE_CHECKING:
         LinkIdentity,
         SegmentIdentity,
     )
+
+
+class ResolvedIds:
+    """Loaded edge and link resolvers, answering by the IDs the VCO reports."""
+
+    def __init__(self, edges: EdgeResolver, links: LinkResolver) -> None:
+        """Answer from *edges* and *links*, both already loaded."""
+        self._edges: EdgeResolver = edges
+        self._links: LinkResolver = links
+        self.registry: ResolverRegistry = ResolverRegistry()
+        self.registry.register(edges)
+        self.registry.register(links)
+
+    def edge(self, logical_id: str) -> EdgeIdentity | None:
+        """The edge with *logical_id*, else ``None``."""
+        key = _uuid(logical_id)
+        if key is None:
+            return None
+        try:
+            return self._edges.lookup_key(EdgeLogicalId(key))
+        except ResolutionError:
+            return None
+
+    def link(self, internal_id: str) -> LinkIdentity | None:
+        """The link with *internal_id*, else ``None``."""
+        key = _uuid(internal_id)
+        if key is None:
+            return None
+        try:
+            return self._links.lookup_key(LinkInternalId(key))
+        except ResolutionError:
+            return None
+
+    def edge_by_id(self, edge_id: int) -> EdgeIdentity | None:
+        """The edge with the numeric *edge_id*, else ``None``."""
+        try:
+            return self._edges.lookup_key(EdgeId(edge_id))
+        except ResolutionError:
+            return None
+
+    def link_by_id(self, link_id: int) -> LinkIdentity | None:
+        """The link with the numeric *link_id*, else ``None``."""
+        try:
+            return self._links.lookup_key(LinkId(link_id))
+        except ResolutionError:
+            return None
+
+
+def edge_missing(logical_id: str) -> str:
+    """The warning for an edge logical ID that no edge has."""
+    return f"edge logical ID {logical_id} not found; edge_id left null"
+
+
+def link_missing(internal_id: str) -> str:
+    """The warning for a link internal ID that no link has."""
+    return f"link internal ID {internal_id} not found; link_id left null"
+
+
+def edge_id_missing(edge_id: int) -> str:
+    """The warning for a numeric edge ID that no edge has."""
+    return f"edge {edge_id} not found"
+
+
+def link_id_missing(link_id: int) -> str:
+    """The warning for a numeric link ID that no link has."""
+    return f"link {link_id} not found"
+
+
+def _uuid(text: str) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(text)
+    except ValueError:
+        return None
+
+
+async def load_ids(client: VcoClientProtocol, enterprise_id: int | None) -> ResolvedIds:
+    """Load the edges and every link of the enterprise, together."""
+    edges = EdgeResolver(client)
+    links = LinkResolver(client)
+    context = ResolverContext(enterprise_id=enterprise_id)
+    _ = await asyncio.gather(edges.load(context), links.load(context))
+    return ResolvedIds(edges, links)
 
 
 class Lazy[T]:

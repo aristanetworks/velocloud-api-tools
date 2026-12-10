@@ -53,6 +53,9 @@ from pydantic import (
 )
 from pydantic_core import to_jsonable_python
 
+from pyvelo.client.paged import TruncationReason
+from pyvelo.core.filters import Condition
+
 FRAME_FORMAT: Final = "pyvelo.frame/1"
 
 type Kind = Literal["series", "totals", "events", "snapshot"]
@@ -152,6 +155,29 @@ class Source(BaseModel, frozen=True, use_attribute_docstrings=True):
     """Its arguments as given, JSON-able, enough to re-run the call."""
 
 
+class AppliedFilter(BaseModel, frozen=True, use_attribute_docstrings=True):
+    """Where a frame's filter was applied, and how far a filtered read got."""
+
+    sent: list[Condition]
+    """Conditions the VCO applied, in the common filter form."""
+    local: list[Condition] = []
+    """Conditions pyvelo applied to the rows the VCO returned."""
+    scanned: int | None = None
+    """Rows read from the VCO, on a paged read."""
+    matched: int | None = None
+    """Rows kept, on a paged read."""
+    truncated_reason: TruncationReason | None = None
+    """Why a paged read stopped before its last row; null when it read them all."""
+
+    @model_serializer(mode="wrap")
+    def _drop_unread(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        dumped: dict[str, Any] = handler(self)
+        if self.scanned is None:
+            for name in ("scanned", "matched", "truncated_reason"):
+                _ = dumped.pop(name, None)
+        return dumped
+
+
 class FrameMeta(BaseModel, frozen=True, use_attribute_docstrings=True):
     """Self-description of a metric frame."""
 
@@ -181,6 +207,8 @@ class FrameMeta(BaseModel, frozen=True, use_attribute_docstrings=True):
     """Caveats about the rows, such as truncation or unresolved IDs."""
     others: dict[str, JsonValue] | None = None
     """The VCO's aggregate others row, kept out of the rows."""
+    filters: AppliedFilter | None = None
+    """Where the caller's filter was applied; null when none was given."""
     columns: list[ColumnMeta]
     """Metadata of each column, in frame order."""
 

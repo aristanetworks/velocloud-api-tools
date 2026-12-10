@@ -9,8 +9,8 @@ from typing import TYPE_CHECKING, Any, Final, Literal, Protocol
 import polars as pl
 
 from pyvelo.analytics._helpers import cells, field
-from pyvelo.analytics._insights_ids import edge_missing, link_missing
 from pyvelo.analytics._inventory import UTC_TIMESTAMP, attr, plain
+from pyvelo.analytics._names import edge_missing, link_missing
 from pyvelo.analytics.columns import Col, declared_frame
 from pyvelo.analytics.id_columns import (
     EDGE_ID,
@@ -35,7 +35,13 @@ if TYPE_CHECKING:
     from pydantic import MISSING, JsonValue
 
     from pyvelo.analytics.frame import MetricFrame
-    from pyvelo.analytics.meta import Direction, Severity, Source, Stage
+    from pyvelo.analytics.meta import (
+        AppliedFilter,
+        Direction,
+        Severity,
+        Source,
+        Stage,
+    )
     from pyvelo.client.schemas.monitoring import (
         DegradationDetailItem,
         DegradationSummaryDegradation,
@@ -99,6 +105,7 @@ class InsightsContext:
     interval_end: datetime
     source: Source
     ids: InsightsIds | None
+    filters: AppliedFilter | None = None
 
 
 def _count(name: str, description: str, *, stat: Literal["count", "sum"]) -> Col:
@@ -491,6 +498,7 @@ def insights_frame(
         interval_start=ctx.interval_start,
         interval_end=ctx.interval_end,
         source=ctx.source,
+        filters=ctx.filters,
         warnings=[INTERVAL_AS_REQUESTED, *warnings],
         **meta,
     )
