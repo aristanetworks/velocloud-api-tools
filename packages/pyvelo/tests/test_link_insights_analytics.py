@@ -1,4 +1,8 @@
+from datetime import UTC, datetime
+from typing import Any
+
 import pytest
+from pyvelo.analytics._collect import truncated_warning
 from pyvelo.analytics._insights_ids import (
     ID_FILTER_FIELDS,
     ResolvedIds,
@@ -6,10 +10,25 @@ from pyvelo.analytics._insights_ids import (
     needs_ids,
     vco_filters,
 )
+from pyvelo.analytics._link_insights import (
+    DEGRADATION_COLUMNS,
+    InsightsContext,
+    overview_frame,
+)
 from pyvelo.analytics.analytics import Analytics
-from pyvelo.core.base import ApiFilter, ApiFilters, ApiFiltersAnd, ApiFiltersOr
+from pyvelo.analytics.frame import MetricFrame
+from pyvelo.analytics.meta import FrameMeta, Source
+from pyvelo.client.enums.monitoring import DegradationViewBy, DegradationWith
+from pyvelo.client.schemas.monitoring import GetLinkInsightsOverviewResult
+from pyvelo.core.base import (
+    ApiFilter,
+    ApiFilters,
+    ApiFiltersAnd,
+    ApiFiltersOr,
+    ApiInterval,
+)
 
-from ._link_insights_replay import Replay
+from ._link_insights_replay import Replay, recording
 from ._type_support import MockVcoClientFactory
 
 EDGE_ID = 101
@@ -17,6 +36,14 @@ EDGE_LOGICAL = "e0000004-0004-4000-8000-000000000004"
 LINK_ID = 501
 LINK_INTERNAL = "00000003-0004-4000-8000-000000000004"
 ZERO_UUID = "00000000-0000-0000-0000-000000000000"
+T0 = datetime(2026, 12, 1, tzinfo=UTC)
+T1 = datetime(2026, 12, 8, tzinfo=UTC)
+IV = ApiInterval(start=T0, end=T1)
+OVERVIEW = "monitoring/getLinkInsightsOverviewInfo"
+SUMMARY = "monitoring/getLinkDegradationSummary"
+FLAPS = "monitoring/getLinkFlapSummary"
+DETAILS = "monitoring/getLinkDegradationDetails"
+EDGES = "enterprise/getEnterpriseEdges"
 
 
 def _cond(field: str, operator: str, value: object) -> ApiFilter:
@@ -187,3 +214,202 @@ async def test_resolved_ids_answer_none_for_unknown_and_zero_uuid(
     for text in (unknown, ZERO_UUID, "not-a-uuid", ""):
         assert ids.edge(text) is None
         assert ids.link(text) is None
+
+
+async def _analytics(
+    mock_vco_client: MockVcoClientFactory, routes: dict[str, Any]
+) -> tuple[Analytics, Replay]:
+    replay = Replay(routes)
+    client = await mock_vco_client(replay.handler)
+    return Analytics(client, enterprise_id=1), replay
+
+
+def _methods(replay: Replay) -> list[str]:
+    return [body["method"] for body in replay.requests]
+
+
+def _meta(frame: MetricFrame) -> FrameMeta:
+    assert frame.meta is not None
+    return frame.meta
+
+
+def _sourceless(frame: MetricFrame) -> dict[str, Any]:
+    return _meta(frame).model_dump(exclude={"source"})
+
+
+async def test_overview_makes_one_call(mock_vco_client: MockVcoClientFactory) -> None:
+    analytics, replay = await _analytics(mock_vco_client, {OVERVIEW: "overview"})
+    frame = await analytics.get_link_insights_overview(IV)
+    assert _methods(replay) == [OVERVIEW]
+    params = replay.requests[0]["params"]
+    assert params["enterpriseId"] == 1
+    assert set(params["interval"]) == {"start", "end"}
+    expected = overview_frame(
+        GetLinkInsightsOverviewResult.model_validate(recording("overview")),
+        InsightsContext(
+            enterprise_id=1,
+            interval_start=T0,
+            interval_end=T1,
+            source=Source(method="x", params={}),
+            ids=None,
+        ),
+    )
+    assert frame.rows == expected.rows
+    assert _sourceless(frame) == _sourceless(expected)
+    source = _meta(frame).source
+    assert source.method == "get_link_insights_overview"
+    assert source.params["filters"] is None
+
+
+async def test_isp_view_loads_no_inventory(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    analytics, replay = await _analytics(mock_vco_client, {SUMMARY: "deg_isp"})
+    frame = await analytics.get_link_degradation_summary(IV, DegradationViewBy.ISP)
+    assert _methods(replay) == [SUMMARY]
+    assert "with" not in replay.requests[0]["params"]
+    assert replay.requests[0]["params"]["viewBy"] == "isp"
+    assert len(frame.rows) == len(recording("deg_isp")["data"])
+
+
+async def test_link_view_resolves(mock_vco_client: MockVcoClientFactory) -> None:
+    analytics, replay = await _analytics(
+        mock_vco_client, {SUMMARY: "deg_link", EDGES: "edges"}
+    )
+    frame = await analytics.get_link_degradation_summary(
+        IV, DegradationViewBy.LINK, limit=10
+    )
+    assert sorted(_methods(replay)) == [EDGES, EDGES, SUMMARY]
+    assert any(row["link_id"] is not None for row in frame.rows)
+    assert any(row["edge_id"] is not None for row in frame.rows)
+    summary = next(b for b in replay.requests if b["method"] == SUMMARY)
+    assert summary["params"]["limit"] == 10
+    assert _meta(frame).source.params["limit"] == 10
+
+
+async def test_flap_summary_view_resolves(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    analytics, replay = await _analytics(
+        mock_vco_client, {FLAPS: "flap_link", EDGES: "edges"}
+    )
+    frame = await analytics.get_link_flap_summary(IV, DegradationViewBy.LINK)
+    assert sorted(_methods(replay)) == [EDGES, EDGES, FLAPS]
+    assert "total_flaps" in frame.columns
+    assert _meta(frame).source.method == "get_link_flap_summary"
+
+
+async def test_with_is_recorded(mock_vco_client: MockVcoClientFactory) -> None:
+    analytics, replay = await _analytics(mock_vco_client, {SUMMARY: "deg_isp_both"})
+    with_ = [DegradationWith.BEFORE, DegradationWith.AFTER]
+    frame = await analytics.get_link_degradation_summary(
+        IV, DegradationViewBy.ISP, with_=with_
+    )
+    assert replay.requests[0]["params"]["with"] == ["before", "after"]
+    assert _meta(frame).source.params["with_"] == ["before", "after"]
+    degradation = {c.meta.name for stage in DEGRADATION_COLUMNS.values() for c in stage}
+    assert len(degradation & set(frame.columns)) == 6
+
+
+@pytest.mark.parametrize(
+    ("with_", "stages"),
+    [
+        (None, ["before"]),
+        ([], ["before"]),
+        ([DegradationWith.BEFORE], ["before"]),
+        ([DegradationWith.AFTER], ["after"]),
+    ],
+)
+async def test_with_picks_stages(
+    mock_vco_client: MockVcoClientFactory,
+    with_: list[DegradationWith] | None,
+    stages: list[str],
+) -> None:
+    name = "deg_isp_after" if stages == ["after"] else "deg_isp"
+    analytics, replay = await _analytics(mock_vco_client, {SUMMARY: name})
+    frame = await analytics.get_link_degradation_summary(
+        IV, DegradationViewBy.ISP, with_=with_
+    )
+    params = replay.requests[0]["params"]
+    assert ("with" in params) == bool(with_)
+    found = {c.split("_")[2] for c in frame.columns if c.startswith("degradation_min")}
+    assert sorted(found) == stages
+
+
+async def test_details_read_across_pages_equals_one_page(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    paged, paged_replay = await _analytics(
+        mock_vco_client,
+        {DETAILS: ["det_page1", "det_page2", "det_page3"], EDGES: "edges"},
+    )
+    whole, _ = await _analytics(mock_vco_client, {DETAILS: "det_full", EDGES: "edges"})
+    frame = await paged.collect_link_degradation_details(IV)
+    expected = await whole.collect_link_degradation_details(IV)
+    assert _methods(paged_replay).count(DETAILS) == 3
+    for body in paged_replay.requests:
+        if body["method"] == DETAILS:
+            assert set(body["params"]["interval"]) == {"start", "end"}
+    assert len(frame.rows) == 15
+    assert frame.rows == expected.rows
+    assert _sourceless(frame) == _sourceless(expected)
+    assert truncated_warning(10_000) not in _meta(frame).warnings
+
+
+async def test_details_max_items_at_last_page_end_no_warning(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    pages = ["det_page1", "det_page2", "det_page3"]
+    exact, exact_replay = await _analytics(
+        mock_vco_client, {DETAILS: pages, EDGES: "edges"}
+    )
+    frame = await exact.collect_link_degradation_details(IV, max_items=15)
+    assert len(frame.rows) == 15
+    assert truncated_warning(15) not in _meta(frame).warnings
+    first = next(b for b in exact_replay.requests if b["method"] == DETAILS)
+    assert first["params"]["limit"] == 15
+    cut, cut_replay = await _analytics(
+        mock_vco_client, {DETAILS: pages, EDGES: "edges"}
+    )
+    frame = await cut.collect_link_degradation_details(IV, max_items=12)
+    assert len(frame.rows) == 12
+    assert _meta(frame).warnings.count(truncated_warning(12)) == 1
+    assert _methods(cut_replay).count(DETAILS) == 2
+    assert _meta(frame).source.params["max_items"] == 12
+
+
+async def test_id_filter_sent(mock_vco_client: MockVcoClientFactory) -> None:
+    analytics, replay = await _analytics(
+        mock_vco_client, {OVERVIEW: "overview", EDGES: "edges"}
+    )
+    filters = ApiFiltersAnd(
+        and_=[ApiFilter(field="edgeId", operator="is", value=[float(EDGE_ID)])]
+    )
+    frame = await analytics.get_link_insights_overview(IV, filters=filters)
+    assert sorted(_methods(replay)) == [EDGES, EDGES, OVERVIEW]
+    overview = next(b for b in replay.requests if b["method"] == OVERVIEW)
+    assert overview["params"]["filters"] == {
+        "and": [{"field": "edgeLogicalId", "operator": "in", "value": [EDGE_LOGICAL]}]
+    }
+    assert _meta(frame).source.params["filters"] == {
+        "and": [{"field": "edgeId", "operator": "is", "value": [float(EDGE_ID)]}]
+    }
+
+
+async def test_missing_interval_end_refused(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    analytics, replay = await _analytics(mock_vco_client, {})
+    open_ended = ApiInterval(start=T0)
+    message = r"^interval: link insights need an end; give interval\.end$"
+    with pytest.raises(ValueError, match=message):
+        _ = await analytics.get_link_insights_overview(open_ended)
+    with pytest.raises(ValueError, match=message):
+        _ = await analytics.get_link_degradation_summary(
+            open_ended, DegradationViewBy.LINK
+        )
+    with pytest.raises(ValueError, match=message):
+        _ = await analytics.get_link_flap_summary(open_ended, DegradationViewBy.ISP)
+    with pytest.raises(ValueError, match=message):
+        _ = await analytics.collect_link_degradation_details(open_ended)
+    assert replay.requests == []

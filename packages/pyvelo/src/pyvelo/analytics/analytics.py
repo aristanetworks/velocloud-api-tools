@@ -47,7 +47,12 @@ from pyvelo.analytics._helpers import (
     items_to_frame,
     metric_columns,
 )
-from pyvelo.analytics._insights_ids import ResolvedIds, load_ids
+from pyvelo.analytics._insights_ids import (
+    ResolvedIds,
+    load_ids,
+    needs_ids,
+    vco_filters,
+)
 from pyvelo.analytics._inventory import (
     EDGE_FIELDS,
     LINK_EDGE_FIELDS,
@@ -57,6 +62,14 @@ from pyvelo.analytics._inventory import (
     snapshot_time,
 )
 from pyvelo.analytics._link import get_aggregate_link_metrics as _aggregate_link_metrics
+from pyvelo.analytics._link_insights import (
+    STAGES,
+    InsightsContext,
+    degradation_summary_frame,
+    details_frame,
+    flap_summary_frame,
+    overview_frame,
+)
 from pyvelo.analytics._series import (
     denormalize_flat_series,
     denormalize_peer_path_series,
@@ -80,6 +93,7 @@ from pyvelo.client.enums.metrics import (
     SdwanPeerPathMetric,
     StatusMetric,
 )
+from pyvelo.client.enums.monitoring import DegradationViewBy
 from pyvelo.client.enums.profiles import GetEnterpriseConfigurationsWith
 from pyvelo.client.exceptions import VcoEmptyResultError
 from pyvelo.client.schemas.configuration import EnterpriseConfigurationProfile
@@ -115,8 +129,17 @@ from pyvelo.client.schemas.metrics import (
     LinkPair,
 )
 from pyvelo.client.schemas.monitoring import (
+    DegradationDetailItem,
     GetEnterpriseNniMetrics,
     GetEnterpriseNniSeries,
+    GetLinkDegradationDetails,
+    GetLinkDegradationSummary,
+    GetLinkDegradationSummaryResult,
+    GetLinkFlapSummary,
+    GetLinkFlapSummaryResult,
+    GetLinkInsightsOverview,
+    GetLinkInsightsOverviewResult,
+    LinkInsightsInterval,
     NniIdentifier,
 )
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
@@ -131,9 +154,13 @@ if typing.TYPE_CHECKING:
         FlowGroupBy,
         FlowMetric,
     )
+    from pyvelo.analytics.meta import Stage
     from pyvelo.client.enums.edge import EdgeServiceState, EdgeState, HaState
+    from pyvelo.client.enums.monitoring import DegradationWith
     from pyvelo.client.protocol import VcoClientProtocol
+    from pyvelo.client.schemas.monitoring import DegradationDetailsSortItem
     from pyvelo.core import ApiInterval
+    from pyvelo.core.base import ApiFilters
 
 
 _LINK_DEFAULT = [
@@ -141,6 +168,12 @@ _LINK_DEFAULT = [
     for metric in LinkMetric
     if camel_to_snake(metric.value) in EdgeLinkMetricsItem.model_fields
 ]
+
+
+def _insights_interval(interval: ApiInterval) -> LinkInsightsInterval:
+    if interval.end is MISSING:
+        raise ValueError("interval: link insights need an end; give interval.end")
+    return LinkInsightsInterval(start=interval.start, end=interval.end)
 
 
 class Analytics:
@@ -1227,3 +1260,180 @@ class Analytics:
         if max_items is not None:
             rows = rows[:max_items]
         return MetricFrame(columns=self._CONFIGURATION_COLUMNS, rows=rows)
+
+    # -----------------------------------------------------------------------
+    # Group 17: Link Insights
+    # -----------------------------------------------------------------------
+
+    async def _insights(
+        self,
+        interval: LinkInsightsInterval,
+        source: Source,
+        filters: ApiFilters | None,
+        *,
+        resolve: bool,
+    ) -> tuple[InsightsContext, ApiFilters | MISSING]:
+        ids = await self._ids() if resolve or needs_ids(filters) else None
+        ctx = InsightsContext(
+            enterprise_id=self._enterprise_id,
+            interval_start=interval.start,
+            interval_end=interval.end,
+            source=source,
+            ids=ids,
+        )
+        sent = vco_filters(filters, ids)
+        return ctx, MISSING if sent is None else sent
+
+    async def get_link_insights_overview(
+        self, interval: ApiInterval, *, filters: ApiFilters | None = None
+    ) -> MetricFrame:
+        """The enterprise's link insights totals over *interval*, one row.
+
+        The interval is the one requested; the VCO does not echo it.
+        """
+        window = _insights_interval(interval)
+        source = Source(
+            method="get_link_insights_overview",
+            params=source_params(interval=interval, filters=filters),
+        )
+        ctx, sent = await self._insights(window, source, filters, resolve=False)
+        request = GetLinkInsightsOverview(
+            enterprise_id=(
+                self._enterprise_id if self._enterprise_id is not None else MISSING
+            ),
+            interval=window,
+            filters=sent,
+        )
+        result = await self._client.portal(
+            "monitoring/getLinkInsightsOverviewInfo",
+            request,
+            GetLinkInsightsOverviewResult,
+        )
+        return overview_frame(result, ctx)
+
+    async def get_link_degradation_summary(
+        self,
+        interval: ApiInterval,
+        view_by: DegradationViewBy,
+        *,
+        limit: int | None = None,
+        with_: list[DegradationWith] | None = None,
+        filters: ApiFilters | None = None,
+    ) -> MetricFrame:
+        """The VCO's degradation ranking by *view_by*, one row per item in VCO order.
+
+        *with_* picks the stages (before remediation when not given). The VCO
+        splits an entity into rows when its recorded metadata changed in the
+        interval; the Others aggregate goes to ``meta.others``, never a row.
+        """
+        window = _insights_interval(interval)
+        source = Source(
+            method="get_link_degradation_summary",
+            params=source_params(
+                interval=interval,
+                view_by=view_by,
+                limit=limit,
+                with_=with_,
+                filters=filters,
+            ),
+        )
+        ctx, sent = await self._insights(
+            window, source, filters, resolve=view_by is not DegradationViewBy.ISP
+        )
+        request = GetLinkDegradationSummary(
+            enterprise_id=(
+                self._enterprise_id if self._enterprise_id is not None else MISSING
+            ),
+            interval=window,
+            view_by=view_by,
+            limit=MISSING if limit is None else limit,
+            with_=with_ or MISSING,
+            filters=sent,
+        )
+        result = await self._client.portal(
+            "monitoring/getLinkDegradationSummary",
+            request,
+            GetLinkDegradationSummaryResult,
+        )
+        chosen = {str(w) for w in with_ or ()} or {"before"}
+        stages: list[Stage] = [stage for stage in STAGES if stage in chosen]
+        return degradation_summary_frame(result, view_by, stages, ctx)
+
+    async def get_link_flap_summary(
+        self,
+        interval: ApiInterval,
+        view_by: DegradationViewBy,
+        *,
+        limit: int | None = None,
+        filters: ApiFilters | None = None,
+    ) -> MetricFrame:
+        """The VCO's link flap ranking by *view_by*, one row per item in VCO order.
+
+        The VCO splits an entity into rows when its recorded metadata changed
+        in the interval; the Others aggregate goes to ``meta.others``, never a row.
+        """
+        window = _insights_interval(interval)
+        source = Source(
+            method="get_link_flap_summary",
+            params=source_params(
+                interval=interval, view_by=view_by, limit=limit, filters=filters
+            ),
+        )
+        ctx, sent = await self._insights(
+            window, source, filters, resolve=view_by is not DegradationViewBy.ISP
+        )
+        request = GetLinkFlapSummary(
+            enterprise_id=(
+                self._enterprise_id if self._enterprise_id is not None else MISSING
+            ),
+            interval=window,
+            view_by=view_by,
+            limit=MISSING if limit is None else limit,
+            filters=sent,
+        )
+        result = await self._client.portal(
+            "monitoring/getLinkFlapSummary", request, GetLinkFlapSummaryResult
+        )
+        return flap_summary_frame(result, view_by, ctx)
+
+    async def collect_link_degradation_details(
+        self,
+        interval: ApiInterval,
+        *,
+        filters: ApiFilters | None = None,
+        sort_by: list[DegradationDetailsSortItem] | None = None,
+        quick_search: str | None = None,
+        max_items: int = 10_000,
+    ) -> MetricFrame:
+        """Degradation and QoE per link and traffic type; one VCO call per page.
+
+        The interval is the one requested; the VCO does not echo it.
+        """
+        window = _insights_interval(interval)
+        source = Source(
+            method="collect_link_degradation_details",
+            params=source_params(
+                interval=interval,
+                filters=filters,
+                sort_by=sort_by,
+                quick_search=quick_search,
+                max_items=max_items,
+            ),
+        )
+        ctx, sent = await self._insights(window, source, filters, resolve=True)
+        request = GetLinkDegradationDetails(
+            enterprise_id=(
+                self._enterprise_id if self._enterprise_id is not None else MISSING
+            ),
+            interval=window,
+            filters=sent,
+            sort_by=sort_by or MISSING,
+            quick_search=MISSING if quick_search is None else quick_search,
+            limit=GetLinkDegradationDetails.page_size_for(max_items),
+        )
+        pages = self._client.portal_paginated(
+            "monitoring/getLinkDegradationDetails", request, DegradationDetailItem
+        )
+        collected = await collect_items(pages, max_items=max_items, request=request)
+        warnings = [truncated_warning(max_items)] if collected.truncated else []
+        return details_frame(collected.items, ctx, warnings=warnings)
