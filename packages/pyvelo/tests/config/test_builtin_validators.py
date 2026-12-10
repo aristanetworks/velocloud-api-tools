@@ -30,7 +30,6 @@ from pyvelo.client.schemas.configuration import (
     EnterpriseConfigurationProfile,
     FirewallConfigurationModule,
 )
-from pyvelo.config.resolver import ResolverContext
 from pyvelo.config.state import ConfigState
 from pyvelo.config.validation import ConfigStateLike
 from pyvelo.config.validators.builtin import (
@@ -50,6 +49,7 @@ from pyvelo.core import (
 )
 from pyvelo.core.layers import L
 from pyvelo.core.rebase import Path
+from pyvelo.resolvers.base import ResolverContext
 from shown_paths import reached, round_trips
 
 

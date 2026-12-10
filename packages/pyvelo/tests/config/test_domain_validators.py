@@ -27,7 +27,6 @@ from pyvelo.client.schemas.configuration import (
     FirewallConfigurationModule,
     QosConfigurationModule,
 )
-from pyvelo.config.resolver import ResolverContext
 from pyvelo.config.state import ConfigState
 from pyvelo.config.validators.device_settings import (
     validate_no_overlapping_subnets,
@@ -38,6 +37,7 @@ from pyvelo.config.validators.firewall import (
 )
 from pyvelo.core.layers import Profile
 from pyvelo.core.rebase import Key
+from pyvelo.resolvers.base import ResolverContext
 from segment_helpers import GLOBAL, GUEST, ds_entry, firewall_entry, qos_entry
 from shown_paths import reached, round_trips
 

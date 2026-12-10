@@ -19,11 +19,11 @@ from pyvelo.client.schemas.enterprise import (
     GetEnterpriseServices,
     NetworkSegment,
 )
-from pyvelo.config.resolver import ResolverContext
-from pyvelo.config.resolvers.hub import HubResolver
-from pyvelo.config.resolvers.network_service import NetworkServiceResolver
-from pyvelo.config.resolvers.segment import SegmentResolver
 from pyvelo.core.identity import HubIdentity, NetworkServiceIdentity
+from pyvelo.resolvers.base import ResolverContext
+from pyvelo.resolvers.hub import HubResolver
+from pyvelo.resolvers.network_service import NetworkServiceResolver
+from pyvelo.resolvers.segment import SegmentResolver
 
 
 def make_jsonrpc_response(

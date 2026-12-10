@@ -13,10 +13,10 @@ from profile_state import (
 )
 from pyvelo.config import HubIdentity as ExportedHubIdentity
 from pyvelo.config.pipeline import ConfigPipeline
-from pyvelo.config.resolver import ResolverRegistry
-from pyvelo.config.resolvers.hub import HubResolver
 from pyvelo.config.state import ConfigState
 from pyvelo.core.identity import HubIdentity
+from pyvelo.resolvers.base import ResolverRegistry
+from pyvelo.resolvers.hub import HubResolver
 from pyvelo.testing import ModuleStore
 from segment_helpers import GLOBAL, firewall_entry, qos_entry
 

@@ -6,7 +6,6 @@ from pydantic import MISSING
 
 from pyvelo.client.enums.edge import GetEdgeWith
 from pyvelo.client.schemas.edge import GetEdge
-from pyvelo.config.resolver import BaseResolver, ResolverContext
 from pyvelo.core.identity import (
     IdentityKey,
     LinkId,
@@ -16,6 +15,7 @@ from pyvelo.core.identity import (
     LinkName,
     link_name,
 )
+from pyvelo.resolvers.base import BaseResolver, ResolverContext
 
 
 class LinkResolver(BaseResolver[LinkIdentity]):

@@ -29,11 +29,11 @@ from pyvelo.client.models.configuration.profile_segments import (
 from pyvelo.client.module_write import ModulePlan
 from pyvelo.client.schemas.configuration import QosConfigurationModule
 from pyvelo.config.pipeline import ConfigPipeline
-from pyvelo.config.resolver import ResolverRegistry
 from pyvelo.config.state import ConfigState
 from pyvelo.core import PatchError, Profile, add, delete
 from pyvelo.core.identity import NetworkServiceIdentity, ResolutionError
 from pyvelo.core.rebase import Key, Path
+from pyvelo.resolvers.base import ResolverRegistry
 from pyvelo.testing import make_network_service_resolver
 from refs_helpers import DS_ID
 from segment_helpers import (

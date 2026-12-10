@@ -228,8 +228,6 @@ from pyvelo.client.schemas.edge import (
 )
 from pyvelo.client.schemas.enterprise import GetEnterprise, GetEnterpriseEdges
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
-from pyvelo.config.resolver import ResolverContext
-from pyvelo.config.resolvers.hub import HubResolver
 from pyvelo.core import (
     Alias,
     ConfigContext,
@@ -241,6 +239,8 @@ from pyvelo.core import (
 from pyvelo.core.identity import HubLogicalId, ResolutionError
 from pyvelo.core.rebase import Key, Path, RawChange, raw_changes
 from pyvelo.core.response_check import PlannedChange, ServerChange
+from pyvelo.resolvers.base import ResolverContext
+from pyvelo.resolvers.hub import HubResolver
 
 if TYPE_CHECKING:
     from collections.abc import (

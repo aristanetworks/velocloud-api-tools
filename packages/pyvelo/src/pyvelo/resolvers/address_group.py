@@ -7,7 +7,6 @@ from typing import override
 
 from pyvelo.client.enums.enterprise import ObjectGroupType
 from pyvelo.client.schemas.enterprise import GetObjectGroups
-from pyvelo.config.resolver import BaseResolver, ResolverContext
 from pyvelo.core.identity import (
     AddressGroupId,
     AddressGroupIdentity,
@@ -15,6 +14,7 @@ from pyvelo.core.identity import (
     AddressGroupName,
     IdentityKey,
 )
+from pyvelo.resolvers.base import BaseResolver, ResolverContext
 
 
 class AddressGroupResolver(BaseResolver[AddressGroupIdentity]):

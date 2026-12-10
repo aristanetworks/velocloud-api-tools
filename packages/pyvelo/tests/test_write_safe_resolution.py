@@ -7,7 +7,6 @@ from typing import Annotated, ClassVar, cast
 import pytest
 from pydantic import MISSING, Field
 from pyvelo.client.models.configuration import FirewallData
-from pyvelo.config.resolver import ResolutionError, ResolverRegistry, resolve_name
 from pyvelo.core import VcoModel, add, delete
 from pyvelo.core.fields import KeyField, NameOf, Resolvable
 from pyvelo.core.identity import (
@@ -19,6 +18,7 @@ from pyvelo.core.identity import (
 )
 from pyvelo.core.identity import ResolutionError as CoreError
 from pyvelo.core.layers import Edge
+from pyvelo.resolvers.base import ResolutionError, ResolverRegistry, resolve_name
 
 from ._type_support import SegmentResolverFactory
 

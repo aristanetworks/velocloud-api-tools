@@ -42,7 +42,6 @@ from pyvelo.config.effective import (
     shown_effective_path,
 )
 from pyvelo.config.pipeline import ConfigPipeline
-from pyvelo.config.resolver import ResolverContext
 from pyvelo.config.state import ConfigPlan, ConfigState
 from pyvelo.core import (
     Additive,
@@ -66,6 +65,7 @@ from pyvelo.core import (
 from pyvelo.core.identity import NetworkServiceIdentity, ResolverNotLoadedError
 from pyvelo.core.layers import L
 from pyvelo.core.names import named_value
+from pyvelo.resolvers.base import ResolverContext
 from pyvelo.testing import MockVcoClient, make_module_json
 from shown_paths import round_trips
 from test_state_plan import desc  # pyright: ignore[reportImplicitRelativeImport]

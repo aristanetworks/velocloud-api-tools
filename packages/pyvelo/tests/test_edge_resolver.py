@@ -7,9 +7,9 @@ from typing import cast
 import pytest
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdges, GetEnterpriseEdgesItem
-from pyvelo.config.resolver import ResolverContext
-from pyvelo.config.resolvers.edge import EdgeResolver
 from pyvelo.core.identity import EdgeId, EdgeIdentity, EdgeLogicalId
+from pyvelo.resolvers.base import ResolverContext
+from pyvelo.resolvers.edge import EdgeResolver
 
 EDGE1_UUID = uuid.UUID("11111111-1111-1111-1111-111111111111")
 EDGE2_UUID = uuid.UUID("22222222-2222-2222-2222-222222222222")

@@ -47,12 +47,12 @@ from pyvelo.config.pipeline import (
     ConfigPipeline,
     _prepare_segments,  # pyright: ignore[reportPrivateUsage]
 )
-from pyvelo.config.resolver import ResolverContext, ResolverRegistry
-from pyvelo.config.resolvers.segment import SegmentResolver
 from pyvelo.config.state import ConfigState
 from pyvelo.core.identity import ResolutionError
 from pyvelo.core.layers import Edge, Profile
 from pyvelo.core.rebase import Key, Path
+from pyvelo.resolvers.base import ResolverContext, ResolverRegistry
+from pyvelo.resolvers.segment import SegmentResolver
 from pyvelo.testing import (
     MockVcoClient,
     make_firewall_module,

@@ -25,15 +25,15 @@ from pyvelo.client.schemas.enterprise import (
 )
 from pyvelo.config import PatchError
 from pyvelo.config.pipeline import ConfigPipeline
-from pyvelo.config.resolver import ResolverContext, ResolverRegistry
-from pyvelo.config.resolvers.network_service import NetworkServiceResolver
-from pyvelo.config.resolvers.segment import SegmentResolver
 from pyvelo.config.state import ConfigState
 from pyvelo.core.identity import (
     NetworkServiceIdentity,
     ResolutionError,
     SegmentIdentity,
 )
+from pyvelo.resolvers.base import ResolverContext, ResolverRegistry
+from pyvelo.resolvers.network_service import NetworkServiceResolver
+from pyvelo.resolvers.segment import SegmentResolver
 from pyvelo.testing import MockVcoClient, make_module_json
 from test_save_refs import (  # pyright: ignore[reportImplicitRelativeImport]
     SERVICES,

@@ -5,7 +5,6 @@ from typing import override
 from pydantic import MISSING
 
 from pyvelo.client.schemas.license import GetEnterpriseEdgeLicenses
-from pyvelo.config.resolver import BaseResolver, ResolverContext
 from pyvelo.core.identity import (
     IdentityKey,
     LicenseId,
@@ -13,6 +12,7 @@ from pyvelo.core.identity import (
     LicenseName,
     LicenseSku,
 )
+from pyvelo.resolvers.base import BaseResolver, ResolverContext
 
 
 class LicenseResolver(BaseResolver[LicenseIdentity]):

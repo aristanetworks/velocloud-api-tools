@@ -191,7 +191,6 @@ from pyvelo.config import (
     add,
     delete,
 )
-from pyvelo.config.resolvers.segment import SegmentResolver
 from pyvelo.core import ConfigContext, VcoModel
 from pyvelo.core.rebase import Key, Path, RawChange, raw_changes
 from pyvelo.core.response_check import (
@@ -199,6 +198,7 @@ from pyvelo.core.response_check import (
     ServerChange,
     matches,
 )
+from pyvelo.resolvers.segment import SegmentResolver
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence

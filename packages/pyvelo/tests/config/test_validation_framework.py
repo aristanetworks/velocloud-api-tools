@@ -19,8 +19,6 @@ from pyvelo.client.schemas.configuration import (
 )
 from pyvelo.config.errors import SaveValidationError
 from pyvelo.config.pipeline import ConfigPipeline, build_default_pipeline
-from pyvelo.config.resolver import ResolverContext
-from pyvelo.config.resolvers.edge import EdgeResolver
 from pyvelo.config.state import ConfigState
 from pyvelo.config.validation import (
     ConfigStateLike,
@@ -31,6 +29,8 @@ from pyvelo.config.validation import (
 )
 from pyvelo.core.layers import Profile
 from pyvelo.core.rebase import Path
+from pyvelo.resolvers.base import ResolverContext
+from pyvelo.resolvers.edge import EdgeResolver
 from pyvelo.testing import MockVcoClient
 
 _TS = datetime(2024, 1, 1, tzinfo=UTC)

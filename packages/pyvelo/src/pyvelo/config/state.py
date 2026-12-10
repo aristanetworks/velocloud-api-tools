@@ -68,8 +68,6 @@ from pyvelo.config.hub_steps import (
 )
 from pyvelo.config.module_names import resolve_module_name
 from pyvelo.config.reference_mending import hub_list_members, hub_reference_mending
-from pyvelo.config.resolver import ResolverContext, ResolverRegistry
-from pyvelo.config.resolvers.hub import HubResolver
 from pyvelo.config.validation import ValidationError
 from pyvelo.config.validation_warning import ValidationWarning
 from pyvelo.core import ConfigContext, Layered, VcoModel
@@ -100,6 +98,8 @@ from pyvelo.core.references import (
     union,
 )
 from pyvelo.core.response_check import PlannedChange, ServerChange
+from pyvelo.resolvers.base import ResolverContext, ResolverRegistry
+from pyvelo.resolvers.hub import HubResolver
 
 _DEVICE_SETTINGS = ConfigurationModuleName.DEVICE_SETTINGS.value
 _SEGMENT_MODULES = (

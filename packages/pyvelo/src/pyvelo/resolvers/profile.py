@@ -5,8 +5,8 @@ from typing import override
 from pydantic import MISSING
 
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
-from pyvelo.config.resolver import BaseResolver, ResolverContext
 from pyvelo.core.identity import IdentityKey, ProfileId, ProfileIdentity, ProfileName
+from pyvelo.resolvers.base import BaseResolver, ResolverContext
 
 
 class ProfileResolver(BaseResolver[ProfileIdentity]):

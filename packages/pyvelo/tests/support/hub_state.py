@@ -35,11 +35,11 @@ from pyvelo.client.hub_services import BACKHAUL_REF, CLUSTER_HUB_REF, EDGE_HUB_R
 from pyvelo.client.models.configuration.profile_segments import segment_template
 from pyvelo.client.schemas.configuration import EdgeConfiguration
 from pyvelo.config.pipeline import ConfigPipeline
-from pyvelo.config.resolver import ResolverContext
 from pyvelo.config.state import ConfigState
 from pyvelo.core import delete
 from pyvelo.core.base import is_dict, is_list
 from pyvelo.core.identity import HubIdentity
+from pyvelo.resolvers.base import ResolverContext
 from pyvelo.testing import ModuleStore, make_module_json
 from pyvelo.testing.fixtures import make_hub_resolver
 from refs_helpers import QOS_ID, segment_row

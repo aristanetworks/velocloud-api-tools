@@ -85,7 +85,6 @@ from pyvelo.config import (
 from pyvelo.config.effective import EffectiveComparison
 from pyvelo.config.errors import SaveStepError, SaveValidationError
 from pyvelo.config.module_names import resolve_module_name
-from pyvelo.config.resolver import ResolverContext
 from pyvelo.config.validation import ValidationError
 from pyvelo.config.validation_warning import ValidationWarning
 from pyvelo.config.validators.builtin import key_uniqueness, required_fields
@@ -99,6 +98,7 @@ from pyvelo.core.base import field_models, wire_name
 from pyvelo.core.identity import HubServiceNotFoundError
 from pyvelo.core.layers import Profile
 from pyvelo.core.rebase import Key, Path
+from pyvelo.resolvers.base import ResolverContext
 from pyvelo.testing import MockVcoClient, make_module_json
 from refs_helpers import (
     CONFIG,

@@ -19,9 +19,9 @@ from pyvelo.config.firewall import (
     OutboundRuleAction,
     OutboundRuleMatch,
 )
-from pyvelo.config.resolver import ResolverRegistry
-from pyvelo.config.resolvers.edge import EdgeResolver
 from pyvelo.core.layers import Profile
+from pyvelo.resolvers.base import ResolverRegistry
+from pyvelo.resolvers.edge import EdgeResolver
 from pyvelo.testing import (
     MockVcoClient,
     make_firewall_module,

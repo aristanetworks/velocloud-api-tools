@@ -8,13 +8,13 @@ from typing import override
 from pydantic import MISSING
 
 from pyvelo.client.schemas.configuration import GetRoutableApplications
-from pyvelo.config.resolver import BaseResolver, ResolverContext
 from pyvelo.core.identity import (
     ApplicationId,
     ApplicationIdentity,
     ApplicationName,
     IdentityKey,
 )
+from pyvelo.resolvers.base import BaseResolver, ResolverContext
 
 
 class ApplicationResolver(BaseResolver[ApplicationIdentity]):

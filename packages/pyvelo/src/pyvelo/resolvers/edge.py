@@ -6,7 +6,6 @@ from pydantic import MISSING
 
 from pyvelo.client.enums.edge import device_family_for_model
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdges
-from pyvelo.config.resolver import BaseResolver, ResolverContext
 from pyvelo.core.identity import (
     DeviceFamily,
     EdgeId,
@@ -15,6 +14,7 @@ from pyvelo.core.identity import (
     EdgeName,
     IdentityKey,
 )
+from pyvelo.resolvers.base import BaseResolver, ResolverContext
 
 
 class EdgeResolver(BaseResolver[EdgeIdentity]):

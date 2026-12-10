@@ -4,7 +4,6 @@ from typing import ClassVar, Self, override
 
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.enterprise import GetEnterpriseServices
-from pyvelo.config.resolver import BaseResolver, ResolverContext
 from pyvelo.core.identity import (
     IdentityKey,
     NetworkServiceIdentity,
@@ -14,6 +13,7 @@ from pyvelo.core.identity import (
     ResolutionError,
     resolution_error,
 )
+from pyvelo.resolvers.base import BaseResolver, ResolverContext
 
 
 class NetworkServiceResolver(BaseResolver[NetworkServiceIdentity]):

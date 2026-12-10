@@ -34,7 +34,6 @@ from pyvelo.client.operations.edge import (
     GetEdgeConfigurationStackResultModel,
     stack_with_levels,
 )
-from pyvelo.config.resolver import ResolverRegistry
 from pyvelo.core import (
     Additive,
     ByPresence,
@@ -99,6 +98,7 @@ from pyvelo.core.rebase import (
 from pyvelo.core.references import references
 from pyvelo.core.secrets import hide_secrets
 from pyvelo.core.walk import walk_fields
+from pyvelo.resolvers.base import ResolverRegistry
 from pyvelo.testing import make_module_json
 
 from ._type_support import SegmentResolverFactory

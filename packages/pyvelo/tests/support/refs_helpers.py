@@ -20,9 +20,9 @@ from pyvelo.client.models.configuration.device_settings.segment import (
     SegmentDns,
 )
 from pyvelo.client.schemas.configuration import DeviceSettingsConfigurationModule
-from pyvelo.config.resolver import ResolverRegistry
 from pyvelo.core import ConfigContext
 from pyvelo.core.identity import NetworkServiceIdentity, SegmentIdentity
+from pyvelo.resolvers.base import ResolverRegistry
 from pyvelo.testing import ModuleStore, make_module_json, make_segment_resolver
 from pyvelo.testing.fixtures import make_network_service_resolver
 

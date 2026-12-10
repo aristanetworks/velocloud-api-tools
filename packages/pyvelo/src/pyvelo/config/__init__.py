@@ -1,4 +1,4 @@
-"""Configuration: the pipeline and its state, name->ID resolvers and validation.
+"""Configuration: the pipeline and its state, and validation.
 
 ``ConfigPipeline`` loads an edge's or a profile's configuration into a
 ``ConfigState``, applies patches to it and saves it. The names a script needs
@@ -36,9 +36,14 @@ from pyvelo.core.identity import (
     HubIdentity,
     HubServiceNotFoundError,
     NetworkServiceIdentity,
-    ResolverNotLoadedError,
 )
 from pyvelo.core.response_check import PlannedChange, ServerChange
+from pyvelo.resolvers import (
+    ResolutionError,
+    ResolverContext,
+    ResolverNotLoadedError,
+    ResolverRegistry,
+)
 
 from .diff import (
     Added,
@@ -66,7 +71,6 @@ from .errors import (
 from .helpers import confirm_save, load_config
 from .hub_steps import HubStep
 from .pipeline import ConfigPipeline, build_default_pipeline
-from .resolver import ResolutionError, ResolverContext, ResolverRegistry
 from .state import (
     ConfigFieldChange,
     ConfigPlan,

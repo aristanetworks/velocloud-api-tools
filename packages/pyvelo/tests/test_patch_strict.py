@@ -13,11 +13,11 @@ from typing import Annotated, Literal
 import pytest
 from pydantic import MISSING, Discriminator, Field, ValidationError, field_validator
 from pyvelo.client.models.configuration.device_settings import NatRule
-from pyvelo.config.resolver import ResolutionError, ResolverRegistry
 from pyvelo.core import Alias, PatchError, VcoModel, add
 from pyvelo.core.fields import KeyField, Lenient, NoneIsFalse, Resolvable
 from pyvelo.core.identity import SegmentIdentity
 from pyvelo.core.rebase import Path
+from pyvelo.resolvers.base import ResolutionError, ResolverRegistry
 
 from .patch_models import Hop, Root, Rule, Sub
 from .test_write_safe_resolution import Fake
