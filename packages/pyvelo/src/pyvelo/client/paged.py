@@ -151,14 +151,12 @@ class Paged[T]:
         if scan_budget < 0:
             raise ValueError("scan_budget must not be negative")
         derived = self._derive()
-        derived._transform = self._transform
         derived._scan_budget = scan_budget
         return derived
 
     def reported(self, report: FilterReport) -> Paged[T]:
         """The same read recording *report* as what was filtered where."""
         derived = self._derive()
-        derived._transform = self._transform
         derived._filter_report = report
         return derived
 
@@ -168,12 +166,11 @@ class Paged[T]:
         Call it last: ``filter``, ``map`` and ``flat_map`` after it are refused. A
         budget or ``within`` stop before the last page raises in every reading mode,
         since a partly read list is not in order. ``collect(n)`` reads to the end,
-        then cuts.
+        then cuts. With no filter there is no budget and every row is buffered.
         """
         if self._sort is not None:
             raise ValueError("this read is already sorted; call sorted() once")
         derived = self._derive()
-        derived._transform = self._transform
         derived._sort = (key, reverse)
         return derived
 
@@ -224,6 +221,7 @@ class Paged[T]:
         derived._filtered = self._filtered
         derived._filter_report = self._filter_report
         derived._sort = self._sort
+        derived._transform = cast("Callable[[list[Any]], list[U]]", self._transform)
         return derived
 
     def _unsorted(self) -> None:
@@ -260,7 +258,7 @@ class Paged[T]:
         return request
 
     async def _pages(
-        self, max_items: int | None, *, count: bool = True, whole: bool = False
+        self, max_items: int | None, *, count: bool = True
     ) -> AsyncGenerator[list[T]]:
         self._has_more = False
         self._next_page_link = None
@@ -268,16 +266,14 @@ class Paged[T]:
         self._truncated = False
         self._truncated_reason = None
         budget = self._budget(max_items)
-        async with aclosing(
-            self._fetch(self._first_request(None if whole else max_items))
-        ) as results:
+        async with aclosing(self._fetch(self._first_request(max_items))) as results:
             async for result in results:
                 meta = result.metadata
                 self._has_more = meta.more
                 self._next_page_link = meta.next_page_link if meta.more else None
                 self._scanned += len(result.data)
                 page = self._transform(result.data)
-                if count and (max_items is None or whole):
+                if count and max_items is None:
                     self._matched += len(page)
                 yield page
                 if budget and self._scanned >= budget and meta.more:
@@ -287,7 +283,7 @@ class Paged[T]:
 
     async def _rows(self) -> AsyncGenerator[T]:
         if self._sort is not None:
-            items = await self._read_sorted(None, self._sort)
+            items = await self._read_sorted(self._sort)
             self._matched = 0
             for item in items:
                 self._matched += 1
@@ -299,19 +295,18 @@ class Paged[T]:
                     self._matched += 1
                     yield item
 
-    async def _read_sorted(
-        self, max_items: int | None, sort: tuple[Callable[[Any], Any], bool]
-    ) -> list[T]:
+    async def _read_sorted(self, sort: tuple[Callable[[Any], Any], bool]) -> list[T]:
         key, reverse = sort
         items: list[T] = []
-        async with aclosing(self._pages(max_items, whole=True)) as pages:
+        async with aclosing(self._pages(None)) as pages:
             async for page in pages:
                 items.extend(page)
         if self._truncated_reason == "scan_budget":
             raise VcoScanBudgetError(
                 scanned=self._scanned,
                 matched=len(items),
-                scan_budget=self._budget(max_items),
+                scan_budget=self._budget(None),
+                sorted_read=True,
             )
         items.sort(key=key, reverse=reverse)
         return items
@@ -319,14 +314,14 @@ class Paged[T]:
     async def _sorted_pages(
         self, sort: tuple[Callable[[Any], Any], bool]
     ) -> AsyncGenerator[list[T]]:
-        items = await self._read_sorted(None, sort)
+        items = await self._read_sorted(sort)
         self._matched = len(items)
         yield items
 
     async def _collect_sorted(
         self, max_items: int, sort: tuple[Callable[[Any], Any], bool]
     ) -> Collected[T]:
-        items = await self._read_sorted(max_items, sort)
+        items = await self._read_sorted(sort)
         if len(items) > max_items:
             self._truncated = True
             self._truncated_reason = "max_items"
@@ -342,7 +337,7 @@ class Paged[T]:
 
     async def _read_all(self) -> list[T]:
         if self._sort is not None:
-            items = await self._read_sorted(None, self._sort)
+            items = await self._read_sorted(self._sort)
             self._matched = len(items)
             return items
         items: list[T] = []

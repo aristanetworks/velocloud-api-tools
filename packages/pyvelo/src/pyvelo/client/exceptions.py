@@ -143,17 +143,33 @@ class VcoEmptyResultError(VcoError):
 
 
 class VcoScanBudgetError(VcoError):
-    """Raised when awaiting a read the scan budget stopped before its last page."""
+    """Raised when a read the scan budget stopped before its last page is awaited.
 
-    def __init__(self, *, scanned: int, matched: int, scan_budget: int) -> None:
+    A sorted read raises it from every reading mode, since it has no partial result.
+    """
+
+    def __init__(
+        self,
+        *,
+        scanned: int,
+        matched: int,
+        scan_budget: int,
+        sorted_read: bool = False,
+    ) -> None:
         """The error for a read that stopped after *scanned* rows."""
         self.scanned: int = scanned
         self.matched: int = matched
         self.scan_budget: int = scan_budget
+        self.sorted_read: bool = sorted_read
+        advice = (
+            "a sorted read has no partial result; use within(n) with n above "
+            f"{scanned} to read more, or within(0) for no limit"
+            if sorted_read
+            else "use collect() for a partial result or within(0) to read everything"
+        )
         super().__init__(
             f"read stopped after {scanned} VCO rows (scan budget {scan_budget}) "
-            f"with {matched} items; use collect() for a partial result or "
-            "within(0) to read everything"
+            f"with {matched} items; {advice}"
         )
 
 

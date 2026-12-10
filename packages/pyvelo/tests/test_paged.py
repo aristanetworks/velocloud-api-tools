@@ -523,8 +523,15 @@ async def test_sorted_serves_all_modes_in_order() -> None:
 
 
 async def test_sorted_reverse_and_stable() -> None:
-    paged, _ = scrambled([1, 3], [2, 3])
-    assert [x.n for x in await paged.sorted(by_n, reverse=True)] == [3, 3, 2, 1]
+    pages = [[(1, "a"), (0, "b")], [(1, "c"), (0, "d")]]
+
+    def first(pair: tuple[int, str]) -> int:
+        return pair[0]
+
+    ascending = await Paged.from_pages(pages).sorted(first)
+    assert [tag for _, tag in ascending] == ["b", "d", "a", "c"]
+    descending = await Paged.from_pages(pages).sorted(first, reverse=True)
+    assert [tag for _, tag in descending] == ["a", "c", "b", "d"]
 
 
 async def test_sorted_after_filter_reads_filtered_items() -> None:
@@ -589,10 +596,36 @@ async def test_sorted_collect_exact_count_is_not_truncated() -> None:
     assert not got.truncated
 
 
-async def test_sorted_collect_budget_is_ten_times_max_items_when_filtered() -> None:
-    paged, _ = make(rows(50, 2))
-    with pytest.raises(VcoScanBudgetError):
-        await paged.filter(keep_none).sorted(by_n).collect(1)
+async def test_sorted_collect_uses_the_full_read_budget() -> None:
+    paged, fetch = make(rows(50, 2))
+    got = await paged.filter(bool).sorted(by_n).collect(1)
+    assert len(got.items) == 1
+    assert got.reason == "max_items"
+    assert fetch.served == 50
+    paged, _ = make(rows(30, 2000))
+    with pytest.raises(VcoScanBudgetError) as err:
+        await paged.filter(bool).sorted(by_n).collect(1)
+    assert err.value.scan_budget == 20_000
+
+
+async def test_sorted_budget_stop_says_there_is_no_partial_result() -> None:
+    paged, _ = scrambled([5, 1], [4, 2], [3, 0])
+    with pytest.raises(VcoScanBudgetError) as err:
+        await paged.sorted(by_n).within(3)
+    text = str(err.value)
+    assert err.value.sorted_read
+    assert (err.value.scanned, err.value.matched, err.value.scan_budget) == (4, 4, 3)
+    assert "no partial result" in text
+    assert "within(n) with n above 4" in text
+    assert "within(0) for no limit" in text
+    assert "collect()" not in text
+
+
+async def test_unsorted_budget_stop_still_offers_collect() -> None:
+    with pytest.raises(VcoScanBudgetError) as err:
+        await Paged.from_pages([[1] * 10] * 3).within(15)
+    assert not err.value.sorted_read
+    assert "collect()" in str(err.value)
 
 
 async def test_filter_map_and_second_sort_after_sorted_are_refused() -> None:
