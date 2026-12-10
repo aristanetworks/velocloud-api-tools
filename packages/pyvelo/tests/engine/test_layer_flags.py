@@ -1359,13 +1359,22 @@ def test_a_partial_edit_taking_over_a_section_without_the_profile_is_refused(
     )
 
 
-def test_a_partial_edit_taking_over_a_new_section_without_the_profile_is_refused() -> (
+def test_a_partial_edit_taking_over_a_new_section_without_the_profile_starts_from_its_default() -> (  # noqa: E501 (a test's name)
     None
 ):
     doc: Json = {"zscaler": {"config_": {"cloud": "1"}}}
-    with pytest.raises(DocumentError) as raised:
-        read_document(DS, doc, {"lan": {}, "segments": []}, ctx=Context(EDGE_DS))
-    assert raised.value.rule == "profile_needed"
+    reading = read_document(DS, doc, {"lan": {}, "segments": []}, ctx=Context(EDGE_DS))
+    zscaler = reading.value["zscaler"] if is_dict(reading.value) else None
+    assert is_dict(zscaler)
+    assert zscaler["config"] == {
+        "override": True,
+        "enabled": False,
+        "vendor": "zscaler",
+        "cloud": "1",
+        "provider": {"ref": None, "logicalId": None},
+        "location": {"name": None},
+        "subLocations": [],
+    }
 
 
 def test_a_partial_edit_over_a_section_its_profile_lacks_starts_from_defaults() -> None:

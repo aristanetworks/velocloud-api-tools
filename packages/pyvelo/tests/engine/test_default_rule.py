@@ -23,6 +23,7 @@ class Section:
     default: dict[str, Json]
     profile: dict[str, Json]
     stated: dict[str, Json]
+    partial: dict[str, Json] | None = None
     segment: bool = False
     nat: bool = False
 
@@ -32,8 +33,9 @@ def _ds(
     default: dict[str, Json],
     profile: dict[str, Json],
     stated: dict[str, Json],
+    partial: dict[str, Json] | None = None,
 ) -> Section:
-    return Section(name, DS, EDGE, default, profile, stated)
+    return Section(name, DS, EDGE, default, profile, stated, partial)
 
 
 def _seg(
@@ -41,10 +43,9 @@ def _seg(
     default: dict[str, Json],
     profile: dict[str, Json],
     stated: dict[str, Json],
-    *,
-    nat: bool = False,
+    partial: dict[str, Json] | None = None,
 ) -> Section:
-    return Section(name, DS, EDGE, default, profile, stated, segment=True, nat=nat)
+    return Section(name, DS, EDGE, default, profile, stated, partial, segment=True)
 
 
 def _qos(
@@ -52,8 +53,9 @@ def _qos(
     default: dict[str, Json],
     profile: dict[str, Json],
     stated: dict[str, Json],
+    partial: dict[str, Json] | None = None,
 ) -> Section:
-    return Section(name, QOS, QOS_EDGE, default, profile, stated)
+    return Section(name, QOS, QOS_EDGE, default, profile, stated, partial)
 
 
 RADIO: Final[Json] = {
@@ -86,6 +88,7 @@ SECTIONS: Final[list[Section]] = [
         {"override": True, "enabled": False, "servers": []},
         {"override": True, "enabled": True, "servers": [{"server": "10.0.0.1"}]},
         {"enabled": True},
+        {"servers": [{"server": "10.0.0.9"}]},
     ),
     _ds(
         "ntpServer",
@@ -110,6 +113,7 @@ SECTIONS: Final[list[Section]] = [
             "neighborDiscoveryReachableTime": 40,
         },
         {"arpStaleTimeoutMinutes": 3},
+        {"arpStaleTimeoutMinutes": 5},
     ),
     _ds(
         "globalIPv6Settings",
@@ -151,6 +155,14 @@ SECTIONS: Final[list[Section]] = [
                 "disableTimeExceeded": True,
             }
         },
+        {
+            "icmpV6Messages": {
+                "disableDestinationUnreachable": True,
+                "disableParameterProblem": False,
+                "disableRedirect": True,
+                "disableTimeExceeded": False,
+            }
+        },
     ),
     _ds(
         "snmp",
@@ -175,6 +187,7 @@ SECTIONS: Final[list[Section]] = [
             "snmpv3": {"enabled": True, "users": []},
         },
         {"port": 162},
+        {"port": 1161},
     ),
     _ds("ccFirewall", {"enabled": False}, {"enabled": True}, {"enabled": True}),
     _ds("vnfs", {}, {"hasVnfs": True}, {"hasVnfs": True}),
@@ -189,6 +202,7 @@ SECTIONS: Final[list[Section]] = [
         cast("dict[str, Json]", RADIO),
         {"country": "GB", "radios": []},
         {"country": "GB"},
+        {"country": "US"},
     ),
     _seg(
         "bfd",
@@ -199,6 +213,7 @@ SECTIONS: Final[list[Section]] = [
             "rulesV6": [{"localAddress": "fd00::2", "peerAddress": "fd00::1"}],
         },
         {"enabled": True},
+        {"rules": [{"localAddress": "10.0.0.6", "peerAddress": "10.0.0.5"}]},
     ),
     _seg(
         "multicast",
@@ -228,6 +243,7 @@ SECTIONS: Final[list[Section]] = [
             "pimPruneIntervalSeconds": 30,
         },
         {"pimKeepAliveTimerSeconds": 100},
+        {"pimKeepAliveTimerSeconds": 200},
     ),
     _seg(
         "netflow",
@@ -260,12 +276,14 @@ SECTIONS: Final[list[Section]] = [
             },
         },
         {"version": 9},
+        {"version": 5},
     ),
     _seg(
         "syslog",
         {"facilityCode": "local0", "enabled": False, "collectors": []},
         {"facilityCode": "local3", "enabled": True, "collectors": []},
         {"facilityCode": "local3"},
+        {"facilityCode": "local5"},
     ),
     _seg(
         "ecmp",
@@ -300,12 +318,16 @@ SECTIONS: Final[list[Section]] = [
             "asPathMultipathRelax": True,
         },
         {"maximumPaths": 4},
+        {"maximumPaths": 8},
     ),
-    _seg(
+    Section(
         "lanSideNat",
+        DS,
+        EDGE,
         {"lanToLanEnabled": False},
         {"lanToLanEnabled": True},
         {"lanToLanEnabled": True},
+        segment=True,
         nat=True,
     ),
     _qos(
@@ -313,6 +335,7 @@ SECTIONS: Final[list[Section]] = [
         {"enabled": False, "inputType": "percent", "value": 1},
         {"enabled": True, "inputType": "rate", "value": 5},
         {"value": 5},
+        {"value": 7},
     ),
     _qos(
         "qoe",
@@ -323,9 +346,11 @@ SECTIONS: Final[list[Section]] = [
         },
         {"voice": LATENCY, "video": LATENCY, "trans": LATENCY},
         {"voice": LATENCY},
+        {"voice": {"latency": {"yellow": 30, "red": 70}}},
     ),
 ]
 IDS: Final = [s.name for s in SECTIONS]
+PARTIAL: Final = [s for s in SECTIONS if s.partial is not None]
 SEGMENT_MARKED: Final = {"bfd", "multicast", "netflow", "syslog", "ecmp"}
 DEAD: Final = {"igmpHostQueryIntervalSeconds", "igmpMaxQueryResponse"}
 
@@ -384,13 +409,13 @@ def test_an_empty_edge_section_is_the_edges_own_at_its_default(
     assert _held(section, _target(section, {})) == _copy(section)
 
 
-@pytest.mark.parametrize("section", SECTIONS, ids=IDS)
+@pytest.mark.parametrize("section", PARTIAL, ids=[s.name for s in PARTIAL])
 def test_a_partial_edge_section_takes_its_left_out_fields_from_the_default(
     section: Section,
 ) -> None:
-    stated: dict[str, Json] = (
-        {"country": "US"} if section.name == "radioSettings" else section.stated
-    )
+    stated = cast("dict[str, Json]", section.partial)
+    assert all(section.profile.get(k) != v for k, v in stated.items())
+    assert all(section.default.get(k) != v for k, v in stated.items())
     written = _held(section, _target(section, stated))
     assert written == _copy(section, **stated)
 
@@ -421,7 +446,169 @@ def test_a_patch_over_an_edge_copy_keeps_its_other_values(section: Section) -> N
 
 
 @pytest.mark.parametrize("name", ["handOffControllers", "handOffGateways"])
-def test_handoff_sections_build_from_field_defaults(name: str) -> None:
+def test_an_empty_handoff_section_is_a_copy_holding_only_its_marker(name: str) -> None:
     section = _seg(name, {}, {"autoSelect": True}, {"autoSelect": True})
     written = _held(section, _target(section, {}))
     assert written == {"override": True}
+
+
+ZSCALER_DEFAULT: Final[dict[str, Json]] = {
+    "override": True,
+    "enabled": False,
+    "vendor": "zscaler",
+    "cloud": "",
+    "provider": {"ref": None, "logicalId": None},
+    "location": {"name": None},
+    "subLocations": [],
+}
+
+
+def _cos(transactional: int, *, ratelimit: bool) -> dict[str, Json]:
+    return {
+        "transactional": {
+            "high": {"value": transactional, "ratelimit": ratelimit},
+            "normal": {"value": 7, "ratelimit": False},
+            "low": {"value": 1, "ratelimit": False},
+        },
+        "realtime": {
+            "high": {"value": 35, "ratelimit": False},
+            "normal": {"value": 15, "ratelimit": False},
+            "low": {"value": 1, "ratelimit": False},
+        },
+        "bulk": {
+            "high": {"value": 15, "ratelimit": False},
+            "normal": {"value": 5, "ratelimit": False},
+            "low": {"value": 1, "ratelimit": False},
+        },
+        "lsInputType": "weight",
+    }
+
+
+BULK: Final[Json] = {
+    "high": {"value": 30, "ratelimit": False},
+    "normal": {"value": 5, "ratelimit": False},
+    "low": {"value": 1, "ratelimit": False},
+}
+
+
+@dataclass(frozen=True)
+class FlagCase:
+    schema: Object
+    scope: Scope
+    stored: Json
+    profile: Json
+    doc: Json
+    expected: Json
+
+
+def _segment(**sections: Json) -> Json:
+    return {"segments": [{"segment": GLOBAL, **sections}]}
+
+
+FLAG_CASES: Final = {
+    "zscaler.config": FlagCase(
+        DS,
+        EDGE,
+        {"zscaler": {"config": {"override": False, "enabled": True, "cloud": "a"}}},
+        {
+            "zscaler": {
+                "config": {"override": True, "enabled": True, "cloud": "profile.net"}
+            }
+        },
+        {"zscaler": {"config": {"override": True, "cloud": "edge.net"}}},
+        {"zscaler": {"config": {**ZSCALER_DEFAULT, "cloud": "edge.net"}}},
+    ),
+    "cosMapping": FlagCase(
+        QOS,
+        QOS_EDGE,
+        _segment(),
+        _segment(cosMapping={**_cos(40, ratelimit=True), "override": False}),
+        _segment(cosMapping={"override": True, "bulk": BULK}),
+        _segment(
+            cosMapping={**_cos(20, ratelimit=False), "bulk": BULK, "override": True}
+        ),
+    ),
+}
+
+
+@pytest.mark.parametrize("name", list(FLAG_CASES))
+def test_a_flag_section_taken_over_starts_from_its_default_and_kept_values(
+    name: str,
+) -> None:
+    case = FLAG_CASES[name]
+    ctx = Context(case.scope, profile=case.profile)
+    assert target(case.schema, case.doc, case.stored, ctx=ctx) == case.expected
+
+
+NTP_PROFILE: Final[Json] = {
+    "ntp": {"override": True, "enabled": True, "servers": [{"server": "a"}]},
+    "ntpServer": {
+        "override": True,
+        "enabled": True,
+        "authentication": "MD5",
+        "keys": [],
+    },
+}
+
+
+def test_taking_over_ntp_gives_ntp_server_its_default() -> None:
+    ctx = Context(EDGE, profile=NTP_PROFILE)
+    written = target(DS, {"ntp": {"enabled": True}}, {}, ctx=ctx)
+    assert is_dict(written)
+    assert written["ntpServer"] == SECTIONS[1].default
+
+
+@pytest.mark.parametrize(
+    ("stored", "profile", "doc", "expected"),
+    [
+        (
+            _segment(css={"override": False, "enabled": False, "sites": []}),
+            _segment(
+                css={
+                    "override": False,
+                    "enabled": True,
+                    "config": {
+                        "encryptionAlgorithm": "none",
+                        "authenticationAlgorithm": "SHA_1",
+                    },
+                }
+            ),
+            _segment(css={"override": True}),
+            _segment(
+                css={
+                    "override": True,
+                    "enabled": True,
+                    "config": {
+                        "encryptionAlgorithm": "none",
+                        "authenticationAlgorithm": "SHA_1",
+                    },
+                    "sites": [],
+                }
+            ),
+        ),
+        (
+            _segment(),
+            _segment(
+                authentication={
+                    "ref": "deviceSettings:authentication",
+                    "override": False,
+                    "sourceInterface": "GE3",
+                }
+            ),
+            _segment(authentication={"override": True}),
+            _segment(
+                authentication={
+                    "ref": "deviceSettings:authentication",
+                    "override": True,
+                    "sourceInterface": "GE3",
+                }
+            ),
+        ),
+    ],
+    ids=["css", "authentication"],
+)
+def test_held_out_sections_still_copy_the_profile(
+    stored: Json, profile: Json, doc: Json, expected: Json
+) -> None:
+    ctx = Context(EDGE, profile=profile)
+    assert target(DS, doc, stored, ctx=ctx) == expected

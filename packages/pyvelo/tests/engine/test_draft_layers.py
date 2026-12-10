@@ -426,7 +426,7 @@ def test_a_held_owned_node_follows_its_renamed_segment() -> None:
         assert effective_of(cos).bulk.high.value == 22
         _ = cos.localize()
         assert cos.is_local
-        assert effective_of(cos).bulk.high.value == 22
+        assert effective_of(cos).bulk.high.value == 15
     voice = Path((FieldStep("segments"), ItemStep("Voice"), FieldStep("cosMapping")))
     assert d.pins() == {EDGE_QOS: (voice,)}
     reads_back(d, EDGE_QOS, QosData[Edge], raw, profile)

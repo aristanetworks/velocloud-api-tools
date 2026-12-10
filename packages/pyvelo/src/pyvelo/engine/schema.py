@@ -132,7 +132,6 @@ from pyvelo.engine.annotations import (
     NewItemId,
     NoDefault,
     OwnOrder,
-    Presence,
     Provides,
     RefersTo,
     RefRow,
@@ -144,7 +143,7 @@ from pyvelo.engine.annotations import (
     SharedAcross,
     declared_default,
 )
-from pyvelo.engine.json import ABSENT, Absent, Value, is_dict
+from pyvelo.engine.json import ABSENT, Value, is_dict
 from pyvelo.engine.order import components
 
 
@@ -968,15 +967,15 @@ def _check_copies_default(
     if (
         layering is None
         or layering.kind != "inheritable"
-        or not isinstance(layering.encoding, Presence | None)
         or (layering.encoding is not None and layering.encoding.profile_base)
         or not isinstance(node, Object)
     ):
         return
-    default = declared_default(found, "profile")
-    if is_dict(default):
+    if is_dict(declared_default(found, "profile")):
         return
-    if isinstance(default, Absent) and not any(f.required for f in node.fields):
+    if any(isinstance(a, NoDefault) for a in found) and not any(
+        f.required for f in node.fields
+    ):
         return
     raise SchemaError(
         f"{where}: an edge copy built from its Default declares no object Default"

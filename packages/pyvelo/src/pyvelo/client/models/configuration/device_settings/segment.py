@@ -1258,7 +1258,8 @@ class DeviceSegment(VcoModel):
         rules.Default({"enabled": False, "rules": [], "rulesV6": []}, ON_PROFILE),
     ] = MISSING
     edge_direct: Annotated[
-        SegmentEdgeDirect | MISSING, Layering("inheritable", rules.Flag("override"))
+        SegmentEdgeDirect | MISSING,
+        Layering("inheritable", rules.Flag("override", profile_base=True)),
     ] = MISSING
     hub_interconnect: Annotated[
         SegmentHubInterconnect | MISSING,
@@ -1267,10 +1268,16 @@ class DeviceSegment(VcoModel):
         rules.Default({"enabled": False}, ON_PROFILE),
     ] = MISSING
     handoff_controllers: Annotated[
-        SegmentHandoffGateways | MISSING, Alias("handOffControllers"), _INHERITS
+        SegmentHandoffGateways | MISSING,
+        Alias("handOffControllers"),
+        _INHERITS,
+        rules.NoDefault(),
     ] = MISSING
     handoff_gateways: Annotated[
-        SegmentHandoffGateways | MISSING, Alias("handOffGateways"), _INHERITS
+        SegmentHandoffGateways | MISSING,
+        Alias("handOffGateways"),
+        _INHERITS,
+        rules.NoDefault(),
     ] = MISSING
     segment: Annotated[
         SegmentMetadata,
@@ -1383,7 +1390,9 @@ class DeviceSegment(VcoModel):
         rules.OnlyOnGlobalSegment(),
         Layering(
             "inheritable",
-            rules.Flag("override", absent_local=True, inherit_removes=True),
+            rules.Flag(
+                "override", absent_local=True, inherit_removes=True, profile_base=True
+            ),
         ),
     ] = MISSING
     nat: SegmentNat | MISSING = MISSING
@@ -1420,5 +1429,7 @@ class DeviceSegment(VcoModel):
     )
     css: Annotated[
         SegmentCss | MISSING,
-        Layering("inheritable", rules.Flag("override", absent_local=True)),
+        Layering(
+            "inheritable", rules.Flag("override", absent_local=True, profile_base=True)
+        ),
     ] = MISSING

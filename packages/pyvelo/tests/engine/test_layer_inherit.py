@@ -136,11 +136,7 @@ def test_an_edge_ntp_server_change_takes_ntp_over_with_it() -> None:
     doc: Json = {"ntpServer": {"enabled": True}}
     _, saved = _read(_ds(), doc, NTP_PROFILE)
     assert is_dict(saved)
-    assert saved["ntp"] == {
-        "enabled": False,
-        "servers": [{"server": "a"}],
-        "override": True,
-    }
+    assert saved["ntp"] == {"override": True, "enabled": False, "servers": []}
     assert saved["ntpServer"] == {
         "override": True,
         "enabled": True,
@@ -907,13 +903,11 @@ def test_an_edge_reads_its_profile_through_its_model_block() -> None:
 VISIBILITY_PROFILE: Final = _ds(lan={"visibility": {"mode": "IP", "override": True}})
 
 
-def test_a_change_takes_an_inherited_lan_visibility_over_from_the_profiles_value() -> (
-    None
-):
+def test_a_change_takes_an_inherited_lan_visibility_over_at_its_default() -> None:
     doc: Json = {"lan": {"visibility": {"override": True}}}
     _, saved = _read(_ds(lan={}), doc, VISIBILITY_PROFILE)
     assert is_dict(saved)
-    assert saved["lan"] == {"visibility": {"mode": "IP", "override": True}}
+    assert saved["lan"] == {"visibility": {"mode": "MAC", "override": True}}
 
 
 @pytest.mark.parametrize("flag", [True, False])

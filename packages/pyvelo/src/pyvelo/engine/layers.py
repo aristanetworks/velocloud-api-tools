@@ -266,7 +266,6 @@ def copies_default(field: Field) -> bool:
     found = _encoding(field)
     return (
         kind(field) == "inheritable"
-        and isinstance(found, Presence)
         and not found.profile_base
         and isinstance(field.node, Object)
     )
@@ -720,7 +719,7 @@ def _with_kept(
     kept: list[Path] | None = None,
     by: Value = ABSENT,
 ) -> Value:
-    """The profile's copy with what the edge's flag keeps laid over it."""
+    """The *profile* copy (or Default) with what the edge's flag keeps laid over it."""
     out = copy_json(profile)
     chosen = variant(place, out) if is_dict(out) else None
     obj = None if chosen is None else chosen.node
@@ -750,7 +749,7 @@ def localize_base(place: Place, edge: Value, profile: Value, scope: Scope) -> Va
     if profile is None:
         return ABSENT
     if field is not None and copies_default(field):
-        profile = ABSENT
+        profile = _display_default(field, scope)
     if not isinstance(profile, Absent):
         return _with_kept(place, edge, strip_owned(place, profile, scope))
     default = ABSENT if field is None else _display_default(field, scope)
@@ -806,7 +805,11 @@ def group_source(
 ) -> Json:
     """The value a member of *group* is made local with when the group becomes local."""
     field = cast("Field", place.field)
-    source = runs_with(field, edge, profile, scope)
+    source = (
+        _display_default(field, scope)
+        if copies_default(field)
+        else runs_with(field, edge, profile, scope)
+    )
     if source is None or isinstance(source, Absent):
         source = _display_default(field, scope)
     if source is None or isinstance(source, Absent):

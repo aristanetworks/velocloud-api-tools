@@ -436,14 +436,17 @@ def _segment(table: Table) -> None:
     table["segment.DeviceSegment", "ospf"] = [Layering("profile_only")]
     table["segment.DeviceSegment", "routes"] = [Layering("edge_only")]
     table["segment.DeviceSegment", "edge_direct"] = [
-        Layering("inheritable", Flag("override"))
+        Layering("inheritable", Flag("override", profile_base=True))
     ]
     table["segment.DeviceSegment", "css"] = [
-        Layering("inheritable", Flag("override", absent_local=True))
+        Layering("inheritable", Flag("override", absent_local=True, profile_base=True))
     ]
     table["segment.DeviceSegment", "authentication"] = [
         Layering(
-            "inheritable", Flag("override", absent_local=True, inherit_removes=True)
+            "inheritable",
+            Flag(
+                "override", absent_local=True, inherit_removes=True, profile_base=True
+            ),
         )
     ]
     table["segment.SegmentAuthentication", "override"] = _selector()
@@ -452,7 +455,7 @@ def _segment(table: Table) -> None:
     ]
     table["segment.SegmentCss", "override"] = [LayerFlag(shown=True, keep=("sites",))]
     for attr in INHERITING_SEGMENT:
-        table["segment.DeviceSegment", attr] = [INHERITS]
+        table["segment.DeviceSegment", attr] = [INHERITS, NoDefault()]
     for attr in ("rules", "dual_rules"):
         table["segment.SegmentNat", attr] = [INHERITS, _default([], ON_PROFILE)]
     for attr, default in SEGMENT_DEFAULTS.items():

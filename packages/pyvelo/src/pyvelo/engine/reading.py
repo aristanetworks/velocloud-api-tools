@@ -3438,9 +3438,9 @@ def _flag_off_alone(named: Field, stmt: Statement) -> bool:
 
 
 def _takes_over(named: Field, stmt: Statement) -> bool:
-    if layers.copies_default(named):
-        return _is_mapping(stmt)
     key = layers.flag_key(named)
+    if key is None and layers.copies_default(named):
+        return _is_mapping(stmt)
     return key is not None and _states_flag(named, stmt, key, true=True)
 
 

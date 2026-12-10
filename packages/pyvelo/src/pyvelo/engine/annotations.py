@@ -157,6 +157,8 @@ class Flag:
     inherit_as: Json | None = None
     absent_local: bool = False
     inherit_removes: bool = False
+    profile_base: bool = False
+    """An edge copy of the section starts from the profile's value, not its Default."""
 
 
 @dataclass(frozen=True, slots=True)
