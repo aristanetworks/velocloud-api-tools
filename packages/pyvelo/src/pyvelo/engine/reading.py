@@ -420,7 +420,7 @@ def step_text(step: Step) -> str:
 def list_result(old: Value, stored: list[Json], result: list[Json]) -> Json:
     if (
         is_list(old)
-        and len(result) == len(stored)
+        and len(result) == len(stored) == len(old)
         and all(a is b for a, b in zip(result, stored, strict=True))
     ):
         return old
@@ -2229,7 +2229,7 @@ class Reader:
             or here.path in self.rebuilds
         ):
             return False
-        return any(not layers.is_marker(f) for f in layers.flag_fields(chosen.node))
+        return bool(layers.flag_fields(chosen.node))
 
     def with_baselines(
         self, place: Place, obj: Object, value: dict[str, Json]

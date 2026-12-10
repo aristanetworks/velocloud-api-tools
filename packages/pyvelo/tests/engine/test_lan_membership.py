@@ -120,9 +120,16 @@ DEFAULT_L2: Final[Json] = {
 }
 
 
-def _taken(name: str, *vlans: int) -> dict[str, Json]:
+def _taken(name: str, *vlans: int, **held: Json) -> dict[str, Json]:
     return _own(
-        name, *vlans, l2=DEFAULT_L2, space="Corporate Network", untaggedVlan="drop"
+        name,
+        *vlans,
+        **{
+            "l2": DEFAULT_L2,
+            "space": "Corporate Network",
+            "untaggedVlan": "drop",
+            **held,
+        },
     )
 
 
@@ -135,7 +142,7 @@ def test_a_port_moved_to_another_vlan_moves_in_the_vlans_lists() -> None:
 
 def test_a_profile_port_taken_over_into_another_vlan_moves_in_the_vlans_lists() -> None:
     saved = _saved(_edge(), {"lan": {"interfaces": [_port("GE2", 2)]}})
-    assert _ports(saved) == [_own("GE2", 2)]
+    assert _ports(saved) == [_taken("GE2", 2)]
     assert _members(saved) == {1: ["GE1"], 2: ["GE2"]}
 
 
@@ -395,7 +402,7 @@ def test_a_disabled_port_is_on_no_vlan_list() -> None:
     saved = _saved(
         stored, {"lan": {"interfaces": [_port("GE2", 2, disabled=True)]}}, profile
     )
-    assert _ports(saved) == [_own("GE2", 2, disabled=True)]
+    assert _ports(saved) == [_taken("GE2", 2, disabled=True)]
     assert _members(saved) == {1: ["GE1"], 2: []}
     assert _disagreeing(saved, profile) == []
 
@@ -521,3 +528,13 @@ def test_a_profile_port_addressed_by_name_is_taken_over() -> None:
     by_vlans = _saved(_edge(), _vlans(Corporate=["GE2"], Guest=["GE1"]))
     assert _ports(saved) == [_taken("GE1", 2)] == _ports(by_vlans)
     assert _members(saved) == {1: ["GE2"], 2: ["GE1"]}
+
+
+def test_a_whole_list_taking_a_profile_port_over_starts_from_its_default() -> None:
+    profile = _profile()
+    profile["lan"]["interfaces"][1]["cwp"] = True
+    doc: Json = {"lan": {"interfaces": [{"name": "GE2", "vlanIds": [2]}]}}
+    reading = read_document(DS, doc, _edge(), ctx=Context(EDGE, profile=profile))
+    (note,) = [n for n in reading.notes if n.rule == "default_replaces_profile"]
+    assert "cwp" in note.names
+    assert _ports(_saved(_edge(), doc, profile)) == [_taken("GE2", 2)]

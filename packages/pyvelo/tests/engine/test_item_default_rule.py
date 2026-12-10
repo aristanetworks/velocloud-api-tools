@@ -146,10 +146,12 @@ def _network_case() -> Case:
 
 
 def _port_case() -> Case:
-    profile = _profile()
+    profile, stored = _profile(), _edge()
     _named(profile["lan"]["interfaces"], "GE1").update(cwp=True)
+    own = _named(profile["lan"]["interfaces"], "GE2")
+    stored["lan"]["interfaces"] = [{**copy.deepcopy(own), "override": True}]
     return Case(
-        _edge(),
+        stored,
         profile,
         {"lan": {"interfaces": {"GE1": {"disabled": True}}}},
         _ports,
@@ -277,3 +279,13 @@ def test_an_item_take_over_without_a_profile_is_refused() -> None:
     with pytest.raises(DocumentError) as raised:
         _reading(_port_case(), ABSENT)
     assert raised.value.rule == "profile_needed"
+
+
+def test_a_port_merge_at_the_profiles_values_beside_an_own_port_takes_it_over() -> None:
+    doc: Json = {"lan": {"interfaces": {"GE1": {"disabled": False}}}}
+    case = replace(_port_case(), doc=doc)
+    rows = _ports(_saved(case))
+    assert _keys(rows, "name") == ["GE2", "GE1"]
+    row = _row(rows, ("name", "GE1"))
+    assert is_dict(row)
+    assert (row["override"], row["cwp"]) == (True, False)
