@@ -18,10 +18,15 @@ from pyvelo.engine.export import named
 from pyvelo.engine.json import ABSENT, Json, Value, is_dict, is_list
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
+from pyvelo.engine.records import RESET_BY_TAKE_OVER
 from pyvelo.engine.schema import schema_of
 from pyvelo.engine.stated import stated
 
-from .document_support import anchors_an_inheriting_copy, follows_item_take_over
+from .document_support import (
+    anchors_an_inheriting_copy,
+    edits_an_entry_a_take_over_resets,
+    follows_item_take_over,
+)
 
 DS: Final = schema_of(DeviceSettingsData)
 EDGE: Final = Scope("edge", "deviceSettings")
@@ -537,3 +542,85 @@ def test_an_anchor_refusal_elsewhere_stays_a_failure() -> None:
     after_sub = DocumentError(sub, "anchor", {"anchor": "1"})
     ctx = Context(EDGE, profile=case.profile)
     assert not anchors_an_inheriting_copy(DS, after_sub, case.stored, ctx)
+
+
+_OPTIONS: Final = [
+    {"option": 6, "value": "8.8.8.8", "type": "ip"},
+    {"option": 15, "value": "example.com", "type": "string"},
+]
+
+
+def _with_options(*, override: bool) -> Case:
+    case = _network_case()
+    _named(case.profile["lan"]["networks"], "Corporate")["dhcp"]["options"] = (
+        copy.deepcopy(_OPTIONS)
+    )
+    mine = _named(case.stored["lan"]["networks"], "Corporate")
+    mine["dhcp"]["options"] = copy.deepcopy(_OPTIONS)
+    if override:
+        mine["override"] = True
+        mine["dhcp"]["override"] = True
+    return case
+
+
+def _options_doc(options: Json) -> Json:
+    return {"lan": {"networks": {"Corporate": {"dhcp": {"options": options}}}}}
+
+
+def _saved_options(case: Case, doc: Json) -> Value:
+    saved = _saved(replace(case, doc=doc))
+    return _held(_row(_networks(saved), ("vlanId", 1)), "dhcp", "options")
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [{"value": "1.1.1.1"}, {"value": "1.1.1.1", "type": "ip"}],
+    ids=["one field", "every required field"],
+)
+@pytest.mark.parametrize("with_profile", [True, False], ids=["profile", "no profile"])
+def test_an_entry_edit_in_a_list_a_take_over_resets_is_refused(
+    edit: Json, *, with_profile: bool
+) -> None:
+    case = _with_options(override=False)
+    profile = case.profile if with_profile else ABSENT
+    ctx = Context(EDGE, profile=profile)
+    with pytest.raises(DocumentError) as raised:
+        read_document(DS, _options_doc({"6": edit}), case.stored, ctx=ctx)
+    assert raised.value.rule == "reset_by_take_over"
+    assert raised.value.data == {"entry": "6", "why": RESET_BY_TAKE_OVER}
+    assert raised.value.path.steps[-3:] == (
+        FieldStep("dhcp"),
+        FieldStep("options"),
+        ItemStep(6),
+    )
+    assert edits_an_entry_a_take_over_resets(DS, raised.value, case.stored, ctx)
+
+
+def test_a_whole_list_statement_in_a_take_over_holds_the_stated_list() -> None:
+    stated_options: Json = [{"option": 6, "value": "1.1.1.1", "type": "ip"}]
+    options = _saved_options(
+        _with_options(override=False), _options_doc(stated_options)
+    )
+    assert options == stated_options
+
+
+def test_an_entry_edit_in_an_own_item_keeps_the_other_entries() -> None:
+    options = _saved_options(
+        _with_options(override=True), _options_doc({"6": {"value": "1.1.1.1"}})
+    )
+    assert options == [{**_OPTIONS[0], "value": "1.1.1.1"}, _OPTIONS[1]]
+
+
+def test_an_entry_edit_refusal_elsewhere_stays_a_failure() -> None:
+    case = _with_options(override=False)
+    ctx = Context(EDGE, profile=case.profile)
+    with pytest.raises(DocumentError) as raised:
+        read_document(DS, _options_doc({"6": {"value": "1"}}), case.stored, ctx=ctx)
+    own = _with_options(override=True)
+    assert not edits_an_entry_a_take_over_resets(DS, raised.value, own.stored, ctx)
+    unheld = DocumentError(
+        Path((*raised.value.path.steps[:-1], ItemStep(42))),
+        "reset_by_take_over",
+        {"entry": "42"},
+    )
+    assert not edits_an_entry_a_take_over_resets(DS, unheld, case.stored, ctx)

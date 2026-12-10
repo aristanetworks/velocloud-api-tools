@@ -68,6 +68,7 @@ type DocumentRule = Literal[
     "membership_disagrees",
     "profile_refreshes",
     "nothing_to_inherit",
+    "reset_by_take_over",
 ]
 
 
@@ -134,6 +135,13 @@ PROFILE_REFRESHES = (
     "the VCO copies the profile's value here into the edge at every profile change, "
     "so an edge value would silently go back to the profile's; change it on the "
     "profile, or leave it out"
+)
+RESET_BY_TAKE_OVER = (
+    "this change takes the item over from its profile, and a taken-over item "
+    "starts from its default, which holds none of this list's entries; an edit of "
+    "one entry would silently be read as a new entry and drop or misread the "
+    "others; state the list whole with every entry it should hold, or take the "
+    "item over first and then edit the list"
 )
 DEFAULT_REPLACES_PROFILE = (
     "taking this section over starts it from its default, so these fields stop "

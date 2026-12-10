@@ -157,6 +157,7 @@ from pyvelo.engine.records import (
     PROFILE_NEEDED,
     PROFILE_NEEDED_TO_OVERRIDE,
     PROFILE_REFRESHES,
+    RESET_BY_TAKE_OVER,
     UNSTATED_WITHOUT_DEFAULT,
     Context,
     DocumentError,
@@ -928,6 +929,9 @@ class Reader:
     operation_lists: set[Path] = field(default_factory=set[Path])
     left: dict[Path, list[Json]] = field(default_factory=dict[Path, list[Json]])
     rebuilds: dict[Path, Json] = field(default_factory=dict[Path, Json])
+    reset_copies: dict[Path, tuple[Value, ...]] = field(
+        default_factory=dict[Path, tuple[Value, ...]]
+    )
     items: ItemNames = NO_ITEMS
     holders: list[tuple[dict[str, Json], "_Given"]] = field(
         default_factory=list[tuple[dict[str, Json], "_Given"]]
@@ -2123,7 +2127,39 @@ class Reader:
         by = layers.with_switches(obj, base, given if is_dict(given) else {}, stated)
         if by != base:
             base = item_copy_base(chosen, old, self.scope, by=by)
-        return self.taken_item(here, body, base, profile)
+        return self.taking_over(
+            here, (old, profile), lambda: self.taken_item(here, body, base, profile)
+        )
+
+    def taking_over(
+        self, here: Place, copies: tuple[Value, ...], read: Callable[[], Json]
+    ) -> Json:
+        """*read*, with the copies of the item a take-over at *here* resets."""
+        before = dict(self.reset_copies)
+        self.reset_copies[here.path] = copies
+        try:
+            return read()
+        finally:
+            self.reset_copies = before
+
+    def reset_entries(self, path: Path) -> list[list[Json]]:
+        """The lists at *path* in the copies of the item a take-over above resets."""
+        for at, copies in self.reset_copies.items():
+            size = len(at.steps)
+            rest = path.steps[size:]
+            if path.steps[:size] != at.steps or not rest:
+                continue
+            if not all(isinstance(step, FieldStep) for step in rest):
+                continue
+            found: list[list[Json]] = []
+            for held in copies:
+                value = held
+                for step in cast("tuple[FieldStep, ...]", rest):
+                    value = value.get(step.wire, ABSENT) if is_dict(value) else ABSENT
+                if is_list(value):
+                    found.append(value)
+            return found
+        return []
 
     def takes_item_over(
         self,
@@ -2224,7 +2260,9 @@ class Reader:
             return self.scalar(here, unparse(given), None)
         if self.takes_profile_item(here, profile):
             base = taken_over_row(here, cast("Json", profile), self.scope)
-            return self.taken_item(here, given, base, profile)
+            return self.taking_over(
+                here, (profile,), lambda: self.taken_item(here, given, base, profile)
+            )
         self.building += whole
         try:
             value = self.plain(here, given, ABSENT, profile)
@@ -2984,7 +3022,13 @@ class _Items:
             self.existing(found.positions[0], statement, unstable=unstable, kept=kept)
         elif self.find(self.added_values(), selector).positions:
             raise DocumentError(where, "duplicate")
-        elif not self.take_over(statement):
+        else:
+            self.unheld(where, statement)
+
+    def unheld(self, where: Path, statement: ItemStatement) -> None:
+        """Read a statement that names no item the list holds."""
+        self.refuse_reset(where, statement)
+        if not self.take_over(statement):
             self.missing(where, statement)
 
     def paired(self, where: Path, statement: ItemStatement) -> Selection:
@@ -3116,6 +3160,18 @@ class _Items:
         else:
             given = Given(where, cast("KeyScalar", selector.key))
         self.add(where, statement, given, selector.text)
+
+    def refuse_reset(self, where: Path, statement: ItemStatement) -> None:
+        """Refuse an edit of an entry only the copies a take-over resets hold."""
+        if statement.op == "add":
+            return
+        found = self.reader.reset_entries(self.here.path)
+        if any(self.find(items, statement.selector).positions for items in found):
+            data: dict[str, Json] = {
+                "entry": statement.selector.text,
+                "why": RESET_BY_TAKE_OVER,
+            }
+            raise DocumentError(where, "reset_by_take_over", data)
 
     def take_over(self, statement: ItemStatement) -> bool:
         """Take over the profile's item a merge names that the edge does not hold."""
@@ -3336,9 +3392,15 @@ class _Items:
             if self.reader.completes(at.path):
                 self.reader.as_stored.update(_key_leaves(self.here, at.path))
             body = _body(entry.statement)
-            value = self.reader.item(at, body, item, prof, within=self.here)
             if entry.slot in self.taken:
+                value = self.reader.taking_over(
+                    at,
+                    (prof,),
+                    lambda: self.reader.item(at, body, item, prof, within=self.here),
+                )
                 self.reader.defaulted_item(at, body, value, prof)
+            else:
+                value = self.reader.item(at, body, item, prof, within=self.here)
         self.reader.refuse_fixed(self.here, at, item, value)
         renamed = key_of(self.here, value, self.scope)
         was = key_of(self.here, item, self.scope)

@@ -340,18 +340,11 @@ def follows_item_take_over(  # noqa: PLR0913 (the trigger and the held values di
     return False
 
 
-def anchors_an_inheriting_copy(
-    root: Object, error: DocumentError, s: Json, ctx: Context
-) -> bool:
-    anchor = error.data.get("anchor")
-    if (
-        error.rule != "anchor"
-        or ctx.scope.layer != "edge"
-        or not isinstance(anchor, str)
-    ):
-        return False
+def _reset_list(
+    root: Object, path: Path, s: Json, ctx: Context
+) -> tuple[Locator, Place, Path] | None:
     before = Locator(root, s, ctx.scope)
-    steps = error.path.steps[:-1]
+    steps = path.steps
     for end in range(len(steps) - 1, 0, -1):
         here = before.place_at(Path(steps[:end]))
         if here is None or here.field is not None or not isinstance(here.node, Object):
@@ -362,17 +355,63 @@ def anchors_an_inheriting_copy(
         if len(dotted.split(".")) != len(inner.steps) or not layers.item_flags_off(
             here.node, old
         ):
-            return False
+            return None
         by = _decided_by(here, before, ctx)
         if dotted.split(".")[0] in _exempt(
             here, before, ctx.scope, by
         ) or not layers.profile_decides(here.node, dotted, by):
-            return False
-        copy = Locator(here.node, item_copy_base(here, old, ctx.scope), ctx.scope)
-        listed, items = copy.place_at(inner), copy.value_at(inner)
-        return not (
-            listed is not None
-            and isinstance(items, list)
-            and selection(listed, items, anchor, ctx.scope).positions
-        )
-    return False
+            return None
+        return before, here, inner
+    return None
+
+
+def _selects(here: Place, item: Value, inner: Path, text: str, scope: Scope) -> bool:
+    if not is_dict(item):
+        return False
+    copy = Locator(cast("Object", here.node), item, scope)
+    listed, items = copy.place_at(inner), copy.value_at(inner)
+    return (
+        listed is not None
+        and isinstance(items, list)
+        and bool(selection(listed, items, text, scope).positions)
+    )
+
+
+def anchors_an_inheriting_copy(
+    root: Object, error: DocumentError, s: Json, ctx: Context
+) -> bool:
+    anchor = error.data.get("anchor")
+    if (
+        error.rule != "anchor"
+        or ctx.scope.layer != "edge"
+        or not isinstance(anchor, str)
+    ):
+        return False
+    found = _reset_list(root, Path(error.path.steps[:-1]), s, ctx)
+    if found is None:
+        return False
+    before, here, inner = found
+    base = item_copy_base(here, before.value_at(here.path), ctx.scope)
+    return not _selects(here, base, inner, anchor, ctx.scope)
+
+
+def edits_an_entry_a_take_over_resets(
+    root: Object, error: DocumentError, s: Json, ctx: Context
+) -> bool:
+    entry = error.data.get("entry")
+    if (
+        error.rule != "reset_by_take_over"
+        or ctx.scope.layer != "edge"
+        or not isinstance(entry, str)
+    ):
+        return False
+    found = _reset_list(root, Path(error.path.steps[:-1]), s, ctx)
+    if found is None:
+        return False
+    before, here, inner = found
+    old = before.value_at(here.path)
+    base = item_copy_base(here, old, ctx.scope)
+    copies = (old, _profile_item(here.path, before, ctx))
+    return not _selects(here, base, inner, entry, ctx.scope) and any(
+        _selects(here, held, inner, entry, ctx.scope) for held in copies
+    )
