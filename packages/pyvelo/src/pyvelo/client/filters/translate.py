@@ -461,6 +461,21 @@ def _sortable(key: SortKey, spec: FilterSpec) -> Field:
     return field_
 
 
+def _vco_sort_name(field_: Field) -> str | None:
+    where = field_.where
+    return field_.sort_name or (where.vco_name if isinstance(where, Server) else None)
+
+
+def wire_sort(attributes: Sequence[str], spec: FilterSpec) -> Sort:
+    """The sort keys of the VCO sort attributes *attributes*, by the spec's fields."""
+    by_name = {
+        name: field_.name
+        for field_ in spec.fields
+        if field_.sort == "server" and (name := _vco_sort_name(field_)) is not None
+    }
+    return [SortKey(field=by_name[a]) for a in attributes if a in by_name]
+
+
 def sort_split(
     sort: Sort | None, spec: FilterSpec
 ) -> tuple[list[tuple[str, SortDir]], SortKeyFn | None, FilterReport]:
@@ -472,10 +487,7 @@ def sort_split(
     keys = [(key, _sortable(key, spec)) for key in sort or ()]
     sent: list[tuple[str, SortDir]] = []
     for key, field_ in keys:
-        where = field_.where
-        vco_name = field_.sort_name or (
-            where.vco_name if isinstance(where, Server) else None
-        )
+        vco_name = _vco_sort_name(field_)
         if (
             len(sent) == spec.max_sort_keys
             or field_.sort != "server"

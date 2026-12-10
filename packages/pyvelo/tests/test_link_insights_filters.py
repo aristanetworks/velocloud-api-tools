@@ -7,6 +7,7 @@ import httpx2
 import pytest
 from pydantic import MISSING, BaseModel
 from pyvelo.client import FilterError
+from pyvelo.client.enums.edge import SortDirection
 from pyvelo.client.enums.monitoring import DegradationDetailsSortAttribute
 from pyvelo.client.filters.spec import (
     Field,
@@ -19,6 +20,7 @@ from pyvelo.client.filters.spec import (
 )
 from pyvelo.client.filters.wire import LINK_INSIGHTS_WIRE
 from pyvelo.client.schemas.monitoring import (
+    DegradationDetailsSortItem,
     GetLinkDegradationDetails,
     GetLinkDegradationSummary,
     GetLinkFlapSummary,
@@ -267,6 +269,32 @@ async def test_details_text_goes_local_when_a_flap_field_is_sorted(
     assert report is not None
     assert report.local == (F.isp.not_contains("ACME"),)
     assert report.sent == ()
+
+
+async def test_details_text_goes_local_when_the_request_sorts_by_flaps(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    recorder = _pages([_row("Acme", 1.0, "STABLE"), _row("other", 2.0, "STABLE")])
+    client = await mock_vco_client(recorder)
+    request = GetLinkDegradationDetails(
+        interval=INTERVAL,
+        sort_by=[
+            DegradationDetailsSortItem(
+                attribute=DegradationDetailsSortAttribute.TOTAL_FLAPS,
+                type_=SortDirection.DESC,
+            )
+        ],
+    )
+
+    paged = client.get_link_degradation_details(request, filters=F.isp.contains("x"))
+    got = await paged.collect(100)
+
+    assert "filters" not in recorder.sent[0]
+    assert recorder.sent[0]["sortBy"] == [{"attribute": "totalFlaps", "type": "DESC"}]
+    assert got.items == []
+    report = paged.filter_report
+    assert report is not None
+    assert report.local == (F.isp.contains("x"),)
 
 
 async def test_details_text_alone_is_sent_to_the_vco(

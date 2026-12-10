@@ -14,7 +14,7 @@ from pyvelo.client.enums.edge import SortDirection
 from pyvelo.client.enums.monitoring import DegradationDetailsSortAttribute
 from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.client.filters.spec import FilterError
-from pyvelo.client.filters.translate import sort_split, split
+from pyvelo.client.filters.translate import sort_split, split, wire_sort
 from pyvelo.client.operations._tagging import EVENTS, PM_HEALTH, PM_QOE, domain_tag
 from pyvelo.client.schemas.link_quality import (
     GetLinkQualityEvents,
@@ -694,7 +694,12 @@ class MonitoringMixin(Protocol):
                 "the other. Pass the whole sort as sort="
             )
         spec = type(request).filterable
-        parts = split(filters, spec, ids, sort=sort)
+        requested = (
+            wire_sort([str(item.attribute) for item in request.sort_by], spec)
+            if request.sort_by is not MISSING
+            else sort
+        )
+        parts = split(filters, spec, ids, sort=requested)
         keys, client_key, sort_report = sort_split(sort, spec)
         update = _applied(request, parts)
         if keys:
