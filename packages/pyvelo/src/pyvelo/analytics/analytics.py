@@ -168,10 +168,10 @@ if typing.TYPE_CHECKING:
     from pyvelo.client.enums.monitoring import DegradationWith
     from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.client.schemas.monitoring import DegradationDetailsSortItem
-    from pyvelo.resolvers.application import ApplicationResolver
-    from pyvelo.resolvers.segment import SegmentResolver
     from pyvelo.core import ApiInterval
     from pyvelo.core.base import ApiFilters
+    from pyvelo.resolvers.application import ApplicationResolver
+    from pyvelo.resolvers.segment import SegmentResolver
 
 
 _LINK_DEFAULT = [

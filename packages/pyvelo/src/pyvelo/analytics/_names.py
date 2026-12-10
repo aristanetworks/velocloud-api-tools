@@ -12,10 +12,10 @@ from pyvelo.analytics._insights_ids import (
     link_id_missing,
     link_missing,
 )
+from pyvelo.core.identity import ApplicationId, SegmentId
 from pyvelo.resolvers.application import ApplicationResolver
 from pyvelo.resolvers.base import ResolutionError, ResolverContext
 from pyvelo.resolvers.segment import SegmentResolver
-from pyvelo.core.identity import ApplicationId, SegmentId
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
