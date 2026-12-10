@@ -100,6 +100,8 @@ class FakeApp:
 class FakeAppResult:
     def __init__(self, applications: list[FakeApp]) -> None:
         self.applications: list[FakeApp] = applications
+        self.application_classes: list[str] = []
+        self.application_to_application_class: dict[str, int] = {}
 
 
 @final
@@ -974,3 +976,21 @@ async def test_a_failed_first_enterprise_wide_load_holds_nothing() -> None:
     assert not resolver.identities()
     with pytest.raises(ResolutionError, match="No link has id 1"):
         _ = resolver.lookup_key(LinkId(1))
+
+
+async def test_application_identity_has_its_category(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    replay = Replay(
+        {"configuration/getApplications": "applications"}, folder="flows_events"
+    )
+    resolver = ApplicationResolver(await mock_vco_client(replay.handler))
+    assert resolver.category_name(20) is None
+    await resolver.load(ResolverContext(enterprise_id=1))
+    identity = resolver.lookup_key(ApplicationId(4094))
+    assert identity.name == "SD-WAN Control"
+    assert identity.category == "SD-WAN"
+    assert resolver.category_name(20) == "SD-WAN"
+    assert resolver.category_name(99) is None
+    assert resolver.category_name(-1) is None
+    assert resolver.unloaded().category_name(20) is None

@@ -1,0 +1,127 @@
+"""Names for the IDs analytics results carry, from pyvelo's resolvers."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+from pyvelo.resolvers.application import ApplicationResolver
+from pyvelo.resolvers.base import ResolutionError, ResolverContext
+from pyvelo.resolvers.segment import SegmentResolver
+from pyvelo.core.identity import ApplicationId, SegmentId
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
+    from pyvelo.analytics._insights_ids import ResolvedIds
+    from pyvelo.client.protocol import VcoClientProtocol
+    from pyvelo.core.identity import (
+        ApplicationIdentity,
+        EdgeIdentity,
+        LinkIdentity,
+        SegmentIdentity,
+    )
+
+
+class Lazy[T]:
+    """A value loaded on the first ``get``, once; a failed load is tried again."""
+
+    def __init__(self, load: Callable[[], Awaitable[T]]) -> None:
+        """Load the value with *load* when it is first asked for."""
+        self._load: Callable[[], Awaitable[T]] = load
+        self._lock: asyncio.Lock = asyncio.Lock()
+        self._value: tuple[T] | None = None
+
+    async def get(self) -> T:
+        """The value, loaded under a lock by the first caller."""
+        if self._value is not None:
+            return self._value[0]
+        async with self._lock:
+            if self._value is None:
+                self._value = (await self._load(),)
+            return self._value[0]
+
+
+async def wanted[T](lazy: Lazy[T], *, want: bool) -> T | None:
+    """The value of *lazy* when *want*, else None without loading it."""
+    return await lazy.get() if want else None
+
+
+async def load_applications(
+    client: VcoClientProtocol, enterprise_id: int | None
+) -> ApplicationResolver:
+    """The enterprise's application catalog, loaded."""
+    resolver = ApplicationResolver(client)
+    await resolver.load(ResolverContext(enterprise_id=enterprise_id))
+    return resolver
+
+
+async def load_segments(
+    client: VcoClientProtocol, enterprise_id: int | None
+) -> SegmentResolver:
+    """The enterprise's network segments, loaded."""
+    resolver = SegmentResolver(client)
+    await resolver.load(ResolverContext(enterprise_id=enterprise_id))
+    return resolver
+
+
+@dataclass(frozen=True)
+class Names:
+    """Loaded resolvers answering by the IDs the VCO reports, collecting warnings."""
+
+    ids: ResolvedIds | None
+    apps: ApplicationResolver | None
+    segments: SegmentResolver | None
+    warnings: list[str] = field(default_factory=list)
+    _warned: set[str] = field(default_factory=set, init=False, repr=False)
+
+    def _warn(self, text: str) -> None:
+        if text not in self._warned:
+            self._warned.add(text)
+            self.warnings.append(text)
+
+    def app(self, app_id: int) -> ApplicationIdentity | None:
+        """The application with *app_id*, else None."""
+        if self.apps is None:
+            return None
+        try:
+            return self.apps.lookup_key(ApplicationId(app_id))
+        except ResolutionError:
+            self._warn(f"app {app_id} not in the application catalog")
+            return None
+
+    def category(self, category_id: int) -> str | None:
+        """The name of application class *category_id*, else None."""
+        if self.apps is None:
+            return None
+        name = self.apps.category_name(category_id)
+        if name is None:
+            self._warn(f"category {category_id} not in the application catalog")
+        return name
+
+    def segment(self, segment_number: int) -> SegmentIdentity | None:
+        """The segment numbered *segment_number* (``data.segmentId``), else None."""
+        if self.segments is None:
+            return None
+        try:
+            return self.segments.lookup_key(SegmentId(segment_number))
+        except ResolutionError:
+            self._warn(f"segment {segment_number} not found")
+            return None
+
+    def edge(self, logical_id: str) -> EdgeIdentity | None:
+        """The edge with *logical_id*, else None."""
+        return None if self.ids is None else self.ids.edge(logical_id)
+
+    def link(self, internal_id: str) -> LinkIdentity | None:
+        """The link with *internal_id*, else None."""
+        return None if self.ids is None else self.ids.link(internal_id)
+
+    def edge_by_id(self, edge_id: int) -> EdgeIdentity | None:
+        """The edge with the numeric *edge_id*, else None."""
+        return None if self.ids is None else self.ids.edge_by_id(edge_id)
+
+    def link_by_id(self, link_id: int) -> LinkIdentity | None:
+        """The link with the numeric *link_id*, else None."""
+        return None if self.ids is None else self.ids.link_by_id(link_id)

@@ -72,6 +72,13 @@ from pyvelo.analytics._link_insights import (
     flap_summary_frame,
     overview_frame,
 )
+from pyvelo.analytics._names import (
+    Lazy,
+    Names,
+    load_applications,
+    load_segments,
+    wanted,
+)
 from pyvelo.analytics._series import (
     denormalize_flat_series,
     denormalize_peer_path_series,
@@ -158,6 +165,8 @@ if typing.TYPE_CHECKING:
     from pyvelo.client.enums.monitoring import DegradationWith
     from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.client.schemas.monitoring import DegradationDetailsSortItem
+    from pyvelo.resolvers.application import ApplicationResolver
+    from pyvelo.resolvers.segment import SegmentResolver
     from pyvelo.core import ApiInterval
     from pyvelo.core.base import ApiFilters
 
@@ -187,10 +196,11 @@ class Analytics:
     """
 
     __slots__: ClassVar[tuple[str, ...]] = (
+        "_apps",
         "_client",
         "_enterprise_id",
-        "_insights_ids",
-        "_insights_lock",
+        "_ids_cache",
+        "_segments",
     )
 
     def __init__(
@@ -203,16 +213,28 @@ class Analytics:
         """
         self._client: VcoClientProtocol = client
         self._enterprise_id: int | None = enterprise_id
-        self._insights_ids: ResolvedIds | None = None
-        self._insights_lock: asyncio.Lock = asyncio.Lock()
+        self._ids_cache: Lazy[ResolvedIds] = Lazy(
+            lambda: load_ids(self._client, self._enterprise_id)
+        )
+        self._apps: Lazy[ApplicationResolver] = Lazy(
+            lambda: load_applications(self._client, self._enterprise_id)
+        )
+        self._segments: Lazy[SegmentResolver] = Lazy(
+            lambda: load_segments(self._client, self._enterprise_id)
+        )
 
     async def _ids(self) -> ResolvedIds:
-        if self._insights_ids is not None:
-            return self._insights_ids
-        async with self._insights_lock:
-            if self._insights_ids is None:
-                self._insights_ids = await load_ids(self._client, self._enterprise_id)
-            return self._insights_ids
+        return await self._ids_cache.get()
+
+    async def _names(
+        self, *, ids: bool = False, apps: bool = False, segments: bool = False
+    ) -> Names:
+        loaded_ids, loaded_apps, loaded_segments = await asyncio.gather(
+            wanted(self._ids_cache, want=ids),
+            wanted(self._apps, want=apps),
+            wanted(self._segments, want=segments),
+        )
+        return Names(ids=loaded_ids, apps=loaded_apps, segments=loaded_segments)
 
     # -----------------------------------------------------------------------
     # Group 1: Edge Flow (14 methods → 2)
