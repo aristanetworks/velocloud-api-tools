@@ -39,6 +39,7 @@ from pyvelo.engine.schema import (
     schema_of,
     section_flag,
 )
+from pyvelo.engine.segment_ids import entry_segment
 from pyvelo.engine.segments import template_entry
 from pyvelo.engine.validate import Sets, provided
 from segment_helpers import firewall_entry, qos_entry
@@ -372,19 +373,13 @@ def _numbers(held: Json) -> list[Area]:
     ]
 
 
-def _segment_number(entry: Json) -> int | None:
-    segment = entry.get("segment") if is_dict(entry) else None
-    number = segment.get("segmentId") if is_dict(segment) else None
-    return number if type(number) is int else None
-
-
 def _planned(profile: Raw) -> bool:
     segments = profile.get("segments")
     lan = profile.get("lan")
     networks = lan.get("networks", []) if is_dict(lan) else None
     if not is_list(segments) or not is_list(networks):
         return False
-    numbers = [_segment_number(e) for e in segments]
+    numbers = [entry_segment(e) for e in segments]
     return (
         0 in numbers
         and None not in numbers
@@ -1220,13 +1215,28 @@ def typical_document(
     ui_share: float = 0.0,
     profile: Value = ABSENT,
 ) -> Json | None:
-    if root.cls is not DS.cls or not chance(rng, TYPICAL):
+    if root.cls is not DS.cls:
         return None
-    chosen = rng.choice(LAYERS) if layer is None else layer
-    families = _profile_families(profile) if chosen == "edge" else []
+    paired = layer == "edge" and is_dict(profile) and _planned(profile)
+    if not paired and not chance(rng, TYPICAL):
+        return None
+    return _typical(
+        rng, rng.choice(LAYERS) if layer is None else layer, ui_share, profile
+    )
+
+
+def typical_profile(root: Object, rng: Chooser, ui_share: float) -> Json | None:
+    """A drawn-shape device settings profile, or None for another module."""
+    if root.cls is not DS.cls:
+        return None
+    return _typical(rng, "profile", ui_share, ABSENT)
+
+
+def _typical(rng: Chooser, layer: Layer, ui_share: float, profile: Value) -> Json:
+    families = _profile_families(profile) if layer == "edge" else []
     return ds_typical(
         rng,
-        chosen,
+        layer,
         rng.choice(families or sorted(FAMILIES)),
         rng.randrange(0, 3),
         profile=None if isinstance(profile, Absent) else profile,

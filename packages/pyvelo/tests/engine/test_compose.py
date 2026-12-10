@@ -71,6 +71,7 @@ from .strategies import (
     expected_refusal,
     fills_its_layer_defaults,
     follows_section_transition,
+    paired_profiles,
     patches,
     reachable_edits,
     strip_secrets,
@@ -697,7 +698,7 @@ def _start(draw: st.DrawFn) -> tuple[Object, Scope, Json, Value]:
     root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
     profile: Value = ABSENT
     if layer == "edge" and draw(st.booleans()):
-        profile = strip_secrets(root, draw(documents(root, "profile")))
+        profile = draw(paired_profiles(root))
     s = strip_secrets(root, draw(documents(root, layer, profile=profile)))
     return root, scope, s, profile
 
@@ -1120,7 +1121,7 @@ type Pair = tuple[Object, Context, Json, tuple[Json, ...]]
 def _choice_pairs(draw: st.DrawFn, count: int) -> Case:
     profile: Value = ABSENT
     if draw(st.booleans()):
-        profile = strip_secrets(QOS, draw(documents(QOS, "profile")))
+        profile = draw(paired_profiles(QOS))
     scope, s, docs = draw(choice_documents(count, profile=profile))
     return QOS, scope, s, docs, profile if scope.layer == "edge" else ABSENT
 

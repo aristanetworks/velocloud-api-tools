@@ -137,6 +137,7 @@ from .ds_typical import (
     stored_sections,
     typical_document,
     typical_parts,
+    typical_profile,
     ui_shaped,
 )
 from .generate import generate, opaque
@@ -167,6 +168,7 @@ __all__ = [
     "key_scalars",
     "object_cases",
     "opaque_json",
+    "paired_profiles",
     "patches",
     "paths",
     "raw_and_edits",
@@ -424,6 +426,21 @@ def documents(
 ) -> st.SearchStrategy[Json]:
     return st.randoms(use_true_random=False).map(
         lambda rng: drawn(root, rng, layer=layer, profile=profile)
+    )
+
+
+def _paired_profile(root: Object, rng: Chooser) -> Json:
+    found = typical_profile(root, rng, UI_SHARE)
+    if found is None:
+        return drawn(root, rng, layer="profile")
+    shaped = stored_sections(root, ui_shaped(root, found, "profile"), "profile")
+    return own_layer(root, shaped, "profile")
+
+
+def paired_profiles(root: Object) -> st.SearchStrategy[Json]:
+    """Profiles an edge is made from: device settings always take the drawn shape."""
+    return st.randoms(use_true_random=False).map(
+        lambda rng: strip_secrets(root, _paired_profile(root, rng))
     )
 
 
@@ -1655,7 +1672,7 @@ def _profile_segments(stored: Json, profile: Value) -> Json:
             continue
         taken.add(number)
         names.add(segment.get("name"))
-        entries.append(ui_segment_entry("QOS", segment))
+        entries.append(ui_segment_entry("QOS", segment, layer="edge"))
     return stored
 
 

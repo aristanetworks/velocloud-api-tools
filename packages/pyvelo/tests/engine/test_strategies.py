@@ -63,6 +63,7 @@ from .strategies import (
     edited,
     expected_refusal,
     opaque_json,
+    paired_profiles,
     reachable,
     values,
 )
@@ -876,3 +877,13 @@ def test_an_edge_drawn_from_a_raw_profile_does_not_raise() -> None:
         profile = ui_shaped(DEVICE, generate(DEVICE, rng, extras=True), "profile")
         _ = typical_document(DEVICE, rng, "edge", 0.5, profile)
         _ = drawn(DEVICE, rng, layer="edge", profile=profile)
+
+
+@settings(max_examples=300, deadline=None)
+@given(data=st.data())
+def test_every_edge_drawn_from_a_paired_profile_holds_its_segments(
+    data: st.DataObject,
+) -> None:
+    profile = data.draw(paired_profiles(DEVICE))
+    edge = data.draw(documents(DEVICE, "edge", profile=profile))
+    assert _segment_ids(edge) <= _segment_ids(profile)

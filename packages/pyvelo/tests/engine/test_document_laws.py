@@ -96,6 +96,7 @@ from .strategies import (
     fields_at,
     fills_its_layer_defaults,
     follows_section_transition,
+    paired_profiles,
     patches,
     reachable_edits,
     strip_secrets,
@@ -125,7 +126,7 @@ def _context(
 ) -> Context:
     profile: Value = ABSENT
     if scope.layer == "edge" and (profiled or draw(st.booleans())):
-        profile = strip_secrets(root, draw(documents(root, "profile")))
+        profile = draw(paired_profiles(root))
         event("edge with a profile")
     return Context(scope, profile=profile, names=LOOKUP)
 
