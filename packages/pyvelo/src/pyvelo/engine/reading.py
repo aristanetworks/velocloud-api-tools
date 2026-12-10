@@ -3028,7 +3028,7 @@ class _Items:
     def unheld(self, where: Path, statement: ItemStatement) -> None:
         """Read a statement that names no item the list holds."""
         self.refuse_reset(where, statement)
-        if not self.take_over(statement):
+        if not self.take_over(statement) and not self.deletes_a_reset_entry(statement):
             self.missing(where, statement)
 
     def paired(self, where: Path, statement: ItemStatement) -> Selection:
@@ -3177,6 +3177,14 @@ class _Items:
                 "why": RESET_BY_TAKE_OVER,
             }
             raise DocumentError(where, "reset_by_take_over", data)
+
+    def deletes_a_reset_entry(self, statement: ItemStatement) -> bool:
+        """Whether a delete names an entry the take-over already resets away."""
+        return statement.op == "delete" and any(
+            self.find([item], statement.selector).positions
+            for items in self.reader.reset_entries(self.here.path)
+            for item in items
+        )
 
     def dropped(self, item: Json) -> bool:
         key = key_of(self.here, item, self.scope)

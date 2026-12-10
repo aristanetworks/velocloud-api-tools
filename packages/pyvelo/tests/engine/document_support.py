@@ -364,7 +364,7 @@ def follows_item_take_over(  # noqa: PLR0913 (the trigger and the held values di
         return False
     path, value = _moved_to(edit, after)
     steps = path.steps
-    for end in range(1, len(steps) + 1):
+    for end in range(len(steps), 0, -1):
         here = _taken_over(Path(steps[:end]), before, after)
         if here is None:
             continue

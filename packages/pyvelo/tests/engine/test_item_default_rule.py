@@ -730,6 +730,19 @@ def test_deleting_the_only_entry_of_a_list_a_take_over_resets_reads_as_stated() 
     )
     assert cast("Row", row)["override"] is True
     assert cast("Row", row)["radiusAuthentication"]["macBypass"] == []
+    stored = _with_mac_bypass(override=False)
+    doc: Json = {
+        "routedInterfaces": {
+            "GE3": {
+                "radiusAuthentication": {
+                    "macBypass": {"00:00:00:00:00:01": {"_op": "delete"}}
+                }
+            }
+        }
+    }
+    ctx = Context(EDGE, profile=_routed_case().profile)
+    reading = read_document(DS, doc, stored, ctx=ctx)
+    assert "nothing_to_delete" not in {n.rule for n in reading.notes}
 
 
 def test_deleting_one_entry_that_drops_the_others_is_refused() -> None:
@@ -747,3 +760,35 @@ def test_deleting_one_entry_that_drops_the_others_is_refused() -> None:
     assert states_an_entry_a_take_over_resets(DS, raised.value, stored, ctx, doc)
     alone = _with_mac_bypass(override=False)
     assert not states_an_entry_a_take_over_resets(DS, raised.value, alone, ctx, doc)
+
+
+@pytest.mark.parametrize("with_profile", [True, False], ids=["profile", "no profile"])
+def test_a_subinterface_taken_over_inside_a_taken_over_parent_is_excused(
+    *, with_profile: bool
+) -> None:
+    case = _sub_case()
+    doc: Json = {
+        "routedInterfaces": {
+            "GE3": {"advertise": True, "subinterfaces": {"1": {"advertise": True}}}
+        }
+    }
+    ctx = Context(EDGE, profile=case.profile if with_profile else ABSENT)
+    reading = read_document(DS, doc, case.stored, ctx=ctx)
+    edits = plan_edits(DS, case.stored, reading, EDGE)
+    trusted = Path(
+        (
+            FieldStep("routedInterfaces"),
+            ItemStep("GE3"),
+            FieldStep("subinterfaces"),
+            ItemStep(1),
+            FieldStep("trusted"),
+        )
+    )
+    assert any(e.path == trusted for e in edits)
+    before = Locator(DS, case.stored, EDGE)
+    after = Locator(DS, reading.value, EDGE)
+    said = stated(DS, doc, case.stored, EDGE)
+    assert all(
+        follows_item_take_over(e, before, after, ctx, said=said, held=said)
+        for e in said.unheld(edits)
+    )
