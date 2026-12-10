@@ -24,7 +24,9 @@ SERIES = [{"metric": "bytesRx", "start_time": 0, "tick_interval": 300000, "data"
 
 @pytest.fixture
 def interval() -> ApiInterval:
-    return ApiInterval(start=datetime(2026, 1, 1, tzinfo=UTC))
+    return ApiInterval(
+        start=datetime(2026, 1, 1, tzinfo=UTC), end=datetime(2026, 1, 2, tzinfo=UTC)
+    )
 
 
 def test_last_synthetic_row_dropped() -> None:
@@ -88,11 +90,15 @@ class DestTestClient:
 async def test_flow_metrics_drop_synthetic_last_row(interval: ApiInterval) -> None:
     analytics = Analytics(cast("VcoClientProtocol", cast("object", DestTestClient())))
     frame = await analytics.get_edge_flow_metrics(2, interval, FlowGroupBy.DEST_DOMAIN)
-    assert frame.to_polars()["name"].to_list() == ["x.example"]
+    assert frame.to_polars()["dest_domain"].to_list() == ["x.example"]
+    assert frame.meta is not None
+    assert frame.meta.others == {"count": 14, "bytes_rx": 9}
 
 
 @pytest.mark.anyio
 async def test_flow_series_drop_last_other(interval: ApiInterval) -> None:
     analytics = Analytics(cast("VcoClientProtocol", cast("object", DestTestClient())))
     frame = await analytics.get_edge_flow_series(2, interval, FlowGroupBy.DEST_DOMAIN)
-    assert set(frame.to_polars()["name"]) == {"x.example"}
+    assert set(frame.to_polars()["dest_domain"]) == {"x.example"}
+    assert frame.meta is not None
+    assert frame.meta.others is None

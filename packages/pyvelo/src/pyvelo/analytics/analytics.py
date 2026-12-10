@@ -31,10 +31,12 @@ from pyvelo.analytics._firewall import (
     get_enterprise_firewall_metrics as _ent_fw_metrics,
 )
 from pyvelo.analytics._flow import (
-    get_edge_flow_metrics as _flow_metrics,
-)
-from pyvelo.analytics._flow import (
-    get_edge_flow_series as _flow_series,
+    FLOW_NAMES,
+    FlowContext,
+    edge_flow_series_frame,
+    edge_flow_totals_frame,
+    read_edge_flow_metrics,
+    read_edge_flow_series,
 )
 from pyvelo.analytics._health import (
     get_edge_health_metrics as _health_metrics,
@@ -84,8 +86,9 @@ from pyvelo.analytics._series import (
     denormalize_peer_path_series,
     denormalize_timeseries,
 )
+from pyvelo.analytics._time import align_interval
 from pyvelo.analytics.frame import MetricFrame
-from pyvelo.analytics.meta import Source, source_params
+from pyvelo.analytics.meta import Source, Vantage, source_params
 from pyvelo.client.enums.edge import ActivationState, GetEdgesWith
 from pyvelo.client.enums.event import EventSeverity, EventType
 from pyvelo.client.enums.link_quality import QualityState, TrafficType
@@ -240,7 +243,22 @@ class Analytics:
     # Group 1: Edge Flow (14 methods → 2)
     # -----------------------------------------------------------------------
 
-    async def get_edge_flow_metrics(  # noqa: PLR0913 (existing: split it when it next changes)
+    def _flow_context(
+        self, method: str, edge_id: int, interval: ApiInterval, **params: object
+    ) -> FlowContext:
+        source = Source(
+            method=method,
+            params=source_params(edge_id=edge_id, interval=interval, **params),
+        )
+        return FlowContext(
+            enterprise_id=self._enterprise_id,
+            edge_id=edge_id,
+            interval=align_interval(interval),
+            source=source,
+            vantage=Vantage(entity="edge", id=edge_id),
+        )
+
+    async def get_edge_flow_metrics(  # noqa: PLR0913 (one argument per VCO request field)
         self,
         edge_id: int,
         interval: ApiInterval,
@@ -254,17 +272,28 @@ class Analytics:
     ) -> MetricFrame:
         """An edge's flow totals over *interval*, one row per group of *group_by*.
 
+        *interval* needs an end; it is widened to whole 5 minutes, the VCO's rollups.
         *filter_values* narrows the groups to those named: applications, devices,
         categories, destinations or segments, by the grouping. The VCO's last "other"
-        entry, which totals the groups past *limit*, is dropped; an empty VCO result
-        gives an empty frame. The columns are *metrics*, else every metric of the
-        grouping. With APP_LINK the VCO takes no *limit*, *sort* or
-        *filter_values*; they are refused.
+        entry, which totals the groups past *limit*, goes to ``meta.others``. The
+        measures are *metrics*, else every flow metric. With APP_LINK a row is a link,
+        and the VCO takes no *limit*, *sort* or *filter_values*; they are refused.
         """
-        return await _flow_metrics(
-            self._client,
+        ctx = self._flow_context(
+            "get_edge_flow_metrics",
             edge_id,
             interval,
+            group_by=group_by,
+            limit=limit,
+            sort=sort,
+            metrics=metrics,
+            filter_values=filter_values,
+            filters=filters,
+        )
+        items = await read_edge_flow_metrics(
+            self._client,
+            edge_id,
+            ctx.interval,
             group_by,
             enterprise_id=self._enterprise_id,
             limit=limit,
@@ -273,8 +302,10 @@ class Analytics:
             filter_values=filter_values,
             filters=filters,
         )
+        names = await self._names(**FLOW_NAMES.get(group_by, {}))
+        return edge_flow_totals_frame(items, group_by, metrics, ctx=ctx, names=names)
 
-    async def get_edge_flow_series(  # noqa: PLR0913 (existing: split it when it next changes)
+    async def get_edge_flow_series(  # noqa: PLR0913 (one argument per VCO request field)
         self,
         edge_id: int,
         interval: ApiInterval,
@@ -289,15 +320,30 @@ class Analytics:
     ) -> MetricFrame:
         """An edge's flow series, one row per group of *group_by* and sample.
 
-        *filter_values* narrows the groups as in ``get_edge_flow_metrics``. The VCO
-        ignores *limit* for applications, devices and destinations, *metrics* for
-        destinations, and *limit*, *sort* and *max_samples* for APP_LINK; those are
-        refused. The VCO's last "other" entry, the groups past its top ten, is dropped.
+        *interval* needs an end; it is widened to whole 5 minutes. A sample is a
+        whole number of 5-minute rollups, and there are at most *max_samples*
+        (default 1024) of them. *filter_values* narrows the groups as in
+        ``get_edge_flow_metrics``. The VCO ignores *limit* for applications, devices
+        and destinations, *metrics* for destinations, and *limit*, *sort* and
+        *max_samples* for APP_LINK; those are refused. The VCO's last "other" entry
+        is dropped.
         """
-        return await _flow_series(
-            self._client,
+        ctx = self._flow_context(
+            "get_edge_flow_series",
             edge_id,
             interval,
+            group_by=group_by,
+            max_samples=max_samples,
+            limit=limit,
+            sort=sort,
+            metrics=metrics,
+            filter_values=filter_values,
+            filters=filters,
+        )
+        items, steps = await read_edge_flow_series(
+            self._client,
+            edge_id,
+            ctx.interval,
             group_by,
             enterprise_id=self._enterprise_id,
             max_samples=max_samples,
@@ -306,6 +352,10 @@ class Analytics:
             metrics=metrics,
             filter_values=filter_values,
             filters=filters,
+        )
+        names = await self._names(**FLOW_NAMES.get(group_by, {}))
+        return edge_flow_series_frame(
+            items, group_by, metrics, ctx=ctx, names=names, expected_steps=steps
         )
 
     # -----------------------------------------------------------------------

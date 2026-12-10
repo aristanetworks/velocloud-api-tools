@@ -42,18 +42,25 @@ def get_field(obj: VcoModel | dict[str, Any], field: str) -> Any:
     return value_or(getattr(obj, field, None), None)
 
 
+def split_synthetic_other[T: VcoModel | dict[str, Any]](
+    items: Sequence[T], measures: Sequence[str]
+) -> tuple[Sequence[T], T | None]:
+    """The items without the VCO's synthetic last "other" entry, and that entry."""
+    if not items:
+        return items, None
+    last = items[-1]
+    if get_field(last, "name") != "other":
+        return items, None
+    if any(get_field(last, m) is not None for m in measures):
+        return items, None
+    return items[:-1], last
+
+
 def without_synthetic_other[T: VcoModel | dict[str, Any]](
     items: Sequence[T], measures: Sequence[str]
 ) -> Sequence[T]:
     """Drop the VCO's synthetic last "other" entry: no value in any of *measures*."""
-    if not items:
-        return items
-    last = items[-1]
-    if get_field(last, "name") != "other":
-        return items
-    if any(get_field(last, m) is not None for m in measures):
-        return items
-    return items[:-1]
+    return split_synthetic_other(items, measures)[0]
 
 
 def items_to_frame(

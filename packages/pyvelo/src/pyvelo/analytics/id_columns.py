@@ -26,6 +26,7 @@ SEGMENT_ID: Final = _id("segment_id", "The segment's VCO ID.")
 APP_ID: Final = _id("app_id", "The application's VCO ID.")
 EVENT_ID: Final = _id("event_id", "The event's VCO ID.")
 PEER_ID: Final = _id("peer_id", "The path peer's VCO ID (an edge or a gateway).")
+APP_CATEGORY_ID: Final = _id("app_category_id", "The application category's VCO ID.")
 
 ENTERPRISE_NAME: Final = _label("enterprise_name", "The enterprise's name.")
 EDGE_NAME: Final = _label("edge_name", "The edge's name.")
@@ -45,6 +46,22 @@ APP_CATEGORY: Final = _label("app_category", "The application's category.")
 PEER_TYPE: Final = _label("peer_type", "The path peer's kind: edge or gateway.")
 PEER_NAME: Final = _label("peer_name", "The path peer's name.")
 PEER_LOGICAL_ID: Final = _label("peer_logical_id", "The path peer's logical ID.")
+SOURCE_IP: Final = _label("source_ip", "The source device's IP address.")
+SOURCE_MAC: Final = _label("source_mac", "The source device's MAC address.")
+DEST_IP: Final = _label("dest_ip", "The destination's IP address.")
+DEST_FQDN: Final = _label("dest_fqdn", "The destination's FQDN, else its IP address.")
+DEST_DOMAIN: Final = _label(
+    "dest_domain", "The destination's domain, else its IP address."
+)
+DEST_PORT: Final = Col(
+    ColumnMeta(
+        name="dest_port",
+        role="dimension",
+        agg="none",
+        description="The destination port.",
+    ),
+    pl.Int64,
+)
 
 ENTITY_KEYS: Final[Mapping[str, tuple[str, ...]]] = {
     "enterprise": ("enterprise_id",),
@@ -54,5 +71,11 @@ ENTITY_KEYS: Final[Mapping[str, tuple[str, ...]]] = {
     "segment": ("enterprise_id", "segment_id"),
     "app": ("enterprise_id", "edge_id", "app_id"),
     "isp": ("enterprise_id", "isp"),
+    "app_category": ("enterprise_id", "app_category_id"),
+    "source_ip": ("enterprise_id", "source_ip"),
+    "dest_ip": ("enterprise_id", "dest_ip"),
+    "dest_fqdn": ("enterprise_id", "dest_fqdn"),
+    "dest_domain": ("enterprise_id", "dest_domain"),
+    "dest_port": ("enterprise_id", "dest_port"),
     "event": ("event_id",),
 }

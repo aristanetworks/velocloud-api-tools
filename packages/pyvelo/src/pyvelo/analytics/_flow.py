@@ -1,14 +1,29 @@
+"""Edge flow totals and series: the VCO requests and the frames built from them."""
+
 from __future__ import annotations
 
-from collections.abc import Sequence
-from typing import TYPE_CHECKING, Any
+import math
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Final
 
 from pydantic import MISSING
 
-from pyvelo.analytics._helpers import metric_columns, without_synthetic_other
-from pyvelo.analytics._series import denormalize_timeseries
+from pyvelo.analytics._flow_columns import (
+    EDGE_GROUPS,
+    EDGE_SERIES_GROUPS,
+    MEASURES,
+    TS,
+)
+from pyvelo.analytics._helpers import (
+    camel_to_snake,
+    metric_columns,
+    split_synthetic_other,
+)
+from pyvelo.analytics._link_insights import INTERVAL_AS_REQUESTED
+from pyvelo.analytics._time import INTERVAL_ALIGNED, IRREGULAR, Grid, bucket_steps
+from pyvelo.analytics.columns import declared_frame
 from pyvelo.analytics.enums import FlowGroupBy, FlowMetric
-from pyvelo.analytics.frame import MetricFrame
+from pyvelo.analytics.id_columns import EDGE_ID, ENTERPRISE_ID
 from pyvelo.client.enums.metrics import (
     AppLinkMetric,
     AppMetric,
@@ -20,12 +35,6 @@ from pyvelo.client.enums.metrics import (
 )
 from pyvelo.client.exceptions import VcoEmptyResultError
 from pyvelo.client.schemas.metrics import (
-    EdgeAppLinkMetricsItem,
-    EdgeAppMetricsItem,
-    EdgeCategoryMetricsItem,
-    EdgeDestMetricsItem,
-    EdgeDeviceMetricsItem,
-    EdgeSegmentMetricsItem,
     EnterpriseFlowMetricsFilter,
     GetEdgeAppLinkMetrics,
     GetEdgeAppLinkSeries,
@@ -42,21 +51,18 @@ from pyvelo.client.schemas.metrics import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
     from enum import StrEnum
 
+    from pyvelo.analytics._flow_columns import FlowGroup
+    from pyvelo.analytics._names import Names
+    from pyvelo.analytics._time import AlignedInterval
+    from pyvelo.analytics.columns import Col
+    from pyvelo.analytics.frame import MetricFrame
+    from pyvelo.analytics.meta import Source, Vantage
     from pyvelo.client.protocol import VcoClientProtocol
-    from pyvelo.core import ApiInterval
 
-type _FlowMetricsItems = (
-    Sequence[EdgeAppMetricsItem]
-    | Sequence[EdgeDeviceMetricsItem]
-    | Sequence[EdgeCategoryMetricsItem]
-    | Sequence[EdgeDestMetricsItem]
-    | Sequence[EdgeSegmentMetricsItem]
-    | Sequence[EdgeAppLinkMetricsItem]
-)
-
-_METRIC_ENUM_MAP: dict[FlowGroupBy, type[StrEnum]] = {
+_METRIC_ENUM_MAP: Final[Mapping[FlowGroupBy, type[StrEnum]]] = {
     FlowGroupBy.APP: AppMetric,
     FlowGroupBy.SOURCE: DeviceMetric,
     FlowGroupBy.CATEGORY: CategoryMetric,
@@ -67,11 +73,33 @@ _METRIC_ENUM_MAP: dict[FlowGroupBy, type[StrEnum]] = {
     FlowGroupBy.APP_LINK: AppLinkMetric,
 }
 
-_DEST_ATTR_MAP: dict[FlowGroupBy, DestAttribute] = {
+_DEST_ATTR_MAP: Final[Mapping[FlowGroupBy, DestAttribute]] = {
     FlowGroupBy.DEST_IP: DestAttribute.DEST_IP,
     FlowGroupBy.DEST_FQDN: DestAttribute.DEST_FQDN,
     FlowGroupBy.DEST_DOMAIN: DestAttribute.DEST_DOMAIN,
 }
+
+FLOW_NAMES: Final[Mapping[FlowGroupBy, Mapping[str, bool]]] = {
+    FlowGroupBy.APP: {"apps": True},
+    FlowGroupBy.CATEGORY: {"apps": True},
+    FlowGroupBy.SEGMENT: {"segments": True},
+    FlowGroupBy.APP_LINK: {"ids": True},
+}
+
+
+_RANKING: Final = frozenset({"edge_id", "limit", "sort"})
+_SAMPLING: Final = frozenset({"metrics", "max_samples"})
+
+
+@dataclass(frozen=True)
+class FlowContext:
+    """The request an edge flow frame answers."""
+
+    enterprise_id: int | None
+    edge_id: int | None
+    interval: AlignedInterval
+    source: Source
+    vantage: Vantage | None
 
 
 def _convert_metrics(
@@ -84,35 +112,10 @@ def _convert_metrics(
     return [enum_cls(m.value) for m in metrics]
 
 
-def _flow_columns(group_by: FlowGroupBy, metrics: list[FlowMetric] | None) -> list[str]:
-    converted = _convert_metrics(group_by, metrics)
-    return [
-        "name",
-        *metric_columns(
-            _METRIC_ENUM_MAP[group_by] if converted is MISSING else converted
-        ),
-    ]
-
-
-def _series_columns(
-    group_by: FlowGroupBy, metrics: list[FlowMetric] | None
-) -> list[str]:
-    return ["timestamp", *_flow_columns(group_by, metrics)]
-
-
-def _series_frame(items: Sequence[Any], columns: list[str]) -> MetricFrame:
-    frame = denormalize_timeseries(list(items), "name", drop_synthetic_other=True)
-    return frame if len(frame) else MetricFrame(columns=columns, rows=[])
-
-
-def _convert_sort(
-    group_by: FlowGroupBy,
-    sort: FlowMetric | None,
-) -> Any:
+def _convert_sort(group_by: FlowGroupBy, sort: FlowMetric | None) -> Any:
     if sort is None:
         return MISSING
-    enum_cls = _METRIC_ENUM_MAP[group_by]
-    return enum_cls(sort.value)
+    return _METRIC_ENUM_MAP[group_by](sort.value)
 
 
 def _refuse_ignored(group_by: FlowGroupBy, ignored: dict[str, object]) -> None:
@@ -125,10 +128,66 @@ def _refuse_ignored(group_by: FlowGroupBy, ignored: dict[str, object]) -> None:
             )
 
 
-async def get_edge_flow_metrics(  # noqa: PLR0913 (existing: split it when it next changes)
+def measure_columns(metrics: Sequence[FlowMetric] | None) -> list[Col]:
+    """The measure columns of *metrics*, in order, else of every flow metric."""
+    return [MEASURES[name] for name in metric_columns(metrics or list(FlowMetric))]
+
+
+def _given[T](value: T | None) -> T | MISSING:
+    return MISSING if value is None else value
+
+
+def _values[T](
+    filter_values: list[str | int] | None, convert: type[T]
+) -> list[T] | MISSING:
+    return [convert(v) for v in filter_values] if filter_values else MISSING  # pyright: ignore[reportCallIssue]  # str and int both take a str or an int
+
+
+async def _totals_items(
+    client: VcoClientProtocol,
+    group_by: FlowGroupBy,
+    ranked: dict[str, Any],
+    filter_values: list[str | int] | None,
+) -> Sequence[Any]:
+    match group_by:
+        case FlowGroupBy.APP:
+            items = await client.get_edge_app_metrics(
+                GetEdgeAppMetrics(**ranked, applications=_values(filter_values, str))
+            )
+        case FlowGroupBy.SOURCE:
+            items = await client.get_edge_device_metrics(
+                GetEdgeDeviceMetrics(**ranked, devices=_values(filter_values, str))
+            )
+        case FlowGroupBy.CATEGORY:
+            items = await client.get_edge_category_metrics(
+                GetEdgeCategoryMetrics(**ranked, categories=_values(filter_values, int))
+            )
+        case FlowGroupBy.DEST_IP | FlowGroupBy.DEST_FQDN | FlowGroupBy.DEST_DOMAIN:
+            items = await client.get_edge_dest_metrics(
+                GetEdgeDestMetrics(
+                    **ranked,
+                    destinations=_values(filter_values, str),
+                    attribute=_DEST_ATTR_MAP[group_by],
+                )
+            )
+        case FlowGroupBy.SEGMENT:
+            items = await client.get_edge_segment_metrics(
+                GetEdgeSegmentMetrics(**ranked, segments=_values(filter_values, int))
+            )
+        case FlowGroupBy.APP_LINK:
+            fields = {k: v for k, v in ranked.items() if k not in _RANKING}
+            items = await client.get_edge_app_link_metrics(
+                GetEdgeAppLinkMetrics(**fields, id_=ranked["edge_id"])
+            )
+        case _:  # pyright: ignore[reportUnnecessaryComparison]  # a caller may pass a value outside the enum
+            raise ValueError(f"Unknown group_by: {group_by}")  # pyright: ignore[reportUnreachable]  # a caller may pass a value outside the enum
+    return items
+
+
+async def read_edge_flow_metrics(  # noqa: PLR0913 (one argument per VCO request field)
     client: VcoClientProtocol,
     edge_id: int,
-    interval: ApiInterval,
+    interval: AlignedInterval,
     group_by: FlowGroupBy,
     *,
     enterprise_id: int | None = None,
@@ -137,185 +196,35 @@ async def get_edge_flow_metrics(  # noqa: PLR0913 (existing: split it when it ne
     metrics: list[FlowMetric] | None = None,
     filter_values: list[str | int] | None = None,
     filters: list[EnterpriseFlowMetricsFilter] | None = None,
-) -> MetricFrame:
-    try:
-        return await _get_edge_flow_metrics(
-            client,
-            edge_id,
-            interval,
-            group_by,
-            enterprise_id=enterprise_id,
-            limit=limit,
-            sort=sort,
-            metrics=metrics,
-            filter_values=filter_values,
-            filters=filters,
-        )
-    except VcoEmptyResultError:
-        return MetricFrame(columns=_flow_columns(group_by, metrics), rows=[])
-
-
-async def _get_edge_flow_metrics(  # noqa: PLR0913 (existing: split it when it next changes)
-    client: VcoClientProtocol,
-    edge_id: int,
-    interval: ApiInterval,
-    group_by: FlowGroupBy,
-    *,
-    enterprise_id: int | None = None,
-    limit: int | None = None,
-    sort: FlowMetric | None = None,
-    metrics: list[FlowMetric] | None = None,
-    filter_values: list[str | int] | None = None,
-    filters: list[EnterpriseFlowMetricsFilter] | None = None,
-) -> MetricFrame:
+) -> Sequence[Any]:
+    """The VCO's flow totals items for *group_by*; an empty result gives none."""
     if group_by is FlowGroupBy.APP_LINK:
         _refuse_ignored(
             group_by, {"limit": limit, "sort": sort, "filter_values": filter_values}
         )
-    columns = _flow_columns(group_by, metrics)
-    converted_metrics = _convert_metrics(group_by, metrics)
-    converted_sort = _convert_sort(group_by, sort)
-    limit_val = limit if limit is not None else MISSING
-    eid = enterprise_id if enterprise_id is not None else MISSING
-    filters_val = filters or MISSING
-
-    match group_by:
-        case FlowGroupBy.APP:
-            apps = [str(v) for v in filter_values] if filter_values else MISSING
-            request = GetEdgeAppMetrics(
-                edge_id=edge_id,
-                interval=interval,
-                enterprise_id=eid,
-                limit=limit_val,
-                sort=converted_sort,
-                metrics=converted_metrics,
-                applications=apps,
-                filters=filters_val,
-            )
-            result = await client.get_edge_app_metrics(request)
-            return _items_to_frame(result, columns)
-
-        case FlowGroupBy.SOURCE:
-            devices = [str(v) for v in filter_values] if filter_values else MISSING
-            request = GetEdgeDeviceMetrics(
-                edge_id=edge_id,
-                interval=interval,
-                enterprise_id=eid,
-                limit=limit_val,
-                sort=converted_sort,
-                metrics=converted_metrics,
-                devices=devices,
-                filters=filters_val,
-            )
-            result = await client.get_edge_device_metrics(request)
-            return _items_to_frame(result, columns)
-
-        case FlowGroupBy.CATEGORY:
-            cats = [int(v) for v in filter_values] if filter_values else MISSING
-            request = GetEdgeCategoryMetrics(
-                edge_id=edge_id,
-                interval=interval,
-                enterprise_id=eid,
-                limit=limit_val,
-                sort=converted_sort,
-                metrics=converted_metrics,
-                categories=cats,
-                filters=filters_val,
-            )
-            result = await client.get_edge_category_metrics(request)
-            return _items_to_frame(result, columns)
-
-        case FlowGroupBy.DEST_IP | FlowGroupBy.DEST_FQDN | FlowGroupBy.DEST_DOMAIN:
-            dests = [str(v) for v in filter_values] if filter_values else MISSING
-            request = GetEdgeDestMetrics(
-                edge_id=edge_id,
-                interval=interval,
-                enterprise_id=eid,
-                limit=limit_val,
-                sort=converted_sort,
-                metrics=converted_metrics,
-                destinations=dests,
-                attribute=_DEST_ATTR_MAP[group_by],
-                filters=filters_val,
-            )
-            result = await client.get_edge_dest_metrics(request)
-            return _items_to_frame(result, columns)
-
-        case FlowGroupBy.SEGMENT:
-            segs = [int(v) for v in filter_values] if filter_values else MISSING
-            request = GetEdgeSegmentMetrics(
-                edge_id=edge_id,
-                interval=interval,
-                enterprise_id=eid,
-                limit=limit_val,
-                sort=converted_sort,
-                metrics=converted_metrics,
-                segments=segs,
-                filters=filters_val,
-            )
-            result = await client.get_edge_segment_metrics(request)
-            return _items_to_frame(result, columns)
-
-        case FlowGroupBy.APP_LINK:
-            request = GetEdgeAppLinkMetrics(
-                id_=edge_id,
-                interval=interval,
-                enterprise_id=eid,
-                metrics=converted_metrics,
-                filters=filters_val,
-            )
-            result = await client.get_edge_app_link_metrics(request)
-            return _items_to_frame(result, columns)
-
-    raise ValueError(f"Unknown group_by: {group_by}")  # pyright: ignore[reportUnreachable]  # a caller may pass a value outside the enum
-
-
-async def get_edge_flow_series(  # noqa: PLR0913 (existing: split it when it next changes)
-    client: VcoClientProtocol,
-    edge_id: int,
-    interval: ApiInterval,
-    group_by: FlowGroupBy,
-    *,
-    enterprise_id: int | None = None,
-    max_samples: int | None = None,
-    limit: int | None = None,
-    sort: FlowMetric | None = None,
-    metrics: list[FlowMetric] | None = None,
-    filter_values: list[str | int] | None = None,
-    filters: list[EnterpriseFlowMetricsFilter] | None = None,
-) -> MetricFrame:
+    ranked: dict[str, Any] = {
+        "interval": interval.api,
+        "enterprise_id": _given(enterprise_id),
+        "metrics": _convert_metrics(group_by, metrics),
+        "filters": filters or MISSING,
+        "edge_id": edge_id,
+        "limit": _given(limit),
+        "sort": _convert_sort(group_by, sort),
+    }
     try:
-        return await _get_edge_flow_series(
-            client,
-            edge_id,
-            interval,
-            group_by,
-            enterprise_id=enterprise_id,
-            max_samples=max_samples,
-            limit=limit,
-            sort=sort,
-            metrics=metrics,
-            filter_values=filter_values,
-            filters=filters,
-        )
+        return await _totals_items(client, group_by, ranked, filter_values)
     except VcoEmptyResultError:
-        return MetricFrame(columns=_series_columns(group_by, metrics), rows=[])
+        return []
 
 
-async def _get_edge_flow_series(  # noqa: PLR0913 (existing: split it when it next changes)
-    client: VcoClientProtocol,
-    edge_id: int,
-    interval: ApiInterval,
+def _refuse_series_ignored(
     group_by: FlowGroupBy,
     *,
-    enterprise_id: int | None = None,
-    max_samples: int | None = None,
-    limit: int | None = None,
-    sort: FlowMetric | None = None,
-    metrics: list[FlowMetric] | None = None,
-    filter_values: list[str | int] | None = None,
-    filters: list[EnterpriseFlowMetricsFilter] | None = None,
-) -> MetricFrame:
+    max_samples: int | None,
+    limit: int | None,
+    sort: FlowMetric | None,
+    metrics: list[FlowMetric] | None,
+) -> None:
     if group_by is FlowGroupBy.APP_LINK:
         _refuse_ignored(
             group_by, {"limit": limit, "sort": sort, "max_samples": max_samples}
@@ -324,124 +233,248 @@ async def _get_edge_flow_series(  # noqa: PLR0913 (existing: split it when it ne
         _refuse_ignored(group_by, {"limit": limit, "metrics": metrics})
     elif group_by in (FlowGroupBy.APP, FlowGroupBy.SOURCE):
         _refuse_ignored(group_by, {"limit": limit})
-    columns = _series_columns(group_by, metrics)
-    converted_metrics = _convert_metrics(group_by, metrics)
-    converted_sort = _convert_sort(group_by, sort)
-    limit_val = limit if limit is not None else MISSING
-    max_samples_val = max_samples if max_samples is not None else MISSING
-    eid = enterprise_id if enterprise_id is not None else MISSING
-    filters_val = filters or MISSING
 
+
+async def _series_items(
+    client: VcoClientProtocol,
+    group_by: FlowGroupBy,
+    sampled: dict[str, Any],
+    filter_values: list[str | int] | None,
+) -> Sequence[Any]:
     match group_by:
         case FlowGroupBy.APP:
-            apps = [int(v) for v in filter_values] if filter_values else MISSING
-            request = GetEdgeAppSeries(
-                edge_id=edge_id,
-                interval=interval,
-                enterprise_id=eid,
-                limit=limit_val,
-                sort=converted_sort,
-                metrics=converted_metrics,
-                applications=apps,
-                max_samples=max_samples_val,
-                filters=filters_val,
+            items = await client.get_edge_app_series(
+                GetEdgeAppSeries(**sampled, applications=_values(filter_values, int))
             )
-            result = await client.get_edge_app_series(request)
-            return _series_frame(result, columns)
-
         case FlowGroupBy.SOURCE:
-            devices = [str(v) for v in filter_values] if filter_values else MISSING
-            request = GetEdgeDeviceSeries(
-                edge_id=edge_id,
-                interval=interval,
-                enterprise_id=eid,
-                limit=limit_val,
-                sort=converted_sort,
-                metrics=converted_metrics,
-                devices=devices,
-                max_samples=max_samples_val,
-                filters=filters_val,
+            items = await client.get_edge_device_series(
+                GetEdgeDeviceSeries(**sampled, devices=_values(filter_values, str))
             )
-            result = await client.get_edge_device_series(request)
-            return _series_frame(result, columns)
-
         case FlowGroupBy.CATEGORY:
-            cats = [int(v) for v in filter_values] if filter_values else MISSING
-            request = GetEdgeCategorySeries(
-                edge_id=edge_id,
-                interval=interval,
-                enterprise_id=eid,
-                limit=limit_val,
-                sort=converted_sort,
-                metrics=converted_metrics,
-                categories=cats,
-                max_samples=max_samples_val,
-                filters=filters_val,
+            items = await client.get_edge_category_series(
+                GetEdgeCategorySeries(**sampled, categories=_values(filter_values, int))
             )
-            result = await client.get_edge_category_series(request)
-            return _series_frame(result, columns)
-
         case FlowGroupBy.DEST_IP | FlowGroupBy.DEST_FQDN | FlowGroupBy.DEST_DOMAIN:
-            dests = [str(v) for v in filter_values] if filter_values else MISSING
-            request = GetEdgeDestSeries(
-                edge_id=edge_id,
-                interval=interval,
-                enterprise_id=eid,
-                limit=limit_val,
-                sort=converted_sort,
-                destinations=dests,
-                attribute=_DEST_ATTR_MAP[group_by],
-                filters=filters_val,
+            fields = {k: v for k, v in sampled.items() if k not in _SAMPLING}
+            items = await client.get_edge_dest_series(
+                GetEdgeDestSeries(
+                    **fields,
+                    destinations=_values(filter_values, str),
+                    attribute=_DEST_ATTR_MAP[group_by],
+                )
             )
-            result = await client.get_edge_dest_series(request)
-            return _series_frame(result, columns)
-
         case FlowGroupBy.SEGMENT:
-            segs = [int(v) for v in filter_values] if filter_values else MISSING
-            request = GetEdgeSegmentSeries(
-                edge_id=edge_id,
-                interval=interval,
-                enterprise_id=eid,
-                limit=limit_val,
-                sort=converted_sort,
-                metrics=converted_metrics,
-                segments=segs,
-                max_samples=max_samples_val,
-                filters=filters_val,
+            items = await client.get_edge_segment_series(
+                GetEdgeSegmentSeries(**sampled, segments=_values(filter_values, int))
             )
-            result = await client.get_edge_segment_series(request)
-            return _series_frame(result, columns)
-
         case FlowGroupBy.APP_LINK:
-            links = [int(v) for v in filter_values] if filter_values else MISSING
-            request = GetEdgeAppLinkSeries(
-                id_=edge_id,
-                interval=interval,
-                enterprise_id=eid,
-                metrics=converted_metrics,
-                links=links,
-                filters=filters_val,
+            fields = {
+                k: v for k, v in sampled.items() if k not in {*_RANKING, "max_samples"}
+            }
+            items = await client.get_edge_app_link_series(
+                GetEdgeAppLinkSeries(
+                    **fields, id_=sampled["edge_id"], links=_values(filter_values, int)
+                )
             )
-            result = await client.get_edge_app_link_series(request)
-            return _series_frame(result, columns)
+        case _:  # pyright: ignore[reportUnnecessaryComparison]  # a caller may pass a value outside the enum
+            raise ValueError(f"Unknown group_by: {group_by}")  # pyright: ignore[reportUnreachable]  # a caller may pass a value outside the enum
+    return items
 
-    raise ValueError(f"Unknown group_by: {group_by}")  # pyright: ignore[reportUnreachable]  # a caller may pass a value outside the enum
+
+async def read_edge_flow_series(  # noqa: PLR0913 (one argument per VCO request field)
+    client: VcoClientProtocol,
+    edge_id: int,
+    interval: AlignedInterval,
+    group_by: FlowGroupBy,
+    *,
+    enterprise_id: int | None = None,
+    max_samples: int | None = None,
+    limit: int | None = None,
+    sort: FlowMetric | None = None,
+    metrics: list[FlowMetric] | None = None,
+    filter_values: list[str | int] | None = None,
+    filters: list[EnterpriseFlowMetricsFilter] | None = None,
+) -> tuple[Sequence[Any], int]:
+    """The VCO's flow series items, and the 5-minute steps per sample asked for."""
+    _refuse_series_ignored(
+        group_by, max_samples=max_samples, limit=limit, sort=sort, metrics=metrics
+    )
+    sends_samples = (
+        group_by is not FlowGroupBy.APP_LINK and group_by not in _DEST_ATTR_MAP
+    )
+    steps = bucket_steps(interval.steps, max_samples if sends_samples else None)
+    sampled: dict[str, Any] = {
+        "interval": interval.api,
+        "enterprise_id": _given(enterprise_id),
+        "metrics": _convert_metrics(group_by, metrics),
+        "filters": filters or MISSING,
+        "edge_id": edge_id,
+        "limit": _given(limit),
+        "sort": _convert_sort(group_by, sort),
+        "max_samples": interval.steps // steps,
+    }
+    try:
+        return await _series_items(client, group_by, sampled, filter_values), steps
+    except VcoEmptyResultError:
+        return [], steps
 
 
-def _items_to_frame(items: _FlowMetricsItems, columns: list[str]) -> MetricFrame:
-    if not items:
-        return MetricFrame(columns=columns, rows=[])
+def _others(other: Any) -> dict[str, object] | None:
+    if other is None:
+        return None
+    count, metrics = _plain(other.count), _plain(other.metrics)
+    found: dict[str, object] = {} if count is None else {"count": count}
+    if isinstance(metrics, dict):
+        found |= {camel_to_snake(str(k)): v for k, v in metrics.items()}
+    return found
 
-    metric_fields = columns[1:]
-    rows: list[dict[str, Any]] = []
-    for item in without_synthetic_other(items, metric_fields):
-        name = item.name
-        if name is MISSING:
+
+def _flow_frame(  # noqa: PLR0913 (the parts of one frame)
+    rows: Sequence[Mapping[str, object]],
+    group: FlowGroup,
+    measures: Sequence[Col],
+    ctx: FlowContext,
+    names: Names,
+    *,
+    series: bool,
+    **meta: Any,
+) -> MetricFrame:
+    time = [TS] if series else []
+    warnings: list[str] = meta.pop("warnings")
+    if ctx.interval.changed:
+        warnings.append(INTERVAL_ALIGNED)
+    return declared_frame(
+        rows,
+        [ENTERPRISE_ID, EDGE_ID, *group.columns, *time, *measures],
+        kind="series" if series else "totals",
+        entity=group.entity,
+        grain=["enterprise_id", "edge_id", *group.keys, *(c.name for c in time)],
+        enterprise_id=ctx.enterprise_id,
+        source=ctx.source,
+        vantage=ctx.vantage,
+        warnings=[*warnings, *names.warnings],
+        **meta,
+    )
+
+
+def edge_flow_totals_frame(
+    items: Sequence[Any],
+    group_by: FlowGroupBy,
+    metrics: Sequence[FlowMetric] | None,
+    *,
+    ctx: FlowContext,
+    names: Names,
+) -> MetricFrame:
+    """A totals frame, one row per group; the VCO's "other" goes to ``meta.others``."""
+    group = EDGE_GROUPS[group_by]
+    measures = measure_columns(metrics)
+    kept, other = split_synthetic_other(items, [m.name for m in measures])
+    base = {"enterprise_id": ctx.enterprise_id, "edge_id": ctx.edge_id}
+    rows = [
+        base
+        | group.row(item, names)
+        | {m.name: _plain(getattr(item, m.name, None)) for m in measures}
+        for item in kept
+    ]
+    return _flow_frame(
+        rows,
+        group,
+        measures,
+        ctx,
+        names,
+        series=False,
+        interval_start=ctx.interval.start,
+        interval_end=ctx.interval.end,
+        warnings=[INTERVAL_AS_REQUESTED],
+        others=_others(other),
+    )
+
+
+def _plain(value: object) -> object:
+    if value is MISSING:
+        return None
+    if isinstance(value, float):
+        return None if math.isnan(value) else int(value)
+    return value
+
+
+def _grid(item: Any) -> tuple[Grid, list[Any]] | None:
+    series: list[Any] = getattr(item, "series", None) or []
+    if not series or not series[0].data:
+        return None
+    first = series[0]
+    return Grid(first.start_time, first.tick_interval, len(first.data)), series
+
+
+def edge_flow_series_frame(  # noqa: PLR0913 (the parts of one frame)
+    items: Sequence[Any],
+    group_by: FlowGroupBy,
+    metrics: Sequence[FlowMetric] | None,
+    *,
+    ctx: FlowContext,
+    names: Names,
+    expected_steps: int | None,
+) -> MetricFrame:
+    """A series frame, one row per group and sample on the VCO's grid."""
+    group = EDGE_SERIES_GROUPS[group_by]
+    measures = measure_columns(metrics)
+    wanted = {m.name for m in measures}
+    kept, _ = split_synthetic_other(items, [])
+    base = {"enterprise_id": ctx.enterprise_id, "edge_id": ctx.edge_id}
+    rows: list[dict[str, object]] = []
+    grids: list[Grid] = []
+    for item in kept:
+        found = _grid(item)
+        if found is None:
             continue
-        row: dict[str, Any] = {"name": name}
-        for field in metric_fields:
-            val = getattr(item, field, MISSING)
-            row[field] = None if val is MISSING else val
-        rows.append(row)
+        grid, series = found
+        grids.extend(Grid(s.start_time, s.tick_interval, len(s.data)) for s in series)
+        cells = base | group.row(item, names)
+        values = {
+            name: s.data
+            for s in series
+            if (name := camel_to_snake(str(s.metric))) in wanted
+        }
+        rows.extend(
+            cells
+            | {"ts": ts}
+            | {
+                name: _plain(data[i]) if i < len(data) else None
+                for name, data in values.items()
+            }
+            for i, ts in enumerate(grid.timestamps())
+        )
+    return _flow_frame(
+        rows,
+        group,
+        measures,
+        ctx,
+        names,
+        series=True,
+        **_series_meta(grids, ctx, expected_steps),
+    )
 
-    return MetricFrame(columns=columns, rows=rows)
+
+def _series_meta(
+    grids: Sequence[Grid], ctx: FlowContext, expected_steps: int | None
+) -> dict[str, Any]:
+    if not grids:
+        bucket = None if expected_steps is None else expected_steps * 300
+        return {
+            "interval_start": ctx.interval.start,
+            "interval_end": ctx.interval.end,
+            "bucket_s": bucket,
+            "warnings": [
+                INTERVAL_AS_REQUESTED,
+                *([IRREGULAR] if bucket is None else []),
+            ],
+        }
+    first = grids[0]
+    same = all(g == first for g in grids)
+    bucket = first.bucket_s(expected_steps) if same else None
+    return {
+        "interval_start": min(g.start for g in grids),
+        "interval_end": max(g.end for g in grids),
+        "bucket_s": bucket,
+        "warnings": [] if bucket is not None else [IRREGULAR],
+    }

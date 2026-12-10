@@ -3,26 +3,22 @@ from __future__ import annotations
 import json
 from datetime import UTC, date, datetime, time, timedelta, timezone
 from decimal import Decimal
-from typing import TYPE_CHECKING, cast
+from typing import cast
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
 import polars as pl
 import pytest
-from pyvelo.analytics import _flow
+from pyvelo.analytics._flow import FlowContext, edge_flow_totals_frame
+from pyvelo.analytics._names import Names
 from pyvelo.analytics._series import denormalize_timeseries
+from pyvelo.analytics._time import align_interval
 from pyvelo.analytics.columns import Col, declared_frame
+from pyvelo.analytics.enums import FlowGroupBy
 from pyvelo.analytics.frame import MetricFrame
-from pyvelo.analytics.meta import ColumnMeta, FrameMeta
-from pyvelo.client.schemas.metrics import EdgeAppMetricsItem
-
-if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
-
-_items_to_frame = cast(
-    "Callable[[Sequence[EdgeAppMetricsItem], list[str]], MetricFrame]",
-    _flow._items_to_frame,  # pyright: ignore[reportPrivateUsage]  # the private builder is tested directly
-)
+from pyvelo.analytics.meta import ColumnMeta, FrameMeta, Source, Vantage
+from pyvelo.client.schemas.metrics import EdgeDestMetricsItem
+from pyvelo.core import ApiInterval
 
 
 class TestMetricFrameBackwardCompat:
@@ -356,12 +352,30 @@ class TestMetricFrameImmutability:
 class TestOtherBucketFiltering:
     def test_items_to_frame_keeps_real_other(self) -> None:
         items = [
-            EdgeAppMetricsItem(name="chat", bytes_rx=100, bytes_tx=200),
-            EdgeAppMetricsItem(name="other", bytes_rx=50, bytes_tx=75),
-            EdgeAppMetricsItem(name="mail", bytes_rx=10, bytes_tx=20),
+            EdgeDestMetricsItem(name="chat", bytes_rx=100, bytes_tx=200),
+            EdgeDestMetricsItem(name="other", bytes_rx=50, bytes_tx=75),
+            EdgeDestMetricsItem(name="mail", bytes_rx=10, bytes_tx=20),
         ]
-        frame = _items_to_frame(items, ["name", "bytes_rx", "bytes_tx"])
-        assert [r["name"] for r in frame] == ["chat", "other", "mail"]
+        start = datetime(2026, 1, 1, tzinfo=UTC)
+        ctx = FlowContext(
+            enterprise_id=1,
+            edge_id=2,
+            interval=align_interval(
+                ApiInterval(start=start, end=start + timedelta(days=1))
+            ),
+            source=Source(method="get_edge_flow_metrics", params={}),
+            vantage=Vantage(entity="edge", id=2),
+        )
+        frame = edge_flow_totals_frame(
+            items,
+            FlowGroupBy.DEST_DOMAIN,
+            None,
+            ctx=ctx,
+            names=Names(ids=None, apps=None, segments=None),
+        )
+        assert [r["dest_domain"] for r in frame] == ["chat", "other", "mail"]
+        assert frame.meta is not None
+        assert frame.meta.others is None
 
     def test_denormalize_timeseries_drops_last_other(self) -> None:
         items = [
