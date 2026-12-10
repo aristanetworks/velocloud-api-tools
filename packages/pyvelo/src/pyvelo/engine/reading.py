@@ -2640,7 +2640,7 @@ class Reader:
 
         known = not isinstance(self.ctx.profile, Absent)
         return membership.written_together(
-            place, obj, held, result, says, self.scope, known=known
+            place, obj, held, result, says, self.scope, known=known, notes=self.notes
         )
 
     def refuse_incomplete(self, at: Place, given: Json, stored: Value) -> None:

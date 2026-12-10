@@ -4,13 +4,19 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import cast
 
+from pyvelo.engine import layers
 from pyvelo.engine.grammar import unparse
 from pyvelo.engine.json import ABSENT, Json, Value, is_dict, is_list
 from pyvelo.engine.pairing import ListKeys
 from pyvelo.engine.parsed import Statement
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Place, Scope, field_place, item_place, variant
-from pyvelo.engine.records import PROFILE_NEEDED_TO_OVERRIDE, DocumentError
+from pyvelo.engine.records import (
+    DEFAULT_REPLACES_PROFILE,
+    PROFILE_NEEDED_TO_OVERRIDE,
+    DocumentError,
+    Note,
+)
 from pyvelo.engine.schema import Field, List, Object
 from pyvelo.engine.templates import taken_over_row
 from pyvelo.engine.validate import MemberLists, field_used, memberships
@@ -233,6 +239,7 @@ def written_together(  # noqa: PLR0913, PLR0917 (the holder, both copies, the wr
     scope: Scope,
     *,
     known: bool,
+    notes: list[Note],
 ) -> dict[str, Json]:
     """*result* with each side of its memberships following the other's change."""
     stored, profile = held
@@ -240,7 +247,7 @@ def written_together(  # noqa: PLR0913, PLR0917 (the holder, both copies, the wr
     for rows in memberships(obj):
         if rows.declared.layer == scope.layer:
             theirs = profile.get(rows.rows.wire, ABSENT) if is_dict(profile) else ABSENT
-            write = _Write(here, rows, stated, scope, known=known)
+            write = _Write(here, rows, stated, scope, known=known, notes=notes)
             result = write.together(before, result, theirs)
     return result
 
@@ -252,6 +259,7 @@ class _Write:
     stated: Callable[[Path], bool]
     scope: Scope
     known: bool
+    notes: list[Note]
 
     def together(
         self, before: dict[str, Json], result: dict[str, Json], theirs: Value
@@ -380,13 +388,17 @@ class _Write:
                 at_port = item_place(
                     field_place(self.here, self.rows.rows), ItemStep(name)
                 )
-                own.append(
-                    cast(
-                        "dict[str, Json]",
-                        taken_over_row(at_port, row, self.scope),
-                    )
+                taken = cast(
+                    "dict[str, Json]", taken_over_row(at_port, row, self.scope)
                 )
+                own.append(taken)
                 at = len(own) - 1
+                self.defaulted(
+                    _row_path(self.here, self.rows, own, at, self.scope),
+                    at_port,
+                    row,
+                    taken,
+                )
             path = _row_path(self.here, self.rows, own, at, self.scope)
             if self.stated(path):
                 moved = min((g for n, g in (*added, *gone) if n == name), key=str)
@@ -394,3 +406,14 @@ class _Write:
             own[at] = {**own[at], by: kept}
             changed = True
         return own if changed else None
+
+    def defaulted(
+        self, path: Path, at: Place, profile: dict[str, Json], taken: dict[str, Json]
+    ) -> None:
+        """Warn of each field taking the profile port over moves to its Default."""
+        stated = frozenset({self.rows.declared.by})
+        names = layers.defaulted_fields(at, profile, taken, stated, self.scope)
+        if names:
+            self.notes.append(
+                Note(path, "default_replaces_profile", names, DEFAULT_REPLACES_PROFILE)
+            )

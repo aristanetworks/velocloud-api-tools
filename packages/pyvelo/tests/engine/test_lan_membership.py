@@ -538,3 +538,17 @@ def test_a_whole_list_taking_a_profile_port_over_starts_from_its_default() -> No
     (note,) = [n for n in reading.notes if n.rule == "default_replaces_profile"]
     assert "cwp" in note.names
     assert _ports(_saved(_edge(), doc, profile)) == [_taken("GE2", 2)]
+
+
+def test_a_vlans_list_taking_a_profile_port_over_warns_of_its_defaulted_fields() -> (
+    None
+):
+    profile = _profile()
+    (ge1,) = [p for p in profile["lan"]["interfaces"] if p["name"] == "GE1"]
+    ge1["cwp"] = True
+    doc = _vlans(Corporate=["GE2"], Guest=["GE1"])
+    reading = read_document(DS, doc, _edge(), ctx=Context(EDGE, profile=profile))
+    (note,) = [n for n in reading.notes if n.rule == "default_replaces_profile"]
+    assert "cwp" in note.names
+    assert "vlanIds" not in note.names
+    assert _ports(_saved(_edge(), doc, profile)) == [_taken("GE1", 2)]
