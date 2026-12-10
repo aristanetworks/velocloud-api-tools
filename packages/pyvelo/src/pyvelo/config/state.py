@@ -28,7 +28,11 @@ from pyvelo.client.exceptions import (
     DetachedObjectError,
     SegmentSetError,
 )
-from pyvelo.client.hub_services import HubServiceTable, fill_services
+from pyvelo.client.hub_services import (
+    HubServiceTable,
+    fill_services,
+    identity_segment_id,
+)
 from pyvelo.client.models.configuration.common import segment_id_of
 from pyvelo.client.models.configuration.device_settings.root import DeviceSettingsData
 from pyvelo.client.models.configuration.firewall.root import FirewallData
@@ -1248,7 +1252,7 @@ class ConfigState:
         """
         try:
             identity = self.resolvers.lookup_by(
-                SegmentIdentity, lambda s: s.segment_id, segment_id
+                SegmentIdentity, identity_segment_id, segment_id
             )
         except ResolverNotLoadedError:
             raise

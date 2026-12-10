@@ -283,6 +283,11 @@ def _segment_name(segment: VcoModel | None) -> str:
     return name if isinstance(name, str) else ""
 
 
+def identity_segment_id(identity: SegmentIdentity) -> int:
+    """The segment number of *identity*, the one resolver lookups key on."""
+    return identity.segment_id
+
+
 def _segment_object_id(
     segment: VcoModel | None,
     segment_object_ids: Mapping[int, int],
@@ -303,9 +308,7 @@ def _segment_object_id(
     if found is not None or resolvers is None:
         return found
     try:
-        identity = resolvers.lookup_by(
-            SegmentIdentity, lambda s: s.segment_id, segment_id
-        )
+        identity = resolvers.lookup_by(SegmentIdentity, identity_segment_id, segment_id)
     except ResolverNotLoadedError:
         raise
     except ResolutionError:
