@@ -10,6 +10,7 @@ from pyvelo.engine.change import (
     reset_places,
     three_way,
 )
+from pyvelo.engine.compose import refuse_conflicts
 from pyvelo.engine.derive import (
     KeyOf,
     RowKey,
@@ -267,6 +268,7 @@ def _read(  # noqa: PLR0913 (the document, what it is read against, how it is re
         for level in document.levels:
             refuse_redundant(level, (), (), enforce=enforce)
         reading = read_levels(root, document, raw, ctx=ctx)
+        refuse_conflicts(root, document.levels, ctx)
         edits = plan_edits(root, raw, reading, ctx.scope)
         payload = apply(root, edits, raw, ctx.scope)
         return RowRead(

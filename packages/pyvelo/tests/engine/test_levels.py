@@ -4,7 +4,7 @@ import pytest
 from hypothesis import event, given
 from pyvelo.engine.contracts import plan_row, read_edits
 from pyvelo.engine.diff import apply, diff
-from pyvelo.engine.document import Context, DocumentError, read_document
+from pyvelo.engine.document import Context, DocumentError, nest, read_document
 from pyvelo.engine.json import Json
 from pyvelo.engine.places import Scope
 from pyvelo.engine.records import Levels
@@ -14,10 +14,11 @@ from tests.sequence_agreement import (  # pyright: ignore[reportImplicitRelative
     blank_new_ids,
 )
 
-from .document_support import PROFILE_FW
+from .document_support import FIREWALL, PROFILE_FW, PROFILE_QOS, QOS, RULES, qos
 from .laws import judged
 from .strategies import PROPERTY_SETTINGS
 from .test_compose import Pair, pairs, triples
+from .test_target_lists import names_of, rule
 
 _COMPLETE: Json = {"_form": "complete"}
 _CASES: dict[str, tuple[str, Json, tuple[Json, ...]]] = {
@@ -140,13 +141,31 @@ def test_levels_plan_what_reading_them_in_turn_gives(
 
 
 def test_a_refused_level_is_named_by_its_position() -> None:
-    root, ctx = (
-        schema_of(MODULE_ROOTS["firewall"]),
-        Context(Scope("profile", "firewall")),
-    )
+    root, ctx = FIREWALL, Context(PROFILE_FW)
     levels = Levels(({"firewall_enabled": True}, {"nonsense": 1}))
     with pytest.raises(DocumentError) as caught:
         _ = read_edits(root, {}, levels, ctx, None)
+    assert (caught.value.rule, caught.value.data["level"]) == ("unknown_key", 1)
+
+
+def test_a_later_patch_naming_a_rule_an_earlier_one_renamed_is_refused() -> None:
+    s = qos(rule("Web"))
+    renamed = nest(RULES, {"Web": {"name": "Web2"}})
+    by_old_name = nest(RULES, {"Web": {"match": {"dscp": 9}}})
+    ctx = Context(PROFILE_QOS)
+    with pytest.raises(DocumentError) as caught:
+        _ = read_edits(QOS, s, Levels((renamed, by_old_name)), ctx, None)
+    assert caught.value.rule == "compose"
+    added = _in_turn(QOS, ctx, s, (renamed, by_old_name))
+    assert names_of(added) == ["Web2", "Web"]
+
+
+def test_a_refusal_reading_a_level_comes_before_a_conflict_between_levels() -> None:
+    s = qos(rule("Web"))
+    renamed = nest(RULES, {"Web": {"name": "Web2"}})
+    unknown = nest(RULES, {"Web": {"nonsense": 1}})
+    with pytest.raises(DocumentError) as caught:
+        _ = read_edits(QOS, s, Levels((renamed, unknown)), Context(PROFILE_QOS), None)
     assert (caught.value.rule, caught.value.data["level"]) == ("unknown_key", 1)
 
 
@@ -159,10 +178,7 @@ def test_one_level_plans_as_the_document_alone() -> None:
 
 
 def test_levels_take_no_base_and_no_resets() -> None:
-    root, ctx = (
-        schema_of(MODULE_ROOTS["firewall"]),
-        Context(Scope("profile", "firewall")),
-    )
+    root, ctx = FIREWALL, Context(PROFILE_FW)
     with pytest.raises(TypeError):
         _ = read_edits(root, {}, Levels(({}, {})), ctx, {})
 
@@ -175,6 +191,17 @@ def _refusal(root: Object, ctx: Context, s: Json, levels: tuple[Json, ...]) -> s
     return ""
 
 
+def _conflict_or_planned(
+    root: Object, ctx: Context, s: Json, levels: tuple[Json, ...]
+) -> Json | None:
+    try:
+        return _planned(root, ctx, s, levels)
+    except DocumentError as error:
+        if error.rule != "compose":
+            raise
+        return None
+
+
 def _judge(case: Pair) -> None:
     root, ctx, s, levels = case
     want = _refusal(root, ctx, s, levels)
@@ -185,7 +212,11 @@ def _judge(case: Pair) -> None:
             _ = _planned(root, ctx, s, levels)
         assert caught.value.rule == want
         return
-    found = blank_new_ids(root, s, _planned(root, ctx, s, levels))
+    planned = _conflict_or_planned(root, ctx, s, levels)
+    if planned is None:
+        event("patches that conflict are refused")
+        return
+    found = blank_new_ids(root, s, planned)
     in_turn = blank_new_ids(root, s, _in_turn(root, ctx, s, levels))
     assert diff(root, found, in_turn, ctx.scope) == ()
 

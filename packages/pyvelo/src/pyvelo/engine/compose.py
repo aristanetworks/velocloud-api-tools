@@ -970,6 +970,17 @@ def _merged(root: Object, levels: Sequence[Parsed], ctx: Context) -> Json:
     return merged
 
 
+def refuse_conflicts(root: Object, levels: Sequence[Json], ctx: Context) -> None:
+    """Refuse patches that state one item in ways reading them in turn would hide."""
+    try:
+        parsed = [parse(root, level, None) for level in levels]
+        if _last_complete(parsed) is None:
+            _ = _merged(root, parsed, ctx)
+    except DocumentError as error:
+        if error.rule == "compose":
+            raise
+
+
 def _last_complete(levels: Sequence[Parsed]) -> int | None:
     return max((i for i, p in enumerate(levels) if p.form == "complete"), default=None)
 
