@@ -85,7 +85,7 @@ from pyvelo.engine.text import key_text
 from pyvelo.engine.validate import off_switches
 from ui_bases import ui_segment_entry
 
-from .document_support import PROFILE_QOS, QOS
+from .document_support import PROFILE_QOS, QOS, follows_item_take_over
 from .generate import Gen
 from .laws import judged
 from .strategies import (
@@ -550,6 +550,12 @@ def test_c2_every_edit_is_held_by_what_the_document_states(case: Case) -> None:
     if len(remaining) < len(left):
         event("a declared transition between edge settings and the profile")
     left = remaining
+    remaining = [
+        e for e in left if not follows_item_take_over(e, before, after, ctx, found)
+    ]
+    if len(remaining) < len(left):
+        event("an inheriting item taken over from its Default")
+    left = remaining
     routes = [e for e in left if _adds_a_v6_route_with_its_netmask(e)]
     if routes:
         event("an IPv6 static route added with its netmask (a pinned defect)")
@@ -725,7 +731,13 @@ def test_c4_stating_the_held_value_is_no_edit(case: PlaceCase) -> None:
     doc = nest(document_path(root, s, path, ctx.scope), held)
     reading = read_document(root, doc, s, ctx=ctx)
     judged()
-    assert plan_edits(root, s, reading, ctx.scope) == ()
+    edits = plan_edits(root, s, reading, ctx.scope)
+    before = Locator(root, s, ctx.scope)
+    after = Locator(root, reading.value, ctx.scope)
+    left = [e for e in edits if not follows_item_take_over(e, before, after, ctx)]
+    if len(left) < len(edits):
+        event("a profile-decided field of an inheriting item takes it over")
+    assert left == []
 
 
 @PROPERTY_SETTINGS

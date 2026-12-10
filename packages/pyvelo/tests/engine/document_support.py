@@ -4,14 +4,38 @@ from typing import cast
 import ui_bases
 from pyvelo.client.models.configuration import FirewallData, QosData
 from pyvelo.client.models.configuration.profile_segments import module_template_value
+from pyvelo.engine import layers
 from pyvelo.engine.annotations import Dead
-from pyvelo.engine.document import Context, nest, read_document, target
-from pyvelo.engine.json import Absent, Json, copy_json, is_dict
+from pyvelo.engine.diff import (
+    Add,
+    Edit,
+    Locator,
+    Move,
+    Remove,
+    Replace,
+    Set,
+)
+from pyvelo.engine.document import (
+    Context,
+    nest,
+    read_document,
+    target,
+)
+from pyvelo.engine.json import (
+    ABSENT,
+    Absent,
+    Json,
+    Value,
+    copy_json,
+    is_dict,
+    same_json,
+)
 from pyvelo.engine.pairing import item_step
 from pyvelo.engine.paths import AtStep, FieldStep, Path
 from pyvelo.engine.places import Place, Scope, field_place, item_place, root_place
 from pyvelo.engine.schema import Object, schema_of
-from pyvelo.engine.templates import template_for
+from pyvelo.engine.stated import StatedPlaces
+from pyvelo.engine.templates import item_copy_base, template_for
 
 QOS = schema_of(QosData)
 FIREWALL = schema_of(FirewallData)
@@ -149,3 +173,89 @@ def firewall_default(wire: str) -> dict[str, Json]:
     dead = {f.wire for f in section.fields if f.annotation(Dead) is not None}
     found = cast("dict[str, Json]", module_template_value("firewall", wire))
     return {k: v for k, v in found.items() if k not in dead}
+
+
+def _profile_item(where: Path, before: Locator, ctx: Context) -> Value:
+    profile: Value = ctx.profile
+    parent = root_place(before.root)
+    path = parent.path
+    for step in where.steps:
+        path = path.child(step)
+        item = before.value_at(path)
+        profile = layers.counterpart(
+            parent, profile, step, None if isinstance(item, Absent) else item, ctx.scope
+        )
+        chosen = before.place_at(path)
+        if isinstance(profile, Absent) or chosen is None:
+            return ABSENT
+        parent = chosen
+    return profile
+
+
+def _taken_over(path: Path, before: Locator, after: Locator) -> Place | None:
+    here = before.place_at(path)
+    if here is None or here.field is not None or not isinstance(here.node, Object):
+        return None
+    old, new = before.value_at(path), after.value_at(path)
+    if not layers.item_flags_off(here.node, old) or not is_dict(new):
+        return None
+    return None if layers.item_flags_off(here.node, new) else here
+
+
+def _moved_to(edit: Edit, after: Locator) -> tuple[Path, Value]:
+    match edit:
+        case Set() | Replace():
+            return edit.path, edit.after
+        case Add():
+            return edit.path, after.value_at(edit.path)
+        case Move() | Remove():
+            listed = Path(edit.path.steps[:-1])
+            return listed, after.value_at(listed)
+
+
+def _agrees(base: Value, value: Value, path: Path, held: StatedPlaces | None) -> bool:
+    if same_json(base, value):
+        return True
+    if held is None:
+        return False
+    if is_dict(base) and is_dict(value):
+        return all(
+            _agrees(
+                base.get(key, ABSENT),
+                value.get(key, ABSENT),
+                path.child(FieldStep(key)),
+                held,
+            )
+            for key in {*base, *value}
+        )
+    return held.says(path)
+
+
+def follows_item_take_over(
+    edit: Edit,
+    before: Locator,
+    after: Locator,
+    ctx: Context,
+    held: StatedPlaces | None = None,
+) -> bool:
+    if ctx.scope.layer != "edge":
+        return False
+    path, value = _moved_to(edit, after)
+    steps = path.steps
+    for end in range(1, len(steps) + 1):
+        here = _taken_over(Path(steps[:end]), before, after)
+        if here is None:
+            continue
+        old = before.value_at(here.path)
+        profile = _profile_item(here.path, before, ctx)
+        new = after.value_at(here.path)
+        choosers = [ABSENT, old, new, *([profile] if is_dict(profile) else [])]
+        bases = [item_copy_base(here, old, ctx.scope, by=by) for by in choosers]
+        inner = Path(steps[end:])
+        node = cast("Object", here.node)
+        return any(
+            _agrees(Locator(node, base, ctx.scope).value_at(inner), value, path, held)
+            for base in bases
+        )
+    return False
+

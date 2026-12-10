@@ -58,7 +58,15 @@ from pyvelo.engine.stated import StatedPlaces, stated
 from resets import parse_reset
 
 from .document_names import is_segment_entry, names_of
-from .document_support import FIREWALL, PROFILE_FW, PROFILE_QOS, QOS, RULES, qos
+from .document_support import (
+    FIREWALL,
+    PROFILE_FW,
+    PROFILE_QOS,
+    QOS,
+    RULES,
+    follows_item_take_over,
+    qos,
+)
 from .document_support import rules_of as qos_rules
 from .laws import judged
 from .strategies import (
@@ -1606,6 +1614,14 @@ def test_c2_every_edit_the_three_way_reading_sends_is_held(case: ThreeWayCase) -
     ]
     if len(remaining) < len(left):
         event("a declared transition between edge settings and the profile")
+    left = remaining
+    remaining = [
+        e
+        for e in left
+        if not follows_item_take_over(e, before, after_read, ctx, stating)
+    ]
+    if len(remaining) < len(left):
+        event("an inheriting item taken over from its Default")
     left = remaining
     if unheld:
         event("an edit held by what the before stated")
