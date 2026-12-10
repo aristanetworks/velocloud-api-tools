@@ -2113,7 +2113,7 @@ class Reader:
         if (
             chosen is None
             or not self.inheriting_item(here, old)
-            or not self.takes_item_over(chosen, body, old, within)
+            or not self.takes_item_over(chosen, body, old, profile, within)
         ):
             return self.plain(here, body, old, profile)
         base = item_copy_base(chosen, old, self.scope)
@@ -2126,7 +2126,12 @@ class Reader:
         return self.taken_item(here, body, base, profile)
 
     def takes_item_over(
-        self, chosen: Place, body: Statement, old: Json, within: Place | None
+        self,
+        chosen: Place,
+        body: Statement,
+        old: Json,
+        profile: Value,
+        within: Place | None,
     ) -> bool:
         """Whether *body* states a field the profile decides on the inheriting *old*."""
         obj = cast("Object", chosen.node)
@@ -2136,7 +2141,10 @@ class Reader:
         if any(isinstance(value, bool) for value in held):
             return any(value is True for value in held)
         by = layers.with_switches(
-            obj, old, given if is_dict(given) else {}, _stated_paths(body)
+            obj,
+            profile if is_dict(profile) else old,
+            given if is_dict(given) else {},
+            _stated_paths(body),
         )
         depth = len(chosen.path.steps)
         identity = (
