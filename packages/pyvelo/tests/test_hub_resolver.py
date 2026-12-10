@@ -12,6 +12,7 @@ import uuid
 import hub_helpers
 import pytest
 from hub_helpers import CLUSTER, HUB_A, HUB_B, MEMBER, NOT_A_HUB, Hub
+from pyvelo.client.schemas.enterprise import GetEnterpriseEdgeList
 from pyvelo.core.identity import (
     HubIdentity,
     HubLogicalId,
@@ -84,7 +85,7 @@ async def test_a_load_makes_three_requests(
         "edgeHubClusterMember",
     ]
     assert {p["enterpriseId"] for _, p in store.requests} == {1}
-    assert store.requests[0][1]["limit"] == 200
+    assert store.requests[0][1]["limit"] == GetEnterpriseEdgeList.max_page_size
 
 
 async def test_an_edge_that_is_no_member_is_an_edge_identity(

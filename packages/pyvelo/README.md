@@ -708,7 +708,9 @@ set.
 | `portal_list` | Non-paginated list endpoints | One. A complete paginated envelope is unwrapped; an incomplete one raises. |
 | `portal_paginated` | The transport under `Paged`; to control paging, read a wrapper's `.pages()` | One per yielded page. |
 
-A page reporting `more` without a cursor raises instead of repeating the request.
+A page reporting `more` without a cursor, a cursor the read has already sent, or a
+third empty page in a row that still reports `more` raises `VcoOperationError`
+instead of paging forever.
 
 ## Paged reads
 

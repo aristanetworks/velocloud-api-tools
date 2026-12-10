@@ -210,7 +210,7 @@ async def test_paged_passes_scan_budget(mock_vco_client: MockVcoClientFactory) -
             json={
                 "result": {
                     "data": [{"id": 1, "name": "E"}] * 2,
-                    "metaData": {"more": True, "nextPageLink": "c"},
+                    "metaData": {"more": True, "nextPageLink": f"c{len(calls)}"},
                 }
             },
         )

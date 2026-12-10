@@ -33,6 +33,21 @@ from ._type_support import (
 )
 
 
+def _capped(
+    handler: Callable[[httpx2.Request], httpx2.Response],
+) -> Callable[[httpx2.Request], httpx2.Response]:
+    calls = 0
+
+    def capped(request: httpx2.Request) -> httpx2.Response:
+        nonlocal calls
+        calls += 1
+        if calls > 20:
+            raise AssertionError("paging did not stop")
+        return handler(request)
+
+    return capped
+
+
 class SampleRequest(VcoModel):
     enterprise_id: int
 
@@ -275,6 +290,124 @@ class TestPortalPaginated:
 
         assert len(pages) == 2
         assert call_count == 2
+
+    async def test_repeated_cursor_raises(
+        self,
+        mock_vco_client: MockVcoClientFactory,
+        json_rpc_response: JsonRpcResponseFactory,
+    ) -> None:
+        call_count = 0
+
+        def handler(_request: httpx2.Request) -> httpx2.Response:
+            nonlocal call_count
+            call_count += 1
+            return httpx2.Response(
+                200,
+                json=json_rpc_response(
+                    result={
+                        "metaData": {"more": True, "nextPageLink": "same"},
+                        "data": [{"name": "item", "value": call_count}],
+                    }
+                ),
+            )
+
+        client = await mock_vco_client(_capped(handler))
+        with pytest.raises(VcoOperationError, match="repeated"):
+            async for _ in client.portal_paginated(
+                "test/listStuff",
+                SamplePaginatedRequest(enterprise_id=1),
+                SampleResult,
+            ):
+                pass
+        assert call_count == 2
+
+    async def test_repeated_starting_cursor_raises(
+        self,
+        mock_vco_client: MockVcoClientFactory,
+        json_rpc_response: JsonRpcResponseFactory,
+    ) -> None:
+        def handler(_request: httpx2.Request) -> httpx2.Response:
+            return httpx2.Response(
+                200,
+                json=json_rpc_response(
+                    result={
+                        "metaData": {"more": True, "nextPageLink": "start"},
+                        "data": [{"name": "item", "value": 1}],
+                    }
+                ),
+            )
+
+        client = await mock_vco_client(_capped(handler))
+        request = SamplePaginatedRequest(enterprise_id=1, next_page_link="start")
+        with pytest.raises(VcoOperationError, match="repeated"):
+            async for _ in client.portal_paginated(
+                "test/listStuff", request, SampleResult
+            ):
+                pass
+
+    async def test_three_empty_pages_with_more_raise(
+        self,
+        mock_vco_client: MockVcoClientFactory,
+        json_rpc_response: JsonRpcResponseFactory,
+    ) -> None:
+        call_count = 0
+
+        def handler(_request: httpx2.Request) -> httpx2.Response:
+            nonlocal call_count
+            call_count += 1
+            return httpx2.Response(
+                200,
+                json=json_rpc_response(
+                    result={
+                        "metaData": {"more": True, "nextPageLink": f"p{call_count}"},
+                        "data": [],
+                    }
+                ),
+            )
+
+        client = await mock_vco_client(_capped(handler))
+        with pytest.raises(VcoOperationError, match="empty"):
+            async for _ in client.portal_paginated(
+                "test/listStuff",
+                SamplePaginatedRequest(enterprise_id=1),
+                SampleResult,
+            ):
+                pass
+        assert call_count == 3
+
+    async def test_empty_pages_below_the_limit_are_read_through(
+        self,
+        mock_vco_client: MockVcoClientFactory,
+        json_rpc_response: JsonRpcResponseFactory,
+    ) -> None:
+        call_count = 0
+
+        def handler(_request: httpx2.Request) -> httpx2.Response:
+            nonlocal call_count
+            call_count += 1
+            more = call_count != 6
+            return httpx2.Response(
+                200,
+                json=json_rpc_response(
+                    result={
+                        "metaData": {
+                            "more": more,
+                            "nextPageLink": f"p{call_count}" if more else None,
+                        },
+                        "data": [{"name": "item", "value": call_count}]
+                        if call_count in {3, 6}
+                        else [],
+                    }
+                ),
+            )
+
+        client = await mock_vco_client(_capped(handler))
+        rows = await client.paged(
+            "test/listStuff", SamplePaginatedRequest(enterprise_id=1), SampleResult
+        )
+
+        assert [row.value for row in rows] == [3, 6]
+        assert call_count == 6
 
     async def test_error_response_raises(
         self,

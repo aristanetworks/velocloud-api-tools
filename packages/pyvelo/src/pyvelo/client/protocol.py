@@ -84,6 +84,7 @@ ExchangeHook = Callable[[Exchange], None]
 """Callback invoked after every HTTP exchange."""
 
 _UNSAFE = re.compile(r"[^\w.-]+")
+_MAX_EMPTY_PAGES = 3
 
 
 def make_file_dump_hook(dump_dir: Path) -> ExchangeHook:
@@ -338,6 +339,10 @@ class VcoClientProtocol(
         """Yield each page of *method* until the VCO has no more; *request* is kept."""
         self._refuse_writes(method)
         page_request = request
+        cursors: set[str] = set()
+        if isinstance(request.next_page_link, str):
+            cursors.add(request.next_page_link)
+        empty_pages = 0
 
         page_type = PaginatedResult[item_type]
         response_type = JsonRpcResponse[page_type]
@@ -367,6 +372,18 @@ class VcoClientProtocol(
                 if not meta.next_page_link:
                     raise VcoOperationError(
                         method, "Incomplete response omitted its continuation cursor"
+                    )
+                if meta.next_page_link in cursors:
+                    raise VcoOperationError(
+                        method, "VCO repeated a page cursor; paging would not end"
+                    )
+                cursors.add(meta.next_page_link)
+                empty_pages = 0 if result.data else empty_pages + 1
+                if empty_pages >= _MAX_EMPTY_PAGES:
+                    raise VcoOperationError(
+                        method,
+                        f"VCO sent {empty_pages} empty pages in a row that each "
+                        "claimed more; paging would not end",
                     )
                 page_request = request.model_copy(
                     update={"next_page_link": meta.next_page_link}
