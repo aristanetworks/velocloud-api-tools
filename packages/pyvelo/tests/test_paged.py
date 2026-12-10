@@ -270,9 +270,10 @@ async def test_filter_collect_default_budget_is_ten_times_max_items() -> None:
     paged, _ = make(rows(50, 2))
     filtered = paged.filter(keep_none)
     got = await filtered.collect(1)
-    assert got == Collected(
-        [], truncated=True, reason="scan_budget", scanned=got.scanned, matched=0
-    )
+    assert got.items == []
+    assert got.truncated
+    assert got.reason == "scan_budget"
+    assert got.matched == 0
     assert got.scanned in range(10, 12)
     assert filtered.truncated_reason == "scan_budget"
 
@@ -328,12 +329,36 @@ async def test_max_items_reason() -> None:
 
 async def test_budget_applies_in_pages_and_rows_modes() -> None:
     paged, fetch = make(rows(5, 2))
-    assert len([p async for p in paged.within(3).pages()]) == 2
+    in_pages = paged.within(3)
+    assert len([p async for p in in_pages.pages()]) == 2
     assert fetch.served == 2
+    assert in_pages.truncated_reason == "scan_budget"
     again, _ = make(rows(5, 2))
     limited = again.within(3)
     assert len([x async for x in limited]) == 4
     assert limited.truncated_reason == "scan_budget"
+
+
+async def test_budget_stop_closes_fetch() -> None:
+    paged, fetch = make(rows(5, 2))
+    _ = await paged.within(3)
+    assert fetch.closed
+
+
+async def test_max_items_wins_when_both_reached_on_same_page() -> None:
+    paged, _ = make(rows(5, 2))
+    got = await paged.within(2).collect(2)
+    assert got.truncated
+    assert got.reason == "max_items"
+
+
+async def test_matched_counts_yielded_rows_on_break() -> None:
+    i = items(4)
+    paged, _ = make([i[:3], i[3:]])
+    async with aclosing(aiter(paged)) as rows:
+        async for _ in rows:
+            break
+    assert paged.matched == 1
 
 
 async def test_budget_survives_filter_and_map() -> None:

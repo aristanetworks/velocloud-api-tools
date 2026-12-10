@@ -1155,13 +1155,9 @@ class Analytics:
                 model_number=model_number,
                 name=name,
             ),
-        )
-        request = request.model_copy(
-            update={
-                "limit": GetEnterpriseEdges.page_size_for(
-                    None if service_state else max_items
-                )
-            }
+            limit=GetEnterpriseEdges.page_size_for(
+                None if service_state else max_items
+            ),
         )
         as_of = snapshot_time()
         if edge_ids == []:
@@ -1229,13 +1225,9 @@ class Analytics:
                 model_number=model_number,
                 name=name,
             ),
-        )
-        request = request.model_copy(
-            update={
-                "limit": GetEnterpriseEdges.page_size_for(
-                    None if service_state else max_items
-                )
-            }
+            limit=GetEnterpriseEdges.page_size_for(
+                None if service_state else max_items
+            ),
         )
         as_of = snapshot_time()
         rows: list[dict[str, object]] = []

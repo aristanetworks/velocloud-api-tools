@@ -60,7 +60,7 @@ class Paged[T]:
 
     @property
     def next_page_link(self) -> str | None:
-        """The cursor of the next page when the last read stopped, or None."""
+        """The next page's cursor; a read stopped mid-page loses the rest on resume."""
         return self._next_page_link
 
     @property
@@ -197,7 +197,9 @@ class Paged[T]:
             return request.model_copy(update={"limit": cls.max_page_size})
         return request
 
-    async def _pages(self, max_items: int | None) -> AsyncGenerator[list[T]]:
+    async def _pages(
+        self, max_items: int | None, *, count: bool = True
+    ) -> AsyncGenerator[list[T]]:
         self._has_more = False
         self._next_page_link = None
         self._scanned = self._matched = 0
@@ -211,7 +213,7 @@ class Paged[T]:
                 self._next_page_link = meta.next_page_link if meta.more else None
                 self._scanned += len(result.data)
                 page = self._transform(result.data)
-                if max_items is None:
+                if count and max_items is None:
                     self._matched += len(page)
                 yield page
                 if budget and self._scanned >= budget and meta.more:
@@ -220,9 +222,10 @@ class Paged[T]:
                     return
 
     async def _rows(self) -> AsyncGenerator[T]:
-        async with aclosing(self._pages(None)) as pages:
+        async with aclosing(self._pages(None, count=False)) as pages:
             async for page in pages:
                 for item in page:
+                    self._matched += 1
                     yield item
 
     async def _read_all(self) -> list[T]:

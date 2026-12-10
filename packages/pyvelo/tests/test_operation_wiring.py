@@ -10,7 +10,7 @@ import inspect
 import typing
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, ClassVar, cast
+from typing import ClassVar, cast
 
 import pytest
 import pyvelo.client.operations as ops_pkg
@@ -44,16 +44,9 @@ _ALL_OPERATIONS = _discover_operations()
 
 def _returns_paged(method: Callable[..., object]) -> bool:
     annotation = inspect.signature(method).return_annotation
-    if isinstance(annotation, str):
-        globalns = {
-            **cast("dict[str, Any]", getattr(method, "__globals__", {})),
-            "Paged": Paged,
-        }
-        try:
-            annotation = eval(annotation, globalns)  # noqa: S307
-        except NameError:
-            return False
-    return typing.get_origin(annotation) is Paged
+    return (
+        str(annotation).startswith("Paged[") or typing.get_origin(annotation) is Paged
+    )
 
 
 _PAGED_OPERATIONS = {
