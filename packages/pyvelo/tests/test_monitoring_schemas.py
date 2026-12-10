@@ -1341,11 +1341,11 @@ class TestDegradationDetailsValidation:
             )
 
     @pytest.mark.parametrize("token_field", ["nextPageLink", "prevPageLink"])
-    def test_token_pagination_without_interval(
+    def test_pagination_token_with_interval(
         self, token_field: Literal["nextPageLink", "prevPageLink"]
     ) -> None:
         req = GetLinkDegradationDetails.model_validate(
-            {token_field: "eyJwYWdlIjogMn0="}
+            {"interval": _INTERVAL, token_field: "eyJwYWdlIjogMn0="}
         )
         assert (
             getattr(
@@ -1354,25 +1354,24 @@ class TestDegradationDetailsValidation:
             )
             == "eyJwYWdlIjogMn0="
         )
-        assert req.interval is MISSING
+        assert req.interval is not MISSING
 
-    def test_empty_request_rejected(self) -> None:
-        with pytest.raises(ValidationError, match="provide exactly one"):
-            _ = GetLinkDegradationDetails.model_validate({})
+    @pytest.mark.parametrize(
+        "params",
+        [{}, {"nextPageLink": "page-token"}, {"prevPageLink": "page-token"}],
+    )
+    def test_interval_required(self, params: JsonObject) -> None:
+        with pytest.raises(ValidationError, match="interval"):
+            _ = GetLinkDegradationDetails.model_validate(params)
 
     def test_both_pagination_tokens_rejected(self) -> None:
         with pytest.raises(ValidationError, match="provide at most one"):
             _ = GetLinkDegradationDetails.model_validate(
-                {"nextPageLink": "next-token", "prevPageLink": "prev-token"}
-            )
-
-    @pytest.mark.parametrize("token_field", ["nextPageLink", "prevPageLink"])
-    def test_interval_with_pagination_token_rejected(
-        self, token_field: Literal["nextPageLink", "prevPageLink"]
-    ) -> None:
-        with pytest.raises(ValidationError, match="provide exactly one"):
-            _ = GetLinkDegradationDetails.model_validate(
-                {"interval": _INTERVAL, token_field: "page-token"}
+                {
+                    "interval": _INTERVAL,
+                    "nextPageLink": "next-token",
+                    "prevPageLink": "prev-token",
+                }
             )
 
     @pytest.mark.parametrize("token_field", ["nextPageLink", "prevPageLink"])
@@ -1380,20 +1379,15 @@ class TestDegradationDetailsValidation:
         self, token_field: Literal["nextPageLink", "prevPageLink"]
     ) -> None:
         with pytest.raises(ValidationError):
-            _ = GetLinkDegradationDetails.model_validate({token_field: ""})
+            _ = GetLinkDegradationDetails.model_validate(
+                {"interval": _INTERVAL, token_field: ""}
+            )
 
-    def test_json_schema_exposes_interval_or_page_token_contract(self) -> None:
+    def test_json_schema_exposes_single_page_token_contract(self) -> None:
         schema = cast("JsonObject", GetLinkDegradationDetails.model_json_schema())
-        one_of = cast("list[JsonObject]", schema["oneOf"])
 
-        required_fields = {
-            tuple(cast("list[str]", option["required"])) for option in one_of
-        }
-        assert required_fields == {
-            ("interval",),
-            ("nextPageLink",),
-            ("prevPageLink",),
-        }
+        assert schema["not"] == {"required": ["nextPageLink", "prevPageLink"]}
+        assert "interval" in cast("list[str]", schema["required"])
 
 
 class TestLinkInsightsFilterValidation:
@@ -1465,25 +1459,12 @@ class TestLinkInsightsFilterValidation:
                 }
             )
 
-    @pytest.mark.parametrize(
-        "request_data",
-        [
-            {"interval": _INTERVAL},
-            {"interval": _INTERVAL, "viewBy": "link"},
-        ],
-    )
-    def test_summary_requests_reject_detail_only_filter(
-        self, request_data: JsonObject
-    ) -> None:
-        request_type = (
-            GetLinkInsightsOverview
-            if "viewBy" not in request_data
-            else GetLinkDegradationSummary
-        )
+    def test_flap_summary_rejects_detail_only_filter(self) -> None:
         with pytest.raises(ValidationError, match="uptimePct"):
-            _ = request_type.model_validate(
+            _ = GetLinkFlapSummary.model_validate(
                 {
-                    **request_data,
+                    "interval": _INTERVAL,
+                    "viewBy": "link",
                     "filters": {
                         "and": [
                             {
