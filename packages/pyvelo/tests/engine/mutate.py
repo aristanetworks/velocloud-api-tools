@@ -1,6 +1,6 @@
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
-from typing import Final, NamedTuple, Self, cast
+from typing import Any, Final, NamedTuple, Self, cast
 
 from pyvelo.engine import layers
 from pyvelo.engine.json import (
@@ -44,6 +44,7 @@ from .ds_typical import (
     allowed_addressing,
     free_ports,
     members_shaped,
+    populated_lags,
 )
 from .generate import (
     ATTEMPTS,
@@ -419,6 +420,17 @@ def add_item(root: Object, doc: Json, rng: Chooser) -> Value:
     return _first(rng, room, build)
 
 
+def disable_lag(_root: Object, doc: Json, rng: Chooser) -> Value:
+    if not is_dict(doc):
+        return ABSENT
+    found = copy_json(doc)
+    lags = populated_lags(cast("dict[str, Any]", found))
+    if not lags:
+        return ABSENT
+    lags[rng.randrange(len(lags))]["disabled"] = True
+    return _checked(doc, found, ())
+
+
 def move_item(root: Object, doc: Json, rng: Chooser) -> Value:
     def build(site: _ListSite) -> Value:
         i = rng.randrange(len(site.items))
@@ -595,6 +607,7 @@ MUTATIONS: tuple[Mutation, ...] = (
     add_missing,
     remove_item,
     add_item,
+    disable_lag,
     move_item,
     add_entry,
     remove_entry,

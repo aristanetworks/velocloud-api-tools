@@ -51,7 +51,7 @@ from .ds_typical import (
     ui_shaped,
 )
 from .generate import generate, text
-from .mutate import MUTATIONS, edit
+from .mutate import MUTATIONS, disable_lag, edit
 from .strategies import (
     LAW_MODULES,
     PROPERTY_SETTINGS,
@@ -729,7 +729,7 @@ def _membership_changes(before: Json, after: Json) -> set[str]:
     return found
 
 
-def test_edits_add_drop_and_delete_lag_members() -> None:
+def test_edits_add_drop_disable_and_delete_lag_members() -> None:
     changes: Counter[str] = Counter()
     for seed in range(300):
         rng = random.Random(seed)
@@ -739,7 +739,34 @@ def test_edits_add_drop_and_delete_lag_members() -> None:
             changes.update(_membership_changes(doc, after))
             _ = _ui_shapes_held(after, seed)
             doc = after
-    assert {"added", "dropped", "deleted"} <= set(changes), changes
+    assert set(changes) == {"added", "dropped", "disabled", "deleted"}, changes
+
+
+def test_disabling_a_populated_lag_empties_it_and_frees_its_members() -> None:
+    disabled = 0
+    for seed in range(300):
+        rng = random.Random(seed)
+        doc: Json = _shaped_draw("typical", rng)
+        for _ in range(4):
+            before = _lag_members(doc)
+            after = disable_lag(DEVICE, doc, rng)
+            if isinstance(after, Absent):
+                break
+            members = {m for (_, held) in before.values() for m in held}
+            _ = _ui_shapes_held(after, seed)
+            changed = _lag_members(after)
+            assert any(
+                before[k][1] and changed[k][0] and not changed[k][1]
+                for k in before
+                if k in changed
+            ), seed
+            freed = members - {m for _, held in changed.values() for m in held}
+            rows = {r.get("name"): r for rows, _ in _routed_lists(after) for r in rows}
+            for name in freed:
+                assert rows[name].get("slave") is not True, seed
+            disabled += 1
+            doc = after
+    assert disabled > 20
 
 
 def _nulls_at(value: Json, key: str) -> Iterator[bool]:

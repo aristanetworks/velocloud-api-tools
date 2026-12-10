@@ -199,6 +199,36 @@ def test_named_leaves_out_a_null_its_field_cannot_take() -> None:
     assert plan_edits(root, stored, reading, scope) == ()
 
 
+_NETWORK: Json = {"name": "n", "vlanId": 5, "description": None}
+_NULL_STORED: list[tuple[str, Json, str]] = [
+    ("deviceSettings", {"lan": {"networks": [_NETWORK]}}, "description"),
+    (
+        "deviceSettings",
+        {"lan": {"management": {"cidrIp": None, "cidrPrefix": 32}}},
+        "cidr_ip",
+    ),
+    (
+        "firewall",
+        {"services": {"console": {"enabled": True, "ruleLogicalId": None}}},
+        "rule_logical_id",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("module", "stored", "attr"), _NULL_STORED, ids=[n[2] for n in _NULL_STORED]
+)
+def test_a_stored_null_in_a_never_null_field_reads_and_plans_no_edit(
+    module: str, stored: Json, attr: str
+) -> None:
+    root = schema_of(DeviceSettingsData) if module == "deviceSettings" else FIREWALL
+    scope = Scope("edge", module)
+    out = named(root, stored, scope)
+    assert attr not in keys_in(out)
+    reading = read_document(root, out, stored, ctx=Context(scope))
+    assert plan_edits(root, stored, reading, scope) == ()
+
+
 def test_named_uses_attributes() -> None:
     out = named(QOS, qos({"name": "Web", "ruleLogicalId": "a"}), PROFILE_QOS)
     keys = keys_in(out)

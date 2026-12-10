@@ -166,6 +166,17 @@ def _routed_lists(value: Raw) -> list[list[Raw]]:
     return [*([] if top is None else [top]), *_model_lists(value)]
 
 
+def populated_lags(value: Raw) -> list[Raw]:
+    return [
+        row
+        for rows in _routed_lists(value)
+        for row in rows
+        if _kind(row.get("name")) == "LAG"
+        and row.get("slaveInterfaces")
+        and row.get("disabled") is not True
+    ]
+
+
 def _addressing_of(row: Raw) -> object:
     held = row.get("addressing")
     return held.get("type", "DHCP") if is_dict(held) else "DHCP"
