@@ -5,6 +5,7 @@ from typing import Any
 import httpx2
 import pytest
 from pydantic import ValidationError
+from pyvelo.client import VcoOperationError
 from pyvelo.client.enums.event import SortingDirection
 from pyvelo.client.schemas.event import (
     AlertConfigurationFilter,
@@ -195,3 +196,91 @@ async def test_alerts_by_type_collect_caps_the_alerts(
 
     assert [a.id_ for a in got.items] == [1]
     assert len(sent) == 1
+
+
+BFD_TYPE = "EDGE_BFD_NEIGHBOR_DOWN"
+TYPE_REFUSED = (
+    "API filters validation failed. Errors: wrong value type for field 'type'"
+)
+CONFIGURED_ONLY = {"field": "enterpriseAlertConfigurationId", "operator": "isNotNull"}
+CONFIGURED = [
+    _alert(10, BFD_TYPE),
+    _alert(11, "EDGE_BGP_NEIGHBOR_DOWN"),
+    _alert(12, BFD_TYPE),
+    _alert(13, "EDGE_BGP_NEIGHBOR_DOWN"),
+]
+
+
+def _error(body: JsonObject, message: str) -> httpx2.Response:
+    error = {"code": -32603, "message": message}
+    return httpx2.Response(
+        200, json={"jsonrpc": "2.0", "id": body["id"], "error": error}
+    )
+
+
+def _refusing_vco(
+    sent: list[JsonObject], message: str = TYPE_REFUSED
+) -> Callable[[httpx2.Request], httpx2.Response]:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        body = parse_json_object(request.content)
+        sent.append(body)
+        if len(sent) > 3:
+            raise AssertionError("too many requests")
+        params: Any = body["params"]
+        if params["filters"] == CONFIGURED_ONLY:
+            return _page(body, CONFIGURED)
+        return _error(body, message)
+
+    return handler
+
+
+async def test_alerts_by_type_custom_type_falls_back(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    sent: list[JsonObject] = []
+    client = await mock_vco_client(_refusing_vco(sent), read_only=True)
+
+    alerts = await client.get_alerts_by_type(
+        GetAlertsByType(enterprise_id=1, alert_type=BFD_TYPE, interval=INTERVAL)
+    )
+
+    assert [body["method"] for body in sent] == [METHOD, METHOD]
+    first: Any = sent[0]["params"]
+    second: Any = sent[1]["params"]
+    assert first["filters"]["and"][0] == {
+        "field": "type",
+        "operator": "is",
+        "value": BFD_TYPE,
+    }
+    assert second["filters"] == CONFIGURED_ONLY
+    assert second["sortBy"] == [{"attribute": "triggerTime", "type": "DESC"}]
+    assert second["enterpriseId"] == 1
+    assert [a.id_ for a in alerts] == [10, 12]
+    assert {a.alert_type for a in alerts} == {BFD_TYPE}
+
+
+async def test_alerts_by_type_other_vco_errors_propagate(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    sent: list[JsonObject] = []
+    client = await mock_vco_client(_refusing_vco(sent, "enterprise not found"))
+
+    with pytest.raises(VcoOperationError, match="enterprise not found"):
+        await client.get_alerts_by_type(
+            GetAlertsByType(alert_type=BFD_TYPE, interval=INTERVAL)
+        )
+    assert len(sent) == 1
+
+
+async def test_alerts_by_type_fallback_counts_against_budget(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    client = await mock_vco_client(_refusing_vco([]))
+    paged = client.get_alerts_by_type(
+        GetAlertsByType(alert_type=BFD_TYPE, interval=INTERVAL)
+    )
+
+    alerts = await paged
+
+    assert len(alerts) == 2
+    assert (paged.scanned, paged.matched) == (4, 2)
