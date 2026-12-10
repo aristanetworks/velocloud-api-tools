@@ -143,6 +143,7 @@ from .ds_typical import (
 from .generate import generate, opaque
 from .mutate import MUTATIONS, edit
 from .rows import CHOICE_NAMES, leaf_steps, stated_in, with_value, without
+from .schema_support import fixed_list
 
 __all__ = [
     "LAW_MODULES",
@@ -1184,7 +1185,11 @@ def _sites(
     elif isinstance(node, Map) and is_dict(stored):
         for key, item in stored.items():
             _sites(entry_place(chosen, key), item, scope, (*at, key), out)
-    elif isinstance(node, List) and isinstance(node.identity, Keyed):
+    elif (
+        isinstance(node, List)
+        and isinstance(node.identity, Keyed)
+        and not fixed_list(chosen.field)
+    ):
         items = stored if is_list(stored) else []
         out.append((at, chosen, items))
         for index, item in enumerate(items):

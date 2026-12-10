@@ -216,3 +216,7 @@ def declaration_lines(roots: Sequence[type[BaseModel]]) -> list[str]:
         for cls in reachable_classes(tuple(roots))
         for field in schema_of(cls).fields
     )
+
+
+def fixed_list(f: Field | None) -> bool:
+    return f is not None and f.annotation(FixedList) is not None

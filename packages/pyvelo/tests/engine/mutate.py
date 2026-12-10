@@ -3,6 +3,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Final, NamedTuple, Self, cast
 
 from pyvelo.engine import layers
+from pyvelo.engine.annotations import FixedList
 from pyvelo.engine.json import (
     ABSENT,
     Absent,
@@ -119,6 +120,17 @@ class _Sites:
     unions: list[_UnionSite] = field(default_factory=list[_UnionSite])
     protected: set[Where] = field(default_factory=set[Where])
     most: dict[Where, int] = field(default_factory=dict[Where, int])
+    fixed: dict[Where, frozenset[str]] = field(
+        default_factory=dict[Where, frozenset[str]]
+    )
+
+    def frozen(self, where: Where) -> bool:
+        return any(
+            where[: len(held)] == held
+            and len(where) > len(held)
+            and (len(where) == len(held) + 1 or where[len(held) + 1] not in open_)
+            for held, open_ in self.fixed.items()
+        )
 
 
 def _protect(sites: _Sites, site: _ListSite) -> None:
@@ -147,6 +159,14 @@ def _visit_object(sites: _Sites, node: Object, value: dict[str, Json], at: _At) 
             continue
         if (most := most_items(f)) is not None:
             sites.most[(*at.where, f.wire)] = most
+        if (held := f.annotation(FixedList)) is not None:
+            open_ = {
+                w
+                for g in node.fields
+                if g.attr in held.editable
+                for w in (g.wire, *g.keys)
+            }
+            sites.fixed[(*at.where, f.wire)] = frozenset(open_)
         if f.wire in value:
             if not f.required:
                 sites.drops.append(_DropSite(at.where, f.wire, at.tags))
@@ -217,7 +237,31 @@ def _walk(root: Object, doc: Json) -> _Sites:
     sites.scalars = [s for s in sites.scalars if s.where not in protected]
     sites.drops = [s for s in sites.drops if (*s.where, s.wire) not in protected]
     sites.adds = [s for s in sites.adds if (*s.where, s.field.wire) not in protected]
+    sites.scalars = [s for s in sites.scalars if not sites.frozen(s.where)]
+    sites.drops = [
+        s
+        for s in sites.drops
+        if (*s.where, s.wire) not in sites.fixed
+        and not sites.frozen((*s.where, s.wire))
+    ]
+    sites.adds = [
+        s
+        for s in sites.adds
+        if (*s.where, s.field.wire) not in sites.fixed
+        and not sites.frozen((*s.where, s.field.wire))
+    ]
+    sites.maps = [s for s in sites.maps if not sites.frozen(s.where)]
+    sites.unions = [s for s in sites.unions if not sites.frozen(s.where)]
+    sites.lists = [
+        s
+        for s in sites.lists
+        if s.where not in sites.fixed and not sites.frozen(s.where)
+    ]
     return sites
+
+
+def fixed_lists(root: Object, doc: Json) -> dict[Where, frozenset[str]]:
+    return _walk(root, doc).fixed
 
 
 def _intact(doc: Json, tags: Tags) -> bool:

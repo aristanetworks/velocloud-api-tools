@@ -5,7 +5,7 @@ from collections.abc import Iterator, Sequence
 from typing import Any, cast
 
 import pytest
-from hypothesis import find, given, settings
+from hypothesis import find, given, reject, settings
 from hypothesis import strategies as st
 from pyvelo.client.models.configuration import (
     DeviceSettingsData,
@@ -43,6 +43,7 @@ from pyvelo.engine.schema import (
     schema_of,
 )
 
+from .conform import find_at
 from .document_support import EDGE_FW, EDGE_QOS, FIREWALL, qos
 from .ds_typical import (
     allowed_addressing,
@@ -51,7 +52,7 @@ from .ds_typical import (
     ui_shaped,
 )
 from .generate import generate, text
-from .mutate import MUTATIONS, disable_lag, edit
+from .mutate import MUTATIONS, disable_lag, edit, fixed_lists
 from .strategies import (
     LAW_MODULES,
     PROPERTY_SETTINGS,
@@ -64,6 +65,7 @@ from .strategies import (
     expected_refusal,
     opaque_json,
     paired_profiles,
+    patches,
     reachable,
     values,
 )
@@ -956,3 +958,74 @@ def test_every_edge_drawn_from_a_paired_profile_holds_its_segments(
     profile = data.draw(paired_profiles(DEVICE))
     edge = data.draw(documents(DEVICE, "edge", profile=profile))
     assert _segment_ids(edge) <= _segment_ids(profile)
+
+
+type _Frozen = dict[tuple[str, str], list[Json]]
+
+
+def _segment_keys(doc: Json) -> set[str]:
+    held = doc.get("segments") if is_dict(doc) else None
+    return {
+        json.dumps(entry.get("segment"), sort_keys=True)
+        for entry in (held if is_list(held) else [])
+        if is_dict(entry)
+    }
+
+
+def _frozen_lists(root: Object, doc: Json) -> _Frozen:
+    found: _Frozen = {}
+    for where, open_ in fixed_lists(root, doc).items():
+        items = find_at(doc, where)
+        entry = find_at(doc, where[:2])
+        if is_list(items) and is_dict(entry):
+            key = (json.dumps(entry.get("segment"), sort_keys=True), str(where[2:]))
+            found[key] = [
+                {k: v for k, v in item.items() if k not in open_}
+                for item in items
+                if is_dict(item)
+            ]
+    return found
+
+
+def _unchanged(root: Object, before: Json, after: Json) -> bool:
+    kept = _segment_keys(after)
+    now = _frozen_lists(root, after)
+    return all(
+        now.get(key) == items
+        for key, items in _frozen_lists(root, before).items()
+        if key[0] in kept
+    )
+
+
+def _fixed_stored(source: str, seed: int) -> tuple[Object, Scope, Json]:
+    rng = random.Random(seed)
+    if source == "qos":
+        return QOS, EDGE_QOS, generate(QOS, rng, extras=True)
+    return DEVICE, Scope("edge", "deviceSettings"), _shaped_draw("typical", rng)
+
+
+@pytest.mark.parametrize("source", ["qos", "device"])
+def test_edits_never_add_move_or_replace_a_fixed_list_item(source: str) -> None:
+    checked = 0
+    for seed in range(300):
+        root, _, stored = _fixed_stored(source, seed)
+        checked += len(_frozen_lists(root, stored))
+        after = edit(root, stored, random.Random(seed))
+        assert _unchanged(root, stored, after), seed
+    assert checked > 0
+
+
+@pytest.mark.parametrize("source", ["qos", "device"])
+def test_patches_never_add_move_or_replace_a_fixed_list_item(source: str) -> None:
+    @settings(max_examples=300, deadline=None)
+    @given(data=st.data(), seed=st.integers(0, 299))
+    def run(data: st.DataObject, seed: int) -> None:
+        root, scope, stored = _fixed_stored(source, seed)
+        patch = data.draw(patches(root, stored, scope))
+        try:
+            after = target(root, patch, stored, ctx=Context(scope))
+        except DocumentError:
+            reject()
+        assert _unchanged(root, stored, after)
+
+    run()
