@@ -15,7 +15,11 @@ from typing import Any, ClassVar
 
 from pydantic import MISSING
 
-from pyvelo.analytics._collect import collect_items, collect_pages
+from pyvelo.analytics._collect import (
+    collect_items,
+    collect_pages,
+    truncated_warning,
+)
 from pyvelo.analytics._firewall import (
     get_edge_firewall_metrics as _edge_fw_metrics,
 )
@@ -37,7 +41,12 @@ from pyvelo.analytics._health import (
 from pyvelo.analytics._health import (
     get_edge_health_series as _health_series,
 )
-from pyvelo.analytics._helpers import get_field, items_to_frame
+from pyvelo.analytics._helpers import (
+    camel_to_snake,
+    get_field,
+    items_to_frame,
+    metric_columns,
+)
 from pyvelo.analytics._inventory import (
     EDGE_FIELDS,
     LINK_EDGE_FIELDS,
@@ -45,7 +54,6 @@ from pyvelo.analytics._inventory import (
     links_frame,
     read_link_rows,
     snapshot_time,
-    truncated_warning,
 )
 from pyvelo.analytics._link import get_aggregate_link_metrics as _aggregate_link_metrics
 from pyvelo.analytics._series import (
@@ -90,6 +98,7 @@ from pyvelo.client.schemas.link_quality import (
     LinkQualityData,
 )
 from pyvelo.client.schemas.metrics import (
+    EdgeLinkMetricsItem,
     EnterpriseFlowMetricsFilter,
     GetEdgeLinkMetrics,
     GetEdgeLinkSeries,
@@ -107,6 +116,7 @@ from pyvelo.client.schemas.metrics import (
 from pyvelo.client.schemas.monitoring import (
     GetEnterpriseNniMetrics,
     GetEnterpriseNniSeries,
+    NniIdentifier,
 )
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
 
@@ -123,6 +133,13 @@ if typing.TYPE_CHECKING:
     from pyvelo.client.enums.edge import EdgeServiceState, EdgeState, HaState
     from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.core import ApiInterval
+
+
+_LINK_DEFAULT = [
+    metric
+    for metric in LinkMetric
+    if camel_to_snake(metric.value) in EdgeLinkMetricsItem.model_fields
+]
 
 
 class Analytics:
@@ -164,8 +181,11 @@ class Analytics:
         """An edge's flow totals over *interval*, one row per group of *group_by*.
 
         *filter_values* narrows the groups to those named: applications, devices,
-        categories, destinations or segments, by the grouping. Rows the VCO puts in
-        its "other" bucket are dropped; an empty VCO result gives an empty frame.
+        categories, destinations or segments, by the grouping. The VCO's last "other"
+        entry, which totals the groups past *limit*, is dropped; an empty VCO result
+        gives an empty frame. The columns are *metrics*, else every metric of the
+        grouping. With APP_LINK the VCO takes no *limit*, *sort* or
+        *filter_values*; they are refused.
         """
         return await _flow_metrics(
             self._client,
@@ -195,7 +215,10 @@ class Analytics:
     ) -> MetricFrame:
         """An edge's flow series, one row per group of *group_by* and sample.
 
-        *filter_values* narrows the groups as in ``get_edge_flow_metrics``.
+        *filter_values* narrows the groups as in ``get_edge_flow_metrics``. The VCO
+        ignores *limit* for applications, devices and destinations, *metrics* for
+        destinations, and *limit*, *sort* and *max_samples* for APP_LINK; those are
+        refused. The VCO's last "other" entry, the groups past its top ten, is dropped.
         """
         return await _flow_series(
             self._client,
@@ -224,10 +247,12 @@ class Analytics:
         limit: int | None = None,
         sort: DestMetric | None = None,
         metrics: list[DestMetric] | None = None,
+        exclude_edge_hubs: bool | None = None,
     ) -> MetricFrame:
         """The enterprise's flow totals over *interval*, one row per group of *view_by*.
 
         An empty VCO result gives an empty frame.
+        *exclude_edge_hubs* leaves hub edges out.
         """
         request = GetEnterpriseFlowMetrics(
             interval=interval,
@@ -239,17 +264,11 @@ class Analytics:
             limit=limit if limit is not None else MISSING,
             sort=sort or MISSING,
             metrics=metrics or MISSING,
+            exclude_edge_hubs=(
+                exclude_edge_hubs if exclude_edge_hubs is not None else MISSING
+            ),
         )
-        cols = [
-            "name",
-            "packets_rx",
-            "packets_tx",
-            "total_packets",
-            "bytes_rx",
-            "bytes_tx",
-            "total_bytes",
-            "flow_count",
-        ]
+        cols = ["name", *metric_columns(metrics or list(DestMetric))]
         try:
             result = await self._client.get_enterprise_flow_metrics(request)
         except VcoEmptyResultError:
@@ -270,7 +289,7 @@ class Analytics:
         sort: LinkMetric | None = None,
         links: list[int] | None = None,
     ) -> MetricFrame:
-        """An edge's traffic totals over *interval*, one row per WAN link."""
+        """An edge's link totals over *interval*, one row per WAN link."""
         request = GetEdgeLinkMetrics(
             edge_id=edge_id,
             interval=interval,
@@ -284,18 +303,7 @@ class Analytics:
         )
         result = await self._client.get_edge_link_metrics(request)
         return items_to_frame(
-            result,
-            [
-                "link_id",
-                "name",
-                "bytes_rx",
-                "bytes_tx",
-                "total_bytes",
-                "packets_rx",
-                "packets_tx",
-                "total_packets",
-            ],
-            drop_other_bucket=False,
+            result, ["link_id", "name", *metric_columns(metrics or _LINK_DEFAULT)]
         )
 
     async def get_edge_link_series(  # noqa: PLR0913 (existing: split it when it next changes)
@@ -344,7 +352,7 @@ class Analytics:
                 ),
             }
             items.append(entry)
-        return denormalize_timeseries(items, "link_name", drop_other_bucket=False)
+        return denormalize_timeseries(items, "link_name")
 
     # -----------------------------------------------------------------------
     # Group 4: Aggregate Link (keep as-is)
@@ -619,7 +627,7 @@ class Analytics:
     # Group 9: Enterprise Firewall (6 → 1)
     # -----------------------------------------------------------------------
 
-    async def get_enterprise_firewall_metrics(
+    async def get_enterprise_firewall_metrics(  # noqa: PLR0913 (one argument per VCO request field)
         self,
         interval: ApiInterval,
         type_: EnterpriseFirewallType,
@@ -627,10 +635,16 @@ class Analytics:
         *,
         limit: int | None = None,
         sort: str | None = None,
+        edge_logical_ids: list[str] | None = None,
+        filters: list[dict[str, Any]] | None = None,
+        with_: list[str] | None = None,
     ) -> MetricFrame:
         """The enterprise's firewall statistics of *type* over *interval*.
 
         *view_by* groups the rows, with the VCO method's own default when it is None.
+        *edge_logical_ids* limits the rows to those edges, *filters* narrows them, and
+        *with_* adds a column per value (``edgeLogicalId`` gives ``edge_logical_id``).
+        An argument the type's VCO method does not take is refused.
         """
         return await _ent_fw_metrics(
             self._client,
@@ -640,6 +654,9 @@ class Analytics:
             enterprise_id=self._enterprise_id,
             limit=limit,
             sort=sort,
+            edge_logical_ids=edge_logical_ids,
+            filters=filters,
+            with_=with_,
         )
 
     # -----------------------------------------------------------------------
@@ -653,7 +670,7 @@ class Analytics:
         *,
         metrics: list[StatusMetric] | None = None,
     ) -> MetricFrame:
-        """An edge's status metrics over *interval*: CPU, memory, flows, tunnels."""
+        """An edge's status metrics over *interval*; *metrics* picks the columns."""
         return await _health_metrics(
             self._client,
             edge_id,
@@ -669,7 +686,7 @@ class Analytics:
         *,
         metrics: list[StatusMetric] | None = None,
     ) -> MetricFrame:
-        """An edge's status series over *interval*, one row per sample."""
+        """An edge's status series over *interval*; *metrics* picks the columns."""
         return await _health_series(
             self._client,
             edge_id,
@@ -747,15 +764,20 @@ class Analytics:
     # Group 12: QoE (keep as-is)
     # -----------------------------------------------------------------------
 
-    async def get_edge_qoe_series(  # noqa: C901 (existing: split it when it next changes)
+    async def get_edge_qoe_series(  # noqa: C901, PLR0913 (C901: split it when it next changes; PLR0913: one argument per VCO request field)
         self,
         edge_id: int,
         interval: ApiInterval,
         *,
         max_samples: int | None = None,
         links: list[int] | None = None,
+        minutes_per_sample: int | None = None,
+        individual_scores: bool | None = None,
     ) -> MetricFrame:
         """An edge's link quality (QoE) over *interval*, one row per link and sample.
+
+        *minutes_per_sample* sets the sample width.
+        *individual_scores* is sent as the VCO's individual-scores flag.
 
         Each row has the quality before and after per traffic type
         (``quality_before_<type>``, ``quality_after_<type>``) and the link's score per
@@ -769,6 +791,12 @@ class Analytics:
             ),
             max_samples=max_samples if max_samples is not None else MISSING,
             links=links or MISSING,
+            minutes_per_sample=(
+                minutes_per_sample if minutes_per_sample is not None else MISSING
+            ),
+            individual_scores=(
+                individual_scores if individual_scores is not None else MISSING
+            ),
         )
         result = await self._client.get_link_quality_events(request)
 
@@ -845,8 +873,13 @@ class Analytics:
         *,
         metrics: list[NniMetric] | None = None,
         limit: int | None = None,
+        sort: NniMetric | None = None,
+        nnis: list[NniIdentifier] | None = None,
     ) -> MetricFrame:
-        """The enterprise's NNI series, one row per gateway NNI and sample."""
+        """The enterprise's NNI series, one row per gateway NNI and sample.
+
+        *sort* orders the NNIs and *nnis* limits the series to those NNIs.
+        """
         request = GetEnterpriseNniSeries(
             enterprise_id=(
                 self._enterprise_id if self._enterprise_id is not None else MISSING
@@ -854,6 +887,8 @@ class Analytics:
             interval=interval,
             metrics=metrics or MISSING,
             limit=limit if limit is not None else MISSING,
+            sort=sort or MISSING,
+            nnis=nnis or MISSING,
         )
         result = await self._client.get_enterprise_nni_series(request)
 
@@ -913,7 +948,8 @@ class Analytics:
 
         *event_types* and *severity* keep the events of those types and severities,
         and *string_filters* add filters of their own; an event must match them all.
-        *edge_ids* keeps the events of those edges.
+        *edge_ids* keeps the events of those edges. A read cut by *max_items* logs a
+        warning.
         """
         filters: list[
             EnterpriseEventTypeFilter
@@ -943,6 +979,7 @@ class Analytics:
             edge_id=edge_ids or MISSING,
             filters=EnterpriseEventFiltersAnd(and_=filters) if filters else MISSING,
             sort_by=sort_by or MISSING,
+            limit=GetEnterpriseEvents.page_size_for(max_items),
         )
         pages = self._client.portal_paginated(
             "event/getEnterpriseEventsList",
@@ -966,6 +1003,7 @@ class Analytics:
             columns=self._EVENT_COLUMNS,
             extractor=_extract_event,
             max_items=max_items,
+            request=request,
         )
 
     # -----------------------------------------------------------------------

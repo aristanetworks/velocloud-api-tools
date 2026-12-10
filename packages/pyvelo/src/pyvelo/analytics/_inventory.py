@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Final
 import polars as pl
 from pydantic import MISSING
 
+from pyvelo.analytics._collect import truncated_warning
 from pyvelo.analytics.columns import Col, declared_frame
 from pyvelo.analytics.id_columns import (
     EDGE_ID,
@@ -65,11 +66,6 @@ LINK_EDGE_FIELDS: Final = [
     EdgeField.SERVICE_STATE,
 ]
 """The edge fields the link snapshot reads; ``links`` comes through ``with``."""
-
-
-def truncated_warning(max_items: int) -> str:
-    """The warning a snapshot carries when *max_items* cut it short."""
-    return f"truncated at max_items={max_items}"
 
 
 def snapshot_time() -> datetime:

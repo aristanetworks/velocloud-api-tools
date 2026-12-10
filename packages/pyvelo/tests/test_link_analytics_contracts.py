@@ -476,7 +476,7 @@ class AppFlowTestClient:
 
 
 @pytest.mark.anyio
-async def test_app_series_filters_other_bucket_with_application_id(
+async def test_app_series_drops_only_the_last_other(
     interval: ApiInterval,
 ) -> None:
     analytics = Analytics(
@@ -484,11 +484,14 @@ async def test_app_series_filters_other_bucket_with_application_id(
     )
     frame = await analytics.get_edge_flow_series(2, interval, FlowGroupBy.APP)
 
-    assert [(row["name"], row["bytes_rx"]) for row in frame] == [("example", 10)]
+    assert [(row["name"], row["bytes_rx"]) for row in frame] == [
+        ("example", 10),
+        ("other", 20),
+    ]
 
 
 @pytest.mark.anyio
-async def test_app_metrics_filters_other_bucket_with_application_id(
+async def test_app_metrics_keep_app_named_other(
     interval: ApiInterval,
 ) -> None:
     analytics = Analytics(
@@ -496,4 +499,7 @@ async def test_app_metrics_filters_other_bucket_with_application_id(
     )
     frame = await analytics.get_edge_flow_metrics(2, interval, FlowGroupBy.APP)
 
-    assert [(row["name"], row["bytes_rx"]) for row in frame] == [("example", 10)]
+    assert [(row["name"], row["bytes_rx"]) for row in frame] == [
+        ("example", 10),
+        ("other", 20),
+    ]

@@ -30,6 +30,7 @@ class FlowMetric(StrEnum):
     BYTES_RX = "bytesRx"
     BYTES_TX = "bytesTx"
     TOTAL_BYTES = "totalBytes"
+    FLOW_COUNT = "flowCount"
 
 
 class FirewallType(StrEnum):

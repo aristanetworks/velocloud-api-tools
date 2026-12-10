@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Protocol
 
+from pydantic import MISSING
+
 from pyvelo.client.operations._tagging import (
     PM_FLOW,
     PM_HEALTH,
@@ -248,11 +250,21 @@ class MetricsMixin(Protocol):
         Returns:
             Flow rows, without VCO's per-page "other" summary row
         """
-        items = await self.portal_paginated_list(
-            "metrics/getEdgeFlowVisibilityMetrics",
-            request,
-            FlowVisibilityItem,
+        paged = request.model_copy(
+            update={
+                "limit": GetEdgeFlowVisibilityMetrics.page_size_for(
+                    None if request.limit is MISSING else request.limit
+                )
+            }
         )
+        try:
+            items = await self.portal_paginated_list(
+                "metrics/getEdgeFlowVisibilityMetrics",
+                paged,
+                FlowVisibilityItem,
+            )
+        finally:
+            request.record_page_cursor(paged.page_next_link)
         return [item for item in items if not item.is_summary_row()]
 
     @domain_tag(PM_QOE)

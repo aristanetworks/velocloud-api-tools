@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import MISSING
 
-from pyvelo.analytics._helpers import items_to_frame
+from pyvelo.analytics._helpers import camel_to_snake, items_to_frame
 from pyvelo.analytics._series import denormalize_timeseries
 from pyvelo.analytics.enums import EnterpriseFirewallType, FirewallType
 from pyvelo.analytics.frame import MetricFrame
@@ -13,7 +13,9 @@ from pyvelo.client.enums.metrics import (
     EnterpriseFirewallEdgeSummarySortMetric,
     EnterpriseFirewallIdpsMetric,
     EnterpriseFirewallIdpsViewBy,
+    EnterpriseFirewallIdpsWith,
     EnterpriseFirewallMaliciousIpViewBy,
+    EnterpriseFirewallMetricsWith,
     EnterpriseFirewallUrlCategoryViewBy,
     EnterpriseFirewallUrlReputationViewBy,
     FirewallIdpsMetric,
@@ -144,9 +146,17 @@ async def get_enterprise_firewall_metrics(  # noqa: PLR0913 (existing: split it 
     enterprise_id: int | None = None,
     limit: int | None = None,
     sort: str | None = None,
+    edge_logical_ids: list[str] | None = None,
+    filters: list[dict[str, Any]] | None = None,
+    with_: list[str] | None = None,
 ) -> MetricFrame:
+    _refuse_unsent(
+        type_, edge_logical_ids=edge_logical_ids, filters=filters, with_=with_
+    )
     limit_val = limit if limit is not None else MISSING
     eid = enterprise_id if enterprise_id is not None else MISSING
+    logical_ids = edge_logical_ids or MISSING
+    filters_val = filters or MISSING
 
     match type_:
         case EnterpriseFirewallType.IDPS:
@@ -161,9 +171,12 @@ async def get_enterprise_firewall_metrics(  # noqa: PLR0913 (existing: split it 
                 limit=limit_val,
                 sort=EnterpriseFirewallIdpsMetric(sort) if sort else MISSING,
                 metrics=list(EnterpriseFirewallIdpsMetric),
+                with_=_idps_with(with_),
+                edge_logical_ids=logical_ids,
+                filters=filters_val,
             )
             result = await client.get_enterprise_firewall_idps_metrics(request)
-            return items_to_frame(result, _IDPS_FIELDS)
+            return items_to_frame(result, _with_columns(_IDPS_FIELDS, with_))
 
         case EnterpriseFirewallType.EDGE_COUNT:
             request = GetEnterpriseFirewallEdgeCountMetrics(
@@ -185,6 +198,7 @@ async def get_enterprise_firewall_metrics(  # noqa: PLR0913 (existing: split it 
                 metrics=list(EnterpriseFirewallEdgeSummaryMetric),
                 limit=limit_val,
                 sort=EnterpriseFirewallEdgeSummarySortMetric(sort) if sort else MISSING,
+                edge_logical_ids=logical_ids,
             )
             result = await client.get_enterprise_firewall_edge_summary_metrics(request)
             return items_to_frame(result, _EDGE_SUMMARY_FIELDS)
@@ -201,9 +215,11 @@ async def get_enterprise_firewall_metrics(  # noqa: PLR0913 (existing: split it 
                 metrics=list(FirewallMaliciousIpMetric),
                 limit=limit_val,
                 sort=FirewallMaliciousIpMetric(sort) if sort else MISSING,
+                with_=_metrics_with(with_),
+                edge_logical_ids=logical_ids,
             )
             result = await client.get_enterprise_firewall_malicious_ip_metrics(request)
-            return items_to_frame(result, _MAL_IP_FIELDS)
+            return items_to_frame(result, _with_columns(_MAL_IP_FIELDS, with_))
 
         case EnterpriseFirewallType.URL_CATEGORY:
             request = GetEnterpriseFirewallUrlCategoryMetrics(
@@ -217,9 +233,12 @@ async def get_enterprise_firewall_metrics(  # noqa: PLR0913 (existing: split it 
                 limit=limit_val,
                 sort=FirewallUrlCategoryMetric(sort) if sort else MISSING,
                 metrics=list(FirewallUrlCategoryMetric),
+                with_=_metrics_with(with_),
+                edge_logical_ids=logical_ids,
+                filters=filters_val,
             )
             result = await client.get_enterprise_firewall_url_category_metrics(request)
-            return items_to_frame(result, _URL_CAT_FIELDS)
+            return items_to_frame(result, _with_columns(_URL_CAT_FIELDS, with_))
 
         case EnterpriseFirewallType.URL_REPUTATION:
             request = GetEnterpriseFirewallUrlReputationMetrics(
@@ -233,13 +252,61 @@ async def get_enterprise_firewall_metrics(  # noqa: PLR0913 (existing: split it 
                 limit=limit_val,
                 sort=FirewallUrlReputationMetric(sort) if sort else MISSING,
                 metrics=list(FirewallUrlReputationMetric),
+                with_=_metrics_with(with_),
+                edge_logical_ids=logical_ids,
             )
             result = await client.get_enterprise_firewall_url_reputation_metrics(
                 request
             )
-            return items_to_frame(result, _URL_REP_FIELDS)
+            return items_to_frame(result, _with_columns(_URL_REP_FIELDS, with_))
 
     raise ValueError(f"Unknown enterprise firewall type: {type_}")  # pyright: ignore[reportUnreachable]  # a caller may pass a value outside the enum
+
+
+_TAKES: dict[str, frozenset[EnterpriseFirewallType]] = {
+    "edge_logical_ids": frozenset(
+        {
+            EnterpriseFirewallType.IDPS,
+            EnterpriseFirewallType.EDGE_SUMMARY,
+            EnterpriseFirewallType.MALICIOUS_IP,
+            EnterpriseFirewallType.URL_CATEGORY,
+            EnterpriseFirewallType.URL_REPUTATION,
+        }
+    ),
+    "filters": frozenset(
+        {EnterpriseFirewallType.IDPS, EnterpriseFirewallType.URL_CATEGORY}
+    ),
+    "with_": frozenset(
+        {
+            EnterpriseFirewallType.IDPS,
+            EnterpriseFirewallType.MALICIOUS_IP,
+            EnterpriseFirewallType.URL_CATEGORY,
+            EnterpriseFirewallType.URL_REPUTATION,
+        }
+    ),
+}
+
+
+def _refuse_unsent(type_: EnterpriseFirewallType, **given: object) -> None:
+    for argument, value in given.items():
+        if value and type_ not in _TAKES[argument]:
+            raise ValueError(
+                f"{argument} is not sent for type {type_.value}: "
+                f"the VCO method for it takes no {argument}; leave it out"
+            )
+
+
+def _idps_with(with_: list[str] | None) -> list[EnterpriseFirewallIdpsWith] | Any:
+    return [EnterpriseFirewallIdpsWith(w) for w in with_] if with_ else MISSING
+
+
+def _metrics_with(with_: list[str] | None) -> list[EnterpriseFirewallMetricsWith] | Any:
+    return [EnterpriseFirewallMetricsWith(w) for w in with_] if with_ else MISSING
+
+
+def _with_columns(fields: list[str], with_: list[str] | None) -> list[str]:
+    extra = [camel_to_snake(w) for w in with_ or []]
+    return [*fields, *(c for c in dict.fromkeys(extra) if c not in fields)]
 
 
 _IDPS_FIELDS = [

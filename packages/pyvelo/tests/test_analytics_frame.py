@@ -10,7 +10,6 @@ from zoneinfo import ZoneInfo
 import polars as pl
 import pytest
 from pyvelo.analytics import _flow
-from pyvelo.analytics._helpers import is_other_bucket
 from pyvelo.analytics._series import denormalize_timeseries
 from pyvelo.analytics.columns import Col, declared_frame
 from pyvelo.analytics.frame import MetricFrame
@@ -21,7 +20,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
 _items_to_frame = cast(
-    "Callable[[Sequence[EdgeAppMetricsItem]], MetricFrame]",
+    "Callable[[Sequence[EdgeAppMetricsItem], list[str]], MetricFrame]",
     _flow._items_to_frame,  # pyright: ignore[reportPrivateUsage]  # the private builder is tested directly
 )
 
@@ -355,28 +354,16 @@ class TestMetricFrameImmutability:
 
 
 class TestOtherBucketFiltering:
-    @pytest.mark.parametrize("value", ["other", "Other", "OTHER"])
-    def test_is_other_bucket_true(self, value: str) -> None:
-        assert is_other_bucket(value) is True
-
-    @pytest.mark.parametrize("value", [0, 123, "myapp", "another"])
-    def test_is_other_bucket_false(self, value: str | int) -> None:
-        assert is_other_bucket(value) is False
-
-    def test_items_to_frame_drops_other(self) -> None:
+    def test_items_to_frame_keeps_real_other(self) -> None:
         items = [
-            EdgeAppMetricsItem(name=205, bytes_rx=100, bytes_tx=200),
+            EdgeAppMetricsItem(name="chat", bytes_rx=100, bytes_tx=200),
             EdgeAppMetricsItem(name="other", bytes_rx=50, bytes_tx=75),
-            EdgeAppMetricsItem(name=1448, bytes_rx=10, bytes_tx=20),
+            EdgeAppMetricsItem(name="mail", bytes_rx=10, bytes_tx=20),
         ]
-        frame = _items_to_frame(items)
-        assert len(frame) == 2
-        names = [r["name"] for r in frame]
-        assert 205 in names
-        assert 1448 in names
-        assert "other" not in names
+        frame = _items_to_frame(items, ["name", "bytes_rx", "bytes_tx"])
+        assert [r["name"] for r in frame] == ["chat", "other", "mail"]
 
-    def test_denormalize_timeseries_drops_other(self) -> None:
+    def test_denormalize_timeseries_drops_last_other(self) -> None:
         items = [
             {
                 "name": "app1",
@@ -401,7 +388,7 @@ class TestOtherBucketFiltering:
                 ],
             },
         ]
-        frame = denormalize_timeseries(items, "name")
+        frame = denormalize_timeseries(items, "name", drop_synthetic_other=True)
         assert [row["name"] for row in frame] == ["app1", "app1"]
 
 
