@@ -1,4 +1,4 @@
-"""Link insights frames: the overview and the degradation and flap summaries."""
+"""Link insights frames: the overview, the summaries and the degradation details."""
 
 from __future__ import annotations
 
@@ -300,6 +300,8 @@ class InsightsResolution:
         self._ids: InsightsIds | None = ids
         self._edges: dict[str, None] = {}
         self._links: dict[str, None] = {}
+        self._taken: dict[str, str] = {}
+        self._left_null: set[str] = set()
 
     def edge(self, logical_id: str | None) -> EdgeIdentity | None:
         """The edge with *logical_id*; notes a real ID that is not found."""
@@ -319,11 +321,37 @@ class InsightsResolution:
             self._links[internal_id] = None
         return found
 
+    def edge_id(
+        self,
+        logical_id: str | None,
+        edge: EdgeIdentity | None,
+        link: LinkIdentity | None,
+        internal_id: str | None,
+    ) -> int | None:
+        """The edge's ID, else that of the resolved *link*'s edge; notes which."""
+        if edge is not None:
+            return edge.id
+        if link is not None:
+            if logical_id in self._edges and internal_id is not None:
+                self._taken.setdefault(logical_id, internal_id)
+            return link.edge_id
+        if logical_id is not None:
+            self._left_null.add(logical_id)
+        return None
+
+    def _edge_warning(self, logical_id: str) -> str:
+        if logical_id in self._taken and logical_id not in self._left_null:
+            return (
+                f"edge logical ID {logical_id} not found; "
+                f"edge_id taken from link {self._taken[logical_id]}"
+            )
+        return f"edge logical ID {logical_id} not found; edge_id left null"
+
     @property
     def warnings(self) -> list[str]:
         """One warning per distinct ID not found, edges first."""
         return [
-            *(f"edge logical ID {e} not found; edge_id left null" for e in self._edges),
+            *(self._edge_warning(e) for e in self._edges),
             *(
                 f"link internal ID {k} not found; link_id left null"
                 for k in self._links
@@ -341,10 +369,9 @@ def link_identity_row(
     )
     edge = resolution.edge(edge_logical_id)
     link = resolution.link(internal_id)
-    edge_id = edge.id if edge is not None else None if link is None else link.edge_id
     return {
         "enterprise_id": enterprise_id,
-        "edge_id": edge_id,
+        "edge_id": resolution.edge_id(edge_logical_id, edge, link, internal_id),
         "edge_name": _given(item.edge_name),
         "edge_logical_id": edge_logical_id,
         "link_id": None if link is None else link.id,

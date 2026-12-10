@@ -501,10 +501,31 @@ def test_edge_id_comes_from_the_resolved_link_when_the_edge_is_unknown() -> None
     for row, item in zip(frame.rows, raw, strict=True):
         assert row["edge_id"] == ids.links[item["linkLogicalId"]].edge_id
         assert row["link_id"] == ids.links[item["linkLogicalId"]].id
-    edges = dict.fromkeys(i["edgeLogicalId"] for i in raw)
+    first_link: dict[str, str] = {}
+    for item in raw:
+        first_link.setdefault(item["edgeLogicalId"], item["linkLogicalId"])
     unresolved = [w for w in _meta(frame).warnings if "edge logical ID" in w]
     assert unresolved == [
-        f"edge logical ID {e} not found; edge_id left null" for e in edges
+        f"edge logical ID {e} not found; edge_id taken from link {k}"
+        for e, k in first_link.items()
     ]
     details = _details_frame(ids=ids)
     assert details.to_polars()["edge_id"].null_count() == 0
+    assert [w for w in _meta(details).warnings if "edge logical ID" in w] == [
+        f"edge logical ID {e} not found; edge_id taken from link {k}"
+        for e, k in first_link.items()
+    ]
+
+
+def test_edge_warning_says_left_null_when_any_row_of_the_edge_stays_null() -> None:
+    ids = _recorded_ids()
+    ids.edges.clear()
+    item = recording("deg_link")["data"][0]
+    orphan = {**item, "linkLogicalId": str(uuid.UUID(int=7))}
+    result = GetLinkDegradationSummaryResult.model_validate({"data": [item, orphan]})
+    frame = degradation_summary_frame(result, LINK, ["before"], _ctx(ids))
+    assert frame.to_polars()["edge_id"].null_count() == 1
+    edge_warnings = [w for w in _meta(frame).warnings if "edge logical ID" in w]
+    assert edge_warnings == [
+        f"edge logical ID {item['edgeLogicalId']} not found; edge_id left null"
+    ]
