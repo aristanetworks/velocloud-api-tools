@@ -1264,7 +1264,6 @@ def typical_document(
 
 
 def typical_profile(root: Object, rng: Chooser, ui_share: float) -> Json | None:
-    """A drawn-shape device settings profile, or None for another module."""
     if root.cls is not DS.cls:
         return None
     return _typical(rng, "profile", ui_share, ABSENT)

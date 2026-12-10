@@ -439,7 +439,6 @@ def _paired_profile(root: Object, rng: Chooser) -> Json:
 
 
 def paired_profiles(root: Object) -> st.SearchStrategy[Json]:
-    """Profiles an edge is made from: device settings always take the drawn shape."""
     return st.randoms(use_true_random=False).map(
         lambda rng: strip_secrets(root, _paired_profile(root, rng))
     )
