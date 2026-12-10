@@ -236,28 +236,41 @@ class TestCollectLinks:
         assert client.captured_requests[0].edge_ids == [1, 2]
 
     @pytest.mark.anyio
-    async def test_reads_activated_edges_with_only_the_fields_it_needs(self) -> None:
-        client = _client([[_edge(1, [_link(11)])]])
+    async def test_reads_every_edge_with_only_the_fields_it_needs(self) -> None:
+        client = _client(
+            [
+                [
+                    _edge(1, [_link(11)], activationState="ACTIVATED"),
+                    _edge(2, [_link(21)], activationState="REACTIVATION_PENDING"),
+                ]
+            ]
+        )
         frame = await Analytics(client.protocol, enterprise_id=1).collect_links(
             max_items=50
+        )
+        req = client.captured_requests[0]
+        assert req.filters is MISSING
+        assert req.fields_needed == _inventory.LINK_EDGE_FIELDS
+        assert req.with_ == [GetEdgesWith.LINKS]
+        assert req.limit == 50
+        assert frame.to_polars()["edge_id"].to_list() == [1, 2]
+        assert frame.meta is not None
+        assert frame.meta.source.params["activation_state"] is None
+
+    @pytest.mark.anyio
+    async def test_activation_state_pushed_down(self) -> None:
+        client = _client([[_edge(1, [_link(11)])]])
+        analytics = Analytics(client.protocol, enterprise_id=1)
+        frame = await analytics.collect_links(
+            activation_state=[ActivationState.ACTIVATED]
         )
         req = client.captured_requests[0]
         assert isinstance(req.filters, EdgeFiltersAnd)
         [only] = req.filters.and_
         assert isinstance(only, EdgeActivationStateFilter)
         assert only.value == [ActivationState.ACTIVATED]
-        assert req.fields_needed == _inventory.LINK_EDGE_FIELDS
-        assert req.with_ == [GetEdgesWith.LINKS]
-        assert req.limit == 50
         assert frame.meta is not None
         assert frame.meta.source.params["activation_state"] == ["ACTIVATED"]
-
-    @pytest.mark.anyio
-    async def test_activation_state_none_reads_every_edge(self) -> None:
-        client = _client([[_edge(1, [_link(11)])]])
-        analytics = Analytics(client.protocol, enterprise_id=1)
-        _ = await analytics.collect_links(activation_state=None)
-        assert client.captured_requests[0].filters is MISSING
 
     @pytest.mark.anyio
     async def test_edge_filters_pushed_down(self) -> None:
@@ -269,7 +282,7 @@ class TestCollectLinks:
         req = client.captured_requests[0]
         assert isinstance(req.filters, EdgeFiltersAnd)
         fields = [f.field for f in req.filters.and_]
-        assert fields == ["edgeState", "activationState", "modelNumber", "name"]
+        assert fields == ["edgeState", "modelNumber", "name"]
 
     @pytest.mark.anyio
     async def test_service_state_selects_edges_before_max_items(self) -> None:
