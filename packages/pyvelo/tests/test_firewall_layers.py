@@ -56,6 +56,17 @@ def group_of(name: str) -> str | None:
     return None if found is None else found.group
 
 
+PROFILE_BASED = {
+    "security_features",
+    "etm",
+    "services",
+    "network_protection_settings",
+    "network_protection_settings_v6",
+    "stateful_firewall_settings",
+    "stateful_firewall_settings_v6",
+}
+
+
 def test_the_firewall_kinds_are_as_declared() -> None:
     fields = FirewallData[Edge].model_fields
     assert set(fields) == set(MODULE_TABLE)
@@ -65,7 +76,10 @@ def test_the_firewall_kinds_are_as_declared() -> None:
         assert group_of(name) == group, name
         if kind is INHERITABLE:
             layering = schema_of(FirewallData[Edge]).field(name).annotation(Layering)
-            assert layering == Layering("inheritable", Presence(null_inherits=True))
+            held = name in PROFILE_BASED
+            assert layering == Layering(
+                "inheritable", Presence(null_inherits=True, profile_base=held)
+            )
             assert sum(isinstance(m, Default) for m in found.metadata) == 1, name
     # The unconverted fields are exactly these.
     assert {n for n, f in fields.items() if field_kind(f).kind is UNCONVERTED} == {
