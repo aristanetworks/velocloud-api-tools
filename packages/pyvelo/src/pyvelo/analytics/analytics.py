@@ -1156,10 +1156,13 @@ class Analytics:
                 name=name,
             ),
         )
-        if service_state:
-            request = request.model_copy(
-                update={"limit": GetEnterpriseEdges.max_page_size}
-            )
+        request = request.model_copy(
+            update={
+                "limit": GetEnterpriseEdges.page_size_for(
+                    None if service_state else max_items
+                )
+            }
+        )
         as_of = snapshot_time()
         if edge_ids == []:
             return edges_frame(
@@ -1226,10 +1229,13 @@ class Analytics:
                 name=name,
             ),
         )
-        if service_state:
-            request = request.model_copy(
-                update={"limit": GetEnterpriseEdges.max_page_size}
-            )
+        request = request.model_copy(
+            update={
+                "limit": GetEnterpriseEdges.page_size_for(
+                    None if service_state else max_items
+                )
+            }
+        )
         as_of = snapshot_time()
         rows: list[dict[str, object]] = []
         warnings: list[str] = []

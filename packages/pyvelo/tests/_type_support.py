@@ -90,10 +90,10 @@ class MockPaginatedClient[RequestT: BaseModel, ItemT: BaseModel]:
             raise
 
     def _paged(self, method: str, request: RequestT) -> Paged[ItemT]:
+        rows = [row for page in self.pages for row in page]
+        item_type = type(rows[0]) if rows else cast("type[ItemT]", BaseModel)
         return Paged(
-            lambda r: self.portal_paginated(
-                method, cast("RequestT", r), cast("type[ItemT]", BaseModel)
-            ),
+            lambda r: self.portal_paginated(method, cast("RequestT", r), item_type),
             cast("PaginatedVcoModel", request),
         )
 
