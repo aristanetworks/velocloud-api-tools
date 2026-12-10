@@ -208,6 +208,13 @@ class Layering:
     kind: LayerKind
     encoding: Encoding | None = None
 
+    @property
+    def from_default(self) -> bool:
+        """Whether an edge copy is built from the Default, never the profile."""
+        return self.kind == "inheritable" and not (
+            self.encoding is not None and self.encoding.profile_base
+        )
+
 
 def declared_layer_kind(marker: object) -> Literal["flag"] | LayerKind | None:
     """Read the layer declaration shared by the typed SDK and engine."""

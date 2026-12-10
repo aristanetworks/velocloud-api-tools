@@ -964,12 +964,7 @@ def _check_copies_default(
     where: str, found: tuple[Annotation, ...], node: Node
 ) -> None:
     layering = next((a for a in found if isinstance(a, Layering)), None)
-    if (
-        layering is None
-        or layering.kind != "inheritable"
-        or (layering.encoding is not None and layering.encoding.profile_base)
-        or not isinstance(node, Object)
-    ):
+    if layering is None or not layering.from_default or not isinstance(node, Object):
         return
     if is_dict(declared_default(found, "profile")):
         return

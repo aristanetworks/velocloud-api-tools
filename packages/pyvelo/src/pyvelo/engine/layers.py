@@ -263,12 +263,8 @@ def _encoding(field: Field) -> Presence | Flag:
 
 def copies_default(field: Field) -> bool:
     """Whether an edge copy of *field* is built from its Default, never the profile."""
-    found = _encoding(field)
-    return (
-        kind(field) == "inheritable"
-        and not found.profile_base
-        and isinstance(field.node, Object)
-    )
+    found = field.annotation(Layering)
+    return found is not None and found.from_default and isinstance(field.node, Object)
 
 
 def section_template(place: Place, scope: Scope) -> dict[str, Json] | None:
