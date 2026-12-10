@@ -10,7 +10,7 @@ from pyvelo.engine.records import DocumentError, Note
 type Severity = Literal["refusal", "warning", "note"]
 
 _NO_DATA: Mapping[str, Json] = MappingProxyType({})
-_WARNINGS = frozenset({"ref_row_disagrees"})
+_WARNINGS = frozenset({"ref_row_disagrees", "default_replaces_profile"})
 
 
 @dataclass(frozen=True, slots=True)

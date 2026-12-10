@@ -441,7 +441,9 @@ def test_explicit_netflow_disable_is_the_edges_own_at_its_default() -> None:
         profile={module: profile},
     )
 
-    assert found.findings == ()
+    assert [(f.rule, f.severity, f.names) for f in found.findings] == [
+        ("default_replaces_profile", "warning", ("collectors",))
+    ]
     ((step,),) = found.rounds
     assert isinstance(step, ModuleStep)
     assert step.data == {

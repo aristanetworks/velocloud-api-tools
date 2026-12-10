@@ -145,6 +145,7 @@ from pyvelo.engine.places import (
 )
 from pyvelo.engine.places import variant as place_variant
 from pyvelo.engine.records import (
+    DEFAULT_REPLACES_PROFILE,
     FILLED_FROM_PROFILE,
     FLAG_CONTRADICTS,
     FLAG_OFF_BESIDE_VALUES,
@@ -1895,6 +1896,7 @@ class Reader:
             body,
             pinned=pinned,
             returning=returning,
+            was_local=back is not slot.old,
         )
         if isinstance(outcome, _Keep) and back is not slot.old:
             return back
@@ -1907,13 +1909,14 @@ class Reader:
             return _KEEP
         return outcome
 
-    def inherited(
+    def inherited(  # noqa: PLR0913 (a section's reading and how it was reached)
         self,
         slot: _Slot,
         stmt: Statement,
         *,
         pinned: bool,
         returning: bool = False,
+        was_local: bool = False,
     ) -> _Outcome:
         local = layers.is_local(slot.named, slot.old)
         if (
@@ -1965,7 +1968,33 @@ class Reader:
                 "flag_contradicts",
                 {"why": FLAG_CONTRADICTS},
             )
-        return layers.make_local(slot.named, new)
+        out = layers.make_local(slot.named, new)
+        self.defaulted(slot, out, _stated_paths(stmt), was_local=local or was_local)
+        return out
+
+    def defaulted(
+        self, slot: _Slot, copy: Json, stated: frozenset[str], *, was_local: bool
+    ) -> None:
+        """Warn of each field a take-over moves from the profile to the Default."""
+        if (
+            was_local
+            or self.scope.layer != "edge"
+            or isinstance(self.ctx.profile, Absent)
+            or not layers.copies_default(slot.named)
+        ):
+            return
+        names = layers.defaulted_fields(
+            slot.here, slot.profile, copy, stated, self.scope
+        )
+        if names:
+            self.notes.append(
+                Note(
+                    slot.here.path,
+                    "default_replaces_profile",
+                    names,
+                    DEFAULT_REPLACES_PROFILE,
+                )
+            )
 
     def taken_or_inherited(
         self, slot: _Slot, stmt: Statement, *, pinned: bool, whole: bool
@@ -2708,12 +2737,16 @@ class Reader:
         outcomes: dict[str, _Outcome] = {}
         for slot in slots:
             out = read.get(slot.named.wire, (_KEEP, True))[0]
+            copied: Json | None = None
             if slot.named.wire not in given and whole:
-                out = self.copied(replace(slot, old=ABSENT), group)
+                out = copied = self.copied(replace(slot, old=ABSENT), group)
             elif isinstance(out, _Keep) and not layers.is_local(slot.named, slot.old):
-                out = self.copied(slot, group)
+                out = copied = self.copied(slot, group)
             if self.same(within.place, slot, out):
                 out = _KEEP
+            elif copied is not None:
+                was_local = layers.is_local(slot.named, slot.old)
+                self.defaulted(slot, copied, frozenset(), was_local=was_local)
             outcomes[slot.named.wire] = out
         return outcomes
 
@@ -3441,6 +3474,28 @@ def _flag_off_alone(named: Field, stmt: Statement) -> bool:
         and _states_flag(named, stmt, key, true=False)
         and all(e.field.wire == key for e in stmt.stated if isinstance(e, Stated))
     )
+
+
+def _stated_paths(stmt: Statement, prefix: str = "") -> frozenset[str]:
+    match stmt:
+        case Pin(value=inner):
+            return _stated_paths(inner, prefix)
+        case Choice(readings=readings) if readings:
+            return _stated_paths(readings[0][1], prefix)
+        case Fields(stated=held):
+            return frozenset(
+                path
+                for entry in held
+                if isinstance(entry, Stated)
+                for path in (
+                    f"{prefix}{entry.field.wire}",
+                    *_stated_paths(entry.value, f"{prefix}{entry.field.wire}."),
+                )
+            )
+        case Given(value=value) if is_dict(value):
+            return frozenset(f"{prefix}{key}" for key in value)
+        case _:
+            return frozenset()
 
 
 def _takes_over(named: Field, stmt: Statement) -> bool:

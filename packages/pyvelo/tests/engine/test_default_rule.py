@@ -3,8 +3,10 @@ from typing import Final, cast
 
 import pytest
 from pyvelo.client.models.configuration import DeviceSettingsData, QosData
-from pyvelo.engine.document import Context, target
+from pyvelo.engine.document import Context, read_document, target
+from pyvelo.engine.findings import of_note
 from pyvelo.engine.json import Json, is_dict, is_list
+from pyvelo.engine.paths import FieldStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import Object, schema_of
 
@@ -628,3 +630,73 @@ def test_held_out_sections_still_copy_the_profile(
 ) -> None:
     ctx = Context(EDGE, profile=profile)
     assert target(DS, doc, stored, ctx=ctx) == expected
+
+
+SNMP: Final = SECTIONS[[s.name for s in SECTIONS].index("snmp")]
+
+
+V2C: Final = cast("dict[str, Json]", SNMP.default["snmpv2c"])
+SNMP_PROFILE: Final[dict[str, Json]] = {
+    **SNMP.default,
+    "port": 162,
+    "snmpv2c": {**V2C, "enabled": True},
+    "snmpv3": {"enabled": True, "users": []},
+}
+SNMP_LOCAL: Final[Json] = {"snmp": {**SNMP.default, "port": 1161}}
+
+
+def _at(name: str) -> Path:
+    return Path().child(FieldStep(name))
+
+
+def _warnings(
+    doc: Json, stored: Json, ctx: Context
+) -> list[tuple[Path, str, tuple[str, ...]]]:
+    reading = read_document(DS, doc, stored, ctx=ctx)
+    found = [of_note(Path(), note) for note in reading.notes]
+    return [
+        (f.path, f.severity, f.names)
+        for f in found
+        if f.rule == "default_replaces_profile"
+    ]
+
+
+def test_a_take_over_warns_of_each_field_moving_to_the_default() -> None:
+    ctx = Context(EDGE, profile={"snmp": SNMP_PROFILE})
+    assert _warnings({"snmp": {"port": 162}}, {}, ctx) == [
+        (_at("snmp"), "warning", ("snmpv2c.enabled", "snmpv3.enabled"))
+    ]
+
+
+def test_no_warning_when_the_profile_runs_the_default() -> None:
+    ctx = Context(EDGE, profile={"snmp": SNMP.default})
+    assert _warnings({"snmp": {"port": 1161}}, {}, ctx) == []
+
+
+def test_no_warning_without_a_profile() -> None:
+    assert _warnings({"snmp": {"port": 1161}}, {}, Context(EDGE)) == []
+
+
+def test_no_warning_returning_a_section_to_the_profile() -> None:
+    ctx = Context(EDGE, profile={"snmp": SNMP_PROFILE})
+    assert _warnings({"snmp": None}, SNMP_LOCAL, ctx) == []
+
+
+def test_no_warning_for_a_patch_over_a_local_copy() -> None:
+    ctx = Context(EDGE, profile={"snmp": SNMP_PROFILE})
+    assert _warnings({"snmp": {"port": 1162}}, SNMP_LOCAL, ctx) == []
+
+
+def test_a_group_member_made_local_warns_of_its_fields() -> None:
+    ctx = Context(EDGE, profile=NTP_PROFILE)
+    assert set(_warnings({"ntp": {"enabled": True}}, {}, ctx)) == {
+        (_at("ntp"), "warning", ("servers",)),
+        (_at("ntpServer"), "warning", ("authentication", "enabled")),
+    }
+
+
+def test_a_field_the_profile_leaves_out_is_not_named() -> None:
+    ctx = Context(EDGE, profile={"snmp": {"snmpv3": {"enabled": True}}})
+    assert _warnings({"snmp": {"port": 1161}}, {}, ctx) == [
+        (_at("snmp"), "warning", ("snmpv3.enabled",))
+    ]

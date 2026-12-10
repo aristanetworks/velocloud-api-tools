@@ -759,6 +759,45 @@ def localize_base(place: Place, edge: Value, profile: Value, scope: Scope) -> Va
     return (with_defaults(node, {}, scope) or {}) if isinstance(node, Object) else {}
 
 
+def _leaf_changes(ran: Value, copy: Value, prefix: str) -> Iterator[str]:
+    if is_dict(ran) and is_dict(copy):
+        for key in sorted({*ran, *copy}):
+            yield from _leaf_changes(
+                ran.get(key, ABSENT), copy.get(key, ABSENT), f"{prefix}{key}."
+            )
+    elif not isinstance(ran, Absent) and not same_json(ran, copy):
+        yield prefix.removesuffix(".")
+
+
+def defaulted_fields(
+    place: Place, profile: Value, copy: Json, stated: frozenset[str], scope: Scope
+) -> tuple[str, ...]:
+    """Dotted fields an edge copy at *place* runs differently from its profile."""
+    field = place.field
+    ran = (
+        copy_json(profile)
+        if field is None
+        else runs_with(field, ABSENT, profile, scope)
+    )
+    if not is_dict(ran) or not is_dict(copy):
+        return ()
+    ran = strip_owned(place, ran, scope)
+    chosen = variant(place, copy)
+    obj = None if chosen is None else chosen.node
+    skipped = {*stated}
+    if isinstance(obj, Object):
+        skipped |= {f.wire for f in flag_fields(obj)}
+        skipped |= set(kept_paths(obj, profile))
+    if field is not None and (key := flag_key(field)) is not None:
+        skipped.add(key)
+
+    def unstated(dotted: str) -> bool:
+        parts = dotted.split(".")
+        return not any(".".join(parts[:n]) in skipped for n in range(1, len(parts) + 1))
+
+    return tuple(d for d in _leaf_changes(ran, copy, "") if unstated(d))
+
+
 def taken_over_row(place: Place, profile: Json, scope: Scope) -> Json:
     """The edge's own copy of the profile item *profile* at *place*, flags on."""
     base = localize_base(place, ABSENT, profile, scope)
