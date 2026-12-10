@@ -9,6 +9,7 @@ from pyvelo.analytics._time import (
     Grid,
     align_interval,
     bucket_steps,
+    widen_to,
 )
 from pyvelo.core import ApiInterval
 
@@ -60,24 +61,46 @@ def test_align_interval_without_end_reads_to_now() -> None:
 
 
 @pytest.mark.parametrize(
-    ("steps", "max_samples", "k"),
+    ("steps", "max_samples", "k", "widened", "samples"),
     [
-        (2016, None, 2),
-        (288, None, 1),
-        (288, 96, 3),
-        (288, 100, 3),
-        (6624, None, 8),
-        (1031, None, 1031),
-        (12, 2000, 1),
+        (2017, None, 2, 2018, 1009),
+        (1153, None, 2, 1154, 577),
+        (2016, None, 2, 2016, 1008),
+        (288, None, 1, 288, 288),
+        (288, 96, 3, 288, 96),
+        (288, 100, 3, 288, 96),
+        (1031, None, 2, 1032, 516),
+        (6624, None, 7, 6629, 947),
+        (12, 2000, 1, 12, 12),
     ],
 )
-def test_bucket_steps(steps: int, max_samples: int | None, k: int) -> None:
+def test_bucket_steps_and_widening(
+    steps: int, max_samples: int | None, k: int, widened: int, samples: int
+) -> None:
+    end = datetime(2026, 12, 10, tzinfo=UTC)
+    aligned = AlignedInterval(end - steps * timedelta(minutes=5), end, changed=False)
     assert bucket_steps(steps, max_samples) == k
+    wide = widen_to(aligned, k)
+    assert wide.end == end
+    assert wide.steps == widened
+    assert wide.steps // k == samples
+    assert wide.steps % k == 0
+    assert wide.changed is (widened != steps)
+
+
+def test_widen_keeps_changed() -> None:
+    end = datetime(2026, 12, 10, tzinfo=UTC)
+    aligned = AlignedInterval(end - timedelta(days=1), end, changed=True)
+    assert widen_to(aligned, 3).changed is True
 
 
 def test_bucket_steps_refuses_zero() -> None:
     with pytest.raises(ValueError, match="max_samples"):
         bucket_steps(288, 0)
+    with pytest.raises(ValueError, match="steps"):
+        bucket_steps(0, None)
+    with pytest.raises(ValueError, match="steps"):
+        bucket_steps(0, 10)
 
 
 def test_grid_bucket_s() -> None:

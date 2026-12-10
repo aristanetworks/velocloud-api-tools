@@ -4,6 +4,7 @@ from typing import Any, cast
 
 import polars as pl
 import pytest
+from pyvelo.analytics import _time as time_module
 from pyvelo.analytics._flow import FlowContext, edge_flow_totals_frame, measure_columns
 from pyvelo.analytics._names import Names
 from pyvelo.analytics._time import INTERVAL_ALIGNED, IRREGULAR, align_interval
@@ -282,6 +283,23 @@ async def test_series_unaligned_interval_is_aligned(
     assert sent == {"start": "2026-12-09T06:05:00Z", "end": "2026-12-10T06:00:00Z"}
     assert aligned.start == datetime(2026, 12, 9, 6, 5, tzinfo=UTC)
     assert _meta(frame).warnings.count(INTERVAL_ALIGNED) == 1
+
+
+async def test_series_open_week_widens_start(
+    mock_vco_client: MockVcoClientFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = datetime(2026, 12, 10, 6, 7, 13, tzinfo=UTC)
+    monkeypatch.setattr(time_module, "utc_now", lambda: now)
+    frame, replay = await _frame(
+        mock_vco_client, "e1_s_app", interval=ApiInterval(start=now - timedelta(days=7))
+    )
+    sent = _sent(replay, "metrics/getEdgeAppSeries")
+    assert sent["maxSamples"] == 1009
+    assert sent["interval"] == {
+        "start": "2026-12-03T06:00:00Z",
+        "end": "2026-12-10T06:10:00Z",
+    }
+    assert INTERVAL_ALIGNED in _meta(frame).warnings
 
 
 async def test_series_irregular_tick(mock_vco_client: MockVcoClientFactory) -> None:

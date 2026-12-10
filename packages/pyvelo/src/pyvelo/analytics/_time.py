@@ -24,6 +24,8 @@ __all__ = [
     "Grid",
     "align_interval",
     "bucket_steps",
+    "utc_now",
+    "widen_to",
 ]
 
 
@@ -79,13 +81,27 @@ def align_interval(
 
 
 def bucket_steps(steps: int, max_samples: int | None) -> int:
-    """The smallest divisor of *steps* that leaves at most *max_samples* samples."""
+    """The fewest 5-minute steps per sample that leave at most *max_samples* samples."""
     limit = DEFAULT_MAX_SAMPLES if max_samples is None else max_samples
     if limit < 1:
         msg = "max_samples must be at least 1: give a positive count or None"
         raise ValueError(msg)
-    return next(
-        k for k in range(1, steps + 1) if steps % k == 0 and steps // k <= limit
+    if steps < 1:
+        msg = "steps must be at least 1: give an interval of at least 5 minutes"
+        raise ValueError(msg)
+    return -(-steps // limit)
+
+
+def widen_to(interval: AlignedInterval, k: int) -> AlignedInterval:
+    """Move *interval*'s start earlier so its steps are a whole number of *k*."""
+    if k < 1:
+        msg = "k must be at least 1: give a positive number of 5-minute steps"
+        raise ValueError(msg)
+    pad = -interval.steps % k
+    return AlignedInterval(
+        interval.start - pad * _ROLLUP,
+        interval.end,
+        changed=interval.changed or pad > 0,
     )
 
 

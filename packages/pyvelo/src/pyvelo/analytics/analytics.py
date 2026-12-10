@@ -3,12 +3,14 @@
 Where the VCO has one method per grouping or statistic, one call here takes
 the choice as a parameter (``FlowGroupBy``, ``FirewallType``,
 ``EnterpriseFirewallType``). A ``_metrics`` call totals the interval; a
-``_series`` call gives a row per sample, with a ``timestamp``.
+``_series`` call gives a row per sample. Flow and QoE series and events stamp
+rows in ``ts``; the other series keep ``timestamp``.
 """
 
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import typing
 from enum import StrEnum
 from typing import Any, ClassVar
@@ -318,14 +320,13 @@ class Analytics:
     ) -> MetricFrame:
         """An edge's flow series, one row per group of *group_by* and sample.
 
-        *interval* without an end runs to now; it is widened to whole 5 minutes. A
-        sample is a
-        whole number of 5-minute rollups, and there are at most *max_samples*
-        (default 1024) of them. *filter_values* narrows the groups as in
-        ``get_edge_flow_metrics``. The VCO ignores *limit* for applications, devices
-        and destinations, *metrics* for destinations, and *limit*, *sort* and
-        *max_samples* for APP_LINK; those are refused. The VCO's last "other" entry
-        is dropped.
+        *interval* without an end runs to now; it is widened to whole 5 minutes.
+        There are at most *max_samples* (default 1024) samples, each a whole number
+        of 5-minute rollups; the start may move earlier to fit. *filter_values*
+        narrows the groups as in ``get_edge_flow_metrics``. The VCO ignores *limit*
+        for applications, devices and destinations, *metrics* for destinations, and
+        *limit*, *sort* and *max_samples* for APP_LINK; those are refused. The VCO's
+        last "other" entry is dropped.
         """
         ctx = self._flow_context(
             "get_edge_flow_series",
@@ -339,7 +340,7 @@ class Analytics:
             filter_values=filter_values,
             filters=filters,
         )
-        items, steps = await read_edge_flow_series(
+        items, sent, steps = await read_edge_flow_series(
             self._client,
             edge_id,
             ctx.interval,
@@ -352,6 +353,7 @@ class Analytics:
             filter_values=filter_values,
             filters=filters,
         )
+        ctx = dataclasses.replace(ctx, interval=sent)
         names = await self._names(**FLOW_NAMES.get(group_by, {}))
         return edge_flow_series_frame(
             items, group_by, metrics, ctx=ctx, names=names, expected_steps=steps
@@ -951,9 +953,10 @@ class Analytics:
                 ),
             ),
         )
-        names = await self._names(ids=bool(result.link_entries))
+        entries = result.link_entries
+        names = await self._names(ids=bool(entries))
         return qoe_frame(
-            result, ctx=ctx, names=names, individual_scores=bool(individual_scores)
+            entries, ctx=ctx, names=names, individual_scores=bool(individual_scores)
         )
 
     # -----------------------------------------------------------------------

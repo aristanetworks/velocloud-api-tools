@@ -21,7 +21,13 @@ from pyvelo.analytics._helpers import (
     split_synthetic_other,
 )
 from pyvelo.analytics._link_insights import INTERVAL_AS_REQUESTED
-from pyvelo.analytics._time import INTERVAL_ALIGNED, IRREGULAR, Grid, bucket_steps
+from pyvelo.analytics._time import (
+    INTERVAL_ALIGNED,
+    IRREGULAR,
+    Grid,
+    bucket_steps,
+    widen_to,
+)
 from pyvelo.analytics.columns import declared_frame
 from pyvelo.analytics.enums import FlowGroupBy, FlowMetric
 from pyvelo.analytics.id_columns import EDGE_ID, ENTERPRISE_ID
@@ -348,13 +354,15 @@ async def read_edge_flow_series(  # noqa: PLR0913 (one argument per VCO request 
     metrics: list[FlowMetric] | None = None,
     filter_values: list[str | int] | None = None,
     filters: list[EnterpriseFlowMetricsFilter] | None = None,
-) -> tuple[Sequence[Any], int]:
-    """The VCO's flow series items, and the 5-minute steps per sample asked for."""
+) -> tuple[Sequence[Any], AlignedInterval, int]:
+    """The VCO's flow series items, the interval sent, and 5-minute steps per sample."""
     _refuse_series_ignored(
         group_by, max_samples=max_samples, limit=limit, sort=sort, metrics=metrics
     )
     sends_samples = group_by is not FlowGroupBy.APP_LINK
     steps = bucket_steps(interval.steps, max_samples if sends_samples else None)
+    if sends_samples:
+        interval = widen_to(interval, steps)
     sampled: dict[str, Any] = {
         "interval": interval.api,
         "enterprise_id": _given(enterprise_id),
@@ -366,9 +374,10 @@ async def read_edge_flow_series(  # noqa: PLR0913 (one argument per VCO request 
         "max_samples": interval.steps // steps,
     }
     try:
-        return await _series_items(client, group_by, sampled, filter_values), steps
+        items = await _series_items(client, group_by, sampled, filter_values)
     except VcoEmptyResultError:
-        return [], steps
+        return [], interval, steps
+    return items, interval, steps
 
 
 def _others(other: Any) -> dict[str, object] | None:
