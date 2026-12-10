@@ -1773,7 +1773,9 @@ class Reader:
         ):
             return slot.old
         found = left_out_template(slot.here, self.scope, unparse(stmt), stored=False)
-        return slot.old if found is None else layers.without_markers(slot.here, found)
+        return (
+            slot.old if found is None else layers.without_layer_flags(slot.here, found)
+        )
 
     def same_secret(self, slot: _Slot, stmt: Statement) -> bool:
         """Whether the references *stmt* gives equal the secrets *slot* holds."""

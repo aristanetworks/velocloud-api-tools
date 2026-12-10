@@ -1,5 +1,5 @@
 import functools
-from collections.abc import Hashable, Iterator, Mapping
+from collections.abc import Callable, Hashable, Iterator, Mapping
 from typing import Literal, NamedTuple, cast
 
 from pyvelo.engine.annotations import (
@@ -975,23 +975,35 @@ def counterpart(
 
 def without_markers(here: Place, value: Json) -> Json:
     """*value* without the markers the reading sets, at any depth."""
+    return _without_flags(here, value, is_marker)
+
+
+def without_layer_flags(here: Place, value: Json) -> Json:
+    """*value* without markers or selectors, at any depth."""
+    return _without_flags(here, value, lambda _: True)
+
+
+def _without_flags(here: Place, value: Json, drops: Callable[[Field], bool]) -> Json:
     chosen = variant(here, value)
     node = None if chosen is None else chosen.node
     if chosen is None:
         return value
     if isinstance(node, List) and is_list(value):
         return [
-            without_markers(item_place(chosen, AtStep(i)), item)
+            _without_flags(item_place(chosen, AtStep(i)), item, drops)
             for i, item in enumerate(value)
         ]
     if isinstance(node, Map) and is_dict(value):
-        return {k: without_markers(entry_place(chosen, k), v) for k, v in value.items()}
+        return {
+            k: _without_flags(entry_place(chosen, k), v, drops)
+            for k, v in value.items()
+        }
     if not isinstance(node, Object) or not is_dict(value):
         return value
-    markers = {f.wire for f in flag_fields(node) if is_marker(f)}
-    kept = {k: v for k, v in value.items() if k not in markers}
+    flags = {f.wire for f in flag_fields(node) if drops(f)}
+    kept = {k: v for k, v in value.items() if k not in flags}
     for key, child in object_children(chosen, kept):
-        kept[key] = without_markers(child, kept[key])
+        kept[key] = _without_flags(child, kept[key], drops)
     return kept
 
 

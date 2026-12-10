@@ -717,6 +717,22 @@ def test_a_profile_stating_part_of_a_missing_section_reads_the_rest_from_its_def
     assert _held(NETFLOW, written) == {**NETFLOW.default, "enabled": True}
 
 
+@pytest.mark.parametrize("stored", [{}, {"zscaler": {}}])
+def test_a_profile_section_read_from_its_default_holds_no_selector(
+    stored: Json,
+) -> None:
+    doc: Json = {"zscaler": {"config": {"cloud": "x"}}}
+    written = target(DS, doc, stored, ctx=Context(PROFILE_DS))
+    left = {k: v for k, v in ZSCALER_DEFAULT.items() if k != "override"}
+    assert written == {"zscaler": {"config": {**left, "cloud": "x"}}}
+
+
+def test_a_profile_section_keeps_a_selector_it_states() -> None:
+    doc: Json = {"zscaler": {"config": {"cloud": "x", "override": True}}}
+    written = target(DS, doc, {"zscaler": {}}, ctx=Context(PROFILE_DS))
+    assert written == {"zscaler": {"config": {**ZSCALER_DEFAULT, "cloud": "x"}}}
+
+
 def test_an_edge_section_at_its_default_exports_as_empty() -> None:
     stored: Json = {"snmp": SNMP.default}
     document = named(DS, stored, EDGE)
