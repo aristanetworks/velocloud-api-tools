@@ -9,6 +9,9 @@ from __future__ import annotations
 from contextlib import aclosing
 from typing import TYPE_CHECKING, Any, Protocol
 
+from pydantic import MISSING
+
+from pyvelo.client.enums.event import SortingDirection
 from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.client.operations._tagging import EDGE, EVENTS, PM_QOE, domain_tag
 from pyvelo.client.paged import Fetch, Paged
@@ -16,12 +19,13 @@ from pyvelo.client.schemas.event import (
     AlertConfigurationFilter,
     AlertTypeFilter,
     EnterpriseAlertItem,
+    EventListSorting,
     GetAlertsByType,
     GetEnterpriseAlertsList,
     GetEnterpriseEvents,
     GetEnterpriseEventsItem,
-    GetOperatorEvents,
-    GetProxyEvents,
+    GetOperatorEventsList,
+    GetProxyEventsList,
     OperatorEventItem,
     ProxyEventItem,
     alerts_list_request,
@@ -60,6 +64,15 @@ def _configured_when_type_refused(fetch: Fetch) -> Fetch:
                 yield page
 
     return read
+
+
+def _with_default_sort[R: GetOperatorEventsList | GetProxyEventsList](request: R) -> R:
+    """*request*, newest first unless the caller sorts it."""
+    if request.sort_by is not MISSING:
+        return request
+    # The VCO's own default order has no tie key, so its pages can skip or repeat rows.
+    newest = EventListSorting(attribute="eventTime", type_=SortingDirection.DESC)
+    return request.model_copy(update={"sort_by": [newest]})
 
 
 class EventMixin(Protocol):
@@ -106,35 +119,21 @@ class EventMixin(Protocol):
     @domain_tag(EVENTS)
     def get_operator_events(
         self: VcoClientBaseProtocol,
-        request: GetOperatorEvents,
+        request: GetOperatorEventsList,
     ) -> Paged[OperatorEventItem]:
-        """Get operator-level events for a VeloCloud network.
-
-        Retrieves events scoped to the operator (network) context in the VeloCloud
-        Orchestrator (VCO). Operator events include infrastructure-level occurrences
-        such as gateway state changes, network configuration modifications, operator
-        user login activity, and system-level alerts. These events are distinct from
-        enterprise-level events and are typically used by network operators or service
-        providers managing the SD-WAN infrastructure. Optionally filter by event type or
-        specify a gateway ID to narrow results. If no end date is specified in the
-        interval, the current date is used.
-        """
-        return self.paged("event/getOperatorEvents", request, OperatorEventItem)
+        """Read the operator's gateway, user and system events, newest first."""
+        return self.paged(
+            "event/getOperatorEventsList",
+            _with_default_sort(request),
+            OperatorEventItem,
+        )
 
     @domain_tag(EVENTS)
     def get_proxy_events(
         self: VcoClientBaseProtocol,
-        request: GetProxyEvents,
+        request: GetProxyEventsList,
     ) -> Paged[ProxyEventItem]:
-        """Fetch partner (MSP/proxy) events from the VeloCloud Orchestrator.
-
-        Retrieves events scoped to a partner or Managed Service Provider (MSP) context.
-        In the VeloCloud SD-WAN architecture, partners/MSPs manage multiple customer
-        enterprises. Partner events include actions such as enterprise provisioning,
-        partner user login activity, configuration changes made at the partner level,
-        and delegated enterprise management operations. Optionally filter by event type
-        or by a specific enterprise ID to narrow results to events affecting a
-        particular customer. If no end date is given in the interval, it defaults to the
-        current date.
-        """
-        return self.paged("event/getProxyEvents", request, ProxyEventItem)
+        """Read a partner's events across its enterprises, newest first."""
+        return self.paged(
+            "event/getProxyEventsList", _with_default_sort(request), ProxyEventItem
+        )

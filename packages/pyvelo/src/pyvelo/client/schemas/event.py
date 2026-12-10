@@ -19,6 +19,7 @@ from pydantic import (
     Field,
     SerializeAsAny,
     Tag,
+    field_validator,
     model_validator,
 )
 from pydantic.functional_validators import PlainValidator
@@ -31,6 +32,9 @@ from pyvelo.client.enums.event import (
 )
 from pyvelo.core import (
     Alias,
+    ApiFiltersAnd,
+    ApiFiltersOr,
+    ApiGroupFilters,
     ApiInterval,
     PaginatedVcoModel,
     VcoModel,
@@ -498,33 +502,99 @@ class GetAlertsByType(VcoModel):
 
 
 # ---------------------------------------------------------------------------
-# Operator Events (event/getOperatorEvents)
+# Operator and proxy events (event/getOperatorEventsList, event/getProxyEventsList)
 # ---------------------------------------------------------------------------
 
 
-class GetOperatorEvents(PaginatedVcoModel):
-    network_id: int = Field(description="VCO network (operator) ID")
-    interval: dict[str, Any] | MISSING = MISSING
+class EventListSorting[AttributeT: str](VcoModel):
+    attribute: AttributeT
+    type_: Annotated[SortingDirection, Alias("type")]
+
+
+class _EventListRequest[SortAttributeT: str](PaginatedVcoModel):
+    filters: ApiGroupFilters | MISSING = MISSING
+    interval: ApiInterval | MISSING = MISSING
+    sort_by: list[EventListSorting[SortAttributeT]] | MISSING = MISSING
     limit: int | MISSING = MISSING
-    filter: Annotated[dict[str, Any] | MISSING, Alias("filter")] = MISSING
+    quick_search: str | MISSING = MISSING
+
+    _filter_fields: ClassVar[frozenset[str]]
+    _username_field: ClassVar[str]
+
+    @field_validator("filters")
+    @classmethod
+    def _require_known_filter_fields(
+        cls, value: ApiGroupFilters | MISSING
+    ) -> ApiGroupFilters | MISSING:
+        match value:
+            case ApiFiltersOr():
+                # The VCO reads only an AND filter root.
+                raise ValueError("filters must be one 'and' group")
+            case ApiFiltersAnd(and_=leaves):
+                fields = {leaf.field for leaf in leaves}
+            case _:
+                return value
+        if "user" in fields:
+            raise ValueError(f"filter field 'user' is now {cls._username_field!r}")
+        if unknown := fields - cls._filter_fields:
+            known = ", ".join(sorted(cls._filter_fields))
+            raise ValueError(
+                f"unknown filter fields {', '.join(sorted(unknown))}; known: {known}"
+            )
+        return value
+
+
+type _OperatorEventSortAttribute = Literal[
+    "eventTime", "event", "gatewayName", "operatorUsername", "severity", "message"
+]
+
+
+OperatorEventSorting = EventListSorting[_OperatorEventSortAttribute]
+
+
+class GetOperatorEventsList(_EventListRequest[_OperatorEventSortAttribute]):
+    network_id: int | MISSING = MISSING
     gateway_id: list[int] | MISSING = MISSING
+
+    _filter_fields: ClassVar[frozenset[str]] = frozenset(
+        {"event", "severity", "operatorUsername", "gatewayName", "message"}
+    )
+    _username_field: ClassVar[str] = "operatorUsername"
 
 
 class OperatorEventItem(VcoModel):
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="allow")
 
 
-# ---------------------------------------------------------------------------
-# Proxy Events (event/getProxyEvents)
-# ---------------------------------------------------------------------------
+type _ProxyEventSortAttribute = Literal[
+    "eventTime",
+    "event",
+    "enterpriseName",
+    "proxyUsername",
+    "gatewayName",
+    "severity",
+    "message",
+]
 
 
-class GetProxyEvents(PaginatedVcoModel):
-    enterprise_proxy_id: int = Field(description="VCO partner/MSP proxy ID")
-    interval: dict[str, Any] | MISSING = MISSING
-    limit: int | MISSING = MISSING
-    filter: Annotated[dict[str, Any] | MISSING, Alias("filter")] = MISSING
+ProxyEventSorting = EventListSorting[_ProxyEventSortAttribute]
+
+
+class GetProxyEventsList(_EventListRequest[_ProxyEventSortAttribute]):
+    enterprise_proxy_id: int  # The VCO refuses a proxy event read without it.
     enterprise_id: list[int] | MISSING = MISSING
+
+    _filter_fields: ClassVar[frozenset[str]] = frozenset(
+        {
+            "event",
+            "severity",
+            "enterpriseName",
+            "proxyUsername",
+            "gatewayName",
+            "message",
+        }
+    )
+    _username_field: ClassVar[str] = "proxyUsername"
 
 
 class ProxyEventItem(VcoModel):

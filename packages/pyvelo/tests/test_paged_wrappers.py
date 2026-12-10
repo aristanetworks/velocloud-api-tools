@@ -15,8 +15,8 @@ from pyvelo.client.schemas.event import (
     GetAlertsByType,
     GetEnterpriseAlertsList,
     GetEnterpriseEvents,
-    GetOperatorEvents,
-    GetProxyEvents,
+    GetOperatorEventsList,
+    GetProxyEventsList,
 )
 from pyvelo.client.schemas.firewall import GetEnterpriseFirewallLogsList
 from pyvelo.client.schemas.metrics import GetEdgeFlowVisibilityMetrics
@@ -55,8 +55,8 @@ WRAPPERS: list[tuple[str, Callable[[], Any]]] = [
         "get_alerts_by_type",
         lambda: GetAlertsByType(alert_type="EDGE_DOWN", interval=INTERVAL),
     ),
-    ("get_operator_events", lambda: GetOperatorEvents(network_id=1)),
-    ("get_proxy_events", lambda: GetProxyEvents(enterprise_proxy_id=1)),
+    ("get_operator_events", lambda: GetOperatorEventsList(network_id=1)),
+    ("get_proxy_events", lambda: GetProxyEventsList(enterprise_proxy_id=1)),
     (
         "get_enterprise_firewall_logs_list",
         lambda: GetEnterpriseFirewallLogsList(interval=INTERVAL),

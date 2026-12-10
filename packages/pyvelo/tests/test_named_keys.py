@@ -382,6 +382,9 @@ UNREAD = {
     "GetLinkInsightsOverview.filters",
     "_LinkInsightsRequest.filters",
     "GetEnterpriseAlertsList.filters",
+    "_EventListRequest.filters",
+    "GetOperatorEventsList.filters",
+    "GetProxyEventsList.filters",
     "ApiFiltersAnd.and_",
     "ApiFiltersOr.or_",
 }
