@@ -318,7 +318,7 @@ class Analytics:
     ) -> MetricFrame:
         """An edge's traffic series over *interval*, one row per WAN link and sample.
 
-        ``link_name`` is the link's display name, else its ISP, else its link ID.
+        ``link_name`` is the VCO's own value.
         """
         request = GetEdgeLinkSeries(
             edge_id=edge_id,

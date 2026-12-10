@@ -632,3 +632,23 @@ async def test_a_known_id_key_finds_the_identity_registered_under_it(
 ) -> None:
     resolver = await build()
     assert resolver.lookup_key(key) == expected
+
+
+async def test_nameless_link_resolves_by_logical_id_name_and_ids() -> None:
+    internal_id = uuid.UUID(int=9)
+    link = SimpleNamespace(
+        display_name=None,
+        name=None,
+        id_=7,
+        logical_id="lid-1",
+        internal_id=internal_id,
+    )
+    edge = SimpleNamespace(recent_links=[link])
+    resolver = await _loaded(LinkResolver(_fake_client(get_edge=edge)))
+    expected = LinkIdentity(
+        name="lid-1", id=7, logical_id="lid-1", internal_id=internal_id, edge_id=7
+    )
+    assert resolver.lookup("lid-1") == expected
+    assert resolver.lookup_key(LinkId(7)) == expected
+    assert resolver.lookup_key(LinkLogicalId("lid-1")) == expected
+    assert resolver.lookup_key(LinkInternalId(internal_id)) == expected

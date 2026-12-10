@@ -30,7 +30,9 @@ PEER_ID: Final = _id("peer_id", "The path peer's VCO ID (an edge or a gateway)."
 ENTERPRISE_NAME: Final = _label("enterprise_name", "The enterprise's name.")
 EDGE_NAME: Final = _label("edge_name", "The edge's name.")
 EDGE_LOGICAL_ID: Final = _label("edge_logical_id", "The edge's logical ID.")
-LINK_NAME: Final = _label("link_name", "The link's display name, else its name.")
+LINK_NAME: Final = _label(
+    "link_name", "The link's display name, else its name, else its logical ID."
+)
 LINK_LOGICAL_ID: Final = _label("link_logical_id", "The link's logical ID.")
 INTERFACE: Final = _label("interface", "The interface the link runs on.")
 ISP: Final = _label("isp", "The link's internet service provider.")
