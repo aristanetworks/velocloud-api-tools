@@ -897,6 +897,15 @@ def _wanted(
     return None
 
 
+def _row_names(rows: MemberLists, held: Json | None) -> set[str]:
+    listed = held.get(rows.rows.wire) if is_dict(held) else None
+    return {
+        name
+        for row in (listed if is_list(listed) else [])
+        if is_dict(row) and isinstance(name := row.get(rows.declared.named_by), str)
+    }
+
+
 def _members_following(here: Place, s: Json, t: Json, scope: Scope) -> Json:
     keys = tuple(step.wire for step in here.path.steps if isinstance(step, FieldStep))
     found_held, stored = _at_keys(t, keys), _at_keys(s, keys)
@@ -914,8 +923,12 @@ def _members_following(here: Place, s: Json, t: Json, scope: Scope) -> Json:
             if not is_list(found) or found == _wanted(here, rows, stored, key, scope):
                 out.append(group)
             else:
+                gone = _row_names(rows, stored) - _row_names(rows, held)
+                kept: list[Json] = [
+                    m for m in cast("list[Json]", found[1]) if m not in gone
+                ]
                 out.append(
-                    {**cast("dict[str, Json]", group), rows.declared.members: found[1]}
+                    {**cast("dict[str, Json]", group), rows.declared.members: kept}
                 )
         held = {**held, rows.groups.wire: out}
     return _put_at(t, keys, held)

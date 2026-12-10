@@ -219,3 +219,13 @@ class Reading:
     value: Json
     notes: tuple[Note, ...] = ()
     pins: tuple[Path, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class Levels:
+    """Documents read in turn, each over what the one before it gives."""
+
+    levels: tuple[Json, ...]
+
+
+type Document = Json | Levels

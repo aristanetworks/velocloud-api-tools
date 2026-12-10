@@ -10,6 +10,7 @@ from pyvelo.engine.change import (
     reset_places,
     three_way,
 )
+from pyvelo.engine.compose import refuse_conflicts
 from pyvelo.engine.derive import (
     KeyOf,
     RowKey,
@@ -25,7 +26,7 @@ from pyvelo.engine.derive import (
     without_row_values,
 )
 from pyvelo.engine.diff import Clash, Edit, apply, diff
-from pyvelo.engine.document import plan_edits, read_document
+from pyvelo.engine.document import plan_edits, read_document, read_levels
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import Finding, of_note
 from pyvelo.engine.json import (
@@ -39,7 +40,7 @@ from pyvelo.engine.json import (
 )
 from pyvelo.engine.owned import Owns
 from pyvelo.engine.paths import Path, render
-from pyvelo.engine.records import Context, DocumentError, Reading
+from pyvelo.engine.records import Context, Document, DocumentError, Levels, Reading
 from pyvelo.engine.repairs import Repair, stored_repairs
 from pyvelo.engine.roles import HubKind, Role, RoleEdit, RoleKey
 from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
@@ -61,7 +62,7 @@ class RowRead:
     payload: Json
     change: Change | None
     raw: Json
-    document: Json
+    document: Document
     before: Json | None
     resets: Owns = ()
     enforce: bool = True
@@ -69,13 +70,13 @@ class RowRead:
     def made_from(
         self,
         raw: Json,
-        document: Json,
+        document: Document,
         before: Json | None,
         reading: tuple[Owns, bool] = ((), True),
     ) -> bool:
         return (
             same_json(self.raw, raw)
-            and same_json(self.document, document)
+            and same_json(document_key(self.document), document_key(document))
             and same_json(self.before, before)
             and (self.resets, self.enforce) == reading
         )
@@ -96,6 +97,11 @@ class RowPlan:
     built: tuple[tuple[RowKey, Json], ...] = field(default=(), repr=False)
     read: RowRead | None = None
     filled: Json = None
+
+
+def document_key(document: Document | None) -> Json:
+    """A JSON value that is equal for equal documents; no document is a list."""
+    return list(document.levels) if isinstance(document, Levels) else document
 
 
 def _no_key(_name: str, _row: Json) -> None:
@@ -172,7 +178,7 @@ def _repeated(key: RowKey) -> Finding:
 def plan_row(  # noqa: PLR0913 (the document, what it is read against, the rows read)
     module: str,
     raw: Json,
-    document: Json,
+    document: Document,
     ctx: Context,
     *,
     refs: Value = ABSENT,
@@ -248,7 +254,7 @@ def plan_row(  # noqa: PLR0913 (the document, what it is read against, the rows 
 def _read(  # noqa: PLR0913 (the document, what it is read against, how it is read)
     root: Object,
     raw: Json,
-    document: Json,
+    document: Document,
     ctx: Context,
     before: Json | None,
     *,
@@ -256,6 +262,18 @@ def _read(  # noqa: PLR0913 (the document, what it is read against, how it is re
     complete_at: CompleteAt = (None, None),
 ) -> RowRead:
     resets, enforce = how
+    if isinstance(document, Levels):
+        if before is not None or resets:
+            raise TypeError("levels are read in turn, with no base and no resets")
+        for level in document.levels:
+            refuse_redundant(level, (), (), enforce=enforce)
+        reading = read_levels(root, document, raw, ctx=ctx)
+        refuse_conflicts(root, document.levels, ctx)
+        edits = plan_edits(root, raw, reading, ctx.scope)
+        payload = apply(root, edits, raw, ctx.scope)
+        return RowRead(
+            reading, edits, payload, None, raw, document, before, resets, enforce
+        )
     if before is None:
         refuse_redundant(document, (), resets, enforce=enforce)
         owned = reset_places(root, raw, resets, ctx.scope)
@@ -290,7 +308,7 @@ def _read(  # noqa: PLR0913 (the document, what it is read against, how it is re
 def read_edits(  # noqa: PLR0913 (the document, what it is read against, how it is read)
     root: Object,
     raw: Json,
-    document: Json,
+    document: Document,
     ctx: Context,
     before: Json | None,
     *,

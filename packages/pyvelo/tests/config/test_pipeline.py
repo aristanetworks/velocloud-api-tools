@@ -21,7 +21,6 @@ from pyvelo.client.engine_save import load_configuration
 from pyvelo.client.plan_send import ModuleTarget, PlanChanged, Sent
 from pyvelo.config import ConfigPipeline, ConfigState
 from pyvelo.config import pipeline as pipeline_module
-from pyvelo.engine.compose import compose_held
 from pyvelo.engine.contracts import CallStep, ModuleStep
 from pyvelo.engine.diff import diff
 from pyvelo.engine.document import Context, target
@@ -141,7 +140,7 @@ async def test_load_reads_each_unit_once_and_an_edge_reads_its_profile() -> None
     assert profile.units["firewall"].id == MODULE_IDS["profile", "firewall"]
 
 
-async def test_apply_composes_onto_the_modules_document_and_a_refusal_raises_at_apply() -> (  # noqa: E501 (a long test name)
+async def test_apply_reads_after_the_modules_documents_and_a_refusal_raises_at_apply() -> (  # noqa: E501 (a long test name)
     None
 ):
     client = world()
@@ -189,16 +188,13 @@ async def test_a_patch_applied_after_a_complete_document_reads_as_both_in_turn(
     state = await pipeline.load_profile(CONFIG)
     root, scope = schema_of(MODULE_ROOTS["firewall"]), Scope("profile", "firewall")
     ctx = Context(scope)
-    stored = state.units["firewall"].raw
     complete: Json = {"_form": "complete", "firewall_enabled": True}
     state = await pipeline.apply(state, complete, at="firewall")
+    first = (await pipeline.plan(state)).plan.ends["firewall"]
     state = await pipeline.apply(state, later, at="firewall")
     assert state.documents["firewall"] == (complete, later)
-    held = compose_held(root, state.documents["firewall"], ctx=ctx, stored=stored)
-    in_turn = target(root, later, target(root, complete, stored, ctx=ctx), ctx=ctx)
-    assert (
-        diff(root, in_turn, target(root, held.document, stored, ctx=ctx), scope) == ()
-    )
+    planned = (await pipeline.plan(state)).plan.ends["firewall"]
+    assert diff(root, target(root, later, first, ctx=ctx), planned, scope) == ()
 
 
 @pytest.mark.parametrize("draft_first", [False, True])

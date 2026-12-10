@@ -14,7 +14,8 @@ from pyvelo.client.models.configuration import DeviceSettingsData, FirewallData
 from pyvelo.core import NewItemId, VcoModel
 from pyvelo.engine import choices, layers
 from pyvelo.engine.compose import compose_held
-from pyvelo.engine.diff import Add, Edit, Locator, Set, diff
+from pyvelo.engine.contracts import read_edits
+from pyvelo.engine.diff import Add, Edit, Locator, Set, apply, diff
 from pyvelo.engine.document import (
     Context,
     DocumentError,
@@ -31,7 +32,7 @@ from pyvelo.engine.pairing import key_of
 from pyvelo.engine.paths import FieldStep, ItemStep, Path, render
 from pyvelo.engine.places import Layer, Place, Scope, field_place, root_place
 from pyvelo.engine.reading import NO_CONTEXT
-from pyvelo.engine.records import PROFILE_NEEDED_TO_OVERRIDE
+from pyvelo.engine.records import PROFILE_NEEDED_TO_OVERRIDE, Levels
 from pyvelo.engine.schema import (
     MODULE_ROOTS,
     Object,
@@ -1340,18 +1341,22 @@ def _repeats(root: Object, ctx: Context, doc: Json, s: Json) -> bool:
     )
 
 
-def _composed_target(case: Pair) -> Json | None:
-    root, ctx, s, (p, q) = case
-    composed = _composed(root, p, q, ctx, s)
-    reading = None if composed is None else _reading(root, ctx, composed, s)
-    return None if reading is None else reading.value
+def _levels_target(case: Pair) -> Json | None:
+    root, ctx, s, levels = case
+    try:
+        edits = read_edits(root, s, Levels(levels), ctx, None)
+    except DocumentError as error:
+        event(f"levels refused: {error.rule}")
+        return None
+    event("levels answered")
+    return apply(root, edits, s, ctx.scope)
 
 
 @PROPERTY_SETTINGS
 @given(pairs())
 def test_c8b_the_later_level_holds(case: Pair) -> None:
     root, ctx, s, (p, q) = case
-    t = _composed_target(case)
+    t = _levels_target(case)
     if t is None:
         return
     earlier = _reading(root, ctx, p, s)
@@ -1373,7 +1378,7 @@ def c8b_changes(root: Object, ctx: Context, q: Json, t: Json) -> tuple[Edit, ...
 @given(pairs())
 def test_c8c_the_earlier_level_holds_outside_the_later(case: Pair) -> None:
     root, ctx, s, (p, q) = case
-    t = _composed_target(case)
+    t = _levels_target(case)
     if t is None:
         return
     reading = _reading(root, ctx, p, t)
@@ -1514,7 +1519,7 @@ def _after_complete_pinned[F: Callable[..., None]](test: F) -> F:
 @given(pairs())
 def test_c8d_nothing_else_changes(case: Pair) -> None:
     root, ctx, s, (p, q) = case
-    t = _composed_target(case)
+    t = _levels_target(case)
     if t is None:
         return
     earlier = _reading(root, ctx, p, s)
@@ -1537,6 +1542,29 @@ def test_c8d_nothing_else_changes(case: Pair) -> None:
         event("a declared transition between edge settings and the profile")
     left = remaining
     assert left == []
+
+
+@pytest.mark.xfail(
+    strict=False,
+    reason=(
+        "open: a composed document, which no plan reads, can read unlike its "
+        "levels in turn or answer where they refuse"
+    ),
+)
+@KNOWN_FAILURE_SETTINGS
+@given(pairs())
+def test_c8f_a_composition_reads_as_its_levels_in_turn(case: Pair) -> None:
+    root, ctx, s, (p, q) = case
+    composed = _composed(root, p, q, ctx, s)
+    if composed is None:
+        return
+    reading, in_turn = _reading(root, ctx, composed, s), _turn(root, ctx, s, p, q)
+    judged()
+    assert (reading is None) == (in_turn is None)
+    if reading is None or in_turn is None:
+        return
+    found = blank_new_ids(root, s, reading.value)
+    assert diff(root, found, blank_new_ids(root, s, in_turn), ctx.scope) == ()
 
 
 @pytest.mark.skipif(
