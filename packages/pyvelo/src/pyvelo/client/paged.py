@@ -6,6 +6,8 @@ from collections.abc import AsyncGenerator, Callable, Generator, Sequence
 from contextlib import aclosing
 from typing import Any, NamedTuple, final, override
 
+from pydantic import MISSING
+
 from pyvelo.core import PaginatedResult, PaginatedVcoModel, PaginationMetadata
 
 type Fetch = Callable[[PaginatedVcoModel], AsyncGenerator[PaginatedResult[Any]]]
@@ -108,7 +110,11 @@ class Paged[T]:
     def _first_request(self, max_items: int | None) -> PaginatedVcoModel:
         request = self._request
         cls = type(request)
-        if "limit" in cls.model_fields and "limit" not in request.model_fields_set:
+        unset = (
+            "limit" not in request.model_fields_set
+            or getattr(request, "limit", None) is MISSING
+        )
+        if "limit" in cls.model_fields and unset:
             return request.model_copy(update={"limit": cls.page_size_for(max_items)})
         return request
 

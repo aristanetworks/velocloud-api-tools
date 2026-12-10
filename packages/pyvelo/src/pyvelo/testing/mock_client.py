@@ -16,6 +16,7 @@ from pyvelo.client.enums.enterprise import NetworkSegmentType
 from pyvelo.client.models.configuration.common import SegmentMetadata
 from pyvelo.client.models.configuration.firewall.root import FirewallData
 from pyvelo.client.models.configuration.firewall.segment import FirewallSegment
+from pyvelo.client.paged import Paged
 from pyvelo.client.schemas.configuration import (
     AnyStoredModule,
     DeleteConfigurationModule,
@@ -283,11 +284,11 @@ class MockVcoClient(VcoClient):
         return self.stack[1]
 
     @override
-    async def get_enterprise_edges(
+    def get_enterprise_edges(
         self, request: GetEnterpriseEdges
-    ) -> Sequence[GetEnterpriseEdgesItem]:
+    ) -> Paged[GetEnterpriseEdgesItem]:
         self.calls.append(("get_enterprise_edges", request))
-        return self._edges
+        return Paged.from_pages([self._edges])
 
     @override
     async def get_enterprise_configurations(
