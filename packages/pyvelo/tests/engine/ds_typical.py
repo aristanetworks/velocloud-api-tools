@@ -230,7 +230,30 @@ def _wired_overridden(value: Raw) -> None:
             row["override"] = True
 
 
-def members_shaped(value: Json) -> Json:
+NTP_PAIR: Final[dict[str, Json]] = {
+    "ntp": {"enabled": False, "servers": []},
+    "ntpServer": {"enabled": False, "authentication": "NONE", "keys": []},
+}
+
+
+def ntp_paired(value: Json, was: Json = None, profile: Value = ABSENT) -> Json:
+    if not is_dict(value) or sum(key in value for key in NTP_PAIR) != 1:
+        return value
+    if is_dict(was) and any(key in was and key not in value for key in NTP_PAIR):
+        return {k: v for k, v in value.items() if k not in NTP_PAIR}
+    theirs = profile if is_dict(profile) else {}
+    return {
+        **value,
+        **{
+            key: copy_json(theirs.get(key, fallback))
+            for key, fallback in NTP_PAIR.items()
+            if key not in value
+        },
+    }
+
+
+def members_shaped(value: Json, was: Json = None) -> Json:
+    value = ntp_paired(value, was)
     if not is_dict(value) or not (
         "routedInterfaces" in value or "models" in value or "lan" in value
     ):
@@ -1089,6 +1112,10 @@ def stored_sections(
 ) -> Json:
     if root.cls is not DS.cls or not is_dict(value):
         return value
+    if layer == "edge":
+        paired = ntp_paired(value, profile=profile)
+        assert is_dict(paired)
+        value = paired
     field = root.by_key("segments")
     assert field is not None
     rows = field.held_value(value)

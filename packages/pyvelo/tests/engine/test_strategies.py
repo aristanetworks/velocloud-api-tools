@@ -57,6 +57,7 @@ from .mutate import MUTATIONS, disable_lag, edit, fixed_lists
 from .strategies import (
     LAW_MODULES,
     PROPERTY_SETTINGS,
+    _paired_profile,  # pyright: ignore[reportPrivateUsage]
     _sites,  # pyright: ignore[reportPrivateUsage]
     completed,
     conforms,
@@ -960,6 +961,20 @@ def test_every_edge_drawn_from_a_paired_profile_holds_its_segments(
     profile = data.draw(paired_profiles(DEVICE))
     edge = data.draw(documents(DEVICE, "edge", profile=profile))
     assert _segment_ids(edge) <= _segment_ids(profile)
+
+
+def test_drawn_edge_ntp_copies_are_a_pair() -> None:
+    seen = {"pair": 0, "none": 0}
+    for seed in range(300):
+        rng = random.Random(seed)
+        profile = _paired_profile(DEVICE, rng) if seed % 2 else ABSENT
+        edge = drawn(DEVICE, rng, layer="edge", profile=profile)
+        for _ in range(5):
+            assert is_dict(edge)
+            assert ("ntp" in edge) == ("ntpServer" in edge), seed
+            seen["pair" if "ntp" in edge else "none"] += 1
+            edge = edit(DEVICE, edge, rng)
+    assert min(seen.values()) > 50
 
 
 type _Frozen = dict[tuple[str, str], list[Json]]

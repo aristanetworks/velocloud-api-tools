@@ -320,7 +320,7 @@ def _globals(doc: Json) -> int:
 
 
 def _checked(doc: Json, new: Json, tags: Tags) -> Value:
-    new = members_shaped(new)
+    new = members_shaped(new, doc)
     if same_json(doc, new) or not _intact(new, tags):
         return ABSENT
     if _barred(new) > _barred(doc) or _globals(new) < _globals(doc):
