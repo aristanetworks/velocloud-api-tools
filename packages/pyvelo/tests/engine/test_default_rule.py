@@ -497,7 +497,7 @@ BULK: Final[Json] = {
 
 
 @dataclass(frozen=True)
-class FlagCase:
+class NestedCase:
     schema: Object
     scope: Scope
     stored: Json
@@ -510,8 +510,8 @@ def _segment(**sections: Json) -> Json:
     return {"segments": [{"segment": GLOBAL, **sections}]}
 
 
-FLAG_CASES: Final = {
-    "zscaler.config": FlagCase(
+NESTED_CASES: Final = {
+    "zscaler.config": NestedCase(
         DS,
         EDGE,
         {"zscaler": {"config": {"override": False, "enabled": True, "cloud": "a"}}},
@@ -523,7 +523,7 @@ FLAG_CASES: Final = {
         {"zscaler": {"config": {"override": True, "cloud": "edge.net"}}},
         {"zscaler": {"config": {**ZSCALER_DEFAULT, "cloud": "edge.net"}}},
     ),
-    "cosMapping": FlagCase(
+    "cosMapping": NestedCase(
         QOS,
         QOS_EDGE,
         _segment(),
@@ -536,11 +536,11 @@ FLAG_CASES: Final = {
 }
 
 
-@pytest.mark.parametrize("name", list(FLAG_CASES))
-def test_a_flag_section_taken_over_starts_from_its_default(
+@pytest.mark.parametrize("name", list(NESTED_CASES))
+def test_a_nested_section_taken_over_starts_from_its_default(
     name: str,
 ) -> None:
-    case = FLAG_CASES[name]
+    case = NESTED_CASES[name]
     ctx = Context(case.scope, profile=case.profile)
     assert target(case.schema, case.doc, case.stored, ctx=ctx) == case.expected
 
