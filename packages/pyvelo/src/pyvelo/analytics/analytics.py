@@ -72,7 +72,6 @@ from pyvelo.analytics._link_insights import (
 from pyvelo.analytics._names import (
     Lazy,
     Names,
-    ResolvedIds,
     load_applications,
     load_ids,
     load_segments,
@@ -245,7 +244,7 @@ class Analytics:
         """
         self._client: VcoClientProtocol = client
         self._enterprise_id: int | None = enterprise_id
-        self._ids_cache: Lazy[ResolvedIds] = Lazy(
+        self._ids_cache: Lazy[ResolverRegistry] = Lazy(
             lambda: load_ids(self._client, self._enterprise_id)
         )
         self._apps: Lazy[ApplicationResolver] = Lazy(
@@ -255,7 +254,7 @@ class Analytics:
             lambda: load_segments(self._client, self._enterprise_id)
         )
 
-    async def _ids(self) -> ResolvedIds:
+    async def _ids(self) -> ResolverRegistry:
         return await self._ids_cache.get()
 
     async def _names(
@@ -1361,7 +1360,7 @@ class Analytics:
             source=source,
             ids=ids,
         )
-        return ctx, None if ids is None else ids.registry
+        return ctx, ids
 
     async def get_link_insights_overview(
         self, interval: ApiInterval, *, filters: Filter | None = None

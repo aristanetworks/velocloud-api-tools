@@ -11,7 +11,7 @@ from pyvelo.analytics._link_insights import (
     InsightsContext,
     overview_frame,
 )
-from pyvelo.analytics._names import ResolvedIds, load_ids
+from pyvelo.analytics._names import edge_by_logical_id, link_by_internal_id, load_ids
 from pyvelo.analytics.analytics import Analytics
 from pyvelo.analytics.frame import MetricFrame
 from pyvelo.analytics.meta import FrameMeta, Source
@@ -23,7 +23,8 @@ from pyvelo.client.schemas.monitoring import (
 )
 from pyvelo.core.base import ApiInterval
 from pyvelo.core.filters import F, S
-from pyvelo.core.identity import EdgeIdentity, LinkIdentity
+from pyvelo.core.identity import EdgeId, LinkId
+from pyvelo.resolvers.base import ResolverRegistry
 
 from ._replay import Replay, recording
 from ._type_support import MockVcoClientFactory
@@ -43,7 +44,7 @@ DETAILS = "monitoring/getLinkDegradationDetails"
 EDGES = "enterprise/getEnterpriseEdges"
 
 
-async def _ids(mock_vco_client: MockVcoClientFactory) -> ResolvedIds:
+async def _ids(mock_vco_client: MockVcoClientFactory) -> ResolverRegistry:
     replay = Replay({"enterprise/getEnterpriseEdges": "edges"})
     client = await mock_vco_client(replay.handler)
     return await load_ids(client, None)
@@ -61,13 +62,28 @@ async def test_load_ids_once_per_analytics(
     assert methods == ["enterprise/getEnterpriseEdges"] * 2
 
 
+async def test_load_ids_registers_edges_and_links(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    registry = await _ids(mock_vco_client)
+    edge = edge_by_logical_id(registry, EDGE_LOGICAL)
+    assert edge is not None
+    assert edge.id == EDGE_ID
+    link = link_by_internal_id(registry, LINK_INTERNAL)
+    assert link is not None
+    assert link.id == LINK_ID
+    assert edge_by_logical_id(registry, "not-a-uuid") is None
+
+
 async def test_resolved_ids_answer_by_pyvelo_id_through_the_registry(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
     ids = await _ids(mock_vco_client)
-    edge = ids.registry.lookup_by(EdgeIdentity, lambda e: e.id, EDGE_ID)
+    edge = ids.find(EdgeId(EDGE_ID))
+    assert edge is not None
     assert str(edge.logical_id) == EDGE_LOGICAL
-    link = ids.registry.lookup_by(LinkIdentity, lambda k: k.id, LINK_ID)
+    link = ids.find(LinkId(LINK_ID))
+    assert link is not None
     assert str(link.internal_id) == LINK_INTERNAL
 
 
@@ -75,16 +91,16 @@ async def test_resolved_ids_answer_none_for_unknown_and_zero_uuid(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
     ids = await _ids(mock_vco_client)
-    edge = ids.edge(EDGE_LOGICAL)
+    edge = edge_by_logical_id(ids, EDGE_LOGICAL)
     assert edge is not None
     assert edge.id == EDGE_ID
-    link = ids.link(LINK_INTERNAL)
+    link = link_by_internal_id(ids, LINK_INTERNAL)
     assert link is not None
     assert link.id == LINK_ID
     unknown = "ffffffff-ffff-4fff-8fff-ffffffffffff"
     for text in (unknown, ZERO_UUID, "not-a-uuid", ""):
-        assert ids.edge(text) is None
-        assert ids.link(text) is None
+        assert edge_by_logical_id(ids, text) is None
+        assert link_by_internal_id(ids, text) is None
 
 
 async def _analytics(
@@ -502,7 +518,7 @@ async def test_failed_ids_load_is_not_cached(
     real = load_ids
     calls: list[int] = []
 
-    async def flaky(client: Any, enterprise_id: int | None) -> ResolvedIds:
+    async def flaky(client: Any, enterprise_id: int | None) -> ResolverRegistry:
         calls.append(1)
         if len(calls) == 1:
             raise RuntimeError("first load fails")

@@ -1,8 +1,8 @@
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import polars as pl
 import pytest
@@ -27,6 +27,9 @@ from pyvelo.client.schemas.monitoring import (
     GetLinkInsightsOverviewResult,
 )
 from pyvelo.core.identity import EdgeIdentity, LinkIdentity
+from pyvelo.resolvers.base import ResolverRegistry
+from pyvelo.resolvers.edge import EdgeResolver
+from pyvelo.resolvers.link import LinkResolver
 
 from ._replay import recording
 
@@ -44,11 +47,30 @@ class DictIds:
         self.edges: dict[str, EdgeIdentity] = edges
         self.links: dict[str, LinkIdentity] = links
 
-    def edge(self, logical_id: str) -> EdgeIdentity | None:
-        return self.edges.get(logical_id)
 
-    def link(self, internal_id: str) -> LinkIdentity | None:
-        return self.links.get(internal_id)
+class _FilledEdges(EdgeResolver):
+    def fill(self, edges: Iterable[EdgeIdentity]) -> None:
+        for edge in edges:
+            self._register(edge.name, edge, id=edge.id, logical_id=edge.logical_id)
+        self._loaded: bool = True
+
+
+class _FilledLinks(LinkResolver):
+    def fill(self, links: Iterable[LinkIdentity]) -> None:
+        for link in links:
+            self._register(link.name, link, id=link.id, internal_id=link.internal_id)
+        self._loaded: bool = True
+
+
+def _registry(ids: DictIds) -> ResolverRegistry:
+    client = cast("Any", None)
+    edges, links = _FilledEdges(client), _FilledLinks(client)
+    edges.fill(ids.edges.values())
+    links.fill(ids.links.values())
+    registry = ResolverRegistry()
+    registry.register(edges)
+    registry.register(links)
+    return registry
 
 
 def _recorded_ids() -> DictIds:
@@ -77,7 +99,7 @@ def _ctx(
         interval_start=T0,
         interval_end=T1,
         source=SOURCE,
-        ids=ids,
+        ids=None if ids is None else _registry(ids),
     )
 
 
