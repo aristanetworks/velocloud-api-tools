@@ -13,7 +13,9 @@ from pyvelo.engine.json import (
     is_list,
     same_json,
 )
-from pyvelo.engine.normalize import fixed_record
+from pyvelo.engine.layers import copies_default
+from pyvelo.engine.normalize import default_of, fixed_record
+from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import (
     Field,
     Keyed,
@@ -414,10 +416,27 @@ def add_missing(root: Object, doc: Json, rng: Chooser) -> Value:
                 most_items(site.field), _fresh_gen(rng).value(site.field.node, 0)
             )
         )
-        grown = {**found, site.field.wire: new}
+        grown = {**found, site.field.wire: _whole(site.field, new)}
         return _checked(doc, put_at(doc, site.where, grown), site.tags)
 
     return _first(rng, _walk(root, doc).adds, build)
+
+
+def _over(base: Json, drawn: Json) -> Json:
+    if not is_dict(base) or not is_dict(drawn):
+        return copy_json(drawn)
+    laid = copy_json(base)
+    assert is_dict(laid)
+    for key, value in drawn.items():
+        laid[key] = _over(laid[key], value) if key in laid else copy_json(value)
+    return laid
+
+
+def _whole(field: Field, drawn: Json) -> Json:
+    if not is_dict(drawn) or not copies_default(field):
+        return drawn
+    found = default_of(field, Scope("profile"))
+    return drawn if isinstance(found, Absent) else _over(found, drawn)
 
 
 def remove_item(root: Object, doc: Json, rng: Chooser) -> Value:
