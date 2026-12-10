@@ -203,9 +203,9 @@ from pyvelo.engine.templates import (
     family_changed,
     held_at,
     held_family,
-    item_copy_base,
     item_own_wires,
     left_out_template,
+    take_over_base,
     taken_over_row,
     templated,
 )
@@ -2120,13 +2120,14 @@ class Reader:
             or not self.takes_item_over(chosen, body, old, profile, within)
         ):
             return self.plain(here, body, old, profile)
-        base = item_copy_base(chosen, old, self.scope)
-        obj = cast("Object", chosen.node)
-        given = _stated_json(body)
-        stated = _stated_paths(body)
-        by = layers.with_switches(obj, base, given if is_dict(given) else {}, stated)
-        if by != base:
-            base = item_copy_base(chosen, old, self.scope, by=by)
+        base = take_over_base(
+            chosen,
+            old,
+            profile,
+            self.scope,
+            given=_stated_json(body),
+            stated=_stated_paths(body),
+        )
         return self.taking_over(
             here, (old, profile), lambda: self.taken_item(here, body, base, profile)
         )

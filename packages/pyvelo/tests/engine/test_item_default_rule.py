@@ -792,3 +792,50 @@ def test_a_subinterface_taken_over_inside_a_taken_over_parent_is_excused(
         follows_item_take_over(e, before, after, ctx, said=said, held=said)
         for e in said.unheld(edits)
     )
+
+
+def _taken_routed(doc: Json, case: Case | None = None) -> tuple[Row, Reading]:
+    held = _routed_case() if case is None else case
+    taken = replace(held, doc={"routedInterfaces": {"GE3": doc}})
+    row = _row(_routed(_saved(taken)), ("name", "GE3"))
+    assert is_dict(row)
+    assert row["override"] is True
+    return cast("Row", row), _reading(taken)
+
+
+def test_a_take_over_keeps_the_edges_static_address_and_its_type() -> None:
+    row, reading = _taken_routed({"advertise": True})
+    mine = _named(_routed_case().stored["routedInterfaces"], "GE3")["addressing"]
+    assert row["addressing"] == mine
+    (note,) = [n for n in reading.notes if n.rule == "default_replaces_profile"]
+    assert not [name for name in note.names if name.startswith("addressing")]
+
+
+def test_a_take_over_stating_another_addressing_type_drops_the_edges_address() -> None:
+    row, _ = _taken_routed({"advertise": True, "addressing": {"type": "DHCP"}})
+    addressing = cast("Row", row["addressing"])
+    assert (addressing["type"], addressing["cidrIp"]) == ("DHCP", None)
+
+
+def test_a_take_over_keeps_the_edges_static_v6_address_and_its_type() -> None:
+    case = _routed_case()
+    static: Row = {"type": "STATIC", "cidrPrefix": 64, "netmask": None}
+    theirs = _named(case.profile["routedInterfaces"], "GE3")["v6Detail"]
+    theirs["addressing"] = {**static, "cidrIp": "2001:db8::1", "gateway": None}
+    mine = _named(case.stored["routedInterfaces"], "GE3")["v6Detail"]
+    mine["addressing"] = {**static, "cidrIp": "2001:db8:1::7", "gateway": None}
+    row, _ = _taken_routed({"advertise": True}, case)
+    assert cast("Row", row["v6Detail"])["addressing"] == mine["addressing"]
+
+
+def test_a_taken_over_subinterface_keeps_its_own_static_address() -> None:
+    case = _sub_case()
+    static: Row = {"type": "STATIC", "cidrPrefix": 24}
+    (theirs, _) = _named(case.profile["routedInterfaces"], "GE3")["subinterfaces"]
+    theirs["addressing"] = {**static, "cidrIp": "192.0.2.9"}
+    (mine, _) = _named(case.stored["routedInterfaces"], "GE3")["subinterfaces"]
+    mine["addressing"] = {**static, "cidrIp": "198.51.100.9"}
+    row = _row(case.rows(_saved(case)), case.key)
+    assert is_dict(row)
+    assert row["override"] is True
+    assert row["addressing"] == mine["addressing"]

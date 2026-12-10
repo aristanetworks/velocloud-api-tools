@@ -58,6 +58,7 @@ from pyvelo.engine.stated import StatedPlaces
 from pyvelo.engine.templates import (
     item_copy_base,
     item_own_wires,
+    take_over_base,
     taken_over_row,
     template_for,
 )
@@ -336,19 +337,17 @@ def _warranted(
 
 
 def _copy_base(
-    here: Place, said: StatedPlaces, after: Locator, old: Value, scope: Scope
+    here: Place, said: StatedPlaces, before: Locator, after: Locator, ctx: Context
 ) -> dict[str, Json]:
     new = cast("Json", after.value_at(here.path))
-    return _switched_base(here, old, new, _stated_under(here, said), scope)
-
-
-def _switched_base(
-    here: Place, old: Value, new: Json, dotted: frozenset[str], scope: Scope
-) -> dict[str, Json]:
-    obj = cast("Object", here.node)
-    base = item_copy_base(here, old, scope)
-    by = layers.with_switches(obj, base, new, dotted)
-    return base if by == base else item_copy_base(here, old, scope, by=by)
+    return take_over_base(
+        here,
+        before.value_at(here.path),
+        _profile_item(here.path, before, ctx),
+        ctx.scope,
+        given=new,
+        stated=_stated_under(here, said),
+    )
 
 
 def follows_item_take_over(  # noqa: PLR0913 (the trigger and the held values differ)
@@ -370,8 +369,7 @@ def follows_item_take_over(  # noqa: PLR0913 (the trigger and the held values di
             continue
         if not _warranted(here, said, before, after, ctx):
             return False
-        old = before.value_at(here.path)
-        base = _copy_base(here, said, after, old, ctx.scope)
+        base = _copy_base(here, said, before, after, ctx)
         inner = Path(steps[end:])
         node = cast("Object", here.node)
         return _agrees(
@@ -537,7 +535,10 @@ def _taken_base(
     if body is None:
         return None
     switches = frozenset(layers.keep_switches(cast("Object", here.node)))
-    return _switched_base(here, old, wire_json(body), switches, ctx.scope)
+    profile = _profile_item(here.path, before, ctx)
+    return take_over_base(
+        here, old, profile, ctx.scope, given=wire_json(body), stated=switches
+    )
 
 
 def states_an_entry_a_take_over_resets(
