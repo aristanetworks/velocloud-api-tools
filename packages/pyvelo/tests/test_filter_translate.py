@@ -1,11 +1,13 @@
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from enum import StrEnum
 from types import SimpleNamespace
 
 import pytest
 from pydantic import MISSING, BaseModel
 from pyvelo.client import FilterError
+from pyvelo.client.filters import translate as translate_module
 from pyvelo.client.filters.spec import (
     Date,
     EnumOf,
@@ -379,3 +381,27 @@ def test_carries_checked_on_whole_server_tree() -> None:
     }
     assert result.report.sent == (first,)
     assert result.report.local == (second,)
+
+
+def test_date_condition_parses_its_value_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    spec = FilterSpec(
+        fields=(Field("updated", Date, client("updated")),), wire=LINK_INSIGHTS_WIRE
+    )
+    parts = split(F.updated >= "2026-12-01T00:00:00Z", spec, None)
+    assert parts.client is not None
+    calls: list[object] = []
+    original = getattr(translate_module, "aware_time")  # noqa: B009
+
+    def counting(value: object) -> object:
+        calls.append(value)
+        return original(value)
+
+    monkeypatch.setattr(translate_module, "aware_time", counting)
+    for _ in range(5):
+        assert parts.client(SimpleNamespace(updated=datetime(2026, 12, 2, tzinfo=UTC)))
+    assert calls == []
+
+
+def test_client_text_match_ignores_case_of_value_and_item() -> None:
+    assert _client_match(F.label.contains("COM"), label="comcast")
+    assert _client_match(F.label.contains("COM"), label="Comcast")

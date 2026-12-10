@@ -16,7 +16,6 @@ negations) ignore case, as the VCO's do; ``==``, ``!=``, ``in``, ``not_in`` are 
 
 import operator
 from collections.abc import Callable, Sequence
-from datetime import datetime
 from enum import Enum
 from typing import Any, Final, Literal, NamedTuple, final, override
 
@@ -312,11 +311,13 @@ def _getter(field_: Field) -> Callable[[object], object]:
     return get
 
 
-def _like(actual: object, expected: object) -> object:
-    if isinstance(expected, list):
-        return [_like(actual, item) for item in expected]  # pyright: ignore[reportUnknownVariableType]
-    if isinstance(actual, datetime) and isinstance(expected, str):
-        return datetime.fromisoformat(expected)
+def _prepared(field_: Field, op: Op, expected: object) -> object:
+    if isinstance(field_.type, DateType):
+        if isinstance(expected, list):
+            return [_prepared(field_, op, item) for item in expected]  # pyright: ignore[reportUnknownVariableType]
+        return aware_time(expected) or expected
+    if op in _CASEFOLDED_OPS:
+        return str(expected).casefold()
     return expected
 
 
@@ -324,7 +325,7 @@ def _text(test: Callable[[str, str], bool]) -> Callable[[Any, Any], bool]:
     def run(actual: object, expected: object) -> bool:
         if not isinstance(actual, str):
             raise TypeError(actual)
-        return test(actual.casefold(), str(expected).casefold())
+        return test(actual.casefold(), str(expected))
 
     return run
 
@@ -348,6 +349,18 @@ _TESTS: Final[dict[Op, Callable[[Any, Any], bool]]] = {
 }
 
 
+_CASEFOLDED_OPS: Final[frozenset[Op]] = frozenset(
+    {
+        "contains",
+        "not_contains",
+        "starts_with",
+        "not_starts_with",
+        "ends_with",
+        "not_ends_with",
+    }
+)
+
+
 def _matches(name: str, op: Op, actual: object, expected: object) -> bool:
     if op == "is_null":
         return actual is None
@@ -358,7 +371,7 @@ def _matches(name: str, op: Op, actual: object, expected: object) -> bool:
     if isinstance(actual, Enum) and not isinstance(actual, str):
         actual = actual.value
     try:
-        return bool(_TESTS[op](actual, _like(actual, expected)))
+        return bool(_TESTS[op](actual, expected))
     except TypeError as error:
         raise FilterError(
             f"field {name!r} cannot test {op!r} {expected!r} against the item value "
@@ -377,6 +390,8 @@ def _test(
     if as_id:
         resolved = [str(value) for value in _values(condition, spec, ids)]
         expected = resolved if isinstance(condition.value, list) else resolved[0]
+    elif op not in NULL_OPS:
+        expected = _prepared(field_, op, expected)
 
     def test(item: object) -> bool:
         actual = get(item)
