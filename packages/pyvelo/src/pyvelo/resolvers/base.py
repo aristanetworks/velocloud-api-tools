@@ -19,6 +19,7 @@ from typing import (
 )
 
 from pyvelo.client.protocol import VcoClientProtocol
+from pyvelo.core.fields import accessor_field
 from pyvelo.core.identity import (
     IdentityKey,
     ResolverNotLoadedError,
@@ -94,6 +95,9 @@ class BaseResolver[IdentityT]:
     - Implement ``lookup_key()`` to dispatch on key type, answering an ID key
       with ``_by_key()``.
     - Implement ``_load()`` to fetch entities and call ``_register()``.
+
+    Identity types must be hashable (frozen dataclasses): ``_register()`` keys
+    its tables on them.
 
     ``resolve()``, ``resolve_key()`` and ``load()`` are final. The first two
     return what ``lookup()`` and ``lookup_key()`` return, so a subclass
@@ -243,6 +247,10 @@ class BaseResolver[IdentityT]:
                 message=f"No {self._entity_label} has {attribute} {value}.",
             )
         return identity
+
+    def by_field(self, attribute: str, value: object) -> IdentityT | None:
+        """The identity indexed under ``attribute=value``, else None."""
+        return self._reverse.get(attribute, {}).get(cast("Any", value))
 
     def _check_field(self, attribute: str) -> None:
         """Raise ``TypeError`` when *attribute* is no field of the identity type.
@@ -451,7 +459,8 @@ class ResolverRegistry:
 
         It is the first for which ``accessor(identity) == value``.
 
-        The scan covers ``identities()``, in its order, so it finds also an
+        An accessor that reads one indexed field is answered from the index.
+        Otherwise the scan covers ``identities()``, in its order, so it finds also an
         identity whose name another shares (an Edge and a hub cluster). Raises
         ``ResolverNotLoadedError`` when no resolver is registered for the type,
         or the resolver requires a load and has none, and ``ResolutionError``
@@ -460,6 +469,12 @@ class ResolverRegistry:
         resolver = self.resolver_for(identity_type)
         if resolver is None or (resolver.requires_load and not resolver.loaded):
             raise ResolverNotLoadedError(identity_type)
+        if isinstance(resolver, BaseResolver):
+            attribute = accessor_field(identity_type, accessor)
+            if attribute is not None:
+                indexed = resolver.by_field(attribute, value)
+                if indexed is not None:
+                    return indexed
         for identity in resolver.identities():
             if accessor(identity) == value:
                 return identity

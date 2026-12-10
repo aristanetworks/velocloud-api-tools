@@ -7,7 +7,10 @@ from typing import Any, ClassVar, assert_type, cast, override
 
 import pytest
 from pyvelo.client.protocol import VcoClientProtocol
+from pyvelo.client.schemas.enterprise import GetEnterpriseEdgesItem
+from pyvelo.core.fields import accessor_field
 from pyvelo.core.identity import (
+    EdgeIdentity,
     HubIdentity,
     HubName,
     IdentityKey,
@@ -878,3 +881,74 @@ async def test_find_miss_reads_index() -> None:
     assert registry.find(TagIdentity, "Verizon") is None
     with pytest.raises(ResolutionError):
         _ = registry.find(TagIdentity, "COMCAST")
+
+
+EDGE_LOGICAL_IDS = [uuid.UUID(int=n) for n in (1, 2, 3)]
+
+
+class _EdgeClient:
+    async def get_enterprise_edges(
+        self, _request: object
+    ) -> list[GetEnterpriseEdgesItem]:
+        return [
+            GetEnterpriseEdgesItem(
+                id_=n + 1, name=f"edge-{n + 1}", logical_id=logical_id
+            )
+            for n, logical_id in enumerate(EDGE_LOGICAL_IDS)
+        ]
+
+
+async def loaded_edges() -> tuple[ResolverRegistry, EdgeResolver]:
+    resolver = EdgeResolver(cast("VcoClientProtocol", cast("object", _EdgeClient())))
+    await resolver.load(ResolverContext(enterprise_id=1))
+    registry = ResolverRegistry()
+    registry.register(resolver)
+    return registry, resolver
+
+
+def refuse_scan(resolver: EdgeResolver) -> None:
+    def refuse() -> list[EdgeIdentity]:
+        raise AssertionError("identities() was called")
+
+    resolver.identities = refuse  # pyright: ignore[reportAttributeAccessIssue]
+
+
+async def test_lookup_by_indexed_field_skips_scan() -> None:
+    registry, resolver = await loaded_edges()
+    refuse_scan(resolver)
+
+    found = registry.lookup_by(
+        EdgeIdentity, lambda e: e.logical_id, EDGE_LOGICAL_IDS[1]
+    )
+
+    assert found.name == "edge-2"
+
+
+async def test_lookup_by_computed_accessor_scans() -> None:
+    registry, _ = await loaded_edges()
+
+    found = registry.lookup_by(EdgeIdentity, lambda e: e.name.upper(), "EDGE-1")
+
+    assert found.id == 1
+
+
+async def test_lookup_by_miss_raises_as_before() -> None:
+    registry, _ = await loaded_edges()
+
+    with pytest.raises(ResolutionError) as unknown:
+        _ = registry.lookup_by(EdgeIdentity, lambda e: e.logical_id, uuid.UUID(int=99))
+
+    assert str(unknown.value) == f"No edge has the value {uuid.UUID(int=99)}."
+
+
+async def test_by_field_is_none_for_an_unindexed_attribute_or_missing_value() -> None:
+    _, resolver = await loaded_edges()
+
+    assert resolver.by_field("id", 2) is not None
+    assert resolver.by_field("id", 99) is None
+    assert resolver.by_field("name", "edge-1") is None
+
+
+def test_accessor_field() -> None:
+    assert accessor_field(EdgeIdentity, lambda e: e.id) == "id"
+    assert accessor_field(EdgeIdentity, lambda e: (e.id, e.name)) is None
