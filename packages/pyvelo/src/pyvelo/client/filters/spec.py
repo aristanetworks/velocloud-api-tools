@@ -323,6 +323,9 @@ class FilterSpec:
     defaults: tuple[Condition, ...] = dataclass_field(default=(), kw_only=True)
     max_sort_keys: int = dataclass_field(default=1, kw_only=True)
     item_type: type | None = dataclass_field(default=None, kw_only=True)
+    local_text_when: frozenset[str] = dataclass_field(default=frozenset(), kw_only=True)
+    """Fields that make the VCO's ``contains`` and ``not_contains`` case-sensitive when
+    a filter or sort names one, so pyvelo applies those conditions instead."""
 
     def __post_init__(self) -> None:
         """Refuse duplicate fields and defaults the fields do not take."""
@@ -337,6 +340,14 @@ class FilterSpec:
                 raise FilterError(f"field {name!r} is declared twice")
         for condition in self.defaults:
             self.field(condition.field).check_op(condition.op)
+        for name in sorted(self.local_text_when):
+            _ = self.field(name)
+        if self.local_text_when and self.ranked:
+            raise FilterError(
+                "a ranked read cannot apply text conditions here: the VCO cuts its "
+                "top rows first, so rows dropped after the cut would be silently "
+                "missing. Declare local_text_when on a read that is not ranked"
+            )
         for field_ in self.fields:
             if isinstance(field_.type, IdOf):
                 self._check_id_field(field_, field_.type)

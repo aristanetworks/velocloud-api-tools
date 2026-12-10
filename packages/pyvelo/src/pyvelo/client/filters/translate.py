@@ -6,6 +6,9 @@
 | params | request fields of the call, each a list of values | ``sent`` |
 | client | a predicate tested on each returned item | ``local`` |
 
+A ``local_text_when`` spec sends ``contains`` and ``not_contains`` to the client part
+when the filter or sort names one of its fields.
+
 An ``Any_`` with a client child, or one the wire cannot carry, is tested here whole.
 Text matches tested here (``contains``, ``starts_with``, ``ends_with`` and their
 negations) ignore case, as the VCO's do; ``==``, ``!=``, ``in``, ``not_in`` are exact.
@@ -222,9 +225,29 @@ def _carried(server: list[Filter], child: Filter, spec: FilterSpec) -> bool:
     return _all_server(child, spec) and spec.wire.carries(All(all=[*server, child]))
 
 
-def _partition(children: Sequence[Filter], spec: FilterSpec) -> _Parts:
+_TEXT_OPS: Final[frozenset[Op]] = frozenset({"contains", "not_contains"})
+
+
+def _text_local(
+    children: Sequence[Filter], sort: Sort | None, spec: FilterSpec
+) -> bool:
+    named = {c.field for child in children for c in iter_conditions(child)}
+    named.update(key.field for key in sort or ())
+    return not spec.local_text_when.isdisjoint(named)
+
+
+def _has_text(node: Filter) -> bool:
+    return any(c.op in _TEXT_OPS for c in iter_conditions(node))
+
+
+def _partition(
+    children: Sequence[Filter], spec: FilterSpec, *, text_local: bool = False
+) -> _Parts:
     parts = _Parts()
     for child in children:
+        if text_local and _has_text(child):
+            parts.local.append(child)
+            continue
         if isinstance(child, Condition):
             where = spec.field(child.field).where
             if (
@@ -251,18 +274,22 @@ def split(
     filter: Filter | None,  # noqa: A002
     spec: FilterSpec,
     ids: IdentityLookup | None,
+    *,
+    sort: Sort | None = None,
 ) -> Split:
     """Check *filter* against *spec* and split it into what the VCO and pyvelo apply.
 
     Fields the filter does not name take the spec's defaults. Integer IDs resolve
     through *ids*; one that does not resolve is refused, never sent. On a ranked read
     any condition left to pyvelo is refused, as it would run after the VCO's cut.
+    When *filter* or *sort* names a ``local_text_when`` field, text conditions go to
+    pyvelo, an ``Any_`` holding one whole.
     """
     children = _with_defaults(filter, spec)
     for child in children:
         for condition in iter_conditions(child):
             _check(condition, spec)
-    parts = _partition(children, spec)
+    parts = _partition(children, spec, text_local=_text_local(children, sort, spec))
     if spec.ranked and parts.local:
         named = listed(
             dict.fromkeys(

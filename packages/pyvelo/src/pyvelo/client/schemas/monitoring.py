@@ -886,6 +886,11 @@ _MEASURES: Final[tuple[tuple[str, str, str | None], ...]] = (
 )
 
 
+_CASE_SENSITIVE_TEXT_FIELDS: Final = frozenset(
+    {"uptime_pct", "seconds_up", "seconds_down", "seconds_unknown", "total_flaps"}
+)
+
+
 def _sort(
     vco_name: str | None, *, sortable: bool
 ) -> Literal["server", "client"] | None:
@@ -1119,6 +1124,7 @@ class GetLinkDegradationDetails(LinkInsightsRequest, PaginatedVcoModel):
         LINK_INSIGHTS_WIRE,
         max_sort_keys=len(DegradationDetailsSortAttribute),
         item_type=DegradationDetailItem,
+        local_text_when=_CASE_SENSITIVE_TEXT_FIELDS,
     )
 
     @field_validator("next_page_link")

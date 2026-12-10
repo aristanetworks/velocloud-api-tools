@@ -219,6 +219,116 @@ async def test_details_client_condition_filters_items_and_reports(
     assert report.sent == (F.uptime_pct > 90,)
 
 
+async def test_details_text_goes_local_when_an_uptime_field_is_filtered(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    recorder = _pages(
+        [
+            _row("Acme", 99.0, "DOWN"),
+            _row("other", 99.0, "DOWN"),
+            _row("ACME", 10.0, "STABLE"),
+        ]
+    )
+    client = await mock_vco_client(recorder)
+    text = F.isp.contains("acme")
+
+    paged = client.get_link_degradation_details(
+        _details(), filters=text & (F.uptime_pct >= 50)
+    )
+    got = await paged.collect(100)
+
+    assert recorder.sent[0]["filters"] == {
+        "field": "uptimePct",
+        "operator": "greaterOrEquals",
+        "value": 50,
+    }
+    assert [item.isp for item in got.items] == ["Acme", "ACME"]
+    report = paged.filter_report
+    assert report is not None
+    assert report.local == (text,)
+    assert report.sent == (F.uptime_pct >= 50,)
+
+
+async def test_details_text_goes_local_when_a_flap_field_is_sorted(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    recorder = _pages([_row("Acme", 1.0, "STABLE"), _row("other", 2.0, "STABLE")])
+    client = await mock_vco_client(recorder)
+
+    paged = client.get_link_degradation_details(
+        _details(), filters=F.isp.not_contains("ACME"), sort=[S.total_flaps.desc()]
+    )
+    got = await paged.collect(100)
+
+    assert "filters" not in recorder.sent[0]
+    assert recorder.sent[0]["sortBy"] == [{"attribute": "totalFlaps", "type": "DESC"}]
+    assert [item.isp for item in got.items] == ["other"]
+    report = paged.filter_report
+    assert report is not None
+    assert report.local == (F.isp.not_contains("ACME"),)
+    assert report.sent == ()
+
+
+async def test_details_text_alone_is_sent_to_the_vco(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    recorder = _pages([])
+    client = await mock_vco_client(recorder)
+
+    paged = client.get_link_degradation_details(_details(), filters=F.isp.contains("x"))
+    _ = await paged.collect(100)
+
+    assert recorder.sent[0]["filters"] == {
+        "field": "isp",
+        "operator": "contains",
+        "value": "x",
+    }
+    report = paged.filter_report
+    assert report is not None
+    assert report.local == ()
+
+
+async def test_details_text_any_goes_local_whole_with_an_uptime_field(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    recorder = _pages([_row("Acme", 5.0, "STABLE"), _row("zzz", 5.0, "STABLE")])
+    client = await mock_vco_client(recorder)
+    either = F.isp.contains("a") | F.link_name.contains("b")
+
+    paged = client.get_link_degradation_details(
+        _details(), filters=either & (F.uptime_pct > 1)
+    )
+    got = await paged.collect(100)
+
+    assert recorder.sent[0]["filters"] == {
+        "field": "uptimePct",
+        "operator": "greaterThan",
+        "value": 1,
+    }
+    assert [item.isp for item in got.items] == ["Acme"]
+    report = paged.filter_report
+    assert report is not None
+    assert report.local == (either,)
+
+
+async def test_details_equality_text_stays_with_the_vco_when_uptime_is_filtered(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    recorder = _pages([])
+    client = await mock_vco_client(recorder)
+
+    _ = await client.get_link_degradation_details(
+        _details(), filters=(F.isp == "x") & (F.uptime_pct > 1)
+    ).collect(100)
+
+    assert recorder.sent[0]["filters"] == {
+        "and": [
+            {"field": "isp", "operator": "is", "value": "x"},
+            {"field": "uptimePct", "operator": "greaterThan", "value": 1},
+        ]
+    }
+
+
 async def test_details_client_id_condition_compares_logical_ids(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:

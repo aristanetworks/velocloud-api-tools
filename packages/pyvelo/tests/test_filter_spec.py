@@ -330,3 +330,22 @@ def test_server_sort_on_a_client_field_needs_sort_name() -> None:
     Field("when", Date, client("when"), sort="server", sort_name="lastUpdated")
     with pytest.raises(FilterError, match="sort_name"):
         Field("when", Date, client("when"), sort="server")
+
+
+def test_local_text_when_on_a_ranked_spec_refused() -> None:
+    with pytest.raises(FilterError, match="ranked"):
+        FilterSpec(
+            fields=_spec().fields,
+            wire=_Wire(),
+            ranked=True,
+            local_text_when=frozenset({"count"}),
+        )
+
+
+def test_local_text_when_on_an_undeclared_field_refused() -> None:
+    with pytest.raises(FilterError, match=r"'nope'.*name.*count"):
+        FilterSpec(
+            fields=_spec().fields,
+            wire=_Wire(),
+            local_text_when=frozenset({"nope"}),
+        )

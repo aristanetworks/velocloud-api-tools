@@ -694,7 +694,7 @@ class MonitoringMixin(Protocol):
                 "the other. Pass the whole sort as sort="
             )
         spec = type(request).filterable
-        parts = split(filters, spec, ids)
+        parts = split(filters, spec, ids, sort=sort)
         keys, client_key, sort_report = sort_split(sort, spec)
         update = _applied(request, parts)
         if keys:
