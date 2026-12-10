@@ -45,6 +45,7 @@ LINK_INTERVAL = LinkInsightsInterval(
 
 WRAPPERS: list[tuple[str, Callable[[], Any]]] = [
     ("get_enterprise_edges", GetEnterpriseEdges),
+    ("get_enterprise_edge_links", GetEnterpriseEdges),
     ("get_enterprise_edge_list", GetEnterpriseEdgeList),
     ("get_enterprise_events", GetEnterpriseEvents),
     (

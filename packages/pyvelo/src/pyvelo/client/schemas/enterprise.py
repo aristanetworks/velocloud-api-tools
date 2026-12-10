@@ -7,7 +7,7 @@ route table and operator configuration, and the cluster hub role calls.
 """
 
 import uuid
-from typing import Annotated, Any, ClassVar, Literal
+from typing import Annotated, Any, ClassVar, Literal, NamedTuple
 
 from annotated_types import Ge, Le
 from pydantic import MISSING, ConfigDict, Discriminator, Field, model_validator
@@ -118,6 +118,21 @@ class GetEnterpriseEdgesItem(EdgeObject):
     secure_device_secrets: bool | None | MISSING = MISSING
     cloud_services: list[dict[str, Any]] | None | MISSING = MISSING
     nvs_from_edge: list[dict[str, Any]] | None | MISSING = MISSING
+
+
+class EnterpriseEdgeLink(NamedTuple):
+    """One WAN link of an edge, with the edge it belongs to."""
+
+    edge: GetEnterpriseEdgesItem
+    link: EdgeLink
+
+    @classmethod
+    def of_edge(cls, edge: GetEnterpriseEdgesItem) -> "list[EnterpriseEdgeLink]":
+        """The links of *edge*, each with *edge*; none when it has no links."""
+        links = edge.links
+        if links is MISSING or links is None:
+            return []
+        return [cls(edge, link) for link in links]
 
 
 class GetEnterpriseEdgeList(PaginatedVcoModel):

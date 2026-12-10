@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator, Callable, Generator, Sequence
+from collections.abc import AsyncGenerator, Callable, Generator, Iterable, Sequence
 from contextlib import aclosing
 from typing import Any, Literal, NamedTuple, cast, final, override
 
@@ -118,10 +118,9 @@ class Paged[T]:
                 room = max_items - len(items)
                 items.extend(page[:room])
                 self._matched = len(items)
-                if len(items) >= max_items:
-                    if len(page) > room or self._has_more:
-                        self._truncated = True
-                        self._truncated_reason = "max_items"
+                if len(items) >= max_items and (len(page) > room or self._has_more):
+                    self._truncated = True
+                    self._truncated_reason = "max_items"
                     break
         return Collected(
             items,
@@ -153,6 +152,13 @@ class Paged[T]:
         previous = self._transform
         derived: Paged[U] = self._derive()
         derived._transform = lambda page: [fn(x) for x in previous(page)]
+        return derived
+
+    def flat_map[U](self, fn: Callable[[T], Iterable[U]]) -> Paged[U]:
+        """A read of the items *fn* makes from each item; ``scanned`` counts rows."""
+        previous = self._transform
+        derived: Paged[U] = self._derive()
+        derived._transform = lambda page: [u for x in previous(page) for u in fn(x)]
         return derived
 
     @classmethod

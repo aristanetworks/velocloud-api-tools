@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 import uuid
-from contextlib import aclosing
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING, Final
 
 import polars as pl
-from pydantic import MISSING
 
 from pyvelo.analytics._collect import truncated_warning
 from pyvelo.analytics.columns import Col, declared_frame
@@ -37,7 +35,10 @@ if TYPE_CHECKING:
     from pyvelo.analytics.meta import Source
     from pyvelo.client.paged import Paged
     from pyvelo.client.schemas.edge import EdgeLink, Site
-    from pyvelo.client.schemas.enterprise import GetEnterpriseEdgesItem
+    from pyvelo.client.schemas.enterprise import (
+        EnterpriseEdgeLink,
+        GetEnterpriseEdgesItem,
+    )
 
 EDGE_FIELDS: Final = [
     EdgeField.ID,
@@ -249,50 +250,27 @@ def _text(value: object) -> str | None:
     return value if isinstance(value, str) else None
 
 
-def link_rows(
-    item: GetEnterpriseEdgesItem, analytics_id: int | None, *, limit: int
-) -> tuple[list[dict[str, object]], list[str], bool]:
-    """Up to *limit* link rows of an edge, warnings before the cut, and whether cut."""
-    links = item.links
-    if links is MISSING or links is None:
-        return [], [], False
-    rows: list[dict[str, object]] = []
-    warnings: list[str] = []
-    for index, link in enumerate(links):
-        if len(rows) >= limit:
-            return rows, warnings, any(plain(k.id_) is not None for k in links[index:])
-        if plain(link.id_) is None:
-            warnings.append(f"link without id on edge {plain(item.id_)} dropped")
-        else:
-            rows.append(_link_row(item, link, analytics_id))
-    return rows, warnings, False
-
-
-async def read_link_rows(
-    paged: Paged[GetEnterpriseEdgesItem],
-    analytics_id: int | None,
-    *,
-    max_items: int,
+async def collect_link_rows(
+    links: Paged[EnterpriseEdgeLink], analytics_id: int | None, *, max_items: int
 ) -> tuple[list[dict[str, object]], list[str]]:
-    """The first *max_items* link rows of the edges of *paged*."""
-    rows: list[dict[str, object]] = []
-    warnings: list[str] = []
-    async with aclosing(paged.pages()) as pages:
-        async for page in pages:
-            for item in page:
-                if len(rows) >= max_items:
-                    if link_rows(item, analytics_id, limit=0)[2]:
-                        return rows, [*warnings, truncated_warning(max_items)]
-                    continue
-                item_rows, item_warnings, cut = link_rows(
-                    item, analytics_id, limit=max_items - len(rows)
-                )
-                rows.extend(item_rows)
-                warnings.extend(item_warnings)
-                if cut:
-                    return rows, [*warnings, truncated_warning(max_items)]
-            if len(rows) >= max_items and paged.has_more:
-                return rows, [*warnings, truncated_warning(max_items)]
+    """The first *max_items* link rows of *links* and the warnings before the cut."""
+    dropped: list[tuple[int, str]] = []
+    kept = 0
+
+    def has_id(item: EnterpriseEdgeLink) -> bool:
+        nonlocal kept
+        if plain(item.link.id_) is None:
+            edge_id = plain(item.edge.id_)
+            dropped.append((kept, f"link without id on edge {edge_id} dropped"))
+            return False
+        kept += 1
+        return True
+
+    collected = await links.filter(has_id, budgeted=False).collect(max_items)
+    warnings = [warning for before, warning in dropped if before < max_items]
+    if collected.truncated:
+        warnings.append(truncated_warning(max_items))
+    rows = [_link_row(i.edge, i.link, analytics_id) for i in collected.items]
     return rows, warnings
 
 

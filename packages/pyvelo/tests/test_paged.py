@@ -423,3 +423,53 @@ async def test_async_for_ends_and_flags_budget_stop() -> None:
     got = [x async for x in paged]
     assert len(got) == 20
     assert paged.truncated_reason == "scan_budget"
+
+
+def link_counts(*pages: Sequence[int]) -> tuple[Paged[int], FakeFetch]:
+    paged, fetch = make([[Item(n=n) for n in page] for page in pages])
+    return paged.flat_map(lambda x: range(x.n)), fetch
+
+
+async def test_flat_map_counts_rows_and_items() -> None:
+    paged, _ = link_counts([2, 0], [3])
+    assert await paged == [0, 1, 0, 1, 2]
+    assert paged.scanned == 3
+    assert paged.matched == 5
+
+
+async def test_flat_map_collect_cuts_mid_row_and_flags() -> None:
+    paged, _ = link_counts([2, 0], [3])
+    assert await paged.collect(3) == Collected(
+        [0, 1, 0], truncated=True, reason="max_items", scanned=3, matched=3
+    )
+
+
+async def test_flat_map_collect_with_rows_left_flags() -> None:
+    paged, fetch = link_counts([2, 0], [3])
+    got = await paged.collect(2)
+    assert got.truncated
+    assert got.reason == "max_items"
+    assert fetch.served == 1
+
+
+async def test_flat_map_collect_ending_at_the_last_item_not_truncated() -> None:
+    paged, _ = link_counts([2, 0], [3])
+    got = await paged.collect(5)
+    assert got.items == [0, 1, 0, 1, 2]
+    assert not got.truncated
+    assert got.reason is None
+
+
+async def test_flat_map_is_not_budgeted() -> None:
+    paged, fetch = link_counts([0] * 11, [1])
+    assert await paged.collect(1) == Collected(
+        [0], truncated=False, reason=None, scanned=12, matched=1
+    )
+    assert fetch.served == 2
+
+
+async def test_collect_ending_at_the_last_page_reads_it_to_the_end() -> None:
+    i = items(3)
+    paged, fetch = make([i[:2], i[2:]])
+    _ = await paged.collect(3)
+    assert not fetch.closed
