@@ -8,6 +8,7 @@ from typing import Any, Literal, NamedTuple, cast, final, override
 
 from pydantic import MISSING
 
+from pyvelo.client.exceptions import VcoScanBudgetError
 from pyvelo.core import PaginatedResult, PaginatedVcoModel, PaginationMetadata
 
 type Fetch = Callable[[PaginatedVcoModel], AsyncGenerator[PaginatedResult[Any]]]
@@ -29,7 +30,11 @@ class Collected[T](NamedTuple):
 
 @final
 class Paged[T]:
-    """A lazy read of a paginated VCO method, one request page at a time."""
+    """A lazy read of a paginated VCO method, one request page at a time.
+
+    Awaiting a read the scan budget stopped raises ``VcoScanBudgetError``; ``collect``,
+    ``async for`` and ``pages()`` end instead and report it in ``truncated_reason``.
+    """
 
     def __init__(
         self,
@@ -135,11 +140,11 @@ class Paged[T]:
         derived._scan_budget = scan_budget
         return derived
 
-    def filter(self, keep: Callable[[T], bool]) -> Paged[T]:
-        """A read of the items *keep* accepts."""
+    def filter(self, keep: Callable[[T], bool], *, budgeted: bool = True) -> Paged[T]:
+        """A read of the items *keep* accepts; unbudgeted drops spend no scan budget."""
         previous = self._transform
         derived = self._derive()
-        derived._filtered = True
+        derived._filtered = self._filtered or budgeted
         derived._transform = lambda page: [x for x in previous(page) if keep(x)]
         return derived
 
@@ -233,4 +238,10 @@ class Paged[T]:
         async with aclosing(self._pages(None)) as pages:
             async for page in pages:
                 items.extend(page)
+        if self._truncated_reason == "scan_budget":
+            raise VcoScanBudgetError(
+                scanned=self._scanned,
+                matched=self._matched,
+                scan_budget=self._budget(None),
+            )
         return items

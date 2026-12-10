@@ -250,7 +250,7 @@ class MetricsMixin(Protocol):
         """
         return self.paged(
             "metrics/getEdgeFlowVisibilityMetrics", request, FlowVisibilityItem
-        ).filter(lambda item: not item.is_summary_row())
+        ).filter(lambda item: not item.is_summary_row(), budgeted=False)
 
     @domain_tag(PM_QOE)
     async def get_edge_link_series(

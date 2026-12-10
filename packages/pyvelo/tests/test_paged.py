@@ -4,7 +4,7 @@ from typing import Any, ClassVar, final
 
 import pytest
 from pydantic import MISSING
-from pyvelo.client import Collected, Paged
+from pyvelo.client import Collected, Paged, VcoScanBudgetError
 from pyvelo.core import (
     PaginatedResult,
     PaginatedVcoModel,
@@ -281,7 +281,8 @@ async def test_filter_collect_default_budget_is_ten_times_max_items() -> None:
 async def test_filter_other_modes_default_budget_20000() -> None:
     paged, fetch = make(rows(30, 2000))
     filtered = paged.filter(keep_none)
-    assert await filtered == []
+    with pytest.raises(VcoScanBudgetError):
+        await filtered
     assert filtered.scanned == 20_000
     assert filtered.truncated_reason == "scan_budget"
     assert fetch.served == 10
@@ -290,7 +291,8 @@ async def test_filter_other_modes_default_budget_20000() -> None:
 async def test_within_sets_budget_without_filter() -> None:
     paged, _ = make(rows(5, 2))
     limited = paged.within(4)
-    assert len(await limited) == 4
+    with pytest.raises(VcoScanBudgetError):
+        await limited
     assert limited.truncated
     assert limited.truncated_reason == "scan_budget"
     assert not paged.truncated
@@ -341,7 +343,8 @@ async def test_budget_applies_in_pages_and_rows_modes() -> None:
 
 async def test_budget_stop_closes_fetch() -> None:
     paged, fetch = make(rows(5, 2))
-    _ = await paged.within(3)
+    with pytest.raises(VcoScanBudgetError):
+        await paged.within(3)
     assert fetch.closed
 
 
@@ -364,7 +367,7 @@ async def test_matched_counts_yielded_rows_on_break() -> None:
 async def test_budget_survives_filter_and_map() -> None:
     paged, _ = make(rows(5, 2))
     derived = paged.within(2).filter(lambda x: x.n == 0).map(lambda x: x.n)
-    assert await derived == [0]
+    assert (await derived.collect(10)).items == [0]
     assert derived.scanned == 2
     assert derived.matched == 1
     assert derived.truncated_reason == "scan_budget"
@@ -373,9 +376,9 @@ async def test_budget_survives_filter_and_map() -> None:
 async def test_counts_reset_between_reads() -> None:
     paged, _ = make(rows(5, 2))
     limited = paged.within(2)
-    _ = await limited
+    _ = [x async for x in limited]
     assert limited.truncated
-    _ = await limited
+    _ = [x async for x in limited]
     assert limited.scanned == 2
     assert limited.matched == 2
     done, _ = make(rows(1, 2))
@@ -384,3 +387,39 @@ async def test_counts_reset_between_reads() -> None:
     _ = await done
     assert done.scanned == 2
     assert not done.truncated
+
+
+async def test_unbudgeted_filter_reads_every_page() -> None:
+    pages = [[1, 2] * 15_000, [3] * 10]
+    paged = Paged.from_pages(pages).filter(lambda x: x != 2, budgeted=False)
+    assert len(await paged) == 15_010
+    assert paged.truncated is False
+
+
+async def test_unbudgeted_filter_keeps_earlier_budgeted_filter() -> None:
+    paged, _ = make(rows(30, 2000))
+    filtered = paged.filter(keep_none).filter(bool, budgeted=False)
+    got = await filtered.collect(1)
+    assert got.reason == "scan_budget"
+
+
+async def test_await_raises_when_budget_stops_read() -> None:
+    paged = Paged.from_pages([[1] * 10, [1] * 10, [1] * 10]).filter(bool).within(15)
+    with pytest.raises(VcoScanBudgetError) as err:
+        await paged
+    assert (err.value.scanned, err.value.scan_budget) == (20, 15)
+    assert err.value.matched == 20
+    assert "collect()" in str(err.value)
+
+
+async def test_collect_reports_budget_stop_without_raising() -> None:
+    got = await Paged.from_pages([[1] * 10] * 3).filter(bool).within(15).collect(100)
+    assert got.truncated
+    assert got.reason == "scan_budget"
+
+
+async def test_async_for_ends_and_flags_budget_stop() -> None:
+    paged = Paged.from_pages([[1] * 10] * 3).filter(bool).within(15)
+    got = [x async for x in paged]
+    assert len(got) == 20
+    assert paged.truncated_reason == "scan_budget"

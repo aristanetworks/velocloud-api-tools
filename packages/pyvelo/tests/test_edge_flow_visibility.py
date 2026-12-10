@@ -154,6 +154,28 @@ class TestOperation:
         assert first.isp is None
         assert first.end_time == dt.datetime(2026, 10, 9, 0, 1, tzinfo=dt.UTC)
 
+    async def test_summary_rows_spend_no_scan_budget(
+        self, mock_vco_client: MockVcoClientFactory
+    ) -> None:
+        def handler(request: httpx2.Request) -> httpx2.Response:
+            body = parse_json_object(request.content)
+            first = cast("JsonObject", body["params"]).get("nextPageLink") is None
+            data = [flow_row(1)] * 60_000 + [SUMMARY_ROW] if first else [flow_row(2)]
+            meta: JsonObject = (
+                {"more": True, "nextPageLink": "flow-cursor"}
+                if first
+                else {"more": False}
+            )
+            return httpx2.Response(
+                200, json={"result": {"data": data, "metaData": meta}}
+            )
+
+        client = await mock_vco_client(handler)
+        rows = await client.get_edge_flow_visibility_metrics(request_with())
+
+        assert len(rows) == 60_001
+        assert rows[-1].dest_fqdn == "host2.example.com"
+
     async def test_stopping_after_one_page_keeps_continuation(
         self, mock_vco_client: MockVcoClientFactory
     ) -> None:
