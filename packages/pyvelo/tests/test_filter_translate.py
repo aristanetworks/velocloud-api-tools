@@ -107,7 +107,7 @@ def test_any_with_client_child_goes_client_whole() -> None:
     assert result.client(_item(name="a", score=1))
     assert not result.client(_item(name="b", score=1))
     assert result.report.sent == ()
-    assert len(result.report.local) == 2
+    assert result.report.local == ((F.name == "a") | (F.score > 5),)
 
 
 def test_server_any_is_sent_whole() -> None:
@@ -119,6 +119,7 @@ def test_server_any_is_sent_whole() -> None:
         ]
     }
     assert result.client is None
+    assert result.report.sent == ((F.name == "a") | (F.isp == "b"),)
 
 
 def test_int_id_resolves_to_vco_value() -> None:
@@ -164,7 +165,7 @@ def test_default_applies_unless_field_named() -> None:
         "value": ["BLUE"],
     }
     nested = (F.name == "a") | (F.state == "BLUE")
-    assert split(nested, spec, None).report.sent == (F.name == "a", F.state == "BLUE")
+    assert split(nested, spec, None).report.sent == (nested,)
     assert split(F.name == "a", spec, None).server == {
         "and": [
             {"field": "edgeName", "operator": "is", "value": "a"},
@@ -341,4 +342,5 @@ def test_carries_checked_on_whole_server_tree() -> None:
             {"field": "edgeName", "operator": "is", "value": "b"},
         ]
     }
-    assert result.report.local == (F.isp == "c", F.isp == "d")
+    assert result.report.sent == (first,)
+    assert result.report.local == (second,)

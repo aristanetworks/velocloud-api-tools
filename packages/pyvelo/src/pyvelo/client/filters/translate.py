@@ -54,10 +54,10 @@ _DIRS: Final[dict[str, SortDir]] = {"asc": "ASC", "desc": "DESC"}
 
 
 class FilterReport(NamedTuple):
-    """The conditions and sort keys the VCO applied, and those pyvelo applied."""
+    """Top-level filter parts and sort keys applied by the VCO, and by pyvelo."""
 
-    sent: tuple[Condition, ...]
-    local: tuple[Condition, ...]
+    sent: tuple[Filter, ...]
+    local: tuple[Filter, ...]
     sort_sent: tuple[SortKey, ...] = ()
     sort_local: tuple[SortKey, ...] = ()
 
@@ -216,7 +216,7 @@ class _Parts:
         self.server: list[Filter] = []
         self.params: dict[str, Condition] = {}
         self.local: list[Filter] = []
-        self.sent: list[Condition] = []
+        self.sent: list[Filter] = []
 
 
 def _carried(server: list[Filter], child: Filter, spec: FilterSpec) -> bool:
@@ -238,7 +238,7 @@ def _partition(children: Sequence[Filter], spec: FilterSpec) -> _Parts:
                 continue
         if _carried(parts.server, child, spec):
             parts.server.append(child)
-            parts.sent.extend(iter_conditions(child))
+            parts.sent.append(child)
         else:
             parts.local.append(child)
     return parts
@@ -264,9 +264,12 @@ def split(
         for condition in iter_conditions(child):
             _check(condition, spec)
     parts = _partition(children, spec)
-    local = tuple(c for node in parts.local for c in iter_conditions(node))
-    if spec.ranked and local:
-        named = _listed(dict.fromkeys(c.field for c in local))
+    if spec.ranked and parts.local:
+        named = _listed(
+            dict.fromkeys(
+                c.field for node in parts.local for c in iter_conditions(node)
+            )
+        )
         raise FilterError(
             f"this read is ranked by the VCO, which keeps its top rows before pyvelo "
             f"sees them: a condition on {named} "
@@ -282,7 +285,8 @@ def split(
         else None
     )
     predicate = _compile(All(all=parts.local), spec, ids) if parts.local else None
-    return Split(server, params, predicate, FilterReport(tuple(parts.sent), local))
+    report = FilterReport(tuple(parts.sent), tuple(parts.local))
+    return Split(server, params, predicate, report)
 
 
 def _getter(field_: Field) -> Callable[[object], object]:

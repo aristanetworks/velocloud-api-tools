@@ -342,6 +342,24 @@ async def test_link_insights_frame_records_filter_split(
     assert again.filters == _meta(details).filters
 
 
+async def test_frame_meta_keeps_a_sent_any_whole(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    analytics, _ = await _analytics(mock_vco_client, {FLAPS: "flap_isp"})
+    either = (F.isp == "isp-a") | (F.isp == "isp-b")
+    flaps = await analytics.get_link_flap_summary(
+        IV, DegradationViewBy.ISP, filters=either
+    )
+    assert _meta(flaps).model_dump(mode="json")["filters"] == {
+        "sent": [
+            {"any": [(F.isp == "isp-a").model_dump(), (F.isp == "isp-b").model_dump()]}
+        ],
+        "local": [],
+    }
+    again = FrameMeta.model_validate_json(_meta(flaps).model_dump_json())
+    assert again.filters == _meta(flaps).filters
+
+
 async def test_details_frame_client_filter_budget_stop_is_truncation(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:

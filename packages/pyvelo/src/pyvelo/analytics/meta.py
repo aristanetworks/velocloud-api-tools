@@ -54,7 +54,7 @@ from pydantic import (
 from pydantic_core import to_jsonable_python
 
 from pyvelo.client.paged import TruncationReason
-from pyvelo.core.filters import Condition
+from pyvelo.core.filters import Filter
 
 FRAME_FORMAT: Final = "pyvelo.frame/1"
 
@@ -158,10 +158,10 @@ class Source(BaseModel, frozen=True, use_attribute_docstrings=True):
 class AppliedFilter(BaseModel, frozen=True, use_attribute_docstrings=True):
     """Where a frame's filter was applied, and how far a filtered read got."""
 
-    sent: list[Condition]
-    """Conditions the VCO applied, in the common filter form."""
-    local: list[Condition] = []
-    """Conditions pyvelo applied to the rows the VCO returned."""
+    sent: list[Filter]
+    """Top-level filter parts the VCO applied, in the common filter form."""
+    local: list[Filter] = []
+    """Top-level filter parts pyvelo applied to the rows the VCO returned."""
     scanned: int | None = None
     """Rows read from the VCO, on a paged read."""
     matched: int | None = None
