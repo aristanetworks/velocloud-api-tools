@@ -45,8 +45,6 @@ _ALL_OPERATIONS = _discover_operations()
 def _returns_paged(method: Callable[..., object]) -> bool:
     annotation = inspect.signature(method).return_annotation
     if isinstance(annotation, str):
-        # Only the return annotation is evaluated: parameter annotations name
-        # TYPE_CHECKING-only classes.
         globalns = {
             **cast("dict[str, Any]", getattr(method, "__globals__", {})),
             "Paged": Paged,
@@ -184,7 +182,7 @@ def _extract_api_calls(source_path: Path) -> list[tuple[str, str, int]]:
         if func.attr not in (
             "portal",
             "portal_list",
-            "portal_paginated_list",
+            "paged",
             "rest",
             "rest_list",
         ):
@@ -192,7 +190,7 @@ def _extract_api_calls(source_path: Path) -> list[tuple[str, str, int]]:
 
         # For portal: first arg is the method string
         # For rest/rest_list: first arg is HTTP method, second is the path
-        if func.attr in ("portal", "portal_list", "portal_paginated_list"):
+        if func.attr in ("portal", "portal_list", "paged"):
             if (
                 node.args
                 and isinstance(node.args[0], ast.Constant)
@@ -318,7 +316,7 @@ _TRANSPORT_CALLS = frozenset(
         "portal",
         "portal_list",
         "portal_paginated",
-        "portal_paginated_list",
+        "paged",
         "rest",
         "rest_list",
     }

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncGenerator, Callable, Generator, Sequence
 from contextlib import aclosing
-from typing import Any, NamedTuple, final, override
+from typing import Any, NamedTuple, cast, final, override
 
 from pydantic import MISSING
 
@@ -114,8 +114,13 @@ class Paged[T]:
             "limit" not in request.model_fields_set
             or getattr(request, "limit", None) is MISSING
         )
-        if "limit" in cls.model_fields and unset:
+        if "limit" not in cls.model_fields:
+            return request
+        if unset:
             return request.model_copy(update={"limit": cls.page_size_for(max_items)})
+        limit = cast("int", getattr(request, "limit"))  # noqa: B009
+        if limit > cls.max_page_size:
+            return request.model_copy(update={"limit": cls.max_page_size})
         return request
 
     async def _pages(self, max_items: int | None) -> AsyncGenerator[list[T]]:

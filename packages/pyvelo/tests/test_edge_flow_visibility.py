@@ -232,6 +232,10 @@ class TestPageSize:
     async def test_explicit_limit_sent_and_caller_request_unchanged(
         self, mock_vco_client: MockVcoClientFactory
     ) -> None:
+        big = request_with(limit=100_000)
+        assert await self.sent_limit(mock_vco_client, big) == 60_000
+        assert big.limit == 100_000
+
         small = request_with(limit=2)
         assert await self.sent_limit(mock_vco_client, small) == 2
         assert small.limit == 2

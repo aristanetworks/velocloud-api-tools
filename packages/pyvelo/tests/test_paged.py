@@ -137,6 +137,14 @@ async def test_default_limit_is_unset() -> None:
     assert fetch.requests[0].model_dump()["limit"] == DefaultLimitReq.max_page_size
 
 
+async def test_explicit_limit_above_the_largest_page_is_clamped() -> None:
+    request = Req(limit=500)
+    paged, fetch = make([items(1)], request)
+    await paged
+    assert fetch.requests[0].model_dump()["limit"] == Req.max_page_size
+    assert request.limit == 500
+
+
 async def test_explicit_limit_kept() -> None:
     paged, fetch = make([items(1)], Req(limit=7))
     await paged.collect(100)

@@ -23,7 +23,7 @@ from ._replay import (
 
 _FOLDER = "flows_events"
 _SKIPPED = {"edges", "segments", "applications", "identifiable_apps_ent"}
-_LIST_CALLS = {"portal_list": "list", "portal_paginated_list": "data"}
+_LIST_CALLS = {"portal_list": "list", "paged": "data"}
 _EMPTY_IS_ABSENT = {"enterpriseUsername", "edgeName", "segmentName", "edgeId"}
 _INTERVAL = {"start": "2026-12-03T06:00:00Z", "end": "2026-12-10T06:00:00Z"}
 
@@ -41,7 +41,7 @@ def _method_results() -> dict[str, tuple[str, type[BaseModel]]]:
             ):
                 continue
             kind = _LIST_CALLS.get(call.func.attr, call.func.attr)
-            if not call.func.attr.startswith("portal") or len(call.args) < 3:
+            if not call.func.attr.startswith(("portal", "paged")) or len(call.args) < 3:
                 continue
             method, model = call.args[0], call.args[2]
             if not (isinstance(method, ast.Constant) and isinstance(model, ast.Name)):

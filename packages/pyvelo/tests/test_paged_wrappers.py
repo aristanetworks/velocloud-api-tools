@@ -96,7 +96,7 @@ async def test_flow_visibility_drops_summary_row_and_counts_kept(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
     client = await mock_vco_client(
-        lambda _r: page_response([flow_row(1), flow_row(2), SUMMARY_ROW])
+        lambda _r: page_response([flow_row(1), SUMMARY_ROW, flow_row(2)])
     )
     request = GetEdgeFlowVisibilityMetrics(edge_id=7, interval=INTERVAL)
     got = await client.get_edge_flow_visibility_metrics(request).collect(2)
