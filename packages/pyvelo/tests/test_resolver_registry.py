@@ -1000,3 +1000,40 @@ async def test_by_field_is_none_for_an_unindexed_attribute_or_missing_value() ->
 def test_accessor_field() -> None:
     assert accessor_field(EdgeIdentity, lambda e: e.id) == "id"
     assert accessor_field(EdgeIdentity, lambda e: (e.id, e.name)) is None
+
+
+class UnhashableIdAccessor:
+    __hash__: ClassVar[None] = None  # pyright: ignore[reportIncompatibleMethodOverride]
+
+    def __call__(self, identity: EdgeIdentity) -> int:
+        return identity.id
+
+
+def test_accessor_field_names_the_field_of_an_unhashable_accessor() -> None:
+    accessor = UnhashableIdAccessor()
+
+    with pytest.raises(TypeError):
+        _ = hash(accessor)
+
+    assert accessor_field(EdgeIdentity, accessor) == "id"
+
+
+class UnindexedTagResolver(TagResolver):
+    @override
+    async def _load(self, context: ResolverContext) -> None:
+        _ = context
+        self._clear()
+        for name, logical_id in self.tags:
+            self._register(name, TagIdentity(name, logical_id))
+
+
+async def test_lookup_by_scans_when_the_index_misses() -> None:
+    resolver = UnindexedTagResolver([("Comcast", "lid-1"), ("Verizon", "lid-2")])
+    await resolver.load(ResolverContext())
+    registry = ResolverRegistry()
+    registry.register(resolver)
+
+    assert resolver.by_field("logical_id", "lid-2") is None
+    found = registry.lookup_by(TagIdentity, lambda t: t.logical_id, "lid-2")
+
+    assert found == TagIdentity("Verizon", "lid-2")

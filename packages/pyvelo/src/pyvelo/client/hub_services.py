@@ -247,6 +247,11 @@ def hub_name(entry: object) -> str:
     return str(getattr(entry, "edge_logical_id", None))
 
 
+def identity_segment_id(identity: SegmentIdentity) -> int:
+    """The segment number of *identity*, the one resolver lookups key on."""
+    return identity.segment_id
+
+
 def _is_backhaul_service(field_info: FieldInfo) -> bool:
     owns = get_owns_ref(field_info)
     return owns is not None and owns.name == BACKHAUL_REF
@@ -281,11 +286,6 @@ def _segment_name(segment: VcoModel | None) -> str:
     metadata: object = getattr(segment, "segment", None)
     name: object = getattr(metadata, "name", None)
     return name if isinstance(name, str) else ""
-
-
-def identity_segment_id(identity: SegmentIdentity) -> int:
-    """The segment number of *identity*, the one resolver lookups key on."""
-    return identity.segment_id
 
 
 def _segment_object_id(
