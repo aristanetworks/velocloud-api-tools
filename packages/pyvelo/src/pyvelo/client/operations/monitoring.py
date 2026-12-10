@@ -14,7 +14,7 @@ from pyvelo.client.enums.edge import SortDirection
 from pyvelo.client.enums.monitoring import DegradationDetailsSortAttribute
 from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.client.filters.spec import FilterError
-from pyvelo.client.filters.translate import sort_split, split, wire_sort
+from pyvelo.client.filters.translate import sort_split, split
 from pyvelo.client.operations._tagging import EVENTS, PM_HEALTH, PM_QOE, domain_tag
 from pyvelo.client.schemas.link_quality import (
     GetLinkQualityEvents,
@@ -76,19 +76,11 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from pyvelo.client._client_protocol import VcoClientBaseProtocol
-    from pyvelo.client.filters.translate import Split
+    from pyvelo.client.filters.translate import FilterReport, Split
     from pyvelo.client.paged import Paged
     from pyvelo.client.schemas.monitoring import LinkInsightsRequest
     from pyvelo.core.base import ApiFilterTree, IdentityLookup
     from pyvelo.core.filters import Filter, Sort
-
-
-def _one_filter(request: LinkInsightsRequest, filters: Filter | None) -> None:
-    if filters is not None and request.filters is not MISSING:
-        raise FilterError(
-            "set filters= or request.filters, not both: one would silently replace "
-            "the other. Pass the whole filter as filters="
-        )
 
 
 def _applied(
@@ -113,11 +105,24 @@ def _applied(
 
 def _filtered[R: LinkInsightsRequest](
     request: R, filters: Filter | None, ids: IdentityLookup | None
-) -> R:
-    """*request* with the VCO's part of *filters*; refuses a part left to pyvelo."""
-    _one_filter(request, filters)
-    update = _applied(request, split(filters, type(request).filterable, ids))
-    return request.model_copy(update=update) if update else request
+) -> tuple[R, FilterReport | None]:
+    """*request* with the VCO's part of *filters* (all of it), and where it went."""
+    parts = split(filters, type(request).filterable, ids)
+    update = _applied(request, parts)
+    filtered = request.model_copy(update=update) if update else request
+    return filtered, None if filters is None else parts.report
+
+
+type _Ranked = (
+    GetLinkInsightsOverviewResult
+    | GetLinkFlapSummaryResult
+    | GetLinkDegradationSummaryResult
+)
+
+
+def _reported[T: _Ranked](result: T, report: FilterReport | None) -> T:
+    result._filter_report = report  # pyright: ignore[reportPrivateUsage]
+    return result
 
 
 class MonitoringMixin(Protocol):
@@ -608,14 +613,16 @@ class MonitoringMixin(Protocol):
 
         Returns total link, edge, and ISP counts along with link-flapping affected
         counts and before/after SD-WAN degradation totals for the requested
-        interval. *filters* must be one the VCO applies whole; *ids* resolves
-        ``edge_id`` and ``link_id``.
+        interval. *filters* must be one the VCO applies whole, and the result's
+        ``filter_report`` records it; *ids* resolves ``edge_id`` and ``link_id``.
         """
-        return await self.portal(
+        filtered, report = _filtered(request, filters, ids)
+        result = await self.portal(
             "monitoring/getLinkInsightsOverviewInfo",
-            _filtered(request, filters, ids),
+            filtered,
             GetLinkInsightsOverviewResult,
         )
+        return _reported(result, report)
 
     @domain_tag(PM_QOE)
     async def get_link_flap_summary(
@@ -629,14 +636,15 @@ class MonitoringMixin(Protocol):
 
         Returns the top N entities with their emitted flap episode counts and an
         optional Others Avg row; ``view_by`` picks link, edge or isp. The VCO ranks
-        before pyvelo sees the rows, so *filters* must be one the VCO applies whole;
-        *ids* resolves ``edge_id`` and ``link_id``.
+        before pyvelo sees the rows, so *filters* must be one the VCO applies whole,
+        and the result's ``filter_report`` records it; *ids* resolves ``edge_id``
+        and ``link_id``.
         """
-        return await self.portal(
-            "monitoring/getLinkFlapSummary",
-            _filtered(request, filters, ids),
-            GetLinkFlapSummaryResult,
+        filtered, report = _filtered(request, filters, ids)
+        result = await self.portal(
+            "monitoring/getLinkFlapSummary", filtered, GetLinkFlapSummaryResult
         )
+        return _reported(result, report)
 
     @domain_tag(PM_QOE)
     async def get_link_degradation_summary(
@@ -651,13 +659,16 @@ class MonitoringMixin(Protocol):
         Returns the top N entities with their before/after SD-WAN degradation
         minutes, total degradation descending; ``view_by`` picks link, edge or isp.
         The VCO ranks before pyvelo sees the rows, so *filters* must be one the VCO
-        applies whole; *ids* resolves ``edge_id`` and ``link_id``.
+        applies whole, and the result's ``filter_report`` records it; *ids*
+        resolves ``edge_id`` and ``link_id``.
         """
-        return await self.portal(
+        filtered, report = _filtered(request, filters, ids)
+        result = await self.portal(
             "monitoring/getLinkDegradationSummary",
-            _filtered(request, filters, ids),
+            filtered,
             GetLinkDegradationSummaryResult,
         )
+        return _reported(result, report)
 
     @domain_tag(PM_QOE)
     def get_link_degradation_details(
@@ -686,19 +697,8 @@ class MonitoringMixin(Protocol):
             raise ValueError(
                 "prev_page_link is not read by a paged read, which pages forward"
             )
-        _one_filter(request, filters)
-        if sort is not None and request.sort_by is not MISSING:
-            raise FilterError(
-                "set sort= or request.sort_by, not both: one would silently replace "
-                "the other. Pass the whole sort as sort="
-            )
         spec = type(request).filterable
-        requested = (
-            wire_sort([str(item.attribute) for item in request.sort_by], spec)
-            if request.sort_by is not MISSING
-            else sort
-        )
-        parts = split(filters, spec, ids, sort=requested)
+        parts = split(filters, spec, ids, sort=sort)
         keys, client_key, sort_report = sort_split(sort, spec)
         update = _applied(request, parts)
         if keys:

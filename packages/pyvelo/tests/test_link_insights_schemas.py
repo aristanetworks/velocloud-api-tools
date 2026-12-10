@@ -1,6 +1,7 @@
 import json
-from typing import Any
+from typing import cast
 
+import httpx2
 import pytest
 from pydantic import BaseModel, TypeAdapter, ValidationError
 from pyvelo.client.enums.link_quality import TrafficType
@@ -23,14 +24,13 @@ from pyvelo.client.schemas.monitoring import (
     TrafficTypeName,
 )
 from pyvelo.core import PaginatedResult
+from pyvelo.core.filters import F
 
 from ._replay import Replay, missing_paths, recording, recording_names
-from ._type_support import MockVcoClientFactory
+from ._type_support import JsonObject, MockVcoClientFactory, parse_json_object
 
 _INTERVAL = {"start": "2026-08-01T00:00:00Z", "end": "2026-08-02T00:00:00Z"}
-_UPTIME_FILTER = {
-    "and": [{"field": "uptimePct", "operator": "greaterThan", "value": 90}]
-}
+_UPTIME_FILTER = {"field": "uptimePct", "operator": "greaterThan", "value": 90}
 
 
 def _result_model(name: str) -> type[BaseModel]:
@@ -87,21 +87,29 @@ def test_details_page_size() -> None:
     assert GetLinkDegradationDetails.page_size_for(5000) == 2048
 
 
-@pytest.mark.parametrize(
-    ("request_type", "params"),
-    [
-        (GetLinkInsightsOverview, {}),
-        (GetLinkDegradationSummary, {"viewBy": "link"}),
-    ],
-)
-def test_overview_and_summary_accept_metric_filters(
-    request_type: type[BaseModel], params: dict[str, Any]
+async def test_overview_and_summary_send_metric_filters(
+    mock_vco_client: MockVcoClientFactory,
 ) -> None:
-    request = request_type.model_validate(
-        {"interval": _INTERVAL, "filters": _UPTIME_FILTER, **params}
+    sent: list[JsonObject] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        sent.append(cast("JsonObject", parse_json_object(request.content)["params"]))
+        return httpx2.Response(200, json={"result": {}})
+
+    client = await mock_vco_client(handler)
+
+    _ = await client.get_link_insights_overview(
+        GetLinkInsightsOverview.model_validate({"interval": _INTERVAL}),
+        filters=F.uptime_pct > 90,
+    )
+    _ = await client.get_link_degradation_summary(
+        GetLinkDegradationSummary.model_validate(
+            {"interval": _INTERVAL, "viewBy": "link"}
+        ),
+        filters=F.uptime_pct > 90,
     )
 
-    assert "uptimePct" in request.model_dump_json(by_alias=True)
+    assert [p["filters"] for p in sent] == [_UPTIME_FILTER, _UPTIME_FILTER]
 
 
 def test_flap_item_is_other() -> None:

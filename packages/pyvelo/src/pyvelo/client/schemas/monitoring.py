@@ -14,10 +14,12 @@ from pydantic import (
     Field,
     PlainSerializer,
     PlainValidator,
+    PrivateAttr,
     WithJsonSchema,
     field_validator,
     model_validator,
 )
+from pydantic.json_schema import SkipJsonSchema
 
 from pyvelo.client.enums.edge import (
     ActivationState,
@@ -62,6 +64,7 @@ from pyvelo.client.filters.spec import (
     server,
 )
 from pyvelo.client.filters.spec import Field as FilterField
+from pyvelo.client.filters.translate import FilterReport
 from pyvelo.client.filters.wire import LINK_INSIGHTS_WIRE
 from pyvelo.core import (
     Alias,
@@ -966,10 +969,22 @@ def _insights_fields(
 
 class LinkInsightsRequest(VcoModel):
     enterprise_id: int | MISSING = MISSING
-    filters: ApiFilterTree | MISSING = MISSING
+    filters: SkipJsonSchema[ApiFilterTree | MISSING] = MISSING
     filter_spec: Annotated[bool | MISSING, Alias("_filterSpec")] = MISSING
 
     filterable: ClassVar[FilterSpec[ApiFilterTree]]
+
+    @field_validator("filters", mode="before")
+    @classmethod
+    def _refuse_raw_filters(cls, value: object) -> object:
+        if value is not MISSING:
+            raise ValueError(
+                "a filter set on the request skips pyvelo's field, operator and ID "
+                "checks, so a misnamed field or a pyvelo ID reaches the VCO unchecked "
+                "and the read comes back silently wrong. Pass the filter to the "
+                "operation as filters="
+            )
+        return value
 
 
 class GetLinkInsightsOverview(LinkInsightsRequest):
@@ -1001,6 +1016,13 @@ class _LinkInsightsResult(VcoModel):
     sorting: dict[str, Any] | MISSING = MISSING
     quick_search: dict[str, Any] | MISSING = MISSING
     filtering: dict[str, Any] | MISSING = MISSING
+
+    _filter_report: FilterReport | None = PrivateAttr(default=None)
+
+    @property
+    def filter_report(self) -> FilterReport | None:
+        """Where the operation's filter was applied; None when none was given."""
+        return self._filter_report
 
 
 class GetLinkInsightsOverviewResult(_LinkInsightsResult):
@@ -1124,7 +1146,7 @@ class GetLinkDegradationDetails(LinkInsightsRequest, PaginatedVcoModel):
 
     interval: LinkInsightsInterval
     limit: Annotated[int | MISSING, Field(ge=1, le=2048)] = MISSING
-    sort_by: list[DegradationDetailsSortItem] | MISSING = MISSING
+    sort_by: SkipJsonSchema[list[DegradationDetailsSortItem] | MISSING] = MISSING
     quick_search: Annotated[str | MISSING, Field(min_length=1, max_length=255)] = (
         MISSING
     )
@@ -1153,6 +1175,17 @@ class GetLinkDegradationDetails(LinkInsightsRequest, PaginatedVcoModel):
         item_type=DegradationDetailItem,
         local_text_when=_CASE_SENSITIVE_TEXT_FIELDS,
     )
+
+    @field_validator("sort_by", mode="before")
+    @classmethod
+    def _refuse_raw_sort_by(cls, value: object) -> object:
+        if value is not MISSING:
+            raise ValueError(
+                "a sort set on the request skips pyvelo's sort checks and its "
+                "ordering of the keys the VCO cannot sort by, so the rows come back "
+                "silently in another order. Pass the sort to the operation as sort="
+            )
+        return value
 
     @field_validator("next_page_link")
     @classmethod

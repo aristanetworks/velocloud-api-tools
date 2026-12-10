@@ -5,9 +5,8 @@ from typing import Any, ClassVar, cast
 
 import httpx2
 import pytest
-from pydantic import MISSING, BaseModel
+from pydantic import MISSING, BaseModel, ValidationError
 from pyvelo.client import FilterError
-from pyvelo.client.enums.edge import SortDirection
 from pyvelo.client.enums.link_quality import TrafficType
 from pyvelo.client.enums.monitoring import DegradationDetailsSortAttribute
 from pyvelo.client.filters.spec import (
@@ -23,7 +22,6 @@ from pyvelo.client.filters.translate import sort_split, split
 from pyvelo.client.filters.wire import LINK_INSIGHTS_WIRE
 from pyvelo.client.schemas.monitoring import (
     DegradationDetailItem,
-    DegradationDetailsSortItem,
     GetLinkDegradationDetails,
     GetLinkDegradationSummary,
     GetLinkFlapSummary,
@@ -274,26 +272,19 @@ async def test_details_text_goes_local_when_a_flap_field_is_sorted(
     assert report.sent == ()
 
 
-async def test_details_text_goes_local_when_the_request_sorts_by_flaps(
+async def test_details_text_goes_local_when_sorted_by_flaps_ascending(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
     recorder = _pages([_row("Acme", 1.0, "STABLE"), _row("other", 2.0, "STABLE")])
     client = await mock_vco_client(recorder)
-    request = GetLinkDegradationDetails(
-        interval=INTERVAL,
-        sort_by=[
-            DegradationDetailsSortItem(
-                attribute=DegradationDetailsSortAttribute.TOTAL_FLAPS,
-                type_=SortDirection.DESC,
-            )
-        ],
-    )
 
-    paged = client.get_link_degradation_details(request, filters=F.isp.contains("x"))
+    paged = client.get_link_degradation_details(
+        _details(), filters=F.isp.contains("x"), sort=[S.total_flaps.asc()]
+    )
     got = await paged.collect(100)
 
     assert "filters" not in recorder.sent[0]
-    assert recorder.sent[0]["sortBy"] == [{"attribute": "totalFlaps", "type": "DESC"}]
+    assert recorder.sent[0]["sortBy"] == [{"attribute": "totalFlaps", "type": "ASC"}]
     assert got.items == []
     report = paged.filter_report
     assert report is not None
@@ -528,32 +519,120 @@ async def test_param_not_a_request_field_refused_naming_fields(
     assert recorder.sent == []
 
 
-async def test_filters_and_request_filters_both_set_refused(
-    mock_vco_client: MockVcoClientFactory,
-) -> None:
-    client = await mock_vco_client(_pages([]))
-    tree = ApiTreeFilter(field="isp", operator="is", value="A")
-    details = GetLinkDegradationDetails(interval=INTERVAL, filters=tree)
-    summary = GetLinkDegradationSummary.model_validate(
-        {"interval": INTERVAL, "viewBy": "link", "filters": tree}
+def test_raw_request_filters_refused() -> None:
+    with pytest.raises(ValidationError, match="filters="):
+        _ = GetLinkFlapSummary.model_validate(
+            {
+                "interval": INTERVAL,
+                "viewBy": "link",
+                "filters": {"field": "isp", "operator": "is", "value": "A"},
+            }
+        )
+    with pytest.raises(ValidationError, match="filters="):
+        _ = GetLinkDegradationDetails(
+            interval=INTERVAL,
+            filters=ApiTreeFilter(field="isp", operator="is", value="A"),
+        )
+
+
+def test_raw_sort_by_refused() -> None:
+    with pytest.raises(ValidationError, match="sort="):
+        _ = GetLinkDegradationDetails.model_validate(
+            {"interval": INTERVAL, "sortBy": [{"attribute": "isp", "type": "ASC"}]}
+        )
+
+
+@pytest.mark.parametrize("request_type", [t for _, t in SPECS])
+def test_request_schema_hides_filters(request_type: type[BaseModel]) -> None:
+    properties = request_type.model_json_schema(by_alias=True)["properties"]
+
+    assert "filters" not in properties
+    assert "sortBy" not in properties
+
+
+class _OverviewWithDefault(GetLinkInsightsOverview):
+    filterable: ClassVar[FilterSpec[ApiFilterTree]] = FilterSpec(
+        (Field("isp", Text, server("isp")),),
+        LINK_INSIGHTS_WIRE,
+        defaults=(F.isp == "default",),
     )
 
-    with pytest.raises(FilterError, match=r"request\.filters"):
-        _ = client.get_link_degradation_details(details, filters=F.isp == "B")
-    with pytest.raises(FilterError, match=r"request\.filters"):
-        _ = await client.get_link_degradation_summary(summary, filters=F.isp == "B")
 
-
-async def test_sort_and_request_sort_by_both_set_refused(
+async def test_spec_defaults_never_meet_a_raw_filter(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
-    client = await mock_vco_client(_pages([]))
-    request = GetLinkDegradationDetails.model_validate(
-        {"interval": INTERVAL, "sortBy": [{"attribute": "isp", "type": "ASC"}]}
+    recorder = _Recorder({})
+    client = await mock_vco_client(recorder)
+
+    with pytest.raises(ValidationError, match="filters="):
+        _ = _OverviewWithDefault.model_validate(
+            {
+                "interval": INTERVAL,
+                "filters": {"field": "isp", "operator": "is", "value": "A"},
+            }
+        )
+    _ = await client.get_link_insights_overview(_OverviewWithDefault(interval=INTERVAL))
+
+    assert recorder.sent[0]["filters"] == {
+        "field": "isp",
+        "operator": "is",
+        "value": "default",
+    }
+
+
+async def test_second_page_keeps_server_filter(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    sent: list[JsonObject] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        sent.append(cast("JsonObject", parse_json_object(request.content)["params"]))
+        more = len(sent) == 1
+        meta: dict[str, Any] = {"more": more}
+        if more:
+            meta["nextPageLink"] = "page-2"
+        row = _row("A", float(len(sent)), "STABLE")
+        return httpx2.Response(200, json={"result": {"data": [row], "metaData": meta}})
+
+    client = await mock_vco_client(handler)
+
+    paged = client.get_link_degradation_details(
+        _details(), filters=F.isp == "A", sort=[S.isp.desc()]
+    )
+    got = await paged.collect(100)
+
+    isp_a = {"field": "isp", "operator": "is", "value": "A"}
+    assert [p["filters"] for p in sent] == [isp_a, isp_a]
+    assert [p["sortBy"] for p in sent] == [[{"attribute": "isp", "type": "DESC"}]] * 2
+    assert sent[1]["nextPageLink"] == "page-2"
+    assert len(got.items) == 2
+
+
+async def test_ranked_result_reports_filter(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    client = await mock_vco_client(_Recorder({"data": []}))
+    request = GetLinkFlapSummary.model_validate(
+        {"interval": INTERVAL, "viewBy": "link"}
     )
 
-    with pytest.raises(FilterError, match=r"request\.sort_by"):
-        _ = client.get_link_degradation_details(request, sort=[S.isp.asc()])
+    result = await client.get_link_flap_summary(request, filters=F.isp == "A")
+    unfiltered = await client.get_link_flap_summary(request)
+    summary = await client.get_link_degradation_summary(
+        _summary(), filters=F.isp == "B"
+    )
+    overview = await client.get_link_insights_overview(
+        GetLinkInsightsOverview(interval=INTERVAL), filters=F.isp == "C"
+    )
+
+    assert result.filter_report is not None
+    assert result.filter_report.sent == (F.isp == "A",)
+    assert result.filter_report.local == ()
+    assert unfiltered.filter_report is None
+    assert summary.filter_report is not None
+    assert summary.filter_report.sent == (F.isp == "B",)
+    assert overview.filter_report is not None
+    assert overview.filter_report.sent == (F.isp == "C",)
 
 
 async def test_details_sort_server_and_client(

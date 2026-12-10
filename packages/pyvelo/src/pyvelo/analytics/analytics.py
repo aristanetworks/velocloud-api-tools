@@ -103,7 +103,6 @@ from pyvelo.client.enums.metrics import (
 from pyvelo.client.enums.monitoring import DegradationViewBy
 from pyvelo.client.enums.profiles import GetEnterpriseConfigurationsWith
 from pyvelo.client.filters.spec import IdOf
-from pyvelo.client.filters.translate import split
 from pyvelo.client.schemas.configuration import EnterpriseConfigurationProfile
 from pyvelo.client.schemas.edge_filters import edge_filters, service_state_in
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdges
@@ -190,32 +189,20 @@ def _takes_ids(filters: Filter | None, spec: FilterSpec[ApiFilterTree]) -> bool:
     return any(isinstance(type_, IdOf) for type_ in types)
 
 
-def _applied[T](
-    report: FilterReport, collected: Collected[T] | None = None
-) -> AppliedFilter:
+def _applied_filter[T](
+    report: FilterReport | None, collected: Collected[T] | None = None
+) -> AppliedFilter | None:
     """The frame's record of *report*, with how far *collected* read."""
-    if collected is None:
-        return AppliedFilter(sent=list(report.sent), local=list(report.local))
+    if report is None:
+        return None
     return AppliedFilter(
         sent=list(report.sent),
         local=list(report.local),
-        scanned=collected.scanned,
-        matched=collected.matched,
-        truncated_reason=collected.reason,
-    )
-
-
-def _ranked(
-    ctx: InsightsContext,
-    filters: Filter | None,
-    spec: FilterSpec[ApiFilterTree],
-    lookup: ResolverRegistry | None,
-) -> InsightsContext:
-    """*ctx* recording *filters*, which a ranked read sends whole."""
-    if filters is None:
-        return ctx
-    return dataclasses.replace(
-        ctx, filters=_applied(split(filters, spec, lookup).report)
+        sort_sent=list(report.sort_sent),
+        sort_local=list(report.sort_local),
+        scanned=None if collected is None else collected.scanned,
+        matched=None if collected is None else collected.matched,
+        truncated_reason=None if collected is None else collected.reason,
     )
 
 
@@ -1387,7 +1374,8 @@ class Analytics:
         result = await self._client.get_link_insights_overview(
             request, filters=filters, ids=lookup
         )
-        return overview_frame(result, _ranked(ctx, filters, spec, lookup))
+        ctx = dataclasses.replace(ctx, filters=_applied_filter(result.filter_report))
+        return overview_frame(result, ctx)
 
     async def get_link_degradation_summary(
         self,
@@ -1440,9 +1428,8 @@ class Analytics:
         )
         chosen = {str(w) for w in with_ or ()} or {"before"}
         stages: list[Stage] = [stage for stage in STAGES if stage in chosen]
-        return degradation_summary_frame(
-            result, view_by, stages, _ranked(ctx, filters, spec, lookup)
-        )
+        ctx = dataclasses.replace(ctx, filters=_applied_filter(result.filter_report))
+        return degradation_summary_frame(result, view_by, stages, ctx)
 
     async def get_link_flap_summary(
         self,
@@ -1485,7 +1472,8 @@ class Analytics:
         result = await self._client.get_link_flap_summary(
             request, filters=filters, ids=lookup
         )
-        return flap_summary_frame(result, view_by, _ranked(ctx, filters, spec, lookup))
+        ctx = dataclasses.replace(ctx, filters=_applied_filter(result.filter_report))
+        return flap_summary_frame(result, view_by, ctx)
 
     async def collect_link_degradation_details(
         self,
@@ -1528,9 +1516,9 @@ class Analytics:
             request, filters=filters, ids=lookup, sort=sort
         )
         collected = await paged.collect(max_items)
-        report = paged.filter_report
-        if filters is not None and report is not None:
-            ctx = dataclasses.replace(ctx, filters=_applied(report, collected))
+        ctx = dataclasses.replace(
+            ctx, filters=_applied_filter(paged.filter_report, collected)
+        )
         warnings: list[str] = []
         if collected.reason == "max_items":
             warnings.append(truncated_warning(max_items))

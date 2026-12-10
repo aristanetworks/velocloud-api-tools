@@ -343,6 +343,8 @@ async def test_link_insights_frame_records_filter_split(
         "scanned": 15,
         "matched": 6,
         "truncated_reason": None,
+        "sort_sent": [],
+        "sort_local": [],
     }
     assert {row["current_state"] for row in details.rows} == {"STABLE"}
     flaps = await analytics.get_link_flap_summary(
@@ -351,6 +353,8 @@ async def test_link_insights_frame_records_filter_split(
     assert _meta(flaps).model_dump(mode="json")["filters"] == {
         "sent": [server.model_dump()],
         "local": [],
+        "sort_sent": [],
+        "sort_local": [],
     }
     unfiltered = await analytics.get_link_flap_summary(IV, DegradationViewBy.ISP)
     assert _meta(unfiltered).filters is None
@@ -371,6 +375,8 @@ async def test_frame_meta_keeps_a_sent_any_whole(
             {"any": [(F.isp == "isp-a").model_dump(), (F.isp == "isp-b").model_dump()]}
         ],
         "local": [],
+        "sort_sent": [],
+        "sort_local": [],
     }
     again = FrameMeta.model_validate_json(_meta(flaps).model_dump_json())
     assert again.filters == _meta(flaps).filters
@@ -408,6 +414,28 @@ async def test_details_sort_sent_to_the_vco(
     details = next(b for b in replay.requests if b["method"] == DETAILS)
     assert details["params"]["sortBy"] == [{"attribute": "isp", "type": "DESC"}]
     assert _meta(frame).source.params["sort"] == [{"field": "isp", "dir": "desc"}]
+    applied = _meta(frame).filters
+    assert applied is not None
+    assert applied.sent == []
+    assert applied.sort_sent == [S.isp.desc()]
+    assert applied.sort_local == []
+
+
+async def test_details_frame_records_sort_pyvelo_applies(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    analytics, _ = await _analytics(
+        mock_vco_client, {DETAILS: "det_full", EDGES: "edges"}
+    )
+    frame = await analytics.collect_link_degradation_details(
+        IV, sort=[S.isp.desc(), S.current_state.asc()], max_items=100
+    )
+    applied = _meta(frame).filters
+    assert applied is not None
+    assert applied.sort_sent == [S.isp.desc()]
+    assert applied.sort_local == [S.current_state.asc()]
+    again = FrameMeta.model_validate_json(_meta(frame).model_dump_json())
+    assert again.filters == applied
 
 
 async def test_missing_interval_end_refused(

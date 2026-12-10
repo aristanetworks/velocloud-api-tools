@@ -468,16 +468,6 @@ def _vco_sort_name(field_: Field) -> str | None:
     return field_.sort_name or (where.vco_name if isinstance(where, Server) else None)
 
 
-def wire_sort(attributes: Sequence[str], spec: FilterSpec[Any]) -> Sort:
-    """The sort keys of the VCO sort attributes *attributes*, by the spec's fields."""
-    by_name = {
-        name: field_.name
-        for field_ in spec.fields
-        if field_.sort == "server" and (name := _vco_sort_name(field_)) is not None
-    }
-    return [SortKey(field=by_name[a]) for a in attributes if a in by_name]
-
-
 def sort_split(
     sort: Sort | None, spec: FilterSpec[Any]
 ) -> tuple[list[tuple[str, SortDir]], SortKeyFn | None, FilterReport]:

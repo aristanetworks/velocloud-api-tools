@@ -17,6 +17,7 @@ from pyvelo.analytics import (
 from pyvelo.analytics.meta import IRREGULAR, PRUNED, AppliedFilter
 from pyvelo.client.enums.metrics import BasicMetricViewBy
 from pyvelo.core import ApiInterval
+from pyvelo.core.filters import S
 
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
 T1 = datetime(2026, 1, 2, tzinfo=UTC)
@@ -352,3 +353,15 @@ def test_entity_keys_name_declared_identity_columns() -> None:
     assert id_columns.ENTITY_KEYS["event"] == ("event_id",)
     for keys in id_columns.ENTITY_KEYS.values():
         assert set(keys) <= names
+
+
+def test_applied_filter_records_sort_placement() -> None:
+    applied = AppliedFilter(
+        sent=[], sort_sent=[S.isp.desc()], sort_local=[S.current_state.asc()]
+    )
+
+    dumped = applied.model_dump(mode="json")
+
+    assert dumped["sort_sent"] == [{"field": "isp", "dir": "desc"}]
+    assert dumped["sort_local"] == [{"field": "current_state", "dir": "asc"}]
+    assert AppliedFilter.model_validate_json(applied.model_dump_json()) == applied

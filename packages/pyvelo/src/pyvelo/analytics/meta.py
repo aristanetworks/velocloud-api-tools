@@ -54,7 +54,7 @@ from pydantic import (
 from pydantic_core import to_jsonable_python
 
 from pyvelo.client.paged import TruncationReason
-from pyvelo.core.filters import Filter
+from pyvelo.core.filters import Filter, SortKey
 
 FRAME_FORMAT: Final = "pyvelo.frame/1"
 
@@ -156,7 +156,7 @@ class Source(BaseModel, frozen=True, use_attribute_docstrings=True):
 
 
 class AppliedFilter(BaseModel, frozen=True, use_attribute_docstrings=True):
-    """Where a frame's filter was applied, and how far a filtered read got."""
+    """Where a frame's filter and sort were applied, and how far the read got."""
 
     sent: list[Filter]
     """Top-level filter parts the VCO applied, in the common filter form."""
@@ -168,6 +168,10 @@ class AppliedFilter(BaseModel, frozen=True, use_attribute_docstrings=True):
     """Rows kept, on a paged read."""
     truncated_reason: TruncationReason | None = None
     """Why a paged read stopped before its last row; null when it read them all."""
+    sort_sent: list[SortKey] = []
+    """Sort keys the VCO applied, in order."""
+    sort_local: list[SortKey] = []
+    """Sort keys pyvelo applied after the VCO's, in order."""
 
     @model_serializer(mode="wrap")
     def _drop_unread(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
@@ -208,7 +212,7 @@ class FrameMeta(BaseModel, frozen=True, use_attribute_docstrings=True):
     others: dict[str, JsonValue] | None = None
     """The VCO's aggregate others row, kept out of the rows."""
     filters: AppliedFilter | None = None
-    """Where the caller's filter was applied; null when none was given."""
+    """Where the caller's filter and sort were applied; null when neither was given."""
     columns: list[ColumnMeta]
     """Metadata of each column, in frame order."""
 
