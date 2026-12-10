@@ -9,7 +9,7 @@ from pyvelo.core.layers import Edge, Profile
 from pyvelo.engine.diff import Locator
 from pyvelo.engine.document import target
 from pyvelo.engine.draft import UnitKey
-from pyvelo.engine.json import Json
+from pyvelo.engine.json import ABSENT, Json
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import Context
@@ -27,10 +27,9 @@ from .draft_scripts import (
 from .laws import judged
 from .strategies import (
     PROPERTY_SETTINGS,
-    documents,
+    paired_profiles,
     raw_and_edits,
     strip_extras,
-    strip_secrets,
 )
 from .test_draft_layers import c6_holds
 from .test_drafts import (
@@ -59,12 +58,12 @@ def test_c6_a_drafts_document_reads_back_to_its_edits(
 ) -> None:
     cls = MODULE_ROOTS[module][Edge if layer == "edge" else Profile]  # pyright: ignore[reportIndexIssue] (the QoS and firewall roots are generic over the layer)
     root, scope, key = schema_of(cls), Scope(layer, module), UnitKey(module, layer)
-    raw = distinct_segment_ids(data.draw(raw_and_edits(root, layer=layer))[0])
     profile = (
-        strip_secrets(root, strip_extras(data.draw(documents(root, "profile"))))
-        if layer == "edge"
-        else None
+        strip_extras(data.draw(paired_profiles(root))) if layer == "edge" else None
     )
+    paired = ABSENT if profile is None else profile
+    drawn = data.draw(raw_and_edits(root, layer=layer, profile=paired))
+    raw = distinct_segment_ids(drawn[0])
     d = run(root, raw, scope, data.draw(scripts(root, raw, scope)), profile)
     judged()
     c6_holds(d, key, root, raw, profile)
