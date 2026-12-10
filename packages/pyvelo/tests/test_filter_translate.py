@@ -77,6 +77,7 @@ def _spec(
             Field("link_id", Number, param("linkIds")),
             Field("score", Number, client("stats.score"), sort="client"),
             Field("seen", Date, server("seen")),
+            Field("label", Text, client("label")),
         ),
         wire=LINK_INSIGHTS_WIRE,
         ranked=ranked,
@@ -189,6 +190,35 @@ def test_param_not_in_falls_back_client() -> None:
     assert result.client(SimpleNamespace(link_id=4))
     assert not result.client(SimpleNamespace(link_id=3))
     assert not result.client(SimpleNamespace())
+
+
+def _client_match(filter: object, **values: object) -> bool:  # noqa: A002
+    result = split(filter, _spec(), None)  # pyright: ignore[reportArgumentType]
+    assert result.client is not None
+    return result.client(_item(**values))
+
+
+@pytest.mark.parametrize(
+    ("filter", "name", "expected"),
+    [
+        (F.label.contains("ISP"), "My isp Co", True),
+        (F.label.not_contains("ISP"), "My isp Co", False),
+        (F.label.starts_with("MY"), "my isp", True),
+        (F.label.not_starts_with("MY"), "my isp", False),
+        (F.label.ends_with("CO"), "my isp co", True),
+        (F.label.not_ends_with("CO"), "my isp co", False),
+        (F.label == "ISP", "isp", False),
+        (F.label != "ISP", "isp", True),
+        (F.label.in_(["ISP"]), "isp", False),
+        (F.label.not_in(["ISP"]), "isp", True),
+    ],
+)
+def test_client_text_tests_ignore_case_and_equality_stays_exact(
+    filter: object,  # noqa: A002
+    name: str,
+    expected: bool,  # noqa: FBT001
+) -> None:
+    assert _client_match(filter, label=name) is expected
 
 
 def test_report_lists_sent_and_local() -> None:

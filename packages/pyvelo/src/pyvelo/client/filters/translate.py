@@ -7,6 +7,8 @@
 | client | a predicate tested on each returned item | ``local`` |
 
 An ``Any_`` with a client child, or one the wire cannot carry, is tested here whole.
+Text matches tested here (``contains``, ``starts_with``, ``ends_with`` and their
+negations) ignore case, as the VCO's do; ``==``, ``!=``, ``in``, ``not_in`` are exact.
 """
 
 import operator
@@ -311,7 +313,7 @@ def _text(test: Callable[[str, str], bool]) -> Callable[[Any, Any], bool]:
     def run(actual: object, expected: object) -> bool:
         if not isinstance(actual, str):
             raise TypeError(actual)
-        return test(actual, str(expected))
+        return test(actual.casefold(), str(expected).casefold())
 
     return run
 
