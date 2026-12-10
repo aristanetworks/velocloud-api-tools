@@ -2479,8 +2479,8 @@ WRITE_CALLS = [
         ),
     ),
     WriteCall(
-        "portal_paginated_list",
-        lambda client: client.portal_paginated_list(
+        "paged",
+        lambda client: client.paged(
             "edge/deleteEdge", GetEnterpriseEdges(), RowsModifiedConfirmation
         ),
     ),
@@ -2547,9 +2547,7 @@ async def test_a_read_passes_every_form_of_the_call(
         GetEnterpriseConfigurations(),
         EnterpriseConfigurationProfile,
     )
-    _ = await client.portal_paginated_list(
-        "enterprise/getEnterpriseEdges", GetEnterpriseEdges(), GetEnterpriseEdgesItem
-    )
+    _ = await client.get_enterprise_edges(GetEnterpriseEdges())
     pages = [
         page
         async for page in client.portal_paginated(

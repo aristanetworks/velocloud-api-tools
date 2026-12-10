@@ -154,7 +154,7 @@ class TestOperation:
         assert first.isp is None
         assert first.end_time == dt.datetime(2026, 10, 9, 0, 1, tzinfo=dt.UTC)
 
-    async def test_single_page_records_continuation(
+    async def test_stopping_after_one_page_keeps_continuation(
         self, mock_vco_client: MockVcoClientFactory
     ) -> None:
         sent: list[str | None] = []
@@ -176,15 +176,14 @@ class TestOperation:
             )
 
         client = await mock_vco_client(handler)
-        request = request_with(limit=1)
-        request.max_pages = 1
+        paged = client.get_edge_flow_visibility_metrics(request_with(limit=1))
 
-        rows = await client.get_edge_flow_visibility_metrics(request)
+        rows = (await paged.collect(1)).items
 
         assert len(rows) == 1
         assert sent == [None]
-        assert request.page_has_more is True
-        assert request.page_next_link == "flow-cursor"
+        assert paged.has_more
+        assert paged.next_page_link == "flow-cursor"
 
     async def test_no_filter_fallback_returns_no_flows(
         self, mock_vco_client: MockVcoClientFactory
@@ -230,7 +229,7 @@ class TestPageSize:
         assert limit == GetEdgeFlowVisibilityMetrics.max_page_size
         assert request.limit is MISSING
 
-    async def test_limit_clamped_and_caller_request_unchanged(
+    async def test_explicit_limit_sent_and_caller_request_unchanged(
         self, mock_vco_client: MockVcoClientFactory
     ) -> None:
         big = request_with(limit=100_000)

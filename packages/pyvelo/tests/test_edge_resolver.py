@@ -89,7 +89,7 @@ class TestEdgeResolver:
         request = mock_client.requests[0]
         assert request.enterprise_id == 99
 
-    async def test_load_sends_fields_needed_and_page_size(
+    async def test_load_sends_fields_needed_and_leaves_page_size_to_the_reader(
         self, mock_client: FakeEdgeClient
     ) -> None:
         r = EdgeResolver(_client_protocol(mock_client))
@@ -102,7 +102,7 @@ class TestEdgeResolver:
             EdgeField.LOGICAL_ID,
             EdgeField.MODEL_NUMBER,
         }
-        assert request.limit == GetEnterpriseEdges.max_page_size
+        assert "limit" not in request.model_fields_set
 
     async def test_load_without_enterprise_id(
         self, mock_client: FakeEdgeClient

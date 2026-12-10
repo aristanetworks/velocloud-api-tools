@@ -17,7 +17,8 @@ if TYPE_CHECKING:
 
     import httpx2
 
-    from pyvelo.core import PaginatedVcoModel, VcoModel
+    from pyvelo.client.paged import Paged
+    from pyvelo.core import PaginatedResult, PaginatedVcoModel, VcoModel
 
 
 class VcoClientBaseProtocol(Protocol):
@@ -56,10 +57,15 @@ class VcoClientBaseProtocol(Protocol):
 
     def portal_paginated[T: BaseModel](
         self, method: str, request: PaginatedVcoModel, item_type: type[T]
-    ) -> AsyncGenerator[list[T]]: ...
+    ) -> AsyncGenerator[PaginatedResult[T]]: ...
 
-    async def portal_paginated_list[T: BaseModel](
-        self, method: str, request: PaginatedVcoModel, item_type: type[T]
-    ) -> Sequence[T]: ...
+    def paged[T: BaseModel](
+        self,
+        method: str,
+        request: PaginatedVcoModel,
+        item_type: type[T],
+        *,
+        scan_budget: int | None = None,
+    ) -> Paged[T]: ...
 
     def _on_stale_websocket_closed(self, task: asyncio.Task[None]) -> None: ...

@@ -2018,44 +2018,11 @@ class ContextView:
 
 
 class PaginatedVcoModel(VcoModel):
-    """A request of a paginated VCO method.
-
-    ``next_page_link`` is the cursor of the page to ask for. The client records
-    where paging over the request stopped (``record_page_cursor``).
-    """
+    """A request of a paginated VCO method; ``next_page_link`` is the page to read."""
 
     next_page_link: str | MISSING = Field(default=MISSING)  # ty: ignore[invalid-type-form]
     max_page_size: ClassVar[int] = 2000
     """The largest page the VCO serves for this method."""
-
-    _max_pages: int = PrivateAttr(default=0)
-    _page_has_more: bool = PrivateAttr(default=False)
-    _page_next_link: str | None = PrivateAttr(default=None)
-
-    @property
-    def max_pages(self) -> int:
-        """The most pages ``portal_paginated_list`` collects for this request.
-
-        0 means no cap.
-        """
-        return self._max_pages
-
-    @max_pages.setter
-    def max_pages(self, value: int) -> None:
-        self._max_pages = value
-
-    @property
-    def page_has_more(self) -> bool:
-        """Whether VCO had more pages when paging over this request last stopped."""
-        return self._page_has_more
-
-    @property
-    def page_next_link(self) -> str | None:
-        """The cursor of the next page when paging last stopped.
-
-        None when there is none.
-        """
-        return self._page_next_link
 
     @classmethod
     def page_size_for(cls, max_items: int | None) -> int:
@@ -2063,14 +2030,6 @@ class PaginatedVcoModel(VcoModel):
         if max_items is None:
             return cls.max_page_size
         return max(1, min(max_items, cls.max_page_size))
-
-    def record_page_cursor(self, next_page_link: str | None) -> None:
-        """Record where paging over this request stopped.
-
-        That is the next page's cursor, or None when VCO has no more.
-        """
-        self._page_has_more = next_page_link is not None
-        self._page_next_link = next_page_link
 
 
 # ---------------------------------------------------------------------------

@@ -55,7 +55,6 @@ class EdgeResolver(BaseResolver[EdgeIdentity]):
         """Fetch all edges for the enterprise and populate lookup tables."""
         request = GetEnterpriseEdges(
             fields_needed=list(_KEPT_FIELDS),
-            limit=GetEnterpriseEdges.page_size_for(None),
         )
         if context.enterprise_id is not None:
             request.enterprise_id = context.enterprise_id

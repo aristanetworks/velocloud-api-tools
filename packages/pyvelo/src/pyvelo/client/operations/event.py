@@ -22,27 +22,26 @@ from pyvelo.client.schemas.event import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Sequence
+    from collections.abc import Sequence
 
     from pyvelo.client._client_protocol import VcoClientBaseProtocol
+    from pyvelo.client.paged import Paged
 
 
 class EventMixin(Protocol):
     """Operations for event/ API endpoints."""
 
     @domain_tag(EVENTS, PM_QOE, EDGE)
-    async def get_enterprise_events(
+    def get_enterprise_events(
         self: VcoClientBaseProtocol,
         request: GetEnterpriseEvents,
-    ) -> Sequence[GetEnterpriseEventsItem]:
+    ) -> Paged[GetEnterpriseEventsItem]:
         """Retrieve enterprise events.
 
         These include alerts, edge state changes, and link events.
         """
-        return await self.portal_paginated_list(
-            "event/getEnterpriseEventsList",
-            request,
-            GetEnterpriseEventsItem,
+        return self.paged(
+            "event/getEnterpriseEventsList", request, GetEnterpriseEventsItem
         )
 
     @domain_tag(EVENTS)
@@ -76,10 +75,10 @@ class EventMixin(Protocol):
         )
 
     @domain_tag(EVENTS)
-    async def get_operator_events(
+    def get_operator_events(
         self: VcoClientBaseProtocol,
         request: GetOperatorEvents,
-    ) -> AsyncGenerator[list[OperatorEventItem]]:
+    ) -> Paged[OperatorEventItem]:
         """Get operator-level events for a VeloCloud network.
 
         Retrieves events scoped to the operator (network) context in the VeloCloud
@@ -90,23 +89,14 @@ class EventMixin(Protocol):
         providers managing the SD-WAN infrastructure. Optionally filter by event type or
         specify a gateway ID to narrow results. If no end date is specified in the
         interval, the current date is used.
-
-        Returns:
-            Object containing a "data" array of operator event objects (each with fields
-            like event type, severity, message, timestamp) and a "metaData" object with
-            pagination information (total record count, etc.)
         """
-        return self.portal_paginated(
-            "event/getOperatorEvents",
-            request,
-            OperatorEventItem,
-        )
+        return self.paged("event/getOperatorEvents", request, OperatorEventItem)
 
     @domain_tag(EVENTS)
-    async def get_proxy_events(
+    def get_proxy_events(
         self: VcoClientBaseProtocol,
         request: GetProxyEvents,
-    ) -> AsyncGenerator[list[ProxyEventItem]]:
+    ) -> Paged[ProxyEventItem]:
         """Fetch partner (MSP/proxy) events from the VeloCloud Orchestrator.
 
         Retrieves events scoped to a partner or Managed Service Provider (MSP) context.
@@ -117,14 +107,5 @@ class EventMixin(Protocol):
         or by a specific enterprise ID to narrow results to events affecting a
         particular customer. If no end date is given in the interval, it defaults to the
         current date.
-
-        Returns:
-            Object containing a "data" array of partner event objects (each with fields
-            like event type, severity, message, timestamp, and associated enterprise
-            info) and a "metaData" object with pagination information
         """
-        return self.portal_paginated(
-            "event/getProxyEvents",
-            request,
-            ProxyEventItem,
-        )
+        return self.paged("event/getProxyEvents", request, ProxyEventItem)

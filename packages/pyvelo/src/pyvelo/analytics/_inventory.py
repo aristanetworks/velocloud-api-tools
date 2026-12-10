@@ -31,13 +31,13 @@ from pyvelo.core import value_or
 from pyvelo.core.identity import link_name
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Callable, Iterable, Sequence
+    from collections.abc import Iterable, Sequence
 
     from pyvelo.analytics.frame import MetricFrame
     from pyvelo.analytics.meta import Source
+    from pyvelo.client.paged import Paged
     from pyvelo.client.schemas.edge import EdgeLink, Site
     from pyvelo.client.schemas.enterprise import GetEnterpriseEdgesItem
-    from pyvelo.core import PaginatedVcoModel
 
 EDGE_FIELDS: Final = [
     EdgeField.ID,
@@ -269,21 +269,17 @@ def link_rows(
 
 
 async def read_link_rows(
-    pages: AsyncGenerator[list[GetEnterpriseEdgesItem]],
-    request: PaginatedVcoModel,
+    paged: Paged[GetEnterpriseEdgesItem],
     analytics_id: int | None,
     *,
     max_items: int,
-    keep: Callable[[GetEnterpriseEdgesItem], bool] | None = None,
 ) -> tuple[list[dict[str, object]], list[str]]:
-    """The first *max_items* link rows of the edges of *pages* that *keep* accepts."""
+    """The first *max_items* link rows of the edges of *paged*."""
     rows: list[dict[str, object]] = []
     warnings: list[str] = []
-    async with aclosing(pages):
+    async with aclosing(paged.pages()) as pages:
         async for page in pages:
             for item in page:
-                if keep is not None and not keep(item):
-                    continue
                 if len(rows) >= max_items:
                     if link_rows(item, analytics_id, limit=0)[2]:
                         return rows, [*warnings, truncated_warning(max_items)]
@@ -295,7 +291,7 @@ async def read_link_rows(
                 warnings.extend(item_warnings)
                 if cut:
                     return rows, [*warnings, truncated_warning(max_items)]
-            if len(rows) >= max_items and request.page_has_more:
+            if len(rows) >= max_items and paged.has_more:
                 return rows, [*warnings, truncated_warning(max_items)]
     return rows, warnings
 

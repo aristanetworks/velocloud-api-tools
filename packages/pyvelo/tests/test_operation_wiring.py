@@ -7,12 +7,14 @@ automatically as new operations are added — no manual test registration needed
 
 import ast
 import inspect
+import typing
 from collections.abc import Callable
 from pathlib import Path
 from typing import ClassVar, cast
 
 import pytest
 import pyvelo.client.operations as ops_pkg
+from pyvelo.client.paged import Paged
 from pyvelo.client.protocol import VcoClientProtocol
 
 # ---------------------------------------------------------------------------
@@ -38,6 +40,28 @@ def _discover_operations() -> list[tuple[str, type[object], str]]:
 
 
 _ALL_OPERATIONS = _discover_operations()
+
+
+def _returns_paged(method: Callable[..., object]) -> bool:
+    annotation = inspect.signature(method).return_annotation
+    return (
+        str(annotation).startswith("Paged[") or typing.get_origin(annotation) is Paged
+    )
+
+
+_PAGED_OPERATIONS = {
+    "EnterpriseMixin.get_enterprise_edges",
+    "EnterpriseMixin.get_enterprise_edge_list",
+    "EventMixin.get_enterprise_events",
+    "EventMixin.get_operator_events",
+    "EventMixin.get_proxy_events",
+    "FirewallMixin.get_enterprise_firewall_logs_list",
+    "SoftwareUpdateMixin.get_software_updates_list",
+    "SoftwareUpdateMixin.get_firmware_updates_list",
+    "MonitoringMixin.get_link_degradation_details",
+    "MetricsMixin.get_edge_flow_visibility_metrics",
+    "MonitoringMixin.get_wss_location_creation_status",
+}
 
 
 def _operation_signature(method: Callable[..., object]) -> inspect.Signature:
@@ -81,7 +105,18 @@ class TestSignatureConformance:
         if qualified in self._SYNC_FACTORIES:
             pytest.skip(f"{qualified} is a sync factory, not a coroutine")
         method = cast("Callable[..., object]", getattr(mixin, method_name))
+        if _returns_paged(method):
+            assert not inspect.iscoroutinefunction(method), f"{qualified} is async"
+            return
         assert inspect.iscoroutinefunction(method), f"{qualified} is not async"
+
+    def test_exactly_the_paged_wrappers_return_paged(self) -> None:
+        found = {
+            qualified
+            for name, mixin, qualified in _ALL_OPERATIONS
+            if _returns_paged(cast("Callable[..., object]", getattr(mixin, name)))
+        }
+        assert found == _PAGED_OPERATIONS
 
     @pytest.mark.parametrize(
         ("method_name", "mixin", "qualified"),
@@ -140,7 +175,7 @@ def _extract_api_calls(source_path: Path) -> list[tuple[str, str, int]]:
         if func.attr not in (
             "portal",
             "portal_list",
-            "portal_paginated_list",
+            "paged",
             "rest",
             "rest_list",
         ):
@@ -148,7 +183,7 @@ def _extract_api_calls(source_path: Path) -> list[tuple[str, str, int]]:
 
         # For portal: first arg is the method string
         # For rest/rest_list: first arg is HTTP method, second is the path
-        if func.attr in ("portal", "portal_list", "portal_paginated_list"):
+        if func.attr in ("portal", "portal_list", "paged"):
             if (
                 node.args
                 and isinstance(node.args[0], ast.Constant)
@@ -274,7 +309,7 @@ _TRANSPORT_CALLS = frozenset(
         "portal",
         "portal_list",
         "portal_paginated",
-        "portal_paginated_list",
+        "paged",
         "rest",
         "rest_list",
     }

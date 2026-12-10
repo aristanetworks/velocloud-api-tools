@@ -129,10 +129,7 @@ async def test_replay_serves_details_pages_in_order(
     )
 
     pages = [
-        page
-        async for page in client.portal_paginated(
-            "monitoring/getLinkDegradationDetails", request, DegradationDetailItem
-        )
+        page async for page in client.get_link_degradation_details(request).pages()
     ]
 
     expected = [

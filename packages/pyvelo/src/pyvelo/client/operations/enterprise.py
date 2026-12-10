@@ -128,6 +128,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from pyvelo.client._client_protocol import VcoClientBaseProtocol
+    from pyvelo.client.paged import Paged
     from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
 
 
@@ -137,10 +138,10 @@ class EnterpriseMixin(Protocol):
     # --- enterprise/ endpoints ---
 
     @domain_tag(EDGE, PM_QOE, PM_HEALTH, CONFIG, SECURITY)
-    async def get_enterprise_edges(
+    def get_enterprise_edges(
         self: VcoClientBaseProtocol,
         request: GetEnterpriseEdges,
-    ) -> Sequence[GetEnterpriseEdgesItem]:
+    ) -> Paged[GetEnterpriseEdgesItem]:
         """List all Edge appliances in an enterprise with optional detail includes.
 
         Retrieves the full inventory of Edge CPE devices belonging to the enterprise.
@@ -149,31 +150,24 @@ class EnterpriseMixin(Protocol):
         request to include related data such as site info, WAN links, licenses, or
         the assigned configuration profile. Useful for fleet inventory, compliance
         auditing, and building Edge selection lists for downstream operations.
-
-        Returns:
-            Array of Edge objects with requested detail includes
         """
-        return await self.portal_paginated_list(
-            "enterprise/getEnterpriseEdges",
-            request,
-            GetEnterpriseEdgesItem,
+        return self.paged(
+            "enterprise/getEnterpriseEdges", request, GetEnterpriseEdgesItem
         )
 
     @domain_tag(EDGE, PM_QOE, PM_HEALTH, CONFIG, SECURITY)
-    async def get_enterprise_edge_list(
+    def get_enterprise_edge_list(
         self: VcoClientBaseProtocol,
         request: GetEnterpriseEdgeList,
-    ) -> Sequence[GetEnterpriseEdgeListItem]:
+    ) -> Paged[GetEnterpriseEdgeListItem]:
         """List Edge appliances using the UI-oriented edge-list endpoint.
 
         This endpoint supports a broader ``with_`` enum than
         ``enterprise/getEnterpriseEdges`` and returns pruned edge objects intended
         for inventory-style lists.
         """
-        return await self.portal_paginated_list(
-            "enterprise/getEnterpriseEdgeList",
-            request,
-            GetEnterpriseEdgeListItem,
+        return self.paged(
+            "enterprise/getEnterpriseEdgeList", request, GetEnterpriseEdgeListItem
         )
 
     @domain_tag(CONFIG)

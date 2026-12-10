@@ -420,19 +420,6 @@ class EnterpriseAlertItem(VcoModel):
 
 
 # ---------------------------------------------------------------------------
-# Edge Events (convenience wrapper using event/getEnterpriseEvents with edgeId)
-# ---------------------------------------------------------------------------
-
-
-class GetEdgeEvents(PaginatedVcoModel):
-    enterprise_id: int | MISSING = MISSING
-    edge_id: list[int] | int
-    interval: ApiInterval | MISSING = MISSING
-    filter: Annotated[EventFilter | dict[str, Any] | MISSING, Alias("filter")] = MISSING
-    limit: int | MISSING = MISSING
-
-
-# ---------------------------------------------------------------------------
 # Alerts by Type (convenience wrapper using enterprise/getEnterpriseAlerts
 # with filter narrowed to a specific alert type)
 # ---------------------------------------------------------------------------

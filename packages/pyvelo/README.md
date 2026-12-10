@@ -701,19 +701,51 @@ one the caller changed. A profile that stores no `serviceRateLimit` reads the
 display default, and a profile layer writes only the keys it read or the caller
 set.
 
-## Portal list and pagination methods
+## Portal list methods
 
 | Method | Use for | Source requests |
 |---|---|---|
 | `portal_list` | Non-paginated list endpoints | One. A complete paginated envelope is unwrapped; an incomplete one raises. |
-| `portal_paginated` | Callers that control paging | One per yielded page. |
-| `portal_paginated_list` | Paginated endpoints returning a list | Until the last page, or `request.max_pages` pages when it is non-zero. |
+| `portal_paginated` | The transport under `Paged`; to control paging, read a wrapper's `.pages()` | One per yielded page. |
 
-Both paginated methods record `page_has_more` and `page_next_link` on the
-caller's request after every page; the caller's `next_page_link` is not
-modified. After a capped `portal_paginated_list`, `page_has_more=True` marks
-the result incomplete and `page_next_link` resumes from the next page. A page
-reporting `more` without a cursor raises instead of repeating the request.
+A page reporting `more` without a cursor, a cursor the read has already sent, or a
+third empty page in a row that still reports `more` raises `VcoOperationError`
+instead of paging forever.
+
+## Paged reads
+
+A paginated wrapper returns `Paged[T]`. Nothing is sent until it is read.
+
+| Read | Result |
+|---|---|
+| `await p` | Every row, as a list. |
+| `async for row in p` | Rows, one page fetched at a time. |
+| `async for page in p.pages()` | One list per page. |
+| `await p.collect(n)` | `Collected(items, truncated, reason, scanned, matched)` with at most `n` items. |
+
+`has_more`, `next_page_link`, `scanned`, `matched`, `truncated` and
+`truncated_reason` live on the `Paged` and reset on each read. The request is
+never changed, so a `Paged` can be read again from the request's own cursor.
+`next_page_link` is the cursor of the page after the last one read: resuming
+from it after a read stopped mid-page skips the rest of that page.
+
+When the caller leaves `limit` unset, the page size comes from `max_items` in
+`collect` and is the method's largest page otherwise. An explicit `limit` is
+kept but clamped to the largest page.
+
+`.filter(keep)` and `.map(fn)` are lazy and apply before counting. A read
+without a filter has no scan budget. With one, the budget is `10 * max_items`
+rows in `collect` and 20,000 rows in the other modes. `.within(n)` sets the
+budget; `0` means unlimited. A read stopped by the budget sets `truncated`
+with reason `scan_budget`; one stopped by `max_items` uses `max_items`.
+
+To leave an `async for` early, wrap it so the read is closed at once:
+
+```python
+async with contextlib.aclosing(aiter(p)) as rows:
+    async for row in rows:
+        break
+```
 
 ## Source request observations
 
