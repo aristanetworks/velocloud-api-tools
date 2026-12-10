@@ -14,9 +14,11 @@ from pyvelo.engine.diff import (
     Remove,
     Replace,
     Set,
+    place_at,
 )
 from pyvelo.engine.document import (
     Context,
+    DocumentError,
     nest,
     read_document,
     target,
@@ -30,7 +32,7 @@ from pyvelo.engine.json import (
     is_dict,
     same_json,
 )
-from pyvelo.engine.pairing import item_step
+from pyvelo.engine.pairing import item_step, value_at
 from pyvelo.engine.paths import AtStep, FieldStep, Path
 from pyvelo.engine.places import Place, Scope, field_place, item_place, root_place
 from pyvelo.engine.schema import Object, schema_of
@@ -259,3 +261,22 @@ def follows_item_take_over(
         )
     return False
 
+
+def anchors_an_inheriting_copy(
+    root: Object, error: DocumentError, s: Json, scope: Scope
+) -> bool:
+    if error.rule != "anchor" or scope.layer != "edge":
+        return False
+    steps = error.path.steps
+    for end in range(1, len(steps)):
+        place = place_at(root, s, Path(steps[:end]), scope)
+        if (
+            place is not None
+            and place.field is None
+            and isinstance(place.node, Object)
+            and layers.item_flags_off(
+                place.node, value_at(root, s, Path(steps[:end]), scope=scope)
+            )
+        ):
+            return True
+    return False

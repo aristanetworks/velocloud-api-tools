@@ -11,7 +11,7 @@ from pyvelo.client.models.configuration.device_settings.routed_interface import 
 )
 from pyvelo.core import VcoModel
 from pyvelo.engine import layers
-from pyvelo.engine.diff import Edit, Remove, Set, diff, place_at
+from pyvelo.engine.diff import Edit, Locator, Remove, Set, diff, place_at
 from pyvelo.engine.document import (
     Context,
     DocumentError,
@@ -41,8 +41,10 @@ from .document_support import (
     PROFILE_QOS,
     QOS,
     RULES,
+    anchors_an_inheriting_copy,
     built_rule,
     css_config,
+    follows_item_take_over,
     qos,
     rules_of,
     rules_place,
@@ -580,6 +582,9 @@ def edits_to_state(draw: st.DrawFn) -> tuple[str, Layer, Json, Json]:
     try:
         _ = target(root, doc, s, ctx=Context(scope))
     except DocumentError as error:
+        if anchors_an_inheriting_copy(root, error, s, scope):
+            event("an edit anchored in an inheriting item it takes over, refused")
+            reject()
         if not expected_refusal(root, error, s, t, scope):
             raise
         event(f"outside the domain, refused on reading: {error.rule}")
@@ -610,6 +615,12 @@ def test_c9_the_document_of_edits_reads_back_to_the_value_it_states(
         for e in changes
     ):
         event("under an inheriting selector neither side runs local (dead copy)")
+        return
+    before, after = Locator(root, s, scope), Locator(root, read, scope)
+    if changes and all(
+        follows_item_take_over(e, before, after, Context(scope)) for e in changes
+    ):
+        event("an inheriting item taken over moves its unstated fields to the Default")
         return
     assert changes == ()
 

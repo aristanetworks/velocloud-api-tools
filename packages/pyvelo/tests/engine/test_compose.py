@@ -56,6 +56,7 @@ from .document_support import (
     PROFILE_QOS,
     QOS,
     RULES,
+    anchors_an_inheriting_copy,
     firewall_default,
     follows_item_take_over,
     qos,
@@ -725,6 +726,9 @@ def _read(root: Object, doc: Json, s: Json, t: Json, ctx: Context) -> Json:
     try:
         return target(root, doc, s, ctx=ctx)
     except DocumentError as error:
+        if anchors_an_inheriting_copy(root, error, s, ctx.scope):
+            event("an edit anchored in an inheriting item it takes over, refused")
+            return reject()
         if error.rule != "names" and not expected_refusal(root, error, s, t, ctx.scope):
             raise
         event(f"document refused: {error.rule}")
