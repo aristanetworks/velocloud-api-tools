@@ -509,19 +509,30 @@ def test_a_set_local_dropping_a_field_no_document_states_is_refused_at_the_line(
     assert d.edits() == {}
 
 
-def test_a_new_item_stating_a_flag_its_value_contradicts_is_refused_at_the_line() -> (
-    None
-):
+def test_a_new_item_made_with_its_cos_mapping_marker_off_is_added_with_it_on() -> None:
     cos: Json = {"lsInputType": "bandwidth", "override": False}
     with edit_one(QosData[Edge], {"segments": []}, layer="edge", profile={}) as (
         qos,
         d,
     ):
         segment = {"segment": {"name": ""}, "cosMapping": cos}
-        made = [QosSegment[Edge].model_validate(segment)]
+        qos.segments = [QosSegment[Edge].model_validate(segment)]
+    (added,) = d.edits()[EDGE_QOS]
+    assert isinstance(added, Add)
+    assert is_dict(added.item)
+    written = added.item["cosMapping"]
+    assert is_dict(written)
+    assert (written["lsInputType"], written["override"]) == ("bandwidth", True)
+
+
+def test_a_draft_stating_the_cos_mapping_marker_is_refused_at_the_line() -> None:
+    cos: Json = {"lsInputType": "bandwidth", "override": True}
+    raw: Json = {"segments": [{"segment": {"name": ""}, "cosMapping": cos}]}
+    with edit_one(QosData[Edge], raw, layer="edge", profile={}) as (qos, d):
+        held = cast("Any", items(qos.segments)[""]).cos_mapping
         with pytest.raises(DocumentError) as raised:
-            qos.segments = made
-        assert raised.value.rule == "flag_contradicts"
+            held.override = False
+        assert raised.value.rule == "marker_stated"
         assert raised.value.path == Path(
             (FieldStep("segments"), ItemStep(""), FieldStep("cosMapping"))
         ).child(FieldStep("override"))
@@ -646,6 +657,17 @@ def test_a_pin_in_a_segment_whose_id_changes_reads_back_as_a_pin(
         (FieldStep("segments"), ItemStep("1"), FieldStep("cosMapping"))
     )
     assert len(other_pins) == int(bool(sibling_pin))
+    working = d.working(EDGE_QOS)
+    assert is_dict(working)
+    held = working["segments"]
+    assert isinstance(held, list)
+    pinned = {"1", *(("Other",) if sibling_pin else ())}
+    for entry in held:
+        assert is_dict(entry)
+        segment, cos_held = entry["segment"], entry["cosMapping"]
+        assert is_dict(segment)
+        assert is_dict(cos_held)
+        assert cos_held.get("override") is (True if segment["name"] in pinned else None)
     c6_holds(d, EDGE_QOS, schema_of(QosData[Edge]), raw, profile)
 
 

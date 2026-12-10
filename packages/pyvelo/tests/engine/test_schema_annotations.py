@@ -12,7 +12,7 @@ from pyvelo.client.models.configuration.device_settings.segment import (
     SegmentOspf,
 )
 from pyvelo.client.models.configuration.qos.rule import QosRule
-from pyvelo.client.models.configuration.qos.segment import QosSegment
+from pyvelo.client.models.configuration.qos.segment import CosMapping, QosSegment
 from pyvelo.core import (
     Authority,
     Inheritable,
@@ -27,7 +27,6 @@ from pyvelo.engine.annotations import (
     CopiedToEdge,
     Default,
     Equivalent,
-    Flag,
     LayerFlag,
     Layering,
     Member,
@@ -39,6 +38,7 @@ from pyvelo.engine.annotations import (
     SegmentBinding,
     ServerOwned,
 )
+from pyvelo.engine.layers import is_marker
 from pyvelo.engine.schema import (
     MODULE_ROOTS,
     ROOTS,
@@ -88,7 +88,8 @@ def test_the_firewall_groups_have_their_anchors_and_members() -> None:
 def test_the_qos_layering_is_as_declared() -> None:
     assert schema_of(QosData).field("qoe").annotation(Layering) == _PRESENT
     cos = schema_of(QosSegment).field("cos_mapping").annotation(Layering)
-    assert cos == Layering("inheritable", Flag("override", presence_wins=True))
+    assert cos == Layering("inheritable", Presence())
+    assert is_marker(schema_of(CosMapping).field("override"))
 
 
 _PRESENT = Layering("inheritable", Presence(null_inherits=True))
@@ -159,19 +160,6 @@ def _layered(**fields: object) -> type[Layered[Edge]]:
         (
             {"x": Annotated[int, Layering("structural", Presence())]},
             r"_Declared\.x: an encoding is declared for an inheritable field",
-        ),
-        (
-            {
-                "x": Annotated[
-                    Inheritable[bool],
-                    Layering(
-                        "inheritable",
-                        Flag("override", presence_wins=True, inherit_removes=True),
-                    ),
-                    DisplayDefault(False),
-                ]
-            },
-            r"_Declared\.x: a Flag declares both presence_wins",
         ),
         (
             {

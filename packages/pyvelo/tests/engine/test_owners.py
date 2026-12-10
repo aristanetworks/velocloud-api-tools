@@ -520,6 +520,20 @@ CHECKS_NO_DECLARATION_FITS: Final = {
     "bfd_outside_global_segment": (
         "a value inside a nested object against a sibling's set of values"
     ),
+    **dict.fromkeys(
+        (
+            "lag_addressing_pppoe",
+            "subinterface_addressing_pppoe",
+            "secondary_ip_static_only",
+            "cell_addressing_dhcp_only",
+        ),
+        "one variant's subset of a shared addressing type; "
+        "a narrower type would refuse typed reads of stored data",
+    ),
+    "profile_ntp_source_auto": (
+        "one layer's subset of a field both layers share; "
+        "a narrower type would refuse the edge's interface names"
+    ),
 }
 
 

@@ -1,7 +1,8 @@
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
-from typing import Final, NamedTuple, Self, cast
+from typing import Any, Final, NamedTuple, Self, cast
 
+from pyvelo.engine import layers
 from pyvelo.engine.json import (
     ABSENT,
     Absent,
@@ -38,6 +39,13 @@ from .conform import (
     variant_of,
 )
 from .document_support import is_qos_rule
+from .ds_typical import (
+    addressing_breaks,
+    allowed_addressing,
+    free_ports,
+    members_shaped,
+    populated_lags,
+)
 from .generate import (
     ATTEMPTS,
     NULL,
@@ -53,6 +61,7 @@ from .generate import (
     shapes,
 )
 from .rows import apply_row
+from .schema_support import editable_wires, fixed_list
 
 type Tags = tuple[tuple[Where, Union, int], ...]
 type Mutation = Callable[[Object, Json, Chooser], Value]
@@ -111,6 +120,24 @@ class _Sites:
     unions: list[_UnionSite] = field(default_factory=list[_UnionSite])
     protected: set[Where] = field(default_factory=set[Where])
     most: dict[Where, int] = field(default_factory=dict[Where, int])
+    fixed: dict[Where, frozenset[str]] = field(
+        default_factory=dict[Where, frozenset[str]]
+    )
+
+    def frozen(self, where: Where) -> bool:
+        return any(
+            where[: len(held)] == held
+            and len(where) > len(held)
+            and (len(where) == len(held) + 1 or where[len(held) + 1] not in open_)
+            for held, open_ in self.fixed.items()
+        )
+
+    def holds_fixed(self, where: Where) -> bool:
+        return any(
+            held[: len(where)] == where
+            and not any(isinstance(step, int) for step in held[len(where) :])
+            for held in self.fixed
+        )
 
 
 def _protect(sites: _Sites, site: _ListSite) -> None:
@@ -135,8 +162,12 @@ class _At:
 
 def _visit_object(sites: _Sites, node: Object, value: dict[str, Json], at: _At) -> None:
     for f in node.fields:
+        if f.wire == "slave" or layers.is_marker(f):
+            continue
         if (most := most_items(f)) is not None:
             sites.most[(*at.where, f.wire)] = most
+        if fixed_list(f):
+            sites.fixed[(*at.where, f.wire)] = editable_wires(f)
         if f.wire in value:
             if not f.required:
                 sites.drops.append(_DropSite(at.where, f.wire, at.tags))
@@ -203,11 +234,33 @@ def _visit(
 def _walk(root: Object, doc: Json) -> _Sites:
     sites = _Sites()
     _visit(sites, root, doc, _At((), ()), None)
-    protected = sites.protected
-    sites.scalars = [s for s in sites.scalars if s.where not in protected]
-    sites.drops = [s for s in sites.drops if (*s.where, s.wire) not in protected]
-    sites.adds = [s for s in sites.adds if (*s.where, s.field.wire) not in protected]
+
+    def barred(where: Where) -> bool:
+        return where in sites.protected or sites.frozen(where)
+
+    sites.scalars = [s for s in sites.scalars if not barred(s.where)]
+    sites.drops = [
+        s
+        for s in sites.drops
+        if not barred((*s.where, s.wire)) and not sites.holds_fixed((*s.where, s.wire))
+    ]
+    sites.adds = [
+        s
+        for s in sites.adds
+        if not barred(at := (*s.where, s.field.wire)) and at not in sites.fixed
+    ]
+    sites.maps = [s for s in sites.maps if not sites.frozen(s.where)]
+    sites.unions = [s for s in sites.unions if not sites.frozen(s.where)]
+    sites.lists = [
+        s
+        for s in sites.lists
+        if s.where not in sites.fixed and not sites.frozen(s.where)
+    ]
     return sites
+
+
+def fixed_lists(root: Object, doc: Json) -> dict[Where, frozenset[str]]:
+    return _walk(root, doc).fixed
 
 
 def _intact(doc: Json, tags: Tags) -> bool:
@@ -266,13 +319,25 @@ def _globals(doc: Json) -> int:
 
 
 def _checked(doc: Json, new: Json, tags: Tags) -> Value:
+    new = members_shaped(new, doc)
     if same_json(doc, new) or not _intact(new, tags):
         return ABSENT
     if _barred(new) > _barred(doc) or _globals(new) < _globals(doc):
         return ABSENT
     if _backhauled_off_cloud(new) > _backhauled_off_cloud(doc):
         return ABSENT
+    if addressing_breaks(new) > addressing_breaks(doc):
+        return ABSENT
+    if _profile_ntp_sourced(new) > _profile_ntp_sourced(doc):
+        return ABSENT
     return new
+
+
+def _profile_ntp_sourced(doc: Value) -> bool:
+    if not is_dict(doc) or "models" not in doc:
+        return False
+    ntp = doc.get("ntp")
+    return is_dict(ntp) and ntp.get("sourceInterface") not in (None, "")
 
 
 def _first[T](rng: Chooser, pool: Sequence[T], build: Callable[[T], Value]) -> Value:
@@ -290,12 +355,38 @@ def _fresh_gen(rng: Chooser) -> Gen:
     return Gen(rng, _FRESH_DEPTH, extras=False)
 
 
+_ADDRESSED: Final = ("routedInterfaces", "subinterfaces")
+
+
+def _addressing_choices(doc: Json, where: Where) -> tuple[str, ...] | None:
+    if len(where) < 4 or where[-2:] != ("addressing", "type"):
+        return None
+    if where[-4] not in _ADDRESSED or not isinstance(where[-3], int):
+        return None
+    row = find_at(doc, where[:-2])
+    port = row if where[-4] == _ADDRESSED[0] else find_at(doc, where[:-4])
+    if not is_dict(row) or not is_dict(port):
+        return None
+    kind = row.get("subinterfaceType") if where[-4] == _ADDRESSED[1] else None
+    return allowed_addressing(
+        str(port.get("name")), kind if isinstance(kind, str) else None
+    )
+
+
+def _scalar(doc: Json, site: _ScalarSite, rng: Chooser) -> Value:
+    choices = _addressing_choices(doc, site.where)
+    if choices is None:
+        return other_scalar(site.node, site.value, rng, named=site.where[-1] == RULE_ID)
+    others = [c for c in choices if c != site.value]
+    return rng.choice(others) if others else ABSENT
+
+
 def change_scalar(root: Object, doc: Json, rng: Chooser) -> Value:
     sites = _walk(root, doc)
     plain = {s.where: s.items for s in sites.lists if isinstance(s.node.item, Scalar)}
 
     def build(site: _ScalarSite) -> Value:
-        new = other_scalar(site.node, site.value, rng, named=site.where[-1] == RULE_ID)
+        new = _scalar(doc, site, rng)
         if (
             isinstance(new, Absent)
             or not conforms(site.node, new)
@@ -345,6 +436,14 @@ def remove_item(root: Object, doc: Json, rng: Chooser) -> Value:
     return _first(rng, [s for s in _walk(root, doc).lists if s.items], build)
 
 
+def _as_member(doc: Json, where: Where, item: Json, rng: Chooser) -> Value:
+    if not where or where[-1] != "slaveInterfaces" or not is_dict(item):
+        return item
+    rows = find_at(doc, where[:-2])
+    free = free_ports(rows) if is_list(rows) else []
+    return {**item, "name": rng.choice(free)} if free else ABSENT
+
+
 def add_item(root: Object, doc: Json, rng: Chooser) -> Value:
     def build(site: _ListSite) -> Value:
         gen = _fresh_gen(rng)
@@ -357,6 +456,9 @@ def add_item(root: Object, doc: Json, rng: Chooser) -> Value:
             isinstance(site.node.item, Scalar) and holds(site.items, item)
         ):
             return ABSENT
+        item = _as_member(doc, site.where, item, rng)
+        if isinstance(item, Absent):
+            return ABSENT
         i = rng.randrange(len(site.items) + 1)
         grown = [*site.items[:i], item, *site.items[i:]]
         return _checked(doc, put_at(doc, site.where, grown), site.tags)
@@ -368,6 +470,17 @@ def add_item(root: Object, doc: Json, rng: Chooser) -> Value:
         if (most := sites.most.get(s.where)) is None or len(s.items) < most
     ]
     return _first(rng, room, build)
+
+
+def disable_lag(_root: Object, doc: Json, rng: Chooser) -> Value:
+    if not is_dict(doc):
+        return ABSENT
+    found = copy_json(doc)
+    lags = populated_lags(cast("dict[str, Any]", found))
+    if not lags:
+        return ABSENT
+    lags[rng.randrange(len(lags))]["disabled"] = True
+    return _checked(doc, found, ())
 
 
 def move_item(root: Object, doc: Json, rng: Chooser) -> Value:
@@ -546,6 +659,7 @@ MUTATIONS: tuple[Mutation, ...] = (
     add_missing,
     remove_item,
     add_item,
+    disable_lag,
     move_item,
     add_entry,
     remove_entry,

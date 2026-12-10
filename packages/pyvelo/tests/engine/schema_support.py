@@ -216,3 +216,47 @@ def declaration_lines(roots: Sequence[type[BaseModel]]) -> list[str]:
         for cls in reachable_classes(tuple(roots))
         for field in schema_of(cls).fields
     )
+
+
+def fixed_list(f: Field | None) -> bool:
+    return f is not None and f.annotation(FixedList) is not None
+
+
+def editable_wires(f: Field | None) -> frozenset[str]:
+    held = None if f is None else f.annotation(FixedList)
+    if f is None or held is None or not isinstance(f.node, List):
+        return frozenset()
+    item = f.node.item
+    if isinstance(item, Union):
+        item = next((v for v in item.variants if isinstance(v, Object)), None)
+    if not isinstance(item, Object):
+        return frozenset()
+    return frozenset(
+        w for g in item.fields if g.attr in held.editable for w in (g.wire, *g.keys)
+    )
+
+
+def _children(node: Node) -> tuple[Node, ...]:
+    match node:
+        case List():
+            return (node.item,)
+        case Map():
+            return (node.value,)
+        case Tuple():
+            return node.items
+        case Union():
+            return node.variants
+        case _:
+            return ()
+
+
+def holds_fixed_list(node: Node, seen: frozenset[int] | None = None) -> bool:
+    seen = seen or frozenset()
+    if id(node) in seen:
+        return False
+    inner = seen | {id(node)}
+    if isinstance(node, Object):
+        return any(
+            fixed_list(f) or holds_fixed_list(f.node, inner) for f in node.fields
+        )
+    return any(holds_fixed_list(child, inner) for child in _children(node))

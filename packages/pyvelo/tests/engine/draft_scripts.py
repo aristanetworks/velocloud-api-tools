@@ -28,6 +28,7 @@ from pyvelo.engine.secrets import is_secret
 from pyvelo.engine.templates import family_changed, held_family
 from pyvelo.engine.views import items, node_at
 
+from .schema_support import editable_wires, fixed_list
 from .strategies import completed_at, values
 
 type OpKind = Literal[
@@ -91,6 +92,10 @@ def _object_sites(
             continue
         key = held_by.get(field.attr)
         held: Value = ABSENT if key is None else value[key]
+        if fixed_list(field):
+            if key is not None:
+                found.extend(_sites(here, value[key], scope))
+            continue
         found.append(_Site("set", here.path, here, held))
         if key is not None:
             found.append(_Site("delete", here.path, here))
@@ -105,7 +110,22 @@ def _object_sites(
     return found
 
 
+def _editable_sites(place: Place, items_held: list[Json], scope: Scope) -> list[_Site]:
+    open_ = editable_wires(place.field)
+    found: list[_Site] = []
+    for index, value in enumerate(items_held):
+        item_at = item_place(place, item_step(place, items_held, index, scope))
+        depth = len(item_at.path.steps)
+        for site in _sites(item_at, value, scope):
+            step = site.path.steps[depth] if len(site.path.steps) > depth else None
+            if isinstance(step, FieldStep) and step.wire in open_:
+                found.append(site)
+    return found
+
+
 def _list_sites(place: Place, items_held: list[Json], scope: Scope) -> list[_Site]:
+    if fixed_list(place.field):
+        return _editable_sites(place, items_held, scope)
     new = item_place(place, AtStep(len(items_held)))
     found = [_Site("append", place.path, new, listed=place)]
     chains = key_fields(place) or ()

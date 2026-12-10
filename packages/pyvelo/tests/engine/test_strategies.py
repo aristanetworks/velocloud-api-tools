@@ -1,16 +1,19 @@
 import json
 import random
+from collections import Counter
 from collections.abc import Iterator, Sequence
 from typing import Any, cast
 
 import pytest
-from hypothesis import find, given, settings
+from hypothesis import find, given, reject, settings
 from hypothesis import strategies as st
 from pyvelo.client.models.configuration import (
     DeviceSettingsData,
     FirewallData,
     QosData,
 )
+from pyvelo.client.models.configuration.device_settings.families import FAMILIES
+from pyvelo.core.layers import Profile
 from pyvelo.engine.diff import diff
 from pyvelo.engine.document import Context, document, target
 from pyvelo.engine.json import (
@@ -25,7 +28,7 @@ from pyvelo.engine.json import (
 )
 from pyvelo.engine.normalize import new_item_id_field
 from pyvelo.engine.paths import AtStep, FieldStep, Path
-from pyvelo.engine.places import Scope
+from pyvelo.engine.places import Layer, Scope, root_place
 from pyvelo.engine.records import DocumentError
 from pyvelo.engine.schema import (
     MODULE_ROOTS,
@@ -41,12 +44,23 @@ from pyvelo.engine.schema import (
     schema_of,
 )
 
+from . import strategies
+from .conform import find_at
 from .document_support import EDGE_FW, EDGE_QOS, FIREWALL, qos
+from .ds_typical import (
+    allowed_addressing,
+    ds_typical,
+    typical_document,
+    ui_shaped,
+)
 from .generate import generate, text
-from .mutate import MUTATIONS, edit
+from .mutate import MUTATIONS, disable_lag, drop_optional, edit, fixed_lists
 from .strategies import (
     LAW_MODULES,
     PROPERTY_SETTINGS,
+    _item_operation,  # pyright: ignore[reportPrivateUsage]
+    _paired_profile,  # pyright: ignore[reportPrivateUsage]
+    _sites,  # pyright: ignore[reportPrivateUsage]
     completed,
     conforms,
     documents,
@@ -55,6 +69,8 @@ from .strategies import (
     edited,
     expected_refusal,
     opaque_json,
+    paired_profiles,
+    patches,
     reachable,
     values,
 )
@@ -601,6 +617,226 @@ def test_generated_and_edited_ospf_areas_hold_at_most_one_id() -> None:
     assert drawn > 50
 
 
+def _routed_lists(value: Json) -> list[tuple[list[dict[str, Any]], bool]]:
+    if not is_dict(value):
+        return []
+    models: Any = value.get("models")
+    held = [
+        (value.get("routedInterfaces"), True),
+        *(
+            (b.get("routedInterfaces"), False)
+            for b in (models if is_dict(models) else {}).values()
+            if is_dict(b)
+        ),
+    ]
+    return [
+        ([r for r in rows if is_dict(r)], top) for rows, top in held if is_list(rows)
+    ]
+
+
+def _type_of(row: dict[str, Any]) -> object:
+    held = row.get("addressing")
+    return held.get("type", "DHCP") if is_dict(held) else "DHCP"
+
+
+def _kind(name: object) -> str:
+    return str(name).rstrip("0123456789")
+
+
+def _members(rows: list[dict[str, Any]]) -> list[object]:
+    return [
+        m.get("name")
+        for r in rows
+        if _kind(r.get("name")) == "LAG"
+        for m in r.get("slaveInterfaces") or []
+        if is_dict(m)
+    ]
+
+
+def _ui_shapes_held(value: Json, seed: int) -> int:
+    checked = 0
+    for rows, top in _routed_lists(value):
+        by_name = {r.get("name"): r for r in rows}
+        for row in rows:
+            name = str(row.get("name"))
+            checked += 1
+            assert _type_of(row) in allowed_addressing(name), seed
+            for sub in row.get("subinterfaces") or []:
+                assert _type_of(sub) in allowed_addressing(
+                    name, sub.get("subinterfaceType")
+                ), seed
+            if _kind(name) == "LAG" and row.get("disabled") is True:
+                assert not row.get("slaveInterfaces"), seed
+        named = _members(rows)
+        assert len(named) == len(set(named)), seed
+        for member in named:
+            row = by_name.get(member)
+            assert row is not None, seed
+            assert _kind(member) in ("GE", "SFP"), seed
+            assert row.get("disabled") is not True, seed
+            assert row.get("slave") is True, seed
+            assert not top or row.get("override") is True, seed
+            assert _type_of(row) == "DHCP", seed
+            assert not row.get("subinterfaces"), seed
+            checked += 1
+        for row in rows:
+            assert row.get("slave") is not True or row.get("name") in named, seed
+    lan: Any = value.get("lan") if is_dict(value) else None
+    wired: Any = (lan.get("interfaces") if is_dict(lan) else None) or []
+    for row in wired:
+        assert row.get("override") is True, seed
+    return checked
+
+
+def _shaped_draw(source: str, rng: random.Random) -> Json:
+    if source == "typical":
+        return ds_typical(rng, "edge", rng.choice(sorted(FAMILIES)), 2)
+    return ui_shaped(DEVICE, generate(DEVICE, rng, extras=True), "edge")
+
+
+@pytest.mark.parametrize("source", ["raw", "typical"])
+def test_generated_and_edited_interfaces_keep_ui_shapes(source: str) -> None:
+    checked = 0
+    for seed in range(300):
+        rng = random.Random(seed)
+        doc = _shaped_draw(source, rng)
+        for _ in range(4):
+            checked += _ui_shapes_held(doc, seed)
+            doc = edit(DEVICE, doc, rng)
+        checked += _ui_shapes_held(doc, seed)
+    assert checked > 1000
+
+
+def _lag_members(value: Json) -> dict[tuple[int, object], tuple[bool, set[object]]]:
+    return {
+        (n, r.get("name")): (r.get("disabled") is True, set(_members([r])))
+        for n, (rows, _) in enumerate(_routed_lists(value))
+        for r in rows
+        if _kind(r.get("name")) == "LAG"
+    }
+
+
+def _membership_changes(before: Json, after: Json) -> set[str]:
+    found: set[str] = set()
+    now = _lag_members(after)
+    for key, (disabled, members) in _lag_members(before).items():
+        if not members or disabled:
+            continue
+        if key not in now:
+            found.add("deleted")
+            continue
+        off, held = now[key]
+        if off:
+            found.add("disabled")
+        elif members - held:
+            found.add("dropped")
+    for key, (_, held) in now.items():
+        if held - _lag_members(before).get(key, (False, set[object]()))[1]:
+            found.add("added")
+    return found
+
+
+def test_edits_add_drop_disable_and_delete_lag_members() -> None:
+    changes: Counter[str] = Counter()
+    for seed in range(300):
+        rng = random.Random(seed)
+        doc = _shaped_draw("typical", rng)
+        for _ in range(4):
+            after = edit(DEVICE, doc, rng)
+            changes.update(_membership_changes(doc, after))
+            _ = _ui_shapes_held(after, seed)
+            doc = after
+    assert set(changes) == {"added", "dropped", "disabled", "deleted"}, changes
+
+
+def test_disabling_a_populated_lag_empties_it_and_frees_its_members() -> None:
+    disabled = 0
+    for seed in range(300):
+        rng = random.Random(seed)
+        doc: Json = _shaped_draw("typical", rng)
+        for _ in range(4):
+            before = _lag_members(doc)
+            after = disable_lag(DEVICE, doc, rng)
+            if isinstance(after, Absent):
+                break
+            members = {m for (_, held) in before.values() for m in held}
+            _ = _ui_shapes_held(after, seed)
+            changed = _lag_members(after)
+            assert any(
+                before[k][1] and changed[k][0] and not changed[k][1]
+                for k in before
+                if k in changed
+            ), seed
+            freed = members - {m for _, held in changed.values() for m in held}
+            rows = {r.get("name"): r for rows, _ in _routed_lists(after) for r in rows}
+            for name in freed:
+                assert rows[name].get("slave") is not True, seed
+            disabled += 1
+            doc = after
+    assert disabled > 20
+
+
+def _nulls_at(value: Json, key: str) -> Iterator[bool]:
+    if is_dict(value):
+        for k, v in value.items():
+            if k == key:
+                yield v is None
+            yield from _nulls_at(v, key)
+    elif is_list(value):
+        for v in value:
+            yield from _nulls_at(v, key)
+
+
+def test_generated_never_null_fields_are_never_null() -> None:
+    seen = {"rule": 0, "network": 0, "cidr": 0, "ipsec": 0}
+    for seed in range(300):
+        rng = random.Random(seed)
+        fw = generate(FIREWALL, rng)
+        dev = generate(DEVICE, rng)
+        for _ in range(3):
+            services = fw.get("services") if is_dict(fw) else None
+            for service in services.values() if is_dict(services) else []:
+                if is_dict(service) and "ruleLogicalId" in service:
+                    seen["rule"] += 1
+                    assert service["ruleLogicalId"] is not None, seed
+            lan = dev.get("lan") if is_dict(dev) else None
+            nets = lan.get("networks") if is_dict(lan) else None
+            for net in nets if is_list(nets) else []:
+                if is_dict(net) and "description" in net:
+                    seen["network"] += 1
+                    assert net["description"] is not None, seed
+            mgmt = lan.get("management") if is_dict(lan) else None
+            if is_dict(mgmt) and "cidrIp" in mgmt:
+                seen["cidr"] += 1
+                assert mgmt["cidrIp"] is not None, seed
+            held = list(_nulls_at(dev, "ipsecDetail"))
+            assert not any(held), seed
+            seen["ipsec"] += len(held)
+            fw = edit(FIREWALL, fw, rng)
+            dev = edit(DEVICE, dev, rng)
+    assert min(seen["rule"], seen["network"], seen["cidr"]) > 50, seen
+    assert seen["ipsec"] > 0, seen
+
+
+_DNS_SLOTS = ("primaryProvider", "backupProvider", "privateProviders")
+
+
+@pytest.mark.parametrize("layer", ["edge", "profile"])
+def test_drawn_dns_providers_are_the_ui_stubs(layer: Layer) -> None:
+    checked = 0
+    for seed in range(200):
+        value = drawn(DEVICE, random.Random(seed), layer=layer)
+        held = value.get("segments") if is_dict(value) else None
+        for entry in held if is_list(held) else []:
+            dns = entry.get("dns") if is_dict(entry) else None
+            if not is_dict(dns):
+                continue
+            for slot in _DNS_SLOTS:
+                assert dns.get(slot) == {"ref": f"deviceSettings:dns:{slot}"}, seed
+            checked += 1
+    assert checked > 50
+
+
 def _sfp1(**fields: Json) -> Json:
     interface: dict[str, Json] = {"name": "SFP1", "segmentId": 1, "l2": {}, **fields}
     return {"models": {"edge710": {"routedInterfaces": [interface]}}}
@@ -673,3 +909,268 @@ def test_a_reachable_edit_leaves_a_field_declared_deprecated_as_stored() -> None
     s = _route_cfg({})
     drawn = _route_cfg({"backhaulEdgesAutoSelection": True})
     assert reachable(QOS, s, drawn, EDGE_QOS) == s
+
+
+def _segment_ids(value: Json) -> set[object]:
+    held = value.get("segments") if is_dict(value) else None
+    return {
+        cast("object", segment.get("segmentId"))
+        for entry in (held if is_list(held) else [])
+        if is_dict(entry) and is_dict(segment := entry.get("segment"))
+    }
+
+
+def _routed_names(value: Json) -> set[object]:
+    held = value.get("routedInterfaces") if is_dict(value) else None
+    return {
+        cast("object", r.get("name"))
+        for r in (held if is_list(held) else [])
+        if is_dict(r)
+    }
+
+
+def test_an_edge_drawn_from_a_profile_holds_its_segments_and_interfaces() -> None:
+    checked = 0
+    for seed in range(200):
+        rng = random.Random(seed)
+        family = rng.choice(sorted(FAMILIES))
+        profile = ds_typical(rng, "profile", family, rng.randrange(0, 3), ui_share=0.5)
+        edge = typical_document(DEVICE, rng, "edge", 0.5, profile)
+        if edge is None:
+            continue
+        assert is_dict(profile)
+        assert _segment_ids(edge) <= _segment_ids(profile), seed
+        models: Any = profile["models"]
+        blocks = [b for key, b in models.items() if key in FAMILIES]
+        assert any(_routed_names(edge) <= _routed_names(b) for b in blocks), seed
+        checked += 1
+    assert checked > 100
+
+
+def test_an_edge_drawn_from_a_raw_profile_does_not_raise() -> None:
+    for seed in range(100):
+        rng = random.Random(seed)
+        profile = ui_shaped(DEVICE, generate(DEVICE, rng, extras=True), "profile")
+        _ = typical_document(DEVICE, rng, "edge", 0.5, profile)
+        _ = drawn(DEVICE, rng, layer="edge", profile=profile)
+
+
+@settings(max_examples=300, deadline=None)
+@given(data=st.data())
+def test_every_edge_drawn_from_a_paired_profile_holds_its_segments(
+    data: st.DataObject,
+) -> None:
+    profile = data.draw(paired_profiles(DEVICE))
+    edge = data.draw(documents(DEVICE, "edge", profile=profile))
+    assert _segment_ids(edge) <= _segment_ids(profile)
+
+
+def test_drawn_edge_ntp_copies_are_a_pair() -> None:
+    seen = {"pair": 0, "none": 0}
+    for seed in range(300):
+        rng = random.Random(seed)
+        profile = _paired_profile(DEVICE, rng) if seed % 2 else ABSENT
+        edge = drawn(DEVICE, rng, layer="edge", profile=profile)
+        for _ in range(5):
+            assert is_dict(edge)
+            assert ("ntp" in edge) == ("ntpServer" in edge), seed
+            seen["pair" if "ntp" in edge else "none"] += 1
+            edge = edit(DEVICE, edge, rng)
+    assert min(seen.values()) > 50
+
+
+def test_a_drawn_profile_leaves_its_ntp_source_interface_auto() -> None:
+    sourced = 0
+    for seed in range(300):
+        rng = random.Random(seed)
+        profile = drawn(DEVICE, rng, layer="profile")
+        for _ in range(3):
+            assert is_dict(profile)
+            ntp = profile.get("ntp")
+            if is_dict(ntp) and "sourceInterface" in ntp:
+                assert ntp["sourceInterface"] in ("", None), seed
+                sourced += 1
+            profile = edit(DEVICE, profile, rng)
+    assert sourced > 10
+
+
+type _Frozen = dict[tuple[str, str], list[Json]]
+
+
+def _segment_keys(doc: Json) -> set[str]:
+    held = doc.get("segments") if is_dict(doc) else None
+    return {
+        json.dumps(entry.get("segment"), sort_keys=True)
+        for entry in (held if is_list(held) else [])
+        if is_dict(entry)
+    }
+
+
+def _fixed_parts(root: Object, doc: Json, *, editable: bool) -> _Frozen:
+    found: _Frozen = {}
+    for where, open_ in fixed_lists(root, doc).items():
+        items = find_at(doc, where)
+        entry = find_at(doc, where[:2])
+        if is_list(items) and is_dict(entry):
+            key = (json.dumps(entry.get("segment"), sort_keys=True), str(where[2:]))
+            found[key] = [
+                {k: v for k, v in item.items() if (k in open_) == editable}
+                for item in items
+                if is_dict(item)
+            ]
+    return found
+
+
+def _frozen_lists(root: Object, doc: Json) -> _Frozen:
+    return _fixed_parts(root, doc, editable=False)
+
+
+def _unchanged(root: Object, before: Json, after: Json) -> bool:
+    kept = _segment_keys(after)
+    now = _frozen_lists(root, after)
+    return all(
+        now.get(key) == items
+        for key, items in _frozen_lists(root, before).items()
+        if key[0] in kept
+    )
+
+
+def _fixed_stored(source: str, seed: int) -> tuple[Object, Scope, Json]:
+    rng = random.Random(seed)
+    if source == "qos":
+        return QOS, EDGE_QOS, generate(QOS, rng, extras=True)
+    return DEVICE, Scope("edge", "deviceSettings"), _shaped_draw("typical", rng)
+
+
+@pytest.mark.parametrize("source", ["qos", "device"])
+def test_edits_never_add_move_or_replace_a_fixed_list_item(source: str) -> None:
+    checked = 0
+    for seed in range(300):
+        root, _, stored = _fixed_stored(source, seed)
+        checked += len(_frozen_lists(root, stored))
+        assert all(fixed_lists(root, stored).values()), seed
+        after = edit(root, stored, random.Random(seed))
+        assert _unchanged(root, stored, after), seed
+    assert checked > 0
+
+
+_EDITABLE: dict[str, set[str]] = {
+    "qos": {"action"},
+    "device": {"cost", "preferred", "advertise"},
+}
+
+
+@pytest.mark.parametrize("source", ["qos", "device"])
+def test_edits_change_the_editable_fields_of_a_fixed_list_item(source: str) -> None:
+    changed: set[str] = set()
+    for seed in range(300):
+        root, _, stored = _fixed_stored(source, seed)
+        after = edit(root, stored, random.Random(seed))
+        assert _unchanged(root, stored, after), seed
+        now = _fixed_parts(root, after, editable=True)
+        for key, items in _fixed_parts(root, stored, editable=True).items():
+            if key in now and len(now[key]) == len(items):
+                for old, new in zip(items, now[key], strict=True):
+                    assert is_dict(old)
+                    assert is_dict(new)
+                    changed |= {
+                        k for k in old.keys() | new.keys() if old.get(k) != new.get(k)
+                    }
+    assert changed
+    assert changed <= _EDITABLE[source]
+
+
+def test_drops_never_take_the_section_that_holds_a_fixed_list() -> None:
+    root, _, stored = _fixed_stored("device", 155)
+    assert _frozen_lists(root, stored)
+    for seed in range(200):
+        dropped = drop_optional(root, stored, random.Random(seed))
+        if is_dict(dropped):
+            assert _unchanged(root, stored, dropped), seed
+            for entry in cast("list[Json]", dropped["segments"]):
+                assert is_dict(entry)
+                assert "routes" in entry, seed
+
+
+def test_item_operations_never_replace_an_item_that_holds_a_fixed_list(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(strategies, "event", lambda _: None)
+    root, scope, stored = _fixed_stored("qos", 268)
+    found: list[Any] = []
+    _sites(root_place(root), stored, scope, (), found)
+    site = next(site for site in found if site[0] == ("segments",))
+    assert site[2]
+    ops: set[str] = set()
+    for seed in range(200):
+        doc = _item_operation({}, site, scope, random.Random(seed), 0)
+        held = doc.get("segments", {}) if is_dict(doc) else {}
+        assert is_dict(held)
+        ops |= {
+            str(body.get("_op", "position" if "_position" in body else "add"))
+            for body in held.values()
+            if is_dict(body)
+        }
+    assert ops == {"delete", "add", "position"}
+
+
+@pytest.mark.parametrize("source", ["qos", "device"])
+def test_patches_never_add_move_or_replace_a_fixed_list_item(source: str) -> None:
+    @settings(max_examples=300, deadline=None)
+    @given(data=st.data(), seed=st.integers(0, 299))
+    def run(data: st.DataObject, seed: int) -> None:
+        root, scope, stored = _fixed_stored(source, seed)
+        patch = data.draw(patches(root, stored, scope))
+        try:
+            after = target(root, patch, stored, ctx=Context(scope))
+        except DocumentError:
+            reject()
+        assert _unchanged(root, stored, after)
+
+    run()
+
+
+def _qos_profile(seed: int) -> tuple[Object, Scope, Json]:
+    root = schema_of(MODULE_ROOTS["QOS"][Profile])  # pyright: ignore[reportIndexIssue]
+    return (
+        root,
+        Scope("profile", "QOS"),
+        generate(root, random.Random(seed), extras=True),
+    )
+
+
+@pytest.mark.parametrize(
+    ("source", "wire", "open_"),
+    [
+        ("qos", "defaults", {"action"}),
+        ("device", "nsd", {"cost", "preferred", "advertise"}),
+    ],
+)
+def test_patch_sites_reach_a_fixed_lists_editable_fields_but_not_the_list(
+    source: str, wire: str, open_: set[str]
+) -> None:
+    seen = 0
+    reached: set[str] = set()
+    listed: set[str] = set()
+    for seed in range(300):
+        root, scope, stored = (
+            _qos_profile(seed) if source == "qos" else _fixed_stored(source, seed)
+        )
+        seen += len(fixed_lists(root, stored))
+        found: list[Any] = []
+        _sites(root_place(root), stored, scope, (), found)
+        for at, _, _ in found:
+            if wire in at:
+                reached.add(at[at.index(wire) + 2])
+            if at[-1] == wire:
+                listed.add(wire)
+    assert seen > 0
+    assert reached <= open_
+    assert not listed
+
+
+def test_patch_sites_on_an_unfixed_keyed_list_still_offer_item_operations() -> None:
+    root, scope, stored = _qos_profile(5)
+    found: list[Any] = []
+    _sites(root_place(root), stored, scope, (), found)
+    assert any(at[-1] == "segments" for at, _, _ in found)

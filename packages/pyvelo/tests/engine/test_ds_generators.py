@@ -1,5 +1,6 @@
 import random
-from typing import Final, override
+import re
+from typing import Any, Final, cast, override
 from uuid import UUID
 
 import pytest
@@ -16,6 +17,7 @@ from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from pyvelo.engine.validate import violations
 
 from .ds_typical import (
+    allowed_addressing,
     device_settings_cases,
     ds_typical,
     inactive_places,
@@ -253,3 +255,121 @@ def test_drawn_interfaces_run_bfd_only_on_the_global_segment() -> None:
             ospf = row.get("ospf")
             if is_dict(ospf) and ospf.get("enableBfd") is True:
                 assert row.get("segmentId", -1) in (0, -1), seed
+
+
+def _loopback_names(value: Json) -> list[str]:
+    if is_dict(value):
+        return [n for v in value.values() for n in _loopback_names(v)]
+    if is_list(value):
+        return [n for v in value for n in _loopback_names(v)]
+    return [value] if isinstance(value, str) and re.fullmatch(r"LO\d+", value) else []
+
+
+def test_a_drawn_profile_names_no_loopback() -> None:
+    for seed, value in _drawn("profile"):
+        assert _loopback_names(value) == [], seed
+
+
+type Row = dict[str, Any]
+
+
+def _drawn(layer: Layer) -> list[tuple[int, Row]]:
+    found: list[tuple[int, Row]] = []
+    for seed in range(300):
+        rng = random.Random(seed)
+        value = ds_typical(rng, layer, rng.choice(sorted(FAMILIES)), 2)
+        found.append((seed, cast("Row", value)))
+    return found
+
+
+def _routed(value: Row) -> list[Row]:
+    found: list[Row] = list(value.get("routedInterfaces", []))
+    for block in value.get("models", {}).values():
+        found.extend(block.get("routedInterfaces", []))
+    return found
+
+
+def _kind(name: str) -> str:
+    return name.rstrip("0123456789")
+
+
+def _type_of(row: Row) -> str:
+    return (row.get("addressing") or {}).get("type", "DHCP")
+
+
+@pytest.mark.parametrize("layer", ["edge", "profile"])
+def test_drawn_addressing_is_one_the_interface_takes(layer: Layer) -> None:
+    checked = 0
+    for seed, value in _drawn(layer):
+        for row in _routed(value):
+            assert _type_of(row) in allowed_addressing(row["name"]), seed
+            checked += 1
+            for sub in row.get("subinterfaces", []):
+                kind = sub.get("subinterfaceType")
+                assert _type_of(sub) in allowed_addressing(row["name"], kind), seed
+                checked += 1
+    assert checked > 1000
+
+
+def _lags(value: Row) -> list[tuple[Row, dict[str, Row]]]:
+    rows = _routed(value)
+    by_name = {r["name"]: r for r in rows}
+    return [
+        (lag, by_name)
+        for lag in rows
+        if _kind(lag["name"]) == "LAG" and lag.get("slaveInterfaces")
+    ]
+
+
+def test_drawn_lag_members_are_enabled_ports_on_enabled_lags() -> None:
+    members = 0
+    for seed, value in _drawn("edge"):
+        for lag, by_name in _lags(value):
+            assert lag.get("disabled") is not True, seed
+            for member in lag["slaveInterfaces"]:
+                row = by_name[member["name"]]
+                assert _kind(row["name"]) in ("GE", "SFP"), seed
+                assert row.get("disabled") is not True, seed
+                members += 1
+    assert members > 20
+
+
+def test_drawn_lag_members_are_dhcp_slaves_without_subinterfaces() -> None:
+    members = 0
+    for seed, value in _drawn("edge"):
+        for lag, by_name in _lags(value):
+            for member in lag["slaveInterfaces"]:
+                row = by_name[member["name"]]
+                assert _type_of(row) == "DHCP", seed
+                assert not row.get("subinterfaces"), seed
+                assert row.get("slave") is True, seed
+                assert row.get("override") is True, seed
+                members += 1
+    assert members > 20
+
+
+@pytest.mark.parametrize("layer", ["edge", "profile"])
+def test_drawn_slave_rows_are_lag_members(layer: Layer) -> None:
+    slaves = 0
+    for seed, value in _drawn(layer):
+        rows = _routed(value)
+        named = {
+            m["name"]
+            for r in rows
+            if _kind(r["name"]) == "LAG"
+            for m in r.get("slaveInterfaces") or []
+        }
+        for row in rows:
+            if row.get("slave") is True:
+                assert row["name"] in named, seed
+                slaves += 1
+    assert slaves > 20 or layer == "profile"
+
+
+def test_drawn_edge_switched_rows_are_overridden() -> None:
+    checked = 0
+    for seed, value in _drawn("edge"):
+        for row in value.get("lan", {}).get("interfaces", []):
+            assert row.get("override") is True, seed
+            checked += 1
+    assert checked > 100

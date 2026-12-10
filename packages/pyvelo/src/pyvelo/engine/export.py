@@ -249,7 +249,7 @@ def inheriting_flags(
     key = layers.flag_key(here)
     if key is None or not layers.inherits_here(here, scope):
         return ()
-    if layers.runs_local(here, value):
+    if layers.is_local(here, value):
         return ()
     found = obj.by_key(key)
     return (key if found is None else found.attr,)
@@ -486,7 +486,7 @@ def _named_object(within: _Within, walk: _Walk, held: _Held) -> Json:
         layers.flag_key(here)
         if scope.layer == "profile"
         and here is not None
-        and layers.writes_by_presence(here)
+        and layers.inherit_removes(here)
         else None
     )
     flags = {f.wire for f in layers.flag_fields(node)} - {plain}
@@ -561,7 +561,7 @@ def _presence_flag(field: Field, held: Json, scope: Scope) -> Json:
     if (
         scope.layer != "edge"
         or key is None
-        or not layers.writes_by_presence(field)
+        or not layers.inherit_removes(field)
         or not is_dict(held)
         or key not in held
     ):

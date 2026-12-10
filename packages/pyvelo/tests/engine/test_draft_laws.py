@@ -9,15 +9,16 @@ from pyvelo.core.layers import Edge, Profile
 from pyvelo.engine.diff import Locator
 from pyvelo.engine.document import target
 from pyvelo.engine.draft import UnitKey
-from pyvelo.engine.json import Json
+from pyvelo.engine.json import ABSENT, Json
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
-from pyvelo.engine.places import Layer, Scope
+from pyvelo.engine.places import Layer, Scope, root_place
 from pyvelo.engine.records import Context
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from pyvelo.engine.views import items, segment_entry
 
 from .draft_scripts import (
     Op,
+    _sites,  # pyright: ignore[reportPrivateUsage]
     distinct_segment_ids,
     held_sites,
     run,
@@ -27,10 +28,9 @@ from .draft_scripts import (
 from .laws import judged
 from .strategies import (
     PROPERTY_SETTINGS,
-    documents,
+    paired_profiles,
     raw_and_edits,
     strip_extras,
-    strip_secrets,
 )
 from .test_draft_layers import c6_holds
 from .test_drafts import (
@@ -44,6 +44,7 @@ from .test_drafts import (
     profile_edit,
     rule,
 )
+from .test_strategies import _qos_profile  # pyright: ignore[reportPrivateUsage]
 
 _LAYERS: tuple[Layer, ...] = ("edge", "profile")
 PROFILE_QOS = UnitKey("QOS", "profile")
@@ -59,12 +60,12 @@ def test_c6_a_drafts_document_reads_back_to_its_edits(
 ) -> None:
     cls = MODULE_ROOTS[module][Edge if layer == "edge" else Profile]  # pyright: ignore[reportIndexIssue] (the QoS and firewall roots are generic over the layer)
     root, scope, key = schema_of(cls), Scope(layer, module), UnitKey(module, layer)
-    raw = distinct_segment_ids(data.draw(raw_and_edits(root, layer=layer))[0])
     profile = (
-        strip_secrets(root, strip_extras(data.draw(documents(root, "profile"))))
-        if layer == "edge"
-        else None
+        strip_extras(data.draw(paired_profiles(root))) if layer == "edge" else None
     )
+    paired = ABSENT if profile is None else profile
+    drawn = data.draw(raw_and_edits(root, layer=layer, profile=paired))
+    raw = distinct_segment_ids(drawn[0])
     d = run(root, raw, scope, data.draw(scripts(root, raw, scope)), profile)
     judged()
     c6_holds(d, key, root, raw, profile)
@@ -169,3 +170,54 @@ def test_a_field_under_a_replaced_object_is_drawn_where_the_value_holds_it(
     found = {k for k in ("set", "delete") if still_held(k, hostname, replaced)}
     assert found == drawn
     assert not still_held("set", Path((*hostname.steps, FieldStep("x"))), replaced)
+
+
+def _fixed_sites(wire: str, raw: Json, root: Any, scope: Scope) -> list[Path]:
+    return [
+        site.path
+        for site in _sites(root_place(root), raw, scope)
+        if wire in {s.wire for s in site.path.steps if isinstance(s, FieldStep)}
+    ]
+
+
+def _fixed_ops_valid(path: Path, wire: str, open_: set[str]) -> bool:
+    steps = path.steps
+    at = next(
+        i for i, s in enumerate(steps) if isinstance(s, FieldStep) and s.wire == wire
+    )
+    if len(steps) <= at + 2:
+        return False
+    after = steps[at + 2]
+    return isinstance(after, FieldStep) and after.wire in open_
+
+
+def test_draft_sites_on_a_fixed_list_are_only_its_editable_fields() -> None:
+    seen = 0
+    for seed in range(300):
+        root, scope, raw = _qos_profile(seed)
+        for path in _fixed_sites("defaults", raw, root, scope):
+            seen += 1
+            assert _fixed_ops_valid(path, "defaults", {"action"}), (seed, path)
+    assert seen > 0
+
+
+def test_draft_sites_on_an_unfixed_keyed_list_still_offer_list_operations() -> None:
+    kinds: set[str] = set()
+    for seed in range(50):
+        root, scope, raw = _qos_profile(seed)
+        kinds.update(site.kind for site in _sites(root_place(root), raw, scope))
+    assert {"append", "insert", "remove", "move_first"} <= kinds
+
+
+@PROPERTY_SETTINGS
+@given(data=st.data())
+def test_draft_scripts_never_touch_a_qos_default_beyond_its_action(
+    data: st.DataObject,
+) -> None:
+    root, scope = schema_of(MODULE_ROOTS["QOS"][Profile]), Scope("profile", "QOS")  # pyright: ignore[reportIndexIssue]
+    raw = distinct_segment_ids(data.draw(raw_and_edits(root, layer="profile"))[0])
+    for op in data.draw(scripts(root, raw, scope)):
+        if any(
+            isinstance(s, FieldStep) and s.wire == "defaults" for s in op.path.steps
+        ):
+            assert _fixed_ops_valid(op.path, "defaults", {"action"}), op.path

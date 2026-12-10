@@ -7,7 +7,7 @@ from uuid import UUID
 
 import pytest
 from document_selectors import document_path
-from hypothesis import assume, event, example, given, reject
+from hypothesis import assume, event, example, given, reject, settings
 from hypothesis import strategies as st
 from pyvelo.client.models.configuration.device_settings.segment import (
     BgpNeighbor,
@@ -83,6 +83,7 @@ from pyvelo.engine.stated import stated
 from pyvelo.engine.templates import left_out_template
 from pyvelo.engine.text import key_text
 from pyvelo.engine.validate import off_switches
+from ui_bases import ui_segment_entry
 
 from .document_support import PROFILE_QOS, QOS
 from .generate import Gen
@@ -96,6 +97,7 @@ from .strategies import (
     fields_at,
     fills_its_layer_defaults,
     follows_section_transition,
+    paired_profiles,
     patches,
     reachable_edits,
     strip_secrets,
@@ -125,7 +127,7 @@ def _context(
 ) -> Context:
     profile: Value = ABSENT
     if scope.layer == "edge" and (profiled or draw(st.booleans())):
-        profile = strip_secrets(root, draw(documents(root, "profile")))
+        profile = draw(paired_profiles(root))
         event("edge with a profile")
     return Context(scope, profile=profile, names=LOOKUP)
 
@@ -231,7 +233,7 @@ def _inheriting_selectors(root: Object, s: Json, scope: Scope) -> list[Path]:
             place.field is not None
             and layers.flag_key(place.field) is not None
             and layers.inherits_here(place.field, scope)
-            and not layers.runs_local(place.field, value)
+            and not layers.is_local(place.field, value)
         ):
             found.append(place.path)
         elif isinstance(node, Object) and layers.inherits_item(node, value):
@@ -1092,7 +1094,7 @@ def _orphan(place: Place, value: Json, profile: Value, scope: Scope) -> bool:
         and layers.inherits_here(named, scope)
         and layers.flag_key(named) is not None
     ):
-        return not layers.runs_local(named, value)
+        return not layers.is_local(named, value)
     chosen = variant(place, value)
     return (
         isinstance(place.path.steps[-1], ItemStep)
@@ -1508,10 +1510,24 @@ def cases_with_switches(draw: st.DrawFn) -> Case:
     module, layer = draw(st.sampled_from(_SWITCHED_SCOPES))
     root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
     ctx = draw(_context(root, scope))
-    s = strip_secrets(root, draw(documents(root, layer, profile=ctx.profile)))
+    s = _with_a_segment(
+        module,
+        layer,
+        strip_secrets(root, draw(documents(root, layer, profile=ctx.profile))),
+    )
     edited = draw(reachable_edits(root, s, scope))
     s2 = strip_secrets(root, completed(root, edited, scope, s))
-    return root, ctx, s, _with_stored_hubs(draw, s2)
+    return root, ctx, s, _with_stored_hubs(draw, _with_a_segment(module, layer, s2))
+
+
+_GLOBAL: dict[str, Json] = {"segmentId": 0, "name": "Global Segment", "type": "REGULAR"}
+
+
+def _with_a_segment(module: str, layer: Layer, stored: Json) -> Json:
+    if not is_dict(stored) or stored.get("segments"):
+        return stored
+    entry = ui_segment_entry(module, _GLOBAL, layer=layer)
+    return {**stored, "segments": [entry]}
 
 
 _STALE_HUB: Json = {
@@ -1523,7 +1539,10 @@ _STALE_HUB: Json = {
 
 def _with_stored_hubs(draw: st.DrawFn, stored: Json) -> Json:
     segments = stored.get("segments") if is_dict(stored) else None
-    if not is_list(segments) or not segments or draw(st.integers(0, 3)) == 0:
+    if not is_list(segments) or not segments:
+        return stored
+    held_vpn = any(is_dict(segment) and "vpn" in segment for segment in segments)
+    if held_vpn and draw(st.integers(0, 3)) == 0:
         return stored
     value = copy_json(stored)
     assert is_dict(value)
@@ -1628,3 +1647,11 @@ def test_c13_a_hub_list_under_its_off_flag_reads_empty(
     event(f"judged: {'complete' if complete else 'patch stating the switch'}")
     for path, obj, field in cleared:
         assert _holds_baseline(root, t, path, (obj, field), ctx.scope), path
+
+
+@settings(max_examples=40, derandomize=True, deadline=None, database=None)
+@given(cases_with_switches())
+def test_switch_cases_store_a_hub_section_to_switch(case: Case) -> None:
+    held = case[3].get("segments") if is_dict(case[3]) else None
+    segments = held if is_list(held) else []
+    assert any(is_dict(s) and "vpn" in s for s in segments)

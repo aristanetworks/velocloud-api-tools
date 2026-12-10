@@ -82,6 +82,14 @@ def with_baseline_markers(
     return out
 
 
+def _marker_baseline(obj: Object, named: Field, left: Value, scope: Scope) -> Value:
+    """Where a section's markers come from; a profile takes none from a default."""
+    if scope.layer != "edge":
+        return named.held_value(left) if is_dict(left) else ABSENT
+    found = baseline(obj, named, left, scope)
+    return found.value if found.kind == "value" else ABSENT
+
+
 def sections_with_baseline_markers(
     place: Place, value: dict[str, Json], scope: Scope, left: Value = ABSENT
 ) -> dict[str, Json]:
@@ -92,8 +100,7 @@ def sections_with_baseline_markers(
         key = named.held_key(out)
         if key is None:
             continue
-        found = baseline(obj, named, left, scope)
-        whole = found.value if found.kind == "value" else ABSENT
+        whole = _marker_baseline(obj, named, left, scope)
         there = field_place(place, named)
         out[key] = with_baseline_markers(there, out[key], scope, whole)
     return out

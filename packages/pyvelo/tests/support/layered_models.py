@@ -77,7 +77,7 @@ class Seg(Layered[L]):
     )
     mapping: Annotated[
         Inheritable[Flagged],
-        Layering("inheritable", Flag("override", presence_wins=True)),
+        Layering("inheritable", Flag("override")),
         Default(factory=Flagged),
     ] = Field(default=...)
     legacy: Unconverted[int | None] = kind_default(None)

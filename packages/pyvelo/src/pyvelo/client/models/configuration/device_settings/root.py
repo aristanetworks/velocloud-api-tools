@@ -31,6 +31,7 @@ from pyvelo.core.fields import (
 )
 from pyvelo.core.identity import SegmentIdentity
 from pyvelo.engine import annotations as rules
+from pyvelo.engine.checks import profile_ntp_source_auto
 from pyvelo.engine.json import Json
 
 from .common import (
@@ -185,6 +186,12 @@ class Ntp(VcoModel):
         str | MISSING,
         NoneIsMissing,
         rules.RefersTo("source_interface", none=("",)),
+        rules.Check(
+            "profile_ntp_source_auto",
+            profile_ntp_source_auto,
+            layer="profile",
+            refused_if_stated=True,
+        ),
     ] = MISSING
 
 

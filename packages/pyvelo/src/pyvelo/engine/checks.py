@@ -466,15 +466,72 @@ def _names(rows: list[dict[str, Json]]) -> list[str]:
     return [n for r in rows if isinstance(n := r.get("name"), str)]
 
 
+_PORT_KINDS: Final = ("GE", "SFP")
+_NOT_A_PORT_WHY: Final = (
+    "a LAG bundles Ethernet ports only, so the bundle runs without this member; "
+    "list GE or SFP ports"
+)
+_MEMBER_DISABLED_WHY: Final = (
+    "a disabled port carries no traffic, so the bundle runs short; "
+    "enable the port or drop it from the LAG"
+)
+_DISABLED_LAG_WHY: Final = (
+    "a disabled LAG keeps no members, and the listed ports stay out of service; "
+    "remove the members or enable the LAG"
+)
+_MEMBER_ADDRESSED_WHY: Final = (
+    "a LAG member carries the bundle's traffic and the VCO ignores its own "
+    "addressing and subinterfaces; address the LAG and add subinterfaces on the LAG"
+)
+
+
+def _member_addressed(row: dict[str, Json]) -> bool:
+    return _addressing_type(row.get("addressing")) != "DHCP" or bool(
+        _rows(row, "subinterfaces")
+    )
+
+
 def lag_members(holder: Json) -> Broken:
     rows = _rows(holder, "routedInterfaces")
-    ports = {n for n in _names(rows) if not _is_lag(n)}
+    ports = {
+        n: r for r in rows if not _is_lag(n := r.get("name")) and isinstance(n, str)
+    }
     found: list[tuple[str, Mapping[str, Json]]] = []
     seen: set[str] = set()
     for lag in (r for r in rows if _is_lag(r.get("name"))):
-        for name in _names(_rows(lag, "slaveInterfaces")):
-            if name not in ports:
-                found.append(("lag_member_not_a_port", {"name": name}))
+        members = _names(_rows(lag, "slaveInterfaces"))
+        if members and lag.get("disabled") is True:
+            found.append(
+                (
+                    "disabled_lag_has_members",
+                    {"lag": lag.get("name"), "why": _DISABLED_LAG_WHY},
+                )
+            )
+        for name in members:
+            kind = name.rstrip("0123456789")
+            if name not in ports or kind not in _PORT_KINDS:
+                data: dict[str, Json] = {
+                    "name": name,
+                    "kind": kind,
+                    "why": _NOT_A_PORT_WHY,
+                }
+                found.append(("lag_member_not_a_port", data))
+            elif lag.get("disabled") is not True:
+                row = ports[name]
+                if row.get("disabled") is True:
+                    named: dict[str, Json] = {
+                        "lag": lag.get("name"),
+                        "name": name,
+                        "why": _MEMBER_DISABLED_WHY,
+                    }
+                    found.append(("lag_member_disabled", named))
+            if name in ports and _member_addressed(ports[name]):
+                addressed: dict[str, Json] = {
+                    "lag": lag.get("name"),
+                    "name": name,
+                    "why": _MEMBER_ADDRESSED_WHY,
+                }
+                found.append(("lag_member_addressed", addressed))
             if name in seen:
                 found.append(("lag_member_twice", {"name": name}))
             seen.add(name)
@@ -960,3 +1017,82 @@ def bfd_outside_global_segment(row: Json) -> Broken:
     if row.get("segmentId", -1) in (0, -1):
         return ()
     return (("bfd_outside_global_segment", {"why": _BFD_WHY}),)
+
+
+_LAG_PPPOE_WHY: Final = (
+    "the VCO runs a LAG on DHCP or STATIC addressing only, so a PPPoE LAG never "
+    "comes up; address the LAG with DHCP or STATIC, or run PPPoE on a port outside "
+    "the LAG"
+)
+_SUBINTERFACE_PPPOE_WHY: Final = (
+    "the VCO addresses a subinterface by DHCP or STATIC only, so a PPPoE "
+    "subinterface never comes up; use DHCP or STATIC, or PPPoE on the parent "
+    "interface"
+)
+_SECONDARY_IP_WHY: Final = (
+    "a secondary IP adds a fixed address to its parent interface, so any other "
+    "addressing leaves the address unset; give it STATIC addressing with its address"
+)
+_CELL_WHY: Final = (
+    "the modem hands the cellular interface its address, so a stated address or "
+    "PPPoE never takes effect; leave the addressing DHCP"
+)
+
+
+_PROFILE_NTP_SOURCE_WHY: Final = (
+    "a profile's NTP source interface is always Auto, because the interfaces it could "
+    "name live on each edge; leave it Auto on the profile and set it on the edge"
+)
+
+
+def profile_ntp_source_auto(source: Json) -> Broken:
+    if source in ("", None):
+        return ()
+    why = _PROFILE_NTP_SOURCE_WHY
+    return (("profile_ntp_source_auto", {"value": source, "why": why}),)
+
+
+def _addressing_type(addressing: Json) -> Json:
+    return addressing.get("type", "DHCP") if is_dict(addressing) else "DHCP"
+
+
+def lag_addressing_pppoe(addressing: Json) -> Broken:
+    if _addressing_type(addressing) != "PPPOE":
+        return ()
+    return (("lag_addressing_pppoe", {"type": "PPPOE", "why": _LAG_PPPOE_WHY}),)
+
+
+def subinterface_addressing_pppoe(addressing: Json) -> Broken:
+    if _addressing_type(addressing) != "PPPOE":
+        return ()
+    why = _SUBINTERFACE_PPPOE_WHY
+    return (("subinterface_addressing_pppoe", {"type": "PPPOE", "why": why}),)
+
+
+def _secondary_ip_broken(row: Json) -> Broken:
+    if not is_dict(row) or not is_secondary_ip(row):
+        return ()
+    kind = _addressing_type(row.get("addressing"))
+    if kind == "STATIC":
+        return ()
+    data: dict[str, Json] = {
+        "subinterface": row.get("subinterfaceId"),
+        "type": kind,
+        "why": _SECONDARY_IP_WHY,
+    }
+    return (("secondary_ip_static_only", data),)
+
+
+def secondary_ip_static_only(row: Json) -> Broken:
+    return _secondary_ip_broken(row) if is_dict(row) and "addressing" in row else ()
+
+
+def secondary_ip_unaddressed(row: Json) -> Broken:
+    return _secondary_ip_broken(row) if is_dict(row) and "addressing" not in row else ()
+
+
+def cell_addressing_dhcp_only(addressing: Json) -> Broken:
+    kind = _addressing_type(addressing)
+    if kind == "DHCP":
+        return ()
+    return (("cell_addressing_dhcp_only", {"type": kind, "why": _CELL_WHY}),)

@@ -87,11 +87,9 @@ def test_a_stated_ha_node_serial_number_is_refused() -> None:
     assert raised.value.path.steps[-1] == FieldStep("serialNumber")
 
 
-@pytest.mark.parametrize(
-    "address", [None, "", "bad-address", "2001:db8::1", "192.0.2.1/32"]
-)
+@pytest.mark.parametrize("address", ["", "bad-address", "2001:db8::1", "192.0.2.1/32"])
 def test_an_explicit_invalid_edge_management_address_is_refused(
-    address: str | None,
+    address: str,
 ) -> None:
     stored: Json = {"lan": {"management": {"cidrIp": "192.0.2.1", "cidrPrefix": 32}}}
     found = _plan("edge", stored, {"lan": {"management": {"cidr_ip": address}}})
@@ -99,6 +97,16 @@ def test_an_explicit_invalid_edge_management_address_is_refused(
     (refused,) = refusals(found.findings)
     assert refused.path == Path((FieldStep("lan"), FieldStep("management")))
     assert "IPv4" in str(refused.data["why"])
+
+
+def test_a_null_edge_management_address_is_refused() -> None:
+    stored: Json = {"lan": {"management": {"cidrIp": "192.0.2.1", "cidrPrefix": 32}}}
+    found = _plan("edge", stored, {"lan": {"management": {"cidr_ip": None}}})
+    assert found.rounds == ()
+    (refused,) = refusals(found.findings)
+    assert refused.path == Path(
+        (FieldStep("lan"), FieldStep("management"), FieldStep("cidrIp"))
+    )
 
 
 def test_an_explicitly_restated_invalid_edge_management_address_is_refused() -> None:

@@ -1,3 +1,4 @@
+import itertools
 import uuid
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
@@ -38,6 +39,7 @@ from pyvelo.engine.schema import (
     schema_of,
     section_flag,
 )
+from pyvelo.engine.segment_ids import entry_segment
 from pyvelo.engine.segments import template_entry
 from pyvelo.engine.validate import Sets, provided
 from segment_helpers import firewall_entry, qos_entry
@@ -50,18 +52,247 @@ MODULE: Final = "deviceSettings"
 DS: Final = schema_of(MODULE_ROOTS[MODULE])
 LAYERS: Final[tuple[Layer, ...]] = ("edge", "profile")
 NSD_LISTS: Final = ("nsd", "nsdV6")
+DNS_SLOTS: Final = ("primaryProvider", "backupProvider", "privateProviders")
 EDITABLE: Final = ("cost", "preferred", "advertise")
 _GE: Final = ("routedInterfaces", "[]", "|RoutedInterfaceGe")
 EDGE_DIRECT: Final = "deviceSettings:edgeDirectNvs:provider"
 ZERO: Final = ("0.0.0.0", "32")
 _LAG: Final = ("routedInterfaces", "[]", "|RoutedInterfaceLag", "slaveInterfaces", "[]")
 SOURCES: Final = frozenset({"interface", "loopback", "source_interface"})
-STAND_IN: Final[Mapping[str, Json]] = {"loopback": "LO1", "source_interface": "LO1"}
 
 type Raw = dict[str, Any]
 type Steps = tuple[str | int, ...]
 
 EDGE_BASES: Final = ("edge6X0", "virtual", "edge7105g")
+
+
+def _kind(name: object) -> str:
+    return str(name).rstrip("0123456789")
+
+
+ADDRESSING: Final = ("DHCP", "STATIC", "PPPOE")
+
+
+def allowed_addressing(
+    name: str, subinterface_type: str | None = None
+) -> tuple[str, ...]:
+    if subinterface_type == "SECONDARY_IP":
+        return ("STATIC",)
+    if subinterface_type is not None:
+        return ("DHCP", "STATIC")
+    kind = _kind(name)
+    if kind == "LAG":
+        return ("DHCP", "STATIC")
+    return ("DHCP",) if kind == "CELL" else ADDRESSING
+
+
+PORT_KINDS: Final = ("GE", "SFP")
+
+
+def static_addressing(number: int) -> Raw:
+    return {
+        "type": "STATIC",
+        "cidrIp": f"10.{number // 250 % 250}.{number % 250}.2",
+        "cidrPrefix": 24,
+        "netmask": "255.255.255.0",
+        "gateway": None,
+    }
+
+
+def _members_kept(lag: Raw, rows: dict[object, Raw], held: set[object]) -> list[Json]:
+    kept: list[Json] = []
+    for member in lag["slaveInterfaces"]:
+        row = rows.get(member.get("name")) if is_dict(member) else None
+        if (
+            row is None
+            or row.get("disabled") is True
+            or _kind(row.get("name")) not in PORT_KINDS
+            or row.get("name") in held
+        ):
+            continue
+        kept.append(member)
+        held.add(row.get("name"))
+    return kept
+
+
+def shaped_lags(rows: list[Raw], *, override: bool) -> list[Raw]:
+    by_name: dict[object, Raw] = {r.get("name"): r for r in rows}
+    held: set[object] = set()
+    for lag in rows:
+        if _kind(lag.get("name")) != "LAG" or not is_list(lag.get("slaveInterfaces")):
+            continue
+        if lag.get("disabled") is True:
+            lag["slaveInterfaces"] = []
+            continue
+        lag["slaveInterfaces"] = _members_kept(lag, by_name, held)
+    for row in rows:
+        if row.get("name") not in held:
+            row.pop("slave", None)
+            continue
+        for key in ("addressing", "subinterfaces"):
+            row.pop(key, None)
+        row["slave"] = True
+        if override:
+            row["override"] = True
+    return rows
+
+
+def _addressed_as(row: Raw, allowed: tuple[str, ...], numbers: Iterator[int]) -> None:
+    if _addressing_of(row) in allowed:
+        return
+    if "DHCP" in allowed:
+        row.pop("addressing", None)
+    else:
+        row["addressing"] = static_addressing(next(numbers))
+
+
+def _dict_rows(rows: Json) -> list[Raw] | None:
+    return [r for r in rows if is_dict(r)] if is_list(rows) else None
+
+
+def _model_lists(value: Raw) -> list[list[Raw]]:
+    models = value.get("models")
+    held = [
+        _dict_rows(b.get("routedInterfaces"))
+        for b in (models if is_dict(models) else {}).values()
+        if is_dict(b)
+    ]
+    return [rows for rows in held if rows is not None]
+
+
+def _routed_lists(value: Raw) -> list[list[Raw]]:
+    top = _dict_rows(value.get("routedInterfaces"))
+    return [*([] if top is None else [top]), *_model_lists(value)]
+
+
+def populated_lags(value: Raw) -> list[Raw]:
+    return [
+        row
+        for rows in _routed_lists(value)
+        for row in rows
+        if _kind(row.get("name")) == "LAG"
+        and row.get("slaveInterfaces")
+        and row.get("disabled") is not True
+    ]
+
+
+def _addressing_of(row: Raw) -> object:
+    held = row.get("addressing")
+    return held.get("type", "DHCP") if is_dict(held) else "DHCP"
+
+
+def _addressing_breaks(row: Raw) -> int:
+    name = str(row.get("name"))
+    count = int(_addressing_of(row) not in allowed_addressing(name))
+    subs = row.get("subinterfaces")
+    for sub in (s for s in (subs if is_list(subs) else []) if is_dict(s)):
+        kind = sub.get("subinterfaceType")
+        allowed = allowed_addressing(name, kind if isinstance(kind, str) else None)
+        count += _addressing_of(sub) not in allowed
+    return count
+
+
+def addressing_breaks(value: Json) -> int:
+    if not is_dict(value):
+        return 0
+    return sum(
+        _addressing_breaks(r)
+        for rows in _routed_lists(cast("Raw", value))
+        for r in rows
+    )
+
+
+def free_ports(rows: list[Json]) -> list[str]:
+    held = cast("list[Raw]", [r for r in rows if is_dict(r)])
+    taken = {
+        name
+        for r in held
+        if _kind(r.get("name")) == "LAG"
+        for m in r.get("slaveInterfaces") or []
+        if is_dict(m) and isinstance(name := m.get("name"), str)
+    }
+    return [
+        name
+        for r in held
+        if isinstance(name := r.get("name"), str)
+        and _kind(name) in PORT_KINDS
+        and r.get("disabled") is not True
+        and name not in taken
+    ]
+
+
+def _wired_overridden(value: Raw) -> None:
+    lan = value.get("lan")
+    wired = lan.get("interfaces") if is_dict(lan) else None
+    for row in wired if is_list(wired) else []:
+        if is_dict(row):
+            row["override"] = True
+
+
+NTP_PAIR: Final[dict[str, Json]] = {
+    "ntp": {"enabled": False, "servers": []},
+    "ntpServer": {"enabled": False, "authentication": "NONE", "keys": []},
+}
+
+
+def ntp_paired(value: Json, was: Json = None, profile: Value = ABSENT) -> Json:
+    if not is_dict(value) or sum(key in value for key in NTP_PAIR) != 1:
+        return value
+    if is_dict(was) and any(key in was and key not in value for key in NTP_PAIR):
+        return {k: v for k, v in value.items() if k not in NTP_PAIR}
+    theirs = profile if is_dict(profile) else {}
+    return {
+        **value,
+        **{
+            key: copy_json(theirs.get(key, fallback))
+            for key, fallback in NTP_PAIR.items()
+            if key not in value
+        },
+    }
+
+
+def members_shaped(value: Json, was: Json = None) -> Json:
+    value = ntp_paired(value, was)
+    if not is_dict(value) or not (
+        "routedInterfaces" in value or "models" in value or "lan" in value
+    ):
+        return value
+    found = cast("Raw", copy_json(value))
+    top = _dict_rows(found.get("routedInterfaces"))
+    if top is not None:
+        shaped_lags(top, override=True)
+    for rows in _model_lists(found):
+        shaped_lags(rows, override=False)
+    _wired_overridden(found)
+    return found
+
+
+def ui_shaped(root: Object, value: Json, layer: Layer) -> Json:
+    if root.cls is not DS.cls or not is_dict(value):
+        return value
+    found = cast("Raw", copy_json(value))
+    numbers = itertools.count(1)
+    for rows in _routed_lists(found):
+        for row in rows:
+            name = str(row.get("name"))
+            _addressed_as(row, allowed_addressing(name), numbers)
+            subs = row.get("subinterfaces")
+            for sub in (s for s in (subs if is_list(subs) else []) if is_dict(s)):
+                kind = sub.get("subinterfaceType")
+                kind = kind if isinstance(kind, str) else None
+                _addressed_as(sub, allowed_addressing(name, kind), numbers)
+        shaped_lags(rows, override=layer == "edge")
+    if layer == "edge":
+        _wired_overridden(found)
+    else:
+        _ntp_source_auto(found)
+    return found
+
+
+def _ntp_source_auto(value: Raw) -> None:
+    ntp = value.get("ntp")
+    if is_dict(ntp) and ntp.get("sourceInterface") not in (None, ""):
+        ntp["sourceInterface"] = ""
 
 
 def ds_base(layer: Layer, family: str, rng: Chooser, share: float) -> Raw | None:
@@ -183,6 +414,39 @@ def _numbers(held: Json) -> list[Area]:
     ]
 
 
+def _planned(profile: Raw) -> bool:
+    segments = profile.get("segments")
+    lan = profile.get("lan")
+    networks = lan.get("networks", []) if is_dict(lan) else None
+    if not is_list(segments) or not is_list(networks):
+        return False
+    numbers = [entry_segment(e) for e in segments]
+    return (
+        0 in numbers
+        and None not in numbers
+        and len(set(numbers)) == len(numbers)
+        and all(
+            is_dict(n)
+            and type(n.get("vlanId")) is int
+            and n.get("segmentId", 0) in numbers
+            for n in networks
+        )
+    )
+
+
+def _block_names(profile: Raw, family: str) -> frozenset[object] | None:
+    models = profile.get("models")
+    block = models.get(block_key(family)) if is_dict(models) else None
+    if not is_dict(block):
+        return None
+    lan = block.get("lan")
+    rows = [
+        *(found if is_list(found := block.get("routedInterfaces")) else []),
+        *(found if is_dict(lan) and is_list(found := lan.get("interfaces")) else []),
+    ]
+    return frozenset(r.get("name") for r in rows if is_dict(r))
+
+
 def _plan_of(profile: Raw) -> _Plan:
     segments = cast("list[Raw]", profile["segments"])
     areas: dict[int, list[Area]] = {}
@@ -257,6 +521,7 @@ class _Build:
     family: str
     plan: _Plan
     base: Raw | None = None
+    named: frozenset[object] | None = None
     gen: Gen = field(init=False)
     serial: int = 0
     ids: set[str] = field(default_factory=set[str])
@@ -322,23 +587,60 @@ class _Build:
         return doc
 
     def lag_members(self, rows: list[Raw]) -> list[Raw]:
-        free = [r["name"] for r in rows if not str(r["name"]).startswith("LAG")]
+        held = {
+            m["name"]
+            for r in rows
+            if _kind(r["name"]) == "LAG"
+            for m in r.get("slaveInterfaces") or []
+        }
+        free = [
+            r
+            for r in rows
+            if _kind(r["name"]) in PORT_KINDS
+            and r.get("disabled") is not True
+            and r["name"] not in held
+        ]
         for row in rows:
-            if not str(row["name"]).startswith("LAG") or not chance(self.rng, 0.3):
+            if (
+                _kind(row["name"]) != "LAG"
+                or row.get("disabled") is True
+                or not chance(self.rng, 0.3)
+            ):
                 continue
             taken = _some(self.rng, free, 2)
-            free = [name for name in free if name not in taken]
-            row["slaveInterfaces"] = [{**self.fill(*_LAG), "name": n} for n in taken]
-        return rows
+            free = [r for r in free if r not in taken]
+            row["slaveInterfaces"] = [
+                {**self.fill(*_LAG), "name": r["name"]} for r in taken
+            ]
+            held.update(r["name"] for r in taken)
+        return shaped_lags(rows, override=True)
+
+    def addressed(self, row: Raw, allowed: tuple[str, ...]) -> Raw:
+        held = row.get("addressing")
+        kind = held.get("type", "DHCP") if is_dict(held) else "DHCP"
+        if kind in allowed and (allowed != ("STATIC",) or is_dict(held)):
+            return row
+        if self.rng.choice(allowed) == "DHCP":
+            row.pop("addressing", None)
+            return row
+        row["addressing"] = static_addressing(self.next())
+        return row
 
     def numbers(self) -> list[int]:
         return [cast("int", d["segmentId"]) for d in self.plan.segments]
 
+    def held_ports(self, mode: str) -> list[Port]:
+        return [
+            p
+            for p in ports(self.family)
+            if p.mode == mode and (self.named is None or p.name in self.named)
+        ]
+
     def routed_ports(self) -> list[Port]:
-        return [p for p in ports(self.family) if p.mode == "ROUTED"]
+        return self.held_ports("ROUTED")
 
     def switched_ports(self) -> list[Port]:
-        return [p for p in ports(self.family) if p.mode == "SWITCHED"]
+        return self.held_ports("SWITCHED")
 
     def block(self) -> Raw:
         wired = [self.port(p) for p in self.switched_ports()]
@@ -383,6 +685,8 @@ class _Build:
         else:
             held = self.fill("lan", "interfaces", "[]", "|LanWiredInterface")
         held.update({"name": port.name, "type": "wired"})
+        if self.layer == "edge":
+            held["override"] = True
         vlans = list(self.plan.vlans)
         if vlans and chance(self.rng, 0.6):
             held.update({"portMode": "access", "vlanIds": [self.rng.choice(vlans)]})
@@ -412,6 +716,10 @@ class _Build:
             if node.tag.read(found) == index:
                 held = found
                 break
+        for key in ("slave", "slaveInterfaces"):
+            if port.name not in self.rows:
+                held.pop(key, None)
+        self.addressed(held, allowed_addressing(port.name))
         number = self.rng.choice([-1, *self.numbers()])
         held["segmentId"] = number
         fields = node_fields(node, held)
@@ -445,6 +753,7 @@ class _Build:
         else:
             held["subinterfaceType"] = "SECONDARY_IP"
             held["segmentId"] = max(parent, 0)
+        self.addressed(held, allowed_addressing("", held["subinterfaceType"]))
         return _bfd_on_global(held)
 
     def loopbacks(self) -> Raw:
@@ -706,6 +1015,9 @@ def _typical_parts(value: Json) -> Json:
         provider = direct.get("provider") if is_dict(direct) else None
         if is_dict(provider):
             provider["ref"] = EDGE_DIRECT
+        dns = entry.get("dns") if is_dict(entry) else None
+        if is_dict(dns):
+            dns.update({slot: {"ref": f"{MODULE}:dns:{slot}"} for slot in DNS_SLOTS})
         css = entry.get("css") if is_dict(entry) else None
         if is_dict(css):
             css.pop("sites", None)
@@ -807,6 +1119,10 @@ def stored_sections(
 ) -> Json:
     if root.cls is not DS.cls or not is_dict(value):
         return value
+    if layer == "edge":
+        paired = ntp_paired(value, profile=profile)
+        assert is_dict(paired)
+        value = paired
     field = root.by_key("segments")
     assert field is not None
     rows = field.held_value(value)
@@ -841,14 +1157,14 @@ def ds_typical(  # noqa: PLR0913 (the draw and its two optional inputs)
         built = _typical_parts(
             _Build(rng, layer, family, _new_plan(rng, segments, base), base).document()
         )
-        members = Members({}, layer, 0.3, named=SOURCES, stand_in=STAND_IN)
+        members = Members({}, layer, 0.3, named=SOURCES)
         return stored_sections(DS, _sourced(rng, built, members, 0.3), layer)
     if not is_dict(profile):
         profile = ds_typical(rng, "profile", family, segments, ui_share=ui_share)
     assert is_dict(profile)
-    built = _typical_parts(
-        _Build(rng, layer, family, _plan_of(profile), base).document()
-    )
+    plan = _plan_of(profile) if _planned(profile) else _new_plan(rng, segments, base)
+    named = _block_names(profile, family)
+    built = _typical_parts(_Build(rng, layer, family, plan, base, named).document())
     built = stored_sections(DS, built, layer, profile)
     sets = _running(built, profile, family)
     members = Members(sets, layer, 0.3, spelling(built, profile), named=SOURCES)
@@ -932,17 +1248,42 @@ def kept_addresses(root: Object, s: Json, t: Json) -> Json:
     return t
 
 
+def _profile_families(profile: Value) -> list[str]:
+    models = profile.get("models") if is_dict(profile) else None
+    return sorted(key for key in models if key in FAMILIES) if is_dict(models) else []
+
+
 def typical_document(
-    root: Object, rng: Chooser, layer: Layer | None, ui_share: float = 0.0
+    root: Object,
+    rng: Chooser,
+    layer: Layer | None,
+    ui_share: float = 0.0,
+    profile: Value = ABSENT,
 ) -> Json | None:
-    if root.cls is not DS.cls or not chance(rng, TYPICAL):
+    if root.cls is not DS.cls:
         return None
-    chosen = rng.choice(LAYERS) if layer is None else layer
+    paired = layer == "edge" and is_dict(profile) and _planned(profile)
+    if not paired and not chance(rng, TYPICAL):
+        return None
+    return _typical(
+        rng, rng.choice(LAYERS) if layer is None else layer, ui_share, profile
+    )
+
+
+def typical_profile(root: Object, rng: Chooser, ui_share: float) -> Json | None:
+    if root.cls is not DS.cls:
+        return None
+    return _typical(rng, "profile", ui_share, ABSENT)
+
+
+def _typical(rng: Chooser, layer: Layer, ui_share: float, profile: Value) -> Json:
+    families = _profile_families(profile) if layer == "edge" else []
     return ds_typical(
         rng,
-        chosen,
-        rng.choice(sorted(FAMILIES)),
+        layer,
+        rng.choice(families or sorted(FAMILIES)),
         rng.randrange(0, 3),
+        profile=None if isinstance(profile, Absent) else profile,
         ui_share=ui_share,
     )
 

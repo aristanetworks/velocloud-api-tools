@@ -137,10 +137,13 @@ from .ds_typical import (
     stored_sections,
     typical_document,
     typical_parts,
+    typical_profile,
+    ui_shaped,
 )
 from .generate import generate, opaque
 from .mutate import MUTATIONS, edit
 from .rows import CHOICE_NAMES, leaf_steps, stated_in, with_value, without
+from .schema_support import editable_wires, fixed_list, holds_fixed_list
 
 __all__ = [
     "LAW_MODULES",
@@ -166,6 +169,7 @@ __all__ = [
     "key_scalars",
     "object_cases",
     "opaque_json",
+    "paired_profiles",
     "patches",
     "paths",
     "raw_and_edits",
@@ -392,17 +396,17 @@ def _drawn(
     layer: Layer | None = None,
     profile: Value = ABSENT,
 ) -> Json:
-    found = typical_document(root, rng, layer, 0.0 if layer is None else UI_SHARE)
+    share = 0.0 if layer is None else UI_SHARE
+    found = typical_document(root, rng, layer, share, profile)
     if found is None:
         found = base_module(root, rng, layer)
         if found is not None:
             return found
         raw = generate(root, rng, max_depth=max_depth, extras=True)
-        found = stored_sections(
-            root, typical_parts(root, raw), layer or "edge", profile
-        )
+        shaped = ui_shaped(root, typical_parts(root, raw), layer or "edge")
+        found = stored_sections(root, shaped, layer or "edge", profile)
     elif layer is not None:
-        found = stored_sections(root, found, layer, profile)
+        found = stored_sections(root, ui_shaped(root, found, layer), layer, profile)
     return own_layer(root, found, layer)
 
 
@@ -423,6 +427,20 @@ def documents(
 ) -> st.SearchStrategy[Json]:
     return st.randoms(use_true_random=False).map(
         lambda rng: drawn(root, rng, layer=layer, profile=profile)
+    )
+
+
+def _paired_profile(root: Object, rng: Chooser) -> Json:
+    found = typical_profile(root, rng, UI_SHARE)
+    if found is None:
+        return drawn(root, rng, layer="profile")
+    shaped = stored_sections(root, ui_shaped(root, found, "profile"), "profile")
+    return own_layer(root, shaped, "profile")
+
+
+def paired_profiles(root: Object) -> st.SearchStrategy[Json]:
+    return st.randoms(use_true_random=False).map(
+        lambda rng: strip_secrets(root, _paired_profile(root, rng))
     )
 
 
@@ -1167,12 +1185,30 @@ def _sites(
         for key, item in stored.items():
             _sites(entry_place(chosen, key), item, scope, (*at, key), out)
     elif isinstance(node, List) and isinstance(node.identity, Keyed):
-        items = stored if is_list(stored) else []
+        _list_sites(chosen, stored, scope, at, out)
+
+
+def _list_sites(
+    chosen: Place, stored: Json, scope: Scope, at: tuple[str, ...], out: list[_Site]
+) -> None:
+    items = stored if is_list(stored) else []
+    held = fixed_list(chosen.field)
+    open_ = editable_wires(chosen.field)
+    if not held:
         out.append((at, chosen, items))
-        for index, item in enumerate(items):
-            selector = selector_of(chosen, items, index, scope)
-            step = item_step(chosen, items, index, scope)
-            _sites(item_place(chosen, step), item, scope, (*at, selector), out)
+    for index, item in enumerate(items):
+        selector = selector_of(chosen, items, index, scope)
+        there = item_place(chosen, item_step(chosen, items, index, scope))
+        if not held:
+            _sites(there, item, scope, (*at, selector), out)
+            continue
+        body = place_variant(there, item)
+        if body is None or not isinstance(body.node, Object) or not is_dict(item):
+            continue
+        for key, child in object_children(body, item):
+            if child.field is not None and child.field.wire in open_:
+                inner = (*at, selector, child.field.attr)
+                _sites(child, item[key], scope, inner, out)
 
 
 def _usable(doc: Json, at: tuple[str, ...]) -> bool:
@@ -1219,7 +1255,14 @@ def _item_operation(
 ) -> Json:
     at, chosen, items = site
     here = _lookup(doc, at)
-    options = ["delete", "add", *(["position", "replace"] if items else [])]
+    node = chosen.node
+    whole = isinstance(node, List) and holds_fixed_list(node.item)
+    options = [
+        "delete",
+        "add",
+        *(["position"] if items else []),
+        *(["replace"] if items and not whole else []),
+    ]
     match rng.choice(options):
         case "delete":
             event("item operation: delete")
@@ -1638,12 +1681,36 @@ def _stating(rng: Chooser, scope: Scope, stored: Value) -> dict[str, Json]:
     return body
 
 
+def _profile_segments(stored: Json, profile: Value) -> Json:
+    held = profile.get("segments") if is_dict(profile) else None
+    if not is_dict(stored) or not is_list(held):
+        return stored
+    entries = cast("list[dict[str, Any]]", stored["segments"])
+    taken = {entry_segment(e) for e in entries}
+    names = {e["segment"].get("name") for e in entries}
+    for entry in held:
+        segment = entry.get("segment") if is_dict(entry) else None
+        number = entry_segment(entry)
+        if not is_dict(segment) or number is None or number in taken:
+            continue
+        if segment.get("name") in names:
+            continue
+        taken.add(number)
+        names.add(segment.get("name"))
+        entries.append(ui_segment_entry("QOS", segment, layer="edge"))
+    return stored
+
+
 @st.composite
-def choice_documents(draw: st.DrawFn, count: int) -> DocumentCase:
+def choice_documents(
+    draw: st.DrawFn, count: int, profile: Value = ABSENT
+) -> DocumentCase:
     rng = draw(st.randoms(use_true_random=False))
     scope = rng.choice((EDGE_QOS, PROFILE_QOS))
     rules = [_stored_rule(f"Stored {i}", rng) for i in range(rng.randrange(1, 3))]
     stored = qos(*rules)
+    if scope.layer == "edge":
+        stored = _profile_segments(stored, profile)
     documents_: list[Json] = []
     added = False
     for number in range(count):

@@ -642,7 +642,7 @@ def _under_a_selector_neither_side_runs_local(
             value_at(root, t, above, scope=scope),
             value_at(root, read, above, scope=scope),
         )
-        if not any(layers.runs_local(field, side) for side in sides):
+        if not any(layers.is_local(field, side) for side in sides):
             return True
     return False
 

@@ -114,6 +114,17 @@ def _global(raw: Raw) -> Raw:
     return raw["segments"][0]
 
 
+_SECONDARY_ADDRESS: Final = {
+    "type": "STATIC",
+    "cidrIp": "10.88.0.2",
+    "cidrPrefix": 24,
+    "netmask": "255.255.255.0",
+    "gateway": None,
+}
+_PPPOE: Final = {"type": "PPPOE", "username": "user", "password": "secret"}
+_CELL_BLOCK: Final = ("models", "edge7105g", "routedInterfaces")
+
+
 def _edge(
     *,
     sections: Raw | None = None,
@@ -134,6 +145,7 @@ def _edge(
             "segmentId": interface_segment(ge3),
             "subinterfaceType": "SECONDARY_IP",
             "vlanId": 57,
+            "addressing": _SECONDARY_ADDRESS,
         }
     ]
     for lag, names in (slaves or {}).items():
@@ -197,6 +209,27 @@ def _collector(section: str, index: int, value: str) -> Callable[[Raw], None]:
 
 def _wired(name: str) -> Raw:
     return {"name": name, "type": "wired", "portMode": "trunk", "vlanIds": []}
+
+
+def _member_row(name: str) -> Callable[[Raw], None]:
+    def edit(raw: Raw) -> None:
+        raw["routedInterfaces"].append({**_row(raw, "GE6", *_NAME), "name": name})
+        _row(raw, "LAG1", *_NAME)["slaveInterfaces"] = [{"name": name}]
+
+    return edit
+
+
+def _edit_sub(
+    name: str, number: int, *, drop: str | None = None, **fields: Any
+) -> Callable[[Raw], None]:
+    def edit(raw: Raw) -> None:
+        rows = _row(raw, name, "routedInterfaces")["subinterfaces"]
+        sub = next(s for s in rows if s["subinterfaceId"] == number)
+        sub.update(fields)
+        if drop is not None:
+            del sub[drop]
+
+    return edit
 
 
 def _append(item: Raw, *steps: str) -> Callable[[Raw], None]:
@@ -552,6 +585,112 @@ RULES: Final = (
         "lag_member_not_a_port",
     ),
     RuleCase(
+        "lag_member_is_cell1",
+        _edge(slaves={"LAG1": ["GE5"]}),
+        _member_row("CELL1"),
+        "routedInterfaces",
+        "lag_member_not_a_port",
+    ),
+    RuleCase(
+        "lag_member_is_usb1",
+        _edge(slaves={"LAG1": ["GE5"]}),
+        _member_row("USB1"),
+        "routedInterfaces",
+        "lag_member_not_a_port",
+    ),
+    RuleCase(
+        "lag_member_is_internet1",
+        _edge(slaves={"LAG1": ["GE5"]}),
+        _member_row("INTERNET1"),
+        "routedInterfaces",
+        "lag_member_not_a_port",
+    ),
+    RuleCase(
+        "lag_member_disabled",
+        _edge(slaves={"LAG1": ["GE5"]}),
+        _edit_row("GE5", *_NAME, disabled=True),
+        "routedInterfaces",
+        "lag_member_disabled",
+    ),
+    RuleCase(
+        "disabled_lag_with_members",
+        _edge(slaves={"LAG1": ["GE5"]}),
+        _edit_row("LAG1", *_NAME, disabled=True),
+        "routedInterfaces",
+        "disabled_lag_has_members",
+    ),
+    RuleCase(
+        "lag_member_addressed_statically",
+        _edge(slaves={"LAG1": ["GE5"]}),
+        _edit_row("GE5", *_NAME, addressing=dict(_SECONDARY_ADDRESS)),
+        "routedInterfaces",
+        "lag_member_addressed",
+    ),
+    RuleCase(
+        "lag_member_with_subinterface",
+        _edge(slaves={"LAG1": ["GE5"]}),
+        _edit_row(
+            "GE5",
+            *_NAME,
+            subinterfaces=[
+                {
+                    "subinterfaceId": 1,
+                    "segmentId": 0,
+                    "subinterfaceType": "SECONDARY_IP",
+                    "addressing": dict(_SECONDARY_ADDRESS),
+                }
+            ],
+        ),
+        "routedInterfaces",
+        "lag_member_addressed",
+    ),
+    RuleCase(
+        "lag_addressed_by_pppoe",
+        _edge(),
+        _edit_row("LAG1", *_NAME, addressing=_PPPOE),
+        "routedInterfaces[LAG1].addressing",
+        "lag_addressing_pppoe",
+    ),
+    RuleCase(
+        "subinterface_addressed_by_pppoe",
+        _edge(),
+        _edit_sub("GE4", 1, addressing=_PPPOE),
+        "routedInterfaces[GE4].subinterfaces[1].addressing",
+        "subinterface_addressing_pppoe",
+    ),
+    RuleCase(
+        "secondary_ip_addressed_by_dhcp",
+        _edge(),
+        _edit_sub("GE3", 10, addressing={"type": "DHCP"}),
+        "routedInterfaces[GE3].subinterfaces[10].addressing",
+        "secondary_ip_static_only",
+    ),
+    RuleCase(
+        "secondary_ip_without_addressing",
+        _edge(),
+        _edit_sub("GE3", 10, drop="addressing"),
+        "routedInterfaces[GE3].subinterfaces[10].subinterfaceType",
+        "secondary_ip_static_only",
+    ),
+    RuleCase(
+        "cell_addressed_statically",
+        _profile(),
+        _edit_row("CELL1", *_CELL_BLOCK, addressing=dict(_SECONDARY_ADDRESS)),
+        "models.edge7105g.routedInterfaces[CELL1].addressing",
+        "cell_addressing_dhcp_only",
+        "profile",
+    ),
+    RuleCase(
+        "profile_ntp_source_named",
+        _profile(),
+        lambda raw: raw.update(
+            ntp={"enabled": True, "servers": [], "sourceInterface": "GE3"}
+        ),
+        "ntp.sourceInterface",
+        "profile_ntp_source_auto",
+        "profile",
+    ),
+    RuleCase(
         "lag_member_in_two_lags",
         _edge(slaves={"LAG1": ["GE5"], "LAG2": ["GE6"]}),
         _edit_row("LAG2", *_NAME, slaveInterfaces=[{"name": "GE5"}]),
@@ -698,6 +837,9 @@ def test_the_violations_name_the_port() -> None:
     raw = _edge(slaves={"LAG1": ["GE5", "LAG2"], "LAG2": ["GE5"]})
     raw["lan"]["interfaces"].append(_wired("GE3"))
     found = violations(DS, raw, EDGE, stored=ABSENT)
+    assert all(v.data.get("why") for v in found if v.rule == "lag_member_not_a_port")
+    kinds = [v.data.get("kind") for v in found if v.rule == "lag_member_not_a_port"]
+    assert kinds == ["LAG"]
     assert {(v.rule, v.data.get("name")) for v in found} == {
         ("lag_member_not_a_port", "LAG2"),
         ("lag_member_twice", "GE5"),
@@ -940,3 +1082,53 @@ def test_an_unknown_ospf_area_on_a_secondary_ip_names_its_parents_segment() -> N
     assert rule == "ospf_area_known"
     assert data["segment"] == OTHER_SEGMENT
     assert "segmentId -1" not in str(data["why"])
+
+
+def _secondary_dhcp_plan(edits: Raw) -> Any:
+    raw = _edge()
+    ge3 = _row(raw, "GE3", "routedInterfaces")
+    ge3["subinterfaces"][0]["addressing"] = {"type": "DHCP"}
+    ge3["subinterfaces"].append(
+        {
+            "subinterfaceId": 11,
+            "segmentId": 0,
+            "subinterfaceType": "SUB_INTERFACE",
+            "vlanId": 58,
+        }
+    )
+    units = {"deviceSettings": Unit("deviceSettings", 10, 5, raw, {})}
+    return plan_configuration(
+        "edge", 100, units, {"deviceSettings": edits}, Facts(), Context()
+    )
+
+
+def _secondary_findings(edits: Raw) -> list[tuple[str, str]]:
+    plan = _secondary_dhcp_plan(edits)
+    return [
+        (f.rule, f.severity)
+        for f in plan.findings
+        if f.rule == "secondary_ip_static_only"
+    ]
+
+
+def test_a_stored_dhcp_secondary_ip_warns_beside_a_sibling_subinterface_edit() -> None:
+    edits = {"routed_interfaces": {"GE3": {"subinterfaces": {"11": {"vlan_id": 59}}}}}
+    assert _secondary_findings(edits) == [("secondary_ip_static_only", "warning")]
+
+
+def test_a_document_stating_a_dhcp_secondary_ips_addressing_is_refused() -> None:
+    stated = {"addressing": {"type_": "DHCP"}}
+    edits = {"routed_interfaces": {"GE3": {"subinterfaces": {"10": stated}}}}
+    assert _secondary_findings(edits) == [("secondary_ip_static_only", "refusal")]
+
+
+def test_a_secondary_ip_without_addressing_reports_the_dhcp_default() -> None:
+    row: Json = {"subinterfaceId": 10, "subinterfaceType": "SECONDARY_IP"}
+    ((rule, data),) = checks.secondary_ip_unaddressed(row)
+    assert (rule, data["subinterface"], data["type"]) == (
+        "secondary_ip_static_only",
+        10,
+        "DHCP",
+    )
+    assert set(data) == {"subinterface", "type", "why"}
+    assert checks.secondary_ip_static_only(row) == ()
