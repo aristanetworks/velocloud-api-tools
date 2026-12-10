@@ -177,7 +177,7 @@ def kept_paths(obj: Object, by: Value = ABSENT) -> tuple[str, ...]:
 
 def keep_switches(obj: Object) -> tuple[str, ...]:
     """The dotted fields whose values choose what the flags of *obj* keep."""
-    return tuple(table.at for _, flag in _layer_flags(obj) for table in flag.keep_by)
+    return tuple(table.at for table in keep_tables(obj))
 
 
 def with_switches(obj: Object, base: Json, value: Json, stated: frozenset[str]) -> Json:
