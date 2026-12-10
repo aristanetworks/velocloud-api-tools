@@ -1,8 +1,3 @@
-"""The firewall module's kinds and display defaults as declared.
-
-And where they come from.
-"""
-
 from typing import Any
 
 import pytest
