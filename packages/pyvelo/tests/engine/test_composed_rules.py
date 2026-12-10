@@ -228,28 +228,28 @@ def _partial_override(stored: Json, rows: list[dict[str, Any]]) -> Prepared | Pl
     )
 
 
-def test_a_partial_edge_override_row_copies_the_inherited_row() -> None:
-    inherited = _model_routed(overlay="AUTO_DISCOVERED")
-    other = {**inherited, "name": "GE4"}
+def test_a_partial_edge_override_row_does_not_copy_the_profile_row() -> None:
+    inherited = _model_routed(overlay="DISABLED", pingResponse=False)
+    other = {**_model_routed(overlay="AUTO_DISCOVERED"), "name": "GE4"}
     prepared = _partial_override([_routed("GE4")], [inherited, other])
-    assert isinstance(prepared, Prepared)
-    assert [(f.rule, f.severity, f.names) for f in prepared.findings] == [
-        ("filled_from_profile", "note", (PORT,))
-    ]
     settings = prepared.ends[DS]
     assert is_dict(settings)
-    rows = cast("list[Json]", settings["routedInterfaces"])
-    assert rows[0] == {**inherited, "natDirect": False, "override": True}
-    assert rows[1:] == [_routed("GE4")]
+    rows = cast("list[dict[str, Json]]", settings["routedInterfaces"])
+    assert (rows[0]["name"], rows[0]["segmentId"], rows[0]["natDirect"]) == (
+        PORT,
+        -1,
+        False,
+    )
+    assert "wanOverlay" not in rows[0]
+    assert "pingResponse" not in rows[0]
 
 
-def test_a_partial_row_with_no_inherited_row_is_still_refused() -> None:
+def test_a_partial_row_with_no_inherited_row_is_refused() -> None:
     other = _routed("GE4", overlay="AUTO_DISCOVERED", override=True)
     prepared = _partial_override([other], [])
     assert "segment_edge_needs_wan_overlay" in {
         f.rule for f in refusals(prepared.findings)
     }
-    assert "filled_from_profile" not in {f.rule for f in prepared.findings}
 
 
 @pytest.mark.parametrize("overlay", ["AUTO_DISCOVERED", "DISABLED"])

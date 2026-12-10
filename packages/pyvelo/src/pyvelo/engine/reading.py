@@ -146,7 +146,6 @@ from pyvelo.engine.places import (
 from pyvelo.engine.places import variant as place_variant
 from pyvelo.engine.records import (
     DEFAULT_REPLACES_PROFILE,
-    FILLED_FROM_PROFILE,
     FLAG_CONTRADICTS,
     FLAG_OFF_BESIDE_VALUES,
     ID_FREED_AND_TAKEN,
@@ -2112,9 +2111,6 @@ class Reader:
     ) -> Json:
         if not _is_mapping(given):
             return self.scalar(here, unparse(given), None)
-        taken = self.taken_over(here, given, profile, text)
-        if taken is not None:
-            return taken
         self.building += whole
         try:
             value = self.plain(here, given, ABSENT, profile)
@@ -2145,29 +2141,6 @@ class Reader:
             filled = cast("dict[str, Json]", layers.without_markers(chosen, filled))
             filled |= _own_markers(chosen.node, stored)
         return sections_with_baseline_markers(chosen, filled, self.scope, stored)
-
-    def taken_over(
-        self, here: Place, given: Statement, profile: Value, text: str
-    ) -> Json | None:
-        """A new edge item overriding its profile counterpart, read over its copy."""
-        chosen = place_variant(here, profile) if is_dict(profile) else None
-        if (
-            self.scope.layer != "edge"
-            or chosen is None
-            or not isinstance(chosen.node, Object)
-            or here.path in self.rebuilds
-        ):
-            return None
-        flags = [f for f in layers.flag_fields(chosen.node) if not layers.is_marker(f)]
-        if not flags or not is_dict(profile):
-            return None
-        base = {**copy_json(profile), **{f.wire: True for f in flags}}
-        value = self.item(here, given, base, profile)
-        names = (text,) if text else ()
-        self.notes.append(
-            Note(here.path, "filled_from_profile", names, FILLED_FROM_PROFILE)
-        )
-        return value
 
     def with_baselines(
         self, place: Place, obj: Object, value: dict[str, Json]
