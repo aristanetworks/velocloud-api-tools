@@ -7,7 +7,6 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final, Literal, Protocol
 
 import polars as pl
-from pydantic import MISSING
 
 from pyvelo.analytics._inventory import UTC_TIMESTAMP, attr, plain
 from pyvelo.analytics.columns import Col, declared_frame
@@ -25,12 +24,13 @@ from pyvelo.analytics.id_columns import (
 )
 from pyvelo.analytics.meta import ColumnMeta, Facets, Vantage
 from pyvelo.client.enums.monitoring import DegradationViewBy
+from pyvelo.core import value_or
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
     from datetime import datetime
 
-    from pydantic import JsonValue
+    from pydantic import MISSING, JsonValue
 
     from pyvelo.analytics.frame import MetricFrame
     from pyvelo.analytics.meta import Direction, Severity, Source, Stage
@@ -263,10 +263,6 @@ OVERVIEW_COLUMNS: Final[tuple[Col, ...]] = (
 )
 
 
-def _given[T](value: T | None | MISSING) -> T | None:
-    return None if value is MISSING else value
-
-
 def degradation_values(
     stage: Stage, minutes: DegradationTime | DegradationSummaryDegradation | None
 ) -> dict[str, object]:
@@ -275,9 +271,9 @@ def degradation_values(
         (None, None, None)
         if minutes is None
         else (
-            _given(minutes.total_minutes),
-            _given(minutes.critical_minutes),
-            _given(minutes.fair_minutes),
+            value_or(minutes.total_minutes, None),
+            value_or(minutes.critical_minutes, None),
+            value_or(minutes.fair_minutes, None),
         )
     )
     return {
@@ -359,25 +355,25 @@ def link_identity_row(
 ) -> dict[str, object]:
     """The cells of ``LINK_IDENTITY_COLUMNS`` for *item*."""
     edge_logical_id, internal_id = (
-        _given(item.edge_logical_id),
-        _given(item.link_logical_id),
+        value_or(item.edge_logical_id, None),
+        value_or(item.link_logical_id, None),
     )
     edge = resolution.edge(edge_logical_id)
     link = resolution.link(internal_id)
     return {
         "enterprise_id": enterprise_id,
         "edge_id": resolution.edge_id(edge_logical_id, edge, link, internal_id),
-        "edge_name": _given(item.edge_name),
+        "edge_name": value_or(item.edge_name, None),
         "edge_logical_id": edge_logical_id,
         "link_id": None if link is None else link.id,
-        "link_name": _given(item.link_name),
+        "link_name": value_or(item.link_name, None),
         "link_logical_id": None if link is None else link.logical_id or None,
         "link_internal_id": internal_id,
-        "interface": _given(item.interface),
-        "link_ip_address": _given(item.link_ip_address),
-        "isp": _given(item.isp),
-        "wan_link_type": _given(item.wan_link_type),
-        "wan_link_mode": _given(item.wan_link_mode),
+        "interface": value_or(item.interface, None),
+        "link_ip_address": value_or(item.link_ip_address, None),
+        "isp": value_or(item.isp, None),
+        "wan_link_type": value_or(item.wan_link_type, None),
+        "wan_link_mode": value_or(item.wan_link_mode, None),
     }
 
 
@@ -391,16 +387,16 @@ def _view_identity_row(
         case DegradationViewBy.LINK:
             return link_identity_row(item, enterprise_id, resolution)
         case DegradationViewBy.EDGE:
-            logical_id = _given(item.edge_logical_id)
+            logical_id = value_or(item.edge_logical_id, None)
             edge = resolution.edge(logical_id)
             return {
                 "enterprise_id": enterprise_id,
                 "edge_id": None if edge is None else edge.id,
-                "edge_name": _given(item.edge_name),
+                "edge_name": value_or(item.edge_name, None),
                 "edge_logical_id": logical_id,
             }
         case DegradationViewBy.ISP:
-            return {"enterprise_id": enterprise_id, "isp": _given(item.isp)}
+            return {"enterprise_id": enterprise_id, "isp": value_or(item.isp, None)}
 
 
 def split_warnings(
@@ -517,21 +513,33 @@ def overview_frame(
     result: GetLinkInsightsOverviewResult, ctx: InsightsContext
 ) -> MetricFrame:
     """The enterprise's link insights totals, one row."""
-    flapping = _given(result.link_flapping)
-    degraded = _given(result.link_degradation)
+    flapping = value_or(result.link_flapping, None)
+    degraded = value_or(result.link_degradation, None)
     row: dict[str, object] = {
         "enterprise_id": ctx.enterprise_id,
-        "total_links": _given(result.total_links),
-        "total_edges": _given(result.total_edges),
-        "total_isps": _given(result.total_isps),
-        "flapping_links": None if flapping is None else _given(flapping.affected_links),
-        "flapping_edges": None if flapping is None else _given(flapping.affected_edges),
-        "flapping_isps": None if flapping is None else _given(flapping.affected_isps),
-        "degraded_links": None if degraded is None else _given(degraded.degraded_links),
-        "degraded_edges": None if degraded is None else _given(degraded.degraded_edges),
-        "degraded_isps": None if degraded is None else _given(degraded.degraded_isps),
-        **degradation_values("before", _given(result.degradation_before)),
-        **degradation_values("after", _given(result.degradation_after)),
+        "total_links": value_or(result.total_links, None),
+        "total_edges": value_or(result.total_edges, None),
+        "total_isps": value_or(result.total_isps, None),
+        "flapping_links": None
+        if flapping is None
+        else value_or(flapping.affected_links, None),
+        "flapping_edges": None
+        if flapping is None
+        else value_or(flapping.affected_edges, None),
+        "flapping_isps": None
+        if flapping is None
+        else value_or(flapping.affected_isps, None),
+        "degraded_links": None
+        if degraded is None
+        else value_or(degraded.degraded_links, None),
+        "degraded_edges": None
+        if degraded is None
+        else value_or(degraded.degraded_edges, None),
+        "degraded_isps": None
+        if degraded is None
+        else value_or(degraded.degraded_isps, None),
+        **degradation_values("before", value_or(result.degradation_before, None)),
+        **degradation_values("after", value_or(result.degradation_after, None)),
     }
     return insights_frame(
         [row], OVERVIEW_COLUMNS, ctx, entity="enterprise", grain=["enterprise_id"]
@@ -543,7 +551,10 @@ def _summary_degradation(
 ) -> dict[str, object]:
     if degradation is None:
         return {}
-    before, after = _given(degradation.before), _given(degradation.after)
+    before, after = (
+        value_or(degradation.before, None),
+        value_or(degradation.after, None),
+    )
     if before is None and after is None:
         return degradation_values(stages[0], degradation) if len(stages) == 1 else {}
     return {
@@ -572,11 +583,11 @@ def degradation_summary_frame(
     def values(
         item: DegradationSummaryItem,
     ) -> tuple[dict[str, object], dict[str, object]]:
-        counts = _detail_counts(_given(item.detail))
-        return counts, _summary_degradation(_given(item.degradation), ordered)
+        counts = _detail_counts(value_or(item.detail, None))
+        return counts, _summary_degradation(value_or(item.degradation, None), ordered)
 
     return _summary_frame(
-        _given(result.data) or [],
+        value_or(result.data, None) or [],
         view_by,
         ctx,
         _Summary(
@@ -598,27 +609,27 @@ def flap_summary_frame(
     def values(
         item: LinkFlapSummaryItem,
     ) -> tuple[dict[str, object], dict[str, object]]:
-        detail = _given(item.detail)
+        detail = value_or(item.detail, None)
         counts: dict[str, object] = (
             {}
             if detail is None
             else {
-                "num_links": _given(detail.num_links),
-                "num_edges": _given(detail.num_edges),
-                "num_flapping_links": _given(detail.num_flapping_links),
-                "num_flapping_edges": _given(detail.num_flapping_edges),
+                "num_links": value_or(detail.num_links, None),
+                "num_edges": value_or(detail.num_edges, None),
+                "num_flapping_links": value_or(detail.num_flapping_links, None),
+                "num_flapping_edges": value_or(detail.num_flapping_edges, None),
             }
         )
-        return counts, {"total_flaps": _given(item.total_flaps)}
+        return counts, {"total_flaps": value_or(item.total_flaps, None)}
 
     return _summary_frame(
-        _given(result.data) or [],
+        value_or(result.data, None) or [],
         view_by,
         ctx,
         _Summary(
             counts=_FLAP_COUNTS[view_by],
             measures=[TOTAL_FLAPS],
-            is_other=lambda item: _given(item.is_other),
+            is_other=lambda item: value_or(item.is_other, None),
             values=values,
         ),
     )
@@ -727,20 +738,21 @@ def details_frame(
     resolution = InsightsResolution(ctx.ids)
     rows: list[dict[str, object]] = []
     for item in items:
-        degradation = _given(item.degradation)
+        degradation = value_or(item.degradation, None)
         rows.append(
             {
                 **link_identity_row(item, ctx.enterprise_id, resolution),
                 "traffic_type": plain(item.traffic_type),
                 **degradation_values(
                     "before",
-                    None if degradation is None else _given(degradation.before),
+                    None if degradation is None else value_or(degradation.before, None),
                 ),
                 **degradation_values(
-                    "after", None if degradation is None else _given(degradation.after)
+                    "after",
+                    None if degradation is None else value_or(degradation.after, None),
                 ),
                 **{
-                    f"{metric}_{d}": _given(getattr(item, f"{key}_{d}"))
+                    f"{metric}_{d}": value_or(getattr(item, f"{key}_{d}"), None)
                     for metric, _, key in _QOE
                     for d in _DIRECTIONS
                 },

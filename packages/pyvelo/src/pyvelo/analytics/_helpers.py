@@ -3,9 +3,8 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
-from pydantic import MISSING
-
 from pyvelo.analytics.frame import MetricFrame
+from pyvelo.core import value_or
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
@@ -40,10 +39,7 @@ def metric_columns(metrics: Iterable[StrEnum]) -> list[str]:
 def get_field(obj: VcoModel | dict[str, Any], field: str) -> Any:
     if isinstance(obj, dict):
         return obj.get(field)
-    val = getattr(obj, field, None)
-    if val is MISSING:
-        return None
-    return val
+    return value_or(getattr(obj, field, None), None)
 
 
 def without_synthetic_other[T: VcoModel | dict[str, Any]](

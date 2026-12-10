@@ -136,11 +136,8 @@ from pyvelo.client.schemas.monitoring import (
     GetEnterpriseNniSeries,
     GetLinkDegradationDetails,
     GetLinkDegradationSummary,
-    GetLinkDegradationSummaryResult,
     GetLinkFlapSummary,
-    GetLinkFlapSummaryResult,
     GetLinkInsightsOverview,
-    GetLinkInsightsOverviewResult,
     LinkInsightsInterval,
     NniIdentifier,
 )
@@ -207,13 +204,11 @@ class Analytics:
         self._client: VcoClientProtocol = client
         self._enterprise_id: int | None = enterprise_id
         self._insights_ids: ResolvedIds | None = None
-        self._insights_lock: asyncio.Lock | None = None
+        self._insights_lock: asyncio.Lock = asyncio.Lock()
 
     async def _ids(self) -> ResolvedIds:
         if self._insights_ids is not None:
             return self._insights_ids
-        if self._insights_lock is None:
-            self._insights_lock = asyncio.Lock()
         async with self._insights_lock:
             if self._insights_ids is None:
                 self._insights_ids = await load_ids(self._client, self._enterprise_id)
@@ -1317,11 +1312,7 @@ class Analytics:
         )
         ctx, sent = await self._insights(window, source, filters, resolve=False)
         request = request.model_copy(update={"filters": sent})
-        result = await self._client.portal(
-            "monitoring/getLinkInsightsOverviewInfo",
-            request,
-            GetLinkInsightsOverviewResult,
-        )
+        result = await self._client.get_link_insights_overview(request)
         return overview_frame(result, ctx)
 
     async def get_link_degradation_summary(
@@ -1366,11 +1357,7 @@ class Analytics:
             window, source, filters, resolve=view_by is not DegradationViewBy.ISP
         )
         request = request.model_copy(update={"filters": sent})
-        result = await self._client.portal(
-            "monitoring/getLinkDegradationSummary",
-            request,
-            GetLinkDegradationSummaryResult,
-        )
+        result = await self._client.get_link_degradation_summary(request)
         chosen = {str(w) for w in with_ or ()} or {"before"}
         stages: list[Stage] = [stage for stage in STAGES if stage in chosen]
         return degradation_summary_frame(result, view_by, stages, ctx)
@@ -1409,9 +1396,7 @@ class Analytics:
             window, source, filters, resolve=view_by is not DegradationViewBy.ISP
         )
         request = request.model_copy(update={"filters": sent})
-        result = await self._client.portal(
-            "monitoring/getLinkFlapSummary", request, GetLinkFlapSummaryResult
-        )
+        result = await self._client.get_link_flap_summary(request)
         return flap_summary_frame(result, view_by, ctx)
 
     async def collect_link_degradation_details(

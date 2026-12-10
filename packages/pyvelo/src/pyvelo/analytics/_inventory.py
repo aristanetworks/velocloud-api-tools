@@ -27,6 +27,7 @@ from pyvelo.analytics.id_columns import (
 )
 from pyvelo.analytics.meta import ColumnMeta
 from pyvelo.client.enums.edge import EdgeField
+from pyvelo.core import value_or
 from pyvelo.core.identity import link_name
 
 if TYPE_CHECKING:
@@ -90,8 +91,7 @@ def frame_enterprise_id(
 
 def plain(value: object) -> object:
     """*value* as a cell: ``MISSING`` to null, enums to values, UUIDs to text."""
-    if value is MISSING:
-        return None
+    value = value_or(value, None)
     if isinstance(value, StrEnum):
         return value.value
     if isinstance(value, uuid.UUID):
@@ -171,7 +171,7 @@ def _edge_row(
 ) -> dict[str, object]:
     row = {col: plain(getattr(item, attr)) for col, attr in _EDGE_FIELDS.items()}
     row["enterprise_id"] = row_enterprise_id(plain(item.enterprise_id), analytics_id)
-    site = None if item.site is MISSING else item.site
+    site = value_or(item.site, None)
     row["site_latitude"], row["site_longitude"] = site_coordinates(site)
     row["time_zone"] = None if site is None else _text(plain(site.timezone))
     return row
