@@ -523,7 +523,7 @@ def test_an_anchor_into_a_list_a_take_over_resets_is_refused() -> None:
     with pytest.raises(DocumentError) as raised:
         read_document(DS, doc, stored, ctx=ctx)
     assert raised.value.rule == "reset_by_take_over"
-    assert states_an_entry_a_take_over_resets(DS, raised.value, stored, ctx)
+    assert states_an_entry_a_take_over_resets(DS, raised.value, stored, ctx, doc)
 
 
 def test_an_anchor_refusal_elsewhere_stays_a_failure() -> None:
@@ -569,7 +569,7 @@ def _options_doc(options: Json) -> Json:
 
 def _saved_options(case: Case, doc: Json) -> Value:
     saved = _saved(replace(case, doc=doc))
-    return _held(_row(_networks(saved), ("vlanId", 1)), "dhcp", "options")
+    return _held(cast("Json", _row(_networks(saved), ("vlanId", 1))), "dhcp", "options")
 
 
 @pytest.mark.parametrize(
@@ -584,8 +584,9 @@ def test_an_entry_edit_in_a_list_a_take_over_resets_is_refused(
     case = _with_options(override=False)
     profile = case.profile if with_profile else ABSENT
     ctx = Context(EDGE, profile=profile)
+    doc = _options_doc({"6": edit})
     with pytest.raises(DocumentError) as raised:
-        read_document(DS, _options_doc({"6": edit}), case.stored, ctx=ctx)
+        read_document(DS, doc, case.stored, ctx=ctx)
     assert raised.value.rule == "reset_by_take_over"
     assert raised.value.data == {"entry": "6", "why": RESET_BY_TAKE_OVER}
     assert raised.value.path.steps[-3:] == (
@@ -593,7 +594,7 @@ def test_an_entry_edit_in_a_list_a_take_over_resets_is_refused(
         FieldStep("options"),
         ItemStep(6),
     )
-    assert states_an_entry_a_take_over_resets(DS, raised.value, case.stored, ctx)
+    assert states_an_entry_a_take_over_resets(DS, raised.value, case.stored, ctx, doc)
 
 
 def test_a_whole_list_statement_in_a_take_over_holds_the_stated_list() -> None:
@@ -614,13 +615,15 @@ def test_an_entry_edit_in_an_own_item_keeps_the_other_entries() -> None:
 def test_an_entry_edit_refusal_elsewhere_stays_a_failure() -> None:
     case = _with_options(override=False)
     ctx = Context(EDGE, profile=case.profile)
+    doc = _options_doc({"6": {"value": "1"}})
     with pytest.raises(DocumentError) as raised:
-        read_document(DS, _options_doc({"6": {"value": "1"}}), case.stored, ctx=ctx)
+        read_document(DS, doc, case.stored, ctx=ctx)
     own = _with_options(override=True)
-    assert not states_an_entry_a_take_over_resets(DS, raised.value, own.stored, ctx)
+    error = raised.value
+    assert not states_an_entry_a_take_over_resets(DS, error, own.stored, ctx, doc)
     empty = _network_case()
     ctx = Context(EDGE, profile=empty.profile)
-    assert not states_an_entry_a_take_over_resets(DS, raised.value, empty.stored, ctx)
+    assert not states_an_entry_a_take_over_resets(DS, error, empty.stored, ctx, doc)
 
 
 def _mac_add(*fields: tuple[str, Json]) -> Json:
@@ -638,13 +641,14 @@ _ADDED: Final = "00:00:00:00:00:02"
 def test_an_add_to_a_list_a_take_over_resets_is_refused_when_it_drops_entries() -> None:
     stored = _with_mac_bypass(override=False)
     ctx = Context(EDGE, profile=_routed_case().profile)
+    doc = _mac_add()
     with pytest.raises(DocumentError) as raised:
-        read_document(DS, _mac_add(), stored, ctx=ctx)
+        read_document(DS, doc, stored, ctx=ctx)
     assert raised.value.rule == "reset_by_take_over"
     assert raised.value.path == _ADDED_MAC
-    assert states_an_entry_a_take_over_resets(DS, raised.value, stored, ctx)
+    assert states_an_entry_a_take_over_resets(DS, raised.value, stored, ctx, doc)
     own = _with_mac_bypass(override=True)
-    assert not states_an_entry_a_take_over_resets(DS, raised.value, own, ctx)
+    assert not states_an_entry_a_take_over_resets(DS, raised.value, own, ctx, doc)
 
 
 def test_an_add_to_a_list_a_take_over_resets_is_read_when_it_drops_nothing() -> None:
@@ -659,3 +663,87 @@ def test_an_add_to_a_list_a_take_over_resets_is_read_when_it_drops_nothing() -> 
     assert row["radiusAuthentication"]["macBypass"] == [
         {"address": _ADDED, "description": ""}
     ]
+
+
+def _guest_options_case() -> Case:
+    case = _network_case()
+    _named(case.profile["lan"]["networks"], "Guest")["dhcp"]["options"] = copy.deepcopy(
+        _OPTIONS
+    )
+    networks = case.stored["lan"]["networks"]
+    case.stored["lan"]["networks"] = [n for n in networks if n["name"] != "Guest"]
+    return case
+
+
+def _guest_doc(options: Json) -> Json:
+    return {"lan": {"networks": {"Guest": {"dhcp": {"options": options}}}}}
+
+
+@pytest.mark.parametrize(
+    "options",
+    [{"6": {"value": "1.1.1.1"}}, {"6": {"_op": "delete"}}],
+    ids=["edit", "delete"],
+)
+def test_an_entry_statement_taking_a_profile_item_over_is_refused(
+    options: Json,
+) -> None:
+    case = _guest_options_case()
+    ctx = Context(EDGE, profile=case.profile)
+    doc = _guest_doc(options)
+    with pytest.raises(DocumentError) as raised:
+        read_document(DS, doc, case.stored, ctx=ctx)
+    assert raised.value.rule == "reset_by_take_over"
+    assert raised.value.path.steps[-4:] == (
+        ItemStep(2),
+        FieldStep("dhcp"),
+        FieldStep("options"),
+        ItemStep(6),
+    )
+    assert states_an_entry_a_take_over_resets(DS, raised.value, case.stored, ctx, doc)
+    own = _guest_options_case()
+    _named(own.profile["lan"]["networks"], "Guest")["dhcp"]["options"] = []
+    ctx = Context(EDGE, profile=own.profile)
+    assert not states_an_entry_a_take_over_resets(
+        DS, raised.value, own.stored, ctx, doc
+    )
+
+
+def _mac_delete(stored: Row, profile: Row, *held: str) -> Value:
+    ge3 = _named(stored["routedInterfaces"], "GE3")
+    ge3["radiusAuthentication"]["macBypass"] = [
+        {"address": address, "description": ""} for address in held
+    ]
+    doc: Json = {
+        "routedInterfaces": {
+            "GE3": {"radiusAuthentication": {"macBypass": {held[0]: {"_op": "delete"}}}}
+        }
+    }
+    ctx = Context(EDGE, profile=profile)
+    reading = read_document(DS, doc, stored, ctx=ctx)
+    saved = apply(DS, plan_edits(DS, stored, reading, EDGE), stored, EDGE)
+    return _named(cast("list[Row]", _routed(saved)), "GE3")
+
+
+def test_deleting_the_only_entry_of_a_list_a_take_over_resets_reads_as_stated() -> None:
+    row = _mac_delete(
+        _with_mac_bypass(override=False), _routed_case().profile, "00:00:00:00:00:01"
+    )
+    assert cast("Row", row)["override"] is True
+    assert cast("Row", row)["radiusAuthentication"]["macBypass"] == []
+
+
+def test_deleting_one_entry_that_drops_the_others_is_refused() -> None:
+    stored, profile = _with_mac_bypass(override=False), _routed_case().profile
+    ctx = Context(EDGE, profile=profile)
+    with pytest.raises(DocumentError) as raised:
+        _mac_delete(stored, profile, "00:00:00:00:00:01", _ADDED)
+    assert raised.value.rule == "reset_by_take_over"
+    deleted = "00:00:00:00:00:01"
+    doc: Json = {
+        "routedInterfaces": {
+            "GE3": {"radiusAuthentication": {"macBypass": {deleted: {"_op": "delete"}}}}
+        }
+    }
+    assert states_an_entry_a_take_over_resets(DS, raised.value, stored, ctx, doc)
+    alone = _with_mac_bypass(override=False)
+    assert not states_an_entry_a_take_over_resets(DS, raised.value, alone, ctx, doc)

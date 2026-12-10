@@ -3165,7 +3165,13 @@ class _Items:
     def refuse_reset(self, where: Path, statement: ItemStatement) -> None:
         """Refuse an entry statement in a list whose take-over drops held entries."""
         found = self.reader.reset_entries(self.here.path)
-        if any(self.dropped(item) for items in found for item in items):
+        named = statement.selector if statement.op == "delete" else None
+        if any(
+            self.dropped(item)
+            and (named is None or not self.find([item], named).positions)
+            for items in found
+            for item in items
+        ):
             data: dict[str, Json] = {
                 "entry": statement.selector.text,
                 "why": RESET_BY_TAKE_OVER,

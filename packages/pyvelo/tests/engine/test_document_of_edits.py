@@ -587,7 +587,7 @@ def edits_to_state(draw: st.DrawFn) -> tuple[str, Layer, Json, Json]:
         if anchors_an_inheriting_copy(root, error, s, Context(scope)):
             event("an edit anchored in an inheriting item it takes over, refused")
             reject()
-        if states_an_entry_a_take_over_resets(root, error, s, Context(scope)):
+        if states_an_entry_a_take_over_resets(root, error, s, Context(scope), doc):
             event("an entry stated in a list an item take-over resets, refused")
             reject()
         if not expected_refusal(root, error, s, t, scope):
