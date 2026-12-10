@@ -3,7 +3,7 @@
 Resolution is via the VCO API.
 """
 
-from typing import override
+from typing import ClassVar, override
 
 from pydantic import MISSING
 
@@ -29,6 +29,7 @@ class ApplicationResolver(BaseResolver[ApplicationIdentity]):
     """
 
     identity_type: type[ApplicationIdentity] = ApplicationIdentity
+    ambiguity_key: ClassVar[str] = "id"
 
     @override
     def lookup_key(self, key: IdentityKey[ApplicationIdentity]) -> ApplicationIdentity:

@@ -3,6 +3,7 @@
 import contextlib
 import copy
 import difflib
+import functools
 import uuid
 from collections.abc import Callable, Collection, Generator
 from dataclasses import dataclass, fields, is_dataclass
@@ -18,16 +19,14 @@ from typing import (
 )
 
 from pyvelo.client.protocol import VcoClientProtocol
+from pyvelo.core.fields import accessor_field
 from pyvelo.core.identity import (
     IdentityKey,
     ResolverNotLoadedError,
     entity_label,
     resolution_error,
 )
-
-# ResolutionError lives in pyvelo.core.identity; re-exported so this import path keeps
-# working.
-from pyvelo.core.identity import ResolutionError as ResolutionError  # noqa: PLC0414
+from pyvelo.core.identity import ResolutionError as ResolutionError  # noqa: PLC0414 (public re-export)
 
 
 @dataclass
@@ -97,6 +96,9 @@ class BaseResolver[IdentityT]:
       with ``_by_key()``.
     - Implement ``_load()`` to fetch entities and call ``_register()``.
 
+    Identity types must be hashable (frozen dataclasses): ``_register()`` keys
+    its tables on them.
+
     ``resolve()``, ``resolve_key()`` and ``load()`` are final. The first two
     return what ``lookup()`` and ``lookup_key()`` return, so a subclass
     overrides the lookups and the awaitable forms cannot disagree with them.
@@ -114,19 +116,40 @@ class BaseResolver[IdentityT]:
 
     identity_type: type[IdentityT]  # pyright: ignore[reportUninitializedInstanceVariable]
     requires_load: ClassVar[bool] = False
+    ambiguity_key: ClassVar[str] = "logical_id"
+    """The identity field a caller can give instead of a shared name."""
 
     def __init__(self, client: VcoClientProtocol) -> None:
         """An empty resolver that loads its tables through *client*."""
         self._client: VcoClientProtocol = client
         self._loaded: bool = False
-        self._by_name: dict[str, IdentityT] = {}
+        self._by_name: dict[str, list[IdentityT]] = {}
+        self._by_lower: dict[str, list[str]] = {}
+        self._all: dict[IdentityT, None] = {}
         self._reverse: dict[str, dict[int | str | uuid.UUID, IdentityT]] = {}
 
     def lookup(self, name: str) -> IdentityT:
-        """The identity loaded under *name*, matched exactly or ignoring case."""
+        """The one identity loaded under *name*, matched exactly or ignoring case."""
         self._require_loaded()
-        _, identity = resolve_name(name, self._by_name, self.identity_type)
-        return identity
+        named = self._named(name)
+        if len(named) == 1:
+            return named[0]
+        if not named:
+            raise resolution_error(self.identity_type, name, self._by_name.keys())
+        candidates = [str(getattr(identity, self.ambiguity_key)) for identity in named]
+        key_words = " ".join(
+            "ID" if word == "id" else word for word in self.ambiguity_key.split("_")
+        )
+        raise ResolutionError(
+            name=name,
+            identity_type=self.identity_type,
+            candidates=candidates,
+            message=(
+                f"{len(named)} {self._entity_label}s are named {name!r} "
+                f"({', '.join(candidates)}); give the {key_words} of the one you "
+                "mean instead of its name."
+            ),
+        )
 
     def lookup_key(self, key: IdentityKey[IdentityT]) -> IdentityT:
         """The identity *key* names; a subclass dispatches on the key's type."""
@@ -162,9 +185,9 @@ class BaseResolver[IdentityT]:
         del context
         raise NotImplementedError
 
-    def identities(self) -> Collection[IdentityT]:
-        """The identities loaded so far."""
-        return self._by_name.values()
+    def identities(self) -> list[IdentityT]:
+        """The identities loaded so far, each once, in load order."""
+        return list(self._all)
 
     def unloaded(self) -> Self:
         """A copy of this resolver, on the same client, with nothing loaded.
@@ -175,6 +198,8 @@ class BaseResolver[IdentityT]:
         """
         twin = copy.copy(self)
         twin._by_name = {}
+        twin._by_lower = {}
+        twin._all = {}
         twin._reverse = {}
         twin._loaded = False
         return twin
@@ -184,15 +209,30 @@ class BaseResolver[IdentityT]:
     ) -> None:
         """Register *identity* under *name* and under each of *reverse_keys*.
 
-        Each reverse key is a field of the identity type; the identity is kept
-        under its value, so an ID finds it also when a later identity of the
-        same name took its place under *name*.
+        Each reverse key is a field of the identity type.
         """
         for attr in reverse_keys:
             self._check_field(attr)
-        self._by_name[name] = identity
+        named = self._by_name.get(name)
+        if named is None:
+            self._by_name[name] = [identity]
+            self._by_lower.setdefault(name.lower(), []).append(name)
+        elif identity not in named:
+            named.append(identity)
+        self._all.setdefault(identity, None)
         for attr, value in reverse_keys.items():
             self._reverse.setdefault(attr, {})[value] = identity
+
+    def _named(self, name: str) -> list[IdentityT]:
+        """The identities under *name*, else under the names it equals ignoring case."""
+        exact = self._by_name.get(name)
+        if exact is not None:
+            return exact
+        return [
+            identity
+            for registered in self._by_lower.get(name.lower(), ())
+            for identity in self._by_name[registered]
+        ]
 
     def _by_key(self, attribute: str, value: object) -> IdentityT:
         """The identity registered under ``attribute=value``.
@@ -213,15 +253,17 @@ class BaseResolver[IdentityT]:
             )
         return identity
 
+    def by_field(self, attribute: str, value: object) -> IdentityT | None:
+        """The identity indexed under ``attribute=value``, else None."""
+        return self._reverse.get(attribute, {}).get(cast("Any", value))
+
     def _check_field(self, attribute: str) -> None:
         """Raise ``TypeError`` when *attribute* is no field of the identity type.
 
         Only a dataclass identity type is checked.
         """
-        if not is_dataclass(self.identity_type):
-            return
-        names = [field.name for field in fields(self.identity_type)]
-        if attribute in names:
+        names = _field_names(self.identity_type)
+        if names is None or attribute in names:
             return
         raise TypeError(
             f"{type(self).__name__}: {self.identity_type.__name__} has no field "
@@ -233,6 +275,8 @@ class BaseResolver[IdentityT]:
     def _clear(self) -> None:
         """Clear all lookup tables before a reload."""
         self._by_name.clear()
+        self._by_lower.clear()
+        self._all.clear()
         self._reverse.clear()
         self._loaded = False
 
@@ -420,16 +464,23 @@ class ResolverRegistry:
 
         It is the first for which ``accessor(identity) == value``.
 
-        The scan covers ``identities()``, in its order, so it finds an identity
-        that another one of the same name hides from the name lookups (an Edge
-        and a hub cluster that share a name). Raises ``ResolverNotLoadedError``
-        when no resolver is registered for the type, or the resolver requires a
-        load and has none, and ``ResolutionError`` when no loaded identity has
-        the value.
+        An accessor that reads one indexed field is answered from the index, which
+        holds one identity per value, so that read suits a unique key.
+        Otherwise the scan covers ``identities()``, in its order, so it finds also an
+        identity whose name another shares (an Edge and a hub cluster). Raises
+        ``ResolverNotLoadedError`` when no resolver is registered for the type,
+        or the resolver requires a load and has none, and ``ResolutionError``
+        when no loaded identity has the value.
         """
         resolver = self.resolver_for(identity_type)
         if resolver is None or (resolver.requires_load and not resolver.loaded):
             raise ResolverNotLoadedError(identity_type)
+        if isinstance(resolver, BaseResolver):
+            attribute = accessor_field(identity_type, accessor)
+            if attribute is not None:
+                indexed = resolver.by_field(attribute, value)
+                if indexed is not None:
+                    return indexed
         for identity in resolver.identities():
             if accessor(identity) == value:
                 return identity
@@ -500,12 +551,23 @@ class ResolverRegistry:
 
     def _has_name(self, identity_type: type, name: str) -> bool:
         """Whether a loaded identity of *identity_type* has *name*, ignoring case."""
+        resolver = self.resolver_for(identity_type)
+        if isinstance(resolver, BaseResolver):
+            return bool(cast("BaseResolver[Any]", resolver)._named(name))  # pyright: ignore[reportPrivateUsage]
         lowered = name.lower()
         return any(
             isinstance(found := getattr(identity, "name", None), str)
             and found.lower() == lowered
             for identity in self.identities(identity_type)
         )
+
+
+@functools.cache
+def _field_names(identity_type: type) -> tuple[str, ...] | None:
+    """The field names of a dataclass *identity_type*; None for any other type."""
+    if not is_dataclass(identity_type):
+        return None
+    return tuple(field.name for field in fields(identity_type))
 
 
 def _value_text(value: object) -> str:

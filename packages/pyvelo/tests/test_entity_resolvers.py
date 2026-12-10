@@ -652,3 +652,43 @@ async def test_nameless_link_resolves_by_logical_id_name_and_ids() -> None:
     assert resolver.lookup_key(LinkId(7)) == expected
     assert resolver.lookup_key(LinkLogicalId("lid-1")) == expected
     assert resolver.lookup_key(LinkInternalId(internal_id)) == expected
+
+
+def _shared_profiles() -> BaseResolver[object]:
+    client = _fake_client(
+        get_enterprise_configurations=[FakeProfile(10, "Dup"), FakeProfile(11, "Dup")]
+    )
+    return _erased(ProfileResolver(client))
+
+
+def _shared_applications() -> BaseResolver[object]:
+    apps = FakeAllAppsResult([FakeApp(200, "a", "Dup"), FakeApp(201, "b", "Dup")])
+    return _erased(ApplicationResolver(_fake_client(get_applications=apps)))
+
+
+def _shared_licenses() -> BaseResolver[object]:
+    licenses = [
+        FakeLicense(100, 300, "Dup", "SKU-A"),
+        FakeLicense(101, 301, "Dup", "SKU-B"),
+    ]
+    return _erased(LicenseResolver(_fake_client(get_enterprise_edge_licenses=licenses)))
+
+
+@pytest.mark.parametrize(
+    ("make", "candidates"),
+    [
+        pytest.param(_shared_profiles, ["10", "11"], id="profile"),
+        pytest.param(_shared_applications, ["200", "201"], id="application"),
+        pytest.param(_shared_licenses, ["100", "101"], id="license"),
+    ],
+)
+async def test_a_shared_name_asks_for_the_numeric_id(
+    make: Callable[[], BaseResolver[object]], candidates: list[str]
+) -> None:
+    resolver = await _loaded(make())
+
+    with pytest.raises(ResolutionError) as shared:
+        _ = resolver.lookup("Dup")
+
+    assert shared.value.candidates == candidates
+    assert "give the ID of the one you mean" in str(shared.value)
