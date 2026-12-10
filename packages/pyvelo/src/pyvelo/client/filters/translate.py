@@ -37,7 +37,7 @@ from pyvelo.client.filters.spec import (
     TextType,
     listed,
 )
-from pyvelo.core.base import IdentityLookup
+from pyvelo.core.base import IdentityLookup, aware_time, is_int, is_number
 from pyvelo.core.filters import (
     NULL_OPS,
     All,
@@ -77,18 +77,8 @@ class Split(NamedTuple):
     report: FilterReport
 
 
-def _is_number(value: object) -> bool:
-    return isinstance(value, int | float) and not isinstance(value, bool)
-
-
 def _is_date(value: object) -> bool:
-    if not isinstance(value, str):
-        return False
-    try:
-        parsed = datetime.fromisoformat(value)
-    except ValueError:
-        return False
-    return parsed.tzinfo is not None
+    return aware_time(value) is not None
 
 
 def _expected(field_: Field) -> tuple[str, Callable[[object], bool]]:
@@ -96,7 +86,7 @@ def _expected(field_: Field) -> tuple[str, Callable[[object], bool]]:
     if isinstance(type_, TextType):
         return "a string", lambda v: isinstance(v, str)
     if isinstance(type_, NumberType):
-        return "a number", _is_number
+        return "a number", is_number
     if isinstance(type_, BoolType):
         return "true or false", lambda v: isinstance(v, bool)
     if isinstance(type_, DateType):
@@ -107,10 +97,7 @@ def _expected(field_: Field) -> tuple[str, Callable[[object], bool]]:
     if isinstance(type_, EnumOf):
         values = [member.value for member in type_.enum]
         return f"one of {listed(values)}", lambda v: v in values
-    return (
-        "an integer pyvelo ID",
-        lambda v: isinstance(v, int) and not isinstance(v, bool),
-    )
+    return "an integer pyvelo ID", is_int
 
 
 def _check(condition: Condition, spec: FilterSpec) -> None:
@@ -172,7 +159,7 @@ def _resolve(
             f"enterprise, or filter on {spec.native(field_).name!r}"
         ) from error
     resolved = id_type.vco(identity)
-    if not isinstance(resolved, str | int | float) or isinstance(resolved, bool):
+    if not (isinstance(resolved, str) or is_number(resolved)):
         raise FilterError(
             f"field {field_.name!r} resolves {label} {value!r} to {resolved!r}: the "
             f"VCO takes a string or number, so declare vco= to give one"

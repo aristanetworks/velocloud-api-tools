@@ -233,3 +233,14 @@ def test_builder_refuses_private_names() -> None:
         F._x  # noqa: B018
     with pytest.raises(AttributeError):
         S.__x__  # noqa: B018
+
+
+def test_between_compares_times_by_instant() -> None:
+    F.last_updated.between("2026-12-01T10:00:00+05:00", "2026-12-01T06:00:00Z")
+    with pytest.raises(ValidationError, match="low end first"):
+        F.last_updated.between("2026-12-01T06:00:00Z", "2026-12-01T10:00:00+05:00")
+
+
+def test_condition_value_refuses_objects() -> None:
+    with pytest.raises(ValidationError):
+        Condition(field="isp", op="==", value={"a": 1})  # pyright: ignore[reportArgumentType]

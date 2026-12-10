@@ -37,7 +37,7 @@ from pyvelo.client.models.configuration.ref_owners import (
     segment_object_ids,
 )
 from pyvelo.core import ConfigContext, OwnsRef, RefOnly, VcoModel
-from pyvelo.core.base import IdentityLookup, is_dict, is_list
+from pyvelo.core.base import IdentityLookup, is_dict, is_int, is_list
 from pyvelo.core.identity import (
     SERVICE_TYPES,
     HubService,
@@ -244,12 +244,7 @@ def same_identity(identity: object, held: object) -> bool:
     """
     if isinstance(identity, uuid.UUID | str):
         return isinstance(held, str) and held.lower() == str(identity).lower()
-    return (
-        isinstance(identity, int)
-        and isinstance(held, int)
-        and not isinstance(held, bool)
-        and held == identity
-    )
+    return isinstance(identity, int) and is_int(held) and held == identity
 
 
 def _row_matches(owner: RefOwner, row: dict[object, object], context: _Context) -> bool:

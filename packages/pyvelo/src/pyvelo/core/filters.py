@@ -29,7 +29,6 @@ from typing import (
     Final,
     Literal,
     Self,
-    TypeIs,
     final,
     override,
 )
@@ -39,11 +38,16 @@ from pydantic import (
     ConfigDict,
     Discriminator,
     Field,
-    JsonValue,
+    StrictBool,
+    StrictFloat,
+    StrictInt,
+    StrictStr,
     Tag,
     TypeAdapter,
     model_validator,
 )
+
+from .base import aware_time, is_number
 
 type Op = Literal[
     "==",
@@ -67,20 +71,16 @@ type Op = Literal[
 
 LIST_OPS: Final[frozenset[Op]] = frozenset({"in", "not_in"})
 NULL_OPS: Final[frozenset[Op]] = frozenset({"is_null", "is_not_null"})
-_SCALARS: Final = (str, int, float, bool)
 _BETWEEN_ITEMS: Final = 2
 
-
-def _is_scalar(value: object) -> bool:
-    return isinstance(value, _SCALARS)
+type Scalar = StrictStr | StrictInt | StrictFloat | StrictBool
 
 
-def _is_number(value: object) -> TypeIs[int | float]:
-    return isinstance(value, int | float) and not isinstance(value, bool)
-
-
-def _reversed(low: object, high: object) -> bool:
-    if _is_number(low) and _is_number(high):
+def _reversed(low: Scalar, high: Scalar) -> bool:
+    low_time, high_time = aware_time(low), aware_time(high)
+    if low_time is not None and high_time is not None:
+        return low_time > high_time
+    if is_number(low) and is_number(high):
         return low > high
     return isinstance(low, str) and isinstance(high, str) and low > high
 
@@ -130,7 +130,7 @@ class Condition(BaseModel):
 
     field: Annotated[str, Field(min_length=1)]
     op: Op
-    value: JsonValue | None = None
+    value: Scalar | list[Scalar] | None = None
 
     @model_validator(mode="after")
     def _check_value(self) -> Self:
@@ -142,21 +142,13 @@ class Condition(BaseModel):
                     f"wrong operator was chosen, so == or in may be what was meant"
                 )
         elif op in LIST_OPS:
-            if (
-                not isinstance(value, list)
-                or not value
-                or not all(_is_scalar(item) for item in value)
-            ):
+            if not isinstance(value, list) or not value:
                 raise ValueError(
                     f"{op} takes a non-empty list of scalars, got {value!r}: an "
                     f"empty list matches nothing, and a bare scalar is not a list"
                 )
         elif op == "between":
-            if (
-                not isinstance(value, list)
-                or len(value) != _BETWEEN_ITEMS
-                or not all(_is_scalar(item) for item in value)
-            ):
+            if not isinstance(value, list) or len(value) != _BETWEEN_ITEMS:
                 raise ValueError(
                     f"between takes [low, high], two scalars, got {value!r}"
                 )
@@ -171,7 +163,7 @@ class Condition(BaseModel):
                 f"{op} takes one scalar, got none: use is_null or is_not_null to "
                 f"test for a missing value"
             )
-        elif not _is_scalar(value):
+        elif isinstance(value, list):
             raise ValueError(
                 f"{op} takes one scalar, got {value!r}: use in or not_in to test "
                 f"against several values"
@@ -250,7 +242,7 @@ class FieldRef:  # noqa: PLW1641
 
     name: str
 
-    def _make(self, op: Op, value: JsonValue | None = None) -> Condition:
+    def _make(self, op: Op, value: Scalar | list[Scalar] | None = None) -> Condition:
         return Condition(field=self.name, op=op, value=value)
 
     @override
@@ -263,51 +255,51 @@ class FieldRef:  # noqa: PLW1641
         """Build a ``!=`` condition."""
         return self._make("!=", other)  # pyright: ignore[reportArgumentType]
 
-    def __gt__(self, other: JsonValue) -> Condition:
+    def __gt__(self, other: Scalar) -> Condition:
         """Build a ``>`` condition."""
         return self._make(">", other)
 
-    def __ge__(self, other: JsonValue) -> Condition:
+    def __ge__(self, other: Scalar) -> Condition:
         """Build a ``>=`` condition."""
         return self._make(">=", other)
 
-    def __lt__(self, other: JsonValue) -> Condition:
+    def __lt__(self, other: Scalar) -> Condition:
         """Build a ``<`` condition."""
         return self._make("<", other)
 
-    def __le__(self, other: JsonValue) -> Condition:
+    def __le__(self, other: Scalar) -> Condition:
         """Build a ``<=`` condition."""
         return self._make("<=", other)
 
-    def in_(self, values: list[JsonValue]) -> Condition:
+    def in_(self, values: list[Scalar]) -> Condition:
         """Build an ``in`` condition."""
         return self._make("in", values)
 
-    def not_in(self, values: list[JsonValue]) -> Condition:
+    def not_in(self, values: list[Scalar]) -> Condition:
         """Build a ``not_in`` condition."""
         return self._make("not_in", values)
 
-    def contains(self, value: JsonValue) -> Condition:
+    def contains(self, value: Scalar) -> Condition:
         """Build a ``contains`` condition."""
         return self._make("contains", value)
 
-    def not_contains(self, value: JsonValue) -> Condition:
+    def not_contains(self, value: Scalar) -> Condition:
         """Build a ``not_contains`` condition."""
         return self._make("not_contains", value)
 
-    def starts_with(self, value: JsonValue) -> Condition:
+    def starts_with(self, value: Scalar) -> Condition:
         """Build a ``starts_with`` condition."""
         return self._make("starts_with", value)
 
-    def not_starts_with(self, value: JsonValue) -> Condition:
+    def not_starts_with(self, value: Scalar) -> Condition:
         """Build a ``not_starts_with`` condition."""
         return self._make("not_starts_with", value)
 
-    def ends_with(self, value: JsonValue) -> Condition:
+    def ends_with(self, value: Scalar) -> Condition:
         """Build an ``ends_with`` condition."""
         return self._make("ends_with", value)
 
-    def not_ends_with(self, value: JsonValue) -> Condition:
+    def not_ends_with(self, value: Scalar) -> Condition:
         """Build a ``not_ends_with`` condition."""
         return self._make("not_ends_with", value)
 
@@ -319,7 +311,7 @@ class FieldRef:  # noqa: PLW1641
         """Build an ``is_not_null`` condition."""
         return self._make("is_not_null")
 
-    def between(self, low: JsonValue, high: JsonValue) -> Condition:
+    def between(self, low: Scalar, high: Scalar) -> Condition:
         """Build a ``between`` condition, both ends included."""
         return self._make("between", [low, high])
 

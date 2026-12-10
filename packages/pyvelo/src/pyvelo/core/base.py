@@ -179,6 +179,27 @@ def is_dict(value: object) -> TypeIs[dict[object, object]]:
     return isinstance(value, dict)
 
 
+def is_int(value: object) -> TypeIs[int]:
+    """Whether *value* is an int and not a bool."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def is_number(value: object) -> TypeIs[int | float]:
+    """Whether *value* is an int or float and not a bool."""
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
+def aware_time(value: object) -> dt.datetime | None:
+    """The time an ISO 8601 string with an offset names, else None."""
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = dt.datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else None
+
+
 def same_json(a: object, b: object) -> bool:
     """Whether *a* and *b* are the same JSON value: how a save compares two values.
 
