@@ -1922,7 +1922,7 @@ class Reader:
             return _KEEP
         return outcome
 
-    def inherited(  # noqa: PLR0913 (a section's reading and how it was reached)
+    def inherited(
         self,
         slot: _Slot,
         stmt: Statement,
