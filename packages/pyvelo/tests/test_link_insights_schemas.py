@@ -3,9 +3,15 @@ from typing import Any
 
 import pytest
 from pydantic import BaseModel, ValidationError
+from pyvelo.client.enums.link_quality import TrafficType
+from pyvelo.client.enums.monitoring import (
+    LinkInsightsWanLinkMode,
+    LinkInsightsWanLinkType,
+)
 from pyvelo.client.schemas import GetEnterpriseEdgesItem
 from pyvelo.client.schemas.monitoring import (
     DegradationDetailItem,
+    DegradationSummaryItem,
     GetLinkDegradationDetails,
     GetLinkDegradationDetailsResult,
     GetLinkDegradationSummary,
@@ -134,3 +140,30 @@ async def test_replay_serves_details_pages_in_order(
         assert "interval" in body["params"]
     assert "nextPageLink" not in replay.requests[0]["params"]
     assert all("nextPageLink" in body["params"] for body in replay.requests[1:])
+
+
+def test_details_item_types_its_vocabularies() -> None:
+    item = DegradationDetailItem.model_validate(
+        {"trafficType": "VOICE", "wanLinkMode": "UNKNOWN", "wanLinkType": "WIRED"}
+    )
+    assert item.traffic_type is TrafficType.VOICE
+    assert item.wan_link_mode == LinkInsightsWanLinkMode.UNKNOWN
+    assert item.wan_link_type == LinkInsightsWanLinkType.WIRED
+    assert item.model_dump(by_alias=True)["trafficType"] == "VOICE"
+
+
+@pytest.mark.parametrize("value", ["voice", "AUDIO", 0])
+def test_details_item_refuses_a_traffic_type_that_is_not_a_name(value: object) -> None:
+    with pytest.raises(ValidationError):
+        DegradationDetailItem.model_validate({"trafficType": value})
+
+
+@pytest.mark.parametrize(
+    "model", [DegradationDetailItem, LinkFlapSummaryItem, DegradationSummaryItem]
+)
+@pytest.mark.parametrize("key", ["wanLinkMode", "wanLinkType"])
+def test_items_refuse_a_wan_link_value_outside_its_enum(
+    model: type[BaseModel], key: str
+) -> None:
+    with pytest.raises(ValidationError):
+        model.model_validate({key: "SATELLITE"})

@@ -95,8 +95,8 @@ def _expected(field_: Field) -> tuple[str, Callable[[object], bool]]:
             _is_date,
         )
     if isinstance(type_, EnumOf):
-        values = [member.value for member in type_.enum]
-        return f"one of {listed(values)}", lambda v: v in values
+        values = type_.values
+        return f"one of {listed(values)}", lambda v: isinstance(v, str) and v in values
     return "an integer pyvelo ID", is_int
 
 
@@ -300,12 +300,15 @@ def split[W](
 
 def _getter(field_: Field) -> Callable[[object], object]:
     path = field_.item_path.split(".")
+    enum = field_.type if isinstance(field_.type, EnumOf) else None
 
     def get(item: object) -> object:
         for name in path:
             item = getattr(item, name, MISSING)
             if item is MISSING:
                 return MISSING
+        if enum is not None and isinstance(item, Enum):
+            return enum.wire(item)
         return item
 
     return get
@@ -368,8 +371,6 @@ def _matches(name: str, op: Op, actual: object, expected: object) -> bool:
         return actual is not None
     if actual is None:
         return False
-    if isinstance(actual, Enum) and not isinstance(actual, str):
-        actual = actual.value
     try:
         return bool(_TESTS[op](actual, expected))
     except TypeError as error:

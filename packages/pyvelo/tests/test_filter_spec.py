@@ -1,5 +1,5 @@
 import json
-from enum import StrEnum
+from enum import IntEnum, StrEnum
 from typing import Any, final
 
 import pytest
@@ -353,3 +353,20 @@ def test_local_text_when_on_an_undeclared_field_refused() -> None:
             wire=_Wire(),
             local_text_when=frozenset({"nope"}),
         )
+
+
+class Level(IntEnum):
+    LOW = 0
+    HIGH = 1
+
+
+def test_enum_by_name_takes_member_names() -> None:
+    by_name = EnumOf(Level, by_name=True)
+    assert by_name.values == ("LOW", "HIGH")
+    assert by_name.wire(Level.HIGH) == "HIGH"
+    assert EnumOf(Color).values == ("RED", "BLUE")
+    assert EnumOf(Color).wire(Color.BLUE) == "BLUE"
+    spec = FilterSpec(fields=(Field("level", by_name, server("level")),), wire=_Wire())
+    schema: dict[str, Any] = spec.json_schema()
+    value = schema["oneOf"][0]["properties"]["value"]
+    assert value["anyOf"][0] == {"enum": ["LOW", "HIGH"]}

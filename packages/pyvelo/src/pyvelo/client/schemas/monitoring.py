@@ -8,7 +8,15 @@ VPN status.
 import uuid
 from typing import Annotated, Any, ClassVar, Final, Literal, Self
 
-from pydantic import MISSING, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    MISSING,
+    ConfigDict,
+    Field,
+    PlainSerializer,
+    PlainValidator,
+    field_validator,
+    model_validator,
+)
 
 from pyvelo.client.enums.edge import (
     ActivationState,
@@ -19,6 +27,7 @@ from pyvelo.client.enums.edge import (
     LinkState,
     SortDirection,
 )
+from pyvelo.client.enums.link_quality import TrafficType
 from pyvelo.client.enums.metrics import (
     GatewayStatusMetric,
     HealthStatsMetric,
@@ -34,7 +43,6 @@ from pyvelo.client.enums.monitoring import (
     GatewayState,
     GetAggregateEdgeNvsTunnelStatusWith,
     GetAggregateEnterpriseEventsWith,
-    LinkInsightsTrafficType,
     LinkInsightsWanLinkMode,
     LinkInsightsWanLinkType,
     NvsProviderType,
@@ -791,6 +799,23 @@ class DegradationDetailDegradation(VcoModel):
     after: DegradationTime | None | MISSING = MISSING
 
 
+def _traffic_type_by_name(value: object) -> TrafficType:
+    if isinstance(value, TrafficType):
+        return value
+    if isinstance(value, str) and value in TrafficType.__members__:
+        return TrafficType[value]
+    names = ", ".join(TrafficType.__members__)
+    raise ValueError(f"expected a traffic type name, one of {names}")
+
+
+type TrafficTypeName = Annotated[
+    TrafficType,
+    PlainValidator(_traffic_type_by_name),
+    PlainSerializer(lambda t: t.name, return_type=str),
+]
+"""A traffic type, read and written by name and held as the member."""
+
+
 class DegradationDetailItem(VcoModel):
     link_logical_id: str | None | MISSING = MISSING
     edge_logical_id: str | None | MISSING = MISSING
@@ -799,9 +824,9 @@ class DegradationDetailItem(VcoModel):
     interface: str | None | MISSING = MISSING
     link_ip_address: str | None | MISSING = MISSING
     isp: str | None | MISSING = MISSING
-    wan_link_type: str | None | MISSING = MISSING
-    wan_link_mode: str | None | MISSING = MISSING
-    traffic_type: str | None | MISSING = MISSING
+    wan_link_type: LinkInsightsWanLinkType | None | MISSING = MISSING
+    wan_link_mode: LinkInsightsWanLinkMode | None | MISSING = MISSING
+    traffic_type: TrafficTypeName | None | MISSING = MISSING
     degradation: DegradationDetailDegradation | None | MISSING = MISSING
     packet_loss_rx: float | None | MISSING = MISSING
     jitter_rx: float | None | MISSING = MISSING
@@ -854,7 +879,7 @@ _IDENTITY: Final[
 )
 _TRAFFIC: Final = (
     "traffic_type",
-    EnumOf(LinkInsightsTrafficType),
+    EnumOf(TrafficType, by_name=True),
     "trafficType",
     None,
     None,
@@ -1016,8 +1041,8 @@ class LinkFlapSummaryItem(VcoModel):
     interface: str | None | MISSING = MISSING
     link_ip_address: str | None | MISSING = MISSING
     isp: str | None | MISSING = MISSING
-    wan_link_type: str | None | MISSING = MISSING
-    wan_link_mode: str | None | MISSING = MISSING
+    wan_link_type: LinkInsightsWanLinkType | None | MISSING = MISSING
+    wan_link_mode: LinkInsightsWanLinkMode | None | MISSING = MISSING
     total_flaps: int | None | MISSING = MISSING
     is_other: bool | None | MISSING = MISSING
     detail: LinkFlapSummaryDetail | None | MISSING = MISSING
@@ -1070,8 +1095,8 @@ class DegradationSummaryItem(VcoModel):
     interface: str | None | MISSING = MISSING
     link_ip_address: str | None | MISSING = MISSING
     isp: str | None | MISSING = MISSING
-    wan_link_type: str | None | MISSING = MISSING
-    wan_link_mode: str | None | MISSING = MISSING
+    wan_link_type: LinkInsightsWanLinkType | None | MISSING = MISSING
+    wan_link_mode: LinkInsightsWanLinkMode | None | MISSING = MISSING
     detail: dict[str, Any] | None | MISSING = MISSING
     degradation: DegradationSummaryDegradation | None | MISSING = MISSING
 

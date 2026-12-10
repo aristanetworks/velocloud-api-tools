@@ -6,6 +6,7 @@ from typing import ClassVar, Literal, cast
 import pytest
 from pydantic import MISSING, BaseModel, ValidationError
 from pyvelo.client.enums.event import EventType
+from pyvelo.client.enums.link_quality import TrafficType
 from pyvelo.client.enums.monitoring import (
     BfdPeerState,
     BgpPeerState,
@@ -1023,7 +1024,7 @@ class TestLinkDegradationDetails:
         assert len(data) == 1
         item = data[0]
         assert item.link_name == "GE2"
-        assert item.traffic_type == "VOICE"
+        assert item.traffic_type is TrafficType.VOICE
         assert item.packet_loss_rx == 2.5
         assert item.jitter_rx == 8.3
         assert item.latency_rx == 45.0

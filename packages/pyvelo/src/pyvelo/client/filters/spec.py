@@ -13,7 +13,7 @@ what the VCO honours):
 | ``Number`` | number | equality, list and order tests, ``between``, null tests |
 | ``Date`` | ISO 8601 string | as ``Number`` |
 | ``Bool`` | true or false | ``==`` ``!=`` ``in`` ``not_in`` |
-| ``EnumOf(E)`` | a value of the enum ``E`` | as ``Bool`` |
+| ``EnumOf(E)`` | a value of the enum ``E``, or a name with ``by_name`` | as ``Bool`` |
 | ``IdOf(...)`` | integer pyvelo ID, resolved through ``ids`` | as ``Bool`` |
 
 Where-kinds, which say how a condition on the field reaches the rows:
@@ -30,7 +30,7 @@ import json
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
-from enum import StrEnum
+from enum import Enum
 from typing import Any, Final, Literal, Protocol
 
 from pydantic import BaseModel
@@ -80,9 +80,19 @@ class DateType:
 
 @dataclass(frozen=True)
 class EnumOf:
-    """One of the values of a string enum."""
+    """One member of an enum, sent as its value, or as its name when ``by_name``."""
 
-    enum: type[StrEnum]
+    enum: type[Enum]
+    by_name: bool = False
+
+    @property
+    def values(self) -> tuple[str, ...]:
+        """The texts a filter value may be: member names or member values."""
+        return tuple(self.wire(member) for member in self.enum)
+
+    def wire(self, member: Enum) -> str:
+        """The text of *member* the VCO filters by."""
+        return member.name if self.by_name else str(member.value)
 
 
 @dataclass(frozen=True)
@@ -272,7 +282,7 @@ def _scalar_schema(type_: ValueType) -> JsonObject:
     if isinstance(type_, DateType):
         return {"type": "string", "format": "date-time"}
     if isinstance(type_, EnumOf):
-        return {"enum": [member.value for member in type_.enum]}
+        return {"enum": list(type_.values)}
     return {"type": "integer"}
 
 

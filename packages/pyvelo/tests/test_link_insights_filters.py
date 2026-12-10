@@ -8,6 +8,7 @@ import pytest
 from pydantic import MISSING, BaseModel
 from pyvelo.client import FilterError
 from pyvelo.client.enums.edge import SortDirection
+from pyvelo.client.enums.link_quality import TrafficType
 from pyvelo.client.enums.monitoring import DegradationDetailsSortAttribute
 from pyvelo.client.filters.spec import (
     Field,
@@ -18,7 +19,7 @@ from pyvelo.client.filters.spec import (
     param,
     server,
 )
-from pyvelo.client.filters.translate import split
+from pyvelo.client.filters.translate import sort_split, split
 from pyvelo.client.filters.wire import LINK_INSIGHTS_WIRE
 from pyvelo.client.schemas.monitoring import (
     DegradationDetailItem,
@@ -30,7 +31,7 @@ from pyvelo.client.schemas.monitoring import (
     LinkInsightsInterval,
 )
 from pyvelo.core.base import ApiFilterTree, ApiTreeFilter
-from pyvelo.core.filters import All, Any_, F, Filter, S
+from pyvelo.core.filters import All, Any_, F, Filter, S, SortKey
 from pyvelo.core.identity import EdgeIdentity, LinkIdentity, ResolutionError
 
 from ._type_support import JsonObject, MockVcoClientFactory, parse_json_object
@@ -381,9 +382,18 @@ def registry_with_edge_42() -> _Ids:
     return _Ids(EdgeIdentity(name="e42", id=42, logical_id=EDGE_42_LOGICAL))
 
 
-def item(*, edge_logical_id: uuid.UUID, current_state: str) -> DegradationDetailItem:
+def item(
+    *,
+    current_state: str,
+    edge_logical_id: uuid.UUID = OTHER_LOGICAL,
+    traffic_type: TrafficType | None = None,
+) -> DegradationDetailItem:
     return DegradationDetailItem.model_validate(
-        {"edgeLogicalId": str(edge_logical_id), "currentState": current_state}
+        {
+            "edgeLogicalId": str(edge_logical_id),
+            "currentState": current_state,
+            "trafficType": traffic_type,
+        }
     )
 
 
@@ -601,3 +611,27 @@ def test_every_declared_server_op_has_a_wire_name(
         for op in field_.effective_ops:
             names = (">=", "<=") if op == "between" else (op,)
             assert all(n in LINK_INSIGHTS_WIRE.ops for n in names), (field_.name, op)
+
+
+def test_traffic_type_filter_sends_and_tests_names() -> None:
+    spec = GetLinkDegradationDetails.filterable
+    parts = split(F.traffic_type == "VOICE", spec, None)
+    assert parts.server is not None
+    assert parts.server.model_dump(by_alias=True)["value"] == "VOICE"
+    local = split(
+        (F.traffic_type == "VOICE") | (F.current_state == "STABLE"), spec, None
+    )
+    assert local.client is not None
+    assert local.client(item(traffic_type=TrafficType.VOICE, current_state="DOWN"))
+    assert not local.client(item(traffic_type=TrafficType.VIDEO, current_state="DOWN"))
+    with pytest.raises(FilterError, match="one of 'VOICE'"):
+        split(F.traffic_type == 0, spec, None)
+
+
+def test_traffic_types_sorted_here_order_by_name() -> None:
+    sort = [SortKey(field="traffic_type"), SortKey(field="current_state")]
+    _, key, _ = sort_split(sort, GetLinkDegradationDetails.filterable)
+    assert key is not None
+    rows = [item(traffic_type=t, current_state="DOWN") for t in TrafficType]
+    ordered = [row.traffic_type for row in sorted(rows, key=key)]
+    assert ordered == [TrafficType.TRANSACTIONAL, TrafficType.VIDEO, TrafficType.VOICE]

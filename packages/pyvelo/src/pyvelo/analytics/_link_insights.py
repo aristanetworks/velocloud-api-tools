@@ -30,7 +30,11 @@ from pyvelo.analytics.id_columns import (
     LINK_NAME,
 )
 from pyvelo.analytics.meta import ColumnMeta, Facets, Vantage
-from pyvelo.client.enums.monitoring import DegradationViewBy
+from pyvelo.client.enums.monitoring import (
+    DegradationViewBy,
+    LinkInsightsWanLinkMode,
+    LinkInsightsWanLinkType,
+)
 from pyvelo.core import value_or
 
 if TYPE_CHECKING:
@@ -85,9 +89,9 @@ class InsightsItem(Protocol):
     @property
     def isp(self) -> str | None | MISSING: ...
     @property
-    def wan_link_type(self) -> str | None | MISSING: ...
+    def wan_link_type(self) -> LinkInsightsWanLinkType | None | MISSING: ...
     @property
-    def wan_link_mode(self) -> str | None | MISSING: ...
+    def wan_link_mode(self) -> LinkInsightsWanLinkMode | None | MISSING: ...
 
 
 @dataclass(frozen=True)
@@ -360,8 +364,8 @@ def link_identity_row(
         "interface": value_or(item.interface, None),
         "link_ip_address": value_or(item.link_ip_address, None),
         "isp": value_or(item.isp, None),
-        "wan_link_type": value_or(item.wan_link_type, None),
-        "wan_link_mode": value_or(item.wan_link_mode, None),
+        "wan_link_type": plain(item.wan_link_type),
+        "wan_link_mode": plain(item.wan_link_mode),
     }
 
 
@@ -715,9 +719,10 @@ def _details_row(
     enterprise_id: int | None,
     resolution: InsightsResolution,
 ) -> dict[str, object]:
+    traffic = value_or(item.traffic_type, None)
     return {
         **link_identity_row(item, enterprise_id, resolution),
-        "traffic_type": plain(item.traffic_type),
+        "traffic_type": None if traffic is None else traffic.name,
         **degradation_values("before", field(item.degradation, "before")),
         **degradation_values("after", field(item.degradation, "after")),
         **cells(item, _QOE_FIELDS),

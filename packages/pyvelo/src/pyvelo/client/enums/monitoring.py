@@ -64,21 +64,19 @@ class DegradationWith(StrEnum):
 
 
 class LinkInsightsWanLinkMode(StrEnum):
+    """A link's mode in link insights; the VCO reports UNKNOWN when it has none."""
+
     UNKNOWN = "UNKNOWN"
     PUBLIC = "PUBLIC"
     PRIVATE = "PRIVATE"
 
 
 class LinkInsightsWanLinkType(StrEnum):
+    """A link's physical type in link insights."""
+
     UNKNOWN = "UNKNOWN"
     WIRED = "WIRED"
     WIRELESS = "WIRELESS"
-
-
-class LinkInsightsTrafficType(StrEnum):
-    VOICE = "VOICE"
-    VIDEO = "VIDEO"
-    TRANSACTIONAL = "TRANSACTIONAL"
 
 
 class DegradationDetailsSortAttribute(StrEnum):
