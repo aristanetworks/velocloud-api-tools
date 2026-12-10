@@ -246,7 +246,7 @@ class SegmentHubInterconnect(VcoModel):
 
 class GatewayListItem(VcoModel):
     logical_id: GatewayLogicalId
-    ipsec_detail: Any | MISSING = MISSING
+    ipsec_detail: dict[str, Any] | MISSING = MISSING
 
 
 class HandoffGatewayRow(VcoModel):

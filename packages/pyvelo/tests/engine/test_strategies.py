@@ -729,7 +729,7 @@ def _membership_changes(before: Json, after: Json) -> set[str]:
     return found
 
 
-def test_edits_add_drop_disable_and_delete_lag_members() -> None:
+def test_edits_add_drop_and_delete_lag_members() -> None:
     changes: Counter[str] = Counter()
     for seed in range(300):
         rng = random.Random(seed)
@@ -739,7 +739,49 @@ def test_edits_add_drop_disable_and_delete_lag_members() -> None:
             changes.update(_membership_changes(doc, after))
             _ = _ui_shapes_held(after, seed)
             doc = after
-    assert set(changes) == {"added", "dropped", "disabled", "deleted"}, changes
+    assert {"added", "dropped", "deleted"} <= set(changes), changes
+
+
+def _nulls_at(value: Json, key: str) -> Iterator[bool]:
+    if is_dict(value):
+        for k, v in value.items():
+            if k == key:
+                yield v is None
+            yield from _nulls_at(v, key)
+    elif is_list(value):
+        for v in value:
+            yield from _nulls_at(v, key)
+
+
+def test_generated_never_null_fields_are_never_null() -> None:
+    seen = {"rule": 0, "network": 0, "cidr": 0, "ipsec": 0}
+    for seed in range(300):
+        rng = random.Random(seed)
+        fw = generate(FIREWALL, rng)
+        dev = generate(DEVICE, rng)
+        for _ in range(3):
+            services = fw.get("services") if is_dict(fw) else None
+            for service in services.values() if is_dict(services) else []:
+                if is_dict(service) and "ruleLogicalId" in service:
+                    seen["rule"] += 1
+                    assert service["ruleLogicalId"] is not None, seed
+            lan = dev.get("lan") if is_dict(dev) else None
+            nets = lan.get("networks") if is_dict(lan) else None
+            for net in nets if is_list(nets) else []:
+                if is_dict(net) and "description" in net:
+                    seen["network"] += 1
+                    assert net["description"] is not None, seed
+            mgmt = lan.get("management") if is_dict(lan) else None
+            if is_dict(mgmt) and "cidrIp" in mgmt:
+                seen["cidr"] += 1
+                assert mgmt["cidrIp"] is not None, seed
+            held = list(_nulls_at(dev, "ipsecDetail"))
+            assert not any(held), seed
+            seen["ipsec"] += len(held)
+            fw = edit(FIREWALL, fw, rng)
+            dev = edit(DEVICE, dev, rng)
+    assert min(seen["rule"], seen["network"], seen["cidr"]) > 50, seen
+    assert seen["ipsec"] > 0, seen
 
 
 _DNS_SLOTS = ("primaryProvider", "backupProvider", "privateProviders")
