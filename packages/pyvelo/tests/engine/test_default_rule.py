@@ -3,7 +3,8 @@ from typing import Final, cast
 
 import pytest
 from pyvelo.client.models.configuration import DeviceSettingsData, QosData
-from pyvelo.engine.document import Context, read_document, target
+from pyvelo.engine.document import Context, plan_edits, read_document, target
+from pyvelo.engine.export import named
 from pyvelo.engine.findings import of_note
 from pyvelo.engine.json import Json, is_dict, is_list
 from pyvelo.engine.paths import FieldStep, Path
@@ -700,3 +701,59 @@ def test_a_field_the_profile_leaves_out_is_not_named() -> None:
     assert _warnings({"snmp": {"port": 1161}}, {}, ctx) == [
         (_at("snmp"), "warning", ("snmpv3.enabled",))
     ]
+
+
+PROFILE_DS: Final = Scope("profile", "deviceSettings")
+NETFLOW: Final = SECTIONS[IDS.index("netflow")]
+
+
+def test_a_profile_stating_part_of_a_missing_section_reads_the_rest_from_its_default() -> (  # noqa: E501 (the test's name)
+    None
+):
+    doc = _segment(netflow={"enabled": True})
+    written = target(DS, doc, _segment(), ctx=Context(PROFILE_DS))
+    assert _held(NETFLOW, written) == {**NETFLOW.default, "enabled": True}
+
+
+def test_an_edge_section_at_its_default_exports_as_empty() -> None:
+    stored: Json = {"snmp": SNMP.default}
+    document = named(DS, stored, EDGE)
+    assert is_dict(document)
+    assert document["snmp"] == {}
+    ctx = Context(EDGE, profile={"snmp": SNMP_PROFILE})
+    assert target(DS, document, {}, ctx=ctx) == stored
+
+
+def test_an_edge_override_equal_to_the_profile_stays_in_the_export() -> None:
+    stored: Json = {"snmp": SNMP_PROFILE}
+    profile: Json = {"snmp": SNMP_PROFILE}
+    document = named(DS, stored, EDGE, profile=profile)
+    assert is_dict(document)
+    assert "snmp" in document
+    assert target(DS, document, {}, ctx=Context(EDGE, profile=profile)) == stored
+
+
+NTP_GROUP: Final = ("ntp", "ntpServer")
+
+
+def _local_at_profile(section: Section) -> tuple[Json, Json]:
+    if section.name not in NTP_GROUP:
+        return (
+            _wrap(section, _copy(section, **section.profile)),
+            _wrap(section, section.profile),
+        )
+    group = SECTIONS[:2]
+    return (
+        {s.name: _copy(s, **s.profile) for s in group},
+        {s.name: s.profile for s in group},
+    )
+
+
+@pytest.mark.parametrize("section", SECTIONS, ids=IDS)
+def test_a_complete_edge_export_reads_back_with_no_plan(section: Section) -> None:
+    stored, profile = _local_at_profile(section)
+    document = named(section.schema, stored, section.scope, profile=profile)
+    reading = read_document(
+        section.schema, document, stored, ctx=Context(section.scope, profile=profile)
+    )
+    assert plan_edits(section.schema, stored, reading, section.scope) == ()

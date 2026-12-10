@@ -1761,8 +1761,19 @@ class Reader:
             return self.returned(slot, stmt, pinned=pinned)
         if inherits and (whole or not layers.is_local(named, slot.old)):
             return self.taken_or_inherited(slot, stmt, pinned=pinned, whole=whole)
-        new = self.plain(slot.here, stmt, slot.old, slot.profile)
+        new = self.plain(slot.here, stmt, self.created_base(slot, stmt), slot.profile)
         return layers.make_local(named, new) if pinned and inherits else new
+
+    def created_base(self, slot: _Slot, stmt: Statement) -> Value:
+        """What a profile section the stored side lacks reads its left-out fields as."""
+        if (
+            self.scope.layer != "profile"
+            or not isinstance(slot.old, Absent)
+            or not _is_mapping(stmt)
+        ):
+            return slot.old
+        found = left_out_template(slot.here, self.scope, unparse(stmt), stored=False)
+        return slot.old if found is None else found
 
     def same_secret(self, slot: _Slot, stmt: Statement) -> bool:
         """Whether the references *stmt* gives equal the secrets *slot* holds."""

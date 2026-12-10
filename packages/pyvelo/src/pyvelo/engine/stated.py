@@ -631,7 +631,7 @@ class _Walk:
                 for path in self.places | self.items | self.list_values | self.merged
             )
             and self.covers_section(
-                place, held, layers.edge_copy_template(place, self.scope) or ABSENT
+                place, held, layers.section_template(place, self.scope) or ABSENT
             )
         ):
             self.whole_sections.add(place.path)

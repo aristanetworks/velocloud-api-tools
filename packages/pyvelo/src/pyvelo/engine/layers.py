@@ -271,10 +271,10 @@ def copies_default(field: Field) -> bool:
     )
 
 
-def edge_copy_template(place: Place, scope: Scope) -> dict[str, Json] | None:
-    """The Default an edge copy at *place* reads its left-out fields from."""
+def section_template(place: Place, scope: Scope) -> dict[str, Json] | None:
+    """The Default a section at *place* reads its left-out fields from."""
     field = place.field
-    if scope.layer != "edge" or field is None or not copies_default(field):
+    if field is None or not copies_default(field):
         return None
     found = _display_default(field, scope)
     return copy_json(found) if is_dict(found) else None
