@@ -188,6 +188,7 @@ def test_json_schema_value_types_and_between() -> None:
                 IdOf(_Edge, lambda e: e.id, lambda e: e.logical_id, "logicalId"),
                 param("edge_ids"),
             ),
+            Field("logical_id", Text, param("logicalId")),
         ),
         wire=_Wire(),
     )

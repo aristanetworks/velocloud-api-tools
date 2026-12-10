@@ -194,6 +194,7 @@ class Field:
         default=None, kw_only=True
     )
     sort_name: str | None = dataclass_field(default=None, kw_only=True)
+    item: str | None = dataclass_field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         """Refuse operators the type does not allow and a server sort off the server."""
@@ -217,6 +218,15 @@ class Field:
                 f"type does not allow: the type allows "
                 f"{_listed(default_ops(self.type))}"
             )
+
+    @property
+    def item_path(self) -> str:
+        """The dotted attribute path read on each result item when tested here."""
+        if self.item is not None:
+            return self.item
+        if isinstance(self.where, Client):
+            return self.where.accessor
+        return self.name
 
     @property
     def effective_ops(self) -> tuple[Op, ...]:
@@ -302,6 +312,7 @@ class FilterSpec:
     ranked: bool = dataclass_field(default=False, kw_only=True)
     defaults: tuple[Condition, ...] = dataclass_field(default=(), kw_only=True)
     max_sort_keys: int = dataclass_field(default=1, kw_only=True)
+    item_type: type | None = dataclass_field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         """Refuse duplicate fields and defaults the fields do not take."""
@@ -316,6 +327,54 @@ class FilterSpec:
                 raise FilterError(f"field {name!r} is declared twice")
         for condition in self.defaults:
             self.field(condition.field).check_op(condition.op)
+        for field_ in self.fields:
+            if isinstance(field_.type, IdOf):
+                self._check_id_field(field_, field_.type)
+            self._check_item_path(field_)
+
+    def _check_id_field(self, field_: Field, id_type: IdOf) -> None:
+        where = field_.where
+        if isinstance(where, Server) and where.vco_name != id_type.vco_field:
+            raise FilterError(
+                f"field {field_.name!r} is sent as {where.vco_name!r} but its IDs "
+                f"resolve to {id_type.vco_field!r}: the VCO would compare the "
+                f"resolved values against the wrong field"
+            )
+        self.native(field_)
+
+    def _check_item_path(self, field_: Field) -> None:
+        model_fields: object = getattr(self.item_type, "model_fields", None)
+        if not isinstance(model_fields, dict):
+            return
+        head = field_.item_path.split(".")[0]
+        if head not in model_fields:
+            raise FilterError(
+                f"field {field_.name!r} reads {field_.item_path!r} on each item, but "
+                f"the items have no {head!r}: tested here it would match nothing. "
+                f"Item attributes: {_listed(model_fields)}"
+            )
+
+    def native(self, field_: Field) -> Field:
+        """The text field that filters on the value an ``IdOf`` field resolves to."""
+        id_type = field_.type
+        if not isinstance(id_type, IdOf):
+            return field_
+        for other in self.fields:
+            where = other.where
+            wire_name = (
+                where.vco_name
+                if isinstance(where, Server)
+                else where.request_field
+                if isinstance(where, Param)
+                else None
+            )
+            if isinstance(other.type, TextType) and wire_name == id_type.vco_field:
+                return other
+        raise FilterError(
+            f"field {field_.name!r} resolves IDs to {id_type.vco_field!r} but no "
+            f"text field filters on it: a caller without ids= would have no field to "
+            f"use instead. Declare one beside it"
+        )
 
     def field(self, name: str) -> Field:
         """The declared field *name*; refuses an undeclared one, naming the declared."""

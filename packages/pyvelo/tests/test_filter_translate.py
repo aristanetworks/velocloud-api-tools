@@ -4,9 +4,10 @@ from enum import StrEnum
 from types import SimpleNamespace
 
 import pytest
-from pydantic import MISSING
+from pydantic import MISSING, BaseModel
 from pyvelo.client import FilterError
 from pyvelo.client.filters.spec import (
+    Date,
     EnumOf,
     Field,
     FilterSpec,
@@ -18,7 +19,7 @@ from pyvelo.client.filters.spec import (
     server,
 )
 from pyvelo.client.filters.translate import FilterReport, sort_split, split
-from pyvelo.client.filters.wire import LINK_INSIGHTS_WIRE
+from pyvelo.client.filters.wire import LINK_INSIGHTS_WIRE, TreeWire
 from pyvelo.core.filters import Condition, F, S
 from pyvelo.core.identity import ResolutionError
 
@@ -69,11 +70,13 @@ def _spec(
                 "edge_id",
                 IdOf(_Edge, lambda e: e.id, lambda e: e.logical_id, "edgeLogicalId"),
                 server("edgeLogicalId"),
+                item="edge_logical_id",
             ),
             Field("edge_logical_id", Text, server("edgeLogicalId")),
             Field("state", EnumOf(Color), server("state")),
             Field("link_id", Number, param("linkIds")),
             Field("score", Number, client("stats.score"), sort="client"),
+            Field("seen", Date, server("seen")),
         ),
         wire=LINK_INSIGHTS_WIRE,
         ranked=ranked,
@@ -244,3 +247,98 @@ def test_sort_over_max_keys_spills_to_client() -> None:
 def test_sort_unsortable_field_refused() -> None:
     with pytest.raises(FilterError, match=r"'edge_id'.*'name', 'isp', 'score'"):
         _ = sort_split([S.edge_id.asc()], _spec())
+
+
+def test_any_mixing_id_and_client_field_resolves_id() -> None:
+    result = split((F.edge_id == 1) | (F.score > 5), _spec(), _IDS)
+    assert result.server is None
+    assert result.client is not None
+    assert result.client(_item(edge_logical_id="L1", score=0))
+    assert not result.client(_item(edge_logical_id="L2", score=0))
+    assert result.client(_item(edge_logical_id="L2", score=6))
+
+
+def test_client_side_id_without_ids_refused() -> None:
+    with pytest.raises(FilterError, match="edge_logical_id"):
+        _ = split((F.edge_id == 1) | (F.score > 5), _spec(), None)
+
+
+def test_client_side_unknown_id_refused() -> None:
+    with pytest.raises(FilterError, match=r"99.*edge_logical_id"):
+        _ = split((F.edge_id == 99) | (F.score > 5), _spec(), _IDS)
+
+
+class _Row(BaseModel):
+    edge_logical_id: str
+    stats: dict[str, int]
+
+
+def test_item_type_refuses_missing_item_path() -> None:
+    with pytest.raises(FilterError, match=r"'isp'.*'edge_logical_id', 'stats'"):
+        _ = FilterSpec(
+            fields=(Field("isp", Text, server("isp")),),
+            wire=LINK_INSIGHTS_WIRE,
+            item_type=_Row,
+        )
+    spec = FilterSpec(
+        fields=(Field("score", Number, client("stats.score")),),
+        wire=LINK_INSIGHTS_WIRE,
+        item_type=_Row,
+    )
+    assert spec.field("score").item_path == "stats.score"
+
+
+def test_id_field_without_native_text_field_refused() -> None:
+    edge_id = Field(
+        "edge_id",
+        IdOf(_Edge, lambda e: e.id, lambda e: e.logical_id, "edgeLogicalId"),
+        server("edgeLogicalId"),
+    )
+    with pytest.raises(FilterError, match=r"'edge_id'.*no text field"):
+        _ = FilterSpec(fields=(edge_id,), wire=LINK_INSIGHTS_WIRE)
+
+
+def test_id_field_sent_under_other_name_refused() -> None:
+    edge_id = Field(
+        "edge_id",
+        IdOf(_Edge, lambda e: e.id, lambda e: e.logical_id, "edgeLogicalId"),
+        server("edgeId"),
+    )
+    native = Field("edge_logical_id", Text, server("edgeLogicalId"))
+    with pytest.raises(FilterError, match=r"'edgeId'.*'edgeLogicalId'"):
+        _ = FilterSpec(fields=(edge_id, native), wire=LINK_INSIGHTS_WIRE)
+
+
+def test_date_without_offset_refused() -> None:
+    with pytest.raises(FilterError, match="2026-12-01T00:00:00Z"):
+        _ = split(F.seen > "2026-12-01T00:00:00", _spec(), None)
+    result = split(F.seen > "2026-12-01T00:00:00Z", _spec(), None)
+    assert result.server == {
+        "field": "seen",
+        "operator": "greaterThan",
+        "value": "2026-12-01T00:00:00Z",
+    }
+
+
+def test_declared_type_mismatch_raises() -> None:
+    result = split(F.score > 5, _spec(), None)
+    assert result.client is not None
+    with pytest.raises(FilterError, match=r"'score'.*str"):
+        _ = result.client(_item(score="high"))
+
+
+def test_carries_checked_on_whole_server_tree() -> None:
+    spec = FilterSpec(
+        fields=_spec().fields,
+        wire=TreeWire(LINK_INSIGHTS_WIRE.ops, max_depth=2),
+    )
+    first = (F.name == "a") | (F.name == "b")
+    second = (F.isp == "c") | (F.isp == "d")
+    result = split(first & second, spec, None)
+    assert result.server == {
+        "or": [
+            {"field": "edgeName", "operator": "is", "value": "a"},
+            {"field": "edgeName", "operator": "is", "value": "b"},
+        ]
+    }
+    assert result.report.local == (F.isp == "c", F.isp == "d")

@@ -83,10 +83,10 @@ def _is_date(value: object) -> bool:
     if not isinstance(value, str):
         return False
     try:
-        _ = datetime.fromisoformat(value)
+        parsed = datetime.fromisoformat(value)
     except ValueError:
         return False
-    return True
+    return parsed.tzinfo is not None
 
 
 def _expected(field_: Field) -> tuple[str, Callable[[object], bool]]:
@@ -98,7 +98,10 @@ def _expected(field_: Field) -> tuple[str, Callable[[object], bool]]:
     if isinstance(type_, BoolType):
         return "true or false", lambda v: isinstance(v, bool)
     if isinstance(type_, DateType):
-        return "an ISO 8601 date or time", _is_date
+        return (
+            "an ISO 8601 time with an offset, such as '2026-12-01T00:00:00Z'",
+            _is_date,
+        )
     if isinstance(type_, EnumOf):
         values = [member.value for member in type_.enum]
         return f"one of {_listed(values)}", lambda v: v in values
@@ -144,18 +147,6 @@ def _all_server(node: Filter, spec: FilterSpec) -> bool:
     )
 
 
-def _native(spec: FilterSpec, id_type: IdOf) -> str:
-    for field_ in spec.fields:
-        where = field_.where
-        if (
-            isinstance(where, Server)
-            and where.vco_name == id_type.vco_field
-            and not isinstance(field_.type, IdOf)
-        ):
-            return field_.name
-    return id_type.vco_field
-
-
 def _resolve(
     value: object,
     field_: Field,
@@ -167,7 +158,7 @@ def _resolve(
         raise FilterError(
             f"field {field_.name!r} takes integer pyvelo IDs, which need ids= to find "
             f"the value the VCO filters by: without them the ID would be sent as a "
-            f"guess. Pass ids=, or filter on {_native(spec, id_type)!r} instead"
+            f"guess. Pass ids=, or filter on {spec.native(field_).name!r} instead"
         )
     label = id_type.identity.__name__
     try:
@@ -175,7 +166,8 @@ def _resolve(
     except ResolutionError as error:
         raise FilterError(
             f"field {field_.name!r}: no loaded {label} has ID {value!r}, so it is not "
-            f"sent: a guessed ID would match another row or none"
+            f"sent: a guessed ID would match another row or none. Use an ID of this "
+            f"enterprise, or filter on {spec.native(field_).name!r}"
         ) from error
     resolved = id_type.vco(identity)
     if not isinstance(resolved, str | int | float) or isinstance(resolved, bool):
@@ -227,6 +219,10 @@ class _Parts:
         self.sent: list[Condition] = []
 
 
+def _carried(server: list[Filter], child: Filter, spec: FilterSpec) -> bool:
+    return _all_server(child, spec) and spec.wire.carries(All(all=[*server, child]))
+
+
 def _partition(children: Sequence[Filter], spec: FilterSpec) -> _Parts:
     parts = _Parts()
     for child in children:
@@ -240,7 +236,7 @@ def _partition(children: Sequence[Filter], spec: FilterSpec) -> _Parts:
                 parts.params[where.request_field] = child
                 parts.sent.append(child)
                 continue
-        if _all_server(child, spec) and spec.wire.carries(child):
+        if _carried(parts.server, child, spec):
             parts.server.append(child)
             parts.sent.extend(iter_conditions(child))
         else:
@@ -285,17 +281,12 @@ def split(
         if parts.server
         else None
     )
-    predicate = _compile(All(all=parts.local), spec) if parts.local else None
+    predicate = _compile(All(all=parts.local), spec, ids) if parts.local else None
     return Split(server, params, predicate, FilterReport(tuple(parts.sent), local))
 
 
-def _path(field_: Field) -> list[str]:
-    where = field_.where
-    return (where.accessor if isinstance(where, Client) else field_.name).split(".")
-
-
 def _getter(field_: Field) -> Callable[[object], object]:
-    path = _path(field_)
+    path = field_.item_path.split(".")
 
     def get(item: object) -> object:
         for name in path:
@@ -316,9 +307,12 @@ def _like(actual: object, expected: object) -> object:
 
 
 def _text(test: Callable[[str, str], bool]) -> Callable[[Any, Any], bool]:
-    return lambda actual, expected: (
-        isinstance(actual, str) and test(actual, str(expected))
-    )
+    def run(actual: object, expected: object) -> bool:
+        if not isinstance(actual, str):
+            raise TypeError(actual)
+        return test(actual, str(expected))
+
+    return run
 
 
 _TESTS: Final[dict[Op, Callable[[Any, Any], bool]]] = {
@@ -340,7 +334,7 @@ _TESTS: Final[dict[Op, Callable[[Any, Any], bool]]] = {
 }
 
 
-def _matches(op: Op, actual: object, expected: object) -> bool:
+def _matches(name: str, op: Op, actual: object, expected: object) -> bool:
     if op == "is_null":
         return actual is None
     if op == "is_not_null":
@@ -351,30 +345,43 @@ def _matches(op: Op, actual: object, expected: object) -> bool:
         actual = actual.value
     try:
         return bool(_TESTS[op](actual, _like(actual, expected)))
-    except (TypeError, ValueError):
-        return False
+    except TypeError as error:
+        raise FilterError(
+            f"field {name!r} cannot test {op!r} {expected!r} against the item value "
+            f"{actual!r} ({type(actual).__name__}): the field's declared type does "
+            f"not match the items, so the result would be wrong"
+        ) from error
 
 
-def _test(condition: Condition, spec: FilterSpec) -> Predicate:
-    get = _getter(spec.field(condition.field))
+def _test(
+    condition: Condition, spec: FilterSpec, ids: IdentityLookup | None
+) -> Predicate:
+    field_ = spec.field(condition.field)
+    get = _getter(field_)
     op, expected = condition.op, condition.value
+    as_id = isinstance(field_.type, IdOf) and op not in _NULL_OPS
+    if as_id:
+        resolved = [str(value) for value in _values(condition, spec, ids)]
+        expected = resolved if isinstance(condition.value, list) else resolved[0]
 
     def test(item: object) -> bool:
         actual = get(item)
-        return actual is not MISSING and _matches(op, actual, expected)
+        if as_id and actual is not MISSING and actual is not None:
+            actual = str(actual)
+        return actual is not MISSING and _matches(field_.name, op, actual, expected)
 
     return test
 
 
-def _compile(node: Filter, spec: FilterSpec) -> Predicate:
+def _compile(node: Filter, spec: FilterSpec, ids: IdentityLookup | None) -> Predicate:
     match node:
         case Condition():
-            return _test(node, spec)
+            return _test(node, spec, ids)
         case All():
-            every = [_compile(child, spec) for child in node.all]
+            every = [_compile(child, spec, ids) for child in node.all]
             return lambda item: all(test(item) for test in every)
         case Any_():
-            some = [_compile(child, spec) for child in node.any]
+            some = [_compile(child, spec, ids) for child in node.any]
             return lambda item: any(test(item) for test in some)
 
 
