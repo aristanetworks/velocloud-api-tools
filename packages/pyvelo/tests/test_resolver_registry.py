@@ -7,22 +7,6 @@ from typing import Any, ClassVar, assert_type, cast, override
 
 import pytest
 from pyvelo.client.protocol import VcoClientProtocol
-from pyvelo.config.resolver import (
-    BaseResolver,
-    Resolver,
-    ResolverContext,
-    ResolverRegistry,
-)
-from pyvelo.config.resolvers.address_group import AddressGroupResolver
-from pyvelo.config.resolvers.application import ApplicationResolver
-from pyvelo.config.resolvers.edge import EdgeResolver
-from pyvelo.config.resolvers.hub import HubResolver
-from pyvelo.config.resolvers.license import LicenseResolver
-from pyvelo.config.resolvers.link import LinkResolver
-from pyvelo.config.resolvers.network_service import NetworkServiceResolver
-from pyvelo.config.resolvers.profile import ProfileResolver
-from pyvelo.config.resolvers.segment import SegmentResolver
-from pyvelo.config.resolvers.service_group import ServiceGroupResolver
 from pyvelo.core.identity import (
     HubIdentity,
     HubName,
@@ -34,6 +18,22 @@ from pyvelo.core.identity import (
     SegmentIdentity,
     SegmentName,
 )
+from pyvelo.resolvers.address_group import AddressGroupResolver
+from pyvelo.resolvers.application import ApplicationResolver
+from pyvelo.resolvers.base import (
+    BaseResolver,
+    Resolver,
+    ResolverContext,
+    ResolverRegistry,
+)
+from pyvelo.resolvers.edge import EdgeResolver
+from pyvelo.resolvers.hub import HubResolver
+from pyvelo.resolvers.license import LicenseResolver
+from pyvelo.resolvers.link import LinkResolver
+from pyvelo.resolvers.network_service import NetworkServiceResolver
+from pyvelo.resolvers.profile import ProfileResolver
+from pyvelo.resolvers.segment import SegmentResolver
+from pyvelo.resolvers.service_group import ServiceGroupResolver
 from pyvelo.testing import make_network_service_resolver
 
 from ._type_support import SegmentResolverFactory

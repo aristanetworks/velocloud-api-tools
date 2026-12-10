@@ -39,11 +39,11 @@ from pyvelo.config.hub_steps import (
     role_disagreements,
 )
 from pyvelo.config.pipeline import ConfigPipeline
-from pyvelo.config.resolvers.hub import HubResolver
 from pyvelo.config.state import ConfigState
 from pyvelo.config.validation_warning import ValidationWarning
 from pyvelo.core import ConfigContext, delete
 from pyvelo.core.identity import HubIdentity, ResolverNotLoadedError
+from pyvelo.resolvers.hub import HubResolver
 from refs_helpers import CONFIG, segment_row
 from segment_helpers import GLOBAL, GUEST, Segment, ds_entry, firewall_entry, qos_entry
 

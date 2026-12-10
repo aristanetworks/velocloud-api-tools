@@ -14,8 +14,8 @@ from pyvelo.client.schemas.configuration import (
 )
 from pyvelo.config import PatchError, add, delete
 from pyvelo.config.pipeline import ConfigPipeline
-from pyvelo.config.resolver import ResolverRegistry
 from pyvelo.config.state import ConfigState
+from pyvelo.resolvers.base import ResolverRegistry
 from pyvelo.testing import MockVcoClient, make_module_json, make_segment_resolver
 from test_state_plan import (  # pyright: ignore[reportImplicitRelativeImport]
     PROFILE_FW,

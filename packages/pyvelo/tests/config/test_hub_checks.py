@@ -33,11 +33,11 @@ from profile_state import profile_state
 from pyvelo.client.exceptions import HubListError
 from pyvelo.client.models.configuration.device_settings.segment import VpnHub
 from pyvelo.config.pipeline import ConfigPipeline
-from pyvelo.config.resolvers.hub import HubResolver
 from pyvelo.config.state import ConfigState
 from pyvelo.config.validation_warning import ValidationWarning
 from pyvelo.core import delete
 from pyvelo.core.identity import ResolverNotLoadedError
+from pyvelo.resolvers.hub import HubResolver
 from refs_helpers import segment_row
 from segment_helpers import GLOBAL, GUEST, ds_entry, firewall_entry, qos_entry
 

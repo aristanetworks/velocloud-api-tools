@@ -36,10 +36,10 @@ from pyvelo.config.profile_segments import (
     plan_assignment,
     segment_modules,
 )
-from pyvelo.config.resolver import ResolverContext, ResolverRegistry
-from pyvelo.config.resolvers.segment import SegmentResolver
 from pyvelo.config.state import ConfigState
 from pyvelo.core.identity import ResolutionError
+from pyvelo.resolvers.base import ResolverContext, ResolverRegistry
+from pyvelo.resolvers.segment import SegmentResolver
 from pyvelo.testing import network_segment_wire
 from refs_helpers import QOS_ID, SEG1_OBJECT
 from segment_helpers import (

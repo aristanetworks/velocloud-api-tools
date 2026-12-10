@@ -18,15 +18,6 @@ from pyvelo.client.schemas.configuration import GetRoutableApplications
 from pyvelo.client.schemas.enterprise import GetObjectGroups, NetworkSegment
 from pyvelo.client.schemas.license import GetEnterpriseEdgeLicenses
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
-from pyvelo.config.resolver import BaseResolver, ResolverContext, ResolverRegistry
-from pyvelo.config.resolvers.address_group import AddressGroupResolver
-from pyvelo.config.resolvers.application import ApplicationResolver
-from pyvelo.config.resolvers.edge import EdgeResolver
-from pyvelo.config.resolvers.license import LicenseResolver
-from pyvelo.config.resolvers.link import LinkResolver
-from pyvelo.config.resolvers.profile import ProfileResolver
-from pyvelo.config.resolvers.segment import SegmentResolver
-from pyvelo.config.resolvers.service_group import ServiceGroupResolver
 from pyvelo.core.identity import (
     AddressGroupId,
     AddressGroupIdentity,
@@ -58,6 +49,15 @@ from pyvelo.core.identity import (
     ServiceGroupIdentity,
     ServiceGroupLogicalId,
 )
+from pyvelo.resolvers.address_group import AddressGroupResolver
+from pyvelo.resolvers.application import ApplicationResolver
+from pyvelo.resolvers.base import BaseResolver, ResolverContext, ResolverRegistry
+from pyvelo.resolvers.edge import EdgeResolver
+from pyvelo.resolvers.license import LicenseResolver
+from pyvelo.resolvers.link import LinkResolver
+from pyvelo.resolvers.profile import ProfileResolver
+from pyvelo.resolvers.segment import SegmentResolver
+from pyvelo.resolvers.service_group import ServiceGroupResolver
 from pyvelo.testing import FakeEdge, FakeSegment, network_segment_wire
 from pyvelo.testing.fixtures import make_hub_resolver, make_network_service_resolver
 
@@ -632,3 +632,23 @@ async def test_a_known_id_key_finds_the_identity_registered_under_it(
 ) -> None:
     resolver = await build()
     assert resolver.lookup_key(key) == expected
+
+
+async def test_nameless_link_resolves_by_logical_id_name_and_ids() -> None:
+    internal_id = uuid.UUID(int=9)
+    link = SimpleNamespace(
+        display_name=None,
+        name=None,
+        id_=7,
+        logical_id="lid-1",
+        internal_id=internal_id,
+    )
+    edge = SimpleNamespace(recent_links=[link])
+    resolver = await _loaded(LinkResolver(_fake_client(get_edge=edge)))
+    expected = LinkIdentity(
+        name="lid-1", id=7, logical_id="lid-1", internal_id=internal_id, edge_id=7
+    )
+    assert resolver.lookup("lid-1") == expected
+    assert resolver.lookup_key(LinkId(7)) == expected
+    assert resolver.lookup_key(LinkLogicalId("lid-1")) == expected
+    assert resolver.lookup_key(LinkInternalId(internal_id)) == expected

@@ -44,7 +44,6 @@ from pyvelo.client.models.configuration.ref_owners import (
 from pyvelo.client.models.configuration.ref_owners import (
     segment_object_ids as object_ids_of,
 )
-from pyvelo.config.resolvers.hub import HubResolver
 from pyvelo.config.validation_warning import ValidationWarning
 from pyvelo.core import unwrap
 from pyvelo.core.base import is_dict, is_list
@@ -57,6 +56,7 @@ from pyvelo.core.identity import (
 )
 from pyvelo.core.rebase import Key, Path
 from pyvelo.core.walk import walk_fields
+from pyvelo.resolvers.hub import HubResolver
 
 type Role = Literal["hub", "bridge", "backhaul"]
 type Action = Literal["enable", "disable"]

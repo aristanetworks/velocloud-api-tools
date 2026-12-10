@@ -16,7 +16,6 @@ from pyvelo.client.schemas.enterprise import (
     GetEnterpriseEdgeList,
     GetEnterpriseServices,
 )
-from pyvelo.config.resolver import BaseResolver, ResolverContext
 from pyvelo.core.identity import (
     HubIdentity,
     HubLogicalId,
@@ -25,6 +24,7 @@ from pyvelo.core.identity import (
     ResolutionError,
     resolution_error,
 )
+from pyvelo.resolvers.base import BaseResolver, ResolverContext
 
 
 class HubResolver(BaseResolver[HubIdentity]):

@@ -117,7 +117,7 @@ type JsonObject = dict[str, object]
 class IdentityResolver(Protocol):
     """What ``merge_patch`` needs to turn names into IDs.
 
-    Satisfied by ``pyvelo.config.resolver.ResolverRegistry``.
+    Satisfied by ``pyvelo.resolvers.base.ResolverRegistry``.
     """
 
     def lookup[T](self, key: type[T], name: str, /) -> T:
@@ -142,7 +142,7 @@ class IdentityResolver(Protocol):
 class IdentityLookup(Protocol):
     """What a derived ref needs to find a loaded identity by one of its IDs.
 
-    Satisfied by ``pyvelo.config.resolver.ResolverRegistry``.
+    Satisfied by ``pyvelo.resolvers.base.ResolverRegistry``.
     """
 
     def lookup_by[T](

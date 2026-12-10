@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     import httpx2
     from pyvelo.client import VcoClient
     from pyvelo.client.protocol import VcoClientProtocol
-    from pyvelo.config.resolvers.segment import SegmentResolver
+    from pyvelo.resolvers.segment import SegmentResolver
 
 type JsonScalar = None | bool | int | float | str
 type JsonValue = JsonScalar | list[JsonValue] | dict[str, JsonValue]

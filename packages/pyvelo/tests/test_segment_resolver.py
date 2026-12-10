@@ -7,14 +7,14 @@ from typing import cast
 import pytest
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.enterprise import GetEnterpriseNetworkSegments
-from pyvelo.config.resolver import ResolverContext
-from pyvelo.config.resolvers.segment import SegmentResolver
 from pyvelo.core.identity import (
     SegmentId,
     SegmentIdentity,
     SegmentLogicalId,
     SegmentObjectId,
 )
+from pyvelo.resolvers.base import ResolverContext
+from pyvelo.resolvers.segment import SegmentResolver
 from pyvelo.testing import FakeSegment
 
 GLOBAL_UUID = uuid.UUID("12345678-1234-1234-1234-123456789abc")

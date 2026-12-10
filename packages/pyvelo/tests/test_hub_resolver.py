@@ -12,8 +12,6 @@ import uuid
 import hub_helpers
 import pytest
 from hub_helpers import CLUSTER, HUB_A, HUB_B, MEMBER, NOT_A_HUB, Hub
-from pyvelo.config.resolver import ResolverContext, ResolverRegistry
-from pyvelo.config.resolvers.hub import HubResolver
 from pyvelo.core.identity import (
     HubIdentity,
     HubLogicalId,
@@ -21,6 +19,8 @@ from pyvelo.core.identity import (
     ResolutionError,
     ResolverNotLoadedError,
 )
+from pyvelo.resolvers.base import ResolverContext, ResolverRegistry
+from pyvelo.resolvers.hub import HubResolver
 from pyvelo.testing import ModuleStore
 from pyvelo.testing.fixtures import make_hub_resolver
 

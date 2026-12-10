@@ -11,7 +11,6 @@ from pyvelo.client.models.configuration.device_settings.root import (
     DeviceSettingsData,
 )
 from pyvelo.client.models.configuration.firewall.root import FirewallData
-from pyvelo.config.resolver import ResolutionError
 from pyvelo.core import (
     Key,
     PatchError,
@@ -31,6 +30,7 @@ from pyvelo.core.merge import (
     _merge_model,  # pyright: ignore[reportPrivateUsage]
 )
 from pyvelo.core.rebase import Path
+from pyvelo.resolvers.base import ResolutionError
 
 from .patch_models import Hop, Link, Root, Route, Rule, Sub
 from .test_write_safe_resolution import Fake, fresh

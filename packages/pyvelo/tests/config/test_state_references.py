@@ -39,9 +39,9 @@ from pyvelo.client.schemas.configuration import (
     EdgeConfiguration,
 )
 from pyvelo.config.pipeline import ConfigPipeline
-from pyvelo.config.resolver import ResolverContext
 from pyvelo.config.state import ConfigState
 from pyvelo.core import Path, add, backhaul_hub_mending, delete
+from pyvelo.resolvers.base import ResolverContext
 from pyvelo.testing import MockVcoClient, make_module_json
 from refs_helpers import QOS_ID, segment_row
 from segment_helpers import GLOBAL, GUEST, ds_entry, firewall_entry, qos_entry

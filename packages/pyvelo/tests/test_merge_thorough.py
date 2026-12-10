@@ -10,13 +10,13 @@ from typing import Annotated
 
 import pytest
 from pydantic import MISSING, Field
-from pyvelo.config.resolver import ResolverRegistry
 from pyvelo.core import Alias, PatchError, VcoModel, add, delete, move
 from pyvelo.core.fields import EdgeLocal, KeyField, OverrideFlag, Resolvable
 from pyvelo.core.identity import (
     SegmentIdentity,
 )
 from pyvelo.core.rebase import Key, Path
+from pyvelo.resolvers.base import ResolverRegistry
 
 from ._type_support import SegmentResolverFactory
 

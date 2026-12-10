@@ -17,8 +17,8 @@ from pyvelo.client.models.configuration.profile_segments import (
     new_segment_entry,
     segment_template,
 )
-from pyvelo.config.resolver import ResolverRegistry
 from pyvelo.core.identity import SegmentIdentity
+from pyvelo.resolvers.base import ResolverRegistry
 from pyvelo.testing import make_module_json
 from refs_helpers import CONFIG, DS_ID, QOS_ID
 

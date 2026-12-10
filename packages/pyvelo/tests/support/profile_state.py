@@ -12,8 +12,8 @@ from typing import Any
 from pydantic import MISSING
 from pyvelo.client.schemas.configuration import EnterpriseConfigurationProfile
 from pyvelo.config.pipeline import ConfigPipeline
-from pyvelo.config.resolver import ResolverContext
 from pyvelo.config.state import ConfigState
+from pyvelo.resolvers.base import ResolverContext
 from pyvelo.testing import MockVcoClient, ModuleStore
 from refs_helpers import CONFIG
 from segment_helpers import (

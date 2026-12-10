@@ -23,11 +23,11 @@ from pyvelo.client.schemas.enterprise import (
 )
 from pyvelo.config import add
 from pyvelo.config.pipeline import ConfigPipeline
-from pyvelo.config.resolver import ResolutionError, ResolverRegistry
-from pyvelo.config.resolvers.edge import EdgeResolver
 from pyvelo.config.state import ConfigState
 from pyvelo.core import ConfigContext
 from pyvelo.core.layers import Profile
+from pyvelo.resolvers.base import ResolutionError, ResolverRegistry
+from pyvelo.resolvers.edge import EdgeResolver
 from pyvelo.testing import MockVcoClient, make_firewall_module, make_module_json
 
 

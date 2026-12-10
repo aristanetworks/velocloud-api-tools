@@ -233,7 +233,9 @@ def _link_row(
         "edge_logical_id": plain(item.logical_id),
         "link_id": link_id,
         "link_name": link_name(
-            _text(plain(link.display_name)), _text(plain(link.name))
+            _text(plain(link.display_name)),
+            _text(plain(link.name)),
+            _text(plain(link.logical_id)),
         ),
         "link_logical_id": plain(link.logical_id),
         "interface": plain(link.interface),

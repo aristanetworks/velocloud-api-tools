@@ -22,11 +22,11 @@ from pyvelo.client.schemas.configuration import (
 from pyvelo.client.schemas.enterprise import GetObjectGroups
 from pyvelo.config import PatchError, add
 from pyvelo.config.pipeline import ConfigPipeline
-from pyvelo.config.resolver import ResolverContext, ResolverRegistry
-from pyvelo.config.resolvers.address_group import AddressGroupResolver
-from pyvelo.config.resolvers.service_group import ServiceGroupResolver
 from pyvelo.config.state import ConfigState
 from pyvelo.core import Effective, Origin, Resolved, effective_dump
+from pyvelo.resolvers.address_group import AddressGroupResolver
+from pyvelo.resolvers.base import ResolverContext, ResolverRegistry
+from pyvelo.resolvers.service_group import ServiceGroupResolver
 from pyvelo.testing import MockVcoClient, make_module_json, make_segment_resolver
 from segment_helpers import GLOBAL, GUEST, ds_entry, firewall_entry, qos_entry
 from test_state_plan import (  # pyright: ignore[reportImplicitRelativeImport]

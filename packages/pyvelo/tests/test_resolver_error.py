@@ -4,7 +4,6 @@ import copy
 import pickle
 
 import pytest
-from pyvelo.config.resolver import resolve_name
 from pyvelo.core.identity import (
     ApplicationIdentity,
     EdgeIdentity,
@@ -16,6 +15,7 @@ from pyvelo.core.identity import (
     resolution_error,
 )
 from pyvelo.core.rebase import Key, Path
+from pyvelo.resolvers.base import resolve_name
 
 
 def test_identity_type_is_a_class_and_the_candidates_are_the_names_listed() -> None:

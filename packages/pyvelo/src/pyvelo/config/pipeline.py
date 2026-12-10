@@ -103,13 +103,6 @@ from pyvelo.config.profile_segments import (
     prepare_profile_segments,
     segment_modules,
 )
-from pyvelo.config.resolver import Resolver, ResolverContext, ResolverRegistry
-from pyvelo.config.resolvers.application import ApplicationResolver
-from pyvelo.config.resolvers.edge import EdgeResolver
-from pyvelo.config.resolvers.hub import HubResolver
-from pyvelo.config.resolvers.network_service import NetworkServiceResolver
-from pyvelo.config.resolvers.profile import ProfileResolver
-from pyvelo.config.resolvers.segment import SegmentResolver
 from pyvelo.config.state import (
     ConfigPlan,
     ConfigState,
@@ -155,6 +148,13 @@ from pyvelo.core.names import named_error, named_path
 from pyvelo.core.owned import unwrap
 from pyvelo.core.patch import ItemOp, at, is_new, parse_item_op, patch_key
 from pyvelo.core.rebase import Key, Path, PathPart, raw_changes
+from pyvelo.resolvers.application import ApplicationResolver
+from pyvelo.resolvers.base import Resolver, ResolverContext, ResolverRegistry
+from pyvelo.resolvers.edge import EdgeResolver
+from pyvelo.resolvers.hub import HubResolver
+from pyvelo.resolvers.network_service import NetworkServiceResolver
+from pyvelo.resolvers.profile import ProfileResolver
+from pyvelo.resolvers.segment import SegmentResolver
 
 
 @dataclass

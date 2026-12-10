@@ -5,13 +5,13 @@ from typing import Annotated
 
 import pytest
 from pydantic import Field
-from pyvelo.config.resolver import ResolverRegistry
 from pyvelo.core import PatchError, VcoModel, add
 from pyvelo.core.fields import KeyField, NameOf, Resolvable
 from pyvelo.core.identity import (
     ResolutionError,
     SegmentIdentity,
 )
+from pyvelo.resolvers.base import ResolverRegistry
 
 from ._type_support import SegmentResolverFactory
 

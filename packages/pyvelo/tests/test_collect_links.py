@@ -134,7 +134,16 @@ class TestCollectLinks:
                 )
             ]
         )
-        assert frame.to_polars()["link_name"].to_list() == ["wan-11", "GE2", None]
+        assert frame.to_polars()["link_name"].to_list() == [
+            "wan-11",
+            "GE2",
+            "link-13",
+        ]
+
+    @pytest.mark.anyio
+    async def test_nameless_link_named_by_logical_id(self) -> None:
+        frame = await _collect([_edge(1, [_link(14, displayName=None, name=None)])])
+        assert frame.to_polars()["link_name"].to_list() == ["link-14"]
 
     @pytest.mark.anyio
     async def test_link_without_id_dropped_with_warning(self) -> None:

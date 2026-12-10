@@ -27,12 +27,12 @@ from pyvelo.client.schemas.configuration import (
     FirewallConfigurationModule,
     WanConfigurationModule,
 )
-from pyvelo.config.resolver import ResolverContext
 from pyvelo.config.state import ConfigFieldChange, ConfigState, SaveResult
 from pyvelo.config.validation_warning import ValidationWarning
 from pyvelo.core import at
 from pyvelo.core.layers import Edge, Profile
 from pyvelo.core.rebase import ItemMove, ItemPlace, Key, Path
+from pyvelo.resolvers.base import ResolverContext
 from pyvelo.testing import make_firewall_module
 
 

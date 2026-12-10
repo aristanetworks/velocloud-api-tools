@@ -19,9 +19,9 @@ from pyvelo.client.models.configuration.device_settings.segment import (
     VpnHub,
 )
 from pyvelo.client.models.configuration.qos.rule import BackhaulEdge, RouteConfig
-from pyvelo.config.resolver import ResolverRegistry
 from pyvelo.core import PatchError, add, delete
 from pyvelo.core.identity import HubIdentity, ResolutionError, ResolverNotLoadedError
+from pyvelo.resolvers.base import ResolverRegistry
 from pyvelo.testing.fixtures import make_hub_resolver
 
 

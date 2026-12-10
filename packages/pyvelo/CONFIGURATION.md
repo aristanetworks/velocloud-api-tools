@@ -120,7 +120,7 @@ overwritten, and nothing says so.
 
 Application, address-group and service-group names need more resolvers. For
 application names, register `ApplicationResolver(client)` (from
-`pyvelo.config.resolvers.application`) with `pipeline.resolvers.register(...)`
+`pyvelo.resolvers.application`) with `pipeline.resolvers.register(...)`
 before loading; each state's copy is then loaded with the state. For the other
 types, load a resolver with `state.resolver_context` and register it on the
 state (`state.resolvers.register(resolver)`), or give numeric IDs in patches. A

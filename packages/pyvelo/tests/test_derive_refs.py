@@ -40,7 +40,6 @@ from pyvelo.client.schemas.configuration import (
     DeviceSettingsConfigurationModule,
     FirewallConfigurationModule,
 )
-from pyvelo.config.resolver import ResolverRegistry
 from pyvelo.core import ConfigContext
 from pyvelo.core.base import IdentityLookup
 from pyvelo.core.identity import (
@@ -52,6 +51,7 @@ from pyvelo.core.identity import (
 )
 from pyvelo.core.layers import Edge
 from pyvelo.core.rebase import Key, Path
+from pyvelo.resolvers.base import ResolverRegistry
 from pyvelo.testing import make_module_json
 from pyvelo.testing.fixtures import make_network_service_resolver
 from refs_helpers import (

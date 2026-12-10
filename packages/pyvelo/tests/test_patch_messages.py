@@ -3,10 +3,10 @@
 from typing import get_args
 
 import pytest
-from pyvelo.config.resolver import ResolverRegistry
 from pyvelo.core import PatchError, add, at, delete, move
 from pyvelo.core.merge import nest_patch
 from pyvelo.core.patch import PatchErrorKind
+from pyvelo.resolvers.base import ResolverRegistry
 
 from .patch_models import Hop, Link, Root, Route, Rule, Sub
 from .test_patch_lists import ById, SubOrHop

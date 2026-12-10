@@ -6,7 +6,6 @@ from pydantic import MISSING
 
 from pyvelo.client.enums.edge import GetEdgeWith
 from pyvelo.client.schemas.edge import GetEdge
-from pyvelo.config.resolver import BaseResolver, ResolverContext
 from pyvelo.core.identity import (
     IdentityKey,
     LinkId,
@@ -16,6 +15,7 @@ from pyvelo.core.identity import (
     LinkName,
     link_name,
 )
+from pyvelo.resolvers.base import BaseResolver, ResolverContext
 
 
 class LinkResolver(BaseResolver[LinkIdentity]):
@@ -69,13 +69,14 @@ class LinkResolver(BaseResolver[LinkIdentity]):
         if not recent_links or recent_links is MISSING:
             return
         for link in recent_links:
+            logical_id = link.logical_id if link.logical_id is not MISSING else None
             name = link_name(
                 None if link.display_name is MISSING else link.display_name,
                 None if link.name is MISSING else link.name,
+                logical_id,
             )
             if not name or link.id_ is None or link.id_ is MISSING:
                 continue
-            logical_id = link.logical_id if link.logical_id is not MISSING else None
             internal_id = link.internal_id if link.internal_id is not MISSING else None
             if logical_id is None or internal_id is None:
                 continue
