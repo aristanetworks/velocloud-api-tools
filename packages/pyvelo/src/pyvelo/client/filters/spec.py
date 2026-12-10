@@ -25,8 +25,11 @@ Where-kinds, which say how a condition on the field reaches the rows:
 | client | ``client(accessor)`` | tested here on each item, by dotted attribute path |
 """
 
+import hashlib
+import json
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from enum import StrEnum
 from typing import Any, Final, Literal, Protocol
 
@@ -186,14 +189,27 @@ class Field:
     name: str
     type: ValueType
     where: Where
-    ops: frozenset[Op] | None = field(default=None, kw_only=True)
-    sort: Literal["server", "client"] | None = field(default=None, kw_only=True)
-    sort_name: str | None = field(default=None, kw_only=True)
+    ops: frozenset[Op] | None = dataclass_field(default=None, kw_only=True)
+    sort: Literal["server", "client"] | None = dataclass_field(
+        default=None, kw_only=True
+    )
+    sort_name: str | None = dataclass_field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
-        """Refuse operators the type does not allow."""
+        """Refuse operators the type does not allow and a server sort off the server."""
+        if self.sort == "server" and not isinstance(self.where, Server):
+            raise FilterError(
+                f"field {self.name!r} sorts on the server but is filtered by "
+                f"{type(self.where).__name__.lower()}: the VCO can only sort a field "
+                f"it filters by name, so the sort would be ignored"
+            )
         if self.ops is None:
             return
+        if not self.ops:
+            raise FilterError(
+                f"field {self.name!r} declares no operators: it could never be "
+                f"filtered. Omit ops to take {_listed(default_ops(self.type))}"
+            )
         outside = self.ops - set(default_ops(self.type))
         if outside:
             raise FilterError(
@@ -268,10 +284,10 @@ def _condition_schema(field_: Field) -> Json:
     }
 
 
-def _group_schema(key: str) -> Json:
+def _group_schema(key: str, ref: str) -> Json:
     return {
         "type": "object",
-        "properties": {key: {"type": "array", "items": {"$ref": "#"}, "minItems": 1}},
+        "properties": {key: {"type": "array", "items": {"$ref": ref}, "minItems": 1}},
         "required": [key],
         "additionalProperties": False,
     }
@@ -283,12 +299,17 @@ class FilterSpec:
 
     fields: tuple[Field, ...]
     wire: WireForm
-    ranked: bool = field(default=False, kw_only=True)
-    defaults: tuple[Condition, ...] = field(default=(), kw_only=True)
-    max_sort_keys: int = field(default=1, kw_only=True)
+    ranked: bool = dataclass_field(default=False, kw_only=True)
+    defaults: tuple[Condition, ...] = dataclass_field(default=(), kw_only=True)
+    max_sort_keys: int = dataclass_field(default=1, kw_only=True)
 
     def __post_init__(self) -> None:
         """Refuse duplicate fields and defaults the fields do not take."""
+        if self.max_sort_keys < 1:
+            raise FilterError(
+                f"max_sort_keys is {self.max_sort_keys}: a read that takes no sort "
+                f"key would silently ignore a caller's sort, so declare at least 1"
+            )
         names = [field_.name for field_ in self.fields]
         for name in names:
             if names.count(name) > 1:
@@ -307,11 +328,19 @@ class FilterSpec:
         )
 
     def json_schema(self) -> Json:
-        """The JSON Schema of a filter on this read, for MCP tools."""
+        """The JSON Schema of a filter on this read, for MCP tools.
+
+        It is its own schema resource (``$id``), so nested groups refer to it by that
+        id and still resolve when it is embedded as a property of a larger schema.
+        """
+        conditions = [_condition_schema(field_) for field_ in self.fields]
+        digest = hashlib.sha256(json.dumps(conditions).encode()).hexdigest()
+        ref = f"urn:pyvelo:filter:{digest[:16]}"
         return {
+            "$id": ref,
             "oneOf": [
-                *(_condition_schema(field_) for field_ in self.fields),
-                _group_schema("all"),
-                _group_schema("any"),
-            ]
+                *conditions,
+                _group_schema("all", ref),
+                _group_schema("any", ref),
+            ],
         }

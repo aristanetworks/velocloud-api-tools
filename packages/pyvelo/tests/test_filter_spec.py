@@ -1,5 +1,6 @@
+import json
 from enum import StrEnum
-from typing import final
+from typing import Any, final
 
 import pytest
 from pyvelo.client import FilterError
@@ -156,11 +157,12 @@ def test_json_schema_lists_fields_and_ops() -> None:
             ]
         },
     }
+    ref = schema["$id"]
     assert schema["oneOf"][2:] == [
         {
             "type": "object",
             "properties": {
-                "all": {"type": "array", "items": {"$ref": "#"}, "minItems": 1}
+                "all": {"type": "array", "items": {"$ref": ref}, "minItems": 1}
             },
             "required": ["all"],
             "additionalProperties": False,
@@ -168,7 +170,7 @@ def test_json_schema_lists_fields_and_ops() -> None:
         {
             "type": "object",
             "properties": {
-                "any": {"type": "array", "items": {"$ref": "#"}, "minItems": 1}
+                "any": {"type": "array", "items": {"$ref": ref}, "minItems": 1}
             },
             "required": ["any"],
             "additionalProperties": False,
@@ -206,3 +208,117 @@ def test_null_only_field_has_no_value_schema() -> None:
         wire=_Wire(),
     )
     assert "value" not in spec.json_schema()["oneOf"][0]["properties"]
+
+
+def _resources(schema: object, found: dict[str, object]) -> None:
+    if isinstance(schema, dict):
+        if isinstance(schema.get("$id"), str):
+            found[schema["$id"]] = schema
+        for value in schema.values():
+            _resources(value, found)
+    elif isinstance(schema, list):
+        for value in schema:
+            _resources(value, found)
+
+
+def _valid(instance: object, schema: dict[str, Any], found: dict[str, object]) -> bool:  # noqa: C901, PLR0911, PLR0912
+    if "$ref" in schema:
+        return _valid(instance, found[schema["$ref"]], found)  # pyright: ignore[reportArgumentType]
+    if "oneOf" in schema:
+        return sum(_valid(instance, sub, found) for sub in schema["oneOf"]) == 1
+    if "anyOf" in schema:
+        return any(_valid(instance, sub, found) for sub in schema["anyOf"])
+    if "enum" in schema:
+        return instance in schema["enum"]
+    kind = schema.get("type")
+    if kind == "object":
+        if not isinstance(instance, dict):
+            return False
+        props = schema.get("properties", {})
+        if any(key not in instance for key in schema.get("required", [])):
+            return False
+        if schema.get("additionalProperties") is False and set(instance) - set(props):
+            return False
+        return all(
+            _valid(v, props[k], found) for k, v in instance.items() if k in props
+        )
+    if kind == "array":
+        if not isinstance(instance, list) or len(instance) < schema.get("minItems", 0):
+            return False
+        return all(_valid(item, schema["items"], found) for item in instance)
+    if kind == "integer":
+        return isinstance(instance, int) and not isinstance(instance, bool)
+    if kind == "number":
+        return isinstance(instance, int | float) and not isinstance(instance, bool)
+    if kind == "string":
+        return isinstance(instance, str)
+    if kind == "boolean":
+        return isinstance(instance, bool)
+    return True
+
+
+def _tool_schema() -> dict[str, Any]:
+    spec = FilterSpec(
+        fields=(
+            Field("name", Text, server("name")),
+            Field("count", Number, client("stats.count")),
+        ),
+        wire=_Wire(),
+    )
+    return {
+        "type": "object",
+        "properties": {
+            "filters": spec.json_schema(),
+            "limit": {"type": "integer"},
+        },
+        "required": ["limit"],
+        "additionalProperties": False,
+    }
+
+
+def _accepts(filters: object) -> bool:
+    tool = _tool_schema()
+    found: dict[str, object] = {}
+    _resources(tool, found)
+    return _valid({"limit": 5, "filters": filters}, tool, found)
+
+
+def test_embedded_schema_validates_nested_groups() -> None:
+    nested = {
+        "all": [
+            {
+                "any": [
+                    {"field": "name", "op": "contains", "value": "a"},
+                    {"field": "count", "op": "between", "value": [1, 2]},
+                ]
+            },
+            {"field": "count", "op": ">", "value": 3},
+        ]
+    }
+    assert _accepts(nested)
+
+
+def test_embedded_schema_rejects_bad_nested_op() -> None:
+    bad = {"all": [{"any": [{"field": "name", "op": ">", "value": "a"}]}]}
+    assert not _accepts(bad)
+
+
+def test_embedded_schema_group_refs_do_not_point_at_the_outer_root() -> None:
+    assert '"#"' not in json.dumps(_tool_schema())
+
+
+def test_ops_declared_empty_refused() -> None:
+    with pytest.raises(FilterError, match="no operators"):
+        Field("name", Text, server("name"), ops=frozenset())
+
+
+def test_max_sort_keys_below_one_refused() -> None:
+    with pytest.raises(FilterError, match="max_sort_keys"):
+        FilterSpec(fields=_spec().fields, wire=_Wire(), max_sort_keys=0)
+
+
+def test_server_sort_needs_a_server_field() -> None:
+    Field("name", Text, server("name"), sort="server")
+    Field("count", Number, client("count"), sort="client")
+    with pytest.raises(FilterError, match="sorts on the server"):
+        Field("count", Number, param("counts"), sort="server")
