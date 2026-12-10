@@ -3,11 +3,11 @@
 # pyright: reportImportCycles=false
 """The errors pyvelo raises, each a ``VcoError``.
 
-First the client's: an HTTP status, a JSON-RPC error, an empty result, the rate
-limit, the WebSocket and the credentials. Then the refusals of a plan before it
-writes (``LossyFieldError``, ``HubListError``, ``DanglingReferenceError`` and
-others), the module write errors (``ModuleWriteError`` and its subclasses) and
-the layer errors.
+First the client's: an HTTP status, a JSON-RPC error, an empty result, a scan
+budget stop, the rate limit, the WebSocket and the credentials. Then the
+refusals of a plan before it writes (``LossyFieldError``, ``HubListError``,
+``DanglingReferenceError`` and others), the module write errors
+(``ModuleWriteError`` and its subclasses) and the layer errors.
 """
 
 from __future__ import annotations
@@ -140,6 +140,21 @@ class VcoEmptyResultError(VcoError):
         if method:
             msg += f" for {method}"
         super().__init__(msg)
+
+
+class VcoScanBudgetError(VcoError):
+    """Raised when awaiting a read the scan budget stopped before its last page."""
+
+    def __init__(self, *, scanned: int, matched: int, scan_budget: int) -> None:
+        """The error for a read that stopped after *scanned* rows."""
+        self.scanned: int = scanned
+        self.matched: int = matched
+        self.scan_budget: int = scan_budget
+        super().__init__(
+            f"read stopped after {scanned} VCO rows (scan budget {scan_budget}) "
+            f"with {matched} items; use collect() for a partial result or "
+            "within(0) to read everything"
+        )
 
 
 class VcoOperationError(VcoError):

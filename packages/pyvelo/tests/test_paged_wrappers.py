@@ -222,6 +222,6 @@ async def test_paged_passes_scan_budget(mock_vco_client: MockVcoClientFactory) -
         GetEnterpriseEdgesItem,
         scan_budget=3,
     )
-    assert len(await paged) == 4
+    assert len([x async for x in paged]) == 4
     assert len(calls) == 2
     assert paged.truncated_reason == "scan_budget"
