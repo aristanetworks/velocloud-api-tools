@@ -28,7 +28,7 @@ from pyvelo.client.schemas.monitoring import (
 )
 from pyvelo.core.identity import EdgeIdentity, LinkIdentity
 
-from ._link_insights_replay import recording
+from ._replay import recording
 
 T0 = datetime(2026, 12, 1, tzinfo=UTC)
 T1 = datetime(2026, 12, 8, tzinfo=UTC)

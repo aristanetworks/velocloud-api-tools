@@ -1,5 +1,5 @@
 import json
-from typing import Any, cast
+from typing import Any
 
 import pytest
 from pydantic import BaseModel, ValidationError
@@ -18,7 +18,7 @@ from pyvelo.client.schemas.monitoring import (
 )
 from pyvelo.core import PaginatedResult
 
-from ._link_insights_replay import DATA_DIR, Replay, recording
+from ._replay import Replay, missing_paths, recording, recording_names
 from ._type_support import MockVcoClientFactory
 
 _INTERVAL = {"start": "2026-08-01T00:00:00Z", "end": "2026-08-02T00:00:00Z"}
@@ -41,41 +41,13 @@ def _result_model(name: str) -> type[BaseModel]:
     raise AssertionError(name)
 
 
-def _missing_paths(raw: Any, dumped: Any, path: str = "") -> list[str]:
-    if isinstance(raw, dict):
-        if not isinstance(dumped, dict):
-            return [path]
-        missing: list[str] = []
-        for key, value in cast("dict[str, Any]", raw).items():
-            where = f"{path}.{key}"
-            if key not in dumped:
-                missing.append(where)
-            else:
-                missing += _missing_paths(value, dumped[key], where)
-        return missing
-    if isinstance(raw, list):
-        raw_items = cast("list[Any]", raw)
-        dumped_items = cast("list[Any]", dumped) if isinstance(dumped, list) else None
-        if dumped_items is None or len(dumped_items) != len(raw_items):
-            return [path]
-        missing = []
-        for index, (item, dumped_item) in enumerate(
-            zip(raw_items, dumped_items, strict=True)
-        ):
-            missing += _missing_paths(item, dumped_item, f"{path}[{index}]")
-        return missing
-    return []
-
-
-@pytest.mark.parametrize(
-    "name", sorted(path.stem for path in DATA_DIR.glob("*.json")), ids=str
-)
+@pytest.mark.parametrize("name", recording_names(), ids=str)
 def test_every_recording_parses_without_dropping_keys(name: str) -> None:
     raw = recording(name)
     model = _result_model(name).model_validate(raw)
     dumped = model.model_dump(by_alias=True, exclude_unset=True)
 
-    assert _missing_paths(raw, dumped) == []
+    assert missing_paths(raw, dumped) == []
 
 
 def test_details_request_takes_interval_with_a_page_link() -> None:

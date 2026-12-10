@@ -12,6 +12,7 @@ from typing import Annotated, Any, ClassVar
 from pydantic import (
     MISSING,
     AliasChoices,
+    BeforeValidator,
     ConfigDict,
     Discriminator,
     Field,
@@ -224,7 +225,14 @@ class EnterpriseFlowMetricsItem(VcoModel):
     name: int | str
     category: int | MISSING = MISSING
     category_name: str | MISSING = MISSING
-    dest_fqdn: str | MISSING = MISSING
+    source_ip: str | MISSING = MISSING
+    source_mac: str | MISSING = MISSING
+    dest_ip: str | MISSING = MISSING
+    dest_domain: str | MISSING = MISSING
+    dest_port: int | MISSING = MISSING
+    dest_fqdn: Annotated[str | MISSING, Alias("destFQDN")] = MISSING
+    link_logical_id: str | MISSING = MISSING
+    segment_id: int | MISSING = MISSING
     link_id: Annotated[int | MISSING, Resolvable(LinkIdentity, lambda i: i.id)] = (
         MISSING
     )
@@ -272,6 +280,8 @@ class EdgeAppMetricsItem(VcoModel):
     bytes_tx: int | MISSING = MISSING
     total_bytes: int | MISSING = MISSING
     flow_count: int | MISSING = MISSING
+    count: int | MISSING = MISSING
+    metrics: dict[str, int] | MISSING = MISSING
 
 
 # ---------------------------------------------------------------------------
@@ -304,10 +314,43 @@ class GetEdgeDeviceMetrics(VcoModel):
     filters: list[EnterpriseFlowMetricsFilter] | MISSING = MISSING
 
 
+def _utc_if_naive(value: object) -> object:
+    if isinstance(value, str) and value[10:11] == " " and value[-1] not in "Zz":
+        return f"{value.replace(' ', 'T', 1)}Z"
+    return value
+
+
+type _DeviceTimestamp = Annotated[VcoTimestamp, BeforeValidator(_utc_if_naive)]
+
+
+class DeviceInfo(VcoModel):
+    created: _DeviceTimestamp | MISSING = MISSING
+    modified: _DeviceTimestamp | MISSING = MISSING
+    last_contact: _DeviceTimestamp | MISSING = MISSING
+    edge_id: int | MISSING = MISSING
+    enterprise_id: int | MISSING = MISSING
+    segment_id: int | MISSING = MISSING
+    os: int | MISSING = MISSING
+    edge_logical_id: str | MISSING = MISSING
+    enterprise_logical_id: str | MISSING = MISSING
+    logical_id: str | MISSING = MISSING
+    host_name: str | MISSING = MISSING
+    ip_address: str | MISSING = MISSING
+    mac_address: str | MISSING = MISSING
+    os_name: str | MISSING = MISSING
+    os_version: str | MISSING = MISSING
+    device_type: str | MISSING = MISSING
+    device_model: str | MISSING = MISSING
+
+
 class EdgeDeviceMetricsItem(VcoModel):
     name: str | MISSING = MISSING
     device_mac: str | MISSING = MISSING
     device_ip: str | MISSING = MISSING
+    source_ip: str | MISSING = MISSING
+    source_mac: str | MISSING = MISSING
+    info: DeviceInfo | MISSING = MISSING
+    edge_info: DeviceInfo | MISSING = MISSING
     packets_rx: int | MISSING = MISSING
     packets_tx: int | MISSING = MISSING
     total_packets: int | MISSING = MISSING
@@ -315,6 +358,8 @@ class EdgeDeviceMetricsItem(VcoModel):
     bytes_tx: int | MISSING = MISSING
     total_bytes: int | MISSING = MISSING
     flow_count: int | MISSING = MISSING
+    count: int | MISSING = MISSING
+    metrics: dict[str, int] | MISSING = MISSING
 
 
 # ---------------------------------------------------------------------------
@@ -813,6 +858,8 @@ class EdgeCategoryMetricsItem(VcoModel):
     bytes_tx: int | MISSING = MISSING
     total_bytes: int | MISSING = MISSING
     flow_count: int | MISSING = MISSING
+    count: int | MISSING = MISSING
+    metrics: dict[str, int] | MISSING = MISSING
 
 
 # ---------------------------------------------------------------------------
@@ -846,6 +893,8 @@ class EdgeDestMetricsItem(VcoModel):
     bytes_tx: int | MISSING = MISSING
     total_bytes: int | MISSING = MISSING
     flow_count: int | MISSING = MISSING
+    count: int | MISSING = MISSING
+    metrics: dict[str, int] | MISSING = MISSING
 
 
 # ---------------------------------------------------------------------------
@@ -876,6 +925,8 @@ class EdgeSegmentMetricsItem(VcoModel):
     bytes_tx: int | MISSING = MISSING
     total_bytes: int | MISSING = MISSING
     flow_count: int | MISSING = MISSING
+    count: int | MISSING = MISSING
+    metrics: dict[str, int] | MISSING = MISSING
 
 
 # ---------------------------------------------------------------------------
@@ -1057,6 +1108,9 @@ class EdgeAppLinkMetricsItem(VcoModel):
     bytes_tx: int | MISSING = MISSING
     total_bytes: int | MISSING = MISSING
     flow_count: int | MISSING = MISSING
+    count: int | MISSING = MISSING
+    metrics: dict[str, int] | MISSING = MISSING
+    service_groups: list[str] | MISSING = MISSING
 
 
 # ---------------------------------------------------------------------------
@@ -1084,6 +1138,7 @@ class EdgeAppLinkSeriesItem(VcoModel):
         uuid.UUID | MISSING, Resolvable(LinkIdentity, lambda i: i.internal_id)
     ] = MISSING
     series: list[AppTimeSeries] | MISSING = MISSING
+    service_groups: list[str] | MISSING = MISSING
 
 
 # ---------------------------------------------------------------------------
@@ -1693,6 +1748,7 @@ __all__ = [
     "AggregateEdgeLinkMetricsItem",
     "AggregateEdgeLinkMetricsLink",
     "AppTimeSeries",
+    "DeviceInfo",
     "EdgeAppLinkMetricsItem",
     "EdgeAppLinkSeriesItem",
     "EdgeAppMetrics",

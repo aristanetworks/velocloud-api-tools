@@ -1,0 +1,45 @@
+{
+ "method": "metrics/getEnterpriseFlowMetrics",
+ "params": {
+  "interval": {
+   "start": 1796277600000,
+   "end": 1796882400000
+  },
+  "viewBy": "linkId"
+ },
+ "result": [
+  {
+   "bytesRx": 50420788,
+   "bytesTx": 60886395,
+   "totalBytes": 111307183,
+   "packetsRx": 690336,
+   "packetsTx": 749136,
+   "totalPackets": 1439472,
+   "flowCount": 1892,
+   "linkId": 516,
+   "name": 516
+  },
+  {
+   "bytesRx": 126506402,
+   "bytesTx": 126789143,
+   "totalBytes": 253295545,
+   "packetsRx": 1270079,
+   "packetsTx": 1395060,
+   "totalPackets": 2665139,
+   "flowCount": 120825,
+   "linkId": 517,
+   "name": 517
+  },
+  {
+   "bytesRx": 362730062,
+   "bytesTx": 332569901,
+   "totalBytes": 695299963,
+   "packetsRx": 3612960,
+   "packetsTx": 3600427,
+   "totalPackets": 7213387,
+   "flowCount": 8340,
+   "linkId": 502,
+   "name": 502
+  }
+ ]
+}

@@ -68,7 +68,7 @@ from pyvelo.resolvers.service_group import ServiceGroupResolver
 from pyvelo.testing import FakeEdge, FakeSegment, network_segment_wire
 from pyvelo.testing.fixtures import make_hub_resolver, make_network_service_resolver
 
-from ._link_insights_replay import Replay, recording
+from ._replay import Replay, recording
 from ._type_support import MockVcoClientFactory
 
 AG_UUID1 = uuid.UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")

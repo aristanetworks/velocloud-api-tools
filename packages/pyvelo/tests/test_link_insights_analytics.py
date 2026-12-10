@@ -34,7 +34,7 @@ from pyvelo.core.base import (
     ApiInterval,
 )
 
-from ._link_insights_replay import Replay, recording
+from ._replay import Replay, recording
 from ._type_support import MockVcoClientFactory
 
 EDGE_ID = 101

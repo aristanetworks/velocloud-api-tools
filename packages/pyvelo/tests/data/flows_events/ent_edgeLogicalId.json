@@ -1,0 +1,45 @@
+{
+ "method": "metrics/getEnterpriseFlowMetrics",
+ "params": {
+  "interval": {
+   "start": 1796277600000,
+   "end": 1796882400000
+  },
+  "viewBy": "edgeLogicalId"
+ },
+ "result": [
+  {
+   "bytesRx": 149321643,
+   "bytesTx": 156548166,
+   "totalBytes": 305869809,
+   "packetsRx": 1540668,
+   "packetsTx": 1557220,
+   "totalPackets": 3097888,
+   "flowCount": 66744,
+   "edgeLogicalId": "e0000001-0001-4000-8000-000000000001",
+   "name": "e0000001-0001-4000-8000-000000000001"
+  },
+  {
+   "bytesRx": 1662728612,
+   "bytesTx": 1348776549,
+   "totalBytes": 3011505161,
+   "packetsRx": 12290485,
+   "packetsTx": 13087891,
+   "totalPackets": 25378376,
+   "flowCount": 863993,
+   "edgeLogicalId": "e0000006-0006-4000-8000-000000000006",
+   "name": "e0000006-0006-4000-8000-000000000006"
+  },
+  {
+   "bytesRx": 176927190,
+   "bytesTx": 187675538,
+   "totalBytes": 364602728,
+   "packetsRx": 1960415,
+   "packetsTx": 2144196,
+   "totalPackets": 4104611,
+   "flowCount": 122717,
+   "edgeLogicalId": "e0000009-0009-4000-8000-000000000009",
+   "name": "e0000009-0009-4000-8000-000000000009"
+  }
+ ]
+}

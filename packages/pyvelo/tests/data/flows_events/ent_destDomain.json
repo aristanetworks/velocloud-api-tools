@@ -1,0 +1,45 @@
+{
+ "method": "metrics/getEnterpriseFlowMetrics",
+ "params": {
+  "interval": {
+   "start": 1796277600000,
+   "end": 1796882400000
+  },
+  "viewBy": "destDomain"
+ },
+ "result": [
+  {
+   "bytesRx": 643510,
+   "bytesTx": 406036,
+   "totalBytes": 1049546,
+   "packetsRx": 3170,
+   "packetsTx": 3174,
+   "totalPackets": 6344,
+   "flowCount": 3209,
+   "destDomain": "192.0.2.1",
+   "name": "192.0.2.1"
+  },
+  {
+   "bytesRx": 894,
+   "bytesTx": 894,
+   "totalBytes": 1788,
+   "packetsRx": 6,
+   "packetsTx": 6,
+   "totalPackets": 12,
+   "flowCount": 1,
+   "destDomain": "192.0.2.9",
+   "name": "192.0.2.9"
+  },
+  {
+   "bytesRx": 315859552,
+   "bytesTx": 34909462,
+   "totalBytes": 350769014,
+   "packetsRx": 282645,
+   "packetsTx": 126879,
+   "totalPackets": 409524,
+   "flowCount": 61799,
+   "destDomain": "192.0.2.2",
+   "name": "192.0.2.2"
+  }
+ ]
+}

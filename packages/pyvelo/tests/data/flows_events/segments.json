@@ -1,0 +1,116 @@
+{
+ "method": "enterprise/getEnterpriseNetworkSegments",
+ "params": {},
+ "result": [
+  {
+   "id": 701,
+   "logicalId": "e0000022-0022-4000-8000-000000000022",
+   "enterpriseId": 1,
+   "name": "Global Segment",
+   "type": "REGULAR",
+   "data": {
+    "segmentId": 0
+   }
+  },
+  {
+   "id": 702,
+   "logicalId": "e0000023-0023-4000-8000-000000000023",
+   "enterpriseId": 1,
+   "name": "segment-1",
+   "type": "CDE",
+   "data": {
+    "segmentId": 2
+   }
+  },
+  {
+   "id": 703,
+   "logicalId": "e0000024-0024-4000-8000-000000000024",
+   "enterpriseId": 1,
+   "name": "segment-2",
+   "type": "PRIVATE",
+   "data": {
+    "segmentId": 5
+   }
+  },
+  {
+   "id": 704,
+   "logicalId": "e0000025-0025-4000-8000-000000000025",
+   "enterpriseId": 1,
+   "name": "segment-3",
+   "type": "REGULAR",
+   "data": {
+    "segmentId": 1
+   }
+  },
+  {
+   "id": 705,
+   "logicalId": "e0000026-0026-4000-8000-000000000026",
+   "enterpriseId": 1,
+   "name": "segment-4",
+   "type": "REGULAR",
+   "data": {
+    "segmentId": 3
+   }
+  },
+  {
+   "id": 706,
+   "logicalId": "e0000027-0027-4000-8000-000000000027",
+   "enterpriseId": 1,
+   "name": "segment-5",
+   "type": "REGULAR",
+   "data": {
+    "segmentId": 4
+   }
+  },
+  {
+   "id": 707,
+   "logicalId": "e0000028-0028-4000-8000-000000000028",
+   "enterpriseId": 1,
+   "name": "segment-6",
+   "type": "REGULAR",
+   "data": {
+    "segmentId": 6
+   }
+  },
+  {
+   "id": 708,
+   "logicalId": "e0000029-0029-4000-8000-000000000029",
+   "enterpriseId": 1,
+   "name": "segment-7",
+   "type": "REGULAR",
+   "data": {
+    "segmentId": 7
+   }
+  },
+  {
+   "id": 709,
+   "logicalId": "e000002a-002a-4000-8000-00000000002a",
+   "enterpriseId": 1,
+   "name": "segment-8",
+   "type": "REGULAR",
+   "data": {
+    "segmentId": 8
+   }
+  },
+  {
+   "id": 710,
+   "logicalId": "e000002b-002b-4000-8000-00000000002b",
+   "enterpriseId": 1,
+   "name": "segment-9",
+   "type": "REGULAR",
+   "data": {
+    "segmentId": 9
+   }
+  },
+  {
+   "id": 711,
+   "logicalId": "e000002c-002c-4000-8000-00000000002c",
+   "enterpriseId": 1,
+   "name": "segment-10",
+   "type": "REGULAR",
+   "data": {
+    "segmentId": 10
+   }
+  }
+ ]
+}
