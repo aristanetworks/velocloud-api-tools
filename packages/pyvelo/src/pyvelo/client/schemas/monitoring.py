@@ -14,6 +14,7 @@ from pydantic import (
     Field,
     PlainSerializer,
     PlainValidator,
+    WithJsonSchema,
     field_validator,
     model_validator,
 )
@@ -812,6 +813,7 @@ type TrafficTypeName = Annotated[
     TrafficType,
     PlainValidator(_traffic_type_by_name),
     PlainSerializer(lambda t: t.name, return_type=str),
+    WithJsonSchema({"type": "string", "enum": list(TrafficType.__members__)}),
 ]
 """A traffic type, read and written by name and held as the member."""
 

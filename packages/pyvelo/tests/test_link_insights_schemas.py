@@ -2,7 +2,7 @@ import json
 from typing import Any
 
 import pytest
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, TypeAdapter, ValidationError
 from pyvelo.client.enums.link_quality import TrafficType
 from pyvelo.client.enums.monitoring import (
     LinkInsightsWanLinkMode,
@@ -20,6 +20,7 @@ from pyvelo.client.schemas.monitoring import (
     GetLinkInsightsOverview,
     GetLinkInsightsOverviewResult,
     LinkFlapSummaryItem,
+    TrafficTypeName,
 )
 from pyvelo.core import PaginatedResult
 
@@ -167,3 +168,11 @@ def test_items_refuse_a_wan_link_value_outside_its_enum(
 ) -> None:
     with pytest.raises(ValidationError):
         model.model_validate({key: "SATELLITE"})
+
+
+def test_details_item_schema_lists_traffic_type_names() -> None:
+    names = {"type": "string", "enum": ["VOICE", "VIDEO", "TRANSACTIONAL"]}
+    schema = DegradationDetailItem.model_json_schema()
+    assert schema["$defs"]["TrafficTypeName"] == names
+    adapter = TypeAdapter[TrafficType](TrafficTypeName)
+    assert adapter.json_schema(mode="serialization") == names
