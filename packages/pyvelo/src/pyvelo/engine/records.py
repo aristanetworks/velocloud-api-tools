@@ -144,8 +144,8 @@ RESET_BY_TAKE_OVER = (
     "listing every entry to keep"
 )
 DEFAULT_REPLACES_PROFILE = (
-    "taking this section over starts it from its default, so these fields stop "
-    "running the profile's values; state them to keep them"
+    "taking this section or item over starts it from its default, so these fields "
+    "stop running the profile's values; state them to keep them"
 )
 
 
