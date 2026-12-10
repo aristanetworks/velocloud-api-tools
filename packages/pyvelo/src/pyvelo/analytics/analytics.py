@@ -47,6 +47,7 @@ from pyvelo.analytics._helpers import (
     items_to_frame,
     metric_columns,
 )
+from pyvelo.analytics._insights_ids import ResolvedIds, load_ids
 from pyvelo.analytics._inventory import (
     EDGE_FIELDS,
     LINK_EDGE_FIELDS,
@@ -149,7 +150,11 @@ class Analytics:
     configuration profiles) into one frame.
     """
 
-    __slots__: ClassVar[tuple[str, ...]] = ("_client", "_enterprise_id")
+    __slots__: ClassVar[tuple[str, ...]] = (
+        "_client",
+        "_enterprise_id",
+        "_insights_ids",
+    )
 
     def __init__(
         self, client: VcoClientProtocol, *, enterprise_id: int | None = None
@@ -161,6 +166,12 @@ class Analytics:
         """
         self._client: VcoClientProtocol = client
         self._enterprise_id: int | None = enterprise_id
+        self._insights_ids: ResolvedIds | None = None
+
+    async def _ids(self) -> ResolvedIds:
+        if self._insights_ids is None:
+            self._insights_ids = await load_ids(self._client, self._enterprise_id)
+        return self._insights_ids
 
     # -----------------------------------------------------------------------
     # Group 1: Edge Flow (14 methods → 2)
