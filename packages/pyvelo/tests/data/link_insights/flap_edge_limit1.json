@@ -1,0 +1,25 @@
+{
+ "method": "monitoring/getLinkFlapSummary",
+ "params": {
+  "interval": {
+   "start": 1796259600000,
+   "end": 1796864400000
+  },
+  "viewBy": "edge",
+  "limit": 1
+ },
+ "result": {
+  "data": [
+   {
+    "edgeLogicalId": "e0000001-0001-4000-8000-000000000001",
+    "edgeName": "edge-1",
+    "totalFlaps": 3,
+    "isOther": false,
+    "detail": {
+     "numLinks": 2,
+     "numFlappingLinks": 2
+    }
+   }
+  ]
+ }
+}

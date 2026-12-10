@@ -1,11 +1,14 @@
 """LinkResolver — resolves link identifiers to LinkIdentity via VCO API."""
 
+from contextlib import aclosing
 from typing import override
 
 from pydantic import MISSING
 
-from pyvelo.client.enums.edge import GetEdgeWith
+from pyvelo.client.enums.edge import EdgeField, GetEdgesWith, GetEdgeWith
+from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.edge import GetEdge
+from pyvelo.client.schemas.enterprise import GetEnterpriseEdges, GetEnterpriseEdgesItem
 from pyvelo.core.identity import (
     IdentityKey,
     LinkId,
@@ -13,26 +16,41 @@ from pyvelo.core.identity import (
     LinkInternalId,
     LinkLogicalId,
     LinkName,
+    LookupRefusedError,
     link_name,
 )
 from pyvelo.resolvers.base import BaseResolver, ResolverContext
+
+ENTERPRISE_WIDE_REPEATS = (
+    "Link logical IDs and names repeat across edges; load the resolver for one edge "
+    "(ResolverContext.edge_id) to look a link up by them."
+)
+
+_ENTERPRISE_EDGE_FIELDS = (
+    EdgeField.ID,
+    EdgeField.NAME,
+    EdgeField.LOGICAL_ID,
+    EdgeField.ENTERPRISE_ID,
+)
 
 
 class LinkResolver(BaseResolver[LinkIdentity]):
     """Resolves a link identifier to a :class:`LinkIdentity`.
 
-    Accepts:
-        - :class:`LinkName`: human-readable link name (exact or case-insensitive).
-        - :class:`LinkId`: numeric VCO link ID.
-        - :class:`LinkLogicalId`: string logical ID.
-        - :class:`LinkInternalId`: UUID internal ID (used by path-stats APIs).
-
-    Loads links for a single edge via ``edge/getEdge`` with
-    ``recentLinks`` when ``load()`` is called, scoped to the edge from
-    ResolverContext.
+    Without ``edge_id`` in the context only ``LinkId`` and ``LinkInternalId`` resolve.
     """
 
     identity_type: type[LinkIdentity] = LinkIdentity
+
+    def __init__(self, client: VcoClientProtocol) -> None:
+        """An empty resolver that loads its tables through *client*."""
+        super().__init__(client)
+        self._enterprise_wide: bool = False
+
+    @override
+    def lookup(self, name: str) -> LinkIdentity:
+        self._refuse_repeats()
+        return super().lookup(name)
 
     @override
     def lookup_key(self, key: IdentityKey[LinkIdentity]) -> LinkIdentity:
@@ -42,6 +60,7 @@ class LinkResolver(BaseResolver[LinkIdentity]):
             case LinkId(value=v):
                 return self._by_key("id", v)
             case LinkLogicalId(value=v):
+                self._refuse_repeats(str(v))
                 return self._by_key("logical_id", v)
             case LinkInternalId(value=v):
                 return self._by_key("internal_id", v)
@@ -50,9 +69,10 @@ class LinkResolver(BaseResolver[LinkIdentity]):
 
     @override
     async def _load(self, context: ResolverContext) -> None:
-        """Fetch links for an edge and populate lookup tables."""
+        """Fetch the links of an edge, or of the enterprise, into the lookup tables."""
         if context.edge_id is None:
-            raise ValueError("LinkResolver requires edge_id in ResolverContext")
+            await self._load_enterprise(context)
+            return
 
         request = GetEdge(
             id_=context.edge_id,
@@ -64,6 +84,7 @@ class LinkResolver(BaseResolver[LinkIdentity]):
         edge = await self._client.get_edge(request)
 
         self._clear()
+        self._enterprise_wide = False
 
         recent_links = edge.recent_links
         if not recent_links or recent_links is MISSING:
@@ -93,4 +114,61 @@ class LinkResolver(BaseResolver[LinkIdentity]):
                 id=link.id_,
                 logical_id=logical_id,
                 internal_id=internal_id,
+            )
+
+    async def _load_enterprise(self, context: ResolverContext) -> None:
+        request = GetEnterpriseEdges(
+            with_=[GetEdgesWith.LINKS],
+            fields_needed=list(_ENTERPRISE_EDGE_FIELDS),
+            limit=GetEnterpriseEdges.page_size_for(None),
+        )
+        if context.enterprise_id is not None:
+            request.enterprise_id = context.enterprise_id
+
+        pages = self._client.portal_paginated(
+            "enterprise/getEnterpriseEdges", request, GetEnterpriseEdgesItem
+        )
+        edges: list[GetEnterpriseEdgesItem] = []
+        async with aclosing(pages):
+            async for page in pages:
+                edges.extend(page)
+
+        self._clear()
+        self._enterprise_wide = True
+        for edge in edges:
+            self._register_edge_links(edge)
+
+    def _register_edge_links(self, edge: GetEnterpriseEdgesItem) -> None:
+        if edge.id_ is None or edge.id_ is MISSING:
+            return
+        links = edge.links
+        if links is None or links is MISSING:
+            return
+        for link in links:
+            if link.id_ is None or link.id_ is MISSING:
+                continue
+            if link.internal_id is None or link.internal_id is MISSING:
+                continue
+            logical_id = link.logical_id if isinstance(link.logical_id, str) else ""
+            name = link_name(
+                None if link.display_name is MISSING else link.display_name,
+                None if link.name is MISSING else link.name,
+                logical_id,
+            ) or str(link.id_)
+            identity = LinkIdentity(
+                name=name,
+                id=link.id_,
+                logical_id=logical_id,
+                internal_id=link.internal_id,
+                edge_id=edge.id_,
+            )
+            self._register(name, identity, id=link.id_, internal_id=link.internal_id)
+
+    def _refuse_repeats(self, name: str = "") -> None:
+        if self._enterprise_wide and self.loaded:
+            raise LookupRefusedError(
+                name=name,
+                identity_type=self.identity_type,
+                candidates=[],
+                message=ENTERPRISE_WIDE_REPEATS,
             )

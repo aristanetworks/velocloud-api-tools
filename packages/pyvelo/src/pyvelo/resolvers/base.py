@@ -22,6 +22,7 @@ from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.core.fields import accessor_field
 from pyvelo.core.identity import (
     IdentityKey,
+    LookupRefusedError,
     ResolverNotLoadedError,
     entity_label,
     resolution_error,
@@ -510,10 +511,10 @@ class ResolverRegistry:
         not loaded: a resolver that is not loaded raises
         ``ResolverNotLoadedError`` before any lookup, whether or not it sets
         ``requires_load``; load it with ``load_resolvers``. ``LookupError`` (no
-        resolver) and the ``ResolutionError`` for a name some loaded identity
-        has are raised as ``lookup`` raises them. The name for an ID is the
-        ``name`` of ``registry.find(NetworkServiceLogicalId(u))``, when it is not
-        ``None``.
+        resolver), a ``LookupRefusedError`` and the ``ResolutionError`` for a name
+        some loaded identity has are raised as ``lookup`` raises them. The name
+        for an ID is the ``name`` of ``registry.find(NetworkServiceLogicalId(u))``,
+        when it is not ``None``.
         """
         identity_type = self._identity_type_of(key)
         resolver = self._resolvers.get(identity_type)
@@ -523,7 +524,7 @@ class ResolverRegistry:
             raise ResolverNotLoadedError(identity_type)
         try:
             return self.lookup(key) if name is None else self.lookup(key, name)
-        except ResolverNotLoadedError:
+        except (ResolverNotLoadedError, LookupRefusedError):
             raise
         except ResolutionError:
             text: object = (

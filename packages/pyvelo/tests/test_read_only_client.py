@@ -15,6 +15,7 @@ from pyvelo.analytics.enums import EnterpriseFirewallType, FirewallType, FlowGro
 from pyvelo.client import VcoClient, VcoReadOnlyError
 from pyvelo.client import operations as operations_package
 from pyvelo.client.enums.metrics import BasicMetricViewBy
+from pyvelo.client.enums.monitoring import DegradationViewBy
 from pyvelo.client.method_classes import READ_METHODS, WRITE_METHODS, is_read
 from pyvelo.client.schemas.configuration import (
     ConfigurationModuleUpdate,
@@ -28,6 +29,9 @@ from pyvelo.testing import make_transport, mock_vco_client_factory
 from ._type_support import MockVcoClientFactory, parse_json_object
 
 _INTERVAL = ApiInterval(start=datetime(2026, 1, 1, tzinfo=UTC))
+_CLOSED = ApiInterval(
+    start=datetime(2026, 1, 1, tzinfo=UTC), end=datetime(2026, 1, 8, tzinfo=UTC)
+)
 _LOGICAL_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
 _FIREWALL_VIEW_BY = {
     FirewallType.IDPS: "signatureName",
@@ -167,6 +171,7 @@ def _analytics_calls() -> dict[str, list[tuple[tuple[Any, ...], dict[str, Any]]]
         "collect_configurations": [((), {})],
         "collect_edges": [((), {})],
         "collect_events": [((_INTERVAL,), {})],
+        "collect_link_degradation_details": [((_CLOSED,), {})],
         "collect_links": [((), {})],
         "get_aggregate_link_metrics": [((_INTERVAL,), {})],
         "get_edge_firewall_metrics": [
@@ -207,6 +212,13 @@ def _analytics_calls() -> dict[str, list[tuple[tuple[Any, ...], dict[str, Any]]]
         ],
         "get_gateway_health_metrics": [((1, _INTERVAL), {})],
         "get_gateway_health_series": [((1, _INTERVAL), {})],
+        "get_link_degradation_summary": [
+            ((_CLOSED, view_by), {}) for view_by in DegradationViewBy
+        ],
+        "get_link_flap_summary": [
+            ((_CLOSED, view_by), {}) for view_by in DegradationViewBy
+        ],
+        "get_link_insights_overview": [((_CLOSED,), {})],
         "get_nni_metrics": [((_INTERVAL,), {})],
         "get_nni_series": [((_INTERVAL,), {})],
         "get_nsd_tunnel_metrics": [((_LOGICAL_ID, _INTERVAL), {})],

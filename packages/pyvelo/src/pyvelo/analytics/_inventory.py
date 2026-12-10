@@ -27,6 +27,7 @@ from pyvelo.analytics.id_columns import (
 )
 from pyvelo.analytics.meta import ColumnMeta
 from pyvelo.client.enums.edge import EdgeField
+from pyvelo.core import value_or
 from pyvelo.core.identity import link_name
 
 if TYPE_CHECKING:
@@ -90,8 +91,7 @@ def frame_enterprise_id(
 
 def plain(value: object) -> object:
     """*value* as a cell: ``MISSING`` to null, enums to values, UUIDs to text."""
-    if value is MISSING:
-        return None
+    value = value_or(value, None)
     if isinstance(value, StrEnum):
         return value.value
     if isinstance(value, uuid.UUID):
@@ -99,36 +99,36 @@ def plain(value: object) -> object:
     return value
 
 
-def _attr(name: str, dtype: type[pl.DataType] | pl.DataType, description: str) -> Col:
+def attr(name: str, dtype: type[pl.DataType] | pl.DataType, description: str) -> Col:
     meta = ColumnMeta(name=name, role="attribute", agg="none", description=description)
     return Col(meta, dtype)
 
 
-_UTC: Final = pl.Datetime("us", "UTC")
+UTC_TIMESTAMP: Final = pl.Datetime("us", "UTC")
 SITE_ID: Final = Col(
     ColumnMeta(name="site_id", role="id", agg="none", description="The site's VCO ID."),
     pl.Int64,
 )
-SITE_LATITUDE: Final = _attr("site_latitude", pl.Float64, "The site's latitude.")
-SITE_LONGITUDE: Final = _attr("site_longitude", pl.Float64, "The site's longitude.")
-TIME_ZONE: Final = _attr("time_zone", pl.Utf8, "The site's IANA time zone.")
+SITE_LATITUDE: Final = attr("site_latitude", pl.Float64, "The site's latitude.")
+SITE_LONGITUDE: Final = attr("site_longitude", pl.Float64, "The site's longitude.")
+TIME_ZONE: Final = attr("time_zone", pl.Utf8, "The site's IANA time zone.")
 
 EDGE_COLUMNS: Final[Sequence[Col]] = (
     ENTERPRISE_ID,
     EDGE_ID,
     EDGE_NAME,
     EDGE_LOGICAL_ID,
-    _attr("edge_state", pl.Utf8, "The edge's connection state."),
-    _attr("activation_state", pl.Utf8, "The edge's activation state."),
-    _attr("service_state", pl.Utf8, "The edge's service state."),
-    _attr("ha_state", pl.Utf8, "The edge's high-availability state."),
-    _attr("model_number", pl.Utf8, "The edge's hardware model."),
-    _attr("device_family", pl.Utf8, "The edge's device family."),
-    _attr("software_version", pl.Utf8, "The edge's software version."),
-    _attr("serial_number", pl.Utf8, "The edge's serial number."),
-    _attr("description", pl.Utf8, "The edge's description."),
-    _attr("last_contact", _UTC, "When the edge last contacted the VCO."),
-    _attr("created", _UTC, "When the edge was created."),
+    attr("edge_state", pl.Utf8, "The edge's connection state."),
+    attr("activation_state", pl.Utf8, "The edge's activation state."),
+    attr("service_state", pl.Utf8, "The edge's service state."),
+    attr("ha_state", pl.Utf8, "The edge's high-availability state."),
+    attr("model_number", pl.Utf8, "The edge's hardware model."),
+    attr("device_family", pl.Utf8, "The edge's device family."),
+    attr("software_version", pl.Utf8, "The edge's software version."),
+    attr("serial_number", pl.Utf8, "The edge's serial number."),
+    attr("description", pl.Utf8, "The edge's description."),
+    attr("last_contact", UTC_TIMESTAMP, "When the edge last contacted the VCO."),
+    attr("created", UTC_TIMESTAMP, "When the edge was created."),
     SITE_ID,
     SITE_LATITUDE,
     SITE_LONGITUDE,
@@ -171,7 +171,7 @@ def _edge_row(
 ) -> dict[str, object]:
     row = {col: plain(getattr(item, attr)) for col, attr in _EDGE_FIELDS.items()}
     row["enterprise_id"] = row_enterprise_id(plain(item.enterprise_id), analytics_id)
-    site = None if item.site is MISSING else item.site
+    site = value_or(item.site, None)
     row["site_latitude"], row["site_longitude"] = site_coordinates(site)
     row["time_zone"] = None if site is None else _text(plain(site.timezone))
     return row
@@ -213,12 +213,10 @@ LINK_COLUMNS: Final[Sequence[Col]] = (
     LINK_LOGICAL_ID,
     INTERFACE,
     ISP,
-    _attr("link_state", pl.Utf8, "The link's connection state."),
-    _attr("link_mode", pl.Utf8, "The link's mode: active, backup or hot standby."),
-    _attr(
-        "link_type", pl.Utf8, "The link's network type: Ethernet, wireless or Wi-Fi."
-    ),
-    _attr("last_active", _UTC, "When the link was last active."),
+    attr("link_state", pl.Utf8, "The link's connection state."),
+    attr("link_mode", pl.Utf8, "The link's mode: active, backup or hot standby."),
+    attr("link_type", pl.Utf8, "The link's network type: Ethernet, wireless or Wi-Fi."),
+    attr("last_active", UTC_TIMESTAMP, "When the link was last active."),
 )
 
 

@@ -1,0 +1,34 @@
+{
+ "method": "monitoring/getLinkInsightsOverviewInfo",
+ "params": {
+  "interval": {
+   "start": 1796259600000,
+   "end": 1796864400000
+  }
+ },
+ "result": {
+  "totalLinks": 17,
+  "totalEdges": 5,
+  "totalIsps": 3,
+  "linkFlapping": {
+   "affectedLinks": 2,
+   "affectedEdges": 1,
+   "affectedIsps": 2
+  },
+  "linkDegradation": {
+   "degradedLinks": 5,
+   "degradedEdges": 3,
+   "degradedIsps": 3
+  },
+  "degradationBefore": {
+   "totalMinutes": 40748,
+   "criticalMinutes": 11839,
+   "fairMinutes": 28909
+  },
+  "degradationAfter": {
+   "totalMinutes": 12498,
+   "criticalMinutes": 26,
+   "fairMinutes": 12472
+  }
+ }
+}
