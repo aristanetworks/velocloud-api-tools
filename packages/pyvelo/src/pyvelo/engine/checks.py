@@ -999,20 +999,26 @@ def subinterface_addressing_pppoe(addressing: Json) -> Broken:
     return (("subinterface_addressing_pppoe", {"type": "PPPOE", "why": why}),)
 
 
-def secondary_ip_static_only(interface: Json) -> Broken:
-    found: list[tuple[str, Mapping[str, Json]]] = []
-    for row in _rows(interface, "subinterfaces"):
-        kind = _addressing_type(row.get("addressing"))
-        if not is_secondary_ip(row) or kind == "STATIC":
-            continue
-        data: dict[str, Json] = {
-            "interface": interface.get("name") if is_dict(interface) else None,
-            "subinterface": row.get("subinterfaceId"),
-            "type": kind,
-            "why": _SECONDARY_IP_WHY,
-        }
-        found.append(("secondary_ip_static_only", data))
-    return tuple(found)
+def _secondary_ip_broken(row: Json) -> Broken:
+    if not is_dict(row) or not is_secondary_ip(row):
+        return ()
+    kind = _addressing_type(row.get("addressing"))
+    if kind == "STATIC":
+        return ()
+    data: dict[str, Json] = {
+        "subinterface": row.get("subinterfaceId"),
+        "type": kind,
+        "why": _SECONDARY_IP_WHY,
+    }
+    return (("secondary_ip_static_only", data),)
+
+
+def secondary_ip_static_only(row: Json) -> Broken:
+    return _secondary_ip_broken(row) if is_dict(row) and "addressing" in row else ()
+
+
+def secondary_ip_unaddressed(row: Json) -> Broken:
+    return _secondary_ip_broken(row) if is_dict(row) and "addressing" not in row else ()
 
 
 def cell_addressing_dhcp_only(addressing: Json) -> Broken:

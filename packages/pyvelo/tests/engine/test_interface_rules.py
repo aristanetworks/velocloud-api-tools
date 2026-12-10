@@ -594,14 +594,14 @@ RULES: Final = (
         "secondary_ip_addressed_by_dhcp",
         _edge(),
         _edit_sub("GE3", 10, addressing={"type": "DHCP"}),
-        "routedInterfaces[GE3].subinterfaces",
+        "routedInterfaces[GE3].subinterfaces[10].addressing",
         "secondary_ip_static_only",
     ),
     RuleCase(
         "secondary_ip_without_addressing",
         _edge(),
         _edit_sub("GE3", 10, drop="addressing"),
-        "routedInterfaces[GE3].subinterfaces",
+        "routedInterfaces[GE3].subinterfaces[10].subinterfaceType",
         "secondary_ip_static_only",
     ),
     RuleCase(
@@ -1001,3 +1001,53 @@ def test_an_unknown_ospf_area_on_a_secondary_ip_names_its_parents_segment() -> N
     assert rule == "ospf_area_known"
     assert data["segment"] == OTHER_SEGMENT
     assert "segmentId -1" not in str(data["why"])
+
+
+def _secondary_dhcp_plan(edits: Raw) -> Any:
+    raw = _edge()
+    ge3 = _row(raw, "GE3", "routedInterfaces")
+    ge3["subinterfaces"][0]["addressing"] = {"type": "DHCP"}
+    ge3["subinterfaces"].append(
+        {
+            "subinterfaceId": 11,
+            "segmentId": 0,
+            "subinterfaceType": "SUB_INTERFACE",
+            "vlanId": 58,
+        }
+    )
+    units = {"deviceSettings": Unit("deviceSettings", 10, 5, raw, {})}
+    return plan_configuration(
+        "edge", 100, units, {"deviceSettings": edits}, Facts(), Context()
+    )
+
+
+def _secondary_findings(edits: Raw) -> list[tuple[str, str]]:
+    plan = _secondary_dhcp_plan(edits)
+    return [
+        (f.rule, f.severity)
+        for f in plan.findings
+        if f.rule == "secondary_ip_static_only"
+    ]
+
+
+def test_a_stored_dhcp_secondary_ip_warns_beside_a_sibling_subinterface_edit() -> None:
+    edits = {"routed_interfaces": {"GE3": {"subinterfaces": {"11": {"vlan_id": 59}}}}}
+    assert _secondary_findings(edits) == [("secondary_ip_static_only", "warning")]
+
+
+def test_a_document_stating_a_dhcp_secondary_ips_addressing_is_refused() -> None:
+    stated = {"addressing": {"type_": "DHCP"}}
+    edits = {"routed_interfaces": {"GE3": {"subinterfaces": {"10": stated}}}}
+    assert _secondary_findings(edits) == [("secondary_ip_static_only", "refusal")]
+
+
+def test_a_secondary_ip_without_addressing_reports_the_dhcp_default() -> None:
+    row: Json = {"subinterfaceId": 10, "subinterfaceType": "SECONDARY_IP"}
+    ((rule, data),) = checks.secondary_ip_unaddressed(row)
+    assert (rule, data["subinterface"], data["type"]) == (
+        "secondary_ip_static_only",
+        10,
+        "DHCP",
+    )
+    assert set(data) == {"subinterface", "type", "why"}
+    assert checks.secondary_ip_static_only(row) == ()

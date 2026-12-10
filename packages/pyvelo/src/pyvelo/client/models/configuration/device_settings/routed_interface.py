@@ -36,6 +36,7 @@ from pyvelo.engine.checks import (
     lag_addressing_pppoe,
     router_advertisement_with_static_address,
     secondary_ip_static_only,
+    secondary_ip_unaddressed,
     subinterface_addressing_pppoe,
 )
 
@@ -480,6 +481,12 @@ class RoutedSubInterface(RoutedInterfaceBase):
             subinterface_addressing_pppoe,
             refused_if_stated=True,
         ),
+        rules.Check(
+            "secondary_ip_static_only",
+            secondary_ip_static_only,
+            holder=True,
+            refused_if_stated=True,
+        ),
     ] = Field(default_factory=RoutedInterfaceAddressing)
     ospf: Annotated[
         RoutedInterfaceOspf,
@@ -487,7 +494,15 @@ class RoutedSubInterface(RoutedInterfaceBase):
         _BFD_ON_GLOBAL,
     ] = Field(default_factory=RoutedInterfaceOspf)
     subinterface_id: int
-    subinterface_type: SubInterfaceType | MISSING
+    subinterface_type: Annotated[
+        SubInterfaceType | MISSING,
+        rules.Check(
+            "secondary_ip_static_only",
+            secondary_ip_unaddressed,
+            holder=True,
+            refused_if_stated=True,
+        ),
+    ]
 
 
 class RoutedInterfaceCommon(RoutedInterfaceBase):
@@ -504,12 +519,6 @@ class RoutedInterfaceCommon(RoutedInterfaceBase):
     subinterfaces: Annotated[
         list[RoutedSubInterface] | MISSING,
         KeyField("subinterface_id"),
-        rules.Check(
-            "secondary_ip_static_only",
-            secondary_ip_static_only,
-            holder=True,
-            refused_if_stated=True,
-        ),
         rules.Provides("interface", key="subinterface_id", under="name"),
         rules.Provides("vlan", key="vlan_id", none=(-1,)),
     ] = MISSING
