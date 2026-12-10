@@ -17,7 +17,7 @@ from typing import Any, ClassVar
 
 from pydantic import MISSING
 
-from pyvelo.analytics._collect import truncated_warning
+from pyvelo.analytics._collect import scan_budget_warning, truncated_warning
 from pyvelo.analytics._events import events_frame
 from pyvelo.analytics._firewall import (
     get_edge_firewall_metrics as _edge_fw_metrics,
@@ -52,13 +52,6 @@ from pyvelo.analytics._helpers import (
     items_to_frame,
     metric_columns,
 )
-from pyvelo.analytics._insights_ids import (
-    ResolvedIds,
-    checked_filters,
-    load_ids,
-    needs_ids,
-    vco_filters,
-)
 from pyvelo.analytics._inventory import (
     EDGE_FIELDS,
     LINK_EDGE_FIELDS,
@@ -80,6 +73,7 @@ from pyvelo.analytics._names import (
     Lazy,
     Names,
     load_applications,
+    load_ids,
     load_segments,
     wanted,
 )
@@ -91,7 +85,7 @@ from pyvelo.analytics._series import (
 )
 from pyvelo.analytics._time import align_interval
 from pyvelo.analytics.frame import MetricFrame
-from pyvelo.analytics.meta import Source, Vantage, source_params
+from pyvelo.analytics.meta import AppliedFilter, Source, Vantage, source_params
 from pyvelo.client.enums.edge import ActivationState, GetEdgesWith
 from pyvelo.client.enums.metrics import (
     AggregateEdgeLinkMetric,
@@ -108,6 +102,7 @@ from pyvelo.client.enums.metrics import (
 )
 from pyvelo.client.enums.monitoring import DegradationViewBy
 from pyvelo.client.enums.profiles import GetEnterpriseConfigurationsWith
+from pyvelo.client.filters.spec import IdOf
 from pyvelo.client.schemas.configuration import EnterpriseConfigurationProfile
 from pyvelo.client.schemas.edge_filters import edge_filters, service_state_in
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdges
@@ -146,6 +141,7 @@ from pyvelo.client.schemas.monitoring import (
     NniIdentifier,
 )
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
+from pyvelo.core.filters import iter_conditions
 
 if typing.TYPE_CHECKING:
     import uuid
@@ -160,11 +156,15 @@ if typing.TYPE_CHECKING:
     from pyvelo.client.enums.edge import EdgeServiceState, EdgeState, HaState
     from pyvelo.client.enums.event import EventSeverity, EventType
     from pyvelo.client.enums.monitoring import DegradationWith
+    from pyvelo.client.filters.spec import FilterSpec
+    from pyvelo.client.filters.translate import FilterReport
+    from pyvelo.client.paged import Collected
     from pyvelo.client.protocol import VcoClientProtocol
-    from pyvelo.client.schemas.monitoring import DegradationDetailsSortItem
     from pyvelo.core import ApiInterval
-    from pyvelo.core.base import ApiFilters
+    from pyvelo.core.base import ApiFilterTree
+    from pyvelo.core.filters import Filter, Sort
     from pyvelo.resolvers.application import ApplicationResolver
+    from pyvelo.resolvers.base import ResolverRegistry
     from pyvelo.resolvers.segment import SegmentResolver
 
 
@@ -181,8 +181,29 @@ def _insights_interval(interval: ApiInterval) -> LinkInsightsInterval:
     return LinkInsightsInterval(start=interval.start, end=interval.end)
 
 
-def _unsent(filters: ApiFilters | None) -> ApiFilters | MISSING:
-    return MISSING if filters is None else filters
+def _takes_ids(filters: Filter | None, spec: FilterSpec[ApiFilterTree]) -> bool:
+    """Whether *filters* names an ID field; refuses an undeclared field first."""
+    if filters is None:
+        return False
+    types = [spec.field(c.field).type for c in iter_conditions(filters)]
+    return any(isinstance(type_, IdOf) for type_ in types)
+
+
+def _applied_filter[T](
+    report: FilterReport | None, collected: Collected[T] | None = None
+) -> AppliedFilter | None:
+    """The frame's record of *report*, with how far *collected* read."""
+    if report is None:
+        return None
+    return AppliedFilter(
+        sent=list(report.sent),
+        local=list(report.local),
+        sort_sent=list(report.sort_sent),
+        sort_local=list(report.sort_local),
+        scanned=None if collected is None else collected.scanned,
+        matched=None if collected is None else collected.matched,
+        truncated_reason=None if collected is None else collected.reason,
+    )
 
 
 class Analytics:
@@ -210,7 +231,7 @@ class Analytics:
         """
         self._client: VcoClientProtocol = client
         self._enterprise_id: int | None = enterprise_id
-        self._ids_cache: Lazy[ResolvedIds] = Lazy(
+        self._ids_cache: Lazy[ResolverRegistry] = Lazy(
             lambda: load_ids(self._client, self._enterprise_id)
         )
         self._apps: Lazy[ApplicationResolver] = Lazy(
@@ -220,7 +241,7 @@ class Analytics:
             lambda: load_segments(self._client, self._enterprise_id)
         )
 
-    async def _ids(self) -> ResolvedIds:
+    async def _ids(self) -> ResolverRegistry:
         return await self._ids_cache.get()
 
     async def _names(
@@ -1312,11 +1333,13 @@ class Analytics:
         self,
         interval: LinkInsightsInterval,
         source: Source,
-        filters: ApiFilters | None,
+        filters: Filter | None,
+        spec: FilterSpec[ApiFilterTree],
         *,
         resolve: bool,
-    ) -> tuple[InsightsContext, ApiFilters | MISSING]:
-        ids = await self._ids() if resolve or needs_ids(filters) else None
+    ) -> tuple[InsightsContext, ResolverRegistry | None]:
+        takes_ids = _takes_ids(filters, spec)
+        ids = await self._ids() if resolve or takes_ids else None
         ctx = InsightsContext(
             enterprise_id=self._enterprise_id,
             interval_start=interval.start,
@@ -1324,14 +1347,16 @@ class Analytics:
             source=source,
             ids=ids,
         )
-        return ctx, _unsent(vco_filters(filters, ids))
+        return ctx, ids
 
     async def get_link_insights_overview(
-        self, interval: ApiInterval, *, filters: ApiFilters | None = None
+        self, interval: ApiInterval, *, filters: Filter | None = None
     ) -> MetricFrame:
         """The enterprise's link insights totals over *interval*, one row.
 
-        The interval is the one requested; the VCO does not echo it.
+        The interval is the one requested; the VCO does not echo it. *filters*
+        must be one the VCO applies whole; ``edge_id`` and ``link_id`` take
+        pyvelo IDs.
         """
         window = _insights_interval(interval)
         source = Source(
@@ -1343,11 +1368,13 @@ class Analytics:
                 self._enterprise_id if self._enterprise_id is not None else MISSING
             ),
             interval=window,
-            filters=_unsent(checked_filters(filters)),
         )
-        ctx, sent = await self._insights(window, source, filters, resolve=False)
-        request = request.model_copy(update={"filters": sent})
-        result = await self._client.get_link_insights_overview(request)
+        spec = GetLinkInsightsOverview.filterable
+        ctx, lookup = await self._insights(window, source, filters, spec, resolve=False)
+        result = await self._client.get_link_insights_overview(
+            request, filters=filters, ids=lookup
+        )
+        ctx = dataclasses.replace(ctx, filters=_applied_filter(result.filter_report))
         return overview_frame(result, ctx)
 
     async def get_link_degradation_summary(
@@ -1357,7 +1384,7 @@ class Analytics:
         *,
         limit: int | None = None,
         with_: list[DegradationWith] | None = None,
-        filters: ApiFilters | None = None,
+        filters: Filter | None = None,
     ) -> MetricFrame:
         """The VCO's degradation ranking by *view_by*, one row per item in VCO order.
 
@@ -1365,6 +1392,7 @@ class Analytics:
         follow the before total even when it asks for after only. The VCO
         splits an entity into rows when its recorded metadata changed in the
         interval; the Others aggregate goes to ``meta.others``, never a row.
+        *filters* must be one the VCO applies whole, as it ranks first.
         """
         view_by = DegradationViewBy(view_by)
         window = _insights_interval(interval)
@@ -1386,15 +1414,21 @@ class Analytics:
             view_by=view_by,
             limit=MISSING if limit is None else limit,
             with_=with_ or MISSING,
-            filters=_unsent(checked_filters(filters)),
         )
-        ctx, sent = await self._insights(
-            window, source, filters, resolve=view_by is not DegradationViewBy.ISP
+        spec = GetLinkDegradationSummary.filterable
+        ctx, lookup = await self._insights(
+            window,
+            source,
+            filters,
+            spec,
+            resolve=view_by is not DegradationViewBy.ISP,
         )
-        request = request.model_copy(update={"filters": sent})
-        result = await self._client.get_link_degradation_summary(request)
+        result = await self._client.get_link_degradation_summary(
+            request, filters=filters, ids=lookup
+        )
         chosen = {str(w) for w in with_ or ()} or {"before"}
         stages: list[Stage] = [stage for stage in STAGES if stage in chosen]
+        ctx = dataclasses.replace(ctx, filters=_applied_filter(result.filter_report))
         return degradation_summary_frame(result, view_by, stages, ctx)
 
     async def get_link_flap_summary(
@@ -1403,12 +1437,13 @@ class Analytics:
         view_by: DegradationViewBy,
         *,
         limit: int | None = None,
-        filters: ApiFilters | None = None,
+        filters: Filter | None = None,
     ) -> MetricFrame:
         """The VCO's link flap ranking by *view_by*, one row per item in VCO order.
 
         The VCO splits an entity into rows when its recorded metadata changed
         in the interval; the Others aggregate goes to ``meta.others``, never a row.
+        *filters* must be one the VCO applies whole, as it ranks first.
         """
         view_by = DegradationViewBy(view_by)
         window = _insights_interval(interval)
@@ -1425,27 +1460,36 @@ class Analytics:
             interval=window,
             view_by=view_by,
             limit=MISSING if limit is None else limit,
-            filters=_unsent(checked_filters(filters)),
         )
-        ctx, sent = await self._insights(
-            window, source, filters, resolve=view_by is not DegradationViewBy.ISP
+        spec = GetLinkFlapSummary.filterable
+        ctx, lookup = await self._insights(
+            window,
+            source,
+            filters,
+            spec,
+            resolve=view_by is not DegradationViewBy.ISP,
         )
-        request = request.model_copy(update={"filters": sent})
-        result = await self._client.get_link_flap_summary(request)
+        result = await self._client.get_link_flap_summary(
+            request, filters=filters, ids=lookup
+        )
+        ctx = dataclasses.replace(ctx, filters=_applied_filter(result.filter_report))
         return flap_summary_frame(result, view_by, ctx)
 
     async def collect_link_degradation_details(
         self,
         interval: ApiInterval,
         *,
-        filters: ApiFilters | None = None,
-        sort_by: list[DegradationDetailsSortItem] | None = None,
+        filters: Filter | None = None,
+        sort: Sort | None = None,
         quick_search: str | None = None,
         max_items: int = 10_000,
     ) -> MetricFrame:
         """Degradation and QoE per link and traffic type; one VCO call per page.
 
-        The interval is the one requested; the VCO does not echo it.
+        The interval is the one requested; the VCO does not echo it. What the VCO
+        cannot filter or sort pyvelo does, within the read's scan budget: a budget
+        stop is a truncation in ``meta.filters``, except on a sort pyvelo applies,
+        which raises ``VcoScanBudgetError`` instead of returning a partial order.
         """
         window = _insights_interval(interval)
         source = Source(
@@ -1453,7 +1497,7 @@ class Analytics:
             params=source_params(
                 interval=interval,
                 filters=filters,
-                sort_by=sort_by,
+                sort=sort,
                 quick_search=quick_search,
                 max_items=max_items,
             ),
@@ -1463,14 +1507,21 @@ class Analytics:
                 self._enterprise_id if self._enterprise_id is not None else MISSING
             ),
             interval=window,
-            filters=_unsent(checked_filters(filters)),
-            sort_by=sort_by or MISSING,
             quick_search=MISSING if quick_search is None else quick_search,
         )
-        ctx, sent = await self._insights(window, source, filters, resolve=True)
-        request = request.model_copy(update={"filters": sent})
-        collected = await self._client.get_link_degradation_details(request).collect(
-            max_items
+        ctx, lookup = await self._insights(
+            window, source, filters, GetLinkDegradationDetails.filterable, resolve=True
         )
-        warnings = [truncated_warning(max_items)] if collected.truncated else []
+        paged = self._client.get_link_degradation_details(
+            request, filters=filters, ids=lookup, sort=sort
+        )
+        collected = await paged.collect(max_items)
+        ctx = dataclasses.replace(
+            ctx, filters=_applied_filter(paged.filter_report, collected)
+        )
+        warnings: list[str] = []
+        if collected.reason == "max_items":
+            warnings.append(truncated_warning(max_items))
+        elif collected.reason == "scan_budget":
+            warnings.append(scan_budget_warning(collected.scanned))
         return details_frame(collected.items, ctx, warnings=warnings)

@@ -18,6 +18,7 @@ from uuid import UUID
 
 from pydantic import MISSING, BaseModel
 
+from .base import is_int
 from .rebase import (
     ItemPart,
     Key,
@@ -302,7 +303,7 @@ class ItemOp:
 
 def _selector(value: object, path: Path) -> Selector:
     """An anchor as written in a patch; a JSON array of key parts becomes a tuple."""
-    if isinstance(value, (str, int)) and not isinstance(value, bool):
+    if isinstance(value, str) or is_int(value):
         return value
     if isinstance(value, list) and value:
         parts = cast("list[object]", value)
@@ -339,7 +340,7 @@ def _parse_place(value: object, path: Path) -> Place:
             path,
             "operation",
         )
-    elif isinstance(value, int) and not isinstance(value, bool):
+    elif is_int(value):
         raise PatchError(
             f"the integer form of _position was removed; {_POSITION_FORMS}",
             path,
@@ -549,4 +550,4 @@ def _is_json_key(key: object) -> bool:
             isinstance(p, (str, int, float, UUID))
             for p in cast("tuple[object, ...]", key)
         )
-    return isinstance(key, int) and not isinstance(key, bool)
+    return is_int(key)

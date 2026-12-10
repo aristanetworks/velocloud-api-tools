@@ -9,8 +9,13 @@ from typing import TYPE_CHECKING, Any, Final, Literal, Protocol
 import polars as pl
 
 from pyvelo.analytics._helpers import cells, field
-from pyvelo.analytics._insights_ids import edge_missing, link_missing
 from pyvelo.analytics._inventory import UTC_TIMESTAMP, attr, plain
+from pyvelo.analytics._names import (
+    edge_by_logical_id,
+    edge_missing,
+    link_by_internal_id,
+    link_missing,
+)
 from pyvelo.analytics.columns import Col, declared_frame
 from pyvelo.analytics.id_columns import (
     EDGE_ID,
@@ -25,7 +30,11 @@ from pyvelo.analytics.id_columns import (
     LINK_NAME,
 )
 from pyvelo.analytics.meta import ColumnMeta, Facets, Vantage
-from pyvelo.client.enums.monitoring import DegradationViewBy
+from pyvelo.client.enums.monitoring import (
+    DegradationViewBy,
+    LinkInsightsWanLinkMode,
+    LinkInsightsWanLinkType,
+)
 from pyvelo.core import value_or
 
 if TYPE_CHECKING:
@@ -35,7 +44,13 @@ if TYPE_CHECKING:
     from pydantic import MISSING, JsonValue
 
     from pyvelo.analytics.frame import MetricFrame
-    from pyvelo.analytics.meta import Direction, Severity, Source, Stage
+    from pyvelo.analytics.meta import (
+        AppliedFilter,
+        Direction,
+        Severity,
+        Source,
+        Stage,
+    )
     from pyvelo.client.schemas.monitoring import (
         DegradationDetailItem,
         DegradationSummaryDegradation,
@@ -46,6 +61,7 @@ if TYPE_CHECKING:
         LinkFlapSummaryItem,
     )
     from pyvelo.core.identity import EdgeIdentity, LinkIdentity
+    from pyvelo.resolvers.base import ResolverRegistry
 
 ZERO_UUID: Final = "00000000-0000-0000-0000-000000000000"
 OTHERS_NAME: Final = "Others Avg"
@@ -53,18 +69,6 @@ INTERVAL_AS_REQUESTED: Final = "interval as requested"
 
 STAGES: Final[tuple[Stage, ...]] = ("before", "after")
 SEVERITIES: Final[tuple[Severity, ...]] = ("fair", "critical", "total")
-
-
-class InsightsIds(Protocol):
-    """Looks up the entities link insights name by logical or internal ID."""
-
-    def edge(self, logical_id: str) -> EdgeIdentity | None:
-        """The edge with *logical_id*, else ``None``."""
-        ...
-
-    def link(self, internal_id: str) -> LinkIdentity | None:
-        """The link with *internal_id*, else ``None``."""
-        ...
 
 
 class InsightsItem(Protocol):
@@ -85,9 +89,9 @@ class InsightsItem(Protocol):
     @property
     def isp(self) -> str | None | MISSING: ...
     @property
-    def wan_link_type(self) -> str | None | MISSING: ...
+    def wan_link_type(self) -> LinkInsightsWanLinkType | None | MISSING: ...
     @property
-    def wan_link_mode(self) -> str | None | MISSING: ...
+    def wan_link_mode(self) -> LinkInsightsWanLinkMode | None | MISSING: ...
 
 
 @dataclass(frozen=True)
@@ -98,7 +102,8 @@ class InsightsContext:
     interval_start: datetime
     interval_end: datetime
     source: Source
-    ids: InsightsIds | None
+    ids: ResolverRegistry | None
+    filters: AppliedFilter | None = None
 
 
 def _count(name: str, description: str, *, stat: Literal["count", "sum"]) -> Col:
@@ -276,9 +281,9 @@ def degradation_values(stage: Stage, minutes: object) -> dict[str, object]:
 class InsightsResolution:
     """Integer IDs for the VCO's logical and internal IDs, noting those not found."""
 
-    def __init__(self, ids: InsightsIds | None) -> None:
+    def __init__(self, ids: ResolverRegistry | None) -> None:
         """Resolve with *ids*; with ``None`` nothing resolves and nothing is noted."""
-        self._ids: InsightsIds | None = ids
+        self._ids: ResolverRegistry | None = ids
         self._edges: dict[str, None] = {}
         self._links: dict[str, None] = {}
         self._taken: dict[str, str] = {}
@@ -288,7 +293,7 @@ class InsightsResolution:
         """The edge with *logical_id*; notes a real ID that is not found."""
         if self._ids is None or logical_id is None or logical_id == ZERO_UUID:
             return None
-        found = self._ids.edge(logical_id)
+        found = edge_by_logical_id(self._ids, logical_id)
         if found is None:
             self._edges[logical_id] = None
         return found
@@ -297,7 +302,7 @@ class InsightsResolution:
         """The link with *internal_id*; notes a real ID that is not found."""
         if self._ids is None or internal_id is None or internal_id == ZERO_UUID:
             return None
-        found = self._ids.link(internal_id)
+        found = link_by_internal_id(self._ids, internal_id)
         if found is None:
             self._links[internal_id] = None
         return found
@@ -359,8 +364,8 @@ def link_identity_row(
         "interface": value_or(item.interface, None),
         "link_ip_address": value_or(item.link_ip_address, None),
         "isp": value_or(item.isp, None),
-        "wan_link_type": value_or(item.wan_link_type, None),
-        "wan_link_mode": value_or(item.wan_link_mode, None),
+        "wan_link_type": plain(item.wan_link_type),
+        "wan_link_mode": plain(item.wan_link_mode),
     }
 
 
@@ -491,6 +496,7 @@ def insights_frame(
         interval_start=ctx.interval_start,
         interval_end=ctx.interval_end,
         source=ctx.source,
+        filters=ctx.filters,
         warnings=[INTERVAL_AS_REQUESTED, *warnings],
         **meta,
     )
@@ -713,9 +719,10 @@ def _details_row(
     enterprise_id: int | None,
     resolution: InsightsResolution,
 ) -> dict[str, object]:
+    traffic = value_or(item.traffic_type, None)
     return {
         **link_identity_row(item, enterprise_id, resolution),
-        "traffic_type": plain(item.traffic_type),
+        "traffic_type": None if traffic is None else traffic.name,
         **degradation_values("before", field(item.degradation, "before")),
         **degradation_values("after", field(item.degradation, "after")),
         **cells(item, _QOE_FIELDS),

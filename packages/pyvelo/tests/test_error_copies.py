@@ -308,6 +308,7 @@ def test_every_error_of_the_module_round_trips() -> None:
         VcoRateLimitError(3),
         VcoReadOnlyError("configuration/updateConfigurationModule"),
         VcoScanBudgetError(scanned=20, matched=3, scan_budget=15),
+        VcoScanBudgetError(scanned=20, matched=3, scan_budget=15, sorted_read=True),
         VcoWebSocketError("closed"),
         VcoWebSocketConnectionError("no handshake"),
         VcoWebSocketTimeoutError("slow", timeout=2.5),

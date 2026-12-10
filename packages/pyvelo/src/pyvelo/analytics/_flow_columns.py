@@ -32,6 +32,7 @@ from pyvelo.analytics.id_columns import (
 )
 from pyvelo.analytics.meta import ColumnMeta, Facets
 from pyvelo.client.enums.metrics import BasicMetricViewBy
+from pyvelo.core.base import is_int
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -120,7 +121,7 @@ class FlowGroup:
 
 
 def _int(value: object) -> int | None:
-    if isinstance(value, int) and not isinstance(value, bool):
+    if is_int(value):
         return value
     if isinstance(value, str) and value.isdigit():
         return int(value)

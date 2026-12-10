@@ -1,30 +1,36 @@
 import json
-from typing import Any
+from typing import cast
 
+import httpx2
 import pytest
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, TypeAdapter, ValidationError
+from pyvelo.client.enums.link_quality import TrafficType
+from pyvelo.client.enums.monitoring import (
+    LinkInsightsWanLinkMode,
+    LinkInsightsWanLinkType,
+)
 from pyvelo.client.schemas import GetEnterpriseEdgesItem
 from pyvelo.client.schemas.monitoring import (
     DegradationDetailItem,
+    DegradationSummaryItem,
     GetLinkDegradationDetails,
     GetLinkDegradationDetailsResult,
     GetLinkDegradationSummary,
     GetLinkDegradationSummaryResult,
-    GetLinkFlapSummary,
     GetLinkFlapSummaryResult,
     GetLinkInsightsOverview,
     GetLinkInsightsOverviewResult,
     LinkFlapSummaryItem,
+    TrafficTypeName,
 )
 from pyvelo.core import PaginatedResult
+from pyvelo.core.filters import F
 
 from ._replay import Replay, missing_paths, recording, recording_names
-from ._type_support import MockVcoClientFactory
+from ._type_support import JsonObject, MockVcoClientFactory, parse_json_object
 
 _INTERVAL = {"start": "2026-08-01T00:00:00Z", "end": "2026-08-02T00:00:00Z"}
-_UPTIME_FILTER = {
-    "and": [{"field": "uptimePct", "operator": "greaterThan", "value": 90}]
-}
+_UPTIME_FILTER = {"field": "uptimePct", "operator": "greaterThan", "value": 90}
 
 
 def _result_model(name: str) -> type[BaseModel]:
@@ -81,28 +87,29 @@ def test_details_page_size() -> None:
     assert GetLinkDegradationDetails.page_size_for(5000) == 2048
 
 
-@pytest.mark.parametrize(
-    ("request_type", "params"),
-    [
-        (GetLinkInsightsOverview, {}),
-        (GetLinkDegradationSummary, {"viewBy": "link"}),
-    ],
-)
-def test_overview_and_summary_accept_metric_filters(
-    request_type: type[BaseModel], params: dict[str, Any]
+async def test_overview_and_summary_send_metric_filters(
+    mock_vco_client: MockVcoClientFactory,
 ) -> None:
-    request = request_type.model_validate(
-        {"interval": _INTERVAL, "filters": _UPTIME_FILTER, **params}
+    sent: list[JsonObject] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        sent.append(cast("JsonObject", parse_json_object(request.content)["params"]))
+        return httpx2.Response(200, json={"result": {}})
+
+    client = await mock_vco_client(handler)
+
+    _ = await client.get_link_insights_overview(
+        GetLinkInsightsOverview.model_validate({"interval": _INTERVAL}),
+        filters=F.uptime_pct > 90,
+    )
+    _ = await client.get_link_degradation_summary(
+        GetLinkDegradationSummary.model_validate(
+            {"interval": _INTERVAL, "viewBy": "link"}
+        ),
+        filters=F.uptime_pct > 90,
     )
 
-    assert "uptimePct" in request.model_dump_json(by_alias=True)
-
-
-def test_flap_summary_refuses_metric_filters() -> None:
-    with pytest.raises(ValidationError, match="uptimePct"):
-        _ = GetLinkFlapSummary.model_validate(
-            {"interval": _INTERVAL, "viewBy": "link", "filters": _UPTIME_FILTER}
-        )
+    assert [p["filters"] for p in sent] == [_UPTIME_FILTER, _UPTIME_FILTER]
 
 
 def test_flap_item_is_other() -> None:
@@ -142,3 +149,38 @@ async def test_replay_serves_details_pages_in_order(
         assert "interval" in body["params"]
     assert "nextPageLink" not in replay.requests[0]["params"]
     assert all("nextPageLink" in body["params"] for body in replay.requests[1:])
+
+
+def test_details_item_types_its_vocabularies() -> None:
+    item = DegradationDetailItem.model_validate(
+        {"trafficType": "VOICE", "wanLinkMode": "UNKNOWN", "wanLinkType": "WIRED"}
+    )
+    assert item.traffic_type is TrafficType.VOICE
+    assert item.wan_link_mode == LinkInsightsWanLinkMode.UNKNOWN
+    assert item.wan_link_type == LinkInsightsWanLinkType.WIRED
+    assert item.model_dump(by_alias=True)["trafficType"] == "VOICE"
+
+
+@pytest.mark.parametrize("value", ["voice", "AUDIO", 0])
+def test_details_item_refuses_a_traffic_type_that_is_not_a_name(value: object) -> None:
+    with pytest.raises(ValidationError):
+        DegradationDetailItem.model_validate({"trafficType": value})
+
+
+@pytest.mark.parametrize(
+    "model", [DegradationDetailItem, LinkFlapSummaryItem, DegradationSummaryItem]
+)
+@pytest.mark.parametrize("key", ["wanLinkMode", "wanLinkType"])
+def test_items_refuse_a_wan_link_value_outside_its_enum(
+    model: type[BaseModel], key: str
+) -> None:
+    with pytest.raises(ValidationError):
+        model.model_validate({key: "SATELLITE"})
+
+
+def test_details_item_schema_lists_traffic_type_names() -> None:
+    names = {"type": "string", "enum": ["VOICE", "VIDEO", "TRANSACTIONAL"]}
+    schema = DegradationDetailItem.model_json_schema()
+    assert schema["$defs"]["TrafficTypeName"] == names
+    adapter = TypeAdapter[TrafficType](TrafficTypeName)
+    assert adapter.json_schema(mode="serialization") == names

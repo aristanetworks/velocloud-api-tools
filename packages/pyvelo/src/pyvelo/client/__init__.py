@@ -37,6 +37,7 @@ from pyvelo.client.exceptions import (
     WriteNotAppliedError,
     WriteOutcomeUnknownError,
 )
+from pyvelo.client.filters.spec import FilterError
 from pyvelo.client.paged import Collected, Paged
 from pyvelo.client.protocol import (
     Exchange,
@@ -57,6 +58,7 @@ __all__ = [
     "DetachedObjectError",
     "Exchange",
     "ExchangeHook",
+    "FilterError",
     "FixedListError",
     "GroupOwnershipError",
     "HubListError",

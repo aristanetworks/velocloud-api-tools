@@ -380,13 +380,15 @@ UNREAD = {
     "GetLinkDegradationSummary.filters",
     "GetLinkFlapSummary.filters",
     "GetLinkInsightsOverview.filters",
-    "_LinkInsightsRequest.filters",
+    "LinkInsightsRequest.filters",
     "GetEnterpriseAlertsList.filters",
     "_EventListRequest.filters",
     "GetOperatorEventsList.filters",
     "GetProxyEventsList.filters",
     "ApiFiltersAnd.and_",
     "ApiFiltersOr.or_",
+    "ApiTreeAnd.and_",
+    "ApiTreeOr.or_",
 }
 
 
