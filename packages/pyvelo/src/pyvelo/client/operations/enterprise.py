@@ -9,7 +9,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Protocol
 
+from pydantic import MISSING
+
 from pyvelo.client.enums import UserType
+from pyvelo.client.enums.edge import GetEdgesWith
 from pyvelo.client.exceptions import VcoError, VcoUserTypeUnknownError
 from pyvelo.client.operations._tagging import (
     ADMIN,
@@ -46,6 +49,7 @@ from pyvelo.client.schemas.enterprise import (
     EnterpriseCapabilitiesResult,
     EnterpriseDefaultOperatorConfigurationResult,
     EnterpriseDistributedCostCalculationResult,
+    EnterpriseEdgeLink,
     EnterpriseGatewayHandoffResult,
     EnterpriseMaximumSegmentsResult,
     EnterpriseOperatorConfigurationResult,
@@ -155,6 +159,24 @@ class EnterpriseMixin(Protocol):
         return self.paged(
             "enterprise/getEnterpriseEdges", request, GetEnterpriseEdgesItem
         )
+
+    @domain_tag(EDGE, PM_QOE, PM_HEALTH, CONFIG, SECURITY)
+    def get_enterprise_edge_links(
+        self: VcoClientBaseProtocol,
+        request: GetEnterpriseEdges,
+    ) -> Paged[EnterpriseEdgeLink]:
+        """The WAN links of the enterprise's edges, one item per link with its edge.
+
+        Reads ``enterprise/getEnterpriseEdges`` with ``links`` added to ``with_``;
+        edges without links yield nothing. ``scanned`` counts edges, ``matched``
+        links, and ``collect`` cut inside an edge's links reports truncation.
+        """
+        with_ = [] if request.with_ is MISSING else request.with_
+        if GetEdgesWith.LINKS not in with_:
+            request = request.model_copy(update={"with_": [*with_, GetEdgesWith.LINKS]})
+        return self.paged(
+            "enterprise/getEnterpriseEdges", request, GetEnterpriseEdgesItem
+        ).flat_map(EnterpriseEdgeLink.of_edge)
 
     @domain_tag(EDGE, PM_QOE, PM_HEALTH, CONFIG, SECURITY)
     def get_enterprise_edge_list(
