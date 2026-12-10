@@ -1618,7 +1618,9 @@ def test_c2_every_edit_the_three_way_reading_sends_is_held(case: ThreeWayCase) -
     remaining = [
         e
         for e in left
-        if not follows_item_take_over(e, before, after_read, ctx, stating)
+        if not follows_item_take_over(
+            e, before, after_read, ctx, said=stating, held=stating
+        )
     ]
     if len(remaining) < len(left):
         event("an inheriting item taken over from its Default")

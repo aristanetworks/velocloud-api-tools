@@ -726,7 +726,7 @@ def _read(root: Object, doc: Json, s: Json, t: Json, ctx: Context) -> Json:
     try:
         return target(root, doc, s, ctx=ctx)
     except DocumentError as error:
-        if anchors_an_inheriting_copy(root, error, s, ctx.scope):
+        if anchors_an_inheriting_copy(root, error, s, ctx):
             event("an edit anchored in an inheriting item it takes over, refused")
             return reject()
         if error.rule != "names" and not expected_refusal(root, error, s, t, ctx.scope):
@@ -1559,7 +1559,9 @@ def test_c8d_nothing_else_changes(case: Pair) -> None:
         event("a declared transition between edge settings and the profile")
     left = remaining
     remaining = [
-        e for e in left if not follows_item_take_over(e, before, after, ctx, held)
+        e
+        for e in left
+        if not follows_item_take_over(e, before, after, ctx, said=held, held=held)
     ]
     if len(remaining) < len(left):
         event("an inheriting item taken over from its Default")

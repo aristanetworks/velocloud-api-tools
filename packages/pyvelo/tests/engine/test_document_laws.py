@@ -551,7 +551,9 @@ def test_c2_every_edit_is_held_by_what_the_document_states(case: Case) -> None:
         event("a declared transition between edge settings and the profile")
     left = remaining
     remaining = [
-        e for e in left if not follows_item_take_over(e, before, after, ctx, found)
+        e
+        for e in left
+        if not follows_item_take_over(e, before, after, ctx, said=found, held=found)
     ]
     if len(remaining) < len(left):
         event("an inheriting item taken over from its Default")
@@ -734,7 +736,10 @@ def test_c4_stating_the_held_value_is_no_edit(case: PlaceCase) -> None:
     edits = plan_edits(root, s, reading, ctx.scope)
     before = Locator(root, s, ctx.scope)
     after = Locator(root, reading.value, ctx.scope)
-    left = [e for e in edits if not follows_item_take_over(e, before, after, ctx)]
+    said = stated(root, doc, s, ctx.scope)
+    left = [
+        e for e in edits if not follows_item_take_over(e, before, after, ctx, said=said)
+    ]
     if len(left) < len(edits):
         event("a profile-decided field of an inheriting item takes it over")
     assert left == []

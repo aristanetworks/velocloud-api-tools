@@ -34,6 +34,7 @@ from pyvelo.engine.schema import (
     Object,
     schema_of,
 )
+from pyvelo.engine.stated import stated
 from pyvelo.engine.text import key_text
 
 from .document_support import (
@@ -582,7 +583,7 @@ def edits_to_state(draw: st.DrawFn) -> tuple[str, Layer, Json, Json]:
     try:
         _ = target(root, doc, s, ctx=Context(scope))
     except DocumentError as error:
-        if anchors_an_inheriting_copy(root, error, s, scope):
+        if anchors_an_inheriting_copy(root, error, s, Context(scope)):
             event("an edit anchored in an inheriting item it takes over, refused")
             reject()
         if not expected_refusal(root, error, s, t, scope):
@@ -617,8 +618,10 @@ def test_c9_the_document_of_edits_reads_back_to_the_value_it_states(
         event("under an inheriting selector neither side runs local (dead copy)")
         return
     before, after = Locator(root, s, scope), Locator(root, read, scope)
+    said = stated(root, doc, s, scope)
     if changes and all(
-        follows_item_take_over(e, before, after, Context(scope)) for e in changes
+        follows_item_take_over(e, before, after, Context(scope), said=said)
+        for e in changes
     ):
         event("an inheriting item taken over moves its unstated fields to the Default")
         return

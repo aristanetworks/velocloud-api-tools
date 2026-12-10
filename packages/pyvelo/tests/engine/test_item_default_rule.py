@@ -6,7 +6,7 @@ from typing import Any, Final, cast
 import pytest
 import ui_bases
 from pyvelo.client.models.configuration import DeviceSettingsData
-from pyvelo.engine.diff import apply
+from pyvelo.engine.diff import Locator, apply
 from pyvelo.engine.document import (
     Context,
     DocumentError,
@@ -16,8 +16,12 @@ from pyvelo.engine.document import (
 )
 from pyvelo.engine.export import named
 from pyvelo.engine.json import ABSENT, Json, Value, is_dict, is_list
+from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import schema_of
+from pyvelo.engine.stated import stated
+
+from .document_support import anchors_an_inheriting_copy, follows_item_take_over
 
 DS: Final = schema_of(DeviceSettingsData)
 EDGE: Final = Scope("edge", "deviceSettings")
@@ -433,3 +437,103 @@ def test_a_taken_over_item_exports_and_reads_back_with_no_plan(
     exported = named(DS, saved, EDGE, profile=profile)
     reading = read_document(DS, exported, saved, ctx=Context(EDGE, profile=profile))
     assert plan_edits(DS, saved, reading, EDGE) == ()
+
+
+def _merged(under: Json, over: Json) -> Json:
+    if is_dict(under) and is_dict(over):
+        out = dict(under)
+        for key, value in over.items():
+            out[key] = _merged(out[key], value) if key in out else value
+        return out
+    return over
+
+
+@pytest.mark.parametrize("name", list(EDGE_LOCAL))
+def test_a_take_over_is_excused_only_when_the_statement_warrants_it(
+    name: str,
+) -> None:
+    build, local, _, _ = EDGE_LOCAL[name]
+    case = build()
+    over = _merged(local, case.doc)
+    ctx = Context(EDGE, profile=case.profile)
+    reading = read_document(DS, over, case.stored, ctx=ctx)
+    edits = plan_edits(DS, case.stored, reading, EDGE)
+    before = Locator(DS, case.stored, EDGE)
+    after = Locator(DS, reading.value, EDGE)
+    held = stated(DS, over, case.stored, EDGE)
+
+    def excused(doc: Json) -> bool:
+        said = stated(DS, doc, case.stored, EDGE)
+        return all(
+            follows_item_take_over(e, before, after, ctx, said=said, held=held)
+            for e in edits
+        )
+
+    assert edits
+    assert excused(over)
+    assert not excused(local)
+
+
+def _with_mac_bypass(*, override: bool) -> Row:
+    stored = _routed_case().stored
+    ge3 = _named(stored["routedInterfaces"], "GE3")
+    if override:
+        ge3["override"] = True
+    ge3["radiusAuthentication"] = {
+        "enabled": True,
+        "macBypass": [{"address": "00:00:00:00:00:01", "description": ""}],
+        "aclCheck": False,
+    }
+    return stored
+
+
+_ADDED_MAC = Path(
+    (
+        FieldStep("routedInterfaces"),
+        ItemStep("GE3"),
+        FieldStep("radiusAuthentication"),
+        FieldStep("macBypass"),
+        ItemStep("00:00:00:00:00:02"),
+    )
+)
+
+
+def test_an_anchor_into_a_list_a_take_over_resets_is_refused_as_ruled() -> None:
+    stored = _with_mac_bypass(override=False)
+    doc: Json = {
+        "routedInterfaces": {
+            "GE3": {
+                "radiusAuthentication": {
+                    "macBypass": {
+                        "00:00:00:00:00:02": {
+                            "_op": "add",
+                            "_position": {"after": "00:00:00:00:00:01"},
+                        }
+                    }
+                }
+            }
+        }
+    }
+    ctx = Context(EDGE, profile=_routed_case().profile)
+    with pytest.raises(DocumentError) as raised:
+        read_document(DS, doc, stored, ctx=ctx)
+    assert raised.value.rule == "anchor"
+    assert anchors_an_inheriting_copy(DS, raised.value, stored, ctx)
+
+
+def test_an_anchor_refusal_elsewhere_stays_a_failure() -> None:
+    anchored = DocumentError(_ADDED_MAC, "anchor", {"anchor": "00:00:00:00:00:01"})
+    own = _with_mac_bypass(override=True)
+    assert not anchors_an_inheriting_copy(DS, anchored, own, Context(EDGE))
+    case = _sub_case()
+    sub = Path(
+        (
+            FieldStep("routedInterfaces"),
+            ItemStep("GE3"),
+            FieldStep("subinterfaces"),
+            ItemStep("3"),
+        )
+    )
+    after_sub = DocumentError(sub, "anchor", {"anchor": "1"})
+    ctx = Context(EDGE, profile=case.profile)
+    assert not anchors_an_inheriting_copy(DS, after_sub, case.stored, ctx)
