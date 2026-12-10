@@ -1422,7 +1422,7 @@ def compose_held(
     ctx: Context = NO_CONTEXT,
     stored: Json | None = None,
 ) -> Composition:
-    """Internal to planning and repairs: *levels* composed with stated secrets held."""
+    """Internal to repairs: *levels* composed with stated secrets held."""
     parsed = [parse(root, level, None) for level in levels]
     found, renames = _levels(root, parsed, ctx, {} if stored is None else stored)
     document = copy_json(found)
