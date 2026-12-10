@@ -44,6 +44,7 @@ from pyvelo.engine.schema import (
     schema_of,
 )
 
+from . import strategies
 from .conform import find_at
 from .document_support import EDGE_FW, EDGE_QOS, FIREWALL, qos
 from .ds_typical import (
@@ -53,10 +54,11 @@ from .ds_typical import (
     ui_shaped,
 )
 from .generate import generate, text
-from .mutate import MUTATIONS, disable_lag, edit, fixed_lists
+from .mutate import MUTATIONS, disable_lag, drop_optional, edit, fixed_lists
 from .strategies import (
     LAW_MODULES,
     PROPERTY_SETTINGS,
+    _item_operation,  # pyright: ignore[reportPrivateUsage]
     _paired_profile,  # pyright: ignore[reportPrivateUsage]
     _sites,  # pyright: ignore[reportPrivateUsage]
     completed,
@@ -1030,6 +1032,40 @@ def test_edits_never_add_move_or_replace_a_fixed_list_item(source: str) -> None:
         after = edit(root, stored, random.Random(seed))
         assert _unchanged(root, stored, after), seed
     assert checked > 0
+
+
+def test_drops_never_take_the_section_that_holds_a_fixed_list() -> None:
+    root, _, stored = _fixed_stored("device", 155)
+    assert _frozen_lists(root, stored)
+    for seed in range(200):
+        dropped = drop_optional(root, stored, random.Random(seed))
+        if is_dict(dropped):
+            assert _unchanged(root, stored, dropped), seed
+            for entry in cast("list[Json]", dropped["segments"]):
+                assert is_dict(entry)
+                assert "routes" in entry, seed
+
+
+def test_item_operations_never_replace_an_item_that_holds_a_fixed_list(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(strategies, "event", lambda _: None)
+    root, scope, stored = _fixed_stored("qos", 268)
+    found: list[Any] = []
+    _sites(root_place(root), stored, scope, (), found)
+    site = next(site for site in found if site[0] == ("segments",))
+    assert site[2]
+    ops: set[str] = set()
+    for seed in range(200):
+        doc = _item_operation({}, site, scope, random.Random(seed), 0)
+        held = doc.get("segments", {}) if is_dict(doc) else {}
+        assert is_dict(held)
+        ops |= {
+            str(body.get("_op", "position" if "_position" in body else "add"))
+            for body in held.values()
+            if is_dict(body)
+        }
+    assert ops == {"delete", "add", "position"}
 
 
 @pytest.mark.parametrize("source", ["qos", "device"])

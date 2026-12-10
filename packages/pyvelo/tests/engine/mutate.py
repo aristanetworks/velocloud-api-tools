@@ -132,6 +132,13 @@ class _Sites:
             for held, open_ in self.fixed.items()
         )
 
+    def holds_fixed(self, where: Where) -> bool:
+        return any(
+            held[: len(where)] == where
+            and not any(isinstance(step, int) for step in held[len(where) :])
+            for held in self.fixed
+        )
+
 
 def _protect(sites: _Sites, site: _ListSite) -> None:
     identity = cast("Keyed", site.node.identity)
@@ -241,7 +248,7 @@ def _walk(root: Object, doc: Json) -> _Sites:
     sites.drops = [
         s
         for s in sites.drops
-        if (*s.where, s.wire) not in sites.fixed
+        if not sites.holds_fixed((*s.where, s.wire))
         and not sites.frozen((*s.where, s.wire))
     ]
     sites.adds = [

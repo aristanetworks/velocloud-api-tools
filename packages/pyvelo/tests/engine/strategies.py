@@ -143,6 +143,7 @@ from .ds_typical import (
 from .generate import generate, opaque
 from .mutate import MUTATIONS, edit
 from .rows import CHOICE_NAMES, leaf_steps, stated_in, with_value, without
+from .schema_support import holds_fixed_list
 
 __all__ = [
     "LAW_MODULES",
@@ -1254,7 +1255,14 @@ def _item_operation(
 ) -> Json:
     at, chosen, items = site
     here = _lookup(doc, at)
-    options = ["delete", "add", *(["position", "replace"] if items else [])]
+    node = chosen.node
+    whole = isinstance(node, List) and holds_fixed_list(node.item)
+    options = [
+        "delete",
+        "add",
+        *(["position"] if items else []),
+        *(["replace"] if items and not whole else []),
+    ]
     match rng.choice(options):
         case "delete":
             event("item operation: delete")
