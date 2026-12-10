@@ -7,8 +7,10 @@ from pyvelo.engine.document import Context, plan_edits, read_document, target
 from pyvelo.engine.export import named
 from pyvelo.engine.findings import of_note
 from pyvelo.engine.json import Json, is_dict, is_list
+from pyvelo.engine.parsed import Choice, Fields, Given, Stated
 from pyvelo.engine.paths import FieldStep, Path
 from pyvelo.engine.places import Scope
+from pyvelo.engine.reading import _stated_paths  # pyright: ignore[reportPrivateUsage]
 from pyvelo.engine.schema import Object, schema_of
 
 DS: Final = schema_of(DeviceSettingsData)
@@ -757,3 +759,14 @@ def test_a_complete_edge_export_reads_back_with_no_plan(section: Section) -> Non
         section.schema, document, stored, ctx=Context(section.scope, profile=profile)
     )
     assert plan_edits(section.schema, stored, reading, section.scope) == ()
+
+
+def test_stated_paths_take_every_reading_of_a_choice() -> None:
+    snmp = DS.by_key("snmp")
+    ntp = DS.by_key("ntp")
+    assert snmp is not None
+    assert ntp is not None
+    one = Fields(Path(), (Stated("snmp", snmp, Given(Path(), 1)),))
+    other = Fields(Path(), (Stated("ntp", ntp, Given(Path(), 2)),))
+    choice = Choice(Path(), ((DS, one), (DS, other)))
+    assert _stated_paths(choice) == {"snmp", "ntp"}

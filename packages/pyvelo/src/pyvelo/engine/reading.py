@@ -3491,8 +3491,10 @@ def _stated_paths(stmt: Statement, prefix: str = "") -> frozenset[str]:
     match stmt:
         case Pin(value=inner):
             return _stated_paths(inner, prefix)
-        case Choice(readings=readings) if readings:
-            return _stated_paths(readings[0][1], prefix)
+        case Choice(readings=readings):
+            return frozenset[str]().union(
+                *(_stated_paths(r, prefix) for _, r in readings)
+            )
         case Fields(stated=held):
             return frozenset(
                 path
