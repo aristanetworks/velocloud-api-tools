@@ -375,6 +375,23 @@ def test_a_new_edge_segment_marks_its_cos_mapping_only_when_stated(
         assert "cosMapping" not in held
 
 
+def test_replacing_a_stored_profile_network_keeps_its_override() -> None:
+    held = _network(cidrIp="10.0.0.1", override=False)
+    stored = _ds("profile", lan={"networks": [held]})
+    doc: Json = {
+        "lan": {"networks": {"v1": {"_op": "replace", "vlan_id": 1, "name": "v1"}}}
+    }
+    _, saved = _read_and_apply(stored, doc, PROFILE_DS)
+    assert is_dict(saved)
+    lan = saved["lan"]
+    assert is_dict(lan)
+    networks = lan["networks"]
+    assert isinstance(networks, list)
+    network = networks[0]
+    assert is_dict(network)
+    assert network["override"] is False
+
+
 def test_a_change_to_a_kept_network_path_leaves_its_marker() -> None:
     stored = _ds(lan={"networks": [_network(cidrIp="10.0.0.1", override=False)]})
     doc: Json = {"lan": {"networks": {"v1": {"cidr_ip": "10.0.0.2"}}}}

@@ -892,6 +892,17 @@ class _Reached:
         return isinstance(path, Path) and (path in self.places or self.owned(path))
 
 
+def _own_markers(obj: Object, stored: Value) -> dict[str, Json]:
+    """The item's own top-level markers as *stored* holds them."""
+    if not is_dict(stored):
+        return {}
+    return {
+        key: stored[key]
+        for f in layers.flag_fields(obj)
+        if layers.is_marker(f) and (key := f.held_key(stored)) is not None
+    }
+
+
 @dataclass(slots=True)
 class Reader:
     ctx: Context
@@ -2085,12 +2096,12 @@ class Reader:
             )
         if self.completes(here.path):
             filled = self.with_baselines(chosen, chosen.node, filled)
+        stored = self.rebuilds.get(here.path, ABSENT)
         if self.scope.layer == "edge":
-            before = self.rebuilds.get(here.path, ABSENT)
-            filled = layers.derived_nested(chosen.node, filled, before)
+            filled = layers.derived_nested(chosen.node, filled, stored)
         else:
             filled = cast("dict[str, Json]", layers.without_markers(chosen, filled))
-        stored = self.rebuilds.get(here.path, ABSENT)
+            filled |= _own_markers(chosen.node, stored)
         return sections_with_baseline_markers(chosen, filled, self.scope, stored)
 
     def taken_over(
