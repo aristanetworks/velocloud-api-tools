@@ -211,6 +211,14 @@ def _wired(name: str) -> Raw:
     return {"name": name, "type": "wired", "portMode": "trunk", "vlanIds": []}
 
 
+def _member_row(name: str) -> Callable[[Raw], None]:
+    def edit(raw: Raw) -> None:
+        raw["routedInterfaces"].append({**_row(raw, "GE6", *_NAME), "name": name})
+        _row(raw, "LAG1", *_NAME)["slaveInterfaces"] = [{"name": name}]
+
+    return edit
+
+
 def _edit_sub(
     name: str, number: int, *, drop: str | None = None, **fields: Any
 ) -> Callable[[Raw], None]:
@@ -577,6 +585,66 @@ RULES: Final = (
         "lag_member_not_a_port",
     ),
     RuleCase(
+        "lag_member_is_cell1",
+        _edge(slaves={"LAG1": ["GE5"]}),
+        _member_row("CELL1"),
+        "routedInterfaces",
+        "lag_member_not_a_port",
+    ),
+    RuleCase(
+        "lag_member_is_usb1",
+        _edge(slaves={"LAG1": ["GE5"]}),
+        _member_row("USB1"),
+        "routedInterfaces",
+        "lag_member_not_a_port",
+    ),
+    RuleCase(
+        "lag_member_is_internet1",
+        _edge(slaves={"LAG1": ["GE5"]}),
+        _member_row("INTERNET1"),
+        "routedInterfaces",
+        "lag_member_not_a_port",
+    ),
+    RuleCase(
+        "lag_member_disabled",
+        _edge(slaves={"LAG1": ["GE5"]}),
+        _edit_row("GE5", *_NAME, disabled=True),
+        "routedInterfaces",
+        "lag_member_disabled",
+    ),
+    RuleCase(
+        "disabled_lag_with_members",
+        _edge(slaves={"LAG1": ["GE5"]}),
+        _edit_row("LAG1", *_NAME, disabled=True),
+        "routedInterfaces",
+        "disabled_lag_has_members",
+    ),
+    RuleCase(
+        "lag_member_addressed_statically",
+        _edge(slaves={"LAG1": ["GE5"]}),
+        _edit_row("GE5", *_NAME, addressing=dict(_SECONDARY_ADDRESS)),
+        "routedInterfaces",
+        "lag_member_addressed",
+    ),
+    RuleCase(
+        "lag_member_with_subinterface",
+        _edge(slaves={"LAG1": ["GE5"]}),
+        _edit_row(
+            "GE5",
+            *_NAME,
+            subinterfaces=[
+                {
+                    "subinterfaceId": 1,
+                    "segmentId": 0,
+                    "subinterfaceType": "SECONDARY_IP",
+                    "addressing": dict(_SECONDARY_ADDRESS),
+                }
+            ],
+        ),
+        "routedInterfaces",
+        "lag_member_addressed",
+    ),
+    RuleCase(
         "lag_addressed_by_pppoe",
         _edge(),
         _edit_row("LAG1", *_NAME, addressing=_PPPOE),
@@ -759,6 +827,9 @@ def test_the_violations_name_the_port() -> None:
     raw = _edge(slaves={"LAG1": ["GE5", "LAG2"], "LAG2": ["GE5"]})
     raw["lan"]["interfaces"].append(_wired("GE3"))
     found = violations(DS, raw, EDGE, stored=ABSENT)
+    assert all(v.data.get("why") for v in found if v.rule == "lag_member_not_a_port")
+    kinds = [v.data.get("kind") for v in found if v.rule == "lag_member_not_a_port"]
+    assert kinds == ["LAG"]
     assert {(v.rule, v.data.get("name")) for v in found} == {
         ("lag_member_not_a_port", "LAG2"),
         ("lag_member_twice", "GE5"),

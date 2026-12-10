@@ -466,15 +466,72 @@ def _names(rows: list[dict[str, Json]]) -> list[str]:
     return [n for r in rows if isinstance(n := r.get("name"), str)]
 
 
+_PORT_KINDS: Final = ("GE", "SFP")
+_NOT_A_PORT_WHY: Final = (
+    "a LAG bundles Ethernet ports only, so the bundle runs without this member; "
+    "list GE or SFP ports"
+)
+_MEMBER_DISABLED_WHY: Final = (
+    "a disabled port carries no traffic, so the bundle runs short; "
+    "enable the port or drop it from the LAG"
+)
+_DISABLED_LAG_WHY: Final = (
+    "a disabled LAG keeps no members, and the listed ports stay out of service; "
+    "remove the members or enable the LAG"
+)
+_MEMBER_ADDRESSED_WHY: Final = (
+    "a LAG member carries the bundle's traffic and the VCO ignores its own "
+    "addressing and subinterfaces; address the LAG and add subinterfaces on the LAG"
+)
+
+
+def _member_addressed(row: dict[str, Json]) -> bool:
+    return _addressing_type(row.get("addressing")) != "DHCP" or bool(
+        _rows(row, "subinterfaces")
+    )
+
+
 def lag_members(holder: Json) -> Broken:
     rows = _rows(holder, "routedInterfaces")
-    ports = {n for n in _names(rows) if not _is_lag(n)}
+    ports = {
+        n: r for r in rows if not _is_lag(n := r.get("name")) and isinstance(n, str)
+    }
     found: list[tuple[str, Mapping[str, Json]]] = []
     seen: set[str] = set()
     for lag in (r for r in rows if _is_lag(r.get("name"))):
-        for name in _names(_rows(lag, "slaveInterfaces")):
-            if name not in ports:
-                found.append(("lag_member_not_a_port", {"name": name}))
+        members = _names(_rows(lag, "slaveInterfaces"))
+        if members and lag.get("disabled") is True:
+            found.append(
+                (
+                    "disabled_lag_has_members",
+                    {"lag": lag.get("name"), "why": _DISABLED_LAG_WHY},
+                )
+            )
+        for name in members:
+            kind = name.rstrip("0123456789")
+            if name not in ports or kind not in _PORT_KINDS:
+                data: dict[str, Json] = {
+                    "name": name,
+                    "kind": kind,
+                    "why": _NOT_A_PORT_WHY,
+                }
+                found.append(("lag_member_not_a_port", data))
+            elif lag.get("disabled") is not True:
+                row = ports[name]
+                if row.get("disabled") is True:
+                    named: dict[str, Json] = {
+                        "lag": lag.get("name"),
+                        "name": name,
+                        "why": _MEMBER_DISABLED_WHY,
+                    }
+                    found.append(("lag_member_disabled", named))
+            if name in ports and _member_addressed(ports[name]):
+                addressed: dict[str, Json] = {
+                    "lag": lag.get("name"),
+                    "name": name,
+                    "why": _MEMBER_ADDRESSED_WHY,
+                }
+                found.append(("lag_member_addressed", addressed))
             if name in seen:
                 found.append(("lag_member_twice", {"name": name}))
             seen.add(name)
