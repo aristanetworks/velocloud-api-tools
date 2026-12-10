@@ -59,7 +59,6 @@ EDGE_DIRECT: Final = "deviceSettings:edgeDirectNvs:provider"
 ZERO: Final = ("0.0.0.0", "32")
 _LAG: Final = ("routedInterfaces", "[]", "|RoutedInterfaceLag", "slaveInterfaces", "[]")
 SOURCES: Final = frozenset({"interface", "loopback", "source_interface"})
-STAND_IN: Final[Mapping[str, Json]] = {"loopback": "LO1", "source_interface": "LO1"}
 
 type Raw = dict[str, Any]
 type Steps = tuple[str | int, ...]
@@ -285,7 +284,15 @@ def ui_shaped(root: Object, value: Json, layer: Layer) -> Json:
         shaped_lags(rows, override=layer == "edge")
     if layer == "edge":
         _wired_overridden(found)
+    else:
+        _ntp_source_auto(found)
     return found
+
+
+def _ntp_source_auto(value: Raw) -> None:
+    ntp = value.get("ntp")
+    if is_dict(ntp) and ntp.get("sourceInterface") not in (None, ""):
+        ntp["sourceInterface"] = ""
 
 
 def ds_base(layer: Layer, family: str, rng: Chooser, share: float) -> Raw | None:
@@ -1150,7 +1157,7 @@ def ds_typical(  # noqa: PLR0913 (the draw and its two optional inputs)
         built = _typical_parts(
             _Build(rng, layer, family, _new_plan(rng, segments, base), base).document()
         )
-        members = Members({}, layer, 0.3, named=SOURCES, stand_in=STAND_IN)
+        members = Members({}, layer, 0.3, named=SOURCES)
         return stored_sections(DS, _sourced(rng, built, members, 0.3), layer)
     if not is_dict(profile):
         profile = ds_typical(rng, "profile", family, segments, ui_share=ui_share)

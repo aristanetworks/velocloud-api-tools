@@ -1039,6 +1039,19 @@ _CELL_WHY: Final = (
 )
 
 
+_PROFILE_NTP_SOURCE_WHY: Final = (
+    "a profile's NTP source interface is always Auto, because the interfaces it could "
+    "name live on each edge; leave it Auto on the profile and set it on the edge"
+)
+
+
+def profile_ntp_source_auto(source: Json) -> Broken:
+    if source in ("", None):
+        return ()
+    why = _PROFILE_NTP_SOURCE_WHY
+    return (("profile_ntp_source_auto", {"value": source, "why": why}),)
+
+
 def _addressing_type(addressing: Json) -> Json:
     return addressing.get("type", "DHCP") if is_dict(addressing) else "DHCP"
 

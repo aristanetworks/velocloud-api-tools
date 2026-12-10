@@ -681,6 +681,16 @@ RULES: Final = (
         "profile",
     ),
     RuleCase(
+        "profile_ntp_source_named",
+        _profile(),
+        lambda raw: raw.update(
+            ntp={"enabled": True, "servers": [], "sourceInterface": "GE3"}
+        ),
+        "ntp.sourceInterface",
+        "profile_ntp_source_auto",
+        "profile",
+    ),
+    RuleCase(
         "lag_member_in_two_lags",
         _edge(slaves={"LAG1": ["GE5"], "LAG2": ["GE6"]}),
         _edit_row("LAG2", *_NAME, slaveInterfaces=[{"name": "GE5"}]),

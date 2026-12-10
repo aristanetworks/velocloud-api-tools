@@ -530,6 +530,10 @@ CHECKS_NO_DECLARATION_FITS: Final = {
         "one variant's subset of a shared addressing type; "
         "a narrower type would refuse typed reads of stored data",
     ),
+    "profile_ntp_source_auto": (
+        "one layer's subset of a field both layers share; "
+        "a narrower type would refuse the edge's interface names"
+    ),
 }
 
 

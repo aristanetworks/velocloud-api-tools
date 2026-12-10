@@ -1,4 +1,5 @@
 import random
+import re
 from typing import Any, Final, cast, override
 from uuid import UUID
 
@@ -254,6 +255,19 @@ def test_drawn_interfaces_run_bfd_only_on_the_global_segment() -> None:
             ospf = row.get("ospf")
             if is_dict(ospf) and ospf.get("enableBfd") is True:
                 assert row.get("segmentId", -1) in (0, -1), seed
+
+
+def _loopback_names(value: Json) -> list[str]:
+    if is_dict(value):
+        return [n for v in value.values() for n in _loopback_names(v)]
+    if is_list(value):
+        return [n for v in value for n in _loopback_names(v)]
+    return [value] if isinstance(value, str) and re.fullmatch(r"LO\d+", value) else []
+
+
+def test_a_drawn_profile_names_no_loopback() -> None:
+    for seed, value in _drawn("profile"):
+        assert _loopback_names(value) == [], seed
 
 
 type Row = dict[str, Any]

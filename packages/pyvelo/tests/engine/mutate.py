@@ -328,7 +328,16 @@ def _checked(doc: Json, new: Json, tags: Tags) -> Value:
         return ABSENT
     if addressing_breaks(new) > addressing_breaks(doc):
         return ABSENT
+    if _profile_ntp_sourced(new) > _profile_ntp_sourced(doc):
+        return ABSENT
     return new
+
+
+def _profile_ntp_sourced(doc: Value) -> bool:
+    if not is_dict(doc) or "models" not in doc:
+        return False
+    ntp = doc.get("ntp")
+    return is_dict(ntp) and ntp.get("sourceInterface") not in (None, "")
 
 
 def _first[T](rng: Chooser, pool: Sequence[T], build: Callable[[T], Value]) -> Value:

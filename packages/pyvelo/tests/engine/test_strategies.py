@@ -979,6 +979,21 @@ def test_drawn_edge_ntp_copies_are_a_pair() -> None:
     assert min(seen.values()) > 50
 
 
+def test_a_drawn_profile_leaves_its_ntp_source_interface_auto() -> None:
+    sourced = 0
+    for seed in range(300):
+        rng = random.Random(seed)
+        profile = drawn(DEVICE, rng, layer="profile")
+        for _ in range(3):
+            assert is_dict(profile)
+            ntp = profile.get("ntp")
+            if is_dict(ntp) and "sourceInterface" in ntp:
+                assert ntp["sourceInterface"] in ("", None), seed
+                sourced += 1
+            profile = edit(DEVICE, profile, rng)
+    assert sourced > 10
+
+
 type _Frozen = dict[tuple[str, str], list[Json]]
 
 
