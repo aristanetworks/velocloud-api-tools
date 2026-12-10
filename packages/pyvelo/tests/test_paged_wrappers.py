@@ -12,6 +12,8 @@ from pyvelo.client.schemas.enterprise import (
     GetEnterpriseEdgesItem,
 )
 from pyvelo.client.schemas.event import (
+    GetAlertsByType,
+    GetEnterpriseAlertsList,
     GetEnterpriseEvents,
     GetOperatorEvents,
     GetProxyEvents,
@@ -45,6 +47,14 @@ WRAPPERS: list[tuple[str, Callable[[], Any]]] = [
     ("get_enterprise_edges", GetEnterpriseEdges),
     ("get_enterprise_edge_list", GetEnterpriseEdgeList),
     ("get_enterprise_events", GetEnterpriseEvents),
+    (
+        "get_enterprise_alerts",
+        lambda: GetEnterpriseAlertsList(interval=INTERVAL),
+    ),
+    (
+        "get_alerts_by_type",
+        lambda: GetAlertsByType(alert_type="EDGE_DOWN", interval=INTERVAL),
+    ),
     ("get_operator_events", lambda: GetOperatorEvents(network_id=1)),
     ("get_proxy_events", lambda: GetProxyEvents(enterprise_proxy_id=1)),
     (

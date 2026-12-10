@@ -52,6 +52,8 @@ def _returns_paged(method: Callable[..., object]) -> bool:
 _PAGED_OPERATIONS = {
     "EnterpriseMixin.get_enterprise_edges",
     "EnterpriseMixin.get_enterprise_edge_list",
+    "EnterpriseMixin.get_enterprise_alerts",
+    "EventMixin.get_alerts_by_type",
     "EventMixin.get_enterprise_events",
     "EventMixin.get_operator_events",
     "EventMixin.get_proxy_events",

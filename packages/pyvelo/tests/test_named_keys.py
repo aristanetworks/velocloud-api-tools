@@ -381,6 +381,7 @@ UNREAD = {
     "GetLinkFlapSummary.filters",
     "GetLinkInsightsOverview.filters",
     "_LinkInsightsRequest.filters",
+    "GetEnterpriseAlertsList.filters",
     "ApiFiltersAnd.and_",
     "ApiFiltersOr.or_",
 }

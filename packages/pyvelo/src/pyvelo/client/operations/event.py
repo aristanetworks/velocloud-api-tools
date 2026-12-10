@@ -6,26 +6,60 @@ alerts.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Protocol
+from contextlib import aclosing
+from typing import TYPE_CHECKING, Any, Protocol
 
+from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.client.operations._tagging import EDGE, EVENTS, PM_QOE, domain_tag
+from pyvelo.client.paged import Fetch, Paged
 from pyvelo.client.schemas.event import (
+    AlertConfigurationFilter,
+    AlertTypeFilter,
     EnterpriseAlertItem,
     GetAlertsByType,
-    GetEnterpriseAlerts,
+    GetEnterpriseAlertsList,
     GetEnterpriseEvents,
     GetEnterpriseEventsItem,
     GetOperatorEvents,
     GetProxyEvents,
     OperatorEventItem,
     ProxyEventItem,
+    alerts_list_request,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import AsyncGenerator
 
     from pyvelo.client._client_protocol import VcoClientBaseProtocol
-    from pyvelo.client.paged import Paged
+    from pyvelo.core import PaginatedResult, PaginatedVcoModel
+
+_TYPE_REFUSED = "wrong value type for field 'type'"
+
+
+def _configured_when_type_refused(fetch: Fetch) -> Fetch:
+    """*fetch*, rereading configured alerts unfiltered when the VCO refuses the type."""
+
+    async def read(request: PaginatedVcoModel) -> AsyncGenerator[PaginatedResult[Any]]:
+        async with aclosing(fetch(request)) as pages:
+            try:
+                first = await anext(pages, None)
+            except VcoOperationError as error:
+                if _TYPE_REFUSED not in error.error:
+                    raise
+            else:
+                if first is not None:
+                    yield first
+                    async for page in pages:
+                        yield page
+                return
+        configured = AlertConfigurationFilter(operator="isNotNull")
+        async with aclosing(
+            fetch(request.model_copy(update={"filters": configured}))
+        ) as pages:
+            async for page in pages:
+                yield page
+
+    return read
 
 
 class EventMixin(Protocol):
@@ -45,33 +79,28 @@ class EventMixin(Protocol):
         )
 
     @domain_tag(EVENTS)
-    async def get_alerts_by_type(
+    def get_alerts_by_type(
         self: VcoClientBaseProtocol,
         request: GetAlertsByType,
-    ) -> Sequence[EnterpriseAlertItem]:
-        """Get enterprise alerts filtered by alert type.
+    ) -> Paged[EnterpriseAlertItem]:
+        """Read an enterprise's alerts of one type (e.g. EDGE_DOWN), newest first.
 
-        Convenience wrapper around the enterprise alerts endpoint that pre-builds
-        a filter for a specific alert type (e.g. EDGE_DOWN, LINK_DOWN, HA_FAILOVER).
-        Alerts are triggered by VCO event processing rules and represent actionable
-        notifications distinct from the raw event log. Useful for building alert
-        dashboards or programmatically checking for active alerts of a particular type.
-
-        Returns:
-            Array of alert entries matching the specified alert type
+        The VCO filters built-in types; custom event types are read as configured
+        alerts and matched in pyvelo, so they spend the scan budget.
         """
-        alert_request = GetEnterpriseAlerts(
+        list_request = GetEnterpriseAlertsList(
             enterprise_id=request.enterprise_id,
             interval=request.interval,
-            limit=request.limit,
-            filter={
-                "rules": [{"field": "type", "op": "is", "values": [request.alert_type]}]
-            },
+            filters=AlertTypeFilter(operator="is", value=request.alert_type),
         )
-        return await self.portal_list(
-            "enterprise/getEnterpriseAlerts",
-            alert_request,
-            EnterpriseAlertItem,
+        fetch = _configured_when_type_refused(
+            lambda r: self.portal_paginated(
+                "enterprise/getEnterpriseAlertsList", r, EnterpriseAlertItem
+            )
+        )
+        alert_type = request.alert_type
+        return Paged(fetch, alerts_list_request(list_request)).filter(
+            lambda alert: alert.alert_type == alert_type
         )
 
     @domain_tag(EVENTS)
