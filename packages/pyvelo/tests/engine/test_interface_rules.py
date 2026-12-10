@@ -114,6 +114,17 @@ def _global(raw: Raw) -> Raw:
     return raw["segments"][0]
 
 
+_SECONDARY_ADDRESS: Final = {
+    "type": "STATIC",
+    "cidrIp": "10.88.0.2",
+    "cidrPrefix": 24,
+    "netmask": "255.255.255.0",
+    "gateway": None,
+}
+_PPPOE: Final = {"type": "PPPOE", "username": "user", "password": "secret"}
+_CELL_BLOCK: Final = ("models", "edge7105g", "routedInterfaces")
+
+
 def _edge(
     *,
     sections: Raw | None = None,
@@ -134,6 +145,7 @@ def _edge(
             "segmentId": interface_segment(ge3),
             "subinterfaceType": "SECONDARY_IP",
             "vlanId": 57,
+            "addressing": _SECONDARY_ADDRESS,
         }
     ]
     for lag, names in (slaves or {}).items():
@@ -197,6 +209,19 @@ def _collector(section: str, index: int, value: str) -> Callable[[Raw], None]:
 
 def _wired(name: str) -> Raw:
     return {"name": name, "type": "wired", "portMode": "trunk", "vlanIds": []}
+
+
+def _edit_sub(
+    name: str, number: int, *, drop: str | None = None, **fields: Any
+) -> Callable[[Raw], None]:
+    def edit(raw: Raw) -> None:
+        rows = _row(raw, name, "routedInterfaces")["subinterfaces"]
+        sub = next(s for s in rows if s["subinterfaceId"] == number)
+        sub.update(fields)
+        if drop is not None:
+            del sub[drop]
+
+    return edit
 
 
 def _append(item: Raw, *steps: str) -> Callable[[Raw], None]:
@@ -550,6 +575,42 @@ RULES: Final = (
         _edit_row("LAG1", *_NAME, slaveInterfaces=[{"name": "LAG2"}]),
         "routedInterfaces",
         "lag_member_not_a_port",
+    ),
+    RuleCase(
+        "lag_addressed_by_pppoe",
+        _edge(),
+        _edit_row("LAG1", *_NAME, addressing=_PPPOE),
+        "routedInterfaces[LAG1].addressing",
+        "lag_addressing_pppoe",
+    ),
+    RuleCase(
+        "subinterface_addressed_by_pppoe",
+        _edge(),
+        _edit_sub("GE4", 1, addressing=_PPPOE),
+        "routedInterfaces[GE4].subinterfaces[1].addressing",
+        "subinterface_addressing_pppoe",
+    ),
+    RuleCase(
+        "secondary_ip_addressed_by_dhcp",
+        _edge(),
+        _edit_sub("GE3", 10, addressing={"type": "DHCP"}),
+        "routedInterfaces[GE3].subinterfaces",
+        "secondary_ip_static_only",
+    ),
+    RuleCase(
+        "secondary_ip_without_addressing",
+        _edge(),
+        _edit_sub("GE3", 10, drop="addressing"),
+        "routedInterfaces[GE3].subinterfaces",
+        "secondary_ip_static_only",
+    ),
+    RuleCase(
+        "cell_addressed_statically",
+        _profile(),
+        _edit_row("CELL1", *_CELL_BLOCK, addressing=dict(_SECONDARY_ADDRESS)),
+        "models.edge7105g.routedInterfaces[CELL1].addressing",
+        "cell_addressing_dhcp_only",
+        "profile",
     ),
     RuleCase(
         "lag_member_in_two_lags",

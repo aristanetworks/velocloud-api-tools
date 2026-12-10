@@ -960,3 +960,63 @@ def bfd_outside_global_segment(row: Json) -> Broken:
     if row.get("segmentId", -1) in (0, -1):
         return ()
     return (("bfd_outside_global_segment", {"why": _BFD_WHY}),)
+
+
+_LAG_PPPOE_WHY = (
+    "the VCO runs a LAG on DHCP or STATIC addressing only, so a PPPoE LAG never "
+    "comes up; address the LAG with DHCP or STATIC, or run PPPoE on a port outside "
+    "the LAG"
+)
+_SUBINTERFACE_PPPOE_WHY = (
+    "the VCO addresses a subinterface by DHCP or STATIC only, so a PPPoE "
+    "subinterface never comes up; use DHCP or STATIC, or PPPoE on the parent "
+    "interface"
+)
+_SECONDARY_IP_WHY = (
+    "a secondary IP adds a fixed address to its parent interface, so any other "
+    "addressing leaves the address unset; give it STATIC addressing with its address"
+)
+_CELL_WHY = (
+    "the modem hands the cellular interface its address, so a stated address or "
+    "PPPoE never takes effect; leave the addressing DHCP"
+)
+
+
+def _addressing_type(addressing: Json) -> Json:
+    return addressing.get("type", "DHCP") if is_dict(addressing) else "DHCP"
+
+
+def lag_addressing_pppoe(addressing: Json) -> Broken:
+    if _addressing_type(addressing) != "PPPOE":
+        return ()
+    return (("lag_addressing_pppoe", {"type": "PPPOE", "why": _LAG_PPPOE_WHY}),)
+
+
+def subinterface_addressing_pppoe(addressing: Json) -> Broken:
+    if _addressing_type(addressing) != "PPPOE":
+        return ()
+    why = _SUBINTERFACE_PPPOE_WHY
+    return (("subinterface_addressing_pppoe", {"type": "PPPOE", "why": why}),)
+
+
+def secondary_ip_static_only(interface: Json) -> Broken:
+    found: list[tuple[str, Mapping[str, Json]]] = []
+    for row in _rows(interface, "subinterfaces"):
+        kind = _addressing_type(row.get("addressing"))
+        if not is_secondary_ip(row) or kind == "STATIC":
+            continue
+        data: dict[str, Json] = {
+            "interface": interface.get("name") if is_dict(interface) else None,
+            "subinterface": row.get("subinterfaceId"),
+            "type": kind,
+            "why": _SECONDARY_IP_WHY,
+        }
+        found.append(("secondary_ip_static_only", data))
+    return tuple(found)
+
+
+def cell_addressing_dhcp_only(addressing: Json) -> Broken:
+    kind = _addressing_type(addressing)
+    if kind == "DHCP":
+        return ()
+    return (("cell_addressing_dhcp_only", {"type": kind, "why": _CELL_WHY}),)

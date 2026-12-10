@@ -32,7 +32,11 @@ from pyvelo.core.identity import SegmentIdentity
 from pyvelo.engine import annotations as rules
 from pyvelo.engine.checks import (
     bfd_outside_global_segment,
+    cell_addressing_dhcp_only,
+    lag_addressing_pppoe,
     router_advertisement_with_static_address,
+    secondary_ip_static_only,
+    subinterface_addressing_pppoe,
 )
 
 from .common import (
@@ -469,6 +473,14 @@ RoutedSubinterfaceFlag = Annotated[
 
 class RoutedSubInterface(RoutedInterfaceBase):
     override: RoutedSubinterfaceFlag = False
+    addressing: Annotated[
+        RoutedInterfaceAddressing,
+        rules.Check(
+            "subinterface_addressing_pppoe",
+            subinterface_addressing_pppoe,
+            refused_if_stated=True,
+        ),
+    ] = Field(default_factory=RoutedInterfaceAddressing)
     ospf: Annotated[
         RoutedInterfaceOspf,
         rules.UsedOnlyWhen("subinterfaceType", ("SUB_INTERFACE",)),
@@ -492,6 +504,12 @@ class RoutedInterfaceCommon(RoutedInterfaceBase):
     subinterfaces: Annotated[
         list[RoutedSubInterface] | MISSING,
         KeyField("subinterface_id"),
+        rules.Check(
+            "secondary_ip_static_only",
+            secondary_ip_static_only,
+            holder=True,
+            refused_if_stated=True,
+        ),
         rules.Provides("interface", key="subinterface_id", under="name"),
         rules.Provides("vlan", key="vlan_id", none=(-1,)),
     ] = MISSING
@@ -546,11 +564,25 @@ RoutedInterfaceSfp = Annotated[
 
 
 class RoutedInterfaceCell(RoutedInterfaceCommon):
+    addressing: Annotated[
+        RoutedInterfaceAddressing,
+        rules.Check(
+            "cell_addressing_dhcp_only",
+            cell_addressing_dhcp_only,
+            refused_if_stated=True,
+        ),
+    ] = Field(default_factory=RoutedInterfaceAddressing)
     cellular: RoutedInterfaceCellular | None | MISSING = MISSING
     evdsl_modem_attached: Annotated[bool, NoneIsFalse] = False
 
 
 class RoutedInterfaceLag(RoutedInterfaceCommon):
+    addressing: Annotated[
+        RoutedInterfaceAddressing,
+        rules.Check(
+            "lag_addressing_pppoe", lag_addressing_pppoe, refused_if_stated=True
+        ),
+    ] = Field(default_factory=RoutedInterfaceAddressing)
     lacp: Lacp = Field(default_factory=Lacp)
     slave_interfaces: Annotated[
         list[SlaveInterface],
