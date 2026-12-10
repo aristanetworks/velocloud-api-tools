@@ -1,6 +1,6 @@
 """SegmentResolver — resolves segment names to SegmentIdentity via VCO API."""
 
-from typing import override
+from typing import ClassVar, override
 
 from pyvelo.client.enums.enterprise import NetworkSegmentType
 from pyvelo.client.schemas.enterprise import GetEnterpriseNetworkSegments
@@ -29,6 +29,7 @@ class SegmentResolver(BaseResolver[SegmentIdentity]):
     """
 
     identity_type: type[SegmentIdentity] = SegmentIdentity
+    ambiguity_key: ClassVar[str] = "segment_id"
 
     @override
     def lookup_key(self, key: IdentityKey[SegmentIdentity]) -> SegmentIdentity:

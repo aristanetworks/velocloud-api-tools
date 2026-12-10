@@ -883,6 +883,54 @@ async def test_find_miss_reads_index() -> None:
         _ = registry.find(TagIdentity, "COMCAST")
 
 
+async def test_find_on_a_shared_name_is_ambiguous() -> None:
+    resolver = await loaded_tags([("Comcast", "lid-1"), ("Comcast", "lid-2")])
+    registry = ResolverRegistry()
+    registry.register(resolver)
+
+    with pytest.raises(ResolutionError):
+        _ = registry.find(TagIdentity, "Comcast")
+
+
+@dataclass(frozen=True)
+class WidgetIdentity:
+    name: str
+    id: int
+
+
+class WidgetResolver(BaseResolver[WidgetIdentity]):
+    identity_type: type[WidgetIdentity] = WidgetIdentity
+    ambiguity_key: ClassVar[str] = "id"
+
+    def __init__(self) -> None:
+        super().__init__(_no_client())
+
+    @override
+    def lookup_key(self, key: IdentityKey[WidgetIdentity]) -> WidgetIdentity:
+        raise NotImplementedError
+
+    @override
+    async def _load(self, context: ResolverContext) -> None:
+        _ = context
+        self._clear()
+        for number in (7, 9):
+            self._register("Voice", WidgetIdentity("Voice", number), id=number)
+
+
+async def test_ambiguity_key_names_the_id_to_give() -> None:
+    resolver = WidgetResolver()
+    await resolver.load(ResolverContext())
+
+    with pytest.raises(ResolutionError) as shared:
+        _ = resolver.lookup("Voice")
+
+    assert shared.value.candidates == ["7", "9"]
+    assert str(shared.value) == (
+        "2 widgets are named 'Voice' (7, 9); give the ID of the one you mean "
+        "instead of its name."
+    )
+
+
 EDGE_LOGICAL_IDS = [uuid.UUID(int=n) for n in (1, 2, 3)]
 
 

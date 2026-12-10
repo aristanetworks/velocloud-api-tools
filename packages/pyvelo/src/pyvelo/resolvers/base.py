@@ -116,6 +116,8 @@ class BaseResolver[IdentityT]:
 
     identity_type: type[IdentityT]  # pyright: ignore[reportUninitializedInstanceVariable]
     requires_load: ClassVar[bool] = False
+    ambiguity_key: ClassVar[str] = "logical_id"
+    """The identity field a caller can give instead of a shared name."""
 
     def __init__(self, client: VcoClientProtocol) -> None:
         """An empty resolver that loads its tables through *client*."""
@@ -134,14 +136,17 @@ class BaseResolver[IdentityT]:
             return named[0]
         if not named:
             raise resolution_error(self.identity_type, name, self._by_name.keys())
-        candidates = [_identity_text(identity) for identity in named]
+        candidates = [str(getattr(identity, self.ambiguity_key)) for identity in named]
+        key_words = " ".join(
+            "ID" if word == "id" else word for word in self.ambiguity_key.split("_")
+        )
         raise ResolutionError(
             name=name,
             identity_type=self.identity_type,
             candidates=candidates,
             message=(
                 f"{len(named)} {self._entity_label}s are named {name!r} "
-                f"({', '.join(candidates)}); give the logical ID of the one you "
+                f"({', '.join(candidates)}); give the {key_words} of the one you "
                 "mean instead of its name."
             ),
         )
@@ -459,7 +464,8 @@ class ResolverRegistry:
 
         It is the first for which ``accessor(identity) == value``.
 
-        An accessor that reads one indexed field is answered from the index.
+        An accessor that reads one indexed field is answered from the index, which
+        holds one identity per value, so that read suits a unique key.
         Otherwise the scan covers ``identities()``, in its order, so it finds also an
         identity whose name another shares (an Edge and a hub cluster). Raises
         ``ResolverNotLoadedError`` when no resolver is registered for the type,
@@ -562,12 +568,6 @@ def _field_names(identity_type: type) -> tuple[str, ...] | None:
     if not is_dataclass(identity_type):
         return None
     return tuple(field.name for field in fields(identity_type))
-
-
-def _identity_text(identity: object) -> str:
-    """The logical ID of *identity* as text, else its ID."""
-    logical_id = getattr(identity, "logical_id", None)
-    return str(logical_id if logical_id is not None else getattr(identity, "id", None))
 
 
 def _value_text(value: object) -> str:

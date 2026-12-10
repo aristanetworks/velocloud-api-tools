@@ -1,6 +1,6 @@
 """LicenseResolver — resolves license names/SKUs to LicenseIdentity via VCO API."""
 
-from typing import override
+from typing import ClassVar, override
 
 from pydantic import MISSING
 
@@ -27,6 +27,7 @@ class LicenseResolver(BaseResolver[LicenseIdentity]):
     """
 
     identity_type: type[LicenseIdentity] = LicenseIdentity
+    ambiguity_key: ClassVar[str] = "id"
 
     @override
     def lookup_key(self, key: IdentityKey[LicenseIdentity]) -> LicenseIdentity:

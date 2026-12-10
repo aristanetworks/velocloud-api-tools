@@ -111,7 +111,7 @@ class HubResolver(BaseResolver[HubIdentity]):
             case HubName(value=name):
                 return self.lookup(name)
             case HubLogicalId(value=logical_id):
-                hub = self._reverse.get("logical_id", {}).get(logical_id)
+                hub = self.by_field("logical_id", logical_id)
                 if hub is not None:
                     return hub
                 raise ResolutionError(

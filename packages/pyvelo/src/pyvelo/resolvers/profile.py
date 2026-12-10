@@ -1,6 +1,6 @@
 """ProfileResolver — resolves profile names to ProfileIdentity via VCO API."""
 
-from typing import override
+from typing import ClassVar, override
 
 from pydantic import MISSING
 
@@ -20,6 +20,7 @@ class ProfileResolver(BaseResolver[ProfileIdentity]):
     """
 
     identity_type: type[ProfileIdentity] = ProfileIdentity
+    ambiguity_key: ClassVar[str] = "id"
 
     @override
     def lookup_key(self, key: IdentityKey[ProfileIdentity]) -> ProfileIdentity:
