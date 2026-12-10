@@ -2,6 +2,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Final, NamedTuple, Self, cast
 
+from pyvelo.engine import layers
 from pyvelo.engine.json import (
     ABSENT,
     Absent,
@@ -38,6 +39,7 @@ from .conform import (
     variant_of,
 )
 from .document_support import is_qos_rule
+from .ds_typical import allowed_addressing, shape_breaks
 from .generate import (
     ATTEMPTS,
     NULL,
@@ -135,6 +137,8 @@ class _At:
 
 def _visit_object(sites: _Sites, node: Object, value: dict[str, Json], at: _At) -> None:
     for f in node.fields:
+        if f.wire == "slave" or layers.is_marker(f):
+            continue
         if (most := most_items(f)) is not None:
             sites.most[(*at.where, f.wire)] = most
         if f.wire in value:
@@ -272,6 +276,8 @@ def _checked(doc: Json, new: Json, tags: Tags) -> Value:
         return ABSENT
     if _backhauled_off_cloud(new) > _backhauled_off_cloud(doc):
         return ABSENT
+    if shape_breaks(new) > shape_breaks(doc):
+        return ABSENT
     return new
 
 
@@ -290,12 +296,38 @@ def _fresh_gen(rng: Chooser) -> Gen:
     return Gen(rng, _FRESH_DEPTH, extras=False)
 
 
+_ADDRESSED: Final = ("routedInterfaces", "subinterfaces")
+
+
+def _addressing_choices(doc: Json, where: Where) -> tuple[str, ...] | None:
+    if len(where) < 4 or where[-2:] != ("addressing", "type"):
+        return None
+    if where[-4] not in _ADDRESSED or not isinstance(where[-3], int):
+        return None
+    row = find_at(doc, where[:-2])
+    port = row if where[-4] == _ADDRESSED[0] else find_at(doc, where[:-4])
+    if not is_dict(row) or not is_dict(port):
+        return None
+    kind = row.get("subinterfaceType") if where[-4] == _ADDRESSED[1] else None
+    return allowed_addressing(
+        str(port.get("name")), kind if isinstance(kind, str) else None
+    )
+
+
+def _scalar(doc: Json, site: _ScalarSite, rng: Chooser) -> Value:
+    choices = _addressing_choices(doc, site.where)
+    if choices is None:
+        return other_scalar(site.node, site.value, rng, named=site.where[-1] == RULE_ID)
+    others = [c for c in choices if c != site.value]
+    return rng.choice(others) if others else ABSENT
+
+
 def change_scalar(root: Object, doc: Json, rng: Chooser) -> Value:
     sites = _walk(root, doc)
     plain = {s.where: s.items for s in sites.lists if isinstance(s.node.item, Scalar)}
 
     def build(site: _ScalarSite) -> Value:
-        new = other_scalar(site.node, site.value, rng, named=site.where[-1] == RULE_ID)
+        new = _scalar(doc, site, rng)
         if (
             isinstance(new, Absent)
             or not conforms(site.node, new)

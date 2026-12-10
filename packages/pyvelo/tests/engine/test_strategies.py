@@ -11,6 +11,7 @@ from pyvelo.client.models.configuration import (
     FirewallData,
     QosData,
 )
+from pyvelo.client.models.configuration.device_settings.families import FAMILIES
 from pyvelo.engine.diff import diff
 from pyvelo.engine.document import Context, document, target
 from pyvelo.engine.json import (
@@ -25,7 +26,7 @@ from pyvelo.engine.json import (
 )
 from pyvelo.engine.normalize import new_item_id_field
 from pyvelo.engine.paths import AtStep, FieldStep, Path
-from pyvelo.engine.places import Scope
+from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import DocumentError
 from pyvelo.engine.schema import (
     MODULE_ROOTS,
@@ -42,6 +43,7 @@ from pyvelo.engine.schema import (
 )
 
 from .document_support import EDGE_FW, EDGE_QOS, FIREWALL, qos
+from .ds_typical import allowed_addressing, ds_typical, ui_shaped
 from .generate import generate, text
 from .mutate import MUTATIONS, edit
 from .strategies import (
@@ -599,6 +601,112 @@ def test_generated_and_edited_ospf_areas_hold_at_most_one_id() -> None:
             drawn += sum(1 for area in areas if area)
             doc = edit(DEVICE, doc, rng)
     assert drawn > 50
+
+
+def _routed_lists(value: Json) -> list[list[dict[str, Any]]]:
+    if not is_dict(value):
+        return []
+    models: Any = value.get("models")
+    held = [
+        value.get("routedInterfaces"),
+        *(
+            b.get("routedInterfaces")
+            for b in (models if is_dict(models) else {}).values()
+            if is_dict(b)
+        ),
+    ]
+    return [[r for r in rows if is_dict(r)] for rows in held if is_list(rows)]
+
+
+def _type_of(row: dict[str, Any]) -> object:
+    held = row.get("addressing")
+    return held.get("type", "DHCP") if is_dict(held) else "DHCP"
+
+
+def _kind(name: object) -> str:
+    return str(name).rstrip("0123456789")
+
+
+def _members(rows: list[dict[str, Any]]) -> list[object]:
+    return [
+        m.get("name")
+        for r in rows
+        if _kind(r.get("name")) == "LAG"
+        for m in r.get("slaveInterfaces") or []
+        if is_dict(m)
+    ]
+
+
+def _ui_shapes_held(value: Json, seed: int) -> int:
+    checked = 0
+    for rows in _routed_lists(value):
+        by_name = {r.get("name"): r for r in rows}
+        for row in rows:
+            name = str(row.get("name"))
+            checked += 1
+            assert _type_of(row) in allowed_addressing(name), seed
+            for sub in row.get("subinterfaces") or []:
+                assert _type_of(sub) in allowed_addressing(
+                    name, sub.get("subinterfaceType")
+                ), seed
+            if _kind(name) == "LAG" and row.get("disabled") is True:
+                assert not row.get("slaveInterfaces"), seed
+        named = _members(rows)
+        assert len(named) == len(set(named)), seed
+        for member in named:
+            row = by_name.get(member)
+            assert row is not None, seed
+            assert _kind(member) in ("GE", "SFP"), seed
+            assert row.get("disabled") is not True, seed
+            assert row.get("slave") is True, seed
+            assert _type_of(row) == "DHCP", seed
+            assert not row.get("subinterfaces"), seed
+            checked += 1
+        for row in rows:
+            assert row.get("slave") is not True or row.get("name") in named, seed
+    lan: Any = value.get("lan") if is_dict(value) else None
+    wired: Any = (lan.get("interfaces") if is_dict(lan) else None) or []
+    for row in wired:
+        assert row.get("override") is True, seed
+    return checked
+
+
+def _shaped_draw(source: str, rng: random.Random) -> Json:
+    if source == "typical":
+        return ds_typical(rng, "edge", rng.choice(sorted(FAMILIES)), 2)
+    return ui_shaped(DEVICE, generate(DEVICE, rng, extras=True), "edge")
+
+
+@pytest.mark.parametrize("source", ["raw", "typical"])
+def test_generated_and_edited_interfaces_keep_ui_shapes(source: str) -> None:
+    checked = 0
+    for seed in range(300):
+        rng = random.Random(seed)
+        doc = _shaped_draw(source, rng)
+        for _ in range(4):
+            checked += _ui_shapes_held(doc, seed)
+            doc = edit(DEVICE, doc, rng)
+        checked += _ui_shapes_held(doc, seed)
+    assert checked > 1000
+
+
+_DNS_SLOTS = ("primaryProvider", "backupProvider", "privateProviders")
+
+
+@pytest.mark.parametrize("layer", ["edge", "profile"])
+def test_drawn_dns_providers_are_the_ui_stubs(layer: Layer) -> None:
+    checked = 0
+    for seed in range(200):
+        value = drawn(DEVICE, random.Random(seed), layer=layer)
+        held = value.get("segments") if is_dict(value) else None
+        for entry in held if is_list(held) else []:
+            dns = entry.get("dns") if is_dict(entry) else None
+            if not is_dict(dns):
+                continue
+            for slot in _DNS_SLOTS:
+                assert dns.get(slot) == {"ref": f"deviceSettings:dns:{slot}"}, seed
+            checked += 1
+    assert checked > 50
 
 
 def _sfp1(**fields: Json) -> Json:

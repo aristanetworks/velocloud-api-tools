@@ -137,6 +137,7 @@ from .ds_typical import (
     stored_sections,
     typical_document,
     typical_parts,
+    ui_shaped,
 )
 from .generate import generate, opaque
 from .mutate import MUTATIONS, edit
@@ -398,11 +399,10 @@ def _drawn(
         if found is not None:
             return found
         raw = generate(root, rng, max_depth=max_depth, extras=True)
-        found = stored_sections(
-            root, typical_parts(root, raw), layer or "edge", profile
-        )
+        shaped = ui_shaped(root, typical_parts(root, raw), layer or "edge")
+        found = stored_sections(root, shaped, layer or "edge", profile)
     elif layer is not None:
-        found = stored_sections(root, found, layer, profile)
+        found = stored_sections(root, ui_shaped(root, found, layer), layer, profile)
     return own_layer(root, found, layer)
 
 
