@@ -146,42 +146,23 @@ def _addressed_as(row: Raw, allowed: tuple[str, ...], numbers: Iterator[int]) ->
         row["addressing"] = static_addressing(next(numbers))
 
 
-def _routed_lists(value: Raw) -> list[list[Raw]]:
+def _dict_rows(rows: Json) -> list[Raw] | None:
+    return [r for r in rows if is_dict(r)] if is_list(rows) else None
+
+
+def _model_lists(value: Raw) -> list[list[Raw]]:
     models = value.get("models")
     held = [
-        value.get("routedInterfaces"),
-        *(
-            b.get("routedInterfaces")
-            for b in (models if is_dict(models) else {}).values()
-            if is_dict(b)
-        ),
+        _dict_rows(b.get("routedInterfaces"))
+        for b in (models if is_dict(models) else {}).values()
+        if is_dict(b)
     ]
-    return [[r for r in rows if is_dict(r)] for rows in held if is_list(rows)]
+    return [rows for rows in held if rows is not None]
 
 
-def _lag_breaks(rows: list[Raw]) -> int:
-    by_name: dict[object, Raw] = {r.get("name"): r for r in rows}
-    named: list[object] = []
-    count = 0
-    for lag in (r for r in rows if _kind(r.get("name")) == "LAG"):
-        members = lag.get("slaveInterfaces")
-        held = [m.get("name") for m in members or [] if is_dict(m)]
-        count += bool(held) and lag.get("disabled") is True
-        named.extend(held)
-    count += len(named) - len(set(named))
-    for name in set(named):
-        row = by_name.get(name)
-        count += (
-            row is None
-            or _kind(name) not in PORT_KINDS
-            or row.get("disabled") is True
-            or row.get("slave") is not True
-            or _addressing_of(row) != "DHCP"
-            or bool(row.get("subinterfaces"))
-        )
-    return count + sum(
-        r.get("slave") is True and r.get("name") not in named for r in rows
-    )
+def _routed_lists(value: Raw) -> list[list[Raw]]:
+    top = _dict_rows(value.get("routedInterfaces"))
+    return [*([] if top is None else [top]), *_model_lists(value)]
 
 
 def _addressing_of(row: Raw) -> object:
@@ -200,18 +181,56 @@ def _addressing_breaks(row: Raw) -> int:
     return count
 
 
-def shape_breaks(value: Json) -> int:
+def addressing_breaks(value: Json) -> int:
     if not is_dict(value):
         return 0
-    count = 0
-    for rows in _routed_lists(cast("Raw", value)):
-        count += _lag_breaks(rows) + sum(_addressing_breaks(r) for r in rows)
+    return sum(
+        _addressing_breaks(r)
+        for rows in _routed_lists(cast("Raw", value))
+        for r in rows
+    )
+
+
+def free_ports(rows: list[Json]) -> list[str]:
+    held = cast("list[Raw]", [r for r in rows if is_dict(r)])
+    taken = {
+        name
+        for r in held
+        if _kind(r.get("name")) == "LAG"
+        for m in r.get("slaveInterfaces") or []
+        if is_dict(m) and isinstance(name := m.get("name"), str)
+    }
+    return [
+        name
+        for r in held
+        if isinstance(name := r.get("name"), str)
+        and _kind(name) in PORT_KINDS
+        and r.get("disabled") is not True
+        and name not in taken
+    ]
+
+
+def _wired_overridden(value: Raw) -> None:
     lan = value.get("lan")
     wired = lan.get("interfaces") if is_dict(lan) else None
-    return count + sum(
-        is_dict(r) and r.get("override") is not True
-        for r in (wired if is_list(wired) else [])
-    )
+    for row in wired if is_list(wired) else []:
+        if is_dict(row):
+            row["override"] = True
+
+
+def members_shaped(value: Json) -> Json:
+    if not is_dict(value) or not (
+        "routedInterfaces" in value or "models" in value or "lan" in value
+    ):
+        return value
+    found = cast("Raw", copy_json(value))
+    top = _dict_rows(found.get("routedInterfaces"))
+    if top is not None:
+        shaped_lags(top, override=True)
+    for rows in _model_lists(found):
+        shaped_lags(rows, override=False)
+    _wired_overridden(found)
+    return found
 
 
 def ui_shaped(root: Object, value: Json, layer: Layer) -> Json:
@@ -229,11 +248,8 @@ def ui_shaped(root: Object, value: Json, layer: Layer) -> Json:
                 kind = kind if isinstance(kind, str) else None
                 _addressed_as(sub, allowed_addressing(name, kind), numbers)
         shaped_lags(rows, override=layer == "edge")
-    lan = found.get("lan")
-    wired = lan.get("interfaces") if is_dict(lan) else None
-    for row in wired if layer == "edge" and is_list(wired) else []:
-        if is_dict(row):
-            row["override"] = True
+    if layer == "edge":
+        _wired_overridden(found)
     return found
 
 

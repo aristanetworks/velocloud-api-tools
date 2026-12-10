@@ -1,5 +1,6 @@
 import json
 import random
+from collections import Counter
 from collections.abc import Iterator, Sequence
 from typing import Any, cast
 
@@ -603,19 +604,21 @@ def test_generated_and_edited_ospf_areas_hold_at_most_one_id() -> None:
     assert drawn > 50
 
 
-def _routed_lists(value: Json) -> list[list[dict[str, Any]]]:
+def _routed_lists(value: Json) -> list[tuple[list[dict[str, Any]], bool]]:
     if not is_dict(value):
         return []
     models: Any = value.get("models")
     held = [
-        value.get("routedInterfaces"),
+        (value.get("routedInterfaces"), True),
         *(
-            b.get("routedInterfaces")
+            (b.get("routedInterfaces"), False)
             for b in (models if is_dict(models) else {}).values()
             if is_dict(b)
         ),
     ]
-    return [[r for r in rows if is_dict(r)] for rows in held if is_list(rows)]
+    return [
+        ([r for r in rows if is_dict(r)], top) for rows, top in held if is_list(rows)
+    ]
 
 
 def _type_of(row: dict[str, Any]) -> object:
@@ -639,7 +642,7 @@ def _members(rows: list[dict[str, Any]]) -> list[object]:
 
 def _ui_shapes_held(value: Json, seed: int) -> int:
     checked = 0
-    for rows in _routed_lists(value):
+    for rows, top in _routed_lists(value):
         by_name = {r.get("name"): r for r in rows}
         for row in rows:
             name = str(row.get("name"))
@@ -659,6 +662,7 @@ def _ui_shapes_held(value: Json, seed: int) -> int:
             assert _kind(member) in ("GE", "SFP"), seed
             assert row.get("disabled") is not True, seed
             assert row.get("slave") is True, seed
+            assert not top or row.get("override") is True, seed
             assert _type_of(row) == "DHCP", seed
             assert not row.get("subinterfaces"), seed
             checked += 1
@@ -688,6 +692,48 @@ def test_generated_and_edited_interfaces_keep_ui_shapes(source: str) -> None:
             doc = edit(DEVICE, doc, rng)
         checked += _ui_shapes_held(doc, seed)
     assert checked > 1000
+
+
+def _lag_members(value: Json) -> dict[tuple[int, object], tuple[bool, set[object]]]:
+    return {
+        (n, r.get("name")): (r.get("disabled") is True, set(_members([r])))
+        for n, (rows, _) in enumerate(_routed_lists(value))
+        for r in rows
+        if _kind(r.get("name")) == "LAG"
+    }
+
+
+def _membership_changes(before: Json, after: Json) -> set[str]:
+    found: set[str] = set()
+    now = _lag_members(after)
+    for key, (disabled, members) in _lag_members(before).items():
+        if not members or disabled:
+            continue
+        if key not in now:
+            found.add("deleted")
+            continue
+        off, held = now[key]
+        if off:
+            found.add("disabled")
+        elif members - held:
+            found.add("dropped")
+    for key, (_, held) in now.items():
+        if held - _lag_members(before).get(key, (False, set[object]()))[1]:
+            found.add("added")
+    return found
+
+
+def test_edits_add_drop_disable_and_delete_lag_members() -> None:
+    changes: Counter[str] = Counter()
+    for seed in range(300):
+        rng = random.Random(seed)
+        doc = _shaped_draw("typical", rng)
+        for _ in range(4):
+            after = edit(DEVICE, doc, rng)
+            changes.update(_membership_changes(doc, after))
+            _ = _ui_shapes_held(after, seed)
+            doc = after
+    assert set(changes) == {"added", "dropped", "disabled", "deleted"}, changes
 
 
 _DNS_SLOTS = ("primaryProvider", "backupProvider", "privateProviders")

@@ -39,7 +39,12 @@ from .conform import (
     variant_of,
 )
 from .document_support import is_qos_rule
-from .ds_typical import allowed_addressing, shape_breaks
+from .ds_typical import (
+    addressing_breaks,
+    allowed_addressing,
+    free_ports,
+    members_shaped,
+)
 from .generate import (
     ATTEMPTS,
     NULL,
@@ -270,13 +275,14 @@ def _globals(doc: Json) -> int:
 
 
 def _checked(doc: Json, new: Json, tags: Tags) -> Value:
+    new = members_shaped(new)
     if same_json(doc, new) or not _intact(new, tags):
         return ABSENT
     if _barred(new) > _barred(doc) or _globals(new) < _globals(doc):
         return ABSENT
     if _backhauled_off_cloud(new) > _backhauled_off_cloud(doc):
         return ABSENT
-    if shape_breaks(new) > shape_breaks(doc):
+    if addressing_breaks(new) > addressing_breaks(doc):
         return ABSENT
     return new
 
@@ -377,6 +383,14 @@ def remove_item(root: Object, doc: Json, rng: Chooser) -> Value:
     return _first(rng, [s for s in _walk(root, doc).lists if s.items], build)
 
 
+def _as_member(doc: Json, where: Where, item: Json, rng: Chooser) -> Value:
+    if not where or where[-1] != "slaveInterfaces" or not is_dict(item):
+        return item
+    rows = find_at(doc, where[:-2])
+    free = free_ports(rows) if is_list(rows) else []
+    return {**item, "name": rng.choice(free)} if free else ABSENT
+
+
 def add_item(root: Object, doc: Json, rng: Chooser) -> Value:
     def build(site: _ListSite) -> Value:
         gen = _fresh_gen(rng)
@@ -388,6 +402,9 @@ def add_item(root: Object, doc: Json, rng: Chooser) -> Value:
         if isinstance(item, Absent) or (
             isinstance(site.node.item, Scalar) and holds(site.items, item)
         ):
+            return ABSENT
+        item = _as_member(doc, site.where, item, rng)
+        if isinstance(item, Absent):
             return ABSENT
         i = rng.randrange(len(site.items) + 1)
         grown = [*site.items[:i], item, *site.items[i:]]
