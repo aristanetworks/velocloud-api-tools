@@ -41,7 +41,11 @@ class _Edge:
         self.logical_id = logical_id
 
 
-def _spec() -> FilterSpec:
+def _schema(spec: FilterSpec[object]) -> dict[str, Any]:
+    return spec.json_schema()
+
+
+def _spec() -> FilterSpec[object]:
     return FilterSpec(
         fields=(
             Field("name", Text, server("name")),
@@ -135,7 +139,7 @@ def test_json_schema_lists_fields_and_ops() -> None:
         ),
         wire=_Wire(),
     )
-    schema = spec.json_schema()
+    schema: dict[str, Any] = spec.json_schema()
     conditions = schema["oneOf"][:2]
     assert conditions[0] == {
         "type": "object",
@@ -195,7 +199,7 @@ def test_json_schema_value_types_and_between() -> None:
     )
     props = {
         c["properties"]["field"]["enum"][0]: c["properties"]
-        for c in spec.json_schema()["oneOf"][:3]
+        for c in _schema(spec)["oneOf"][:3]
     }
     assert {"type": "number"} in props["n"]["value"]["anyOf"]
     assert {"type": "boolean"} in props["flag"]["value"]["anyOf"]
@@ -209,7 +213,7 @@ def test_null_only_field_has_no_value_schema() -> None:
         fields=(Field("name", Text, server("name"), ops=frozenset({"is_null"})),),
         wire=_Wire(),
     )
-    assert "value" not in spec.json_schema()["oneOf"][0]["properties"]
+    assert "value" not in _schema(spec)["oneOf"][0]["properties"]
 
 
 def _resources(schema: object, found: dict[str, object]) -> None:

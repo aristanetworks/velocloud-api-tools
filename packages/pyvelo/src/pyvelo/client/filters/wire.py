@@ -1,7 +1,8 @@
 """The wire forms of VCO filters, one encoder per shape.
 
-``TreeWire`` encodes the nested and/or filter of the link insights methods: a leaf is
-``{"field", "operator", "value"}``, a group is ``{"and": [...]}`` or ``{"or": [...]}``.
+``TreeWire`` encodes the nested and/or filter of the link insights methods as the
+VCO's tree models: a leaf is an ``ApiTreeFilter``, a group an ``ApiTreeAnd`` or
+``ApiTreeOr``.
 ``All`` becomes ``and``, ``Any_`` becomes ``or``, a group of one child is its child, and
 ``between`` becomes ``>=`` and ``<=`` bounds, merged into a parent ``All``.
 """
@@ -10,16 +11,27 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Final
 
-from pyvelo.client.filters.spec import FilterError, Json
-from pyvelo.core.base import TREE_MAX_DEPTH
-from pyvelo.core.filters import All, Any_, Condition, Filter, Op, iter_conditions
+from pydantic import ValidationError
 
-
-def _depth(node: Json) -> int:
-    children = node.get("and") or node.get("or")
-    if children is None:
-        return 1
-    return 1 + max(_depth(child) for child in children)
+from pyvelo.client.filters.spec import FilterError
+from pyvelo.core.base import (
+    TREE_MAX_DEPTH,
+    ApiFilterTree,
+    ApiTreeAnd,
+    ApiTreeFilter,
+    ApiTreeOr,
+    TreeOperator,
+    tree_depth,
+)
+from pyvelo.core.filters import (
+    All,
+    Any_,
+    Condition,
+    Filter,
+    Op,
+    Scalar,
+    iter_conditions,
+)
 
 
 def _has_bool(value: object) -> bool:
@@ -28,11 +40,18 @@ def _has_bool(value: object) -> bool:
     return isinstance(value, bool)
 
 
+def _no_value(field: str) -> str:
+    return (
+        f"field {field!r} has no value: a tree filter leaf always compares one, so "
+        f"a null test would be misread. Test a value instead"
+    )
+
+
 @dataclass(frozen=True)
 class TreeWire:
     """The nested and/or filter, with the VCO's name for each operator it takes."""
 
-    ops: Mapping[Op, str]
+    ops: Mapping[Op, TreeOperator]
     max_depth: int = TREE_MAX_DEPTH
 
     def __post_init__(self) -> None:
@@ -46,11 +65,6 @@ class TreeWire:
 
     def _refusal(self, filter: Filter) -> str | None:  # noqa: A002
         for condition in iter_conditions(filter):
-            if _has_bool(condition.value):
-                return (
-                    f"field {condition.field!r} has a bool value: the VCO takes "
-                    f"strings and numbers, so a bool would be misread"
-                )
             names = (">=", "<=") if condition.op == "between" else (condition.op,)
             missing = [name for name in names if name not in self.ops]
             if missing:
@@ -60,24 +74,41 @@ class TreeWire:
                     f"dropped or misread. Allowed: {', '.join(map(repr, self.ops))}"
                     f"{hint}"
                 )
+            if condition.value is None:
+                return _no_value(condition.field)
+            if _has_bool(condition.value):
+                return (
+                    f"field {condition.field!r} has a bool value: the VCO takes "
+                    f"strings and numbers, so a bool would be misread"
+                )
         return None
 
-    def encode(self, server: Filter) -> Json:
+    def encode(self, server: Filter) -> ApiFilterTree:
         """The filter as a tree, refusing an operator or depth the VCO cannot take."""
         refusal = self._refusal(server)
         if refusal is not None:
             raise FilterError(refusal)
-        tree = self._node(server)
-        if _depth(tree) > self.max_depth:
-            raise FilterError(self._too_deep(_depth(tree)))
+        try:
+            tree = self._node(server)
+        except ValidationError as error:
+            raise FilterError(
+                f"the filter does not fit the VCO's tree filter, which would refuse "
+                f"the call: {error}"
+            ) from error
+        depth = tree_depth(tree)
+        if depth > self.max_depth:
+            raise FilterError(self._too_deep(depth))
         return tree
 
     def carries(self, filter: Filter) -> bool:  # noqa: A002
         """Whether every operator has a wire name and the tree fits ``max_depth``."""
-        return (
-            self._refusal(filter) is None
-            and _depth(self._node(filter)) <= self.max_depth
-        )
+        if self._refusal(filter) is not None:
+            return False
+        try:
+            tree = self._node(filter)
+        except ValidationError:
+            return False
+        return tree_depth(tree) <= self.max_depth
 
     def _too_deep(self, depth: int) -> str:
         return (
@@ -85,32 +116,34 @@ class TreeWire:
             f"{self.max_depth}: it would refuse the call, so use fewer nested groups"
         )
 
-    def _leaf(self, field: str, op: Op, value: object) -> Json:
-        return {"field": field, "operator": self.ops[op], "value": value}
+    def _leaf(
+        self, field: str, op: Op, value: Scalar | list[Scalar] | None
+    ) -> ApiTreeFilter:
+        if value is None:
+            raise FilterError(_no_value(field))
+        return ApiTreeFilter(field=field, operator=self.ops[op], value=value)
 
-    def _parts(self, node: Filter) -> list[Json]:
+    def _parts(self, node: Filter) -> list[ApiFilterTree]:
         if isinstance(node, Condition) and node.op == "between":
-            return self._bounds(node)
+            return [*self._bounds(node)]
         return [self._node(node)]
 
-    def _bounds(self, node: Condition) -> list[Json]:
+    def _bounds(self, node: Condition) -> list[ApiTreeFilter]:
         low, high = node.value  # pyright: ignore[reportGeneralTypeIssues]
         return [self._leaf(node.field, ">=", low), self._leaf(node.field, "<=", high)]
 
-    def _node(self, node: Filter) -> Json:
+    def _node(self, node: Filter) -> ApiFilterTree:
         match node:
             case Condition():
                 if node.op == "between":
-                    return {"and": self._bounds(node)}
+                    return ApiTreeAnd(and_=[*self._bounds(node)])
                 return self._leaf(node.field, node.op, node.value)
             case All():
-                return _group("and", [p for c in node.all for p in self._parts(c)])
+                items = [p for c in node.all for p in self._parts(c)]
+                return items[0] if len(items) == 1 else ApiTreeAnd(and_=items)
             case Any_():
-                return _group("or", [self._node(child) for child in node.any])
-
-
-def _group(key: str, items: list[Json]) -> Json:
-    return items[0] if len(items) == 1 else {key: items}
+                items = [self._node(child) for child in node.any]
+                return items[0] if len(items) == 1 else ApiTreeOr(or_=items)
 
 
 LINK_INSIGHTS_WIRE: Final = TreeWire(

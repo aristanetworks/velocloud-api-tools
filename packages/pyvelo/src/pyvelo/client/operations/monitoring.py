@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Protocol
 
-from pydantic import MISSING, RootModel, TypeAdapter, ValidationError
+from pydantic import MISSING, RootModel, ValidationError
 
 from pyvelo.client.enums.edge import SortDirection
 from pyvelo.client.enums.monitoring import DegradationDetailsSortAttribute
@@ -71,7 +71,6 @@ from pyvelo.client.schemas.monitoring import (
     GetVpnSiteStatusResultItem,
     GetWssLocationCreationStatus,
 )
-from pyvelo.core.base import ApiFilterTree
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -80,10 +79,8 @@ if TYPE_CHECKING:
     from pyvelo.client.filters.translate import Split
     from pyvelo.client.paged import Paged
     from pyvelo.client.schemas.monitoring import LinkInsightsRequest
-    from pyvelo.core.base import IdentityLookup
+    from pyvelo.core.base import ApiFilterTree, IdentityLookup
     from pyvelo.core.filters import Filter, Sort
-
-_TREE: TypeAdapter[ApiFilterTree] = TypeAdapter(ApiFilterTree)
 
 
 def _one_filter(request: LinkInsightsRequest, filters: Filter | None) -> None:
@@ -94,12 +91,14 @@ def _one_filter(request: LinkInsightsRequest, filters: Filter | None) -> None:
         )
 
 
-def _applied(request: LinkInsightsRequest, parts: Split) -> dict[str, object]:
+def _applied(
+    request: LinkInsightsRequest, parts: Split[ApiFilterTree]
+) -> dict[str, object]:
     """The request updates that carry the VCO's filter and request-field parts."""
     fields = type(request).model_fields
     update: dict[str, object] = {}
     if parts.server is not None:
-        update["filters"] = _TREE.validate_python(parts.server)
+        update["filters"] = parts.server
     for name, values in parts.params.items():
         if name not in fields:
             raise FilterError(

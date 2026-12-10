@@ -33,9 +33,10 @@ from dataclasses import field as dataclass_field
 from enum import StrEnum
 from typing import Any, Final, Literal, Protocol
 
-from pyvelo.core.filters import LIST_OPS, NULL_OPS, Condition, Filter, Op
+from pydantic import BaseModel
 
-type Json = dict[str, Any]
+from pyvelo.core.base import JsonObject
+from pyvelo.core.filters import LIST_OPS, NULL_OPS, Condition, Filter, Op
 
 
 class FilterError(ValueError):
@@ -45,10 +46,10 @@ class FilterError(ValueError):
     """
 
 
-class WireForm(Protocol):
+class WireForm[W](Protocol):
     """The encoder of one VCO filter shape."""
 
-    def encode(self, server: Filter) -> object:
+    def encode(self, server: Filter) -> W:
         """The server-side filter in the shape the VCO method takes."""
         ...
 
@@ -85,16 +86,16 @@ class EnumOf:
 
 
 @dataclass(frozen=True)
-class IdOf:
+class IdOf[I]:
     """An integer pyvelo ID, resolved through ``ids`` to the value the VCO takes."""
 
-    identity: type
-    by: Callable[..., object]
-    vco: Callable[..., object]
+    identity: type[I]
+    by: Callable[[I], int]
+    vco: Callable[[I], str]
     vco_field: str
 
 
-type ValueType = TextType | NumberType | BoolType | DateType | EnumOf | IdOf
+type ValueType = TextType | NumberType | BoolType | DateType | EnumOf | IdOf[Any]
 
 Text: Final = TextType()
 Number: Final = NumberType()
@@ -261,7 +262,7 @@ def listed(items: Iterable[object]) -> str:
     return ", ".join(repr(item) for item in items)
 
 
-def _scalar_schema(type_: ValueType) -> Json:
+def _scalar_schema(type_: ValueType) -> JsonObject:
     if isinstance(type_, TextType):
         return {"type": "string"}
     if isinstance(type_, NumberType):
@@ -275,10 +276,10 @@ def _scalar_schema(type_: ValueType) -> Json:
     return {"type": "integer"}
 
 
-def _value_schema(field_: Field) -> Json | None:
+def _value_schema(field_: Field) -> JsonObject | None:
     ops = field_.effective_ops
     scalar = _scalar_schema(field_.type)
-    options: list[Json] = []
+    options: list[JsonObject] = []
     if any(op not in _ARRAY_VALUE_OPS and op not in NULL_OPS for op in ops):
         options.append(scalar)
     if any(op in _ARRAY_VALUE_OPS for op in ops):
@@ -288,8 +289,8 @@ def _value_schema(field_: Field) -> Json | None:
     return {"anyOf": options}
 
 
-def _condition_schema(field_: Field) -> Json:
-    properties: Json = {
+def _condition_schema(field_: Field) -> JsonObject:
+    properties: JsonObject = {
         "field": {"enum": [field_.name]},
         "op": {"enum": list(field_.effective_ops)},
     }
@@ -304,7 +305,7 @@ def _condition_schema(field_: Field) -> Json:
     }
 
 
-def _group_schema(key: str, ref: str) -> Json:
+def _group_schema(key: str, ref: str) -> JsonObject:
     return {
         "type": "object",
         "properties": {key: {"type": "array", "items": {"$ref": ref}, "minItems": 1}},
@@ -314,15 +315,15 @@ def _group_schema(key: str, ref: str) -> Json:
 
 
 @dataclass(frozen=True)
-class FilterSpec:
+class FilterSpec[W]:
     """The filterable fields of one read method and the form the VCO takes them in."""
 
     fields: tuple[Field, ...]
-    wire: WireForm
+    wire: WireForm[W]
     ranked: bool = dataclass_field(default=False, kw_only=True)
     defaults: tuple[Condition, ...] = dataclass_field(default=(), kw_only=True)
     max_sort_keys: int = dataclass_field(default=1, kw_only=True)
-    item_type: type | None = dataclass_field(default=None, kw_only=True)
+    item_type: type[BaseModel] | None = dataclass_field(default=None, kw_only=True)
     local_text_when: frozenset[str] = dataclass_field(default=frozenset(), kw_only=True)
     """Fields that make the VCO's ``contains`` and ``not_contains`` case-sensitive when
     a filter or sort names one, so pyvelo applies those conditions instead."""
@@ -353,7 +354,7 @@ class FilterSpec:
                 self._check_id_field(field_, field_.type)
             self._check_item_path(field_)
 
-    def _check_id_field(self, field_: Field, id_type: IdOf) -> None:
+    def _check_id_field(self, field_: Field, id_type: IdOf[Any]) -> None:
         where = field_.where
         if isinstance(where, Server) and where.vco_name != id_type.vco_field:
             raise FilterError(
@@ -364,9 +365,9 @@ class FilterSpec:
         self.native(field_)
 
     def _check_item_path(self, field_: Field) -> None:
-        model_fields: object = getattr(self.item_type, "model_fields", None)
-        if not isinstance(model_fields, dict):
+        if self.item_type is None:
             return
+        model_fields = self.item_type.model_fields
         head = field_.item_path.split(".")[0]
         if head not in model_fields:
             raise FilterError(
@@ -407,7 +408,7 @@ class FilterSpec:
             f"misread. Declared fields: {listed(f.name for f in self.fields)}"
         )
 
-    def json_schema(self) -> Json:
+    def json_schema(self) -> JsonObject:
         """The JSON Schema of a filter on this read, for MCP tools.
 
         It is its own schema resource (``$id``), so nested groups refer to it by that

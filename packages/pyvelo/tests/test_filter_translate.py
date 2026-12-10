@@ -18,8 +18,9 @@ from pyvelo.client.filters.spec import (
     param,
     server,
 )
-from pyvelo.client.filters.translate import FilterReport, sort_split, split
+from pyvelo.client.filters.translate import FilterReport, Split, sort_split, split
 from pyvelo.client.filters.wire import LINK_INSIGHTS_WIRE, TreeWire
+from pyvelo.core.base import ApiFilterTree
 from pyvelo.core.filters import Condition, F, S
 from pyvelo.core.identity import ResolutionError
 
@@ -61,7 +62,7 @@ def _spec(
     ranked: bool = False,
     defaults: tuple[Condition, ...] = (),
     max_sort_keys: int = 1,
-) -> FilterSpec:
+) -> FilterSpec[ApiFilterTree]:
     return FilterSpec(
         fields=(
             Field("name", Text, server("edgeName"), sort="server"),
@@ -86,6 +87,10 @@ def _spec(
     )
 
 
+def _sent(result: Split[ApiFilterTree]) -> object:
+    return None if result.server is None else result.server.model_dump(by_alias=True)
+
+
 def _item(**values: object) -> SimpleNamespace:
     score = values.pop("score", MISSING)
     return SimpleNamespace(**values, stats=SimpleNamespace(score=score))
@@ -93,7 +98,7 @@ def _item(**values: object) -> SimpleNamespace:
 
 def test_all_splits_server_and_client() -> None:
     result = split((F.name == "a") & (F.score > 5), _spec(), None)
-    assert result.server == {"field": "edgeName", "operator": "is", "value": "a"}
+    assert _sent(result) == {"field": "edgeName", "operator": "is", "value": "a"}
     assert result.params == {}
     assert result.client is not None
     assert result.client(_item(name="a", score=6))
@@ -113,7 +118,7 @@ def test_any_with_client_child_goes_client_whole() -> None:
 
 def test_server_any_is_sent_whole() -> None:
     result = split((F.name == "a") | (F.isp == "b"), _spec(), None)
-    assert result.server == {
+    assert _sent(result) == {
         "or": [
             {"field": "edgeName", "operator": "is", "value": "a"},
             {"field": "isp", "operator": "is", "value": "b"},
@@ -125,7 +130,7 @@ def test_server_any_is_sent_whole() -> None:
 
 def test_int_id_resolves_to_vco_value() -> None:
     result = split(F.edge_id.in_([1, 2]), _spec(), _IDS)
-    assert result.server == {
+    assert _sent(result) == {
         "field": "edgeLogicalId",
         "operator": "in",
         "value": ["L1", "L2"],
@@ -155,19 +160,19 @@ def test_ranked_takes_server_conditions() -> None:
 
 def test_default_applies_unless_field_named() -> None:
     spec = _spec(defaults=(Condition(field="state", op="==", value="RED"),))
-    assert split(None, spec, None).server == {
+    assert _sent(split(None, spec, None)) == {
         "field": "state",
         "operator": "is",
         "value": "RED",
     }
-    assert split(F.state.in_(["BLUE"]), spec, None).server == {
+    assert _sent(split(F.state.in_(["BLUE"]), spec, None)) == {
         "field": "state",
         "operator": "in",
         "value": ["BLUE"],
     }
     nested = (F.name == "a") | (F.state == "BLUE")
     assert split(nested, spec, None).report.sent == (nested,)
-    assert split(F.name == "a", spec, None).server == {
+    assert _sent(split(F.name == "a", spec, None)) == {
         "and": [
             {"field": "edgeName", "operator": "is", "value": "a"},
             {"field": "state", "operator": "is", "value": "RED"},
@@ -178,7 +183,7 @@ def test_default_applies_unless_field_named() -> None:
 def test_param_in_sets_request_field() -> None:
     result = split(F.link_id.in_([3, 4]) & (F.name == "a"), _spec(), None)
     assert result.params == {"linkIds": [3, 4]}
-    assert result.server == {"field": "edgeName", "operator": "is", "value": "a"}
+    assert _sent(result) == {"field": "edgeName", "operator": "is", "value": "a"}
     assert result.client is None
     assert split(F.link_id == 3, _spec(), None).params == {"linkIds": [3]}
 
@@ -344,7 +349,7 @@ def test_date_without_offset_refused() -> None:
     with pytest.raises(FilterError, match="2026-12-01T00:00:00Z"):
         _ = split(F.seen > "2026-12-01T00:00:00", _spec(), None)
     result = split(F.seen > "2026-12-01T00:00:00Z", _spec(), None)
-    assert result.server == {
+    assert _sent(result) == {
         "field": "seen",
         "operator": "greaterThan",
         "value": "2026-12-01T00:00:00Z",
@@ -366,7 +371,7 @@ def test_carries_checked_on_whole_server_tree() -> None:
     first = (F.name == "a") | (F.name == "b")
     second = (F.isp == "c") | (F.isp == "d")
     result = split(first & second, spec, None)
-    assert result.server == {
+    assert _sent(result) == {
         "or": [
             {"field": "edgeName", "operator": "is", "value": "a"},
             {"field": "edgeName", "operator": "is", "value": "b"},

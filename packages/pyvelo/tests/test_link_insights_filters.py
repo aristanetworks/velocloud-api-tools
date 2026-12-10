@@ -18,8 +18,10 @@ from pyvelo.client.filters.spec import (
     param,
     server,
 )
+from pyvelo.client.filters.translate import split
 from pyvelo.client.filters.wire import LINK_INSIGHTS_WIRE
 from pyvelo.client.schemas.monitoring import (
+    DegradationDetailItem,
     DegradationDetailsSortItem,
     GetLinkDegradationDetails,
     GetLinkDegradationSummary,
@@ -27,7 +29,7 @@ from pyvelo.client.schemas.monitoring import (
     GetLinkInsightsOverview,
     LinkInsightsInterval,
 )
-from pyvelo.core.base import ApiTreeFilter
+from pyvelo.core.base import ApiFilterTree, ApiTreeFilter
 from pyvelo.core.filters import All, Any_, F, Filter, S
 from pyvelo.core.identity import EdgeIdentity, LinkIdentity, ResolutionError
 
@@ -112,17 +114,17 @@ _PARAM_SPEC = FilterSpec(
 class _OverviewByLinks(GetLinkInsightsOverview):
     link_ids: list[int] | MISSING = MISSING
 
-    filterable: ClassVar[FilterSpec] = _PARAM_SPEC
+    filterable: ClassVar[FilterSpec[ApiFilterTree]] = _PARAM_SPEC
 
 
 class _DetailsByLinks(GetLinkDegradationDetails):
     link_ids: list[int] | MISSING = MISSING
 
-    filterable: ClassVar[FilterSpec] = _PARAM_SPEC
+    filterable: ClassVar[FilterSpec[ApiFilterTree]] = _PARAM_SPEC
 
 
 class _OverviewBadParam(GetLinkInsightsOverview):
-    filterable: ClassVar[FilterSpec] = FilterSpec(
+    filterable: ClassVar[FilterSpec[ApiFilterTree]] = FilterSpec(
         (Field("link_id", Number, param("link_ids")),), LINK_INSIGHTS_WIRE
     )
 
@@ -370,6 +372,31 @@ async def test_details_client_id_condition_compares_logical_ids(
     assert [item.isp for item in got.items] == ["A"]
 
 
+EDGE_42_LOGICAL = uuid.UUID("44444444-4444-4444-4444-444444444444")
+OTHER_LOGICAL = uuid.UUID("55555555-5555-5555-5555-555555555555")
+
+
+@pytest.fixture
+def registry_with_edge_42() -> _Ids:
+    return _Ids(EdgeIdentity(name="e42", id=42, logical_id=EDGE_42_LOGICAL))
+
+
+def item(*, edge_logical_id: uuid.UUID, current_state: str) -> DegradationDetailItem:
+    return DegradationDetailItem.model_validate(
+        {"edgeLogicalId": str(edge_logical_id), "currentState": current_state}
+    )
+
+
+def test_client_side_edge_id_compares_logical_ids(registry_with_edge_42: _Ids) -> None:
+    spec = GetLinkDegradationDetails.filterable
+    parts = split(
+        (F.edge_id == 42) | (F.current_state == "STABLE"), spec, registry_with_edge_42
+    )
+    assert parts.client is not None
+    assert parts.client(item(edge_logical_id=EDGE_42_LOGICAL, current_state="DOWN"))
+    assert not parts.client(item(edge_logical_id=OTHER_LOGICAL, current_state="DOWN"))
+
+
 async def test_summary_client_condition_refused_naming_server_fields(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
@@ -566,7 +593,7 @@ def test_details_server_sort_keys_are_the_vco_sort_attributes() -> None:
 def test_every_declared_server_op_has_a_wire_name(
     name: str, request_type: type[BaseModel]
 ) -> None:
-    spec = cast("FilterSpec", cast("Any", request_type).filterable)
+    spec = cast("FilterSpec[ApiFilterTree]", cast("Any", request_type).filterable)
     assert spec.wire is LINK_INSIGHTS_WIRE, name
     for field_ in spec.fields:
         if not isinstance(field_.where, Server):

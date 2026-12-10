@@ -826,13 +826,13 @@ _ID_TEXT_OPS: Final[frozenset[Op]] = frozenset({"==", "!=", "in", "not_in"})
 _NUMBER_OPS: Final[frozenset[Op]] = frozenset({">", ">=", "<", "<=", "between"})
 _SORT_ATTRIBUTES: Final = frozenset(a.value for a in DegradationDetailsSortAttribute)
 
-_EDGE_ID: Final = IdOf(
+_EDGE_ID: Final[IdOf[EdgeIdentity]] = IdOf(
     EdgeIdentity,
     by=lambda edge: edge.id,
     vco=lambda edge: str(edge.logical_id),
     vco_field="edgeLogicalId",
 )
-_LINK_ID: Final = IdOf(
+_LINK_ID: Final[IdOf[LinkIdentity]] = IdOf(
     LinkIdentity,
     by=lambda link: link.id,
     vco=lambda link: str(link.internal_id),
@@ -942,13 +942,13 @@ class LinkInsightsRequest(VcoModel):
     filters: ApiFilterTree | MISSING = MISSING
     filter_spec: Annotated[bool | MISSING, Alias("_filterSpec")] = MISSING
 
-    filterable: ClassVar[FilterSpec]
+    filterable: ClassVar[FilterSpec[ApiFilterTree]]
 
 
 class GetLinkInsightsOverview(LinkInsightsRequest):
     interval: LinkInsightsInterval
 
-    filterable: ClassVar[FilterSpec] = FilterSpec(
+    filterable: ClassVar[FilterSpec[ApiFilterTree]] = FilterSpec(
         _insights_fields(traffic=True, measures=True),
         LINK_INSIGHTS_WIRE,
         ranked=True,
@@ -994,7 +994,7 @@ class GetLinkFlapSummary(LinkInsightsRequest):
     view_by: DegradationViewBy
     limit: Annotated[int | MISSING, Field(ge=1, le=100)] = MISSING
 
-    filterable: ClassVar[FilterSpec] = FilterSpec(
+    filterable: ClassVar[FilterSpec[ApiFilterTree]] = FilterSpec(
         _insights_fields(traffic=False, measures=False),
         LINK_INSIGHTS_WIRE,
         ranked=True,
@@ -1038,7 +1038,7 @@ class GetLinkDegradationSummary(LinkInsightsRequest):
         list[DegradationWith] | MISSING, Field(max_length=2), Alias("with")
     ] = MISSING
 
-    filterable: ClassVar[FilterSpec] = FilterSpec(
+    filterable: ClassVar[FilterSpec[ApiFilterTree]] = FilterSpec(
         _insights_fields(traffic=True, measures=True),
         LINK_INSIGHTS_WIRE,
         ranked=True,
@@ -1104,7 +1104,7 @@ class GetLinkDegradationDetails(LinkInsightsRequest, PaginatedVcoModel):
     prev_page_link: Annotated[str | MISSING, Field(min_length=1)] = MISSING
     count: Annotated[bool | MISSING, Alias("_count")] = MISSING
 
-    filterable: ClassVar[FilterSpec] = FilterSpec(
+    filterable: ClassVar[FilterSpec[ApiFilterTree]] = FilterSpec(
         (
             *_insights_fields(traffic=True, measures=True, sortable=True),
             FilterField(

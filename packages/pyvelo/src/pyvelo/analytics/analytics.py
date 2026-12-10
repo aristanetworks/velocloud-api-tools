@@ -163,6 +163,7 @@ if typing.TYPE_CHECKING:
     from pyvelo.client.paged import Collected
     from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.core import ApiInterval
+    from pyvelo.core.base import ApiFilterTree
     from pyvelo.core.filters import Filter, Sort
     from pyvelo.resolvers.application import ApplicationResolver
     from pyvelo.resolvers.base import ResolverRegistry
@@ -182,7 +183,7 @@ def _insights_interval(interval: ApiInterval) -> LinkInsightsInterval:
     return LinkInsightsInterval(start=interval.start, end=interval.end)
 
 
-def _takes_ids(filters: Filter | None, spec: FilterSpec) -> bool:
+def _takes_ids(filters: Filter | None, spec: FilterSpec[ApiFilterTree]) -> bool:
     """Whether *filters* names an ID field; refuses an undeclared field first."""
     if filters is None:
         return False
@@ -208,7 +209,7 @@ def _applied[T](
 def _ranked(
     ctx: InsightsContext,
     filters: Filter | None,
-    spec: FilterSpec,
+    spec: FilterSpec[ApiFilterTree],
     lookup: ResolverRegistry | None,
 ) -> InsightsContext:
     """*ctx* recording *filters*, which a ranked read sends whole."""
@@ -1347,7 +1348,7 @@ class Analytics:
         interval: LinkInsightsInterval,
         source: Source,
         filters: Filter | None,
-        spec: FilterSpec,
+        spec: FilterSpec[ApiFilterTree],
         *,
         resolve: bool,
     ) -> tuple[InsightsContext, ResolverRegistry | None]:

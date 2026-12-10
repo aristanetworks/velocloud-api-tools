@@ -2223,6 +2223,20 @@ type ApiGroupFilters = Annotated[
 
 TREE_MAX_DEPTH: Final = 20
 
+type TreeOperator = Literal[
+    "is",
+    "isNot",
+    "in",
+    "notIn",
+    "contains",
+    "notContains",
+    "greaterThan",
+    "greaterOrEquals",
+    "lesserThan",
+    "lesserOrEquals",
+]
+"""The operators a link insights tree filter leaf takes."""
+
 
 class ApiTreeFilter(VcoModel):
     """A leaf of a tree filter: exactly ``field``, ``operator`` and ``value``."""
@@ -2230,24 +2244,25 @@ class ApiTreeFilter(VcoModel):
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
     field: str
-    operator: str
+    operator: TreeOperator
     value: (
         StrictStr | StrictInt | StrictFloat | list[StrictStr | StrictInt | StrictFloat]
     )
 
 
-def _tree_depth(node: object) -> int:
+def tree_depth(node: ApiFilterTree) -> int:
+    """The levels of *node*: 1 for a leaf, one more per enclosing group."""
     if isinstance(node, ApiTreeAnd):
         children = node.and_
     elif isinstance(node, ApiTreeOr):
         children = node.or_
     else:
         return 1
-    return 1 + max(_tree_depth(child) for child in children)
+    return 1 + max(tree_depth(child) for child in children)
 
 
 def _check_tree_depth(node: ApiTreeAnd | ApiTreeOr) -> None:
-    if _tree_depth(node) > TREE_MAX_DEPTH:
+    if tree_depth(node) > TREE_MAX_DEPTH:
         raise ValueError(
             f"a tree filter nests at most {TREE_MAX_DEPTH} levels: the VCO refuses "
             f"a deeper one, so split the conditions into fewer nested groups"

@@ -45,6 +45,7 @@ from pyvelo.core.filters import (
     Condition,
     Filter,
     Op,
+    Scalar,
     Sort,
     SortKey,
     iter_conditions,
@@ -68,11 +69,11 @@ class FilterReport(NamedTuple):
     sort_local: tuple[SortKey, ...] = ()
 
 
-class Split(NamedTuple):
+class Split[W](NamedTuple):
     """A filter split into the wire filter, request fields and a client predicate."""
 
-    server: object | None
-    params: dict[str, list[object]]
+    server: W | None
+    params: dict[str, list[Scalar]]
     client: Predicate | None
     report: FilterReport
 
@@ -100,7 +101,7 @@ def _expected(field_: Field) -> tuple[str, Callable[[object], bool]]:
     return "an integer pyvelo ID", is_int
 
 
-def _check(condition: Condition, spec: FilterSpec) -> None:
+def _check(condition: Condition, spec: FilterSpec[Any]) -> None:
     field_ = spec.field(condition.field)
     field_.check_op(condition.op)
     if condition.op in NULL_OPS:
@@ -122,7 +123,7 @@ def _top(filter: Filter) -> list[Filter]:  # noqa: A002
     return [filter]
 
 
-def _with_defaults(filter: Filter | None, spec: FilterSpec) -> list[Filter]:  # noqa: A002
+def _with_defaults(filter: Filter | None, spec: FilterSpec[Any]) -> list[Filter]:  # noqa: A002
     if filter is None:
         return list(spec.defaults)
     named = {condition.field for condition in iter_conditions(filter)}
@@ -130,7 +131,7 @@ def _with_defaults(filter: Filter | None, spec: FilterSpec) -> list[Filter]:  # 
     return [*_top(filter), *extra]
 
 
-def _all_server(node: Filter, spec: FilterSpec) -> bool:
+def _all_server(node: Filter, spec: FilterSpec[Any]) -> bool:
     return all(
         isinstance(spec.field(c.field).where, Server) for c in iter_conditions(node)
     )
@@ -139,10 +140,10 @@ def _all_server(node: Filter, spec: FilterSpec) -> bool:
 def _resolve(
     value: object,
     field_: Field,
-    id_type: IdOf,
-    spec: FilterSpec,
+    id_type: IdOf[Any],
+    spec: FilterSpec[Any],
     ids: IdentityLookup | None,
-) -> str | int | float:
+) -> str:
     if ids is None:
         raise FilterError(
             f"field {field_.name!r} takes integer pyvelo IDs, which need ids= to find "
@@ -158,27 +159,23 @@ def _resolve(
             f"sent: a guessed ID would match another row or none. Use an ID of this "
             f"enterprise, or filter on {spec.native(field_).name!r}"
         ) from error
-    resolved = id_type.vco(identity)
-    if not (isinstance(resolved, str) or is_number(resolved)):
-        raise FilterError(
-            f"field {field_.name!r} resolves {label} {value!r} to {resolved!r}: the "
-            f"VCO takes a string or number, so declare vco= to give one"
-        )
-    return resolved
+    return id_type.vco(identity)
 
 
 def _values(
-    condition: Condition, spec: FilterSpec, ids: IdentityLookup | None
-) -> list[object]:
+    condition: Condition, spec: FilterSpec[Any], ids: IdentityLookup | None
+) -> list[Scalar]:
     value = condition.value
-    values: list[object] = list(value) if isinstance(value, list) else [value]
+    values: list[Scalar] = (
+        list(value) if isinstance(value, list) else [] if value is None else [value]
+    )
     field_ = spec.field(condition.field)
     if isinstance(field_.type, IdOf):
         return [_resolve(v, field_, field_.type, spec, ids) for v in values]
     return values
 
 
-def _to_vco(node: Filter, spec: FilterSpec, ids: IdentityLookup | None) -> Filter:
+def _to_vco(node: Filter, spec: FilterSpec[Any], ids: IdentityLookup | None) -> Filter:
     match node:
         case Condition():
             field_ = spec.field(node.field)
@@ -189,7 +186,7 @@ def _to_vco(node: Filter, spec: FilterSpec, ids: IdentityLookup | None) -> Filte
                 return Condition(
                     field=field_.type.vco_field,
                     op=node.op,
-                    value=value,  # pyright: ignore[reportArgumentType]
+                    value=value,
                 )
             if not isinstance(where, Server):
                 raise FilterError(f"field {field_.name!r} is not filtered by the VCO")
@@ -208,7 +205,7 @@ class _Parts:
         self.sent: list[Filter] = []
 
 
-def _carried(server: list[Filter], child: Filter, spec: FilterSpec) -> bool:
+def _carried(server: list[Filter], child: Filter, spec: FilterSpec[Any]) -> bool:
     return _all_server(child, spec) and spec.wire.carries(All(all=[*server, child]))
 
 
@@ -216,7 +213,7 @@ _TEXT_OPS: Final[frozenset[Op]] = frozenset({"contains", "not_contains"})
 
 
 def _text_local(
-    children: Sequence[Filter], sort: Sort | None, spec: FilterSpec
+    children: Sequence[Filter], sort: Sort | None, spec: FilterSpec[Any]
 ) -> bool:
     named = {c.field for child in children for c in iter_conditions(child)}
     named.update(key.field for key in sort or ())
@@ -228,7 +225,7 @@ def _has_text(node: Filter) -> bool:
 
 
 def _partition(
-    children: Sequence[Filter], spec: FilterSpec, *, text_local: bool = False
+    children: Sequence[Filter], spec: FilterSpec[Any], *, text_local: bool = False
 ) -> _Parts:
     parts = _Parts()
     for child in children:
@@ -253,17 +250,17 @@ def _partition(
     return parts
 
 
-def _server_names(spec: FilterSpec) -> list[str]:
+def _server_names(spec: FilterSpec[Any]) -> list[str]:
     return [f.name for f in spec.fields if not isinstance(f.where, Client)]
 
 
-def split(
+def split[W](
     filter: Filter | None,  # noqa: A002
-    spec: FilterSpec,
+    spec: FilterSpec[W],
     ids: IdentityLookup | None,
     *,
     sort: Sort | None = None,
-) -> Split:
+) -> Split[W]:
     """Check *filter* against *spec* and split it into what the VCO and pyvelo apply.
 
     Fields the filter does not name take the spec's defaults. Integer IDs resolve
@@ -371,7 +368,7 @@ def _matches(name: str, op: Op, actual: object, expected: object) -> bool:
 
 
 def _test(
-    condition: Condition, spec: FilterSpec, ids: IdentityLookup | None
+    condition: Condition, spec: FilterSpec[Any], ids: IdentityLookup | None
 ) -> Predicate:
     field_ = spec.field(condition.field)
     get = _getter(field_)
@@ -390,7 +387,9 @@ def _test(
     return test
 
 
-def _compile(node: Filter, spec: FilterSpec, ids: IdentityLookup | None) -> Predicate:
+def _compile(
+    node: Filter, spec: FilterSpec[Any], ids: IdentityLookup | None
+) -> Predicate:
     match node:
         case Condition():
             return _test(node, spec, ids)
@@ -437,7 +436,7 @@ def _sort_key(keys: Sequence[tuple[SortKey, Field]]) -> SortKeyFn:
     return key
 
 
-def _sortable(key: SortKey, spec: FilterSpec) -> Field:
+def _sortable(key: SortKey, spec: FilterSpec[Any]) -> Field:
     field_ = spec.field(key.field)
     if field_.sort is None:
         sortable = [f.name for f in spec.fields if f.sort is not None]
@@ -453,7 +452,7 @@ def _vco_sort_name(field_: Field) -> str | None:
     return field_.sort_name or (where.vco_name if isinstance(where, Server) else None)
 
 
-def wire_sort(attributes: Sequence[str], spec: FilterSpec) -> Sort:
+def wire_sort(attributes: Sequence[str], spec: FilterSpec[Any]) -> Sort:
     """The sort keys of the VCO sort attributes *attributes*, by the spec's fields."""
     by_name = {
         name: field_.name
@@ -464,7 +463,7 @@ def wire_sort(attributes: Sequence[str], spec: FilterSpec) -> Sort:
 
 
 def sort_split(
-    sort: Sort | None, spec: FilterSpec
+    sort: Sort | None, spec: FilterSpec[Any]
 ) -> tuple[list[tuple[str, SortDir]], SortKeyFn | None, FilterReport]:
     """Split *sort* into the VCO's sort keys and a client key for the rest.
 
