@@ -11,8 +11,6 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Final
 
-from pydantic import ValidationError
-
 from pyvelo.client.filters.spec import FilterError
 from pyvelo.core.base import (
     TREE_MAX_DEPTH,
@@ -21,7 +19,6 @@ from pyvelo.core.base import (
     ApiTreeFilter,
     ApiTreeOr,
     TreeOperator,
-    tree_depth,
 )
 from pyvelo.core.filters import (
     All,
@@ -45,6 +42,33 @@ def _no_value(field: str) -> str:
         f"field {field!r} has no value: a tree filter leaf always compares one, so "
         f"a null test would be misread. Test a value instead"
     )
+
+
+def _is_between(node: Filter) -> bool:
+    return isinstance(node, Condition) and node.op == "between"
+
+
+def _group_depth(depths: list[int]) -> int:
+    return depths[0] if len(depths) == 1 else 1 + max(depths)
+
+
+def filter_depth(node: Filter) -> int:
+    """The levels of the tree ``TreeWire`` encodes *node* as, without building it."""
+    match node:
+        case Condition():
+            return 2 if node.op == "between" else 1
+        case All():
+            return _group_depth(
+                [
+                    depth
+                    for child in node.all
+                    for depth in (
+                        [1, 1] if _is_between(child) else [filter_depth(child)]
+                    )
+                ]
+            )
+        case Any_():
+            return _group_depth([filter_depth(child) for child in node.any])
 
 
 @dataclass(frozen=True)
@@ -88,27 +112,14 @@ class TreeWire:
         refusal = self._refusal(server)
         if refusal is not None:
             raise FilterError(refusal)
-        try:
-            tree = self._node(server)
-        except ValidationError as error:
-            raise FilterError(
-                f"the filter does not fit the VCO's tree filter, which would refuse "
-                f"the call: {error}"
-            ) from error
-        depth = tree_depth(tree)
+        depth = filter_depth(server)
         if depth > self.max_depth:
             raise FilterError(self._too_deep(depth))
-        return tree
+        return self._node(server)
 
     def carries(self, filter: Filter) -> bool:  # noqa: A002
         """Whether every operator has a wire name and the tree fits ``max_depth``."""
-        if self._refusal(filter) is not None:
-            return False
-        try:
-            tree = self._node(filter)
-        except ValidationError:
-            return False
-        return tree_depth(tree) <= self.max_depth
+        return self._refusal(filter) is None and filter_depth(filter) <= self.max_depth
 
     def _too_deep(self, depth: int) -> str:
         return (

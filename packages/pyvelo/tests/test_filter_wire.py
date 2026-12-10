@@ -1,12 +1,13 @@
 import pytest
 from pydantic import TypeAdapter, ValidationError
 from pyvelo.client import FilterError
-from pyvelo.client.filters.wire import LINK_INSIGHTS_WIRE, TreeWire
+from pyvelo.client.filters.wire import LINK_INSIGHTS_WIRE, TreeWire, filter_depth
 from pyvelo.core.base import (
     TREE_MAX_DEPTH,
     ApiFilterTree,
     ApiTreeAnd,
     ApiTreeFilter,
+    tree_depth,
 )
 from pyvelo.core.filters import All, Any_, Condition, F, Filter
 
@@ -122,6 +123,32 @@ def test_depth_20_is_carried_and_21_is_not() -> None:
 def test_encode_refuses_depth_21_naming_the_limit() -> None:
     with pytest.raises(FilterError, match="20"):
         _ = LINK_INSIGHTS_WIRE.encode(_nested(21))
+
+
+def test_a_too_deep_filter_names_its_depth_and_the_limit() -> None:
+    with pytest.raises(FilterError) as raised:
+        _ = LINK_INSIGHTS_WIRE.encode(_nested(21))
+    assert str(raised.value) == (
+        "the filter nests 21 levels but the VCO takes at most 20: it would refuse "
+        "the call, so use fewer nested groups"
+    )
+
+
+@pytest.mark.parametrize(
+    "filter_",
+    [
+        F.a.between(1, 5),
+        All(all=[F.b == "x", F.a.between(1, 5)]),
+        All(all=[F.a.between(1, 5)]),
+        Any_(any=[F.b == "x", F.a.between(1, 5)]),
+        Any_(any=[F.a.between(1, 5)]),
+        All(all=[Any_(any=[All(all=[F.a == "x"])])]),
+        All(all=[Any_(any=[F.a == "x", All(all=[Any_(any=[F.b.between(1, 2)])])])]),
+        _nested(7),
+    ],
+)
+def test_filter_depth_matches_the_encoded_tree(filter_: Filter) -> None:
+    assert filter_depth(filter_) == tree_depth(LINK_INSIGHTS_WIRE.encode(filter_))
 
 
 def _wrapped(inner: Filter, layers: int) -> Filter:
