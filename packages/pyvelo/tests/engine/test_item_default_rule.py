@@ -422,3 +422,14 @@ def test_an_inheriting_item_exports_as_its_key_and_edge_local_values(
         DS, exported, case.stored, ctx=Context(EDGE, profile=profile)
     )
     assert plan_edits(DS, case.stored, reading, EDGE) == ()
+
+
+@pytest.mark.parametrize("with_profile", [True, False], ids=["profile", "no profile"])
+def test_a_taken_over_item_exports_and_reads_back_with_no_plan(
+    case: Case, *, with_profile: bool
+) -> None:
+    saved = _saved(case)
+    profile = case.profile if with_profile else ABSENT
+    exported = named(DS, saved, EDGE, profile=profile)
+    reading = read_document(DS, exported, saved, ctx=Context(EDGE, profile=profile))
+    assert plan_edits(DS, saved, reading, EDGE) == ()
