@@ -17,6 +17,7 @@ from pyvelo.engine.effective import effective
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import refusals
 from pyvelo.engine.json import Json, copy_json
+from pyvelo.engine.normalize import default_of
 from pyvelo.engine.objects import ObjectPlan
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
@@ -36,6 +37,13 @@ from .strategies import (
 EDGE: Final = 20
 PROFILE: Final = 10
 EDGE_SCOPE = Scope("edge", MODULE)
+NTP_DEFAULT = cast(
+    "dict[str, Any]", default_of(DS.field("ntp"), Scope("profile", MODULE))
+)
+
+
+def _wanted_ntp(case: ComposedEdge) -> dict[str, Any]:
+    return {**case.edge.get("ntp", NTP_DEFAULT), **case.document["ntp"]}
 
 
 def _ctx(case: ComposedEdge, profile: Json) -> Context:
@@ -91,7 +99,7 @@ def test_c2_composed_edits_are_held(case: ComposedEdge) -> None:
     ] == []
     before = _running(case, case.edge, case.profile)
     after = _running(case, saved, case.profile)
-    desired = {k: v for k, v in case.wanted_ntp.items() if k != "override"}
+    desired = {k: v for k, v in _wanted_ntp(case).items() if k != "override"}
     if "networks" in complete["lan"]:
         assert after["lan"]["networks"][0]["interfaces"] == [
             case.edge["ha"]["interface"]
@@ -107,7 +115,7 @@ def test_c2_composed_edits_are_held(case: ComposedEdge) -> None:
 def test_c9_composed_writer_rereads_to_the_same_running_value(
     case: ComposedEdge,
 ) -> None:
-    expected = {**case.edge, "ntp": case.wanted_ntp}
+    expected = {**case.edge, "ntp": _wanted_ntp(case)}
     edits = diff(DS, case.edge, expected, EDGE_SCOPE)
     assert edits
     written = document(DS, edits, case.edge, EDGE_SCOPE)
@@ -135,7 +143,7 @@ def test_t4_composed_three_way_preserves_unrelated_drift(case: ComposedEdge) -> 
     assert change.drift
     assert not change.clashes
     ran = _running(case, change.payload, final_profile)
-    assert ran["ntp"] == {k: v for k, v in case.wanted_ntp.items() if k != "override"}
+    assert ran["ntp"] == {k: v for k, v in _wanted_ntp(case).items() if k != "override"}
     assert ran["ha"]["vmacoverride"] is True
     assert ran["routedInterfaces"][0]["wanOverlay"] == "USER_DEFINED"
     replay = three_way(DS, after, after, change.payload, ctx=ctx, enforce=False)
@@ -262,7 +270,7 @@ def test_generator_exercises_model_block_and_local_or_inherited_ntp(
     assert ran["ntp"]["servers"] == [
         {"server": "edge.example" if local else "profile.example"}
     ]
-    assert ran["ntp"]["enabled"] != case.wanted_ntp["enabled"]
+    assert ran["ntp"]["enabled"] != _wanted_ntp(case)["enabled"]
     assert [n["name"] for n in ran["lan"]["networks"]] == (
         ["branch-local"] if local else ["branch", "profile-only"]
     )
