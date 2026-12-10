@@ -181,7 +181,7 @@ async def test_pagination_records_separate_source_requests_and_cursor_presence()
 
     async with observed_client(handle, records.append) as client:
         pages = [
-            page
+            page.data
             async for page in client.portal_paginated(
                 "test/list", PageRequest(), Result
             )

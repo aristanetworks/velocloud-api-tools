@@ -11,7 +11,6 @@ import asyncio
 import json
 import re
 from collections.abc import AsyncGenerator, Callable, Sequence
-from contextlib import aclosing
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
@@ -55,6 +54,7 @@ from pyvelo.client.operations.service import ServiceMixin
 from pyvelo.client.operations.software_update import SoftwareUpdateMixin
 from pyvelo.client.operations.system import SystemMixin
 from pyvelo.client.operations.websocket import RemoteDiagnosticsMixin
+from pyvelo.client.paged import Paged
 from pyvelo.core import (
     JsonRpcRequest,
     JsonRpcResponse,
@@ -334,22 +334,15 @@ class VcoClientProtocol(
         method: str,
         request: PaginatedVcoModel,
         item_type: type[T],
-    ) -> AsyncGenerator[list[T]]:
-        """Yield one page per source request until VCO reports no more pages.
-
-        After each page, *request* records ``page_has_more`` and
-        ``page_next_link`` so a caller that stops early can resume from that
-        cursor. The caller's ``next_page_link`` is left unchanged.
-        """
+    ) -> AsyncGenerator[PaginatedResult[T]]:
+        """Yield each page of *method* until the VCO has no more; *request* is kept."""
         self._refuse_writes(method)
-        more = True
-        request.record_page_cursor(None)
-        page_request = request.model_copy()
+        page_request = request
 
         page_type = PaginatedResult[item_type]
         response_type = JsonRpcResponse[page_type]
 
-        while more:
+        while True:
             rpc_request = JsonRpcRequest(method=method, params=page_request)
             content = rpc_request.model_dump_json(by_alias=True)
             response = await self._send_request(
@@ -370,19 +363,25 @@ class VcoClientProtocol(
             result = self._check_rpc_result(method, validated_response)
 
             meta = result.metadata
-            more = meta.more
-            next_page_link = None
-            if more:
-                next_page_link = meta.next_page_link
-                if not next_page_link:
+            if meta.more:
+                if not meta.next_page_link:
                     raise VcoOperationError(
                         method, "Incomplete response omitted its continuation cursor"
                     )
-                page_request.next_page_link = next_page_link
+                page_request = request.model_copy(
+                    update={"next_page_link": meta.next_page_link}
+                )
 
-            request.record_page_cursor(next_page_link)
+            yield result
 
-            yield result.data
+            if not meta.more:
+                return
+
+    def paged[T: BaseModel](
+        self, method: str, request: PaginatedVcoModel, item_type: type[T]
+    ) -> Paged[T]:
+        """A lazy read of every page of *method*."""
+        return Paged(lambda r: self.portal_paginated(method, r, item_type), request)
 
     async def portal[T: BaseModel](
         self,
@@ -481,33 +480,11 @@ class VcoClientProtocol(
             if isinstance(request, PaginatedVcoModel):
                 raise VcoOperationError(
                     method,
-                    "Response is incomplete: paginated endpoints must use "
-                    "portal_paginated_list",
+                    "Response is incomplete: paginated endpoints must be read "
+                    "with paged",
                 )
             raise VcoOperationError(
                 method,
                 "Response is incomplete: pagination is unsupported for this request",
             )
         return page.data
-
-    async def portal_paginated_list[T: BaseModel](
-        self,
-        method: str,
-        request: PaginatedVcoModel,
-        item_type: type[T],
-    ) -> Sequence[T]:
-        """Collect pages until VCO reports no more or ``request.max_pages`` is hit.
-
-        ``max_pages`` of 0 means no cap. When the cap stops collection,
-        ``request.page_has_more`` stays True and ``request.page_next_link``
-        holds the cursor for the next page.
-        """
-        items: list[T] = []
-        page_count = 0
-        async with aclosing(self.portal_paginated(method, request, item_type)) as pages:
-            async for page in pages:
-                items.extend(page)
-                page_count += 1
-                if request.max_pages and page_count >= request.max_pages:
-                    break
-        return items

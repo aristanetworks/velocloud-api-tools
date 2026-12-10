@@ -6,7 +6,7 @@ import json
 from typing import TYPE_CHECKING, Protocol, cast
 
 from pydantic import MISSING, BaseModel
-from pyvelo.core import PaginatedVcoModel
+from pyvelo.core import PaginatedResult, PaginationMetadata
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
@@ -71,16 +71,18 @@ class MockPaginatedClient[RequestT: BaseModel, ItemT: BaseModel]:
 
     async def portal_paginated(
         self, _method: str, request: RequestT, _item_type: type[ItemT]
-    ) -> AsyncGenerator[list[ItemT]]:
+    ) -> AsyncGenerator[PaginatedResult[ItemT]]:
         self.captured_requests.append(request)
         last = len(self.pages) - 1
         try:
             for index, page in enumerate(self.pages):
                 if self.on_page is not None:
                     self.on_page(index)
-                if isinstance(request, PaginatedVcoModel):
-                    request.record_page_cursor(None if index == last else f"p{index}")
-                yield page
+                more = index != last
+                meta = PaginationMetadata(
+                    more=more, next_page_link=f"p{index}" if more else None
+                )
+                yield PaginatedResult[ItemT].model_construct(metadata=meta, data=page)
         except GeneratorExit:
             self.closed_early = True
             raise

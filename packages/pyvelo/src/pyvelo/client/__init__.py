@@ -36,6 +36,7 @@ from pyvelo.client.exceptions import (
     WriteNotAppliedError,
     WriteOutcomeUnknownError,
 )
+from pyvelo.client.paged import Collected, Paged
 from pyvelo.client.protocol import (
     Exchange,
     ExchangeHook,
@@ -48,6 +49,7 @@ from pyvelo.client.websocket import PendingDiagnostic, VcoWebSocket
 
 __all__ = [
     "BackhaulWithoutHubError",
+    "Collected",
     "ComposedModuleError",
     "ConfigConflictError",
     "DanglingReferenceError",
@@ -60,6 +62,7 @@ __all__ = [
     "LayerUnknownError",
     "LossyFieldError",
     "ModuleWriteError",
+    "Paged",
     "PendingDiagnostic",
     "RefsDroppedError",
     "RefsNotLoadedError",
