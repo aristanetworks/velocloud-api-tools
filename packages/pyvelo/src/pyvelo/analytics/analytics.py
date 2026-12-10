@@ -49,6 +49,7 @@ from pyvelo.analytics._helpers import (
 )
 from pyvelo.analytics._insights_ids import (
     ResolvedIds,
+    checked_filters,
     load_ids,
     needs_ids,
     vco_filters,
@@ -174,6 +175,10 @@ def _insights_interval(interval: ApiInterval) -> LinkInsightsInterval:
     if interval.end is MISSING:
         raise ValueError("interval: link insights need an end; give interval.end")
     return LinkInsightsInterval(start=interval.start, end=interval.end)
+
+
+def _unsent(filters: ApiFilters | None) -> ApiFilters | MISSING:
+    return MISSING if filters is None else filters
 
 
 class Analytics:
@@ -1281,8 +1286,7 @@ class Analytics:
             source=source,
             ids=ids,
         )
-        sent = vco_filters(filters, ids)
-        return ctx, MISSING if sent is None else sent
+        return ctx, _unsent(vco_filters(filters, ids))
 
     async def get_link_insights_overview(
         self, interval: ApiInterval, *, filters: ApiFilters | None = None
@@ -1296,14 +1300,15 @@ class Analytics:
             method="get_link_insights_overview",
             params=source_params(interval=interval, filters=filters),
         )
-        ctx, sent = await self._insights(window, source, filters, resolve=False)
         request = GetLinkInsightsOverview(
             enterprise_id=(
                 self._enterprise_id if self._enterprise_id is not None else MISSING
             ),
             interval=window,
-            filters=sent,
+            filters=_unsent(checked_filters(filters)),
         )
+        ctx, sent = await self._insights(window, source, filters, resolve=False)
+        request = request.model_copy(update={"filters": sent})
         result = await self._client.portal(
             "monitoring/getLinkInsightsOverviewInfo",
             request,
@@ -1337,9 +1342,6 @@ class Analytics:
                 filters=filters,
             ),
         )
-        ctx, sent = await self._insights(
-            window, source, filters, resolve=view_by is not DegradationViewBy.ISP
-        )
         request = GetLinkDegradationSummary(
             enterprise_id=(
                 self._enterprise_id if self._enterprise_id is not None else MISSING
@@ -1348,8 +1350,12 @@ class Analytics:
             view_by=view_by,
             limit=MISSING if limit is None else limit,
             with_=with_ or MISSING,
-            filters=sent,
+            filters=_unsent(checked_filters(filters)),
         )
+        ctx, sent = await self._insights(
+            window, source, filters, resolve=view_by is not DegradationViewBy.ISP
+        )
+        request = request.model_copy(update={"filters": sent})
         result = await self._client.portal(
             "monitoring/getLinkDegradationSummary",
             request,
@@ -1379,9 +1385,6 @@ class Analytics:
                 interval=interval, view_by=view_by, limit=limit, filters=filters
             ),
         )
-        ctx, sent = await self._insights(
-            window, source, filters, resolve=view_by is not DegradationViewBy.ISP
-        )
         request = GetLinkFlapSummary(
             enterprise_id=(
                 self._enterprise_id if self._enterprise_id is not None else MISSING
@@ -1389,8 +1392,12 @@ class Analytics:
             interval=window,
             view_by=view_by,
             limit=MISSING if limit is None else limit,
-            filters=sent,
+            filters=_unsent(checked_filters(filters)),
         )
+        ctx, sent = await self._insights(
+            window, source, filters, resolve=view_by is not DegradationViewBy.ISP
+        )
+        request = request.model_copy(update={"filters": sent})
         result = await self._client.portal(
             "monitoring/getLinkFlapSummary", request, GetLinkFlapSummaryResult
         )
@@ -1420,17 +1427,18 @@ class Analytics:
                 max_items=max_items,
             ),
         )
-        ctx, sent = await self._insights(window, source, filters, resolve=True)
         request = GetLinkDegradationDetails(
             enterprise_id=(
                 self._enterprise_id if self._enterprise_id is not None else MISSING
             ),
             interval=window,
-            filters=sent,
+            filters=_unsent(checked_filters(filters)),
             sort_by=sort_by or MISSING,
             quick_search=MISSING if quick_search is None else quick_search,
             limit=GetLinkDegradationDetails.page_size_for(max_items),
         )
+        ctx, sent = await self._insights(window, source, filters, resolve=True)
+        request = request.model_copy(update={"filters": sent})
         pages = self._client.portal_paginated(
             "monitoring/getLinkDegradationDetails", request, DegradationDetailItem
         )

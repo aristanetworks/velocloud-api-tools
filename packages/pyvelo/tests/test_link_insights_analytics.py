@@ -19,7 +19,10 @@ from pyvelo.analytics.analytics import Analytics
 from pyvelo.analytics.frame import MetricFrame
 from pyvelo.analytics.meta import FrameMeta, Source
 from pyvelo.client.enums.monitoring import DegradationViewBy, DegradationWith
-from pyvelo.client.schemas.monitoring import GetLinkInsightsOverviewResult
+from pyvelo.client.schemas.monitoring import (
+    GetLinkDegradationDetails,
+    GetLinkInsightsOverviewResult,
+)
 from pyvelo.core.base import (
     ApiFilter,
     ApiFilters,
@@ -344,16 +347,20 @@ async def test_details_read_across_pages_equals_one_page(
         {DETAILS: ["det_page1", "det_page2", "det_page3"], EDGES: "edges"},
     )
     whole, _ = await _analytics(mock_vco_client, {DETAILS: "det_full", EDGES: "edges"})
-    frame = await paged.collect_link_degradation_details(IV)
-    expected = await whole.collect_link_degradation_details(IV)
+    max_items = GetLinkDegradationDetails.max_page_size
+    frame = await paged.collect_link_degradation_details(IV, max_items=max_items)
+    expected = await whole.collect_link_degradation_details(IV, max_items=max_items)
     assert _methods(paged_replay).count(DETAILS) == 3
     for body in paged_replay.requests:
         if body["method"] == DETAILS:
             assert set(body["params"]["interval"]) == {"start", "end"}
+            assert body["params"]["limit"] == GetLinkDegradationDetails.page_size_for(
+                max_items
+            )
     assert len(frame.rows) == 15
     assert frame.rows == expected.rows
     assert _sourceless(frame) == _sourceless(expected)
-    assert truncated_warning(10_000) not in _meta(frame).warnings
+    assert truncated_warning(max_items) not in _meta(frame).warnings
 
 
 async def test_details_max_items_at_last_page_end_no_warning(
@@ -413,3 +420,56 @@ async def test_missing_interval_end_refused(
     with pytest.raises(ValueError, match=message):
         _ = await analytics.collect_link_degradation_details(open_ended)
     assert replay.requests == []
+
+
+async def test_limit_out_of_range_refused_before_any_call(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    analytics, replay = await _analytics(mock_vco_client, {})
+    with pytest.raises(ValueError, match="limit"):
+        _ = await analytics.get_link_degradation_summary(
+            IV, DegradationViewBy.LINK, limit=101
+        )
+    assert replay.requests == []
+
+
+async def test_unsupported_filter_field_refused_before_any_call(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    analytics, replay = await _analytics(mock_vco_client, {})
+    filters = ApiFiltersAnd(
+        and_=[_cond("edgeId", "is", EDGE_ID), _cond("bogusField", "is", "x")]
+    )
+    with pytest.raises(
+        ValueError, match="unsupported Link Insights filter fields: bogusField"
+    ):
+        _ = await analytics.collect_link_degradation_details(IV, filters=filters)
+    assert replay.requests == []
+
+
+async def test_non_integer_id_refused_before_any_call(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    analytics, replay = await _analytics(mock_vco_client, {})
+    with pytest.raises(
+        ValueError, match=r"^filters: edgeId 1\.5 is not an integer ID$"
+    ):
+        _ = await analytics.get_link_insights_overview(
+            IV, filters=_cond("edgeId", "is", 1.5)
+        )
+    with pytest.raises(ValueError, match="not contains"):
+        _ = await analytics.get_link_insights_overview(
+            IV, filters=_cond("linkId", "contains", 1)
+        )
+    assert replay.requests == []
+
+
+async def test_unknown_id_refused_after_the_load(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    analytics, replay = await _analytics(mock_vco_client, {EDGES: "edges"})
+    with pytest.raises(ValueError, match="no edge has id 999"):
+        _ = await analytics.get_link_insights_overview(
+            IV, filters=_cond("edgeId", "is", 999)
+        )
+    assert _methods(replay) == [EDGES, EDGES]

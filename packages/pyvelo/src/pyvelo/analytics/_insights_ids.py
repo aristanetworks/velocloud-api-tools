@@ -13,6 +13,8 @@ from pyvelo.resolvers.edge import EdgeResolver
 from pyvelo.resolvers.link import LinkResolver
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.core.base import ApiFilters
     from pyvelo.core.identity import EdgeIdentity, LinkIdentity
@@ -121,22 +123,30 @@ def _vco_id(field: str, number: int, ids: ResolvedIds) -> str:
     return str(link.internal_id)
 
 
-def _translate_ids(condition: ApiFilter, ids: ResolvedIds | None) -> ApiFilter:
+def _check_id(condition: ApiFilter) -> list[int] | int:
     field = condition.field
     if condition.operator not in ID_FILTER_OPERATORS:
         raise ValueError(
             "filters: edgeId and linkId take is, isNot, in or notIn, "
             f"not {condition.operator}"
         )
+    value = condition.value
+    if isinstance(value, list):
+        return [_whole(field, v) for v in value]
+    return _whole(field, value)
+
+
+def _translate_ids(condition: ApiFilter, ids: ResolvedIds | None) -> ApiFilter:
+    field = condition.field
+    numbers = _check_id(condition)
     if ids is None:
         raise ValueError(
             f"filters: {field} needs the enterprise's edges and links loaded"
         )
-    value = condition.value
     translated: str | list[str | float] = (
-        [_vco_id(field, _whole(field, v), ids) for v in value]
-        if isinstance(value, list)
-        else _vco_id(field, _whole(field, value), ids)
+        [_vco_id(field, n, ids) for n in numbers]
+        if isinstance(numbers, list)
+        else _vco_id(field, numbers, ids)
     )
     return ApiFilter(
         field=VCO_FIELDS[field], operator=condition.operator, value=translated
@@ -146,22 +156,48 @@ def _translate_ids(condition: ApiFilter, ids: ResolvedIds | None) -> ApiFilter:
 def _rewrite(condition: ApiFilter, ids: ResolvedIds | None) -> ApiFilter:
     if condition.field in ID_FILTER_FIELDS:
         condition = _translate_ids(condition, ids)
+    return _list_operator(condition)
+
+
+def _stand_in(condition: ApiFilter) -> ApiFilter:
+    if condition.field in ID_FILTER_FIELDS:
+        _ = _check_id(condition)
+        condition = ApiFilter(
+            field=VCO_FIELDS[condition.field],
+            operator=condition.operator,
+            value=condition.value,
+        )
+    return _list_operator(condition)
+
+
+def _list_operator(condition: ApiFilter) -> ApiFilter:
     operator = condition.operator
     if isinstance(condition.value, list) and operator in LIST_OPERATORS:
         operator = LIST_OPERATORS[operator]
     return ApiFilter(field=condition.field, operator=operator, value=condition.value)
 
 
-def vco_filters(
-    filters: ApiFilters | None, ids: ResolvedIds | None
+def _each(
+    filters: ApiFilters | None, rewrite: Callable[[ApiFilter], ApiFilter]
 ) -> ApiFilters | None:
-    """*filters* with ID conditions as logical IDs and list values under ``in``."""
     match filters:
         case None:
             return None
         case ApiFilter():
-            return _rewrite(filters, ids)
+            return rewrite(filters)
         case ApiFiltersAnd():
-            return ApiFiltersAnd(and_=[_rewrite(c, ids) for c in filters.and_])
+            return ApiFiltersAnd(and_=[rewrite(c) for c in filters.and_])
         case ApiFiltersOr():
-            return ApiFiltersOr(or_=[_rewrite(c, ids) for c in filters.or_])
+            return ApiFiltersOr(or_=[rewrite(c) for c in filters.or_])
+
+
+def checked_filters(filters: ApiFilters | None) -> ApiFilters | None:
+    """*filters* under the VCO's field names, IDs not yet looked up; bad IDs refused."""
+    return _each(filters, _stand_in)
+
+
+def vco_filters(
+    filters: ApiFilters | None, ids: ResolvedIds | None
+) -> ApiFilters | None:
+    """*filters* with ID conditions as logical IDs and list values under ``in``."""
+    return _each(filters, lambda c: _rewrite(c, ids))
