@@ -398,6 +398,54 @@ def test_disabling_a_port_off_its_vlan_list_writes_a_document_that_reads() -> No
     assert _members(saved) == {1: ["GE1"], 2: []}
 
 
+def _trunk_ge2(**held: Json) -> dict[str, Any]:
+    return _edge(
+        [_network(1, "Corporate", "GE1", "GE2"), _network(2, "Guest", "GE2")],
+        [_own("GE2", 1, 2, portMode="trunk", **held)],
+    )
+
+
+_GE2_OFF: Json = {"GE2": {"disabled": True}}
+
+
+def test_a_port_disabled_and_dropped_from_one_list_leaves_every_list() -> None:
+    doc: Json = {"lan": {"interfaces": _GE2_OFF, **_vlans(Corporate=["GE1"])["lan"]}}
+    saved = _saved(_trunk_ge2(), doc)
+    assert _members(saved) == {1: ["GE1"], 2: []}
+    assert _disagreeing(saved, _profile()) == []
+
+
+def test_a_port_disabled_but_still_named_on_another_list_is_refused() -> None:
+    lists = _vlans(Corporate=["GE1"], Guest=["GE2"])["lan"]
+    with pytest.raises(DocumentError) as raised:
+        _saved(_trunk_ge2(), {"lan": {"interfaces": _GE2_OFF, **lists}})
+    assert raised.value.rule == "membership_disagrees"
+    data = raised.value.data
+    assert (data["port"], data["vlan"]) == ("GE2", 2)
+
+
+def test_a_stored_disabled_port_removed_from_a_list_reads() -> None:
+    stored = _trunk_ge2(disabled=True)
+    saved = _saved(stored, _vlans(Corporate=["GE1"], Guest=[]))
+    assert _members(saved) == {1: ["GE1"], 2: []}
+    assert _ports(saved) == stored["lan"]["interfaces"]
+    assert _disagreeing(saved, _profile()) == []
+
+
+@pytest.mark.parametrize("stored_off", [False, True], ids=["disabled here", "stored"])
+def test_a_disabled_port_added_to_one_list_and_dropped_from_another_is_refused(
+    *, stored_off: bool
+) -> None:
+    stored = _edge(ports=[_own("GE2", 1, disabled=stored_off)])
+    lists = _vlans(Corporate=["GE1"], Guest=["GE2"])["lan"]
+    with pytest.raises(DocumentError) as raised:
+        _saved(stored, {"lan": {"interfaces": _GE2_OFF, **lists}})
+    assert raised.value.rule == "membership_disagrees"
+    data = raised.value.data
+    assert (data["port"], data["vlan"]) == ("GE2", 2)
+    assert "disabled" in cast("str", data["why"])
+
+
 def test_a_vlan_list_naming_a_disabled_port_is_refused() -> None:
     stored = _edge([_network(1, "Corporate", "GE1"), _network(2, "Guest")])
     with pytest.raises(DocumentError) as raised:
