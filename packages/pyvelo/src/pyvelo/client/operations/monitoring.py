@@ -13,7 +13,7 @@ from pydantic import MISSING, RootModel, ValidationError
 from pyvelo.client.enums.edge import SortDirection
 from pyvelo.client.enums.monitoring import DegradationDetailsSortAttribute
 from pyvelo.client.exceptions import VcoOperationError
-from pyvelo.client.filters.spec import FilterError
+from pyvelo.client.filters.spec import FilterError, listed
 from pyvelo.client.filters.translate import sort_split, split
 from pyvelo.client.operations._tagging import EVENTS, PM_HEALTH, PM_QOE, domain_tag
 from pyvelo.client.schemas.link_quality import (
@@ -71,6 +71,7 @@ from pyvelo.client.schemas.monitoring import (
     GetVpnSiteStatusResultItem,
     GetWssLocationCreationStatus,
 )
+from pyvelo.core.filters import iter_conditions
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -728,12 +729,30 @@ class MonitoringMixin(Protocol):
 
     @domain_tag(PM_QOE)
     async def count_link_degradation_details(
-        self: VcoClientBaseProtocol, request: GetLinkDegradationDetails
+        self: VcoClientBaseProtocol,
+        request: GetLinkDegradationDetails,
+        *,
+        filters: Filter | None = None,
+        ids: IdentityLookup | None = None,
     ) -> int:
-        """The number of links ``get_link_degradation_details`` would read."""
+        """The links ``get_link_degradation_details`` reads, given the same filters."""
+        filtered, report = _filtered(request, filters, ids)
+        if report is not None and report.local:
+            raise FilterError(
+                f"a count is the VCO's own total, which pyvelo cannot narrow: "
+                f"conditions on {
+                    listed(
+                        dict.fromkeys(
+                            c.field for n in report.local for c in iter_conditions(n)
+                        )
+                    )
+                } "
+                f"would be ignored and the count would be too high. Filter on fields "
+                f"the VCO filters, or read the links and count them"
+            )
         result = await self.portal(
             "monitoring/getLinkDegradationDetails",
-            request.model_copy(update={"count": True}),
+            filtered.model_copy(update={"count": True}),
             GetLinkDegradationDetailsResult,
         )
         if result.total_count is MISSING or result.total_count is None:

@@ -172,6 +172,37 @@ async def test_details_sends_tree_with_vco_names_and_ops(
     }
 
 
+async def test_count_sends_the_server_filter(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    recorder = _Recorder({"totalCount": 3})
+    client = await mock_vco_client(recorder)
+
+    assert (
+        await client.count_link_degradation_details(
+            _details(), filters=F.isp.contains("Com")
+        )
+        == 3
+    )
+    assert recorder.sent[0]["filters"] == {
+        "field": "isp",
+        "operator": "contains",
+        "value": "Com",
+    }
+    assert recorder.sent[0]["_count"] is True
+
+
+async def test_count_refuses_a_condition_pyvelo_would_apply(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    client = await mock_vco_client(_pages([]))
+
+    with pytest.raises(FilterError, match="current_state"):
+        _ = await client.count_link_degradation_details(
+            _details(), filters=F.current_state == "DOWN"
+        )
+
+
 async def test_details_edge_id_sent_as_logical_id(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
