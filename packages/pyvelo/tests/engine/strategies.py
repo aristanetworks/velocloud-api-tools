@@ -9,7 +9,7 @@ from hypothesis import strategies as st
 from pairing_oracles import selector_of
 from pyvelo.client.models.configuration.device_settings.families import block_key, ports
 from pyvelo.engine import choices, layers
-from pyvelo.engine.annotations import EmptyOmitted
+from pyvelo.engine.annotations import EmptyOmitted, FixedList
 from pyvelo.engine.compose import compose_held
 from pyvelo.engine.diff import (
     Add,
@@ -143,7 +143,6 @@ from .ds_typical import (
 from .generate import generate, opaque
 from .mutate import MUTATIONS, edit
 from .rows import CHOICE_NAMES, leaf_steps, stated_in, with_value, without
-from .schema_support import fixed_list
 
 __all__ = [
     "LAW_MODULES",
@@ -1185,17 +1184,30 @@ def _sites(
     elif isinstance(node, Map) and is_dict(stored):
         for key, item in stored.items():
             _sites(entry_place(chosen, key), item, scope, (*at, key), out)
-    elif (
-        isinstance(node, List)
-        and isinstance(node.identity, Keyed)
-        and not fixed_list(chosen.field)
-    ):
-        items = stored if is_list(stored) else []
+    elif isinstance(node, List) and isinstance(node.identity, Keyed):
+        _list_sites(chosen, stored, scope, at, out)
+
+
+def _list_sites(
+    chosen: Place, stored: Json, scope: Scope, at: tuple[str, ...], out: list[_Site]
+) -> None:
+    items = stored if is_list(stored) else []
+    held = None if chosen.field is None else chosen.field.annotation(FixedList)
+    if held is None:
         out.append((at, chosen, items))
-        for index, item in enumerate(items):
-            selector = selector_of(chosen, items, index, scope)
-            step = item_step(chosen, items, index, scope)
-            _sites(item_place(chosen, step), item, scope, (*at, selector), out)
+    for index, item in enumerate(items):
+        selector = selector_of(chosen, items, index, scope)
+        there = item_place(chosen, item_step(chosen, items, index, scope))
+        if held is None:
+            _sites(there, item, scope, (*at, selector), out)
+            continue
+        body = place_variant(there, item)
+        if body is None or not isinstance(body.node, Object) or not is_dict(item):
+            continue
+        for key, child in object_children(body, item):
+            if child.field is not None and child.field.attr in held.editable:
+                inner = (*at, selector, child.field.attr)
+                _sites(child, item[key], scope, inner, out)
 
 
 def _usable(doc: Json, at: tuple[str, ...]) -> bool:

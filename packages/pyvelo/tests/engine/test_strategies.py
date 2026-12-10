@@ -13,6 +13,7 @@ from pyvelo.client.models.configuration import (
     QosData,
 )
 from pyvelo.client.models.configuration.device_settings.families import FAMILIES
+from pyvelo.core.layers import Profile
 from pyvelo.engine.diff import diff
 from pyvelo.engine.document import Context, document, target
 from pyvelo.engine.json import (
@@ -27,7 +28,7 @@ from pyvelo.engine.json import (
 )
 from pyvelo.engine.normalize import new_item_id_field
 from pyvelo.engine.paths import AtStep, FieldStep, Path
-from pyvelo.engine.places import Layer, Scope
+from pyvelo.engine.places import Layer, Scope, root_place
 from pyvelo.engine.records import DocumentError
 from pyvelo.engine.schema import (
     MODULE_ROOTS,
@@ -56,6 +57,7 @@ from .mutate import MUTATIONS, disable_lag, edit, fixed_lists
 from .strategies import (
     LAW_MODULES,
     PROPERTY_SETTINGS,
+    _sites,  # pyright: ignore[reportPrivateUsage]
     completed,
     conforms,
     documents,
@@ -1029,3 +1031,49 @@ def test_patches_never_add_move_or_replace_a_fixed_list_item(source: str) -> Non
         assert _unchanged(root, stored, after)
 
     run()
+
+
+def _qos_profile(seed: int) -> tuple[Object, Scope, Json]:
+    root = schema_of(MODULE_ROOTS["QOS"][Profile])  # pyright: ignore[reportIndexIssue]
+    return (
+        root,
+        Scope("profile", "QOS"),
+        generate(root, random.Random(seed), extras=True),
+    )
+
+
+@pytest.mark.parametrize(
+    ("source", "wire", "open_"),
+    [
+        ("qos", "defaults", {"action"}),
+        ("device", "nsd", {"cost", "preferred", "advertise"}),
+    ],
+)
+def test_patch_sites_reach_a_fixed_lists_editable_fields_but_not_the_list(
+    source: str, wire: str, open_: set[str]
+) -> None:
+    seen = 0
+    reached: set[str] = set()
+    listed: set[str] = set()
+    for seed in range(300):
+        root, scope, stored = (
+            _qos_profile(seed) if source == "qos" else _fixed_stored(source, seed)
+        )
+        seen += len(fixed_lists(root, stored))
+        found: list[Any] = []
+        _sites(root_place(root), stored, scope, (), found)
+        for at, _, _ in found:
+            if wire in at:
+                reached.add(at[at.index(wire) + 2])
+            if at[-1] == wire:
+                listed.add(wire)
+    assert seen > 0
+    assert reached <= open_
+    assert not listed
+
+
+def test_patch_sites_on_an_unfixed_keyed_list_still_offer_item_operations() -> None:
+    root, scope, stored = _qos_profile(5)
+    found: list[Any] = []
+    _sites(root_place(root), stored, scope, (), found)
+    assert any(at[-1] == "segments" for at, _, _ in found)
