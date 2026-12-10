@@ -1,8 +1,9 @@
+import copy
 import functools
 import json
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from typing import Literal, cast, get_args, get_origin
+from typing import Final, Literal, cast, get_args, get_origin
 
 from pyvelo.engine import choices, export, layers, membership
 from pyvelo.engine.annotations import (
@@ -202,7 +203,10 @@ from pyvelo.engine.templates import (
     family_changed,
     held_at,
     held_family,
+    item_copy_base,
+    item_own_wires,
     left_out_template,
+    taken_over_row,
     templated,
 )
 from pyvelo.engine.text import KeyScalar, KeyValue, key_text
@@ -901,6 +905,22 @@ def _own_markers(obj: Object, stored: Value) -> dict[str, Json]:
         for f in layers.flag_fields(obj)
         if layers.is_marker(f) and (key := f.held_key(stored)) is not None
     }
+
+
+_REWOUND: Final = (
+    "as_stored",
+    "inherit_forms",
+    "own_items",
+    "templates",
+    "pins",
+    "notes",
+    "exact_lists",
+    "operation_lists",
+    "left",
+    "rebuilds",
+    "holders",
+    "cleared_at",
+)
 
 
 @dataclass(slots=True)
@@ -2098,7 +2118,61 @@ class Reader:
             if not _blank(body):
                 raise DocumentError(here.path, "directive")
             return old
-        return self.plain(here, body, old, profile)
+        if not is_dict(profile) or not self.inheriting_item(here, old):
+            return self.plain(here, body, old, profile)
+        marks = {name: copy.copy(getattr(self, name)) for name in _REWOUND}
+        value = self.plain(here, body, old, profile)
+        chosen = place_variant(here, value)
+        if chosen is None or self.inheriting_item(chosen, value):
+            return value
+        for name, held in marks.items():
+            setattr(self, name, held)
+        base = item_copy_base(chosen, old, self.scope)
+        obj = cast("Object", chosen.node)
+        by = layers.with_switches(obj, base, value, _stated_paths(body))
+        if by != base:
+            base = item_copy_base(chosen, old, self.scope, by=by)
+        return self.taken_item(here, body, base, profile)
+
+    def inheriting_item(self, here: Place, item: Value) -> bool:
+        """Whether *item* is an edge list item that runs its profile counterpart."""
+        chosen = place_variant(here, item) if is_dict(item) else None
+        obj = None if chosen is None else chosen.node
+        if (
+            self.scope.layer != "edge"
+            or here.field is not None
+            or not isinstance(obj, Object)
+            or not is_dict(item)
+        ):
+            return False
+        flags = layers.flag_fields(obj)
+        return bool(flags) and all(item.get(f.wire) is not True for f in flags)
+
+    def taken_item(
+        self, here: Place, body: Statement, base: Json, profile: Value
+    ) -> Json:
+        """An edge item taken over: *body* read over its copy *base*."""
+        value = self.plain(here, body, base, profile)
+        self.defaulted_item(here, body, value, profile)
+        return value
+
+    def defaulted_item(
+        self, here: Place, body: Statement, value: Json, profile: Value
+    ) -> None:
+        chosen = place_variant(here, value) if is_dict(value) else None
+        if self.scope.layer != "edge" or chosen is None or not is_dict(profile):
+            return
+        stated = _stated_paths(body) | item_own_wires(chosen, self.scope, value)
+        names = layers.defaulted_fields(chosen, profile, value, stated, self.scope)
+        if names:
+            self.notes.append(
+                Note(
+                    here.path,
+                    "default_replaces_profile",
+                    names,
+                    DEFAULT_REPLACES_PROFILE,
+                )
+            )
 
     def built(
         self,
@@ -2111,6 +2185,9 @@ class Reader:
     ) -> Json:
         if not _is_mapping(given):
             return self.scalar(here, unparse(given), None)
+        if self.takes_profile_item(here, profile):
+            base = taken_over_row(here, cast("Json", profile), self.scope)
+            return self.taken_item(here, given, base, profile)
         self.building += whole
         try:
             value = self.plain(here, given, ABSENT, profile)
@@ -2141,6 +2218,18 @@ class Reader:
             filled = cast("dict[str, Json]", layers.without_markers(chosen, filled))
             filled |= _own_markers(chosen.node, stored)
         return sections_with_baseline_markers(chosen, filled, self.scope, stored)
+
+    def takes_profile_item(self, here: Place, profile: Value) -> bool:
+        """Whether a new edge item names a profile item it takes over."""
+        chosen = place_variant(here, profile) if is_dict(profile) else None
+        if (
+            self.scope.layer != "edge"
+            or chosen is None
+            or not isinstance(chosen.node, Object)
+            or here.path in self.rebuilds
+        ):
+            return False
+        return any(not layers.is_marker(f) for f in layers.flag_fields(chosen.node))
 
     def with_baselines(
         self, place: Place, obj: Object, value: dict[str, Json]
@@ -2753,6 +2842,7 @@ class _Items:
     keys: dict[str, Path] = field(default_factory=dict[str, Path])
     added: list[int] = field(default_factory=list[int])
     left: set[int] = field(default_factory=set[int])
+    taken: set[int] = field(default_factory=set[int])
     built: ListKeys | None = None
     shown: CloseNames | None = None
     fresh_values: list[Json] = field(default_factory=list[Json])
@@ -3004,7 +3094,8 @@ class _Items:
             or not layers.flag_fields(chosen.node)
         ):
             return False
-        self.stored = [*self.stored, layers.taken_over_row(at, row, self.scope)]
+        self.stored = [*self.stored, taken_over_row(at, row, self.scope)]
+        self.taken.add(len(self.stored) - 1)
         self.built = None
         self.shown = None
         self.existing(len(self.stored) - 1, statement, unstable=False)
@@ -3207,7 +3298,10 @@ class _Items:
         else:
             if self.reader.completes(at.path):
                 self.reader.as_stored.update(_key_leaves(self.here, at.path))
-            value = self.reader.item(at, _body(entry.statement), item, prof)
+            body = _body(entry.statement)
+            value = self.reader.item(at, body, item, prof)
+            if entry.slot in self.taken:
+                self.reader.defaulted_item(at, body, value, prof)
         self.reader.refuse_fixed(self.here, at, item, value)
         renamed = key_of(self.here, value, self.scope)
         was = key_of(self.here, item, self.scope)

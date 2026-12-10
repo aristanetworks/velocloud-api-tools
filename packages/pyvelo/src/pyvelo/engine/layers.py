@@ -175,6 +175,22 @@ def kept_paths(obj: Object, by: Value = ABSENT) -> tuple[str, ...]:
     )
 
 
+def keep_switches(obj: Object) -> tuple[str, ...]:
+    """The dotted fields whose values choose what the flags of *obj* keep."""
+    return tuple(table.at for _, flag in _layer_flags(obj) for table in flag.keep_by)
+
+
+def with_switches(obj: Object, base: Json, value: Json, stated: frozenset[str]) -> Json:
+    """*base* with the keep switches *stated* set as *value* holds them."""
+    out = copy_json(base)
+    for dotted in keep_switches(obj):
+        held = wire_value(value, dotted)
+        holder = wire_holder(out, dotted)
+        if dotted in stated and holder is not None and not isinstance(held, Absent):
+            holder[0][holder[1]] = copy_json(held)
+    return out
+
+
 def inherit_form(obj: Object) -> tuple[Field, tuple[str, ...]] | None:
     """The marker whose stated false inherits, and the nested flags it clears."""
     for found, flag in _layer_flags(obj):
@@ -463,7 +479,7 @@ def runs_source(
     if is_local(field, edge):
         return copy_json(edge)
     if not isinstance(profile, Absent):
-        return _with_kept(Place(Path(), field.node, field), edge, profile, kept=kept)
+        return with_kept(Place(Path(), field.node, field), edge, profile, kept=kept)
     return copy_json(_display_default(field, scope))
 
 
@@ -719,7 +735,7 @@ def _lay_kept(
                 kept.append(here.path)
 
 
-def _with_kept(
+def with_kept(
     place: Place,
     edge: Value,
     base: Value,
@@ -747,7 +763,7 @@ def kept_into(place: Place, stored: Value, new: Json, *, by: Value = ABSENT) -> 
         return ABSENT
     if not kept_paths(chosen.node, by):
         return ABSENT
-    out = cast("dict[str, Json]", _with_kept(chosen, new, stored, by=by))
+    out = cast("dict[str, Json]", with_kept(chosen, new, stored, by=by))
     out[key] = False
     return out
 
@@ -759,7 +775,7 @@ def localize_base(place: Place, edge: Value, profile: Value, scope: Scope) -> Va
     if field is not None and copies_default(field):
         profile = _display_default(field, scope)
     if not isinstance(profile, Absent):
-        return _with_kept(place, edge, strip_owned(place, profile, scope))
+        return with_kept(place, edge, strip_owned(place, profile, scope))
     default = ABSENT if field is None else _display_default(field, scope)
     if not isinstance(default, Absent):
         return strip_owned(place, default, scope)
@@ -767,13 +783,27 @@ def localize_base(place: Place, edge: Value, profile: Value, scope: Scope) -> Va
     return (with_defaults(node, {}, scope) or {}) if isinstance(node, Object) else {}
 
 
-def _leaf_changes(ran: Value, copy: Value, prefix: str) -> Iterator[str]:
+def _leaf_changes(
+    place: Place | None, ran: Value, copy: Value, prefix: str, scope: Scope
+) -> Iterator[str]:
     if is_dict(ran) and is_dict(copy):
+        chosen = None if place is None else variant(place, copy)
+        obj = None if chosen is None else chosen.node
         for key in sorted({*ran, *copy}):
-            yield from _leaf_changes(
-                ran.get(key, ABSENT), copy.get(key, ABSENT), f"{prefix}{key}."
+            named = obj.by_key(key) if isinstance(obj, Object) else None
+            below = (
+                None if chosen is None or named is None else field_place(chosen, named)
             )
-    elif not isinstance(ran, Absent) and not same_json(ran, copy):
+            yield from _leaf_changes(
+                below,
+                ran.get(key, ABSENT),
+                copy.get(key, ABSENT),
+                f"{prefix}{key}.",
+                scope,
+            )
+    elif isinstance(ran, Absent) or same_json(ran, copy):
+        return
+    elif place is None or isinstance(copy, Absent) or differs(place, ran, copy, scope):
         yield prefix.removesuffix(".")
 
 
@@ -803,16 +833,8 @@ def defaulted_fields(
         parts = dotted.split(".")
         return not any(".".join(parts[:n]) in skipped for n in range(1, len(parts) + 1))
 
-    return tuple(d for d in _leaf_changes(ran, copy, "") if unstated(d))
-
-
-def taken_over_row(place: Place, profile: Json, scope: Scope) -> Json:
-    """The edge's own copy of the profile item *profile* at *place*, flags on."""
-    base = localize_base(place, ABSENT, profile, scope)
-    chosen = variant(place, base) if is_dict(base) else None
-    if chosen is None or not isinstance(chosen.node, Object) or not is_dict(base):
-        return copy_json(profile)
-    return {**base, **{f.wire: True for f in flag_fields(chosen.node)}}
+    found = _leaf_changes(chosen, ran, copy, "", scope)
+    return tuple(d for d in found if unstated(d))
 
 
 def inherit_row(

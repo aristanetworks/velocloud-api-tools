@@ -228,20 +228,18 @@ def _partial_override(stored: Json, rows: list[dict[str, Any]]) -> Prepared | Pl
     )
 
 
-def test_a_partial_edge_override_row_does_not_copy_the_profile_row() -> None:
+def test_a_partial_edge_override_row_starts_from_the_default() -> None:
     inherited = _model_routed(overlay="DISABLED", pingResponse=False)
     other = {**_model_routed(overlay="AUTO_DISCOVERED"), "name": "GE4"}
     prepared = _partial_override([_routed("GE4")], [inherited, other])
     settings = prepared.ends[DS]
     assert is_dict(settings)
     rows = cast("list[dict[str, Json]]", settings["routedInterfaces"])
-    assert (rows[0]["name"], rows[0]["segmentId"], rows[0]["natDirect"]) == (
-        PORT,
-        -1,
-        False,
-    )
-    assert "wanOverlay" not in rows[0]
-    assert "pingResponse" not in rows[0]
+    held = (rows[0]["name"], rows[0]["segmentId"], rows[0]["natDirect"])
+    assert held == (PORT, -1, False)
+    assert (rows[0]["wanOverlay"], rows[0]["pingResponse"]) == ("AUTO_DISCOVERED", True)
+    (warned,) = [f for f in prepared.findings if f.rule == "default_replaces_profile"]
+    assert "wanOverlay" in warned.names
 
 
 def test_a_partial_row_with_no_inherited_row_is_refused() -> None:

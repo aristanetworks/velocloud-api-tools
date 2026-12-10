@@ -4,7 +4,6 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import cast
 
-from pyvelo.engine import layers
 from pyvelo.engine.grammar import unparse
 from pyvelo.engine.json import ABSENT, Json, Value, is_dict, is_list
 from pyvelo.engine.pairing import ListKeys
@@ -13,6 +12,7 @@ from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Place, Scope, field_place, item_place, variant
 from pyvelo.engine.records import PROFILE_NEEDED_TO_OVERRIDE, DocumentError
 from pyvelo.engine.schema import Field, List, Object
+from pyvelo.engine.templates import taken_over_row
 from pyvelo.engine.validate import MemberLists, field_used, memberships
 
 type Pair = tuple[str, int | str]
@@ -383,7 +383,7 @@ class _Write:
                 own.append(
                     cast(
                         "dict[str, Json]",
-                        layers.taken_over_row(at_port, row, self.scope),
+                        taken_over_row(at_port, row, self.scope),
                     )
                 )
                 at = len(own) - 1

@@ -414,14 +414,20 @@ def test_a_routed_parent_without_a_profile_item_runs_with_its_own() -> None:
     assert layers.item_runs_with(GE, STORED_GE, None) == STORED_GE
 
 
-def test_a_change_takes_a_routed_parent_over_from_the_profiles_item() -> None:
+DEFAULT_ADDRESSING: Final[Json] = {"type": "DHCP", "cidrIp": None, "cidrPrefix": None}
+TAKEN_GE: Final = _ge(
+    override=True, advertise=False, natDirect=True, addressing=DEFAULT_ADDRESSING
+)
+
+
+def test_a_change_takes_a_routed_parent_over_from_its_default() -> None:
     _, item = _parent({"GE3": {"advertise": True}})
-    assert item == {**RUNS_GE, "advertise": True, "override": True}
+    assert item == {**TAKEN_GE, "advertise": True}
 
 
-def test_override_true_takes_a_routed_parent_over_as_it_runs() -> None:
+def test_override_true_takes_a_routed_parent_over_from_its_default() -> None:
     _, item = _parent({"GE3": {"override": True}})
-    assert item == {**RUNS_GE, "override": True}
+    assert item == TAKEN_GE
 
 
 def test_a_kept_address_change_leaves_a_routed_parent_inherited() -> None:
@@ -496,8 +502,8 @@ def test_a_take_over_of_a_dhcp_routed_parent_seeds_no_stale_address_or_server() 
     )
     assert is_dict(saved)
     (item,) = cast("list[dict[str, Json]]", saved["routedInterfaces"])
-    assert item["addressing"] == {"type": "DHCP", "cidrIp": None}
-    assert "dhcpServer" not in item
+    assert item["addressing"] == DEFAULT_ADDRESSING
+    assert cast("dict[str, Json]", item["dhcpServer"])["enabled"] is False
 
 
 def test_a_dhcp_server_on_an_inherited_dhcp_routed_parent_takes_it_over() -> None:
@@ -604,14 +610,18 @@ def test_an_edge_without_routed_interfaces_reads_them_as_the_profiles_inheriting
     assert _routed_rows({"GE3": {"segmentId": -1}}) is ABSENT
 
 
+def _taken_ge3(row: Json) -> None:
+    assert is_dict(row)
+    assert (row["name"], row["override"], row["advertise"]) == ("GE3", True, True)
+    assert cast("dict[str, Json]", row["addressing"])["cidrIp"] is None
+
+
 def test_a_take_over_without_an_edge_list_writes_every_profile_row() -> None:
     rows = _routed_rows({"GE3": {"advertise": True}})
     assert is_list(rows)
     by_name = {cast("dict[str, Json]", r)["name"]: r for r in rows}
-    assert by_name == {
-        "GE3": {**ROW_GE3, "advertise": True, "override": True},
-        "GE4": {**ROW_GE4, "override": False},
-    }
+    _taken_ge3(by_name.pop("GE3"))
+    assert by_name == {"GE4": {**ROW_GE4, "override": False}}
 
 
 def test_a_kept_change_without_an_edge_list_writes_every_row_inheriting() -> None:
@@ -660,10 +670,9 @@ def test_a_take_over_of_an_inheriting_edge_list_writes_every_profile_row(
         stored, {"routedInterfaces": {"GE3": {"advertise": True}}}, TWO_ROUTED
     )
     assert is_dict(saved)
-    assert saved["routedInterfaces"] == [
-        {**ROW_GE3, "advertise": True, "override": True},
-        {**ROW_GE4, "override": False},
-    ]
+    taken, other = cast("list[Json]", saved["routedInterfaces"])
+    _taken_ge3(taken)
+    assert other == {**ROW_GE4, "override": False}
 
 
 def test_moving_a_profile_routed_port_to_the_edges_switched_ports_is_allowed() -> None:
@@ -813,9 +822,9 @@ def test_an_inherited_subinterface_takes_only_its_listed_fields_from_the_profile
     assert layers.item_runs_with(SUB, STORED_SUB, PROFILE_SUB) == RUNS_SUB
 
 
-def test_a_change_takes_a_subinterface_over_from_what_it_runs_with() -> None:
+def test_a_change_takes_a_subinterface_over_from_its_default() -> None:
     _, item = _subinterface({"1": {"advertise": True}})
-    assert item == {**RUNS_SUB, "advertise": True, "override": True}
+    assert item == {**STORED_SUB, "advertise": True, "override": True}
 
 
 def test_a_kept_subinterface_change_leaves_it_inherited() -> None:
@@ -897,7 +906,7 @@ def test_an_edge_reads_its_profile_through_its_model_block() -> None:
     steps: list[Any] = [step for each in plan.rounds for step in each]
     (step,) = steps
     (item,) = step.data["routedInterfaces"]
-    assert item == {**RUNS_GE, "advertise": True, "override": True}
+    assert item == {**TAKEN_GE, "advertise": True}
 
 
 VISIBILITY_PROFILE: Final = _ds(lan={"visibility": {"mode": "IP", "override": True}})
@@ -2096,7 +2105,7 @@ def test_a_kept_path_the_edge_lacks_is_not_taken_from_the_profile(
     assert edits == ()
 
 
-def test_a_take_over_starts_from_the_profile_item_and_the_edges_kept_values() -> None:
+def test_a_take_over_starts_from_the_default_not_the_profile_item() -> None:
     stored = _ds(
         routedInterfaces=[
             {"name": "LAG1", "segmentId": -1, "addressing": {"cidrIp": "10.0.0.1"}}
@@ -2118,8 +2127,8 @@ def test_a_take_over_starts_from_the_profile_item_and_the_edges_kept_values() ->
     (item,) = cast("list[dict[str, Json]]", saved["routedInterfaces"])
     assert item["override"] is True
     assert item["advertise"] is True
-    assert item["description"] == "from profile"
-    assert item["addressing"] == {"type": "STATIC", "cidrIp": "10.0.0.1"}
+    assert "description" not in item
+    assert item["addressing"] == {"cidrIp": None}
 
 
 _SLAVES: Final[list[Json]] = [{"name": "GE1"}, {"name": "GE2"}]

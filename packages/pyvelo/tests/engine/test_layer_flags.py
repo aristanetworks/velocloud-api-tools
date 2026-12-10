@@ -1138,7 +1138,7 @@ def _nested_flags(saved: Json) -> tuple[Json, Json, Json]:
     [
         ({}, {"advertise": False}, (True, True, True)),
         ({}, {"dhcp": {"leaseTimeSeconds": 600}}, (True, True, True)),
-        ({"disableV4": True}, {"advertise": False}, (True, False, False)),
+        ({}, {"advertise": False, "disableV4": True}, (True, False, False)),
         (
             {"dhcp": {"enabled": True, "override": True}},
             {"cidrIp": "10.0.0.9"},
