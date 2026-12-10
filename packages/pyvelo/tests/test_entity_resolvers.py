@@ -6,7 +6,7 @@ LicenseResolver.
 
 import json
 import uuid
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from types import SimpleNamespace
 from typing import Any, cast, final
 from unittest.mock import AsyncMock
@@ -17,7 +17,11 @@ from pyvelo.client.enums.enterprise import NetworkSegmentType
 from pyvelo.client.models.configuration.profile_segments import descriptor_of
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import GetRoutableApplications
-from pyvelo.client.schemas.enterprise import GetObjectGroups, NetworkSegment
+from pyvelo.client.schemas.enterprise import (
+    GetEnterpriseEdgesItem,
+    GetObjectGroups,
+    NetworkSegment,
+)
 from pyvelo.client.schemas.license import GetEnterpriseEdgeLicenses
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
 from pyvelo.core.identity import (
@@ -913,3 +917,60 @@ async def test_an_unloaded_copy_of_an_enterprise_wide_resolver_holds_nothing(
     assert not twin.identities()
     with pytest.raises(ResolutionError, match="No link has logical_id mac-a"):
         _ = twin.lookup_key(LinkLogicalId("mac-a"))
+
+
+class _FailingSecondPage:
+    def __init__(self) -> None:
+        self.pages: list[list[GetEnterpriseEdgesItem]] = [
+            [
+                GetEnterpriseEdgesItem.model_validate(
+                    _wire_edge(10, [_wire_link(1, 10, "mac-a", "wan")])
+                )
+            ]
+        ]
+
+    async def portal_paginated(
+        self, method: str, request: object, item_type: object
+    ) -> AsyncGenerator[list[GetEnterpriseEdgesItem]]:
+        del method, request, item_type
+        for page in self.pages:
+            yield page
+        raise RuntimeError("page 2 failed")
+
+
+async def test_a_failed_enterprise_wide_load_leaves_the_resolver_as_it_was() -> None:
+    link = SimpleNamespace(
+        display_name="GE1",
+        name="GE1",
+        id_=5,
+        logical_id="link-1",
+        internal_id=uuid.UUID(int=5),
+    )
+    per_edge = _fake_client(get_edge=SimpleNamespace(recent_links=[link]))
+    resolver = LinkResolver(per_edge)
+    await resolver.load(ResolverContext(enterprise_id=1, edge_id=7))
+    resolver._client = cast("VcoClientProtocol", cast("object", _FailingSecondPage()))  # pyright: ignore[reportPrivateUsage]
+
+    with pytest.raises(RuntimeError, match="page 2 failed"):
+        await resolver.load(ResolverContext(enterprise_id=1))
+
+    assert resolver.loaded
+    assert resolver.lookup_key(LinkLogicalId("link-1")) == _GE1
+    assert resolver.lookup_key(LinkId(5)) == _GE1
+    assert [identity.id for identity in resolver.identities()] == [5]
+    with pytest.raises(ResolutionError, match="No link has id 1"):
+        _ = resolver.lookup_key(LinkId(1))
+
+
+async def test_a_failed_first_enterprise_wide_load_holds_nothing() -> None:
+    resolver = LinkResolver(
+        cast("VcoClientProtocol", cast("object", _FailingSecondPage()))
+    )
+
+    with pytest.raises(RuntimeError, match="page 2 failed"):
+        await resolver.load(ResolverContext(enterprise_id=1))
+
+    assert not resolver.loaded
+    assert not resolver.identities()
+    with pytest.raises(ResolutionError, match="No link has id 1"):
+        _ = resolver.lookup_key(LinkId(1))

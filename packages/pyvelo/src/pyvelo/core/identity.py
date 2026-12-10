@@ -121,6 +121,10 @@ class ResolutionError(KeyError):
         return f"Unknown {label}: {self.name!r}."
 
 
+class LookupRefusedError(ResolutionError):
+    """Raised when a resolver cannot answer a lookup, though the entity may exist."""
+
+
 def entity_label(identity_type: type) -> str:
     """The words of an identity type's name without ``Identity``.
 

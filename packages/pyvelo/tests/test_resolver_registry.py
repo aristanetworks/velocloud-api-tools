@@ -2,6 +2,7 @@
 
 import asyncio
 import uuid
+from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 from typing import Any, ClassVar, assert_type, cast, override
 
@@ -14,6 +15,10 @@ from pyvelo.core.identity import (
     HubIdentity,
     HubName,
     IdentityKey,
+    LinkId,
+    LinkIdentity,
+    LinkLogicalId,
+    LookupRefusedError,
     NetworkServiceIdentity,
     ResolutionError,
     ResolverNotLoadedError,
@@ -1037,3 +1042,33 @@ async def test_lookup_by_scans_when_the_index_misses() -> None:
     found = registry.lookup_by(TagIdentity, lambda t: t.logical_id, "lid-2")
 
     assert found == TagIdentity("Verizon", "lid-2")
+
+
+async def test_find_raises_the_refusal_of_a_lookup_the_resolver_cannot_answer() -> None:
+    edge = GetEnterpriseEdgesItem.model_validate(
+        {
+            "id": 10,
+            "links": [
+                {"id": 1, "logicalId": "mac-a", "internalId": str(uuid.UUID(int=1))}
+            ],
+        }
+    )
+
+    class Pages:
+        async def portal_paginated(
+            self, method: str, request: object, item_type: object
+        ) -> AsyncGenerator[list[GetEnterpriseEdgesItem]]:
+            del method, request, item_type
+            yield [edge]
+
+    resolver = LinkResolver(cast("VcoClientProtocol", cast("object", Pages())))
+    await resolver.load(ResolverContext(enterprise_id=1))
+    registry = ResolverRegistry()
+    registry.register(resolver)
+
+    with pytest.raises(LookupRefusedError):
+        _ = registry.find(LinkLogicalId("mac-a"))
+    with pytest.raises(LookupRefusedError):
+        _ = registry.find(LinkIdentity, "wan")
+    assert registry.find(LinkId(1)) is not None
+    assert registry.find(LinkId(99)) is None

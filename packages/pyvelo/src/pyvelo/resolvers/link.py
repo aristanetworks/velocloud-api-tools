@@ -16,21 +16,22 @@ from pyvelo.core.identity import (
     LinkInternalId,
     LinkLogicalId,
     LinkName,
+    LookupRefusedError,
     link_name,
 )
-from pyvelo.resolvers.base import BaseResolver, ResolutionError, ResolverContext
+from pyvelo.resolvers.base import BaseResolver, ResolverContext
 
 ENTERPRISE_WIDE_REPEATS = (
     "Link logical IDs and names repeat across edges; load the resolver for one edge "
     "(ResolverContext.edge_id) to look a link up by them."
 )
 
-_ENTERPRISE_EDGE_FIELDS = [
+_ENTERPRISE_EDGE_FIELDS = (
     EdgeField.ID,
     EdgeField.NAME,
     EdgeField.LOGICAL_ID,
     EdgeField.ENTERPRISE_ID,
-]
+)
 
 
 class LinkResolver(BaseResolver[LinkIdentity]):
@@ -122,22 +123,24 @@ class LinkResolver(BaseResolver[LinkIdentity]):
     async def _load_enterprise(self, context: ResolverContext) -> None:
         request = GetEnterpriseEdges(
             with_=[GetEdgesWith.LINKS],
-            fields_needed=_ENTERPRISE_EDGE_FIELDS,
+            fields_needed=list(_ENTERPRISE_EDGE_FIELDS),
             limit=GetEnterpriseEdges.page_size_for(None),
         )
         if context.enterprise_id is not None:
             request.enterprise_id = context.enterprise_id
 
-        self._clear()
-        self._enterprise_wide = True
-
         pages = self._client.portal_paginated(
             "enterprise/getEnterpriseEdges", request, GetEnterpriseEdgesItem
         )
+        edges: list[GetEnterpriseEdgesItem] = []
         async with aclosing(pages):
             async for page in pages:
-                for edge in page:
-                    self._register_edge_links(edge)
+                edges.extend(page)
+
+        self._clear()
+        self._enterprise_wide = True
+        for edge in edges:
+            self._register_edge_links(edge)
 
     def _register_edge_links(self, edge: GetEnterpriseEdgesItem) -> None:
         if edge.id_ is None or edge.id_ is MISSING:
@@ -167,7 +170,7 @@ class LinkResolver(BaseResolver[LinkIdentity]):
 
     def _refuse_repeats(self, name: str = "") -> None:
         if self._enterprise_wide and self.loaded:
-            raise ResolutionError(
+            raise LookupRefusedError(
                 name=name,
                 identity_type=self.identity_type,
                 candidates=[],
