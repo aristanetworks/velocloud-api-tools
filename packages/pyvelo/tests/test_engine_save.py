@@ -1661,14 +1661,22 @@ async def test_an_edge_save_takes_a_routed_interface_over_from_its_default() -> 
     assert (row["addressing"]["type"], row["addressing"]["cidrIp"]) == ("DHCP", None)
 
 
-async def test_an_edge_save_restating_what_its_model_block_runs_plans_nothing() -> None:
+async def test_an_edge_save_restating_what_its_model_block_runs_takes_it_over() -> None:
     client = _inheriting_ge3(_held_edge(world(), "edge510"))
     documents: Any = {
         "deviceSettings": {"routedInterfaces": {"GE3": {"natDirect": True}}}
     }
     planned = await plan_configuration_document(client, TARGETS["edge"], documents)
     assert refusals(planned.plan.findings) == ()
-    assert planned.plan.rounds == ()
+    (step,) = [s for each in planned.plan.rounds for s in each]
+    assert isinstance(step, ModuleStep)
+    data: Any = step.data
+    (row,) = data["routedInterfaces"]
+    assert (row["override"], row["natDirect"]) == (True, True)
+    (warned,) = [
+        f for f in planned.plan.findings if f.rule == "default_replaces_profile"
+    ]
+    assert "addressing.type" in warned.names
 
 
 async def test_a_draft_on_an_edge_sees_its_profile_through_its_model_block() -> None:
@@ -1697,13 +1705,16 @@ async def test_a_pipeline_draft_on_an_edge_sees_its_profile_through_its_model_bl
         assert items_of(held.routed_interfaces)["GE3"].nat_direct is True
 
 
-async def test_a_module_plan_restating_what_its_model_block_runs_changes_nothing() -> (
+async def test_a_module_plan_restating_what_its_model_block_runs_takes_it_over() -> (
     None
 ):
     client = _inheriting_ge3(_held_edge(world(), "edge510"))
     document: Any = {"routedInterfaces": {"GE3": {"natDirect": True}}}
     planned = await plan_module(client, TARGETS["edge"], "deviceSettings", document)
-    assert planned.plan.rounds == ()
+    (warned,) = [
+        f for f in planned.plan.findings if f.rule == "default_replaces_profile"
+    ]
+    assert "addressing.type" in warned.names
 
 
 NETFLOW_COLLECTOR: Final = "cccccccc-cccc-4ccc-8ccc-cccccccccc01"

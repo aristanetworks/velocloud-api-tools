@@ -435,12 +435,14 @@ def test_a_kept_address_change_leaves_a_routed_parent_inherited() -> None:
     assert _sets(edits) == {_routed_at("addressing", "cidrIp"): "10.0.0.9"}
 
 
-def test_restating_what_a_routed_parent_runs_with_is_no_change() -> None:
-    edits, _ = _parent({"GE3": {"natDirect": True}})
-    assert edits == ()
+def test_restating_what_a_routed_parent_runs_with_takes_it_over_from_its_default() -> (
+    None
+):
+    _, item = _parent({"GE3": {"natDirect": True}})
+    assert item == TAKEN_GE
 
 
-def test_restating_what_a_routed_parent_stores_is_no_change() -> None:
+def test_restating_what_a_routed_parent_stores_with_its_flag_off_is_no_change() -> None:
     edits, _ = _parent({"GE3": {"natDirect": False, "override": False}})
     assert edits == ()
 
@@ -607,7 +609,7 @@ def _routed_rows(doc: Json) -> Value:
 def test_an_edge_without_routed_interfaces_reads_them_as_the_profiles_inheriting() -> (
     None
 ):
-    assert _routed_rows({"GE3": {"segmentId": -1}}) is ABSENT
+    assert _routed_rows({"GE3": {"override": False}}) is ABSENT
 
 
 def _taken_ge3(row: Json) -> None:
@@ -751,12 +753,17 @@ def test_a_replaced_inherited_routed_parent_reproduced_plans_nothing(
     assert edits == ()
 
 
-@pytest.mark.parametrize("body", REPRODUCED, ids=["runs with", "stores flag false"])
-def test_a_list_value_reproducing_an_inherited_routed_parent_plans_nothing(
-    body: dict[str, Json],
-) -> None:
-    edits, _ = _parent([body])
+def test_a_list_value_restating_a_stored_routed_parent_with_its_flag_off_is_no_change() -> (  # noqa: E501 (a long test name)
+    None
+):
+    edits, _ = _parent([STORED_GE])
     assert edits == ()
+
+
+def test_a_list_value_restating_what_a_routed_parent_runs_with_takes_it_over() -> None:
+    body = {k: v for k, v in RUNS_GE.items() if k != "override"}
+    _, item = _parent([body])
+    assert item == {**TAKEN_GE, "addressing": RUNS_GE["addressing"]}
 
 
 def test_restating_a_stale_stored_routed_parent_without_its_flag_takes_it_over() -> (

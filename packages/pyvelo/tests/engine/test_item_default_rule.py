@@ -14,6 +14,7 @@ from pyvelo.engine.document import (
     plan_edits,
     read_document,
 )
+from pyvelo.engine.export import named
 from pyvelo.engine.json import ABSENT, Json, Value, is_dict, is_list
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import schema_of
@@ -81,6 +82,7 @@ class Case:
     stated: tuple[str, Json]
     defaulted: tuple[str, Json]
     kept: tuple[str, Json] | None
+    restated: Json
 
 
 def _routed_case() -> Case:
@@ -111,6 +113,7 @@ def _routed_case() -> Case:
         ("advertise", True),
         ("pingResponse", True),
         ("addressing", {**mine["addressing"]}),
+        {"routedInterfaces": {"GE3": {"advertise": False}}},
     )
 
 
@@ -142,6 +145,7 @@ def _network_case() -> Case:
         ("advertise", False),
         ("pingResponse", True),
         ("cidrIp", mine["cidrIp"]),
+        {"lan": {"networks": {"Corporate": {"advertise": theirs["advertise"]}}}},
     )
 
 
@@ -160,6 +164,7 @@ def _port_case() -> Case:
         ("disabled", True),
         ("cwp", False),
         None,
+        {"lan": {"interfaces": {"GE1": {"disabled": False}}}},
     )
 
 
@@ -197,6 +202,7 @@ def _sub_case() -> Case:
         ("advertise", True),
         ("trusted", False),
         ("disabled", True),
+        {"routedInterfaces": {"GE3": {"subinterfaces": {"1": {"advertise": False}}}}},
     )
 
 
@@ -262,6 +268,20 @@ def test_an_item_take_over_warns_of_fields_moving_to_the_default(case: Case) -> 
     assert case.stated[0] not in note.names
 
 
+def test_stating_a_field_at_the_profiles_value_takes_the_item_over(
+    case: Case,
+) -> None:
+    restated = replace(case, doc=case.restated)
+    row = _row(case.rows(_saved(restated)), case.key)
+    assert is_dict(row)
+    assert row["override"] is True
+    assert row[case.defaulted[0]] == case.defaulted[1]
+    (note,) = [
+        n for n in _reading(restated).notes if n.rule == "default_replaces_profile"
+    ]
+    assert case.defaulted[0] in note.names
+
+
 def test_a_subinterface_is_taken_over_apart_from_its_parent() -> None:
     case = _sub_case()
     parent = _named(cast("list[Row]", _routed(_saved(case))), "GE3")
@@ -289,3 +309,116 @@ def test_a_port_merge_at_the_profiles_values_beside_an_own_port_takes_it_over() 
     row = _row(rows, ("name", "GE1"))
     assert is_dict(row)
     assert (row["override"], row["cwp"]) == (True, False)
+
+
+EDGE_LOCAL: Final[dict[str, tuple[Callable[[], Case], Json, tuple[str, ...], Json]]] = {
+    "routedInterfaces": (
+        _routed_case,
+        {"routedInterfaces": {"GE3": {"addressing": {"cidrIp": "198.51.100.9"}}}},
+        ("addressing", "cidrIp"),
+        "198.51.100.9",
+    ),
+    "lan.networks": (
+        _network_case,
+        {"lan": {"networks": {"Corporate": {"cost": 7}}}},
+        ("cost",),
+        7,
+    ),
+    "subinterfaces": (
+        _sub_case,
+        {"routedInterfaces": {"GE3": {"subinterfaces": {"1": {"disabled": False}}}}},
+        ("disabled",),
+        False,
+    ),
+}
+
+
+@pytest.mark.parametrize("name", list(EDGE_LOCAL))
+@pytest.mark.parametrize("with_profile", [True, False], ids=["profile", "no profile"])
+def test_stating_only_edge_local_fields_leaves_the_item_inheriting(
+    name: str, *, with_profile: bool
+) -> None:
+    build, doc, path, value = EDGE_LOCAL[name]
+    case = replace(build(), doc=doc)
+    profile = case.profile if with_profile else ABSENT
+    reading = read_document(DS, doc, case.stored, ctx=Context(EDGE, profile=profile))
+    saved = apply(DS, plan_edits(DS, case.stored, reading, EDGE), case.stored, EDGE)
+    before = _row(case.rows(case.stored), case.key)
+    row = _row(case.rows(saved), case.key)
+    assert is_dict(before)
+    assert is_dict(row)
+    assert row.get("override") is not True
+    assert _held(row, *path) == value
+    assert {k: v for k, v in row.items() if k != path[0]} == {
+        k: v for k, v in before.items() if k != path[0]
+    }
+    assert [n for n in reading.notes if n.rule == "default_replaces_profile"] == []
+
+
+@pytest.mark.parametrize("name", list(EDGE_LOCAL))
+def test_a_take_over_without_a_profile_starts_from_the_default(name: str) -> None:
+    case = EDGE_LOCAL[name][0]()
+    reading = read_document(DS, case.doc, case.stored, ctx=Context(EDGE))
+    saved = apply(DS, plan_edits(DS, case.stored, reading, EDGE), case.stored, EDGE)
+    row = _row(case.rows(saved), case.key)
+    assert is_dict(row)
+    assert row["override"] is True
+    assert row[case.stated[0]] == case.stated[1]
+    assert row[case.defaulted[0]] == case.defaulted[1]
+    assert [n for n in reading.notes if n.rule == "default_replaces_profile"] == []
+
+
+EXPORTED: Final[dict[str, tuple[Callable[[Json], Value], Json]]] = {
+    "routedInterfaces": (
+        lambda doc: _held(doc, "routed_interfaces"),
+        {
+            "name": "GE3",
+            "addressing": {
+                "cidr_prefix": 24,
+                "netmask": "255.255.255.0",
+                "cidr_ip": "198.51.100.7",
+                "gateway": "198.51.100.1",
+            },
+            "override": False,
+        },
+    ),
+    "lan.networks": (
+        lambda doc: _held(doc, "lan", "networks"),
+        {
+            "vlan_id": 1,
+            "cidr_ip": "192.0.2.1",
+            "cidr_prefix": 24,
+            "interfaces": ["GE1", "GE2"],
+        },
+    ),
+    "subinterfaces": (
+        lambda doc: _held(
+            cast("list[Row]", _held(doc, "routed_interfaces"))[0], "subinterfaces"
+        ),
+        {
+            "subinterface_id": 1,
+            "subinterface_type": "SUB_INTERFACE",
+            "vlan_id": 101,
+            "disabled": True,
+            "override": False,
+        },
+    ),
+}
+
+
+@pytest.mark.parametrize("name", list(EDGE_LOCAL))
+@pytest.mark.parametrize("with_profile", [True, False], ids=["profile", "no profile"])
+def test_an_inheriting_item_exports_as_its_key_and_edge_local_values(
+    name: str, *, with_profile: bool
+) -> None:
+    case = EDGE_LOCAL[name][0]()
+    profile = case.profile if with_profile else ABSENT
+    exported = named(DS, case.stored, EDGE, profile=profile)
+    rows, item = EXPORTED[name]
+    found = rows(exported)
+    assert is_list(found)
+    assert found[0] == item
+    reading = read_document(
+        DS, exported, case.stored, ctx=Context(EDGE, profile=profile)
+    )
+    assert plan_edits(DS, case.stored, reading, EDGE) == ()

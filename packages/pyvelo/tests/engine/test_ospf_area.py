@@ -33,6 +33,7 @@ def _stored(*area: int) -> Json:
     for row in data["routedInterfaces"]:
         if row["name"] == "GE3":
             row["ospf"] = {**row["ospf"], "enabled": True, "area": list(area)}
+            row["override"] = True
     return data
 
 

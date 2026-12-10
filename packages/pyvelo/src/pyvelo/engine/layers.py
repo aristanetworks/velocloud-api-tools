@@ -258,6 +258,26 @@ def judged_fields(obj: Object, by: Value = ABSENT) -> tuple[Judged, ...]:
     return tuple(j for j in found if kind(j.field) != "edge_only")
 
 
+def profile_decides(obj: Object, dotted: str, by: Value = ABSENT) -> bool:
+    """Whether the profile decides the dotted field *dotted* of an item of *obj*."""
+    return _decides(judged_fields(obj, by), dotted.split("."), by)
+
+
+def _decides(judged: tuple[Judged, ...], steps: list[str], by: Value) -> bool:
+    head, rest = steps[0], steps[1:]
+    found = next((j for j in judged if j.field.wire == head), None)
+    if found is None:
+        return False
+    field, kept, only, items = found
+    if not rest or items or (not kept and only is None):
+        return True
+    held = field.held_value(by) if is_dict(by) else ABSENT
+    inner = _object_at(field, held if is_dict(held) else {})
+    if inner is None:
+        return True
+    return _decides(judged_below(inner, kept, only), rest, held)
+
+
 def inheritable_children(obj: Object) -> tuple[Field, ...]:
     """The fields of *obj* each inherited by its own presence."""
     return tuple(f for f in obj.fields if kind(f) == "inheritable")
@@ -566,6 +586,16 @@ def inherits_item(obj: Object, item: Value) -> bool:
     if not shown or not is_dict(item):
         return False
     return all(item.get(f.wire) is not True for f in shown)
+
+
+def item_flags_off(obj: Object, item: Value) -> bool:
+    """Whether *obj* has flags and the list item *item* turns none of them on."""
+    flags = flag_fields(obj)
+    return (
+        bool(flags)
+        and is_dict(item)
+        and all(item.get(f.wire) is not True for f in flags)
+    )
 
 
 def _object_at(field: Field, value: Json) -> Object | None:

@@ -1,9 +1,8 @@
-import copy
 import functools
 import json
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from typing import Final, Literal, cast, get_args, get_origin
+from typing import Literal, cast, get_args, get_origin
 
 from pyvelo.engine import choices, export, layers, membership
 from pyvelo.engine.annotations import (
@@ -905,22 +904,6 @@ def _own_markers(obj: Object, stored: Value) -> dict[str, Json]:
         for f in layers.flag_fields(obj)
         if layers.is_marker(f) and (key := f.held_key(stored)) is not None
     }
-
-
-_REWOUND: Final = (
-    "as_stored",
-    "inherit_forms",
-    "own_items",
-    "templates",
-    "pins",
-    "notes",
-    "exact_lists",
-    "operation_lists",
-    "left",
-    "rebuilds",
-    "holders",
-    "cleared_at",
-)
 
 
 @dataclass(slots=True)
@@ -2113,26 +2096,73 @@ class Reader:
             return value
         return self.resolved(_Slot(here, item, ABSENT, ABSENT), value)
 
-    def item(self, here: Place, body: Statement, old: Json, profile: Value) -> Json:
+    def item(
+        self,
+        here: Place,
+        body: Statement,
+        old: Json,
+        profile: Value,
+        *,
+        within: Place | None = None,
+    ) -> Json:
         if not node_objects(here.node):
             if not _blank(body):
                 raise DocumentError(here.path, "directive")
             return old
-        if not is_dict(profile) or not self.inheriting_item(here, old):
+        chosen = place_variant(here, old)
+        if (
+            chosen is None
+            or not self.inheriting_item(here, old)
+            or not self.takes_item_over(chosen, body, old, within)
+        ):
             return self.plain(here, body, old, profile)
-        marks = {name: copy.copy(getattr(self, name)) for name in _REWOUND}
-        value = self.plain(here, body, old, profile)
-        chosen = place_variant(here, value)
-        if chosen is None or self.inheriting_item(chosen, value):
-            return value
-        for name, held in marks.items():
-            setattr(self, name, held)
         base = item_copy_base(chosen, old, self.scope)
         obj = cast("Object", chosen.node)
-        by = layers.with_switches(obj, base, value, _stated_paths(body))
+        given = _stated_json(body)
+        stated = _stated_paths(body)
+        by = layers.with_switches(obj, base, given if is_dict(given) else {}, stated)
         if by != base:
             base = item_copy_base(chosen, old, self.scope, by=by)
         return self.taken_item(here, body, base, profile)
+
+    def takes_item_over(
+        self, chosen: Place, body: Statement, old: Json, within: Place | None
+    ) -> bool:
+        """Whether *body* states a field the profile decides on the inheriting *old*."""
+        obj = cast("Object", chosen.node)
+        given = _stated_json(body)
+        flags = {f.wire for f in layers.flag_fields(obj)}
+        held = [given.get(wire) for wire in flags] if is_dict(given) else []
+        if any(isinstance(value, bool) for value in held):
+            return any(value is True for value in held)
+        by = layers.with_switches(
+            obj, old, given if is_dict(given) else {}, _stated_paths(body)
+        )
+        depth = len(chosen.path.steps)
+        identity = (
+            frozenset()
+            if within is None
+            else export.identity_paths(within, chosen, old)
+        )
+        exempt = (
+            flags
+            | item_own_wires(chosen, self.scope, by)
+            | {
+                f.wire
+                for f in obj.fields
+                if f.required and isinstance(default_of(f, self.scope), Absent)
+            }
+            | {
+                ".".join(cast("FieldStep", s).wire for s in p.steps[depth:])
+                for p in identity
+            }
+        )
+        return any(
+            path.split(".")[0] not in exempt
+            and path not in exempt
+            and layers.profile_decides(obj, path, by)
+            for path in _stated_leaves(body)
+        )
 
     def inheriting_item(self, here: Place, item: Value) -> bool:
         """Whether *item* is an edge list item that runs its profile counterpart."""
@@ -2145,8 +2175,7 @@ class Reader:
             or not is_dict(item)
         ):
             return False
-        flags = layers.flag_fields(obj)
-        return bool(flags) and all(item.get(f.wire) is not True for f in flags)
+        return layers.item_flags_off(obj, item)
 
     def taken_item(
         self, here: Place, body: Statement, base: Json, profile: Value
@@ -2465,7 +2494,7 @@ class Reader:
                 result.append(_with_held_unknown(at, stored[was], replaced))
                 self.refuse_fixed(here, at, stored[was], result[-1])
             else:
-                result.append(self.item(at, item, stored[was], prof))
+                result.append(self.item(at, item, stored[was], prof, within=here))
                 self.refuse_fixed(here, at, stored[was], result[-1])
         result.extend(self.left_out_items(here, stored, set(paired.values())))
         return list_result(old, stored, result)
@@ -3299,7 +3328,7 @@ class _Items:
             if self.reader.completes(at.path):
                 self.reader.as_stored.update(_key_leaves(self.here, at.path))
             body = _body(entry.statement)
-            value = self.reader.item(at, body, item, prof)
+            value = self.reader.item(at, body, item, prof, within=self.here)
             if entry.slot in self.taken:
                 self.reader.defaulted_item(at, body, value, prof)
         self.reader.refuse_fixed(self.here, at, item, value)
@@ -3578,6 +3607,49 @@ def _stated_paths(stmt: Statement, prefix: str = "") -> frozenset[str]:
             return frozenset(f"{prefix}{key}" for key in value)
         case _:
             return frozenset()
+
+
+def _stated_leaves(stmt: Statement, prefix: str = "") -> frozenset[str]:
+    """The dotted fields *stmt* gives a value, below any blank mapping it states."""
+    match stmt:
+        case Pin(value=inner):
+            return _stated_leaves(inner, prefix)
+        case Choice(readings=readings):
+            return frozenset[str]().union(
+                *(_stated_leaves(r, prefix) for _, r in readings)
+            )
+        case Fields(stated=held):
+            return frozenset[str]().union(
+                *(
+                    _stated_leaves(entry.value, f"{prefix}{entry.field.wire}.")
+                    for entry in held
+                    if isinstance(entry, Stated)
+                )
+            )
+        case Given(value=value) if is_dict(value):
+            return frozenset(f"{prefix}{key}" for key in value)
+        case _:
+            return frozenset({prefix.removesuffix(".")}) if prefix else frozenset()
+
+
+def _stated_json(stmt: Statement) -> Value:
+    """The values *stmt* gives, as a JSON tree of its stated fields."""
+    match stmt:
+        case Pin(value=inner):
+            return _stated_json(inner)
+        case Choice(readings=readings):
+            return _stated_json(readings[0][1])
+        case Fields(stated=held):
+            return {
+                entry.field.wire: found
+                for entry in held
+                if isinstance(entry, Stated)
+                and not isinstance(found := _stated_json(entry.value), Absent)
+            }
+        case Given(value=value):
+            return value
+        case _:
+            return ABSENT
 
 
 def _takes_over(named: Field, stmt: Statement) -> bool:
