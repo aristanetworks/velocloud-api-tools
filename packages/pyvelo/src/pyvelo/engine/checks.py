@@ -1019,21 +1019,21 @@ def bfd_outside_global_segment(row: Json) -> Broken:
     return (("bfd_outside_global_segment", {"why": _BFD_WHY}),)
 
 
-_LAG_PPPOE_WHY = (
+_LAG_PPPOE_WHY: Final = (
     "the VCO runs a LAG on DHCP or STATIC addressing only, so a PPPoE LAG never "
     "comes up; address the LAG with DHCP or STATIC, or run PPPoE on a port outside "
     "the LAG"
 )
-_SUBINTERFACE_PPPOE_WHY = (
+_SUBINTERFACE_PPPOE_WHY: Final = (
     "the VCO addresses a subinterface by DHCP or STATIC only, so a PPPoE "
     "subinterface never comes up; use DHCP or STATIC, or PPPoE on the parent "
     "interface"
 )
-_SECONDARY_IP_WHY = (
+_SECONDARY_IP_WHY: Final = (
     "a secondary IP adds a fixed address to its parent interface, so any other "
     "addressing leaves the address unset; give it STATIC addressing with its address"
 )
-_CELL_WHY = (
+_CELL_WHY: Final = (
     "the modem hands the cellular interface its address, so a stated address or "
     "PPPoE never takes effect; leave the addressing DHCP"
 )
