@@ -78,6 +78,10 @@ _INHERITS = Layering("inheritable", rules.Presence())
 _INHERITS_WHEN_OMITTED = Layering(
     "inheritable", rules.Presence(inherit_on_owned_omission=True)
 )
+_DNS_INHERITS = Layering(
+    "inheritable",
+    rules.Presence(inherit_on_owned_omission=True, profile_base=True),
+)
 
 
 class BfdRuleBase(VcoModel):
@@ -897,7 +901,11 @@ class SegmentNat(VcoModel):
     dual_rules: Annotated[
         list[NatDualRule] | MISSING, Positional(), _EMPTY_ON_PROFILE, _INHERITS
     ] = MISSING
-    lan_side_nat: Annotated[SegmentLanSideNat | MISSING, _INHERITS] = MISSING
+    lan_side_nat: Annotated[
+        SegmentLanSideNat | MISSING,
+        _INHERITS,
+        Default({"lanToLanEnabled": False}, ON_PROFILE),
+    ] = MISSING
 
 
 class NetflowCollectorFilter(VcoModel):
@@ -1244,7 +1252,11 @@ class DeviceSegment(VcoModel):
     ref row: the row goes with the segment ID.
     """
 
-    bfd: Annotated[SegmentBfd | MISSING, _INHERITS] = MISSING
+    bfd: Annotated[
+        SegmentBfd | MISSING,
+        _INHERITS,
+        rules.Default({"enabled": False, "rules": [], "rulesV6": []}, ON_PROFILE),
+    ] = MISSING
     edge_direct: Annotated[
         SegmentEdgeDirect | MISSING, Layering("inheritable", rules.Flag("override"))
     ] = MISSING
@@ -1309,7 +1321,26 @@ class DeviceSegment(VcoModel):
         ),
     ] = Field(default_factory=SegmentVpn)
     multicast: Annotated[
-        SegmentMulticast | MISSING, rules.OnlyOnGlobalSegment(), _INHERITS
+        SegmentMulticast | MISSING,
+        rules.OnlyOnGlobalSegment(),
+        _INHERITS,
+        rules.Default(
+            {
+                "enabled": False,
+                "rp": {"type": "STATIC", "staticGroups": []},
+                "pimOnWanOverlay": {
+                    "enabled": False,
+                    "type": "SOURCE_IP",
+                    "sourceCidrIp": None,
+                    "sourceInterface": None,
+                },
+                "pimKeepAliveTimerSeconds": None,
+                "pimPruneIntervalSeconds": None,
+                "igmpHostQueryIntervalSeconds": None,
+                "igmpMaxQueryResponse": None,
+            },
+            ON_PROFILE,
+        ),
     ] = MISSING
     ospf: Annotated[SegmentOspf | MISSING, rules.Layering("profile_only")] = MISSING
     bgp: SegmentBgp | MISSING = MISSING
@@ -1356,11 +1387,37 @@ class DeviceSegment(VcoModel):
         ),
     ] = MISSING
     nat: SegmentNat | MISSING = MISSING
-    netflow: Annotated[SegmentNetflow | MISSING, _INHERITS_WHEN_OMITTED] = MISSING
-    syslog: Annotated[SegmentSyslog | MISSING, _INHERITS] = MISSING
-    dns: Annotated[
-        SegmentDns | MISSING, rules.OnlyOnGlobalSegment(), _INHERITS_WHEN_OMITTED
+    netflow: Annotated[
+        SegmentNetflow | MISSING,
+        _INHERITS_WHEN_OMITTED,
+        rules.Default(
+            {
+                "enabled": False,
+                "version": 10,
+                "collectors": [],
+                "intervals": {
+                    "flowStats": 60,
+                    "flowLinkStats": 60,
+                    "vrfTable": 300,
+                    "applicationTable": 300,
+                    "interfaceTable": 300,
+                    "linkTable": 300,
+                    "tunnelStats": 60,
+                },
+            },
+            ON_PROFILE,
+        ),
     ] = MISSING
+    syslog: Annotated[
+        SegmentSyslog | MISSING,
+        _INHERITS,
+        rules.Default(
+            {"enabled": False, "facilityCode": "local0", "collectors": []}, ON_PROFILE
+        ),
+    ] = MISSING
+    dns: Annotated[SegmentDns | MISSING, rules.OnlyOnGlobalSegment(), _DNS_INHERITS] = (
+        MISSING
+    )
     css: Annotated[
         SegmentCss | MISSING,
         Layering("inheritable", rules.Flag("override", absent_local=True)),

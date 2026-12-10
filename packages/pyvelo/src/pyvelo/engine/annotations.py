@@ -147,7 +147,8 @@ type LayerKind = Literal[
 class Presence:
     null_inherits: bool = False
     inherit_on_owned_omission: bool = False
-    copies_default: bool = False
+    profile_base: bool = False
+    """An edge copy of the section starts from the profile's value, not its Default."""
 
 
 @dataclass(frozen=True, slots=True)

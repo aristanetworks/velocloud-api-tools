@@ -3,7 +3,7 @@ import itertools
 import uuid
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
-from typing import Any, cast
+from typing import Any, Final, cast
 
 import pytest
 from hypothesis import assume, event, example, given, reject
@@ -81,6 +81,20 @@ OUTBOUND = Path(
 )
 
 NETFLOW_COLLECTOR = "33333333-3333-4333-8333-333333333333"
+NETFLOW_DEFAULT: Final[dict[str, Json]] = {
+    "enabled": False,
+    "version": 10,
+    "collectors": [],
+    "intervals": {
+        "flowStats": 60,
+        "flowLinkStats": 60,
+        "vrfTable": 300,
+        "applicationTable": 300,
+        "interfaceTable": 300,
+        "linkTable": 300,
+        "tunnelStats": 60,
+    },
+}
 NETFLOW_FILTER = "44444444-4444-4444-8444-444444444444"
 DNS_SERVICE = "11111111-1111-4111-8111-111111111111"
 NETFLOW_REF = "deviceSettings:segment:netflowCollectors"
@@ -198,7 +212,7 @@ def test_omitting_netflow_after_saving_an_empty_collector_list_hands_it_back() -
     first = plan_row("deviceSettings", raw, before, ctx)
     assert first.payload == {
         "lan": {},
-        "segments": [{**GLOBAL, "netflow": {"collectors": [], "override": True}}],
+        "segments": [{**GLOBAL, "netflow": {**NETFLOW_DEFAULT, "override": True}}],
     }
 
     second = plan_row("deviceSettings", first.payload, {}, ctx, before=before)
@@ -399,7 +413,7 @@ def test_an_unrelated_netflow_save_preserves_a_locally_disabled_section() -> Non
     }
 
 
-def test_explicit_netflow_disable_is_local_when_the_profile_enables_it() -> None:
+def test_explicit_netflow_disable_is_the_edges_own_at_its_default() -> None:
     raw: dict[str, Json] = {
         "lan": {},
         "routedInterfaces": [
@@ -435,24 +449,26 @@ def test_explicit_netflow_disable_is_local_when_the_profile_enables_it() -> None
         "segments": [
             {
                 **GLOBAL,
-                "netflow": {
-                    "enabled": False,
-                    "collectors": collectors,
-                    "override": True,
-                },
+                "netflow": {**NETFLOW_DEFAULT, "override": True},
             }
         ],
     }
     ran = effective(DEVICE, step.data, profile, "edge840").value
-    assert value_at(
-        DEVICE,
-        ran,
-        Path((FieldStep("segments"), ItemStep("Global Segment"), FieldStep("netflow"))),
-        scope=Scope("edge", module),
-    ) == {
-        "enabled": False,
-        "collectors": collectors,
-    }
+    assert (
+        value_at(
+            DEVICE,
+            ran,
+            Path(
+                (
+                    FieldStep("segments"),
+                    ItemStep("Global Segment"),
+                    FieldStep("netflow"),
+                )
+            ),
+            scope=Scope("edge", module),
+        )
+        == NETFLOW_DEFAULT
+    )
 
 
 def _rules(document: Json) -> Json:

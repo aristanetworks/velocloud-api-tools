@@ -2416,5 +2416,6 @@ def composed_edges(draw: st.DrawFn, *, local_ntp: bool | None = None) -> Compose
                 st.lists(st.integers(1, 99), min_size=1, max_size=3, unique=True)
             )
         ]
-    wanted = {**edge.get("ntp", profile["ntp"]), **ntp_edit}
+    ntp_default = {"override": True, "enabled": False, "servers": []}
+    wanted = {**edge.get("ntp", ntp_default), **ntp_edit}
     return ComposedEdge(model, profile, edge, firewall, {"ntp": ntp_edit}, wanted)

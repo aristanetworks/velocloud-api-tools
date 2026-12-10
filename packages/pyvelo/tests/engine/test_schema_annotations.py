@@ -95,6 +95,14 @@ def test_the_qos_layering_is_as_declared() -> None:
 _PRESENT = Layering("inheritable", Presence(null_inherits=True))
 
 
+class _NeedsA(VcoModel):
+    a: int
+
+
+def _a_needed() -> _NeedsA:
+    return _NeedsA(a=1)
+
+
 def _layered(**fields: object) -> type[Layered[Edge]]:
     return cast(
         "type[Layered[Edge]]",
@@ -164,9 +172,10 @@ def _layered(**fields: object) -> type[Layered[Edge]]:
         (
             {
                 "x": Annotated[
-                    Inheritable[bool],
-                    Layering("inheritable", Presence(copies_default=True)),
-                    DisplayDefault(False),
+                    Inheritable[_NeedsA],
+                    Layering("inheritable", Presence()),
+                    NoDefault(),
+                    DisplayDefault(factory=_a_needed),
                 ]
             },
             r"_Declared\.x: an edge copy built from its Default declares no object",
@@ -174,10 +183,10 @@ def _layered(**fields: object) -> type[Layered[Edge]]:
         (
             {
                 "x": Annotated[
-                    Inheritable[bool],
-                    Layering("inheritable", Presence(copies_default=True)),
+                    Inheritable[_NeedsA],
+                    Layering("inheritable", Presence()),
                     Default({"a": 1}, ("edge", "composed")),
-                    DisplayDefault(False),
+                    DisplayDefault(factory=_a_needed),
                 ]
             },
             r"_Declared\.x: an edge copy built from its Default declares no object",
