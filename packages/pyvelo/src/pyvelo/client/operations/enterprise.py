@@ -116,7 +116,8 @@ from pyvelo.client.schemas.enterprise_user import (
 )
 from pyvelo.client.schemas.event import (
     EnterpriseAlertItem,
-    GetEnterpriseAlerts,
+    GetEnterpriseAlertsList,
+    alerts_list_request,
 )
 from pyvelo.client.schemas.network import (
     GetNetworkEnterprises,
@@ -910,27 +911,18 @@ class EnterpriseMixin(Protocol):
         )
 
     @domain_tag(EVENTS)
-    async def get_enterprise_alerts(
+    def get_enterprise_alerts(
         self: VcoClientBaseProtocol,
-        request: GetEnterpriseAlerts,
-    ) -> Sequence[EnterpriseAlertItem]:
-        """Get past triggered alerts for an enterprise.
+        request: GetEnterpriseAlertsList,
+    ) -> Paged[EnterpriseAlertItem]:
+        """Read an enterprise's alerts in *interval*, newest first unless sorted.
 
-        Returns alerts that have been triggered for the specified enterprise, such as
-        edge offline alerts, link down alerts, HA failover alerts, and other configured
-        alert types. Each alert includes the trigger time, alert type, severity,
-        affected entity (edge, link), and current state. Alerts are generated when
-        enterprise-configured alert rules match detected events. Useful for monitoring
-        network health, investigating incidents, and reviewing historical alert
-        activity.
-
-        Returns:
-            Array of triggered alert objects with alertType, triggerTime, severity,
-            affected entity details, and alert state
+        Every alert comes back, built-in types and those from alert configurations,
+        whatever *filters* names.
         """
-        return await self.portal_list(
-            "enterprise/getEnterpriseAlerts",
-            request,
+        return self.paged(
+            "enterprise/getEnterpriseAlertsList",
+            alerts_list_request(request),
             EnterpriseAlertItem,
         )
 

@@ -35,7 +35,7 @@ READ_METHODS: Final[frozenset[str]] = frozenset(
         "enterprise/getEnterprise",
         "enterprise/getEnterpriseAddresses",
         "enterprise/getEnterpriseAlertConfigurations",
-        "enterprise/getEnterpriseAlerts",
+        "enterprise/getEnterpriseAlertsList",
         "enterprise/getEnterpriseAllAlertsRecipients",
         "enterprise/getEnterpriseCapabilities",
         "enterprise/getEnterpriseConfigurations",

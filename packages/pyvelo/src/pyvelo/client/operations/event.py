@@ -10,20 +10,20 @@ from typing import TYPE_CHECKING, Protocol
 
 from pyvelo.client.operations._tagging import EDGE, EVENTS, PM_QOE, domain_tag
 from pyvelo.client.schemas.event import (
+    AlertTypeFilter,
     EnterpriseAlertItem,
     GetAlertsByType,
-    GetEnterpriseAlerts,
+    GetEnterpriseAlertsList,
     GetEnterpriseEvents,
     GetEnterpriseEventsItem,
     GetOperatorEvents,
     GetProxyEvents,
     OperatorEventItem,
     ProxyEventItem,
+    alerts_list_request,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
-
     from pyvelo.client._client_protocol import VcoClientBaseProtocol
     from pyvelo.client.paged import Paged
 
@@ -45,32 +45,19 @@ class EventMixin(Protocol):
         )
 
     @domain_tag(EVENTS)
-    async def get_alerts_by_type(
+    def get_alerts_by_type(
         self: VcoClientBaseProtocol,
         request: GetAlertsByType,
-    ) -> Sequence[EnterpriseAlertItem]:
-        """Get enterprise alerts filtered by alert type.
-
-        Convenience wrapper around the enterprise alerts endpoint that pre-builds
-        a filter for a specific alert type (e.g. EDGE_DOWN, LINK_DOWN, HA_FAILOVER).
-        Alerts are triggered by VCO event processing rules and represent actionable
-        notifications distinct from the raw event log. Useful for building alert
-        dashboards or programmatically checking for active alerts of a particular type.
-
-        Returns:
-            Array of alert entries matching the specified alert type
-        """
-        alert_request = GetEnterpriseAlerts(
+    ) -> Paged[EnterpriseAlertItem]:
+        """Read an enterprise's alerts of one type (e.g. EDGE_DOWN), newest first."""
+        list_request = GetEnterpriseAlertsList(
             enterprise_id=request.enterprise_id,
             interval=request.interval,
-            limit=request.limit,
-            filter={
-                "rules": [{"field": "type", "op": "is", "values": [request.alert_type]}]
-            },
+            filters=AlertTypeFilter(operator="is", value=request.alert_type),
         )
-        return await self.portal_list(
-            "enterprise/getEnterpriseAlerts",
-            alert_request,
+        return self.paged(
+            "enterprise/getEnterpriseAlertsList",
+            alerts_list_request(list_request),
             EnterpriseAlertItem,
         )
 
