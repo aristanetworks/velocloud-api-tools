@@ -4,7 +4,7 @@ from typing import override
 
 from pydantic import MISSING
 
-from pyvelo.client.enums.edge import device_family_for_model
+from pyvelo.client.enums.edge import EdgeField, device_family_for_model
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdges
 from pyvelo.core.identity import (
     DeviceFamily,
@@ -15,6 +15,13 @@ from pyvelo.core.identity import (
     IdentityKey,
 )
 from pyvelo.resolvers.base import BaseResolver, ResolverContext
+
+_KEPT_FIELDS = (
+    EdgeField.ID,
+    EdgeField.NAME,
+    EdgeField.LOGICAL_ID,
+    EdgeField.MODEL_NUMBER,
+)
 
 
 class EdgeResolver(BaseResolver[EdgeIdentity]):
@@ -46,7 +53,10 @@ class EdgeResolver(BaseResolver[EdgeIdentity]):
     @override
     async def _load(self, context: ResolverContext) -> None:
         """Fetch all edges for the enterprise and populate lookup tables."""
-        request = GetEnterpriseEdges()
+        request = GetEnterpriseEdges(
+            fields_needed=list(_KEPT_FIELDS),
+            limit=GetEnterpriseEdges.page_size_for(None),
+        )
         if context.enterprise_id is not None:
             request.enterprise_id = context.enterprise_id
 
