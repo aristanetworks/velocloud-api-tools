@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import asyncio
 import typing
-from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any, ClassVar
 
@@ -85,6 +84,7 @@ from pyvelo.analytics._names import (
     load_segments,
     wanted,
 )
+from pyvelo.analytics._qoe import QoeContext, qoe_frame
 from pyvelo.analytics._series import (
     denormalize_flat_series,
     denormalize_peer_path_series,
@@ -95,7 +95,6 @@ from pyvelo.analytics.frame import MetricFrame
 from pyvelo.analytics.meta import Source, Vantage, source_params
 from pyvelo.client.enums.edge import ActivationState, GetEdgesWith
 from pyvelo.client.enums.event import EventSeverity, EventType
-from pyvelo.client.enums.link_quality import QualityState, TrafficType
 from pyvelo.client.enums.metrics import (
     AggregateEdgeLinkMetric,
     BasicMetricViewBy,
@@ -123,10 +122,7 @@ from pyvelo.client.schemas.event import (
     GetEnterpriseEvents,
     GetEnterpriseEventsItem,
 )
-from pyvelo.client.schemas.link_quality import (
-    GetLinkQualityEvents,
-    LinkQualityData,
-)
+from pyvelo.client.schemas.link_quality import GetLinkQualityEvents
 from pyvelo.client.schemas.metrics import (
     EdgeLinkMetricsItem,
     EnterpriseFlowMetricsFilter,
@@ -902,10 +898,10 @@ class Analytics:
         return denormalize_flat_series(list(points), gw_fields)
 
     # -----------------------------------------------------------------------
-    # Group 12: QoE (keep as-is)
+    # Group 12: QoE
     # -----------------------------------------------------------------------
 
-    async def get_edge_qoe_series(  # noqa: C901, PLR0913 (C901: split it when it next changes; PLR0913: one argument per VCO request field)
+    async def get_edge_qoe_series(  # noqa: PLR0913 (one argument per VCO request field)
         self,
         edge_id: int,
         interval: ApiInterval,
@@ -915,14 +911,13 @@ class Analytics:
         minutes_per_sample: int | None = None,
         individual_scores: bool | None = None,
     ) -> MetricFrame:
-        """An edge's link quality (QoE) over *interval*, one row per link and sample.
+        """An edge's link quality (QoE), one row per link, traffic type and sample.
 
-        *minutes_per_sample* sets the sample width.
-        *individual_scores* is sent as the VCO's individual-scores flag.
-
-        Each row has the quality before and after per traffic type
-        (``quality_before_<type>``, ``quality_after_<type>``) and the link's score per
-        traffic type (``score_<type>``).
+        *minutes_per_sample* sets the sample width. ``quality_before`` and
+        ``quality_after`` hold the quality state names; ``score`` is the link's score
+        for the traffic type over the interval, and ``sample_score`` the sample's,
+        filled only with *individual_scores*. The VCO's ``overallLinkQuality`` is not
+        a row.
         """
         request = GetLinkQualityEvents(
             edge_id=edge_id,
@@ -940,41 +935,26 @@ class Analytics:
             ),
         )
         result = await self._client.get_link_quality_events(request)
-
-        rows: list[dict[str, Any]] = []
-        entries: dict[str, LinkQualityData] = result.link_entries
-        for link_id, data in entries.items():
-            if not data.timeseries or data.timeseries is MISSING:
-                continue
-            for sample in data.timeseries:
-                row: dict[str, Any] = {
-                    "timestamp": datetime.fromtimestamp(
-                        sample.timestamp / 1000, tz=UTC
-                    ),
-                    "link_id": link_id,
-                }
-                if sample.after and sample.after is not MISSING:
-                    for traffic_type, quality in sample.after.items():
-                        row[f"quality_after_{TrafficType(traffic_type).label}"] = (
-                            QualityState(quality).label
-                        )
-                if sample.before and sample.before is not MISSING:
-                    for traffic_type, quality in sample.before.items():
-                        row[f"quality_before_{TrafficType(traffic_type).label}"] = (
-                            QualityState(quality).label
-                        )
-                if data.score and data.score is not MISSING:
-                    for traffic_type, score in data.score.items():
-                        row[f"score_{TrafficType(traffic_type).label}"] = score
-                rows.append(row)
-
-        if rows:
-            all_cols: dict[str, None] = {}
-            for r in rows:
-                for k in r:
-                    all_cols[k] = None
-            return MetricFrame(columns=list(all_cols), rows=rows)
-        return MetricFrame(columns=["timestamp", "link_id"], rows=[])
+        ctx = QoeContext(
+            enterprise_id=self._enterprise_id,
+            edge_id=edge_id,
+            interval=interval,
+            source=Source(
+                method="get_edge_qoe_series",
+                params=source_params(
+                    edge_id=edge_id,
+                    interval=interval,
+                    max_samples=max_samples,
+                    links=links,
+                    minutes_per_sample=minutes_per_sample,
+                    individual_scores=individual_scores,
+                ),
+            ),
+        )
+        names = await self._names(ids=bool(result.link_entries))
+        return qoe_frame(
+            result, ctx=ctx, names=names, individual_scores=bool(individual_scores)
+        )
 
     # -----------------------------------------------------------------------
     # Group 13: NNI (keep as-is)

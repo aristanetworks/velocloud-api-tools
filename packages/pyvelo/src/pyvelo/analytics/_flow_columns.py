@@ -38,6 +38,7 @@ if TYPE_CHECKING:
 
     from pyvelo.analytics._names import Names
     from pyvelo.analytics.meta import Direction, Unit
+    from pyvelo.core.identity import EdgeIdentity, LinkIdentity
 
 
 def _measure(
@@ -189,21 +190,31 @@ def _device_totals(item: Any, names: Names) -> dict[str, object]:
     }
 
 
+def link_identity_cells(
+    link: LinkIdentity | None, edge: EdgeIdentity | None
+) -> dict[str, object]:
+    """The edge and link identity cells of a resolved *link* on *edge*."""
+    return {
+        "edge_id": None if link is None else link.edge_id,
+        "edge_name": None if edge is None else edge.name,
+        "edge_logical_id": None if edge is None else str(edge.logical_id),
+        "link_id": None if link is None else link.id,
+        "link_name": None if link is None else link.name,
+        "link_logical_id": None if link is None else link.logical_id or None,
+        "link_internal_id": None if link is None else str(link.internal_id),
+    }
+
+
 def _link_cells(item: Any, names: Names) -> dict[str, object]:
     link_id = _first_int(item, "link_id")
     link = None if link_id is None else names.link_by_id(link_id)
     edge = None if link is None else names.edge_by_id(link.edge_id)
     cells: dict[str, object] = {c.name: None for c in LINK_GROUP_COLUMNS}
-    return cells | {
-        "edge_id": None if link is None else link.edge_id,
-        "link_id": link_id,
-        "edge_name": None if edge is None else edge.name,
-        "edge_logical_id": None if edge is None else str(edge.logical_id),
-        "link_name": None if link is None else link.name,
-        "link_logical_id": None if link is None else link.logical_id or None,
-        "link_internal_id": None if link is None else str(link.internal_id),
-        "service_groups": _value(item, "service_groups"),
-    }
+    return (
+        cells
+        | link_identity_cells(link, edge)
+        | {"link_id": link_id, "service_groups": _value(item, "service_groups")}
+    )
 
 
 def _edge_cells(item: Any, names: Names) -> dict[str, object]:
