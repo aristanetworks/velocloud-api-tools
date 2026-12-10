@@ -11,7 +11,7 @@ import httpx2
 import polars as pl
 import pytest
 from pydantic import MISSING
-from pyvelo.analytics import _time
+from pyvelo.analytics import _events
 from pyvelo.analytics._events import EVENT_COLUMNS
 from pyvelo.analytics.analytics import Analytics
 from pyvelo.analytics.frame import MetricFrame
@@ -369,7 +369,7 @@ async def test_events_open_interval_runs_to_now(
     mock_vco_client: MockVcoClientFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     now = datetime(2026, 12, 10, 6, 7, 13, tzinfo=UTC)
-    monkeypatch.setattr(_time, "utc_now", lambda: now)
+    monkeypatch.setattr(_events, "utc_now", lambda: now)
     frame, _ = await _replayed(mock_vco_client, ApiInterval(start=_window().start))
     meta = _meta(frame)
     assert meta.interval_end == now
