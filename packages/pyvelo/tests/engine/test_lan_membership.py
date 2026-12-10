@@ -6,10 +6,11 @@ import ui_bases
 from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.engine import layers
 from pyvelo.engine.configuration import Unit, plan_configuration
-from pyvelo.engine.diff import Set, apply
+from pyvelo.engine.diff import Set, apply, diff
 from pyvelo.engine.document import (
     Context,
     DocumentError,
+    document,
     plan_edits,
     read_document,
 )
@@ -380,6 +381,21 @@ def test_a_disabled_port_is_on_no_vlan_list() -> None:
     assert _ports(saved) == [_own("GE2", 2, disabled=True)]
     assert _members(saved) == {1: ["GE1"], 2: []}
     assert _disagreeing(saved, profile) == []
+
+
+def test_disabling_a_port_off_its_vlan_list_writes_a_document_that_reads() -> None:
+    stored = _edge(
+        [_network(1, "Corporate", "GE1", "GE2"), _network(2, "Guest")],
+        [_own("GE2", 1)],
+    )
+    after = _edge(
+        [_network(1, "Corporate", "GE1"), _network(2, "Guest")],
+        [_own("GE2", 1, disabled=True)],
+    )
+    doc = document(DS, diff(DS, stored, after, EDGE), stored, EDGE)
+    saved = _saved(stored, doc)
+    assert _ports(saved) == [_own("GE2", 1, disabled=True)]
+    assert _members(saved) == {1: ["GE1"], 2: []}
 
 
 def test_a_vlan_list_naming_a_disabled_port_is_refused() -> None:

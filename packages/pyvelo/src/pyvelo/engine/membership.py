@@ -362,7 +362,9 @@ class _Write:
             if row is None:
                 continue
             if _counts(self.rows, row, self.scope) is None:
-                group = min((g for n, g in (*added, *gone) if n == name), key=str)
+                if not any(n == name for n, _ in added):
+                    continue
+                group = min((g for n, g in added if n == name), key=str)
                 at_port = self.here.path.child(FieldStep(self.rows.rows.wire))
                 reason: Json = {"port": name, "vlan": group, "why": _off(name, group)}
                 raise DocumentError(
