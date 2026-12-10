@@ -3,6 +3,8 @@ from typing import cast
 
 import ui_bases
 from pyvelo.client.models.configuration import FirewallData, QosData
+from pyvelo.client.models.configuration.profile_segments import module_template_value
+from pyvelo.engine.annotations import Dead
 from pyvelo.engine.document import Context, nest, read_document, target
 from pyvelo.engine.json import Absent, Json, copy_json, is_dict
 from pyvelo.engine.pairing import item_step
@@ -139,3 +141,11 @@ COS_MAPPING: Json = {
         "low": {"value": 1, "ratelimit": False},
     }
 }
+
+
+def firewall_default(wire: str) -> dict[str, Json]:
+    section = FIREWALL.by_wire_or_key[wire].node
+    assert isinstance(section, Object)
+    dead = {f.wire for f in section.fields if f.annotation(Dead) is not None}
+    found = cast("dict[str, Json]", module_template_value("firewall", wire))
+    return {k: v for k, v in found.items() if k not in dead}

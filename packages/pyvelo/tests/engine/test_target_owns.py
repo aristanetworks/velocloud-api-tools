@@ -135,7 +135,7 @@ def test_an_owned_inheritable_stated_with_the_profile_values_is_taken_over() -> 
 def test_an_owned_inheritable_stated_merges_into_its_default() -> None:
     owns = (parse_owned(SERVICES, FIREWALL),)
     profile: Json = {SERVICES: {"loggingEnabled": True}}
-    stored: Json = {SERVICES: {"loggingEnabled": False, "ssh": {"enabled": True}}}
+    stored: Json = {SERVICES: {"loggingEnabled": True, "ssh": {"enabled": True}}}
     document: Json = {SERVICES: {"ssh": {"enabled": True}}}
     unowned = read(FIREWALL, document, stored, ctx=edge(profile)).value
     owned = read(FIREWALL, document, stored, owns=owns, ctx=edge(profile)).value

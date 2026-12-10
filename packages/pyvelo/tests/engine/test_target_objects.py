@@ -1,9 +1,8 @@
-from typing import Annotated, Any, Literal, cast
+from typing import Annotated, Any, Literal
 
 import pytest
 from pydantic import MISSING, Discriminator, Tag
 from pydantic import Field as ModelField
-from pyvelo.client.models.configuration.profile_segments import module_template_value
 from pyvelo.core import (
     Alias,
     Default,
@@ -35,7 +34,15 @@ from pyvelo.engine.schema import MODULE_ROOTS, Field, Object, Scalar, schema_of
 from pyvelo.engine.secrets import MASK, is_secret
 from pyvelo.engine.stated import stated
 
-from .document_support import EDGE_FW, FIREWALL, PROFILE_FW, PROFILE_QOS, QOS, qos
+from .document_support import (
+    EDGE_FW,
+    FIREWALL,
+    PROFILE_FW,
+    PROFILE_QOS,
+    QOS,
+    firewall_default,
+    qos,
+)
 from .schema_support import reachable_classes
 
 UNSCOPED = Scope()
@@ -125,13 +132,7 @@ def _secret_holder() -> tuple[Object, Field]:
 
 SYSLOG = wire(FIREWALL, "syslog_forwarding")
 SERVICES = wire(FIREWALL, "services")
-SERVICES_DEFAULT: dict[str, Json] = {
-    k: v
-    for k, v in cast(
-        "dict[str, Json]", module_template_value("firewall", "services")
-    ).items()
-    if k != "icmp"
-}
+SERVICES_DEFAULT: dict[str, Json] = firewall_default(SERVICES)
 
 
 def test_an_empty_document_changes_nothing() -> None:

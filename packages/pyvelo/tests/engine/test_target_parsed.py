@@ -38,6 +38,7 @@ from .document_support import (
     QOS,
     RULES,
     built_rule,
+    firewall_default,
     qos,
 )
 from .laws import judged
@@ -47,14 +48,7 @@ from .test_document_laws import Case, cases_with_patch
 SYSLOG = FIREWALL.field("syslog_forwarding").wire
 SERVICES = FIREWALL.field("services").wire
 ENABLED = FIREWALL.field("stateful_firewall_enabled").wire
-SERVICES_DEFAULT: dict[str, Json] = {
-    "loggingEnabled": False,
-    "ssh": {"enabled": False, "allowSelectedIp": []},
-    "snmp": {"enabled": False, "allowSelectedIp": []},
-    "localUi": {"enabled": False, "allowSelectedIp": [], "portNumber": 80},
-    "console": {"enabled": False},
-    "post": {"enabled": False},
-}
+SERVICES_DEFAULT: dict[str, Json] = firewall_default(SERVICES)
 SSH_FROM_DEFAULT: tuple[Note, ...] = (
     Note(
         Path((FieldStep(SERVICES),)),

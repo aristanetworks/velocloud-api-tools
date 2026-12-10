@@ -11,7 +11,6 @@ from hypothesis import strategies as st
 from pydantic import MISSING
 from pydantic import Field as ModelField
 from pyvelo.client.models.configuration import DeviceSettingsData, FirewallData
-from pyvelo.client.models.configuration.profile_segments import module_template_value
 from pyvelo.core import NewItemId, VcoModel
 from pyvelo.engine import choices, layers
 from pyvelo.engine.compose import compose_held
@@ -57,6 +56,7 @@ from .document_support import (
     PROFILE_QOS,
     QOS,
     RULES,
+    firewall_default,
     qos,
     rules_of,
 )
@@ -110,13 +110,7 @@ SERVICES = FIREWALL.field("services").wire
 SYSLOG = FIREWALL.field("syslog_forwarding").wire
 ATP = FIREWALL.field("atp_enabled").wire
 FEATURES = FIREWALL.field("security_features").wire
-SERVICES_DEFAULT: dict[str, Json] = {
-    k: v
-    for k, v in cast(
-        "dict[str, Json]", module_template_value("firewall", "services")
-    ).items()
-    if k != "icmp"
-}
+SERVICES_DEFAULT: dict[str, Json] = firewall_default(SERVICES)
 
 
 def _rule_at(name: str) -> Path:

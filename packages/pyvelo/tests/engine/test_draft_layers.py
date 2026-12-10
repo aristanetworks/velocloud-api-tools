@@ -244,6 +244,17 @@ def test_a_firewall_key_set_local_makes_only_that_key_local() -> None:
     reads_back(d, EDGE_FW, FirewallData[Edge], raw, profile)
 
 
+def test_a_firewall_key_set_local_to_the_profile_value_stores_it() -> None:
+    raw, profile = firewall(), firewall(atp_enabled=True)
+    with fw_edge(raw, profile) as (fw, d):
+        fw.atp_enabled.set_local(True)
+        assert fw.atp_enabled.is_local
+        assert not fw.security_features.is_local
+    assert d.edits() == {EDGE_FW: (Set(ATP, ABSENT, after=True),)}
+    assert d.as_document(EDGE_FW) == {"atp_enabled": {"_pin": True}}
+    reads_back(d, EDGE_FW, FirewallData[Edge], raw, profile)
+
+
 def test_a_firewall_key_set_local_leaves_a_null_sibling_inherited() -> None:
     raw = firewall()
     profile = firewall(atp_enabled=True, securityFeatures=None)

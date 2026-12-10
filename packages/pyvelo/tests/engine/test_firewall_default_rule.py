@@ -1,12 +1,13 @@
-from typing import Final, cast
+from typing import Final
 
 import pytest
 from pyvelo.client.models.configuration import FirewallData
-from pyvelo.client.models.configuration.profile_segments import module_template_value
 from pyvelo.engine.document import Context, target
 from pyvelo.engine.json import Json, is_dict
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import schema_of
+
+from .document_support import firewall_default
 
 FIREWALL: Final = schema_of(FirewallData)
 EDGE: Final = Scope("edge", "firewall")
@@ -19,7 +20,6 @@ SECTIONS: Final = (
     "securityFeatures",
     "etm",
 )
-DEAD: Final = {"icmp"}
 FLOWS: Final[Json] = {
     "establishedTcpFlowTimeout": 100,
     "nonEstablishedTcpFlowTimeout": 101,
@@ -76,11 +76,6 @@ PROFILE: Final[dict[str, Json]] = {
 }
 
 
-def _default(key: str) -> dict[str, Json]:
-    found = cast("dict[str, Json]", module_template_value("firewall", key))
-    return {k: v for k, v in found.items() if k not in DEAD}
-
-
 def _edge(stated: Json) -> dict[str, Json]:
     written = target(FIREWALL, stated, {}, ctx=Context(EDGE, profile=PROFILE))
     assert is_dict(written)
@@ -88,14 +83,16 @@ def _edge(stated: Json) -> dict[str, Json]:
 
 
 @pytest.mark.parametrize("key", SECTIONS)
-def test_an_empty_firewall_section_is_the_edges_own_at_its_default(key: str) -> None:
-    assert _edge({key: {}})[key] == _default(key)
+def test_an_empty_firewall_section_is_the_edges_own_at_its_default(
+    key: str,
+) -> None:
+    assert _edge({key: {}})[key] == firewall_default(key)
 
 
 def test_a_partial_firewall_section_takes_the_rest_from_its_default() -> None:
     ssh: Json = {"enabled": True, "allowSelectedIp": ["10.0.0.9"]}
     assert _edge({"services": {"ssh": ssh}})["services"] == {
-        **_default("services"),
+        **firewall_default("services"),
         "ssh": ssh,
     }
 
@@ -108,7 +105,9 @@ def test_a_firewall_root_value_equal_to_the_profiles_is_the_edges_own() -> None:
 
 def test_v4_and_v6_settings_are_taken_over_apart() -> None:
     written = _edge({"statefulFirewallSettings": {}})
-    assert written["statefulFirewallSettings"] == _default("statefulFirewallSettings")
+    assert written["statefulFirewallSettings"] == firewall_default(
+        "statefulFirewallSettings"
+    )
     assert "statefulFirewallSettingsV6" not in written
     assert "stateful_firewall_enabled" not in written
 
