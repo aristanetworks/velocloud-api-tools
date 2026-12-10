@@ -414,33 +414,16 @@ def is_local(field: Field, edge: Value) -> bool:
     return not (edge is None and encoding.null_inherits)
 
 
-def _kept(field: Field, edge: Value) -> bool:
-    encoding = _encoding(field)
-    return isinstance(encoding, Flag) and encoding.presence_wins and is_dict(edge)
-
-
-def writes_by_presence(field: Field) -> bool:
-    """Whether an edge holds *field* to override it and leaves it out to inherit."""
-    encoding = _encoding(field)
-    return isinstance(encoding, Flag) and (
-        encoding.presence_wins or encoding.inherit_removes
-    )
-
-
 def inherit_removes(field: Field) -> bool:
     """Whether the edge inherits *field* by leaving its copy out."""
     encoding = _encoding(field)
     return isinstance(encoding, Flag) and encoding.inherit_removes
 
 
-def runs_local(field: Field, edge: Value) -> bool:
-    return is_local(field, edge) or _kept(field, edge)
-
-
 def inherit_changes(field: Field, edge: Value) -> bool:
     """Whether inheriting *field* changes what the edge stores."""
-    return runs_local(field, edge) or (
-        writes_by_presence(field) and not isinstance(edge, Absent)
+    return is_local(field, edge) or (
+        inherit_removes(field) and not isinstance(edge, Absent)
     )
 
 
@@ -465,7 +448,7 @@ def runs_source(
     kept: list[Path] | None = None,
 ) -> Value:
     """The value the field runs with, its flag kept."""
-    if runs_local(field, edge):
+    if is_local(field, edge):
         return copy_json(edge)
     if not isinstance(profile, Absent):
         return _with_kept(Place(Path(), field.node, field), edge, profile, kept=kept)
@@ -482,7 +465,7 @@ def inherit(field: Field, edge: Value, profile: Value) -> Value:
         return ABSENT
     if encoding.inherit_as is not None:
         return copy_json(encoding.inherit_as)
-    if writes_by_presence(field) or not is_dict(edge):
+    if encoding.inherit_removes or not is_dict(edge):
         return ABSENT
     declaration = section_flag(field)
     place = Place(Path(), field.node, field)
@@ -757,12 +740,8 @@ def kept_into(place: Place, stored: Value, new: Json, *, by: Value = ABSENT) -> 
     return out
 
 
-def localize_base(
-    place: Place, edge: Value, profile: Value, scope: Scope, *, whole: bool = False
-) -> Value:
+def localize_base(place: Place, edge: Value, profile: Value, scope: Scope) -> Value:
     field = place.field
-    if not whole and field is not None and is_dict(edge) and _kept(field, edge):
-        return copy_json(edge)
     if profile is None:
         return ABSENT
     if field is not None and copies_default(field):
@@ -778,7 +757,7 @@ def localize_base(
 
 def taken_over_row(place: Place, profile: Json, scope: Scope) -> Json:
     """The edge's own copy of the profile item *profile* at *place*, flags on."""
-    base = localize_base(place, ABSENT, profile, scope, whole=True)
+    base = localize_base(place, ABSENT, profile, scope)
     chosen = variant(place, base) if is_dict(base) else None
     if chosen is None or not isinstance(chosen.node, Object) or not is_dict(base):
         return copy_json(profile)
@@ -792,7 +771,7 @@ def inherit_row(
     declared = inherit_form(place.node) if isinstance(place.node, Object) else None
     if declared is None or not is_dict(profile):
         return None
-    base = localize_base(place, edge, profile, scope, whole=True)
+    base = localize_base(place, edge, profile, scope)
     if not is_dict(base):
         return None
     flag, cleared = declared

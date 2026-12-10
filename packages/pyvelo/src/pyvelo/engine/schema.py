@@ -803,13 +803,6 @@ def _layering(
         raise SchemaError(
             f"{where}: an encoding is declared for an inheritable field and only there"
         )
-    flag = layering.encoding
-    if isinstance(flag, Flag) and flag.presence_wins and flag.inherit_removes:
-        raise SchemaError(
-            f"{where}: a Flag declares both presence_wins (a present copy runs "
-            "whatever its flag says) and inherit_removes (the flag selects); "
-            "declare one"
-        )
     return layering
 
 

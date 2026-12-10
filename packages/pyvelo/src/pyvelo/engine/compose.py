@@ -1065,8 +1065,8 @@ def _taken_over(root: Object, value: Json, edit: Edit, scope: Scope) -> bool:
     return (
         field is not None
         and layers.inherits_here(field, scope)
-        and layers.runs_local(field, edit.after)
-        and not layers.runs_local(field, edit.before)
+        and layers.is_local(field, edit.after)
+        and not layers.is_local(field, edit.before)
     )
 
 

@@ -64,13 +64,13 @@ def _inheriting(named: Field, stored: dict[str, Any], path: tuple[str, ...]) -> 
     holder = _at(stored, tuple(above)) if above else stored
     section = ABSENT if holder is None else holder.get(last, ABSENT)
     key = layers.flag_key(named)
-    if holder is not None and layers.runs_local(named, section):
+    if holder is not None and layers.is_local(named, section):
         if key is None or layers.inherit_removes(named):
             del holder[last]
         else:
             holder[last] = {**cast("dict[str, Json]", section), key: False}
         section = holder.get(last, ABSENT)
-    assert not layers.runs_local(named, section)
+    assert not layers.is_local(named, section)
     return stored
 
 

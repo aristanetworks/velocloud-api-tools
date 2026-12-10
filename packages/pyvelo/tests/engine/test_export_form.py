@@ -127,17 +127,18 @@ def test_a_section_at_its_default_is_left_out_and_reads_back_as_its_default() ->
     assert plan_edits(QOS, value, reading, PROFILE_QOS) == ()
 
 
-@pytest.mark.parametrize(("flag", "shown"), [(False, {}), (True, {"override": True})])
-def test_a_profile_cos_mapping_flag_is_exported_only_off_its_default(
+@pytest.mark.parametrize("flag", [False, True])
+def test_a_profile_export_never_states_the_cos_mapping_flag(
     flag: bool,  # noqa: FBT001 (a parametrized flag)
-    shown: Json,
 ) -> None:
     default = CosMapping().model_dump(mode="json", by_alias=True)
     value = with_segment(
         qos(built_rule(rule("a"))), cosMapping={**default, "override": flag}
     )
     document = named(QOS, value, PROFILE_QOS)
-    assert _segment_of(document).get("cos_mapping", {}) == shown
+    exported = _segment_of(document).get("cos_mapping", {})
+    assert is_dict(exported)
+    assert "override" not in exported
     reading = read_document(QOS, document, value, ctx=Context(PROFILE_QOS))
     assert plan_edits(QOS, value, reading, PROFILE_QOS) == ()
 

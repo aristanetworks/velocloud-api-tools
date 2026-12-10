@@ -802,7 +802,7 @@ def _runs_local(root: Object, stored: Json, wire: str, scope: Scope) -> bool:
         return True
     group = next((g for g in root.groups if named.attr in g.members), None)
     selector = named if group is None else root.field(group.anchor)
-    return layers.runs_local(selector, selector.held_value(stored))
+    return layers.is_local(selector, selector.held_value(stored))
 
 
 def _defaults_added(root: Object, stored: Json, scope: Scope) -> list[Repair]:
@@ -981,7 +981,7 @@ class _Stale:
             if isinstance(held, Absent):
                 continue
             here = field_place(chosen, field)
-            if layers.inherits_here(field, self.scope) and not layers.runs_local(
+            if layers.inherits_here(field, self.scope) and not layers.is_local(
                 field, held
             ):
                 self.section(here, held)
@@ -1093,7 +1093,7 @@ class _SwitchedOff:
                 or layers.refused_at(there, self.scope) is not None
                 or (
                     layers.inherits_here(named, self.scope)
-                    and not layers.runs_local(named, held)
+                    and not layers.is_local(named, held)
                 )
             ):
                 continue

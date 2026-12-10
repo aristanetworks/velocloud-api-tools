@@ -105,7 +105,7 @@ def _inherited(field: Field, edge: Value, profile: Value) -> Value:
 
 
 def _runs_mine(field: Field, mine: Value) -> Value:
-    if layers.inherits_here(field, _SCOPE) and not layers.runs_local(field, mine):
+    if layers.inherits_here(field, _SCOPE) and not layers.is_local(field, mine):
         return ABSENT
     return mine
 

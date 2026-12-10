@@ -97,8 +97,8 @@ def _inheriting_above(
         field_ = place.field
         if (
             layers.inherits_here(field_, scope)
-            and not layers.runs_local(field_, stored.value_at(above))
-            and not layers.runs_local(field_, wanted.value_at(above))
+            and not layers.is_local(field_, stored.value_at(above))
+            and not layers.is_local(field_, wanted.value_at(above))
         ):
             return above
     return None

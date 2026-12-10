@@ -2482,7 +2482,7 @@ def test_c8c_a_complete_level_re_adding_a_name_the_later_renamed_is_held() -> No
 def test_c8b_a_new_edge_segment_s_default_cos_mapping_stays_local() -> None:
     s: Json = {"segments": [{"segment": {"name": "1"}, "cosMapping": {}}]}
     p: Json = {"_form": "complete"}
-    q: Json = {"segments": {"New": {"cos_mapping": {"override": False}}}}
+    q: Json = {"segments": {"New": {"cos_mapping": {"ls_input_type": "weight"}}}}
     ctx = Context(EDGE_QOS, profile={})
     t = target(QOS, composed_held(QOS, p, q, ctx=ctx, stored=s), s, ctx=ctx)
     assert c8b_changes(QOS, ctx, q, t) == ()
@@ -2538,7 +2538,7 @@ def test_c8b_a_later_level_replacing_a_stored_segment_row_holds() -> None:
 def test_c8b_a_new_edge_segment_s_cos_mapping_with_no_profile_refuses_alike() -> None:
     s: Json = {"segments": [{"segment": {"name": "1"}, "cosMapping": {}}]}
     p: Json = {"_form": "complete"}
-    q: Json = {"segments": {"New": {"cos_mapping": {"override": False}}}}
+    q: Json = {"segments": {"New": {"cos_mapping": {"ls_input_type": "weight"}}}}
     ctx = Context(EDGE_QOS)
     in_turn = _bracketed(lambda: target(QOS, q, target(QOS, p, s, ctx=ctx), ctx=ctx))
     composed = _bracketed(

@@ -17,7 +17,7 @@ from pyvelo.core import (
 )
 from pyvelo.core.fields import FixedList, KeyField
 from pyvelo.core.layers import L
-from pyvelo.engine.annotations import Flag, Layering
+from pyvelo.engine.annotations import LayerFlag, Layering, Presence
 
 from .common import CosMappingInputType
 from .rule import QosRule
@@ -59,7 +59,7 @@ class CosMapping(VcoModel):
         )
     )
     ls_input_type: CosMappingInputType = "weight"
-    override: bool = False
+    override: Annotated[bool, LayerFlag(shown=False)] = True
 
 
 class WebProxy(VcoModel):
@@ -71,8 +71,7 @@ class QosSegment(Layered[L]):
 
     ``rules`` are the edge's own, with the profile's after them in the effective
     view. ``defaults`` belong to the profile layer. ``cos_mapping`` is local when
-    the edge stores it with ``override`` true; the composer takes a stored object
-    whatever its flag. ``web_proxy`` is not converted yet.
+    the edge stores it, whatever its ``override``. ``web_proxy`` is not converted yet.
     """
 
     segment: SegmentMetadata
@@ -93,7 +92,7 @@ class QosSegment(Layered[L]):
     ] = kind_default(MISSING)
     cos_mapping: Annotated[
         Inheritable[CosMapping],
-        Layering("inheritable", Flag("override", presence_wins=True)),
+        Layering("inheritable", Presence()),
         Default(factory=CosMapping),
     ] = Field(default=...)
     web_proxy: Unconverted[WebProxy | MISSING] = kind_default(MISSING)

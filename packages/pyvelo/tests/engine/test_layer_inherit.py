@@ -1149,7 +1149,7 @@ def test_inheriting_css_writes_its_flag_off_and_keeps_the_edges_sites(
 def test_a_css_stored_with_its_flag_off_reads_as_inheriting() -> None:
     stored = _css(CSS_SITE, override=False)
     field = schema_of(DeviceSegment).field("css")
-    assert not layers.runs_local(field, _segment(stored)["css"])
+    assert not layers.is_local(field, _segment(stored)["css"])
     edits, _ = _read(stored, {"segments": {"S0": {"css": None}}}, _css(override=False))
     assert edits == ()
 

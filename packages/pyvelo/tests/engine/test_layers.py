@@ -77,7 +77,6 @@ def _field(place: Place) -> Field:
 
 ENCODINGS = [
     pytest.param(FIREWALL, Presence, EDGE_FW, id="firewall-presence"),
-    pytest.param(QOS, Flag, EDGE_QOS, id="qos-flag"),
 ]
 
 
@@ -161,22 +160,13 @@ def test_a_localize_base_with_no_default_is_empty() -> None:
 
 
 def _cos_place() -> Place:
-    return _inheritable(QOS, Flag)
+    for place in _places(root_place(QOS), frozenset()):
+        if place.field is not None and place.field.wire == "cosMapping":
+            return place
+    raise LookupError("cosMapping")
 
 
-def test_a_flag_off_object_on_a_presence_wins_field_is_run_with_and_kept() -> None:
-    place = _cos_place()
-    field = _field(place)
-    stored: Json = {"lsInputType": "bandwidth", "override": False}
-    assert not is_local(field, stored)
-    assert runs_with(field, stored, {"lsInputType": "weight"}, EDGE_QOS) == {
-        "lsInputType": "bandwidth"
-    }
-    assert localize_base(place, stored, {"lsInputType": "weight"}, EDGE_QOS) == stored
-    assert inherit(field, stored, ABSENT) is ABSENT
-
-
-def test_make_local_turns_the_flag_on() -> None:
+def test_make_local_turns_the_marker_on() -> None:
     field = _field(_cos_place())
     assert make_local(field, {"lsInputType": "weight", "override": False}) == {
         "lsInputType": "weight",

@@ -153,7 +153,6 @@ class Presence:
 @dataclass(frozen=True, slots=True)
 class Flag:
     flag: str
-    presence_wins: bool = False
     inherit_as: Json | None = None
     absent_local: bool = False
     inherit_removes: bool = False

@@ -1078,7 +1078,7 @@ class Reader:
             and named is not None
             and layers.inherit_removes(named)
             and is_dict(held)
-            and not layers.runs_local(named, held)
+            and not layers.is_local(named, held)
         )
 
     def switch_view(self, within: _Within, stated: _Given) -> _SwitchView:
@@ -1746,7 +1746,7 @@ class Reader:
                 and _returns_kept(named, stmt)
             )
         ):
-            return self.returned(slot, stmt, pinned=pinned, whole=whole)
+            return self.returned(slot, stmt, pinned=pinned)
         if inherits and (whole or not layers.is_local(named, slot.old)):
             return self.taken_or_inherited(slot, stmt, pinned=pinned, whole=whole)
         new = self.plain(slot.here, stmt, slot.old, slot.profile)
@@ -1856,18 +1856,14 @@ class Reader:
             case _:
                 raise DocumentError(slot.here.path, "null_refused")
 
-    def base(self, slot: _Slot, *, whole: bool) -> Value:
-        return layers.localize_base(
-            slot.here, slot.old, slot.profile, self.scope, whole=whole
-        )
+    def base(self, slot: _Slot) -> Value:
+        return layers.localize_base(slot.here, slot.old, slot.profile, self.scope)
 
-    def returned(
-        self, slot: _Slot, stmt: Statement, *, pinned: bool, whole: bool
-    ) -> _Outcome:
+    def returned(self, slot: _Slot, stmt: Statement, *, pinned: bool) -> _Outcome:
         """Return the section to its profile, then read the body."""
         back = (
             layers.inherit(slot.named, slot.old, slot.profile)
-            if layers.runs_local(slot.named, slot.old)
+            if layers.is_local(slot.named, slot.old)
             else slot.old
         )
         body = cast("Statement", exactly(stmt, exact=False))
@@ -1887,7 +1883,6 @@ class Reader:
             there,
             body,
             pinned=pinned,
-            whole=whole,
             returning=returning,
         )
         if isinstance(outcome, _Keep) and back is not slot.old:
@@ -1907,10 +1902,9 @@ class Reader:
         stmt: Statement,
         *,
         pinned: bool,
-        whole: bool = False,
         returning: bool = False,
     ) -> _Outcome:
-        local = layers.runs_local(slot.named, slot.old)
+        local = layers.is_local(slot.named, slot.old)
         if (
             _blank(stmt)
             and not pinned
@@ -1922,11 +1916,11 @@ class Reader:
         states_false = key is not None and _states_false(slot.named, stmt, key)
         if not pinned and not local and states_false and self.restates(slot, stmt):
             return _KEEP
-        base = self.base(slot, whole=whole) if _is_mapping(stmt) else ABSENT
+        base = self.base(slot) if _is_mapping(stmt) else ABSENT
         new = self.plain(slot.here, stmt, base, slot.profile)
         if not pinned and not _takes_over(slot.named, stmt):
             if (
-                key is None or states_false or layers.runs_local(slot.named, slot.old)
+                key is None or states_false or layers.is_local(slot.named, slot.old)
             ) and self.runs_as(slot, new):
                 if key is not None and not local and not returning and is_dict(new):
                     return {**new, key: False}
@@ -1966,15 +1960,15 @@ class Reader:
         self, slot: _Slot, stmt: Statement, *, pinned: bool, whole: bool
     ) -> _Outcome:
         """An edit of an inheriting section; a partial take-over needs the profile."""
-        outcome = self.inherited(slot, stmt, pinned=pinned, whole=whole)
+        outcome = self.inherited(slot, stmt, pinned=pinned)
         if (
             not whole
             and isinstance(self.ctx.profile, Absent)
             and not layers.copies_default(slot.named)
             and _is_mapping(stmt)
             and not isinstance(outcome, _Keep | Absent)
-            and layers.runs_local(slot.named, outcome)
-            and not layers.runs_local(slot.named, slot.old)
+            and layers.is_local(slot.named, outcome)
+            and not layers.is_local(slot.named, slot.old)
         ):
             raise DocumentError(
                 slot.here.path, "profile_needed", {"why": PROFILE_NEEDED_TO_OVERRIDE}
@@ -3413,7 +3407,7 @@ def _removed_by_flag_off(
     _refuse_flag_off_beside_values(slot.here, named, stmt)
     if not _flag_off_alone(named, stmt):
         return None
-    if layers.runs_local(named, slot.old):
+    if layers.is_local(named, slot.old):
         return layers.inherit(named, slot.old, slot.profile)
     if isinstance(slot.old, Absent):
         return ABSENT if pinned else _KEEP

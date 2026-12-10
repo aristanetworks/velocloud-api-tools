@@ -31,6 +31,7 @@ from pyvelo.engine.json import (
 )
 from pyvelo.engine.layers import (
     counterpart,
+    flag_key,
     group_copy,
     group_of,
     inherit,
@@ -43,7 +44,7 @@ from pyvelo.engine.layers import (
     profile_counterpart,
     refused_at,
     runs_as,
-    runs_local,
+    without_markers,
 )
 from pyvelo.engine.normalize import strip_owned
 from pyvelo.engine.pairing import (
@@ -222,6 +223,13 @@ def _same(a: Value, b: Value) -> bool:
     if isinstance(a, Absent) or isinstance(b, Absent):
         return isinstance(a, Absent) and isinstance(b, Absent)
     return same_json(a, b)
+
+
+def _marked(field: Field, held: Value) -> Value:
+    """A local copy held by presence, its markers on as an edge change writes them."""
+    if flag_key(field) is not None or not isinstance(field.node, Object):
+        return ABSENT
+    return make_local(field, held) if is_dict(held) else ABSENT
 
 
 def _no_pin(path: Path) -> DocumentError:
@@ -735,7 +743,8 @@ class _Unit:
             return False
         key = key_of(list_place, item, scope)
         step = AtStep(index) if key is None else ItemStep(key)
-        body = strip_owned(item_place(list_place, step), item, scope)
+        here = item_place(list_place, step)
+        body = without_markers(here, strip_owned(here, item, scope))
         new, held = self.whole(list_place, step, body, anchor.profile())
         self.change(at, Replace(Path(prefix), item, new))
         placed = cast("list[Json]", self.json_at(Path(prefix[:-1])))[index]
@@ -906,19 +915,18 @@ class _Unit:
         self.intent(at)
         group, mine, members = self.members(at)
         local = is_local(mine.field, mine.old)
-        new = ABSENT if local else self.localized(mine, group)
+        new = _marked(mine.field, mine.old) if local else self.localized(mine, group)
         changes = self.group_local(group, mine, members, new)
         self.owned_changes(changes, pinned=True)
         self.pin([*(slot for slot, _ in changes), mine])
 
     def inherit(self, at: At) -> None:
         self.intent(at)
-        group, _, members = self.members(at)
-        local = is_local if group is not None else runs_local
+        _, _, members = self.members(at)
         changes: list[tuple[_Owned, Value]] = [
             (m, inherit(m.field, m.old, m.profile))
             for m in members
-            if local(m.field, m.old)
+            if is_local(m.field, m.old)
         ]
         self.owned_changes(changes, pinned=False)
         gone = {m.at.place.path for m in members}

@@ -11,6 +11,7 @@ from pyvelo.client.models.configuration.device_settings.segment import (
     DeviceSegment,
     SegmentBgp,
 )
+from pyvelo.client.models.configuration.qos.segment import QosSegment
 from pyvelo.engine.diff import Add, Edit, Set, apply
 from pyvelo.engine.document import (
     Context,
@@ -22,12 +23,13 @@ from pyvelo.engine.document import (
     turn_on_flags,
 )
 from pyvelo.engine.json import ABSENT, Json, Value, copy_json, is_dict
-from pyvelo.engine.layers import flag_fields, writable
+from pyvelo.engine.layers import flag_fields, is_local, runs_with, writable
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import (
     FLAG_CONTRADICTS,
     FLAG_OFF_BESIDE_VALUES,
+    MARKER_STATED,
     NOTHING_TO_INHERIT,
     PROFILE_NEEDED,
     PROFILE_NEEDED_TO_OVERRIDE,
@@ -47,6 +49,7 @@ from pyvelo.engine.stated import stated
 EDGE_DS = Scope(layer="edge", module="deviceSettings")
 PROFILE_DS = Scope(layer="profile", module="deviceSettings")
 DS = schema_of(DeviceSettingsData)
+QOS = schema_of(QosData)
 
 
 def routed_interface_fields() -> tuple[Object, str, Field]:
@@ -139,8 +142,26 @@ def _in_network(
     return stored, ("lan", "networks", "v1", *keys), change, where
 
 
+def _cos_mapping(layer: _Layer) -> _Marker:
+    descriptor = {"segmentId": 0, "name": "S0", "type": "REGULAR"}
+    held = ui_bases.ui_segment_entry("QOS", descriptor)["cosMapping"]
+    entry = ui_bases.ui_segment_entry("QOS", descriptor, layer=layer)
+    entry["cosMapping"] = {**held, "override": False}
+    stored: Json = ui_bases.ui_module("QOS", [entry], layer=layer)
+    keys = ("segments", "S0", "cosMapping")
+    return stored, keys, {"ls_input_type": "bandwidth"}, ("segments", 0, "cosMapping")
+
+
+_COS: Final = "QOS segments.cosMapping"
+
+
+def _module(marker: str) -> tuple[Object, str]:
+    return (QOS, "QOS") if marker == _COS else (DS, "deviceSettings")
+
+
 def _markers(layer: _Layer) -> dict[str, _Marker]:
     return {
+        _COS: _cos_mapping(layer),
         "ntp": (
             _ds(layer, ntp={"enabled": False, "override": False}),
             ("ntp",),
@@ -232,18 +253,25 @@ PROFILE_MARKERS: Final = _markers("profile")
 
 
 def _read_and_apply(
-    stored: Json, doc: Json, scope: Scope = EDGE_DS, profile: Json | None = None
+    stored: Json,
+    doc: Json,
+    scope: Scope = EDGE_DS,
+    profile: Json | None = None,
+    root: Object = DS,
 ) -> tuple[tuple[Edit, ...], Json]:
     ctx = Context(scope) if profile is None else Context(scope, profile=profile)
-    reading = read_document(DS, doc, stored, ctx=ctx)
-    edits = plan_edits(DS, stored, reading, scope)
-    return edits, apply(DS, edits, stored, scope)
+    reading = read_document(root, doc, stored, ctx=ctx)
+    edits = plan_edits(root, stored, reading, scope)
+    return edits, apply(root, edits, stored, scope)
 
 
 @pytest.mark.parametrize("marker", MARKERS)
 def test_an_edge_change_sets_the_marker(marker: str) -> None:
     stored, keys, change, where = MARKERS[marker]
-    edits, saved = _read_and_apply(stored, _nest(keys, change))
+    root, module = _module(marker)
+    edits, saved = _read_and_apply(
+        stored, _nest(keys, change), Scope("edge", module), root=root
+    )
     assert [e.path.steps[-1] for e in _flag_sets(edits)] != []
     held = _held(saved, where)
     assert is_dict(held)
@@ -256,7 +284,10 @@ def test_an_edge_document_restating_the_object_leaves_the_marker(marker: str) ->
     held = _held(stored, where)
     assert is_dict(held)
     same = {k: v for k, v in held.items() if k != "override" and k not in change}
-    edits, _ = _read_and_apply(stored, _nest(keys, same))
+    root, module = _module(marker)
+    edits, _ = _read_and_apply(
+        stored, _nest(keys, same), Scope("edge", module), root=root
+    )
     assert _flag_sets(edits) == []
 
 
@@ -264,10 +295,11 @@ def test_an_edge_document_restating_the_object_leaves_the_marker(marker: str) ->
 @pytest.mark.parametrize("marker", MARKERS)
 def test_a_stated_marker_is_refused(marker: str, layer: Layer) -> None:
     stored, keys, change, _ = _markers(layer)[marker]
-    scope = Scope(layer=layer, module="deviceSettings")
+    root, module = _module(marker)
+    scope = Scope(layer=layer, module=module)
     doc = _nest(keys, {**change, "override": True})
     with pytest.raises(DocumentError) as raised:
-        read_document(DS, doc, stored, ctx=Context(scope))
+        read_document(root, doc, stored, ctx=Context(scope))
     assert raised.value.rule == "marker_stated"
     assert raised.value.path.steps[-1] == FieldStep("override")
 
@@ -277,6 +309,27 @@ def test_a_profile_change_sets_no_marker() -> None:
     edits, _ = _read_and_apply(stored, _nest(keys, change), PROFILE_DS)
     assert edits != ()
     assert _flag_sets(edits) == []
+
+
+@pytest.mark.parametrize("held", [True, False], ids=["stored", "absent"])
+def test_a_profile_cos_mapping_write_holds_no_override(*, held: bool) -> None:
+    stored, keys, change, where = PROFILE_MARKERS[_COS]
+    segment = _held(stored, where[:-1])
+    assert is_dict(segment)
+    if held:
+        cos = segment["cosMapping"]
+        assert is_dict(cos)
+        del cos["override"]
+    else:
+        del segment["cosMapping"]
+    scope = Scope("profile", "QOS")
+    edits, saved = _read_and_apply(stored, _nest(keys, change), scope, root=QOS)
+    assert edits != ()
+    assert _flag_sets(edits) == []
+    written = _held(saved, where)
+    assert is_dict(written)
+    assert written["lsInputType"] == "bandwidth"
+    assert "override" not in written
 
 
 def test_a_change_to_a_kept_network_path_leaves_its_marker() -> None:
@@ -723,30 +776,34 @@ EDGE_QOS = Scope("edge", "QOS")
 COS_AT = Path((FieldStep("segments"), ItemStep(""), FieldStep("cosMapping")))
 
 
-def test_a_stated_false_flag_an_edge_value_turns_on_is_refused() -> None:
-    root = schema_of(QosData)
+@pytest.mark.parametrize(
+    "stated",
+    [{"ls_input_type": "bandwidth", "override": False}, {"override": False}],
+)
+def test_a_stated_false_cos_mapping_override_is_refused(stated: Json) -> None:
     stored = qos_edge({"lsInputType": "weight", "override": False})
-    document: Json = {
-        "segments": [
-            {
-                "segment": {"name": ""},
-                "cos_mapping": {"ls_input_type": "bandwidth", "override": False},
-            }
-        ]
-    }
+    document: Json = {"segments": [{"segment": {"name": ""}, "cos_mapping": stated}]}
     with pytest.raises(DocumentError) as raised:
-        read_document(root, document, stored, ctx=Context(EDGE_QOS))
+        read_document(QOS, document, stored, ctx=Context(EDGE_QOS))
     at = COS_AT.child(FieldStep("override"))
-    assert (raised.value.rule, raised.value.path) == ("flag_contradicts", at)
-    assert raised.value.data == {"why": FLAG_CONTRADICTS}
+    assert (raised.value.rule, raised.value.path) == ("marker_stated", at)
+    assert raised.value.data == {"why": MARKER_STATED}
 
 
-def test_a_stated_false_flag_the_reading_leaves_false_is_no_change() -> None:
-    root = schema_of(QosData)
-    stored = qos_edge({"lsInputType": "weight", "override": False})
-    document: Json = {"segments": {"": {"cos_mapping": {"override": False}}}}
-    reading = read_document(root, document, stored, ctx=Context(EDGE_QOS))
-    assert plan_edits(root, stored, reading, EDGE_QOS) == ()
+def test_a_stored_cos_mapping_flag_off_reads_as_the_edge_copy() -> None:
+    held: Json = {"lsInputType": "bandwidth", "override": False}
+    stored = qos_edge(held)
+    cos = schema_of(QosSegment).field("cos_mapping")
+    assert is_local(cos, held)
+    profile: Json = {"lsInputType": "weight"}
+    assert runs_with(cos, held, profile, EDGE_QOS) == held
+    exported = named(QOS, stored, EDGE_QOS)
+    assert exported == {
+        "_form": "complete",
+        "segments": [
+            {"segment": {"name": ""}, "cos_mapping": {"ls_input_type": "bandwidth"}}
+        ],
+    }
 
 
 def test_the_export_states_no_flag() -> None:
@@ -761,7 +818,7 @@ def test_the_export_states_no_flag() -> None:
 
 
 def test_an_edited_export_converges_after_one_apply() -> None:
-    root = schema_of(QosData)
+    root = QOS
     stored = qos_edge({"lsInputType": "weight", "override": False})
     document = named(root, stored, EDGE_QOS)
     assert document == {
@@ -782,7 +839,7 @@ def test_an_edited_export_converges_after_one_apply() -> None:
 
 
 def test_null_inherits_an_edge_object_that_runs_by_its_presence() -> None:
-    root = schema_of(QosData)
+    root = QOS
     stored = qos_edge({"lsInputType": "weight", "override": False})
     document: Json = {"segments": {'""': {"cos_mapping": None}}}
     value = read_document(root, document, stored, ctx=Context(EDGE_QOS)).value
@@ -835,8 +892,8 @@ def _exported_at(exported: Json, where: tuple[str | int, ...], node: Node = DS) 
     return exported
 
 
-def _writable_at(where: tuple[str | int, ...], layer: Layer) -> bool:
-    node: Node = DS
+def _writable_at(where: tuple[str | int, ...], layer: Layer, root: Node = DS) -> bool:
+    node: Node = root
     for step in where:
         if isinstance(step, int):
             (listed,) = [v for v in node_variants(node) if isinstance(v, List)]
@@ -849,19 +906,22 @@ def _writable_at(where: tuple[str | int, ...], layer: Layer) -> bool:
     return True
 
 
-def _states(exported: Json, where: tuple[str | int, ...]) -> bool:
+def _states(exported: Json, where: tuple[str | int, ...], root: Node = DS) -> bool:
     try:
-        _ = _exported_at(exported, where)
+        _ = _exported_at(exported, where, root)
     except KeyError:
         return False
     return True
 
 
 def _changed_at(
-    stored: Json, where: tuple[str | int, ...], change: dict[str, Json]
+    stored: Json,
+    where: tuple[str | int, ...],
+    change: dict[str, Json],
+    root: Node = DS,
 ) -> Json:
     changed = copy_json(stored)
-    held, node = changed, DS
+    held, node = changed, root
     for step in where:
         if isinstance(step, int):
             assert isinstance(held, list)
@@ -882,15 +942,16 @@ def _changed_at(
 @pytest.mark.parametrize("marker", MARKERS)
 def test_an_export_holds_no_marker(marker: str, layer: Layer) -> None:
     held, _, change, where = _markers(layer)[marker]
-    scope = Scope(layer=layer, module="deviceSettings")
+    root, module = _module(marker)
+    scope = Scope(layer=layer, module=module)
     stating = [
         exported
-        for stored in (held, _changed_at(held, where, change))
-        if _states(exported := named(DS, stored, scope), where)
+        for stored in (held, _changed_at(held, where, change, root))
+        if _states(exported := named(root, stored, scope), where, root)
     ]
-    assert stating or not _writable_at(where, layer)
+    assert stating or not _writable_at(where, layer, root)
     for exported in stating:
-        found = _exported_at(exported, where)
+        found = _exported_at(exported, where, root)
         assert is_dict(found)
         assert "override" not in found
 
@@ -927,9 +988,11 @@ def test_a_profile_export_holds_the_selector(selector: str) -> None:
 @pytest.mark.parametrize("marker", MARKERS)
 def test_a_profile_export_read_back_plans_nothing(marker: str) -> None:
     stored, _, _, _ = PROFILE_MARKERS[marker]
-    exported = named(DS, stored, PROFILE_DS)
-    reading = read_document(DS, exported, stored, ctx=Context(PROFILE_DS))
-    assert plan_edits(DS, stored, reading, PROFILE_DS) == ()
+    root, module = _module(marker)
+    scope = Scope("profile", module)
+    exported = named(root, stored, scope)
+    reading = read_document(root, exported, stored, ctx=Context(scope))
+    assert plan_edits(root, stored, reading, scope) == ()
 
 
 @pytest.mark.parametrize("selector", SELECTORS)
@@ -943,12 +1006,14 @@ def test_a_profile_export_of_a_selector_read_back_plans_nothing(selector: str) -
 @pytest.mark.parametrize("marker", MARKERS)
 def test_the_places_of_a_change_include_its_marker(marker: str) -> None:
     stored, keys, change, _ = MARKERS[marker]
+    root, module = _module(marker)
+    scope = Scope("edge", module)
     doc = _nest(keys, change)
-    reading = read_document(DS, doc, stored, ctx=Context(EDGE_DS))
-    edits = plan_edits(DS, stored, reading, EDGE_DS)
+    reading = read_document(root, doc, stored, ctx=Context(scope))
+    edits = plan_edits(root, stored, reading, scope)
     flags = _flag_sets(edits)
     assert flags != []
-    found = stated(DS, doc, stored, EDGE_DS)
+    found = stated(root, doc, stored, scope)
     assert all(found.holds(flag) for flag in flags)
 
 

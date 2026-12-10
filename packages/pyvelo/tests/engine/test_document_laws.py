@@ -231,7 +231,7 @@ def _inheriting_selectors(root: Object, s: Json, scope: Scope) -> list[Path]:
             place.field is not None
             and layers.flag_key(place.field) is not None
             and layers.inherits_here(place.field, scope)
-            and not layers.runs_local(place.field, value)
+            and not layers.is_local(place.field, value)
         ):
             found.append(place.path)
         elif isinstance(node, Object) and layers.inherits_item(node, value):
@@ -1092,7 +1092,7 @@ def _orphan(place: Place, value: Json, profile: Value, scope: Scope) -> bool:
         and layers.inherits_here(named, scope)
         and layers.flag_key(named) is not None
     ):
-        return not layers.runs_local(named, value)
+        return not layers.is_local(named, value)
     chosen = variant(place, value)
     return (
         isinstance(place.path.steps[-1], ItemStep)
