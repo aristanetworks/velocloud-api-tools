@@ -1,0 +1,62 @@
+{
+ "method": "metrics/getEdgeDeviceMetrics",
+ "params": {
+  "edgeId": 101,
+  "interval": {
+   "start": 1796277600000,
+   "end": 1796882400000
+  },
+  "limit": 1
+ },
+ "result": [
+  {
+   "bytesRx": 123198112,
+   "bytesTx": 121385676,
+   "totalBytes": 244583788,
+   "packetsRx": 1435982,
+   "packetsTx": 1437082,
+   "totalPackets": 2873064,
+   "flowCount": 0,
+   "sourceIp": "0.0.0.0",
+   "name": "0.0.0.0",
+   "info": {
+    "created": "2026-12-10 06:09:17",
+    "lastContact": "2026-12-10 06:09:17",
+    "modified": "2026-12-10 06:09:17",
+    "edgeLogicalId": "e0000001-0001-4000-8000-000000000001",
+    "enterpriseLogicalId": "e0000002-0002-4000-8000-000000000002",
+    "hostName": "host-01.example.com",
+    "ipAddress": "0.0.0.0",
+    "macAddress": "00:00:00:00:00:00",
+    "segmentId": 0,
+    "os": 0,
+    "osName": "",
+    "osVersion": "",
+    "deviceType": "",
+    "deviceModel": "",
+    "logicalId": "e0000003-0003-4000-8000-000000000003",
+    "edgeId": 101,
+    "enterpriseId": 1
+   },
+   "edgeInfo": {
+    "created": "2026-12-10 06:09:17",
+    "lastContact": "2026-12-10 06:09:17",
+    "modified": "2026-12-10 06:09:17",
+    "edgeLogicalId": "e0000001-0001-4000-8000-000000000001",
+    "enterpriseLogicalId": "e0000002-0002-4000-8000-000000000002",
+    "hostName": "host-01.example.com",
+    "ipAddress": "0.0.0.0",
+    "macAddress": "00:00:00:00:00:00",
+    "segmentId": 0,
+    "os": 0,
+    "osName": "",
+    "osVersion": "",
+    "deviceType": "",
+    "deviceModel": "",
+    "logicalId": "e0000003-0003-4000-8000-000000000003",
+    "edgeId": 101,
+    "enterpriseId": 1
+   }
+  }
+ ]
+}

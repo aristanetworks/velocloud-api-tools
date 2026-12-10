@@ -8,8 +8,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Protocol
 
-from pydantic import RootModel, ValidationError
+from pydantic import MISSING, RootModel, ValidationError
 
+from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.client.operations._tagging import EVENTS, PM_HEALTH, PM_QOE, domain_tag
 from pyvelo.client.schemas.link_quality import (
     GetLinkQualityEvents,
@@ -20,6 +21,7 @@ from pyvelo.client.schemas.metrics import (
     GetAggregateEdgeLinkMetrics,
 )
 from pyvelo.client.schemas.monitoring import (
+    DegradationDetailItem,
     EnterpriseGatewayRouteTableConfigResult,
     GetAggregateEnterpriseEvents,
     GetAggregateEnterpriseEventsResult,
@@ -69,6 +71,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from pyvelo.client._client_protocol import VcoClientBaseProtocol
+    from pyvelo.client.paged import Paged
 
 
 class MonitoringMixin(Protocol):
@@ -473,9 +476,9 @@ class MonitoringMixin(Protocol):
         )
 
     @domain_tag(PM_HEALTH)
-    async def get_wss_location_creation_status(
+    def get_wss_location_creation_status(
         self: VcoClientBaseProtocol, request: GetWssLocationCreationStatus
-    ) -> Sequence[dict[str, Any]]:
+    ) -> Paged[dict[str, Any]]:
         """Get the WSS (Web Security Service) location creation status.
 
         Retrieves the status of location provisioning for cloud-based Web Security
@@ -492,13 +495,11 @@ class MonitoringMixin(Protocol):
             WSS location creation status records for each site/Edge, including
             provisioning state (created/pending/error) and any error details.
         """
-        result = await self.portal_paginated_list(
+        return self.paged(
             "monitoring/getWssLocationCreationStatus",
             request,
             RootModel[dict[str, Any]],
-        )
-
-        return [item.root for item in result]
+        ).map(lambda item: item.root)
 
     @domain_tag(PM_QOE)
     async def get_aggregate_edge_link_metrics(
@@ -608,25 +609,44 @@ class MonitoringMixin(Protocol):
         )
 
     @domain_tag(PM_QOE)
-    async def get_link_degradation_details(
+    def get_link_degradation_details(
         self: VcoClientBaseProtocol, request: GetLinkDegradationDetails
-    ) -> GetLinkDegradationDetailsResult:
+    ) -> Paged[DegradationDetailItem]:
         """Retrieve per-link degradation details with uptime, QoE, and flap counts.
 
         Returns per-link detail including uptime percentage, current state,
         before/after SD-WAN degradation, QoE metrics (loss, jitter, latency),
-        and emitted flap count.  Supports filtering, sorting, and encrypted-token
-        pagination via ``next_page_link`` / ``prev_page_link``. When ``count`` is
-        true, the result contains only ``total_count``.
-
-        Returns:
-            Paginated degradation detail items with metadata
+        and emitted flap count. Supports filtering, sorting and forward paging
+        from ``next_page_link``; a ``count`` request goes through
+        ``count_link_degradation_details``.
         """
-        return await self.portal(
+        if request.count is not MISSING:
+            raise ValueError(
+                "count is not a paged read; use count_link_degradation_details"
+            )
+        if request.prev_page_link is not MISSING:
+            raise ValueError(
+                "prev_page_link is not read by a paged read, which pages forward"
+            )
+        return self.paged(
+            "monitoring/getLinkDegradationDetails", request, DegradationDetailItem
+        )
+
+    @domain_tag(PM_QOE)
+    async def count_link_degradation_details(
+        self: VcoClientBaseProtocol, request: GetLinkDegradationDetails
+    ) -> int:
+        """The number of links ``get_link_degradation_details`` would read."""
+        result = await self.portal(
             "monitoring/getLinkDegradationDetails",
-            request,
+            request.model_copy(update={"count": True}),
             GetLinkDegradationDetailsResult,
         )
+        if result.total_count is MISSING or result.total_count is None:
+            raise VcoOperationError(
+                "monitoring/getLinkDegradationDetails", "the result has no totalCount"
+            )
+        return result.total_count
 
     # --- linkQualityEvent/ endpoints ---
 

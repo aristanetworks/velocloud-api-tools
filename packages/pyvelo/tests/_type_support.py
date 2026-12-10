@@ -6,6 +6,9 @@ import json
 from typing import TYPE_CHECKING, Protocol, cast
 
 from pydantic import MISSING, BaseModel
+from pyvelo.client.paged import Paged
+from pyvelo.client.schemas.enterprise import EnterpriseEdgeLink, GetEnterpriseEdgesItem
+from pyvelo.core import PaginatedResult, PaginationMetadata
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
@@ -13,7 +16,8 @@ if TYPE_CHECKING:
     import httpx2
     from pyvelo.client import VcoClient
     from pyvelo.client.protocol import VcoClientProtocol
-    from pyvelo.config.resolvers.segment import SegmentResolver
+    from pyvelo.core import PaginatedVcoModel
+    from pyvelo.resolvers.segment import SegmentResolver
 
 type JsonScalar = None | bool | int | float | str
 type JsonValue = JsonScalar | list[JsonValue] | dict[str, JsonValue]
@@ -37,6 +41,7 @@ class MockVcoClientFactory(Protocol):
         max_retries: int = 5,
         max_concurrent_requests: int | None = None,
         max_requests_per_window: int | None = None,
+        read_only: bool = False,
     ) -> Awaitable[VcoClient]: ...
 
 
@@ -61,6 +66,7 @@ class MockPaginatedClient[RequestT: BaseModel, ItemT: BaseModel]:
         self.pages: list[list[ItemT]] = pages
         self.on_page: Callable[[int], None] | None = on_page
         self.captured_requests: list[RequestT] = []
+        self.closed_early: bool = False
 
     @property
     def protocol(self) -> VcoClientProtocol:
@@ -68,12 +74,45 @@ class MockPaginatedClient[RequestT: BaseModel, ItemT: BaseModel]:
 
     async def portal_paginated(
         self, _method: str, request: RequestT, _item_type: type[ItemT]
-    ) -> AsyncGenerator[list[ItemT]]:
+    ) -> AsyncGenerator[PaginatedResult[ItemT]]:
         self.captured_requests.append(request)
-        for index, page in enumerate(self.pages):
-            if self.on_page is not None:
-                self.on_page(index)
-            yield page
+        last = len(self.pages) - 1
+        try:
+            for index, page in enumerate(self.pages):
+                if self.on_page is not None:
+                    self.on_page(index)
+                more = index != last
+                meta = PaginationMetadata(
+                    more=more, next_page_link=f"p{index}" if more else None
+                )
+                yield PaginatedResult[ItemT].model_construct(metadata=meta, data=page)
+        except GeneratorExit:
+            self.closed_early = True
+            raise
+
+    def _paged(self, method: str, request: RequestT) -> Paged[ItemT]:
+        rows = [row for page in self.pages for row in page]
+        item_type = type(rows[0]) if rows else cast("type[ItemT]", BaseModel)
+        return Paged(
+            lambda r: self.portal_paginated(method, cast("RequestT", r), item_type),
+            cast("PaginatedVcoModel", request),
+        )
+
+    def get_enterprise_events(self, request: RequestT) -> Paged[ItemT]:
+        return self._paged("event/getEnterpriseEventsList", request)
+
+    def get_enterprise_edges(self, request: RequestT) -> Paged[ItemT]:
+        return self._paged("enterprise/getEnterpriseEdges", request)
+
+    def get_enterprise_edge_links(self, request: RequestT) -> Paged[EnterpriseEdgeLink]:
+        edges = cast(
+            "Paged[GetEnterpriseEdgesItem]",
+            self._paged("enterprise/getEnterpriseEdges", request),
+        )
+        return edges.flat_map(EnterpriseEdgeLink.of_edge)
+
+    def get_link_degradation_details(self, request: RequestT) -> Paged[ItemT]:
+        return self._paged("monitoring/getLinkDegradationDetails", request)
 
 
 class MockListClient[RequestT: BaseModel, ItemT: BaseModel]:

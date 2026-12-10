@@ -19,11 +19,11 @@ from pyvelo.client.schemas.enterprise import (
     GetEnterpriseServices,
     NetworkSegment,
 )
-from pyvelo.config.resolver import ResolverContext
-from pyvelo.config.resolvers.hub import HubResolver
-from pyvelo.config.resolvers.network_service import NetworkServiceResolver
-from pyvelo.config.resolvers.segment import SegmentResolver
 from pyvelo.core.identity import HubIdentity, NetworkServiceIdentity
+from pyvelo.resolvers.base import ResolverContext
+from pyvelo.resolvers.hub import HubResolver
+from pyvelo.resolvers.network_service import NetworkServiceResolver
+from pyvelo.resolvers.segment import SegmentResolver
 
 
 def make_jsonrpc_response(
@@ -281,6 +281,7 @@ def mock_vco_client_factory() -> Callable[..., Any]:
         max_retries: int = 5,
         max_concurrent_requests: int | None = None,
         max_requests_per_window: int | None = None,
+        read_only: bool = False,
     ) -> VcoClient:
         return VcoClient(
             "test.velocloud.net",
@@ -289,6 +290,7 @@ def mock_vco_client_factory() -> Callable[..., Any]:
             max_concurrent_requests=max_concurrent_requests,
             max_requests_per_window=max_requests_per_window,
             transport=make_transport(handler),
+            read_only=read_only,
         )
 
     return _factory

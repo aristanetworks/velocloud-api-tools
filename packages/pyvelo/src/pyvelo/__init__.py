@@ -9,7 +9,7 @@ The canonical entry points are re-exported here for convenience:
 - The resolver framework (:class:`Resolver`, :class:`BaseResolver`,
   :class:`ResolverRegistry`, :class:`ResolverContext`,
   :class:`ResolutionError`) and concrete resolvers under
-  :mod:`pyvelo.config.resolvers` for translating object names to IDs.
+  :mod:`pyvelo.resolvers` for translating object names to IDs.
 
 The configuration pipeline and its state (:class:`ConfigPipeline`,
 :class:`ConfigState`) are in :mod:`pyvelo.config`.
@@ -29,6 +29,7 @@ from pyvelo.client import (
     VcoHttpError,
     VcoOperationError,
     VcoRateLimitError,
+    VcoReadOnlyError,
     VcoWebSocketConnectionError,
     VcoWebSocketDisconnectedError,
     VcoWebSocketError,
@@ -37,29 +38,29 @@ from pyvelo.client import (
     VersionRequiredError,
     get_vco_credentials,
 )
-from pyvelo.config.resolver import (
+from pyvelo.core import VcoModel
+from pyvelo.resolvers.address_group import AddressGroupResolver
+from pyvelo.resolvers.application import ApplicationResolver
+from pyvelo.resolvers.base import (
     BaseResolver,
     ResolutionError,
     Resolver,
     ResolverContext,
     ResolverRegistry,
 )
-from pyvelo.config.resolvers.address_group import AddressGroupResolver
-from pyvelo.config.resolvers.application import ApplicationResolver
-from pyvelo.config.resolvers.edge import EdgeResolver
-from pyvelo.config.resolvers.license import LicenseResolver
-from pyvelo.config.resolvers.link import LinkResolver
-from pyvelo.config.resolvers.profile import ProfileResolver
-from pyvelo.config.resolvers.security_object import (
+from pyvelo.resolvers.edge import EdgeResolver
+from pyvelo.resolvers.license import LicenseResolver
+from pyvelo.resolvers.link import LinkResolver
+from pyvelo.resolvers.profile import ProfileResolver
+from pyvelo.resolvers.security_object import (
     IdpsResolver,
     MaliciousIpFilteringResolver,
     SecurityServiceGroupResolver,
     UrlCategoryFilteringResolver,
     UrlReputationFilteringResolver,
 )
-from pyvelo.config.resolvers.segment import SegmentResolver
-from pyvelo.config.resolvers.service_group import ServiceGroupResolver
-from pyvelo.core import VcoModel
+from pyvelo.resolvers.segment import SegmentResolver
+from pyvelo.resolvers.service_group import ServiceGroupResolver
 
 __all__ = [
     # Concrete resolvers
@@ -98,6 +99,7 @@ __all__ = [
     "VcoModel",
     "VcoOperationError",
     "VcoRateLimitError",
+    "VcoReadOnlyError",
     "VcoWebSocketConnectionError",
     "VcoWebSocketDisconnectedError",
     "VcoWebSocketError",

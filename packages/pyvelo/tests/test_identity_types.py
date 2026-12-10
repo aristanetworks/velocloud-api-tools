@@ -268,3 +268,24 @@ def test_a_key_without_an_identity_type_is_refused() -> None:
         @dataclass(frozen=True)
         class Bare(IdentityKey):  # pyright: ignore[reportMissingTypeArgument]
             value: int
+
+
+@pytest.mark.parametrize(
+    ("display_name", "name", "logical_id", "expected"),
+    [
+        ("Primary", "GE1", None, "Primary"),
+        ("", "GE1", None, "GE1"),
+        ("Disp", None, "lid-1", "Disp"),
+        (None, None, "lid-1", "lid-1"),
+        ("", "", "lid-1", "lid-1"),
+        (None, None, None, None),
+        ("", "", "", None),
+    ],
+)
+def test_link_name_is_the_display_name_else_the_name_else_the_logical_id(
+    display_name: str | None,
+    name: str | None,
+    logical_id: str | None,
+    expected: str | None,
+) -> None:
+    assert identity.link_name(display_name, name, logical_id) == expected

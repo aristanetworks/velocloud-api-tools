@@ -181,5 +181,5 @@ async def test_paginated_list_rejects_missing_continuation_cursor(
 
     client = await mock_vco_client(handle)
     with pytest.raises(VcoOperationError, match="omitted its continuation cursor"):
-        _ = await client.portal_paginated_list("test/list", Request(), Item)
+        _ = await client.paged("test/list", Request(), Item)
     assert len(calls) == 1

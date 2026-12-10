@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 import difflib
+import functools
 import ipaddress
 from dataclasses import KW_ONLY, dataclass, field
 from enum import Enum, StrEnum
@@ -606,6 +607,22 @@ def _probe_accessor(
     if problem is None:
         return read[0]
     raise TypeError(_probe_refusal(identity_type, accessor, read, problem, words))
+
+
+def accessor_field(identity_type: type, accessor: object) -> str | None:
+    """The one field of *identity_type* that *accessor* reads and returns, else None."""
+    try:
+        return _cached_accessor_field(identity_type, accessor)
+    except TypeError:
+        return _accessor_field(identity_type, accessor)
+
+
+def _accessor_field(identity_type: type, accessor: object) -> str | None:
+    read, problem = _probe_problem(identity_type, accessor)
+    return read[0] if problem is None else None
+
+
+_cached_accessor_field = functools.lru_cache(maxsize=1024)(_accessor_field)
 
 
 def _probe_problem(

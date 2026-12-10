@@ -1,9 +1,9 @@
-from unittest.mock import AsyncMock
+from unittest.mock import MagicMock
 
 import httpx2
 import pytest
 from pydantic import ValidationError
-from pyvelo.client import VcoClient
+from pyvelo.client import Paged, VcoClient
 from pyvelo.client.enums.edge import GetEdgesWith, GetEnterpriseEdgeListWith
 from pyvelo.client.schemas.enterprise import (
     GetEnterpriseEdgeList,
@@ -75,7 +75,7 @@ class TestEnterpriseEdgeWithEnums:
 class TestGetEnterpriseEdgeListOperation:
     async def test_dispatches_to_edge_list_endpoint(self) -> None:
         client = VcoClient("test.velocloud.net", "test-token")
-        client.portal_paginated_list = AsyncMock(return_value=[])  # type: ignore[method-assign]
+        client.paged = MagicMock(return_value=Paged.from_pages([]))  # type: ignore[method-assign]
 
         request = GetEnterpriseEdgeList(
             enterprise_id=1,
@@ -85,7 +85,7 @@ class TestGetEnterpriseEdgeListOperation:
         result = await client.get_enterprise_edge_list(request)
 
         assert result == []
-        client.portal_paginated_list.assert_awaited_once_with(
+        client.paged.assert_called_once_with(
             "enterprise/getEnterpriseEdgeList",
             request,
             GetEnterpriseEdgeListItem,

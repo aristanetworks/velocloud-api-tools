@@ -8,24 +8,10 @@ from dataclasses import dataclass
 from typing import Any, ClassVar, assert_type, cast, override
 
 import pytest
+from pyvelo.client.paged import Paged
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdges, GetEnterpriseEdgesItem
-from pyvelo.config.resolver import (
-    BaseResolver,
-    Resolver,
-    ResolverContext,
-    ResolverRegistry,
-)
-from pyvelo.config.resolvers.address_group import AddressGroupResolver
-from pyvelo.config.resolvers.application import ApplicationResolver
-from pyvelo.config.resolvers.edge import EdgeResolver
-from pyvelo.config.resolvers.hub import HubResolver
-from pyvelo.config.resolvers.license import LicenseResolver
-from pyvelo.config.resolvers.link import LinkResolver
-from pyvelo.config.resolvers.network_service import NetworkServiceResolver
-from pyvelo.config.resolvers.profile import ProfileResolver
-from pyvelo.config.resolvers.segment import SegmentResolver
-from pyvelo.config.resolvers.service_group import ServiceGroupResolver
+from pyvelo.core.fields import accessor_field
 from pyvelo.core.identity import (
     EdgeId,
     EdgeIdentity,
@@ -33,6 +19,10 @@ from pyvelo.core.identity import (
     HubIdentity,
     HubName,
     IdentityKey,
+    LinkId,
+    LinkIdentity,
+    LinkLogicalId,
+    LookupRefusedError,
     NetworkServiceIdentity,
     ResolutionError,
     ResolverNotLoadedError,
@@ -40,6 +30,22 @@ from pyvelo.core.identity import (
     SegmentIdentity,
     SegmentName,
 )
+from pyvelo.resolvers.address_group import AddressGroupResolver
+from pyvelo.resolvers.application import ApplicationResolver
+from pyvelo.resolvers.base import (
+    BaseResolver,
+    Resolver,
+    ResolverContext,
+    ResolverRegistry,
+)
+from pyvelo.resolvers.edge import EdgeResolver
+from pyvelo.resolvers.hub import HubResolver
+from pyvelo.resolvers.license import LicenseResolver
+from pyvelo.resolvers.link import LinkResolver
+from pyvelo.resolvers.network_service import NetworkServiceResolver
+from pyvelo.resolvers.profile import ProfileResolver
+from pyvelo.resolvers.segment import SegmentResolver
+from pyvelo.resolvers.service_group import ServiceGroupResolver
 from pyvelo.testing import MockVcoClient, make_network_service_resolver
 
 from ._type_support import SegmentResolverFactory
@@ -695,8 +701,6 @@ def test_no_stock_resolver_overrides_load() -> None:
 
 
 class DupResolver(BaseResolver[FooIdentity]):
-    """Two identities share the name ``dup``; the base keeps one per name."""
-
     identity_type: type[FooIdentity] = FooIdentity
 
     def __init__(self) -> None:
@@ -927,3 +931,295 @@ def test_register_refuses_a_resolver_without_loaded_or_requires_load(
     assert "`requires_load: ClassVar[bool]`" in message
     assert "a read-only `loaded`" in message
     assert registry.resolver_for(BarIdentity) is None
+
+
+@dataclass(frozen=True)
+class TagIdentity:
+    name: str
+    logical_id: str
+
+
+class TagResolver(BaseResolver[TagIdentity]):
+    identity_type: type[TagIdentity] = TagIdentity
+
+    def __init__(self, tags: list[tuple[str, str]]) -> None:
+        super().__init__(_no_client())
+        self.tags: list[tuple[str, str]] = tags
+
+    @override
+    def lookup_key(self, key: IdentityKey[TagIdentity]) -> TagIdentity:
+        raise NotImplementedError
+
+    @override
+    async def _load(self, context: ResolverContext) -> None:
+        _ = context
+        self._clear()
+        for name, logical_id in self.tags:
+            self._register(name, TagIdentity(name, logical_id), logical_id=logical_id)
+
+    def by_logical_id(self, logical_id: str) -> TagIdentity:
+        return self._by_key("logical_id", logical_id)
+
+
+async def loaded_tags(tags: list[tuple[str, str]]) -> TagResolver:
+    resolver = TagResolver(tags)
+    await resolver.load(ResolverContext())
+    return resolver
+
+
+async def test_shared_name_is_ambiguous_and_ids_still_resolve() -> None:
+    resolver = await loaded_tags([("Comcast", "lid-1"), ("Comcast", "lid-2")])
+
+    with pytest.raises(ResolutionError) as shared:
+        _ = resolver.lookup("Comcast")
+
+    assert shared.value.candidates == ["lid-1", "lid-2"]
+    assert str(shared.value) == (
+        "2 tags are named 'Comcast' (lid-1, lid-2); give the logical ID of the "
+        "one you mean instead of its name."
+    )
+    assert resolver.by_logical_id("lid-1") == TagIdentity("Comcast", "lid-1")
+    assert resolver.by_logical_id("lid-2") == TagIdentity("Comcast", "lid-2")
+    assert list(resolver.identities()) == [
+        TagIdentity("Comcast", "lid-1"),
+        TagIdentity("Comcast", "lid-2"),
+    ]
+
+
+async def test_an_identity_registered_twice_is_not_ambiguous() -> None:
+    resolver = TagResolver([])
+    await resolver.load(ResolverContext())
+    tag = TagIdentity("Comcast", "lid-1")
+    resolver._register("Comcast", tag, logical_id="lid-1")  # pyright: ignore[reportPrivateUsage]
+    resolver._register("Comcast", tag, logical_id="lid-1")  # pyright: ignore[reportPrivateUsage]
+
+    assert resolver.lookup("Comcast") == tag
+    assert list(resolver.identities()) == [tag]
+
+
+async def test_case_variants() -> None:
+    both = await loaded_tags([("Hub-A", "lid-1"), ("hub-a", "lid-2")])
+
+    assert both.lookup("Hub-A") == TagIdentity("Hub-A", "lid-1")
+    assert both.lookup("hub-a") == TagIdentity("hub-a", "lid-2")
+    with pytest.raises(ResolutionError) as shared:
+        _ = both.lookup("HUB-A")
+    assert shared.value.candidates == ["lid-1", "lid-2"]
+
+    one = await loaded_tags([("Hub-A", "lid-1")])
+    assert one.lookup("HUB-A") == TagIdentity("Hub-A", "lid-1")
+
+
+async def test_case_insensitive_lookup_does_not_rebuild(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    resolver = await loaded_tags([(f"Name-{n}", f"lid-{n}") for n in range(2000)])
+
+    def refuse(*_: object) -> None:
+        raise AssertionError("resolve_name was called")
+
+    monkeypatch.setattr("pyvelo.resolvers.base.resolve_name", refuse)
+
+    for n in range(2000):
+        assert resolver.lookup(f"NAME-{n}").logical_id == f"lid-{n}"
+
+
+async def test_find_miss_reads_index() -> None:
+    resolver = await loaded_tags([("Comcast", "lid-1"), ("Comcast", "lid-2")])
+    registry = ResolverRegistry()
+    registry.register(resolver)
+
+    def refuse() -> list[TagIdentity]:
+        raise AssertionError("identities() was called")
+
+    resolver.identities = refuse  # pyright: ignore[reportAttributeAccessIssue]
+
+    assert registry.find(TagIdentity, "Verizon") is None
+    with pytest.raises(ResolutionError):
+        _ = registry.find(TagIdentity, "COMCAST")
+
+
+async def test_find_on_a_shared_name_is_ambiguous() -> None:
+    resolver = await loaded_tags([("Comcast", "lid-1"), ("Comcast", "lid-2")])
+    registry = ResolverRegistry()
+    registry.register(resolver)
+
+    with pytest.raises(ResolutionError):
+        _ = registry.find(TagIdentity, "Comcast")
+
+
+@dataclass(frozen=True)
+class WidgetIdentity:
+    name: str
+    id: int
+
+
+class WidgetResolver(BaseResolver[WidgetIdentity]):
+    identity_type: type[WidgetIdentity] = WidgetIdentity
+    ambiguity_key: ClassVar[str] = "id"
+
+    def __init__(self) -> None:
+        super().__init__(_no_client())
+
+    @override
+    def lookup_key(self, key: IdentityKey[WidgetIdentity]) -> WidgetIdentity:
+        raise NotImplementedError
+
+    @override
+    async def _load(self, context: ResolverContext) -> None:
+        _ = context
+        self._clear()
+        for number in (7, 9):
+            self._register("Voice", WidgetIdentity("Voice", number), id=number)
+
+
+async def test_ambiguity_key_names_the_id_to_give() -> None:
+    resolver = WidgetResolver()
+    await resolver.load(ResolverContext())
+
+    with pytest.raises(ResolutionError) as shared:
+        _ = resolver.lookup("Voice")
+
+    assert shared.value.candidates == ["7", "9"]
+    assert str(shared.value) == (
+        "2 widgets are named 'Voice' (7, 9); give the ID of the one you mean "
+        "instead of its name."
+    )
+
+
+EDGE_LOGICAL_IDS = [uuid.UUID(int=n) for n in (1, 2, 3)]
+
+
+class _EdgeClient:
+    async def get_enterprise_edges(
+        self, _request: object
+    ) -> list[GetEnterpriseEdgesItem]:
+        return [
+            GetEnterpriseEdgesItem(
+                id_=n + 1, name=f"edge-{n + 1}", logical_id=logical_id
+            )
+            for n, logical_id in enumerate(EDGE_LOGICAL_IDS)
+        ]
+
+
+async def loaded_edges() -> tuple[ResolverRegistry, EdgeResolver]:
+    resolver = EdgeResolver(cast("VcoClientProtocol", cast("object", _EdgeClient())))
+    await resolver.load(ResolverContext(enterprise_id=1))
+    registry = ResolverRegistry()
+    registry.register(resolver)
+    return registry, resolver
+
+
+def refuse_scan(resolver: EdgeResolver) -> None:
+    def refuse() -> list[EdgeIdentity]:
+        raise AssertionError("identities() was called")
+
+    resolver.identities = refuse  # pyright: ignore[reportAttributeAccessIssue]
+
+
+async def test_lookup_by_indexed_field_skips_scan() -> None:
+    registry, resolver = await loaded_edges()
+    refuse_scan(resolver)
+
+    found = registry.lookup_by(
+        EdgeIdentity, lambda e: e.logical_id, EDGE_LOGICAL_IDS[1]
+    )
+
+    assert found.name == "edge-2"
+
+
+async def test_lookup_by_computed_accessor_scans() -> None:
+    registry, _ = await loaded_edges()
+
+    found = registry.lookup_by(EdgeIdentity, lambda e: e.name.upper(), "EDGE-1")
+
+    assert found.id == 1
+
+
+async def test_lookup_by_miss_raises_as_before() -> None:
+    registry, _ = await loaded_edges()
+
+    with pytest.raises(ResolutionError) as unknown:
+        _ = registry.lookup_by(EdgeIdentity, lambda e: e.logical_id, uuid.UUID(int=99))
+
+    assert str(unknown.value) == f"No edge has the value {uuid.UUID(int=99)}."
+
+
+async def test_by_field_is_none_for_an_unindexed_attribute_or_missing_value() -> None:
+    _, resolver = await loaded_edges()
+
+    assert resolver.by_field("id", 2) is not None
+    assert resolver.by_field("id", 99) is None
+    assert resolver.by_field("name", "edge-1") is None
+
+
+def test_accessor_field() -> None:
+    assert accessor_field(EdgeIdentity, lambda e: e.id) == "id"
+    assert accessor_field(EdgeIdentity, lambda e: (e.id, e.name)) is None
+
+
+class UnhashableIdAccessor:
+    __hash__: ClassVar[None] = None  # pyright: ignore[reportIncompatibleMethodOverride]
+
+    def __call__(self, identity: EdgeIdentity) -> int:
+        return identity.id
+
+
+def test_accessor_field_names_the_field_of_an_unhashable_accessor() -> None:
+    accessor = UnhashableIdAccessor()
+
+    with pytest.raises(TypeError):
+        _ = hash(accessor)
+
+    assert accessor_field(EdgeIdentity, accessor) == "id"
+
+
+class UnindexedTagResolver(TagResolver):
+    @override
+    async def _load(self, context: ResolverContext) -> None:
+        _ = context
+        self._clear()
+        for name, logical_id in self.tags:
+            self._register(name, TagIdentity(name, logical_id))
+
+
+async def test_lookup_by_scans_when_the_index_misses() -> None:
+    resolver = UnindexedTagResolver([("Comcast", "lid-1"), ("Verizon", "lid-2")])
+    await resolver.load(ResolverContext())
+    registry = ResolverRegistry()
+    registry.register(resolver)
+
+    assert resolver.by_field("logical_id", "lid-2") is None
+    found = registry.lookup_by(TagIdentity, lambda t: t.logical_id, "lid-2")
+
+    assert found == TagIdentity("Verizon", "lid-2")
+
+
+async def test_find_raises_the_refusal_of_a_lookup_the_resolver_cannot_answer() -> None:
+    edge = GetEnterpriseEdgesItem.model_validate(
+        {
+            "id": 10,
+            "links": [
+                {"id": 1, "logicalId": "mac-a", "internalId": str(uuid.UUID(int=1))}
+            ],
+        }
+    )
+
+    class Pages:
+        def get_enterprise_edges(
+            self, request: object
+        ) -> Paged[GetEnterpriseEdgesItem]:
+            del request
+            return Paged.from_pages([[edge]])
+
+    resolver = LinkResolver(cast("VcoClientProtocol", cast("object", Pages())))
+    await resolver.load(ResolverContext(enterprise_id=1))
+    registry = ResolverRegistry()
+    registry.register(resolver)
+
+    with pytest.raises(LookupRefusedError):
+        _ = registry.find(LinkLogicalId("mac-a"))
+    with pytest.raises(LookupRefusedError):
+        _ = registry.find(LinkIdentity, "wan")
+    assert registry.find(LinkId(1)) is not None
+    assert registry.find(LinkId(99)) is None

@@ -4,34 +4,31 @@ ProfileResolver, ApplicationResolver, AddressGroupResolver, ServiceGroupResolver
 LicenseResolver.
 """
 
+import json
 import uuid
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from types import SimpleNamespace
-from typing import cast, final
+from typing import Any, cast, final
 from unittest.mock import AsyncMock
 
+import httpx2
 import pytest
 from pyvelo.client.enums.enterprise import NetworkSegmentType
 from pyvelo.client.models.configuration.profile_segments import descriptor_of
+from pyvelo.client.paged import Paged
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import GetRoutableApplications
 from pyvelo.client.schemas.enterprise import (
     GetAddressObjectGroups,
+    GetEnterpriseEdges,
+    GetEnterpriseEdgesItem,
     GetPortObjectGroups,
     NetworkSegment,
     ObjectGroupsRequest,
 )
 from pyvelo.client.schemas.license import GetEnterpriseEdgeLicenses
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
-from pyvelo.config.resolver import BaseResolver, ResolverContext, ResolverRegistry
-from pyvelo.config.resolvers.address_group import AddressGroupResolver
-from pyvelo.config.resolvers.application import ApplicationResolver
-from pyvelo.config.resolvers.edge import EdgeResolver
-from pyvelo.config.resolvers.license import LicenseResolver
-from pyvelo.config.resolvers.link import LinkResolver
-from pyvelo.config.resolvers.profile import ProfileResolver
-from pyvelo.config.resolvers.segment import SegmentResolver
-from pyvelo.config.resolvers.service_group import ServiceGroupResolver
+from pyvelo.core import PaginatedResult, PaginatedVcoModel, PaginationMetadata
 from pyvelo.core.identity import (
     AddressGroupId,
     AddressGroupIdentity,
@@ -50,6 +47,7 @@ from pyvelo.core.identity import (
     LinkIdentity,
     LinkInternalId,
     LinkLogicalId,
+    LinkName,
     NetworkServiceLogicalId,
     NetworkServiceObjectId,
     ProfileId,
@@ -63,8 +61,20 @@ from pyvelo.core.identity import (
     ServiceGroupIdentity,
     ServiceGroupLogicalId,
 )
+from pyvelo.resolvers.address_group import AddressGroupResolver
+from pyvelo.resolvers.application import ApplicationResolver
+from pyvelo.resolvers.base import BaseResolver, ResolverContext, ResolverRegistry
+from pyvelo.resolvers.edge import EdgeResolver
+from pyvelo.resolvers.license import LicenseResolver
+from pyvelo.resolvers.link import LinkResolver
+from pyvelo.resolvers.profile import ProfileResolver
+from pyvelo.resolvers.segment import SegmentResolver
+from pyvelo.resolvers.service_group import ServiceGroupResolver
 from pyvelo.testing import FakeEdge, FakeSegment, network_segment_wire
 from pyvelo.testing.fixtures import make_hub_resolver, make_network_service_resolver
+
+from ._replay import Replay, recording
+from ._type_support import MockVcoClientFactory
 
 AG_UUID1 = uuid.UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
 AG_UUID2 = uuid.UUID("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
@@ -95,6 +105,8 @@ class FakeApp:
 class FakeAppResult:
     def __init__(self, applications: list[FakeApp]) -> None:
         self.applications: list[FakeApp] = applications
+        self.application_classes: list[str] = []
+        self.application_to_application_class: dict[str, int] = {}
 
 
 @final
@@ -637,3 +649,398 @@ async def test_a_known_id_key_finds_the_identity_registered_under_it(
 ) -> None:
     resolver = await build()
     assert resolver.lookup_key(key) == expected
+
+
+async def test_nameless_link_resolves_by_logical_id_name_and_ids() -> None:
+    internal_id = uuid.UUID(int=9)
+    link = SimpleNamespace(
+        display_name=None,
+        name=None,
+        id_=7,
+        logical_id="lid-1",
+        internal_id=internal_id,
+    )
+    edge = SimpleNamespace(recent_links=[link])
+    resolver = await _loaded(LinkResolver(_fake_client(get_edge=edge)))
+    expected = LinkIdentity(
+        name="lid-1", id=7, logical_id="lid-1", internal_id=internal_id, edge_id=7
+    )
+    assert resolver.lookup("lid-1") == expected
+    assert resolver.lookup_key(LinkId(7)) == expected
+    assert resolver.lookup_key(LinkLogicalId("lid-1")) == expected
+    assert resolver.lookup_key(LinkInternalId(internal_id)) == expected
+
+
+def _shared_profiles() -> BaseResolver[object]:
+    client = _fake_client(
+        get_enterprise_configurations=[FakeProfile(10, "Dup"), FakeProfile(11, "Dup")]
+    )
+    return _erased(ProfileResolver(client))
+
+
+def _shared_applications() -> BaseResolver[object]:
+    apps = FakeAllAppsResult([FakeApp(200, "a", "Dup"), FakeApp(201, "b", "Dup")])
+    return _erased(ApplicationResolver(_fake_client(get_applications=apps)))
+
+
+def _shared_licenses() -> BaseResolver[object]:
+    licenses = [
+        FakeLicense(100, 300, "Dup", "SKU-A"),
+        FakeLicense(101, 301, "Dup", "SKU-B"),
+    ]
+    return _erased(LicenseResolver(_fake_client(get_enterprise_edge_licenses=licenses)))
+
+
+@pytest.mark.parametrize(
+    ("make", "candidates"),
+    [
+        pytest.param(_shared_profiles, ["10", "11"], id="profile"),
+        pytest.param(_shared_applications, ["200", "201"], id="application"),
+        pytest.param(_shared_licenses, ["100", "101"], id="license"),
+    ],
+)
+async def test_a_shared_name_asks_for_the_numeric_id(
+    make: Callable[[], BaseResolver[object]], candidates: list[str]
+) -> None:
+    resolver = await _loaded(make())
+
+    with pytest.raises(ResolutionError) as shared:
+        _ = resolver.lookup("Dup")
+
+    assert shared.value.candidates == candidates
+    assert "give the ID of the one you mean" in str(shared.value)
+
+
+_EDGES_MESSAGE = (
+    "Link logical IDs and names repeat across edges; load the resolver for one edge "
+    "(ResolverContext.edge_id) to look a link up by them."
+)
+
+
+def _wire_link(id_: int, edge_id: int, logical_id: str, name: str) -> dict[str, Any]:
+    return {
+        "id": id_,
+        "edgeId": edge_id,
+        "logicalId": logical_id,
+        "internalId": str(uuid.UUID(int=id_)),
+        "displayName": name,
+    }
+
+
+def _wire_edge(id_: int, links: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
+        "id": id_,
+        "name": f"edge-{id_}",
+        "logicalId": str(uuid.UUID(int=1000 + id_)),
+        "enterpriseId": 1,
+        "links": links,
+    }
+
+
+class _EdgePages:
+    def __init__(self, pages: list[list[dict[str, Any]]]) -> None:
+        self.pages: list[list[dict[str, Any]]] = pages
+        self.requests: list[dict[str, Any]] = []
+
+    def handler(self, request: httpx2.Request) -> httpx2.Response:
+        body = cast("dict[str, Any]", json.loads(request.content))
+        self.requests.append(body)
+        cursor = (body.get("params") or {}).get("nextPageLink")
+        index = 0 if cursor is None else int(cursor)
+        more = index + 1 < len(self.pages)
+        meta: dict[str, Any] = {"limit": 2000, "more": more}
+        if more:
+            meta["nextPageLink"] = str(index + 1)
+        return httpx2.Response(
+            200,
+            json={
+                "jsonrpc": "2.0",
+                "id": body.get("id"),
+                "result": {"metaData": meta, "data": self.pages[index]},
+            },
+        )
+
+
+async def _enterprise_wide(
+    mock_vco_client: MockVcoClientFactory, pages: _EdgePages
+) -> LinkResolver:
+    resolver = LinkResolver(await mock_vco_client(pages.handler))
+    await resolver.load(ResolverContext(enterprise_id=1))
+    return resolver
+
+
+async def test_enterprise_wide_load_resolves_by_internal_id_and_id(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    pages = _EdgePages(
+        [
+            [_wire_edge(10, [_wire_link(1, 10, "mac-a", "isp-a")])],
+            [
+                _wire_edge(
+                    20,
+                    [
+                        _wire_link(2, 20, "mac-b", "isp-b"),
+                        _wire_link(3, 20, "mac-c", "isp-c"),
+                    ],
+                )
+            ],
+        ]
+    )
+    resolver = await _enterprise_wide(mock_vco_client, pages)
+
+    expected = LinkIdentity(
+        name="isp-c", id=3, logical_id="mac-c", internal_id=uuid.UUID(int=3), edge_id=20
+    )
+    assert resolver.lookup_key(LinkInternalId(uuid.UUID(int=3))) == expected
+    assert resolver.lookup_key(LinkId(3)) == expected
+    assert resolver.lookup_key(LinkId(1)).edge_id == 10
+    assert len(resolver.identities()) == 3
+    assert len(pages.requests) == 2
+
+
+async def test_enterprise_wide_load_reads_pages_of_2000_with_fields_needed(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    pages = _EdgePages([[_wire_edge(10, [_wire_link(1, 10, "mac-a", "isp-a")])]])
+    _ = await _enterprise_wide(mock_vco_client, pages)
+
+    (body,) = pages.requests
+    assert body["method"] == "enterprise/getEnterpriseEdges"
+    params = body["params"]
+    assert params["limit"] == 2000
+    assert params["with"] == ["links"]
+    assert params["fieldsNeeded"] == ["id", "name", "logicalId", "enterpriseId"]
+    assert params["enterpriseId"] == 1
+    assert "filters" not in params
+    assert "edgeIds" not in params
+
+
+async def test_enterprise_wide_load_skips_a_link_without_an_internal_id(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    bare = {"id": 4, "edgeId": 10, "logicalId": "mac-d"}
+    pages = _EdgePages([[_wire_edge(10, [bare, _wire_link(1, 10, "mac-a", "isp-a")])]])
+    resolver = await _enterprise_wide(mock_vco_client, pages)
+
+    assert [identity.id for identity in resolver.identities()] == [1]
+
+
+async def test_enterprise_wide_load_names_a_link_without_a_name_by_its_id(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    link = {"id": 4, "internalId": str(uuid.UUID(int=4))}
+    pages = _EdgePages([[_wire_edge(10, [link])]])
+    resolver = await _enterprise_wide(mock_vco_client, pages)
+
+    identity = resolver.lookup_key(LinkId(4))
+    assert (identity.name, identity.logical_id) == ("4", "")
+
+
+async def test_enterprise_wide_load_refuses_logical_id_and_name(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    pages = _EdgePages(
+        [
+            [
+                _wire_edge(10, [_wire_link(1, 10, "mac-a", "wan")]),
+                _wire_edge(20, [_wire_link(2, 20, "mac-a", "wan")]),
+            ]
+        ]
+    )
+    resolver = await _enterprise_wide(mock_vco_client, pages)
+
+    with pytest.raises(ResolutionError) as by_logical_id:
+        _ = resolver.lookup_key(LinkLogicalId("mac-a"))
+    with pytest.raises(ResolutionError) as by_name:
+        _ = resolver.lookup("wan")
+    with pytest.raises(ResolutionError) as by_name_key:
+        _ = resolver.lookup_key(LinkName("wan"))
+    assert str(by_logical_id.value) == _EDGES_MESSAGE
+    assert str(by_name.value) == _EDGES_MESSAGE
+    assert str(by_name_key.value) == _EDGES_MESSAGE
+    assert len(resolver.identities()) == 2
+
+
+async def test_enterprise_wide_load_on_recorded_edges(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    replay = Replay({"enterprise/getEnterpriseEdges": "edges"})
+    resolver = LinkResolver(await mock_vco_client(replay.handler))
+    await resolver.load(ResolverContext(enterprise_id=1))
+
+    assert len(resolver.identities()) == 17
+    for row in recording("det_full")["data"]:
+        identity = resolver.lookup_key(LinkInternalId(uuid.UUID(row["linkLogicalId"])))
+        assert identity.internal_id == uuid.UUID(row["linkLogicalId"])
+
+
+async def test_per_edge_load_unchanged() -> None:
+    link = SimpleNamespace(
+        display_name="GE1",
+        name="GE1",
+        id_=5,
+        logical_id="link-1",
+        internal_id=uuid.UUID(int=5),
+    )
+    client = _fake_client(get_edge=SimpleNamespace(recent_links=[link]))
+    resolver = LinkResolver(client)
+    await resolver.load(ResolverContext(enterprise_id=1, edge_id=7))
+
+    assert resolver.lookup_key(LinkLogicalId("link-1")) == _GE1
+    assert resolver.lookup("GE1") == _GE1
+    assert resolver.lookup_key(LinkId(5)) == _GE1
+
+
+async def test_per_edge_load_lifts_the_enterprise_wide_restriction(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    pages = _EdgePages([[_wire_edge(10, [_wire_link(1, 10, "mac-a", "wan")])]])
+    resolver = await _enterprise_wide(mock_vco_client, pages)
+    link = SimpleNamespace(
+        display_name="GE1",
+        name="GE1",
+        id_=5,
+        logical_id="link-1",
+        internal_id=uuid.UUID(int=5),
+    )
+    resolver._client = _fake_client(  # pyright: ignore[reportPrivateUsage]
+        get_edge=SimpleNamespace(recent_links=[link])
+    )
+    await resolver.load(ResolverContext(enterprise_id=1, edge_id=7))
+
+    assert resolver.lookup_key(LinkLogicalId("link-1")) == _GE1
+    assert resolver.lookup("GE1") == _GE1
+
+
+async def test_an_unloaded_copy_of_an_enterprise_wide_resolver_holds_nothing(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    pages = _EdgePages([[_wire_edge(10, [_wire_link(1, 10, "mac-a", "wan")])]])
+    resolver = await _enterprise_wide(mock_vco_client, pages)
+
+    twin = resolver.unloaded()
+
+    assert not twin.loaded
+    assert not twin.identities()
+    with pytest.raises(ResolutionError, match="No link has logical_id mac-a"):
+        _ = twin.lookup_key(LinkLogicalId("mac-a"))
+
+
+@final
+class _FailingSecondPage:
+    def __init__(self) -> None:
+        self.edge: GetEnterpriseEdgesItem = GetEnterpriseEdgesItem.model_validate(
+            _wire_edge(10, [_wire_link(1, 10, "mac-a", "wan")])
+        )
+
+    def get_enterprise_edges(self, request: object) -> Paged[GetEnterpriseEdgesItem]:
+        del request
+        edge = self.edge
+
+        async def fetch(
+            _request: object,
+        ) -> AsyncGenerator[PaginatedResult[GetEnterpriseEdgesItem]]:
+            yield PaginatedResult.model_construct(
+                metadata=PaginationMetadata(more=True, next_page_link="p0"),
+                data=[edge],
+            )
+            raise RuntimeError("page 2 failed")
+
+        return Paged(fetch, PaginatedVcoModel())
+
+
+@final
+class _PagedEdges:
+    def __init__(self, pages: list[list[GetEnterpriseEdgesItem]]) -> None:
+        self.pages: list[list[GetEnterpriseEdgesItem]] = pages
+
+    def get_enterprise_edges(self, request: object) -> Paged[GetEnterpriseEdgesItem]:
+        del request
+        return Paged.from_pages(self.pages)
+
+    async def portal_paginated(self, *args: object) -> None:
+        del args
+        raise AssertionError("resolver must read through the wrapper")
+
+
+async def test_link_resolver_enterprise_load_reads_wrapper() -> None:
+    edge_a = GetEnterpriseEdgesItem.model_validate(
+        _wire_edge(10, [_wire_link(1, 10, "mac-a", "wan")])
+    )
+    edge_b = GetEnterpriseEdgesItem.model_validate(
+        _wire_edge(11, [_wire_link(2, 11, "mac-b", "wan")])
+    )
+    client = _PagedEdges([[edge_a], [edge_b]])
+    resolver = LinkResolver(cast("VcoClientProtocol", cast("object", client)))
+
+    await resolver.load(ResolverContext(enterprise_id=1))
+
+    assert [identity.id for identity in resolver.identities()] == [1, 2]
+
+
+async def test_edge_resolver_sends_max_page_size(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    pages = _EdgePages([[_wire_edge(10, [])]])
+    resolver = EdgeResolver(await mock_vco_client(pages.handler))
+
+    await resolver.load(ResolverContext(enterprise_id=1))
+
+    (body,) = pages.requests
+    assert body["params"]["limit"] == GetEnterpriseEdges.max_page_size
+
+
+async def test_a_failed_enterprise_wide_load_leaves_the_resolver_as_it_was() -> None:
+    link = SimpleNamespace(
+        display_name="GE1",
+        name="GE1",
+        id_=5,
+        logical_id="link-1",
+        internal_id=uuid.UUID(int=5),
+    )
+    per_edge = _fake_client(get_edge=SimpleNamespace(recent_links=[link]))
+    resolver = LinkResolver(per_edge)
+    await resolver.load(ResolverContext(enterprise_id=1, edge_id=7))
+    resolver._client = cast("VcoClientProtocol", cast("object", _FailingSecondPage()))  # pyright: ignore[reportPrivateUsage]
+
+    with pytest.raises(RuntimeError, match="page 2 failed"):
+        await resolver.load(ResolverContext(enterprise_id=1))
+
+    assert resolver.loaded
+    assert resolver.lookup_key(LinkLogicalId("link-1")) == _GE1
+    assert resolver.lookup_key(LinkId(5)) == _GE1
+    assert [identity.id for identity in resolver.identities()] == [5]
+    with pytest.raises(ResolutionError, match="No link has id 1"):
+        _ = resolver.lookup_key(LinkId(1))
+
+
+async def test_a_failed_first_enterprise_wide_load_holds_nothing() -> None:
+    resolver = LinkResolver(
+        cast("VcoClientProtocol", cast("object", _FailingSecondPage()))
+    )
+
+    with pytest.raises(RuntimeError, match="page 2 failed"):
+        await resolver.load(ResolverContext(enterprise_id=1))
+
+    assert not resolver.loaded
+    assert not resolver.identities()
+    with pytest.raises(ResolutionError, match="No link has id 1"):
+        _ = resolver.lookup_key(LinkId(1))
+
+
+async def test_application_identity_has_its_category(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    replay = Replay(
+        {"configuration/getApplications": "applications"}, folder="flows_events"
+    )
+    resolver = ApplicationResolver(await mock_vco_client(replay.handler))
+    assert resolver.category_name(20) is None
+    await resolver.load(ResolverContext(enterprise_id=1))
+    identity = resolver.lookup_key(ApplicationId(4094))
+    assert identity.name == "SD-WAN Control"
+    assert identity.category == "SD-WAN"
+    assert resolver.category_name(20) == "SD-WAN"
+    assert resolver.category_name(99) is None
+    assert resolver.category_name(-1) is None
+    assert resolver.unloaded().category_name(20) is None

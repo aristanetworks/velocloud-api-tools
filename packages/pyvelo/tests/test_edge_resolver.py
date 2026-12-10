@@ -5,11 +5,12 @@ from collections.abc import Sequence
 from typing import cast
 
 import pytest
+from pyvelo.client.enums.edge import EdgeField
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdges, GetEnterpriseEdgesItem
-from pyvelo.config.resolver import ResolverContext
-from pyvelo.config.resolvers.edge import EdgeResolver
 from pyvelo.core.identity import EdgeId, EdgeIdentity, EdgeLogicalId
+from pyvelo.resolvers.base import ResolverContext
+from pyvelo.resolvers.edge import EdgeResolver
 
 EDGE1_UUID = uuid.UUID("11111111-1111-1111-1111-111111111111")
 EDGE2_UUID = uuid.UUID("22222222-2222-2222-2222-222222222222")
@@ -87,6 +88,21 @@ class TestEdgeResolver:
         await r.load(ResolverContext(enterprise_id=99))
         request = mock_client.requests[0]
         assert request.enterprise_id == 99
+
+    async def test_load_sends_fields_needed_and_leaves_page_size_to_the_reader(
+        self, mock_client: FakeEdgeClient
+    ) -> None:
+        r = EdgeResolver(_client_protocol(mock_client))
+        await r.load(ResolverContext(enterprise_id=99))
+        request = mock_client.requests[0]
+        assert isinstance(request.fields_needed, list)
+        assert set(request.fields_needed) == {
+            EdgeField.ID,
+            EdgeField.NAME,
+            EdgeField.LOGICAL_ID,
+            EdgeField.MODEL_NUMBER,
+        }
+        assert "limit" not in request.model_fields_set
 
     async def test_load_without_enterprise_id(
         self, mock_client: FakeEdgeClient

@@ -30,7 +30,6 @@ from pyvelo.client.operations.edge import (
     GetEdgeConfigurationStackResultModel,
     stack_with_levels,
 )
-from pyvelo.config.resolver import ResolverRegistry
 from pyvelo.core import (
     Additive,
     ConfigContext,
@@ -76,6 +75,7 @@ from pyvelo.core.fields import (
 from pyvelo.core.identity import SegmentIdentity
 from pyvelo.core.layers import L, unwrap
 from pyvelo.engine.annotations import Layering, Presence
+from pyvelo.resolvers.base import ResolverRegistry
 from pyvelo.testing import make_module_json
 
 from ._type_support import SegmentResolverFactory

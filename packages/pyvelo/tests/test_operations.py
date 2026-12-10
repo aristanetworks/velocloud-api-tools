@@ -1,4 +1,4 @@
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from pyvelo.client import VcoClient
@@ -115,8 +115,8 @@ class TestDeleteEdgeErrors:
 
         success_result = RowsModifiedConfirmation.model_validate(answer)
         client.portal = AsyncMock(return_value=success_result)
-        client.portal_paginated_list = AsyncMock(return_value=[])
+        client.paged = Mock()
 
         result = await client.delete_edge(DeleteEdge(id_=1))
         assert result is None
-        client.portal_paginated_list.assert_not_awaited()
+        client.paged.assert_not_called()

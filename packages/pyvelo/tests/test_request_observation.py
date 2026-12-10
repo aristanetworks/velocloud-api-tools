@@ -140,9 +140,7 @@ async def test_exhaustion_records_all_attempts_with_no_extra_retry(
                 case "list":
                     attempt = client.portal_list("test/list", Request(), Result)
                 case "paginated":
-                    attempt = client.portal_paginated_list(
-                        "test/page", PageRequest(), Result
-                    )
+                    attempt = client.paged("test/page", PageRequest(), Result)
             with pytest.raises(VcoRateLimitError) as error:
                 _ = await attempt
     record = records[0]
@@ -217,7 +215,7 @@ async def test_pagination_records_separate_source_requests_and_cursor_presence()
 
     async with observed_client(handle, records.append) as client:
         pages = [
-            page
+            page.data
             async for page in client.portal_paginated(
                 "test/list", PageRequest(), Result
             )
@@ -337,9 +335,7 @@ async def test_exchange_hook_observes_retries_and_typed_terminal_response(
                     _ = await client.portal("test/get", Request(), Result)
             case "rpc_error":
                 with pytest.raises(VcoOperationError):
-                    _ = await client.portal_paginated_list(
-                        "test/page", PageRequest(), Result
-                    )
+                    _ = await client.paged("test/page", PageRequest(), Result)
 
     assert replies == []
     assert [exchange.index for exchange in exchanges] == [0, 1]

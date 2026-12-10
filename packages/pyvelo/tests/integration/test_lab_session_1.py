@@ -14,8 +14,6 @@ from live_support import (
 )
 from pyvelo.client.enums.configuration import ConfigurationModuleName as Name
 from pyvelo.client.models.configuration.qos.root import ServiceRateLimit
-from pyvelo.config.resolver import ResolverContext
-from pyvelo.config.resolvers.hub import HubResolver
 from pyvelo.core.identity import HubLogicalId
 from pyvelo.engine.contracts import CallStep, ModuleStep
 from pyvelo.engine.export import named
@@ -23,6 +21,8 @@ from pyvelo.engine.findings import PlanRefused
 from pyvelo.engine.json import same_json
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import MODULE_ROOTS, WRITTEN_ROOTS, schema_of
+from pyvelo.resolvers.base import ResolverContext
+from pyvelo.resolvers.hub import HubResolver
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Mapping

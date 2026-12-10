@@ -118,16 +118,29 @@ async def analytics(vco_client: VcoClient, enterprise_id: int) -> Analytics:
     return Analytics(vco_client, enterprise_id=enterprise_id)
 
 
+GROUP_LABELS = (
+    "app_name",
+    "dest_ip",
+    "dest_fqdn",
+    "dest_domain",
+    "source_ip",
+    "source_mac",
+    "app_category",
+    "segment_name",
+)
+
+
 def assert_frame_valid(frame: MetricFrame, *, check_other: bool = True) -> None:
-    """Shared assertion: frame is a MetricFrame, no 'other' bucket rows leak through."""
     assert isinstance(frame, MetricFrame)
-    if not check_other or "name" not in frame.columns:
+    if not check_other:
         return
+    labels = [c for c in GROUP_LABELS if c in frame.columns]
     for row in frame.rows:
-        name = row.get("name")
-        assert not (isinstance(name, str) and name.lower() == "other"), (
-            f"'other' bucket row leaked through: {row}"
-        )
+        for label in labels:
+            value = row.get(label)
+            assert not (isinstance(value, str) and value.lower() == "other"), (
+                f"'other' bucket row leaked through: {row}"
+            )
 
 
 def skip_unless(condition: bool, reason: str) -> pytest.MarkDecorator:  # noqa: FBT001 (mirrors pytest.mark.skipif, whose condition is positional)

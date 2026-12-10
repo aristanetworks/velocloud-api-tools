@@ -49,7 +49,6 @@ from pyvelo.config.registry import (
     registry_for,
     seed_object_groups,
 )
-from pyvelo.config.resolver import ResolverRegistry
 from pyvelo.core.layers import Edge, Profile
 from pyvelo.engine.configuration import (
     Unit,
@@ -75,6 +74,7 @@ from pyvelo.engine.schema import MODULE_ROOTS, BaseModel, schema_of
 from pyvelo.engine.secrets import SecretProvider, SecretRun
 from pyvelo.engine.segments import segment_numbers
 from pyvelo.engine.views import profile_view
+from pyvelo.resolvers.base import ResolverRegistry
 
 type _Configuration = EdgeConfiguration | EnterpriseConfigurationProfile
 

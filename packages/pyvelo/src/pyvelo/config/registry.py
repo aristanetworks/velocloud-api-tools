@@ -9,21 +9,6 @@ from pyvelo.client.hub_reads import (
 )
 from pyvelo.client.plan_send import ModuleTarget
 from pyvelo.client.protocol import VcoClientProtocol
-from pyvelo.config.resolver import ResolverContext, ResolverRegistry
-from pyvelo.config.resolvers.address_group import AddressGroupResolver
-from pyvelo.config.resolvers.application import ApplicationResolver
-from pyvelo.config.resolvers.hub import HubResolver
-from pyvelo.config.resolvers.network_service import NetworkServiceResolver
-from pyvelo.config.resolvers.object_group import ObjectGroupResolver
-from pyvelo.config.resolvers.security_object import (
-    IdpsResolver,
-    MaliciousIpFilteringResolver,
-    SecurityServiceGroupResolver,
-    UrlCategoryFilteringResolver,
-    UrlReputationFilteringResolver,
-)
-from pyvelo.config.resolvers.segment import SegmentResolver
-from pyvelo.config.resolvers.service_group import ServiceGroupResolver
 from pyvelo.core.identity import (
     AddressGroupIdentity,
     ApplicationIdentity,
@@ -46,6 +31,21 @@ from pyvelo.engine.facts import (
 )
 from pyvelo.engine.objects import OBJECT_KINDS
 from pyvelo.engine.requires import StoredRows
+from pyvelo.resolvers.address_group import AddressGroupResolver
+from pyvelo.resolvers.application import ApplicationResolver
+from pyvelo.resolvers.base import ResolverContext, ResolverRegistry
+from pyvelo.resolvers.hub import HubResolver
+from pyvelo.resolvers.network_service import NetworkServiceResolver
+from pyvelo.resolvers.object_group import ObjectGroupResolver
+from pyvelo.resolvers.security_object import (
+    IdpsResolver,
+    MaliciousIpFilteringResolver,
+    SecurityServiceGroupResolver,
+    UrlCategoryFilteringResolver,
+    UrlReputationFilteringResolver,
+)
+from pyvelo.resolvers.segment import SegmentResolver
+from pyvelo.resolvers.service_group import ServiceGroupResolver
 
 IDENTITIES: Final[tuple[type, ...]] = (
     SegmentIdentity,

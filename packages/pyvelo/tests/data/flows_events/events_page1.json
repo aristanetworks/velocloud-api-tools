@@ -1,0 +1,131 @@
+{
+ "method": "event/getEnterpriseEventsList",
+ "params": {
+  "interval": {
+   "start": 1796277600000,
+   "end": 1796882400000
+  },
+  "limit": 50
+ },
+ "result": {
+  "data": [
+   {
+    "logicalId": "e0000013-0013-4000-8000-000000000013",
+    "eventTime": "2026-12-10T05:58:17.000Z",
+    "event": "LINK_SEVERE_DEGRADATION",
+    "category": "SYSTEM",
+    "severity": "WARNING",
+    "message": "LINK_SEVERE_DEGRADATION recorded for edge-5",
+    "detail": "{\"internalId\":\"00000003-0001-4000-8000-000000000001\",\"linkName\":\"link-h\",\"edgeName\":\"edge-5\",\"startTime\":\"2026-12-10T05:53:17.000Z\",\"endTime\":\"2026-12-10T05:58:17.000Z\",\"severity\":\"WARNING\",\"observed\":\"BEFORE_SDWAN\",\"state\":\"RED\",\"windowMinutes\":5,\"redMinutes\":5,\"metrics\":{\"latencyMsTx\":26,\"latencyMsRx\":20,\"jitterMsTx\":28,\"jitterMsRx\":2,\"lossPctTx\":0,\"lossPctRx\":0}}",
+    "enterpriseUsername": "",
+    "edgeName": "edge-5",
+    "segmentName": "",
+    "edgeId": 101,
+    "created": "2026-12-10T05:58:31.000Z",
+    "enterpriseName": "",
+    "id": 10001
+   },
+   {
+    "logicalId": "e0000014-0014-4000-8000-000000000014",
+    "eventTime": "2026-12-10T05:04:47.000Z",
+    "event": "EDIT_PROFILE",
+    "category": "CONFIGURATION",
+    "severity": "INFO",
+    "message": "EDIT_PROFILE recorded for edge-6",
+    "detail": "{\"principle\":\"user-1@example.com\",\"data\":{},\"diff\":{},\"change\":{}}",
+    "enterpriseUsername": "user-1@example.com",
+    "edgeName": "edge-6",
+    "segmentName": "",
+    "edgeId": 106,
+    "created": "2026-12-10T05:04:46.000Z",
+    "enterpriseName": "enterprise-1",
+    "id": 10002
+   },
+   {
+    "logicalId": "e0000015-0015-4000-8000-000000000015",
+    "eventTime": "2026-12-10T04:57:49.000Z",
+    "event": "EDIT_PROFILE",
+    "category": "CONFIGURATION",
+    "severity": "INFO",
+    "message": "EDIT_PROFILE recorded for the enterprise",
+    "detail": "{\"principle\":\"user-1@example.com\",\"username\":\"user-1@example.com\",\"enterpriseId\":1,\"enterpriseName\":\"enterprise-1\"}",
+    "enterpriseUsername": "user-1@example.com",
+    "edgeName": "",
+    "segmentName": "",
+    "edgeId": 0,
+    "created": "2026-12-10T04:57:49.000Z",
+    "enterpriseName": "enterprise-1",
+    "id": 10003
+   },
+   {
+    "logicalId": "e0000016-0016-4000-8000-000000000016",
+    "eventTime": "2026-12-10T04:38:59.000Z",
+    "event": "BROWSER_ENTERPRISE_LOGIN",
+    "category": "USER",
+    "severity": "INFO",
+    "message": "BROWSER_ENTERPRISE_LOGIN recorded for the enterprise",
+    "detail": "{\"userType\":\"ENTERPRISE\",\"username\":\"user-2@example.com\"}",
+    "enterpriseUsername": "user-2@example.com",
+    "edgeName": "",
+    "segmentName": "",
+    "edgeId": 0,
+    "created": "2026-12-10T04:38:59.000Z",
+    "enterpriseName": "enterprise-1",
+    "id": 10004
+   },
+   {
+    "logicalId": "e0000017-0017-4000-8000-000000000017",
+    "eventTime": "2026-12-10T03:05:48.000Z",
+    "event": "MGD_CONF_APPLIED",
+    "category": "EDGE",
+    "severity": "INFO",
+    "message": "MGD_CONF_APPLIED recorded for edge-5",
+    "detail": "{\"networks\":[],\"links\":[],\"edgeSerialNumber\":\"text-3\"}",
+    "enterpriseUsername": "",
+    "edgeName": "edge-5",
+    "segmentName": "",
+    "edgeId": 101,
+    "created": "2026-12-10T03:06:17.000Z",
+    "enterpriseName": "enterprise-1",
+    "id": 10005
+   },
+   {
+    "logicalId": "e0000018-0018-4000-8000-000000000018",
+    "eventTime": "2026-12-10T03:02:13.000Z",
+    "event": "LINK_DEAD",
+    "category": "NETWORK",
+    "severity": "ALERT",
+    "message": "LINK_DEAD recorded for edge-5",
+    "detail": "{\"logicalId\":\"02:00:00:00:00:05:0000\",\"internalId\":\"00000003-0001-4000-8000-000000000001\",\"edgeSerialNumber\":\"text-3\"}",
+    "enterpriseUsername": "",
+    "edgeName": "edge-5",
+    "segmentName": "",
+    "edgeId": 101,
+    "created": "2026-12-10T03:03:22.000Z",
+    "enterpriseName": "enterprise-1",
+    "id": 10006
+   },
+   {
+    "logicalId": "e0000019-0019-4000-8000-000000000019",
+    "eventTime": "2026-12-10T03:03:05.000Z",
+    "event": "LINK_ALIVE",
+    "category": "NETWORK",
+    "severity": "INFO",
+    "message": "LINK_ALIVE recorded for edge-5",
+    "detail": "{\"logicalId\":\"02:00:00:00:00:05:0000\",\"internalId\":\"00000003-0001-4000-8000-000000000001\",\"edgeSerialNumber\":\"text-3\"}",
+    "enterpriseUsername": "",
+    "edgeName": "edge-5",
+    "segmentName": "",
+    "edgeId": 101,
+    "created": "2026-12-10T03:03:22.000Z",
+    "enterpriseName": "enterprise-1",
+    "id": 10007
+   }
+  ],
+  "metaData": {
+   "limit": 50,
+   "more": true,
+   "nextPageLink": "page-token-1"
+  }
+ }
+}

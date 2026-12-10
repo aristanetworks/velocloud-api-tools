@@ -28,9 +28,6 @@ from pyvelo.client.plan_send import (
 )
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.edge import GetEdge, GetEdgeConfigurationModules, Site
-from pyvelo.config.resolver import ResolverContext, ResolverRegistry
-from pyvelo.config.resolvers.edge import EdgeResolver
-from pyvelo.config.resolvers.profile import ProfileResolver
 from pyvelo.config.state import ConfigState
 from pyvelo.core.identity import EdgeName, ProfileName
 from pyvelo.engine.diff import Edit
@@ -48,6 +45,9 @@ from pyvelo.engine.secrets import (
     SecretRun,
     as_provider,
 )
+from pyvelo.resolvers.base import ResolverContext, ResolverRegistry
+from pyvelo.resolvers.edge import EdgeResolver
+from pyvelo.resolvers.profile import ProfileResolver
 
 type InUse = Literal["refuse", "warn"]
 

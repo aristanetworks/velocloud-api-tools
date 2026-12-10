@@ -1,0 +1,34 @@
+{
+ "method": "metrics/getEnterpriseFlowMetrics",
+ "params": {
+  "interval": {
+   "start": 1796277600000,
+   "end": 1796882400000
+  },
+  "viewBy": "sourceMac"
+ },
+ "result": [
+  {
+   "bytesRx": 848495445,
+   "bytesTx": 388447222,
+   "totalBytes": 1236942667,
+   "packetsRx": 3977449,
+   "packetsTx": 3930313,
+   "totalPackets": 7907762,
+   "flowCount": 266062,
+   "sourceMac": "00:00:00:00:00:00",
+   "name": "00:00:00:00:00:00"
+  },
+  {
+   "bytesRx": 1140482000,
+   "bytesTx": 1304553031,
+   "totalBytes": 2445035031,
+   "packetsRx": 11814119,
+   "packetsTx": 12858994,
+   "totalPackets": 24673113,
+   "flowCount": 787392,
+   "sourceMac": "02:00:00:00:00:01",
+   "name": "02:00:00:00:00:01"
+  }
+ ]
+}

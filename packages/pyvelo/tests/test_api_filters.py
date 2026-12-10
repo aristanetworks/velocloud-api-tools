@@ -7,6 +7,12 @@ can stay concise without leaking the backend's wire requirement.
 """
 
 from pydantic import MISSING
+from pyvelo.client.enums.edge import (
+    ActivationState,
+    EdgeServiceState,
+    EdgeState,
+    HaState,
+)
 from pyvelo.client.schemas.edge_filters import (
     EdgeActivationStateFilter,
     EdgeFiltersAnd,
@@ -14,8 +20,15 @@ from pyvelo.client.schemas.edge_filters import (
     EdgeHaStateFilter,
     EdgeStateFilter,
     EdgeStringValueFilter,
+    edge_filters,
+    service_state_in,
 )
-from pyvelo.client.schemas.enterprise import GetEnterpriseEdgeList, GetEnterpriseEdges
+from pyvelo.client.schemas.enterprise import (
+    GetEnterpriseEdgeList,
+    GetEnterpriseEdges,
+    GetEnterpriseEdgesItem,
+)
+from pyvelo.client.schemas.metrics import GetEdgeFlowVisibilityMetrics
 
 from ._type_support import require_present
 
@@ -222,3 +235,50 @@ class TestEdgeFilterFieldDiscrimination:
         assert isinstance(filters.and_[0], EdgeStateFilter)
         assert isinstance(filters.and_[1], EdgeStringValueFilter)
         assert isinstance(filters.and_[2], EdgeActivationStateFilter)
+
+
+class TestEdgeFilters:
+    def test_none_given_is_missing(self) -> None:
+        assert edge_filters() is MISSING
+
+    def test_each_field_in_order(self) -> None:
+        group = edge_filters(
+            edge_state=[EdgeState.CONNECTED],
+            activation_state=(ActivationState.ACTIVATED,),
+            ha_state=[HaState.READY],
+            model_number=["edge840"],
+            name="e1",
+        )
+        assert isinstance(group, EdgeFiltersAnd)
+        assert [type(f) for f in group.and_] == [
+            EdgeStateFilter,
+            EdgeActivationStateFilter,
+            EdgeHaStateFilter,
+            EdgeStringValueFilter,
+            EdgeStringValueFilter,
+        ]
+        activation, name = group.and_[1], group.and_[4]
+        assert isinstance(activation, EdgeActivationStateFilter)
+        assert activation.value == [ActivationState.ACTIVATED]
+        assert isinstance(name, EdgeStringValueFilter)
+        assert (name.operator, name.value) == ("is", "e1")
+
+    def test_service_state_is_a_local_test(self) -> None:
+        assert service_state_in(None) is None
+        assert service_state_in([]) is None
+        keep = service_state_in([EdgeServiceState.OUT_OF_SERVICE])
+        assert keep is not None
+        out = GetEnterpriseEdgesItem.model_validate({"serviceState": "OUT_OF_SERVICE"})
+        inside = GetEnterpriseEdgesItem.model_validate({"serviceState": "IN_SERVICE"})
+        assert (keep(out), keep(inside)) == (True, False)
+
+
+class TestPageSize:
+    def test_page_no_larger_than_the_cap_or_the_method_allows(self) -> None:
+        assert GetEnterpriseEdges.page_size_for(7) == 7
+        assert GetEnterpriseEdges.page_size_for(10_000) == 2000
+        assert GetEnterpriseEdges.page_size_for(None) == 2000
+        assert GetEnterpriseEdges.page_size_for(0) == 1
+
+    def test_flow_visibility_serves_larger_pages(self) -> None:
+        assert GetEdgeFlowVisibilityMetrics.page_size_for(None) == 60_000

@@ -23,6 +23,7 @@ from httpx2.websockets import (
 )
 
 from pyvelo.client.exceptions import (
+    VcoReadOnlyError,
     VcoWebSocketConnectionError,
     VcoWebSocketDisconnectedError,
     VcoWebSocketError,
@@ -159,9 +160,15 @@ class VcoWebSocket:
         self,
         vco_fqdn: str,
         http_client: httpx2.AsyncClient,
+        *,
+        read_only: bool = False,
     ) -> None:
-        """A connection to the VCO at *vco_fqdn*, made with *http_client* on entry."""
+        """A connection to the VCO at *vco_fqdn*, made with *http_client* on entry.
+
+        A *read_only* connection refuses every diagnostic.
+        """
         self._vco_fqdn: str = vco_fqdn
+        self._read_only: bool = read_only
         self._http: httpx2.AsyncClient = http_client
 
         self._ws: AsyncWebSocketSession | None = None
@@ -531,6 +538,10 @@ class VcoWebSocket:
 
     # -- Helpers -------------------------------------------------------------
 
+    def _refuse_in_read_only(self, action: str) -> None:
+        if self._read_only:
+            raise VcoReadOnlyError(f"remoteDiagnostics/{action}")
+
     @staticmethod
     def _diagnostic_data(
         logical_id: uuid.UUID,
@@ -552,6 +563,7 @@ class VcoWebSocket:
 
     async def list_diagnostics(self, logical_id: uuid.UUID) -> dict[str, Any]:
         """Get available diagnostic tests for a device."""
+        self._refuse_in_read_only("listDiagnostics")
         return await self._request(
             "listDiagnostics",
             {"logicalId": logical_id},
@@ -580,6 +592,7 @@ class VcoWebSocket:
             max_retries: Number of retry attempts through disconnects;
                 ``ValueError`` if negative.
         """
+        self._refuse_in_read_only("runDiagnostics")
         logger.info(
             "Running diagnostic: test=%s edge=%s resformat=%s timeout=%.1fs",
             test,
@@ -659,6 +672,7 @@ class VcoWebSocket:
             max_retries: Number of retry attempts on transient failure (when awaited).
             context: Arbitrary data attached to the PendingDiagnostic for caller use.
         """
+        self._refuse_in_read_only("runDiagnostics")
         data = self._diagnostic_data(logical_id, test, parameters, resformat)
         key: _Key = ("runDiagnostics", logical_id, test)
         future = await self._register_and_send(
@@ -712,6 +726,7 @@ class VcoWebSocket:
             enterprise_logical_id: Enterprise logical ID.
             timeout: Seconds to wait for the result.
         """
+        self._refuse_in_read_only("getGwRouteTable")
         data: dict[str, Any] = {
             "segmentId": segment_id,
             "logicalId": logical_id,

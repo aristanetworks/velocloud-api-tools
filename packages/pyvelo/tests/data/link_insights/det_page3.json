@@ -1,0 +1,134 @@
+{
+ "method": "monitoring/getLinkDegradationDetails",
+ "params": {
+  "interval": {
+   "start": 1796259600000,
+   "end": 1796864400000
+  },
+  "limit": 6,
+  "nextPageLink": "page-token-3"
+ },
+ "result": {
+  "metaData": {
+   "limit": 6,
+   "more": false,
+   "prevPageLink": "page-token-4"
+  },
+  "data": [
+   {
+    "linkLogicalId": "00000004-0001-4000-8000-000000000001",
+    "edgeLogicalId": "e0000001-0001-4000-8000-000000000001",
+    "linkName": "isp-b",
+    "edgeName": "edge-1",
+    "interface": "GE4",
+    "linkIpAddress": "192.0.2.3",
+    "isp": "isp-b",
+    "wanLinkType": "UNKNOWN",
+    "wanLinkMode": "UNKNOWN",
+    "trafficType": "TRANSACTIONAL",
+    "degradation": {
+     "before": {
+      "fairMinutes": 17.5,
+      "criticalMinutes": 11,
+      "totalMinutes": 28.5
+     },
+     "after": {
+      "fairMinutes": 0,
+      "criticalMinutes": 2,
+      "totalMinutes": 2
+     }
+    },
+    "packetLossRx": 0,
+    "jitterRx": 0,
+    "latencyRx": 21,
+    "packetLossTx": 0.3,
+    "jitterTx": 2,
+    "latencyTx": 0,
+    "uptimePct": 99.94,
+    "secondsUp": 498217,
+    "secondsDown": 288,
+    "secondsUnknown": 106295,
+    "totalFlaps": 1,
+    "currentState": "STABLE",
+    "currentStateSince": "2026-12-08T20:01:37.000Z",
+    "lastUpdated": "2026-12-10T00:00:00.000Z"
+   },
+   {
+    "linkLogicalId": "00000004-0002-4000-8000-000000000002",
+    "edgeLogicalId": "e0000002-0002-4000-8000-000000000002",
+    "linkName": "isp-b",
+    "edgeName": "edge-2",
+    "interface": "GE4",
+    "linkIpAddress": "192.0.2.3",
+    "isp": "isp-b",
+    "wanLinkType": "WIRED",
+    "wanLinkMode": "PUBLIC",
+    "trafficType": "TRANSACTIONAL",
+    "degradation": {
+     "before": {
+      "fairMinutes": 14.5,
+      "criticalMinutes": 3.5,
+      "totalMinutes": 18
+     },
+     "after": {
+      "fairMinutes": 0,
+      "criticalMinutes": 0,
+      "totalMinutes": 0
+     }
+    },
+    "packetLossRx": 0,
+    "jitterRx": 0,
+    "latencyRx": 14,
+    "packetLossTx": 0.41,
+    "jitterTx": 1,
+    "latencyTx": 0,
+    "uptimePct": 15.88,
+    "secondsUp": 96045,
+    "secondsDown": 508755,
+    "secondsUnknown": 0,
+    "totalFlaps": 0,
+    "currentState": "DISCONNECTED",
+    "currentStateSince": "2026-12-04T03:45:45.000Z",
+    "lastUpdated": "2026-12-04T04:00:00.000Z"
+   },
+   {
+    "linkLogicalId": "00000003-0003-4000-8000-000000000003",
+    "edgeLogicalId": "e0000003-0003-4000-8000-000000000003",
+    "linkName": "isp-a",
+    "edgeName": "edge-3",
+    "interface": "GE3",
+    "linkIpAddress": "192.0.2.1",
+    "isp": "isp-a",
+    "wanLinkType": "WIRED",
+    "wanLinkMode": "PUBLIC",
+    "trafficType": "TRANSACTIONAL",
+    "degradation": {
+     "before": {
+      "fairMinutes": 0,
+      "criticalMinutes": 6,
+      "totalMinutes": 6
+     },
+     "after": {
+      "fairMinutes": 0,
+      "criticalMinutes": 1,
+      "totalMinutes": 1
+     }
+    },
+    "packetLossRx": 0,
+    "jitterRx": 3,
+    "latencyRx": 26,
+    "packetLossTx": 0,
+    "jitterTx": 33,
+    "latencyTx": 26,
+    "uptimePct": 99.98,
+    "secondsUp": 77055,
+    "secondsDown": 15,
+    "secondsUnknown": 527730,
+    "totalFlaps": 0,
+    "currentState": "STABLE",
+    "currentStateSince": "2026-12-09T03:36:00.000Z",
+    "lastUpdated": "2026-12-10T01:00:00.000Z"
+   }
+  ]
+ }
+}

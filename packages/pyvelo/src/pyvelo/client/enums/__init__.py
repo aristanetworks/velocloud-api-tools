@@ -61,7 +61,6 @@ from .event import (
     EventCategory,
     EventSeverity,
     EventType,
-    GetEnterpriseAlertsWith,
     SortingDirection,
 )
 from .firewall import GetFirewallLogsWith
@@ -208,7 +207,6 @@ __all__ = [
     "GetConfigurationWith",
     "GetEdgeWith",
     "GetEdgesWith",
-    "GetEnterpriseAlertsWith",
     "GetEnterpriseConfigurationsWith",
     "GetEnterpriseEdgeListWith",
     "GetEnterpriseNetworkAllocationWith",

@@ -19,6 +19,7 @@ from pydantic import (
     Field,
     SerializeAsAny,
     Tag,
+    field_validator,
     model_validator,
 )
 from pydantic.functional_validators import PlainValidator
@@ -27,11 +28,13 @@ from pyvelo.client.enums.event import (
     EventCategory,
     EventSeverity,
     EventType,
-    GetEnterpriseAlertsWith,
     SortingDirection,
 )
 from pyvelo.core import (
     Alias,
+    ApiFiltersAnd,
+    ApiFiltersOr,
+    ApiGroupFilters,
     ApiInterval,
     PaginatedVcoModel,
     VcoModel,
@@ -368,34 +371,15 @@ class GetEnterpriseEventsItem(VcoModel):
 
 
 # ---------------------------------------------------------------------------
-# Enterprise Alerts request / response
+# Enterprise alerts (enterprise/getEnterpriseAlertsList)
 # ---------------------------------------------------------------------------
-
-
-class EventFilterRule(VcoModel):
-    field: str
-    op: str
-    values: list[str]
-
-
-class EventFilter(VcoModel):
-    rules: list[EventFilterRule] | MISSING = MISSING
-    limit: int | MISSING = MISSING
-
-
-class GetEnterpriseAlerts(VcoModel):
-    enterprise_id: int | MISSING = MISSING
-    limit: int | MISSING = MISSING
-    interval: ApiInterval | MISSING = MISSING
-    filter: Annotated[EventFilter | dict[str, Any] | MISSING, Alias("filter")] = MISSING
-    with_: Annotated[list[GetEnterpriseAlertsWith] | MISSING, Alias("with")] = MISSING
 
 
 class EnterpriseAlertItem(VcoModel):
     """An alert triggered by VCO event processing rules."""
 
     id_: Annotated[int | MISSING, Alias("id")] = MISSING
-    alert_type: str | MISSING = Field(
+    alert_type: Annotated[str | MISSING, Alias("type")] = Field(
         MISSING, description="Alert type (e.g. EDGE_DOWN, LINK_DOWN, HA_FAILOVER)"
     )
     trigger_time: VcoTimestamp | MISSING = Field(
@@ -419,60 +403,198 @@ class EnterpriseAlertItem(VcoModel):
     description: str | MISSING = MISSING
 
 
-# ---------------------------------------------------------------------------
-# Edge Events (convenience wrapper using event/getEnterpriseEvents with edgeId)
-# ---------------------------------------------------------------------------
+class AlertTypeFilter(VcoModel):
+    """Filter by alert type. Scalar value for is/isNot; list for in/notIn."""
+
+    field: Literal["type"] = "type"
+    operator: Literal["is", "isNot", "in", "notIn"]
+    value: str | list[str]
+
+    @model_validator(mode="after")
+    def _validate_value_cardinality(self) -> Self:
+        _validate_filter_value_cardinality(self.operator, self.value)
+        return self
 
 
-class GetEdgeEvents(PaginatedVcoModel):
+class AlertConfigurationFilter(VcoModel):
+    """Filter on whether an alert came from an alert configuration."""
+
+    field: Literal["enterpriseAlertConfigurationId"] = "enterpriseAlertConfigurationId"
+    operator: Literal["isNull", "isNotNull"]
+
+
+class AlertFiltersAnd(VcoModel):
+    and_: Annotated[
+        Sequence[SerializeAsAny["AlertFilters"]],
+        annotated_types.Len(min_length=1),
+        Alias("and"),
+    ]
+
+
+class AlertFiltersOr(VcoModel):
+    or_: Annotated[
+        Sequence[SerializeAsAny["AlertFilters"]],
+        annotated_types.Len(min_length=1),
+        Alias("or"),
+    ]
+
+
+type AlertFilters = (
+    AlertTypeFilter | AlertConfigurationFilter | AlertFiltersAnd | AlertFiltersOr
+)
+
+AlertFiltersAnd.model_rebuild(_types_namespace=globals())
+AlertFiltersOr.model_rebuild(_types_namespace=globals())
+
+
+class AlertSorting(VcoModel):
+    attribute: Literal["id", "type", "state", "triggerTime"]
+    type_: Annotated[SortingDirection, Alias("type")]
+
+
+class GetEnterpriseAlertsList(PaginatedVcoModel):
     enterprise_id: int | MISSING = MISSING
-    edge_id: list[int] | int
-    interval: ApiInterval | MISSING = MISSING
-    filter: Annotated[EventFilter | dict[str, Any] | MISSING, Alias("filter")] = MISSING
+    interval: ApiInterval
+    filters: AlertFilters | MISSING = MISSING
+    sort_by: list[AlertSorting] | MISSING = MISSING
     limit: int | MISSING = MISSING
 
 
-# ---------------------------------------------------------------------------
-# Alerts by Type (convenience wrapper using enterprise/getEnterpriseAlerts
-# with filter narrowed to a specific alert type)
-# ---------------------------------------------------------------------------
+_EVERY_ALERT = AlertFiltersOr(
+    or_=[
+        AlertConfigurationFilter(operator="isNull"),
+        AlertConfigurationFilter(operator="isNotNull"),
+    ]
+)
+
+
+def _names_configuration(filters: AlertFilters) -> bool:
+    """Whether *filters* has an ``enterpriseAlertConfigurationId`` rule anywhere."""
+    match filters:
+        case AlertConfigurationFilter():
+            return True
+        case AlertFiltersAnd(and_=children) | AlertFiltersOr(or_=children):
+            return any(_names_configuration(child) for child in children)
+        case _:
+            return False
+
+
+def alerts_list_request(request: GetEnterpriseAlertsList) -> GetEnterpriseAlertsList:
+    """*request* as sent: newest first unless sorted, its filters over every alert."""
+    update: dict[str, Any] = {}
+    if request.sort_by is MISSING:
+        update["sort_by"] = [
+            AlertSorting(attribute="triggerTime", type_=SortingDirection.DESC)
+        ]
+    filters = request.filters
+    if filters is not MISSING and not _names_configuration(filters):
+        # The VCO reads only configured alerts for a tree with no configuration rule.
+        update["filters"] = AlertFiltersAnd(and_=[filters, _EVERY_ALERT])
+    return request.model_copy(update=update)
 
 
 class GetAlertsByType(VcoModel):
+    """Alerts of one type in *interval*, newest first."""
+
     enterprise_id: int | MISSING = MISSING
     alert_type: str
+    interval: ApiInterval
+
+
+# ---------------------------------------------------------------------------
+# Operator and proxy events (event/getOperatorEventsList, event/getProxyEventsList)
+# ---------------------------------------------------------------------------
+
+
+class EventListSorting[AttributeT: str](VcoModel):
+    attribute: AttributeT
+    type_: Annotated[SortingDirection, Alias("type")]
+
+
+class _EventListRequest[SortAttributeT: str](PaginatedVcoModel):
+    filters: ApiGroupFilters | MISSING = MISSING
     interval: ApiInterval | MISSING = MISSING
+    sort_by: list[EventListSorting[SortAttributeT]] | MISSING = MISSING
     limit: int | MISSING = MISSING
+    quick_search: str | MISSING = MISSING
+
+    _filter_fields: ClassVar[frozenset[str]]
+    _username_field: ClassVar[str]
+
+    @field_validator("filters")
+    @classmethod
+    def _require_known_filter_fields(
+        cls, value: ApiGroupFilters | MISSING
+    ) -> ApiGroupFilters | MISSING:
+        match value:
+            case ApiFiltersOr():
+                # The VCO reads only an AND filter root.
+                raise ValueError("filters must be one 'and' group")
+            case ApiFiltersAnd(and_=leaves):
+                fields = {leaf.field for leaf in leaves}
+            case _:
+                return value
+        if "user" in fields:
+            raise ValueError(f"filter field 'user' is now {cls._username_field!r}")
+        if unknown := fields - cls._filter_fields:
+            known = ", ".join(sorted(cls._filter_fields))
+            raise ValueError(
+                f"unknown filter fields {', '.join(sorted(unknown))}; known: {known}"
+            )
+        return value
 
 
-# ---------------------------------------------------------------------------
-# Operator Events (event/getOperatorEvents)
-# ---------------------------------------------------------------------------
+type _OperatorEventSortAttribute = Literal[
+    "eventTime", "event", "gatewayName", "operatorUsername", "severity", "message"
+]
 
 
-class GetOperatorEvents(PaginatedVcoModel):
-    network_id: int = Field(description="VCO network (operator) ID")
-    interval: dict[str, Any] | MISSING = MISSING
-    limit: int | MISSING = MISSING
-    filter: Annotated[dict[str, Any] | MISSING, Alias("filter")] = MISSING
+OperatorEventSorting = EventListSorting[_OperatorEventSortAttribute]
+
+
+class GetOperatorEventsList(_EventListRequest[_OperatorEventSortAttribute]):
+    network_id: int | MISSING = MISSING
     gateway_id: list[int] | MISSING = MISSING
+
+    _filter_fields: ClassVar[frozenset[str]] = frozenset(
+        {"event", "severity", "operatorUsername", "gatewayName", "message"}
+    )
+    _username_field: ClassVar[str] = "operatorUsername"
 
 
 class OperatorEventItem(VcoModel):
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="allow")
 
 
-# ---------------------------------------------------------------------------
-# Proxy Events (event/getProxyEvents)
-# ---------------------------------------------------------------------------
+type _ProxyEventSortAttribute = Literal[
+    "eventTime",
+    "event",
+    "enterpriseName",
+    "proxyUsername",
+    "gatewayName",
+    "severity",
+    "message",
+]
 
 
-class GetProxyEvents(PaginatedVcoModel):
-    enterprise_proxy_id: int = Field(description="VCO partner/MSP proxy ID")
-    interval: dict[str, Any] | MISSING = MISSING
-    limit: int | MISSING = MISSING
-    filter: Annotated[dict[str, Any] | MISSING, Alias("filter")] = MISSING
+ProxyEventSorting = EventListSorting[_ProxyEventSortAttribute]
+
+
+class GetProxyEventsList(_EventListRequest[_ProxyEventSortAttribute]):
+    enterprise_proxy_id: int  # The VCO refuses a proxy event read without it.
     enterprise_id: list[int] | MISSING = MISSING
+
+    _filter_fields: ClassVar[frozenset[str]] = frozenset(
+        {
+            "event",
+            "severity",
+            "enterpriseName",
+            "proxyUsername",
+            "gatewayName",
+            "message",
+        }
+    )
+    _username_field: ClassVar[str] = "proxyUsername"
 
 
 class ProxyEventItem(VcoModel):

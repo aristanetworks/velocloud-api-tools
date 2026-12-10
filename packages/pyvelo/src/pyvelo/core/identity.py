@@ -74,6 +74,10 @@ class ResolutionError(KeyError):
         return f"Unknown {label}: {self.name!r}."
 
 
+class LookupRefusedError(ResolutionError):
+    """Raised when a resolver cannot answer a lookup, though the entity may exist."""
+
+
 def entity_label(identity_type: type) -> str:
     """The words of an identity type's name without ``Identity``.
 
@@ -313,9 +317,9 @@ class EdgeName(IdentityKey[EdgeIdentity]):
 class LinkIdentity:
     """A WAN link of one Edge, as the link resolver loads it from the recent links.
 
-    *name* is the link's display name, else its name. *logical_id* is the link's
-    ``logicalId`` text and *internal_id* its ``internalId``; *edge_id* is the Edge
-    the links were loaded for.
+    *name* is the link's display name, else its name, else its logical ID.
+    *logical_id* is the link's ``logicalId`` text and *internal_id* its
+    ``internalId``; *edge_id* is the Edge the links were loaded for.
     """
 
     name: str
@@ -323,6 +327,13 @@ class LinkIdentity:
     logical_id: str
     internal_id: uuid.UUID
     edge_id: int
+
+
+def link_name(
+    display_name: str | None, name: str | None, logical_id: str | None
+) -> str | None:
+    """A link's display name, else its name, else its logical ID."""
+    return display_name or name or logical_id or None
 
 
 @dataclass(frozen=True)
@@ -435,10 +446,14 @@ class ProfileName(IdentityKey[ProfileIdentity]):
 
 @dataclass(frozen=True)
 class ApplicationIdentity:
-    """A routable application, by its display name (else its name) and ``id``."""
+    """A routable application, by its display name (else its name) and ``id``.
+
+    *category* is the name of its class in the catalog, None when it has none.
+    """
 
     name: str
     id: int
+    category: str | None = None
 
 
 @dataclass(frozen=True)

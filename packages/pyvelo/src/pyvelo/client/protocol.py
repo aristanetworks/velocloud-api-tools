@@ -12,7 +12,7 @@ import json
 import re
 import tempfile
 from collections.abc import AsyncGenerator, Callable, Sequence
-from contextlib import aclosing, suppress
+from contextlib import suppress
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,7 +29,9 @@ from pyvelo.client.exceptions import (
     VcoEmptyResultError,
     VcoHttpError,
     VcoOperationError,
+    VcoReadOnlyError,
 )
+from pyvelo.client.method_classes import is_read
 from pyvelo.client.operations.alert import AlertMixin
 from pyvelo.client.operations.branding import BrandingMixin
 from pyvelo.client.operations.composite_role import CompositeRoleMixin
@@ -55,6 +57,7 @@ from pyvelo.client.operations.service import ServiceMixin
 from pyvelo.client.operations.software_update import SoftwareUpdateMixin
 from pyvelo.client.operations.system import SystemMixin
 from pyvelo.client.operations.websocket import RemoteDiagnosticsMixin
+from pyvelo.client.paged import Paged
 from pyvelo.core import (
     JsonRpcRequest,
     JsonRpcResponse,
@@ -84,6 +87,7 @@ ExchangeHook = Callable[[Exchange], None]
 """Callback invoked after every HTTP exchange."""
 
 _UNSAFE = re.compile(r"[^\w.-]+")
+_MAX_EMPTY_PAGES = 3
 
 
 # These operations carry credentials, configuration modules, service data, or
@@ -240,6 +244,16 @@ class VcoClientProtocol(
     )
     _ws_cache: Any = None
     _ws_cleanup_tasks: set[asyncio.Task[None]]
+    _read_only: bool = False
+
+    @property
+    def read_only(self) -> bool:
+        """True when the client refuses every method that can change VCO state."""
+        return self._read_only
+
+    def _refuse_writes(self, method: str) -> None:
+        if self._read_only and not is_read(method):
+            raise VcoReadOnlyError(method)
 
     async def __aenter__(self) -> Self:
         """The client, with its HTTP client opened."""
@@ -396,29 +410,19 @@ class VcoClientProtocol(
         method: str,
         request: PaginatedVcoModel,
         item_type: type[T],
-    ) -> AsyncGenerator[list[T]]:
-        """Yield one page per source request until VCO reports no more pages.
-
-        After each page, *request* records ``page_has_more`` and
-        ``page_next_link`` so a caller that stops early can resume from that
-        cursor. The caller's ``next_page_link`` is left unchanged.
-        """
-        more = True
-        request.record_page_cursor(None)
-        page_request = request.model_copy()
-        visited: set[str] = set()
+    ) -> AsyncGenerator[PaginatedResult[T]]:
+        """Yield each page of *method* until the VCO has no more; *request* is kept."""
+        self._refuse_writes(method)
+        page_request = request
+        cursors: set[str] = set()
+        if isinstance(request.next_page_link, str):
+            cursors.add(request.next_page_link)
+        empty_pages = 0
 
         page_type = PaginatedResult[item_type]
         response_type = JsonRpcResponse[page_type]
 
-        while more:
-            cursor = page_request.next_page_link
-            if isinstance(cursor, str):
-                if cursor in visited:
-                    raise VcoOperationError(
-                        method, "Response repeated continuation cursor"
-                    )
-                visited.add(cursor)
+        while True:
             rpc_request = JsonRpcRequest(method=method, params=page_request)
             content = rpc_request.model_dump_json(by_alias=True)
             response = await self._send_portal_request(content, item_type)
@@ -435,19 +439,46 @@ class VcoClientProtocol(
             result = self._check_rpc_result(method, validated_response)
 
             meta = result.metadata
-            more = meta.more
-            next_page_link = None
-            if more:
-                next_page_link = meta.next_page_link
-                if not next_page_link:
+            if meta.more:
+                if not meta.next_page_link:
                     raise VcoOperationError(
                         method, "Incomplete response omitted its continuation cursor"
                     )
-                page_request.next_page_link = next_page_link
+                if meta.next_page_link in cursors:
+                    raise VcoOperationError(
+                        method, "VCO repeated a page cursor; paging would not end"
+                    )
+                cursors.add(meta.next_page_link)
+                empty_pages = 0 if result.data else empty_pages + 1
+                if empty_pages >= _MAX_EMPTY_PAGES:
+                    raise VcoOperationError(
+                        method,
+                        f"VCO sent {empty_pages} empty pages in a row that each "
+                        "claimed more; paging would not end",
+                    )
+                page_request = request.model_copy(
+                    update={"next_page_link": meta.next_page_link}
+                )
 
-            request.record_page_cursor(next_page_link)
+            yield result
 
-            yield result.data
+            if not meta.more:
+                return
+
+    def paged[T: BaseModel](
+        self,
+        method: str,
+        request: PaginatedVcoModel,
+        item_type: type[T],
+        *,
+        scan_budget: int | None = None,
+    ) -> Paged[T]:
+        """A lazy read of every page of *method*."""
+        return Paged(
+            lambda r: self.portal_paginated(method, r, item_type),
+            request,
+            scan_budget=scan_budget,
+        )
 
     async def portal[T: BaseModel](
         self,
@@ -463,6 +494,7 @@ class VcoClientProtocol(
         2xx raises ``VcoHttpError``, a JSON-RPC error ``VcoOperationError`` and
         an empty result ``VcoEmptyResultError``.
         """
+        self._refuse_writes(method)
         rpc_request = JsonRpcRequest(method=method, params=request)
         content = rpc_request.model_dump_json(by_alias=True)
         response = await self._send_portal_request(content, result_type)
@@ -494,8 +526,9 @@ class VcoClientProtocol(
 
         Some list endpoints wrap their result in a paginated envelope. A complete
         envelope is unwrapped; an incomplete one raises, because following
-        cursors belongs to :meth:`portal_paginated_list`.
+        cursors belongs to :meth:`paged`.
         """
+        self._refuse_writes(method)
         rpc_request = JsonRpcRequest(method=method, params=request)
         content = rpc_request.model_dump_json(by_alias=True)
         response = await self._send_portal_request(content, item_type)
@@ -536,33 +569,11 @@ class VcoClientProtocol(
             if isinstance(request, PaginatedVcoModel):
                 raise VcoOperationError(
                     method,
-                    "Response is incomplete: paginated endpoints must use "
-                    "portal_paginated_list",
+                    "Response is incomplete: paginated endpoints must be read "
+                    "with paged",
                 )
             raise VcoOperationError(
                 method,
                 "Response is incomplete: pagination is unsupported for this request",
             )
         return page.data
-
-    async def portal_paginated_list[T: BaseModel](
-        self,
-        method: str,
-        request: PaginatedVcoModel,
-        item_type: type[T],
-    ) -> Sequence[T]:
-        """Collect pages until VCO reports no more or ``request.max_pages`` is hit.
-
-        ``max_pages`` of 0 means no cap. When the cap stops collection,
-        ``request.page_has_more`` stays True and ``request.page_next_link``
-        holds the cursor for the next page.
-        """
-        items: list[T] = []
-        page_count = 0
-        async with aclosing(self.portal_paginated(method, request, item_type)) as pages:
-            async for page in pages:
-                items.extend(page)
-                page_count += 1
-                if request.max_pages and page_count >= request.max_pages:
-                    break
-        return items

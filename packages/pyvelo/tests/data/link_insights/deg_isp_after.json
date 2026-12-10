@@ -1,0 +1,59 @@
+{
+ "method": "monitoring/getLinkDegradationSummary",
+ "params": {
+  "interval": {
+   "start": 1796259600000,
+   "end": 1796864400000
+  },
+  "viewBy": "isp",
+  "with": [
+   "after"
+  ]
+ },
+ "result": {
+  "data": [
+   {
+    "isp": "isp-a",
+    "detail": {
+     "numLinks": 3,
+     "numEdges": 3,
+     "numDegradedLinks": 3,
+     "numDegradedEdges": 3
+    },
+    "degradation": {
+     "totalMinutes": 11644,
+     "criticalMinutes": 9,
+     "fairMinutes": 11635
+    }
+   },
+   {
+    "isp": "Unknown ISP",
+    "detail": {
+     "numLinks": 2,
+     "numEdges": 1,
+     "numDegradedLinks": 2,
+     "numDegradedEdges": 1
+    },
+    "degradation": {
+     "totalMinutes": 795,
+     "criticalMinutes": 17,
+     "fairMinutes": 778
+    }
+   },
+   {
+    "isp": "isp-b",
+    "detail": {
+     "numLinks": 2,
+     "numEdges": 2,
+     "numDegradedLinks": 2,
+     "numDegradedEdges": 2
+    },
+    "degradation": {
+     "totalMinutes": 59,
+     "criticalMinutes": 0,
+     "fairMinutes": 59
+    }
+   }
+  ]
+ }
+}

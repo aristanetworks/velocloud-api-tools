@@ -732,7 +732,3 @@ class EventSeverity(StrEnum):
 class SortingDirection(StrEnum):
     ASC = "ASC"
     DESC = "DESC"
-
-
-class GetEnterpriseAlertsWith(StrEnum):
-    NOTIFICATIONS = "notifications"

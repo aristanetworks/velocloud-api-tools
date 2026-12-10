@@ -16,7 +16,7 @@ from pyvelo.client.schemas.configuration import (
     EnterpriseConfigurationProfile,
 )
 from pyvelo.config.pipeline import ConfigPipeline
-from pyvelo.config.resolver import ResolverContext, ResolverRegistry
+from pyvelo.resolvers.base import ResolverContext, ResolverRegistry
 from pyvelo.testing import MockVcoClient, ModuleStore
 from refs_helpers import CONFIG
 from segment_helpers import (

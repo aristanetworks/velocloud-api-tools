@@ -1,7 +1,7 @@
 # pyvelo
 
 Python SDK for the VeloCloud Orchestrator (VCO) API. Pydantic-typed
-client, request/response schemas, enums, models, resolvers, and a configuration
+client, request/response schemas, enums, models, resolvers (`pyvelo.resolvers`), and a configuration
 pipeline that plans and sends documents through the configuration engine
 (`pyvelo.engine`): see "Configuration documents".
 
@@ -32,8 +32,8 @@ pyvelo = { git = "https://github.com/aristanetworks/velocloud-api-tools.git", su
 | `pyvelo.engine` | the configuration engine: `schema` (the models read as one schema; `MODULE_ROOTS`), `annotations` (`Layering`, `Presence`, `Flag`, `Member`), `views` (`view`, `items`, `segment_entry`, `value_of`, `effective_of`), `draft` (`edit`, `edit_one`), `export` (`named`: a stored module as a document), `findings` (`Finding`, `PlanRefused`), `secrets` (`HeldSecrets`) |
 | `pyvelo.client.plan_send` | `send_plan`, which sends a plan's rounds and checks each answer (`SaveResult`, `PlanChanged`, `UnsentValues`) |
 | `pyvelo.config` | `ConfigPipeline` and `build_default_pipeline` (load → apply or edit → plan → save, and revert), `ConfigState`, `StateDraft`, `ConfigurationPlan`, `SaveResult`, `PlanChanged`, `PlanRefused`, `Finding`, `HeldSecrets`: see "Configuration documents" |
-| `pyvelo.config.resolver` | `Resolver` Protocol (one type parameter, the identity), `BaseResolver`, `ResolverRegistry` (`lookup`, `lookup_by`, `resolve`, `find`, `identities`), `ResolverContext`, `ResolutionError` |
-| `pyvelo.config.resolvers.*` | Concrete resolvers: edge, segment, profile, address_group, application, service_group, license, link, network_service, hub |
+| `pyvelo.resolvers.base` | `Resolver` Protocol (one type parameter, the identity), `BaseResolver`, `ResolverRegistry` (`lookup`, `lookup_by`, `resolve`, `find`, `identities`), `ResolverContext`, `ResolutionError` |
+| `pyvelo.resolvers.*` | Concrete resolvers: edge, segment, profile, address_group, application, service_group, license, link, network_service, hub |
 | `pyvelo.testing` | Test fixtures: `FakeEdge`, `FakeSegment`, `mock_vco_client_factory`, `make_jsonrpc_response`, `make_transport`; `MockVcoClient` and `ModuleStore`, a fake VCO that holds configuration module rows and serves their reads and writes (`store_of`, `as_stored`), storing what the VCO would store by the answers recorded in `vco_answers.json` (`ANSWERS`, `ERRORS`); `network_segment_wire`, one item of a `getEnterpriseNetworkSegments` answer in wire keys, to parse with `NetworkSegment.model_validate` and hand a segment resolver as the VCO gives it (`make_segment_resolver` builds one) |
 
 `VcoClient(host, token)` strips the whitespace around the token. A token that
@@ -198,19 +198,51 @@ draft, where the intents are:
 | `qos.service_rate_limit.inherit()` | the edge stores nothing, so the profile's value applies |
 | `qos.service_rate_limit.localize()` | the profile's value (or the display default) is copied in as the edge's own, pinned, and returned to be edited in place |
 
-## Portal list and pagination methods
+## Portal list methods
 
 | Method | Use for | Source requests |
 |---|---|---|
 | `portal_list` | Non-paginated list endpoints | One. A complete paginated envelope is unwrapped; an incomplete one raises. |
-| `portal_paginated` | Callers that control paging | One per yielded page. |
-| `portal_paginated_list` | Paginated endpoints returning a list | Until the last page, or `request.max_pages` pages when it is non-zero. |
+| `portal_paginated` | The transport under `Paged`; to control paging, read a wrapper's `.pages()` | One per yielded page. |
 
-Both paginated methods record `page_has_more` and `page_next_link` on the
-caller's request after every page; the caller's `next_page_link` is not
-modified. After a capped `portal_paginated_list`, `page_has_more=True` marks
-the result incomplete and `page_next_link` resumes from the next page. A page
-reporting `more` without a cursor raises instead of repeating the request.
+A page reporting `more` without a cursor, a cursor the read has already sent, or a
+third empty page in a row that still reports `more` raises `VcoOperationError`
+instead of paging forever.
+
+## Paged reads
+
+A paginated wrapper returns `Paged[T]`. Nothing is sent until it is read.
+
+| Read | Result |
+|---|---|
+| `await p` | Every row, as a list. |
+| `async for row in p` | Rows, one page fetched at a time. |
+| `async for page in p.pages()` | One list per page. |
+| `await p.collect(n)` | `Collected(items, truncated, reason, scanned, matched)` with at most `n` items. |
+
+`has_more`, `next_page_link`, `scanned`, `matched`, `truncated` and
+`truncated_reason` live on the `Paged` and reset on each read. The request is
+never changed, so a `Paged` can be read again from the request's own cursor.
+`next_page_link` is the cursor of the page after the last one read: resuming
+from it after a read stopped mid-page skips the rest of that page.
+
+When the caller leaves `limit` unset, the page size comes from `max_items` in
+`collect` and is the method's largest page otherwise. An explicit `limit` is
+kept but clamped to the largest page.
+
+`.filter(keep)` and `.map(fn)` are lazy and apply before counting. A read
+without a filter has no scan budget. With one, the budget is `10 * max_items`
+rows in `collect` and 20,000 rows in the other modes. `.within(n)` sets the
+budget; `0` means unlimited. A read stopped by the budget sets `truncated`
+with reason `scan_budget`; one stopped by `max_items` uses `max_items`.
+
+To leave an `async for` early, wrap it so the read is closed at once:
+
+```python
+async with contextlib.aclosing(aiter(p)) as rows:
+    async for row in rows:
+        break
+```
 
 ## Source request observations
 

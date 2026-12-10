@@ -22,11 +22,6 @@ from pyvelo.client.plan_send import ModuleTarget, SavePlan
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import GetConfiguration
 from pyvelo.config.registry import seed_object_groups
-from pyvelo.config.resolver import ResolverContext, ResolverRegistry
-from pyvelo.config.resolvers.address_group import AddressGroupResolver
-from pyvelo.config.resolvers.license import LicenseResolver
-from pyvelo.config.resolvers.network_service import NetworkServiceResolver
-from pyvelo.config.resolvers.segment import SegmentResolver
 from pyvelo.core.identity import (
     LicenseIdentity,
     NetworkServiceIdentity,
@@ -49,6 +44,11 @@ from pyvelo.engine.records import Context
 from pyvelo.engine.save import ConfigurationPart, plan_save
 from pyvelo.engine.secrets import SecretProvider
 from pyvelo.engine.segments import segment_numbers
+from pyvelo.resolvers.address_group import AddressGroupResolver
+from pyvelo.resolvers.base import ResolverContext, ResolverRegistry
+from pyvelo.resolvers.license import LicenseResolver
+from pyvelo.resolvers.network_service import NetworkServiceResolver
+from pyvelo.resolvers.segment import SegmentResolver
 
 _PRELOADED: Final = (SegmentIdentity, NetworkServiceIdentity)
 _NO_CONFIGURATIONS: Final[Mapping[ModuleTarget, Mapping[str, Json]]] = MappingProxyType(

@@ -229,11 +229,10 @@ from pyvelo.client.schemas.edge import (
 )
 from pyvelo.client.schemas.enterprise import GetEnterprise, GetEnterpriseEdges
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
-from pyvelo.config.resolver import ResolverContext
-from pyvelo.config.resolvers.hub import HubResolver
 from pyvelo.core import (
     Alias,
     ConfigContext,
+    PaginatedResult,
     PaginatedVcoModel,
     RowsModifiedConfirmation,
     VcoModel,
@@ -247,6 +246,8 @@ from pyvelo.engine.normalize import is_owned, strip_owned
 from pyvelo.engine.paths import AtStep, FieldStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
+from pyvelo.resolvers.base import ResolverContext
+from pyvelo.resolvers.hub import HubResolver
 
 if TYPE_CHECKING:
     from collections.abc import (
@@ -1992,8 +1993,8 @@ def _guarded_delete(
 
 
 def _checked_pages(
-    paginated: Callable[..., AsyncGenerator[list[Any]]],
-) -> Callable[..., AsyncGenerator[list[Any]]]:
+    paginated: Callable[..., AsyncGenerator[PaginatedResult[Any]]],
+) -> Callable[..., AsyncGenerator[PaginatedResult[Any]]]:
     """*paginated*, the client's ``portal_paginated``, with ``check_call`` before it.
 
     It is a generator, so the check runs when the first page is asked for.
@@ -2001,7 +2002,7 @@ def _checked_pages(
 
     async def guarded_paginated[T: BaseModel](
         method: str, request: PaginatedVcoModel, item_type: type[T]
-    ) -> AsyncGenerator[list[T]]:
+    ) -> AsyncGenerator[PaginatedResult[T]]:
         check_call(method)
         async with aclosing(paginated(method, request, item_type)) as pages:
             async for page in pages:
@@ -2017,9 +2018,9 @@ def run_of(client: VcoClient) -> LiveRun:
 
     The guard is on the client's own methods, so a test that forgets every
     helper is refused too. It covers every portal call the client makes
-    (``portal``, ``portal_list``, ``portal_paginated`` and
-    ``portal_paginated_list``): a read passes, and a write passes only from
-    ``update_configuration_module``, ``insert_configuration_module`` or
+    (``portal``, ``portal_list`` and ``portal_paginated``): a read passes, and
+    a write passes only from ``update_configuration_module``,
+    ``insert_configuration_module`` or
     ``delete_configuration_module`` (inside a ``restoring`` block, to a module
     that block covers; an insert and a delete only of a firewall or a QoS
     module, where
@@ -2055,7 +2056,7 @@ def run_of(client: VcoClient) -> LiveRun:
     attributes["portal_paginated"] = _checked_pages(client.portal_paginated)
     for name, (method, kind) in ROLE_CALLS.items():
         attributes[name] = _guarded_role_call(run, getattr(client, name), method, kind)
-    for name in ("portal", "portal_list", "portal_paginated_list"):
+    for name in ("portal", "portal_list"):
         attributes[name] = _checked_call(getattr(client, name), run)
     return run
 

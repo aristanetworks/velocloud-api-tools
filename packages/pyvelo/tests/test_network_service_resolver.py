@@ -10,9 +10,6 @@ real client parses them.
 import uuid
 
 import pytest
-from pyvelo.config.resolver import ResolverContext, ResolverRegistry
-from pyvelo.config.resolvers.network_service import NetworkServiceResolver
-from pyvelo.config.resolvers.segment import SegmentResolver
 from pyvelo.core.identity import (
     NetworkServiceIdentity,
     NetworkServiceLogicalId,
@@ -22,6 +19,9 @@ from pyvelo.core.identity import (
     ResolverNotLoadedError,
     SegmentIdentity,
 )
+from pyvelo.resolvers.base import ResolverContext, ResolverRegistry
+from pyvelo.resolvers.network_service import NetworkServiceResolver
+from pyvelo.resolvers.segment import SegmentResolver
 from pyvelo.testing import ModuleStore, make_segment_resolver
 from pyvelo.testing.fixtures import make_network_service_resolver
 

@@ -1,7 +1,6 @@
 """Tests for resolution_error() and resolve_name() fuzzy matching helpers."""
 
 import pytest
-from pyvelo.config.resolver import resolve_name
 from pyvelo.core.identity import (
     ApplicationIdentity,
     EdgeIdentity,
@@ -10,6 +9,7 @@ from pyvelo.core.identity import (
     SegmentIdentity,
     resolution_error,
 )
+from pyvelo.resolvers.base import resolve_name
 
 
 def test_identity_type_is_a_class_and_the_candidates_are_the_names_listed() -> None:
