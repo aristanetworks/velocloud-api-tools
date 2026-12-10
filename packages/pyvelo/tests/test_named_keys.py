@@ -387,6 +387,8 @@ UNREAD = {
     "GetProxyEventsList.filters",
     "ApiFiltersAnd.and_",
     "ApiFiltersOr.or_",
+    "ApiTreeAnd.and_",
+    "ApiTreeOr.or_",
 }
 
 

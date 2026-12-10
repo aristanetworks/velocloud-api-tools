@@ -82,10 +82,14 @@ from pydantic import (
     PrivateAttr,
     SerializationInfo,
     SerializerFunctionWrapHandler,
+    StrictFloat,
+    StrictInt,
+    StrictStr,
     Tag,
     TypeAdapter,
     ValidationError,
     model_serializer,
+    model_validator,
 )
 from pydantic.alias_generators import to_camel
 from pydantic.fields import FieldInfo
@@ -2194,6 +2198,96 @@ type ApiGroupFilters = Annotated[
     ApiFiltersAnd | ApiFiltersOr,
     BeforeValidator(_wrap_bare_filter),
 ]
+
+
+_TREE_MAX_DEPTH: Final = 20
+
+
+class ApiTreeFilter(VcoModel):
+    """A leaf of a tree filter: exactly ``field``, ``operator`` and ``value``."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
+
+    field: str
+    operator: str
+    value: (
+        StrictStr | StrictInt | StrictFloat | list[StrictStr | StrictInt | StrictFloat]
+    )
+
+
+def _tree_depth(node: object) -> int:
+    if isinstance(node, ApiTreeAnd):
+        children = node.and_
+    elif isinstance(node, ApiTreeOr):
+        children = node.or_
+    else:
+        return 1
+    return 1 + max(_tree_depth(child) for child in children)
+
+
+def _check_tree_depth(node: ApiTreeAnd | ApiTreeOr) -> None:
+    if _tree_depth(node) > _TREE_MAX_DEPTH:
+        raise ValueError(
+            f"a tree filter nests at most {_TREE_MAX_DEPTH} levels: the VCO refuses "
+            f"a deeper one, so split the conditions into fewer nested groups"
+        )
+
+
+class ApiTreeAnd(VcoModel):
+    """A tree filter group that holds when all of its children do."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
+
+    and_: Annotated[
+        list[ApiFilterTree], annotated_types.Len(min_length=1), Alias("and")
+    ]
+
+    @model_validator(mode="after")
+    def _check_depth(self) -> Self:
+        _check_tree_depth(self)
+        return self
+
+
+class ApiTreeOr(VcoModel):
+    """A tree filter group that holds when any one of its children does."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
+
+    or_: Annotated[list[ApiFilterTree], annotated_types.Len(min_length=1), Alias("or")]
+
+    @model_validator(mode="after")
+    def _check_depth(self) -> Self:
+        _check_tree_depth(self)
+        return self
+
+
+def _tree_discriminator(v: object) -> str | None:
+    if is_dict(v):
+        if "and" in v or "and_" in v:
+            return "and"
+        return "or" if "or" in v or "or_" in v else "leaf"
+    if isinstance(v, ApiTreeAnd):
+        return "and"
+    if isinstance(v, ApiTreeOr):
+        return "or"
+    return "leaf" if isinstance(v, ApiTreeFilter) else None
+
+
+type ApiFilterTree = Annotated[
+    (
+        Annotated[ApiTreeFilter, Tag("leaf")]
+        | Annotated[ApiTreeAnd, Tag("and")]
+        | Annotated[ApiTreeOr, Tag("or")]
+    ),
+    Discriminator(_tree_discriminator),
+]
+"""A link insights filter: one leaf or an ``and``/``or`` group, nested to 20 levels."""
+
+ApiTreeAnd.model_rebuild()
+ApiTreeOr.model_rebuild()
+# Each group embeds the other's schema; a second pass carries the aliases set late.
+ApiTreeAnd.model_rebuild(force=True)
+ApiTreeOr.model_rebuild(force=True)
 
 
 # ---------------------------------------------------------------------------
