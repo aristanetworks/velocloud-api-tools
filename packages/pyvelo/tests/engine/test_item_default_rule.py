@@ -24,8 +24,8 @@ from pyvelo.engine.stated import stated
 
 from .document_support import (
     anchors_an_inheriting_copy,
-    edits_an_entry_a_take_over_resets,
     follows_item_take_over,
+    states_an_entry_a_take_over_resets,
 )
 
 DS: Final = schema_of(DeviceSettingsData)
@@ -503,7 +503,7 @@ _ADDED_MAC = Path(
 )
 
 
-def test_an_anchor_into_a_list_a_take_over_resets_is_refused_as_ruled() -> None:
+def test_an_anchor_into_a_list_a_take_over_resets_is_refused() -> None:
     stored = _with_mac_bypass(override=False)
     doc: Json = {
         "routedInterfaces": {
@@ -522,8 +522,8 @@ def test_an_anchor_into_a_list_a_take_over_resets_is_refused_as_ruled() -> None:
     ctx = Context(EDGE, profile=_routed_case().profile)
     with pytest.raises(DocumentError) as raised:
         read_document(DS, doc, stored, ctx=ctx)
-    assert raised.value.rule == "anchor"
-    assert anchors_an_inheriting_copy(DS, raised.value, stored, ctx)
+    assert raised.value.rule == "reset_by_take_over"
+    assert states_an_entry_a_take_over_resets(DS, raised.value, stored, ctx)
 
 
 def test_an_anchor_refusal_elsewhere_stays_a_failure() -> None:
@@ -593,7 +593,7 @@ def test_an_entry_edit_in_a_list_a_take_over_resets_is_refused(
         FieldStep("options"),
         ItemStep(6),
     )
-    assert edits_an_entry_a_take_over_resets(DS, raised.value, case.stored, ctx)
+    assert states_an_entry_a_take_over_resets(DS, raised.value, case.stored, ctx)
 
 
 def test_a_whole_list_statement_in_a_take_over_holds_the_stated_list() -> None:
@@ -617,10 +617,45 @@ def test_an_entry_edit_refusal_elsewhere_stays_a_failure() -> None:
     with pytest.raises(DocumentError) as raised:
         read_document(DS, _options_doc({"6": {"value": "1"}}), case.stored, ctx=ctx)
     own = _with_options(override=True)
-    assert not edits_an_entry_a_take_over_resets(DS, raised.value, own.stored, ctx)
-    unheld = DocumentError(
-        Path((*raised.value.path.steps[:-1], ItemStep(42))),
-        "reset_by_take_over",
-        {"entry": "42"},
-    )
-    assert not edits_an_entry_a_take_over_resets(DS, unheld, case.stored, ctx)
+    assert not states_an_entry_a_take_over_resets(DS, raised.value, own.stored, ctx)
+    empty = _network_case()
+    ctx = Context(EDGE, profile=empty.profile)
+    assert not states_an_entry_a_take_over_resets(DS, raised.value, empty.stored, ctx)
+
+
+def _mac_add(*fields: tuple[str, Json]) -> Json:
+    entry: dict[str, Json] = {"_op": "add", **dict(fields)}
+    return {
+        "routedInterfaces": {
+            "GE3": {"radiusAuthentication": {"macBypass": {_ADDED: entry}}}
+        }
+    }
+
+
+_ADDED: Final = "00:00:00:00:00:02"
+
+
+def test_an_add_to_a_list_a_take_over_resets_is_refused_when_it_drops_entries() -> None:
+    stored = _with_mac_bypass(override=False)
+    ctx = Context(EDGE, profile=_routed_case().profile)
+    with pytest.raises(DocumentError) as raised:
+        read_document(DS, _mac_add(), stored, ctx=ctx)
+    assert raised.value.rule == "reset_by_take_over"
+    assert raised.value.path == _ADDED_MAC
+    assert states_an_entry_a_take_over_resets(DS, raised.value, stored, ctx)
+    own = _with_mac_bypass(override=True)
+    assert not states_an_entry_a_take_over_resets(DS, raised.value, own, ctx)
+
+
+def test_an_add_to_a_list_a_take_over_resets_is_read_when_it_drops_nothing() -> None:
+    case = _routed_case()
+    ge3 = _named(case.stored["routedInterfaces"], "GE3")
+    ge3["radiusAuthentication"] = {"enabled": True, "macBypass": [], "aclCheck": False}
+    ctx = Context(EDGE, profile=case.profile)
+    reading = read_document(DS, _mac_add(("description", "")), case.stored, ctx=ctx)
+    saved = apply(DS, plan_edits(DS, case.stored, reading, EDGE), case.stored, EDGE)
+    row = _named(cast("list[Row]", _routed(saved)), "GE3")
+    assert row["override"] is True
+    assert row["radiusAuthentication"]["macBypass"] == [
+        {"address": _ADDED, "description": ""}
+    ]

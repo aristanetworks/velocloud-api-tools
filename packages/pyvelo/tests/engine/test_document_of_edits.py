@@ -45,11 +45,11 @@ from .document_support import (
     anchors_an_inheriting_copy,
     built_rule,
     css_config,
-    edits_an_entry_a_take_over_resets,
     follows_item_take_over,
     qos,
     rules_of,
     rules_place,
+    states_an_entry_a_take_over_resets,
 )
 from .laws import judged
 from .strategies import (
@@ -587,8 +587,8 @@ def edits_to_state(draw: st.DrawFn) -> tuple[str, Layer, Json, Json]:
         if anchors_an_inheriting_copy(root, error, s, Context(scope)):
             event("an edit anchored in an inheriting item it takes over, refused")
             reject()
-        if edits_an_entry_a_take_over_resets(root, error, s, Context(scope)):
-            event("an entry edit in a list an item take-over resets, refused")
+        if states_an_entry_a_take_over_resets(root, error, s, Context(scope)):
+            event("an entry stated in a list an item take-over resets, refused")
             reject()
         if not expected_refusal(root, error, s, t, scope):
             raise

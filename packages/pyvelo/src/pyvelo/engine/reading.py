@@ -3075,6 +3075,7 @@ class _Items:
             merged = replace(statement, op="merge")
             self.existing(held[0], merged, unstable=False)
             return
+        self.refuse_reset(where, statement)
         self.reader.note(where, "not_idempotent")
         self.add(where, statement, _body(statement), statement.selector.text)
 
@@ -3162,16 +3163,18 @@ class _Items:
         self.add(where, statement, given, selector.text)
 
     def refuse_reset(self, where: Path, statement: ItemStatement) -> None:
-        """Refuse an edit of an entry only the copies a take-over resets hold."""
-        if statement.op == "add":
-            return
+        """Refuse an entry statement in a list whose take-over drops held entries."""
         found = self.reader.reset_entries(self.here.path)
-        if any(self.find(items, statement.selector).positions for items in found):
+        if any(self.dropped(item) for items in found for item in items):
             data: dict[str, Json] = {
                 "entry": statement.selector.text,
                 "why": RESET_BY_TAKE_OVER,
             }
             raise DocumentError(where, "reset_by_take_over", data)
+
+    def dropped(self, item: Json) -> bool:
+        key = key_of(self.here, item, self.scope)
+        return key is None or not self.index.holding(self.stored, key)
 
     def take_over(self, statement: ItemStatement) -> bool:
         """Take over the profile's item a merge names that the edge does not hold."""

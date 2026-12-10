@@ -33,7 +33,7 @@ from pyvelo.engine.json import (
     same_json,
 )
 from pyvelo.engine.normalize import default_of
-from pyvelo.engine.pairing import item_step, selection
+from pyvelo.engine.pairing import holding, item_step, key_of, selection
 from pyvelo.engine.paths import AtStep, FieldStep, Path
 from pyvelo.engine.places import Place, Scope, field_place, item_place, root_place
 from pyvelo.engine.schema import Object, schema_of
@@ -395,15 +395,29 @@ def anchors_an_inheriting_copy(
     return not _selects(here, base, inner, anchor, ctx.scope)
 
 
-def edits_an_entry_a_take_over_resets(
+def _drops_an_entry(
+    here: Place, base: Value, held: Value, inner: Path, scope: Scope
+) -> bool:
+    if not is_dict(held):
+        return False
+    node = cast("Object", here.node)
+    copy = Locator(node, held, scope)
+    listed, items = copy.place_at(inner), copy.value_at(inner)
+    if listed is None or not isinstance(items, list):
+        return False
+    kept = Locator(node, base, scope).value_at(inner) if is_dict(base) else ABSENT
+    kept_items = kept if isinstance(kept, list) else []
+    for item in items:
+        key = key_of(listed, item, scope)
+        if key is None or not holding(listed, kept_items, key, scope):
+            return True
+    return False
+
+
+def states_an_entry_a_take_over_resets(
     root: Object, error: DocumentError, s: Json, ctx: Context
 ) -> bool:
-    entry = error.data.get("entry")
-    if (
-        error.rule != "reset_by_take_over"
-        or ctx.scope.layer != "edge"
-        or not isinstance(entry, str)
-    ):
+    if error.rule != "reset_by_take_over" or ctx.scope.layer != "edge":
         return False
     found = _reset_list(root, Path(error.path.steps[:-1]), s, ctx)
     if found is None:
@@ -412,6 +426,4 @@ def edits_an_entry_a_take_over_resets(
     old = before.value_at(here.path)
     base = item_copy_base(here, old, ctx.scope)
     copies = (old, _profile_item(here.path, before, ctx))
-    return not _selects(here, base, inner, entry, ctx.scope) and any(
-        _selects(here, held, inner, entry, ctx.scope) for held in copies
-    )
+    return any(_drops_an_entry(here, base, held, inner, ctx.scope) for held in copies)

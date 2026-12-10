@@ -138,10 +138,10 @@ PROFILE_REFRESHES = (
 )
 RESET_BY_TAKE_OVER = (
     "this change takes the item over from its profile, and a taken-over item "
-    "starts from its default, which holds none of this list's entries; an edit of "
-    "one entry would silently be read as a new entry and drop or misread the "
-    "others; state the list whole with every entry it should hold, or take the "
-    "item over first and then edit the list"
+    "starts from its default, which holds none of the entries this list holds "
+    "now; an edit of one entry would silently be read as a new entry, and an "
+    "added entry would silently drop the others; state the list whole with every "
+    "entry it should hold, or take the item over first and then edit the list"
 )
 DEFAULT_REPLACES_PROFILE = (
     "taking this section over starts it from its default, so these fields stop "
