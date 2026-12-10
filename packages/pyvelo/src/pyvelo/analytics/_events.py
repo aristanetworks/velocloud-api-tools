@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Final
 
 import polars as pl
-from pydantic import MISSING
 
 from pyvelo.analytics._collect import truncated_warning
 from pyvelo.analytics._inventory import UTC_TIMESTAMP, attr, plain
@@ -21,6 +20,7 @@ from pyvelo.analytics.id_columns import (
     SEGMENT_NAME,
 )
 from pyvelo.analytics.meta import ColumnMeta
+from pyvelo.core import value_or
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -106,7 +106,7 @@ def events_frame(
     truncated_at: int | None,
 ) -> MetricFrame:
     """One row per event in VCO order; *interval* is the window asked for."""
-    end = utc_now() if interval.end is MISSING else interval.end
+    end = value_or(interval.end, None) or utc_now()
     return declared_frame(
         [_event_row(item, enterprise_id) for item in items],
         EVENT_COLUMNS,

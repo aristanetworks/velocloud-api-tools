@@ -59,6 +59,7 @@ from pyvelo.client.schemas.metrics import (
     GetEdgeSegmentSeries,
     GetEnterpriseFlowMetrics,
 )
+from pyvelo.core import value_or
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -488,8 +489,7 @@ def _totals_frame(
 
 
 def _plain(value: object) -> object:
-    if value is MISSING:
-        return None
+    value = value_or(value, None)
     if isinstance(value, float):
         return None if math.isnan(value) else int(value)
     return value

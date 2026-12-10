@@ -20,6 +20,7 @@ from pyvelo.analytics._time import IRREGULAR, Grid, utc_now
 from pyvelo.analytics.columns import Col, declared_frame
 from pyvelo.analytics.meta import ColumnMeta, Facets, Vantage
 from pyvelo.client.enums.link_quality import QualityState, TrafficType
+from pyvelo.core import value_or
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -105,12 +106,10 @@ def _sample_rows(
     *,
     individual_scores: bool,
 ) -> list[dict[str, object]]:
-    before = {} if sample.before is MISSING else sample.before
+    before = value_or(sample.before, {})
     after = sample.after
-    scores = {} if data.score is MISSING else data.score
-    sample_scores = (
-        {} if not individual_scores or sample.score is MISSING else sample.score
-    )
+    scores = value_or(data.score, {})
+    sample_scores = value_or(sample.score, {}) if individual_scores else {}
     kinds = sorted({*before, *after})
     return [
         {
@@ -158,15 +157,14 @@ def _time_meta(
     entries: Mapping[str, LinkQualityData], ctx: QoeContext
 ) -> tuple[dict[str, object], list[str]]:
     runs = [
-        (data.timeseries, None if data.sample_length is MISSING else data.sample_length)
+        (data.timeseries, value_or(data.sample_length, None))
         for data in entries.values()
         if data.timeseries is not MISSING and data.timeseries
     ]
     if not runs:
-        end = ctx.interval.end
         meta: dict[str, object] = {
             "interval_start": ctx.interval.start,
-            "interval_end": utc_now() if end is MISSING else end,
+            "interval_end": value_or(ctx.interval.end, None) or utc_now(),
             "bucket_s": None,
         }
         return meta, [INTERVAL_AS_REQUESTED, IRREGULAR]

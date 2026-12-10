@@ -7,7 +7,7 @@ from pyvelo.analytics.frame import MetricFrame
 from pyvelo.core import value_or
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Iterable, Mapping, Sequence
     from enum import StrEnum
 
     from pyvelo.core.base import VcoModel
@@ -40,6 +40,17 @@ def get_field(obj: VcoModel | dict[str, Any], field: str) -> Any:
     if isinstance(obj, dict):
         return obj.get(field)
     return value_or(getattr(obj, field, None), None)
+
+
+def field(model: object, name: str) -> object:
+    """*model*'s *name* field; null when *model* or the field is unset or absent."""
+    model = value_or(model, None)
+    return None if model is None else value_or(getattr(model, name, None), None)
+
+
+def cells(model: object, columns: Mapping[str, str]) -> dict[str, object]:
+    """One cell per column of *columns*, read from the field it names on *model*."""
+    return {column: field(model, name) for column, name in columns.items()}
 
 
 def split_synthetic_other[T: VcoModel | dict[str, Any]](

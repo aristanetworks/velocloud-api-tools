@@ -7,8 +7,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
 import polars as pl
-from pydantic import MISSING
 
+from pyvelo.analytics._helpers import cells, field
 from pyvelo.analytics._inventory import UTC_TIMESTAMP, attr, plain
 from pyvelo.analytics._link_insights import LINK_IDENTITY_COLUMNS
 from pyvelo.analytics.columns import Col
@@ -119,11 +119,6 @@ class FlowGroup:
     row: RowCells
 
 
-def _value(item: Any, field: str) -> Any:
-    value = getattr(item, field, MISSING)
-    return None if value is MISSING else value
-
-
 def _int(value: object) -> int | None:
     if isinstance(value, int) and not isinstance(value, bool):
         return value
@@ -132,21 +127,21 @@ def _int(value: object) -> int | None:
     return None
 
 
-def _first_int(item: Any, field: str) -> int | None:
-    found = _value(item, field)
-    return _int(_value(item, "name") if found is None else found)
+def _first_int(item: Any, name: str) -> int | None:
+    found = field(item, name)
+    return _int(field(item, "name") if found is None else found)
 
 
 def _app_cells(
     app_id: int | None, category_id: int | None, names: Names
 ) -> dict[str, object]:
     app = None if app_id is None else names.app(app_id)
-    category = None if app is None else app.category
+    category = field(app, "category")
     if category is None and category_id is not None:
         category = names.category(category_id)
     return {
         "app_id": app_id,
-        "app_name": None if app is None else app.name,
+        "app_name": field(app, "name"),
         "app_category": category,
     }
 
@@ -162,7 +157,7 @@ def _segment_cells(segment_id: int | None, names: Names) -> dict[str, object]:
     segment = None if segment_id is None else names.segment(segment_id)
     return {
         "segment_id": segment_id,
-        "segment_name": None if segment is None else segment.name,
+        "segment_name": field(segment, "name"),
     }
 
 
@@ -176,17 +171,16 @@ def _device_cells(key: object) -> dict[str, object]:
 
 
 def _device_keys(item: Any, _names: Names) -> dict[str, object]:
-    source_ip, source_mac = _value(item, "source_ip"), _value(item, "source_mac")
+    source_ip, source_mac = field(item, "source_ip"), field(item, "source_mac")
     if source_ip is None and source_mac is None:
-        return _device_cells(_value(item, "name"))
+        return _device_cells(field(item, "name"))
     return {"source_ip": source_ip, "source_mac": source_mac}
 
 
 def _device_totals(item: Any, names: Names) -> dict[str, object]:
-    info = _value(item, "info")
+    info = field(item, "info")
     return _device_keys(item, names) | {
-        c.name: None if info is None else plain(getattr(info, c.name, MISSING))
-        for c in DEVICE_INFO_COLUMNS
+        c.name: plain(field(info, c.name)) for c in DEVICE_INFO_COLUMNS
     }
 
 
@@ -195,13 +189,13 @@ def link_identity_cells(
 ) -> dict[str, object]:
     """The edge and link identity cells of a resolved *link* on *edge*."""
     return {
-        "edge_id": None if link is None else link.edge_id,
-        "edge_name": None if edge is None else edge.name,
-        "edge_logical_id": None if edge is None else str(edge.logical_id),
-        "link_id": None if link is None else link.id,
-        "link_name": None if link is None else link.name,
-        "link_logical_id": None if link is None else link.logical_id or None,
-        "link_internal_id": None if link is None else str(link.internal_id),
+        "edge_id": field(link, "edge_id"),
+        "edge_name": field(edge, "name"),
+        "edge_logical_id": plain(field(edge, "logical_id")),
+        "link_id": field(link, "id"),
+        "link_name": field(link, "name"),
+        "link_logical_id": field(link, "logical_id") or None,
+        "link_internal_id": plain(field(link, "internal_id")),
     }
 
 
@@ -209,31 +203,29 @@ def _link_cells(item: Any, names: Names) -> dict[str, object]:
     link_id = _first_int(item, "link_id")
     link = None if link_id is None else names.link_by_id(link_id)
     edge = None if link is None else names.edge_by_id(link.edge_id)
-    cells: dict[str, object] = {c.name: None for c in LINK_GROUP_COLUMNS}
+    blank: dict[str, object] = {c.name: None for c in LINK_GROUP_COLUMNS}
     return (
-        cells
+        blank
         | link_identity_cells(link, edge)
-        | {"link_id": link_id, "service_groups": _value(item, "service_groups")}
+        | {"link_id": link_id, "service_groups": field(item, "service_groups")}
     )
 
 
 def _edge_cells(item: Any, names: Names) -> dict[str, object]:
-    found = _value(item, "edge_logical_id")
+    found = field(item, "edge_logical_id")
     logical_id = None if found is None else str(found)
     edge = None if logical_id is None else names.edge(logical_id)
-    return {
-        "edge_id": None if edge is None else edge.id,
-        "edge_name": None if edge is None else edge.name,
-        "edge_logical_id": logical_id,
+    return cells(edge, {"edge_id": "id", "edge_name": "name"}) | {
+        "edge_logical_id": logical_id
     }
 
 
-def _dest(column: Col, field: str) -> FlowGroup:
-    def cells(item: Any, _names: Names) -> dict[str, object]:
-        found = _value(item, field)
-        return {column.name: _value(item, "name") if found is None else found}
+def _dest(column: Col, name: str) -> FlowGroup:
+    def row(item: Any, _names: Names) -> dict[str, object]:
+        found = field(item, name)
+        return {column.name: field(item, "name") if found is None else found}
 
-    return FlowGroup(column.name, (column,), (column.name,), cells)
+    return FlowGroup(column.name, (column,), (column.name,), row)
 
 
 _DEVICE_KEYS: Final = ("source_ip", "source_mac")
@@ -244,7 +236,7 @@ EDGE_GROUPS: Final[Mapping[FlowGroupBy, FlowGroup]] = {
         (APP_ID, APP_NAME, APP_CATEGORY),
         ("app_id",),
         lambda item, names: _app_cells(
-            _first_int(item, "application"), _int(_value(item, "category")), names
+            _first_int(item, "application"), _int(field(item, "category")), names
         ),
     ),
     FlowGroupBy.CATEGORY: FlowGroup(
@@ -279,7 +271,7 @@ EDGE_SERIES_GROUPS: Final[Mapping[FlowGroupBy, FlowGroup]] = {
         "source_ip",
         (SOURCE_IP, SOURCE_MAC),
         _DEVICE_KEYS,
-        lambda item, _names: _device_cells(_value(item, "name")),
+        lambda item, _names: _device_cells(field(item, "name")),
     ),
 }
 

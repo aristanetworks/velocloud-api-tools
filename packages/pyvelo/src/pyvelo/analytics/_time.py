@@ -6,10 +6,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Final
 
-from pydantic import MISSING
-
 from pyvelo.analytics.meta import IRREGULAR
-from pyvelo.core import ApiInterval
+from pyvelo.core import ApiInterval, value_or
 
 ROLLUP_MS: Final = 300_000
 INTERVAL_ALIGNED: Final = "interval aligned to 5 minutes"
@@ -61,11 +59,8 @@ def align_interval(
     interval: ApiInterval, *, now: datetime | None = None
 ) -> AlignedInterval:
     """Floor the start and ceil the end to 5 minutes, in UTC; no end means *now*."""
-    given = interval.end
-    if given is MISSING:
-        given = utc_now() if now is None else now
     start = interval.start.astimezone(UTC)
-    end = given.astimezone(UTC)
+    end = (value_or(interval.end, None) or now or utc_now()).astimezone(UTC)
     if end <= start:
         msg = "interval end must be after its start: swap them or widen the interval"
         raise ValueError(msg)
