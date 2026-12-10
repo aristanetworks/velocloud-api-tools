@@ -26,6 +26,7 @@ This package is split into these submodules:
   check of them, and the patch that takes one out of its list
 - secrets: hide_secrets, which shows a value without its secrets, and restore_secrets,
   which puts them back where a document holds the mask
+- filters: the common filter and sort form, its builders and parsers
 - mending: the patches that mend an error, as data, and the one that makes a hub a
   backhaul hub
 
@@ -112,6 +113,22 @@ from .fields import (
     is_positional,
     is_secret,
     is_server_owned,
+)
+from .filters import (
+    All,
+    Any_,
+    Condition,
+    F,
+    FieldRef,
+    Filter,
+    Op,
+    S,
+    Sort,
+    SortKey,
+    SortRef,
+    iter_conditions,
+    parse_filter,
+    parse_sort,
 )
 from .identity import (
     AddressGroupId,
@@ -238,6 +255,8 @@ __all__ = [
     "AddressGroupLogicalId",
     "AddressGroupName",
     "Alias",
+    "All",
+    "Any_",
     "ApiFilter",
     "ApiFilters",
     "ApiFiltersAnd",
@@ -253,6 +272,7 @@ __all__ = [
     "ByPresence",
     "CoerceInt",
     "Composed",
+    "Condition",
     "ConfigContext",
     "ContextDefault",
     "ContextDefaults",
@@ -270,8 +290,11 @@ __all__ = [
     "EdgeOnly",
     "Effective",
     "Encoding",
+    "F",
     "FieldKind",
+    "FieldRef",
     "FieldSite",
+    "Filter",
     "FixedList",
     "GatewayId",
     "GatewayIdentity",
@@ -324,6 +347,7 @@ __all__ = [
     "NoneIsTrue",
     "NoneIsZero",
     "Normalizer",
+    "Op",
     "Origin",
     "OverrideFlag",
     "Owned",
@@ -350,6 +374,7 @@ __all__ = [
     "Resolved",
     "ResolverNotLoadedError",
     "RowsModifiedConfirmation",
+    "S",
     "Secret",
     "SegmentId",
     "SegmentIdentity",
@@ -362,6 +387,9 @@ __all__ = [
     "ServiceGroupLogicalId",
     "ServiceGroupName",
     "Sets",
+    "Sort",
+    "SortKey",
+    "SortRef",
     "Tinyint",
     "Unconverted",
     "VcoModel",
@@ -403,6 +431,7 @@ __all__ = [
     "item_key_text",
     "item_part",
     "item_selector",
+    "iter_conditions",
     "key_selector",
     "key_text",
     "kind_default",
@@ -414,6 +443,8 @@ __all__ = [
     "named_path",
     "named_value",
     "nest_patch",
+    "parse_filter",
+    "parse_sort",
     "patch_key",
     "position_of",
     "provided",
