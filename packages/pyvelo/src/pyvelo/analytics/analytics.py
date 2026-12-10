@@ -17,9 +17,9 @@ from pydantic import MISSING
 
 from pyvelo.analytics._collect import (
     collect_items,
-    collect_pages,
     truncated_warning,
 )
+from pyvelo.analytics._events import events_frame
 from pyvelo.analytics._firewall import (
     get_edge_firewall_metrics as _edge_fw_metrics,
 )
@@ -94,7 +94,6 @@ from pyvelo.analytics._time import align_interval
 from pyvelo.analytics.frame import MetricFrame
 from pyvelo.analytics.meta import Source, Vantage, source_params
 from pyvelo.client.enums.edge import ActivationState, GetEdgesWith
-from pyvelo.client.enums.event import EventSeverity, EventType
 from pyvelo.client.enums.metrics import (
     AggregateEdgeLinkMetric,
     BasicMetricViewBy,
@@ -163,6 +162,7 @@ if typing.TYPE_CHECKING:
     )
     from pyvelo.analytics.meta import Stage
     from pyvelo.client.enums.edge import EdgeServiceState, EdgeState, HaState
+    from pyvelo.client.enums.event import EventSeverity, EventType
     from pyvelo.client.enums.monitoring import DegradationWith
     from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.client.schemas.monitoring import DegradationDetailsSortItem
@@ -1041,19 +1041,6 @@ class Analytics:
     # Group 14: Event Collection
     # -----------------------------------------------------------------------
 
-    _EVENT_COLUMNS: typing.ClassVar[list[str]] = [
-        "event_time",
-        "event",
-        "category",
-        "severity",
-        "edge_name",
-        "edge_id",
-        "segment_name",
-        "message",
-        "detail",
-        "enterprise_username",
-    ]
-
     async def collect_events(  # noqa: PLR0913 (existing: split it when it next changes)
         self,
         interval: ApiInterval,
@@ -1069,8 +1056,8 @@ class Analytics:
 
         *event_types* and *severity* keep the events of those types and severities,
         and *string_filters* add filters of their own; an event must match them all.
-        *edge_ids* keeps the events of those edges. A read cut by *max_items* logs a
-        warning.
+        *edge_ids* keeps the events of those edges. A read cut by *max_items* adds a
+        truncation warning.
         """
         filters: list[
             EnterpriseEventTypeFilter
@@ -1108,23 +1095,25 @@ class Analytics:
             GetEnterpriseEventsItem,
         )
 
-        def _extract_event(item: GetEnterpriseEventsItem) -> dict[str, Any]:
-            row: dict[str, Any] = {}
-            for col in self._EVENT_COLUMNS:
-                val = getattr(item, col, None)
-                if val is MISSING:
-                    val = None
-                if isinstance(val, (EventType, EventSeverity)):
-                    val = str(val.value)
-                row[col] = val
-            return row
-
-        return await collect_pages(
-            pages,
-            columns=self._EVENT_COLUMNS,
-            extractor=_extract_event,
-            max_items=max_items,
-            request=request,
+        collected = await collect_items(pages, max_items=max_items, request=request)
+        source = Source(
+            method="collect_events",
+            params=source_params(
+                interval=interval,
+                event_types=event_types,
+                severity=severity,
+                edge_ids=edge_ids,
+                string_filters=string_filters,
+                max_items=max_items,
+                sort_by=sort_by,
+            ),
+        )
+        return events_frame(
+            collected.items,
+            enterprise_id=self._enterprise_id,
+            interval=interval,
+            source=source,
+            truncated_at=max_items if collected.truncated else None,
         )
 
     # -----------------------------------------------------------------------
