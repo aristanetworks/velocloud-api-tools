@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Protocol, cast
 
 from pydantic import MISSING, BaseModel
 from pyvelo.client.paged import Paged
+from pyvelo.client.schemas.enterprise import EnterpriseEdgeLink, GetEnterpriseEdgesItem
 from pyvelo.core import PaginatedResult, PaginationMetadata
 
 if TYPE_CHECKING:
@@ -102,6 +103,13 @@ class MockPaginatedClient[RequestT: BaseModel, ItemT: BaseModel]:
 
     def get_enterprise_edges(self, request: RequestT) -> Paged[ItemT]:
         return self._paged("enterprise/getEnterpriseEdges", request)
+
+    def get_enterprise_edge_links(self, request: RequestT) -> Paged[EnterpriseEdgeLink]:
+        edges = cast(
+            "Paged[GetEnterpriseEdgesItem]",
+            self._paged("enterprise/getEnterpriseEdges", request),
+        )
+        return edges.flat_map(EnterpriseEdgeLink.of_edge)
 
     def get_link_degradation_details(self, request: RequestT) -> Paged[ItemT]:
         return self._paged("monitoring/getLinkDegradationDetails", request)

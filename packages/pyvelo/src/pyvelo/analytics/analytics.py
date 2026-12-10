@@ -62,9 +62,9 @@ from pyvelo.analytics._insights_ids import (
 from pyvelo.analytics._inventory import (
     EDGE_FIELDS,
     LINK_EDGE_FIELDS,
+    collect_link_rows,
     edges_frame,
     links_frame,
-    read_link_rows,
     snapshot_time,
 )
 from pyvelo.analytics._link import get_aggregate_link_metrics as _aggregate_link_metrics
@@ -1233,11 +1233,11 @@ class Analytics:
         rows: list[dict[str, object]] = []
         warnings: list[str] = []
         if edge_ids != []:
-            paged = self._client.get_enterprise_edges(request)
+            links = self._client.get_enterprise_edge_links(request)
             if keep := service_state_in(service_state):
-                paged = paged.filter(keep)
-            rows, warnings = await read_link_rows(
-                paged, self._enterprise_id, max_items=max_items
+                links = links.filter(lambda item: keep(item.edge))
+            rows, warnings = await collect_link_rows(
+                links, self._enterprise_id, max_items=max_items
             )
         return links_frame(
             rows,

@@ -289,6 +289,21 @@ class TestCollectLinks:
         assert client.captured_requests[0].limit == GetEnterpriseEdges.max_page_size
 
     @pytest.mark.anyio
+    async def test_collect_links_service_state_budget_stop_warns(self) -> None:
+        inside = [
+            _edge(i, [_link(i * 10)], serviceState="IN_SERVICE") for i in range(10)
+        ]
+        out = _edge(99, [_link(991)], serviceState="OUT_OF_SERVICE")
+        client = _client([inside, [out]])
+        frame = await Analytics(client.protocol, enterprise_id=1).collect_links(
+            service_state=[EdgeServiceState.OUT_OF_SERVICE], max_items=1
+        )
+        assert len(frame) == 0
+        assert frame.meta is not None
+        assert frame.meta.warnings == ["truncated at max_items=1"]
+        assert client.closed_early
+
+    @pytest.mark.anyio
     async def test_links_join_edges_with_no_orphans(self) -> None:
         client = _client(
             [
