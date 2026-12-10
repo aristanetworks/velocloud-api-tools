@@ -56,7 +56,6 @@ from .document_support import (
     PROFILE_QOS,
     QOS,
     RULES,
-    anchors_an_inheriting_copy,
     firewall_default,
     follows_item_take_over,
     qos,
@@ -727,9 +726,6 @@ def _read(root: Object, doc: Json, s: Json, t: Json, ctx: Context) -> Json:
     try:
         return target(root, doc, s, ctx=ctx)
     except DocumentError as error:
-        if anchors_an_inheriting_copy(root, error, s, ctx):
-            event("an edit anchored in an inheriting item it takes over, refused")
-            return reject()
         if states_an_entry_a_take_over_resets(root, error, s, ctx, doc):
             event("an entry stated in a list an item take-over resets, refused")
             return reject()

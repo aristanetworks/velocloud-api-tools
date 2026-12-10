@@ -24,7 +24,6 @@ from pyvelo.engine.schema import schema_of
 from pyvelo.engine.stated import stated
 
 from .document_support import (
-    anchors_an_inheriting_copy,
     follows_item_take_over,
     states_an_entry_a_take_over_resets,
 )
@@ -553,24 +552,6 @@ def test_an_anchor_into_a_list_a_take_over_resets_is_refused() -> None:
         read_document(DS, doc, stored, ctx=ctx)
     assert raised.value.rule == "reset_by_take_over"
     assert states_an_entry_a_take_over_resets(DS, raised.value, stored, ctx, doc)
-
-
-def test_an_anchor_refusal_elsewhere_stays_a_failure() -> None:
-    anchored = DocumentError(_ADDED_MAC, "anchor", {"anchor": "00:00:00:00:00:01"})
-    own = _with_mac_bypass(override=True)
-    assert not anchors_an_inheriting_copy(DS, anchored, own, Context(EDGE))
-    case = _sub_case()
-    sub = Path(
-        (
-            FieldStep("routedInterfaces"),
-            ItemStep("GE3"),
-            FieldStep("subinterfaces"),
-            ItemStep("3"),
-        )
-    )
-    after_sub = DocumentError(sub, "anchor", {"anchor": "1"})
-    ctx = Context(EDGE, profile=case.profile)
-    assert not anchors_an_inheriting_copy(DS, after_sub, case.stored, ctx)
 
 
 _OPTIONS: Final = [

@@ -56,7 +56,6 @@ from pyvelo.engine.places import (
 from pyvelo.engine.schema import List, Object, schema_of
 from pyvelo.engine.stated import StatedPlaces
 from pyvelo.engine.templates import (
-    item_copy_base,
     item_own_wires,
     take_over_base,
     taken_over_row,
@@ -408,39 +407,6 @@ def _reset_list(
             return None
         return before, here, inner
     return None
-
-
-def _selects(here: Place, item: Value, inner: Path, text: str, scope: Scope) -> bool:
-    if not is_dict(item):
-        return False
-    copy = Locator(cast("Object", here.node), item, scope)
-    listed, items = copy.place_at(inner), copy.value_at(inner)
-    return (
-        listed is not None
-        and isinstance(items, list)
-        and bool(selection(listed, items, text, scope).positions)
-    )
-
-
-def anchors_an_inheriting_copy(
-    root: Object, error: DocumentError, s: Json, ctx: Context
-) -> bool:
-    anchor = error.data.get("anchor")
-    if (
-        error.rule != "anchor"
-        or ctx.scope.layer != "edge"
-        or not isinstance(anchor, str)
-    ):
-        return False
-    found = _reset_list(root, Path(error.path.steps[:-1]), s, ctx)
-    if found is None:
-        return False
-    before, here, inner = found
-    old = before.value_at(here.path)
-    if not layers.item_flags_off(cast("Object", here.node), old):
-        return False
-    base = item_copy_base(here, old, ctx.scope)
-    return not _selects(here, base, inner, anchor, ctx.scope)
 
 
 def _drops_an_entry(  # noqa: PLR0913 (a delete names the entry it may drop)

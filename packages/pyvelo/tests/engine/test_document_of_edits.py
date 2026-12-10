@@ -42,7 +42,6 @@ from .document_support import (
     PROFILE_QOS,
     QOS,
     RULES,
-    anchors_an_inheriting_copy,
     built_rule,
     css_config,
     follows_item_take_over,
@@ -584,9 +583,6 @@ def edits_to_state(draw: st.DrawFn) -> tuple[str, Layer, Json, Json]:
     try:
         _ = target(root, doc, s, ctx=Context(scope))
     except DocumentError as error:
-        if anchors_an_inheriting_copy(root, error, s, Context(scope)):
-            event("an edit anchored in an inheriting item it takes over, refused")
-            reject()
         if states_an_entry_a_take_over_resets(root, error, s, Context(scope), doc):
             event("an entry stated in a list an item take-over resets, refused")
             reject()
