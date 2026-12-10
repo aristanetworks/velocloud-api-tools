@@ -247,6 +247,8 @@ class EnterpriseFlowMetricsItem(VcoModel):
     edge_logical_id: Annotated[
         uuid.UUID | MISSING, Resolvable(EdgeIdentity, lambda i: i.logical_id)
     ] = MISSING
+    count: int | MISSING = MISSING
+    metrics: dict[str, int] | MISSING = MISSING
 
 
 # ---------------------------------------------------------------------------

@@ -1,4 +1,4 @@
-"""The columns of edge flow frames: measures, and the group columns of each grouping."""
+"""The columns of flow frames: measures, and the group columns of each grouping."""
 
 from __future__ import annotations
 
@@ -21,12 +21,17 @@ from pyvelo.analytics.id_columns import (
     DEST_DOMAIN,
     DEST_FQDN,
     DEST_IP,
+    DEST_PORT,
+    EDGE_ID,
+    EDGE_LOGICAL_ID,
+    EDGE_NAME,
     SEGMENT_ID,
     SEGMENT_NAME,
     SOURCE_IP,
     SOURCE_MAC,
 )
 from pyvelo.analytics.meta import ColumnMeta, Facets
+from pyvelo.client.enums.metrics import BasicMetricViewBy
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -169,15 +174,16 @@ def _device_cells(key: object) -> dict[str, object]:
     }
 
 
-def _device_totals(item: Any, _names: Names) -> dict[str, object]:
+def _device_keys(item: Any, _names: Names) -> dict[str, object]:
     source_ip, source_mac = _value(item, "source_ip"), _value(item, "source_mac")
-    cells = (
-        _device_cells(_value(item, "name"))
-        if source_ip is None and source_mac is None
-        else {"source_ip": source_ip, "source_mac": source_mac}
-    )
+    if source_ip is None and source_mac is None:
+        return _device_cells(_value(item, "name"))
+    return {"source_ip": source_ip, "source_mac": source_mac}
+
+
+def _device_totals(item: Any, names: Names) -> dict[str, object]:
     info = _value(item, "info")
-    return cells | {
+    return _device_keys(item, names) | {
         c.name: None if info is None else plain(getattr(info, c.name, MISSING))
         for c in DEVICE_INFO_COLUMNS
     }
@@ -189,6 +195,7 @@ def _link_cells(item: Any, names: Names) -> dict[str, object]:
     edge = None if link is None else names.edge_by_id(link.edge_id)
     cells: dict[str, object] = {c.name: None for c in LINK_GROUP_COLUMNS}
     return cells | {
+        "edge_id": None if link is None else link.edge_id,
         "link_id": link_id,
         "edge_name": None if edge is None else edge.name,
         "edge_logical_id": None if edge is None else str(edge.logical_id),
@@ -196,6 +203,17 @@ def _link_cells(item: Any, names: Names) -> dict[str, object]:
         "link_logical_id": None if link is None else link.logical_id or None,
         "link_internal_id": None if link is None else str(link.internal_id),
         "service_groups": _value(item, "service_groups"),
+    }
+
+
+def _edge_cells(item: Any, names: Names) -> dict[str, object]:
+    found = _value(item, "edge_logical_id")
+    logical_id = None if found is None else str(found)
+    edge = None if logical_id is None else names.edge(logical_id)
+    return {
+        "edge_id": None if edge is None else edge.id,
+        "edge_name": None if edge is None else edge.name,
+        "edge_logical_id": logical_id,
     }
 
 
@@ -251,5 +269,40 @@ EDGE_SERIES_GROUPS: Final[Mapping[FlowGroupBy, FlowGroup]] = {
         (SOURCE_IP, SOURCE_MAC),
         _DEVICE_KEYS,
         lambda item, _names: _device_cells(_value(item, "name")),
+    ),
+}
+
+_ENTERPRISE_DEVICE: Final = FlowGroup(
+    "source_ip", (SOURCE_IP, SOURCE_MAC), _DEVICE_KEYS, _device_keys
+)
+
+ENTERPRISE_GROUPS: Final[Mapping[BasicMetricViewBy, FlowGroup]] = {
+    BasicMetricViewBy.APPLICATION: EDGE_GROUPS[FlowGroupBy.APP],
+    BasicMetricViewBy.CATEGORY: EDGE_GROUPS[FlowGroupBy.CATEGORY],
+    BasicMetricViewBy.SOURCE_IP: _ENTERPRISE_DEVICE,
+    BasicMetricViewBy.SOURCE_MAC: _ENTERPRISE_DEVICE,
+    BasicMetricViewBy.DEST_IP: EDGE_GROUPS[FlowGroupBy.DEST_IP],
+    BasicMetricViewBy.DEST_FQDN: EDGE_GROUPS[FlowGroupBy.DEST_FQDN],
+    BasicMetricViewBy.DEST_DOMAIN: EDGE_GROUPS[FlowGroupBy.DEST_DOMAIN],
+    BasicMetricViewBy.DEST_PORT: FlowGroup(
+        "dest_port",
+        (DEST_PORT,),
+        ("dest_port",),
+        lambda item, _names: {"dest_port": _first_int(item, "dest_port")},
+    ),
+    BasicMetricViewBy.SEGMENT_ID: FlowGroup(
+        "segment",
+        (SEGMENT_ID, SEGMENT_NAME),
+        ("segment_id",),
+        lambda item, names: _segment_cells(_first_int(item, "segment_id"), names),
+    ),
+    BasicMetricViewBy.EDGE_LOGICAL_ID: FlowGroup(
+        "edge",
+        (EDGE_ID, EDGE_NAME, EDGE_LOGICAL_ID),
+        ("edge_id", "edge_logical_id"),
+        _edge_cells,
+    ),
+    BasicMetricViewBy.LINK_ID: FlowGroup(
+        "link", (EDGE_ID, *LINK_GROUP_COLUMNS), ("edge_id", "link_id"), _link_cells
     ),
 }

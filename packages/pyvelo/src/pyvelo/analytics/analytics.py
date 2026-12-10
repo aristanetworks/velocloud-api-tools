@@ -31,12 +31,16 @@ from pyvelo.analytics._firewall import (
     get_enterprise_firewall_metrics as _ent_fw_metrics,
 )
 from pyvelo.analytics._flow import (
+    ENTERPRISE_NAMES,
     FLOW_NAMES,
     FlowContext,
     edge_flow_series_frame,
     edge_flow_totals_frame,
+    enterprise_flow_frame,
+    enterprise_vantage,
     read_edge_flow_metrics,
     read_edge_flow_series,
+    read_enterprise_flow_metrics,
 )
 from pyvelo.analytics._health import (
     get_edge_health_metrics as _health_metrics,
@@ -107,7 +111,6 @@ from pyvelo.client.enums.metrics import (
 )
 from pyvelo.client.enums.monitoring import DegradationViewBy
 from pyvelo.client.enums.profiles import GetEnterpriseConfigurationsWith
-from pyvelo.client.exceptions import VcoEmptyResultError
 from pyvelo.client.schemas.configuration import EnterpriseConfigurationProfile
 from pyvelo.client.schemas.edge_filters import edge_filters, service_state_in
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdges, GetEnterpriseEdgesItem
@@ -133,7 +136,6 @@ from pyvelo.client.schemas.metrics import (
     GetEdgeNetworkInterfaceSeries,
     GetEdgeSdwanPeerPathMetrics,
     GetEdgeSdwanPeerPathSeries,
-    GetEnterpriseFlowMetrics,
     GetGatewayStatusMetrics,
     GetGatewayStatusSeries,
     GetNsdEdgeTunnelStats,
@@ -360,10 +362,10 @@ class Analytics:
         )
 
     # -----------------------------------------------------------------------
-    # Group 2: Enterprise Flow (keep as-is)
+    # Group 2: Enterprise Flow
     # -----------------------------------------------------------------------
 
-    async def get_enterprise_flow_metrics(  # noqa: PLR0913 (existing: split it when it next changes)
+    async def get_enterprise_flow_metrics(  # noqa: PLR0913 (one argument per VCO request field)
         self,
         interval: ApiInterval,
         view_by: BasicMetricViewBy,
@@ -376,29 +378,43 @@ class Analytics:
     ) -> MetricFrame:
         """The enterprise's flow totals over *interval*, one row per group of *view_by*.
 
-        An empty VCO result gives an empty frame.
-        *exclude_edge_hubs* leaves hub edges out.
+        *interval* without an end runs to now; it is widened to whole 5 minutes.
+        Rows by edge or link carry ``edge_id``, resolved from the VCO's logical or
+        link ID; other rows are enterprise-wide. The measures are *metrics*, else
+        every flow metric. *exclude_edge_hubs* leaves hub edges out.
         """
-        request = GetEnterpriseFlowMetrics(
-            interval=interval,
-            view_by=view_by,
-            enterprise_id=(
-                self._enterprise_id if self._enterprise_id is not None else MISSING
+        aligned = align_interval(interval)
+        ctx = FlowContext(
+            enterprise_id=self._enterprise_id,
+            edge_id=None,
+            interval=aligned,
+            source=Source(
+                method="get_enterprise_flow_metrics",
+                params=source_params(
+                    interval=interval,
+                    view_by=view_by,
+                    filters=filters,
+                    limit=limit,
+                    sort=sort,
+                    metrics=metrics,
+                    exclude_edge_hubs=exclude_edge_hubs,
+                ),
             ),
-            filters=filters or MISSING,
-            limit=limit if limit is not None else MISSING,
-            sort=sort or MISSING,
-            metrics=metrics or MISSING,
-            exclude_edge_hubs=(
-                exclude_edge_hubs if exclude_edge_hubs is not None else MISSING
-            ),
+            vantage=enterprise_vantage(view_by, self._enterprise_id),
         )
-        cols = ["name", *metric_columns(metrics or list(DestMetric))]
-        try:
-            result = await self._client.get_enterprise_flow_metrics(request)
-        except VcoEmptyResultError:
-            return MetricFrame(columns=cols, rows=[])
-        return items_to_frame(result, cols)
+        items = await read_enterprise_flow_metrics(
+            self._client,
+            aligned,
+            view_by,
+            enterprise_id=self._enterprise_id,
+            filters=filters,
+            limit=limit,
+            sort=sort,
+            metrics=metrics,
+            exclude_edge_hubs=exclude_edge_hubs,
+        )
+        names = await self._names(**ENTERPRISE_NAMES.get(view_by, {}))
+        return enterprise_flow_frame(items, view_by, metrics, ctx=ctx, names=names)
 
     # -----------------------------------------------------------------------
     # Group 3: Edge Link (keep separate)

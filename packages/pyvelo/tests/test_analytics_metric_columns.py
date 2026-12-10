@@ -316,7 +316,13 @@ async def test_enterprise_flow_metrics_default_columns(interval: ApiInterval) ->
         interval, BasicMetricViewBy.APPLICATION
     )
 
-    assert frame.columns == ["name", *(camel_to_snake(m.value) for m in DestMetric)]
+    assert frame.columns == [
+        "enterprise_id",
+        "app_id",
+        "app_name",
+        "app_category",
+        *(camel_to_snake(m.value) for m in DestMetric),
+    ]
 
 
 @pytest.mark.anyio
@@ -329,7 +335,13 @@ async def test_enterprise_flow_metrics_narrowed_and_empty(
         interval, BasicMetricViewBy.APPLICATION, metrics=[DestMetric.FLOW_COUNT]
     )
 
-    assert frame.columns == ["name", "flow_count"]
+    assert frame.columns == [
+        "enterprise_id",
+        "app_id",
+        "app_name",
+        "app_category",
+        "flow_count",
+    ]
     assert len(frame) == 0
 
 

@@ -1,4 +1,4 @@
-"""Edge flow totals and series: the VCO requests and the frames built from them."""
+"""Flow totals and series: the VCO requests and the frames built from them."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from pydantic import MISSING
 from pyvelo.analytics._flow_columns import (
     EDGE_GROUPS,
     EDGE_SERIES_GROUPS,
+    ENTERPRISE_GROUPS,
     MEASURES,
     TS,
 )
@@ -24,9 +25,11 @@ from pyvelo.analytics._time import INTERVAL_ALIGNED, IRREGULAR, Grid, bucket_ste
 from pyvelo.analytics.columns import declared_frame
 from pyvelo.analytics.enums import FlowGroupBy, FlowMetric
 from pyvelo.analytics.id_columns import EDGE_ID, ENTERPRISE_ID
+from pyvelo.analytics.meta import VANTAGE_UNKNOWN, Vantage
 from pyvelo.client.enums.metrics import (
     AppLinkMetric,
     AppMetric,
+    BasicMetricViewBy,
     CategoryMetric,
     DestAttribute,
     DestMetric,
@@ -48,6 +51,7 @@ from pyvelo.client.schemas.metrics import (
     GetEdgeDeviceSeries,
     GetEdgeSegmentMetrics,
     GetEdgeSegmentSeries,
+    GetEnterpriseFlowMetrics,
 )
 
 if TYPE_CHECKING:
@@ -59,7 +63,7 @@ if TYPE_CHECKING:
     from pyvelo.analytics._time import AlignedInterval
     from pyvelo.analytics.columns import Col
     from pyvelo.analytics.frame import MetricFrame
-    from pyvelo.analytics.meta import Source, Vantage
+    from pyvelo.analytics.meta import Source
     from pyvelo.client.protocol import VcoClientProtocol
 
 _METRIC_ENUM_MAP: Final[Mapping[FlowGroupBy, type[StrEnum]]] = {
@@ -86,13 +90,24 @@ FLOW_NAMES: Final[Mapping[FlowGroupBy, Mapping[str, bool]]] = {
     FlowGroupBy.APP_LINK: {"ids": True},
 }
 
+ENTERPRISE_NAMES: Final[Mapping[BasicMetricViewBy, Mapping[str, bool]]] = {
+    BasicMetricViewBy.APPLICATION: {"apps": True},
+    BasicMetricViewBy.CATEGORY: {"apps": True},
+    BasicMetricViewBy.SEGMENT_ID: {"segments": True},
+    BasicMetricViewBy.EDGE_LOGICAL_ID: {"ids": True},
+    BasicMetricViewBy.LINK_ID: {"ids": True},
+}
+
+_BY_EDGE: Final = frozenset(
+    {BasicMetricViewBy.EDGE_LOGICAL_ID, BasicMetricViewBy.LINK_ID}
+)
 
 _RANKING: Final = frozenset({"edge_id", "limit", "sort"})
 
 
 @dataclass(frozen=True)
 class FlowContext:
-    """The request an edge flow frame answers."""
+    """The request a flow frame answers; *edge_id* is None for an enterprise's."""
 
     enterprise_id: int | None
     edge_id: int | None
@@ -127,7 +142,7 @@ def _refuse_ignored(group_by: FlowGroupBy, ignored: dict[str, object]) -> None:
             )
 
 
-def measure_columns(metrics: Sequence[FlowMetric] | None) -> list[Col]:
+def measure_columns(metrics: Sequence[StrEnum] | None) -> list[Col]:
     """The measure columns of *metrics*, in order, else of every flow metric."""
     return [MEASURES[name] for name in metric_columns(metrics or list(FlowMetric))]
 
@@ -212,6 +227,46 @@ async def read_edge_flow_metrics(  # noqa: PLR0913 (one argument per VCO request
     }
     try:
         return await _totals_items(client, group_by, ranked, filter_values)
+    except VcoEmptyResultError:
+        return []
+
+
+def enterprise_vantage(
+    view_by: BasicMetricViewBy, enterprise_id: int | None
+) -> Vantage | None:
+    """Each row's edge when *view_by* is by edge or link, else the enterprise."""
+    if view_by in _BY_EDGE:
+        return Vantage(entity="edge", column="edge_id")
+    if enterprise_id is None:
+        return None
+    return Vantage(entity="enterprise", id=enterprise_id)
+
+
+async def read_enterprise_flow_metrics(  # noqa: PLR0913 (one argument per VCO request field)
+    client: VcoClientProtocol,
+    interval: AlignedInterval,
+    view_by: BasicMetricViewBy,
+    *,
+    enterprise_id: int | None = None,
+    filters: list[EnterpriseFlowMetricsFilter] | None = None,
+    limit: int | None = None,
+    sort: DestMetric | None = None,
+    metrics: list[DestMetric] | None = None,
+    exclude_edge_hubs: bool | None = None,
+) -> Sequence[Any]:
+    """The VCO's enterprise flow totals items; an empty result gives none."""
+    request = GetEnterpriseFlowMetrics(
+        interval=interval.api,
+        view_by=view_by,
+        enterprise_id=_given(enterprise_id),
+        filters=filters or MISSING,
+        limit=_given(limit),
+        sort=_given(sort),
+        metrics=metrics or MISSING,
+        exclude_edge_hubs=_given(exclude_edge_hubs),
+    )
+    try:
+        return await client.get_enterprise_flow_metrics(request)
     except VcoEmptyResultError:
         return []
 
@@ -326,6 +381,15 @@ def _others(other: Any) -> dict[str, object] | None:
     return found
 
 
+def _parents(ctx: FlowContext) -> list[Col]:
+    return [ENTERPRISE_ID] if ctx.edge_id is None else [ENTERPRISE_ID, EDGE_ID]
+
+
+def _base(ctx: FlowContext) -> dict[str, object]:
+    ids = {"enterprise_id": ctx.enterprise_id, "edge_id": ctx.edge_id}
+    return {c.name: ids[c.name] for c in _parents(ctx)}
+
+
 def _flow_frame(  # noqa: PLR0913 (the parts of one frame)
     rows: Sequence[Mapping[str, object]],
     group: FlowGroup,
@@ -337,15 +401,18 @@ def _flow_frame(  # noqa: PLR0913 (the parts of one frame)
     **meta: Any,
 ) -> MetricFrame:
     time = [TS] if series else []
+    parents = _parents(ctx)
     warnings: list[str] = meta.pop("warnings")
     if ctx.interval.changed:
         warnings.append(INTERVAL_ALIGNED)
+    if ctx.vantage is None:
+        warnings.append(VANTAGE_UNKNOWN)
     return declared_frame(
         rows,
-        [ENTERPRISE_ID, EDGE_ID, *group.columns, *time, *measures],
+        [*parents, *group.columns, *time, *measures],
         kind="series" if series else "totals",
         entity=group.entity,
-        grain=["enterprise_id", "edge_id", *group.keys, *(c.name for c in time)],
+        grain=[*(c.name for c in parents), *group.keys, *(c.name for c in time)],
         enterprise_id=ctx.enterprise_id,
         source=ctx.source,
         vantage=ctx.vantage,
@@ -363,13 +430,37 @@ def edge_flow_totals_frame(
     names: Names,
 ) -> MetricFrame:
     """A totals frame, one row per group; the VCO's "other" goes to ``meta.others``."""
-    group = EDGE_GROUPS[group_by]
+    return _totals_frame(items, EDGE_GROUPS[group_by], metrics, ctx=ctx, names=names)
+
+
+def enterprise_flow_frame(
+    items: Sequence[Any],
+    view_by: BasicMetricViewBy,
+    metrics: Sequence[DestMetric] | None,
+    *,
+    ctx: FlowContext,
+    names: Names,
+) -> MetricFrame:
+    """An enterprise totals frame, one row per group; "other" in ``meta.others``."""
+    return _totals_frame(
+        items, ENTERPRISE_GROUPS[view_by], metrics, ctx=ctx, names=names
+    )
+
+
+def _totals_frame(
+    items: Sequence[Any],
+    group: FlowGroup,
+    metrics: Sequence[StrEnum] | None,
+    *,
+    ctx: FlowContext,
+    names: Names,
+) -> MetricFrame:
     measures = measure_columns(metrics)
     kept, other = split_synthetic_other(items, [m.name for m in measures])
-    base = {"enterprise_id": ctx.enterprise_id, "edge_id": ctx.edge_id}
+    base = _base(ctx)
     rows = [
-        base
-        | group.row(item, names)
+        group.row(item, names)
+        | base
         | {m.name: _plain(getattr(item, m.name, None)) for m in measures}
         for item in kept
     ]
@@ -417,7 +508,7 @@ def edge_flow_series_frame(  # noqa: PLR0913 (the parts of one frame)
     measures = measure_columns(metrics)
     wanted = {m.name for m in measures}
     kept, _ = split_synthetic_other(items, [])
-    base = {"enterprise_id": ctx.enterprise_id, "edge_id": ctx.edge_id}
+    base = _base(ctx)
     rows: list[dict[str, object]] = []
     grids: list[Grid] = []
     for item in kept:
@@ -426,7 +517,7 @@ def edge_flow_series_frame(  # noqa: PLR0913 (the parts of one frame)
             continue
         grid, series = found
         grids.extend(Grid(s.start_time, s.tick_interval, len(s.data)) for s in series)
-        cells = base | group.row(item, names)
+        cells = group.row(item, names) | base
         values = {
             name: s.data
             for s in series
