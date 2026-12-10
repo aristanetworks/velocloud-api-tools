@@ -1,6 +1,5 @@
 """LinkResolver — resolves link identifiers to LinkIdentity via VCO API."""
 
-from contextlib import aclosing
 from typing import override
 
 from pydantic import MISSING
@@ -120,18 +119,11 @@ class LinkResolver(BaseResolver[LinkIdentity]):
         request = GetEnterpriseEdges(
             with_=[GetEdgesWith.LINKS],
             fields_needed=list(_ENTERPRISE_EDGE_FIELDS),
-            limit=GetEnterpriseEdges.page_size_for(None),
         )
         if context.enterprise_id is not None:
             request.enterprise_id = context.enterprise_id
 
-        pages = self._client.portal_paginated(
-            "enterprise/getEnterpriseEdges", request, GetEnterpriseEdgesItem
-        )
-        edges: list[GetEnterpriseEdgesItem] = []
-        async with aclosing(pages):
-            async for page in pages:
-                edges.extend(page)
+        edges = await self._client.get_enterprise_edges(request)
 
         self._clear()
         self._enterprise_wide = True

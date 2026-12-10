@@ -15,15 +15,18 @@ import httpx2
 import pytest
 from pyvelo.client.enums.enterprise import NetworkSegmentType
 from pyvelo.client.models.configuration.profile_segments import descriptor_of
+from pyvelo.client.paged import Paged
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import GetRoutableApplications
 from pyvelo.client.schemas.enterprise import (
+    GetEnterpriseEdges,
     GetEnterpriseEdgesItem,
     GetObjectGroups,
     NetworkSegment,
 )
 from pyvelo.client.schemas.license import GetEnterpriseEdgeLicenses
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
+from pyvelo.core import PaginatedResult, PaginatedVcoModel, PaginationMetadata
 from pyvelo.core.identity import (
     AddressGroupId,
     AddressGroupIdentity,
@@ -921,23 +924,68 @@ async def test_an_unloaded_copy_of_an_enterprise_wide_resolver_holds_nothing(
         _ = twin.lookup_key(LinkLogicalId("mac-a"))
 
 
+@final
 class _FailingSecondPage:
     def __init__(self) -> None:
-        self.pages: list[list[GetEnterpriseEdgesItem]] = [
-            [
-                GetEnterpriseEdgesItem.model_validate(
-                    _wire_edge(10, [_wire_link(1, 10, "mac-a", "wan")])
-                )
-            ]
-        ]
+        self.edge: GetEnterpriseEdgesItem = GetEnterpriseEdgesItem.model_validate(
+            _wire_edge(10, [_wire_link(1, 10, "mac-a", "wan")])
+        )
 
-    async def portal_paginated(
-        self, method: str, request: object, item_type: object
-    ) -> AsyncGenerator[list[GetEnterpriseEdgesItem]]:
-        del method, request, item_type
-        for page in self.pages:
-            yield page
-        raise RuntimeError("page 2 failed")
+    def get_enterprise_edges(self, request: object) -> Paged[GetEnterpriseEdgesItem]:
+        del request
+        edge = self.edge
+
+        async def fetch(
+            _request: object,
+        ) -> AsyncGenerator[PaginatedResult[GetEnterpriseEdgesItem]]:
+            yield PaginatedResult.model_construct(
+                metadata=PaginationMetadata(more=True, next_page_link="p0"),
+                data=[edge],
+            )
+            raise RuntimeError("page 2 failed")
+
+        return Paged(fetch, PaginatedVcoModel())
+
+
+@final
+class _PagedEdges:
+    def __init__(self, pages: list[list[GetEnterpriseEdgesItem]]) -> None:
+        self.pages: list[list[GetEnterpriseEdgesItem]] = pages
+
+    def get_enterprise_edges(self, request: object) -> Paged[GetEnterpriseEdgesItem]:
+        del request
+        return Paged.from_pages(self.pages)
+
+    async def portal_paginated(self, *args: object) -> None:
+        del args
+        raise AssertionError("resolver must read through the wrapper")
+
+
+async def test_link_resolver_enterprise_load_reads_wrapper() -> None:
+    edge_a = GetEnterpriseEdgesItem.model_validate(
+        _wire_edge(10, [_wire_link(1, 10, "mac-a", "wan")])
+    )
+    edge_b = GetEnterpriseEdgesItem.model_validate(
+        _wire_edge(11, [_wire_link(2, 11, "mac-b", "wan")])
+    )
+    client = _PagedEdges([[edge_a], [edge_b]])
+    resolver = LinkResolver(cast("VcoClientProtocol", cast("object", client)))
+
+    await resolver.load(ResolverContext(enterprise_id=1))
+
+    assert [identity.id for identity in resolver.identities()] == [1, 2]
+
+
+async def test_edge_resolver_sends_max_page_size(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    pages = _EdgePages([[_wire_edge(10, [])]])
+    resolver = EdgeResolver(await mock_vco_client(pages.handler))
+
+    await resolver.load(ResolverContext(enterprise_id=1))
+
+    (body,) = pages.requests
+    assert body["params"]["limit"] == GetEnterpriseEdges.max_page_size
 
 
 async def test_a_failed_enterprise_wide_load_leaves_the_resolver_as_it_was() -> None:

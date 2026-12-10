@@ -2,11 +2,11 @@
 
 import asyncio
 import uuid
-from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 from typing import Any, ClassVar, assert_type, cast, override
 
 import pytest
+from pyvelo.client.paged import Paged
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdgesItem
 from pyvelo.core.fields import accessor_field
@@ -1055,11 +1055,11 @@ async def test_find_raises_the_refusal_of_a_lookup_the_resolver_cannot_answer() 
     )
 
     class Pages:
-        async def portal_paginated(
-            self, method: str, request: object, item_type: object
-        ) -> AsyncGenerator[list[GetEnterpriseEdgesItem]]:
-            del method, request, item_type
-            yield [edge]
+        def get_enterprise_edges(
+            self, request: object
+        ) -> Paged[GetEnterpriseEdgesItem]:
+            del request
+            return Paged.from_pages([[edge]])
 
     resolver = LinkResolver(cast("VcoClientProtocol", cast("object", Pages())))
     await resolver.load(ResolverContext(enterprise_id=1))
