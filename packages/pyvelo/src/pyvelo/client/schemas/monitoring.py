@@ -6,6 +6,7 @@ VPN status.
 """
 
 import uuid
+from dataclasses import replace
 from typing import Annotated, Any, ClassVar, Final, Literal, Self
 
 from pydantic import (
@@ -59,7 +60,6 @@ from pyvelo.client.filters.spec import (
     IdOf,
     Number,
     Text,
-    ValueType,
     client,
     server,
 )
@@ -854,7 +854,6 @@ _TEXT_OPS: Final[frozenset[Op]] = frozenset(
 )
 _ID_TEXT_OPS: Final[frozenset[Op]] = frozenset({"==", "!=", "in", "not_in"})
 _NUMBER_OPS: Final[frozenset[Op]] = frozenset({">", ">=", "<", "<=", "between"})
-_SORT_ATTRIBUTES: Final = frozenset(a.value for a in DegradationDetailsSortAttribute)
 
 _EDGE_ID: Final[IdOf[EdgeIdentity]] = IdOf(
     EdgeIdentity,
@@ -869,102 +868,125 @@ _LINK_ID: Final[IdOf[LinkIdentity]] = IdOf(
     vco_field="linkLogicalId",
 )
 
-_IDENTITY: Final[
-    tuple[tuple[str, ValueType, str, frozenset[Op] | None, str | None], ...]
-] = (
-    ("link_name", Text, "linkName", _TEXT_OPS, None),
-    ("edge_name", Text, "edgeName", _TEXT_OPS, None),
-    ("interface", Text, "interface", _TEXT_OPS, None),
-    ("link_ip_address", Text, "linkIpAddress", _TEXT_OPS, None),
-    ("isp", Text, "isp", _TEXT_OPS, None),
-    ("wan_link_mode", EnumOf(LinkInsightsWanLinkMode), "wanLinkMode", None, None),
-    ("wan_link_type", EnumOf(LinkInsightsWanLinkType), "wanLinkType", None, None),
-    ("edge_logical_id", Text, "edgeLogicalId", _ID_TEXT_OPS, None),
-    ("link_internal_id", Text, "linkLogicalId", _ID_TEXT_OPS, "link_logical_id"),
-)
-_TRAFFIC: Final = (
-    "traffic_type",
-    EnumOf(TrafficType, by_name=True),
-    "trafficType",
-    None,
-    None,
-)
-_MEASURES: Final[tuple[tuple[str, str, str | None], ...]] = (
-    *(
-        (
-            f"degradation_min_{stage}_{severity}",
-            f"degradation.{stage}.{severity}Minutes",
-            f"degradation.{stage}.{severity}_minutes",
-        )
-        for stage in ("before", "after")
-        for severity in ("fair", "critical")
+_IDENTITY_FIELDS: Final[tuple[FilterField, ...]] = (
+    FilterField("link_name", Text, server("linkName"), ops=_TEXT_OPS),
+    FilterField("edge_name", Text, server("edgeName"), ops=_TEXT_OPS),
+    FilterField("interface", Text, server("interface"), ops=_TEXT_OPS),
+    FilterField("link_ip_address", Text, server("linkIpAddress"), ops=_TEXT_OPS),
+    FilterField("isp", Text, server("isp"), ops=_TEXT_OPS),
+    FilterField(
+        "wan_link_mode", EnumOf(LinkInsightsWanLinkMode), server("wanLinkMode")
     ),
-    *(
-        (f"{column}_{d}", f"{vco}{d.capitalize()}", f"{item}_{d}")
-        for column, vco, item in (
-            ("latency_ms", "latency", "latency"),
-            ("jitter_ms", "jitter", "jitter"),
-            ("packet_loss_pct", "packetLoss", "packet_loss"),
-        )
-        for d in ("rx", "tx")
+    FilterField(
+        "wan_link_type", EnumOf(LinkInsightsWanLinkType), server("wanLinkType")
     ),
-    ("uptime_pct", "uptimePct", None),
-    ("seconds_up", "secondsUp", None),
-    ("seconds_down", "secondsDown", None),
-    ("seconds_unknown", "secondsUnknown", None),
-    ("total_flaps", "totalFlaps", None),
+    FilterField("edge_logical_id", Text, server("edgeLogicalId"), ops=_ID_TEXT_OPS),
+    FilterField(
+        "link_internal_id",
+        Text,
+        server("linkLogicalId"),
+        ops=_ID_TEXT_OPS,
+        item="link_logical_id",
+    ),
 )
-
-
-_CASE_SENSITIVE_TEXT_FIELDS: Final = frozenset(
+_TRAFFIC_FIELD: Final = FilterField(
+    "traffic_type", EnumOf(TrafficType, by_name=True), server("trafficType")
+)
+_ID_FIELDS: Final[tuple[FilterField, ...]] = (
+    FilterField("edge_id", _EDGE_ID, server("edgeLogicalId"), item="edge_logical_id"),
+    FilterField("link_id", _LINK_ID, server("linkLogicalId"), item="link_logical_id"),
+)
+_MEASURE_FIELDS: Final[tuple[FilterField, ...]] = (
+    FilterField(
+        "degradation_min_before_fair",
+        Number,
+        server("degradation.before.fairMinutes"),
+        ops=_NUMBER_OPS,
+        item="degradation.before.fair_minutes",
+    ),
+    FilterField(
+        "degradation_min_before_critical",
+        Number,
+        server("degradation.before.criticalMinutes"),
+        ops=_NUMBER_OPS,
+        item="degradation.before.critical_minutes",
+    ),
+    FilterField(
+        "degradation_min_after_fair",
+        Number,
+        server("degradation.after.fairMinutes"),
+        ops=_NUMBER_OPS,
+        item="degradation.after.fair_minutes",
+    ),
+    FilterField(
+        "degradation_min_after_critical",
+        Number,
+        server("degradation.after.criticalMinutes"),
+        ops=_NUMBER_OPS,
+        item="degradation.after.critical_minutes",
+    ),
+    FilterField(
+        "latency_ms_rx", Number, server("latencyRx"), ops=_NUMBER_OPS, item="latency_rx"
+    ),
+    FilterField(
+        "latency_ms_tx", Number, server("latencyTx"), ops=_NUMBER_OPS, item="latency_tx"
+    ),
+    FilterField(
+        "jitter_ms_rx", Number, server("jitterRx"), ops=_NUMBER_OPS, item="jitter_rx"
+    ),
+    FilterField(
+        "jitter_ms_tx", Number, server("jitterTx"), ops=_NUMBER_OPS, item="jitter_tx"
+    ),
+    FilterField(
+        "packet_loss_pct_rx",
+        Number,
+        server("packetLossRx"),
+        ops=_NUMBER_OPS,
+        item="packet_loss_rx",
+    ),
+    FilterField(
+        "packet_loss_pct_tx",
+        Number,
+        server("packetLossTx"),
+        ops=_NUMBER_OPS,
+        item="packet_loss_tx",
+    ),
+    FilterField("uptime_pct", Number, server("uptimePct"), ops=_NUMBER_OPS),
+    FilterField("seconds_up", Number, server("secondsUp"), ops=_NUMBER_OPS),
+    FilterField("seconds_down", Number, server("secondsDown"), ops=_NUMBER_OPS),
+    FilterField("seconds_unknown", Number, server("secondsUnknown"), ops=_NUMBER_OPS),
+    FilterField("total_flaps", Number, server("totalFlaps"), ops=_NUMBER_OPS),
+)
+_DETAIL_SORTS: Final[dict[str, Literal["server", "client"]]] = {
+    "link_name": "server",
+    "edge_name": "server",
+    "interface": "server",
+    "link_ip_address": "server",
+    "isp": "server",
+    "wan_link_mode": "server",
+    "wan_link_type": "server",
+    "edge_logical_id": "client",
+    "link_internal_id": "client",
+    "traffic_type": "server",
+    "degradation_min_before_fair": "server",
+    "degradation_min_before_critical": "server",
+    "degradation_min_after_fair": "server",
+    "degradation_min_after_critical": "server",
+    "latency_ms_rx": "server",
+    "latency_ms_tx": "server",
+    "jitter_ms_rx": "server",
+    "jitter_ms_tx": "server",
+    "packet_loss_pct_rx": "server",
+    "packet_loss_pct_tx": "server",
+    "uptime_pct": "server",
+    "seconds_up": "server",
+    "seconds_down": "server",
+    "seconds_unknown": "server",
+    "total_flaps": "server",
+}
+_FIELDS_MAKING_CONTAINS_CASE_SENSITIVE: Final = frozenset(
     {"uptime_pct", "seconds_up", "seconds_down", "seconds_unknown", "total_flaps"}
 )
-
-
-def _sort(
-    vco_name: str | None, *, sortable: bool
-) -> Literal["server", "client"] | None:
-    if not sortable:
-        return None
-    return "server" if vco_name in _SORT_ATTRIBUTES else "client"
-
-
-def _insights_fields(
-    *, traffic: bool, measures: bool, sortable: bool = False
-) -> tuple[FilterField, ...]:
-    """The filter fields of a link insights read; sortable ones on the details read."""
-    texts = (*_IDENTITY, *((_TRAFFIC,) if traffic else ()))
-    numbers = _MEASURES if measures else ()
-    return (
-        *(
-            FilterField(
-                name,
-                type_,
-                server(vco),
-                ops=ops,
-                item=item,
-                sort=_sort(vco, sortable=sortable),
-            )
-            for name, type_, vco, ops, item in texts
-        ),
-        FilterField(
-            "edge_id", _EDGE_ID, server("edgeLogicalId"), item="edge_logical_id"
-        ),
-        FilterField(
-            "link_id", _LINK_ID, server("linkLogicalId"), item="link_logical_id"
-        ),
-        *(
-            FilterField(
-                name,
-                Number,
-                server(vco),
-                ops=_NUMBER_OPS,
-                item=item,
-                sort=_sort(vco, sortable=sortable),
-            )
-            for name, vco, item in numbers
-        ),
-    )
 
 
 class LinkInsightsRequest(VcoModel):
@@ -991,7 +1013,12 @@ class GetLinkInsightsOverview(LinkInsightsRequest):
     interval: LinkInsightsInterval
 
     filterable: ClassVar[FilterSpec[ApiFilterTree]] = FilterSpec(
-        _insights_fields(traffic=True, measures=True),
+        (
+            *_IDENTITY_FIELDS,
+            _TRAFFIC_FIELD,
+            *_ID_FIELDS,
+            *_MEASURE_FIELDS,
+        ),
         LINK_INSIGHTS_WIRE,
         ranked=True,
     )
@@ -1044,7 +1071,7 @@ class GetLinkFlapSummary(LinkInsightsRequest):
     limit: Annotated[int | MISSING, Field(ge=1, le=100)] = MISSING
 
     filterable: ClassVar[FilterSpec[ApiFilterTree]] = FilterSpec(
-        _insights_fields(traffic=False, measures=False),
+        (*_IDENTITY_FIELDS, *_ID_FIELDS),
         LINK_INSIGHTS_WIRE,
         ranked=True,
     )
@@ -1088,7 +1115,12 @@ class GetLinkDegradationSummary(LinkInsightsRequest):
     ] = MISSING
 
     filterable: ClassVar[FilterSpec[ApiFilterTree]] = FilterSpec(
-        _insights_fields(traffic=True, measures=True),
+        (
+            *_IDENTITY_FIELDS,
+            _TRAFFIC_FIELD,
+            *_ID_FIELDS,
+            *_MEASURE_FIELDS,
+        ),
         LINK_INSIGHTS_WIRE,
         ranked=True,
     )
@@ -1155,7 +1187,17 @@ class GetLinkDegradationDetails(LinkInsightsRequest, PaginatedVcoModel):
 
     filterable: ClassVar[FilterSpec[ApiFilterTree]] = FilterSpec(
         (
-            *_insights_fields(traffic=True, measures=True, sortable=True),
+            *(
+                replace(field, sort=_DETAIL_SORTS[field.name])
+                if field.name in _DETAIL_SORTS
+                else field
+                for field in (
+                    *_IDENTITY_FIELDS,
+                    _TRAFFIC_FIELD,
+                    *_ID_FIELDS,
+                    *_MEASURE_FIELDS,
+                )
+            ),
             FilterField(
                 "current_state",
                 EnumOf(LinkState),
@@ -1173,7 +1215,7 @@ class GetLinkDegradationDetails(LinkInsightsRequest, PaginatedVcoModel):
         LINK_INSIGHTS_WIRE,
         max_sort_keys=len(DegradationDetailsSortAttribute),
         item_type=DegradationDetailItem,
-        local_text_when=_CASE_SENSITIVE_TEXT_FIELDS,
+        local_text_when=_FIELDS_MAKING_CONTAINS_CASE_SENSITIVE,
     )
 
     @field_validator("sort_by", mode="before")
