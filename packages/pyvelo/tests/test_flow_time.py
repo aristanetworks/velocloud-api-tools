@@ -41,12 +41,22 @@ def test_align_interval_leaves_aligned_interval() -> None:
 def test_align_interval_refuses_bad_intervals() -> None:
     start = datetime(2026, 12, 1, tzinfo=UTC)
     with pytest.raises(ValueError, match="interval"):
-        align_interval(ApiInterval(start=start))
-    with pytest.raises(ValueError, match="interval"):
         align_interval(ApiInterval(start=start, end=start))
     with pytest.raises(ValueError, match="interval"):
         align_interval(ApiInterval(start=start, end=start - timedelta(hours=1)))
+    with pytest.raises(ValueError, match="interval"):
+        align_interval(ApiInterval(start=start), now=start)
+
+
+def test_align_interval_without_end_reads_to_now() -> None:
+    start = datetime(2026, 12, 1, tzinfo=UTC)
     assert ApiInterval(start=start).end is MISSING
+    aligned = align_interval(
+        ApiInterval(start=start), now=datetime(2026, 12, 1, 6, 7, 13, tzinfo=UTC)
+    )
+    assert aligned.end == datetime(2026, 12, 1, 6, 10, tzinfo=UTC)
+    assert aligned.steps == 74
+    assert aligned.changed is True
 
 
 @pytest.mark.parametrize(

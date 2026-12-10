@@ -272,7 +272,7 @@ class Analytics:
     ) -> MetricFrame:
         """An edge's flow totals over *interval*, one row per group of *group_by*.
 
-        *interval* needs an end; it is widened to whole 5 minutes, the VCO's rollups.
+        *interval* without an end runs to now; it is widened to whole 5 minutes.
         *filter_values* narrows the groups to those named: applications, devices,
         categories, destinations or segments, by the grouping. The VCO's last "other"
         entry, which totals the groups past *limit*, goes to ``meta.others``. The
@@ -320,7 +320,8 @@ class Analytics:
     ) -> MetricFrame:
         """An edge's flow series, one row per group of *group_by* and sample.
 
-        *interval* needs an end; it is widened to whole 5 minutes. A sample is a
+        *interval* without an end runs to now; it is widened to whole 5 minutes. A
+        sample is a
         whole number of 5-minute rollups, and there are at most *max_samples*
         (default 1024) of them. *filter_values* narrows the groups as in
         ``get_edge_flow_metrics``. The VCO ignores *limit* for applications, devices

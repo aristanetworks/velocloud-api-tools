@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, cast, final
 
 import pytest
+from pyvelo.analytics import _time
 from pyvelo.analytics.analytics import Analytics
 from pyvelo.analytics.enums import FlowGroupBy, FlowMetric
 from pyvelo.core import ApiInterval
@@ -164,18 +165,42 @@ async def test_dest_series_empty_metrics_list_is_not_refused(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("series", [False, True])
-async def test_interval_without_end_refused_before_any_call(series: bool) -> None:  # noqa: FBT001 (parametrized flag)
-    client = FlowStub()
-    analytics = Analytics(client.protocol)
-    method = (
-        analytics.get_edge_flow_series if series else analytics.get_edge_flow_metrics
+async def test_interval_without_end_runs_to_now(
+    mock_vco_client: MockVcoClientFactory,
+    monkeypatch: pytest.MonkeyPatch,
+    series: bool,  # noqa: FBT001 (parametrized flag)
+) -> None:
+    now = datetime(2026, 1, 1, 6, 7, 13, tzinfo=UTC)
+    monkeypatch.setattr(_time, "utc_now", lambda: now)
+    method = "metrics/getEdgeCategory" + ("Series" if series else "Metrics")
+    open_interval = ApiInterval(start=datetime(2026, 1, 1, tzinfo=UTC))
+
+    sent = await _sent(
+        mock_vco_client,
+        method,
+        "e1_s_category_1d" if series else "e1_m_category",
+        lambda a: (a.get_edge_flow_series if series else a.get_edge_flow_metrics)(
+            1, open_interval, FlowGroupBy.CATEGORY
+        ),
     )
 
-    with pytest.raises(ValueError, match=r"^interval needs an end"):
-        _ = await method(
-            1,
-            ApiInterval(start=datetime(2026, 1, 1, tzinfo=UTC)),
-            FlowGroupBy.CATEGORY,
-        )
+    assert sent[0]["interval"] == {
+        "start": "2026-01-01T00:00:00Z",
+        "end": "2026-01-01T06:10:00Z",
+    }
 
-    assert client.requests == []
+
+@pytest.mark.anyio
+async def test_dest_series_sends_max_samples(
+    mock_vco_client: MockVcoClientFactory, interval: ApiInterval
+) -> None:
+    sent = await _sent(
+        mock_vco_client,
+        "metrics/getEdgeDestSeries",
+        "e1_s_dest_destIp_1d",
+        lambda a: a.get_edge_flow_series(
+            1, interval, FlowGroupBy.DEST_IP, max_samples=100
+        ),
+    )
+
+    assert sent[0]["maxSamples"] == 96

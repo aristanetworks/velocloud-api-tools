@@ -1182,6 +1182,7 @@ class GetEdgeDestSeries(VcoModel):
     sort: DestMetric | MISSING = MISSING
     destinations: list[str] | MISSING = MISSING
     attribute: DestAttribute | MISSING = MISSING
+    max_samples: int | MISSING = MISSING
     filters: list[EnterpriseFlowMetricsFilter] | MISSING = MISSING
 
 

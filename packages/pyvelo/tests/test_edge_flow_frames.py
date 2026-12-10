@@ -4,11 +4,11 @@ from typing import Any, cast
 
 import polars as pl
 import pytest
-from pyvelo.analytics._flow import FlowContext, edge_flow_totals_frame
+from pyvelo.analytics._flow import FlowContext, edge_flow_totals_frame, measure_columns
 from pyvelo.analytics._names import Names
 from pyvelo.analytics._time import INTERVAL_ALIGNED, IRREGULAR, align_interval
 from pyvelo.analytics.analytics import Analytics
-from pyvelo.analytics.enums import FlowGroupBy
+from pyvelo.analytics.enums import FlowGroupBy, FlowMetric
 from pyvelo.analytics.frame import MetricFrame
 from pyvelo.analytics.meta import FrameMeta, Source, Vantage
 from pyvelo.client.schemas.metrics import (
@@ -332,3 +332,10 @@ async def test_every_edge_flow_frame_is_described(
     back = MetricFrame.read_parquet(path)
     assert back.to_polars().equals(frame.to_polars())
     assert back.meta == frame.meta
+
+
+def test_repeated_metric_declares_one_column() -> None:
+    columns = measure_columns(
+        [FlowMetric.BYTES_RX, FlowMetric.FLOW_COUNT, FlowMetric.BYTES_RX]
+    )
+    assert [c.name for c in columns] == ["bytes_rx", "flow_count"]

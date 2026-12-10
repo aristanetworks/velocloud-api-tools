@@ -50,13 +50,20 @@ def _floor(moment: datetime) -> datetime:
     return datetime.fromtimestamp(moment.timestamp() // 300 * 300, tz=UTC)
 
 
-def align_interval(interval: ApiInterval) -> AlignedInterval:
-    """Floor the start and ceil the end to 5 minutes, in UTC."""
-    if interval.end is MISSING:
-        msg = "interval needs an end: give both start and end"
-        raise ValueError(msg)
+def utc_now() -> datetime:
+    """The current time in UTC."""
+    return datetime.now(UTC)
+
+
+def align_interval(
+    interval: ApiInterval, *, now: datetime | None = None
+) -> AlignedInterval:
+    """Floor the start and ceil the end to 5 minutes, in UTC; no end means *now*."""
+    given = interval.end
+    if given is MISSING:
+        given = utc_now() if now is None else now
     start = interval.start.astimezone(UTC)
-    end = interval.end.astimezone(UTC)
+    end = given.astimezone(UTC)
     if end <= start:
         msg = "interval end must be after its start: swap them or widen the interval"
         raise ValueError(msg)

@@ -88,7 +88,6 @@ FLOW_NAMES: Final[Mapping[FlowGroupBy, Mapping[str, bool]]] = {
 
 
 _RANKING: Final = frozenset({"edge_id", "limit", "sort"})
-_SAMPLING: Final = frozenset({"metrics", "max_samples"})
 
 
 @dataclass(frozen=True)
@@ -255,7 +254,7 @@ async def _series_items(
                 GetEdgeCategorySeries(**sampled, categories=_values(filter_values, int))
             )
         case FlowGroupBy.DEST_IP | FlowGroupBy.DEST_FQDN | FlowGroupBy.DEST_DOMAIN:
-            fields = {k: v for k, v in sampled.items() if k not in _SAMPLING}
+            fields = {k: v for k, v in sampled.items() if k != "metrics"}
             items = await client.get_edge_dest_series(
                 GetEdgeDestSeries(
                     **fields,
@@ -299,9 +298,7 @@ async def read_edge_flow_series(  # noqa: PLR0913 (one argument per VCO request 
     _refuse_series_ignored(
         group_by, max_samples=max_samples, limit=limit, sort=sort, metrics=metrics
     )
-    sends_samples = (
-        group_by is not FlowGroupBy.APP_LINK and group_by not in _DEST_ATTR_MAP
-    )
+    sends_samples = group_by is not FlowGroupBy.APP_LINK
     steps = bucket_steps(interval.steps, max_samples if sends_samples else None)
     sampled: dict[str, Any] = {
         "interval": interval.api,
