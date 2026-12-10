@@ -1517,7 +1517,7 @@ def cases_with_switches(draw: st.DrawFn) -> Case:
     )
     edited = draw(reachable_edits(root, s, scope))
     s2 = strip_secrets(root, completed(root, edited, scope, s))
-    return root, ctx, s, _with_stored_hubs(draw, s2)
+    return root, ctx, s, _with_stored_hubs(draw, _with_a_segment(module, layer, s2))
 
 
 _GLOBAL: dict[str, Json] = {"segmentId": 0, "name": "Global Segment", "type": "REGULAR"}
