@@ -53,9 +53,7 @@ class HubResolver(BaseResolver[HubIdentity]):
 
     An Edge and a cluster may share a name, so a name that several hubs hold
     is refused with a message that lists them and asks for the logical ID,
-    which every hub has alone. ``BaseResolver`` keeps one identity per name,
-    so this resolver also keeps every hub it loaded, and ``identities()``
-    returns them all, shared names included.
+    which every hub has alone.
     """
 
     identity_type: type[HubIdentity] = HubIdentity
@@ -64,15 +62,12 @@ class HubResolver(BaseResolver[HubIdentity]):
     def __init__(self, client: VcoClientProtocol) -> None:
         """An unloaded resolver that reads the Edges and clusters through *client*."""
         super().__init__(client)
-        self._hubs: list[HubIdentity] = []
         self._members: dict[uuid.UUID, str] = {}
 
     @override
     def lookup(self, name: str) -> HubIdentity:
         self._require_loaded()
-        named = [h for h in self._hubs if h.name == name]
-        if not named:
-            named = [h for h in self._hubs if h.name.lower() == name.lower()]
+        named = self._named(name)
         if len(named) == 1:
             return named[0]
         if not named:
@@ -116,9 +111,9 @@ class HubResolver(BaseResolver[HubIdentity]):
             case HubName(value=name):
                 return self.lookup(name)
             case HubLogicalId(value=logical_id):
-                for hub in self._hubs:
-                    if hub.logical_id == logical_id:
-                        return hub
+                hub = self._reverse.get("logical_id", {}).get(logical_id)
+                if hub is not None:
+                    return hub
                 raise ResolutionError(
                     name=str(logical_id),
                     identity_type=HubIdentity,
@@ -212,11 +207,6 @@ class HubResolver(BaseResolver[HubIdentity]):
                 )
             )
 
-    @override
-    def identities(self) -> list[HubIdentity]:
-        """Every hub loaded so far, also those that share a name."""
-        return list(self._hubs)
-
     def is_cluster_member(self, logical_id: uuid.UUID) -> bool:
         """True if the Edge with *logical_id* is a member of a hub cluster.
 
@@ -236,18 +226,15 @@ class HubResolver(BaseResolver[HubIdentity]):
     @override
     def unloaded(self) -> Self:
         twin = super().unloaded()
-        twin._hubs = []
         twin._members = {}
         return twin
 
     @override
     def _clear(self) -> None:
         super()._clear()
-        self._hubs.clear()
         self._members.clear()
 
     def _add(self, hub: HubIdentity) -> None:
-        self._hubs.append(hub)
         reverse_keys: dict[str, int | str | uuid.UUID] = {"logical_id": hub.logical_id}
         if hub.edge_id is not None:
             reverse_keys["edge_id"] = hub.edge_id

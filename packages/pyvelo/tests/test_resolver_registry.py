@@ -542,8 +542,6 @@ def test_no_stock_resolver_overrides_load() -> None:
 
 
 class DupResolver(BaseResolver[FooIdentity]):
-    """Two identities share the name ``dup``; the base keeps one per name."""
-
     identity_type: type[FooIdentity] = FooIdentity
 
     def __init__(self) -> None:
@@ -774,3 +772,109 @@ def test_register_refuses_a_resolver_without_loaded_or_requires_load(
     assert "`requires_load: ClassVar[bool]`" in message
     assert "a read-only `loaded`" in message
     assert registry.resolver_for(BarIdentity) is None
+
+
+@dataclass(frozen=True)
+class TagIdentity:
+    name: str
+    logical_id: str
+
+
+class TagResolver(BaseResolver[TagIdentity]):
+    identity_type: type[TagIdentity] = TagIdentity
+
+    def __init__(self, tags: list[tuple[str, str]]) -> None:
+        super().__init__(_no_client())
+        self.tags: list[tuple[str, str]] = tags
+
+    @override
+    def lookup_key(self, key: IdentityKey[TagIdentity]) -> TagIdentity:
+        raise NotImplementedError
+
+    @override
+    async def _load(self, context: ResolverContext) -> None:
+        _ = context
+        self._clear()
+        for name, logical_id in self.tags:
+            self._register(name, TagIdentity(name, logical_id), logical_id=logical_id)
+
+    def by_logical_id(self, logical_id: str) -> TagIdentity:
+        return self._by_key("logical_id", logical_id)
+
+
+async def loaded_tags(tags: list[tuple[str, str]]) -> TagResolver:
+    resolver = TagResolver(tags)
+    await resolver.load(ResolverContext())
+    return resolver
+
+
+async def test_shared_name_is_ambiguous_and_ids_still_resolve() -> None:
+    resolver = await loaded_tags([("Comcast", "lid-1"), ("Comcast", "lid-2")])
+
+    with pytest.raises(ResolutionError) as shared:
+        _ = resolver.lookup("Comcast")
+
+    assert shared.value.candidates == ["lid-1", "lid-2"]
+    assert str(shared.value) == (
+        "2 tags are named 'Comcast' (lid-1, lid-2); give the logical ID of the "
+        "one you mean instead of its name."
+    )
+    assert resolver.by_logical_id("lid-1") == TagIdentity("Comcast", "lid-1")
+    assert resolver.by_logical_id("lid-2") == TagIdentity("Comcast", "lid-2")
+    assert list(resolver.identities()) == [
+        TagIdentity("Comcast", "lid-1"),
+        TagIdentity("Comcast", "lid-2"),
+    ]
+
+
+async def test_an_identity_registered_twice_is_not_ambiguous() -> None:
+    resolver = TagResolver([])
+    await resolver.load(ResolverContext())
+    tag = TagIdentity("Comcast", "lid-1")
+    resolver._register("Comcast", tag, logical_id="lid-1")  # pyright: ignore[reportPrivateUsage]
+    resolver._register("Comcast", tag, logical_id="lid-1")  # pyright: ignore[reportPrivateUsage]
+
+    assert resolver.lookup("Comcast") == tag
+    assert list(resolver.identities()) == [tag]
+
+
+async def test_case_variants() -> None:
+    both = await loaded_tags([("Hub-A", "lid-1"), ("hub-a", "lid-2")])
+
+    assert both.lookup("Hub-A") == TagIdentity("Hub-A", "lid-1")
+    assert both.lookup("hub-a") == TagIdentity("hub-a", "lid-2")
+    with pytest.raises(ResolutionError) as shared:
+        _ = both.lookup("HUB-A")
+    assert shared.value.candidates == ["lid-1", "lid-2"]
+
+    one = await loaded_tags([("Hub-A", "lid-1")])
+    assert one.lookup("HUB-A") == TagIdentity("Hub-A", "lid-1")
+
+
+async def test_case_insensitive_lookup_does_not_rebuild(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    resolver = await loaded_tags([(f"Name-{n}", f"lid-{n}") for n in range(2000)])
+
+    def refuse(*_: object) -> None:
+        raise AssertionError("resolve_name was called")
+
+    monkeypatch.setattr("pyvelo.resolvers.base.resolve_name", refuse)
+
+    for n in range(2000):
+        assert resolver.lookup(f"NAME-{n}").logical_id == f"lid-{n}"
+
+
+async def test_find_miss_reads_index() -> None:
+    resolver = await loaded_tags([("Comcast", "lid-1"), ("Comcast", "lid-2")])
+    registry = ResolverRegistry()
+    registry.register(resolver)
+
+    def refuse() -> list[TagIdentity]:
+        raise AssertionError("identities() was called")
+
+    resolver.identities = refuse  # pyright: ignore[reportAttributeAccessIssue]
+
+    assert registry.find(TagIdentity, "Verizon") is None
+    with pytest.raises(ResolutionError):
+        _ = registry.find(TagIdentity, "COMCAST")

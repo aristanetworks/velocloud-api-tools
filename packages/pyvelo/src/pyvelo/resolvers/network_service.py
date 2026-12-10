@@ -1,8 +1,7 @@
 """NetworkServiceResolver: resolves a network service of an enterprise by name or ID."""
 
-from typing import ClassVar, Self, override
+from typing import ClassVar, override
 
-from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.enterprise import GetEnterpriseServices
 from pyvelo.core.identity import (
     IdentityKey,
@@ -29,25 +28,16 @@ class NetworkServiceResolver(BaseResolver[NetworkServiceIdentity]):
     enterprise of the :class:`ResolverContext`; before that the lookups raise
     ``ResolverNotLoadedError``. Services of different types may share a
     name, so a name that two services hold is refused with a message that asks
-    for the logical ID, which every service has alone. ``BaseResolver`` keeps
-    one identity per name, so this resolver also keeps every service it loaded,
-    and ``identities()`` returns them all.
+    for the logical ID, which every service has alone.
     """
 
     identity_type: type[NetworkServiceIdentity] = NetworkServiceIdentity
     requires_load: ClassVar[bool] = True
 
-    def __init__(self, client: VcoClientProtocol) -> None:
-        """An unloaded resolver that reads the services through *client*."""
-        super().__init__(client)
-        self._services: list[NetworkServiceIdentity] = []
-
     @override
     def lookup(self, name: str) -> NetworkServiceIdentity:
         self._require_loaded()
-        named = [s for s in self._services if s.name == name]
-        if not named:
-            named = [s for s in self._services if s.name.lower() == name.lower()]
+        named = self._named(name)
         if len(named) == 1:
             return named[0]
         if not named:
@@ -74,9 +64,9 @@ class NetworkServiceResolver(BaseResolver[NetworkServiceIdentity]):
             case NetworkServiceName(value=name):
                 return self.lookup(name)
             case NetworkServiceLogicalId(value=v):
-                return self._one("logical_id", v)
+                return self._by_key("logical_id", v)
             case NetworkServiceObjectId(value=v):
-                return self._one("object_id", v)
+                return self._by_key("object_id", v)
             case _:
                 raise TypeError(f"Unsupported key type: {type(key).__name__}")
 
@@ -97,41 +87,9 @@ class NetworkServiceResolver(BaseResolver[NetworkServiceIdentity]):
                 object_id=summary.id_,
                 type_=summary.type_,
             )
-            self._services.append(identity)
             self._register(
                 summary.name,
                 identity,
                 logical_id=summary.logical_id,
                 object_id=summary.id_,
             )
-
-    @override
-    def identities(self) -> list[NetworkServiceIdentity]:
-        """Every service loaded so far, also those that share a name."""
-        return list(self._services)
-
-    @override
-    def unloaded(self) -> Self:
-        twin = super().unloaded()
-        twin._services = []
-        return twin
-
-    @override
-    def _clear(self) -> None:
-        super()._clear()
-        self._services.clear()
-
-    def _one(self, attribute: str, value: object) -> NetworkServiceIdentity:
-        """The loaded service whose ``attribute`` is *value*.
-
-        It finds also a service that shares its name.
-        """
-        for service in self._services:
-            if getattr(service, attribute) == value:
-                return service
-        raise ResolutionError(
-            name=str(value),
-            identity_type=NetworkServiceIdentity,
-            candidates=[],
-            message=f"No {self._entity_label} has {attribute} {value}.",
-        )
