@@ -10,7 +10,6 @@ from pyvelo.client.schemas.monitoring import (
     GetLinkDegradationDetailsResult,
     GetLinkDegradationSummary,
     GetLinkDegradationSummaryResult,
-    GetLinkFlapSummary,
     GetLinkFlapSummaryResult,
     GetLinkInsightsOverview,
     GetLinkInsightsOverviewResult,
@@ -96,13 +95,6 @@ def test_overview_and_summary_accept_metric_filters(
     )
 
     assert "uptimePct" in request.model_dump_json(by_alias=True)
-
-
-def test_flap_summary_refuses_metric_filters() -> None:
-    with pytest.raises(ValidationError, match="uptimePct"):
-        _ = GetLinkFlapSummary.model_validate(
-            {"interval": _INTERVAL, "viewBy": "link", "filters": _UPTIME_FILTER}
-        )
 
 
 def test_flap_item_is_other() -> None:

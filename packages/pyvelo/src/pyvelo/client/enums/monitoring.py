@@ -63,6 +63,24 @@ class DegradationWith(StrEnum):
     AFTER = "after"
 
 
+class LinkInsightsWanLinkMode(StrEnum):
+    UNKNOWN = "UNKNOWN"
+    PUBLIC = "PUBLIC"
+    PRIVATE = "PRIVATE"
+
+
+class LinkInsightsWanLinkType(StrEnum):
+    UNKNOWN = "UNKNOWN"
+    WIRED = "WIRED"
+    WIRELESS = "WIRELESS"
+
+
+class LinkInsightsTrafficType(StrEnum):
+    VOICE = "VOICE"
+    VIDEO = "VIDEO"
+    TRANSACTIONAL = "TRANSACTIONAL"
+
+
 class DegradationDetailsSortAttribute(StrEnum):
     LAST_UPDATED = "lastUpdated"
     ISP = "isp"

@@ -6,7 +6,7 @@ import asyncio
 import uuid
 from typing import TYPE_CHECKING, Final
 
-from pyvelo.client.schemas.monitoring import iter_api_filters
+from pyvelo.client.filters.spec import Server
 from pyvelo.core.base import ApiFilter, ApiFiltersAnd, ApiFiltersOr
 from pyvelo.core.identity import EdgeId, EdgeLogicalId, LinkId, LinkInternalId
 from pyvelo.resolvers.base import ResolutionError, ResolverContext
@@ -16,6 +16,7 @@ from pyvelo.resolvers.link import LinkResolver
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from pyvelo.client.filters.spec import FilterSpec
     from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.core.base import ApiFilters
     from pyvelo.core.identity import EdgeIdentity, LinkIdentity
@@ -105,11 +106,19 @@ async def load_ids(client: VcoClientProtocol, enterprise_id: int | None) -> Reso
     return ResolvedIds(edges, links)
 
 
+def _conditions(filters: ApiFilters) -> list[ApiFilter]:
+    if isinstance(filters, ApiFilter):
+        return [filters]
+    if isinstance(filters, ApiFiltersAnd):
+        return filters.and_
+    return filters.or_
+
+
 def needs_ids(filters: ApiFilters | None) -> bool:
     """Whether any condition of *filters* is on ``edgeId`` or ``linkId``."""
     if filters is None:
         return False
-    return any(c.field in ID_FILTER_FIELDS for c in iter_api_filters(filters))
+    return any(c.field in ID_FILTER_FIELDS for c in _conditions(filters))
 
 
 def _whole(field: str, value: object) -> int:
@@ -200,9 +209,17 @@ def _each(
             return ApiFiltersOr(or_=[rewrite(c) for c in filters.or_])
 
 
-def checked_filters(filters: ApiFilters | None) -> ApiFilters | None:
+def checked_filters(filters: ApiFilters | None, spec: FilterSpec) -> ApiFilters | None:
     """*filters* under the VCO's field names, IDs not yet looked up; bad IDs refused."""
-    return _each(filters, _stand_in)
+    checked = _each(filters, _stand_in)
+    if checked is None:
+        return None
+    sent = {f.where.vco_name for f in spec.fields if isinstance(f.where, Server)}
+    unsupported = sorted({c.field for c in _conditions(checked)} - sent)
+    if unsupported:
+        fields = ", ".join(unsupported)
+        raise ValueError(f"unsupported Link Insights filter fields: {fields}")
+    return checked
 
 
 def vco_filters(

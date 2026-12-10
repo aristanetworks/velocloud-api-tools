@@ -1440,39 +1440,3 @@ class TestLinkInsightsFilterValidation:
         filters = cast("JsonObject", dumped["filters"])
         conjunction = cast("list[JsonObject]", filters["and"])
         assert conjunction[0]["field"] == field
-
-    def test_flap_summary_rejects_traffic_type_filter(self) -> None:
-        with pytest.raises(ValidationError, match="trafficType"):
-            _ = GetLinkFlapSummary.model_validate(
-                {
-                    "interval": _INTERVAL,
-                    "viewBy": "link",
-                    "filters": {
-                        "and": [
-                            {
-                                "field": "trafficType",
-                                "operator": "is",
-                                "value": "VOICE",
-                            }
-                        ]
-                    },
-                }
-            )
-
-    def test_flap_summary_rejects_detail_only_filter(self) -> None:
-        with pytest.raises(ValidationError, match="uptimePct"):
-            _ = GetLinkFlapSummary.model_validate(
-                {
-                    "interval": _INTERVAL,
-                    "viewBy": "link",
-                    "filters": {
-                        "and": [
-                            {
-                                "field": "uptimePct",
-                                "operator": "greaterThan",
-                                "value": 99,
-                            }
-                        ]
-                    },
-                }
-            )

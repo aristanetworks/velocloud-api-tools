@@ -8,9 +8,13 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Protocol
 
-from pydantic import MISSING, RootModel, ValidationError
+from pydantic import MISSING, RootModel, TypeAdapter, ValidationError
 
+from pyvelo.client.enums.edge import SortDirection
+from pyvelo.client.enums.monitoring import DegradationDetailsSortAttribute
 from pyvelo.client.exceptions import VcoOperationError
+from pyvelo.client.filters.spec import FilterError
+from pyvelo.client.filters.translate import sort_split, split
 from pyvelo.client.operations._tagging import EVENTS, PM_HEALTH, PM_QOE, domain_tag
 from pyvelo.client.schemas.link_quality import (
     GetLinkQualityEvents,
@@ -22,6 +26,7 @@ from pyvelo.client.schemas.metrics import (
 )
 from pyvelo.client.schemas.monitoring import (
     DegradationDetailItem,
+    DegradationDetailsSortItem,
     EnterpriseGatewayRouteTableConfigResult,
     GetAggregateEnterpriseEvents,
     GetAggregateEnterpriseEventsResult,
@@ -66,12 +71,39 @@ from pyvelo.client.schemas.monitoring import (
     GetVpnSiteStatusResultItem,
     GetWssLocationCreationStatus,
 )
+from pyvelo.core.base import ApiFilterTree
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from pyvelo.client._client_protocol import VcoClientBaseProtocol
     from pyvelo.client.paged import Paged
+    from pyvelo.client.schemas.monitoring import LinkInsightsRequest
+    from pyvelo.core.base import IdentityLookup
+    from pyvelo.core.filters import Filter, Sort
+
+_TREE: TypeAdapter[ApiFilterTree] = TypeAdapter(ApiFilterTree)
+
+
+def _one_filter(request: LinkInsightsRequest, filters: Filter | None) -> None:
+    if filters is not None and request.filters is not MISSING:
+        raise FilterError(
+            "set filters= or request.filters, not both: one would silently replace "
+            "the other. Pass the whole filter as filters="
+        )
+
+
+def _filtered[R: LinkInsightsRequest](
+    request: R, filters: Filter | None, ids: IdentityLookup | None
+) -> R:
+    """*request* with the VCO's part of *filters*; refuses a part left to pyvelo."""
+    _one_filter(request, filters)
+    if filters is None:
+        return request
+    parts = split(filters, type(request).filterable, ids)
+    if parts.server is None:
+        return request
+    return request.model_copy(update={"filters": _TREE.validate_python(parts.server)})
 
 
 class MonitoringMixin(Protocol):
@@ -552,73 +584,85 @@ class MonitoringMixin(Protocol):
 
     @domain_tag(PM_QOE)
     async def get_link_insights_overview(
-        self: VcoClientBaseProtocol, request: GetLinkInsightsOverview
+        self: VcoClientBaseProtocol,
+        request: GetLinkInsightsOverview,
+        *,
+        filters: Filter | None = None,
+        ids: IdentityLookup | None = None,
     ) -> GetLinkInsightsOverviewResult:
         """Retrieve an enterprise-wide link insights overview.
 
         Returns total link, edge, and ISP counts along with link-flapping affected
         counts and before/after SD-WAN degradation totals for the requested
-        interval.
-
-        Returns:
-            Overview with affected counts and degradation totals
+        interval. *filters* must be one the VCO applies whole; *ids* resolves
+        ``edge_id`` and ``link_id``.
         """
         return await self.portal(
             "monitoring/getLinkInsightsOverviewInfo",
-            request,
+            _filtered(request, filters, ids),
             GetLinkInsightsOverviewResult,
         )
 
     @domain_tag(PM_QOE)
     async def get_link_flap_summary(
-        self: VcoClientBaseProtocol, request: GetLinkFlapSummary
+        self: VcoClientBaseProtocol,
+        request: GetLinkFlapSummary,
+        *,
+        filters: Filter | None = None,
+        ids: IdentityLookup | None = None,
     ) -> GetLinkFlapSummaryResult:
         """Retrieve top links, edges, or ISPs ranked by emitted LINK_FLAPPING episodes.
 
-        Returns a ranked list of entities with their emitted flap episode counts.
-        The ranking dimension is controlled by the ``view_by`` parameter
-        (link, edge, or isp).
-
-        Returns:
-            Top N flap summary items with an optional Others Avg row
+        Returns the top N entities with their emitted flap episode counts and an
+        optional Others Avg row; ``view_by`` picks link, edge or isp. The VCO ranks
+        before pyvelo sees the rows, so *filters* must be one the VCO applies whole;
+        *ids* resolves ``edge_id`` and ``link_id``.
         """
         return await self.portal(
             "monitoring/getLinkFlapSummary",
-            request,
+            _filtered(request, filters, ids),
             GetLinkFlapSummaryResult,
         )
 
     @domain_tag(PM_QOE)
     async def get_link_degradation_summary(
-        self: VcoClientBaseProtocol, request: GetLinkDegradationSummary
+        self: VcoClientBaseProtocol,
+        request: GetLinkDegradationSummary,
+        *,
+        filters: Filter | None = None,
+        ids: IdentityLookup | None = None,
     ) -> GetLinkDegradationSummaryResult:
         """Retrieve top links, edges, or ISPs ranked by degradation minutes.
 
-        Returns a ranked list of entities with their before/after SD-WAN
-        degradation minutes.  The ranking dimension is controlled by the
-        ``view_by`` parameter (link, edge, or isp).  The response has a
-        hardcoded sort order (total degradation descending).
-
-        Returns:
-            Top N degradation summary items
+        Returns the top N entities with their before/after SD-WAN degradation
+        minutes, total degradation descending; ``view_by`` picks link, edge or isp.
+        The VCO ranks before pyvelo sees the rows, so *filters* must be one the VCO
+        applies whole; *ids* resolves ``edge_id`` and ``link_id``.
         """
         return await self.portal(
             "monitoring/getLinkDegradationSummary",
-            request,
+            _filtered(request, filters, ids),
             GetLinkDegradationSummaryResult,
         )
 
     @domain_tag(PM_QOE)
     def get_link_degradation_details(
-        self: VcoClientBaseProtocol, request: GetLinkDegradationDetails
+        self: VcoClientBaseProtocol,
+        request: GetLinkDegradationDetails,
+        *,
+        filters: Filter | None = None,
+        ids: IdentityLookup | None = None,
+        sort: Sort | None = None,
     ) -> Paged[DegradationDetailItem]:
         """Retrieve per-link degradation details with uptime, QoE, and flap counts.
 
-        Returns per-link detail including uptime percentage, current state,
-        before/after SD-WAN degradation, QoE metrics (loss, jitter, latency),
-        and emitted flap count. Supports filtering, sorting and forward paging
-        from ``next_page_link``; a ``count`` request goes through
-        ``count_link_degradation_details``.
+        Returns per-link uptime, current state, before/after SD-WAN degradation, QoE
+        (loss, jitter, latency) and emitted flap count, paging forward from
+        ``next_page_link``; a ``count`` request goes through
+        ``count_link_degradation_details``. The VCO applies what it can of *filters*
+        and *sort*; pyvelo applies the rest within the scan budget and records the
+        split as the read's ``filter_report``. *ids* resolves ``edge_id`` and
+        ``link_id``.
         """
         if request.count is not MISSING:
             raise ValueError(
@@ -628,8 +672,42 @@ class MonitoringMixin(Protocol):
             raise ValueError(
                 "prev_page_link is not read by a paged read, which pages forward"
             )
-        return self.paged(
-            "monitoring/getLinkDegradationDetails", request, DegradationDetailItem
+        _one_filter(request, filters)
+        if sort is not None and request.sort_by is not MISSING:
+            raise FilterError(
+                "set sort= or request.sort_by, not both: one would silently replace "
+                "the other. Pass the whole sort as sort="
+            )
+        spec = GetLinkDegradationDetails.filterable
+        parts = split(filters, spec, ids) if filters is not None else None
+        keys, client_key, sort_report = sort_split(sort, spec)
+        update: dict[str, object] = {}
+        if parts is not None and parts.server is not None:
+            update["filters"] = _TREE.validate_python(parts.server)
+        if keys:
+            update["sort_by"] = [
+                DegradationDetailsSortItem(
+                    attribute=DegradationDetailsSortAttribute(name),
+                    type_=SortDirection(direction),
+                )
+                for name, direction in keys
+            ]
+        paged = self.paged(
+            "monitoring/getLinkDegradationDetails",
+            request.model_copy(update=update) if update else request,
+            DegradationDetailItem,
+        )
+        if parts is not None and parts.client is not None:
+            paged = paged.filter(parts.client)
+        if client_key is not None:
+            paged = paged.sorted(client_key)
+        if filters is None and sort is None:
+            return paged
+        report = sort_report if parts is None else parts.report
+        return paged.reported(
+            report._replace(
+                sort_sent=sort_report.sort_sent, sort_local=sort_report.sort_local
+            )
         )
 
     @domain_tag(PM_QOE)

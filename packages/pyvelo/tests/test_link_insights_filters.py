@@ -1,0 +1,353 @@
+import datetime as dt
+import uuid
+from collections.abc import Callable, Collection
+from typing import Any, cast
+
+import httpx2
+import pytest
+from pydantic import BaseModel
+from pyvelo.client import FilterError
+from pyvelo.client.enums.monitoring import DegradationDetailsSortAttribute
+from pyvelo.client.filters.spec import FilterSpec, Server
+from pyvelo.client.filters.wire import LINK_INSIGHTS_WIRE
+from pyvelo.client.schemas.monitoring import (
+    GetLinkDegradationDetails,
+    GetLinkDegradationSummary,
+    GetLinkFlapSummary,
+    GetLinkInsightsOverview,
+    LinkInsightsInterval,
+)
+from pyvelo.core.base import ApiTreeFilter
+from pyvelo.core.filters import All, Any_, F, Filter, S
+from pyvelo.core.identity import EdgeIdentity, LinkIdentity, ResolutionError
+
+from ._type_support import JsonObject, MockVcoClientFactory, parse_json_object
+
+INTERVAL = LinkInsightsInterval(
+    start=dt.datetime(2026, 8, 1, tzinfo=dt.UTC),
+    end=dt.datetime(2026, 8, 2, tzinfo=dt.UTC),
+)
+EDGE_LOGICAL = uuid.UUID("11111111-1111-1111-1111-111111111111")
+LINK_INTERNAL = uuid.UUID("22222222-2222-2222-2222-222222222222")
+
+SPECS: list[tuple[str, type[BaseModel]]] = [
+    ("overview", GetLinkInsightsOverview),
+    ("flap_summary", GetLinkFlapSummary),
+    ("degradation_summary", GetLinkDegradationSummary),
+    ("details", GetLinkDegradationDetails),
+]
+
+
+class _Ids:
+    def __init__(self, *identities: object) -> None:
+        self._identities: tuple[object, ...] = identities
+
+    def lookup_by[T](
+        self, identity_type: type[T], accessor: Callable[[T], object], value: object, /
+    ) -> T:
+        for identity in self.identities(identity_type):
+            if accessor(identity) == value:
+                return identity
+        raise ResolutionError(
+            name=str(value), identity_type=identity_type, candidates=[]
+        )
+
+    def identities[T](self, identity_type: type[T], /) -> Collection[T]:
+        return [i for i in self._identities if isinstance(i, identity_type)]
+
+
+IDS = _Ids(
+    EdgeIdentity(name="e7", id=7, logical_id=EDGE_LOGICAL),
+    LinkIdentity(
+        name="l9", id=9, logical_id="ab", internal_id=LINK_INTERNAL, edge_id=7
+    ),
+)
+
+
+def _row(isp: str, uptime: float, state: str) -> dict[str, Any]:
+    return {
+        "edgeLogicalId": str(EDGE_LOGICAL),
+        "linkLogicalId": str(LINK_INTERNAL),
+        "isp": isp,
+        "uptimePct": uptime,
+        "currentState": state,
+    }
+
+
+class _Recorder:
+    def __init__(self, result: dict[str, Any]) -> None:
+        self.result: dict[str, Any] = result
+        self.sent: list[JsonObject] = []
+
+    def __call__(self, request: httpx2.Request) -> httpx2.Response:
+        self.sent.append(
+            cast("JsonObject", parse_json_object(request.content)["params"])
+        )
+        return httpx2.Response(200, json={"result": self.result})
+
+
+def _pages(rows: list[dict[str, Any]]) -> _Recorder:
+    return _Recorder({"data": rows, "metaData": {"more": False}})
+
+
+def _details() -> GetLinkDegradationDetails:
+    return GetLinkDegradationDetails(interval=INTERVAL)
+
+
+def _summary() -> GetLinkDegradationSummary:
+    return GetLinkDegradationSummary.model_validate(
+        {"interval": INTERVAL, "viewBy": "link"}
+    )
+
+
+async def test_details_sends_tree_with_vco_names_and_ops(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    recorder = _pages([])
+    client = await mock_vco_client(recorder)
+
+    _ = await client.get_link_degradation_details(
+        _details(),
+        filters=F.isp.contains("Com")
+        & F.degradation_min_before_fair.between(1, 5)
+        & (F.traffic_type == "VOICE"),
+    ).collect(100)
+
+    assert recorder.sent[0]["filters"] == {
+        "and": [
+            {"field": "isp", "operator": "contains", "value": "Com"},
+            {
+                "field": "degradation.before.fairMinutes",
+                "operator": "greaterOrEquals",
+                "value": 1,
+            },
+            {
+                "field": "degradation.before.fairMinutes",
+                "operator": "lesserOrEquals",
+                "value": 5,
+            },
+            {"field": "trafficType", "operator": "is", "value": "VOICE"},
+        ]
+    }
+
+
+async def test_details_edge_id_sent_as_logical_id(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    recorder = _pages([])
+    client = await mock_vco_client(recorder)
+
+    _ = await client.get_link_degradation_details(
+        _details(), filters=F.edge_id.in_([7]) & (F.link_id == 9), ids=IDS
+    ).collect(100)
+
+    assert recorder.sent[0]["filters"] == {
+        "and": [
+            {"field": "edgeLogicalId", "operator": "in", "value": [str(EDGE_LOGICAL)]},
+            {"field": "linkLogicalId", "operator": "is", "value": str(LINK_INTERNAL)},
+        ]
+    }
+
+
+async def test_details_edge_id_without_ids_refused_naming_native_field(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    client = await mock_vco_client(_pages([]))
+
+    with pytest.raises(FilterError, match="edge_logical_id"):
+        _ = client.get_link_degradation_details(_details(), filters=F.edge_id == 7)
+
+
+async def test_details_client_condition_filters_items_and_reports(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    recorder = _pages(
+        [_row("A", 99.0, "DOWN"), _row("B", 50.0, "STABLE"), _row("C", 98.0, "DOWN")]
+    )
+    client = await mock_vco_client(recorder)
+    condition = F.current_state == "DOWN"
+
+    paged = client.get_link_degradation_details(
+        _details(), filters=(F.uptime_pct > 90) & condition
+    )
+    got = await paged.collect(100)
+
+    assert [item.isp for item in got.items] == ["A", "C"]
+    assert recorder.sent[0]["filters"] == {
+        "field": "uptimePct",
+        "operator": "greaterThan",
+        "value": 90,
+    }
+    report = paged.filter_report
+    assert report is not None
+    assert report.local == (condition,)
+    assert [c.field for c in report.sent] == ["uptime_pct"]
+
+
+async def test_details_client_id_condition_compares_logical_ids(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    other = {**_row("B", 1.0, "DOWN"), "edgeLogicalId": str(uuid.uuid4())}
+    client = await mock_vco_client(_pages([_row("A", 1.0, "DOWN"), other]))
+
+    got = await client.get_link_degradation_details(
+        _details(), filters=F.edge_id.in_([7]) | (F.current_state == "DEAD"), ids=IDS
+    ).collect(100)
+
+    assert [item.isp for item in got.items] == ["A"]
+
+
+async def test_summary_client_condition_refused_naming_server_fields(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    recorder = _Recorder({"data": []})
+    client = await mock_vco_client(recorder)
+
+    deep: Filter = F.isp == "A"
+    for _ in range(LINK_INSIGHTS_WIRE.max_depth):
+        deep = Any_(any=[All(all=[deep, F.isp == "B"]), F.isp == "C"])
+
+    with pytest.raises(FilterError, match="ranked") as raised:
+        _ = await client.get_link_degradation_summary(
+            _summary(), filters=deep & (F.uptime_pct > 1)
+        )
+
+    assert "'link_name'" in str(raised.value)
+    assert "'uptime_pct'" in str(raised.value)
+    assert recorder.sent == []
+
+
+async def test_summary_sends_server_filter(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    recorder = _Recorder({"data": []})
+    client = await mock_vco_client(recorder)
+
+    _ = await client.get_link_degradation_summary(
+        _summary(), filters=F.wan_link_mode == "PRIVATE"
+    )
+
+    assert recorder.sent[0]["filters"] == {
+        "field": "wanLinkMode",
+        "operator": "is",
+        "value": "PRIVATE",
+    }
+
+
+async def test_flap_summary_refuses_traffic_type(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    recorder = _Recorder({"data": []})
+    client = await mock_vco_client(recorder)
+    request = GetLinkFlapSummary.model_validate(
+        {"interval": INTERVAL, "viewBy": "link"}
+    )
+
+    with pytest.raises(FilterError, match="'traffic_type'"):
+        _ = await client.get_link_flap_summary(
+            request, filters=F.traffic_type == "VOICE"
+        )
+
+    assert recorder.sent == []
+
+
+async def test_overview_sends_server_filter(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    recorder = _Recorder({})
+    client = await mock_vco_client(recorder)
+
+    _ = await client.get_link_insights_overview(
+        GetLinkInsightsOverview(interval=INTERVAL), filters=F.total_flaps >= 2
+    )
+
+    assert recorder.sent[0]["filters"] == {
+        "field": "totalFlaps",
+        "operator": "greaterOrEquals",
+        "value": 2,
+    }
+
+
+async def test_filters_and_request_filters_both_set_refused(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    client = await mock_vco_client(_pages([]))
+    tree = ApiTreeFilter(field="isp", operator="is", value="A")
+    details = GetLinkDegradationDetails(interval=INTERVAL, filters=tree)
+    summary = GetLinkDegradationSummary.model_validate(
+        {"interval": INTERVAL, "viewBy": "link", "filters": tree}
+    )
+
+    with pytest.raises(FilterError, match=r"request\.filters"):
+        _ = client.get_link_degradation_details(details, filters=F.isp == "B")
+    with pytest.raises(FilterError, match=r"request\.filters"):
+        _ = await client.get_link_degradation_summary(summary, filters=F.isp == "B")
+
+
+async def test_sort_and_request_sort_by_both_set_refused(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    client = await mock_vco_client(_pages([]))
+    request = GetLinkDegradationDetails.model_validate(
+        {"interval": INTERVAL, "sortBy": [{"attribute": "isp", "type": "ASC"}]}
+    )
+
+    with pytest.raises(FilterError, match=r"request\.sort_by"):
+        _ = client.get_link_degradation_details(request, sort=[S.isp.asc()])
+
+
+async def test_details_sort_server_and_client(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    recorder = _pages(
+        [_row("A", 1.0, "STABLE"), _row("A", 2.0, "DOWN"), _row("B", 3.0, "DOWN")]
+    )
+    client = await mock_vco_client(recorder)
+
+    paged = client.get_link_degradation_details(
+        _details(),
+        sort=[
+            S.isp.desc(),
+            S.degradation_min_after_critical.asc(),
+            S.current_state.asc(),
+        ],
+    )
+    got = await paged.collect(100)
+
+    assert recorder.sent[0]["sortBy"] == [
+        {"attribute": "isp", "type": "DESC"},
+        {"attribute": "degradation.after.criticalMinutes", "type": "ASC"},
+    ]
+    assert [(i.isp, i.uptime_pct) for i in got.items] == [
+        ("B", 3.0),
+        ("A", 2.0),
+        ("A", 1.0),
+    ]
+    report = paged.filter_report
+    assert report is not None
+    assert [k.field for k in report.sort_local] == ["current_state"]
+
+
+def test_details_server_sort_keys_are_the_vco_sort_attributes() -> None:
+    spec = GetLinkDegradationDetails.filterable
+    sent = {
+        f.where.vco_name
+        for f in spec.fields
+        if f.sort == "server" and isinstance(f.where, Server)
+    }
+
+    assert sent == {a.value for a in DegradationDetailsSortAttribute} - {"lastUpdated"}
+
+
+@pytest.mark.parametrize(("name", "request_type"), SPECS, ids=[n for n, _ in SPECS])
+def test_every_declared_server_op_has_a_wire_name(
+    name: str, request_type: type[BaseModel]
+) -> None:
+    spec = cast("FilterSpec", cast("Any", request_type).filterable)
+    assert spec.wire is LINK_INSIGHTS_WIRE, name
+    for field_ in spec.fields:
+        if not isinstance(field_.where, Server):
+            continue
+        for op in field_.effective_ops:
+            names = (">=", "<=") if op == "between" else (op,)
+            assert all(n in LINK_INSIGHTS_WIRE.ops for n in names), (field_.name, op)

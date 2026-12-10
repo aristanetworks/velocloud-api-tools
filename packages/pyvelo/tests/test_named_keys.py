@@ -380,7 +380,7 @@ UNREAD = {
     "GetLinkDegradationSummary.filters",
     "GetLinkFlapSummary.filters",
     "GetLinkInsightsOverview.filters",
-    "_LinkInsightsRequest.filters",
+    "LinkInsightsRequest.filters",
     "GetEnterpriseAlertsList.filters",
     "_EventListRequest.filters",
     "GetOperatorEventsList.filters",

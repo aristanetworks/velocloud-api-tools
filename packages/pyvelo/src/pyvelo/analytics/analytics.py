@@ -15,7 +15,7 @@ import typing
 from enum import StrEnum
 from typing import Any, ClassVar
 
-from pydantic import MISSING
+from pydantic import MISSING, TypeAdapter
 
 from pyvelo.analytics._collect import truncated_warning
 from pyvelo.analytics._events import events_frame
@@ -146,6 +146,7 @@ from pyvelo.client.schemas.monitoring import (
     NniIdentifier,
 )
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
+from pyvelo.core.base import ApiFilterTree
 
 if typing.TYPE_CHECKING:
     import uuid
@@ -181,8 +182,13 @@ def _insights_interval(interval: ApiInterval) -> LinkInsightsInterval:
     return LinkInsightsInterval(start=interval.start, end=interval.end)
 
 
-def _unsent(filters: ApiFilters | None) -> ApiFilters | MISSING:
-    return MISSING if filters is None else filters
+_TREE: TypeAdapter[ApiFilterTree] = TypeAdapter(ApiFilterTree)
+
+
+def _unsent(filters: ApiFilters | None) -> ApiFilterTree | MISSING:
+    if filters is None:
+        return MISSING
+    return _TREE.validate_python(filters.model_dump(by_alias=True))
 
 
 class Analytics:
@@ -1315,7 +1321,7 @@ class Analytics:
         filters: ApiFilters | None,
         *,
         resolve: bool,
-    ) -> tuple[InsightsContext, ApiFilters | MISSING]:
+    ) -> tuple[InsightsContext, ApiFilterTree | MISSING]:
         ids = await self._ids() if resolve or needs_ids(filters) else None
         ctx = InsightsContext(
             enterprise_id=self._enterprise_id,
@@ -1343,7 +1349,9 @@ class Analytics:
                 self._enterprise_id if self._enterprise_id is not None else MISSING
             ),
             interval=window,
-            filters=_unsent(checked_filters(filters)),
+            filters=_unsent(
+                checked_filters(filters, GetLinkInsightsOverview.filterable)
+            ),
         )
         ctx, sent = await self._insights(window, source, filters, resolve=False)
         request = request.model_copy(update={"filters": sent})
@@ -1386,7 +1394,9 @@ class Analytics:
             view_by=view_by,
             limit=MISSING if limit is None else limit,
             with_=with_ or MISSING,
-            filters=_unsent(checked_filters(filters)),
+            filters=_unsent(
+                checked_filters(filters, GetLinkDegradationSummary.filterable)
+            ),
         )
         ctx, sent = await self._insights(
             window, source, filters, resolve=view_by is not DegradationViewBy.ISP
@@ -1425,7 +1435,7 @@ class Analytics:
             interval=window,
             view_by=view_by,
             limit=MISSING if limit is None else limit,
-            filters=_unsent(checked_filters(filters)),
+            filters=_unsent(checked_filters(filters, GetLinkFlapSummary.filterable)),
         )
         ctx, sent = await self._insights(
             window, source, filters, resolve=view_by is not DegradationViewBy.ISP
@@ -1463,7 +1473,9 @@ class Analytics:
                 self._enterprise_id if self._enterprise_id is not None else MISSING
             ),
             interval=window,
-            filters=_unsent(checked_filters(filters)),
+            filters=_unsent(
+                checked_filters(filters, GetLinkDegradationDetails.filterable)
+            ),
             sort_by=sort_by or MISSING,
             quick_search=MISSING if quick_search is None else quick_search,
         )

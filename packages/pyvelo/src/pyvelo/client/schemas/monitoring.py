@@ -6,7 +6,7 @@ VPN status.
 """
 
 import uuid
-from typing import Annotated, Any, ClassVar, Self
+from typing import Annotated, Any, ClassVar, Final, Literal, Self
 
 from pydantic import MISSING, ConfigDict, Field, field_validator, model_validator
 
@@ -34,22 +34,37 @@ from pyvelo.client.enums.monitoring import (
     GatewayState,
     GetAggregateEdgeNvsTunnelStatusWith,
     GetAggregateEnterpriseEventsWith,
+    LinkInsightsTrafficType,
+    LinkInsightsWanLinkMode,
+    LinkInsightsWanLinkType,
     NvsProviderType,
     NvsTunnelTag,
     TunnelState,
 )
+from pyvelo.client.filters.spec import (
+    Date,
+    EnumOf,
+    FilterSpec,
+    IdOf,
+    Number,
+    Text,
+    ValueType,
+    client,
+    server,
+)
+from pyvelo.client.filters.spec import Field as FilterField
+from pyvelo.client.filters.wire import LINK_INSIGHTS_WIRE
 from pyvelo.core import (
     Alias,
-    ApiFilter,
-    ApiFilters,
-    ApiFiltersAnd,
     ApiInterval,
     CoerceInt,
     PaginatedVcoModel,
     VcoModel,
     VcoTimestamp,
 )
+from pyvelo.core.base import ApiFilterTree
 from pyvelo.core.fields import Resolvable
+from pyvelo.core.filters import Op
 from pyvelo.core.identity import (
     EdgeIdentity,
     GatewayIdentity,
@@ -57,41 +72,6 @@ from pyvelo.core.identity import (
     LinkIdentity,
     SegmentIdentity,
 )
-
-_LINK_INSIGHTS_METADATA_FILTER_FIELDS = frozenset(
-    {
-        "linkName",
-        "edgeName",
-        "interface",
-        "linkIpAddress",
-        "isp",
-        "wanLinkMode",
-        "wanLinkType",
-        "trafficType",
-        "linkLogicalId",
-        "edgeLogicalId",
-    }
-)
-_LINK_FLAP_SUMMARY_FILTER_FIELDS = _LINK_INSIGHTS_METADATA_FILTER_FIELDS - {
-    "trafficType"
-}
-_LINK_DEGRADATION_DETAIL_FILTER_FIELDS = _LINK_INSIGHTS_METADATA_FILTER_FIELDS | {
-    "degradation.before.fairMinutes",
-    "degradation.before.criticalMinutes",
-    "degradation.after.fairMinutes",
-    "degradation.after.criticalMinutes",
-    "packetLossRx",
-    "packetLossTx",
-    "jitterRx",
-    "jitterTx",
-    "latencyRx",
-    "latencyTx",
-    "uptimePct",
-    "secondsUp",
-    "secondsDown",
-    "secondsUnknown",
-    "totalFlaps",
-}
 
 # --- Shared sub-models ---
 
@@ -800,46 +780,173 @@ class LinkInsightsInterval(VcoModel):
     end: VcoTimestamp
 
 
-def iter_api_filters(filters: ApiFilters) -> list[ApiFilter]:
-    if isinstance(filters, ApiFilter):
-        return [filters]
-    if isinstance(filters, ApiFiltersAnd):
-        return filters.and_
-    return filters.or_
+class DegradationTime(VcoModel):
+    total_minutes: float | None | MISSING = MISSING
+    critical_minutes: float | None | MISSING = MISSING
+    fair_minutes: float | None | MISSING = MISSING
 
 
-class _LinkInsightsRequest(VcoModel):
-    enterprise_id: int | MISSING = MISSING
-    filters: ApiFilters | MISSING = MISSING
-    filter_spec: Annotated[bool | MISSING, Alias("_filterSpec")] = MISSING
+class DegradationDetailDegradation(VcoModel):
+    before: DegradationTime | None | MISSING = MISSING
+    after: DegradationTime | None | MISSING = MISSING
 
-    _allowed_filter_fields: ClassVar[frozenset[str]] = (
-        _LINK_INSIGHTS_METADATA_FILTER_FIELDS
+
+class DegradationDetailItem(VcoModel):
+    link_logical_id: str | None | MISSING = MISSING
+    edge_logical_id: str | None | MISSING = MISSING
+    link_name: str | None | MISSING = MISSING
+    edge_name: str | None | MISSING = MISSING
+    interface: str | None | MISSING = MISSING
+    link_ip_address: str | None | MISSING = MISSING
+    isp: str | None | MISSING = MISSING
+    wan_link_type: str | None | MISSING = MISSING
+    wan_link_mode: str | None | MISSING = MISSING
+    traffic_type: str | None | MISSING = MISSING
+    degradation: DegradationDetailDegradation | None | MISSING = MISSING
+    packet_loss_rx: float | None | MISSING = MISSING
+    jitter_rx: float | None | MISSING = MISSING
+    latency_rx: float | None | MISSING = MISSING
+    packet_loss_tx: float | None | MISSING = MISSING
+    jitter_tx: float | None | MISSING = MISSING
+    latency_tx: float | None | MISSING = MISSING
+    seconds_up: int | None | MISSING = MISSING
+    uptime_pct: float | None | MISSING = MISSING
+    seconds_down: int | None | MISSING = MISSING
+    seconds_unknown: int | None | MISSING = MISSING
+    total_flaps: int | None | MISSING = MISSING
+    current_state: LinkState | None | MISSING = MISSING
+    current_state_since: VcoTimestamp | None | MISSING = MISSING
+    last_updated: VcoTimestamp | None | MISSING = MISSING
+
+
+_TEXT_OPS: Final[frozenset[Op]] = frozenset(
+    {"==", "!=", "in", "not_in", "contains", "not_contains"}
+)
+_ID_TEXT_OPS: Final[frozenset[Op]] = frozenset({"==", "!=", "in", "not_in"})
+_NUMBER_OPS: Final[frozenset[Op]] = frozenset({">", ">=", "<", "<=", "between"})
+_SORT_ATTRIBUTES: Final = frozenset(a.value for a in DegradationDetailsSortAttribute)
+
+_EDGE_ID: Final = IdOf(
+    EdgeIdentity,
+    by=lambda edge: edge.id,
+    vco=lambda edge: str(edge.logical_id),
+    vco_field="edgeLogicalId",
+)
+_LINK_ID: Final = IdOf(
+    LinkIdentity,
+    by=lambda link: link.id,
+    vco=lambda link: str(link.internal_id),
+    vco_field="linkLogicalId",
+)
+
+_IDENTITY: Final[
+    tuple[tuple[str, ValueType, str, frozenset[Op] | None, str | None], ...]
+] = (
+    ("link_name", Text, "linkName", _TEXT_OPS, None),
+    ("edge_name", Text, "edgeName", _TEXT_OPS, None),
+    ("interface", Text, "interface", _TEXT_OPS, None),
+    ("link_ip_address", Text, "linkIpAddress", _TEXT_OPS, None),
+    ("isp", Text, "isp", _TEXT_OPS, None),
+    ("wan_link_mode", EnumOf(LinkInsightsWanLinkMode), "wanLinkMode", None, None),
+    ("wan_link_type", EnumOf(LinkInsightsWanLinkType), "wanLinkType", None, None),
+    ("edge_logical_id", Text, "edgeLogicalId", _ID_TEXT_OPS, None),
+    ("link_internal_id", Text, "linkLogicalId", _ID_TEXT_OPS, "link_logical_id"),
+)
+_TRAFFIC: Final = (
+    "traffic_type",
+    EnumOf(LinkInsightsTrafficType),
+    "trafficType",
+    None,
+    None,
+)
+_MEASURES: Final[tuple[tuple[str, str, str | None], ...]] = (
+    *(
+        (
+            f"degradation_min_{stage}_{severity}",
+            f"degradation.{stage}.{severity}Minutes",
+            f"degradation.{stage}.{severity}_minutes",
+        )
+        for stage in ("before", "after")
+        for severity in ("fair", "critical")
+    ),
+    *(
+        (f"{column}_{d}", f"{vco}{d.capitalize()}", f"{item}_{d}")
+        for column, vco, item in (
+            ("latency_ms", "latency", "latency"),
+            ("jitter_ms", "jitter", "jitter"),
+            ("packet_loss_pct", "packetLoss", "packet_loss"),
+        )
+        for d in ("rx", "tx")
+    ),
+    ("uptime_pct", "uptimePct", None),
+    ("seconds_up", "secondsUp", None),
+    ("seconds_down", "secondsDown", None),
+    ("seconds_unknown", "secondsUnknown", None),
+    ("total_flaps", "totalFlaps", None),
+)
+
+
+def _sort(
+    vco_name: str | None, *, sortable: bool
+) -> Literal["server", "client"] | None:
+    if not sortable:
+        return None
+    return "server" if vco_name in _SORT_ATTRIBUTES else "client"
+
+
+def _insights_fields(
+    *, traffic: bool, measures: bool, sortable: bool = False
+) -> tuple[FilterField, ...]:
+    """The filter fields of a link insights read; sortable ones on the details read."""
+    texts = (*_IDENTITY, *((_TRAFFIC,) if traffic else ()))
+    numbers = _MEASURES if measures else ()
+    return (
+        *(
+            FilterField(
+                name,
+                type_,
+                server(vco),
+                ops=ops,
+                item=item,
+                sort=_sort(vco, sortable=sortable),
+            )
+            for name, type_, vco, ops, item in texts
+        ),
+        FilterField(
+            "edge_id", _EDGE_ID, server("edgeLogicalId"), item="edge_logical_id"
+        ),
+        FilterField(
+            "link_id", _LINK_ID, server("linkLogicalId"), item="link_logical_id"
+        ),
+        *(
+            FilterField(
+                name,
+                Number,
+                server(vco),
+                ops=_NUMBER_OPS,
+                item=item,
+                sort=_sort(vco, sortable=sortable),
+            )
+            for name, vco, item in numbers
+        ),
     )
 
-    @field_validator("filters")
-    @classmethod
-    def _require_supported_filter_fields(
-        cls, value: ApiFilters | MISSING
-    ) -> ApiFilters | MISSING:
-        if value is MISSING:
-            return value
-        unsupported = {
-            filter_.field
-            for filter_ in iter_api_filters(value)
-            if filter_.field not in cls._allowed_filter_fields
-        }
-        if unsupported:
-            fields = ", ".join(sorted(unsupported))
-            raise ValueError(f"unsupported Link Insights filter fields: {fields}")
-        return value
+
+class LinkInsightsRequest(VcoModel):
+    enterprise_id: int | MISSING = MISSING
+    filters: ApiFilterTree | MISSING = MISSING
+    filter_spec: Annotated[bool | MISSING, Alias("_filterSpec")] = MISSING
+
+    filterable: ClassVar[FilterSpec]
 
 
-class GetLinkInsightsOverview(_LinkInsightsRequest):
+class GetLinkInsightsOverview(LinkInsightsRequest):
     interval: LinkInsightsInterval
 
-    _allowed_filter_fields: ClassVar[frozenset[str]] = (
-        _LINK_DEGRADATION_DETAIL_FILTER_FIELDS
+    filterable: ClassVar[FilterSpec] = FilterSpec(
+        _insights_fields(traffic=True, measures=True),
+        LINK_INSIGHTS_WIRE,
+        ranked=True,
     )
 
 
@@ -853,12 +960,6 @@ class LinkDegradationOverview(VcoModel):
     degraded_links: int | None | MISSING = MISSING
     degraded_edges: int | None | MISSING = MISSING
     degraded_isps: int | None | MISSING = MISSING
-
-
-class DegradationTime(VcoModel):
-    total_minutes: float | None | MISSING = MISSING
-    critical_minutes: float | None | MISSING = MISSING
-    fair_minutes: float | None | MISSING = MISSING
 
 
 class _LinkInsightsResult(VcoModel):
@@ -883,12 +984,16 @@ class GetLinkInsightsOverviewResult(_LinkInsightsResult):
 # --- Link Insights: getLinkFlapSummary ---
 
 
-class GetLinkFlapSummary(_LinkInsightsRequest):
+class GetLinkFlapSummary(LinkInsightsRequest):
     interval: LinkInsightsInterval
     view_by: DegradationViewBy
     limit: Annotated[int | MISSING, Field(ge=1, le=100)] = MISSING
 
-    _allowed_filter_fields: ClassVar[frozenset[str]] = _LINK_FLAP_SUMMARY_FILTER_FIELDS
+    filterable: ClassVar[FilterSpec] = FilterSpec(
+        _insights_fields(traffic=False, measures=False),
+        LINK_INSIGHTS_WIRE,
+        ranked=True,
+    )
 
 
 class LinkFlapSummaryDetail(VcoModel):
@@ -920,7 +1025,7 @@ class GetLinkFlapSummaryResult(_LinkInsightsResult):
 # --- Link Insights: getLinkDegradationSummary ---
 
 
-class GetLinkDegradationSummary(_LinkInsightsRequest):
+class GetLinkDegradationSummary(LinkInsightsRequest):
     interval: LinkInsightsInterval
     view_by: DegradationViewBy
     limit: Annotated[int | MISSING, Field(ge=1, le=100)] = MISSING
@@ -928,8 +1033,10 @@ class GetLinkDegradationSummary(_LinkInsightsRequest):
         list[DegradationWith] | MISSING, Field(max_length=2), Alias("with")
     ] = MISSING
 
-    _allowed_filter_fields: ClassVar[frozenset[str]] = (
-        _LINK_DEGRADATION_DETAIL_FILTER_FIELDS
+    filterable: ClassVar[FilterSpec] = FilterSpec(
+        _insights_fields(traffic=True, measures=True),
+        LINK_INSIGHTS_WIRE,
+        ranked=True,
     )
 
     @field_validator("with_")
@@ -976,7 +1083,7 @@ class DegradationDetailsSortItem(VcoModel):
     type_: Annotated[SortDirection, Alias("type")]
 
 
-class GetLinkDegradationDetails(_LinkInsightsRequest, PaginatedVcoModel):
+class GetLinkDegradationDetails(LinkInsightsRequest, PaginatedVcoModel):
     model_config: ClassVar[ConfigDict] = ConfigDict(
         json_schema_extra={"not": {"required": ["nextPageLink", "prevPageLink"]}}
     )
@@ -992,8 +1099,20 @@ class GetLinkDegradationDetails(_LinkInsightsRequest, PaginatedVcoModel):
     prev_page_link: Annotated[str | MISSING, Field(min_length=1)] = MISSING
     count: Annotated[bool | MISSING, Alias("_count")] = MISSING
 
-    _allowed_filter_fields: ClassVar[frozenset[str]] = (
-        _LINK_DEGRADATION_DETAIL_FILTER_FIELDS
+    filterable: ClassVar[FilterSpec] = FilterSpec(
+        (
+            *_insights_fields(traffic=True, measures=True, sortable=True),
+            FilterField(
+                "current_state",
+                EnumOf(LinkState),
+                client("current_state"),
+                sort="client",
+            ),
+            FilterField("last_updated", Date, client("last_updated"), sort="client"),
+        ),
+        LINK_INSIGHTS_WIRE,
+        max_sort_keys=len(DegradationDetailsSortAttribute),
+        item_type=DegradationDetailItem,
     )
 
     @field_validator("next_page_link")
@@ -1008,39 +1127,6 @@ class GetLinkDegradationDetails(_LinkInsightsRequest, PaginatedVcoModel):
         if self.next_page_link is not MISSING and self.prev_page_link is not MISSING:
             raise ValueError("provide at most one of nextPageLink/prevPageLink")
         return self
-
-
-class DegradationDetailDegradation(VcoModel):
-    before: DegradationTime | None | MISSING = MISSING
-    after: DegradationTime | None | MISSING = MISSING
-
-
-class DegradationDetailItem(VcoModel):
-    link_logical_id: str | None | MISSING = MISSING
-    edge_logical_id: str | None | MISSING = MISSING
-    link_name: str | None | MISSING = MISSING
-    edge_name: str | None | MISSING = MISSING
-    interface: str | None | MISSING = MISSING
-    link_ip_address: str | None | MISSING = MISSING
-    isp: str | None | MISSING = MISSING
-    wan_link_type: str | None | MISSING = MISSING
-    wan_link_mode: str | None | MISSING = MISSING
-    traffic_type: str | None | MISSING = MISSING
-    degradation: DegradationDetailDegradation | None | MISSING = MISSING
-    packet_loss_rx: float | None | MISSING = MISSING
-    jitter_rx: float | None | MISSING = MISSING
-    latency_rx: float | None | MISSING = MISSING
-    packet_loss_tx: float | None | MISSING = MISSING
-    jitter_tx: float | None | MISSING = MISSING
-    latency_tx: float | None | MISSING = MISSING
-    seconds_up: int | None | MISSING = MISSING
-    uptime_pct: float | None | MISSING = MISSING
-    seconds_down: int | None | MISSING = MISSING
-    seconds_unknown: int | None | MISSING = MISSING
-    total_flaps: int | None | MISSING = MISSING
-    current_state: LinkState | None | MISSING = MISSING
-    current_state_since: VcoTimestamp | None | MISSING = MISSING
-    last_updated: VcoTimestamp | None | MISSING = MISSING
 
 
 class DegradationDetailsMetadata(VcoModel):
