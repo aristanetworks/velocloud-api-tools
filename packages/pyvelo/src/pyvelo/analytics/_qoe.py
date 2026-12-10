@@ -28,7 +28,6 @@ if TYPE_CHECKING:
     from pyvelo.analytics.frame import MetricFrame
     from pyvelo.analytics.meta import Source, Stage
     from pyvelo.client.schemas.link_quality import (
-        GetLinkQualityEventsResult,
         LinkQualityData,
         LinkQualitySample,
     )
@@ -184,14 +183,13 @@ def _time_meta(
 
 
 def qoe_frame(
-    result: GetLinkQualityEventsResult,
+    entries: Mapping[str, LinkQualityData],
     *,
     ctx: QoeContext,
     names: Names,
     individual_scores: bool,
 ) -> MetricFrame:
-    """One row per link, traffic type and sample; ``overallLinkQuality`` is no row."""
-    entries = result.link_entries
+    """One row per link, traffic type and sample, from the result's link entries."""
     rows: list[dict[str, object]] = []
     for internal_id, data in entries.items():
         if data.timeseries is MISSING:

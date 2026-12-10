@@ -1,4 +1,5 @@
 import json
+from collections import Counter
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
@@ -176,6 +177,21 @@ async def _edges(mock_vco_client: MockVcoClientFactory) -> MetricFrame:
     return await analytics.collect_edges()
 
 
+def _join(frame: pl.DataFrame, edges: pl.DataFrame) -> pl.DataFrame:
+    keys = ["enterprise_id", "edge_id"]
+    extra = [c for c in edges.columns if c not in frame.columns]
+    return frame.join(edges.select(keys + extra), on=keys, how="inner")
+
+
+def _directions(frame: MetricFrame) -> dict[str, Counter[str | None]]:
+    assert frame.meta is not None
+    counts: dict[str, Counter[str | None]] = {}
+    for column in frame.meta.columns:
+        if column.role == "measure" and column.metric is not None:
+            counts.setdefault(column.metric, Counter())[column.facets.direction] += 1
+    return counts
+
+
 @pytest.mark.parametrize("name", EDGE_FRAME_NAMES)
 async def test_frames_join_edges_on_enterprise_and_edge(
     mock_vco_client: MockVcoClientFactory, name: str
@@ -186,9 +202,25 @@ async def test_frames_join_edges_on_enterprise_and_edge(
     assert edges.height > 0
     assert frame.select(keys).schema == edges.select(keys).schema
     extra = [c for c in edges.columns if c not in frame.columns]
-    joined = frame.join(edges.select(keys + extra), on=keys, how="inner")
+    joined = _join(frame, edges)
     assert joined.height == frame.height
     assert joined.columns == [*frame.columns, *extra]
+
+
+async def test_contracts_are_not_vacuous(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    frames = {name: await _frame(mock_vco_client, name) for name in FRAME_NAMES}
+    edges = (await _edges(mock_vco_client)).to_polars()
+    assert any(
+        isinstance(dtype, pl.Datetime)
+        for frame in frames.values()
+        for dtype in frame.to_polars().schema.values()
+    )
+    assert any("bytes" in _directions(frame) for frame in frames.values())
+    assert any(
+        _join(frames[name].to_polars(), edges).height > 0 for name in EDGE_FRAME_NAMES
+    )
 
 
 @pytest.mark.parametrize("name", FRAME_NAMES)
@@ -207,13 +239,9 @@ async def test_directed_metrics_pair(
 ) -> None:
     frame = await _frame(mock_vco_client, name)
     assert frame.meta is not None
-    metrics: dict[str, set[str | None]] = {}
-    for column in frame.meta.columns:
-        if column.role == "measure" and column.metric is not None:
-            metrics.setdefault(column.metric, set()).add(column.facets.direction)
-    for metric, directions in metrics.items():
-        if metric in {"bytes", "packets"} or directions & {"rx", "tx"}:
-            assert directions == {"rx", "tx"}, metric
+    for metric, counts in _directions(frame).items():
+        if metric in {"bytes", "packets"} or counts.keys() & {"rx", "tx"}:
+            assert counts == Counter({"rx": 1, "tx": 1}), metric
             assert frame.meta.vantage is not None
 
 

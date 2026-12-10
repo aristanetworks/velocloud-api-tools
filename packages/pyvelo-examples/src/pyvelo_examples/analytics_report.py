@@ -256,33 +256,16 @@ def _app_label(df: pl.DataFrame, app_id: object) -> str:
 
 
 def plot_flow_series(df: pl.DataFrame) -> Figure:
-    """Plot the bytes of each application, or of each metric column, over time."""
+    """Plot the bytes of each application, or of all flows together, over time."""
     fig, ax = plt.subplots(figsize=(10, 4))
-    group_col = "app_id" if "app_id" in df.columns else None
-    if group_col is None:
-        for col in df.columns:
-            if col != "ts":
-                group_col = col
-                break
-
-    if group_col and group_col in df.columns:
-        groups = cast("list[object]", df[group_col].unique().to_list())
-        for group in groups:
-            gdf = df.filter(pl.col(group_col) == group).sort("ts")
-            metric_col = (
-                "total_bytes"
-                if "total_bytes" in gdf.columns
-                else "bytes_rx"
-                if "bytes_rx" in gdf.columns
-                else None
-            )
-            if metric_col:
-                _ = ax.plot(gdf["ts"], gdf[metric_col], label=_app_label(df, group))  # pyright: ignore[reportUnknownMemberType]  # Matplotlib exposes flexible style kwargs.
-    else:
-        metric_cols = [c for c in df.columns if c != "ts"]
-        for col in metric_cols:
-            if df[col].is_not_null().any():
-                _ = ax.plot(df["ts"], df[col], label=col)  # pyright: ignore[reportUnknownMemberType]  # Matplotlib exposes flexible style kwargs.
+    metric_col = next((c for c in ("total_bytes", "bytes_rx") if c in df.columns), None)
+    if metric_col is not None and "app_id" in df.columns:
+        for group in cast("list[object]", df["app_id"].unique().to_list()):
+            gdf = df.filter(pl.col("app_id") == group).sort("ts")
+            _ = ax.plot(gdf["ts"], gdf[metric_col], label=_app_label(df, group))  # pyright: ignore[reportUnknownMemberType]  # Matplotlib exposes flexible style kwargs.
+    elif metric_col is not None:
+        totals = df.group_by("ts").agg(pl.col(metric_col).sum()).sort("ts")
+        _ = ax.plot(totals["ts"], totals[metric_col], label=metric_col)  # pyright: ignore[reportUnknownMemberType]  # Matplotlib exposes flexible style kwargs.
 
     _ = ax.set_ylabel("Bytes")  # pyright: ignore[reportUnknownMemberType]  # Matplotlib exposes flexible style kwargs.
     ax.yaxis.set_major_formatter(FuncFormatter(_format_bytes_tick))
