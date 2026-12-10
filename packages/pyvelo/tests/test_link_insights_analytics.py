@@ -1,7 +1,10 @@
+import asyncio
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
+import httpx2
 import pytest
+from pyvelo.analytics import analytics as analytics_module
 from pyvelo.analytics._collect import truncated_warning
 from pyvelo.analytics._insights_ids import (
     ID_FILTER_FIELDS,
@@ -473,3 +476,69 @@ async def test_unknown_id_refused_after_the_load(
             IV, filters=_cond("edgeId", "is", 999)
         )
     assert _methods(replay) == [EDGES, EDGES]
+
+
+@pytest.mark.parametrize(
+    ("text", "view", "recorded", "reads"),
+    [
+        ("link", DegradationViewBy.LINK, "deg_link", 2),
+        ("isp", DegradationViewBy.ISP, "deg_isp", 0),
+    ],
+)
+async def test_plain_string_view_by_matches_the_enum(
+    mock_vco_client: MockVcoClientFactory,
+    text: str,
+    view: DegradationViewBy,
+    recorded: str,
+    reads: int,
+) -> None:
+    routes = {SUMMARY: recorded, FLAPS: recorded.replace("deg", "flap"), EDGES: "edges"}
+    by_text, text_replay = await _analytics(mock_vco_client, routes)
+    by_enum, _ = await _analytics(mock_vco_client, routes)
+    from_text = await by_text.get_link_degradation_summary(IV, cast("Any", text))
+    from_enum = await by_enum.get_link_degradation_summary(IV, view)
+    assert from_text.rows == from_enum.rows
+    assert _methods(text_replay).count(EDGES) == reads
+    flaps_text = await by_text.get_link_flap_summary(IV, cast("Any", text))
+    flaps_enum = await by_enum.get_link_flap_summary(IV, view)
+    assert flaps_text.rows == flaps_enum.rows
+
+
+async def test_concurrent_link_views_load_the_ids_once(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    analytics, replay = await _analytics(
+        mock_vco_client, {SUMMARY: "deg_link", FLAPS: "flap_link", EDGES: "edges"}
+    )
+    _ = await asyncio.gather(
+        analytics.get_link_degradation_summary(IV, DegradationViewBy.LINK),
+        analytics.get_link_flap_summary(IV, DegradationViewBy.LINK),
+    )
+    assert _methods(replay).count(EDGES) == 2
+
+
+async def test_failed_ids_load_is_not_cached(
+    mock_vco_client: MockVcoClientFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    analytics, _ = await _analytics(mock_vco_client, {EDGES: "edges"})
+    real = load_ids
+    calls: list[int] = []
+
+    async def flaky(client: Any, enterprise_id: int | None) -> ResolvedIds:
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("first load fails")
+        return await real(client, enterprise_id)
+
+    monkeypatch.setattr(analytics_module, "load_ids", flaky)
+    with pytest.raises(RuntimeError, match="first load fails"):
+        await analytics._ids()  # pyright: ignore[reportPrivateUsage]
+    ids = await analytics._ids()  # pyright: ignore[reportPrivateUsage]
+    assert ids is await analytics._ids()  # pyright: ignore[reportPrivateUsage]
+    assert len(calls) == 2
+
+
+def test_replay_names_an_unrouted_method() -> None:
+    request = httpx2.Request("POST", "http://vco", json={"method": "x/unrouted"})
+    with pytest.raises(AssertionError, match="x/unrouted"):
+        Replay({}).handler(request)

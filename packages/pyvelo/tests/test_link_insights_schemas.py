@@ -54,10 +54,14 @@ def _missing_paths(raw: Any, dumped: Any, path: str = "") -> list[str]:
                 missing += _missing_paths(value, dumped[key], where)
         return missing
     if isinstance(raw, list):
-        if not isinstance(dumped, list) or len(dumped) != len(raw):  # pyright: ignore[reportUnknownArgumentType]
+        raw_items = cast("list[Any]", raw)
+        dumped_items = cast("list[Any]", dumped) if isinstance(dumped, list) else None
+        if dumped_items is None or len(dumped_items) != len(raw_items):
             return [path]
         missing = []
-        for index, (item, dumped_item) in enumerate(zip(raw, dumped, strict=True)):  # pyright: ignore[reportUnknownArgumentType]
+        for index, (item, dumped_item) in enumerate(
+            zip(raw_items, dumped_items, strict=True)
+        ):
             missing += _missing_paths(item, dumped_item, f"{path}[{index}]")
         return missing
     return []

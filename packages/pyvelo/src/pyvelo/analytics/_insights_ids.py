@@ -6,6 +6,7 @@ import asyncio
 import uuid
 from typing import TYPE_CHECKING, Final
 
+from pyvelo.client.schemas.monitoring import iter_api_filters
 from pyvelo.core.base import ApiFilter, ApiFiltersAnd, ApiFiltersOr
 from pyvelo.core.identity import EdgeId, EdgeLogicalId, LinkId, LinkInternalId
 from pyvelo.resolvers.base import ResolutionError, ResolverContext
@@ -19,7 +20,6 @@ if TYPE_CHECKING:
     from pyvelo.core.base import ApiFilters
     from pyvelo.core.identity import EdgeIdentity, LinkIdentity
 
-ZERO_UUID: Final = uuid.UUID(int=0)
 ID_FILTER_FIELDS: Final = frozenset({"edgeId", "linkId"})
 ID_FILTER_OPERATORS: Final = frozenset({"is", "isNot", "in", "notIn"})
 LIST_OPERATORS: Final = {"is": "in", "isNot": "notIn"}
@@ -71,10 +71,9 @@ class ResolvedIds:
 
 def _uuid(text: str) -> uuid.UUID | None:
     try:
-        parsed = uuid.UUID(text)
+        return uuid.UUID(text)
     except ValueError:
         return None
-    return None if parsed == ZERO_UUID else parsed
 
 
 async def load_ids(client: VcoClientProtocol, enterprise_id: int | None) -> ResolvedIds:
@@ -86,21 +85,11 @@ async def load_ids(client: VcoClientProtocol, enterprise_id: int | None) -> Reso
     return ResolvedIds(edges, links)
 
 
-def _conditions(filters: ApiFilters) -> list[ApiFilter]:
-    match filters:
-        case ApiFilter():
-            return [filters]
-        case ApiFiltersAnd():
-            return filters.and_
-        case ApiFiltersOr():
-            return filters.or_
-
-
 def needs_ids(filters: ApiFilters | None) -> bool:
     """Whether any condition of *filters* is on ``edgeId`` or ``linkId``."""
     if filters is None:
         return False
-    return any(c.field in ID_FILTER_FIELDS for c in _conditions(filters))
+    return any(c.field in ID_FILTER_FIELDS for c in iter_api_filters(filters))
 
 
 def _whole(field: str, value: object) -> int:

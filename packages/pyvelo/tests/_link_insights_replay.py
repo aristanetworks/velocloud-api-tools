@@ -22,7 +22,10 @@ class Replay:
     def handler(self, request: httpx2.Request) -> httpx2.Response:
         body = cast("dict[str, Any]", json.loads(request.content))
         self.requests.append(body)
-        route = self.routes[body["method"]]
+        method = body["method"]
+        if method not in self.routes:
+            raise AssertionError(f"no recorded route for method {method!r}")
+        route = self.routes[method]
         name = route if isinstance(route, str) else self._page(route, body)
         return httpx2.Response(
             200,

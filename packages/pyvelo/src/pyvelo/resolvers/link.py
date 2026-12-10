@@ -37,11 +37,7 @@ _ENTERPRISE_EDGE_FIELDS = (
 class LinkResolver(BaseResolver[LinkIdentity]):
     """Resolves a link identifier to a :class:`LinkIdentity`.
 
-    Keys: :class:`LinkName`, :class:`LinkId`, :class:`LinkLogicalId` and
-    :class:`LinkInternalId`. With ``ResolverContext.edge_id`` set, ``load()`` reads
-    that edge's recent links and every key works. Without it, ``load()`` reads
-    every link of the enterprise; only ``LinkId`` and ``LinkInternalId`` resolve,
-    as logical IDs and names repeat across edges.
+    Without ``edge_id`` in the context only ``LinkId`` and ``LinkInternalId`` resolve.
     """
 
     identity_type: type[LinkIdentity] = LinkIdentity

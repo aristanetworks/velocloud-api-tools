@@ -1,6 +1,7 @@
 import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import polars as pl
@@ -327,6 +328,7 @@ def _all_frames() -> list[MetricFrame]:
         _flap_frame("flap_edge"),
         _flap_frame("flap_isp"),
         _flap_frame("flap_link_limit1"),
+        _details_frame("det_full"),
     ]
 
 
@@ -337,6 +339,19 @@ def test_every_column_has_meta_and_arrow_round_trips() -> None:
         assert meta.interval_start == T0
         assert INTERVAL_AS_REQUESTED in meta.warnings
         back = MetricFrame.from_arrow(frame.to_arrow())
+        assert back.to_polars().equals(frame.to_polars())
+        assert back.meta == frame.meta
+
+
+def test_every_frame_has_a_unique_grain_and_round_trips_through_parquet(
+    tmp_path: Path,
+) -> None:
+    for index, frame in enumerate(_all_frames()):
+        meta = _meta(frame)
+        assert not frame.to_polars().select(meta.grain).is_duplicated().any()
+        path = tmp_path / f"{index}.parquet"
+        frame.write_parquet(path)
+        back = MetricFrame.read_parquet(path)
         assert back.to_polars().equals(frame.to_polars())
         assert back.meta == frame.meta
 
@@ -529,3 +544,34 @@ def test_edge_warning_says_left_null_when_any_row_of_the_edge_stays_null() -> No
     assert edge_warnings == [
         f"edge logical ID {item['edgeLogicalId']} not found; edge_id left null"
     ]
+
+
+def test_a_link_without_a_logical_id_gives_a_null_cell() -> None:
+    ids = _recorded_ids()
+    ids.links = {
+        key: LinkIdentity(link.name, link.id, "", link.internal_id, link.edge_id)
+        for key, link in ids.links.items()
+    }
+    frame = degradation_summary_frame(_deg("deg_link"), LINK, ["before"], _ctx(ids))
+    df = frame.to_polars()
+    assert df["link_id"].null_count() == 0
+    assert df["link_logical_id"].null_count() == df.height
+
+
+def test_details_warn_on_a_link_split_across_rows_of_one_traffic_type() -> None:
+    raw = recording("det_full")["data"]
+    result = GetLinkDegradationDetailsResult.model_validate({"data": [*raw, raw[0]]})
+    assert isinstance(result.data, list)
+    frame = details_frame(result.data, _ctx(_recorded_ids()))
+    split = [w for w in _meta(frame).warnings if " rows: " in w]
+    assert split == [
+        (
+            f"link {raw[0]['linkLogicalId']} for traffic type {raw[0]['trafficType']} "
+            "is on 2 rows: its recorded name, address or ISP changed "
+            "within the interval"
+        )
+    ]
+
+
+def test_details_recording_has_no_split_warning() -> None:
+    assert not [w for w in _meta(_details_frame()).warnings if " rows: " in w]

@@ -8,6 +8,7 @@ the choice as a parameter (``FlowGroupBy``, ``FirewallType``,
 
 from __future__ import annotations
 
+import asyncio
 import typing
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -192,6 +193,7 @@ class Analytics:
         "_client",
         "_enterprise_id",
         "_insights_ids",
+        "_insights_lock",
     )
 
     def __init__(
@@ -205,11 +207,17 @@ class Analytics:
         self._client: VcoClientProtocol = client
         self._enterprise_id: int | None = enterprise_id
         self._insights_ids: ResolvedIds | None = None
+        self._insights_lock: asyncio.Lock | None = None
 
     async def _ids(self) -> ResolvedIds:
-        if self._insights_ids is None:
-            self._insights_ids = await load_ids(self._client, self._enterprise_id)
-        return self._insights_ids
+        if self._insights_ids is not None:
+            return self._insights_ids
+        if self._insights_lock is None:
+            self._insights_lock = asyncio.Lock()
+        async with self._insights_lock:
+            if self._insights_ids is None:
+                self._insights_ids = await load_ids(self._client, self._enterprise_id)
+            return self._insights_ids
 
     # -----------------------------------------------------------------------
     # Group 1: Edge Flow (14 methods → 2)
@@ -1327,10 +1335,12 @@ class Analytics:
     ) -> MetricFrame:
         """The VCO's degradation ranking by *view_by*, one row per item in VCO order.
 
-        *with_* picks the stages (before remediation when not given). The VCO
+        *with_* picks the stages (before remediation when not given); rows and rank
+        follow the before total even when it asks for after only. The VCO
         splits an entity into rows when its recorded metadata changed in the
         interval; the Others aggregate goes to ``meta.others``, never a row.
         """
+        view_by = DegradationViewBy(view_by)
         window = _insights_interval(interval)
         source = Source(
             method="get_link_degradation_summary",
@@ -1378,6 +1388,7 @@ class Analytics:
         The VCO splits an entity into rows when its recorded metadata changed
         in the interval; the Others aggregate goes to ``meta.others``, never a row.
         """
+        view_by = DegradationViewBy(view_by)
         window = _insights_interval(interval)
         source = Source(
             method="get_link_flap_summary",

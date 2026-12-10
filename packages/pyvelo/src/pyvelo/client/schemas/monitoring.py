@@ -800,7 +800,7 @@ class LinkInsightsInterval(VcoModel):
     end: VcoTimestamp
 
 
-def _iter_api_filters(filters: ApiFilters) -> list[ApiFilter]:
+def iter_api_filters(filters: ApiFilters) -> list[ApiFilter]:
     if isinstance(filters, ApiFilter):
         return [filters]
     if isinstance(filters, ApiFiltersAnd):
@@ -826,7 +826,7 @@ class _LinkInsightsRequest(VcoModel):
             return value
         unsupported = {
             filter_.field
-            for filter_ in _iter_api_filters(value)
+            for filter_ in iter_api_filters(value)
             if filter_.field not in cls._allowed_filter_fields
         }
         if unsupported:

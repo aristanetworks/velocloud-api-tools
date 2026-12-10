@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any, Final, Literal, Protocol
 import polars as pl
 from pydantic import MISSING
 
-from pyvelo.analytics._inventory import plain
+from pyvelo.analytics._inventory import UTC_TIMESTAMP, attr, plain
 from pyvelo.analytics.columns import Col, declared_frame
 from pyvelo.analytics.id_columns import (
     EDGE_ID,
@@ -100,11 +100,6 @@ class InsightsContext:
     ids: InsightsIds | None
 
 
-def _attr(name: str, dtype: type[pl.DataType] | pl.DataType, description: str) -> Col:
-    meta = ColumnMeta(name=name, role="attribute", agg="none", description=description)
-    return Col(meta, dtype)
-
-
 def _count(name: str, description: str, *, stat: Literal["count", "sum"]) -> Col:
     meta = ColumnMeta(
         name=name,
@@ -136,14 +131,14 @@ DEGRADATION_COLUMNS: Final[dict[Stage, list[Col]]] = {
     for stage in STAGES
 }
 
-LINK_IP_ADDRESS: Final = _attr("link_ip_address", pl.Utf8, "The link's IP address.")
-WAN_LINK_TYPE: Final = _attr(
+LINK_IP_ADDRESS: Final = attr("link_ip_address", pl.Utf8, "The link's IP address.")
+WAN_LINK_TYPE: Final = attr(
     "wan_link_type", pl.Utf8, "The link's type, such as wired or wireless."
 )
-WAN_LINK_MODE: Final = _attr(
+WAN_LINK_MODE: Final = attr(
     "wan_link_mode", pl.Utf8, "The link's mode, such as public or private."
 )
-RANK: Final = _attr("rank", pl.Int64, "The row's place in the VCO's order, from 1.")
+RANK: Final = attr("rank", pl.Int64, "The row's place in the VCO's order, from 1.")
 
 LINK_IDENTITY_COLUMNS: Final[tuple[Col, ...]] = (
     ENTERPRISE_ID,
@@ -376,7 +371,7 @@ def link_identity_row(
         "edge_logical_id": edge_logical_id,
         "link_id": None if link is None else link.id,
         "link_name": _given(item.link_name),
-        "link_logical_id": None if link is None else link.logical_id,
+        "link_logical_id": None if link is None else link.logical_id or None,
         "link_internal_id": internal_id,
         "interface": _given(item.interface),
         "link_ip_address": _given(item.link_ip_address),
@@ -409,7 +404,10 @@ def _view_identity_row(
 
 
 def split_warnings(
-    rows: Sequence[Mapping[str, object]], entity: Literal["link", "edge"]
+    rows: Sequence[Mapping[str, object]],
+    entity: Literal["link", "edge"],
+    *,
+    per_traffic_type: bool = False,
 ) -> list[str]:
     """One warning per link (by internal ID) or edge (by logical ID) on several rows."""
     key, changed = (
@@ -417,11 +415,12 @@ def split_warnings(
         if entity == "link"
         else ("edge_logical_id", "name")
     )
-    counts = Counter(r[key] for r in rows if r.get(key) is not None)
+    keys = (key, "traffic_type") if per_traffic_type else (key,)
+    counts = Counter(tuple(r[k] for k in keys) for r in rows if r.get(key) is not None)
     return [
-        f"{entity} {value} is on {n} rows: its recorded {changed} changed "
-        "within the interval"
-        for value, n in counts.items()
+        f"{entity} {value}{'' if len(rest) == 0 else f' for traffic type {rest[0]}'} "
+        f"is on {n} rows: its recorded {changed} changed within the interval"
+        for (value, *rest), n in counts.items()
         if n > 1
     ]
 
@@ -625,7 +624,6 @@ def flap_summary_frame(
     )
 
 
-_UTC: Final = pl.Datetime("us", "UTC")
 _LINK_KEY: Final = ["enterprise_id", "edge_id", "link_id"]
 _DETAILS_GRAIN: Final = [
     "enterprise_id",
@@ -713,9 +711,9 @@ DETAILS_COLUMNS: Final[tuple[Col, ...]] = (
     ),
     _link_level("current_state", pl.Utf8, "The link's state when last updated."),
     _link_level(
-        "current_state_since", _UTC, "When the link entered its current state."
+        "current_state_since", UTC_TIMESTAMP, "When the link entered its current state."
     ),
-    _attr("last_updated", _UTC, "When the VCO last updated the row."),
+    attr("last_updated", UTC_TIMESTAMP, "When the VCO last updated the row."),
 )
 
 
@@ -768,5 +766,9 @@ def details_frame(
         entity="link",
         grain=_DETAILS_GRAIN,
         vantage=Vantage(entity="edge", column="edge_id"),
-        warnings=[*resolution.warnings, *warnings],
+        warnings=[
+            *resolution.warnings,
+            *split_warnings(rows, "link", per_traffic_type=True),
+            *warnings,
+        ],
     )
