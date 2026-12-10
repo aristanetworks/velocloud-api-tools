@@ -27,6 +27,7 @@ from pyvelo.engine.annotations import (
     CopiedToEdge,
     Default,
     Equivalent,
+    Flag,
     LayerFlag,
     Layering,
     Member,

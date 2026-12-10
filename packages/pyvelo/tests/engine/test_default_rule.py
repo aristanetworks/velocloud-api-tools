@@ -527,8 +527,8 @@ FLAG_CASES: Final = {
         QOS,
         QOS_EDGE,
         _segment(),
-        _segment(cosMapping={**_cos(40, ratelimit=True), "override": False}),
-        _segment(cosMapping={"override": True, "bulk": BULK}),
+        _segment(cosMapping=_cos(40, ratelimit=True)),
+        _segment(cosMapping={"bulk": BULK}),
         _segment(
             cosMapping={**_cos(20, ratelimit=False), "bulk": BULK, "override": True}
         ),
