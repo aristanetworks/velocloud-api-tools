@@ -4,6 +4,7 @@ from typing import Any, cast
 
 import httpx2
 import pytest
+from pyvelo.analytics._insights_ids import load_ids
 from pyvelo.analytics._names import Lazy, Names, load_applications, load_segments
 from pyvelo.analytics.analytics import Analytics
 from pyvelo.client.exceptions import VcoOperationError
@@ -141,3 +142,26 @@ def test_names_without_resolvers_answer_none() -> None:
     assert names.edge("e0000004-0004-4000-8000-000000000004") is None
     assert names.link_by_id(1) is None
     assert names.warnings == []
+
+
+async def test_unknown_edge_and_link_warn_once(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    replay = Replay({"enterprise/getEnterpriseEdges": "edges"}, folder="flows_events")
+    ids = await load_ids(await mock_vco_client(replay.handler), 1)
+    names = Names(ids=ids, apps=None, segments=None)
+    edge = "e0000099-0099-4000-8000-000000000099"
+    link = "00000099-0099-4000-8000-000000000099"
+    for _ in range(2):
+        assert names.edge(edge) is None
+        assert names.link(link) is None
+        assert names.edge("not-a-uuid") is None
+        assert names.edge_by_id(999999) is None
+        assert names.link_by_id(999999) is None
+    assert names.warnings == [
+        f"edge logical ID {edge} not found; edge_id left null",
+        f"link internal ID {link} not found; link_id left null",
+        "edge logical ID not-a-uuid not found; edge_id left null",
+        "edge 999999 not found",
+        "link 999999 not found",
+    ]

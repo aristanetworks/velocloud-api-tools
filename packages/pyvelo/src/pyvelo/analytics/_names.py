@@ -6,6 +6,12 @@ import asyncio
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from pyvelo.analytics._insights_ids import (
+    edge_id_missing,
+    edge_missing,
+    link_id_missing,
+    link_missing,
+)
 from pyvelo.resolvers.application import ApplicationResolver
 from pyvelo.resolvers.base import ResolutionError, ResolverContext
 from pyvelo.resolvers.segment import SegmentResolver
@@ -74,12 +80,15 @@ class Names:
     apps: ApplicationResolver | None
     segments: SegmentResolver | None
     warnings: list[str] = field(default_factory=list)
-    _warned: set[str] = field(default_factory=set, init=False, repr=False)
 
     def _warn(self, text: str) -> None:
-        if text not in self._warned:
-            self._warned.add(text)
+        if text not in self.warnings:
             self.warnings.append(text)
+
+    def _found[T](self, found: T | None, warning: str) -> T | None:
+        if found is None:
+            self._warn(warning)
+        return found
 
     def app(self, app_id: int) -> ApplicationIdentity | None:
         """The application with *app_id*, else None."""
@@ -112,16 +121,24 @@ class Names:
 
     def edge(self, logical_id: str) -> EdgeIdentity | None:
         """The edge with *logical_id*, else None."""
-        return None if self.ids is None else self.ids.edge(logical_id)
+        if self.ids is None:
+            return None
+        return self._found(self.ids.edge(logical_id), edge_missing(logical_id))
 
     def link(self, internal_id: str) -> LinkIdentity | None:
         """The link with *internal_id*, else None."""
-        return None if self.ids is None else self.ids.link(internal_id)
+        if self.ids is None:
+            return None
+        return self._found(self.ids.link(internal_id), link_missing(internal_id))
 
     def edge_by_id(self, edge_id: int) -> EdgeIdentity | None:
         """The edge with the numeric *edge_id*, else None."""
-        return None if self.ids is None else self.ids.edge_by_id(edge_id)
+        if self.ids is None:
+            return None
+        return self._found(self.ids.edge_by_id(edge_id), edge_id_missing(edge_id))
 
     def link_by_id(self, link_id: int) -> LinkIdentity | None:
         """The link with the numeric *link_id*, else None."""
-        return None if self.ids is None else self.ids.link_by_id(link_id)
+        if self.ids is None:
+            return None
+        return self._found(self.ids.link_by_id(link_id), link_id_missing(link_id))

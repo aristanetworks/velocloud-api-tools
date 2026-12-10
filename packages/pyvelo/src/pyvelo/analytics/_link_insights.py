@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, Final, Literal, Protocol
 
 import polars as pl
 
+from pyvelo.analytics._insights_ids import edge_missing, link_missing
 from pyvelo.analytics._inventory import UTC_TIMESTAMP, attr, plain
 from pyvelo.analytics.columns import Col, declared_frame
 from pyvelo.analytics.id_columns import (
@@ -335,17 +336,14 @@ class InsightsResolution:
                 f"edge logical ID {logical_id} not found; "
                 f"edge_id taken from link {self._taken[logical_id]}"
             )
-        return f"edge logical ID {logical_id} not found; edge_id left null"
+        return edge_missing(logical_id)
 
     @property
     def warnings(self) -> list[str]:
         """One warning per distinct ID not found, edges first."""
         return [
             *(self._edge_warning(e) for e in self._edges),
-            *(
-                f"link internal ID {k} not found; link_id left null"
-                for k in self._links
-            ),
+            *(link_missing(k) for k in self._links),
         ]
 
 
