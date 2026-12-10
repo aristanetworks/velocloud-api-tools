@@ -108,11 +108,21 @@ def _check(condition: Condition, spec: FilterSpec[Any]) -> None:
     value = condition.value
     values = value if isinstance(value, list) else [value]
     expected, accepts = _expected(field_)
+    enum = (
+        field_.type if isinstance(field_.type, EnumOf) and field_.type.by_name else None
+    )
     for item in values:
         if not accepts(item):
+            hint = ""
+            if enum is not None and enum.by_name and not isinstance(item, str):
+                member = next(iter(enum.enum))
+                hint = (
+                    f"; an enum member can arrive as its number, so pass its name, "
+                    f"such as {enum.enum.__name__}.{member.name}.name"
+                )
             raise FilterError(
                 f"field {field_.name!r} takes {expected}, got {item!r}: a value of "
-                f"another type would match nothing or be misread"
+                f"another type would match nothing or be misread{hint}"
             )
 
 

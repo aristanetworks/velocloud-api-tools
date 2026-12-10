@@ -1,7 +1,7 @@
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from enum import StrEnum
+from enum import IntEnum, StrEnum
 from types import SimpleNamespace
 
 import pytest
@@ -383,6 +383,18 @@ def test_carries_checked_on_whole_server_tree() -> None:
     assert result.report.local == (second,)
 
 
+def test_by_name_enum_refusal_says_to_pass_the_member_name() -> None:
+    class Kind(IntEnum):
+        VOICE = 0
+
+    spec = FilterSpec(
+        fields=(Field("kind", EnumOf(Kind, by_name=True), server("kind")),),
+        wire=LINK_INSIGHTS_WIRE,
+    )
+    with pytest.raises(FilterError, match=r"Kind\.VOICE\.name"):
+        _ = split(F.kind == Kind.VOICE, spec, None)
+
+
 def test_date_condition_parses_its_value_once(monkeypatch: pytest.MonkeyPatch) -> None:
     spec = FilterSpec(
         fields=(Field("updated", Date, client("updated")),), wire=LINK_INSIGHTS_WIRE
@@ -390,7 +402,7 @@ def test_date_condition_parses_its_value_once(monkeypatch: pytest.MonkeyPatch) -
     parts = split(F.updated >= "2026-12-01T00:00:00Z", spec, None)
     assert parts.client is not None
     calls: list[object] = []
-    original = getattr(translate_module, "aware_time")  # noqa: B009
+    original = translate_module.aware_time  # pyright: ignore[reportPrivateImportUsage]
 
     def counting(value: object) -> object:
         calls.append(value)

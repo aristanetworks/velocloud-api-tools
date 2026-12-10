@@ -75,7 +75,7 @@ async def test_load_ids_registers_edges_and_links(
     assert edge_by_logical_id(registry, "not-a-uuid") is None
 
 
-async def test_resolved_ids_answer_by_pyvelo_id_through_the_registry(
+async def test_registry_finds_edges_and_links_by_pyvelo_id(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
     ids = await _ids(mock_vco_client)
@@ -87,7 +87,7 @@ async def test_resolved_ids_answer_by_pyvelo_id_through_the_registry(
     assert str(link.internal_id) == LINK_INTERNAL
 
 
-async def test_resolved_ids_answer_none_for_unknown_and_zero_uuid(
+async def test_registry_finds_by_logical_id_and_answers_none_for_unknown_and_zero_uuid(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
     ids = await _ids(mock_vco_client)

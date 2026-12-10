@@ -40,7 +40,7 @@ LINK, EDGE, ISP = DegradationViewBy.LINK, DegradationViewBy.EDGE, DegradationVie
 SPLIT_LINK = "00000003-0001-4000-8000-000000000001"
 
 
-class DictIds:
+class RegistryRows:
     def __init__(
         self, edges: dict[str, EdgeIdentity], links: dict[str, LinkIdentity]
     ) -> None:
@@ -62,7 +62,7 @@ class _FilledLinks(LinkResolver):
         self._loaded: bool = True
 
 
-def _registry(ids: DictIds) -> ResolverRegistry:
+def _registry(ids: RegistryRows) -> ResolverRegistry:
     client = cast("Any", None)
     edges, links = _FilledEdges(client), _FilledLinks(client)
     edges.fill(ids.edges.values())
@@ -73,7 +73,7 @@ def _registry(ids: DictIds) -> ResolverRegistry:
     return registry
 
 
-def _recorded_ids() -> DictIds:
+def _recorded_ids() -> RegistryRows:
     edges: dict[str, EdgeIdentity] = {}
     links: dict[str, LinkIdentity] = {}
     for item in recording("edges")["data"]:
@@ -88,11 +88,11 @@ def _recorded_ids() -> DictIds:
                 uuid.UUID(link["internalId"]),
                 item["id"],
             )
-    return DictIds(edges, links)
+    return RegistryRows(edges, links)
 
 
 def _ctx(
-    ids: DictIds | None = None, *, enterprise_id: int | None = 1
+    ids: RegistryRows | None = None, *, enterprise_id: int | None = 1
 ) -> InsightsContext:
     return InsightsContext(
         enterprise_id=enterprise_id,
@@ -210,7 +210,7 @@ def test_degradation_link_view_resolves_ids() -> None:
 
 def test_unresolved_ids_keep_the_row() -> None:
     frame = degradation_summary_frame(
-        _deg("deg_link"), LINK, ["before"], _ctx(DictIds({}, {}))
+        _deg("deg_link"), LINK, ["before"], _ctx(RegistryRows({}, {}))
     )
     df = frame.to_polars()
     assert df.height == 8
@@ -231,7 +231,9 @@ def test_unresolved_rows_with_equal_labels_stay_unique() -> None:
     item = recording("deg_link")["data"][0]
     other = {**item, "linkLogicalId": str(uuid.UUID(int=7))}
     result = GetLinkDegradationSummaryResult.model_validate({"data": [item, other]})
-    frame = degradation_summary_frame(result, LINK, ["before"], _ctx(DictIds({}, {})))
+    frame = degradation_summary_frame(
+        result, LINK, ["before"], _ctx(RegistryRows({}, {}))
+    )
     meta = _meta(frame)
     df = frame.to_polars()
     assert df.height == 2
@@ -418,7 +420,9 @@ def _details(name: str = "det_full") -> GetLinkDegradationDetailsResult:
     return GetLinkDegradationDetailsResult.model_validate(recording(name))
 
 
-def _details_frame(name: str = "det_full", ids: DictIds | None = None) -> MetricFrame:
+def _details_frame(
+    name: str = "det_full", ids: RegistryRows | None = None
+) -> MetricFrame:
     items = _details(name).data
     assert isinstance(items, list)
     return details_frame(items, _ctx(_recorded_ids() if ids is None else ids))
@@ -505,7 +509,7 @@ def test_details_empty() -> None:
 
 
 def test_details_unresolved_ids_keep_the_row() -> None:
-    frame = _details_frame(ids=DictIds({}, {}))
+    frame = _details_frame(ids=RegistryRows({}, {}))
     df = frame.to_polars()
     assert df.height == 15
     assert df["edge_id"].null_count() == 15
@@ -526,7 +530,7 @@ def test_details_others_row_never_reaches_the_resolver() -> None:
     other = {**raw[0], "linkLogicalId": ZERO_UUID, "edgeLogicalId": ZERO_UUID}
     result = GetLinkDegradationDetailsResult.model_validate({"data": [other]})
     assert isinstance(result.data, list)
-    frame = details_frame(result.data, _ctx(DictIds({}, {})))
+    frame = details_frame(result.data, _ctx(RegistryRows({}, {})))
     assert not any("not found" in w for w in _meta(frame).warnings)
 
 
