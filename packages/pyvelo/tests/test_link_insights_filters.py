@@ -1,14 +1,22 @@
 import datetime as dt
 import uuid
 from collections.abc import Callable, Collection
-from typing import Any, cast
+from typing import Any, ClassVar, cast
 
 import httpx2
 import pytest
-from pydantic import BaseModel
+from pydantic import MISSING, BaseModel
 from pyvelo.client import FilterError
 from pyvelo.client.enums.monitoring import DegradationDetailsSortAttribute
-from pyvelo.client.filters.spec import FilterSpec, Server
+from pyvelo.client.filters.spec import (
+    Field,
+    FilterSpec,
+    Number,
+    Server,
+    Text,
+    param,
+    server,
+)
 from pyvelo.client.filters.wire import LINK_INSIGHTS_WIRE
 from pyvelo.client.schemas.monitoring import (
     GetLinkDegradationDetails,
@@ -88,6 +96,33 @@ class _Recorder:
 
 def _pages(rows: list[dict[str, Any]]) -> _Recorder:
     return _Recorder({"data": rows, "metaData": {"more": False}})
+
+
+_PARAM_SPEC = FilterSpec(
+    (
+        Field("isp", Text, server("isp")),
+        Field("link_id", Number, param("link_ids")),
+    ),
+    LINK_INSIGHTS_WIRE,
+)
+
+
+class _OverviewByLinks(GetLinkInsightsOverview):
+    link_ids: list[int] | MISSING = MISSING
+
+    filterable: ClassVar[FilterSpec] = _PARAM_SPEC
+
+
+class _DetailsByLinks(GetLinkDegradationDetails):
+    link_ids: list[int] | MISSING = MISSING
+
+    filterable: ClassVar[FilterSpec] = _PARAM_SPEC
+
+
+class _OverviewBadParam(GetLinkInsightsOverview):
+    filterable: ClassVar[FilterSpec] = FilterSpec(
+        (Field("link_id", Number, param("link_ids")),), LINK_INSIGHTS_WIRE
+    )
 
 
 def _details() -> GetLinkDegradationDetails:
@@ -271,6 +306,51 @@ async def test_overview_sends_server_filter(
         "operator": "greaterOrEquals",
         "value": 2,
     }
+
+
+async def test_param_part_reaches_the_request(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    recorder = _Recorder({})
+    client = await mock_vco_client(recorder)
+
+    _ = await client.get_link_insights_overview(
+        _OverviewByLinks(interval=INTERVAL),
+        filters=F.link_id.in_([3, 4]) & (F.isp == "a"),
+    )
+
+    assert recorder.sent[0]["linkIds"] == [3, 4]
+    assert recorder.sent[0]["filters"] == {
+        "field": "isp",
+        "operator": "is",
+        "value": "a",
+    }
+
+
+async def test_details_param_part_reaches_the_request(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    recorder = _pages([])
+    client = await mock_vco_client(recorder)
+
+    _ = await client.get_link_degradation_details(
+        _DetailsByLinks(interval=INTERVAL), filters=F.link_id == 3
+    ).collect(100)
+
+    assert recorder.sent[0]["linkIds"] == [3]
+
+
+async def test_param_not_a_request_field_refused_naming_fields(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    recorder = _Recorder({})
+    client = await mock_vco_client(recorder)
+
+    with pytest.raises(FilterError, match=r"'link_ids'.*'interval'"):
+        _ = await client.get_link_insights_overview(
+            _OverviewBadParam(interval=INTERVAL), filters=F.link_id == 3
+        )
+    assert recorder.sent == []
 
 
 async def test_filters_and_request_filters_both_set_refused(

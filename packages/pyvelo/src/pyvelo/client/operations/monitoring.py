@@ -77,6 +77,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from pyvelo.client._client_protocol import VcoClientBaseProtocol
+    from pyvelo.client.filters.translate import Split
     from pyvelo.client.paged import Paged
     from pyvelo.client.schemas.monitoring import LinkInsightsRequest
     from pyvelo.core.base import IdentityLookup
@@ -93,17 +94,31 @@ def _one_filter(request: LinkInsightsRequest, filters: Filter | None) -> None:
         )
 
 
+def _applied(request: LinkInsightsRequest, parts: Split) -> dict[str, object]:
+    """The request updates that carry the VCO's filter and request-field parts."""
+    fields = type(request).model_fields
+    update: dict[str, object] = {}
+    if parts.server is not None:
+        update["filters"] = _TREE.validate_python(parts.server)
+    for name, values in parts.params.items():
+        if name not in fields:
+            raise FilterError(
+                f"the filter declares request field {name!r}, which "
+                f"{type(request).__name__} does not have: its condition would be "
+                f"reported as sent but silently dropped. Request fields: "
+                f"{', '.join(map(repr, fields))}"
+            )
+        update[name] = values
+    return update
+
+
 def _filtered[R: LinkInsightsRequest](
     request: R, filters: Filter | None, ids: IdentityLookup | None
 ) -> R:
     """*request* with the VCO's part of *filters*; refuses a part left to pyvelo."""
     _one_filter(request, filters)
-    if filters is None:
-        return request
-    parts = split(filters, type(request).filterable, ids)
-    if parts.server is None:
-        return request
-    return request.model_copy(update={"filters": _TREE.validate_python(parts.server)})
+    update = _applied(request, split(filters, type(request).filterable, ids))
+    return request.model_copy(update=update) if update else request
 
 
 class MonitoringMixin(Protocol):
@@ -678,12 +693,10 @@ class MonitoringMixin(Protocol):
                 "set sort= or request.sort_by, not both: one would silently replace "
                 "the other. Pass the whole sort as sort="
             )
-        spec = GetLinkDegradationDetails.filterable
-        parts = split(filters, spec, ids) if filters is not None else None
+        spec = type(request).filterable
+        parts = split(filters, spec, ids)
         keys, client_key, sort_report = sort_split(sort, spec)
-        update: dict[str, object] = {}
-        if parts is not None and parts.server is not None:
-            update["filters"] = _TREE.validate_python(parts.server)
+        update = _applied(request, parts)
         if keys:
             update["sort_by"] = [
                 DegradationDetailsSortItem(
@@ -697,15 +710,14 @@ class MonitoringMixin(Protocol):
             request.model_copy(update=update) if update else request,
             DegradationDetailItem,
         )
-        if parts is not None and parts.client is not None:
+        if parts.client is not None:
             paged = paged.filter(parts.client)
         if client_key is not None:
             paged = paged.sorted(client_key)
-        if filters is None and sort is None:
+        if sort is None and not (parts.report.sent or parts.report.local):
             return paged
-        report = sort_report if parts is None else parts.report
         return paged.reported(
-            report._replace(
+            parts.report._replace(
                 sort_sent=sort_report.sort_sent, sort_local=sort_report.sort_local
             )
         )
