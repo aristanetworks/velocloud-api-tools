@@ -34,6 +34,9 @@ LINK_NAME: Final = _label(
     "link_name", "The link's display name, else its name, else its logical ID."
 )
 LINK_LOGICAL_ID: Final = _label("link_logical_id", "The link's logical ID.")
+LINK_INTERNAL_ID: Final = _label(
+    "link_internal_id", "The link's internal ID (link insights call it linkLogicalId)."
+)
 INTERFACE: Final = _label("interface", "The interface the link runs on.")
 ISP: Final = _label("isp", "The link's internet service provider.")
 SEGMENT_NAME: Final = _label("segment_name", "The segment's name.")
