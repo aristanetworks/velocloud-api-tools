@@ -3,7 +3,6 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Final, NamedTuple, Self, cast
 
 from pyvelo.engine import layers
-from pyvelo.engine.annotations import FixedList
 from pyvelo.engine.json import (
     ABSENT,
     Absent,
@@ -62,6 +61,7 @@ from .generate import (
     shapes,
 )
 from .rows import apply_row
+from .schema_support import editable_wires, fixed_list
 
 type Tags = tuple[tuple[Where, Union, int], ...]
 type Mutation = Callable[[Object, Json, Chooser], Value]
@@ -166,14 +166,8 @@ def _visit_object(sites: _Sites, node: Object, value: dict[str, Json], at: _At) 
             continue
         if (most := most_items(f)) is not None:
             sites.most[(*at.where, f.wire)] = most
-        if (held := f.annotation(FixedList)) is not None:
-            open_ = {
-                w
-                for g in node.fields
-                if g.attr in held.editable
-                for w in (g.wire, *g.keys)
-            }
-            sites.fixed[(*at.where, f.wire)] = frozenset(open_)
+        if fixed_list(f):
+            sites.fixed[(*at.where, f.wire)] = editable_wires(f)
         if f.wire in value:
             if not f.required:
                 sites.drops.append(_DropSite(at.where, f.wire, at.tags))
@@ -240,22 +234,20 @@ def _visit(
 def _walk(root: Object, doc: Json) -> _Sites:
     sites = _Sites()
     _visit(sites, root, doc, _At((), ()), None)
-    protected = sites.protected
-    sites.scalars = [s for s in sites.scalars if s.where not in protected]
-    sites.drops = [s for s in sites.drops if (*s.where, s.wire) not in protected]
-    sites.adds = [s for s in sites.adds if (*s.where, s.field.wire) not in protected]
-    sites.scalars = [s for s in sites.scalars if not sites.frozen(s.where)]
+
+    def barred(where: Where) -> bool:
+        return where in sites.protected or sites.frozen(where)
+
+    sites.scalars = [s for s in sites.scalars if not barred(s.where)]
     sites.drops = [
         s
         for s in sites.drops
-        if not sites.holds_fixed((*s.where, s.wire))
-        and not sites.frozen((*s.where, s.wire))
+        if not barred((*s.where, s.wire)) and not sites.holds_fixed((*s.where, s.wire))
     ]
     sites.adds = [
         s
         for s in sites.adds
-        if (*s.where, s.field.wire) not in sites.fixed
-        and not sites.frozen((*s.where, s.field.wire))
+        if not barred(at := (*s.where, s.field.wire)) and at not in sites.fixed
     ]
     sites.maps = [s for s in sites.maps if not sites.frozen(s.where)]
     sites.unions = [s for s in sites.unions if not sites.frozen(s.where)]

@@ -6,7 +6,6 @@ from hypothesis import event
 from hypothesis import strategies as st
 from pairing_oracles import selector_of
 from pydantic import ValidationError
-from pyvelo.engine.annotations import FixedList
 from pyvelo.engine.draft import Draft, UnitKey, edit
 from pyvelo.engine.json import ABSENT, Absent, Json, Value, copy_json, is_dict, is_list
 from pyvelo.engine.layers import inherits_here, refused_at
@@ -29,7 +28,7 @@ from pyvelo.engine.secrets import is_secret
 from pyvelo.engine.templates import family_changed, held_family
 from pyvelo.engine.views import items, node_at
 
-from .schema_support import fixed_list
+from .schema_support import editable_wires, fixed_list
 from .strategies import completed_at, values
 
 type OpKind = Literal[
@@ -112,13 +111,7 @@ def _object_sites(
 
 
 def _editable_sites(place: Place, items_held: list[Json], scope: Scope) -> list[_Site]:
-    held = None if place.field is None else place.field.annotation(FixedList)
-    node = place.node
-    item = node.item if isinstance(node, List) else None
-    fields = item.fields if isinstance(item, Object) else ()
-    open_ = {
-        w for f in fields if held and f.attr in held.editable for w in (f.wire, *f.keys)
-    }
+    open_ = editable_wires(place.field)
     found: list[_Site] = []
     for index, value in enumerate(items_held):
         item_at = item_place(place, item_step(place, items_held, index, scope))

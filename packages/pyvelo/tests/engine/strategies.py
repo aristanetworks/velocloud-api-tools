@@ -9,7 +9,7 @@ from hypothesis import strategies as st
 from pairing_oracles import selector_of
 from pyvelo.client.models.configuration.device_settings.families import block_key, ports
 from pyvelo.engine import choices, layers
-from pyvelo.engine.annotations import EmptyOmitted, FixedList
+from pyvelo.engine.annotations import EmptyOmitted
 from pyvelo.engine.compose import compose_held
 from pyvelo.engine.diff import (
     Add,
@@ -143,7 +143,7 @@ from .ds_typical import (
 from .generate import generate, opaque
 from .mutate import MUTATIONS, edit
 from .rows import CHOICE_NAMES, leaf_steps, stated_in, with_value, without
-from .schema_support import holds_fixed_list
+from .schema_support import editable_wires, fixed_list, holds_fixed_list
 
 __all__ = [
     "LAW_MODULES",
@@ -1193,20 +1193,21 @@ def _list_sites(
     chosen: Place, stored: Json, scope: Scope, at: tuple[str, ...], out: list[_Site]
 ) -> None:
     items = stored if is_list(stored) else []
-    held = None if chosen.field is None else chosen.field.annotation(FixedList)
-    if held is None:
+    held = fixed_list(chosen.field)
+    open_ = editable_wires(chosen.field)
+    if not held:
         out.append((at, chosen, items))
     for index, item in enumerate(items):
         selector = selector_of(chosen, items, index, scope)
         there = item_place(chosen, item_step(chosen, items, index, scope))
-        if held is None:
+        if not held:
             _sites(there, item, scope, (*at, selector), out)
             continue
         body = place_variant(there, item)
         if body is None or not isinstance(body.node, Object) or not is_dict(item):
             continue
         for key, child in object_children(body, item):
-            if child.field is not None and child.field.attr in held.editable:
+            if child.field is not None and child.field.wire in open_:
                 inner = (*at, selector, child.field.attr)
                 _sites(child, item[key], scope, inner, out)
 

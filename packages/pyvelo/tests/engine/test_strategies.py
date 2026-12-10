@@ -991,7 +991,7 @@ def _segment_keys(doc: Json) -> set[str]:
     }
 
 
-def _frozen_lists(root: Object, doc: Json) -> _Frozen:
+def _fixed_parts(root: Object, doc: Json, *, editable: bool) -> _Frozen:
     found: _Frozen = {}
     for where, open_ in fixed_lists(root, doc).items():
         items = find_at(doc, where)
@@ -999,11 +999,15 @@ def _frozen_lists(root: Object, doc: Json) -> _Frozen:
         if is_list(items) and is_dict(entry):
             key = (json.dumps(entry.get("segment"), sort_keys=True), str(where[2:]))
             found[key] = [
-                {k: v for k, v in item.items() if k not in open_}
+                {k: v for k, v in item.items() if (k in open_) == editable}
                 for item in items
                 if is_dict(item)
             ]
     return found
+
+
+def _frozen_lists(root: Object, doc: Json) -> _Frozen:
+    return _fixed_parts(root, doc, editable=False)
 
 
 def _unchanged(root: Object, before: Json, after: Json) -> bool:
@@ -1029,9 +1033,36 @@ def test_edits_never_add_move_or_replace_a_fixed_list_item(source: str) -> None:
     for seed in range(300):
         root, _, stored = _fixed_stored(source, seed)
         checked += len(_frozen_lists(root, stored))
+        assert all(fixed_lists(root, stored).values()), seed
         after = edit(root, stored, random.Random(seed))
         assert _unchanged(root, stored, after), seed
     assert checked > 0
+
+
+_EDITABLE: dict[str, set[str]] = {
+    "qos": {"action"},
+    "device": {"cost", "preferred", "advertise"},
+}
+
+
+@pytest.mark.parametrize("source", ["qos", "device"])
+def test_edits_change_the_editable_fields_of_a_fixed_list_item(source: str) -> None:
+    changed: set[str] = set()
+    for seed in range(300):
+        root, _, stored = _fixed_stored(source, seed)
+        after = edit(root, stored, random.Random(seed))
+        assert _unchanged(root, stored, after), seed
+        now = _fixed_parts(root, after, editable=True)
+        for key, items in _fixed_parts(root, stored, editable=True).items():
+            if key in now and len(now[key]) == len(items):
+                for old, new in zip(items, now[key], strict=True):
+                    assert is_dict(old)
+                    assert is_dict(new)
+                    changed |= {
+                        k for k in old.keys() | new.keys() if old.get(k) != new.get(k)
+                    }
+    assert changed
+    assert changed <= _EDITABLE[source]
 
 
 def test_drops_never_take_the_section_that_holds_a_fixed_list() -> None:

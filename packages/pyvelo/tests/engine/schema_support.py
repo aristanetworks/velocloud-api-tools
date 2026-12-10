@@ -222,6 +222,20 @@ def fixed_list(f: Field | None) -> bool:
     return f is not None and f.annotation(FixedList) is not None
 
 
+def editable_wires(f: Field | None) -> frozenset[str]:
+    held = None if f is None else f.annotation(FixedList)
+    if f is None or held is None or not isinstance(f.node, List):
+        return frozenset()
+    item = f.node.item
+    if isinstance(item, Union):
+        item = next((v for v in item.variants if isinstance(v, Object)), None)
+    if not isinstance(item, Object):
+        return frozenset()
+    return frozenset(
+        w for g in item.fields if g.attr in held.editable for w in (g.wire, *g.keys)
+    )
+
+
 def _children(node: Node) -> tuple[Node, ...]:
     match node:
         case List():
