@@ -1171,7 +1171,8 @@ class Analytics:
         paged = self._client.get_enterprise_edges(request)
         if keep := service_state_in(service_state):
             paged = paged.filter(keep)
-        items, truncated = await paged.collect(max_items)
+        collected = await paged.collect(max_items)
+        items, truncated = collected.items, collected.truncated
         return edges_frame(
             items,
             analytics_id=self._enterprise_id,

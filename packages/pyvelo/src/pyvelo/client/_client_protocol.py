@@ -60,7 +60,12 @@ class VcoClientBaseProtocol(Protocol):
     ) -> AsyncGenerator[PaginatedResult[T]]: ...
 
     def paged[T: BaseModel](
-        self, method: str, request: PaginatedVcoModel, item_type: type[T]
+        self,
+        method: str,
+        request: PaginatedVcoModel,
+        item_type: type[T],
+        *,
+        scan_budget: int | None = None,
     ) -> Paged[T]: ...
 
     def _on_stale_websocket_closed(self, task: asyncio.Task[None]) -> None: ...

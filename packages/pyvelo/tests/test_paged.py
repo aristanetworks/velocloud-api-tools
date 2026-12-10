@@ -88,7 +88,9 @@ async def test_collect_stops_at_max_items() -> None:
     i = items(4)
     paged, fetch = make([i[:2], i[2:]])
     got = await paged.collect(1)
-    assert got == Collected([i[0]], truncated=True)
+    assert got == Collected(
+        [i[0]], truncated=True, reason="max_items", scanned=2, matched=1
+    )
     assert fetch.served == 1
     assert fetch.closed
     assert paged.has_more
@@ -98,13 +100,17 @@ async def test_collect_stops_at_max_items() -> None:
 async def test_collect_exact_fill_on_last_page_not_truncated() -> None:
     i = items(3)
     paged, _ = make([i[:2], i[2:]])
-    assert await paged.collect(3) == Collected(i, truncated=False)
+    assert await paged.collect(3) == Collected(
+        i, truncated=False, reason=None, scanned=3, matched=3
+    )
 
 
 async def test_collect_exact_fill_with_more_pages_truncated() -> None:
     i = items(3)
     paged, _ = make([i[:2], i[2:]])
-    assert await paged.collect(2) == Collected(i[:2], truncated=True)
+    assert await paged.collect(2) == Collected(
+        i[:2], truncated=True, reason="max_items", scanned=2, matched=2
+    )
 
 
 async def test_collect_rejects_max_items_below_one() -> None:
@@ -243,3 +249,113 @@ async def test_repr_names_request_and_state() -> None:
     paged, _ = make([items(2), items(2)])
     await paged.collect(1)
     assert repr(paged) == "Paged(Req, has_more=True, next_page_link='p0')"
+
+
+def rows(pages: int, size: int) -> list[list[Item]]:
+    return [items(size) for _ in range(pages)]
+
+
+def keep_none(_x: Item) -> bool:
+    return False
+
+
+async def test_no_filter_is_unbounded() -> None:
+    paged, _ = make(rows(3, 2))
+    assert len(await paged) == 6
+    assert paged.scanned == 6
+    assert not paged.truncated
+
+
+async def test_filter_collect_default_budget_is_ten_times_max_items() -> None:
+    paged, _ = make(rows(50, 2))
+    filtered = paged.filter(keep_none)
+    got = await filtered.collect(1)
+    assert got == Collected(
+        [], truncated=True, reason="scan_budget", scanned=got.scanned, matched=0
+    )
+    assert got.scanned in range(10, 12)
+    assert filtered.truncated_reason == "scan_budget"
+
+
+async def test_filter_other_modes_default_budget_20000() -> None:
+    paged, fetch = make(rows(30, 2000))
+    filtered = paged.filter(keep_none)
+    assert await filtered == []
+    assert filtered.scanned == 20_000
+    assert filtered.truncated_reason == "scan_budget"
+    assert fetch.served == 10
+
+
+async def test_within_sets_budget_without_filter() -> None:
+    paged, _ = make(rows(5, 2))
+    limited = paged.within(4)
+    assert len(await limited) == 4
+    assert limited.truncated
+    assert limited.truncated_reason == "scan_budget"
+    assert not paged.truncated
+    assert paged.scanned == 0
+
+
+async def test_within_zero_is_unlimited_with_filter() -> None:
+    paged, fetch = make(rows(30, 2000))
+    filtered = paged.filter(keep_none).within(0)
+    assert await filtered == []
+    assert fetch.served == 30
+    assert not filtered.truncated
+
+
+def test_within_negative_raises() -> None:
+    paged, _ = make([[]])
+    with pytest.raises(ValueError, match="scan_budget"):
+        paged.within(-1)
+
+
+async def test_budget_not_truncated_when_vco_has_no_more() -> None:
+    paged, _ = make(rows(2, 2))
+    limited = paged.within(4)
+    assert len(await limited) == 4
+    assert not limited.truncated
+    assert limited.truncated_reason is None
+
+
+async def test_max_items_reason() -> None:
+    i = items(4)
+    paged, _ = make([i[:2], i[2:]])
+    assert await paged.collect(1) == Collected(
+        [i[0]], truncated=True, reason="max_items", scanned=2, matched=1
+    )
+
+
+async def test_budget_applies_in_pages_and_rows_modes() -> None:
+    paged, fetch = make(rows(5, 2))
+    assert len([p async for p in paged.within(3).pages()]) == 2
+    assert fetch.served == 2
+    again, _ = make(rows(5, 2))
+    limited = again.within(3)
+    assert len([x async for x in limited]) == 4
+    assert limited.truncated_reason == "scan_budget"
+
+
+async def test_budget_survives_filter_and_map() -> None:
+    paged, _ = make(rows(5, 2))
+    derived = paged.within(2).filter(lambda x: x.n == 0).map(lambda x: x.n)
+    assert await derived == [0]
+    assert derived.scanned == 2
+    assert derived.matched == 1
+    assert derived.truncated_reason == "scan_budget"
+
+
+async def test_counts_reset_between_reads() -> None:
+    paged, _ = make(rows(5, 2))
+    limited = paged.within(2)
+    _ = await limited
+    assert limited.truncated
+    _ = await limited
+    assert limited.scanned == 2
+    assert limited.matched == 2
+    done, _ = make(rows(1, 2))
+    _ = await done
+    assert done.scanned == 2
+    _ = await done
+    assert done.scanned == 2
+    assert not done.truncated

@@ -4,30 +4,51 @@ from __future__ import annotations
 
 from collections.abc import AsyncGenerator, Callable, Generator, Sequence
 from contextlib import aclosing
-from typing import Any, NamedTuple, cast, final, override
+from typing import Any, Literal, NamedTuple, cast, final, override
 
 from pydantic import MISSING
 
 from pyvelo.core import PaginatedResult, PaginatedVcoModel, PaginationMetadata
 
 type Fetch = Callable[[PaginatedVcoModel], AsyncGenerator[PaginatedResult[Any]]]
+type TruncationReason = Literal["max_items", "scan_budget"]
+
+FILTERED_SCAN_BUDGET = 20_000
+COLLECT_SCAN_FACTOR = 10
 
 
 class Collected[T](NamedTuple):
-    """The items read, and whether *max_items* left some unread."""
+    """The items read, whether the read stopped early, and why."""
 
     items: list[T]
     truncated: bool
+    reason: TruncationReason | None = None
+    scanned: int = 0
+    matched: int = 0
 
 
 @final
 class Paged[T]:
     """A lazy read of a paginated VCO method, one request page at a time."""
 
-    def __init__(self, fetch: Fetch, request: PaginatedVcoModel) -> None:
+    def __init__(
+        self,
+        fetch: Fetch,
+        request: PaginatedVcoModel,
+        *,
+        scan_budget: int | None = None,
+    ) -> None:
         """Read *request* through *fetch*; nothing is sent until consumed."""
+        if scan_budget is not None and scan_budget < 0:
+            raise ValueError("scan_budget must not be negative")
         self._fetch = fetch
         self._request = request
+        self._scan_budget = scan_budget
+        self._filtered = False
+        self._scanned = 0
+        self._matched = 0
+        self._truncated = False
+        self._truncated_reason: TruncationReason | None = None
         self._transform: Callable[[list[Any]], list[T]] = list
         self._has_more = False
         self._next_page_link: str | None = None
@@ -41,6 +62,26 @@ class Paged[T]:
     def next_page_link(self) -> str | None:
         """The cursor of the next page when the last read stopped, or None."""
         return self._next_page_link
+
+    @property
+    def scanned(self) -> int:
+        """Rows received from the VCO by the last read, before filtering."""
+        return self._scanned
+
+    @property
+    def matched(self) -> int:
+        """Items the last read returned or yielded, after filtering."""
+        return self._matched
+
+    @property
+    def truncated(self) -> bool:
+        """Whether the last read stopped early on a limit."""
+        return self._truncated
+
+    @property
+    def truncated_reason(self) -> TruncationReason | None:
+        """Which limit stopped the last read, or None."""
+        return self._truncated_reason
 
     @override
     def __repr__(self) -> str:
@@ -71,14 +112,34 @@ class Paged[T]:
             async for page in pages:
                 room = max_items - len(items)
                 items.extend(page[:room])
+                self._matched = len(items)
                 if len(items) >= max_items:
-                    return Collected(items, len(page) > room or self._has_more)
-        return Collected(items, truncated=False)
+                    if len(page) > room or self._has_more:
+                        self._truncated = True
+                        self._truncated_reason = "max_items"
+                    break
+        return Collected(
+            items,
+            self._truncated,
+            self._truncated_reason,
+            self._scanned,
+            self._matched,
+        )
+
+    def within(self, scan_budget: int) -> Paged[T]:
+        """The same read stopping after *scan_budget* VCO rows; 0 is unlimited."""
+        if scan_budget < 0:
+            raise ValueError("scan_budget must not be negative")
+        derived = self._derive()
+        derived._transform = self._transform
+        derived._scan_budget = scan_budget
+        return derived
 
     def filter(self, keep: Callable[[T], bool]) -> Paged[T]:
         """A read of the items *keep* accepts."""
         previous = self._transform
         derived = self._derive()
+        derived._filtered = True
         derived._transform = lambda page: [x for x in previous(page) if keep(x)]
         return derived
 
@@ -105,7 +166,20 @@ class Paged[T]:
         return cls(fetch, PaginatedVcoModel())
 
     def _derive[U](self) -> Paged[U]:
-        return Paged(self._fetch, self._request)
+        derived: Paged[U] = Paged(
+            self._fetch, self._request, scan_budget=self._scan_budget
+        )
+        derived._filtered = self._filtered
+        return derived
+
+    def _budget(self, max_items: int | None) -> int:
+        if self._scan_budget is not None:
+            return self._scan_budget
+        if not self._filtered:
+            return 0
+        if max_items is None:
+            return FILTERED_SCAN_BUDGET
+        return COLLECT_SCAN_FACTOR * max_items
 
     def _first_request(self, max_items: int | None) -> PaginatedVcoModel:
         request = self._request
@@ -126,12 +200,24 @@ class Paged[T]:
     async def _pages(self, max_items: int | None) -> AsyncGenerator[list[T]]:
         self._has_more = False
         self._next_page_link = None
+        self._scanned = self._matched = 0
+        self._truncated = False
+        self._truncated_reason = None
+        budget = self._budget(max_items)
         async with aclosing(self._fetch(self._first_request(max_items))) as results:
             async for result in results:
                 meta = result.metadata
                 self._has_more = meta.more
                 self._next_page_link = meta.next_page_link if meta.more else None
-                yield self._transform(result.data)
+                self._scanned += len(result.data)
+                page = self._transform(result.data)
+                if max_items is None:
+                    self._matched += len(page)
+                yield page
+                if budget and self._scanned >= budget and meta.more:
+                    self._truncated = True
+                    self._truncated_reason = "scan_budget"
+                    return
 
     async def _rows(self) -> AsyncGenerator[T]:
         async with aclosing(self._pages(None)) as pages:

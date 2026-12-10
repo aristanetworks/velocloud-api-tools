@@ -378,10 +378,19 @@ class VcoClientProtocol(
                 return
 
     def paged[T: BaseModel](
-        self, method: str, request: PaginatedVcoModel, item_type: type[T]
+        self,
+        method: str,
+        request: PaginatedVcoModel,
+        item_type: type[T],
+        *,
+        scan_budget: int | None = None,
     ) -> Paged[T]:
         """A lazy read of every page of *method*."""
-        return Paged(lambda r: self.portal_paginated(method, r, item_type), request)
+        return Paged(
+            lambda r: self.portal_paginated(method, r, item_type),
+            request,
+            scan_budget=scan_budget,
+        )
 
     async def portal[T: BaseModel](
         self,

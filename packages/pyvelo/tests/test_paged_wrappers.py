@@ -6,7 +6,11 @@ import httpx2
 import pytest
 from pydantic import MISSING
 from pyvelo.client import Paged, VcoClient, VcoOperationError
-from pyvelo.client.schemas.enterprise import GetEnterpriseEdgeList, GetEnterpriseEdges
+from pyvelo.client.schemas.enterprise import (
+    GetEnterpriseEdgeList,
+    GetEnterpriseEdges,
+    GetEnterpriseEdgesItem,
+)
 from pyvelo.client.schemas.event import (
     GetEnterpriseEvents,
     GetOperatorEvents,
@@ -194,3 +198,30 @@ async def test_read_only_client_reads(mock_vco_client: MockVcoClientFactory) -> 
 
 def test_degradation_request_default_limit_is_unset() -> None:
     assert degradation_request().limit is MISSING
+
+
+async def test_paged_passes_scan_budget(mock_vco_client: MockVcoClientFactory) -> None:
+    calls: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        calls.append(request)
+        return httpx2.Response(
+            200,
+            json={
+                "result": {
+                    "data": [{"id": 1, "name": "E"}] * 2,
+                    "metaData": {"more": True, "nextPageLink": "c"},
+                }
+            },
+        )
+
+    client = await mock_vco_client(handler)
+    paged = client.paged(
+        "enterprise/getEnterpriseEdges",
+        GetEnterpriseEdges(),
+        GetEnterpriseEdgesItem,
+        scan_budget=3,
+    )
+    assert len(await paged) == 4
+    assert len(calls) == 2
+    assert paged.truncated_reason == "scan_budget"
