@@ -14,6 +14,8 @@ Text matches tested here (``contains``, ``starts_with``, ``ends_with`` and their
 negations) ignore case, as the VCO's do; ``==``, ``!=``, ``in``, ``not_in`` are exact
 unless the spec sets ``text_equality_ignores_case``, which also makes text sort keys
 ignore case. Under ``negation_keeps_null`` the negations keep items whose value is null.
+A field's ``negation_keeps_null`` overrides the spec's; a ``missing_is_null`` field's
+missing value is tested as null.
 """
 
 import operator
@@ -536,7 +538,13 @@ def _test(
         and isinstance(field_.type, TextType)
         and op in EQUALITY_OPS
     )
-    null_passes = spec.negation_keeps_null and op in _NEGATION_OPS
+    keeps_null = (
+        spec.negation_keeps_null
+        if field_.negation_keeps_null is None
+        else field_.negation_keeps_null
+    )
+    null_passes = keeps_null and op in _NEGATION_OPS
+    missing_is_null = field_.missing_is_null
     expected: _Expected = None
     if as_id:
         resolved = [str(item) for item in _values(condition, spec, ids)]
@@ -550,6 +558,8 @@ def _test(
 
     def test(item: object) -> bool:
         actual = get(item)
+        if missing_is_null and actual is MISSING:
+            actual = None
         if as_id and actual is not MISSING and actual is not None:
             actual = str(actual)
         if fold and isinstance(actual, str):

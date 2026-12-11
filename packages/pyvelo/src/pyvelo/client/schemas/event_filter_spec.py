@@ -10,12 +10,14 @@
 | ``event_time`` | applied by pyvelo; ``interval`` bounds it at the VCO |
 | text ``==``, ``in``, ``contains`` | the VCO ignores case; pyvelo does too |
 | text matches with LIKE wildcards | applied by pyvelo, never sent |
-| ``edge_name``, ``segment_name``, ``enterprise_username`` | no null tests |
+| ``edge_name`` | blank is null; negations drop it |
+| ``segment_name``, ``enterprise_username`` | blank is null; negations keep it |
 | operator, proxy reads | ``username`` is ``operatorUsername``, ``proxyUsername`` |
 | operator, proxy reads | no local tests or sorts: pyvelo cannot read their items |
 
 The VCO stores null in the three text fields above and returns ``""``, which the
-item reads as missing, so a null test applied by pyvelo would disagree with the VCO.
+item reads as missing; pyvelo tests that as null. The VCO keeps nulls under negation
+for ``segmentName`` and ``enterpriseUsername`` but not for ``edgeName``.
 Percent, underscore and backslash are the LIKE wildcards.
 """
 
@@ -29,15 +31,13 @@ from pyvelo.client.filters.spec import (
     Number,
     Text,
     client,
-    default_ops,
     param,
     server,
 )
 from pyvelo.client.filters.wire import SortItem
-from pyvelo.core.filters import EQUALITY_OPS, NULL_OPS, Op, S, Sort
+from pyvelo.core.filters import EQUALITY_OPS, Op, S, Sort
 
 _ID_OPS: Final[frozenset[Op]] = frozenset({"==", "in"})
-_TEXT_WITHOUT_NULL: Final = frozenset(default_ops(Text)) - NULL_OPS
 
 _EVENT: Final = Field(
     "event",
@@ -86,7 +86,8 @@ ENTERPRISE_EVENT_FILTER_FIELDS: Final[tuple[Field, ...]] = (
         "edge_name",
         Text,
         server("edgeName"),
-        ops=_TEXT_WITHOUT_NULL,
+        missing_is_null=True,
+        negation_keeps_null=False,
         sort="server",
         item="edge_name",
     ),
@@ -94,7 +95,8 @@ ENTERPRISE_EVENT_FILTER_FIELDS: Final[tuple[Field, ...]] = (
         "segment_name",
         Text,
         server("segmentName"),
-        ops=_TEXT_WITHOUT_NULL,
+        missing_is_null=True,
+        negation_keeps_null=True,
         sort="server",
         item="segment_name",
     ),
@@ -102,7 +104,8 @@ ENTERPRISE_EVENT_FILTER_FIELDS: Final[tuple[Field, ...]] = (
         "enterprise_username",
         Text,
         server("enterpriseUsername"),
-        ops=_TEXT_WITHOUT_NULL,
+        missing_is_null=True,
+        negation_keeps_null=True,
         sort="server",
         item="enterprise_username",
     ),

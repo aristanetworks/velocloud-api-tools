@@ -2,7 +2,7 @@ from typing import Any, cast
 
 import httpx2
 import pytest
-from pydantic import ValidationError
+from pydantic import MISSING, ValidationError
 from pyvelo.client import FilterError
 from pyvelo.client.enums.event import EventCategory
 from pyvelo.client.filters.translate import split
@@ -216,10 +216,56 @@ async def test_edge_name_is_sent_as_the_vco_name(
     }
 
 
+async def test_a_negation_applied_here_keeps_null_segments(
+    client: VcoClient, rows: list[dict[str, Any]]
+) -> None:
+    rows.append(
+        _row(4, edgeId=7, category="SYSTEM", message="m", segmentName="seg-a_b")
+    )
+    items = await client.get_enterprise_events(
+        GetEnterpriseEvents(), filters=F.segment_name.not_contains("a_b")
+    )
+    assert [e.id_ for e in items] == [1, 2, 3]
+    assert all(e.segment_name is MISSING for e in items)
+
+
+async def test_a_negation_applied_here_keeps_null_usernames(
+    client: VcoClient, rows: list[dict[str, Any]]
+) -> None:
+    rows.append(
+        _row(4, edgeId=7, category="SYSTEM", message="m", enterpriseUsername="a_b@x")
+    )
+    items = await client.get_enterprise_events(
+        GetEnterpriseEvents(), filters=F.enterprise_username.not_contains("a_b")
+    )
+    assert [e.id_ for e in items] == [1, 2, 3]
+
+
+async def test_a_negation_applied_here_drops_null_edges(client: VcoClient) -> None:
+    items = await client.get_enterprise_events(
+        GetEnterpriseEvents(), filters=F.edge_name.not_contains("a_b")
+    )
+    assert [e.id_ for e in items] == [1, 2]
+    assert all(e.edge_name is not MISSING for e in items)
+
+
+async def test_a_null_test_in_a_group_applied_here_matches_blank_rows(
+    client: VcoClient, rows: list[dict[str, Any]]
+) -> None:
+    rows.append(_row(4, edgeId=7, category="SECURITY", message="m", segmentName="seg"))
+    rows.append(_row(5, edgeId=7, category="NETWORK", message="m", segmentName="seg"))
+    rows.append(_row(6, edgeId=7, category="NETWORK", message="m", segmentName=""))
+    items = await client.get_enterprise_events(
+        GetEnterpriseEvents(),
+        filters=F.segment_name.is_null() | (F.category == "SECURITY"),
+    )
+    assert [e.id_ for e in items] == [1, 2, 3, 4, 6]
+
+
 @pytest.mark.parametrize("field", ["edge_name", "segment_name", "enterprise_username"])
-def test_a_null_test_on_a_text_field_the_vco_blanks_is_refused(field: str) -> None:
-    with pytest.raises(FilterError, match="does not take 'is_null'"):
-        _ = split(getattr(F, field).is_null(), GetEnterpriseEvents.filterable, None)
+def test_a_blanked_text_field_takes_a_null_test(field: str) -> None:
+    plan = split(getattr(F, field).is_null(), GetEnterpriseEvents.filterable, None)
+    assert plan.server is not None
 
 
 def test_message_still_takes_a_null_test() -> None:

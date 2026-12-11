@@ -241,7 +241,10 @@ def client(accessor: str) -> Client:
 
 @dataclass(frozen=True)
 class Field:
-    """One filterable field of a read, its type and where it is filtered."""
+    """One filterable field of a read, its type and where it is filtered.
+
+    ``missing_is_null`` and ``negation_keeps_null`` set how pyvelo tests its nulls.
+    """
 
     name: str
     type: ValueType
@@ -252,6 +255,11 @@ class Field:
     )
     sort_name: str | None = dataclass_field(default=None, kw_only=True)
     item: str | None = dataclass_field(default=None, kw_only=True)
+    missing_is_null: bool = dataclass_field(default=False, kw_only=True)
+    """The VCO returns this field's null as a value the item reads as missing, so a
+    missing value is tested here as null."""
+    negation_keeps_null: bool | None = dataclass_field(default=None, kw_only=True)
+    """Overrides the spec's ``negation_keeps_null`` for this field when set."""
 
     def __post_init__(self) -> None:
         """Refuse operators the type does not allow and a server sort with no name."""

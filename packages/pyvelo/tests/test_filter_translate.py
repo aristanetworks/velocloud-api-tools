@@ -576,6 +576,22 @@ def test_local_not_equal_keeps_null_when_spec_says_so() -> None:
     assert not drops(item)
 
 
+def test_a_field_negation_setting_overrides_the_spec() -> None:
+    fields = tuple(
+        dataclasses.replace(f, negation_keeps_null=False)
+        if f.name == "edge_state"
+        else f
+        for f in _EDGE_SPEC.fields
+    )
+    spec = dataclasses.replace(_EDGE_SPEC, fields=fields)
+    assert spec.negation_keeps_null
+    filter_ = (F.service_state == "IN_SERVICE") | (F.edge_state != "NEVER_ACTIVATED")
+    item = SimpleNamespace(edge_state=None, service_state="OUT_OF_SERVICE")
+    drops = split(filter_, spec, None).client
+    assert drops is not None
+    assert not drops(item)
+
+
 def test_split_merges_sort_into_report() -> None:
     plan = split(
         F.service_state == "IN_SERVICE",
