@@ -149,7 +149,6 @@ from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
 
 if typing.TYPE_CHECKING:
     import uuid
-    from collections.abc import Sequence
 
     from pyvelo.analytics.enums import (
         EnterpriseFirewallType,
@@ -1181,9 +1180,7 @@ class Analytics:
         self,
         *,
         edge_state: list[EdgeState] | None = None,
-        activation_state: Sequence[ActivationState] | None = (
-            ActivationState.ACTIVATED,
-        ),
+        activation_state: list[ActivationState] | None = None,
         service_state: list[EdgeServiceState] | None = None,
         ha_state: list[HaState] | None = None,
         model_number: list[str] | None = None,
@@ -1193,16 +1190,13 @@ class Analytics:
     ) -> MetricFrame:
         """One row per WAN link of the edges the filters select; one VCO call per page.
 
-        The filters are those of ``collect_edges``; only activated edges are read
-        unless *activation_state* says otherwise (``None`` reads every edge).
+        The filters are those of ``collect_edges``; by default every edge is read.
         """
         source = Source(
             method="collect_links",
             params=source_params(
                 edge_state=edge_state,
-                activation_state=None
-                if activation_state is None
-                else list(activation_state),
+                activation_state=activation_state,
                 service_state=service_state,
                 ha_state=ha_state,
                 model_number=model_number,
