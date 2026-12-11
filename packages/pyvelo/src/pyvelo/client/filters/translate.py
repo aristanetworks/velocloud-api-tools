@@ -106,7 +106,17 @@ class Split[W](NamedTuple):
                     f"as sent but silently dropped. Request fields: "
                     f"{', '.join(map(repr, fields))}"
                 )
-        return request.model_copy(update=update) if update else request
+        for name in self.params:
+            if getattr(request, name) is not MISSING:
+                raise FilterError(
+                    f"the request already sets {name!r}, and the filter's {name!r} "
+                    f"condition would silently replace it: set it in one place, "
+                    f"the filter"
+                )
+        if self.params:
+            request = type(request).model_validate({**dict(request), **self.params})
+        rest = {k: v for k, v in update.items() if k not in self.params}
+        return request.model_copy(update=rest) if rest else request
 
     def apply[T](self, paged: "Paged[T]") -> "Paged[T]":
         """*paged* filtered and sorted by pyvelo's part, recording the report if any."""

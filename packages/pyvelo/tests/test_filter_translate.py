@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from typing import final, override
 
 import pytest
-from pydantic import MISSING, BaseModel
+from pydantic import MISSING, BaseModel, ValidationError
 from pyvelo.client import FilterError
 from pyvelo.client.filters import translate as translate_module
 from pyvelo.client.filters.report import FilterReport
@@ -31,7 +31,12 @@ from pyvelo.client.filters.translate import (
     sort_split,
     split,
 )
-from pyvelo.client.filters.wire import LINK_INSIGHTS_WIRE, SortItem, TreeWire
+from pyvelo.client.filters.wire import (
+    EDGES_WIRE,
+    LINK_INSIGHTS_WIRE,
+    SortItem,
+    TreeWire,
+)
 from pyvelo.client.paged import Paged
 from pyvelo.client.schemas.edge_filter_spec import EdgeSortItem
 from pyvelo.client.schemas.enterprise import (
@@ -39,8 +44,8 @@ from pyvelo.client.schemas.enterprise import (
     GetEnterpriseEdges,
     GetEnterpriseEdgesItem,
 )
-from pyvelo.core.base import ApiFilterTree, VcoModel
-from pyvelo.core.filters import Condition, F, Filter, S, SortKey
+from pyvelo.core.base import ApiFilterTree, PaginatedVcoModel, VcoModel
+from pyvelo.core.filters import EQUALITY_OPS, Condition, F, Filter, S, SortKey
 from pyvelo.core.identity import ResolutionError
 
 
@@ -606,6 +611,39 @@ def test_request_refuses_a_sort_the_request_cannot_carry() -> None:
     plan = split(None, _spec(), None, sort=[SortKey(field="name", dir="asc")])
     with pytest.raises(FilterError, match="'sort_by', which _LinkRequest does not"):
         _ = plan.request(_LinkRequest())
+
+
+class _ParamRequest(PaginatedVcoModel):
+    edge_id: list[int] | MISSING = MISSING
+    filters: ApiFilterTree | MISSING = MISSING
+
+
+_PARAM_SPEC = FilterSpec(
+    (Field("edge_id", Number, param("edge_id"), ops=EQUALITY_OPS),), EDGES_WIRE
+)
+
+
+def test_a_param_condition_fills_the_request_field() -> None:
+    plan = split(F.edge_id.in_([1, 2]), _PARAM_SPEC, None)
+    assert plan.request(_ParamRequest()).edge_id == [1, 2]
+
+
+def test_a_param_condition_refuses_a_field_the_caller_set() -> None:
+    plan = split(F.edge_id == 3, _PARAM_SPEC, None)
+    with pytest.raises(FilterError, match="already sets 'edge_id'"):
+        _ = plan.request(_ParamRequest(edge_id=[1]))
+
+
+def test_a_param_condition_refuses_a_field_the_caller_set_to_the_same_value() -> None:
+    plan = split(F.edge_id == 3, _PARAM_SPEC, None)
+    with pytest.raises(FilterError, match="already sets 'edge_id'"):
+        _ = plan.request(_ParamRequest(edge_id=[3]))
+
+
+def test_a_param_value_of_the_wrong_type_is_refused() -> None:
+    plan = split(F.edge_id.in_([1.5]), _PARAM_SPEC, None)
+    with pytest.raises(ValidationError):
+        _ = plan.request(_ParamRequest())
 
 
 def test_server_sort_without_sort_item_refused() -> None:
