@@ -835,8 +835,10 @@ def test_a_rule_whose_name_is_another_rules_id_is_named_by_its_position() -> Non
     assert plan_edits(QOS, s, reading, PROFILE_QOS) == ()
 
 
-def _complete_of(root: Object, s: Json, scope: Scope) -> dict[str, Json]:
-    exported = named(root, s, scope)
+def _complete_of(
+    root: Object, s: Json, scope: Scope, profile: Value = ABSENT
+) -> dict[str, Json]:
+    exported = named(root, s, scope, profile=profile)
     assert is_dict(exported)
     return exported
 
@@ -848,7 +850,7 @@ def test_c10_the_export_plans_nothing(
 ) -> None:
     root, ctx, s = case
     ctx = replace(ctx, names=LAW_NAMES)
-    exported = named(root, s, ctx.scope, names=export_names)
+    exported = named(root, s, ctx.scope, names=export_names, profile=ctx.profile)
     if '"application_id": "' in json.dumps(exported):
         event("an application exported by name")
     reading = read_document(root, exported, s, ctx=ctx)
@@ -975,7 +977,7 @@ def test_c12_the_export_states_no_place_at_the_value_it_falls_back_to(
     case: OneCase,
 ) -> None:
     root, ctx, s = case
-    document = named(root, s, ctx.scope)
+    document = named(root, s, ctx.scope, profile=ctx.profile)
     places = [
         (left[5], fell)
         for left, _ in _stated_fields(root_place(root), document, ctx.scope)
@@ -1014,7 +1016,7 @@ def test_c14_a_complete_document_is_refused_where_a_left_out_field_has_no_fallba
     case: OneCase, rng: random.Random
 ) -> None:
     root, ctx, s = case
-    document = _complete_of(root, s, ctx.scope)
+    document = _complete_of(root, s, ctx.scope, ctx.profile)
     candidates = [
         left
         for left, whole in _stated_fields(root_place(root), document, ctx.scope)
