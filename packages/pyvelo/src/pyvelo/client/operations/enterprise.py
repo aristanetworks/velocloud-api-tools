@@ -123,7 +123,6 @@ from pyvelo.client.schemas.enterprise_user import (
 from pyvelo.client.schemas.event import (
     EnterpriseAlertItem,
     GetEnterpriseAlertsList,
-    alerts_list_request,
 )
 from pyvelo.client.schemas.network import (
     GetNetworkEnterprises,
@@ -979,16 +978,23 @@ class EnterpriseMixin(Protocol):
     def get_enterprise_alerts(
         self: VcoClientBaseProtocol,
         request: GetEnterpriseAlertsList,
+        *,
+        filters: Filter | None = None,
+        sort: Sort | None = None,
     ) -> Paged[EnterpriseAlertItem]:
-        """Read an enterprise's alerts in *interval*, newest first unless sorted.
+        """Read an enterprise's alerts in *interval*, built-in and configured alike.
 
-        Every alert comes back, built-in types and those from alert configurations,
-        whatever *filters* names.
+        Newest first unless *sort* says otherwise. The VCO applies what it can of
+        *filters* and *sort*; pyvelo applies the rest and records the split as the
+        read's ``filter_report``.
         """
-        return self.paged(
-            "enterprise/getEnterpriseAlertsList",
-            alerts_list_request(request),
-            EnterpriseAlertItem,
+        plan = split(filters, GetEnterpriseAlertsList.filterable, None, sort=sort)
+        return plan.apply(
+            self.paged(
+                "enterprise/getEnterpriseAlertsList",
+                plan.request(request),
+                EnterpriseAlertItem,
+            )
         )
 
     # --- enterpriseUser/ endpoints ---

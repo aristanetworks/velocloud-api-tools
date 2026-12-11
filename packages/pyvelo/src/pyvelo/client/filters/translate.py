@@ -16,6 +16,13 @@ unless the spec sets ``text_equality_ignores_case``, which also makes text sort 
 ignore case. Under ``negation_keeps_null`` the negations keep items whose value is null.
 A field's ``negation_keeps_null`` overrides the spec's; a ``missing_is_null`` field's
 missing value is tested as null.
+
+| declaration | effect on the split |
+| --- | --- |
+| ``server_values`` | another value, or a null test, makes a client part |
+| ``server_ops`` | another operator makes a client part |
+| ``widen`` | ``every`` joins parts lacking a top-level ``field`` test; not ``sent`` |
+| ``default_sort`` | taken for a ``None`` or empty sort; in ``sort_sent`` |
 """
 
 import operator
@@ -195,9 +202,7 @@ def _with_defaults(filter: Filter | None, spec: FilterSpec[Any]) -> list[Filter]
 
 
 def _all_server(node: Filter, spec: FilterSpec[Any]) -> bool:
-    return all(
-        isinstance(spec.field(c.field).where, Server) for c in iter_conditions(node)
-    )
+    return all(spec.field(c.field).vco_filters(c) for c in iter_conditions(node))
 
 
 def _resolve(
@@ -318,6 +323,12 @@ def _server_names(spec: FilterSpec[Any]) -> list[str]:
 
 
 def _wire_reason(node: Filter, spec: FilterSpec[Any]) -> str | None:
+    for condition in iter_conditions(node):
+        field_ = spec.field(condition.field)
+        if isinstance(field_.where, Server):
+            reason = field_.vco_refusal(condition)
+            if reason is not None:
+                return reason
     try:
         _ = spec.wire.encode(All(all=[node]))
     except FilterError as error:
@@ -370,6 +381,36 @@ def _refuse_untestable(
         )
 
 
+def _top_level_fields(server: Iterable[Filter]) -> set[str]:
+    named: set[str] = set()
+    for node in server:
+        if isinstance(node, Condition):
+            named.add(node.field)
+        elif isinstance(node, All):
+            named |= _top_level_fields(node.all)
+    return named
+
+
+def _widened(server: list[Filter], spec: FilterSpec[Any]) -> list[Filter]:
+    if not server:
+        return server
+    named = _top_level_fields(server)
+    widened = [*server]
+    for widen in spec.widen:
+        if widen.field in named:
+            continue
+        widened.append(widen.every)
+        if not spec.wire.carries(All(all=widened)):
+            raise FilterError(
+                f"the VCO's filter cannot hold this filter beside the widening of "
+                f"{widen.field!r}, which reads past rows the VCO drops when a filter "
+                f"names no {widen.field!r}: sent without it, those rows would be "
+                f"silently missing. Use fewer nested groups, or name {widen.field!r} "
+                f"outside any group"
+            )
+    return widened
+
+
 def _keys(n: int) -> str:
     return f"{n} key" if n == 1 else f"{n} keys"
 
@@ -391,6 +432,7 @@ def split[W](
     When *filter* or *sort* names a ``local_text_when`` field, text conditions go to
     pyvelo, an ``Any_`` holding one whole.
     """
+    sort = sort or list(spec.default_sort)
     children = _with_defaults(filter, spec)
     for child in children:
         for condition in iter_conditions(child):
@@ -414,9 +456,10 @@ def split[W](
     params = {
         name: _values(condition, spec, ids) for name, condition in parts.params.items()
     }
+    sent_server = _widened(parts.server, spec)
     server = (
-        spec.wire.encode(All(all=[_to_vco(node, spec, ids) for node in parts.server]))
-        if parts.server
+        spec.wire.encode(All(all=[_to_vco(node, spec, ids) for node in sent_server]))
+        if sent_server
         else None
     )
     predicate = _compile(All(all=parts.local), spec, ids) if parts.local else None

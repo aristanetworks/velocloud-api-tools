@@ -1,6 +1,3 @@
-from typing import Any, cast
-
-import httpx2
 import pytest
 from pydantic import MISSING, ValidationError
 from pyvelo.client import FilterError
@@ -10,13 +7,18 @@ from pyvelo.client.schemas.event import GetEnterpriseEvents
 from pyvelo.client.vco_client import VcoClient
 from pyvelo.core.filters import F, S
 
-from ._type_support import JsonObject, MockVcoClientFactory, parse_json_object
+from ._type_support import (
+    JsonObject,
+    JsonValue,
+    MockVcoClientFactory,
+    json_list,
+    json_object,
+    paged_rows_handler,
+)
 
-_MAX_CALLS = 5
 
-
-def _row(id_: int, **overrides: Any) -> dict[str, Any]:
-    row = {
+def _row(id_: int, **overrides: JsonValue) -> JsonObject:
+    row: JsonObject = {
         "id": id_,
         "logicalId": f"0000000{id_}-0000-0000-0000-00000000000{id_}",
         "enterpriseName": "ent",
@@ -31,12 +33,12 @@ def _row(id_: int, **overrides: Any) -> dict[str, Any]:
 
 
 @pytest.fixture
-def sent() -> list[dict[str, Any]]:
+def sent() -> list[JsonObject]:
     return []
 
 
 @pytest.fixture
-def rows() -> list[dict[str, Any]]:
+def rows() -> list[JsonObject]:
     return [
         _row(1, edgeId=7, category="SYSTEM", message="wan_1 down"),
         _row(
@@ -60,23 +62,14 @@ def rows() -> list[dict[str, Any]]:
 @pytest.fixture
 async def client(
     mock_vco_client: MockVcoClientFactory,
-    sent: list[dict[str, Any]],
-    rows: list[dict[str, Any]],
+    sent: list[JsonObject],
+    rows: list[JsonObject],
 ) -> VcoClient:
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        body: JsonObject = parse_json_object(request.content)
-        assert len(sent) < _MAX_CALLS
-        sent.append(cast("dict[str, Any]", body["params"]))
-        result = {"data": rows, "metaData": {"more": False}}
-        return httpx2.Response(
-            200, json={"jsonrpc": "2.0", "id": body["id"], "result": result}
-        )
-
-    return await mock_vco_client(handler)
+    return await mock_vco_client(paged_rows_handler(sent, rows))
 
 
 async def test_a_single_condition_is_sent_under_an_and_root(
-    client: VcoClient, sent: list[dict[str, Any]]
+    client: VcoClient, sent: list[JsonObject]
 ) -> None:
     _ = await client.get_enterprise_events(
         GetEnterpriseEvents(), filters=F.severity.in_(["WARNING", "ERROR"])
@@ -87,7 +80,7 @@ async def test_a_single_condition_is_sent_under_an_and_root(
 
 
 async def test_no_sort_sends_newest_first(
-    client: VcoClient, sent: list[dict[str, Any]]
+    client: VcoClient, sent: list[JsonObject]
 ) -> None:
     _ = await client.get_enterprise_events(GetEnterpriseEvents()).collect(10)
     assert sent[0]["sortBy"] == [{"attribute": "eventTime", "type": "DESC"}]
@@ -114,7 +107,7 @@ async def test_no_sort_reports_the_newest_first_it_sends(client: VcoClient) -> N
 
 
 async def test_a_one_key_sort_also_sends_newest_first(
-    client: VcoClient, sent: list[dict[str, Any]]
+    client: VcoClient, sent: list[JsonObject]
 ) -> None:
     paged = client.get_enterprise_events(GetEnterpriseEvents(), sort=[S.severity.asc()])
     _ = await paged
@@ -130,7 +123,7 @@ async def test_a_one_key_sort_also_sends_newest_first(
 
 
 async def test_a_sort_naming_event_time_gets_no_second_key(
-    client: VcoClient, sent: list[dict[str, Any]]
+    client: VcoClient, sent: list[JsonObject]
 ) -> None:
     _ = await client.get_enterprise_events(
         GetEnterpriseEvents(), sort=[S.severity.asc(), S.event_time.asc()]
@@ -142,13 +135,16 @@ async def test_a_sort_naming_event_time_gets_no_second_key(
 
 
 async def test_a_second_key_without_event_time_is_sorted_here(
-    client: VcoClient, sent: list[dict[str, Any]]
+    client: VcoClient, sent: list[JsonObject]
 ) -> None:
     paged = client.get_enterprise_events(
         GetEnterpriseEvents(), sort=[S.severity.asc(), S.message.asc()]
     )
     _ = await paged
-    assert [k["attribute"] for k in sent[0]["sortBy"]] == ["severity", "eventTime"]
+    assert [json_object(k)["attribute"] for k in json_list(sent[0]["sortBy"])] == [
+        "severity",
+        "eventTime",
+    ]
     assert paged.filter_report is not None
     assert [k.field for k in paged.filter_report.sort_sent] == [
         "severity",
@@ -158,7 +154,7 @@ async def test_a_second_key_without_event_time_is_sorted_here(
 
 
 async def test_a_given_sort_replaces_the_default_and_is_reported(
-    client: VcoClient, sent: list[dict[str, Any]]
+    client: VcoClient, sent: list[JsonObject]
 ) -> None:
     paged = client.get_enterprise_events(
         GetEnterpriseEvents(), sort=[S.severity.asc(), S.event_time.desc()]
@@ -173,14 +169,14 @@ async def test_a_given_sort_replaces_the_default_and_is_reported(
 
 
 async def test_keys_after_the_first_are_applied_here_without_event_time(
-    client: VcoClient, sent: list[dict[str, Any]]
+    client: VcoClient, sent: list[JsonObject]
 ) -> None:
     paged = client.get_enterprise_events(
         GetEnterpriseEvents(),
         sort=[S.severity.asc(), S.event.asc(), S.message.asc()],
     )
     collected = await paged.collect(10)
-    assert [key["attribute"] for key in sent[0]["sortBy"]] == [
+    assert [json_object(key)["attribute"] for key in json_list(sent[0]["sortBy"])] == [
         "severity",
         "eventTime",
     ]
@@ -190,7 +186,7 @@ async def test_keys_after_the_first_are_applied_here_without_event_time(
 
 
 async def test_edge_id_goes_to_the_request_field(
-    client: VcoClient, sent: list[dict[str, Any]]
+    client: VcoClient, sent: list[JsonObject]
 ) -> None:
     _ = await client.get_enterprise_events(
         GetEnterpriseEvents(), filters=F.edge_id.in_([7, 8])
@@ -200,7 +196,7 @@ async def test_edge_id_goes_to_the_request_field(
 
 
 async def test_edge_id_not_in_is_applied_here(
-    client: VcoClient, sent: list[dict[str, Any]]
+    client: VcoClient, sent: list[JsonObject]
 ) -> None:
     paged = client.get_enterprise_events(
         GetEnterpriseEvents(), filters=F.edge_id.not_in([7])
@@ -231,7 +227,7 @@ async def test_event_time_is_applied_here(client: VcoClient) -> None:
 
 
 async def test_a_like_wildcard_in_message_is_matched_here(
-    client: VcoClient, sent: list[dict[str, Any]]
+    client: VcoClient, sent: list[JsonObject]
 ) -> None:
     paged = client.get_enterprise_events(
         GetEnterpriseEvents(), filters=F.message.contains("wan_1")
@@ -252,7 +248,7 @@ async def test_message_text_is_matched_without_case_here(client: VcoClient) -> N
 
 
 async def test_edge_name_is_sent_as_the_vco_name(
-    client: VcoClient, sent: list[dict[str, Any]]
+    client: VcoClient, sent: list[JsonObject]
 ) -> None:
     _ = await client.get_enterprise_events(
         GetEnterpriseEvents(), filters=F.edge_name == "edge-a"
@@ -263,7 +259,7 @@ async def test_edge_name_is_sent_as_the_vco_name(
 
 
 async def test_a_negation_applied_here_keeps_null_segments(
-    client: VcoClient, rows: list[dict[str, Any]]
+    client: VcoClient, rows: list[JsonObject]
 ) -> None:
     rows.append(
         _row(4, edgeId=7, category="SYSTEM", message="m", segmentName="seg-a_b")
@@ -276,7 +272,7 @@ async def test_a_negation_applied_here_keeps_null_segments(
 
 
 async def test_a_negation_applied_here_keeps_null_usernames(
-    client: VcoClient, rows: list[dict[str, Any]]
+    client: VcoClient, rows: list[JsonObject]
 ) -> None:
     rows.append(
         _row(4, edgeId=7, category="SYSTEM", message="m", enterpriseUsername="a_b@x")
@@ -296,7 +292,7 @@ async def test_a_negation_applied_here_drops_null_edges(client: VcoClient) -> No
 
 
 async def test_a_null_test_in_a_group_applied_here_matches_blank_rows(
-    client: VcoClient, rows: list[dict[str, Any]]
+    client: VcoClient, rows: list[JsonObject]
 ) -> None:
     rows.append(_row(4, edgeId=7, category="SECURITY", message="m", segmentName="seg"))
     rows.append(_row(5, edgeId=7, category="NETWORK", message="m", segmentName="seg"))
@@ -357,7 +353,7 @@ def test_an_event_type_the_enum_lacks_is_refused() -> None:
 
 
 async def test_a_row_with_an_unknown_event_type_is_still_read(
-    client: VcoClient, rows: list[dict[str, Any]]
+    client: VcoClient, rows: list[JsonObject]
 ) -> None:
     rows.append(_row(4, event="NOT_AN_EVENT", edgeId=7, category="SYSTEM", message="m"))
     collected = await client.get_enterprise_events(GetEnterpriseEvents()).collect(10)
@@ -365,7 +361,7 @@ async def test_a_row_with_an_unknown_event_type_is_still_read(
 
 
 async def test_newest_first_is_sent_and_reported_when_every_caller_key_is_local(
-    client: VcoClient, sent: list[dict[str, Any]]
+    client: VcoClient, sent: list[JsonObject]
 ) -> None:
     paged = client.get_enterprise_events(GetEnterpriseEvents(), sort=[S.category.asc()])
     collected = await paged.collect(10)
@@ -377,7 +373,7 @@ async def test_newest_first_is_sent_and_reported_when_every_caller_key_is_local(
 
 
 async def test_newest_first_follows_the_callers_key_that_reaches_the_vco(
-    client: VcoClient, sent: list[dict[str, Any]]
+    client: VcoClient, sent: list[JsonObject]
 ) -> None:
     paged = client.get_enterprise_events(
         GetEnterpriseEvents(), sort=[S.severity.asc(), S.category.asc()]
@@ -393,7 +389,7 @@ async def test_newest_first_follows_the_callers_key_that_reaches_the_vco(
 
 
 async def test_event_time_named_past_the_wire_takes_the_second_keys_place(
-    client: VcoClient, sent: list[dict[str, Any]]
+    client: VcoClient, sent: list[JsonObject]
 ) -> None:
     paged = client.get_enterprise_events(
         GetEnterpriseEvents(),

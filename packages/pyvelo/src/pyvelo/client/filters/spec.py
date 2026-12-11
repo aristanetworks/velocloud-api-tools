@@ -24,6 +24,15 @@ Where-kinds, which say how a condition on the field reaches the rows:
 | server | ``server(vco_name)`` | a condition in the VCO's filter object |
 | param | ``param(request_field)`` | a request field of the call, such as IDs |
 | client | ``client(accessor)`` | tested here on each item, by dotted attribute path |
+
+Declarations that shape what is sent beyond the caller's filter and sort:
+
+| declaration | on | meaning |
+| --- | --- | --- |
+| ``server_values`` | ``Field`` | the only values the VCO filters; others tested here |
+| ``server_ops`` | ``Field`` | the only operators the VCO filters; others tested here |
+| ``widen`` | ``FilterSpec`` | ``Widen``s lifting a narrowing the VCO makes itself |
+| ``default_sort`` | ``FilterSpec`` | sent and reported when the caller gives no sort |
 """
 
 import hashlib
@@ -57,6 +66,7 @@ from pyvelo.core.filters import (
     Filter,
     Op,
     SortKey,
+    iter_conditions,
 )
 
 type ItemType = type[BaseModel | tuple[Any, ...]]
@@ -262,9 +272,14 @@ class Field:
     missing value is tested here as null."""
     negation_keeps_null: bool | None = dataclass_field(default=None, kw_only=True)
     """Overrides the spec's ``negation_keeps_null`` for this field when set."""
+    server_values: frozenset[str] | None = dataclass_field(default=None, kw_only=True)
+    """The only values the VCO filters this field by; others are tested here."""
+    server_ops: frozenset[Op] | None = dataclass_field(default=None, kw_only=True)
+    """The only operators the VCO filters this field by; others are tested here."""
 
     def __post_init__(self) -> None:
-        """Refuse operators the type does not allow and a server sort with no name."""
+        """Refuse operators the type does not allow and a bad sort, value or op set."""
+        self._check_server_values()
         if (
             self.sort == "server"
             and not isinstance(self.where, Server)
@@ -276,6 +291,10 @@ class Field:
                 f"sort attribute) the VCO has no name to sort it by, so the sort "
                 f"would be ignored"
             )
+        self._check_ops()
+        self._check_server_ops()
+
+    def _check_ops(self) -> None:
         if self.ops is None:
             return
         if not self.ops:
@@ -290,6 +309,79 @@ class Field:
                 f"type does not allow: the type allows "
                 f"{listed(default_ops(self.type))}"
             )
+
+    def _check_server_set(
+        self,
+        declaration: Literal["server_values", "server_ops"],
+        declared: frozenset[str] | None,
+        noun: Literal["values", "operators"],
+    ) -> None:
+        if declared is None:
+            return
+        if not isinstance(self.where, Server):
+            raise FilterError(
+                f"field {self.name!r} declares {declaration} but is filtered by "
+                f"{type(self.where).__name__.lower()}: the VCO never sees its "
+                f"conditions, so the {noun} it filters would mean nothing. Declare "
+                f"{declaration} on a server field"
+            )
+        if not declared:
+            raise FilterError(
+                f"field {self.name!r} declares empty {declaration}: no condition on "
+                f"it could ever reach the VCO. Omit {declaration} to send all {noun}"
+            )
+
+    def _check_server_ops(self) -> None:
+        self._check_server_set("server_ops", self.server_ops, "operators")
+        if self.server_ops is None:
+            return
+        outside = self.server_ops - set(self.effective_ops)
+        if outside:
+            raise FilterError(
+                f"field {self.name!r} declares server_ops {listed(sorted(outside))}, "
+                f"which the field does not take: a caller could never use them. "
+                f"The field takes {listed(self.effective_ops)}"
+            )
+
+    def _check_server_values(self) -> None:
+        self._check_server_set("server_values", self.server_values, "values")
+        if self.server_values is not None and not isinstance(self.type, TextType):
+            raise FilterError(
+                f"field {self.name!r} declares server_values but is not text: the "
+                f"VCO's values are compared as text, so no condition on it would "
+                f"ever reach the VCO. Declare server_values on a text field"
+            )
+
+    def vco_refusal(self, condition: Condition) -> str | None:
+        """Why the VCO does not filter *condition*, or None when it does."""
+        if not isinstance(self.where, Server):
+            return (
+                f"{self.name!r} is filtered by {type(self.where).__name__.lower()}, "
+                f"not by the VCO"
+            )
+        if self.server_ops is not None and condition.op not in self.server_ops:
+            return (
+                f"the VCO filters {self.name!r} only with "
+                f"{listed(sorted(self.server_ops))}, never with {condition.op!r}; "
+                f"use one of those operators"
+            )
+        if self.server_values is None:
+            return None
+        value = condition.value
+        values = value if isinstance(value, list) else [value]
+        if condition.op in NULL_OPS or not all(
+            isinstance(item, str) and item in self.server_values for item in values
+        ):
+            return (
+                f"the VCO filters {self.name!r} only on "
+                f"{listed(sorted(self.server_values))}, never on another value "
+                f"or a null test"
+            )
+        return None
+
+    def vco_filters(self, condition: Condition) -> bool:
+        """Whether the VCO filters *condition*, by its field, operator and values."""
+        return self.vco_refusal(condition) is None
 
     @property
     def item_path(self) -> str:
@@ -404,6 +496,17 @@ def _group_schema(key: str, ref: str) -> JsonObject:
 
 
 @dataclass(frozen=True)
+class Widen:
+    """A VCO narrowing of rows when no top-level sent condition is on ``field``.
+
+    ``every``, conditions on ``field`` only, is sent beside such a filter to lift it.
+    """
+
+    field: str
+    every: Filter
+
+
+@dataclass(frozen=True)
 class FilterSpec[W]:
     """The filterable fields of one read method and the form the VCO takes them in."""
 
@@ -426,9 +529,13 @@ class FilterSpec[W]:
     """Builds one ``sort_by`` item of the request from a VCO sort name and direction."""
     tie_key: SortKey | None = dataclass_field(default=None, kw_only=True)
     """Sent after caller keys not naming it: the VCO pages by the sent keys alone."""
+    widen: tuple[Widen, ...] = dataclass_field(default=(), kw_only=True)
+    """Sent beside a filter with no top-level condition on their field; not reported."""
+    default_sort: tuple[SortKey, ...] = dataclass_field(default=(), kw_only=True)
+    """Sent when the caller gives no sort; every key is one the VCO sorts."""
 
     def __post_init__(self) -> None:
-        """Refuse duplicate fields, bad defaults or sorts, and a bad item type."""
+        """Refuse duplicate fields, bad defaults, widenings, sorts or item type."""
         if self.item_type is not None and _attributes(self.item_type) is None:
             raise TypeError(
                 f"item_type {self.item_type.__name__} is neither a model nor a "
@@ -441,6 +548,8 @@ class FilterSpec[W]:
                 raise FilterError(f"field {name!r} is declared twice")
         for condition in self.defaults:
             self.field(condition.field).check_op(condition.op)
+        for widen in self.widen:
+            self._check_widen(widen)
         for name in sorted(self.local_text_when):
             _ = self.field(name)
         if self.local_text_when and self.ranked:
@@ -479,6 +588,51 @@ class FilterSpec[W]:
                 f"VCO could not take it, so rows tied on the caller's keys would "
                 f"repeat or go missing across pages. Declare it with sort='server'"
             )
+        self._check_default_sort()
+
+    def _check_widen(self, widen: Widen) -> None:
+        if all(f.name != widen.field for f in self.fields):
+            raise FilterError(
+                f"widen names field {widen.field!r}, which is not declared: no "
+                f"condition could name it, so the widening would be sent beside "
+                f"every filter. Declared fields: {listed(f.name for f in self.fields)}"
+            )
+        field_ = self.field(widen.field)
+        for condition in iter_conditions(widen.every):
+            if condition.field != widen.field:
+                raise FilterError(
+                    f"the widening of {widen.field!r} tests {condition.field!r}: it "
+                    f"would narrow the rows it should lift. Test only "
+                    f"{widen.field!r} in it"
+                )
+            field_.check_op(condition.op)
+            if not field_.vco_filters(condition):
+                raise FilterError(
+                    f"the widening of {widen.field!r} holds a condition the VCO does "
+                    f"not filter: it is sent beside the filter, so pyvelo never "
+                    f"applies it and it would be misread. Declare widen on a server "
+                    f"field, with values it filters"
+                )
+
+    def _check_default_sort(self) -> None:
+        slots = self.max_sort_keys - int(
+            self.tie_key is not None
+            and all(key.field != self.tie_key.field for key in self.default_sort)
+        )
+        if len(self.default_sort) > slots:
+            raise FilterError(
+                f"default_sort has {len(self.default_sort)} keys but the VCO takes "
+                f"{slots} besides any tie key: the rest would be sorted here, which "
+                f"a read whose items pyvelo cannot test would refuse. Declare at most "
+                f"{slots}"
+            )
+        for key in self.default_sort:
+            if self.field(key.field).sort != "server":
+                raise FilterError(
+                    f"default_sort names {key.field!r}, which the VCO does not sort: "
+                    f"every read without a caller sort would be sorted here or "
+                    f"refused. Use fields declared with sort='server'"
+                )
 
     def _check_id_field(self, field_: Field, id_type: IdOf[Any]) -> None:
         where = field_.where

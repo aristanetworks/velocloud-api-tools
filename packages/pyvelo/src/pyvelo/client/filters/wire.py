@@ -288,3 +288,18 @@ EVENTS_WIRE: Final = TreeWire(
     like_wildcards=True,
     and_root=True,
 )
+
+
+ALERTS_WIRE: Final = TreeWire(
+    {
+        "==": "is",
+        "!=": "isNot",
+        "in": "in",
+        "not_in": "notIn",
+        "contains": "contains",
+        "not_contains": "notContains",
+        "is_null": "isNull",
+        "is_not_null": "isNotNull",
+    },
+    like_wildcards=True,
+)

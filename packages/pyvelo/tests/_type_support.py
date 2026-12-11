@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Protocol, cast
 
+import httpx2
 from pydantic import MISSING, BaseModel
 from pyvelo.client.operations.enterprise import EnterpriseMixin
 from pyvelo.client.operations.event import EventMixin
@@ -14,7 +15,6 @@ from pyvelo.core import PaginatedResult, PaginationMetadata
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
 
-    import httpx2
     from pyvelo.client import VcoClient
     from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.client.schemas.enterprise import (
@@ -101,6 +101,39 @@ class SegmentResolverFactory(Protocol):
 def parse_json_object(content: bytes | str) -> JsonObject:
     """Decode a JSON object at the stdlib parser's untyped boundary."""
     return cast("JsonObject", json.loads(content))
+
+
+def json_object(value: JsonValue) -> JsonObject:
+    assert isinstance(value, dict)
+    return value
+
+
+def json_list(value: JsonValue) -> list[JsonValue]:
+    assert isinstance(value, list)
+    return value
+
+
+def paged_rows_handler(
+    sent: list[JsonObject],
+    rows: Sequence[JsonObject],
+    *,
+    more: bool = False,
+    max_calls: int = 5,
+) -> Callable[[httpx2.Request], httpx2.Response]:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        body = parse_json_object(request.content)
+        assert len(sent) < max_calls
+        sent.append(json_object(body["params"]))
+        meta: JsonObject = {"more": more}
+        if more:
+            meta["nextPageLink"] = "next"
+        data: list[JsonValue] = [*rows]
+        result: JsonObject = {"data": data, "metaData": meta}
+        return httpx2.Response(
+            200, json={"jsonrpc": "2.0", "id": body["id"], "result": result}
+        )
+
+    return handler
 
 
 class MockPaginatedClient[RequestT: BaseModel, ItemT: BaseModel]:

@@ -23,6 +23,7 @@ from pyvelo.client.filters.spec import (
 )
 from pyvelo.client.filters.translate import sort_split, split
 from pyvelo.client.filters.wire import (
+    ALERTS_WIRE,
     EDGES_WIRE,
     EVENTS_WIRE,
     LINK_INSIGHTS_WIRE,
@@ -30,6 +31,7 @@ from pyvelo.client.filters.wire import (
 )
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdges
 from pyvelo.client.schemas.event import (
+    GetEnterpriseAlertsList,
     GetEnterpriseEvents,
     GetOperatorEventsList,
     GetProxyEventsList,
@@ -751,6 +753,7 @@ def test_details_server_sort_keys_are_the_vco_sort_attributes() -> None:
 WIRED_SPECS: list[tuple[str, type[BaseModel], TreeWire]] = [
     *((name, request_type, LINK_INSIGHTS_WIRE) for name, request_type in SPECS),
     ("enterprise_edges", GetEnterpriseEdges, EDGES_WIRE),
+    ("enterprise_alerts", GetEnterpriseAlertsList, ALERTS_WIRE),
     ("enterprise_events", GetEnterpriseEvents, EVENTS_WIRE),
     ("operator_events", GetOperatorEventsList, EVENTS_WIRE),
     ("proxy_events", GetProxyEventsList, EVENTS_WIRE),
@@ -818,7 +821,7 @@ def test_every_declared_server_op_has_a_wire_name(
     for field_ in spec.fields:
         if not isinstance(field_.where, Server):
             continue
-        for op in field_.effective_ops:
+        for op in field_.server_ops or field_.effective_ops:
             names = (">=", "<=") if op == "between" else (op,)
             assert all(n in wire.ops for n in names), (field_.name, op)
 

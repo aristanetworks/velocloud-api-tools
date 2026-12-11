@@ -22,6 +22,7 @@ from pyvelo.client.filters.spec import (
     Integer,
     Number,
     Text,
+    Widen,
     client,
     param,
     server,
@@ -684,6 +685,12 @@ def test_a_param_condition_refuses_a_field_the_caller_set_to_the_same_value() ->
         _ = plan.request(_ParamRequest(edge_id=[3]))
 
 
+def test_a_second_param_condition_on_an_untestable_read_keeps_the_wire_reason() -> None:
+    with pytest.raises(FilterError, match="cannot hold it together") as error:
+        _ = split(F.edge_id.in_([1]) & F.edge_id.in_([2]), _PARAM_SPEC, None)
+    assert "not by the VCO" not in str(error.value)
+
+
 class _PagedParamRequest(_ParamRequest):
     limit: int = 200
 
@@ -814,3 +821,228 @@ def test_an_id_field_refuses_a_value_that_is_not_an_integer(value: object) -> No
 def test_an_integer_field_is_an_integer_in_the_schema() -> None:
     spec = FilterSpec((Field("n", Integer, server("n")),), EDGES_WIRE)
     assert '"integer"' in json.dumps(spec.json_schema())
+
+
+class _WideItem(BaseModel):
+    kind: str
+    state: str
+    config: int | None
+    local_field: int
+    trigger_time: datetime
+
+
+def _wide_spec(
+    *,
+    widen: tuple[Widen, ...] = (),
+    default_sort: tuple[SortKey, ...] = (),
+    item_type: type[BaseModel] | None = _WideItem,
+) -> FilterSpec[ApiFilterTree]:
+    return FilterSpec(
+        fields=(
+            Field("kind", Text, server("kind"), server_values=frozenset({"a", "b"})),
+            Field("state", Text, server("state"), sort="server"),
+            Field("config", Integer, server("configId")),
+            Field("local_field", Integer, client("local_field")),
+            Field("trigger_time", Date, server("triggerTime"), sort="server"),
+        ),
+        wire=EDGES_WIRE,
+        widen=widen,
+        default_sort=default_sort,
+        max_sort_keys=2,
+        sort_item=_SortItem.of,
+        item_type=item_type,
+    )
+
+
+_EVERY_CONFIG = Widen("config", F.config.is_null() | F.config.is_not_null())
+SPEC_WITH_SERVER_VALUES = _wide_spec()
+SPEC_WITH_WIDEN = _wide_spec(widen=(_EVERY_CONFIG,))
+SPEC_WITH_DEFAULT_SORT = _wide_spec(default_sort=(S.trigger_time.desc(),))
+STATE_LEAF = {"field": "state", "operator": "is", "value": "x"}
+CONFIG_NOT_NULL_LEAF = {"field": "configId", "operator": "isNotNull"}
+EVERY_CONFIG_OR = {
+    "or": [{"field": "configId", "operator": "isNull"}, CONFIG_NOT_NULL_LEAF]
+}
+
+
+def test_a_value_outside_server_values_is_applied_here() -> None:
+    plan = split(F.kind == "custom", SPEC_WITH_SERVER_VALUES, None)
+    assert plan.server is None
+    assert plan.report.local == (F.kind == "custom",)
+    assert plan.client is not None
+    assert plan.client(_WideItem.model_construct(kind="custom"))
+
+
+def test_a_list_with_one_value_outside_server_values_is_applied_here_whole() -> None:
+    plan = split(F.kind.in_(["a", "custom"]), SPEC_WITH_SERVER_VALUES, None)
+    assert plan.server is None
+    assert plan.report.local == (F.kind.in_(["a", "custom"]),)
+
+
+def test_values_inside_server_values_are_sent() -> None:
+    plan = split(F.kind.in_(["a", "b"]), SPEC_WITH_SERVER_VALUES, None)
+    assert plan.report.sent == (F.kind.in_(["a", "b"]),)
+    assert _sent(plan) == {"field": "kind", "operator": "in", "value": ["a", "b"]}
+
+
+def test_a_null_test_on_a_server_values_field_is_applied_here() -> None:
+    plan = split(F.kind.is_null(), SPEC_WITH_SERVER_VALUES, None)
+    assert plan.server is None
+    assert plan.report.local == (F.kind.is_null(),)
+
+
+def test_an_any_with_a_value_outside_server_values_is_applied_here_whole() -> None:
+    either = (F.kind == "custom") | (F.state == "x")
+    plan = split(either, SPEC_WITH_SERVER_VALUES, None)
+    assert plan.server is None
+    assert plan.report.local == (either,)
+
+
+def test_a_value_outside_server_values_is_refused_on_untested_items() -> None:
+    with pytest.raises(FilterError, match=r"'kind'.*'a', 'b'"):
+        _ = split(F.kind == "custom", _wide_spec(item_type=None), None)
+
+
+def test_widen_is_sent_beside_a_filter_and_not_reported() -> None:
+    plan = split(F.state == "x", SPEC_WITH_WIDEN, None)
+    assert _sent(plan) == {"and": [STATE_LEAF, EVERY_CONFIG_OR]}
+    assert plan.report.sent == (F.state == "x",)
+
+
+def test_widen_is_not_sent_when_the_filter_names_its_field() -> None:
+    plan = split(F.config.is_not_null(), SPEC_WITH_WIDEN, None)
+    assert _sent(plan) == CONFIG_NOT_NULL_LEAF
+
+
+def test_widen_is_sent_when_the_field_is_named_only_inside_an_any() -> None:
+    either = F.config.is_not_null() | (F.state == "x")
+    plan = split(either, SPEC_WITH_WIDEN, None)
+    sent = _sent(plan)
+    assert isinstance(sent, dict)
+    assert sent["and"][-1] == EVERY_CONFIG_OR
+    assert len(sent["and"]) == 2
+
+
+def test_widen_is_not_sent_when_the_field_is_named_beside_an_any() -> None:
+    both = F.config.is_not_null() & ((F.state == "x") | (F.state == "y"))
+    plan = split(both, SPEC_WITH_WIDEN, None)
+    sent = _sent(plan)
+    assert isinstance(sent, dict)
+    assert EVERY_CONFIG_OR not in sent["and"]
+
+
+def test_widen_is_not_sent_without_a_server_filter() -> None:
+    assert split(None, SPEC_WITH_WIDEN, None).server is None
+    assert split(F.local_field == 1, SPEC_WITH_WIDEN, None).server is None
+
+
+def test_widen_the_wire_cannot_carry_beside_the_filter_is_refused() -> None:
+    spec = dataclasses.replace(
+        SPEC_WITH_WIDEN, wire=TreeWire(EDGES_WIRE.ops, max_depth=2)
+    )
+    with pytest.raises(FilterError, match="'config'"):
+        _ = split((F.state == "x") | (F.state == "y"), spec, None)
+
+
+def test_default_sort_is_sent_and_reported_without_a_caller_sort() -> None:
+    plan = split(None, SPEC_WITH_DEFAULT_SORT, None)
+    assert [(item.attribute, item.type_) for item in _sort_items(plan)] == [
+        ("triggerTime", "DESC")
+    ]
+    assert plan.report.sort_sent == (S.trigger_time.desc(),)
+
+
+def test_a_caller_sort_replaces_the_default_sort() -> None:
+    plan = split(None, SPEC_WITH_DEFAULT_SORT, None, sort=[S.state.asc()])
+    assert [item.attribute for item in _sort_items(plan)] == ["state"]
+    assert plan.report.sort_sent == (S.state.asc(),)
+
+
+def test_an_empty_caller_sort_takes_the_default_sort() -> None:
+    plan = split(None, SPEC_WITH_DEFAULT_SORT, None, sort=[])
+    assert plan.report.sort_sent == (S.trigger_time.desc(),)
+
+
+def _sort_items(plan: Split[ApiFilterTree]) -> list[_SortItem]:
+    return [item for item in plan.sort_by if isinstance(item, _SortItem)]
+
+
+class _NamedItem(BaseModel):
+    name: str | None
+    state: str
+
+
+def _named_spec(
+    *, item_type: type[BaseModel] | None = _NamedItem, ranked: bool = False
+) -> FilterSpec[ApiFilterTree]:
+    return FilterSpec(
+        fields=(
+            Field(
+                "name",
+                Text,
+                server("name"),
+                server_ops=frozenset({"contains", "not_contains"}),
+                negation_keeps_null=True,
+            ),
+            Field("state", Text, server("state")),
+        ),
+        wire=EDGES_WIRE,
+        item_type=item_type,
+        ranked=ranked,
+        text_equality_ignores_case=True,
+    )
+
+
+SPEC_WITH_SERVER_OPS = _named_spec()
+
+
+def test_an_operator_in_server_ops_is_sent() -> None:
+    plan = split(F.name.contains("ab"), SPEC_WITH_SERVER_OPS, None)
+    assert _sent(plan) == {"field": "name", "operator": "contains", "value": "ab"}
+    assert plan.report.sent == (F.name.contains("ab"),)
+    assert plan.client is None
+
+
+@pytest.mark.parametrize(
+    ("condition", "matches"),
+    [
+        (F.name == "ABC", True),
+        (F.name != "abc", False),
+        (F.name.in_(["x", "Abc"]), True),
+        (F.name.is_null(), False),
+        (F.name.is_not_null(), True),
+    ],
+    ids=["eq", "ne", "in", "is_null", "is_not_null"],
+)
+def test_an_operator_outside_server_ops_is_applied_here(
+    condition: Condition,
+    matches: bool,  # noqa: FBT001 (a parameter of the test)
+) -> None:
+    plan = split(condition, SPEC_WITH_SERVER_OPS, None)
+    assert plan.server is None
+    assert plan.report.local == (condition,)
+    assert plan.client is not None
+    assert plan.client(_NamedItem(name="abc", state="s")) is matches
+
+
+def test_a_null_test_outside_server_ops_matches_a_null_item() -> None:
+    plan = split(F.name.is_null(), SPEC_WITH_SERVER_OPS, None)
+    assert plan.client is not None
+    assert plan.client(_NamedItem(name=None, state="s"))
+
+
+def test_an_any_with_an_operator_outside_server_ops_is_applied_here_whole() -> None:
+    either = (F.name == "abc") | (F.state == "s")
+    plan = split(either & (F.state == "t"), SPEC_WITH_SERVER_OPS, None)
+    assert plan.report.local == (either,)
+    assert plan.report.sent == (F.state == "t",)
+
+
+def test_an_operator_outside_server_ops_is_refused_on_untested_items() -> None:
+    with pytest.raises(FilterError, match=r"'name'.*'contains', 'not_contains'"):
+        _ = split(F.name == "abc", _named_spec(item_type=None), None)
+
+
+def test_an_operator_outside_server_ops_is_refused_on_a_ranked_read() -> None:
+    with pytest.raises(FilterError, match="ranked"):
+        _ = split(F.name == "abc", _named_spec(ranked=True), None)
