@@ -883,6 +883,21 @@ def dropped_kept(
     )
 
 
+def stated_unfit(
+    obj: Object, copy: Json, stated: frozenset[str]
+) -> tuple[tuple[str, str], ...]:
+    """Each keep switch and the stated value in *copy* its switch does not use."""
+    return tuple(
+        (table.at, path)
+        for table in keep_tables(obj)
+        for path in table.clears
+        if not _unstated(path, stated)
+        and path not in chosen_keep(table, copy)
+        and not isinstance(held := wire_value(copy, path), Absent)
+        and held is not None
+    )
+
+
 def inherit_row(
     place: Place, edge: Value, profile: Value, scope: Scope
 ) -> dict[str, Json] | None:

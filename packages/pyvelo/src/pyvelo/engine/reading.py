@@ -152,6 +152,7 @@ from pyvelo.engine.records import (
     ITEM_DROPS_EDGE_VALUES,
     ITEM_MOVES_FIELDS,
     ITEM_STARTS_FROM_DEFAULT,
+    ITEM_STATED_UNFIT,
     MARKER_STATED,
     NO_ITEMS,
     NOTHING_TO_INHERIT,
@@ -2257,11 +2258,14 @@ class Reader:
         groups: list[str] = []
         if moved:
             groups.append(ITEM_MOVES_FIELDS.format(fields=", ".join(moved)))
+        unfit = layers.stated_unfit(obj, value, stated)
         if dropped:
-            groups.append(_drops_text(dropped, value))
+            groups.append(_switch_text(ITEM_DROPS_EDGE_VALUES, dropped, value))
+        if unfit:
+            groups.append(_switch_text(ITEM_STATED_UNFIT, unfit, value))
         if groups:
             why = ITEM_STARTS_FROM_DEFAULT.format(groups=", and ".join(groups))
-            names = (*moved, *(path for _, path in dropped))
+            names = (*moved, *(path for _, path in (*dropped, *unfit)))
             self.notes.append(Note(here.path, "default_replaces_profile", names, why))
 
     def built(
@@ -3736,10 +3740,10 @@ def _stated_leaves(stmt: Statement, prefix: str = "") -> frozenset[str]:
             return frozenset({prefix.removesuffix(".")}) if prefix else frozenset()
 
 
-def _drops_text(dropped: tuple[tuple[str, str], ...], copy: Json) -> str:
-    switches = tuple(dict.fromkeys(at for at, _ in dropped))
-    return ITEM_DROPS_EDGE_VALUES.format(
-        values=", ".join(path for _, path in dropped),
+def _switch_text(text: str, found: tuple[tuple[str, str], ...], copy: Json) -> str:
+    switches = tuple(dict.fromkeys(at for at, _ in found))
+    return text.format(
+        values=", ".join(path for _, path in found),
         fits=", ".join(
             f"{at} {_shown(layers.wire_value(copy, at))}" for at in switches
         ),

@@ -996,3 +996,25 @@ def test_a_take_over_warning_without_a_profile_names_only_the_dropped_values() -
         "be dropped"
     )
     assert "stop running" not in note.why
+
+
+def test_a_take_over_names_a_stated_address_its_addressing_type_does_not_use() -> None:
+    row, reading = _taken_routed(
+        {"trusted": True, "addressing": {"cidrIp": "198.51.100.9"}}
+    )
+    addressing = cast("Row", row["addressing"])
+    assert (addressing["type"], addressing["cidrIp"]) == ("DHCP", "198.51.100.9")
+    note = _taken_note(reading)
+    assert "addressing.cidrIp" in note.names
+    dropped, stated = note.why.split("the stated values ")
+    assert "addressing.cidrIp" not in dropped
+    assert stated.startswith("addressing.cidrIp do not fit addressing.type DHCP")
+    assert "state the addressing.type" in stated
+
+
+def test_a_take_over_stating_an_address_under_its_running_type_names_none() -> None:
+    row, reading = _taken_routed(
+        {"addressing": {"type": "STATIC", "cidrIp": "198.51.100.9"}}
+    )
+    assert cast("Row", row["addressing"])["cidrIp"] == "198.51.100.9"
+    assert "the stated values" not in _taken_note(reading).why

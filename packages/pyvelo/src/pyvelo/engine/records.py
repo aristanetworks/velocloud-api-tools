@@ -157,6 +157,10 @@ ITEM_DROPS_EDGE_VALUES = (
     "the edge's own values {values} do not fit {fits} and would silently be "
     "dropped (to keep them, state the {switches} the edge runs, with those values)"
 )
+ITEM_STATED_UNFIT = (
+    "the stated values {values} do not fit {fits}, so the item would silently not "
+    "run them (to run them, state the {switches} they need with them)"
+)
 
 
 type ReadingNote = Literal[
