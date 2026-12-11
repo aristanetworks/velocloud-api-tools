@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Protocol, cast
 
 from pydantic import MISSING, BaseModel
 from pyvelo.client.operations.enterprise import EnterpriseMixin
+from pyvelo.client.operations.event import EventMixin
 from pyvelo.client.paged import Paged
 from pyvelo.core import PaginatedResult, PaginationMetadata
 
@@ -20,6 +21,10 @@ if TYPE_CHECKING:
         EnterpriseEdgeLink,
         GetEnterpriseEdges,
         GetEnterpriseEdgesItem,
+    )
+    from pyvelo.client.schemas.event import (
+        GetEnterpriseEvents,
+        GetEnterpriseEventsItem,
     )
     from pyvelo.core import PaginatedVcoModel
     from pyvelo.core.filters import Filter, Sort
@@ -104,8 +109,18 @@ class MockPaginatedClient[RequestT: BaseModel, ItemT: BaseModel]:
             cast("PaginatedVcoModel", request),
         )
 
-    def get_enterprise_events(self, request: RequestT) -> Paged[ItemT]:
-        return self._paged("event/getEnterpriseEventsList", request)
+    def get_enterprise_events(
+        self,
+        request: GetEnterpriseEvents,
+        *,
+        filters: Filter | None = None,
+        sort: Sort | None = None,
+    ) -> Paged[GetEnterpriseEventsItem]:
+        read = cast(
+            "Callable[..., Paged[GetEnterpriseEventsItem]]",
+            vars(EventMixin)["get_enterprise_events"],
+        )
+        return read(self, request, filters=filters, sort=sort)
 
     def paged(
         self, method: str, request: PaginatedVcoModel, _item_type: type[ItemT]

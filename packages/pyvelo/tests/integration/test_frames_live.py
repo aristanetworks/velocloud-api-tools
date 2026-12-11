@@ -725,7 +725,7 @@ class TestCollectEvents:
     ) -> None:
         frame = await reader.collect_events(
             interval=interval,
-            event_types=[EventType.EDGE_UP, EventType.EDGE_DOWN],
+            filters=F.event.in_([EventType.EDGE_UP, EventType.EDGE_DOWN]),
             max_items=50,
         )
         assert isinstance(frame, Frame)
@@ -735,7 +735,7 @@ class TestCollectEvents:
     ) -> None:
         frame = await reader.collect_events(
             interval=interval,
-            severity=[EventSeverity.ALERT, EventSeverity.CRITICAL],
+            filters=F.severity.in_([EventSeverity.ALERT, EventSeverity.CRITICAL]),
             max_items=50,
         )
         assert isinstance(frame, Frame)
