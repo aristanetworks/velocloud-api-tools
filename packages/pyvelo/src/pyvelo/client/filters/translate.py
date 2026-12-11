@@ -16,6 +16,12 @@ unless the spec sets ``text_equality_ignores_case``, which also makes text sort 
 ignore case. Under ``negation_keeps_null`` the negations keep items whose value is null.
 A field's ``negation_keeps_null`` overrides the spec's; a ``missing_is_null`` field's
 missing value is tested as null.
+
+| declaration | effect on the split |
+| --- | --- |
+| ``server_values`` | another value, or a null test, makes a client part |
+| ``widen`` | ``every`` joins a server part naming no ``field``; not ``sent`` |
+| ``default_sort`` | taken for a ``None`` or empty sort; in ``sort_sent`` |
 """
 
 import operator
@@ -195,9 +201,7 @@ def _with_defaults(filter: Filter | None, spec: FilterSpec[Any]) -> list[Filter]
 
 
 def _all_server(node: Filter, spec: FilterSpec[Any]) -> bool:
-    return all(
-        isinstance(spec.field(c.field).where, Server) for c in iter_conditions(node)
-    )
+    return all(spec.field(c.field).vco_filters(c) for c in iter_conditions(node))
 
 
 def _resolve(
@@ -318,6 +322,14 @@ def _server_names(spec: FilterSpec[Any]) -> list[str]:
 
 
 def _wire_reason(node: Filter, spec: FilterSpec[Any]) -> str | None:
+    for condition in iter_conditions(node):
+        field_ = spec.field(condition.field)
+        if field_.server_values is not None and not field_.vco_filters(condition):
+            return (
+                f"the VCO filters {field_.name!r} only on "
+                f"{listed(sorted(field_.server_values))}, never on another value "
+                f"or a null test"
+            )
     try:
         _ = spec.wire.encode(All(all=[node]))
     except FilterError as error:
@@ -370,6 +382,25 @@ def _refuse_untestable(
         )
 
 
+def _widened(server: list[Filter], spec: FilterSpec[Any]) -> list[Filter]:
+    if not server:
+        return server
+    named = {c.field for node in server for c in iter_conditions(node)}
+    widened = [*server]
+    for widen in spec.widen:
+        if widen.field in named:
+            continue
+        widened.append(widen.every)
+        if not spec.wire.carries(All(all=widened)):
+            raise FilterError(
+                f"the VCO's filter cannot hold this filter beside the widening of "
+                f"{widen.field!r}, which reads past rows the VCO drops when a filter "
+                f"names no {widen.field!r}: sent without it, those rows would be "
+                f"silently missing. Use fewer nested groups, or name {widen.field!r}"
+            )
+    return widened
+
+
 def _keys(n: int) -> str:
     return f"{n} key" if n == 1 else f"{n} keys"
 
@@ -391,6 +422,7 @@ def split[W](
     When *filter* or *sort* names a ``local_text_when`` field, text conditions go to
     pyvelo, an ``Any_`` holding one whole.
     """
+    sort = sort or list(spec.default_sort)
     children = _with_defaults(filter, spec)
     for child in children:
         for condition in iter_conditions(child):
@@ -414,9 +446,10 @@ def split[W](
     params = {
         name: _values(condition, spec, ids) for name, condition in parts.params.items()
     }
+    sent_server = _widened(parts.server, spec)
     server = (
-        spec.wire.encode(All(all=[_to_vco(node, spec, ids) for node in parts.server]))
-        if parts.server
+        spec.wire.encode(All(all=[_to_vco(node, spec, ids) for node in sent_server]))
+        if sent_server
         else None
     )
     predicate = _compile(All(all=parts.local), spec, ids) if parts.local else None
@@ -679,8 +712,11 @@ class SortSplit(NamedTuple):
 
 
 def sort_split(sort: Sort | None, spec: FilterSpec[Any]) -> SortSplit:
-    """Split *sort* into VCO keys (a tie key takes the last slot) and a client key."""
-    keys = [(key, _sortable(key, spec)) for key in sort or ()]
+    """Split *sort*, else the default sort, into VCO keys and a client key.
+
+    A tie key takes the last slot of the VCO keys.
+    """
+    keys = [(key, _sortable(key, spec)) for key in sort or spec.default_sort]
     wire: list[tuple[str, SortDir]] = []
     for key, field_ in keys:
         if len(wire) == spec.max_sort_keys or field_.sort != "server":

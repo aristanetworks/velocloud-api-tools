@@ -15,13 +15,14 @@ from pyvelo.client.filters.spec import (
     Number,
     Text,
     ValueType,
+    Widen,
     client,
     param,
     server,
 )
-from pyvelo.client.filters.wire import EDGES_WIRE
+from pyvelo.client.filters.wire import EDGES_WIRE, CheckedSortItem
 from pyvelo.client.schemas.enterprise import EnterpriseEdgeLink
-from pyvelo.core.filters import Condition, Filter, Op
+from pyvelo.core.filters import Condition, F, Filter, Op, S, SortKey
 
 
 class Color(StrEnum):
@@ -406,3 +407,71 @@ def test_item_path_past_unwalkable_attribute_is_refused() -> None:
 def test_plain_tuple_item_type_is_refused() -> None:
     with pytest.raises(TypeError):
         _ = FilterSpec((Field("x", Text, client("a")),), EDGES_WIRE, item_type=tuple)
+
+
+def _kind_spec(
+    *,
+    widen: tuple[Widen, ...] = (),
+    default_sort: tuple[SortKey, ...] = (),
+    max_sort_keys: int = 1,
+) -> FilterSpec[object]:
+    return FilterSpec(
+        fields=(
+            Field("kind", Text, server("kind"), server_values=frozenset({"a"})),
+            Field("config", Number, server("configId"), sort="server"),
+            Field("count", Number, client("count"), sort="client"),
+            Field("when", Date, server("when"), sort="server"),
+        ),
+        wire=_Wire(),
+        widen=widen,
+        default_sort=default_sort,
+        max_sort_keys=max_sort_keys,
+        sort_item=CheckedSortItem.of,
+    )
+
+
+def test_server_values_on_a_client_field_is_refused() -> None:
+    with pytest.raises(FilterError, match="server_values"):
+        Field("kind", Text, client("kind"), server_values=frozenset({"a"}))
+
+
+def test_empty_server_values_is_refused() -> None:
+    with pytest.raises(FilterError, match="server_values"):
+        Field("kind", Text, server("kind"), server_values=frozenset())
+
+
+def test_widen_on_an_undeclared_field_is_refused() -> None:
+    with pytest.raises(FilterError, match="'missing'"):
+        _kind_spec(widen=(Widen("missing", F.missing.is_null()),))
+
+
+def test_widen_with_a_condition_on_another_field_is_refused() -> None:
+    every = F.config.is_null() | F.count.is_not_null()
+    with pytest.raises(FilterError, match="'count'"):
+        _kind_spec(widen=(Widen("config", every),))
+
+
+def test_widen_with_an_operator_the_field_does_not_take_is_refused() -> None:
+    with pytest.raises(FilterError, match="'contains'"):
+        _kind_spec(widen=(Widen("config", F.config.contains("x")),))
+
+
+def test_widen_on_a_field_the_vco_does_not_filter_is_refused() -> None:
+    with pytest.raises(FilterError, match="widen"):
+        _kind_spec(widen=(Widen("count", F.count.is_null()),))
+
+
+def test_widen_with_a_value_outside_server_values_is_refused() -> None:
+    with pytest.raises(FilterError, match="widen"):
+        _kind_spec(widen=(Widen("kind", F.kind.in_(["a", "b"])),))
+
+
+def test_a_default_sort_on_a_field_the_vco_cannot_sort_is_refused() -> None:
+    with pytest.raises(FilterError, match="default_sort"):
+        _kind_spec(default_sort=(S.count.asc(),))
+
+
+def test_a_default_sort_longer_than_the_vco_takes_is_refused() -> None:
+    _kind_spec(default_sort=(S.when.desc(), S.config.asc()), max_sort_keys=2)
+    with pytest.raises(FilterError, match="default_sort"):
+        _kind_spec(default_sort=(S.when.desc(), S.config.asc()))
