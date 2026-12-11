@@ -102,6 +102,11 @@ PROFILE_NEEDED_TO_OVERRIDE = (
     "would start from defaults and drop what the Edge runs; give the profile to "
     "make the change"
 )
+EXPORT_NEEDS_PROFILE = (
+    "an edge export without its profile cannot tell which of an inheriting item's "
+    "values are the edge's own, so reading it back could silently write values the "
+    "edge does not run; export the edge with its profile"
+)
 NOTHING_TO_INHERIT = (
     "the profile holds no such item, so an edge copy with its override off would "
     "inherit nothing and silently drop what the Edge runs here; delete the item to "
