@@ -139,10 +139,12 @@ def test_a_localize_base_holds_no_server_owned_key(
         assert same_json(strip_owned(place, base, scope), base)
 
 
-def test_a_localize_base_leaves_out_the_profile_s_rule_ids() -> None:
+def test_a_localize_base_of_a_default_copied_section_is_its_default() -> None:
     place = field_place(root_place(FIREWALL), FIREWALL.field("services"))
     profile: Json = {"ssh": {"enabled": True, "ruleLogicalId": "x"}}
-    assert localize_base(place, ABSENT, profile, EDGE_FW) == {"ssh": {"enabled": True}}
+    base = localize_base(place, ABSENT, profile, EDGE_FW)
+    assert is_dict(base)
+    assert base["ssh"] == {"enabled": False, "allowSelectedIp": []}
     assert profile == {"ssh": {"enabled": True, "ruleLogicalId": "x"}}
 
 

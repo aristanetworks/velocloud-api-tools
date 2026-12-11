@@ -25,7 +25,7 @@ from pyvelo.engine.parsed import Parsed
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.reading import read_parsed
-from pyvelo.engine.records import DocumentRule
+from pyvelo.engine.records import DEFAULT_REPLACES_PROFILE, DocumentRule
 from pyvelo.engine.schema import Object, schema_of
 from pyvelo.engine.secrets import MASK
 
@@ -38,6 +38,7 @@ from .document_support import (
     QOS,
     RULES,
     built_rule,
+    firewall_default,
     qos,
 )
 from .laws import judged
@@ -47,6 +48,15 @@ from .test_document_laws import Case, cases_with_patch
 SYSLOG = FIREWALL.field("syslog_forwarding").wire
 SERVICES = FIREWALL.field("services").wire
 ENABLED = FIREWALL.field("stateful_firewall_enabled").wire
+SERVICES_DEFAULT: dict[str, Json] = firewall_default(SERVICES)
+SSH_FROM_DEFAULT: tuple[Note, ...] = (
+    Note(
+        Path((FieldStep(SERVICES),)),
+        "default_replaces_profile",
+        ("ssh.enabled",),
+        DEFAULT_REPLACES_PROFILE,
+    ),
+)
 
 
 class _Wired(VcoModel):
@@ -79,12 +89,6 @@ def _wires(*wires: str) -> tuple[Path, ...]:
     return tuple(_at(FieldStep(wire)) for wire in wires)
 
 
-TIMEOUTS: Json = {
-    "establishedTcpFlowTimeout": 7440,
-    "nonEstablishedTcpFlowTimeout": 240,
-    "udpFlowTimeout": 300,
-    "otherFlowTimeout": 60,
-}
 GLOBAL = (FieldStep("segments"), ItemStep("Global Segment"))
 RULES_AT = (*GLOBAL, FieldStep("rules"))
 PORT_STORED: Json = {"port": {"kind": "r", "shared": 5, "passWord": "x"}}
@@ -121,14 +125,21 @@ SAMPLES: list[tuple[Object, Context, Json, Json, Reading]] = [
         {},
         Reading({}),
     ),
-    (FIREWALL, Context(EDGE_FW, profile=PROFILE), {SERVICES: {}}, {}, Reading({})),
+    (
+        FIREWALL,
+        Context(EDGE_FW, profile=PROFILE),
+        {SERVICES: {}},
+        {},
+        Reading({SERVICES: SERVICES_DEFAULT}, notes=SSH_FROM_DEFAULT),
+    ),
     (
         FIREWALL,
         Context(EDGE_FW, profile=PROFILE),
         {SERVICES: {"loggingEnabled": True}},
         {},
         Reading(
-            {SERVICES: {"ssh": {"enabled": True}, "loggingEnabled": True}},
+            {SERVICES: {**SERVICES_DEFAULT, "loggingEnabled": True}},
+            notes=SSH_FROM_DEFAULT,
         ),
     ),
     (
@@ -136,13 +147,7 @@ SAMPLES: list[tuple[Object, Context, Json, Json, Reading]] = [
         Context(EDGE_FW, profile={ENABLED: False}),
         {ENABLED: True},
         {},
-        Reading(
-            {
-                ENABLED: True,
-                "statefulFirewallSettings": TIMEOUTS,
-                "statefulFirewallSettingsV6": TIMEOUTS,
-            },
-        ),
+        Reading({ENABLED: True}),
     ),
     (
         FIREWALL,

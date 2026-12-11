@@ -153,7 +153,7 @@ COMPOSE_SAMPLES: tuple[_Sample, ...] = (
         FIREWALL,
         {ATP: True, FEATURES: {"idpsEnabled": True}},
         {ATP: None},
-        {ATP: None, FEATURES: None},
+        {ATP: None, FEATURES: {"idpsEnabled": True}},
     ),
     (
         FIREWALL,
@@ -247,7 +247,7 @@ COMPOSE_SAMPLES: tuple[_Sample, ...] = (
         FIREWALL,
         {ATP: None},
         {FEATURES: {"idpsEnabled": True}},
-        _refused(_at(FieldStep("securityFeatures")), ""),
+        {ATP: None, FEATURES: {"idpsEnabled": True}},
     ),
     (
         FIREWALL,

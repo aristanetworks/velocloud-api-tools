@@ -15,7 +15,6 @@ from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 FW: Final = schema_of(MODULE_ROOTS["firewall"])
 PROFILE: Final = Scope("profile", "firewall")
 EDGE: Final = Scope("edge", "firewall")
-ANCHORED: Final = "networkProtectionSettingsV6"
 CHILDREN: Final = [
     *(
         (settings, attacks)
@@ -71,17 +70,12 @@ def test_a_profile_missing_a_child_the_template_holds_is_repaired_to_hold_it(
 def test_an_edge_copy_missing_a_child_is_repaired_and_an_inheriting_one_is_not(
     holder: str, child: str
 ) -> None:
-    anchor = "networkProtectionSettings"
-    group: dict[str, Json] = {anchor: _template(anchor)} if holder == ANCHORED else {}
-    stored = {**group, **_missing(holder, child)}
+    stored = _missing(holder, child)
     repaired = _repaired(stored, EDGE)
     fixed = cast("dict[str, dict[str, Json]]", repaired)
     assert fixed[holder][child] == _template(holder)[child]
     assert _found(repaired, EDGE) == []
-    inheriting: dict[str, Json] = (
-        {**stored, anchor: None} if holder == ANCHORED else {holder: None}
-    )
-    assert _found(inheriting, EDGE) == []
+    assert _found({holder: None}, EDGE) == []
 
 
 def test_a_left_out_child_reads_as_the_templates_value() -> None:

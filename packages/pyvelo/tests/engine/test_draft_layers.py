@@ -234,60 +234,54 @@ def test_a_none_on_an_inheriting_place_is_no_edit() -> None:
     reads_back(d, EDGE_FW, FirewallData[Edge], raw, profile)
 
 
-def test_a_group_member_set_local_makes_the_group_local() -> None:
+def test_a_firewall_key_set_local_makes_only_that_key_local() -> None:
     raw, profile = firewall(), firewall(atp_enabled=True)
-    security = default_of(
-        schema_of(FirewallData[Edge]).field("security_features"),
-        Scope("profile", "firewall"),
-    )
     with fw_edge(raw, profile) as (fw, d):
         fw.atp_enabled.set_local(False)
-        assert fw.security_features.is_local
-    assert by_path(d.edits()[EDGE_FW]) == {
-        ATP: Set(ATP, ABSENT, after=False),
-        SECURITY: Set(SECURITY, ABSENT, after=security),
-    }
-    assert set(d.pins()[EDGE_FW]) == {ATP, SECURITY}
+        assert not fw.security_features.is_local
+    assert d.edits() == {EDGE_FW: (Set(ATP, ABSENT, after=False),)}
+    assert set(d.pins()[EDGE_FW]) == {ATP}
     reads_back(d, EDGE_FW, FirewallData[Edge], raw, profile)
 
 
-def test_a_group_member_whose_profile_holds_null_copies_the_profile_default() -> None:
+def test_a_firewall_key_set_local_to_the_profile_value_stores_it() -> None:
+    raw, profile = firewall(), firewall(atp_enabled=True)
+    with fw_edge(raw, profile) as (fw, d):
+        fw.atp_enabled.set_local(True)
+        assert fw.atp_enabled.is_local
+        assert not fw.security_features.is_local
+    assert d.edits() == {EDGE_FW: (Set(ATP, ABSENT, after=True),)}
+    assert d.as_document(EDGE_FW) == {"atp_enabled": {"_pin": True}}
+    reads_back(d, EDGE_FW, FirewallData[Edge], raw, profile)
+
+
+def test_a_firewall_key_set_local_leaves_a_null_sibling_inherited() -> None:
     raw = firewall()
     profile = firewall(atp_enabled=True, securityFeatures=None)
-    security = default_of(
-        schema_of(FirewallData[Edge]).field("security_features"),
-        Scope("profile", "firewall"),
-    )
     with fw_edge(raw, profile) as (fw, d):
         fw.atp_enabled.set_local(False)
-    assert by_path(d.edits()[EDGE_FW]) == {
-        ATP: Set(ATP, ABSENT, after=False),
-        SECURITY: Set(SECURITY, ABSENT, after=security),
-    }
+    assert d.edits() == {EDGE_FW: (Set(ATP, ABSENT, after=False),)}
     reads_back(d, EDGE_FW, FirewallData[Edge], raw, profile)
 
 
-def test_a_group_member_given_a_plain_value_makes_the_group_local_unpinned() -> None:
+def test_a_firewall_key_given_a_plain_value_is_local_unpinned() -> None:
     raw, profile = firewall(), firewall(atp_enabled=False)
     with fw_edge(raw, profile) as (fw, d):
         fw.atp_enabled = True
-        assert fw.security_features.is_local
-    assert {e.path for e in d.edits()[EDGE_FW]} == {ATP, SECURITY}
+        assert not fw.security_features.is_local
+    assert {e.path for e in d.edits()[EDGE_FW]} == {ATP}
     assert d.pins() == {}
     reads_back(d, EDGE_FW, FirewallData[Edge], raw, profile)
 
 
-def test_a_group_member_inherit_inherits_the_group() -> None:
+def test_a_firewall_key_inherit_inherits_that_key_alone() -> None:
     security: Json = {"idpsEnabled": True}
     raw = firewall(atp_enabled=True, securityFeatures=security)
     profile = firewall(atp_enabled=False)
     with fw_edge(raw, profile) as (fw, d):
         fw.security_features.inherit()
-        assert not fw.atp_enabled.is_local
-    assert by_path(d.edits()[EDGE_FW]) == {
-        ATP: Set(ATP, before=True, after=ABSENT),
-        SECURITY: Set(SECURITY, security, after=ABSENT),
-    }
+        assert fw.atp_enabled.is_local
+    assert d.edits() == {EDGE_FW: (Set(SECURITY, security, after=ABSENT),)}
     reads_back(d, EDGE_FW, FirewallData[Edge], raw, profile)
 
 

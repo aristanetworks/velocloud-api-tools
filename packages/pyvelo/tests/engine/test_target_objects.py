@@ -34,7 +34,15 @@ from pyvelo.engine.schema import MODULE_ROOTS, Field, Object, Scalar, schema_of
 from pyvelo.engine.secrets import MASK, is_secret
 from pyvelo.engine.stated import stated
 
-from .document_support import EDGE_FW, FIREWALL, PROFILE_FW, PROFILE_QOS, QOS, qos
+from .document_support import (
+    EDGE_FW,
+    FIREWALL,
+    PROFILE_FW,
+    PROFILE_QOS,
+    QOS,
+    firewall_default,
+    qos,
+)
 from .schema_support import reachable_classes
 
 UNSCOPED = Scope()
@@ -124,6 +132,7 @@ def _secret_holder() -> tuple[Object, Field]:
 
 SYSLOG = wire(FIREWALL, "syslog_forwarding")
 SERVICES = wire(FIREWALL, "services")
+SERVICES_DEFAULT: dict[str, Json] = firewall_default(SERVICES)
 
 
 def test_an_empty_document_changes_nothing() -> None:
@@ -184,11 +193,9 @@ def test_null_on_a_local_field_inherits() -> None:
     assert result == {}
 
 
-def test_the_profile_value_stays_inherited() -> None:
-    stored: Json = {}
-    reading = read(FIREWALL, {SYSLOG: True}, stored, ctx=edge({SYSLOG: True}))
-    assert plan_edits(FIREWALL, stored, reading, EDGE_FW) == ()
-    assert reading.value is stored
+def test_the_profile_value_stated_is_the_edges_own() -> None:
+    reading = read(FIREWALL, {SYSLOG: True}, {}, ctx=edge({SYSLOG: True}))
+    assert reading.value == {SYSLOG: True}
 
 
 def test_a_different_value_makes_it_local() -> None:
@@ -207,12 +214,13 @@ def test_pin_on_an_edge_makes_it_local() -> None:
     assert reading.pins == (at(SYSLOG),)
 
 
-def test_an_empty_object_stays_inherited() -> None:
-    stored: Json = {}
-    assert target(FIREWALL, {SERVICES: {}}, stored, ctx=edge({})) is stored
+def test_an_empty_object_is_the_edges_own_at_its_default() -> None:
+    assert target(FIREWALL, {SERVICES: {}}, {}, ctx=edge({})) == {
+        SERVICES: SERVICES_DEFAULT
+    }
 
 
-def test_an_object_on_an_inherited_field_merges_into_the_profile_s() -> None:
+def test_an_object_on_an_inherited_field_merges_into_its_default() -> None:
     profile: Json = {SERVICES: {"ssh": {"enabled": True, "allowSelectedIp": []}}}
     result = target(
         FIREWALL, {SERVICES: {"loggingEnabled": True}}, {}, ctx=edge(profile)
@@ -220,8 +228,7 @@ def test_an_object_on_an_inherited_field_merges_into_the_profile_s() -> None:
     assert is_dict(result)
     services = result[SERVICES]
     assert is_dict(services)
-    assert services["loggingEnabled"] is True
-    assert services["ssh"] == {"enabled": True, "allowSelectedIp": []}
+    assert services == {**SERVICES_DEFAULT, "loggingEnabled": True}
 
 
 def test_null_where_the_field_has_a_default_is_refused() -> None:
@@ -397,30 +404,31 @@ def _stateful() -> tuple[str, str, str]:
     )
 
 
-def test_a_value_on_a_group_member_localizes_the_group() -> None:
+def test_a_firewall_root_value_is_taken_over_alone() -> None:
     enabled, settings, settings_v6 = _stateful()
     timeouts: Json = {"udpFlowTimeout": 300}
     profile: Json = {enabled: False, settings: timeouts, settings_v6: timeouts}
     reading = read(FIREWALL, {enabled: True}, {}, ctx=edge(profile))
-    assert reading.value == {enabled: True, settings: timeouts, settings_v6: timeouts}
+    assert reading.value == {enabled: True}
     found = stated(FIREWALL, {enabled: True}, {}, EDGE_FW)
-    assert all(found.states(at(w)) for w in (enabled, settings, settings_v6))
+    assert found.states(at(enabled))
+    assert not any(found.states(at(w)) for w in (settings, settings_v6))
 
 
-def test_the_profile_s_values_keep_a_group_inherited() -> None:
+def test_a_firewall_root_value_at_the_profiles_is_taken_over() -> None:
     enabled, settings, settings_v6 = _stateful()
     profile: Json = {enabled: True, settings: {}, settings_v6: {}}
-    stored: Json = {}
-    assert target(FIREWALL, {enabled: True}, stored, ctx=edge(profile)) is stored
+    assert target(FIREWALL, {enabled: True}, {}, ctx=edge(profile)) == {enabled: True}
 
 
-def test_null_on_a_group_member_inherits_the_group() -> None:
+def test_null_on_one_firewall_key_inherits_that_key_alone() -> None:
     enabled, settings, settings_v6 = _stateful()
     stored: Json = {enabled: True, settings: {}, settings_v6: {}}
     reading = read(FIREWALL, {settings_v6: None}, stored, ctx=edge({}))
-    assert reading.value == {}
+    assert reading.value == {enabled: True, settings: {}}
     found = stated(FIREWALL, {settings_v6: None}, stored, EDGE_FW)
-    assert all(found.states(at(w)) for w in (enabled, settings, settings_v6))
+    assert found.states(at(settings_v6))
+    assert not any(found.states(at(w)) for w in (enabled, settings))
 
 
 def test_an_unconverted_field_reads_as_a_plain_field_on_both_layers() -> None:
@@ -521,7 +529,7 @@ def test_an_exact_object_equal_to_the_stored_one_plans_nothing() -> None:
 @pytest.mark.parametrize(
     "stored", [{}, {"services": {"ssh": {"enabled": False}, "loggingEnabled": True}}]
 )
-def test_an_exact_object_on_an_inheritable_edge_field_inherits_then_reads_its_body(
+def test_an_exact_object_on_an_inheritable_edge_field_reads_its_body_over_the_default(
     stored: Json,
 ) -> None:
     profile: Json = {"services": {"loggingEnabled": True, "ssh": {"enabled": True}}}
@@ -529,7 +537,7 @@ def test_an_exact_object_on_an_inheritable_edge_field_inherits_then_reads_its_bo
     ctx = Context(EDGE_FW, profile=profile)
     found = read_document(FIREWALL, doc, stored, ctx=ctx).value
     assert is_dict(found)
-    assert found["services"] == {"loggingEnabled": False, "ssh": {"enabled": True}}
+    assert found["services"] == {**SERVICES_DEFAULT, "loggingEnabled": False}
 
 
 _BGP_SEGMENT: Json = {
@@ -577,11 +585,11 @@ def test_an_exact_object_replaces_the_item_it_names_and_removes_the_others() -> 
     assert found.value == _bgp([{"name": "f1", "id": "id-1"}], override=True)
 
 
-def test_an_empty_exact_object_on_an_inheritable_edge_field_inherits() -> None:
-    profile: Json = {"services": {"loggingEnabled": True}}
-    stored: Json = {"services": {"loggingEnabled": False}}
+def test_an_empty_exact_object_on_an_inheritable_edge_field_is_its_default() -> None:
+    profile: Json = {"services": {"loggingEnabled": False}}
+    stored: Json = {"services": {"loggingEnabled": True}}
     doc: Json = {"services": {"_exact": {}}}
     ctx = Context(EDGE_FW, profile=profile)
     found = read_document(FIREWALL, doc, stored, ctx=ctx).value
     assert is_dict(found)
-    assert "services" not in found
+    assert found["services"] == SERVICES_DEFAULT

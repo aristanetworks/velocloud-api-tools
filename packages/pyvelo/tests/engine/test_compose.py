@@ -22,7 +22,6 @@ from pyvelo.engine.document import (
     Reading,
     document,
     nest,
-    plan_edits,
     read_document,
     target,
 )
@@ -32,7 +31,7 @@ from pyvelo.engine.pairing import key_of
 from pyvelo.engine.paths import FieldStep, ItemStep, Path, render
 from pyvelo.engine.places import Layer, Place, Scope, field_place, root_place
 from pyvelo.engine.reading import NO_CONTEXT
-from pyvelo.engine.records import PROFILE_NEEDED_TO_OVERRIDE, Levels
+from pyvelo.engine.records import Levels
 from pyvelo.engine.schema import (
     MODULE_ROOTS,
     Object,
@@ -57,6 +56,7 @@ from .document_support import (
     PROFILE_QOS,
     QOS,
     RULES,
+    firewall_default,
     qos,
     rules_of,
 )
@@ -110,6 +110,7 @@ SERVICES = FIREWALL.field("services").wire
 SYSLOG = FIREWALL.field("syslog_forwarding").wire
 ATP = FIREWALL.field("atp_enabled").wire
 FEATURES = FIREWALL.field("security_features").wire
+SERVICES_DEFAULT: dict[str, Json] = firewall_default(SERVICES)
 
 
 def _rule_at(name: str) -> Path:
@@ -232,18 +233,15 @@ def test_an_add_after_a_reorder_composes_to_an_add_placed_last() -> None:
     )
 
 
-def test_an_object_after_a_null_with_no_profile_refuses_as_in_turn() -> None:
-    later: Json = {"loggingEnabled": True}
+def test_an_object_after_a_null_with_no_profile_reads_as_in_turn() -> None:
+    later: dict[str, Json] = {"loggingEnabled": True}
     held: Json = {SERVICES: {"loggingEnabled": False, "ssh": {"enabled": True}}}
     ctx = Context(EDGE_FW)
     between = target(FIREWALL, {SERVICES: None}, held, ctx=ctx)
-    with pytest.raises(DocumentError) as in_turn:
-        _ = target(FIREWALL, {SERVICES: later}, between, ctx=ctx)
-    with pytest.raises(DocumentError) as composed:
-        _ = composed_held(FIREWALL, {SERVICES: None}, {SERVICES: later}, ctx=ctx)
-    assert in_turn.value.rule == "profile_needed"
-    assert composed.value.rule == "compose"
-    assert composed.value.data["why"] == PROFILE_NEEDED_TO_OVERRIDE
+    in_turn = target(FIREWALL, {SERVICES: later}, between, ctx=ctx)
+    composed = composed_held(FIREWALL, {SERVICES: None}, {SERVICES: later}, ctx=ctx)
+    found = target(FIREWALL, composed, held, ctx=ctx)
+    assert found == in_turn == {SERVICES: {**SERVICES_DEFAULT, **later}}
 
 
 def test_an_object_after_a_null_composes_to_the_exact_object() -> None:
@@ -491,14 +489,14 @@ def test_a_pin_beside_other_keys_is_refused_as_the_reader_refuses_it() -> None:
 
 
 @pytest.mark.parametrize("stored", [{}, {SYSLOG: None}, {SYSLOG: False}])
-def test_levels_that_disagree_on_an_inheritable_field_compose_to_the_site_value(
+def test_levels_that_disagree_on_an_inheritable_field_compose_to_the_later_value(
     stored: Json,
 ) -> None:
     composed = composed_held(FIREWALL, {SYSLOG: True}, {SYSLOG: False})
     assert composed == {SYSLOG: False}
     ctx = Context(EDGE_FW, profile={SYSLOG: False})
     reading = read_document(FIREWALL, composed, stored, ctx=ctx)
-    assert plan_edits(FIREWALL, stored, reading, EDGE_FW) == ()
+    assert reading.value == {SYSLOG: False}
 
 
 def test_a_changed_value_inside_an_inheritable_field_is_the_later_value() -> None:
@@ -519,22 +517,22 @@ def _edge_fw(doc: Json, s: Json) -> dict[str, Json]:
 
 
 @pytest.mark.parametrize("s", [{}, {SERVICES: {"ssh": {"enabled": False}}}], ids=str)
-def test_an_object_after_an_inherited_null_reads_over_the_profile(s: Json) -> None:
+def test_an_object_after_an_inherited_null_reads_over_the_default(s: Json) -> None:
     p: Json = {SERVICES: None}
     q: Json = {SERVICES: {"loggingEnabled": True}}
     composed = composed_held(FIREWALL, p, q)
     assert composed == {SERVICES: {"_exact": {"loggingEnabled": True}}}
     t = _edge_fw(composed, s)
-    assert t[SERVICES] == {"loggingEnabled": True, "ssh": {"enabled": True}}
+    assert t[SERVICES] == {**SERVICES_DEFAULT, "loggingEnabled": True}
     assert diff(FIREWALL, _edge_fw(q, _edge_fw(p, s)), t, EDGE_FW) == ()
 
 
-def test_an_empty_object_after_an_inherited_null_inherits() -> None:
+def test_an_empty_object_after_an_inherited_null_is_the_default() -> None:
     s: Json = {SERVICES: {"loggingEnabled": True, "ssh": {"enabled": False}}}
     composed = composed_held(FIREWALL, {SERVICES: None}, {SERVICES: {}})
     assert composed == {SERVICES: {"_exact": {}}}
-    assert SERVICES not in _edge_fw(composed, s)
-    assert SERVICES not in _edge_fw({SERVICES: {}}, _edge_fw({SERVICES: None}, s))
+    in_turn = _edge_fw({SERVICES: {}}, _edge_fw({SERVICES: None}, s))
+    assert _edge_fw(composed, s)[SERVICES] == in_turn[SERVICES] == SERVICES_DEFAULT
 
 
 @pytest.mark.parametrize("later", [True, {"_pin": True}], ids=str)
@@ -542,16 +540,24 @@ def test_a_value_after_an_inherited_null_is_the_value(later: Json) -> None:
     assert composed_held(FIREWALL, {SYSLOG: None}, {SYSLOG: later}) == {SYSLOG: later}
 
 
-@pytest.mark.parametrize("later", [{FEATURES: {"idpsEnabled": True}}, {ATP: True}])
-def test_a_member_value_after_its_group_is_inherited_is_refused(later: Json) -> None:
-    with pytest.raises(DocumentError) as raised:
-        _ = composed_held(FIREWALL, {FEATURES: None}, later)
-    assert raised.value.rule == "compose"
+def test_a_firewall_key_after_another_is_inherited_composes_beside_it() -> None:
+    later: Json = {ATP: True}
+    assert composed_held(FIREWALL, {FEATURES: None}, later) == {
+        FEATURES: None,
+        ATP: True,
+    }
+    stated_later: Json = {FEATURES: {"idpsEnabled": True}}
+    assert composed_held(FIREWALL, {FEATURES: None}, stated_later) == {
+        FEATURES: {"_exact": {"idpsEnabled": True}}
+    }
 
 
-def test_a_member_inherited_after_a_change_inherits_the_whole_group() -> None:
+def test_a_firewall_key_inherited_after_a_change_leaves_the_others() -> None:
     p: Json = {ATP: True, FEATURES: {"idpsEnabled": True}}
-    assert composed_held(FIREWALL, p, {ATP: None}) == {ATP: None, FEATURES: None}
+    assert composed_held(FIREWALL, p, {ATP: None}) == {
+        ATP: None,
+        FEATURES: {"idpsEnabled": True},
+    }
 
 
 def test_a_rename_of_an_item_the_first_may_create_is_refused() -> None:
@@ -1871,22 +1877,16 @@ def test_c8c_a_fill_under_a_replaced_item_is_stated_by_the_document(
     assert c8c_outside(QOS, scope, (p, q), (t, again)) == []
 
 
-def test_c8a_a_group_stated_half_null_composes_as_it_reads() -> None:
+def test_c8a_v4_stated_beside_v6_null_composes_as_it_reads() -> None:
     root = schema_of(MODULE_ROOTS["firewall"])
     ctx = Context(Scope("edge", "firewall"))
     p: Json = {
         "statefulFirewallSettings": {"establishedTcpFlowTimeout": 7440},
         "statefulFirewallSettingsV6": None,
     }
-    with pytest.raises(DocumentError):
-        _ = read_document(root, p, {}, ctx=ctx)
+    read = read_document(root, p, {}, ctx=ctx).value
     composed = composed_held(root, {}, p)
-    refused = False
-    try:
-        _ = read_document(root, composed, {}, ctx=ctx)
-    except DocumentError:
-        refused = True
-    assert refused
+    assert read_document(root, composed, {}, ctx=ctx).value == read
 
 
 def test_a_written_level_hands_a_group_back_whole_when_its_anchor_is_removed(
