@@ -63,6 +63,22 @@ class DegradationWith(StrEnum):
     AFTER = "after"
 
 
+class LinkInsightsWanLinkMode(StrEnum):
+    """A link's mode in link insights; the VCO reports UNKNOWN when it has none."""
+
+    UNKNOWN = "UNKNOWN"
+    PUBLIC = "PUBLIC"
+    PRIVATE = "PRIVATE"
+
+
+class LinkInsightsWanLinkType(StrEnum):
+    """A link's physical type in link insights."""
+
+    UNKNOWN = "UNKNOWN"
+    WIRED = "WIRED"
+    WIRELESS = "WIRELESS"
+
+
 class DegradationDetailsSortAttribute(StrEnum):
     LAST_UPDATED = "lastUpdated"
     ISP = "isp"

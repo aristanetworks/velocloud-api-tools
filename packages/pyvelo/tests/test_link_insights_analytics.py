@@ -6,33 +6,25 @@ import httpx2
 import pytest
 from pyvelo.analytics import analytics as analytics_module
 from pyvelo.analytics._collect import truncated_warning
-from pyvelo.analytics._insights_ids import (
-    ID_FILTER_FIELDS,
-    ResolvedIds,
-    load_ids,
-    needs_ids,
-    vco_filters,
-)
 from pyvelo.analytics._link_insights import (
     DEGRADATION_COLUMNS,
     InsightsContext,
     overview_frame,
 )
+from pyvelo.analytics._names import edge_by_logical_id, link_by_internal_id, load_ids
 from pyvelo.analytics.analytics import Analytics
 from pyvelo.analytics.frame import MetricFrame
 from pyvelo.analytics.meta import FrameMeta, Source
+from pyvelo.client import FilterError
 from pyvelo.client.enums.monitoring import DegradationViewBy, DegradationWith
 from pyvelo.client.schemas.monitoring import (
     GetLinkDegradationDetails,
     GetLinkInsightsOverviewResult,
 )
-from pyvelo.core.base import (
-    ApiFilter,
-    ApiFilters,
-    ApiFiltersAnd,
-    ApiFiltersOr,
-    ApiInterval,
-)
+from pyvelo.core.base import ApiInterval
+from pyvelo.core.filters import F, S
+from pyvelo.core.identity import EdgeId, LinkId
+from pyvelo.resolvers.base import ResolverRegistry
 
 from ._replay import Replay, recording
 from ._type_support import MockVcoClientFactory
@@ -52,19 +44,7 @@ DETAILS = "monitoring/getLinkDegradationDetails"
 EDGES = "enterprise/getEnterpriseEdges"
 
 
-def _cond(field: str, operator: str, value: object) -> ApiFilter:
-    return ApiFilter.model_validate(
-        {"field": field, "operator": operator, "value": value}
-    )
-
-
-def _flat(filters: ApiFilters | None) -> list[tuple[str, str, object]]:
-    assert isinstance(filters, ApiFiltersAnd | ApiFiltersOr)
-    items = filters.and_ if isinstance(filters, ApiFiltersAnd) else filters.or_
-    return [(f.field, f.operator, f.value) for f in items]
-
-
-async def _ids(mock_vco_client: MockVcoClientFactory) -> ResolvedIds:
+async def _ids(mock_vco_client: MockVcoClientFactory) -> ResolverRegistry:
     replay = Replay({"enterprise/getEnterpriseEdges": "edges"})
     client = await mock_vco_client(replay.handler)
     return await load_ids(client, None)
@@ -82,144 +62,45 @@ async def test_load_ids_once_per_analytics(
     assert methods == ["enterprise/getEnterpriseEdges"] * 2
 
 
-async def test_vco_filters_translate_ids(
+async def test_load_ids_registers_edges_and_links(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
-    ids = await _ids(mock_vco_client)
-    filters = ApiFiltersAnd(
-        and_=[
-            _cond("edgeId", "is", [float(EDGE_ID)]),
-            _cond("linkId", "in", [float(LINK_ID)]),
-            _cond("isp", "is", ["isp-a"]),
-            _cond("trafficType", "is", "VOICE"),
-        ]
-    )
-    assert _flat(vco_filters(filters, ids)) == [
-        ("edgeLogicalId", "in", [EDGE_LOGICAL]),
-        ("linkLogicalId", "in", [LINK_INTERNAL]),
-        ("isp", "in", ["isp-a"]),
-        ("trafficType", "is", "VOICE"),
-    ]
-
-
-async def test_vco_filters_scalar_ids_and_not(
-    mock_vco_client: MockVcoClientFactory,
-) -> None:
-    ids = await _ids(mock_vco_client)
-    filters = ApiFiltersAnd(
-        and_=[
-            _cond("edgeId", "isNot", float(EDGE_ID)),
-            _cond("linkId", "isNot", [LINK_ID, LINK_ID]),
-        ]
-    )
-    assert _flat(vco_filters(filters, ids)) == [
-        ("edgeLogicalId", "isNot", EDGE_LOGICAL),
-        ("linkLogicalId", "notIn", [LINK_INTERNAL, LINK_INTERNAL]),
-    ]
-
-
-async def test_vco_filters_inside_or(mock_vco_client: MockVcoClientFactory) -> None:
-    ids = await _ids(mock_vco_client)
-    filters = ApiFiltersOr(
-        or_=[_cond("edgeId", "is", float(EDGE_ID)), _cond("isp", "is", "isp-a")]
-    )
-    result = vco_filters(filters, ids)
-    assert isinstance(result, ApiFiltersOr)
-    assert _flat(result) == [
-        ("edgeLogicalId", "is", EDGE_LOGICAL),
-        ("isp", "is", "isp-a"),
-    ]
-
-
-async def test_vco_filters_bare(mock_vco_client: MockVcoClientFactory) -> None:
-    ids = await _ids(mock_vco_client)
-    result = vco_filters(_cond("edgeId", "is", EDGE_ID), ids)
-    assert isinstance(result, ApiFilter)
-    assert (result.field, result.operator, result.value) == (
-        "edgeLogicalId",
-        "is",
-        EDGE_LOGICAL,
-    )
-
-
-def test_vco_filters_list_rewrite_needs_no_ids() -> None:
-    filters = ApiFiltersAnd(
-        and_=[_cond("isp", "isNot", ["a", "b"]), _cond("trafficType", "is", "VOICE")]
-    )
-    assert _flat(vco_filters(filters, None)) == [
-        ("isp", "notIn", ["a", "b"]),
-        ("trafficType", "is", "VOICE"),
-    ]
-    assert vco_filters(None, None) is None
-
-
-def test_vco_filters_leave_the_caller_filter_alone() -> None:
-    filters = ApiFiltersAnd(and_=[_cond("isp", "is", ["a"])])
-    _ = vco_filters(filters, None)
-    assert _flat(filters) == [("isp", "is", ["a"])]
-
-
-async def test_vco_filters_refusals(mock_vco_client: MockVcoClientFactory) -> None:
-    ids = await _ids(mock_vco_client)
-    cases = [
-        (
-            _cond("edgeId", "is", 1.5),
-            "filters: edgeId 1.5 is not an integer ID",
-        ),
-        (
-            _cond("linkId", "in", [float(LINK_ID), 2.5]),
-            "filters: linkId 2.5 is not an integer ID",
-        ),
-        (
-            _cond("edgeId", "is", 999),
-            "filters: no edge has id 999 in this enterprise",
-        ),
-        (
-            _cond("linkId", "is", 999),
-            "filters: no link has id 999 in this enterprise",
-        ),
-        (
-            _cond("edgeId", "contains", 1),
-            "filters: edgeId and linkId take is, isNot, in or notIn, not contains",
-        ),
-    ]
-    for condition, message in cases:
-        with pytest.raises(ValueError, match=r"^filters: ") as raised:
-            _ = vco_filters(condition, ids)
-        assert str(raised.value) == message
-
-
-def test_vco_filters_id_without_ids_is_refused() -> None:
-    with pytest.raises(ValueError, match="edgeId"):
-        _ = vco_filters(_cond("edgeId", "is", 1), None)
-
-
-def test_needs_ids() -> None:
-    assert {"edgeId", "linkId"} == ID_FILTER_FIELDS
-    assert not needs_ids(None)
-    assert not needs_ids(_cond("isp", "is", "a"))
-    assert needs_ids(_cond("linkId", "is", 1))
-    assert needs_ids(
-        ApiFiltersAnd(and_=[_cond("isp", "is", "a"), _cond("edgeId", "is", 1)])
-    )
-    assert needs_ids(ApiFiltersOr(or_=[_cond("edgeId", "is", 1)]))
-    assert not needs_ids(ApiFiltersAnd(and_=[_cond("isp", "is", "a")]))
-
-
-async def test_resolved_ids_answer_none_for_unknown_and_zero_uuid(
-    mock_vco_client: MockVcoClientFactory,
-) -> None:
-    ids = await _ids(mock_vco_client)
-    edge = ids.edge(EDGE_LOGICAL)
+    registry = await _ids(mock_vco_client)
+    edge = edge_by_logical_id(registry, EDGE_LOGICAL)
     assert edge is not None
     assert edge.id == EDGE_ID
-    link = ids.link(LINK_INTERNAL)
+    link = link_by_internal_id(registry, LINK_INTERNAL)
+    assert link is not None
+    assert link.id == LINK_ID
+    assert edge_by_logical_id(registry, "not-a-uuid") is None
+
+
+async def test_registry_finds_edges_and_links_by_pyvelo_id(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    ids = await _ids(mock_vco_client)
+    edge = ids.find(EdgeId(EDGE_ID))
+    assert edge is not None
+    assert str(edge.logical_id) == EDGE_LOGICAL
+    link = ids.find(LinkId(LINK_ID))
+    assert link is not None
+    assert str(link.internal_id) == LINK_INTERNAL
+
+
+async def test_registry_finds_by_logical_id_and_answers_none_for_unknown_and_zero_uuid(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    ids = await _ids(mock_vco_client)
+    edge = edge_by_logical_id(ids, EDGE_LOGICAL)
+    assert edge is not None
+    assert edge.id == EDGE_ID
+    link = link_by_internal_id(ids, LINK_INTERNAL)
     assert link is not None
     assert link.id == LINK_ID
     unknown = "ffffffff-ffff-4fff-8fff-ffffffffffff"
     for text in (unknown, ZERO_UUID, "not-a-uuid", ""):
-        assert ids.edge(text) is None
-        assert ids.link(text) is None
+        assert edge_by_logical_id(ids, text) is None
+        assert link_by_internal_id(ids, text) is None
 
 
 async def _analytics(
@@ -392,18 +273,169 @@ async def test_id_filter_sent(mock_vco_client: MockVcoClientFactory) -> None:
     analytics, replay = await _analytics(
         mock_vco_client, {OVERVIEW: "overview", EDGES: "edges"}
     )
-    filters = ApiFiltersAnd(
-        and_=[ApiFilter(field="edgeId", operator="is", value=[float(EDGE_ID)])]
-    )
+    filters = F.edge_id.in_([EDGE_ID]) & (F.isp == "isp-a")
     frame = await analytics.get_link_insights_overview(IV, filters=filters)
     assert sorted(_methods(replay)) == [EDGES, EDGES, OVERVIEW]
     overview = next(b for b in replay.requests if b["method"] == OVERVIEW)
     assert overview["params"]["filters"] == {
-        "and": [{"field": "edgeLogicalId", "operator": "in", "value": [EDGE_LOGICAL]}]
+        "and": [
+            {"field": "edgeLogicalId", "operator": "in", "value": [EDGE_LOGICAL]},
+            {"field": "isp", "operator": "is", "value": "isp-a"},
+        ]
     }
     assert _meta(frame).source.params["filters"] == {
-        "and": [{"field": "edgeId", "operator": "is", "value": [float(EDGE_ID)]}]
+        "all": [
+            {"field": "edge_id", "op": "in", "value": [EDGE_ID]},
+            {"field": "isp", "op": "==", "value": "isp-a"},
+        ]
     }
+
+
+async def test_id_filter_inside_any_sent_as_logical_ids(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    analytics, replay = await _analytics(
+        mock_vco_client, {FLAPS: "flap_isp", EDGES: "edges"}
+    )
+    filters = (F.link_id == LINK_ID) | (F.isp == "isp-a")
+    _ = await analytics.get_link_flap_summary(
+        IV, DegradationViewBy.ISP, filters=filters
+    )
+    flaps = next(b for b in replay.requests if b["method"] == FLAPS)
+    assert flaps["params"]["filters"] == {
+        "or": [
+            {"field": "linkLogicalId", "operator": "is", "value": LINK_INTERNAL},
+            {"field": "isp", "operator": "is", "value": "isp-a"},
+        ]
+    }
+
+
+async def test_filter_without_ids_loads_no_inventory(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    analytics, replay = await _analytics(mock_vco_client, {SUMMARY: "deg_isp"})
+    _ = await analytics.get_link_degradation_summary(
+        IV, DegradationViewBy.ISP, filters=F.edge_logical_id == EDGE_LOGICAL
+    )
+    assert _methods(replay) == [SUMMARY]
+
+
+async def test_link_insights_frame_records_filter_split(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    analytics, _ = await _analytics(
+        mock_vco_client,
+        {
+            DETAILS: ["det_page1", "det_page2", "det_page3"],
+            FLAPS: "flap_isp",
+            EDGES: "edges",
+        },
+    )
+    server = F.isp == "isp-b"
+    local = F.current_state == "STABLE"
+    details = await analytics.collect_link_degradation_details(
+        IV, filters=server & local, max_items=100
+    )
+    assert _meta(details).filters is not None
+    assert _meta(details).model_dump(mode="json")["filters"] == {
+        "sent": [server.model_dump()],
+        "local": [local.model_dump()],
+        "scanned": 15,
+        "matched": 6,
+        "truncated_reason": None,
+        "sort_sent": [],
+        "sort_local": [],
+    }
+    assert {row["current_state"] for row in details.rows} == {"STABLE"}
+    flaps = await analytics.get_link_flap_summary(
+        IV, DegradationViewBy.ISP, filters=server
+    )
+    assert _meta(flaps).model_dump(mode="json")["filters"] == {
+        "sent": [server.model_dump()],
+        "local": [],
+        "sort_sent": [],
+        "sort_local": [],
+    }
+    unfiltered = await analytics.get_link_flap_summary(IV, DegradationViewBy.ISP)
+    assert _meta(unfiltered).filters is None
+    again = FrameMeta.model_validate_json(_meta(details).model_dump_json())
+    assert again.filters == _meta(details).filters
+
+
+async def test_frame_meta_keeps_a_sent_any_whole(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    analytics, _ = await _analytics(mock_vco_client, {FLAPS: "flap_isp"})
+    either = (F.isp == "isp-a") | (F.isp == "isp-b")
+    flaps = await analytics.get_link_flap_summary(
+        IV, DegradationViewBy.ISP, filters=either
+    )
+    assert _meta(flaps).model_dump(mode="json")["filters"] == {
+        "sent": [
+            {"any": [(F.isp == "isp-a").model_dump(), (F.isp == "isp-b").model_dump()]}
+        ],
+        "local": [],
+        "sort_sent": [],
+        "sort_local": [],
+    }
+    again = FrameMeta.model_validate_json(_meta(flaps).model_dump_json())
+    assert again.filters == _meta(flaps).filters
+
+
+async def test_details_frame_client_filter_budget_stop_is_truncation(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    analytics, replay = await _analytics(
+        mock_vco_client,
+        {DETAILS: ["det_page1", "det_page2", "det_page3"], EDGES: "edges"},
+    )
+    frame = await analytics.collect_link_degradation_details(
+        IV, filters=F.current_state == "DEAD", max_items=1
+    )
+    assert frame.rows == []
+    assert _methods(replay).count(DETAILS) == 2
+    filters = _meta(frame).model_dump(mode="json")["filters"]
+    assert filters["scanned"] == 12
+    assert filters["matched"] == 0
+    assert filters["truncated_reason"] == "scan_budget"
+    assert any("scan budget" in w for w in _meta(frame).warnings)
+    assert truncated_warning(1) not in _meta(frame).warnings
+
+
+async def test_details_sort_sent_to_the_vco(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    analytics, replay = await _analytics(
+        mock_vco_client, {DETAILS: "det_full", EDGES: "edges"}
+    )
+    frame = await analytics.collect_link_degradation_details(
+        IV, sort=[S.isp.desc()], max_items=100
+    )
+    details = next(b for b in replay.requests if b["method"] == DETAILS)
+    assert details["params"]["sortBy"] == [{"attribute": "isp", "type": "DESC"}]
+    assert _meta(frame).source.params["sort"] == [{"field": "isp", "dir": "desc"}]
+    applied = _meta(frame).filters
+    assert applied is not None
+    assert applied.sent == []
+    assert applied.sort_sent == [S.isp.desc()]
+    assert applied.sort_local == []
+
+
+async def test_details_frame_records_sort_pyvelo_applies(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    analytics, _ = await _analytics(
+        mock_vco_client, {DETAILS: "det_full", EDGES: "edges"}
+    )
+    frame = await analytics.collect_link_degradation_details(
+        IV, sort=[S.isp.desc(), S.current_state.asc()], max_items=100
+    )
+    applied = _meta(frame).filters
+    assert applied is not None
+    assert applied.sort_sent == [S.isp.desc()]
+    assert applied.sort_local == [S.current_state.asc()]
+    again = FrameMeta.model_validate_json(_meta(frame).model_dump_json())
+    assert again.filters == applied
 
 
 async def test_missing_interval_end_refused(
@@ -440,41 +472,31 @@ async def test_unsupported_filter_field_refused_before_any_call(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
     analytics, replay = await _analytics(mock_vco_client, {})
-    filters = ApiFiltersAnd(
-        and_=[_cond("edgeId", "is", EDGE_ID), _cond("bogusField", "is", "x")]
-    )
-    with pytest.raises(
-        ValueError, match="unsupported Link Insights filter fields: bogusField"
-    ):
+    filters = (F.edge_id == EDGE_ID) & (F.bogus_field == "x")
+    with pytest.raises(FilterError, match="no filter field 'bogus_field'"):
         _ = await analytics.collect_link_degradation_details(IV, filters=filters)
     assert replay.requests == []
 
 
-async def test_non_integer_id_refused_before_any_call(
+async def test_bad_id_value_refused_before_the_insights_call(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
-    analytics, replay = await _analytics(mock_vco_client, {})
-    with pytest.raises(
-        ValueError, match=r"^filters: edgeId 1\.5 is not an integer ID$"
-    ):
+    analytics, replay = await _analytics(mock_vco_client, {EDGES: "edges"})
+    with pytest.raises(FilterError, match="an integer pyvelo ID"):
+        _ = await analytics.get_link_insights_overview(IV, filters=F.edge_id == 1.5)
+    with pytest.raises(FilterError, match="'contains'"):
         _ = await analytics.get_link_insights_overview(
-            IV, filters=_cond("edgeId", "is", 1.5)
+            IV, filters=F.link_id.contains(1)
         )
-    with pytest.raises(ValueError, match="not contains"):
-        _ = await analytics.get_link_insights_overview(
-            IV, filters=_cond("linkId", "contains", 1)
-        )
-    assert replay.requests == []
+    assert OVERVIEW not in _methods(replay)
 
 
 async def test_unknown_id_refused_after_the_load(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
     analytics, replay = await _analytics(mock_vco_client, {EDGES: "edges"})
-    with pytest.raises(ValueError, match="no edge has id 999"):
-        _ = await analytics.get_link_insights_overview(
-            IV, filters=_cond("edgeId", "is", 999)
-        )
+    with pytest.raises(FilterError, match="has ID 999"):
+        _ = await analytics.get_link_insights_overview(IV, filters=F.edge_id == 999)
     assert _methods(replay) == [EDGES, EDGES]
 
 
@@ -524,7 +546,7 @@ async def test_failed_ids_load_is_not_cached(
     real = load_ids
     calls: list[int] = []
 
-    async def flaky(client: Any, enterprise_id: int | None) -> ResolvedIds:
+    async def flaky(client: Any, enterprise_id: int | None) -> ResolverRegistry:
         calls.append(1)
         if len(calls) == 1:
             raise RuntimeError("first load fails")

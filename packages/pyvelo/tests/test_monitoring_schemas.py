@@ -6,6 +6,7 @@ from typing import ClassVar, Literal, cast
 import pytest
 from pydantic import MISSING, BaseModel, ValidationError
 from pyvelo.client.enums.event import EventType
+from pyvelo.client.enums.link_quality import TrafficType
 from pyvelo.client.enums.monitoring import (
     BfdPeerState,
     BgpPeerState,
@@ -22,6 +23,7 @@ from pyvelo.client.schemas.monitoring import (
     BgpPeerData,
     ClusterEdgeEntry,
     DegradationDetailItem,
+    DegradationDetailsSortItem,
     DegradationSummaryItem,
     EdgeHealthStats,
     GatewayHealthStats,
@@ -1023,7 +1025,7 @@ class TestLinkDegradationDetails:
         assert len(data) == 1
         item = data[0]
         assert item.link_name == "GE2"
-        assert item.traffic_type == "VOICE"
+        assert item.traffic_type is TrafficType.VOICE
         assert item.packet_loss_rx == 2.5
         assert item.jitter_rx == 8.3
         assert item.latency_rx == 45.0
@@ -1258,62 +1260,39 @@ class TestDegradationSummaryWithValidation:
 
 
 class TestDegradationDetailsValidation:
-    def test_valid_sort_by(self) -> None:
-        req = GetLinkDegradationDetails.model_validate(
-            {
-                "interval": _INTERVAL,
-                "sortBy": [{"attribute": "lastUpdated", "type": "DESC"}],
-            }
+    def test_valid_sort_item(self) -> None:
+        item = DegradationDetailsSortItem.model_validate(
+            {"attribute": "lastUpdated", "type": "DESC"}
         )
-        sort_by = require_present(req.sort_by)
-        assert len(sort_by) == 1
-        assert sort_by[0].attribute == DegradationDetailsSortAttribute.LAST_UPDATED
+        assert item.attribute == DegradationDetailsSortAttribute.LAST_UPDATED
 
     def test_invalid_sort_attribute_rejected(self) -> None:
         with pytest.raises(ValidationError):
-            _ = GetLinkDegradationDetails.model_validate(
-                {
-                    "interval": _INTERVAL,
-                    "sortBy": [{"attribute": "nonexistent", "type": "ASC"}],
-                }
+            _ = DegradationDetailsSortItem.model_validate(
+                {"attribute": "nonexistent", "type": "ASC"}
             )
 
     def test_dot_notation_sort_attribute(self) -> None:
-        req = GetLinkDegradationDetails.model_validate(
-            {
-                "interval": _INTERVAL,
-                "sortBy": [
-                    {
-                        "attribute": "degradation.before.criticalMinutes",
-                        "type": "DESC",
-                    }
-                ],
-            }
+        item = DegradationDetailsSortItem.model_validate(
+            {"attribute": "degradation.before.criticalMinutes", "type": "DESC"}
         )
-        assert (
-            require_present(req.sort_by)[0].attribute
-            == DegradationDetailsSortAttribute.DEGRADATION_BEFORE_CRITICAL
-        )
+        expected = DegradationDetailsSortAttribute.DEGRADATION_BEFORE_CRITICAL
+        assert item.attribute == expected
 
     @pytest.mark.parametrize(
         "attribute",
         ["uptimePct", "secondsUp", "secondsDown", "secondsUnknown", "totalFlaps"],
     )
     def test_uptime_and_flap_sort_attributes(self, attribute: str) -> None:
-        req = GetLinkDegradationDetails.model_validate(
-            {
-                "interval": _INTERVAL,
-                "sortBy": [{"attribute": attribute, "type": "DESC"}],
-            }
+        item = DegradationDetailsSortItem.model_validate(
+            {"attribute": attribute, "type": "DESC"}
         )
 
-        assert require_present(req.sort_by)[0].attribute == attribute
+        assert item.attribute == attribute
 
     def test_sort_direction_required(self) -> None:
         with pytest.raises(ValidationError):
-            _ = GetLinkDegradationDetails.model_validate(
-                {"interval": _INTERVAL, "sortBy": [{"attribute": "lastUpdated"}]}
-            )
+            _ = DegradationDetailsSortItem.model_validate({"attribute": "lastUpdated"})
 
     def test_limit_at_boundaries(self) -> None:
         for val in (1, 2048):
@@ -1388,91 +1367,3 @@ class TestDegradationDetailsValidation:
 
         assert schema["not"] == {"required": ["nextPageLink", "prevPageLink"]}
         assert "interval" in cast("list[str]", schema["required"])
-
-
-class TestLinkInsightsFilterValidation:
-    @pytest.mark.parametrize(
-        ("request_type", "params", "field", "operator", "value"),
-        [
-            (
-                GetLinkInsightsOverview,
-                {"interval": _INTERVAL},
-                "trafficType",
-                "is",
-                "VOICE",
-            ),
-            (
-                GetLinkDegradationSummary,
-                {"interval": _INTERVAL, "viewBy": "link"},
-                "trafficType",
-                "is",
-                "VOICE",
-            ),
-            (
-                GetLinkDegradationDetails,
-                {"interval": _INTERVAL},
-                "uptimePct",
-                "greaterThan",
-                99,
-            ),
-        ],
-    )
-    def test_supported_filter_round_trip(
-        self,
-        request_type: type[BaseModel],
-        params: JsonObject,
-        field: str,
-        operator: str,
-        value: JsonValue,
-    ) -> None:
-        request = request_type.model_validate(
-            {
-                **params,
-                "filters": {
-                    "and": [{"field": field, "operator": operator, "value": value}]
-                },
-            }
-        )
-
-        dumped = cast(
-            "JsonObject", request.model_dump(by_alias=True, exclude_unset=True)
-        )
-        filters = cast("JsonObject", dumped["filters"])
-        conjunction = cast("list[JsonObject]", filters["and"])
-        assert conjunction[0]["field"] == field
-
-    def test_flap_summary_rejects_traffic_type_filter(self) -> None:
-        with pytest.raises(ValidationError, match="trafficType"):
-            _ = GetLinkFlapSummary.model_validate(
-                {
-                    "interval": _INTERVAL,
-                    "viewBy": "link",
-                    "filters": {
-                        "and": [
-                            {
-                                "field": "trafficType",
-                                "operator": "is",
-                                "value": "VOICE",
-                            }
-                        ]
-                    },
-                }
-            )
-
-    def test_flap_summary_rejects_detail_only_filter(self) -> None:
-        with pytest.raises(ValidationError, match="uptimePct"):
-            _ = GetLinkFlapSummary.model_validate(
-                {
-                    "interval": _INTERVAL,
-                    "viewBy": "link",
-                    "filters": {
-                        "and": [
-                            {
-                                "field": "uptimePct",
-                                "operator": "greaterThan",
-                                "value": 99,
-                            }
-                        ]
-                    },
-                }
-            )

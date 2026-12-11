@@ -14,9 +14,10 @@ from pyvelo.analytics import (
     id_columns,
     source_params,
 )
-from pyvelo.analytics.meta import IRREGULAR, PRUNED
+from pyvelo.analytics.meta import IRREGULAR, PRUNED, AppliedFilter
 from pyvelo.client.enums.metrics import BasicMetricViewBy
 from pyvelo.core import ApiInterval
+from pyvelo.core.filters import S
 
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
 T1 = datetime(2026, 1, 2, tzinfo=UTC)
@@ -284,7 +285,9 @@ def test_column_meta_is_hashable_and_its_facets_frozen() -> None:
     assert c.facets.direction == "rx"
 
 
-@pytest.mark.parametrize("model", [FrameMeta, ColumnMeta, Vantage, Source, Facets])
+@pytest.mark.parametrize(
+    "model", [FrameMeta, ColumnMeta, Vantage, Source, Facets, AppliedFilter]
+)
 def test_every_field_is_described(model: type[BaseModel]) -> None:
     undescribed = [n for n, f in model.model_fields.items() if not f.description]
     assert undescribed == []
@@ -350,3 +353,15 @@ def test_entity_keys_name_declared_identity_columns() -> None:
     assert id_columns.ENTITY_KEYS["event"] == ("event_id",)
     for keys in id_columns.ENTITY_KEYS.values():
         assert set(keys) <= names
+
+
+def test_applied_filter_records_sort_placement() -> None:
+    applied = AppliedFilter(
+        sent=[], sort_sent=[S.isp.desc()], sort_local=[S.current_state.asc()]
+    )
+
+    dumped = applied.model_dump(mode="json")
+
+    assert dumped["sort_sent"] == [{"field": "isp", "dir": "desc"}]
+    assert dumped["sort_local"] == [{"field": "current_state", "dir": "asc"}]
+    assert AppliedFilter.model_validate_json(applied.model_dump_json()) == applied

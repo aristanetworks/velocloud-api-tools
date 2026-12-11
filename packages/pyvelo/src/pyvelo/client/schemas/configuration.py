@@ -84,7 +84,7 @@ from pyvelo.core import (
     VcoModel,
     VcoTimestamp,
 )
-from pyvelo.core.base import JsonObject, field_models, is_dict, is_list
+from pyvelo.core.base import JsonObject, field_models, is_dict, is_int, is_list
 from pyvelo.core.fields import Resolvable
 from pyvelo.core.identity import EdgeIdentity, ProfileIdentity
 from pyvelo.core.layers import Composed, Edge, Effective, L, Profile
@@ -513,7 +513,7 @@ def _row_id(row: Mapping[object, object]) -> int | None:
     ``true`` is no ID, though python counts it equal to 1.
     """
     given = row.get("id_")
-    return given if isinstance(given, int) and not isinstance(given, bool) else None
+    return given if is_int(given) else None
 
 
 def _stored_row(

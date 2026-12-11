@@ -5,6 +5,7 @@ from typing import Any, ClassVar, final
 import pytest
 from pydantic import MISSING
 from pyvelo.client import Collected, Paged, VcoScanBudgetError
+from pyvelo.client.filters.translate import FilterReport
 from pyvelo.core import (
     PaginatedResult,
     PaginatedVcoModel,
@@ -473,3 +474,174 @@ async def test_collect_ending_at_the_last_page_reads_it_to_the_end() -> None:
     paged, fetch = make([i[:2], i[2:]])
     _ = await paged.collect(3)
     assert not fetch.closed
+
+
+REPORT = FilterReport(sent=(), local=())
+
+
+def scrambled(*pages: Sequence[int]) -> tuple[Paged[Item], FakeFetch]:
+    return make([[Item(n=n) for n in page] for page in pages])
+
+
+def by_n(item: Item) -> int:
+    return item.n
+
+
+async def test_report_survives_derivations() -> None:
+    paged, _ = make(rows(2, 2))
+    assert paged.filter_report is None
+    reported = paged.reported(REPORT)
+    assert reported.filter_report is REPORT
+    assert paged.filter_report is None
+    assert reported.within(3).filter_report is REPORT
+    assert reported.filter(bool).filter_report is REPORT
+    assert reported.map(by_n).filter_report is REPORT
+    assert reported.flat_map(lambda x: [x]).filter_report is REPORT
+    assert reported.sorted(by_n).filter_report is REPORT
+    assert reported.sorted(by_n).within(3).filter_report is REPORT
+    assert await reported.map(by_n) == [0, 1, 0, 1]
+
+
+async def test_reported_keeps_transform_and_budget() -> None:
+    paged, _ = make(rows(5, 2))
+    reported = paged.filter(lambda x: x.n > 1).within(4).reported(REPORT)
+    with pytest.raises(VcoScanBudgetError):
+        await reported
+
+
+async def test_sorted_serves_all_modes_in_order() -> None:
+    paged, _ = scrambled([5, 1], [4, 2], [3, 0])
+    ordered = paged.sorted(by_n)
+    assert [x.n for x in await ordered] == [0, 1, 2, 3, 4, 5]
+    assert [x.n async for x in ordered] == [0, 1, 2, 3, 4, 5]
+    assert ordered.matched == 6
+    pages = [[x.n for x in page] async for page in ordered.pages()]
+    assert pages == [[0, 1, 2, 3, 4, 5]]
+    got = await ordered.collect(10)
+    assert [x.n for x in got.items] == [0, 1, 2, 3, 4, 5]
+    assert not got.truncated
+
+
+async def test_sorted_reverse_and_stable() -> None:
+    pages = [[(1, "a"), (0, "b")], [(1, "c"), (0, "d")]]
+
+    def first(pair: tuple[int, str]) -> int:
+        return pair[0]
+
+    ascending = await Paged.from_pages(pages).sorted(first)
+    assert [tag for _, tag in ascending] == ["b", "d", "a", "c"]
+    descending = await Paged.from_pages(pages).sorted(first, reverse=True)
+    assert [tag for _, tag in descending] == ["a", "c", "b", "d"]
+
+
+async def test_sorted_after_filter_reads_filtered_items() -> None:
+    paged, _ = scrambled([5, 1], [4, 2])
+    ordered = paged.filter(lambda x: x.n > 1).sorted(by_n)
+    assert [x.n for x in await ordered] == [2, 4, 5]
+    assert ordered.scanned == 4
+
+
+async def test_sorted_without_budget_reads_every_page() -> None:
+    paged, fetch = scrambled(*([i] for i in range(30, 0, -1)))
+    assert [x.n for x in await paged.sorted(by_n)][:2] == [1, 2]
+    assert fetch.served == 30
+    assert not paged.truncated
+
+
+async def test_sorted_raises_when_budget_stops() -> None:
+    def fresh() -> Paged[Item]:
+        paged, _ = scrambled([5, 1], [4, 2], [3, 0])
+        return paged.sorted(by_n).within(3)
+
+    with pytest.raises(VcoScanBudgetError) as err:
+        await fresh()
+    assert (err.value.scanned, err.value.scan_budget) == (4, 3)
+    with pytest.raises(VcoScanBudgetError):
+        _ = [x async for x in fresh()]
+    with pytest.raises(VcoScanBudgetError):
+        await fresh().collect(2)
+    with pytest.raises(VcoScanBudgetError):
+        _ = [page async for page in fresh().pages()]
+    stopped = fresh()
+    with pytest.raises(VcoScanBudgetError):
+        await stopped
+    assert stopped.truncated_reason == "scan_budget"
+
+
+async def test_sorted_within_cap_on_last_page_does_not_raise() -> None:
+    paged, _ = scrambled([5, 1], [4, 2])
+    assert [x.n for x in await paged.sorted(by_n).within(4)] == [1, 2, 4, 5]
+
+
+async def test_within_before_sorted_caps_the_scan_too() -> None:
+    paged, _ = scrambled([5, 1], [4, 2], [3, 0])
+    with pytest.raises(VcoScanBudgetError):
+        await paged.within(3).sorted(by_n)
+
+
+async def test_sorted_collect_reads_to_end_then_cuts() -> None:
+    paged, fetch = scrambled([5, 1], [4, 2], [3, 0])
+    got = await paged.sorted(by_n).collect(2)
+    assert [x.n for x in got.items] == [0, 1]
+    assert got.truncated
+    assert got.reason == "max_items"
+    assert (got.scanned, got.matched) == (6, 2)
+    assert fetch.served == 3
+
+
+async def test_sorted_collect_exact_count_is_not_truncated() -> None:
+    paged, _ = scrambled([2, 1], [0])
+    got = await paged.sorted(by_n).collect(3)
+    assert [x.n for x in got.items] == [0, 1, 2]
+    assert not got.truncated
+
+
+async def test_sorted_collect_uses_the_full_read_budget() -> None:
+    paged, fetch = make(rows(50, 2))
+    got = await paged.filter(bool).sorted(by_n).collect(1)
+    assert len(got.items) == 1
+    assert got.reason == "max_items"
+    assert fetch.served == 50
+    paged, _ = make(rows(30, 2000))
+    with pytest.raises(VcoScanBudgetError) as err:
+        await paged.filter(bool).sorted(by_n).collect(1)
+    assert err.value.scan_budget == 20_000
+
+
+async def test_sorted_budget_stop_says_there_is_no_partial_result() -> None:
+    paged, _ = scrambled([5, 1], [4, 2], [3, 0])
+    with pytest.raises(VcoScanBudgetError) as err:
+        await paged.sorted(by_n).within(3)
+    text = str(err.value)
+    assert err.value.sorted_read
+    assert (err.value.scanned, err.value.matched, err.value.scan_budget) == (4, 4, 3)
+    assert "no partial result" in text
+    assert "within(n) with n above 4" in text
+    assert "within(0) for no limit" in text
+    assert "collect()" not in text
+
+
+async def test_unsorted_budget_stop_still_offers_collect() -> None:
+    with pytest.raises(VcoScanBudgetError) as err:
+        await Paged.from_pages([[1] * 10] * 3).within(15)
+    assert not err.value.sorted_read
+    assert "collect()" in str(err.value)
+
+
+async def test_filter_map_and_second_sort_after_sorted_are_refused() -> None:
+    paged, _ = make(rows(2, 2))
+    ordered = paged.sorted(by_n)
+    with pytest.raises(ValueError, match="apply them before sorted"):
+        ordered.filter(bool)
+    with pytest.raises(ValueError, match="apply them before sorted"):
+        ordered.map(by_n)
+    with pytest.raises(ValueError, match="apply them before sorted"):
+        ordered.flat_map(lambda x: [x])
+    with pytest.raises(ValueError, match="call sorted\\(\\) once"):
+        ordered.sorted(by_n)
+
+
+async def test_sorted_leaves_the_original_unsorted() -> None:
+    paged, _ = scrambled([2, 1])
+    _ = paged.sorted(by_n)
+    assert [x.n for x in await paged] == [2, 1]

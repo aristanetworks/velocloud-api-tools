@@ -3,24 +3,27 @@
 from __future__ import annotations
 
 import asyncio
+import uuid
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from pyvelo.analytics._insights_ids import (
-    edge_id_missing,
-    edge_missing,
-    link_id_missing,
-    link_missing,
+from pyvelo.core.identity import (
+    ApplicationId,
+    EdgeId,
+    EdgeLogicalId,
+    LinkId,
+    LinkInternalId,
+    SegmentId,
 )
-from pyvelo.core.identity import ApplicationId, SegmentId
 from pyvelo.resolvers.application import ApplicationResolver
-from pyvelo.resolvers.base import ResolutionError, ResolverContext
+from pyvelo.resolvers.base import ResolutionError, ResolverContext, ResolverRegistry
+from pyvelo.resolvers.edge import EdgeResolver
+from pyvelo.resolvers.link import LinkResolver
 from pyvelo.resolvers.segment import SegmentResolver
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
-    from pyvelo.analytics._insights_ids import ResolvedIds
     from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.core.identity import (
         ApplicationIdentity,
@@ -28,6 +31,63 @@ if TYPE_CHECKING:
         LinkIdentity,
         SegmentIdentity,
     )
+
+
+def edge_by_logical_id(
+    registry: ResolverRegistry, logical_id: str
+) -> EdgeIdentity | None:
+    """The edge with *logical_id*, else ``None`` (also for text that is no UUID)."""
+    key = _uuid(logical_id)
+    return None if key is None else registry.find(EdgeLogicalId(key))
+
+
+def link_by_internal_id(
+    registry: ResolverRegistry, internal_id: str
+) -> LinkIdentity | None:
+    """The link with *internal_id*, else ``None`` (also for text that is no UUID)."""
+    key = _uuid(internal_id)
+    return None if key is None else registry.find(LinkInternalId(key))
+
+
+def edge_missing(logical_id: str) -> str:
+    """The warning for an edge logical ID that no edge has."""
+    return f"edge logical ID {logical_id} not found; edge_id left null"
+
+
+def link_missing(internal_id: str) -> str:
+    """The warning for a link internal ID that no link has."""
+    return f"link internal ID {internal_id} not found; link_id left null"
+
+
+def edge_id_missing(edge_id: int) -> str:
+    """The warning for a numeric edge ID that no edge has."""
+    return f"edge {edge_id} not found"
+
+
+def link_id_missing(link_id: int) -> str:
+    """The warning for a numeric link ID that no link has."""
+    return f"link {link_id} not found"
+
+
+def _uuid(text: str) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(text)
+    except ValueError:
+        return None
+
+
+async def load_ids(
+    client: VcoClientProtocol, enterprise_id: int | None
+) -> ResolverRegistry:
+    """A registry with the enterprise's edges and every link loaded, together."""
+    registry = ResolverRegistry()
+    context = ResolverContext(enterprise_id=enterprise_id)
+    edges = EdgeResolver(client)
+    links = LinkResolver(client)
+    registry.register(edges)
+    registry.register(links)
+    _ = await asyncio.gather(edges.load(context), links.load(context))
+    return registry
 
 
 class Lazy[T]:
@@ -76,7 +136,7 @@ async def load_segments(
 class Names:
     """Loaded resolvers answering by the IDs the VCO reports, collecting warnings."""
 
-    ids: ResolvedIds | None
+    ids: ResolverRegistry | None
     apps: ApplicationResolver | None
     segments: SegmentResolver | None
     warnings: list[str] = field(default_factory=list)
@@ -123,22 +183,26 @@ class Names:
         """The edge with *logical_id*, else None."""
         if self.ids is None:
             return None
-        return self._found(self.ids.edge(logical_id), edge_missing(logical_id))
+        return self._found(
+            edge_by_logical_id(self.ids, logical_id), edge_missing(logical_id)
+        )
 
     def link(self, internal_id: str) -> LinkIdentity | None:
         """The link with *internal_id*, else None."""
         if self.ids is None:
             return None
-        return self._found(self.ids.link(internal_id), link_missing(internal_id))
+        return self._found(
+            link_by_internal_id(self.ids, internal_id), link_missing(internal_id)
+        )
 
     def edge_by_id(self, edge_id: int) -> EdgeIdentity | None:
         """The edge with the numeric *edge_id*, else None."""
         if self.ids is None:
             return None
-        return self._found(self.ids.edge_by_id(edge_id), edge_id_missing(edge_id))
+        return self._found(self.ids.find(EdgeId(edge_id)), edge_id_missing(edge_id))
 
     def link_by_id(self, link_id: int) -> LinkIdentity | None:
         """The link with the numeric *link_id*, else None."""
         if self.ids is None:
             return None
-        return self._found(self.ids.link_by_id(link_id), link_id_missing(link_id))
+        return self._found(self.ids.find(LinkId(link_id)), link_id_missing(link_id))

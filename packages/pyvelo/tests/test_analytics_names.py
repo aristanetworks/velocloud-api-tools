@@ -4,8 +4,13 @@ from typing import Any, cast
 
 import httpx2
 import pytest
-from pyvelo.analytics._insights_ids import load_ids
-from pyvelo.analytics._names import Lazy, Names, load_applications, load_segments
+from pyvelo.analytics._names import (
+    Lazy,
+    Names,
+    load_applications,
+    load_ids,
+    load_segments,
+)
 from pyvelo.analytics.analytics import Analytics
 from pyvelo.client.exceptions import VcoOperationError
 

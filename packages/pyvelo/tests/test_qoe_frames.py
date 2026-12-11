@@ -5,7 +5,7 @@ from typing import Any
 import httpx2
 import polars as pl
 import pytest
-from pyvelo.analytics._insights_ids import link_missing
+from pyvelo.analytics._names import link_missing
 from pyvelo.analytics._time import IRREGULAR
 from pyvelo.analytics.analytics import Analytics
 from pyvelo.analytics.frame import MetricFrame
