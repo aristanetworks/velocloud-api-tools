@@ -4,7 +4,7 @@ from typing import Any, cast
 import httpx2
 import pytest
 from pydantic import ValidationError
-from pyvelo.client import FilterError
+from pyvelo.client import FilterError, VcoScanBudgetError
 from pyvelo.client.filters.spec import Server
 from pyvelo.client.filters.translate import split
 from pyvelo.client.filters.wire import ALERTS_WIRE
@@ -171,6 +171,44 @@ async def test_a_custom_type_is_matched_here_and_nothing_is_sent(
     assert paged.filter_report is not None
     assert paged.filter_report.local == (custom,)
     assert paged.filter_report.sent == ()
+
+
+async def test_collect_stops_early_on_a_custom_type(
+    client: VcoClient, sent: list[dict[str, Any]], rows: list[dict[str, Any]]
+) -> None:
+    rows.append(_row(5, "EDGE_BFD_NEIGHBOR_DOWN"))
+    got = await client.get_enterprise_alerts(
+        _request(), filters=F.alert_type == "EDGE_BFD_NEIGHBOR_DOWN"
+    ).collect(1)
+    assert [a.id_ for a in got.items] == [2]
+    assert got.truncated
+    assert got.reason == "max_items"
+    assert len(sent) == 1
+
+
+async def test_a_custom_type_read_stops_at_the_scan_budget(
+    mock_vco_client: MockVcoClientFactory,
+    sent: list[dict[str, Any]],
+    rows: list[dict[str, Any]],
+) -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        body: JsonObject = parse_json_object(request.content)
+        assert len(sent) < _MAX_CALLS
+        sent.append(cast("dict[str, Any]", body["params"]))
+        meta = {"more": True, "nextPageLink": "next"}
+        result = {"data": rows, "metaData": meta}
+        return httpx2.Response(
+            200, json={"jsonrpc": "2.0", "id": body["id"], "result": result}
+        )
+
+    busy = await mock_vco_client(handler)
+    paged = busy.get_enterprise_alerts(
+        _request(), filters=F.alert_type == "EDGE_BFD_NEIGHBOR_DOWN"
+    ).within(len(rows))
+    with pytest.raises(VcoScanBudgetError):
+        _ = await paged
+    assert len(sent) == 1
+    assert paged.scanned == len(rows)
 
 
 async def test_a_type_list_with_one_custom_value_is_matched_here_whole(
