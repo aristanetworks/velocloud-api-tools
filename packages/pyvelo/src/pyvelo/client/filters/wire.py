@@ -7,6 +7,7 @@ VCO's tree models: a leaf is an ``ApiTreeFilter``, a group an ``ApiTreeAnd`` or
 ``between`` becomes ``>=`` and ``<=`` bounds, merged into a parent ``All``.
 A null test is a leaf with no value. With ``like_wildcards``, a text match holding a
 LIKE wildcard (percent, underscore or backslash) is not carried.
+With ``and_root``, the tree always has an ``and`` root, a leaf or ``or`` wrapped in one.
 """
 
 from collections.abc import Mapping
@@ -107,6 +108,17 @@ def filter_depth(node: Filter) -> int:
             return _group_depth([filter_depth(child) for child in node.any])
 
 
+def _is_and(node: Filter) -> bool:
+    match node:
+        case Condition():
+            return node.op == "between"
+        case All():
+            parts = sum(2 if _is_between(child) else 1 for child in node.all)
+            return parts > 1 or _is_and(node.all[0])
+        case Any_():
+            return len(node.any) == 1 and _is_and(node.any[0])
+
+
 @dataclass(frozen=True)
 class TreeWire:
     """The nested and/or filter, with the VCO's name for each operator it takes."""
@@ -115,6 +127,7 @@ class TreeWire:
     max_depth: int = TREE_MAX_DEPTH
     _: KW_ONLY
     like_wildcards: bool = False
+    and_root: bool = False
 
     def __post_init__(self) -> None:
         """Refuse a depth limit above the VCO's and a null operator that misroutes."""
@@ -161,14 +174,21 @@ class TreeWire:
         refusal = self._refusal(server)
         if refusal is not None:
             raise FilterError(refusal)
-        depth = filter_depth(server)
+        depth = self._depth(server)
         if depth > self.max_depth:
             raise FilterError(self._too_deep(depth))
-        return self._node(server)
+        tree = self._node(server)
+        if self.and_root and not isinstance(tree, ApiTreeAnd):
+            return ApiTreeAnd(and_=[tree])
+        return tree
 
     def carries(self, filter: Filter) -> bool:  # noqa: A002
         """Whether every operator has a wire name and the tree fits ``max_depth``."""
-        return self._refusal(filter) is None and filter_depth(filter) <= self.max_depth
+        return self._refusal(filter) is None and self._depth(filter) <= self.max_depth
+
+    def _depth(self, node: Filter) -> int:
+        wrapped = self.and_root and not _is_and(node)
+        return filter_depth(node) + int(wrapped)
 
     def _too_deep(self, depth: int) -> str:
         return (
@@ -242,4 +262,24 @@ EDGES_WIRE: Final = TreeWire(
         "is_not_null": "isNotNull",
     },
     like_wildcards=True,
+)
+
+
+EVENTS_WIRE: Final = TreeWire(
+    {
+        "==": "is",
+        "!=": "isNot",
+        "in": "in",
+        "not_in": "notIn",
+        "contains": "contains",
+        "not_contains": "notContains",
+        "starts_with": "startsWith",
+        "not_starts_with": "notStartsWith",
+        "ends_with": "endsWith",
+        "not_ends_with": "notEndsWith",
+        "is_null": "isNull",
+        "is_not_null": "isNotNull",
+    },
+    like_wildcards=True,
+    and_root=True,
 )
