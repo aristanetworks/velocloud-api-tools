@@ -53,7 +53,7 @@ class SortItem(VcoModel):
 
 
 class CheckedSortItem(SortItem):
-    """One ``sortBy`` key whose attribute the read's ``FilterSpec`` declared."""
+    """One ``sortBy`` key whose attribute comes from the read's ``FilterSpec``."""
 
     attribute: str
 

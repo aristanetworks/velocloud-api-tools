@@ -757,17 +757,21 @@ WIRED_SPECS: list[tuple[str, type[BaseModel], TreeWire]] = [
 ]
 
 
+def _spec_of(request_type: type[BaseModel]) -> FilterSpec[ApiFilterTree]:
+    return cast("FilterSpec[ApiFilterTree]", cast("Any", request_type).filterable)
+
+
+SORTED_SPECS = [(n, t) for n, t, _ in WIRED_SPECS if _spec_of(t).sort_item is not None]
+
+
 @pytest.mark.parametrize(
-    ("name", "request_type"),
-    [(n, t) for n, t, _ in WIRED_SPECS],
-    ids=[n for n, _, _ in WIRED_SPECS],
+    ("name", "request_type"), SORTED_SPECS, ids=[n for n, _ in SORTED_SPECS]
 )
 def test_every_server_sort_field_builds_a_sort_item(
     name: str, request_type: type[BaseModel]
 ) -> None:
-    spec = cast("FilterSpec[ApiFilterTree]", cast("Any", request_type).filterable)
-    if spec.sort_item is None:
-        return
+    spec = _spec_of(request_type)
+    assert spec.sort_item is not None
     for field_ in spec.fields:
         if field_.sort == "server":
             attribute = field_.sort_name or cast("Server", field_.where).vco_name

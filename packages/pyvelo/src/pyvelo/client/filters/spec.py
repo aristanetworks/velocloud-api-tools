@@ -246,10 +246,7 @@ def client(accessor: str) -> Client:
 
 @dataclass(frozen=True)
 class Field:
-    """One filterable field of a read, its type and where it is filtered.
-
-    ``missing_is_null`` and ``negation_keeps_null`` set how pyvelo tests its nulls.
-    """
+    """One filterable field of a read, its type and where it is filtered."""
 
     name: str
     type: ValueType
