@@ -416,10 +416,7 @@ def test_a_routed_parent_without_a_profile_item_runs_with_its_own() -> None:
 
 DEFAULT_ADDRESSING: Final[Json] = {"type": "DHCP", "cidrIp": None, "cidrPrefix": None}
 TAKEN_GE: Final = _ge(
-    override=True,
-    advertise=False,
-    natDirect=True,
-    addressing=_addressing("10.0.0.1", 24),
+    override=True, advertise=False, natDirect=True, addressing=DEFAULT_ADDRESSING
 )
 
 
@@ -618,7 +615,7 @@ def test_an_edge_without_routed_interfaces_reads_them_as_the_profiles_inheriting
 def _taken_ge3(row: Json) -> None:
     assert is_dict(row)
     assert (row["name"], row["override"], row["advertise"]) == ("GE3", True, True)
-    assert row["addressing"] == _addressing("1.1.1.1", 30)
+    assert cast("dict[str, Json]", row["addressing"])["cidrIp"] is None
 
 
 def test_a_take_over_without_an_edge_list_writes_every_profile_row() -> None:
@@ -766,7 +763,7 @@ def test_a_list_value_restating_a_stored_routed_parent_with_its_flag_off_is_no_c
 def test_a_list_value_restating_what_a_routed_parent_runs_with_takes_it_over() -> None:
     body = {k: v for k, v in RUNS_GE.items() if k != "override"}
     _, item = _parent([body])
-    assert item == TAKEN_GE
+    assert item == {**TAKEN_GE, "addressing": RUNS_GE["addressing"]}
 
 
 def test_restating_a_stale_stored_routed_parent_without_its_flag_takes_it_over() -> (
@@ -2115,7 +2112,7 @@ def test_a_kept_path_the_edge_lacks_is_not_taken_from_the_profile(
     assert edits == ()
 
 
-def test_a_take_over_starts_from_the_default_and_the_edges_own_address() -> None:
+def test_a_take_over_starts_from_the_default_not_the_profile_item() -> None:
     stored = _ds(
         routedInterfaces=[
             {"name": "LAG1", "segmentId": -1, "addressing": {"cidrIp": "10.0.0.1"}}
@@ -2138,7 +2135,7 @@ def test_a_take_over_starts_from_the_default_and_the_edges_own_address() -> None
     assert item["override"] is True
     assert item["advertise"] is True
     assert "description" not in item
-    assert item["addressing"] == {"type": "STATIC", "cidrIp": "10.0.0.1"}
+    assert item["addressing"] == {"cidrIp": None}
 
 
 _SLAVES: Final[list[Json]] = [{"name": "GE1"}, {"name": "GE2"}]

@@ -813,29 +813,82 @@ def _taken_routed(doc: Json, case: Case | None = None) -> tuple[Row, Reading]:
     return cast("Row", row), _reading(taken)
 
 
-def test_a_take_over_keeps_the_edges_static_address_and_its_type() -> None:
-    row, reading = _taken_routed({"advertise": True})
+def _taken_note(reading: Reading) -> Any:
+    (note,) = [n for n in reading.notes if n.rule == "default_replaces_profile"]
+    return note
+
+
+def test_stating_an_addressing_type_takes_an_inheriting_interface_over() -> None:
+    row, _ = _taken_routed({"addressing": {"type": "DHCP"}})
+    assert cast("Row", row["addressing"])["type"] == "DHCP"
+
+
+def test_stating_the_running_addressing_type_keeps_the_edges_address() -> None:
+    row, reading = _taken_routed({"addressing": {"type": "STATIC"}})
     mine = _named(_routed_case().stored["routedInterfaces"], "GE3")["addressing"]
     assert row["addressing"] == mine
-    (note,) = [n for n in reading.notes if n.rule == "default_replaces_profile"]
-    assert not [name for name in note.names if name.startswith("addressing")]
+    assert not [n for n in _taken_note(reading).names if n.startswith("addressing")]
+
+
+def test_a_take_over_by_another_field_runs_the_default_addressing_type() -> None:
+    row, reading = _taken_routed({"trusted": True})
+    addressing = cast("Row", row["addressing"])
+    assert (addressing["type"], addressing["cidrIp"]) == ("DHCP", None)
+    assert "addressing.type" in _taken_note(reading).names
 
 
 def test_a_take_over_stating_another_addressing_type_drops_the_edges_address() -> None:
-    row, _ = _taken_routed({"advertise": True, "addressing": {"type": "DHCP"}})
+    row, reading = _taken_routed({"advertise": True, "addressing": {"type": "DHCP"}})
     addressing = cast("Row", row["addressing"])
     assert (addressing["type"], addressing["cidrIp"]) == ("DHCP", None)
+    assert "addressing.cidrIp" not in _taken_note(reading).names
 
 
-def test_a_take_over_keeps_the_edges_static_v6_address_and_its_type() -> None:
+def test_a_take_over_runs_the_default_v6_addressing_type() -> None:
     case = _routed_case()
     static: Row = {"type": "STATIC", "cidrPrefix": 64, "netmask": None}
     theirs = _named(case.profile["routedInterfaces"], "GE3")["v6Detail"]
     theirs["addressing"] = {**static, "cidrIp": "2001:db8::1", "gateway": None}
     mine = _named(case.stored["routedInterfaces"], "GE3")["v6Detail"]
     mine["addressing"] = {**static, "cidrIp": "2001:db8:1::7", "gateway": None}
-    row, _ = _taken_routed({"advertise": True}, case)
-    assert cast("Row", row["v6Detail"])["addressing"] == mine["addressing"]
+    row, reading = _taken_routed({"advertise": True}, case)
+    v6 = cast("Row", cast("Row", row["v6Detail"])["addressing"])
+    assert (v6["type"], v6["cidrIp"]) == ("DHCP_STATELESS", None)
+    assert "v6Detail.addressing.type" in _taken_note(reading).names
+
+
+def test_a_network_take_over_keeps_the_address_its_default_binding_keeps() -> None:
+    case = _network_case()
+    row = _row(case.rows(_saved(case)), case.key)
+    mine = _named(case.stored["lan"]["networks"], "Corporate")
+    assert is_dict(row)
+    assert (row["override"], row["cidrIp"]) == (True, mine["cidrIp"])
+    assert "cidrIp" not in _taken_note(_reading(case)).names
+
+
+def test_an_inheriting_interface_holding_its_own_addressing_type_stays_inheriting() -> (
+    None
+):
+    case = _routed_case()
+    mine = _named(case.stored["routedInterfaces"], "GE3")
+    mine["override"] = False
+    mine["addressing"] = {
+        "type": "DHCP",
+        "cidrIp": None,
+        "cidrPrefix": None,
+        "netmask": None,
+        "gateway": None,
+    }
+    exported = named(DS, case.stored, EDGE, profile=case.profile)
+    row = _row(_exported_routed(exported), ("name", "GE3"))
+    assert is_dict(row)
+    assert row.get("override") is False
+    assert "type" not in cast("Row", row.get("addressing", {}))
+    for doc in (exported, {}):
+        reading = read_document(
+            DS, doc, case.stored, ctx=Context(EDGE, profile=case.profile)
+        )
+        assert plan_edits(DS, case.stored, reading, EDGE) == ()
 
 
 def test_a_taken_over_subinterface_keeps_its_own_static_address() -> None:

@@ -342,7 +342,6 @@ def _copy_base(
     return take_over_base(
         here,
         before.value_at(here.path),
-        _profile_item(here.path, before, ctx),
         ctx.scope,
         given=new,
         stated=_stated_under(here, said),
@@ -501,10 +500,7 @@ def _taken_base(
     if body is None:
         return None
     switches = frozenset(layers.keep_switches(cast("Object", here.node)))
-    profile = _profile_item(here.path, before, ctx)
-    return take_over_base(
-        here, old, profile, ctx.scope, given=wire_json(body), stated=switches
-    )
+    return take_over_base(here, old, ctx.scope, given=wire_json(body), stated=switches)
 
 
 def states_an_entry_a_take_over_resets(

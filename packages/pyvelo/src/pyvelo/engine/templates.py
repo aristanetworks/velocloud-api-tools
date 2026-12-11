@@ -281,22 +281,18 @@ def item_copy_base(
     return {**cast("dict[str, Json]", base), **{f.wire: True for f in flags}}
 
 
-def take_over_base(  # noqa: PLR0913 (the copies and the statement each choose)
+def take_over_base(
     place: Place,
     edge_item: Value,
-    profile: Value,
     scope: Scope,
     *,
     given: Value,
     stated: frozenset[str],
 ) -> dict[str, Json]:
-    """The copy a take-over of *edge_item* starts from, switched as run or stated."""
+    """A take-over's copy of *edge_item*: its Default, switched only as stated."""
     obj = cast("Object", place.node)
     base = item_copy_base(place, edge_item, scope)
-    runs = profile if is_dict(profile) else edge_item
-    switches = frozenset(layers.keep_switches(obj))
-    held = layers.with_switches(obj, base, runs if is_dict(runs) else {}, switches)
-    by = layers.with_switches(obj, held, given if is_dict(given) else {}, stated)
+    by = layers.with_switches(obj, base, given if is_dict(given) else {}, stated)
     return base if by == base else item_copy_base(place, edge_item, scope, by=by)
 
 

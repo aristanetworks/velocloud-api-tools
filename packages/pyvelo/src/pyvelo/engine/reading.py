@@ -2123,7 +2123,6 @@ class Reader:
         base = take_over_base(
             chosen,
             old,
-            profile,
             self.scope,
             given=_stated_json(body),
             stated=_stated_paths(body),
