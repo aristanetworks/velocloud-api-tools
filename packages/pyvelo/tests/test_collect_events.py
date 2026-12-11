@@ -11,10 +11,6 @@ import httpx2
 import polars as pl
 import pytest
 from pydantic import MISSING
-from pyvelo.analytics import _events
-from pyvelo.analytics._events import EVENT_COLUMNS
-from pyvelo.analytics.analytics import Analytics
-from pyvelo.analytics.frame import MetricFrame
 from pyvelo.client.enums.event import EventSeverity, EventType
 from pyvelo.client.schemas.event import (
     EnterpriseEventFiltersAnd,
@@ -25,6 +21,10 @@ from pyvelo.client.schemas.event import (
     GetEnterpriseEventsItem,
 )
 from pyvelo.core import ApiInterval
+from pyvelo.frames import _events
+from pyvelo.frames._events import EVENT_COLUMNS
+from pyvelo.frames.frame import Frame
+from pyvelo.frames.reader import FrameReader
 
 from ._replay import Replay, recording, recording_document
 from ._type_support import MockPaginatedClient, MockVcoClientFactory
@@ -33,13 +33,13 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from pyvelo.analytics.meta import FrameMeta
+    from pyvelo.frames.meta import FrameMeta
 
 
 _IDS = itertools.count(1)
 
 
-def _meta(frame: MetricFrame) -> FrameMeta:
+def _meta(frame: Frame) -> FrameMeta:
     assert frame.meta is not None
     return frame.meta
 
@@ -87,8 +87,8 @@ class TestCollectEventsFilterPushdown:
     @pytest.mark.anyio
     async def test_no_filters(self, interval: ApiInterval) -> None:
         client = _make_client([[_make_event()]])
-        analytics = Analytics(client.protocol, enterprise_id=1)
-        result = await analytics.collect_events(interval)
+        reader = FrameReader(client.protocol, enterprise_id=1)
+        result = await reader.collect_events(interval)
         assert len(result) == 1
         req = client.captured_requests[0]
         assert req.filters is MISSING
@@ -96,8 +96,8 @@ class TestCollectEventsFilterPushdown:
     @pytest.mark.anyio
     async def test_event_type_filter(self, interval: ApiInterval) -> None:
         client = _make_client([[_make_event()]])
-        analytics = Analytics(client.protocol, enterprise_id=1)
-        _ = await analytics.collect_events(
+        reader = FrameReader(client.protocol, enterprise_id=1)
+        _ = await reader.collect_events(
             interval, event_types=[EventType.EDGE_DOWN, EventType.EDGE_UP]
         )
         req = client.captured_requests[0]
@@ -114,8 +114,8 @@ class TestCollectEventsFilterPushdown:
     @pytest.mark.anyio
     async def test_severity_filter(self, interval: ApiInterval) -> None:
         client = _make_client([[_make_event()]])
-        analytics = Analytics(client.protocol, enterprise_id=1)
-        _ = await analytics.collect_events(interval, severity=[EventSeverity.CRITICAL])
+        reader = FrameReader(client.protocol, enterprise_id=1)
+        _ = await reader.collect_events(interval, severity=[EventSeverity.CRITICAL])
         req = client.captured_requests[0]
         assert isinstance(req.filters, EnterpriseEventFiltersAnd)
         filters = req.filters.and_
@@ -127,8 +127,8 @@ class TestCollectEventsFilterPushdown:
     @pytest.mark.anyio
     async def test_edge_id_filter(self, interval: ApiInterval) -> None:
         client = _make_client([[_make_event()]])
-        analytics = Analytics(client.protocol, enterprise_id=1)
-        _ = await analytics.collect_events(interval, edge_ids=[100, 200])
+        reader = FrameReader(client.protocol, enterprise_id=1)
+        _ = await reader.collect_events(interval, edge_ids=[100, 200])
         req = client.captured_requests[0]
         assert req.edge_id == [100, 200]
 
@@ -138,8 +138,8 @@ class TestCollectEventsFilterPushdown:
             field="message", operator="contains", value="down"
         )
         client = _make_client([[_make_event()]])
-        analytics = Analytics(client.protocol, enterprise_id=1)
-        _ = await analytics.collect_events(interval, string_filters=[string_filter])
+        reader = FrameReader(client.protocol, enterprise_id=1)
+        _ = await reader.collect_events(interval, string_filters=[string_filter])
         req = client.captured_requests[0]
         assert isinstance(req.filters, EnterpriseEventFiltersAnd)
         filters = req.filters.and_
@@ -151,8 +151,8 @@ class TestCollectEventsFilterPushdown:
     @pytest.mark.anyio
     async def test_combined_filters(self, interval: ApiInterval) -> None:
         client = _make_client([[_make_event()]])
-        analytics = Analytics(client.protocol, enterprise_id=1)
-        _ = await analytics.collect_events(
+        reader = FrameReader(client.protocol, enterprise_id=1)
+        _ = await reader.collect_events(
             interval,
             event_types=[EventType.EDGE_DOWN],
             severity=[EventSeverity.CRITICAL],
@@ -175,8 +175,8 @@ class TestCollectEventsEarlyTermination:
         pages_yielded: list[int] = []
         client = _make_client([page1, page2, page3], on_page=pages_yielded.append)
 
-        analytics = Analytics(client.protocol, enterprise_id=1)
-        result = await analytics.collect_events(interval, max_items=7)
+        reader = FrameReader(client.protocol, enterprise_id=1)
+        result = await reader.collect_events(interval, max_items=7)
 
         assert len(result) == 7
         assert len(pages_yielded) == 2
@@ -185,16 +185,16 @@ class TestCollectEventsEarlyTermination:
     async def test_exact_max_items(self, interval: ApiInterval) -> None:
         page = [_make_event() for _ in range(5)]
         client = _make_client([page])
-        analytics = Analytics(client.protocol, enterprise_id=1)
-        result = await analytics.collect_events(interval, max_items=5)
+        reader = FrameReader(client.protocol, enterprise_id=1)
+        result = await reader.collect_events(interval, max_items=5)
         assert len(result) == 5
 
     @pytest.mark.anyio
     async def test_fewer_than_max(self, interval: ApiInterval) -> None:
         page = [_make_event() for _ in range(3)]
         client = _make_client([page])
-        analytics = Analytics(client.protocol, enterprise_id=1)
-        result = await analytics.collect_events(interval, max_items=100)
+        reader = FrameReader(client.protocol, enterprise_id=1)
+        result = await reader.collect_events(interval, max_items=100)
         assert len(result) == 3
 
 
@@ -202,13 +202,15 @@ class TestCollectEventsPaging:
     @pytest.mark.anyio
     async def test_page_size_follows_max_items(self, interval: ApiInterval) -> None:
         small = _make_client([[_make_event()]])
-        _ = await Analytics(small.protocol, enterprise_id=1).collect_events(
+        _ = await FrameReader(small.protocol, enterprise_id=1).collect_events(
             interval, max_items=50
         )
         assert small.captured_requests[0].limit == 50
 
         default = _make_client([[_make_event()]])
-        _ = await Analytics(default.protocol, enterprise_id=1).collect_events(interval)
+        _ = await FrameReader(default.protocol, enterprise_id=1).collect_events(
+            interval
+        )
         assert default.captured_requests[0].limit == GetEnterpriseEvents.max_page_size
 
     @pytest.mark.anyio
@@ -217,9 +219,9 @@ class TestCollectEventsPaging:
     ) -> None:
         pages = [[_make_event() for _ in range(3)] for _ in range(2)]
         client = _make_client(pages)
-        analytics = Analytics(client.protocol, enterprise_id=1)
+        reader = FrameReader(client.protocol, enterprise_id=1)
         with caplog.at_level(logging.WARNING):
-            result = await analytics.collect_events(interval, max_items=4)
+            result = await reader.collect_events(interval, max_items=4)
         assert len(result) == 4
         assert _meta(result).warnings == ["truncated at max_items=4"]
         assert not [r for r in caplog.records if r.levelno == logging.WARNING]
@@ -227,8 +229,8 @@ class TestCollectEventsPaging:
     @pytest.mark.anyio
     async def test_exact_end_has_no_warning(self, interval: ApiInterval) -> None:
         client = _make_client([[_make_event() for _ in range(4)]])
-        analytics = Analytics(client.protocol, enterprise_id=1)
-        result = await analytics.collect_events(interval, max_items=4)
+        reader = FrameReader(client.protocol, enterprise_id=1)
+        result = await reader.collect_events(interval, max_items=4)
         assert len(result) == 4
         assert _meta(result).warnings == []
 
@@ -239,16 +241,16 @@ class TestCollectEventsOutput:
         self, interval: ApiInterval
     ) -> None:
         client = _make_client([[_make_event()]])
-        analytics = Analytics(client.protocol, enterprise_id=1)
-        result = await analytics.collect_events(interval)
+        reader = FrameReader(client.protocol, enterprise_id=1)
+        result = await reader.collect_events(interval)
         assert result.columns == [c.name for c in EVENT_COLUMNS]
         assert result.columns[:2] == ["event_id", "ts"]
 
     @pytest.mark.anyio
     async def test_event_values_are_strings(self, interval: ApiInterval) -> None:
         client = _make_client([[_make_event(event="EDGE_DOWN", severity="CRITICAL")]])
-        analytics = Analytics(client.protocol, enterprise_id=1)
-        result = await analytics.collect_events(interval)
+        reader = FrameReader(client.protocol, enterprise_id=1)
+        result = await reader.collect_events(interval)
         row = result.rows[0]
         assert row["event"] == "EDGE_DOWN"
         assert row["severity"] == "CRITICAL"
@@ -262,8 +264,8 @@ class TestCollectEventsOutput:
             _make_event(event="EDGE_DOWN", severity="CRITICAL"),
         ]
         client = _make_client([events])
-        analytics = Analytics(client.protocol, enterprise_id=1)
-        result = await analytics.collect_events(interval)
+        reader = FrameReader(client.protocol, enterprise_id=1)
+        result = await reader.collect_events(interval)
         grouped = result.group_by("event").agg(count="n")
         assert len(grouped) == 2
         top = result.top_n(1, by="event", descending=True)
@@ -306,11 +308,11 @@ async def _replayed(
     mock_vco_client: MockVcoClientFactory,
     interval: ApiInterval | None = None,
     **kwargs: Any,
-) -> tuple[MetricFrame, Replay]:
+) -> tuple[Frame, Replay]:
     replay = Replay({METHOD: PAGES}, folder=FOLDER)
     client = await mock_vco_client(_with_last_page(replay))
-    analytics = Analytics(client, enterprise_id=1)
-    frame = await analytics.collect_events(interval or _window(), **kwargs)
+    reader = FrameReader(client, enterprise_id=1)
+    frame = await reader.collect_events(interval or _window(), **kwargs)
     return frame, replay
 
 
@@ -353,8 +355,8 @@ async def test_events_truncation_is_a_warning(
 
 async def test_events_zero_rows_schema() -> None:
     client = _make_client([[]])
-    analytics = Analytics(client.protocol, enterprise_id=1)
-    frame = await analytics.collect_events(_window())
+    reader = FrameReader(client.protocol, enterprise_id=1)
+    frame = await reader.collect_events(_window())
     meta = _meta(frame)
     assert len(frame) == 0
     assert frame.columns == [c.name for c in EVENT_COLUMNS]
@@ -397,6 +399,6 @@ async def test_events_frame_is_described(
     assert meta.column("detail").role == "attribute"
     path = tmp_path / "frame.parquet"
     frame.write_parquet(path)
-    back = MetricFrame.read_parquet(path)
+    back = Frame.read_parquet(path)
     assert back.to_polars().equals(frame.to_polars())
     assert back.meta == frame.meta

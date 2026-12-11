@@ -2985,7 +2985,7 @@ def redact_report(
     And by the line that raised.
 
     A test is a live configuration test if it is marked ``integration`` and
-    uses the ``lab`` fixture; the analytics tests assert on values and are left
+    uses the ``lab`` fixture; the frames tests assert on values and are left
     alone. The place is the last frame in the tests' own code: a frame of this
     support module, or of a library the test called, is not where the test went
     wrong. Where no frame is in a ``tests`` directory it is the last frame.

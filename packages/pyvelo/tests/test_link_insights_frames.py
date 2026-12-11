@@ -6,7 +6,15 @@ from typing import Any, cast
 
 import polars as pl
 import pytest
-from pyvelo.analytics._link_insights import (
+from pyvelo.client.enums.monitoring import DegradationViewBy
+from pyvelo.client.schemas.monitoring import (
+    GetLinkDegradationDetailsResult,
+    GetLinkDegradationSummaryResult,
+    GetLinkFlapSummaryResult,
+    GetLinkInsightsOverviewResult,
+)
+from pyvelo.core.identity import EdgeIdentity, LinkIdentity
+from pyvelo.frames._link_insights import (
     DEGRADATION_COLUMNS,
     INTERVAL_AS_REQUESTED,
     OTHERS_NAME,
@@ -17,16 +25,8 @@ from pyvelo.analytics._link_insights import (
     flap_summary_frame,
     overview_frame,
 )
-from pyvelo.analytics.frame import MetricFrame
-from pyvelo.analytics.meta import FrameMeta, Source, Stage, Vantage
-from pyvelo.client.enums.monitoring import DegradationViewBy
-from pyvelo.client.schemas.monitoring import (
-    GetLinkDegradationDetailsResult,
-    GetLinkDegradationSummaryResult,
-    GetLinkFlapSummaryResult,
-    GetLinkInsightsOverviewResult,
-)
-from pyvelo.core.identity import EdgeIdentity, LinkIdentity
+from pyvelo.frames.frame import Frame
+from pyvelo.frames.meta import FrameMeta, Source, Stage, Vantage
 from pyvelo.resolvers.base import ResolverRegistry
 from pyvelo.resolvers.edge import EdgeResolver
 from pyvelo.resolvers.link import LinkResolver
@@ -115,19 +115,19 @@ def _view(name: str) -> DegradationViewBy:
     return DegradationViewBy(name.split("_")[1])
 
 
-def _deg_frame(name: str, stages: Sequence[Stage] = ("before",)) -> MetricFrame:
+def _deg_frame(name: str, stages: Sequence[Stage] = ("before",)) -> Frame:
     view = _view(name)
     ids = None if view is ISP else _recorded_ids()
     return degradation_summary_frame(_deg(name), view, stages, _ctx(ids))
 
 
-def _flap_frame(name: str) -> MetricFrame:
+def _flap_frame(name: str) -> Frame:
     view = _view(name)
     ids = None if view is ISP else _recorded_ids()
     return flap_summary_frame(_flap(name), view, _ctx(ids))
 
 
-def _meta(frame: MetricFrame) -> FrameMeta:
+def _meta(frame: Frame) -> FrameMeta:
     assert frame.meta is not None
     return frame.meta
 
@@ -338,7 +338,7 @@ def test_flap_views() -> None:
     assert {"num_edges", "num_flapping_edges"} <= set(isp.columns)
 
 
-def _all_frames() -> list[MetricFrame]:
+def _all_frames() -> list[Frame]:
     overview = GetLinkInsightsOverviewResult.model_validate(recording("overview"))
     return [
         overview_frame(overview, _ctx(None)),
@@ -362,7 +362,7 @@ def test_every_column_has_meta_and_arrow_round_trips() -> None:
         assert [c.name for c in meta.columns] == frame.columns
         assert meta.interval_start == T0
         assert INTERVAL_AS_REQUESTED in meta.warnings
-        back = MetricFrame.from_arrow(frame.to_arrow())
+        back = Frame.from_arrow(frame.to_arrow())
         assert back.to_polars().equals(frame.to_polars())
         assert back.meta == frame.meta
 
@@ -375,7 +375,7 @@ def test_every_frame_has_a_unique_grain_and_round_trips_through_parquet(
         assert not frame.to_polars().select(meta.grain).is_duplicated().any()
         path = tmp_path / f"{index}.parquet"
         frame.write_parquet(path)
-        back = MetricFrame.read_parquet(path)
+        back = Frame.read_parquet(path)
         assert back.to_polars().equals(frame.to_polars())
         assert back.meta == frame.meta
 
@@ -420,9 +420,7 @@ def _details(name: str = "det_full") -> GetLinkDegradationDetailsResult:
     return GetLinkDegradationDetailsResult.model_validate(recording(name))
 
 
-def _details_frame(
-    name: str = "det_full", ids: RegistryRows | None = None
-) -> MetricFrame:
+def _details_frame(name: str = "det_full", ids: RegistryRows | None = None) -> Frame:
     items = _details(name).data
     assert isinstance(items, list)
     return details_frame(items, _ctx(_recorded_ids() if ids is None else ids))

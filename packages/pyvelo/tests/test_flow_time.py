@@ -3,7 +3,8 @@ from itertools import pairwise
 
 import pytest
 from pydantic import MISSING
-from pyvelo.analytics._time import (
+from pyvelo.core import ApiInterval
+from pyvelo.frames._time import (
     ROLLUP_MS,
     AlignedInterval,
     Grid,
@@ -11,7 +12,6 @@ from pyvelo.analytics._time import (
     bucket_steps,
     widen_to,
 )
-from pyvelo.core import ApiInterval
 
 
 def test_align_interval_outward() -> None:

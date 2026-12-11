@@ -19,11 +19,11 @@ import live_support as live
 import pytest
 import pytest_asyncio
 from live_support import Lab, discover_lab
-from pyvelo.analytics import Analytics
-from pyvelo.analytics.frame import MetricFrame
 from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.config import ConfigPipeline, build_default_pipeline
 from pyvelo.core import ApiInterval
+from pyvelo.frames import FrameReader
+from pyvelo.frames.frame import Frame
 
 from ._discovery import VcoTestContext, discover
 
@@ -89,7 +89,7 @@ def enterprise_id() -> int:
 def config_enterprise_id() -> int | None:
     """The enterprise the configuration tests name in their requests, if one is set.
 
-    Unlike the analytics tests, these do not need VCO_ENTERPRISE_ID: a token that
+    Unlike the frames tests, these do not need VCO_ENTERPRISE_ID: a token that
     belongs to one enterprise works without it.
     """
     val = _env("VCO_ENTERPRISE_ID")
@@ -114,8 +114,8 @@ async def ctx(vco_client: VcoClient, enterprise_id: int) -> VcoTestContext:
 
 
 @pytest_asyncio.fixture(scope="session", loop_scope="session")
-async def analytics(vco_client: VcoClient, enterprise_id: int) -> Analytics:
-    return Analytics(vco_client, enterprise_id=enterprise_id)
+async def reader(vco_client: VcoClient, enterprise_id: int) -> FrameReader:
+    return FrameReader(vco_client, enterprise_id=enterprise_id)
 
 
 GROUP_LABELS = (
@@ -130,8 +130,8 @@ GROUP_LABELS = (
 )
 
 
-def assert_frame_valid(frame: MetricFrame, *, check_other: bool = True) -> None:
-    assert isinstance(frame, MetricFrame)
+def assert_frame_valid(frame: Frame, *, check_other: bool = True) -> None:
+    assert isinstance(frame, Frame)
     if not check_other:
         return
     labels = [c for c in GROUP_LABELS if c in frame.columns]

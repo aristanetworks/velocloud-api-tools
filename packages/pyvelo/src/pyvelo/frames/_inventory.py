@@ -1,0 +1,306 @@
+"""Inventory snapshots: one row per entity as the VCO reports it now."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime
+from enum import StrEnum
+from typing import TYPE_CHECKING, Final
+
+import polars as pl
+
+from pyvelo.client.enums.edge import EdgeField
+from pyvelo.core import value_or
+from pyvelo.core.identity import link_name
+from pyvelo.frames._collect import truncated_warning
+from pyvelo.frames.columns import Col, declared_frame
+from pyvelo.frames.id_columns import (
+    EDGE_ID,
+    EDGE_LOGICAL_ID,
+    EDGE_NAME,
+    ENTERPRISE_ID,
+    ENTITY_KEYS,
+    INTERFACE,
+    ISP,
+    LINK_ID,
+    LINK_LOGICAL_ID,
+    LINK_NAME,
+)
+from pyvelo.frames.meta import ColumnMeta
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Sequence
+
+    from pyvelo.client.paged import Paged
+    from pyvelo.client.schemas.edge import EdgeLink, Site
+    from pyvelo.client.schemas.enterprise import (
+        EnterpriseEdgeLink,
+        GetEnterpriseEdgesItem,
+    )
+    from pyvelo.frames.frame import Frame
+    from pyvelo.frames.meta import Source
+
+EDGE_FIELDS: Final = [
+    EdgeField.ID,
+    EdgeField.NAME,
+    EdgeField.LOGICAL_ID,
+    EdgeField.ENTERPRISE_ID,
+    EdgeField.EDGE_STATE,
+    EdgeField.ACTIVATION_STATE,
+    EdgeField.SERVICE_STATE,
+    EdgeField.HA_STATE,
+    EdgeField.MODEL_NUMBER,
+    EdgeField.DEVICE_FAMILY,
+    EdgeField.SOFTWARE_VERSION,
+    EdgeField.SERIAL_NUMBER,
+    EdgeField.DESCRIPTION,
+    EdgeField.LAST_CONTACT,
+    EdgeField.CREATED,
+    EdgeField.SITE_ID,
+]
+"""The edge fields the edge snapshot reads; ``site`` comes through ``with``."""
+
+LINK_EDGE_FIELDS: Final = [
+    EdgeField.ID,
+    EdgeField.NAME,
+    EdgeField.LOGICAL_ID,
+    EdgeField.ENTERPRISE_ID,
+    EdgeField.SERVICE_STATE,
+]
+"""The edge fields the link snapshot reads; ``links`` comes through ``with``."""
+
+
+def snapshot_time() -> datetime:
+    """The ``as_of`` of a snapshot: UTC now, taken before the first request."""
+    return datetime.now(UTC)
+
+
+def row_enterprise_id(value: object, reader_enterprise_id: int | None) -> int | None:
+    """A row's enterprise: the VCO's value, else the ``FrameReader`` one."""
+    return value if isinstance(value, int) else reader_enterprise_id
+
+
+def frame_enterprise_id(
+    reader_enterprise_id: int | None, row_ids: Iterable[int | None]
+) -> int | None:
+    """The ``FrameReader`` enterprise, else the rows' one value, else ``None``."""
+    if reader_enterprise_id is not None:
+        return reader_enterprise_id
+    ids = {i for i in row_ids if i is not None}
+    return ids.pop() if len(ids) == 1 else None
+
+
+def plain(value: object) -> object:
+    """*value* as a cell: ``MISSING`` to null, enums to values, UUIDs to text."""
+    value = value_or(value, None)
+    if isinstance(value, StrEnum):
+        return value.value
+    if isinstance(value, uuid.UUID):
+        return str(value)
+    return value
+
+
+def attr(name: str, dtype: type[pl.DataType] | pl.DataType, description: str) -> Col:
+    meta = ColumnMeta(name=name, role="attribute", agg="none", description=description)
+    return Col(meta, dtype)
+
+
+UTC_TIMESTAMP: Final = pl.Datetime("us", "UTC")
+SITE_ID: Final = Col(
+    ColumnMeta(name="site_id", role="id", agg="none", description="The site's VCO ID."),
+    pl.Int64,
+)
+SITE_LATITUDE: Final = attr("site_latitude", pl.Float64, "The site's latitude.")
+SITE_LONGITUDE: Final = attr("site_longitude", pl.Float64, "The site's longitude.")
+TIME_ZONE: Final = attr("time_zone", pl.Utf8, "The site's IANA time zone.")
+
+EDGE_COLUMNS: Final[Sequence[Col]] = (
+    ENTERPRISE_ID,
+    EDGE_ID,
+    EDGE_NAME,
+    EDGE_LOGICAL_ID,
+    attr("edge_state", pl.Utf8, "The edge's connection state."),
+    attr("activation_state", pl.Utf8, "The edge's activation state."),
+    attr("service_state", pl.Utf8, "The edge's service state."),
+    attr("ha_state", pl.Utf8, "The edge's high-availability state."),
+    attr("model_number", pl.Utf8, "The edge's hardware model."),
+    attr("device_family", pl.Utf8, "The edge's device family."),
+    attr("software_version", pl.Utf8, "The edge's software version."),
+    attr("serial_number", pl.Utf8, "The edge's serial number."),
+    attr("description", pl.Utf8, "The edge's description."),
+    attr("last_contact", UTC_TIMESTAMP, "When the edge last contacted the VCO."),
+    attr("created", UTC_TIMESTAMP, "When the edge was created."),
+    SITE_ID,
+    SITE_LATITUDE,
+    SITE_LONGITUDE,
+    TIME_ZONE,
+)
+
+_EDGE_FIELDS: Final = {
+    "edge_id": "id_",
+    "edge_name": "name",
+    "edge_logical_id": "logical_id",
+    "edge_state": "edge_state",
+    "activation_state": "activation_state",
+    "service_state": "service_state",
+    "ha_state": "ha_state",
+    "model_number": "model_number",
+    "device_family": "device_family",
+    "software_version": "software_version",
+    "serial_number": "serial_number",
+    "description": "description",
+    "last_contact": "last_contact",
+    "created": "created",
+    "site_id": "site_id",
+}
+
+
+def site_coordinates(site: Site | None) -> tuple[float | None, float | None]:
+    """The site's latitude and longitude; both ``None`` when unset or at (0, 0)."""
+    if site is None:
+        return None, None
+    lat, lon = plain(site.lat), plain(site.lon)
+    if not isinstance(lat, float | int) or not isinstance(lon, float | int):
+        return None, None
+    if lat == 0 and lon == 0:
+        return None, None
+    return float(lat), float(lon)
+
+
+def _edge_row(
+    item: GetEnterpriseEdgesItem, reader_enterprise_id: int | None
+) -> dict[str, object]:
+    row = {col: plain(getattr(item, attr)) for col, attr in _EDGE_FIELDS.items()}
+    row["enterprise_id"] = row_enterprise_id(
+        plain(item.enterprise_id), reader_enterprise_id
+    )
+    site = value_or(item.site, None)
+    row["site_latitude"], row["site_longitude"] = site_coordinates(site)
+    row["time_zone"] = None if site is None else _text(plain(site.timezone))
+    return row
+
+
+def edges_frame(
+    items: Sequence[GetEnterpriseEdgesItem],
+    *,
+    reader_enterprise_id: int | None,
+    as_of: datetime,
+    source: Source,
+    warnings: Sequence[str] = (),
+) -> Frame:
+    """The edge snapshot of *items*."""
+    rows = [_edge_row(item, reader_enterprise_id) for item in items]
+    enterprise_ids = [r["enterprise_id"] for r in rows]
+    return declared_frame(
+        rows,
+        EDGE_COLUMNS,
+        kind="snapshot",
+        entity="edge",
+        grain=list(ENTITY_KEYS["edge"]),
+        enterprise_id=frame_enterprise_id(
+            reader_enterprise_id, [i for i in enterprise_ids if isinstance(i, int)]
+        ),
+        as_of=as_of,
+        source=source,
+        warnings=list(warnings),
+    )
+
+
+LINK_COLUMNS: Final[Sequence[Col]] = (
+    ENTERPRISE_ID,
+    EDGE_ID,
+    EDGE_NAME,
+    EDGE_LOGICAL_ID,
+    LINK_ID,
+    LINK_NAME,
+    LINK_LOGICAL_ID,
+    INTERFACE,
+    ISP,
+    attr("link_state", pl.Utf8, "The link's connection state."),
+    attr("link_mode", pl.Utf8, "The link's mode: active, backup or hot standby."),
+    attr("link_type", pl.Utf8, "The link's network type: Ethernet, wireless or Wi-Fi."),
+    attr("last_active", UTC_TIMESTAMP, "When the link was last active."),
+)
+
+
+def _link_row(
+    item: GetEnterpriseEdgesItem, link: EdgeLink, reader_enterprise_id: int | None
+) -> dict[str, object]:
+    link_id, isp = plain(link.id_), plain(link.isp)
+    return {
+        "enterprise_id": row_enterprise_id(
+            plain(item.enterprise_id), reader_enterprise_id
+        ),
+        "edge_id": plain(item.id_),
+        "edge_name": plain(item.name),
+        "edge_logical_id": plain(item.logical_id),
+        "link_id": link_id,
+        "link_name": link_name(
+            _text(plain(link.display_name)),
+            _text(plain(link.name)),
+            _text(plain(link.logical_id)),
+        ),
+        "link_logical_id": plain(link.logical_id),
+        "interface": plain(link.interface),
+        "isp": isp,
+        "link_state": plain(link.state),
+        "link_mode": plain(link.link_mode),
+        "link_type": plain(link.network_type),
+        "last_active": plain(link.last_active),
+    }
+
+
+def _text(value: object) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+async def collect_link_rows(
+    links: Paged[EnterpriseEdgeLink],
+    reader_enterprise_id: int | None,
+    *,
+    max_items: int,
+) -> tuple[list[dict[str, object]], list[str]]:
+    """The first *max_items* link rows of *links* and the warnings before the cut."""
+    dropped: list[tuple[int, str]] = []
+    kept = 0
+
+    def has_id(item: EnterpriseEdgeLink) -> bool:
+        nonlocal kept
+        if plain(item.link.id_) is None:
+            edge_id = plain(item.edge.id_)
+            dropped.append((kept, f"link without id on edge {edge_id} dropped"))
+            return False
+        kept += 1
+        return True
+
+    collected = await links.filter(has_id, budgeted=False).collect(max_items)
+    warnings = [warning for before, warning in dropped if before < max_items]
+    if collected.truncated:
+        warnings.append(truncated_warning(max_items))
+    rows = [_link_row(i.edge, i.link, reader_enterprise_id) for i in collected.items]
+    return rows, warnings
+
+
+def links_frame(
+    rows: Sequence[dict[str, object]],
+    *,
+    reader_enterprise_id: int | None,
+    as_of: datetime,
+    source: Source,
+    warnings: Sequence[str] = (),
+) -> Frame:
+    """The link snapshot of *rows*."""
+    return declared_frame(
+        rows,
+        LINK_COLUMNS,
+        kind="snapshot",
+        entity="link",
+        grain=list(ENTITY_KEYS["link"]),
+        enterprise_id=frame_enterprise_id(
+            reader_enterprise_id,
+            [i for r in rows if isinstance(i := r["enterprise_id"], int)],
+        ),
+        as_of=as_of,
+        source=source,
+        warnings=list(warnings),
+    )

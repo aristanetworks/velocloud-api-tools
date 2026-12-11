@@ -2,14 +2,14 @@
 # /// script
 # requires-python = ">=3.13"
 # dependencies = [
-#     "pyvelo[analytics,dotenv] @ git+https://github.com/aristanetworks/velocloud-api-tools.git#subdirectory=packages/pyvelo",
+#     "pyvelo[frames,dotenv] @ git+https://github.com/aristanetworks/velocloud-api-tools.git#subdirectory=packages/pyvelo",
 #     "pydantic>=2.14.1",
 # ]
 # ///
 """Show which analytics queries return data for an enterprise, and which fail.
 
 Picks a connected edge, finds its links, an SD-WAN peer, its gateway and the
-enterprise's NSD service, then runs every ``Analytics`` query over the last
+enterprise's NSD service, then runs every ``FrameReader`` query over the last
 ``--hours`` and prints one row per query: the rows it returned, empty, the
 error, or why it was skipped.
 
@@ -39,9 +39,6 @@ _RERUN_FLAG = "PYVELO_EXAMPLES_UV_RERUN"
 
 try:
     from pydantic import MISSING, ValidationError
-    from pyvelo.analytics import Analytics, FlowGroupBy, FlowMetric
-    from pyvelo.analytics.enums import EnterpriseFirewallType, FirewallType
-    from pyvelo.analytics.frame import MetricFrame
     from pyvelo.client import VcoClient, get_vco_credentials
     from pyvelo.client.enums import EdgeState
     from pyvelo.client.enums.edge import GetEdgeWith, SdwanPeerType
@@ -59,6 +56,9 @@ try:
     )
     from pyvelo.client.schemas.metrics import LinkPair
     from pyvelo.core import ApiInterval
+    from pyvelo.frames import FlowGroupBy, FlowMetric, FrameReader
+    from pyvelo.frames.enums import EnterpriseFirewallType, FirewallType
+    from pyvelo.frames.frame import Frame
 except ModuleNotFoundError:
     _uv = shutil.which("uv")
     if __name__ != "__main__" or _uv is None or os.environ.get(_RERUN_FLAG):
@@ -82,7 +82,7 @@ class Status(StrEnum):
 
 @dataclass
 class QueryResult:
-    """The outcome of one ``Analytics`` call, with its row count or why it failed."""
+    """The outcome of one ``FrameReader`` call, with its row count or why it failed."""
 
     name: str
     status: Status
@@ -171,10 +171,10 @@ def _log_validation_detail(name: str, exc: ValidationError) -> None:
     )
 
 
-async def run_query(name: str, fn: Callable[[], Awaitable[MetricFrame]]) -> QueryResult:
+async def run_query(name: str, fn: Callable[[], Awaitable[Frame]]) -> QueryResult:
     """Run *fn* as the query *name*: its row count, empty, or the error it raised."""
     try:
-        frame: MetricFrame = await fn()
+        frame: Frame = await fn()
         if len(frame) > 0:
             return QueryResult(name, Status.DATA, rows=len(frame))
         return QueryResult(name, Status.EMPTY, rows=0)
@@ -316,11 +316,11 @@ async def discover_context(  # noqa: C901, PLR0912, PLR0915 (existing: split it 
 
 
 async def run_all_queries(
-    analytics: Analytics,
+    reader: FrameReader,
     interval: ApiInterval,
     ctx: DiscoveredContext,
 ) -> list[QueryResult]:
-    """Call every ``Analytics`` method, skipping those the context has nothing for."""
+    """Call every ``FrameReader`` method, skipping those the context has nothing for."""
     results: list[QueryResult] = []
 
     edge_id = ctx.edge_id
@@ -330,7 +330,7 @@ async def run_all_queries(
         [
             await run_query(
                 f"edge_flow_metrics({gb.name})",
-                lambda gb=gb: analytics.get_edge_flow_metrics(
+                lambda gb=gb: reader.get_edge_flow_metrics(
                     edge_id,
                     interval,
                     gb,
@@ -347,7 +347,7 @@ async def run_all_queries(
         [
             await run_query(
                 f"edge_flow_series({gb.name})",
-                lambda gb=gb: analytics.get_edge_flow_series(
+                lambda gb=gb: reader.get_edge_flow_series(
                     edge_id,
                     interval,
                     gb,
@@ -363,7 +363,7 @@ async def run_all_queries(
         [
             await run_query(
                 f"enterprise_flow_metrics({vb.name})",
-                lambda vb=vb: analytics.get_enterprise_flow_metrics(interval, vb),
+                lambda vb=vb: reader.get_enterprise_flow_metrics(interval, vb),
             )
             for vb in BasicMetricViewBy
         ]
@@ -373,13 +373,13 @@ async def run_all_queries(
     results.append(
         await run_query(
             "edge_link_metrics",
-            lambda: analytics.get_edge_link_metrics(edge_id, interval),
+            lambda: reader.get_edge_link_metrics(edge_id, interval),
         )
     )
     results.append(
         await run_query(
             "edge_link_series",
-            lambda: analytics.get_edge_link_series(edge_id, interval),
+            lambda: reader.get_edge_link_series(edge_id, interval),
         )
     )
 
@@ -387,7 +387,7 @@ async def run_all_queries(
     results.append(
         await run_query(
             "aggregate_link_metrics",
-            lambda: analytics.get_aggregate_link_metrics(interval),
+            lambda: reader.get_aggregate_link_metrics(interval),
         )
     )
 
@@ -396,13 +396,13 @@ async def run_all_queries(
         results.append(
             await run_query(
                 "edge_interface_metrics",
-                lambda: analytics.get_edge_interface_metrics(edge_id, interval),
+                lambda: reader.get_edge_interface_metrics(edge_id, interval),
             )
         )
         results.append(
             await run_query(
                 "edge_interface_series",
-                lambda: analytics.get_edge_interface_series(edge_id, interval),
+                lambda: reader.get_edge_interface_series(edge_id, interval),
             )
         )
     else:
@@ -419,15 +419,13 @@ async def run_all_queries(
         results.append(
             await run_query(
                 "edge_path_metrics",
-                lambda: analytics.get_edge_path_metrics(edge_id, interval, peer_id),
+                lambda: reader.get_edge_path_metrics(edge_id, interval, peer_id),
             )
         )
         results.append(
             await run_query(
                 "edge_path_series",
-                lambda: analytics.get_edge_path_series(
-                    edge_id, interval, peer_id, paths
-                ),
+                lambda: reader.get_edge_path_series(edge_id, interval, peer_id, paths),
             )
         )
     else:
@@ -444,7 +442,7 @@ async def run_all_queries(
         results.append(
             await run_query(
                 "nsd_tunnel_metrics",
-                lambda: analytics.get_nsd_tunnel_metrics(nsd_id, interval),
+                lambda: reader.get_nsd_tunnel_metrics(nsd_id, interval),
             )
         )
     else:
@@ -477,7 +475,7 @@ async def run_all_queries(
         results.append(
             await run_query(
                 f"edge_fw({fw_type.name},{view_by})",
-                lambda ft=fw_type, vb=view_by: analytics.get_edge_firewall_metrics(
+                lambda ft=fw_type, vb=view_by: reader.get_edge_firewall_metrics(
                     edge_id,
                     interval,
                     ft,
@@ -490,9 +488,7 @@ async def run_all_queries(
     results.append(
         await run_query(
             "edge_firewall_series",
-            lambda: analytics.get_edge_firewall_series(
-                edge_id, interval, max_samples=10
-            ),
+            lambda: reader.get_edge_firewall_series(edge_id, interval, max_samples=10),
         )
     )
 
@@ -528,12 +524,10 @@ async def run_all_queries(
         results.append(
             await run_query(
                 f"ent_fw({label})",
-                lambda et=ent_type, vb=view_by: (
-                    analytics.get_enterprise_firewall_metrics(
-                        interval,
-                        et,
-                        vb,
-                    )
+                lambda et=ent_type, vb=view_by: reader.get_enterprise_firewall_metrics(
+                    interval,
+                    et,
+                    vb,
                 ),
             )
         )
@@ -542,13 +536,13 @@ async def run_all_queries(
     results.append(
         await run_query(
             "edge_health_metrics",
-            lambda: analytics.get_edge_health_metrics(edge_id, interval),
+            lambda: reader.get_edge_health_metrics(edge_id, interval),
         )
     )
     results.append(
         await run_query(
             "edge_health_series",
-            lambda: analytics.get_edge_health_series(edge_id, interval),
+            lambda: reader.get_edge_health_series(edge_id, interval),
         )
     )
 
@@ -558,13 +552,13 @@ async def run_all_queries(
         results.append(
             await run_query(
                 "gateway_health_metrics",
-                lambda: analytics.get_gateway_health_metrics(gw_id, interval),
+                lambda: reader.get_gateway_health_metrics(gw_id, interval),
             )
         )
         results.append(
             await run_query(
                 "gateway_health_series",
-                lambda: analytics.get_gateway_health_series(gw_id, interval),
+                lambda: reader.get_gateway_health_series(gw_id, interval),
             )
         )
     else:
@@ -579,7 +573,7 @@ async def run_all_queries(
     results.append(
         await run_query(
             "edge_qoe_series",
-            lambda: analytics.get_edge_qoe_series(edge_id, interval),
+            lambda: reader.get_edge_qoe_series(edge_id, interval),
         )
     )
 
@@ -587,13 +581,13 @@ async def run_all_queries(
     results.append(
         await run_query(
             "nni_metrics",
-            lambda: analytics.get_nni_metrics(interval),
+            lambda: reader.get_nni_metrics(interval),
         )
     )
     results.append(
         await run_query(
             "nni_series",
-            lambda: analytics.get_nni_series(interval),
+            lambda: reader.get_nni_series(interval),
         )
     )
 
@@ -605,7 +599,7 @@ def print_results(
 ) -> None:
     """Print a numbered table of *results* and a count of each status."""
     header = (
-        f"Analytics coverage — enterprise {enterprise_id}, {hours}h, "
+        f"FrameReader coverage — enterprise {enterprise_id}, {hours}h, "
         f"edge {ctx.edge_name} ({ctx.edge_id}, {ctx.edge_version})"
     )
     sep = "=" * max(len(header), 78)
@@ -661,8 +655,8 @@ async def main() -> None:
             print("FATAL: No connected edge found, so no query can run")
             sys.exit(1)
 
-        analytics = Analytics(client, enterprise_id=enterprise_id)
-        results = await run_all_queries(analytics, interval, ctx)
+        reader = FrameReader(client, enterprise_id=enterprise_id)
+        results = await run_all_queries(reader, interval, ctx)
 
     print_results(results, enterprise_id, args.hours, ctx)
 

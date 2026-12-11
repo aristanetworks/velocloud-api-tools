@@ -4,19 +4,19 @@ from typing import Any, cast
 
 import polars as pl
 import pytest
-from pyvelo.analytics import _time as time_module
-from pyvelo.analytics._flow import FlowContext, edge_flow_totals_frame, measure_columns
-from pyvelo.analytics._names import Names
-from pyvelo.analytics._time import INTERVAL_ALIGNED, IRREGULAR, align_interval
-from pyvelo.analytics.analytics import Analytics
-from pyvelo.analytics.enums import FlowGroupBy, FlowMetric
-from pyvelo.analytics.frame import MetricFrame
-from pyvelo.analytics.meta import FrameMeta, Source, Vantage
 from pyvelo.client.schemas.metrics import (
     EdgeSegmentMetricsItem,
     EnterpriseFlowMetricsFilter,
 )
 from pyvelo.core import ApiInterval
+from pyvelo.frames import _time as time_module
+from pyvelo.frames._flow import FlowContext, edge_flow_totals_frame, measure_columns
+from pyvelo.frames._names import Names
+from pyvelo.frames._time import INTERVAL_ALIGNED, IRREGULAR, align_interval
+from pyvelo.frames.enums import FlowGroupBy, FlowMetric
+from pyvelo.frames.frame import Frame
+from pyvelo.frames.meta import FrameMeta, Source, Vantage
+from pyvelo.frames.reader import FrameReader
 
 from ._replay import Replay, recording, recording_document, recording_names
 from ._type_support import MockVcoClientFactory
@@ -85,17 +85,15 @@ async def _frame(
     *,
     interval: ApiInterval | None = None,
     **kwargs: Any,
-) -> tuple[MetricFrame, Replay]:
+) -> tuple[Frame, Replay]:
     replay = Replay(
         {_doc(name)["method"]: name, APPS: "applications", SEGMENTS: "segments"}
         | {EDGES: "edges"},
         folder=FOLDER,
     )
-    analytics = Analytics(await mock_vco_client(replay.handler), enterprise_id=1)
+    reader = FrameReader(await mock_vco_client(replay.handler), enterprise_id=1)
     method = (
-        analytics.get_edge_flow_series
-        if _series(name)
-        else analytics.get_edge_flow_metrics
+        reader.get_edge_flow_series if _series(name) else reader.get_edge_flow_metrics
     )
     frame = await method(
         _edge(name), interval or _interval(name), _group(name), **kwargs
@@ -103,7 +101,7 @@ async def _frame(
     return frame, replay
 
 
-def _meta(frame: MetricFrame) -> FrameMeta:
+def _meta(frame: Frame) -> FrameMeta:
     assert frame.meta is not None
     return frame.meta
 
@@ -347,7 +345,7 @@ async def test_every_edge_flow_frame_is_described(
     assert meta.vantage == Vantage(entity="edge", id=_edge(name))
     path = tmp_path / "frame.parquet"
     frame.write_parquet(path)
-    back = MetricFrame.read_parquet(path)
+    back = Frame.read_parquet(path)
     assert back.to_polars().equals(frame.to_polars())
     assert back.meta == frame.meta
 

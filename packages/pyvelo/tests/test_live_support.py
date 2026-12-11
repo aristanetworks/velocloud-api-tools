@@ -823,8 +823,8 @@ def test_other_tests_and_worded_failures_are_left() -> None:
 
     error = raising(KeyError("x"))
     assert redacted(error, marks=()) == "as pytest made it"
-    # A live test that does not read configuration: the analytics tests.
-    assert redacted(error, fixtures=("analytics",)) == "as pytest made it"
+    # A live test that does not read configuration: the frames tests.
+    assert redacted(error, fixtures=("reader",)) == "as pytest made it"
     assert redacted(worded) == "as pytest made it"
     assert redacted(lambda: None, failed=False) == "as pytest made it"
 
@@ -2607,14 +2607,14 @@ def string_constants(function: ast.AST) -> list[str]:
 
 
 def test_every_method_the_read_only_live_tests_reach_passes_the_guard() -> None:
-    """The methods named in the analytics are reads.
+    """The methods named in the frames package are reads.
 
     So are those named in each read operation of the client.
     """
     source = pathlib.Path(pyvelo.__file__).parent
     method = re.compile(r"[a-zA-Z]+/[a-zA-Z]+")
     reached: set[str] = set()
-    for path in (source / "analytics").glob("*.py"):
+    for path in (source / "frames").glob("*.py"):
         reached.update(
             text
             for text in string_constants(ast.parse(path.read_text()))
