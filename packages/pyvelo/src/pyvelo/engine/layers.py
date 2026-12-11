@@ -859,12 +859,29 @@ def defaulted_fields(
     if field is not None and (key := flag_key(field)) is not None:
         skipped.add(key)
 
-    def unstated(dotted: str) -> bool:
-        parts = dotted.split(".")
-        return not any(".".join(parts[:n]) in skipped for n in range(1, len(parts) + 1))
-
     found = _leaf_changes(chosen, ran, copy, "", scope)
-    return tuple(d for d in found if unstated(d))
+    return tuple(d for d in found if _unstated(d, skipped))
+
+
+def _unstated(dotted: str, skipped: set[str] | frozenset[str]) -> bool:
+    parts = dotted.split(".")
+    return not any(".".join(parts[:n]) in skipped for n in range(1, len(parts) + 1))
+
+
+def dropped_kept(
+    obj: Object, edge: Value, copy: Json, by: Value, stated: frozenset[str]
+) -> tuple[tuple[str, str], ...]:
+    """Each unstated keep switch and the edge value, kept by *by*, *copy* drops."""
+    return tuple(
+        (table.at, path)
+        for table in keep_tables(obj)
+        if table.at not in stated
+        for path in chosen_keep(table, by)
+        if _unstated(path, stated)
+        and not isinstance(held := wire_value(edge, path), Absent)
+        and held is not None
+        and not same_json(held, wire_value(copy, path))
+    )
 
 
 def inherit_row(

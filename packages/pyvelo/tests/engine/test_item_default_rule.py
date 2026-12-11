@@ -813,6 +813,9 @@ def _taken_routed(doc: Json, case: Case | None = None) -> tuple[Row, Reading]:
     return cast("Row", row), _reading(taken)
 
 
+_ADDRESS: Final = ("cidrIp", "cidrPrefix", "netmask", "gateway")
+
+
 def _taken_note(reading: Reading) -> Any:
     (note,) = [n for n in reading.notes if n.rule == "default_replaces_profile"]
     return note
@@ -834,7 +837,12 @@ def test_a_take_over_by_another_field_runs_the_default_addressing_type() -> None
     row, reading = _taken_routed({"trusted": True})
     addressing = cast("Row", row["addressing"])
     assert (addressing["type"], addressing["cidrIp"]) == ("DHCP", None)
-    assert "addressing.type" in _taken_note(reading).names
+    note = _taken_note(reading)
+    assert {"addressing.type", *(f"addressing.{a}" for a in _ADDRESS)} <= set(
+        note.names
+    )
+    assert "addressing.type" in note.why
+    assert "trusted" not in note.names
 
 
 def test_a_take_over_stating_another_addressing_type_drops_the_edges_address() -> None:
@@ -854,7 +862,8 @@ def test_a_take_over_runs_the_default_v6_addressing_type() -> None:
     row, reading = _taken_routed({"advertise": True}, case)
     v6 = cast("Row", cast("Row", row["v6Detail"])["addressing"])
     assert (v6["type"], v6["cidrIp"]) == ("DHCP_STATELESS", None)
-    assert "v6Detail.addressing.type" in _taken_note(reading).names
+    names = _taken_note(reading).names
+    assert {"v6Detail.addressing.type", "v6Detail.addressing.cidrIp"} <= set(names)
 
 
 def test_a_network_take_over_keeps_the_address_its_default_binding_keeps() -> None:

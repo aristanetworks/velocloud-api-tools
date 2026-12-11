@@ -145,6 +145,7 @@ from pyvelo.engine.places import (
 )
 from pyvelo.engine.places import variant as place_variant
 from pyvelo.engine.records import (
+    DEFAULT_DROPS_EDGE_VALUES,
     DEFAULT_REPLACES_PROFILE,
     FLAG_CONTRADICTS,
     FLAG_OFF_BESIDE_VALUES,
@@ -2128,7 +2129,9 @@ class Reader:
             stated=_stated_paths(body),
         )
         return self.taking_over(
-            here, (old, profile), lambda: self.taken_item(here, body, base, profile)
+            here,
+            (old, profile),
+            lambda: self.taken_item(here, body, base, profile, old=old),
         )
 
     def taking_over(
@@ -2222,30 +2225,37 @@ class Reader:
         return layers.item_flags_off(obj, item)
 
     def taken_item(
-        self, here: Place, body: Statement, base: Json, profile: Value
+        self,
+        here: Place,
+        body: Statement,
+        base: Json,
+        profile: Value,
+        *,
+        old: Value = ABSENT,
     ) -> Json:
         """An edge item taken over: *body* read over its copy *base*."""
         value = self.plain(here, body, base, profile)
-        self.defaulted_item(here, body, value, profile)
+        self.defaulted_item(here, body, value, profile, old)
         return value
 
     def defaulted_item(
-        self, here: Place, body: Statement, value: Json, profile: Value
+        self, here: Place, body: Statement, value: Json, profile: Value, old: Value
     ) -> None:
         chosen = place_variant(here, value) if is_dict(value) else None
         if self.scope.layer != "edge" or chosen is None or not is_dict(profile):
             return
-        stated = _stated_paths(body) | item_own_wires(chosen, self.scope, value)
-        names = layers.defaulted_fields(chosen, profile, value, stated, self.scope)
+        stated = _stated_paths(body)
+        own = stated | item_own_wires(chosen, self.scope, value)
+        names = layers.defaulted_fields(chosen, profile, value, own, self.scope)
+        obj = cast("Object", chosen.node)
+        dropped = layers.dropped_kept(obj, old, value, profile, stated)
+        why = DEFAULT_REPLACES_PROFILE
+        if dropped:
+            switches = ", ".join(dict.fromkeys(at for at, _ in dropped))
+            names = (*names, *(path for _, path in dropped))
+            why += DEFAULT_DROPS_EDGE_VALUES.format(switches=switches)
         if names:
-            self.notes.append(
-                Note(
-                    here.path,
-                    "default_replaces_profile",
-                    names,
-                    DEFAULT_REPLACES_PROFILE,
-                )
-            )
+            self.notes.append(Note(here.path, "default_replaces_profile", names, why))
 
     def built(
         self,
@@ -3415,7 +3425,7 @@ class _Items:
                     (prof,),
                     lambda: self.reader.item(at, body, item, prof, within=self.here),
                 )
-                self.reader.defaulted_item(at, body, value, prof)
+                self.reader.defaulted_item(at, body, value, prof, item)
             else:
                 value = self.reader.item(at, body, item, prof, within=self.here)
         self.reader.refuse_fixed(self.here, at, item, value)

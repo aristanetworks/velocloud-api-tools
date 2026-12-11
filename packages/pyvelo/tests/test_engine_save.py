@@ -1663,7 +1663,7 @@ async def test_an_edge_save_takes_a_routed_interface_over_from_its_default() -> 
     (warned,) = [
         f for f in planned.plan.findings if f.rule == "default_replaces_profile"
     ]
-    assert "addressing.type" in warned.names
+    assert {"addressing.type", "addressing.cidrIp"} <= set(warned.names)
 
 
 async def test_an_edge_save_restating_what_its_model_block_runs_takes_it_over() -> None:
@@ -1681,7 +1681,7 @@ async def test_an_edge_save_restating_what_its_model_block_runs_takes_it_over() 
     (warned,) = [
         f for f in planned.plan.findings if f.rule == "default_replaces_profile"
     ]
-    assert {"pingResponse", "addressing.type"} <= set(warned.names)
+    assert {"pingResponse", "addressing.type", "addressing.cidrIp"} <= set(warned.names)
 
 
 async def test_a_draft_on_an_edge_sees_its_profile_through_its_model_block() -> None:
