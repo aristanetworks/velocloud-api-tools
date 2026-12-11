@@ -51,6 +51,7 @@ from pyvelo.engine.places import (
     tuple_place,
 )
 from pyvelo.engine.places import variant as place_variant
+from pyvelo.engine.records import EXPORT_NEEDS_PROFILE, DocumentError
 from pyvelo.engine.schema import (
     Field,
     Keyed,
@@ -669,6 +670,12 @@ def named(  # noqa: PLR0913 (the value, its scope and four optional readings)
     start: Json | None = None,
 ) -> Json:
     """*value* as a complete document read over *start*, by default over itself."""
+    if (
+        scope.layer == "edge"
+        and isinstance(profile, Absent)
+        and layers.inherits_below(root)
+    ):
+        raise DocumentError(Path(()), "profile_needed", {"why": EXPORT_NEEDS_PROFILE})
     rows = with_row_values(root, value, {}, None, scope.layer)
     body = _named(
         root_place(root),

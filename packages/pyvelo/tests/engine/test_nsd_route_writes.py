@@ -13,6 +13,8 @@ from pyvelo.engine.places import Scope
 from pyvelo.engine.schedule import Plan
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 
+from .document_support import profile_for
+
 MODULE: Final = "deviceSettings"
 ROOT: Final = schema_of(MODULE_ROOTS[MODULE])
 EDGE: Final = Scope("edge", MODULE)
@@ -145,7 +147,7 @@ def test_an_edge_can_edit_nsd_route_settings_and_read_them_back(
         _segment(0, "Global", routes={family: [changed]})
     )
     saved = plan.ends[MODULE]
-    read_back = _plan(saved, named(ROOT, saved, EDGE))
+    read_back = _plan(saved, named(ROOT, saved, EDGE, profile=profile_for(EDGE)))
     assert refusals(read_back.findings) == ()
     assert read_back.rounds == ()
 

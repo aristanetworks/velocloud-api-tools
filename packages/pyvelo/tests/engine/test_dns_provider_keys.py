@@ -16,6 +16,7 @@ from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import Context, DocumentError
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 
+from .document_support import profile_for
 from .test_names import StubLookup, StubTable
 
 FIRST: Final = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
@@ -208,7 +209,12 @@ def test_ambiguous_names_in_provider_list_do_not_bind_by_row_order() -> None:
         _row(PRIVATE, FIRST, 41, "Same"),
     ]
     raw = _stored("privateProviders", old)
-    doc = named(schema_of(MODULE_ROOTS["deviceSettings"]), raw, SCOPE)
+    doc = named(
+        schema_of(MODULE_ROOTS["deviceSettings"]),
+        raw,
+        SCOPE,
+        profile=profile_for(SCOPE),
+    )
     found = _plan_document("privateProviders", raw, doc, rows)
     assert not found.changed
     assert found.findings == ()
@@ -299,7 +305,12 @@ def test_exported_provider_list_replays_without_dropping_associations(
         for logical_id, name in [(FIRST, "First"), (SECOND, "Second")]
     ]
     raw = _stored("privateProviders", providers)
-    doc = named(schema_of(MODULE_ROOTS["deviceSettings"]), raw, SCOPE)
+    doc = named(
+        schema_of(MODULE_ROOTS["deviceSettings"]),
+        raw,
+        SCOPE,
+        profile=profile_for(SCOPE),
+    )
     rows: list[Json] = [
         _row(PRIVATE, SECOND, 42, "Second"),
         _row(PRIVATE, FIRST, 41, "First"),
@@ -315,7 +326,7 @@ def test_a_complete_provider_list_naming_a_provider_keeps_its_stored_service() -
         "privateProviders", [{"ref": PRIVATE, "name": "First", "service": FIRST}]
     )
     root = schema_of(MODULE_ROOTS["deviceSettings"])
-    doc = cast("dict[str, Any]", named(root, stored, SCOPE))
+    doc = cast("dict[str, Any]", named(root, stored, SCOPE, profile=profile_for(SCOPE)))
     assert doc["_form"] == "complete"
     (segment,) = doc["segments"]
     segment["dns"]["private_providers"] = [{"ref": PRIVATE, "name": "First"}]

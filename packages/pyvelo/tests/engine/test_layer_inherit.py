@@ -539,34 +539,44 @@ def test_an_inherited_dhcp_routed_parent_exports_no_stale_address() -> None:
     assert exported["routed_interfaces"] == [{"name": "GE3", "override": False}]
 
 
-def test_an_export_without_a_profile_keeps_by_the_edge_rows_own_addressing_type() -> (
+def _profile_without_ge3() -> dict[str, Json]:
+    held = _ds()
+    rows = cast("list[dict[str, Json]]", held["routedInterfaces"])
+    held["routedInterfaces"] = [row for row in rows if row["name"] != "GE3"]
+    return held
+
+
+def test_an_export_whose_profile_lacks_the_row_keeps_by_its_own_addressing_type() -> (
     None
 ):
     dhcp: Json = {**STALE_STATIC, "addressing": {"type": "DHCP", "cidrIp": "10.0.0.1"}}
-    exported = named(DS, _ds(routedInterfaces=[dhcp]), EDGE)
+    stored = _ds(routedInterfaces=[dhcp])
+    exported = named(DS, stored, EDGE, profile=_profile_without_ge3())
     assert is_dict(exported)
     assert exported["routed_interfaces"] == [{"name": "GE3", "override": False}]
 
 
-def test_an_export_without_a_profile_reads_back_what_the_rows_own_type_leaves_out() -> (
-    None
-):
+def test_an_export_whose_profile_lacks_the_row_reads_back_what_its_type_omits() -> None:
     v6: Json = {"addressing": {"type": "DHCP_STATELESS", "netmask": ""}}
     stored = _ds(routedInterfaces=[{"name": "GE3", "v6Detail": v6}])
-    exported = named(DS, stored, EDGE)
-    reading = read_document(DS, exported, stored, ctx=Context(EDGE))
+    profile = _profile_without_ge3()
+    exported = named(DS, stored, EDGE, profile=profile)
+    reading = read_document(DS, exported, stored, ctx=Context(EDGE, profile=profile))
     assert plan_edits(DS, stored, reading, EDGE) == ()
 
 
-def test_an_export_without_a_profile_or_type_states_every_kept_value() -> None:
+def test_an_export_whose_profile_lacks_the_untyped_row_states_every_kept_value() -> (
+    None
+):
     stored = _ds(
         routedInterfaces=[{"name": "GE3", "dhcpServer": {"staticReserved": 0}}]
     )
-    exported = named(DS, stored, EDGE)
+    profile = _profile_without_ge3()
+    exported = named(DS, stored, EDGE, profile=profile)
     assert is_dict(exported)
     (row,) = cast("list[dict[str, Json]]", exported["routed_interfaces"])
     assert "dhcp_server" in row
-    reading = read_document(DS, exported, stored, ctx=Context(EDGE))
+    reading = read_document(DS, exported, stored, ctx=Context(EDGE, profile=profile))
     assert plan_edits(DS, stored, reading, EDGE) == ()
 
 
@@ -973,7 +983,8 @@ def test_values_stated_with_the_flag_off_are_refused(
     stored = _ds(lan={"visibility": held})
     doc: Json = {"lan": {"visibility": {"mode": "IP", "override": False}}}
     if form is not None:
-        doc = {"_form": form, **cast("dict[str, Json]", named(DS, stored, EDGE)), **doc}
+        exported = named(DS, stored, EDGE, profile=VISIBILITY_PROFILE)
+        doc = {"_form": form, **cast("dict[str, Json]", exported), **doc}
     with pytest.raises(DocumentError) as raised:
         _ = _read(stored, doc, VISIBILITY_PROFILE)
     assert (raised.value.rule, raised.value.path) == (
@@ -991,7 +1002,8 @@ def test_the_flag_off_alone_hands_a_local_lan_visibility_back_by_removing_it(
     stored = _ds(lan={"visibility": held})
     doc: Json = {"lan": {"visibility": {"override": False}}}
     if form is not None:
-        doc = {"_form": form, **cast("dict[str, Json]", named(DS, stored, EDGE)), **doc}
+        exported = named(DS, stored, EDGE, profile=VISIBILITY_PROFILE)
+        doc = {"_form": form, **cast("dict[str, Json]", exported), **doc}
     edits, _ = _read(stored, doc, VISIBILITY_PROFILE)
     assert edits == (Set(_at("lan", "visibility"), held, ABSENT),)
 
@@ -1006,7 +1018,8 @@ def test_the_flag_off_alone_over_an_inheriting_lan_visibility_is_no_change(
     stored = _ds(lan=held)
     doc: Json = {"lan": {"visibility": {"override": False}}}
     if form is not None:
-        doc = {"_form": form, **cast("dict[str, Json]", named(DS, stored, EDGE)), **doc}
+        exported = named(DS, stored, EDGE, profile=VISIBILITY_PROFILE)
+        doc = {"_form": form, **cast("dict[str, Json]", exported), **doc}
     edits, _ = _read(stored, doc, VISIBILITY_PROFILE)
     assert edits == ()
 
@@ -1797,7 +1810,7 @@ def test_a_zscaler_cloud_equal_to_a_stale_stored_copy_takes_it_over() -> None:
 
 
 def _read_back(stored: dict[str, Json], profile: dict[str, Json]) -> tuple[Edit, ...]:
-    exported = named(DS, stored, EDGE)
+    exported = named(DS, stored, EDGE, profile=profile)
     edits, _ = _read(stored, exported, profile)
     return edits
 
@@ -1860,7 +1873,7 @@ def test_an_exported_stale_inheriting_section_read_back_plans_nothing(
 
 
 def test_an_inheriting_field_section_exports_its_flag_false() -> None:
-    exported = named(DS, EDGE_DIRECT_STORED, EDGE)
+    exported = named(DS, EDGE_DIRECT_STORED, EDGE, profile=EDGE_DIRECT_PROFILE)
     assert is_dict(exported)
     (segment,) = cast("list[dict[str, Json]]", exported["segments"])
     assert segment["edge_direct"] == {"override": False}
@@ -1878,7 +1891,7 @@ def test_an_inheriting_edge_exports_sites_and_writes_their_stored_ids(
     if not has_flag:
         del direct["override"]
 
-    doc = named(DS, stored, EDGE)
+    doc = named(DS, stored, EDGE, profile=profile)
 
     exported = _segment(doc)["edge_direct"]
     shown = {
@@ -1925,7 +1938,8 @@ def test_a_local_edge_exports_its_site_and_provider_configuration() -> None:
     assert is_dict(direct)
     direct["override"] = True
 
-    exported = _segment(named(DS, stored, EDGE))["edge_direct"]
+    profile = _inheriting_edge_direct(_nsd(NSD_A))
+    exported = _segment(named(DS, stored, EDGE, profile=profile))["edge_direct"]
 
     assert is_dict(exported)
     assert exported["enabled"] is True
@@ -2000,7 +2014,7 @@ CELL_PROFILE: Final = _ds(
 
 
 def test_an_inheriting_routed_parent_exports_only_what_the_edge_keeps() -> None:
-    exported = named(DS, CELL_STORED, EDGE)
+    exported = named(DS, CELL_STORED, EDGE, profile=CELL_PROFILE)
     assert is_dict(exported)
     assert exported["routed_interfaces"] == [
         {
@@ -2046,7 +2060,8 @@ SUB_STORED: Final = _ds(
 
 
 def test_an_inheriting_subinterface_exports_all_but_what_it_inherits() -> None:
-    exported = named(DS, SUB_STORED, EDGE)
+    profile = _ds(routedInterfaces=[_ge(subinterfaces=[PROFILE_SUB])])
+    exported = named(DS, SUB_STORED, EDGE, profile=profile)
     assert is_dict(exported)
     (parent,) = cast("list[dict[str, Json]]", exported["routed_interfaces"])
     (sub,) = cast("list[dict[str, Json]]", parent["subinterfaces"])
@@ -2058,20 +2073,19 @@ def test_an_inheriting_subinterface_exports_all_but_what_it_inherits() -> None:
     }
     assert sub["override"] is False
     assert sub["disabled"] is True
-    profile = _ds(routedInterfaces=[_ge(subinterfaces=[PROFILE_SUB])])
     assert _read_back(SUB_STORED, profile) == ()
 
 
 def test_a_subinterface_under_a_taken_over_parent_exports_as_stored() -> None:
     (parent,) = cast("list[dict[str, Json]]", SUB_STORED["routedInterfaces"])
     stored = _ds(routedInterfaces=[{**parent, "override": True}])
-    exported = named(DS, stored, EDGE)
+    profile = _ds(routedInterfaces=[_ge(subinterfaces=[PROFILE_SUB])])
+    exported = named(DS, stored, EDGE, profile=profile)
     assert is_dict(exported)
     (shown,) = cast("list[dict[str, Json]]", exported["routed_interfaces"])
     (sub,) = cast("list[dict[str, Json]]", shown["subinterfaces"])
     assert sub["advertise"] is True
     assert sub["v6_detail"] == {"trusted": True}
-    profile = _ds(routedInterfaces=[_ge(subinterfaces=[PROFILE_SUB])])
     assert _read_back(stored, profile) == ()
 
 
@@ -2176,7 +2190,9 @@ def test_an_inheriting_lags_new_slave_interface_leaves_its_flag_alone() -> None:
 )
 def test_an_inheriting_lan_visibility_exports_its_flag_off_alone(held: Json) -> None:
     stored = _ds(lan={"visibility": held})
-    exported = cast("dict[str, Any]", named(DS, stored, EDGE))
+    exported = cast(
+        "dict[str, Any]", named(DS, stored, EDGE, profile=VISIBILITY_PROFILE)
+    )
     assert exported["lan"]["visibility"] == {"override": False}
     edits, _ = _read(stored, exported, VISIBILITY_PROFILE)
     assert edits == ()

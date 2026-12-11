@@ -5,7 +5,15 @@ from pyvelo.engine.document import DocumentError, named
 from pyvelo.engine.json import Json, copy_json, is_dict
 from pyvelo.engine.places import Scope
 
-from .document_support import EDGE_QOS, PROFILE_QOS, QOS, qos, rules_of, stored
+from .document_support import (
+    EDGE_QOS,
+    PROFILE_QOS,
+    QOS,
+    profile_for,
+    qos,
+    rules_of,
+    stored,
+)
 from .test_nsd import CENTER, at, ctx_of, web
 
 
@@ -26,7 +34,7 @@ def _held(scope: Scope) -> dict[str, Json]:
 @pytest.mark.parametrize("scope", [PROFILE_QOS, EDGE_QOS])
 def test_a_dead_bypass_gateway_is_kept_and_never_shown(scope: Scope) -> None:
     held = qos(_held(scope))
-    (shown,) = rules_of(named(QOS, held, scope))
+    (shown,) = rules_of(named(QOS, held, scope, profile=profile_for(scope)))
     assert "bypassGateway" not in str(shown)
     assert "bypass_gateway" not in str(shown)
     plan = plan_row("QOS", held, web({"match": {"appid": 6}}), ctx_of(scope))

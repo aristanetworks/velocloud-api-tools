@@ -26,6 +26,7 @@ from pyvelo.engine.schema import (
     schema_of,
 )
 
+from .document_support import profile_for
 from .test_ds_rules import (
     Raw,
     _ds,  # pyright: ignore[reportPrivateUsage]
@@ -296,7 +297,8 @@ def test_a_named_export_of_a_stored_incomplete_item_reads_back_unchanged(
     scope: Scope,
 ) -> None:
     stored = _layer_filters(scope, _ADVERTISE, _BARE)
-    assert _edits(stored, named(DS, stored, scope), scope) == ()
+    exported = named(DS, stored, scope, profile=profile_for(scope))
+    assert _edits(stored, exported, scope) == ()
 
 
 @pytest.mark.parametrize("scope", _LAYERS, ids=lambda s: str(s.layer))

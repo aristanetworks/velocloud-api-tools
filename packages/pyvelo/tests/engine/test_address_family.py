@@ -16,7 +16,7 @@ from pyvelo.engine.paths import FieldStep
 from pyvelo.engine.places import Scope
 
 from .backhaul_support import CSS, GW, NSD_NAMES, VE, Names, context, nsd_rule_parts
-from .document_support import QOS, qos, rules_of, stored
+from .document_support import QOS, profile_for, qos, rules_of, stored
 from .test_backhaul import CLOUD_SS, SCOPES, WEB_SS, at, reading_of, web
 
 CSS6 = NetworkServiceIdentity(
@@ -331,11 +331,15 @@ def test_a_stale_marker_of_the_other_family_is_shown_in_the_export(
     held["match"] = {**cast("dict[str, Json]", held["match"]), **match}
     held["action"] = {**cast("dict[str, Json]", held["action"]), **action}
     held["match"]["dipV6"] = f"dc:{VE.logical_id}"
-    (shown,) = rules_of(named(QOS, qos(held), scope))
+    (shown,) = rules_of(named(QOS, qos(held), scope, profile=profile_for(scope)))
     assert at(shown, "match.nsd") == "gw"
     assert at(shown, "match.destination_ip_v6") == f"dc:{VE.logical_id}"
+    ctx = Context(scope, profile=profile_for(scope))
     reading = read_document(
-        QOS, named(QOS, qos(held), scope), qos(held), ctx=Context(scope)
+        QOS,
+        named(QOS, qos(held), scope, profile=ctx.profile),
+        qos(held),
+        ctx=ctx,
     )
     assert plan_edits(QOS, qos(held), reading, scope) == ()
 
@@ -377,7 +381,7 @@ def test_a_family_change_on_an_nsd_rule_keeps_its_destination(
     assert at(rule, "action.edge2DataCenterRouteAction.routePolicy") == "gateway"
     again = plan_row("QOS", plan.payload, document, used)
     assert not again.changed
-    (shown,) = rules_of(named(QOS, plan.payload, scope))
+    (shown,) = rules_of(named(QOS, plan.payload, scope, profile=profile_for(scope)))
     assert at(shown, "match.nsd") == GW.name
 
 

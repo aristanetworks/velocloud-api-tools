@@ -378,7 +378,7 @@ async def test_an_edge_firewall_inserted_again_holds_its_services_and_then_plans
     pipeline = ConfigPipeline(client)
     unit = (await pipeline.load(EDGE_ID)).units["firewall"]
     root = schema_of(MODULE_ROOTS["firewall"])
-    exported = named(root, unit.raw, Scope("edge", "firewall"))
+    exported = named(root, unit.raw, Scope("edge", "firewall"), profile=profile)
     del client.store.rows[EDGE_FW_ID]
     state = await pipeline.apply(await pipeline.load(EDGE_ID), exported, at="firewall")
     client.store.requests.clear()

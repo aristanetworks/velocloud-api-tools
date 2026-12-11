@@ -9,6 +9,7 @@ from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from ui_bases import ui_module
 
+from .document_support import profile_for
 from .test_names import GUEST, LOOKUP
 
 QOS = schema_of(MODULE_ROOTS["QOS"])
@@ -41,7 +42,9 @@ def test_a_complete_document_leaving_out_the_logical_id_reads_the_segment_record
     *, by_id: bool
 ) -> None:
     stored = _stored(GUEST.logical_id)
-    document = _without_logical_id(named(QOS, stored, EDGE_QOS), by_id=by_id)
+    document = _without_logical_id(
+        named(QOS, stored, EDGE_QOS, profile=profile_for(EDGE_QOS)), by_id=by_id
+    )
     reading = read_document(QOS, document, stored, ctx=Context(EDGE_QOS, names=LOOKUP))
     assert plan_edits(QOS, stored, reading, EDGE_QOS) == ()
 
@@ -53,7 +56,9 @@ def test_a_left_out_logical_id_of_a_stored_segment_reads_its_stored_value(
     stored = _stored(GUEST.logical_id)
     descriptor = cast("dict[str, Any]", stored)["segments"][0]["segment"]
     descriptor["segmentLogicalId"] = logical_id
-    document = _without_logical_id(named(QOS, stored, EDGE_QOS), by_id=False)
+    document = _without_logical_id(
+        named(QOS, stored, EDGE_QOS, profile=profile_for(EDGE_QOS)), by_id=False
+    )
     reading = read_document(QOS, document, stored, ctx=Context(EDGE_QOS, names=LOOKUP))
     assert plan_edits(QOS, stored, reading, EDGE_QOS) == ()
 
@@ -63,7 +68,9 @@ def test_a_left_out_logical_id_of_a_segment_not_yet_stored_reads_the_record(
     *, by_id: bool
 ) -> None:
     stored = _stored(GUEST.logical_id)
-    document = _without_logical_id(named(QOS, stored, EDGE_QOS), by_id=by_id)
+    document = _without_logical_id(
+        named(QOS, stored, EDGE_QOS, profile=profile_for(EDGE_QOS)), by_id=by_id
+    )
     ctx = Context(EDGE_QOS, names=LOOKUP)
     reading = read_document(QOS, document, {"segments": []}, ctx=ctx)
     (added,) = cast("Any", reading.value)["segments"]
@@ -79,7 +86,7 @@ def test_a_stored_global_segment_with_a_null_logical_id_exports_to_no_change() -
     }
     stored: Json = {"segments": [{"segment": descriptor, "rules": []}]}
     ctx = Context(EDGE_QOS, names=LOOKUP)
-    exported = named(QOS, stored, EDGE_QOS, names=LOOKUP)
+    exported = named(QOS, stored, EDGE_QOS, names=LOOKUP, profile=profile_for(EDGE_QOS))
     reading = read_document(QOS, exported, stored, ctx=ctx)
     assert plan_edits(QOS, stored, reading, EDGE_QOS) == ()
 

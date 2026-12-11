@@ -56,6 +56,7 @@ from .document_support import (
     ROUTES,
     RULES,
     over,
+    profile_for,
     qos,
     qos_rule_place,
     rules_of,
@@ -393,7 +394,7 @@ def test_a_rule_with_auto_selection_is_not_held_as_the_choice(scope: Scope) -> N
     held = with_auto(backhauled(scope, HUBS), value=True)
     place = qos_rule_place()
     assert "network_service" not in choices.held(place, scope, held)
-    (shown,) = rules_of(named(QOS, qos(held), scope))
+    (shown,) = rules_of(named(QOS, qos(held), scope, profile=profile_for(scope)))
     assert "network_service" not in cast("dict[str, Json]", shown)
 
 
@@ -471,14 +472,18 @@ def test_the_export_of_a_stored_target_rule_is_the_choice_by_stored_names(
     scope: Scope, value: Json
 ) -> None:
     held = backhauled(scope, value)
-    (shown,) = rules_of(named(QOS, qos(held), scope))
+    (shown,) = rules_of(named(QOS, qos(held), scope, profile=profile_for(scope)))
     assert is_dict(shown)
     assert shown["network_service"] == value
     assert "action" not in shown or CLOUD.rpartition(".")[2] not in cast(
         "dict[str, Json]", shown["action"]
     )
+    ctx = Context(scope, profile=profile_for(scope))
     reading = read_document(
-        QOS, named(QOS, qos(held), scope), qos(held), ctx=Context(scope)
+        QOS,
+        named(QOS, qos(held), scope, profile=ctx.profile),
+        qos(held),
+        ctx=ctx,
     )
     assert plan_edits(QOS, qos(held), reading, scope) == ()
 
@@ -496,7 +501,7 @@ def test_a_rule_in_another_layout_is_exported_as_fields(
         **cast("dict[str, Json]", held["action"]),
         "routeType": "edge2Any",
     }
-    (shown,) = rules_of(named(QOS, qos(held), scope))
+    (shown,) = rules_of(named(QOS, qos(held), scope, profile=profile_for(scope)))
     assert is_dict(shown)
     assert "network_service" not in shown
     assert at(shown, f"{CLOUD}.routeCfg") != {}
@@ -505,7 +510,7 @@ def test_a_rule_in_another_layout_is_exported_as_fields(
 @pytest.mark.parametrize("scope", SCOPES)
 def test_a_rule_without_a_tag_is_not_held_as_a_target(scope: Scope) -> None:
     held = with_tags(backhauled(scope, HUBS), None)
-    (shown,) = rules_of(named(QOS, qos(held), scope))
+    (shown,) = rules_of(named(QOS, qos(held), scope, profile=profile_for(scope)))
     assert is_dict(shown)
     assert "network_service" not in shown
 
@@ -693,7 +698,7 @@ def says_and_changes(
     scope: Scope, rule: dict[str, Json], value: Json
 ) -> tuple[bool, bool]:
     held = qos({**rule, "name": "Web"})
-    (shown,) = rules_of(named(QOS, held, scope))
+    (shown,) = rules_of(named(QOS, held, scope, profile=profile_for(scope)))
     assert is_dict(shown)
     said = shown.get("network_service") == value
     try:
@@ -722,8 +727,9 @@ def test_k2_the_export_of_a_target_rule_reads_back_offline_as_no_change(
     scope: Scope, data: st.DataObject
 ) -> None:
     held = qos(data.draw(stored_rules(scope)))
-    exported = named(QOS, held, scope)
-    reading = read_document(QOS, exported, held, ctx=Context(scope))
+    ctx = Context(scope, profile=profile_for(scope))
+    exported = named(QOS, held, scope, profile=ctx.profile)
+    reading = read_document(QOS, exported, held, ctx=ctx)
     judged()
     assert plan_edits(QOS, held, reading, scope) == ()
 
@@ -846,7 +852,9 @@ def test_a_target_whose_route_config_is_not_exact_is_exported_as_fields(
     said, nothing = says_and_changes(scope, held, value)
     assert not said
     assert not nothing
-    (shown,) = rules_of(named(QOS, qos(with_name(held, "Web")), scope))
+    (shown,) = rules_of(
+        named(QOS, qos(with_name(held, "Web")), scope, profile=profile_for(scope))
+    )
     assert is_dict(shown)
     assert "network_service" not in shown
     assert at(shown, "action.edge_to_cloud_route_action.route_cfg")
@@ -1010,11 +1018,13 @@ def test_a_stored_rule_to_an_nsd_via_edge_exports_its_name_which_reads_back(
     body: dict[str, Json] = {"network_service": VIA_EDGE_SS}
     (rule,) = rules_of(reading_of(scope, None, body, via_edge_ctx(scope)).value)
     held = qos({**cast("dict[str, Json]", rule), "name": "Web"})
-    (shown,) = rules_of(named(QOS, held, scope))
+    (shown,) = rules_of(named(QOS, held, scope, profile=profile_for(scope)))
     assert is_dict(shown)
     assert shown["network_service"] == VIA_EDGE_SS
     for ctx in (Context(scope), via_edge_ctx(scope)):
-        reading = read_document(QOS, named(QOS, held, scope), held, ctx=ctx)
+        reading = read_document(
+            QOS, named(QOS, held, scope, profile=profile_for(scope)), held, ctx=ctx
+        )
         assert plan_edits(QOS, held, reading, scope) == ()
     again = target(
         QOS, web({"network_service": VIA_EDGE_SS}), held, ctx=via_edge_ctx(scope)

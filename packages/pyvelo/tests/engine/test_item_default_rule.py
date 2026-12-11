@@ -94,7 +94,7 @@ class Case:
     restated: Json
 
 
-def _routed_case() -> Case:
+def routed_case() -> Case:
     profile, stored = _profile(), _edge()
     address = {"type": "STATIC", "cidrPrefix": 24, "netmask": "255.255.255.0"}
     theirs = _named(profile["routedInterfaces"], "GE3")
@@ -216,7 +216,7 @@ def _sub_case() -> Case:
 
 
 CASES: Final = {
-    "routedInterfaces": _routed_case,
+    "routedInterfaces": routed_case,
     "lan.networks": _network_case,
     "lan.interfaces": _port_case,
     "subinterfaces": _sub_case,
@@ -322,7 +322,7 @@ def test_a_port_merge_at_the_profiles_values_beside_an_own_port_takes_it_over() 
 
 EDGE_LOCAL: Final[dict[str, tuple[Callable[[], Case], Json, tuple[str, ...], Json]]] = {
     "routedInterfaces": (
-        _routed_case,
+        routed_case,
         {"routedInterfaces": {"GE3": {"addressing": {"cidrIp": "198.51.100.9"}}}},
         ("addressing", "cidrIp"),
         "198.51.100.9",
@@ -416,12 +416,9 @@ EXPORTED: Final[dict[str, tuple[Callable[[Json], Value], Json]]] = {
 
 
 @pytest.mark.parametrize("name", list(EDGE_LOCAL))
-@pytest.mark.parametrize("with_profile", [True, False], ids=["profile", "no profile"])
-def test_an_inheriting_item_exports_as_its_key_and_edge_local_values(
-    name: str, *, with_profile: bool
-) -> None:
+def test_an_inheriting_item_exports_as_its_key_and_edge_local_values(name: str) -> None:
     case = EDGE_LOCAL[name][0]()
-    profile = case.profile if with_profile else ABSENT
+    profile = case.profile
     exported = named(DS, case.stored, EDGE, profile=profile)
     rows, item = EXPORTED[name]
     found = rows(exported)
@@ -481,12 +478,10 @@ STALE: Final[dict[str, Callable[[], tuple[Row, Row]]]] = {
 
 
 @pytest.mark.parametrize("name", list(STALE))
-@pytest.mark.parametrize("with_profile", [True, False], ids=["profile", "no profile"])
 def test_an_inheriting_item_unlike_its_profile_exports_and_reads_back_with_no_plan(
-    name: str, *, with_profile: bool
+    name: str,
 ) -> None:
-    profile, stored = STALE[name]()
-    held = profile if with_profile else ABSENT
+    held, stored = STALE[name]()
     exported = named(DS, stored, EDGE, profile=held)
     reading = read_document(DS, exported, stored, ctx=Context(EDGE, profile=held))
     assert plan_edits(DS, stored, reading, EDGE) == ()
@@ -512,13 +507,10 @@ EXPORTED_TAKEN: Final[dict[str, tuple[Rows, tuple[str, Json], bool]]] = {
 
 
 @pytest.mark.parametrize("name", list(CASES))
-@pytest.mark.parametrize("with_profile", [True, False], ids=["profile", "no profile"])
-def test_a_taken_over_item_exports_and_reads_back_with_no_plan(
-    name: str, *, with_profile: bool
-) -> None:
+def test_a_taken_over_item_exports_and_reads_back_with_no_plan(name: str) -> None:
     case = CASES[name]()
     saved = _saved(case)
-    profile = case.profile if with_profile else ABSENT
+    profile = case.profile
     exported = named(DS, saved, EDGE, profile=profile)
     rows, key, shown = EXPORTED_TAKEN[name]
     row = _row(rows(exported), key)
@@ -567,7 +559,7 @@ def test_a_take_over_is_excused_only_when_the_statement_warrants_it(
 
 
 def _with_mac_bypass(*, override: bool) -> Row:
-    stored = _routed_case().stored
+    stored = routed_case().stored
     ge3 = _named(stored["routedInterfaces"], "GE3")
     if override:
         ge3["override"] = True
@@ -606,7 +598,7 @@ def test_an_anchor_into_a_list_a_take_over_resets_is_refused() -> None:
             }
         }
     }
-    ctx = Context(EDGE, profile=_routed_case().profile)
+    ctx = Context(EDGE, profile=routed_case().profile)
     with pytest.raises(DocumentError) as raised:
         read_document(DS, doc, stored, ctx=ctx)
     assert raised.value.rule == "reset_by_take_over"
@@ -709,7 +701,7 @@ _ADDED: Final = "00:00:00:00:00:02"
 
 def test_an_add_to_a_list_a_take_over_resets_is_refused_when_it_drops_entries() -> None:
     stored = _with_mac_bypass(override=False)
-    ctx = Context(EDGE, profile=_routed_case().profile)
+    ctx = Context(EDGE, profile=routed_case().profile)
     doc = _mac_add()
     with pytest.raises(DocumentError) as raised:
         read_document(DS, doc, stored, ctx=ctx)
@@ -721,7 +713,7 @@ def test_an_add_to_a_list_a_take_over_resets_is_refused_when_it_drops_entries() 
 
 
 def test_an_add_to_a_list_a_take_over_resets_is_read_when_it_drops_nothing() -> None:
-    case = _routed_case()
+    case = routed_case()
     ge3 = _named(case.stored["routedInterfaces"], "GE3")
     ge3["radiusAuthentication"] = {"enabled": True, "macBypass": [], "aclCheck": False}
     ctx = Context(EDGE, profile=case.profile)
@@ -795,7 +787,7 @@ def _mac_delete(stored: Row, profile: Row, *held: str) -> Value:
 
 def test_deleting_the_only_entry_of_a_list_a_take_over_resets_reads_as_stated() -> None:
     row = _mac_delete(
-        _with_mac_bypass(override=False), _routed_case().profile, "00:00:00:00:00:01"
+        _with_mac_bypass(override=False), routed_case().profile, "00:00:00:00:00:01"
     )
     assert cast("Row", row)["override"] is True
     assert cast("Row", row)["radiusAuthentication"]["macBypass"] == []
@@ -809,13 +801,13 @@ def test_deleting_the_only_entry_of_a_list_a_take_over_resets_reads_as_stated() 
             }
         }
     }
-    ctx = Context(EDGE, profile=_routed_case().profile)
+    ctx = Context(EDGE, profile=routed_case().profile)
     reading = read_document(DS, doc, stored, ctx=ctx)
     assert "nothing_to_delete" not in {n.rule for n in reading.notes}
 
 
 def test_deleting_one_entry_that_drops_the_others_is_refused() -> None:
-    stored, profile = _with_mac_bypass(override=False), _routed_case().profile
+    stored, profile = _with_mac_bypass(override=False), routed_case().profile
     ctx = Context(EDGE, profile=profile)
     with pytest.raises(DocumentError) as raised:
         _mac_delete(stored, profile, "00:00:00:00:00:01", _ADDED)
@@ -864,7 +856,7 @@ def test_a_subinterface_taken_over_inside_a_taken_over_parent_is_excused(
 
 
 def _taken_routed(doc: Json, case: Case | None = None) -> tuple[Row, Reading]:
-    held = _routed_case() if case is None else case
+    held = routed_case() if case is None else case
     taken = replace(held, doc={"routedInterfaces": {"GE3": doc}})
     row = _row(_routed(_saved(taken)), ("name", "GE3"))
     assert is_dict(row)
@@ -887,7 +879,7 @@ def test_stating_an_addressing_type_takes_an_inheriting_interface_over() -> None
 
 def test_stating_the_running_addressing_type_keeps_the_edges_address() -> None:
     row, reading = _taken_routed({"addressing": {"type": "STATIC"}})
-    mine = _named(_routed_case().stored["routedInterfaces"], "GE3")["addressing"]
+    mine = _named(routed_case().stored["routedInterfaces"], "GE3")["addressing"]
     assert row["addressing"] == mine
     assert not [n for n in _taken_note(reading).names if n.startswith("addressing")]
 
@@ -917,7 +909,7 @@ def test_a_take_over_stating_another_addressing_type_names_the_address_it_drops(
 
 
 def test_a_take_over_runs_the_default_v6_addressing_type() -> None:
-    case = _routed_case()
+    case = routed_case()
     static: Row = {"type": "STATIC", "cidrPrefix": 64, "netmask": None}
     theirs = _named(case.profile["routedInterfaces"], "GE3")["v6Detail"]
     theirs["addressing"] = {**static, "cidrIp": "2001:db8::1", "gateway": None}
@@ -942,7 +934,7 @@ def test_a_network_take_over_keeps_the_address_its_default_binding_keeps() -> No
 def test_an_inheriting_interface_holding_its_own_addressing_type_stays_inheriting() -> (
     None
 ):
-    case = _routed_case()
+    case = routed_case()
     mine = _named(case.stored["routedInterfaces"], "GE3")
     mine["override"] = False
     mine["addressing"] = {
@@ -978,7 +970,7 @@ def test_a_taken_over_subinterface_keeps_its_own_static_address() -> None:
 
 
 def test_a_take_over_without_a_profile_names_the_edge_address_it_drops() -> None:
-    case = _routed_case()
+    case = routed_case()
     doc: Json = {"routedInterfaces": {"GE3": {"trusted": True}}}
     reading = read_document(DS, doc, case.stored, ctx=Context(EDGE))
     saved = apply(DS, plan_edits(DS, case.stored, reading, EDGE), case.stored, EDGE)
@@ -1006,7 +998,7 @@ def test_a_take_over_stating_part_of_the_address_names_the_rest_it_drops() -> No
 
 
 def _v6_static_case() -> Case:
-    case = _routed_case()
+    case = routed_case()
     static: Row = {"type": "STATIC", "cidrPrefix": 64, "netmask": None}
     theirs = _named(case.profile["routedInterfaces"], "GE3")["v6Detail"]
     theirs["addressing"] = {**static, "cidrIp": "2001:db8::1", "gateway": None}
@@ -1045,7 +1037,7 @@ def test_a_take_over_warning_names_moved_fields_and_dropped_values_apart() -> No
 
 
 def test_a_take_over_warning_without_a_profile_names_only_the_dropped_values() -> None:
-    case = _routed_case()
+    case = routed_case()
     doc: Json = {"routedInterfaces": {"GE3": {"trusted": True}}}
     note = _taken_note(read_document(DS, doc, case.stored, ctx=Context(EDGE)))
     addresses = ", ".join(f"addressing.{a}" for a in _ADDRESS)

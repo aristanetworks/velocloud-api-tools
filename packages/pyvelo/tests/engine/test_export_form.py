@@ -20,6 +20,7 @@ from .document_support import (
     PROFILE_QOS,
     QOS,
     built_rule,
+    profile_for,
     qos,
     rules_of,
     stored,
@@ -149,10 +150,10 @@ def test_a_local_edge_zscaler_config_at_its_default_is_exported_and_kept() -> No
     held = fallback(root, root.field("zscaler"), scope)
     assert held.kind == "value"
     value: Json = {"zscaler": held.value}
-    document = named(root, value, scope)
+    profile: Json = {"zscaler": {"config": {"enabled": True, "override": False}}}
+    document = named(root, value, scope, profile=profile)
     assert is_dict(document)
     assert "zscaler" in document
-    profile: Json = {"zscaler": {"config": {"enabled": True, "override": False}}}
     reading = read_document(root, document, value, ctx=Context(scope, profile=profile))
     assert plan_edits(root, value, reading, scope) == ()
 
@@ -164,9 +165,10 @@ def test_an_optional_object_at_its_baseline_is_exported_as_empty() -> None:
     root = schema_of(DeviceSettingsData)
     edge = Scope("edge", "deviceSettings")
     value: Json = {"autoSimSwitchover": {}}
-    document = named(root, value, edge)
+    ctx = Context(edge, profile=profile_for(edge))
+    document = named(root, value, edge, profile=ctx.profile)
     assert document == {"_form": "complete", "auto_sim_switchover": {}}
-    elsewhere = target(root, document, {}, ctx=Context(edge))
+    elsewhere = target(root, document, {}, ctx=ctx)
     assert elsewhere == value
 
 
@@ -202,9 +204,10 @@ def test_an_object_of_a_field_holding_an_object_or_a_list_is_exported_when_empty
 def test_a_field_stored_on_the_wrong_layer_is_left_out_and_kept() -> None:
     edge = Scope(layer="edge", module="QOS")
     value = with_segment(qos(), defaults=[])
-    document = named(QOS, value, edge)
+    ctx = Context(edge, profile=profile_for(edge))
+    document = named(QOS, value, edge, profile=ctx.profile)
     assert "defaults" not in _segment_of(document)
-    reading = read_document(QOS, document, value, ctx=Context(edge))
+    reading = read_document(QOS, document, value, ctx=ctx)
     assert plan_edits(QOS, value, reading, edge) == ()
 
 
@@ -301,7 +304,7 @@ def with_stale_routes(scope: Scope, route_type: str) -> dict[str, Json]:
 def _route_actions(scope: Scope, rule: dict[str, Json]) -> set[str]:
     data = qos(rule)
     ctx = ctx_of(scope)
-    exported = named(QOS, data, scope, names=ctx.names)
+    exported = named(QOS, data, scope, names=ctx.names, profile=profile_for(scope))
     reading = read_document(QOS, exported, data, ctx=ctx)
     assert plan_edits(QOS, data, reading, scope) == ()
     (shown,) = rules_of(exported)

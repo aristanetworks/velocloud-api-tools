@@ -81,7 +81,9 @@ def saves(draw: st.DrawFn, layers: tuple[Layer, ...] = LAYERS) -> Save:
         present = module == "WAN" or draw(st.booleans())
         stored[module] = strip_secrets(root, raw) if present else None
         wanted_documents[module] = referenced_secrets(
-            named(root, wanted, Scope(layer, module)), held, numbers
+            named(root, wanted, Scope(layer, module), profile=inherited),
+            held,
+            numbers,
         )
         event(f"{module}: {'stored' if present else 'inserted'}")
     return Save(layer, stored, wanted_documents, profile, held)

@@ -17,7 +17,7 @@ from pyvelo.engine.export import named
 from pyvelo.engine.facts import EdgeFact, Facts, SegmentFact, ServiceFact
 from pyvelo.engine.findings import refusals
 from pyvelo.engine.jobs import EditJob
-from pyvelo.engine.json import Json
+from pyvelo.engine.json import ABSENT, Json
 from pyvelo.engine.objects import ROOT as OBJECTS
 from pyvelo.engine.objects import ObjectPlan, plan_objects, stored_objects
 from pyvelo.engine.order import Job, StillNeeded, Stuck
@@ -36,7 +36,13 @@ from pyvelo.engine.schedule import Plan, SimState
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from segment_helpers import GLOBAL, GUEST, ds_entry, firewall_entry, qos_entry
 
-from .strategies import PROPERTY_SETTINGS, documents, edited, strip_secrets
+from .strategies import (
+    PROPERTY_SETTINGS,
+    documents,
+    edited,
+    paired_profiles,
+    strip_secrets,
+)
 from .test_names import LOOKUP
 
 P1: Final = 100
@@ -230,12 +236,13 @@ def _alone(draw: st.DrawFn) -> tuple[Layer, dict[str, Unit], dict[str, Json]]:
     wanted: dict[str, Json] = {}
     for at, module in enumerate(SAVED):
         root = schema_of(MODULE_ROOTS[module])
-        raw = strip_secrets(root, draw(documents(root, layer)))
+        profile = draw(paired_profiles(root)) if layer == "edge" else ABSENT
+        raw = strip_secrets(root, draw(documents(root, layer, profile=profile)))
         end = strip_secrets(root, draw(edited(root, raw)))
         present = draw(st.booleans())
         held: Json = raw if present else {}
         units[module] = Unit(module, 11 + at if present else None, 1, held, {})
-        wanted[module] = named(root, end, Scope(layer, module))
+        wanted[module] = named(root, end, Scope(layer, module), profile=profile)
         event(f"{module}: {'stored' if present else 'inserted'}")
     return layer, units, wanted
 

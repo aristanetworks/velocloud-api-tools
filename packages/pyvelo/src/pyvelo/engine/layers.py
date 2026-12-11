@@ -278,6 +278,18 @@ def _decides(judged: tuple[Judged, ...], steps: list[str], by: Value) -> bool:
     return _decides(judged_below(inner, kept, only), rest, held)
 
 
+@functools.cache
+def inherits_below(node: Node) -> bool:
+    """Whether *node* or anything below it holds a field that inherits by presence."""
+    return any_below(
+        node,
+        lambda found: (
+            isinstance(found, Object)
+            and any(kind(f) == "inheritable" for f in found.fields)
+        ),
+    )
+
+
 def inheritable_children(obj: Object) -> tuple[Field, ...]:
     """The fields of *obj* each inherited by its own presence."""
     return tuple(f for f in obj.fields if kind(f) == "inheritable")

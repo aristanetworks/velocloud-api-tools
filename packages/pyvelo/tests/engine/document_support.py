@@ -6,6 +6,7 @@ from pyvelo.client.models.configuration import FirewallData, QosData
 from pyvelo.client.models.configuration.profile_segments import module_template_value
 from pyvelo.engine import layers
 from pyvelo.engine.annotations import Dead
+from pyvelo.engine.configuration import edge_profile
 from pyvelo.engine.diff import (
     Add,
     Edit,
@@ -69,6 +70,13 @@ PROFILE_QOS = Scope(layer="profile", module="QOS")
 EDGE_QOS = Scope(layer="edge", module="QOS")
 PROFILE_FW = Scope(layer="profile", module="firewall")
 EDGE_FW = Scope(layer="edge", module="firewall")
+
+
+def profile_for(scope: Scope) -> Value:
+    if scope.layer != "edge" or scope.module is None:
+        return ABSENT
+    held = cast("Json", ui_bases.ui_module(scope.module))
+    return edge_profile(scope.module, held, "edge6X0")
 
 
 def _segment(*rules: dict[str, Json]) -> dict[str, Json]:

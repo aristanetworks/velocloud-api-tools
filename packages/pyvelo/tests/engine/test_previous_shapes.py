@@ -12,6 +12,8 @@ from pyvelo.engine.places import Scope
 from pyvelo.engine.repairs import Repair, repair_document, stored_repairs
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 
+from .document_support import profile_for
+
 FW: Final = schema_of(MODULE_ROOTS["firewall"])
 PROFILE: Final = Scope("profile", "firewall")
 EDGE: Final = Scope("edge", "firewall")
@@ -46,7 +48,7 @@ def _repaired(stored: Json, scope: Scope) -> Json:
 
 
 def _plans_nothing(stored: Json, scope: Scope) -> None:
-    document = named(FW, stored, scope)
+    document = named(FW, stored, scope, profile=profile_for(scope))
     reading = read_document(FW, document, stored, ctx=Context(scope))
     assert plan_edits(FW, stored, reading, scope) == ()
 
@@ -174,17 +176,23 @@ def _judged(stored: Json, end: Json) -> set[tuple[str, str]]:
 
 def test_a_complete_document_leaving_out_a_dhcp_server_reads_it_disabled() -> None:
     stored = _routed({**DHCP_OFF, **POOL, "enabled": True})
-    document = cast("dict[str, list[dict[str, Json]]]", named(DS, stored, DS_EDGE))
+    profile = profile_for(DS_EDGE)
+    exported = named(DS, stored, DS_EDGE, profile=profile)
+    document = cast("dict[str, list[dict[str, Json]]]", exported)
     del document["routed_interfaces"][0]["dhcp_server"]
-    reading = read_document(DS, cast("Json", document), stored, ctx=Context(DS_EDGE))
+    ctx = Context(DS_EDGE, profile=profile)
+    reading = read_document(DS, cast("Json", document), stored, ctx=ctx)
     assert _dhcp_of(reading.value) == DHCP_OFF
 
 
 def test_a_stored_disabled_dhcp_server_exports_to_absent_and_plans_nothing() -> None:
     stored = _routed(DHCP_OFF)
-    document = cast("dict[str, list[dict[str, Json]]]", named(DS, stored, DS_EDGE))
+    profile = profile_for(DS_EDGE)
+    exported = named(DS, stored, DS_EDGE, profile=profile)
+    document = cast("dict[str, list[dict[str, Json]]]", exported)
     assert "dhcp_server" not in document["routed_interfaces"][0]
-    reading = read_document(DS, cast("Json", document), stored, ctx=Context(DS_EDGE))
+    ctx = Context(DS_EDGE, profile=profile)
+    reading = read_document(DS, cast("Json", document), stored, ctx=ctx)
     assert plan_edits(DS, stored, reading, DS_EDGE) == ()
 
 

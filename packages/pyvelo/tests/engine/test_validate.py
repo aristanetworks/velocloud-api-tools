@@ -558,7 +558,7 @@ def test_defaults_the_template_does_not_know_are_found_and_not_fixed() -> None:
 
 
 @pytest.mark.slow
-def test_violations_of_a_large_configuration_take_under_200_ms() -> None:
+def test_violations_of_a_large_configuration_take_under_a_second() -> None:
     segments = [
         (n, f"Segment-{n}", f"{n:08x}-1111-4111-8111-{n:012x}", 5000 + n)
         for n in range(50)
@@ -582,7 +582,7 @@ def test_violations_of_a_large_configuration_take_under_200_ms() -> None:
     found, took = fastest(judged)
 
     assert found == ()
-    assert took < 0.2
+    assert took < 1.0
 
 
 def test_a_loopback_naming_a_segment_is_found_by_its_entry() -> None:

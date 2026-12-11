@@ -12,6 +12,7 @@ from pyvelo.client.models.configuration.device_settings.segment import (
     SegmentBgp,
 )
 from pyvelo.client.models.configuration.qos.segment import QosSegment
+from pyvelo.engine.configuration import edge_profile
 from pyvelo.engine.diff import Add, Edit, Set, apply
 from pyvelo.engine.document import (
     Context,
@@ -45,6 +46,8 @@ from pyvelo.engine.schema import (
     schema_of,
 )
 from pyvelo.engine.stated import stated
+
+from .document_support import profile_for
 
 EDGE_DS = Scope(layer="edge", module="deviceSettings")
 PROFILE_DS = Scope(layer="profile", module="deviceSettings")
@@ -159,6 +162,13 @@ def _module(marker: str) -> tuple[Object, str]:
     return (QOS, "QOS") if marker == _COS else (DS, "deviceSettings")
 
 
+def _profile_of(marker: str) -> Value:
+    _, module = _module(marker)
+    if marker.startswith("lan.networks"):
+        return edge_profile(module, _ds("profile"), _MODEL)
+    return edge_profile(module, _markers("profile")[marker][0], _MODEL)
+
+
 def _markers(layer: _Layer) -> dict[str, _Marker]:
     return {
         _COS: _cos_mapping(layer),
@@ -256,7 +266,7 @@ def _read_and_apply(
     stored: Json,
     doc: Json,
     scope: Scope = EDGE_DS,
-    profile: Json | None = None,
+    profile: Value | None = None,
     root: Object = DS,
 ) -> tuple[tuple[Edit, ...], Json]:
     ctx = Context(scope) if profile is None else Context(scope, profile=profile)
@@ -868,7 +878,7 @@ def test_a_stored_cos_mapping_flag_off_reads_as_the_edge_copy() -> None:
     assert is_local(cos, held)
     profile: Json = {"lsInputType": "weight"}
     assert runs_with(cos, held, profile, EDGE_QOS) == held
-    exported = named(QOS, stored, EDGE_QOS)
+    exported = named(QOS, stored, EDGE_QOS, profile=profile_for(EDGE_QOS))
     assert exported == {
         "_form": "complete",
         "segments": [
@@ -881,7 +891,7 @@ def test_the_export_states_no_flag() -> None:
     stored: Json = {
         "segments": [{"segment": {"name": ""}, "ecmp": {"override": False}}]
     }
-    exported = named(DS, stored, EDGE_DS)
+    exported = named(DS, stored, EDGE_DS, profile=profile_for(EDGE_DS))
     assert exported == {
         "_form": "complete",
         "segments": [{"segment": {"name": ""}, "ecmp": {}}],
@@ -891,7 +901,8 @@ def test_the_export_states_no_flag() -> None:
 def test_an_edited_export_converges_after_one_apply() -> None:
     root = QOS
     stored = qos_edge({"lsInputType": "weight", "override": False})
-    document = named(root, stored, EDGE_QOS)
+    ctx = Context(EDGE_QOS, profile=profile_for(EDGE_QOS))
+    document = named(root, stored, EDGE_QOS, profile=ctx.profile)
     assert document == {
         "_form": "complete",
         "segments": [{"segment": {"name": ""}, "cos_mapping": {}}],
@@ -901,7 +912,6 @@ def test_an_edited_export_converges_after_one_apply() -> None:
             {"segment": {"name": ""}, "cos_mapping": {"ls_input_type": "bandwidth"}}
         ]
     }
-    ctx = Context(EDGE_QOS)
     first = read_document(root, edited, stored, ctx=ctx)
     saved = apply(root, plan_edits(root, stored, first, EDGE_QOS), stored, EDGE_QOS)
     assert saved == qos_edge({"lsInputType": "bandwidth", "override": True})
@@ -1017,10 +1027,11 @@ def test_an_export_holds_no_marker(marker: str, layer: Layer) -> None:
         held = _changed_at(held, ("lan", "networks", 0), {"override": True})
     root, module = _module(marker)
     scope = Scope(layer=layer, module=module)
+    profile = _profile_of(marker) if layer == "edge" else ABSENT
     stating = [
         exported
         for stored in (held, _changed_at(held, where, change, root))
-        if _states(exported := named(root, stored, scope), where, root)
+        if _states(exported := named(root, stored, scope, profile=profile), where, root)
     ]
     assert stating or not _writable_at(where, layer, root)
     for exported in stating:
@@ -1426,10 +1437,16 @@ def test_an_inheriting_network_export_reads_back_as_no_change() -> None:
     assert edits == ()
 
 
-def test_an_inheriting_network_exports_its_edge_values_without_its_profile() -> None:
+def _profile_without_the_network() -> Value:
+    return edge_profile("deviceSettings", _ds("profile", lan={"networks": []}), _MODEL)
+
+
+def test_an_inheriting_network_exports_its_edge_values_when_its_profile_lacks_it() -> (
+    None
+):
     saved, _ = _inheriting_network()
-    network = _held(named(DS, saved, EDGE_DS), ("lan", "networks", 0))
-    assert network == {
+    exported = named(DS, saved, EDGE_DS, profile=_profile_without_the_network())
+    assert _held(exported, ("lan", "networks", 0)) == {
         "vlan_id": 1,
         "cidr_ip": "10.0.0.1",
         "base_dhcp_address": 50,
@@ -1437,11 +1454,13 @@ def test_an_inheriting_network_exports_its_edge_values_without_its_profile() -> 
     }
 
 
-def test_an_inheriting_network_export_without_its_profile_reads_back_as_no_change() -> (
+def test_an_inheriting_network_exported_when_its_profile_lacks_it_reads_back_as_no_change() -> (  # noqa: E501 (a long test name)
     None
 ):
-    saved, profile = _inheriting_network()
-    edits, _ = _read_and_apply(saved, named(DS, saved, EDGE_DS), profile=profile)
+    saved, _ = _inheriting_network()
+    profile = _profile_without_the_network()
+    exported = named(DS, saved, EDGE_DS, profile=profile)
+    edits, _ = _read_and_apply(saved, exported, profile=profile)
     assert edits == ()
 
 

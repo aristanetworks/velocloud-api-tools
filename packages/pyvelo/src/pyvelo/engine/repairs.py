@@ -944,17 +944,6 @@ STALE_INHERITED: Final = (
 )
 
 
-@functools.cache
-def _inherits_below(node: Node) -> bool:
-    return any_below(
-        node,
-        lambda found: (
-            isinstance(found, Object)
-            and any(layers.kind(f) == "inheritable" for f in found.fields)
-        ),
-    )
-
-
 @final
 class _Stale:
     def __init__(self, root: Object, docs: tuple[Json, Json], scope: Scope) -> None:
@@ -966,7 +955,7 @@ class _Stale:
 
     def walk(self, place: Place, stored: Json) -> None:
         chosen = place_variant(place, stored)
-        if chosen is None or not _inherits_below(chosen.node):
+        if chosen is None or not layers.inherits_below(chosen.node):
             return
         if isinstance(chosen.node, List) and is_list(stored):
             keyed = _Keyed(chosen, stored, self.scope)

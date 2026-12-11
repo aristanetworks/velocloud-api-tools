@@ -46,7 +46,7 @@ from pyvelo.engine.schema import (
 
 from . import strategies
 from .conform import find_at
-from .document_support import EDGE_FW, EDGE_QOS, FIREWALL, qos
+from .document_support import EDGE_FW, EDGE_QOS, FIREWALL, profile_for, qos
 from .ds_typical import (
     allowed_addressing,
     ds_typical,
@@ -1120,7 +1120,7 @@ def test_patches_never_add_move_or_replace_a_fixed_list_item(source: str) -> Non
     @given(data=st.data(), seed=st.integers(0, 299))
     def run(data: st.DataObject, seed: int) -> None:
         root, scope, stored = _fixed_stored(source, seed)
-        patch = data.draw(patches(root, stored, scope))
+        patch = data.draw(patches(root, stored, scope, profile=profile_for(scope)))
         try:
             after = target(root, patch, stored, ctx=Context(scope))
         except DocumentError:

@@ -24,6 +24,8 @@ from pyvelo.engine.records import Context, DocumentError
 from pyvelo.engine.schema import schema_of
 from segment_helpers import GLOBAL, descriptor
 
+from .document_support import profile_for
+
 if TYPE_CHECKING:
     from pyvelo.engine.json import Json
     from pyvelo.engine.schedule import Plan
@@ -70,7 +72,7 @@ def test_ha_node_serial_numbers_are_readable_but_omitted_from_exports() -> None:
     ha: Json = {"nodes": [{"instanceId": 1, "serialNumber": "synthetic-serial"}]}
     model = EdgeHaSettings.model_validate(ha)
     assert model.model_dump(by_alias=True, exclude_unset=True) == ha
-    assert named(DS, {"ha": ha}, EDGE) == {
+    assert named(DS, {"ha": ha}, EDGE, profile=profile_for(EDGE)) == {
         "_form": "complete",
         "ha": {"nodes": [{"instance_id": 1}]},
     }

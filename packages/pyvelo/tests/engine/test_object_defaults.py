@@ -21,6 +21,8 @@ from pyvelo.engine.repairs import stored_repairs
 from pyvelo.engine.schema import schema_of
 from pyvelo.engine.validate import violations
 
+from .document_support import profile_for
+
 DS: Final = schema_of(DeviceSettingsData)
 PROFILE: Final = Scope("profile", "deviceSettings")
 EDGE: Final = Scope("edge", "deviceSettings")
@@ -90,8 +92,9 @@ OVERRIDES: Final[list[tuple[Json, Json, Json]]] = [
 
 
 def _plans_nothing(stored: Json, scope: Scope) -> None:
-    document = named(DS, stored, scope)
-    reading = read_document(DS, document, stored, ctx=Context(scope))
+    ctx = Context(scope, profile=profile_for(scope))
+    document = named(DS, stored, scope, profile=ctx.profile)
+    reading = read_document(DS, document, stored, ctx=ctx)
     assert plan_edits(DS, stored, reading, scope) == ()
 
 
@@ -181,8 +184,8 @@ def test_an_edge_stating_empty_radio_settings_holds_a_copy_at_the_default(
 def test_an_exported_radio_copy_at_the_default_reads_back_over_an_inheriting_edge() -> (
     None
 ):
-    document = named(DS, {"radioSettings": copy_json(RADIO)}, EDGE)
     ctx = Context(EDGE, profile={"radioSettings": _other_radios()})
+    document = named(DS, {"radioSettings": copy_json(RADIO)}, EDGE, profile=ctx.profile)
     assert _without_lan(target(DS, document, {}, ctx=ctx)) == {"radioSettings": RADIO}
 
 
@@ -245,7 +248,7 @@ def test_an_edge_dhcp_server_at_its_default_or_absent_exports_nothing(
 ) -> None:
     extra: dict[str, Json] = {} if held is None else {"dhcpServer": held}
     stored: Json = {"routedInterfaces": [_interface(**extra)]}
-    document = named(DS, stored, EDGE)
+    document = named(DS, stored, EDGE, profile=profile_for(EDGE))
     assert is_dict(document)
     (interface,) = document["routed_interfaces"]  # pyright: ignore[reportGeneralTypeIssues]
     assert is_dict(interface)
@@ -341,7 +344,7 @@ def test_an_edge_save_keeps_a_stored_hub_interconnect_copy() -> None:
     complete: Json = {"_form": "complete", "segments": [{"segment": {"segment_id": 0}}]}
     assert target(DS, complete, stored, ctx=ctx) == stored
     assert target(DS, {"segments": {"Global Segment": {}}}, stored, ctx=ctx) == stored
-    exported = named(DS, stored, EDGE)
+    exported = named(DS, stored, EDGE, profile=ctx.profile)
     assert is_dict(exported)
     segments = exported["segments"]
     assert is_list(segments)

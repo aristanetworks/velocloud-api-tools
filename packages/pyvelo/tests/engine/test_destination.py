@@ -17,7 +17,7 @@ from pyvelo.engine.paths import FieldStep
 from pyvelo.engine.places import Scope
 
 from .backhaul_support import GW, context
-from .document_support import QOS, qos, rules_of, stored
+from .document_support import QOS, profile_for, qos, rules_of, stored
 from .test_backhaul import (
     HUBS,
     SCOPES,
@@ -48,7 +48,7 @@ def with_route_type(rule: dict[str, Json], route_type: str) -> dict[str, Json]:
 
 
 def shown_rule(scope: Scope, rule: dict[str, Json]) -> dict[str, Json]:
-    (shown,) = rules_of(named(QOS, qos(rule), scope))
+    (shown,) = rules_of(named(QOS, qos(rule), scope, profile=profile_for(scope)))
     assert is_dict(shown)
     return shown
 
@@ -136,7 +136,13 @@ def test_the_export_states_the_destination_and_reads_back_offline(
     assert at(shown, "action.route_type") is None
     assert shown["network_service"] == "multipath"
     held = qos(rule)
-    reading = read_document(QOS, named(QOS, held, scope), held, ctx=Context(scope))
+    ctx = Context(scope, profile=profile_for(scope))
+    reading = read_document(
+        QOS,
+        named(QOS, held, scope, profile=ctx.profile),
+        held,
+        ctx=ctx,
+    )
     assert plan_edits(QOS, held, reading, scope) == ()
 
 
@@ -205,7 +211,13 @@ def test_an_any_rule_in_the_backhaul_layout_is_not_held_as_backhaul(
     assert "network_service" not in shown
     assert at(shown, "match.destination") == "any"
     held = qos(rule)
-    reading = read_document(QOS, named(QOS, held, scope), held, ctx=Context(scope))
+    ctx = Context(scope, profile=profile_for(scope))
+    reading = read_document(
+        QOS,
+        named(QOS, held, scope, profile=ctx.profile),
+        held,
+        ctx=ctx,
+    )
     assert plan_edits(QOS, held, reading, scope) == ()
 
 

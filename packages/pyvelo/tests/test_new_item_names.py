@@ -15,6 +15,7 @@ from pyvelo.engine.schedule import Plan
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from segment_helpers import GLOBAL, qos_entry
 
+from .engine.document_support import profile_for
 from .test_new_item_ids import (
     RULES,
     SHOWN_BGP,
@@ -337,14 +338,15 @@ def test_a_document_naming_its_stored_filters_reads_as_nothing_to_change(
     }
     stored = ds_stored({"filters": [held], "neighbors": [item]})
     scope = Scope(layer, "deviceSettings")
+    ctx = Context(scope, profile=profile_for(scope))
 
-    document: Any = named(DS, stored, scope)
+    document: Any = named(DS, stored, scope, profile=ctx.profile)
     (segment,) = document["segments"]
     (shown,) = segment["bgp"]["neighbors"]
     assert shown["inbound_filter"]["ids"] == [STORED_FILTER_ID]
     shown["inbound_filter"]["ids"] = ["kept"]
     shown["default_route_filter_ids"] = ["kept"]
-    reading = read_document(DS, document, stored, ctx=Context(scope))
+    reading = read_document(DS, document, stored, ctx=ctx)
     assert plan_edits(DS, stored, reading, scope) == ()
 
 
