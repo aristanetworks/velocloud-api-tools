@@ -11,6 +11,7 @@ what the VCO honours):
 | --- | --- | --- |
 | ``Text`` | string | equality and list tests, the text matches, null tests |
 | ``Number`` | number | equality, list and order tests, ``between``, null tests |
+| ``Integer`` | integer, not a bool | as ``Number`` |
 | ``Date`` | ISO 8601 string | as ``Number`` |
 | ``Bool`` | true or false | ``==`` ``!=`` ``in`` ``not_in`` |
 | ``EnumOf(E)`` | a value of the enum ``E``, or a name with ``by_name`` | as ``Bool`` |
@@ -113,7 +114,9 @@ class TextType:
 
 @dataclass(frozen=True)
 class NumberType:
-    """A number."""
+    """A number, or only an integer when ``integer`` is set."""
+
+    integer: bool = False
 
 
 @dataclass(frozen=True)
@@ -157,6 +160,7 @@ type ValueType = TextType | NumberType | BoolType | DateType | EnumOf | IdOf[Any
 
 Text: Final = TextType()
 Number: Final = NumberType()
+Integer: Final = NumberType(integer=True)
 Bool: Final = BoolType()
 Date: Final = DateType()
 
@@ -354,7 +358,7 @@ def _scalar_schema(type_: ValueType) -> JsonObject:
     if isinstance(type_, TextType):
         return {"type": "string"}
     if isinstance(type_, NumberType):
-        return {"type": "number"}
+        return {"type": "integer" if type_.integer else "number"}
     if isinstance(type_, BoolType):
         return {"type": "boolean"}
     if isinstance(type_, DateType):

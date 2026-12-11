@@ -28,7 +28,7 @@ from pyvelo.client.filters.spec import (
     Date,
     EnumOf,
     Field,
-    Number,
+    Integer,
     Text,
     client,
     param,
@@ -76,7 +76,7 @@ ENTERPRISE_EVENT_FILTER_FIELDS: Final[tuple[Field, ...]] = (
     ),
     Field(
         "edge_id",
-        Number,
+        Integer,
         param("edge_id"),
         ops=EQUALITY_OPS,
         sort="client",
@@ -125,7 +125,7 @@ OPERATOR_EVENT_FILTER_FIELDS: Final[tuple[Field, ...]] = (
     _event_text("username", "operatorUsername"),
     _event_text("gateway_name", "gatewayName"),
     _event_text("message", "message"),
-    Field("gateway_id", Number, param("gateway_id"), ops=_ID_OPS),
+    Field("gateway_id", Integer, param("gateway_id"), ops=_ID_OPS),
     _EVENT_TIME,
 )
 
@@ -136,7 +136,7 @@ PROXY_EVENT_FILTER_FIELDS: Final[tuple[Field, ...]] = (
     _event_text("gateway_name", "gatewayName"),
     _event_text("enterprise_name", "enterpriseName"),
     _event_text("message", "message"),
-    Field("enterprise_id", Number, param("enterprise_id"), ops=_ID_OPS),
+    Field("enterprise_id", Integer, param("enterprise_id"), ops=_ID_OPS),
     _EVENT_TIME,
 )
 

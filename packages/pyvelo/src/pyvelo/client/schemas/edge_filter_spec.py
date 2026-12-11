@@ -27,7 +27,7 @@ from pyvelo.client.filters.spec import (
     Date,
     EnumOf,
     Field,
-    Number,
+    Integer,
     Text,
     client,
     server,
@@ -42,7 +42,7 @@ _DATE_OPS: Final[frozenset[Op]] = frozenset(
 EDGE_FILTER_FIELDS: Final[tuple[Field, ...]] = (
     Field(
         "edge_id",
-        Number,
+        Integer,
         server("id"),
         ops=EQUALITY_OPS,
         sort="server",
@@ -82,7 +82,7 @@ EDGE_LINK_FILTER_FIELDS: Final[tuple[Field, ...]] = (
     *(replace(field, item="edge." + field.item_path) for field in EDGE_FILTER_FIELDS),
     Field(
         "link_id",
-        Number,
+        Integer,
         client("link.id_"),
         ops=EQUALITY_OPS,
         sort="client",

@@ -1,4 +1,5 @@
 import dataclasses
+import json
 import uuid
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
@@ -18,6 +19,7 @@ from pyvelo.client.filters.spec import (
     Field,
     FilterSpec,
     IdOf,
+    Integer,
     Number,
     Text,
     client,
@@ -44,6 +46,7 @@ from pyvelo.client.schemas.enterprise import (
     GetEnterpriseEdges,
     GetEnterpriseEdgesItem,
 )
+from pyvelo.client.schemas.event import GetEnterpriseEvents
 from pyvelo.core.base import ApiFilterTree, PaginatedVcoModel, VcoModel
 from pyvelo.core.filters import EQUALITY_OPS, Condition, F, Filter, S, SortKey
 from pyvelo.core.identity import ResolutionError
@@ -782,3 +785,14 @@ def test_local_in_tests_set_membership() -> None:
     for n in range(100):
         _ = result.client(_item(label=f"x{n}"))
     assert _Counted.calls < 1000
+
+
+@pytest.mark.parametrize("value", [1.5, True])
+def test_an_id_field_refuses_a_value_that_is_not_an_integer(value: object) -> None:
+    with pytest.raises(FilterError, match="an integer"):
+        _ = split(F.edge_id == value, GetEnterpriseEvents.filterable, None)
+
+
+def test_an_integer_field_is_an_integer_in_the_schema() -> None:
+    spec = FilterSpec((Field("n", Integer, server("n")),), EDGES_WIRE)
+    assert '"integer"' in json.dumps(spec.json_schema())

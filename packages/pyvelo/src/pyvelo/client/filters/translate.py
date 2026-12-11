@@ -140,7 +140,7 @@ def _expected(field_: Field) -> tuple[str, Callable[[object], bool]]:
     if isinstance(type_, TextType):
         return "a string", lambda v: isinstance(v, str)
     if isinstance(type_, NumberType):
-        return "a number", is_number
+        return ("an integer", is_int) if type_.integer else ("a number", is_number)
     if isinstance(type_, BoolType):
         return "true or false", lambda v: isinstance(v, bool)
     if isinstance(type_, DateType):
