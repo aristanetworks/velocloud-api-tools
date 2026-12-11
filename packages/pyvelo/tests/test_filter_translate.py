@@ -640,6 +640,17 @@ def test_a_param_condition_refuses_a_field_the_caller_set_to_the_same_value() ->
         _ = plan.request(_ParamRequest(edge_id=[3]))
 
 
+class _PagedParamRequest(_ParamRequest):
+    limit: int = 200
+
+
+def test_a_param_condition_leaves_unset_request_defaults_unset() -> None:
+    plan = split(F.edge_id.in_([1, 2]), _PARAM_SPEC, None)
+    request = plan.request(_PagedParamRequest())
+    assert request.edge_id == [1, 2]
+    assert "limit" not in request.model_fields_set
+
+
 def test_a_param_value_of_the_wrong_type_is_refused() -> None:
     plan = split(F.edge_id.in_([1.5]), _PARAM_SPEC, None)
     with pytest.raises(ValidationError):

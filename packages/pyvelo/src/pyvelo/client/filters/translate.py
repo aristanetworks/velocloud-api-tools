@@ -114,9 +114,9 @@ class Split[W](NamedTuple):
                     f"the filter"
                 )
         if self.params:
-            request = type(request).model_validate({**dict(request), **self.params})
-        rest = {k: v for k, v in update.items() if k not in self.params}
-        return request.model_copy(update=rest) if rest else request
+            checked = type(request).model_validate({**dict(request), **self.params})
+            update.update({name: getattr(checked, name) for name in self.params})
+        return request.model_copy(update=update) if update else request
 
     def apply[T](self, paged: "Paged[T]") -> "Paged[T]":
         """*paged* filtered and sorted by pyvelo's part, recording the report if any."""
