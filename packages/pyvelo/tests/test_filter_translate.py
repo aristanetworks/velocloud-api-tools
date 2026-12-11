@@ -1,13 +1,17 @@
+import dataclasses
+import uuid
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import IntEnum, StrEnum
 from types import SimpleNamespace
+from typing import final, override
 
 import pytest
 from pydantic import MISSING, BaseModel
 from pyvelo.client import FilterError
 from pyvelo.client.filters import translate as translate_module
+from pyvelo.client.filters.report import FilterReport
 from pyvelo.client.filters.spec import (
     Date,
     EnumOf,
@@ -20,10 +24,23 @@ from pyvelo.client.filters.spec import (
     param,
     server,
 )
-from pyvelo.client.filters.translate import FilterReport, Split, sort_split, split
-from pyvelo.client.filters.wire import LINK_INSIGHTS_WIRE, TreeWire
-from pyvelo.core.base import ApiFilterTree
-from pyvelo.core.filters import Condition, F, S
+from pyvelo.client.filters.translate import (
+    Split,
+    item_keys,
+    local_names,
+    sort_split,
+    split,
+)
+from pyvelo.client.filters.wire import LINK_INSIGHTS_WIRE, SortItem, TreeWire
+from pyvelo.client.paged import Paged
+from pyvelo.client.schemas.edge_filter_spec import EdgeSortItem
+from pyvelo.client.schemas.enterprise import (
+    EDGE_LINK_FILTERS,
+    GetEnterpriseEdges,
+    GetEnterpriseEdgesItem,
+)
+from pyvelo.core.base import ApiFilterTree, VcoModel
+from pyvelo.core.filters import Condition, F, Filter, S, SortKey
 from pyvelo.core.identity import ResolutionError
 
 
@@ -59,6 +76,10 @@ class _Ids:
 _IDS = _Ids(_Edge(1, "L1"), _Edge(2, "L2"))
 
 
+class _SortItem(SortItem):
+    attribute: str
+
+
 def _spec(
     *,
     ranked: bool = False,
@@ -86,6 +107,7 @@ def _spec(
         ranked=ranked,
         defaults=defaults,
         max_sort_keys=max_sort_keys,
+        sort_item=_SortItem.of,
     )
 
 
@@ -228,6 +250,26 @@ def test_client_text_tests_ignore_case_and_equality_stays_exact(
     assert _client_match(filter, label=name) is expected
 
 
+@pytest.mark.parametrize(
+    ("filter", "name", "expected"),
+    [
+        (F.label == "ISP", "isp", True),
+        (F.label != "ISP", "isp", False),
+        (F.label.in_(["ISP"]), "isp", True),
+        (F.label.not_in(["ISP"]), "isp", False),
+    ],
+)
+def test_a_case_blind_spec_casefolds_text_equality(
+    filter: Filter,  # noqa: A002
+    name: str,
+    expected: bool,  # noqa: FBT001
+) -> None:
+    spec = dataclasses.replace(_spec(), text_equality_ignores_case=True)
+    result = split(filter, spec, None)
+    assert result.client is not None
+    assert result.client(_item(label=name)) is expected
+
+
 def test_report_lists_sent_and_local() -> None:
     result = split(F.link_id.in_([3]) & (F.name == "a") & (F.score > 5), _spec(), None)
     assert result.report == FilterReport(
@@ -258,8 +300,9 @@ def test_undeclared_field_refused() -> None:
 
 
 def test_sort_split_server_and_client_keys() -> None:
-    keys, key, report = sort_split([S.name.asc(), S.score.desc()], _spec())
-    assert keys == [("edgeName", "ASC")]
+    sorts = sort_split([S.name.asc(), S.score.desc()], _spec())
+    assert sorts.keys == [("edgeName", "ASC")]
+    key = sorts.client_key
     assert key is not None
     items = [
         _item(name="b", score=1),
@@ -268,18 +311,18 @@ def test_sort_split_server_and_client_keys() -> None:
     ]
     ordered = sorted(items, key=key)
     assert [(i.name, i.stats.score) for i in ordered] == [("a", 2), ("a", 1), ("b", 1)]
-    assert report.sort_sent == (S.name.asc(),)
-    assert report.sort_local == (S.score.desc(),)
+    assert sorts.sent == (S.name.asc(),)
+    assert sorts.local == (S.score.desc(),)
 
 
 def test_sort_over_max_keys_spills_to_client() -> None:
-    keys, key, report = sort_split([S.name.asc(), S.isp.desc()], _spec())
-    assert keys == [("edgeName", "ASC")]
-    assert key is not None
-    assert report.sort_local == (S.isp.desc(),)
-    keys, key, _ = sort_split([S.name.asc(), S.isp.desc()], _spec(max_sort_keys=2))
-    assert keys == [("edgeName", "ASC"), ("isp", "DESC")]
-    assert key is None
+    sorts = sort_split([S.name.asc(), S.isp.desc()], _spec())
+    assert sorts.keys == [("edgeName", "ASC")]
+    assert sorts.client_key is not None
+    assert sorts.local == (S.isp.desc(),)
+    sorts = sort_split([S.name.asc(), S.isp.desc()], _spec(max_sort_keys=2))
+    assert sorts.keys == [("edgeName", "ASC"), ("isp", "DESC")]
+    assert sorts.client_key is None
 
 
 def test_sort_unsortable_field_refused() -> None:
@@ -318,12 +361,12 @@ def test_item_type_refuses_missing_item_path() -> None:
             wire=LINK_INSIGHTS_WIRE,
             item_type=_Row,
         )
-    spec = FilterSpec(
-        fields=(Field("score", Number, client("stats.score")),),
-        wire=LINK_INSIGHTS_WIRE,
-        item_type=_Row,
-    )
-    assert spec.field("score").item_path == "stats.score"
+    with pytest.raises(FilterError, match="'stats'"):
+        _ = FilterSpec(
+            fields=(Field("score", Number, client("stats.score")),),
+            wire=LINK_INSIGHTS_WIRE,
+            item_type=_Row,
+        )
 
 
 def test_id_field_without_native_text_field_refused() -> None:
@@ -366,9 +409,8 @@ def test_declared_type_mismatch_raises() -> None:
 
 
 def test_carries_checked_on_whole_server_tree() -> None:
-    spec = FilterSpec(
-        fields=_spec().fields,
-        wire=TreeWire(LINK_INSIGHTS_WIRE.ops, max_depth=2),
+    spec = dataclasses.replace(
+        _spec(), wire=TreeWire(LINK_INSIGHTS_WIRE.ops, max_depth=2)
     )
     first = (F.name == "a") | (F.name == "b")
     second = (F.isp == "c") | (F.isp == "d")
@@ -417,3 +459,181 @@ def test_date_condition_parses_its_value_once(monkeypatch: pytest.MonkeyPatch) -
 def test_client_text_match_ignores_case_of_value_and_item() -> None:
     assert _client_match(F.label.contains("COM"), label="comcast")
     assert _client_match(F.label.contains("COM"), label="Comcast")
+
+
+class _UuidItem(VcoModel):
+    logical_id: uuid.UUID
+    service_state: str
+
+
+_UUID_SPEC = FilterSpec(
+    fields=(
+        Field("edge_logical_id", Text, client("logical_id")),
+        Field("service_state", Text, client("service_state")),
+    ),
+    wire=LINK_INSIGHTS_WIRE,
+    item_type=_UuidItem,
+    defaults=(F.service_state != "x",),
+)
+
+
+def test_a_text_condition_matches_a_uuid_item_value() -> None:
+    uid = uuid.uuid4()
+    parts = split(F.edge_logical_id == str(uid), _UUID_SPEC, None)
+    assert parts.client is not None
+    assert parts.client(_UuidItem(logical_id=uid, service_state="IN_SERVICE"))
+
+
+def test_item_keys_are_the_vco_keys_of_the_item_attributes() -> None:
+    assert item_keys(["service_state"], _UUID_SPEC, _UuidItem) == ["serviceState"]
+
+
+def test_item_keys_of_an_aliased_attribute_are_its_vco_key() -> None:
+    assert item_keys(["edge_id"], _EDGE_SPEC, GetEnterpriseEdgesItem) == ["id"]
+
+
+def test_item_keys_refuse_an_undeclared_field() -> None:
+    with pytest.raises(FilterError, match="no filter field 'undeclared'"):
+        _ = item_keys(["undeclared"], _UUID_SPEC, _UuidItem)
+
+
+def test_item_keys_are_empty_without_an_item_type() -> None:
+    assert item_keys(["name"], _spec(), _UuidItem) == []
+
+
+def test_item_keys_reads_keys_of_the_given_model() -> None:
+    assert item_keys(
+        ["edge_name", "isp", "service_state"], EDGE_LINK_FILTERS, GetEnterpriseEdgesItem
+    ) == ["name", "serviceState"]
+
+
+def test_local_names_list_conditions_and_sort_keys_once() -> None:
+    report = FilterReport(
+        sent=(), local=(F.service_state == "a",), sort_local=(S.service_state.asc(),)
+    )
+    assert local_names(report) == ["service_state"]
+
+
+_EDGE_SPEC = GetEnterpriseEdges.filterable
+_MIXED_NAMES = ["beta", "Alpha", "alpha2", "Charlie"]
+
+
+def _mixed_sorted(spec: FilterSpec[ApiFilterTree]) -> list[str]:
+    key = sort_split([S.edge_name.asc(), S.service_state.asc()], spec).client_key
+    assert key is not None
+    items = [SimpleNamespace(name=n, service_state="IN_SERVICE") for n in _MIXED_NAMES]
+    return [item.name for item in sorted(items, key=key)]
+
+
+def test_mixed_sort_orders_text_ignoring_case() -> None:
+    assert _mixed_sorted(_EDGE_SPEC) == ["Alpha", "alpha2", "beta", "Charlie"]
+
+
+def test_mixed_sort_on_exact_spec_keeps_case_order() -> None:
+    spec = dataclasses.replace(_EDGE_SPEC, text_equality_ignores_case=False)
+    assert _mixed_sorted(spec) == ["Alpha", "Charlie", "alpha2", "beta"]
+
+
+def test_local_not_equal_keeps_null_when_spec_says_so() -> None:
+    filter_ = (F.service_state == "IN_SERVICE") | (F.edge_state != "NEVER_ACTIVATED")
+    item = SimpleNamespace(edge_state=None, service_state="OUT_OF_SERVICE")
+    keeps = split(filter_, _EDGE_SPEC, None).client
+    assert keeps is not None
+    assert keeps(item)
+    exact = dataclasses.replace(_EDGE_SPEC, negation_keeps_null=False)
+    drops = split(filter_, exact, None).client
+    assert drops is not None
+    assert not drops(item)
+
+
+def test_split_merges_sort_into_report() -> None:
+    plan = split(
+        F.service_state == "IN_SERVICE",
+        _EDGE_SPEC,
+        None,
+        sort=[
+            SortKey(field="edge_name", dir="asc"),
+            SortKey(field="service_state", dir="asc"),
+        ],
+    )
+    assert plan.report.local == (F.service_state == "IN_SERVICE",)
+    assert plan.report.sort_sent == (SortKey(field="edge_name", dir="asc"),)
+    assert plan.report.sort_local == (SortKey(field="service_state", dir="asc"),)
+    assert plan.sort_by == [EdgeSortItem.of("name", "ASC")]
+    assert plan.client is not None
+    assert plan.sort_key is not None
+
+
+def test_split_apply_leaves_an_unfiltered_read_unreported() -> None:
+    plan = split(None, _spec(), None, sort=None)
+    paged = Paged.from_pages([[1, 2]])
+    assert plan.apply(paged) is paged
+    assert plan.apply(paged).filter_report is None
+
+
+class _SortedRequest(VcoModel):
+    sort_by: list[_SortItem] | None = None
+
+
+class _LinkRequest(VcoModel):
+    link_ids: list[int] | None = None
+    filters: ApiFilterTree | None = None
+
+
+def test_request_carries_the_server_part() -> None:
+    plan = split(F.isp == "x", _spec(), None)
+    assert plan.request(_LinkRequest()).filters == plan.server
+
+
+def test_request_carries_the_sort_items() -> None:
+    plan = split(None, _spec(), None, sort=[SortKey(field="name", dir="desc")])
+    request = _SortedRequest()
+    assert plan.request(request).sort_by == [_SortItem.of("edgeName", "DESC")]
+
+
+def test_request_without_a_split_is_the_request() -> None:
+    request = _LinkRequest()
+    assert split(None, _spec(), None).request(request) is request
+
+
+def test_request_refuses_a_request_field_the_request_lacks() -> None:
+    plan = split(F.link_id == 7, _spec(), None)
+    with pytest.raises(FilterError, match="'linkIds', which _LinkRequest does not"):
+        _ = plan.request(_LinkRequest())
+
+
+def test_request_refuses_a_sort_the_request_cannot_carry() -> None:
+    plan = split(None, _spec(), None, sort=[SortKey(field="name", dir="asc")])
+    with pytest.raises(FilterError, match="'sort_by', which _LinkRequest does not"):
+        _ = plan.request(_LinkRequest())
+
+
+def test_server_sort_without_sort_item_refused() -> None:
+    with pytest.raises(FilterError, match="declares no sort_item"):
+        _ = dataclasses.replace(_spec(), sort_item=None)
+
+
+@final
+class _Counted(str):
+    __slots__ = ()
+    calls = 0
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        type(self).calls += 1
+        return str.__eq__(self, other)
+
+    @override
+    def __hash__(self) -> int:
+        return str.__hash__(self)
+
+
+def test_local_in_tests_set_membership() -> None:
+    values = [_Counted(f"v{n}") for n in range(1000)]
+    condition = Condition.model_construct(field="label", op="in", value=values)
+    result = split(condition, _spec(), None)
+    assert result.client is not None
+    _Counted.calls = 0
+    for n in range(100):
+        _ = result.client(_item(label=f"x{n}"))
+    assert _Counted.calls < 1000

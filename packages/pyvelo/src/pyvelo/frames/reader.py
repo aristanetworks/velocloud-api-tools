@@ -17,7 +17,7 @@ from typing import Any, ClassVar
 
 from pydantic import MISSING
 
-from pyvelo.client.enums.edge import ActivationState, GetEdgesWith
+from pyvelo.client.enums.edge import GetEdgesWith
 from pyvelo.client.enums.metrics import (
     AggregateEdgeLinkMetric,
     BasicMetricViewBy,
@@ -35,7 +35,6 @@ from pyvelo.client.enums.monitoring import DegradationViewBy
 from pyvelo.client.enums.profiles import GetEnterpriseConfigurationsWith
 from pyvelo.client.filters.spec import IdOf
 from pyvelo.client.schemas.configuration import EnterpriseConfigurationProfile
-from pyvelo.client.schemas.edge_filters import edge_filters, service_state_in
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdges
 from pyvelo.client.schemas.event import (
     EnterpriseEventFiltersAnd,
@@ -73,7 +72,7 @@ from pyvelo.client.schemas.monitoring import (
 )
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
 from pyvelo.core.filters import iter_conditions
-from pyvelo.frames._collect import scan_budget_warning, truncated_warning
+from pyvelo.frames._collect import cut_warnings
 from pyvelo.frames._events import events_frame
 from pyvelo.frames._firewall import (
     get_edge_firewall_metrics as _edge_fw_metrics,
@@ -146,11 +145,10 @@ from pyvelo.frames.meta import AppliedFilter, Source, Vantage, source_params
 if typing.TYPE_CHECKING:
     import uuid
 
-    from pyvelo.client.enums.edge import EdgeServiceState, EdgeState, HaState
     from pyvelo.client.enums.event import EventSeverity, EventType
     from pyvelo.client.enums.monitoring import DegradationWith
+    from pyvelo.client.filters.report import FilterReport
     from pyvelo.client.filters.spec import FilterSpec
-    from pyvelo.client.filters.translate import FilterReport
     from pyvelo.client.paged import Collected
     from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.core import ApiInterval
@@ -1131,135 +1129,76 @@ class FrameReader:
     # Group 15: Edge Collection
     # -----------------------------------------------------------------------
 
-    async def collect_edges(  # noqa: PLR0913 (one keyword per edge filter)
+    async def collect_edges(
         self,
         *,
-        edge_state: list[EdgeState] | None = None,
-        activation_state: list[ActivationState] | None = None,
-        service_state: list[EdgeServiceState] | None = None,
-        ha_state: list[HaState] | None = None,
-        model_number: list[str] | None = None,
-        name: str | None = None,
-        edge_ids: list[int] | None = None,
+        filters: Filter | None = None,
+        sort: Sort | None = None,
         max_items: int = 10_000,
     ) -> Frame:
         """One row per edge; one VCO call per page of edges.
 
-        The VCO filters every argument but ``service_state``, which it cannot
-        filter; those edges are dropped as pages arrive.
+        Never-activated edges are skipped unless *filters* names ``edge_state``.
+        What the VCO cannot filter or sort pyvelo does here, within the read's scan
+        budget; a sort pyvelo applies raises ``VcoScanBudgetError`` on a budget stop.
         """
         source = Source(
             method="collect_edges",
-            params=source_params(
-                edge_state=edge_state,
-                activation_state=activation_state,
-                service_state=service_state,
-                ha_state=ha_state,
-                model_number=model_number,
-                name=name,
-                edge_ids=edge_ids,
-                max_items=max_items,
-            ),
+            params=source_params(filters=filters, sort=sort, max_items=max_items),
         )
         request = GetEnterpriseEdges(
             enterprise_id=(
                 self._enterprise_id if self._enterprise_id is not None else MISSING
             ),
             with_=[GetEdgesWith.SITE],
-            edge_ids=edge_ids or MISSING,
             fields_needed=EDGE_FIELDS,
-            filters=edge_filters(
-                edge_state=edge_state,
-                activation_state=activation_state,
-                ha_state=ha_state,
-                model_number=model_number,
-                name=name,
-            ),
-            limit=GetEnterpriseEdges.page_size_for(
-                None if service_state else max_items
-            ),
         )
         as_of = snapshot_time()
-        if edge_ids == []:
-            return edges_frame(
-                [], reader_enterprise_id=self._enterprise_id, as_of=as_of, source=source
-            )
-        paged = self._client.get_enterprise_edges(request)
-        if keep := service_state_in(service_state):
-            paged = paged.filter(keep)
+        paged = self._client.get_enterprise_edges(request, filters=filters, sort=sort)
         collected = await paged.collect(max_items)
-        items, truncated = collected.items, collected.truncated
         return edges_frame(
-            items,
+            collected.items,
             reader_enterprise_id=self._enterprise_id,
             as_of=as_of,
             source=source,
-            warnings=[truncated_warning(max_items)] if truncated else [],
+            warnings=cut_warnings(collected, max_items),
+            filters=_applied_filter(paged.filter_report, collected),
         )
 
-    async def collect_links(  # noqa: PLR0913 (one keyword per edge filter)
+    async def collect_links(
         self,
         *,
-        edge_state: list[EdgeState] | None = None,
-        activation_state: list[ActivationState] | None = None,
-        service_state: list[EdgeServiceState] | None = None,
-        ha_state: list[HaState] | None = None,
-        model_number: list[str] | None = None,
-        name: str | None = None,
-        edge_ids: list[int] | None = None,
+        filters: Filter | None = None,
+        sort: Sort | None = None,
         max_items: int = 10_000,
     ) -> Frame:
         """One row per WAN link of the edges the filters select; one VCO call per page.
 
-        The filters are those of ``collect_edges``; by default every edge is read.
+        The filters and sorts are those of ``collect_edges``, plus the link fields.
         """
         source = Source(
             method="collect_links",
-            params=source_params(
-                edge_state=edge_state,
-                activation_state=activation_state,
-                service_state=service_state,
-                ha_state=ha_state,
-                model_number=model_number,
-                name=name,
-                edge_ids=edge_ids,
-                max_items=max_items,
-            ),
+            params=source_params(filters=filters, sort=sort, max_items=max_items),
         )
         request = GetEnterpriseEdges(
             enterprise_id=(
                 self._enterprise_id if self._enterprise_id is not None else MISSING
             ),
             with_=[GetEdgesWith.LINKS],
-            edge_ids=edge_ids or MISSING,
             fields_needed=LINK_EDGE_FIELDS,
-            filters=edge_filters(
-                edge_state=edge_state,
-                activation_state=activation_state,
-                ha_state=ha_state,
-                model_number=model_number,
-                name=name,
-            ),
-            limit=GetEnterpriseEdges.page_size_for(
-                None if service_state else max_items
-            ),
         )
         as_of = snapshot_time()
-        rows: list[dict[str, object]] = []
-        warnings: list[str] = []
-        if edge_ids != []:
-            links = self._client.get_enterprise_edge_links(request)
-            if keep := service_state_in(service_state):
-                links = links.filter(lambda item: keep(item.edge))
-            rows, warnings = await collect_link_rows(
-                links, self._enterprise_id, max_items=max_items
-            )
+        links = self._client.get_enterprise_edge_links(
+            request, filters=filters, sort=sort
+        )
+        read = await collect_link_rows(links, self._enterprise_id, max_items=max_items)
         return links_frame(
-            rows,
+            read.rows,
             reader_enterprise_id=self._enterprise_id,
             as_of=as_of,
             source=source,
-            warnings=warnings,
+            warnings=read.warnings,
+            filters=_applied_filter(links.filter_report, read.collected),
         )
 
     # -----------------------------------------------------------------------
@@ -1519,9 +1458,6 @@ class FrameReader:
         ctx = dataclasses.replace(
             ctx, filters=_applied_filter(paged.filter_report, collected)
         )
-        warnings: list[str] = []
-        if collected.reason == "max_items":
-            warnings.append(truncated_warning(max_items))
-        elif collected.reason == "scan_budget":
-            warnings.append(scan_budget_warning(collected.scanned))
-        return details_frame(collected.items, ctx, warnings=warnings)
+        return details_frame(
+            collected.items, ctx, warnings=cut_warnings(collected, max_items)
+        )

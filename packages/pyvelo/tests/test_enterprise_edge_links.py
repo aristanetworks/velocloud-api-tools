@@ -1,10 +1,14 @@
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 
 import httpx2
-from pyvelo.client.enums.edge import GetEdgesWith
+import pytest
+from pyvelo.client import FilterError
+from pyvelo.client.enums.edge import EdgeField, GetEdgesWith, LinkState
 from pyvelo.client.schemas import EnterpriseEdgeLink
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdges
+from pyvelo.client.vco_client import VcoClient
+from pyvelo.core.filters import F, S
 
 from ._type_support import JsonObject, MockVcoClientFactory, parse_json_object
 
@@ -74,3 +78,156 @@ async def test_edge_links_yields_edge_and_link(
     ]
     assert all(isinstance(item, EnterpriseEdgeLink) for item in got)
     assert got[0].edge is got[1].edge
+
+
+@pytest.fixture
+def sent() -> list[dict[str, Any]]:
+    return []
+
+
+@pytest.fixture
+async def client(
+    mock_vco_client: MockVcoClientFactory, sent: list[dict[str, Any]]
+) -> VcoClient:
+    rows = [
+        {
+            "id": 1,
+            "name": "a",
+            "edgeState": "CONNECTED",
+            "serviceState": "IN_SERVICE",
+            "links": [
+                {"id": 11, "isp": "Comcast Cable", "state": "STABLE"},
+                {"id": 12, "isp": "Verizon", "state": "DISCONNECTED"},
+            ],
+        },
+        {
+            "id": 2,
+            "name": "b",
+            "edgeState": "CONNECTED",
+            "serviceState": "OUT_OF_SERVICE",
+            "links": [{"id": 21, "isp": "COMCAST", "state": "STABLE"}],
+        },
+    ]
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        body = parse_json_object(request.content)
+        sent.append(cast("dict[str, Any]", body["params"]))
+        result = {"data": rows, "metaData": {"more": False}}
+        return httpx2.Response(
+            200, json={"jsonrpc": "2.0", "id": body["id"], "result": result}
+        )
+
+    return await mock_vco_client(handler)
+
+
+async def test_a_link_condition_is_applied_to_links(
+    client: VcoClient, sent: list[dict[str, Any]]
+) -> None:
+    paged = client.get_enterprise_edge_links(
+        GetEnterpriseEdges(), filters=F.isp.contains("comcast")
+    )
+    items = (await paged.collect(50)).items
+    assert [i.link.id_ for i in items] == [11, 21]
+    assert paged.filter_report is not None
+    assert paged.filter_report.local == (F.isp.contains("comcast"),)
+    assert sent[0]["filters"] == {
+        "field": "edgeState",
+        "operator": "isNot",
+        "value": "NEVER_ACTIVATED",
+    }
+    assert "fieldsNeeded" not in sent[0]
+
+
+async def test_an_edge_condition_goes_to_the_vco(
+    client: VcoClient, sent: list[dict[str, Any]]
+) -> None:
+    _ = await client.get_enterprise_edge_links(
+        GetEnterpriseEdges(), filters=F.edge_name == "a"
+    ).collect(10)
+    assert {"field": "name", "operator": "is", "value": "a"} in sent[0]["filters"][
+        "and"
+    ]
+
+
+async def test_a_link_enum_condition_matches_the_link_state(
+    client: VcoClient,
+) -> None:
+    items = (
+        await client.get_enterprise_edge_links(
+            GetEnterpriseEdges(), filters=F.link_state == LinkState.STABLE.value
+        ).collect(10)
+    ).items
+    assert [i.link.id_ for i in items] == [11, 21]
+
+
+async def test_a_local_edge_condition_tests_each_link_edge_and_needs_its_key(
+    client: VcoClient, sent: list[dict[str, Any]]
+) -> None:
+    paged = client.get_enterprise_edge_links(
+        GetEnterpriseEdges(fields_needed=[EdgeField.ID]),
+        filters=F.service_state == "IN_SERVICE",
+    )
+    items = (await paged.collect(10)).items
+    assert [i.link.id_ for i in items] == [11, 12]
+    assert sent[0]["fieldsNeeded"] == ["id", "serviceState"]
+
+
+async def test_a_link_field_is_never_a_needed_edge_key(
+    client: VcoClient, sent: list[dict[str, Any]]
+) -> None:
+    _ = await client.get_enterprise_edge_links(
+        GetEnterpriseEdges(fields_needed=[EdgeField.ID]),
+        filters=F.isp == "Verizon",
+    ).collect(10)
+    assert sent[0]["fieldsNeeded"] == ["id"]
+
+
+async def test_a_local_edge_and_link_condition_need_only_the_edge_key(
+    client: VcoClient, sent: list[dict[str, Any]]
+) -> None:
+    _ = await client.get_enterprise_edge_links(
+        GetEnterpriseEdges(fields_needed=[EdgeField.ID]),
+        filters=(F.service_state == "IN_SERVICE") & (F.isp == "Verizon"),
+    ).collect(10)
+    assert sent[0]["fieldsNeeded"] == ["id", "serviceState"]
+
+
+async def test_an_edge_sort_goes_to_the_vco_and_a_link_sort_is_applied_here(
+    client: VcoClient, sent: list[dict[str, Any]]
+) -> None:
+    paged = client.get_enterprise_edge_links(
+        GetEnterpriseEdges(), sort=[S.edge_name.asc(), S.link_id.desc()]
+    )
+    items = (await paged.collect(10)).items
+    assert sent[0]["sortBy"] == [{"attribute": "name", "type": "ASC"}]
+    assert [i.link.id_ for i in items] == [12, 11, 21]
+
+
+async def test_a_mixed_sort_with_needed_fields_reads_every_sort_key(
+    client: VcoClient, sent: list[dict[str, Any]]
+) -> None:
+    items = (
+        await client.get_enterprise_edge_links(
+            GetEnterpriseEdges(fields_needed=[EdgeField.ID]),
+            sort=[S.edge_name.asc(), S.link_id.desc()],
+        ).collect(10)
+    ).items
+    assert sent[0]["fieldsNeeded"] == ["id", "name"]
+    assert [i.link.id_ for i in items] == [12, 11, 21]
+
+
+async def test_a_link_sort_alone_is_applied_here(
+    client: VcoClient, sent: list[dict[str, Any]]
+) -> None:
+    items = (
+        await client.get_enterprise_edge_links(
+            GetEnterpriseEdges(), sort=[S.link_id.desc()]
+        ).collect(10)
+    ).items
+    assert "sortBy" not in sent[0]
+    assert [i.link.id_ for i in items] == [21, 12, 11]
+
+
+async def test_an_unknown_link_field_is_refused(client: VcoClient) -> None:
+    with pytest.raises(FilterError, match="no filter field 'nope'"):
+        _ = client.get_enterprise_edge_links(GetEnterpriseEdges(), filters=F.nope == 1)

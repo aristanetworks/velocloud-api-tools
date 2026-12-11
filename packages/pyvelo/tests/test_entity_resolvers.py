@@ -809,7 +809,12 @@ async def test_enterprise_wide_load_reads_pages_of_2000_with_fields_needed(
     assert params["with"] == ["links"]
     assert params["fieldsNeeded"] == ["id", "name", "logicalId", "enterpriseId"]
     assert params["enterpriseId"] == 1
-    assert "filters" not in params
+    assert params["filters"] == {
+        "or": [
+            {"field": "edgeState", "operator": "is", "value": "NEVER_ACTIVATED"},
+            {"field": "edgeState", "operator": "isNot", "value": "NEVER_ACTIVATED"},
+        ]
+    }
     assert "edgeIds" not in params
 
 
@@ -931,8 +936,10 @@ class _FailingSecondPage:
             _wire_edge(10, [_wire_link(1, 10, "mac-a", "wan")])
         )
 
-    def get_enterprise_edges(self, request: object) -> Paged[GetEnterpriseEdgesItem]:
-        del request
+    def get_enterprise_edges(
+        self, request: object, *, filters: object = None
+    ) -> Paged[GetEnterpriseEdgesItem]:
+        del request, filters
         edge = self.edge
 
         async def fetch(
@@ -952,8 +959,10 @@ class _PagedEdges:
     def __init__(self, pages: list[list[GetEnterpriseEdgesItem]]) -> None:
         self.pages: list[list[GetEnterpriseEdgesItem]] = pages
 
-    def get_enterprise_edges(self, request: object) -> Paged[GetEnterpriseEdgesItem]:
-        del request
+    def get_enterprise_edges(
+        self, request: object, *, filters: object = None
+    ) -> Paged[GetEnterpriseEdgesItem]:
+        del request, filters
         return Paged.from_pages(self.pages)
 
     async def portal_paginated(self, *args: object) -> None:
@@ -986,6 +995,12 @@ async def test_edge_resolver_sends_max_page_size(
 
     (body,) = pages.requests
     assert body["params"]["limit"] == GetEnterpriseEdges.max_page_size
+    assert body["params"]["filters"] == {
+        "or": [
+            {"field": "edgeState", "operator": "is", "value": "NEVER_ACTIVATED"},
+            {"field": "edgeState", "operator": "isNot", "value": "NEVER_ACTIVATED"},
+        ]
+    }
 
 
 async def test_a_failed_enterprise_wide_load_leaves_the_resolver_as_it_was() -> None:

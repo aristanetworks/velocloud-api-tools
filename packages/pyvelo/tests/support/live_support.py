@@ -226,6 +226,7 @@ from pyvelo.client.schemas.edge import (
     GetEdgeConfigurationModules,
     GetEdgeConfigurationStack,
 )
+from pyvelo.client.schemas.edge_filter_spec import EVERY_EDGE_STATE
 from pyvelo.client.schemas.enterprise import GetEnterprise, GetEnterpriseEdges
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
 from pyvelo.core import (
@@ -461,7 +462,8 @@ async def list_edges(
 ) -> list[tuple[int, frozenset[str]]]:
     """The ID of each edge, with the marks in its description."""
     edges = await client.get_enterprise_edges(
-        GetEnterpriseEdges(enterprise_id=enterprise_id or MISSING)
+        GetEnterpriseEdges(enterprise_id=enterprise_id or MISSING),
+        filters=EVERY_EDGE_STATE,
     )
     return [(e.id_, marks_in(e.description)) for e in edges if isinstance(e.id_, int)][
         :LAB_LIMIT

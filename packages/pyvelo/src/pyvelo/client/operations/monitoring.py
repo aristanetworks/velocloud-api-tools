@@ -10,11 +10,9 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from pydantic import MISSING, RootModel, ValidationError
 
-from pyvelo.client.enums.edge import SortDirection
-from pyvelo.client.enums.monitoring import DegradationDetailsSortAttribute
 from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.client.filters.spec import FilterError, listed
-from pyvelo.client.filters.translate import sort_split, split
+from pyvelo.client.filters.translate import split
 from pyvelo.client.operations._tagging import EVENTS, PM_HEALTH, PM_QOE, domain_tag
 from pyvelo.client.schemas.link_quality import (
     GetLinkQualityEvents,
@@ -26,7 +24,6 @@ from pyvelo.client.schemas.metrics import (
 )
 from pyvelo.client.schemas.monitoring import (
     DegradationDetailItem,
-    DegradationDetailsSortItem,
     EnterpriseGatewayRouteTableConfigResult,
     GetAggregateEnterpriseEvents,
     GetAggregateEnterpriseEventsResult,
@@ -77,31 +74,11 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from pyvelo.client._client_protocol import VcoClientBaseProtocol
-    from pyvelo.client.filters.translate import FilterReport, Split
+    from pyvelo.client.filters.report import FilterReport
     from pyvelo.client.paged import Paged
     from pyvelo.client.schemas.monitoring import LinkInsightsRequest
-    from pyvelo.core.base import ApiFilterTree, IdentityLookup
+    from pyvelo.core.base import IdentityLookup
     from pyvelo.core.filters import Filter, Sort
-
-
-def _applied(
-    request: LinkInsightsRequest, parts: Split[ApiFilterTree]
-) -> dict[str, object]:
-    """The request updates that carry the VCO's filter and request-field parts."""
-    fields = type(request).model_fields
-    update: dict[str, object] = {}
-    if parts.server is not None:
-        update["filters"] = parts.server
-    for name, values in parts.params.items():
-        if name not in fields:
-            raise FilterError(
-                f"the filter declares request field {name!r}, which "
-                f"{type(request).__name__} does not have: its condition would be "
-                f"reported as sent but silently dropped. Request fields: "
-                f"{', '.join(map(repr, fields))}"
-            )
-        update[name] = values
-    return update
 
 
 def _filtered[R: LinkInsightsRequest](
@@ -109,9 +86,7 @@ def _filtered[R: LinkInsightsRequest](
 ) -> tuple[R, FilterReport | None]:
     """*request* with the VCO's part of *filters* (all of it), and where it went."""
     parts = split(filters, type(request).filterable, ids)
-    update = _applied(request, parts)
-    filtered = request.model_copy(update=update) if update else request
-    return filtered, None if filters is None else parts.report
+    return parts.request(request), parts.report if any(parts.report) else None
 
 
 type _Ranked = (
@@ -698,32 +673,12 @@ class MonitoringMixin(Protocol):
             raise ValueError(
                 "prev_page_link is not read by a paged read, which pages forward"
             )
-        spec = type(request).filterable
-        parts = split(filters, spec, ids, sort=sort)
-        keys, client_key, sort_report = sort_split(sort, spec)
-        update = _applied(request, parts)
-        if keys:
-            update["sort_by"] = [
-                DegradationDetailsSortItem(
-                    attribute=DegradationDetailsSortAttribute(name),
-                    type_=SortDirection(direction),
-                )
-                for name, direction in keys
-            ]
-        paged = self.paged(
-            "monitoring/getLinkDegradationDetails",
-            request.model_copy(update=update) if update else request,
-            DegradationDetailItem,
-        )
-        if parts.client is not None:
-            paged = paged.filter(parts.client)
-        if client_key is not None:
-            paged = paged.sorted(client_key)
-        if sort is None and not (parts.report.sent or parts.report.local):
-            return paged
-        return paged.reported(
-            parts.report._replace(
-                sort_sent=sort_report.sort_sent, sort_local=sort_report.sort_local
+        plan = split(filters, type(request).filterable, ids, sort=sort)
+        return plan.apply(
+            self.paged(
+                "monitoring/getLinkDegradationDetails",
+                plan.request(request),
+                DegradationDetailItem,
             )
         )
 

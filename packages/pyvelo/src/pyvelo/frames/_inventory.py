@@ -5,14 +5,14 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, NamedTuple
 
 import polars as pl
 
 from pyvelo.client.enums.edge import EdgeField
 from pyvelo.core import value_or
 from pyvelo.core.identity import link_name
-from pyvelo.frames._collect import truncated_warning
+from pyvelo.frames._collect import cut_warnings
 from pyvelo.frames.columns import Col, declared_frame
 from pyvelo.frames.id_columns import (
     EDGE_ID,
@@ -31,14 +31,14 @@ from pyvelo.frames.meta import ColumnMeta
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
 
-    from pyvelo.client.paged import Paged
+    from pyvelo.client.paged import Collected, Paged
     from pyvelo.client.schemas.edge import EdgeLink, Site
     from pyvelo.client.schemas.enterprise import (
         EnterpriseEdgeLink,
         GetEnterpriseEdgesItem,
     )
     from pyvelo.frames.frame import Frame
-    from pyvelo.frames.meta import Source
+    from pyvelo.frames.meta import AppliedFilter, Source
 
 EDGE_FIELDS: Final = [
     EdgeField.ID,
@@ -180,13 +180,14 @@ def _edge_row(
     return row
 
 
-def edges_frame(
+def edges_frame(  # noqa: PLR0913 (one keyword per frame field)
     items: Sequence[GetEnterpriseEdgesItem],
     *,
     reader_enterprise_id: int | None,
     as_of: datetime,
     source: Source,
     warnings: Sequence[str] = (),
+    filters: AppliedFilter | None = None,
 ) -> Frame:
     """The edge snapshot of *items*."""
     rows = [_edge_row(item, reader_enterprise_id) for item in items]
@@ -203,6 +204,7 @@ def edges_frame(
         as_of=as_of,
         source=source,
         warnings=list(warnings),
+        filters=filters,
     )
 
 
@@ -254,13 +256,21 @@ def _text(value: object) -> str | None:
     return value if isinstance(value, str) else None
 
 
+class LinkRows(NamedTuple):
+    """Link rows of a read, their warnings and the read they came from."""
+
+    rows: list[dict[str, object]]
+    warnings: list[str]
+    collected: Collected[EnterpriseEdgeLink]
+
+
 async def collect_link_rows(
     links: Paged[EnterpriseEdgeLink],
     reader_enterprise_id: int | None,
     *,
     max_items: int,
-) -> tuple[list[dict[str, object]], list[str]]:
-    """The first *max_items* link rows of *links* and the warnings before the cut."""
+) -> LinkRows:
+    """The first *max_items* link rows of *links*, their warnings and the read."""
     dropped: list[tuple[int, str]] = []
     kept = 0
 
@@ -274,20 +284,24 @@ async def collect_link_rows(
         return True
 
     collected = await links.filter(has_id, budgeted=False).collect(max_items)
-    warnings = [warning for before, warning in dropped if before < max_items]
-    if collected.truncated:
-        warnings.append(truncated_warning(max_items))
+    report = links.filter_report
+    every_row_read = report is not None and bool(report.sort_local)
+    warnings = [
+        warning for before, warning in dropped if every_row_read or before < max_items
+    ]
+    warnings.extend(cut_warnings(collected, max_items))
     rows = [_link_row(i.edge, i.link, reader_enterprise_id) for i in collected.items]
-    return rows, warnings
+    return LinkRows(rows, warnings, collected)
 
 
-def links_frame(
+def links_frame(  # noqa: PLR0913 (one keyword per frame field)
     rows: Sequence[dict[str, object]],
     *,
     reader_enterprise_id: int | None,
     as_of: datetime,
     source: Source,
     warnings: Sequence[str] = (),
+    filters: AppliedFilter | None = None,
 ) -> Frame:
     """The link snapshot of *rows*."""
     return declared_frame(
@@ -303,4 +317,5 @@ def links_frame(
         as_of=as_of,
         source=source,
         warnings=list(warnings),
+        filters=filters,
     )

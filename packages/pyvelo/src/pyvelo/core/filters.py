@@ -70,6 +70,17 @@ type Op = Literal[
 ]
 
 LIST_OPS: Final[frozenset[Op]] = frozenset({"in", "not_in"})
+EQUALITY_OPS: Final[frozenset[Op]] = frozenset({"==", "!=", "in", "not_in"})
+PATTERN_OPS: Final[frozenset[Op]] = frozenset(
+    {
+        "contains",
+        "not_contains",
+        "starts_with",
+        "not_starts_with",
+        "ends_with",
+        "not_ends_with",
+    }
+)
 NULL_OPS: Final[frozenset[Op]] = frozenset({"is_null", "is_not_null"})
 _BETWEEN_ITEMS: Final = 2
 

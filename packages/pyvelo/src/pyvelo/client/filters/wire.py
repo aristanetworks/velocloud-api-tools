@@ -5,14 +5,19 @@ VCO's tree models: a leaf is an ``ApiTreeFilter``, a group an ``ApiTreeAnd`` or
 ``ApiTreeOr``.
 ``All`` becomes ``and``, ``Any_`` becomes ``or``, a group of one child is its child, and
 ``between`` becomes ``>=`` and ``<=`` bounds, merged into a parent ``All``.
+A null test is a leaf with no value. With ``like_wildcards``, a text match holding a
+LIKE wildcard (percent, underscore or backslash) is not carried.
 """
 
 from collections.abc import Mapping
-from dataclasses import dataclass
-from typing import Final
+from dataclasses import KW_ONLY, dataclass
+from typing import Annotated, Final, Self
 
-from pyvelo.client.filters.spec import FilterError
+from pyvelo.client.enums.edge import SortDirection
+from pyvelo.client.filters.spec import FilterError, SortDir
+from pyvelo.core import Alias, VcoModel
 from pyvelo.core.base import (
+    NULL_TREE_OPERATORS,
     TREE_MAX_DEPTH,
     ApiFilterTree,
     ApiTreeAnd,
@@ -21,6 +26,8 @@ from pyvelo.core.base import (
     TreeOperator,
 )
 from pyvelo.core.filters import (
+    NULL_OPS,
+    PATTERN_OPS,
     All,
     Any_,
     Condition,
@@ -29,6 +36,35 @@ from pyvelo.core.filters import (
     Scalar,
     iter_conditions,
 )
+
+_LIKE_CHARS: Final = frozenset("%_\\")
+
+
+class SortItem(VcoModel):
+    """One ``sortBy`` key; a read's subclass declares the ``attribute`` it takes."""
+
+    type_: Annotated[SortDirection, Alias("type")]
+
+    @classmethod
+    def of(cls, attribute: str, direction: SortDir) -> Self:
+        """The key sorting by *attribute*, validated against the read's names."""
+        return cls.model_validate({"attribute": attribute, "type": direction})
+
+
+def _has_like_wildcard(condition: Condition) -> bool:
+    return (
+        condition.op in PATTERN_OPS
+        and isinstance(condition.value, str)
+        and not _LIKE_CHARS.isdisjoint(condition.value)
+    )
+
+
+def _like_refusal(condition: Condition) -> str:
+    return (
+        f"field {condition.field!r} matches text containing %, _ or \\: the VCO reads "
+        f"those as LIKE patterns, so the condition would match other rows. "
+        f"pyvelo applies it after reading instead"
+    )
 
 
 def _has_bool(value: object) -> bool:
@@ -77,15 +113,24 @@ class TreeWire:
 
     ops: Mapping[Op, TreeOperator]
     max_depth: int = TREE_MAX_DEPTH
+    _: KW_ONLY
+    like_wildcards: bool = False
 
     def __post_init__(self) -> None:
-        """Refuse a depth limit above the VCO's."""
+        """Refuse a depth limit above the VCO's and a null operator that misroutes."""
         if self.max_depth > TREE_MAX_DEPTH:
             raise FilterError(
                 f"max_depth {self.max_depth} is above the VCO's limit of "
                 f"{TREE_MAX_DEPTH}: a filter that deep would be encoded and then "
                 f"refused by the VCO. Use at most {TREE_MAX_DEPTH}"
             )
+        for op, operator in self.ops.items():
+            if (op in NULL_OPS) != (operator in NULL_TREE_OPERATORS):
+                raise FilterError(
+                    f"{op!r} is mapped to {operator!r}: a null test needs "
+                    f"{', '.join(sorted(NULL_TREE_OPERATORS))} and a value test must "
+                    f"not use them, or the VCO would read the leaf as another test"
+                )
 
     def _refusal(self, filter: Filter) -> str | None:  # noqa: A002
         for condition in iter_conditions(filter):
@@ -98,8 +143,12 @@ class TreeWire:
                     f"dropped or misread. Allowed: {', '.join(map(repr, self.ops))}"
                     f"{hint}"
                 )
+            if condition.op in NULL_OPS:
+                continue
             if condition.value is None:
                 return _no_value(condition.field)
+            if self.like_wildcards and _has_like_wildcard(condition):
+                return _like_refusal(condition)
             if _has_bool(condition.value):
                 return (
                     f"field {condition.field!r} has a bool value: the VCO takes "
@@ -130,6 +179,8 @@ class TreeWire:
     def _leaf(
         self, field: str, op: Op, value: Scalar | list[Scalar] | None
     ) -> ApiTreeFilter:
+        if op in NULL_OPS:
+            return ApiTreeFilter(field=field, operator=self.ops[op])
         if value is None:
             raise FilterError(_no_value(field))
         return ApiTreeFilter(field=field, operator=self.ops[op], value=value)
@@ -170,4 +221,25 @@ LINK_INSIGHTS_WIRE: Final = TreeWire(
         "<": "lesserThan",
         "<=": "lesserOrEquals",
     }
+)
+
+
+EDGES_WIRE: Final = TreeWire(
+    {
+        "==": "is",
+        "!=": "isNot",
+        "in": "in",
+        "not_in": "notIn",
+        "contains": "contains",
+        "not_contains": "notContains",
+        "starts_with": "startsWith",
+        "not_starts_with": "notStartsWith",
+        "ends_with": "endsWith",
+        "not_ends_with": "notEndsWith",
+        ">=": "greaterOrEquals",
+        "<=": "lesserOrEquals",
+        "is_null": "isNull",
+        "is_not_null": "isNotNull",
+    },
+    like_wildcards=True,
 )

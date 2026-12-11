@@ -29,7 +29,6 @@ from pyvelo.client.enums.edge import (
     HaState,
     LinkBackupState,
     LinkState,
-    SortDirection,
 )
 from pyvelo.client.enums.link_quality import TrafficType
 from pyvelo.client.enums.metrics import (
@@ -53,6 +52,7 @@ from pyvelo.client.enums.monitoring import (
     NvsTunnelTag,
     TunnelState,
 )
+from pyvelo.client.filters.report import FilterReport
 from pyvelo.client.filters.spec import (
     Date,
     EnumOf,
@@ -64,8 +64,7 @@ from pyvelo.client.filters.spec import (
     server,
 )
 from pyvelo.client.filters.spec import Field as FilterField
-from pyvelo.client.filters.translate import FilterReport
-from pyvelo.client.filters.wire import LINK_INSIGHTS_WIRE
+from pyvelo.client.filters.wire import LINK_INSIGHTS_WIRE, SortItem
 from pyvelo.core import (
     Alias,
     ApiInterval,
@@ -76,7 +75,7 @@ from pyvelo.core import (
 )
 from pyvelo.core.base import ApiFilterTree
 from pyvelo.core.fields import Resolvable
-from pyvelo.core.filters import Op
+from pyvelo.core.filters import EQUALITY_OPS, Op
 from pyvelo.core.identity import (
     EdgeIdentity,
     GatewayIdentity,
@@ -849,10 +848,9 @@ class DegradationDetailItem(VcoModel):
     last_updated: VcoTimestamp | None | MISSING = MISSING
 
 
-_TEXT_OPS: Final[frozenset[Op]] = frozenset(
-    {"==", "!=", "in", "not_in", "contains", "not_contains"}
+_TEXT_OPS: Final[frozenset[Op]] = EQUALITY_OPS | frozenset[Op](
+    {"contains", "not_contains"}
 )
-_ID_TEXT_OPS: Final[frozenset[Op]] = frozenset({"==", "!=", "in", "not_in"})
 _NUMBER_OPS: Final[frozenset[Op]] = frozenset({">", ">=", "<", "<=", "between"})
 
 _EDGE_ID: Final[IdOf[EdgeIdentity]] = IdOf(
@@ -880,12 +878,12 @@ _IDENTITY_FIELDS: Final[tuple[FilterField, ...]] = (
     FilterField(
         "wan_link_type", EnumOf(LinkInsightsWanLinkType), server("wanLinkType")
     ),
-    FilterField("edge_logical_id", Text, server("edgeLogicalId"), ops=_ID_TEXT_OPS),
+    FilterField("edge_logical_id", Text, server("edgeLogicalId"), ops=EQUALITY_OPS),
     FilterField(
         "link_internal_id",
         Text,
         server("linkLogicalId"),
-        ops=_ID_TEXT_OPS,
+        ops=EQUALITY_OPS,
         item="link_logical_id",
     ),
 )
@@ -1164,9 +1162,8 @@ class GetLinkDegradationSummaryResult(_LinkInsightsResult):
 # --- Link Insights: getLinkDegradationDetails ---
 
 
-class DegradationDetailsSortItem(VcoModel):
+class DegradationDetailsSortItem(SortItem):
     attribute: DegradationDetailsSortAttribute
-    type_: Annotated[SortDirection, Alias("type")]
 
 
 class GetLinkDegradationDetails(LinkInsightsRequest, PaginatedVcoModel):
@@ -1216,6 +1213,7 @@ class GetLinkDegradationDetails(LinkInsightsRequest, PaginatedVcoModel):
         max_sort_keys=len(DegradationDetailsSortAttribute),
         item_type=DegradationDetailItem,
         local_text_when=_FIELDS_MAKING_CONTAINS_CASE_SENSITIVE,
+        sort_item=DegradationDetailsSortItem.of,
     )
 
     @field_validator("sort_by", mode="before")

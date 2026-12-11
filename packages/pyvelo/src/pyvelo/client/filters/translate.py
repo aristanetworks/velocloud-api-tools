@@ -11,16 +11,21 @@ when the filter or sort names one of its fields.
 
 An ``Any_`` with a client child, or one the wire cannot carry, is tested here whole.
 Text matches tested here (``contains``, ``starts_with``, ``ends_with`` and their
-negations) ignore case, as the VCO's do; ``==``, ``!=``, ``in``, ``not_in`` are exact.
+negations) ignore case, as the VCO's do; ``==``, ``!=``, ``in``, ``not_in`` are exact
+unless the spec sets ``text_equality_ignores_case``, which also makes text sort keys
+ignore case. Under ``negation_keeps_null`` the negations keep items whose value is null.
 """
 
 import operator
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
+from datetime import datetime
 from enum import Enum
-from typing import Any, Final, Literal, NamedTuple, final, override
+from typing import TYPE_CHECKING, Any, Final, NamedTuple, final, override
+from uuid import UUID
 
 from pydantic import MISSING
 
+from pyvelo.client.filters.report import FilterReport
 from pyvelo.client.filters.spec import (
     BoolType,
     Client,
@@ -33,12 +38,24 @@ from pyvelo.client.filters.spec import (
     NumberType,
     Param,
     Server,
+    SortDir,
     TextType,
     listed,
+    walk_item_path,
 )
-from pyvelo.core.base import IdentityLookup, aware_time, is_int, is_number
+from pyvelo.core.base import (
+    IdentityLookup,
+    VcoModel,
+    aware_time,
+    is_int,
+    is_number,
+    wire_name,
+)
 from pyvelo.core.filters import (
+    EQUALITY_OPS,
+    LIST_OPS,
     NULL_OPS,
+    PATTERN_OPS,
     All,
     Any_,
     Condition,
@@ -51,30 +68,55 @@ from pyvelo.core.filters import (
 )
 from pyvelo.core.identity import ResolutionError
 
+if TYPE_CHECKING:
+    from pyvelo.client.paged import Paged
+
 type Predicate = Callable[[object], bool]
-type SortDir = Literal["ASC", "DESC"]
 type SortKeyFn = Callable[[object], tuple[object, ...]]
+type _Value = Scalar | datetime
+type _Expected = _Value | Sequence[_Value] | frozenset[_Value] | None
 
 _PARAM_OPS: Final[frozenset[Op]] = frozenset({"==", "in"})
 _DIRS: Final[dict[str, SortDir]] = {"asc": "ASC", "desc": "DESC"}
 
 
-class FilterReport(NamedTuple):
-    """Top-level filter parts and sort keys applied by the VCO, and by pyvelo."""
-
-    sent: tuple[Filter, ...]
-    local: tuple[Filter, ...]
-    sort_sent: tuple[SortKey, ...] = ()
-    sort_local: tuple[SortKey, ...] = ()
-
-
 class Split[W](NamedTuple):
-    """A filter split into the wire filter, request fields and a client predicate."""
+    """What the VCO filters and sorts on a paged read, and what pyvelo does after."""
 
     server: W | None
     params: dict[str, list[Scalar]]
     client: Predicate | None
+    sort_by: list[VcoModel]
+    sort_key: SortKeyFn | None
     report: FilterReport
+
+    def request[R: VcoModel](self, request: R) -> R:
+        """*request* carrying the VCO's filter, request fields and sort keys."""
+        update: dict[str, object] = dict(self.params)
+        if self.server is not None:
+            update["filters"] = self.server
+        if self.sort_by:
+            update["sort_by"] = self.sort_by
+        fields = type(request).model_fields
+        for name in update:
+            if name not in fields:
+                raise FilterError(
+                    f"the filter or sort fills request field {name!r}, which "
+                    f"{type(request).__name__} does not have: it would be reported "
+                    f"as sent but silently dropped. Request fields: "
+                    f"{', '.join(map(repr, fields))}"
+                )
+        return request.model_copy(update=update) if update else request
+
+    def apply[T](self, paged: "Paged[T]") -> "Paged[T]":
+        """*paged* filtered and sorted by pyvelo's part, recording the report if any."""
+        if self.client is not None:
+            paged = paged.filter(self.client)
+        if self.sort_key is not None:
+            paged = paged.sorted(self.sort_key)
+        if any(self.report):
+            paged = paged.reported(self.report)
+        return paged
 
 
 def _is_date(value: object) -> bool:
@@ -270,7 +312,7 @@ def split[W](
     *,
     sort: Sort | None = None,
 ) -> Split[W]:
-    """Check *filter* against *spec* and split it into what the VCO and pyvelo apply.
+    """Check *filter* and *sort* against *spec*; split them into the VCO's and pyvelo's.
 
     Fields the filter does not name take the spec's defaults. Integer IDs resolve
     through *ids*; one that does not resolve is refused, never sent. On a ranked read
@@ -304,13 +346,22 @@ def split[W](
         else None
     )
     predicate = _compile(All(all=parts.local), spec, ids) if parts.local else None
-    report = FilterReport(tuple(parts.sent), tuple(parts.local))
-    return Split(server, params, predicate, report)
+    sorts = sort_split(sort, spec)
+    report = FilterReport(
+        tuple(parts.sent), tuple(parts.local), sorts.sent, sorts.local
+    )
+    sort_by = (
+        [spec.sort_item(name, direction) for name, direction in sorts.keys]
+        if spec.sort_item is not None
+        else []
+    )
+    return Split(server, params, predicate, sort_by, sorts.client_key, report)
 
 
 def _getter(field_: Field) -> Callable[[object], object]:
     path = field_.item_path.split(".")
     enum = field_.type if isinstance(field_.type, EnumOf) else None
+    text = isinstance(field_.type, TextType)
 
     def get(item: object) -> object:
         for name in path:
@@ -319,17 +370,43 @@ def _getter(field_: Field) -> Callable[[object], object]:
                 return MISSING
         if enum is not None and isinstance(item, Enum):
             return enum.wire(item)
+        if text and isinstance(item, UUID):
+            return str(item)
         return item
 
     return get
 
 
-def _prepared(field_: Field, op: Op, expected: object) -> object:
+def item_keys(
+    names: Iterable[str], spec: FilterSpec[Any], model: type[VcoModel]
+) -> list[str]:
+    """The VCO keys of *model*'s attributes that the declared fields *names* read."""
+    keys: dict[str, None] = {}
+    for name in names:
+        for owner, segment, _ in walk_item_path(
+            name, spec.item_type, spec.field(name).item_path
+        ):
+            if owner is model:
+                keys[wire_name(model, segment)] = None
+    return list(keys)
+
+
+def local_names(report: FilterReport) -> list[str]:
+    """The fields pyvelo reads: its conditions, and every sort key if it sorts."""
+    names = [c.field for node in report.local for c in iter_conditions(node)]
+    if report.sort_local:
+        names.extend(key.field for key in (*report.sort_sent, *report.sort_local))
+    return list(dict.fromkeys(names))
+
+
+def _prepared(
+    field_: Field, op: Op, expected: Scalar | list[Scalar] | None
+) -> _Value | Sequence[_Value] | None:
     if isinstance(field_.type, DateType):
         if isinstance(expected, list):
-            return [_prepared(field_, op, item) for item in expected]  # pyright: ignore[reportUnknownVariableType]
+            return [aware_time(item) or item for item in expected]
         return aware_time(expected) or expected
-    if op in _CASEFOLDED_OPS:
+    if op in PATTERN_OPS:
         return str(expected).casefold()
     return expected
 
@@ -362,25 +439,26 @@ _TESTS: Final[dict[Op, Callable[[Any, Any], bool]]] = {
 }
 
 
-_CASEFOLDED_OPS: Final[frozenset[Op]] = frozenset(
-    {
-        "contains",
-        "not_contains",
-        "starts_with",
-        "not_starts_with",
-        "ends_with",
-        "not_ends_with",
-    }
+_NEGATION_OPS: Final[frozenset[Op]] = frozenset(
+    {"!=", "not_in", "not_contains", "not_starts_with", "not_ends_with"}
 )
 
 
-def _matches(name: str, op: Op, actual: object, expected: object) -> bool:
+def _casefolded(expected: Scalar | list[Scalar]) -> Scalar | list[Scalar]:
+    if isinstance(expected, list):
+        return [item.casefold() if isinstance(item, str) else item for item in expected]
+    return expected.casefold() if isinstance(expected, str) else expected
+
+
+def _matches(
+    name: str, op: Op, actual: object, expected: object, *, null_passes: bool
+) -> bool:
     if op == "is_null":
         return actual is None
     if op == "is_not_null":
         return actual is not None
     if actual is None:
-        return False
+        return null_passes
     try:
         return bool(_TESTS[op](actual, expected))
     except TypeError as error:
@@ -396,19 +474,34 @@ def _test(
 ) -> Predicate:
     field_ = spec.field(condition.field)
     get = _getter(field_)
-    op, expected = condition.op, condition.value
+    op, value = condition.op, condition.value
     as_id = isinstance(field_.type, IdOf) and op not in NULL_OPS
+    fold = (
+        spec.text_equality_ignores_case
+        and isinstance(field_.type, TextType)
+        and op in EQUALITY_OPS
+    )
+    null_passes = spec.negation_keeps_null and op in _NEGATION_OPS
+    expected: _Expected = None
     if as_id:
-        resolved = [str(value) for value in _values(condition, spec, ids)]
-        expected = resolved if isinstance(condition.value, list) else resolved[0]
+        resolved = [str(item) for item in _values(condition, spec, ids)]
+        expected = resolved if isinstance(value, list) else resolved[0]
+    elif fold and value is not None:
+        expected = _casefolded(value)
     elif op not in NULL_OPS:
-        expected = _prepared(field_, op, expected)
+        expected = _prepared(field_, op, value)
+    if op in LIST_OPS and isinstance(expected, list):
+        expected = frozenset(expected)
 
     def test(item: object) -> bool:
         actual = get(item)
         if as_id and actual is not MISSING and actual is not None:
             actual = str(actual)
-        return actual is not MISSING and _matches(field_.name, op, actual, expected)
+        if fold and isinstance(actual, str):
+            actual = actual.casefold()
+        return actual is not MISSING and _matches(
+            field_.name, op, actual, expected, null_passes=null_passes
+        )
 
     return test
 
@@ -453,8 +546,25 @@ class _Ordered:
         return bool(mine < theirs)
 
 
-def _sort_key(keys: Sequence[tuple[SortKey, Field]]) -> SortKeyFn:
-    getters = [(_getter(field_), key.dir == "desc") for key, field_ in keys]
+def _folded(get: Callable[[object], object]) -> Callable[[object], object]:
+    def fold(item: object) -> object:
+        value = get(item)
+        # The VCO's case-insensitive collation orders text by its upper-case form.
+        return value.upper() if isinstance(value, str) else value
+
+    return fold
+
+
+def _sort_key(keys: Sequence[tuple[SortKey, Field]], *, ignore_case: bool) -> SortKeyFn:
+    getters = [
+        (
+            _folded(_getter(field_))
+            if ignore_case and isinstance(field_.type, TextType)
+            else _getter(field_),
+            key.dir == "desc",
+        )
+        for key, field_ in keys
+    ]
 
     def key(item: object) -> tuple[object, ...]:
         return tuple(_Ordered(get(item), descending=desc) for get, desc in getters)
@@ -478,30 +588,39 @@ def _vco_sort_name(field_: Field) -> str | None:
     return field_.sort_name or (where.vco_name if isinstance(where, Server) else None)
 
 
-def sort_split(
-    sort: Sort | None, spec: FilterSpec[Any]
-) -> tuple[list[tuple[str, SortDir]], SortKeyFn | None, FilterReport]:
+class SortSplit(NamedTuple):
+    """A sort split into the VCO's sort keys and a client key for the rest."""
+
+    keys: list[tuple[str, SortDir]]
+    client_key: SortKeyFn | None
+    sent: tuple[SortKey, ...]
+    local: tuple[SortKey, ...]
+
+
+def sort_split(sort: Sort | None, spec: FilterSpec[Any]) -> SortSplit:
     """Split *sort* into the VCO's sort keys and a client key for the rest.
 
     The VCO takes the leading server-sortable keys, up to the spec's maximum. When any
     key is left, the client key orders by every key, so ties keep the whole order.
     """
     keys = [(key, _sortable(key, spec)) for key in sort or ()]
-    sent: list[tuple[str, SortDir]] = []
+    wire: list[tuple[str, SortDir]] = []
     for key, field_ in keys:
         vco_name = _vco_sort_name(field_)
         if (
-            len(sent) == spec.max_sort_keys
+            len(wire) == spec.max_sort_keys
             or field_.sort != "server"
             or vco_name is None
         ):
             break
-        sent.append((vco_name, _DIRS[key.dir]))
-    report = FilterReport(
-        sent=(),
-        local=(),
-        sort_sent=tuple(key for key, _ in keys[: len(sent)]),
-        sort_local=tuple(key for key, _ in keys[len(sent) :]),
+        wire.append((vco_name, _DIRS[key.dir]))
+    local = tuple(key for key, _ in keys[len(wire) :])
+    client_key = (
+        _sort_key(keys, ignore_case=spec.text_equality_ignores_case) if local else None
     )
-    client_key = _sort_key(keys) if report.sort_local else None
-    return sent, client_key, report
+    return SortSplit(
+        keys=wire,
+        client_key=client_key,
+        sent=tuple(key for key, _ in keys[: len(wire)]),
+        local=local,
+    )

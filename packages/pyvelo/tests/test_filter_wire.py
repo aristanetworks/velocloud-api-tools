@@ -202,13 +202,6 @@ def test_bool_values_are_not_carried() -> None:
         _ = LINK_INSIGHTS_WIRE.encode(F.a.in_([True]))
 
 
-def test_a_null_test_is_not_carried_even_with_a_wire_name() -> None:
-    wire = TreeWire({"is_null": "is"})
-    assert not wire.carries(F.a.is_null())
-    with pytest.raises(FilterError, match="no value"):
-        _ = wire.encode(F.a.is_null())
-
-
 def test_max_depth_is_configurable() -> None:
     wire = TreeWire({"==": "is"}, max_depth=2)
     assert wire.carries(All(all=[F.a == "x", F.b == "y"]))
