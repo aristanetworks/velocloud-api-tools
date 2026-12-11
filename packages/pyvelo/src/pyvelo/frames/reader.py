@@ -54,7 +54,8 @@ from pyvelo.client.schemas.metrics import (
     LinkPair,
 )
 from pyvelo.client.schemas.monitoring import (
-    LINK_INSIGHTS_IDENTITY,
+    LINK_INSIGHTS_DIMENSIONS,
+    LINK_INSIGHTS_MEASURES,
     GetEnterpriseNniMetrics,
     GetEnterpriseNniSeries,
     GetLinkDegradationDetails,
@@ -206,11 +207,17 @@ def _check_series_request(
         raise ValueError(msg)
     for condition in () if filters is None else iter_conditions(filters):
         name = spec.field(condition.field).name
-        if name not in LINK_INSIGHTS_IDENTITY:
+        if name in LINK_INSIGHTS_MEASURES:
             msg = (
                 f"filters: {name} is a measure; applied to each bucket it would"
                 f" turn small values into zeros. Filter {summary} over the interval"
                 " and pass its keys as an `in` filter instead."
+            )
+            raise ValueError(msg)
+        if name not in LINK_INSIGHTS_DIMENSIONS:
+            msg = (
+                f"filters: a series takes no filter on {name}; filter on the"
+                " items or their traffic type instead."
             )
             raise ValueError(msg)
 
@@ -1512,8 +1519,8 @@ class FrameReader:
         to them, fills the rows. Buckets are whole days or hours dividing 24, at
         local boundaries in *tz*. An item with no VCO row in a bucket gets zero
         minutes there and null counts; counts are not summable over time. The
-        ranking's Others go to ``meta.others``. *filters* names items only. Any
-        failed call fails the whole read.
+        ranking's Others go to ``meta.others``. *filters* names items or a traffic
+        type, never a measure. Any failed call fails the whole read.
         """
         view_by = DegradationViewBy(view_by)
         _check_series_request(

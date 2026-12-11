@@ -348,6 +348,27 @@ async def test_degradation_series_refuses_a_measure_filter_before_any_call(
     assert vco.requests == []
 
 
+async def test_traffic_type_filter_kept_on_every_bucket(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    vco = _Vco(_items(DegradationViewBy.EDGE, None))
+    reader = await _reader(mock_vco_client, vco)
+    frame = await reader.get_link_degradation_series(
+        _days(2),
+        DegradationViewBy.EDGE,
+        bucket=DAY,
+        filters=F.traffic_type == "VOICE",
+    )
+    caller = {"field": "trafficType", "operator": "is", "value": "VOICE"}
+    ranking, *buckets = vco.summaries()
+    assert ranking["params"]["filters"] == caller
+    condition = {"field": "edgeLogicalId", "operator": "in", "value": CHOSEN}
+    assert [b["params"]["filters"] for b in buckets] == [
+        {"and": [caller, condition]}
+    ] * 2
+    assert len(frame.rows) == 4
+
+
 async def test_flap_series_refuses_a_measure_filter_before_any_call(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
