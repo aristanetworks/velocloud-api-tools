@@ -17,6 +17,7 @@ from pyvelo.frames._collect import scan_budget_warning
 from pyvelo.frames.frame import Frame
 from pyvelo.frames.reader import FrameReader
 
+from ._display import check_golden
 from ._type_support import MockPaginatedClient
 
 if TYPE_CHECKING:
@@ -413,3 +414,8 @@ class TestCollectLinks:
         assert meta is not None
         assert meta.enterprise_id == 1
         assert frame.to_polars()["enterprise_id"].to_list() == [1, 1]
+
+
+@pytest.mark.anyio
+async def test_collect_links_display_names() -> None:
+    check_golden("collect_links", await _collect([_edge(1, [_link(11)])]))

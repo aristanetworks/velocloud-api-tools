@@ -21,6 +21,7 @@ from pyvelo.frames.frame import Frame
 from pyvelo.frames.reader import FrameReader
 from pyvelo.testing import MockVcoClient
 
+from ._display import check_golden
 from ._type_support import MockPaginatedClient
 
 if TYPE_CHECKING:
@@ -504,3 +505,10 @@ class TestCollectEdgesSnapshot:
         assert back.to_polars().equals(frame.to_polars())
         assert back.to_polars().schema == frame.to_polars().schema
         assert back.meta == frame.meta
+
+
+@pytest.mark.anyio
+async def test_collect_edges_display_names() -> None:
+    client = _make_client([[_make_edge()]])
+    frame = await FrameReader(client.protocol, enterprise_id=1).collect_edges()
+    check_golden("collect_edges", frame)

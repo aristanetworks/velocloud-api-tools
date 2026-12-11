@@ -26,6 +26,7 @@ from pyvelo.frames.meta import FrameMeta, Source
 from pyvelo.frames.reader import FrameReader
 from pyvelo.resolvers.base import ResolverRegistry
 
+from ._display import check_golden, display_names
 from ._replay import Replay, recording
 from ._type_support import MockVcoClientFactory
 
@@ -555,3 +556,45 @@ def test_replay_names_an_unrouted_method() -> None:
     request = httpx2.Request("POST", "http://vco", json={"method": "x/unrouted"})
     with pytest.raises(AssertionError, match="x/unrouted"):
         Replay({}).handler(request)
+
+
+async def test_overview_display_names(mock_vco_client: MockVcoClientFactory) -> None:
+    reader, _ = await _reader(mock_vco_client, {OVERVIEW: "overview"})
+    check_golden(
+        "get_link_insights_overview", await reader.get_link_insights_overview(IV)
+    )
+
+
+@pytest.mark.parametrize(
+    ("view", "summary", "flaps"),
+    [
+        (DegradationViewBy.LINK, "deg_link", "flap_link"),
+        (DegradationViewBy.EDGE, "deg_edge", "flap_edge"),
+        (DegradationViewBy.ISP, "deg_isp", "flap_isp"),
+    ],
+)
+async def test_summary_display_names(
+    mock_vco_client: MockVcoClientFactory,
+    view: DegradationViewBy,
+    summary: str,
+    flaps: str,
+) -> None:
+    reader, _ = await _reader(
+        mock_vco_client, {SUMMARY: summary, FLAPS: flaps, EDGES: "edges"}
+    )
+    degradation = await reader.get_link_degradation_summary(IV, view)
+    flapping = await reader.get_link_flap_summary(IV, view)
+    if view is DegradationViewBy.LINK:
+        check_golden("get_link_degradation_summary", degradation)
+        check_golden("get_link_flap_summary", flapping)
+    else:
+        _ = display_names(degradation)
+        _ = display_names(flapping)
+
+
+async def test_details_display_names(mock_vco_client: MockVcoClientFactory) -> None:
+    reader, _ = await _reader(mock_vco_client, {DETAILS: "det_full", EDGES: "edges"})
+    check_golden(
+        "collect_link_degradation_details",
+        await reader.collect_link_degradation_details(IV),
+    )

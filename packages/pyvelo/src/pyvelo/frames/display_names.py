@@ -35,7 +35,7 @@ METRIC_NAMES: Final[Mapping[str, str]] = MappingProxyType(
         "packet_loss_pct": "Packet loss",
         "packets": "Packets",
         "quality": "Quality",
-        "sample_score": "QoE score",
+        "sample_score": "Sample QoE score",
         "score": "QoE score",
         "seconds_down": "Time down",
         "seconds_unknown": "Time unknown",
