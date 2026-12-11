@@ -47,6 +47,19 @@ def test_chicago_days_across_dst() -> None:
     ]
 
 
+def test_chicago_day_of_fall_back_is_25_hours() -> None:
+    grid = _grid(
+        _iv("2026-10-31T05:00Z", "2026-11-03T06:00Z"),
+        timedelta(days=1),
+        "America/Chicago",
+    )
+    assert [b.end - b.start for b in grid.buckets] == [
+        timedelta(hours=24),
+        timedelta(hours=25),
+        timedelta(hours=24),
+    ]
+
+
 def test_six_hour_buckets_on_a_dst_day_follow_the_wall_clock() -> None:
     grid = _grid(
         _iv("2026-11-01T05:00Z", "2026-11-02T06:00Z"),
@@ -171,6 +184,20 @@ def test_span_over_31_days_refused() -> None:
         _grid(_iv("2026-12-01T00:00Z", "2027-01-02T00:00Z"), timedelta(days=1), "UTC")
 
 
+def test_exactly_31_days_accepted() -> None:
+    grid = _grid(
+        _iv("2026-12-01T00:00Z", "2027-01-01T00:00Z"), timedelta(days=1), "UTC"
+    )
+    assert len(grid.buckets) == 31
+
+
+def test_exactly_200_buckets_accepted() -> None:
+    grid = _grid(
+        _iv("2026-12-01T00:00Z", "2026-12-09T08:00Z"), timedelta(hours=1), "UTC"
+    )
+    assert len(grid.buckets) == 200
+
+
 def test_over_200_buckets_refused() -> None:
     with pytest.raises(ValueError, match=r"^bucket:"):
         _grid(_iv("2026-12-01T00:00Z", "2026-12-10T00:00Z"), timedelta(hours=1), "UTC")
@@ -186,10 +213,31 @@ def test_future_end_cut_at_the_last_whole_hour() -> None:
         _iv("2026-12-08T00:00Z", "2026-12-12T00:00Z"),
         timedelta(days=1),
         "UTC",
-        now=_t("2026-12-10T14:25Z"),
+        now=_t("2026-12-10T14:05Z"),
     )
     assert grid.buckets[-1] == Bucket(_t("2026-12-10T00:00Z"), _t("2026-12-10T14:00Z"))
     assert (grid.end, grid.cut, grid.widened) == (_t("2026-12-10T14:00Z"), True, False)
+
+
+def test_now_just_past_the_hour_cuts_at_the_hour_before() -> None:
+    grid = _grid(
+        _iv("2026-12-10T00:00Z", "2026-12-11T00:00Z"),
+        timedelta(hours=1),
+        "UTC",
+        now=_t("2026-12-10T14:03Z"),
+    )
+    assert (grid.end, grid.cut) == (_t("2026-12-10T13:00Z"), True)
+    assert grid.buckets[-1] == Bucket(_t("2026-12-10T12:00Z"), _t("2026-12-10T13:00Z"))
+
+
+def test_widened_and_cut_together() -> None:
+    grid = _grid(
+        _iv("2026-12-08T00:17Z", "2026-12-12T00:00Z"),
+        timedelta(days=1),
+        "UTC",
+        now=_t("2026-12-10T14:25Z"),
+    )
+    assert (grid.start, grid.widened, grid.cut) == (_t("2026-12-08T00:00Z"), True, True)
 
 
 def test_interval_wholly_in_the_future_refused() -> None:

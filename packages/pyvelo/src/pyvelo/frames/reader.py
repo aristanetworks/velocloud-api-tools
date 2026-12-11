@@ -54,6 +54,7 @@ from pyvelo.client.schemas.metrics import (
     LinkPair,
 )
 from pyvelo.client.schemas.monitoring import (
+    LINK_INSIGHTS_IDENTITY,
     GetEnterpriseNniMetrics,
     GetEnterpriseNniSeries,
     GetLinkDegradationDetails,
@@ -123,6 +124,7 @@ from pyvelo.frames._link_insights import (
 )
 from pyvelo.frames._link_insights_series import (
     BUCKET_ROW_LIMIT,
+    MAX_LIMIT,
     SERIES_IN_FLIGHT,
     chosen_keys,
     series_frame,
@@ -196,13 +198,21 @@ def _stages(with_: list[DegradationWith] | None) -> list[Stage]:
     return [stage for stage in STAGES if stage in chosen]
 
 
-def _series_grid(
-    interval: ApiInterval, bucket: timedelta, tz: str, limit: int
-) -> BucketGrid:
-    if not 1 <= limit <= BUCKET_ROW_LIMIT:
-        msg = f"limit: {limit} is not 1 to {BUCKET_ROW_LIMIT}; give a limit in range"
+def _check_series_request(
+    limit: int, filters: Filter | None, spec: FilterSpec[ApiFilterTree], summary: str
+) -> None:
+    if not 1 <= limit <= MAX_LIMIT:
+        msg = f"limit: {limit} is not 1 to {MAX_LIMIT}; give a limit in range"
         raise ValueError(msg)
-    return bucket_grid(interval, bucket, tz)
+    for condition in () if filters is None else iter_conditions(filters):
+        name = spec.field(condition.field).name
+        if name not in LINK_INSIGHTS_IDENTITY:
+            msg = (
+                f"filters: {name} is a measure; applied to each bucket it would"
+                f" turn small values into zeros. Filter {summary} over the interval"
+                " and pass its keys as an `in` filter instead."
+            )
+            raise ValueError(msg)
 
 
 def _takes_ids[W](filters: Filter | None, spec: FilterSpec[W]) -> bool:
@@ -1497,14 +1507,22 @@ class FrameReader:
     ) -> Frame:
         """Degradation per *bucket* of the interval's top *limit* items by *view_by*.
 
-        One ranking call over the interval widened to whole hours picks the items;
-        one call per bucket, filtered to them, fills the rows. Buckets are whole
-        days or hours dividing 24, at local boundaries in *tz*. An item with no
-        VCO row in a bucket gets zero minutes there; the ranking's Others go to
-        ``meta.others``. Any failed call fails the whole read.
+        One ranking call over the interval, widened to whole hours and cut at the
+        last whole hour before now, picks the items; one call per bucket, filtered
+        to them, fills the rows. Buckets are whole days or hours dividing 24, at
+        local boundaries in *tz*. An item with no VCO row in a bucket gets zero
+        minutes there and null counts; counts are not summable over time. The
+        ranking's Others go to ``meta.others``. *filters* names items only. Any
+        failed call fails the whole read.
         """
         view_by = DegradationViewBy(view_by)
-        grid = _series_grid(interval, bucket, tz, limit)
+        _check_series_request(
+            limit,
+            filters,
+            GetLinkDegradationSummary.filterable,
+            "get_link_degradation_summary",
+        )
+        grid = bucket_grid(interval, bucket, tz)
         source = Source(
             method="get_link_degradation_series",
             params=source_params(
@@ -1519,14 +1537,14 @@ class FrameReader:
         )
 
         async def read(
-            window: LinkInsightsInterval, limit: int, filters: Filter | None
+            window: LinkInsightsInterval, row_limit: int, sent: Filter | None
         ) -> tuple[SummaryRows, InsightsContext]:
             return await self._degradation_rows(
                 window,
                 view_by,
-                limit=limit,
+                limit=row_limit,
                 with_=with_,
-                filters=filters,
+                filters=sent,
                 source=source,
             )
 
@@ -1553,14 +1571,19 @@ class FrameReader:
     ) -> Frame:
         """Link flaps per *bucket* of the interval's top *limit* items by *view_by*.
 
-        One ranking call over the interval widened to whole hours picks the items;
-        one call per bucket, filtered to them, fills the rows. Buckets are whole
-        days or hours dividing 24, at local boundaries in *tz*. An item with no
-        VCO row in a bucket gets zero flaps there; the ranking's Others go to
-        ``meta.others``. Any failed call fails the whole read.
+        One ranking call over the interval, widened to whole hours and cut at the
+        last whole hour before now, picks the items; one call per bucket, filtered
+        to them, fills the rows. Buckets are whole days or hours dividing 24, at
+        local boundaries in *tz*. An item with no VCO row in a bucket gets zero
+        flaps there and null counts; counts are not summable over time. The
+        ranking's Others go to ``meta.others``. *filters* names items only. Any
+        failed call fails the whole read.
         """
         view_by = DegradationViewBy(view_by)
-        grid = _series_grid(interval, bucket, tz, limit)
+        _check_series_request(
+            limit, filters, GetLinkFlapSummary.filterable, "get_link_flap_summary"
+        )
+        grid = bucket_grid(interval, bucket, tz)
         source = Source(
             method="get_link_flap_series",
             params=source_params(
@@ -1574,10 +1597,10 @@ class FrameReader:
         )
 
         async def read(
-            window: LinkInsightsInterval, limit: int, filters: Filter | None
+            window: LinkInsightsInterval, row_limit: int, sent: Filter | None
         ) -> tuple[SummaryRows, InsightsContext]:
             return await self._flap_rows(
-                window, view_by, limit=limit, filters=filters, source=source
+                window, view_by, limit=row_limit, filters=sent, source=source
             )
 
         return await self._series(

@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 
 SERIES_IN_FLIGHT: Final = 2
 BUCKET_ROW_LIMIT: Final = 100
+MAX_LIMIT: Final = 100
 ZERO_FILLED: Final = "a zero means the VCO recorded none; it sends no row for that"
 
 BUCKET_START: Final = Col(
@@ -44,6 +45,7 @@ __all__ = [
     "BUCKET_END",
     "BUCKET_ROW_LIMIT",
     "BUCKET_START",
+    "MAX_LIMIT",
     "SERIES_IN_FLIGHT",
     "ZERO_FILLED",
     "chosen_keys",
@@ -120,7 +122,8 @@ def _bucket_rows(
     warnings: list[str] = []
     if dropped:
         warnings.append(f"{when}: {dropped} rows outside the chosen items dropped")
-    if len(summary.rows) >= BUCKET_ROW_LIMIT:
+    sent = len(summary.rows) + (0 if summary.others is None else 1)
+    if sent >= BUCKET_ROW_LIMIT:
         warnings.append(
             f"{when}: {BUCKET_ROW_LIMIT} rows, the VCO's limit; it may be cut short"
         )

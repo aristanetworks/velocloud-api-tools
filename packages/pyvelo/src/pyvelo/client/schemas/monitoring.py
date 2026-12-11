@@ -884,6 +884,10 @@ _ID_FIELDS: Final[tuple[FilterField, ...]] = (
         "link_id", LINK_INTERNAL_ID, server("linkLogicalId"), item="link_logical_id"
     ),
 )
+LINK_INSIGHTS_IDENTITY: Final = frozenset(
+    f.name for f in (*_IDENTITY_FIELDS, *_ID_FIELDS)
+)
+"""The filter fields naming an item, not measuring it."""
 _MEASURE_FIELDS: Final[tuple[FilterField, ...]] = (
     FilterField(
         "degradation_min_before_fair",

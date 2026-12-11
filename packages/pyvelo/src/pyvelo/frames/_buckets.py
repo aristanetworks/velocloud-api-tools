@@ -20,9 +20,10 @@ MAX_SPAN: Final = timedelta(days=31)
 INTERVAL_WIDENED: Final = "interval widened to whole hours"
 INTERVAL_CUT: Final = (
     "interval cut at the last whole hour before now:"
-    " the VCO refuses a range that reaches past now by under an hour"
+    " the VCO cuts a range at now and refuses one under an hour"
 )
 _HOUR: Final = timedelta(hours=1)
+_CLOCK_SLACK: Final = timedelta(minutes=5)
 _DAY: Final = timedelta(days=1)
 
 __all__ = [
@@ -141,7 +142,7 @@ def bucket_grid(
         msg = f"interval: {end - start} is over 31 days once widened to whole hours"
         raise ValueError(msg)
     widened = start != raw_start or end != raw_end
-    last_hour = _floor_hour((now or utc_now()).astimezone(UTC))
+    last_hour = _floor_hour((now or utc_now()).astimezone(UTC) - _CLOCK_SLACK)
     cut = end > last_hour
     if cut:
         end = last_hour

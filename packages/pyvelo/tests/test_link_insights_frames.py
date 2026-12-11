@@ -161,8 +161,12 @@ def test_view_keys_and_count_columns() -> None:
         EDGE: "edge_logical_id",
         ISP: "isp",
     }
-    assert "num_links" in COUNT_COLUMNS
-    assert "total_flaps" not in COUNT_COLUMNS
+    assert {
+        "num_links", "num_edges", "num_degraded_links", "num_degraded_edges",
+        "num_flapping_links", "num_flapping_edges", "total_links", "total_edges",
+        "total_isps", "flapping_links", "flapping_edges", "flapping_isps",
+        "degraded_links", "degraded_edges", "degraded_isps",
+    } == COUNT_COLUMNS  # fmt: skip
 
 
 def _meta(frame: Frame) -> FrameMeta:

@@ -15,7 +15,7 @@ from pyvelo.client.schemas.monitoring import (
     GetLinkDegradationSummaryResult,
 )
 from pyvelo.core.base import ApiInterval
-from pyvelo.core.filters import F
+from pyvelo.core.filters import F, Filter
 from pyvelo.frames._link_insights_series import ZERO_FILLED
 from pyvelo.frames.frame import Frame
 from pyvelo.frames.meta import FrameMeta
@@ -192,6 +192,7 @@ async def test_ranking_then_filtered_bucket_calls(
     assert meta.kind == "series"
     assert (meta.interval_start, meta.interval_end) == (T0, T0 + 3 * DAY)
     assert len(frame.rows) == 6
+    assert [b["method"] for b in vco.requests].count(EDGES) == 2
 
 
 @pytest.mark.parametrize(
@@ -326,6 +327,35 @@ async def test_bad_arguments_refused_before_any_call(
     with pytest.raises(ValueError, match=message):
         _ = await reader.get_link_flap_series(
             _days(3), DegradationViewBy.EDGE, bucket=bucket, limit=limit, tz=tz
+        )
+    assert vco.requests == []
+
+
+@pytest.mark.parametrize(
+    "filters",
+    [F.degradation_min_before_fair > 5, (F.isp == "isp-a") & (F.uptime_pct < 99)],
+)
+async def test_degradation_series_refuses_a_measure_filter_before_any_call(
+    mock_vco_client: MockVcoClientFactory, filters: Filter
+) -> None:
+    vco = _Vco(_items(DegradationViewBy.EDGE, None))
+    reader = await _reader(mock_vco_client, vco)
+    with pytest.raises(ValueError, match=r"^filters: \w+ is a measure;.*"
+                       r"get_link_degradation_summary"):  # fmt: skip
+        _ = await reader.get_link_degradation_series(
+            _days(3), DegradationViewBy.EDGE, bucket=DAY, filters=filters
+        )
+    assert vco.requests == []
+
+
+async def test_flap_series_refuses_a_measure_filter_before_any_call(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    vco = _Vco([_flap(E1, "edge-1", 5)])
+    reader = await _reader(mock_vco_client, vco)
+    with pytest.raises(ValueError, match=r"^no filter field 'total_flaps'"):
+        _ = await reader.get_link_flap_series(
+            _days(3), DegradationViewBy.EDGE, bucket=DAY, filters=F.total_flaps > 2
         )
     assert vco.requests == []
 

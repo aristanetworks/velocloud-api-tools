@@ -190,6 +190,20 @@ def test_full_bucket_warns_it_may_be_cut() -> None:
     assert not any(w.startswith("bucket 2026-12-02T00:00Z: 100") for w in warnings)
 
 
+def test_full_bucket_counts_the_others_row() -> None:
+    keys = [f"e0000001-0001-4000-8000-{n:012d}" for n in range(1, BUCKET_ROW_LIMIT)]
+    full = _edges(
+        *(_edge(k, f"edge-{n}", 1) for n, k in enumerate(keys, start=1)),
+        _edge("00000000-0000-0000-0000-000000000000", "Others Avg", 1),
+    )
+    assert len(full.rows) == BUCKET_ROW_LIMIT - 1
+    frame = _edge_series([(B0, full)])
+    assert (
+        "bucket 2026-12-01T00:00Z: 100 rows, the VCO's limit; it may be cut short"
+        in _meta(frame).warnings
+    )
+
+
 def test_counts_cannot_be_summed_over_time() -> None:
     meta = _meta(_edge_series([(B0, RANKING)]))
     assert meta.column("num_links").agg == "none"
