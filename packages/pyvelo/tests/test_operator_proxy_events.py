@@ -173,7 +173,7 @@ def test_a_third_sort_key_is_refused_because_pyvelo_cannot_sort_these_items(
     case: Case,
 ) -> None:
     sort = [S.severity.asc(), S.event.asc(), S.event_time.asc()]
-    with pytest.raises(FilterError, match=r"cannot sort.*'event', 'event_time'"):
+    with pytest.raises(FilterError, match=r"cannot sort.*a sort on 'event' would"):
         _ = split(None, case.spec, None, sort=sort)
 
 

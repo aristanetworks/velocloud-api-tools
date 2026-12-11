@@ -402,9 +402,9 @@ async def test_event_time_named_past_the_wire_takes_the_second_keys_place(
     collected = await paged.collect(10)
     assert sent[0]["sortBy"] == [
         {"attribute": "severity", "type": "ASC"},
-        {"attribute": "eventTime", "type": "DESC"},
+        {"attribute": "eventTime", "type": "ASC"},
     ]
     assert paged.filter_report is not None
-    assert paged.filter_report.sort_sent == (S.severity.asc(), S.event_time.desc())
+    assert paged.filter_report.sort_sent == (S.severity.asc(), S.event_time.asc())
     assert paged.filter_report.sort_local == (S.event.asc(), S.event_time.asc())
     assert [e.id_ for e in collected.items] == [1, 2, 3]

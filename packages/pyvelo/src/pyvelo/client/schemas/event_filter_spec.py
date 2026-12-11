@@ -3,7 +3,7 @@
 | rule | meaning |
 | --- | --- |
 | root | the VCO reads only an ``and`` root; a tree is always sent under one |
-| tie key | ``NEWEST_FIRST``, sent and reported after keys not naming ``event_time`` |
+| tie key | ``NEWEST_FIRST`` ends the keys sent; a named ``event_time`` keeps its way |
 | sort keys | at most two |
 | ``category`` | applied by pyvelo: not a VCO filter field |
 | ``edge_id`` | request field for ``==`` and ``in``; other tests by pyvelo |

@@ -470,6 +470,12 @@ class FilterSpec[W]:
                 f"max_sort_keys is {self.max_sort_keys}: a read that takes no sort "
                 f"key would silently ignore a caller's sort, so declare at least 1"
             )
+        if self.tie_key is not None and self.max_sort_keys <= 1:
+            raise FilterError(
+                f"max_sort_keys is {self.max_sort_keys} with a tie key: the tie key "
+                f"would take every slot the VCO sorts by, so a caller's keys would "
+                f"never reach it. Declare max_sort_keys of at least 2"
+            )
         if self.tie_key is not None and self.field(self.tie_key.field).sort != "server":
             raise FilterError(
                 f"tie key {self.tie_key.field!r} is not a field the VCO sorts: the "

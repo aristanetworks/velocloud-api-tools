@@ -22,7 +22,7 @@ import operator
 from collections.abc import Callable, Iterable, Sequence
 from datetime import datetime
 from enum import Enum
-from typing import TYPE_CHECKING, Any, Final, NamedTuple, final, override
+from typing import TYPE_CHECKING, Any, Final, NamedTuple, cast, final, override
 from uuid import UUID
 
 from pydantic import MISSING
@@ -350,7 +350,10 @@ def _refuse_untestable(
             f"such as 'interval' for time, bound the read"
         )
     if sorts.local:
-        named = listed(dict.fromkeys(key.field for key in sorts.local))
+        sent = {key.field for key in sorts.sent}
+        named = listed(
+            dict.fromkeys(key.field for key in sorts.local if key.field not in sent)
+        )
         n = spec.max_sort_keys
         tie = spec.tie_key
         instead = (
@@ -661,9 +664,9 @@ def _sortable(key: SortKey, spec: FilterSpec[Any]) -> Field:
     return field_
 
 
-def _vco_sort_name(field_: Field) -> str | None:
-    where = field_.where
-    return field_.sort_name or (where.vco_name if isinstance(where, Server) else None)
+def _server_sort_name(field_: Field) -> str:
+    """The VCO's sort attribute of a server-sorted field, which ``Field`` requires."""
+    return field_.sort_name or cast("Server", field_.where).vco_name
 
 
 class SortSplit(NamedTuple):
@@ -680,28 +683,20 @@ def sort_split(sort: Sort | None, spec: FilterSpec[Any]) -> SortSplit:
     keys = [(key, _sortable(key, spec)) for key in sort or ()]
     wire: list[tuple[str, SortDir]] = []
     for key, field_ in keys:
-        vco_name = _vco_sort_name(field_)
-        if (
-            len(wire) == spec.max_sort_keys
-            or field_.sort != "server"
-            or vco_name is None
-        ):
+        if len(wire) == spec.max_sort_keys or field_.sort != "server":
             break
-        wire.append((vco_name, _DIRS[key.dir]))
+        wire.append((_server_sort_name(field_), _DIRS[key.dir]))
     sent = tuple(key for key, _ in keys[: len(wire)])
     tie = spec.tie_key
-    tie_name = None if tie is None else _vco_sort_name(spec.field(tie.field))
-    tied = (
-        tie is not None
-        and tie_name is not None
-        and all(key.field != tie.field for key in sent)
-    )
-    if tied and len(wire) == spec.max_sort_keys:
-        wire, sent = wire[:-1], sent[:-1]
+    appended: tuple[SortKey, ...] = ()
+    if tie is not None and all(key.field != tie.field for key in sent):
+        if len(wire) == spec.max_sort_keys:
+            wire, sent = wire[:-1], sent[:-1]
+        named = next((key for key, _ in keys if key.field == tie.field), tie)
+        wire.append((_server_sort_name(spec.field(tie.field)), _DIRS[named.dir]))
+        appended = (named,)
     local = tuple(key for key, _ in keys[len(sent) :])
-    if tied and tie is not None and tie_name is not None:
-        wire.append((tie_name, _DIRS[tie.dir]))
-        sent = (*sent, tie)
+    sent = (*sent, *appended)
     client_key = (
         _sort_key(keys, ignore_case=spec.text_equality_ignores_case) if local else None
     )

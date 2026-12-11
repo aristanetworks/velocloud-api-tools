@@ -702,13 +702,13 @@ def test_a_param_value_of_the_wrong_type_is_refused() -> None:
 
 
 def test_a_tie_key_must_be_a_server_sort_field() -> None:
-    with pytest.raises(FilterError, match="'score'"):
-        _ = dataclasses.replace(_spec(), tie_key=S.score.asc())
+    with pytest.raises(FilterError, match="'score' is not a field the VCO sorts"):
+        _ = dataclasses.replace(_spec(max_sort_keys=2), tie_key=S.score.asc())
 
 
 def test_a_tie_key_must_be_a_declared_field() -> None:
     with pytest.raises(FilterError, match="'nope'"):
-        _ = dataclasses.replace(_spec(), tie_key=S.nope.asc())
+        _ = dataclasses.replace(_spec(max_sort_keys=2), tie_key=S.nope.asc())
 
 
 def test_a_tie_key_follows_the_callers_keys_it_does_not_name() -> None:
@@ -726,6 +726,19 @@ def test_a_tie_key_follows_the_callers_keys_it_does_not_name() -> None:
     assert unsorted.local == ()
 
 
+def test_a_tie_field_named_past_the_wire_is_sent_in_the_callers_direction() -> None:
+    spec = dataclasses.replace(_spec(max_sort_keys=2), tie_key=S.isp.desc())
+    sorts = sort_split([S.name.asc(), S.score.desc(), S.isp.asc()], spec)
+    assert sorts.keys == [("edgeName", "ASC"), ("isp", "ASC")]
+    assert sorts.sent == (S.name.asc(), S.isp.asc())
+    assert sorts.local == (S.score.desc(), S.isp.asc())
+
+
+def test_a_tie_key_needs_a_wire_slot_besides_its_own() -> None:
+    with pytest.raises(FilterError, match="max_sort_keys is 1"):
+        _ = dataclasses.replace(_spec(max_sort_keys=1), tie_key=S.isp.desc())
+
+
 @pytest.mark.parametrize(
     "sort",
     [
@@ -737,7 +750,7 @@ def test_a_tie_key_follows_the_callers_keys_it_does_not_name() -> None:
         [S.name.asc(), S.score.desc(), S.isp.asc()],
     ],
 )
-@pytest.mark.parametrize("max_sort_keys", [1, 2])
+@pytest.mark.parametrize("max_sort_keys", [2, 3])
 def test_the_wire_never_exceeds_max_sort_keys(
     sort: list[SortKey], max_sort_keys: int
 ) -> None:
@@ -748,11 +761,16 @@ def test_the_wire_never_exceeds_max_sort_keys(
 
 
 def test_a_full_wire_gives_its_last_key_to_pyvelo_for_the_tie_key() -> None:
-    spec = dataclasses.replace(_spec(max_sort_keys=1), tie_key=S.isp.desc())
-    sorts = sort_split([S.name.asc()], spec)
-    assert sorts.keys == [("isp", "DESC")]
-    assert sorts.sent == (S.isp.desc(),)
-    assert sorts.local == (S.name.asc(),)
+    base = _spec(max_sort_keys=2)
+    fields = tuple(
+        dataclasses.replace(f, sort="server") if f.name == "seen" else f
+        for f in base.fields
+    )
+    spec = dataclasses.replace(base, fields=fields, tie_key=S.isp.desc())
+    sorts = sort_split([S.name.asc(), S.seen.asc()], spec)
+    assert sorts.keys == [("edgeName", "ASC"), ("isp", "DESC")]
+    assert sorts.sent == (S.name.asc(), S.isp.desc())
+    assert sorts.local == (S.seen.asc(),)
     assert sorts.client_key is not None
 
 
