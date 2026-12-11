@@ -605,27 +605,32 @@ def test_c9_the_document_of_edits_reads_back_to_the_value_it_states(
     judged()
     read = target(root, doc, s, ctx=Context(scope))
     changes = diff(root, t, read, scope)
-    if changes and all(_holds_a_repair(root, scope, t, e) for e in changes):
-        event("the target holds a declared repair where it reads back otherwise")
-        return
-    if changes and all(_only_hidden_markers(root, scope, t, read, e) for e in changes):
-        event("only hidden markers differ (a document cannot state them)")
-        return
-    if changes and all(
-        _under_a_selector_neither_side_runs_local(root, scope, t, read, e)
-        for e in changes
-    ):
-        event("under an inheriting selector neither side runs local (dead copy)")
-        return
     before, after = Locator(root, s, scope), Locator(root, read, scope)
     said = stated(root, doc, s, scope)
-    if changes and all(
-        follows_item_take_over(e, before, after, Context(scope), said=said)
-        for e in changes
-    ):
-        event("an inheriting item taken over moves its unstated fields to the Default")
-        return
-    assert changes == ()
+    excuses = {
+        "the target holds a declared repair where it reads back otherwise": (
+            lambda e: _holds_a_repair(root, scope, t, e)
+        ),
+        "only hidden markers differ (a document cannot state them)": (
+            lambda e: _only_hidden_markers(root, scope, t, read, e)
+        ),
+        "under an inheriting selector neither side runs local (dead copy)": (
+            lambda e: _under_a_selector_neither_side_runs_local(root, scope, t, read, e)
+        ),
+        "an inheriting item taken over moves its unstated fields to the Default": (
+            lambda e: follows_item_take_over(
+                e, before, after, Context(scope), said=said
+            )
+        ),
+    }
+    unexcused: list[Edit] = []
+    for change in changes:
+        why = next((w for w, excuses_it in excuses.items() if excuses_it(change)), None)
+        if why is None:
+            unexcused.append(change)
+        else:
+            event(why)
+    assert unexcused == []
 
 
 def _under_a_selector_neither_side_runs_local(
