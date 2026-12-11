@@ -58,6 +58,7 @@ from .enterprise_proxy import (
     GetEnterpriseProxyWith,
 )
 from .event import (
+    AlertState,
     AlertType,
     EventCategory,
     EventSeverity,
@@ -144,6 +145,7 @@ from .user import UserType
 __all__ = [
     "ActivationState",
     "AggregateEdgeLinkMetric",
+    "AlertState",
     "AlertType",
     "AppLinkMetric",
     "AppMetric",

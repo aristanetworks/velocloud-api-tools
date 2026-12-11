@@ -745,3 +745,10 @@ class AlertType(StrEnum):
     VNF_INSERTION_EVENT = "VNF_INSERTION_EVENT"
     VNF_VM_EVENT = "VNF_VM_EVENT"
     VPN_TUNNEL_DOWN = "VPN_TUNNEL_DOWN"
+
+
+class AlertState(StrEnum):
+    """The alert states the VCO filters alerts by."""
+
+    NO_RECIPIENTS = "NO_RECIPIENTS"
+    PENDING = "PENDING"

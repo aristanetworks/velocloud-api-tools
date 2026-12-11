@@ -11,7 +11,7 @@ r"""What ``enterprise/getEnterpriseAlertsList`` filters and sorts on.
 
 from typing import Final
 
-from pyvelo.client.enums.event import AlertType
+from pyvelo.client.enums.event import AlertState, AlertType
 from pyvelo.client.filters.spec import Date, Field, Integer, Text, Widen, client, server
 from pyvelo.core.filters import EQUALITY_OPS, NULL_OPS, F, Op, S, SortKey
 
@@ -23,7 +23,7 @@ ALERT_FILTER_FIELDS: Final[tuple[Field, ...]] = (
         Text,
         server("type"),
         ops=EQUALITY_OPS,
-        server_values=frozenset(str(alert_type) for alert_type in AlertType),
+        server_values=frozenset(AlertType),
         sort="server",
         item="alert_type",
     ),
@@ -32,7 +32,7 @@ ALERT_FILTER_FIELDS: Final[tuple[Field, ...]] = (
         Text,
         server("state"),
         ops=EQUALITY_OPS,
-        server_values=frozenset({"NO_RECIPIENTS", "PENDING"}),
+        server_values=frozenset(AlertState),
         sort="server",
         item="state",
     ),

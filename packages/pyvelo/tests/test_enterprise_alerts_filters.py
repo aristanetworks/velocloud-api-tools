@@ -5,6 +5,7 @@ import httpx2
 import pytest
 from pydantic import ValidationError
 from pyvelo.client import FilterError, VcoScanBudgetError
+from pyvelo.client.enums import AlertState
 from pyvelo.client.filters.spec import Server
 from pyvelo.client.filters.translate import split
 from pyvelo.client.filters.wire import ALERTS_WIRE
@@ -396,6 +397,20 @@ async def test_a_null_link_name_is_none_on_the_item(client: VcoClient) -> None:
 def test_severity_is_not_a_filter_field() -> None:
     with pytest.raises(FilterError, match="'severity'"):
         _ = split(F.severity == "WARNING", SPEC, None)
+
+
+async def test_a_state_member_is_sent(
+    client: VcoClient, sent: list[dict[str, Any]]
+) -> None:
+    _ = await client.get_enterprise_alerts(
+        _request(), filters=F.state == AlertState.PENDING
+    )
+    assert sent[0]["filters"] == {
+        "and": [
+            {"field": "state", "operator": "is", "value": "PENDING"},
+            EVERY_CONFIG_OR,
+        ]
+    }
 
 
 def test_a_raw_filter_on_the_request_is_refused() -> None:
