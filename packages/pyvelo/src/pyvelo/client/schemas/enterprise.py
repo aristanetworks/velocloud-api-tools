@@ -16,7 +16,6 @@ from pydantic import (
     ConfigDict,
     Discriminator,
     Field,
-    field_validator,
     model_validator,
 )
 from pydantic.json_schema import SkipJsonSchema
@@ -43,6 +42,7 @@ from pyvelo.client.enums.enterprise import (
     ObjectGroupType,
     SecurityObjectType,
 )
+from pyvelo.client.filters.request import FilterableRequest
 from pyvelo.client.filters.spec import FilterSpec
 from pyvelo.client.filters.wire import EDGES_WIRE
 from pyvelo.client.models.configuration.wan.root import WanData
@@ -122,7 +122,7 @@ class GetEnterpriseEdgesItem(EdgeObject):
     nvs_from_edge: list[dict[str, Any]] | None | MISSING = MISSING
 
 
-class GetEnterpriseEdges(PaginatedVcoModel):
+class GetEnterpriseEdges(FilterableRequest, PaginatedVcoModel):
     enterprise_id: Annotated[int | MISSING, NoneIsMissing] = MISSING
     with_: Annotated[list[GetEdgesWith] | MISSING, Alias("with")] = MISSING
     edge_ids: list[int] | MISSING = MISSING
@@ -147,29 +147,6 @@ class GetEnterpriseEdges(PaginatedVcoModel):
         item_type=GetEnterpriseEdgesItem,
         sort_item=EdgeSortItem.of,
     )
-
-    @field_validator("filters", mode="before")
-    @classmethod
-    def _refuse_raw_filters(cls, value: object) -> object:
-        if value is not MISSING:
-            raise ValueError(
-                "a filter set on the request skips pyvelo's field and operator "
-                "checks and its default of live edges, so a misnamed field reaches "
-                "the VCO unchecked and the read comes back silently wrong. Pass the "
-                "filter to the operation as filters="
-            )
-        return value
-
-    @field_validator("sort_by", mode="before")
-    @classmethod
-    def _refuse_raw_sort_by(cls, value: object) -> object:
-        if value is not MISSING:
-            raise ValueError(
-                "a sort set on the request skips pyvelo's sort checks and its "
-                "ordering of the keys the VCO cannot sort by, so the rows come back "
-                "silently in another order. Pass the sort to the operation as sort="
-            )
-        return value
 
 
 class EnterpriseEdgeLink(NamedTuple):

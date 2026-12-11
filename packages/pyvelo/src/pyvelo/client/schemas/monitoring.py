@@ -53,6 +53,7 @@ from pyvelo.client.enums.monitoring import (
     TunnelState,
 )
 from pyvelo.client.filters.report import FilterReport
+from pyvelo.client.filters.request import FilterableRequest
 from pyvelo.client.filters.spec import (
     Date,
     EnumOf,
@@ -987,24 +988,12 @@ _FIELDS_MAKING_CONTAINS_CASE_SENSITIVE: Final = frozenset(
 )
 
 
-class LinkInsightsRequest(VcoModel):
+class LinkInsightsRequest(FilterableRequest):
     enterprise_id: int | MISSING = MISSING
     filters: SkipJsonSchema[ApiFilterTree | MISSING] = MISSING
     filter_spec: Annotated[bool | MISSING, Alias("_filterSpec")] = MISSING
 
     filterable: ClassVar[FilterSpec[ApiFilterTree]]
-
-    @field_validator("filters", mode="before")
-    @classmethod
-    def _refuse_raw_filters(cls, value: object) -> object:
-        if value is not MISSING:
-            raise ValueError(
-                "a filter set on the request skips pyvelo's field, operator and ID "
-                "checks, so a misnamed field or a pyvelo ID reaches the VCO unchecked "
-                "and the read comes back silently wrong. Pass the filter to the "
-                "operation as filters="
-            )
-        return value
 
 
 class GetLinkInsightsOverview(LinkInsightsRequest):
@@ -1215,17 +1204,6 @@ class GetLinkDegradationDetails(LinkInsightsRequest, PaginatedVcoModel):
         local_text_when=_FIELDS_MAKING_CONTAINS_CASE_SENSITIVE,
         sort_item=DegradationDetailsSortItem.of,
     )
-
-    @field_validator("sort_by", mode="before")
-    @classmethod
-    def _refuse_raw_sort_by(cls, value: object) -> object:
-        if value is not MISSING:
-            raise ValueError(
-                "a sort set on the request skips pyvelo's sort checks and its "
-                "ordering of the keys the VCO cannot sort by, so the rows come back "
-                "silently in another order. Pass the sort to the operation as sort="
-            )
-        return value
 
     @field_validator("next_page_link")
     @classmethod

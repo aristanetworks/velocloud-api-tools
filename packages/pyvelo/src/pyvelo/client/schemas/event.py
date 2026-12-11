@@ -15,7 +15,6 @@ from pydantic import (
     ConfigDict,
     Field,
     SerializeAsAny,
-    field_validator,
     model_validator,
 )
 from pydantic.functional_validators import PlainValidator
@@ -27,6 +26,7 @@ from pyvelo.client.enums.event import (
     EventType,
     SortingDirection,
 )
+from pyvelo.client.filters.request import FilterableRequest
 from pyvelo.client.filters.spec import FilterSpec
 from pyvelo.client.filters.wire import EVENTS_WIRE
 from pyvelo.client.schemas.event_filter_spec import (
@@ -123,32 +123,7 @@ class GetEnterpriseEventsItem(VcoModel):
     )
 
 
-class _FilteredEventRequest(PaginatedVcoModel):
-    @field_validator("filters", mode="before", check_fields=False)
-    @classmethod
-    def _refuse_raw_filters(cls, value: object) -> object:
-        if value is not MISSING:
-            raise ValueError(
-                "a filter set on the request skips pyvelo's field and operator "
-                "checks and its AND root, so a misnamed field or a bare condition "
-                "reaches the VCO unchecked and the read fails or comes back wrong. "
-                "Pass the filter to the operation as filters="
-            )
-        return value
-
-    @field_validator("sort_by", mode="before", check_fields=False)
-    @classmethod
-    def _refuse_raw_sort_by(cls, value: object) -> object:
-        if value is not MISSING:
-            raise ValueError(
-                "a sort set on the request skips pyvelo's sort checks and its "
-                "newest-first default, so the rows come back silently in another "
-                "order. Pass the sort to the operation as sort="
-            )
-        return value
-
-
-class GetEnterpriseEvents(_FilteredEventRequest):
+class GetEnterpriseEvents(FilterableRequest, PaginatedVcoModel):
     enterprise_id: int | MISSING = MISSING
     edge_id: list[int] | int | MISSING = MISSING
     filters: SkipJsonSchema[ApiFilterTree | MISSING] = MISSING
@@ -304,7 +279,7 @@ class GetAlertsByType(VcoModel):
 # ---------------------------------------------------------------------------
 
 
-class _EventListRequest(_FilteredEventRequest):
+class _EventListRequest(FilterableRequest, PaginatedVcoModel):
     filters: SkipJsonSchema[ApiFilterTree | MISSING] = MISSING
     interval: ApiInterval | MISSING = MISSING
     limit: int | MISSING = MISSING
