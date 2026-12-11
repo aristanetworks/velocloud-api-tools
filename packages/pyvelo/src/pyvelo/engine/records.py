@@ -147,10 +147,15 @@ DEFAULT_REPLACES_PROFILE = (
     "taking this section or item over starts it from its default, so these fields "
     "stop running the profile's values; state them to keep them"
 )
-DEFAULT_DROPS_EDGE_VALUES = (
-    "taking this item over starts it from its default, and the edge's own values "
-    "named here do not fit the default's {switches}, so they would silently be "
-    "dropped; to keep them, state {switches} as the edge runs it, with those values"
+ITEM_STARTS_FROM_DEFAULT = (
+    "taking this item over starts it from its default, so {groups}"
+)
+ITEM_MOVES_FIELDS = (
+    "{fields} stop running the profile's values (state them to keep them)"
+)
+ITEM_DROPS_EDGE_VALUES = (
+    "the edge's own values {values} do not fit {fits} and would silently be "
+    "dropped (to keep them, state the {switches} the edge runs, with those values)"
 )
 
 

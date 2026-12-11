@@ -145,11 +145,13 @@ from pyvelo.engine.places import (
 )
 from pyvelo.engine.places import variant as place_variant
 from pyvelo.engine.records import (
-    DEFAULT_DROPS_EDGE_VALUES,
     DEFAULT_REPLACES_PROFILE,
     FLAG_CONTRADICTS,
     FLAG_OFF_BESIDE_VALUES,
     ID_FREED_AND_TAKEN,
+    ITEM_DROPS_EDGE_VALUES,
+    ITEM_MOVES_FIELDS,
+    ITEM_STARTS_FROM_DEFAULT,
     MARKER_STATED,
     NO_ITEMS,
     NOTHING_TO_INHERIT,
@@ -2245,21 +2247,21 @@ class Reader:
         if self.scope.layer != "edge" or chosen is None:
             return
         stated = _stated_ends(body)
-        names: tuple[str, ...] = ()
-        reasons: list[str] = []
+        moved: tuple[str, ...] = ()
         if is_dict(profile):
             own = stated | item_own_wires(chosen, self.scope, value)
-            names = layers.defaulted_fields(chosen, profile, value, own, self.scope)
-            reasons += [DEFAULT_REPLACES_PROFILE] if names else []
+            moved = layers.defaulted_fields(chosen, profile, value, own, self.scope)
         by = profile if is_dict(profile) else old
         obj = cast("Object", chosen.node)
         dropped = layers.dropped_kept(obj, old, value, by, stated)
+        groups: list[str] = []
+        if moved:
+            groups.append(ITEM_MOVES_FIELDS.format(fields=", ".join(moved)))
         if dropped:
-            switches = ", ".join(dict.fromkeys(at for at, _ in dropped))
-            names = (*names, *(path for _, path in dropped))
-            reasons.append(DEFAULT_DROPS_EDGE_VALUES.format(switches=switches))
-        if names:
-            why = "; ".join(reasons)
+            groups.append(_drops_text(dropped, value))
+        if groups:
+            why = ITEM_STARTS_FROM_DEFAULT.format(groups=", and ".join(groups))
+            names = (*moved, *(path for _, path in dropped))
             self.notes.append(Note(here.path, "default_replaces_profile", names, why))
 
     def built(
@@ -3732,6 +3734,23 @@ def _stated_leaves(stmt: Statement, prefix: str = "") -> frozenset[str]:
             return frozenset(f"{prefix}{key}" for key in value)
         case _:
             return frozenset({prefix.removesuffix(".")}) if prefix else frozenset()
+
+
+def _drops_text(dropped: tuple[tuple[str, str], ...], copy: Json) -> str:
+    switches = tuple(dict.fromkeys(at for at, _ in dropped))
+    return ITEM_DROPS_EDGE_VALUES.format(
+        values=", ".join(path for _, path in dropped),
+        fits=", ".join(
+            f"{at} {_shown(layers.wire_value(copy, at))}" for at in switches
+        ),
+        switches=", ".join(switches),
+    )
+
+
+def _shown(value: Value) -> str:
+    if isinstance(value, Absent):
+        return "null"
+    return value if isinstance(value, str) else json.dumps(value)
 
 
 def _stated_ends(stmt: Statement, prefix: str = "") -> frozenset[str]:

@@ -972,3 +972,27 @@ def test_a_take_over_stating_the_address_exactly_names_nothing_under_it() -> Non
     assert cast("Row", row["addressing"])["cidrIp"] == "198.51.100.9"
     names = _taken_note(reading).names
     assert not [n for n in names if n.startswith("addressing")]
+
+
+def test_a_take_over_warning_names_moved_fields_and_dropped_values_apart() -> None:
+    note = _taken_note(_taken_routed({"trusted": True})[1])
+    assert note.why.count("starts it from its default") == 1
+    moved, dropped = note.why.split("the edge's own values ")
+    assert "addressing.type, pingResponse stop running the profile's values" in moved
+    assert "addressing.cidrIp" not in moved
+    assert dropped.startswith(", ".join(f"addressing.{a}" for a in _ADDRESS))
+    assert "do not fit addressing.type DHCP" in dropped
+    assert "pingResponse" not in dropped
+
+
+def test_a_take_over_warning_without_a_profile_names_only_the_dropped_values() -> None:
+    case = _routed_case()
+    doc: Json = {"routedInterfaces": {"GE3": {"trusted": True}}}
+    note = _taken_note(read_document(DS, doc, case.stored, ctx=Context(EDGE)))
+    addresses = ", ".join(f"addressing.{a}" for a in _ADDRESS)
+    assert note.why.startswith(
+        "taking this item over starts it from its default, so the edge's own "
+        f"values {addresses} do not fit addressing.type DHCP and would silently "
+        "be dropped"
+    )
+    assert "stop running" not in note.why
