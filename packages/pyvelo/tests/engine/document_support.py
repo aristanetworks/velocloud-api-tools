@@ -37,6 +37,7 @@ from pyvelo.engine.normalize import default_of
 from pyvelo.engine.pairing import holding, item_step, key_of, selection
 from pyvelo.engine.parsed import (
     Choice,
+    Exact,
     Fields,
     Items,
     ItemStatement,
@@ -452,9 +453,28 @@ def _statement_at(
             )
         elif isinstance(step, ItemStep) and isinstance(body, Items):
             found = _item_statement(body, Path(path.steps[:end]), before, ctx)
+        elif isinstance(step, ItemStep) and isinstance(body, Exact):
+            found = _exact_item(body, Path(path.steps[:end]), before, ctx)
         else:
             return None
     return found
+
+
+def _exact_item(
+    listed: Exact, at: Path, before: Locator, ctx: Context
+) -> Statement | None:
+    place = before.place_at(Path(at.steps[:-1]))
+    if place is None:
+        return None
+    given = [wire_json(item) for item in listed.items]
+    return next(
+        (
+            item
+            for index, item in enumerate(listed.items)
+            if item_step(place, given, index, ctx.scope) == at.steps[-1]
+        ),
+        None,
+    )
 
 
 def _unwrapped(found: Statement | None) -> Statement | None:
@@ -494,8 +514,8 @@ def _taken_base(
             ),
         )
     stated_item = _statement_at(root, doc, here.path, before, ctx)
-    body = (
-        _unwrapped(stated_item.body) if isinstance(stated_item, ItemStatement) else None
+    body = _unwrapped(
+        stated_item.body if isinstance(stated_item, ItemStatement) else stated_item
     )
     if body is None:
         return None
