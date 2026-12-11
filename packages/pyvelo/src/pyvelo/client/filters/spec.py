@@ -11,6 +11,7 @@ what the VCO honours):
 | --- | --- | --- |
 | ``Text`` | string | equality and list tests, the text matches, null tests |
 | ``Number`` | number | equality, list and order tests, ``between``, null tests |
+| ``Integer`` | integer, not a bool | as ``Number`` |
 | ``Date`` | ISO 8601 string | as ``Number`` |
 | ``Bool`` | true or false | ``==`` ``!=`` ``in`` ``not_in`` |
 | ``EnumOf(E)`` | a value of the enum ``E``, or a name with ``by_name`` | as ``Bool`` |
@@ -55,6 +56,7 @@ from pyvelo.core.filters import (
     Condition,
     Filter,
     Op,
+    SortKey,
 )
 
 type ItemType = type[BaseModel | tuple[Any, ...]]
@@ -112,7 +114,9 @@ class TextType:
 
 @dataclass(frozen=True)
 class NumberType:
-    """A number."""
+    """A number, or only an integer when ``integer`` is set."""
+
+    integer: bool = False
 
 
 @dataclass(frozen=True)
@@ -156,6 +160,7 @@ type ValueType = TextType | NumberType | BoolType | DateType | EnumOf | IdOf[Any
 
 Text: Final = TextType()
 Number: Final = NumberType()
+Integer: Final = NumberType(integer=True)
 Bool: Final = BoolType()
 Date: Final = DateType()
 
@@ -252,6 +257,11 @@ class Field:
     )
     sort_name: str | None = dataclass_field(default=None, kw_only=True)
     item: str | None = dataclass_field(default=None, kw_only=True)
+    missing_is_null: bool = dataclass_field(default=False, kw_only=True)
+    """The VCO returns this field's null as a value the item reads as missing, so a
+    missing value is tested here as null."""
+    negation_keeps_null: bool | None = dataclass_field(default=None, kw_only=True)
+    """Overrides the spec's ``negation_keeps_null`` for this field when set."""
 
     def __post_init__(self) -> None:
         """Refuse operators the type does not allow and a server sort with no name."""
@@ -345,7 +355,7 @@ def _scalar_schema(type_: ValueType) -> JsonObject:
     if isinstance(type_, TextType):
         return {"type": "string"}
     if isinstance(type_, NumberType):
-        return {"type": "number"}
+        return {"type": "integer" if type_.integer else "number"}
     if isinstance(type_, BoolType):
         return {"type": "boolean"}
     if isinstance(type_, DateType):
@@ -414,6 +424,8 @@ class FilterSpec[W]:
     null, so pyvelo's do too."""
     sort_item: SortItemOf | None = dataclass_field(default=None, kw_only=True)
     """Builds one ``sort_by`` item of the request from a VCO sort name and direction."""
+    tie_key: SortKey | None = dataclass_field(default=None, kw_only=True)
+    """Sent after caller keys not naming it: the VCO pages by the sent keys alone."""
 
     def __post_init__(self) -> None:
         """Refuse duplicate fields, bad defaults or sorts, and a bad item type."""
@@ -454,6 +466,18 @@ class FilterSpec[W]:
             raise FilterError(
                 f"max_sort_keys is {self.max_sort_keys}: a read that takes no sort "
                 f"key would silently ignore a caller's sort, so declare at least 1"
+            )
+        if self.tie_key is not None and self.max_sort_keys <= 1:
+            raise FilterError(
+                f"max_sort_keys is {self.max_sort_keys} with a tie key: the tie key "
+                f"would take every slot the VCO sorts by, so a caller's keys would "
+                f"never reach it. Declare max_sort_keys of at least 2"
+            )
+        if self.tie_key is not None and self.field(self.tie_key.field).sort != "server":
+            raise FilterError(
+                f"tie key {self.tie_key.field!r} is not a field the VCO sorts: the "
+                f"VCO could not take it, so rows tied on the caller's keys would "
+                f"repeat or go missing across pages. Declare it with sort='server'"
             )
 
     def _check_id_field(self, field_: Field, id_type: IdOf[Any]) -> None:

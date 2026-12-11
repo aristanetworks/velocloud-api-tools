@@ -14,13 +14,15 @@ Text matches tested here (``contains``, ``starts_with``, ``ends_with`` and their
 negations) ignore case, as the VCO's do; ``==``, ``!=``, ``in``, ``not_in`` are exact
 unless the spec sets ``text_equality_ignores_case``, which also makes text sort keys
 ignore case. Under ``negation_keeps_null`` the negations keep items whose value is null.
+A field's ``negation_keeps_null`` overrides the spec's; a ``missing_is_null`` field's
+missing value is tested as null.
 """
 
 import operator
 from collections.abc import Callable, Iterable, Sequence
 from datetime import datetime
 from enum import Enum
-from typing import TYPE_CHECKING, Any, Final, NamedTuple, final, override
+from typing import TYPE_CHECKING, Any, Final, NamedTuple, cast, final, override
 from uuid import UUID
 
 from pydantic import MISSING
@@ -106,6 +108,16 @@ class Split[W](NamedTuple):
                     f"as sent but silently dropped. Request fields: "
                     f"{', '.join(map(repr, fields))}"
                 )
+        for name in self.params:
+            if getattr(request, name) is not MISSING:
+                raise FilterError(
+                    f"the request already sets {name!r}, and the filter's {name!r} "
+                    f"condition would silently replace it: set it in one place, "
+                    f"the filter"
+                )
+        if self.params:
+            checked = type(request).model_validate({**dict(request), **self.params})
+            update.update({name: getattr(checked, name) for name in self.params})
         return request.model_copy(update=update) if update else request
 
     def apply[T](self, paged: "Paged[T]") -> "Paged[T]":
@@ -128,7 +140,7 @@ def _expected(field_: Field) -> tuple[str, Callable[[object], bool]]:
     if isinstance(type_, TextType):
         return "a string", lambda v: isinstance(v, str)
     if isinstance(type_, NumberType):
-        return "a number", is_number
+        return ("an integer", is_int) if type_.integer else ("a number", is_number)
     if isinstance(type_, BoolType):
         return "true or false", lambda v: isinstance(v, bool)
     if isinstance(type_, DateType):
@@ -305,6 +317,63 @@ def _server_names(spec: FilterSpec[Any]) -> list[str]:
     return [f.name for f in spec.fields if not isinstance(f.where, Client)]
 
 
+def _wire_reason(node: Filter, spec: FilterSpec[Any]) -> str | None:
+    try:
+        _ = spec.wire.encode(All(all=[node]))
+    except FilterError as error:
+        return str(error)
+    return None
+
+
+def _refuse_untestable(
+    parts: _Parts, sorts: "SortSplit", spec: FilterSpec[Any]
+) -> None:
+    if parts.local:
+        fields = dict.fromkeys(
+            c.field for node in parts.local for c in iter_conditions(node)
+        )
+        if not any(isinstance(spec.field(name).where, Client) for name in fields):
+            reasons = [_wire_reason(node, spec) for node in parts.local]
+            why = "; ".join(r for r in reasons if r) or (
+                "the VCO's filter cannot hold it together with the others"
+            )
+            raise FilterError(
+                f"pyvelo cannot test the items of this read, so it cannot apply "
+                f"{listed(fields)} after reading, and the VCO cannot take it as "
+                f"written ({why}). It would be dropped, not applied: change the "
+                f"condition, such as dropping a wildcard or using another operator"
+            )
+        raise FilterError(
+            f"pyvelo cannot test the items of this read, so a condition on "
+            f"{listed(fields)} would be dropped, not applied. Filter on fields the "
+            f"VCO filters: {listed(_server_names(spec))}. The request's own fields, "
+            f"such as 'interval' for time, bound the read"
+        )
+    if sorts.local:
+        sent = {key.field for key in sorts.sent}
+        named = listed(
+            dict.fromkeys(key.field for key in sorts.local if key.field not in sent)
+        )
+        n = spec.max_sort_keys
+        tie = spec.tie_key
+        instead = (
+            f"The VCO sorts by up to {_keys(n)} on fields it sorts, ending on "
+            f"{tie.field!r} so its pages neither repeat nor skip rows: sort by at "
+            f"most {_keys(n - 1)} besides {tie.field!r}, or name {tie.field!r} "
+            f"among the first {_keys(n)}"
+            if tie is not None
+            else f"Sort by at most {_keys(n)}, on fields the VCO sorts"
+        )
+        raise FilterError(
+            f"pyvelo cannot sort the items of this read, so a sort on {named} would "
+            f"be ignored, not applied. {instead}"
+        )
+
+
+def _keys(n: int) -> str:
+    return f"{n} key" if n == 1 else f"{n} keys"
+
+
 def split[W](
     filter: Filter | None,  # noqa: A002
     spec: FilterSpec[W],
@@ -316,7 +385,9 @@ def split[W](
 
     Fields the filter does not name take the spec's defaults. Integer IDs resolve
     through *ids*; one that does not resolve is refused, never sent. On a ranked read
-    any condition left to pyvelo is refused, as it would run after the VCO's cut.
+    any condition left to pyvelo is refused, as it would run after the VCO's cut. A
+    spec with no ``item_type`` cannot test or sort items, so any condition or sort key
+    left to pyvelo is refused there too.
     When *filter* or *sort* names a ``local_text_when`` field, text conditions go to
     pyvelo, an ``Any_`` holding one whole.
     """
@@ -337,6 +408,9 @@ def split[W](
             f"would run after that cut and silently drop rows. Filter on fields the "
             f"VCO filters: {listed(_server_names(spec))}"
         )
+    sorts = sort_split(sort, spec)
+    if spec.item_type is None:
+        _refuse_untestable(parts, sorts, spec)
     params = {
         name: _values(condition, spec, ids) for name, condition in parts.params.items()
     }
@@ -346,7 +420,6 @@ def split[W](
         else None
     )
     predicate = _compile(All(all=parts.local), spec, ids) if parts.local else None
-    sorts = sort_split(sort, spec)
     report = FilterReport(
         tuple(parts.sent), tuple(parts.local), sorts.sent, sorts.local
     )
@@ -481,7 +554,13 @@ def _test(
         and isinstance(field_.type, TextType)
         and op in EQUALITY_OPS
     )
-    null_passes = spec.negation_keeps_null and op in _NEGATION_OPS
+    keeps_null = (
+        spec.negation_keeps_null
+        if field_.negation_keeps_null is None
+        else field_.negation_keeps_null
+    )
+    null_passes = keeps_null and op in _NEGATION_OPS
+    missing_is_null = field_.missing_is_null
     expected: _Expected = None
     if as_id:
         resolved = [str(item) for item in _values(condition, spec, ids)]
@@ -495,6 +574,8 @@ def _test(
 
     def test(item: object) -> bool:
         actual = get(item)
+        if missing_is_null and actual is MISSING:
+            actual = None
         if as_id and actual is not MISSING and actual is not None:
             actual = str(actual)
         if fold and isinstance(actual, str):
@@ -583,9 +664,9 @@ def _sortable(key: SortKey, spec: FilterSpec[Any]) -> Field:
     return field_
 
 
-def _vco_sort_name(field_: Field) -> str | None:
-    where = field_.where
-    return field_.sort_name or (where.vco_name if isinstance(where, Server) else None)
+def _server_sort_name(field_: Field) -> str:
+    """The VCO's sort attribute of a server-sorted field, which ``Field`` requires."""
+    return field_.sort_name or cast("Server", field_.where).vco_name
 
 
 class SortSplit(NamedTuple):
@@ -598,29 +679,25 @@ class SortSplit(NamedTuple):
 
 
 def sort_split(sort: Sort | None, spec: FilterSpec[Any]) -> SortSplit:
-    """Split *sort* into the VCO's sort keys and a client key for the rest.
-
-    The VCO takes the leading server-sortable keys, up to the spec's maximum. When any
-    key is left, the client key orders by every key, so ties keep the whole order.
-    """
+    """Split *sort* into VCO keys (a tie key takes the last slot) and a client key."""
     keys = [(key, _sortable(key, spec)) for key in sort or ()]
     wire: list[tuple[str, SortDir]] = []
     for key, field_ in keys:
-        vco_name = _vco_sort_name(field_)
-        if (
-            len(wire) == spec.max_sort_keys
-            or field_.sort != "server"
-            or vco_name is None
-        ):
+        if len(wire) == spec.max_sort_keys or field_.sort != "server":
             break
-        wire.append((vco_name, _DIRS[key.dir]))
-    local = tuple(key for key, _ in keys[len(wire) :])
+        wire.append((_server_sort_name(field_), _DIRS[key.dir]))
+    sent = tuple(key for key, _ in keys[: len(wire)])
+    tie = spec.tie_key
+    appended: tuple[SortKey, ...] = ()
+    if tie is not None and all(key.field != tie.field for key in sent):
+        if len(wire) == spec.max_sort_keys:
+            wire, sent = wire[:-1], sent[:-1]
+        named = next((key for key, _ in keys if key.field == tie.field), tie)
+        wire.append((_server_sort_name(spec.field(tie.field)), _DIRS[named.dir]))
+        appended = (named,)
+    local = tuple(key for key, _ in keys[len(sent) :])
+    sent = (*sent, *appended)
     client_key = (
         _sort_key(keys, ignore_case=spec.text_equality_ignores_case) if local else None
     )
-    return SortSplit(
-        keys=wire,
-        client_key=client_key,
-        sent=tuple(key for key, _ in keys[: len(wire)]),
-        local=local,
-    )
+    return SortSplit(keys=wire, client_key=client_key, sent=sent, local=local)

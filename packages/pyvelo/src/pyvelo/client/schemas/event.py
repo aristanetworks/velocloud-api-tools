@@ -1,8 +1,7 @@
 """The requests and results of the ``event/`` methods and of enterprise alerts.
 
-An enterprise event read takes a filter tree of ``and``/``or`` groups over typed
-rules; each rule checks that its operator gets a scalar or a list value, as the VCO
-requires.
+The event reads (enterprise, operator, partner) take filters and sorts in the common
+form, declared by each request's ``filterable``.
 """
 
 import uuid
@@ -13,16 +12,13 @@ import annotated_types
 from pydantic import (
     MISSING,
     AfterValidator,
-    AliasChoices,
     ConfigDict,
-    Discriminator,
     Field,
     SerializeAsAny,
-    Tag,
-    field_validator,
     model_validator,
 )
 from pydantic.functional_validators import PlainValidator
+from pydantic.json_schema import SkipJsonSchema
 
 from pyvelo.client.enums.event import (
     EventCategory,
@@ -30,11 +26,19 @@ from pyvelo.client.enums.event import (
     EventType,
     SortingDirection,
 )
+from pyvelo.client.filters.request import FilterableRequest
+from pyvelo.client.filters.spec import Field as FilterField
+from pyvelo.client.filters.spec import FilterSpec, ItemType
+from pyvelo.client.filters.wire import EVENTS_WIRE, CheckedSortItem
+from pyvelo.client.schemas.event_filter_spec import (
+    ENTERPRISE_EVENT_FILTER_FIELDS,
+    NEWEST_FIRST,
+    OPERATOR_EVENT_FILTER_FIELDS,
+    PROXY_EVENT_FILTER_FIELDS,
+)
 from pyvelo.core import (
     Alias,
-    ApiFiltersAnd,
-    ApiFiltersOr,
-    ApiGroupFilters,
+    ApiFilterTree,
     ApiInterval,
     PaginatedVcoModel,
     VcoModel,
@@ -42,6 +46,20 @@ from pyvelo.core import (
 )
 from pyvelo.core.fields import Resolvable
 from pyvelo.core.identity import EdgeIdentity
+
+
+def _event_spec(
+    fields: tuple[FilterField, ...], *, item_type: ItemType | None = None
+) -> FilterSpec[ApiFilterTree]:
+    return FilterSpec(
+        fields,
+        EVENTS_WIRE,
+        max_sort_keys=2,
+        tie_key=NEWEST_FIRST,
+        text_equality_ignores_case=True,
+        item_type=item_type,
+        sort_item=CheckedSortItem.of,
+    )
 
 
 def _lenient_enum(enum_cls: type) -> Any:
@@ -70,69 +88,7 @@ def check_string_empty(s: str | MISSING) -> str | MISSING:
     return s
 
 
-_EnterpriseEventSortAttribute = Literal[
-    "eventTime",
-    "event",
-    "segmentName",
-    "edgeName",
-    "enterpriseUsername",
-    "severity",
-    "message",
-]
-
-_EnterpriseEventStringField = Literal[
-    "enterpriseUsername", "detail", "segmentName", "message", "edgeName"
-]
-
-# Operators valid for enum fields (event, severity): always require a value.
-_EnterpriseEventEnumOperator = Literal["is", "isNot", "in", "notIn"]
-
-# Operators valid for string fields that carry a value.
-_EnterpriseEventStringOperator = Literal[
-    "is",
-    "isNot",
-    "contains",
-    "notContains",
-    "startsWith",
-    "notStartsWith",
-    "endsWith",
-    "notEndsWith",
-    "in",
-    "notIn",
-]
-
-# Null-check operators: no value field is sent.
-_EnterpriseEventNullOperator = Literal["isNull", "isNotNull"]
-
-_STRING_NULL_OPS: frozenset[str] = frozenset({"isNull", "isNotNull"})
-_STRING_FIELDS: frozenset[str] = frozenset(
-    {"enterpriseUsername", "detail", "segmentName", "message", "edgeName"}
-)
 _LIST_OPERATORS: frozenset[str] = frozenset({"in", "notIn"})
-
-
-def _filter_cardinality_json_schema(
-    scalar_operators: tuple[str, ...],
-) -> dict[str, Any]:
-    """Expose operator/value cardinality to JSON Schema consumers."""
-    return {
-        "oneOf": [
-            {
-                "properties": {
-                    "operator": {"enum": list(scalar_operators)},
-                    "value": {"not": {"type": "array"}},
-                },
-                "required": ["operator", "value"],
-            },
-            {
-                "properties": {
-                    "operator": {"enum": sorted(_LIST_OPERATORS)},
-                    "value": {"type": "array", "minItems": 1},
-                },
-                "required": ["operator", "value"],
-            },
-        ]
-    }
 
 
 def _validate_filter_value_cardinality(operator: str, value: Any) -> None:
@@ -142,197 +98,6 @@ def _validate_filter_value_cardinality(operator: str, value: Any) -> None:
             raise ValueError(f"{operator} requires one or more values")
     elif isinstance(value, list):
         raise ValueError(f"{operator} requires one scalar value")
-
-
-class EventSorting(VcoModel):
-    attribute: _EnterpriseEventSortAttribute
-    type_: Annotated[SortingDirection, Alias("type")]
-
-
-class EnterpriseEventTypeFilter(VcoModel):
-    """Filter by event type. Scalar value for is/isNot; list for in/notIn."""
-
-    model_config: ClassVar[ConfigDict] = ConfigDict(
-        json_schema_extra=_filter_cardinality_json_schema(("is", "isNot"))
-    )
-
-    field: Literal["event"] = Field(validation_alias=AliasChoices("field", "fieldName"))
-    operator: _EnterpriseEventEnumOperator = Field(
-        validation_alias=AliasChoices("operator", "op")
-    )
-    value: EventType | list[EventType]
-
-    @model_validator(mode="after")
-    def _validate_value_cardinality(self) -> Self:
-        _validate_filter_value_cardinality(self.operator, self.value)
-        return self
-
-
-class EnterpriseEventSeverityFilter(VcoModel):
-    """Filter by severity. Scalar value for is/isNot; list for in/notIn."""
-
-    model_config: ClassVar[ConfigDict] = ConfigDict(
-        json_schema_extra=_filter_cardinality_json_schema(("is", "isNot"))
-    )
-
-    field: Literal["severity"] = Field(
-        validation_alias=AliasChoices("field", "fieldName")
-    )
-    operator: _EnterpriseEventEnumOperator = Field(
-        validation_alias=AliasChoices("operator", "op")
-    )
-    value: EventSeverity | list[EventSeverity]
-
-    @model_validator(mode="after")
-    def _validate_value_cardinality(self) -> Self:
-        _validate_filter_value_cardinality(self.operator, self.value)
-        return self
-
-
-class EnterpriseEventStringValueFilter(VcoModel):
-    """Filter a string field using a scalar or list-valued operator."""
-
-    model_config: ClassVar[ConfigDict] = ConfigDict(
-        json_schema_extra=_filter_cardinality_json_schema(
-            (
-                "is",
-                "isNot",
-                "contains",
-                "notContains",
-                "startsWith",
-                "notStartsWith",
-                "endsWith",
-                "notEndsWith",
-            )
-        )
-    )
-
-    field: _EnterpriseEventStringField = Field(
-        validation_alias=AliasChoices("field", "fieldName")
-    )
-    operator: _EnterpriseEventStringOperator = Field(
-        validation_alias=AliasChoices("operator", "op")
-    )
-    value: str | list[str]
-
-    @model_validator(mode="after")
-    def _validate_value_cardinality(self) -> Self:
-        _validate_filter_value_cardinality(self.operator, self.value)
-        return self
-
-
-class EnterpriseEventStringNullFilter(VcoModel):
-    """Filter a string field using isNull or isNotNull (no value sent)."""
-
-    field: _EnterpriseEventStringField = Field(
-        validation_alias=AliasChoices("field", "fieldName")
-    )
-    operator: _EnterpriseEventNullOperator = Field(
-        validation_alias=AliasChoices("operator", "op")
-    )
-
-
-def _enterprise_event_string_filter_discriminator(v: Any) -> str | None:
-    if isinstance(v, dict):
-        op = v.get("operator") or v.get("op")
-        return "null" if op in _STRING_NULL_OPS else "value"
-    if isinstance(v, EnterpriseEventStringNullFilter):
-        return "null"
-    return "value"
-
-
-type EnterpriseEventStringFilter = Annotated[
-    (
-        Annotated[EnterpriseEventStringValueFilter, Tag("value")]
-        | Annotated[EnterpriseEventStringNullFilter, Tag("null")]
-    ),
-    Discriminator(_enterprise_event_string_filter_discriminator),
-]
-
-
-def _enterprise_event_filter_discriminator(v: Any) -> str | None:  # noqa: PLR0911 (existing: split it when it next changes)
-    if isinstance(v, dict):
-        f = v.get("field") or v.get("fieldName")
-        if f == "event":
-            return "event"
-        if f == "severity":
-            return "severity"
-        if f in _STRING_FIELDS:
-            return "string"
-    if isinstance(v, EnterpriseEventTypeFilter):
-        return "event"
-    if isinstance(v, EnterpriseEventSeverityFilter):
-        return "severity"
-    if isinstance(
-        v, (EnterpriseEventStringValueFilter, EnterpriseEventStringNullFilter)
-    ):
-        return "string"
-    return None
-
-
-type EnterpriseEventFilter = Annotated[
-    (
-        Annotated[EnterpriseEventTypeFilter, Tag("event")]
-        | Annotated[EnterpriseEventSeverityFilter, Tag("severity")]
-        | Annotated[EnterpriseEventStringFilter, Tag("string")]
-    ),
-    Discriminator(_enterprise_event_filter_discriminator),
-]
-
-
-class EnterpriseEventFiltersAnd(VcoModel):
-    and_: Annotated[
-        Sequence[SerializeAsAny["EnterpriseEventFilters"]],
-        annotated_types.Len(min_length=1),
-        Alias("and"),
-    ]
-
-
-class EnterpriseEventFiltersOr(VcoModel):
-    or_: Annotated[
-        Sequence[SerializeAsAny["EnterpriseEventFilters"]],
-        annotated_types.Len(min_length=1),
-        Alias("or"),
-    ]
-
-
-def _enterprise_event_filters_discriminator(v: Any) -> str | None:
-    if isinstance(v, dict):
-        if "and" in v or "and_" in v:
-            return "and"
-        if "or" in v or "or_" in v:
-            return "or"
-        return _enterprise_event_filter_discriminator(v)
-    if isinstance(v, EnterpriseEventFiltersAnd):
-        return "and"
-    if isinstance(v, EnterpriseEventFiltersOr):
-        return "or"
-    return _enterprise_event_filter_discriminator(v)
-
-
-type EnterpriseEventFilters = Annotated[
-    (
-        Annotated[EnterpriseEventTypeFilter, Tag("event")]
-        | Annotated[EnterpriseEventSeverityFilter, Tag("severity")]
-        | Annotated[EnterpriseEventStringFilter, Tag("string")]
-        | Annotated[EnterpriseEventFiltersAnd, Tag("and")]
-        | Annotated[EnterpriseEventFiltersOr, Tag("or")]
-    ),
-    Discriminator(_enterprise_event_filters_discriminator),
-]
-
-EnterpriseEventFiltersAnd.model_rebuild(_types_namespace=globals())
-EnterpriseEventFiltersOr.model_rebuild(_types_namespace=globals())
-
-
-class GetEnterpriseEvents(PaginatedVcoModel):
-    enterprise_id: int | MISSING = MISSING
-    edge_id: list[int] | int | MISSING = MISSING
-    filters: EnterpriseEventFiltersAnd | MISSING = MISSING
-    interval: ApiInterval | MISSING = MISSING
-    sort_by: list[EventSorting] | MISSING = MISSING
-    limit: int | MISSING = MISSING
-    next_page_link: str | MISSING = MISSING
 
 
 class GetEnterpriseEventsItem(VcoModel):
@@ -367,6 +132,20 @@ class GetEnterpriseEventsItem(VcoModel):
     message: str = Field(description="Human-readable event summary")
     detail: str = Field(
         description="Extended event details (JSON-encoded for some event types)"
+    )
+
+
+class GetEnterpriseEvents(FilterableRequest, PaginatedVcoModel):
+    enterprise_id: int | MISSING = MISSING
+    edge_id: list[int] | int | MISSING = MISSING
+    filters: SkipJsonSchema[ApiFilterTree | MISSING] = MISSING
+    interval: ApiInterval | MISSING = MISSING
+    sort_by: SkipJsonSchema[list[CheckedSortItem] | MISSING] = MISSING
+    limit: int | MISSING = MISSING
+    next_page_link: str | MISSING = MISSING
+
+    filterable: ClassVar[FilterSpec[ApiFilterTree]] = _event_spec(
+        ENTERPRISE_EVENT_FILTER_FIELDS, item_type=GetEnterpriseEventsItem
     )
 
 
@@ -506,95 +285,35 @@ class GetAlertsByType(VcoModel):
 # ---------------------------------------------------------------------------
 
 
-class EventListSorting[AttributeT: str](VcoModel):
-    attribute: AttributeT
-    type_: Annotated[SortingDirection, Alias("type")]
-
-
-class _EventListRequest[SortAttributeT: str](PaginatedVcoModel):
-    filters: ApiGroupFilters | MISSING = MISSING
+class _EventListRequest(FilterableRequest, PaginatedVcoModel):
+    filters: SkipJsonSchema[ApiFilterTree | MISSING] = MISSING
     interval: ApiInterval | MISSING = MISSING
-    sort_by: list[EventListSorting[SortAttributeT]] | MISSING = MISSING
     limit: int | MISSING = MISSING
     quick_search: str | MISSING = MISSING
 
-    _filter_fields: ClassVar[frozenset[str]]
-    _username_field: ClassVar[str]
 
-    @field_validator("filters")
-    @classmethod
-    def _require_known_filter_fields(
-        cls, value: ApiGroupFilters | MISSING
-    ) -> ApiGroupFilters | MISSING:
-        match value:
-            case ApiFiltersOr():
-                # The VCO reads only an AND filter root.
-                raise ValueError("filters must be one 'and' group")
-            case ApiFiltersAnd(and_=leaves):
-                fields = {leaf.field for leaf in leaves}
-            case _:
-                return value
-        if "user" in fields:
-            raise ValueError(f"filter field 'user' is now {cls._username_field!r}")
-        if unknown := fields - cls._filter_fields:
-            known = ", ".join(sorted(cls._filter_fields))
-            raise ValueError(
-                f"unknown filter fields {', '.join(sorted(unknown))}; known: {known}"
-            )
-        return value
-
-
-type _OperatorEventSortAttribute = Literal[
-    "eventTime", "event", "gatewayName", "operatorUsername", "severity", "message"
-]
-
-
-OperatorEventSorting = EventListSorting[_OperatorEventSortAttribute]
-
-
-class GetOperatorEventsList(_EventListRequest[_OperatorEventSortAttribute]):
+class GetOperatorEventsList(_EventListRequest):
     network_id: int | MISSING = MISSING
     gateway_id: list[int] | MISSING = MISSING
+    sort_by: SkipJsonSchema[list[CheckedSortItem] | MISSING] = MISSING
 
-    _filter_fields: ClassVar[frozenset[str]] = frozenset(
-        {"event", "severity", "operatorUsername", "gatewayName", "message"}
+    filterable: ClassVar[FilterSpec[ApiFilterTree]] = _event_spec(
+        OPERATOR_EVENT_FILTER_FIELDS
     )
-    _username_field: ClassVar[str] = "operatorUsername"
 
 
 class OperatorEventItem(VcoModel):
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="allow")
 
 
-type _ProxyEventSortAttribute = Literal[
-    "eventTime",
-    "event",
-    "enterpriseName",
-    "proxyUsername",
-    "gatewayName",
-    "severity",
-    "message",
-]
-
-
-ProxyEventSorting = EventListSorting[_ProxyEventSortAttribute]
-
-
-class GetProxyEventsList(_EventListRequest[_ProxyEventSortAttribute]):
+class GetProxyEventsList(_EventListRequest):
     enterprise_proxy_id: int  # The VCO refuses a proxy event read without it.
     enterprise_id: list[int] | MISSING = MISSING
+    sort_by: SkipJsonSchema[list[CheckedSortItem] | MISSING] = MISSING
 
-    _filter_fields: ClassVar[frozenset[str]] = frozenset(
-        {
-            "event",
-            "severity",
-            "enterpriseName",
-            "proxyUsername",
-            "gatewayName",
-            "message",
-        }
+    filterable: ClassVar[FilterSpec[ApiFilterTree]] = _event_spec(
+        PROXY_EVENT_FILTER_FIELDS
     )
-    _username_field: ClassVar[str] = "proxyUsername"
 
 
 class ProxyEventItem(VcoModel):

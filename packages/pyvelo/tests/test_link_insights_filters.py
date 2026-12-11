@@ -22,8 +22,18 @@ from pyvelo.client.filters.spec import (
     server,
 )
 from pyvelo.client.filters.translate import sort_split, split
-from pyvelo.client.filters.wire import EDGES_WIRE, LINK_INSIGHTS_WIRE, TreeWire
+from pyvelo.client.filters.wire import (
+    EDGES_WIRE,
+    EVENTS_WIRE,
+    LINK_INSIGHTS_WIRE,
+    TreeWire,
+)
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdges
+from pyvelo.client.schemas.event import (
+    GetEnterpriseEvents,
+    GetOperatorEventsList,
+    GetProxyEventsList,
+)
 from pyvelo.client.schemas.monitoring import (
     DegradationDetailItem,
     GetLinkDegradationDetails,
@@ -741,7 +751,60 @@ def test_details_server_sort_keys_are_the_vco_sort_attributes() -> None:
 WIRED_SPECS: list[tuple[str, type[BaseModel], TreeWire]] = [
     *((name, request_type, LINK_INSIGHTS_WIRE) for name, request_type in SPECS),
     ("enterprise_edges", GetEnterpriseEdges, EDGES_WIRE),
+    ("enterprise_events", GetEnterpriseEvents, EVENTS_WIRE),
+    ("operator_events", GetOperatorEventsList, EVENTS_WIRE),
+    ("proxy_events", GetProxyEventsList, EVENTS_WIRE),
 ]
+
+
+def _spec_of(request_type: type[BaseModel]) -> FilterSpec[ApiFilterTree]:
+    return cast("FilterSpec[ApiFilterTree]", cast("Any", request_type).filterable)
+
+
+SORTED_SPECS = [(n, t) for n, t, _ in WIRED_SPECS if _spec_of(t).sort_item is not None]
+
+
+@pytest.mark.parametrize(
+    ("name", "request_type"), SORTED_SPECS, ids=[n for n, _ in SORTED_SPECS]
+)
+def test_every_server_sort_field_builds_a_sort_item(
+    name: str, request_type: type[BaseModel]
+) -> None:
+    spec = _spec_of(request_type)
+    assert spec.sort_item is not None
+    for field_ in spec.fields:
+        if field_.sort == "server":
+            attribute = field_.sort_name or cast("Server", field_.where).vco_name
+            sent = spec.sort_item(attribute, "ASC").model_dump(by_alias=True)
+            assert sent["attribute"] == attribute, (name, field_.name)
+
+
+EVENT_SORT_NAMES: dict[type[BaseModel], str] = {
+    GetEnterpriseEvents: (
+        "eventTime event segmentName edgeName enterpriseUsername severity message"
+    ),
+    GetOperatorEventsList: (
+        "eventTime event gatewayName operatorUsername severity message"
+    ),
+    GetProxyEventsList: (
+        "eventTime event enterpriseName proxyUsername gatewayName severity message"
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    "request_type", list(EVENT_SORT_NAMES), ids=lambda t: t.__name__
+)
+def test_event_reads_declare_exactly_the_vco_sort_names(
+    request_type: type[BaseModel],
+) -> None:
+    spec = cast("FilterSpec[ApiFilterTree]", cast("Any", request_type).filterable)
+    declared = {
+        f.sort_name or cast("Server", f.where).vco_name
+        for f in spec.fields
+        if f.sort == "server"
+    }
+    assert declared == set(EVENT_SORT_NAMES[request_type].split())
 
 
 @pytest.mark.parametrize(

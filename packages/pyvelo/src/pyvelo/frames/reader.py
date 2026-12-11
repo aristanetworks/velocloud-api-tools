@@ -36,14 +36,7 @@ from pyvelo.client.enums.profiles import GetEnterpriseConfigurationsWith
 from pyvelo.client.filters.spec import IdOf
 from pyvelo.client.schemas.configuration import EnterpriseConfigurationProfile
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdges
-from pyvelo.client.schemas.event import (
-    EnterpriseEventFiltersAnd,
-    EnterpriseEventSeverityFilter,
-    EnterpriseEventStringValueFilter,
-    EnterpriseEventTypeFilter,
-    EventSorting,
-    GetEnterpriseEvents,
-)
+from pyvelo.client.schemas.event import GetEnterpriseEvents
 from pyvelo.client.schemas.link_quality import GetLinkQualityEvents
 from pyvelo.client.schemas.metrics import (
     EdgeLinkMetricsItem,
@@ -145,7 +138,6 @@ from pyvelo.frames.meta import AppliedFilter, Source, Vantage, source_params
 if typing.TYPE_CHECKING:
     import uuid
 
-    from pyvelo.client.enums.event import EventSeverity, EventType
     from pyvelo.client.enums.monitoring import DegradationWith
     from pyvelo.client.filters.report import FilterReport
     from pyvelo.client.filters.spec import FilterSpec
@@ -1057,72 +1049,40 @@ class FrameReader:
     # Group 14: Event Collection
     # -----------------------------------------------------------------------
 
-    async def collect_events(  # noqa: PLR0913 (existing: split it when it next changes)
+    async def collect_events(
         self,
         interval: ApiInterval,
         *,
-        event_types: list[EventType] | None = None,
-        severity: list[EventSeverity] | None = None,
-        edge_ids: list[int] | None = None,
-        string_filters: list[EnterpriseEventStringValueFilter] | None = None,
+        filters: Filter | None = None,
+        sort: Sort | None = None,
         max_items: int = 10_000,
-        sort_by: list[EventSorting] | None = None,
     ) -> Frame:
-        """The enterprise's events over *interval*, read page by page up to *max_items*.
+        """The enterprise's events over *interval*, newest first, up to *max_items*.
 
-        *event_types* and *severity* keep the events of those types and severities,
-        and *string_filters* add filters of their own; an event must match them all.
-        *edge_ids* keeps the events of those edges. A read cut by *max_items* adds a
-        truncation warning.
+        What the VCO cannot filter or sort pyvelo does here, within the read's scan
+        budget. A read cut by *max_items* or the scan budget adds a warning.
         """
-        filters: list[
-            EnterpriseEventTypeFilter
-            | EnterpriseEventSeverityFilter
-            | EnterpriseEventStringValueFilter
-        ] = []
-        if event_types:
-            filters.append(
-                EnterpriseEventTypeFilter(
-                    field="event", operator="in", value=event_types
-                )
-            )
-        if severity:
-            filters.append(
-                EnterpriseEventSeverityFilter(
-                    field="severity", operator="in", value=severity
-                )
-            )
-        if string_filters:
-            filters.extend(string_filters)
-
+        source = Source(
+            method="collect_events",
+            params=source_params(
+                interval=interval, filters=filters, sort=sort, max_items=max_items
+            ),
+        )
         request = GetEnterpriseEvents(
             enterprise_id=(
                 self._enterprise_id if self._enterprise_id is not None else MISSING
             ),
             interval=interval,
-            edge_id=edge_ids or MISSING,
-            filters=EnterpriseEventFiltersAnd(and_=filters) if filters else MISSING,
-            sort_by=sort_by or MISSING,
         )
-        collected = await self._client.get_enterprise_events(request).collect(max_items)
-        source = Source(
-            method="collect_events",
-            params=source_params(
-                interval=interval,
-                event_types=event_types,
-                severity=severity,
-                edge_ids=edge_ids,
-                string_filters=string_filters,
-                max_items=max_items,
-                sort_by=sort_by,
-            ),
-        )
+        paged = self._client.get_enterprise_events(request, filters=filters, sort=sort)
+        collected = await paged.collect(max_items)
         return events_frame(
             collected.items,
             enterprise_id=self._enterprise_id,
             interval=interval,
             source=source,
-            truncated_at=max_items if collected.truncated else None,
+            warnings=cut_warnings(collected, max_items),
+            filters=_applied_filter(paged.filter_report, collected),
         )
 
     # -----------------------------------------------------------------------

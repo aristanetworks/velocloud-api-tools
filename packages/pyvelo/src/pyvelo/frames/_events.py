@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING, Final
 import polars as pl
 
 from pyvelo.core import value_or
-from pyvelo.frames._collect import truncated_warning
 from pyvelo.frames._inventory import UTC_TIMESTAMP, attr, plain
 from pyvelo.frames._time import utc_now
 from pyvelo.frames.columns import Col, declared_frame
@@ -28,7 +27,7 @@ if TYPE_CHECKING:
     from pyvelo.client.schemas.event import GetEnterpriseEventsItem
     from pyvelo.core import ApiInterval
     from pyvelo.frames.frame import Frame
-    from pyvelo.frames.meta import Source
+    from pyvelo.frames.meta import AppliedFilter, Source
 
 
 def _dimension(name: str, description: str) -> Col:
@@ -97,13 +96,14 @@ def _event_row(
     }
 
 
-def events_frame(
+def events_frame(  # noqa: PLR0913 (one keyword per frame field)
     items: Sequence[GetEnterpriseEventsItem],
     *,
     enterprise_id: int | None,
     interval: ApiInterval,
     source: Source,
-    truncated_at: int | None,
+    warnings: Sequence[str],
+    filters: AppliedFilter | None,
 ) -> Frame:
     """One row per event in VCO order; *interval* is the window asked for."""
     end = value_or(interval.end, None) or utc_now()
@@ -117,5 +117,6 @@ def events_frame(
         interval_start=interval.start,
         interval_end=end,
         source=source,
-        warnings=[] if truncated_at is None else [truncated_warning(truncated_at)],
+        warnings=list(warnings),
+        filters=filters,
     )

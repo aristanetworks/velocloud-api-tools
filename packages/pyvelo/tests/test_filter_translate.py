@@ -1,4 +1,5 @@
 import dataclasses
+import json
 import uuid
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
@@ -8,7 +9,7 @@ from types import SimpleNamespace
 from typing import final, override
 
 import pytest
-from pydantic import MISSING, BaseModel
+from pydantic import MISSING, BaseModel, ValidationError
 from pyvelo.client import FilterError
 from pyvelo.client.filters import translate as translate_module
 from pyvelo.client.filters.report import FilterReport
@@ -18,6 +19,7 @@ from pyvelo.client.filters.spec import (
     Field,
     FilterSpec,
     IdOf,
+    Integer,
     Number,
     Text,
     client,
@@ -31,7 +33,12 @@ from pyvelo.client.filters.translate import (
     sort_split,
     split,
 )
-from pyvelo.client.filters.wire import LINK_INSIGHTS_WIRE, SortItem, TreeWire
+from pyvelo.client.filters.wire import (
+    EDGES_WIRE,
+    LINK_INSIGHTS_WIRE,
+    SortItem,
+    TreeWire,
+)
 from pyvelo.client.paged import Paged
 from pyvelo.client.schemas.edge_filter_spec import EdgeSortItem
 from pyvelo.client.schemas.enterprise import (
@@ -39,8 +46,9 @@ from pyvelo.client.schemas.enterprise import (
     GetEnterpriseEdges,
     GetEnterpriseEdgesItem,
 )
-from pyvelo.core.base import ApiFilterTree, VcoModel
-from pyvelo.core.filters import Condition, F, Filter, S, SortKey
+from pyvelo.client.schemas.event import GetEnterpriseEvents
+from pyvelo.core.base import ApiFilterTree, PaginatedVcoModel, VcoModel
+from pyvelo.core.filters import EQUALITY_OPS, Condition, F, Filter, S, SortKey
 from pyvelo.core.identity import ResolutionError
 
 
@@ -80,6 +88,21 @@ class _SortItem(SortItem):
     attribute: str
 
 
+class _Stats(BaseModel):
+    score: int
+
+
+class _SpecItem(BaseModel):
+    name: str
+    isp: str
+    edge_logical_id: str
+    state: str
+    link_id: int
+    stats: _Stats
+    seen: datetime
+    label: str
+
+
 def _spec(
     *,
     ranked: bool = False,
@@ -108,6 +131,7 @@ def _spec(
         defaults=defaults,
         max_sort_keys=max_sort_keys,
         sort_item=_SortItem.of,
+        item_type=_SpecItem,
     )
 
 
@@ -437,9 +461,15 @@ def test_by_name_enum_refusal_says_to_pass_the_member_name() -> None:
         _ = split(F.kind == Kind.VOICE, spec, None)
 
 
+class _Updated(BaseModel):
+    updated: datetime
+
+
 def test_date_condition_parses_its_value_once(monkeypatch: pytest.MonkeyPatch) -> None:
     spec = FilterSpec(
-        fields=(Field("updated", Date, client("updated")),), wire=LINK_INSIGHTS_WIRE
+        fields=(Field("updated", Date, client("updated")),),
+        wire=LINK_INSIGHTS_WIRE,
+        item_type=_Updated,
     )
     parts = split(F.updated >= "2026-12-01T00:00:00Z", spec, None)
     assert parts.client is not None
@@ -498,7 +528,10 @@ def test_item_keys_refuse_an_undeclared_field() -> None:
 
 
 def test_item_keys_are_empty_without_an_item_type() -> None:
-    assert item_keys(["name"], _spec(), _UuidItem) == []
+    assert (
+        item_keys(["name"], dataclasses.replace(_spec(), item_type=None), _UuidItem)
+        == []
+    )
 
 
 def test_item_keys_reads_keys_of_the_given_model() -> None:
@@ -542,6 +575,22 @@ def test_local_not_equal_keeps_null_when_spec_says_so() -> None:
     assert keeps(item)
     exact = dataclasses.replace(_EDGE_SPEC, negation_keeps_null=False)
     drops = split(filter_, exact, None).client
+    assert drops is not None
+    assert not drops(item)
+
+
+def test_a_field_negation_setting_overrides_the_spec() -> None:
+    fields = tuple(
+        dataclasses.replace(f, negation_keeps_null=False)
+        if f.name == "edge_state"
+        else f
+        for f in _EDGE_SPEC.fields
+    )
+    spec = dataclasses.replace(_EDGE_SPEC, fields=fields)
+    assert spec.negation_keeps_null
+    filter_ = (F.service_state == "IN_SERVICE") | (F.edge_state != "NEVER_ACTIVATED")
+    item = SimpleNamespace(edge_state=None, service_state="OUT_OF_SERVICE")
+    drops = split(filter_, spec, None).client
     assert drops is not None
     assert not drops(item)
 
@@ -608,6 +657,123 @@ def test_request_refuses_a_sort_the_request_cannot_carry() -> None:
         _ = plan.request(_LinkRequest())
 
 
+class _ParamRequest(PaginatedVcoModel):
+    edge_id: list[int] | MISSING = MISSING
+    filters: ApiFilterTree | MISSING = MISSING
+
+
+_PARAM_SPEC = FilterSpec(
+    (Field("edge_id", Number, param("edge_id"), ops=EQUALITY_OPS),), EDGES_WIRE
+)
+
+
+def test_a_param_condition_fills_the_request_field() -> None:
+    plan = split(F.edge_id.in_([1, 2]), _PARAM_SPEC, None)
+    assert plan.request(_ParamRequest()).edge_id == [1, 2]
+
+
+def test_a_param_condition_refuses_a_field_the_caller_set() -> None:
+    plan = split(F.edge_id == 3, _PARAM_SPEC, None)
+    with pytest.raises(FilterError, match="already sets 'edge_id'"):
+        _ = plan.request(_ParamRequest(edge_id=[1]))
+
+
+def test_a_param_condition_refuses_a_field_the_caller_set_to_the_same_value() -> None:
+    plan = split(F.edge_id == 3, _PARAM_SPEC, None)
+    with pytest.raises(FilterError, match="already sets 'edge_id'"):
+        _ = plan.request(_ParamRequest(edge_id=[3]))
+
+
+class _PagedParamRequest(_ParamRequest):
+    limit: int = 200
+
+
+def test_a_param_condition_leaves_unset_request_defaults_unset() -> None:
+    plan = split(F.edge_id.in_([1, 2]), _PARAM_SPEC, None)
+    request = plan.request(_PagedParamRequest())
+    assert request.edge_id == [1, 2]
+    assert "limit" not in request.model_fields_set
+
+
+def test_a_param_value_of_the_wrong_type_is_refused() -> None:
+    plan = split(F.edge_id.in_([1.5]), _PARAM_SPEC, None)
+    with pytest.raises(ValidationError):
+        _ = plan.request(_ParamRequest())
+
+
+def test_a_tie_key_must_be_a_server_sort_field() -> None:
+    with pytest.raises(FilterError, match="'score' is not a field the VCO sorts"):
+        _ = dataclasses.replace(_spec(max_sort_keys=2), tie_key=S.score.asc())
+
+
+def test_a_tie_key_must_be_a_declared_field() -> None:
+    with pytest.raises(FilterError, match="'nope'"):
+        _ = dataclasses.replace(_spec(max_sort_keys=2), tie_key=S.nope.asc())
+
+
+def test_a_tie_key_follows_the_callers_keys_it_does_not_name() -> None:
+    spec = dataclasses.replace(_spec(max_sort_keys=2), tie_key=S.isp.desc())
+    sorts = sort_split([S.name.asc()], spec)
+    assert sorts.keys == [("edgeName", "ASC"), ("isp", "DESC")]
+    assert sorts.sent == (S.name.asc(), S.isp.desc())
+    assert sorts.client_key is None
+    named = sort_split([S.isp.asc(), S.name.asc()], spec)
+    assert named.keys == [("isp", "ASC"), ("edgeName", "ASC")]
+    assert named.sent == (S.isp.asc(), S.name.asc())
+    unsorted = sort_split(None, spec)
+    assert unsorted.keys == [("isp", "DESC")]
+    assert unsorted.sent == (S.isp.desc(),)
+    assert unsorted.local == ()
+
+
+def test_a_tie_field_named_past_the_wire_is_sent_in_the_callers_direction() -> None:
+    spec = dataclasses.replace(_spec(max_sort_keys=2), tie_key=S.isp.desc())
+    sorts = sort_split([S.name.asc(), S.score.desc(), S.isp.asc()], spec)
+    assert sorts.keys == [("edgeName", "ASC"), ("isp", "ASC")]
+    assert sorts.sent == (S.name.asc(), S.isp.asc())
+    assert sorts.local == (S.score.desc(), S.isp.asc())
+
+
+def test_a_tie_key_needs_a_wire_slot_besides_its_own() -> None:
+    with pytest.raises(FilterError, match="max_sort_keys is 1"):
+        _ = dataclasses.replace(_spec(max_sort_keys=1), tie_key=S.isp.desc())
+
+
+@pytest.mark.parametrize(
+    "sort",
+    [
+        [],
+        [S.name.asc()],
+        [S.isp.asc()],
+        [S.name.asc(), S.isp.asc()],
+        [S.isp.asc(), S.name.asc()],
+        [S.name.asc(), S.score.desc(), S.isp.asc()],
+    ],
+)
+@pytest.mark.parametrize("max_sort_keys", [2, 3])
+def test_the_wire_never_exceeds_max_sort_keys(
+    sort: list[SortKey], max_sort_keys: int
+) -> None:
+    spec = dataclasses.replace(_spec(max_sort_keys=max_sort_keys), tie_key=S.isp.desc())
+    sorts = sort_split(sort, spec)
+    assert len(sorts.keys) <= max_sort_keys
+    assert "isp" in [k.field for k in sorts.sent]
+
+
+def test_a_full_wire_gives_its_last_key_to_pyvelo_for_the_tie_key() -> None:
+    base = _spec(max_sort_keys=2)
+    fields = tuple(
+        dataclasses.replace(f, sort="server") if f.name == "seen" else f
+        for f in base.fields
+    )
+    spec = dataclasses.replace(base, fields=fields, tie_key=S.isp.desc())
+    sorts = sort_split([S.name.asc(), S.seen.asc()], spec)
+    assert sorts.keys == [("edgeName", "ASC"), ("isp", "DESC")]
+    assert sorts.sent == (S.name.asc(), S.isp.desc())
+    assert sorts.local == (S.seen.asc(),)
+    assert sorts.client_key is not None
+
+
 def test_server_sort_without_sort_item_refused() -> None:
     with pytest.raises(FilterError, match="declares no sort_item"):
         _ = dataclasses.replace(_spec(), sort_item=None)
@@ -637,3 +803,14 @@ def test_local_in_tests_set_membership() -> None:
     for n in range(100):
         _ = result.client(_item(label=f"x{n}"))
     assert _Counted.calls < 1000
+
+
+@pytest.mark.parametrize("value", [1.5, True])
+def test_an_id_field_refuses_a_value_that_is_not_an_integer(value: object) -> None:
+    with pytest.raises(FilterError, match="an integer"):
+        _ = split(F.edge_id == value, GetEnterpriseEvents.filterable, None)
+
+
+def test_an_integer_field_is_an_integer_in_the_schema() -> None:
+    spec = FilterSpec((Field("n", Integer, server("n")),), EDGES_WIRE)
+    assert '"integer"' in json.dumps(spec.json_schema())

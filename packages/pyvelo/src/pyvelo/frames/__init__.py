@@ -29,10 +29,6 @@ from pyvelo.client.enums.monitoring import (
     DegradationViewBy,
     DegradationWith,
 )
-from pyvelo.client.schemas.event import (
-    EnterpriseEventStringValueFilter,
-    EventSorting,
-)
 from pyvelo.client.schemas.metrics import EnterpriseFlowMetricsFilter
 from pyvelo.client.schemas.monitoring import DegradationDetailsSortItem
 from pyvelo.frames.enums import (
@@ -76,11 +72,9 @@ __all__ = [
     "Display",
     "EdgeServiceState",
     "EdgeState",
-    "EnterpriseEventStringValueFilter",
     "EnterpriseFirewallType",
     "EnterpriseFlowMetricsFilter",
     "EventSeverity",
-    "EventSorting",
     "EventType",
     "Facets",
     "FilterFieldOperator",

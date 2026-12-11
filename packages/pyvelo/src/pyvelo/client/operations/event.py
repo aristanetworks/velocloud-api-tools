@@ -9,17 +9,14 @@ from __future__ import annotations
 from contextlib import aclosing
 from typing import TYPE_CHECKING, Any, Protocol
 
-from pydantic import MISSING
-
-from pyvelo.client.enums.event import SortingDirection
 from pyvelo.client.exceptions import VcoOperationError
+from pyvelo.client.filters.translate import split
 from pyvelo.client.operations._tagging import EDGE, EVENTS, PM_QOE, domain_tag
 from pyvelo.client.paged import Fetch, Paged
 from pyvelo.client.schemas.event import (
     AlertConfigurationFilter,
     AlertTypeFilter,
     EnterpriseAlertItem,
-    EventListSorting,
     GetAlertsByType,
     GetEnterpriseAlertsList,
     GetEnterpriseEvents,
@@ -36,6 +33,7 @@ if TYPE_CHECKING:
 
     from pyvelo.client._client_protocol import VcoClientBaseProtocol
     from pyvelo.core import PaginatedResult, PaginatedVcoModel
+    from pyvelo.core.filters import Filter, Sort
 
 _TYPE_REFUSED = "wrong value type for field 'type'"
 
@@ -66,15 +64,6 @@ def _configured_when_type_refused(fetch: Fetch) -> Fetch:
     return read
 
 
-def _with_default_sort[R: GetOperatorEventsList | GetProxyEventsList](request: R) -> R:
-    """*request*, newest first unless the caller sorts it."""
-    if request.sort_by is not MISSING:
-        return request
-    # The VCO's own default order has no tie key, so its pages can skip or repeat rows.
-    newest = EventListSorting(attribute="eventTime", type_=SortingDirection.DESC)
-    return request.model_copy(update={"sort_by": [newest]})
-
-
 class EventMixin(Protocol):
     """Operations for event/ API endpoints."""
 
@@ -82,13 +71,23 @@ class EventMixin(Protocol):
     def get_enterprise_events(
         self: VcoClientBaseProtocol,
         request: GetEnterpriseEvents,
+        *,
+        filters: Filter | None = None,
+        sort: Sort | None = None,
     ) -> Paged[GetEnterpriseEventsItem]:
-        """Retrieve enterprise events.
+        """Retrieve enterprise events (alerts, edge state changes, link events).
 
-        These include alerts, edge state changes, and link events.
+        Newest first unless *sort* says otherwise. The VCO applies what it can of
+        *filters* and *sort*; pyvelo applies the rest and records the split as the
+        read's ``filter_report``.
         """
-        return self.paged(
-            "event/getEnterpriseEventsList", request, GetEnterpriseEventsItem
+        plan = split(filters, GetEnterpriseEvents.filterable, None, sort=sort)
+        return plan.apply(
+            self.paged(
+                "event/getEnterpriseEventsList",
+                plan.request(request),
+                GetEnterpriseEventsItem,
+            )
         )
 
     @domain_tag(EVENTS)
@@ -120,20 +119,36 @@ class EventMixin(Protocol):
     def get_operator_events(
         self: VcoClientBaseProtocol,
         request: GetOperatorEventsList,
+        *,
+        filters: Filter | None = None,
+        sort: Sort | None = None,
     ) -> Paged[OperatorEventItem]:
-        """Read the operator's gateway, user and system events, newest first."""
-        return self.paged(
-            "event/getOperatorEventsList",
-            _with_default_sort(request),
-            OperatorEventItem,
+        """Read the operator's gateway, user and system events, newest first.
+
+        The VCO applies *filters* and *sort*; one it cannot apply is refused.
+        """
+        plan = split(filters, GetOperatorEventsList.filterable, None, sort=sort)
+        return plan.apply(
+            self.paged(
+                "event/getOperatorEventsList", plan.request(request), OperatorEventItem
+            )
         )
 
     @domain_tag(EVENTS)
     def get_proxy_events(
         self: VcoClientBaseProtocol,
         request: GetProxyEventsList,
+        *,
+        filters: Filter | None = None,
+        sort: Sort | None = None,
     ) -> Paged[ProxyEventItem]:
-        """Read a partner's events across its enterprises, newest first."""
-        return self.paged(
-            "event/getProxyEventsList", _with_default_sort(request), ProxyEventItem
+        """Read a partner's events across its enterprises, newest first.
+
+        The VCO applies *filters* and *sort*; one it cannot apply is refused.
+        """
+        plan = split(filters, GetProxyEventsList.filterable, None, sort=sort)
+        return plan.apply(
+            self.paged(
+                "event/getProxyEventsList", plan.request(request), ProxyEventItem
+            )
         )

@@ -373,6 +373,7 @@ UNREAD = {
     "GetEnterpriseEdgeListItem.ha",
     "GetEnterpriseEdges.filters",
     "GetEnterpriseEdgesItem.ha",
+    "GetEnterpriseEvents.filters",
     "LinkQualitySampleMetadata.state_map",
     "EdgeLinkSeriesItem.series",
     "EdgeNetworkInterfaceSeriesItem.series",
@@ -385,8 +386,6 @@ UNREAD = {
     "_EventListRequest.filters",
     "GetOperatorEventsList.filters",
     "GetProxyEventsList.filters",
-    "ApiFiltersAnd.and_",
-    "ApiFiltersOr.or_",
     "ApiTreeAnd.and_",
     "ApiTreeOr.or_",
 }

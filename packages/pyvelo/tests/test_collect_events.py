@@ -5,23 +5,20 @@ import json
 import logging
 import uuid
 from datetime import UTC, datetime
+from functools import reduce
+from operator import and_
 from typing import TYPE_CHECKING, Any
 
 import httpx2
 import polars as pl
 import pytest
 from pydantic import MISSING
-from pyvelo.client.enums.event import EventSeverity, EventType
-from pyvelo.client.schemas.event import (
-    EnterpriseEventFiltersAnd,
-    EnterpriseEventSeverityFilter,
-    EnterpriseEventStringValueFilter,
-    EnterpriseEventTypeFilter,
-    GetEnterpriseEvents,
-    GetEnterpriseEventsItem,
-)
+from pyvelo.client import paged as paged_module
+from pyvelo.client.schemas.event import GetEnterpriseEvents, GetEnterpriseEventsItem
 from pyvelo.core import ApiInterval
+from pyvelo.core.filters import F, S
 from pyvelo.frames import _events
+from pyvelo.frames._collect import scan_budget_warning
 from pyvelo.frames._events import EVENT_COLUMNS
 from pyvelo.frames.frame import Frame
 from pyvelo.frames.reader import FrameReader
@@ -94,75 +91,37 @@ class TestCollectEventsFilterPushdown:
         assert req.filters is MISSING
 
     @pytest.mark.anyio
-    async def test_event_type_filter(self, interval: ApiInterval) -> None:
+    async def test_edge_id_condition_fills_the_request_field(
+        self, interval: ApiInterval
+    ) -> None:
         client = _make_client([[_make_event()]])
         reader = FrameReader(client.protocol, enterprise_id=1)
-        _ = await reader.collect_events(
-            interval, event_types=[EventType.EDGE_DOWN, EventType.EDGE_UP]
-        )
-        req = client.captured_requests[0]
-        assert req.filters is not MISSING
-        assert isinstance(req.filters, EnterpriseEventFiltersAnd)
-        filters = req.filters.and_
-        event_filter = filters[0]
-        assert isinstance(event_filter, EnterpriseEventTypeFilter)
-        assert event_filter.field == "event"
-        assert event_filter.operator == "in"
-        assert EventType.EDGE_DOWN in event_filter.value
-        assert EventType.EDGE_UP in event_filter.value
-
-    @pytest.mark.anyio
-    async def test_severity_filter(self, interval: ApiInterval) -> None:
-        client = _make_client([[_make_event()]])
-        reader = FrameReader(client.protocol, enterprise_id=1)
-        _ = await reader.collect_events(interval, severity=[EventSeverity.CRITICAL])
-        req = client.captured_requests[0]
-        assert isinstance(req.filters, EnterpriseEventFiltersAnd)
-        filters = req.filters.and_
-        sev_filter = filters[0]
-        assert isinstance(sev_filter, EnterpriseEventSeverityFilter)
-        assert sev_filter.field == "severity"
-        assert sev_filter.operator == "in"
-
-    @pytest.mark.anyio
-    async def test_edge_id_filter(self, interval: ApiInterval) -> None:
-        client = _make_client([[_make_event()]])
-        reader = FrameReader(client.protocol, enterprise_id=1)
-        _ = await reader.collect_events(interval, edge_ids=[100, 200])
+        _ = await reader.collect_events(interval, filters=F.edge_id.in_([100, 200]))
         req = client.captured_requests[0]
         assert req.edge_id == [100, 200]
+        assert req.filters is MISSING
 
     @pytest.mark.anyio
-    async def test_string_filter(self, interval: ApiInterval) -> None:
-        string_filter = EnterpriseEventStringValueFilter(
-            field="message", operator="contains", value="down"
-        )
+    async def test_conditions_are_recorded_in_meta(self, interval: ApiInterval) -> None:
         client = _make_client([[_make_event()]])
         reader = FrameReader(client.protocol, enterprise_id=1)
-        _ = await reader.collect_events(interval, string_filters=[string_filter])
-        req = client.captured_requests[0]
-        assert isinstance(req.filters, EnterpriseEventFiltersAnd)
-        filters = req.filters.and_
-        assert any(
-            isinstance(f, EnterpriseEventStringValueFilter) and f.field == "message"
-            for f in filters
-        )
+        wanted = [F.event.in_(["EDGE_DOWN"]), F.severity == "CRITICAL"]
+        frame = await reader.collect_events(interval, filters=reduce(and_, wanted))
+        applied = _meta(frame).filters
+        assert applied is not None
+        assert applied.sent == wanted
+        assert applied.local == []
+        assert _meta(frame).source.params["filters"] is not None
 
     @pytest.mark.anyio
-    async def test_combined_filters(self, interval: ApiInterval) -> None:
+    async def test_sort_is_recorded_in_meta(self, interval: ApiInterval) -> None:
         client = _make_client([[_make_event()]])
         reader = FrameReader(client.protocol, enterprise_id=1)
-        _ = await reader.collect_events(
-            interval,
-            event_types=[EventType.EDGE_DOWN],
-            severity=[EventSeverity.CRITICAL],
-            edge_ids=[100],
-        )
-        req = client.captured_requests[0]
-        assert req.edge_id == [100]
-        assert isinstance(req.filters, EnterpriseEventFiltersAnd)
-        filters = req.filters.and_
-        assert len(filters) == 2
+        frame = await reader.collect_events(interval, sort=[S.severity.asc()])
+        applied = _meta(frame).filters
+        assert applied is not None
+        assert applied.sort_sent == [S.severity.asc(), S.event_time.desc()]
+        assert client.captured_requests[0].sort_by is not MISSING
 
 
 class TestCollectEventsEarlyTermination:
@@ -402,3 +361,58 @@ async def test_events_frame_is_described(
     back = Frame.read_parquet(path)
     assert back.to_polars().equals(frame.to_polars())
     assert back.meta == frame.meta
+
+
+async def test_collect_events_sends_conditions_under_an_and_root(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    _, replay = await _replayed(mock_vco_client, filters=F.event.in_(["EDGE_DOWN"]))
+    assert replay.requests[0]["params"]["filters"] == {
+        "and": [{"field": "event", "operator": "in", "value": ["EDGE_DOWN"]}]
+    }
+
+
+async def test_collect_events_records_local_conditions_in_meta(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    frame, _ = await _replayed(mock_vco_client, filters=F.category == "SYSTEM")
+    meta = _meta(frame)
+    assert meta.filters is not None
+    assert meta.filters.local == [F.category == "SYSTEM"]
+    assert 0 < len(frame) < len(_raw_events())
+    assert set(frame.to_polars()["category"]) == {"SYSTEM"}
+
+
+async def test_collect_events_without_filters_records_the_sent_tie_key(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    frame, _ = await _replayed(mock_vco_client)
+    applied = _meta(frame).filters
+    assert applied is not None
+    assert applied.sent == []
+    assert applied.local == []
+    assert applied.sort_sent == [S.event_time.desc()]
+
+
+async def test_collect_events_records_how_far_the_read_got(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    frame, _ = await _replayed(mock_vco_client, filters=F.category == "SYSTEM")
+    applied = _meta(frame).filters
+    assert applied is not None
+    assert applied.scanned == len(_raw_events())
+    assert applied.matched == len(frame)
+
+
+async def test_collect_events_scan_budget_stop_warns_with_the_budget(
+    monkeypatch: pytest.MonkeyPatch, interval: ApiInterval
+) -> None:
+    monkeypatch.setattr(paged_module, "COLLECT_SCAN_FACTOR", 2)
+    client = _make_client([[_make_event() for _ in range(10)], [_make_event()]])
+    frame = await FrameReader(client.protocol, enterprise_id=1).collect_events(
+        interval, filters=F.category == "USER", max_items=1
+    )
+    applied = _meta(frame).filters
+    assert applied is not None
+    assert applied.truncated_reason == "scan_budget"
+    assert _meta(frame).warnings == [scan_budget_warning(10)]

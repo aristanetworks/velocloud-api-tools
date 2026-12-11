@@ -1,7 +1,12 @@
 import pytest
 from pydantic import ValidationError
 from pyvelo.client import FilterError
-from pyvelo.client.filters.wire import EDGES_WIRE, LINK_INSIGHTS_WIRE, TreeWire
+from pyvelo.client.filters.wire import (
+    EDGES_WIRE,
+    EVENTS_WIRE,
+    LINK_INSIGHTS_WIRE,
+    TreeWire,
+)
 from pyvelo.core.base import ApiTreeFilter
 from pyvelo.core.filters import Condition, F
 
@@ -90,3 +95,32 @@ def test_null_op_mapped_to_value_operator_is_refused_at_declaration() -> None:
 def test_value_op_mapped_to_null_operator_is_refused_at_declaration() -> None:
     with pytest.raises(FilterError):
         _ = TreeWire({"==": "isNull"})
+
+
+def test_events_wire_wraps_a_leaf_in_an_and_root() -> None:
+    tree = EVENTS_WIRE.encode(F.severity == "WARNING")
+    assert tree.model_dump(by_alias=True, exclude_unset=True) == {
+        "and": [{"field": "severity", "operator": "is", "value": "WARNING"}]
+    }
+
+
+def test_events_wire_wraps_an_or_root() -> None:
+    tree = EVENTS_WIRE.encode((F.severity == "WARNING") | (F.event == "EDGE_DOWN"))
+    dumped = tree.model_dump(by_alias=True, exclude_unset=True)
+    assert list(dumped) == ["and"]
+    assert list(dumped["and"][0]) == ["or"]
+
+
+def test_events_wire_keeps_an_and_root_as_is() -> None:
+    tree = EVENTS_WIRE.encode((F.severity == "WARNING") & (F.event == "EDGE_DOWN"))
+    assert len(tree.model_dump(by_alias=True, exclude_unset=True)["and"]) == 2
+
+
+def test_and_root_counts_toward_the_depth_limit() -> None:
+    wire = TreeWire({"==": "is"}, max_depth=1, and_root=True)
+    assert not wire.carries(F.a == "x")
+
+
+def test_edges_wire_still_sends_a_bare_leaf() -> None:
+    tree = EDGES_WIRE.encode(F.edge_name == "a")
+    assert "field" in tree.model_dump(by_alias=True, exclude_unset=True)
