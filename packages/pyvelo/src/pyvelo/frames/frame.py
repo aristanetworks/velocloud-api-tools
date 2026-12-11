@@ -355,12 +355,14 @@ class Frame:
         *,
         max_rows: int = 50,
         include_schema: bool = True,
+        include_display: bool = False,
     ) -> dict[str, Any]:
         """The frame as a JSON-ready dict: ``total_rows``, ``columns`` and ``rows``.
 
         At most *max_rows* rows are given; when there are more, ``truncated`` and
         ``showing`` say so. With *include_schema*, ``schema`` maps each column to its
-        Polars type.
+        Polars type. With *include_display*, ``meta`` keeps each column's
+        ``display``.
 
         Temporal values use ISO 8601, UUIDs and finite decimals use text,
         binary values use URL-safe base64, and non-finite floats and decimals
@@ -388,7 +390,8 @@ class Frame:
             result["truncated"] = True
             result["showing"] = max_rows
         if self._meta is not None:
-            result["meta"] = self._meta.model_dump(mode="json")
+            exclude = None if include_display else {"columns": {"__all__": {"display"}}}
+            result["meta"] = self._meta.model_dump(mode="json", exclude=exclude)
         if include_schema:
             result["schema"] = {
                 name: str(dtype)

@@ -18,7 +18,7 @@ from pyvelo.frames._time import align_interval
 from pyvelo.frames.columns import Col, declared_frame
 from pyvelo.frames.enums import FlowGroupBy
 from pyvelo.frames.frame import Frame
-from pyvelo.frames.meta import ColumnMeta, FrameMeta, Source, Vantage
+from pyvelo.frames.meta import ColumnMeta, Display, FrameMeta, Source, Vantage
 
 
 class TestMetricFrameBackwardCompat:
@@ -685,3 +685,38 @@ class TestGroupByMeta:
         totals = _meta(series.group_by("edge_id").agg(sum_="b"))
         assert (totals.kind, totals.bucket_s) == ("totals", None)
         assert FrameMeta.model_validate_json(totals.model_dump_json()) == totals
+
+
+def _named_frame() -> Frame:
+    return declared_frame(
+        [{"edge_name": "a"}],
+        [
+            Col(
+                ColumnMeta(
+                    name="edge_name", role="label", display=Display(name="Edge")
+                ),
+                pl.Utf8,
+            )
+        ],
+        kind="snapshot",
+        entity="edge",
+        grain=[],
+        as_of=datetime(2026, 1, 1, tzinfo=UTC),
+        source=Source(method="m", params={}),
+    )
+
+
+def test_to_dict_leaves_display_out_by_default() -> None:
+    d = _named_frame().to_dict()
+    assert all("display" not in c for c in d["meta"]["columns"])
+
+
+def test_to_dict_includes_display_when_asked() -> None:
+    d = _named_frame().to_dict(include_display=True)
+    assert d["meta"]["columns"][0]["display"] == {"name": "Edge"}
+
+
+def test_to_dict_with_display_on_a_frame_without_meta() -> None:
+    assert "meta" not in Frame.from_polars(pl.DataFrame({"a": [1]})).to_dict(
+        include_display=True
+    )
