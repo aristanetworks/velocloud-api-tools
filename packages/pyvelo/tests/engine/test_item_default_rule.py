@@ -433,6 +433,65 @@ def test_an_inheriting_item_exports_as_its_key_and_edge_local_values(
     assert plan_edits(DS, case.stored, reading, EDGE) == ()
 
 
+def _stale_network(*, profile: bool, edge: bool | None) -> tuple[Row, Row]:
+    held, stored = _profile(), _edge()
+    (theirs,) = held["lan"]["networks"]
+    (mine,) = stored["lan"]["networks"]
+    mine.update(override=False, baseDhcpAddr=50, numDhcpAddr=100)
+    mine["dhcp"]["override"] = False
+    mine["ospf"]["override"] = False
+    theirs["bindEdgeAddress"] = profile
+    mine.pop("bindEdgeAddress", None)
+    if edge is not None:
+        mine["bindEdgeAddress"] = edge
+    return held, stored
+
+
+def _stale_routed(profile_type: str, edge_type: str) -> tuple[Row, Row]:
+    profile, stored = _profile(), _edge()
+    address = {
+        "cidrIp": "198.51.100.7",
+        "cidrPrefix": 24,
+        "netmask": "255.255.255.0",
+        "gateway": "198.51.100.1",
+    }
+    theirs = _named(profile["routedInterfaces"], "GE3")
+    mine = _named(stored["routedInterfaces"], "GE3")
+    theirs["addressing"] = (
+        {"type": profile_type, **address}
+        if profile_type == "STATIC"
+        else {"type": profile_type}
+    )
+    mine["addressing"] = {"type": edge_type, **address}
+    mine["override"] = False
+    return profile, stored
+
+
+STALE: Final[dict[str, Callable[[], tuple[Row, Row]]]] = {
+    "network bound on the edge only": lambda: _stale_network(profile=False, edge=True),
+    "network bound on the profile only": lambda: _stale_network(
+        profile=True, edge=None
+    ),
+    "network unbound on the edge only": lambda: _stale_network(
+        profile=True, edge=False
+    ),
+    "routed static on the edge only": lambda: _stale_routed("DHCP", "STATIC"),
+    "routed static on the profile only": lambda: _stale_routed("STATIC", "DHCP"),
+}
+
+
+@pytest.mark.parametrize("name", list(STALE))
+@pytest.mark.parametrize("with_profile", [True, False], ids=["profile", "no profile"])
+def test_an_inheriting_item_unlike_its_profile_exports_and_reads_back_with_no_plan(
+    name: str, *, with_profile: bool
+) -> None:
+    profile, stored = STALE[name]()
+    held = profile if with_profile else ABSENT
+    exported = named(DS, stored, EDGE, profile=held)
+    reading = read_document(DS, exported, stored, ctx=Context(EDGE, profile=held))
+    assert plan_edits(DS, stored, reading, EDGE) == ()
+
+
 def _exported_routed(doc: Json) -> Value:
     return _held(doc, "routed_interfaces")
 
