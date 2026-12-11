@@ -48,9 +48,13 @@ class FilterableRequest(VcoModel):
             return
         if "filters" not in cls.model_fields:
             raise TypeError(
-                f"{cls.__name__} declares filterable but has no filters field"
+                f"{cls.__name__} declares filterable but has no filters field: the "
+                f"read's filter would have no request field to travel in and would "
+                f"never reach the VCO. Declare a filters field that defaults to MISSING"
             )
         if spec.sort_item is not None and "sort_by" not in cls.model_fields:
             raise TypeError(
-                f"{cls.__name__} declares a sort_item but has no sort_by field"
+                f"{cls.__name__} declares a sort_item but has no sort_by field: its "
+                f"sort keys would never reach the VCO and rows would come back in "
+                f"another order. Declare a sort_by field that defaults to MISSING"
             )

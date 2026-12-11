@@ -9,7 +9,7 @@ from pyvelo.core import ApiFilterTree
 
 
 def test_a_filterable_request_without_a_filters_field_is_refused() -> None:
-    with pytest.raises(TypeError, match="filters"):
+    with pytest.raises(TypeError, match="no request field to travel in"):
 
         class _NoFilters(FilterableRequest):  # pyright: ignore[reportUnusedClass]
             filterable: ClassVar[FilterSpec[ApiFilterTree]] = FilterSpec(
@@ -18,7 +18,7 @@ def test_a_filterable_request_without_a_filters_field_is_refused() -> None:
 
 
 def test_a_sortable_request_without_a_sort_by_field_is_refused() -> None:
-    with pytest.raises(TypeError, match="sort_by"):
+    with pytest.raises(TypeError, match="sort keys would never reach the VCO"):
 
         class _NoSort(FilterableRequest):  # pyright: ignore[reportUnusedClass]
             filters: ApiFilterTree | MISSING = MISSING
