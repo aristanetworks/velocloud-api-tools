@@ -1,35 +1,33 @@
 """The requests and results of the ``event/`` methods and of enterprise alerts.
 
-The event reads (enterprise, operator, partner) take filters and sorts in the common
-form, declared by each request's ``filterable``.
+The event reads (enterprise, operator, partner) and the enterprise alert read take
+filters and sorts in the common form, declared by each request's ``filterable``.
 """
 
 import uuid
-from collections.abc import Sequence
-from typing import Annotated, Any, ClassVar, Literal, Self
+from typing import Annotated, Any, ClassVar
 
-import annotated_types
 from pydantic import (
     MISSING,
     AfterValidator,
     ConfigDict,
     Field,
-    SerializeAsAny,
-    model_validator,
 )
 from pydantic.functional_validators import PlainValidator
 from pydantic.json_schema import SkipJsonSchema
 
-from pyvelo.client.enums.event import (
-    EventCategory,
-    EventSeverity,
-    EventType,
-    SortingDirection,
-)
+from pyvelo.client.enums.event import EventCategory, EventSeverity, EventType
 from pyvelo.client.filters.request import FilterableRequest
 from pyvelo.client.filters.spec import Field as FilterField
 from pyvelo.client.filters.spec import FilterSpec, ItemType
-from pyvelo.client.filters.wire import EVENTS_WIRE, CheckedSortItem
+from pyvelo.client.filters.wire import ALERTS_WIRE, EVENTS_WIRE, CheckedSortItem
+from pyvelo.client.schemas.alert_filter_spec import (
+    ALERT_FILTER_FIELDS,
+    EVERY_ALERT,
+)
+from pyvelo.client.schemas.alert_filter_spec import (
+    NEWEST_FIRST as ALERTS_NEWEST_FIRST,
+)
 from pyvelo.client.schemas.event_filter_spec import (
     ENTERPRISE_EVENT_FILTER_FIELDS,
     NEWEST_FIRST,
@@ -86,18 +84,6 @@ def check_string_empty(s: str | MISSING) -> str | MISSING:
         return MISSING
 
     return s
-
-
-_LIST_OPERATORS: frozenset[str] = frozenset({"in", "notIn"})
-
-
-def _validate_filter_value_cardinality(operator: str, value: Any) -> None:
-    """Match VCO's scalar versus list requirements for API filters."""
-    if operator in _LIST_OPERATORS:
-        if not isinstance(value, list) or not value:
-            raise ValueError(f"{operator} requires one or more values")
-    elif isinstance(value, list):
-        raise ValueError(f"{operator} requires one scalar value")
 
 
 class GetEnterpriseEventsItem(VcoModel):
@@ -159,7 +145,7 @@ class EnterpriseAlertItem(VcoModel):
 
     id_: Annotated[int | MISSING, Alias("id")] = MISSING
     alert_type: Annotated[str | MISSING, Alias("type")] = Field(
-        MISSING, description="Alert type (e.g. EDGE_DOWN, LINK_DOWN, HA_FAILOVER)"
+        MISSING, description="Alert type (e.g. EDGE_DOWN, LINK_DOWN, EDGE_HA_FAILOVER)"
     )
     trigger_time: VcoTimestamp | MISSING = Field(
         MISSING, description="When the alert was triggered"
@@ -173,111 +159,39 @@ class EnterpriseAlertItem(VcoModel):
     edge_id: Annotated[int | MISSING, Resolvable(EdgeIdentity, lambda i: i.id)] = (
         MISSING
     )
+    link_name: str | None | MISSING = Field(
+        MISSING, description="Name of the link the alert is about, null if none"
+    )
+    enterprise_alert_configuration_id: int | None | MISSING = Field(
+        MISSING, description="Alert configuration that raised it, null if none"
+    )
     enterprise_id: int | MISSING = MISSING
     state: str | MISSING = Field(
-        MISSING, description="Alert lifecycle state (TRIGGERED, CLEARED)"
+        MISSING, description="Alert notification state (e.g. NO_RECIPIENTS, PENDING)"
     )
     comment: str | MISSING = MISSING
     name: str | MISSING = MISSING
     description: str | MISSING = MISSING
 
 
-class AlertTypeFilter(VcoModel):
-    """Filter by alert type. Scalar value for is/isNot; list for in/notIn."""
-
-    field: Literal["type"] = "type"
-    operator: Literal["is", "isNot", "in", "notIn"]
-    value: str | list[str]
-
-    @model_validator(mode="after")
-    def _validate_value_cardinality(self) -> Self:
-        _validate_filter_value_cardinality(self.operator, self.value)
-        return self
-
-
-class AlertConfigurationFilter(VcoModel):
-    """Filter on whether an alert came from an alert configuration."""
-
-    field: Literal["enterpriseAlertConfigurationId"] = "enterpriseAlertConfigurationId"
-    operator: Literal["isNull", "isNotNull"]
-
-
-class AlertFiltersAnd(VcoModel):
-    and_: Annotated[
-        Sequence[SerializeAsAny["AlertFilters"]],
-        annotated_types.Len(min_length=1),
-        Alias("and"),
-    ]
-
-
-class AlertFiltersOr(VcoModel):
-    or_: Annotated[
-        Sequence[SerializeAsAny["AlertFilters"]],
-        annotated_types.Len(min_length=1),
-        Alias("or"),
-    ]
-
-
-type AlertFilters = (
-    AlertTypeFilter | AlertConfigurationFilter | AlertFiltersAnd | AlertFiltersOr
-)
-
-AlertFiltersAnd.model_rebuild(_types_namespace=globals())
-AlertFiltersOr.model_rebuild(_types_namespace=globals())
-
-
-class AlertSorting(VcoModel):
-    attribute: Literal["id", "type", "state", "triggerTime"]
-    type_: Annotated[SortingDirection, Alias("type")]
-
-
-class GetEnterpriseAlertsList(PaginatedVcoModel):
+class GetEnterpriseAlertsList(FilterableRequest, PaginatedVcoModel):
     enterprise_id: int | MISSING = MISSING
     interval: ApiInterval
-    filters: AlertFilters | MISSING = MISSING
-    sort_by: list[AlertSorting] | MISSING = MISSING
+    filters: SkipJsonSchema[ApiFilterTree | MISSING] = MISSING
+    sort_by: SkipJsonSchema[list[CheckedSortItem] | MISSING] = MISSING
     limit: int | MISSING = MISSING
 
-
-_EVERY_ALERT = AlertFiltersOr(
-    or_=[
-        AlertConfigurationFilter(operator="isNull"),
-        AlertConfigurationFilter(operator="isNotNull"),
-    ]
-)
-
-
-def _names_configuration(filters: AlertFilters) -> bool:
-    """Whether *filters* has an ``enterpriseAlertConfigurationId`` rule anywhere."""
-    match filters:
-        case AlertConfigurationFilter():
-            return True
-        case AlertFiltersAnd(and_=children) | AlertFiltersOr(or_=children):
-            return any(_names_configuration(child) for child in children)
-        case _:
-            return False
-
-
-def alerts_list_request(request: GetEnterpriseAlertsList) -> GetEnterpriseAlertsList:
-    """*request* as sent: newest first unless sorted, its filters over every alert."""
-    update: dict[str, Any] = {}
-    if request.sort_by is MISSING:
-        update["sort_by"] = [
-            AlertSorting(attribute="triggerTime", type_=SortingDirection.DESC)
-        ]
-    filters = request.filters
-    if filters is not MISSING and not _names_configuration(filters):
-        # The VCO reads only configured alerts for a tree with no configuration rule.
-        update["filters"] = AlertFiltersAnd(and_=[filters, _EVERY_ALERT])
-    return request.model_copy(update=update)
-
-
-class GetAlertsByType(VcoModel):
-    """Alerts of one type in *interval*, newest first."""
-
-    enterprise_id: int | MISSING = MISSING
-    alert_type: str
-    interval: ApiInterval
+    filterable: ClassVar[FilterSpec[ApiFilterTree]] = FilterSpec(
+        ALERT_FILTER_FIELDS,
+        ALERTS_WIRE,
+        max_sort_keys=4,
+        widen=(EVERY_ALERT,),
+        default_sort=(ALERTS_NEWEST_FIRST,),
+        item_type=EnterpriseAlertItem,
+        sort_item=CheckedSortItem.of,
+        text_equality_ignores_case=True,
+        negation_keeps_null=True,
+    )
 
 
 # ---------------------------------------------------------------------------

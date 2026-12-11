@@ -729,6 +729,24 @@ class EventSeverity(StrEnum):
     DEBUG = "DEBUG"
 
 
+class AlertType(StrEnum):
+    """The built-in alert types, the only ones the VCO filters alerts by."""
+
+    CUSTOM_EVENTS = "CUSTOM_EVENTS"
+    EDGE_CSS_TUNNEL_DOWN = "EDGE_CSS_TUNNEL_DOWN"
+    EDGE_CSS_TUNNEL_UP = "EDGE_CSS_TUNNEL_UP"
+    EDGE_DOWN = "EDGE_DOWN"
+    EDGE_HA_FAILED = "EDGE_HA_FAILED"
+    EDGE_HA_FAILOVER = "EDGE_HA_FAILOVER"
+    EDGE_UP = "EDGE_UP"
+    LINK_DOWN = "LINK_DOWN"
+    LINK_UP = "LINK_UP"
+    VNF_IMAGE_DOWNLOAD_EVENT = "VNF_IMAGE_DOWNLOAD_EVENT"
+    VNF_INSERTION_EVENT = "VNF_INSERTION_EVENT"
+    VNF_VM_EVENT = "VNF_VM_EVENT"
+    VPN_TUNNEL_DOWN = "VPN_TUNNEL_DOWN"
+
+
 class SortingDirection(StrEnum):
     ASC = "ASC"
     DESC = "DESC"
