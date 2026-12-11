@@ -21,7 +21,7 @@ for ``segmentName`` and ``enterpriseUsername`` but not for ``edgeName``.
 Percent, underscore and backslash are the LIKE wildcards.
 """
 
-from typing import Final, Literal
+from typing import Final
 
 from pyvelo.client.enums.event import EventCategory, EventSeverity, EventType
 from pyvelo.client.filters.spec import (
@@ -34,7 +34,6 @@ from pyvelo.client.filters.spec import (
     param,
     server,
 )
-from pyvelo.client.filters.wire import SortItem
 from pyvelo.core.filters import EQUALITY_OPS, Op, S, Sort
 
 _ID_OPS: Final[frozenset[Op]] = frozenset({"==", "in"})
@@ -141,39 +140,3 @@ PROXY_EVENT_FILTER_FIELDS: Final[tuple[Field, ...]] = (
 )
 
 NEWEST_FIRST: Final[Sort] = [S.event_time.desc()]
-
-
-class EventSortItem(SortItem):
-    """One ``sortBy`` key of ``event/getEnterpriseEventsList``."""
-
-    attribute: Literal[
-        "eventTime",
-        "event",
-        "segmentName",
-        "edgeName",
-        "enterpriseUsername",
-        "severity",
-        "message",
-    ]
-
-
-class OperatorEventSortItem(SortItem):
-    """One ``sortBy`` key of ``event/getOperatorEventsList``."""
-
-    attribute: Literal[
-        "eventTime", "event", "gatewayName", "operatorUsername", "severity", "message"
-    ]
-
-
-class ProxyEventSortItem(SortItem):
-    """One ``sortBy`` key of ``event/getProxyEventsList``."""
-
-    attribute: Literal[
-        "eventTime",
-        "event",
-        "enterpriseName",
-        "proxyUsername",
-        "gatewayName",
-        "severity",
-        "message",
-    ]

@@ -4,8 +4,7 @@ import pytest
 from pydantic import MISSING
 from pyvelo.client.filters.request import FilterableRequest
 from pyvelo.client.filters.spec import Field, FilterSpec, Text, server
-from pyvelo.client.filters.wire import EVENTS_WIRE
-from pyvelo.client.schemas.event_filter_spec import EventSortItem
+from pyvelo.client.filters.wire import EVENTS_WIRE, CheckedSortItem
 from pyvelo.core import ApiFilterTree
 
 
@@ -26,5 +25,5 @@ def test_a_sortable_request_without_a_sort_by_field_is_refused() -> None:
             filterable: ClassVar[FilterSpec[ApiFilterTree]] = FilterSpec(
                 (Field("a", Text, server("a"), sort="server"),),
                 EVENTS_WIRE,
-                sort_item=EventSortItem.of,
+                sort_item=CheckedSortItem.of,
             )

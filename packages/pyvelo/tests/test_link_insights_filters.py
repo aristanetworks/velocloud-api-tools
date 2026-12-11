@@ -29,7 +29,11 @@ from pyvelo.client.filters.wire import (
     TreeWire,
 )
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdges
-from pyvelo.client.schemas.event import GetEnterpriseEvents
+from pyvelo.client.schemas.event import (
+    GetEnterpriseEvents,
+    GetOperatorEventsList,
+    GetProxyEventsList,
+)
 from pyvelo.client.schemas.monitoring import (
     DegradationDetailItem,
     GetLinkDegradationDetails,
@@ -748,7 +752,26 @@ WIRED_SPECS: list[tuple[str, type[BaseModel], TreeWire]] = [
     *((name, request_type, LINK_INSIGHTS_WIRE) for name, request_type in SPECS),
     ("enterprise_edges", GetEnterpriseEdges, EDGES_WIRE),
     ("enterprise_events", GetEnterpriseEvents, EVENTS_WIRE),
+    ("operator_events", GetOperatorEventsList, EVENTS_WIRE),
+    ("proxy_events", GetProxyEventsList, EVENTS_WIRE),
 ]
+
+
+@pytest.mark.parametrize(
+    ("name", "request_type"),
+    [(n, t) for n, t, _ in WIRED_SPECS],
+    ids=[n for n, _, _ in WIRED_SPECS],
+)
+def test_every_server_sort_field_builds_a_sort_item(
+    name: str, request_type: type[BaseModel]
+) -> None:
+    spec = cast("FilterSpec[ApiFilterTree]", cast("Any", request_type).filterable)
+    if spec.sort_item is None:
+        return
+    for field_ in spec.fields:
+        if field_.sort == "server":
+            attribute = field_.sort_name or cast("Server", field_.where).vco_name
+            assert spec.sort_item(attribute, "ASC"), (name, field_.name)
 
 
 @pytest.mark.parametrize(

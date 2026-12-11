@@ -52,6 +52,12 @@ class SortItem(VcoModel):
         return cls.model_validate({"attribute": attribute, "type": direction})
 
 
+class CheckedSortItem(SortItem):
+    """One ``sortBy`` key whose attribute the read's ``FilterSpec`` declared."""
+
+    attribute: str
+
+
 def _has_like_wildcard(condition: Condition) -> bool:
     return (
         condition.op in PATTERN_OPS

@@ -28,15 +28,12 @@ from pyvelo.client.enums.event import (
 )
 from pyvelo.client.filters.request import FilterableRequest
 from pyvelo.client.filters.spec import FilterSpec
-from pyvelo.client.filters.wire import EVENTS_WIRE
+from pyvelo.client.filters.wire import EVENTS_WIRE, CheckedSortItem
 from pyvelo.client.schemas.event_filter_spec import (
     ENTERPRISE_EVENT_FILTER_FIELDS,
     NEWEST_FIRST,
     OPERATOR_EVENT_FILTER_FIELDS,
     PROXY_EVENT_FILTER_FIELDS,
-    EventSortItem,
-    OperatorEventSortItem,
-    ProxyEventSortItem,
 )
 from pyvelo.core import (
     Alias,
@@ -128,7 +125,7 @@ class GetEnterpriseEvents(FilterableRequest, PaginatedVcoModel):
     edge_id: list[int] | int | MISSING = MISSING
     filters: SkipJsonSchema[ApiFilterTree | MISSING] = MISSING
     interval: ApiInterval | MISSING = MISSING
-    sort_by: SkipJsonSchema[list[EventSortItem] | MISSING] = MISSING
+    sort_by: SkipJsonSchema[list[CheckedSortItem] | MISSING] = MISSING
     limit: int | MISSING = MISSING
     next_page_link: str | MISSING = MISSING
 
@@ -139,7 +136,7 @@ class GetEnterpriseEvents(FilterableRequest, PaginatedVcoModel):
         tie_key=NEWEST_FIRST[0],
         text_equality_ignores_case=True,
         item_type=GetEnterpriseEventsItem,
-        sort_item=EventSortItem.of,
+        sort_item=CheckedSortItem.of,
     )
 
 
@@ -289,7 +286,7 @@ class _EventListRequest(FilterableRequest, PaginatedVcoModel):
 class GetOperatorEventsList(_EventListRequest):
     network_id: int | MISSING = MISSING
     gateway_id: list[int] | MISSING = MISSING
-    sort_by: SkipJsonSchema[list[OperatorEventSortItem] | MISSING] = MISSING
+    sort_by: SkipJsonSchema[list[CheckedSortItem] | MISSING] = MISSING
 
     filterable: ClassVar[FilterSpec[ApiFilterTree]] = FilterSpec(
         OPERATOR_EVENT_FILTER_FIELDS,
@@ -297,7 +294,7 @@ class GetOperatorEventsList(_EventListRequest):
         max_sort_keys=2,
         tie_key=NEWEST_FIRST[0],
         text_equality_ignores_case=True,
-        sort_item=OperatorEventSortItem.of,
+        sort_item=CheckedSortItem.of,
     )
 
 
@@ -308,7 +305,7 @@ class OperatorEventItem(VcoModel):
 class GetProxyEventsList(_EventListRequest):
     enterprise_proxy_id: int  # The VCO refuses a proxy event read without it.
     enterprise_id: list[int] | MISSING = MISSING
-    sort_by: SkipJsonSchema[list[ProxyEventSortItem] | MISSING] = MISSING
+    sort_by: SkipJsonSchema[list[CheckedSortItem] | MISSING] = MISSING
 
     filterable: ClassVar[FilterSpec[ApiFilterTree]] = FilterSpec(
         PROXY_EVENT_FILTER_FIELDS,
@@ -316,7 +313,7 @@ class GetProxyEventsList(_EventListRequest):
         max_sort_keys=2,
         tie_key=NEWEST_FIRST[0],
         text_equality_ignores_case=True,
-        sort_item=ProxyEventSortItem.of,
+        sort_item=CheckedSortItem.of,
     )
 
 
