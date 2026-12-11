@@ -845,11 +845,16 @@ def test_a_take_over_by_another_field_runs_the_default_addressing_type() -> None
     assert "trusted" not in note.names
 
 
-def test_a_take_over_stating_another_addressing_type_drops_the_edges_address() -> None:
-    row, reading = _taken_routed({"advertise": True, "addressing": {"type": "DHCP"}})
+@pytest.mark.parametrize("kind", ["DHCP", "PPPOE"])
+def test_a_take_over_stating_another_addressing_type_names_the_address_it_drops(
+    kind: str,
+) -> None:
+    row, reading = _taken_routed({"advertise": True, "addressing": {"type": kind}})
     addressing = cast("Row", row["addressing"])
-    assert (addressing["type"], addressing["cidrIp"]) == ("DHCP", None)
-    assert "addressing.cidrIp" not in _taken_note(reading).names
+    assert (addressing["type"], addressing["cidrIp"]) == (kind, None)
+    names = set(_taken_note(reading).names)
+    assert {f"addressing.{a}" for a in _ADDRESS} <= names
+    assert "addressing.type" not in names
 
 
 def test_a_take_over_runs_the_default_v6_addressing_type() -> None:

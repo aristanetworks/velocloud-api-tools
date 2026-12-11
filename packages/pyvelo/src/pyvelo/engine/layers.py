@@ -871,11 +871,10 @@ def _unstated(dotted: str, skipped: set[str] | frozenset[str]) -> bool:
 def dropped_kept(
     obj: Object, edge: Value, copy: Json, by: Value, stated: frozenset[str]
 ) -> tuple[tuple[str, str], ...]:
-    """Each unstated keep switch and the edge value, kept by *by*, *copy* drops."""
+    """Each keep switch and the unstated edge value, kept by *by*, *copy* drops."""
     return tuple(
         (table.at, path)
         for table in keep_tables(obj)
-        if table.at not in stated
         for path in chosen_keep(table, by)
         if _unstated(path, stated)
         and not isinstance(held := wire_value(edge, path), Absent)
