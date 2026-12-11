@@ -587,9 +587,9 @@ def test_nested_config_fills_require_the_expected_values() -> None:
 def test_a_whole_localized_section_matches_default_values_exactly() -> None:
     root, context, _, _ = _new_zscaler_config()
     stored: Json = {"lan": {}, "segments": [], "zscaler": {}}
-    profile: Json = {"zscaler": {"config": {"cloud": "example", "enabled": False}}}
+    profile: Json = {"zscaler": {"config": {"cloud": "profile", "enabled": False}}}
     ctx = Context(context.scope, profile=profile)
-    doc: Json = {"zscaler": {"config_": {"override": True}}}
+    doc: Json = {"zscaler": {"config_": {"override": True, "cloud": "example"}}}
     reading = read_document(root, doc, stored, ctx=ctx)
     held = stated(root, doc, stored, ctx.scope)
     (built,) = plan_edits(root, stored, reading, ctx.scope)

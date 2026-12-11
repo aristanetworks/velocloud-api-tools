@@ -100,14 +100,10 @@ NTP_PROFILE: Final = _ds(
 )
 
 
-def test_an_edge_change_takes_ntp_over_from_the_profiles_value() -> None:
+def test_an_edge_change_takes_ntp_over_at_its_default() -> None:
     _, saved = _read(_ds(), {"ntp": {"enabled": True}}, NTP_PROFILE)
     assert is_dict(saved)
-    assert saved["ntp"] == {
-        "enabled": True,
-        "servers": [{"server": "a"}],
-        "override": True,
-    }
+    assert saved["ntp"] == {"enabled": True, "servers": [], "override": True}
 
 
 def test_an_edge_ntp_taken_over_from_a_profile_without_ntp_starts_from_default() -> (
@@ -123,14 +119,10 @@ def test_an_edge_ntp_taken_over_from_a_profile_without_ntp_starts_from_default()
     }
 
 
-def test_a_pinned_empty_ntp_takes_the_profiles_value_as_is() -> None:
+def test_a_pinned_empty_ntp_is_the_edges_own_at_its_default() -> None:
     _, saved = _read(_ds(), {"ntp": {"_pin": {}}}, NTP_PROFILE)
     assert is_dict(saved)
-    assert saved["ntp"] == {
-        "enabled": False,
-        "servers": [{"server": "a"}],
-        "override": True,
-    }
+    assert saved["ntp"] == {"enabled": False, "servers": [], "override": True}
 
 
 def test_null_hands_ntp_back_to_the_profile() -> None:
@@ -144,11 +136,7 @@ def test_an_edge_ntp_server_change_takes_ntp_over_with_it() -> None:
     doc: Json = {"ntpServer": {"enabled": True}}
     _, saved = _read(_ds(), doc, NTP_PROFILE)
     assert is_dict(saved)
-    assert saved["ntp"] == {
-        "enabled": False,
-        "servers": [{"server": "a"}],
-        "override": True,
-    }
+    assert saved["ntp"] == {"override": True, "enabled": False, "servers": []}
     assert saved["ntpServer"] == {
         "override": True,
         "enabled": True,
@@ -179,12 +167,17 @@ BFD_PROFILE: Final = {
 }
 
 
-def test_an_edge_change_takes_bfd_over_and_sets_its_marker() -> None:
+def test_an_edge_change_takes_bfd_over_at_its_default_and_sets_its_marker() -> None:
     doc: Json = {"segments": {"S0": {"bfd": {"enabled": True}}}}
     _, saved = _read(_ds(), doc, BFD_PROFILE)
     assert is_dict(saved)
     segment = cast("list[dict[str, Json]]", saved["segments"])[0]
-    assert segment["bfd"] == {"enabled": True, "override": True, "rules": []}
+    assert segment["bfd"] == {
+        "enabled": True,
+        "override": True,
+        "rules": [],
+        "rulesV6": [],
+    }
 
 
 def test_null_hands_bfd_back_to_the_profile() -> None:
@@ -316,13 +309,12 @@ def test_removing_nat_hands_every_nat_list_back_to_the_profile() -> None:
     assert "nat" not in cast("list[dict[str, Json]]", saved["segments"])[0]
 
 
-def test_lan_side_nat_inherits_by_its_own_presence() -> None:
-    off = _nat_doc({"lan_side_nat": {"lan_to_lan_enabled": False}})
-    edits, _ = _read(BOTH_LISTS, off, NAT_PROFILE)
-    assert _sets(edits) == {_seg_at("nat", "lanSideNat"): {"lanToLanEnabled": False}}
-    same = _nat_doc({"lan_side_nat": {"lan_to_lan_enabled": True}})
-    edits, _ = _read(BOTH_LISTS, same, NAT_PROFILE)
-    assert edits == ()
+def test_lan_side_nat_stated_at_any_value_is_the_edges_own() -> None:
+    at = _seg_at("nat", "lanSideNat")
+    for value in (False, True):
+        stated = _nat_doc({"lan_side_nat": {"lan_to_lan_enabled": value}})
+        edits, _ = _read(BOTH_LISTS, stated, NAT_PROFILE)
+        assert _sets(edits) == {at: {"lanToLanEnabled": value}}
 
 
 def test_three_way_of_nat_rules_sends_no_profile_dual_rules() -> None:
@@ -911,13 +903,11 @@ def test_an_edge_reads_its_profile_through_its_model_block() -> None:
 VISIBILITY_PROFILE: Final = _ds(lan={"visibility": {"mode": "IP", "override": True}})
 
 
-def test_a_change_takes_an_inherited_lan_visibility_over_from_the_profiles_value() -> (
-    None
-):
+def test_a_change_takes_an_inherited_lan_visibility_over_at_its_default() -> None:
     doc: Json = {"lan": {"visibility": {"override": True}}}
     _, saved = _read(_ds(lan={}), doc, VISIBILITY_PROFILE)
     assert is_dict(saved)
-    assert saved["lan"] == {"visibility": {"mode": "IP", "override": True}}
+    assert saved["lan"] == {"visibility": {"mode": "MAC", "override": True}}
 
 
 @pytest.mark.parametrize("flag", [True, False])

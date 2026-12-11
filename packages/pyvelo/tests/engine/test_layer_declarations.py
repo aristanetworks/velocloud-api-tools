@@ -338,7 +338,6 @@ def _lan(table: Table) -> None:
 
 
 INHERITS = Layering("inheritable", Presence())
-COPIES_DEFAULT = Layering("inheritable", Presence(copies_default=True))
 INHERITING_ROOT = (
     "ntp",
     "ntp_server",
@@ -363,13 +362,40 @@ ECMP = {
     },
     "asPathMultipathRelax": False,
 }
-INHERITING_SEGMENT = (
-    "bfd",
-    "syslog",
-    "multicast",
-    "handoff_gateways",
-    "handoff_controllers",
-)
+INHERITING_SEGMENT = ("handoff_gateways", "handoff_controllers")
+MULTICAST: Json = {
+    "enabled": False,
+    "rp": {"type": "STATIC", "staticGroups": []},
+    "pimOnWanOverlay": {
+        "enabled": False,
+        "type": "SOURCE_IP",
+        "sourceCidrIp": None,
+        "sourceInterface": None,
+    },
+    "pimKeepAliveTimerSeconds": None,
+    "pimPruneIntervalSeconds": None,
+    "igmpHostQueryIntervalSeconds": None,
+    "igmpMaxQueryResponse": None,
+}
+NETFLOW: Json = {
+    "enabled": False,
+    "version": 10,
+    "collectors": [],
+    "intervals": {
+        "flowStats": 60,
+        "flowLinkStats": 60,
+        "vrfTable": 300,
+        "applicationTable": 300,
+        "interfaceTable": 300,
+        "linkTable": 300,
+        "tunnelStats": 60,
+    },
+}
+SEGMENT_DEFAULTS: dict[str, Json] = {
+    "bfd": {"enabled": False, "rules": [], "rulesV6": []},
+    "syslog": {"enabled": False, "facilityCode": "local0", "collectors": []},
+    "multicast": MULTICAST,
+}
 
 
 def _segment(table: Table) -> None:
@@ -410,14 +436,17 @@ def _segment(table: Table) -> None:
     table["segment.DeviceSegment", "ospf"] = [Layering("profile_only")]
     table["segment.DeviceSegment", "routes"] = [Layering("edge_only")]
     table["segment.DeviceSegment", "edge_direct"] = [
-        Layering("inheritable", Flag("override"))
+        Layering("inheritable", Flag("override", profile_base=True))
     ]
     table["segment.DeviceSegment", "css"] = [
-        Layering("inheritable", Flag("override", absent_local=True))
+        Layering("inheritable", Flag("override", absent_local=True, profile_base=True))
     ]
     table["segment.DeviceSegment", "authentication"] = [
         Layering(
-            "inheritable", Flag("override", absent_local=True, inherit_removes=True)
+            "inheritable",
+            Flag(
+                "override", absent_local=True, inherit_removes=True, profile_base=True
+            ),
         )
     ]
     table["segment.SegmentAuthentication", "override"] = _selector()
@@ -426,15 +455,26 @@ def _segment(table: Table) -> None:
     ]
     table["segment.SegmentCss", "override"] = [LayerFlag(shown=True, keep=("sites",))]
     for attr in INHERITING_SEGMENT:
-        table["segment.DeviceSegment", attr] = [INHERITS]
+        table["segment.DeviceSegment", attr] = [INHERITS, NoDefault()]
     for attr in ("rules", "dual_rules"):
         table["segment.SegmentNat", attr] = [INHERITS, _default([], ON_PROFILE)]
-    table["segment.SegmentNat", "lan_side_nat"] = [INHERITS]
+    for attr, default in SEGMENT_DEFAULTS.items():
+        table["segment.DeviceSegment", attr] = [INHERITS, _default(default, ON_PROFILE)]
+    table["segment.SegmentNat", "lan_side_nat"] = [
+        INHERITS,
+        _default({"lanToLanEnabled": False}, ON_PROFILE),
+    ]
     table["segment.DeviceSegment", "ecmp"] = [INHERITS, _default(ECMP, ON_PROFILE)]
-    for attr in ("dns", "netflow"):
-        table["segment.DeviceSegment", attr] = [
-            Layering("inheritable", Presence(inherit_on_owned_omission=True))
-        ]
+    table["segment.DeviceSegment", "netflow"] = [
+        Layering("inheritable", Presence(inherit_on_owned_omission=True)),
+        _default(NETFLOW, ON_PROFILE),
+    ]
+    table["segment.DeviceSegment", "dns"] = [
+        Layering(
+            "inheritable",
+            Presence(inherit_on_owned_omission=True, profile_base=True),
+        )
+    ]
 
 
 def _root(table: Table) -> None:
@@ -464,7 +504,7 @@ def _root(table: Table) -> None:
     table[root, "wireless_link_management"] = [
         _default({"limitControlTrafficFrequency": False}, ON_PROFILE)
     ]
-    table[root, "radio_settings"] = [COPIES_DEFAULT, _default(RADIO, ON_PROFILE)]
+    table[root, "radio_settings"] = [INHERITS, _default(RADIO, ON_PROFILE)]
     table[root, "vnfs"] = [_default({}, ON_PROFILE)]
     for attr in INHERITING_ROOT:
         table[root, attr] = [INHERITS, *table[root, attr]]

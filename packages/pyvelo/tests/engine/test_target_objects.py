@@ -447,6 +447,7 @@ class _Half(VcoModel):
 
 
 _PRESENT = Layering("inheritable", Presence(null_inherits=True))
+_HELD = Layering("inheritable", Presence(null_inherits=True, profile_base=True))
 
 
 class _NullAnchor(Layered[L]):
@@ -454,7 +455,10 @@ class _NullAnchor(Layered[L]):
         Inheritable[_Half], _PRESENT, Member("pair"), Default(factory=_Half)
     ] = ModelField(default=...)
     second: Annotated[
-        Inheritable[_Half | None], _PRESENT, Member("pair", anchor=True), Default(None)
+        Inheritable[_Half | None],
+        _HELD,
+        Member("pair", anchor=True),
+        Default(None),
     ] = ModelField(default=...)
 
 

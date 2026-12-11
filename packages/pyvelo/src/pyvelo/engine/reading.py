@@ -145,6 +145,7 @@ from pyvelo.engine.places import (
 )
 from pyvelo.engine.places import variant as place_variant
 from pyvelo.engine.records import (
+    DEFAULT_REPLACES_PROFILE,
     FILLED_FROM_PROFILE,
     FLAG_CONTRADICTS,
     FLAG_OFF_BESIDE_VALUES,
@@ -1760,8 +1761,21 @@ class Reader:
             return self.returned(slot, stmt, pinned=pinned)
         if inherits and (whole or not layers.is_local(named, slot.old)):
             return self.taken_or_inherited(slot, stmt, pinned=pinned, whole=whole)
-        new = self.plain(slot.here, stmt, slot.old, slot.profile)
+        new = self.plain(slot.here, stmt, self.created_base(slot, stmt), slot.profile)
         return layers.make_local(named, new) if pinned and inherits else new
+
+    def created_base(self, slot: _Slot, stmt: Statement) -> Value:
+        """What a profile section the stored side lacks reads its left-out fields as."""
+        if (
+            self.scope.layer != "profile"
+            or not isinstance(slot.old, Absent)
+            or not _is_mapping(stmt)
+        ):
+            return slot.old
+        found = left_out_template(slot.here, self.scope, unparse(stmt), stored=False)
+        return (
+            slot.old if found is None else layers.without_layer_flags(slot.here, found)
+        )
 
     def same_secret(self, slot: _Slot, stmt: Statement) -> bool:
         """Whether the references *stmt* gives equal the secrets *slot* holds."""
@@ -1895,6 +1909,7 @@ class Reader:
             body,
             pinned=pinned,
             returning=returning,
+            was_local=back is not slot.old,
         )
         if isinstance(outcome, _Keep) and back is not slot.old:
             return back
@@ -1914,6 +1929,7 @@ class Reader:
         *,
         pinned: bool,
         returning: bool = False,
+        was_local: bool = False,
     ) -> _Outcome:
         local = layers.is_local(slot.named, slot.old)
         if (
@@ -1965,7 +1981,33 @@ class Reader:
                 "flag_contradicts",
                 {"why": FLAG_CONTRADICTS},
             )
-        return layers.make_local(slot.named, new)
+        out = layers.make_local(slot.named, new)
+        self.defaulted(slot, out, _stated_paths(stmt), was_local=local or was_local)
+        return out
+
+    def defaulted(
+        self, slot: _Slot, copy: Json, stated: frozenset[str], *, was_local: bool
+    ) -> None:
+        """Warn of each field a take-over moves from the profile to the Default."""
+        if (
+            was_local
+            or self.scope.layer != "edge"
+            or isinstance(self.ctx.profile, Absent)
+            or not layers.copies_default(slot.named)
+        ):
+            return
+        names = layers.defaulted_fields(
+            slot.here, slot.profile, copy, stated, self.scope
+        )
+        if names:
+            self.notes.append(
+                Note(
+                    slot.here.path,
+                    "default_replaces_profile",
+                    names,
+                    DEFAULT_REPLACES_PROFILE,
+                )
+            )
 
     def taken_or_inherited(
         self, slot: _Slot, stmt: Statement, *, pinned: bool, whole: bool
@@ -2692,7 +2734,13 @@ class Reader:
         }
         anchor = within.obj.field(group.anchor)
         local = layers.is_local(anchor, anchor.held_value(within.held))
-        if not local and all(equal for _, equal in read.values()):
+        taken = any(
+            layers.copies_default(slot.named)
+            and _is_mapping(_without_pin(slot.here.path, given[slot.named.wire])[1])
+            for slot in slots
+            if slot.named.wire in given
+        )
+        if not local and not taken and all(equal for _, equal in read.values()):
             return dict.fromkeys(given, _KEEP)
         if not local:
             held = next(s for s in slots if s.named is anchor)
@@ -2702,12 +2750,16 @@ class Reader:
         outcomes: dict[str, _Outcome] = {}
         for slot in slots:
             out = read.get(slot.named.wire, (_KEEP, True))[0]
+            copied: Json | None = None
             if slot.named.wire not in given and whole:
-                out = self.copied(replace(slot, old=ABSENT), group)
+                out = copied = self.copied(replace(slot, old=ABSENT), group)
             elif isinstance(out, _Keep) and not layers.is_local(slot.named, slot.old):
-                out = self.copied(slot, group)
+                out = copied = self.copied(slot, group)
             if self.same(within.place, slot, out):
                 out = _KEEP
+            elif copied is not None:
+                was_local = layers.is_local(slot.named, slot.old)
+                self.defaulted(slot, copied, frozenset(), was_local=was_local)
             outcomes[slot.named.wire] = out
         return outcomes
 
@@ -3437,10 +3489,34 @@ def _flag_off_alone(named: Field, stmt: Statement) -> bool:
     )
 
 
+def _stated_paths(stmt: Statement, prefix: str = "") -> frozenset[str]:
+    match stmt:
+        case Pin(value=inner):
+            return _stated_paths(inner, prefix)
+        case Choice(readings=readings):
+            return frozenset[str]().union(
+                *(_stated_paths(r, prefix) for _, r in readings)
+            )
+        case Fields(stated=held):
+            return frozenset(
+                path
+                for entry in held
+                if isinstance(entry, Stated)
+                for path in (
+                    f"{prefix}{entry.field.wire}",
+                    *_stated_paths(entry.value, f"{prefix}{entry.field.wire}."),
+                )
+            )
+        case Given(value=value) if is_dict(value):
+            return frozenset(f"{prefix}{key}" for key in value)
+        case _:
+            return frozenset()
+
+
 def _takes_over(named: Field, stmt: Statement) -> bool:
-    if layers.copies_default(named):
-        return _is_mapping(stmt)
     key = layers.flag_key(named)
+    if key is None and layers.copies_default(named):
+        return _is_mapping(stmt)
     return key is not None and _states_flag(named, stmt, key, true=True)
 
 

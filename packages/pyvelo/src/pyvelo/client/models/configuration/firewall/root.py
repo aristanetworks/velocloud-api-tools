@@ -108,7 +108,7 @@ class FirewallData(Layered[L]):
 
     security_features: Annotated[
         Inheritable[SecurityFeatureSettings],
-        Layering("inheritable", Presence(null_inherits=True)),
+        Layering("inheritable", Presence(null_inherits=True, profile_base=True)),
         Member("atp"),
         Default(
             factory=template_default(
@@ -119,19 +119,19 @@ class FirewallData(Layered[L]):
 
     etm: Annotated[
         Inheritable[EtmSettings],
-        Layering("inheritable", Presence(null_inherits=True)),
+        Layering("inheritable", Presence(null_inherits=True, profile_base=True)),
         Default(factory=template_default(EtmSettings, "firewall", "etm")),
     ] = Field(default=...)
 
     services: Annotated[
         Inheritable[FirewallServices],
-        Layering("inheritable", Presence(null_inherits=True)),
+        Layering("inheritable", Presence(null_inherits=True, profile_base=True)),
         Default(factory=template_default(FirewallServices, "firewall", "services")),
     ] = Field(default=...)
 
     network_protection_settings: Annotated[
         Inheritable[NetworkProtectionSettings],
-        Layering("inheritable", Presence(null_inherits=True)),
+        Layering("inheritable", Presence(null_inherits=True, profile_base=True)),
         Member("network_protection", anchor=True),
         Default(
             factory=template_default(
@@ -141,7 +141,7 @@ class FirewallData(Layered[L]):
     ] = Field(default=...)
     network_protection_settings_v6: Annotated[
         Inheritable[NetworkProtectionSettings],
-        Layering("inheritable", Presence(null_inherits=True)),
+        Layering("inheritable", Presence(null_inherits=True, profile_base=True)),
         Member("network_protection"),
         Default(
             factory=template_default(
@@ -152,7 +152,7 @@ class FirewallData(Layered[L]):
 
     stateful_firewall_settings: Annotated[
         Inheritable[StatefulFirewallSettings],
-        Layering("inheritable", Presence(null_inherits=True)),
+        Layering("inheritable", Presence(null_inherits=True, profile_base=True)),
         Member("stateful", anchor=True),
         Default(
             factory=template_default(
@@ -162,7 +162,7 @@ class FirewallData(Layered[L]):
     ] = Field(default=...)
     stateful_firewall_settings_v6: Annotated[
         Inheritable[StatefulFirewallSettings],
-        Layering("inheritable", Presence(null_inherits=True)),
+        Layering("inheritable", Presence(null_inherits=True, profile_base=True)),
         Member("stateful"),
         Default(
             factory=template_default(

@@ -225,11 +225,15 @@ def template_of(place: Place, scope: Scope, value: Value) -> dict[str, Json] | N
 
 
 def left_out_template(
-    place: Place, scope: Scope, value: Value
+    place: Place, scope: Scope, value: Value, *, stored: bool = True
 ) -> dict[str, Json] | None:
     """The values fields a document leaves out of the object at *place* read as."""
     found = template_of(place, scope, value)
-    return found if found is not None else layers.edge_copy_template(place, scope)
+    if found is not None:
+        return found
+    if scope.layer == "edge" or (scope.layer == "profile" and not stored):
+        return layers.section_template(place, scope)
+    return None
 
 
 def switch_path(place: Place, scope: Scope, value: Value) -> Path | None:

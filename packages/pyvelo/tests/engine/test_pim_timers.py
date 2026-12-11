@@ -42,7 +42,7 @@ def _network_doc(multicast: Json) -> Json:
 
 def _segment_held(value: Json) -> dict[str, Json]:
     segments = cast("dict[str, list[dict[str, dict[str, Json]]]]", value)["segments"]
-    return segments[0]["multicast"]
+    return segments[0].get("multicast", {})
 
 
 def _interface_held(value: Json) -> dict[str, Json]:

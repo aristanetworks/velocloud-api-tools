@@ -147,7 +147,8 @@ type LayerKind = Literal[
 class Presence:
     null_inherits: bool = False
     inherit_on_owned_omission: bool = False
-    copies_default: bool = False
+    profile_base: bool = False
+    """An edge copy of the section starts from the profile's value, not its Default."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,6 +157,8 @@ class Flag:
     inherit_as: Json | None = None
     absent_local: bool = False
     inherit_removes: bool = False
+    profile_base: bool = False
+    """An edge copy of the section starts from the profile's value, not its Default."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -204,6 +207,13 @@ type Encoding = Presence | Flag
 class Layering:
     kind: LayerKind
     encoding: Encoding | None = None
+
+    @property
+    def from_default(self) -> bool:
+        """Whether an edge copy is built from the Default, never the profile."""
+        return self.kind == "inheritable" and not (
+            self.encoding is not None and self.encoding.profile_base
+        )
 
 
 def declared_layer_kind(marker: object) -> Literal["flag"] | LayerKind | None:

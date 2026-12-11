@@ -1,5 +1,5 @@
 import functools
-from collections.abc import Hashable, Iterator, Mapping
+from collections.abc import Callable, Hashable, Iterator, Mapping
 from typing import Literal, NamedTuple, cast
 
 from pyvelo.engine.annotations import (
@@ -263,14 +263,14 @@ def _encoding(field: Field) -> Presence | Flag:
 
 def copies_default(field: Field) -> bool:
     """Whether an edge copy of *field* is built from its Default, never the profile."""
-    found = _encoding(field)
-    return isinstance(found, Presence) and found.copies_default
+    found = field.annotation(Layering)
+    return found is not None and found.from_default and isinstance(field.node, Object)
 
 
-def edge_copy_template(place: Place, scope: Scope) -> dict[str, Json] | None:
-    """The Default an edge copy at *place* reads its left-out fields from."""
+def section_template(place: Place, scope: Scope) -> dict[str, Json] | None:
+    """The Default a section at *place* reads its left-out fields from."""
     field = place.field
-    if scope.layer != "edge" or field is None or not copies_default(field):
+    if field is None or not copies_default(field):
         return None
     found = _display_default(field, scope)
     return copy_json(found) if is_dict(found) else None
@@ -710,18 +710,18 @@ def _lay_kept(
 def _with_kept(
     place: Place,
     edge: Value,
-    profile: Value,
+    base: Value,
     *,
     kept: list[Path] | None = None,
     by: Value = ABSENT,
 ) -> Value:
-    """The profile's copy with what the edge's flag keeps laid over it."""
-    out = copy_json(profile)
+    """*base*, a profile copy or Default, with what the edge's flag keeps over it."""
+    out = copy_json(base)
     chosen = variant(place, out) if is_dict(out) else None
     obj = None if chosen is None else chosen.node
     if not isinstance(obj, Object) or not is_dict(edge):
         return out
-    for path in kept_paths(obj, profile if isinstance(by, Absent) else by):
+    for path in kept_paths(obj, base if isinstance(by, Absent) else by):
         _lay_kept(place, out, edge, tuple(path.split(".")), kept)
     return out
 
@@ -745,7 +745,7 @@ def localize_base(place: Place, edge: Value, profile: Value, scope: Scope) -> Va
     if profile is None:
         return ABSENT
     if field is not None and copies_default(field):
-        profile = ABSENT
+        profile = _display_default(field, scope)
     if not isinstance(profile, Absent):
         return _with_kept(place, edge, strip_owned(place, profile, scope))
     default = ABSENT if field is None else _display_default(field, scope)
@@ -753,6 +753,45 @@ def localize_base(place: Place, edge: Value, profile: Value, scope: Scope) -> Va
         return strip_owned(place, default, scope)
     node = place.node
     return (with_defaults(node, {}, scope) or {}) if isinstance(node, Object) else {}
+
+
+def _leaf_changes(ran: Value, copy: Value, prefix: str) -> Iterator[str]:
+    if is_dict(ran) and is_dict(copy):
+        for key in sorted({*ran, *copy}):
+            yield from _leaf_changes(
+                ran.get(key, ABSENT), copy.get(key, ABSENT), f"{prefix}{key}."
+            )
+    elif not isinstance(ran, Absent) and not same_json(ran, copy):
+        yield prefix.removesuffix(".")
+
+
+def defaulted_fields(
+    place: Place, profile: Value, copy: Json, stated: frozenset[str], scope: Scope
+) -> tuple[str, ...]:
+    """Dotted fields an edge copy at *place* runs differently from its profile."""
+    field = place.field
+    ran = (
+        copy_json(profile)
+        if field is None
+        else runs_with(field, ABSENT, profile, scope)
+    )
+    if not is_dict(ran) or not is_dict(copy):
+        return ()
+    ran = strip_owned(place, ran, scope)
+    chosen = variant(place, copy)
+    obj = None if chosen is None else chosen.node
+    skipped = {*stated}
+    if isinstance(obj, Object):
+        skipped |= {f.wire for f in flag_fields(obj)}
+        skipped |= set(kept_paths(obj, profile))
+    if field is not None and (key := flag_key(field)) is not None:
+        skipped.add(key)
+
+    def unstated(dotted: str) -> bool:
+        parts = dotted.split(".")
+        return not any(".".join(parts[:n]) in skipped for n in range(1, len(parts) + 1))
+
+    return tuple(d for d in _leaf_changes(ran, copy, "") if unstated(d))
 
 
 def taken_over_row(place: Place, profile: Json, scope: Scope) -> Json:
@@ -801,7 +840,11 @@ def group_source(
 ) -> Json:
     """The value a member of *group* is made local with when the group becomes local."""
     field = cast("Field", place.field)
-    source = runs_with(field, edge, profile, scope)
+    source = (
+        _display_default(field, scope)
+        if copies_default(field)
+        else runs_with(field, edge, profile, scope)
+    )
     if source is None or isinstance(source, Absent):
         source = _display_default(field, scope)
     if source is None or isinstance(source, Absent):
@@ -928,23 +971,35 @@ def counterpart(
 
 def without_markers(here: Place, value: Json) -> Json:
     """*value* without the markers the reading sets, at any depth."""
+    return _without_flags(here, value, is_marker)
+
+
+def without_layer_flags(here: Place, value: Json) -> Json:
+    """*value* without markers or selectors, at any depth."""
+    return _without_flags(here, value, lambda _: True)
+
+
+def _without_flags(here: Place, value: Json, drops: Callable[[Field], bool]) -> Json:
     chosen = variant(here, value)
     node = None if chosen is None else chosen.node
     if chosen is None:
         return value
     if isinstance(node, List) and is_list(value):
         return [
-            without_markers(item_place(chosen, AtStep(i)), item)
+            _without_flags(item_place(chosen, AtStep(i)), item, drops)
             for i, item in enumerate(value)
         ]
     if isinstance(node, Map) and is_dict(value):
-        return {k: without_markers(entry_place(chosen, k), v) for k, v in value.items()}
+        return {
+            k: _without_flags(entry_place(chosen, k), v, drops)
+            for k, v in value.items()
+        }
     if not isinstance(node, Object) or not is_dict(value):
         return value
-    markers = {f.wire for f in flag_fields(node) if is_marker(f)}
-    kept = {k: v for k, v in value.items() if k not in markers}
+    flags = {f.wire for f in flag_fields(node) if drops(f)}
+    kept = {k: v for k, v in value.items() if k not in flags}
     for key, child in object_children(chosen, kept):
-        kept[key] = without_markers(child, kept[key])
+        kept[key] = _without_flags(child, kept[key], drops)
     return kept
 
 

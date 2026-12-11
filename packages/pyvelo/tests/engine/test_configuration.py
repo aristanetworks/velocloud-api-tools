@@ -142,7 +142,7 @@ def test_written_ntp_takeover_sends_the_explicit_false_from_the_original_plan() 
     }
     expected: Json = {
         **edge,
-        "ntp": {"override": True, "enabled": False, "servers": servers},
+        "ntp": {"override": True, "enabled": False, "servers": []},
         "ntpServer": NTP_SERVER_DEFAULT,
     }
     stored: dict[str, Json] = {module: edge}

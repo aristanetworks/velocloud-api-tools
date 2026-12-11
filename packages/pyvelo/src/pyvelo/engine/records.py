@@ -141,10 +141,18 @@ FILLED_FROM_PROFILE = (
     "drop what the Edge runs, such as its WAN overlay; state every field the edge "
     "needs when it overrides the item"
 )
+DEFAULT_REPLACES_PROFILE = (
+    "taking this section over starts it from its default, so these fields stop "
+    "running the profile's values; state them to keep them"
+)
 
 
 type ReadingNote = Literal[
-    "nothing_to_delete", "close_name", "not_idempotent", "filled_from_profile"
+    "nothing_to_delete",
+    "close_name",
+    "not_idempotent",
+    "filled_from_profile",
+    "default_replaces_profile",
 ]
 type NoteRule = ReadingNote | Literal["ref_row_disagrees", "likely_rename", "released"]
 

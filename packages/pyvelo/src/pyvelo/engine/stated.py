@@ -630,15 +630,18 @@ class _Walk:
                 path != place.path and _under(place.path, path)
                 for path in self.places | self.items | self.list_values | self.merged
             )
-            and self.covers_section(place, held)
+            and self.covers_section(
+                place, held, layers.section_template(place, self.scope) or ABSENT
+            )
         ):
             self.whole_sections.add(place.path)
 
-    def covers_section(self, place: Place, held: Json) -> bool:
-        """Whether the before accounts for each stored setting and list item."""
+    def covers_section(self, place: Place, held: Json, base: Value = ABSENT) -> bool:
+        """Whether the before, over the copy's *base*, accounts for each value."""
         field = place.field
         if (
-            place.path in self.places
+            held == base
+            or place.path in self.places
             or place.path in self.selectors
             or (
                 field is not None
@@ -657,7 +660,9 @@ class _Walk:
             )
         if isinstance(here.node, Object) and is_dict(held):
             return all(
-                self.covers_section(child, held[key])
+                self.covers_section(
+                    child, held[key], base.get(key, ABSENT) if is_dict(base) else ABSENT
+                )
                 for key, child in object_children(here, held)
             )
         if isinstance(here.node, List) and is_list(held):

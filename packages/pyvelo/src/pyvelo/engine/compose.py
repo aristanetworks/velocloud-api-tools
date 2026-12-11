@@ -561,6 +561,7 @@ class _Composer:
         if (
             not self.needs_profile
             or named is None
+            or layers.copies_default(named)
             or not layers.inherits_here(named, replace(self.scope, layer="edge"))
         ):
             return

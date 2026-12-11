@@ -1,5 +1,6 @@
 from typing import Annotated
 
+import pytest
 from pydantic import Field as ModelField
 from pyvelo.client.models.configuration import WanData
 from pyvelo.core import VcoModel
@@ -79,10 +80,18 @@ def test_masked_leaves_null_as_null() -> None:
     assert same_json(masked(root, value, UNSCOPED), value)
 
 
-def test_masked_shows_an_empty_secret_as_empty() -> None:
+@pytest.mark.parametrize("held", ["", []])
+def test_masked_shows_an_empty_secret_as_itself(held: Json) -> None:
     root, secret = _secret_holder()
-    value: dict[str, Json] = {secret.wire: ""}
+    value: dict[str, Json] = {secret.wire: held}
     assert same_json(masked(root, value, UNSCOPED), value)
+
+
+@pytest.mark.parametrize("held", [["x"], [""], ["", "y"]])
+def test_masked_hides_a_non_empty_secret_list(held: Json) -> None:
+    root, secret = _secret_holder()
+    out = masked(root, {secret.wire: held}, UNSCOPED)
+    assert same_json(out, {secret.wire: MASK})
 
 
 def test_masked_walks_into_list_items() -> None:

@@ -1,7 +1,7 @@
 from typing import Annotated, Any, cast
 
 import pytest
-from pydantic import Field
+from pydantic import MISSING, Field
 from pyvelo.client.models.configuration import (
     DeviceSettingsData,
     FirewallData,
@@ -27,6 +27,7 @@ from pyvelo.engine.annotations import (
     CopiedToEdge,
     Default,
     Equivalent,
+    Flag,
     LayerFlag,
     Layering,
     Member,
@@ -93,6 +94,18 @@ def test_the_qos_layering_is_as_declared() -> None:
 
 
 _PRESENT = Layering("inheritable", Presence(null_inherits=True))
+
+
+class _NeedsA(VcoModel):
+    a: int
+
+
+def _a_needed() -> _NeedsA:
+    return _NeedsA(a=1)
+
+
+class _Optional(VcoModel):
+    a: int = 0
 
 
 def _layered(**fields: object) -> type[Layered[Edge]]:
@@ -164,9 +177,10 @@ def _layered(**fields: object) -> type[Layered[Edge]]:
         (
             {
                 "x": Annotated[
-                    Inheritable[bool],
-                    Layering("inheritable", Presence(copies_default=True)),
-                    DisplayDefault(False),
+                    Inheritable[_NeedsA],
+                    Layering("inheritable", Presence()),
+                    NoDefault(),
+                    DisplayDefault(factory=_a_needed),
                 ]
             },
             r"_Declared\.x: an edge copy built from its Default declares no object",
@@ -174,10 +188,31 @@ def _layered(**fields: object) -> type[Layered[Edge]]:
         (
             {
                 "x": Annotated[
-                    Inheritable[bool],
-                    Layering("inheritable", Presence(copies_default=True)),
+                    Inheritable[_NeedsA],
+                    Layering("inheritable", Presence()),
                     Default({"a": 1}, ("edge", "composed")),
-                    DisplayDefault(False),
+                    DisplayDefault(factory=_a_needed),
+                ]
+            },
+            r"_Declared\.x: an edge copy built from its Default declares no object",
+        ),
+        (
+            {
+                "x": Annotated[
+                    Inheritable[_NeedsA],
+                    Layering("inheritable", Flag("override")),
+                    Default({"a": 1}, ("edge", "composed")),
+                    DisplayDefault(factory=_a_needed),
+                ]
+            },
+            r"_Declared\.x: an edge copy built from its Default declares no object",
+        ),
+        (
+            {
+                "x": Annotated[
+                    Inheritable[_Optional | MISSING],
+                    Layering("inheritable", Presence()),
+                    DisplayDefault(MISSING),
                 ]
             },
             r"_Declared\.x: an edge copy built from its Default declares no object",
@@ -466,3 +501,26 @@ def test_an_inherit_form_that_is_wrong_is_refused(
 ) -> None:
     with pytest.raises(SchemaError, match=message):
         _ = schema_of(cls).fields
+
+
+@pytest.mark.parametrize(
+    "x",
+    [
+        Annotated[
+            Inheritable[_Optional | MISSING],
+            Layering("inheritable", Presence()),
+            NoDefault(),
+            DisplayDefault(MISSING),
+        ],
+        Annotated[
+            Inheritable[_NeedsA],
+            Layering("inheritable", Flag("override", profile_base=True)),
+            DisplayDefault(factory=_a_needed),
+        ],
+    ],
+    ids=["no-default", "profile-base"],
+)
+def test_an_inheritable_object_without_a_profile_default_is_declared_so(
+    x: object,
+) -> None:
+    _ = schema_of(_layered(x=x)).groups

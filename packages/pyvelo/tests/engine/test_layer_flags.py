@@ -278,7 +278,7 @@ def test_an_edge_change_sets_the_marker(marker: str) -> None:
     assert held["override"] is True
 
 
-@pytest.mark.parametrize("marker", MARKERS)
+@pytest.mark.parametrize("marker", [m for m in MARKERS if m != "ntpServer"])
 def test_an_edge_document_restating_the_object_leaves_the_marker(marker: str) -> None:
     stored, keys, change, where = MARKERS[marker]
     held = _held(stored, where)
@@ -289,6 +289,17 @@ def test_an_edge_document_restating_the_object_leaves_the_marker(marker: str) ->
         stored, _nest(keys, same), Scope("edge", module), root=root
     )
     assert _flag_sets(edits) == []
+
+
+def test_restating_an_ntp_server_whose_group_inherits_takes_it_over() -> None:
+    stored, keys, _, where = MARKERS["ntpServer"]
+    edits, saved = _read_and_apply(stored, _nest(keys, {}))
+    assert [e.path for e in _flag_sets(edits)] == [
+        Path((FieldStep("ntpServer"), FieldStep("override")))
+    ]
+    held = _held(saved, where)
+    assert is_dict(held)
+    assert held["override"] is True
 
 
 @pytest.mark.parametrize("layer", ["edge", "profile"])
@@ -1359,13 +1370,20 @@ def test_a_partial_edit_taking_over_a_section_without_the_profile_is_refused(
     )
 
 
-def test_a_partial_edit_taking_over_a_new_section_without_the_profile_is_refused() -> (
-    None
-):
+def test_a_partial_take_over_without_the_profile_starts_from_its_default() -> None:
     doc: Json = {"zscaler": {"config_": {"cloud": "1"}}}
-    with pytest.raises(DocumentError) as raised:
-        read_document(DS, doc, {"lan": {}, "segments": []}, ctx=Context(EDGE_DS))
-    assert raised.value.rule == "profile_needed"
+    reading = read_document(DS, doc, {"lan": {}, "segments": []}, ctx=Context(EDGE_DS))
+    zscaler = reading.value["zscaler"] if is_dict(reading.value) else None
+    assert is_dict(zscaler)
+    assert zscaler["config"] == {
+        "override": True,
+        "enabled": False,
+        "vendor": "zscaler",
+        "cloud": "1",
+        "provider": {"ref": None, "logicalId": None},
+        "location": {"name": None},
+        "subLocations": [],
+    }
 
 
 def test_a_partial_edit_over_a_section_its_profile_lacks_starts_from_defaults() -> None:
