@@ -94,7 +94,8 @@ def _key_paths(place: Place, item: Path) -> frozenset[Path]:
     )
 
 
-def _identity_paths(place: Place, at: Place, item: Json) -> frozenset[Path]:
+def identity_paths(place: Place, at: Place, item: Json) -> frozenset[Path]:
+    """The paths of the key, alternate key and ID of *item* in the list *place*."""
     identity = cast("List", place.node).identity
     if not isinstance(identity, Keyed):
         return frozenset()
@@ -117,7 +118,7 @@ def _taken(
     place: Place, at: Place, item: Json, scope: Scope, profile: Value
 ) -> frozenset[Path]:
     """What an inheriting edge item takes from its profile copy, left out of export."""
-    return profile_taken(at, item, scope, by=profile) - _identity_paths(place, at, item)
+    return profile_taken(at, item, scope, by=profile) - identity_paths(place, at, item)
 
 
 def profile_taken(
@@ -132,7 +133,7 @@ def profile_taken(
         or chosen is None
         or not isinstance(chosen.node, Object)
         or not is_dict(value)
-        or not layers.inherits_item(chosen.node, value)
+        or not layers.item_flags_off(chosen.node, value)
     ):
         return frozenset()
     chooser = by if is_dict(by) else value

@@ -11,7 +11,7 @@ from pyvelo.client.models.configuration.device_settings.routed_interface import 
 )
 from pyvelo.core import VcoModel
 from pyvelo.engine import layers
-from pyvelo.engine.diff import Edit, Remove, Set, diff, place_at
+from pyvelo.engine.diff import Edit, Locator, Remove, Set, diff, place_at
 from pyvelo.engine.document import (
     Context,
     DocumentError,
@@ -34,6 +34,7 @@ from pyvelo.engine.schema import (
     Object,
     schema_of,
 )
+from pyvelo.engine.stated import stated
 from pyvelo.engine.text import key_text
 
 from .document_support import (
@@ -43,9 +44,11 @@ from .document_support import (
     RULES,
     built_rule,
     css_config,
+    follows_item_take_over,
     qos,
     rules_of,
     rules_place,
+    states_an_entry_a_take_over_resets,
 )
 from .laws import judged
 from .strategies import (
@@ -580,6 +583,9 @@ def edits_to_state(draw: st.DrawFn) -> tuple[str, Layer, Json, Json]:
     try:
         _ = target(root, doc, s, ctx=Context(scope))
     except DocumentError as error:
+        if states_an_entry_a_take_over_resets(root, error, s, Context(scope), doc):
+            event("an entry stated in a list an item take-over resets, refused")
+            reject()
         if not expected_refusal(root, error, s, t, scope):
             raise
         event(f"outside the domain, refused on reading: {error.rule}")
@@ -599,19 +605,32 @@ def test_c9_the_document_of_edits_reads_back_to_the_value_it_states(
     judged()
     read = target(root, doc, s, ctx=Context(scope))
     changes = diff(root, t, read, scope)
-    if changes and all(_holds_a_repair(root, scope, t, e) for e in changes):
-        event("the target holds a declared repair where it reads back otherwise")
-        return
-    if changes and all(_only_hidden_markers(root, scope, t, read, e) for e in changes):
-        event("only hidden markers differ (a document cannot state them)")
-        return
-    if changes and all(
-        _under_a_selector_neither_side_runs_local(root, scope, t, read, e)
-        for e in changes
-    ):
-        event("under an inheriting selector neither side runs local (dead copy)")
-        return
-    assert changes == ()
+    before, after = Locator(root, s, scope), Locator(root, read, scope)
+    said = stated(root, doc, s, scope)
+    excuses = {
+        "the target holds a declared repair where it reads back otherwise": (
+            lambda e: _holds_a_repair(root, scope, t, e)
+        ),
+        "only hidden markers differ (a document cannot state them)": (
+            lambda e: _only_hidden_markers(root, scope, t, read, e)
+        ),
+        "under an inheriting selector neither side runs local (dead copy)": (
+            lambda e: _under_a_selector_neither_side_runs_local(root, scope, t, read, e)
+        ),
+        "an inheriting item taken over moves its unstated fields to the Default": (
+            lambda e: follows_item_take_over(
+                e, before, after, Context(scope), said=said
+            )
+        ),
+    }
+    unexcused: list[Edit] = []
+    for change in changes:
+        why = next((w for w, excuses_it in excuses.items() if excuses_it(change)), None)
+        if why is None:
+            unexcused.append(change)
+        else:
+            event(why)
+    assert unexcused == []
 
 
 def _under_a_selector_neither_side_runs_local(

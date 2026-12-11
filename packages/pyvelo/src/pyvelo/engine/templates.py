@@ -7,11 +7,11 @@ from typing import Final, Literal, cast
 
 from pyvelo.engine import layers
 from pyvelo.engine.json import ABSENT, Absent, Json, Value, copy_json, is_dict
-from pyvelo.engine.normalize import is_owned
+from pyvelo.engine.normalize import default_of, is_owned
 from pyvelo.engine.owned import OwnedPattern, matches, parse_owned
 from pyvelo.engine.paths import FieldStep, Path
-from pyvelo.engine.places import Place, Scope, field_place
-from pyvelo.engine.schema import MODULE_ROOTS, Object, node_objects, schema_of
+from pyvelo.engine.places import Place, Scope, field_place, variant
+from pyvelo.engine.schema import MODULE_ROOTS, Field, Object, node_objects, schema_of
 
 PACKAGE: Final = "pyvelo.client.models.configuration"
 NONE_STATED: Final[frozenset[Path]] = frozenset()
@@ -234,6 +234,82 @@ def left_out_template(
     if scope.layer == "edge" or (scope.layer == "profile" and not stored):
         return layers.section_template(place, scope)
     return None
+
+
+def item_own_wires(place: Place, scope: Scope, by: Value) -> frozenset[str]:
+    """Fields of the item at *place* its profile never decides, keeps chosen by *by*."""
+    obj = place.node
+    if not isinstance(obj, Object):
+        return frozenset()
+    judged = {j.field.wire for j in layers.judged_fields(obj, by)}
+    flags = {f.wire for f in layers.flag_fields(obj)}
+    return frozenset(
+        f.wire
+        for f in obj.fields
+        if f.wire not in flags
+        and (f.wire not in judged or is_owned(field_place(place, f), scope))
+    )
+
+
+def item_copy_base(
+    place: Place, edge_item: Value, scope: Scope, *, by: Value = ABSENT
+) -> dict[str, Json]:
+    """An edge copy of an item: its Default, the own values *by* keeps, flags on."""
+    obj = cast("Object", place.node)
+    held = edge_item if is_dict(edge_item) else {}
+    template = template_of(place, scope, edge_item) or {}
+    flags = layers.flag_fields(obj)
+    out: dict[str, Json] = {}
+    for named in obj.fields:
+        found = named.held_value(template)
+        if isinstance(found, Absent):
+            found = default_of(named, scope)
+        if isinstance(found, Absent) and named.required:
+            found = named.held_value(held)
+        if named not in flags and not isinstance(found, Absent):
+            out[named.wire] = copy_json(found)
+    chooser = out if isinstance(by, Absent) else by
+    for wire in item_own_wires(place, scope, chooser):
+        named = cast("Field", obj.by_key(wire))
+        mine = named.held_value(held)
+        if not isinstance(mine, Absent):
+            out[named.wire] = copy_json(mine)
+    base = layers.with_kept(place, edge_item, out, by=chooser)
+    if is_dict(by):
+        switches = frozenset(layers.keep_switches(obj))
+        base = layers.with_switches(obj, cast("Json", base), by, switches)
+    return {**cast("dict[str, Json]", base), **{f.wire: True for f in flags}}
+
+
+def take_over_base(
+    place: Place,
+    edge_item: Value,
+    scope: Scope,
+    *,
+    given: Value,
+    stated: frozenset[str],
+) -> dict[str, Json]:
+    """A take-over's copy of *edge_item*: its Default, switched only as stated."""
+    obj = cast("Object", place.node)
+    base = item_copy_base(place, edge_item, scope)
+    by = layers.with_switches(obj, base, given if is_dict(given) else {}, stated)
+    return base if by == base else item_copy_base(place, edge_item, scope, by=by)
+
+
+def taken_over_row(place: Place, profile: Json, scope: Scope) -> Json:
+    """The edge's own copy of the profile item *profile* at *place*, flags on."""
+    chosen = variant(place, profile) if is_dict(profile) else None
+    obj = None if chosen is None else chosen.node
+    if chosen is None or not isinstance(obj, Object) or not is_dict(profile):
+        return copy_json(profile)
+    identity = {
+        f.wire: copy_json(value)
+        for f in obj.fields
+        if f.required
+        and isinstance(default_of(f, scope), Absent)
+        and not isinstance(value := f.held_value(profile), Absent)
+    }
+    return {**item_copy_base(chosen, ABSENT, scope), **identity}
 
 
 def switch_path(place: Place, scope: Scope, value: Value) -> Path | None:

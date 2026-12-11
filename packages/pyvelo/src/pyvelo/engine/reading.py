@@ -146,10 +146,13 @@ from pyvelo.engine.places import (
 from pyvelo.engine.places import variant as place_variant
 from pyvelo.engine.records import (
     DEFAULT_REPLACES_PROFILE,
-    FILLED_FROM_PROFILE,
     FLAG_CONTRADICTS,
     FLAG_OFF_BESIDE_VALUES,
     ID_FREED_AND_TAKEN,
+    ITEM_DROPS_EDGE_VALUES,
+    ITEM_MOVES_FIELDS,
+    ITEM_STARTS_FROM_DEFAULT,
+    ITEM_STATED_UNFIT,
     MARKER_STATED,
     NO_ITEMS,
     NOTHING_TO_INHERIT,
@@ -158,6 +161,7 @@ from pyvelo.engine.records import (
     PROFILE_NEEDED,
     PROFILE_NEEDED_TO_OVERRIDE,
     PROFILE_REFRESHES,
+    RESET_BY_TAKE_OVER,
     UNSTATED_WITHOUT_DEFAULT,
     Context,
     DocumentError,
@@ -203,7 +207,10 @@ from pyvelo.engine.templates import (
     family_changed,
     held_at,
     held_family,
+    item_own_wires,
     left_out_template,
+    take_over_base,
+    taken_over_row,
     templated,
 )
 from pyvelo.engine.text import KeyScalar, KeyValue, key_text
@@ -417,7 +424,7 @@ def step_text(step: Step) -> str:
 def list_result(old: Value, stored: list[Json], result: list[Json]) -> Json:
     if (
         is_list(old)
-        and len(result) == len(stored)
+        and len(result) == len(stored) == len(old)
         and all(a is b for a, b in zip(result, stored, strict=True))
     ):
         return old
@@ -926,6 +933,9 @@ class Reader:
     operation_lists: set[Path] = field(default_factory=set[Path])
     left: dict[Path, list[Json]] = field(default_factory=dict[Path, list[Json]])
     rebuilds: dict[Path, Json] = field(default_factory=dict[Path, Json])
+    reset_copies: dict[Path, tuple[Value, ...]] = field(
+        default_factory=dict[Path, tuple[Value, ...]]
+    )
     items: ItemNames = NO_ITEMS
     holders: list[tuple[dict[str, Json], "_Given"]] = field(
         default_factory=list[tuple[dict[str, Json], "_Given"]]
@@ -2094,12 +2104,169 @@ class Reader:
             return value
         return self.resolved(_Slot(here, item, ABSENT, ABSENT), value)
 
-    def item(self, here: Place, body: Statement, old: Json, profile: Value) -> Json:
+    def item(
+        self,
+        here: Place,
+        body: Statement,
+        old: Json,
+        profile: Value,
+        *,
+        within: Place | None = None,
+    ) -> Json:
         if not node_objects(here.node):
             if not _blank(body):
                 raise DocumentError(here.path, "directive")
             return old
-        return self.plain(here, body, old, profile)
+        chosen = place_variant(here, old)
+        if (
+            chosen is None
+            or not self.inheriting_item(here, old)
+            or not self.takes_item_over(chosen, body, old, profile, within)
+        ):
+            return self.plain(here, body, old, profile)
+        base = take_over_base(
+            chosen,
+            old,
+            self.scope,
+            given=_stated_json(body),
+            stated=_stated_paths(body),
+        )
+        return self.taking_over(
+            here,
+            (old, profile),
+            lambda: self.taken_item(here, body, base, profile, old=old),
+        )
+
+    def taking_over(
+        self, here: Place, copies: tuple[Value, ...], read: Callable[[], Json]
+    ) -> Json:
+        """*read*, with the copies of the item a take-over at *here* resets."""
+        before = dict(self.reset_copies)
+        self.reset_copies[here.path] = copies
+        try:
+            return read()
+        finally:
+            self.reset_copies = before
+
+    def reset_entries(self, path: Path) -> list[list[Json]]:
+        """The lists at *path* in the copies of the item a take-over above resets."""
+        for at, copies in self.reset_copies.items():
+            size = len(at.steps)
+            rest = path.steps[size:]
+            if path.steps[:size] != at.steps or not rest:
+                continue
+            if not all(isinstance(step, FieldStep) for step in rest):
+                continue
+            found: list[list[Json]] = []
+            for held in copies:
+                value = held
+                for step in cast("tuple[FieldStep, ...]", rest):
+                    value = value.get(step.wire, ABSENT) if is_dict(value) else ABSENT
+                if is_list(value):
+                    found.append(value)
+            return found
+        return []
+
+    def takes_item_over(
+        self,
+        chosen: Place,
+        body: Statement,
+        old: Json,
+        profile: Value,
+        within: Place | None,
+    ) -> bool:
+        """Whether *body* states a field the profile decides on the inheriting *old*."""
+        obj = cast("Object", chosen.node)
+        given = _stated_json(body)
+        flags = {f.wire for f in layers.flag_fields(obj)}
+        held = [given.get(wire) for wire in flags] if is_dict(given) else []
+        if any(isinstance(value, bool) for value in held):
+            return any(value is True for value in held)
+        by = layers.with_switches(
+            obj,
+            profile if is_dict(profile) else old,
+            given if is_dict(given) else {},
+            _stated_paths(body),
+        )
+        depth = len(chosen.path.steps)
+        identity = (
+            frozenset()
+            if within is None
+            else export.identity_paths(within, chosen, old)
+        )
+        exempt = (
+            flags
+            | item_own_wires(chosen, self.scope, by)
+            | {
+                f.wire
+                for f in obj.fields
+                if f.required and isinstance(default_of(f, self.scope), Absent)
+            }
+            | {
+                ".".join(cast("FieldStep", s).wire for s in p.steps[depth:])
+                for p in identity
+            }
+        )
+        return any(
+            path.split(".")[0] not in exempt
+            and path not in exempt
+            and layers.profile_decides(obj, path, by)
+            for path in _stated_leaves(body)
+        )
+
+    def inheriting_item(self, here: Place, item: Value) -> bool:
+        """Whether *item* is an edge list item that runs its profile counterpart."""
+        chosen = place_variant(here, item) if is_dict(item) else None
+        obj = None if chosen is None else chosen.node
+        if (
+            self.scope.layer != "edge"
+            or here.field is not None
+            or not isinstance(obj, Object)
+            or not is_dict(item)
+        ):
+            return False
+        return layers.item_flags_off(obj, item)
+
+    def taken_item(
+        self,
+        here: Place,
+        body: Statement,
+        base: Json,
+        profile: Value,
+        *,
+        old: Value = ABSENT,
+    ) -> Json:
+        """An edge item taken over: *body* read over its copy *base*."""
+        value = self.plain(here, body, base, profile)
+        self.defaulted_item(here, body, value, profile, old)
+        return value
+
+    def defaulted_item(
+        self, here: Place, body: Statement, value: Json, profile: Value, old: Value
+    ) -> None:
+        chosen = place_variant(here, value) if is_dict(value) else None
+        if self.scope.layer != "edge" or chosen is None:
+            return
+        stated = _stated_ends(body)
+        moved: tuple[str, ...] = ()
+        if is_dict(profile):
+            own = stated | item_own_wires(chosen, self.scope, value)
+            moved = layers.defaulted_fields(chosen, profile, value, own, self.scope)
+        by = profile if is_dict(profile) else old
+        obj = cast("Object", chosen.node)
+        dropped = layers.dropped_kept(obj, old, value, by, stated)
+        groups: list[str] = []
+        if moved:
+            groups.append(ITEM_MOVES_FIELDS.format(fields=", ".join(moved)))
+        unfit = layers.stated_unfit(obj, value, stated)
+        if dropped:
+            groups.append(_switch_text(ITEM_DROPS_EDGE_VALUES, dropped, value))
+        if unfit:
+            groups.append(_switch_text(ITEM_STATED_UNFIT, unfit, value))
+        if groups:
+            why = ITEM_STARTS_FROM_DEFAULT.format(groups=", and ".join(groups))
+            names = (*moved, *(path for _, path in (*dropped, *unfit)))
+            self.notes.append(Note(here.path, "default_replaces_profile", names, why))
 
     def built(
         self,
@@ -2112,9 +2279,11 @@ class Reader:
     ) -> Json:
         if not _is_mapping(given):
             return self.scalar(here, unparse(given), None)
-        taken = self.taken_over(here, given, profile, text)
-        if taken is not None:
-            return taken
+        if self.takes_profile_item(here, profile):
+            base = taken_over_row(here, cast("Json", profile), self.scope)
+            return self.taking_over(
+                here, (profile,), lambda: self.taken_item(here, given, base, profile)
+            )
         self.building += whole
         try:
             value = self.plain(here, given, ABSENT, profile)
@@ -2146,10 +2315,8 @@ class Reader:
             filled |= _own_markers(chosen.node, stored)
         return sections_with_baseline_markers(chosen, filled, self.scope, stored)
 
-    def taken_over(
-        self, here: Place, given: Statement, profile: Value, text: str
-    ) -> Json | None:
-        """A new edge item overriding its profile counterpart, read over its copy."""
+    def takes_profile_item(self, here: Place, profile: Value) -> bool:
+        """Whether a new edge item names a profile item it takes over."""
         chosen = place_variant(here, profile) if is_dict(profile) else None
         if (
             self.scope.layer != "edge"
@@ -2157,17 +2324,8 @@ class Reader:
             or not isinstance(chosen.node, Object)
             or here.path in self.rebuilds
         ):
-            return None
-        flags = [f for f in layers.flag_fields(chosen.node) if not layers.is_marker(f)]
-        if not flags or not is_dict(profile):
-            return None
-        base = {**copy_json(profile), **{f.wire: True for f in flags}}
-        value = self.item(here, given, base, profile)
-        names = (text,) if text else ()
-        self.notes.append(
-            Note(here.path, "filled_from_profile", names, FILLED_FROM_PROFILE)
-        )
-        return value
+            return False
+        return bool(layers.flag_fields(chosen.node))
 
     def with_baselines(
         self, place: Place, obj: Object, value: dict[str, Json]
@@ -2403,7 +2561,7 @@ class Reader:
                 result.append(_with_held_unknown(at, stored[was], replaced))
                 self.refuse_fixed(here, at, stored[was], result[-1])
             else:
-                result.append(self.item(at, item, stored[was], prof))
+                result.append(self.item(at, item, stored[was], prof, within=here))
                 self.refuse_fixed(here, at, stored[was], result[-1])
         result.extend(self.left_out_items(here, stored, set(paired.values())))
         return list_result(old, stored, result)
@@ -2502,7 +2660,7 @@ class Reader:
 
         known = not isinstance(self.ctx.profile, Absent)
         return membership.written_together(
-            place, obj, held, result, says, self.scope, known=known
+            place, obj, held, result, says, self.scope, known=known, notes=self.notes
         )
 
     def refuse_incomplete(self, at: Place, given: Json, stored: Value) -> None:
@@ -2780,6 +2938,7 @@ class _Items:
     keys: dict[str, Path] = field(default_factory=dict[str, Path])
     added: list[int] = field(default_factory=list[int])
     left: set[int] = field(default_factory=set[int])
+    taken: set[int] = field(default_factory=set[int])
     built: ListKeys | None = None
     shown: CloseNames | None = None
     fresh_values: list[Json] = field(default_factory=list[Json])
@@ -2884,7 +3043,13 @@ class _Items:
             self.existing(found.positions[0], statement, unstable=unstable, kept=kept)
         elif self.find(self.added_values(), selector).positions:
             raise DocumentError(where, "duplicate")
-        elif not self.take_over(statement):
+        else:
+            self.unheld(where, statement)
+
+    def unheld(self, where: Path, statement: ItemStatement) -> None:
+        """Read a statement that names no item the list holds."""
+        self.refuse_reset(where, statement)
+        if not self.take_over(statement) and not self.deletes_a_reset_entry(statement):
             self.missing(where, statement)
 
     def paired(self, where: Path, statement: ItemStatement) -> Selection:
@@ -2931,6 +3096,7 @@ class _Items:
             merged = replace(statement, op="merge")
             self.existing(held[0], merged, unstable=False)
             return
+        self.refuse_reset(where, statement)
         self.reader.note(where, "not_idempotent")
         self.add(where, statement, _body(statement), statement.selector.text)
 
@@ -3017,6 +3183,34 @@ class _Items:
             given = Given(where, cast("KeyScalar", selector.key))
         self.add(where, statement, given, selector.text)
 
+    def refuse_reset(self, where: Path, statement: ItemStatement) -> None:
+        """Refuse an entry statement in a list whose take-over drops held entries."""
+        found = self.reader.reset_entries(self.here.path)
+        named = statement.selector if statement.op == "delete" else None
+        if any(
+            self.dropped(item)
+            and (named is None or not self.find([item], named).positions)
+            for items in found
+            for item in items
+        ):
+            data: dict[str, Json] = {
+                "entry": statement.selector.text,
+                "why": RESET_BY_TAKE_OVER,
+            }
+            raise DocumentError(where, "reset_by_take_over", data)
+
+    def deletes_a_reset_entry(self, statement: ItemStatement) -> bool:
+        """Whether a delete names an entry the take-over already resets away."""
+        return statement.op == "delete" and any(
+            self.find([item], statement.selector).positions
+            for items in self.reader.reset_entries(self.here.path)
+            for item in items
+        )
+
+    def dropped(self, item: Json) -> bool:
+        key = key_of(self.here, item, self.scope)
+        return key is None or not self.index.holding(self.stored, key)
+
     def take_over(self, statement: ItemStatement) -> bool:
         """Take over the profile's item a merge names that the edge does not hold."""
         row = self.profile_row(statement)
@@ -3031,7 +3225,8 @@ class _Items:
             or not layers.flag_fields(chosen.node)
         ):
             return False
-        self.stored = [*self.stored, layers.taken_over_row(at, row, self.scope)]
+        self.stored = [*self.stored, taken_over_row(at, row, self.scope)]
+        self.taken.add(len(self.stored) - 1)
         self.built = None
         self.shown = None
         self.existing(len(self.stored) - 1, statement, unstable=False)
@@ -3234,7 +3429,16 @@ class _Items:
         else:
             if self.reader.completes(at.path):
                 self.reader.as_stored.update(_key_leaves(self.here, at.path))
-            value = self.reader.item(at, _body(entry.statement), item, prof)
+            body = _body(entry.statement)
+            if entry.slot in self.taken:
+                value = self.reader.taking_over(
+                    at,
+                    (prof,),
+                    lambda: self.reader.item(at, body, item, prof, within=self.here),
+                )
+                self.reader.defaulted_item(at, body, value, prof, item)
+            else:
+                value = self.reader.item(at, body, item, prof, within=self.here)
         self.reader.refuse_fixed(self.here, at, item, value)
         renamed = key_of(self.here, value, self.scope)
         was = key_of(self.here, item, self.scope)
@@ -3511,6 +3715,89 @@ def _stated_paths(stmt: Statement, prefix: str = "") -> frozenset[str]:
             return frozenset(f"{prefix}{key}" for key in value)
         case _:
             return frozenset()
+
+
+def _stated_leaves(stmt: Statement, prefix: str = "") -> frozenset[str]:
+    """The dotted fields *stmt* gives a value, below any blank mapping it states."""
+    match stmt:
+        case Pin(value=inner):
+            return _stated_leaves(inner, prefix)
+        case Choice(readings=readings):
+            return frozenset[str]().union(
+                *(_stated_leaves(r, prefix) for _, r in readings)
+            )
+        case Fields(stated=held):
+            return frozenset[str]().union(
+                *(
+                    _stated_leaves(entry.value, f"{prefix}{entry.field.wire}.")
+                    for entry in held
+                    if isinstance(entry, Stated)
+                )
+            )
+        case Given(value=value) if is_dict(value):
+            return frozenset(f"{prefix}{key}" for key in value)
+        case _:
+            return frozenset({prefix.removesuffix(".")}) if prefix else frozenset()
+
+
+def _switch_text(text: str, found: tuple[tuple[str, str], ...], copy: Json) -> str:
+    switches = tuple(dict.fromkeys(at for at, _ in found))
+    return text.format(
+        values=", ".join(path for _, path in found),
+        fits=", ".join(
+            f"{at} {_shown(layers.wire_value(copy, at))}" for at in switches
+        ),
+        switches=", ".join(switches),
+    )
+
+
+def _shown(value: Value) -> str:
+    if isinstance(value, Absent):
+        return "null"
+    return value if isinstance(value, str) else json.dumps(value)
+
+
+def _stated_ends(stmt: Statement, prefix: str = "") -> frozenset[str]:
+    """The stated leaves of *stmt*, with a whole object stated exactly as one end."""
+    match stmt:
+        case Pin(value=inner):
+            return _stated_ends(inner, prefix)
+        case Choice(readings=readings):
+            return frozenset[str]().union(
+                *(_stated_ends(r, prefix) for _, r in readings)
+            )
+        case Fields(exact=True) if prefix:
+            return frozenset({prefix.removesuffix(".")})
+        case Fields(stated=held):
+            return frozenset[str]().union(
+                *(
+                    _stated_ends(entry.value, f"{prefix}{entry.field.wire}.")
+                    for entry in held
+                    if isinstance(entry, Stated)
+                )
+            )
+        case _:
+            return _stated_leaves(stmt, prefix)
+
+
+def _stated_json(stmt: Statement) -> Value:
+    """The values *stmt* gives, as a JSON tree of its stated fields."""
+    match stmt:
+        case Pin(value=inner):
+            return _stated_json(inner)
+        case Choice(readings=readings):
+            return _stated_json(readings[0][1])
+        case Fields(stated=held):
+            return {
+                entry.field.wire: found
+                for entry in held
+                if isinstance(entry, Stated)
+                and not isinstance(found := _stated_json(entry.value), Absent)
+            }
+        case Given(value=value):
+            return value
+        case _:
+            return ABSENT
 
 
 def _takes_over(named: Field, stmt: Statement) -> bool:

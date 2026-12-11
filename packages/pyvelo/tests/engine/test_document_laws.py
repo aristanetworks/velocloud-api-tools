@@ -85,7 +85,7 @@ from pyvelo.engine.text import key_text
 from pyvelo.engine.validate import off_switches
 from ui_bases import ui_segment_entry
 
-from .document_support import PROFILE_QOS, QOS
+from .document_support import PROFILE_QOS, QOS, follows_item_take_over
 from .generate import Gen
 from .laws import judged
 from .strategies import (
@@ -550,6 +550,14 @@ def test_c2_every_edit_is_held_by_what_the_document_states(case: Case) -> None:
     if len(remaining) < len(left):
         event("a declared transition between edge settings and the profile")
     left = remaining
+    remaining = [
+        e
+        for e in left
+        if not follows_item_take_over(e, before, after, ctx, said=found, held=found)
+    ]
+    if len(remaining) < len(left):
+        event("an inheriting item taken over from its Default")
+    left = remaining
     routes = [e for e in left if _adds_a_v6_route_with_its_netmask(e)]
     if routes:
         event("an IPv6 static route added with its netmask (a pinned defect)")
@@ -725,7 +733,16 @@ def test_c4_stating_the_held_value_is_no_edit(case: PlaceCase) -> None:
     doc = nest(document_path(root, s, path, ctx.scope), held)
     reading = read_document(root, doc, s, ctx=ctx)
     judged()
-    assert plan_edits(root, s, reading, ctx.scope) == ()
+    edits = plan_edits(root, s, reading, ctx.scope)
+    before = Locator(root, s, ctx.scope)
+    after = Locator(root, reading.value, ctx.scope)
+    said = stated(root, doc, s, ctx.scope)
+    left = [
+        e for e in edits if not follows_item_take_over(e, before, after, ctx, said=said)
+    ]
+    if len(left) < len(edits):
+        event("a profile-decided field of an inheriting item takes it over")
+    assert left == []
 
 
 @PROPERTY_SETTINGS
@@ -818,8 +835,10 @@ def test_a_rule_whose_name_is_another_rules_id_is_named_by_its_position() -> Non
     assert plan_edits(QOS, s, reading, PROFILE_QOS) == ()
 
 
-def _complete_of(root: Object, s: Json, scope: Scope) -> dict[str, Json]:
-    exported = named(root, s, scope)
+def _complete_of(
+    root: Object, s: Json, scope: Scope, profile: Value = ABSENT
+) -> dict[str, Json]:
+    exported = named(root, s, scope, profile=profile)
     assert is_dict(exported)
     return exported
 
@@ -831,7 +850,7 @@ def test_c10_the_export_plans_nothing(
 ) -> None:
     root, ctx, s = case
     ctx = replace(ctx, names=LAW_NAMES)
-    exported = named(root, s, ctx.scope, names=export_names)
+    exported = named(root, s, ctx.scope, names=export_names, profile=ctx.profile)
     if '"application_id": "' in json.dumps(exported):
         event("an application exported by name")
     reading = read_document(root, exported, s, ctx=ctx)
@@ -958,7 +977,7 @@ def test_c12_the_export_states_no_place_at_the_value_it_falls_back_to(
     case: OneCase,
 ) -> None:
     root, ctx, s = case
-    document = named(root, s, ctx.scope)
+    document = named(root, s, ctx.scope, profile=ctx.profile)
     places = [
         (left[5], fell)
         for left, _ in _stated_fields(root_place(root), document, ctx.scope)
@@ -997,7 +1016,7 @@ def test_c14_a_complete_document_is_refused_where_a_left_out_field_has_no_fallba
     case: OneCase, rng: random.Random
 ) -> None:
     root, ctx, s = case
-    document = _complete_of(root, s, ctx.scope)
+    document = _complete_of(root, s, ctx.scope, ctx.profile)
     candidates = [
         left
         for left, whole in _stated_fields(root_place(root), document, ctx.scope)

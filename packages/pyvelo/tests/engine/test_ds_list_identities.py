@@ -11,7 +11,7 @@ from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import refusals
 from pyvelo.engine.json import Json
 from pyvelo.engine.paths import AtStep
-from pyvelo.engine.places import Scope
+from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.schema import (
     ByValue,
     Identity,
@@ -200,14 +200,17 @@ def _filters_doc(filters: Json) -> Json:
     return {"routedInterfaces": {"GE3": {"ospf": learning}}}
 
 
-def _with_filters(*filters: Json) -> Raw:
-    stored = _ds(_seg(0))
+def _with_filters(*filters: Json, layer: Layer = "profile") -> Raw:
+    stored = _ds(_seg(0, layer), layer=layer)
     ospf: Json = {
         "enabled": True,
         "area": [0],
         "inboundRouteLearning": {"defaultAction": "LEARN", "filters": list(filters)},
     }
-    stored["routedInterfaces"] = [{"name": "GE3", "segmentId": -1, "ospf": ospf}]
+    row: dict[str, Json] = {"name": "GE3", "segmentId": -1, "ospf": ospf}
+    if layer == "edge":
+        row["override"] = True
+    stored["routedInterfaces"] = [row]
     return stored
 
 
@@ -242,6 +245,13 @@ def test_an_edit_of_one_positional_item_by_its_place_reads() -> None:
 
 
 _LAYERS: Final = (_PROFILE, Scope("edge", "deviceSettings"))
+
+
+def _layer_filters(scope: Scope, *filters: Json) -> Raw:
+    assert scope.layer is not None
+    return _with_filters(*filters, layer=scope.layer)
+
+
 _IGNORE: Final[Json] = {"cidrIp": "10.0.2.0", "cidrPrefix": "24", "action": "IGNORE"}
 
 
@@ -264,7 +274,7 @@ def _edits(stored: Raw, doc: Json, scope: Scope) -> tuple[Edit, ...]:
 def test_repeating_a_stored_item_that_lacks_a_required_field_is_a_warning(
     scope: Scope,
 ) -> None:
-    stored = _with_filters(_ADVERTISE, _BARE)
+    stored = _layer_filters(scope, _ADVERTISE, _BARE)
     doc = _filters_doc([_ADVERTISE, _BARE])
     assert _edits(stored, doc, scope) == ()
     assert "item_incomplete" in _warned(stored, doc, scope)
@@ -274,7 +284,7 @@ def test_repeating_a_stored_item_that_lacks_a_required_field_is_a_warning(
 def test_appending_beside_a_stored_incomplete_item_adds_one_item(
     scope: Scope,
 ) -> None:
-    stored = _with_filters(_ADVERTISE, _BARE)
+    stored = _layer_filters(scope, _ADVERTISE, _BARE)
     doc = _filters_doc([_ADVERTISE, _BARE, _IGNORE])
     (added,) = [e for e in _edits(stored, doc, scope) if isinstance(e, Add)]
     assert added.item == _IGNORE
@@ -285,7 +295,7 @@ def test_appending_beside_a_stored_incomplete_item_adds_one_item(
 def test_a_named_export_of_a_stored_incomplete_item_reads_back_unchanged(
     scope: Scope,
 ) -> None:
-    stored = _with_filters(_ADVERTISE, _BARE)
+    stored = _layer_filters(scope, _ADVERTISE, _BARE)
     assert _edits(stored, named(DS, stored, scope), scope) == ()
 
 

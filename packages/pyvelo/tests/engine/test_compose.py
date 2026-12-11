@@ -57,8 +57,10 @@ from .document_support import (
     QOS,
     RULES,
     firewall_default,
+    follows_item_take_over,
     qos,
     rules_of,
+    states_an_entry_a_take_over_resets,
 )
 from .laws import judged
 from .strategies import (
@@ -724,6 +726,9 @@ def _read(root: Object, doc: Json, s: Json, t: Json, ctx: Context) -> Json:
     try:
         return target(root, doc, s, ctx=ctx)
     except DocumentError as error:
+        if states_an_entry_a_take_over_resets(root, error, s, ctx, doc):
+            event("an entry stated in a list an item take-over resets, refused")
+            return reject()
         if error.rule != "names" and not expected_refusal(root, error, s, t, ctx.scope):
             raise
         event(f"document refused: {error.rule}")
@@ -1552,6 +1557,14 @@ def test_c8d_nothing_else_changes(case: Pair) -> None:
     ]
     if len(remaining) < len(left):
         event("a declared transition between edge settings and the profile")
+    left = remaining
+    remaining = [
+        e
+        for e in left
+        if not follows_item_take_over(e, before, after, ctx, said=held, held=held)
+    ]
+    if len(remaining) < len(left):
+        event("an inheriting item taken over from its Default")
     left = remaining
     assert left == []
 

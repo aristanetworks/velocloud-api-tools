@@ -4,7 +4,6 @@ from typing import Any, Final, Literal, cast
 import pytest
 import ui_bases
 from pyvelo.client.models.configuration import DeviceSettingsData
-from pyvelo.engine import layers
 from pyvelo.engine.configuration import Unit, plan_configuration
 from pyvelo.engine.diff import Set, apply, diff
 from pyvelo.engine.document import (
@@ -23,6 +22,7 @@ from pyvelo.engine.records import PROFILE_NEEDED_TO_OVERRIDE
 from pyvelo.engine.repairs import repair_document, stored_repairs
 from pyvelo.engine.schema import Object, schema_of
 from pyvelo.engine.stated import stated
+from pyvelo.engine.templates import taken_over_row
 
 from .strategies import takes_over_without_a_profile
 
@@ -109,6 +109,30 @@ def _own(name: str, *vlans: int, **held: Json) -> dict[str, Json]:
     return {**_port(name, *vlans, **held), "override": True}
 
 
+DEFAULT_L2: Final[Json] = {
+    "autonegotiation": True,
+    "speed": "100M",
+    "duplex": "FULL",
+    "MTU": 1500,
+    "losDetection": False,
+    "probeInterval": "3",
+    "lldp": {"enabled": False},
+}
+
+
+def _taken(name: str, *vlans: int, **held: Json) -> dict[str, Json]:
+    return _own(
+        name,
+        *vlans,
+        **{
+            "l2": DEFAULT_L2,
+            "space": "Corporate Network",
+            "untaggedVlan": "drop",
+            **held,
+        },
+    )
+
+
 def test_a_port_moved_to_another_vlan_moves_in_the_vlans_lists() -> None:
     stored = _edge(ports=[_own("GE1", 1)])
     saved = _saved(stored, {"lan": {"interfaces": {"GE1": {"vlanIds": [2]}}}})
@@ -118,7 +142,7 @@ def test_a_port_moved_to_another_vlan_moves_in_the_vlans_lists() -> None:
 
 def test_a_profile_port_taken_over_into_another_vlan_moves_in_the_vlans_lists() -> None:
     saved = _saved(_edge(), {"lan": {"interfaces": [_port("GE2", 2)]}})
-    assert _ports(saved) == [_own("GE2", 2)]
+    assert _ports(saved) == [_taken("GE2", 2)]
     assert _members(saved) == {1: ["GE1"], 2: ["GE2"]}
 
 
@@ -132,7 +156,7 @@ def _vlans(**lists: list[str]) -> Any:
 
 def test_a_vlans_list_moving_a_profile_port_takes_the_port_over() -> None:
     saved = _saved(_edge(), _vlans(Corporate=["GE2"], Guest=["GE1"]))
-    assert _ports(saved) == [_own("GE1", 2)]
+    assert _ports(saved) == [_taken("GE1", 2)]
     assert _members(saved) == {1: ["GE2"], 2: ["GE1"]}
 
 
@@ -378,7 +402,7 @@ def test_a_disabled_port_is_on_no_vlan_list() -> None:
     saved = _saved(
         stored, {"lan": {"interfaces": [_port("GE2", 2, disabled=True)]}}, profile
     )
-    assert _ports(saved) == [_own("GE2", 2, disabled=True)]
+    assert _ports(saved) == [_taken("GE2", 2, disabled=True)]
     assert _members(saved) == {1: ["GE1"], 2: []}
     assert _disagreeing(saved, profile) == []
 
@@ -492,15 +516,39 @@ def test_c2_a_non_empty_port_list_written_absent_is_not_held() -> None:
     assert stated(DS, doc, stored, EDGE).unheld([edit]) == [edit]
 
 
-def test_a_taken_over_port_is_the_profile_row_with_its_flag_on() -> None:
+def test_a_taken_over_port_is_its_default_with_its_name_and_flag_on() -> None:
     lan = field_place(root_place(DS), DS.by_wire_or_key["lan"])
     ports = field_place(lan, cast("Object", lan.node).by_wire_or_key["interfaces"])
     at = item_place(ports, ItemStep("GE2"))
-    assert layers.taken_over_row(at, _port("GE2", 1), EDGE) == _own("GE2", 1)
+    assert taken_over_row(at, _port("GE2", 1), EDGE) == _taken("GE2")
 
 
 def test_a_profile_port_addressed_by_name_is_taken_over() -> None:
     saved = _saved(_edge(), {"lan": {"interfaces": {"GE1": {"vlanIds": [2]}}}})
     by_vlans = _saved(_edge(), _vlans(Corporate=["GE2"], Guest=["GE1"]))
-    assert _ports(saved) == [_own("GE1", 2)] == _ports(by_vlans)
+    assert _ports(saved) == [_taken("GE1", 2)] == _ports(by_vlans)
     assert _members(saved) == {1: ["GE2"], 2: ["GE1"]}
+
+
+def test_a_whole_list_taking_a_profile_port_over_starts_from_its_default() -> None:
+    profile = _profile()
+    profile["lan"]["interfaces"][1]["cwp"] = True
+    doc: Json = {"lan": {"interfaces": [{"name": "GE2", "vlanIds": [2]}]}}
+    reading = read_document(DS, doc, _edge(), ctx=Context(EDGE, profile=profile))
+    (note,) = [n for n in reading.notes if n.rule == "default_replaces_profile"]
+    assert "cwp" in note.names
+    assert _ports(_saved(_edge(), doc, profile)) == [_taken("GE2", 2)]
+
+
+def test_a_vlans_list_taking_a_profile_port_over_warns_of_its_defaulted_fields() -> (
+    None
+):
+    profile = _profile()
+    (ge1,) = [p for p in profile["lan"]["interfaces"] if p["name"] == "GE1"]
+    ge1["cwp"] = True
+    doc = _vlans(Corporate=["GE2"], Guest=["GE1"])
+    reading = read_document(DS, doc, _edge(), ctx=Context(EDGE, profile=profile))
+    (note,) = [n for n in reading.notes if n.rule == "default_replaces_profile"]
+    assert "cwp" in note.names
+    assert "vlanIds" not in note.names
+    assert _ports(_saved(_edge(), doc, profile)) == [_taken("GE1", 2)]

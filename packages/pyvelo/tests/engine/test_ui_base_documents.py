@@ -313,6 +313,7 @@ def _with_area(area: Json) -> Json:
     for row in held["routedInterfaces"]:
         if row["name"] == "GE3":
             row["ospf"] = {**row["ospf"], "enabled": True, "area": area}
+            row["override"] = True
     return held
 
 

@@ -4,14 +4,64 @@ from typing import cast
 import ui_bases
 from pyvelo.client.models.configuration import FirewallData, QosData
 from pyvelo.client.models.configuration.profile_segments import module_template_value
+from pyvelo.engine import layers
 from pyvelo.engine.annotations import Dead
-from pyvelo.engine.document import Context, nest, read_document, target
-from pyvelo.engine.json import Absent, Json, copy_json, is_dict
-from pyvelo.engine.pairing import item_step
-from pyvelo.engine.paths import AtStep, FieldStep, Path
-from pyvelo.engine.places import Place, Scope, field_place, item_place, root_place
-from pyvelo.engine.schema import Object, schema_of
-from pyvelo.engine.templates import template_for
+from pyvelo.engine.diff import (
+    Add,
+    Edit,
+    Locator,
+    Move,
+    Remove,
+    Replace,
+    Set,
+)
+from pyvelo.engine.document import (
+    Context,
+    DocumentError,
+    nest,
+    read_document,
+    target,
+)
+from pyvelo.engine.export import identity_paths
+from pyvelo.engine.grammar import parse, wire_json
+from pyvelo.engine.json import (
+    ABSENT,
+    Absent,
+    Json,
+    Value,
+    copy_json,
+    is_dict,
+    same_json,
+)
+from pyvelo.engine.normalize import default_of
+from pyvelo.engine.pairing import holding, item_step, key_of, selection
+from pyvelo.engine.parsed import (
+    Choice,
+    Exact,
+    Fields,
+    Items,
+    ItemStatement,
+    Pin,
+    Stated,
+    Statement,
+)
+from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
+from pyvelo.engine.places import (
+    Place,
+    Scope,
+    field_place,
+    item_place,
+    root_place,
+    variant,
+)
+from pyvelo.engine.schema import List, Object, schema_of
+from pyvelo.engine.stated import StatedPlaces
+from pyvelo.engine.templates import (
+    item_own_wires,
+    take_over_base,
+    taken_over_row,
+    template_for,
+)
 
 QOS = schema_of(QosData)
 FIREWALL = schema_of(FirewallData)
@@ -149,3 +199,361 @@ def firewall_default(wire: str) -> dict[str, Json]:
     dead = {f.wire for f in section.fields if f.annotation(Dead) is not None}
     found = cast("dict[str, Json]", module_template_value("firewall", wire))
     return {k: v for k, v in found.items() if k not in dead}
+
+
+def _profile_item(where: Path, before: Locator, ctx: Context) -> Value:
+    profile: Value = ctx.profile
+    parent = root_place(before.root)
+    path = parent.path
+    for step in where.steps:
+        path = path.child(step)
+        item = before.value_at(path)
+        profile = layers.counterpart(
+            parent, profile, step, None if isinstance(item, Absent) else item, ctx.scope
+        )
+        chosen = _place_at(before, parent, path, profile)
+        if isinstance(profile, Absent) or chosen is None:
+            return ABSENT
+        parent = chosen
+    return profile
+
+
+def _place_at(
+    before: Locator, parent: Place, path: Path, profile: Value
+) -> Place | None:
+    found = before.place_at(path)
+    step = path.steps[-1]
+    if found is not None or not isinstance(parent.node, List) or not is_dict(profile):
+        return found
+    if not isinstance(step, ItemStep | AtStep):
+        return None
+    return variant(item_place(parent, step), profile)
+
+
+def _taken_over(path: Path, before: Locator, after: Locator) -> Place | None:
+    here = before.place_at(path)
+    if here is None or here.field is not None or not isinstance(here.node, Object):
+        return None
+    old, new = before.value_at(path), after.value_at(path)
+    if not layers.item_flags_off(here.node, old) or not is_dict(new):
+        return None
+    return None if layers.item_flags_off(here.node, new) else here
+
+
+def _moved_to(edit: Edit, after: Locator) -> tuple[Path, Value]:
+    match edit:
+        case Set() | Replace():
+            return edit.path, edit.after
+        case Add():
+            return edit.path, after.value_at(edit.path)
+        case Move() | Remove():
+            listed = Path(edit.path.steps[:-1])
+            return listed, after.value_at(listed)
+
+
+def _agrees(base: Value, value: Value, path: Path, held: StatedPlaces | None) -> bool:
+    if same_json(base, value):
+        return True
+    if held is None:
+        return False
+    if is_dict(base) and is_dict(value):
+        return all(
+            _agrees(
+                base.get(key, ABSENT),
+                value.get(key, ABSENT),
+                path.child(FieldStep(key)),
+                held,
+            )
+            for key in {*base, *value}
+        )
+    return held.says(path)
+
+
+def _dotted(steps: tuple[object, ...]) -> str:
+    wires: list[str] = []
+    for step in steps:
+        if not isinstance(step, FieldStep):
+            break
+        wires.append(step.wire)
+    return ".".join(wires)
+
+
+def _stated_under(here: Place, said: StatedPlaces) -> frozenset[str]:
+    depth = len(here.path.steps)
+    paths = said.places | said.created | said.items | said.lists | said.false_flags
+    return frozenset(
+        found
+        for p in paths
+        if len(p.steps) > depth
+        and p.steps[:depth] == here.path.steps
+        and (found := _dotted(p.steps[depth:]))
+    )
+
+
+def _exempt(here: Place, before: Locator, scope: Scope, by: Value) -> frozenset[str]:
+    obj = cast("Object", here.node)
+    depth = len(here.path.steps)
+    listed = before.place_at(Path(here.path.steps[:-1]))
+    old = before.value_at(here.path)
+    identity = (
+        frozenset()
+        if listed is None or not is_dict(old)
+        else identity_paths(listed, here, old)
+    )
+    return frozenset(
+        {f.wire for f in layers.flag_fields(obj)}
+        | item_own_wires(here, scope, by)
+        | {
+            f.wire
+            for f in obj.fields
+            if f.required and isinstance(default_of(f, scope), Absent)
+        }
+        | {_dotted(p.steps[depth:]) for p in identity}
+    )
+
+
+def _decided_by(here: Place, before: Locator, ctx: Context) -> Json:
+    profile = _profile_item(here.path, before, ctx)
+    return profile if is_dict(profile) else cast("Json", before.value_at(here.path))
+
+
+def _warranted(
+    here: Place, said: StatedPlaces, before: Locator, after: Locator, ctx: Context
+) -> bool:
+    obj = cast("Object", here.node)
+    new = cast("Json", after.value_at(here.path))
+    dotted = _stated_under(here, said)
+    flags = [f.wire for f in layers.flag_fields(obj) if f.wire in dotted]
+    if flags:
+        return is_dict(new) and any(new.get(wire) is True for wire in flags)
+    by = layers.with_switches(obj, _decided_by(here, before, ctx), new, dotted)
+    exempt = _exempt(here, before, ctx.scope, by)
+    return any(
+        d.split(".")[0] not in exempt
+        and d not in exempt
+        and layers.profile_decides(obj, d, by)
+        for d in dotted
+    )
+
+
+def _copy_base(
+    here: Place, said: StatedPlaces, before: Locator, after: Locator, ctx: Context
+) -> dict[str, Json]:
+    new = cast("Json", after.value_at(here.path))
+    return take_over_base(
+        here,
+        before.value_at(here.path),
+        ctx.scope,
+        given=new,
+        stated=_stated_under(here, said),
+    )
+
+
+def follows_item_take_over(  # noqa: PLR0913 (the trigger and the held values differ)
+    edit: Edit,
+    before: Locator,
+    after: Locator,
+    ctx: Context,
+    *,
+    said: StatedPlaces,
+    held: StatedPlaces | None = None,
+) -> bool:
+    if ctx.scope.layer != "edge":
+        return False
+    path, value = _moved_to(edit, after)
+    steps = path.steps
+    for end in range(len(steps), 0, -1):
+        here = _taken_over(Path(steps[:end]), before, after)
+        if here is None:
+            continue
+        if not _warranted(here, said, before, after, ctx):
+            return False
+        base = _copy_base(here, said, before, after, ctx)
+        inner = Path(steps[end:])
+        node = cast("Object", here.node)
+        return _agrees(
+            Locator(node, base, ctx.scope).value_at(inner), value, path, held
+        )
+    return False
+
+
+def _reset_list(
+    root: Object, path: Path, s: Json, ctx: Context
+) -> tuple[Locator, Place, Path] | None:
+    before = Locator(root, s, ctx.scope)
+    steps = path.steps
+    for end in range(len(steps) - 1, 0, -1):
+        here = before.place_at(Path(steps[:end]))
+        listed = before.place_at(Path(steps[: end - 1]))
+        if here is None and listed is not None:
+            profile = _profile_item(Path(steps[:end]), before, ctx)
+            here = _place_at(before, listed, Path(steps[:end]), profile)
+        if here is None or here.field is not None or not isinstance(here.node, Object):
+            continue
+        inner = Path(steps[end:])
+        dotted = _dotted(inner.steps)
+        old = before.value_at(here.path)
+        taken = layers.item_flags_off(here.node, old) or (
+            isinstance(old, Absent)
+            and bool(layers.flag_fields(here.node))
+            and is_dict(_profile_item(here.path, before, ctx))
+        )
+        if len(dotted.split(".")) != len(inner.steps) or not taken:
+            return None
+        by = _decided_by(here, before, ctx)
+        if dotted.split(".")[0] in _exempt(
+            here, before, ctx.scope, by
+        ) or not layers.profile_decides(here.node, dotted, by):
+            return None
+        return before, here, inner
+    return None
+
+
+def _drops_an_entry(  # noqa: PLR0913 (a delete names the entry it may drop)
+    here: Place,
+    base: Value,
+    held: Value,
+    inner: Path,
+    scope: Scope,
+    *,
+    deleted: str | None,
+) -> bool:
+    if not is_dict(held):
+        return False
+    node = cast("Object", here.node)
+    copy = Locator(node, held, scope)
+    listed, items = copy.place_at(inner), copy.value_at(inner)
+    if listed is None or not isinstance(items, list):
+        return False
+    kept = Locator(node, base, scope).value_at(inner) if is_dict(base) else ABSENT
+    kept_items = kept if isinstance(kept, list) else []
+    for item in items:
+        if deleted is not None and selection(listed, [item], deleted, scope).positions:
+            continue
+        key = key_of(listed, item, scope)
+        if key is None or not holding(listed, kept_items, key, scope):
+            return True
+    return False
+
+
+def _statement_at(
+    root: Object, doc: Json, path: Path, before: Locator, ctx: Context
+) -> Statement | ItemStatement | None:
+    found: Statement | ItemStatement | None = parse(root, doc, ctx.scope).body
+    for end, step in enumerate(path.steps, 1):
+        body = _unwrapped(found.body if isinstance(found, ItemStatement) else found)
+        if isinstance(step, FieldStep) and isinstance(body, Fields):
+            found = next(
+                (
+                    e.value
+                    for e in body.stated
+                    if isinstance(e, Stated) and e.field.wire == step.wire
+                ),
+                None,
+            )
+        elif isinstance(step, ItemStep) and isinstance(body, Items):
+            found = _item_statement(body, Path(path.steps[:end]), before, ctx)
+        elif isinstance(step, ItemStep) and isinstance(body, Exact):
+            found = _exact_item(body, Path(path.steps[:end]), before, ctx)
+        else:
+            return None
+    return found
+
+
+def _exact_item(
+    listed: Exact, at: Path, before: Locator, ctx: Context
+) -> Statement | None:
+    place = before.place_at(Path(at.steps[:-1]))
+    if place is None:
+        return None
+    given = [wire_json(item) for item in listed.items]
+    return next(
+        (
+            item
+            for index, item in enumerate(listed.items)
+            if item_step(place, given, index, ctx.scope) == at.steps[-1]
+        ),
+        None,
+    )
+
+
+def _unwrapped(found: Statement | None) -> Statement | None:
+    while isinstance(found, Pin | Choice):
+        found = found.value if isinstance(found, Pin) else found.readings[0][1]
+    return found
+
+
+def _item_statement(
+    listed: Items, at: Path, before: Locator, ctx: Context
+) -> ItemStatement | None:
+    place = before.place_at(Path(at.steps[:-1]))
+    held = (before.value_at(at), _profile_item(at, before, ctx))
+    for entry in listed.entries:
+        if (
+            isinstance(entry, ItemStatement)
+            and place is not None
+            and any(
+                is_dict(v)
+                and selection(place, [v], entry.selector.text, ctx.scope).positions
+                for v in held
+            )
+        ):
+            return entry
+    return None
+
+
+def _taken_base(
+    root: Object, doc: Json, here: Place, before: Locator, ctx: Context
+) -> dict[str, Json] | None:
+    old = before.value_at(here.path)
+    if isinstance(old, Absent):
+        return cast(
+            "dict[str, Json]",
+            taken_over_row(
+                here, cast("Json", _profile_item(here.path, before, ctx)), ctx.scope
+            ),
+        )
+    stated_item = _statement_at(root, doc, here.path, before, ctx)
+    body = _unwrapped(
+        stated_item.body if isinstance(stated_item, ItemStatement) else stated_item
+    )
+    if body is None:
+        return None
+    switches = frozenset(layers.keep_switches(cast("Object", here.node)))
+    return take_over_base(here, old, ctx.scope, given=wire_json(body), stated=switches)
+
+
+def states_an_entry_a_take_over_resets(
+    root: Object, error: DocumentError, s: Json, ctx: Context, doc: Json
+) -> bool:
+    entry = error.data.get("entry")
+    if (
+        error.rule != "reset_by_take_over"
+        or ctx.scope.layer != "edge"
+        or not isinstance(entry, str)
+    ):
+        return False
+    listed = Path(error.path.steps[:-1])
+    found = _reset_list(root, listed, s, ctx)
+    if found is None:
+        return False
+    before, here, inner = found
+    base = _taken_base(root, doc, here, before, ctx)
+    stated_list = _statement_at(root, doc, listed, before, ctx)
+    if base is None or not isinstance(stated_list, Items):
+        return False
+    named = next(
+        (
+            e
+            for e in stated_list.entries
+            if isinstance(e, ItemStatement) and e.selector.text == entry
+        ),
+        None,
+    )
+    deleted = entry if named is not None and named.op == "delete" else None
+    old = before.value_at(here.path)
+    copies = (old, _profile_item(here.path, before, ctx))
+    return any(
+        _drops_an_entry(here, base, held, inner, ctx.scope, deleted=deleted)
+        for held in copies
+    )

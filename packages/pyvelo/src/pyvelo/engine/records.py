@@ -68,6 +68,7 @@ type DocumentRule = Literal[
     "membership_disagrees",
     "profile_refreshes",
     "nothing_to_inherit",
+    "reset_by_take_over",
 ]
 
 
@@ -135,15 +136,30 @@ PROFILE_REFRESHES = (
     "so an edge value would silently go back to the profile's; change it on the "
     "profile, or leave it out"
 )
-FILLED_FROM_PROFILE = (
-    "the edge stated only some fields of an item its profile runs, so the rest "
-    "were copied from the profile's item instead of falling to defaults that would "
-    "drop what the Edge runs, such as its WAN overlay; state every field the edge "
-    "needs when it overrides the item"
+RESET_BY_TAKE_OVER = (
+    "this change takes the item over from its profile, and a taken-over item "
+    "starts from its default, which holds none of the entries this list holds "
+    "now; an edit of one entry would silently be read as a new entry, and adding "
+    "or deleting one entry would silently drop the others; state the list whole, "
+    "listing every entry to keep"
 )
 DEFAULT_REPLACES_PROFILE = (
-    "taking this section over starts it from its default, so these fields stop "
-    "running the profile's values; state them to keep them"
+    "taking this section or item over starts it from its default, so these fields "
+    "stop running the profile's values; state them to keep them"
+)
+ITEM_STARTS_FROM_DEFAULT = (
+    "taking this item over starts it from its default, so {groups}"
+)
+ITEM_MOVES_FIELDS = (
+    "{fields} stop running the profile's values (state them to keep them)"
+)
+ITEM_DROPS_EDGE_VALUES = (
+    "the edge's own values {values} do not fit {fits} and would silently be "
+    "dropped (to keep them, state the {switches} the edge runs, with those values)"
+)
+ITEM_STATED_UNFIT = (
+    "the stated values {values} do not fit {fits}, so the item would silently not "
+    "run them (to run them, state the {switches} they need with them)"
 )
 
 
@@ -151,7 +167,6 @@ type ReadingNote = Literal[
     "nothing_to_delete",
     "close_name",
     "not_idempotent",
-    "filled_from_profile",
     "default_replaces_profile",
 ]
 type NoteRule = ReadingNote | Literal["ref_row_disagrees", "likely_rename", "released"]

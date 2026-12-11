@@ -1013,6 +1013,8 @@ def _changed_at(
 @pytest.mark.parametrize("marker", MARKERS)
 def test_an_export_holds_no_marker(marker: str, layer: Layer) -> None:
     held, _, change, where = _markers(layer)[marker]
+    if layer == "edge" and marker.startswith("lan.networks."):
+        held = _changed_at(held, ("lan", "networks", 0), {"override": True})
     root, module = _module(marker)
     scope = Scope(layer=layer, module=module)
     stating = [
@@ -1138,7 +1140,7 @@ def _nested_flags(saved: Json) -> tuple[Json, Json, Json]:
     [
         ({}, {"advertise": False}, (True, True, True)),
         ({}, {"dhcp": {"leaseTimeSeconds": 600}}, (True, True, True)),
-        ({"disableV4": True}, {"advertise": False}, (True, False, False)),
+        ({}, {"advertise": False, "disableV4": True}, (True, False, False)),
         (
             {"dhcp": {"enabled": True, "override": True}},
             {"cidrIp": "10.0.0.9"},
@@ -1424,21 +1426,38 @@ def test_an_inheriting_network_export_reads_back_as_no_change() -> None:
     assert edits == ()
 
 
-def test_an_inheriting_network_exports_in_full_without_its_profile() -> None:
+def test_an_inheriting_network_exports_its_edge_values_without_its_profile() -> None:
     saved, _ = _inheriting_network()
     network = _held(named(DS, saved, EDGE_DS), ("lan", "networks", 0))
-    assert is_dict(network)
-    assert network["description"] == "profile"
+    assert network == {
+        "vlan_id": 1,
+        "cidr_ip": "10.0.0.1",
+        "base_dhcp_address": 50,
+        "cost": 30,
+    }
 
 
-def test_a_network_differing_from_its_unoverride_form_exports_in_full() -> None:
+def test_an_inheriting_network_export_without_its_profile_reads_back_as_no_change() -> (
+    None
+):
+    saved, profile = _inheriting_network()
+    edits, _ = _read_and_apply(saved, named(DS, saved, EDGE_DS), profile=profile)
+    assert edits == ()
+
+
+def test_a_network_differing_from_its_unoverride_form_exports_its_key_and_edge_values() -> (  # noqa: E501 (a long test name)
+    None
+):
     saved, profile = _inheriting_network()
     network = _held(saved, ("lan", "networks", 0))
     assert is_dict(network)
     network["advertise"] = False
-    exported = _held(named(DS, saved, EDGE_DS, profile=profile), ("lan", "networks", 0))
-    assert is_dict(exported)
-    assert exported["advertise"] is False
+    exported = named(DS, saved, EDGE_DS, profile=profile)
+    held = _held(exported, ("lan", "networks", 0))
+    assert is_dict(held)
+    assert "advertise" not in held
+    edits, _ = _read_and_apply(saved, exported, profile=profile)
+    assert edits == ()
 
 
 def _new_network_marker(
