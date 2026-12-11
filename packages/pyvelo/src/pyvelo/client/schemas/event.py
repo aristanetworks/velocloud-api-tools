@@ -153,7 +153,7 @@ class EnterpriseAlertItem(VcoModel):
     severity: EventSeverity | MISSING = Field(
         MISSING, description="Alert severity level"
     )
-    edge_name: str | MISSING = Field(
+    edge_name: str | None | MISSING = Field(
         MISSING, description="Name of the Edge that triggered the alert"
     )
     edge_id: Annotated[int | MISSING, Resolvable(EdgeIdentity, lambda i: i.id)] = (

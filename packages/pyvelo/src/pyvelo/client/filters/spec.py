@@ -479,7 +479,7 @@ def _group_schema(key: str, ref: str) -> JsonObject:
 
 @dataclass(frozen=True)
 class Widen:
-    """A VCO narrowing of rows when a sent filter names no condition on ``field``.
+    """A VCO narrowing of rows when no top-level sent condition is on ``field``.
 
     ``every``, conditions on ``field`` only, is sent beside such a filter to lift it.
     """
@@ -512,7 +512,7 @@ class FilterSpec[W]:
     tie_key: SortKey | None = dataclass_field(default=None, kw_only=True)
     """Sent after caller keys not naming it: the VCO pages by the sent keys alone."""
     widen: tuple[Widen, ...] = dataclass_field(default=(), kw_only=True)
-    """Sent beside a filter naming none of their fields; never reported as sent."""
+    """Sent beside a filter with no top-level condition on their field; not reported."""
     default_sort: tuple[SortKey, ...] = dataclass_field(default=(), kw_only=True)
     """Sent when the caller gives no sort; every key is one the VCO sorts."""
 

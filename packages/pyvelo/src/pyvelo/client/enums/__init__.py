@@ -62,7 +62,6 @@ from .event import (
     EventCategory,
     EventSeverity,
     EventType,
-    SortingDirection,
 )
 from .firewall import GetFirewallLogsWith
 from .gateway import GatewayServiceState, GetMigrationGatewaysWith
@@ -263,7 +262,6 @@ __all__ = [
     "SecurityObjectType",
     "SegmentMetric",
     "SortDirection",
-    "SortingDirection",
     "StatusMetric",
     "TrafficType",
     "TunnelState",

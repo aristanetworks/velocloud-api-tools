@@ -21,7 +21,7 @@ missing value is tested as null.
 | --- | --- |
 | ``server_values`` | another value, or a null test, makes a client part |
 | ``server_ops`` | another operator makes a client part |
-| ``widen`` | ``every`` joins a server part naming no ``field``; not ``sent`` |
+| ``widen`` | ``every`` joins parts lacking a top-level ``field`` test; not ``sent`` |
 | ``default_sort`` | taken for a ``None`` or empty sort; in ``sort_sent`` |
 """
 
@@ -389,10 +389,20 @@ def _refuse_untestable(
         )
 
 
+def _top_level_fields(server: Iterable[Filter]) -> set[str]:
+    named: set[str] = set()
+    for node in server:
+        if isinstance(node, Condition):
+            named.add(node.field)
+        elif isinstance(node, All):
+            named |= _top_level_fields(node.all)
+    return named
+
+
 def _widened(server: list[Filter], spec: FilterSpec[Any]) -> list[Filter]:
     if not server:
         return server
-    named = {c.field for node in server for c in iter_conditions(node)}
+    named = _top_level_fields(server)
     widened = [*server]
     for widen in spec.widen:
         if widen.field in named:
@@ -403,7 +413,8 @@ def _widened(server: list[Filter], spec: FilterSpec[Any]) -> list[Filter]:
                 f"the VCO's filter cannot hold this filter beside the widening of "
                 f"{widen.field!r}, which reads past rows the VCO drops when a filter "
                 f"names no {widen.field!r}: sent without it, those rows would be "
-                f"silently missing. Use fewer nested groups, or name {widen.field!r}"
+                f"silently missing. Use fewer nested groups, or name {widen.field!r} "
+                f"outside any group"
             )
     return widened
 

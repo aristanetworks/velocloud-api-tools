@@ -908,6 +908,23 @@ def test_widen_is_not_sent_when_the_filter_names_its_field() -> None:
     assert _sent(plan) == CONFIG_NOT_NULL_LEAF
 
 
+def test_widen_is_sent_when_the_field_is_named_only_inside_an_any() -> None:
+    either = F.config.is_not_null() | (F.state == "x")
+    plan = split(either, SPEC_WITH_WIDEN, None)
+    sent = _sent(plan)
+    assert isinstance(sent, dict)
+    assert sent["and"][-1] == EVERY_CONFIG_OR
+    assert len(sent["and"]) == 2
+
+
+def test_widen_is_not_sent_when_the_field_is_named_beside_an_any() -> None:
+    both = F.config.is_not_null() & ((F.state == "x") | (F.state == "y"))
+    plan = split(both, SPEC_WITH_WIDEN, None)
+    sent = _sent(plan)
+    assert isinstance(sent, dict)
+    assert EVERY_CONFIG_OR not in sent["and"]
+
+
 def test_widen_is_not_sent_without_a_server_filter() -> None:
     assert split(None, SPEC_WITH_WIDEN, None).server is None
     assert split(F.local_field == 1, SPEC_WITH_WIDEN, None).server is None

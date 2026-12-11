@@ -144,6 +144,37 @@ async def test_a_configuration_filter_is_sent_without_the_widening(
     }
 
 
+async def test_a_configuration_test_inside_an_or_is_sent_with_the_widening(
+    client: VcoClient, sent: list[dict[str, Any]]
+) -> None:
+    either = F.alert_configuration_id.is_not_null() | (F.alert_type == "EDGE_DOWN")
+    _ = await client.get_enterprise_alerts(_request(), filters=either)
+    assert sent[0]["filters"] == {
+        "and": [
+            {
+                "or": [
+                    {
+                        "field": "enterpriseAlertConfigurationId",
+                        "operator": "isNotNull",
+                    },
+                    {"field": "type", "operator": "is", "value": "EDGE_DOWN"},
+                ]
+            },
+            EVERY_CONFIG_OR,
+        ]
+    }
+
+
+async def test_a_row_with_a_null_edge_name_is_read_and_kept_by_a_negation(
+    client: VcoClient, sent: list[dict[str, Any]], rows: list[dict[str, Any]]
+) -> None:
+    rows.append(_row(5, "EDGE_UP", edgeName=None))
+    got = await client.get_enterprise_alerts(_request(), filters=F.edge_name != "x")
+    assert [a.id_ for a in got] == [1, 2, 3, 4, 5]
+    assert got[-1].edge_name is None
+    assert "filters" not in sent[0]
+
+
 async def test_a_built_in_type_is_sent_as_type(
     client: VcoClient, sent: list[dict[str, Any]]
 ) -> None:

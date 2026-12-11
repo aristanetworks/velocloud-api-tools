@@ -745,8 +745,3 @@ class AlertType(StrEnum):
     VNF_INSERTION_EVENT = "VNF_INSERTION_EVENT"
     VNF_VM_EVENT = "VNF_VM_EVENT"
     VPN_TUNNEL_DOWN = "VPN_TUNNEL_DOWN"
-
-
-class SortingDirection(StrEnum):
-    ASC = "ASC"
-    DESC = "DESC"
