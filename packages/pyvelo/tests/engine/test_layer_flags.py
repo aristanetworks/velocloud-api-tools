@@ -1437,8 +1437,8 @@ def test_an_inheriting_network_export_reads_back_as_no_change() -> None:
     assert edits == ()
 
 
-def _profile_without_the_network() -> Json:
-    return _ds("profile", lan={"networks": []})
+def _profile_without_the_network() -> Value:
+    return edge_profile("deviceSettings", _ds("profile", lan={"networks": []}), _MODEL)
 
 
 def test_an_inheriting_network_exports_its_edge_values_when_its_profile_lacks_it() -> (
@@ -1457,8 +1457,9 @@ def test_an_inheriting_network_exports_its_edge_values_when_its_profile_lacks_it
 def test_an_inheriting_network_exported_when_its_profile_lacks_it_reads_back_as_no_change() -> (  # noqa: E501 (a long test name)
     None
 ):
-    saved, profile = _inheriting_network()
-    exported = named(DS, saved, EDGE_DS, profile=_profile_without_the_network())
+    saved, _ = _inheriting_network()
+    profile = _profile_without_the_network()
+    exported = named(DS, saved, EDGE_DS, profile=profile)
     edits, _ = _read_and_apply(saved, exported, profile=profile)
     assert edits == ()
 

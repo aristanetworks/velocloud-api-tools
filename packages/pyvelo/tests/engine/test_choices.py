@@ -652,11 +652,12 @@ def test_an_older_multipath_rule_over_a_start_it_does_not_keep_exports_fields(
 ) -> None:
     held = qos(older_untagged(scope, layout_of, ABSENT))
     start = {} if start_of is None else qos(older_untagged(scope, start_of, ABSENT))
-    doc = named(QOS, held, scope, start=start, profile=profile_for(scope))
+    ctx = Context(scope, profile=profile_for(scope))
+    doc = named(QOS, held, scope, start=start, profile=ctx.profile)
     (shown,) = rules_of(doc)
     assert is_dict(shown)
     assert "network_service" not in shown
-    reading = read_document(QOS, doc, start, ctx=Context(scope))
+    reading = read_document(QOS, doc, start, ctx=ctx)
     assert policies(rules_of(reading.value)[0]) == policies(rules_of(held)[0])
 
 

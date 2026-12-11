@@ -422,9 +422,10 @@ def test_the_export_of_a_stored_nsd_rule_is_its_name_and_reads_back_offline(
         "match.destination_rule_type",
         "action.route_type",
     )
+    ctx = Context(scope, profile=profile_for(scope))
     for name, rule in round_trip_rules(scope):
         held = qos(rule)
-        exported = named(QOS, held, scope, profile=profile_for(scope))
+        exported = named(QOS, held, scope, profile=ctx.profile)
         (shown,) = rules_of(exported)
         assert at(shown, "match.nsd") == name
         assert all(at(shown, path) is None for path in row_fields), shown
@@ -432,7 +433,7 @@ def test_the_export_of_a_stored_nsd_rule_is_its_name_and_reads_back_offline(
         assert center is None or not {"route_cfg", "route_policy"} & set(
             cast("dict[str, Json]", center)
         )
-        reading = read_document(QOS, exported, held, ctx=Context(scope))
+        reading = read_document(QOS, exported, held, ctx=ctx)
         assert plan_edits(QOS, held, reading, scope) == ()
 
 
