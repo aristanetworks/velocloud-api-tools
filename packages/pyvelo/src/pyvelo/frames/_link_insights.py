@@ -507,9 +507,10 @@ def _summary_rows[I: InsightsItem](
     )
 
 
-def _summary_frame(
+def summary_frame(
     summary: SummaryRows, view: DegradationViewBy, ctx: InsightsContext
 ) -> Frame:
+    """The totals frame of a summary's rows."""
     return insights_frame(
         summary.rows,
         summary.columns,
@@ -630,7 +631,7 @@ def degradation_summary_frame(
 ) -> Frame:
     """One row per VCO item, in VCO order, with the degradation of *stages*."""
     rows = degradation_summary_rows(result, view_by, stages, ctx)
-    return _summary_frame(rows, view_by, ctx)
+    return summary_frame(rows, view_by, ctx)
 
 
 def flap_summary_rows(
@@ -665,7 +666,7 @@ def flap_summary_frame(
     ctx: InsightsContext,
 ) -> Frame:
     """One row per VCO item, in VCO order, with its flap count."""
-    return _summary_frame(flap_summary_rows(result, view_by, ctx), view_by, ctx)
+    return summary_frame(flap_summary_rows(result, view_by, ctx), view_by, ctx)
 
 
 _LINK_KEY: Final = ["enterprise_id", "edge_id", "link_id"]

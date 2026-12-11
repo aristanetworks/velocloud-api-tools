@@ -2,7 +2,7 @@ import inspect
 import re
 import uuid
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -212,8 +212,16 @@ def _reader_calls() -> dict[str, list[tuple[tuple[Any, ...], dict[str, Any]]]]:
         ],
         "get_gateway_health_metrics": [((1, _INTERVAL), {})],
         "get_gateway_health_series": [((1, _INTERVAL), {})],
+        "get_link_degradation_series": [
+            ((_CLOSED, view_by), {"bucket": timedelta(days=1)})
+            for view_by in DegradationViewBy
+        ],
         "get_link_degradation_summary": [
             ((_CLOSED, view_by), {}) for view_by in DegradationViewBy
+        ],
+        "get_link_flap_series": [
+            ((_CLOSED, view_by), {"bucket": timedelta(days=1)})
+            for view_by in DegradationViewBy
         ],
         "get_link_flap_summary": [
             ((_CLOSED, view_by), {}) for view_by in DegradationViewBy

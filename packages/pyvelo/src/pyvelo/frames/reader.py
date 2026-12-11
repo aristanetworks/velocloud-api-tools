@@ -64,7 +64,8 @@ from pyvelo.client.schemas.monitoring import (
     NniIdentifier,
 )
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
-from pyvelo.core.filters import iter_conditions
+from pyvelo.core.filters import F, iter_conditions
+from pyvelo.frames._buckets import bucket_grid
 from pyvelo.frames._collect import cut_warnings
 from pyvelo.frames._events import events_frame
 from pyvelo.frames._firewall import (
@@ -110,12 +111,21 @@ from pyvelo.frames._inventory import (
 )
 from pyvelo.frames._link import get_aggregate_link_metrics as _aggregate_link_metrics
 from pyvelo.frames._link_insights import (
+    DEGRADATION_COLUMNS,
     STAGES,
+    VIEW_KEY,
     InsightsContext,
-    degradation_summary_frame,
+    degradation_summary_rows,
     details_frame,
-    flap_summary_frame,
+    flap_summary_rows,
     overview_frame,
+    summary_frame,
+)
+from pyvelo.frames._link_insights_series import (
+    BUCKET_ROW_LIMIT,
+    SERIES_IN_FLIGHT,
+    chosen_keys,
+    series_frame,
 )
 from pyvelo.frames._names import (
     Lazy,
@@ -137,6 +147,8 @@ from pyvelo.frames.meta import AppliedFilter, Source, Vantage, source_params
 
 if typing.TYPE_CHECKING:
     import uuid
+    from collections.abc import Awaitable, Callable
+    from datetime import timedelta
 
     from pyvelo.client.enums.monitoring import DegradationWith
     from pyvelo.client.filters.report import FilterReport
@@ -145,7 +157,9 @@ if typing.TYPE_CHECKING:
     from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.core import ApiInterval
     from pyvelo.core.base import ApiFilterTree
-    from pyvelo.core.filters import Filter, Sort
+    from pyvelo.core.filters import Filter, Scalar, Sort
+    from pyvelo.frames._buckets import Bucket, BucketGrid
+    from pyvelo.frames._link_insights import SummaryRows
     from pyvelo.frames.enums import (
         EnterpriseFirewallType,
         FirewallType,
@@ -169,6 +183,26 @@ def _insights_interval(interval: ApiInterval) -> LinkInsightsInterval:
     if interval.end is MISSING:
         raise ValueError("interval: link insights need an end; give interval.end")
     return LinkInsightsInterval(start=interval.start, end=interval.end)
+
+
+type _RowsRead = Callable[
+    [LinkInsightsInterval, int, Filter | None],
+    Awaitable[tuple[SummaryRows, InsightsContext]],
+]
+
+
+def _stages(with_: list[DegradationWith] | None) -> list[Stage]:
+    chosen = {str(w) for w in with_ or ()} or {"before"}
+    return [stage for stage in STAGES if stage in chosen]
+
+
+def _series_grid(
+    interval: ApiInterval, bucket: timedelta, tz: str, limit: int
+) -> BucketGrid:
+    if not 1 <= limit <= BUCKET_ROW_LIMIT:
+        msg = f"limit: {limit} is not 1 to {BUCKET_ROW_LIMIT}; give a limit in range"
+        raise ValueError(msg)
+    return bucket_grid(interval, bucket, tz)
 
 
 def _takes_ids[W](filters: Filter | None, spec: FilterSpec[W]) -> bool:
@@ -1283,6 +1317,69 @@ class FrameReader:
         ctx = dataclasses.replace(ctx, filters=_applied_filter(read.filter_report))
         return overview_frame(read.result, ctx)
 
+    async def _degradation_rows(  # noqa: PLR0913 (the summary request)
+        self,
+        window: LinkInsightsInterval,
+        view_by: DegradationViewBy,
+        *,
+        limit: int | None,
+        with_: list[DegradationWith] | None,
+        filters: Filter | None,
+        source: Source,
+    ) -> tuple[SummaryRows, InsightsContext]:
+        request = GetLinkDegradationSummary(
+            enterprise_id=(
+                self._enterprise_id if self._enterprise_id is not None else MISSING
+            ),
+            interval=window,
+            view_by=view_by,
+            limit=MISSING if limit is None else limit,
+            with_=with_ or MISSING,
+        )
+        ctx, lookup = await self._insights(
+            window,
+            source,
+            filters,
+            GetLinkDegradationSummary.filterable,
+            resolve=view_by is not DegradationViewBy.ISP,
+        )
+        read = await self._client.get_link_degradation_summary(
+            request, filters=filters, ids=lookup
+        )
+        ctx = dataclasses.replace(ctx, filters=_applied_filter(read.filter_report))
+        rows = degradation_summary_rows(read.result, view_by, _stages(with_), ctx)
+        return rows, ctx
+
+    async def _flap_rows(
+        self,
+        window: LinkInsightsInterval,
+        view_by: DegradationViewBy,
+        *,
+        limit: int | None,
+        filters: Filter | None,
+        source: Source,
+    ) -> tuple[SummaryRows, InsightsContext]:
+        request = GetLinkFlapSummary(
+            enterprise_id=(
+                self._enterprise_id if self._enterprise_id is not None else MISSING
+            ),
+            interval=window,
+            view_by=view_by,
+            limit=MISSING if limit is None else limit,
+        )
+        ctx, lookup = await self._insights(
+            window,
+            source,
+            filters,
+            GetLinkFlapSummary.filterable,
+            resolve=view_by is not DegradationViewBy.ISP,
+        )
+        read = await self._client.get_link_flap_summary(
+            request, filters=filters, ids=lookup
+        )
+        ctx = dataclasses.replace(ctx, filters=_applied_filter(read.filter_report))
+        return flap_summary_rows(read.result, view_by, ctx), ctx
+
     async def get_link_degradation_summary(
         self,
         interval: ApiInterval,
@@ -1312,30 +1409,10 @@ class FrameReader:
                 filters=filters,
             ),
         )
-        request = GetLinkDegradationSummary(
-            enterprise_id=(
-                self._enterprise_id if self._enterprise_id is not None else MISSING
-            ),
-            interval=window,
-            view_by=view_by,
-            limit=MISSING if limit is None else limit,
-            with_=with_ or MISSING,
+        rows, ctx = await self._degradation_rows(
+            window, view_by, limit=limit, with_=with_, filters=filters, source=source
         )
-        spec = GetLinkDegradationSummary.filterable
-        ctx, lookup = await self._insights(
-            window,
-            source,
-            filters,
-            spec,
-            resolve=view_by is not DegradationViewBy.ISP,
-        )
-        read = await self._client.get_link_degradation_summary(
-            request, filters=filters, ids=lookup
-        )
-        chosen = {str(w) for w in with_ or ()} or {"before"}
-        stages: list[Stage] = [stage for stage in STAGES if stage in chosen]
-        ctx = dataclasses.replace(ctx, filters=_applied_filter(read.filter_report))
-        return degradation_summary_frame(read.result, view_by, stages, ctx)
+        return summary_frame(rows, view_by, ctx)
 
     async def get_link_flap_summary(
         self,
@@ -1359,27 +1436,159 @@ class FrameReader:
                 interval=interval, view_by=view_by, limit=limit, filters=filters
             ),
         )
-        request = GetLinkFlapSummary(
-            enterprise_id=(
-                self._enterprise_id if self._enterprise_id is not None else MISSING
+        rows, ctx = await self._flap_rows(
+            window, view_by, limit=limit, filters=filters, source=source
+        )
+        return summary_frame(rows, view_by, ctx)
+
+    async def _series(  # noqa: PLR0913 (the grid, the reader and the request)
+        self,
+        grid: BucketGrid,
+        view_by: DegradationViewBy,
+        read: _RowsRead,
+        *,
+        bucket: timedelta,
+        limit: int,
+        filters: Filter | None,
+        zero_columns: list[str],
+    ) -> Frame:
+        whole = LinkInsightsInterval(start=grid.start, end=grid.end)
+        ranking, ctx = await read(whole, limit, filters)
+        keys, _ = chosen_keys(ranking, view_by)
+        found: list[tuple[Bucket, SummaryRows]] = []
+        if keys:
+            values: list[Scalar] = [*keys]
+            condition = getattr(F, VIEW_KEY[view_by]).in_(values)
+            narrowed = condition if filters is None else filters & condition
+            gate = asyncio.Semaphore(SERIES_IN_FLIGHT)
+
+            async def one(span: Bucket) -> tuple[Bucket, SummaryRows]:
+                async with gate:
+                    window = LinkInsightsInterval(start=span.start, end=span.end)
+                    rows, _ = await read(window, BUCKET_ROW_LIMIT, narrowed)
+                return span, rows
+
+            try:
+                async with asyncio.TaskGroup() as group:
+                    tasks = [group.create_task(one(span)) for span in grid.buckets]
+            except ExceptionGroup as failed:
+                raise failed.exceptions[0] from None
+            found = [task.result() for task in tasks]
+        return series_frame(
+            ranking,
+            found,
+            view_by,
+            zero_columns=zero_columns,
+            grid=grid,
+            bucket=bucket,
+            ctx=ctx,
+        )
+
+    async def get_link_degradation_series(  # noqa: PLR0913 (the series request)
+        self,
+        interval: ApiInterval,
+        view_by: DegradationViewBy,
+        *,
+        bucket: timedelta,
+        limit: int = 10,
+        with_: list[DegradationWith] | None = None,
+        filters: Filter | None = None,
+        tz: str = "UTC",
+    ) -> Frame:
+        """Degradation per *bucket* of the interval's top *limit* items by *view_by*.
+
+        One ranking call over the interval widened to whole hours picks the items;
+        one call per bucket, filtered to them, fills the rows. Buckets are whole
+        days or hours dividing 24, at local boundaries in *tz*. An item with no
+        VCO row in a bucket gets zero minutes there; the ranking's Others go to
+        ``meta.others``. Any failed call fails the whole read.
+        """
+        view_by = DegradationViewBy(view_by)
+        grid = _series_grid(interval, bucket, tz, limit)
+        source = Source(
+            method="get_link_degradation_series",
+            params=source_params(
+                interval=interval,
+                view_by=view_by,
+                bucket=bucket,
+                limit=limit,
+                with_=with_,
+                filters=filters,
+                tz=tz,
             ),
-            interval=window,
-            view_by=view_by,
-            limit=MISSING if limit is None else limit,
         )
-        spec = GetLinkFlapSummary.filterable
-        ctx, lookup = await self._insights(
-            window,
-            source,
-            filters,
-            spec,
-            resolve=view_by is not DegradationViewBy.ISP,
+
+        async def read(
+            window: LinkInsightsInterval, limit: int, filters: Filter | None
+        ) -> tuple[SummaryRows, InsightsContext]:
+            return await self._degradation_rows(
+                window,
+                view_by,
+                limit=limit,
+                with_=with_,
+                filters=filters,
+                source=source,
+            )
+
+        zero = [c.name for stage in _stages(with_) for c in DEGRADATION_COLUMNS[stage]]
+        return await self._series(
+            grid,
+            view_by,
+            read,
+            bucket=bucket,
+            limit=limit,
+            filters=filters,
+            zero_columns=zero,
         )
-        read = await self._client.get_link_flap_summary(
-            request, filters=filters, ids=lookup
+
+    async def get_link_flap_series(  # noqa: PLR0913 (the series request)
+        self,
+        interval: ApiInterval,
+        view_by: DegradationViewBy,
+        *,
+        bucket: timedelta,
+        limit: int = 10,
+        filters: Filter | None = None,
+        tz: str = "UTC",
+    ) -> Frame:
+        """Link flaps per *bucket* of the interval's top *limit* items by *view_by*.
+
+        One ranking call over the interval widened to whole hours picks the items;
+        one call per bucket, filtered to them, fills the rows. Buckets are whole
+        days or hours dividing 24, at local boundaries in *tz*. An item with no
+        VCO row in a bucket gets zero flaps there; the ranking's Others go to
+        ``meta.others``. Any failed call fails the whole read.
+        """
+        view_by = DegradationViewBy(view_by)
+        grid = _series_grid(interval, bucket, tz, limit)
+        source = Source(
+            method="get_link_flap_series",
+            params=source_params(
+                interval=interval,
+                view_by=view_by,
+                bucket=bucket,
+                limit=limit,
+                filters=filters,
+                tz=tz,
+            ),
         )
-        ctx = dataclasses.replace(ctx, filters=_applied_filter(read.filter_report))
-        return flap_summary_frame(read.result, view_by, ctx)
+
+        async def read(
+            window: LinkInsightsInterval, limit: int, filters: Filter | None
+        ) -> tuple[SummaryRows, InsightsContext]:
+            return await self._flap_rows(
+                window, view_by, limit=limit, filters=filters, source=source
+            )
+
+        return await self._series(
+            grid,
+            view_by,
+            read,
+            bucket=bucket,
+            limit=limit,
+            filters=filters,
+            zero_columns=["total_flaps"],
+        )
 
     async def collect_link_degradation_details(
         self,
