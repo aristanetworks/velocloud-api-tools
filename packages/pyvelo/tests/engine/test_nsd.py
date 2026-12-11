@@ -443,11 +443,12 @@ def test_a_stored_nsd_rule_with_another_tag_exports_it_beside_nsd(scope: Scope) 
     assert at(shown, "match.nsd") == "gw"
     for route in ("edge_to_edge", "edge_to_data_center", "edge_to_cloud"):
         assert at(shown, f"action.{route}_route_action.link_outer_dscp_tag") == "CS1"
+    ctx = Context(scope, profile=profile_for(scope))
     reading = read_document(
         QOS,
-        named(QOS, held, scope, profile=profile_for(scope)),
+        named(QOS, held, scope, profile=ctx.profile),
         held,
-        ctx=Context(scope),
+        ctx=ctx,
     )
     assert plan_edits(QOS, held, reading, scope) == ()
 
@@ -753,11 +754,12 @@ def test_k2_the_export_of_an_nsd_rule_reads_back_offline_as_no_change(
     scope: Scope, data: st.DataObject
 ) -> None:
     held = qos(data.draw(stored_rules(scope)))
+    ctx = Context(scope, profile=profile_for(scope))
     reading = read_document(
         QOS,
-        named(QOS, held, scope, profile=profile_for(scope)),
+        named(QOS, held, scope, profile=ctx.profile),
         held,
-        ctx=Context(scope),
+        ctx=ctx,
     )
     judged()
     assert plan_edits(QOS, held, reading, scope) == ()
@@ -792,11 +794,12 @@ def test_a_direct_via_edge_layout_exports_nsd_and_restating_it_sends_nothing(
     plan = plan_row("QOS", held, web(to("ve")), ctx_of(scope))
     assert not plan.changed
     assert plan.repairs == ()
+    ctx = Context(scope, profile=profile_for(scope))
     reading = read_document(
         QOS,
-        named(QOS, held, scope, profile=profile_for(scope)),
+        named(QOS, held, scope, profile=ctx.profile),
         held,
-        ctx=Context(scope),
+        ctx=ctx,
     )
     assert plan_edits(QOS, held, reading, scope) == ()
 
@@ -811,11 +814,12 @@ def test_an_auto_via_edge_layout_exports_fields_and_restating_it_writes_direct(
     held = qos(rule)
     (shown,) = rules_of(named(QOS, held, scope, profile=profile_for(scope)))
     assert at(shown, "match.nsd") is None
+    ctx = Context(scope, profile=profile_for(scope))
     reading = read_document(
         QOS,
-        named(QOS, held, scope, profile=profile_for(scope)),
+        named(QOS, held, scope, profile=ctx.profile),
         held,
-        ctx=Context(scope),
+        ctx=ctx,
     )
     assert plan_edits(QOS, held, reading, scope) == ()
     plan = plan_row("QOS", held, web(to("ve")), ctx_of(scope))

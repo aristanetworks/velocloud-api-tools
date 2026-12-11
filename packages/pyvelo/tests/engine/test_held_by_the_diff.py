@@ -97,11 +97,12 @@ def held_as(scope: Scope, rule: dict[str, Json], choice: Json) -> tuple[bool, bo
 
 def reads_back(scope: Scope, rule: dict[str, Json]) -> bool:
     held = qos({**rule, "name": "Web"})
+    ctx = Context(scope, profile=profile_for(scope))
     reading = read_document(
         QOS,
-        named(QOS, held, scope, profile=profile_for(scope)),
+        named(QOS, held, scope, profile=ctx.profile),
         held,
-        ctx=Context(scope),
+        ctx=ctx,
     )
     return plan_edits(QOS, held, reading, scope) == ()
 

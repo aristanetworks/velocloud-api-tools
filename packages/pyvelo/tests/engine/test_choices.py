@@ -499,11 +499,12 @@ def exported_rule(scope: Scope, rule: dict[str, Json]) -> dict[str, Json]:
 
 
 def reads_back_unchanged(scope: Scope, rule: dict[str, Json]) -> bool:
+    ctx = Context(scope, profile=profile_for(scope))
     reading = read_document(
         QOS,
-        named(QOS, qos(rule), scope, profile=profile_for(scope)),
+        named(QOS, qos(rule), scope, profile=ctx.profile),
         qos(rule),
-        ctx=Context(scope),
+        ctx=ctx,
     )
     return plan_edits(QOS, qos(rule), reading, scope) == ()
 
@@ -625,11 +626,12 @@ def test_an_older_multipath_rule_with_no_outer_tag_exports_multipath(
     assert shown["network_service"] == "multipath"
     assert at(shown, CLOUD_POLICY) is ABSENT
     assert at(shown, EDGE_TAG) is ABSENT
+    ctx = Context(scope, profile=profile_for(scope))
     reading = read_document(
         QOS,
-        named(QOS, qos(held), scope, profile=profile_for(scope)),
+        named(QOS, qos(held), scope, profile=ctx.profile),
         qos(held),
-        ctx=Context(scope),
+        ctx=ctx,
     )
     assert plan_edits(QOS, qos(held), reading, scope) == ()
 
@@ -793,8 +795,9 @@ def test_a_rule_to_a_network_service_exports_no_path_choice(scope: Scope) -> Non
 @pytest.mark.parametrize("scope", SCOPES)
 def test_an_exported_choice_reads_as_no_change(scope: Scope) -> None:
     held = stored(scope, **MULTIPATH, priority="low", service_class="bulk")
-    exported = named(QOS, qos(held), scope, profile=profile_for(scope))
-    reading = read_document(QOS, exported, qos(held), ctx=Context(scope))
+    ctx = Context(scope, profile=profile_for(scope))
+    exported = named(QOS, qos(held), scope, profile=ctx.profile)
+    reading = read_document(QOS, exported, qos(held), ctx=ctx)
     assert plan_edits(QOS, qos(held), reading, scope) == ()
 
 
@@ -1250,12 +1253,8 @@ def test_the_export_of_a_rule_missing_an_object_reads_back_as_no_change(
     scope: Scope, rule: dict[str, Json]
 ) -> None:
     held = qos(rule)
-    after = target(
-        QOS,
-        named(QOS, held, scope, profile=profile_for(scope)),
-        held,
-        ctx=Context(scope),
-    )
+    ctx = Context(scope, profile=profile_for(scope))
+    after = target(QOS, named(QOS, held, scope, profile=ctx.profile), held, ctx=ctx)
     assert diff(QOS, held, after, scope) == ()
 
 

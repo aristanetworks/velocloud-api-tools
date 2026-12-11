@@ -478,11 +478,12 @@ def test_the_export_of_a_stored_target_rule_is_the_choice_by_stored_names(
     assert "action" not in shown or CLOUD.rpartition(".")[2] not in cast(
         "dict[str, Json]", shown["action"]
     )
+    ctx = Context(scope, profile=profile_for(scope))
     reading = read_document(
         QOS,
-        named(QOS, qos(held), scope, profile=profile_for(scope)),
+        named(QOS, qos(held), scope, profile=ctx.profile),
         qos(held),
-        ctx=Context(scope),
+        ctx=ctx,
     )
     assert plan_edits(QOS, qos(held), reading, scope) == ()
 
@@ -726,8 +727,9 @@ def test_k2_the_export_of_a_target_rule_reads_back_offline_as_no_change(
     scope: Scope, data: st.DataObject
 ) -> None:
     held = qos(data.draw(stored_rules(scope)))
-    exported = named(QOS, held, scope, profile=profile_for(scope))
-    reading = read_document(QOS, exported, held, ctx=Context(scope))
+    ctx = Context(scope, profile=profile_for(scope))
+    exported = named(QOS, held, scope, profile=ctx.profile)
+    reading = read_document(QOS, exported, held, ctx=ctx)
     judged()
     assert plan_edits(QOS, held, reading, scope) == ()
 

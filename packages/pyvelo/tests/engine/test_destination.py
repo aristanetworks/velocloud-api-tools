@@ -136,11 +136,12 @@ def test_the_export_states_the_destination_and_reads_back_offline(
     assert at(shown, "action.route_type") is None
     assert shown["network_service"] == "multipath"
     held = qos(rule)
+    ctx = Context(scope, profile=profile_for(scope))
     reading = read_document(
         QOS,
-        named(QOS, held, scope, profile=profile_for(scope)),
+        named(QOS, held, scope, profile=ctx.profile),
         held,
-        ctx=Context(scope),
+        ctx=ctx,
     )
     assert plan_edits(QOS, held, reading, scope) == ()
 
@@ -210,11 +211,12 @@ def test_an_any_rule_in_the_backhaul_layout_is_not_held_as_backhaul(
     assert "network_service" not in shown
     assert at(shown, "match.destination") == "any"
     held = qos(rule)
+    ctx = Context(scope, profile=profile_for(scope))
     reading = read_document(
         QOS,
-        named(QOS, held, scope, profile=profile_for(scope)),
+        named(QOS, held, scope, profile=ctx.profile),
         held,
-        ctx=Context(scope),
+        ctx=ctx,
     )
     assert plan_edits(QOS, held, reading, scope) == ()
 

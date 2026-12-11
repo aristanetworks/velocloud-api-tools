@@ -539,6 +539,47 @@ def test_an_inherited_dhcp_routed_parent_exports_no_stale_address() -> None:
     assert exported["routed_interfaces"] == [{"name": "GE3", "override": False}]
 
 
+def _profile_without_ge3() -> dict[str, Json]:
+    held = _ds()
+    rows = cast("list[dict[str, Json]]", held["routedInterfaces"])
+    held["routedInterfaces"] = [row for row in rows if row["name"] != "GE3"]
+    return held
+
+
+def test_an_export_whose_profile_lacks_the_row_keeps_by_its_own_addressing_type() -> (
+    None
+):
+    dhcp: Json = {**STALE_STATIC, "addressing": {"type": "DHCP", "cidrIp": "10.0.0.1"}}
+    stored = _ds(routedInterfaces=[dhcp])
+    exported = named(DS, stored, EDGE, profile=_profile_without_ge3())
+    assert is_dict(exported)
+    assert exported["routed_interfaces"] == [{"name": "GE3", "override": False}]
+
+
+def test_an_export_whose_profile_lacks_the_row_reads_back_what_its_type_omits() -> None:
+    v6: Json = {"addressing": {"type": "DHCP_STATELESS", "netmask": ""}}
+    stored = _ds(routedInterfaces=[{"name": "GE3", "v6Detail": v6}])
+    profile = _profile_without_ge3()
+    exported = named(DS, stored, EDGE, profile=profile)
+    reading = read_document(DS, exported, stored, ctx=Context(EDGE, profile=profile))
+    assert plan_edits(DS, stored, reading, EDGE) == ()
+
+
+def test_an_export_whose_profile_lacks_the_untyped_row_states_every_kept_value() -> (
+    None
+):
+    stored = _ds(
+        routedInterfaces=[{"name": "GE3", "dhcpServer": {"staticReserved": 0}}]
+    )
+    profile = _profile_without_ge3()
+    exported = named(DS, stored, EDGE, profile=profile)
+    assert is_dict(exported)
+    (row,) = cast("list[dict[str, Json]]", exported["routed_interfaces"])
+    assert "dhcp_server" in row
+    reading = read_document(DS, exported, stored, ctx=Context(EDGE, profile=profile))
+    assert plan_edits(DS, stored, reading, EDGE) == ()
+
+
 def test_the_effective_routed_parent_completes_by_the_profiles_addressing_type() -> (
     None
 ):
@@ -2045,7 +2086,6 @@ def test_a_subinterface_under_a_taken_over_parent_exports_as_stored() -> None:
     (sub,) = cast("list[dict[str, Json]]", shown["subinterfaces"])
     assert sub["advertise"] is True
     assert sub["v6_detail"] == {"trusted": True}
-    profile = _ds(routedInterfaces=[_ge(subinterfaces=[PROFILE_SUB])])
     assert _read_back(stored, profile) == ()
 
 

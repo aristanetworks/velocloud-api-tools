@@ -901,7 +901,8 @@ def test_the_export_states_no_flag() -> None:
 def test_an_edited_export_converges_after_one_apply() -> None:
     root = QOS
     stored = qos_edge({"lsInputType": "weight", "override": False})
-    document = named(root, stored, EDGE_QOS, profile=profile_for(EDGE_QOS))
+    ctx = Context(EDGE_QOS, profile=profile_for(EDGE_QOS))
+    document = named(root, stored, EDGE_QOS, profile=ctx.profile)
     assert document == {
         "_form": "complete",
         "segments": [{"segment": {"name": ""}, "cos_mapping": {}}],
@@ -911,7 +912,6 @@ def test_an_edited_export_converges_after_one_apply() -> None:
             {"segment": {"name": ""}, "cos_mapping": {"ls_input_type": "bandwidth"}}
         ]
     }
-    ctx = Context(EDGE_QOS)
     first = read_document(root, edited, stored, ctx=ctx)
     saved = apply(root, plan_edits(root, stored, first, EDGE_QOS), stored, EDGE_QOS)
     assert saved == qos_edge({"lsInputType": "bandwidth", "override": True})
@@ -1433,6 +1433,32 @@ def test_an_inheriting_network_exports_its_inherit_statement() -> None:
 def test_an_inheriting_network_export_reads_back_as_no_change() -> None:
     saved, profile = _inheriting_network()
     exported = named(DS, saved, EDGE_DS, profile=profile)
+    edits, _ = _read_and_apply(saved, exported, profile=profile)
+    assert edits == ()
+
+
+def _profile_without_the_network() -> Json:
+    return _ds("profile", lan={"networks": []})
+
+
+def test_an_inheriting_network_exports_its_edge_values_when_its_profile_lacks_it() -> (
+    None
+):
+    saved, _ = _inheriting_network()
+    exported = named(DS, saved, EDGE_DS, profile=_profile_without_the_network())
+    assert _held(exported, ("lan", "networks", 0)) == {
+        "vlan_id": 1,
+        "cidr_ip": "10.0.0.1",
+        "base_dhcp_address": 50,
+        "cost": 30,
+    }
+
+
+def test_an_inheriting_network_exported_when_its_profile_lacks_it_reads_back_as_no_change() -> (  # noqa: E501 (a long test name)
+    None
+):
+    saved, profile = _inheriting_network()
+    exported = named(DS, saved, EDGE_DS, profile=_profile_without_the_network())
     edits, _ = _read_and_apply(saved, exported, profile=profile)
     assert edits == ()
 

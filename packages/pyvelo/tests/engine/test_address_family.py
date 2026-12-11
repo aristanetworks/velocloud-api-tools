@@ -334,11 +334,12 @@ def test_a_stale_marker_of_the_other_family_is_shown_in_the_export(
     (shown,) = rules_of(named(QOS, qos(held), scope, profile=profile_for(scope)))
     assert at(shown, "match.nsd") == "gw"
     assert at(shown, "match.destination_ip_v6") == f"dc:{VE.logical_id}"
+    ctx = Context(scope, profile=profile_for(scope))
     reading = read_document(
         QOS,
-        named(QOS, qos(held), scope, profile=profile_for(scope)),
+        named(QOS, qos(held), scope, profile=ctx.profile),
         qos(held),
-        ctx=Context(scope),
+        ctx=ctx,
     )
     assert plan_edits(QOS, qos(held), reading, scope) == ()
 

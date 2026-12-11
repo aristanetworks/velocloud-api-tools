@@ -150,10 +150,10 @@ def test_a_local_edge_zscaler_config_at_its_default_is_exported_and_kept() -> No
     held = fallback(root, root.field("zscaler"), scope)
     assert held.kind == "value"
     value: Json = {"zscaler": held.value}
-    document = named(root, value, scope, profile=profile_for(scope))
+    profile: Json = {"zscaler": {"config": {"enabled": True, "override": False}}}
+    document = named(root, value, scope, profile=profile)
     assert is_dict(document)
     assert "zscaler" in document
-    profile: Json = {"zscaler": {"config": {"enabled": True, "override": False}}}
     reading = read_document(root, document, value, ctx=Context(scope, profile=profile))
     assert plan_edits(root, value, reading, scope) == ()
 
