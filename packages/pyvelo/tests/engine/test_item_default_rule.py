@@ -911,3 +911,22 @@ def test_a_taken_over_subinterface_keeps_its_own_static_address() -> None:
     assert is_dict(row)
     assert row["override"] is True
     assert row["addressing"] == mine["addressing"]
+
+
+def test_a_take_over_without_a_profile_names_the_edge_address_it_drops() -> None:
+    case = _routed_case()
+    doc: Json = {"routedInterfaces": {"GE3": {"trusted": True}}}
+    reading = read_document(DS, doc, case.stored, ctx=Context(EDGE))
+    saved = apply(DS, plan_edits(DS, case.stored, reading, EDGE), case.stored, EDGE)
+    row = _row(_routed(saved), case.key)
+    assert is_dict(row)
+    addressing = cast("Row", row["addressing"])
+    assert (row["override"], addressing["type"], addressing["cidrIp"]) == (
+        True,
+        "DHCP",
+        None,
+    )
+    note = _taken_note(reading)
+    assert set(note.names) == {f"addressing.{a}" for a in _ADDRESS}
+    assert "addressing.type" in note.why
+    assert "profile" not in note.why

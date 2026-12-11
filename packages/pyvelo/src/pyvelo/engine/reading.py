@@ -2242,19 +2242,24 @@ class Reader:
         self, here: Place, body: Statement, value: Json, profile: Value, old: Value
     ) -> None:
         chosen = place_variant(here, value) if is_dict(value) else None
-        if self.scope.layer != "edge" or chosen is None or not is_dict(profile):
+        if self.scope.layer != "edge" or chosen is None:
             return
         stated = _stated_paths(body)
-        own = stated | item_own_wires(chosen, self.scope, value)
-        names = layers.defaulted_fields(chosen, profile, value, own, self.scope)
+        names: tuple[str, ...] = ()
+        reasons: list[str] = []
+        if is_dict(profile):
+            own = stated | item_own_wires(chosen, self.scope, value)
+            names = layers.defaulted_fields(chosen, profile, value, own, self.scope)
+            reasons += [DEFAULT_REPLACES_PROFILE] if names else []
+        by = profile if is_dict(profile) else old
         obj = cast("Object", chosen.node)
-        dropped = layers.dropped_kept(obj, old, value, profile, stated)
-        why = DEFAULT_REPLACES_PROFILE
+        dropped = layers.dropped_kept(obj, old, value, by, stated)
         if dropped:
             switches = ", ".join(dict.fromkeys(at for at, _ in dropped))
             names = (*names, *(path for _, path in dropped))
-            why += DEFAULT_DROPS_EDGE_VALUES.format(switches=switches)
+            reasons.append(DEFAULT_DROPS_EDGE_VALUES.format(switches=switches))
         if names:
+            why = "; ".join(reasons)
             self.notes.append(Note(here.path, "default_replaces_profile", names, why))
 
     def built(

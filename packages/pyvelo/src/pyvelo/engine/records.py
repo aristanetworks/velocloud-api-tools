@@ -148,9 +148,9 @@ DEFAULT_REPLACES_PROFILE = (
     "stop running the profile's values; state them to keep them"
 )
 DEFAULT_DROPS_EDGE_VALUES = (
-    "; the edge's own values among them do not fit the default's {switches} and "
-    "would silently be dropped; to keep them, state {switches} as the edge runs it, "
-    "with those values"
+    "taking this item over starts it from its default, and the edge's own values "
+    "named here do not fit the default's {switches}, so they would silently be "
+    "dropped; to keep them, state {switches} as the edge runs it, with those values"
 )
 
 
