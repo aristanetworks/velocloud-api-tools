@@ -30,6 +30,7 @@ Declarations that shape what is sent beyond the caller's filter and sort:
 | declaration | on | meaning |
 | --- | --- | --- |
 | ``server_values`` | ``Field`` | the only values the VCO filters; others tested here |
+| ``server_ops`` | ``Field`` | the only operators the VCO filters; others tested here |
 | ``widen`` | ``FilterSpec`` | ``Widen``s lifting a narrowing the VCO makes itself |
 | ``default_sort`` | ``FilterSpec`` | sent and reported when the caller gives no sort |
 """
@@ -273,9 +274,11 @@ class Field:
     """Overrides the spec's ``negation_keeps_null`` for this field when set."""
     server_values: frozenset[str] | None = dataclass_field(default=None, kw_only=True)
     """The only values the VCO filters this field by; others are tested here."""
+    server_ops: frozenset[Op] | None = dataclass_field(default=None, kw_only=True)
+    """The only operators the VCO filters this field by; others are tested here."""
 
     def __post_init__(self) -> None:
-        """Refuse operators the type does not allow and a bad sort or value set."""
+        """Refuse operators the type does not allow and a bad sort, value or op set."""
         self._check_server_values()
         if (
             self.sort == "server"
@@ -288,6 +291,10 @@ class Field:
                 f"sort attribute) the VCO has no name to sort it by, so the sort "
                 f"would be ignored"
             )
+        self._check_ops()
+        self._check_server_ops()
+
+    def _check_ops(self) -> None:
         if self.ops is None:
             return
         if not self.ops:
@@ -301,6 +308,29 @@ class Field:
                 f"field {self.name!r} declares {listed(sorted(outside))}, which its "
                 f"type does not allow: the type allows "
                 f"{listed(default_ops(self.type))}"
+            )
+
+    def _check_server_ops(self) -> None:
+        if self.server_ops is None:
+            return
+        if not isinstance(self.where, Server):
+            raise FilterError(
+                f"field {self.name!r} declares server_ops but is filtered by "
+                f"{type(self.where).__name__.lower()}: the VCO never sees its "
+                f"conditions, so the operators it filters would mean nothing. "
+                f"Declare server_ops on a server field"
+            )
+        if not self.server_ops:
+            raise FilterError(
+                f"field {self.name!r} declares empty server_ops: no condition on it "
+                f"could ever reach the VCO. Omit server_ops to send every operator"
+            )
+        outside = self.server_ops - set(self.effective_ops)
+        if outside:
+            raise FilterError(
+                f"field {self.name!r} declares server_ops {listed(sorted(outside))}, "
+                f"which the field does not take: a caller could never use them. "
+                f"The field takes {listed(self.effective_ops)}"
             )
 
     def _check_server_values(self) -> None:
@@ -320,8 +350,10 @@ class Field:
             )
 
     def vco_filters(self, condition: Condition) -> bool:
-        """Whether the VCO filters *condition*: a server field, values it filters."""
+        """Whether the VCO filters *condition*, by its field, operator and values."""
         if not isinstance(self.where, Server):
+            return False
+        if self.server_ops is not None and condition.op not in self.server_ops:
             return False
         if self.server_values is None:
             return True

@@ -942,3 +942,84 @@ def test_an_empty_caller_sort_takes_the_default_sort() -> None:
 
 def _sort_items(plan: Split[ApiFilterTree]) -> list[_SortItem]:
     return [item for item in plan.sort_by if isinstance(item, _SortItem)]
+
+
+class _NamedItem(BaseModel):
+    name: str | None
+    state: str
+
+
+def _named_spec(
+    *, item_type: type[BaseModel] | None = _NamedItem, ranked: bool = False
+) -> FilterSpec[ApiFilterTree]:
+    return FilterSpec(
+        fields=(
+            Field(
+                "name",
+                Text,
+                server("name"),
+                server_ops=frozenset({"contains", "not_contains"}),
+                negation_keeps_null=True,
+            ),
+            Field("state", Text, server("state")),
+        ),
+        wire=EDGES_WIRE,
+        item_type=item_type,
+        ranked=ranked,
+        text_equality_ignores_case=True,
+    )
+
+
+SPEC_WITH_SERVER_OPS = _named_spec()
+
+
+def test_an_operator_in_server_ops_is_sent() -> None:
+    plan = split(F.name.contains("ab"), SPEC_WITH_SERVER_OPS, None)
+    assert _sent(plan) == {"field": "name", "operator": "contains", "value": "ab"}
+    assert plan.report.sent == (F.name.contains("ab"),)
+    assert plan.client is None
+
+
+@pytest.mark.parametrize(
+    ("condition", "matches"),
+    [
+        (F.name == "ABC", True),
+        (F.name != "abc", False),
+        (F.name.in_(["x", "Abc"]), True),
+        (F.name.is_null(), False),
+        (F.name.is_not_null(), True),
+    ],
+    ids=["eq", "ne", "in", "is_null", "is_not_null"],
+)
+def test_an_operator_outside_server_ops_is_applied_here(
+    condition: Condition,
+    matches: bool,  # noqa: FBT001 (a parameter of the test)
+) -> None:
+    plan = split(condition, SPEC_WITH_SERVER_OPS, None)
+    assert plan.server is None
+    assert plan.report.local == (condition,)
+    assert plan.client is not None
+    assert plan.client(_NamedItem(name="abc", state="s")) is matches
+
+
+def test_a_null_test_outside_server_ops_matches_a_null_item() -> None:
+    plan = split(F.name.is_null(), SPEC_WITH_SERVER_OPS, None)
+    assert plan.client is not None
+    assert plan.client(_NamedItem(name=None, state="s"))
+
+
+def test_an_any_with_an_operator_outside_server_ops_is_applied_here_whole() -> None:
+    either = (F.name == "abc") | (F.state == "s")
+    plan = split(either & (F.state == "t"), SPEC_WITH_SERVER_OPS, None)
+    assert plan.report.local == (either,)
+    assert plan.report.sent == (F.state == "t",)
+
+
+def test_an_operator_outside_server_ops_is_refused_on_untested_items() -> None:
+    with pytest.raises(FilterError, match=r"'name'.*'contains', 'not_contains'"):
+        _ = split(F.name == "abc", _named_spec(item_type=None), None)
+
+
+def test_an_operator_outside_server_ops_is_refused_on_a_ranked_read() -> None:
+    with pytest.raises(FilterError, match="ranked"):
+        _ = split(F.name == "abc", _named_spec(ranked=True), None)

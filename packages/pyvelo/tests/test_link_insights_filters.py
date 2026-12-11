@@ -818,7 +818,7 @@ def test_every_declared_server_op_has_a_wire_name(
     for field_ in spec.fields:
         if not isinstance(field_.where, Server):
             continue
-        for op in field_.effective_ops:
+        for op in field_.server_ops or field_.effective_ops:
             names = (">=", "<=") if op == "between" else (op,)
             assert all(n in wire.ops for n in names), (field_.name, op)
 

@@ -20,6 +20,7 @@ missing value is tested as null.
 | declaration | effect on the split |
 | --- | --- |
 | ``server_values`` | another value, or a null test, makes a client part |
+| ``server_ops`` | another operator makes a client part |
 | ``widen`` | ``every`` joins a server part naming no ``field``; not ``sent`` |
 | ``default_sort`` | taken for a ``None`` or empty sort; in ``sort_sent`` |
 """
@@ -324,6 +325,12 @@ def _server_names(spec: FilterSpec[Any]) -> list[str]:
 def _wire_reason(node: Filter, spec: FilterSpec[Any]) -> str | None:
     for condition in iter_conditions(node):
         field_ = spec.field(condition.field)
+        if field_.server_ops is not None and condition.op not in field_.server_ops:
+            return (
+                f"the VCO filters {field_.name!r} only with "
+                f"{listed(sorted(field_.server_ops))}, never with {condition.op!r}; "
+                f"use one of those operators"
+            )
         if field_.server_values is not None and not field_.vco_filters(condition):
             return (
                 f"the VCO filters {field_.name!r} only on "

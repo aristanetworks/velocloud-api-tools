@@ -475,3 +475,31 @@ def test_a_default_sort_longer_than_the_vco_takes_is_refused() -> None:
     _kind_spec(default_sort=(S.when.desc(), S.config.asc()), max_sort_keys=2)
     with pytest.raises(FilterError, match="default_sort"):
         _kind_spec(default_sort=(S.when.desc(), S.config.asc()))
+
+
+def test_server_ops_on_a_client_field_is_refused() -> None:
+    with pytest.raises(FilterError, match="server_ops"):
+        Field("name", Text, client("name"), server_ops=frozenset({"contains"}))
+
+
+def test_empty_server_ops_is_refused() -> None:
+    with pytest.raises(FilterError, match="server_ops"):
+        Field("name", Text, server("name"), server_ops=frozenset())
+
+
+def test_server_ops_outside_the_fields_ops_is_refused() -> None:
+    with pytest.raises(FilterError, match="'is_null'"):
+        Field(
+            "name",
+            Text,
+            server("name"),
+            ops=frozenset({"==", "contains"}),
+            server_ops=frozenset({"contains", "is_null"}),
+        )
+
+
+def test_server_ops_decide_which_conditions_the_vco_filters() -> None:
+    field_ = Field("name", Text, server("name"), server_ops=frozenset({"contains"}))
+    assert field_.vco_filters(Condition(field="name", op="contains", value="a"))
+    assert not field_.vco_filters(Condition(field="name", op="==", value="a"))
+    assert not field_.vco_filters(Condition(field="name", op="is_null"))
