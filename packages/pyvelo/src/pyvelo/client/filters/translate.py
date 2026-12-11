@@ -325,18 +325,10 @@ def _server_names(spec: FilterSpec[Any]) -> list[str]:
 def _wire_reason(node: Filter, spec: FilterSpec[Any]) -> str | None:
     for condition in iter_conditions(node):
         field_ = spec.field(condition.field)
-        if field_.server_ops is not None and condition.op not in field_.server_ops:
-            return (
-                f"the VCO filters {field_.name!r} only with "
-                f"{listed(sorted(field_.server_ops))}, never with {condition.op!r}; "
-                f"use one of those operators"
-            )
-        if field_.server_values is not None and not field_.vco_filters(condition):
-            return (
-                f"the VCO filters {field_.name!r} only on "
-                f"{listed(sorted(field_.server_values))}, never on another value "
-                f"or a null test"
-            )
+        if isinstance(field_.where, Server):
+            reason = field_.vco_refusal(condition)
+            if reason is not None:
+                return reason
     try:
         _ = spec.wire.encode(All(all=[node]))
     except FilterError as error:

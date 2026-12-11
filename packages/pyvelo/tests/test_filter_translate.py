@@ -685,6 +685,12 @@ def test_a_param_condition_refuses_a_field_the_caller_set_to_the_same_value() ->
         _ = plan.request(_ParamRequest(edge_id=[3]))
 
 
+def test_a_second_param_condition_on_an_untestable_read_keeps_the_wire_reason() -> None:
+    with pytest.raises(FilterError, match="cannot hold it together") as error:
+        _ = split(F.edge_id.in_([1]) & F.edge_id.in_([2]), _PARAM_SPEC, None)
+    assert "not by the VCO" not in str(error.value)
+
+
 class _PagedParamRequest(_ParamRequest):
     limit: int = 200
 

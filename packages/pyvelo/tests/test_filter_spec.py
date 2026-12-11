@@ -430,6 +430,38 @@ def _kind_spec(
     )
 
 
+@pytest.mark.parametrize("type_", [Number, Date, EnumOf(Color)])
+def test_server_values_on_a_field_that_is_not_text_is_refused(type_: ValueType) -> None:
+    with pytest.raises(FilterError, match=r"server_values.*text"):
+        _ = Field("kind", type_, server("kind"), server_values=frozenset({"a"}))
+
+
+def test_vco_refusal_names_the_operators_the_vco_takes() -> None:
+    field_ = Field("name", Text, server("name"), server_ops=frozenset({"contains"}))
+    reason = field_.vco_refusal(Condition(field="name", op="==", value="a"))
+    assert reason is not None
+    assert "'contains'" in reason
+
+
+def test_vco_refusal_names_the_values_the_vco_takes() -> None:
+    field_ = Field("kind", Text, server("kind"), server_values=frozenset({"a"}))
+    assert field_.vco_refusal(Condition(field="kind", op="in", value=["a"])) is None
+    for condition in (
+        Condition(field="kind", op="in", value=["a", "b"]),
+        Condition(field="kind", op="is_null"),
+    ):
+        reason = field_.vco_refusal(condition)
+        assert reason is not None
+        assert "'a'" in reason
+
+
+def test_vco_refusal_on_a_client_field_says_pyvelo_tests_it() -> None:
+    field_ = Field("kind", Text, client("kind"))
+    reason = field_.vco_refusal(Condition(field="kind", op="==", value="a"))
+    assert reason is not None
+    assert "client" in reason
+
+
 def test_server_values_on_a_client_field_is_refused() -> None:
     with pytest.raises(FilterError, match="server_values"):
         Field("kind", Text, client("kind"), server_values=frozenset({"a"}))

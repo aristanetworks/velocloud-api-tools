@@ -310,21 +310,31 @@ class Field:
                 f"{listed(default_ops(self.type))}"
             )
 
-    def _check_server_ops(self) -> None:
-        if self.server_ops is None:
+    def _check_server_set(
+        self,
+        declaration: Literal["server_values", "server_ops"],
+        declared: frozenset[str] | None,
+        noun: Literal["values", "operators"],
+    ) -> None:
+        if declared is None:
             return
         if not isinstance(self.where, Server):
             raise FilterError(
-                f"field {self.name!r} declares server_ops but is filtered by "
+                f"field {self.name!r} declares {declaration} but is filtered by "
                 f"{type(self.where).__name__.lower()}: the VCO never sees its "
-                f"conditions, so the operators it filters would mean nothing. "
-                f"Declare server_ops on a server field"
+                f"conditions, so the {noun} it filters would mean nothing. Declare "
+                f"{declaration} on a server field"
             )
-        if not self.server_ops:
+        if not declared:
             raise FilterError(
-                f"field {self.name!r} declares empty server_ops: no condition on it "
-                f"could ever reach the VCO. Omit server_ops to send every operator"
+                f"field {self.name!r} declares empty {declaration}: no condition on "
+                f"it could ever reach the VCO. Omit {declaration} to send all {noun}"
             )
+
+    def _check_server_ops(self) -> None:
+        self._check_server_set("server_ops", self.server_ops, "operators")
+        if self.server_ops is None:
+            return
         outside = self.server_ops - set(self.effective_ops)
         if outside:
             raise FilterError(
@@ -334,36 +344,44 @@ class Field:
             )
 
     def _check_server_values(self) -> None:
-        if self.server_values is None:
-            return
+        self._check_server_set("server_values", self.server_values, "values")
+        if self.server_values is not None and not isinstance(self.type, TextType):
+            raise FilterError(
+                f"field {self.name!r} declares server_values but is not text: the "
+                f"VCO's values are compared as text, so no condition on it would "
+                f"ever reach the VCO. Declare server_values on a text field"
+            )
+
+    def vco_refusal(self, condition: Condition) -> str | None:
+        """Why the VCO does not filter *condition*, or None when it does."""
         if not isinstance(self.where, Server):
-            raise FilterError(
-                f"field {self.name!r} declares server_values but is filtered by "
-                f"{type(self.where).__name__.lower()}: the VCO never sees its "
-                f"conditions, so the values it filters would mean nothing. Declare "
-                f"server_values on a server field"
+            return (
+                f"{self.name!r} is filtered by {type(self.where).__name__.lower()}, "
+                f"not by the VCO"
             )
-        if not self.server_values:
-            raise FilterError(
-                f"field {self.name!r} declares empty server_values: no condition on "
-                f"it could ever reach the VCO. Omit server_values to send them all"
+        if self.server_ops is not None and condition.op not in self.server_ops:
+            return (
+                f"the VCO filters {self.name!r} only with "
+                f"{listed(sorted(self.server_ops))}, never with {condition.op!r}; "
+                f"use one of those operators"
             )
+        if self.server_values is None:
+            return None
+        value = condition.value
+        values = value if isinstance(value, list) else [value]
+        if condition.op in NULL_OPS or not all(
+            isinstance(item, str) and item in self.server_values for item in values
+        ):
+            return (
+                f"the VCO filters {self.name!r} only on "
+                f"{listed(sorted(self.server_values))}, never on another value "
+                f"or a null test"
+            )
+        return None
 
     def vco_filters(self, condition: Condition) -> bool:
         """Whether the VCO filters *condition*, by its field, operator and values."""
-        if not isinstance(self.where, Server):
-            return False
-        if self.server_ops is not None and condition.op not in self.server_ops:
-            return False
-        if self.server_values is None:
-            return True
-        if condition.op in NULL_OPS:
-            return False
-        value = condition.value
-        values = value if isinstance(value, list) else [value]
-        return all(
-            isinstance(item, str) and item in self.server_values for item in values
-        )
+        return self.vco_refusal(condition) is None
 
     @property
     def item_path(self) -> str:
