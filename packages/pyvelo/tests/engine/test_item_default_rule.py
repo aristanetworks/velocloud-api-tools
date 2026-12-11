@@ -930,3 +930,40 @@ def test_a_take_over_without_a_profile_names_the_edge_address_it_drops() -> None
     assert set(note.names) == {f"addressing.{a}" for a in _ADDRESS}
     assert "addressing.type" in note.why
     assert "profile" not in note.why
+
+
+def test_a_take_over_stating_part_of_the_address_names_the_rest_it_drops() -> None:
+    row, reading = _taken_routed(
+        {"trusted": True, "addressing": {"cidrIp": "198.51.100.9"}}
+    )
+    assert cast("Row", row["addressing"])["type"] == "DHCP"
+    names = set(_taken_note(reading).names)
+    assert {"addressing.type", *(f"addressing.{a}" for a in _ADDRESS[1:])} <= names
+
+
+def _v6_static_case() -> Case:
+    case = _routed_case()
+    static: Row = {"type": "STATIC", "cidrPrefix": 64, "netmask": None}
+    theirs = _named(case.profile["routedInterfaces"], "GE3")["v6Detail"]
+    theirs["addressing"] = {**static, "cidrIp": "2001:db8::1", "gateway": None}
+    mine = _named(case.stored["routedInterfaces"], "GE3")["v6Detail"]
+    mine["addressing"] = {**static, "cidrIp": "2001:db8:1::7", "gateway": None}
+    return case
+
+
+def test_a_take_over_stating_a_v6_field_names_the_v6_address_it_drops() -> None:
+    row, reading = _taken_routed({"v6Detail": {"trusted": True}}, _v6_static_case())
+    v6 = cast("Row", cast("Row", row["v6Detail"])["addressing"])
+    assert (v6["type"], v6["cidrIp"]) == ("DHCP_STATELESS", None)
+    names = set(_taken_note(reading).names)
+    assert {"v6Detail.addressing.type", "v6Detail.addressing.cidrIp"} <= names
+
+
+def test_a_take_over_stating_the_address_exactly_names_nothing_under_it() -> None:
+    exact: Json = {
+        "_exact": {"type": "STATIC", "cidrIp": "198.51.100.9", "cidrPrefix": 24}
+    }
+    row, reading = _taken_routed({"trusted": True, "addressing": exact})
+    assert cast("Row", row["addressing"])["cidrIp"] == "198.51.100.9"
+    names = _taken_note(reading).names
+    assert not [n for n in names if n.startswith("addressing")]

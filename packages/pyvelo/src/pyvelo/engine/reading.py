@@ -2244,7 +2244,7 @@ class Reader:
         chosen = place_variant(here, value) if is_dict(value) else None
         if self.scope.layer != "edge" or chosen is None:
             return
-        stated = _stated_paths(body)
+        stated = _stated_ends(body)
         names: tuple[str, ...] = ()
         reasons: list[str] = []
         if is_dict(profile):
@@ -3732,6 +3732,29 @@ def _stated_leaves(stmt: Statement, prefix: str = "") -> frozenset[str]:
             return frozenset(f"{prefix}{key}" for key in value)
         case _:
             return frozenset({prefix.removesuffix(".")}) if prefix else frozenset()
+
+
+def _stated_ends(stmt: Statement, prefix: str = "") -> frozenset[str]:
+    """The stated leaves of *stmt*, with a whole object stated exactly as one end."""
+    match stmt:
+        case Pin(value=inner):
+            return _stated_ends(inner, prefix)
+        case Choice(readings=readings):
+            return frozenset[str]().union(
+                *(_stated_ends(r, prefix) for _, r in readings)
+            )
+        case Fields(exact=True) if prefix:
+            return frozenset({prefix.removesuffix(".")})
+        case Fields(stated=held):
+            return frozenset[str]().union(
+                *(
+                    _stated_ends(entry.value, f"{prefix}{entry.field.wire}.")
+                    for entry in held
+                    if isinstance(entry, Stated)
+                )
+            )
+        case _:
+            return _stated_leaves(stmt, prefix)
 
 
 def _stated_json(stmt: Statement) -> Value:
