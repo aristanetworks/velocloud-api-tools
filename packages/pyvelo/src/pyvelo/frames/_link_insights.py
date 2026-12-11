@@ -190,6 +190,11 @@ _VIEW_GRAIN: Final[Mapping[DegradationViewBy, tuple[str, ...]]] = {
     ),
     DegradationViewBy.ISP: ("enterprise_id", "isp"),
 }
+VIEW_KEY: Final[Mapping[DegradationViewBy, str]] = {
+    DegradationViewBy.LINK: "link_internal_id",
+    DegradationViewBy.EDGE: "edge_logical_id",
+    DegradationViewBy.ISP: "isp",
+}
 _VIEW_NAME: Final[Mapping[DegradationViewBy, str]] = {
     DegradationViewBy.LINK: "link_name",
     DegradationViewBy.EDGE: "edge_name",
@@ -260,6 +265,18 @@ _OVERVIEW_COUNTS: Final[tuple[Col, ...]] = tuple(
         ("degraded_links", "Links that were degraded."),
         ("degraded_edges", "Edges with a degraded link."),
         ("degraded_isps", "ISPs with a degraded link."),
+    )
+)
+COUNT_COLUMNS: Final = frozenset(
+    c.meta.name
+    for c in (
+        NUM_LINKS,
+        NUM_EDGES,
+        NUM_DEGRADED_LINKS,
+        NUM_DEGRADED_EDGES,
+        NUM_FLAPPING_LINKS,
+        NUM_FLAPPING_EDGES,
+        *_OVERVIEW_COUNTS,
     )
 )
 OVERVIEW_COLUMNS: Final[tuple[Col, ...]] = (
@@ -448,12 +465,23 @@ class _Summary[I: InsightsItem]:
     values: Callable[[I], tuple[dict[str, object], dict[str, object]]]
 
 
-def _summary_frame[I: InsightsItem](
+@dataclass(frozen=True)
+class SummaryRows:
+    """A summary's rows and what a frame over them needs, before any frame is built."""
+
+    rows: list[dict[str, object]]
+    columns: list[Col]
+    grain: list[str]
+    warnings: list[str]
+    others: dict[str, JsonValue] | None
+
+
+def _summary_rows[I: InsightsItem](
     items: Sequence[I],
     view: DegradationViewBy,
     ctx: InsightsContext,
     summary: _Summary[I],
-) -> Frame:
+) -> SummaryRows:
     kept, other = _split_others(items, view, summary.is_other)
     resolution = InsightsResolution(None if view is DegradationViewBy.ISP else ctx.ids)
     rows: list[dict[str, object]] = []
@@ -468,14 +496,28 @@ def _summary_frame[I: InsightsItem](
     if other is not None:
         counts, measured = summary.values(other)
         others = _others(measured, counts, summary.measures)
-    return insights_frame(
-        rows,
-        [*_VIEW_COLUMNS[view], RANK, *summary.counts, *summary.measures],
-        ctx,
-        entity=view.value,
+    columns = [*_VIEW_COLUMNS[view], RANK, *summary.counts, *summary.measures]
+    names = [c.name for c in columns]
+    return SummaryRows(
+        rows=[{n: row.get(n) for n in names} for row in rows],
+        columns=columns,
         grain=list(_VIEW_GRAIN[view]),
         warnings=warnings,
         others=others,
+    )
+
+
+def _summary_frame(
+    summary: SummaryRows, view: DegradationViewBy, ctx: InsightsContext
+) -> Frame:
+    return insights_frame(
+        summary.rows,
+        summary.columns,
+        ctx,
+        entity=view.value,
+        grain=summary.grain,
+        warnings=summary.warnings,
+        others=summary.others,
     )
 
 
@@ -552,13 +594,13 @@ def _detail_counts(detail: Mapping[str, object] | None) -> dict[str, object]:
     }
 
 
-def degradation_summary_frame(
+def degradation_summary_rows(
     result: GetLinkDegradationSummaryResult,
     view_by: DegradationViewBy,
     stages: Sequence[Stage],
     ctx: InsightsContext,
-) -> Frame:
-    """One row per VCO item, in VCO order, with the degradation of *stages*."""
+) -> SummaryRows:
+    """The rows of a degradation summary, in VCO order, with *stages* degradation."""
     ordered: tuple[Stage, ...] = tuple(s for s in STAGES if s in stages)
 
     def values(
@@ -567,7 +609,7 @@ def degradation_summary_frame(
         counts = _detail_counts(value_or(item.detail, None))
         return counts, _summary_degradation(value_or(item.degradation, None), ordered)
 
-    return _summary_frame(
+    return _summary_rows(
         value_or(result.data, None) or [],
         view_by,
         ctx,
@@ -580,12 +622,23 @@ def degradation_summary_frame(
     )
 
 
-def flap_summary_frame(
+def degradation_summary_frame(
+    result: GetLinkDegradationSummaryResult,
+    view_by: DegradationViewBy,
+    stages: Sequence[Stage],
+    ctx: InsightsContext,
+) -> Frame:
+    """One row per VCO item, in VCO order, with the degradation of *stages*."""
+    rows = degradation_summary_rows(result, view_by, stages, ctx)
+    return _summary_frame(rows, view_by, ctx)
+
+
+def flap_summary_rows(
     result: GetLinkFlapSummaryResult,
     view_by: DegradationViewBy,
     ctx: InsightsContext,
-) -> Frame:
-    """One row per VCO item, in VCO order, with its flap count."""
+) -> SummaryRows:
+    """The rows of a flap summary, in VCO order, with each item's flap count."""
 
     def values(
         item: LinkFlapSummaryItem,
@@ -593,7 +646,7 @@ def flap_summary_frame(
         counts = cells(item.detail, {c.name: c.name for c in _FLAP_DETAIL})
         return counts, {"total_flaps": value_or(item.total_flaps, None)}
 
-    return _summary_frame(
+    return _summary_rows(
         value_or(result.data, None) or [],
         view_by,
         ctx,
@@ -604,6 +657,15 @@ def flap_summary_frame(
             values=values,
         ),
     )
+
+
+def flap_summary_frame(
+    result: GetLinkFlapSummaryResult,
+    view_by: DegradationViewBy,
+    ctx: InsightsContext,
+) -> Frame:
+    """One row per VCO item, in VCO order, with its flap count."""
+    return _summary_frame(flap_summary_rows(result, view_by, ctx), view_by, ctx)
 
 
 _LINK_KEY: Final = ["enterprise_id", "edge_id", "link_id"]

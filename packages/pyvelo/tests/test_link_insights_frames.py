@@ -15,14 +15,18 @@ from pyvelo.client.schemas.monitoring import (
 )
 from pyvelo.core.identity import EdgeIdentity, LinkIdentity
 from pyvelo.frames._link_insights import (
+    COUNT_COLUMNS,
     DEGRADATION_COLUMNS,
     INTERVAL_AS_REQUESTED,
     OTHERS_NAME,
+    VIEW_KEY,
     ZERO_UUID,
     InsightsContext,
     degradation_summary_frame,
+    degradation_summary_rows,
     details_frame,
     flap_summary_frame,
+    flap_summary_rows,
     overview_frame,
 )
 from pyvelo.frames.frame import Frame
@@ -125,6 +129,40 @@ def _flap_frame(name: str) -> Frame:
     view = _view(name)
     ids = None if view is ISP else _recorded_ids()
     return flap_summary_frame(_flap(name), view, _ctx(ids))
+
+
+def test_degradation_summary_rows_match_the_summary_frame() -> None:
+    ctx = _ctx(_recorded_ids())
+    rows = degradation_summary_rows(_deg("deg_edge_limit1"), EDGE, ["before"], ctx)
+    frame = degradation_summary_frame(_deg("deg_edge_limit1"), EDGE, ["before"], ctx)
+    assert [c.name for c in rows.columns] == frame.columns
+    assert rows.rows == frame.rows
+    assert rows.others == _meta(frame).others
+    assert rows.others is not None
+    assert rows.grain == _meta(frame).grain
+    assert [INTERVAL_AS_REQUESTED, *rows.warnings] == _meta(frame).warnings
+
+
+def test_flap_summary_rows_match_the_summary_frame() -> None:
+    ctx = _ctx(_recorded_ids())
+    rows = flap_summary_rows(_flap("flap_link_limit1"), LINK, ctx)
+    frame = flap_summary_frame(_flap("flap_link_limit1"), LINK, ctx)
+    assert [c.name for c in rows.columns] == frame.columns
+    assert rows.rows == frame.rows
+    assert rows.others == _meta(frame).others
+    assert rows.others is not None
+    assert rows.grain == _meta(frame).grain
+    assert [INTERVAL_AS_REQUESTED, *rows.warnings] == _meta(frame).warnings
+
+
+def test_view_keys_and_count_columns() -> None:
+    assert VIEW_KEY == {
+        LINK: "link_internal_id",
+        EDGE: "edge_logical_id",
+        ISP: "isp",
+    }
+    assert "num_links" in COUNT_COLUMNS
+    assert "total_flaps" not in COUNT_COLUMNS
 
 
 def _meta(frame: Frame) -> FrameMeta:
