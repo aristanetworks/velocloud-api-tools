@@ -1,7 +1,7 @@
 """The requests and results of the ``event/`` methods and of enterprise alerts.
 
-An enterprise event read takes filters and sorts in the common form, declared by
-``GetEnterpriseEvents.filterable``.
+The event reads (enterprise, operator, partner) take filters and sorts in the common
+form, declared by each request's ``filterable``.
 """
 
 import uuid
@@ -34,13 +34,14 @@ from pyvelo.client.filters.spec import FilterSpec
 from pyvelo.client.filters.wire import EVENTS_WIRE
 from pyvelo.client.schemas.event_filter_spec import (
     ENTERPRISE_EVENT_FILTER_FIELDS,
+    OPERATOR_EVENT_FILTER_FIELDS,
+    PROXY_EVENT_FILTER_FIELDS,
     EventSortItem,
+    OperatorEventSortItem,
+    ProxyEventSortItem,
 )
 from pyvelo.core import (
     Alias,
-    ApiFiltersAnd,
-    ApiFiltersOr,
-    ApiGroupFilters,
     ApiInterval,
     PaginatedVcoModel,
     VcoModel,
@@ -367,7 +368,32 @@ class GetEnterpriseEventsItem(VcoModel):
     )
 
 
-class GetEnterpriseEvents(PaginatedVcoModel):
+class _FilteredEventRequest(PaginatedVcoModel):
+    @field_validator("filters", mode="before", check_fields=False)
+    @classmethod
+    def _refuse_raw_filters(cls, value: object) -> object:
+        if value is not MISSING:
+            raise ValueError(
+                "a filter set on the request skips pyvelo's field and operator "
+                "checks and its AND root, so a misnamed field or a bare condition "
+                "reaches the VCO unchecked and the read fails or comes back wrong. "
+                "Pass the filter to the operation as filters="
+            )
+        return value
+
+    @field_validator("sort_by", mode="before", check_fields=False)
+    @classmethod
+    def _refuse_raw_sort_by(cls, value: object) -> object:
+        if value is not MISSING:
+            raise ValueError(
+                "a sort set on the request skips pyvelo's sort checks and its "
+                "newest-first default, so the rows come back silently in another "
+                "order. Pass the sort to the operation as sort="
+            )
+        return value
+
+
+class GetEnterpriseEvents(_FilteredEventRequest):
     enterprise_id: int | MISSING = MISSING
     edge_id: list[int] | int | MISSING = MISSING
     filters: SkipJsonSchema[ApiFilterTree | MISSING] = MISSING
@@ -384,29 +410,6 @@ class GetEnterpriseEvents(PaginatedVcoModel):
         item_type=GetEnterpriseEventsItem,
         sort_item=EventSortItem.of,
     )
-
-    @field_validator("filters", mode="before")
-    @classmethod
-    def _refuse_raw_filters(cls, value: object) -> object:
-        if value is not MISSING:
-            raise ValueError(
-                "a filter set on the request skips pyvelo's field and operator "
-                "checks and its AND root, so a misnamed field or a bare condition "
-                "reaches the VCO unchecked and the read fails or comes back wrong. "
-                "Pass the filter to the operation as filters="
-            )
-        return value
-
-    @field_validator("sort_by", mode="before")
-    @classmethod
-    def _refuse_raw_sort_by(cls, value: object) -> object:
-        if value is not MISSING:
-            raise ValueError(
-                "a sort set on the request skips pyvelo's sort checks and its "
-                "newest-first default, so the rows come back silently in another "
-                "order. Pass the sort to the operation as sort="
-            )
-        return value
 
 
 # ---------------------------------------------------------------------------
@@ -545,95 +548,43 @@ class GetAlertsByType(VcoModel):
 # ---------------------------------------------------------------------------
 
 
-class EventListSorting[AttributeT: str](VcoModel):
-    attribute: AttributeT
-    type_: Annotated[SortingDirection, Alias("type")]
-
-
-class _EventListRequest[SortAttributeT: str](PaginatedVcoModel):
-    filters: ApiGroupFilters | MISSING = MISSING
+class _EventListRequest(_FilteredEventRequest):
+    filters: SkipJsonSchema[ApiFilterTree | MISSING] = MISSING
     interval: ApiInterval | MISSING = MISSING
-    sort_by: list[EventListSorting[SortAttributeT]] | MISSING = MISSING
     limit: int | MISSING = MISSING
     quick_search: str | MISSING = MISSING
 
-    _filter_fields: ClassVar[frozenset[str]]
-    _username_field: ClassVar[str]
 
-    @field_validator("filters")
-    @classmethod
-    def _require_known_filter_fields(
-        cls, value: ApiGroupFilters | MISSING
-    ) -> ApiGroupFilters | MISSING:
-        match value:
-            case ApiFiltersOr():
-                # The VCO reads only an AND filter root.
-                raise ValueError("filters must be one 'and' group")
-            case ApiFiltersAnd(and_=leaves):
-                fields = {leaf.field for leaf in leaves}
-            case _:
-                return value
-        if "user" in fields:
-            raise ValueError(f"filter field 'user' is now {cls._username_field!r}")
-        if unknown := fields - cls._filter_fields:
-            known = ", ".join(sorted(cls._filter_fields))
-            raise ValueError(
-                f"unknown filter fields {', '.join(sorted(unknown))}; known: {known}"
-            )
-        return value
-
-
-type _OperatorEventSortAttribute = Literal[
-    "eventTime", "event", "gatewayName", "operatorUsername", "severity", "message"
-]
-
-
-OperatorEventSorting = EventListSorting[_OperatorEventSortAttribute]
-
-
-class GetOperatorEventsList(_EventListRequest[_OperatorEventSortAttribute]):
+class GetOperatorEventsList(_EventListRequest):
     network_id: int | MISSING = MISSING
     gateway_id: list[int] | MISSING = MISSING
+    sort_by: SkipJsonSchema[list[OperatorEventSortItem] | MISSING] = MISSING
 
-    _filter_fields: ClassVar[frozenset[str]] = frozenset(
-        {"event", "severity", "operatorUsername", "gatewayName", "message"}
+    filterable: ClassVar[FilterSpec[ApiFilterTree]] = FilterSpec(
+        OPERATOR_EVENT_FILTER_FIELDS,
+        EVENTS_WIRE,
+        max_sort_keys=2,
+        text_equality_ignores_case=True,
+        sort_item=OperatorEventSortItem.of,
     )
-    _username_field: ClassVar[str] = "operatorUsername"
 
 
 class OperatorEventItem(VcoModel):
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="allow")
 
 
-type _ProxyEventSortAttribute = Literal[
-    "eventTime",
-    "event",
-    "enterpriseName",
-    "proxyUsername",
-    "gatewayName",
-    "severity",
-    "message",
-]
-
-
-ProxyEventSorting = EventListSorting[_ProxyEventSortAttribute]
-
-
-class GetProxyEventsList(_EventListRequest[_ProxyEventSortAttribute]):
+class GetProxyEventsList(_EventListRequest):
     enterprise_proxy_id: int  # The VCO refuses a proxy event read without it.
     enterprise_id: list[int] | MISSING = MISSING
+    sort_by: SkipJsonSchema[list[ProxyEventSortItem] | MISSING] = MISSING
 
-    _filter_fields: ClassVar[frozenset[str]] = frozenset(
-        {
-            "event",
-            "severity",
-            "enterpriseName",
-            "proxyUsername",
-            "gatewayName",
-            "message",
-        }
+    filterable: ClassVar[FilterSpec[ApiFilterTree]] = FilterSpec(
+        PROXY_EVENT_FILTER_FIELDS,
+        EVENTS_WIRE,
+        max_sort_keys=2,
+        text_equality_ignores_case=True,
+        sort_item=ProxyEventSortItem.of,
     )
-    _username_field: ClassVar[str] = "proxyUsername"
 
 
 class ProxyEventItem(VcoModel):

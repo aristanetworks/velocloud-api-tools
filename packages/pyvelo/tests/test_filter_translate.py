@@ -85,6 +85,21 @@ class _SortItem(SortItem):
     attribute: str
 
 
+class _Stats(BaseModel):
+    score: int
+
+
+class _SpecItem(BaseModel):
+    name: str
+    isp: str
+    edge_logical_id: str
+    state: str
+    link_id: int
+    stats: _Stats
+    seen: datetime
+    label: str
+
+
 def _spec(
     *,
     ranked: bool = False,
@@ -113,6 +128,7 @@ def _spec(
         defaults=defaults,
         max_sort_keys=max_sort_keys,
         sort_item=_SortItem.of,
+        item_type=_SpecItem,
     )
 
 
@@ -442,9 +458,15 @@ def test_by_name_enum_refusal_says_to_pass_the_member_name() -> None:
         _ = split(F.kind == Kind.VOICE, spec, None)
 
 
+class _Updated(BaseModel):
+    updated: datetime
+
+
 def test_date_condition_parses_its_value_once(monkeypatch: pytest.MonkeyPatch) -> None:
     spec = FilterSpec(
-        fields=(Field("updated", Date, client("updated")),), wire=LINK_INSIGHTS_WIRE
+        fields=(Field("updated", Date, client("updated")),),
+        wire=LINK_INSIGHTS_WIRE,
+        item_type=_Updated,
     )
     parts = split(F.updated >= "2026-12-01T00:00:00Z", spec, None)
     assert parts.client is not None
@@ -503,7 +525,10 @@ def test_item_keys_refuse_an_undeclared_field() -> None:
 
 
 def test_item_keys_are_empty_without_an_item_type() -> None:
-    assert item_keys(["name"], _spec(), _UuidItem) == []
+    assert (
+        item_keys(["name"], dataclasses.replace(_spec(), item_type=None), _UuidItem)
+        == []
+    )
 
 
 def test_item_keys_reads_keys_of_the_given_model() -> None:

@@ -1,4 +1,4 @@
-"""What ``event/getEnterpriseEventsList`` filters and sorts on.
+"""What the ``event/`` list methods filter and sort on.
 
 | rule | meaning |
 | --- | --- |
@@ -11,7 +11,8 @@
 | text ``==``, ``in``, ``contains`` | the VCO ignores case; pyvelo does too |
 | text matches with LIKE wildcards | applied by pyvelo, never sent |
 | ``edge_name``, ``segment_name``, ``enterprise_username`` | no null tests |
-| operator, proxy reads | user field is ``operatorUsername``, ``proxyUsername`` |
+| operator, proxy reads | ``username`` is ``operatorUsername``, ``proxyUsername`` |
+| operator, proxy reads | no local tests or sorts: pyvelo cannot read their items |
 
 The VCO stores null in the three text fields above and returns ``""``, which the
 item reads as missing, so a null test applied by pyvelo would disagree with the VCO.
@@ -37,23 +38,34 @@ from pyvelo.core.filters import EQUALITY_OPS, NULL_OPS, S, Sort
 
 _TEXT_WITHOUT_NULL: Final = frozenset(default_ops(Text)) - NULL_OPS
 
+_EVENT: Final = Field(
+    "event",
+    EnumOf(EventType),
+    server("event"),
+    ops=EQUALITY_OPS,
+    sort="server",
+    item="event",
+)
+_SEVERITY: Final = Field(
+    "severity",
+    EnumOf(EventSeverity),
+    server("severity"),
+    ops=EQUALITY_OPS,
+    sort="server",
+    item="severity",
+)
+_EVENT_TIME: Final = Field(
+    "event_time",
+    Date,
+    client("event_time"),
+    ops=frozenset({">=", "<=", "between"}),
+    sort="server",
+    sort_name="eventTime",
+)
+
 ENTERPRISE_EVENT_FILTER_FIELDS: Final[tuple[Field, ...]] = (
-    Field(
-        "event",
-        EnumOf(EventType),
-        server("event"),
-        ops=EQUALITY_OPS,
-        sort="server",
-        item="event",
-    ),
-    Field(
-        "severity",
-        EnumOf(EventSeverity),
-        server("severity"),
-        ops=EQUALITY_OPS,
-        sort="server",
-        item="severity",
-    ),
+    _EVENT,
+    _SEVERITY,
     Field(
         "category",
         EnumOf(EventCategory),
@@ -95,14 +107,33 @@ ENTERPRISE_EVENT_FILTER_FIELDS: Final[tuple[Field, ...]] = (
     ),
     Field("message", Text, server("message"), sort="server", item="message"),
     Field("detail", Text, server("detail"), item="detail"),
-    Field(
-        "event_time",
-        Date,
-        client("event_time"),
-        ops=frozenset({">=", "<=", "between"}),
-        sort="server",
-        sort_name="eventTime",
-    ),
+    _EVENT_TIME,
+)
+
+
+def _event_text(name: str, vco_name: str) -> Field:
+    return Field(name, Text, server(vco_name), sort="server")
+
+
+OPERATOR_EVENT_FILTER_FIELDS: Final[tuple[Field, ...]] = (
+    _EVENT,
+    _SEVERITY,
+    _event_text("username", "operatorUsername"),
+    _event_text("gateway_name", "gatewayName"),
+    _event_text("message", "message"),
+    Field("gateway_id", Number, param("gateway_id"), ops=EQUALITY_OPS),
+    _EVENT_TIME,
+)
+
+PROXY_EVENT_FILTER_FIELDS: Final[tuple[Field, ...]] = (
+    _EVENT,
+    _SEVERITY,
+    _event_text("username", "proxyUsername"),
+    _event_text("gateway_name", "gatewayName"),
+    _event_text("enterprise_name", "enterpriseName"),
+    _event_text("message", "message"),
+    Field("enterprise_id", Number, param("enterprise_id"), ops=EQUALITY_OPS),
+    _EVENT_TIME,
 )
 
 NEWEST_FIRST: Final[Sort] = [S.event_time.desc()]
@@ -117,6 +148,28 @@ class EventSortItem(SortItem):
         "segmentName",
         "edgeName",
         "enterpriseUsername",
+        "severity",
+        "message",
+    ]
+
+
+class OperatorEventSortItem(SortItem):
+    """One ``sortBy`` key of ``event/getOperatorEventsList``."""
+
+    attribute: Literal[
+        "eventTime", "event", "gatewayName", "operatorUsername", "severity", "message"
+    ]
+
+
+class ProxyEventSortItem(SortItem):
+    """One ``sortBy`` key of ``event/getProxyEventsList``."""
+
+    attribute: Literal[
+        "eventTime",
+        "event",
+        "enterpriseName",
+        "proxyUsername",
+        "gatewayName",
         "severity",
         "message",
     ]

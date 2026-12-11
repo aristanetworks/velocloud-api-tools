@@ -257,3 +257,40 @@ async def test_an_edge_id_the_request_already_sets_is_not_replaced(
         _ = client.get_enterprise_events(
             GetEnterpriseEvents(edge_id=1), filters=F.edge_id == 7
         )
+
+
+def test_an_event_type_the_enum_lacks_is_refused() -> None:
+    with pytest.raises(FilterError, match="'event'"):
+        _ = split(F.event == "NOT_AN_EVENT", GetEnterpriseEvents.filterable, None)
+
+
+async def test_a_row_with_an_unknown_event_type_is_still_read(
+    client: VcoClient, rows: list[dict[str, Any]]
+) -> None:
+    rows.append(_row(4, event="NOT_AN_EVENT", edgeId=7, category="SYSTEM", message="m"))
+    collected = await client.get_enterprise_events(GetEnterpriseEvents()).collect(10)
+    assert [item.event for item in collected.items][-1] == "NOT_AN_EVENT"
+
+
+async def test_the_default_sort_is_sent_when_every_caller_key_is_applied_here(
+    client: VcoClient, sent: list[dict[str, Any]]
+) -> None:
+    paged = client.get_enterprise_events(GetEnterpriseEvents(), sort=[S.category.asc()])
+    collected = await paged.collect(10)
+    assert sent[0]["sortBy"] == [{"attribute": "eventTime", "type": "DESC"}]
+    assert paged.filter_report is not None
+    assert paged.filter_report.sort_sent == ()
+    assert paged.filter_report.sort_local == (S.category.asc(),)
+    assert [e.id_ for e in collected.items] == [2, 1, 3]
+
+
+async def test_only_the_callers_keys_are_sent_when_one_reaches_the_vco(
+    client: VcoClient, sent: list[dict[str, Any]]
+) -> None:
+    paged = client.get_enterprise_events(
+        GetEnterpriseEvents(), sort=[S.severity.asc(), S.category.asc()]
+    )
+    _ = await paged.collect(10)
+    assert sent[0]["sortBy"] == [{"attribute": "severity", "type": "ASC"}]
+    assert paged.filter_report is not None
+    assert paged.filter_report.sort_sent == (S.severity.asc(),)

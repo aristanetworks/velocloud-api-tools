@@ -2156,17 +2156,6 @@ class ApiFiltersAnd(VcoModel):
 
 
 _BARE_FILTER_FIELD_KEYS = ("field", "fieldName")
-_BARE_FILTER_OP_KEYS = ("operator", "op")
-_GROUP_KEYS = ("and", "and_", "or", "or_")
-
-
-def _looks_like_bare_filter(v: Mapping[object, object]) -> bool:
-    """True if dict has a field-name key and an operator key but no group key."""
-    return (
-        any(k in v for k in _BARE_FILTER_FIELD_KEYS)
-        and any(k in v for k in _BARE_FILTER_OP_KEYS)
-        and not any(k in v for k in _GROUP_KEYS)
-    )
 
 
 def _api_filters_discriminator(v: object) -> str | None:  # noqa: PLR0911 (existing: split it when it next changes)
@@ -2193,31 +2182,6 @@ type ApiFilters = Annotated[
         | Annotated[ApiFiltersOr, Tag("or")]
     ),
     Discriminator(_api_filters_discriminator),
-]
-
-
-def _wrap_bare_filter(v: object) -> object:
-    """Wrap a bare single filter into an ApiFiltersAnd group.
-
-    Some VCO endpoints reject bare single-filter payloads — they require an
-    and/or group even for a single condition.  Also normalises JSON-Schema
-    keywords that LLMs confuse with filter operator keys.
-    """
-    if isinstance(v, ApiFilter):
-        return ApiFiltersAnd(and_=[v])
-    if is_dict(v):
-        if "anyOf" in v or "oneOf" in v:
-            return {"or": v.get("anyOf") or v.get("oneOf")}
-        if "allOf" in v:
-            return {"and": v["allOf"]}
-        if _looks_like_bare_filter(v):
-            return {"and": [v]}
-    return v
-
-
-type ApiGroupFilters = Annotated[
-    ApiFiltersAnd | ApiFiltersOr,
-    BeforeValidator(_wrap_bare_filter),
 ]
 
 

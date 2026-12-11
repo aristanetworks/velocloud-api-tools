@@ -315,6 +315,29 @@ def _server_names(spec: FilterSpec[Any]) -> list[str]:
     return [f.name for f in spec.fields if not isinstance(f.where, Client)]
 
 
+def _refuse_untestable(
+    parts: _Parts, sorts: "SortSplit", spec: FilterSpec[Any]
+) -> None:
+    if parts.local:
+        named = listed(
+            dict.fromkeys(
+                c.field for node in parts.local for c in iter_conditions(node)
+            )
+        )
+        raise FilterError(
+            f"pyvelo cannot test the items of this read, so a condition on {named} "
+            f"would be dropped, not applied. Filter on fields the VCO filters: "
+            f"{listed(_server_names(spec))}"
+        )
+    if sorts.local:
+        named = listed(dict.fromkeys(key.field for key in sorts.local))
+        raise FilterError(
+            f"pyvelo cannot sort the items of this read, so a sort on {named} would "
+            f"be ignored, not applied. The VCO sorts by the first "
+            f"{spec.max_sort_keys} keys when they are fields it sorts"
+        )
+
+
 def split[W](
     filter: Filter | None,  # noqa: A002
     spec: FilterSpec[W],
@@ -326,7 +349,9 @@ def split[W](
 
     Fields the filter does not name take the spec's defaults. Integer IDs resolve
     through *ids*; one that does not resolve is refused, never sent. On a ranked read
-    any condition left to pyvelo is refused, as it would run after the VCO's cut.
+    any condition left to pyvelo is refused, as it would run after the VCO's cut. A
+    spec with no ``item_type`` cannot test or sort items, so any condition or sort key
+    left to pyvelo is refused there too.
     When *filter* or *sort* names a ``local_text_when`` field, text conditions go to
     pyvelo, an ``Any_`` holding one whole.
     """
@@ -347,6 +372,9 @@ def split[W](
             f"would run after that cut and silently drop rows. Filter on fields the "
             f"VCO filters: {listed(_server_names(spec))}"
         )
+    sorts = sort_split(sort, spec)
+    if spec.item_type is None:
+        _refuse_untestable(parts, sorts, spec)
     params = {
         name: _values(condition, spec, ids) for name, condition in parts.params.items()
     }
@@ -356,7 +384,6 @@ def split[W](
         else None
     )
     predicate = _compile(All(all=parts.local), spec, ids) if parts.local else None
-    sorts = sort_split(sort, spec)
     report = FilterReport(
         tuple(parts.sent), tuple(parts.local), sorts.sent, sorts.local
     )
