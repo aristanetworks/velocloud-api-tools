@@ -161,7 +161,7 @@ def display_for(meta: ColumnMeta) -> Display:
     if meta.role == "measure":
         facets = meta.facets
         parts = [facets.stage, facets.severity, facets.direction]
-        name = SEPARATOR.join([name, *(FACET_NAMES[p] for p in parts if p)])
+        name = SEPARATOR.join([name, *(FACET_NAMES.get(p, p) for p in parts if p)])
     return Display(name=name)
 
 

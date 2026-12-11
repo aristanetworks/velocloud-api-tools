@@ -1,18 +1,30 @@
 import importlib
 import pkgutil
 from datetime import UTC, datetime
+from types import MappingProxyType
+from typing import get_args
 
 import polars as pl
 import pytest
 import pyvelo.frames
-from pyvelo.frames import ColumnMeta, Display, Facets, Frame, FrameMeta, Source
+from pyvelo.frames import (
+    ColumnMeta,
+    Display,
+    Facets,
+    Frame,
+    FrameMeta,
+    Source,
+    display_names,
+)
 from pyvelo.frames.columns import Col, declared_frame
 from pyvelo.frames.display_names import (
+    FACET_NAMES,
     METRIC_NAMES,
     display_for,
     uses_fallback,
 )
 from pyvelo.frames.id_columns import EDGE_ID, EDGE_NAME
+from pyvelo.frames.meta import Direction, Severity, Stage
 
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
 T1 = datetime(2026, 1, 2, tzinfo=UTC)
@@ -178,3 +190,15 @@ def test_declared_columns_that_fall_back_are_pinned() -> None:
     assert (
         sorted({c.name for c in _declared_columns() if uses_fallback(c)}) == FALLBACKS
     )
+
+
+def test_every_facet_value_has_a_name() -> None:
+    values = {v for t in (Stage, Severity, Direction) for v in get_args(t.__value__)}
+    assert values == FACET_NAMES.keys()
+
+
+def test_a_facet_without_a_name_shows_its_value(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(display_names, "FACET_NAMES", MappingProxyType({}))
+    assert display_for(BYTES_RX.meta).name == "Bytes · rx"
