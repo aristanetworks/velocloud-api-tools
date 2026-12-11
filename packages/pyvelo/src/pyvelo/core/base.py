@@ -2234,20 +2234,47 @@ type TreeOperator = Literal[
     "greaterOrEquals",
     "lesserThan",
     "lesserOrEquals",
+    "startsWith",
+    "notStartsWith",
+    "endsWith",
+    "notEndsWith",
+    "isNull",
+    "isNotNull",
 ]
-"""The operators a link insights tree filter leaf takes."""
+"""The operators a tree filter leaf takes."""
+
+NULL_TREE_OPERATORS: Final[frozenset[TreeOperator]] = frozenset({"isNull", "isNotNull"})
 
 
 class ApiTreeFilter(VcoModel):
-    """A leaf of a tree filter: exactly ``field``, ``operator`` and ``value``."""
+    """A leaf of a tree filter; a null test carries no ``value``."""
 
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
     field: str
     operator: TreeOperator
     value: (
-        StrictStr | StrictInt | StrictFloat | list[StrictStr | StrictInt | StrictFloat]
-    )
+        StrictStr
+        | StrictInt
+        | StrictFloat
+        | list[StrictStr | StrictInt | StrictFloat]
+        | MISSING  # ty: ignore[invalid-type-form]
+    ) = MISSING
+
+    @model_validator(mode="after")
+    def _check_value(self) -> Self:
+        if self.operator in NULL_TREE_OPERATORS:
+            if self.value is not MISSING:
+                raise ValueError(
+                    f"{self.operator} takes no value: the VCO refuses a leaf that "
+                    f"tests for null and also carries one, so leave the value out"
+                )
+        elif self.value is MISSING:
+            raise ValueError(
+                f"{self.operator} needs a value: a leaf without one is refused by "
+                f"the VCO, so give the value to compare or use isNull or isNotNull"
+            )
+        return self
 
 
 def tree_depth(node: ApiFilterTree) -> int:

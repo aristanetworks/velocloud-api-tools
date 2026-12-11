@@ -5,6 +5,7 @@ from typing import override
 from pydantic import MISSING
 
 from pyvelo.client.enums.edge import EdgeField, device_family_for_model
+from pyvelo.client.schemas.edge_filter_spec import EVERY_EDGE_STATE
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdges
 from pyvelo.core.identity import (
     DeviceFamily,
@@ -59,7 +60,9 @@ class EdgeResolver(BaseResolver[EdgeIdentity]):
         if context.enterprise_id is not None:
             request.enterprise_id = context.enterprise_id
 
-        edges = await self._client.get_enterprise_edges(request)
+        edges = await self._client.get_enterprise_edges(
+            request, filters=EVERY_EDGE_STATE
+        )
 
         self._clear()
 

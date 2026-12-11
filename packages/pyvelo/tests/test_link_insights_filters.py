@@ -1,3 +1,4 @@
+import dataclasses
 import datetime as dt
 import hashlib
 import json
@@ -21,7 +22,8 @@ from pyvelo.client.filters.spec import (
     server,
 )
 from pyvelo.client.filters.translate import sort_split, split
-from pyvelo.client.filters.wire import LINK_INSIGHTS_WIRE
+from pyvelo.client.filters.wire import EDGES_WIRE, LINK_INSIGHTS_WIRE, TreeWire
+from pyvelo.client.schemas.enterprise import GetEnterpriseEdges
 from pyvelo.client.schemas.monitoring import (
     DegradationDetailItem,
     GetLinkDegradationDetails,
@@ -584,6 +586,12 @@ def test_request_schema_hides_filters(request_type: type[BaseModel]) -> None:
     assert "sortBy" not in properties
 
 
+@pytest.mark.parametrize("request_type", [t for _, t in SPECS])
+def test_link_insights_text_equality_stays_exact(request_type: type[BaseModel]) -> None:
+    spec = cast("FilterSpec[ApiFilterTree]", cast("Any", request_type).filterable)
+    assert not spec.text_equality_ignores_case
+
+
 class _OverviewWithDefault(GetLinkInsightsOverview):
     filterable: ClassVar[FilterSpec[ApiFilterTree]] = FilterSpec(
         (Field("isp", Text, server("isp")),),
@@ -669,6 +677,24 @@ async def test_ranked_result_reports_filter(
     assert overview.filter_report.sent == (F.isp == "C",)
 
 
+async def test_a_read_reports_its_default_filters_when_the_caller_gave_none(
+    mock_vco_client: MockVcoClientFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spec = dataclasses.replace(
+        GetLinkFlapSummary.filterable, defaults=(F.isp != "hidden",)
+    )
+    monkeypatch.setattr(GetLinkFlapSummary, "filterable", spec)
+    client = await mock_vco_client(_Recorder({"data": []}))
+    request = GetLinkFlapSummary.model_validate(
+        {"interval": INTERVAL, "viewBy": "link"}
+    )
+
+    result = await client.get_link_flap_summary(request)
+
+    assert result.filter_report is not None
+    assert result.filter_report.sent == (F.isp != "hidden",)
+
+
 async def test_details_sort_server_and_client(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
@@ -712,18 +738,26 @@ def test_details_server_sort_keys_are_the_vco_sort_attributes() -> None:
     assert sent == {a.value for a in DegradationDetailsSortAttribute}
 
 
-@pytest.mark.parametrize(("name", "request_type"), SPECS, ids=[n for n, _ in SPECS])
+WIRED_SPECS: list[tuple[str, type[BaseModel], TreeWire]] = [
+    *((name, request_type, LINK_INSIGHTS_WIRE) for name, request_type in SPECS),
+    ("enterprise_edges", GetEnterpriseEdges, EDGES_WIRE),
+]
+
+
+@pytest.mark.parametrize(
+    ("name", "request_type", "wire"), WIRED_SPECS, ids=[n for n, _, _ in WIRED_SPECS]
+)
 def test_every_declared_server_op_has_a_wire_name(
-    name: str, request_type: type[BaseModel]
+    name: str, request_type: type[BaseModel], wire: TreeWire
 ) -> None:
     spec = cast("FilterSpec[ApiFilterTree]", cast("Any", request_type).filterable)
-    assert spec.wire is LINK_INSIGHTS_WIRE, name
+    assert spec.wire is wire, name
     for field_ in spec.fields:
         if not isinstance(field_.where, Server):
             continue
         for op in field_.effective_ops:
             names = (">=", "<=") if op == "between" else (op,)
-            assert all(n in LINK_INSIGHTS_WIRE.ops for n in names), (field_.name, op)
+            assert all(n in wire.ops for n in names), (field_.name, op)
 
 
 def test_traffic_type_filter_sends_and_tests_names() -> None:
@@ -743,7 +777,7 @@ def test_traffic_type_filter_sends_and_tests_names() -> None:
 
 def test_traffic_types_sorted_here_order_by_name() -> None:
     sort = [SortKey(field="traffic_type"), SortKey(field="current_state")]
-    _, key, _ = sort_split(sort, GetLinkDegradationDetails.filterable)
+    key = sort_split(sort, GetLinkDegradationDetails.filterable).client_key
     assert key is not None
     rows = [item(traffic_type=t, current_state="DOWN") for t in TrafficType]
     ordered = [row.traffic_type for row in sorted(rows, key=key)]

@@ -27,16 +27,63 @@ Where-kinds, which say how a condition on the field reaches the rows:
 
 import hashlib
 import json
-from collections.abc import Callable, Iterable
+import types
+from collections import deque
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from enum import Enum
-from typing import Any, Final, Literal, Protocol
+from typing import (
+    Any,
+    Final,
+    Literal,
+    Protocol,
+    Union,  # pyright: ignore[reportDeprecated]  # origin of typing.Optional
+    get_args,
+    get_origin,
+    get_type_hints,
+)
 
 from pydantic import BaseModel
 
-from pyvelo.core.base import JsonObject
-from pyvelo.core.filters import LIST_OPS, NULL_OPS, Condition, Filter, Op
+from pyvelo.core.base import JsonObject, VcoModel
+from pyvelo.core.filters import (
+    EQUALITY_OPS,
+    LIST_OPS,
+    NULL_OPS,
+    PATTERN_OPS,
+    Condition,
+    Filter,
+    Op,
+)
+
+type ItemType = type[BaseModel | tuple[Any, ...]]
+type SortDir = Literal["ASC", "DESC"]
+type SortItemOf = Callable[[str, SortDir], VcoModel]
+
+
+def _attributes(type_: object) -> dict[str, object] | None:
+    """The annotations of a pydantic model or ``NamedTuple``, else None."""
+    if isinstance(type_, type) and issubclass(type_, BaseModel):
+        return {name: info.annotation for name, info in type_.model_fields.items()}
+    if (
+        isinstance(type_, type)
+        and issubclass(type_, tuple)
+        and hasattr(type_, "_fields")
+    ):
+        return dict(get_type_hints(type_))
+    return None
+
+
+def _walkable(annotation: object) -> type | None:
+    """The model or ``NamedTuple`` an annotation (or a member of its union) names."""
+    members: tuple[object, ...] = (annotation,)
+    if get_origin(annotation) in (Union, types.UnionType):  # pyright: ignore[reportDeprecated]
+        members = get_args(annotation)
+    return next(
+        (m for m in members if isinstance(m, type) and _attributes(m) is not None),
+        None,
+    )
 
 
 class FilterError(ValueError):
@@ -112,18 +159,13 @@ Number: Final = NumberType()
 Bool: Final = BoolType()
 Date: Final = DateType()
 
-_EQUALITY: Final[tuple[Op, ...]] = ("==", "!=", "in", "not_in")
-_TEXT_OPS: Final[tuple[Op, ...]] = (
-    *_EQUALITY,
-    "contains",
-    "not_contains",
-    "starts_with",
-    "not_starts_with",
-    "ends_with",
-    "not_ends_with",
-    "is_null",
-    "is_not_null",
-)
+
+def _in_op_order(ops: frozenset[Op]) -> tuple[Op, ...]:
+    return tuple(op for op in get_args(Op.__value__) if op in ops)
+
+
+_EQUALITY: Final = _in_op_order(EQUALITY_OPS)
+_TEXT_OPS: Final = _in_op_order(EQUALITY_OPS | PATTERN_OPS | NULL_OPS)
 _ORDERED_OPS: Final[tuple[Op, ...]] = (
     "==",
     "!=",
@@ -272,6 +314,33 @@ def listed(items: Iterable[object]) -> str:
     return ", ".join(repr(item) for item in items)
 
 
+def walk_item_path(
+    field_name: str, item_type: ItemType | None, path: str
+) -> Iterator[tuple[type, str, object]]:
+    """Yield ``(owner, segment, annotation)`` along *path*, refusing a broken path."""
+    if item_type is None:
+        return
+    owner: type | None = item_type
+    walked: list[str] = []
+    for segment in path.split("."):
+        if owner is None or (attributes := _attributes(owner)) is None:
+            raise FilterError(
+                f"field {field_name!r} reads {path!r} on each item, but "
+                f"{'.'.join(walked)!r} names no model to read {segment!r} from: "
+                f"tested here it would match nothing"
+            )
+        if segment not in attributes:
+            where = ".".join(walked) or "the items"
+            raise FilterError(
+                f"field {field_name!r} reads {path!r} on each item, "
+                f"but {where} ({owner.__name__}) has no {segment!r}: tested here "
+                f"it would match nothing. Attributes: {listed(attributes)}"
+            )
+        yield owner, segment, attributes[segment]
+        walked.append(segment)
+        owner = _walkable(attributes[segment])
+
+
 def _scalar_schema(type_: ValueType) -> JsonObject:
     if isinstance(type_, TextType):
         return {"type": "string"}
@@ -333,18 +402,27 @@ class FilterSpec[W]:
     ranked: bool = dataclass_field(default=False, kw_only=True)
     defaults: tuple[Condition, ...] = dataclass_field(default=(), kw_only=True)
     max_sort_keys: int = dataclass_field(default=1, kw_only=True)
-    item_type: type[BaseModel] | None = dataclass_field(default=None, kw_only=True)
+    item_type: ItemType | None = dataclass_field(default=None, kw_only=True)
     local_text_when: frozenset[str] = dataclass_field(default=frozenset(), kw_only=True)
     """Fields that make the VCO's ``contains`` and ``not_contains`` case-sensitive when
     a filter or sort names one, so pyvelo applies those conditions instead."""
+    text_equality_ignores_case: bool = dataclass_field(default=False, kw_only=True)
+    """The VCO's text ``==``, ``!=``, ``in`` and ``not_in`` ignore case, so pyvelo's
+    do too; otherwise pyvelo's are exact."""
+    negation_keeps_null: bool = dataclass_field(default=False, kw_only=True)
+    """The VCO's ``!=``, ``not_in`` and ``not_*`` text tests keep rows whose value is
+    null, so pyvelo's do too."""
+    sort_item: SortItemOf | None = dataclass_field(default=None, kw_only=True)
+    """Builds one ``sort_by`` item of the request from a VCO sort name and direction."""
 
     def __post_init__(self) -> None:
-        """Refuse duplicate fields and defaults the fields do not take."""
-        if self.max_sort_keys < 1:
-            raise FilterError(
-                f"max_sort_keys is {self.max_sort_keys}: a read that takes no sort "
-                f"key would silently ignore a caller's sort, so declare at least 1"
+        """Refuse duplicate fields, bad defaults or sorts, and a bad item type."""
+        if self.item_type is not None and _attributes(self.item_type) is None:
+            raise TypeError(
+                f"item_type {self.item_type.__name__} is neither a model nor a "
+                f"NamedTuple: its items have no attribute names to filter on"
             )
+        self._check_sorts()
         names = [field_.name for field_ in self.fields]
         for name in names:
             if names.count(name) > 1:
@@ -364,6 +442,20 @@ class FilterSpec[W]:
                 self._check_id_field(field_, field_.type)
             self._check_item_path(field_)
 
+    def _check_sorts(self) -> None:
+        server_sorted = [f.name for f in self.fields if f.sort == "server"]
+        if server_sorted and self.sort_item is None:
+            raise FilterError(
+                f"fields {listed(server_sorted)} sort on the server, but the spec "
+                f"declares no sort_item to carry their keys in the request: the VCO "
+                f"would never see them. Declare sort_item"
+            )
+        if self.max_sort_keys < 1:
+            raise FilterError(
+                f"max_sort_keys is {self.max_sort_keys}: a read that takes no sort "
+                f"key would silently ignore a caller's sort, so declare at least 1"
+            )
+
     def _check_id_field(self, field_: Field, id_type: IdOf[Any]) -> None:
         where = field_.where
         if isinstance(where, Server) and where.vco_name != id_type.vco_field:
@@ -375,16 +467,7 @@ class FilterSpec[W]:
         self.native(field_)
 
     def _check_item_path(self, field_: Field) -> None:
-        if self.item_type is None:
-            return
-        model_fields = self.item_type.model_fields
-        head = field_.item_path.split(".")[0]
-        if head not in model_fields:
-            raise FilterError(
-                f"field {field_.name!r} reads {field_.item_path!r} on each item, but "
-                f"the items have no {head!r}: tested here it would match nothing. "
-                f"Item attributes: {listed(model_fields)}"
-            )
+        deque(walk_item_path(field_.name, self.item_type, field_.item_path), maxlen=0)
 
     def native(self, field_: Field) -> Field:
         """The text field that filters on the value an ``IdOf`` field resolves to."""

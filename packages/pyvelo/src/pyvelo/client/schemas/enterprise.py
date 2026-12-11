@@ -6,11 +6,20 @@ private networks and NSD configuration; also its users, properties, capabilities
 route table and operator configuration, and the cluster hub role calls.
 """
 
+import dataclasses
 import uuid
-from typing import Annotated, Any, ClassVar, Literal, NamedTuple
+from typing import Annotated, Any, ClassVar, Final, Literal, NamedTuple
 
 from annotated_types import Ge, Le
-from pydantic import MISSING, ConfigDict, Discriminator, Field, model_validator
+from pydantic import (
+    MISSING,
+    ConfigDict,
+    Discriminator,
+    Field,
+    field_validator,
+    model_validator,
+)
+from pydantic.json_schema import SkipJsonSchema
 
 from pyvelo.client.enums.edge import (
     EdgeField,
@@ -34,6 +43,8 @@ from pyvelo.client.enums.enterprise import (
     ObjectGroupType,
     SecurityObjectType,
 )
+from pyvelo.client.filters.spec import FilterSpec
+from pyvelo.client.filters.wire import EDGES_WIRE
 from pyvelo.client.models.configuration.wan.root import WanData
 from pyvelo.client.models.enterprise import (
     AddressGroupEntry,
@@ -69,6 +80,12 @@ from pyvelo.client.schemas.edge import (
     EdgeObject,
     Site,
 )
+from pyvelo.client.schemas.edge_filter_spec import (
+    EDGE_DEFAULTS,
+    EDGE_FILTER_FIELDS,
+    EDGE_LINK_FILTER_FIELDS,
+    EdgeSortItem,
+)
 from pyvelo.client.schemas.edge_filters import EdgeGroupFilters
 from pyvelo.client.schemas.enterprise_proxy import EnterpriseProxyResult
 from pyvelo.core import (
@@ -79,6 +96,7 @@ from pyvelo.core import (
     VcoModel,
     VcoTimestamp,
 )
+from pyvelo.core.base import ApiFilterTree
 from pyvelo.core.fields import Resolvable
 from pyvelo.core.identity import (
     EdgeIdentity,
@@ -86,22 +104,6 @@ from pyvelo.core.identity import (
     ProfileIdentity,
     SegmentIdentity,
 )
-
-
-class GetEnterpriseEdges(PaginatedVcoModel):
-    enterprise_id: Annotated[int | MISSING, NoneIsMissing] = MISSING
-    with_: Annotated[list[GetEdgesWith] | MISSING, Alias("with")] = MISSING
-    edge_ids: list[int] | MISSING = MISSING
-    prune_data: bool | MISSING = MISSING
-    limit: int = 200
-    next_page_link: str | MISSING = MISSING
-    prev_page_link: str | MISSING = MISSING
-    sort_by: Any | MISSING = MISSING
-    count: Annotated[bool | MISSING, Alias("_count")] = MISSING
-    quick_search: Any | MISSING = MISSING
-    fields_needed: list[EdgeField] | MISSING = MISSING
-    filters: EdgeGroupFilters | MISSING = MISSING
-    filter_spec: Annotated[bool, Alias("_filterSpec")] = True
 
 
 class GetEnterpriseEdgesItem(EdgeObject):
@@ -120,6 +122,56 @@ class GetEnterpriseEdgesItem(EdgeObject):
     nvs_from_edge: list[dict[str, Any]] | None | MISSING = MISSING
 
 
+class GetEnterpriseEdges(PaginatedVcoModel):
+    enterprise_id: Annotated[int | MISSING, NoneIsMissing] = MISSING
+    with_: Annotated[list[GetEdgesWith] | MISSING, Alias("with")] = MISSING
+    edge_ids: list[int] | MISSING = MISSING
+    prune_data: bool | MISSING = MISSING
+    limit: int = 200
+    next_page_link: str | MISSING = MISSING
+    prev_page_link: str | MISSING = MISSING
+    sort_by: SkipJsonSchema[list[EdgeSortItem] | MISSING] = MISSING
+    count: Annotated[bool | MISSING, Alias("_count")] = MISSING
+    quick_search: Any | MISSING = MISSING
+    fields_needed: list[EdgeField] | MISSING = MISSING
+    filters: SkipJsonSchema[ApiFilterTree | MISSING] = MISSING
+    filter_spec: Annotated[bool, Alias("_filterSpec")] = True
+
+    filterable: ClassVar[FilterSpec[ApiFilterTree]] = FilterSpec(
+        EDGE_FILTER_FIELDS,
+        EDGES_WIRE,
+        defaults=EDGE_DEFAULTS,
+        max_sort_keys=10,
+        text_equality_ignores_case=True,
+        negation_keeps_null=True,
+        item_type=GetEnterpriseEdgesItem,
+        sort_item=EdgeSortItem.of,
+    )
+
+    @field_validator("filters", mode="before")
+    @classmethod
+    def _refuse_raw_filters(cls, value: object) -> object:
+        if value is not MISSING:
+            raise ValueError(
+                "a filter set on the request skips pyvelo's field and operator "
+                "checks and its default of live edges, so a misnamed field reaches "
+                "the VCO unchecked and the read comes back silently wrong. Pass the "
+                "filter to the operation as filters="
+            )
+        return value
+
+    @field_validator("sort_by", mode="before")
+    @classmethod
+    def _refuse_raw_sort_by(cls, value: object) -> object:
+        if value is not MISSING:
+            raise ValueError(
+                "a sort set on the request skips pyvelo's sort checks and its "
+                "ordering of the keys the VCO cannot sort by, so the rows come back "
+                "silently in another order. Pass the sort to the operation as sort="
+            )
+        return value
+
+
 class EnterpriseEdgeLink(NamedTuple):
     """One WAN link of an edge, with the edge it belongs to."""
 
@@ -133,6 +185,13 @@ class EnterpriseEdgeLink(NamedTuple):
         if links is MISSING or links is None:
             return []
         return [cls(edge, link) for link in links]
+
+
+EDGE_LINK_FILTERS: Final[FilterSpec[ApiFilterTree]] = dataclasses.replace(
+    GetEnterpriseEdges.filterable,
+    fields=EDGE_LINK_FILTER_FIELDS,
+    item_type=EnterpriseEdgeLink,
+)
 
 
 class GetEnterpriseEdgeList(PaginatedVcoModel):

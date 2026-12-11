@@ -5,9 +5,11 @@ from collections.abc import Sequence
 from typing import cast
 
 import pytest
-from pyvelo.client.enums.edge import EdgeField
+from pyvelo.client.enums.edge import EdgeField, EdgeState
 from pyvelo.client.protocol import VcoClientProtocol
+from pyvelo.client.schemas.edge_filter_spec import EVERY_EDGE_STATE
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdges, GetEnterpriseEdgesItem
+from pyvelo.core.filters import Filter
 from pyvelo.core.identity import EdgeId, EdgeIdentity, EdgeLogicalId
 from pyvelo.resolvers.base import ResolverContext
 from pyvelo.resolvers.edge import EdgeResolver
@@ -20,11 +22,13 @@ class FakeEdgeClient:
     def __init__(self, edges: Sequence[GetEnterpriseEdgesItem]) -> None:
         self.edges: list[GetEnterpriseEdgesItem] = list(edges)
         self.requests: list[GetEnterpriseEdges] = []
+        self.filters: list[Filter | None] = []
 
     async def get_enterprise_edges(
-        self, request: GetEnterpriseEdges
+        self, request: GetEnterpriseEdges, *, filters: Filter | None = None
     ) -> Sequence[GetEnterpriseEdgesItem]:
         self.requests.append(request)
+        self.filters.append(filters)
         return self.edges
 
 
@@ -82,6 +86,15 @@ class TestEdgeResolver:
 
     def test_identity_type(self, mock_client: FakeEdgeClient) -> None:
         assert EdgeResolver(_client_protocol(mock_client)).identity_type is EdgeIdentity
+
+    async def test_load_reads_every_edge_state(self) -> None:
+        never = _edge(id_=3, name="Spare", logical_id=uuid.UUID(int=3))
+        never.edge_state = EdgeState.NEVER_ACTIVATED
+        client = FakeEdgeClient([never])
+        r = EdgeResolver(_client_protocol(client))
+        await r.load(ResolverContext(enterprise_id=42))
+        assert client.filters == [EVERY_EDGE_STATE]
+        assert (await r.resolve("Spare")).id == 3
 
     async def test_load_passes_enterprise_id(self, mock_client: FakeEdgeClient) -> None:
         r = EdgeResolver(_client_protocol(mock_client))

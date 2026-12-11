@@ -19,7 +19,6 @@ from typing import TYPE_CHECKING
 
 import polars as pl
 import pytest
-from pyvelo.client.enums.edge import EdgeState
 from pyvelo.client.enums.event import EventSeverity, EventType
 from pyvelo.client.enums.metrics import (
     AggregateEdgeLinkMetric,
@@ -38,6 +37,7 @@ from pyvelo.client.schemas.metrics import (
     EnterpriseFlowMetricsFilter,
     LinkPair,
 )
+from pyvelo.core.filters import F
 from pyvelo.frames.enums import (
     EnterpriseFirewallType,
     FirewallType,
@@ -753,7 +753,7 @@ class TestCollectEdges:
         assert len(frame) > 0
 
     async def test_with_state_filter(self, reader: FrameReader) -> None:
-        frame = await reader.collect_edges(edge_state=[EdgeState.CONNECTED])
+        frame = await reader.collect_edges(filters=F.edge_state == "CONNECTED")
         assert isinstance(frame, Frame)
 
     async def test_max_items(self, reader: FrameReader) -> None:

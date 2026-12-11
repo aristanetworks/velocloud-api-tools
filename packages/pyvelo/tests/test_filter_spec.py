@@ -3,6 +3,7 @@ from enum import IntEnum, StrEnum
 from typing import Any, final
 
 import pytest
+from pydantic import BaseModel
 from pyvelo.client import FilterError
 from pyvelo.client.filters.spec import (
     Bool,
@@ -18,6 +19,8 @@ from pyvelo.client.filters.spec import (
     param,
     server,
 )
+from pyvelo.client.filters.wire import EDGES_WIRE
+from pyvelo.client.schemas.enterprise import EnterpriseEdgeLink
 from pyvelo.core.filters import Condition, Filter, Op
 
 
@@ -370,3 +373,36 @@ def test_enum_by_name_takes_member_names() -> None:
     schema: dict[str, Any] = spec.json_schema()
     value = schema["oneOf"][0]["properties"]["value"]
     assert value["anyOf"][0] == {"enum": ["LOW", "HIGH"]}
+
+
+def test_a_dotted_item_path_through_a_named_tuple_is_checked() -> None:
+    with pytest.raises(FilterError, match="no 'nope'"):
+        _ = FilterSpec(
+            (Field("x", Text, client("link.nope")),),
+            EDGES_WIRE,
+            item_type=EnterpriseEdgeLink,
+        )
+
+
+def test_a_dotted_item_path_through_a_model_is_checked() -> None:
+    with pytest.raises(FilterError, match="no 'nope'"):
+        _ = FilterSpec(
+            (Field("x", Text, client("edge.nope")),),
+            EDGES_WIRE,
+            item_type=EnterpriseEdgeLink,
+        )
+
+
+def test_item_path_past_unwalkable_attribute_is_refused() -> None:
+    class Tagged(BaseModel):
+        tags: list[str]
+
+    with pytest.raises(FilterError, match="'tags'"):
+        _ = FilterSpec(
+            (Field("x", Text, client("tags.name")),), EDGES_WIRE, item_type=Tagged
+        )
+
+
+def test_plain_tuple_item_type_is_refused() -> None:
+    with pytest.raises(TypeError):
+        _ = FilterSpec((Field("x", Text, client("a")),), EDGES_WIRE, item_type=tuple)

@@ -12,8 +12,9 @@ from typing import TYPE_CHECKING, Protocol
 from pydantic import MISSING
 
 from pyvelo.client.enums import UserType
-from pyvelo.client.enums.edge import GetEdgesWith
+from pyvelo.client.enums.edge import EdgeField, GetEdgesWith
 from pyvelo.client.exceptions import VcoError, VcoUserTypeUnknownError
+from pyvelo.client.filters.translate import item_keys, local_names, split
 from pyvelo.client.operations._tagging import (
     ADMIN,
     COMMON,
@@ -29,6 +30,7 @@ from pyvelo.client.schemas.configuration import (
     EnterpriseConfigurationProfile,
 )
 from pyvelo.client.schemas.enterprise import (
+    EDGE_LINK_FILTERS,
     AnyEnterpriseService,
     AnyObjectGroup,
     AuthMigrationStatusResult,
@@ -133,8 +135,30 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from pyvelo.client._client_protocol import VcoClientBaseProtocol
+    from pyvelo.client.filters.spec import FilterSpec
+    from pyvelo.client.filters.translate import Split
     from pyvelo.client.paged import Paged
     from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
+    from pyvelo.core.base import ApiFilterTree
+    from pyvelo.core.filters import Filter, Sort
+
+
+def _edge_request(
+    request: GetEnterpriseEdges,
+    plan: Split[ApiFilterTree],
+    spec: FilterSpec[ApiFilterTree],
+) -> GetEnterpriseEdges:
+    """*request* carrying the VCO's part of *plan* and the keys pyvelo's part reads."""
+    request = plan.request(request)
+    if request.fields_needed is MISSING:
+        return request
+    keys = item_keys(local_names(plan.report), spec, GetEnterpriseEdgesItem)
+    needed = [f for f in map(EdgeField, keys) if f not in request.fields_needed]
+    if not needed:
+        return request
+    return request.model_copy(
+        update={"fields_needed": [*request.fields_needed, *needed]}
+    )
 
 
 class EnterpriseMixin(Protocol):
@@ -146,37 +170,56 @@ class EnterpriseMixin(Protocol):
     def get_enterprise_edges(
         self: VcoClientBaseProtocol,
         request: GetEnterpriseEdges,
+        *,
+        filters: Filter | None = None,
+        sort: Sort | None = None,
     ) -> Paged[GetEnterpriseEdgesItem]:
-        """List all Edge appliances in an enterprise with optional detail includes.
+        """List the enterprise's Edge appliances with optional detail includes.
 
-        Retrieves the full inventory of Edge CPE devices belonging to the enterprise.
-        Each Edge record contains identification, activation state, software version,
-        HA configuration, and operational state. Use the ``with_`` parameter on the
-        request to include related data such as site info, WAN links, licenses, or
-        the assigned configuration profile. Useful for fleet inventory, compliance
-        auditing, and building Edge selection lists for downstream operations.
+        Each Edge record holds identification, activation state, software version,
+        HA configuration and operational state; ``with_`` on the request adds site,
+        WAN links, licenses or the assigned profile. Without an ``edge_state``
+        condition the read skips never-activated edges; pass ``EVERY_EDGE_STATE`` to
+        read them all. The VCO applies what it can of *filters* and *sort*; pyvelo
+        applies the rest and records the split as the read's ``filter_report``.
         """
-        return self.paged(
-            "enterprise/getEnterpriseEdges", request, GetEnterpriseEdgesItem
+        spec = GetEnterpriseEdges.filterable
+        plan = split(filters, spec, None, sort=sort)
+        return plan.apply(
+            self.paged(
+                "enterprise/getEnterpriseEdges",
+                _edge_request(request, plan, spec),
+                GetEnterpriseEdgesItem,
+            )
         )
 
     @domain_tag(EDGE, PM_QOE, PM_HEALTH, CONFIG, SECURITY)
     def get_enterprise_edge_links(
         self: VcoClientBaseProtocol,
         request: GetEnterpriseEdges,
+        *,
+        filters: Filter | None = None,
+        sort: Sort | None = None,
     ) -> Paged[EnterpriseEdgeLink]:
         """The WAN links of the enterprise's edges, one item per link with its edge.
 
         Reads ``enterprise/getEnterpriseEdges`` with ``links`` added to ``with_``;
         edges without links yield nothing. ``scanned`` counts edges, ``matched``
         links, and ``collect`` cut inside an edge's links reports truncation.
+        *filters* and *sort* on edge fields split as in the edge read, ``edge_state``
+        default included; those on link fields are applied to each link here.
         """
         with_ = [] if request.with_ is MISSING else request.with_
         if GetEdgesWith.LINKS not in with_:
             request = request.model_copy(update={"with_": [*with_, GetEdgesWith.LINKS]})
-        return self.paged(
-            "enterprise/getEnterpriseEdges", request, GetEnterpriseEdgesItem
-        ).flat_map(EnterpriseEdgeLink.of_edge)
+        plan = split(filters, EDGE_LINK_FILTERS, None, sort=sort)
+        return plan.apply(
+            self.paged(
+                "enterprise/getEnterpriseEdges",
+                _edge_request(request, plan, EDGE_LINK_FILTERS),
+                GetEnterpriseEdgesItem,
+            ).flat_map(EnterpriseEdgeLink.of_edge)
+        )
 
     @domain_tag(EDGE, PM_QOE, PM_HEALTH, CONFIG, SECURITY)
     def get_enterprise_edge_list(

@@ -7,6 +7,7 @@ from pydantic import MISSING
 from pyvelo.client.enums.edge import EdgeField, GetEdgesWith, GetEdgeWith
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.edge import GetEdge
+from pyvelo.client.schemas.edge_filter_spec import EVERY_EDGE_STATE
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdges, GetEnterpriseEdgesItem
 from pyvelo.core.identity import (
     IdentityKey,
@@ -123,7 +124,9 @@ class LinkResolver(BaseResolver[LinkIdentity]):
         if context.enterprise_id is not None:
             request.enterprise_id = context.enterprise_id
 
-        edges = await self._client.get_enterprise_edges(request)
+        edges = await self._client.get_enterprise_edges(
+            request, filters=EVERY_EDGE_STATE
+        )
 
         self._clear()
         self._enterprise_wide = True

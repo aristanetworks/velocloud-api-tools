@@ -12,7 +12,7 @@ from pyvelo.client.exceptions import VcoScanBudgetError
 from pyvelo.core import PaginatedResult, PaginatedVcoModel, PaginationMetadata
 
 if TYPE_CHECKING:
-    from pyvelo.client.filters.translate import FilterReport
+    from pyvelo.client.filters.report import FilterReport
 
 type Fetch = Callable[[PaginatedVcoModel], AsyncGenerator[PaginatedResult[Any]]]
 type TruncationReason = Literal["max_items", "scan_budget"]
@@ -163,10 +163,9 @@ class Paged[T]:
     def sorted(self, key: Callable[[T], object], *, reverse: bool = False) -> Paged[T]:
         """The items in *key* order, served once every page is read within the budget.
 
-        Call it last: ``filter``, ``map`` and ``flat_map`` after it are refused. A
-        budget or ``within`` stop before the last page raises in every reading mode,
-        since a partly read list is not in order. ``collect(n)`` reads to the end,
-        then cuts. With no filter there is no budget and every row is buffered.
+        A ``filter`` may follow it; ``map`` and ``flat_map`` may not. A budget or
+        ``within`` stop before the last page raises in every reading mode, since a
+        partly read list is not in order. ``collect(n)`` reads to the end, then cuts.
         """
         if self._sort is not None:
             raise ValueError("this read is already sorted; call sorted() once")
@@ -176,7 +175,6 @@ class Paged[T]:
 
     def filter(self, keep: Callable[[T], bool], *, budgeted: bool = True) -> Paged[T]:
         """A read of the items *keep* accepts; unbudgeted drops spend no scan budget."""
-        self._unsorted()
         previous = self._transform
         derived = self._derive()
         derived._filtered = self._filtered or budgeted
@@ -227,9 +225,9 @@ class Paged[T]:
     def _unsorted(self) -> None:
         if self._sort is not None:
             raise ValueError(
-                "filter, map and flat_map cannot follow sorted(): the sort key "
-                "reads the items as they are when sorted() is called; apply them "
-                "before sorted()"
+                "map and flat_map cannot follow sorted(): the sort key reads the "
+                "items as they are when sorted() is called; apply them before "
+                "sorted()"
             )
 
     def _budget(self, max_items: int | None) -> int:
@@ -251,7 +249,8 @@ class Paged[T]:
         if "limit" not in cls.model_fields:
             return request
         if unset:
-            return request.model_copy(update={"limit": cls.page_size_for(max_items)})
+            size = cls.page_size_for(None if self._filtered else max_items)
+            return request.model_copy(update={"limit": size})
         limit = cast("int", getattr(request, "limit"))  # noqa: B009
         if limit > cls.max_page_size:
             return request.model_copy(update={"limit": cls.max_page_size})

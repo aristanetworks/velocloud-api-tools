@@ -5,7 +5,7 @@ from typing import Any, ClassVar, final
 import pytest
 from pydantic import MISSING
 from pyvelo.client import Collected, Paged, VcoScanBudgetError
-from pyvelo.client.filters.translate import FilterReport
+from pyvelo.client.filters.report import FilterReport
 from pyvelo.core import (
     PaginatedResult,
     PaginatedVcoModel,
@@ -150,6 +150,18 @@ async def test_explicit_limit_above_the_largest_page_is_clamped() -> None:
     await paged
     assert fetch.requests[0].model_dump()["limit"] == Req.max_page_size
     assert request.limit == 500
+
+
+async def test_budgeted_filter_collect_asks_for_the_largest_page() -> None:
+    paged, fetch = make([items(1)])
+    await paged.filter(bool).collect(5)
+    assert fetch.requests[0].model_dump()["limit"] == Req.max_page_size
+    paged, fetch = make([items(1)])
+    await paged.collect(5)
+    assert fetch.requests[0].model_dump()["limit"] == 5
+    paged, fetch = make([items(1)])
+    await paged.filter(bool, budgeted=False).collect(5)
+    assert fetch.requests[0].model_dump()["limit"] == 5
 
 
 async def test_explicit_limit_kept() -> None:
@@ -628,17 +640,26 @@ async def test_unsorted_budget_stop_still_offers_collect() -> None:
     assert "collect()" in str(err.value)
 
 
-async def test_filter_map_and_second_sort_after_sorted_are_refused() -> None:
+async def test_map_and_second_sort_after_sorted_are_refused() -> None:
     paged, _ = make(rows(2, 2))
     ordered = paged.sorted(by_n)
-    with pytest.raises(ValueError, match="apply them before sorted"):
-        ordered.filter(bool)
     with pytest.raises(ValueError, match="apply them before sorted"):
         ordered.map(by_n)
     with pytest.raises(ValueError, match="apply them before sorted"):
         ordered.flat_map(lambda x: [x])
     with pytest.raises(ValueError, match="call sorted\\(\\) once"):
         ordered.sorted(by_n)
+
+
+async def test_filter_after_sorted_filters_before_the_cut() -> None:
+    got = (
+        await Paged.from_pages([[3, 1, 2, 5, 4]])
+        .sorted(lambda x: x)
+        .filter(lambda x: x != 2)
+        .collect(3)
+    )
+    assert got.items == [1, 3, 4]
+    assert got.reason == "max_items"
 
 
 async def test_sorted_leaves_the_original_unsorted() -> None:
