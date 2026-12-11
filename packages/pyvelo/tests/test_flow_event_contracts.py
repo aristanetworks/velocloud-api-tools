@@ -7,11 +7,11 @@ from typing import Any
 import httpx2
 import polars as pl
 import pytest
-from pyvelo.analytics.analytics import Analytics
-from pyvelo.analytics.enums import FlowGroupBy
-from pyvelo.analytics.frame import MetricFrame
 from pyvelo.client.enums.metrics import BasicMetricViewBy
 from pyvelo.core import ApiInterval
+from pyvelo.frames.enums import FlowGroupBy
+from pyvelo.frames.frame import Frame
+from pyvelo.frames.reader import FrameReader
 
 from ._replay import Replay, recording_document, recording_names
 from ._type_support import MockVcoClientFactory
@@ -96,7 +96,7 @@ def _last_page_empty(replay: Replay) -> Callable[[httpx2.Request], httpx2.Respon
     return handler
 
 
-async def _edge_flow(mock_vco_client: MockVcoClientFactory, name: str) -> MetricFrame:
+async def _edge_flow(mock_vco_client: MockVcoClientFactory, name: str) -> Frame:
     doc = _doc(name)
     params = doc["params"]
     replay = Replay(
@@ -104,11 +104,11 @@ async def _edge_flow(mock_vco_client: MockVcoClientFactory, name: str) -> Metric
         | {EDGES: "edges"},
         folder=FOLDER,
     )
-    analytics = Analytics(await mock_vco_client(replay.handler), enterprise_id=1)
+    reader = FrameReader(await mock_vco_client(replay.handler), enterprise_id=1)
     method = (
-        analytics.get_edge_flow_series
+        reader.get_edge_flow_series
         if doc["method"].endswith("Series")
-        else analytics.get_edge_flow_metrics
+        else reader.get_edge_flow_metrics
     )
     kwargs: dict[str, Any] = {}
     if "maxSamples" in params:
@@ -121,45 +121,41 @@ async def _edge_flow(mock_vco_client: MockVcoClientFactory, name: str) -> Metric
     )
 
 
-async def _enterprise_flow(
-    mock_vco_client: MockVcoClientFactory, name: str
-) -> MetricFrame:
+async def _enterprise_flow(mock_vco_client: MockVcoClientFactory, name: str) -> Frame:
     replay = Replay(
         {ENTERPRISE_FLOWS: name, APPS: "applications", SEGMENTS: "segments"}
         | {EDGES: "edges"},
         folder=FOLDER,
     )
-    analytics = Analytics(await mock_vco_client(replay.handler), enterprise_id=1)
-    return await analytics.get_enterprise_flow_metrics(
+    reader = FrameReader(await mock_vco_client(replay.handler), enterprise_id=1)
+    return await reader.get_enterprise_flow_metrics(
         _interval(name), BasicMetricViewBy(_doc(name)["params"]["viewBy"])
     )
 
 
-async def _qoe(mock_vco_client: MockVcoClientFactory, name: str) -> MetricFrame:
+async def _qoe(mock_vco_client: MockVcoClientFactory, name: str) -> Frame:
     params = _doc(name)["params"]
     replay = Replay({QOE: name, EDGES: "edges"}, folder=FOLDER)
-    analytics = Analytics(await mock_vco_client(replay.handler), enterprise_id=1)
+    reader = FrameReader(await mock_vco_client(replay.handler), enterprise_id=1)
     keys = {
         "maxSamples": "max_samples",
         "minutesPerSample": "minutes_per_sample",
         "individualScores": "individual_scores",
     }
     kwargs = {arg: params[key] for key, arg in keys.items() if key in params}
-    return await analytics.get_edge_qoe_series(
-        params["edgeId"], _interval(name), **kwargs
-    )
+    return await reader.get_edge_qoe_series(params["edgeId"], _interval(name), **kwargs)
 
 
-async def _events(mock_vco_client: MockVcoClientFactory) -> MetricFrame:
+async def _events(mock_vco_client: MockVcoClientFactory) -> Frame:
     replay = Replay({EVENTS: EVENT_PAGES}, folder=FOLDER)
-    analytics = Analytics(
+    reader = FrameReader(
         await mock_vco_client(_last_page_empty(replay)), enterprise_id=1
     )
-    return await analytics.collect_events(_interval(EVENT_PAGES[0]))
+    return await reader.collect_events(_interval(EVENT_PAGES[0]))
 
 
-async def _frame(mock_vco_client: MockVcoClientFactory, name: str) -> MetricFrame:
-    builders: dict[str, Callable[[], Awaitable[MetricFrame]]] = {
+async def _frame(mock_vco_client: MockVcoClientFactory, name: str) -> Frame:
+    builders: dict[str, Callable[[], Awaitable[Frame]]] = {
         **{n: lambda n=n: _edge_flow(mock_vco_client, n) for n in EDGE_FLOW_RECORDINGS},
         **{
             n: lambda n=n: _enterprise_flow(mock_vco_client, n)
@@ -171,10 +167,10 @@ async def _frame(mock_vco_client: MockVcoClientFactory, name: str) -> MetricFram
     return await builders[name]()
 
 
-async def _edges(mock_vco_client: MockVcoClientFactory) -> MetricFrame:
+async def _edges(mock_vco_client: MockVcoClientFactory) -> Frame:
     replay = Replay({EDGES: "edges"}, folder=FOLDER)
-    analytics = Analytics(await mock_vco_client(replay.handler), enterprise_id=1)
-    return await analytics.collect_edges()
+    reader = FrameReader(await mock_vco_client(replay.handler), enterprise_id=1)
+    return await reader.collect_edges()
 
 
 def _join(frame: pl.DataFrame, edges: pl.DataFrame) -> pl.DataFrame:
@@ -183,7 +179,7 @@ def _join(frame: pl.DataFrame, edges: pl.DataFrame) -> pl.DataFrame:
     return frame.join(edges.select(keys + extra), on=keys, how="inner")
 
 
-def _directions(frame: MetricFrame) -> dict[str, Counter[str | None]]:
+def _directions(frame: Frame) -> dict[str, Counter[str | None]]:
     assert frame.meta is not None
     counts: dict[str, Counter[str | None]] = {}
     for column in frame.meta.columns:

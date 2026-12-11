@@ -9,9 +9,7 @@ from typing import Any
 import httpx2
 import pytest
 import pyvelo
-from pyvelo import analytics as analytics_package
-from pyvelo.analytics import Analytics
-from pyvelo.analytics.enums import EnterpriseFirewallType, FirewallType, FlowGroupBy
+from pyvelo import frames as frames_package
 from pyvelo.client import VcoClient, VcoReadOnlyError
 from pyvelo.client import operations as operations_package
 from pyvelo.client.enums.metrics import BasicMetricViewBy
@@ -24,6 +22,8 @@ from pyvelo.client.schemas.configuration import (
 from pyvelo.client.schemas.metrics import LinkPair
 from pyvelo.client.schemas.monitoring import GetEnterpriseEdgeLinkStatus
 from pyvelo.core import ApiInterval, VcoModel
+from pyvelo.frames import FrameReader
+from pyvelo.frames.enums import EnterpriseFirewallType, FirewallType, FlowGroupBy
 from pyvelo.testing import make_transport, mock_vco_client_factory
 
 from ._type_support import MockVcoClientFactory, parse_json_object
@@ -147,7 +147,7 @@ def _method_sources() -> set[Path]:
     }
     return {
         *Path(next(iter(operations_package.__path__))).glob("*.py"),
-        *Path(next(iter(analytics_package.__path__))).glob("*.py"),
+        *Path(next(iter(frames_package.__path__))).glob("*.py"),
         *callers,
     }
 
@@ -160,13 +160,13 @@ def test_read_and_write_lists_are_disjoint_and_cover_every_method_in_pyvelo() ->
         for method in _METHOD_PATTERN.findall(path.read_text(encoding="utf-8"))
     }
 
-    assert {p.name for p in sources} >= {"analytics.py", "_link.py", "protocol.py"}
+    assert {p.name for p in sources} >= {"reader.py", "_link.py", "protocol.py"}
 
     assert not READ_METHODS & WRITE_METHODS
     assert used == READ_METHODS | WRITE_METHODS
 
 
-def _analytics_calls() -> dict[str, list[tuple[tuple[Any, ...], dict[str, Any]]]]:
+def _reader_calls() -> dict[str, list[tuple[tuple[Any, ...], dict[str, Any]]]]:
     return {
         "collect_configurations": [((), {})],
         "collect_edges": [((), {})],
@@ -225,13 +225,13 @@ def _analytics_calls() -> dict[str, list[tuple[tuple[Any, ...], dict[str, Any]]]
     }
 
 
-async def test_every_method_analytics_uses_is_a_read() -> None:
+async def test_every_method_the_reader_uses_is_a_read() -> None:
     sent: list[str] = []
-    analytics = Analytics(_read_only_client(sent, []), enterprise_id=1)
-    calls = _analytics_calls()
+    reader = FrameReader(_read_only_client(sent, []), enterprise_id=1)
+    calls = _reader_calls()
     public = [
         name
-        for name, member in inspect.getmembers(Analytics)
+        for name, member in inspect.getmembers(FrameReader)
         if not name.startswith("_") and callable(member)
     ]
     refused: list[VcoReadOnlyError] = []
@@ -243,7 +243,7 @@ async def test_every_method_analytics_uses_is_a_read() -> None:
         for args, kwargs in calls[name]:
             before = len(sent)
             try:
-                _ = await getattr(analytics, name)(*args, **kwargs)
+                _ = await getattr(reader, name)(*args, **kwargs)
             except VcoReadOnlyError as error:
                 refused.append(error)
             except Exception:  # noqa: BLE001, S110 (an empty answer may not validate; only the method sent matters)

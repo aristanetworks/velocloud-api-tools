@@ -7,9 +7,6 @@ import polars as pl
 import pyarrow as pa
 import pytest
 from pydantic import MISSING
-from pyvelo.analytics import _inventory
-from pyvelo.analytics.analytics import Analytics
-from pyvelo.analytics.frame import MetricFrame
 from pyvelo.client.enums.edge import (
     ActivationState,
     EdgeServiceState,
@@ -18,6 +15,9 @@ from pyvelo.client.enums.edge import (
 )
 from pyvelo.client.schemas.edge_filters import EdgeActivationStateFilter, EdgeFiltersAnd
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdges, GetEnterpriseEdgesItem
+from pyvelo.frames import _inventory
+from pyvelo.frames.frame import Frame
+from pyvelo.frames.reader import FrameReader
 
 from ._type_support import MockPaginatedClient
 
@@ -71,9 +71,11 @@ def _client(
 
 async def _collect(
     edges: list[GetEnterpriseEdgesItem], enterprise_id: int | None = 1
-) -> MetricFrame:
+) -> Frame:
     client = _client([edges])
-    return await Analytics(client.protocol, enterprise_id=enterprise_id).collect_links()
+    return await FrameReader(
+        client.protocol, enterprise_id=enterprise_id
+    ).collect_links()
 
 
 class TestCollectLinks:
@@ -87,7 +89,7 @@ class TestCollectLinks:
             ],
             pages_read.append,
         )
-        frame = await Analytics(client.protocol, enterprise_id=1).collect_links()
+        frame = await FrameReader(client.protocol, enterprise_id=1).collect_links()
         assert pages_read == [0, 1]
         assert len(client.captured_requests) == 1
         assert client.captured_requests[0].with_ == [GetEdgesWith.LINKS]
@@ -156,8 +158,8 @@ class TestCollectLinks:
     @pytest.mark.anyio
     async def test_max_items_caps_link_rows(self) -> None:
         client = _client([[_edge(1, [_link(11), _link(12), _link(13)])]])
-        analytics = Analytics(client.protocol, enterprise_id=1)
-        frame = await analytics.collect_links(max_items=2)
+        reader = FrameReader(client.protocol, enterprise_id=1)
+        frame = await reader.collect_links(max_items=2)
         assert frame.to_polars()["link_id"].to_list() == [11, 12]
 
     @pytest.mark.anyio
@@ -165,15 +167,15 @@ class TestCollectLinks:
         client = _client(
             [[_edge(1, [_link(11), _link(12), _link(None)]), _edge(2, [_link(None)])]]
         )
-        analytics = Analytics(client.protocol, enterprise_id=1)
-        frame = await analytics.collect_links(max_items=2)
+        reader = FrameReader(client.protocol, enterprise_id=1)
+        frame = await reader.collect_links(max_items=2)
         meta = frame.meta
         assert meta is not None
         assert frame.to_polars()["link_id"].to_list() == [11, 12]
         assert meta.warnings == []
 
         client = _client([[_edge(1, [_link(11), _link(None), _link(12), _link(13)])]])
-        frame = await Analytics(client.protocol, enterprise_id=1).collect_links(
+        frame = await FrameReader(client.protocol, enterprise_id=1).collect_links(
             max_items=2
         )
         meta = frame.meta
@@ -191,7 +193,7 @@ class TestCollectLinks:
             [[_edge(1, [_link(11), _link(12)])], [_edge(2, [_link(21)])]],
             pages_read.append,
         )
-        frame = await Analytics(client.protocol, enterprise_id=1).collect_links(
+        frame = await FrameReader(client.protocol, enterprise_id=1).collect_links(
             max_items=2
         )
         meta = frame.meta
@@ -203,7 +205,7 @@ class TestCollectLinks:
     @pytest.mark.anyio
     async def test_not_cut_has_no_truncation_warning(self) -> None:
         client = _client([[_edge(1, [_link(11)])], [_edge(2, [_link(21)])]])
-        frame = await Analytics(client.protocol, enterprise_id=1).collect_links(
+        frame = await FrameReader(client.protocol, enterprise_id=1).collect_links(
             max_items=2
         )
         meta = frame.meta
@@ -216,7 +218,7 @@ class TestCollectLinks:
     async def test_empty_edge_ids_reads_nothing(self) -> None:
         pages_read: list[int] = []
         client = _client([[_edge(1, [_link(11)])]], pages_read.append)
-        frame = await Analytics(client.protocol, enterprise_id=1).collect_links(
+        frame = await FrameReader(client.protocol, enterprise_id=1).collect_links(
             edge_ids=[]
         )
         full = await _collect([_edge(1, [_link(11)])])
@@ -231,8 +233,8 @@ class TestCollectLinks:
     @pytest.mark.anyio
     async def test_edge_ids_pushed_down(self) -> None:
         client = _client([[_edge(1, [_link(11)])]])
-        analytics = Analytics(client.protocol, enterprise_id=1)
-        _ = await analytics.collect_links(edge_ids=[1, 2])
+        reader = FrameReader(client.protocol, enterprise_id=1)
+        _ = await reader.collect_links(edge_ids=[1, 2])
         assert client.captured_requests[0].edge_ids == [1, 2]
 
     @pytest.mark.anyio
@@ -245,7 +247,7 @@ class TestCollectLinks:
                 ]
             ]
         )
-        frame = await Analytics(client.protocol, enterprise_id=1).collect_links(
+        frame = await FrameReader(client.protocol, enterprise_id=1).collect_links(
             max_items=50
         )
         req = client.captured_requests[0]
@@ -260,10 +262,8 @@ class TestCollectLinks:
     @pytest.mark.anyio
     async def test_activation_state_pushed_down(self) -> None:
         client = _client([[_edge(1, [_link(11)])]])
-        analytics = Analytics(client.protocol, enterprise_id=1)
-        frame = await analytics.collect_links(
-            activation_state=[ActivationState.ACTIVATED]
-        )
+        reader = FrameReader(client.protocol, enterprise_id=1)
+        frame = await reader.collect_links(activation_state=[ActivationState.ACTIVATED])
         req = client.captured_requests[0]
         assert isinstance(req.filters, EdgeFiltersAnd)
         [only] = req.filters.and_
@@ -275,8 +275,8 @@ class TestCollectLinks:
     @pytest.mark.anyio
     async def test_edge_filters_pushed_down(self) -> None:
         client = _client([[_edge(1, [_link(11)])]])
-        analytics = Analytics(client.protocol, enterprise_id=1)
-        _ = await analytics.collect_links(
+        reader = FrameReader(client.protocol, enterprise_id=1)
+        _ = await reader.collect_links(
             edge_state=[EdgeState.CONNECTED], model_number=["edge840"], name="e1"
         )
         req = client.captured_requests[0]
@@ -293,7 +293,7 @@ class TestCollectLinks:
                 [_edge(2, [_link(21), _link(22)], **out), _edge(3, [_link(31)], **out)],
             ]
         )
-        frame = await Analytics(client.protocol, enterprise_id=1).collect_links(
+        frame = await FrameReader(client.protocol, enterprise_id=1).collect_links(
             service_state=[EdgeServiceState.OUT_OF_SERVICE], max_items=2
         )
         assert frame.to_polars()["link_id"].to_list() == [21, 22]
@@ -308,7 +308,7 @@ class TestCollectLinks:
         ]
         out = _edge(99, [_link(991)], serviceState="OUT_OF_SERVICE")
         client = _client([inside, [out]])
-        frame = await Analytics(client.protocol, enterprise_id=1).collect_links(
+        frame = await FrameReader(client.protocol, enterprise_id=1).collect_links(
             service_state=[EdgeServiceState.OUT_OF_SERVICE], max_items=1
         )
         assert len(frame) == 0
@@ -324,9 +324,9 @@ class TestCollectLinks:
                 [_edge(3, [_link(31)]), _edge(4, None)],
             ]
         )
-        analytics = Analytics(client.protocol, enterprise_id=1)
-        links = (await analytics.collect_links()).to_polars()
-        edges = (await analytics.collect_edges()).to_polars()
+        reader = FrameReader(client.protocol, enterprise_id=1)
+        links = (await reader.collect_links()).to_polars()
+        edges = (await reader.collect_edges()).to_polars()
         keys = ["enterprise_id", "edge_id"]
         joined = links.join(edges, on=keys, how="inner")
         assert len(links) == 3
@@ -366,13 +366,13 @@ class TestCollectLinks:
         )
         path = tmp_path / "links.parquet"
         frame.write_parquet(path)
-        back = MetricFrame.read_parquet(path)
+        back = Frame.read_parquet(path)
         assert back.to_polars().equals(frame.to_polars())
         assert back.to_polars().schema == frame.to_polars().schema
         assert back.meta == frame.meta
 
     @pytest.mark.anyio
-    async def test_enterprise_id_from_edge_rows_when_analytics_has_none(self) -> None:
+    async def test_enterprise_id_from_edge_rows_when_reader_has_none(self) -> None:
         frame = await _collect([_edge(1, [_link(11)]), _edge(2, [_link(21)])], None)
         meta = frame.meta
         assert meta is not None

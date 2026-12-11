@@ -2,7 +2,7 @@
 # /// script
 # requires-python = ">=3.13"
 # dependencies = [
-#     "pyvelo[analytics,dotenv] @ git+https://github.com/aristanetworks/velocloud-api-tools.git#subdirectory=packages/pyvelo",
+#     "pyvelo[frames,dotenv] @ git+https://github.com/aristanetworks/velocloud-api-tools.git#subdirectory=packages/pyvelo",
 #     "polars>=1.0",
 # ]
 # ///
@@ -38,13 +38,13 @@ _RERUN_FLAG = "PYVELO_EXAMPLES_UV_RERUN"
 
 try:
     import polars as pl
-    from pyvelo.analytics import Analytics, FlowGroupBy, FlowMetric
-    from pyvelo.analytics.enums import FirewallType
     from pyvelo.client import VcoClient, get_vco_credentials
     from pyvelo.client.enums import EdgeState
     from pyvelo.client.enums.metrics import BasicMetricViewBy
     from pyvelo.client.schemas.enterprise import GetEnterprise, GetEnterpriseEdges
     from pyvelo.core import ApiInterval
+    from pyvelo.frames import FlowGroupBy, FlowMetric, FrameReader
+    from pyvelo.frames.enums import FirewallType
 except ModuleNotFoundError:
     _uv = shutil.which("uv")
     if __name__ != "__main__" or _uv is None or os.environ.get(_RERUN_FLAG):
@@ -112,7 +112,7 @@ def print_frame(title: str, df: pl.DataFrame) -> None:
 
 
 async def fetch_edge_metrics(
-    analytics: Analytics,
+    reader: FrameReader,
     edge_id: int,
     edge_name: str,
     interval: ApiInterval,
@@ -125,7 +125,7 @@ async def fetch_edge_metrics(
 
     # Flow metrics by application
     try:
-        flow = await analytics.get_edge_flow_metrics(
+        flow = await reader.get_edge_flow_metrics(
             edge_id,
             interval,
             FlowGroupBy.APP,
@@ -138,7 +138,7 @@ async def fetch_edge_metrics(
 
     # Health metrics
     try:
-        health = await analytics.get_edge_health_metrics(edge_id, interval)
+        health = await reader.get_edge_health_metrics(edge_id, interval)
         frames[f"Health — {edge_name}"] = health.to_dataframe()
     except Exception as exc:  # noqa: BLE001 - continue collecting other endpoint results
         logger.warning(
@@ -147,14 +147,14 @@ async def fetch_edge_metrics(
 
     # Link metrics
     try:
-        links = await analytics.get_edge_link_metrics(edge_id, interval)
+        links = await reader.get_edge_link_metrics(edge_id, interval)
         frames[f"Link Metrics — {edge_name}"] = links.to_dataframe()
     except Exception as exc:  # noqa: BLE001 - continue collecting other endpoint results
         logger.warning("Link metrics failed for %s (%s)", edge_name, type(exc).__name__)
 
     # Firewall IDPS metrics
     try:
-        fw = await analytics.get_edge_firewall_metrics(
+        fw = await reader.get_edge_firewall_metrics(
             edge_id,
             interval,
             FirewallType.IDPS,
@@ -217,10 +217,10 @@ async def main() -> None:
         )
 
         # Enterprise-wide flow metrics
-        analytics = Analytics(client, enterprise_id=enterprise_id)
+        reader = FrameReader(client, enterprise_id=enterprise_id)
 
         try:
-            ent_flow = await analytics.get_enterprise_flow_metrics(
+            ent_flow = await reader.get_enterprise_flow_metrics(
                 interval,
                 BasicMetricViewBy.APPLICATION,
             )
@@ -241,7 +241,7 @@ async def main() -> None:
             logger.info("Fetching metrics for %s (ID %s)...", edge_name, edge.id_)
 
             frames = await fetch_edge_metrics(
-                analytics,
+                reader,
                 edge.id_,
                 edge_name,
                 interval,

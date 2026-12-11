@@ -63,7 +63,7 @@ pip install "pyvelo[dotenv] @ git+https://github.com/aristanetworks/velocloud-ap
 python3 interface_status_csv.py --env lab.env
 ```
 
-The analytics scripts need `pyvelo[analytics,dotenv]`, and some need `polars`,
+The analytics scripts need `pyvelo[frames,dotenv]`, and some need `polars`,
 `matplotlib`, `pydantic` or `rich` as well; the header of each lists them.
 
 ## Run from the repository

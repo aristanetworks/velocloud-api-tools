@@ -12,7 +12,7 @@
 
 | Package | What it does |
 |---|---|
-| [**`pyvelo`**](packages/pyvelo/) | Async JSON-RPC client with Pydantic models for every request, response, and configuration module. It handles pagination, rate limiting, and retries. Analytics come back as Polars frames. `pyvelo.config` is a load → patch → diff → save pipeline for edge and profile configuration, with addressed, strict patches and validators. |
+| [**`pyvelo`**](packages/pyvelo/) | Async JSON-RPC client with Pydantic models for every request, response, and configuration module. It handles pagination, rate limiting, and retries. Monitoring data, events and inventory come back as Polars frames (`pyvelo.frames`). `pyvelo.config` is a load → patch → diff → save pipeline for edge and profile configuration, with addressed, strict patches and validators. |
 | [**`pyvelo-examples`**](packages/pyvelo-examples/) | Read-only scripts for BGP neighbors, ARP and interface diagnostics, and analytics; each runs on its own with `uv run`. |
 
 ## Install
@@ -21,7 +21,7 @@ Add `pyvelo` to your project as a Git dependency:
 
 ```toml
 [project]
-dependencies = ["pyvelo[analytics,dotenv]"]
+dependencies = ["pyvelo[frames,dotenv]"]
 
 [tool.uv.sources]
 pyvelo = { git = "https://github.com/aristanetworks/velocloud-api-tools.git", subdirectory = "packages/pyvelo" }
@@ -51,13 +51,13 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-**Top applications on an edge over the last 24 hours** (requires `pyvelo[analytics]`)
+**Top applications on an edge over the last 24 hours** (requires `pyvelo[frames]`)
 
 ```python
 import asyncio
 from datetime import UTC, datetime, timedelta
 
-from pyvelo.analytics import Analytics, FlowGroupBy, FlowMetric
+from pyvelo.frames import FrameReader, FlowGroupBy, FlowMetric
 from pyvelo.client import VcoClient, get_vco_credentials
 from pyvelo.core import ApiInterval
 
@@ -65,8 +65,8 @@ from pyvelo.core import ApiInterval
 async def main() -> None:
     host, token = get_vco_credentials()
     async with VcoClient(host, token) as client:
-        analytics = Analytics(client, enterprise_id=1)
-        frame = await analytics.get_edge_flow_metrics(
+        reader = FrameReader(client, enterprise_id=1)
+        frame = await reader.get_edge_flow_metrics(
             42,
             ApiInterval(start=datetime.now(UTC) - timedelta(hours=24)),
             FlowGroupBy.APP,

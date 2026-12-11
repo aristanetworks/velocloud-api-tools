@@ -4,7 +4,10 @@ from datetime import UTC, datetime, timedelta, timezone
 import polars as pl
 import pytest
 from pydantic import BaseModel, ValidationError
-from pyvelo.analytics import (
+from pyvelo.client.enums.metrics import BasicMetricViewBy
+from pyvelo.core import ApiInterval
+from pyvelo.core.filters import S
+from pyvelo.frames import (
     FRAME_FORMAT,
     ColumnMeta,
     Facets,
@@ -14,10 +17,7 @@ from pyvelo.analytics import (
     id_columns,
     source_params,
 )
-from pyvelo.analytics.meta import IRREGULAR, PRUNED, AppliedFilter
-from pyvelo.client.enums.metrics import BasicMetricViewBy
-from pyvelo.core import ApiInterval
-from pyvelo.core.filters import S
+from pyvelo.frames.meta import IRREGULAR, PRUNED, AppliedFilter
 
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
 T1 = datetime(2026, 1, 2, tzinfo=UTC)

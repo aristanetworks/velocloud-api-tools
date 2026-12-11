@@ -14,7 +14,7 @@ dev = [
     { name = "pytest", specifier = ">=9.0.2" },
     { name = "pytest-asyncio", specifier = ">=1.3.0" },
     { name = "pytest-xdist", specifier = ">=3.8.0" },
-    { name = "pyvelo", extras = ["analytics", "dotenv"], editable = "packages/pyvelo" },
+    { name = "pyvelo", extras = ["frames", "dotenv"], editable = "packages/pyvelo" },
     { name = "ruff", specifier = ">=0.15.8" },
 ]
 
@@ -865,25 +865,25 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
-analytics = [
-    { name = "polars" },
-    { name = "pyarrow" },
-]
 dotenv = [
     { name = "python-dotenv" },
+]
+frames = [
+    { name = "polars" },
+    { name = "pyarrow" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "httpx2", extras = ["ws"], specifier = ">=2.18.1" },
-    { name = "polars", marker = "extra == 'analytics'", specifier = ">=1.41.1" },
-    { name = "pyarrow", marker = "extra == 'analytics'", specifier = ">=26.0.1" },
+    { name = "polars", marker = "extra == 'frames'", specifier = ">=1.41.1" },
+    { name = "pyarrow", marker = "extra == 'frames'", specifier = ">=26.0.1" },
     { name = "pydantic", specifier = ">=2.14.1" },
     { name = "pydantic-core", specifier = ">=2.50.1" },
     { name = "python-dotenv", marker = "extra == 'dotenv'", specifier = ">=1.2.2" },
     { name = "pyyaml", specifier = ">=6.0.3" },
 ]
-provides-extras = ["analytics", "dotenv"]
+provides-extras = ["frames", "dotenv"]
 
 [[package]]
 name = "pyvelo-examples"

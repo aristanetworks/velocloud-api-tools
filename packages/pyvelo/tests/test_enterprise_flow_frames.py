@@ -4,15 +4,15 @@ from typing import Any, cast
 
 import polars as pl
 import pytest
-from pyvelo.analytics._flow import FlowContext, enterprise_flow_frame
-from pyvelo.analytics._names import Names
-from pyvelo.analytics._time import INTERVAL_ALIGNED, align_interval
-from pyvelo.analytics.analytics import Analytics
-from pyvelo.analytics.frame import MetricFrame
-from pyvelo.analytics.meta import VANTAGE_UNKNOWN, FrameMeta, Source, Vantage
 from pyvelo.client.enums.metrics import BasicMetricViewBy, DestMetric
 from pyvelo.client.schemas.metrics import EnterpriseFlowMetricsItem
 from pyvelo.core import ApiInterval
+from pyvelo.frames._flow import FlowContext, enterprise_flow_frame
+from pyvelo.frames._names import Names
+from pyvelo.frames._time import INTERVAL_ALIGNED, align_interval
+from pyvelo.frames.frame import Frame
+from pyvelo.frames.meta import VANTAGE_UNKNOWN, FrameMeta, Source, Vantage
+from pyvelo.frames.reader import FrameReader
 
 from ._replay import Replay, recording, recording_document, recording_names
 from ._type_support import MockVcoClientFactory
@@ -63,21 +63,21 @@ async def _frame(
     enterprise_id: int | None = 1,
     interval: ApiInterval | None = None,
     **kwargs: Any,
-) -> tuple[MetricFrame, Replay]:
+) -> tuple[Frame, Replay]:
     replay = Replay(
         {METHOD: name, APPS: "applications", SEGMENTS: "segments", EDGES: "edges"},
         folder=FOLDER,
     )
-    analytics = Analytics(
+    reader = FrameReader(
         await mock_vco_client(replay.handler), enterprise_id=enterprise_id
     )
-    frame = await analytics.get_enterprise_flow_metrics(
+    frame = await reader.get_enterprise_flow_metrics(
         interval or _interval(name), _view(name), **kwargs
     )
     return frame, replay
 
 
-def _meta(frame: MetricFrame) -> FrameMeta:
+def _meta(frame: Frame) -> FrameMeta:
     assert frame.meta is not None
     return frame.meta
 
@@ -104,8 +104,8 @@ async def test_by_edge_resolves_logical_ids(
 
 async def test_unresolved_edge_keeps_row(mock_vco_client: MockVcoClientFactory) -> None:
     replay = Replay({EDGES: "edges"}, folder=FOLDER)
-    analytics = Analytics(await mock_vco_client(replay.handler), enterprise_id=1)
-    names = await analytics._names(ids=True)  # pyright: ignore[reportPrivateUsage]
+    reader = FrameReader(await mock_vco_client(replay.handler), enterprise_id=1)
+    names = await reader._names(ids=True)  # pyright: ignore[reportPrivateUsage]
     item = EnterpriseFlowMetricsItem.model_validate(
         {"name": UNKNOWN_EDGE, "edgeLogicalId": UNKNOWN_EDGE, "bytesRx": 5}
     )
@@ -325,6 +325,6 @@ async def test_every_enterprise_view_is_described(
     assert meta.vantage == expected
     path = tmp_path / "frame.parquet"
     frame.write_parquet(path)
-    back = MetricFrame.read_parquet(path)
+    back = Frame.read_parquet(path)
     assert back.to_polars().equals(frame.to_polars())
     assert back.meta == frame.meta

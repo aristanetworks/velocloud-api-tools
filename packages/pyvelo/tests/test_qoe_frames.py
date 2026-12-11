@@ -5,12 +5,12 @@ from typing import Any
 import httpx2
 import polars as pl
 import pytest
-from pyvelo.analytics._names import link_missing
-from pyvelo.analytics._time import IRREGULAR
-from pyvelo.analytics.analytics import Analytics
-from pyvelo.analytics.frame import MetricFrame
-from pyvelo.analytics.meta import FrameMeta, Vantage
 from pyvelo.core import ApiInterval
+from pyvelo.frames._names import link_missing
+from pyvelo.frames._time import IRREGULAR
+from pyvelo.frames.frame import Frame
+from pyvelo.frames.meta import FrameMeta, Vantage
+from pyvelo.frames.reader import FrameReader
 
 from ._replay import Replay, recording, recording_document
 from ._type_support import MockVcoClientFactory
@@ -67,7 +67,7 @@ def _kwargs(name: str) -> dict[str, Any]:
 
 async def _frame(
     mock_vco_client: MockVcoClientFactory, name: str, *, rename: str | None = None
-) -> MetricFrame:
+) -> Frame:
     replay = Replay({QOE: name, EDGES: "edges"}, folder=FOLDER)
 
     def handler(request: httpx2.Request) -> httpx2.Response:
@@ -78,13 +78,13 @@ async def _frame(
         body["result"][UNKNOWN_LINK] = body["result"].pop(rename)
         return httpx2.Response(200, json=body)
 
-    analytics = Analytics(await mock_vco_client(handler), enterprise_id=1)
-    return await analytics.get_edge_qoe_series(
+    reader = FrameReader(await mock_vco_client(handler), enterprise_id=1)
+    return await reader.get_edge_qoe_series(
         _params(name)["edgeId"], _interval(name), **_kwargs(name)
     )
 
 
-def _meta(frame: MetricFrame) -> FrameMeta:
+def _meta(frame: Frame) -> FrameMeta:
     assert frame.meta is not None
     return frame.meta
 
@@ -190,8 +190,8 @@ async def test_qoe_no_links_is_empty_with_full_schema(
         body["result"] = {"overallLinkQuality": body["result"]["overallLinkQuality"]}
         return httpx2.Response(200, json=body)
 
-    analytics = Analytics(await mock_vco_client(handler), enterprise_id=1)
-    frame = await analytics.get_edge_qoe_series(101, _interval("e1_qoe"))
+    reader = FrameReader(await mock_vco_client(handler), enterprise_id=1)
+    frame = await reader.get_edge_qoe_series(101, _interval("e1_qoe"))
     meta = _meta(frame)
     assert len(frame) == 0
     assert frame.columns == [c.name for c in meta.columns]
@@ -218,6 +218,6 @@ async def test_qoe_frame_is_described(
     assert meta.source.params["edge_id"] == _params(name)["edgeId"]
     path = tmp_path / "frame.parquet"
     frame.write_parquet(path)
-    back = MetricFrame.read_parquet(path)
+    back = Frame.read_parquet(path)
     assert back.to_polars().equals(frame.to_polars())
     assert back.meta == frame.meta

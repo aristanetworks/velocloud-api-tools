@@ -2,7 +2,7 @@
 # /// script
 # requires-python = ">=3.13"
 # dependencies = [
-#     "pyvelo[analytics,dotenv] @ git+https://github.com/aristanetworks/velocloud-api-tools.git#subdirectory=packages/pyvelo",
+#     "pyvelo[frames,dotenv] @ git+https://github.com/aristanetworks/velocloud-api-tools.git#subdirectory=packages/pyvelo",
 #     "polars>=1.0",
 #     "matplotlib>=3.8",
 # ]
@@ -54,11 +54,11 @@ try:
     from matplotlib.dates import DateFormatter
     from matplotlib.figure import Figure
     from matplotlib.ticker import FuncFormatter
-    from pyvelo.analytics import Analytics, FlowGroupBy, FlowMetric
     from pyvelo.client import VcoClient, get_vco_credentials
     from pyvelo.client.enums import EdgeState
     from pyvelo.client.schemas.enterprise import GetEnterprise, GetEnterpriseEdges
     from pyvelo.core import ApiInterval
+    from pyvelo.frames import FlowGroupBy, FlowMetric, FrameReader
 except ModuleNotFoundError:
     _uv = shutil.which("uv")
     if __name__ != "__main__" or _uv is None or os.environ.get(_RERUN_FLAG):
@@ -276,7 +276,7 @@ def plot_flow_series(df: pl.DataFrame) -> Figure:
 
 
 async def fetch_edge_series(
-    analytics: Analytics,
+    reader: FrameReader,
     edge_id: int,
     edge_name: str,
     interval: ApiInterval,
@@ -290,7 +290,7 @@ async def fetch_edge_series(
 
     # Link throughput
     try:
-        link_frame = await analytics.get_edge_link_series(edge_id, interval)
+        link_frame = await reader.get_edge_link_series(edge_id, interval)
         df = link_frame.to_dataframe()
         if not df.is_empty():
             fig = plot_link_series(df)
@@ -310,7 +310,7 @@ async def fetch_edge_series(
 
     # Health
     try:
-        health_frame = await analytics.get_edge_health_series(edge_id, interval)
+        health_frame = await reader.get_edge_health_series(edge_id, interval)
         df = health_frame.to_dataframe()
         if not df.is_empty():
             fig = plot_health_series(df)
@@ -330,7 +330,7 @@ async def fetch_edge_series(
 
     # Flow by app (may require VIEW_FLOW_STATS privilege)
     try:
-        flow_frame = await analytics.get_edge_flow_series(
+        flow_frame = await reader.get_edge_flow_series(
             edge_id,
             interval,
             FlowGroupBy.APP,
@@ -408,7 +408,7 @@ async def main() -> None:
             ", ".join(e.name or f"edge-{e.id_}" for e in connected),
         )
 
-        analytics = Analytics(client, enterprise_id=enterprise_id)
+        reader = FrameReader(client, enterprise_id=enterprise_id)
         all_sections: list[tuple[str, str]] = []
 
         for edge in connected:
@@ -418,14 +418,14 @@ async def main() -> None:
             if not isinstance(edge_name, str) or not edge_name:
                 edge_name = f"edge-{edge.id_}"
             logger.info("Fetching series for %s (ID %s)...", edge_name, edge.id_)
-            sections = await fetch_edge_series(analytics, edge.id_, edge_name, interval)
+            sections = await fetch_edge_series(reader, edge.id_, edge_name, interval)
             all_sections.extend(sections)
 
     if not all_sections:
         logger.warning("No chart data collected")
         return
 
-    title = f"Analytics Report — Enterprise {enterprise_id} — Last {args.hours}h"
+    title = f"FrameReader Report — Enterprise {enterprise_id} — Last {args.hours}h"
     html = build_html(all_sections, title)
 
     written = await asyncio.to_thread(_write_report, Path(args.output), html)

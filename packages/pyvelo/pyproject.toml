@@ -14,7 +14,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-analytics = [
+frames = [
     "polars>=1.41.1",
     "pyarrow>=26.0.1",
 ]
