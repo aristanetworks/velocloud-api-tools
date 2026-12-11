@@ -39,12 +39,12 @@ from pyvelo.client.schemas.event_filter_spec import (
 )
 from pyvelo.core import (
     Alias,
+    ApiFilterTree,
     ApiInterval,
     PaginatedVcoModel,
     VcoModel,
     VcoTimestamp,
 )
-from pyvelo.core.base import ApiFilterTree
 from pyvelo.core.fields import Resolvable
 from pyvelo.core.identity import EdgeIdentity
 

@@ -34,8 +34,9 @@ from pyvelo.client.filters.spec import (
     server,
 )
 from pyvelo.client.filters.wire import SortItem
-from pyvelo.core.filters import EQUALITY_OPS, NULL_OPS, S, Sort
+from pyvelo.core.filters import EQUALITY_OPS, NULL_OPS, Op, S, Sort
 
+_ID_OPS: Final[frozenset[Op]] = frozenset({"==", "in"})
 _TEXT_WITHOUT_NULL: Final = frozenset(default_ops(Text)) - NULL_OPS
 
 _EVENT: Final = Field(
@@ -121,7 +122,7 @@ OPERATOR_EVENT_FILTER_FIELDS: Final[tuple[Field, ...]] = (
     _event_text("username", "operatorUsername"),
     _event_text("gateway_name", "gatewayName"),
     _event_text("message", "message"),
-    Field("gateway_id", Number, param("gateway_id"), ops=EQUALITY_OPS),
+    Field("gateway_id", Number, param("gateway_id"), ops=_ID_OPS),
     _EVENT_TIME,
 )
 
@@ -132,7 +133,7 @@ PROXY_EVENT_FILTER_FIELDS: Final[tuple[Field, ...]] = (
     _event_text("gateway_name", "gatewayName"),
     _event_text("enterprise_name", "enterpriseName"),
     _event_text("message", "message"),
-    Field("enterprise_id", Number, param("enterprise_id"), ops=EQUALITY_OPS),
+    Field("enterprise_id", Number, param("enterprise_id"), ops=_ID_OPS),
     _EVENT_TIME,
 )
 

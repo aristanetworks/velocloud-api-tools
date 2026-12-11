@@ -74,10 +74,10 @@ def _event_plan[W](
     if sort and plan.sort_by:
         return plan
     # The VCO's own default order has no tie key, so its pages can skip or repeat rows.
-    newest = [spec.sort_item("eventTime", "DESC")] if spec.sort_item else []
-    return plan._replace(
-        sort_by=plan.sort_by or newest, report=plan.report._replace(sort_sent=())
-    )
+    sort_by = plan.sort_by or [
+        spec.sort_item("eventTime", "DESC")  # pyright: ignore[reportOptionalCall]
+    ]
+    return plan._replace(sort_by=sort_by, report=plan.report._replace(sort_sent=()))
 
 
 class EventMixin(Protocol):

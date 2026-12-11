@@ -235,16 +235,27 @@ async def test_an_id_the_request_already_sets_is_not_replaced(
 
 @each_case
 def test_an_id_test_the_vco_cannot_take_is_refused(case: Case) -> None:
-    with pytest.raises(FilterError, match="cannot test the items"):
+    with pytest.raises(
+        FilterError, match=r"does not take 'not_in'.*Allowed: '==', 'in'"
+    ):
         _ = split(getattr(F, case.id_field).not_in([3]), case.spec, None)
+
+
+@each_case
+def test_an_id_not_equal_is_refused_by_operator(case: Case) -> None:
+    with pytest.raises(FilterError, match="does not take '!='"):
+        _ = split(getattr(F, case.id_field) != 3, case.spec, None)
 
 
 @each_case
 def test_a_condition_the_vco_cannot_take_is_refused_on_untyped_items(
     case: Case,
 ) -> None:
-    with pytest.raises(FilterError, match="cannot test the items"):
+    with pytest.raises(FilterError, match="LIKE patterns") as raised:
         _ = split(F.message.contains("wan_1"), case.spec, None)
+    assert "cannot test the items" in str(raised.value)
+    assert "dropping a wildcard" in str(raised.value)
+    assert "Filter on fields the VCO filters" not in str(raised.value)
 
 
 @each_case
@@ -256,7 +267,7 @@ def test_an_event_time_condition_is_refused_on_untyped_items(case: Case) -> None
 @each_case
 def test_the_refusal_names_the_fields_the_vco_takes(case: Case) -> None:
     with pytest.raises(FilterError, match="'severity'"):
-        _ = split(F.message.contains("%"), case.spec, None)
+        _ = split(F.event_time >= "2026-12-01T00:00:00Z", case.spec, None)
 
 
 @each_case

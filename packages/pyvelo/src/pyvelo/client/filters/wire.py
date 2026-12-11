@@ -63,8 +63,7 @@ def _has_like_wildcard(condition: Condition) -> bool:
 def _like_refusal(condition: Condition) -> str:
     return (
         f"field {condition.field!r} matches text containing %, _ or \\: the VCO reads "
-        f"those as LIKE patterns, so the condition would match other rows. "
-        f"pyvelo applies it after reading instead"
+        f"those as LIKE patterns, so the condition would match other rows"
     )
 
 

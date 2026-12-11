@@ -315,6 +315,14 @@ def _server_names(spec: FilterSpec[Any]) -> list[str]:
     return [f.name for f in spec.fields if not isinstance(f.where, Client)]
 
 
+def _wire_reason(node: Filter, spec: FilterSpec[Any]) -> str | None:
+    try:
+        _ = spec.wire.encode(All(all=[node]))
+    except FilterError as error:
+        return str(error)
+    return None
+
+
 def _refuse_untestable(
     parts: _Parts, sorts: "SortSplit", spec: FilterSpec[Any]
 ) -> None:
@@ -322,15 +330,22 @@ def _refuse_untestable(
         fields = dict.fromkeys(
             c.field for node in parts.local for c in iter_conditions(node)
         )
-        instead = (
-            ". The request's own fields, such as 'interval' for time, bound the read"
-            if any(isinstance(spec.field(name).where, Client) for name in fields)
-            else ""
-        )
+        if not any(isinstance(spec.field(name).where, Client) for name in fields):
+            reasons = [_wire_reason(node, spec) for node in parts.local]
+            why = "; ".join(r for r in reasons if r) or (
+                "the VCO's filter cannot hold it together with the others"
+            )
+            raise FilterError(
+                f"pyvelo cannot test the items of this read, so it cannot apply "
+                f"{listed(fields)} after reading, and the VCO cannot take it as "
+                f"written ({why}). It would be dropped, not applied: change the "
+                f"condition, such as dropping a wildcard or using another operator"
+            )
         raise FilterError(
             f"pyvelo cannot test the items of this read, so a condition on "
             f"{listed(fields)} would be dropped, not applied. Filter on fields the "
-            f"VCO filters: {listed(_server_names(spec))}{instead}"
+            f"VCO filters: {listed(_server_names(spec))}. The request's own fields, "
+            f"such as 'interval' for time, bound the read"
         )
     if sorts.local:
         named = listed(dict.fromkeys(key.field for key in sorts.local))
