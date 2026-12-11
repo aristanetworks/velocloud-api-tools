@@ -55,6 +55,7 @@ from pyvelo.core.filters import (
     Condition,
     Filter,
     Op,
+    SortKey,
 )
 
 type ItemType = type[BaseModel | tuple[Any, ...]]
@@ -422,6 +423,8 @@ class FilterSpec[W]:
     null, so pyvelo's do too."""
     sort_item: SortItemOf | None = dataclass_field(default=None, kw_only=True)
     """Builds one ``sort_by`` item of the request from a VCO sort name and direction."""
+    tie_key: SortKey | None = dataclass_field(default=None, kw_only=True)
+    """Sent after caller keys not naming it: the VCO pages by the sent keys alone."""
 
     def __post_init__(self) -> None:
         """Refuse duplicate fields, bad defaults or sorts, and a bad item type."""
@@ -462,6 +465,12 @@ class FilterSpec[W]:
             raise FilterError(
                 f"max_sort_keys is {self.max_sort_keys}: a read that takes no sort "
                 f"key would silently ignore a caller's sort, so declare at least 1"
+            )
+        if self.tie_key is not None and self.field(self.tie_key.field).sort != "server":
+            raise FilterError(
+                f"tie key {self.tie_key.field!r} is not a field the VCO sorts: the "
+                f"VCO could not take it, so rows tied on the caller's keys would "
+                f"repeat or go missing across pages. Declare it with sort='server'"
             )
 
     def _check_id_field(self, field_: Field, id_type: IdOf[Any]) -> None:

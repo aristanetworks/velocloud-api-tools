@@ -120,7 +120,7 @@ class TestCollectEventsFilterPushdown:
         frame = await reader.collect_events(interval, sort=[S.severity.asc()])
         applied = _meta(frame).filters
         assert applied is not None
-        assert applied.sort_sent == [S.severity.asc()]
+        assert applied.sort_sent == [S.severity.asc(), S.event_time.desc()]
         assert client.captured_requests[0].sort_by is not MISSING
 
 
@@ -383,11 +383,15 @@ async def test_collect_events_records_local_conditions_in_meta(
     assert set(frame.to_polars()["category"]) == {"SYSTEM"}
 
 
-async def test_collect_events_without_filters_has_no_filter_meta(
+async def test_collect_events_without_filters_records_the_sent_tie_key(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
     frame, _ = await _replayed(mock_vco_client)
-    assert _meta(frame).filters is None
+    applied = _meta(frame).filters
+    assert applied is not None
+    assert applied.sent == []
+    assert applied.local == []
+    assert applied.sort_sent == [S.event_time.desc()]
 
 
 async def test_collect_events_records_how_far_the_read_got(

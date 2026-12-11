@@ -94,7 +94,7 @@ async def test_no_sort_sends_newest_first(
     assert "filters" not in sent[0]
 
 
-async def test_the_default_sort_is_not_reported_as_the_callers(
+async def test_a_filtered_read_reports_the_newest_first_it_sends(
     client: VcoClient,
 ) -> None:
     paged = client.get_enterprise_events(
@@ -102,16 +102,59 @@ async def test_the_default_sort_is_not_reported_as_the_callers(
     )
     _ = await paged.collect(10)
     assert paged.filter_report is not None
-    assert paged.filter_report.sort_sent == ()
+    assert paged.filter_report.sort_sent == (S.event_time.desc(),)
     assert paged.filter_report.sort_local == ()
 
 
-async def test_a_read_with_neither_filter_nor_sort_has_no_report(
-    client: VcoClient,
-) -> None:
+async def test_no_sort_reports_the_newest_first_it_sends(client: VcoClient) -> None:
     paged = client.get_enterprise_events(GetEnterpriseEvents())
-    _ = await paged.collect(10)
-    assert paged.filter_report is None
+    _ = await paged
+    assert paged.filter_report is not None
+    assert paged.filter_report.sort_sent == (S.event_time.desc(),)
+
+
+async def test_a_one_key_sort_also_sends_newest_first(
+    client: VcoClient, sent: list[dict[str, Any]]
+) -> None:
+    paged = client.get_enterprise_events(GetEnterpriseEvents(), sort=[S.severity.asc()])
+    _ = await paged
+    assert sent[0]["sortBy"] == [
+        {"attribute": "severity", "type": "ASC"},
+        {"attribute": "eventTime", "type": "DESC"},
+    ]
+    assert paged.filter_report is not None
+    assert [k.field for k in paged.filter_report.sort_sent] == [
+        "severity",
+        "event_time",
+    ]
+
+
+async def test_a_sort_naming_event_time_gets_no_second_key(
+    client: VcoClient, sent: list[dict[str, Any]]
+) -> None:
+    _ = await client.get_enterprise_events(
+        GetEnterpriseEvents(), sort=[S.severity.asc(), S.event_time.asc()]
+    )
+    assert sent[0]["sortBy"] == [
+        {"attribute": "severity", "type": "ASC"},
+        {"attribute": "eventTime", "type": "ASC"},
+    ]
+
+
+async def test_a_second_key_without_event_time_is_sorted_here(
+    client: VcoClient, sent: list[dict[str, Any]]
+) -> None:
+    paged = client.get_enterprise_events(
+        GetEnterpriseEvents(), sort=[S.severity.asc(), S.message.asc()]
+    )
+    _ = await paged
+    assert [k["attribute"] for k in sent[0]["sortBy"]] == ["severity", "eventTime"]
+    assert paged.filter_report is not None
+    assert [k.field for k in paged.filter_report.sort_sent] == [
+        "severity",
+        "event_time",
+    ]
+    assert [k.field for k in paged.filter_report.sort_local] == ["message"]
 
 
 async def test_a_given_sort_replaces_the_default_and_is_reported(
@@ -129,7 +172,7 @@ async def test_a_given_sort_replaces_the_default_and_is_reported(
     assert paged.filter_report.sort_sent == (S.severity.asc(), S.event_time.desc())
 
 
-async def test_a_third_sort_key_is_applied_here(
+async def test_keys_after_the_first_are_applied_here_without_event_time(
     client: VcoClient, sent: list[dict[str, Any]]
 ) -> None:
     paged = client.get_enterprise_events(
@@ -137,9 +180,12 @@ async def test_a_third_sort_key_is_applied_here(
         sort=[S.severity.asc(), S.event.asc(), S.message.asc()],
     )
     collected = await paged.collect(10)
-    assert [key["attribute"] for key in sent[0]["sortBy"]] == ["severity", "event"]
+    assert [key["attribute"] for key in sent[0]["sortBy"]] == [
+        "severity",
+        "eventTime",
+    ]
     assert paged.filter_report is not None
-    assert paged.filter_report.sort_local == (S.message.asc(),)
+    assert paged.filter_report.sort_local == (S.event.asc(), S.message.asc())
     assert [e.id_ for e in collected.items] == [3, 2, 1]
 
 
@@ -318,25 +364,29 @@ async def test_a_row_with_an_unknown_event_type_is_still_read(
     assert [item.event for item in collected.items][-1] == "NOT_AN_EVENT"
 
 
-async def test_the_default_sort_is_sent_when_every_caller_key_is_applied_here(
+async def test_newest_first_is_sent_and_reported_when_every_caller_key_is_local(
     client: VcoClient, sent: list[dict[str, Any]]
 ) -> None:
     paged = client.get_enterprise_events(GetEnterpriseEvents(), sort=[S.category.asc()])
     collected = await paged.collect(10)
     assert sent[0]["sortBy"] == [{"attribute": "eventTime", "type": "DESC"}]
     assert paged.filter_report is not None
-    assert paged.filter_report.sort_sent == ()
+    assert paged.filter_report.sort_sent == (S.event_time.desc(),)
     assert paged.filter_report.sort_local == (S.category.asc(),)
     assert [e.id_ for e in collected.items] == [2, 1, 3]
 
 
-async def test_only_the_callers_keys_are_sent_when_one_reaches_the_vco(
+async def test_newest_first_follows_the_callers_key_that_reaches_the_vco(
     client: VcoClient, sent: list[dict[str, Any]]
 ) -> None:
     paged = client.get_enterprise_events(
         GetEnterpriseEvents(), sort=[S.severity.asc(), S.category.asc()]
     )
     _ = await paged.collect(10)
-    assert sent[0]["sortBy"] == [{"attribute": "severity", "type": "ASC"}]
+    assert sent[0]["sortBy"] == [
+        {"attribute": "severity", "type": "ASC"},
+        {"attribute": "eventTime", "type": "DESC"},
+    ]
     assert paged.filter_report is not None
-    assert paged.filter_report.sort_sent == (S.severity.asc(),)
+    assert paged.filter_report.sort_sent == (S.severity.asc(), S.event_time.desc())
+    assert paged.filter_report.sort_local == (S.category.asc(),)

@@ -10,7 +10,7 @@ from contextlib import aclosing
 from typing import TYPE_CHECKING, Any, Protocol
 
 from pyvelo.client.exceptions import VcoOperationError
-from pyvelo.client.filters.translate import Split, split
+from pyvelo.client.filters.translate import split
 from pyvelo.client.operations._tagging import EDGE, EVENTS, PM_QOE, domain_tag
 from pyvelo.client.paged import Fetch, Paged
 from pyvelo.client.schemas.event import (
@@ -27,13 +27,11 @@ from pyvelo.client.schemas.event import (
     ProxyEventItem,
     alerts_list_request,
 )
-from pyvelo.client.schemas.event_filter_spec import NEWEST_FIRST
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
     from pyvelo.client._client_protocol import VcoClientBaseProtocol
-    from pyvelo.client.filters.spec import FilterSpec
     from pyvelo.core import PaginatedResult, PaginatedVcoModel
     from pyvelo.core.filters import Filter, Sort
 
@@ -66,20 +64,6 @@ def _configured_when_type_refused(fetch: Fetch) -> Fetch:
     return read
 
 
-def _event_plan[W](
-    filters: Filter | None, spec: FilterSpec[W], sort: Sort | None
-) -> Split[W]:
-    """The split of *filters* and *sort*; newest first is sent but never reported."""
-    plan = split(filters, spec, None, sort=sort or NEWEST_FIRST)
-    if sort and plan.sort_by:
-        return plan
-    # The VCO's own default order has no tie key, so its pages can skip or repeat rows.
-    sort_by = plan.sort_by or [
-        spec.sort_item("eventTime", "DESC")  # pyright: ignore[reportOptionalCall]
-    ]
-    return plan._replace(sort_by=sort_by, report=plan.report._replace(sort_sent=()))
-
-
 class EventMixin(Protocol):
     """Operations for event/ API endpoints."""
 
@@ -97,7 +81,7 @@ class EventMixin(Protocol):
         *filters* and *sort*; pyvelo applies the rest and records the split as the
         read's ``filter_report``.
         """
-        plan = _event_plan(filters, GetEnterpriseEvents.filterable, sort)
+        plan = split(filters, GetEnterpriseEvents.filterable, None, sort=sort)
         return plan.apply(
             self.paged(
                 "event/getEnterpriseEventsList",
@@ -143,7 +127,7 @@ class EventMixin(Protocol):
 
         The VCO applies *filters* and *sort*; one it cannot apply is refused.
         """
-        plan = _event_plan(filters, GetOperatorEventsList.filterable, sort)
+        plan = split(filters, GetOperatorEventsList.filterable, None, sort=sort)
         return plan.apply(
             self.paged(
                 "event/getOperatorEventsList", plan.request(request), OperatorEventItem
@@ -162,7 +146,7 @@ class EventMixin(Protocol):
 
         The VCO applies *filters* and *sort*; one it cannot apply is refused.
         """
-        plan = _event_plan(filters, GetProxyEventsList.filterable, sort)
+        plan = split(filters, GetProxyEventsList.filterable, None, sort=sort)
         return plan.apply(
             self.paged(
                 "event/getProxyEventsList", plan.request(request), ProxyEventItem

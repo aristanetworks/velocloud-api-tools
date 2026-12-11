@@ -115,50 +115,54 @@ async def test_sends_list_method_newest_first_by_default(
 
 
 @each_case
-async def test_the_default_sort_is_not_reported(
+async def test_a_filtered_read_reports_the_newest_first_it_sends(
     case: Case, mock_vco_client: MockVcoClientFactory
 ) -> None:
     _, paged = await _read(mock_vco_client, case, filters=F.severity == "ERROR")
     assert paged.filter_report is not None
-    assert paged.filter_report.sort_sent == ()
+    assert paged.filter_report.sort_sent == (S.event_time.desc(),)
 
 
 @each_case
-async def test_a_read_with_neither_filter_nor_sort_has_no_report(
+async def test_a_read_with_neither_filter_nor_sort_reports_newest_first(
     case: Case, mock_vco_client: MockVcoClientFactory
 ) -> None:
     _, paged = await _read(mock_vco_client, case)
-    assert paged.filter_report is None
+    assert paged.filter_report is not None
+    assert paged.filter_report.sort_sent == (S.event_time.desc(),)
 
 
 @each_case
-async def test_caller_sort_replaces_the_default_and_is_reported(
+async def test_a_one_key_sort_also_sends_newest_first(
     case: Case, mock_vco_client: MockVcoClientFactory
 ) -> None:
     params, paged = await _read(mock_vco_client, case, sort=[S.username.asc()])
-    assert params["sortBy"] == [{"attribute": case.username, "type": "ASC"}]
+    assert params["sortBy"] == [
+        {"attribute": case.username, "type": "ASC"},
+        *NEWEST_FIRST,
+    ]
     assert paged.filter_report is not None
-    assert paged.filter_report.sort_sent == (S.username.asc(),)
+    assert paged.filter_report.sort_sent == (S.username.asc(), S.event_time.desc())
 
 
 @each_case
 async def test_a_text_field_sorts_by_its_vco_name(
     case: Case, mock_vco_client: MockVcoClientFactory
 ) -> None:
-    sort = [getattr(S, case.name_field).desc(), S.message.asc()]
+    sort = [getattr(S, case.name_field).desc(), S.event_time.asc()]
     params = await _sent(mock_vco_client, case, sort=sort)
     assert params["sortBy"] == [
         {"attribute": case.name_sort, "type": "DESC"},
-        {"attribute": "message", "type": "ASC"},
+        {"attribute": "eventTime", "type": "ASC"},
     ]
 
 
 @each_case
-def test_a_third_sort_key_is_refused_because_pyvelo_cannot_sort_these_items(
+def test_a_second_key_without_event_time_is_refused_naming_event_time(
     case: Case,
 ) -> None:
-    sort = [S.severity.asc(), S.event.asc(), S.message.asc()]
-    with pytest.raises(FilterError, match="cannot sort"):
+    sort = [S.severity.asc(), S.message.asc()]
+    with pytest.raises(FilterError, match=r"cannot sort.*first 1 keys.*event_time"):
         _ = split(None, case.spec, None, sort=sort)
 
 

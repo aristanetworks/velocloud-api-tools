@@ -31,6 +31,7 @@ from pyvelo.client.filters.spec import FilterSpec
 from pyvelo.client.filters.wire import EVENTS_WIRE
 from pyvelo.client.schemas.event_filter_spec import (
     ENTERPRISE_EVENT_FILTER_FIELDS,
+    NEWEST_FIRST,
     OPERATOR_EVENT_FILTER_FIELDS,
     PROXY_EVENT_FILTER_FIELDS,
     EventSortItem,
@@ -160,6 +161,7 @@ class GetEnterpriseEvents(_FilteredEventRequest):
         ENTERPRISE_EVENT_FILTER_FIELDS,
         EVENTS_WIRE,
         max_sort_keys=2,
+        tie_key=NEWEST_FIRST[0],
         text_equality_ignores_case=True,
         item_type=GetEnterpriseEventsItem,
         sort_item=EventSortItem.of,
@@ -318,6 +320,7 @@ class GetOperatorEventsList(_EventListRequest):
         OPERATOR_EVENT_FILTER_FIELDS,
         EVENTS_WIRE,
         max_sort_keys=2,
+        tie_key=NEWEST_FIRST[0],
         text_equality_ignores_case=True,
         sort_item=OperatorEventSortItem.of,
     )
@@ -336,6 +339,7 @@ class GetProxyEventsList(_EventListRequest):
         PROXY_EVENT_FILTER_FIELDS,
         EVENTS_WIRE,
         max_sort_keys=2,
+        tie_key=NEWEST_FIRST[0],
         text_equality_ignores_case=True,
         sort_item=ProxyEventSortItem.of,
     )

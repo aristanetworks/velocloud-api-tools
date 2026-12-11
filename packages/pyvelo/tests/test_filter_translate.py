@@ -698,6 +698,31 @@ def test_a_param_value_of_the_wrong_type_is_refused() -> None:
         _ = plan.request(_ParamRequest())
 
 
+def test_a_tie_key_must_be_a_server_sort_field() -> None:
+    with pytest.raises(FilterError, match="'score'"):
+        _ = dataclasses.replace(_spec(), tie_key=S.score.asc())
+
+
+def test_a_tie_key_must_be_a_declared_field() -> None:
+    with pytest.raises(FilterError, match="'nope'"):
+        _ = dataclasses.replace(_spec(), tie_key=S.nope.asc())
+
+
+def test_a_tie_key_follows_the_callers_keys_it_does_not_name() -> None:
+    spec = dataclasses.replace(_spec(max_sort_keys=2), tie_key=S.isp.desc())
+    sorts = sort_split([S.name.asc()], spec)
+    assert sorts.keys == [("edgeName", "ASC"), ("isp", "DESC")]
+    assert sorts.sent == (S.name.asc(), S.isp.desc())
+    assert sorts.client_key is None
+    named = sort_split([S.isp.asc(), S.name.asc()], spec)
+    assert named.keys == [("isp", "ASC"), ("edgeName", "ASC")]
+    assert named.sent == (S.isp.asc(), S.name.asc())
+    unsorted = sort_split(None, spec)
+    assert unsorted.keys == [("isp", "DESC")]
+    assert unsorted.sent == (S.isp.desc(),)
+    assert unsorted.local == ()
+
+
 def test_server_sort_without_sort_item_refused() -> None:
     with pytest.raises(FilterError, match="declares no sort_item"):
         _ = dataclasses.replace(_spec(), sort_item=None)
