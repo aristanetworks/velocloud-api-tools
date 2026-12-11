@@ -1,7 +1,5 @@
 from datetime import UTC, datetime
-from typing import Any, cast
 
-import httpx2
 import pytest
 from pydantic import ValidationError
 from pyvelo.client import FilterError, VcoScanBudgetError
@@ -12,11 +10,17 @@ from pyvelo.client.filters.wire import ALERTS_WIRE
 from pyvelo.client.schemas.event import GetEnterpriseAlertsList
 from pyvelo.client.vco_client import VcoClient
 from pyvelo.core import ApiInterval
-from pyvelo.core.filters import All, Condition, F, S
+from pyvelo.core.filters import All, Condition, F, Op, S, Scalar
 
-from ._type_support import JsonObject, MockVcoClientFactory, parse_json_object
+from ._type_support import (
+    JsonObject,
+    JsonValue,
+    MockVcoClientFactory,
+    json_list,
+    json_object,
+    paged_rows_handler,
+)
 
-_MAX_CALLS = 5
 INTERVAL = ApiInterval(
     start=datetime(2026, 12, 1, tzinfo=UTC), end=datetime(2026, 12, 10, tzinfo=UTC)
 )
@@ -29,8 +33,8 @@ EVERY_CONFIG_OR = {
 SPEC = GetEnterpriseAlertsList.filterable
 
 
-def _row(id_: int, alert_type: str, **overrides: Any) -> dict[str, Any]:
-    row = {
+def _row(id_: int, alert_type: str, **overrides: JsonValue) -> JsonObject:
+    row: JsonObject = {
         "id": id_,
         "type": alert_type,
         "name": alert_type,
@@ -46,12 +50,12 @@ def _row(id_: int, alert_type: str, **overrides: Any) -> dict[str, Any]:
 
 
 @pytest.fixture
-def sent() -> list[dict[str, Any]]:
+def sent() -> list[JsonObject]:
     return []
 
 
 @pytest.fixture
-def rows() -> list[dict[str, Any]]:
+def rows() -> list[JsonObject]:
     return [
         _row(1, "EDGE_DOWN"),
         _row(2, "EDGE_BFD_NEIGHBOR_DOWN", enterpriseAlertConfigurationId=4),
@@ -63,19 +67,10 @@ def rows() -> list[dict[str, Any]]:
 @pytest.fixture
 async def client(
     mock_vco_client: MockVcoClientFactory,
-    sent: list[dict[str, Any]],
-    rows: list[dict[str, Any]],
+    sent: list[JsonObject],
+    rows: list[JsonObject],
 ) -> VcoClient:
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        body: JsonObject = parse_json_object(request.content)
-        assert len(sent) < _MAX_CALLS
-        sent.append(cast("dict[str, Any]", body["params"]))
-        result = {"data": rows, "metaData": {"more": False}}
-        return httpx2.Response(
-            200, json={"jsonrpc": "2.0", "id": body["id"], "result": result}
-        )
-
-    return await mock_vco_client(handler)
+    return await mock_vco_client(paged_rows_handler(sent, rows))
 
 
 def _request() -> GetEnterpriseAlertsList:
@@ -83,7 +78,7 @@ def _request() -> GetEnterpriseAlertsList:
 
 
 async def test_no_filter_sends_no_filters_and_newest_first(
-    client: VcoClient, sent: list[dict[str, Any]]
+    client: VcoClient, sent: list[JsonObject]
 ) -> None:
     paged = client.get_enterprise_alerts(_request())
     _ = await paged
@@ -95,7 +90,7 @@ async def test_no_filter_sends_no_filters_and_newest_first(
 
 
 async def test_a_state_filter_is_sent_with_the_widening(
-    client: VcoClient, sent: list[dict[str, Any]]
+    client: VcoClient, sent: list[JsonObject]
 ) -> None:
     paged = client.get_enterprise_alerts(_request(), filters=F.state == "PENDING")
     _ = await paged
@@ -111,11 +106,11 @@ async def test_a_state_filter_is_sent_with_the_widening(
 
 
 async def test_a_state_list_the_vco_takes_is_sent(
-    client: VcoClient, sent: list[dict[str, Any]]
+    client: VcoClient, sent: list[JsonObject]
 ) -> None:
     states = F.state.in_(["NO_RECIPIENTS", "PENDING"])
     _ = await client.get_enterprise_alerts(_request(), filters=states)
-    assert sent[0]["filters"]["and"][0] == {
+    assert json_list(json_object(sent[0]["filters"])["and"])[0] == {
         "field": "state",
         "operator": "in",
         "value": ["NO_RECIPIENTS", "PENDING"],
@@ -123,7 +118,7 @@ async def test_a_state_list_the_vco_takes_is_sent(
 
 
 async def test_a_state_the_vco_refuses_is_matched_here(
-    client: VcoClient, sent: list[dict[str, Any]], rows: list[dict[str, Any]]
+    client: VcoClient, sent: list[JsonObject], rows: list[JsonObject]
 ) -> None:
     rows.append(_row(5, "EDGE_UP", state="CLEARED"))
     paged = client.get_enterprise_alerts(_request(), filters=F.state == "CLEARED")
@@ -134,7 +129,7 @@ async def test_a_state_the_vco_refuses_is_matched_here(
 
 
 async def test_a_configuration_filter_is_sent_without_the_widening(
-    client: VcoClient, sent: list[dict[str, Any]]
+    client: VcoClient, sent: list[JsonObject]
 ) -> None:
     _ = await client.get_enterprise_alerts(
         _request(), filters=F.alert_configuration_id.is_not_null()
@@ -146,7 +141,7 @@ async def test_a_configuration_filter_is_sent_without_the_widening(
 
 
 async def test_a_configuration_test_inside_an_or_is_sent_with_the_widening(
-    client: VcoClient, sent: list[dict[str, Any]]
+    client: VcoClient, sent: list[JsonObject]
 ) -> None:
     either = F.alert_configuration_id.is_not_null() | (F.alert_type == "EDGE_DOWN")
     _ = await client.get_enterprise_alerts(_request(), filters=either)
@@ -167,7 +162,7 @@ async def test_a_configuration_test_inside_an_or_is_sent_with_the_widening(
 
 
 async def test_a_row_with_a_null_edge_name_is_read_and_kept_by_a_negation(
-    client: VcoClient, sent: list[dict[str, Any]], rows: list[dict[str, Any]]
+    client: VcoClient, sent: list[JsonObject], rows: list[JsonObject]
 ) -> None:
     rows.append(_row(5, "EDGE_UP", edgeName=None))
     got = await client.get_enterprise_alerts(_request(), filters=F.edge_name != "x")
@@ -177,7 +172,7 @@ async def test_a_row_with_a_null_edge_name_is_read_and_kept_by_a_negation(
 
 
 async def test_a_built_in_type_is_sent_as_type(
-    client: VcoClient, sent: list[dict[str, Any]]
+    client: VcoClient, sent: list[JsonObject]
 ) -> None:
     paged = client.get_enterprise_alerts(
         _request(), filters=F.alert_type == "EDGE_DOWN"
@@ -194,7 +189,7 @@ async def test_a_built_in_type_is_sent_as_type(
 
 
 async def test_a_custom_type_is_matched_here_and_nothing_is_sent(
-    client: VcoClient, sent: list[dict[str, Any]]
+    client: VcoClient, sent: list[JsonObject]
 ) -> None:
     custom = F.alert_type == "EDGE_BFD_NEIGHBOR_DOWN"
     paged = client.get_enterprise_alerts(_request(), filters=custom)
@@ -206,7 +201,7 @@ async def test_a_custom_type_is_matched_here_and_nothing_is_sent(
 
 
 async def test_collect_stops_early_on_a_custom_type(
-    client: VcoClient, sent: list[dict[str, Any]], rows: list[dict[str, Any]]
+    client: VcoClient, sent: list[JsonObject], rows: list[JsonObject]
 ) -> None:
     rows.append(_row(5, "EDGE_BFD_NEIGHBOR_DOWN"))
     got = await client.get_enterprise_alerts(
@@ -220,20 +215,10 @@ async def test_collect_stops_early_on_a_custom_type(
 
 async def test_a_custom_type_read_stops_at_the_scan_budget(
     mock_vco_client: MockVcoClientFactory,
-    sent: list[dict[str, Any]],
-    rows: list[dict[str, Any]],
+    sent: list[JsonObject],
+    rows: list[JsonObject],
 ) -> None:
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        body: JsonObject = parse_json_object(request.content)
-        assert len(sent) < _MAX_CALLS
-        sent.append(cast("dict[str, Any]", body["params"]))
-        meta = {"more": True, "nextPageLink": "next"}
-        result = {"data": rows, "metaData": meta}
-        return httpx2.Response(
-            200, json={"jsonrpc": "2.0", "id": body["id"], "result": result}
-        )
-
-    busy = await mock_vco_client(handler)
+    busy = await mock_vco_client(paged_rows_handler(sent, rows, more=True))
     paged = busy.get_enterprise_alerts(
         _request(), filters=F.alert_type == "EDGE_BFD_NEIGHBOR_DOWN"
     ).within(len(rows))
@@ -244,7 +229,7 @@ async def test_a_custom_type_read_stops_at_the_scan_budget(
 
 
 async def test_a_type_list_with_one_custom_value_is_matched_here_whole(
-    client: VcoClient, sent: list[dict[str, Any]]
+    client: VcoClient, sent: list[JsonObject]
 ) -> None:
     types = F.alert_type.in_(["EDGE_DOWN", "EDGE_BFD_NEIGHBOR_DOWN"])
     paged = client.get_enterprise_alerts(_request(), filters=types)
@@ -255,7 +240,7 @@ async def test_a_type_list_with_one_custom_value_is_matched_here_whole(
 
 
 async def test_an_any_group_with_a_custom_type_is_matched_here_whole(
-    client: VcoClient, sent: list[dict[str, Any]]
+    client: VcoClient, sent: list[JsonObject]
 ) -> None:
     either = (F.alert_type == "EDGE_BFD_NEIGHBOR_DOWN") | (F.state == "PENDING")
     paged = client.get_enterprise_alerts(_request(), filters=either)
@@ -266,7 +251,7 @@ async def test_an_any_group_with_a_custom_type_is_matched_here_whole(
 
 
 async def test_a_caller_sort_is_sent_alone(
-    client: VcoClient, sent: list[dict[str, Any]]
+    client: VcoClient, sent: list[JsonObject]
 ) -> None:
     paged = client.get_enterprise_alerts(_request(), sort=[S.state.asc()])
     _ = await paged
@@ -276,7 +261,7 @@ async def test_a_caller_sort_is_sent_alone(
 
 
 async def test_edge_id_is_applied_here(
-    client: VcoClient, sent: list[dict[str, Any]]
+    client: VcoClient, sent: list[JsonObject]
 ) -> None:
     paged = client.get_enterprise_alerts(_request(), filters=F.edge_id.in_([8, 9]))
     assert [a.id_ for a in await paged] == [3, 4]
@@ -286,7 +271,7 @@ async def test_edge_id_is_applied_here(
 
 
 async def test_trigger_time_is_applied_here(
-    client: VcoClient, sent: list[dict[str, Any]]
+    client: VcoClient, sent: list[JsonObject]
 ) -> None:
     paged = client.get_enterprise_alerts(
         _request(), filters=F.trigger_time >= "2026-12-03T00:00:00Z"
@@ -296,7 +281,7 @@ async def test_trigger_time_is_applied_here(
 
 
 async def test_an_edge_name_contains_is_sent(
-    client: VcoClient, sent: list[dict[str, Any]]
+    client: VcoClient, sent: list[JsonObject]
 ) -> None:
     paged = client.get_enterprise_alerts(
         _request(), filters=F.edge_name.contains("edge")
@@ -313,12 +298,12 @@ async def test_an_edge_name_contains_is_sent(
 
 
 async def test_a_link_name_not_contains_is_sent(
-    client: VcoClient, sent: list[dict[str, Any]]
+    client: VcoClient, sent: list[JsonObject]
 ) -> None:
     _ = await client.get_enterprise_alerts(
         _request(), filters=F.link_name.not_contains("wan")
     )
-    assert sent[0]["filters"]["and"][0] == {
+    assert json_list(json_object(sent[0]["filters"])["and"])[0] == {
         "field": "linkName",
         "operator": "notContains",
         "value": "wan",
@@ -326,7 +311,7 @@ async def test_a_link_name_not_contains_is_sent(
 
 
 async def test_an_edge_name_equality_is_matched_here_ignoring_case(
-    client: VcoClient, sent: list[dict[str, Any]]
+    client: VcoClient, sent: list[JsonObject]
 ) -> None:
     paged = client.get_enterprise_alerts(_request(), filters=F.edge_name == "edge-a")
     assert [a.id_ for a in await paged] == [1, 2, 3]
@@ -336,7 +321,7 @@ async def test_an_edge_name_equality_is_matched_here_ignoring_case(
 
 
 async def test_a_link_name_list_is_matched_here_ignoring_case(
-    client: VcoClient, sent: list[dict[str, Any]]
+    client: VcoClient, sent: list[JsonObject]
 ) -> None:
     paged = client.get_enterprise_alerts(
         _request(), filters=F.link_name.in_(["wan-1", "LTE_X"])
@@ -353,7 +338,7 @@ async def test_a_link_name_inequality_applied_here_keeps_null_names(
 
 
 async def test_a_link_name_null_test_is_matched_here(
-    client: VcoClient, sent: list[dict[str, Any]]
+    client: VcoClient, sent: list[JsonObject]
 ) -> None:
     nulls = client.get_enterprise_alerts(_request(), filters=F.link_name.is_null())
     assert [a.id_ for a in await nulls] == [1, 2]
@@ -363,7 +348,7 @@ async def test_a_link_name_null_test_is_matched_here(
 
 
 async def test_a_like_wildcard_in_a_link_name_is_matched_here(
-    client: VcoClient, sent: list[dict[str, Any]]
+    client: VcoClient, sent: list[JsonObject]
 ) -> None:
     paged = client.get_enterprise_alerts(
         _request(), filters=F.link_name.contains("e_x")
@@ -400,7 +385,7 @@ def test_severity_is_not_a_filter_field() -> None:
 
 
 async def test_a_state_member_is_sent(
-    client: VcoClient, sent: list[dict[str, Any]]
+    client: VcoClient, sent: list[JsonObject]
 ) -> None:
     _ = await client.get_enterprise_alerts(
         _request(), filters=F.state == AlertState.PENDING
@@ -438,7 +423,7 @@ def test_the_interval_is_required() -> None:
         _ = GetEnterpriseAlertsList.model_validate({"enterpriseId": 1})
 
 
-def _value(field: str, op: str) -> Any:
+def _value(field: str, op: Op) -> Scalar | list[Scalar] | None:
     if op in {"is_null", "is_not_null"}:
         return None
     sample = {"alert_type": "EDGE_DOWN", "state": "PENDING"}.get(field, "x")
