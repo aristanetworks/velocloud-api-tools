@@ -87,10 +87,67 @@ def test_widened_to_whole_hours() -> None:
     )
 
 
-@pytest.mark.parametrize("tz", ["Asia/Kolkata", "Australia/Lord_Howe"])
-def test_zone_off_the_hour_refused(tz: str) -> None:
+def test_zone_off_the_hour_refused() -> None:
     with pytest.raises(ValueError, match=r"^tz:"):
-        _grid(_iv("2026-04-01T00:00Z", "2026-04-10T00:00Z"), timedelta(days=1), tz)
+        _grid(
+            _iv("2026-04-01T00:00Z", "2026-04-10T00:00Z"),
+            timedelta(days=1),
+            "Asia/Kolkata",
+        )
+
+
+def test_half_hour_dst_zone_accepted_inside_dst() -> None:
+    grid = _grid(
+        _iv("2026-12-01T00:00Z", "2026-12-03T00:00Z"),
+        timedelta(days=1),
+        "Australia/Lord_Howe",
+    )
+    assert [b.start for b in grid.buckets] == [
+        _t("2026-12-01T00:00Z"),
+        _t("2026-12-01T13:00Z"),
+        _t("2026-12-02T13:00Z"),
+    ]
+
+
+def test_half_hour_dst_zone_refused_across_its_change() -> None:
+    with pytest.raises(ValueError, match=r"^tz:"):
+        _grid(
+            _iv("2026-04-01T00:00Z", "2026-04-10T00:00Z"),
+            timedelta(days=1),
+            "Australia/Lord_Howe",
+        )
+
+
+def test_hourly_spring_forward_has_no_empty_bucket() -> None:
+    grid = _grid(
+        _iv("2026-03-08T06:00Z", "2026-03-08T11:00Z"),
+        timedelta(hours=1),
+        "America/Chicago",
+    )
+    assert [b.end - b.start for b in grid.buckets] == [timedelta(hours=1)] * 5
+
+
+def test_hourly_fall_back_gives_one_two_hour_bucket() -> None:
+    grid = _grid(
+        _iv("2026-11-01T05:00Z", "2026-11-01T09:00Z"),
+        timedelta(hours=1),
+        "America/Chicago",
+    )
+    assert grid.buckets == (
+        Bucket(_t("2026-11-01T05:00Z"), _t("2026-11-01T06:00Z")),
+        Bucket(_t("2026-11-01T06:00Z"), _t("2026-11-01T08:00Z")),
+        Bucket(_t("2026-11-01T08:00Z"), _t("2026-11-01T09:00Z")),
+    )
+
+
+def test_naive_now_refused() -> None:
+    with pytest.raises(ValueError, match=r"^now:"):
+        bucket_grid(
+            _iv("2026-12-01T00:00Z", "2026-12-02T00:00Z"),
+            timedelta(days=1),
+            "UTC",
+            now=datetime(2026, 12, 10, 14, 25),  # noqa: DTZ001
+        )
 
 
 def test_unknown_zone_refused() -> None:

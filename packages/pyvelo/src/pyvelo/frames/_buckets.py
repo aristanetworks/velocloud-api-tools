@@ -99,7 +99,7 @@ def _boundaries(
             moment = datetime.combine(day, wall, tzinfo=zone).astimezone(UTC)
             if moment >= end:
                 return found
-            if moment > start:
+            if moment > (found[-1] if found else start):
                 if moment.minute or moment.second:
                     msg = (
                         f"tz: {zone.key} puts a bucket boundary at {moment:%H:%M} UTC,"
@@ -126,6 +126,8 @@ def bucket_grid(
     """Widen *interval* to whole UTC hours, cut it before *now*, split it in *tz*."""
     if interval.end is MISSING:
         raise ValueError("interval: a series needs an end; give interval.end")
+    if now is not None and now.tzinfo is None:
+        raise ValueError("now: must carry a time zone; give an aware datetime")
     _local_times(bucket)
     zone = _zone(tz)
     raw_start = interval.start.astimezone(UTC)
