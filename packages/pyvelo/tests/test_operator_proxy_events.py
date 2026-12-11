@@ -162,7 +162,18 @@ def test_a_second_key_without_event_time_is_refused_naming_event_time(
     case: Case,
 ) -> None:
     sort = [S.severity.asc(), S.message.asc()]
-    with pytest.raises(FilterError, match=r"cannot sort.*first 1 keys.*event_time"):
+    with pytest.raises(
+        FilterError, match=r"cannot sort.*at most 1 key besides 'event_time'"
+    ):
+        _ = split(None, case.spec, None, sort=sort)
+
+
+@each_case
+def test_a_third_sort_key_is_refused_because_pyvelo_cannot_sort_these_items(
+    case: Case,
+) -> None:
+    sort = [S.severity.asc(), S.event.asc(), S.event_time.asc()]
+    with pytest.raises(FilterError, match=r"cannot sort.*'event', 'event_time'"):
         _ = split(None, case.spec, None, sort=sort)
 
 

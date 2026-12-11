@@ -723,6 +723,36 @@ def test_a_tie_key_follows_the_callers_keys_it_does_not_name() -> None:
     assert unsorted.local == ()
 
 
+@pytest.mark.parametrize(
+    "sort",
+    [
+        [],
+        [S.name.asc()],
+        [S.isp.asc()],
+        [S.name.asc(), S.isp.asc()],
+        [S.isp.asc(), S.name.asc()],
+        [S.name.asc(), S.score.desc(), S.isp.asc()],
+    ],
+)
+@pytest.mark.parametrize("max_sort_keys", [1, 2])
+def test_the_wire_never_exceeds_max_sort_keys(
+    sort: list[SortKey], max_sort_keys: int
+) -> None:
+    spec = dataclasses.replace(_spec(max_sort_keys=max_sort_keys), tie_key=S.isp.desc())
+    sorts = sort_split(sort, spec)
+    assert len(sorts.keys) <= max_sort_keys
+    assert "isp" in [k.field for k in sorts.sent]
+
+
+def test_a_full_wire_gives_its_last_key_to_pyvelo_for_the_tie_key() -> None:
+    spec = dataclasses.replace(_spec(max_sort_keys=1), tie_key=S.isp.desc())
+    sorts = sort_split([S.name.asc()], spec)
+    assert sorts.keys == [("isp", "DESC")]
+    assert sorts.sent == (S.isp.desc(),)
+    assert sorts.local == (S.name.asc(),)
+    assert sorts.client_key is not None
+
+
 def test_server_sort_without_sort_item_refused() -> None:
     with pytest.raises(FilterError, match="declares no sort_item"):
         _ = dataclasses.replace(_spec(), sort_item=None)

@@ -326,7 +326,7 @@ def _wire_reason(node: Filter, spec: FilterSpec[Any]) -> str | None:
 
 
 def _refuse_untestable(
-    parts: _Parts, sorts: "SortSplit", spec: FilterSpec[Any], sort: Sort | None
+    parts: _Parts, sorts: "SortSplit", spec: FilterSpec[Any]
 ) -> None:
     if parts.local:
         fields = dict.fromkeys(
@@ -351,19 +351,24 @@ def _refuse_untestable(
         )
     if sorts.local:
         named = listed(dict.fromkeys(key.field for key in sorts.local))
+        n = spec.max_sort_keys
         tie = spec.tie_key
-        after = (
-            f", and by {tie.field} after them, so its pages neither repeat nor "
-            f"skip rows"
+        instead = (
+            f"The VCO sorts by up to {_keys(n)} on fields it sorts, ending on "
+            f"{tie.field!r} so its pages neither repeat nor skip rows: sort by at "
+            f"most {_keys(n - 1)} besides {tie.field!r}, or name {tie.field!r} "
+            f"among the first {_keys(n)}"
             if tie is not None
-            else ""
+            else f"Sort by at most {_keys(n)}, on fields the VCO sorts"
         )
         raise FilterError(
             f"pyvelo cannot sort the items of this read, so a sort on {named} would "
-            f"be ignored, not applied. The VCO sorts by the first "
-            f"{_caller_slots(sort or (), spec)} keys when they are fields it "
-            f"sorts{after}"
+            f"be ignored, not applied. {instead}"
         )
+
+
+def _keys(n: int) -> str:
+    return f"{n} key" if n == 1 else f"{n} keys"
 
 
 def split[W](
@@ -402,7 +407,7 @@ def split[W](
         )
     sorts = sort_split(sort, spec)
     if spec.item_type is None:
-        _refuse_untestable(parts, sorts, spec, sort)
+        _refuse_untestable(parts, sorts, spec)
     params = {
         name: _values(condition, spec, ids) for name, condition in parts.params.items()
     }
@@ -670,37 +675,34 @@ class SortSplit(NamedTuple):
     local: tuple[SortKey, ...]
 
 
-def _caller_slots(sort: Iterable[SortKey], spec: FilterSpec[Any]) -> int:
-    tie = spec.tie_key
-    if tie is None or any(key.field == tie.field for key in sort):
-        return spec.max_sort_keys
-    return spec.max_sort_keys - 1
-
-
 def sort_split(sort: Sort | None, spec: FilterSpec[Any]) -> SortSplit:
-    """Split *sort* into the VCO's sort keys and a client key for the rest.
-
-    The VCO takes the leading server-sortable keys, up to the spec's maximum less a
-    slot for the tie key when the sort does not name it; the tie key then follows them.
-    When any key is left, the client key orders by every caller key.
-    """
+    """Split *sort* into VCO keys (a tie key takes the last slot) and a client key."""
     keys = [(key, _sortable(key, spec)) for key in sort or ()]
-    slots = _caller_slots(sort or (), spec)
     wire: list[tuple[str, SortDir]] = []
     for key, field_ in keys:
         vco_name = _vco_sort_name(field_)
-        if len(wire) == slots or field_.sort != "server" or vco_name is None:
+        if (
+            len(wire) == spec.max_sort_keys
+            or field_.sort != "server"
+            or vco_name is None
+        ):
             break
         wire.append((vco_name, _DIRS[key.dir]))
     sent = tuple(key for key, _ in keys[: len(wire)])
-    local = tuple(key for key, _ in keys[len(wire) :])
+    tie = spec.tie_key
+    tie_name = None if tie is None else _vco_sort_name(spec.field(tie.field))
+    tied = (
+        tie is not None
+        and tie_name is not None
+        and all(key.field != tie.field for key in sent)
+    )
+    if tied and len(wire) == spec.max_sort_keys:
+        wire, sent = wire[:-1], sent[:-1]
+    local = tuple(key for key, _ in keys[len(sent) :])
+    if tied and tie is not None and tie_name is not None:
+        wire.append((tie_name, _DIRS[tie.dir]))
+        sent = (*sent, tie)
     client_key = (
         _sort_key(keys, ignore_case=spec.text_equality_ignores_case) if local else None
     )
-    tie = spec.tie_key
-    if tie is not None and all(key.field != tie.field for key in sent):
-        tie_name = _vco_sort_name(spec.field(tie.field))
-        if tie_name is not None:
-            wire.append((tie_name, _DIRS[tie.dir]))
-            sent = (*sent, tie)
     return SortSplit(keys=wire, client_key=client_key, sent=sent, local=local)

@@ -390,3 +390,21 @@ async def test_newest_first_follows_the_callers_key_that_reaches_the_vco(
     assert paged.filter_report is not None
     assert paged.filter_report.sort_sent == (S.severity.asc(), S.event_time.desc())
     assert paged.filter_report.sort_local == (S.category.asc(),)
+
+
+async def test_event_time_named_past_the_wire_takes_the_second_keys_place(
+    client: VcoClient, sent: list[dict[str, Any]]
+) -> None:
+    paged = client.get_enterprise_events(
+        GetEnterpriseEvents(),
+        sort=[S.severity.asc(), S.event.asc(), S.event_time.asc()],
+    )
+    collected = await paged.collect(10)
+    assert sent[0]["sortBy"] == [
+        {"attribute": "severity", "type": "ASC"},
+        {"attribute": "eventTime", "type": "DESC"},
+    ]
+    assert paged.filter_report is not None
+    assert paged.filter_report.sort_sent == (S.severity.asc(), S.event_time.desc())
+    assert paged.filter_report.sort_local == (S.event.asc(), S.event_time.asc())
+    assert [e.id_ for e in collected.items] == [1, 2, 3]
