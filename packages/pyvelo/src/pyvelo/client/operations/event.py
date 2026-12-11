@@ -74,8 +74,10 @@ def _event_plan[W](
     if sort and plan.sort_by:
         return plan
     # The VCO's own default order has no tie key, so its pages can skip or repeat rows.
-    newest = split(None, spec, None, sort=NEWEST_FIRST).sort_by
-    return plan._replace(sort_by=newest, report=plan.report._replace(sort_sent=()))
+    newest = [spec.sort_item("eventTime", "DESC")] if spec.sort_item else []
+    return plan._replace(
+        sort_by=plan.sort_by or newest, report=plan.report._replace(sort_sent=())
+    )
 
 
 class EventMixin(Protocol):

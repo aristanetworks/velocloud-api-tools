@@ -1,7 +1,7 @@
 """Tests for the public discriminated-union model types."""
 
 import pytest
-from pydantic import TypeAdapter, ValidationError
+from pydantic import TypeAdapter
 from pyvelo.client.enums.edge import EdgeState
 from pyvelo.client.models.enterprise.object_group import (
     AddressGroupEntry,
@@ -23,41 +23,6 @@ from pyvelo.client.schemas.edge_filters import (
     EdgeStringNullFilter,
     EdgeStringValueFilter,
 )
-from pyvelo.core.base import ApiFilter, ApiFilters, ApiFiltersAnd, ApiFiltersOr
-
-
-class TestApiFilters:
-    @pytest.mark.parametrize(
-        ("payload", "expected_type"),
-        [
-            (
-                {"and": [{"field": "x", "operator": "is", "value": "1"}]},
-                ApiFiltersAnd,
-            ),
-            (
-                {"and_": [{"field": "x", "operator": "is", "value": "1"}]},
-                ApiFiltersAnd,
-            ),
-            (
-                {"or": [{"field": "x", "operator": "is", "value": "1"}]},
-                ApiFiltersOr,
-            ),
-            (
-                {"or_": [{"field": "x", "operator": "is", "value": "1"}]},
-                ApiFiltersOr,
-            ),
-            ({"field": "name", "operator": "is", "value": "test"}, ApiFilter),
-        ],
-    )
-    def test_payload_selects_variant(
-        self, payload: object, expected_type: type
-    ) -> None:
-        result = TypeAdapter(ApiFilters).validate_python(payload)
-        assert isinstance(result, expected_type)
-
-    def test_non_filter_payload_is_rejected(self) -> None:
-        with pytest.raises(ValidationError):
-            _ = TypeAdapter(ApiFilters).validate_python("not a filter")
 
 
 class TestAddressGroupEntry:

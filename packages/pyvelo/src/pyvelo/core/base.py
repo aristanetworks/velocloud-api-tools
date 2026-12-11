@@ -72,7 +72,6 @@ from typing import (
 import annotated_types
 from pydantic import (
     MISSING,
-    AliasChoices,
     AwareDatetime,
     BaseModel,
     BeforeValidator,
@@ -2127,62 +2126,6 @@ class InsertionConfirmation(VcoModel):
 # ---------------------------------------------------------------------------
 # API filters
 # ---------------------------------------------------------------------------
-
-
-class ApiFilter(VcoModel):
-    """One condition of a VCO filter: a ``field``, an ``operator`` and a ``value``.
-
-    ``fieldName`` and ``op`` are read as ``field`` and ``operator``.
-    """
-
-    field: str = Field(validation_alias=AliasChoices("field", "fieldName"))
-    operator: str = Field(validation_alias=AliasChoices("operator", "op"))
-    value: str | float | list[str | float]
-
-
-type ApiFiltersList = Annotated[list[ApiFilter], annotated_types.Len(min_length=1)]
-
-
-class ApiFiltersOr(VcoModel):
-    """A filter group that holds when any one of its conditions does."""
-
-    or_: Annotated[ApiFiltersList, Alias("or")]
-
-
-class ApiFiltersAnd(VcoModel):
-    """A filter group that holds when all of its conditions do."""
-
-    and_: Annotated[ApiFiltersList, Alias("and")]
-
-
-_BARE_FILTER_FIELD_KEYS = ("field", "fieldName")
-
-
-def _api_filters_discriminator(v: object) -> str | None:  # noqa: PLR0911 (existing: split it when it next changes)
-    if is_dict(v):
-        if "and_" in v or "and" in v:
-            return "and"
-        if "or_" in v or "or" in v:
-            return "or"
-        if any(k in v for k in _BARE_FILTER_FIELD_KEYS):
-            return "filter"
-    if isinstance(v, ApiFilter):
-        return "filter"
-    if isinstance(v, ApiFiltersAnd):
-        return "and"
-    if isinstance(v, ApiFiltersOr):
-        return "or"
-    return None
-
-
-type ApiFilters = Annotated[
-    (
-        Annotated[ApiFilter, Tag("filter")]
-        | Annotated[ApiFiltersAnd, Tag("and")]
-        | Annotated[ApiFiltersOr, Tag("or")]
-    ),
-    Discriminator(_api_filters_discriminator),
-]
 
 
 TREE_MAX_DEPTH: Final = 20

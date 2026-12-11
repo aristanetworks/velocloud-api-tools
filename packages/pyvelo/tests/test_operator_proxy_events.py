@@ -249,7 +249,7 @@ def test_a_condition_the_vco_cannot_take_is_refused_on_untyped_items(
 
 @each_case
 def test_an_event_time_condition_is_refused_on_untyped_items(case: Case) -> None:
-    with pytest.raises(FilterError, match="cannot test the items"):
+    with pytest.raises(FilterError, match="'interval' for time"):
         _ = split(F.event_time >= "2026-12-01T00:00:00Z", case.spec, None)
 
 
@@ -300,3 +300,10 @@ async def test_operator_request_fields_on_the_wire(
     assert params["networkId"] == 1
     assert params["gatewayId"] == [3]
     assert params["quickSearch"] == "up"
+
+
+@each_case
+def test_a_refused_id_test_does_not_point_to_the_interval(case: Case) -> None:
+    with pytest.raises(FilterError) as raised:
+        _ = split(getattr(F, case.id_field).not_in([3]), case.spec, None)
+    assert "interval" not in str(raised.value)

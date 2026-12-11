@@ -319,15 +319,18 @@ def _refuse_untestable(
     parts: _Parts, sorts: "SortSplit", spec: FilterSpec[Any]
 ) -> None:
     if parts.local:
-        named = listed(
-            dict.fromkeys(
-                c.field for node in parts.local for c in iter_conditions(node)
-            )
+        fields = dict.fromkeys(
+            c.field for node in parts.local for c in iter_conditions(node)
+        )
+        instead = (
+            ". The request's own fields, such as 'interval' for time, bound the read"
+            if any(isinstance(spec.field(name).where, Client) for name in fields)
+            else ""
         )
         raise FilterError(
-            f"pyvelo cannot test the items of this read, so a condition on {named} "
-            f"would be dropped, not applied. Filter on fields the VCO filters: "
-            f"{listed(_server_names(spec))}"
+            f"pyvelo cannot test the items of this read, so a condition on "
+            f"{listed(fields)} would be dropped, not applied. Filter on fields the "
+            f"VCO filters: {listed(_server_names(spec))}{instead}"
         )
     if sorts.local:
         named = listed(dict.fromkeys(key.field for key in sorts.local))
