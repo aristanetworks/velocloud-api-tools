@@ -722,11 +722,8 @@ class SortSplit(NamedTuple):
 
 
 def sort_split(sort: Sort | None, spec: FilterSpec[Any]) -> SortSplit:
-    """Split *sort*, else the default sort, into VCO keys and a client key.
-
-    A tie key takes the last slot of the VCO keys.
-    """
-    keys = [(key, _sortable(key, spec)) for key in sort or spec.default_sort]
+    """Split *sort* into VCO keys (a tie key takes the last slot) and a client key."""
+    keys = [(key, _sortable(key, spec)) for key in sort or ()]
     wire: list[tuple[str, SortDir]] = []
     for key, field_ in keys:
         if len(wire) == spec.max_sort_keys or field_.sort != "server":
