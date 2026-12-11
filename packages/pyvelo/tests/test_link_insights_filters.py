@@ -771,7 +771,36 @@ def test_every_server_sort_field_builds_a_sort_item(
     for field_ in spec.fields:
         if field_.sort == "server":
             attribute = field_.sort_name or cast("Server", field_.where).vco_name
-            assert spec.sort_item(attribute, "ASC"), (name, field_.name)
+            sent = spec.sort_item(attribute, "ASC").model_dump(by_alias=True)
+            assert sent["attribute"] == attribute, (name, field_.name)
+
+
+EVENT_SORT_NAMES: dict[type[BaseModel], str] = {
+    GetEnterpriseEvents: (
+        "eventTime event segmentName edgeName enterpriseUsername severity message"
+    ),
+    GetOperatorEventsList: (
+        "eventTime event gatewayName operatorUsername severity message"
+    ),
+    GetProxyEventsList: (
+        "eventTime event enterpriseName proxyUsername gatewayName severity message"
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    "request_type", list(EVENT_SORT_NAMES), ids=lambda t: t.__name__
+)
+def test_event_reads_declare_exactly_the_vco_sort_names(
+    request_type: type[BaseModel],
+) -> None:
+    spec = cast("FilterSpec[ApiFilterTree]", cast("Any", request_type).filterable)
+    declared = {
+        f.sort_name or cast("Server", f.where).vco_name
+        for f in spec.fields
+        if f.sort == "server"
+    }
+    assert declared == set(EVENT_SORT_NAMES[request_type].split())
 
 
 @pytest.mark.parametrize(
