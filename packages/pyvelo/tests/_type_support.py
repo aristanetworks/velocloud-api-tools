@@ -59,6 +59,18 @@ class GetEnterpriseEdgesRead(Protocol):
     ) -> Paged[GetEnterpriseEdgesItem]: ...
 
 
+class GetEnterpriseEdgeLinksRead(Protocol):
+    def __call__(
+        self,
+        client: object,
+        request: GetEnterpriseEdges,
+        /,
+        *,
+        filters: Filter | None = None,
+        sort: Sort | None = None,
+    ) -> Paged[EnterpriseEdgeLink]: ...
+
+
 class JsonRpcResponseFactory(Protocol):
     def __call__(
         self,
@@ -172,7 +184,7 @@ class MockPaginatedClient[RequestT: BaseModel, ItemT: BaseModel]:
         sort: Sort | None = None,
     ) -> Paged[EnterpriseEdgeLink]:
         read = cast(
-            "Callable[..., Paged[EnterpriseEdgeLink]]",
+            "GetEnterpriseEdgeLinksRead",
             vars(EnterpriseMixin)["get_enterprise_edge_links"],
         )
         return read(self, request, filters=filters, sort=sort)
