@@ -4,7 +4,7 @@ from pathlib import Path
 import polars as pl
 import pyarrow as pa
 import pytest
-from pyvelo.frames import ColumnMeta, Frame, FrameMeta, Vantage
+from pyvelo.frames import ColumnMeta, Display, Frame, FrameMeta, Vantage
 from pyvelo.frames.columns import Col, declared_frame
 
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
@@ -122,3 +122,24 @@ def test_from_arrow_refuses_meta_for_other_columns() -> None:
     table = _frame().to_arrow().drop_columns(["tags"])
     with pytest.raises(ValueError, match="tags"):
         Frame.from_arrow(table)
+
+
+def test_arrow_round_trip_keeps_display() -> None:
+    columns = [
+        Col(
+            ColumnMeta(name="edge_name", role="label", display=Display(name="Edge")),
+            pl.Utf8,
+        )
+    ]
+    frame = declared_frame(
+        [{"edge_name": "a"}],
+        columns,
+        kind="snapshot",
+        entity="edge",
+        grain=[],
+        as_of=T0,
+        source={"method": "m", "params": {}},
+    )
+    back = Frame.from_arrow(frame.to_arrow())
+    assert back.meta is not None
+    assert back.meta.column("edge_name").display == Display(name="Edge")

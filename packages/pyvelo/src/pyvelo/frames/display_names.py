@@ -1,0 +1,172 @@
+"""Display names for frame columns, composed from one registry.
+
+- METRIC_NAMES: a measure's metric to its name, before facets.
+- FACET_NAMES: a facet value to the word appended for it.
+- COLUMN_NAMES: a non-measure column's name to its display name.
+"""
+
+from collections.abc import Mapping
+from types import MappingProxyType
+from typing import Final
+
+from pyvelo.frames.meta import ColumnMeta, Display
+
+SEPARATOR: Final = " · "
+
+METRIC_NAMES: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "bytes": "Bytes",
+        "degradation_min": "Degradation",
+        "degraded_edges": "Degraded edges",
+        "degraded_isps": "Degraded ISPs",
+        "degraded_links": "Degraded links",
+        "flapping_edges": "Flapping edges",
+        "flapping_isps": "Flapping ISPs",
+        "flapping_links": "Flapping links",
+        "flow_count": "Flows",
+        "jitter_ms": "Jitter",
+        "latency_ms": "Latency",
+        "num_degraded_edges": "Degraded edges",
+        "num_degraded_links": "Degraded links",
+        "num_edges": "Edges",
+        "num_flapping_edges": "Flapping edges",
+        "num_flapping_links": "Flapping links",
+        "num_links": "Links",
+        "packet_loss_pct": "Packet loss",
+        "packets": "Packets",
+        "quality": "Quality",
+        "sample_score": "Sample QoE score",
+        "score": "QoE score",
+        "seconds_down": "Time down",
+        "seconds_unknown": "Time unknown",
+        "seconds_up": "Time up",
+        "total_bytes": "Total bytes",
+        "total_edges": "Edges",
+        "total_flaps": "Flaps",
+        "total_isps": "ISPs",
+        "total_links": "Links",
+        "total_packets": "Total packets",
+        "uptime_pct": "Uptime",
+    }
+)
+
+FACET_NAMES: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "before": "before",
+        "after": "after",
+        "fair": "fair",
+        "critical": "critical",
+        "total": "total",
+        "rx": "received",
+        "tx": "sent",
+    }
+)
+
+COLUMN_NAMES: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "activation_state": "Activation state",
+        "app_category": "App category",
+        "app_category_id": "App category ID",
+        "app_id": "App ID",
+        "app_name": "App",
+        "category": "Category",
+        "created": "Created",
+        "current_state": "Current state",
+        "current_state_since": "In current state since",
+        "description": "Description",
+        "dest_domain": "Destination domain",
+        "dest_fqdn": "Destination FQDN",
+        "dest_ip": "Destination IP",
+        "dest_port": "Destination port",
+        "detail": "Detail",
+        "device_family": "Device family",
+        "device_model": "Device model",
+        "device_type": "Device type",
+        "edge_id": "Edge ID",
+        "edge_logical_id": "Edge logical ID",
+        "edge_name": "Edge",
+        "edge_state": "Edge state",
+        "enterprise_id": "Enterprise ID",
+        "enterprise_name": "Enterprise",
+        "enterprise_username": "User",
+        "event": "Event",
+        "event_id": "Event ID",
+        "event_logical_id": "Event logical ID",
+        "ha_state": "HA state",
+        "host_name": "Host name",
+        "interface": "Interface",
+        "isp": "ISP",
+        "last_active": "Last active",
+        "last_contact": "Last contact",
+        "last_updated": "Last updated",
+        "link_id": "Link ID",
+        "link_internal_id": "Link internal ID",
+        "link_ip_address": "Link IP address",
+        "link_logical_id": "Link logical ID",
+        "link_mode": "Link mode",
+        "link_name": "Link",
+        "link_state": "Link state",
+        "link_type": "Link type",
+        "message": "Message",
+        "model_number": "Model number",
+        "os_name": "OS",
+        "peer_id": "Peer ID",
+        "peer_logical_id": "Peer logical ID",
+        "peer_name": "Peer",
+        "peer_type": "Peer type",
+        "rank": "Rank",
+        "segment_id": "Segment ID",
+        "segment_name": "Segment",
+        "serial_number": "Serial number",
+        "service_groups": "Service groups",
+        "service_state": "Service state",
+        "severity": "Severity",
+        "site_id": "Site ID",
+        "site_latitude": "Site latitude",
+        "site_longitude": "Site longitude",
+        "software_version": "Software version",
+        "source_ip": "Source IP",
+        "source_mac": "Source MAC",
+        "time_zone": "Time zone",
+        "traffic_type": "Traffic type",
+        "ts": "Time",
+        "wan_link_mode": "WAN link mode",
+        "wan_link_type": "WAN link type",
+    }
+)
+
+
+def humanise(key: str) -> str:
+    """Return *key* with underscores as spaces and its first letter upper case."""
+    text = key.replace("_", " ")
+    return text[:1].upper() + text[1:]
+
+
+def _key(meta: ColumnMeta) -> tuple[str, Mapping[str, str]]:
+    if meta.role == "measure" and meta.metric is not None:
+        return meta.metric, METRIC_NAMES
+    return meta.name, COLUMN_NAMES
+
+
+def uses_fallback(meta: ColumnMeta) -> bool:
+    """Whether *meta*'s name comes from no table and is humanised from its key."""
+    key, table = _key(meta)
+    return key not in table
+
+
+def display_for(meta: ColumnMeta) -> Display:
+    """Return the display block the registry composes for *meta*."""
+    key, table = _key(meta)
+    name = table.get(key) or humanise(key)
+    if meta.role == "measure":
+        facets = meta.facets
+        parts = [facets.stage, facets.severity, facets.direction]
+        name = SEPARATOR.join([name, *(FACET_NAMES[p] for p in parts if p)])
+    return Display(name=name)
+
+
+def with_display(meta: ColumnMeta) -> ColumnMeta:
+    """Return *meta* unchanged when it has a display, else a copy with one."""
+    if meta.display is not None:
+        return meta
+    return meta.model_copy(update={"display": display_for(meta)})

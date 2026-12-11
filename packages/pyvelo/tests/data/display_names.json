@@ -1,0 +1,760 @@
+{
+ "collect_edges": [
+  [
+   "enterprise_id",
+   "Enterprise ID"
+  ],
+  [
+   "edge_id",
+   "Edge ID"
+  ],
+  [
+   "edge_name",
+   "Edge"
+  ],
+  [
+   "edge_logical_id",
+   "Edge logical ID"
+  ],
+  [
+   "edge_state",
+   "Edge state"
+  ],
+  [
+   "activation_state",
+   "Activation state"
+  ],
+  [
+   "service_state",
+   "Service state"
+  ],
+  [
+   "ha_state",
+   "HA state"
+  ],
+  [
+   "model_number",
+   "Model number"
+  ],
+  [
+   "device_family",
+   "Device family"
+  ],
+  [
+   "software_version",
+   "Software version"
+  ],
+  [
+   "serial_number",
+   "Serial number"
+  ],
+  [
+   "description",
+   "Description"
+  ],
+  [
+   "last_contact",
+   "Last contact"
+  ],
+  [
+   "created",
+   "Created"
+  ],
+  [
+   "site_id",
+   "Site ID"
+  ],
+  [
+   "site_latitude",
+   "Site latitude"
+  ],
+  [
+   "site_longitude",
+   "Site longitude"
+  ],
+  [
+   "time_zone",
+   "Time zone"
+  ]
+ ],
+ "collect_events": [
+  [
+   "event_id",
+   "Event ID"
+  ],
+  [
+   "ts",
+   "Time"
+  ],
+  [
+   "event_logical_id",
+   "Event logical ID"
+  ],
+  [
+   "enterprise_id",
+   "Enterprise ID"
+  ],
+  [
+   "enterprise_name",
+   "Enterprise"
+  ],
+  [
+   "edge_id",
+   "Edge ID"
+  ],
+  [
+   "edge_name",
+   "Edge"
+  ],
+  [
+   "segment_name",
+   "Segment"
+  ],
+  [
+   "event",
+   "Event"
+  ],
+  [
+   "category",
+   "Category"
+  ],
+  [
+   "severity",
+   "Severity"
+  ],
+  [
+   "message",
+   "Message"
+  ],
+  [
+   "detail",
+   "Detail"
+  ],
+  [
+   "enterprise_username",
+   "User"
+  ],
+  [
+   "created",
+   "Created"
+  ]
+ ],
+ "collect_link_degradation_details": [
+  [
+   "enterprise_id",
+   "Enterprise ID"
+  ],
+  [
+   "edge_id",
+   "Edge ID"
+  ],
+  [
+   "edge_name",
+   "Edge"
+  ],
+  [
+   "edge_logical_id",
+   "Edge logical ID"
+  ],
+  [
+   "link_id",
+   "Link ID"
+  ],
+  [
+   "link_name",
+   "Link"
+  ],
+  [
+   "link_logical_id",
+   "Link logical ID"
+  ],
+  [
+   "link_internal_id",
+   "Link internal ID"
+  ],
+  [
+   "interface",
+   "Interface"
+  ],
+  [
+   "link_ip_address",
+   "Link IP address"
+  ],
+  [
+   "isp",
+   "ISP"
+  ],
+  [
+   "wan_link_type",
+   "WAN link type"
+  ],
+  [
+   "wan_link_mode",
+   "WAN link mode"
+  ],
+  [
+   "traffic_type",
+   "Traffic type"
+  ],
+  [
+   "degradation_min_before_fair",
+   "Degradation \u00b7 before \u00b7 fair"
+  ],
+  [
+   "degradation_min_before_critical",
+   "Degradation \u00b7 before \u00b7 critical"
+  ],
+  [
+   "degradation_min_before_total",
+   "Degradation \u00b7 before \u00b7 total"
+  ],
+  [
+   "degradation_min_after_fair",
+   "Degradation \u00b7 after \u00b7 fair"
+  ],
+  [
+   "degradation_min_after_critical",
+   "Degradation \u00b7 after \u00b7 critical"
+  ],
+  [
+   "degradation_min_after_total",
+   "Degradation \u00b7 after \u00b7 total"
+  ],
+  [
+   "packet_loss_pct_rx",
+   "Packet loss \u00b7 received"
+  ],
+  [
+   "packet_loss_pct_tx",
+   "Packet loss \u00b7 sent"
+  ],
+  [
+   "jitter_ms_rx",
+   "Jitter \u00b7 received"
+  ],
+  [
+   "jitter_ms_tx",
+   "Jitter \u00b7 sent"
+  ],
+  [
+   "latency_ms_rx",
+   "Latency \u00b7 received"
+  ],
+  [
+   "latency_ms_tx",
+   "Latency \u00b7 sent"
+  ],
+  [
+   "uptime_pct",
+   "Uptime"
+  ],
+  [
+   "seconds_up",
+   "Time up"
+  ],
+  [
+   "seconds_down",
+   "Time down"
+  ],
+  [
+   "seconds_unknown",
+   "Time unknown"
+  ],
+  [
+   "total_flaps",
+   "Flaps"
+  ],
+  [
+   "current_state",
+   "Current state"
+  ],
+  [
+   "current_state_since",
+   "In current state since"
+  ],
+  [
+   "last_updated",
+   "Last updated"
+  ]
+ ],
+ "collect_links": [
+  [
+   "enterprise_id",
+   "Enterprise ID"
+  ],
+  [
+   "edge_id",
+   "Edge ID"
+  ],
+  [
+   "edge_name",
+   "Edge"
+  ],
+  [
+   "edge_logical_id",
+   "Edge logical ID"
+  ],
+  [
+   "link_id",
+   "Link ID"
+  ],
+  [
+   "link_name",
+   "Link"
+  ],
+  [
+   "link_logical_id",
+   "Link logical ID"
+  ],
+  [
+   "interface",
+   "Interface"
+  ],
+  [
+   "isp",
+   "ISP"
+  ],
+  [
+   "link_state",
+   "Link state"
+  ],
+  [
+   "link_mode",
+   "Link mode"
+  ],
+  [
+   "link_type",
+   "Link type"
+  ],
+  [
+   "last_active",
+   "Last active"
+  ]
+ ],
+ "get_edge_flow_metrics": [
+  [
+   "enterprise_id",
+   "Enterprise ID"
+  ],
+  [
+   "edge_id",
+   "Edge ID"
+  ],
+  [
+   "app_id",
+   "App ID"
+  ],
+  [
+   "app_name",
+   "App"
+  ],
+  [
+   "app_category",
+   "App category"
+  ],
+  [
+   "packets_rx",
+   "Packets \u00b7 received"
+  ],
+  [
+   "packets_tx",
+   "Packets \u00b7 sent"
+  ],
+  [
+   "total_packets",
+   "Total packets"
+  ],
+  [
+   "bytes_rx",
+   "Bytes \u00b7 received"
+  ],
+  [
+   "bytes_tx",
+   "Bytes \u00b7 sent"
+  ],
+  [
+   "total_bytes",
+   "Total bytes"
+  ],
+  [
+   "flow_count",
+   "Flows"
+  ]
+ ],
+ "get_edge_flow_series": [
+  [
+   "enterprise_id",
+   "Enterprise ID"
+  ],
+  [
+   "edge_id",
+   "Edge ID"
+  ],
+  [
+   "app_id",
+   "App ID"
+  ],
+  [
+   "app_name",
+   "App"
+  ],
+  [
+   "app_category",
+   "App category"
+  ],
+  [
+   "ts",
+   "Time"
+  ],
+  [
+   "packets_rx",
+   "Packets \u00b7 received"
+  ],
+  [
+   "packets_tx",
+   "Packets \u00b7 sent"
+  ],
+  [
+   "total_packets",
+   "Total packets"
+  ],
+  [
+   "bytes_rx",
+   "Bytes \u00b7 received"
+  ],
+  [
+   "bytes_tx",
+   "Bytes \u00b7 sent"
+  ],
+  [
+   "total_bytes",
+   "Total bytes"
+  ],
+  [
+   "flow_count",
+   "Flows"
+  ]
+ ],
+ "get_edge_qoe_series": [
+  [
+   "enterprise_id",
+   "Enterprise ID"
+  ],
+  [
+   "edge_id",
+   "Edge ID"
+  ],
+  [
+   "edge_name",
+   "Edge"
+  ],
+  [
+   "edge_logical_id",
+   "Edge logical ID"
+  ],
+  [
+   "link_id",
+   "Link ID"
+  ],
+  [
+   "link_name",
+   "Link"
+  ],
+  [
+   "link_logical_id",
+   "Link logical ID"
+  ],
+  [
+   "link_internal_id",
+   "Link internal ID"
+  ],
+  [
+   "interface",
+   "Interface"
+  ],
+  [
+   "link_ip_address",
+   "Link IP address"
+  ],
+  [
+   "isp",
+   "ISP"
+  ],
+  [
+   "wan_link_type",
+   "WAN link type"
+  ],
+  [
+   "wan_link_mode",
+   "WAN link mode"
+  ],
+  [
+   "traffic_type",
+   "Traffic type"
+  ],
+  [
+   "ts",
+   "Time"
+  ],
+  [
+   "quality_before",
+   "Quality \u00b7 before"
+  ],
+  [
+   "quality_after",
+   "Quality \u00b7 after"
+  ],
+  [
+   "score",
+   "QoE score"
+  ],
+  [
+   "sample_score",
+   "Sample QoE score"
+  ]
+ ],
+ "get_enterprise_flow_metrics": [
+  [
+   "enterprise_id",
+   "Enterprise ID"
+  ],
+  [
+   "app_id",
+   "App ID"
+  ],
+  [
+   "app_name",
+   "App"
+  ],
+  [
+   "app_category",
+   "App category"
+  ],
+  [
+   "packets_rx",
+   "Packets \u00b7 received"
+  ],
+  [
+   "packets_tx",
+   "Packets \u00b7 sent"
+  ],
+  [
+   "total_packets",
+   "Total packets"
+  ],
+  [
+   "bytes_rx",
+   "Bytes \u00b7 received"
+  ],
+  [
+   "bytes_tx",
+   "Bytes \u00b7 sent"
+  ],
+  [
+   "total_bytes",
+   "Total bytes"
+  ],
+  [
+   "flow_count",
+   "Flows"
+  ]
+ ],
+ "get_link_degradation_summary": [
+  [
+   "enterprise_id",
+   "Enterprise ID"
+  ],
+  [
+   "edge_id",
+   "Edge ID"
+  ],
+  [
+   "edge_name",
+   "Edge"
+  ],
+  [
+   "edge_logical_id",
+   "Edge logical ID"
+  ],
+  [
+   "link_id",
+   "Link ID"
+  ],
+  [
+   "link_name",
+   "Link"
+  ],
+  [
+   "link_logical_id",
+   "Link logical ID"
+  ],
+  [
+   "link_internal_id",
+   "Link internal ID"
+  ],
+  [
+   "interface",
+   "Interface"
+  ],
+  [
+   "link_ip_address",
+   "Link IP address"
+  ],
+  [
+   "isp",
+   "ISP"
+  ],
+  [
+   "wan_link_type",
+   "WAN link type"
+  ],
+  [
+   "wan_link_mode",
+   "WAN link mode"
+  ],
+  [
+   "rank",
+   "Rank"
+  ],
+  [
+   "degradation_min_before_fair",
+   "Degradation \u00b7 before \u00b7 fair"
+  ],
+  [
+   "degradation_min_before_critical",
+   "Degradation \u00b7 before \u00b7 critical"
+  ],
+  [
+   "degradation_min_before_total",
+   "Degradation \u00b7 before \u00b7 total"
+  ]
+ ],
+ "get_link_flap_summary": [
+  [
+   "enterprise_id",
+   "Enterprise ID"
+  ],
+  [
+   "edge_id",
+   "Edge ID"
+  ],
+  [
+   "edge_name",
+   "Edge"
+  ],
+  [
+   "edge_logical_id",
+   "Edge logical ID"
+  ],
+  [
+   "link_id",
+   "Link ID"
+  ],
+  [
+   "link_name",
+   "Link"
+  ],
+  [
+   "link_logical_id",
+   "Link logical ID"
+  ],
+  [
+   "link_internal_id",
+   "Link internal ID"
+  ],
+  [
+   "interface",
+   "Interface"
+  ],
+  [
+   "link_ip_address",
+   "Link IP address"
+  ],
+  [
+   "isp",
+   "ISP"
+  ],
+  [
+   "wan_link_type",
+   "WAN link type"
+  ],
+  [
+   "wan_link_mode",
+   "WAN link mode"
+  ],
+  [
+   "rank",
+   "Rank"
+  ],
+  [
+   "total_flaps",
+   "Flaps"
+  ]
+ ],
+ "get_link_insights_overview": [
+  [
+   "enterprise_id",
+   "Enterprise ID"
+  ],
+  [
+   "total_links",
+   "Links"
+  ],
+  [
+   "total_edges",
+   "Edges"
+  ],
+  [
+   "total_isps",
+   "ISPs"
+  ],
+  [
+   "flapping_links",
+   "Flapping links"
+  ],
+  [
+   "flapping_edges",
+   "Flapping edges"
+  ],
+  [
+   "flapping_isps",
+   "Flapping ISPs"
+  ],
+  [
+   "degraded_links",
+   "Degraded links"
+  ],
+  [
+   "degraded_edges",
+   "Degraded edges"
+  ],
+  [
+   "degraded_isps",
+   "Degraded ISPs"
+  ],
+  [
+   "degradation_min_before_fair",
+   "Degradation \u00b7 before \u00b7 fair"
+  ],
+  [
+   "degradation_min_before_critical",
+   "Degradation \u00b7 before \u00b7 critical"
+  ],
+  [
+   "degradation_min_before_total",
+   "Degradation \u00b7 before \u00b7 total"
+  ],
+  [
+   "degradation_min_after_fair",
+   "Degradation \u00b7 after \u00b7 fair"
+  ],
+  [
+   "degradation_min_after_critical",
+   "Degradation \u00b7 after \u00b7 critical"
+  ],
+  [
+   "degradation_min_after_total",
+   "Degradation \u00b7 after \u00b7 total"
+  ]
+ ]
+}

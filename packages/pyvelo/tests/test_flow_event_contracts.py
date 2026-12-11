@@ -13,6 +13,7 @@ from pyvelo.frames.enums import FlowGroupBy
 from pyvelo.frames.frame import Frame
 from pyvelo.frames.reader import FrameReader
 
+from ._display import check_golden, display_names
 from ._replay import Replay, recording_document, recording_names
 from ._type_support import MockVcoClientFactory
 
@@ -250,3 +251,26 @@ async def test_fixed_vantage_matches_params(
     assert frame.meta.vantage is not None
     assert frame.meta.vantage.entity == "edge"
     assert frame.meta.vantage.id == frame.meta.source.params["edge_id"]
+
+
+@pytest.mark.parametrize("name", FRAME_NAMES)
+async def test_every_column_has_a_unique_display_name(
+    mock_vco_client: MockVcoClientFactory, name: str
+) -> None:
+    _ = display_names(await _frame(mock_vco_client, name))
+
+
+@pytest.mark.parametrize(
+    ("method", "name"),
+    [
+        ("get_edge_flow_metrics", "e1_m_app"),
+        ("get_edge_flow_series", "e1_s_app_1d"),
+        ("get_enterprise_flow_metrics", "ent_application"),
+        ("get_edge_qoe_series", "e1_qoe"),
+        ("collect_events", "events"),
+    ],
+)
+async def test_display_names_match_the_golden_file(
+    mock_vco_client: MockVcoClientFactory, method: str, name: str
+) -> None:
+    check_golden(method, await _frame(mock_vco_client, name))
