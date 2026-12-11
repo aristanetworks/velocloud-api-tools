@@ -43,6 +43,10 @@ ALLOWED: Final[dict[tuple[str, str], str]] = {
         "WAN link internal identifier",
     ): "WAN is the word here, not the module",
     (
+        "frames/display_names.py",
+        "WAN link ",
+    ): "a column header; WAN is the word here, not the module",
+    (
         "client/exceptions.py",
         "configuration/updateConfigurationModule with",
     ): "the parameters of a request to the VCO, which is sent its own keys",
