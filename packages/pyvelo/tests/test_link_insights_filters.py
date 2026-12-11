@@ -22,8 +22,14 @@ from pyvelo.client.filters.spec import (
     server,
 )
 from pyvelo.client.filters.translate import sort_split, split
-from pyvelo.client.filters.wire import EDGES_WIRE, LINK_INSIGHTS_WIRE, TreeWire
+from pyvelo.client.filters.wire import (
+    EDGES_WIRE,
+    EVENTS_WIRE,
+    LINK_INSIGHTS_WIRE,
+    TreeWire,
+)
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdges
+from pyvelo.client.schemas.event import GetEnterpriseEvents
 from pyvelo.client.schemas.monitoring import (
     DegradationDetailItem,
     GetLinkDegradationDetails,
@@ -741,6 +747,7 @@ def test_details_server_sort_keys_are_the_vco_sort_attributes() -> None:
 WIRED_SPECS: list[tuple[str, type[BaseModel], TreeWire]] = [
     *((name, request_type, LINK_INSIGHTS_WIRE) for name, request_type in SPECS),
     ("enterprise_edges", GetEnterpriseEdges, EDGES_WIRE),
+    ("enterprise_events", GetEnterpriseEvents, EVENTS_WIRE),
 ]
 
 

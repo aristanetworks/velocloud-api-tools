@@ -373,6 +373,7 @@ UNREAD = {
     "GetEnterpriseEdgeListItem.ha",
     "GetEnterpriseEdges.filters",
     "GetEnterpriseEdgesItem.ha",
+    "GetEnterpriseEvents.filters",
     "LinkQualitySampleMetadata.state_map",
     "EdgeLinkSeriesItem.series",
     "EdgeNetworkInterfaceSeriesItem.series",

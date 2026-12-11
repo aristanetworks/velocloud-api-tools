@@ -1,8 +1,7 @@
 """The requests and results of the ``event/`` methods and of enterprise alerts.
 
-An enterprise event read takes a filter tree of ``and``/``or`` groups over typed
-rules; each rule checks that its operator gets a scalar or a list value, as the VCO
-requires.
+An enterprise event read takes filters and sorts in the common form, declared by
+``GetEnterpriseEvents.filterable``.
 """
 
 import uuid
@@ -23,12 +22,19 @@ from pydantic import (
     model_validator,
 )
 from pydantic.functional_validators import PlainValidator
+from pydantic.json_schema import SkipJsonSchema
 
 from pyvelo.client.enums.event import (
     EventCategory,
     EventSeverity,
     EventType,
     SortingDirection,
+)
+from pyvelo.client.filters.spec import FilterSpec
+from pyvelo.client.filters.wire import EVENTS_WIRE
+from pyvelo.client.schemas.event_filter_spec import (
+    ENTERPRISE_EVENT_FILTER_FIELDS,
+    EventSortItem,
 )
 from pyvelo.core import (
     Alias,
@@ -40,6 +46,7 @@ from pyvelo.core import (
     VcoModel,
     VcoTimestamp,
 )
+from pyvelo.core.base import ApiFilterTree
 from pyvelo.core.fields import Resolvable
 from pyvelo.core.identity import EdgeIdentity
 
@@ -325,16 +332,6 @@ EnterpriseEventFiltersAnd.model_rebuild(_types_namespace=globals())
 EnterpriseEventFiltersOr.model_rebuild(_types_namespace=globals())
 
 
-class GetEnterpriseEvents(PaginatedVcoModel):
-    enterprise_id: int | MISSING = MISSING
-    edge_id: list[int] | int | MISSING = MISSING
-    filters: EnterpriseEventFiltersAnd | MISSING = MISSING
-    interval: ApiInterval | MISSING = MISSING
-    sort_by: list[EventSorting] | MISSING = MISSING
-    limit: int | MISSING = MISSING
-    next_page_link: str | MISSING = MISSING
-
-
 class GetEnterpriseEventsItem(VcoModel):
     """A single event from the VCO event log."""
 
@@ -368,6 +365,48 @@ class GetEnterpriseEventsItem(VcoModel):
     detail: str = Field(
         description="Extended event details (JSON-encoded for some event types)"
     )
+
+
+class GetEnterpriseEvents(PaginatedVcoModel):
+    enterprise_id: int | MISSING = MISSING
+    edge_id: list[int] | int | MISSING = MISSING
+    filters: SkipJsonSchema[ApiFilterTree | MISSING] = MISSING
+    interval: ApiInterval | MISSING = MISSING
+    sort_by: SkipJsonSchema[list[EventSortItem] | MISSING] = MISSING
+    limit: int | MISSING = MISSING
+    next_page_link: str | MISSING = MISSING
+
+    filterable: ClassVar[FilterSpec[ApiFilterTree]] = FilterSpec(
+        ENTERPRISE_EVENT_FILTER_FIELDS,
+        EVENTS_WIRE,
+        max_sort_keys=2,
+        text_equality_ignores_case=True,
+        item_type=GetEnterpriseEventsItem,
+        sort_item=EventSortItem.of,
+    )
+
+    @field_validator("filters", mode="before")
+    @classmethod
+    def _refuse_raw_filters(cls, value: object) -> object:
+        if value is not MISSING:
+            raise ValueError(
+                "a filter set on the request skips pyvelo's field and operator "
+                "checks and its AND root, so a misnamed field or a bare condition "
+                "reaches the VCO unchecked and the read fails or comes back wrong. "
+                "Pass the filter to the operation as filters="
+            )
+        return value
+
+    @field_validator("sort_by", mode="before")
+    @classmethod
+    def _refuse_raw_sort_by(cls, value: object) -> object:
+        if value is not MISSING:
+            raise ValueError(
+                "a sort set on the request skips pyvelo's sort checks and its "
+                "newest-first default, so the rows come back silently in another "
+                "order. Pass the sort to the operation as sort="
+            )
+        return value
 
 
 # ---------------------------------------------------------------------------

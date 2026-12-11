@@ -13,6 +13,7 @@ from pydantic import MISSING
 
 from pyvelo.client.enums.event import SortingDirection
 from pyvelo.client.exceptions import VcoOperationError
+from pyvelo.client.filters.translate import split
 from pyvelo.client.operations._tagging import EDGE, EVENTS, PM_QOE, domain_tag
 from pyvelo.client.paged import Fetch, Paged
 from pyvelo.client.schemas.event import (
@@ -30,12 +31,14 @@ from pyvelo.client.schemas.event import (
     ProxyEventItem,
     alerts_list_request,
 )
+from pyvelo.client.schemas.event_filter_spec import NEWEST_FIRST
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
     from pyvelo.client._client_protocol import VcoClientBaseProtocol
     from pyvelo.core import PaginatedResult, PaginatedVcoModel
+    from pyvelo.core.filters import Filter, Sort
 
 _TYPE_REFUSED = "wrong value type for field 'type'"
 
@@ -82,13 +85,27 @@ class EventMixin(Protocol):
     def get_enterprise_events(
         self: VcoClientBaseProtocol,
         request: GetEnterpriseEvents,
+        *,
+        filters: Filter | None = None,
+        sort: Sort | None = None,
     ) -> Paged[GetEnterpriseEventsItem]:
-        """Retrieve enterprise events.
+        """Retrieve enterprise events (alerts, edge state changes, link events).
 
-        These include alerts, edge state changes, and link events.
+        Newest first unless *sort* says otherwise. The VCO applies what it can of
+        *filters* and *sort*; pyvelo applies the rest and records the split as the
+        read's ``filter_report``.
         """
-        return self.paged(
-            "event/getEnterpriseEventsList", request, GetEnterpriseEventsItem
+        plan = split(
+            filters, GetEnterpriseEvents.filterable, None, sort=sort or NEWEST_FIRST
+        )
+        if not sort:
+            plan = plan._replace(report=plan.report._replace(sort_sent=()))
+        return plan.apply(
+            self.paged(
+                "event/getEnterpriseEventsList",
+                plan.request(request),
+                GetEnterpriseEventsItem,
+            )
         )
 
     @domain_tag(EVENTS)
