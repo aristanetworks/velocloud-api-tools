@@ -266,7 +266,7 @@ def _read_and_apply(
     stored: Json,
     doc: Json,
     scope: Scope = EDGE_DS,
-    profile: Json | None = None,
+    profile: Value | None = None,
     root: Object = DS,
 ) -> tuple[tuple[Edit, ...], Json]:
     ctx = Context(scope) if profile is None else Context(scope, profile=profile)
