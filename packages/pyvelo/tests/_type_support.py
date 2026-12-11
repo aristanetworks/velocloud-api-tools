@@ -35,6 +35,30 @@ type JsonValue = JsonScalar | list[JsonValue] | dict[str, JsonValue]
 type JsonObject = dict[str, JsonValue]
 
 
+class GetEnterpriseEventsRead(Protocol):
+    def __call__(
+        self,
+        client: object,
+        request: GetEnterpriseEvents,
+        /,
+        *,
+        filters: Filter | None = None,
+        sort: Sort | None = None,
+    ) -> Paged[GetEnterpriseEventsItem]: ...
+
+
+class GetEnterpriseEdgesRead(Protocol):
+    def __call__(
+        self,
+        client: object,
+        request: GetEnterpriseEdges,
+        /,
+        *,
+        filters: Filter | None = None,
+        sort: Sort | None = None,
+    ) -> Paged[GetEnterpriseEdgesItem]: ...
+
+
 class JsonRpcResponseFactory(Protocol):
     def __call__(
         self,
@@ -117,7 +141,7 @@ class MockPaginatedClient[RequestT: BaseModel, ItemT: BaseModel]:
         sort: Sort | None = None,
     ) -> Paged[GetEnterpriseEventsItem]:
         read = cast(
-            "Callable[..., Paged[GetEnterpriseEventsItem]]",
+            "GetEnterpriseEventsRead",
             vars(EventMixin)["get_enterprise_events"],
         )
         return read(self, request, filters=filters, sort=sort)
@@ -135,7 +159,7 @@ class MockPaginatedClient[RequestT: BaseModel, ItemT: BaseModel]:
         sort: Sort | None = None,
     ) -> Paged[GetEnterpriseEdgesItem]:
         read = cast(
-            "Callable[..., Paged[GetEnterpriseEdgesItem]]",
+            "GetEnterpriseEdgesRead",
             vars(EnterpriseMixin)["get_enterprise_edges"],
         )
         return read(self, request, filters=filters, sort=sort)
