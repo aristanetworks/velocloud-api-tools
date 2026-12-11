@@ -126,7 +126,9 @@ def _context(
     draw: st.DrawFn, root: Object, scope: Scope, *, profiled: bool = False
 ) -> Context:
     profile: Value = ABSENT
-    if scope.layer == "edge" and (profiled or draw(st.booleans())):
+    if scope.layer == "edge" and (
+        profiled or layers.inherits_below(root) or draw(st.booleans())
+    ):
         profile = draw(paired_profiles(root))
         event("edge with a profile")
     return Context(scope, profile=profile, names=LOOKUP)
@@ -144,7 +146,7 @@ def cases_of_one(draw: st.DrawFn) -> OneCase:
 def cases_with_patch(draw: st.DrawFn, *, complete: bool = True) -> Case:
     root, ctx, s = draw(cases_of_one())
     for _ in range(_ATTEMPTS):
-        d = draw(patches(root, s, ctx.scope, complete=complete))
+        d = draw(patches(root, s, ctx.scope, complete=complete, profile=ctx.profile))
         try:
             _ = target(root, d, s, ctx=ctx)
         except DocumentError as error:
@@ -1082,7 +1084,7 @@ def test_c1_a_complete_document_with_added_and_dropped_items_read_twice_plans_no
     case: OneCase, rng: random.Random
 ) -> None:
     root, ctx, s = case
-    document = _complete_of(root, s, ctx.scope)
+    document = _complete_of(root, s, ctx.scope, ctx.profile)
     lists = list(_keyed_lists(root_place(root), document))
     if lists:
         place, items = rng.choice(lists)
@@ -1379,7 +1381,7 @@ def test_c11_an_export_applied_elsewhere_rebuilds_the_source(
         names = _drawn_names(ctx.profile, s, s2)
         assume(names is not None)
     ctx = replace(ctx, names=names)
-    exported = named(root, s, ctx.scope, names=ctx.names)
+    exported = named(root, s, ctx.scope, names=ctx.names, profile=ctx.profile)
     assume(not _holds_a_mask(exported))
     t = target(root, exported, s2, ctx=ctx)
     result = apply(root, diff(root, s2, t, ctx.scope), s2, ctx.scope)
@@ -1620,7 +1622,9 @@ def test_c13_a_hub_list_under_its_off_flag_reads_empty(
     root, ctx, s, s2 = case
     form = rng.choice(("complete", "patch", "flag only"))
     document = (
-        _segment_keys(s2) if form == "flag only" else _complete_of(root, s, ctx.scope)
+        _segment_keys(s2)
+        if form == "flag only"
+        else _complete_of(root, s, ctx.scope, ctx.profile)
     )
     complete = form == "complete"
     if form == "patch":

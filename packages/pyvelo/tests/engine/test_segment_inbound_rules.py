@@ -14,6 +14,7 @@ from engine_save_support import (
 )
 from pyvelo.engine.document import named
 from pyvelo.engine.findings import refusals
+from pyvelo.engine.json import ABSENT
 from pyvelo.engine.paths import FieldStep, ItemStep
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
@@ -81,7 +82,9 @@ async def test_editable_export_omits_nested_inbound_and_replays_without_writes(
     layer: Layer,
 ) -> None:
     stored = _firewall()
-    document: Any = named(ROOT, stored, Scope(layer, FIREWALL))
+    held = world().store.rows[MODULE_IDS["profile", FIREWALL]]["data"]
+    profile = held if layer == "edge" else ABSENT
+    document: Any = named(ROOT, stored, Scope(layer, FIREWALL), profile=profile)
     assert len(document["segments"]) == len(stored["segments"])
     assert all("inbound" not in segment for segment in document["segments"])
     assert document["inbound"][0]["match"]["destination_ip"] == "192.0.2.30"

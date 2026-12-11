@@ -15,10 +15,11 @@ from live_support import (
 from pyvelo.client.enums.configuration import ConfigurationModuleName as Name
 from pyvelo.client.models.configuration.qos.root import ServiceRateLimit
 from pyvelo.core.identity import HubLogicalId
+from pyvelo.engine.configuration import edge_profile
 from pyvelo.engine.contracts import CallStep, ModuleStep
 from pyvelo.engine.export import named
 from pyvelo.engine.findings import PlanRefused
-from pyvelo.engine.json import same_json
+from pyvelo.engine.json import ABSENT, same_json
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import MODULE_ROOTS, WRITTEN_ROOTS, schema_of
 from pyvelo.resolvers.base import ResolverContext
@@ -32,7 +33,7 @@ if TYPE_CHECKING:
     from pyvelo.client.plan_send import SaveResult
     from pyvelo.config import ConfigPipeline, ConfigState
     from pyvelo.core.layers import Edge
-    from pyvelo.engine.json import Json
+    from pyvelo.engine.json import Json, Value
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 
@@ -60,6 +61,16 @@ def lab_pair(lab: Lab) -> tuple[int, EdgeLayout]:
         if layout.profile_id in marked:
             return layout.profile_id, layout
     pytest.skip(NO_PAIR)
+
+
+def exported_of(state: ConfigState, module: str, profile: ConfigState | None) -> Json:
+    root = schema_of(MODULE_ROOTS[module])
+    unit = state.units[module]
+    held = None if profile is None else profile.units.get(module)
+    inherited: Value = ABSENT if held is None else held.raw
+    model = state.facts.models.get(state.configuration_id)
+    scope = Scope(state.layer, module)
+    return named(root, unit.raw, scope, profile=edge_profile(module, inherited, model))
 
 
 def loader_of(
@@ -204,13 +215,14 @@ async def test_l0_each_module_exported_from_the_profile_and_the_edge_plans_nothi
         "edge": loader_of(pipeline, lab, profile=None, edge=layout.edge_id),
     }
     planned: list[str] = []
+    paired = await loads["profile"]()
     for layer, load in loads.items():
         state = await load()
-        for module, unit in state.units.items():
+        profile = paired if layer == "edge" else None
+        for module in state.units:
             if module not in WRITTEN_ROOTS:
                 continue
-            root = schema_of(MODULE_ROOTS[module])
-            exported = named(root, unit.raw, Scope(state.layer, module))
+            exported = exported_of(state, module, profile)
             try:
                 done = await pipeline.apply(state, exported, at=module)
             except PlanRefused as refused:
@@ -244,18 +256,18 @@ async def test_l1_a_firewall_rule_is_added_changed_and_deleted(
 async def test_l1_the_edges_firewall_module_deleted_is_inserted_again(
     lab: Lab, pipeline: ConfigPipeline
 ) -> None:
-    _, layout = lab_pair(lab)
+    profile_id, layout = lab_pair(lab)
     if not layout.replace_modules:
         pytest.skip("the edge is not marked pyvelo-it-replace-modules")
     site = lab.edge_site(layout, Name.FIREWALL)
     load = loader_of(pipeline, lab, profile=None, edge=layout.edge_id)
+    paired = await loader_of(pipeline, lab, profile=profile_id, edge=None)()
     async with restoring(site):
         state = await load()
         unit = state.units.get("firewall")
         if unit is None or unit.id is None:
             pytest.skip("the edge has no firewall module of its own")
-        root = schema_of(MODULE_ROOTS["firewall"])
-        exported = named(root, unit.raw, Scope("edge", "firewall"))
+        exported = exported_of(state, "firewall", paired)
         await delete_module(site, unit.id)
         state = await pipeline.apply(await load(), exported, at="firewall")
         steps = [s for each in (await pipeline.plan(state)).plan.rounds for s in each]

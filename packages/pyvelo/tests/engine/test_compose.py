@@ -1,3 +1,4 @@
+import functools
 import itertools
 import os
 import sys
@@ -31,7 +32,7 @@ from pyvelo.engine.pairing import key_of
 from pyvelo.engine.paths import FieldStep, ItemStep, Path, render
 from pyvelo.engine.places import Layer, Place, Scope, field_place, root_place
 from pyvelo.engine.reading import NO_CONTEXT
-from pyvelo.engine.records import Levels
+from pyvelo.engine.records import EXPORT_NEEDS_PROFILE, Levels
 from pyvelo.engine.schema import (
     MODULE_ROOTS,
     Object,
@@ -58,6 +59,7 @@ from .document_support import (
     RULES,
     firewall_default,
     follows_item_take_over,
+    profile_for,
     qos,
     rules_of,
     states_an_entry_a_take_over_resets,
@@ -705,7 +707,7 @@ def _start(draw: st.DrawFn) -> tuple[Object, Scope, Json, Value]:
     layer = draw(st.sampled_from(_LAYERS))
     root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
     profile: Value = ABSENT
-    if layer == "edge" and draw(st.booleans()):
+    if layer == "edge" and (layers.inherits_below(root) or draw(st.booleans())):
         profile = draw(paired_profiles(root))
     s = strip_secrets(root, draw(documents(root, layer, profile=profile)))
     return root, scope, s, profile
@@ -745,10 +747,16 @@ def _expressed(root: Object, scope: Scope, s: Json, t: Json) -> Json:
         return reject()
 
 
-def _patched(
-    draw: st.DrawFn, root: Object, scope: Scope, s: Json, ids: Iterator[int]
+def _patched(  # noqa: PLR0913 (a source's inputs and the edge's profile)
+    draw: st.DrawFn,
+    root: Object,
+    scope: Scope,
+    s: Json,
+    ids: Iterator[int],
+    *,
+    profile: Value,
 ) -> tuple[Json, Json]:
-    doc = draw(patches(root, s, scope))
+    doc = draw(patches(root, s, scope, profile=profile))
     try:
         after = target(root, doc, s, ctx=_numbered(scope, ids))
     except DocumentError as error:
@@ -768,13 +776,15 @@ type _Source = Callable[
     [st.DrawFn, Object, Scope, Json, Iterator[int]], tuple[Json, Json]
 ]
 
-_SOURCES: tuple[_Source, ...] = (_written, _patched)
+
+def _sources(profile: Value) -> tuple[_Source, ...]:
+    return (_written, functools.partial(_patched, profile=profile))
 
 
 @st.composite
 def successive(draw: st.DrawFn, count: int) -> Case:
     root, scope, s, profile = draw(_start())
-    source = draw(st.sampled_from(_SOURCES))
+    source = draw(st.sampled_from(_sources(profile)))
     docs: list[Json] = []
     here, ids = s, itertools.count()
     for _ in range(count):
@@ -831,7 +841,7 @@ def _null_before(root: Object, scope: Scope, p: Json, q: Json, rng: Chooser) -> 
 @st.composite
 def side_by_side(draw: st.DrawFn) -> Case:
     root, scope, s, profile = draw(_start())
-    source = draw(st.sampled_from(_SOURCES))
+    source = draw(st.sampled_from(_sources(profile)))
     ids = itertools.count()
     first, _ = source(draw, root, scope, s, ids)
     second, _ = source(draw, root, scope, s, ids)
@@ -1223,7 +1233,7 @@ _GLOBAL_LOGICAL_ID = "00000000-0000-4000-8000-000000000001"
 def _complete_take_over(stated: str) -> Pair:
     return (
         FIREWALL,
-        Context(EDGE_FW),
+        Context(EDGE_FW, profile=profile_for(EDGE_FW)),
         {
             "inbound": [],
             "inboundV6": [],
@@ -1813,7 +1823,7 @@ def test_c8d_holds_what_a_complete_level_resets_in_an_item_a_later_level_renames
         "inbound": [{"name": "a", "match": {}, "action": {"type_": "port_forwarding"}}],
     }
     q: Json = {"inbound": {"a": {"name": "a1"}}}
-    ctx = Context(EDGE_FW)
+    ctx = Context(EDGE_FW, profile=profile_for(EDGE_FW))
     invented: Json = {"inbound": {"a1": {"match": {"dscp": 7}}}}
     between = target(FIREWALL, p, s, ctx=ctx)
     composed = compose_held(FIREWALL, (p, q), ctx=ctx, stored=s).document
@@ -2440,7 +2450,7 @@ def test_an_exact_section_after_a_complete_level_drops_a_key_the_model_lacks(
     latency = _LATENCY
     s: Json = {"qoe": {"trans": {"latency": {**_dict(latency), "extra_0": None}}}}
     p: Json = {"_form": "complete", "qoe": {"transactional": {"latency": latency}}}
-    ctx = Context(EDGE_QOS)
+    ctx = Context(EDGE_QOS, profile=profile_for(EDGE_QOS))
     in_turn = target(QOS, q, target(QOS, p, s, ctx=ctx), ctx=ctx)
     composed = composed_held(QOS, p, q, ctx=ctx, stored=s)
     assert target(QOS, composed, s, ctx=ctx) == in_turn
@@ -2522,7 +2532,7 @@ def test_c8b_a_value_a_later_level_sets_inside_a_list_item_holds() -> None:
     s: Json = {"routedInterfaces": [{"name": "USB1", "pingResponse": False}]}
     p: Json = {"_form": "complete", "routed_interfaces": [{"name": "USB1"}]}
     q: Json = {"routedInterfaces": {"USB1": {"pingResponse": True}}}
-    ctx = Context(EDGE_DS)
+    ctx = Context(EDGE_DS, profile=profile_for(EDGE_DS))
     t = target(DS, composed_held(DS, p, q, ctx=ctx, stored=s), s, ctx=ctx)
     assert c8b_changes(DS, ctx, q, t) == ()
 
@@ -2549,25 +2559,19 @@ def test_c8b_a_later_level_replacing_a_stored_segment_row_holds() -> None:
         ],
     }
     q: Json = {"segments": {'"Global Segment"': {"_op": "replace"}}}
-    ctx = Context(Scope("edge", "firewall"))
+    ctx = Context(EDGE_FW, profile=profile_for(EDGE_FW))
     t = target(FIREWALL, composed_held(FIREWALL, p, q, ctx=ctx, stored=s), s, ctx=ctx)
     assert c8b_changes(FIREWALL, ctx, q, t) == ()
 
 
-def test_c8b_a_new_edge_segment_s_cos_mapping_with_no_profile_refuses_alike() -> None:
+def test_an_edge_composition_without_its_profile_is_refused() -> None:
     s: Json = {"segments": [{"segment": {"name": "1"}, "cosMapping": {}}]}
     p: Json = {"_form": "complete"}
     q: Json = {"segments": {"New": {"cos_mapping": {"ls_input_type": "weight"}}}}
-    ctx = Context(EDGE_QOS)
-    in_turn = _bracketed(lambda: target(QOS, q, target(QOS, p, s, ctx=ctx), ctx=ctx))
-    composed = _bracketed(
-        lambda: target(QOS, composed_held(QOS, p, q, ctx=ctx, stored=s), s, ctx=ctx)
-    )
-    if isinstance(in_turn, DocumentError) or isinstance(composed, DocumentError):
-        assert isinstance(in_turn, DocumentError)
-        assert isinstance(composed, DocumentError)
-    else:
-        assert diff(QOS, in_turn, composed, EDGE_QOS) == ()
+    with pytest.raises(DocumentError) as raised:
+        _ = compose_held(QOS, (p, q), ctx=Context(EDGE_QOS), stored=s)
+    assert raised.value.rule == "profile_needed"
+    assert raised.value.data == {"why": EXPORT_NEEDS_PROFILE}
 
 
 def test_c8c_a_raw_edit_off_a_complete_level_s_choice_rows_takes_none() -> None:

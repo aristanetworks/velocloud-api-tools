@@ -27,6 +27,7 @@ from .document_support import (
     PROFILE_QOS,
     QOS,
     RULES,
+    profile_for,
     qos,
     rules_of,
 )
@@ -196,7 +197,7 @@ def test_named_leaves_out_a_null_its_field_cannot_take() -> None:
     hand_off: Json = {"gatewayList": [gateway], "override": True}
     segment: Json = {"segment": {"name": "b"}, "handOffGateways": hand_off}
     stored: Json = {"segments": [segment]}
-    out = named(root, stored, scope)
+    out = named(root, stored, scope, profile=profile_for(scope))
     assert "ipsec_detail" not in keys_in(out)
     reading = read_document(root, out, stored, ctx=Context(scope))
     assert plan_edits(root, stored, reading, scope) == ()
@@ -226,7 +227,7 @@ def test_a_stored_null_in_a_never_null_field_reads_and_plans_no_edit(
 ) -> None:
     root = schema_of(DeviceSettingsData) if module == "deviceSettings" else FIREWALL
     scope = Scope("edge", module)
-    out = named(root, stored, scope)
+    out = named(root, stored, scope, profile=profile_for(scope))
     assert attr not in keys_in(out)
     reading = read_document(root, out, stored, ctx=Context(scope))
     assert plan_edits(root, stored, reading, scope) == ()

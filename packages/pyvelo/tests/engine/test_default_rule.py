@@ -735,10 +735,11 @@ def test_a_profile_section_keeps_a_selector_it_states() -> None:
 
 def test_an_edge_section_at_its_default_exports_as_empty() -> None:
     stored: Json = {"snmp": SNMP.default}
-    document = named(DS, stored, EDGE)
+    profile: Json = {"snmp": SNMP_PROFILE}
+    document = named(DS, stored, EDGE, profile=profile)
     assert is_dict(document)
     assert document["snmp"] == {}
-    ctx = Context(EDGE, profile={"snmp": SNMP_PROFILE})
+    ctx = Context(EDGE, profile=profile)
     assert target(DS, document, {}, ctx=ctx) == stored
 
 

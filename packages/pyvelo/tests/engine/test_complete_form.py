@@ -35,6 +35,7 @@ from .document_support import (
     QOS_RULE,
     RULES,
     built_rule,
+    profile_for,
     qos,
     rules_of,
     with_segment,
@@ -372,7 +373,9 @@ def test_a_complete_edge_document_without_a_profile_reads_as_a_null_would() -> N
     assert is_dict(base)
     stored: Json = {**base, "serviceRateLimit": held}
     ctx = Context(EDGE_QOS)
-    document = _complete(QOS, stored, EDGE_QOS)
+    exported = named(QOS, stored, EDGE_QOS, profile=profile_for(EDGE_QOS))
+    assert is_dict(exported)
+    document = dict(exported)
     del document["service_rate_limit"]
     assert _outcome(document, stored, ctx) == _outcome(
         {"service_rate_limit": None}, stored, ctx

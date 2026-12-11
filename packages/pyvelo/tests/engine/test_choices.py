@@ -38,6 +38,7 @@ from .document_support import (
     layout,
     numbered,
     over,
+    profile_for,
     qos,
     qos_rule_place,
     rules_of,
@@ -492,14 +493,17 @@ def attempt(document: Json, held: Json, ctx: Context) -> Json | None:
 
 
 def exported_rule(scope: Scope, rule: dict[str, Json]) -> dict[str, Json]:
-    (shown,) = rules_of(named(QOS, qos(rule), scope))
+    (shown,) = rules_of(named(QOS, qos(rule), scope, profile=profile_for(scope)))
     assert is_dict(shown)
     return shown
 
 
 def reads_back_unchanged(scope: Scope, rule: dict[str, Json]) -> bool:
     reading = read_document(
-        QOS, named(QOS, qos(rule), scope), qos(rule), ctx=Context(scope)
+        QOS,
+        named(QOS, qos(rule), scope, profile=profile_for(scope)),
+        qos(rule),
+        ctx=Context(scope),
     )
     return plan_edits(QOS, qos(rule), reading, scope) == ()
 
@@ -622,7 +626,10 @@ def test_an_older_multipath_rule_with_no_outer_tag_exports_multipath(
     assert at(shown, CLOUD_POLICY) is ABSENT
     assert at(shown, EDGE_TAG) is ABSENT
     reading = read_document(
-        QOS, named(QOS, qos(held), scope), qos(held), ctx=Context(scope)
+        QOS,
+        named(QOS, qos(held), scope, profile=profile_for(scope)),
+        qos(held),
+        ctx=Context(scope),
     )
     assert plan_edits(QOS, qos(held), reading, scope) == ()
 
@@ -643,7 +650,7 @@ def test_an_older_multipath_rule_over_a_start_it_does_not_keep_exports_fields(
 ) -> None:
     held = qos(older_untagged(scope, layout_of, ABSENT))
     start = {} if start_of is None else qos(older_untagged(scope, start_of, ABSENT))
-    doc = named(QOS, held, scope, start=start)
+    doc = named(QOS, held, scope, start=start, profile=profile_for(scope))
     (shown,) = rules_of(doc)
     assert is_dict(shown)
     assert "network_service" not in shown
@@ -786,7 +793,7 @@ def test_a_rule_to_a_network_service_exports_no_path_choice(scope: Scope) -> Non
 @pytest.mark.parametrize("scope", SCOPES)
 def test_an_exported_choice_reads_as_no_change(scope: Scope) -> None:
     held = stored(scope, **MULTIPATH, priority="low", service_class="bulk")
-    exported = named(QOS, qos(held), scope)
+    exported = named(QOS, qos(held), scope, profile=profile_for(scope))
     reading = read_document(QOS, exported, qos(held), ctx=Context(scope))
     assert plan_edits(QOS, qos(held), reading, scope) == ()
 
@@ -1123,7 +1130,7 @@ def says_and_changes(
     scope: Scope, rule: dict[str, Json]
 ) -> list[tuple[str, str, bool, bool]]:
     held = qos({**rule, "name": "Web"})
-    (shown,) = rules_of(named(QOS, held, scope))
+    (shown,) = rules_of(named(QOS, held, scope, profile=profile_for(scope)))
     assert is_dict(shown)
     rows = choices.declared(qos_rule_place(), scope)
     found: list[tuple[str, str, bool, bool]] = []
@@ -1243,7 +1250,12 @@ def test_the_export_of_a_rule_missing_an_object_reads_back_as_no_change(
     scope: Scope, rule: dict[str, Json]
 ) -> None:
     held = qos(rule)
-    after = target(QOS, named(QOS, held, scope), held, ctx=Context(scope))
+    after = target(
+        QOS,
+        named(QOS, held, scope, profile=profile_for(scope)),
+        held,
+        ctx=Context(scope),
+    )
     assert diff(QOS, held, after, scope) == ()
 
 

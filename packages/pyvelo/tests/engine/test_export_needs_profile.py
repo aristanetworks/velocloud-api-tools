@@ -10,11 +10,12 @@ from pyvelo.engine.document import (
     read_document,
 )
 from pyvelo.engine.export import Internal, named
+from pyvelo.engine.json import is_dict
 from pyvelo.engine.places import Scope
 from pyvelo.engine.records import EXPORT_NEEDS_PROFILE
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 
-from .test_item_default_rule import _routed_case
+from .test_item_default_rule import routed_case
 
 DS: Final = schema_of(DeviceSettingsData)
 EDGE: Final = Scope("edge", "deviceSettings")
@@ -22,7 +23,7 @@ PROFILE: Final = Scope("profile", "deviceSettings")
 
 
 def test_an_edge_export_without_its_profile_is_refused() -> None:
-    case = _routed_case()
+    case = routed_case()
     with pytest.raises(DocumentError) as raised:
         named(DS, case.stored, EDGE)
     assert raised.value.rule == "profile_needed"
@@ -30,7 +31,7 @@ def test_an_edge_export_without_its_profile_is_refused() -> None:
 
 
 def test_an_edge_export_with_its_profile_reads_back_unchanged() -> None:
-    case = _routed_case()
+    case = routed_case()
     exported = named(DS, case.stored, EDGE, profile=case.profile)
     reading = read_document(
         DS, exported, case.stored, ctx=Context(EDGE, profile=case.profile)
@@ -39,12 +40,14 @@ def test_an_edge_export_with_its_profile_reads_back_unchanged() -> None:
 
 
 def test_a_profile_export_needs_no_profile() -> None:
-    case = _routed_case()
-    assert named(DS, case.profile, PROFILE)["_form"] == "complete"
+    case = routed_case()
+    exported = named(DS, case.profile, PROFILE)
+    assert is_dict(exported)
+    assert exported["_form"] == "complete"
 
 
 def test_an_edge_export_with_internal_and_no_profile_is_refused() -> None:
-    case = _routed_case()
+    case = routed_case()
     with pytest.raises(DocumentError) as raised:
         named(DS, case.stored, EDGE, internal=Internal(frozenset()))
     assert raised.value.rule == "profile_needed"
@@ -59,4 +62,6 @@ def test_only_modules_with_inheriting_fields_need_the_profile_at_the_edge(
     needs = module in {"deviceSettings", "QOS", "firewall"}
     assert layers.inherits_below(root) is needs
     if not needs:
-        assert named(root, {}, Scope("edge", module))["_form"] == "complete"
+        exported = named(root, {}, Scope("edge", module))
+        assert is_dict(exported)
+        assert exported["_form"] == "complete"

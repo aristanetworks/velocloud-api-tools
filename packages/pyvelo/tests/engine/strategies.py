@@ -1359,10 +1359,16 @@ def _expressible(
     return None
 
 
-def _exported(
-    root: Object, value: Json, scope: Scope, rng: Chooser, *, complete: bool
+def _exported(  # noqa: PLR0913 (the value, its scope and profile, and the form)
+    root: Object,
+    value: Json,
+    scope: Scope,
+    rng: Chooser,
+    *,
+    complete: bool,
+    profile: Value,
 ) -> Json:
-    found = named(root, value, scope)
+    found = named(root, value, scope, profile=profile)
     if complete and rng.random() < 0.5:
         event("complete export")
         return found
@@ -1371,8 +1377,14 @@ def _exported(
 
 
 @st.composite
-def patches(
-    draw: st.DrawFn, root: Object, s: Json, scope: Scope, *, complete: bool = True
+def patches(  # noqa: PLR0913 (the stored value, its scope and profile, and the form)
+    draw: st.DrawFn,
+    root: Object,
+    s: Json,
+    scope: Scope,
+    *,
+    complete: bool = True,
+    profile: Value = ABSENT,
 ) -> Json:
     rng = draw(st.randoms(use_true_random=False))
     stripped = strip_secrets(root, s)
@@ -1381,10 +1393,12 @@ def patches(
     if form == 1:
         t = own_layer(root, strip_secrets(root, edit(root, stripped, rng)), scope.layer)
         t = kept_addresses(root, stripped, t)
-        return strip_extras(_exported(root, t, scope, rng, complete=complete))
+        return strip_extras(
+            _exported(root, t, scope, rng, complete=complete, profile=profile)
+        )
     found = _expressible(root, stripped, scope, rng)
     if found is None:
-        return _exported(root, stripped, scope, rng, complete=complete)
+        return _exported(root, stripped, scope, rng, complete=complete, profile=profile)
     doc = found[1]
     if form == 2:
         return doc
@@ -1935,12 +1949,14 @@ def three_way_cases(
             event("ordered rules")
             return ordered
     root, scope = schema_of(MODULE_ROOTS[module]), Scope(layer, module)
-    ctx = Context(scope, names=names)
-    s = own_layer(root, strip_secrets(root, draw(documents(root, layer))), layer)
+    profile = draw(paired_profiles(root)) if layer == "edge" else ABSENT
+    ctx = Context(scope, profile=profile, names=names)
+    drawn_s = draw(documents(root, layer, profile=profile))
+    s = own_layer(root, strip_secrets(root, drawn_s), layer)
     try:
-        before = draw(patches(root, s, scope, complete=complete))
+        before = draw(patches(root, s, scope, complete=complete, profile=profile))
         applied = _stored_read(root, ctx, target(root, before, s, ctx=ctx))
-        patch = draw(patches(root, applied, scope, complete=complete))
+        patch = draw(patches(root, applied, scope, complete=complete, profile=profile))
         composed = compose_held(root, (before, patch), ctx=ctx, stored=s).document
     except DocumentError as error:
         event(f"case refused: {error.rule}")

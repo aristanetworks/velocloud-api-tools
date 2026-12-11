@@ -78,6 +78,8 @@ from segment_helpers import (
 )
 from ui_bases import ui_module, ui_routed, ui_segment_entry
 
+from .engine.document_support import profile_for
+
 type Document = dict[str, Any]
 
 WRITE_VERBS: Final = ("update", "insert", "delete", "enable", "disable")
@@ -939,7 +941,10 @@ def _scope(layer: str) -> Scope:
 
 
 def _shown(layer: str, data: dict[str, Any]) -> dict[str, Any]:
-    exported = cast("dict[str, Any]", named(QOS_ROOT, data, _scope(layer)))
+    scope = _scope(layer)
+    exported = cast(
+        "dict[str, Any]", named(QOS_ROOT, data, scope, profile=profile_for(scope))
+    )
     (segment,) = [
         s for s in exported["segments"] if s["segment"]["name"] == GLOBAL_NAME
     ]

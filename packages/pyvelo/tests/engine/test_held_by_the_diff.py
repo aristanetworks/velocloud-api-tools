@@ -12,7 +12,15 @@ from pyvelo.engine.json import Json, copy_json, is_dict
 from pyvelo.engine.places import Scope
 
 from .backhaul_support import GW, NSD_NAMES, VE, context
-from .document_support import EDGE_QOS, PROFILE_QOS, QOS, ROUTES, qos, rules_of
+from .document_support import (
+    EDGE_QOS,
+    PROFILE_QOS,
+    QOS,
+    ROUTES,
+    profile_for,
+    qos,
+    rules_of,
+)
 from .test_backhaul import CLOUD_SS, HUBS, WEB_SS, at, broken, web
 from .test_backhaul import says_and_changes as says_target
 from .test_nsd import says_and_changes as says_nsd
@@ -89,7 +97,12 @@ def held_as(scope: Scope, rule: dict[str, Json], choice: Json) -> tuple[bool, bo
 
 def reads_back(scope: Scope, rule: dict[str, Json]) -> bool:
     held = qos({**rule, "name": "Web"})
-    reading = read_document(QOS, named(QOS, held, scope), held, ctx=Context(scope))
+    reading = read_document(
+        QOS,
+        named(QOS, held, scope, profile=profile_for(scope)),
+        held,
+        ctx=Context(scope),
+    )
     return plan_edits(QOS, held, reading, scope) == ()
 
 
@@ -152,6 +165,8 @@ def test_a_dumped_target_with_a_key_off_its_default_is_exported_as_fields(
     if damage == {"logicalId": None}:
         assert cfg["logicalId"] is None
     assert held_as(scope, rule, CLOUD_SS) == (False, False)
-    (shown,) = rules_of(named(QOS, qos({**rule, "name": "Web"}), scope))
+    (shown,) = rules_of(
+        named(QOS, qos({**rule, "name": "Web"}), scope, profile=profile_for(scope))
+    )
     assert is_dict(shown)
     assert "network_service" not in shown
