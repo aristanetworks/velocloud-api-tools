@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 import polars as pl
 
+from pyvelo.frames.display_names import with_display
 from pyvelo.frames.frame import Frame
 from pyvelo.frames.meta import ColumnMeta, FrameMeta
 
@@ -46,4 +47,6 @@ def declared_frame(
     data = {c.name: [_utc(c.name, row.get(c.name)) for row in rows] for c in columns}
     schema = {c.name: c.dtype for c in columns}
     df = pl.DataFrame(data, schema=schema, strict=True)
-    return Frame.from_polars(df, FrameMeta(columns=[c.meta for c in columns], **meta))
+    return Frame.from_polars(
+        df, FrameMeta(columns=[with_display(c.meta) for c in columns], **meta)
+    )

@@ -15,6 +15,7 @@ from pyvelo.frames.meta import (
     PRUNED,
     Agg,
     ColumnMeta,
+    Display,
     FrameMeta,
     Stat,
 )
@@ -112,6 +113,9 @@ def _function_meta(source: ColumnMeta, func: str) -> ColumnMeta:
         agg=agg,
         metric=source.metric,
         facets=source.facets,
+        display=None
+        if source.display is None
+        else Display(name=f"{source.display.name} · {func}"),
     )
 
 
