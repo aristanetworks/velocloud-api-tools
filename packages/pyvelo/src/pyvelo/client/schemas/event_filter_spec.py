@@ -34,7 +34,7 @@ from pyvelo.client.filters.spec import (
     param,
     server,
 )
-from pyvelo.core.filters import EQUALITY_OPS, Op, S, Sort
+from pyvelo.core.filters import EQUALITY_OPS, Op, S, SortKey
 
 _ID_OPS: Final[frozenset[Op]] = frozenset({"==", "in"})
 
@@ -139,4 +139,4 @@ PROXY_EVENT_FILTER_FIELDS: Final[tuple[Field, ...]] = (
     _EVENT_TIME,
 )
 
-NEWEST_FIRST: Final[Sort] = [S.event_time.desc()]
+NEWEST_FIRST: Final[SortKey] = S.event_time.desc()

@@ -27,7 +27,8 @@ from pyvelo.client.enums.event import (
     SortingDirection,
 )
 from pyvelo.client.filters.request import FilterableRequest
-from pyvelo.client.filters.spec import FilterSpec
+from pyvelo.client.filters.spec import Field as FilterField
+from pyvelo.client.filters.spec import FilterSpec, ItemType
 from pyvelo.client.filters.wire import EVENTS_WIRE, CheckedSortItem
 from pyvelo.client.schemas.event_filter_spec import (
     ENTERPRISE_EVENT_FILTER_FIELDS,
@@ -45,6 +46,20 @@ from pyvelo.core import (
 )
 from pyvelo.core.fields import Resolvable
 from pyvelo.core.identity import EdgeIdentity
+
+
+def _event_spec(
+    fields: tuple[FilterField, ...], *, item_type: ItemType | None = None
+) -> FilterSpec[ApiFilterTree]:
+    return FilterSpec(
+        fields,
+        EVENTS_WIRE,
+        max_sort_keys=2,
+        tie_key=NEWEST_FIRST,
+        text_equality_ignores_case=True,
+        item_type=item_type,
+        sort_item=CheckedSortItem.of,
+    )
 
 
 def _lenient_enum(enum_cls: type) -> Any:
@@ -129,14 +144,8 @@ class GetEnterpriseEvents(FilterableRequest, PaginatedVcoModel):
     limit: int | MISSING = MISSING
     next_page_link: str | MISSING = MISSING
 
-    filterable: ClassVar[FilterSpec[ApiFilterTree]] = FilterSpec(
-        ENTERPRISE_EVENT_FILTER_FIELDS,
-        EVENTS_WIRE,
-        max_sort_keys=2,
-        tie_key=NEWEST_FIRST[0],
-        text_equality_ignores_case=True,
-        item_type=GetEnterpriseEventsItem,
-        sort_item=CheckedSortItem.of,
+    filterable: ClassVar[FilterSpec[ApiFilterTree]] = _event_spec(
+        ENTERPRISE_EVENT_FILTER_FIELDS, item_type=GetEnterpriseEventsItem
     )
 
 
@@ -288,13 +297,8 @@ class GetOperatorEventsList(_EventListRequest):
     gateway_id: list[int] | MISSING = MISSING
     sort_by: SkipJsonSchema[list[CheckedSortItem] | MISSING] = MISSING
 
-    filterable: ClassVar[FilterSpec[ApiFilterTree]] = FilterSpec(
-        OPERATOR_EVENT_FILTER_FIELDS,
-        EVENTS_WIRE,
-        max_sort_keys=2,
-        tie_key=NEWEST_FIRST[0],
-        text_equality_ignores_case=True,
-        sort_item=CheckedSortItem.of,
+    filterable: ClassVar[FilterSpec[ApiFilterTree]] = _event_spec(
+        OPERATOR_EVENT_FILTER_FIELDS
     )
 
 
@@ -307,13 +311,8 @@ class GetProxyEventsList(_EventListRequest):
     enterprise_id: list[int] | MISSING = MISSING
     sort_by: SkipJsonSchema[list[CheckedSortItem] | MISSING] = MISSING
 
-    filterable: ClassVar[FilterSpec[ApiFilterTree]] = FilterSpec(
-        PROXY_EVENT_FILTER_FIELDS,
-        EVENTS_WIRE,
-        max_sort_keys=2,
-        tie_key=NEWEST_FIRST[0],
-        text_equality_ignores_case=True,
-        sort_item=CheckedSortItem.of,
+    filterable: ClassVar[FilterSpec[ApiFilterTree]] = _event_spec(
+        PROXY_EVENT_FILTER_FIELDS
     )
 
 
