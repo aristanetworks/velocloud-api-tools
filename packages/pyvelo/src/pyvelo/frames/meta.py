@@ -36,6 +36,11 @@ Measures:
 - defined_at: the coarser grain a value belongs to when the frame repeats it on
   finer rows (a link's uptime on each of its traffic-type rows); roll it up
   once per that grain, never per row.
+
+Presentation:
+
+- display: presentation fields for a UI (a column's display name); never needed
+  to read the values.
 """
 
 from collections.abc import Sequence
@@ -92,6 +97,13 @@ class Facets(BaseModel, frozen=True, use_attribute_docstrings=True):
         return {k: v for k, v in dumped.items() if v is not None}
 
 
+class Display(BaseModel, frozen=True, use_attribute_docstrings=True):
+    """How a UI shows a column; model-facing views may omit it."""
+
+    name: str
+    """Short human name for the column header, without the unit."""
+
+
 class ColumnMeta(BaseModel, frozen=True, use_attribute_docstrings=True):
     """What one frame column holds and how it may be rolled up."""
 
@@ -115,6 +127,8 @@ class ColumnMeta(BaseModel, frozen=True, use_attribute_docstrings=True):
     """Coarser grain the value belongs to; the frame repeats it on finer rows."""
     description: str | None = None
     """One-line meaning of the column."""
+    display: Display | None = None
+    """Presentation fields; model-facing views may omit them."""
 
     @model_validator(mode="after")
     def _check(self) -> Self:

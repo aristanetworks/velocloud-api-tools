@@ -10,6 +10,7 @@ from pyvelo.core.filters import S
 from pyvelo.frames import (
     FRAME_FORMAT,
     ColumnMeta,
+    Display,
     Facets,
     FrameMeta,
     Source,
@@ -286,7 +287,7 @@ def test_column_meta_is_hashable_and_its_facets_frozen() -> None:
 
 
 @pytest.mark.parametrize(
-    "model", [FrameMeta, ColumnMeta, Vantage, Source, Facets, AppliedFilter]
+    "model", [FrameMeta, ColumnMeta, Display, Vantage, Source, Facets, AppliedFilter]
 )
 def test_every_field_is_described(model: type[BaseModel]) -> None:
     undescribed = [n for n, f in model.model_fields.items() if not f.description]
@@ -365,3 +366,13 @@ def test_applied_filter_records_sort_placement() -> None:
     assert dumped["sort_sent"] == [{"field": "isp", "dir": "desc"}]
     assert dumped["sort_local"] == [{"field": "current_state", "dir": "asc"}]
     assert AppliedFilter.model_validate_json(applied.model_dump_json()) == applied
+
+
+def test_column_display_round_trips_through_json() -> None:
+    column = ColumnMeta(name="edge_id", role="id", display=Display(name="Edge ID"))
+    assert ColumnMeta.model_validate_json(column.model_dump_json()) == column
+
+
+def test_column_json_without_display_parses() -> None:
+    column = ColumnMeta.model_validate_json('{"name": "edge_id", "role": "id"}')
+    assert column.display is None
