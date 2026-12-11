@@ -238,7 +238,7 @@ def _inheriting_selectors(root: Object, s: Json, scope: Scope) -> list[Path]:
             and not layers.is_local(place.field, value)
         ):
             found.append(place.path)
-        elif isinstance(node, Object) and layers.inherits_item(node, value):
+        elif isinstance(node, Object) and layers.item_flags_off(node, value):
             assert chosen is not None
             assert is_dict(value)
             found.extend(layers.taken_from_profile(chosen, value, scope))
