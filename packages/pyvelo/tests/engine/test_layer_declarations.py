@@ -259,13 +259,11 @@ def _routed(table: Table) -> None:
         table[f"routed_interface.{name}", "dhcp_server"] = [
             _default(V4_DHCP_EDGE, ON_EDGE)
         ]
-        table[f"routed_interface.{name}", "description"] = [NoDefault()]
     for name in PORTS:
         table[f"routed_interface.{name}", "slave"] = [NoDefault()]
     sub = "routed_interface.RoutedSubInterface"
     table[sub, "override"] = [EDGE_ONLY, *_selector(inherits=SUBINTERFACE_INHERITS)]
     table[sub, "dhcp_server"] = [_default(V4_DHCP_EDGE, ON_EDGE)]
-    table[sub, "description"] = [NoDefault()]
     v6 = "routed_interface.RoutedInterfaceDhcpServerV6"
     table["routed_interface.RoutedInterfaceV6Detail", "dhcp_server"] = [
         _default(V6_DHCP_EDGE, ON_EDGE)
