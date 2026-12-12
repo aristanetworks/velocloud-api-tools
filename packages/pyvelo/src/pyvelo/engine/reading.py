@@ -204,6 +204,7 @@ from pyvelo.engine.secrets import (
 from pyvelo.engine.segment_ids import segment_of
 from pyvelo.engine.stated import places_at
 from pyvelo.engine.templates import (
+    dropped_of,
     family_changed,
     held_at,
     held_family,
@@ -923,6 +924,7 @@ class Reader:
     inherit_forms: set[Path] = field(default_factory=set[Path])
     own_items: set[Path] = field(default_factory=set[Path])
     templates: dict[Path, Json] = field(default_factory=dict[Path, Json])
+    dropped: set[Path] = field(default_factory=set[Path])
     pins: list[Path] = field(default_factory=list[Path])
     pinning: int = 0
     notes: list[Note] = field(default_factory=list[Note])
@@ -1020,6 +1022,7 @@ class Reader:
         template = left_out_template(place, self.scope, unparse(fields))
         if template is not None:
             self.templates[place.path] = template
+            self.dropped.update(dropped_of(place, self.scope, unparse(fields)))
         reach = choices.reach(place, self.scope, fields, within.held)
         self.as_stored.update(reach.places, reach.fills, reach.emptied)
         if place.path.steps and Path(place.path.steps[:-1]) not in self.own_items:
@@ -2342,6 +2345,7 @@ class Reader:
             if (
                 named.wire in flags
                 or there.path in self.as_stored
+                or there.path in self.dropped
                 or layers.refused_at(there, self.scope) is not None
             ):
                 continue

@@ -213,15 +213,36 @@ def template_of(place: Place, scope: Scope, value: Value) -> dict[str, Json] | N
         return None
     template = loaded(row.file)
     rule = copy_json(template.rule)
-    switched = held_at(place.node, value, template.switch)
-    if isinstance(switched, Absent):
-        switched = held_at(place.node, rule, template.switch)
-    if isinstance(switched, str):
+    switched = _switched(place, template, value)
+    if switched is not None:
         for steps in template.drops.get(switched, ()):
             _pruned(rule, steps)
         for steps, put in template.sets.get(switched, ()):
             rule = _changed(rule, steps, put)
     return rule
+
+
+def _switched(place: Place, template: Template, value: Value) -> str | None:
+    if not isinstance(place.node, Object):
+        return None
+    switched = held_at(place.node, value, template.switch)
+    if isinstance(switched, Absent):
+        switched = held_at(place.node, template.rule, template.switch)
+    return switched if isinstance(switched, str) else None
+
+
+def dropped_of(place: Place, scope: Scope, value: Value) -> tuple[Path, ...]:
+    """The places the variant *value* states leaves out of the item at *place*."""
+    row = _declared(place, scope)
+    if row is None:
+        return ()
+    template = loaded(row.file)
+    switched = _switched(place, template, value)
+    drops = () if switched is None else template.drops.get(switched, ())
+    return tuple(
+        Path((*place.path.steps, *(FieldStep(step) for step in steps)))
+        for steps in drops
+    )
 
 
 def left_out_template(
