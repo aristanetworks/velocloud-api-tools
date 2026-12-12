@@ -60,6 +60,9 @@ def ipv6_text(value: Json) -> Json:
 
 
 IPV6_TEXT = Equivalent("ipv6", ipv6_text)
+EMPTY_IS_NULL = Equivalent(
+    "empty_is_null", lambda v: None if v == "" else v, sent_as_stated=True
+)
 
 
 @dataclass(frozen=True, slots=True)

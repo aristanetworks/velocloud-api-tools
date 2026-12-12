@@ -2,6 +2,7 @@ import uuid
 from collections.abc import Iterator, Mapping, Sequence
 from typing import Any, Final
 
+import pytest
 from hub_helpers import HUB_B, ds_with_vpn
 from pyvelo.engine.configuration import Unit
 from pyvelo.engine.contracts import CallStep, CreateStep, ModuleStep, placeholder
@@ -484,13 +485,16 @@ def test_a_new_edge_is_refused_where_its_profile_holds_no_section_for_its_model(
     assert refused({"edges": {"Gone": {"_op": "delete"}}}) == []
 
 
-def test_a_complete_document_need_not_state_an_empty_record_description() -> None:
+@pytest.mark.parametrize("empty", [None, ""])
+def test_a_complete_document_need_not_state_an_empty_record_description(
+    empty: Json,
+) -> None:
     profiles = STORED["profiles"]
     assert is_list(profiles)
     stored: Json = {
         **STORED,
         "profiles": [
-            {**row, "description": None}
+            {**row, "description": empty}
             if is_dict(row) and row["name"] == "P1"
             else row
             for row in profiles
