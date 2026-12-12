@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, cast, final
 
 import pytest
+from pyvelo.client.filters.report import ReportedRows
 from pyvelo.client.schemas.metrics import EdgeDestMetricsItem, EdgeDestSeriesItem
 from pyvelo.core import ApiInterval
 from pyvelo.frames._helpers import items_to_frame
@@ -12,8 +13,6 @@ from pyvelo.frames.enums import FlowGroupBy
 from pyvelo.frames.reader import FrameReader
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
-
     from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.client.schemas.metrics import GetEdgeDestMetrics, GetEdgeDestSeries
 
@@ -69,21 +68,23 @@ def test_series_other_not_last_kept() -> None:
 class DestTestClient:
     async def get_edge_dest_metrics(
         self, _request: GetEdgeDestMetrics
-    ) -> Sequence[EdgeDestMetricsItem]:
-        return [
-            EdgeDestMetricsItem.model_validate(
-                {"name": "x.example", "destDomain": "x.example", "bytesRx": 1}
-            ),
-            EdgeDestMetricsItem.model_validate(SYNTHETIC),
-        ]
+    ) -> ReportedRows[EdgeDestMetricsItem]:
+        return ReportedRows(
+            [
+                EdgeDestMetricsItem.model_validate(
+                    {"name": "x.example", "destDomain": "x.example", "bytesRx": 1}
+                ),
+                EdgeDestMetricsItem.model_validate(SYNTHETIC),
+            ]
+        )
 
     async def get_edge_dest_series(
         self, _request: GetEdgeDestSeries
-    ) -> Sequence[EdgeDestSeriesItem]:
-        return [
+    ) -> ReportedRows[EdgeDestSeriesItem]:
+        return ReportedRows(
             EdgeDestSeriesItem.model_validate({"name": name, "series": SERIES})
             for name in ("x.example", "other")
-        ]
+        )
 
 
 @pytest.mark.anyio

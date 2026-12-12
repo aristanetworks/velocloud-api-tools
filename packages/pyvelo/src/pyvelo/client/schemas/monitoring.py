@@ -52,13 +52,13 @@ from pyvelo.client.enums.monitoring import (
     NvsTunnelTag,
     TunnelState,
 )
+from pyvelo.client.filters.identities import EDGE_LOGICAL_ID, LINK_INTERNAL_ID
 from pyvelo.client.filters.report import FilterReport
 from pyvelo.client.filters.request import FilterableRequest
 from pyvelo.client.filters.spec import (
     Date,
     EnumOf,
     FilterSpec,
-    IdOf,
     Number,
     Text,
     client,
@@ -854,19 +854,6 @@ _TEXT_OPS: Final[frozenset[Op]] = EQUALITY_OPS | frozenset[Op](
 )
 _NUMBER_OPS: Final[frozenset[Op]] = frozenset({">", ">=", "<", "<=", "between"})
 
-_EDGE_ID: Final[IdOf[EdgeIdentity]] = IdOf(
-    EdgeIdentity,
-    by=lambda edge: edge.id,
-    vco=lambda edge: str(edge.logical_id),
-    vco_field="edgeLogicalId",
-)
-_LINK_ID: Final[IdOf[LinkIdentity]] = IdOf(
-    LinkIdentity,
-    by=lambda link: link.id,
-    vco=lambda link: str(link.internal_id),
-    vco_field="linkLogicalId",
-)
-
 _IDENTITY_FIELDS: Final[tuple[FilterField, ...]] = (
     FilterField("link_name", Text, server("linkName"), ops=_TEXT_OPS),
     FilterField("edge_name", Text, server("edgeName"), ops=_TEXT_OPS),
@@ -892,8 +879,12 @@ _TRAFFIC_FIELD: Final = FilterField(
     "traffic_type", EnumOf(TrafficType, by_name=True), server("trafficType")
 )
 _ID_FIELDS: Final[tuple[FilterField, ...]] = (
-    FilterField("edge_id", _EDGE_ID, server("edgeLogicalId"), item="edge_logical_id"),
-    FilterField("link_id", _LINK_ID, server("linkLogicalId"), item="link_logical_id"),
+    FilterField(
+        "edge_id", EDGE_LOGICAL_ID, server("edgeLogicalId"), item="edge_logical_id"
+    ),
+    FilterField(
+        "link_id", LINK_INTERNAL_ID, server("linkLogicalId"), item="link_logical_id"
+    ),
 )
 _MEASURE_FIELDS: Final[tuple[FilterField, ...]] = (
     FilterField(

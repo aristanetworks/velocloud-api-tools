@@ -11,7 +11,6 @@ from typing import Annotated, Any, ClassVar
 
 from pydantic import (
     MISSING,
-    AliasChoices,
     BeforeValidator,
     ConfigDict,
     Discriminator,
@@ -55,7 +54,6 @@ from pyvelo.client.enums.metrics import (
     EnterpriseFirewallMetricsWith,
     EnterpriseFirewallUrlCategoryViewBy,
     EnterpriseFirewallUrlReputationViewBy,
-    FilterFieldOperator,
     FirewallIdpsMetric,
     FirewallIdpsSeriesViewBy,
     FirewallIdpsViewBy,
@@ -65,10 +63,7 @@ from pyvelo.client.enums.metrics import (
     FirewallUrlCategoryViewBy,
     FirewallUrlReputationMetric,
     FirewallUrlReputationViewBy,
-    FlowFilterField,
-    FlowVisibilityFilterField,
     FlowVisibilityMetric,
-    FlowVisibilitySortMetric,
     GatewayStatusMetric,
     LinkMetric,
     NetworkInterfaceMetric,
@@ -80,7 +75,21 @@ from pyvelo.client.enums.metrics import (
     SegmentMetric,
     StatusMetric,
 )
+from pyvelo.client.filters.request import FilterableRequest
+from pyvelo.client.filters.spec import FilterSpec
 from pyvelo.client.models.configuration.common import AddressType
+from pyvelo.client.schemas.flow_filter_spec import (
+    EDGE_FLOW_WIRE,
+    ENTERPRISE_FLOW_WIRE,
+    EdgeFlowMetricsFilter,
+    EnterpriseFlowMetricsFilter,
+    FlowVisibilityFilter,
+    FlowVisibilityFilters,
+    FlowVisibilitySortSpec,
+    flow_selector,
+    ranked_flow_spec,
+    visibility_spec,
+)
 from pyvelo.client.schemas.monitoring import (
     GetEnterpriseEdgeLinkStatus,
     GetEnterpriseEdgeLinkStatusResultItem,
@@ -167,13 +176,10 @@ class SdwanEdgePeerPathSeriesItem(SdwanEdgePeerPathPair):
 # Enterprise Flow Metrics types and models
 
 
-class EnterpriseFlowMetricsFilter(VcoModel):
-    field: FlowFilterField = Field(description="Metric field name to filter on")
-    op: FilterFieldOperator = Field(description="Filter operator")
-    value: Any | MISSING = MISSING
-
-
-class GetEnterpriseFlowMetrics(VcoModel):
+class GetEnterpriseFlowMetrics(FilterableRequest):
+    filterable: ClassVar[FilterSpec[list[EnterpriseFlowMetricsFilter]]] = (
+        ranked_flow_spec(ENTERPRISE_FLOW_WIRE, DestMetric)
+    )
     enterprise_id: int | MISSING = MISSING
     interval: ApiInterval
     view_by: BasicMetricViewBy
@@ -256,7 +262,12 @@ class EnterpriseFlowMetricsItem(VcoModel):
 # ---------------------------------------------------------------------------
 
 
-class GetEdgeAppMetrics(VcoModel):
+class GetEdgeAppMetrics(FilterableRequest):
+    filterable: ClassVar[FilterSpec[list[EdgeFlowMetricsFilter]]] = ranked_flow_spec(
+        EDGE_FLOW_WIRE,
+        AppMetric,
+        selector=flow_selector("app_id", "applications", numeric=True, stringify=True),
+    )
     enterprise_id: int | MISSING = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
@@ -267,7 +278,7 @@ class GetEdgeAppMetrics(VcoModel):
     sort: AppMetric | MISSING = MISSING
     metrics: list[AppMetric] | MISSING = MISSING
     applications: list[str] | MISSING = MISSING
-    filters: list[EnterpriseFlowMetricsFilter] | MISSING = MISSING
+    filters: list[EdgeFlowMetricsFilter] | MISSING = MISSING
 
 
 class EdgeAppMetricsItem(VcoModel):
@@ -301,7 +312,10 @@ class EdgeDeviceMetricsFilter(VcoModel):
     rules: list[EdgeDeviceMetricsFilterRule] = Field(description="List of filter rules")
 
 
-class GetEdgeDeviceMetrics(VcoModel):
+class GetEdgeDeviceMetrics(FilterableRequest):
+    filterable: ClassVar[FilterSpec[list[EdgeFlowMetricsFilter]]] = ranked_flow_spec(
+        EDGE_FLOW_WIRE, DeviceMetric, selector=flow_selector("device", "devices")
+    )
     enterprise_id: int | MISSING = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
@@ -313,7 +327,7 @@ class GetEdgeDeviceMetrics(VcoModel):
     sort: DeviceMetric | MISSING = MISSING
     metrics: list[DeviceMetric] | MISSING = MISSING
     devices: list[str] | MISSING = MISSING
-    filters: list[EnterpriseFlowMetricsFilter] | MISSING = MISSING
+    filters: list[EdgeFlowMetricsFilter] | MISSING = MISSING
 
 
 def _utc_if_naive(value: object) -> object:
@@ -543,63 +557,6 @@ class EdgeLinkMetricsItem(VcoModel):
 # ---------------------------------------------------------------------------
 
 
-class FlowVisibilityFilter(VcoModel):
-    """One ``api_filters`` condition for ``metrics/getEdgeFlowVisibilityMetrics``."""
-
-    field: FlowVisibilityFilterField = Field(description="Flow attribute to filter on")
-    operator: FilterFieldOperator = Field(
-        validation_alias=AliasChoices("operator", "op"),
-        description="Filter operator, e.g. is, isNot, contains, startsWith",
-    )
-    value: str | int | list[str | int] | MISSING = MISSING
-
-
-class FlowVisibilityFilters(VcoModel):
-    conditions: Annotated[list[FlowVisibilityFilter], Alias("and")] = Field(
-        description=(
-            "Array of filter conditions; each specifies field, operator and value"
-        )
-    )
-
-
-class FlowVisibilitySortSpec(VcoModel):
-    attribute: FlowVisibilitySortMetric = Field(description="Metric field to sort by")
-    type_: Annotated[SortDirection, Alias("type")] = Field(
-        description="Sort direction: ASC or DESC"
-    )
-
-
-class GetEdgeFlowVisibilityMetrics(PaginatedVcoModel):
-    max_page_size: ClassVar[int] = 60_000
-    enterprise_id: int | MISSING = MISSING
-    edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
-        description="VCO Edge ID"
-    )
-    interval: ApiInterval
-    limit: int | MISSING = MISSING
-    sort: FlowVisibilityMetric | MISSING = Field(
-        default=MISSING,
-        description=(
-            "Metric to sort results by (e.g. totalBytes); use sortOrder for direction"
-        ),
-    )
-    sort_order: SortDirection | MISSING = Field(
-        default=MISSING,
-        description="Sort direction for the 'sort' metric: ASC or DESC",
-    )
-    metrics: list[FlowVisibilityMetric] | MISSING = MISSING
-    quick_search: str | MISSING = MISSING
-    filters: FlowVisibilityFilters | MISSING = MISSING
-    sort_by: list[FlowVisibilitySortSpec] | MISSING = Field(
-        default=MISSING,
-        description=(
-            "Sort by a display column (application, sourceIp, etc.)."
-            " To sort by a metric like totalBytes, use 'sort' and 'sortOrder' instead."
-            ' Example: [{"attribute": "application", "type": "DESC"}]'
-        ),
-    )
-
-
 class FlowVisibilityItem(VcoModel):
     """One flow row from ``metrics/getEdgeFlowVisibilityMetrics``.
 
@@ -642,6 +599,25 @@ class FlowVisibilityItem(VcoModel):
 
     def is_summary_row(self) -> bool:
         return self.name == "other" and self.count not in (MISSING, None)
+
+
+class GetEdgeFlowVisibilityMetrics(PaginatedVcoModel, FilterableRequest):
+    max_page_size: ClassVar[int] = 60_000
+    enterprise_id: int | MISSING = MISSING
+    edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
+        description="VCO Edge ID"
+    )
+    interval: ApiInterval
+    limit: int | MISSING = MISSING
+    sort: FlowVisibilityMetric | MISSING = MISSING
+    sort_order: SortDirection | MISSING = MISSING
+    metrics: list[FlowVisibilityMetric] | MISSING = MISSING
+    quick_search: str | MISSING = MISSING
+    filters: FlowVisibilityFilters | MISSING = MISSING
+    sort_by: list[FlowVisibilitySortSpec] | MISSING = MISSING
+    filterable: ClassVar[FilterSpec[FlowVisibilityFilters]] = visibility_spec(
+        FlowVisibilityItem
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -795,7 +771,12 @@ class EdgeStatusSeriesResult(VcoModel):
 # ---------------------------------------------------------------------------
 
 
-class GetEdgeAppSeries(VcoModel):
+class GetEdgeAppSeries(FilterableRequest):
+    filterable: ClassVar[FilterSpec[list[EdgeFlowMetricsFilter]]] = ranked_flow_spec(
+        EDGE_FLOW_WIRE,
+        AppMetric,
+        selector=flow_selector("app_id", "applications", numeric=True),
+    )
     enterprise_id: int | MISSING = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
@@ -807,7 +788,7 @@ class GetEdgeAppSeries(VcoModel):
     applications: list[int] | MISSING = MISSING
     max_samples: int | MISSING = MISSING
     resolve_application_names: bool | MISSING = MISSING
-    filters: list[EnterpriseFlowMetricsFilter] | MISSING = MISSING
+    filters: list[EdgeFlowMetricsFilter] | MISSING = MISSING
 
 
 class AppTimeSeries(VcoModel):
@@ -836,7 +817,12 @@ class EdgeAppSeriesItem(VcoModel):
 # ---------------------------------------------------------------------------
 
 
-class GetEdgeCategoryMetrics(VcoModel):
+class GetEdgeCategoryMetrics(FilterableRequest):
+    filterable: ClassVar[FilterSpec[list[EdgeFlowMetricsFilter]]] = ranked_flow_spec(
+        EDGE_FLOW_WIRE,
+        CategoryMetric,
+        selector=flow_selector("app_category_id", "categories", numeric=True),
+    )
     enterprise_id: int | MISSING = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
@@ -847,7 +833,7 @@ class GetEdgeCategoryMetrics(VcoModel):
     metrics: list[CategoryMetric] | MISSING = MISSING
     categories: list[int] | MISSING = MISSING
     resolve_category_names: bool | MISSING = MISSING
-    filters: list[EnterpriseFlowMetricsFilter] | MISSING = MISSING
+    filters: list[EdgeFlowMetricsFilter] | MISSING = MISSING
 
 
 class EdgeCategoryMetricsItem(VcoModel):
@@ -869,7 +855,12 @@ class EdgeCategoryMetricsItem(VcoModel):
 # ---------------------------------------------------------------------------
 
 
-class GetEdgeDestMetrics(VcoModel):
+class GetEdgeDestMetrics(FilterableRequest):
+    filterable: ClassVar[FilterSpec[list[EdgeFlowMetricsFilter]]] = ranked_flow_spec(
+        EDGE_FLOW_WIRE,
+        DestMetric,
+        selector=flow_selector("destination", "destinations"),
+    )
     enterprise_id: int | MISSING = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
@@ -880,7 +871,7 @@ class GetEdgeDestMetrics(VcoModel):
     metrics: list[DestMetric] | MISSING = MISSING
     destinations: list[str] | MISSING = MISSING
     attribute: DestAttribute | MISSING = MISSING
-    filters: list[EnterpriseFlowMetricsFilter] | MISSING = MISSING
+    filters: list[EdgeFlowMetricsFilter] | MISSING = MISSING
 
 
 class EdgeDestMetricsItem(VcoModel):
@@ -904,7 +895,12 @@ class EdgeDestMetricsItem(VcoModel):
 # ---------------------------------------------------------------------------
 
 
-class GetEdgeSegmentMetrics(VcoModel):
+class GetEdgeSegmentMetrics(FilterableRequest):
+    filterable: ClassVar[FilterSpec[list[EdgeFlowMetricsFilter]]] = ranked_flow_spec(
+        EDGE_FLOW_WIRE,
+        SegmentMetric,
+        selector=flow_selector("segment_id", "segments", numeric=True),
+    )
     enterprise_id: int | MISSING = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
@@ -914,7 +910,7 @@ class GetEdgeSegmentMetrics(VcoModel):
     sort: SegmentMetric | MISSING = MISSING
     metrics: list[SegmentMetric] | MISSING = MISSING
     segments: list[int] | MISSING = MISSING
-    filters: list[EnterpriseFlowMetricsFilter] | MISSING = MISSING
+    filters: list[EdgeFlowMetricsFilter] | MISSING = MISSING
 
 
 class EdgeSegmentMetricsItem(VcoModel):
@@ -1085,14 +1081,17 @@ class EdgeNetworkInterfaceSeriesItem(VcoModel):
 # ---------------------------------------------------------------------------
 
 
-class GetEdgeAppLinkMetrics(VcoModel):
+class GetEdgeAppLinkMetrics(FilterableRequest):
+    filterable: ClassVar[FilterSpec[list[EdgeFlowMetricsFilter]]] = ranked_flow_spec(
+        EDGE_FLOW_WIRE
+    )
     id_: Annotated[int, Alias("id"), Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
     )
     enterprise_id: int | MISSING = MISSING
     interval: ApiInterval
     metrics: list[AppLinkMetric] | MISSING = MISSING
-    filters: list[EnterpriseFlowMetricsFilter] | MISSING = MISSING
+    filters: list[EdgeFlowMetricsFilter] | MISSING = MISSING
 
 
 class EdgeAppLinkMetricsItem(VcoModel):
@@ -1120,7 +1119,10 @@ class EdgeAppLinkMetricsItem(VcoModel):
 # ---------------------------------------------------------------------------
 
 
-class GetEdgeAppLinkSeries(VcoModel):
+class GetEdgeAppLinkSeries(FilterableRequest):
+    filterable: ClassVar[FilterSpec[list[EdgeFlowMetricsFilter]]] = ranked_flow_spec(
+        EDGE_FLOW_WIRE, selector=flow_selector("link_id", "links", numeric=True)
+    )
     id_: Annotated[int, Alias("id"), Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
     )
@@ -1128,7 +1130,7 @@ class GetEdgeAppLinkSeries(VcoModel):
     interval: ApiInterval
     metrics: list[AppLinkMetric] | MISSING = MISSING
     links: list[int] | MISSING = MISSING
-    filters: list[EnterpriseFlowMetricsFilter] | MISSING = MISSING
+    filters: list[EdgeFlowMetricsFilter] | MISSING = MISSING
 
 
 class EdgeAppLinkSeriesItem(VcoModel):
@@ -1148,7 +1150,12 @@ class EdgeAppLinkSeriesItem(VcoModel):
 # ---------------------------------------------------------------------------
 
 
-class GetEdgeCategorySeries(VcoModel):
+class GetEdgeCategorySeries(FilterableRequest):
+    filterable: ClassVar[FilterSpec[list[EdgeFlowMetricsFilter]]] = ranked_flow_spec(
+        EDGE_FLOW_WIRE,
+        CategoryMetric,
+        selector=flow_selector("app_category_id", "categories", numeric=True),
+    )
     enterprise_id: int | MISSING = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
@@ -1160,7 +1167,7 @@ class GetEdgeCategorySeries(VcoModel):
     categories: list[int] | MISSING = MISSING
     resolve_category_names: bool | MISSING = MISSING
     max_samples: int | MISSING = MISSING
-    filters: list[EnterpriseFlowMetricsFilter] | MISSING = MISSING
+    filters: list[EdgeFlowMetricsFilter] | MISSING = MISSING
 
 
 class EdgeCategorySeriesItem(VcoModel):
@@ -1174,7 +1181,12 @@ class EdgeCategorySeriesItem(VcoModel):
 # ---------------------------------------------------------------------------
 
 
-class GetEdgeDestSeries(VcoModel):
+class GetEdgeDestSeries(FilterableRequest):
+    filterable: ClassVar[FilterSpec[list[EdgeFlowMetricsFilter]]] = ranked_flow_spec(
+        EDGE_FLOW_WIRE,
+        DestMetric,
+        selector=flow_selector("destination", "destinations"),
+    )
     enterprise_id: int | MISSING = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
@@ -1185,7 +1197,7 @@ class GetEdgeDestSeries(VcoModel):
     destinations: list[str] | MISSING = MISSING
     attribute: DestAttribute | MISSING = MISSING
     max_samples: int | MISSING = MISSING
-    filters: list[EnterpriseFlowMetricsFilter] | MISSING = MISSING
+    filters: list[EdgeFlowMetricsFilter] | MISSING = MISSING
 
 
 class EdgeDestSeriesItem(VcoModel):
@@ -1201,7 +1213,10 @@ class EdgeDestSeriesItem(VcoModel):
 # ---------------------------------------------------------------------------
 
 
-class GetEdgeDeviceSeries(VcoModel):
+class GetEdgeDeviceSeries(FilterableRequest):
+    filterable: ClassVar[FilterSpec[list[EdgeFlowMetricsFilter]]] = ranked_flow_spec(
+        EDGE_FLOW_WIRE, DeviceMetric, selector=flow_selector("device", "devices")
+    )
     enterprise_id: int | MISSING = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
@@ -1212,7 +1227,7 @@ class GetEdgeDeviceSeries(VcoModel):
     metrics: list[DeviceMetric] | MISSING = MISSING
     devices: list[str] | MISSING = MISSING
     max_samples: int | MISSING = MISSING
-    filters: list[EnterpriseFlowMetricsFilter] | MISSING = MISSING
+    filters: list[EdgeFlowMetricsFilter] | MISSING = MISSING
 
 
 class EdgeDeviceSeriesItem(VcoModel):
@@ -1227,7 +1242,12 @@ class EdgeDeviceSeriesItem(VcoModel):
 # ---------------------------------------------------------------------------
 
 
-class GetEdgeSegmentSeries(VcoModel):
+class GetEdgeSegmentSeries(FilterableRequest):
+    filterable: ClassVar[FilterSpec[list[EdgeFlowMetricsFilter]]] = ranked_flow_spec(
+        EDGE_FLOW_WIRE,
+        SegmentMetric,
+        selector=flow_selector("segment_id", "segments", numeric=True),
+    )
     enterprise_id: int | MISSING = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
@@ -1238,7 +1258,7 @@ class GetEdgeSegmentSeries(VcoModel):
     metrics: list[SegmentMetric] | MISSING = MISSING
     segments: list[int] | MISSING = MISSING
     max_samples: int | MISSING = MISSING
-    filters: list[EnterpriseFlowMetricsFilter] | MISSING = MISSING
+    filters: list[EdgeFlowMetricsFilter] | MISSING = MISSING
 
 
 class EdgeSegmentSeriesItem(VcoModel):

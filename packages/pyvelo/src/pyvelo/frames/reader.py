@@ -40,7 +40,6 @@ from pyvelo.client.schemas.event import GetEnterpriseEvents
 from pyvelo.client.schemas.link_quality import GetLinkQualityEvents
 from pyvelo.client.schemas.metrics import (
     EdgeLinkMetricsItem,
-    EnterpriseFlowMetricsFilter,
     GetEdgeLinkMetrics,
     GetEdgeLinkSeries,
     GetEdgeNetworkInterfaceMetrics,
@@ -80,6 +79,7 @@ from pyvelo.frames._flow import (
     ENTERPRISE_NAMES,
     FLOW_NAMES,
     FlowContext,
+    FlowQuery,
     edge_flow_series_frame,
     edge_flow_totals_frame,
     enterprise_flow_frame,
@@ -171,7 +171,7 @@ def _insights_interval(interval: ApiInterval) -> LinkInsightsInterval:
     return LinkInsightsInterval(start=interval.start, end=interval.end)
 
 
-def _takes_ids(filters: Filter | None, spec: FilterSpec[ApiFilterTree]) -> bool:
+def _takes_ids[W](filters: Filter | None, spec: FilterSpec[W]) -> bool:
     """Whether *filters* names an ID field; refuses an undeclared field first."""
     if filters is None:
         return False
@@ -263,6 +263,11 @@ class FrameReader:
             vantage=Vantage(entity="edge", id=edge_id),
         )
 
+    async def _flow_ids(
+        self, filters: Filter, spec: FilterSpec[Any]
+    ) -> ResolverRegistry | None:
+        return await self._ids() if _takes_ids(filters, spec) else None
+
     async def get_edge_flow_metrics(  # noqa: PLR0913 (one argument per VCO request field)
         self,
         edge_id: int,
@@ -270,19 +275,16 @@ class FrameReader:
         group_by: FlowGroupBy,
         *,
         limit: int | None = None,
-        sort: FlowMetric | None = None,
+        sort: Sort | None = None,
         metrics: list[FlowMetric] | None = None,
-        filter_values: list[str | int] | None = None,
-        filters: list[EnterpriseFlowMetricsFilter] | None = None,
+        filters: Filter | None = None,
     ) -> Frame:
         """An edge's flow totals over *interval*, one row per group of *group_by*.
 
         *interval* without an end runs to now; it is widened to whole 5 minutes.
-        *filter_values* narrows the groups to those named: applications, devices,
-        categories, destinations or segments, by the grouping. The VCO's last "other"
-        entry, which totals the groups past *limit*, goes to ``meta.others``. The
-        measures are *metrics*, else every flow metric. With APP_LINK a row is a link,
-        and the VCO takes no *limit*, *sort* or *filter_values*; they are refused.
+        *filters* narrows the flow rows before aggregation. The VCO's last
+        "other" entry goes to ``meta.others``. APP_LINK groups by link and
+        refuses *limit* and *sort*.
         """
         ctx = self._flow_context(
             "get_edge_flow_metrics",
@@ -292,7 +294,6 @@ class FrameReader:
             limit=limit,
             sort=sort,
             metrics=metrics,
-            filter_values=filter_values,
             filters=filters,
         )
         items = await read_edge_flow_metrics(
@@ -300,13 +301,12 @@ class FrameReader:
             edge_id,
             ctx.interval,
             group_by,
+            query=FlowQuery(filters, sort, self._flow_ids),
             enterprise_id=self._enterprise_id,
             limit=limit,
-            sort=sort,
             metrics=metrics,
-            filter_values=filter_values,
-            filters=filters,
         )
+        ctx = dataclasses.replace(ctx, filters=_applied_filter(items.filter_report))
         names = await self._names(**FLOW_NAMES.get(group_by, {}))
         return edge_flow_totals_frame(items, group_by, metrics, ctx=ctx, names=names)
 
@@ -318,17 +318,15 @@ class FrameReader:
         *,
         max_samples: int | None = None,
         limit: int | None = None,
-        sort: FlowMetric | None = None,
+        sort: Sort | None = None,
         metrics: list[FlowMetric] | None = None,
-        filter_values: list[str | int] | None = None,
-        filters: list[EnterpriseFlowMetricsFilter] | None = None,
+        filters: Filter | None = None,
     ) -> Frame:
         """An edge's flow series, one row per group of *group_by* and sample.
 
         *interval* without an end runs to now; it is widened to whole 5 minutes.
         There are at most *max_samples* (default 1024) samples, each a whole number
-        of 5-minute rollups; the start may move earlier to fit. *filter_values*
-        narrows the groups as in ``get_edge_flow_metrics``. The VCO ignores *limit*
+        of 5-minute rollups; the start may move earlier to fit. The VCO ignores *limit*
         for applications, devices and destinations, *metrics* for destinations, and
         *limit*, *sort* and *max_samples* for APP_LINK; those are refused. The VCO's
         last "other" entry is dropped.
@@ -342,7 +340,6 @@ class FrameReader:
             limit=limit,
             sort=sort,
             metrics=metrics,
-            filter_values=filter_values,
             filters=filters,
         )
         items, sent, steps = await read_edge_flow_series(
@@ -350,15 +347,15 @@ class FrameReader:
             edge_id,
             ctx.interval,
             group_by,
+            query=FlowQuery(filters, sort, self._flow_ids),
             enterprise_id=self._enterprise_id,
             max_samples=max_samples,
             limit=limit,
-            sort=sort,
             metrics=metrics,
-            filter_values=filter_values,
-            filters=filters,
         )
-        ctx = dataclasses.replace(ctx, interval=sent)
+        ctx = dataclasses.replace(
+            ctx, interval=sent, filters=_applied_filter(items.filter_report)
+        )
         names = await self._names(**FLOW_NAMES.get(group_by, {}))
         return edge_flow_series_frame(
             items, group_by, metrics, ctx=ctx, names=names, expected_steps=steps
@@ -373,9 +370,9 @@ class FrameReader:
         interval: ApiInterval,
         view_by: BasicMetricViewBy,
         *,
-        filters: list[EnterpriseFlowMetricsFilter] | None = None,
+        filters: Filter | None = None,
         limit: int | None = None,
-        sort: DestMetric | None = None,
+        sort: Sort | None = None,
         metrics: list[DestMetric] | None = None,
         exclude_edge_hubs: bool | None = None,
     ) -> Frame:
@@ -409,13 +406,13 @@ class FrameReader:
             self._client,
             aligned,
             view_by,
+            query=FlowQuery(filters, sort, self._flow_ids),
             enterprise_id=self._enterprise_id,
-            filters=filters,
             limit=limit,
-            sort=sort,
             metrics=metrics,
             exclude_edge_hubs=exclude_edge_hubs,
         )
+        ctx = dataclasses.replace(ctx, filters=_applied_filter(items.filter_report))
         names = await self._names(**ENTERPRISE_NAMES.get(view_by, {}))
         return enterprise_flow_frame(items, view_by, metrics, ctx=ctx, names=names)
 

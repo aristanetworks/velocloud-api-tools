@@ -22,6 +22,7 @@ class BasicMetricViewBy(StrEnum):
 
 
 class FlowFilterField(StrEnum):
+    DEVICE = "device"
     DEST_FQDN = "destFQDN"
     DEST_DOMAIN = "destDomain"
     SOURCE_IP = "sourceIp"

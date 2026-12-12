@@ -56,7 +56,8 @@ try:
     )
     from pyvelo.client.schemas.metrics import LinkPair
     from pyvelo.core import ApiInterval
-    from pyvelo.frames import FlowGroupBy, FlowMetric, FrameReader
+    from pyvelo.core.filters import S
+    from pyvelo.frames import FlowGroupBy, FrameReader
     from pyvelo.frames.enums import EnterpriseFirewallType, FirewallType
     from pyvelo.frames.frame import Frame
 except ModuleNotFoundError:
@@ -335,7 +336,7 @@ async def run_all_queries(
                     interval,
                     gb,
                     limit=None if gb is FlowGroupBy.APP_LINK else 5,
-                    sort=None if gb is FlowGroupBy.APP_LINK else FlowMetric.TOTAL_BYTES,
+                    sort=None if gb is FlowGroupBy.APP_LINK else [S.total_bytes.desc()],
                 ),
             )
             for gb in FlowGroupBy
@@ -351,7 +352,7 @@ async def run_all_queries(
                     edge_id,
                     interval,
                     gb,
-                    sort=None if gb is FlowGroupBy.APP_LINK else FlowMetric.TOTAL_BYTES,
+                    sort=None if gb is FlowGroupBy.APP_LINK else [S.total_bytes.desc()],
                 ),
             )
             for gb in FlowGroupBy

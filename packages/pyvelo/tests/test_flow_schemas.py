@@ -36,14 +36,18 @@ def _method_results() -> dict[str, tuple[str, type[BaseModel]]]:
         assert source is not None
         tree = ast.parse(Path(source).read_text())
         for call in ast.walk(tree):
-            if not isinstance(call, ast.Call) or not isinstance(
-                call.func, ast.Attribute
-            ):
+            if not isinstance(call, ast.Call):
                 continue
-            kind = _LIST_CALLS.get(call.func.attr, call.func.attr)
-            if not call.func.attr.startswith(("portal", "paged")) or len(call.args) < 3:
+            match call.func:
+                case ast.Attribute(attr=name) if name.startswith(("portal", "paged")):
+                    kind, args = _LIST_CALLS.get(name, name), call.args
+                case ast.Name(id="_ranked_flow_rows"):
+                    kind, args = "list", call.args[1:]
+                case _:
+                    continue
+            if len(args) < 3:
                 continue
-            method, model = call.args[0], call.args[2]
+            method, model = args[0], args[2]
             if not (isinstance(method, ast.Constant) and isinstance(model, ast.Name)):
                 continue
             result_type = getattr(module, model.id, None)

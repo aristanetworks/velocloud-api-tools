@@ -58,7 +58,8 @@ class CheckedSortItem(SortItem):
     attribute: str
 
 
-def _has_like_wildcard(condition: Condition) -> bool:
+def has_like_wildcard(condition: Condition) -> bool:
+    """Whether the VCO would read a text match as a LIKE pattern."""
     return (
         condition.op in PATTERN_OPS
         and isinstance(condition.value, str)
@@ -165,7 +166,7 @@ class TreeWire:
                 continue
             if condition.value is None:
                 return _no_value(condition.field)
-            if self.like_wildcards and _has_like_wildcard(condition):
+            if self.like_wildcards and has_like_wildcard(condition):
                 return _like_refusal(condition)
             if _has_bool(condition.value):
                 return (

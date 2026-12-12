@@ -6,9 +6,9 @@ import polars as pl
 import pytest
 from pyvelo.client.schemas.metrics import (
     EdgeSegmentMetricsItem,
-    EnterpriseFlowMetricsFilter,
 )
 from pyvelo.core import ApiInterval
+from pyvelo.core.filters import F
 from pyvelo.frames import _time as time_module
 from pyvelo.frames._flow import FlowContext, edge_flow_totals_frame, measure_columns
 from pyvelo.frames._names import Names
@@ -206,9 +206,16 @@ async def test_app_link_filters_kept_in_source(
     frame, replay = await _frame(
         mock_vco_client,
         "e1_m_applink_app",
-        filters=[EnterpriseFlowMetricsFilter.model_validate(f) for f in filters],
+        filters=F.app_id == 4094,
     )
-    assert _meta(frame).source.params["filters"] == filters
+    assert _meta(frame).source.params["filters"] == {
+        "field": "app_id",
+        "op": "==",
+        "value": 4094,
+    }
+    applied = _meta(frame).filters
+    assert applied is not None
+    assert applied.sent == [F.app_id == 4094]
     assert _sent(replay, "metrics/getEdgeAppLinkMetrics")["filters"] == filters
 
 
