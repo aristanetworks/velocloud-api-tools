@@ -8,6 +8,8 @@ from pydantic import MISSING, Field
 from pyvelo.client.models.configuration import DeviceSettingsData, WanData
 from pyvelo.client.models.configuration.device_settings.routed_interface import (
     RoutedInterfaceDhcpServer,
+    RoutedInterfaceGe,
+    RoutedSubInterface,
 )
 from pyvelo.core import (
     Alias,
@@ -342,3 +344,24 @@ def test_a_declared_layer_flag_is_omitted_from_a_typed_profile() -> None:
     model = Flagged(selected=False)
     assert model.for_profile().model_dump() == {}
     assert model.for_edge().model_dump() == {"isSelected": False}
+
+
+@pytest.mark.parametrize(
+    ("cls", "key"),
+    [
+        (RoutedInterfaceGe, {"name": "GE3"}),
+        (
+            RoutedSubInterface,
+            {"subinterfaceId": 10, "subinterfaceType": "SUB_INTERFACE"},
+        ),
+    ],
+)
+@pytest.mark.parametrize("level", [ConfigContext.PROFILE, ConfigContext.EDGE])
+def test_a_typed_interface_keeps_its_description_on_either_layer(
+    cls: type[VcoModel], key: JsonObject, level: ConfigContext
+) -> None:
+    held = cls.model_validate({**key, "description": "uplink"})
+    dumped = held.model_dump(
+        include={"description"}, by_alias=True, context={"config_level": level}
+    )
+    assert dumped == {"description": "uplink"}

@@ -6,6 +6,7 @@ from types import MappingProxyType
 from typing import cast
 
 from pyvelo.engine.annotations import (
+    AbsentWhen,
     Dead,
     Default,
     DerivedFrom,
@@ -495,9 +496,10 @@ def is_normal_default(place: Place, normal: Json, scope: Scope) -> bool:
         if declaration is not None and declaration.drop_without is not None:
             return True
     default = normal_default(place, scope)
-    return not isinstance(default, Absent) and same_json(
-        _held_at(place, normal, scope), default
-    )
+    if isinstance(default, Absent):
+        absent = None if place.field is None else place.field.annotation(AbsentWhen)
+        return absent is not None and any(same_json(normal, v) for v in absent.values)
+    return same_json(_held_at(place, normal, scope), default)
 
 
 def _strip_children(place: Place, value: Json, scope: Scope) -> Json:

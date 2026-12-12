@@ -345,9 +345,13 @@ def _reads_the_same(
                 holds_default(child, stored, scope)
             )
         return found.kind != "absent" and field.node is chosen.node and shown == {}
-    if found.kind != "value" or isinstance(stored, Absent):
+    if isinstance(stored, Absent) or found.kind not in {"value", "absent"}:
         return False
-    return _same_scalar(child, stored, found.value, scope)
+    return (
+        holds_default(child, stored, scope)
+        if found.kind == "absent"
+        else _same_scalar(child, stored, found.value, scope)
+    )
 
 
 def _left_out_reads_back(
