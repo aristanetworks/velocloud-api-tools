@@ -38,7 +38,7 @@ class _Row(VcoModel):
     modified: Annotated[str | MISSING, ServerOwned()] = MISSING
     enterprise: Annotated[int | MISSING, Alias("enterpriseId"), ServerOwned()] = MISSING
     name: str
-    description: str | None | MISSING = MISSING
+    description: Annotated[str | None | MISSING, rules.Default(None)] = MISSING
 
 
 class DnsServiceRow(_Row):
@@ -187,7 +187,7 @@ class _Record(VcoModel):
     id_: Annotated[int | MISSING, Alias("id"), ServerOwned()] = MISSING
     logical_id: Annotated[str | MISSING, ServerOwned()] = MISSING
     name: str
-    description: str | None | MISSING = MISSING
+    description: Annotated[str | None | MISSING, rules.Default(None)] = MISSING
 
 
 class ProfileRecord(_Record):

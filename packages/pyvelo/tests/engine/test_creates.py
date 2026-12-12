@@ -482,3 +482,25 @@ def test_a_new_edge_is_refused_where_its_profile_holds_no_section_for_its_model(
     cloned: Json = {"profiles": {"New": {}}, "edges": {"E": _edge("New")}}
     assert refused(cloned) == []
     assert refused({"edges": {"Gone": {"_op": "delete"}}}) == []
+
+
+def test_a_complete_document_need_not_state_an_empty_record_description() -> None:
+    profiles = STORED["profiles"]
+    assert is_list(profiles)
+    stored: Json = {
+        **STORED,
+        "profiles": [
+            {**row, "description": None}
+            if is_dict(row) and row["name"] == "P1"
+            else row
+            for row in profiles
+        ],
+    }
+    document: Json = {
+        "_form": "complete",
+        "profiles": {"P1": {}, "P2": {}, "Old": {}},
+        "edges": {"Gone": _edge("Old"), HUB_B.name: _edge("P2")},
+    }
+    found = plan_creates(stored, document, CTX)
+    assert found.findings == ()
+    assert not found.units

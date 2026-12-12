@@ -302,3 +302,59 @@ def test_c15_the_objects_export_applied_elsewhere_rebuilds_what_it_names(
             if name not in source:
                 assert after[name] == row, (kind, name)
     judged()
+
+
+_NO_DESCRIPTION: Final = stored_objects(
+    {
+        "object_groups.address": [
+            _row(
+                1,
+                "L1",
+                "Servers",
+                [
+                    {
+                        "ip": "198.51.100.0",
+                        "mask": "255.255.255.0",
+                        "rule_type": "netmask",
+                    }
+                ],
+                type="address_group",
+                description=None,
+            )
+        ]
+    }
+)
+
+
+def test_an_object_without_a_description_is_exported_without_one() -> None:
+    exported = named_objects(_NO_DESCRIPTION)
+    assert is_dict(exported)
+    groups = exported["object_groups"]
+    assert is_dict(groups)
+    address = groups["address"]
+    assert is_dict(address)
+    servers = address["Servers"]
+    assert is_dict(servers)
+    assert "description" not in servers
+
+
+def test_a_complete_document_leaving_out_an_empty_description_plans_nothing() -> None:
+    document: Json = {
+        "_form": "complete",
+        "object_groups": {
+            "address": {
+                "Servers": {
+                    "data": [
+                        {
+                            "ip": "198.51.100.0",
+                            "mask": "255.255.255.0",
+                            "rule_type": "netmask",
+                        }
+                    ]
+                }
+            }
+        },
+    }
+    plan = plan_objects(_NO_DESCRIPTION, document, CTX)
+    assert refusals(plan.findings) == ()
+    assert all(not unit.edits for unit in plan.units.values())
