@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, cast, final
 
 import pytest
-from pyvelo.client.filters.report import ReportedList
+from pyvelo.client.filters.report import Reported
 from pyvelo.core import ApiInterval
 from pyvelo.core.filters import F, S
 from pyvelo.frames import _time
@@ -50,21 +50,21 @@ class FlowStub:
 
     async def get_edge_category_series(
         self, request: object, **_: object
-    ) -> ReportedList[object]:
+    ) -> Reported[list[object]]:
         self.requests.append(request)
-        return ReportedList()
+        return Reported([], None)
 
     async def get_edge_dest_series(
         self, request: object, **_: object
-    ) -> ReportedList[object]:
+    ) -> Reported[list[object]]:
         self.requests.append(request)
-        return ReportedList()
+        return Reported([], None)
 
     async def get_edge_app_link_series(
         self, request: object, **_: object
-    ) -> ReportedList[object]:
+    ) -> Reported[list[object]]:
         self.requests.append(request)
-        return ReportedList()
+        return Reported([], None)
 
 
 @pytest.mark.anyio

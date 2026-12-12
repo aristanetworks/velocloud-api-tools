@@ -293,7 +293,7 @@ class FrameReader:
             metrics=metrics,
             filters=filters,
         )
-        items = await read_edge_flow_metrics(
+        read = await read_edge_flow_metrics(
             self._client,
             edge_id,
             ctx.interval,
@@ -304,9 +304,11 @@ class FrameReader:
             metrics=metrics,
             filters=filters,
         )
-        ctx = dataclasses.replace(ctx, filters=_applied_filter(items.filter_report))
+        ctx = dataclasses.replace(ctx, filters=_applied_filter(read.filter_report))
         names = await self._names(**FLOW_NAMES.get(group_by, {}))
-        return edge_flow_totals_frame(items, group_by, metrics, ctx=ctx, names=names)
+        return edge_flow_totals_frame(
+            read.result, group_by, metrics, ctx=ctx, names=names
+        )
 
     async def get_edge_flow_series(  # noqa: PLR0913 (one argument per VCO request field)
         self,
@@ -342,7 +344,7 @@ class FrameReader:
             metrics=metrics,
             filters=filters,
         )
-        items, sent, steps = await read_edge_flow_series(
+        read, sent, steps = await read_edge_flow_series(
             self._client,
             edge_id,
             ctx.interval,
@@ -355,11 +357,11 @@ class FrameReader:
             filters=filters,
         )
         ctx = dataclasses.replace(
-            ctx, interval=sent, filters=_applied_filter(items.filter_report)
+            ctx, interval=sent, filters=_applied_filter(read.filter_report)
         )
         names = await self._names(**FLOW_NAMES.get(group_by, {}))
         return edge_flow_series_frame(
-            items, group_by, metrics, ctx=ctx, names=names, expected_steps=steps
+            read.result, group_by, metrics, ctx=ctx, names=names, expected_steps=steps
         )
 
     # -----------------------------------------------------------------------
@@ -404,7 +406,7 @@ class FrameReader:
             ),
             vantage=enterprise_vantage(view_by, self._enterprise_id),
         )
-        items = await read_enterprise_flow_metrics(
+        read = await read_enterprise_flow_metrics(
             self._client,
             aligned,
             view_by,
@@ -418,9 +420,11 @@ class FrameReader:
             metrics=metrics,
             exclude_edge_hubs=exclude_edge_hubs,
         )
-        ctx = dataclasses.replace(ctx, filters=_applied_filter(items.filter_report))
+        ctx = dataclasses.replace(ctx, filters=_applied_filter(read.filter_report))
         names = await self._names(**ENTERPRISE_NAMES.get(view_by, {}))
-        return enterprise_flow_frame(items, view_by, metrics, ctx=ctx, names=names)
+        return enterprise_flow_frame(
+            read.result, view_by, metrics, ctx=ctx, names=names
+        )
 
     # -----------------------------------------------------------------------
     # Group 3: Edge Link (keep separate)
@@ -1273,11 +1277,11 @@ class FrameReader:
         )
         spec = GetLinkInsightsOverview.filterable
         ctx, lookup = await self._insights(window, source, filters, spec, resolve=False)
-        result = await self._client.get_link_insights_overview(
+        read = await self._client.get_link_insights_overview(
             request, filters=filters, ids=lookup
         )
-        ctx = dataclasses.replace(ctx, filters=_applied_filter(result.filter_report))
-        return overview_frame(result, ctx)
+        ctx = dataclasses.replace(ctx, filters=_applied_filter(read.filter_report))
+        return overview_frame(read.result, ctx)
 
     async def get_link_degradation_summary(
         self,
@@ -1325,13 +1329,13 @@ class FrameReader:
             spec,
             resolve=view_by is not DegradationViewBy.ISP,
         )
-        result = await self._client.get_link_degradation_summary(
+        read = await self._client.get_link_degradation_summary(
             request, filters=filters, ids=lookup
         )
         chosen = {str(w) for w in with_ or ()} or {"before"}
         stages: list[Stage] = [stage for stage in STAGES if stage in chosen]
-        ctx = dataclasses.replace(ctx, filters=_applied_filter(result.filter_report))
-        return degradation_summary_frame(result, view_by, stages, ctx)
+        ctx = dataclasses.replace(ctx, filters=_applied_filter(read.filter_report))
+        return degradation_summary_frame(read.result, view_by, stages, ctx)
 
     async def get_link_flap_summary(
         self,
@@ -1371,11 +1375,11 @@ class FrameReader:
             spec,
             resolve=view_by is not DegradationViewBy.ISP,
         )
-        result = await self._client.get_link_flap_summary(
+        read = await self._client.get_link_flap_summary(
             request, filters=filters, ids=lookup
         )
-        ctx = dataclasses.replace(ctx, filters=_applied_filter(result.filter_report))
-        return flap_summary_frame(result, view_by, ctx)
+        ctx = dataclasses.replace(ctx, filters=_applied_filter(read.filter_report))
+        return flap_summary_frame(read.result, view_by, ctx)
 
     async def collect_link_degradation_details(
         self,

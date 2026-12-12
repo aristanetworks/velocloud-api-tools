@@ -12,7 +12,7 @@ from pyvelo.client.enums.metrics import (
     LinkMetric,
     StatusMetric,
 )
-from pyvelo.client.filters.report import ReportedList
+from pyvelo.client.filters.report import Reported
 from pyvelo.client.schemas.configuration import GetAllApplicationsResult
 from pyvelo.client.schemas.metrics import (
     EdgeAppMetricsItem,
@@ -97,18 +97,18 @@ class Stub:
 
     async def get_edge_app_metrics(
         self, request: object, **_: object
-    ) -> ReportedList[object]:
-        return ReportedList(self._answer(request))
+    ) -> Reported[list[object]]:
+        return Reported(list(self._answer(request)), None)
 
     async def get_edge_app_series(
         self, request: object, **_: object
-    ) -> ReportedList[object]:
-        return ReportedList(self._answer(request))
+    ) -> Reported[list[object]]:
+        return Reported(list(self._answer(request)), None)
 
     async def get_enterprise_flow_metrics(
         self, request: object, **_: object
-    ) -> ReportedList[object]:
-        return ReportedList(self._answer(request))
+    ) -> Reported[list[object]]:
+        return Reported(list(self._answer(request)), None)
 
     async def get_edge_link_metrics(self, request: object) -> Sequence[object]:
         return self._answer(request)

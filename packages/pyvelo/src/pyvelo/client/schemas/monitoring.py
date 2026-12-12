@@ -15,7 +15,6 @@ from pydantic import (
     Field,
     PlainSerializer,
     PlainValidator,
-    PrivateAttr,
     WithJsonSchema,
     field_validator,
     model_validator,
@@ -52,7 +51,6 @@ from pyvelo.client.enums.monitoring import (
     NvsTunnelTag,
     TunnelState,
 )
-from pyvelo.client.filters.report import FilterReport
 from pyvelo.client.filters.request import FilterableRequest
 from pyvelo.client.filters.spec import (
     Date,
@@ -1021,13 +1019,6 @@ class _LinkInsightsResult(VcoModel):
     sorting: dict[str, Any] | MISSING = MISSING
     quick_search: dict[str, Any] | MISSING = MISSING
     filtering: dict[str, Any] | MISSING = MISSING
-
-    _filter_report: FilterReport | None = PrivateAttr(default=None)
-
-    @property
-    def filter_report(self) -> FilterReport | None:
-        """Where the operation's filter was applied; None when none was given."""
-        return self._filter_report
 
 
 class GetLinkInsightsOverviewResult(_LinkInsightsResult):

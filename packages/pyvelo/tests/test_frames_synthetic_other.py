@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, cast, final
 
 import pytest
-from pyvelo.client.filters.report import ReportedList
+from pyvelo.client.filters.report import Reported
 from pyvelo.client.schemas.metrics import EdgeDestMetricsItem, EdgeDestSeriesItem
 from pyvelo.core import ApiInterval
 from pyvelo.frames._helpers import items_to_frame
@@ -68,22 +68,26 @@ def test_series_other_not_last_kept() -> None:
 class DestTestClient:
     async def get_edge_dest_metrics(
         self, _request: GetEdgeDestMetrics, **_: object
-    ) -> ReportedList[EdgeDestMetricsItem]:
-        return ReportedList(
+    ) -> Reported[list[EdgeDestMetricsItem]]:
+        return Reported(
             [
                 EdgeDestMetricsItem.model_validate(
                     {"name": "x.example", "destDomain": "x.example", "bytesRx": 1}
                 ),
                 EdgeDestMetricsItem.model_validate(SYNTHETIC),
-            ]
+            ],
+            None,
         )
 
     async def get_edge_dest_series(
         self, _request: GetEdgeDestSeries, **_: object
-    ) -> ReportedList[EdgeDestSeriesItem]:
-        return ReportedList(
-            EdgeDestSeriesItem.model_validate({"name": name, "series": SERIES})
-            for name in ("x.example", "other")
+    ) -> Reported[list[EdgeDestSeriesItem]]:
+        return Reported(
+            [
+                EdgeDestSeriesItem.model_validate({"name": name, "series": SERIES})
+                for name in ("x.example", "other")
+            ],
+            None,
         )
 
 

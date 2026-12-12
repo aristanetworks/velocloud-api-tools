@@ -63,7 +63,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from enum import StrEnum
 
-    from pyvelo.client.filters.report import ReportedList
+    from pyvelo.client.filters.report import Reported
     from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.core.base import IdentityLookup
     from pyvelo.core.filters import Filter, Sort
@@ -160,7 +160,7 @@ async def _totals_items(
     ranked: dict[str, Any],
     filters: Filter | None,
     sort: Sort | None,
-) -> ReportedList[Any]:
+) -> Reported[list[Any]]:
     match group_by:
         case FlowGroupBy.APP:
             return await client.get_edge_app_metrics(
@@ -204,7 +204,7 @@ async def read_edge_flow_metrics(  # noqa: PLR0913 (one argument per VCO request
     sort: Sort | None = None,
     metrics: list[FlowMetric] | None = None,
     filters: Filter | None = None,
-) -> ReportedList[Any]:
+) -> Reported[list[Any]]:
     """The VCO's flow totals items for *group_by*, with where *filters* went."""
     if group_by is FlowGroupBy.APP_LINK:
         _refuse_ignored(group_by, {"limit": limit, "sort": sort})
@@ -241,7 +241,7 @@ async def read_enterprise_flow_metrics(  # noqa: PLR0913 (one argument per VCO r
     sort: Sort | None = None,
     metrics: list[DestMetric] | None = None,
     exclude_edge_hubs: bool | None = None,
-) -> ReportedList[Any]:
+) -> Reported[list[Any]]:
     """The VCO's enterprise flow totals items, with where *filters* went."""
     request = GetEnterpriseFlowMetrics(
         interval=interval.api,
@@ -280,7 +280,7 @@ async def _series_items(
     sampled: dict[str, Any],
     filters: Filter | None,
     sort: Sort | None,
-) -> ReportedList[Any]:
+) -> Reported[list[Any]]:
     match group_by:
         case FlowGroupBy.APP:
             return await client.get_edge_app_series(
@@ -328,7 +328,7 @@ async def read_edge_flow_series(  # noqa: PLR0913 (one argument per VCO request 
     sort: Sort | None = None,
     metrics: list[FlowMetric] | None = None,
     filters: Filter | None = None,
-) -> tuple[ReportedList[Any], AlignedInterval, int]:
+) -> tuple[Reported[list[Any]], AlignedInterval, int]:
     """The VCO's flow series items, the interval sent, and 5-minute steps per sample."""
     _refuse_series_ignored(
         group_by, max_samples=max_samples, limit=limit, sort=sort, metrics=metrics

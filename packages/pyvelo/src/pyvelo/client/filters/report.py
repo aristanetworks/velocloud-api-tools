@@ -1,6 +1,6 @@
 """Where a read's filter parts and sort keys were applied."""
 
-from collections.abc import Iterable
+from dataclasses import dataclass
 from typing import NamedTuple
 
 from pyvelo.core.filters import Filter, SortKey
@@ -20,14 +20,9 @@ def report_or_none(report: FilterReport) -> FilterReport | None:
     return report if any(report) else None
 
 
-class ReportedList[T](list[T]):
-    """The rows of a read that is not paged, with where its filter and sort went."""
+@dataclass(frozen=True, slots=True)
+class Reported[T]:
+    """The whole result of a read that is not paged, and where its filter went."""
 
-    def __init__(
-        self, rows: Iterable[T] = (), report: FilterReport | None = None
-    ) -> None:
-        """Hold *rows* and the report, None when the read applied neither."""
-        super().__init__(rows)
-        self.filter_report: FilterReport | None = (
-            None if report is None else report_or_none(report)
-        )
+    result: T
+    filter_report: FilterReport | None

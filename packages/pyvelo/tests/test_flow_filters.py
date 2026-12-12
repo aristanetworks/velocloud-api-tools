@@ -338,28 +338,28 @@ async def test_ranked_operation_sends_its_plan_and_reports_it(
 ) -> None:
     sent: list[JsonObject] = []
     client = await mock_vco_client(_recorder(sent, [{"name": 5, "application": 5}]))
-    rows = await client.get_edge_app_metrics(
+    read = await client.get_edge_app_metrics(
         m.GetEdgeAppMetrics(edge_id=1, interval=INTERVAL, limit=5),
         filters=F.app_id == 5,
         sort=[S.bytes_rx.desc()],
     )
-    assert [row.application for row in rows] == [5]
+    assert [row.application for row in read.result] == [5]
     assert sent[0]["applications"] == ["5"]
     assert sent[0]["sort"] == "bytesRx"
-    assert rows.filter_report is not None
-    assert rows.filter_report.sent == (F.app_id == 5,)
+    assert read.filter_report is not None
+    assert read.filter_report.sent == (F.app_id == 5,)
 
 
 async def test_empty_ranked_result_keeps_its_report(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
     client = await mock_vco_client(_recorder([], None))
-    rows = await client.get_edge_app_series(
+    read = await client.get_edge_app_series(
         m.GetEdgeAppSeries(edge_id=1, interval=INTERVAL), filters=F.dest_port == 443
     )
-    assert list(rows) == []
-    assert rows.filter_report is not None
-    assert rows.filter_report.sort_sent == (S.total_bytes.desc(),)
+    assert read.result == []
+    assert read.filter_report is not None
+    assert read.filter_report.sort_sent == (S.total_bytes.desc(),)
 
 
 async def test_visibility_operation_pages_with_the_vcos_part_and_filters_the_rest(

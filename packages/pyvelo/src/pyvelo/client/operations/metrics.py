@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Protocol
 
 from pyvelo.client.exceptions import VcoEmptyResultError
-from pyvelo.client.filters.report import ReportedList
+from pyvelo.client.filters.report import Reported, report_or_none
 from pyvelo.client.filters.translate import split
 from pyvelo.client.operations._tagging import (
     PM_FLOW,
@@ -104,12 +104,12 @@ if TYPE_CHECKING:
 
 async def _reported[T](
     rows: Awaitable[Sequence[T]], report: FilterReport
-) -> ReportedList[T]:
+) -> Reported[list[T]]:
     try:
-        found = await rows
+        found = list(await rows)
     except VcoEmptyResultError:
-        found = ()
-    return ReportedList(found, report)
+        found = []
+    return Reported(found, report_or_none(report))
 
 
 class MetricsMixin(Protocol):
@@ -168,7 +168,7 @@ class MetricsMixin(Protocol):
         filters: Filter | None = None,
         ids: IdentityLookup | None = None,
         sort: Sort | None = None,
-    ) -> ReportedList[EnterpriseFlowMetricsItem]:
+    ) -> Reported[list[EnterpriseFlowMetricsItem]]:
         """Retrieve flow-level traffic metrics for an enterprise over a time interval.
 
         Returns per-flow traffic statistics aggregated across the enterprise's Edge
@@ -180,7 +180,7 @@ class MetricsMixin(Protocol):
         that business policies are classifying and steering traffic as expected.
 
         The VCO applies *filters* and ranks by *sort* before it keeps its top
-        rows; the result's ``filter_report`` records them.
+        rows; the ``filter_report`` beside the rows records them.
 
         Returns:
             Array of flow metric entries with traffic statistics and classification info
@@ -203,7 +203,7 @@ class MetricsMixin(Protocol):
         filters: Filter | None = None,
         ids: IdentityLookup | None = None,
         sort: Sort | None = None,
-    ) -> ReportedList[EdgeAppMetricsItem]:
+    ) -> Reported[list[EdgeAppMetricsItem]]:
         """Get flow metric aggregate data by application for an edge.
 
         Returns flow metric summaries (bytes, packets, duration) for the specified edge
@@ -211,7 +211,7 @@ class MetricsMixin(Protocol):
         Zoom). Each entry in the result corresponds to a single application.
 
         The VCO applies *filters* and ranks by *sort* before it keeps its top
-        rows; the result's ``filter_report`` records them.
+        rows; the ``filter_report`` beside the rows records them.
 
         Returns:
             Array of flow data objects, one per application, with traffic metrics
@@ -232,7 +232,7 @@ class MetricsMixin(Protocol):
         filters: Filter | None = None,
         ids: IdentityLookup | None = None,
         sort: Sort | None = None,
-    ) -> ReportedList[EdgeDeviceMetricsItem]:
+    ) -> Reported[list[EdgeDeviceMetricsItem]]:
         """Get flow metric aggregate data by client device for an edge.
 
         Returns flow metric summaries for the specified edge and time interval,
@@ -240,7 +240,7 @@ class MetricsMixin(Protocol):
         (identified by IP/MAC) that generated traffic for the specified application.
 
         The VCO applies *filters* and ranks by *sort* before it keeps its top
-        rows; the result's ``filter_report`` records them.
+        rows; the ``filter_report`` beside the rows records them.
 
         Returns:
             Array of flow data objects, one per client device
@@ -361,7 +361,7 @@ class MetricsMixin(Protocol):
         filters: Filter | None = None,
         ids: IdentityLookup | None = None,
         sort: Sort | None = None,
-    ) -> ReportedList[EdgeAppSeriesItem]:
+    ) -> Reported[list[EdgeAppSeriesItem]]:
         """Get flow metric time series data by application for an edge.
 
         Returns timestamped flow metrics (bytes, packets) grouped by application
@@ -369,7 +369,7 @@ class MetricsMixin(Protocol):
         corresponds to a single application with its time series data.
 
         The VCO applies *filters* and ranks by *sort* before it keeps its top
-        rows; the result's ``filter_report`` records them.
+        rows; the ``filter_report`` beside the rows records them.
 
         Returns:
             Array of per-application time series flow data
@@ -390,7 +390,7 @@ class MetricsMixin(Protocol):
         filters: Filter | None = None,
         ids: IdentityLookup | None = None,
         sort: Sort | None = None,
-    ) -> ReportedList[EdgeCategoryMetricsItem]:
+    ) -> Reported[list[EdgeCategoryMetricsItem]]:
         """Get flow metric aggregate data by application category for an edge.
 
         Returns flow metric summaries grouped by application category (e.g., "Voice &
@@ -399,7 +399,7 @@ class MetricsMixin(Protocol):
         category of application traffic that has traversed the edge.
 
         The VCO applies *filters* and ranks by *sort* before it keeps its top
-        rows; the result's ``filter_report`` records them.
+        rows; the ``filter_report`` beside the rows records them.
 
         Returns:
             Array of flow data objects, one per application category
@@ -422,7 +422,7 @@ class MetricsMixin(Protocol):
         filters: Filter | None = None,
         ids: IdentityLookup | None = None,
         sort: Sort | None = None,
-    ) -> ReportedList[EdgeDestMetricsItem]:
+    ) -> Reported[list[EdgeDestMetricsItem]]:
         """Get flow metric aggregate data by destination for an edge.
 
         Returns flow metric summaries grouped by traffic destination (domain/IP). Each
@@ -431,7 +431,7 @@ class MetricsMixin(Protocol):
         destination.
 
         The VCO applies *filters* and ranks by *sort* before it keeps its top
-        rows; the result's ``filter_report`` records them.
+        rows; the ``filter_report`` beside the rows records them.
 
         Returns:
             Array of flow data objects, one per traffic destination
@@ -452,7 +452,7 @@ class MetricsMixin(Protocol):
         filters: Filter | None = None,
         ids: IdentityLookup | None = None,
         sort: Sort | None = None,
-    ) -> ReportedList[EdgeSegmentMetricsItem]:
+    ) -> Reported[list[EdgeSegmentMetricsItem]]:
         """Get flow metric aggregate data by network segment for an edge.
 
         Returns flow metric summaries grouped by segment ID. Segments are isolated
@@ -461,7 +461,7 @@ class MetricsMixin(Protocol):
         corresponds to a segment that carried traffic on the edge.
 
         The VCO applies *filters* and ranks by *sort* before it keeps its top
-        rows; the result's ``filter_report`` records them.
+        rows; the ``filter_report`` beside the rows records them.
 
         Returns:
             Array of flow data objects, one per network segment
@@ -522,7 +522,7 @@ class MetricsMixin(Protocol):
         filters: Filter | None = None,
         ids: IdentityLookup | None = None,
         sort: Sort | None = None,
-    ) -> ReportedList[EdgeAppLinkMetricsItem]:
+    ) -> Reported[list[EdgeAppLinkMetricsItem]]:
         """Get flow metric aggregate data by WAN link for an edge.
 
         Returns flow metric summaries (bytes, packets, duration) grouped by WAN link.
@@ -530,7 +530,7 @@ class MetricsMixin(Protocol):
         was distributed across WAN links. Useful for understanding link utilization
         at the application flow level.
 
-        The VCO applies *filters*; the result's ``filter_report`` records them.
+        The VCO applies *filters*; the ``filter_report`` beside the rows records them.
 
         Returns:
             Array of flow data objects, one per WAN link
@@ -553,14 +553,14 @@ class MetricsMixin(Protocol):
         filters: Filter | None = None,
         ids: IdentityLookup | None = None,
         sort: Sort | None = None,
-    ) -> ReportedList[EdgeAppLinkSeriesItem]:
+    ) -> Reported[list[EdgeAppLinkSeriesItem]]:
         """Get flow metric time series data by WAN link for an edge.
 
         Returns timestamped flow metrics grouped by WAN link over the given interval.
         Each entry corresponds to a link on the edge with its time series data, showing
         how application traffic distribution across links changed over time.
 
-        The VCO applies *filters*; the result's ``filter_report`` records them.
+        The VCO applies *filters*; the ``filter_report`` beside the rows records them.
 
         Returns:
             Array of per-link time series flow data
@@ -583,7 +583,7 @@ class MetricsMixin(Protocol):
         filters: Filter | None = None,
         ids: IdentityLookup | None = None,
         sort: Sort | None = None,
-    ) -> ReportedList[EdgeCategorySeriesItem]:
+    ) -> Reported[list[EdgeCategorySeriesItem]]:
         """Get flow metric time series data by application category for an edge.
 
         Returns timestamped flow metrics grouped by application category (e.g., "Voice &
@@ -592,7 +592,7 @@ class MetricsMixin(Protocol):
         data.
 
         The VCO applies *filters* and ranks by *sort* before it keeps its top
-        rows; the result's ``filter_report`` records them.
+        rows; the ``filter_report`` beside the rows records them.
 
         Returns:
             Array of per-category time series flow data
@@ -615,7 +615,7 @@ class MetricsMixin(Protocol):
         filters: Filter | None = None,
         ids: IdentityLookup | None = None,
         sort: Sort | None = None,
-    ) -> ReportedList[EdgeDestSeriesItem]:
+    ) -> Reported[list[EdgeDestSeriesItem]]:
         """Get flow metric time series data by destination for an edge.
 
         Returns timestamped flow metrics grouped by traffic destination (domain/IP) over
@@ -623,7 +623,7 @@ class MetricsMixin(Protocol):
         time series data.
 
         The VCO applies *filters* and ranks by *sort* before it keeps its top
-        rows; the result's ``filter_report`` records them.
+        rows; the ``filter_report`` beside the rows records them.
 
         Returns:
             Array of per-destination time series flow data
@@ -644,7 +644,7 @@ class MetricsMixin(Protocol):
         filters: Filter | None = None,
         ids: IdentityLookup | None = None,
         sort: Sort | None = None,
-    ) -> ReportedList[EdgeDeviceSeriesItem]:
+    ) -> Reported[list[EdgeDeviceSeriesItem]]:
         """Get flow metric time series data by client device for an edge.
 
         Returns timestamped flow metrics grouped by client device (identified by IP/MAC)
@@ -652,7 +652,7 @@ class MetricsMixin(Protocol):
         with its time series data.
 
         The VCO applies *filters* and ranks by *sort* before it keeps its top
-        rows; the result's ``filter_report`` records them.
+        rows; the ``filter_report`` beside the rows records them.
 
         Returns:
             Array of per-device time series flow data
@@ -675,7 +675,7 @@ class MetricsMixin(Protocol):
         filters: Filter | None = None,
         ids: IdentityLookup | None = None,
         sort: Sort | None = None,
-    ) -> ReportedList[EdgeSegmentSeriesItem]:
+    ) -> Reported[list[EdgeSegmentSeriesItem]]:
         """Get flow metric time series data by network segment for an edge.
 
         Returns timestamped flow metrics grouped by segment ID over the given interval.
@@ -683,7 +683,7 @@ class MetricsMixin(Protocol):
         VRFs/VLANs). Each entry corresponds to a segment with its time series data.
 
         The VCO applies *filters* and ranks by *sort* before it keeps its top
-        rows; the result's ``filter_report`` records them.
+        rows; the ``filter_report`` beside the rows records them.
 
         Returns:
             Array of per-segment time series flow data
