@@ -35,10 +35,6 @@ from test_shown_paths_round_trip import (  # pyright: ignore[reportImplicitRelat
 SOURCE: Final = pathlib.Path(pyvelo.__file__).parent
 ALLOWED: Final[dict[tuple[str, str], str]] = {
     (
-        "client/schemas/metrics.py",
-        "Sort by a display column",
-    ): "a field's description, which lists the VCO's own sort values",
-    (
         "client/schemas/monitoring.py",
         "WAN link internal identifier",
     ): "WAN is the word here, not the module",

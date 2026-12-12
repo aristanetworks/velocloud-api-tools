@@ -6,6 +6,7 @@ from uuid import UUID
 
 import pytest
 from pydantic import ValidationError
+from pyvelo.client.filters.report import ReportedRows
 from pyvelo.client.schemas.configuration import GetAllApplicationsResult
 from pyvelo.client.schemas.link_quality import (
     GetLinkQualityEvents,
@@ -454,16 +455,18 @@ class AppFlowTestClient:
 
     async def get_edge_app_metrics(
         self, _request: GetEdgeAppMetrics
-    ) -> list[EdgeAppMetricsItem]:
-        return [
-            EdgeAppMetricsItem(name="example", application=42, bytes_rx=10),
-            EdgeAppMetricsItem(name="other", application=43, bytes_rx=20),
-        ]
+    ) -> ReportedRows[EdgeAppMetricsItem]:
+        return ReportedRows(
+            [
+                EdgeAppMetricsItem(name="example", application=42, bytes_rx=10),
+                EdgeAppMetricsItem(name="other", application=43, bytes_rx=20),
+            ]
+        )
 
     async def get_edge_app_series(
         self, _request: GetEdgeAppSeries
-    ) -> list[EdgeAppSeriesItem]:
-        return [
+    ) -> ReportedRows[EdgeAppSeriesItem]:
+        return ReportedRows(
             EdgeAppSeriesItem.model_validate(
                 {
                     **identity,
@@ -482,7 +485,7 @@ class AppFlowTestClient:
                 ({"name": "other", "application": 43}, 20),
                 ({"name": "other"}, 30),
             ]
-        ]
+        )
 
 
 @pytest.mark.anyio

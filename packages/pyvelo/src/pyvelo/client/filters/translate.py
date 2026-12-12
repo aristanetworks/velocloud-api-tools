@@ -36,6 +36,7 @@ from pydantic import MISSING
 
 from pyvelo.client.filters.report import FilterReport
 from pyvelo.client.filters.spec import (
+    PARAM_OPS,
     BoolType,
     Client,
     DateType,
@@ -85,7 +86,6 @@ type SortKeyFn = Callable[[object], tuple[object, ...]]
 type _Value = Scalar | datetime
 type _Expected = _Value | Sequence[_Value] | frozenset[_Value] | None
 
-_PARAM_OPS: Final[frozenset[Op]] = frozenset({"==", "in"})
 _DIRS: Final[dict[str, SortDir]] = {"asc": "ASC", "desc": "DESC"}
 
 
@@ -96,6 +96,7 @@ class Split[W](NamedTuple):
     params: dict[str, list[Scalar]]
     client: Predicate | None
     sort_by: list[VcoModel]
+    sort_scalar: str | None
     sort_key: SortKeyFn | None
     report: FilterReport
 
@@ -106,6 +107,8 @@ class Split[W](NamedTuple):
             update["filters"] = self.server
         if self.sort_by:
             update["sort_by"] = self.sort_by
+        if self.sort_scalar is not None:
+            update["sort"] = self.sort_scalar
         fields = type(request).model_fields
         for name in update:
             if name not in fields:
@@ -240,15 +243,23 @@ def _values(
     field_ = spec.field(condition.field)
     if isinstance(field_.type, IdOf):
         return [_resolve(v, field_, field_.type, spec, ids) for v in values]
+    if isinstance(field_.where, Param) and field_.where.stringify:
+        return [str(value) for value in values]
     return values
 
 
-def _to_vco(node: Filter, spec: FilterSpec[Any], ids: IdentityLookup | None) -> Filter:
+def _to_vco(
+    node: Filter,
+    spec: FilterSpec[Any],
+    ids: IdentityLookup | None,
+    *,
+    resolve_ids: bool = True,
+) -> Filter:
     match node:
         case Condition():
             field_ = spec.field(node.field)
             where = field_.where
-            if isinstance(field_.type, IdOf):
+            if resolve_ids and isinstance(field_.type, IdOf):
                 resolved = _values(node, spec, ids)
                 value = resolved if isinstance(node.value, list) else resolved[0]
                 return Condition(
@@ -258,23 +269,35 @@ def _to_vco(node: Filter, spec: FilterSpec[Any], ids: IdentityLookup | None) -> 
                 )
             if not isinstance(where, Server):
                 raise FilterError(f"field {field_.name!r} is not filtered by the VCO")
-            return Condition(field=where.vco_name, op=node.op, value=node.value)
+            return node.model_copy(update={"field": where.vco_name})
         case All():
-            return All(all=[_to_vco(child, spec, ids) for child in node.all])
+            return All(
+                all=[
+                    _to_vco(child, spec, ids, resolve_ids=resolve_ids)
+                    for child in node.all
+                ]
+            )
         case Any_():
-            return Any_(any=[_to_vco(child, spec, ids) for child in node.any])
+            return Any_(
+                any=[
+                    _to_vco(child, spec, ids, resolve_ids=resolve_ids)
+                    for child in node.any
+                ]
+            )
 
 
-class _Parts:
-    def __init__(self) -> None:
-        self.server: list[Filter] = []
-        self.params: dict[str, Condition] = {}
-        self.local: list[Filter] = []
-        self.sent: list[Filter] = []
+class _Parts(NamedTuple):
+    server: list[Filter]
+    params: dict[str, Condition]
+    local: list[Filter]
+    sent: list[Filter]
 
 
-def _carried(server: list[Filter], child: Filter, spec: FilterSpec[Any]) -> bool:
-    return _all_server(child, spec) and spec.wire.carries(All(all=[*server, child]))
+def _carried(server: Iterable[Filter], child: Filter, spec: FilterSpec[Any]) -> bool:
+    if not _all_server(child, spec):
+        return False
+    wire = _to_vco(All(all=[*server, child]), spec, None, resolve_ids=False)
+    return spec.wire.carries(wire)
 
 
 _TEXT_OPS: Final[frozenset[Op]] = frozenset({"contains", "not_contains"})
@@ -295,31 +318,52 @@ def _has_text(node: Filter) -> bool:
 def _partition(
     children: Sequence[Filter], spec: FilterSpec[Any], *, text_local: bool = False
 ) -> _Parts:
-    parts = _Parts()
-    for child in children:
+    indexed = list(enumerate(children))
+    server_only = {field_.name for field_ in spec.fields if field_.server_only}
+    ordered = (
+        sorted(
+            indexed,
+            key=lambda pair: server_only.isdisjoint(
+                c.field for c in iter_conditions(pair[1])
+            ),
+        )
+        if server_only
+        else indexed
+    )
+    params: dict[str, Condition] = {}
+    server: dict[int, Filter] = {}
+    local: set[int] = set()
+    for index, child in ordered:
         if text_local and _has_text(child):
-            parts.local.append(child)
+            local.add(index)
             continue
         if isinstance(child, Condition):
             where = spec.field(child.field).where
             if (
                 isinstance(where, Param)
-                and child.op in _PARAM_OPS
-                and where.request_field not in parts.params
+                and child.op in PARAM_OPS
+                and where.request_field not in params
             ):
-                parts.params[where.request_field] = child
-                parts.sent.append(child)
+                params[where.request_field] = child
                 continue
-        if _carried(parts.server, child, spec):
-            parts.server.append(child)
-            parts.sent.append(child)
+        if _carried(server.values(), child, spec):
+            server[index] = child
         else:
-            parts.local.append(child)
-    return parts
+            local.add(index)
+    return _Parts(
+        server=[child for index, child in indexed if index in server],
+        params=params,
+        local=[child for index, child in indexed if index in local],
+        sent=[child for index, child in indexed if index not in local],
+    )
 
 
 def _server_names(spec: FilterSpec[Any]) -> list[str]:
-    return [f.name for f in spec.fields if not isinstance(f.where, Client)]
+    return [
+        f.name
+        for f in spec.fields
+        if not isinstance(f.where, Client) and f.effective_ops
+    ]
 
 
 def _wire_reason(node: Filter, spec: FilterSpec[Any]) -> str | None:
@@ -451,8 +495,26 @@ def split[W](
             f"VCO filters: {listed(_server_names(spec))}"
         )
     sorts = sort_split(sort, spec)
+    if spec.ranked and sorts.local:
+        raise FilterError(
+            "the VCO keeps its top rows before pyvelo sees them: "
+            "use one server ranking key"
+        )
+    if spec.scalar_sort is not None and sorts.keys and sorts.keys[0][1] != "DESC":
+        raise FilterError(
+            "ascending ranking would sort rows the VCO already picked from the top: "
+            "use a descending ranking key"
+        )
     if spec.item_type is None:
         _refuse_untestable(parts, sorts, spec)
+    for node in parts.local:
+        for condition in iter_conditions(node):
+            if spec.field(condition.field).server_only:
+                raise FilterError(
+                    f"the VCO omits {condition.field!r} from returned rows, so "
+                    "pyvelo cannot apply this group locally. Use a condition the "
+                    "VCO can apply before paging"
+                )
     params = {
         name: _values(condition, spec, ids) for name, condition in parts.params.items()
     }
@@ -471,11 +533,15 @@ def split[W](
         if spec.sort_item is not None
         else []
     )
-    return Split(server, params, predicate, sort_by, sorts.client_key, report)
+    scalar = (
+        spec.scalar_sort(sorts.keys[0][0]) if spec.scalar_sort and sorts.keys else None
+    )
+    return Split(server, params, predicate, sort_by, scalar, sorts.client_key, report)
 
 
 def _getter(field_: Field) -> Callable[[object], object]:
     path = field_.item_path.split(".")
+    convert = field_.item_value
     enum = field_.type if isinstance(field_.type, EnumOf) else None
     text = isinstance(field_.type, TextType)
 
@@ -484,6 +550,8 @@ def _getter(field_: Field) -> Callable[[object], object]:
             item = getattr(item, name, MISSING)
             if item is MISSING:
                 return MISSING
+        if convert is not None:
+            item = convert(item)
         if enum is not None and isinstance(item, Enum):
             return enum.wire(item)
         if text and isinstance(item, UUID):
@@ -591,7 +659,8 @@ def _test(
     field_ = spec.field(condition.field)
     get = _getter(field_)
     op, value = condition.op, condition.value
-    as_id = isinstance(field_.type, IdOf) and op not in NULL_OPS
+    resolve_id = isinstance(field_.type, IdOf) and op not in NULL_OPS
+    as_id = resolve_id and not field_.local_id
     fold = (
         spec.text_equality_ignores_case
         and isinstance(field_.type, TextType)
@@ -605,9 +674,12 @@ def _test(
     null_passes = keeps_null and op in _NEGATION_OPS
     missing_is_null = field_.missing_is_null
     expected: _Expected = None
-    if as_id:
-        resolved = [str(item) for item in _values(condition, spec, ids)]
-        expected = resolved if isinstance(value, list) else resolved[0]
+    if resolve_id:
+        resolved = _values(condition, spec, ids)
+        if as_id:
+            expected = resolved if isinstance(value, list) else resolved[0]
+        else:
+            expected = value
     elif fold and value is not None:
         expected = _casefolded(value)
     elif op not in NULL_OPS:

@@ -24,7 +24,6 @@ from pyvelo.client.enums.metrics import (
     AggregateEdgeLinkMetric,
     BasicMetricViewBy,
     DestMetric,
-    FilterFieldOperator,
     GatewayStatusMetric,
     LinkMetric,
     NetworkInterfaceMetric,
@@ -34,10 +33,9 @@ from pyvelo.client.enums.metrics import (
     StatusMetric,
 )
 from pyvelo.client.schemas.metrics import (
-    EnterpriseFlowMetricsFilter,
     LinkPair,
 )
-from pyvelo.core.filters import F
+from pyvelo.core.filters import F, S
 from pyvelo.frames.enums import (
     EnterpriseFirewallType,
     FirewallType,
@@ -92,7 +90,7 @@ class TestEdgeFlowMetrics:
             interval=interval,
             group_by=FlowGroupBy.APP,
             limit=limit,
-            sort=FlowMetric.TOTAL_BYTES,
+            sort=[S.total_bytes.desc()],
         )
         assert_frame_valid(frame)
         assert len(frame) <= limit
@@ -105,19 +103,19 @@ class TestEdgeFlowMetrics:
             interval=interval,
             group_by=FlowGroupBy.APP,
             limit=5,
-            sort=FlowMetric.TOTAL_BYTES,
+            sort=[S.total_bytes.desc()],
             metrics=[FlowMetric.BYTES_RX, FlowMetric.BYTES_TX],
         )
         assert_frame_valid(frame)
 
-    async def test_with_filter_values(
+    async def test_with_destination_selector(
         self, reader: FrameReader, ctx: VcoTestContext, interval: ApiInterval
     ) -> None:
         frame = await reader.get_edge_flow_metrics(
             edge_id=ctx.first_edge.id,
             interval=interval,
             group_by=FlowGroupBy.DEST_FQDN,
-            filter_values=["google.com"],
+            filters=F.destination == "google.com",
         )
         assert_frame_valid(frame)
 
@@ -128,11 +126,7 @@ class TestEdgeFlowMetrics:
             edge_id=ctx.first_edge.id,
             interval=interval,
             group_by=FlowGroupBy.APP,
-            filters=[
-                EnterpriseFlowMetricsFilter.model_validate(
-                    {"field": "destPort", "op": FilterFieldOperator.IS, "value": 443}
-                )
-            ],
+            filters=F.dest_port == 443,
         )
         assert_frame_valid(frame)
 
@@ -162,7 +156,7 @@ class TestEdgeFlowMetricsGroupColumns:
                 interval=interval,
                 group_by=group_by,
                 limit=limit if ranked else None,
-                sort=FlowMetric.TOTAL_BYTES if ranked else None,
+                sort=[S.total_bytes.desc()] if ranked else None,
             )
         assert_frame_valid(frame)
         assert "name" not in frame.columns
@@ -237,7 +231,7 @@ class TestEnterpriseFlowMetrics:
             interval=interval,
             view_by=BasicMetricViewBy.APPLICATION,
             limit=limit,
-            sort=DestMetric.TOTAL_BYTES,
+            sort=[S.total_bytes.desc()],
         )
         assert_frame_valid(frame)
         assert len(frame) <= limit
@@ -249,7 +243,7 @@ class TestEnterpriseFlowMetrics:
             interval=interval,
             view_by=BasicMetricViewBy.APPLICATION,
             limit=5,
-            sort=DestMetric.TOTAL_BYTES,
+            sort=[S.total_bytes.desc()],
             metrics=[DestMetric.BYTES_RX, DestMetric.BYTES_TX],
         )
         assert_frame_valid(frame)
@@ -260,15 +254,7 @@ class TestEnterpriseFlowMetrics:
         frame = await reader.get_enterprise_flow_metrics(
             interval=interval,
             view_by=BasicMetricViewBy.DEST_FQDN,
-            filters=[
-                EnterpriseFlowMetricsFilter.model_validate(
-                    {
-                        "field": "destFQDN",
-                        "op": FilterFieldOperator.CONTAINS,
-                        "value": "google",
-                    }
-                )
-            ],
+            filters=F.dest_fqdn.contains("google"),
         )
         assert_frame_valid(frame)
 

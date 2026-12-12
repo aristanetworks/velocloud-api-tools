@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import dataclasses
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, cast, final
 
 import pytest
+from pyvelo.client.filters.report import ReportedRows
+from pyvelo.client.schemas.metrics import GetEdgeDestMetrics
 from pyvelo.core import ApiInterval
+from pyvelo.core.filters import F, S
 from pyvelo.frames import _time
 from pyvelo.frames.enums import FlowGroupBy, FlowMetric
 from pyvelo.frames.reader import FrameReader
@@ -12,8 +16,6 @@ from pyvelo.frames.reader import FrameReader
 from ._replay import Replay
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
-
     from pyvelo.client.protocol import VcoClientProtocol
 
     from ._type_support import MockVcoClientFactory
@@ -23,10 +25,9 @@ LIMITLESS_SERIES = (FlowGroupBy.APP, FlowGroupBy.SOURCE, *DESTINATIONS)
 
 REFUSED: list[tuple[bool, FlowGroupBy, str, Any]] = [
     (False, FlowGroupBy.APP_LINK, "limit", 5),
-    (False, FlowGroupBy.APP_LINK, "sort", FlowMetric.BYTES_RX),
-    (False, FlowGroupBy.APP_LINK, "filter_values", [1]),
+    (False, FlowGroupBy.APP_LINK, "sort", [S.bytes_rx.desc()]),
     (True, FlowGroupBy.APP_LINK, "limit", 5),
-    (True, FlowGroupBy.APP_LINK, "sort", FlowMetric.BYTES_RX),
+    (True, FlowGroupBy.APP_LINK, "sort", [S.bytes_rx.desc()]),
     (True, FlowGroupBy.APP_LINK, "max_samples", 10),
     *((True, group_by, "limit", 5) for group_by in LIMITLESS_SERIES),
     *((True, group_by, "metrics", [FlowMetric.BYTES_RX]) for group_by in DESTINATIONS),
@@ -49,17 +50,17 @@ class FlowStub:
     def protocol(self) -> VcoClientProtocol:
         return cast("VcoClientProtocol", cast("object", self))
 
-    async def get_edge_category_series(self, request: object) -> Sequence[object]:
+    async def get_edge_category_series(self, request: object) -> ReportedRows[object]:
         self.requests.append(request)
-        return []
+        return ReportedRows([])
 
-    async def get_edge_dest_series(self, request: object) -> Sequence[object]:
+    async def get_edge_dest_series(self, request: object) -> ReportedRows[object]:
         self.requests.append(request)
-        return []
+        return ReportedRows([])
 
-    async def get_edge_app_link_series(self, request: object) -> Sequence[object]:
+    async def get_edge_app_link_series(self, request: object) -> ReportedRows[object]:
         self.requests.append(request)
-        return []
+        return ReportedRows([])
 
 
 @pytest.mark.anyio
@@ -129,7 +130,7 @@ async def test_category_series_keeps_limit(
 
 
 @pytest.mark.anyio
-async def test_app_link_series_keeps_filter_values(
+async def test_app_link_series_sends_link_selector(
     mock_vco_client: MockVcoClientFactory, interval: ApiInterval
 ) -> None:
     sent = await _sent(
@@ -137,11 +138,46 @@ async def test_app_link_series_keeps_filter_values(
         "metrics/getEdgeAppLinkSeries",
         "e1_s_applink_1d",
         lambda a: a.get_edge_flow_series(
-            1, interval, FlowGroupBy.APP_LINK, filter_values=[7]
+            1, interval, FlowGroupBy.APP_LINK, filters=F.link_id.in_([7])
         ),
     )
 
     assert sent[0]["links"] == [7]
+
+
+@pytest.mark.anyio
+async def test_flow_filter_lookup_follows_selected_request_declaration(
+    mock_vco_client: MockVcoClientFactory,
+    monkeypatch: pytest.MonkeyPatch,
+    interval: ApiInterval,
+) -> None:
+    spec = GetEdgeDestMetrics.filterable
+    fields = tuple(
+        dataclasses.replace(field, name="origin_edge_id")
+        if field.name == "edge_id"
+        else field
+        for field in spec.fields
+    )
+    monkeypatch.setattr(
+        GetEdgeDestMetrics, "filterable", dataclasses.replace(spec, fields=fields)
+    )
+
+    sent = await _sent(
+        mock_vco_client,
+        "metrics/getEdgeDestMetrics",
+        "e1_m_dest_destIp",
+        lambda reader: reader.get_edge_flow_metrics(
+            104, interval, FlowGroupBy.DEST_IP, filters=F.origin_edge_id == 104
+        ),
+    )
+
+    assert sent[0]["filters"] == [
+        {
+            "field": "edgeLogicalId",
+            "op": "is",
+            "value": "e000000e-000b-4000-8000-00000000000b",
+        }
+    ]
 
 
 @pytest.mark.anyio

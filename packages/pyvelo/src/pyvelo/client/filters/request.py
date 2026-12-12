@@ -39,6 +39,13 @@ class FilterableRequest(VcoModel):
             raise ValueError(_RAW_SORT)
         return value
 
+    @field_validator("sort", "sort_order", mode="before", check_fields=False)
+    @classmethod
+    def _refuse_raw_rank(cls, value: object) -> object:
+        if value is not MISSING:
+            raise ValueError(_RAW_SORT)
+        return value
+
     @classmethod
     @override
     def __pydantic_init_subclass__(cls, **kwargs: Any) -> None:
@@ -51,6 +58,11 @@ class FilterableRequest(VcoModel):
                 f"{cls.__name__} declares filterable but has no filters field: the "
                 f"read's filter would have no request field to travel in and would "
                 f"never reach the VCO. Declare a filters field that defaults to MISSING"
+            )
+        if spec.scalar_sort is not None and "sort" not in cls.model_fields:
+            raise TypeError(
+                f"{cls.__name__} needs a sort field: the VCO would otherwise rank "
+                "the rows by its own order"
             )
         if spec.sort_item is not None and "sort_by" not in cls.model_fields:
             raise TypeError(
