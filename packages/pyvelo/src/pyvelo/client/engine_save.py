@@ -40,15 +40,6 @@ from pyvelo.client.schemas.configuration import (
 )
 from pyvelo.client.schemas.edge import GetEdge, GetEdgeConfigurationStack
 from pyvelo.client.schemas.enterprise import EdgeHubService
-from pyvelo.config.registry import (
-    IDENTITIES,
-    PRELOADED,
-    facts_of,
-    identity_named,
-    load_identity,
-    registry_for,
-    seed_object_groups,
-)
 from pyvelo.core.layers import Edge, Profile
 from pyvelo.engine.configuration import (
     Unit,
@@ -75,6 +66,15 @@ from pyvelo.engine.secrets import SecretProvider, SecretRun
 from pyvelo.engine.segments import segment_numbers
 from pyvelo.engine.views import profile_view
 from pyvelo.resolvers.base import ResolverRegistry
+from pyvelo.resolvers.registry import (
+    IDENTITIES,
+    PRELOADED,
+    facts_of,
+    identity_named,
+    load_identity,
+    registry_for,
+    seed_object_groups,
+)
 
 type _Configuration = EdgeConfiguration | EnterpriseConfigurationProfile
 
