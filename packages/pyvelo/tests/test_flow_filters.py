@@ -383,3 +383,23 @@ async def test_visibility_operation_pages_with_the_vcos_part_and_filters_the_res
     }
     assert sent[0]["sort"] == "totalBytes"
     assert "sortBy" not in sent[0]
+
+
+def test_names_the_vco_resolves_from_their_first_value_take_one_value() -> None:
+    plan = split(F.isp.in_(["A", "B"]) & (F.isp == "A"), VISIBILITY, None)
+    assert plan.report.local == (F.isp.in_(["A", "B"]),)
+    assert _wire(VISIBILITY, F.isp == "A") == {
+        "and": [{"field": "isp", "operator": "is", "value": "A"}]
+    }
+    with pytest.raises(FilterError, match="first value only"):
+        _ = split(F.host_name.in_(["pc-1", "pc-2"]), APP, None)
+    with pytest.raises(FilterError, match="first value only"):
+        _ = split(Any_(any=[F.host_name == "pc-1", F.host_name == "pc-2"]), APP, None)
+
+
+def test_two_fields_on_one_vco_field_are_not_sent_as_one_or() -> None:
+    ids = _Ids(EdgeIdentity(name="e7", id=7, logical_id=EDGE_LOGICAL))
+    with pytest.raises(FilterError, match="ORs the values"):
+        _ = split(
+            (F.edge_id == 7) & (F.edge_logical_id == str(EDGE_LOGICAL)), ENTERPRISE, ids
+        )

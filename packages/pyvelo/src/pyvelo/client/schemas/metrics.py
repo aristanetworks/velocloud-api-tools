@@ -215,7 +215,12 @@ def _enterprise_leaf(
     )
 
 
-EDGE_FLOW_WIRE: Final = FlatWire(FLAT_OPS, _edge_leaf, list[EdgeFlowFilter])
+EDGE_FLOW_WIRE: Final = FlatWire(
+    FLAT_OPS,
+    _edge_leaf,
+    list[EdgeFlowFilter],
+    first_value_only=frozenset({"client"}),
+)
 ENTERPRISE_FLOW_WIRE: Final = FlatWire(
     FLAT_OPS, _enterprise_leaf, list[EnterpriseFlowFilter], values="each"
 )
@@ -652,6 +657,7 @@ VISIBILITY_WIRE: Final = FlatWire(
     _visibility_leaf,
     lambda leaves: FlowVisibilityFilters(conditions=leaves),
     values="one_or_list",
+    first_value_only=frozenset({"isp", "businessRuleName", "firewallRuleName"}),
 )
 
 

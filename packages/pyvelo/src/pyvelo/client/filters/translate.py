@@ -280,8 +280,24 @@ class _Parts:
         self.sent: list[Filter] = []
 
 
+def _renamed(node: Filter, spec: FilterSpec[Any]) -> Filter:
+    match node:
+        case Condition():
+            field_ = spec.field(node.field)
+            id_type = field_.type
+            name = id_type.vco_field if isinstance(id_type, IdOf) else field_.vco_name
+            return node if name is None else node.model_copy(update={"field": name})
+        case All():
+            return All(all=[_renamed(child, spec) for child in node.all])
+        case Any_():
+            return Any_(any=[_renamed(child, spec) for child in node.any])
+
+
 def _carried(server: list[Filter], child: Filter, spec: FilterSpec[Any]) -> bool:
-    return _all_server(child, spec) and spec.wire.carries(All(all=[*server, child]))
+    """Whether the wire holds *child* beside *server*, judged by the VCO's names."""
+    return _all_server(child, spec) and spec.wire.carries(
+        _renamed(All(all=[*server, child]), spec)
+    )
 
 
 _TEXT_OPS: Final[frozenset[Op]] = frozenset({"contains", "not_contains"})
@@ -329,7 +345,9 @@ def _server_names(spec: FilterSpec[Any]) -> list[str]:
     return [f.name for f in spec.fields if not isinstance(f.where, Client)]
 
 
-def _wire_reason(node: Filter, spec: FilterSpec[Any]) -> str | None:
+def _wire_reason(
+    node: Filter, spec: FilterSpec[Any], beside: Sequence[Filter] = ()
+) -> str | None:
     for condition in iter_conditions(node):
         field_ = spec.field(condition.field)
         if isinstance(field_.where, Server):
@@ -337,7 +355,7 @@ def _wire_reason(node: Filter, spec: FilterSpec[Any]) -> str | None:
             if reason is not None:
                 return reason
     try:
-        _ = spec.wire.encode(All(all=[node]))
+        _ = spec.wire.encode(_renamed(All(all=[*beside, node]), spec))
     except FilterError as error:
         return str(error)
     except ValueError:
@@ -420,10 +438,14 @@ def _widened(server: list[Filter], spec: FilterSpec[Any]) -> list[Filter]:
     return widened
 
 
-def _refuse_after_cut(local: Sequence[Filter], spec: FilterSpec[Any]) -> None:
+def _refuse_after_cut(
+    local: Sequence[Filter], server: Sequence[Filter], spec: FilterSpec[Any]
+) -> None:
     fields = (c.field for node in local for c in iter_conditions(node))
     named = listed(dict.fromkeys(fields))
-    reasons = [r for node in local if (r := _wire_reason(node, spec)) is not None]
+    reasons = [
+        r for node in local if (r := _wire_reason(node, spec, server)) is not None
+    ]
     why = f" ({'; '.join(reasons)})" if reasons else ""
     raise FilterError(
         f"this read is ranked by the VCO, which keeps its top rows before pyvelo "
@@ -470,7 +492,7 @@ def split[W](
             _check(condition, spec)
     parts = _partition(children, spec, text_local=_text_local(children, sort, spec))
     if spec.ranked and parts.local:
-        _refuse_after_cut(parts.local, spec)
+        _refuse_after_cut(parts.local, parts.server, spec)
     sorts = sort_split(sort, spec)
     if spec.ranked and spec.ranks and sorts.local:
         _refuse_ranked_sort(spec)

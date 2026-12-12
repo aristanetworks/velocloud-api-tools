@@ -20,6 +20,7 @@ With ``and_root``, the tree always has an ``and`` root, a leaf or ``or`` wrapped
 | ``list``: every value list under ``values`` | a scalar zero matches none |
 | ``each``: one scalar leaf per value, numbers as text | as ``list``, no ``values`` |
 | ``one_or_list``: one value, else the list | the visibility form |
+| one value for a ``first_value_only`` field | the VCO resolves it by name from one |
 """
 
 from collections.abc import Callable, Iterator, Mapping
@@ -382,6 +383,7 @@ class FlatWire[L, W]:
     group: Callable[[list[L]], W]
     _: KW_ONLY
     values: FlatValues = "list"
+    first_value_only: frozenset[str] = frozenset()
 
     def _checked(self, filter: Filter) -> list[Condition]:  # noqa: A002
         conditions = list(_conjuncts(filter))
@@ -417,6 +419,12 @@ class FlatWire[L, W]:
             )
         if _has_like_wildcard(condition):
             return _like_refusal(condition)
+        if condition.field in self.first_value_only and len(values) > 1:
+            return (
+                f"field {condition.field!r} has {len(values)} values: the VCO looks "
+                f"the field up by name from the first value only and drops the "
+                f"rest. Test one value at a time"
+            )
         if self.values == "each" and "" in values:
             return (
                 f"field {condition.field!r} tests an empty text: this read drops an "
