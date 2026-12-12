@@ -54,7 +54,6 @@ from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.client.plan_send import ModuleTarget
 from pyvelo.client.schemas.edge import GetEdgeConfigurationStack
 from pyvelo.config import ConfigPipeline
-from pyvelo.config.registry import IDENTITIES, identity_named
 from pyvelo.engine import contracts
 from pyvelo.engine.contracts import CallStep, ModuleStep
 from pyvelo.engine.diff import Set, diff
@@ -67,6 +66,7 @@ from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.roles import RoleKey
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from pyvelo.engine.views import items as items_of
+from pyvelo.resolvers.registry import IDENTITIES, identity_named
 from pyvelo.testing import MockVcoClient, make_module_json
 from refs_helpers import CONFIG, QOS_ID
 from resets import parse_reset

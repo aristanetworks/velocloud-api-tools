@@ -21,7 +21,6 @@ from pyvelo.client.object_reads import (
 from pyvelo.client.plan_send import ModuleTarget, SavePlan
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import GetConfiguration
-from pyvelo.config.registry import seed_object_groups
 from pyvelo.core.identity import (
     LicenseIdentity,
     NetworkServiceIdentity,
@@ -48,6 +47,7 @@ from pyvelo.resolvers.address_group import AddressGroupResolver
 from pyvelo.resolvers.base import ResolverContext, ResolverRegistry
 from pyvelo.resolvers.license import LicenseResolver
 from pyvelo.resolvers.network_service import NetworkServiceResolver
+from pyvelo.resolvers.registry import seed_object_groups
 from pyvelo.resolvers.segment import SegmentResolver
 
 _PRELOADED: Final = (SegmentIdentity, NetworkServiceIdentity)
