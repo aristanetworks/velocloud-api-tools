@@ -10,10 +10,26 @@ dev = [
     "pytest-xdist>=3.8.0",
     "ruff>=0.15.8",
     "hypothesis>=6.170.24",
+    "import-linter>=2.17",
 ]
 
 [tool.uv.sources]
 pyvelo = { workspace = true }
+
+[tool.importlinter]
+root_package = "pyvelo"
+
+[[tool.importlinter.contracts]]
+name = "Lower layers do not import pyvelo.config"
+type = "forbidden"
+source_modules = ["pyvelo.client", "pyvelo.core", "pyvelo.engine", "pyvelo.resolvers"]
+forbidden_modules = ["pyvelo.config"]
+
+[[tool.importlinter.contracts]]
+name = "Resolvers do not import the client's engine save"
+type = "forbidden"
+source_modules = ["pyvelo.resolvers"]
+forbidden_modules = ["pyvelo.client.engine_save", "pyvelo.client.enterprise_reads"]
 
 [tool.ruff]
 target-version = "py313"
