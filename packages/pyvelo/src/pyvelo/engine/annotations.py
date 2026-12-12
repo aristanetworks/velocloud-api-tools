@@ -34,6 +34,13 @@ class NoDefault:
 
 
 @dataclass(frozen=True, slots=True)
+class AbsentWhen:
+    """Values that read as the field left out, on a field whose default is absent."""
+
+    values: tuple[Json, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class ResetOnRemove:
     json: Value = ABSENT
     replacement: str = "state a replacement or delete the item"
@@ -60,6 +67,7 @@ def ipv6_text(value: Json) -> Json:
 
 
 IPV6_TEXT = Equivalent("ipv6", ipv6_text)
+EMPTY_IS_ABSENT = AbsentWhen(("",))
 EMPTY_IS_NULL = Equivalent(
     "empty_is_null", lambda v: None if v == "" else v, sent_as_stated=True
 )
@@ -389,6 +397,7 @@ class Names:
 type Annotation = (
     Default
     | NoDefault
+    | AbsentWhen
     | ResetOnRemove
     | LayerFlag
     | Equivalent
@@ -434,6 +443,7 @@ type Annotation = (
 OWNERS: Mapping[type, str] = {
     Default: "pyvelo.engine.normalize",
     NoDefault: "pyvelo.engine.normalize",
+    AbsentWhen: "pyvelo.engine.normalize",
     ResetOnRemove: "pyvelo.engine.layers",
     LayerFlag: "pyvelo.engine.layers",
     ServerOwned: "pyvelo.engine.normalize",

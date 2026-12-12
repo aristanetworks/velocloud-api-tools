@@ -413,7 +413,9 @@ class RoutedInterfaceBase(VcoModel):
             ON_EDGE,
         ),
     ] = MISSING
-    description: Annotated[str | MISSING, WireOmit.PROFILE, rules.NoDefault()] = MISSING
+    description: Annotated[
+        str | MISSING, WireOmit.PROFILE, rules.NoDefault(), rules.EMPTY_IS_ABSENT
+    ] = MISSING
     dns_proxy: bool = False
     edge_to_edge_encryption: bool = True
 

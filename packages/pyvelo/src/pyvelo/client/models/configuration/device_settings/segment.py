@@ -656,7 +656,7 @@ class StaticRoute(VcoModel):
     gateway: str
     cost: int = 0
     preferred: bool = True
-    description: str | None = None
+    description: Annotated[str | None, rules.EMPTY_IS_NULL] = None
     cidr_prefix: Annotated[str, BeforeValidator(_whole_number_to_text)]
     wan_interface: Annotated[
         str,
@@ -854,7 +854,7 @@ class NatRule(VcoModel):
     src_cidr_ip: str | None = None
     src_cidr_prefix: int | None = None
     src_netmask: str | None = None
-    description: str | None = None
+    description: Annotated[str | None, rules.EMPTY_IS_NULL] = None
     inside_cidr_ip: str
     inside_cidr_prefix: int
     inside_netmask: str
@@ -871,7 +871,7 @@ class NatRule(VcoModel):
 
 
 class NatDualRule(VcoModel):
-    description: str | None = None
+    description: Annotated[str | None, rules.EMPTY_IS_NULL] = None
     src_inside_cidr_ip: str
     src_inside_cidr_prefix: int
     src_outside_cidr_ip: str

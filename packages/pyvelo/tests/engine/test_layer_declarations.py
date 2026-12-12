@@ -12,6 +12,7 @@ from pyvelo.core.fields import (
     WireOmit,
 )
 from pyvelo.engine.annotations import (
+    EMPTY_IS_NULL,
     IPV6_TEXT,
     Annotation,
     CopiedToEdge,
@@ -413,6 +414,8 @@ def _segment(table: Table) -> None:
         table["common.MulticastConfiguration", attr] = [
             Equivalent(f"_null_is_{number}", str)
         ]
+    for name in ("NatRule", "NatDualRule", "StaticRoute", "StaticRouteV6"):
+        table[f"segment.{name}", "description"] = [EMPTY_IS_NULL]
     for name in SEGMENT_MARKERS:
         table[f"segment.{name}", "override"] = _marker()
     table["segment.SegmentEdgeDirect", "override"] = [
