@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any, cast, final
+from typing import TYPE_CHECKING, Any, NoReturn, cast, final
 
 import pytest
+from pyvelo.client import FilterError
 from pyvelo.client.filters.report import Reported
 from pyvelo.core import ApiInterval
 from pyvelo.core.filters import F, S
@@ -19,15 +20,19 @@ if TYPE_CHECKING:
     from ._type_support import MockVcoClientFactory
 
 DESTINATIONS = (FlowGroupBy.DEST_IP, FlowGroupBy.DEST_FQDN, FlowGroupBy.DEST_DOMAIN)
-LIMITLESS_SERIES = (FlowGroupBy.APP, FlowGroupBy.SOURCE, *DESTINATIONS)
+SERIES_GROUPS = (
+    FlowGroupBy.APP,
+    FlowGroupBy.SOURCE,
+    FlowGroupBy.CATEGORY,
+    FlowGroupBy.SEGMENT,
+    FlowGroupBy.APP_LINK,
+    *DESTINATIONS,
+)
 
 REFUSED: list[tuple[bool, FlowGroupBy, str, Any]] = [
     (False, FlowGroupBy.APP_LINK, "limit", 5),
     (False, FlowGroupBy.APP_LINK, "sort", [S.bytes_rx.desc()]),
-    (True, FlowGroupBy.APP_LINK, "limit", 5),
-    (True, FlowGroupBy.APP_LINK, "sort", [S.bytes_rx.desc()]),
     (True, FlowGroupBy.APP_LINK, "max_samples", 10),
-    *((True, group_by, "limit", 5) for group_by in LIMITLESS_SERIES),
     *((True, group_by, "metrics", [FlowMetric.BYTES_RX]) for group_by in DESTINATIONS),
 ]
 
@@ -93,11 +98,13 @@ async def test_refusal_message_is_exact(interval: ApiInterval) -> None:
     reader = FrameReader(FlowStub().protocol)
 
     with pytest.raises(ValueError, match=r"leave it out$") as raised:
-        _ = await reader.get_edge_flow_series(1, interval, FlowGroupBy.DEST_IP, limit=5)
+        _ = await reader.get_edge_flow_series(
+            1, interval, FlowGroupBy.APP_LINK, max_samples=10
+        )
 
     assert str(raised.value) == (
-        "limit is not sent for group_by=destIp: the VCO ignores it for this grouping, "
-        "so the result would not reflect it; leave it out"
+        "max_samples is not sent for group_by=appLink: the VCO ignores it for this "
+        "grouping, so the result would not reflect it; leave it out"
     )
 
 
@@ -120,17 +127,38 @@ async def _sent(
 
 
 @pytest.mark.anyio
-async def test_category_series_keeps_limit(
+async def test_series_limit_goes_out_with_the_groups_it_picks_from(
     mock_vco_client: MockVcoClientFactory, interval: ApiInterval
 ) -> None:
     sent = await _sent(
         mock_vco_client,
         "metrics/getEdgeCategorySeries",
         "e1_s_category_1d",
-        lambda a: a.get_edge_flow_series(1, interval, FlowGroupBy.CATEGORY, limit=5),
+        lambda a: a.get_edge_flow_series(
+            1,
+            interval,
+            FlowGroupBy.CATEGORY,
+            filters=F.app_category_id.in_([1, 2]),
+            limit=1,
+        ),
     )
 
-    assert sent[0]["limit"] == 5
+    assert (sent[0]["categories"], sent[0]["limit"]) == (["1", "2"], 1)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("group_by", SERIES_GROUPS)
+async def test_series_limit_without_named_groups_is_refused_before_any_call(
+    mock_vco_client: MockVcoClientFactory,
+    interval: ApiInterval,
+    group_by: FlowGroupBy,
+) -> None:
+    def no_call(_: object) -> NoReturn:
+        raise AssertionError
+
+    reader = FrameReader(await mock_vco_client(no_call))
+    with pytest.raises(FilterError, match="ignores limit"):
+        _ = await reader.get_edge_flow_series(1, interval, group_by, limit=5)
 
 
 @pytest.mark.anyio
@@ -142,11 +170,20 @@ async def test_app_link_series_sends_a_link_filter_as_its_selector(
         "metrics/getEdgeAppLinkSeries",
         "e1_s_applink_1d",
         lambda a: a.get_edge_flow_series(
-            1, interval, FlowGroupBy.APP_LINK, filters=F.link_id == 7
+            1,
+            interval,
+            FlowGroupBy.APP_LINK,
+            filters=F.link_id == 7,
+            limit=1,
+            sort=[S.packets_tx.desc()],
         ),
     )
 
-    assert sent[0]["links"] == [7]
+    assert (sent[0]["links"], sent[0]["limit"], sent[0]["sort"]) == (
+        [7],
+        1,
+        "packetsTx",
+    )
 
 
 @pytest.mark.anyio

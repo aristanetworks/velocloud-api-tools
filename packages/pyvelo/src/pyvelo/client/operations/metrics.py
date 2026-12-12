@@ -6,10 +6,13 @@ tunnels.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
+
+from pydantic import MISSING
 
 from pyvelo.client.exceptions import VcoEmptyResultError
 from pyvelo.client.filters.report import Reported, report_or_none
+from pyvelo.client.filters.spec import FilterError
 from pyvelo.client.filters.translate import split
 from pyvelo.client.operations._tagging import (
     PM_FLOW,
@@ -97,9 +100,20 @@ if TYPE_CHECKING:
 
     from pyvelo.client._client_protocol import VcoClientBaseProtocol
     from pyvelo.client.filters.report import FilterReport
+    from pyvelo.client.filters.translate import Split
     from pyvelo.client.paged import Paged
-    from pyvelo.core.base import IdentityLookup
+    from pyvelo.core.base import IdentityLookup, VcoModel
     from pyvelo.core.filters import Filter, Sort
+
+
+def _series[R: VcoModel](plan: Split[Any], request: R) -> R:
+    if getattr(request, "limit", MISSING) is not MISSING and not plan.params:
+        raise FilterError(
+            "a series read keeps the VCO's top 10 groups and ignores limit unless "
+            "the filter names its groups with == or in on the grouping field, so "
+            "limit would be silently dropped. Name the groups, or leave limit out"
+        )
+    return plan.request(request)
 
 
 async def _reported[T](
@@ -377,7 +391,7 @@ class MetricsMixin(Protocol):
         plan = split(filters, GetEdgeAppSeries.filterable, ids, sort=sort)
         return await _reported(
             self.portal_list(
-                "metrics/getEdgeAppSeries", plan.request(request), EdgeAppSeriesItem
+                "metrics/getEdgeAppSeries", _series(plan, request), EdgeAppSeriesItem
             ),
             plan.report,
         )
@@ -569,7 +583,7 @@ class MetricsMixin(Protocol):
         return await _reported(
             self.portal_list(
                 "metrics/getEdgeAppLinkSeries",
-                plan.request(request),
+                _series(plan, request),
                 EdgeAppLinkSeriesItem,
             ),
             plan.report,
@@ -601,7 +615,7 @@ class MetricsMixin(Protocol):
         return await _reported(
             self.portal_list(
                 "metrics/getEdgeCategorySeries",
-                plan.request(request),
+                _series(plan, request),
                 EdgeCategorySeriesItem,
             ),
             plan.report,
@@ -631,7 +645,7 @@ class MetricsMixin(Protocol):
         plan = split(filters, dest_filterable(request.attribute), ids, sort=sort)
         return await _reported(
             self.portal_list(
-                "metrics/getEdgeDestSeries", plan.request(request), EdgeDestSeriesItem
+                "metrics/getEdgeDestSeries", _series(plan, request), EdgeDestSeriesItem
             ),
             plan.report,
         )
@@ -661,7 +675,7 @@ class MetricsMixin(Protocol):
         return await _reported(
             self.portal_list(
                 "metrics/getEdgeDeviceSeries",
-                plan.request(request),
+                _series(plan, request),
                 EdgeDeviceSeriesItem,
             ),
             plan.report,
@@ -692,7 +706,7 @@ class MetricsMixin(Protocol):
         return await _reported(
             self.portal_list(
                 "metrics/getEdgeSegmentSeries",
-                plan.request(request),
+                _series(plan, request),
                 EdgeSegmentSeriesItem,
             ),
             plan.report,

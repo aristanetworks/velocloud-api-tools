@@ -260,18 +260,12 @@ def _refuse_series_ignored(
     group_by: FlowGroupBy,
     *,
     max_samples: int | None,
-    limit: int | None,
-    sort: Sort | None,
     metrics: list[FlowMetric] | None,
 ) -> None:
     if group_by is FlowGroupBy.APP_LINK:
-        _refuse_ignored(
-            group_by, {"limit": limit, "sort": sort, "max_samples": max_samples}
-        )
+        _refuse_ignored(group_by, {"max_samples": max_samples})
     elif group_by in _DEST_ATTR_MAP:
-        _refuse_ignored(group_by, {"limit": limit, "metrics": metrics})
-    elif group_by in (FlowGroupBy.APP, FlowGroupBy.SOURCE):
-        _refuse_ignored(group_by, {"limit": limit})
+        _refuse_ignored(group_by, {"metrics": metrics})
 
 
 async def _series_items(
@@ -307,10 +301,12 @@ async def _series_items(
             )
         case FlowGroupBy.APP_LINK:
             fields = {
-                k: v for k, v in sampled.items() if k not in {*_RANKING, "max_samples"}
+                k: v for k, v in sampled.items() if k not in {"edge_id", "max_samples"}
             }
             return await client.get_edge_app_link_series(
-                GetEdgeAppLinkSeries(**fields, id_=sampled["edge_id"]), filters=filters
+                GetEdgeAppLinkSeries(**fields, id_=sampled["edge_id"]),
+                filters=filters,
+                sort=sort,
             )
         case _:  # pyright: ignore[reportUnnecessaryComparison]  # a caller may pass a value outside the enum
             raise ValueError(f"Unknown group_by: {group_by}")  # pyright: ignore[reportUnreachable]  # a caller may pass a value outside the enum
@@ -330,9 +326,7 @@ async def read_edge_flow_series(  # noqa: PLR0913 (one argument per VCO request 
     filters: Filter | None = None,
 ) -> tuple[Reported[list[Any]], AlignedInterval, int]:
     """The VCO's flow series items, the interval sent, and 5-minute steps per sample."""
-    _refuse_series_ignored(
-        group_by, max_samples=max_samples, limit=limit, sort=sort, metrics=metrics
-    )
+    _refuse_series_ignored(group_by, max_samples=max_samples, metrics=metrics)
     sends_samples = group_by is not FlowGroupBy.APP_LINK
     steps = bucket_steps(interval.steps, max_samples if sends_samples else None)
     if sends_samples:

@@ -1212,8 +1212,8 @@ class EdgeAppLinkMetricsItem(VcoModel):
 
 
 class GetEdgeAppLinkSeries(FilterableRequest):
-    filterable: ClassVar[FilterSpec[list[EdgeFlowFilter]]] = FilterSpec(
-        edge_flow_fields((LINK_ID, "links")), EDGE_FLOW_WIRE
+    filterable: ClassVar[FilterSpec[list[EdgeFlowFilter]]] = _ranked(
+        edge_flow_fields((LINK_ID, "links"))
     )
     id_: Annotated[int, Alias("id"), Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
@@ -1221,6 +1221,8 @@ class GetEdgeAppLinkSeries(FilterableRequest):
     enterprise_id: int | MISSING = MISSING
     interval: ApiInterval
     metrics: list[AppLinkMetric] | MISSING = MISSING
+    limit: int | MISSING = MISSING
+    sort: AppLinkMetric | MISSING = MISSING
     links: list[int] | MISSING = MISSING
     filters: list[EdgeFlowFilter] | MISSING = MISSING
 

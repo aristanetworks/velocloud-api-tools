@@ -327,10 +327,10 @@ class FrameReader:
         *interval* without an end runs to now; it is widened to whole 5 minutes.
         There are at most *max_samples* (default 1024) samples, each a whole number
         of 5-minute rollups; the start may move earlier to fit. *filters* and *sort*
-        work as in ``get_edge_flow_metrics``; the VCO keeps its top 10 groups unless
-        *filters* names them with ``==`` or ``in`` on the grouping field. The VCO
-        ignores *limit* for applications, devices and destinations, *metrics* for
-        destinations, and *limit*, *sort* and *max_samples* for APP_LINK; those are
+        work as in ``get_edge_flow_metrics``. The VCO keeps its top 10 groups, and
+        ignores *limit*, unless *filters* names the groups with ``==`` or ``in`` on
+        the grouping field; *limit* without that is refused. The VCO ignores
+        *metrics* for destinations and *max_samples* for APP_LINK; those are
         refused. The VCO's last "other" entry is dropped.
         """
         ctx = self._flow_context(
