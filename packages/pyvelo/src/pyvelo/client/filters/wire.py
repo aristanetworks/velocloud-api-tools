@@ -8,11 +8,23 @@ VCO's tree models: a leaf is an ``ApiTreeFilter``, a group an ``ApiTreeAnd`` or
 A null test is a leaf with no value. With ``like_wildcards``, a text match holding a
 LIKE wildcard (percent, underscore or backslash) is not carried.
 With ``and_root``, the tree always has an ``and`` root, a leaf or ``or`` wrapped in one.
+
+``FlatWire`` encodes the flat condition list of the flow methods, which the VCO ANDs:
+
+| rule | why |
+| --- | --- |
+| ``All`` flattens; ``between`` is ``>=`` and ``<=`` | the list has no groups |
+| ``Any_`` only as one field's ``==``/``in``, merged | the VCO has no OR |
+| one non-negated leaf per field and VCO operator | the VCO ORs repeats |
+| no LIKE wildcard, bool or null test | they match other rows |
+| ``list``: every value list under ``values`` | a scalar zero matches none |
+| ``each``: one scalar leaf per value, numbers as text | as ``list``, no ``values`` |
+| ``one_or_list``: one value, else the list | the visibility form |
 """
 
-from collections.abc import Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import KW_ONLY, dataclass
-from typing import Annotated, Final, Self
+from typing import Annotated, Final, Literal, Self
 
 from pyvelo.client.enums.edge import SortDirection
 from pyvelo.client.filters.spec import FilterError, SortDir
@@ -58,8 +70,7 @@ class CheckedSortItem(SortItem):
     attribute: str
 
 
-def has_like_wildcard(condition: Condition) -> bool:
-    """Whether the VCO would read a text match as a LIKE pattern."""
+def _has_like_wildcard(condition: Condition) -> bool:
     return (
         condition.op in PATTERN_OPS
         and isinstance(condition.value, str)
@@ -166,7 +177,7 @@ class TreeWire:
                 continue
             if condition.value is None:
                 return _no_value(condition.field)
-            if self.like_wildcards and has_like_wildcard(condition):
+            if self.like_wildcards and _has_like_wildcard(condition):
                 return _like_refusal(condition)
             if _has_bool(condition.value):
                 return (
@@ -304,3 +315,156 @@ ALERTS_WIRE: Final = TreeWire(
     },
     like_wildcards=True,
 )
+
+
+_NEGATIONS: Final[frozenset[Op]] = frozenset(
+    {"!=", "not_in", "not_contains", "not_starts_with", "not_ends_with"}
+)
+_ANY_OPS: Final[frozenset[Op]] = frozenset({"==", "in"})
+
+type FlatValues = Literal["list", "each", "one_or_list"]
+type FlatLeaf[L] = Callable[[str, str, Scalar | list[Scalar]], L]
+
+
+def _scalars(condition: Condition) -> list[Scalar]:
+    value = condition.value
+    return list(value) if isinstance(value, list) else [] if value is None else [value]
+
+
+def _disjuncts(node: Filter) -> Iterator[Filter]:
+    if isinstance(node, Any_):
+        for child in node.any:
+            yield from _disjuncts(child)
+    else:
+        yield node
+
+
+def _merged(node: Any_) -> Condition:
+    leaves = list(_disjuncts(node))
+    conditions = [leaf for leaf in leaves if isinstance(leaf, Condition)]
+    field = conditions[0].field if conditions else None
+    if len(conditions) != len(leaves) or any(
+        c.field != field or c.op not in _ANY_OPS for c in conditions
+    ):
+        raise FilterError(
+            "the VCO ANDs every condition of a flow filter, so an any group would be "
+            "read as all: only one field's == and in tests can be combined with any"
+        )
+    values = list(dict.fromkeys(v for c in conditions for v in _scalars(c)))
+    if len(values) == 1:
+        return Condition(field=conditions[0].field, op="==", value=values[0])
+    return Condition(field=conditions[0].field, op="in", value=values)
+
+
+def _conjuncts(node: Filter) -> Iterator[Condition]:
+    match node:
+        case All():
+            for child in node.all:
+                yield from _conjuncts(child)
+        case Any_() if len(node.any) == 1:
+            yield from _conjuncts(node.any[0])
+        case Any_():
+            yield _merged(node)
+        case Condition(op="between"):
+            low, high = _scalars(node)
+            yield Condition(field=node.field, op=">=", value=low)
+            yield Condition(field=node.field, op="<=", value=high)
+        case Condition():
+            yield node
+
+
+@dataclass(frozen=True)
+class FlatWire[L, W]:
+    """The flat condition list of a flow read, built from the read's leaf model."""
+
+    ops: Mapping[Op, str]
+    leaf: FlatLeaf[L]
+    group: Callable[[list[L]], W]
+    _: KW_ONLY
+    values: FlatValues = "list"
+
+    def _checked(self, filter: Filter) -> list[Condition]:  # noqa: A002
+        conditions = list(_conjuncts(filter))
+        repeated: set[tuple[str, str]] = set()
+        for condition in conditions:
+            refusal = self._refusal(condition)
+            if refusal is not None:
+                raise FilterError(refusal)
+            if condition.op in _NEGATIONS:
+                continue
+            key = (condition.field, self.ops[condition.op])
+            if key in repeated:
+                raise FilterError(
+                    f"field {condition.field!r} has two {key[1]!r} tests: the VCO ORs "
+                    f"the values of a field's repeated test, so both together would "
+                    f"match rows either one matches. Combine them into one test"
+                )
+            repeated.add(key)
+        return conditions
+
+    def _refusal(self, condition: Condition) -> str | None:
+        if condition.op not in self.ops:
+            return (
+                f"the VCO's flow filter has no {condition.op!r}: it ignores an "
+                f"operator it does not know and returns every row. Allowed: "
+                f"{', '.join(map(repr, self.ops))}"
+            )
+        values = _scalars(condition)
+        if _has_bool(values):
+            return (
+                f"field {condition.field!r} has a bool value: the VCO takes strings "
+                f"and numbers, so a bool would be misread"
+            )
+        if _has_like_wildcard(condition):
+            return _like_refusal(condition)
+        if self.values == "each" and "" in values:
+            return (
+                f"field {condition.field!r} tests an empty text: this read drops an "
+                f"empty value and returns every row"
+            )
+        return None
+
+    def carries(self, filter: Filter) -> bool:  # noqa: A002
+        """Whether every condition reaches the VCO as written, ANDed with the rest."""
+        try:
+            _ = self._checked(filter)
+        except FilterError:
+            return False
+        return True
+
+    def encode(self, server: Filter) -> W:
+        """The leaves of *server*, refusing a part the flat list would misread."""
+        leaves: list[L] = []
+        for condition in self._checked(server):
+            op = self.ops[condition.op]
+            values = _scalars(condition)
+            match self.values:
+                case "list":
+                    leaves.append(self.leaf(condition.field, op, values))
+                case "each":
+                    leaves.extend(
+                        self.leaf(condition.field, op, _as_text(value))
+                        for value in values
+                    )
+                case "one_or_list":
+                    one = values[0] if len(values) == 1 else values
+                    leaves.append(self.leaf(condition.field, op, one))
+        return self.group(leaves)
+
+
+def _as_text(value: Scalar) -> Scalar:
+    return str(value) if isinstance(value, int | float) else value
+
+
+FLAT_OPS: Final[Mapping[Op, str]] = {
+    "==": "is",
+    "!=": "isNot",
+    "in": "is",
+    "not_in": "isNot",
+    "contains": "contains",
+    "not_contains": "notContains",
+    "starts_with": "startsWith",
+    "not_starts_with": "notStartsWith",
+    ">=": "greaterOrEquals",
+    "<=": "lesserOrEquals",
+}

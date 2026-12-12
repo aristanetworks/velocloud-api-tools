@@ -52,7 +52,6 @@ from pyvelo.client.enums.monitoring import (
     NvsTunnelTag,
     TunnelState,
 )
-from pyvelo.client.filters.identities import EDGE_LOGICAL_ID, LINK_INTERNAL_ID
 from pyvelo.client.filters.report import FilterReport
 from pyvelo.client.filters.request import FilterableRequest
 from pyvelo.client.filters.spec import (
@@ -66,6 +65,7 @@ from pyvelo.client.filters.spec import (
 )
 from pyvelo.client.filters.spec import Field as FilterField
 from pyvelo.client.filters.wire import LINK_INSIGHTS_WIRE, SortItem
+from pyvelo.client.schemas.filter_ids import EDGE_LOGICAL_ID, LINK_INTERNAL_ID
 from pyvelo.core import (
     Alias,
     ApiInterval,

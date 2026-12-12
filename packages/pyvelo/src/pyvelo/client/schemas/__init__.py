@@ -129,8 +129,9 @@ from pyvelo.client.schemas.license import (
 )
 from pyvelo.client.schemas.metrics import (
     EdgeAppMetrics,
+    EdgeFlowFilter,
     EnterpriseAppOtherMetrics,
-    EnterpriseFlowMetricsFilter,
+    EnterpriseFlowFilter,
     EnterpriseFlowMetricsItem,
     GetEdgeSdwanPeerPathMetrics,
     GetEdgeSdwanPeerPathSeries,
@@ -191,6 +192,7 @@ __all__ = [
     "EdgeAppMetrics",
     "EdgeCertificate",
     "EdgeConfiguration",
+    "EdgeFlowFilter",
     "EdgeHaActiveStandbyData",
     "EdgeHaActiveStandbyInfo",
     "EdgeHaClusterData",
@@ -215,7 +217,7 @@ __all__ = [
     "EnterpriseConfigurationModule",
     "EnterpriseConfigurationProfile",
     "EnterpriseEdgeLink",
-    "EnterpriseFlowMetricsFilter",
+    "EnterpriseFlowFilter",
     "EnterpriseFlowMetricsItem",
     "EnterpriseServiceBase",
     "EnterpriseServiceSummary",

@@ -46,6 +46,7 @@ from pyvelo.client.schemas.metrics import (
     GetEdgeNetworkInterfaceSeries,
     GetEdgeSdwanPeerPathMetrics,
     GetEdgeSdwanPeerPathSeries,
+    GetEnterpriseFlowMetrics,
     GetGatewayStatusMetrics,
     GetGatewayStatusSeries,
     GetNsdEdgeTunnelStats,
@@ -79,7 +80,6 @@ from pyvelo.frames._flow import (
     ENTERPRISE_NAMES,
     FLOW_NAMES,
     FlowContext,
-    FlowQuery,
     edge_flow_series_frame,
     edge_flow_totals_frame,
     enterprise_flow_frame,
@@ -263,11 +263,6 @@ class FrameReader:
             vantage=Vantage(entity="edge", id=edge_id),
         )
 
-    async def _flow_ids(
-        self, filters: Filter, spec: FilterSpec[Any]
-    ) -> ResolverRegistry | None:
-        return await self._ids() if _takes_ids(filters, spec) else None
-
     async def get_edge_flow_metrics(  # noqa: PLR0913 (one argument per VCO request field)
         self,
         edge_id: int,
@@ -282,9 +277,11 @@ class FrameReader:
         """An edge's flow totals over *interval*, one row per group of *group_by*.
 
         *interval* without an end runs to now; it is widened to whole 5 minutes.
-        *filters* narrows the flow rows before aggregation. The VCO's last
-        "other" entry goes to ``meta.others``. APP_LINK groups by link and
-        refuses *limit* and *sort*.
+        *filters* tests the flows before the VCO totals them; *sort* ranks the groups
+        by one metric, descending, ``total_bytes`` by default. The VCO's last "other"
+        entry, which totals the groups past *limit*, goes to ``meta.others``. The
+        measures are *metrics*, else every flow metric. With APP_LINK a row is a link,
+        and the VCO takes no *limit* or *sort*; they are refused.
         """
         ctx = self._flow_context(
             "get_edge_flow_metrics",
@@ -301,10 +298,11 @@ class FrameReader:
             edge_id,
             ctx.interval,
             group_by,
-            query=FlowQuery(filters, sort, self._flow_ids),
             enterprise_id=self._enterprise_id,
             limit=limit,
+            sort=sort,
             metrics=metrics,
+            filters=filters,
         )
         ctx = dataclasses.replace(ctx, filters=_applied_filter(items.filter_report))
         names = await self._names(**FLOW_NAMES.get(group_by, {}))
@@ -326,10 +324,12 @@ class FrameReader:
 
         *interval* without an end runs to now; it is widened to whole 5 minutes.
         There are at most *max_samples* (default 1024) samples, each a whole number
-        of 5-minute rollups; the start may move earlier to fit. The VCO ignores *limit*
-        for applications, devices and destinations, *metrics* for destinations, and
-        *limit*, *sort* and *max_samples* for APP_LINK; those are refused. The VCO's
-        last "other" entry is dropped.
+        of 5-minute rollups; the start may move earlier to fit. *filters* and *sort*
+        work as in ``get_edge_flow_metrics``; the VCO keeps its top 10 groups unless
+        *filters* names them with ``==`` or ``in`` on the grouping field. The VCO
+        ignores *limit* for applications, devices and destinations, *metrics* for
+        destinations, and *limit*, *sort* and *max_samples* for APP_LINK; those are
+        refused. The VCO's last "other" entry is dropped.
         """
         ctx = self._flow_context(
             "get_edge_flow_series",
@@ -347,11 +347,12 @@ class FrameReader:
             edge_id,
             ctx.interval,
             group_by,
-            query=FlowQuery(filters, sort, self._flow_ids),
             enterprise_id=self._enterprise_id,
             max_samples=max_samples,
             limit=limit,
+            sort=sort,
             metrics=metrics,
+            filters=filters,
         )
         ctx = dataclasses.replace(
             ctx, interval=sent, filters=_applied_filter(items.filter_report)
@@ -380,8 +381,9 @@ class FrameReader:
 
         *interval* without an end runs to now; it is widened to whole 5 minutes.
         Rows by edge or link carry ``edge_id``, resolved from the VCO's logical or
-        link ID; other rows are enterprise-wide. The measures are *metrics*, else
-        every flow metric. *exclude_edge_hubs* leaves hub edges out.
+        link ID; other rows are enterprise-wide. *filters* and *sort* work as in
+        ``get_edge_flow_metrics``. The measures are *metrics*, else every flow metric.
+        *exclude_edge_hubs* leaves hub edges out.
         """
         aligned = align_interval(interval)
         ctx = FlowContext(
@@ -406,9 +408,13 @@ class FrameReader:
             self._client,
             aligned,
             view_by,
-            query=FlowQuery(filters, sort, self._flow_ids),
             enterprise_id=self._enterprise_id,
+            filters=filters,
+            ids=await self._ids()
+            if _takes_ids(filters, GetEnterpriseFlowMetrics.filterable)
+            else None,
             limit=limit,
+            sort=sort,
             metrics=metrics,
             exclude_edge_hubs=exclude_edge_hubs,
         )

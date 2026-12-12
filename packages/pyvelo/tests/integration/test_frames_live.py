@@ -115,7 +115,7 @@ class TestEdgeFlowMetrics:
             edge_id=ctx.first_edge.id,
             interval=interval,
             group_by=FlowGroupBy.DEST_FQDN,
-            filters=F.destination == "google.com",
+            filters=F.dest_fqdn == "google.com",
         )
         assert_frame_valid(frame)
 

@@ -4,9 +4,7 @@ from typing import Any, cast
 
 import polars as pl
 import pytest
-from pyvelo.client.schemas.metrics import (
-    EdgeSegmentMetricsItem,
-)
+from pyvelo.client.schemas.metrics import EdgeSegmentMetricsItem
 from pyvelo.core import ApiInterval
 from pyvelo.core.filters import F
 from pyvelo.frames import _time as time_module
@@ -199,24 +197,19 @@ async def test_app_link_rows_are_links(mock_vco_client: MockVcoClientFactory) ->
     assert _sent(replay, "metrics/getEdgeAppLinkMetrics").get("filters") is None
 
 
-async def test_app_link_filters_kept_in_source(
+async def test_app_link_filter_is_sent_as_values_and_reported(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
-    filters = _doc("e1_m_applink_app")["params"]["filters"]
     frame, replay = await _frame(
-        mock_vco_client,
-        "e1_m_applink_app",
-        filters=F.app_id == 4094,
+        mock_vco_client, "e1_m_applink_app", filters=F.app_id == 4094
     )
-    assert _meta(frame).source.params["filters"] == {
-        "field": "app_id",
-        "op": "==",
-        "value": 4094,
-    }
+    assert _sent(replay, "metrics/getEdgeAppLinkMetrics")["filters"] == [
+        {"field": "application", "op": "is", "values": [4094]}
+    ]
     applied = _meta(frame).filters
     assert applied is not None
     assert applied.sent == [F.app_id == 4094]
-    assert _sent(replay, "metrics/getEdgeAppLinkMetrics")["filters"] == filters
+    assert applied.sort_sent == []
 
 
 async def test_segment_totals_empty_have_full_schema(

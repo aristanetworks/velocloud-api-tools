@@ -22,7 +22,7 @@ class BasicMetricViewBy(StrEnum):
 
 
 class FlowFilterField(StrEnum):
-    DEVICE = "device"
+    CLIENT = "client"
     DEST_FQDN = "destFQDN"
     DEST_DOMAIN = "destDomain"
     SOURCE_IP = "sourceIp"
@@ -288,6 +288,7 @@ class FlowVisibilityFilterField(StrEnum):
     BYTES_TX = "bytesTx"
     PACKETS_RX = "packetsRx"
     PACKETS_TX = "packetsTx"
+    LINK_ID = "linkId"
     LINK_LOGICAL_ID = "linkLogicalId"
     ISP = "isp"
     BUSINESS_RULE_NAME = "businessRuleName"

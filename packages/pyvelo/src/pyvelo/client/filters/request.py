@@ -39,10 +39,11 @@ class FilterableRequest(VcoModel):
             raise ValueError(_RAW_SORT)
         return value
 
-    @field_validator("sort", "sort_order", mode="before", check_fields=False)
+    @field_validator("sort", mode="before", check_fields=False)
     @classmethod
     def _refuse_raw_rank(cls, value: object) -> object:
-        if value is not MISSING:
+        spec: FilterSpec[Any] | None = getattr(cls, "filterable", None)
+        if value is not MISSING and spec is not None and spec.ranks:
             raise ValueError(_RAW_SORT)
         return value
 
@@ -59,10 +60,11 @@ class FilterableRequest(VcoModel):
                 f"read's filter would have no request field to travel in and would "
                 f"never reach the VCO. Declare a filters field that defaults to MISSING"
             )
-        if spec.scalar_sort is not None and "sort" not in cls.model_fields:
+        if spec.ranks and "sort" not in cls.model_fields:
             raise TypeError(
-                f"{cls.__name__} needs a sort field: the VCO would otherwise rank "
-                "the rows by its own order"
+                f"{cls.__name__} declares ranks but has no sort field: its rank would "
+                f"never reach the VCO, which would keep other top rows. Declare a "
+                f"sort field that defaults to MISSING"
             )
         if spec.sort_item is not None and "sort_by" not in cls.model_fields:
             raise TypeError(

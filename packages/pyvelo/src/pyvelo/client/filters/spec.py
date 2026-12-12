@@ -23,6 +23,7 @@ Where-kinds, which say how a condition on the field reaches the rows:
 | --- | --- | --- |
 | server | ``server(vco_name)`` | a condition in the VCO's filter object |
 | param | ``param(request_field)`` | a request field of the call, such as IDs |
+| param | ``param(field, server=name)`` | top-level ``==``/``in`` there, else server |
 | client | ``client(accessor)`` | tested here on each item, by dotted attribute path |
 
 Declarations that shape what is sent beyond the caller's filter and sort:
@@ -33,13 +34,14 @@ Declarations that shape what is sent beyond the caller's filter and sort:
 | ``server_ops`` | ``Field`` | the only operators the VCO filters; others tested here |
 | ``widen`` | ``FilterSpec`` | ``Widen``s lifting a narrowing the VCO makes itself |
 | ``default_sort`` | ``FilterSpec`` | sent and reported when the caller gives no sort |
+| ``ranks`` | ``FilterSpec`` | metrics the VCO ranks by, descending, as ``sort`` |
 """
 
 import hashlib
 import json
 import types
 from collections import deque
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from enum import Enum
@@ -195,7 +197,6 @@ _ORDERED_OPS: Final[tuple[Op, ...]] = (
     "is_not_null",
 )
 _ARRAY_VALUE_OPS: Final[frozenset[Op]] = LIST_OPS | frozenset[Op]({"between"})
-PARAM_OPS: Final[frozenset[Op]] = frozenset({"==", "in"})
 
 
 def default_ops(type_: ValueType) -> tuple[Op, ...]:
@@ -216,10 +217,10 @@ class Server:
 
 @dataclass(frozen=True)
 class Param:
-    """Filtered by a request field of the call."""
+    """Filtered by a request field of the call, else by ``vco_name`` when set."""
 
     request_field: str
-    stringify: bool = False
+    vco_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -246,9 +247,12 @@ def server(vco_name: str) -> Server:
     return Server(_named("server", vco_name))
 
 
-def param(request_field: str, *, stringify: bool = False) -> Param:
-    """A field filtered through the request field *request_field*."""
-    return Param(_named("param", request_field), stringify)
+def param(request_field: str, *, server: str | None = None) -> Param:
+    """A field filtered through *request_field*, or the VCO's filter as *server*."""
+    return Param(
+        _named("param", request_field),
+        None if server is None else _named("server", server),
+    )
 
 
 def client(accessor: str) -> Client:
@@ -269,19 +273,13 @@ class Field:
     )
     sort_name: str | None = dataclass_field(default=None, kw_only=True)
     item: str | None = dataclass_field(default=None, kw_only=True)
-    item_value: Callable[[object], object] | None = dataclass_field(
-        default=None, kw_only=True
-    )
-    """Converts the returned value for local filters and sorts."""
-    server_only: bool = dataclass_field(default=False, kw_only=True)
-    """The VCO filters this field but omits it from the returned row."""
-    local_id: bool = dataclass_field(default=False, kw_only=True)
-    """The row carries the integer ID rather than the identifier sent to the VCO."""
     missing_is_null: bool = dataclass_field(default=False, kw_only=True)
     """The VCO returns this field's null as a value the item reads as missing, so a
     missing value is tested here as null."""
     negation_keeps_null: bool | None = dataclass_field(default=None, kw_only=True)
     """Overrides the spec's ``negation_keeps_null`` for this field when set."""
+    equality_ignores_case: bool | None = dataclass_field(default=None, kw_only=True)
+    """Overrides the spec's ``text_equality_ignores_case`` for this field when set."""
     server_values: frozenset[str] | None = dataclass_field(default=None, kw_only=True)
     """The only values the VCO filters this field by; others are tested here."""
     server_ops: frozenset[Op] | None = dataclass_field(default=None, kw_only=True)
@@ -307,7 +305,7 @@ class Field:
     def _check_ops(self) -> None:
         if self.ops is None:
             return
-        if not self.ops and self.sort is None:
+        if not self.ops:
             raise FilterError(
                 f"field {self.name!r} declares no operators: it could never be "
                 f"filtered. Omit ops to take {listed(default_ops(self.type))}"
@@ -364,7 +362,7 @@ class Field:
 
     def vco_refusal(self, condition: Condition) -> str | None:
         """Why the VCO does not filter *condition*, or None when it does."""
-        if not isinstance(self.where, Server):
+        if not isinstance(self.where, Server) and self.vco_name is None:
             return (
                 f"{self.name!r} is filtered by {type(self.where).__name__.lower()}, "
                 f"not by the VCO"
@@ -392,6 +390,14 @@ class Field:
     def vco_filters(self, condition: Condition) -> bool:
         """Whether the VCO filters *condition*, by its field, operator and values."""
         return self.vco_refusal(condition) is None
+
+    @property
+    def vco_name(self) -> str | None:
+        """The name the VCO's filter object takes this field by, if it takes it."""
+        where = self.where
+        if isinstance(where, Server | Param):
+            return where.vco_name
+        return None
 
     @property
     def item_path(self) -> str:
@@ -467,8 +473,9 @@ def _scalar_schema(type_: ValueType) -> JsonObject:
     return {"type": "integer"}
 
 
-def _value_schema(type_: ValueType, ops: tuple[Op, ...]) -> JsonObject | None:
-    scalar = _scalar_schema(type_)
+def _value_schema(field_: Field) -> JsonObject | None:
+    ops = field_.effective_ops
+    scalar = _scalar_schema(field_.type)
     options: list[JsonObject] = []
     if any(op not in _ARRAY_VALUE_OPS and op not in NULL_OPS for op in ops):
         options.append(scalar)
@@ -479,17 +486,12 @@ def _value_schema(type_: ValueType, ops: tuple[Op, ...]) -> JsonObject | None:
     return {"anyOf": options}
 
 
-def _condition_schema(field_: Field, *, ranked: bool) -> JsonObject | None:
-    ops: tuple[Op, ...] = field_.effective_ops
-    if ranked and isinstance(field_.where, Param):
-        ops = tuple(op for op in ops if op in PARAM_OPS)
-    if not ops:
-        return None
+def _condition_schema(field_: Field) -> JsonObject:
     properties: JsonObject = {
         "field": {"enum": [field_.name]},
-        "op": {"enum": list(ops)},
+        "op": {"enum": list(field_.effective_ops)},
     }
-    value = _value_schema(field_.type, ops)
+    value = _value_schema(field_)
     if value is not None:
         properties["value"] = value
     return {
@@ -536,21 +538,22 @@ class FilterSpec[W]:
     text_equality_ignores_case: bool = dataclass_field(default=False, kw_only=True)
     """The VCO's text ``==``, ``!=``, ``in`` and ``not_in`` ignore case, so pyvelo's
     do too; otherwise pyvelo's are exact."""
+    text_match_ignores_case: bool = dataclass_field(default=True, kw_only=True)
+    """The VCO's ``contains``, ``starts_with`` and their kin ignore case, so pyvelo's
+    do too; otherwise pyvelo's are exact."""
     negation_keeps_null: bool = dataclass_field(default=False, kw_only=True)
     """The VCO's ``!=``, ``not_in`` and ``not_*`` text tests keep rows whose value is
     null, so pyvelo's do too."""
     sort_item: SortItemOf | None = dataclass_field(default=None, kw_only=True)
     """Builds one ``sort_by`` item of the request from a VCO sort name and direction."""
-    scalar_sort: Callable[[str], str] | None = dataclass_field(
-        default=None, kw_only=True
-    )
-    """Builds the single descending ranking metric of a top-N request."""
     tie_key: SortKey | None = dataclass_field(default=None, kw_only=True)
     """Sent after caller keys not naming it: the VCO pages by the sent keys alone."""
     widen: tuple[Widen, ...] = dataclass_field(default=(), kw_only=True)
     """Sent beside a filter with no top-level condition on their field; not reported."""
     default_sort: tuple[SortKey, ...] = dataclass_field(default=(), kw_only=True)
     """Sent when the caller gives no sort; every key is one the VCO sorts."""
+    ranks: Mapping[str, str] = dataclass_field(default_factory=dict, kw_only=True)
+    """Sort names the VCO ranks by, descending only, sent as the request's ``sort``."""
 
     def __post_init__(self) -> None:
         """Refuse duplicate fields, bad defaults, widenings, sorts or item type."""
@@ -582,19 +585,18 @@ class FilterSpec[W]:
             self._check_item_path(field_)
 
     def _check_sorts(self) -> None:
-        if self.scalar_sort is not None and (
-            not self.ranked or self.sort_item is not None or self.max_sort_keys != 1
-        ):
-            raise FilterError(
-                "a scalar sort sends one descending ranking key: use a ranked "
-                "read with one key and no sort_item"
-            )
         server_sorted = [f.name for f in self.fields if f.sort == "server"]
-        if server_sorted and self.sort_item is None and self.scalar_sort is None:
+        if server_sorted and self.sort_item is None:
             raise FilterError(
                 f"fields {listed(server_sorted)} sort on the server, but the spec "
                 f"declares no sort_item to carry their keys in the request: the VCO "
                 f"would never see them. Declare sort_item"
+            )
+        if self.ranks and self.max_sort_keys != 1:
+            raise FilterError(
+                f"max_sort_keys is {self.max_sort_keys} with ranks: the VCO takes a "
+                f"rank in place of its sort keys, so the keys after a rank would be "
+                f"ignored. Declare max_sort_keys of 1"
             )
         if self.max_sort_keys < 1:
             raise FilterError(
@@ -652,6 +654,8 @@ class FilterSpec[W]:
                 f"{slots}"
             )
         for key in self.default_sort:
+            if key.field in self.ranks and key.dir == "desc":
+                continue
             if self.field(key.field).sort != "server":
                 raise FilterError(
                     f"default_sort names {key.field!r}, which the VCO does not sort: "
@@ -670,10 +674,7 @@ class FilterSpec[W]:
         self.native(field_)
 
     def _check_item_path(self, field_: Field) -> None:
-        if not field_.server_only:
-            deque(
-                walk_item_path(field_.name, self.item_type, field_.item_path), maxlen=0
-            )
+        deque(walk_item_path(field_.name, self.item_type, field_.item_path), maxlen=0)
 
     def native(self, field_: Field) -> Field:
         """The text field that filters on the value an ``IdOf`` field resolves to."""
@@ -713,11 +714,7 @@ class FilterSpec[W]:
         It is its own schema resource (``$id``), so nested groups refer to it by that
         id and still resolve when it is embedded as a property of a larger schema.
         """
-        conditions = [
-            condition
-            for field_ in self.fields
-            if (condition := _condition_schema(field_, ranked=self.ranked)) is not None
-        ]
+        conditions = [_condition_schema(field_) for field_ in self.fields]
         digest = hashlib.sha256(json.dumps(conditions).encode()).hexdigest()
         ref = f"urn:pyvelo:filter:{digest[:16]}"
         return {

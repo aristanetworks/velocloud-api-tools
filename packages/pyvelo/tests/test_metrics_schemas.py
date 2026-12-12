@@ -12,17 +12,21 @@ from pyvelo.client.schemas.metrics import (
     GetEdgeFlowVisibilityMetrics,
 )
 
-from ._type_support import require_present
+from ._type_support import JsonObject, require_present
 
 
-def test_flow_visibility_refuses_raw_sort_by() -> None:
-    with pytest.raises(ValidationError, match="Pass the sort"):
+@pytest.mark.parametrize(
+    "raw",
+    [
+        {"sortBy": [{"attribute": "application", "type": "DESC"}]},
+        {"sort": "totalBytes"},
+        {"filters": {"and": []}},
+    ],
+)
+def test_flow_visibility_request_refuses_raw_filter_and_sort(raw: JsonObject) -> None:
+    with pytest.raises(ValidationError, match="Pass the"):
         _ = GetEdgeFlowVisibilityMetrics.model_validate(
-            {
-                "edgeId": 1,
-                "interval": {"start": "2024-01-01T00:00:00Z"},
-                "sortBy": [{"attribute": "application", "type": "DESC"}],
-            }
+            {"edgeId": 1, "interval": {"start": "2024-01-01T00:00:00Z"}, **raw}
         )
 
 

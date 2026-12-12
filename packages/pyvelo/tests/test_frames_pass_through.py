@@ -14,7 +14,7 @@ from pyvelo.client.enums.metrics import (
     EnterpriseFirewallMetricsWith,
     NniMetric,
 )
-from pyvelo.client.filters.report import ReportedRows
+from pyvelo.client.filters.report import ReportedList
 from pyvelo.client.schemas.metrics import (
     FirewallEdgeSummaryMetricsItem,
     FirewallIdpsMetricsItem,
@@ -87,9 +87,11 @@ class Stub:
     def reader(self) -> FrameReader:
         return FrameReader(cast("VcoClientProtocol", cast("object", self)))
 
-    async def get_enterprise_flow_metrics(self, request: Any) -> ReportedRows[object]:
+    async def get_enterprise_flow_metrics(
+        self, request: Any, **_: object
+    ) -> ReportedList[object]:
         self.requests.append(request)
-        return ReportedRows([])
+        return ReportedList()
 
     async def get_link_quality_events(self, request: Any) -> object:
         self.requests.append(request)

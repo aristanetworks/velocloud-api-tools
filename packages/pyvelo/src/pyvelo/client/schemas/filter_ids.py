@@ -1,4 +1,4 @@
-"""VCO identifiers used to filter edges and links in monitoring reads."""
+"""Integer edge and link IDs, as the identifiers the VCO's filters compare."""
 
 from typing import Final
 

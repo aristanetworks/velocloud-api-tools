@@ -3,7 +3,6 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, cast, final
 
-import httpx2
 import pytest
 from pydantic import MISSING
 from pyvelo.client.enums.metrics import (
@@ -13,7 +12,7 @@ from pyvelo.client.enums.metrics import (
     LinkMetric,
     StatusMetric,
 )
-from pyvelo.client.filters.report import ReportedRows
+from pyvelo.client.filters.report import ReportedList
 from pyvelo.client.schemas.configuration import GetAllApplicationsResult
 from pyvelo.client.schemas.metrics import (
     EdgeAppMetricsItem,
@@ -28,14 +27,11 @@ from pyvelo.frames.enums import FlowGroupBy, FlowMetric
 from pyvelo.frames.reader import FrameReader
 
 from ._replay import recording
-from ._type_support import parse_json_object
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from pyvelo.client.protocol import VcoClientProtocol
-
-    from ._type_support import MockVcoClientFactory
 
 STATUS_KEYS = [m.value for m in StatusMetric]
 LAB_STATUS: dict[str, Any] = {
@@ -70,11 +66,13 @@ class Stub:
         status: object = None,
         series: object = None,
         items: Sequence[object] = (),
+        empty: bool = False,
     ) -> None:
         self.requests: list[Any] = []
         self._status = status
         self._series = series
         self._items = items
+        self._empty = empty
 
     @property
     def protocol(self) -> VcoClientProtocol:
@@ -82,7 +80,7 @@ class Stub:
 
     def _answer(self, request: object) -> Sequence[object]:
         self.requests.append(request)
-        return self._items
+        return () if self._empty else self._items
 
     async def get_edge_status_metrics(self, request: object) -> object:
         self.requests.append(request)
@@ -97,16 +95,20 @@ class Stub:
             recording("applications", "flows_events")
         )
 
-    async def get_edge_app_metrics(self, request: object) -> ReportedRows[object]:
-        return ReportedRows(self._answer(request))
+    async def get_edge_app_metrics(
+        self, request: object, **_: object
+    ) -> ReportedList[object]:
+        return ReportedList(self._answer(request))
 
-    async def get_edge_app_series(self, request: object) -> ReportedRows[object]:
-        return ReportedRows(self._answer(request))
+    async def get_edge_app_series(
+        self, request: object, **_: object
+    ) -> ReportedList[object]:
+        return ReportedList(self._answer(request))
 
     async def get_enterprise_flow_metrics(
-        self, request: object
-    ) -> ReportedRows[object]:
-        return ReportedRows(self._answer(request))
+        self, request: object, **_: object
+    ) -> ReportedList[object]:
+        return ReportedList(self._answer(request))
 
     async def get_edge_link_metrics(self, request: object) -> Sequence[object]:
         return self._answer(request)
@@ -224,23 +226,11 @@ async def test_flow_metrics_narrowed() -> None:
     ]
 
 
-async def _null_app_flow_reader(mock_vco_client: MockVcoClientFactory) -> FrameReader:
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        method = parse_json_object(request.content)["method"]
-        result = None
-        if method == "configuration/getApplications":
-            result = recording("applications", "flows_events")
-        return httpx2.Response(200, json={"result": result})
-
-    return FrameReader(await mock_vco_client(handler))
-
-
 @pytest.mark.anyio
-async def test_flow_metrics_empty_result_keeps_columns(
-    mock_vco_client: MockVcoClientFactory,
-) -> None:
-    reader = await _null_app_flow_reader(mock_vco_client)
-    frame = await reader.get_edge_flow_metrics(
+async def test_flow_metrics_empty_result_keeps_columns() -> None:
+    stub = Stub(empty=True)
+
+    frame = await FrameReader(stub.protocol).get_edge_flow_metrics(
         1, CLOSED, FlowGroupBy.APP, metrics=[FlowMetric.BYTES_TX]
     )
 
@@ -279,11 +269,10 @@ async def test_flow_metrics_flow_count_is_a_narrowing_choice() -> None:
 
 
 @pytest.mark.anyio
-async def test_flow_series_empty_result_keeps_ts_and_metric_columns(
-    mock_vco_client: MockVcoClientFactory,
-) -> None:
-    reader = await _null_app_flow_reader(mock_vco_client)
-    frame = await reader.get_edge_flow_series(
+async def test_flow_series_empty_result_keeps_ts_and_metric_columns() -> None:
+    stub = Stub(empty=True)
+
+    frame = await FrameReader(stub.protocol).get_edge_flow_series(
         1, CLOSED, FlowGroupBy.APP, metrics=[FlowMetric.BYTES_TX]
     )
 
@@ -344,7 +333,7 @@ async def test_enterprise_flow_metrics_default_columns(interval: ApiInterval) ->
 async def test_enterprise_flow_metrics_narrowed_and_empty(
     interval: ApiInterval,
 ) -> None:
-    empty = Stub()
+    empty = Stub(empty=True)
 
     frame = await FrameReader(empty.protocol).get_enterprise_flow_metrics(
         interval, BasicMetricViewBy.APPLICATION, metrics=[DestMetric.FLOW_COUNT]
