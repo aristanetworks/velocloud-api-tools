@@ -8,10 +8,8 @@ and layer errors.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from typing import Any, Final, cast, override
-
-from pyvelo.client.enums.configuration import python_module_name
 
 
 def _rebuild_error(cls: type[VcoError], args: tuple[Any, ...]) -> VcoError:
@@ -264,63 +262,6 @@ class VcoCredentialsError(VcoError):
     """
 
 
-class HubListError(VcoError):
-    """Raised when one module's plan would change a segment's hub lists.
-
-    The plan would add a hub to them, or remove one.
-
-    A hub in the ``vpn`` lists of a profile's segment (the hub list, the
-    bridge list and the backhaul list) needs its role set on the hub's
-    service, and a hub taken out needs it cleared. The pipeline does that as a
-    step of the save; one module write cannot, so the VCO would list a hub no
-    edge can use, or lose one's roles. ``segment`` is the segment's name (None
-    when the error is about several), ``lists`` the paths of the lists whose
-    members differ from the module as read, from the segment, in attribute
-    names (``vpn.backhaul_edges``), ``hubs`` the
-    names of the hubs added or removed, and ``edges`` the
-    Edges (their IDs and names) that the change would leave with a hub they
-    cannot use. The message says what happened and how to do it instead.
-    """
-
-    segment: str | None
-    lists: tuple[str, ...]
-    hubs: tuple[str, ...]
-    edges: tuple[tuple[int, str], ...]
-
-    def __init__(
-        self,
-        message: str,
-        *,
-        segment: str | None = None,
-        lists: Sequence[str] = (),
-        hubs: Sequence[str] = (),
-        edges: Sequence[tuple[int, str]] = (),
-    ) -> None:
-        """The error with *message* and the segment, lists, hubs and Edges it names."""
-        self.segment = segment
-        self.lists = tuple(lists)
-        self.hubs = tuple(hubs)
-        self.edges = tuple(edges)
-        super().__init__(message)
-
-
-class VersionRequiredError(VcoError):
-    """Raised for an update of a module that has no version; nothing was sent."""
-
-    module_name: str
-
-    def __init__(self, module_name: str) -> None:
-        """The error for *module_name*, given by either of its names."""
-        self.module_name = python_module_name(module_name)
-        super().__init__(
-            f"{self.module_name}: this module has no version, so the VCO cannot "
-            "check that it still holds what was read: an update would overwrite "
-            "whatever another writer stored since, and that change would be lost "
-            "without a word. Nothing was sent. Every module the VCO stores has a "
-            "version, so read the module again and redo the edit."
-        )
-
-
 class ConfigConflictError(VcoError):
     """Raised when the VCO refuses a module write because its version is stale."""
 
@@ -337,32 +278,6 @@ class ConfigConflictError(VcoError):
             f"Configuration module {module_id} changed since it was read "
             f"(version {version}): {detail}"
         )
-
-
-class LayerUnknownError(VcoError):
-    """Raised by an update that was given no layer and answered with a firewall row.
-
-    The update asked for the module row back.
-
-    A firewall module is of the edge layer or the profile layer, and the row
-    the VCO answers with does not say which; reading it as the wrong one would
-    not raise. The update was sent and the VCO answered with the module's row,
-    so the write is most likely stored. ``module_id`` is the row's ``id`` and
-    ``answer`` the row as the VCO returned it, as JSON, so that nothing it said
-    is lost. Read the module again, or call with ``level=ConfigContext.EDGE`` or
-    ``level=ConfigContext.PROFILE``.
-    """
-
-    module_id: int | None
-    answer: dict[str, object]
-
-    def __init__(
-        self, message: str, *, module_id: int | None, answer: dict[str, object]
-    ) -> None:
-        """The error with *message*, the row's *module_id* and the row as *answer*."""
-        self.module_id = module_id
-        self.answer = answer
-        super().__init__(message)
 
 
 PRECONDITION_FAILED: Final = "UPDATE_CONFIGURATION_MODULE_PRECONDITION_FAILED"

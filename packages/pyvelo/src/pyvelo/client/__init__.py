@@ -4,8 +4,6 @@ from pyvelo.client.auth import VcoAuth
 from pyvelo.client.credentials import get_vco_credentials
 from pyvelo.client.exceptions import (
     ConfigConflictError,
-    HubListError,
-    LayerUnknownError,
     VcoApiError,
     VcoClientNotInitializedError,
     VcoCredentialsError,
@@ -21,7 +19,6 @@ from pyvelo.client.exceptions import (
     VcoWebSocketError,
     VcoWebSocketTimeoutError,
     VcoWebSocketValidationError,
-    VersionRequiredError,
 )
 from pyvelo.client.filters.spec import FilterError
 from pyvelo.client.paged import Collected, Paged
@@ -41,8 +38,6 @@ __all__ = [
     "Exchange",
     "ExchangeHook",
     "FilterError",
-    "HubListError",
-    "LayerUnknownError",
     "Paged",
     "PendingDiagnostic",
     "RequestObservation",
@@ -66,7 +61,6 @@ __all__ = [
     "VcoWebSocketError",
     "VcoWebSocketTimeoutError",
     "VcoWebSocketValidationError",
-    "VersionRequiredError",
     "get_vco_credentials",
     "make_file_dump_hook",
 ]

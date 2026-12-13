@@ -45,7 +45,6 @@ from pyvelo.client.enums.enterprise import (
 from pyvelo.client.filters.request import FilterableRequest
 from pyvelo.client.filters.spec import FilterSpec
 from pyvelo.client.filters.wire import EDGES_WIRE
-from pyvelo.client.models.configuration.wan.root import WanData
 from pyvelo.client.models.enterprise import (
     AddressGroupEntry,
     CloudSecurityServiceData,
@@ -102,7 +101,7 @@ from pyvelo.core import (
     VcoModel,
     VcoTimestamp,
 )
-from pyvelo.core.base import ApiFilterTree
+from pyvelo.core.base import ApiFilterTree, JsonObject
 from pyvelo.core.fields import Resolvable
 from pyvelo.core.identity import (
     EdgeIdentity,
@@ -196,7 +195,7 @@ class GetEnterpriseEdgeList(PaginatedVcoModel):
 
 class GetEnterpriseEdgeListItem(GetEnterpriseEdgesItem):
     is_assigned_gateway_quiesced: bool | None | MISSING = MISSING
-    wan_links: WanData | None | MISSING = MISSING
+    wan_links: JsonObject | None | MISSING = MISSING
 
 
 class PrivateNetworkData(VcoModel):

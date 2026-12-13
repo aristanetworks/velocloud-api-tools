@@ -3,20 +3,15 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
-from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Protocol, overload
+from typing import TYPE_CHECKING, Any, Protocol
 
 from pydantic import (
     MISSING,
-    ConfigDict,
-    Discriminator,
     RootModel,
-    Tag,
 )
 
 from pyvelo.client.exceptions import (
     ConfigConflictError,
-    LayerUnknownError,
     VcoHttpError,
     VcoOperationError,
     is_precondition_answer,
@@ -26,7 +21,6 @@ from pyvelo.client.exceptions import (
 from pyvelo.client.operations._tagging import CONFIG, PM_FLOW, domain_tag
 from pyvelo.client.schemas.configuration import (
     AnyConfigurationModule,
-    AnyStoredModule,
     ConfigurationModuleList,
     ConfigurationModuleVersion,
     DeleteConfiguration,
@@ -49,108 +43,21 @@ from pyvelo.client.schemas.profiles import (
     CreateProfile,
     CreateProfileResult,
 )
-from pyvelo.core import ConfigContext, RowsModifiedConfirmation, VcoModel
-from pyvelo.core.layers import Edge, Profile, layer_for
+from pyvelo.core import RowsModifiedConfirmation, VcoModel
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from pyvelo.client._client_protocol import VcoClientBaseProtocol
 
 
-def _level_context(
-    level: ConfigContext | None, *, refs_loaded: bool = True
-) -> dict[str, object] | None:
-    """The validation context that puts a returned module at config level *level*.
-
-    *refs_loaded* is false for an answer that does not promise the module's refs.
-    """
-    context: dict[str, object] = {}
-    if level is not None:
-        context["config_level"] = level
-    if not refs_loaded:
-        context["refs_loaded"] = False
-    return context or None
-
-
-def _module_layer(level: ConfigContext | None) -> type[Edge | Profile]:
-    """The stored layer a module at config level *level* is read as.
-
-    A module with no level is not a firewall module (that class takes its
-    level from its layer), and the others do not depend on the layer, so the
-    edge layer stands for it.
-    """
-    return layer_for(level) if level is not None else Edge
-
-
-def _require_level_for_a_firewall_row(
-    request: InsertConfigurationModule, level: ConfigContext | None
-) -> None:
-    """``TypeError`` when the insert *request* for a firewall module names no *level*.
-
-    It is raised when the request asks for its row back; nothing has been sent.
-
-    A firewall row is of the edge layer or the profile layer and the answer
-    does not say which; reading it as the wrong one would not raise.
-    """
-    if request.return_data is True and level is None and request.name == "firewall":
-        raise TypeError(
-            "the insert asks for the firewall module row back (return_data), and "
-            "that row is read as a module of the edge layer or of the profile "
-            "layer, which the answer does not say: pass "
-            "level=ConfigContext.EDGE or level=ConfigContext.PROFILE. Nothing "
-            "was sent"
-        )
-
-
-def _is_firewall_row(value: object) -> str:
-    return (
-        "firewall"
-        if isinstance(value, Mapping) and value.get("name") == "firewall"  # pyright: ignore[reportUnknownMemberType]
-        else "other"
-    )
-
-
-class _UnleveledAnswer(
-    RootModel[
-        Annotated[
-            Annotated[dict[str, Any], Tag("firewall")]
-            | Annotated[UpdateConfigurationModuleResult[Edge], Tag("other")],
-            Discriminator(_is_firewall_row),
-        ]
-    ]
-):
-    """An update's answer when the layer of a row is not known.
-
-    A firewall row stays the JSON object it came as, as its layer cannot be told;
-    anything else is read as it is for an update.
-    """
-
-    model_config: ClassVar[ConfigDict] = ConfigDict(hide_input_in_errors=True)
-
-
-def _unleveled_firewall_row(answer: dict[str, Any]) -> LayerUnknownError:
-    """The ``LayerUnknownError`` for the firewall row *answer*.
-
-    *answer* is the row an update was answered with when it was given no level.
-
-    The request of an update does not name its module, so this cannot be known
-    before it is sent. The error carries the row as the VCO answered it.
-    """
-    module_id = answer.get("id")
-    return LayerUnknownError(
-        "the update was sent and the VCO answered with the module's row, so the "
-        "write is most likely stored; the row could not be read without its "
-        "layer, which it does not say. Read the module again, or call with "
-        "level=ConfigContext.EDGE or level=ConfigContext.PROFILE; the row is "
-        "on .answer",
-        module_id=module_id if isinstance(module_id, int) else None,
-        answer=dict(answer),
-    )
+_REFS_NOT_LOADED: dict[str, object] = {"refs_loaded": False}
 
 
 class _RawConfiguration(RootModel[dict[str, Any]]):
     """A configuration as the JSON object it came as.
 
-    Its layer is not known until its ``name`` is read.
+    Its class is not known until its ``name`` is read.
     """
 
 
@@ -185,17 +92,16 @@ class ConfigurationMixin(Protocol):
         configuration IDs can be retrieved in the edge's configuration stack and
         subsequently passed to this tool.
 
-        The layer comes from the answer: a configuration named ``Edge Specific
-        Profile`` is an ``EdgeConfiguration``, any other an
-        ``EnterpriseConfigurationProfile``, and its modules are of that layer.
+        A configuration named ``Edge Specific Profile`` is an ``EdgeConfiguration``,
+        any other an ``EnterpriseConfigurationProfile``.
         """
         raw = await self.portal(
             "configuration/getConfiguration", request, _RawConfiguration
         )
         text = json.dumps(raw.root)
         if raw.root.get("name") == "Edge Specific Profile":
-            return EdgeConfiguration.model_validate_json(text).for_edge()
-        return EnterpriseConfigurationProfile.model_validate_json(text).for_profile()
+            return EdgeConfiguration.model_validate_json(text)
+        return EnterpriseConfigurationProfile.model_validate_json(text)
 
     @domain_tag(CONFIG)
     async def get_configuration_rows(
@@ -244,52 +150,16 @@ class ConfigurationMixin(Protocol):
             RowsModifiedConfirmation,
         )
 
-    @overload
-    async def get_configuration_modules(
-        self: VcoClientBaseProtocol,
-        request: GetConfigurationModules,
-        *,
-        layer: type[Edge],
-    ) -> Sequence[AnyConfigurationModule[Edge]]: ...
-    @overload
-    async def get_configuration_modules(
-        self: VcoClientBaseProtocol,
-        request: GetConfigurationModules,
-        *,
-        layer: type[Profile],
-    ) -> Sequence[AnyConfigurationModule[Profile]]: ...
     @domain_tag(CONFIG)
     async def get_configuration_modules(
-        self: VcoClientBaseProtocol,
-        request: GetConfigurationModules,
-        *,
-        layer: type[Edge | Profile],
-    ) -> (
-        Sequence[AnyConfigurationModule[Edge]]
-        | Sequence[AnyConfigurationModule[Profile]]
-    ):
-        """Get configuration modules for a specific configuration.
-
-        Returns typed configuration modules associated with the specified
-        configuration. Each module is parsed through the discriminated
-        ``AnyConfigurationModule`` union so callers receive strongly-typed
-        data (``DeviceSettingsData``, ``QosData``, etc.).
-
-        *layer* (``Edge`` or ``Profile``) says which layer the configuration
-        is, and is required: the answer does not say, and reading an edge's
-        modules as a profile's would not raise. A firewall module comes back as
-        ``FirewallConfigurationModule[layer]``.
-        """
-        rows = (
-            ConfigurationModuleList[Edge]
-            if layer is Edge
-            else ConfigurationModuleList[Profile]
-        )
+        self: VcoClientBaseProtocol, request: GetConfigurationModules
+    ) -> Sequence[AnyConfigurationModule]:
+        """Get the module rows of a configuration, each with its data as JSON."""
         result = await self.portal(
             "configuration/getConfigurationModules",
             request,
-            rows,
-            validation_context=_level_context(None, refs_loaded=False),
+            ConfigurationModuleList,
+            validation_context=_REFS_NOT_LOADED,
         )
         return result.root
 
@@ -313,30 +183,19 @@ class ConfigurationMixin(Protocol):
     async def insert_configuration_module(
         self: VcoClientBaseProtocol,
         request: InsertConfigurationModule,
-        *,
-        level: ConfigContext | None = None,
-    ) -> InsertConfigurationModuleResult | AnyStoredModule:
+    ) -> InsertConfigurationModuleResult | AnyConfigurationModule:
         """Insert a new module into a profile or edge-specific configuration.
 
-        With ``return_data`` the result is the module row as stored, validated
-        as a module at config level *level* and of the layer it names. A
-        firewall module needs *level* then (``TypeError`` before anything is
-        sent); otherwise, or from a VCO that ignores ``returnData``, the result
-        is the new module's ID.
+        With ``return_data`` the result is the module row as stored; otherwise, or
+        from a VCO that ignores ``returnData``, the result is the new module's ID.
         """
-        _require_level_for_a_firewall_row(request, level)
-        result: InsertConfigurationModuleResult | AnyStoredModule
+        result: InsertConfigurationModuleResult | AnyConfigurationModule
         if request.return_data is True:
-            inserted = (
-                InsertedConfigurationModule[Edge]
-                if _module_layer(level) is Edge
-                else InsertedConfigurationModule[Profile]
-            )
             answer = await self.portal(
                 "configuration/insertConfigurationModule",
                 request,
-                inserted,
-                validation_context=_level_context(level, refs_loaded=False),
+                InsertedConfigurationModule,
+                validation_context=_REFS_NOT_LOADED,
             )
             result = answer.root
         else:
@@ -352,48 +211,28 @@ class ConfigurationMixin(Protocol):
         return result
 
     @domain_tag(CONFIG)
-    async def update_configuration_module(  # noqa: C901, PLR0912 (existing: split it when it next changes)
+    async def update_configuration_module(
         self: VcoClientBaseProtocol,
         request: UpdateConfigurationModule,
-        *,
-        level: ConfigContext | None = None,
-    ) -> AnyStoredModule | None:
+    ) -> AnyConfigurationModule | None:
         """Update an existing configuration module's data and, optionally, refs.
 
         A ``version`` that is not current raises ``ConfigConflictError``: a VCO
         with its conditional check on refuses with a precondition error (whatever
         the HTTP status), one with it off answers that no rows were modified, or,
         with ``return_data``, the current row unchanged, which reads as a write.
-        With ``return_data`` the result is the stored row validated at *level*; a
-        firewall row needs *level* (else ``LayerUnknownError``, after the send).
-        Without it, or when the VCO answers a row count, the result is None.
+        With ``return_data`` the result is the stored row. Without it, or when the
+        VCO answers a row count, the result is None.
         """
         version = request.version
-        result: AnyStoredModule | RowsModifiedConfirmation
+        result: AnyConfigurationModule | RowsModifiedConfirmation
         try:
             if request.return_data is True:
-                updated = (
-                    UpdateConfigurationModuleResult[Edge]
-                    if _module_layer(level) is Edge
-                    else UpdateConfigurationModuleResult[Profile]
+                answer = await self.portal(
+                    "configuration/updateConfigurationModule",
+                    request,
+                    UpdateConfigurationModuleResult,
                 )
-                if level is None:
-                    unleveled = await self.portal(
-                        "configuration/updateConfigurationModule",
-                        request,
-                        _UnleveledAnswer,
-                        validation_context=_level_context(None),
-                    )
-                    if isinstance(unleveled.root, dict):
-                        raise _unleveled_firewall_row(unleveled.root)
-                    answer = unleveled.root
-                else:
-                    answer = await self.portal(
-                        "configuration/updateConfigurationModule",
-                        request,
-                        updated,
-                        validation_context=_level_context(level),
-                    )
                 result = answer.root
             else:
                 result = await self.portal(

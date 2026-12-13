@@ -62,18 +62,6 @@ GetEdgeConfigurationStackResult = tuple[
 GetEdgeConfigurationStackResultModel = RootModel[GetEdgeConfigurationStackResult]
 
 
-def stack_with_levels(
-    stack: GetEdgeConfigurationStackResult,
-) -> GetEdgeConfigurationStackResult:
-    """Give every module of an edge's stack the config level of its layer.
-
-    The edge's own configuration and every model inside it get the edge level,
-    the profile's the profile level, as a configuration read with
-    ``get_configuration`` has. The two are changed in place and returned.
-    """
-    return (stack[0].for_edge(), stack[1].for_profile())
-
-
 class EdgeMixin(Protocol):
     """Operations for edge/ API endpoints."""
 
@@ -114,7 +102,7 @@ class EdgeMixin(Protocol):
             request,
             GetEdgeConfigurationStackResultModel,
         )
-        return stack_with_levels(result.root)
+        return result.root
 
     @domain_tag(EDGE, PM_QOE)
     async def get_edge_sdwan_peers(

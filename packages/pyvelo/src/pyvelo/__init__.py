@@ -10,15 +10,10 @@ The canonical entry points are re-exported here for convenience:
   :class:`ResolverRegistry`, :class:`ResolverContext`,
   :class:`ResolutionError`) and concrete resolvers under
   :mod:`pyvelo.resolvers` for translating object names to IDs.
-
-The configuration pipeline and its state (:class:`ConfigPipeline`,
-:class:`ConfigState`) are in :mod:`pyvelo.config`.
 """
 
 from pyvelo.client import (
     ConfigConflictError,
-    HubListError,
-    LayerUnknownError,
     VcoApiError,
     VcoAuth,
     VcoClient,
@@ -35,7 +30,6 @@ from pyvelo.client import (
     VcoWebSocketError,
     VcoWebSocketTimeoutError,
     VcoWebSocketValidationError,
-    VersionRequiredError,
     get_vco_credentials,
 )
 from pyvelo.core import VcoModel
@@ -63,16 +57,12 @@ from pyvelo.resolvers.segment import SegmentResolver
 from pyvelo.resolvers.service_group import ServiceGroupResolver
 
 __all__ = [
-    # Concrete resolvers
     "AddressGroupResolver",
     "ApplicationResolver",
-    # Resolver framework
     "BaseResolver",
     "ConfigConflictError",
     "EdgeResolver",
-    "HubListError",
     "IdpsResolver",
-    "LayerUnknownError",
     "LicenseResolver",
     "LinkResolver",
     "MaliciousIpFilteringResolver",
@@ -86,7 +76,6 @@ __all__ = [
     "ServiceGroupResolver",
     "UrlCategoryFilteringResolver",
     "UrlReputationFilteringResolver",
-    # Client
     "VcoApiError",
     "VcoAuth",
     "VcoClient",
@@ -95,7 +84,6 @@ __all__ = [
     "VcoEmptyResultError",
     "VcoError",
     "VcoHttpError",
-    # Models
     "VcoModel",
     "VcoOperationError",
     "VcoRateLimitError",
@@ -105,6 +93,5 @@ __all__ = [
     "VcoWebSocketError",
     "VcoWebSocketTimeoutError",
     "VcoWebSocketValidationError",
-    "VersionRequiredError",
     "get_vco_credentials",
 ]

@@ -1,32 +1,28 @@
 """A configuration and its module rows, and the ``configuration/`` method models.
 
 A profile's or an Edge's configuration holds module rows (``deviceSettings``, ``WAN``,
-``QOS``, ``firewall``, ``controlPlane`` and more), each typed by its layer ``L``. A row
-keeps the JSON it was read from (``capture_key``), so a module write starts from the
-raw data. Also the requests and results of the module reads, inserts and updates, the
-application lists, and configuration delete.
+``QOS``, ``firewall``, ``controlPlane`` and more), each with its ``data`` and ``refs``
+as JSON objects. A row keeps the JSON it was read from (``capture_key``). Also the
+requests and results of the module reads, inserts and updates, the application lists,
+and configuration delete.
 """
 
 from __future__ import annotations
 
 import copy
 import datetime as dt
-import json
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from typing import (
-    TYPE_CHECKING,
     Annotated,
     Any,
     ClassVar,
-    Generic,
     Literal,
     Self,
     TypeIs,
     cast,
     get_args,
     overload,
-    override,
 )
 
 from pydantic import (
@@ -52,40 +48,17 @@ from pyvelo.client.enums.configuration import (
     python_module_name,
 )
 from pyvelo.client.enums.profiles import GetConfigurationWith
-from pyvelo.client.models.configuration import (
-    DeviceSettingsData,
-    FirewallData,
-    QosData,
-    WanData,
-)
-from pyvelo.client.models.configuration.control_plane.root import (
-    ControlPlaneData,
-)
-from pyvelo.client.models.configuration.profile_segments import (
-    AddedDefaults,
-    AddedSegment,
-    SegmentAddition,
-    insert_defaults,
-    with_additions,
-)
-from pyvelo.client.models.configuration.qos.rule import QosRule
 from pyvelo.core import (
     Alias,
-    ConfigContext,
     NoneIsMissing,
     RowsModifiedConfirmation,
     Tinyint,
     VcoModel,
     VcoTimestamp,
 )
-from pyvelo.core.base import field_models
+from pyvelo.core.base import JsonObject
 from pyvelo.core.fields import Resolvable
 from pyvelo.core.identity import EdgeIdentity, ProfileIdentity
-from pyvelo.core.layers import Composed, Edge, Effective, L, Profile
-from pyvelo.engine.segment_ids import entry_segment
-
-if TYPE_CHECKING:
-    from pyvelo.core.json import Json
 
 
 def _is_mapping(value: object) -> TypeIs[Mapping[object, object]]:
@@ -129,7 +102,6 @@ class ConfigurationModuleBase(VcoModel):
     _raw_mode: Literal["python", "json"] = PrivateAttr(default="python")
     _is_new: bool = PrivateAttr(default=False)
     _refs_loaded: bool = PrivateAttr(default=True)
-    _additions: tuple[SegmentAddition, ...] = PrivateAttr(default=())
 
     @model_validator(mode="wrap")
     @classmethod
@@ -192,251 +164,57 @@ class ConfigurationModuleBase(VcoModel):
         """
         return self._refs_loaded
 
-    @property
-    def additions(self) -> tuple[SegmentAddition, ...]:
-        """The entries the pipeline added to this profile module, in the order added.
-
-        An added entry nobody edited plans no change against the raw data plus these.
-        """
-        return self._additions
-
-    def _segments_to_add_to(self) -> tuple[VcoModel, list[Any]]:
-        """The module's data and its ``segments`` list.
-
-        For a profile module that has them.
-
-        Raises ``ValueError`` for a module that is not at the profile level or
-        whose data has no ``segments`` list.
-        """
-        if self.config_context is not ConfigContext.PROFILE:
-            raise ValueError(
-                f"Module {self.id_} is not at the profile level: a segment is "
-                "added to the modules of a profile only."
-            )
-        data: object = getattr(self, "data", MISSING)
-        segments: object = getattr(data, "segments", MISSING)
-        if isinstance(data, VcoModel) and isinstance(segments, list):
-            return data, cast("list[Any]", segments)
-        raise ValueError(
-            f"The data of module {self.id_} has no `segments`, so it has no "
-            "segment to add to."
-        )
-
-    def _parse_as(self, model_type: type[VcoModel], raw: object) -> Any:
-        """*raw* parsed as *model_type* the way this module was first parsed.
-
-        It is parsed at the module's config level.
-        """
-        context = {"config_level": self.config_context}
-        if self._raw_mode == "json":
-            return model_type.model_validate_json(json.dumps(raw), context=context)
-        return model_type.model_validate(raw, context=context)
-
-    def add_segment_entry(self, entry: Mapping[str, object]) -> VcoModel:
-        """Add the segment *entry* to this profile module.
-
-        Return its item of ``data.segments``.
-
-        *entry* is the raw entry, as ``new_segment_entry`` makes it. It is
-        recorded as an ``AddedSegment`` (a copy of it), which makes it part of
-        the baseline the module is planned against: written as it is, it is
-        no change. The item is *entry* parsed as the data's ``segments`` item
-        class at this module's config level, and appended to ``data.segments``.
-
-        Raises ``ValueError`` when the module is not at the profile level, has
-        no ``segments``, or its data already holds the entry's ``segmentId``.
-        """
-        data, segments = self._segments_to_add_to()
-        (item_type,) = field_models(type(data).model_fields["segments"])
-        added = copy.deepcopy(dict(entry))
-        item = self._parse_as(item_type, added)
-        segment_id: int = item.segment.segment_id
-        name: str = item.segment.name
-        if entry_segment(cast("Json", added)) != segment_id:
-            raise ValueError(
-                f"The entry for segment {name!r} has no `segment_id`: give its "
-                "`segment` descriptor the segment's ID."
-            )
-        if any(held.segment.segment_id == segment_id for held in segments):
-            raise ValueError(
-                f"Segment {name!r} (segment_id {segment_id}) is already in the "
-                f"data of module {self.id_}."
-            )
-        segments.append(item)
-        self._additions = (*self._additions, AddedSegment(segment_id, name, added))
-        return item
-
-    def add_default_entries(
-        self, segment_id: int, entries: Sequence[Mapping[str, object]]
-    ) -> None:
-        """Insert the raw QoS rules *entries* into a segment's ``defaults``.
-
-        The segment is *segment_id*.
-
-        They are recorded as an ``AddedDefaults``, part of the baseline the
-        module is planned against, and inserted, parsed as ``QosRule``, into
-        the segment's ``defaults`` (an unset one becomes the list) at the
-        place ``with_additions`` gives them in the raw data. QoS modules only.
-
-        Raises ``TypeError`` for another module, and ``ValueError`` when the
-        module is not at the profile level or its data has no such segment.
-        """
-        if getattr(self, "name", None) != "QOS":
-            raise TypeError(
-                "Default entries are a QoS segment's: this is not a QoS module "
-                f"(it is module {self.id_})."
-            )
-        _, segments = self._segments_to_add_to()
-        found = [s for s in segments if s.segment.segment_id == segment_id]
-        if not found:
-            raise ValueError(
-                f"The data of module {self.id_} has no segment with segment_id "
-                f"{segment_id} to add default entries to."
-            )
-        segment = found[0]
-        added = tuple(copy.deepcopy(dict(entry)) for entry in entries)
-        rules = [self._parse_as(QosRule, entry) for entry in added]
-        defaults: object = segment.defaults
-        held: list[Any] = list(defaults) if isinstance(defaults, list) else []
-        # The place is decided on the raw items (a parsed rule has normalized
-        # its match), which stand in the same order as the parsed ones.
-        raw_held = self._raw_defaults_of(segment_id)
-        if len(raw_held) == len(held):
-            placed = insert_defaults(raw_held, added)
-            parsed = {id(raw): item for raw, item in zip(raw_held, held, strict=True)}
-            parsed |= {id(raw): rule for raw, rule in zip(added, rules, strict=True)}
-            segment.defaults = [parsed[id(item)] for item in placed]
-        else:
-            segment.defaults = [*held, *rules]
-        self._additions = (
-            *self._additions,
-            AddedDefaults(segment_id, segment.segment.name, added),
-        )
-
-    def _raw_defaults_of(self, segment_id: int) -> list[object]:
-        """The raw ``defaults`` of segment *segment_id*; empty when it has none.
-
-        They are read from the raw data plus the additions so far.
-        """
-        if self._raw_data is MISSING:
-            return []
-        raw = with_additions(self._raw_data, self._additions)
-        entries: object = raw.get("segments") if isinstance(raw, dict) else None
-        for entry in entries if isinstance(entries, list) else []:
-            if isinstance(entry, dict) and entry_segment(entry) == segment_id:
-                found: object = entry.get("defaults")
-                return list(found) if isinstance(found, list) else []
-        return []
-
-    def with_data_parsed_from(
-        self, raw_data: object, *, additions: Sequence[SegmentAddition] = ()
-    ) -> Self:
-        """A copy of this module whose ``data`` is *raw_data* parsed.
-
-        The data is parsed at this module's config level; the raw snapshot,
-        ``version`` and ``refs_loaded`` are this module's, the additions *additions*.
-        """
-        copied = self.model_copy()
-        copied._additions = tuple(additions)
-        data: object = getattr(self, "data", MISSING)
-        if isinstance(data, VcoModel):
-            level = self.config_context
-            parsed = type(data).model_validate_json(
-                json.dumps(raw_data),
-                context={"config_level": level} if level is not None else None,
-            )
-            object.__setattr__(copied, "data", parsed)
-        elif data is not MISSING:
-            object.__setattr__(copied, "data", copy.deepcopy(raw_data))
-        return copied
-
 
 class ControlPlaneConfigurationModule(ConfigurationModuleBase):
     name: Literal["controlPlane"] = "controlPlane"
-    data: ControlPlaneData
-
-    def mutable_data(self) -> ControlPlaneData:
-        return copy.deepcopy(self.data)
+    data: JsonObject
+    refs: JsonObject | MISSING = Field(default=MISSING, frozen=True)
 
 
 class DeviceSettingsConfigurationModule(ConfigurationModuleBase):
     name: Literal["deviceSettings"] = "deviceSettings"
-    data: DeviceSettingsData
-    refs: dict[str, Any] | MISSING = Field(default=MISSING, frozen=True)
-
-    def mutable_data(self) -> DeviceSettingsData:
-        return copy.deepcopy(self.data)
+    data: JsonObject
+    refs: JsonObject | MISSING = Field(default=MISSING, frozen=True)
 
 
 class WanConfigurationModule(ConfigurationModuleBase):
     name: Literal["WAN"] = "WAN"
-    data: WanData
-
-    def mutable_data(self) -> WanData:
-        return copy.deepcopy(self.data)
+    data: JsonObject
+    refs: JsonObject | MISSING = Field(default=MISSING, frozen=True)
 
 
-class QosConfigurationModule(ConfigurationModuleBase, Generic[L]):  # noqa: UP046 (one shared constrained L, as a TypeVar)
+class QosConfigurationModule(ConfigurationModuleBase):
     name: Literal["QOS"] = "QOS"
-    data: QosData[L]
-    refs: dict[str, Any] | MISSING = Field(default=MISSING, frozen=True)
-
-    @property
-    @override
-    def config_context(self) -> ConfigContext | None:
-        """The level of the layer this module is for.
-
-        ``EDGE`` or ``PROFILE``, none for the others.
-        """
-        return self.data.config_context
-
-    def mutable_data(self) -> QosData[L]:
-        return copy.deepcopy(self.data)
+    data: JsonObject
+    refs: JsonObject | MISSING = Field(default=MISSING, frozen=True)
 
 
-class FirewallConfigurationModule(ConfigurationModuleBase, Generic[L]):  # noqa: UP046 (one shared constrained L, as a TypeVar)
+class FirewallConfigurationModule(ConfigurationModuleBase):
     name: Literal["firewall"] = "firewall"
-    data: FirewallData[L]
-
-    @property
-    @override
-    def config_context(self) -> ConfigContext | None:
-        """The level of the layer this module is for.
-
-        ``EDGE`` or ``PROFILE``, none for the others.
-        """
-        return self.data.config_context
-
-    def mutable_data(self) -> FirewallData[L]:
-        return copy.deepcopy(self.data)
+    data: JsonObject
+    refs: JsonObject | MISSING = Field(default=MISSING, frozen=True)
 
 
 class GenericConfigurationModule(ConfigurationModuleBase):
     name: Literal["analyticsSettings", "atpMetadata"]
-    data: dict[str, Any]
+    data: JsonObject
+    refs: JsonObject | MISSING = Field(default=MISSING, frozen=True)
 
 
-type AnyConfigurationModule[X: (Edge, Profile, Effective, Composed)] = Annotated[
+type AnyConfigurationModule = Annotated[
     ControlPlaneConfigurationModule
     | DeviceSettingsConfigurationModule
     | WanConfigurationModule
-    | QosConfigurationModule[X]
-    | FirewallConfigurationModule[X]
+    | QosConfigurationModule
+    | FirewallConfigurationModule
     | GenericConfigurationModule,
     Discriminator(discriminator="name"),
 ]
-"""A module row of the layer ``X``.
-
-Only the QoS and firewall module classes depend on the layer so far; each of
-the others joins when its data is converted.
-"""
-
-type AnyStoredModule = AnyConfigurationModule[Edge] | AnyConfigurationModule[Profile]
-"""A module row of either stored layer, for code that handles both."""
+"""A module row of a configuration, by its ``name``."""
 
 
-class ConfigurationModuleList(RootModel[list[AnyConfigurationModule[L]]], Generic[L]):  # noqa: UP046 (one shared constrained L, as a TypeVar)
-    """A list of module rows of one layer.
+class ConfigurationModuleList(RootModel[list[AnyConfigurationModule]]):
+    """A list of module rows.
 
     A row that does not parse is refused without quoting it.
     """
@@ -455,11 +233,7 @@ def _wrong_module(module: object, expected: type) -> TypeError:
     )
 
 
-# The configurations come after ``AnyConfigurationModule`` on purpose: a
-# parametrized base such as ``ConfigurationBase[Edge]`` takes its module list
-# from the alias when it is made, and one made before the alias exists would
-# keep it unresolved, with the layer still a type variable.
-class ConfigurationBase(VcoModel, Generic[L]):  # noqa: UP046 (one shared constrained L, as a TypeVar)
+class ConfigurationBase(VcoModel):
     name: str
     configuration_type: ConfigurationType = ConfigurationType.SEGMENT_BASED
     bastion_state: ConfigurationBastionState | None | MISSING = MISSING
@@ -474,11 +248,11 @@ class ConfigurationBase(VcoModel, Generic[L]):  # noqa: UP046 (one shared constr
     schema_version: str | None | MISSING = MISSING
     version: str | None | MISSING = MISSING
     is_staging: Tinyint | None | MISSING = MISSING
-    modules: list[AnyConfigurationModule[L]] | MISSING = MISSING
+    modules: list[AnyConfigurationModule] | MISSING = MISSING
 
     def _get_module(
         self, module_name: ConfigurationModuleName
-    ) -> AnyConfigurationModule[L]:
+    ) -> AnyConfigurationModule:
         if self.modules is MISSING:
             raise ValueError("Configuration has no modules")
         for m in self.modules:
@@ -495,11 +269,11 @@ class ConfigurationBase(VcoModel, Generic[L]):  # noqa: UP046 (one shared constr
     @overload
     def get_module(
         self, name: Literal[ConfigurationModuleName.QOS]
-    ) -> QosConfigurationModule[L]: ...
+    ) -> QosConfigurationModule: ...
     @overload
     def get_module(
         self, name: Literal[ConfigurationModuleName.FIREWALL]
-    ) -> FirewallConfigurationModule[L]: ...
+    ) -> FirewallConfigurationModule: ...
     @overload
     def get_module(
         self, name: Literal[ConfigurationModuleName.WAN]
@@ -509,11 +283,9 @@ class ConfigurationBase(VcoModel, Generic[L]):  # noqa: UP046 (one shared constr
         self, name: Literal[ConfigurationModuleName.CONTROL_PLANE]
     ) -> ControlPlaneConfigurationModule: ...
     @overload
-    def get_module(
-        self, name: ConfigurationModuleName
-    ) -> AnyConfigurationModule[L]: ...
+    def get_module(self, name: ConfigurationModuleName) -> AnyConfigurationModule: ...
 
-    def get_module(self, name: ConfigurationModuleName) -> AnyConfigurationModule[L]:
+    def get_module(self, name: ConfigurationModuleName) -> AnyConfigurationModule:
         return self._get_module(name)
 
     def has_module(self, name: ConfigurationModuleName) -> bool:
@@ -529,14 +301,14 @@ class ConfigurationBase(VcoModel, Generic[L]):  # noqa: UP046 (one shared constr
         return m
 
     @property
-    def qos(self) -> QosConfigurationModule[L]:
+    def qos(self) -> QosConfigurationModule:
         m = self._get_module(ConfigurationModuleName.QOS)
         if not isinstance(m, QosConfigurationModule):
             raise _wrong_module(m, QosConfigurationModule)
         return m
 
     @property
-    def firewall(self) -> FirewallConfigurationModule[L]:
+    def firewall(self) -> FirewallConfigurationModule:
         m = self._get_module(ConfigurationModuleName.FIREWALL)
         if not isinstance(m, FirewallConfigurationModule):
             raise _wrong_module(m, FirewallConfigurationModule)
@@ -557,12 +329,12 @@ class ConfigurationBase(VcoModel, Generic[L]):  # noqa: UP046 (one shared constr
         return m
 
 
-class EdgeConfiguration(ConfigurationBase[Edge]):
-    _config_context: ConfigContext | None = PrivateAttr(default=ConfigContext.EDGE)
+class EdgeConfiguration(ConfigurationBase):
+    """An Edge's own configuration, the one named ``Edge Specific Profile``."""
 
 
-class EnterpriseConfigurationProfile(ConfigurationBase[Profile]):
-    _config_context: ConfigContext | None = PrivateAttr(default=ConfigContext.PROFILE)
+class EnterpriseConfigurationProfile(ConfigurationBase):
+    """A profile's configuration."""
 
 
 EMPTY_EDGE_MODULE_DATA: dict[ConfigurationModuleName, dict[str, Any]] = {
@@ -573,7 +345,7 @@ EMPTY_EDGE_MODULE_DATA: dict[ConfigurationModuleName, dict[str, Any]] = {
 
 def new_edge_module(
     name: ConfigurationModuleName, configuration_id: int
-) -> FirewallConfigurationModule[Edge] | QosConfigurationModule[Edge]:
+) -> FirewallConfigurationModule | QosConfigurationModule:
     """Build an empty edge-layer module that does not exist on the VCO yet."""
     if name not in EMPTY_EDGE_MODULE_DATA:
         raise ValueError(
@@ -596,9 +368,9 @@ def new_edge_module(
         "data": copy.deepcopy(EMPTY_EDGE_MODULE_DATA[name]),
     }
     module = (
-        FirewallConfigurationModule[Edge]
+        FirewallConfigurationModule
         if name is ConfigurationModuleName.FIREWALL
-        else QosConfigurationModule[Edge]
+        else QosConfigurationModule
     ).model_validate(row)
     module._is_new = True  # pyright: ignore[reportPrivateUsage]
     return module
@@ -659,14 +431,7 @@ class InsertConfigurationModuleResult(VcoModel):
 
 
 def _module_names() -> frozenset[str]:
-    """The ``name`` of each module class of ``AnyConfigurationModule``.
-
-    Whatever the layer.
-
-    The alias stays a plain union with a layer variable in its QoS and firewall
-    members (``QosConfigurationModule[X]``), and those classes have their ``name``
-    as any other.
-    """
+    """The ``name`` of each module class of ``AnyConfigurationModule``."""
     union = cast(
         "object", get_args(cast("object", AnyConfigurationModule.__value__))[0]
     )
@@ -703,16 +468,13 @@ def _module_or_count(value: object) -> str:
 class UpdateConfigurationModuleResult(
     RootModel[
         Annotated[
-            Annotated[AnyConfigurationModule[L], Tag("module")]
+            Annotated[AnyConfigurationModule, Tag("module")]
             | Annotated[RowsModifiedConfirmation, Tag("count")],
             Discriminator(_module_or_count),
         ]
     ],
-    Generic[L],  # noqa: UP046 (one shared constrained L, as a TypeVar)
 ):
-    """An update's answer when it asks for data.
-
-    The module row as stored, of the layer ``L``.
+    """An update's answer when it asks for data: the module row as stored.
 
     A VCO that ignores ``returnData`` answers with a row count.
     """
@@ -721,16 +483,13 @@ class UpdateConfigurationModuleResult(
 class InsertedConfigurationModule(
     RootModel[
         Annotated[
-            Annotated[AnyConfigurationModule[L], Tag("module")]
+            Annotated[AnyConfigurationModule, Tag("module")]
             | Annotated[InsertConfigurationModuleResult, Tag("count")],
             Discriminator(_module_or_count),
         ]
     ],
-    Generic[L],  # noqa: UP046 (one shared constrained L, as a TypeVar)
 ):
-    """An insert's answer when it asks for data.
-
-    The module row as stored, of the layer ``L``.
+    """An insert's answer when it asks for data: the module row as stored.
 
     A VCO that ignores ``returnData`` answers with the new ID and a row count.
     """
@@ -874,7 +633,6 @@ class DeleteConfigurationModule(VcoModel):
 __all__ = [
     "EMPTY_EDGE_MODULE_DATA",
     "AnyConfigurationModule",
-    "AnyStoredModule",
     "Configuration",
     "ConfigurationBase",
     "ConfigurationModuleBase",

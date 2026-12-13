@@ -47,15 +47,6 @@ from pyvelo.client.enums.edge import (
     SortDirection,
 )
 from pyvelo.client.enums.monitoring import TunnelState, TunnelType
-from pyvelo.client.models.configuration import (
-    DeviceSettingsData,
-    FirewallData,
-    ImageUpdateData,
-    ManagementPlaneData,
-    QosData,
-    WanData,
-)
-from pyvelo.client.models.configuration.control_plane.root import ControlPlaneData
 from pyvelo.client.schemas.configuration import Configuration, capture_key
 from pyvelo.core import (
     Alias,
@@ -64,7 +55,7 @@ from pyvelo.core import (
     VcoModel,
     VcoTimestamp,
 )
-from pyvelo.core.base import ApiInterval
+from pyvelo.core.base import ApiInterval, JsonObject
 from pyvelo.core.fields import Resolvable
 from pyvelo.core.identity import (
     EdgeIdentity,
@@ -72,7 +63,6 @@ from pyvelo.core.identity import (
     ProfileIdentity,
     SegmentIdentity,
 )
-from pyvelo.core.layers import Composed
 
 
 class EdgeHaClusterData(VcoModel):
@@ -539,42 +529,36 @@ class CompositeModuleBase(VcoModel):
 
     @property
     def raw_data(self) -> object:
-        """``data`` exactly as the server composed it, as validated.
-
-        ``MISSING`` if the input had none.
-
-        The models drop a key they do not know, so this is what a comparison
-        with the composed data reads.
-        """
+        """``data`` exactly as the server composed it; ``MISSING`` if there was none."""
         return self._raw_data
 
 
 class CompositeDeviceSettingsModule(CompositeModuleBase):
-    data: DeviceSettingsData
+    data: JsonObject
 
 
 class CompositeFirewallModule(CompositeModuleBase):
-    data: FirewallData[Composed]
+    data: JsonObject
 
 
 class CompositeQosModule(CompositeModuleBase):
-    data: QosData[Composed]
+    data: JsonObject
 
 
 class CompositeWanModule(CompositeModuleBase):
-    data: WanData
+    data: JsonObject
 
 
 class CompositeControlPlaneModule(CompositeModuleBase):
-    data: ControlPlaneData
+    data: JsonObject
 
 
 class CompositeManagementPlaneModule(CompositeModuleBase):
-    data: ManagementPlaneData
+    data: JsonObject
 
 
 class CompositeImageUpdateModule(CompositeModuleBase):
-    data: ImageUpdateData
+    data: JsonObject
 
 
 class EdgeConfigurationModulesResult(VcoModel):

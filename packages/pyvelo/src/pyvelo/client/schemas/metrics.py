@@ -7,7 +7,7 @@ stats.
 """
 
 import uuid
-from typing import Annotated, Any, ClassVar, Final
+from typing import Annotated, Any, ClassVar, Final, Literal
 
 from pydantic import (
     MISSING,
@@ -83,7 +83,6 @@ from pyvelo.client.filters.request import FilterableRequest
 from pyvelo.client.filters.spec import Field as FilterField
 from pyvelo.client.filters.spec import FilterSpec
 from pyvelo.client.filters.wire import FLAT_OPS, FlatWire, SortItem
-from pyvelo.client.models.configuration.common import AddressType
 from pyvelo.client.schemas.flow_filter_spec import (
     APP_CATEGORY_ID,
     APP_ID,
@@ -105,6 +104,8 @@ from pyvelo.core.base import PaginatedVcoModel
 from pyvelo.core.fields import Resolvable
 from pyvelo.core.filters import Scalar
 from pyvelo.core.identity import EdgeIdentity, GatewayIdentity, LinkIdentity
+
+type AddressType = Literal["IPv4", "IPv6", "IPv4v6"]
 
 
 class LinkPair(VcoModel):
