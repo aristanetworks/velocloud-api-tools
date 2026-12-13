@@ -6,8 +6,14 @@ tunnels.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
+from pydantic import MISSING
+
+from pyvelo.client.exceptions import VcoEmptyResultError
+from pyvelo.client.filters.report import Reported, report_or_none
+from pyvelo.client.filters.spec import FilterError
+from pyvelo.client.filters.translate import split
 from pyvelo.client.operations._tagging import (
     PM_FLOW,
     PM_HEALTH,
@@ -86,13 +92,38 @@ from pyvelo.client.schemas.metrics import (
     NsdTunnelStatsResultItem,
     SdwanEdgePeerPathMetricsItem,
     SdwanEdgePeerPathSeriesItem,
+    dest_filterable,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Awaitable, Sequence
 
     from pyvelo.client._client_protocol import VcoClientBaseProtocol
+    from pyvelo.client.filters.report import FilterReport
+    from pyvelo.client.filters.translate import Split
     from pyvelo.client.paged import Paged
+    from pyvelo.core.base import IdentityLookup, VcoModel
+    from pyvelo.core.filters import Filter, Sort
+
+
+def _series[R: VcoModel](plan: Split[Any], request: R) -> R:
+    if getattr(request, "limit", MISSING) is not MISSING and not plan.params:
+        raise FilterError(
+            "a series read keeps the VCO's top 10 groups and ignores limit unless "
+            "the filter names its groups with == or in on the grouping field, so "
+            "limit would be silently dropped. Name the groups, or leave limit out"
+        )
+    return plan.request(request)
+
+
+async def _reported[T](
+    rows: Awaitable[Sequence[T]], report: FilterReport
+) -> Reported[list[T]]:
+    try:
+        found = list(await rows)
+    except VcoEmptyResultError:
+        found = []
+    return Reported(found, report_or_none(report))
 
 
 class MetricsMixin(Protocol):
@@ -145,8 +176,13 @@ class MetricsMixin(Protocol):
 
     @domain_tag(PM_FLOW)
     async def get_enterprise_flow_metrics(
-        self: VcoClientBaseProtocol, request: GetEnterpriseFlowMetrics
-    ) -> Sequence[EnterpriseFlowMetricsItem]:
+        self: VcoClientBaseProtocol,
+        request: GetEnterpriseFlowMetrics,
+        *,
+        filters: Filter | None = None,
+        ids: IdentityLookup | None = None,
+        sort: Sort | None = None,
+    ) -> Reported[list[EnterpriseFlowMetricsItem]]:
         """Retrieve flow-level traffic metrics for an enterprise over a time interval.
 
         Returns per-flow traffic statistics aggregated across the enterprise's Edge
@@ -157,47 +193,80 @@ class MetricsMixin(Protocol):
         decisions. Useful for traffic analysis, capacity planning, and validating
         that business policies are classifying and steering traffic as expected.
 
+        The VCO applies *filters* and ranks by *sort* before it keeps its top
+        rows; the ``filter_report`` beside the rows records them.
+
         Returns:
             Array of flow metric entries with traffic statistics and classification info
         """
-        return await self.portal_list(
-            "metrics/getEnterpriseFlowMetrics",
-            request,
-            EnterpriseFlowMetricsItem,
+        plan = split(filters, GetEnterpriseFlowMetrics.filterable, ids, sort=sort)
+        return await _reported(
+            self.portal_list(
+                "metrics/getEnterpriseFlowMetrics",
+                plan.request(request),
+                EnterpriseFlowMetricsItem,
+            ),
+            plan.report,
         )
 
     @domain_tag(PM_FLOW)
     async def get_edge_app_metrics(
-        self: VcoClientBaseProtocol, request: GetEdgeAppMetrics
-    ) -> Sequence[EdgeAppMetricsItem]:
+        self: VcoClientBaseProtocol,
+        request: GetEdgeAppMetrics,
+        *,
+        filters: Filter | None = None,
+        ids: IdentityLookup | None = None,
+        sort: Sort | None = None,
+    ) -> Reported[list[EdgeAppMetricsItem]]:
         """Get flow metric aggregate data by application for an edge.
 
         Returns flow metric summaries (bytes, packets, duration) for the specified edge
         over the given time interval, grouped by application (e.g., HTTP, Office365,
         Zoom). Each entry in the result corresponds to a single application.
 
+        The VCO applies *filters* and ranks by *sort* before it keeps its top
+        rows; the ``filter_report`` beside the rows records them.
+
         Returns:
             Array of flow data objects, one per application, with traffic metrics
         """
-        return await self.portal_list(
-            "metrics/getEdgeAppMetrics", request, EdgeAppMetricsItem
+        plan = split(filters, GetEdgeAppMetrics.filterable, ids, sort=sort)
+        return await _reported(
+            self.portal_list(
+                "metrics/getEdgeAppMetrics", plan.request(request), EdgeAppMetricsItem
+            ),
+            plan.report,
         )
 
     @domain_tag(PM_FLOW)
     async def get_edge_device_metrics(
-        self: VcoClientBaseProtocol, request: GetEdgeDeviceMetrics
-    ) -> Sequence[EdgeDeviceMetricsItem]:
+        self: VcoClientBaseProtocol,
+        request: GetEdgeDeviceMetrics,
+        *,
+        filters: Filter | None = None,
+        ids: IdentityLookup | None = None,
+        sort: Sort | None = None,
+    ) -> Reported[list[EdgeDeviceMetricsItem]]:
         """Get flow metric aggregate data by client device for an edge.
 
         Returns flow metric summaries for the specified edge and time interval,
         grouped by client device. Each entry corresponds to a distinct client device
         (identified by IP/MAC) that generated traffic for the specified application.
 
+        The VCO applies *filters* and ranks by *sort* before it keeps its top
+        rows; the ``filter_report`` beside the rows records them.
+
         Returns:
             Array of flow data objects, one per client device
         """
-        return await self.portal_list(
-            "metrics/getEdgeDeviceMetrics", request, EdgeDeviceMetricsItem
+        plan = split(filters, GetEdgeDeviceMetrics.filterable, ids, sort=sort)
+        return await _reported(
+            self.portal_list(
+                "metrics/getEdgeDeviceMetrics",
+                plan.request(request),
+                EdgeDeviceMetricsItem,
+            ),
+            plan.report,
         )
 
     @domain_tag(PM_HEALTH)
@@ -237,7 +306,11 @@ class MetricsMixin(Protocol):
 
     @domain_tag(PM_FLOW)
     def get_edge_flow_visibility_metrics(
-        self: VcoClientBaseProtocol, request: GetEdgeFlowVisibilityMetrics
+        self: VcoClientBaseProtocol,
+        request: GetEdgeFlowVisibilityMetrics,
+        *,
+        filters: Filter | None = None,
+        sort: Sort | None = None,
     ) -> Paged[FlowVisibilityItem]:
         """Get individual flow stats for an edge.
 
@@ -246,11 +319,18 @@ class MetricsMixin(Protocol):
         source/destination, application, bytes transferred, and routing information.
         Useful for deep traffic inspection and troubleshooting specific connections.
 
-        The VCO's per-page "other" summary row is dropped.
+        The VCO's per-page "other" summary row is dropped. The VCO applies what it can
+        of *filters* and *sort*; pyvelo applies the rest and records the split as the
+        read's ``filter_report``.
         """
-        return self.paged(
-            "metrics/getEdgeFlowVisibilityMetrics", request, FlowVisibilityItem
-        ).filter(lambda item: not item.is_summary_row(), budgeted=False)
+        plan = split(filters, GetEdgeFlowVisibilityMetrics.filterable, None, sort=sort)
+        return plan.apply(
+            self.paged(
+                "metrics/getEdgeFlowVisibilityMetrics",
+                plan.request(request),
+                FlowVisibilityItem,
+            ).filter(lambda item: not item.is_summary_row(), budgeted=False)
+        )
 
     @domain_tag(PM_QOE)
     async def get_edge_link_series(
@@ -289,25 +369,42 @@ class MetricsMixin(Protocol):
 
     @domain_tag(PM_FLOW)
     async def get_edge_app_series(
-        self: VcoClientBaseProtocol, request: GetEdgeAppSeries
-    ) -> Sequence[EdgeAppSeriesItem]:
+        self: VcoClientBaseProtocol,
+        request: GetEdgeAppSeries,
+        *,
+        filters: Filter | None = None,
+        ids: IdentityLookup | None = None,
+        sort: Sort | None = None,
+    ) -> Reported[list[EdgeAppSeriesItem]]:
         """Get flow metric time series data by application for an edge.
 
         Returns timestamped flow metrics (bytes, packets) grouped by application
         (e.g., HTTP, Office365, Zoom) over the given time interval. Each entry
         corresponds to a single application with its time series data.
 
+        The VCO applies *filters* and ranks by *sort* before it keeps its top
+        rows; the ``filter_report`` beside the rows records them.
+
         Returns:
             Array of per-application time series flow data
         """
-        return await self.portal_list(
-            "metrics/getEdgeAppSeries", request, EdgeAppSeriesItem
+        plan = split(filters, GetEdgeAppSeries.filterable, ids, sort=sort)
+        return await _reported(
+            self.portal_list(
+                "metrics/getEdgeAppSeries", _series(plan, request), EdgeAppSeriesItem
+            ),
+            plan.report,
         )
 
     @domain_tag(PM_FLOW)
     async def get_edge_category_metrics(
-        self: VcoClientBaseProtocol, request: GetEdgeCategoryMetrics
-    ) -> Sequence[EdgeCategoryMetricsItem]:
+        self: VcoClientBaseProtocol,
+        request: GetEdgeCategoryMetrics,
+        *,
+        filters: Filter | None = None,
+        ids: IdentityLookup | None = None,
+        sort: Sort | None = None,
+    ) -> Reported[list[EdgeCategoryMetricsItem]]:
         """Get flow metric aggregate data by application category for an edge.
 
         Returns flow metric summaries grouped by application category (e.g., "Voice &
@@ -315,17 +412,31 @@ class MetricsMixin(Protocol):
         groupings of applications defined in the VCO. Each entry corresponds to a
         category of application traffic that has traversed the edge.
 
+        The VCO applies *filters* and ranks by *sort* before it keeps its top
+        rows; the ``filter_report`` beside the rows records them.
+
         Returns:
             Array of flow data objects, one per application category
         """
-        return await self.portal_list(
-            "metrics/getEdgeCategoryMetrics", request, EdgeCategoryMetricsItem
+        plan = split(filters, GetEdgeCategoryMetrics.filterable, ids, sort=sort)
+        return await _reported(
+            self.portal_list(
+                "metrics/getEdgeCategoryMetrics",
+                plan.request(request),
+                EdgeCategoryMetricsItem,
+            ),
+            plan.report,
         )
 
     @domain_tag(PM_FLOW)
     async def get_edge_dest_metrics(
-        self: VcoClientBaseProtocol, request: GetEdgeDestMetrics
-    ) -> Sequence[EdgeDestMetricsItem]:
+        self: VcoClientBaseProtocol,
+        request: GetEdgeDestMetrics,
+        *,
+        filters: Filter | None = None,
+        ids: IdentityLookup | None = None,
+        sort: Sort | None = None,
+    ) -> Reported[list[EdgeDestMetricsItem]]:
         """Get flow metric aggregate data by destination for an edge.
 
         Returns flow metric summaries grouped by traffic destination (domain/IP). Each
@@ -333,17 +444,29 @@ class MetricsMixin(Protocol):
         Useful for identifying top bandwidth consumers and traffic patterns by
         destination.
 
+        The VCO applies *filters* and ranks by *sort* before it keeps its top
+        rows; the ``filter_report`` beside the rows records them.
+
         Returns:
             Array of flow data objects, one per traffic destination
         """
-        return await self.portal_list(
-            "metrics/getEdgeDestMetrics", request, EdgeDestMetricsItem
+        plan = split(filters, dest_filterable(request.attribute), ids, sort=sort)
+        return await _reported(
+            self.portal_list(
+                "metrics/getEdgeDestMetrics", plan.request(request), EdgeDestMetricsItem
+            ),
+            plan.report,
         )
 
     @domain_tag(PM_FLOW)
     async def get_edge_segment_metrics(
-        self: VcoClientBaseProtocol, request: GetEdgeSegmentMetrics
-    ) -> Sequence[EdgeSegmentMetricsItem]:
+        self: VcoClientBaseProtocol,
+        request: GetEdgeSegmentMetrics,
+        *,
+        filters: Filter | None = None,
+        ids: IdentityLookup | None = None,
+        sort: Sort | None = None,
+    ) -> Reported[list[EdgeSegmentMetricsItem]]:
         """Get flow metric aggregate data by network segment for an edge.
 
         Returns flow metric summaries grouped by segment ID. Segments are isolated
@@ -351,11 +474,20 @@ class MetricsMixin(Protocol):
         separate traffic for different business units or security zones. Each entry
         corresponds to a segment that carried traffic on the edge.
 
+        The VCO applies *filters* and ranks by *sort* before it keeps its top
+        rows; the ``filter_report`` beside the rows records them.
+
         Returns:
             Array of flow data objects, one per network segment
         """
-        return await self.portal_list(
-            "metrics/getEdgeSegmentMetrics", request, EdgeSegmentMetricsItem
+        plan = split(filters, GetEdgeSegmentMetrics.filterable, ids, sort=sort)
+        return await _reported(
+            self.portal_list(
+                "metrics/getEdgeSegmentMetrics",
+                plan.request(request),
+                EdgeSegmentMetricsItem,
+            ),
+            plan.report,
         )
 
     @domain_tag(PM_HEALTH)
@@ -398,8 +530,13 @@ class MetricsMixin(Protocol):
 
     @domain_tag(PM_FLOW)
     async def get_edge_app_link_metrics(
-        self: VcoClientBaseProtocol, request: GetEdgeAppLinkMetrics
-    ) -> Sequence[EdgeAppLinkMetricsItem]:
+        self: VcoClientBaseProtocol,
+        request: GetEdgeAppLinkMetrics,
+        *,
+        filters: Filter | None = None,
+        ids: IdentityLookup | None = None,
+        sort: Sort | None = None,
+    ) -> Reported[list[EdgeAppLinkMetricsItem]]:
         """Get flow metric aggregate data by WAN link for an edge.
 
         Returns flow metric summaries (bytes, packets, duration) grouped by WAN link.
@@ -407,34 +544,60 @@ class MetricsMixin(Protocol):
         was distributed across WAN links. Useful for understanding link utilization
         at the application flow level.
 
+        The VCO applies *filters*; the ``filter_report`` beside the rows records them.
+
         Returns:
             Array of flow data objects, one per WAN link
         """
-        return await self.portal_list(
-            "metrics/getEdgeAppLinkMetrics", request, EdgeAppLinkMetricsItem
+        plan = split(filters, GetEdgeAppLinkMetrics.filterable, ids, sort=sort)
+        return await _reported(
+            self.portal_list(
+                "metrics/getEdgeAppLinkMetrics",
+                plan.request(request),
+                EdgeAppLinkMetricsItem,
+            ),
+            plan.report,
         )
 
     @domain_tag(PM_FLOW)
     async def get_edge_app_link_series(
-        self: VcoClientBaseProtocol, request: GetEdgeAppLinkSeries
-    ) -> Sequence[EdgeAppLinkSeriesItem]:
+        self: VcoClientBaseProtocol,
+        request: GetEdgeAppLinkSeries,
+        *,
+        filters: Filter | None = None,
+        ids: IdentityLookup | None = None,
+        sort: Sort | None = None,
+    ) -> Reported[list[EdgeAppLinkSeriesItem]]:
         """Get flow metric time series data by WAN link for an edge.
 
         Returns timestamped flow metrics grouped by WAN link over the given interval.
         Each entry corresponds to a link on the edge with its time series data, showing
         how application traffic distribution across links changed over time.
 
+        The VCO applies *filters*; the ``filter_report`` beside the rows records them.
+
         Returns:
             Array of per-link time series flow data
         """
-        return await self.portal_list(
-            "metrics/getEdgeAppLinkSeries", request, EdgeAppLinkSeriesItem
+        plan = split(filters, GetEdgeAppLinkSeries.filterable, ids, sort=sort)
+        return await _reported(
+            self.portal_list(
+                "metrics/getEdgeAppLinkSeries",
+                _series(plan, request),
+                EdgeAppLinkSeriesItem,
+            ),
+            plan.report,
         )
 
     @domain_tag(PM_FLOW)
     async def get_edge_category_series(
-        self: VcoClientBaseProtocol, request: GetEdgeCategorySeries
-    ) -> Sequence[EdgeCategorySeriesItem]:
+        self: VcoClientBaseProtocol,
+        request: GetEdgeCategorySeries,
+        *,
+        filters: Filter | None = None,
+        ids: IdentityLookup | None = None,
+        sort: Sort | None = None,
+    ) -> Reported[list[EdgeCategorySeriesItem]]:
         """Get flow metric time series data by application category for an edge.
 
         Returns timestamped flow metrics grouped by application category (e.g., "Voice &
@@ -442,62 +605,111 @@ class MetricsMixin(Protocol):
         Each entry corresponds to a category of application traffic with its time series
         data.
 
+        The VCO applies *filters* and ranks by *sort* before it keeps its top
+        rows; the ``filter_report`` beside the rows records them.
+
         Returns:
             Array of per-category time series flow data
         """
-        return await self.portal_list(
-            "metrics/getEdgeCategorySeries", request, EdgeCategorySeriesItem
+        plan = split(filters, GetEdgeCategorySeries.filterable, ids, sort=sort)
+        return await _reported(
+            self.portal_list(
+                "metrics/getEdgeCategorySeries",
+                _series(plan, request),
+                EdgeCategorySeriesItem,
+            ),
+            plan.report,
         )
 
     @domain_tag(PM_FLOW)
     async def get_edge_dest_series(
-        self: VcoClientBaseProtocol, request: GetEdgeDestSeries
-    ) -> Sequence[EdgeDestSeriesItem]:
+        self: VcoClientBaseProtocol,
+        request: GetEdgeDestSeries,
+        *,
+        filters: Filter | None = None,
+        ids: IdentityLookup | None = None,
+        sort: Sort | None = None,
+    ) -> Reported[list[EdgeDestSeriesItem]]:
         """Get flow metric time series data by destination for an edge.
 
         Returns timestamped flow metrics grouped by traffic destination (domain/IP) over
         the given interval. Each entry corresponds to a distinct destination with its
         time series data.
 
+        The VCO applies *filters* and ranks by *sort* before it keeps its top
+        rows; the ``filter_report`` beside the rows records them.
+
         Returns:
             Array of per-destination time series flow data
         """
-        return await self.portal_list(
-            "metrics/getEdgeDestSeries", request, EdgeDestSeriesItem
+        plan = split(filters, dest_filterable(request.attribute), ids, sort=sort)
+        return await _reported(
+            self.portal_list(
+                "metrics/getEdgeDestSeries", _series(plan, request), EdgeDestSeriesItem
+            ),
+            plan.report,
         )
 
     @domain_tag(PM_FLOW)
     async def get_edge_device_series(
-        self: VcoClientBaseProtocol, request: GetEdgeDeviceSeries
-    ) -> Sequence[EdgeDeviceSeriesItem]:
+        self: VcoClientBaseProtocol,
+        request: GetEdgeDeviceSeries,
+        *,
+        filters: Filter | None = None,
+        ids: IdentityLookup | None = None,
+        sort: Sort | None = None,
+    ) -> Reported[list[EdgeDeviceSeriesItem]]:
         """Get flow metric time series data by client device for an edge.
 
         Returns timestamped flow metrics grouped by client device (identified by IP/MAC)
         over the given interval. Each entry corresponds to a distinct client device
         with its time series data.
 
+        The VCO applies *filters* and ranks by *sort* before it keeps its top
+        rows; the ``filter_report`` beside the rows records them.
+
         Returns:
             Array of per-device time series flow data
         """
-        return await self.portal_list(
-            "metrics/getEdgeDeviceSeries", request, EdgeDeviceSeriesItem
+        plan = split(filters, GetEdgeDeviceSeries.filterable, ids, sort=sort)
+        return await _reported(
+            self.portal_list(
+                "metrics/getEdgeDeviceSeries",
+                _series(plan, request),
+                EdgeDeviceSeriesItem,
+            ),
+            plan.report,
         )
 
     @domain_tag(PM_FLOW)
     async def get_edge_segment_series(
-        self: VcoClientBaseProtocol, request: GetEdgeSegmentSeries
-    ) -> Sequence[EdgeSegmentSeriesItem]:
+        self: VcoClientBaseProtocol,
+        request: GetEdgeSegmentSeries,
+        *,
+        filters: Filter | None = None,
+        ids: IdentityLookup | None = None,
+        sort: Sort | None = None,
+    ) -> Reported[list[EdgeSegmentSeriesItem]]:
         """Get flow metric time series data by network segment for an edge.
 
         Returns timestamped flow metrics grouped by segment ID over the given interval.
         Segments are isolated virtual network partitions within SD-WAN (similar to
         VRFs/VLANs). Each entry corresponds to a segment with its time series data.
 
+        The VCO applies *filters* and ranks by *sort* before it keeps its top
+        rows; the ``filter_report`` beside the rows records them.
+
         Returns:
             Array of per-segment time series flow data
         """
-        return await self.portal_list(
-            "metrics/getEdgeSegmentSeries", request, EdgeSegmentSeriesItem
+        plan = split(filters, GetEdgeSegmentSeries.filterable, ids, sort=sort)
+        return await _reported(
+            self.portal_list(
+                "metrics/getEdgeSegmentSeries",
+                _series(plan, request),
+                EdgeSegmentSeriesItem,
+            ),
+            plan.report,
         )
 
     @domain_tag(PM_HEALTH)

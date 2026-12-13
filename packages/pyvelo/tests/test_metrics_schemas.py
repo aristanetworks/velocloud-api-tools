@@ -1,13 +1,11 @@
 """Tests for metrics schema models and field typing."""
 
 from datetime import UTC, datetime
-from typing import cast
 
-from pyvelo.client.enums.edge import SortDirection
+import pytest
+from pydantic import ValidationError
 from pyvelo.client.enums.metrics import (
     FirewallIdpsMetric,
-    FlowVisibilityMetric,
-    FlowVisibilitySortMetric,
 )
 from pyvelo.client.schemas.metrics import (
     FirewallIdpsSeriesItem,
@@ -17,60 +15,19 @@ from pyvelo.client.schemas.metrics import (
 from ._type_support import JsonObject, require_present
 
 
-def _schema_object(value: object) -> JsonObject:
-    if not isinstance(value, dict):
-        raise TypeError("expected a JSON object")
-    return cast("JsonObject", value)
-
-
-def _property_description(schema: JsonObject, field: str) -> str:
-    properties = _schema_object(schema["properties"])
-    definition = _schema_object(properties[field])
-    description = definition.get("description", "")
-    if not isinstance(description, str):
-        raise TypeError(f"{field} description was not a string")
-    return description
-
-
-class TestFlowVisibilitySortOrder:
-    def test_sort_order_field_in_schema(self) -> None:
-        schema = GetEdgeFlowVisibilityMetrics.model_json_schema()
-        assert "sortOrder" in schema["properties"]
-
-    def test_sort_order_round_trip(self) -> None:
-        obj = GetEdgeFlowVisibilityMetrics.model_validate(
-            {
-                "edgeId": 1,
-                "interval": {"start": "2024-01-01T00:00:00Z"},
-                "sort": "totalBytes",
-                "sortOrder": "DESC",
-            }
+@pytest.mark.parametrize(
+    "raw",
+    [
+        {"sortBy": [{"attribute": "application", "type": "DESC"}]},
+        {"sort": "totalBytes"},
+        {"filters": {"and": []}},
+    ],
+)
+def test_flow_visibility_request_refuses_raw_filter_and_sort(raw: JsonObject) -> None:
+    with pytest.raises(ValidationError, match="Pass the"):
+        _ = GetEdgeFlowVisibilityMetrics.model_validate(
+            {"edgeId": 1, "interval": {"start": "2024-01-01T00:00:00Z"}, **raw}
         )
-        assert obj.sort == FlowVisibilityMetric.TOTAL_BYTES
-        assert obj.sort_order == SortDirection.DESC
-
-    def test_sort_description_mentions_sort_order(self) -> None:
-        schema = cast("JsonObject", GetEdgeFlowVisibilityMetrics.model_json_schema())
-        desc = _property_description(schema, "sort")
-        assert "sortOrder" in desc
-
-    def test_sort_by_description_guides_to_sort(self) -> None:
-        schema = cast("JsonObject", GetEdgeFlowVisibilityMetrics.model_json_schema())
-        desc = _property_description(schema, "sortBy")
-        assert "attribute" in desc
-        assert "sort" in desc.lower()
-
-    def test_sort_by_round_trip(self) -> None:
-        obj = GetEdgeFlowVisibilityMetrics.model_validate(
-            {
-                "edgeId": 1,
-                "interval": {"start": "2024-01-01T00:00:00Z"},
-                "sortBy": [{"attribute": "application", "type": "DESC"}],
-            }
-        )
-        sort_by = require_present(obj.sort_by)
-        assert sort_by[0].attribute == FlowVisibilitySortMetric.APPLICATION
-        assert sort_by[0].type_ == SortDirection.DESC
 
 
 class TestFirewallIdpsSeries:

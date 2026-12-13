@@ -12,7 +12,7 @@ from pyvelo.client.enums.metrics import (
     LinkMetric,
     StatusMetric,
 )
-from pyvelo.client.exceptions import VcoEmptyResultError
+from pyvelo.client.filters.report import Reported
 from pyvelo.client.schemas.configuration import GetAllApplicationsResult
 from pyvelo.client.schemas.metrics import (
     EdgeAppMetricsItem,
@@ -80,9 +80,7 @@ class Stub:
 
     def _answer(self, request: object) -> Sequence[object]:
         self.requests.append(request)
-        if self._empty:
-            raise VcoEmptyResultError("stub")
-        return self._items
+        return () if self._empty else self._items
 
     async def get_edge_status_metrics(self, request: object) -> object:
         self.requests.append(request)
@@ -97,14 +95,20 @@ class Stub:
             recording("applications", "flows_events")
         )
 
-    async def get_edge_app_metrics(self, request: object) -> Sequence[object]:
-        return self._answer(request)
+    async def get_edge_app_metrics(
+        self, request: object, **_: object
+    ) -> Reported[list[object]]:
+        return Reported(list(self._answer(request)), None)
 
-    async def get_edge_app_series(self, request: object) -> Sequence[object]:
-        return self._answer(request)
+    async def get_edge_app_series(
+        self, request: object, **_: object
+    ) -> Reported[list[object]]:
+        return Reported(list(self._answer(request)), None)
 
-    async def get_enterprise_flow_metrics(self, request: object) -> Sequence[object]:
-        return self._answer(request)
+    async def get_enterprise_flow_metrics(
+        self, request: object, **_: object
+    ) -> Reported[list[object]]:
+        return Reported(list(self._answer(request)), None)
 
     async def get_edge_link_metrics(self, request: object) -> Sequence[object]:
         return self._answer(request)

@@ -6,6 +6,7 @@ from uuid import UUID
 
 import pytest
 from pydantic import ValidationError
+from pyvelo.client.filters.report import Reported
 from pyvelo.client.schemas.configuration import GetAllApplicationsResult
 from pyvelo.client.schemas.link_quality import (
     GetLinkQualityEvents,
@@ -453,36 +454,42 @@ class AppFlowTestClient:
         )
 
     async def get_edge_app_metrics(
-        self, _request: GetEdgeAppMetrics
-    ) -> list[EdgeAppMetricsItem]:
-        return [
-            EdgeAppMetricsItem(name="example", application=42, bytes_rx=10),
-            EdgeAppMetricsItem(name="other", application=43, bytes_rx=20),
-        ]
+        self, _request: GetEdgeAppMetrics, **_: object
+    ) -> Reported[list[EdgeAppMetricsItem]]:
+        return Reported(
+            [
+                EdgeAppMetricsItem(name="example", application=42, bytes_rx=10),
+                EdgeAppMetricsItem(name="other", application=43, bytes_rx=20),
+            ],
+            None,
+        )
 
     async def get_edge_app_series(
-        self, _request: GetEdgeAppSeries
-    ) -> list[EdgeAppSeriesItem]:
-        return [
-            EdgeAppSeriesItem.model_validate(
-                {
-                    **identity,
-                    "series": [
-                        {
-                            "metric": "bytesRx",
-                            "startTime": 1767225600000,
-                            "tickInterval": 1000,
-                            "data": [value],
-                        }
-                    ],
-                }
-            )
-            for identity, value in [
-                ({"name": "example", "application": 42}, 10),
-                ({"name": "other", "application": 43}, 20),
-                ({"name": "other"}, 30),
-            ]
-        ]
+        self, _request: GetEdgeAppSeries, **_: object
+    ) -> Reported[list[EdgeAppSeriesItem]]:
+        return Reported(
+            [
+                EdgeAppSeriesItem.model_validate(
+                    {
+                        **identity,
+                        "series": [
+                            {
+                                "metric": "bytesRx",
+                                "startTime": 1767225600000,
+                                "tickInterval": 1000,
+                                "data": [value],
+                            }
+                        ],
+                    }
+                )
+                for identity, value in [
+                    ({"name": "example", "application": 42}, 10),
+                    ({"name": "other", "application": 43}, 20),
+                    ({"name": "other"}, 30),
+                ]
+            ],
+            None,
+        )
 
 
 @pytest.mark.anyio

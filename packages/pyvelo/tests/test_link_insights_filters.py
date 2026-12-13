@@ -40,6 +40,7 @@ from pyvelo.client.schemas.monitoring import (
     DegradationDetailItem,
     GetLinkDegradationDetails,
     GetLinkDegradationSummary,
+    GetLinkDegradationSummaryResult,
     GetLinkFlapSummary,
     GetLinkInsightsOverview,
     LinkInsightsInterval,
@@ -1739,3 +1740,17 @@ def test_declared_fields_unchanged(request_type: type[LinkInsightsRequest]) -> N
     assert sorted(spec.local_text_when) == local_text
     schema = json.dumps(spec.json_schema(), sort_keys=True)
     assert hashlib.sha256(schema.encode()).hexdigest() == digest
+
+
+async def test_summary_returns_its_result_beside_the_filter_report(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    client = await mock_vco_client(_Recorder({"data": []}))
+
+    read = await client.get_link_degradation_summary(_summary(), filters=F.isp == "A")
+    unfiltered = await client.get_link_degradation_summary(_summary())
+
+    assert isinstance(read.result, GetLinkDegradationSummaryResult)
+    assert read.filter_report is not None
+    assert read.filter_report.sent == (F.isp == "A",)
+    assert unfiltered.filter_report is None

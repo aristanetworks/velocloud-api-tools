@@ -58,7 +58,7 @@ try:
     from pyvelo.client.enums import EdgeState
     from pyvelo.client.schemas.enterprise import GetEnterprise, GetEnterpriseEdges
     from pyvelo.core import ApiInterval
-    from pyvelo.frames import FlowGroupBy, FlowMetric, FrameReader
+    from pyvelo.frames import FlowGroupBy, FrameReader
 except ModuleNotFoundError:
     _uv = shutil.which("uv")
     if __name__ != "__main__" or _uv is None or os.environ.get(_RERUN_FLAG):
@@ -334,7 +334,6 @@ async def fetch_edge_series(
             edge_id,
             interval,
             FlowGroupBy.APP,
-            sort=FlowMetric.TOTAL_BYTES,
         )
         df = flow_frame.to_dataframe()
         if not df.is_empty():

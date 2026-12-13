@@ -34,7 +34,7 @@ from uuid import UUID
 
 from pydantic import MISSING
 
-from pyvelo.client.filters.report import FilterReport
+from pyvelo.client.filters.report import FilterReport, report_or_none
 from pyvelo.client.filters.spec import (
     BoolType,
     Client,
@@ -98,6 +98,7 @@ class Split[W](NamedTuple):
     sort_by: list[VcoModel]
     sort_key: SortKeyFn | None
     report: FilterReport
+    rank: str | None = None
 
     def request[R: VcoModel](self, request: R) -> R:
         """*request* carrying the VCO's filter, request fields and sort keys."""
@@ -106,6 +107,12 @@ class Split[W](NamedTuple):
             update["filters"] = self.server
         if self.sort_by:
             update["sort_by"] = self.sort_by
+        if self.rank is not None:
+            update["sort"] = self.rank
+            metrics: object = getattr(request, "metrics", MISSING)
+            # The VCO returns no rows when it ranks by a metric it was not asked for.
+            if isinstance(metrics, list) and self.rank not in metrics:
+                update["metrics"] = [*cast("list[object]", metrics), self.rank]
         fields = type(request).model_fields
         for name in update:
             if name not in fields:
@@ -133,8 +140,9 @@ class Split[W](NamedTuple):
             paged = paged.filter(self.client)
         if self.sort_key is not None:
             paged = paged.sorted(self.sort_key)
-        if any(self.report):
-            paged = paged.reported(self.report)
+        report = report_or_none(self.report)
+        if report is not None:
+            paged = paged.reported(report)
         return paged
 
 
@@ -247,7 +255,6 @@ def _to_vco(node: Filter, spec: FilterSpec[Any], ids: IdentityLookup | None) -> 
     match node:
         case Condition():
             field_ = spec.field(node.field)
-            where = field_.where
             if isinstance(field_.type, IdOf):
                 resolved = _values(node, spec, ids)
                 value = resolved if isinstance(node.value, list) else resolved[0]
@@ -256,9 +263,9 @@ def _to_vco(node: Filter, spec: FilterSpec[Any], ids: IdentityLookup | None) -> 
                     op=node.op,
                     value=value,
                 )
-            if not isinstance(where, Server):
+            if field_.vco_name is None:
                 raise FilterError(f"field {field_.name!r} is not filtered by the VCO")
-            return Condition(field=where.vco_name, op=node.op, value=node.value)
+            return Condition(field=field_.vco_name, op=node.op, value=node.value)
         case All():
             return All(all=[_to_vco(child, spec, ids) for child in node.all])
         case Any_():
@@ -273,8 +280,24 @@ class _Parts:
         self.sent: list[Filter] = []
 
 
+def _renamed(node: Filter, spec: FilterSpec[Any]) -> Filter:
+    match node:
+        case Condition():
+            field_ = spec.field(node.field)
+            id_type = field_.type
+            name = id_type.vco_field if isinstance(id_type, IdOf) else field_.vco_name
+            return node if name is None else node.model_copy(update={"field": name})
+        case All():
+            return All(all=[_renamed(child, spec) for child in node.all])
+        case Any_():
+            return Any_(any=[_renamed(child, spec) for child in node.any])
+
+
 def _carried(server: list[Filter], child: Filter, spec: FilterSpec[Any]) -> bool:
-    return _all_server(child, spec) and spec.wire.carries(All(all=[*server, child]))
+    """Whether the wire holds *child* beside *server*, judged by the VCO's names."""
+    return _all_server(child, spec) and spec.wire.carries(
+        _renamed(All(all=[*server, child]), spec)
+    )
 
 
 _TEXT_OPS: Final[frozenset[Op]] = frozenset({"contains", "not_contains"})
@@ -322,7 +345,9 @@ def _server_names(spec: FilterSpec[Any]) -> list[str]:
     return [f.name for f in spec.fields if not isinstance(f.where, Client)]
 
 
-def _wire_reason(node: Filter, spec: FilterSpec[Any]) -> str | None:
+def _wire_reason(
+    node: Filter, spec: FilterSpec[Any], beside: Sequence[Filter] = ()
+) -> str | None:
     for condition in iter_conditions(node):
         field_ = spec.field(condition.field)
         if isinstance(field_.where, Server):
@@ -330,9 +355,11 @@ def _wire_reason(node: Filter, spec: FilterSpec[Any]) -> str | None:
             if reason is not None:
                 return reason
     try:
-        _ = spec.wire.encode(All(all=[node]))
+        _ = spec.wire.encode(_renamed(All(all=[*beside, node]), spec))
     except FilterError as error:
         return str(error)
+    except ValueError:
+        pass
     return None
 
 
@@ -411,6 +438,32 @@ def _widened(server: list[Filter], spec: FilterSpec[Any]) -> list[Filter]:
     return widened
 
 
+def _refuse_after_cut(
+    local: Sequence[Filter], server: Sequence[Filter], spec: FilterSpec[Any]
+) -> None:
+    fields = (c.field for node in local for c in iter_conditions(node))
+    named = listed(dict.fromkeys(fields))
+    reasons = [
+        r for node in local if (r := _wire_reason(node, spec, server)) is not None
+    ]
+    why = f" ({'; '.join(reasons)})" if reasons else ""
+    raise FilterError(
+        f"this read is ranked by the VCO, which keeps its top rows before pyvelo "
+        f"sees them, so a condition on {named} cannot be applied after that cut"
+        f"{why}. Filter on fields the VCO filters, as it takes them: "
+        f"{listed(_server_names(spec))}"
+    )
+
+
+def _refuse_ranked_sort(spec: FilterSpec[Any]) -> None:
+    raise FilterError(
+        f"this read is ranked by the VCO, which keeps its top rows before pyvelo "
+        f"sees them, so they can only be ranked by one of {listed(spec.ranks)}, "
+        f"descending: an ascending or second key would order rows the VCO already "
+        f"chose. Rank by one key, descending"
+    )
+
+
 def _keys(n: int) -> str:
     return f"{n} key" if n == 1 else f"{n} keys"
 
@@ -439,18 +492,10 @@ def split[W](
             _check(condition, spec)
     parts = _partition(children, spec, text_local=_text_local(children, sort, spec))
     if spec.ranked and parts.local:
-        named = listed(
-            dict.fromkeys(
-                c.field for node in parts.local for c in iter_conditions(node)
-            )
-        )
-        raise FilterError(
-            f"this read is ranked by the VCO, which keeps its top rows before pyvelo "
-            f"sees them: a condition on {named} "
-            f"would run after that cut and silently drop rows. Filter on fields the "
-            f"VCO filters: {listed(_server_names(spec))}"
-        )
+        _refuse_after_cut(parts.local, parts.server, spec)
     sorts = sort_split(sort, spec)
+    if spec.ranked and spec.ranks and sorts.local:
+        _refuse_ranked_sort(spec)
     if spec.item_type is None:
         _refuse_untestable(parts, sorts, spec)
     params = {
@@ -471,7 +516,9 @@ def split[W](
         if spec.sort_item is not None
         else []
     )
-    return Split(server, params, predicate, sort_by, sorts.client_key, report)
+    return Split(
+        server, params, predicate, sort_by, sorts.client_key, report, sorts.rank
+    )
 
 
 def _getter(field_: Field) -> Callable[[object], object]:
@@ -523,7 +570,7 @@ def _prepared(
             return [aware_time(item) or item for item in expected]
         return aware_time(expected) or expected
     if op in PATTERN_OPS:
-        return str(expected).casefold()
+        return str(expected)
     return expected
 
 
@@ -531,7 +578,7 @@ def _text(test: Callable[[str, str], bool]) -> Callable[[Any, Any], bool]:
     def run(actual: object, expected: object) -> bool:
         if not isinstance(actual, str):
             raise TypeError(actual)
-        return test(actual.casefold(), str(expected))
+        return test(actual, str(expected))
 
     return run
 
@@ -592,10 +639,9 @@ def _test(
     get = _getter(field_)
     op, value = condition.op, condition.value
     as_id = isinstance(field_.type, IdOf) and op not in NULL_OPS
-    fold = (
-        spec.text_equality_ignores_case
-        and isinstance(field_.type, TextType)
-        and op in EQUALITY_OPS
+    fold = isinstance(field_.type, TextType) and (
+        (op in EQUALITY_OPS and _equality_ignores_case(field_, spec))
+        or (op in PATTERN_OPS and spec.text_match_ignores_case)
     )
     keeps_null = (
         spec.negation_keeps_null
@@ -628,6 +674,12 @@ def _test(
         )
 
     return test
+
+
+def _equality_ignores_case(field_: Field, spec: FilterSpec[Any]) -> bool:
+    if field_.equality_ignores_case is None:
+        return spec.text_equality_ignores_case
+    return field_.equality_ignores_case
 
 
 def _compile(
@@ -719,10 +771,32 @@ class SortSplit(NamedTuple):
     client_key: SortKeyFn | None
     sent: tuple[SortKey, ...]
     local: tuple[SortKey, ...]
+    rank: str | None = None
 
 
 def sort_split(sort: Sort | None, spec: FilterSpec[Any]) -> SortSplit:
-    """Split *sort* into VCO keys (a tie key takes the last slot) and a client key."""
+    """Split *sort* into VCO keys (a tie key takes the last slot) and a client key.
+
+    A first key naming one of the spec's ``ranks``, descending, is the VCO's rank and
+    takes its only slot.
+    """
+    if sort and sort[0].field in spec.ranks and sort[0].dir == "desc":
+        local = tuple(sort[1:])
+        client_key = (
+            _sort_key(
+                [(key, _sortable(key, spec)) for key in sort],
+                ignore_case=spec.text_equality_ignores_case,
+            )
+            if local
+            else None
+        )
+        return SortSplit(
+            keys=[],
+            client_key=client_key,
+            sent=(sort[0],),
+            local=local,
+            rank=spec.ranks[sort[0].field],
+        )
     keys = [(key, _sortable(key, spec)) for key in sort or ()]
     wire: list[tuple[str, SortDir]] = []
     for key, field_ in keys:

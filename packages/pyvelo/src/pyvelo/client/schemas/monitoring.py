@@ -15,7 +15,6 @@ from pydantic import (
     Field,
     PlainSerializer,
     PlainValidator,
-    PrivateAttr,
     WithJsonSchema,
     field_validator,
     model_validator,
@@ -52,13 +51,11 @@ from pyvelo.client.enums.monitoring import (
     NvsTunnelTag,
     TunnelState,
 )
-from pyvelo.client.filters.report import FilterReport
 from pyvelo.client.filters.request import FilterableRequest
 from pyvelo.client.filters.spec import (
     Date,
     EnumOf,
     FilterSpec,
-    IdOf,
     Number,
     Text,
     client,
@@ -66,6 +63,7 @@ from pyvelo.client.filters.spec import (
 )
 from pyvelo.client.filters.spec import Field as FilterField
 from pyvelo.client.filters.wire import LINK_INSIGHTS_WIRE, SortItem
+from pyvelo.client.schemas.filter_ids import EDGE_LOGICAL_ID, LINK_INTERNAL_ID
 from pyvelo.core import (
     Alias,
     ApiInterval,
@@ -854,19 +852,6 @@ _TEXT_OPS: Final[frozenset[Op]] = EQUALITY_OPS | frozenset[Op](
 )
 _NUMBER_OPS: Final[frozenset[Op]] = frozenset({">", ">=", "<", "<=", "between"})
 
-_EDGE_ID: Final[IdOf[EdgeIdentity]] = IdOf(
-    EdgeIdentity,
-    by=lambda edge: edge.id,
-    vco=lambda edge: str(edge.logical_id),
-    vco_field="edgeLogicalId",
-)
-_LINK_ID: Final[IdOf[LinkIdentity]] = IdOf(
-    LinkIdentity,
-    by=lambda link: link.id,
-    vco=lambda link: str(link.internal_id),
-    vco_field="linkLogicalId",
-)
-
 _IDENTITY_FIELDS: Final[tuple[FilterField, ...]] = (
     FilterField("link_name", Text, server("linkName"), ops=_TEXT_OPS),
     FilterField("edge_name", Text, server("edgeName"), ops=_TEXT_OPS),
@@ -892,8 +877,12 @@ _TRAFFIC_FIELD: Final = FilterField(
     "traffic_type", EnumOf(TrafficType, by_name=True), server("trafficType")
 )
 _ID_FIELDS: Final[tuple[FilterField, ...]] = (
-    FilterField("edge_id", _EDGE_ID, server("edgeLogicalId"), item="edge_logical_id"),
-    FilterField("link_id", _LINK_ID, server("linkLogicalId"), item="link_logical_id"),
+    FilterField(
+        "edge_id", EDGE_LOGICAL_ID, server("edgeLogicalId"), item="edge_logical_id"
+    ),
+    FilterField(
+        "link_id", LINK_INTERNAL_ID, server("linkLogicalId"), item="link_logical_id"
+    ),
 )
 _MEASURE_FIELDS: Final[tuple[FilterField, ...]] = (
     FilterField(
@@ -1030,13 +1019,6 @@ class _LinkInsightsResult(VcoModel):
     sorting: dict[str, Any] | MISSING = MISSING
     quick_search: dict[str, Any] | MISSING = MISSING
     filtering: dict[str, Any] | MISSING = MISSING
-
-    _filter_report: FilterReport | None = PrivateAttr(default=None)
-
-    @property
-    def filter_report(self) -> FilterReport | None:
-        """Where the operation's filter was applied; None when none was given."""
-        return self._filter_report
 
 
 class GetLinkInsightsOverviewResult(_LinkInsightsResult):

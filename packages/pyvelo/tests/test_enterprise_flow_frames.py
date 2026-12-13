@@ -257,7 +257,9 @@ async def test_metrics_narrow_measures(mock_vco_client: MockVcoClientFactory) ->
         "app_category",
         "bytes_rx",
     ]
-    assert replay.requests[0]["params"]["metrics"] == ["bytesRx"]
+    params = replay.requests[0]["params"]
+    assert params["metrics"] == ["bytesRx", "totalBytes"]
+    assert params["sort"] == "totalBytes"
 
 
 async def test_interval_aligned_and_sent(

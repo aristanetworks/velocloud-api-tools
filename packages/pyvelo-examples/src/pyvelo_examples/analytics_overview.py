@@ -43,7 +43,7 @@ try:
     from pyvelo.client.enums.metrics import BasicMetricViewBy
     from pyvelo.client.schemas.enterprise import GetEnterprise, GetEnterpriseEdges
     from pyvelo.core import ApiInterval
-    from pyvelo.frames import FlowGroupBy, FlowMetric, FrameReader
+    from pyvelo.frames import FlowGroupBy, FrameReader
     from pyvelo.frames.enums import FirewallType
 except ModuleNotFoundError:
     _uv = shutil.which("uv")
@@ -130,7 +130,6 @@ async def fetch_edge_metrics(
             interval,
             FlowGroupBy.APP,
             limit=10,
-            sort=FlowMetric.TOTAL_BYTES,
         )
         frames[f"Top Applications — {edge_name}"] = flow.to_dataframe()
     except Exception as exc:  # noqa: BLE001 - continue collecting other endpoint results

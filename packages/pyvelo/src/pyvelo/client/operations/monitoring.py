@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 from pydantic import MISSING, RootModel, ValidationError
 
 from pyvelo.client.exceptions import VcoOperationError
+from pyvelo.client.filters.report import Reported, report_or_none
 from pyvelo.client.filters.spec import FilterError, listed
 from pyvelo.client.filters.translate import split
 from pyvelo.client.operations._tagging import EVENTS, PM_HEALTH, PM_QOE, domain_tag
@@ -86,19 +87,7 @@ def _filtered[R: LinkInsightsRequest](
 ) -> tuple[R, FilterReport | None]:
     """*request* with the VCO's part of *filters* (all of it), and where it went."""
     parts = split(filters, type(request).filterable, ids)
-    return parts.request(request), parts.report if any(parts.report) else None
-
-
-type _Ranked = (
-    GetLinkInsightsOverviewResult
-    | GetLinkFlapSummaryResult
-    | GetLinkDegradationSummaryResult
-)
-
-
-def _reported[T: _Ranked](result: T, report: FilterReport | None) -> T:
-    result._filter_report = report  # pyright: ignore[reportPrivateUsage]
-    return result
+    return parts.request(request), report_or_none(parts.report)
 
 
 class MonitoringMixin(Protocol):
@@ -584,13 +573,14 @@ class MonitoringMixin(Protocol):
         *,
         filters: Filter | None = None,
         ids: IdentityLookup | None = None,
-    ) -> GetLinkInsightsOverviewResult:
+    ) -> Reported[GetLinkInsightsOverviewResult]:
         """Retrieve an enterprise-wide link insights overview.
 
         Returns total link, edge, and ISP counts along with link-flapping affected
         counts and before/after SD-WAN degradation totals for the requested
-        interval. *filters* must be one the VCO applies whole, and the result's
-        ``filter_report`` records it; *ids* resolves ``edge_id`` and ``link_id``.
+        interval. *filters* must be one the VCO applies whole, and the
+        ``filter_report`` beside the result records it; *ids* resolves
+        ``edge_id`` and ``link_id``.
         """
         filtered, report = _filtered(request, filters, ids)
         result = await self.portal(
@@ -598,7 +588,7 @@ class MonitoringMixin(Protocol):
             filtered,
             GetLinkInsightsOverviewResult,
         )
-        return _reported(result, report)
+        return Reported(result, report)
 
     @domain_tag(PM_QOE)
     async def get_link_flap_summary(
@@ -607,20 +597,20 @@ class MonitoringMixin(Protocol):
         *,
         filters: Filter | None = None,
         ids: IdentityLookup | None = None,
-    ) -> GetLinkFlapSummaryResult:
+    ) -> Reported[GetLinkFlapSummaryResult]:
         """Retrieve top links, edges, or ISPs ranked by emitted LINK_FLAPPING episodes.
 
         Returns the top N entities with their emitted flap episode counts and an
         optional Others Avg row; ``view_by`` picks link, edge or isp. The VCO ranks
         before pyvelo sees the rows, so *filters* must be one the VCO applies whole,
-        and the result's ``filter_report`` records it; *ids* resolves ``edge_id``
-        and ``link_id``.
+        and the ``filter_report`` beside the result records it; *ids* resolves
+        ``edge_id`` and ``link_id``.
         """
         filtered, report = _filtered(request, filters, ids)
         result = await self.portal(
             "monitoring/getLinkFlapSummary", filtered, GetLinkFlapSummaryResult
         )
-        return _reported(result, report)
+        return Reported(result, report)
 
     @domain_tag(PM_QOE)
     async def get_link_degradation_summary(
@@ -629,13 +619,13 @@ class MonitoringMixin(Protocol):
         *,
         filters: Filter | None = None,
         ids: IdentityLookup | None = None,
-    ) -> GetLinkDegradationSummaryResult:
+    ) -> Reported[GetLinkDegradationSummaryResult]:
         """Retrieve top links, edges, or ISPs ranked by degradation minutes.
 
         Returns the top N entities with their before/after SD-WAN degradation
         minutes, total degradation descending; ``view_by`` picks link, edge or isp.
         The VCO ranks before pyvelo sees the rows, so *filters* must be one the VCO
-        applies whole, and the result's ``filter_report`` records it; *ids*
+        applies whole, and the ``filter_report`` beside the result records it; *ids*
         resolves ``edge_id`` and ``link_id``.
         """
         filtered, report = _filtered(request, filters, ids)
@@ -644,7 +634,7 @@ class MonitoringMixin(Protocol):
             filtered,
             GetLinkDegradationSummaryResult,
         )
-        return _reported(result, report)
+        return Reported(result, report)
 
     @domain_tag(PM_QOE)
     def get_link_degradation_details(

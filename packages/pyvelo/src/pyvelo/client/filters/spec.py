@@ -23,6 +23,7 @@ Where-kinds, which say how a condition on the field reaches the rows:
 | --- | --- | --- |
 | server | ``server(vco_name)`` | a condition in the VCO's filter object |
 | param | ``param(request_field)`` | a request field of the call, such as IDs |
+| param | ``param(field, server=name)`` | top-level ``==``/``in`` there, else server |
 | client | ``client(accessor)`` | tested here on each item, by dotted attribute path |
 
 Declarations that shape what is sent beyond the caller's filter and sort:
@@ -33,13 +34,14 @@ Declarations that shape what is sent beyond the caller's filter and sort:
 | ``server_ops`` | ``Field`` | the only operators the VCO filters; others tested here |
 | ``widen`` | ``FilterSpec`` | ``Widen``s lifting a narrowing the VCO makes itself |
 | ``default_sort`` | ``FilterSpec`` | sent and reported when the caller gives no sort |
+| ``ranks`` | ``FilterSpec`` | metrics the VCO ranks by, descending, as ``sort`` |
 """
 
 import hashlib
 import json
 import types
 from collections import deque
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from enum import Enum
@@ -215,9 +217,10 @@ class Server:
 
 @dataclass(frozen=True)
 class Param:
-    """Filtered by a request field of the call."""
+    """Filtered by a request field of the call, else by ``vco_name`` when set."""
 
     request_field: str
+    vco_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -244,9 +247,12 @@ def server(vco_name: str) -> Server:
     return Server(_named("server", vco_name))
 
 
-def param(request_field: str) -> Param:
-    """A field filtered through the request field *request_field*."""
-    return Param(_named("param", request_field))
+def param(request_field: str, *, server: str | None = None) -> Param:
+    """A field filtered through *request_field*, or the VCO's filter as *server*."""
+    return Param(
+        _named("param", request_field),
+        None if server is None else _named("server", server),
+    )
 
 
 def client(accessor: str) -> Client:
@@ -272,6 +278,8 @@ class Field:
     missing value is tested here as null."""
     negation_keeps_null: bool | None = dataclass_field(default=None, kw_only=True)
     """Overrides the spec's ``negation_keeps_null`` for this field when set."""
+    equality_ignores_case: bool | None = dataclass_field(default=None, kw_only=True)
+    """Overrides the spec's ``text_equality_ignores_case`` for this field when set."""
     server_values: frozenset[str] | None = dataclass_field(default=None, kw_only=True)
     """The only values the VCO filters this field by; others are tested here."""
     server_ops: frozenset[Op] | None = dataclass_field(default=None, kw_only=True)
@@ -354,7 +362,7 @@ class Field:
 
     def vco_refusal(self, condition: Condition) -> str | None:
         """Why the VCO does not filter *condition*, or None when it does."""
-        if not isinstance(self.where, Server):
+        if not isinstance(self.where, Server) and self.vco_name is None:
             return (
                 f"{self.name!r} is filtered by {type(self.where).__name__.lower()}, "
                 f"not by the VCO"
@@ -382,6 +390,14 @@ class Field:
     def vco_filters(self, condition: Condition) -> bool:
         """Whether the VCO filters *condition*, by its field, operator and values."""
         return self.vco_refusal(condition) is None
+
+    @property
+    def vco_name(self) -> str | None:
+        """The name the VCO's filter object takes this field by, if it takes it."""
+        where = self.where
+        if isinstance(where, Server | Param):
+            return where.vco_name
+        return None
 
     @property
     def item_path(self) -> str:
@@ -522,6 +538,9 @@ class FilterSpec[W]:
     text_equality_ignores_case: bool = dataclass_field(default=False, kw_only=True)
     """The VCO's text ``==``, ``!=``, ``in`` and ``not_in`` ignore case, so pyvelo's
     do too; otherwise pyvelo's are exact."""
+    text_match_ignores_case: bool = dataclass_field(default=True, kw_only=True)
+    """The VCO's ``contains``, ``starts_with`` and their kin ignore case, so pyvelo's
+    do too; otherwise pyvelo's are exact."""
     negation_keeps_null: bool = dataclass_field(default=False, kw_only=True)
     """The VCO's ``!=``, ``not_in`` and ``not_*`` text tests keep rows whose value is
     null, so pyvelo's do too."""
@@ -533,6 +552,8 @@ class FilterSpec[W]:
     """Sent beside a filter with no top-level condition on their field; not reported."""
     default_sort: tuple[SortKey, ...] = dataclass_field(default=(), kw_only=True)
     """Sent when the caller gives no sort; every key is one the VCO sorts."""
+    ranks: Mapping[str, str] = dataclass_field(default_factory=dict, kw_only=True)
+    """Sort names the VCO ranks by, descending only, sent as the request's ``sort``."""
 
     def __post_init__(self) -> None:
         """Refuse duplicate fields, bad defaults, widenings, sorts or item type."""
@@ -570,6 +591,12 @@ class FilterSpec[W]:
                 f"fields {listed(server_sorted)} sort on the server, but the spec "
                 f"declares no sort_item to carry their keys in the request: the VCO "
                 f"would never see them. Declare sort_item"
+            )
+        if self.ranks and self.max_sort_keys != 1:
+            raise FilterError(
+                f"max_sort_keys is {self.max_sort_keys} with ranks: the VCO takes a "
+                f"rank in place of its sort keys, so the keys after a rank would be "
+                f"ignored. Declare max_sort_keys of 1"
             )
         if self.max_sort_keys < 1:
             raise FilterError(
@@ -627,6 +654,8 @@ class FilterSpec[W]:
                 f"{slots}"
             )
         for key in self.default_sort:
+            if key.field in self.ranks and key.dir == "desc":
+                continue
             if self.field(key.field).sort != "server":
                 raise FilterError(
                     f"default_sort names {key.field!r}, which the VCO does not sort: "
