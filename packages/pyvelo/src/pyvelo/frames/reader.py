@@ -187,7 +187,7 @@ def _insights_interval(interval: ApiInterval) -> LinkInsightsInterval:
 
 
 type _RowsRead = Callable[
-    [LinkInsightsInterval, int, Filter | None, Source],
+    [LinkInsightsInterval, int, Filter | None],
     Awaitable[tuple[SummaryRows, InsightsContext]],
 ]
 
@@ -1415,7 +1415,6 @@ class FrameReader:
         view_by: DegradationViewBy,
         read: _RowsRead,
         *,
-        source: Source,
         bucket: timedelta,
         limit: int,
         tz: str,
@@ -1425,7 +1424,7 @@ class FrameReader:
         _check_series_limit(limit)
         grid = bucket_grid(interval, bucket, tz)
         whole = LinkInsightsInterval(start=grid.start, end=grid.end)
-        ranking, ctx = await read(whole, limit, filters, source)
+        ranking, ctx = await read(whole, limit, filters)
         chosen = chosen_items(ranking, view_by)
         keys = chosen.keys
         found: list[tuple[Bucket, SummaryRows]] = []
@@ -1438,7 +1437,7 @@ class FrameReader:
             async def one(span: Bucket) -> tuple[Bucket, SummaryRows]:
                 async with gate:
                     window = LinkInsightsInterval(start=span.start, end=span.end)
-                    rows, _ = await read(window, BUCKET_ROW_LIMIT, narrowed, source)
+                    rows, _ = await read(window, BUCKET_ROW_LIMIT, narrowed)
                 return span, rows
 
             try:
@@ -1497,10 +1496,14 @@ class FrameReader:
             window: LinkInsightsInterval,
             row_limit: int,
             sent: Filter | None,
-            src: Source,
         ) -> tuple[SummaryRows, InsightsContext]:
             return await self._degradation_rows(
-                window, view_by, limit=row_limit, with_=with_, filters=sent, source=src
+                window,
+                view_by,
+                limit=row_limit,
+                with_=with_,
+                filters=sent,
+                source=source,
             )
 
         zero = frozenset(
@@ -1510,7 +1513,6 @@ class FrameReader:
             interval,
             view_by,
             read,
-            source=source,
             bucket=bucket,
             limit=limit,
             tz=tz,
@@ -1555,17 +1557,15 @@ class FrameReader:
             window: LinkInsightsInterval,
             row_limit: int,
             sent: Filter | None,
-            src: Source,
         ) -> tuple[SummaryRows, InsightsContext]:
             return await self._flap_rows(
-                window, view_by, limit=row_limit, filters=sent, source=src
+                window, view_by, limit=row_limit, filters=sent, source=source
             )
 
         return await self._series(
             interval,
             view_by,
             read,
-            source=source,
             bucket=bucket,
             limit=limit,
             tz=tz,

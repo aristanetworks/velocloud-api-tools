@@ -489,14 +489,9 @@ def _summary_rows[I: InsightsItem](
         counts, measured = summary.values(item)
         identity = _view_identity_row(item, view, ctx.enterprise_id, resolution)
         rows.append({**identity, "rank": rank, **counts, **measured})
-    warnings = [
-        *resolution.warnings,
-        *(
-            split_warnings(rows, view.value)
-            if view is not DegradationViewBy.ISP
-            else []
-        ),
-    ]
+    warnings = list(resolution.warnings)
+    if view is not DegradationViewBy.ISP:
+        warnings += split_warnings(rows, view.value)
     others = None
     if other is not None:
         counts, measured = summary.values(other)

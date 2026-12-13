@@ -204,7 +204,9 @@ def test_full_bucket_without_others_is_not_called_cut() -> None:
                          zero_columns=frozenset(ZERO), grid=_grid((B0,)),
                          ctx=CTX)  # fmt: skip
     assert len(frame.rows) == MAX_LIMIT
-    assert not any("limit" in w or "cut short" in w for w in _meta(frame).warnings)
+    assert _meta(frame).warnings == [
+        NARROWED.format(key="edge_logical_id", count=MAX_LIMIT)
+    ]
 
 
 def test_counts_cannot_be_summed_over_time() -> None:

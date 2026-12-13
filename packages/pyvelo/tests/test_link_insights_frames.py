@@ -1,5 +1,5 @@
 import uuid
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
@@ -22,6 +22,7 @@ from pyvelo.frames._link_insights import (
     VIEW_KEY,
     ZERO_UUID,
     InsightsContext,
+    SummaryRows,
     degradation_summary_frame,
     degradation_summary_rows,
     details_frame,
@@ -131,22 +132,30 @@ def _flap_frame(name: str) -> Frame:
     return flap_summary_frame(_flap(name), view, _ctx(ids))
 
 
-def test_degradation_summary_rows_match_the_summary_frame() -> None:
-    ctx = _ctx(_recorded_ids())
-    rows = degradation_summary_rows(_deg("deg_edge_limit1"), EDGE, ["before"], ctx)
-    frame = degradation_summary_frame(_deg("deg_edge_limit1"), EDGE, ["before"], ctx)
-    assert [c.name for c in rows.columns] == frame.columns
-    assert [{n: r.get(n) for n in frame.columns} for r in rows.rows] == frame.rows
-    assert rows.others == _meta(frame).others
-    assert rows.others is not None
-    assert list(rows.grain) == _meta(frame).grain
-    assert [INTERVAL_AS_REQUESTED, *rows.warnings] == _meta(frame).warnings
+type _Summary = tuple[
+    Callable[[InsightsContext], SummaryRows], Callable[[InsightsContext], Frame]
+]
+_DEG_EDGE: _Summary = (
+    lambda ctx: degradation_summary_rows(
+        _deg("deg_edge_limit1"), EDGE, ["before"], ctx
+    ),
+    lambda ctx: degradation_summary_frame(
+        _deg("deg_edge_limit1"), EDGE, ["before"], ctx
+    ),
+)
+_FLAP_LINK: _Summary = (
+    lambda ctx: flap_summary_rows(_flap("flap_link_limit1"), LINK, ctx),
+    lambda ctx: flap_summary_frame(_flap("flap_link_limit1"), LINK, ctx),
+)
 
 
-def test_flap_summary_rows_match_the_summary_frame() -> None:
+@pytest.mark.parametrize(
+    "summary", [_DEG_EDGE, _FLAP_LINK], ids=["degradation", "flaps"]
+)
+def test_summary_rows_match_the_summary_frame(summary: _Summary) -> None:
+    rows_of, frame_of = summary
     ctx = _ctx(_recorded_ids())
-    rows = flap_summary_rows(_flap("flap_link_limit1"), LINK, ctx)
-    frame = flap_summary_frame(_flap("flap_link_limit1"), LINK, ctx)
+    rows, frame = rows_of(ctx), frame_of(ctx)
     assert [c.name for c in rows.columns] == frame.columns
     assert [{n: r.get(n) for n in frame.columns} for r in rows.rows] == frame.rows
     assert rows.others == _meta(frame).others
