@@ -128,7 +128,7 @@ asyncio.run(main())
 
 A document names only what it changes, and names list items by their key. `pipeline.edit(state)` gives a draft of typed models to edit instead. A document the engine refuses raises `PlanRefused` at `apply`; a save whose plan changed since `expect` raises `PlanChanged` and sends nothing. A hub is added to or removed from a profile segment's VPN lists by a device settings document; the plan holds the hub role calls it needs, and the save sends them in the order the VCO needs.
 
-The [pyvelo README](packages/pyvelo/README.md) describes documents, drafts, plans, saves and secrets, and the [configuration guide](packages/pyvelo/CONFIGURATION.md) gives a short tour.
+The [pyvelo README](packages/pyvelo/README.md) describes documents, drafts, plans, saves and secrets.
 
 ## Development
 
