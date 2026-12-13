@@ -54,6 +54,7 @@ class BucketGrid:
     buckets: tuple[Bucket, ...]
     widened: bool
     cut: bool
+    bucket: timedelta
 
 
 def _floor_hour(moment: datetime) -> datetime:
@@ -88,11 +89,13 @@ def _local_times(bucket: timedelta) -> tuple[time, ...]:
 
 
 def _boundaries(
-    start: datetime, end: datetime, bucket: timedelta, zone: ZoneInfo
+    start: datetime,
+    end: datetime,
+    times: tuple[time, ...],
+    day_step: int,
+    zone: ZoneInfo,
 ) -> list[datetime]:
     """The UTC bucket boundaries strictly between *start* and *end*."""
-    times = _local_times(bucket)
-    day_step = max(bucket // _DAY, 1)
     day: date = start.astimezone(zone).date()
     found: list[datetime] = []
     while True:
@@ -110,7 +113,7 @@ def _boundaries(
                 found.append(moment)
                 if len(found) >= MAX_BUCKETS:
                     msg = (
-                        f"bucket: {bucket} gives more than {MAX_BUCKETS} buckets;"
+                        f"bucket: more than {MAX_BUCKETS} buckets;"
                         " give a larger bucket or a shorter interval"
                     )
                     raise ValueError(msg)
@@ -129,7 +132,7 @@ def bucket_grid(
         raise ValueError("interval: a series needs an end; give interval.end")
     if now is not None and now.tzinfo is None:
         raise ValueError("now: must carry a time zone; give an aware datetime")
-    _local_times(bucket)
+    times = _local_times(bucket)
     zone = _zone(tz)
     raw_start = interval.start.astimezone(UTC)
     raw_end = interval.end.astimezone(UTC)
@@ -149,11 +152,12 @@ def bucket_grid(
     if end <= start:
         msg = "interval: no whole hour before now; give an interval that has one"
         raise ValueError(msg)
-    edges = [start, *_boundaries(start, end, bucket, zone), end]
+    edges = [start, *_boundaries(start, end, times, max(bucket // _DAY, 1), zone), end]
     return BucketGrid(
         start=start,
         end=end,
         buckets=tuple(Bucket(a, b) for a, b in itertools.pairwise(edges)),
         widened=widened,
         cut=cut,
+        bucket=bucket,
     )

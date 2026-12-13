@@ -47,9 +47,13 @@ CTX = InsightsContext(
 
 
 def _grid(
-    buckets: tuple[Bucket, ...] = (B0, B1), *, widened: bool = False, cut: bool = False
+    buckets: tuple[Bucket, ...] = (B0, B1),
+    *,
+    widened: bool = False,
+    cut: bool = False,
+    bucket: timedelta = DAY,
 ) -> BucketGrid:
-    return BucketGrid(buckets[0].start, buckets[-1].end, buckets, widened, cut)
+    return BucketGrid(buckets[0].start, buckets[-1].end, buckets, widened, cut, bucket)
 
 
 def _edge(key: str | None, name: str, total: float, links: int = 2) -> dict[str, Any]:
@@ -109,7 +113,6 @@ def _edge_series(
         chosen=chosen_items(RANKING, EDGE),
         zero_columns=frozenset(ZERO),
         grid=grid or _grid(),
-        bucket=DAY,
         ctx=CTX,
     )
 
@@ -158,7 +161,6 @@ def test_split_rows_kept_and_share_the_first_rank() -> None:
         chosen=chosen_items(ranking, LINK),
         zero_columns=frozenset({"total_flaps"}),
         grid=_grid((B0,)),
-        bucket=DAY,
         ctx=CTX,
     )
     rows = _rows(frame, L1, "link_internal_id")
@@ -200,7 +202,7 @@ def test_full_bucket_without_others_is_not_called_cut() -> None:
     full = _edges(*(_edge(k, f"edge-{n}", 1) for n, k in enumerate(keys, start=1)))
     frame = series_frame(full, [(B0, full)], EDGE, chosen=chosen_items(full, EDGE),
                          zero_columns=frozenset(ZERO), grid=_grid((B0,)),
-                         bucket=DAY, ctx=CTX)  # fmt: skip
+                         ctx=CTX)  # fmt: skip
     assert len(frame.rows) == MAX_LIMIT
     assert not any("limit" in w or "cut short" in w for w in _meta(frame).warnings)
 
@@ -224,6 +226,8 @@ def test_series_meta() -> None:
     assert meta.others is not None
     assert meta.warnings[:2] == [INTERVAL_WIDENED, INTERVAL_CUT]
     assert "interval as requested" not in meta.warnings
+    sixth = _edge_series([(B0, RANKING)], _grid(bucket=timedelta(hours=6)))
+    assert _meta(sixth).bucket_s == 21600
 
 
 def test_bucket_warnings_appear_once() -> None:
@@ -263,7 +267,6 @@ def test_unusable_keys_left_out_with_a_warning() -> None:
         chosen=chosen,
         zero_columns=frozenset(ZERO),
         grid=_grid((B0,)),
-        bucket=DAY,
         ctx=CTX,
     )
     assert {r["edge_logical_id"] for r in frame.rows} == {E1}

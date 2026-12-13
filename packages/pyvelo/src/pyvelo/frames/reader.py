@@ -1445,7 +1445,6 @@ class FrameReader:
         view_by: DegradationViewBy,
         read: _RowsRead,
         *,
-        bucket: timedelta,
         limit: int,
         filters: Filter | None,
         zero_columns: frozenset[str],
@@ -1480,7 +1479,6 @@ class FrameReader:
             chosen=chosen,
             zero_columns=zero_columns,
             grid=grid,
-            bucket=bucket,
             ctx=ctx,
         )
 
@@ -1503,7 +1501,10 @@ class FrameReader:
         local boundaries in *tz*. An item with no VCO row in a bucket gets zero
         minutes there and null counts; counts are not summable over time. The
         ranking's Others go to ``meta.others``. *filters* names items or a traffic
-        type, never a measure. Any failed call fails the whole read.
+        type, never a measure. At most 200 buckets; an hourly series has one
+        two-hour bucket on the day clocks go back (``bucket_end`` shows it).
+        *limit* counts the VCO's rows, so an item split over two rows takes two
+        places. Any failed call fails the whole read.
         """
         view_by = DegradationViewBy(view_by)
         _check_series_limit(limit)
@@ -1540,7 +1541,6 @@ class FrameReader:
             grid,
             view_by,
             read,
-            bucket=bucket,
             limit=limit,
             filters=filters,
             zero_columns=zero,
@@ -1563,8 +1563,11 @@ class FrameReader:
         to them, fills the rows. Buckets are whole days or hours dividing 24, at
         local boundaries in *tz*. An item with no VCO row in a bucket gets zero
         flaps there and null counts; counts are not summable over time. The
-        ranking's Others go to ``meta.others``. *filters* names items only. Any
-        failed call fails the whole read.
+        ranking's Others go to ``meta.others``. *filters* names items only. At
+        most 200 buckets; an hourly series has one two-hour bucket on the day
+        clocks go back (``bucket_end`` shows it). *limit* counts the VCO's rows,
+        so an item split over two rows takes two places. Any failed call fails
+        the whole read.
         """
         view_by = DegradationViewBy(view_by)
         _check_series_limit(limit)
@@ -1592,7 +1595,6 @@ class FrameReader:
             grid,
             view_by,
             read,
-            bucket=bucket,
             limit=limit,
             filters=filters,
             zero_columns=frozenset({"total_flaps"}),

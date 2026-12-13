@@ -24,6 +24,13 @@ def _grid(
     return bucket_grid(interval, bucket, tz, now=now)
 
 
+def test_grid_carries_its_bucket() -> None:
+    grid = _grid(
+        _iv("2026-12-01T00:00Z", "2026-12-02T00:00Z"), timedelta(hours=6), "UTC"
+    )
+    assert grid.bucket == timedelta(hours=6)
+
+
 def test_utc_days() -> None:
     grid = _grid(
         _iv("2026-12-01T00:00Z", "2026-12-08T00:00Z"), timedelta(days=1), "UTC"
