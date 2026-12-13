@@ -22,8 +22,6 @@ from pyvelo.testing.fixtures import (
 )
 from pyvelo.testing.mock_client import (
     MockVcoClient,
-    make_firewall_module,
-    make_firewall_segment,
 )
 from pyvelo.testing.module_store import (
     ModuleStore,
@@ -50,8 +48,6 @@ __all__ = [
     "StoreHook",
     "as_stored",
     "configuration_row",
-    "make_firewall_module",
-    "make_firewall_segment",
     "make_jsonrpc_response",
     "make_module_json",
     "make_network_service_resolver",

@@ -1,11 +1,8 @@
-import hashlib
 import json
 from pathlib import Path
 from typing import Any, Final
 
 import pytest
-from pyvelo.client.models.configuration.device_settings.root import ModelInterfaces
-from pyvelo.core.fields import ConfigContext
 from pyvelo.wire.families import (
     FAMILIES,
     Port,
@@ -65,31 +62,6 @@ def test_v4_every_family_has_the_same_ports(family: str) -> None:
 
 def test_v4_the_families_are_the_old_model_classes() -> None:
     assert sorted(FAMILIES) == sorted(OLD["ports"])
-
-
-@pytest.mark.parametrize("family", sorted(OLD["blocks"]))
-def test_v4_every_family_builds_the_same_profile_block(family: str) -> None:
-    routed: list[dict[str, str]] = []
-    switched: list[dict[str, object]] = []
-    for port in ports(family):
-        if port.mode == "ROUTED":
-            routed.append({"name": port.name})
-            continue
-        interface: dict[str, object] = {
-            "name": port.name,
-            "type": port.type,
-            "vlanIds": [1],
-        }
-        if port.ha_default:
-            interface["haDefault"] = True
-        switched.append(interface)
-
-    block = ModelInterfaces.model_validate(
-        {"routedInterfaces": routed, "lan": {"interfaces": switched}},
-        context={"config_level": ConfigContext.PROFILE},
-    )
-    text = json.dumps(block.model_dump(mode="json"), sort_keys=True)
-    assert hashlib.sha256(text.encode()).hexdigest() == OLD["blocks"][family]
 
 
 @pytest.mark.parametrize("model", sorted(NEW_ANSWERS))

@@ -9,8 +9,6 @@ from typing import Any
 
 from pyvelo.client.exceptions import (
     ConfigConflictError,
-    HubListError,
-    LayerUnknownError,
     VcoApiError,
     VcoClientNotInitializedError,
     VcoCredentialsError,
@@ -27,7 +25,6 @@ from pyvelo.client.exceptions import (
     VcoWebSocketError,
     VcoWebSocketTimeoutError,
     VcoWebSocketValidationError,
-    VersionRequiredError,
 )
 from pyvelo.client.websocket import _DuplicatePendingError  # pyright: ignore[reportPrivateUsage]
 from pyvelo.core.identity import (
@@ -43,25 +40,6 @@ from pyvelo.core.identity import (
 
 def copies(error: Exception) -> list[Any]:
     return [pickle.loads(pickle.dumps(error)), copy.copy(error), copy.deepcopy(error)]
-
-
-def test_a_hub_list_error_keeps_its_attributes_and_message_through_copies() -> None:
-    error = HubListError(
-        "a hub needs its role",
-        segment="Global Segment",
-        lists=("vpn.backHaulEdges", "vpn.edgeToEdgeHub.vpnHubs"),
-        hubs=("Hub-A",),
-        edges=((31, "Branch-1"),),
-    )
-    for copied in copies(error):
-        assert type(copied) is HubListError
-        assert (copied.segment, copied.lists, copied.hubs, copied.edges) == (
-            "Global Segment",
-            ("vpn.backHaulEdges", "vpn.edgeToEdgeHub.vpnHubs"),
-            ("Hub-A",),
-            ((31, "Branch-1"),),
-        )
-        assert str(copied) == str(error)
 
 
 def test_a_copy_does_not_share_the_error_s_notes_or_attributes() -> None:
@@ -105,21 +83,8 @@ def test_every_error_of_the_module_round_trips() -> None:
         VcoUserTypeUnknownError(),
         VcoCredentialsError("VCO_HOST is not set"),
         ConfigConflictError(1, "v1", "the VCO refused the version"),
-        LayerUnknownError(
-            "the row has no layer", module_id=1, answer={"id": 1, "data": {}}
-        ),
-        VersionRequiredError("firewall"),
-        HubListError(
-            "no",
-            segment="Global Segment",
-            lists=("vpn.backHaulEdges",),
-            hubs=("Hub-A",),
-            edges=((31, "Hub-A"),),
-        ),
     ]
-    library = {
-        sub for sub in all_subclasses(VcoError) if sub.__module__ != "live_support"
-    }
+    library = set(all_subclasses(VcoError))
     assert {type(error) for error in errors} == library | {VcoError}
     for error in errors:
         for copied in copies(error):

@@ -7,11 +7,7 @@ from pyvelo.client import exceptions
 
 class TestSaveErrorReexports:
     def test_save_errors_are_importable_from_client_and_top_level(self) -> None:
-        for name in (
-            "ConfigConflictError",
-            "HubListError",
-            "LayerUnknownError",
-        ):
+        for name in ("ConfigConflictError",):
             error = getattr(exceptions, name)
             assert getattr(pyvelo.client, name) is error
             assert getattr(pyvelo, name) is error

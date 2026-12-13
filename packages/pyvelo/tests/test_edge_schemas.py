@@ -6,20 +6,6 @@ import pytest
 from pydantic import MISSING, ValidationError
 from pyvelo.client.enums.configuration import ConfigurationModuleType
 from pyvelo.client.enums.edge import HaRole
-from pyvelo.client.models.configuration import (
-    DeviceSettingsData,
-    FirewallData,
-    ImageUpdateData,
-    ManagementPlaneData,
-    QosData,
-    WanData,
-)
-from pyvelo.client.models.configuration.control_plane.root import ControlPlaneData
-from pyvelo.client.models.configuration.device_settings.segment import (
-    DnsProvider,
-    SegmentAuthentication,
-    SegmentDns,
-)
 from pyvelo.client.schemas.edge import (
     CompositeDeviceSettingsModule,
     CompositeFirewallModule,
@@ -30,7 +16,6 @@ from pyvelo.client.schemas.edge import (
     GetHaInterfaces,
 )
 from pyvelo.core import PaginatedVcoModel, VcoModel
-from pyvelo.core.layers import Composed
 
 from ._type_support import JsonObject, require_present
 
@@ -217,42 +202,23 @@ class TestEdgeConfigurationModulesResult:
         assert control_plane is not None
         assert isinstance(management_plane, CompositeManagementPlaneModule)
         assert image_update is not None
-        assert isinstance(require_present(device_settings.data), DeviceSettingsData)
-        assert type(require_present(firewall.data)) is FirewallData[Composed]
+        for module in (
+            device_settings,
+            firewall,
+            qos,
+            wan,
+            control_plane,
+            management_plane,
+            image_update,
+        ):
+            assert isinstance(require_present(module.data), dict)
         assert firewall.raw_data == {}
-        assert isinstance(require_present(qos.data), QosData)
-        assert isinstance(require_present(wan.data), WanData)
-        assert isinstance(require_present(control_plane.data), ControlPlaneData)
-        assert isinstance(require_present(management_plane.data), ManagementPlaneData)
-        assert isinstance(require_present(image_update.data), ImageUpdateData)
 
     def test_module_type_is_parsed(self) -> None:
         result = EdgeConfigurationModulesResult.model_validate(_COMPOSITE_RESPONSE)
         firewall = require_present(result.firewall)
         assert firewall is not None
         assert firewall.type_ == ConfigurationModuleType.ENTERPRISE
-
-    def test_management_plane_fields(self) -> None:
-        result = EdgeConfigurationModulesResult.model_validate(_COMPOSITE_RESPONSE)
-        management_plane = require_present(result.management_plane)
-        assert management_plane is not None
-        mp = require_present(management_plane.data)
-        assert mp is not None
-        assert mp.heart_beat_seconds == 30
-        assert mp.management_plane_proxy.primary == "vco1.example.com"
-        assert mp.management_plane_proxy.secondary is None
-        assert mp.stats_upload_seconds == 300
-
-    def test_image_update_fields(self) -> None:
-        result = EdgeConfigurationModulesResult.model_validate(_COMPOSITE_RESPONSE)
-        image_update = require_present(result.image_update)
-        assert image_update is not None
-        iu = require_present(image_update.data)
-        assert iu is not None
-        assert iu.build_number == "R550-20240101-GA"
-        assert iu.devicefamily == ["EDGE5X0"]
-        assert iu.modem_firmware.software_package_id == 100
-        assert iu.windowed is False
 
     def test_partial_response_only_firewall(self) -> None:
         partial: JsonObject = cast(
@@ -277,110 +243,6 @@ class TestEdgeConfigurationModulesResult:
         result = EdgeConfigurationModulesResult.model_validate(payload)
         assert result.firewall is None
         assert result.qos is None
-
-    def test_effective_device_settings_accept_nullable_segment_defaults(self) -> None:
-        payload = {
-            "deviceSettings": {
-                "version": "1718888888000",
-                "schemaVersion": "3.0.0",
-                "type": "ENTERPRISE",
-                "data": {
-                    "lan": {
-                        "management": {
-                            "cidrIp": "192.168.2.1",
-                            "cidrPrefix": 24,
-                        }
-                    },
-                    "segments": [
-                        {
-                            "segment": {"segmentId": 0, "name": "Global Segment"},
-                            "bgp": {
-                                "enabled": False,
-                                "connectedRoutes": None,
-                                "ospf": None,
-                                "defaultRoute": None,
-                                "v6Detail": {
-                                    "connectedRoutes": None,
-                                    "ospf": None,
-                                    "defaultRoute": None,
-                                },
-                            },
-                            "authentication": {},
-                            "dns": {
-                                "primaryProvider": {
-                                    "isPrivate": False,
-                                    "primary": "198.51.100.53",
-                                    "ipv4Servers": ["198.51.100.53"],
-                                    "name": "Example DNS Provider",
-                                },
-                                "backupProvider": {},
-                                "privateProviders": {},
-                            },
-                        }
-                    ],
-                },
-            }
-        }
-
-        result = EdgeConfigurationModulesResult.model_validate(payload)
-        device_settings = require_present(result.device_settings)
-        assert device_settings is not None
-        data = require_present(device_settings.data)
-        assert data is not None
-        segments = require_present(data.segments)
-        assert segments is not None
-        segment = segments[0]
-
-        bgp = require_present(segment.bgp)
-        v6_detail = require_present(bgp.v6_detail)
-        assert bgp.connected_routes is True
-        assert require_present(bgp.ospf).enabled is False
-        assert require_present(bgp.default_route).enabled is False
-        assert v6_detail.connected_routes is True
-        assert require_present(v6_detail.ospf).enabled is False
-        assert require_present(v6_detail.default_route).enabled is False
-        assert isinstance(segment.authentication, SegmentAuthentication)
-        assert segment.authentication.ref is MISSING
-        assert (
-            segment.model_dump(by_alias=True, exclude_unset=True)["authentication"]
-            == {}
-        )
-        dns = require_present(segment.dns)
-        primary_provider = require_present(dns.primary_provider)
-        assert isinstance(primary_provider, DnsProvider)
-        assert primary_provider.ref is MISSING
-        assert primary_provider.model_extra == {
-            "isPrivate": False,
-            "primary": "198.51.100.53",
-            "ipv4Servers": ["198.51.100.53"],
-            "name": "Example DNS Provider",
-        }
-        backup_provider = require_present(dns.backup_provider)
-        private_provider = require_present(dns.private_providers)
-        assert isinstance(backup_provider, DnsProvider)
-        assert isinstance(private_provider, DnsProvider)
-        assert backup_provider.ref is MISSING
-        assert private_provider.ref is MISSING
-
-    def test_effective_dns_accepts_resolved_provider_arrays(self) -> None:
-        providers = [
-            {"name": "Private DNS A", "ipv4Servers": ["10.0.0.10"]},
-            {"name": "Private DNS B", "ipv4Servers": ["10.0.0.11"]},
-        ]
-        dns = SegmentDns.model_validate(
-            {
-                "primaryProvider": {},
-                "backupProvider": {},
-                "privateProviders": providers,
-            }
-        )
-
-        private_providers = require_present(dns.private_providers)
-        assert isinstance(private_providers, list)
-        assert [
-            provider.model_dump(by_alias=True, exclude_unset=True)
-            for provider in private_providers
-        ] == providers
 
     def test_roundtrip_serialization(self) -> None:
         result = EdgeConfigurationModulesResult.model_validate(_COMPOSITE_RESPONSE)

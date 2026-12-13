@@ -4,13 +4,9 @@ JSON-RPC response builders, mock VCO client, segment resolver factory.
 """
 
 import os
-from collections.abc import Generator, Iterator
-from pathlib import Path as FilePath
-from typing import Final, cast
+from typing import cast
 
-import hypothesis.internal.conjecture.engine as hypothesis_engine
 import pytest
-from hypothesis import is_hypothesis_test
 from pyvelo.testing import (
     FakeEdge,
     FakeSegment,
@@ -21,19 +17,11 @@ from pyvelo.testing import (
 )
 from pyvelo.testing import make_segment_resolver as _make_segment_resolver
 
-from . import sequence_agreement
 from ._type_support import (
     JsonRpcResponseFactory,
     MockVcoClientFactory,
     SegmentResolverFactory,
 )
-from .engine import laws
-
-HYPOTHESIS_BUFFER: Final = 32 * 1024
-if hypothesis_engine.BUFFER_SIZE not in (8 * 1024, HYPOTHESIS_BUFFER):
-    raise RuntimeError("hypothesis changed BUFFER_SIZE; revisit HYPOTHESIS_BUFFER")
-# A generated device settings document draws more than hypothesis's default cap.
-hypothesis_engine.BUFFER_SIZE = HYPOTHESIS_BUFFER
 
 __all__ = [
     "FakeEdge",
@@ -42,8 +30,6 @@ __all__ = [
     "make_jsonrpc_response",
     "make_transport",
 ]
-
-_CALL_PASSED = pytest.StashKey[bool]()
 
 
 @pytest.fixture
@@ -64,39 +50,6 @@ async def mock_vco_client() -> MockVcoClientFactory:
     return cast("MockVcoClientFactory", mock_vco_client_factory())
 
 
-@pytest.hookimpl(wrapper=True)
-def pytest_runtest_makereport(
-    item: pytest.Item, call: pytest.CallInfo[None]
-) -> Generator[None, pytest.TestReport, pytest.TestReport]:
-    report = yield
-    if call.when == "call":
-        item.stash[_CALL_PASSED] = report.passed
-    return report
-
-
-@pytest.fixture(autouse=True)
-def _law_count(request: pytest.FixtureRequest) -> Iterator[None]:
-    name = request.node.name
-    if not (laws.LAW.match(name) and is_hypothesis_test(request.function)):
-        yield
-        return
-    laws.start(request.node.nodeid)
-    yield
-    if laws.finish() == 0 and request.node.stash.get(_CALL_PASSED, False):
-        pytest.fail(f"{name} judged no case")
-
-
-def pytest_testnodedown(node: object, error: object) -> None:
-    del error
-    output = cast("dict[str, str]", getattr(node, "workeroutput", {}))
-    text = output.get("sequence_agreement")
-    if text is not None:
-        sequence_agreement.SEEN.update(sequence_agreement.loads(text))
-    text = output.get("law_counts")
-    if text is not None:
-        laws.COUNTS.update(laws.loads(text))
-
-
 _SUMMARY: list[str] = []
 _OVER_BUDGET: list[str] = []
 
@@ -113,35 +66,13 @@ def pytest_runtest_logreport(report: pytest.TestReport) -> None:
 
 
 def pytest_sessionfinish(session: pytest.Session) -> None:
-    output = cast(
-        "dict[str, str] | None", getattr(session.config, "workeroutput", None)
-    )
-    if output is not None:
-        output["sequence_agreement"] = sequence_agreement.dumps(sequence_agreement.SEEN)
-        output["law_counts"] = laws.dumps(laws.COUNTS)
+    if getattr(session.config, "workeroutput", None) is not None:
         return
-    cache = session.config.rootpath / ".pytest_cache"
-    _write_agreement(cache)
-    _write_counts(cache)
     budget = _budget()
     if _OVER_BUDGET and budget is not None:
         _SUMMARY.append(f"over the {budget:g}s budget per test:")
         _SUMMARY.extend(f"  {line}" for line in sorted(_OVER_BUDGET, reverse=True))
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
-
-
-def _write_counts(cache: FilePath) -> None:
-    if laws.COUNTS:
-        laws.write_report(cache / "law-counts.json", dict(laws.COUNTS))
-        _SUMMARY.append(laws.summary_line(laws.COUNTS))
-
-
-def _write_agreement(cache: FilePath) -> None:
-    if sequence_agreement.SEEN:
-        report = sequence_agreement.report_of(sequence_agreement.SEEN)
-        laws.write_report(cache / "sequence-agreement-report.json", report)
-        if report["pairs"]:
-            _SUMMARY.append(sequence_agreement.summary_line(report))
 
 
 def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:

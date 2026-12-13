@@ -1,15 +1,12 @@
-"""Synthetic models shared by the patch tests."""
+"""Synthetic models for the field facts tests."""
 
-import uuid
 from typing import Annotated, Any
 
 from pydantic import MISSING, Field
 from pyvelo.core import (
     DefaultingModel,
     DefaultingScalar,
-    FixedList,
     KeyField,
-    Positional,
     VcoModel,
 )
 
@@ -67,26 +64,10 @@ class Root(VcoModel):
     blobs: list[dict[str, Any]] = Field(default_factory=list)
     by_name: dict[str, Sub] = Field(default_factory=dict)
     labels: dict[str, str] = Field(default_factory=dict)
-    seq: Annotated[list[str], Positional()] = Field(default_factory=list)
+    seq: list[str] = Field(default_factory=list)
     routes: Annotated[list[Route], KeyField("dest", "prefix", "gw", "intf")] = Field(
         default_factory=list
     )
     links: Annotated[list[Link], KeyField("internal_id", "family", label="name")] = (
         Field(default_factory=list)
     )
-
-
-class FixedRule(VcoModel):
-    name: str
-    rule_id: uuid.UUID | MISSING = MISSING
-    match: dict[str, int] = Field(default_factory=dict)
-    action: dict[str, str] = Field(default_factory=dict)
-
-
-class FixedSegment(VcoModel):
-    label: str = ""
-    defaults: Annotated[
-        list[FixedRule] | MISSING,
-        KeyField("name", alt="rule_id"),
-        FixedList(editable=("action",)),
-    ] = MISSING

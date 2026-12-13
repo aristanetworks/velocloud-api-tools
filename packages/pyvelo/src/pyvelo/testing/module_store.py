@@ -15,21 +15,19 @@ required key missing is refused with the ``validationError`` and changes
 nothing, and with ``issue_rule_ids`` on a stored write gets the rule IDs a VCO
 issues.
 
-Ref rows are stored, completed and served as the VCO does (Appendix D of the
-design). The enterprise objects a row can point at are the store's
-``objects`` (``add_object``). Refs *sent* on an update, or given on an insert,
-replace the module's ordinary rows, which are the rows of every name but the
-three ``APPEND_ONLY_REF_NAMES``; stored rows of those names are kept and sent
-ones are added. A sent row is kept only with a ``configurationId``, a
-``moduleId`` (an insert sets it first) and an ``enterpriseObjectId``, none
-null, and with an object not in ``skipped_objects``, as the VCO skips a row
-whose insert fails. A kept row is stored with a new ``id`` and, when its
-object is known, the object's ``logicalId``, ``name``, ``type``, ``object`` and
-``data`` (and a ``segmentLogicalId`` from its ``segmentObjectId``). Rows are
-grouped under their ``ref``: one row as an object, several as a list. With no
-refs sent the rows stay, except for an update of a ``deviceSettings`` or
-``QOS`` module with segments and an entry in ``processor_refs``: an inline
-processor then returns its own rows, which replace the ordinary ones as given.
+Ref rows are stored, completed and served as the VCO does. The enterprise objects a row
+can point at are the store's ``objects`` (``add_object``). Refs *sent* on an update, or
+given on an insert, replace the module's ordinary rows, which are the rows of every name
+but the three ``APPEND_ONLY_REF_NAMES``; stored rows of those names are kept and sent
+ones are added. A sent row is kept only with a ``configurationId``, a ``moduleId`` (an
+insert sets it first) and an ``enterpriseObjectId``, none null, and with an object not
+in ``skipped_objects``, as the VCO skips a row whose insert fails. A kept row is stored
+with a new ``id`` and, when its object is known, the object's ``logicalId``, ``name``,
+``type``, ``object`` and ``data`` (and a ``segmentLogicalId`` from its
+``segmentObjectId``). Rows are grouped under their ``ref``: one row as an object,
+several as a list. With no refs sent the rows stay, except for an update of a
+``deviceSettings`` or ``QOS`` module with segments and an entry in ``processor_refs``:
+an inline processor then returns its own rows, which replace the ordinary ones as given.
 A kept append-only row keeps its ``id``.
 
 The store also holds hubs. ``add_edge`` adds an Edge of the enterprise (served
@@ -47,7 +45,7 @@ import itertools
 import json
 import uuid
 from collections.abc import Callable, Mapping
-from typing import Any, cast
+from typing import Any, Final, cast
 
 import httpx2
 from pydantic import MISSING
@@ -58,11 +56,13 @@ from pyvelo.client.schemas.configuration import (
     EdgeConfiguration,
     EnterpriseConfigurationProfile,
 )
-from pyvelo.core import ConfigContext
-from pyvelo.engine.contracts import APPEND_ONLY_REF_NAMES
 from pyvelo.testing.answers import ERRORS, RpcError, stored_as, validation_error
 from pyvelo.testing.fixtures import make_jsonrpc_response
 from pyvelo.testing.object_store import ObjectStore
+
+APPEND_ONLY_REF_NAMES: Final = frozenset(
+    {"deviceSettings:vnfs:edge", "objectGroup:addressGroup", "objectGroup:portGroup"}
+)
 
 type StoreHook = Callable[[dict[str, Any], dict[str, Any] | None], None]
 """Called with the row about to be stored and the row it replaces (None for an insert);
@@ -1428,16 +1428,14 @@ def as_stored[M: ConfigurationModuleBase](
     """*module* as the VCO would return it: its row with *data*, validated from JSON.
 
     The row keeps the refs of *module* unless *refs* is given. The result has
-    the class and config level of *module*.
+    the class of *module*.
     """
     row = module_row(module)
     row["data"] = data
     row["version"] = version
     if refs is not MISSING:
         row["refs"] = refs
-    level = module.config_context
-    context = None if level is None else {"config_level": level}
-    return type(module).model_validate_json(json.dumps(row), context=context)
+    return type(module).model_validate_json(json.dumps(row))
 
 
 def store_of(*modules: ConfigurationModuleBase, **knobs: Any) -> ModuleStore:
@@ -1446,16 +1444,13 @@ def store_of(*modules: ConfigurationModuleBase, **knobs: Any) -> ModuleStore:
     It holds a configuration row for each ``configuration_id`` too.
 
     *knobs* are the keyword arguments of ``ModuleStore``. A module not inserted
-    yet (``is_new``) has no row; its configuration has one. The configuration
-    of an edge-level module is named as an edge's is.
+    yet (``is_new``) has no row; its configuration has one.
     """
     store = ModuleStore(**knobs)
     for module in modules:
         config_id = module.configuration_id
         if config_id is not None and config_id not in store.configurations:
-            edge = module.config_context is ConfigContext.EDGE
-            name = "Edge Specific Profile" if edge else f"Profile {config_id}"
-            store.add_configuration({"id": config_id, "name": name})
+            store.add_configuration({"id": config_id, "name": f"Profile {config_id}"})
         if not module.is_new:
             store.rows[module.id_] = module_row(module)
     return store

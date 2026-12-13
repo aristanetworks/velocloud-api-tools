@@ -8,7 +8,6 @@ from pyvelo.core import (
     NoneIsFalse,
     VcoModel,
 )
-from pyvelo.core.fields import WireOmit
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -27,19 +26,13 @@ class AliasModel(VcoModel):
     dh_group: Annotated[int | MISSING, Alias("DHGroup")] = MISSING
 
 
-class EdgeOnlyModel(VcoModel):
-    override: Annotated[bool, WireOmit.PROFILE] = True
-    enabled: Annotated[bool, WireOmit.PROFILE] = False
-    name: str = "default"
-
-
 class ComposedModel(VcoModel):
-    override: Annotated[bool, NoneIsFalse, WireOmit.PROFILE] = True
-    enabled: Annotated[bool, WireOmit.PROFILE] = False
+    override: Annotated[bool, NoneIsFalse] = True
+    enabled: bool = False
 
 
-class AliasEdgeOnly(VcoModel):
-    base_dhcp_addr: Annotated[int, Alias("baseDhcpAddr"), WireOmit.PROFILE] = 13
+class AliasDefault(VcoModel):
+    base_dhcp_addr: Annotated[int, Alias("baseDhcpAddr")] = 13
 
 
 # ---------------------------------------------------------------------------
@@ -79,31 +72,17 @@ class TestAliasMarker:
 
 
 # ---------------------------------------------------------------------------
-# TestEdgeOnlyMarker
-# ---------------------------------------------------------------------------
-
-
-class TestEdgeOnlyMarker:
-    def test_vco_format_omits_at_profile(self) -> None:
-        m = EdgeOnlyModel(override=True, enabled=True).for_profile()
-        d = m.model_dump(by_alias=False)
-        assert "override" not in d
-        assert "enabled" not in d
-        assert d["name"] == "default"
-
-
-# ---------------------------------------------------------------------------
 # TestComposition
 # ---------------------------------------------------------------------------
 
 
 class TestComposition:
-    def test_none_is_false_plus_edge_only(self) -> None:
+    def test_none_is_false_composes(self) -> None:
         m = ComposedModel.model_validate({"override": None})
         assert m.override is False
 
-    def test_alias_plus_edge_only_serializes_vco_key(self) -> None:
-        m = AliasEdgeOnly(base_dhcp_addr=42)
+    def test_alias_composes_and_serializes_vco_key(self) -> None:
+        m = AliasDefault(base_dhcp_addr=42)
         d = m.model_dump()
         assert "baseDhcpAddr" in d
 
@@ -115,7 +94,7 @@ class TestComposition:
 
 class ParentModel(VcoModel):
     aliased: Annotated[str, Alias("aliasedKey")] = "parent"
-    edge: Annotated[bool, WireOmit.PROFILE] = True
+    edge: bool = True
 
 
 class ChildModel(ParentModel):

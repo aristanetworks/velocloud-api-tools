@@ -1,34 +1,14 @@
-"""Testing helpers for the configuration pipeline.
-
-A client over a ``ModuleStore`` and firewall module builders.
-"""
+"""A mock VCO client over a ``ModuleStore``."""
 
 from __future__ import annotations
 
-import copy
 import uuid
-from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any, Self, cast, overload, override
+from typing import TYPE_CHECKING, Self, override
 
 from pydantic import MISSING
 
-from pyvelo.client.enums.configuration import ConfigurationModuleType
 from pyvelo.client.enums.enterprise import NetworkSegmentType
-from pyvelo.client.models.configuration.common import SegmentMetadata
-from pyvelo.client.models.configuration.firewall.root import FirewallData
-from pyvelo.client.models.configuration.firewall.segment import FirewallSegment
 from pyvelo.client.paged import Paged
-from pyvelo.client.schemas.configuration import (
-    AnyStoredModule,
-    DeleteConfigurationModule,
-    EdgeConfiguration,
-    EnterpriseConfigurationProfile,
-    FirewallConfigurationModule,
-    GetConfiguration,
-    InsertConfigurationModule,
-    InsertConfigurationModuleResult,
-    UpdateConfigurationModule,
-)
 from pyvelo.client.schemas.enterprise import (
     GetEnterpriseEdges,
     GetEnterpriseEdgesItem,
@@ -36,125 +16,33 @@ from pyvelo.client.schemas.enterprise import (
     NetworkSegment,
 )
 from pyvelo.client.vco_client import VcoClient
-from pyvelo.core.layers import Edge, Profile
 from pyvelo.testing.fixtures import (
-    make_module_json,
     make_transport,
     network_segment_wire,
 )
 from pyvelo.testing.module_store import ModuleStore, configuration_row, module_row
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Sequence
 
-    from pyvelo.client.models.configuration.firewall.rules import FirewallOutboundRule
     from pyvelo.client.operations.edge import GetEdgeConfigurationStackResult
+    from pyvelo.client.schemas.configuration import (
+        AnyConfigurationModule,
+        DeleteConfigurationModule,
+        EdgeConfiguration,
+        EnterpriseConfigurationProfile,
+        GetConfiguration,
+        InsertConfigurationModule,
+        InsertConfigurationModuleResult,
+        UpdateConfigurationModule,
+    )
     from pyvelo.client.schemas.edge import GetEdgeConfigurationStack
-    from pyvelo.config.state import ConfigState
-    from pyvelo.core import ConfigContext, RowsModifiedConfirmation
+    from pyvelo.core import RowsModifiedConfirmation
     from pyvelo.core.filters import Filter, Sort
-    from pyvelo.engine.configuration import Unit
 
 _HOST = "vco.example.invalid"
 _GLOBAL_SEGMENT_OBJECT_ID = 1
 _GLOBAL_SEGMENT_LOGICAL_ID = uuid.UUID(int=0)
-
-
-@overload
-def make_firewall_segment(
-    name: str = ...,
-    segment_id: int = ...,
-    rules: list[FirewallOutboundRule] | None = ...,
-    *,
-    layer: type[Edge] = ...,
-) -> FirewallSegment[Edge]: ...
-@overload
-def make_firewall_segment(
-    name: str = ...,
-    segment_id: int = ...,
-    rules: list[FirewallOutboundRule] | None = ...,
-    *,
-    layer: type[Profile],
-) -> FirewallSegment[Profile]: ...
-def make_firewall_segment(
-    name: str = "Global Segment",
-    segment_id: int = 0,
-    rules: list[FirewallOutboundRule] | None = None,
-    *,
-    layer: type[Edge | Profile] = Edge,
-) -> FirewallSegment[Edge] | FirewallSegment[Profile]:
-    """A firewall segment of the layer *layer* (``Edge`` unless said otherwise)."""
-    segment_type = FirewallSegment[Edge] if layer is Edge else FirewallSegment[Profile]
-    return segment_type(
-        segment=SegmentMetadata(
-            name=name, segment_id=segment_id, type_=NetworkSegmentType.REGULAR
-        ),
-        outbound=rules or [],
-    )
-
-
-def _firewall_row(
-    mod_id: int, config_id: int, data: FirewallData[Edge] | FirewallData[Profile]
-) -> dict[str, object]:
-    """The row of a firewall module as read, with *data* as its data."""
-    return {
-        "name": "firewall",
-        "data": data,
-        "created": datetime(2024, 1, 1, tzinfo=UTC),
-        "modified": datetime(2024, 1, 1, tzinfo=UTC),
-        "id": mod_id,
-        "type": ConfigurationModuleType.ENTERPRISE,
-        "description": None,
-        "configurationId": config_id,
-        "enterpriseLogicalId": None,
-        "schemaVersion": None,
-        "version": "0",
-        "metadata": None,
-    }
-
-
-@overload
-def make_firewall_module(
-    mod_id: int = ...,
-    config_id: int = ...,
-    segments: list[FirewallSegment[Edge]] | None = ...,
-    *,
-    layer: type[Edge] = ...,
-) -> FirewallConfigurationModule[Edge]: ...
-@overload
-def make_firewall_module(
-    mod_id: int = ...,
-    config_id: int = ...,
-    segments: list[FirewallSegment[Profile]] | None = ...,
-    *,
-    layer: type[Profile],
-) -> FirewallConfigurationModule[Profile]: ...
-def make_firewall_module(
-    mod_id: int = 1,
-    config_id: int = 100,
-    segments: list[FirewallSegment[Edge]]
-    | list[FirewallSegment[Profile]]
-    | None = None,
-    *,
-    layer: type[Edge | Profile] = Edge,
-) -> FirewallConfigurationModule[Edge] | FirewallConfigurationModule[Profile]:
-    """A firewall module of the layer *layer*, with *segments*.
-
-    The layer is ``Edge`` unless said otherwise.
-    """
-    if layer is Edge:
-        data = FirewallData[Edge](
-            segments=cast("list[FirewallSegment[Edge]]", segments or [])
-        )
-        return FirewallConfigurationModule[Edge].model_validate(
-            _firewall_row(mod_id, config_id, data)
-        )
-    profile_data = FirewallData[Profile](
-        segments=cast("list[FirewallSegment[Profile]]", segments or [])
-    )
-    return FirewallConfigurationModule[Profile].model_validate(
-        _firewall_row(mod_id, config_id, profile_data)
-    )
 
 
 def _register_stack(
@@ -171,25 +59,6 @@ def _register_stack(
             )
 
 
-def _configuration(configuration_id: int, units: Mapping[str, Unit]) -> dict[str, Any]:
-    return {
-        "id": configuration_id,
-        "name": f"configuration {configuration_id}",
-        "modules": [
-            make_module_json(
-                unit.module,
-                copy.deepcopy(unit.raw),
-                module_id=unit.id,
-                configuration_id=configuration_id,
-                version=unit.version if isinstance(unit.version, str) else None,
-                refs=copy.deepcopy(dict(unit.refs)),
-            )
-            for unit in units.values()
-            if unit.id is not None
-        ],
-    }
-
-
 class MockVcoClient(VcoClient):
     """Mock VCO client that records its API calls.
 
@@ -198,7 +67,7 @@ class MockVcoClient(VcoClient):
     An edge's configuration stack, module updates, inserts, deletes and the
     configurations the store holds go through the real client code to
     ``store``, a :class:`~pyvelo.testing.ModuleStore`; seed it with
-    :meth:`seed`, or build the client with :meth:`for_state`. A ``stack`` seeds
+    :meth:`seed`. A ``stack`` seeds
     it with both its configurations and is served for every edge. A load reads
     the stack from the store, as new objects each time, so a second load sees
     what a save stored. The store also holds the one segment
@@ -269,18 +138,6 @@ class MockVcoClient(VcoClient):
         """
         self.store.add_object(object_id, logical_id=logical_id, name=name, type_=type_)
 
-    @classmethod
-    def for_state(cls, state: ConfigState, *, conditional_check: bool = False) -> Self:
-        """A client whose store holds the units *state* read, as the VCO held them."""
-        client = cls(conditional_check=conditional_check)
-        own = state.configuration_id
-        profile = state.facts.edge_profiles.get(own) if state.layer == "edge" else None
-        client.store.add_configuration(_configuration(own, state.units))
-        if profile is not None and state.profile_units is not None:
-            client.store.add_configuration(_configuration(profile, state.profile_units))
-            client.store.add_stack(own, profile, edge_id=state.target.edge_id)
-        return client
-
     @override
     async def get_edge_configuration_stack(
         self, request: GetEdgeConfigurationStack
@@ -337,23 +194,19 @@ class MockVcoClient(VcoClient):
     async def update_configuration_module(
         self,
         request: UpdateConfigurationModule,
-        *,
-        level: ConfigContext | None = None,
-    ) -> AnyStoredModule | None:
+    ) -> AnyConfigurationModule | None:
         self.calls.append(("update_configuration_module", request))
         self.update_requests.append(request)
-        return await super().update_configuration_module(request, level=level)
+        return await super().update_configuration_module(request)
 
     @override
     async def insert_configuration_module(
         self,
         request: InsertConfigurationModule,
-        *,
-        level: ConfigContext | None = None,
-    ) -> InsertConfigurationModuleResult | AnyStoredModule:
+    ) -> InsertConfigurationModuleResult | AnyConfigurationModule:
         self.calls.append(("insert_configuration_module", request))
         self.insert_requests.append(request)
-        return await super().insert_configuration_module(request, level=level)
+        return await super().insert_configuration_module(request)
 
     @override
     async def delete_configuration_module(

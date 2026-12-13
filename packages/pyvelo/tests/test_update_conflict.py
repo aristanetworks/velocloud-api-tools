@@ -34,7 +34,6 @@ from pyvelo.client.schemas.configuration import (
     QosConfigurationModule,
     UpdateConfigurationModule,
 )
-from pyvelo.core import ConfigContext
 from pyvelo.testing import ModuleStore, make_module_json
 
 from ._type_support import JsonObject, JsonRpcResponseFactory, MockVcoClientFactory
@@ -128,18 +127,17 @@ def test_return_data_is_sent_as_returnData() -> None:  # noqa: N802 (the VCO key
     assert "returnData" not in qos_insert().model_dump(by_alias=True)
 
 
-async def test_returned_row_is_a_module_with_its_raw_data_and_level(
+async def test_returned_row_is_a_module_with_its_raw_data(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
     store = firewall_store()
     client = await mock_vco_client(store)
     module = await client.update_configuration_module(
-        req("1700", return_data=True, data=EDITED), level=ConfigContext.EDGE
+        req("1700", return_data=True, data=EDITED)
     )
     assert isinstance(module, FirewallConfigurationModule)
     assert module.raw_data == store.rows[7]["data"] == EDITED
     assert module.raw_mode == "json"
-    assert module.data.config_context is ConfigContext.EDGE
     assert module.version == store.rows[7]["version"] != "1700"
 
 
@@ -297,17 +295,14 @@ async def test_a_result_that_is_neither_raises(
 
 
 async def send_update(client: VcoClient) -> object:
-    return await client.update_configuration_module(
-        req("1700", return_data=True), level=ConfigContext.EDGE
-    )
+    return await client.update_configuration_module(req("1700", return_data=True))
 
 
 async def send_insert(client: VcoClient) -> object:
     return await client.insert_configuration_module(
         InsertFirewallConfigurationModule(
             configuration_id=10, data={"segments": []}, return_data=True
-        ),
-        level=ConfigContext.EDGE,
+        )
     )
 
 
@@ -319,14 +314,14 @@ async def test_a_known_module_row_that_fails_validation_raises_its_error(
 ) -> None:
     """A row the models know by name is validated as a module, as on any read."""
     row = make_module_json(
-        "firewall", {"segments": "not a list"}, module_id=7, configuration_id=10
+        "firewall", ["not an object"], module_id=7, configuration_id=10
     )
     client = await mock_vco_client(
         lambda _: httpx2.Response(200, json=json_rpc_response(row))
     )
     with pytest.raises(ValidationError) as exc:
         _ = await send(client)
-    assert [error["loc"][-2:] for error in exc.value.errors()] == [("data", "segments")]
+    assert [error["loc"][-1:] for error in exc.value.errors()] == [("data",)]
 
 
 async def test_insert_with_return_data_returns_the_module(
@@ -334,9 +329,7 @@ async def test_insert_with_return_data_returns_the_module(
 ) -> None:
     store = firewall_store()
     client = await mock_vco_client(store)
-    module = await client.insert_configuration_module(
-        qos_insert(return_data=True), level=ConfigContext.EDGE
-    )
+    module = await client.insert_configuration_module(qos_insert(return_data=True))
     assert isinstance(module, QosConfigurationModule)
     assert module.id_ == 8
     assert store.rows[8]["name"] == "QOS"

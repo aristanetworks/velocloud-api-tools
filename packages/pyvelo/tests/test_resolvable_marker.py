@@ -12,27 +12,18 @@ from typing import Annotated, Any, Literal, NewType, get_type_hints
 
 import pytest
 import pyvelo
-from pydantic import MISSING, Field
-from pyvelo.client.models.configuration.firewall.rule_match import OutboundRuleMatch
-from pyvelo.client.models.configuration.qos.common import BackhaulEdgeType
+from pydantic import MISSING
+from pyvelo.client.schemas.configuration import GetConfiguration
 from pyvelo.core import (
-    Default,
-    Edge,
-    Inheritable,
-    Layered,
     VcoModel,
 )
 from pyvelo.core.enums import NetworkSegmentType
 from pyvelo.core.fields import Alias, Resolvable, get_resolvable
 from pyvelo.core.identity import (
-    AddressGroupIdentity,
     ApplicationIdentity,
     HubIdentity,
     SegmentIdentity,
 )
-from pyvelo.engine.annotations import Layering, Presence
-
-_PRESENT = Layering("inheritable", Presence(null_inherits=True))
 
 GUEST = SegmentIdentity(
     name="Guest",
@@ -178,7 +169,10 @@ def test_none_and_missing_are_ignored_and_literal_values_must_fit() -> None:
         edge_id: Annotated[
             int | None | MISSING, Resolvable(HubIdentity, lambda h: h.edge_id)
         ] = MISSING
-        type_: Annotated[BackhaulEdgeType, Resolvable(HubIdentity, lambda h: h.type_)]
+        type_: Annotated[
+            Literal["edgeHub", "edgeHubCluster"],
+            Resolvable(HubIdentity, lambda h: h.type_),
+        ]
 
     assert get_resolvable(Ok.model_fields["edge_id"]) is not None
     with pytest.raises(TypeError, match="edgeHubCluster"):
@@ -212,33 +206,6 @@ def test_an_optional_attribute_needs_a_field_that_allows_none() -> None:
             ] = MISSING
 
 
-def test_a_resolvable_inside_a_kind_is_checked_against_the_inner_type() -> None:
-    class Fits(Layered[Edge]):
-        group: Annotated[
-            Inheritable[
-                Annotated[
-                    uuid.UUID, Resolvable(AddressGroupIdentity, lambda i: i.logical_id)
-                ]
-            ],
-            _PRESENT,
-            Default(uuid.UUID(int=0)),
-        ] = Field(default=...)
-
-    assert get_resolvable(Fits.model_fields["group"]) is not None
-    with pytest.raises(TypeError, match=r"lambda i: i\.logical_id"):
-
-        class Refused(Layered[Edge]):  # pyright: ignore[reportUnusedClass]
-            group: Annotated[
-                Inheritable[
-                    Annotated[
-                        uuid.UUID, Resolvable(AddressGroupIdentity, lambda i: i.id)
-                    ]
-                ],
-                _PRESENT,
-                Default(uuid.UUID(int=0)),
-            ] = Field(default=...)
-
-
 def _vco_models() -> list[type[VcoModel]]:
     for module in pkgutil.walk_packages(pyvelo.__path__, "pyvelo."):
         _ = importlib.import_module(module.name)
@@ -270,10 +237,10 @@ def test_every_resolvable_in_pyvelo_is_an_accessor_on_a_field_of_its_identity() 
 
 
 def test_a_model_with_resolvable_fields_pickles_and_copies() -> None:
-    rule = OutboundRuleMatch.model_validate({"applicationId": 3})
-    assert get_resolvable(OutboundRuleMatch.model_fields["application_id"]) is not None
-    assert pickle.loads(pickle.dumps(rule)) == rule
-    assert copy.deepcopy(rule) == rule
+    request = GetConfiguration.model_validate({"id": 3})
+    assert get_resolvable(GetConfiguration.model_fields["id_"]) is not None
+    assert pickle.loads(pickle.dumps(request)) == request
+    assert copy.deepcopy(request) == request
 
 
 UserId = NewType("UserId", int)
