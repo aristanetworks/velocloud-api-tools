@@ -69,6 +69,7 @@ class ChosenItems:
 
     rows: Mapping[str, Mapping[str, object]]
     warnings: tuple[str, ...]
+    ranks: Mapping[str, int]
 
     @property
     def keys(self) -> list[str]:
@@ -89,7 +90,7 @@ def chosen_items(ranking: SummaryRows, view: DegradationViewBy) -> ChosenItems:
             )
         else:
             rows.setdefault(value, row)
-    return ChosenItems(rows, tuple(warnings))
+    return ChosenItems(rows, tuple(warnings), {k: n for n, k in enumerate(rows)})
 
 
 def _series_column(col: Col) -> Col:
@@ -123,7 +124,7 @@ def _bucket_rows(
     chosen: ChosenItems,
     zero_columns: frozenset[str],
 ) -> _BucketRows:
-    ranks = {k: n for n, k in enumerate(chosen.rows)}
+    ranks = chosen.ranks
     times = {"ts": bucket.start, "bucket_end": bucket.end}
     ranked: list[tuple[int, dict[str, object]]] = []
     seen: set[str] = set()

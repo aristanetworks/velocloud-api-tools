@@ -112,11 +112,7 @@ def _boundaries(
                     raise ValueError(msg)
                 found.append(moment)
                 if len(found) >= MAX_BUCKETS:
-                    msg = (
-                        f"bucket: more than {MAX_BUCKETS} buckets;"
-                        " give a larger bucket or a shorter interval"
-                    )
-                    raise ValueError(msg)
+                    return found
         day += day_step * _DAY
 
 
@@ -152,7 +148,15 @@ def bucket_grid(
     if end <= start:
         msg = "interval: no whole hour before now; give an interval that has one"
         raise ValueError(msg)
-    edges = [start, *_boundaries(start, end, times, max(bucket // _DAY, 1), zone), end]
+    day_step = max(bucket // _DAY, 1)
+    found = _boundaries(start, end, times, day_step, zone)
+    if len(found) >= MAX_BUCKETS:
+        msg = (
+            f"bucket: {bucket} gives more than {MAX_BUCKETS} buckets;"
+            " give a larger bucket or a shorter interval"
+        )
+        raise ValueError(msg)
+    edges = [start, *found, end]
     return BucketGrid(
         start=start,
         end=end,

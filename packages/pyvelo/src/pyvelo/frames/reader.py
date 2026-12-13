@@ -1495,16 +1495,13 @@ class FrameReader:
     ) -> Frame:
         """Degradation per *bucket* of the interval's top *limit* items by *view_by*.
 
-        One ranking call over the interval, widened to whole hours and cut at the
-        last whole hour before now, picks the items; one call per bucket, filtered
-        to them, fills the rows. Buckets are whole days or hours dividing 24, at
-        local boundaries in *tz*. An item with no VCO row in a bucket gets zero
-        minutes there and null counts; counts are not summable over time. The
-        ranking's Others go to ``meta.others``. *filters* names items or a traffic
-        type, never a measure. At most 200 buckets; an hourly series has one
-        two-hour bucket on the day clocks go back (``bucket_end`` shows it).
-        *limit* counts the VCO's rows, so an item split over two rows takes two
-        places. Any failed call fails the whole read.
+        One ranking call over the interval, widened and cut to whole hours, picks
+        the items; one call per bucket, filtered to them, fills the rows. Buckets
+        are whole days or hours dividing 24 in *tz*, at most 200. A missing item
+        gets zero minutes and null counts, which are not summable over time.
+        Others go to ``meta.others``. *filters* names items or a traffic type,
+        never a measure. *limit* counts the VCO's rows. The day clocks go back, an
+        hourly series has one two-hour bucket (``bucket_end``). A failed call fails all.
         """
         view_by = DegradationViewBy(view_by)
         _check_series_limit(limit)
@@ -1558,16 +1555,13 @@ class FrameReader:
     ) -> Frame:
         """Link flaps per *bucket* of the interval's top *limit* items by *view_by*.
 
-        One ranking call over the interval, widened to whole hours and cut at the
-        last whole hour before now, picks the items; one call per bucket, filtered
-        to them, fills the rows. Buckets are whole days or hours dividing 24, at
-        local boundaries in *tz*. An item with no VCO row in a bucket gets zero
-        flaps there and null counts; counts are not summable over time. The
-        ranking's Others go to ``meta.others``. *filters* names items only. At
-        most 200 buckets; an hourly series has one two-hour bucket on the day
-        clocks go back (``bucket_end`` shows it). *limit* counts the VCO's rows,
-        so an item split over two rows takes two places. Any failed call fails
-        the whole read.
+        One ranking call over the interval, widened and cut to whole hours, picks
+        the items; one call per bucket, filtered to them, fills the rows. Buckets
+        are whole days or hours dividing 24 in *tz*, at most 200. A missing item
+        gets zero flaps and null counts, which are not summable over time. Others
+        go to ``meta.others``. *filters* names items only. *limit* counts the
+        VCO's rows. The day clocks go back, an hourly series has one two-hour
+        bucket (``bucket_end``). A failed call fails the whole read.
         """
         view_by = DegradationViewBy(view_by)
         _check_series_limit(limit)
