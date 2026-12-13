@@ -20,16 +20,10 @@ pyvelo = { workspace = true }
 root_package = "pyvelo"
 
 [[tool.importlinter.contracts]]
-name = "Lower layers do not import pyvelo.config"
+name = "Library code does not import pyvelo.testing"
 type = "forbidden"
-source_modules = ["pyvelo.client", "pyvelo.core", "pyvelo.engine", "pyvelo.resolvers"]
-forbidden_modules = ["pyvelo.config"]
-
-[[tool.importlinter.contracts]]
-name = "Resolvers do not import the client's engine save"
-type = "forbidden"
-source_modules = ["pyvelo.resolvers"]
-forbidden_modules = ["pyvelo.client.engine_save", "pyvelo.client.enterprise_reads"]
+source_modules = ["pyvelo.client", "pyvelo.core", "pyvelo.frames", "pyvelo.resolvers", "pyvelo.wire"]
+forbidden_modules = ["pyvelo.testing"]
 
 [tool.ruff]
 target-version = "py313"
@@ -65,9 +59,6 @@ ignore = [
     "S311",    # seeded random drives the property tests
     "ASYNC240", # a test lists its own tmp directory; nothing else runs on its loop
 ]
-"packages/pyvelo/src/pyvelo/engine/**" = [
-    "D1",  # comments policy: a docstring only where the code and types cannot say it
-]
 "packages/pyvelo/src/pyvelo/client/enums/event.py" = [
     "S105",    # VCO event names, such as PASSWORD_RESET, not passwords
 ]
@@ -94,9 +85,6 @@ ignore = [
 # These hold or return a value of any type, so a bool given to one is the
 # value itself, not a flag that changes what the call does.
 extend-allowed-calls = [
-    "pyvelo.core.Default",
-    "pyvelo.core.kind_default",
-    "pyvelo.core.Owned",
     "pyvelo.core.missing_or",
     "pyvelo.core.fields._none_to",
 ]
@@ -113,13 +101,7 @@ runtime-evaluated-base-classes = [
     "pyvelo.core.base.VcoModel",
     "pyvelo.core.PaginatedVcoModel",
     "pyvelo.core.base.PaginatedVcoModel",
-    "pyvelo.core.Layered",
-    "pyvelo.core.layers.Layered",
     "pyvelo.client.schemas.edge.EdgeObject",
-    "pyvelo.client.models.configuration.ConfigurationRef",
-    "pyvelo.client.models.configuration.ref.ConfigurationRef",
-    "pyvelo.client.models.configuration.qos.root.QosData",
-    "pyvelo.client.models.configuration.qos.segment.QosSegment",
 ]
 
 [tool.ruff.lint.pydocstyle]

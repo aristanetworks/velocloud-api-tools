@@ -27,7 +27,8 @@ test() {
 }
 
 slow() {
-    uv run pytest -m slow -n0
+    # pytest exits 5 when no test is marked slow.
+    uv run pytest -m slow -n0 || [ $? -eq 5 ]
 }
 
 fix() {
