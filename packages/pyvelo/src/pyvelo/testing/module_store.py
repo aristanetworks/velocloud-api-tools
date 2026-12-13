@@ -1443,14 +1443,12 @@ def store_of(*modules: ConfigurationModuleBase, **knobs: Any) -> ModuleStore:
 
     It holds a configuration row for each ``configuration_id`` too.
 
-    *knobs* are the keyword arguments of ``ModuleStore``. A module not inserted
-    yet (``is_new``) has no row; its configuration has one.
+    *knobs* are the keyword arguments of ``ModuleStore``.
     """
     store = ModuleStore(**knobs)
     for module in modules:
         config_id = module.configuration_id
         if config_id is not None and config_id not in store.configurations:
             store.add_configuration({"id": config_id, "name": f"Profile {config_id}"})
-        if not module.is_new:
-            store.rows[module.id_] = module_row(module)
+        store.rows[module.id_] = module_row(module)
     return store

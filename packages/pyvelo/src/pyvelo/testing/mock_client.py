@@ -115,16 +115,13 @@ class MockVcoClient(VcoClient):
     def seed(
         self, *configs: EdgeConfiguration | EnterpriseConfigurationProfile
     ) -> Self:
-        """Put *configs* and their modules in the store, as the VCO holds them.
-
-        A module not inserted yet (``is_new``) is left out.
-        """
+        """Put *configs* and their modules in the store, as the VCO holds them."""
         for config in configs:
             modules = [] if config.modules is MISSING else config.modules
             self.store.add_configuration(
                 {
                     **configuration_row(config),
-                    "modules": [module_row(m) for m in modules if not m.is_new],
+                    "modules": [module_row(m) for m in modules],
                 }
             )
         return self

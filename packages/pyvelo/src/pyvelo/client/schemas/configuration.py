@@ -10,7 +10,6 @@ and configuration delete.
 from __future__ import annotations
 
 import copy
-import datetime as dt
 import uuid
 from collections.abc import Mapping
 from typing import (
@@ -100,7 +99,6 @@ class ConfigurationModuleBase(VcoModel):
     _raw_data: object = PrivateAttr(default=MISSING)
     _raw_refs: object = PrivateAttr(default=MISSING)
     _raw_mode: Literal["python", "json"] = PrivateAttr(default="python")
-    _is_new: bool = PrivateAttr(default=False)
     _refs_loaded: bool = PrivateAttr(default=True)
 
     @model_validator(mode="wrap")
@@ -147,11 +145,6 @@ class ConfigurationModuleBase(VcoModel):
     def raw_mode(self) -> Literal["python", "json"]:
         """How the module was first validated."""
         return self._raw_mode
-
-    @property
-    def is_new(self) -> bool:
-        """True only for modules made by :func:`new_edge_module`."""
-        return self._is_new
 
     @property
     def refs_loaded(self) -> bool:
@@ -335,45 +328,6 @@ class EdgeConfiguration(ConfigurationBase):
 
 class EnterpriseConfigurationProfile(ConfigurationBase):
     """A profile's configuration."""
-
-
-EMPTY_EDGE_MODULE_DATA: dict[ConfigurationModuleName, dict[str, Any]] = {
-    ConfigurationModuleName.FIREWALL: {"segments": []},
-    ConfigurationModuleName.QOS: {"segments": []},
-}
-
-
-def new_edge_module(
-    name: ConfigurationModuleName, configuration_id: int
-) -> FirewallConfigurationModule | QosConfigurationModule:
-    """Build an empty edge-layer module that does not exist on the VCO yet."""
-    if name not in EMPTY_EDGE_MODULE_DATA:
-        raise ValueError(
-            f"Module {python_module_name(name)!r} cannot be inserted as an empty "
-            "edge layer"
-        )
-    now = dt.datetime.now(dt.UTC)
-    row: dict[str, Any] = {
-        "id": 0,
-        "type": "ENTERPRISE",
-        "created": now,
-        "modified": now,
-        "description": None,
-        "configurationId": configuration_id,
-        "enterpriseLogicalId": None,
-        "schemaVersion": None,
-        "version": None,
-        "metadata": None,
-        "name": name.value,
-        "data": copy.deepcopy(EMPTY_EDGE_MODULE_DATA[name]),
-    }
-    module = (
-        FirewallConfigurationModule
-        if name is ConfigurationModuleName.FIREWALL
-        else QosConfigurationModule
-    ).model_validate(row)
-    module._is_new = True  # pyright: ignore[reportPrivateUsage]
-    return module
 
 
 class OperatorConfigurationModule(VcoModel):
@@ -631,7 +585,6 @@ class DeleteConfigurationModule(VcoModel):
 
 
 __all__ = [
-    "EMPTY_EDGE_MODULE_DATA",
     "AnyConfigurationModule",
     "Configuration",
     "ConfigurationBase",
@@ -662,5 +615,4 @@ __all__ = [
     "UpdateConfigurationModule",
     "UpdateConfigurationModuleResult",
     "WanConfigurationModule",
-    "new_edge_module",
 ]

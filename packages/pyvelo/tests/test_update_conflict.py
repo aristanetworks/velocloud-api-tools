@@ -333,7 +333,6 @@ async def test_insert_with_return_data_returns_the_module(
     assert isinstance(module, QosConfigurationModule)
     assert module.id_ == 8
     assert store.rows[8]["name"] == "QOS"
-    assert module.is_new is False
 
 
 async def test_insert_without_it_returns_the_id_as_today(
