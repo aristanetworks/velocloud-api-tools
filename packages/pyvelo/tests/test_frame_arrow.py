@@ -1,3 +1,4 @@
+import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -143,3 +144,23 @@ def test_arrow_round_trip_keeps_display() -> None:
     back = Frame.from_arrow(frame.to_arrow())
     assert back.meta is not None
     assert back.meta.column("edge_name").display == Display(name="Edge")
+
+
+def test_uuid_cells_are_text_and_survive_arrow_and_parquet(tmp_path: Path) -> None:
+    logical_id = uuid.UUID("00000000-0000-4000-8000-000000000001")
+    frame = Frame(
+        columns=["id", "logical_id"], rows=[{"id": 1, "logical_id": logical_id}]
+    )
+
+    assert frame.to_polars().schema["logical_id"] == pl.Utf8
+    assert frame.rows == [{"id": 1, "logical_id": str(logical_id)}]
+    path = tmp_path / "frame.parquet"
+    frame.write_parquet(path)
+    assert Frame.read_parquet(path).rows == frame.rows
+
+
+def test_to_arrow_refuses_object_columns() -> None:
+    df = pl.DataFrame({"value": [object()]}, schema={"value": pl.Object})
+
+    with pytest.raises(TypeError, match="value"):
+        _ = Frame.from_polars(df).to_arrow()

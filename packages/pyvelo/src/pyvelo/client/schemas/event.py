@@ -52,8 +52,7 @@ def _event_spec(
     return FilterSpec(
         fields,
         EVENTS_WIRE,
-        max_sort_keys=2,
-        tie_key=NEWEST_FIRST,
+        default_sort=(NEWEST_FIRST,),
         text_equality_ignores_case=True,
         item_type=item_type,
         sort_item=CheckedSortItem.of,

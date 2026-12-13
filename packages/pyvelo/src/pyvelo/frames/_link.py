@@ -41,7 +41,7 @@ async def get_aggregate_link_metrics(
     metrics: list[AggregateEdgeLinkMetric] | None = None,
 ) -> Frame:
     request = GetAggregateEdgeLinkMetrics(
-        enterprise_id=enterprise_id if enterprise_id is not None else MISSING,
+        enterprises=[enterprise_id] if enterprise_id is not None else MISSING,
         interval=interval,
         metrics=metrics or MISSING,
     )

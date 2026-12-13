@@ -1363,7 +1363,6 @@ class EdgeSegmentSeriesItem(VcoModel):
 
 
 class GetAggregateEdgeLinkMetrics(VcoModel):
-    enterprise_id: int | MISSING = MISSING
     interval: ApiInterval
     metrics: list[AggregateEdgeLinkMetric] | MISSING = MISSING
     enterprises: list[int] | MISSING = MISSING
