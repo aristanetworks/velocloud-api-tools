@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Final
 
 from pydantic import MISSING
@@ -48,11 +48,9 @@ from pyvelo.frames._helpers import (
 )
 from pyvelo.frames._link_insights import INTERVAL_AS_REQUESTED
 from pyvelo.frames._time import (
-    INTERVAL_ALIGNED,
     IRREGULAR,
     Grid,
-    bucket_steps,
-    widen_to,
+    sample_grid,
 )
 from pyvelo.frames.columns import declared_frame
 from pyvelo.frames.enums import FlowGroupBy, FlowMetric
@@ -257,14 +255,9 @@ async def read_enterprise_flow_metrics(  # noqa: PLR0913 (one argument per VCO r
 
 
 def _refuse_series_ignored(
-    group_by: FlowGroupBy,
-    *,
-    max_samples: int | None,
-    metrics: list[FlowMetric] | None,
+    group_by: FlowGroupBy, *, metrics: list[FlowMetric] | None
 ) -> None:
-    if group_by is FlowGroupBy.APP_LINK:
-        _refuse_ignored(group_by, {"max_samples": max_samples})
-    elif group_by in _DEST_ATTR_MAP:
+    if group_by in _DEST_ATTR_MAP:
         _refuse_ignored(group_by, {"metrics": metrics})
 
 
@@ -300,9 +293,7 @@ async def _series_items(
                 GetEdgeSegmentSeries(**sampled), filters=filters, sort=sort
             )
         case FlowGroupBy.APP_LINK:
-            fields = {
-                k: v for k, v in sampled.items() if k not in {"edge_id", "max_samples"}
-            }
+            fields = {k: v for k, v in sampled.items() if k != "edge_id"}
             return await client.get_edge_app_link_series(
                 GetEdgeAppLinkSeries(**fields, id_=sampled["edge_id"]),
                 filters=filters,
@@ -326,11 +317,8 @@ async def read_edge_flow_series(  # noqa: PLR0913 (one argument per VCO request 
     filters: Filter | None = None,
 ) -> tuple[Reported[list[Any]], AlignedInterval, int]:
     """The VCO's flow series items, the interval sent, and 5-minute steps per sample."""
-    _refuse_series_ignored(group_by, max_samples=max_samples, metrics=metrics)
-    sends_samples = group_by is not FlowGroupBy.APP_LINK
-    steps = bucket_steps(interval.steps, max_samples if sends_samples else None)
-    if sends_samples:
-        interval = widen_to(interval, steps)
+    _refuse_series_ignored(group_by, metrics=metrics)
+    interval, steps = sample_grid(interval, max_samples)
     sampled: dict[str, Any] = {
         "interval": interval.api,
         "enterprise_id": _given(enterprise_id),
@@ -376,7 +364,7 @@ def _flow_frame(  # noqa: PLR0913 (the parts of one frame)
     parents = _parents(ctx)
     warnings: list[str] = meta.pop("warnings")
     if ctx.interval.changed:
-        warnings.append(INTERVAL_ALIGNED)
+        warnings.append(ctx.interval.granularity.note)
     if ctx.vantage is None:
         warnings.append(VANTAGE_UNKNOWN)
     return declared_frame(
@@ -466,6 +454,19 @@ def _grid(item: Any) -> tuple[Grid, list[Any]] | None:
     return Grid(first.start_time, first.tick_interval, len(first.data)), series
 
 
+def _common(grids: Sequence[Grid]) -> Grid | None:
+    """The grid every series shares, as long as the longest.
+
+    The VCO leaves out a group's last sample when it is empty.
+    """
+    if not grids:
+        return None
+    first = grids[0]
+    if any((g.start, g.tick_ms) != (first.start, first.tick_ms) for g in grids):
+        return None
+    return replace(first, count=max(g.count for g in grids))
+
+
 def edge_flow_series_frame(  # noqa: PLR0913 (the parts of one frame)
     items: Sequence[Any],
     group_by: FlowGroupBy,
@@ -481,14 +482,15 @@ def edge_flow_series_frame(  # noqa: PLR0913 (the parts of one frame)
     wanted = {m.name for m in measures}
     kept, _ = split_synthetic_other(items, [])
     base = _base(ctx)
+    found = [(item, *grid) for item in kept if (grid := _grid(item)) is not None]
+    grids = [
+        Grid(s.start_time, s.tick_interval, len(s.data))
+        for _, _, series in found
+        for s in series
+    ]
+    common = _common(grids)
     rows: list[dict[str, object]] = []
-    grids: list[Grid] = []
-    for item in kept:
-        found = _grid(item)
-        if found is None:
-            continue
-        grid, series = found
-        grids.extend(Grid(s.start_time, s.tick_interval, len(s.data)) for s in series)
+    for item, grid, series in found:
         cells = group.row(item, names) | base
         values = {
             name: s.data
@@ -502,7 +504,7 @@ def edge_flow_series_frame(  # noqa: PLR0913 (the parts of one frame)
                 name: _plain(data[i]) if i < len(data) else None
                 for name, data in values.items()
             }
-            for i, ts in enumerate(grid.timestamps())
+            for i, ts in enumerate((common or grid).timestamps())
         )
     return _flow_frame(
         rows,
@@ -529,9 +531,8 @@ def _series_meta(
                 *([IRREGULAR] if bucket is None else []),
             ],
         }
-    first = grids[0]
-    same = all(g == first for g in grids)
-    bucket = first.bucket_s(expected_steps) if same else None
+    common = _common(grids)
+    bucket = None if common is None else common.bucket_s(expected_steps)
     return {
         "interval_start": min(g.start for g in grids),
         "interval_end": max(g.end for g in grids),

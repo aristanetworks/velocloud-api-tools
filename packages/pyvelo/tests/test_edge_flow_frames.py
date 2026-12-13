@@ -4,13 +4,24 @@ from typing import Any, cast
 
 import polars as pl
 import pytest
-from pyvelo.client.schemas.metrics import EdgeSegmentMetricsItem
+from pyvelo.client.schemas.metrics import EdgeAppSeriesItem, EdgeSegmentMetricsItem
 from pyvelo.core import ApiInterval
 from pyvelo.core.filters import F
 from pyvelo.frames import _time as time_module
-from pyvelo.frames._flow import FlowContext, edge_flow_totals_frame, measure_columns
+from pyvelo.frames._flow import (
+    FlowContext,
+    edge_flow_series_frame,
+    edge_flow_totals_frame,
+    measure_columns,
+)
 from pyvelo.frames._names import Names
-from pyvelo.frames._time import INTERVAL_ALIGNED, IRREGULAR, align_interval
+from pyvelo.frames._time import (
+    INTERVAL_ALIGNED,
+    INTERVAL_ALIGNED_DAYS,
+    INTERVAL_ALIGNED_HOURS,
+    IRREGULAR,
+    align_interval,
+)
 from pyvelo.frames.enums import FlowGroupBy, FlowMetric
 from pyvelo.frames.frame import Frame
 from pyvelo.frames.meta import FrameMeta, Source, Vantage
@@ -41,6 +52,12 @@ EDGE_FLOW_RECORDINGS = [
     if name.startswith(("e1_m_", "e2_m_", "e3_m_", "e1_s_", "e2_s_"))
     and name != "e1_s_app_resolve"
 ]
+
+
+@pytest.fixture(autouse=True)
+def _recorded_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = datetime(2026, 12, 10, 6, 7, 13, tzinfo=UTC)
+    monkeypatch.setattr(time_module, "utc_now", lambda: now)
 
 
 def _doc(name: str) -> dict[str, Any]:
@@ -281,6 +298,86 @@ async def test_series_unaligned_interval_is_aligned(
     assert sent == {"start": "2026-12-09T06:05:00Z", "end": "2026-12-10T06:00:00Z"}
     assert aligned.start == datetime(2026, 12, 9, 6, 5, tzinfo=UTC)
     assert _meta(frame).warnings.count(INTERVAL_ALIGNED) == 1
+
+
+async def test_series_of_hours_is_aligned_to_hours(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    start = datetime(2026, 12, 9, 6, 10, tzinfo=UTC)
+    interval = ApiInterval(start=start, end=start + timedelta(days=1))
+    frame, replay = await _frame(
+        mock_vco_client, "e1_s_app_1d", interval=interval, max_samples=25
+    )
+    sent = _sent(replay, "metrics/getEdgeAppSeries")
+    assert sent["interval"] == {
+        "start": "2026-12-09T06:00:00Z",
+        "end": "2026-12-10T07:00:00Z",
+    }
+    assert sent["maxSamples"] == 25
+    warnings = _meta(frame).warnings
+    assert warnings.count(INTERVAL_ALIGNED_HOURS) == 1
+    assert INTERVAL_ALIGNED not in warnings
+
+
+async def test_series_of_old_data_is_aligned_to_days(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    start = datetime(2026, 8, 1, 6, 10, tzinfo=UTC)
+    interval = ApiInterval(start=start, end=start + timedelta(days=7))
+    frame, replay = await _frame(
+        mock_vco_client, "e1_s_app_1d", interval=interval, max_samples=8
+    )
+    sent = _sent(replay, "metrics/getEdgeAppSeries")
+    assert sent["interval"] == {
+        "start": "2026-08-01T00:00:00Z",
+        "end": "2026-08-09T00:00:00Z",
+    }
+    assert sent["maxSamples"] == 8
+    assert _meta(frame).warnings.count(INTERVAL_ALIGNED_DAYS) == 1
+
+
+async def test_app_link_series_sends_whole_hour_samples(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    start = datetime(2026, 11, 20, 6, 10, tzinfo=UTC)
+    interval = ApiInterval(start=start, end=start + timedelta(days=20))
+    frame, replay = await _frame(mock_vco_client, "e1_s_applink_1d", interval=interval)
+    sent = _sent(replay, "metrics/getEdgeAppLinkSeries")
+    assert sent["interval"] == {
+        "start": "2026-11-20T06:00:00Z",
+        "end": "2026-12-10T07:00:00Z",
+    }
+    assert sent["maxSamples"] == 481
+    assert INTERVAL_ALIGNED_HOURS in _meta(frame).warnings
+
+
+async def test_series_group_without_its_last_sample_is_padded(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    full, _ = await _frame(mock_vco_client, "e1_s_app_1d")
+    items = _items("e1_s_app_1d")
+    for series in items[0]["series"]:
+        series["data"] = series["data"][:-1]
+    ctx = FlowContext(
+        enterprise_id=1,
+        edge_id=101,
+        interval=align_interval(_interval("e1_s_app_1d")),
+        source=Source(method="get_edge_flow_series", params={}),
+        vantage=Vantage(entity="edge", id=101),
+    )
+    short = edge_flow_series_frame(
+        [EdgeAppSeriesItem.model_validate(item) for item in items],
+        FlowGroupBy.APP,
+        None,
+        ctx=ctx,
+        names=Names(ids=None, apps=None, segments=None),
+        expected_steps=1,
+    )
+    assert len(short) == len(full)
+    assert _meta(short).bucket_s == 300
+    assert IRREGULAR not in _meta(short).warnings
+    first = short.to_polars().filter(pl.col("app_id") == items[0]["name"])
+    assert first["bytes_rx"].to_list()[-1] is None
 
 
 async def test_series_open_week_widens_start(
