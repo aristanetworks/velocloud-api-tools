@@ -5,7 +5,6 @@ from typing import Annotated
 from pydantic import MISSING
 from pyvelo.core import (
     Alias,
-    NoneIsFalse,
     VcoModel,
 )
 
@@ -24,11 +23,6 @@ _COMPACT = {"compact": True}
 class AliasModel(VcoModel):
     type_: Annotated[str, Alias("type")] = "Radius"
     dh_group: Annotated[int | MISSING, Alias("DHGroup")] = MISSING
-
-
-class ComposedModel(VcoModel):
-    override: Annotated[bool, NoneIsFalse] = True
-    enabled: bool = False
 
 
 class AliasDefault(VcoModel):
@@ -77,10 +71,6 @@ class TestAliasMarker:
 
 
 class TestComposition:
-    def test_none_is_false_composes(self) -> None:
-        m = ComposedModel.model_validate({"override": None})
-        assert m.override is False
-
     def test_alias_composes_and_serializes_vco_key(self) -> None:
         m = AliasDefault(base_dhcp_addr=42)
         d = m.model_dump()

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import datetime as dt
 import sys
-import types
 from enum import IntEnum
 from typing import (
     TYPE_CHECKING,
@@ -15,10 +14,7 @@ from typing import (
     Protocol,
     Self,
     TypeIs,
-    Union,  # pyright: ignore[reportDeprecated]
     cast,
-    get_args,
-    get_origin,
     override,
 )
 
@@ -42,7 +38,6 @@ from pydantic.alias_generators import to_camel
 from .fields import Alias, apply_vco_markers
 from .json import is_dict as _is_json_dict
 from .json import is_list as _is_json_list
-from .json import same_json as same_json  # noqa: PLC0414 (re-exported for the importers of core.base)
 
 if TYPE_CHECKING:
     from collections.abc import (
@@ -107,10 +102,6 @@ def aware_time(value: object) -> dt.datetime | None:
     return parsed if parsed.tzinfo is not None else None
 
 
-def _is_vco_model_type(tp: object) -> TypeIs[type[VcoModel]]:
-    return isinstance(tp, type) and issubclass(tp, VcoModel)
-
-
 def _field_alias(field_info: FieldInfo, python_name: str) -> str:
     """Get the field's serialization key.
 
@@ -163,30 +154,6 @@ class VcoModel(BaseModel):
         apply_vco_markers(cls)
 
 
-# ---------------------------------------------------------------------------
-# Annotation introspection
-# ---------------------------------------------------------------------------
-
-_UNION_ORIGINS = (Union, types.UnionType)  # pyright: ignore[reportDeprecated]
-
-
-def union_members(annotation: object) -> tuple[object, ...]:
-    """Get the members of a Union annotation, or ``(annotation,)`` if it isn't one."""
-    # On Python < 3.14, ``typing.Union[...]`` and PEP 604 ``X | Y`` have
-    # distinct origins. ``T | MISSING`` produces a ``typing.Union`` because
-    # MISSING is a sentinel instance rather than a class.
-    if get_origin(annotation) in _UNION_ORIGINS:
-        return get_args(annotation)
-    return (annotation,)
-
-
-def unwrap_annotated(tp: object) -> object:
-    """Strip ``Annotated[...]`` wrappers, returning the underlying type."""
-    while get_origin(tp) is Annotated:
-        tp = get_args(tp)[0]
-    return tp
-
-
 def wire_name(model: type[VcoModel], name: str) -> str:
     """The JSON key field *name* of *model* is written under.
 
@@ -196,29 +163,6 @@ def wire_name(model: type[VcoModel], name: str) -> str:
     if field_info is None:
         raise ValueError(f"{model.__name__} has no field '{name}'")
     return _field_alias(field_info, name)
-
-
-def field_models(field_info: FieldInfo) -> tuple[type[VcoModel], ...]:
-    """Every ``VcoModel`` class the value of a field can hold, in the order written.
-
-    The field's own class, the classes of the items of a list, the classes of
-    the values of a map and the variants of a union, each once. ``MISSING``,
-    ``None`` and plain types add nothing, so a field of plain values gives an
-    empty tuple.
-    """
-    found: dict[type[VcoModel], None] = {}
-    _collect_models(field_info.annotation, found)
-    return tuple(found)
-
-
-def _collect_models(annotation: object, found: dict[type[VcoModel], None]) -> None:
-    """Add to *found* the ``VcoModel`` classes *annotation* is made of, in order."""
-    annotation = unwrap_annotated(annotation)
-    if _is_vco_model_type(annotation):
-        _ = found.setdefault(annotation)
-    elif get_origin(annotation) in (*_UNION_ORIGINS, list, dict, tuple):
-        for member in get_args(annotation):
-            _collect_models(member, found)
 
 
 # ---------------------------------------------------------------------------

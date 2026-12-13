@@ -1,8 +1,6 @@
 from typing import cast
 
 import pytest
-import pyvelo.core.base
-import pyvelo.core.json
 from pyvelo.core.json import ABSENT, Json, copy_json, json_token, same_json
 
 
@@ -36,12 +34,6 @@ def test_copy_json_keeps_scalars_and_absent() -> None:
     assert copy_json(ABSENT) is ABSENT
     assert copy_json(None) is None
     assert copy_json("x") == "x"
-
-
-def test_core_still_exports_same_json() -> None:
-    assert pyvelo.core.base.same_json is pyvelo.core.json.same_json
-    assert pyvelo.core.base.is_list is pyvelo.core.json.is_list
-    assert pyvelo.core.base.is_dict is pyvelo.core.json.is_dict
 
 
 @pytest.mark.parametrize(
