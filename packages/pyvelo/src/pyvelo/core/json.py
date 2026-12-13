@@ -1,3 +1,5 @@
+"""JSON values, the absent marker, and the equality and copy helpers over them."""
+
 from collections.abc import Hashable
 from typing import Final, TypeIs, cast, final, override
 
@@ -6,6 +8,8 @@ type Json = None | bool | int | float | str | list[Json] | dict[str, Json]
 
 @final
 class Absent:
+    """The marker for a value that is not there, as distinct from null."""
+
     __slots__ = ()
 
     @override
@@ -13,6 +17,7 @@ class Absent:
         return "ABSENT"
 
     def __bool__(self) -> bool:
+        """Absent is falsy."""
         return False
 
 
@@ -22,14 +27,17 @@ type Value = Json | Absent
 
 
 def is_list(value: object) -> TypeIs[list[Json]]:
+    """Whether *value* is a JSON array."""
     return isinstance(value, list)
 
 
 def is_dict(value: object) -> TypeIs[dict[str, Json]]:
+    """Whether *value* is a JSON object."""
     return isinstance(value, dict)
 
 
 def whole(value: object) -> int | None:
+    """*value* if it is an int and not a bool, else None."""
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 

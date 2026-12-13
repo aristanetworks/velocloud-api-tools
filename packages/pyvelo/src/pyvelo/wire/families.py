@@ -20,6 +20,8 @@ _VIRTUAL_FALLBACK: Final = "edge500"
 
 @dataclass(frozen=True, slots=True)
 class Port:
+    """One port of a device family."""
+
     name: str
     type: PortType
     mode: PortMode
@@ -81,6 +83,7 @@ def block_key(model: str, blocks: Collection[str] | None = None) -> str:
 
 
 def ports(family: str) -> tuple[Port, ...]:
+    """The ports of *family*."""
     return _table()[1][family]
 
 

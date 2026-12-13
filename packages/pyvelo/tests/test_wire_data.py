@@ -19,3 +19,12 @@ def test_template_ships_with_the_package(name: str) -> None:
 
 def test_family_of_a_known_model() -> None:
     assert family_of("edge6X0") == family_of("edge6x0")
+
+
+def test_mutating_a_template_leaves_the_next_one_unchanged() -> None:
+    first = template("bgp_neighbor")
+    assert is_dict(first)
+    first["mutated"] = True
+    second = template("bgp_neighbor")
+    assert is_dict(second)
+    assert "mutated" not in second
