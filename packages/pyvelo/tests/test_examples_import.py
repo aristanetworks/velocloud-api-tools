@@ -6,7 +6,6 @@ EXAMPLES = (
     "analytics_coverage",
     "analytics_overview",
     "analytics_report",
-    "get_bgp_neighbors",
     "interface_status_csv",
     "run_arp_dump",
 )
