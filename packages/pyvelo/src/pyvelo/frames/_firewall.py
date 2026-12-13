@@ -294,13 +294,16 @@ def vco_sort(
     )
 
 
-def ranked_sort(type_: StrEnum, sort: Sort | str | None) -> Sort | None:
+def ranked_sort(
+    type_: StrEnum, sort: Sort | str | None, read: RankedRead
+) -> Sort | None:
     """*sort* as the rank of a ranked firewall read; the VCO metric name is refused."""
     if not isinstance(sort, str):
         return sort
+    ranks = ", ".join(read.request.filterable.ranks)
     raise ValueError(
         f"sort for type {type_.value} is a rank, not the VCO metric name "
-        f"{sort!r}: give S.<rank>.desc()"
+        f"{sort!r}: give [S.<rank>.desc()]; ranks: {ranks}"
     )
 
 

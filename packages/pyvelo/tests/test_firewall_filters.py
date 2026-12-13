@@ -95,7 +95,7 @@ def test_firewall_reads_rank_by_threats_count_unless_told_and_report_it() -> Non
 def test_firewall_reads_refuse_an_ascending_or_second_rank(
     request_type: type[BaseModel], sort: Sort
 ) -> None:
-    with pytest.raises(FilterError):
+    with pytest.raises(FilterError, match="ranked by one of"):
         _ = split(None, _spec(request_type), None, sort=sort)
 
 
@@ -119,7 +119,7 @@ def test_idps_refuses_alert_threat_impact_and_ranks_the_vco_fails_on() -> None:
     for filter_ in (F.alert == "x", F.threat_impact_alias == "x"):
         with pytest.raises(FilterError):
             _ = split(filter_, IDPS, None)
-    with pytest.raises(FilterError):
+    with pytest.raises(FilterError, match="ranked by one of"):
         _ = split(None, IDPS, None, sort=[S.critical_threats_count.desc()])
 
 

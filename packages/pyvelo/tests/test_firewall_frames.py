@@ -131,7 +131,11 @@ async def test_idps_with_sends_its_values_and_declares_their_columns(
             lambda r: r.get_enterprise_firewall_metrics(
                 INTERVAL, IDPS, sort="threatsCount"
             ),
-            r"^sort for type idps is a rank, not the VCO metric name 'threatsCount'",
+            (
+                r"^sort for type idps is a rank, not the VCO metric name "
+                r"'threatsCount': give \[S\.<rank>\.desc\(\)\]; ranks: "
+                r"threats_count$"
+            ),
         ),
         (
             lambda r: r.get_enterprise_firewall_metrics(
@@ -178,6 +182,22 @@ async def test_firewall_reads_refuse_a_text_sort_on_ranked_types_and_a_sort_on_t
 
     with pytest.raises(ValueError, match=message):
         _ = await call(reader)
+
+    assert sent == []
+
+
+async def test_firewall_read_refuses_a_sort_given_as_one_key(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    sent: list[JsonObject] = []
+    reader = await _reader(mock_vco_client, sent)
+
+    with pytest.raises(FilterError, match=r"sort takes a list of keys"):
+        _ = await reader.get_enterprise_firewall_metrics(
+            INTERVAL,
+            URL_CATEGORY,
+            sort=S.threats_count.desc(),  # pyright: ignore[reportArgumentType]
+        )
 
     assert sent == []
 

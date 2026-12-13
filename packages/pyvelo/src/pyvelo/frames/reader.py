@@ -779,8 +779,9 @@ class FrameReader:
         """An edge's firewall statistics of *type*, grouped by *view_by*.
 
         *view_by* is a value of the VCO method that *type* picks. URL category takes
-        *filters* and ranks by *sort* (``S.<rank>.desc()``, threats count unless
-        told), and its frame reports both; the other types take *sort* as the VCO
+        *filters* and ranks by *sort* (``[S.<rank>.desc()]``, threats count unless
+        told), and its frame reports both; the VCO keeps its top rows after
+        filtering, 5 unless *limit* is given. The other types take *sort* as the VCO
         metric name and no *filters*.
         """
         refuse_unsent(type_, filters=filters)
@@ -815,7 +816,7 @@ class FrameReader:
             limit=limit,
         )
         return await self._ranked_firewall(
-            ranked, interval, source, filters, ranked_sort(type_, sort)
+            ranked, interval, source, filters, ranked_sort(type_, sort, ranked)
         )
 
     async def _ranked_firewall(
@@ -877,8 +878,9 @@ class FrameReader:
 
         *view_by* groups the rows, with the VCO method's own default when it is None.
         IDPS and URL category take *filters* (an edge is ``F.edge_id``) and rank by
-        *sort* (``S.<rank>.desc()``, threats count unless told), and their frames
-        report both; the other types take *sort* as the VCO metric name, and
+        *sort* (``[S.<rank>.desc()]``, threats count unless told), and their frames
+        report both; the VCO keeps its top rows after filtering, 5 on URL category
+        unless *limit* is given. The other types take *sort* as the VCO metric name, and
         *edge_logical_ids* limits their rows to those edges. *with_* adds a column
         per value (``edgeLogicalId`` gives ``edge_logical_id``).
         """
@@ -909,7 +911,6 @@ class FrameReader:
                 with_=with_,
             ),
         )
-        rank = ranked_sort(type_, sort)
         ranked = enterprise_ranked(
             type_,
             interval,
@@ -918,6 +919,7 @@ class FrameReader:
             limit=limit,
             with_=with_,
         )
+        rank = ranked_sort(type_, sort, ranked)
         return await self._ranked_firewall(ranked, interval, source, filters, rank)
 
     # -----------------------------------------------------------------------

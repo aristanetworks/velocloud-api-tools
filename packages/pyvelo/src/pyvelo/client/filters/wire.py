@@ -349,8 +349,9 @@ def _merged(node: Any_) -> Condition:
         c.field != field or c.op not in _ANY_OPS for c in conditions
     ):
         raise FilterError(
-            "the VCO ANDs every condition of a flow filter, so an any group would be "
-            "read as all: only one field's == and in tests can be combined with any"
+            "the VCO ANDs every condition of this read's filter, so an any group "
+            "would be read as all: only one field's == and in tests can be "
+            "combined with any"
         )
     values = list(dict.fromkeys(v for c in conditions for v in _scalars(c)))
     if len(values) == 1:

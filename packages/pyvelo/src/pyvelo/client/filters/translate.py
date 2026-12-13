@@ -464,6 +464,14 @@ def _refuse_ranked_sort(spec: FilterSpec[Any]) -> None:
     )
 
 
+def _refuse_bare_sort_key(sort: object) -> None:
+    if isinstance(sort, SortKey):
+        raise FilterError(
+            "sort takes a list of keys, even for one: give "
+            f"[S.{sort.field}.{sort.dir}()], not S.{sort.field}.{sort.dir}()"
+        )
+
+
 def _keys(n: int) -> str:
     return f"{n} key" if n == 1 else f"{n} keys"
 
@@ -485,6 +493,7 @@ def split[W](
     When *filter* or *sort* names a ``local_text_when`` field, text conditions go to
     pyvelo, an ``Any_`` holding one whole.
     """
+    _refuse_bare_sort_key(sort)
     sort = sort or list(spec.default_sort)
     children = _with_defaults(filter, spec)
     for child in children:
@@ -780,6 +789,13 @@ def sort_split(sort: Sort | None, spec: FilterSpec[Any]) -> SortSplit:
     A first key naming one of the spec's ``ranks``, descending, is the VCO's rank and
     takes its only slot.
     """
+    if (
+        spec.ranked
+        and spec.ranks
+        and sort
+        and (len(sort) > 1 or sort[0].field not in spec.ranks or sort[0].dir != "desc")
+    ):
+        _refuse_ranked_sort(spec)
     if sort and sort[0].field in spec.ranks and sort[0].dir == "desc":
         local = tuple(sort[1:])
         client_key = (

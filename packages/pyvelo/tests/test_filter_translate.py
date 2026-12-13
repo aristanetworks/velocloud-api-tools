@@ -1046,3 +1046,8 @@ def test_an_operator_outside_server_ops_is_refused_on_untested_items() -> None:
 def test_an_operator_outside_server_ops_is_refused_on_a_ranked_read() -> None:
     with pytest.raises(FilterError, match="ranked"):
         _ = split(F.name == "abc", _named_spec(ranked=True), None)
+
+
+def test_a_sort_given_as_one_key_is_refused_with_its_list_form() -> None:
+    with pytest.raises(FilterError, match=r"sort takes a list of keys.*\[S\.score"):
+        _ = split(None, _spec(), None, sort=S.score.desc())  # pyright: ignore[reportArgumentType]
