@@ -945,6 +945,13 @@ _MEASURE_FIELDS: Final[tuple[FilterField, ...]] = (
     FilterField("seconds_unknown", Number, server("secondsUnknown"), ops=_NUMBER_OPS),
     FilterField("total_flaps", Number, server("totalFlaps"), ops=_NUMBER_OPS),
 )
+# The overview and degradation summary list the measure fields in _filterSpec
+# but ignore them.
+_SUMMARY_FIELDS: Final[tuple[FilterField, ...]] = (
+    *_IDENTITY_FIELDS,
+    _TRAFFIC_FIELD,
+    *_ID_FIELDS,
+)
 _DETAIL_SORTS: Final[dict[str, Literal["server", "client"]]] = {
     "link_name": "server",
     "edge_name": "server",
@@ -989,12 +996,7 @@ class GetLinkInsightsOverview(LinkInsightsRequest):
     interval: LinkInsightsInterval
 
     filterable: ClassVar[FilterSpec[ApiFilterTree]] = FilterSpec(
-        (
-            *_IDENTITY_FIELDS,
-            _TRAFFIC_FIELD,
-            *_ID_FIELDS,
-            *_MEASURE_FIELDS,
-        ),
+        _SUMMARY_FIELDS,
         LINK_INSIGHTS_WIRE,
         ranked=True,
     )
@@ -1084,12 +1086,7 @@ class GetLinkDegradationSummary(LinkInsightsRequest):
     ] = MISSING
 
     filterable: ClassVar[FilterSpec[ApiFilterTree]] = FilterSpec(
-        (
-            *_IDENTITY_FIELDS,
-            _TRAFFIC_FIELD,
-            *_ID_FIELDS,
-            *_MEASURE_FIELDS,
-        ),
+        _SUMMARY_FIELDS,
         LINK_INSIGHTS_WIRE,
         ranked=True,
     )

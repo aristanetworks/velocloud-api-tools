@@ -30,7 +30,7 @@ from ._replay import Replay, missing_paths, recording, recording_names
 from ._type_support import JsonObject, MockVcoClientFactory, parse_json_object
 
 _INTERVAL = {"start": "2026-08-01T00:00:00Z", "end": "2026-08-02T00:00:00Z"}
-_UPTIME_FILTER = {"field": "uptimePct", "operator": "greaterThan", "value": 90}
+_ISP_FILTER = {"field": "isp", "operator": "is", "value": "A"}
 
 
 def _result_model(name: str) -> type[BaseModel]:
@@ -87,7 +87,7 @@ def test_details_page_size() -> None:
     assert GetLinkDegradationDetails.page_size_for(5000) == 2048
 
 
-async def test_overview_and_summary_send_metric_filters(
+async def test_overview_and_summary_send_filters(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
     sent: list[JsonObject] = []
@@ -100,16 +100,16 @@ async def test_overview_and_summary_send_metric_filters(
 
     _ = await client.get_link_insights_overview(
         GetLinkInsightsOverview.model_validate({"interval": _INTERVAL}),
-        filters=F.uptime_pct > 90,
+        filters=F.isp == "A",
     )
     _ = await client.get_link_degradation_summary(
         GetLinkDegradationSummary.model_validate(
             {"interval": _INTERVAL, "viewBy": "link"}
         ),
-        filters=F.uptime_pct > 90,
+        filters=F.isp == "A",
     )
 
-    assert [p["filters"] for p in sent] == [_UPTIME_FILTER, _UPTIME_FILTER]
+    assert [p["filters"] for p in sent] == [_ISP_FILTER, _ISP_FILTER]
 
 
 def test_flap_item_is_other() -> None:
