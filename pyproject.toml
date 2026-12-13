@@ -124,7 +124,6 @@ pythonpath = ["packages/pyvelo/tests/support"]
 markers = [
     "integration: live tests against a real Orchestrator (VCO_HOST and VCO_TOKEN); deselected by default",
     "slow: wall-clock timing checks, flaky on a loaded machine; run with -m slow",
-    "live_write: live tests that write to the Orchestrator (PYVELO_IT_WRITE_HOST and PYVELO_IT_WRITE_ENTERPRISE_ID as well)",
 ]
 
 [tool.basedpyright]

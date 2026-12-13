@@ -37,41 +37,30 @@ pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")
 
 async def test_read(worker_id):
     Path("read").write_text(worker_id)
-
-
-@pytest.mark.live_write
-async def test_write(worker_id):
-    Path("write").write_text(worker_id)
 """
 
 
 @pytest.mark.parametrize(
     ("args", "selected", "runner"),
     [
-        (("-m", "integration"), ("read", "write"), "master"),
-        ((".", "-m", "integration"), ("read", "write"), "master"),
-        (("-m", "integration", "-n", "2"), ("read", "write"), "master"),
-        (("-m", "integration", "-n", "auto"), ("read", "write"), "master"),
-        (("-m", "integration", "-n", "logical"), ("read", "write"), "master"),
-        (
-            ("-m", "integration or not live_write"),
-            ("unit", "slow", "read", "write"),
-            "master",
-        ),
-        (("-m", "integration and not live_write"), ("read",), "master"),
-        (("-m", "live_write"), ("write",), "master"),
+        (("-m", "integration"), ("read",), "master"),
+        ((".", "-m", "integration"), ("read",), "master"),
+        (("-m", "integration", "-n", "2"), ("read",), "master"),
+        (("-m", "integration", "-n", "auto"), ("read",), "master"),
+        (("-m", "integration", "-n", "logical"), ("read",), "master"),
+        (("-m", "integration or not asyncio"), ("unit", "slow", "read"), "master"),
         (
             ("packages/pyvelo/tests/integration/test_probe.py", "-m", ""),
-            ("read", "write"),
+            ("read",),
             "master",
         ),
-        (("-m", "asyncio"), ("read", "write"), "master"),
+        (("-m", "asyncio"), ("read",), "master"),
         (
             (
                 "-m",
                 'asyncio(loop_scope="session") and not asyncio(loop_scope="function")',
             ),
-            ("read", "write"),
+            ("read",),
             "master",
         ),
         ((), ("unit",), "worker"),
@@ -85,8 +74,6 @@ async def test_write(worker_id):
         "auto-workers",
         "logical-workers",
         "mixed",
-        "read-only",
-        "write-only",
         "live-path",
         "asyncio-selection",
         "asyncio-keyword-selection",
@@ -136,7 +123,7 @@ def test_live_worker_selection(
     assert result.returncode == 0, result.stdout + result.stderr
     actual = {
         name: (tmp_path / name).read_text()
-        for name in ("unit", "slow", "read", "write")
+        for name in ("unit", "slow", "read")
         if (tmp_path / name).exists()
     }
     assert set(actual) == set(selected)
