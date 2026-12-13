@@ -4,7 +4,7 @@ Terms used by every frame:
 
 - entity: what one row describes, apart from time (an edge, a link, a path).
 - keys: an entity's integer ID column and its parents' (a link: enterprise_id,
-  edge_id, link_id).
+  edge_id, link_id); an event's is its logical ID (event_logical_id).
 - grain: the columns that together are unique per row: the entity's keys, any
   dimension, and ``ts`` in a series.
 - kind: series (a row per entity and time bucket, ``ts`` the bucket start),
