@@ -84,6 +84,14 @@ from pyvelo.client.filters.spec import Field as FilterField
 from pyvelo.client.filters.spec import FilterSpec
 from pyvelo.client.filters.wire import FLAT_OPS, FlatWire, SortItem
 from pyvelo.client.models.configuration.common import AddressType
+from pyvelo.client.schemas.firewall_filter_spec import (
+    ENTERPRISE_URL_CATEGORY_FIELDS,
+    FIREWALL_DEFAULT_RANK,
+    IDPS_FIELDS,
+    IDPS_RANKS,
+    URL_CATEGORY_FIELDS,
+    URL_CATEGORY_RANKS,
+)
 from pyvelo.client.schemas.flow_filter_spec import (
     APP_CATEGORY_ID,
     APP_ID,
@@ -224,6 +232,35 @@ EDGE_FLOW_WIRE: Final = FlatWire(
 ENTERPRISE_FLOW_WIRE: Final = FlatWire(
     FLAT_OPS, _enterprise_leaf, list[EnterpriseFlowFilter], values="each"
 )
+
+
+class FirewallFilter(VcoModel):
+    """One condition of a firewall IDPS or URL category read, one value each."""
+
+    field: str
+    op: FilterFieldOperator
+    value: FlowValue
+
+
+def _firewall_leaf(field: str, op: str, value: Scalar | list[Scalar]) -> FirewallFilter:
+    return FirewallFilter.model_validate({"field": field, "op": op, "value": value})
+
+
+FIREWALL_WIRE: Final = FlatWire(
+    FLAT_OPS, _firewall_leaf, list[FirewallFilter], values="each"
+)
+
+
+def _firewall(
+    fields: tuple[FilterField, ...], ranks: dict[str, str]
+) -> FilterSpec[list[FirewallFilter]]:
+    return FilterSpec(
+        fields,
+        FIREWALL_WIRE,
+        ranked=True,
+        ranks=ranks,
+        default_sort=FIREWALL_DEFAULT_RANK,
+    )
 
 
 def _ranked(fields: tuple[FilterField, ...]) -> FilterSpec[list[EdgeFlowFilter]]:
@@ -1633,7 +1670,10 @@ class FirewallMaliciousIpMetricsItem(VcoModel):
 # ---------------------------------------------------------------------------
 
 
-class GetEdgeFirewallUrlCategoryMetrics(VcoModel):
+class GetEdgeFirewallUrlCategoryMetrics(FilterableRequest):
+    filterable: ClassVar[FilterSpec[list[FirewallFilter]]] = _firewall(
+        URL_CATEGORY_FIELDS, URL_CATEGORY_RANKS
+    )
     enterprise_id: int | MISSING = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
@@ -1643,7 +1683,7 @@ class GetEdgeFirewallUrlCategoryMetrics(VcoModel):
     limit: int | MISSING = MISSING
     sort: FirewallUrlCategoryMetric | MISSING = MISSING
     metrics: list[FirewallUrlCategoryMetric] | MISSING = MISSING
-    filters: list[dict[str, Any]] | MISSING = MISSING
+    filters: list[FirewallFilter] | MISSING = MISSING
     other: bool | MISSING = MISSING
 
 
@@ -1696,7 +1736,10 @@ class FirewallUrlReputationMetricsItem(VcoModel):
 # ---------------------------------------------------------------------------
 
 
-class GetEnterpriseFirewallIdpsMetrics(VcoModel):
+class GetEnterpriseFirewallIdpsMetrics(FilterableRequest):
+    filterable: ClassVar[FilterSpec[list[FirewallFilter]]] = _firewall(
+        IDPS_FIELDS, IDPS_RANKS
+    )
     enterprise_id: int | MISSING = MISSING
     view_by: EnterpriseFirewallIdpsViewBy
     interval: ApiInterval
@@ -1708,7 +1751,7 @@ class GetEnterpriseFirewallIdpsMetrics(VcoModel):
         MISSING
     )
     edge_logical_ids: list[str] | MISSING = MISSING
-    filters: list[dict[str, Any]] | MISSING = MISSING
+    filters: list[FirewallFilter] | MISSING = MISSING
 
 
 # ---------------------------------------------------------------------------
@@ -1778,7 +1821,10 @@ class GetEnterpriseFirewallMaliciousIpMetrics(VcoModel):
 # ---------------------------------------------------------------------------
 
 
-class GetEnterpriseFirewallUrlCategoryMetrics(VcoModel):
+class GetEnterpriseFirewallUrlCategoryMetrics(FilterableRequest):
+    filterable: ClassVar[FilterSpec[list[FirewallFilter]]] = _firewall(
+        ENTERPRISE_URL_CATEGORY_FIELDS, URL_CATEGORY_RANKS
+    )
     enterprise_id: int | MISSING = MISSING
     view_by: EnterpriseFirewallUrlCategoryViewBy
     interval: ApiInterval
@@ -1790,7 +1836,7 @@ class GetEnterpriseFirewallUrlCategoryMetrics(VcoModel):
         MISSING
     )
     edge_logical_ids: list[str] | MISSING = MISSING
-    filters: list[dict[str, Any]] | MISSING = MISSING
+    filters: list[FirewallFilter] | MISSING = MISSING
 
 
 # ---------------------------------------------------------------------------

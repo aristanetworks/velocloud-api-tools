@@ -22,13 +22,10 @@ from pyvelo.client.filters.spec import (
     param,
     server,
 )
+from pyvelo.client.filters.wire import FLAT_ORDERED_OPS, FLAT_TEXT_OPS
 from pyvelo.client.schemas.filter_ids import EDGE_LOGICAL_ID
 from pyvelo.core.filters import EQUALITY_OPS, Op, S, SortKey
 
-_ORDERED: Final[frozenset[Op]] = EQUALITY_OPS | frozenset[Op]({">=", "<=", "between"})
-_TEXT: Final[frozenset[Op]] = EQUALITY_OPS | frozenset[Op](
-    {"contains", "not_contains", "starts_with", "not_starts_with"}
-)
 _POSITIVE_TEXT: Final[frozenset[Op]] = frozenset(
     {"==", "in", "contains", "starts_with"}
 )
@@ -49,18 +46,18 @@ APP_CATEGORY_ID: Final = Field(
 )
 SEGMENT_ID: Final = Field("segment_id", Integer, server("segmentId"), ops=EQUALITY_OPS)
 LINK_ID: Final = Field("link_id", Integer, server("linkId"), ops=EQUALITY_OPS)
-DEST_IP: Final = Field("dest_ip", Text, server("destIp"), ops=_TEXT)
-DEST_FQDN: Final = Field("dest_fqdn", Text, server("destFQDN"), ops=_TEXT)
-DEST_DOMAIN: Final = Field("dest_domain", Text, server("destDomain"), ops=_TEXT)
+DEST_IP: Final = Field("dest_ip", Text, server("destIp"), ops=FLAT_TEXT_OPS)
+DEST_FQDN: Final = Field("dest_fqdn", Text, server("destFQDN"), ops=FLAT_TEXT_OPS)
+DEST_DOMAIN: Final = Field("dest_domain", Text, server("destDomain"), ops=FLAT_TEXT_OPS)
 
 _SHARED: Final[tuple[Field, ...]] = (
     APP_ID,
     APP_CATEGORY_ID,
     SEGMENT_ID,
-    Field("dest_port", Integer, server("destPort"), ops=_ORDERED),
+    Field("dest_port", Integer, server("destPort"), ops=FLAT_ORDERED_OPS),
     Field("transport", Integer, server("transport"), ops=EQUALITY_OPS),
     LINK_ID,
-    Field("source_ip", Text, server("sourceIp"), ops=_TEXT),
+    Field("source_ip", Text, server("sourceIp"), ops=FLAT_TEXT_OPS),
     DEST_IP,
     DEST_FQDN,
     DEST_DOMAIN,
@@ -110,14 +107,14 @@ def _shown(name: str, vco_name: str, *, sort_name: str | None = None) -> Field:
         name,
         Text,
         server(vco_name),
-        ops=_TEXT,
+        ops=FLAT_TEXT_OPS,
         sort="server" if sort_name else "client",
         sort_name=sort_name,
     )
 
 
 def _counter(name: str, vco_name: str) -> Field:
-    return Field(name, Integer, server(vco_name), ops=_ORDERED, sort="client")
+    return Field(name, Integer, server(vco_name), ops=FLAT_ORDERED_OPS, sort="client")
 
 
 VISIBILITY_FIELDS: Final[tuple[Field, ...]] = (
@@ -125,7 +122,7 @@ VISIBILITY_FIELDS: Final[tuple[Field, ...]] = (
         "app_id",
         Integer,
         server("application"),
-        ops=_ORDERED,
+        ops=FLAT_ORDERED_OPS,
         sort="server",
         item="application",
     ),
@@ -137,8 +134,12 @@ VISIBILITY_FIELDS: Final[tuple[Field, ...]] = (
         sort="server",
         item="category",
     ),
-    Field("segment_id", Integer, server("segmentId"), ops=_ORDERED, sort="server"),
-    Field("dest_port", Integer, server("destPort"), ops=_ORDERED, sort="server"),
+    Field(
+        "segment_id", Integer, server("segmentId"), ops=FLAT_ORDERED_OPS, sort="server"
+    ),
+    Field(
+        "dest_port", Integer, server("destPort"), ops=FLAT_ORDERED_OPS, sort="server"
+    ),
     Field("transport", Integer, server("transport"), ops=EQUALITY_OPS, sort="client"),
     Field("link_id", Integer, server("linkId"), ops=EQUALITY_OPS, sort="client"),
     _shown("source_ip", "sourceIp", sort_name="sourceIp"),
@@ -147,14 +148,19 @@ VISIBILITY_FIELDS: Final[tuple[Field, ...]] = (
     _shown("dest_domain", "destDomain", sort_name="destDomain"),
     _shown("host_name", "hostName"),
     Field(
-        "isp", Text, server("isp"), ops=_TEXT, server_ops=EQUALITY_OPS, sort="client"
+        "isp",
+        Text,
+        server("isp"),
+        ops=FLAT_TEXT_OPS,
+        server_ops=EQUALITY_OPS,
+        sort="client",
     ),
     *(
         Field(
             name,
             Text,
             server(vco_name),
-            ops=_TEXT,
+            ops=FLAT_TEXT_OPS,
             server_ops=EQUALITY_OPS,
             equality_ignores_case=True,
             sort="client",
@@ -164,14 +170,24 @@ VISIBILITY_FIELDS: Final[tuple[Field, ...]] = (
             ("firewall_rule_name", "firewallRuleName"),
         )
     ),
-    Field("next_hop", Text, client("next_hop"), ops=_TEXT, sort="client"),
-    Field("route", Text, client("route"), ops=_TEXT, sort="client"),
+    Field("next_hop", Text, client("next_hop"), ops=FLAT_TEXT_OPS, sort="client"),
+    Field("route", Text, client("route"), ops=FLAT_TEXT_OPS, sort="client"),
     _counter("bytes_rx", "bytesRx"),
     _counter("bytes_tx", "bytesTx"),
     _counter("packets_rx", "packetsRx"),
     _counter("packets_tx", "packetsTx"),
-    Field("total_bytes", Integer, client("total_bytes"), ops=_ORDERED, sort="client"),
     Field(
-        "total_packets", Integer, client("total_packets"), ops=_ORDERED, sort="client"
+        "total_bytes",
+        Integer,
+        client("total_bytes"),
+        ops=FLAT_ORDERED_OPS,
+        sort="client",
+    ),
+    Field(
+        "total_packets",
+        Integer,
+        client("total_packets"),
+        ops=FLAT_ORDERED_OPS,
+        sort="client",
     ),
 )

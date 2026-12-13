@@ -40,6 +40,7 @@ from pyvelo.core.base import (
     TreeOperator,
 )
 from pyvelo.core.filters import (
+    EQUALITY_OPS,
     NULL_OPS,
     PATTERN_OPS,
     All,
@@ -476,3 +477,9 @@ FLAT_OPS: Final[Mapping[Op, str]] = {
     ">=": "greaterOrEquals",
     "<=": "lesserOrEquals",
 }
+FLAT_ORDERED_OPS: Final[frozenset[Op]] = EQUALITY_OPS | frozenset[Op](
+    {">=", "<=", "between"}
+)
+FLAT_TEXT_OPS: Final[frozenset[Op]] = EQUALITY_OPS | frozenset[Op](
+    {"contains", "not_contains", "starts_with", "not_starts_with"}
+)

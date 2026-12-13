@@ -89,13 +89,13 @@ async def get_edge_firewall_metrics(  # noqa: PLR0913 (existing: split it when i
             return items_to_frame(result, _MAL_IP_FIELDS)
 
         case FirewallType.URL_CATEGORY:
+            _refuse_raw(type_.value, filters=None, sort=sort)
             request = GetEdgeFirewallUrlCategoryMetrics(
                 edge_id=edge_id,
                 interval=interval,
                 enterprise_id=eid,
                 view_by=FirewallUrlCategoryViewBy(view_by),
                 limit=limit_val,
-                sort=FirewallUrlCategoryMetric(sort) if sort else MISSING,
                 metrics=list(FirewallUrlCategoryMetric),
             )
             result = await client.get_edge_firewall_url_category_metrics(request)
@@ -156,10 +156,10 @@ async def get_enterprise_firewall_metrics(  # noqa: PLR0913 (existing: split it 
     limit_val = limit if limit is not None else MISSING
     eid = enterprise_id if enterprise_id is not None else MISSING
     logical_ids = edge_logical_ids or MISSING
-    filters_val = filters or MISSING
 
     match type_:
         case EnterpriseFirewallType.IDPS:
+            _refuse_raw(type_.value, filters=filters, sort=sort)
             request = GetEnterpriseFirewallIdpsMetrics(
                 interval=interval,
                 enterprise_id=eid,
@@ -169,11 +169,9 @@ async def get_enterprise_firewall_metrics(  # noqa: PLR0913 (existing: split it 
                     else EnterpriseFirewallIdpsViewBy.SIGNATURE_NAME
                 ),
                 limit=limit_val,
-                sort=EnterpriseFirewallIdpsMetric(sort) if sort else MISSING,
                 metrics=list(EnterpriseFirewallIdpsMetric),
                 with_=_idps_with(with_),
                 edge_logical_ids=logical_ids,
-                filters=filters_val,
             )
             result = await client.get_enterprise_firewall_idps_metrics(request)
             return items_to_frame(result, _with_columns(_IDPS_FIELDS, with_))
@@ -222,6 +220,7 @@ async def get_enterprise_firewall_metrics(  # noqa: PLR0913 (existing: split it 
             return items_to_frame(result, _with_columns(_MAL_IP_FIELDS, with_))
 
         case EnterpriseFirewallType.URL_CATEGORY:
+            _refuse_raw(type_.value, filters=filters, sort=sort)
             request = GetEnterpriseFirewallUrlCategoryMetrics(
                 interval=interval,
                 enterprise_id=eid,
@@ -231,11 +230,9 @@ async def get_enterprise_firewall_metrics(  # noqa: PLR0913 (existing: split it 
                     else EnterpriseFirewallUrlCategoryViewBy.URL_CATEGORY
                 ),
                 limit=limit_val,
-                sort=FirewallUrlCategoryMetric(sort) if sort else MISSING,
                 metrics=list(FirewallUrlCategoryMetric),
                 with_=_metrics_with(with_),
                 edge_logical_ids=logical_ids,
-                filters=filters_val,
             )
             result = await client.get_enterprise_firewall_url_category_metrics(request)
             return items_to_frame(result, _with_columns(_URL_CAT_FIELDS, with_))
@@ -294,6 +291,14 @@ def _refuse_unsent(type_: EnterpriseFirewallType, **given: object) -> None:
                 f"{argument} is not sent for type {type_.value}: "
                 f"the VCO method for it takes no {argument}; leave it out"
             )
+
+
+def _refuse_raw(type_value: str, *, filters: object, sort: object) -> None:
+    if filters or sort:
+        raise ValueError(
+            f"filters and sort are not sent for type {type_value} yet: the VCO "
+            f"method takes only checked filter and sort expressions; leave them out"
+        )
 
 
 def _idps_with(with_: list[str] | None) -> list[EnterpriseFirewallIdpsWith] | Any:

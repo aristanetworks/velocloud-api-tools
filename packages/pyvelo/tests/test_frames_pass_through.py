@@ -24,7 +24,7 @@ from pyvelo.client.schemas.metrics import (
 )
 from pyvelo.client.schemas.monitoring import NniIdentifier
 from pyvelo.core import ApiInterval
-from pyvelo.frames.enums import EnterpriseFirewallType
+from pyvelo.frames.enums import EnterpriseFirewallType, FirewallType
 from pyvelo.frames.reader import FrameReader
 
 if TYPE_CHECKING:
@@ -66,10 +66,12 @@ VALUES: dict[str, Any] = {
     "filters": FILTERS,
     "with_": WITH,
 }
+TYPED = {EnterpriseFirewallType.IDPS, EnterpriseFirewallType.URL_CATEGORY}
 FIREWALL_CASES = [
     (type_, argument, type_ in accepted)
     for argument, accepted in ACCEPTED.items()
     for type_ in EnterpriseFirewallType
+    if not (argument == "filters" and type_ in TYPED)
 ]
 
 
@@ -290,6 +292,36 @@ async def test_firewall_empty_lists_are_not_given(
     assert getattr(sent, "filters", MISSING) is MISSING
     plain = await stub.reader.get_enterprise_firewall_metrics(interval, type_)
     assert frame.columns == plain.columns
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("type_", sorted(TYPED))
+@pytest.mark.parametrize(
+    "given", [{"filters": FILTERS}, {"sort": "threatsCount"}], ids=["filters", "sort"]
+)
+async def test_firewall_typed_reads_refuse_raw_filters_and_sort(
+    interval: ApiInterval, type_: EnterpriseFirewallType, given: dict[str, Any]
+) -> None:
+    stub = Stub()
+
+    with pytest.raises(
+        ValueError, match=f"^filters and sort are not sent for type {type_.value} yet"
+    ):
+        _ = await stub.reader.get_enterprise_firewall_metrics(interval, type_, **given)
+
+    assert stub.requests == []
+
+
+@pytest.mark.anyio
+async def test_edge_url_category_refuses_a_raw_sort(interval: ApiInterval) -> None:
+    stub = Stub()
+
+    with pytest.raises(ValueError, match=r"^filters and sort are not sent for type "):
+        _ = await stub.reader.get_edge_firewall_metrics(
+            1, interval, FirewallType.URL_CATEGORY, "urlCategory", sort="threatsCount"
+        )
+
+    assert stub.requests == []
 
 
 @pytest.mark.anyio
