@@ -12,7 +12,7 @@
 
 | Package | What it does |
 |---|---|
-| [**`pyvelo`**](packages/pyvelo/) | Async JSON-RPC client with Pydantic models for every request, response, and configuration module. It handles pagination, rate limiting, and retries. Monitoring data, events and inventory come back as Polars frames (`pyvelo.frames`). |
+| [**`pyvelo`**](packages/pyvelo/) | Async JSON-RPC client with Pydantic models for every request and response; configuration module data comes back as raw JSON. It handles pagination, rate limiting, and retries. Monitoring data, events and inventory come back as Polars frames (`pyvelo.frames`). |
 | [**`pyvelo-examples`**](packages/pyvelo-examples/) | Read-only scripts for ARP and interface diagnostics, and analytics; each runs on its own with `uv run`. |
 
 ## Install
