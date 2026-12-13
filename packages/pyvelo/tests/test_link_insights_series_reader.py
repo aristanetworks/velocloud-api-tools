@@ -340,8 +340,7 @@ async def test_degradation_series_refuses_a_measure_filter_before_any_call(
 ) -> None:
     vco = _Vco(_items(DegradationViewBy.EDGE, None))
     reader = await _reader(mock_vco_client, vco)
-    with pytest.raises(ValueError, match=r"^filters: \w+ is a measure;.*"
-                       r"get_link_degradation_summary"):  # fmt: skip
+    with pytest.raises(ValueError, match=r"^no filter field '\w+'"):
         _ = await reader.get_link_degradation_series(
             _days(3), DegradationViewBy.EDGE, bucket=DAY, filters=filters
         )

@@ -884,10 +884,6 @@ _ID_FIELDS: Final[tuple[FilterField, ...]] = (
         "link_id", LINK_INTERNAL_ID, server("linkLogicalId"), item="link_logical_id"
     ),
 )
-LINK_INSIGHTS_DIMENSIONS: Final = frozenset(
-    f.name for f in (*_IDENTITY_FIELDS, *_ID_FIELDS, _TRAFFIC_FIELD)
-)
-"""The filter fields naming an item or its traffic, not measuring it."""
 _MEASURE_FIELDS: Final[tuple[FilterField, ...]] = (
     FilterField(
         "degradation_min_before_fair",
@@ -956,8 +952,6 @@ _SUMMARY_FIELDS: Final[tuple[FilterField, ...]] = (
     _TRAFFIC_FIELD,
     *_ID_FIELDS,
 )
-LINK_INSIGHTS_MEASURES: Final = frozenset(f.name for f in _MEASURE_FIELDS)
-"""The filter fields measuring an item."""
 _DETAIL_SORTS: Final[dict[str, Literal["server", "client"]]] = {
     "link_name": "server",
     "edge_name": "server",

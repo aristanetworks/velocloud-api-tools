@@ -54,8 +54,6 @@ from pyvelo.client.schemas.metrics import (
     LinkPair,
 )
 from pyvelo.client.schemas.monitoring import (
-    LINK_INSIGHTS_DIMENSIONS,
-    LINK_INSIGHTS_MEASURES,
     GetEnterpriseNniMetrics,
     GetEnterpriseNniSeries,
     GetLinkDegradationDetails,
@@ -199,27 +197,10 @@ def _stages(with_: list[DegradationWith] | None) -> list[Stage]:
     return [stage for stage in STAGES if stage in chosen]
 
 
-def _check_series_request(
-    limit: int, filters: Filter | None, spec: FilterSpec[ApiFilterTree], summary: str
-) -> None:
+def _check_series_limit(limit: int) -> None:
     if not 1 <= limit <= MAX_LIMIT:
         msg = f"limit: {limit} is not 1 to {MAX_LIMIT}; give a limit in range"
         raise ValueError(msg)
-    for condition in () if filters is None else iter_conditions(filters):
-        name = spec.field(condition.field).name
-        if name in LINK_INSIGHTS_MEASURES:
-            msg = (
-                f"filters: {name} is a measure; applied to each bucket it would"
-                f" turn small values into zeros. Filter {summary} over the interval"
-                " and pass its keys as an `in` filter instead."
-            )
-            raise ValueError(msg)
-        if name not in LINK_INSIGHTS_DIMENSIONS:
-            msg = (
-                f"filters: a series takes no filter on {name}; filter on the"
-                " items or their traffic type instead."
-            )
-            raise ValueError(msg)
 
 
 def _takes_ids[W](filters: Filter | None, spec: FilterSpec[W]) -> bool:
@@ -1523,12 +1504,7 @@ class FrameReader:
         type, never a measure. Any failed call fails the whole read.
         """
         view_by = DegradationViewBy(view_by)
-        _check_series_request(
-            limit,
-            filters,
-            GetLinkDegradationSummary.filterable,
-            "get_link_degradation_summary",
-        )
+        _check_series_limit(limit)
         grid = bucket_grid(interval, bucket, tz)
         source = Source(
             method="get_link_degradation_series",
@@ -1587,9 +1563,7 @@ class FrameReader:
         failed call fails the whole read.
         """
         view_by = DegradationViewBy(view_by)
-        _check_series_request(
-            limit, filters, GetLinkFlapSummary.filterable, "get_link_flap_summary"
-        )
+        _check_series_limit(limit)
         grid = bucket_grid(interval, bucket, tz)
         source = Source(
             method="get_link_flap_series",
