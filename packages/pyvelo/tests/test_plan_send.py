@@ -51,9 +51,9 @@ from pyvelo.client.schemas.configuration import (
 from pyvelo.client.schemas.edge import DeleteEdge, GetEdgeConfigurationStack
 from pyvelo.config import ConfigPipeline
 from pyvelo.core import ConfigContext
+from pyvelo.core.json import Json
 from pyvelo.engine.contracts import CallStep, ModuleStep, placeholder
 from pyvelo.engine.findings import Finding
-from pyvelo.engine.json import Json
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.schedule import Plan
 from pyvelo.engine.secrets import HeldSecrets, SecretProvider, as_provider, reference

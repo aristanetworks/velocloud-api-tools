@@ -14,12 +14,12 @@ from pyvelo.client.plan_send import (
     SaveResult,
     send_plan,
 )
+from pyvelo.core.json import ABSENT, Json, Value, is_dict, is_list
 from pyvelo.engine.configuration import Unit, plan_configuration
 from pyvelo.engine.contracts import ModuleStep
 from pyvelo.engine.export import named
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import refusals
-from pyvelo.engine.json import ABSENT, Json, Value, is_dict, is_list
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import Context
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of

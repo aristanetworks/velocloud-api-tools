@@ -5,12 +5,12 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Final, Literal
 
+from pyvelo.core.json import Absent, Json, copy_json, is_dict, is_list
 from pyvelo.engine.contracts import CreateStep, read_edits
 from pyvelo.engine.diff import Add, Edit, Locator, Remove, Set
 from pyvelo.engine.facts import Answer, answer_of
 from pyvelo.engine.findings import Finding, of_error
 from pyvelo.engine.jobs import EditJob, Pointer, fold
-from pyvelo.engine.json import Absent, Json, copy_json, is_dict, is_list
 from pyvelo.engine.order import Job
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.records import Context, DocumentError

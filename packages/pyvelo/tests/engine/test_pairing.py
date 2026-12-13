@@ -14,9 +14,9 @@ from pyvelo.client.models.configuration import (
     QosData,
 )
 from pyvelo.core import NewItemId, VcoModel
+from pyvelo.core.json import Json, is_dict, is_list, same_json
 from pyvelo.engine import pairing
 from pyvelo.engine.diff import place_at
-from pyvelo.engine.json import Json, is_dict, is_list, same_json
 from pyvelo.engine.pairing import (
     CloseNames,
     ListKeys,

@@ -30,9 +30,9 @@ from pyvelo.core.fields import (
     WireOmit,
 )
 from pyvelo.core.identity import SegmentIdentity
+from pyvelo.core.json import Json
 from pyvelo.engine import annotations as rules
 from pyvelo.engine.checks import profile_ntp_source_auto
-from pyvelo.engine.json import Json
 
 from .common import (
     ON_EDGE,

@@ -5,10 +5,10 @@ import pytest
 from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.client.models.configuration.qos.segment import CosMapping
 from pyvelo.core.identity import ApplicationIdentity, HubIdentity, SegmentIdentity
+from pyvelo.core.json import Json, is_dict
 from pyvelo.engine.document import Context, plan_edits, read_document, target
 from pyvelo.engine.export import named
 from pyvelo.engine.fallbacks import fallback
-from pyvelo.engine.json import Json, is_dict
 from pyvelo.engine.names import NameLookup
 from pyvelo.engine.places import Scope
 from pyvelo.engine.repairs import repair_document, stored_repairs

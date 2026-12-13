@@ -1,3 +1,4 @@
+# pyright: reportImportCycles=false
 """VcoModel base class, field declaration toolkit, and API types.
 
 This package is split into these submodules:

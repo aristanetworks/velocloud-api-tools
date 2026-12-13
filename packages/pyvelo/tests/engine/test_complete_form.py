@@ -9,13 +9,13 @@ from pyvelo.client.models.configuration.device_settings.segment import (
     EdgeDirectSite,
     EdgeDirectSiteData,
 )
+from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.engine.change import three_way
 from pyvelo.engine.diff import diff
 from pyvelo.engine.document import Context, nest, plan_edits, read_document, target
 from pyvelo.engine.export import named
 from pyvelo.engine.fallbacks import Fallback, fallback
 from pyvelo.engine.grammar import parse, unparse
-from pyvelo.engine.json import Json, is_dict, is_list
 from pyvelo.engine.owned import OwnedPlace, configuration_documents
 from pyvelo.engine.paths import FieldStep, Path
 from pyvelo.engine.places import Scope

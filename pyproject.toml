@@ -65,6 +65,12 @@ ignore = [
     "S311",    # seeded random drives the property tests
     "ASYNC240", # a test lists its own tmp directory; nothing else runs on its loop
 ]
+"packages/pyvelo/src/pyvelo/core/json.py" = [
+    "D1",  # moved unchanged from the engine
+]
+"packages/pyvelo/src/pyvelo/wire/**" = [
+    "D101", "D102", "D103", "D105", # wire data readers: the names describe them
+]
 "packages/pyvelo/src/pyvelo/engine/**" = [
     "D1",  # comments policy: a docstring only where the code and types cannot say it
 ]

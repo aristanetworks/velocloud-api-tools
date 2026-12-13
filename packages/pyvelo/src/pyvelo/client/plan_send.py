@@ -77,6 +77,7 @@ from pyvelo.client.schemas.enterprise import (
 from pyvelo.client.schemas.profiles import CreateProfile, GetEnterpriseConfigurations
 from pyvelo.core import ConfigContext, RowsModifiedConfirmation, VcoModel
 from pyvelo.core.enums import NetworkSegmentType
+from pyvelo.core.json import Json, is_dict, is_list, same_json
 from pyvelo.core.layers import Edge, Profile
 from pyvelo.engine.check import Checked, ReferenceLoss, check, redo
 from pyvelo.engine.configuration import Unit
@@ -93,7 +94,6 @@ from pyvelo.engine.derive import WriteRefKey, write_ref_keys
 from pyvelo.engine.diff import Add, Edit, Locator, Set, apply, diff
 from pyvelo.engine.emit import SaveStep
 from pyvelo.engine.findings import Finding, refusals
-from pyvelo.engine.json import Json, is_dict, is_list, same_json
 from pyvelo.engine.minted import REFERENT_KEYS, Minted, is_minted
 from pyvelo.engine.new_ids import new_id_tokens, tokened
 from pyvelo.engine.objects import (

@@ -7,9 +7,9 @@ from hypothesis import HealthCheck, event, given, reject, settings
 from hypothesis import strategies as st
 from pyvelo.client.engine_save import secret_run
 from pyvelo.client.plan_send import ConfigurationPlan, SaveResult, send_plan
+from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.engine.contracts import ModuleStep
 from pyvelo.engine.findings import refusals
-from pyvelo.engine.json import Json, is_dict, is_list
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from pyvelo.engine.secrets import (

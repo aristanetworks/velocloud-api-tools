@@ -1,7 +1,7 @@
 import pytest
+from pyvelo.core.json import Json, copy_json
 from pyvelo.engine import roles
 from pyvelo.engine.document import read_document
-from pyvelo.engine.json import Json, copy_json
 from pyvelo.engine.segment_ids import (
     UNBOUND,
     SegmentOf,

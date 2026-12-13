@@ -4,13 +4,13 @@ from typing import Any, Final, cast
 import pytest
 import ui_bases
 from pyvelo.core.identity import NetworkServiceIdentity, SegmentIdentity
+from pyvelo.core.json import Json, copy_json
 from pyvelo.engine.contracts import RowIds, RowPlan, plan_row
 from pyvelo.engine.derive import RowKey
 from pyvelo.engine.diff import Move, diff
 from pyvelo.engine.document import document, plan_edits, read_document
 from pyvelo.engine.export import named
 from pyvelo.engine.facts import Facts, SegmentFact, ServiceFact
-from pyvelo.engine.json import Json, copy_json
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import Context, DocumentError

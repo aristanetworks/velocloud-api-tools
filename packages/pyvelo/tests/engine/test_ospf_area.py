@@ -2,9 +2,9 @@ from typing import Any, NamedTuple, cast
 
 import pytest
 import ui_bases
+from pyvelo.core.json import Json
 from pyvelo.engine.document import Context, plan_edits, read_document, target
 from pyvelo.engine.export import named
-from pyvelo.engine.json import Json
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.records import DocumentError

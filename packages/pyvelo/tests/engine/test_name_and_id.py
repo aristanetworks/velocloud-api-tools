@@ -2,9 +2,9 @@ from typing import Final
 
 import pytest
 from pyvelo.client.models.configuration import FirewallData, QosData
+from pyvelo.core.json import Json
 from pyvelo.engine.diff import diff
 from pyvelo.engine.document import Context, DocumentError, target
-from pyvelo.engine.json import Json
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import schema_of

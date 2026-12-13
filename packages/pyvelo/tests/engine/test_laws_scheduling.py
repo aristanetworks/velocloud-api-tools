@@ -10,7 +10,7 @@ from hub_helpers import Hub, backhaul_entry, backhaul_rule
 from hypothesis import event, given, reject
 from hypothesis import strategies as st
 from positional_module import NONE, SHIFTED, shifted, with_shifted_module
-from pyvelo.client.models.configuration.device_settings.families import FAMILIES
+from pyvelo.core.json import ABSENT, Json, copy_json, is_dict, is_list
 from pyvelo.engine.configuration import judge_save
 from pyvelo.engine.contracts import CallStep, ModuleStep, placeholder
 from pyvelo.engine.diff import Edit, EditError, Set, apply, diff
@@ -18,7 +18,6 @@ from pyvelo.engine.emit import Step, emit
 from pyvelo.engine.facts import EdgeFact, Facts
 from pyvelo.engine.findings import refusals
 from pyvelo.engine.jobs import root_of
-from pyvelo.engine.json import ABSENT, Json, copy_json, is_dict, is_list
 from pyvelo.engine.order import order
 from pyvelo.engine.paths import FieldStep, Path
 from pyvelo.engine.places import Scope
@@ -33,6 +32,7 @@ from pyvelo.engine.roles import (
 from pyvelo.engine.schedule import Plan, SimState, requirements, schedule
 from pyvelo.engine.segments import segment_numbers
 from pyvelo.engine.validate import Member, SetKey, located, provided
+from pyvelo.wire.families import FAMILIES
 from segment_helpers import (
     GLOBAL,
     GUEST,

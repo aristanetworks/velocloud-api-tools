@@ -16,6 +16,16 @@ from pyvelo.client.models.configuration.device_settings.segment import (
 from pyvelo.client.models.configuration.profile_segments import segment_template
 from pyvelo.core.enums import NetworkSegmentType
 from pyvelo.core.identity import SegmentIdentity
+from pyvelo.core.json import (
+    ABSENT,
+    Absent,
+    Json,
+    Value,
+    copy_json,
+    is_dict,
+    is_list,
+    same_json,
+)
 from pyvelo.engine import choices, export, layers, pairing
 from pyvelo.engine.annotations import NewItemId, UsedOnlyWhen
 from pyvelo.engine.diff import Add, Edit, Locator, Remove, Set, apply, diff, place_at
@@ -30,16 +40,6 @@ from pyvelo.engine.document import (
     target,
 )
 from pyvelo.engine.fallbacks import baseline
-from pyvelo.engine.json import (
-    ABSENT,
-    Absent,
-    Json,
-    Value,
-    copy_json,
-    is_dict,
-    is_list,
-    same_json,
-)
 from pyvelo.engine.normalize import (
     default_of,
     fixed_record,

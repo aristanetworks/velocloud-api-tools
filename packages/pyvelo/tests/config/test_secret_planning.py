@@ -14,9 +14,9 @@ from pyvelo.client.plan_send import (
     send_plan,
     send_save,
 )
+from pyvelo.core.json import Json, is_dict
 from pyvelo.engine.contracts import ModuleStep, ObjectStep
 from pyvelo.engine.findings import refusals
-from pyvelo.engine.json import Json, is_dict
 from pyvelo.engine.objects import OBJECT_KINDS, stored_objects
 from pyvelo.engine.secrets import SecretCounts
 from pyvelo.testing import MockVcoClient

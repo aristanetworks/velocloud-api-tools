@@ -11,11 +11,11 @@ from pyvelo.client.models.configuration import (
 from pyvelo.client.models.configuration.qos import QosSegment
 from pyvelo.client.models.configuration.qos.qoe import QoeSettings
 from pyvelo.core.identity import SegmentIdentity
+from pyvelo.core.json import ABSENT, Json, copy_json, is_dict
 from pyvelo.core.layers import Edge, Profile
 from pyvelo.engine.diff import Add, Edit, Set, apply, diff
 from pyvelo.engine.document import plan_edits, read_document
 from pyvelo.engine.draft import Draft, DraftClosed, UnitKey, edit_one
-from pyvelo.engine.json import ABSENT, Json, copy_json, is_dict
 from pyvelo.engine.normalize import default_of
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Layer, Scope

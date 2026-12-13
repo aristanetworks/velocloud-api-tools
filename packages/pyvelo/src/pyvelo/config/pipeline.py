@@ -30,12 +30,12 @@ from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.edge import GetEdge, GetEdgeConfigurationModules, Site
 from pyvelo.config.state import ConfigState
 from pyvelo.core.identity import EdgeName, ProfileName
+from pyvelo.core.json import Json, is_dict
 from pyvelo.engine.diff import Edit
 from pyvelo.engine.draft import Draft, edit
 from pyvelo.engine.effective import compare_effective
 from pyvelo.engine.findings import PlanRefused, refusals
 from pyvelo.engine.inventory import block_view
-from pyvelo.engine.json import Json, is_dict
 from pyvelo.engine.paths import FieldStep, Path
 from pyvelo.engine.records import Context, Document, Levels
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of

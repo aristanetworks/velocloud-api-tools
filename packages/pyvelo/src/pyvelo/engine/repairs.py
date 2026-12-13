@@ -7,12 +7,7 @@ from dataclasses import dataclass
 from importlib.resources import files
 from typing import Final, Literal, cast, final
 
-from pyvelo.engine import choices, layers, membership
-from pyvelo.engine.compose import compose_held
-from pyvelo.engine.diff import Remove, Set, diff
-from pyvelo.engine.document import target
-from pyvelo.engine.grammar import pinned
-from pyvelo.engine.json import (
+from pyvelo.core.json import (
     ABSENT,
     Absent,
     Json,
@@ -22,6 +17,11 @@ from pyvelo.engine.json import (
     is_list,
     same_json,
 )
+from pyvelo.engine import choices, layers, membership
+from pyvelo.engine.compose import compose_held
+from pyvelo.engine.diff import Remove, Set, diff
+from pyvelo.engine.document import target
+from pyvelo.engine.grammar import pinned
 from pyvelo.engine.names import NameLookup, service_named
 from pyvelo.engine.normalize import default_of, normalize_at
 from pyvelo.engine.owned import AnyItem, PatternStep, nest

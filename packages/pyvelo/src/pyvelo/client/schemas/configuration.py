@@ -85,7 +85,7 @@ from pyvelo.core.layers import Composed, Edge, Effective, L, Profile
 from pyvelo.engine.segment_ids import entry_segment
 
 if TYPE_CHECKING:
-    from pyvelo.engine.json import Json
+    from pyvelo.core.json import Json
 
 
 def _is_mapping(value: object) -> TypeIs[Mapping[object, object]]:

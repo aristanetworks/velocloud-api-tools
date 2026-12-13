@@ -1,9 +1,9 @@
 from collections.abc import Collection, Mapping, Sequence
 
+from pyvelo.core.json import is_dict
 from pyvelo.engine.contracts import CallStep, ModuleStep
 from pyvelo.engine.diff import Edit
 from pyvelo.engine.jobs import Pointer
-from pyvelo.engine.json import is_dict
 from pyvelo.engine.order import order
 from pyvelo.engine.requires import Fact, jobs_of, start_of
 from pyvelo.engine.roles import RoleEdit, removed_with

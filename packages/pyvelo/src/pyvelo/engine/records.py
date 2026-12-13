@@ -3,7 +3,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Final, Literal, Protocol
 
-from pyvelo.engine.json import (
+from pyvelo.core.json import (
     ABSENT,
     Json,
     Value,

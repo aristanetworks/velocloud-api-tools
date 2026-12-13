@@ -2,8 +2,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Final, NamedTuple, Self, cast
 
-from pyvelo.engine import layers
-from pyvelo.engine.json import (
+from pyvelo.core.json import (
     ABSENT,
     Absent,
     Json,
@@ -13,6 +12,7 @@ from pyvelo.engine.json import (
     is_list,
     same_json,
 )
+from pyvelo.engine import layers
 from pyvelo.engine.layers import copies_default
 from pyvelo.engine.normalize import default_of, fixed_record
 from pyvelo.engine.places import Scope

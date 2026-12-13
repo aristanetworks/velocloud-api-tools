@@ -3,8 +3,8 @@ from dataclasses import dataclass, field
 from ipaddress import IPv6Address, IPv6Interface
 from typing import Literal
 
-from pyvelo.engine.json import ABSENT, Value
-from pyvelo.engine.json import Json as Json  # noqa: PLC0414 (re-exported for the importers of annotations)
+from pyvelo.core.json import ABSENT, Value
+from pyvelo.core.json import Json as Json  # noqa: PLC0414 (re-exported for the importers of annotations)
 
 type LayerName = Literal["edge", "profile", "composed"]
 type Role = Literal["hub", "bridge", "backhaul"]

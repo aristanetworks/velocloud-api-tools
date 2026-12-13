@@ -2,9 +2,9 @@ from typing import Final, cast
 
 import pytest
 from hypothesis import assume, event, given, reject
+from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.engine.diff import Edit, diff_at
 from pyvelo.engine.findings import Finding, refusals
-from pyvelo.engine.json import Json, is_dict, is_list
 from pyvelo.engine.objects import (
     OBJECT_KINDS,
     ROOT,

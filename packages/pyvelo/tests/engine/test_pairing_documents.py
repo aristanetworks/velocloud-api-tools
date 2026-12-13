@@ -9,7 +9,7 @@ from pyvelo.engine.schema import List, Object, Whole, schema_of
 from .document_support import PROFILE_QOS, QOS, rules_place
 
 if TYPE_CHECKING:
-    from pyvelo.engine.json import Json
+    from pyvelo.core.json import Json
 
 
 def test_select_all_returns_every_match() -> None:

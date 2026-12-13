@@ -1,6 +1,7 @@
 from typing import cast
 
 import pytest
+from pyvelo.core.json import Json, copy_json, is_dict
 from pyvelo.engine.contracts import plan_row
 from pyvelo.engine.diff import diff
 from pyvelo.engine.document import (
@@ -12,7 +13,6 @@ from pyvelo.engine.document import (
     target,
 )
 from pyvelo.engine.grammar import parse, unparse
-from pyvelo.engine.json import Json, copy_json, is_dict
 from pyvelo.engine.paths import FieldStep
 from pyvelo.engine.places import Scope
 

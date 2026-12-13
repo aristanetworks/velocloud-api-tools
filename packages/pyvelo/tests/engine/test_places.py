@@ -8,7 +8,7 @@ from pyvelo.client.models.configuration.device_settings.root import (
 from pyvelo.client.models.configuration.device_settings.segment import SegmentCss
 from pyvelo.client.models.configuration.qos.rule import QosRule
 from pyvelo.core import VcoModel
-from pyvelo.engine.json import ABSENT, Json
+from pyvelo.core.json import ABSENT, Json
 from pyvelo.engine.pairing import value_at
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import (

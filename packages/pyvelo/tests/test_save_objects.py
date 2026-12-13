@@ -34,11 +34,11 @@ from pyvelo.client.schemas.enterprise import (
     InsertObjectGroup,
     UpdateEnterpriseService,
 )
+from pyvelo.core.json import Json, is_dict
 from pyvelo.engine.check import ReferenceLoss, check
 from pyvelo.engine.configuration import Unit
 from pyvelo.engine.contracts import ModuleStep
 from pyvelo.engine.findings import refusals
-from pyvelo.engine.json import Json, is_dict
 from pyvelo.engine.paths import FieldStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.save import ConfigurationPart

@@ -1,11 +1,11 @@
 from typing import Final
 
 import pytest
+from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.engine.configuration import Unit, plan_configuration
 from pyvelo.engine.contracts import ModuleStep, placeholder
 from pyvelo.engine.facts import Facts, SegmentFact, ServiceFact
 from pyvelo.engine.findings import refusals
-from pyvelo.engine.json import Json, is_dict, is_list
 from pyvelo.engine.objects import ObjectPlan
 from pyvelo.engine.records import Context
 from pyvelo.engine.save import ConfigurationPart, plan_save

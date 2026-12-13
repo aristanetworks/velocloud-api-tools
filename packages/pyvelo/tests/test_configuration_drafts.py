@@ -30,10 +30,10 @@ from pyvelo.client.models.configuration.device_settings.segment import VpnHub
 from pyvelo.client.models.configuration.firewall.rules import FirewallOutboundRule
 from pyvelo.client.plan_send import ConfigurationPlan, ModuleTarget
 from pyvelo.config import ConfigPipeline
+from pyvelo.core.json import Json
 from pyvelo.engine.contracts import CallStep, ModuleStep
 from pyvelo.engine.draft import DraftClosed, UnitKey
 from pyvelo.engine.findings import refusals
-from pyvelo.engine.json import Json
 from pyvelo.engine.roles import RoleKey
 from pyvelo.engine.schema import schema_of
 from pyvelo.engine.views import items, segment_entry

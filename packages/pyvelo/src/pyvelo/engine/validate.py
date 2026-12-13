@@ -9,6 +9,15 @@ from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Final, Literal, cast, final, get_origin
 
+from pyvelo.core.json import (
+    ABSENT,
+    Absent,
+    Json,
+    Value,
+    is_dict,
+    is_list,
+    same_json,
+)
 from pyvelo.engine import layers, schema
 from pyvelo.engine.annotations import (
     Check,
@@ -24,15 +33,6 @@ from pyvelo.engine.annotations import (
 )
 from pyvelo.engine.fallbacks import Holding, sibling
 from pyvelo.engine.findings import Finding, Severity
-from pyvelo.engine.json import (
-    ABSENT,
-    Absent,
-    Json,
-    Value,
-    is_dict,
-    is_list,
-    same_json,
-)
 from pyvelo.engine.names import NameLookup, NameOverlay, names_of
 from pyvelo.engine.normalize import default_of, holds_default, new_item_id_field
 from pyvelo.engine.pairing import ListKeys, key_of, read_attr

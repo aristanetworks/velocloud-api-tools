@@ -4,9 +4,9 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Final, Protocol, final, override
 
+from pyvelo.core.json import Absent, Json, Value, copy_json, is_dict, is_list
 from pyvelo.engine.annotations import Secret
 from pyvelo.engine.diff import Edit, Locator, Set, apply
-from pyvelo.engine.json import Absent, Json, Value, copy_json, is_dict, is_list
 from pyvelo.engine.pairing import key_of
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path, Step
 from pyvelo.engine.places import (

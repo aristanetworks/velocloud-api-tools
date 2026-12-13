@@ -2,6 +2,7 @@ from typing import Final
 
 import pytest
 from pyvelo.client.models.configuration.device_settings.root import DeviceSettingsData
+from pyvelo.core.json import Json
 from pyvelo.engine.annotations import MostItems
 from pyvelo.engine.configuration import Unit, plan_configuration
 from pyvelo.engine.diff import Add, Edit
@@ -9,7 +10,6 @@ from pyvelo.engine.document import Context, DocumentError, plan_edits, read_docu
 from pyvelo.engine.export import named
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import refusals
-from pyvelo.engine.json import Json
 from pyvelo.engine.paths import AtStep
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.schema import (

@@ -9,12 +9,12 @@ from pydantic import MISSING
 from pydantic import Field as ModelField
 from pyvelo.core import Alias, NewItemId, VcoModel
 from pyvelo.core.fields import KeyField
+from pyvelo.core.json import Json, same_json
 from pyvelo.engine import choices, normalize, pairing, writing
 from pyvelo.engine import diff as differ
 from pyvelo.engine.diff import apply, diff
 from pyvelo.engine.document import Context, DocumentError, nest, read_document
 from pyvelo.engine.grammar import parse, refusals, unparse
-from pyvelo.engine.json import Json, same_json
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.schema import MODULE_ROOTS, WRITTEN_ROOTS, Object, schema_of

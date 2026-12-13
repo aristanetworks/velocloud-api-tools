@@ -5,6 +5,16 @@ from typing import Final, cast
 
 from pyvelo.client.models.configuration.qos import QosRuleAction
 from pyvelo.core import DottedQuad
+from pyvelo.core.json import (
+    ABSENT,
+    Absent,
+    Json,
+    Value,
+    copy_json,
+    is_dict,
+    is_list,
+    same_json,
+)
 from pyvelo.engine import layers
 from pyvelo.engine.annotations import (
     Check,
@@ -17,16 +27,6 @@ from pyvelo.engine.annotations import (
     Related,
     Unique,
     UsedOnlyWhen,
-)
-from pyvelo.engine.json import (
-    ABSENT,
-    Absent,
-    Json,
-    Value,
-    copy_json,
-    is_dict,
-    is_list,
-    same_json,
 )
 from pyvelo.engine.normalize import default_of
 from pyvelo.engine.places import Layer, Scope

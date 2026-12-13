@@ -4,6 +4,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Final, Protocol, cast
 
+from pyvelo.core.json import Absent, Json, is_dict, is_list, whole
 from pyvelo.engine.annotations import Requires, SegmentBinding
 from pyvelo.engine.contracts import role_call
 from pyvelo.engine.derive import ROW_ANNOTATIONS, row_kind
@@ -26,7 +27,6 @@ from pyvelo.engine.jobs import (
     root_of,
     scope_of,
 )
-from pyvelo.engine.json import Absent, Json, is_dict, is_list, whole
 from pyvelo.engine.names import NAME_ANNOTATIONS, named_kind
 from pyvelo.engine.order import Job, Start
 from pyvelo.engine.pairing import ListKeys, key_of

@@ -1,7 +1,7 @@
 import pytest
+from pyvelo.core.json import Json, copy_json, is_dict
 from pyvelo.engine.diff import diff
 from pyvelo.engine.document import Context, nest, read_document, target
-from pyvelo.engine.json import Json, copy_json, is_dict
 from pyvelo.engine.paths import Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import Object

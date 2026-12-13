@@ -5,11 +5,11 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 from pyvelo.client.models.configuration import FirewallData
+from pyvelo.core.json import ABSENT, Json
 from pyvelo.core.layers import Edge, Profile
 from pyvelo.engine.diff import Locator
 from pyvelo.engine.document import target
 from pyvelo.engine.draft import UnitKey
-from pyvelo.engine.json import ABSENT, Json
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Layer, Scope, root_place
 from pyvelo.engine.records import Context

@@ -2,8 +2,8 @@ import hashlib
 
 import ui_bases
 from pyvelo.client.models.configuration import DeviceSettingsData
+from pyvelo.core.json import Json
 from pyvelo.engine.effective import effective
-from pyvelo.engine.json import Json
 from pyvelo.engine.schema import schema_of
 
 DS = schema_of(DeviceSettingsData)

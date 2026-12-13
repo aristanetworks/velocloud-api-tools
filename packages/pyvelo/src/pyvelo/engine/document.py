@@ -1,5 +1,10 @@
 from collections.abc import Iterable
 
+from pyvelo.core.json import (
+    ABSENT,
+    Absent,
+    Json,
+)
 from pyvelo.engine.compose import compose
 from pyvelo.engine.diff import (
     Add,
@@ -10,11 +15,6 @@ from pyvelo.engine.diff import (
 )
 from pyvelo.engine.export import named
 from pyvelo.engine.grammar import check_json, parse
-from pyvelo.engine.json import (
-    ABSENT,
-    Absent,
-    Json,
-)
 from pyvelo.engine.owned import (
     AnyItem,
     OwnedPattern,

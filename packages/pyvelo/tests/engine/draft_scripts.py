@@ -6,8 +6,8 @@ from hypothesis import event
 from hypothesis import strategies as st
 from pairing_oracles import selector_of
 from pydantic import ValidationError
+from pyvelo.core.json import ABSENT, Absent, Json, Value, copy_json, is_dict, is_list
 from pyvelo.engine.draft import Draft, UnitKey, edit
-from pyvelo.engine.json import ABSENT, Absent, Json, Value, copy_json, is_dict, is_list
 from pyvelo.engine.layers import inherits_here, refused_at
 from pyvelo.engine.pairing import item_step, key_fields, key_of
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path, Step

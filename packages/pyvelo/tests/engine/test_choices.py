@@ -4,6 +4,7 @@ from typing import Any, cast
 import pytest
 from hypothesis import event, given, reject
 from hypothesis import strategies as st
+from pyvelo.core.json import ABSENT, Absent, Json, copy_json, is_dict, same_json
 from pyvelo.engine import choices, templates
 from pyvelo.engine.diff import diff
 from pyvelo.engine.document import (
@@ -18,7 +19,6 @@ from pyvelo.engine.document import (
     target,
 )
 from pyvelo.engine.grammar import parse, unparse
-from pyvelo.engine.json import ABSENT, Absent, Json, copy_json, is_dict, same_json
 from pyvelo.engine.normalize import is_owned
 from pyvelo.engine.places import Place, Scope, field_place
 from pyvelo.engine.schema import Object, node_objects

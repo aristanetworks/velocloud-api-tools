@@ -1,6 +1,7 @@
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 
+from pyvelo.core.json import Json
 from pyvelo.engine.diff import Edit
 from pyvelo.engine.emit import (
     Exclusive,
@@ -14,7 +15,6 @@ from pyvelo.engine.emit import (
 )
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import Finding
-from pyvelo.engine.json import Json
 from pyvelo.engine.order import order
 from pyvelo.engine.places import Layer
 from pyvelo.engine.requires import StoredRows, jobs_of

@@ -24,8 +24,8 @@ from pyvelo.client.schemas.configuration import (
 from pyvelo.client.schemas.enterprise import NetworkSegment
 from pyvelo.config import ConfigPipeline
 from pyvelo.config.state import ConfigState
+from pyvelo.core.json import Json
 from pyvelo.engine.contracts import ModuleStep
-from pyvelo.engine.json import Json
 from pyvelo.engine.owned import Owns
 from pyvelo.testing import MockVcoClient, make_module_json, network_segment_wire
 from refs_helpers import CONFIG, QOS_ID, segment_row

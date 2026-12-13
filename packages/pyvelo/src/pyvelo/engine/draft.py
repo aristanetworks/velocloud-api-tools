@@ -4,6 +4,16 @@ from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import cast, final
 
+from pyvelo.core.json import (
+    ABSENT,
+    Absent,
+    Json,
+    Value,
+    copy_json,
+    is_dict,
+    is_list,
+    same_json,
+)
 from pyvelo.engine import choices
 from pyvelo.engine.annotations import DEAD_FIELD
 from pyvelo.engine.diff import (
@@ -19,16 +29,6 @@ from pyvelo.engine.diff import (
     differs,
 )
 from pyvelo.engine.grammar import check_written, is_exact, selector_step
-from pyvelo.engine.json import (
-    ABSENT,
-    Absent,
-    Json,
-    Value,
-    copy_json,
-    is_dict,
-    is_list,
-    same_json,
-)
 from pyvelo.engine.layers import (
     counterpart,
     flag_key,

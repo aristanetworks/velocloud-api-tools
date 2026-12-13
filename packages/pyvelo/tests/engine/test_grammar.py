@@ -7,6 +7,7 @@ from pydantic import Field as ModelField
 from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.core import Secret, VcoModel
 from pyvelo.core.fields import KeyField
+from pyvelo.core.json import Json
 from pyvelo.engine.document import DocumentError
 from pyvelo.engine.grammar import (
     key_parts,
@@ -16,7 +17,6 @@ from pyvelo.engine.grammar import (
     refusals,
     unparse,
 )
-from pyvelo.engine.json import Json
 from pyvelo.engine.parsed import (
     Choice,
     Entries,

@@ -2,10 +2,10 @@ from typing import cast
 
 import pytest
 from hypothesis import event, given
+from pyvelo.core.json import Json
 from pyvelo.engine.contracts import plan_row, read_edits
 from pyvelo.engine.diff import apply, diff
 from pyvelo.engine.document import Context, DocumentError, nest, read_document
-from pyvelo.engine.json import Json
 from pyvelo.engine.places import Scope
 from pyvelo.engine.records import Levels
 from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of

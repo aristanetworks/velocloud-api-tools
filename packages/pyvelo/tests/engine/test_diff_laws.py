@@ -5,6 +5,7 @@ from typing import get_args
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
+from pyvelo.core.json import Json, Value, copy_json, is_dict, is_list, same_json
 from pyvelo.engine.diff import (
     Remove,
     Replace,
@@ -16,7 +17,6 @@ from pyvelo.engine.diff import (
     diff_at,
     differs,
 )
-from pyvelo.engine.json import Json, Value, copy_json, is_dict, is_list, same_json
 from pyvelo.engine.normalize import normalize
 from pyvelo.engine.pairing import pair_items, value_at
 from pyvelo.engine.paths import AtStep

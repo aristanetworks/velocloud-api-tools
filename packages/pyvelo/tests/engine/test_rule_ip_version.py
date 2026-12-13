@@ -1,8 +1,8 @@
 from typing import Final
 
 import pytest
+from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.engine.document import Context, target
-from pyvelo.engine.json import Json, is_dict, is_list
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 

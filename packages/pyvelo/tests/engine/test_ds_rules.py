@@ -21,7 +21,7 @@ from pyvelo.engine.repairs import stored_repairs
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 
 if TYPE_CHECKING:
-    from pyvelo.engine.json import Json
+    from pyvelo.core.json import Json
 
 DS: Final = schema_of(MODULE_ROOTS["deviceSettings"])
 type Layer = Literal["edge", "profile"]

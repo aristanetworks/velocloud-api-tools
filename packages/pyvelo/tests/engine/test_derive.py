@@ -3,6 +3,7 @@ from typing import Any, Final, cast
 import pytest
 from hypothesis import event, given
 from hypothesis import strategies as st
+from pyvelo.core.json import Json, copy_json, is_dict, is_list, same_json
 from pyvelo.engine.contracts import RowIds, RowPlan, plan_row
 from pyvelo.engine.derive import (
     RowKey,
@@ -16,7 +17,6 @@ from pyvelo.engine.derive import (
 )
 from pyvelo.engine.facts import Facts, HubServiceFact, SegmentFact, ServiceFact
 from pyvelo.engine.findings import Finding
-from pyvelo.engine.json import Json, copy_json, is_dict, is_list, same_json
 from pyvelo.engine.paths import Path
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import Context, Note

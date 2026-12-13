@@ -9,6 +9,7 @@ from pydantic import MISSING
 from pydantic import Field as ModelField
 from pyvelo.client.models.configuration.device_settings.segment import SegmentDns
 from pyvelo.core import Alias, KeyField, Secret, VcoModel
+from pyvelo.core.json import Json, copy_json
 from pyvelo.engine import reading
 from pyvelo.engine.document import (
     Context,
@@ -19,7 +20,6 @@ from pyvelo.engine.document import (
     read_document,
 )
 from pyvelo.engine.grammar import parse, unparse
-from pyvelo.engine.json import Json, copy_json
 from pyvelo.engine.owned import AnyItem, OwnedPattern, Owns
 from pyvelo.engine.parsed import Parsed
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path

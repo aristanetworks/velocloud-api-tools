@@ -6,10 +6,10 @@ from importlib.resources import files
 from types import MappingProxyType
 from typing import Final, cast
 
+from pyvelo.core.json import ABSENT, Json, copy_json, is_dict, is_list
 from pyvelo.engine.annotations import InheritedItems, SharedAcross
 from pyvelo.engine.diff import Add, Edit, Set
 from pyvelo.engine.findings import Finding, Severity
-from pyvelo.engine.json import ABSENT, Json, copy_json, is_dict, is_list
 from pyvelo.engine.pairing import ListKeys
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope, field_place, root_place

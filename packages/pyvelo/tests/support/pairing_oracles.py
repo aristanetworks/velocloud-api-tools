@@ -1,6 +1,6 @@
 from collections.abc import Iterable, Sequence
 
-from pyvelo.engine.json import Json
+from pyvelo.core.json import Json
 from pyvelo.engine.pairing import (
     _CLOSE_DISTANCE,  # pyright: ignore[reportPrivateUsage] (the oracle mirrors pairing's internals)
     _CLOSE_LENGTH,  # pyright: ignore[reportPrivateUsage] (the oracle mirrors pairing's internals)

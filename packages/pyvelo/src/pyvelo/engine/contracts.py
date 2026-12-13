@@ -3,6 +3,15 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Final, Literal
 
+from pyvelo.core.json import (
+    ABSENT,
+    Absent,
+    Json,
+    Value,
+    is_dict,
+    is_list,
+    same_json,
+)
 from pyvelo.engine.change import (
     Change,
     CompleteAt,
@@ -29,15 +38,6 @@ from pyvelo.engine.diff import Clash, Edit, apply, diff
 from pyvelo.engine.document import plan_edits, read_document, read_levels
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import Finding, of_note
-from pyvelo.engine.json import (
-    ABSENT,
-    Absent,
-    Json,
-    Value,
-    is_dict,
-    is_list,
-    same_json,
-)
 from pyvelo.engine.owned import Owns
 from pyvelo.engine.paths import Path, render
 from pyvelo.engine.records import Context, Document, DocumentError, Levels, Reading

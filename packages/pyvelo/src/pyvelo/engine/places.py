@@ -2,7 +2,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
 
-from pyvelo.engine.json import Json, is_dict, is_list
+from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path, Step
 from pyvelo.engine.schema import (
     Field,

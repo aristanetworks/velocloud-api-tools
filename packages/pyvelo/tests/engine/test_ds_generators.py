@@ -6,15 +6,15 @@ from uuid import UUID
 import pytest
 from hypothesis import event, given
 from hypothesis import strategies as st
-from pyvelo.client.models.configuration.device_settings.families import FAMILIES
+from pyvelo.core.json import ABSENT, Json, Value, is_dict, is_list
 from pyvelo.engine.annotations import UsedOnlyWhen
 from pyvelo.engine.configuration import judge_save
 from pyvelo.engine.diff import diff
 from pyvelo.engine.document import Context, document, target
-from pyvelo.engine.json import ABSENT, Json, Value, is_dict, is_list
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from pyvelo.engine.validate import violations
+from pyvelo.wire.families import FAMILIES
 
 from .ds_typical import (
     allowed_addressing,

@@ -12,7 +12,7 @@ from pyvelo.core.layers import inner_adapter
 from pyvelo.engine.views import value_of, view
 
 if TYPE_CHECKING:
-    from pyvelo.engine.json import Json
+    from pyvelo.core.json import Json
 
 
 def _edge(**keys: object) -> Mod[Edge]:

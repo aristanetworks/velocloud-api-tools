@@ -26,10 +26,10 @@ from pyvelo.core.identity import (
     NetworkServiceIdentity,
     SegmentIdentity,
 )
+from pyvelo.core.json import Json, is_dict
 from pyvelo.engine.creates import COLLECTIONS, CreatePlan, plan_creates
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import Finding
-from pyvelo.engine.json import Json, is_dict
 from pyvelo.engine.minted import mint
 from pyvelo.engine.objects import (
     OBJECT_KINDS,

@@ -8,6 +8,14 @@ from typing import Any, Final, cast
 import pytest
 from hypothesis import assume, event, example, given, reject
 from pyvelo.client.models.configuration import DeviceSettingsData
+from pyvelo.core.json import (
+    ABSENT,
+    Absent,
+    Json,
+    Value,
+    copy_json,
+    is_dict,
+)
 from pyvelo.engine import change as change_module
 from pyvelo.engine import pairing
 from pyvelo.engine.change import Change, three_way
@@ -39,14 +47,6 @@ from pyvelo.engine.document import (
 )
 from pyvelo.engine.effective import effective
 from pyvelo.engine.facts import Facts, SegmentFact, ServiceFact
-from pyvelo.engine.json import (
-    ABSENT,
-    Absent,
-    Json,
-    Value,
-    copy_json,
-    is_dict,
-)
 from pyvelo.engine.normalize import default_of, own_order
 from pyvelo.engine.owned import OwnedPlace
 from pyvelo.engine.pairing import value_at

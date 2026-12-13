@@ -13,6 +13,7 @@ from pyvelo.core import (
     VcoModel,
 )
 from pyvelo.core.fields import KeyField
+from pyvelo.core.json import ABSENT, Json, copy_json, is_dict, same_json
 from pyvelo.core.layers import L
 from pyvelo.engine.annotations import Layering, Member, Presence, ServerOwned
 from pyvelo.engine.diff import Move, Set, apply
@@ -26,7 +27,6 @@ from pyvelo.engine.document import (
     plan_edits,
     read_document,
 )
-from pyvelo.engine.json import ABSENT, Json, copy_json, is_dict, same_json
 from pyvelo.engine.layers import is_local
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope

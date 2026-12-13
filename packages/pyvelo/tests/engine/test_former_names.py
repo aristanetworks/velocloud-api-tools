@@ -7,6 +7,7 @@ import pytest
 from document_selectors import document_path, document_step
 from hypothesis import event, given, reject
 from hypothesis import strategies as st
+from pyvelo.core.json import Json, copy_json, is_dict, is_list
 from pyvelo.engine.diff import Set, apply, diff
 from pyvelo.engine.document import (
     Context,
@@ -18,7 +19,6 @@ from pyvelo.engine.document import (
     read_document,
     target,
 )
-from pyvelo.engine.json import Json, copy_json, is_dict, is_list
 from pyvelo.engine.pairing import alt_of, item_step, key_of
 from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import (

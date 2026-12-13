@@ -7,10 +7,10 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Final, Self
 
+from pyvelo.core.json import ABSENT, Absent, Json, Value, copy_json, is_dict, is_list
 from pyvelo.engine.annotations import RefRow
 from pyvelo.engine.facts import Answer, Facts, answer_of
 from pyvelo.engine.findings import Finding
-from pyvelo.engine.json import ABSENT, Absent, Json, Value, copy_json, is_dict, is_list
 from pyvelo.engine.names import NameLookup, is_name, resolve_text
 from pyvelo.engine.pairing import key_fields
 from pyvelo.engine.paths import Path

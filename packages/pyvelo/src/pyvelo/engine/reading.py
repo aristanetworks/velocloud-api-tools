@@ -4,6 +4,16 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Literal, cast, get_args, get_origin
 
+from pyvelo.core.json import (
+    ABSENT,
+    Absent,
+    Json,
+    Value,
+    copy_json,
+    is_dict,
+    is_list,
+    same_json,
+)
 from pyvelo.engine import choices, export, layers, membership
 from pyvelo.engine.annotations import (
     DEAD_FIELD,
@@ -36,16 +46,6 @@ from pyvelo.engine.grammar import (
     selects_items,
     unparse,
     wire_json,
-)
-from pyvelo.engine.json import (
-    ABSENT,
-    Absent,
-    Json,
-    Value,
-    copy_json,
-    is_dict,
-    is_list,
-    same_json,
 )
 from pyvelo.engine.names import (
     HubNotServed,

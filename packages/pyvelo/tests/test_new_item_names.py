@@ -2,13 +2,13 @@ from collections.abc import Mapping
 from typing import Any, Final
 
 import pytest
+from pyvelo.core.json import Json
 from pyvelo.engine.configuration import Unit, plan_configuration
 from pyvelo.engine.contracts import ModuleStep
 from pyvelo.engine.document import plan_edits, read_document
 from pyvelo.engine.export import named
 from pyvelo.engine.facts import Facts, SegmentFact
 from pyvelo.engine.findings import refusals
-from pyvelo.engine.json import Json
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import Context
 from pyvelo.engine.schedule import Plan

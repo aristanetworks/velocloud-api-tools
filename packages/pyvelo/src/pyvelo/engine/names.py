@@ -6,8 +6,8 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import ClassVar, Final, Literal, Protocol, cast, get_args, get_origin
 
+from pyvelo.core.json import Json, copy_json, is_dict
 from pyvelo.engine.annotations import Names
-from pyvelo.engine.json import Json, copy_json, is_dict
 from pyvelo.engine.schema import (
     AddressGroupIdentity,
     Field,

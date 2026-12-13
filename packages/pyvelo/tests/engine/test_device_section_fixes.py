@@ -27,7 +27,7 @@ from segment_helpers import GLOBAL, descriptor
 from .document_support import profile_for
 
 if TYPE_CHECKING:
-    from pyvelo.engine.json import Json
+    from pyvelo.core.json import Json
     from pyvelo.engine.schedule import Plan
 
 DS: Final = schema_of(DeviceSettingsData)

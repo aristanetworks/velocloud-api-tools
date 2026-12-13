@@ -2,6 +2,7 @@ from typing import Final, cast
 
 import pytest
 from pyvelo.client.models.configuration import DeviceSettingsData
+from pyvelo.core.json import Json, copy_json, is_dict, is_list
 from pyvelo.engine.checks import COPY_NOT_OVERRIDING, ROUTER_ADVERTISEMENT_UNDER_STATIC
 from pyvelo.engine.configuration import Unit, plan_configuration
 from pyvelo.engine.contracts import plan_row
@@ -15,7 +16,6 @@ from pyvelo.engine.document import (
 from pyvelo.engine.export import named
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import refusals
-from pyvelo.engine.json import Json, copy_json, is_dict, is_list
 from pyvelo.engine.places import Scope
 from pyvelo.engine.repairs import stored_repairs
 from pyvelo.engine.schema import schema_of

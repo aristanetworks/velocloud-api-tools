@@ -2,6 +2,16 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import cast
 
+from pyvelo.core.json import (
+    ABSENT,
+    Absent,
+    Json,
+    Value,
+    copy_json,
+    is_dict,
+    is_list,
+    same_json,
+)
 from pyvelo.engine import choices, layers, membership
 from pyvelo.engine.derive import named_ref_key
 from pyvelo.engine.diff import Add, Edit, Move, Remove, Replace, Set
@@ -14,16 +24,6 @@ from pyvelo.engine.grammar import (
     selects_items,
     unparse,
     wire_json,
-)
-from pyvelo.engine.json import (
-    ABSENT,
-    Absent,
-    Json,
-    Value,
-    copy_json,
-    is_dict,
-    is_list,
-    same_json,
 )
 from pyvelo.engine.names import NameLookup
 from pyvelo.engine.normalize import default_of, is_owned, omits_empty

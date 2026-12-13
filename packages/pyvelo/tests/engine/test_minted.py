@@ -3,6 +3,7 @@ from collections.abc import Iterator
 from typing import Any, Final
 
 import pytest
+from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.engine.configuration import Unit
 from pyvelo.engine.contracts import (
     CallStep,
@@ -15,7 +16,6 @@ from pyvelo.engine.creates import CreatePlan, CreateUnit
 from pyvelo.engine.emit import SaveStep
 from pyvelo.engine.facts import Facts, SegmentFact, ServiceFact
 from pyvelo.engine.findings import refusals
-from pyvelo.engine.json import Json, is_dict, is_list
 from pyvelo.engine.minted import MINTED_PREFIX, is_minted, mint
 from pyvelo.engine.objects import ObjectPlan, plan_objects, stored_objects
 from pyvelo.engine.paths import FieldStep, ItemStep, Path

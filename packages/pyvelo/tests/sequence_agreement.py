@@ -3,12 +3,12 @@ from collections import Counter
 from collections.abc import Iterator, Mapping
 from typing import cast
 
+from pyvelo.core.json import Absent, Json, is_dict, is_list
 from pyvelo.engine import choices, layers
 from pyvelo.engine.annotations import NewItemId
 from pyvelo.engine.compose import compose_held
 from pyvelo.engine.diff import Edit, Move, diff
 from pyvelo.engine.document import Context, DocumentError, target
-from pyvelo.engine.json import Absent, Json, is_dict, is_list
 from pyvelo.engine.pairing import alt_of, key_of
 from pyvelo.engine.paths import AtStep, Path
 from pyvelo.engine.places import (

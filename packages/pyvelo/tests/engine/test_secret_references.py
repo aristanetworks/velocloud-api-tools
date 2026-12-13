@@ -19,7 +19,7 @@ from segment_helpers import GLOBAL
 
 if TYPE_CHECKING:
     from pyvelo.client.models.configuration.device_settings.root import EdgeSnmp
-    from pyvelo.engine.json import Json
+    from pyvelo.core.json import Json
 
 SECRET: Final = "s3cret-community"
 ENCRYPTED: Final = "{ENCRYPTED}abc"

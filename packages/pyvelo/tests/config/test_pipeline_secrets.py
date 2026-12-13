@@ -17,7 +17,7 @@ from refs_helpers import AUTH, CONFIG, DS_ID
 
 if TYPE_CHECKING:
     from pyvelo.client.models.configuration.device_settings.root import EdgeSnmp
-    from pyvelo.engine.json import Json
+    from pyvelo.core.json import Json
 
 STORED: Final = "st0red-community"
 NEW: Final = "n3w-community"

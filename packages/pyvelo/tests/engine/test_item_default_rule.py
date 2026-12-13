@@ -7,6 +7,7 @@ from typing import Any, Final, cast
 import pytest
 import ui_bases
 from pyvelo.client.models.configuration import DeviceSettingsData
+from pyvelo.core.json import ABSENT, Json, Value, is_dict, is_list
 from pyvelo.engine.diff import Locator, apply
 from pyvelo.engine.document import (
     Context,
@@ -16,7 +17,6 @@ from pyvelo.engine.document import (
     read_document,
 )
 from pyvelo.engine.export import named
-from pyvelo.engine.json import ABSENT, Json, Value, is_dict, is_list
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.records import RESET_BY_TAKE_OVER

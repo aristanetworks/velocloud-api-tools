@@ -12,7 +12,7 @@ from pyvelo.core import Alias, ServerOwned, VcoModel
 from pyvelo.engine import annotations as rules
 
 if TYPE_CHECKING:
-    from pyvelo.engine.json import Json
+    from pyvelo.core.json import Json
 
 _ONCE = rules.Unique(("",), scope="configuration")
 _TEMPLATE = cast("dict[str, Json]", module_template_value("firewall", "services"))

@@ -1,8 +1,8 @@
 from typing import assert_type
 
 from pyvelo.client.models.configuration import FirewallData
+from pyvelo.core.json import Json
 from pyvelo.core.layers import Edge
-from pyvelo.engine.json import Json
 from pyvelo.engine.views import segment_entry, view
 
 RAW: Json = {

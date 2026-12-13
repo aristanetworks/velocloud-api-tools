@@ -1,7 +1,7 @@
 import re
 from typing import Final, final, override
 
-from pyvelo.engine.json import Json, is_dict
+from pyvelo.core.json import Json, is_dict
 
 SEGMENT_ID: Final = "segmentId"
 _WHOLE_NUMBER: Final = re.compile(r"-?[0-9]+")

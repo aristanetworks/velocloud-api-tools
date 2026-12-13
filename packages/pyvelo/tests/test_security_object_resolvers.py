@@ -25,7 +25,7 @@ from pyvelo.core.identity import (
     UrlReputationFilteringLogicalId,
     UrlReputationFilteringName,
 )
-from pyvelo.engine.json import Json
+from pyvelo.core.json import Json
 from pyvelo.resolvers.address_group import AddressGroupResolver
 from pyvelo.resolvers.base import ResolverContext
 from pyvelo.resolvers.security_object import (

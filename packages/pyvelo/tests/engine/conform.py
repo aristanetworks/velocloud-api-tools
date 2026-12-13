@@ -9,8 +9,8 @@ from functools import cache
 from typing import Literal, cast, get_args, get_origin
 
 from pyvelo.core import DottedQuad
+from pyvelo.core.json import ABSENT, Absent, Json, Value, is_dict, is_list, same_json
 from pyvelo.engine.annotations import Equivalent
-from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict, is_list, same_json
 from pyvelo.engine.schema import (
     Field,
     Keyed,

@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Literal
 
+from pyvelo.core.json import Json, is_dict
 from pyvelo.engine.configuration import (
     DEVICE_SETTINGS,
     Prepared,
@@ -34,7 +35,6 @@ from pyvelo.engine.emit import (
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import Finding, refusals
 from pyvelo.engine.jobs import EditJob, Ends, Pointer, data_of
-from pyvelo.engine.json import Json, is_dict
 from pyvelo.engine.minted import Minted, is_minted, mint
 from pyvelo.engine.objects import (
     ObjectPlan,

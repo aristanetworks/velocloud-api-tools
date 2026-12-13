@@ -5,6 +5,7 @@ from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Final, Literal
 
+from pyvelo.core.json import ABSENT, Absent, Json, Value, is_dict, is_list
 from pyvelo.engine.checks import edge_direct_removed
 from pyvelo.engine.contracts import (
     APPEND_ONLY_REF_NAMES,
@@ -26,7 +27,6 @@ from pyvelo.engine.inventory import (
     lag_slaves,
     port_members,
 )
-from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict, is_list
 from pyvelo.engine.owned import Owns
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope, root_place

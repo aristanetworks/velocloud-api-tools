@@ -16,6 +16,7 @@ from pyvelo.core.fields import (
     is_secret,
     is_server_owned,
 )
+from pyvelo.core.json import Absent, Json
 from pyvelo.engine.annotations import (
     Annotation,
     FixedList,
@@ -28,7 +29,6 @@ from pyvelo.engine.annotations import (
     Secret,
     ServerOwned,
 )
-from pyvelo.engine.json import Absent, Json
 from pyvelo.engine.normalize import default_of
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.schema import (

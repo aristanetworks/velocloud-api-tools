@@ -73,7 +73,7 @@ from pyvelo.resolvers.segment import SegmentResolver
 
 if TYPE_CHECKING:
     from pyvelo.client.protocol import VcoClientProtocol
-    from pyvelo.engine.json import Json
+    from pyvelo.core.json import Json
     from pyvelo.engine.templates import Template
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]

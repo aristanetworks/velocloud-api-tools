@@ -11,10 +11,10 @@ from pyvelo.client.plan_send import (
     UnsentValues,
     send_plan,
 )
+from pyvelo.core.json import Json, is_dict
 from pyvelo.engine.contracts import ModuleStep
 from pyvelo.engine.diff import Set
 from pyvelo.engine.findings import refusals
-from pyvelo.engine.json import Json, is_dict
 from pyvelo.engine.paths import FieldStep, Path
 from pyvelo.engine.schedule import Plan
 from pyvelo.engine.secrets import reference

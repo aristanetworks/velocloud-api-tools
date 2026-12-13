@@ -7,7 +7,16 @@ from typing import Any, Final, Literal, cast, get_args
 from hypothesis import Phase, event, reject, settings
 from hypothesis import strategies as st
 from pairing_oracles import selector_of
-from pyvelo.client.models.configuration.device_settings.families import block_key, ports
+from pyvelo.core.json import (
+    ABSENT,
+    Absent,
+    Json,
+    Value,
+    copy_json,
+    is_dict,
+    is_list,
+    same_json,
+)
 from pyvelo.engine import choices, layers
 from pyvelo.engine.annotations import EmptyOmitted
 from pyvelo.engine.compose import compose_held
@@ -32,16 +41,6 @@ from pyvelo.engine.document import (
     read_document,
     target,
     turn_on_flags,
-)
-from pyvelo.engine.json import (
-    ABSENT,
-    Absent,
-    Json,
-    Value,
-    copy_json,
-    is_dict,
-    is_list,
-    same_json,
 )
 from pyvelo.engine.membership import disagreements, holders
 from pyvelo.engine.names import NameLookup
@@ -116,6 +115,7 @@ from pyvelo.engine.templates import (
 )
 from pyvelo.engine.text import KeyScalar
 from pyvelo.engine.validate import MemberLists, memberships
+from pyvelo.wire.families import block_key, ports
 from ui_bases import ui_module, ui_segment_entry
 
 from .backhaul_support import GW, VE, nsd_rule_parts, route_config

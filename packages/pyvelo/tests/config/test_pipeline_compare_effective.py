@@ -3,7 +3,6 @@ from typing import TYPE_CHECKING, Any, Final, cast
 
 import pytest
 from engine_save_support import EDGE_CONFIG, EDGE_ID, world
-from pyvelo.client.models.configuration.device_settings import families
 from pyvelo.client.schemas.edge import (
     CompositeDeviceSettingsModule,
     EdgeConfigurationModulesResult,
@@ -17,11 +16,12 @@ from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from pyvelo.engine.views import view as real_view
 from pyvelo.testing import MockVcoClient, make_module_json
+from pyvelo.wire import families
 from refs_helpers import CONFIG
 from ui_bases import ui_routed
 
 if TYPE_CHECKING:
-    from pyvelo.engine.json import Json
+    from pyvelo.core.json import Json
 
 STACK: Final = "edge/getEdgeConfigurationStack"
 EDGE_DS_ID: Final = 77

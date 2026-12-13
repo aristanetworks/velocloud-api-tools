@@ -9,12 +9,12 @@ from pyvelo.client.models.configuration.device_settings.routed_interface import 
 )
 from pyvelo.client.models.configuration.firewall import FirewallData
 from pyvelo.core.base import VcoModel
+from pyvelo.core.json import ABSENT, Json
 from pyvelo.engine.annotations import Related, UsedOnlyWhen
 from pyvelo.engine.configuration import judge_save
 from pyvelo.engine.diff import Set
 from pyvelo.engine.document import Context, plan_edits, read_document
 from pyvelo.engine.findings import refusals
-from pyvelo.engine.json import ABSENT, Json
 from pyvelo.engine.layers import misplaced
 from pyvelo.engine.paths import FieldStep, Path
 from pyvelo.engine.places import Scope

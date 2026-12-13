@@ -7,9 +7,9 @@ from hypothesis import event, given, reject
 from hypothesis import strategies as st
 from pyvelo.client.enterprise_reads import plan_enterprise_save
 from pyvelo.client.plan_send import ModuleTarget, SavePlan, SaveResult, send_save
+from pyvelo.core.json import Json
 from pyvelo.engine.contracts import ModuleStep, ObjectStep
 from pyvelo.engine.findings import refusals
-from pyvelo.engine.json import Json
 from pyvelo.engine.minted import REFERENT_KEYS, is_minted
 from pyvelo.engine.objects import OBJECT_KINDS
 from pyvelo.testing import MockVcoClient

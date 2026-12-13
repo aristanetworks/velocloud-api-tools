@@ -6,6 +6,7 @@ from typing import Any, cast
 
 import pytest
 from pyvelo.client.models.configuration import DeviceSettingsData
+from pyvelo.core.json import Json
 from pyvelo.engine.diff import Remove, Set, diff
 from pyvelo.engine.document import (
     Context,
@@ -16,7 +17,6 @@ from pyvelo.engine.document import (
     read_document,
     target,
 )
-from pyvelo.engine.json import Json
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.records import ID_FREED_AND_TAKEN

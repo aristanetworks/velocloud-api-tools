@@ -2,8 +2,8 @@ from typing import cast
 
 import pytest
 import pyvelo.core.base
-import pyvelo.engine.json
-from pyvelo.engine.json import ABSENT, Json, copy_json, json_token, same_json
+import pyvelo.core.json
+from pyvelo.core.json import ABSENT, Json, copy_json, json_token, same_json
 
 
 def test_booleans_are_not_numbers() -> None:
@@ -39,9 +39,9 @@ def test_copy_json_keeps_scalars_and_absent() -> None:
 
 
 def test_core_still_exports_same_json() -> None:
-    assert pyvelo.core.base.same_json is pyvelo.engine.json.same_json
-    assert pyvelo.core.base.is_list is pyvelo.engine.json.is_list
-    assert pyvelo.core.base.is_dict is pyvelo.engine.json.is_dict
+    assert pyvelo.core.base.same_json is pyvelo.core.json.same_json
+    assert pyvelo.core.base.is_list is pyvelo.core.json.is_list
+    assert pyvelo.core.base.is_dict is pyvelo.core.json.is_dict
 
 
 @pytest.mark.parametrize(

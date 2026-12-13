@@ -7,9 +7,9 @@ from typing import Literal
 from pyvelo.client.models.configuration.device_settings.segment import (
     EdgeDirectSiteData,
 )
+from pyvelo.core.json import Json, copy_json, is_dict, is_list, same_json
 from pyvelo.engine.diff import Edit, diff, differs
 from pyvelo.engine.findings import Finding
-from pyvelo.engine.json import Json, copy_json, is_dict, is_list, same_json
 from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope, root_place
 from pyvelo.engine.schema import schema_of

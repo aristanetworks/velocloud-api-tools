@@ -6,8 +6,8 @@ from collections.abc import Callable, Container, Hashable, Iterable, Iterator, S
 from dataclasses import dataclass
 from typing import Literal, final
 
+from pyvelo.core.json import ABSENT, Absent, Json, Value, is_dict, is_list, same_json
 from pyvelo.engine.annotations import PairedBy
-from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict, is_list, same_json
 from pyvelo.engine.normalize import (
     canon,
     field_names,

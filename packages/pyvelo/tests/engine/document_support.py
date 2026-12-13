@@ -4,6 +4,15 @@ from typing import cast
 import ui_bases
 from pyvelo.client.models.configuration import FirewallData, QosData
 from pyvelo.client.models.configuration.profile_segments import module_template_value
+from pyvelo.core.json import (
+    ABSENT,
+    Absent,
+    Json,
+    Value,
+    copy_json,
+    is_dict,
+    same_json,
+)
 from pyvelo.engine import layers
 from pyvelo.engine.annotations import Dead
 from pyvelo.engine.configuration import edge_profile
@@ -25,15 +34,6 @@ from pyvelo.engine.document import (
 )
 from pyvelo.engine.export import identity_paths
 from pyvelo.engine.grammar import parse, wire_json
-from pyvelo.engine.json import (
-    ABSENT,
-    Absent,
-    Json,
-    Value,
-    copy_json,
-    is_dict,
-    same_json,
-)
 from pyvelo.engine.normalize import default_of
 from pyvelo.engine.pairing import holding, item_step, key_of, selection
 from pyvelo.engine.parsed import (

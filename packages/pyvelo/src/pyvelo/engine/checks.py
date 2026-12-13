@@ -3,12 +3,7 @@ import json
 from collections.abc import Iterator, Mapping
 from typing import Final
 
-from pyvelo.client.models.configuration.device_settings.families import (
-    FAMILIES,
-    also_stored,
-    ports,
-)
-from pyvelo.engine.json import Json, is_dict, is_list
+from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.engine.segment_ids import (
     SEGMENT_ID,
     UNBOUND,
@@ -18,6 +13,11 @@ from pyvelo.engine.segment_ids import (
     is_secondary_ip,
     segment_of,
     subinterface_segment,
+)
+from pyvelo.wire.families import (
+    FAMILIES,
+    also_stored,
+    ports,
 )
 
 type _Hub = tuple[str, str]

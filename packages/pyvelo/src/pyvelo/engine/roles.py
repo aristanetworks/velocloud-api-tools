@@ -4,12 +4,12 @@ from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Final, Literal, cast
 
+from pyvelo.core.json import Absent, Json, is_dict, is_list
 from pyvelo.engine.annotations import HubRole
 from pyvelo.engine.annotations import Role as Role  # noqa: PLC0414 (its home for the engine)
 from pyvelo.engine.derive import RowKey
 from pyvelo.engine.facts import NO_FACTS, Facts
 from pyvelo.engine.findings import Finding
-from pyvelo.engine.json import Absent, Json, is_dict, is_list
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.schema import MODULE_ROOTS, Field, List, Object, Union, schema_of
 from pyvelo.engine.segment_ids import entry_segment

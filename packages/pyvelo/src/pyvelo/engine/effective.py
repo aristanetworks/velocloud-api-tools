@@ -3,6 +3,16 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Final
 
+from pyvelo.core.json import (
+    ABSENT,
+    Absent,
+    Json,
+    Value,
+    copy_json,
+    is_dict,
+    is_list,
+    same_json,
+)
 from pyvelo.engine import layers
 from pyvelo.engine.diff import Edit, diff_at
 from pyvelo.engine.effective_base import (
@@ -26,16 +36,6 @@ from pyvelo.engine.inventory import (
     block_view,
     interface_segments,
     overlay_interfaces,
-)
-from pyvelo.engine.json import (
-    ABSENT,
-    Absent,
-    Json,
-    Value,
-    copy_json,
-    is_dict,
-    is_list,
-    same_json,
 )
 from pyvelo.engine.paths import Path
 from pyvelo.engine.places import Place, Scope

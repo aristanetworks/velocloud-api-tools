@@ -1,10 +1,10 @@
 import pytest
 from pyvelo.client.models.configuration import ControlPlaneData, QosData
+from pyvelo.core.json import Json
 from pyvelo.engine.compose import compose
 from pyvelo.engine.document import read_document, target
 from pyvelo.engine.draft import edit_one
 from pyvelo.engine.export import named
-from pyvelo.engine.json import Json
 from pyvelo.engine.normalize import normalize
 from pyvelo.engine.paths import FieldStep, Path
 from pyvelo.engine.places import Scope

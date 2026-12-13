@@ -1,13 +1,13 @@
 from typing import Any, Final
 
 import pytest
+from pyvelo.core.json import Json, is_dict
 from pyvelo.engine.check import check
 from pyvelo.engine.configuration import Unit
 from pyvelo.engine.contracts import ModuleStep, ObjectStep
 from pyvelo.engine.emit import SaveStep
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import Finding, refusals
-from pyvelo.engine.json import Json, is_dict
 from pyvelo.engine.objects import (
     ROOT,
     ObjectPlan,

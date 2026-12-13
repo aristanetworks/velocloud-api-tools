@@ -4,6 +4,7 @@ import pytest
 from hypothesis import event, given
 from hypothesis import strategies as st
 from pyvelo.core.identity import NetworkServiceIdentity
+from pyvelo.core.json import Json, copy_json, is_dict, same_json
 from pyvelo.engine import choices
 from pyvelo.engine.contracts import plan_row
 from pyvelo.engine.diff import diff
@@ -19,7 +20,6 @@ from pyvelo.engine.document import (
     target,
 )
 from pyvelo.engine.grammar import parse, unparse
-from pyvelo.engine.json import Json, copy_json, is_dict, same_json
 from pyvelo.engine.paths import FieldStep
 from pyvelo.engine.places import Scope
 

@@ -2,9 +2,9 @@ import uuid
 from typing import Any, cast
 
 import pytest
+from pyvelo.core.json import Json
 from pyvelo.engine.document import Context, plan_edits, read_document
 from pyvelo.engine.export import named
-from pyvelo.engine.json import Json
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from ui_bases import ui_module

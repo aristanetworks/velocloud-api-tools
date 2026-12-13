@@ -2,7 +2,7 @@
 
 from collections.abc import Iterator, Mapping
 
-from pyvelo.engine.json import Json, is_dict, is_list
+from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.engine.normalize import new_item_id_field
 from pyvelo.engine.pairing import key_of
 from pyvelo.engine.paths import AtStep, ItemStep, Path, render

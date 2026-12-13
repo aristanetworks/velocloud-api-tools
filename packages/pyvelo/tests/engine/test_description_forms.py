@@ -2,9 +2,9 @@ from typing import Final
 
 import pytest
 from pyvelo.client.models.configuration import DeviceSettingsData
+from pyvelo.core.json import ABSENT, Absent, Json, is_dict, is_list
 from pyvelo.engine.diff import diff, place_at
 from pyvelo.engine.export import named
-from pyvelo.engine.json import ABSENT, Absent, Json, is_dict, is_list
 from pyvelo.engine.normalize import holds_default
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Layer, Scope

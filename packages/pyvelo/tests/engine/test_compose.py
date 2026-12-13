@@ -13,6 +13,7 @@ from pydantic import MISSING
 from pydantic import Field as ModelField
 from pyvelo.client.models.configuration import DeviceSettingsData, FirewallData
 from pyvelo.core import NewItemId, VcoModel
+from pyvelo.core.json import ABSENT, Absent, Json, Value, is_dict
 from pyvelo.engine import choices, layers
 from pyvelo.engine.compose import compose_held
 from pyvelo.engine.contracts import read_edits
@@ -27,7 +28,6 @@ from pyvelo.engine.document import (
     target,
 )
 from pyvelo.engine.export import named
-from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict
 from pyvelo.engine.pairing import key_of
 from pyvelo.engine.paths import FieldStep, ItemStep, Path, render
 from pyvelo.engine.places import Layer, Place, Scope, field_place, root_place

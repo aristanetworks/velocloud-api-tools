@@ -28,8 +28,8 @@ from pyvelo.client.schemas.enterprise import (
     GetObjectGroups,
 )
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
+from pyvelo.core.json import Json
 from pyvelo.engine.creates import CreateKind
-from pyvelo.engine.json import Json
 from pyvelo.engine.objects import OBJECT_KINDS, holds, kinds_to_read
 from pyvelo.engine.requires import StoredRows
 

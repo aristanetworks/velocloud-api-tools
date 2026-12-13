@@ -9,6 +9,7 @@ from pyvelo.client.models.configuration import DeviceSettingsData, WanData
 from pyvelo.client.models.configuration.device_settings.segment import SegmentDns
 from pyvelo.client.models.configuration.wan.link import WanLinkCos
 from pyvelo.core import KeyField, Positional, VcoModel
+from pyvelo.core.json import Json, copy_json, is_dict, is_list, same_json
 from pyvelo.engine import diff as differ
 from pyvelo.engine import pairing, reading
 from pyvelo.engine.document import (
@@ -20,7 +21,6 @@ from pyvelo.engine.document import (
     plan_edits,
     read_document,
 )
-from pyvelo.engine.json import Json, copy_json, is_dict, is_list, same_json
 from pyvelo.engine.normalize import layer_default
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope

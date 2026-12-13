@@ -2,6 +2,15 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import NoReturn, cast
 
+from pyvelo.core.json import (
+    Absent,
+    Json,
+    Value,
+    copy_json,
+    is_dict,
+    is_list,
+    same_json,
+)
 from pyvelo.engine import choices, layers
 from pyvelo.engine.diff import Edit, Set, diff, place_at
 from pyvelo.engine.export import Internal, named
@@ -22,15 +31,6 @@ from pyvelo.engine.grammar import (
     selects_items,
     shown,
     unparse,
-)
-from pyvelo.engine.json import (
-    Absent,
-    Json,
-    Value,
-    copy_json,
-    is_dict,
-    is_list,
-    same_json,
 )
 from pyvelo.engine.normalize import (
     is_new_item_id,

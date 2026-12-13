@@ -3,10 +3,10 @@ from typing import cast
 
 import pytest
 from pyvelo.client.models.configuration import DeviceSettingsData
+from pyvelo.core.json import Json
 from pyvelo.engine.diff import Set
 from pyvelo.engine.document import Context, plan_edits, read_document, target
 from pyvelo.engine.export import named
-from pyvelo.engine.json import Json
 from pyvelo.engine.places import Scope
 from pyvelo.engine.records import DocumentError
 from pyvelo.engine.schema import schema_of

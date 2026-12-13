@@ -8,12 +8,12 @@ from pydantic import Field as ModelField
 from pyvelo.client.models.configuration import DeviceSettingsData, WanData
 from pyvelo.core import VcoModel
 from pyvelo.core.fields import KeyField, Secret
+from pyvelo.core.json import Json, copy_json, is_dict, is_list, same_json
 from pyvelo.engine import pairing
 from pyvelo.engine.annotations import ServerOwned
 from pyvelo.engine.check import Checked, check, redo
 from pyvelo.engine.diff import Add, Edit, Move, Remove, Set, apply, diff
 from pyvelo.engine.document import Context, target
-from pyvelo.engine.json import Json, copy_json, is_dict, is_list, same_json
 from pyvelo.engine.paths import FieldStep, ItemStep
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of

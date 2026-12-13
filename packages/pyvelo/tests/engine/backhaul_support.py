@@ -3,7 +3,7 @@ from collections.abc import Callable, Collection
 from typing import ClassVar, cast
 
 from pyvelo.core.identity import HubIdentity, NetworkServiceIdentity, SegmentIdentity
-from pyvelo.engine.json import Json
+from pyvelo.core.json import Json
 from pyvelo.engine.places import Scope
 from pyvelo.engine.records import Context
 

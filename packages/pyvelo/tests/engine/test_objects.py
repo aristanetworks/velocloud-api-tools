@@ -2,9 +2,9 @@ from dataclasses import replace
 from typing import Final
 
 import pytest
+from pyvelo.core.json import Json
 from pyvelo.engine.contracts import ObjectStep
 from pyvelo.engine.findings import Finding
-from pyvelo.engine.json import Json
 from pyvelo.engine.objects import (
     OBJECT_KINDS,
     ObjectPlan,

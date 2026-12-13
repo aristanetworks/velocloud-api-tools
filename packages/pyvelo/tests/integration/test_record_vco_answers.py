@@ -19,11 +19,11 @@ from live_support import (
     write_data,
 )
 from pyvelo.client.enums.configuration import ConfigurationModuleName as Name
-from pyvelo.engine.json import ABSENT, Absent, Value, same_json
+from pyvelo.core.json import ABSENT, Absent, Value, same_json
 from pyvelo.testing.answers import ANSWERS, ERRORS, GENERATED, Rewrite
 
 if TYPE_CHECKING:
-    from pyvelo.engine.json import Json
+    from pyvelo.core.json import Json
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 

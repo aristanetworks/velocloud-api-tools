@@ -2,12 +2,12 @@ from typing import Any, Final
 
 import pytest
 import ui_bases
+from pyvelo.core.json import Json
 from pyvelo.engine.configuration import Unit, judge_save, plan_configuration
 from pyvelo.engine.document import Context
 from pyvelo.engine.export import named
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import refusals
-from pyvelo.engine.json import Json
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schedule import Plan

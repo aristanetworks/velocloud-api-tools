@@ -9,8 +9,8 @@ from pyvelo.client.models.configuration.firewall import (
     FirewallSegment,
     FirewallServices,
 )
+from pyvelo.core.json import Json
 from pyvelo.core.layers import Edge, Profile
-from pyvelo.engine.json import Json
 from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
 from pyvelo.engine.records import DocumentError
 from pyvelo.engine.schema import MISSING

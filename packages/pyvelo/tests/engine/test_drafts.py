@@ -12,6 +12,7 @@ from pyvelo.client.models.configuration.qos.common import RouteType
 from pyvelo.client.models.configuration.qos.root import ServiceRateLimit
 from pyvelo.client.models.enterprise import DomainAddressEntry
 from pyvelo.client.schemas.enterprise import AddressObjectGroup
+from pyvelo.core.json import ABSENT, Json, copy_json, is_dict
 from pyvelo.core.layers import Edge, Profile
 from pyvelo.engine import draft as draft_module
 from pyvelo.engine.diff import (
@@ -26,7 +27,6 @@ from pyvelo.engine.diff import (
 )
 from pyvelo.engine.document import plan_edits, read_document
 from pyvelo.engine.draft import Draft, DraftClosed, UnitKey, edit, edit_one
-from pyvelo.engine.json import ABSENT, Json, copy_json, is_dict
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Place, Scope, field_place, item_place, root_place
 from pyvelo.engine.records import Context, DocumentError

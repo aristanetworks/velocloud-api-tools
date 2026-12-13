@@ -3,6 +3,16 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import cast
 
+from pyvelo.core.json import (
+    ABSENT,
+    Absent,
+    Json,
+    Value,
+    copy_json,
+    is_dict,
+    is_list,
+    same_json,
+)
 from pyvelo.engine import choices, layers
 from pyvelo.engine.diff import (
     Edit,
@@ -27,16 +37,6 @@ from pyvelo.engine.grammar import (
     unmodeled,
     unparse,
     writable_selector,
-)
-from pyvelo.engine.json import (
-    ABSENT,
-    Absent,
-    Json,
-    Value,
-    copy_json,
-    is_dict,
-    is_list,
-    same_json,
 )
 from pyvelo.engine.normalize import (
     default_of,

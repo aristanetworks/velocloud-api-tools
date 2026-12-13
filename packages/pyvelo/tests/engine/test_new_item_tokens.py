@@ -1,7 +1,7 @@
 import uuid
 from typing import Any, Final
 
-from pyvelo.engine.json import Json
+from pyvelo.core.json import Json
 from pyvelo.engine.new_ids import new_id_tokens, tokened
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of

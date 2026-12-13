@@ -3,8 +3,7 @@ from collections.abc import Iterator
 from dataclasses import replace
 from typing import cast
 
-from pyvelo.engine import choices
-from pyvelo.engine.json import (
+from pyvelo.core.json import (
     ABSENT,
     Absent,
     Json,
@@ -12,6 +11,7 @@ from pyvelo.engine.json import (
     is_dict,
     is_list,
 )
+from pyvelo.engine import choices
 from pyvelo.engine.layers import null_reads_as
 from pyvelo.engine.normalize import fixed_record
 from pyvelo.engine.pairing import (

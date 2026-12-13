@@ -16,10 +16,10 @@ from pyvelo.client.plan_send import (
     send_plan,
     send_save,
 )
+from pyvelo.core.json import Json
 from pyvelo.engine.configuration import Unit, plan_configuration
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import refusals
-from pyvelo.engine.json import Json
 from pyvelo.engine.places import Layer
 from pyvelo.engine.records import Context
 from pyvelo.testing import MockVcoClient, make_module_json

@@ -8,13 +8,13 @@ from pyvelo.client.models.configuration.device_settings.segment import (
     EdgeDirectSite,
     SegmentEdgeDirectProviderConfig,
 )
+from pyvelo.core.json import ABSENT, Json, is_dict
 from pyvelo.engine.annotations import DEAD_FIELD
 from pyvelo.engine.contracts import plan_row
 from pyvelo.engine.diff import Edit
 from pyvelo.engine.document import Context, DocumentError, read_document
 from pyvelo.engine.export import named
 from pyvelo.engine.findings import refusals
-from pyvelo.engine.json import ABSENT, Json, is_dict
 from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import schema_of

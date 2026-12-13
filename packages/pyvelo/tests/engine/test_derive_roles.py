@@ -3,6 +3,7 @@ from typing import Any, Final
 
 import pytest
 from hub_helpers import CLUSTER, HUB_A, HUB_B, MEMBER, Hub, ds_with_vpn
+from pyvelo.core.json import Json
 from pyvelo.engine.derive import RowKey
 from pyvelo.engine.facts import (
     ClusterFact,
@@ -12,7 +13,6 @@ from pyvelo.engine.facts import (
     SegmentFact,
 )
 from pyvelo.engine.findings import Finding
-from pyvelo.engine.json import Json
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.roles import (
     RoleEdit,

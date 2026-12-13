@@ -2,11 +2,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from typing import cast
 
-from pyvelo.engine import choices, layers
-from pyvelo.engine.derive import with_row_values
-from pyvelo.engine.diff import differs
-from pyvelo.engine.fallbacks import baseline
-from pyvelo.engine.json import (
+from pyvelo.core.json import (
     ABSENT,
     Absent,
     Json,
@@ -16,6 +12,10 @@ from pyvelo.engine.json import (
     is_list,
     same_json,
 )
+from pyvelo.engine import choices, layers
+from pyvelo.engine.derive import with_row_values
+from pyvelo.engine.diff import differs
+from pyvelo.engine.fallbacks import baseline
 from pyvelo.engine.names import NameLookup, name_of, names_of
 from pyvelo.engine.normalize import (
     canon,

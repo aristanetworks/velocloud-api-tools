@@ -3,7 +3,7 @@ from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Literal, cast
 
-from pyvelo.engine.json import (
+from pyvelo.core.json import (
     ABSENT,
     Absent,
     Json,

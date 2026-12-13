@@ -3,9 +3,9 @@ import math
 from dataclasses import dataclass, field
 from typing import Literal
 
+from pyvelo.core.json import ABSENT, Absent, Json, Value, copy_json, is_dict, is_list
 from pyvelo.engine.effective_base import Here, enumerated, flag, key_text
 from pyvelo.engine.effective_routed import V6
-from pyvelo.engine.json import ABSENT, Absent, Json, Value, copy_json, is_dict, is_list
 from pyvelo.engine.schema import Node
 
 type _Family = Literal["v4", "v6"]

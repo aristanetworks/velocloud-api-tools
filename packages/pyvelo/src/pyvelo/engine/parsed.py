@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field
 from typing import Final, Literal
 
-from pyvelo.engine.json import Json
+from pyvelo.core.json import Json
 from pyvelo.engine.layers import NullReading
 from pyvelo.engine.paths import Path
 from pyvelo.engine.places import Scope

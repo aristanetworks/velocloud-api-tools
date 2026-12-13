@@ -2,10 +2,10 @@ from collections.abc import Callable, Iterator
 from typing import Any, cast
 
 import pytest
+from pyvelo.core.json import ABSENT, Json, is_dict
 from pyvelo.engine import layers
 from pyvelo.engine.configuration import edge_profile
 from pyvelo.engine.document import Context, DocumentError, read_document
-from pyvelo.engine.json import ABSENT, Json, is_dict
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import MODULE_ROOTS, Field, List, Object, schema_of
 from segment_helpers import GLOBAL

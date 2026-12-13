@@ -6,11 +6,11 @@ from pyvelo.client.models.configuration.device_settings.root import (
     ModelLanInterfaces,
 )
 from pyvelo.client.models.configuration.device_settings.segment import SegmentBgp
+from pyvelo.core.json import Json
 from pyvelo.engine import layers
 from pyvelo.engine.configuration import judge_save
 from pyvelo.engine.diff import diff
 from pyvelo.engine.document import Context, plan_edits, read_document
-from pyvelo.engine.json import Json
 from pyvelo.engine.paths import FieldStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.records import DocumentError

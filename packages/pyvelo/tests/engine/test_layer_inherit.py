@@ -21,6 +21,7 @@ from pyvelo.client.models.configuration.device_settings.segment import (
     SegmentEdgeDirect,
     SegmentNat,
 )
+from pyvelo.core.json import ABSENT, Absent, Json, Value, is_dict, is_list
 from pyvelo.engine import layers
 from pyvelo.engine.change import three_way
 from pyvelo.engine.check import check
@@ -41,7 +42,6 @@ from pyvelo.engine.effective import (
 )
 from pyvelo.engine.export import named
 from pyvelo.engine.facts import Facts, SegmentFact
-from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict, is_list
 from pyvelo.engine.owned import Owns, parse_owned
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope

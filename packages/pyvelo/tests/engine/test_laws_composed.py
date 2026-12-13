@@ -3,7 +3,7 @@ from typing import Any, Final, cast
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from pyvelo.client.models.configuration.device_settings.families import block_key
+from pyvelo.core.json import Json, copy_json
 from pyvelo.engine.change import three_way
 from pyvelo.engine.configuration import (
     Prepared,
@@ -16,13 +16,13 @@ from pyvelo.engine.document import Context, document, target
 from pyvelo.engine.effective import effective
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import refusals
-from pyvelo.engine.json import Json, copy_json
 from pyvelo.engine.normalize import default_of
 from pyvelo.engine.objects import ObjectPlan
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.save import ConfigurationPart, plan_save
 from pyvelo.engine.stated import stated
+from pyvelo.wire.families import block_key
 
 from .ds_typical import DS, MODULE
 from .laws import judged

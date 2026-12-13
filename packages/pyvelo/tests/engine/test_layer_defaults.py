@@ -3,6 +3,7 @@ from typing import TYPE_CHECKING, Final, cast
 import pytest
 from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.client.models.configuration.device_settings.root import Ntp
+from pyvelo.core.json import ABSENT, Json
 from pyvelo.engine.annotations import LayerFlag
 from pyvelo.engine.document import (
     Context,
@@ -10,7 +11,6 @@ from pyvelo.engine.document import (
     read_document,
     target,
 )
-from pyvelo.engine.json import ABSENT, Json
 from pyvelo.engine.layers import with_defaults
 from pyvelo.engine.normalize import default_of
 from pyvelo.engine.paths import FieldStep, Path

@@ -3,13 +3,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Final, Literal, cast
 
-from pyvelo.engine.contracts import ObjectStep, read_edits
-from pyvelo.engine.diff import Add, Edit, Locator, Set
-from pyvelo.engine.export import named
-from pyvelo.engine.findings import Finding, of_error
-from pyvelo.engine.grammar import WAS, split_form
-from pyvelo.engine.jobs import EditJob, Pointer
-from pyvelo.engine.json import (
+from pyvelo.core.json import (
     ABSENT,
     Absent,
     Json,
@@ -17,6 +11,12 @@ from pyvelo.engine.json import (
     is_dict,
     is_list,
 )
+from pyvelo.engine.contracts import ObjectStep, read_edits
+from pyvelo.engine.diff import Add, Edit, Locator, Set
+from pyvelo.engine.export import named
+from pyvelo.engine.findings import Finding, of_error
+from pyvelo.engine.grammar import WAS, split_form
+from pyvelo.engine.jobs import EditJob, Pointer
 from pyvelo.engine.normalize import derived_wires, strip_owned, without_stale_derived
 from pyvelo.engine.order import Job
 from pyvelo.engine.pairing import ListKeys

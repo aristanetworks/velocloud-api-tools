@@ -178,6 +178,7 @@ def _module_violations(module: str, source: str, *, is_package: bool) -> list[st
             _within(name, root)
             for name in imported
             for root in ("pyvelo.core", "pydantic", "pydantic_core")
+            if not _within(name, "pyvelo.core.json")
         ):
             found.append(
                 (

@@ -21,7 +21,7 @@ from pyvelo.engine.schema import (
 )
 
 if TYPE_CHECKING:
-    from pyvelo.engine.json import Json
+    from pyvelo.core.json import Json
 
 
 class _Switch(VcoModel):

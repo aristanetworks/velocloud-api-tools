@@ -1,7 +1,7 @@
 from collections.abc import Iterator
 
+from pyvelo.core.json import Absent, Json, copy_json, is_dict
 from pyvelo.engine import choices
-from pyvelo.engine.json import Absent, Json, copy_json, is_dict
 from pyvelo.engine.schema import Object, node_objects
 from pyvelo.engine.templates import held_at
 

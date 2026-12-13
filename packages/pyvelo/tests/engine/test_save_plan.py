@@ -9,6 +9,7 @@ from engine_save_support import qos_rule
 from hub_helpers import HUB_A, HUB_B, NOT_A_HUB, Hub, ds_with_vpn
 from hypothesis import event, given
 from hypothesis import strategies as st
+from pyvelo.core.json import ABSENT, Json
 from pyvelo.engine.configuration import Unit, plan_configuration
 from pyvelo.engine.contracts import CallStep, ModuleStep, ObjectStep, placeholder
 from pyvelo.engine.diff import diff
@@ -17,7 +18,6 @@ from pyvelo.engine.export import named
 from pyvelo.engine.facts import EdgeFact, Facts, SegmentFact, ServiceFact
 from pyvelo.engine.findings import refusals
 from pyvelo.engine.jobs import EditJob
-from pyvelo.engine.json import ABSENT, Json
 from pyvelo.engine.objects import ROOT as OBJECTS
 from pyvelo.engine.objects import ObjectPlan, plan_objects, stored_objects
 from pyvelo.engine.order import Job, StillNeeded, Stuck

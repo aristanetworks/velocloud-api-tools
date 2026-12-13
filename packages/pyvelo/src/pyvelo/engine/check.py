@@ -2,6 +2,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from typing import Literal, final, override
 
+from pyvelo.core.json import Absent, Json, copy_json, is_dict, is_list, same_json
 from pyvelo.engine.diff import (
     Add,
     Edit,
@@ -16,7 +17,6 @@ from pyvelo.engine.diff import (
     judge_each,
     rename_of,
 )
-from pyvelo.engine.json import Absent, Json, copy_json, is_dict, is_list, same_json
 from pyvelo.engine.normalize import is_owned, is_readded, own_order
 from pyvelo.engine.pairing import key_of, pair_items
 from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path

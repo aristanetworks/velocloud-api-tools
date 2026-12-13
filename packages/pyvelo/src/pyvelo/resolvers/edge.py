@@ -5,7 +5,6 @@ from typing import override
 from pydantic import MISSING
 
 from pyvelo.client.enums.edge import EdgeField
-from pyvelo.client.models.configuration.device_settings.families import family_of
 from pyvelo.client.schemas.edge_filter_spec import EVERY_EDGE_STATE
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdges
 from pyvelo.core.identity import (
@@ -17,6 +16,7 @@ from pyvelo.core.identity import (
     IdentityKey,
 )
 from pyvelo.resolvers.base import BaseResolver, ResolverContext
+from pyvelo.wire.families import family_of
 
 _KEPT_FIELDS = (
     EdgeField.ID,

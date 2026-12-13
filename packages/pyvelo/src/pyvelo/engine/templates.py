@@ -5,13 +5,14 @@ from dataclasses import dataclass, field
 from importlib.resources import files
 from typing import Final, Literal, cast
 
+from pyvelo.core.json import ABSENT, Absent, Json, Value, copy_json, is_dict
 from pyvelo.engine import layers
-from pyvelo.engine.json import ABSENT, Absent, Json, Value, copy_json, is_dict
 from pyvelo.engine.normalize import default_of, is_owned
 from pyvelo.engine.owned import OwnedPattern, matches, parse_owned
 from pyvelo.engine.paths import FieldStep, Path
 from pyvelo.engine.places import Place, Scope, field_place, variant
 from pyvelo.engine.schema import MODULE_ROOTS, Field, Object, node_objects, schema_of
+from pyvelo.wire import template_text
 
 PACKAGE: Final = "pyvelo.client.models.configuration"
 NONE_STATED: Final[frozenset[Path]] = frozenset()
@@ -26,26 +27,24 @@ class Declared:
 
 
 TABLE: Final[tuple[Declared, ...]] = (
-    Declared(
-        "QOS", "both", "segments[*].rules", "qos/templates/business_policy_rule.json"
-    ),
+    Declared("QOS", "both", "segments[*].rules", "business_policy_rule"),
     Declared(
         "firewall",
         "both",
         "segments[*].outbound",
-        "firewall/templates/outbound_rule.json",
+        "outbound_rule",
     ),
     Declared(
         "deviceSettings",
         "both",
         "segments[*].bgp.neighbors",
-        "device_settings/templates/bgp_neighbor.json",
+        "bgp_neighbor",
     ),
     Declared(
         "deviceSettings",
         "both",
         "segments[*].bgp.v6Detail.neighbors",
-        "device_settings/templates/bgp_v6_neighbor.json",
+        "bgp_v6_neighbor",
     ),
     Declared("WAN", "edge", "links", "wan/templates/link.json"),
 )
@@ -75,10 +74,15 @@ def _steps(text: str) -> tuple[str, ...]:
     return tuple(text.split("."))
 
 
+def text_of(file: str) -> str:
+    if "/" not in file:
+        return template_text(file)
+    return files(PACKAGE).joinpath(file).read_text(encoding="utf-8")
+
+
 @functools.cache
 def loaded(file: str) -> Template:
-    text = files(PACKAGE).joinpath(file).read_text(encoding="utf-8")
-    data = cast("dict[str, Json]", json.loads(text))
+    data = cast("dict[str, Json]", json.loads(text_of(file)))
     variants = cast("dict[str, Json] | None", data.get("variants"))
     drop = {} if variants is None else cast("dict[str, list[str]]", variants["drop"])
     puts = (

@@ -4,13 +4,13 @@ from typing import Any, Final
 
 import pytest
 from hub_helpers import HUB_B, ds_with_vpn
+from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.engine.configuration import Unit
 from pyvelo.engine.contracts import CallStep, CreateStep, ModuleStep, placeholder
 from pyvelo.engine.creates import CreatePlan, create_jobs, plan_creates
 from pyvelo.engine.emit import SaveStep
 from pyvelo.engine.facts import EdgeFact, Facts, SegmentFact
 from pyvelo.engine.findings import refusals
-from pyvelo.engine.json import Json, is_dict, is_list
 from pyvelo.engine.minted import is_minted, unbound_answer
 from pyvelo.engine.objects import ObjectPlan
 from pyvelo.engine.paths import FieldStep, ItemStep, Path

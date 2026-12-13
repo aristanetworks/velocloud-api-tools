@@ -6,7 +6,7 @@ from hub_helpers import ds_with_vpn
 from pyvelo.client.plan_send import SavePlan
 from pyvelo.client.schemas import NetworkSegment
 from pyvelo.client.schemas.enterprise import InsertEnterpriseService
-from pyvelo.engine.json import Json
+from pyvelo.core.json import Json
 from pyvelo.testing import MockVcoClient, make_module_json, network_segment_wire
 from refs_helpers import dns, segment_row
 from segment_helpers import GLOBAL, GUEST, descriptor, firewall_entry, qos_entry

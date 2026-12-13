@@ -1,7 +1,6 @@
 import pytest
 from pyvelo.client.models.configuration import DeviceSettingsData
-from pyvelo.engine.document import Context, named, plan_edits, read_document, target
-from pyvelo.engine.json import (
+from pyvelo.core.json import (
     ABSENT,
     Absent,
     Json,
@@ -10,6 +9,7 @@ from pyvelo.engine.json import (
     is_list,
     same_json,
 )
+from pyvelo.engine.document import Context, named, plan_edits, read_document, target
 from pyvelo.engine.places import Scope
 from pyvelo.engine.repairs import Repair, repair_document, stored_repairs
 from pyvelo.engine.schema import schema_of

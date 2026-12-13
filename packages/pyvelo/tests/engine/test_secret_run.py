@@ -1,5 +1,5 @@
 import pytest
-from pyvelo.engine.json import ABSENT, Value
+from pyvelo.core.json import ABSENT, Value
 from pyvelo.engine.secrets import ProviderFailed, SecretCounts, SecretRun
 from secret_support import fake_decrypt, provider_of, refusing_decrypt
 

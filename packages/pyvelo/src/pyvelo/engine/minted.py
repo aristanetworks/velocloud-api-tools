@@ -6,10 +6,10 @@ from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Final
 
+from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.engine.contracts import placeholder
 from pyvelo.engine.creates import CreatePlan
 from pyvelo.engine.facts import Answer, EdgeFact, Facts, ServiceFact
-from pyvelo.engine.json import Json, is_dict, is_list
 from pyvelo.engine.names import NameLookup, NameOverlay, logical_text
 from pyvelo.engine.objects import OBJECT_KINDS, ObjectPlan
 from pyvelo.engine.schema import (

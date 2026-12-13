@@ -5,6 +5,16 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import cast
 
+from pyvelo.core.json import (
+    ABSENT,
+    Absent,
+    Json,
+    Value,
+    copy_json,
+    is_dict,
+    is_list,
+    same_json,
+)
 from pyvelo.engine.annotations import (
     AbsentWhen,
     Dead,
@@ -20,16 +30,6 @@ from pyvelo.engine.annotations import (
     ServerOwned,
     declared_default,
     ipv6_text,
-)
-from pyvelo.engine.json import (
-    ABSENT,
-    Absent,
-    Json,
-    Value,
-    copy_json,
-    is_dict,
-    is_list,
-    same_json,
 )
 from pyvelo.engine.paths import AtStep, FieldStep, Path
 from pyvelo.engine.places import (

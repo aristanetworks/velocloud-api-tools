@@ -4,6 +4,7 @@ import pytest
 from pyvelo.client.models.configuration import (
     DeviceSettingsData,
 )
+from pyvelo.core.json import Json, copy_json
 from pyvelo.engine.change import three_way
 from pyvelo.engine.configuration import judge_save
 from pyvelo.engine.diff import diff
@@ -17,7 +18,6 @@ from pyvelo.engine.document import (
     target,
 )
 from pyvelo.engine.findings import refusals
-from pyvelo.engine.json import Json, copy_json
 from pyvelo.engine.paths import AtStep, FieldStep, Path, render
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import schema_of

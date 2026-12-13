@@ -4,6 +4,7 @@ from typing import Any, Final, Literal, cast
 import pytest
 import ui_bases
 from pyvelo.client.models.configuration import DeviceSettingsData
+from pyvelo.core.json import ABSENT, Json, Value
 from pyvelo.engine.configuration import Unit, plan_configuration
 from pyvelo.engine.diff import Set, apply, diff
 from pyvelo.engine.document import (
@@ -15,7 +16,6 @@ from pyvelo.engine.document import (
 )
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import refusals
-from pyvelo.engine.json import ABSENT, Json, Value
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope, field_place, item_place, root_place
 from pyvelo.engine.records import PROFILE_NEEDED_TO_OVERRIDE

@@ -2,6 +2,17 @@ import functools
 from collections.abc import Callable, Hashable, Iterator, Mapping
 from typing import Literal, NamedTuple, cast
 
+from pyvelo.core.json import (
+    ABSENT,
+    Absent,
+    Json,
+    Value,
+    copy_json,
+    is_dict,
+    is_list,
+    json_token,
+    same_json,
+)
 from pyvelo.engine.annotations import (
     CopiedToEdge,
     Flag,
@@ -14,17 +25,6 @@ from pyvelo.engine.annotations import (
     ResetOnRemove,
 )
 from pyvelo.engine.diff import differs
-from pyvelo.engine.json import (
-    ABSENT,
-    Absent,
-    Json,
-    Value,
-    copy_json,
-    is_dict,
-    is_list,
-    json_token,
-    same_json,
-)
 from pyvelo.engine.normalize import (
     default_of,
     is_dead,

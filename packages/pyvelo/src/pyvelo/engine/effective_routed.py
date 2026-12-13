@@ -1,9 +1,4 @@
-from pyvelo.client.models.configuration.device_settings import families
-from pyvelo.engine import layers
-from pyvelo.engine.annotations import KeepBy
-from pyvelo.engine.effective_base import Here, item_object, selected, without
-from pyvelo.engine.inventory import MODELS
-from pyvelo.engine.json import (
+from pyvelo.core.json import (
     ABSENT,
     Absent,
     Json,
@@ -13,7 +8,12 @@ from pyvelo.engine.json import (
     is_list,
     same_json,
 )
+from pyvelo.engine import layers
+from pyvelo.engine.annotations import KeepBy
+from pyvelo.engine.effective_base import Here, item_object, selected, without
+from pyvelo.engine.inventory import MODELS
 from pyvelo.engine.schema import Keyed, List, Node, Object, node_objects
+from pyvelo.wire import families
 
 _OVERRIDE = "override"
 SUBS = "subinterfaces"

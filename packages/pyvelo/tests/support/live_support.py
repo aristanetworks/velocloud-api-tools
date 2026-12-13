@@ -239,10 +239,10 @@ from pyvelo.core import (
     VcoModel,
 )
 from pyvelo.core.identity import HubLogicalId, ResolutionError
+from pyvelo.core.json import ABSENT, Absent
 from pyvelo.engine.configuration import ALWAYS_SEND_REFS
 from pyvelo.engine.contracts import APPEND_ONLY_REF_NAMES
 from pyvelo.engine.diff import Add, Edit, Locator, Remove, Set, diff
-from pyvelo.engine.json import ABSENT, Absent
 from pyvelo.engine.normalize import is_owned, strip_owned
 from pyvelo.engine.paths import AtStep, FieldStep, Path
 from pyvelo.engine.places import Scope
@@ -269,7 +269,7 @@ if TYPE_CHECKING:
         EnableEdgeHub,
     )
     from pyvelo.client.schemas.profiles import CreateProfile
-    from pyvelo.engine.json import Json
+    from pyvelo.core.json import Json
 
 SYNTHETIC_PREFIX = "pyvelo-it-"
 """Every rule, description and the like these tests add starts with this."""

@@ -3,14 +3,14 @@
 from collections.abc import Mapping
 from typing import Final
 
-from pyvelo.client.models.configuration.device_settings import families
-from pyvelo.engine.json import Json, is_dict, is_list
+from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.engine.segment_ids import (
     has_wan_overlay,
     interface_segment,
     subinterface_segment,
 )
 from pyvelo.engine.validate import PORT, Sets
+from pyvelo.wire import families
 
 MODELS: Final = "models"
 ROUTED: Final = "routedInterfaces"

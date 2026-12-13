@@ -17,6 +17,7 @@ from positional_module import NONE, SHIFTED, ShiftedData, shifted, with_shifted_
 from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.client.operations.edge import EdgeMixin
 from pyvelo.client.operations.enterprise import EnterpriseMixin
+from pyvelo.core.json import Json
 from pyvelo.engine.annotations import AlsoChanges, HubRole
 from pyvelo.engine.contracts import (
     CallStep,
@@ -27,7 +28,6 @@ from pyvelo.engine.diff import Edit, Replace, diff
 from pyvelo.engine.emit import Exclusive
 from pyvelo.engine.facts import EdgeFact, Facts, SegmentFact
 from pyvelo.engine.findings import Finding, refusals
-from pyvelo.engine.json import Json
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.requires import changes, role_modules

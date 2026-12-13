@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from typing import Self
 
-from pyvelo.engine.json import ABSENT, Absent, Json, Value, copy_json
+from pyvelo.core.json import ABSENT, Absent, Json, Value, copy_json
 from pyvelo.engine.paths import AtStep, FieldStep, Path, Step
 from pyvelo.engine.places import Place, variant
 from pyvelo.engine.schema import List, Object

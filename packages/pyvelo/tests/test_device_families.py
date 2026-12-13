@@ -4,7 +4,9 @@ from pathlib import Path
 from typing import Any, Final
 
 import pytest
-from pyvelo.client.models.configuration.device_settings.families import (
+from pyvelo.client.models.configuration.device_settings.root import ModelInterfaces
+from pyvelo.core.fields import ConfigContext
+from pyvelo.wire.families import (
     FAMILIES,
     Port,
     also_stored,
@@ -12,8 +14,6 @@ from pyvelo.client.models.configuration.device_settings.families import (
     family_of,
     ports,
 )
-from pyvelo.client.models.configuration.device_settings.root import ModelInterfaces
-from pyvelo.core.fields import ConfigContext
 
 OLD: Final[dict[str, Any]] = json.loads(
     (Path(__file__).parent / "fixtures" / "old_device_families.json").read_text()

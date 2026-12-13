@@ -2,6 +2,7 @@ from typing import Final
 
 import pytest
 from pyvelo.client.models.configuration import DeviceSettingsData
+from pyvelo.core.json import is_dict
 from pyvelo.engine import layers
 from pyvelo.engine.document import (
     Context,
@@ -10,7 +11,6 @@ from pyvelo.engine.document import (
     read_document,
 )
 from pyvelo.engine.export import Internal, named
-from pyvelo.engine.json import is_dict
 from pyvelo.engine.places import Scope
 from pyvelo.engine.records import EXPORT_NEEDS_PROFILE
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of

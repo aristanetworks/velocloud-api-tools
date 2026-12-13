@@ -3,8 +3,8 @@ from collections.abc import Callable, Hashable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Literal, cast
 
+from pyvelo.core.json import Absent, Json, copy_json, is_dict, is_list
 from pyvelo.engine.diff import Add, Edit, Locator, Move, Remove, Set, apply
-from pyvelo.engine.json import Absent, Json, copy_json, is_dict, is_list
 from pyvelo.engine.order import Job, components
 from pyvelo.engine.pairing import key_of
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path, Step

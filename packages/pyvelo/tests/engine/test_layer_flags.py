@@ -12,6 +12,7 @@ from pyvelo.client.models.configuration.device_settings.segment import (
     SegmentBgp,
 )
 from pyvelo.client.models.configuration.qos.segment import QosSegment
+from pyvelo.core.json import ABSENT, Json, Value, copy_json, is_dict
 from pyvelo.engine.configuration import edge_profile
 from pyvelo.engine.diff import Add, Edit, Set, apply
 from pyvelo.engine.document import (
@@ -23,7 +24,6 @@ from pyvelo.engine.document import (
     read_document,
     turn_on_flags,
 )
-from pyvelo.engine.json import ABSENT, Json, Value, copy_json, is_dict
 from pyvelo.engine.layers import flag_fields, is_local, runs_with, writable
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Layer, Scope

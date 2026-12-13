@@ -9,7 +9,7 @@ from pyvelo.engine.schema import ENGINE_REF_ROWS, MODULE_ROOTS, schema_of
 from segment_helpers import GUEST, identity
 
 if TYPE_CHECKING:
-    from pyvelo.engine.json import Json
+    from pyvelo.core.json import Json
 
 ENGINE_ONLY = frozenset(row.name for row in ENGINE_REF_ROWS.values())
 

@@ -3,6 +3,7 @@ from typing import cast
 
 import pytest
 from pyvelo.core.identity import NetworkServiceIdentity
+from pyvelo.core.json import Json, copy_json, is_dict
 from pyvelo.engine.contracts import plan_row
 from pyvelo.engine.document import (
     Context,
@@ -11,7 +12,6 @@ from pyvelo.engine.document import (
     plan_edits,
     read_document,
 )
-from pyvelo.engine.json import Json, copy_json, is_dict
 from pyvelo.engine.paths import FieldStep
 from pyvelo.engine.places import Scope
 

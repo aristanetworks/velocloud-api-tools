@@ -3,10 +3,10 @@ from typing import Any, cast
 
 import pytest
 from pyvelo.client.models.configuration import DeviceSettingsData, WanData
+from pyvelo.core.json import ABSENT, Json
 from pyvelo.engine import choices, layers, pairing
 from pyvelo.engine.diff import Add, Move, Remove, Set
 from pyvelo.engine.document import Context, nest, plan_edits, read_document
-from pyvelo.engine.json import ABSENT, Json
 from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import schema_of

@@ -10,6 +10,7 @@ from pyvelo.client.models.configuration.qos.rule import QosRule
 from pyvelo.client.models.configuration.wan.link import WanLinkCosEntry
 from pyvelo.core import VcoModel
 from pyvelo.core.fields import KeyField
+from pyvelo.core.json import ABSENT, Json, is_dict, is_list, same_json
 from pyvelo.engine import normalize as normalize_module
 from pyvelo.engine.annotations import (
     Default,
@@ -19,7 +20,6 @@ from pyvelo.engine.annotations import (
     ipv6_text,
 )
 from pyvelo.engine.diff import diff
-from pyvelo.engine.json import ABSENT, Json, is_dict, is_list, same_json
 from pyvelo.engine.normalize import (
     ModuleRules,
     canon,

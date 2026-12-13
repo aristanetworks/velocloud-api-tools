@@ -6,10 +6,10 @@ from pyvelo.client.models.configuration.firewall import (
 from pyvelo.client.models.configuration.firewall.rule_action import InboundNatSettings
 from pyvelo.client.models.configuration.qos.rule import QosNatSettings, QosRuleMatch
 from pyvelo.core import VcoModel
+from pyvelo.core.json import Json, copy_json, is_dict
 from pyvelo.engine.annotations import IPV6_TEXT, Equivalent, ipv6_text
 from pyvelo.engine.diff import diff
 from pyvelo.engine.document import Context, nest, read_document
-from pyvelo.engine.json import Json, copy_json, is_dict
 from pyvelo.engine.paths import Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import Object, schema_of

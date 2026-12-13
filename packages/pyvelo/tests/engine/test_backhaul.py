@@ -5,6 +5,7 @@ import pytest
 from hypothesis import event, given
 from hypothesis import strategies as st
 from pyvelo.core.identity import NetworkServiceIdentity, SegmentIdentity
+from pyvelo.core.json import Absent, Json, copy_json, is_dict, same_json
 from pyvelo.engine import choices, pairing, repairs
 from pyvelo.engine.configuration import Unit, plan_configuration
 from pyvelo.engine.contracts import ModuleStep, plan_row
@@ -24,7 +25,6 @@ from pyvelo.engine.document import (
 from pyvelo.engine.facts import Facts, HubServiceFact, SegmentFact
 from pyvelo.engine.findings import refusals
 from pyvelo.engine.grammar import parse, unparse
-from pyvelo.engine.json import Absent, Json, copy_json, is_dict, same_json
 from pyvelo.engine.paths import FieldStep, ItemStep
 from pyvelo.engine.places import Scope
 from pyvelo.engine.roles import RoleKey

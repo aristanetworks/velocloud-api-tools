@@ -6,7 +6,7 @@ from pyvelo.client.models.configuration.common import SegmentMetadata
 from pyvelo.client.models.configuration.qos import QosRule
 from pyvelo.client.models.configuration.qos.rule import QosRuleMatch
 from pyvelo.core.enums import NetworkSegmentType
-from pyvelo.engine.json import Json, copy_json
+from pyvelo.core.json import Json, copy_json
 from pyvelo.engine.schema import (
     FieldValueError,
     List,

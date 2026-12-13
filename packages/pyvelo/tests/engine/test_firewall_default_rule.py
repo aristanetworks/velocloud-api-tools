@@ -2,8 +2,8 @@ from typing import Final
 
 import pytest
 from pyvelo.client.models.configuration import FirewallData
+from pyvelo.core.json import Json, is_dict
 from pyvelo.engine.document import Context, target
-from pyvelo.engine.json import Json, is_dict
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import schema_of
 

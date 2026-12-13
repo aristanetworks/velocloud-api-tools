@@ -21,11 +21,11 @@ from pyvelo.client.engine_save import load_configuration
 from pyvelo.client.plan_send import ModuleTarget, PlanChanged, Sent
 from pyvelo.config import ConfigPipeline, ConfigState
 from pyvelo.config import pipeline as pipeline_module
+from pyvelo.core.json import Json
 from pyvelo.engine.contracts import CallStep, ModuleStep
 from pyvelo.engine.diff import diff
 from pyvelo.engine.document import Context, target
 from pyvelo.engine.findings import PlanRefused, refusals
-from pyvelo.engine.json import Json
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of

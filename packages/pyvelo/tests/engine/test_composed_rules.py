@@ -4,6 +4,7 @@ from typing import Any, Final, cast
 
 import pytest
 import ui_bases
+from pyvelo.core.json import Json, is_dict
 from pyvelo.engine import checks, schema
 from pyvelo.engine.checks import Broken
 from pyvelo.engine.configuration import (
@@ -14,7 +15,6 @@ from pyvelo.engine.configuration import (
 )
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import refusals
-from pyvelo.engine.json import Json, is_dict
 from pyvelo.engine.objects import ObjectPlan
 from pyvelo.engine.places import Layer
 from pyvelo.engine.records import Context

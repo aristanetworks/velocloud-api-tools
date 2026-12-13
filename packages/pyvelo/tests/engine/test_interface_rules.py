@@ -5,6 +5,7 @@ from typing import Any, Final, Literal, cast
 
 import pytest
 import ui_bases
+from pyvelo.core.json import ABSENT, Json
 from pyvelo.engine import checks
 from pyvelo.engine.configuration import (
     Unit,
@@ -15,7 +16,6 @@ from pyvelo.engine.configuration import (
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import refusals
 from pyvelo.engine.inventory import interface_segments
-from pyvelo.engine.json import ABSENT, Json
 from pyvelo.engine.paths import FieldStep, render
 from pyvelo.engine.places import Scope
 from pyvelo.engine.records import Context

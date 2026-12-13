@@ -108,6 +108,7 @@ from pyvelo.core.identity import (
 from pyvelo.core.identity import (
     UrlReputationFilteringIdentity as UrlReputationFilteringIdentity,  # noqa: PLC0414 (re-exported for the engine modules)
 )
+from pyvelo.core.json import ABSENT, Value, is_dict
 from pyvelo.core.layers import Composed, Edge, Profile, inner_adapter
 from pyvelo.core.owned import Owned as Owned  # noqa: PLC0414 (re-exported for the engine modules)
 from pyvelo.engine import checks
@@ -143,7 +144,6 @@ from pyvelo.engine.annotations import (
     SharedAcross,
     declared_default,
 )
-from pyvelo.engine.json import ABSENT, Value, is_dict
 from pyvelo.engine.order import components
 
 

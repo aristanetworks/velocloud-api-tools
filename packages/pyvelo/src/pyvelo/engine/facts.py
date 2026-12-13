@@ -3,7 +3,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Literal
 
-from pyvelo.engine.json import Json
+from pyvelo.core.json import Json
 
 _EMPTY: Mapping[object, object] = MappingProxyType({})
 

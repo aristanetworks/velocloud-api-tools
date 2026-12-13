@@ -10,6 +10,7 @@ from pyvelo.client.models.configuration.device_settings.routed_interface import 
     RoutedInterfaceSfpDsl,
 )
 from pyvelo.core import VcoModel
+from pyvelo.core.json import ABSENT, Json, copy_json, is_dict, same_json
 from pyvelo.engine import layers
 from pyvelo.engine.diff import Edit, Locator, Remove, Set, diff, place_at
 from pyvelo.engine.document import (
@@ -22,7 +23,6 @@ from pyvelo.engine.document import (
     read_document,
     target,
 )
-from pyvelo.engine.json import ABSENT, Json, copy_json, is_dict, same_json
 from pyvelo.engine.normalize import default_of
 from pyvelo.engine.pairing import value_at
 from pyvelo.engine.paths import AtStep, EntryStep, FieldStep, ItemStep, Path, Step

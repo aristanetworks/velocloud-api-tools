@@ -8,8 +8,8 @@ from pyvelo.client.models.configuration.device_settings.routed_interface import 
 from pyvelo.client.models.configuration.device_settings.segment import SegmentRoutes
 from pyvelo.core import Alias, VcoModel
 from pyvelo.core.fields import KeyField
+from pyvelo.core.json import Json
 from pyvelo.engine.annotations import OwnOrder
-from pyvelo.engine.json import Json
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
 

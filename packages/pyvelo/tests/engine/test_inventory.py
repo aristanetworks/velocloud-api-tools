@@ -3,6 +3,7 @@ from typing import Any, Final
 
 import pytest
 import ui_bases
+from pyvelo.core.json import ABSENT, Json
 from pyvelo.engine.configuration import Unit, plan_configuration, profile_sets
 from pyvelo.engine.contracts import ModuleStep
 from pyvelo.engine.effective import edge_sets
@@ -14,7 +15,6 @@ from pyvelo.engine.inventory import (
     overlay_interfaces,
     port_members,
 )
-from pyvelo.engine.json import ABSENT, Json
 from pyvelo.engine.paths import FieldStep, Path, render
 from pyvelo.engine.places import Scope
 from pyvelo.engine.records import Context

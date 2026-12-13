@@ -10,7 +10,7 @@ from pyvelo.client.schemas.enterprise import (
     GetSecurityServiceGroupObjectGroups,
     SecurityServiceGroupObjectGroup,
 )
-from pyvelo.engine.json import Json
+from pyvelo.core.json import Json
 from pyvelo.testing import MockVcoClient
 
 ADDRESSES: list[Json] = [

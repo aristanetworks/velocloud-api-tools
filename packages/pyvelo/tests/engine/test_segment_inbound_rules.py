@@ -12,9 +12,9 @@ from engine_save_support import (
     updates,
     world,
 )
+from pyvelo.core.json import ABSENT
 from pyvelo.engine.document import named
 from pyvelo.engine.findings import refusals
-from pyvelo.engine.json import ABSENT
 from pyvelo.engine.paths import FieldStep, ItemStep
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
@@ -22,7 +22,7 @@ from pyvelo.testing import MockVcoClient
 from segment_helpers import GLOBAL, GUEST, descriptor
 
 if TYPE_CHECKING:
-    from pyvelo.engine.json import Json
+    from pyvelo.core.json import Json
 
 FIREWALL: Final = "firewall"
 ROOT = schema_of(MODULE_ROOTS[FIREWALL])

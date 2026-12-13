@@ -1,11 +1,11 @@
 from typing import Final
 
+from pyvelo.core.json import Json
 from pyvelo.engine.configuration import Unit, plan_configuration
 from pyvelo.engine.contracts import plan_row
 from pyvelo.engine.diff import Edit, Set
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import refusals
-from pyvelo.engine.json import Json
 from pyvelo.engine.paths import FieldStep, Path
 from pyvelo.engine.records import Context
 from pyvelo.engine.schedule import Plan

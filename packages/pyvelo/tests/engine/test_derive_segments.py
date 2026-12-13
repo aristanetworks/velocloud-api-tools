@@ -4,11 +4,11 @@ from typing import Any, Final, cast
 
 import pytest
 from pyvelo.client.models.configuration.profile_segments import new_segment_entry
+from pyvelo.core.json import ABSENT, Json
 from pyvelo.engine.configuration import Unit, plan_configuration
 from pyvelo.engine.diff import Add, Set, apply
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import Finding, refusals
-from pyvelo.engine.json import ABSENT, Json
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.records import Context

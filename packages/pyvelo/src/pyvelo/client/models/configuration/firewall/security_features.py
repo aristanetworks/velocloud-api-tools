@@ -9,7 +9,7 @@ from pyvelo.core import VcoModel
 from pyvelo.engine import annotations as rules
 
 if TYPE_CHECKING:
-    from pyvelo.engine.json import Json
+    from pyvelo.core.json import Json
 
 _TEMPLATE = cast(
     "dict[str, Json]", module_template_value("firewall", "networkProtectionSettings")

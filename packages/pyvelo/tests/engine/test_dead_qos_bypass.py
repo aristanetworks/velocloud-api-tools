@@ -1,8 +1,8 @@
 import pytest
+from pyvelo.core.json import Json, copy_json, is_dict
 from pyvelo.engine.annotations import DEAD_FIELD
 from pyvelo.engine.contracts import plan_row
 from pyvelo.engine.document import DocumentError, named
-from pyvelo.engine.json import Json, copy_json, is_dict
 from pyvelo.engine.places import Scope
 
 from .document_support import (

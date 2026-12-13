@@ -7,11 +7,11 @@ from pydantic import MISSING
 from pyvelo.client.models.configuration.wan.link import WanLink
 from pyvelo.client.models.configuration.wan.root import WanData
 from pyvelo.core import VcoModel
+from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.engine.diff import Add, Edit, Set, diff
 from pyvelo.engine.document import Context, plan_edits, read_document
 from pyvelo.engine.draft import edit_one
 from pyvelo.engine.export import named
-from pyvelo.engine.json import Json, is_dict, is_list
 from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.records import DocumentError

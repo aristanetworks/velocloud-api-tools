@@ -3,6 +3,7 @@ from typing import Any, Final, Literal, cast
 
 import pytest
 import ui_bases
+from pyvelo.core.json import Json, copy_json, is_dict, is_list
 from pyvelo.engine.configuration import Unit, plan_configuration
 from pyvelo.engine.contracts import plan_row
 from pyvelo.engine.diff import apply
@@ -10,7 +11,6 @@ from pyvelo.engine.document import plan_edits, read_document
 from pyvelo.engine.effective import effective
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import refusals
-from pyvelo.engine.json import Json, copy_json, is_dict, is_list
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import Context
 from pyvelo.engine.repairs import repair_document, stored_repairs

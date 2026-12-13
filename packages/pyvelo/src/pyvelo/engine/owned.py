@@ -1,10 +1,10 @@
 from dataclasses import dataclass
 
-from pyvelo.engine import layers
-from pyvelo.engine.json import (
+from pyvelo.core.json import (
     Json,
     is_dict,
 )
+from pyvelo.engine import layers
 from pyvelo.engine.parsed import FORM
 from pyvelo.engine.paths import (
     AtStep,

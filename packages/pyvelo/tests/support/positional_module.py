@@ -7,9 +7,9 @@ import pytest
 from pydantic import Field
 from pyvelo.core import Positional, VcoModel
 from pyvelo.core.fields import KeyField
+from pyvelo.core.json import Json
 from pyvelo.engine import annotations as rules
 from pyvelo.engine import jobs, requires
-from pyvelo.engine.json import Json
 from pyvelo.engine.schema import MODULE_ROOTS
 
 SHIFTED: Final = "shifted"

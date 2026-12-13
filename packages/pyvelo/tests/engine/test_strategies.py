@@ -12,11 +12,7 @@ from pyvelo.client.models.configuration import (
     FirewallData,
     QosData,
 )
-from pyvelo.client.models.configuration.device_settings.families import FAMILIES
-from pyvelo.core.layers import Profile
-from pyvelo.engine.diff import diff
-from pyvelo.engine.document import Context, document, target
-from pyvelo.engine.json import (
+from pyvelo.core.json import (
     ABSENT,
     Absent,
     Json,
@@ -26,6 +22,9 @@ from pyvelo.engine.json import (
     is_list,
     same_json,
 )
+from pyvelo.core.layers import Profile
+from pyvelo.engine.diff import diff
+from pyvelo.engine.document import Context, document, target
 from pyvelo.engine.normalize import new_item_id_field
 from pyvelo.engine.paths import AtStep, FieldStep, Path
 from pyvelo.engine.places import Layer, Scope, root_place
@@ -43,6 +42,7 @@ from pyvelo.engine.schema import (
     Union,
     schema_of,
 )
+from pyvelo.wire.families import FAMILIES
 
 from . import strategies
 from .conform import find_at

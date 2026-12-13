@@ -5,6 +5,7 @@ import pytest
 from pydantic import MISSING
 from pydantic import Field as ModelField
 from pyvelo.core import Alias, Secret, VcoModel
+from pyvelo.core.json import Json
 from pyvelo.engine.diff import diff
 from pyvelo.engine.document import (
     Context,
@@ -15,7 +16,6 @@ from pyvelo.engine.document import (
     read_document,
 )
 from pyvelo.engine.grammar import parse
-from pyvelo.engine.json import Json
 from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import Object, schema_of

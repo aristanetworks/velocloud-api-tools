@@ -30,7 +30,7 @@ from pyvelo.core.identity import SegmentIdentity
 from pyvelo.engine.segment_ids import entry_segment
 
 if TYPE_CHECKING:
-    from pyvelo.engine.json import Json
+    from pyvelo.core.json import Json
 
 TEMPLATE_RESOURCE: Final = "new_segment_templates.json"
 DEFAULT_NAMES: Final = (

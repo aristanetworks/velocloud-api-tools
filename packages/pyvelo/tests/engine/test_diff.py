@@ -11,6 +11,7 @@ from pyvelo.client.models.configuration.device_settings.routed_interface import 
 )
 from pyvelo.core import VcoModel
 from pyvelo.core.fields import KeyField
+from pyvelo.core.json import ABSENT, Json, copy_json, same_json
 from pyvelo.engine import diff as diff_module
 from pyvelo.engine.annotations import Default, OwnOrder, ServerOwned
 from pyvelo.engine.diff import (
@@ -24,7 +25,6 @@ from pyvelo.engine.diff import (
     apply,
     diff,
 )
-from pyvelo.engine.json import ABSENT, Json, copy_json, same_json
 from pyvelo.engine.normalize import is_owned, normalize
 from pyvelo.engine.paths import EntryStep, FieldStep, ItemStep, Path, render
 from pyvelo.engine.places import Place, Scope

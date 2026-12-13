@@ -5,6 +5,7 @@ from dataclasses import replace as replaced
 from itertools import groupby
 from typing import Final, cast
 
+from pyvelo.core.json import Json, is_dict, is_list, whole
 from pyvelo.engine.contracts import (
     CallStep,
     CreateStep,
@@ -26,7 +27,6 @@ from pyvelo.engine.jobs import (
     root_of,
     scope_of,
 )
-from pyvelo.engine.json import Json, is_dict, is_list, whole
 from pyvelo.engine.minted import NO_MINTED, Minted
 from pyvelo.engine.order import (
     Missing,

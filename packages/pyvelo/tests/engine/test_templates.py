@@ -1,12 +1,11 @@
 import re
-from importlib.resources import files
 from typing import cast
 
 import pytest
+from pyvelo.core.json import ABSENT, Absent, Json, copy_json, is_dict, is_list
 from pyvelo.engine import templates
 from pyvelo.engine.diff import diff
 from pyvelo.engine.document import Context, nest, read_document
-from pyvelo.engine.json import ABSENT, Absent, Json, copy_json, is_dict, is_list
 from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Place, Scope, field_place, item_place, root_place
 from pyvelo.engine.schema import MODULE_ROOTS, Object, check_value, schema_of
@@ -308,7 +307,7 @@ def test_no_action_level_route_policy_is_sent_on_an_added_rule(scope: Scope) -> 
 def test_a_rule_logical_id_is_never_written_into_an_added_rule(
     scope: Scope, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    held = templates.loaded("qos/templates/business_policy_rule.json")
+    held = templates.loaded("business_policy_rule")
     with_id = Template(
         {**copy_json(held.rule), "ruleLogicalId": "from-the-template"},
         held.switch,
@@ -401,8 +400,8 @@ V4_MASK = "255.255.255.255"
 @pytest.mark.parametrize(
     "file",
     [
-        "firewall/templates/outbound_rule.json",
-        "qos/templates/business_policy_rule.json",
+        "outbound_rule",
+        "business_policy_rule",
     ],
 )
 def test_a_variant_sets_values_loaded_from_its_template(file: str) -> None:
@@ -522,7 +521,7 @@ def test_every_template_key_is_a_field_of_the_rule(row: templates.Declared) -> N
 def test_a_template_holds_no_name_id_or_address_of_a_real_system(
     row: templates.Declared,
 ) -> None:
-    text = files(templates.PACKAGE).joinpath(row.file).read_text()
+    text = templates.text_of(row.file)
     uuid = (
         r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
     )

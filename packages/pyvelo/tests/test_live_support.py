@@ -93,7 +93,7 @@ from refs_helpers import (
 )
 
 if TYPE_CHECKING:
-    from pyvelo.engine.json import Json
+    from pyvelo.core.json import Json
 
 DS = Name.DEVICE_SETTINGS
 

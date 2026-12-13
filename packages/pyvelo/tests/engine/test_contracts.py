@@ -9,10 +9,10 @@ from engine_save_support import (
     qos_rule,
 )
 from hub_helpers import HUB_A, backhaul_entry, backhaul_rule
+from pyvelo.core.json import Json, copy_json, same_json
 from pyvelo.engine.contracts import MODULES, RowPlan, RowRead, plan_row
 from pyvelo.engine.derive import RowKey, RowsPlanned, client_refs
 from pyvelo.engine.diff import Add, Set
-from pyvelo.engine.json import Json, copy_json, same_json
 from pyvelo.engine.paths import Path
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import Context, DocumentError, Note

@@ -1,9 +1,9 @@
 import pytest
 import ui_bases
+from pyvelo.core.json import Json
 from pyvelo.engine.diff import diff
 from pyvelo.engine.document import Context, read_document
 from pyvelo.engine.export import named
-from pyvelo.engine.json import Json
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.schema import MODULE_ROOTS, schema_of
 from segment_helpers import GLOBAL, descriptor

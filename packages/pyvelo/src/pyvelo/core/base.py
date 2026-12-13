@@ -55,10 +55,9 @@ from pydantic import (
 from pydantic.alias_generators import to_camel
 from pydantic.fields import FieldInfo
 
-from pyvelo.engine import json as engine_json
 from pyvelo.engine.annotations import declared_layer_kind
-from pyvelo.engine.json import same_json as same_json  # noqa: PLC0414 (re-exported for the importers of core.base)
 
+from . import json as json_helpers
 from .fields import (
     Alias,
     ConfigContext,
@@ -69,6 +68,7 @@ from .fields import (
     get_ref_only,
     is_positional,
 )
+from .json import same_json as same_json  # noqa: PLC0414 (re-exported for the importers of core.base)
 from .owned import Owned, unwrap
 
 type JsonObject = dict[str, object]
@@ -101,8 +101,8 @@ class IdentityLookup(Protocol):
 # elements still has to check their types.
 
 
-is_list = cast("Callable[[object], TypeIs[list[object]]]", engine_json.is_list)
-is_dict = cast("Callable[[object], TypeIs[dict[object, object]]]", engine_json.is_dict)
+is_list = cast("Callable[[object], TypeIs[list[object]]]", json_helpers.is_list)
+is_dict = cast("Callable[[object], TypeIs[dict[object, object]]]", json_helpers.is_dict)
 
 
 def is_int(value: object) -> TypeIs[int]:

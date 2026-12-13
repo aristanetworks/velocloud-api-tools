@@ -1,9 +1,9 @@
 from typing import cast
 
 import pytest
+from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.engine.diff import diff
 from pyvelo.engine.document import Context, read_document
-from pyvelo.engine.json import Json, is_dict, is_list
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import MODULE_ROOTS, check_value, schema_of
 from pyvelo.engine.templates import loaded
@@ -15,8 +15,8 @@ DEVICE_SCOPES = [
     Scope(layer="profile", module="deviceSettings"),
 ]
 EDGE_WAN = Scope(layer="edge", module="WAN")
-V4 = "device_settings/templates/bgp_neighbor.json"
-V6 = "device_settings/templates/bgp_v6_neighbor.json"
+V4 = "bgp_neighbor"
+V6 = "bgp_v6_neighbor"
 LINK = "wan/templates/link.json"
 
 

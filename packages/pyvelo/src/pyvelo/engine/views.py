@@ -2,9 +2,9 @@ from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from typing import ClassVar, Literal, Never, Protocol, Self, cast, final, override
 
+from pyvelo.core.json import ABSENT, Absent, Json, Value, copy_json, is_dict, is_list
 from pyvelo.engine.diff import Locator
 from pyvelo.engine.grammar import selector_step
-from pyvelo.engine.json import ABSENT, Absent, Json, Value, copy_json, is_dict, is_list
 from pyvelo.engine.layers import (
     PlaceRefusal,
     counterpart,

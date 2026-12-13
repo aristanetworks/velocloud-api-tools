@@ -3,9 +3,9 @@ from collections.abc import Iterator
 import pytest
 import pyvelo.engine.layers as layers_module
 from pyvelo.client.models.configuration import DeviceSettingsData, QosData
+from pyvelo.core.json import ABSENT, Absent, Json, Value, is_dict, same_json
 from pyvelo.engine.annotations import Flag, Layering, Presence
 from pyvelo.engine.document import DocumentError, parse_owned
-from pyvelo.engine.json import ABSENT, Absent, Json, Value, is_dict, same_json
 from pyvelo.engine.layers import (
     group_of,
     inherit,

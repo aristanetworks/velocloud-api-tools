@@ -3,6 +3,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from typing import cast
 
+from pyvelo.core.json import Absent, Json, is_dict, is_list
 from pyvelo.engine import layers
 from pyvelo.engine.diff import (
     Add,
@@ -20,7 +21,6 @@ from pyvelo.engine.diff import (
 )
 from pyvelo.engine.document import plan_edits, read_document
 from pyvelo.engine.grammar import is_complete
-from pyvelo.engine.json import Absent, Json, is_dict, is_list
 from pyvelo.engine.owned import (
     OwnedPattern,
     OwnedPlace,

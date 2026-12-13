@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 
-from pyvelo.engine.json import ABSENT, Json, is_dict, is_list, same_json
+from pyvelo.core.json import ABSENT, Json, is_dict, is_list, same_json
 from pyvelo.engine.segment_ids import SEGMENT_ID, segment_of
 
 _DNS = "deviceSettings:dns:"

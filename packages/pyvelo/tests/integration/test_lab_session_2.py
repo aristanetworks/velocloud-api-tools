@@ -47,9 +47,9 @@ from pyvelo.client.schemas.enterprise import (
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
 from pyvelo.core.enums import ModelNumber
 from pyvelo.core.identity import LicenseSku
+from pyvelo.core.json import is_dict, is_list
 from pyvelo.engine.contracts import CallStep, CreateStep, ObjectStep
 from pyvelo.engine.findings import refusals
-from pyvelo.engine.json import is_dict, is_list
 from pyvelo.engine.objects import OBJECT_KINDS
 from pyvelo.resolvers.base import ResolverContext
 from pyvelo.resolvers.license import LicenseResolver
@@ -60,8 +60,8 @@ if TYPE_CHECKING:
 
     from live_support import ObjectFamily
     from pyvelo.core.identity import SegmentIdentity
+    from pyvelo.core.json import Json
     from pyvelo.engine.emit import SaveStep
-    from pyvelo.engine.json import Json
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 

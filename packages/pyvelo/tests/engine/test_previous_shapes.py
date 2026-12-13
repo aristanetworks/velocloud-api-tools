@@ -3,10 +3,10 @@ from typing import Final, cast
 import pytest
 import ui_bases
 from pyvelo.client.models.configuration.profile_segments import module_template_value
+from pyvelo.core.json import Json
 from pyvelo.engine.configuration import judge_save
 from pyvelo.engine.document import Context, plan_edits, read_document
 from pyvelo.engine.export import named
-from pyvelo.engine.json import Json
 from pyvelo.engine.paths import FieldStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.repairs import Repair, repair_document, stored_repairs

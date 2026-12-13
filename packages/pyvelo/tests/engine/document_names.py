@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field
 
+from pyvelo.core.json import ABSENT, Json, Value, is_dict, is_list
 from pyvelo.engine.grammar import entry_step, parse, unparse, wire_json
-from pyvelo.engine.json import ABSENT, Json, Value, is_dict, is_list
 from pyvelo.engine.pairing import (
     ListKeys,
     by_former_name,

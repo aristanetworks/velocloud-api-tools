@@ -4,10 +4,10 @@ from typing import Any, Literal
 import pytest
 from pyvelo.client.exceptions import PRECONDITION_FAILED
 from pyvelo.client.models.configuration.device_settings.segment import SegmentEcmp
+from pyvelo.core.json import ABSENT, Absent, Json, Value, copy_json, is_dict, is_list
 from pyvelo.engine.annotations import NoDefault
 from pyvelo.engine.check import check
 from pyvelo.engine.diff import diff
-from pyvelo.engine.json import ABSENT, Absent, Json, Value, copy_json, is_dict, is_list
 from pyvelo.engine.normalize import default_of
 from pyvelo.engine.places import Scope
 from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of

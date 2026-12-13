@@ -1,5 +1,5 @@
 import pytest
-from pyvelo.engine.json import ABSENT, Json
+from pyvelo.core.json import ABSENT, Json
 from pyvelo.engine.paths import Path
 from pyvelo.engine.validate import judge, violations
 

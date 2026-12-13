@@ -6,7 +6,7 @@ from typing import Any, ClassVar, Protocol, cast, override
 
 from pyvelo.client.schemas.enterprise import ObjectGroupsRequest
 from pyvelo.core.identity import IdentityKey
-from pyvelo.engine.json import Json, is_dict
+from pyvelo.core.json import Json, is_dict
 from pyvelo.resolvers.base import BaseResolver, ResolverContext
 
 

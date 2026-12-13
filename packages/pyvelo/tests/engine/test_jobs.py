@@ -3,6 +3,7 @@ from typing import Any, Final
 
 from hub_helpers import backhaul_rule
 from positional_module import NONE, SHIFTED, ShiftedData, shifted, with_shifted_module
+from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.engine.diff import Add, Edit, Move, Remove, Replace, diff
 from pyvelo.engine.jobs import (
     EditJob,
@@ -14,7 +15,6 @@ from pyvelo.engine.jobs import (
     fold,
     module_jobs,
 )
-from pyvelo.engine.json import Json, is_dict, is_list
 from pyvelo.engine.order import Job
 from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope

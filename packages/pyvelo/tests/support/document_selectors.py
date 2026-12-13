@@ -1,8 +1,8 @@
 from collections.abc import Sequence
 
 from pairing_oracles import selector_of
+from pyvelo.core.json import Json, is_list
 from pyvelo.engine.diff import place_at
-from pyvelo.engine.json import Json, is_list
 from pyvelo.engine.pairing import index_of, item_step, value_at
 from pyvelo.engine.paths import AtStep, ItemStep, Path, Step
 from pyvelo.engine.places import Place, Scope

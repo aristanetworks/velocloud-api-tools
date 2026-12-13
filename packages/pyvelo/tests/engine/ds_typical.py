@@ -5,17 +5,11 @@ from dataclasses import dataclass, field
 from typing import Any, Final, cast
 
 from hypothesis import strategies as st
-from pyvelo.client.models.configuration.device_settings.families import (
-    FAMILIES,
-    Port,
-    block_key,
-    ports,
-)
 from pyvelo.client.models.configuration.profile_segments import segment_template
+from pyvelo.core.json import ABSENT, Absent, Json, Value, copy_json, is_dict, is_list
 from pyvelo.engine import layers
 from pyvelo.engine.annotations import LayerFlag, UsedOnlyWhen
 from pyvelo.engine.configuration import running_sets
-from pyvelo.engine.json import ABSENT, Absent, Json, Value, copy_json, is_dict, is_list
 from pyvelo.engine.normalize import default_of, is_owned, strip_owned
 from pyvelo.engine.paths import AtStep
 from pyvelo.engine.places import (
@@ -42,6 +36,12 @@ from pyvelo.engine.schema import (
 from pyvelo.engine.segment_ids import entry_segment
 from pyvelo.engine.segments import template_entry
 from pyvelo.engine.validate import Sets, provided
+from pyvelo.wire.families import (
+    FAMILIES,
+    Port,
+    block_key,
+    ports,
+)
 from segment_helpers import firewall_entry, qos_entry
 from ui_bases import ui_module
 

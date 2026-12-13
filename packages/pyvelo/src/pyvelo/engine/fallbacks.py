@@ -2,8 +2,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal, cast
 
+from pyvelo.core.json import ABSENT, Absent, Json, Value, copy_json, is_dict
 from pyvelo.engine import layers
-from pyvelo.engine.json import ABSENT, Absent, Json, Value, copy_json, is_dict
 from pyvelo.engine.normalize import default_of
 from pyvelo.engine.places import Place, Scope, field_place, variant
 from pyvelo.engine.schema import Field, Object

@@ -3,6 +3,7 @@ from typing import Any
 
 import pytest
 from pyvelo.client.models.configuration import DeviceSettingsData, WanData
+from pyvelo.core.json import Json, copy_json, is_dict, is_list, same_json
 from pyvelo.engine.document import (
     Context,
     DocumentError,
@@ -13,7 +14,6 @@ from pyvelo.engine.document import (
     read_document,
     target,
 )
-from pyvelo.engine.json import Json, copy_json, is_dict, is_list, same_json
 from pyvelo.engine.owned import Owns
 from pyvelo.engine.paths import EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope

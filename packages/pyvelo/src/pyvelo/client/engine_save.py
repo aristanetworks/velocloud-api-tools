@@ -40,6 +40,7 @@ from pyvelo.client.schemas.configuration import (
 )
 from pyvelo.client.schemas.edge import GetEdge, GetEdgeConfigurationStack
 from pyvelo.client.schemas.enterprise import EdgeHubService
+from pyvelo.core.json import ABSENT, Absent, Json, is_dict, whole
 from pyvelo.core.layers import Edge, Profile
 from pyvelo.engine.configuration import (
     Unit,
@@ -54,7 +55,6 @@ from pyvelo.engine.facts import (
     Facts,
 )
 from pyvelo.engine.findings import Finding, refusals
-from pyvelo.engine.json import ABSENT, Absent, Json, is_dict, whole
 from pyvelo.engine.owned import Owns
 from pyvelo.engine.places import Layer, Scope
 from pyvelo.engine.records import Context, Document, DocumentError

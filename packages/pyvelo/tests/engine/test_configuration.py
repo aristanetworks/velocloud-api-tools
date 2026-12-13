@@ -14,6 +14,7 @@ from pyvelo.client.models.configuration.device_settings.segment import (
     SegmentVpn,
 )
 from pyvelo.core.base import VcoModel
+from pyvelo.core.json import Json
 from pyvelo.engine.annotations import RefersTo
 from pyvelo.engine.configuration import Unit, plan_configuration
 from pyvelo.engine.contracts import CallStep, ModuleStep
@@ -21,7 +22,6 @@ from pyvelo.engine.diff import diff
 from pyvelo.engine.document import document
 from pyvelo.engine.facts import ClusterFact, EdgeFact, Facts, SegmentFact, ServiceFact
 from pyvelo.engine.findings import Finding, refusals
-from pyvelo.engine.json import Json
 from pyvelo.engine.paths import FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.records import Context

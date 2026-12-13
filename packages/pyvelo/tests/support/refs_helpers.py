@@ -33,7 +33,7 @@ from pyvelo.testing import (
 from pyvelo.testing.fixtures import make_network_service_resolver
 
 if TYPE_CHECKING:
-    from pyvelo.engine.json import Json
+    from pyvelo.core.json import Json
 
 CONFIG = 100
 DS_ID = 10

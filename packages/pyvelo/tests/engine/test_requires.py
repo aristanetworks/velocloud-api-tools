@@ -9,9 +9,9 @@ from hub_helpers import (
     backhaul_rule,
     ds_with_vpn,
 )
+from pyvelo.core.json import Json
 from pyvelo.engine import requires
 from pyvelo.engine.facts import ClusterFact, EdgeFact, Facts, SegmentFact
-from pyvelo.engine.json import Json
 from pyvelo.engine.paths import FieldStep, Path
 from pyvelo.engine.places import Scope, field_place, root_place
 from pyvelo.engine.requires import (

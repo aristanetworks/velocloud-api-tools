@@ -2,11 +2,11 @@ import copy
 from typing import Any
 
 import pytest
+from pyvelo.core.json import is_dict
 from pyvelo.engine.annotations import DEAD_FIELD
 from pyvelo.engine.contracts import plan_row
 from pyvelo.engine.document import Context, DocumentError
 from pyvelo.engine.export import named
-from pyvelo.engine.json import is_dict
 from pyvelo.engine.places import Scope
 from ui_bases import ui_profile
 

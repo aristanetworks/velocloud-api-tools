@@ -4,10 +4,10 @@ from typing import Final
 import pytest
 import ui_bases
 from pyvelo.client.models.configuration import DeviceSettingsData
+from pyvelo.core.json import Json, is_dict
 from pyvelo.engine.diff import Set
 from pyvelo.engine.effective import compare_effective, effective
 from pyvelo.engine.effective_comparison import project
-from pyvelo.engine.json import Json, is_dict
 from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path, Step
 from pyvelo.engine.schema import schema_of
 

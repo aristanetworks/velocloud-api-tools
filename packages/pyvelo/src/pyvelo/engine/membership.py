@@ -4,9 +4,9 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import cast
 
+from pyvelo.core.json import ABSENT, Json, Value, is_dict, is_list
 from pyvelo.engine import layers
 from pyvelo.engine.grammar import unparse
-from pyvelo.engine.json import ABSENT, Json, Value, is_dict, is_list
 from pyvelo.engine.pairing import ListKeys
 from pyvelo.engine.parsed import Statement
 from pyvelo.engine.paths import FieldStep, ItemStep, Path

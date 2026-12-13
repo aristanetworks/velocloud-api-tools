@@ -3,6 +3,7 @@ from typing import Final, cast
 
 from hypothesis import event, given
 from hypothesis import strategies as st
+from pyvelo.core.json import Json, copy_json, is_dict, is_list, same_json
 from pyvelo.engine.derive import (
     RowKey,
     client_refs,
@@ -10,7 +11,6 @@ from pyvelo.engine.derive import (
     plan_rows,
     rows_sent,
 )
-from pyvelo.engine.json import Json, copy_json, is_dict, is_list, same_json
 from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
 
 from .laws import judged

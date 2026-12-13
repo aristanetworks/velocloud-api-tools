@@ -5,6 +5,7 @@ from typing import Any, Final
 
 import pytest
 from hub_helpers import HUB_A, ds_with_vpn
+from pyvelo.core.json import Json
 from pyvelo.engine.annotations import RefRow
 from pyvelo.engine.contracts import RowIds, plan_row
 from pyvelo.engine.derive import client_refs
@@ -13,7 +14,6 @@ from pyvelo.engine.emit import emit
 from pyvelo.engine.facts import Facts, SegmentFact, ServiceFact
 from pyvelo.engine.findings import refusals
 from pyvelo.engine.jobs import EditJob, Pointer, root_of, scope_of
-from pyvelo.engine.json import Json
 from pyvelo.engine.objects import (
     ObjectPlan,
     ObjectUnit,

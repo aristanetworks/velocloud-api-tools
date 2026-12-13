@@ -4,6 +4,7 @@ from typing import get_args
 import pytest
 from hypothesis import assume, event, given
 from hypothesis import strategies as st
+from pyvelo.core.json import Json, is_list, same_json
 from pyvelo.engine.check import check, followed
 from pyvelo.engine.diff import (
     Add,
@@ -17,7 +18,6 @@ from pyvelo.engine.diff import (
     apply,
     diff,
 )
-from pyvelo.engine.json import Json, is_list, same_json
 from pyvelo.engine.pairing import index_of, key_of
 from pyvelo.engine.paths import AtStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Layer, Scope

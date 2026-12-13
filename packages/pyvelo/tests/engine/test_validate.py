@@ -11,13 +11,13 @@ from pyvelo.client.models.configuration.profile_segments import (
 )
 from pyvelo.core.base import VcoModel
 from pyvelo.core.fields import KeyField
+from pyvelo.core.json import ABSENT, Json, copy_json, is_dict, is_list
 from pyvelo.engine import validate
 from pyvelo.engine.annotations import Check, FixedList
 from pyvelo.engine.configuration import judge_save
 from pyvelo.engine.contracts import plan_row
 from pyvelo.engine.document import read_document
 from pyvelo.engine.findings import Finding
-from pyvelo.engine.json import ABSENT, Json, copy_json, is_dict, is_list
 from pyvelo.engine.paths import EntryStep, FieldStep, ItemStep, Path
 from pyvelo.engine.places import Scope
 from pyvelo.engine.records import Context, DocumentError

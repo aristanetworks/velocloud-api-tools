@@ -4,13 +4,13 @@ from typing import Any, Final, cast
 import pytest
 import ui_bases
 from pyvelo.client.models.configuration import DeviceSettingsData
+from pyvelo.core.json import Json
 from pyvelo.engine.configuration import Unit, plan_configuration
 from pyvelo.engine.contracts import ModuleStep
 from pyvelo.engine.document import Context
 from pyvelo.engine.facts import Facts
 from pyvelo.engine.findings import refusals
 from pyvelo.engine.inventory import block_view
-from pyvelo.engine.json import Json
 from pyvelo.engine.places import Scope
 from pyvelo.engine.repairs import stored_repairs
 from pyvelo.engine.schedule import Plan
