@@ -194,6 +194,10 @@ class TestCollectEventsPaging:
         assert _meta(result).warnings == []
 
 
+def _without_id(item: GetEnterpriseEventsItem) -> GetEnterpriseEventsItem:
+    return item.model_copy(update={"id_": MISSING})
+
+
 class TestCollectEventsOutput:
     @pytest.mark.anyio
     async def test_returns_metric_frame_with_expected_columns(
@@ -203,7 +207,22 @@ class TestCollectEventsOutput:
         reader = FrameReader(client.protocol, enterprise_id=1)
         result = await reader.collect_events(interval)
         assert result.columns == [c.name for c in EVENT_COLUMNS]
-        assert result.columns[:2] == ["event_id", "ts"]
+        assert result.columns[:3] == ["event_logical_id", "ts", "event_id"]
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("numbered", [0, 1])
+    async def test_rows_without_an_id_keep_their_logical_id(
+        self, interval: ApiInterval, numbered: int
+    ) -> None:
+        items = [_make_event() for _ in range(3)]
+        items = items[:numbered] + [_without_id(i) for i in items[numbered:]]
+        client = _make_client([items])
+        reader = FrameReader(client.protocol, enterprise_id=1)
+        frame = await reader.collect_events(interval)
+        df = frame.to_polars()
+        assert df["event_id"].null_count() == 3 - numbered
+        assert df["event_logical_id"].to_list() == [str(i.logical_id) for i in items]
+        assert not df.select(_meta(frame).grain).is_duplicated().any()
 
     @pytest.mark.anyio
     async def test_event_values_are_strings(self, interval: ApiInterval) -> None:
@@ -346,7 +365,7 @@ async def test_events_frame_is_described(
     assert [c.name for c in meta.columns] == frame.columns
     assert meta.kind == "events"
     assert meta.entity == "event"
-    assert meta.grain == ["event_id"]
+    assert meta.grain == ["event_logical_id"]
     assert meta.bucket_s is None
     assert meta.vantage is None
     assert meta.enterprise_id == 1

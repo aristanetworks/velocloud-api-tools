@@ -24,13 +24,16 @@ EDGE_ID: Final = _id("edge_id", "The edge's VCO ID.")
 LINK_ID: Final = _id("link_id", "The link's VCO ID.")
 SEGMENT_ID: Final = _id("segment_id", "The segment's VCO ID.")
 APP_ID: Final = _id("app_id", "The application's VCO ID.")
-EVENT_ID: Final = _id("event_id", "The event's VCO ID.")
+EVENT_ID: Final = _id(
+    "event_id", "The event's VCO ID, when the VCO is set to return one."
+)
 PEER_ID: Final = _id("peer_id", "The path peer's VCO ID (an edge or a gateway).")
 APP_CATEGORY_ID: Final = _id("app_category_id", "The application category's VCO ID.")
 
 ENTERPRISE_NAME: Final = _label("enterprise_name", "The enterprise's name.")
 EDGE_NAME: Final = _label("edge_name", "The edge's name.")
 EDGE_LOGICAL_ID: Final = _label("edge_logical_id", "The edge's logical ID.")
+EVENT_LOGICAL_ID: Final = _label("event_logical_id", "The event's logical ID.")
 LINK_NAME: Final = _label(
     "link_name", "The link's display name, else its name, else its logical ID."
 )
@@ -77,5 +80,5 @@ ENTITY_KEYS: Final[Mapping[str, tuple[str, ...]]] = {
     "dest_fqdn": ("enterprise_id", "dest_fqdn"),
     "dest_domain": ("enterprise_id", "dest_domain"),
     "dest_port": ("enterprise_id", "dest_port"),
-    "event": ("event_id",),
+    "event": ("event_logical_id",),
 }

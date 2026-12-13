@@ -17,6 +17,7 @@ from pyvelo.frames.id_columns import (
     ENTERPRISE_NAME,
     ENTITY_KEYS,
     EVENT_ID,
+    EVENT_LOGICAL_ID,
     SEGMENT_NAME,
 )
 from pyvelo.frames.meta import ColumnMeta
@@ -36,7 +37,7 @@ def _dimension(name: str, description: str) -> Col:
 
 
 EVENT_COLUMNS: Final[tuple[Col, ...]] = (
-    EVENT_ID,
+    EVENT_LOGICAL_ID,
     Col(
         ColumnMeta(
             name="ts",
@@ -46,15 +47,7 @@ EVENT_COLUMNS: Final[tuple[Col, ...]] = (
         ),
         UTC_TIMESTAMP,
     ),
-    Col(
-        ColumnMeta(
-            name="event_logical_id",
-            role="label",
-            agg="none",
-            description="The event's logical ID.",
-        ),
-        pl.Utf8,
-    ),
+    EVENT_ID,
     ENTERPRISE_ID,
     ENTERPRISE_NAME,
     EDGE_ID,
@@ -78,9 +71,9 @@ def _event_row(
     item: GetEnterpriseEventsItem, enterprise_id: int | None
 ) -> dict[str, object]:
     return {
-        "event_id": plain(item.id_),
-        "ts": item.event_time,
         "event_logical_id": plain(item.logical_id),
+        "ts": item.event_time,
+        "event_id": plain(item.id_),
         "enterprise_id": enterprise_id,
         "enterprise_name": _text(item.enterprise_name),
         "edge_id": plain(item.edge_id),

@@ -278,7 +278,7 @@ class FrameMeta(BaseModel, frozen=True, use_attribute_docstrings=True):
                 )
             case "events":
                 ok = (
-                    self.grain in (["event_id"], [])
+                    self.grain in (["event_logical_id"], [])
                     and has_ts
                     and has_interval
                     and self.bucket_s is None
