@@ -1,7 +1,9 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Final
 
+import polars as pl
 from pydantic import MISSING
 
 from pyvelo.client.enums.metrics import (
@@ -37,14 +39,32 @@ from pyvelo.client.schemas.metrics import (
     GetEnterpriseFirewallUrlCategoryMetrics,
     GetEnterpriseFirewallUrlReputationMetrics,
 )
-from pyvelo.frames._helpers import camel_to_snake, items_to_frame
+from pyvelo.core import value_or
+from pyvelo.frames._helpers import (
+    camel_to_snake,
+    get_field,
+    items_to_frame,
+    without_synthetic_other,
+)
+from pyvelo.frames._inventory import plain
 from pyvelo.frames._series import denormalize_timeseries
+from pyvelo.frames.columns import Col, declared_frame
 from pyvelo.frames.enums import EnterpriseFirewallType, FirewallType
 from pyvelo.frames.frame import Frame
+from pyvelo.frames.id_columns import EDGE_LOGICAL_ID
+from pyvelo.frames.meta import ColumnMeta
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+    from datetime import datetime
+    from enum import StrEnum
+
+    from pyvelo.client.filters.report import Reported
     from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.core import ApiInterval
+    from pyvelo.core.base import IdentityLookup, VcoModel
+    from pyvelo.core.filters import Filter, Sort
+    from pyvelo.frames.meta import AppliedFilter, Source
 
 
 async def get_edge_firewall_metrics(  # noqa: PLR0913 (existing: split it when it next changes)
@@ -88,21 +108,6 @@ async def get_edge_firewall_metrics(  # noqa: PLR0913 (existing: split it when i
             result = await client.get_edge_firewall_malicious_ip_metrics(request)
             return items_to_frame(result, _MAL_IP_FIELDS)
 
-        case FirewallType.URL_CATEGORY:
-            _refuse_raw(type_.value, filters=None, sort=sort)
-            request = GetEdgeFirewallUrlCategoryMetrics(
-                edge_id=edge_id,
-                interval=interval,
-                enterprise_id=eid,
-                view_by=FirewallUrlCategoryViewBy(view_by),
-                limit=limit_val,
-                metrics=list(FirewallUrlCategoryMetric),
-            )
-            result = (
-                await client.get_edge_firewall_url_category_metrics(request)
-            ).result
-            return items_to_frame(result, _URL_CAT_FIELDS)
-
         case FirewallType.URL_REPUTATION:
             request = GetEdgeFirewallUrlReputationMetrics(
                 edge_id=edge_id,
@@ -116,7 +121,8 @@ async def get_edge_firewall_metrics(  # noqa: PLR0913 (existing: split it when i
             result = await client.get_edge_firewall_url_reputation_metrics(request)
             return items_to_frame(result, _URL_REP_FIELDS)
 
-    raise ValueError(f"Unknown firewall type: {type_}")  # pyright: ignore[reportUnreachable]  # a caller may pass a value outside the enum
+        case _:
+            raise ValueError(f"No plain frame for firewall type: {type_}")
 
 
 async def get_edge_firewall_series(
@@ -149,35 +155,13 @@ async def get_enterprise_firewall_metrics(  # noqa: PLR0913 (existing: split it 
     limit: int | None = None,
     sort: str | None = None,
     edge_logical_ids: list[str] | None = None,
-    filters: list[dict[str, Any]] | None = None,
     with_: list[str] | None = None,
 ) -> Frame:
-    _refuse_unsent(
-        type_, edge_logical_ids=edge_logical_ids, filters=filters, with_=with_
-    )
     limit_val = limit if limit is not None else MISSING
     eid = enterprise_id if enterprise_id is not None else MISSING
     logical_ids = edge_logical_ids or MISSING
 
     match type_:
-        case EnterpriseFirewallType.IDPS:
-            _refuse_raw(type_.value, filters=filters, sort=sort)
-            request = GetEnterpriseFirewallIdpsMetrics(
-                interval=interval,
-                enterprise_id=eid,
-                view_by=(
-                    EnterpriseFirewallIdpsViewBy(view_by)
-                    if view_by
-                    else EnterpriseFirewallIdpsViewBy.SIGNATURE_NAME
-                ),
-                limit=limit_val,
-                metrics=list(EnterpriseFirewallIdpsMetric),
-                with_=_idps_with(with_),
-                edge_logical_ids=logical_ids,
-            )
-            result = (await client.get_enterprise_firewall_idps_metrics(request)).result
-            return items_to_frame(result, _with_columns(_IDPS_FIELDS, with_))
-
         case EnterpriseFirewallType.EDGE_COUNT:
             request = GetEnterpriseFirewallEdgeCountMetrics(
                 interval=interval, enterprise_id=eid
@@ -221,26 +205,6 @@ async def get_enterprise_firewall_metrics(  # noqa: PLR0913 (existing: split it 
             result = await client.get_enterprise_firewall_malicious_ip_metrics(request)
             return items_to_frame(result, _with_columns(_MAL_IP_FIELDS, with_))
 
-        case EnterpriseFirewallType.URL_CATEGORY:
-            _refuse_raw(type_.value, filters=filters, sort=sort)
-            request = GetEnterpriseFirewallUrlCategoryMetrics(
-                interval=interval,
-                enterprise_id=eid,
-                view_by=(
-                    EnterpriseFirewallUrlCategoryViewBy(view_by)
-                    if view_by
-                    else EnterpriseFirewallUrlCategoryViewBy.URL_CATEGORY
-                ),
-                limit=limit_val,
-                metrics=list(FirewallUrlCategoryMetric),
-                with_=_metrics_with(with_),
-                edge_logical_ids=logical_ids,
-            )
-            result = (
-                await client.get_enterprise_firewall_url_category_metrics(request)
-            ).result
-            return items_to_frame(result, _with_columns(_URL_CAT_FIELDS, with_))
-
         case EnterpriseFirewallType.URL_REPUTATION:
             request = GetEnterpriseFirewallUrlReputationMetrics(
                 interval=interval,
@@ -261,22 +225,23 @@ async def get_enterprise_firewall_metrics(  # noqa: PLR0913 (existing: split it 
             )
             return items_to_frame(result, _with_columns(_URL_REP_FIELDS, with_))
 
-    raise ValueError(f"Unknown enterprise firewall type: {type_}")  # pyright: ignore[reportUnreachable]  # a caller may pass a value outside the enum
+        case _:
+            raise ValueError(f"No plain frame for enterprise firewall type: {type_}")
 
 
-_TAKES: dict[str, frozenset[EnterpriseFirewallType]] = {
+RANKED_FIREWALL: Final = frozenset(
+    {EnterpriseFirewallType.IDPS, EnterpriseFirewallType.URL_CATEGORY}
+)
+
+_TAKES: Final[dict[str, frozenset[EnterpriseFirewallType]]] = {
     "edge_logical_ids": frozenset(
         {
-            EnterpriseFirewallType.IDPS,
             EnterpriseFirewallType.EDGE_SUMMARY,
             EnterpriseFirewallType.MALICIOUS_IP,
-            EnterpriseFirewallType.URL_CATEGORY,
             EnterpriseFirewallType.URL_REPUTATION,
         }
     ),
-    "filters": frozenset(
-        {EnterpriseFirewallType.IDPS, EnterpriseFirewallType.URL_CATEGORY}
-    ),
+    "filters": RANKED_FIREWALL,
     "with_": frozenset(
         {
             EnterpriseFirewallType.IDPS,
@@ -286,27 +251,244 @@ _TAKES: dict[str, frozenset[EnterpriseFirewallType]] = {
         }
     ),
 }
+_EDGE_TAKES: Final[dict[str, frozenset[FirewallType]]] = {
+    "filters": frozenset({FirewallType.URL_CATEGORY})
+}
 
 
-def _refuse_unsent(type_: EnterpriseFirewallType, **given: object) -> None:
+def refuse_unsent(
+    type_: EnterpriseFirewallType | FirewallType, **given: object
+) -> None:
+    """Refuse each argument in *given* that a read of *type_* does not send."""
+    takes: Mapping[str, frozenset[Any]] = (
+        _TAKES if isinstance(type_, EnterpriseFirewallType) else _EDGE_TAKES
+    )
     for argument, value in given.items():
-        if value and type_ not in _TAKES[argument]:
-            raise ValueError(
-                f"{argument} is not sent for type {type_.value}: "
-                f"the VCO method for it takes no {argument}; leave it out"
-            )
+        if not value or type_ in takes[argument]:
+            continue
+        if argument == "edge_logical_ids" and type_ in RANKED_FIREWALL:
+            reason = "filter by edge with F.edge_id instead"
+        else:
+            reason = f"the VCO method for it takes no {argument}; leave it out"
+        raise ValueError(f"{argument} is not sent for type {type_.value}: {reason}")
 
 
-def _refuse_raw(type_value: str, *, filters: object, sort: object) -> None:
-    if filters or sort:
-        raise ValueError(
-            f"filters and sort are not sent for type {type_value} yet: the VCO "
-            f"method takes only checked filter and sort expressions; leave them out"
+def vco_sort(type_: StrEnum, sort: Sort | str | None) -> str | None:
+    """*sort* as the VCO metric name a type outside the ranked three takes."""
+    if isinstance(sort, str):
+        return sort
+    if not sort:
+        return None
+    raise ValueError(
+        f"sort for type {type_.value} is the VCO metric name as text; "
+        f"only the idps and url category reads rank by S keys"
+    )
+
+
+def ranked_sort(type_: StrEnum, sort: Sort | str | None) -> Sort | None:
+    """*sort* as the rank of a ranked firewall read; the VCO metric name is refused."""
+    if not isinstance(sort, str):
+        return sort
+    raise ValueError(
+        f"sort for type {type_.value} is a rank, not the VCO metric name "
+        f"{sort!r}: give S.<rank>.desc()"
+    )
+
+
+def _count(name: str, description: str) -> Col:
+    meta = ColumnMeta(
+        name=name, role="measure", unit="count", agg="none", description=description
+    )
+    return Col(meta, pl.Int64)
+
+
+def _attribute(name: str, dtype: type[pl.DataType], description: str) -> Col:
+    meta = ColumnMeta(name=name, role="attribute", agg="none", description=description)
+    return Col(meta, dtype)
+
+
+NAME: Final = Col(
+    ColumnMeta(
+        name="name",
+        role="dimension",
+        agg="none",
+        description="The value of the view_by group the row counts.",
+    ),
+    pl.Utf8,
+)
+THREATS_COUNT: Final = _count("threats_count", "Threats seen in the group.")
+SIGNATURE_ID: Final = _attribute("signature_id", pl.Int64, "The IDPS signature's ID.")
+SIGNATURE_CATEGORY: Final = _attribute(
+    "signature_category", pl.Utf8, "The IDPS signature's category."
+)
+THREAT_IMPACT_ALIAS: Final = _attribute(
+    "threat_impact_alias", pl.Utf8, "The threat's impact level by name."
+)
+IDPS_COLUMNS: Final[tuple[Col, ...]] = (
+    NAME,
+    THREATS_COUNT,
+    _count("critical_threats_count", "Critical threats seen in the group."),
+    _count("major_threats_count", "Major threats seen in the group."),
+    _count("minor_threats_count", "Minor threats seen in the group."),
+    SIGNATURE_ID,
+    SIGNATURE_CATEGORY,
+    _attribute("threat_impact", pl.Utf8, "The threat's impact level."),
+)
+URL_CATEGORY_COLUMNS: Final[tuple[Col, ...]] = (
+    NAME,
+    THREATS_COUNT,
+    _count("urls_blocked_count", "URLs blocked in the group."),
+    _count("urls_monitored_count", "URLs monitored in the group."),
+    _count("urls_allowed_count", "URLs allowed in the group."),
+)
+_WITH_COLUMNS: Final[dict[str, Col]] = {
+    EnterpriseFirewallIdpsWith.SIGNATURE_ID: SIGNATURE_ID,
+    EnterpriseFirewallIdpsWith.SIGNATURE_CATEGORY: SIGNATURE_CATEGORY,
+    EnterpriseFirewallIdpsWith.THREAT_IMPACT_ALIAS: THREAT_IMPACT_ALIAS,
+    EnterpriseFirewallIdpsWith.EDGE_LOGICAL_ID: EDGE_LOGICAL_ID,
+}
+_GRAIN: Final = ("name", "edge_logical_id")
+
+type RankedRequest = (
+    GetEnterpriseFirewallIdpsMetrics
+    | GetEnterpriseFirewallUrlCategoryMetrics
+    | GetEdgeFirewallUrlCategoryMetrics
+)
+
+
+@dataclass(frozen=True, slots=True)
+class FirewallContext:
+    """The read a ranked firewall frame answers; *sent_at* ends an open interval."""
+
+    enterprise_id: int | None
+    interval: ApiInterval
+    sent_at: datetime
+    source: Source
+    filters: AppliedFilter | None
+
+
+@dataclass(frozen=True, slots=True)
+class RankedRead:
+    """A ranked firewall request, and the columns and entity of its frame."""
+
+    request: RankedRequest
+    columns: tuple[Col, ...]
+    entity: str
+
+    async def read(
+        self,
+        client: VcoClientProtocol,
+        *,
+        filters: Filter | None,
+        ids: IdentityLookup | None,
+        sort: Sort | None,
+    ) -> Reported[list[Any]]:
+        """The VCO's top rows for the request, with where *filters* and *sort* went."""
+        match self.request:
+            case GetEnterpriseFirewallIdpsMetrics():
+                return await client.get_enterprise_firewall_idps_metrics(
+                    self.request, filters=filters, ids=ids, sort=sort
+                )
+            case GetEnterpriseFirewallUrlCategoryMetrics():
+                return await client.get_enterprise_firewall_url_category_metrics(
+                    self.request, filters=filters, ids=ids, sort=sort
+                )
+            case GetEdgeFirewallUrlCategoryMetrics():
+                return await client.get_edge_firewall_url_category_metrics(
+                    self.request, filters=filters, ids=ids, sort=sort
+                )
+
+    def frame(self, items: Sequence[VcoModel], ctx: FirewallContext) -> Frame:
+        """A totals frame of *items*, one row per group, without the VCO's other row."""
+        names = [c.name for c in self.columns]
+        measures = [c.name for c in self.columns if c.meta.role == "measure"]
+        rows = [
+            {name: plain(get_field(item, name)) for name in names}
+            for item in without_synthetic_other(items, measures)
+        ]
+        return declared_frame(
+            rows,
+            self.columns,
+            kind="totals",
+            entity=self.entity,
+            grain=[g for g in _GRAIN if g in names],
+            enterprise_id=ctx.enterprise_id,
+            interval_start=ctx.interval.start,
+            interval_end=value_or(ctx.interval.end, None) or ctx.sent_at,
+            source=ctx.source,
+            filters=ctx.filters,
         )
 
 
-def _idps_with(with_: list[str] | None) -> list[EnterpriseFirewallIdpsWith] | Any:
-    return [EnterpriseFirewallIdpsWith(w) for w in with_] if with_ else MISSING
+def _with(columns: tuple[Col, ...], with_: list[str] | None) -> tuple[Col, ...]:
+    added = {c.name: c for c in (_WITH_COLUMNS[w] for w in with_ or [])}
+    names = {c.name for c in columns}
+    return (*columns, *(c for name, c in added.items() if name not in names))
+
+
+def enterprise_ranked(  # noqa: PLR0913 (one argument per VCO request field)
+    type_: EnterpriseFirewallType,
+    interval: ApiInterval,
+    view_by: str | None,
+    *,
+    enterprise_id: int | None,
+    limit: int | None,
+    with_: list[str] | None,
+) -> RankedRead:
+    """The enterprise IDPS or URL category read of *type_*."""
+    eid = enterprise_id if enterprise_id is not None else MISSING
+    limit_val = limit if limit is not None else MISSING
+    if type_ is EnterpriseFirewallType.IDPS:
+        idps_with = [EnterpriseFirewallIdpsWith(w) for w in with_ or []]
+        if EnterpriseFirewallIdpsWith.EDGE_LOGICAL_ID in idps_with:
+            raise ValueError(
+                f"with_ {EnterpriseFirewallIdpsWith.EDGE_LOGICAL_ID.value!r} is not "
+                f"sent for type {type_.value}: the VCO refuses it on this read"
+            )
+        request = GetEnterpriseFirewallIdpsMetrics(
+            interval=interval,
+            enterprise_id=eid,
+            view_by=EnterpriseFirewallIdpsViewBy(
+                view_by or EnterpriseFirewallIdpsViewBy.SIGNATURE_NAME
+            ),
+            limit=limit_val,
+            metrics=list(EnterpriseFirewallIdpsMetric),
+            with_=idps_with or MISSING,
+        )
+        return RankedRead(request, _with(IDPS_COLUMNS, with_), "firewall_idps")
+    request = GetEnterpriseFirewallUrlCategoryMetrics(
+        interval=interval,
+        enterprise_id=eid,
+        view_by=EnterpriseFirewallUrlCategoryViewBy(
+            view_by or EnterpriseFirewallUrlCategoryViewBy.URL_CATEGORY
+        ),
+        limit=limit_val,
+        metrics=list(FirewallUrlCategoryMetric),
+        with_=_metrics_with(with_),
+    )
+    return RankedRead(
+        request, _with(URL_CATEGORY_COLUMNS, with_), "firewall_url_category"
+    )
+
+
+def edge_url_category(
+    edge_id: int,
+    interval: ApiInterval,
+    view_by: str,
+    *,
+    enterprise_id: int | None,
+    limit: int | None,
+) -> RankedRead:
+    """The edge URL category read."""
+    request = GetEdgeFirewallUrlCategoryMetrics(
+        edge_id=edge_id,
+        interval=interval,
+        enterprise_id=enterprise_id if enterprise_id is not None else MISSING,
+        view_by=FirewallUrlCategoryViewBy(view_by),
+        limit=limit if limit is not None else MISSING,
+        metrics=list(FirewallUrlCategoryMetric),
+    )
+    return RankedRead(request, URL_CATEGORY_COLUMNS, "firewall_url_category")
 
 
 def _metrics_with(with_: list[str] | None) -> list[EnterpriseFirewallMetricsWith] | Any:
@@ -334,14 +516,6 @@ _MAL_IP_FIELDS = [
     "threats_count",
     "monitored_threats_count",
     "blocked_threats_count",
-]
-
-_URL_CAT_FIELDS = [
-    "name",
-    "threats_count",
-    "urls_blocked_count",
-    "urls_monitored_count",
-    "urls_allowed_count",
 ]
 
 _URL_REP_FIELDS = [

@@ -41,7 +41,7 @@ FIREWALL_READS: list[type[BaseModel]] = [
 
 
 @final
-class _Ids:
+class Ids:
     def __init__(self, *identities: object) -> None:
         self._identities = identities
 
@@ -64,7 +64,7 @@ def _spec(request_type: type[BaseModel]) -> FilterSpec[Any]:
 
 
 def _wire(
-    spec: FilterSpec[Any], filter_: Filter, ids: _Ids | None = None
+    spec: FilterSpec[Any], filter_: Filter, ids: Ids | None = None
 ) -> list[object]:
     server = cast("list[BaseModel]", split(filter_, spec, ids).server)
     return [leaf.model_dump(by_alias=True) for leaf in server]
@@ -124,7 +124,7 @@ def test_idps_refuses_alert_threat_impact_and_ranks_the_vco_fails_on() -> None:
 
 
 def test_enterprise_firewall_edge_id_resolves_to_its_logical_id() -> None:
-    ids = _Ids(EdgeIdentity(name="e7", id=7, logical_id=EDGE_LOGICAL))
+    ids = Ids(EdgeIdentity(name="e7", id=7, logical_id=EDGE_LOGICAL))
     for request_type in (
         m.GetEnterpriseFirewallIdpsMetrics,
         m.GetEnterpriseFirewallUrlCategoryMetrics,
@@ -175,7 +175,7 @@ def test_firewall_refuses_an_empty_text() -> None:
         _ = split(F.source_ip == "", URL_CATEGORY, None)
 
 
-def _recorder(
+def recorder(
     sent: list[JsonObject], result: JsonValue
 ) -> Callable[[httpx2.Request], httpx2.Response]:
     def handler(request: httpx2.Request) -> httpx2.Response:
@@ -192,7 +192,7 @@ async def test_firewall_operations_send_the_flat_list_and_rank(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
     sent: list[JsonObject] = []
-    client = await mock_vco_client(_recorder(sent, [{"name": "a", "threatsCount": 3}]))
+    client = await mock_vco_client(recorder(sent, [{"name": "a", "threatsCount": 3}]))
     given = F.source_ip.in_(["10.0.0.1", "10.0.0.2"]) & (F.dest_port == 0)
     idps = await client.get_enterprise_firewall_idps_metrics(
         m.GetEnterpriseFirewallIdpsMetrics(
@@ -242,7 +242,7 @@ async def test_firewall_operation_refuses_an_integer_edge_id_without_a_lookup(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
     sent: list[JsonObject] = []
-    client = await mock_vco_client(_recorder(sent, []))
+    client = await mock_vco_client(recorder(sent, []))
     with pytest.raises(FilterError, match="edge"):
         await client.get_enterprise_firewall_idps_metrics(
             m.GetEnterpriseFirewallIdpsMetrics(
@@ -258,7 +258,7 @@ async def test_firewall_operation_refuses_an_integer_edge_id_without_a_lookup(
 async def test_firewall_operation_keeps_its_report_on_an_empty_result(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
-    client = await mock_vco_client(_recorder([], None))
+    client = await mock_vco_client(recorder([], None))
     read = await client.get_edge_firewall_url_category_metrics(
         m.GetEdgeFirewallUrlCategoryMetrics(
             edge_id=1, view_by=FirewallUrlCategoryViewBy.URL_CATEGORY, interval=INTERVAL

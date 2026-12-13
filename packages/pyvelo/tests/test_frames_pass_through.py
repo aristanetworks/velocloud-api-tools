@@ -24,7 +24,9 @@ from pyvelo.client.schemas.metrics import (
 )
 from pyvelo.client.schemas.monitoring import NniIdentifier
 from pyvelo.core import ApiInterval
-from pyvelo.frames.enums import EnterpriseFirewallType, FirewallType
+from pyvelo.core.filters import F
+from pyvelo.frames._firewall import RANKED_FIREWALL
+from pyvelo.frames.enums import EnterpriseFirewallType
 from pyvelo.frames.reader import FrameReader
 
 if TYPE_CHECKING:
@@ -42,15 +44,13 @@ FIREWALL_ITEMS: dict[EnterpriseFirewallType, type[Any]] = {
 
 EDGE_UUID = UUID(int=1)
 EDGE_LOGICAL_IDS = [str(EDGE_UUID), str(UUID(int=2))]
-FILTERS: list[dict[str, Any]] = [{"field": "x"}]
+FILTERS = F.source_ip == "10.0.0.1"
 WITH = ["edgeLogicalId"]
 
 ACCEPTED: dict[str, set[EnterpriseFirewallType]] = {
     "edge_logical_ids": {
-        EnterpriseFirewallType.IDPS,
         EnterpriseFirewallType.EDGE_SUMMARY,
         EnterpriseFirewallType.MALICIOUS_IP,
-        EnterpriseFirewallType.URL_CATEGORY,
         EnterpriseFirewallType.URL_REPUTATION,
     },
     "filters": {EnterpriseFirewallType.IDPS, EnterpriseFirewallType.URL_CATEGORY},
@@ -66,13 +66,23 @@ VALUES: dict[str, Any] = {
     "filters": FILTERS,
     "with_": WITH,
 }
-TYPED = {EnterpriseFirewallType.IDPS, EnterpriseFirewallType.URL_CATEGORY}
 FIREWALL_CASES = [
     (type_, argument, type_ in accepted)
     for argument, accepted in ACCEPTED.items()
     for type_ in EnterpriseFirewallType
-    if not (argument == "filters" and type_ in TYPED)
 ]
+
+
+def _value(type_: EnterpriseFirewallType, argument: str) -> Any:
+    if argument == "with_" and type_ is EnterpriseFirewallType.IDPS:
+        return ["signatureId"]
+    return VALUES[argument]
+
+
+def _reason(type_: EnterpriseFirewallType, argument: str) -> str:
+    if argument == "edge_logical_ids" and type_ in RANKED_FIREWALL:
+        return r"filter by edge with F\.edge_id instead"
+    return f"the VCO method for it takes no {argument}; leave it out"
 
 
 @pytest.fixture
@@ -84,6 +94,7 @@ def interval() -> ApiInterval:
 class Stub:
     def __init__(self) -> None:
         self.requests: list[Any] = []
+        self.given: list[dict[str, object]] = []
 
     @property
     def reader(self) -> FrameReader:
@@ -115,8 +126,9 @@ class Stub:
         return [item.model_validate(payload)]
 
     async def get_enterprise_firewall_idps_metrics(
-        self, request: Any
+        self, request: Any, **given: object
     ) -> Reported[list[Any]]:
+        self.given.append(given)
         return Reported(await self._firewall(request, FirewallIdpsMetricsItem), None)
 
     async def get_enterprise_firewall_edge_summary_metrics(
@@ -130,8 +142,9 @@ class Stub:
         return await self._firewall(request, FirewallMaliciousIpMetricsItem)
 
     async def get_enterprise_firewall_url_category_metrics(
-        self, request: Any
+        self, request: Any, **given: object
     ) -> Reported[list[Any]]:
+        self.given.append(given)
         return Reported(
             await self._firewall(request, FirewallUrlCategoryMetricsItem), None
         )
@@ -228,8 +241,9 @@ async def test_firewall_argument_sent_or_refused(
     accepted: bool,  # noqa: FBT001 (parametrized flag)
 ) -> None:
     stub = Stub()
+    value = _value(type_, argument)
     call = stub.reader.get_enterprise_firewall_metrics(
-        interval, type_, **{argument: VALUES[argument]}
+        interval, type_, **{argument: value}
     )
 
     if accepted:
@@ -242,15 +256,17 @@ async def test_firewall_argument_sent_or_refused(
                 if type_ is EnterpriseFirewallType.IDPS
                 else EnterpriseFirewallMetricsWith
             )
-            assert sent.with_ == [enum(w) for w in WITH]
+            assert sent.with_ == [enum(w) for w in value]
+        elif argument == "filters":
+            assert stub.given[0]["filters"] == value
         else:
-            assert getattr(sent, argument) == VALUES[argument]
+            assert getattr(sent, argument) == value
         return
     with pytest.raises(
         ValueError,
         match=(
-            f"^{argument} is not sent for type {type_.value}: the VCO method for it "
-            f"takes no {argument}; leave it out$"
+            f"^{argument} is not sent for type {type_.value}: "
+            f"{_reason(type_, argument)}$"
         ),
     ):
         _ = await call
@@ -287,7 +303,7 @@ async def test_firewall_empty_lists_are_not_given(
     stub = Stub()
 
     frame = await stub.reader.get_enterprise_firewall_metrics(
-        interval, type_, edge_logical_ids=[], filters=[], with_=[]
+        interval, type_, edge_logical_ids=[], with_=[]
     )
 
     sent = stub.requests[0]
@@ -296,36 +312,6 @@ async def test_firewall_empty_lists_are_not_given(
     assert getattr(sent, "filters", MISSING) is MISSING
     plain = await stub.reader.get_enterprise_firewall_metrics(interval, type_)
     assert frame.columns == plain.columns
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize("type_", sorted(TYPED))
-@pytest.mark.parametrize(
-    "given", [{"filters": FILTERS}, {"sort": "threatsCount"}], ids=["filters", "sort"]
-)
-async def test_firewall_typed_reads_refuse_raw_filters_and_sort(
-    interval: ApiInterval, type_: EnterpriseFirewallType, given: dict[str, Any]
-) -> None:
-    stub = Stub()
-
-    with pytest.raises(
-        ValueError, match=f"^filters and sort are not sent for type {type_.value} yet"
-    ):
-        _ = await stub.reader.get_enterprise_firewall_metrics(interval, type_, **given)
-
-    assert stub.requests == []
-
-
-@pytest.mark.anyio
-async def test_edge_url_category_refuses_a_raw_sort(interval: ApiInterval) -> None:
-    stub = Stub()
-
-    with pytest.raises(ValueError, match=r"^filters and sort are not sent for type "):
-        _ = await stub.reader.get_edge_firewall_metrics(
-            1, interval, FirewallType.URL_CATEGORY, "urlCategory", sort="threatsCount"
-        )
-
-    assert stub.requests == []
 
 
 @pytest.mark.anyio
@@ -347,7 +333,7 @@ async def test_firewall_filters_refused_for_malicious_ip(
 
     with pytest.raises(ValueError, match=r"^filters is not sent for type "):
         _ = await stub.reader.get_enterprise_firewall_metrics(
-            interval, EnterpriseFirewallType.MALICIOUS_IP, filters=[{}]
+            interval, EnterpriseFirewallType.MALICIOUS_IP, filters=FILTERS
         )
 
     assert stub.requests == []
@@ -374,11 +360,13 @@ async def test_firewall_with_does_not_duplicate_existing_column(
     stub = Stub()
 
     frame = await stub.reader.get_enterprise_firewall_metrics(
-        interval, EnterpriseFirewallType.IDPS, with_=["signatureId", "edgeLogicalId"]
+        interval,
+        EnterpriseFirewallType.IDPS,
+        with_=["signatureId", "threatImpactAlias"],
     )
 
     assert frame.columns.count("signature_id") == 1
-    assert frame.columns[-1] == "edge_logical_id"
+    assert frame.columns[-1] == "threat_impact_alias"
 
 
 @pytest.mark.anyio
