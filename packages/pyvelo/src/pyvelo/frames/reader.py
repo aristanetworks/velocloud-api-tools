@@ -64,7 +64,7 @@ from pyvelo.client.schemas.monitoring import (
     NniIdentifier,
 )
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
-from pyvelo.core.filters import F, iter_conditions
+from pyvelo.core.filters import FieldRef, iter_conditions
 from pyvelo.frames._buckets import bucket_grid
 from pyvelo.frames._collect import cut_warnings
 from pyvelo.frames._events import events_frame
@@ -159,7 +159,7 @@ if typing.TYPE_CHECKING:
     from pyvelo.core import ApiInterval
     from pyvelo.core.base import ApiFilterTree
     from pyvelo.core.filters import Filter, Scalar, Sort
-    from pyvelo.frames._buckets import Bucket, BucketGrid
+    from pyvelo.frames._buckets import Bucket
     from pyvelo.frames._link_insights import SummaryRows
     from pyvelo.frames.enums import (
         EnterpriseFirewallType,
@@ -187,7 +187,7 @@ def _insights_interval(interval: ApiInterval) -> LinkInsightsInterval:
 
 
 type _RowsRead = Callable[
-    [LinkInsightsInterval, int, Filter | None],
+    [LinkInsightsInterval, int, Filter | None, Source],
     Awaitable[tuple[SummaryRows, InsightsContext]],
 ]
 
@@ -1439,38 +1439,43 @@ class FrameReader:
         )
         return summary_frame(rows, view_by, ctx)
 
-    async def _series(  # noqa: PLR0913 (the grid, the reader and the request)
+    async def _series(  # noqa: PLR0913 (the request, the reader and the grid)
         self,
-        grid: BucketGrid,
+        interval: ApiInterval,
         view_by: DegradationViewBy,
         read: _RowsRead,
         *,
+        source: Source,
+        bucket: timedelta,
         limit: int,
+        tz: str,
         filters: Filter | None,
         zero_columns: frozenset[str],
     ) -> Frame:
+        _check_series_limit(limit)
+        grid = bucket_grid(interval, bucket, tz)
         whole = LinkInsightsInterval(start=grid.start, end=grid.end)
-        ranking, ctx = await read(whole, limit, filters)
+        ranking, ctx = await read(whole, limit, filters, source)
         chosen = chosen_items(ranking, view_by)
         keys = chosen.keys
         found: list[tuple[Bucket, SummaryRows]] = []
         if keys:
             values: list[Scalar] = [*keys]
-            condition = getattr(F, VIEW_KEY[view_by]).in_(values)
+            condition = FieldRef(VIEW_KEY[view_by]).in_(values)
             narrowed = condition if filters is None else filters & condition
             gate = asyncio.Semaphore(SERIES_IN_FLIGHT)
 
             async def one(span: Bucket) -> tuple[Bucket, SummaryRows]:
                 async with gate:
                     window = LinkInsightsInterval(start=span.start, end=span.end)
-                    rows, _ = await read(window, BUCKET_ROW_LIMIT, narrowed)
+                    rows, _ = await read(window, BUCKET_ROW_LIMIT, narrowed, source)
                 return span, rows
 
             try:
                 async with asyncio.TaskGroup() as group:
                     tasks = [group.create_task(one(span)) for span in grid.buckets]
             except ExceptionGroup as failed:
-                raise failed.exceptions[0] from None
+                raise failed.exceptions[0] from failed
             found = [task.result() for task in tasks]
         return series_frame(
             ranking,
@@ -1504,8 +1509,6 @@ class FrameReader:
         hourly series has one two-hour bucket (``bucket_end``). A failed call fails all.
         """
         view_by = DegradationViewBy(view_by)
-        _check_series_limit(limit)
-        grid = bucket_grid(interval, bucket, tz)
         source = Source(
             method="get_link_degradation_series",
             params=source_params(
@@ -1520,25 +1523,26 @@ class FrameReader:
         )
 
         async def read(
-            window: LinkInsightsInterval, row_limit: int, sent: Filter | None
+            window: LinkInsightsInterval,
+            row_limit: int,
+            sent: Filter | None,
+            src: Source,
         ) -> tuple[SummaryRows, InsightsContext]:
             return await self._degradation_rows(
-                window,
-                view_by,
-                limit=row_limit,
-                with_=with_,
-                filters=sent,
-                source=source,
+                window, view_by, limit=row_limit, with_=with_, filters=sent, source=src
             )
 
         zero = frozenset(
             c.name for stage in _stages(with_) for c in DEGRADATION_COLUMNS[stage]
         )
         return await self._series(
-            grid,
+            interval,
             view_by,
             read,
+            source=source,
+            bucket=bucket,
             limit=limit,
+            tz=tz,
             filters=filters,
             zero_columns=zero,
         )
@@ -1564,8 +1568,6 @@ class FrameReader:
         bucket (``bucket_end``). A failed call fails the whole read.
         """
         view_by = DegradationViewBy(view_by)
-        _check_series_limit(limit)
-        grid = bucket_grid(interval, bucket, tz)
         source = Source(
             method="get_link_flap_series",
             params=source_params(
@@ -1579,17 +1581,23 @@ class FrameReader:
         )
 
         async def read(
-            window: LinkInsightsInterval, row_limit: int, sent: Filter | None
+            window: LinkInsightsInterval,
+            row_limit: int,
+            sent: Filter | None,
+            src: Source,
         ) -> tuple[SummaryRows, InsightsContext]:
             return await self._flap_rows(
-                window, view_by, limit=row_limit, filters=sent, source=source
+                window, view_by, limit=row_limit, filters=sent, source=src
             )
 
         return await self._series(
-            grid,
+            interval,
             view_by,
             read,
+            source=source,
+            bucket=bucket,
             limit=limit,
+            tz=tz,
             filters=filters,
             zero_columns=frozenset({"total_flaps"}),
         )

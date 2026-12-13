@@ -252,10 +252,11 @@ async def test_failed_bucket_raises_the_error(
 ) -> None:
     vco = _Vco(_items(DegradationViewBy.ISP, None), fail_on=3)
     reader = await _reader(mock_vco_client, vco)
-    with pytest.raises(VcoOperationError, match="bucket 3 unavailable"):
+    with pytest.raises(VcoOperationError, match="bucket 3 unavailable") as raised:
         _ = await reader.get_link_degradation_series(
             _days(6), DegradationViewBy.ISP, bucket=DAY
         )
+    assert isinstance(raised.value.__cause__, ExceptionGroup)
 
 
 async def test_no_items_makes_no_bucket_calls(
