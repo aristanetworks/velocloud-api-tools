@@ -9,7 +9,7 @@ from pyvelo.frames._time import (
     INTERVAL_ALIGNED,
     INTERVAL_ALIGNED_DAYS,
     INTERVAL_ALIGNED_HOURS,
-    ROLLUP_MS,
+    STEP_MS,
     AlignedInterval,
     Granularity,
     Grid,
@@ -119,7 +119,7 @@ def test_grid_bucket_s() -> None:
     assert Grid(start, 590625, 10).bucket_s(2) is None
     assert Grid(start, 590625, 10).bucket_s(None) is None
     assert Grid(start, 300000, 10).bucket_s(None) == 300
-    assert ROLLUP_MS == 300_000
+    assert STEP_MS == 300_000
 
 
 def test_grid_timestamps_are_utc_and_even() -> None:

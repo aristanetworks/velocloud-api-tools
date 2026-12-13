@@ -15,7 +15,7 @@ from typing import Final
 from pyvelo.core import ApiInterval, value_or
 from pyvelo.frames.meta import IRREGULAR
 
-ROLLUP_MS: Final = 300_000
+STEP_MS: Final = 300_000
 INTERVAL_ALIGNED: Final = "interval aligned to 5 minutes"
 INTERVAL_ALIGNED_HOURS: Final = (
     "interval and sample width aligned to whole UTC hours,"
@@ -30,7 +30,7 @@ INTERVAL_ALIGNED_DAYS: Final = (
 )
 DEFAULT_MAX_SAMPLES: Final = 1024
 _EPOCH: Final = datetime(1970, 1, 1, tzinfo=UTC)
-_ROLLUP: Final = timedelta(milliseconds=ROLLUP_MS)
+_STEP: Final = timedelta(milliseconds=STEP_MS)
 _FINE_AGE: Final = timedelta(days=14)
 _HOURLY_AGE: Final = timedelta(days=90)
 _AGE_MARGIN: Final = timedelta(hours=1)
@@ -40,7 +40,7 @@ __all__ = [
     "INTERVAL_ALIGNED_DAYS",
     "INTERVAL_ALIGNED_HOURS",
     "IRREGULAR",
-    "ROLLUP_MS",
+    "STEP_MS",
     "AlignedInterval",
     "Granularity",
     "Grid",
@@ -64,7 +64,7 @@ class Granularity(IntEnum):
     @property
     def size(self) -> timedelta:
         """The length of one grid step."""
-        return self * _ROLLUP
+        return self * _STEP
 
     @property
     def note(self) -> str:
@@ -96,7 +96,7 @@ class AlignedInterval:
     @property
     def steps(self) -> int:
         """The number of 5-minute steps."""
-        return (self.end - self.start) // _ROLLUP
+        return (self.end - self.start) // _STEP
 
 
 def floor_to(moment: datetime, size: timedelta) -> datetime:
@@ -124,8 +124,8 @@ def align_interval(
     if end <= start:
         msg = "interval end must be after its start: swap them or widen the interval"
         raise ValueError(msg)
-    aligned_start = floor_to(start, _ROLLUP)
-    aligned_end = ceil_to(end, _ROLLUP)
+    aligned_start = floor_to(start, _STEP)
+    aligned_end = ceil_to(end, _STEP)
     return AlignedInterval(
         aligned_start,
         aligned_end,
@@ -153,7 +153,7 @@ def widen_to(interval: AlignedInterval, k: int) -> AlignedInterval:
     pad = -interval.steps % k
     return replace(
         interval,
-        start=interval.start - pad * _ROLLUP,
+        start=interval.start - pad * _STEP,
         changed=interval.changed or pad > 0,
     )
 
@@ -207,7 +207,7 @@ class Grid:
     def bucket_s(self, expected_steps: int | None) -> int | None:
         """The bucket in seconds when the tick matches, else ``None``."""
         if expected_steps is not None:
-            if self.tick_ms == expected_steps * ROLLUP_MS:
+            if self.tick_ms == expected_steps * STEP_MS:
                 return expected_steps * 300
             return None
         if self.tick_ms > 0 and self.tick_ms % 1000 == 0:
