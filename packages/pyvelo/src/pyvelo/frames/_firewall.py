@@ -273,15 +273,24 @@ def refuse_unsent(
         raise ValueError(f"{argument} is not sent for type {type_.value}: {reason}")
 
 
-def vco_sort(type_: StrEnum, sort: Sort | str | None) -> str | None:
-    """*sort* as the VCO metric name a type outside the ranked three takes."""
+def vco_sort(
+    type_: EnterpriseFirewallType | FirewallType, sort: Sort | str | None
+) -> str | None:
+    """*sort* as the VCO metric name a type outside its read's ranked ones takes."""
     if isinstance(sort, str):
         return sort
     if not sort:
         return None
+    ranked = (
+        sorted(RANKED_FIREWALL)
+        if isinstance(type_, EnterpriseFirewallType)
+        else sorted(_EDGE_TAKES["filters"])
+    )
+    names = " and ".join(t.value for t in ranked)
+    kind = "types rank" if len(ranked) > 1 else "type ranks"
     raise ValueError(
         f"sort for type {type_.value} is the VCO metric name as text; "
-        f"only the idps and url category reads rank by S keys"
+        f"only the {names} {kind} by S keys on this read"
     )
 
 

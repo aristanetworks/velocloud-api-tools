@@ -125,37 +125,75 @@ async def test_idps_with_sends_its_values_and_declares_their_columns(
 
 
 @pytest.mark.parametrize(
-    "call",
+    ("call", "message"),
     [
-        lambda r: r.get_enterprise_firewall_metrics(
-            INTERVAL, IDPS, sort="threatsCount"
+        (
+            lambda r: r.get_enterprise_firewall_metrics(
+                INTERVAL, IDPS, sort="threatsCount"
+            ),
+            r"^sort for type idps is a rank, not the VCO metric name 'threatsCount'",
         ),
-        lambda r: r.get_enterprise_firewall_metrics(
-            INTERVAL, EnterpriseFirewallType.MALICIOUS_IP, sort=[S.threats_count.desc()]
+        (
+            lambda r: r.get_enterprise_firewall_metrics(
+                INTERVAL,
+                EnterpriseFirewallType.MALICIOUS_IP,
+                sort=[S.threats_count.desc()],
+            ),
+            (
+                r"^sort for type maliciousIp is the VCO metric name as text; only the "
+                r"idps and urlCategory types rank by S keys on this read$"
+            ),
         ),
-        lambda r: r.get_edge_firewall_metrics(
-            1, INTERVAL, FirewallType.URL_CATEGORY, "urlCategory", sort="threatsCount"
+        (
+            lambda r: r.get_edge_firewall_metrics(
+                1,
+                INTERVAL,
+                FirewallType.URL_CATEGORY,
+                "urlCategory",
+                sort="threatsCount",
+            ),
+            r"^sort for type urlCategory is a rank, not the VCO metric name",
         ),
-        lambda r: r.get_edge_firewall_metrics(
-            1,
-            INTERVAL,
-            FirewallType.IDPS,
-            "signatureName",
-            sort=[S.threats_count.desc()],
+        (
+            lambda r: r.get_edge_firewall_metrics(
+                1,
+                INTERVAL,
+                FirewallType.IDPS,
+                "signatureName",
+                sort=[S.threats_count.desc()],
+            ),
+            (
+                r"^sort for type idps is the VCO metric name as text; only the "
+                r"urlCategory type ranks by S keys on this read$"
+            ),
         ),
     ],
     ids=["idps-text", "malicious-ip-sort", "edge-url-category-text", "edge-idps-sort"],
 )
 async def test_firewall_reads_refuse_a_text_sort_on_ranked_types_and_a_sort_on_the_rest(
-    mock_vco_client: MockVcoClientFactory, call: Any
+    mock_vco_client: MockVcoClientFactory, call: Any, message: str
 ) -> None:
     sent: list[JsonObject] = []
     reader = await _reader(mock_vco_client, sent)
 
-    with pytest.raises(ValueError, match="sort"):
+    with pytest.raises(ValueError, match=message):
         _ = await call(reader)
 
     assert sent == []
+
+
+async def test_firewall_frame_reports_its_default_rank_without_a_filter(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    sent: list[JsonObject] = []
+    reader = await _reader(mock_vco_client, sent)
+
+    meta = _meta(await reader.get_enterprise_firewall_metrics(INTERVAL, URL_CATEGORY))
+
+    assert meta.filters is not None
+    assert meta.filters.sort_sent == [S.threats_count.desc()]
+    assert meta.filters.sent == []
+    assert sent[0]["sort"] == "threatsCount"
 
 
 async def test_unranked_firewall_reads_still_send_the_vco_metric_name(

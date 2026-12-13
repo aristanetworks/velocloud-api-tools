@@ -765,7 +765,7 @@ class FrameReader:
     # Group 8: Edge Firewall (5 → 2)
     # -----------------------------------------------------------------------
 
-    async def get_edge_firewall_metrics(  # noqa: PLR0913 (existing: split it when it next changes)
+    async def get_edge_firewall_metrics(  # noqa: PLR0913 (one argument per VCO request field)
         self,
         edge_id: int,
         interval: ApiInterval,
@@ -880,8 +880,7 @@ class FrameReader:
         *sort* (``S.<rank>.desc()``, threats count unless told), and their frames
         report both; the other types take *sort* as the VCO metric name, and
         *edge_logical_ids* limits their rows to those edges. *with_* adds a column
-        per value (``edgeLogicalId`` gives ``edge_logical_id``). An argument the
-        type's read does not send is refused.
+        per value (``edgeLogicalId`` gives ``edge_logical_id``).
         """
         refuse_unsent(
             type_, edge_logical_ids=edge_logical_ids, filters=filters, with_=with_
