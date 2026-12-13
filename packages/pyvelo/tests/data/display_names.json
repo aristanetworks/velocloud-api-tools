@@ -559,6 +559,84 @@
    "Flows"
   ]
  ],
+ "get_link_degradation_series": [
+  [
+   "ts",
+   "Time"
+  ],
+  [
+   "bucket_end",
+   "Bucket end"
+  ],
+  [
+   "enterprise_id",
+   "Enterprise ID"
+  ],
+  [
+   "edge_id",
+   "Edge ID"
+  ],
+  [
+   "edge_name",
+   "Edge"
+  ],
+  [
+   "edge_logical_id",
+   "Edge logical ID"
+  ],
+  [
+   "link_id",
+   "Link ID"
+  ],
+  [
+   "link_name",
+   "Link"
+  ],
+  [
+   "link_logical_id",
+   "Link logical ID"
+  ],
+  [
+   "link_internal_id",
+   "Link internal ID"
+  ],
+  [
+   "interface",
+   "Interface"
+  ],
+  [
+   "link_ip_address",
+   "Link IP address"
+  ],
+  [
+   "isp",
+   "ISP"
+  ],
+  [
+   "wan_link_type",
+   "WAN link type"
+  ],
+  [
+   "wan_link_mode",
+   "WAN link mode"
+  ],
+  [
+   "rank",
+   "Rank"
+  ],
+  [
+   "degradation_min_before_fair",
+   "Degradation \u00b7 before \u00b7 fair"
+  ],
+  [
+   "degradation_min_before_critical",
+   "Degradation \u00b7 before \u00b7 critical"
+  ],
+  [
+   "degradation_min_before_total",
+   "Degradation \u00b7 before \u00b7 total"
+  ]
+ ],
  "get_link_degradation_summary": [
   [
    "enterprise_id",
@@ -627,6 +705,76 @@
   [
    "degradation_min_before_total",
    "Degradation \u00b7 before \u00b7 total"
+  ]
+ ],
+ "get_link_flap_series": [
+  [
+   "ts",
+   "Time"
+  ],
+  [
+   "bucket_end",
+   "Bucket end"
+  ],
+  [
+   "enterprise_id",
+   "Enterprise ID"
+  ],
+  [
+   "edge_id",
+   "Edge ID"
+  ],
+  [
+   "edge_name",
+   "Edge"
+  ],
+  [
+   "edge_logical_id",
+   "Edge logical ID"
+  ],
+  [
+   "link_id",
+   "Link ID"
+  ],
+  [
+   "link_name",
+   "Link"
+  ],
+  [
+   "link_logical_id",
+   "Link logical ID"
+  ],
+  [
+   "link_internal_id",
+   "Link internal ID"
+  ],
+  [
+   "interface",
+   "Interface"
+  ],
+  [
+   "link_ip_address",
+   "Link IP address"
+  ],
+  [
+   "isp",
+   "ISP"
+  ],
+  [
+   "wan_link_type",
+   "WAN link type"
+  ],
+  [
+   "wan_link_mode",
+   "WAN link mode"
+  ],
+  [
+   "rank",
+   "Rank"
+  ],
+  [
+   "total_flaps",
+   "Flaps"
   ]
  ],
  "get_link_flap_summary": [

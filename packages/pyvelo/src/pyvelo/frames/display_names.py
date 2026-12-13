@@ -69,6 +69,7 @@ COLUMN_NAMES: Final[Mapping[str, str]] = MappingProxyType(
         "app_category_id": "App category ID",
         "app_id": "App ID",
         "app_name": "App",
+        "bucket_end": "Bucket end",
         "category": "Category",
         "created": "Created",
         "current_state": "Current state",
