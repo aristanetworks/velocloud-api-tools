@@ -459,11 +459,11 @@ async def test_summary_client_condition_refused_naming_server_fields(
 
     with pytest.raises(FilterError, match="ranked") as raised:
         _ = await client.get_link_degradation_summary(
-            _summary(), filters=deep & (F.uptime_pct > 1)
+            _summary(), filters=deep & (F.traffic_type == "VOICE")
         )
 
     assert "'link_name'" in str(raised.value)
-    assert "'uptime_pct'" in str(raised.value)
+    assert "'traffic_type'" in str(raised.value)
     assert recorder.sent == []
 
 
@@ -513,14 +513,56 @@ async def test_overview_sends_server_filter(
     client = await mock_vco_client(recorder)
 
     _ = await client.get_link_insights_overview(
-        GetLinkInsightsOverview(interval=INTERVAL), filters=F.total_flaps >= 2
+        GetLinkInsightsOverview(interval=INTERVAL), filters=F.interface == "GE3"
     )
 
     assert recorder.sent[0]["filters"] == {
-        "field": "totalFlaps",
-        "operator": "greaterOrEquals",
-        "value": 2,
+        "field": "interface",
+        "operator": "is",
+        "value": "GE3",
     }
+
+
+_MEASURES = [
+    *(
+        f"degradation_min_{s}_{lvl}"
+        for s in ("before", "after")
+        for lvl in ("fair", "critical")
+    ),
+    *(
+        f"{m}_{d}"
+        for m in ("latency_ms", "jitter_ms", "packet_loss_pct")
+        for d in ("rx", "tx")
+    ),
+    "uptime_pct",
+    "seconds_up",
+    "seconds_down",
+    "seconds_unknown",
+    "total_flaps",
+]
+
+
+@pytest.mark.parametrize("field", _MEASURES)
+@pytest.mark.parametrize("read", ["overview", "degradation_summary"])
+async def test_summaries_refuse_measure_fields_the_vco_ignores(
+    mock_vco_client: MockVcoClientFactory, read: str, field: str
+) -> None:
+    recorder = _Recorder({"data": []})
+    client = await mock_vco_client(recorder)
+    condition = getattr(F, field) > 1
+
+    call = (
+        client.get_link_insights_overview(
+            GetLinkInsightsOverview(interval=INTERVAL), filters=condition
+        )
+        if read == "overview"
+        else client.get_link_degradation_summary(_summary(), filters=condition)
+    )
+
+    with pytest.raises(FilterError, match=f"'{field}'"):
+        _ = await call
+
+    assert recorder.sent == []
 
 
 async def test_param_part_reaches_the_request(
@@ -964,141 +1006,6 @@ SNAPSHOT = {
             None,
             "link_logical_id",
         ),
-        (
-            "degradation_min_before_fair",
-            "NumberType",
-            "Server(vco_name='degradation.before.fairMinutes')",
-            OPS_NUMBER,
-            None,
-            None,
-            "degradation.before.fair_minutes",
-        ),
-        (
-            "degradation_min_before_critical",
-            "NumberType",
-            "Server(vco_name='degradation.before.criticalMinutes')",
-            OPS_NUMBER,
-            None,
-            None,
-            "degradation.before.critical_minutes",
-        ),
-        (
-            "degradation_min_after_fair",
-            "NumberType",
-            "Server(vco_name='degradation.after.fairMinutes')",
-            OPS_NUMBER,
-            None,
-            None,
-            "degradation.after.fair_minutes",
-        ),
-        (
-            "degradation_min_after_critical",
-            "NumberType",
-            "Server(vco_name='degradation.after.criticalMinutes')",
-            OPS_NUMBER,
-            None,
-            None,
-            "degradation.after.critical_minutes",
-        ),
-        (
-            "latency_ms_rx",
-            "NumberType",
-            "Server(vco_name='latencyRx')",
-            OPS_NUMBER,
-            None,
-            None,
-            "latency_rx",
-        ),
-        (
-            "latency_ms_tx",
-            "NumberType",
-            "Server(vco_name='latencyTx')",
-            OPS_NUMBER,
-            None,
-            None,
-            "latency_tx",
-        ),
-        (
-            "jitter_ms_rx",
-            "NumberType",
-            "Server(vco_name='jitterRx')",
-            OPS_NUMBER,
-            None,
-            None,
-            "jitter_rx",
-        ),
-        (
-            "jitter_ms_tx",
-            "NumberType",
-            "Server(vco_name='jitterTx')",
-            OPS_NUMBER,
-            None,
-            None,
-            "jitter_tx",
-        ),
-        (
-            "packet_loss_pct_rx",
-            "NumberType",
-            "Server(vco_name='packetLossRx')",
-            OPS_NUMBER,
-            None,
-            None,
-            "packet_loss_rx",
-        ),
-        (
-            "packet_loss_pct_tx",
-            "NumberType",
-            "Server(vco_name='packetLossTx')",
-            OPS_NUMBER,
-            None,
-            None,
-            "packet_loss_tx",
-        ),
-        (
-            "uptime_pct",
-            "NumberType",
-            "Server(vco_name='uptimePct')",
-            OPS_NUMBER,
-            None,
-            None,
-            "uptime_pct",
-        ),
-        (
-            "seconds_up",
-            "NumberType",
-            "Server(vco_name='secondsUp')",
-            OPS_NUMBER,
-            None,
-            None,
-            "seconds_up",
-        ),
-        (
-            "seconds_down",
-            "NumberType",
-            "Server(vco_name='secondsDown')",
-            OPS_NUMBER,
-            None,
-            None,
-            "seconds_down",
-        ),
-        (
-            "seconds_unknown",
-            "NumberType",
-            "Server(vco_name='secondsUnknown')",
-            OPS_NUMBER,
-            None,
-            None,
-            "seconds_unknown",
-        ),
-        (
-            "total_flaps",
-            "NumberType",
-            "Server(vco_name='totalFlaps')",
-            OPS_NUMBER,
-            None,
-            None,
-            "total_flaps",
-        ),
     ],
     "GetLinkFlapSummary": [
         (
@@ -1293,141 +1200,6 @@ SNAPSHOT = {
             None,
             None,
             "link_logical_id",
-        ),
-        (
-            "degradation_min_before_fair",
-            "NumberType",
-            "Server(vco_name='degradation.before.fairMinutes')",
-            OPS_NUMBER,
-            None,
-            None,
-            "degradation.before.fair_minutes",
-        ),
-        (
-            "degradation_min_before_critical",
-            "NumberType",
-            "Server(vco_name='degradation.before.criticalMinutes')",
-            OPS_NUMBER,
-            None,
-            None,
-            "degradation.before.critical_minutes",
-        ),
-        (
-            "degradation_min_after_fair",
-            "NumberType",
-            "Server(vco_name='degradation.after.fairMinutes')",
-            OPS_NUMBER,
-            None,
-            None,
-            "degradation.after.fair_minutes",
-        ),
-        (
-            "degradation_min_after_critical",
-            "NumberType",
-            "Server(vco_name='degradation.after.criticalMinutes')",
-            OPS_NUMBER,
-            None,
-            None,
-            "degradation.after.critical_minutes",
-        ),
-        (
-            "latency_ms_rx",
-            "NumberType",
-            "Server(vco_name='latencyRx')",
-            OPS_NUMBER,
-            None,
-            None,
-            "latency_rx",
-        ),
-        (
-            "latency_ms_tx",
-            "NumberType",
-            "Server(vco_name='latencyTx')",
-            OPS_NUMBER,
-            None,
-            None,
-            "latency_tx",
-        ),
-        (
-            "jitter_ms_rx",
-            "NumberType",
-            "Server(vco_name='jitterRx')",
-            OPS_NUMBER,
-            None,
-            None,
-            "jitter_rx",
-        ),
-        (
-            "jitter_ms_tx",
-            "NumberType",
-            "Server(vco_name='jitterTx')",
-            OPS_NUMBER,
-            None,
-            None,
-            "jitter_tx",
-        ),
-        (
-            "packet_loss_pct_rx",
-            "NumberType",
-            "Server(vco_name='packetLossRx')",
-            OPS_NUMBER,
-            None,
-            None,
-            "packet_loss_rx",
-        ),
-        (
-            "packet_loss_pct_tx",
-            "NumberType",
-            "Server(vco_name='packetLossTx')",
-            OPS_NUMBER,
-            None,
-            None,
-            "packet_loss_tx",
-        ),
-        (
-            "uptime_pct",
-            "NumberType",
-            "Server(vco_name='uptimePct')",
-            OPS_NUMBER,
-            None,
-            None,
-            "uptime_pct",
-        ),
-        (
-            "seconds_up",
-            "NumberType",
-            "Server(vco_name='secondsUp')",
-            OPS_NUMBER,
-            None,
-            None,
-            "seconds_up",
-        ),
-        (
-            "seconds_down",
-            "NumberType",
-            "Server(vco_name='secondsDown')",
-            OPS_NUMBER,
-            None,
-            None,
-            "seconds_down",
-        ),
-        (
-            "seconds_unknown",
-            "NumberType",
-            "Server(vco_name='secondsUnknown')",
-            OPS_NUMBER,
-            None,
-            None,
-            "seconds_unknown",
-        ),
-        (
-            "total_flaps",
-            "NumberType",
-            "Server(vco_name='totalFlaps')",
-            OPS_NUMBER,
-            None,
-            None,
-            "total_flaps",
         ),
     ],
     "GetLinkDegradationDetails": [
@@ -1690,7 +1462,7 @@ SNAPSHOT = {
 SPEC_DIGESTS = {
     "GetLinkInsightsOverview": (
         [],
-        "c40a637374a74051852f9bd3383565961cb37298e4f69a32e8f79a4a37d26c28",
+        "7b79d3ca4272d99cf23efb69e531a0b6be73bf9954b4ddfa190d95b0b8966bba",
     ),
     "GetLinkFlapSummary": (
         [],
@@ -1698,7 +1470,7 @@ SPEC_DIGESTS = {
     ),
     "GetLinkDegradationSummary": (
         [],
-        "c40a637374a74051852f9bd3383565961cb37298e4f69a32e8f79a4a37d26c28",
+        "7b79d3ca4272d99cf23efb69e531a0b6be73bf9954b4ddfa190d95b0b8966bba",
     ),
     "GetLinkDegradationDetails": (
         ["seconds_down", "seconds_unknown", "seconds_up", "total_flaps", "uptime_pct"],
