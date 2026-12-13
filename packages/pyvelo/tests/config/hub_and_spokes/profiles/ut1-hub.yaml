@@ -1,0 +1,18 @@
+kind: Profile
+name: ut1-hub
+segments:
+  Global Segment:
+    vpn: {}
+models:
+  edge6X0:
+    interfaces:
+      GE1: {mode: routed, role: wan, addressing: dhcp}
+      GE2: {mode: routed, role: wan, addressing: dhcp}
+      GE3: {mode: routed, role: wan, addressing: dhcp}
+      GE4: {mode: routed, role: lan, addressing: static}
+      GE5: {mode: routed, role: wan, addressing: dhcp}
+      GE6: {mode: routed, role: wan, addressing: dhcp}
+      LAG1: {mode: routed, role: wan, addressing: dhcp}
+      LAG2: {mode: routed, role: wan, addressing: dhcp}
+      SFP1: {mode: routed, role: wan, addressing: dhcp}
+      SFP2: {mode: routed, role: wan, addressing: dhcp}
