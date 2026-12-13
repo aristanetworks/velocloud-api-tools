@@ -22,8 +22,14 @@ root_package = "pyvelo"
 [[tool.importlinter.contracts]]
 name = "Library code does not import pyvelo.testing"
 type = "forbidden"
-source_modules = ["pyvelo.client", "pyvelo.core", "pyvelo.frames", "pyvelo.resolvers", "pyvelo.wire"]
+source_modules = ["pyvelo.client", "pyvelo.config", "pyvelo.core", "pyvelo.frames", "pyvelo.resolvers", "pyvelo.wire"]
 forbidden_modules = ["pyvelo.testing"]
+
+[[tool.importlinter.contracts]]
+name = "Lower layers do not import pyvelo.config"
+type = "forbidden"
+source_modules = ["pyvelo.client", "pyvelo.core", "pyvelo.frames", "pyvelo.resolvers", "pyvelo.wire"]
+forbidden_modules = ["pyvelo.config"]
 
 [tool.ruff]
 target-version = "py313"

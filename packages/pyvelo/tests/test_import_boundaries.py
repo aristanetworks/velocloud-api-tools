@@ -9,7 +9,6 @@ from pyvelo.client.schemas.configuration import GenericConfigurationModule
 
 GONE = (
     "pyvelo.engine",
-    "pyvelo.config",
     "pyvelo.client.models.configuration",
     "pyvelo.client.engine_save",
     "pyvelo.client.plan_send",
@@ -44,7 +43,6 @@ def test_no_kept_source_names_the_engine() -> None:
             s in p.read_text()
             for s in (
                 "pyvelo.engine",
-                "pyvelo.config",
                 "client.models.configuration",
                 "ConfigPipeline",
                 "configuration pipeline",

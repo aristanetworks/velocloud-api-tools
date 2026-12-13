@@ -1,0 +1,175 @@
+"""Flatten a user-model value to its leaves by field path."""
+
+import json
+import re
+import types
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from typing import (
+    Annotated,
+    TypeAliasType,
+    Union,  # pyright: ignore[reportDeprecated]  # get_origin(Annotated[X, m] | None) is typing.Union
+    cast,
+    get_args,
+    get_origin,
+)
+
+from pydantic import BaseModel
+
+from pyvelo.config.ownership import (
+    Atomic,
+    CreateOnly,
+    Granular,
+    KeyedMap,
+    Ordered,
+    Set,
+    Shape,
+)
+from pyvelo.core.json import Json, is_dict, is_list
+
+type FieldPath = tuple[str, ...]
+
+_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
+_DECODER = json.JSONDecoder()
+
+
+@dataclass(frozen=True)
+class Flat:
+    """The leaves of a value by field path, and the paths fixed after creation."""
+
+    leaves: Mapping[FieldPath, Json]
+    fixed: frozenset[FieldPath]
+
+
+def flatten(value: BaseModel) -> Flat:
+    """The leaves of *value*, each exactly as Pydantic dumps it to JSON."""
+    walk = _Walk()
+    walk.model(type(value), cast("Json", value.model_dump(mode="json")), ())
+    return Flat(walk.leaves, frozenset(walk.fixed))
+
+
+def render_path(path: FieldPath) -> str:
+    """*path* as text: `segments["Global Segment"].vpn.hubs`."""
+    parts: list[str] = []
+    for segment in path:
+        if _IDENTIFIER.fullmatch(segment):
+            parts.append(f".{segment}" if parts else segment)
+        else:
+            parts.append(f"[{json.dumps(segment, ensure_ascii=False)}]")
+    return "".join(parts)
+
+
+def parse_path(text: str) -> FieldPath:
+    """The field path that `render_path` writes as *text*."""
+    segments: list[str] = []
+    at = 0
+    while at < len(text):
+        if text[at] == "[":
+            segment, at = _quoted(text, at + 1)
+            if not text.startswith("]", at):
+                raise _malformed(text)
+            at += 1
+        else:
+            if segments:
+                if text[at] != ".":
+                    raise _malformed(text)
+                at += 1
+            match = _IDENTIFIER.match(text, at)
+            if match is None:
+                raise _malformed(text)
+            segment, at = match.group(), match.end()
+        segments.append(segment)
+    return tuple(segments)
+
+
+def _quoted(text: str, at: int) -> tuple[str, int]:
+    try:
+        segment, end = cast("tuple[object, int]", _DECODER.raw_decode(text, at))
+    except json.JSONDecodeError:
+        raise _malformed(text) from None
+    if not isinstance(segment, str):
+        raise _malformed(text)
+    return segment, end
+
+
+def _malformed(text: str) -> ValueError:
+    return ValueError(f"not a field path: {text!r}")
+
+
+@dataclass
+class _Walk:
+    leaves: dict[FieldPath, Json] = field(default_factory=dict[FieldPath, Json])
+    fixed: set[FieldPath] = field(default_factory=set[FieldPath])
+
+    def model(self, model: type[BaseModel], value: Json, path: FieldPath) -> None:
+        fields = value if is_dict(value) else {}
+        before = len(self.leaves)
+        for name, info in model.model_fields.items():
+            self.value(
+                info.annotation, tuple(info.metadata), fields.get(name), (*path, name)
+            )
+        if len(self.leaves) == before:
+            self.leaves[path] = {}
+
+    def value(
+        self,
+        annotation: object,
+        metadata: tuple[object, ...],
+        value: Json,
+        path: FieldPath,
+    ) -> None:
+        core, found = _unwrap(annotation)
+        shape = next(
+            (m for m in (*metadata, *found) if isinstance(m, Shape.__value__)),
+            _default(core),
+        )
+        if isinstance(shape, CreateOnly):
+            self.fixed.add(path)
+        if value is None:
+            return
+        match shape:
+            case Granular() if isinstance(core, type) and issubclass(core, BaseModel):
+                self.model(core, value, path)
+            case KeyedMap() if is_dict(value):
+                args = get_args(core)
+                for key, item in value.items():
+                    self.value(args[-1] if args else object, (), item, (*path, key))
+            case Set() if is_list(value):
+                self.leaves.update({(*path, str(member)): True for member in value})
+            case Ordered(key=key) if is_list(value) and value:
+                keyed = [(item[key], item) for item in value if is_dict(item)]
+                self.leaves[path] = [k for k, _ in keyed]
+                self.leaves.update({(*path, str(k)): item for k, item in keyed})
+            case Ordered():
+                pass
+            case _:
+                self.leaves[path] = value
+
+
+def _unwrap(annotation: object) -> tuple[object, tuple[object, ...]]:
+    metadata: list[object] = []
+    while True:
+        origin = get_origin(annotation)
+        args = get_args(annotation)
+        if isinstance(annotation, TypeAliasType):
+            annotation = annotation.__value__
+        elif isinstance(origin, TypeAliasType):
+            annotation = cast("object", origin.__value__[args])
+        elif origin is Annotated:
+            metadata.extend(cast("tuple[object, ...]", annotation.__metadata__))  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]
+            annotation = args[0]
+        elif origin in {Union, types.UnionType} and type(None) in args:  # pyright: ignore[reportDeprecated]
+            rest = [a for a in args if a is not type(None)]
+            if len(rest) != 1:
+                return annotation, tuple(metadata)
+            annotation = rest[0]
+        else:
+            return annotation, tuple(metadata)
+
+
+def _default(core: object) -> Shape:
+    if isinstance(core, type) and issubclass(core, BaseModel):
+        return Granular()
+    if get_origin(core) is dict or core is dict:
+        return KeyedMap()
+    return Atomic()
