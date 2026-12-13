@@ -306,7 +306,7 @@ async def test_bucket_filter_ands_outside_a_caller_any(
     ("limit", "bucket", "tz", "message"),
     [
         (0, DAY, "UTC", "^limit: "),
-        (101, DAY, "UTC", "^limit: "),
+        (100, DAY, "UTC", "^limit: "),
         (10, timedelta(hours=5), "UTC", "^bucket: "),
         (10, DAY, "Asia/Kolkata", "^tz: "),
     ],
@@ -495,3 +495,16 @@ async def test_series_display_names(mock_vco_client: MockVcoClientFactory) -> No
         "get_link_flap_series",
         await reader.get_link_flap_series(_days(2), link, bucket=DAY),
     )
+
+
+async def test_limit_99_sent_on_the_ranking(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    vco = _Vco(_items(DegradationViewBy.EDGE, None))
+    reader = await _reader(mock_vco_client, vco)
+    _ = await reader.get_link_degradation_series(
+        _days(2), DegradationViewBy.EDGE, bucket=DAY, limit=99
+    )
+    ranking, *buckets = vco.summaries()
+    assert ranking["params"]["limit"] == 99
+    assert {b["params"]["limit"] for b in buckets} == {100}

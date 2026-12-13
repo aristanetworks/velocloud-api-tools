@@ -21,7 +21,8 @@ if TYPE_CHECKING:
 
 SERIES_IN_FLIGHT: Final = 2
 BUCKET_ROW_LIMIT: Final = 100
-MAX_LIMIT: Final = 100
+MAX_LIMIT: Final = BUCKET_ROW_LIMIT - 1
+FOLDED: Final = "a bucket's Others row may hold chosen items; their rows there are null"
 ZERO_FILLED: Final = "a zero means the VCO recorded none; it sends no row for that"
 
 BUCKET_START: Final = Col(
@@ -45,6 +46,7 @@ __all__ = [
     "BUCKET_END",
     "BUCKET_ROW_LIMIT",
     "BUCKET_START",
+    "FOLDED",
     "MAX_LIMIT",
     "SERIES_IN_FLIGHT",
     "ZERO_FILLED",
@@ -115,19 +117,17 @@ def _bucket_rows(
         seen.add(value)
         ranked.append((ranks[value], {**row, **times, "rank": first[value]["rank"]}))
     missing = [k for k in first if k not in seen]
+    folded = summary.others is not None
     for k in missing:
-        zero = _zero_row(first[k], summary.columns, zero_columns)
+        zero = _zero_row(first[k], summary.columns, () if folded else zero_columns)
         ranked.append((ranks[k], {**zero, **times}))
     ranked.sort(key=lambda pair: pair[0])
     warnings: list[str] = []
     if dropped:
         warnings.append(f"{when}: {dropped} rows outside the chosen items dropped")
-    sent = len(summary.rows) + (0 if summary.others is None else 1)
-    if sent >= BUCKET_ROW_LIMIT:
-        warnings.append(
-            f"{when}: {BUCKET_ROW_LIMIT} rows, the VCO's limit; it may be cut short"
-        )
-    return [row for _, row in ranked], warnings, bool(missing)
+    if folded and missing:
+        warnings.append(FOLDED)
+    return [row for _, row in ranked], warnings, bool(missing) and not folded
 
 
 def series_frame(  # noqa: PLR0913 (the ranking, the buckets and the request)
@@ -164,7 +164,8 @@ def series_frame(  # noqa: PLR0913 (the ranking, the buckets and the request)
         *ranking.warnings,
         *key_warnings,
         *bucket_warnings,
-        *limit_warnings,
+        *(w for w in limit_warnings if w != FOLDED),
+        *([FOLDED] if FOLDED in limit_warnings else []),
         *([ZERO_FILLED] if filled else []),
     ]
     return declared_frame(

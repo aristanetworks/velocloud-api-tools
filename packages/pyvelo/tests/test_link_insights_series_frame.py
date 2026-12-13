@@ -15,7 +15,8 @@ from pyvelo.frames._link_insights import (
     flap_summary_rows,
 )
 from pyvelo.frames._link_insights_series import (
-    BUCKET_ROW_LIMIT,
+    FOLDED,
+    MAX_LIMIT,
     ZERO_FILLED,
     chosen_keys,
     series_frame,
@@ -23,6 +24,7 @@ from pyvelo.frames._link_insights_series import (
 from pyvelo.frames.frame import Frame
 from pyvelo.frames.meta import FrameMeta, Source
 
+OTHERS = "00000000-0000-0000-0000-000000000000"
 T0 = datetime(2026, 12, 1, tzinfo=UTC)
 DAY = timedelta(days=1)
 LINK, EDGE = DegradationViewBy.LINK, DegradationViewBy.EDGE
@@ -76,7 +78,7 @@ def _links(*items: dict[str, Any]) -> SummaryRows:
 RANKING = _edges(
     _edge(E1, "edge-1", 50),
     _edge(E2, "edge-2", 40),
-    _edge("00000000-0000-0000-0000-000000000000", "Others Avg", 5),
+    _edge(OTHERS, "Others Avg", 5),
 )
 
 
@@ -178,30 +180,25 @@ def test_unchosen_rows_dropped_with_a_warning() -> None:
     )
 
 
-def test_full_bucket_warns_it_may_be_cut() -> None:
-    keys = [f"e0000001-0001-4000-8000-{n:012d}" for n in range(1, BUCKET_ROW_LIMIT + 1)]
-    full = _edges(*(_edge(k, f"edge-{n}", 1) for n, k in enumerate(keys, start=1)))
-    frame = _edge_series([(B0, full), (B1, _edges(_edge(E1, "edge-1", 1)))])
+def test_bucket_with_others_leaves_missing_items_null() -> None:
+    folded = _edges(_edge(E1, "edge-1", 9), _edge(OTHERS, "Others Avg", 3))
+    complete = _edges(_edge(E1, "edge-1", 1), _edge(E2, "edge-2", 1))
+    frame = _edge_series([(B0, folded), (B1, complete)])
+    row = _row(frame, ts=B0.start, key=E2)
+    assert row["degradation_min_before_total"] is None
+    assert row["rank"] == 2
     warnings = _meta(frame).warnings
-    assert (
-        "bucket 2026-12-01T00:00Z: 100 rows, the VCO's limit; it may be cut short"
-        in warnings
-    )
-    assert not any(w.startswith("bucket 2026-12-02T00:00Z: 100") for w in warnings)
+    assert FOLDED in warnings
+    assert ZERO_FILLED not in warnings
 
 
-def test_full_bucket_counts_the_others_row() -> None:
-    keys = [f"e0000001-0001-4000-8000-{n:012d}" for n in range(1, BUCKET_ROW_LIMIT)]
-    full = _edges(
-        *(_edge(k, f"edge-{n}", 1) for n, k in enumerate(keys, start=1)),
-        _edge("00000000-0000-0000-0000-000000000000", "Others Avg", 1),
-    )
-    assert len(full.rows) == BUCKET_ROW_LIMIT - 1
-    frame = _edge_series([(B0, full)])
-    assert (
-        "bucket 2026-12-01T00:00Z: 100 rows, the VCO's limit; it may be cut short"
-        in _meta(frame).warnings
-    )
+def test_full_bucket_without_others_is_not_called_cut() -> None:
+    keys = [f"e0000001-0001-4000-8000-{n:012d}" for n in range(1, MAX_LIMIT + 1)]
+    full = _edges(*(_edge(k, f"edge-{n}", 1) for n, k in enumerate(keys, start=1)))
+    frame = series_frame(full, [(B0, full)], EDGE, zero_columns=ZERO,
+                         grid=_grid((B0,)), bucket=DAY, ctx=CTX)  # fmt: skip
+    assert len(frame.rows) == MAX_LIMIT
+    assert not any("limit" in w or "cut short" in w for w in _meta(frame).warnings)
 
 
 def test_counts_cannot_be_summed_over_time() -> None:
@@ -243,7 +240,7 @@ def test_bucket_end_shows_a_short_last_bucket() -> None:
 def test_unusable_keys_left_out_with_a_warning() -> None:
     ranking = _edges(
         _edge(E1, "edge-1", 9),
-        _edge("00000000-0000-0000-0000-000000000000", "edge-z", 8),
+        _edge(OTHERS, "edge-z", 8),
         _edge("", "edge-e", 7),
         _edge(None, "edge-n", 6),
         _edge(E1, "edge-one", 5),
