@@ -79,16 +79,16 @@
  ],
  "collect_events": [
   [
-   "event_id",
-   "Event ID"
+   "event_logical_id",
+   "Event logical ID"
   ],
   [
    "ts",
    "Time"
   ],
   [
-   "event_logical_id",
-   "Event logical ID"
+   "event_id",
+   "Event ID"
   ],
   [
    "enterprise_id",

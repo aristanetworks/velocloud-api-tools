@@ -117,10 +117,10 @@ def test_totals_and_events_kind_rules() -> None:
         as_of=None,
         interval_start=T0,
         interval_end=T1,
-        grain=["event_id"],
-        columns=[_col("event_id", "id"), _col("ts", "time")],
+        grain=["event_logical_id"],
+        columns=[_col("event_logical_id", "label"), _col("ts", "time")],
     )
-    assert events.grain == ["event_id"]
+    assert events.grain == ["event_logical_id"]
     with pytest.raises(ValidationError):
         _meta(
             kind="events",
@@ -310,6 +310,7 @@ LABELS = [
     id_columns.ENTERPRISE_NAME,
     id_columns.EDGE_NAME,
     id_columns.EDGE_LOGICAL_ID,
+    id_columns.EVENT_LOGICAL_ID,
     id_columns.LINK_NAME,
     id_columns.LINK_LOGICAL_ID,
     id_columns.INTERFACE,
@@ -351,7 +352,7 @@ def test_entity_keys_name_declared_identity_columns() -> None:
         "peer_type",
         "peer_id",
     )
-    assert id_columns.ENTITY_KEYS["event"] == ("event_id",)
+    assert id_columns.ENTITY_KEYS["event"] == ("event_logical_id",)
     for keys in id_columns.ENTITY_KEYS.values():
         assert set(keys) <= names
 
