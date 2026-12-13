@@ -328,7 +328,7 @@ async def test_firewall_with_edge_logical_id_adds_column(
     )
 
     assert frame.columns[-1] == "edge_logical_id"
-    assert frame.rows[0]["edge_logical_id"] == EDGE_UUID
+    assert frame.rows[0]["edge_logical_id"] == str(EDGE_UUID)
 
 
 @pytest.mark.anyio

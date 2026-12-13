@@ -784,15 +784,9 @@ def test_every_server_sort_field_builds_a_sort_item(
 
 
 EVENT_SORT_NAMES: dict[type[BaseModel], str] = {
-    GetEnterpriseEvents: (
-        "eventTime event segmentName edgeName enterpriseUsername severity message"
-    ),
-    GetOperatorEventsList: (
-        "eventTime event gatewayName operatorUsername severity message"
-    ),
-    GetProxyEventsList: (
-        "eventTime event enterpriseName proxyUsername gatewayName severity message"
-    ),
+    GetEnterpriseEvents: "eventTime",
+    GetOperatorEventsList: "eventTime",
+    GetProxyEventsList: "eventTime",
 }
 
 

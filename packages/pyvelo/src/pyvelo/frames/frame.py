@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, ClassVar, Final, cast, override
 
@@ -199,13 +200,13 @@ class Frame:
     ) -> None:
         """A frame of *rows*, each a dict read by the names in *columns*.
 
-        A key a row lacks gives null. With no rows, every column is a string column.
-        *meta* describes the columns.
+        A key a row lacks gives null, and a UUID gives its text. With no rows, every
+        column is a string column. *meta* describes the columns.
         """
         _check_meta_names(meta, columns)
         self._meta: FrameMeta | None = meta
         if rows:
-            data = {c: [row.get(c) for row in rows] for c in columns}
+            data = {c: [_uuid_text(row.get(c)) for row in rows] for c in columns}
             self._df: pl.DataFrame = pl.DataFrame(data)
         else:
             self._df = pl.DataFrame(schema=dict.fromkeys(columns, pl.Utf8))
@@ -323,7 +324,17 @@ class Frame:
         return self._df
 
     def to_arrow(self) -> pa.Table:  # pyright: ignore[reportUnknownParameterType]  # pyarrow ships no stubs
-        """The frame as an Arrow table, with ``meta`` as JSON in the schema metadata."""
+        """The frame as an Arrow table, with ``meta`` as JSON in the schema metadata.
+
+        Raises ``TypeError`` for a column of Python objects, which Arrow cannot hold.
+        """
+        objects = [n for n, dtype in self._df.schema.items() if dtype == pl.Object]
+        if objects:
+            msg = (
+                f"columns {objects} hold Python objects, which Arrow cannot hold: "
+                "convert them to a Polars type first"
+            )
+            raise TypeError(msg)
         table = self._df.to_arrow()
         if self._meta is None:
             return table
@@ -412,6 +423,10 @@ class Frame:
     @override
     def __repr__(self) -> str:
         return f"Frame(columns={self._df.columns}, rows={len(self._df)})"
+
+
+def _uuid_text(value: Any) -> Any:
+    return str(value) if isinstance(value, uuid.UUID) else value
 
 
 def _null_nonfinite_decimals(value: Any) -> Any:

@@ -3,8 +3,8 @@
 | rule | meaning |
 | --- | --- |
 | root | the VCO reads only an ``and`` root; a tree is always sent under one |
-| tie key | ``NEWEST_FIRST`` ends the keys sent; a named ``event_time`` keeps its way |
-| sort keys | at most two |
+| sort | ``event_time`` only (other keys repeat or skip tied events across pages) |
+| default sort | ``NEWEST_FIRST`` |
 | ``category`` | applied by pyvelo: not a VCO filter field |
 | ``edge_id`` | request field for ``==`` and ``in``; other tests by pyvelo |
 | ``event_time`` | applied by pyvelo; ``interval`` bounds it at the VCO |
@@ -43,7 +43,6 @@ _EVENT: Final = Field(
     EnumOf(EventType),
     server("event"),
     ops=EQUALITY_OPS,
-    sort="server",
     item="event",
 )
 _SEVERITY: Final = Field(
@@ -51,7 +50,6 @@ _SEVERITY: Final = Field(
     EnumOf(EventSeverity),
     server("severity"),
     ops=EQUALITY_OPS,
-    sort="server",
     item="severity",
 )
 _EVENT_TIME: Final = Field(
@@ -71,14 +69,12 @@ ENTERPRISE_EVENT_FILTER_FIELDS: Final[tuple[Field, ...]] = (
         EnumOf(EventCategory),
         client("category"),
         ops=EQUALITY_OPS,
-        sort="client",
     ),
     Field(
         "edge_id",
         Integer,
         param("edge_id"),
         ops=EQUALITY_OPS,
-        sort="client",
         item="edge_id",
     ),
     Field(
@@ -87,7 +83,6 @@ ENTERPRISE_EVENT_FILTER_FIELDS: Final[tuple[Field, ...]] = (
         server("edgeName"),
         missing_is_null=True,
         negation_keeps_null=False,
-        sort="server",
         item="edge_name",
     ),
     Field(
@@ -96,7 +91,6 @@ ENTERPRISE_EVENT_FILTER_FIELDS: Final[tuple[Field, ...]] = (
         server("segmentName"),
         missing_is_null=True,
         negation_keeps_null=True,
-        sort="server",
         item="segment_name",
     ),
     Field(
@@ -105,17 +99,16 @@ ENTERPRISE_EVENT_FILTER_FIELDS: Final[tuple[Field, ...]] = (
         server("enterpriseUsername"),
         missing_is_null=True,
         negation_keeps_null=True,
-        sort="server",
         item="enterprise_username",
     ),
-    Field("message", Text, server("message"), sort="server", item="message"),
+    Field("message", Text, server("message"), item="message"),
     Field("detail", Text, server("detail"), item="detail"),
     _EVENT_TIME,
 )
 
 
 def _event_text(name: str, vco_name: str) -> Field:
-    return Field(name, Text, server(vco_name), sort="server")
+    return Field(name, Text, server(vco_name))
 
 
 OPERATOR_EVENT_FILTER_FIELDS: Final[tuple[Field, ...]] = (

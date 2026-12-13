@@ -133,48 +133,20 @@ async def test_a_read_with_neither_filter_nor_sort_reports_newest_first(
 
 
 @each_case
-async def test_a_one_key_sort_also_sends_newest_first(
+async def test_an_event_time_sort_is_sent_alone(
     case: Case, mock_vco_client: MockVcoClientFactory
 ) -> None:
-    params, paged = await _read(mock_vco_client, case, sort=[S.username.asc()])
-    assert params["sortBy"] == [
-        {"attribute": case.username, "type": "ASC"},
-        *NEWEST_FIRST,
-    ]
+    params, paged = await _read(mock_vco_client, case, sort=[S.event_time.asc()])
+    assert params["sortBy"] == [{"attribute": "eventTime", "type": "ASC"}]
     assert paged.filter_report is not None
-    assert paged.filter_report.sort_sent == (S.username.asc(), S.event_time.desc())
+    assert paged.filter_report.sort_sent == (S.event_time.asc(),)
 
 
 @each_case
-async def test_a_text_field_sorts_by_its_vco_name(
-    case: Case, mock_vco_client: MockVcoClientFactory
-) -> None:
-    sort = [getattr(S, case.name_field).desc(), S.event_time.asc()]
-    params = await _sent(mock_vco_client, case, sort=sort)
-    assert params["sortBy"] == [
-        {"attribute": case.name_sort, "type": "DESC"},
-        {"attribute": "eventTime", "type": "ASC"},
-    ]
-
-
-@each_case
-def test_a_second_key_without_event_time_is_refused_naming_event_time(
-    case: Case,
-) -> None:
-    sort = [S.severity.asc(), S.message.asc()]
-    with pytest.raises(
-        FilterError, match=r"cannot sort.*at most 1 key besides 'event_time'"
-    ):
-        _ = split(None, case.spec, None, sort=sort)
-
-
-@each_case
-def test_a_third_sort_key_is_refused_because_pyvelo_cannot_sort_these_items(
-    case: Case,
-) -> None:
-    sort = [S.severity.asc(), S.event.asc(), S.event_time.asc()]
-    with pytest.raises(FilterError, match=r"cannot sort.*a sort on 'event' would"):
-        _ = split(None, case.spec, None, sort=sort)
+def test_a_sort_on_another_field_is_refused_naming_event_time(case: Case) -> None:
+    for field in ("severity", "event", "username", "message", case.name_field):
+        with pytest.raises(FilterError, match=r"not sortable.*event_time"):
+            _ = split(None, case.spec, None, sort=[getattr(S, field).asc()])
 
 
 @each_case

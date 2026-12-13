@@ -45,10 +45,11 @@ async def test_scope_metrics_and_nested_identity_survive_mapping(
         calls.append(body)
         assert body["method"] == "monitoring/getAggregateEdgeLinkMetrics"
         params = cast("JsonObject", body["params"])
+        assert "enterpriseId" not in params
         if enterprise_id is None:
-            assert "enterpriseId" not in params
+            assert "enterprises" not in params
         else:
-            assert params["enterpriseId"] == enterprise_id
+            assert params["enterprises"] == [enterprise_id]
         assert params["metrics"] == ["bytesRx", "p1BytesRx"]
         return httpx2.Response(200, json={"result": [item]})
 

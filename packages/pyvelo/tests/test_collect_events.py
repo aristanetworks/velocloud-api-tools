@@ -117,10 +117,10 @@ class TestCollectEventsFilterPushdown:
     async def test_sort_is_recorded_in_meta(self, interval: ApiInterval) -> None:
         client = _make_client([[_make_event()]])
         reader = FrameReader(client.protocol, enterprise_id=1)
-        frame = await reader.collect_events(interval, sort=[S.severity.asc()])
+        frame = await reader.collect_events(interval, sort=[S.event_time.asc()])
         applied = _meta(frame).filters
         assert applied is not None
-        assert applied.sort_sent == [S.severity.asc(), S.event_time.desc()]
+        assert applied.sort_sent == [S.event_time.asc()]
         assert client.captured_requests[0].sort_by is not MISSING
 
 
