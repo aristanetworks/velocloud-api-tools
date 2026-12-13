@@ -1,18 +1,10 @@
-"""Builders for the tests of hubs.
+"""The Edges and clusters the hub tests use, and their entries in the modules."""
 
-The Edges and clusters that can be hubs, and their entries in the modules.
-
-``tests/support`` is on pytest's ``pythonpath`` and basedpyright's
-``extraPaths``, so the tests of both packages import this as ``hub_helpers``.
-"""
-
-import copy
 from typing import Any, Final, Literal, NamedTuple
 
 import segment_helpers
-from pyvelo.client.models.configuration.profile_segments import segment_template
 from pyvelo.testing.module_store import ModuleStore
-from refs_helpers import CONFIG, DS_ID, QOS_ID
+from refs_helpers import CONFIG, DS_ID
 
 
 class Hub(NamedTuple):
@@ -46,34 +38,6 @@ def hub_entry(hub: Hub) -> dict[str, Any]:
     ``name``, ``type`` and ``logicalId``.
     """
     return {"name": hub.name, "type": hub.type_, "logicalId": hub.logical_id}
-
-
-def backhaul_entry(hub: Hub, service_logical_id: str) -> dict[str, Any]:
-    """The entry of a QoS ``routeCfg.backhaulEdges`` list for *hub*.
-
-    The hub's service in the profile and segment has *service_logical_id*.
-    """
-    return {
-        "type": hub.type_,
-        "logicalId": service_logical_id,
-        "edgeLogicalId": hub.logical_id,
-        "edgeId": hub.id if hub.kind == "edge" else None,
-        "name": hub.name,
-    }
-
-
-def backhaul_rule(name: str, *entries: dict[str, Any]) -> dict[str, Any]:
-    """A QoS rule named *name* whose Edge to Edge route has *entries*.
-
-    They are its ``backhaulEdges``.
-    """
-    rule = segment_template("QOS")["rules"][0]
-    rule["name"] = name
-    rule["ruleLogicalId"] = "f6f6f6f6-f6f6-4f6f-8f6f-f6f6f6f6f6f6"
-    rule["action"]["edge2EdgeRouteAction"]["routeCfg"] = {
-        "backhaulEdges": copy.deepcopy(list(entries)),
-    }
-    return rule
 
 
 def ds_with_vpn(  # noqa: PLR0913 (existing: split it when it next changes)
@@ -154,36 +118,6 @@ def hub_row(  # noqa: PLR0913 (existing: split it when it next changes)
         "type": hub.type_,
         "object": "NETWORK_SERVICE",
         "data": data,
-        "segmentLogicalId": segment[2],
-    }
-
-
-def backhaul_row(  # noqa: PLR0913 (existing: split it when it next changes)
-    hub: Hub,
-    *,
-    service_id: int,
-    service_logical_id: str,
-    segment: segment_helpers.Segment,
-    configuration_id: int = CONFIG,
-    module_id: int = QOS_ID,
-) -> dict[str, Any]:
-    """A ``deviceSettings:backHaulEdge`` row of a QoS module, as the VCO stores it.
-
-    It points at the hub's service (*service_id*, *service_logical_id*) in
-    *segment*.
-    """
-    return {
-        "id": 7000 + service_id,
-        "configurationId": configuration_id,
-        "moduleId": module_id,
-        "enterpriseObjectId": service_id,
-        "ref": "deviceSettings:backHaulEdge",
-        "segmentObjectId": segment[3],
-        "logicalId": service_logical_id,
-        "name": hub.name,
-        "type": hub.type_,
-        "object": "NETWORK_SERVICE",
-        "data": {"logicalId": hub.logical_id},
         "segmentLogicalId": segment[2],
     }
 

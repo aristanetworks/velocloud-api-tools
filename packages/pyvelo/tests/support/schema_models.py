@@ -1,24 +1,10 @@
-"""The model classes the configuration modules and the enterprise services hold.
-
-Test modules import this as they import ``hub_state``
-(``from schema_models import module_models``).
-"""
+"""The model classes the enterprise services hold."""
 
 from typing import get_args
 
-from pyvelo.client.schemas.configuration import (
-    ConfigurationModuleBase,
-    ControlPlaneConfigurationModule,
-    DeviceSettingsConfigurationModule,
-    FirewallConfigurationModule,
-    GenericConfigurationModule,
-    QosConfigurationModule,
-    WanConfigurationModule,
-)
 from pyvelo.client.schemas.enterprise import AnyEnterpriseService
 from pyvelo.core import VcoModel
 from pyvelo.core.base import field_models
-from pyvelo.core.layers import Composed, Edge, Effective, Profile
 
 
 def models_below(model_cls: type[VcoModel]) -> tuple[type[VcoModel], ...]:
@@ -31,28 +17,6 @@ def models_below(model_cls: type[VcoModel]) -> tuple[type[VcoModel], ...]:
             for field_info in current.model_fields.values():
                 pending.extend(field_models(field_info))
     return tuple(found)
-
-
-def module_models() -> dict[type[VcoModel], None]:
-    """Every model class a configuration module of any layer can hold."""
-    modules: list[type[ConfigurationModuleBase]] = [
-        ControlPlaneConfigurationModule,
-        DeviceSettingsConfigurationModule,
-        WanConfigurationModule,
-        GenericConfigurationModule,
-        QosConfigurationModule[Edge],
-        QosConfigurationModule[Profile],
-        QosConfigurationModule[Effective],
-        QosConfigurationModule[Composed],
-        FirewallConfigurationModule[Edge],
-        FirewallConfigurationModule[Profile],
-        FirewallConfigurationModule[Effective],
-        FirewallConfigurationModule[Composed],
-    ]
-    found: dict[type[VcoModel], None] = {}
-    for module in modules:
-        found.update(dict.fromkeys(models_below(module)))
-    return found
 
 
 def service_models() -> dict[type[VcoModel], None]:

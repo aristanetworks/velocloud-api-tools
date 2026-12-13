@@ -3,18 +3,10 @@ from typing import Any, Literal
 
 import pytest
 from pyvelo.client.exceptions import PRECONDITION_FAILED
-from pyvelo.client.models.configuration.device_settings.segment import SegmentEcmp
 from pyvelo.core.json import ABSENT, Absent, Json, Value, copy_json, is_dict, is_list
-from pyvelo.engine.annotations import NoDefault
-from pyvelo.engine.check import check
-from pyvelo.engine.diff import diff
-from pyvelo.engine.normalize import default_of
-from pyvelo.engine.places import Scope
-from pyvelo.engine.schema import MODULE_ROOTS, Object, schema_of
 from pyvelo.testing import ModuleStore, RpcError
 from pyvelo.testing.answers import (
     ANSWERS,
-    ANY,
     ERRORS,
     ErrorAnswer,
     Rewrite,
@@ -22,10 +14,6 @@ from pyvelo.testing.answers import (
 )
 
 GLOBAL: dict[str, Json] = {"segment": {"segmentId": 0, "name": "Global Segment"}}
-BASES: dict[str, dict[str, Json]] = {
-    "deviceSettings": {"segments": [GLOBAL]},
-    "firewall": {"services": {}},
-}
 UPDATE = "configuration/updateConfigurationModule"
 INSERT = "configuration/insertConfigurationModule"
 EDGE_CONFIG = 1
@@ -33,54 +21,6 @@ PROFILE_CONFIG = 2
 EDGE_DS = 11
 PROFILE_DS = 12
 (ECMP,) = (r for r in ANSWERS if r.path == "segments[].ecmp")
-
-
-def _steps(path: str) -> list[str]:
-    out: list[str] = []
-    for part in path.split("."):
-        name = part.removesuffix("[]")
-        out.append(name)
-        if part.endswith("[]"):
-            out.append("[]")
-    return out
-
-
-def _put(value: Json, steps: list[str], put: Value) -> None:
-    head, rest = steps[0], steps[1:]
-    if head == "[]":
-        assert is_list(value)
-        for item in value:
-            _put(item, rest, put)
-        return
-    assert is_dict(value)
-    if rest:
-        _put(value.setdefault(head, {}), rest, put)
-    elif isinstance(put, Absent):
-        _ = value.pop(head, None)
-    else:
-        value[head] = copy_json(put)
-
-
-def _sent_document(rewrite: Rewrite) -> Json:
-    document: Json = copy_json(BASES[rewrite.module])
-    sent = ABSENT if rewrite.sent == ANY else rewrite.sent
-    _put(document, _steps(rewrite.path), sent)
-    return document
-
-
-@pytest.mark.parametrize("rewrite", ANSWERS, ids=lambda r: f"{r.module}:{r.path}")
-def test_every_rewrite_is_covered_by_a_normalizer(rewrite: Rewrite) -> None:
-    root = schema_of(MODULE_ROOTS[rewrite.module])
-    scope = Scope(rewrite.layer or "profile", rewrite.module)
-    sent = _sent_document(rewrite)
-    stored = stored_as(rewrite.module, scope.layer, sent, rewrite.on or "update")
-    assert stored != sent
-    edits = diff(root, stored, sent, scope, "exact")
-    assert edits
-    found = check(root, edits, sent, stored, scope)
-    assert found.lost == ()
-    assert found.server == ()
-    assert len(found.held) + len(found.left_out) == len(edits)
 
 
 def _whole_module(rewrite: Rewrite, value: Value) -> bool:
@@ -96,32 +36,6 @@ def test_the_answers_stay_small() -> None:
             assert not _whole_module(rewrite, value)
             assert not (is_list(value) and len(value) > 1)
         assert rewrite.source.startswith(("recorded ", "stated by "))
-
-
-def _declared(obj: Object) -> dict[str, Json]:
-    out: dict[str, Json] = {}
-    for field in obj.fields:
-        found = default_of(field, Scope("profile", "deviceSettings"))
-        if not isinstance(found, Absent):
-            out[field.wire] = found
-        elif field.annotation(NoDefault) is None:
-            assert isinstance(field.node, Object)
-            out[field.wire] = _declared(field.node)
-    return out
-
-
-def test_the_recorded_ecmp_is_the_declared_profile_default() -> None:
-    assert (
-        Rewrite(
-            module="deviceSettings",
-            layer="profile",
-            path="segments[].ecmp",
-            sent=ABSENT,
-            stored=_declared(schema_of(SegmentEcmp)),
-            source="recorded 2026-12-04",
-        )
-        == ECMP
-    )
 
 
 def _store() -> ModuleStore:

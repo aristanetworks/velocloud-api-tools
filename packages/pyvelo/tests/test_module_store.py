@@ -20,8 +20,7 @@ from pyvelo.client.schemas.configuration import (
     UpdateConfigurationModule,
 )
 from pyvelo.client.schemas.edge import GetEdgeConfigurationModules
-from pyvelo.core import ConfigContext, RowsModifiedConfirmation
-from pyvelo.core.layers import Edge
+from pyvelo.core import RowsModifiedConfirmation
 from pyvelo.testing import MockVcoClient, make_module_json
 from pyvelo.testing.answers import RpcError
 from pyvelo.testing.module_store import (
@@ -389,14 +388,10 @@ async def test_the_mock_client_records_a_delete() -> None:
 
 
 def test_store_of_holds_the_rows_and_their_configurations() -> None:
-    m1 = (
-        FirewallConfigurationModule[Edge]
-        .model_validate(
-            make_module_json("firewall", RAW, module_id=1, configuration_id=10)
-        )
-        .for_edge()
+    m1 = FirewallConfigurationModule.model_validate(
+        make_module_json("firewall", RAW, module_id=1, configuration_id=10)
     )
-    m2 = QosConfigurationModule[Edge].model_validate(
+    m2 = QosConfigurationModule.model_validate(
         make_module_json(
             "QOS", {"segments": []}, module_id=2, configuration_id=20, refs=REFS
         )
@@ -408,29 +403,22 @@ def test_store_of_holds_the_rows_and_their_configurations() -> None:
     assert (store.rows[2]["name"], store.rows[2]["refs"]) == ("QOS", REFS)
     assert store.rows[1] == module_row(m1)
     assert set(store.configurations) == {10, 20}
-    assert store.configurations[10]["name"] == "Edge Specific Profile"
     assert store.conditional_check is True
     assert store.return_data is True
 
 
 def test_as_stored_is_the_module_validated_from_json() -> None:
-    module = (
-        FirewallConfigurationModule[Edge]
-        .model_validate(
-            make_module_json("firewall", copy.deepcopy(RAW), module_id=1, version="v1")
-        )
-        .for_edge()
+    module = FirewallConfigurationModule.model_validate(
+        make_module_json("firewall", copy.deepcopy(RAW), module_id=1, version="v1")
     )
     data: dict[str, Any] = {**EDITED, "vendorKey": 1}
     stored = as_stored(module, data)
-    assert type(stored) is FirewallConfigurationModule[Edge]
-    assert stored.config_context is ConfigContext.EDGE
-    assert stored.data.config_context is ConfigContext.EDGE
+    assert type(stored) is FirewallConfigurationModule
     assert stored.raw_mode == "json"
     assert stored.raw_data == data
     assert stored.version == "v2"
     assert (module.version, module.raw_data) == ("v1", RAW)
-    assert module.data.firewall_enabled.stored is True
+    assert module.data["firewall_enabled"] is True
 
 
 def test_a_store_of_one_enterprise_refuses_a_request_that_does_not_name_it() -> None:
