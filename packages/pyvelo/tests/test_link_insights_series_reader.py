@@ -256,7 +256,7 @@ async def test_failed_bucket_raises_the_error(
         _ = await reader.get_link_degradation_series(
             _days(6), DegradationViewBy.ISP, bucket=DAY
         )
-    assert isinstance(raised.value.__cause__, ExceptionGroup)
+    assert isinstance(raised.value.__context__, ExceptionGroup)
 
 
 async def test_no_items_makes_no_bucket_calls(

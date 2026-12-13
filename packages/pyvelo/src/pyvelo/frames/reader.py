@@ -263,6 +263,10 @@ class FrameReader:
             lambda: load_segments(self._client, self._enterprise_id)
         )
 
+    @property
+    def _enterprise_or_missing(self) -> int | MISSING:  # ty: ignore[invalid-type-form]
+        return self._enterprise_id if self._enterprise_id is not None else MISSING
+
     async def _ids(self) -> ResolverRegistry:
         return await self._ids_cache.get()
 
@@ -1405,10 +1409,6 @@ class FrameReader:
         )
         return summary_frame(rows, view_by, ctx)
 
-    @property
-    def _enterprise_or_missing(self) -> int | MISSING:  # ty: ignore[invalid-type-form]
-        return self._enterprise_id if self._enterprise_id is not None else MISSING
-
     async def _series(  # noqa: PLR0913 (the request, the reader and the grid)
         self,
         interval: ApiInterval,
@@ -1445,7 +1445,7 @@ class FrameReader:
                 async with asyncio.TaskGroup() as group:
                     tasks = [group.create_task(one(span)) for span in grid.buckets]
             except ExceptionGroup as failed:
-                raise failed.exceptions[0] from failed
+                raise failed.exceptions[0]  # noqa: B904 (the group stays as context)
             found = [task.result() for task in tasks]
         return series_frame(
             ranking,
@@ -1475,8 +1475,9 @@ class FrameReader:
         are whole days or hours dividing 24 in *tz*, at most 200. A missing item
         gets zero minutes and null counts, which are not summable over time.
         Others go to ``meta.others``. *filters* names items or a traffic type,
-        never a measure. *limit* counts the VCO's rows. The day clocks go back, an
-        hourly series has one two-hour bucket (``bucket_end``). A failed call fails all.
+        never a measure. *limit* counts the VCO's rows. On the day the clocks go back,
+        one bucket is an hour longer (``bucket_end``). Any failed call fails the
+        whole read.
         """
         view_by = DegradationViewBy(view_by)
         source = Source(
@@ -1534,8 +1535,8 @@ class FrameReader:
         are whole days or hours dividing 24 in *tz*, at most 200. A missing item
         gets zero flaps and null counts, which are not summable over time. Others
         go to ``meta.others``. *filters* names items only. *limit* counts the
-        VCO's rows. The day clocks go back, an hourly series has one two-hour
-        bucket (``bucket_end``). A failed call fails the whole read.
+        VCO's rows. On the day the clocks go back, one bucket is an hour longer
+        (``bucket_end``). Any failed call fails the whole read.
         """
         view_by = DegradationViewBy(view_by)
         source = Source(

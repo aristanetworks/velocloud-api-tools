@@ -33,7 +33,7 @@ BUCKET_START: Final = Col(
 BUCKET_END: Final = attr(
     "bucket_end",
     UTC_TIMESTAMP,
-    "The bucket's end; shorter than the bucket"
+    "The bucket's end; may differ from the bucket"
     " at the interval's edges and on DST days.",
 )
 
@@ -69,7 +69,7 @@ class ChosenItems:
 
     rows: Mapping[str, Mapping[str, object]]
     warnings: tuple[str, ...]
-    ranks: Mapping[str, int]
+    order: Mapping[str, int]
 
     @property
     def keys(self) -> list[str]:
@@ -124,27 +124,27 @@ def _bucket_rows(
     chosen: ChosenItems,
     zero_columns: frozenset[str],
 ) -> _BucketRows:
-    ranks = chosen.ranks
+    order = chosen.order
     times = {"ts": bucket.start, "bucket_end": bucket.end}
     ranked: list[tuple[int, dict[str, object]]] = []
     seen: set[str] = set()
     dropped = 0
     for row in summary.rows:
         value = row.get(key)
-        if not isinstance(value, str) or value not in ranks:
+        if not isinstance(value, str) or value not in order:
             dropped += 1
             continue
         seen.add(value)
         ranked.append(
-            (ranks[value], {**row, **times, "rank": chosen.rows[value]["rank"]})
+            (order[value], {**row, **times, "rank": chosen.rows[value]["rank"]})
         )
-    missing = [k for k in ranks if k not in seen]
+    missing = [k for k in order if k not in seen]
     folded = summary.others is not None
     for k in missing:
         zero = _zero_row(
             chosen.rows[k], summary.columns, frozenset() if folded else zero_columns
         )
-        ranked.append((ranks[k], {**zero, **times}))
+        ranked.append((order[k], {**zero, **times}))
     ranked.sort(key=lambda pair: pair[0])
     when = f"bucket {bucket.start:%Y-%m-%dT%H:%MZ}"
     warnings = (
