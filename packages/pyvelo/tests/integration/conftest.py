@@ -50,7 +50,7 @@ async def vco_client() -> AsyncGenerator[VcoClient]:
     token = _env("VCO_TOKEN", required=True)
     assert host is not None
     assert token is not None
-    async with VcoClient(vco_fqdn=host, token=token) as client:
+    async with VcoClient(vco_fqdn=host, token=token, read_only=True) as client:
         yield client
 
 

@@ -1,5 +1,3 @@
-"""Segment entries of the three profile modules and the profile rows that hold them."""
-
 import copy
 from typing import Any, Final
 
@@ -33,12 +31,10 @@ def descriptor(segment: Segment) -> dict[str, Any]:
 
 
 def qos_entry(segment: Segment) -> dict[str, Any]:
-    """A QoS segment entry for *segment*, from the UI-made profile."""
     return ui_bases.ui_segment_entry("QOS", descriptor(segment))
 
 
 def firewall_entry(segment: Segment) -> dict[str, Any]:
-    """A firewall segment entry for *segment*, from the UI-made profile."""
     return ui_bases.ui_segment_entry("firewall", descriptor(segment))
 
 
@@ -56,7 +52,6 @@ def profile_rows(
     *,
     ds_refs: dict[str, Any],
 ) -> list[dict[str, Any]]:
-    """The three module rows of profile ``CONFIG``; device settings has *ds_refs*."""
     return [
         make_module_json(
             "deviceSettings",

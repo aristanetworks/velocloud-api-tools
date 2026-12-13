@@ -1,5 +1,3 @@
-"""The model classes the enterprise services hold."""
-
 from typing import get_args
 
 from pyvelo.client.schemas.enterprise import AnyEnterpriseService

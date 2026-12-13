@@ -1,5 +1,3 @@
-"""The Edges and clusters the hub tests use, and their entries in the modules."""
-
 from typing import Any, Final, Literal, NamedTuple
 
 import segment_helpers

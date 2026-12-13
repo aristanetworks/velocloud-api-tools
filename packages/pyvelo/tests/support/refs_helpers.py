@@ -1,5 +1,3 @@
-"""Configuration IDs and Global Segment values shared by the module store tests."""
-
 from typing import Any
 
 CONFIG = 100
