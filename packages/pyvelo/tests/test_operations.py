@@ -69,8 +69,6 @@ class TestInsertConfigurationModuleErrors:
 
 
 class TestGetConfiguration:
-    """get_configuration learns the class from the name of the answer."""
-
     async def test_edge_specific_profile_is_an_edge_configuration(
         self, mock_vco_client: MockVcoClientFactory
     ) -> None:
