@@ -98,7 +98,9 @@ async def get_edge_firewall_metrics(  # noqa: PLR0913 (existing: split it when i
                 limit=limit_val,
                 metrics=list(FirewallUrlCategoryMetric),
             )
-            result = await client.get_edge_firewall_url_category_metrics(request)
+            result = (
+                await client.get_edge_firewall_url_category_metrics(request)
+            ).result
             return items_to_frame(result, _URL_CAT_FIELDS)
 
         case FirewallType.URL_REPUTATION:
@@ -173,7 +175,7 @@ async def get_enterprise_firewall_metrics(  # noqa: PLR0913 (existing: split it 
                 with_=_idps_with(with_),
                 edge_logical_ids=logical_ids,
             )
-            result = await client.get_enterprise_firewall_idps_metrics(request)
+            result = (await client.get_enterprise_firewall_idps_metrics(request)).result
             return items_to_frame(result, _with_columns(_IDPS_FIELDS, with_))
 
         case EnterpriseFirewallType.EDGE_COUNT:
@@ -234,7 +236,9 @@ async def get_enterprise_firewall_metrics(  # noqa: PLR0913 (existing: split it 
                 with_=_metrics_with(with_),
                 edge_logical_ids=logical_ids,
             )
-            result = await client.get_enterprise_firewall_url_category_metrics(request)
+            result = (
+                await client.get_enterprise_firewall_url_category_metrics(request)
+            ).result
             return items_to_frame(result, _with_columns(_URL_CAT_FIELDS, with_))
 
         case EnterpriseFirewallType.URL_REPUTATION:

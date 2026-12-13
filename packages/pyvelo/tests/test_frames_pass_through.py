@@ -114,8 +114,10 @@ class Stub:
             payload["threatImpactAlias"] = "High"
         return [item.model_validate(payload)]
 
-    async def get_enterprise_firewall_idps_metrics(self, request: Any) -> list[Any]:
-        return await self._firewall(request, FirewallIdpsMetricsItem)
+    async def get_enterprise_firewall_idps_metrics(
+        self, request: Any
+    ) -> Reported[list[Any]]:
+        return Reported(await self._firewall(request, FirewallIdpsMetricsItem), None)
 
     async def get_enterprise_firewall_edge_summary_metrics(
         self, request: Any
@@ -129,8 +131,10 @@ class Stub:
 
     async def get_enterprise_firewall_url_category_metrics(
         self, request: Any
-    ) -> list[Any]:
-        return await self._firewall(request, FirewallUrlCategoryMetricsItem)
+    ) -> Reported[list[Any]]:
+        return Reported(
+            await self._firewall(request, FirewallUrlCategoryMetricsItem), None
+        )
 
     async def get_enterprise_firewall_url_reputation_metrics(
         self, request: Any

@@ -3,12 +3,14 @@ from datetime import UTC, datetime
 from typing import Any, cast, final, get_args
 from uuid import UUID
 
+import httpx2
 import pytest
 from pydantic import BaseModel, ValidationError
 from pyvelo.client import FilterError
 from pyvelo.client.enums.metrics import (
     EnterpriseFirewallIdpsViewBy,
     EnterpriseFirewallUrlCategoryViewBy,
+    FirewallUrlCategoryViewBy,
 )
 from pyvelo.client.filters.spec import FilterSpec
 from pyvelo.client.filters.translate import split
@@ -16,6 +18,14 @@ from pyvelo.client.schemas import metrics as m
 from pyvelo.core import ApiInterval
 from pyvelo.core.filters import F, Filter, S, Sort
 from pyvelo.core.identity import EdgeIdentity, ResolutionError
+
+from ._type_support import (
+    JsonObject,
+    JsonValue,
+    MockVcoClientFactory,
+    json_object,
+    parse_json_object,
+)
 
 INTERVAL = ApiInterval(
     start=datetime(2026, 12, 1, tzinfo=UTC), end=datetime(2026, 12, 2, tzinfo=UTC)
@@ -163,3 +173,98 @@ def test_every_firewall_rank_is_a_sort_value_the_request_takes(
 def test_firewall_refuses_an_empty_text() -> None:
     with pytest.raises(FilterError, match="empty text"):
         _ = split(F.source_ip == "", URL_CATEGORY, None)
+
+
+def _recorder(
+    sent: list[JsonObject], result: JsonValue
+) -> Callable[[httpx2.Request], httpx2.Response]:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        body = parse_json_object(request.content)
+        sent.append(json_object(body["params"]))
+        return httpx2.Response(
+            200, json={"jsonrpc": "2.0", "id": body["id"], "result": result}
+        )
+
+    return handler
+
+
+async def test_firewall_operations_send_the_flat_list_and_rank(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    sent: list[JsonObject] = []
+    client = await mock_vco_client(_recorder(sent, [{"name": "a", "threatsCount": 3}]))
+    given = F.source_ip.in_(["10.0.0.1", "10.0.0.2"]) & (F.dest_port == 0)
+    idps = await client.get_enterprise_firewall_idps_metrics(
+        m.GetEnterpriseFirewallIdpsMetrics(
+            enterprise_id=1,
+            view_by=EnterpriseFirewallIdpsViewBy.SIGNATURE_NAME,
+            interval=INTERVAL,
+        ),
+        filters=given,
+    )
+    edge = await client.get_edge_firewall_url_category_metrics(
+        m.GetEdgeFirewallUrlCategoryMetrics(
+            edge_id=1, view_by=FirewallUrlCategoryViewBy.URL_CATEGORY, interval=INTERVAL
+        ),
+        filters=F.source_ip == "10.0.0.1",
+        sort=[S.urls_blocked_count.desc()],
+    )
+    enterprise = await client.get_enterprise_firewall_url_category_metrics(
+        m.GetEnterpriseFirewallUrlCategoryMetrics(
+            enterprise_id=1,
+            view_by=EnterpriseFirewallUrlCategoryViewBy.URL_CATEGORY,
+            interval=INTERVAL,
+        ),
+        filters=F.segment_logical_id == "seg",
+    )
+    assert sent[0]["filters"] == [
+        {"field": "sourceIp", "op": "is", "value": "10.0.0.1"},
+        {"field": "sourceIp", "op": "is", "value": "10.0.0.2"},
+        {"field": "destPort", "op": "is", "value": "0"},
+    ]
+    assert sent[0]["sort"] == "threatsCount"
+    assert sent[1]["sort"] == "urlsBlockedCount"
+    assert sent[2]["filters"] == [
+        {"field": "segmentLogicalId", "op": "is", "value": "seg"}
+    ]
+    assert idps.filter_report is not None
+    assert idps.filter_report.sent == (
+        F.source_ip.in_(["10.0.0.1", "10.0.0.2"]),
+        F.dest_port == 0,
+    )
+    assert [row.threats_count for row in idps.result] == [3]
+    assert edge.filter_report is not None
+    assert edge.filter_report.sort_sent == (S.urls_blocked_count.desc(),)
+    assert enterprise.filter_report is not None
+
+
+async def test_firewall_operation_refuses_an_integer_edge_id_without_a_lookup(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    sent: list[JsonObject] = []
+    client = await mock_vco_client(_recorder(sent, []))
+    with pytest.raises(FilterError, match="edge"):
+        await client.get_enterprise_firewall_idps_metrics(
+            m.GetEnterpriseFirewallIdpsMetrics(
+                enterprise_id=1,
+                view_by=EnterpriseFirewallIdpsViewBy.SIGNATURE_NAME,
+                interval=INTERVAL,
+            ),
+            filters=F.edge_id == 42,
+        )
+    assert sent == []
+
+
+async def test_firewall_operation_keeps_its_report_on_an_empty_result(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    client = await mock_vco_client(_recorder([], None))
+    read = await client.get_edge_firewall_url_category_metrics(
+        m.GetEdgeFirewallUrlCategoryMetrics(
+            edge_id=1, view_by=FirewallUrlCategoryViewBy.URL_CATEGORY, interval=INTERVAL
+        ),
+        filters=F.source_ip == "10.0.0.1",
+    )
+    assert read.result == []
+    assert read.filter_report is not None
+    assert read.filter_report.sent == (F.source_ip == "10.0.0.1",)
