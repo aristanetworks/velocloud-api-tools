@@ -386,8 +386,9 @@ class TestResolverRegistry:
 
         class ScopedEdgeClient:
             async def get_enterprise_edges(
-                self, request: GetEnterpriseEdges
+                self, request: GetEnterpriseEdges, *, filters: object = None
             ) -> Sequence[GetEnterpriseEdgesItem]:
+                del filters
                 assert isinstance(request.enterprise_id, int)
                 return inventories[request.enterprise_id]
 
@@ -1092,8 +1093,9 @@ EDGE_LOGICAL_IDS = [uuid.UUID(int=n) for n in (1, 2, 3)]
 
 class _EdgeClient:
     async def get_enterprise_edges(
-        self, _request: object
+        self, _request: object, *, filters: object = None
     ) -> list[GetEnterpriseEdgesItem]:
+        del filters
         return [
             GetEnterpriseEdgesItem(
                 id_=n + 1, name=f"edge-{n + 1}", logical_id=logical_id
@@ -1207,9 +1209,9 @@ async def test_find_raises_the_refusal_of_a_lookup_the_resolver_cannot_answer() 
 
     class Pages:
         def get_enterprise_edges(
-            self, request: object
+            self, request: object, *, filters: object = None
         ) -> Paged[GetEnterpriseEdgesItem]:
-            del request
+            del request, filters
             return Paged.from_pages([[edge]])
 
     resolver = LinkResolver(cast("VcoClientProtocol", cast("object", Pages())))

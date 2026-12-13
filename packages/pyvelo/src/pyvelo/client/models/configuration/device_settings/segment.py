@@ -36,6 +36,7 @@ from pyvelo.core import (
     ServerOwned,
     VcoModel,
 )
+from pyvelo.core.base import is_int
 from pyvelo.core.fields import (
     DefaultingModel,
     DefaultingScalar,
@@ -642,7 +643,7 @@ def _whole_number_to_text(value: object) -> object:
     The VCO stores and accepts a static route's prefix only as text, so a
     number given for it is held as the text the VCO reads.
     """
-    if isinstance(value, int) and not isinstance(value, bool):
+    if is_int(value):
         return str(value)
     return value
 

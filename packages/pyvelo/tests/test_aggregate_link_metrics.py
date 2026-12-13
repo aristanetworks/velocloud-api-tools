@@ -4,10 +4,10 @@ from typing import cast
 
 import httpx2
 import pytest
-from pyvelo.analytics import Analytics
 from pyvelo.client.enums.metrics import AggregateEdgeLinkMetric
 from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.core import ApiInterval, PaginatedVcoModel, VcoModel
+from pyvelo.frames import FrameReader
 
 from ._type_support import (
     JsonObject,
@@ -45,15 +45,16 @@ async def test_scope_metrics_and_nested_identity_survive_mapping(
         calls.append(body)
         assert body["method"] == "monitoring/getAggregateEdgeLinkMetrics"
         params = cast("JsonObject", body["params"])
+        assert "enterpriseId" not in params
         if enterprise_id is None:
-            assert "enterpriseId" not in params
+            assert "enterprises" not in params
         else:
-            assert params["enterpriseId"] == enterprise_id
+            assert params["enterprises"] == [enterprise_id]
         assert params["metrics"] == ["bytesRx", "p1BytesRx"]
         return httpx2.Response(200, json={"result": [item]})
 
     client = await mock_vco_client(handle)
-    frame = await Analytics(
+    frame = await FrameReader(
         client, enterprise_id=enterprise_id
     ).get_aggregate_link_metrics(
         INTERVAL,
@@ -87,7 +88,7 @@ async def test_missing_identity_and_duplicate_link_ids_are_not_invented_or_dropp
     client = await mock_vco_client(
         lambda _: httpx2.Response(200, json={"result": items})
     )
-    rows = (await Analytics(client).get_aggregate_link_metrics(INTERVAL)).rows
+    rows = (await FrameReader(client).get_aggregate_link_metrics(INTERVAL)).rows
     assert len(rows) == 4
     assert [(r["enterprise_id"], r["edge_id"]) for r in rows[:2]] == [(42, 2), (84, 3)]
     assert rows[2]["link_id"] == 12
@@ -112,7 +113,7 @@ async def test_conflicting_scope_and_identity_fail(
         lambda _: httpx2.Response(200, json={"result": [item]})
     )
     with pytest.raises(VcoOperationError, match=error):
-        _ = await Analytics(client, enterprise_id=42).get_aggregate_link_metrics(
+        _ = await FrameReader(client, enterprise_id=42).get_aggregate_link_metrics(
             INTERVAL
         )
 
@@ -139,12 +140,12 @@ async def test_terminal_envelope_supported_and_partial_envelope_rejected(
         )
 
     client = await mock_vco_client(handle)
-    analytics = Analytics(client, enterprise_id=42)
+    reader = FrameReader(client, enterprise_id=42)
     if more:
         with pytest.raises(VcoOperationError, match="pagination is unsupported"):
-            _ = await analytics.get_aggregate_link_metrics(INTERVAL)
+            _ = await reader.get_aggregate_link_metrics(INTERVAL)
     else:
-        assert len(await analytics.get_aggregate_link_metrics(INTERVAL)) == 1
+        assert len(await reader.get_aggregate_link_metrics(INTERVAL)) == 1
     assert len(calls) == 1
 
 
@@ -152,7 +153,7 @@ async def test_empty_results_keep_explicit_identity_schema(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
     client = await mock_vco_client(lambda _: httpx2.Response(200, json={"result": []}))
-    frame = await Analytics(client, enterprise_id=42).get_aggregate_link_metrics(
+    frame = await FrameReader(client, enterprise_id=42).get_aggregate_link_metrics(
         INTERVAL
     )
     assert len(frame) == 0

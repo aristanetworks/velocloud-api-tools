@@ -1,11 +1,12 @@
+import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
 import polars as pl
 import pyarrow as pa
 import pytest
-from pyvelo.analytics import ColumnMeta, FrameMeta, MetricFrame, Vantage
-from pyvelo.analytics.columns import Col, declared_frame
+from pyvelo.frames import ColumnMeta, Display, Frame, FrameMeta, Vantage
+from pyvelo.frames.columns import Col, declared_frame
 
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
 T1 = datetime(2026, 1, 2, tzinfo=UTC)
@@ -55,7 +56,7 @@ ROWS: list[dict[str, object]] = [
 ]
 
 
-def _frame(rows: list[dict[str, object]] | None = None) -> MetricFrame:
+def _frame(rows: list[dict[str, object]] | None = None) -> Frame:
     return declared_frame(
         ROWS if rows is None else rows,
         COLUMNS,
@@ -71,7 +72,7 @@ def _frame(rows: list[dict[str, object]] | None = None) -> MetricFrame:
     )
 
 
-def _assert_same(a: MetricFrame, b: MetricFrame) -> None:
+def _assert_same(a: Frame, b: Frame) -> None:
     assert a.to_polars().equals(b.to_polars())
     assert a.to_polars().schema == b.to_polars().schema
     assert a.meta == b.meta
@@ -81,7 +82,7 @@ def test_parquet_round_trip_keeps_rows_types_and_meta(tmp_path: Path) -> None:
     frame = _frame()
     path = tmp_path / "frame.parquet"
     frame.write_parquet(path)
-    _assert_same(MetricFrame.read_parquet(path), frame)
+    _assert_same(Frame.read_parquet(path), frame)
 
 
 def test_pruned_frame_round_trips_through_parquet(tmp_path: Path) -> None:
@@ -90,7 +91,7 @@ def test_pruned_frame_round_trips_through_parquet(tmp_path: Path) -> None:
     assert "pruned" in frame.meta.warnings
     path = str(tmp_path / "pruned.parquet")
     frame.write_parquet(path)
-    _assert_same(MetricFrame.read_parquet(path), frame)
+    _assert_same(Frame.read_parquet(path), frame)
 
 
 def test_arrow_round_trip_keeps_meta() -> None:
@@ -98,7 +99,7 @@ def test_arrow_round_trip_keeps_meta() -> None:
     table = frame.to_arrow()
     assert table.schema.metadata is not None
     assert FrameMeta.model_validate_json(table.schema.metadata[b"pyvelo"]) == frame.meta
-    _assert_same(MetricFrame.from_arrow(table), frame)
+    _assert_same(Frame.from_arrow(table), frame)
 
 
 def test_zero_row_and_all_null_frames_have_the_full_schema() -> None:
@@ -110,10 +111,10 @@ def test_zero_row_and_all_null_frames_have_the_full_schema() -> None:
 
 
 def test_frame_without_meta_round_trips_with_meta_none() -> None:
-    frame = MetricFrame.from_polars(pl.DataFrame({"a": [1, 2], "b": ["x", None]}))
+    frame = Frame.from_polars(pl.DataFrame({"a": [1, 2], "b": ["x", None]}))
     table = frame.to_arrow()
     assert not table.schema.metadata or b"pyvelo" not in table.schema.metadata
-    back = MetricFrame.from_arrow(table)
+    back = Frame.from_arrow(table)
     assert back.meta is None
     _assert_same(back, frame)
 
@@ -121,4 +122,45 @@ def test_frame_without_meta_round_trips_with_meta_none() -> None:
 def test_from_arrow_refuses_meta_for_other_columns() -> None:
     table = _frame().to_arrow().drop_columns(["tags"])
     with pytest.raises(ValueError, match="tags"):
-        MetricFrame.from_arrow(table)
+        Frame.from_arrow(table)
+
+
+def test_arrow_round_trip_keeps_display() -> None:
+    columns = [
+        Col(
+            ColumnMeta(name="edge_name", role="label", display=Display(name="Edge")),
+            pl.Utf8,
+        )
+    ]
+    frame = declared_frame(
+        [{"edge_name": "a"}],
+        columns,
+        kind="snapshot",
+        entity="edge",
+        grain=[],
+        as_of=T0,
+        source={"method": "m", "params": {}},
+    )
+    back = Frame.from_arrow(frame.to_arrow())
+    assert back.meta is not None
+    assert back.meta.column("edge_name").display == Display(name="Edge")
+
+
+def test_uuid_cells_are_text_and_survive_arrow_and_parquet(tmp_path: Path) -> None:
+    logical_id = uuid.UUID("00000000-0000-4000-8000-000000000001")
+    frame = Frame(
+        columns=["id", "logical_id"], rows=[{"id": 1, "logical_id": logical_id}]
+    )
+
+    assert frame.to_polars().schema["logical_id"] == pl.Utf8
+    assert frame.rows == [{"id": 1, "logical_id": str(logical_id)}]
+    path = tmp_path / "frame.parquet"
+    frame.write_parquet(path)
+    assert Frame.read_parquet(path).rows == frame.rows
+
+
+def test_to_arrow_refuses_object_columns() -> None:
+    df = pl.DataFrame({"value": [object()]}, schema={"value": pl.Object})
+
+    with pytest.raises(TypeError, match="value"):
+        _ = Frame.from_polars(df).to_arrow()

@@ -227,6 +227,7 @@ from pyvelo.client.schemas.edge import (
     GetEdgeConfigurationModules,
     GetEdgeConfigurationStack,
 )
+from pyvelo.client.schemas.edge_filter_spec import EVERY_EDGE_STATE
 from pyvelo.client.schemas.enterprise import GetEnterprise, GetEnterpriseEdges
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
 from pyvelo.core import (
@@ -475,7 +476,8 @@ async def list_edges(
 ) -> list[tuple[int, frozenset[str]]]:
     """The ID of each edge, with the marks in its description."""
     edges = await client.get_enterprise_edges(
-        GetEnterpriseEdges(enterprise_id=enterprise_id or MISSING)
+        GetEnterpriseEdges(enterprise_id=enterprise_id or MISSING),
+        filters=EVERY_EDGE_STATE,
     )
     return [(e.id_, marks_in(e.description)) for e in edges if isinstance(e.id_, int)][
         :LAB_LIMIT
@@ -3155,7 +3157,7 @@ def redact_report(
     And by the line that raised.
 
     A test is a live configuration test if it is marked ``integration`` and
-    uses the ``lab`` fixture; the analytics tests assert on values and are left
+    uses the ``lab`` fixture; the frames tests assert on values and are left
     alone. The place is the last frame in the tests' own code: a frame of this
     support module, or of a library the test called, is not where the test went
     wrong. Where no frame is in a ``tests`` directory it is the last frame.

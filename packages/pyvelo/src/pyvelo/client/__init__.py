@@ -23,6 +23,7 @@ from pyvelo.client.exceptions import (
     VcoWebSocketValidationError,
     VersionRequiredError,
 )
+from pyvelo.client.filters.spec import FilterError
 from pyvelo.client.paged import Collected, Paged
 from pyvelo.client.protocol import (
     Exchange,
@@ -39,6 +40,7 @@ __all__ = [
     "ConfigConflictError",
     "Exchange",
     "ExchangeHook",
+    "FilterError",
     "HubListError",
     "LayerUnknownError",
     "Paged",

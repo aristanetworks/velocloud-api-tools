@@ -22,18 +22,13 @@ Date fields (created, softwareUpdated):
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Annotated, Any, Literal, Protocol
+from typing import Annotated, Any, Literal
 
 import annotated_types
-from pydantic import MISSING, AliasChoices, BeforeValidator, Discriminator, Field, Tag
+from pydantic import AliasChoices, BeforeValidator, Discriminator, Field, Tag
 
 from pyvelo.client.enums.edge import ActivationState, EdgeState, HaState
 from pyvelo.core import Alias, VcoModel
-
-if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
-
-    from pyvelo.client.enums.edge import EdgeServiceState
 
 # ---------------------------------------------------------------------------
 # Operator type aliases
@@ -309,53 +304,3 @@ type EdgeGroupFilters = Annotated[
     EdgeFiltersAnd | EdgeFiltersOr,
     BeforeValidator(_wrap_bare_edge_filter),
 ]
-
-
-def edge_filters(
-    *,
-    edge_state: Sequence[EdgeState] | None = None,
-    activation_state: Sequence[ActivationState] | None = None,
-    ha_state: Sequence[HaState] | None = None,
-    model_number: Sequence[str] | None = None,
-    name: str | None = None,
-) -> EdgeFiltersAnd | MISSING:
-    """The VCO filter for the given edge fields; ``MISSING`` when none is given."""
-    filters: list[EdgeFilter] = []
-    if edge_state:
-        filters.append(
-            EdgeStateFilter(field="edgeState", operator="in", value=list(edge_state))
-        )
-    if activation_state:
-        filters.append(
-            EdgeActivationStateFilter(
-                field="activationState", operator="in", value=list(activation_state)
-            )
-        )
-    if ha_state:
-        filters.append(
-            EdgeHaStateFilter(field="haState", operator="in", value=list(ha_state))
-        )
-    if model_number:
-        filters.append(
-            EdgeStringValueFilter(
-                field="modelNumber", operator="in", value=list(model_number)
-            )
-        )
-    if name:
-        filters.append(EdgeStringValueFilter(field="name", operator="is", value=name))
-    return EdgeFiltersAnd(and_=filters) if filters else MISSING
-
-
-class _HasServiceState(Protocol):
-    @property
-    def service_state(self) -> object: ...
-
-
-def service_state_in(
-    states: Sequence[EdgeServiceState] | None,
-) -> Callable[[_HasServiceState], bool] | None:
-    """A local check of an edge's service state, which the VCO cannot filter."""
-    if not states:
-        return None
-    wanted = set(states)
-    return lambda item: item.service_state in wanted

@@ -2,29 +2,26 @@ from __future__ import annotations
 
 import zoneinfo
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from functools import reduce
+from operator import and_
+from typing import TYPE_CHECKING, cast
 
 import polars as pl
 import pyarrow as pa
 import pytest
 from pydantic import MISSING
-from pyvelo.analytics import _inventory
-from pyvelo.analytics.analytics import Analytics
-from pyvelo.analytics.frame import MetricFrame
-from pyvelo.client.enums.edge import (
-    ActivationState,
-    EdgeServiceState,
-    EdgeState,
-    GetEdgesWith,
-)
-from pyvelo.client.schemas.edge_filters import (
-    EdgeActivationStateFilter,
-    EdgeFiltersAnd,
-    EdgeStateFilter,
-    EdgeStringValueFilter,
-)
+from pyvelo.client import VcoScanBudgetError
+from pyvelo.client import paged as paged_module
+from pyvelo.client.enums.edge import GetEdgesWith
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdges, GetEnterpriseEdgesItem
+from pyvelo.core.filters import F, S
+from pyvelo.frames import _inventory
+from pyvelo.frames._collect import scan_budget_warning
+from pyvelo.frames.frame import Frame
+from pyvelo.frames.reader import FrameReader
+from pyvelo.testing import MockVcoClient
 
+from ._display import check_golden
 from ._type_support import MockPaginatedClient
 
 if TYPE_CHECKING:
@@ -75,11 +72,11 @@ class TestCollectEdgesFilterPushdown:
     @pytest.mark.anyio
     async def test_no_filters(self) -> None:
         client = _make_client([[_make_edge()]])
-        analytics = Analytics(client.protocol, enterprise_id=1)
-        result = await analytics.collect_edges()
+        reader = FrameReader(client.protocol, enterprise_id=1)
+        result = await reader.collect_edges()
         assert len(result) == 1
         req = client.captured_requests[0]
-        assert req.filters is MISSING
+        assert req.filters is not MISSING
         assert req.with_ == [GetEdgesWith.SITE]
         assert req.fields_needed == _inventory.EDGE_FIELDS
         assert req.limit == GetEnterpriseEdges.max_page_size
@@ -87,88 +84,54 @@ class TestCollectEdgesFilterPushdown:
     @pytest.mark.anyio
     async def test_page_no_larger_than_max_items(self) -> None:
         client = _make_client([[_make_edge()]])
-        analytics = Analytics(client.protocol, enterprise_id=1)
-        _ = await analytics.collect_edges(max_items=7)
+        reader = FrameReader(client.protocol, enterprise_id=1)
+        _ = await reader.collect_edges(max_items=7)
         assert client.captured_requests[0].limit == 7
 
     @pytest.mark.anyio
-    async def test_edge_state_filter(self) -> None:
+    async def test_filters_are_sent_and_recorded(self) -> None:
         client = _make_client([[_make_edge()]])
-        analytics = Analytics(client.protocol, enterprise_id=1)
-        _ = await analytics.collect_edges(
-            edge_state=[EdgeState.CONNECTED, EdgeState.DEGRADED]
-        )
-        req = client.captured_requests[0]
-        assert req.filters is not MISSING
-        assert isinstance(req.filters, EdgeFiltersAnd)
-        filters = req.filters.and_
-        f = filters[0]
-        assert isinstance(f, EdgeStateFilter)
-        assert f.field == "edgeState"
-        assert f.operator == "in"
-        assert "CONNECTED" in f.value
-        assert "DEGRADED" in f.value
+        reader = FrameReader(client.protocol, enterprise_id=1)
+        wanted = [
+            F.edge_state.in_(["CONNECTED", "DEGRADED"]),
+            F.activation_state == "ACTIVATED",
+            F.model_number.in_(["edge840", "edge3800"]),
+            F.edge_name == "my-edge",
+            F.edge_id.in_([100, 200]),
+        ]
+        frame = await reader.collect_edges(filters=reduce(and_, wanted))
+        assert frame.meta is not None
+        assert frame.meta.filters is not None
+        assert frame.meta.filters.sent == wanted
+        assert frame.meta.filters.local == []
+        assert frame.meta.source.params["filters"] is not None
 
     @pytest.mark.anyio
-    async def test_activation_state_filter(self) -> None:
+    async def test_records_the_default_in_meta(self) -> None:
         client = _make_client([[_make_edge()]])
-        analytics = Analytics(client.protocol, enterprise_id=1)
-        _ = await analytics.collect_edges(activation_state=[ActivationState.ACTIVATED])
-        req = client.captured_requests[0]
-        assert isinstance(req.filters, EdgeFiltersAnd)
-        filters = req.filters.and_
-        f = filters[0]
-        assert isinstance(f, EdgeActivationStateFilter)
-        assert f.field == "activationState"
-        assert f.operator == "in"
+        frame = await FrameReader(client.protocol, enterprise_id=1).collect_edges()
+        assert frame.meta is not None
+        assert frame.meta.filters is not None
+        assert frame.meta.filters.sent == [F.edge_state != "NEVER_ACTIVATED"]
 
     @pytest.mark.anyio
-    async def test_model_number_filter(self) -> None:
+    async def test_a_named_edge_state_replaces_the_default(self) -> None:
         client = _make_client([[_make_edge()]])
-        analytics = Analytics(client.protocol, enterprise_id=1)
-        _ = await analytics.collect_edges(model_number=["edge840", "edge3800"])
-        req = client.captured_requests[0]
-        assert isinstance(req.filters, EdgeFiltersAnd)
-        filters = req.filters.and_
-        assert isinstance(filters[0], EdgeStringValueFilter)
-        assert filters[0].field == "modelNumber"
-        assert "edge840" in filters[0].value
+        reader = FrameReader(client.protocol, enterprise_id=1)
+        frame = await reader.collect_edges(filters=F.edge_state == "CONNECTED")
+        assert frame.meta is not None
+        assert frame.meta.filters is not None
+        assert frame.meta.filters.sent == [F.edge_state == "CONNECTED"]
 
     @pytest.mark.anyio
-    async def test_name_filter(self) -> None:
+    async def test_sort_is_sent_and_recorded(self) -> None:
         client = _make_client([[_make_edge()]])
-        analytics = Analytics(client.protocol, enterprise_id=1)
-        _ = await analytics.collect_edges(name="my-edge")
-        req = client.captured_requests[0]
-        assert isinstance(req.filters, EdgeFiltersAnd)
-        filters = req.filters.and_
-        assert isinstance(filters[0], EdgeStringValueFilter)
-        assert filters[0].field == "name"
-        assert filters[0].operator == "is"
-        assert filters[0].value == "my-edge"
-
-    @pytest.mark.anyio
-    async def test_edge_ids_filter(self) -> None:
-        client = _make_client([[_make_edge()]])
-        analytics = Analytics(client.protocol, enterprise_id=1)
-        _ = await analytics.collect_edges(edge_ids=[100, 200])
-        req = client.captured_requests[0]
-        assert req.edge_ids == [100, 200]
-
-    @pytest.mark.anyio
-    async def test_combined_filters(self) -> None:
-        client = _make_client([[_make_edge()]])
-        analytics = Analytics(client.protocol, enterprise_id=1)
-        _ = await analytics.collect_edges(
-            edge_state=[EdgeState.CONNECTED],
-            activation_state=[ActivationState.ACTIVATED],
-            edge_ids=[100],
-        )
-        req = client.captured_requests[0]
-        assert req.edge_ids == [100]
-        assert isinstance(req.filters, EdgeFiltersAnd)
-        filters = req.filters.and_
-        assert len(filters) == 2
+        reader = FrameReader(client.protocol, enterprise_id=1)
+        frame = await reader.collect_edges(sort=[S.edge_name.desc()])
+        assert frame.meta is not None
+        assert frame.meta.filters is not None
+        assert frame.meta.filters.sort_sent == [S.edge_name.desc()]
+        assert client.captured_requests[0].sort_by is not MISSING
 
 
 class TestCollectEdgesEarlyTermination:
@@ -181,8 +144,8 @@ class TestCollectEdgesEarlyTermination:
         pages_yielded: list[int] = []
         client = _make_client([page1, page2, page3], on_page=pages_yielded.append)
 
-        analytics = Analytics(client.protocol, enterprise_id=1)
-        result = await analytics.collect_edges(max_items=7)
+        reader = FrameReader(client.protocol, enterprise_id=1)
+        result = await reader.collect_edges(max_items=7)
 
         assert len(result) == 7
         assert len(pages_yielded) == 2
@@ -193,8 +156,8 @@ class TestCollectEdgesEarlyTermination:
         page2 = [_make_edge(id_=i) for i in range(5, 10)]
         for cap in (3, 5):
             client = _make_client([page1, page2])
-            analytics = Analytics(client.protocol, enterprise_id=1)
-            result = await analytics.collect_edges(max_items=cap)
+            reader = FrameReader(client.protocol, enterprise_id=1)
+            result = await reader.collect_edges(max_items=cap)
             assert result.meta is not None
             assert f"truncated at max_items={cap}" in result.meta.warnings
             assert client.closed_early
@@ -202,41 +165,26 @@ class TestCollectEdgesEarlyTermination:
     @pytest.mark.anyio
     async def test_not_cut_has_no_truncation_warning(self) -> None:
         client = _make_client([[_make_edge(id_=i) for i in range(5)]])
-        analytics = Analytics(client.protocol, enterprise_id=1)
+        reader = FrameReader(client.protocol, enterprise_id=1)
         for cap in (5, 6):
-            result = await analytics.collect_edges(max_items=cap)
+            result = await reader.collect_edges(max_items=cap)
             assert result.meta is not None
             assert not any("truncated" in w for w in result.meta.warnings)
-
-    @pytest.mark.anyio
-    async def test_empty_edge_ids_reads_nothing(self) -> None:
-        pages_read: list[int] = []
-        client = _make_client([[_make_edge()]], on_page=pages_read.append)
-        analytics = Analytics(client.protocol, enterprise_id=1)
-        empty = await analytics.collect_edges(edge_ids=[])
-        assert client.captured_requests == []
-        assert pages_read == []
-        full = await analytics.collect_edges()
-        assert len(empty) == 0
-        assert empty.to_polars().schema == full.to_polars().schema
-        assert empty.meta is not None
-        assert empty.meta.kind == "snapshot"
-        assert [c.name for c in empty.meta.columns] == empty.columns
 
     @pytest.mark.anyio
     async def test_exact_max_items(self) -> None:
         page = [_make_edge(id_=i) for i in range(5)]
         client = _make_client([page])
-        analytics = Analytics(client.protocol, enterprise_id=1)
-        result = await analytics.collect_edges(max_items=5)
+        reader = FrameReader(client.protocol, enterprise_id=1)
+        result = await reader.collect_edges(max_items=5)
         assert len(result) == 5
 
     @pytest.mark.anyio
     async def test_fewer_than_max(self) -> None:
         page = [_make_edge(id_=i) for i in range(3)]
         client = _make_client([page])
-        analytics = Analytics(client.protocol, enterprise_id=1)
-        result = await analytics.collect_edges(max_items=100)
+        reader = FrameReader(client.protocol, enterprise_id=1)
+        result = await reader.collect_edges(max_items=100)
         assert len(result) == 3
 
 
@@ -244,8 +192,8 @@ class TestCollectEdgesOutput:
     @pytest.mark.anyio
     async def test_returns_metric_frame_with_expected_columns(self) -> None:
         client = _make_client([[_make_edge()]])
-        analytics = Analytics(client.protocol, enterprise_id=1)
-        result = await analytics.collect_edges()
+        reader = FrameReader(client.protocol, enterprise_id=1)
+        result = await reader.collect_edges()
         expected = [
             "enterprise_id",
             "edge_id",
@@ -283,8 +231,8 @@ class TestCollectEdgesOutput:
                 ]
             ]
         )
-        analytics = Analytics(client.protocol, enterprise_id=1)
-        result = await analytics.collect_edges()
+        reader = FrameReader(client.protocol, enterprise_id=1)
+        result = await reader.collect_edges()
         row = result.rows[0]
         assert row["edge_state"] == "CONNECTED"
         assert row["activation_state"] == "ACTIVATED"
@@ -295,8 +243,8 @@ class TestCollectEdgesOutput:
     @pytest.mark.anyio
     async def test_id_column_mapped(self) -> None:
         client = _make_client([[_make_edge(id_=42)]])
-        analytics = Analytics(client.protocol, enterprise_id=1)
-        result = await analytics.collect_edges()
+        reader = FrameReader(client.protocol, enterprise_id=1)
+        result = await reader.collect_edges()
         assert result.rows[0]["edge_id"] == 42
 
     @pytest.mark.anyio
@@ -307,8 +255,8 @@ class TestCollectEdgesOutput:
             _make_edge(id_=3, edge_state="CONNECTED"),
         ]
         client = _make_client([edges])
-        analytics = Analytics(client.protocol, enterprise_id=1)
-        result = await analytics.collect_edges()
+        reader = FrameReader(client.protocol, enterprise_id=1)
+        result = await reader.collect_edges()
         grouped = result.group_by("edge_state").agg(count="n")
         assert len(grouped) == 2
         top = result.top_n(1, by="edge_name", descending=True)
@@ -323,9 +271,11 @@ def _site(
 
 async def _collect(
     edges: list[GetEnterpriseEdgesItem], enterprise_id: int | None = 1
-) -> MetricFrame:
+) -> Frame:
     client = _make_client([edges])
-    return await Analytics(client.protocol, enterprise_id=enterprise_id).collect_edges()
+    return await FrameReader(
+        client.protocol, enterprise_id=enterprise_id
+    ).collect_edges()
 
 
 class TestCollectEdgesSnapshot:
@@ -393,14 +343,14 @@ class TestCollectEdgesSnapshot:
         client = _make_client(
             [[_make_edge(id_=1), _make_edge(id_=2, service_state="OUT_OF_SERVICE")]]
         )
-        analytics = Analytics(client.protocol, enterprise_id=1)
-        frame = await analytics.collect_edges(
-            service_state=[EdgeServiceState.OUT_OF_SERVICE]
-        )
+        reader = FrameReader(client.protocol, enterprise_id=1)
+        frame = await reader.collect_edges(filters=F.service_state == "OUT_OF_SERVICE")
         assert frame.to_polars()["edge_id"].to_list() == [2]
         meta = frame.meta
         assert meta is not None
-        assert meta.source.params["service_state"] == ["OUT_OF_SERVICE"]
+        assert meta.filters is not None
+        assert meta.filters.local == [F.service_state == "OUT_OF_SERVICE"]
+        assert meta.filters.sent == [F.edge_state != "NEVER_ACTIVATED"]
 
     @pytest.mark.anyio
     async def test_service_state_filtered_before_max_items(self) -> None:
@@ -412,10 +362,8 @@ class TestCollectEdgesSnapshot:
                 [_make_edge(id_=5, service_state=out)],
             ]
         )
-        analytics = Analytics(client.protocol, enterprise_id=1)
-        frame = await analytics.collect_edges(
-            service_state=[EdgeServiceState.OUT_OF_SERVICE], max_items=2
-        )
+        reader = FrameReader(client.protocol, enterprise_id=1)
+        frame = await reader.collect_edges(filters=F.service_state == out, max_items=2)
         assert frame.to_polars()["edge_id"].to_list() == [2, 3]
         assert frame.meta is not None
         assert "truncated at max_items=2" in frame.meta.warnings
@@ -424,14 +372,71 @@ class TestCollectEdgesSnapshot:
     @pytest.mark.anyio
     async def test_service_state_pages_at_max_not_max_items(self) -> None:
         client = _make_client([[_make_edge()]])
-        analytics = Analytics(client.protocol, enterprise_id=1)
-        _ = await analytics.collect_edges(
-            service_state=[EdgeServiceState.IN_SERVICE], max_items=5
+        reader = FrameReader(client.protocol, enterprise_id=1)
+        _ = await reader.collect_edges(
+            filters=F.service_state == "IN_SERVICE", max_items=5
         )
         assert client.captured_requests[0].limit == GetEnterpriseEdges.max_page_size
 
     @pytest.mark.anyio
-    async def test_enterprise_id_from_rows_when_analytics_has_none(self) -> None:
+    async def test_a_read_pyvelo_filters_is_made_once(self) -> None:
+        client = MockVcoClient(edges=[_make_edge()])
+        _ = await FrameReader(client, enterprise_id=1).collect_edges(
+            filters=F.service_state == "IN_SERVICE", max_items=5
+        )
+        reads = [args for name, args in client.calls if name == "get_enterprise_edges"]
+        assert len(reads) == 1
+        request = cast("tuple[GetEnterpriseEdges, object, object]", reads[0])[0]
+        assert "limit" not in request.model_fields_set
+
+    @pytest.mark.anyio
+    async def test_a_scan_budget_stop_warns_with_the_budget(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(paged_module, "COLLECT_SCAN_FACTOR", 2)
+        inside = [_make_edge(id_=i) for i in range(10)]
+        out = _make_edge(id_=99, service_state="OUT_OF_SERVICE")
+        client = _make_client([inside, [out]])
+        frame = await FrameReader(client.protocol, enterprise_id=1).collect_edges(
+            filters=F.service_state == "OUT_OF_SERVICE", max_items=1
+        )
+        assert len(frame) == 0
+        assert frame.meta is not None
+        assert frame.meta.warnings == [scan_budget_warning(10)]
+        assert frame.meta.filters is not None
+        assert frame.meta.filters.truncated_reason == "scan_budget"
+
+    @pytest.mark.anyio
+    async def test_refuses_a_partial_client_sort(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(paged_module, "FILTERED_SCAN_BUDGET", 5)
+        client = _make_client(
+            [[_make_edge(id_=i) for i in range(5)], [_make_edge(id_=9)]]
+        )
+        reader = FrameReader(client.protocol, enterprise_id=1)
+        with pytest.raises(VcoScanBudgetError):
+            _ = await reader.collect_edges(
+                filters=F.service_state == "IN_SERVICE",
+                sort=[S.service_state.asc()],
+            )
+
+    @pytest.mark.anyio
+    async def test_sorts_here_what_the_vco_cannot(self) -> None:
+        client = _make_client(
+            [[_make_edge(id_=1), _make_edge(id_=2, service_state="OUT_OF_SERVICE")]]
+        )
+        frame = await FrameReader(client.protocol, enterprise_id=1).collect_edges(
+            sort=[S.service_state.desc()]
+        )
+        assert frame.to_polars()["edge_id"].to_list() == [2, 1]
+        assert frame.meta is not None
+        assert frame.meta.filters is not None
+        assert frame.meta.filters.sort_local == [S.service_state.desc()]
+        assert client.captured_requests[0].limit == GetEnterpriseEdges.max_page_size
+
+    @pytest.mark.anyio
+    async def test_enterprise_id_from_rows_when_reader_has_none(self) -> None:
         frame = await _collect([_make_edge(id_=1), _make_edge(id_=2)], None)
         meta = frame.meta
         assert meta is not None
@@ -496,7 +501,14 @@ class TestCollectEdgesSnapshot:
         )
         path = tmp_path / "edges.parquet"
         frame.write_parquet(path)
-        back = MetricFrame.read_parquet(path)
+        back = Frame.read_parquet(path)
         assert back.to_polars().equals(frame.to_polars())
         assert back.to_polars().schema == frame.to_polars().schema
         assert back.meta == frame.meta
+
+
+@pytest.mark.anyio
+async def test_collect_edges_display_names() -> None:
+    client = _make_client([[_make_edge()]])
+    frame = await FrameReader(client.protocol, enterprise_id=1).collect_edges()
+    check_golden("collect_edges", frame)

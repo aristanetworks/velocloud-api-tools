@@ -21,6 +21,7 @@ from enum import IntEnum
 from typing import (
     Annotated,
     ClassVar,
+    Final,
     Literal,
     Protocol,
     Self,
@@ -35,7 +36,6 @@ from typing import (
 import annotated_types
 from pydantic import (
     MISSING,
-    AliasChoices,
     AwareDatetime,
     BaseModel,
     BeforeValidator,
@@ -45,8 +45,12 @@ from pydantic import (
     PrivateAttr,
     SerializationInfo,
     SerializerFunctionWrapHandler,
+    StrictFloat,
+    StrictInt,
+    StrictStr,
     Tag,
     model_serializer,
+    model_validator,
 )
 from pydantic.alias_generators import to_camel
 from pydantic.fields import FieldInfo
@@ -99,6 +103,27 @@ class IdentityLookup(Protocol):
 
 is_list = cast("Callable[[object], TypeIs[list[object]]]", engine_json.is_list)
 is_dict = cast("Callable[[object], TypeIs[dict[object, object]]]", engine_json.is_dict)
+
+
+def is_int(value: object) -> TypeIs[int]:
+    """Whether *value* is an int and not a bool."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def is_number(value: object) -> TypeIs[int | float]:
+    """Whether *value* is an int or float and not a bool."""
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
+def aware_time(value: object) -> dt.datetime | None:
+    """The time an ISO 8601 string with an offset names, else None."""
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = dt.datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else None
 
 
 def _is_mapping(value: object) -> TypeIs[Mapping[object, object]]:
@@ -659,96 +684,136 @@ class InsertionConfirmation(VcoModel):
 # ---------------------------------------------------------------------------
 
 
-class ApiFilter(VcoModel):
-    """One condition of a VCO filter: a ``field``, an ``operator`` and a ``value``.
+TREE_MAX_DEPTH: Final = 20
 
-    ``fieldName`` and ``op`` are read as ``field`` and ``operator``.
-    """
+type TreeOperator = Literal[
+    "is",
+    "isNot",
+    "in",
+    "notIn",
+    "contains",
+    "notContains",
+    "greaterThan",
+    "greaterOrEquals",
+    "lesserThan",
+    "lesserOrEquals",
+    "startsWith",
+    "notStartsWith",
+    "endsWith",
+    "notEndsWith",
+    "isNull",
+    "isNotNull",
+]
+"""The operators a tree filter leaf takes."""
 
-    field: str = Field(validation_alias=AliasChoices("field", "fieldName"))
-    operator: str = Field(validation_alias=AliasChoices("operator", "op"))
-    value: str | float | list[str | float]
-
-
-type ApiFiltersList = Annotated[list[ApiFilter], annotated_types.Len(min_length=1)]
-
-
-class ApiFiltersOr(VcoModel):
-    """A filter group that holds when any one of its conditions does."""
-
-    or_: Annotated[ApiFiltersList, Alias("or")]
-
-
-class ApiFiltersAnd(VcoModel):
-    """A filter group that holds when all of its conditions do."""
-
-    and_: Annotated[ApiFiltersList, Alias("and")]
-
-
-_BARE_FILTER_FIELD_KEYS = ("field", "fieldName")
-_BARE_FILTER_OP_KEYS = ("operator", "op")
-_GROUP_KEYS = ("and", "and_", "or", "or_")
+NULL_TREE_OPERATORS: Final[frozenset[TreeOperator]] = frozenset({"isNull", "isNotNull"})
 
 
-def _looks_like_bare_filter(v: Mapping[object, object]) -> bool:
-    """True if dict has a field-name key and an operator key but no group key."""
-    return (
-        any(k in v for k in _BARE_FILTER_FIELD_KEYS)
-        and any(k in v for k in _BARE_FILTER_OP_KEYS)
-        and not any(k in v for k in _GROUP_KEYS)
-    )
+class ApiTreeFilter(VcoModel):
+    """A leaf of a tree filter; a null test carries no ``value``."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
+
+    field: str
+    operator: TreeOperator
+    value: (
+        StrictStr
+        | StrictInt
+        | StrictFloat
+        | list[StrictStr | StrictInt | StrictFloat]
+        | MISSING  # ty: ignore[invalid-type-form]
+    ) = MISSING
+
+    @model_validator(mode="after")
+    def _check_value(self) -> Self:
+        if self.operator in NULL_TREE_OPERATORS:
+            if self.value is not MISSING:
+                raise ValueError(
+                    f"{self.operator} takes no value: the VCO refuses a leaf that "
+                    f"tests for null and also carries one, so leave the value out"
+                )
+        elif self.value is MISSING:
+            raise ValueError(
+                f"{self.operator} needs a value: a leaf without one is refused by "
+                f"the VCO, so give the value to compare or use isNull or isNotNull"
+            )
+        return self
 
 
-def _api_filters_discriminator(v: object) -> str | None:  # noqa: PLR0911 (existing: split it when it next changes)
+def tree_depth(node: ApiFilterTree) -> int:
+    """The levels of *node*: 1 for a leaf, one more per enclosing group."""
+    if isinstance(node, ApiTreeAnd):
+        children = node.and_
+    elif isinstance(node, ApiTreeOr):
+        children = node.or_
+    else:
+        return 1
+    return 1 + max(tree_depth(child) for child in children)
+
+
+def _check_tree_depth(node: ApiTreeAnd | ApiTreeOr) -> None:
+    if tree_depth(node) > TREE_MAX_DEPTH:
+        raise ValueError(
+            f"a tree filter nests at most {TREE_MAX_DEPTH} levels: the VCO refuses "
+            f"a deeper one, so split the conditions into fewer nested groups"
+        )
+
+
+class ApiTreeAnd(VcoModel):
+    """A tree filter group that holds when all of its children do."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
+
+    and_: Annotated[
+        list[ApiFilterTree], annotated_types.Len(min_length=1), Alias("and")
+    ]
+
+    @model_validator(mode="after")
+    def _check_depth(self) -> Self:
+        _check_tree_depth(self)
+        return self
+
+
+class ApiTreeOr(VcoModel):
+    """A tree filter group that holds when any one of its children does."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
+
+    or_: Annotated[list[ApiFilterTree], annotated_types.Len(min_length=1), Alias("or")]
+
+    @model_validator(mode="after")
+    def _check_depth(self) -> Self:
+        _check_tree_depth(self)
+        return self
+
+
+def _tree_discriminator(v: object) -> str | None:
     if is_dict(v):
-        if "and_" in v or "and" in v:
+        if "and" in v or "and_" in v:
             return "and"
-        if "or_" in v or "or" in v:
-            return "or"
-        if any(k in v for k in _BARE_FILTER_FIELD_KEYS):
-            return "filter"
-    if isinstance(v, ApiFilter):
-        return "filter"
-    if isinstance(v, ApiFiltersAnd):
+        return "or" if "or" in v or "or_" in v else "leaf"
+    if isinstance(v, ApiTreeAnd):
         return "and"
-    if isinstance(v, ApiFiltersOr):
+    if isinstance(v, ApiTreeOr):
         return "or"
-    return None
+    return "leaf" if isinstance(v, ApiTreeFilter) else None
 
 
-type ApiFilters = Annotated[
+type ApiFilterTree = Annotated[
     (
-        Annotated[ApiFilter, Tag("filter")]
-        | Annotated[ApiFiltersAnd, Tag("and")]
-        | Annotated[ApiFiltersOr, Tag("or")]
+        Annotated[ApiTreeFilter, Tag("leaf")]
+        | Annotated[ApiTreeAnd, Tag("and")]
+        | Annotated[ApiTreeOr, Tag("or")]
     ),
-    Discriminator(_api_filters_discriminator),
+    Discriminator(_tree_discriminator),
 ]
+"""A link insights filter: one leaf or an ``and``/``or`` group, nested to 20 levels."""
 
-
-def _wrap_bare_filter(v: object) -> object:
-    """Wrap a bare single filter into an ApiFiltersAnd group.
-
-    Some VCO endpoints reject bare single-filter payloads — they require an
-    and/or group even for a single condition.  Also normalises JSON-Schema
-    keywords that LLMs confuse with filter operator keys.
-    """
-    if isinstance(v, ApiFilter):
-        return ApiFiltersAnd(and_=[v])
-    if is_dict(v):
-        if "anyOf" in v or "oneOf" in v:
-            return {"or": v.get("anyOf") or v.get("oneOf")}
-        if "allOf" in v:
-            return {"and": v["allOf"]}
-        if _looks_like_bare_filter(v):
-            return {"and": [v]}
-    return v
-
-
-type ApiGroupFilters = Annotated[
-    ApiFiltersAnd | ApiFiltersOr,
-    BeforeValidator(_wrap_bare_filter),
-]
+ApiTreeAnd.model_rebuild()
+ApiTreeOr.model_rebuild()
+# Each group embeds the other's schema; a second pass carries the aliases set late.
+ApiTreeAnd.model_rebuild(force=True)
+ApiTreeOr.model_rebuild(force=True)
 
 
 # ---------------------------------------------------------------------------

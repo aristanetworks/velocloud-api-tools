@@ -1,24 +1,11 @@
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import polars as pl
 import pytest
-from pyvelo.analytics._link_insights import (
-    DEGRADATION_COLUMNS,
-    INTERVAL_AS_REQUESTED,
-    OTHERS_NAME,
-    ZERO_UUID,
-    InsightsContext,
-    degradation_summary_frame,
-    details_frame,
-    flap_summary_frame,
-    overview_frame,
-)
-from pyvelo.analytics.frame import MetricFrame
-from pyvelo.analytics.meta import FrameMeta, Source, Stage, Vantage
 from pyvelo.client.enums.monitoring import DegradationViewBy
 from pyvelo.client.schemas.monitoring import (
     GetLinkDegradationDetailsResult,
@@ -27,6 +14,27 @@ from pyvelo.client.schemas.monitoring import (
     GetLinkInsightsOverviewResult,
 )
 from pyvelo.core.identity import EdgeIdentity, LinkIdentity
+from pyvelo.frames._link_insights import (
+    COUNT_COLUMNS,
+    DEGRADATION_COLUMNS,
+    INTERVAL_AS_REQUESTED,
+    OTHERS_NAME,
+    VIEW_KEY,
+    ZERO_UUID,
+    InsightsContext,
+    SummaryRows,
+    degradation_summary_frame,
+    degradation_summary_rows,
+    details_frame,
+    flap_summary_frame,
+    flap_summary_rows,
+    overview_frame,
+)
+from pyvelo.frames.frame import Frame
+from pyvelo.frames.meta import FrameMeta, Source, Stage, Vantage
+from pyvelo.resolvers.base import ResolverRegistry
+from pyvelo.resolvers.edge import EdgeResolver
+from pyvelo.resolvers.link import LinkResolver
 
 from ._replay import recording
 
@@ -37,21 +45,40 @@ LINK, EDGE, ISP = DegradationViewBy.LINK, DegradationViewBy.EDGE, DegradationVie
 SPLIT_LINK = "00000003-0001-4000-8000-000000000001"
 
 
-class DictIds:
+class RegistryRows:
     def __init__(
         self, edges: dict[str, EdgeIdentity], links: dict[str, LinkIdentity]
     ) -> None:
         self.edges: dict[str, EdgeIdentity] = edges
         self.links: dict[str, LinkIdentity] = links
 
-    def edge(self, logical_id: str) -> EdgeIdentity | None:
-        return self.edges.get(logical_id)
 
-    def link(self, internal_id: str) -> LinkIdentity | None:
-        return self.links.get(internal_id)
+class _FilledEdges(EdgeResolver):
+    def fill(self, edges: Iterable[EdgeIdentity]) -> None:
+        for edge in edges:
+            self._register(edge.name, edge, id=edge.id, logical_id=edge.logical_id)
+        self._loaded: bool = True
 
 
-def _recorded_ids() -> DictIds:
+class _FilledLinks(LinkResolver):
+    def fill(self, links: Iterable[LinkIdentity]) -> None:
+        for link in links:
+            self._register(link.name, link, id=link.id, internal_id=link.internal_id)
+        self._loaded: bool = True
+
+
+def _registry(ids: RegistryRows) -> ResolverRegistry:
+    client = cast("Any", None)
+    edges, links = _FilledEdges(client), _FilledLinks(client)
+    edges.fill(ids.edges.values())
+    links.fill(ids.links.values())
+    registry = ResolverRegistry()
+    registry.register(edges)
+    registry.register(links)
+    return registry
+
+
+def _recorded_ids() -> RegistryRows:
     edges: dict[str, EdgeIdentity] = {}
     links: dict[str, LinkIdentity] = {}
     for item in recording("edges")["data"]:
@@ -66,18 +93,18 @@ def _recorded_ids() -> DictIds:
                 uuid.UUID(link["internalId"]),
                 item["id"],
             )
-    return DictIds(edges, links)
+    return RegistryRows(edges, links)
 
 
 def _ctx(
-    ids: DictIds | None = None, *, enterprise_id: int | None = 1
+    ids: RegistryRows | None = None, *, enterprise_id: int | None = 1
 ) -> InsightsContext:
     return InsightsContext(
         enterprise_id=enterprise_id,
         interval_start=T0,
         interval_end=T1,
         source=SOURCE,
-        ids=ids,
+        ids=None if ids is None else _registry(ids),
     )
 
 
@@ -93,19 +120,65 @@ def _view(name: str) -> DegradationViewBy:
     return DegradationViewBy(name.split("_")[1])
 
 
-def _deg_frame(name: str, stages: Sequence[Stage] = ("before",)) -> MetricFrame:
+def _deg_frame(name: str, stages: Sequence[Stage] = ("before",)) -> Frame:
     view = _view(name)
     ids = None if view is ISP else _recorded_ids()
     return degradation_summary_frame(_deg(name), view, stages, _ctx(ids))
 
 
-def _flap_frame(name: str) -> MetricFrame:
+def _flap_frame(name: str) -> Frame:
     view = _view(name)
     ids = None if view is ISP else _recorded_ids()
     return flap_summary_frame(_flap(name), view, _ctx(ids))
 
 
-def _meta(frame: MetricFrame) -> FrameMeta:
+type _Summary = tuple[
+    Callable[[InsightsContext], SummaryRows], Callable[[InsightsContext], Frame]
+]
+_DEG_EDGE: _Summary = (
+    lambda ctx: degradation_summary_rows(
+        _deg("deg_edge_limit1"), EDGE, ["before"], ctx
+    ),
+    lambda ctx: degradation_summary_frame(
+        _deg("deg_edge_limit1"), EDGE, ["before"], ctx
+    ),
+)
+_FLAP_LINK: _Summary = (
+    lambda ctx: flap_summary_rows(_flap("flap_link_limit1"), LINK, ctx),
+    lambda ctx: flap_summary_frame(_flap("flap_link_limit1"), LINK, ctx),
+)
+
+
+@pytest.mark.parametrize(
+    "summary", [_DEG_EDGE, _FLAP_LINK], ids=["degradation", "flaps"]
+)
+def test_summary_rows_match_the_summary_frame(summary: _Summary) -> None:
+    rows_of, frame_of = summary
+    ctx = _ctx(_recorded_ids())
+    rows, frame = rows_of(ctx), frame_of(ctx)
+    assert [c.name for c in rows.columns] == frame.columns
+    assert [{n: r.get(n) for n in frame.columns} for r in rows.rows] == frame.rows
+    assert rows.others == _meta(frame).others
+    assert rows.others is not None
+    assert list(rows.grain) == _meta(frame).grain
+    assert [INTERVAL_AS_REQUESTED, *rows.warnings] == _meta(frame).warnings
+
+
+def test_view_keys_and_count_columns() -> None:
+    assert VIEW_KEY == {
+        LINK: "link_internal_id",
+        EDGE: "edge_logical_id",
+        ISP: "isp",
+    }
+    assert {
+        "num_links", "num_edges", "num_degraded_links", "num_degraded_edges",
+        "num_flapping_links", "num_flapping_edges", "total_links", "total_edges",
+        "total_isps", "flapping_links", "flapping_edges", "flapping_isps",
+        "degraded_links", "degraded_edges", "degraded_isps",
+    } == COUNT_COLUMNS  # fmt: skip
+
+
+def _meta(frame: Frame) -> FrameMeta:
     assert frame.meta is not None
     return frame.meta
 
@@ -188,7 +261,7 @@ def test_degradation_link_view_resolves_ids() -> None:
 
 def test_unresolved_ids_keep_the_row() -> None:
     frame = degradation_summary_frame(
-        _deg("deg_link"), LINK, ["before"], _ctx(DictIds({}, {}))
+        _deg("deg_link"), LINK, ["before"], _ctx(RegistryRows({}, {}))
     )
     df = frame.to_polars()
     assert df.height == 8
@@ -209,7 +282,9 @@ def test_unresolved_rows_with_equal_labels_stay_unique() -> None:
     item = recording("deg_link")["data"][0]
     other = {**item, "linkLogicalId": str(uuid.UUID(int=7))}
     result = GetLinkDegradationSummaryResult.model_validate({"data": [item, other]})
-    frame = degradation_summary_frame(result, LINK, ["before"], _ctx(DictIds({}, {})))
+    frame = degradation_summary_frame(
+        result, LINK, ["before"], _ctx(RegistryRows({}, {}))
+    )
     meta = _meta(frame)
     df = frame.to_polars()
     assert df.height == 2
@@ -314,7 +389,7 @@ def test_flap_views() -> None:
     assert {"num_edges", "num_flapping_edges"} <= set(isp.columns)
 
 
-def _all_frames() -> list[MetricFrame]:
+def _all_frames() -> list[Frame]:
     overview = GetLinkInsightsOverviewResult.model_validate(recording("overview"))
     return [
         overview_frame(overview, _ctx(None)),
@@ -338,7 +413,7 @@ def test_every_column_has_meta_and_arrow_round_trips() -> None:
         assert [c.name for c in meta.columns] == frame.columns
         assert meta.interval_start == T0
         assert INTERVAL_AS_REQUESTED in meta.warnings
-        back = MetricFrame.from_arrow(frame.to_arrow())
+        back = Frame.from_arrow(frame.to_arrow())
         assert back.to_polars().equals(frame.to_polars())
         assert back.meta == frame.meta
 
@@ -351,7 +426,7 @@ def test_every_frame_has_a_unique_grain_and_round_trips_through_parquet(
         assert not frame.to_polars().select(meta.grain).is_duplicated().any()
         path = tmp_path / f"{index}.parquet"
         frame.write_parquet(path)
-        back = MetricFrame.read_parquet(path)
+        back = Frame.read_parquet(path)
         assert back.to_polars().equals(frame.to_polars())
         assert back.meta == frame.meta
 
@@ -396,7 +471,7 @@ def _details(name: str = "det_full") -> GetLinkDegradationDetailsResult:
     return GetLinkDegradationDetailsResult.model_validate(recording(name))
 
 
-def _details_frame(name: str = "det_full", ids: DictIds | None = None) -> MetricFrame:
+def _details_frame(name: str = "det_full", ids: RegistryRows | None = None) -> Frame:
     items = _details(name).data
     assert isinstance(items, list)
     return details_frame(items, _ctx(_recorded_ids() if ids is None else ids))
@@ -483,7 +558,7 @@ def test_details_empty() -> None:
 
 
 def test_details_unresolved_ids_keep_the_row() -> None:
-    frame = _details_frame(ids=DictIds({}, {}))
+    frame = _details_frame(ids=RegistryRows({}, {}))
     df = frame.to_polars()
     assert df.height == 15
     assert df["edge_id"].null_count() == 15
@@ -504,7 +579,7 @@ def test_details_others_row_never_reaches_the_resolver() -> None:
     other = {**raw[0], "linkLogicalId": ZERO_UUID, "edgeLogicalId": ZERO_UUID}
     result = GetLinkDegradationDetailsResult.model_validate({"data": [other]})
     assert isinstance(result.data, list)
-    frame = details_frame(result.data, _ctx(DictIds({}, {})))
+    frame = details_frame(result.data, _ctx(RegistryRows({}, {})))
     assert not any("not found" in w for w in _meta(frame).warnings)
 
 
@@ -548,7 +623,7 @@ def test_edge_warning_says_left_null_when_any_row_of_the_edge_stays_null() -> No
 
 def test_a_link_without_a_logical_id_gives_a_null_cell() -> None:
     recorded = _recorded_ids()
-    ids = DictIds(
+    ids = RegistryRows(
         recorded.edges,
         {
             key: LinkIdentity(link.name, link.id, "", link.internal_id, link.edge_id)

@@ -58,10 +58,11 @@ from .enterprise_proxy import (
     GetEnterpriseProxyWith,
 )
 from .event import (
+    AlertState,
+    AlertType,
     EventCategory,
     EventSeverity,
     EventType,
-    SortingDirection,
 )
 from .firewall import GetFirewallLogsWith
 from .gateway import GatewayServiceState, GetMigrationGatewaysWith
@@ -125,6 +126,8 @@ from .monitoring import (
     GetAggregateEdgeNvsTunnelStatusWith,
     GetAggregateEnterpriseEventsWith,
     GetReplicationStatusWith,
+    LinkInsightsWanLinkMode,
+    LinkInsightsWanLinkType,
     NvsProviderType,
     NvsTunnelTag,
     TunnelState,
@@ -142,6 +145,8 @@ from .user import UserType
 __all__ = [
     "ActivationState",
     "AggregateEdgeLinkMetric",
+    "AlertState",
+    "AlertType",
     "AppLinkMetric",
     "AppMetric",
     "BasicMetricViewBy",
@@ -231,6 +236,8 @@ __all__ = [
     "HaType",
     "HealthStatsMetric",
     "LinkBackupState",
+    "LinkInsightsWanLinkMode",
+    "LinkInsightsWanLinkType",
     "LinkMetric",
     "LinkMode",
     "LinkQualityMetric",
@@ -257,7 +264,6 @@ __all__ = [
     "SecurityObjectType",
     "SegmentMetric",
     "SortDirection",
-    "SortingDirection",
     "StatusMetric",
     "TrafficType",
     "TunnelState",

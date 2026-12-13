@@ -17,6 +17,7 @@ from pydantic import MISSING
 from pyvelo.client.enums.edge import EdgeState, GetEdgesWith, SdwanPeerType
 from pyvelo.client.enums.metrics import SdwanPeerPathMetric
 from pyvelo.client.schemas.edge import GetEdgeSdwanPeers
+from pyvelo.client.schemas.edge_filter_spec import EVERY_EDGE_STATE
 from pyvelo.client.schemas.enterprise import (
     GetEnterpriseEdges,
     GetEnterpriseNetworkSegments,
@@ -182,7 +183,8 @@ async def discover(client: VcoClient, enterprise_id: int) -> VcoTestContext:
         GetEnterpriseEdges(
             enterprise_id=enterprise_id,
             with_=[GetEdgesWith.SITE, GetEdgesWith.LINKS],
-        )
+        ),
+        filters=EVERY_EDGE_STATE,
     )
 
     edges: list[EdgeInfo] = []

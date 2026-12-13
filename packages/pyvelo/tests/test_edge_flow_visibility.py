@@ -4,12 +4,8 @@ import datetime as dt
 from typing import cast
 
 import httpx2
-import pytest
-from pydantic import MISSING, ValidationError
-from pyvelo.client.enums.metrics import FilterFieldOperator, FlowVisibilityFilterField
+from pydantic import MISSING
 from pyvelo.client.schemas.metrics import (
-    FlowVisibilityFilter,
-    FlowVisibilityFilters,
     GetEdgeFlowVisibilityMetrics,
 )
 from pyvelo.core import ApiInterval
@@ -57,52 +53,8 @@ SUMMARY_ROW: JsonObject = {
 def request_with(
     *,
     limit: int | MISSING = MISSING,
-    filters: FlowVisibilityFilters | MISSING = MISSING,
 ) -> GetEdgeFlowVisibilityMetrics:
-    return GetEdgeFlowVisibilityMetrics(
-        edge_id=7, interval=INTERVAL, limit=limit, filters=filters
-    )
-
-
-class TestFilters:
-    def test_serializes_api_filter_shape(self) -> None:
-        request = request_with(
-            filters=FlowVisibilityFilters(
-                conditions=[
-                    FlowVisibilityFilter(
-                        field=FlowVisibilityFilterField.DEST_FQDN,
-                        operator=FilterFieldOperator.IS,
-                        value="host1.example.com",
-                    )
-                ]
-            )
-        )
-
-        dumped = request.model_dump(by_alias=True)
-
-        assert dumped["filters"] == {
-            "and": [
-                {"field": "destFqdn", "operator": "is", "value": "host1.example.com"}
-            ]
-        }
-
-    def test_accepts_op_as_input_alias(self) -> None:
-        condition = FlowVisibilityFilter.model_validate(
-            {"field": "transport", "op": "is", "value": 6}
-        )
-        assert condition.operator == FilterFieldOperator.IS
-
-    def test_accepts_substring_operator_on_fqdn(self) -> None:
-        condition = FlowVisibilityFilter.model_validate(
-            {"field": "destFqdn", "operator": "contains", "value": "example.com"}
-        )
-        assert condition.model_dump(by_alias=True)["operator"] == "contains"
-
-    def test_rejects_unknown_field(self) -> None:
-        with pytest.raises(ValidationError):
-            _ = FlowVisibilityFilter.model_validate(
-                {"field": "notAField", "operator": "is", "value": "x"}
-            )
+    return GetEdgeFlowVisibilityMetrics(edge_id=7, interval=INTERVAL, limit=limit)
 
 
 class TestOperation:

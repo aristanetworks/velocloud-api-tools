@@ -4,9 +4,13 @@ from datetime import UTC, datetime, timedelta, timezone
 import polars as pl
 import pytest
 from pydantic import BaseModel, ValidationError
-from pyvelo.analytics import (
+from pyvelo.client.enums.metrics import BasicMetricViewBy
+from pyvelo.core import ApiInterval
+from pyvelo.core.filters import S
+from pyvelo.frames import (
     FRAME_FORMAT,
     ColumnMeta,
+    Display,
     Facets,
     FrameMeta,
     Source,
@@ -14,9 +18,7 @@ from pyvelo.analytics import (
     id_columns,
     source_params,
 )
-from pyvelo.analytics.meta import IRREGULAR, PRUNED
-from pyvelo.client.enums.metrics import BasicMetricViewBy
-from pyvelo.core import ApiInterval
+from pyvelo.frames.meta import IRREGULAR, PRUNED, AppliedFilter
 
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
 T1 = datetime(2026, 1, 2, tzinfo=UTC)
@@ -115,10 +117,10 @@ def test_totals_and_events_kind_rules() -> None:
         as_of=None,
         interval_start=T0,
         interval_end=T1,
-        grain=["event_id"],
-        columns=[_col("event_id", "id"), _col("ts", "time")],
+        grain=["event_logical_id"],
+        columns=[_col("event_logical_id", "label"), _col("ts", "time")],
     )
-    assert events.grain == ["event_id"]
+    assert events.grain == ["event_logical_id"]
     with pytest.raises(ValidationError):
         _meta(
             kind="events",
@@ -284,7 +286,9 @@ def test_column_meta_is_hashable_and_its_facets_frozen() -> None:
     assert c.facets.direction == "rx"
 
 
-@pytest.mark.parametrize("model", [FrameMeta, ColumnMeta, Vantage, Source, Facets])
+@pytest.mark.parametrize(
+    "model", [FrameMeta, ColumnMeta, Display, Vantage, Source, Facets, AppliedFilter]
+)
 def test_every_field_is_described(model: type[BaseModel]) -> None:
     undescribed = [n for n, f in model.model_fields.items() if not f.description]
     assert undescribed == []
@@ -306,6 +310,7 @@ LABELS = [
     id_columns.ENTERPRISE_NAME,
     id_columns.EDGE_NAME,
     id_columns.EDGE_LOGICAL_ID,
+    id_columns.EVENT_LOGICAL_ID,
     id_columns.LINK_NAME,
     id_columns.LINK_LOGICAL_ID,
     id_columns.INTERFACE,
@@ -347,6 +352,28 @@ def test_entity_keys_name_declared_identity_columns() -> None:
         "peer_type",
         "peer_id",
     )
-    assert id_columns.ENTITY_KEYS["event"] == ("event_id",)
+    assert id_columns.ENTITY_KEYS["event"] == ("event_logical_id",)
     for keys in id_columns.ENTITY_KEYS.values():
         assert set(keys) <= names
+
+
+def test_applied_filter_records_sort_placement() -> None:
+    applied = AppliedFilter(
+        sent=[], sort_sent=[S.isp.desc()], sort_local=[S.current_state.asc()]
+    )
+
+    dumped = applied.model_dump(mode="json")
+
+    assert dumped["sort_sent"] == [{"field": "isp", "dir": "desc"}]
+    assert dumped["sort_local"] == [{"field": "current_state", "dir": "asc"}]
+    assert AppliedFilter.model_validate_json(applied.model_dump_json()) == applied
+
+
+def test_column_display_round_trips_through_json() -> None:
+    column = ColumnMeta(name="edge_id", role="id", display=Display(name="Edge ID"))
+    assert ColumnMeta.model_validate_json(column.model_dump_json()) == column
+
+
+def test_column_json_without_display_parses() -> None:
+    column = ColumnMeta.model_validate_json('{"name": "edge_id", "role": "id"}')
+    assert column.display is None

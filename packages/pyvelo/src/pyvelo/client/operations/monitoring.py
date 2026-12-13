@@ -11,6 +11,9 @@ from typing import TYPE_CHECKING, Any, Protocol
 from pydantic import MISSING, RootModel, ValidationError
 
 from pyvelo.client.exceptions import VcoOperationError
+from pyvelo.client.filters.report import Reported, report_or_none
+from pyvelo.client.filters.spec import FilterError, listed
+from pyvelo.client.filters.translate import split
 from pyvelo.client.operations._tagging import EVENTS, PM_HEALTH, PM_QOE, domain_tag
 from pyvelo.client.schemas.link_quality import (
     GetLinkQualityEvents,
@@ -66,12 +69,25 @@ from pyvelo.client.schemas.monitoring import (
     GetVpnSiteStatusResultItem,
     GetWssLocationCreationStatus,
 )
+from pyvelo.core.filters import iter_conditions
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from pyvelo.client._client_protocol import VcoClientBaseProtocol
+    from pyvelo.client.filters.report import FilterReport
     from pyvelo.client.paged import Paged
+    from pyvelo.client.schemas.monitoring import LinkInsightsRequest
+    from pyvelo.core.base import IdentityLookup
+    from pyvelo.core.filters import Filter, Sort
+
+
+def _filtered[R: LinkInsightsRequest](
+    request: R, filters: Filter | None, ids: IdentityLookup | None
+) -> tuple[R, FilterReport | None]:
+    """*request* with the VCO's part of *filters* (all of it), and where it went."""
+    parts = split(filters, type(request).filterable, ids)
+    return parts.request(request), report_or_none(parts.report)
 
 
 class MonitoringMixin(Protocol):
@@ -552,73 +568,92 @@ class MonitoringMixin(Protocol):
 
     @domain_tag(PM_QOE)
     async def get_link_insights_overview(
-        self: VcoClientBaseProtocol, request: GetLinkInsightsOverview
-    ) -> GetLinkInsightsOverviewResult:
+        self: VcoClientBaseProtocol,
+        request: GetLinkInsightsOverview,
+        *,
+        filters: Filter | None = None,
+        ids: IdentityLookup | None = None,
+    ) -> Reported[GetLinkInsightsOverviewResult]:
         """Retrieve an enterprise-wide link insights overview.
 
         Returns total link, edge, and ISP counts along with link-flapping affected
         counts and before/after SD-WAN degradation totals for the requested
-        interval.
-
-        Returns:
-            Overview with affected counts and degradation totals
+        interval. *filters* must be one the VCO applies whole, and the
+        ``filter_report`` beside the result records it; *ids* resolves
+        ``edge_id`` and ``link_id``.
         """
-        return await self.portal(
+        filtered, report = _filtered(request, filters, ids)
+        result = await self.portal(
             "monitoring/getLinkInsightsOverviewInfo",
-            request,
+            filtered,
             GetLinkInsightsOverviewResult,
         )
+        return Reported(result, report)
 
     @domain_tag(PM_QOE)
     async def get_link_flap_summary(
-        self: VcoClientBaseProtocol, request: GetLinkFlapSummary
-    ) -> GetLinkFlapSummaryResult:
+        self: VcoClientBaseProtocol,
+        request: GetLinkFlapSummary,
+        *,
+        filters: Filter | None = None,
+        ids: IdentityLookup | None = None,
+    ) -> Reported[GetLinkFlapSummaryResult]:
         """Retrieve top links, edges, or ISPs ranked by emitted LINK_FLAPPING episodes.
 
-        Returns a ranked list of entities with their emitted flap episode counts.
-        The ranking dimension is controlled by the ``view_by`` parameter
-        (link, edge, or isp).
-
-        Returns:
-            Top N flap summary items with an optional Others Avg row
+        Returns the top N entities with their emitted flap episode counts and an
+        optional Others Avg row; ``view_by`` picks link, edge or isp. The VCO ranks
+        before pyvelo sees the rows, so *filters* must be one the VCO applies whole,
+        and the ``filter_report`` beside the result records it; *ids* resolves
+        ``edge_id`` and ``link_id``.
         """
-        return await self.portal(
-            "monitoring/getLinkFlapSummary",
-            request,
-            GetLinkFlapSummaryResult,
+        filtered, report = _filtered(request, filters, ids)
+        result = await self.portal(
+            "monitoring/getLinkFlapSummary", filtered, GetLinkFlapSummaryResult
         )
+        return Reported(result, report)
 
     @domain_tag(PM_QOE)
     async def get_link_degradation_summary(
-        self: VcoClientBaseProtocol, request: GetLinkDegradationSummary
-    ) -> GetLinkDegradationSummaryResult:
+        self: VcoClientBaseProtocol,
+        request: GetLinkDegradationSummary,
+        *,
+        filters: Filter | None = None,
+        ids: IdentityLookup | None = None,
+    ) -> Reported[GetLinkDegradationSummaryResult]:
         """Retrieve top links, edges, or ISPs ranked by degradation minutes.
 
-        Returns a ranked list of entities with their before/after SD-WAN
-        degradation minutes.  The ranking dimension is controlled by the
-        ``view_by`` parameter (link, edge, or isp).  The response has a
-        hardcoded sort order (total degradation descending).
-
-        Returns:
-            Top N degradation summary items
+        Returns the top N entities with their before/after SD-WAN degradation
+        minutes, total degradation descending; ``view_by`` picks link, edge or isp.
+        The VCO ranks before pyvelo sees the rows, so *filters* must be one the VCO
+        applies whole, and the ``filter_report`` beside the result records it; *ids*
+        resolves ``edge_id`` and ``link_id``.
         """
-        return await self.portal(
+        filtered, report = _filtered(request, filters, ids)
+        result = await self.portal(
             "monitoring/getLinkDegradationSummary",
-            request,
+            filtered,
             GetLinkDegradationSummaryResult,
         )
+        return Reported(result, report)
 
     @domain_tag(PM_QOE)
     def get_link_degradation_details(
-        self: VcoClientBaseProtocol, request: GetLinkDegradationDetails
+        self: VcoClientBaseProtocol,
+        request: GetLinkDegradationDetails,
+        *,
+        filters: Filter | None = None,
+        ids: IdentityLookup | None = None,
+        sort: Sort | None = None,
     ) -> Paged[DegradationDetailItem]:
         """Retrieve per-link degradation details with uptime, QoE, and flap counts.
 
-        Returns per-link detail including uptime percentage, current state,
-        before/after SD-WAN degradation, QoE metrics (loss, jitter, latency),
-        and emitted flap count. Supports filtering, sorting and forward paging
-        from ``next_page_link``; a ``count`` request goes through
-        ``count_link_degradation_details``.
+        Returns per-link uptime, current state, before/after SD-WAN degradation, QoE
+        (loss, jitter, latency) and emitted flap count, paging forward from
+        ``next_page_link``; a ``count`` request goes through
+        ``count_link_degradation_details``. The VCO applies what it can of *filters*
+        and *sort*; pyvelo applies the rest within the scan budget and records the
+        split as the read's ``filter_report``. *ids* resolves ``edge_id`` and
+        ``link_id``.
         """
         if request.count is not MISSING:
             raise ValueError(
@@ -628,18 +663,41 @@ class MonitoringMixin(Protocol):
             raise ValueError(
                 "prev_page_link is not read by a paged read, which pages forward"
             )
-        return self.paged(
-            "monitoring/getLinkDegradationDetails", request, DegradationDetailItem
+        plan = split(filters, type(request).filterable, ids, sort=sort)
+        return plan.apply(
+            self.paged(
+                "monitoring/getLinkDegradationDetails",
+                plan.request(request),
+                DegradationDetailItem,
+            )
         )
 
     @domain_tag(PM_QOE)
     async def count_link_degradation_details(
-        self: VcoClientBaseProtocol, request: GetLinkDegradationDetails
+        self: VcoClientBaseProtocol,
+        request: GetLinkDegradationDetails,
+        *,
+        filters: Filter | None = None,
+        ids: IdentityLookup | None = None,
     ) -> int:
-        """The number of links ``get_link_degradation_details`` would read."""
+        """The links ``get_link_degradation_details`` reads, given the same filters."""
+        filtered, report = _filtered(request, filters, ids)
+        if report is not None and report.local:
+            raise FilterError(
+                f"a count is the VCO's own total, which pyvelo cannot narrow: "
+                f"conditions on {
+                    listed(
+                        dict.fromkeys(
+                            c.field for n in report.local for c in iter_conditions(n)
+                        )
+                    )
+                } "
+                f"would be ignored and the count would be too high. Filter on fields "
+                f"the VCO filters, or read the links and count them"
+            )
         result = await self.portal(
             "monitoring/getLinkDegradationDetails",
-            request.model_copy(update={"count": True}),
+            filtered.model_copy(update={"count": True}),
             GetLinkDegradationDetailsResult,
         )
         if result.total_count is MISSING or result.total_count is None:

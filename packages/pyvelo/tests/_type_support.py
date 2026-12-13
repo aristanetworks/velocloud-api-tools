@@ -5,23 +5,70 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Protocol, cast
 
+import httpx2
 from pydantic import MISSING, BaseModel
+from pyvelo.client.operations.enterprise import EnterpriseMixin
+from pyvelo.client.operations.event import EventMixin
 from pyvelo.client.paged import Paged
-from pyvelo.client.schemas.enterprise import EnterpriseEdgeLink, GetEnterpriseEdgesItem
 from pyvelo.core import PaginatedResult, PaginationMetadata
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
 
-    import httpx2
     from pyvelo.client import VcoClient
     from pyvelo.client.protocol import VcoClientProtocol
+    from pyvelo.client.schemas.enterprise import (
+        EnterpriseEdgeLink,
+        GetEnterpriseEdges,
+        GetEnterpriseEdgesItem,
+    )
+    from pyvelo.client.schemas.event import (
+        GetEnterpriseEvents,
+        GetEnterpriseEventsItem,
+    )
     from pyvelo.core import PaginatedVcoModel
+    from pyvelo.core.filters import Filter, Sort
     from pyvelo.resolvers.segment import SegmentResolver
 
 type JsonScalar = None | bool | int | float | str
 type JsonValue = JsonScalar | list[JsonValue] | dict[str, JsonValue]
 type JsonObject = dict[str, JsonValue]
+
+
+class GetEnterpriseEventsRead(Protocol):
+    def __call__(
+        self,
+        client: object,
+        request: GetEnterpriseEvents,
+        /,
+        *,
+        filters: Filter | None = None,
+        sort: Sort | None = None,
+    ) -> Paged[GetEnterpriseEventsItem]: ...
+
+
+class GetEnterpriseEdgesRead(Protocol):
+    def __call__(
+        self,
+        client: object,
+        request: GetEnterpriseEdges,
+        /,
+        *,
+        filters: Filter | None = None,
+        sort: Sort | None = None,
+    ) -> Paged[GetEnterpriseEdgesItem]: ...
+
+
+class GetEnterpriseEdgeLinksRead(Protocol):
+    def __call__(
+        self,
+        client: object,
+        request: GetEnterpriseEdges,
+        /,
+        *,
+        filters: Filter | None = None,
+        sort: Sort | None = None,
+    ) -> Paged[EnterpriseEdgeLink]: ...
 
 
 class JsonRpcResponseFactory(Protocol):
@@ -54,6 +101,39 @@ class SegmentResolverFactory(Protocol):
 def parse_json_object(content: bytes | str) -> JsonObject:
     """Decode a JSON object at the stdlib parser's untyped boundary."""
     return cast("JsonObject", json.loads(content))
+
+
+def json_object(value: JsonValue) -> JsonObject:
+    assert isinstance(value, dict)
+    return value
+
+
+def json_list(value: JsonValue) -> list[JsonValue]:
+    assert isinstance(value, list)
+    return value
+
+
+def paged_rows_handler(
+    sent: list[JsonObject],
+    rows: Sequence[JsonObject],
+    *,
+    more: bool = False,
+    max_calls: int = 5,
+) -> Callable[[httpx2.Request], httpx2.Response]:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        body = parse_json_object(request.content)
+        assert len(sent) < max_calls
+        sent.append(json_object(body["params"]))
+        meta: JsonObject = {"more": more}
+        if more:
+            meta["nextPageLink"] = "next"
+        data: list[JsonValue] = [*rows]
+        result: JsonObject = {"data": data, "metaData": meta}
+        return httpx2.Response(
+            200, json={"jsonrpc": "2.0", "id": body["id"], "result": result}
+        )
+
+    return handler
 
 
 class MockPaginatedClient[RequestT: BaseModel, ItemT: BaseModel]:
@@ -98,18 +178,49 @@ class MockPaginatedClient[RequestT: BaseModel, ItemT: BaseModel]:
             cast("PaginatedVcoModel", request),
         )
 
-    def get_enterprise_events(self, request: RequestT) -> Paged[ItemT]:
-        return self._paged("event/getEnterpriseEventsList", request)
-
-    def get_enterprise_edges(self, request: RequestT) -> Paged[ItemT]:
-        return self._paged("enterprise/getEnterpriseEdges", request)
-
-    def get_enterprise_edge_links(self, request: RequestT) -> Paged[EnterpriseEdgeLink]:
-        edges = cast(
-            "Paged[GetEnterpriseEdgesItem]",
-            self._paged("enterprise/getEnterpriseEdges", request),
+    def get_enterprise_events(
+        self,
+        request: GetEnterpriseEvents,
+        *,
+        filters: Filter | None = None,
+        sort: Sort | None = None,
+    ) -> Paged[GetEnterpriseEventsItem]:
+        read = cast(
+            "GetEnterpriseEventsRead",
+            vars(EventMixin)["get_enterprise_events"],
         )
-        return edges.flat_map(EnterpriseEdgeLink.of_edge)
+        return read(self, request, filters=filters, sort=sort)
+
+    def paged(
+        self, method: str, request: PaginatedVcoModel, _item_type: type[ItemT]
+    ) -> Paged[ItemT]:
+        return self._paged(method, cast("RequestT", request))
+
+    def get_enterprise_edges(
+        self,
+        request: GetEnterpriseEdges,
+        *,
+        filters: Filter | None = None,
+        sort: Sort | None = None,
+    ) -> Paged[GetEnterpriseEdgesItem]:
+        read = cast(
+            "GetEnterpriseEdgesRead",
+            vars(EnterpriseMixin)["get_enterprise_edges"],
+        )
+        return read(self, request, filters=filters, sort=sort)
+
+    def get_enterprise_edge_links(
+        self,
+        request: GetEnterpriseEdges,
+        *,
+        filters: Filter | None = None,
+        sort: Sort | None = None,
+    ) -> Paged[EnterpriseEdgeLink]:
+        read = cast(
+            "GetEnterpriseEdgeLinksRead",
+            vars(EnterpriseMixin)["get_enterprise_edge_links"],
+        )
+        return read(self, request, filters=filters, sort=sort)
 
     def get_link_degradation_details(self, request: RequestT) -> Paged[ItemT]:
         return self._paged("monitoring/getLinkDegradationDetails", request)

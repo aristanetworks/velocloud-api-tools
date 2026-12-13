@@ -52,6 +52,7 @@ if TYPE_CHECKING:
     from pyvelo.client.schemas.edge import GetEdgeConfigurationStack
     from pyvelo.config.state import ConfigState
     from pyvelo.core import ConfigContext, RowsModifiedConfirmation
+    from pyvelo.core.filters import Filter, Sort
     from pyvelo.engine.configuration import Unit
 
 _HOST = "vco.example.invalid"
@@ -306,9 +307,14 @@ class MockVcoClient(VcoClient):
 
     @override
     def get_enterprise_edges(
-        self, request: GetEnterpriseEdges
+        self,
+        request: GetEnterpriseEdges,
+        *,
+        filters: Filter | None = None,
+        sort: Sort | None = None,
     ) -> Paged[GetEnterpriseEdgesItem]:
-        self.calls.append(("get_enterprise_edges", request))
+        """Every edge, unfiltered and unsorted; *filters* and *sort* are recorded."""
+        self.calls.append(("get_enterprise_edges", (request, filters, sort)))
         return Paged.from_pages([self._edges])
 
     @override
