@@ -125,7 +125,7 @@ from pyvelo.frames._link_insights_series import (
     BUCKET_ROW_LIMIT,
     MAX_LIMIT,
     SERIES_IN_FLIGHT,
-    chosen_keys,
+    chosen_items,
     series_frame,
 )
 from pyvelo.frames._names import (
@@ -1448,11 +1448,12 @@ class FrameReader:
         bucket: timedelta,
         limit: int,
         filters: Filter | None,
-        zero_columns: list[str],
+        zero_columns: frozenset[str],
     ) -> Frame:
         whole = LinkInsightsInterval(start=grid.start, end=grid.end)
         ranking, ctx = await read(whole, limit, filters)
-        keys, _ = chosen_keys(ranking, view_by)
+        chosen = chosen_items(ranking, view_by)
+        keys = chosen.keys
         found: list[tuple[Bucket, SummaryRows]] = []
         if keys:
             values: list[Scalar] = [*keys]
@@ -1476,6 +1477,7 @@ class FrameReader:
             ranking,
             found,
             view_by,
+            chosen=chosen,
             zero_columns=zero_columns,
             grid=grid,
             bucket=bucket,
@@ -1531,7 +1533,9 @@ class FrameReader:
                 source=source,
             )
 
-        zero = [c.name for stage in _stages(with_) for c in DEGRADATION_COLUMNS[stage]]
+        zero = frozenset(
+            c.name for stage in _stages(with_) for c in DEGRADATION_COLUMNS[stage]
+        )
         return await self._series(
             grid,
             view_by,
@@ -1591,7 +1595,7 @@ class FrameReader:
             bucket=bucket,
             limit=limit,
             filters=filters,
-            zero_columns=["total_flaps"],
+            zero_columns=frozenset({"total_flaps"}),
         )
 
     async def collect_link_degradation_details(

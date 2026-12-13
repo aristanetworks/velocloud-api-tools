@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
 from pyvelo.client.enums.monitoring import DegradationViewBy
@@ -23,6 +24,7 @@ SERIES_IN_FLIGHT: Final = 2
 BUCKET_ROW_LIMIT: Final = 100
 MAX_LIMIT: Final = BUCKET_ROW_LIMIT - 1
 FOLDED: Final = "a bucket's Others row may hold chosen items; their rows there are null"
+NARROWED: Final = "each bucket read only the chosen items, by {key} in {count} values"
 ZERO_FILLED: Final = "a zero means the VCO recorded none; it sends no row for that"
 
 BUCKET_START: Final = Col(
@@ -48,9 +50,11 @@ __all__ = [
     "BUCKET_START",
     "FOLDED",
     "MAX_LIMIT",
+    "NARROWED",
     "SERIES_IN_FLIGHT",
     "ZERO_FILLED",
-    "chosen_keys",
+    "ChosenItems",
+    "chosen_items",
     "series_frame",
 ]
 
@@ -60,12 +64,22 @@ def _labels(row: Mapping[str, object], view: DegradationViewBy) -> str:
     return "/".join(names) or "(unnamed)"
 
 
-def chosen_keys(
-    ranking: SummaryRows, view: DegradationViewBy
-) -> tuple[list[str], list[str]]:
-    """The ranking's distinct filter keys in order, and a warning per keyless item."""
+@dataclass(frozen=True)
+class ChosenItems:
+    """The ranking's usable items by filter key, and a warning per keyless item."""
+
+    rows: Mapping[str, Mapping[str, object]]
+    warnings: tuple[str, ...]
+
+    @property
+    def keys(self) -> list[str]:
+        return list(self.rows)
+
+
+def chosen_items(ranking: SummaryRows, view: DegradationViewBy) -> ChosenItems:
+    """The ranking's first row per distinct filter key, in order."""
     key = VIEW_KEY[view]
-    keys: dict[str, None] = {}
+    rows: dict[str, Mapping[str, object]] = {}
     warnings: list[str] = []
     for row in ranking.rows:
         value = row.get(key)
@@ -75,8 +89,8 @@ def chosen_keys(
                 " the VCO gave it no key to filter on"
             )
         else:
-            keys.setdefault(value)
-    return list(keys), warnings
+            rows.setdefault(value, row)
+    return ChosenItems(rows, tuple(warnings))
 
 
 def _series_column(col: Col) -> Col:
@@ -86,7 +100,7 @@ def _series_column(col: Col) -> Col:
 
 
 def _zero_row(
-    first: Mapping[str, object], columns: Sequence[Col], zero_columns: Sequence[str]
+    first: Mapping[str, object], columns: Sequence[Col], zero_columns: frozenset[str]
 ) -> dict[str, object]:
     return {
         c.name: (0 if c.name in zero_columns else None)
@@ -96,38 +110,45 @@ def _zero_row(
     }
 
 
-def _bucket_rows(
+def _bucket_rows(  # noqa: PLR0913, PLR0917 (one bucket against the chosen items)
     bucket: Bucket,
     summary: SummaryRows,
     key: str,
-    first: Mapping[str, Mapping[str, object]],
-    zero_columns: Sequence[str],
-) -> tuple[list[dict[str, object]], list[str], bool]:
-    when = f"bucket {bucket.start:%Y-%m-%dT%H:%MZ}"
+    chosen: ChosenItems,
+    ranks: Mapping[str, int],
+    zero_columns: frozenset[str],
+) -> tuple[list[dict[str, object]], list[str], bool, bool]:
     times = {"ts": bucket.start, "bucket_end": bucket.end}
-    ranks = {k: n for n, k in enumerate(first)}
     ranked: list[tuple[int, dict[str, object]]] = []
     seen: set[str] = set()
     dropped = 0
     for row in summary.rows:
         value = row.get(key)
-        if not isinstance(value, str) or value not in first:
+        if not isinstance(value, str) or value not in ranks:
             dropped += 1
             continue
         seen.add(value)
-        ranked.append((ranks[value], {**row, **times, "rank": first[value]["rank"]}))
-    missing = [k for k in first if k not in seen]
+        ranked.append(
+            (ranks[value], {**row, **times, "rank": chosen.rows[value]["rank"]})
+        )
+    missing = [k for k in ranks if k not in seen]
     folded = summary.others is not None
     for k in missing:
-        zero = _zero_row(first[k], summary.columns, () if folded else zero_columns)
+        zero = _zero_row(
+            chosen.rows[k], summary.columns, frozenset() if folded else zero_columns
+        )
         ranked.append((ranks[k], {**zero, **times}))
     ranked.sort(key=lambda pair: pair[0])
-    warnings: list[str] = []
-    if dropped:
-        warnings.append(f"{when}: {dropped} rows outside the chosen items dropped")
-    if folded and missing:
-        warnings.append(FOLDED)
-    return [row for _, row in ranked], warnings, bool(missing) and not folded
+    when = f"bucket {bucket.start:%Y-%m-%dT%H:%MZ}"
+    warnings = (
+        [f"{when}: {dropped} rows outside the chosen items dropped"] if dropped else []
+    )
+    return (
+        [row for _, row in ranked],
+        warnings,
+        bool(missing) and not folded,
+        bool(missing) and folded,
+    )
 
 
 def series_frame(  # noqa: PLR0913 (the ranking, the buckets and the request)
@@ -135,37 +156,37 @@ def series_frame(  # noqa: PLR0913 (the ranking, the buckets and the request)
     buckets: Sequence[tuple[Bucket, SummaryRows]],
     view: DegradationViewBy,
     *,
-    zero_columns: Sequence[str],
+    chosen: ChosenItems,
+    zero_columns: frozenset[str],
     grid: BucketGrid,
     bucket: timedelta,
     ctx: InsightsContext,
 ) -> Frame:
     """One row per bucket and chosen item, zero-filled where the VCO sent none."""
     key = VIEW_KEY[view]
-    keys, key_warnings = chosen_keys(ranking, view)
-    first: dict[str, Mapping[str, object]] = {}
-    for row in ranking.rows:
-        value = row.get(key)
-        if isinstance(value, str) and value in keys:
-            first.setdefault(value, row)
+    ranks = {k: n for n, k in enumerate(chosen.rows)}
     rows: list[dict[str, object]] = []
     bucket_warnings: list[str] = []
     limit_warnings: list[str] = []
-    filled = False
-    for span, summary in sorted(buckets, key=lambda pair: pair[0].start):
-        found, warnings, zeroed = _bucket_rows(span, summary, key, first, zero_columns)
+    filled = folded = False
+    for span, summary in buckets:
+        found, warnings, zeroed, missing = _bucket_rows(
+            span, summary, key, chosen, ranks, zero_columns
+        )
         rows.extend(found)
         bucket_warnings.extend(summary.warnings)
         limit_warnings.extend(warnings)
         filled = filled or zeroed
+        folded = folded or missing
     warnings = [
         *([INTERVAL_WIDENED] if grid.widened else []),
         *([INTERVAL_CUT] if grid.cut else []),
         *ranking.warnings,
-        *key_warnings,
+        *chosen.warnings,
         *bucket_warnings,
-        *(w for w in limit_warnings if w != FOLDED),
-        *([FOLDED] if FOLDED in limit_warnings else []),
+        *([NARROWED.format(key=key, count=len(ranks))] if buckets else []),
+        *limit_warnings,
+        *([FOLDED] if folded else []),
         *([ZERO_FILLED] if filled else []),
     ]
     return declared_frame(

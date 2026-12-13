@@ -469,10 +469,10 @@ class _Summary[I: InsightsItem]:
 class SummaryRows:
     """A summary's rows and what a frame over them needs, before any frame is built."""
 
-    rows: list[dict[str, object]]
-    columns: list[Col]
-    grain: list[str]
-    warnings: list[str]
+    rows: tuple[dict[str, object], ...]
+    columns: tuple[Col, ...]
+    grain: tuple[str, ...]
+    warnings: tuple[str, ...]
     others: dict[str, JsonValue] | None
 
 
@@ -489,20 +489,24 @@ def _summary_rows[I: InsightsItem](
         counts, measured = summary.values(item)
         identity = _view_identity_row(item, view, ctx.enterprise_id, resolution)
         rows.append({**identity, "rank": rank, **counts, **measured})
-    warnings = resolution.warnings
-    if view is not DegradationViewBy.ISP:
-        warnings += split_warnings(rows, view.value)
+    warnings = [
+        *resolution.warnings,
+        *(
+            split_warnings(rows, view.value)
+            if view is not DegradationViewBy.ISP
+            else []
+        ),
+    ]
     others = None
     if other is not None:
         counts, measured = summary.values(other)
         others = _others(measured, counts, summary.measures)
-    columns = [*_VIEW_COLUMNS[view], RANK, *summary.counts, *summary.measures]
-    names = [c.name for c in columns]
+    columns = (*_VIEW_COLUMNS[view], RANK, *summary.counts, *summary.measures)
     return SummaryRows(
-        rows=[{n: row.get(n) for n in names} for row in rows],
+        rows=tuple(rows),
         columns=columns,
-        grain=list(_VIEW_GRAIN[view]),
-        warnings=warnings,
+        grain=tuple(_VIEW_GRAIN[view]),
+        warnings=tuple(warnings),
         others=others,
     )
 
@@ -516,7 +520,7 @@ def summary_frame(
         summary.columns,
         ctx,
         entity=view.value,
-        grain=summary.grain,
+        grain=list(summary.grain),
         warnings=summary.warnings,
         others=summary.others,
     )

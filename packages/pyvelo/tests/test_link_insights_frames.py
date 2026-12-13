@@ -136,10 +136,10 @@ def test_degradation_summary_rows_match_the_summary_frame() -> None:
     rows = degradation_summary_rows(_deg("deg_edge_limit1"), EDGE, ["before"], ctx)
     frame = degradation_summary_frame(_deg("deg_edge_limit1"), EDGE, ["before"], ctx)
     assert [c.name for c in rows.columns] == frame.columns
-    assert rows.rows == frame.rows
+    assert [{n: r.get(n) for n in frame.columns} for r in rows.rows] == frame.rows
     assert rows.others == _meta(frame).others
     assert rows.others is not None
-    assert rows.grain == _meta(frame).grain
+    assert list(rows.grain) == _meta(frame).grain
     assert [INTERVAL_AS_REQUESTED, *rows.warnings] == _meta(frame).warnings
 
 
@@ -148,10 +148,10 @@ def test_flap_summary_rows_match_the_summary_frame() -> None:
     rows = flap_summary_rows(_flap("flap_link_limit1"), LINK, ctx)
     frame = flap_summary_frame(_flap("flap_link_limit1"), LINK, ctx)
     assert [c.name for c in rows.columns] == frame.columns
-    assert rows.rows == frame.rows
+    assert [{n: r.get(n) for n in frame.columns} for r in rows.rows] == frame.rows
     assert rows.others == _meta(frame).others
     assert rows.others is not None
-    assert rows.grain == _meta(frame).grain
+    assert list(rows.grain) == _meta(frame).grain
     assert [INTERVAL_AS_REQUESTED, *rows.warnings] == _meta(frame).warnings
 
 

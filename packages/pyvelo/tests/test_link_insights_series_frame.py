@@ -17,8 +17,9 @@ from pyvelo.frames._link_insights import (
 from pyvelo.frames._link_insights_series import (
     FOLDED,
     MAX_LIMIT,
+    NARROWED,
     ZERO_FILLED,
-    chosen_keys,
+    chosen_items,
     series_frame,
 )
 from pyvelo.frames.frame import Frame
@@ -105,7 +106,8 @@ def _edge_series(
         RANKING,
         buckets,
         EDGE,
-        zero_columns=ZERO,
+        chosen=chosen_items(RANKING, EDGE),
+        zero_columns=frozenset(ZERO),
         grid=grid or _grid(),
         bucket=DAY,
         ctx=CTX,
@@ -153,7 +155,8 @@ def test_split_rows_kept_and_share_the_first_rank() -> None:
         ranking,
         [(B0, bucket)],
         LINK,
-        zero_columns=["total_flaps"],
+        chosen=chosen_items(ranking, LINK),
+        zero_columns=frozenset({"total_flaps"}),
         grid=_grid((B0,)),
         bucket=DAY,
         ctx=CTX,
@@ -195,8 +198,9 @@ def test_bucket_with_others_leaves_missing_items_null() -> None:
 def test_full_bucket_without_others_is_not_called_cut() -> None:
     keys = [f"e0000001-0001-4000-8000-{n:012d}" for n in range(1, MAX_LIMIT + 1)]
     full = _edges(*(_edge(k, f"edge-{n}", 1) for n, k in enumerate(keys, start=1)))
-    frame = series_frame(full, [(B0, full)], EDGE, zero_columns=ZERO,
-                         grid=_grid((B0,)), bucket=DAY, ctx=CTX)  # fmt: skip
+    frame = series_frame(full, [(B0, full)], EDGE, chosen=chosen_items(full, EDGE),
+                         zero_columns=frozenset(ZERO), grid=_grid((B0,)),
+                         bucket=DAY, ctx=CTX)  # fmt: skip
     assert len(frame.rows) == MAX_LIMIT
     assert not any("limit" in w or "cut short" in w for w in _meta(frame).warnings)
 
@@ -212,7 +216,7 @@ def test_series_meta() -> None:
     frame = _edge_series([(B0, RANKING), (B1, RANKING)], _grid(widened=True, cut=True))
     meta = _meta(frame)
     assert (meta.kind, meta.grain[0], meta.bucket_s) == ("series", "ts", 86400)
-    assert meta.grain[1:] == RANKING.grain
+    assert meta.grain[1:] == list(RANKING.grain)
     assert frame.columns[:2] == ["ts", "bucket_end"]
     assert (meta.entity, meta.enterprise_id) == ("edge", 1)
     assert (meta.interval_start, meta.interval_end) == (B0.start, B1.end)
@@ -245,21 +249,29 @@ def test_unusable_keys_left_out_with_a_warning() -> None:
         _edge(None, "edge-n", 6),
         _edge(E1, "edge-one", 5),
     )
-    keys, warnings = chosen_keys(ranking, EDGE)
-    assert keys == [E1]
-    assert warnings == [
+    chosen = chosen_items(ranking, EDGE)
+    assert chosen.keys == [E1]
+    assert chosen.rows[E1]["edge_name"] == "edge-1"
+    assert chosen.warnings == tuple(
         f"edge {name} left out: the VCO gave it no key to filter on"
         for name in ("edge-z", "edge-e", "edge-n")
-    ]
+    )
     frame = series_frame(
         ranking,
         [(B0, ranking)],
         EDGE,
-        zero_columns=ZERO,
+        chosen=chosen,
+        zero_columns=frozenset(ZERO),
         grid=_grid((B0,)),
         bucket=DAY,
         ctx=CTX,
     )
     assert {r["edge_logical_id"] for r in frame.rows} == {E1}
-    assert set(warnings) <= set(_meta(frame).warnings)
+    assert set(chosen.warnings) <= set(_meta(frame).warnings)
     assert ZERO_FILLED not in _meta(frame).warnings
+
+
+def test_narrowing_recorded_when_buckets_were_read() -> None:
+    frame = _edge_series([(B0, RANKING)])
+    expected = NARROWED.format(key="edge_logical_id", count=2)
+    assert expected in _meta(frame).warnings
