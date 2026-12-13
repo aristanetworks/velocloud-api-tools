@@ -1231,6 +1231,8 @@ class GetEdgeAppLinkSeries(FilterableRequest):
     sort: AppLinkMetric | MISSING = MISSING
     links: list[int] | MISSING = MISSING
     filters: list[EdgeFlowFilter] | MISSING = MISSING
+    max_samples: int | MISSING = MISSING
+    """Honoured by the VCO, though its published schema leaves it out."""
 
 
 class EdgeAppLinkSeriesItem(VcoModel):

@@ -1,9 +1,15 @@
-"""The 5-minute rollup grid of flow data: interval alignment and bucket sizes."""
+"""The grids flow series are sent on: interval alignment and sample widths.
+
+A flow series comes back exact only on the VCO's grid for its data: 5 minutes
+for recent data, whole UTC hours for samples of an hour or more or a start over
+14 days ago, and whole UTC days for a start over 90 days ago.
+"""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from enum import IntEnum
 from typing import Final
 
 from pyvelo.core import ApiInterval, value_or
@@ -11,29 +17,76 @@ from pyvelo.frames.meta import IRREGULAR
 
 ROLLUP_MS: Final = 300_000
 INTERVAL_ALIGNED: Final = "interval aligned to 5 minutes"
+INTERVAL_ALIGNED_HOURS: Final = (
+    "interval and sample width aligned to whole UTC hours,"
+    " where the VCO's flow series are exact"
+    " (samples of an hour or more, or a start over 14 days ago);"
+    " the last sample may be partial"
+)
+INTERVAL_ALIGNED_DAYS: Final = (
+    "interval and sample width aligned to whole UTC days,"
+    " where the VCO's flow series are exact (a start over 90 days ago);"
+    " the last sample may be partial"
+)
 DEFAULT_MAX_SAMPLES: Final = 1024
+_EPOCH: Final = datetime(1970, 1, 1, tzinfo=UTC)
 _ROLLUP: Final = timedelta(milliseconds=ROLLUP_MS)
+_FINE_AGE: Final = timedelta(days=14)
+_HOURLY_AGE: Final = timedelta(days=90)
+_AGE_MARGIN: Final = timedelta(hours=1)
 
 __all__ = [
     "INTERVAL_ALIGNED",
+    "INTERVAL_ALIGNED_DAYS",
+    "INTERVAL_ALIGNED_HOURS",
     "IRREGULAR",
     "ROLLUP_MS",
     "AlignedInterval",
+    "Granularity",
     "Grid",
     "align_interval",
     "bucket_steps",
+    "ceil_to",
+    "floor_to",
+    "sample_grid",
     "utc_now",
     "widen_to",
 ]
 
 
+class Granularity(IntEnum):
+    """A grid of whole 5-minute steps that flow series are sent on."""
+
+    FIVE_MINUTES = 1
+    HOUR = 12
+    DAY = 288
+
+    @property
+    def size(self) -> timedelta:
+        """The length of one grid step."""
+        return self * _ROLLUP
+
+    @property
+    def note(self) -> str:
+        """The warning for an interval aligned to this grid."""
+        return _NOTES[self]
+
+
+_NOTES: Final = {
+    Granularity.FIVE_MINUTES: INTERVAL_ALIGNED,
+    Granularity.HOUR: INTERVAL_ALIGNED_HOURS,
+    Granularity.DAY: INTERVAL_ALIGNED_DAYS,
+}
+
+
 @dataclass(frozen=True)
 class AlignedInterval:
-    """An interval widened outward to whole 5-minute rollups."""
+    """An interval widened outward to whole steps of its *granularity*."""
 
     start: datetime
     end: datetime
     changed: bool
+    granularity: Granularity = Granularity.FIVE_MINUTES
 
     @property
     def api(self) -> ApiInterval:
@@ -42,12 +95,19 @@ class AlignedInterval:
 
     @property
     def steps(self) -> int:
-        """The number of 5-minute rollups."""
+        """The number of 5-minute steps."""
         return (self.end - self.start) // _ROLLUP
 
 
-def _floor(moment: datetime) -> datetime:
-    return datetime.fromtimestamp(moment.timestamp() // 300 * 300, tz=UTC)
+def floor_to(moment: datetime, size: timedelta) -> datetime:
+    """*moment* moved back to a whole multiple of *size* since the Unix epoch."""
+    return moment - (moment - _EPOCH) % size
+
+
+def ceil_to(moment: datetime, size: timedelta) -> datetime:
+    """*moment* moved on to a whole multiple of *size* since the Unix epoch."""
+    floored = floor_to(moment, size)
+    return floored if floored == moment else floored + size
 
 
 def utc_now() -> datetime:
@@ -64,10 +124,8 @@ def align_interval(
     if end <= start:
         msg = "interval end must be after its start: swap them or widen the interval"
         raise ValueError(msg)
-    aligned_start = _floor(start)
-    aligned_end = _floor(end)
-    if aligned_end < end:
-        aligned_end += _ROLLUP
+    aligned_start = floor_to(start, _ROLLUP)
+    aligned_end = ceil_to(end, _ROLLUP)
     return AlignedInterval(
         aligned_start,
         aligned_end,
@@ -93,11 +151,44 @@ def widen_to(interval: AlignedInterval, k: int) -> AlignedInterval:
         msg = "k must be at least 1: give a positive number of 5-minute steps"
         raise ValueError(msg)
     pad = -interval.steps % k
-    return AlignedInterval(
-        interval.start - pad * _ROLLUP,
-        interval.end,
+    return replace(
+        interval,
+        start=interval.start - pad * _ROLLUP,
         changed=interval.changed or pad > 0,
     )
+
+
+def _snap(interval: AlignedInterval, granularity: Granularity) -> AlignedInterval:
+    start = floor_to(interval.start, granularity.size)
+    end = ceil_to(interval.end, granularity.size)
+    moved = start != interval.start or end != interval.end
+    return AlignedInterval(start, end, interval.changed or moved, granularity)
+
+
+def _granularity(start: datetime, width_steps: int, now: datetime) -> Granularity:
+    age = now - start + _AGE_MARGIN
+    if age > _HOURLY_AGE:
+        return Granularity.DAY
+    if age > _FINE_AGE or width_steps >= Granularity.HOUR:
+        return Granularity.HOUR
+    return Granularity.FIVE_MINUTES
+
+
+def sample_grid(
+    interval: AlignedInterval, max_samples: int | None, *, now: datetime | None = None
+) -> tuple[AlignedInterval, int]:
+    """The interval to send on the VCO's grid, and 5-minute steps per sample."""
+    moment = now or utc_now()
+    granularity = Granularity.FIVE_MINUTES
+    while True:
+        snapped = _snap(interval, granularity)
+        fewest = bucket_steps(snapped.steps, max_samples)
+        steps = -(-fewest // granularity) * granularity
+        sent = widen_to(snapped, steps)
+        needed = _granularity(sent.start, steps, moment)
+        if needed <= granularity:
+            return replace(sent, changed=sent.changed or steps != fewest), steps
+        granularity = needed
 
 
 @dataclass(frozen=True)

@@ -32,7 +32,6 @@ SERIES_GROUPS = (
 REFUSED: list[tuple[bool, FlowGroupBy, str, Any]] = [
     (False, FlowGroupBy.APP_LINK, "limit", 5),
     (False, FlowGroupBy.APP_LINK, "sort", [S.bytes_rx.desc()]),
-    (True, FlowGroupBy.APP_LINK, "max_samples", 10),
     *((True, group_by, "metrics", [FlowMetric.BYTES_RX]) for group_by in DESTINATIONS),
 ]
 
@@ -42,6 +41,12 @@ def interval() -> ApiInterval:
     return ApiInterval(
         start=datetime(2026, 1, 1, tzinfo=UTC), end=datetime(2026, 1, 2, tzinfo=UTC)
     )
+
+
+@pytest.fixture(autouse=True)
+def _clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = datetime(2026, 1, 2, 6, 7, 13, tzinfo=UTC)
+    monkeypatch.setattr(_time, "utc_now", lambda: now)
 
 
 @final
@@ -99,11 +104,11 @@ async def test_refusal_message_is_exact(interval: ApiInterval) -> None:
 
     with pytest.raises(ValueError, match=r"leave it out$") as raised:
         _ = await reader.get_edge_flow_series(
-            1, interval, FlowGroupBy.APP_LINK, max_samples=10
+            1, interval, FlowGroupBy.DEST_IP, metrics=[FlowMetric.BYTES_RX]
         )
 
     assert str(raised.value) == (
-        "max_samples is not sent for group_by=appLink: the VCO ignores it for this "
+        "metrics is not sent for group_by=destIp: the VCO ignores it for this "
         "grouping, so the result would not reflect it; leave it out"
     )
 

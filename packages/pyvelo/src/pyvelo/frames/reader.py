@@ -360,14 +360,17 @@ class FrameReader:
     ) -> Frame:
         """An edge's flow series, one row per group of *group_by* and sample.
 
-        *interval* without an end runs to now; it is widened to whole 5 minutes.
-        There are at most *max_samples* (default 1024) samples, each a whole number
-        of 5-minute rollups; the start may move earlier to fit. *filters* and *sort*
+        *interval* without an end runs to now. It is widened to the grid of the
+        VCO's flow data: 5 minutes, but whole UTC hours for samples of an hour or
+        more or a start over 14 days ago, and whole UTC days for a start over 90
+        days ago. There are at most *max_samples* (default 1024) samples, each whole
+        units of that grid; the start may move earlier to fit. *filters* and *sort*
         work as in ``get_edge_flow_metrics``. The VCO keeps its top 10 groups, and
         ignores *limit*, unless *filters* names the groups with ``==`` or ``in`` on
         the grouping field; *limit* without that is refused. The VCO ignores
-        *metrics* for destinations and *max_samples* for APP_LINK; those are
-        refused. The VCO's last "other" entry is dropped.
+        *metrics* for destinations; that is refused. A group's empty last sample,
+        which the VCO leaves out, comes back as nulls. The VCO's last "other" entry
+        is dropped.
         """
         ctx = self._flow_context(
             "get_edge_flow_series",
