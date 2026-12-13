@@ -1,17 +1,11 @@
 """Field declarations, stored-input conversions, and metadata readers for VCO models."""
 
-# EdgeOnly and ProfileOnly are the kinds of the layer models: their static
-# types and their runtime carriers are in layers.py, which imports this module.
-# pyright: reportImportCycles=false
-
 from __future__ import annotations
 
 import dataclasses
 import difflib
 import functools
-import ipaddress
-from dataclasses import KW_ONLY, dataclass, field
-from enum import Enum, StrEnum
+from dataclasses import dataclass
 from types import UnionType
 from typing import (
     TYPE_CHECKING,
@@ -21,14 +15,12 @@ from typing import (
     Final,
     Literal,
     NewType,
-    Self,
     TypeAliasType,
     Union,  # pyright: ignore[reportDeprecated]  # get_origin(Optional[X]) is typing.Union
     cast,
     get_args,
     get_origin,
     get_type_hints,
-    overload,
     override,
 )
 
@@ -41,51 +33,22 @@ from pydantic import (
     ValidationError,
     ValidationInfo,
 )
-from pydantic_core import CoreSchema, core_schema
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from pydantic.fields import FieldInfo
-
-
-class ConfigContext(StrEnum):
-    """The level a configuration is read or written at: an Edge's or a profile's."""
-
-    EDGE = "edge"
-    PROFILE = "profile"
-
-
-class WireOmit(Enum):
-    """Where the typed transport omits a field, even when it was explicitly set.
-
-    OTHER_LAYER uses the field's exclusive document placement for typed dumps too.
-    """
-
-    EDGE = "edge"
-    PROFILE = "profile"
-    OTHER_LAYER = "other_layer"
+    from pydantic_core import CoreSchema
 
 
 def _markers(field_info: FieldInfo) -> tuple[object, ...]:
-    """The markers of a field: its own, and those inside its kind (``field_kind``)."""
-    from .layers import field_kind  # noqa: PLC0415 (layers imports this module)
-
-    return field_kind(field_info).metadata
+    return tuple(field_info.metadata)
 
 
 def get_key_spec(field_info: FieldInfo) -> KeySpec | None:
     """The ``KeySpec`` of a field marked ``KeyField``, or None."""
     for m in _markers(field_info):
         if isinstance(m, KeySpec):
-            return m
-    return None
-
-
-def get_fixed_list(field_info: FieldInfo) -> FixedList | None:
-    """The ``FixedList`` of a field marked with one, or None."""
-    for m in _markers(field_info):
-        if isinstance(m, FixedList):
             return m
     return None
 
@@ -98,72 +61,9 @@ def get_resolvable(field_info: FieldInfo) -> _ProcessedResolvable | None:
     return None
 
 
-def is_positional(field_info: FieldInfo) -> bool:
-    """Check if a field is marked with ``Positional``."""
-    return any(isinstance(m, Positional) for m in _markers(field_info))
-
-
-def get_name_of(field_info: FieldInfo) -> type | None:
-    """The identity type a field is marked ``NameOf`` for, or None."""
-    for m in _markers(field_info):
-        if isinstance(m, NameOf):
-            return m.identity_type
-    return None
-
-
-def is_server_owned(field_info: FieldInfo) -> bool:
-    """Check if a field is marked with ``ServerOwned``."""
-    return any(isinstance(m, ServerOwned) for m in _markers(field_info))
-
-
-def is_new_item_id(field_info: FieldInfo) -> bool:
-    """Check if a field is marked with ``NewItemId``."""
-    return any(isinstance(m, NewItemId) for m in _markers(field_info))
-
-
 def is_secret(field_info: FieldInfo) -> bool:
     """Check if a field is marked with ``Secret``."""
     return any(isinstance(m, Secret) for m in _markers(field_info))
-
-
-def get_owns_ref(field_info: FieldInfo) -> OwnsRef[Any] | None:
-    """The ``OwnsRef`` a field is marked with, or None."""
-    for m in _markers(field_info):
-        if isinstance(m, OwnsRef):
-            return cast("OwnsRef[Any]", m)
-    return None
-
-
-def get_ref_only(field_info: FieldInfo) -> RefOnly | None:
-    """The ``RefOnly`` a field is marked with, or None."""
-    for m in _markers(field_info):
-        if isinstance(m, RefOnly):
-            return m
-    return None
-
-
-def get_provides(field_info: FieldInfo) -> Provides | None:
-    """The ``Provides`` a field is marked with, or None."""
-    for m in _markers(field_info):
-        if isinstance(m, Provides):
-            return m
-    return None
-
-
-def get_refers_to(field_info: FieldInfo) -> RefersTo | None:
-    """The ``RefersTo`` a field is marked with, or None."""
-    for m in _markers(field_info):
-        if isinstance(m, RefersTo):
-            return m
-    return None
-
-
-def get_hub_role(field_info: FieldInfo) -> HubRole | None:
-    """The ``HubRole`` a field is marked with, or None."""
-    for m in _markers(field_info):
-        if isinstance(m, HubRole):
-            return m
-    return None
 
 
 # ---------------------------------------------------------------------------
@@ -316,83 +216,6 @@ class Alias:
         self.key: str = key
 
 
-if TYPE_CHECKING:
-    from .layers import Composed, Edge, Layered, Profile
-
-    class EdgeOnly[T]:
-        """A layer model field that holds its value only on the edge layer."""
-
-        @overload
-        def __get__(self, obj: None, owner: type) -> Self: ...
-        @overload
-        def __get__(self, obj: Layered[Edge], owner: type | None = None) -> T: ...
-        @overload
-        def __get__(self, obj: Layered[Composed], owner: type | None = None) -> T: ...
-        def __get__(self, obj: object, owner: type | None = None) -> object:
-            """The field's value, typed per layer by the overloads above."""
-
-        def __set__(self, obj: object, value: T) -> None:
-            """Assign the field a ``T``."""
-
-    class ProfileOnly[T]:
-        """A layer model field that holds its value only on the profile layer."""
-
-        @overload
-        def __get__(self, obj: None, owner: type) -> Self: ...
-        @overload
-        def __get__(self, obj: Layered[Profile], owner: type | None = None) -> T: ...
-        @overload
-        def __get__(self, obj: Layered[Composed], owner: type | None = None) -> T: ...
-        def __get__(self, obj: object, owner: type | None = None) -> object:
-            """The field's value, typed per layer by the overloads above."""
-
-        def __set__(self, obj: object, value: T) -> None:
-            """Assign the field a ``T``."""
-
-else:
-
-    class EdgeOnly:
-        """A layer model field that holds its value only on the edge layer."""
-
-        def __class_getitem__(cls, item: object) -> object:
-            """``EdgeOnly[item]``: the ``Kind.EDGE_ONLY`` carrier of *item*."""
-            from .layers import Kind, carrier  # noqa: PLC0415 (layers imports this module)
-
-            return carrier(Kind.EDGE_ONLY, item)
-
-    class ProfileOnly:
-        """A layer model field that holds its value only on the profile layer."""
-
-        def __class_getitem__(cls, item: object) -> object:
-            """``ProfileOnly[item]``: the ``Kind.PROFILE_ONLY`` carrier of *item*."""
-            from .layers import Kind, carrier  # noqa: PLC0415 (layers imports this module)
-
-            return carrier(Kind.PROFILE_ONLY, item)
-
-
-def _dotted_quad(text: str) -> str:
-    try:
-        _ = ipaddress.IPv4Address(text)
-    except ValueError:
-        raise ValueError("not four dotted numbers from 0 to 255") from None
-    return text
-
-
-class DottedQuad(str):
-    """Text of four dotted decimal numbers from 0 to 255, such as ``0.0.0.1``."""
-
-    __slots__: ClassVar[tuple[str, ...]] = ()
-
-    @classmethod
-    def __get_pydantic_core_schema__(
-        cls, source_type: Any, handler: GetCoreSchemaHandler
-    ) -> CoreSchema:
-        """Validate text as a dotted quad and hold it as plain text."""
-        return core_schema.no_info_after_validator_function(
-            _dotted_quad, core_schema.str_schema()
-        )
-
-
 class OptionalPath(str):
     """A key path that reads as ``None`` in the key of an item that lacks it."""
 
@@ -481,14 +304,6 @@ class KeySpec:
     optional: tuple[str, ...] = ()
 
 
-@dataclass(frozen=True, slots=True)
-class FixedList:
-    """A keyed list whose entries are fixed except for the named editable fields."""
-
-    editable: tuple[str, ...]
-    derived_from: str | None = None
-
-
 class Resolvable[IdentityT]:
     """Annotated marker: field accepts a name, resolves to a specific ID.
 
@@ -575,16 +390,6 @@ _RESOLVABLE_WORDS: Final = _MarkerWords(
         "would show only when a name is merged in."
     ),
     fitting="Resolvable({name}, {accessor})",
-)
-_OWNS_REF_WORDS: Final = _MarkerWords(
-    written="OwnsRef(..., {name}, by={accessor}, ...)",
-    consequence="a ref row could be matched by a value the field never holds",
-    marker="OwnsRef",
-    mismatch=(
-        "A ref row could never be matched to the value the field holds, and that "
-        "would show only when a write derives its refs."
-    ),
-    fitting="by={accessor}",
 )
 
 
@@ -696,40 +501,6 @@ def _probe_refusal(
 
 
 @dataclass(frozen=True, slots=True)
-class NameOf:
-    """Annotated marker: this string field holds the name of an identity."""
-
-    identity_type: type
-
-
-@dataclass(frozen=True, slots=True)
-class Positional:
-    """Annotated marker: order is the only identity of this list's items.
-
-    Its items are selected by position (``at(n)``) or the list is replaced
-    whole; no field of an item names it.
-
-    Usage: ``nodes: Annotated[list[Node], Positional()]``
-    """
-
-
-@dataclass(frozen=True, slots=True)
-class ServerOwned:
-    """Annotated marker: the VCO may store another value than the one sent.
-
-    The response check leaves the field out: a difference there is reported,
-    and is never a write that was not applied.
-
-    Usage: ``rule_logical_id: Annotated[str | MISSING, ServerOwned()] = MISSING``
-    """
-
-
-@dataclass(frozen=True, slots=True)
-class NewItemId:
-    """Annotated marker: an item ID the VCO makes; an added item is sent without one."""
-
-
-@dataclass(frozen=True, slots=True)
 class Secret:
     """Annotated marker: the field holds a configuration secret.
 
@@ -737,129 +508,8 @@ class Secret:
     ref row is marked too: it is the data of the object the row refers to,
     which can hold a service's credentials.
 
-    ``pyvelo.engine.secrets.masked`` shows ``***`` in its place.
-
     Usage: ``password: Annotated[str, Secret()] = ""``
     """
-
-
-@dataclass(frozen=True, slots=True)
-class OwnsRef[IdentityT]:
-    """Annotated marker: this data field holds an identity that a ref row goes with.
-
-    A row of ref name *name* goes with the identity. *identity* is
-    the identity type, whose resolver gives the ``object_id`` a new row needs;
-    *by* is an accessor that reads the field of the identity whose value the data
-    holds, as ``Resolvable``'s does, and *row* the row field that value is compared
-    with (``"logicalId"``, ``"data.segmentId"``). *value* is the path from the
-    annotated field to that value, in field names, when the marker sits on an
-    object and not on the scalar. *per_segment* is true for a ref that is kept per
-    segment. *level* limits the declaration to one config level; None is both.
-
-    *by* is probed when the marker is built, as ``Resolvable``'s accessor is: it
-    must read exactly one field of *identity* and return it, and that field's name
-    is kept as ``attribute``. Two markers that differ only in the accessor object
-    are equal. ``apply_vco_markers`` then refuses, at class creation, a field (or
-    the field *value* names) whose type cannot hold that attribute.
-
-    Usage: ``logical_id: Annotated[uuid.UUID | Literal[""],
-    OwnsRef("deviceSettings:css:provider", NetworkServiceIdentity,
-    by=lambda i: i.logical_id, row="logicalId", per_segment=True)] = ""``
-    """
-
-    name: str
-    identity: type[IdentityT]
-    _: KW_ONLY
-    by: Callable[[IdentityT], object] = field(compare=False)
-    row: str
-    value: str | None = None
-    per_segment: bool = False
-    level: ConfigContext | None = None
-    attribute: str = field(init=False, default="")
-
-    def __post_init__(self) -> None:
-        """Probe *by* for the field of *identity* it reads, kept as ``attribute``."""
-        object.__setattr__(
-            self, "attribute", _probe_accessor(self.identity, self.by, _OWNS_REF_WORDS)
-        )
-
-
-@dataclass(frozen=True, slots=True)
-class Provides:
-    """Annotated marker: the items of this list (or map) are referred to by name.
-
-    They are the things a set of names refers to.
-
-    *name* is the name of the set (``"segment"``); *key* is the dotted
-    python path in an item to the value a ``RefersTo`` of the same name holds
-    (as a ``KeyField`` path is). *per_segment* is true when the set is that
-    of one segment's entries, not of the whole module: the ``RefersTo`` fields
-    are then read inside the segment that holds them.
-
-    Usage: ``segments: Annotated[list[DeviceSegment], KeyField("segment.name"),
-    Provides("segment", key="segment.segment_id")]``
-    """
-
-    name: str
-    _: KW_ONLY
-    key: str
-    per_segment: bool = False
-
-
-@dataclass(frozen=True, slots=True)
-class RefersTo:
-    """Annotated marker: this scalar field holds a value of a ``Provides`` set.
-
-    The value is one that a ``Provides`` of the same name lists.
-
-    A value that no item of the set has is a dangling reference. *none* lists
-    the values that say "no reference" (``-1`` for an interface that is in no
-    segment) and are never looked up. *per_segment* is true when the set is
-    the one of the segment the field sits in; it agrees with the
-    ``Provides`` of the same name.
-
-    Usage: ``segment_id: Annotated[int, RefersTo("segment", none=(-1,))] = -1``
-    """
-
-    name: str
-    _: KW_ONLY
-    none: tuple[object, ...] = ()
-    per_segment: bool = False
-
-
-@dataclass(frozen=True, slots=True)
-class HubRole:
-    """Annotated marker: this list holds the hubs that play a role for its segment.
-
-    *role* is ``"hub"`` (the Edges and clusters the segment's Edges connect
-    to as a hub), ``"bridge"`` (those that bridge Edge to Edge traffic) or
-    ``"backhaul"`` (those that carry the segment's backhauled traffic).
-
-    Usage: ``vpn_hubs: Annotated[list[VpnHub], KeyField("logical_id"),
-    HubRole("hub")]``
-    """
-
-    role: Literal["hub", "bridge", "backhaul"]
-
-
-@dataclass(frozen=True, slots=True)
-class RefOnly:
-    """Annotated marker: this field stands for a ref row and is never in the wire data.
-
-    A dump leaves it out, validation leaves it ``MISSING``; *default* is a ref name.
-    *match_item* uses a list item's logical ID or a unique name to find its row.
-    """
-
-    default: str | None = None
-    match_item: bool = False
-
-    def __get_pydantic_core_schema__(
-        self, source: Any, handler: GetCoreSchemaHandler
-    ) -> CoreSchema:
-        """The field's schema, after a validator that leaves validated input unread."""
-        return _StoredInput(lambda _: MISSING).__get_pydantic_core_schema__(
-            source, handler
-        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -946,15 +596,13 @@ def _check_resolvable(
 ) -> None:
     """Refuse a field that cannot hold what its ``Resolvable`` accessor returns.
 
-    The field's ID type is the type held inside its field kind; ``_check_holds``
-    says what it must allow. A field that cannot hold the attribute is refused here
-    because it would otherwise fail only when a name resolved to a value it refuses.
+    ``_check_holds`` says what the field's type must allow. A field that cannot hold
+    the attribute is refused here because it would otherwise fail only when a name
+    resolved to a value it refuses.
     """
-    from .layers import field_kind  # noqa: PLC0415 (layers imports this module)
-
     _check_holds(
         f"{cls.__name__}.{field_name}",
-        _list_items(field_kind(fi).inner_type),
+        _list_items(fi.annotation),
         marker.identity_type,
         marker.attribute,
         _RESOLVABLE_WORDS,
@@ -1029,43 +677,6 @@ def _check_holds(
     )
 
 
-def _check_owns_ref(
-    cls: type[BaseModel],
-    field_name: str,
-    fi: FieldInfo,
-    marker: OwnsRef[Any],
-) -> None:
-    """Refuse a field that cannot hold what its ``OwnsRef`` accessor reads.
-
-    The field is the annotated one or, with ``value``, the field that path names:
-    its dotted parts are followed from the one model class the field holds, through
-    each model's fields. A part that is no field, or a step with no model class to
-    follow, raises ``TypeError``. The field found is then checked as
-    ``_check_holds`` says, and the refusal names it by the path.
-    """
-    from .layers import field_kind  # noqa: PLC0415 (layers imports this module)
-
-    owner = f"{cls.__name__}.{field_name}"
-    held_type = field_kind(fi).inner_type
-    for part in [] if marker.value is None else marker.value.split("."):
-        models = [
-            a
-            for a in _type_atoms(held_type)
-            if isinstance(a, type) and issubclass(a, BaseModel)
-        ]
-        if len(models) != 1 or part not in models[0].model_fields:
-            raise TypeError(
-                f"{owner}: OwnsRef(value={marker.value!r}) is no path to a field of "
-                "what the field holds, so the value a ref row goes with could not "
-                "be read. Give the path from this field to the value in field "
-                'names, as in value="segment_id".'
-            )
-        held_type = field_kind(models[0].model_fields[part]).inner_type
-    if marker.value is not None:
-        owner = f"{owner}.{marker.value}"
-    _check_holds(owner, held_type, marker.identity, marker.attribute, _OWNS_REF_WORDS)
-
-
 def _process_key(fi: FieldInfo, m: KeyField) -> None:
     """Add the key specification for the field's first declaration."""
     if not any(isinstance(marker, KeySpec) for marker in _markers(fi)):
@@ -1083,21 +694,15 @@ def _process_key(fi: FieldInfo, m: KeyField) -> None:
         )
 
 
-def _process_identity_marker(
+def _process_resolvable(
     cls: type[BaseModel],
     field_name: str,
     fi: FieldInfo,
     marker: object,
     already: set[type],
 ) -> None:
-    """Check *marker* when it is an ``OwnsRef``, or the field's first ``Resolvable``.
-
-    A ``Resolvable`` is then processed; nothing is added for an ``OwnsRef``, as
-    ``get_owns_ref`` reads the marker itself. It does nothing for any other marker.
-    """
-    if isinstance(marker, OwnsRef):
-        _check_owns_ref(cls, field_name, fi, cast("OwnsRef[Any]", marker))
-    elif isinstance(marker, Resolvable) and _ProcessedResolvable not in already:
+    """Check and process *marker* when it is the field's first ``Resolvable``."""
+    if isinstance(marker, Resolvable) and _ProcessedResolvable not in already:
         resolvable = cast("Resolvable[Any]", marker)
         _check_resolvable(cls, field_name, fi, resolvable)
         fi.metadata.append(
@@ -1118,11 +723,6 @@ def apply_vco_markers(cls: type[BaseModel]) -> None:
     """
     needs_rebuild = False
     for field_name, fi in cls.model_fields.items():
-        if not fi.exclude and get_ref_only(fi) is not None:
-            fi.exclude = True  # a dump leaves it out
-            needs_rebuild = True
-        # The markers inside a kind count as the field's own; what is processed
-        # is appended to the field's metadata, outside the kind.
         markers = _markers(fi)
         already = {type(m) for m in markers}
         for m in markers:
@@ -1133,6 +733,6 @@ def apply_vco_markers(cls: type[BaseModel]) -> None:
             elif isinstance(m, KeyField):
                 _process_key(fi, m)
             else:
-                _process_identity_marker(cls, field_name, fi, m, already)
+                _process_resolvable(cls, field_name, fi, m, already)
     if needs_rebuild:
         cls.model_rebuild(force=True)

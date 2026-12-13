@@ -1,24 +1,13 @@
 """VcoModel, the base of the model declarations, and the API transport types."""
 
-# pyright: reportImportCycles=false
-
 from __future__ import annotations
 
 import datetime as dt
-import functools
 import sys
 import types
-import uuid
-from collections.abc import (
-    Callable,
-    Collection,
-    Hashable,
-    Iterable,
-    Mapping,
-    Sequence,
-)
 from enum import IntEnum
 from typing import (
+    TYPE_CHECKING,
     Annotated,
     ClassVar,
     Final,
@@ -42,34 +31,26 @@ from pydantic import (
     ConfigDict,
     Discriminator,
     Field,
-    PrivateAttr,
-    SerializationInfo,
-    SerializerFunctionWrapHandler,
     StrictFloat,
     StrictInt,
     StrictStr,
     Tag,
-    model_serializer,
     model_validator,
 )
 from pydantic.alias_generators import to_camel
-from pydantic.fields import FieldInfo
 
-from pyvelo.engine.annotations import declared_layer_kind
-
-from . import json as json_helpers
-from .fields import (
-    Alias,
-    ConfigContext,
-    DottedQuad,
-    WireOmit,
-    apply_vco_markers,
-    get_key_spec,
-    get_ref_only,
-    is_positional,
-)
+from .fields import Alias, apply_vco_markers
+from .json import is_dict as _is_json_dict
+from .json import is_list as _is_json_list
 from .json import same_json as same_json  # noqa: PLC0414 (re-exported for the importers of core.base)
-from .owned import Owned, unwrap
+
+if TYPE_CHECKING:
+    from collections.abc import (
+        Callable,
+        Collection,
+    )
+
+    from pydantic.fields import FieldInfo
 
 type JsonObject = dict[str, object]
 """A JSON object: a dump or a pydantic context."""
@@ -101,8 +82,8 @@ class IdentityLookup(Protocol):
 # elements still has to check their types.
 
 
-is_list = cast("Callable[[object], TypeIs[list[object]]]", json_helpers.is_list)
-is_dict = cast("Callable[[object], TypeIs[dict[object, object]]]", json_helpers.is_dict)
+is_list = cast("Callable[[object], TypeIs[list[object]]]", _is_json_list)
+is_dict = cast("Callable[[object], TypeIs[dict[object, object]]]", _is_json_dict)
 
 
 def is_int(value: object) -> TypeIs[int]:
@@ -126,24 +107,8 @@ def aware_time(value: object) -> dt.datetime | None:
     return parsed if parsed.tzinfo is not None else None
 
 
-def _is_mapping(value: object) -> TypeIs[Mapping[object, object]]:
-    return isinstance(value, Mapping)
-
-
 def _is_vco_model_type(tp: object) -> TypeIs[type[VcoModel]]:
     return isinstance(tp, type) and issubclass(tp, VcoModel)
-
-
-def _field_value(obj: object, name: str) -> object:
-    """``getattr`` typed ``object`` instead of ``Any``."""
-    value: object = getattr(obj, name)
-    return value
-
-
-def _level_from_context(context: object) -> ConfigContext | None:
-    """Read ``config_level`` from a pydantic validation or serialization context."""
-    level = context.get("config_level") if _is_mapping(context) else None
-    return level if isinstance(level, ConfigContext) else None
 
 
 def _field_alias(field_info: FieldInfo, python_name: str) -> str:
@@ -159,60 +124,6 @@ def _field_alias(field_info: FieldInfo, python_name: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Typed wire placement
-# ---------------------------------------------------------------------------
-
-
-_OMITTED_AT = {"edge_only": ConfigContext.PROFILE, "profile_only": ConfigContext.EDGE}
-
-
-def _omitted_level(field_info: FieldInfo) -> ConfigContext | None:
-    """The typed dump that leaves out this field, including a stated value."""
-    from .layers import field_kind  # noqa: PLC0415 (layers imports this module)
-
-    field = field_kind(field_info)
-    if field.kind in _OMITTED_AT:
-        return _OMITTED_AT[field.kind]
-    for mark in field.metadata:
-        if declared_layer_kind(mark) == "flag" or mark is WireOmit.PROFILE:
-            return ConfigContext.PROFILE
-        if mark is WireOmit.EDGE:
-            return ConfigContext.EDGE
-        if mark is WireOmit.OTHER_LAYER:
-            for rule in field.metadata:
-                kind = declared_layer_kind(rule)
-                if kind is not None and kind in _OMITTED_AT:
-                    return _OMITTED_AT[kind]
-            raise ValueError(
-                "WireOmit.OTHER_LAYER needs an edge_only or profile_only Layering"
-            )
-    return None
-
-
-def same_state(a: object, b: object) -> bool:
-    """Whether *a* and *b* are equal or dump to the same JSON at *a*'s config level."""
-    if a == b:
-        return True
-    level = a.config_context if isinstance(a, VcoModel) else None
-    context = {"config_level": level} if level is not None else None
-    return _plain(a, context) == _plain(b, context)
-
-
-def _plain(value: object, context: dict[str, ConfigContext] | None) -> object:
-    if isinstance(value, BaseModel):
-        return value.model_dump(mode="json", by_alias=False, context=context)
-    if is_list(value):
-        return [_plain(v, context) for v in value]
-    if is_dict(value):
-        return {k: _plain(v, context) for k, v in value.items()}
-    return value
-
-
-# ---------------------------------------------------------------------------
-# RefOnly fields
-# ---------------------------------------------------------------------------
-
-# ---------------------------------------------------------------------------
 # VcoModel
 # ---------------------------------------------------------------------------
 
@@ -220,10 +131,9 @@ def _plain(value: object, context: dict[str, ConfigContext] | None) -> object:
 def _register_parametrization(cls: type[BaseModel]) -> None:
     """Make a parametrized generic model findable by pickle.
 
-    ``Data[Edge]`` is a class made when it is first written, named
-    ``Data[Edge]`` and found nowhere, so an instance of it, or a plan or an
-    error that holds the class, cannot be pickled. It is put in the module of
-    the generic class under that name, which is where pickle looks.
+    ``JsonRpcResponse[int]`` is a class made when it is first written and found
+    nowhere, so an instance of it cannot be pickled. It is put in the module of the
+    generic class under that name, which is where pickle looks.
     """
     metadata = cls.__pydantic_generic_metadata__
     if metadata["origin"] is None or metadata["parameters"]:
@@ -231,16 +141,6 @@ def _register_parametrization(cls: type[BaseModel]) -> None:
     module = sys.modules.get(cls.__module__)
     if module is not None:
         _ = module.__dict__.setdefault(cls.__qualname__, cls)
-
-
-@functools.cache
-def _ref_only_keys(cls: type[BaseModel]) -> dict[str, str]:
-    found: dict[str, str] = {}
-    for name, field_info in cls.model_fields.items():
-        if get_ref_only(field_info) is not None:
-            found[name] = name
-            found[_field_alias(field_info, name)] = name
-    return found
 
 
 class VcoModel(BaseModel):
@@ -255,97 +155,12 @@ class VcoModel(BaseModel):
         hide_input_in_errors=True,
     )
 
-    _config_context: ConfigContext | None = PrivateAttr(default=None)
-
-    def __init__(self, /, **data: object) -> None:
-        """Build the model from *data*; a ``RefOnly`` field given here is refused."""
-        keys = _ref_only_keys(type(self))
-        given = sorted({keys[key] for key in data if key in keys})
-        if given:
-            name = type(self).__name__
-            raise TypeError(
-                f"{name}.{given[0]} is a RefOnly field (it stands for a ref row and"
-                " a constructor never reads it): assign it after construction, or"
-                " state it in a draft or a document"
-            )
-        super().__init__(**data)
-
-    # pydantic validates input through a subclass's own __init__ unless it is marked so.
-    __init__.__pydantic_base_init__ = True  # pyright: ignore[reportFunctionMemberAccess] (pydantic's own marker)
-
-    @override
-    def model_post_init(self, validation_context: object, /) -> None:
-        level = _level_from_context(validation_context)
-        if level is not None:
-            self._config_context = level
-
     @override
     @classmethod
     def __pydantic_on_complete__(cls) -> None:
         super().__pydantic_on_complete__()
         _register_parametrization(cls)
         apply_vco_markers(cls)
-
-    @property
-    def config_context(self) -> ConfigContext | None:
-        """The config level set on this instance, if any."""
-        return self._config_context
-
-    def for_edge(self) -> Self:
-        """Set the edge config level on this model and every model inside it."""
-        _set_level(self, ConfigContext.EDGE)
-        return self
-
-    def for_profile(self) -> Self:
-        """Set the profile config level on this model and every model inside it."""
-        _set_level(self, ConfigContext.PROFILE)
-        return self
-
-    @model_serializer(mode="wrap")
-    def _serialize(
-        self, handler: SerializerFunctionWrapHandler, info: SerializationInfo
-    ) -> JsonObject:
-        context: object = info.context
-        context_level = _level_from_context(context)
-        dumped: JsonObject = handler(self)
-        level = context_level if context_level is not None else self.config_context
-        # pydantic passes None for by_alias when the caller did not set it.
-        by_alias = info.by_alias is not False
-        dumped = self._finish_dump(dumped, by_alias=by_alias)
-        if level is None:
-            return dumped
-
-        for name, field_info in type(self).model_fields.items():
-            if (
-                unwrap(_field_value(self, name)) is MISSING
-                or _omitted_level(field_info) is level
-            ):
-                key = _field_alias(field_info, name) if by_alias else name
-                _ = dumped.pop(key, None)
-        return dumped
-
-    def _finish_dump(self, dumped: JsonObject, *, by_alias: bool) -> JsonObject:
-        """The last step of a dump of this model; a subclass changes *dumped* here."""
-        del by_alias
-        return dumped
-
-
-def _set_level(value: object, level: ConfigContext) -> None:
-    if isinstance(value, VcoModel):
-        value._config_context = level  # pyright: ignore[reportPrivateUsage]
-        for name in type(value).model_fields:
-            _set_level(_field_value(value, name), level)
-        extra: Mapping[str, object] = value.model_extra or {}
-        for item in extra.values():
-            _set_level(item, level)
-    elif isinstance(value, Owned):
-        _set_level(value.stored, level)  # pyright: ignore[reportUnknownMemberType]
-    elif is_list(value):
-        for item in value:
-            _set_level(item, level)
-    elif is_dict(value):
-        for item in value.values():
-            _set_level(item, level)
 
 
 # ---------------------------------------------------------------------------
@@ -372,140 +187,6 @@ def unwrap_annotated(tp: object) -> object:
     return tp
 
 
-def _held_type(fi: FieldInfo) -> object:
-    """The type a field holds: its annotation, or the type inside its kind.
-
-    The kind is the one ``field_kind`` finds.
-
-    ``FieldInfo.annotation`` of a converted field is the carrier, so every
-    reader of a field's type reads it here.
-    """
-    from .layers import field_kind  # noqa: PLC0415 (layers imports this module)
-
-    return field_kind(fi).inner_type
-
-
-def discriminator_of(annotation: object) -> object | None:
-    """The discriminator of the union *annotation* is, or None if it has none.
-
-    It is read from the ``Annotated`` layers around the union: a
-    ``Discriminator``'s, or a ``Field(discriminator=...)``'s. It is a callable
-    or the name of a field.
-    """
-    while get_origin(annotation) is Annotated:
-        args = get_args(annotation)
-        for meta in args[1:]:
-            found = (
-                meta.discriminator
-                if isinstance(meta, (Discriminator, FieldInfo))
-                else None
-            )
-            if isinstance(found, Discriminator):
-                found = found.discriminator
-            if found is not None:
-                return found
-        annotation = args[0]
-    return None
-
-
-def _literal_values(annotation: object) -> tuple[object, ...]:
-    """The values of the ``Literal`` members of *annotation*."""
-    return tuple(
-        value
-        for member in union_members(unwrap_annotated(annotation))
-        if get_origin(inner := unwrap_annotated(member)) is Literal
-        for value in get_args(inner)
-    )
-
-
-type _KindReader = Callable[[object], type[VcoModel] | None]
-
-
-def kind_reader(
-    annotation: object, variants: Sequence[type[VcoModel]]
-) -> _KindReader | None:
-    """What gives the variant of a value of the union *annotation*, or None.
-
-    None when the union has no discriminator. A callable discriminator gives
-    a tag, and the variant is the one with that ``Tag``. A discriminator that
-    names a field gives the variant whose ``Literal`` holds the value of that
-    field (``_field_kind_reader``). The reader gives None for a value whose
-    tag no variant has.
-    """
-    discriminator = discriminator_of(annotation)
-    if isinstance(discriminator, str):
-        return _field_kind_reader(discriminator, variants)
-    if not callable(discriminator):
-        return None
-    by_tag: dict[Hashable, type[VcoModel]] = {}
-    for member in union_members(unwrap_annotated(annotation)):
-        variant = unwrap_annotated(member)
-        if get_origin(member) is not Annotated or not _is_vco_model_type(variant):
-            continue
-        for meta in get_args(member)[1:]:
-            if isinstance(meta, Tag):
-                _ = by_tag.setdefault(meta.tag, variant)
-    tagged = cast("Callable[[object], Hashable]", discriminator)
-    return lambda value: by_tag.get(tagged(value))
-
-
-def _field_kind_reader(name: str, variants: Sequence[type[VcoModel]]) -> _KindReader:
-    """The variant whose ``Literal`` field *name* holds a value's, else None.
-
-    The value of the field is read from an object under the field's key or
-    its python name, and from a model as its attribute.
-    """
-    by_value: dict[object, type[VcoModel]] = {}
-    keys: list[str] = []
-    for variant in variants:
-        field_info = variant.model_fields.get(name)
-        if field_info is None:
-            continue
-        keys.append(_field_alias(field_info, name))
-        for value in _literal_values(_held_type(field_info)):
-            _ = by_value.setdefault(value, variant)
-    keys.append(name)
-
-    def read(value: object) -> type[VcoModel] | None:
-        if is_dict(value):
-            tag = next((value[k] for k in keys if k in value), None)
-        else:
-            tag = cast("object", getattr(value, name, None))
-        try:
-            return by_value.get(tag)
-        except TypeError:  # a value no Literal holds, and not hashable
-            return None
-
-    return read
-
-
-type ListKind = Literal["keyed", "value", "positional", "undeclared", "untyped", "map"]
-"""How the items of a list field are told apart (``list_kind``).
-
-``"undeclared"`` is a list of models with neither ``KeyField`` nor
-``Positional()``, kept apart from ``"positional"`` so that such lists can be counted.
-"""
-
-
-def _is_model_members(members: Iterable[object]) -> bool:
-    """True if *members* is non-empty and every one is a VcoModel class."""
-    kept = list(members)
-    return bool(kept) and all(_is_vco_model_type(m) for m in kept)
-
-
-def _members_without_missing_and_none(annotation: object) -> list[object]:
-    """The union members of *annotation* as written.
-
-    ``MISSING`` and ``None`` are left out.
-    """
-    return [
-        inner
-        for member in union_members(unwrap_annotated(annotation))
-        for inner in [unwrap_annotated(member)]
-        if inner is not MISSING and inner is not type(None)
-    ]
-
-
 def wire_name(model: type[VcoModel], name: str) -> str:
     """The JSON key field *name* of *model* is written under.
 
@@ -526,7 +207,7 @@ def field_models(field_info: FieldInfo) -> tuple[type[VcoModel], ...]:
     empty tuple.
     """
     found: dict[type[VcoModel], None] = {}
-    _collect_models(_held_type(field_info), found)
+    _collect_models(field_info.annotation, found)
     return tuple(found)
 
 
@@ -538,58 +219,6 @@ def _collect_models(annotation: object, found: dict[type[VcoModel], None]) -> No
     elif get_origin(annotation) in (*_UNION_ORIGINS, list, dict, tuple):
         for member in get_args(annotation):
             _collect_models(member, found)
-
-
-def is_value_type(member: object) -> bool:
-    """Whether a list of *member* is a list of values, told apart by value."""
-    return (
-        any(member is t for t in (str, int, uuid.UUID, DottedQuad))
-        or get_origin(member) is Literal
-    )
-
-
-def list_kind(field_info: FieldInfo) -> ListKind | None:  # noqa: C901 (existing: split it when it next changes)
-    """How a list field's items are told apart, or None if it is not a list.
-
-    A ``dict`` of models is ``"map"``. Of lists: ``"keyed"`` has a
-    ``KeyField``, ``"positional"`` has ``Positional()``, ``"undeclared"`` is a
-    list of models with neither, ``"value"`` is a list of ``str``, ``int``,
-    ``UUID`` or ``Literal`` values,
-    ``"untyped"`` is any other list. ``MISSING`` and ``None`` in a union are
-    set aside.
-    """
-    is_dict_of_models = False
-    has_list = False
-    element_kind: Literal["model", "value", "other"] = "other"
-    for member in _members_without_missing_and_none(_held_type(field_info)):
-        origin = get_origin(member)
-        args = get_args(member)
-        if origin is dict and len(args) == 2:  # noqa: PLR2004  # dict[K, V] has two type arguments
-            value_members = _members_without_missing_and_none(args[1])
-            is_dict_of_models = is_dict_of_models or _is_model_members(value_members)
-        elif member is list or origin is list:
-            has_list = True
-            element_members = _members_without_missing_and_none(args[0]) if args else []
-            if _is_model_members(element_members):
-                element_kind = "model"
-            elif element_members and all(is_value_type(m) for m in element_members):
-                element_kind = "value"
-    if is_dict_of_models and not has_list:
-        return "map"
-    if not has_list:
-        return None
-    if get_key_spec(field_info) is not None:
-        return "keyed"
-    if is_positional(field_info):
-        return "positional"
-    if element_kind == "model":
-        return "undeclared"
-    return "value" if element_kind == "value" else "untyped"
-
-
-# ---------------------------------------------------------------------------
-# Context introspection
-# ---------------------------------------------------------------------------
 
 
 # ---------------------------------------------------------------------------
