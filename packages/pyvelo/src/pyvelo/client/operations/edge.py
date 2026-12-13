@@ -93,9 +93,7 @@ class EdgeMixin(Protocol):
 
         Returns:
             Array of configuration profiles in stack order (edge-specific, enterprise
-            profile), each containing their associated configuration modules. Every
-            module has the config level of its layer, as one read with
-            ``get_configuration`` has.
+            profile), each containing their associated configuration modules.
         """
         result = await self.portal(
             "edge/getEdgeConfigurationStack",

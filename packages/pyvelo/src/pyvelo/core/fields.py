@@ -307,16 +307,14 @@ class KeySpec:
 class Resolvable[IdentityT]:
     """Annotated marker: field accepts a name, resolves to a specific ID.
 
-    The merge engine detects when a string is provided where a newtype ID
-    is expected and calls the registered resolver for *identity_type*,
-    reading the ID off the identity it finds with *accessor*.
+    *accessor* reads the ID off an identity of *identity_type*.
 
     *accessor* is read once, on a probe that records what it reads, when the
     marker is built: it must read exactly one field of *identity_type* and
     return it, as in ``lambda i: i.segment_id``. That field's name is kept as
     ``attribute``. ``apply_vco_markers`` then refuses, at class creation, a
     field whose type cannot hold what the accessor returns. *exported_by_name*
-    makes an export write the identity's name where it reads back to the ID.
+    is kept on the processed marker the field holds.
     """
 
     __slots__: ClassVar[tuple[str, ...]] = (

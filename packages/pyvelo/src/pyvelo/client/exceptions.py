@@ -2,7 +2,7 @@
 
 The client's: an HTTP status, a JSON-RPC error, an empty result, a scan budget
 stop, the rate limit, the WebSocket and the credentials; then the module write
-and layer errors.
+errors.
 """
 
 from __future__ import annotations
