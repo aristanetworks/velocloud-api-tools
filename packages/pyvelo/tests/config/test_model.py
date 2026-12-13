@@ -202,3 +202,9 @@ def test_markers_reach_flatten() -> None:
         AddressGroup.model_validate(load("objects/address-groups/ut1-dc-servers.yaml"))
     )
     assert group.leaves[("prefixes", "10.99.0.0/16")] is True
+
+
+def test_interface_modes_are_required_in_the_schema() -> None:
+    defs = cast("dict[str, Any]", json_schemas()["Profile"])["$defs"]
+    for name in ("Access", "Trunk", "Routed", "Disabled"):
+        assert "mode" in defs[name]["required"]

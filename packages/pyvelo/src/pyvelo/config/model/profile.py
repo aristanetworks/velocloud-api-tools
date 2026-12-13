@@ -94,7 +94,7 @@ class Vlan(UserModel):
 class Access(UserModel):
     """A switched port carrying one VLAN untagged."""
 
-    mode: Literal["access"] = "access"
+    mode: Literal["access"]
     """A switched port carrying one VLAN untagged."""
     vlan: Name
     """The VLAN the port carries, by profile VLAN name."""
@@ -103,7 +103,7 @@ class Access(UserModel):
 class Trunk(UserModel):
     """A switched port carrying several VLANs tagged."""
 
-    mode: Literal["trunk"] = "trunk"
+    mode: Literal["trunk"]
     """A switched port carrying several tagged VLANs."""
     vlans: SortedSet[Name]
     """The VLANs the port carries, by profile VLAN name."""
@@ -114,7 +114,7 @@ class Trunk(UserModel):
 class Routed(UserModel):
     """A routed port."""
 
-    mode: Literal["routed"] = "routed"
+    mode: Literal["routed"]
     """A routed port with its own address."""
     role: Literal["lan", "wan"]
     """lan for a routed LAN port, wan for an internet or private WAN link."""
@@ -125,7 +125,7 @@ class Routed(UserModel):
 class Disabled(UserModel):
     """A port that is shut down."""
 
-    mode: Literal["disabled"] = "disabled"
+    mode: Literal["disabled"]
     """The port is shut down."""
 
 
