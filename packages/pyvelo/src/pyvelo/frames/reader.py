@@ -476,9 +476,7 @@ class FrameReader:
         request = GetEdgeLinkMetrics(
             edge_id=edge_id,
             interval=interval,
-            enterprise_id=(
-                self._enterprise_id if self._enterprise_id is not None else MISSING
-            ),
+            enterprise_id=self._enterprise_or_missing,
             metrics=metrics or MISSING,
             limit=limit if limit is not None else MISSING,
             sort=sort or MISSING,
@@ -506,9 +504,7 @@ class FrameReader:
         request = GetEdgeLinkSeries(
             edge_id=edge_id,
             interval=interval,
-            enterprise_id=(
-                self._enterprise_id if self._enterprise_id is not None else MISSING
-            ),
+            enterprise_id=self._enterprise_or_missing,
             metrics=metrics or MISSING,
             limit=limit if limit is not None else MISSING,
             sort=sort or MISSING,
@@ -576,9 +572,7 @@ class FrameReader:
         request = GetEdgeNetworkInterfaceMetrics(
             edge_id=edge_id,
             interval=interval,
-            enterprise_id=(
-                self._enterprise_id if self._enterprise_id is not None else MISSING
-            ),
+            enterprise_id=self._enterprise_or_missing,
             metrics=metrics or MISSING,
         )
         result = await self._client.get_edge_network_interface_metrics(request)
@@ -610,9 +604,7 @@ class FrameReader:
         request = GetEdgeNetworkInterfaceSeries(
             edge_id=edge_id,
             interval=interval,
-            enterprise_id=(
-                self._enterprise_id if self._enterprise_id is not None else MISSING
-            ),
+            enterprise_id=self._enterprise_or_missing,
             metrics=metrics or MISSING,
             max_samples=max_samples if max_samples is not None else MISSING,
         )
@@ -639,9 +631,7 @@ class FrameReader:
         request = GetEdgeSdwanPeerPathMetrics(
             edge_id=edge_id,
             interval=interval,
-            enterprise_id=(
-                self._enterprise_id if self._enterprise_id is not None else MISSING
-            ),
+            enterprise_id=self._enterprise_or_missing,
             peer_logical_id=peer_logical_id,
             metrics=metrics or list(SdwanPeerPathMetric),
         )
@@ -701,9 +691,7 @@ class FrameReader:
         request = GetEdgeSdwanPeerPathSeries(
             edge_id=edge_id,
             interval=interval,
-            enterprise_id=(
-                self._enterprise_id if self._enterprise_id is not None else MISSING
-            ),
+            enterprise_id=self._enterprise_or_missing,
             peer_logical_id=peer_logical_id,
             paths=paths,
             metrics=metrics or list(SdwanPeerPathMetric),
@@ -731,9 +719,7 @@ class FrameReader:
         tunnel's public IP; a tunnel with no series gives no rows.
         """
         metric_list = metrics or MISSING
-        enterprise_id = (
-            self._enterprise_id if self._enterprise_id is not None else MISSING
-        )
+        enterprise_id = self._enterprise_or_missing
 
         if edge_id is not None:
             request = GetNsdEdgeTunnelStats(
@@ -968,9 +954,7 @@ class FrameReader:
         request = GetLinkQualityEvents(
             edge_id=edge_id,
             interval=interval,
-            enterprise_id=(
-                self._enterprise_id if self._enterprise_id is not None else MISSING
-            ),
+            enterprise_id=self._enterprise_or_missing,
             max_samples=max_samples if max_samples is not None else MISSING,
             links=links or MISSING,
             minutes_per_sample=(
@@ -1015,9 +999,7 @@ class FrameReader:
     ) -> Frame:
         """The enterprise's NNI counters over *interval*, one row per gateway NNI."""
         request = GetEnterpriseNniMetrics(
-            enterprise_id=(
-                self._enterprise_id if self._enterprise_id is not None else MISSING
-            ),
+            enterprise_id=self._enterprise_or_missing,
             interval=interval,
             metrics=metrics or MISSING,
         )
@@ -1049,9 +1031,7 @@ class FrameReader:
         *sort* orders the NNIs and *nnis* limits the series to those NNIs.
         """
         request = GetEnterpriseNniSeries(
-            enterprise_id=(
-                self._enterprise_id if self._enterprise_id is not None else MISSING
-            ),
+            enterprise_id=self._enterprise_or_missing,
             interval=interval,
             metrics=metrics or MISSING,
             limit=limit if limit is not None else MISSING,
@@ -1108,9 +1088,7 @@ class FrameReader:
             ),
         )
         request = GetEnterpriseEvents(
-            enterprise_id=(
-                self._enterprise_id if self._enterprise_id is not None else MISSING
-            ),
+            enterprise_id=self._enterprise_or_missing,
             interval=interval,
         )
         paged = self._client.get_enterprise_events(request, filters=filters, sort=sort)
@@ -1146,9 +1124,7 @@ class FrameReader:
             params=source_params(filters=filters, sort=sort, max_items=max_items),
         )
         request = GetEnterpriseEdges(
-            enterprise_id=(
-                self._enterprise_id if self._enterprise_id is not None else MISSING
-            ),
+            enterprise_id=self._enterprise_or_missing,
             with_=[GetEdgesWith.SITE],
             fields_needed=EDGE_FIELDS,
         )
@@ -1180,9 +1156,7 @@ class FrameReader:
             params=source_params(filters=filters, sort=sort, max_items=max_items),
         )
         request = GetEnterpriseEdges(
-            enterprise_id=(
-                self._enterprise_id if self._enterprise_id is not None else MISSING
-            ),
+            enterprise_id=self._enterprise_or_missing,
             with_=[GetEdgesWith.LINKS],
             fields_needed=LINK_EDGE_FIELDS,
         )
@@ -1236,9 +1210,7 @@ class FrameReader:
             with_.append(GetEnterpriseConfigurationsWith.EDGE_COUNT)
 
         request = GetEnterpriseConfigurations(
-            enterprise_id=(
-                self._enterprise_id if self._enterprise_id is not None else MISSING
-            ),
+            enterprise_id=self._enterprise_or_missing,
             with_=with_ or MISSING,
         )
         items = await self._client.portal_list(
@@ -1302,9 +1274,7 @@ class FrameReader:
             params=source_params(interval=interval, filters=filters),
         )
         request = GetLinkInsightsOverview(
-            enterprise_id=(
-                self._enterprise_id if self._enterprise_id is not None else MISSING
-            ),
+            enterprise_id=self._enterprise_or_missing,
             interval=window,
         )
         spec = GetLinkInsightsOverview.filterable
@@ -1326,9 +1296,7 @@ class FrameReader:
         source: Source,
     ) -> tuple[SummaryRows, InsightsContext]:
         request = GetLinkDegradationSummary(
-            enterprise_id=(
-                self._enterprise_id if self._enterprise_id is not None else MISSING
-            ),
+            enterprise_id=self._enterprise_or_missing,
             interval=window,
             view_by=view_by,
             limit=MISSING if limit is None else limit,
@@ -1358,9 +1326,7 @@ class FrameReader:
         source: Source,
     ) -> tuple[SummaryRows, InsightsContext]:
         request = GetLinkFlapSummary(
-            enterprise_id=(
-                self._enterprise_id if self._enterprise_id is not None else MISSING
-            ),
+            enterprise_id=self._enterprise_or_missing,
             interval=window,
             view_by=view_by,
             limit=MISSING if limit is None else limit,
@@ -1438,6 +1404,10 @@ class FrameReader:
             window, view_by, limit=limit, filters=filters, source=source
         )
         return summary_frame(rows, view_by, ctx)
+
+    @property
+    def _enterprise_or_missing(self) -> int | MISSING:  # ty: ignore[invalid-type-form]
+        return self._enterprise_id if self._enterprise_id is not None else MISSING
 
     async def _series(  # noqa: PLR0913 (the request, the reader and the grid)
         self,
@@ -1630,9 +1600,7 @@ class FrameReader:
             ),
         )
         request = GetLinkDegradationDetails(
-            enterprise_id=(
-                self._enterprise_id if self._enterprise_id is not None else MISSING
-            ),
+            enterprise_id=self._enterprise_or_missing,
             interval=window,
             quick_search=MISSING if quick_search is None else quick_search,
         )
