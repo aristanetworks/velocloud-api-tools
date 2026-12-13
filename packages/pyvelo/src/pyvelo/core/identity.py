@@ -162,8 +162,7 @@ class ResolverNotLoadedError(ResolutionError):
             candidates=[],
             message=(
                 f"The {type_name} lookups are not loaded, so a {label} cannot be "
-                "found yet. ConfigPipeline's apply, plan and save load the lookups "
-                "they need; outside the pipeline, load the resolver first "
+                "found yet; load the resolver first "
                 "(`await resolver.load(ResolverContext(...))`)."
             ),
         )

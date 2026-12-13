@@ -70,7 +70,7 @@ class MockVcoClient(VcoClient):
     :meth:`seed`. A ``stack`` seeds
     it with both its configurations and is served for every edge. A load reads
     the stack from the store, as new objects each time, so a second load sees
-    what a save stored. The store also holds the one segment
+    what an update stored. The store also holds the one segment
     ``get_enterprise_network_segments`` answers, as an object a ref row can
     point at; :meth:`add_service` adds the services. The other calls are
     answered here.

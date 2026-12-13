@@ -42,7 +42,7 @@ def whole(value: object) -> int | None:
 
 
 def same_json(a: object, b: object) -> bool:
-    """Whether *a* and *b* are one JSON value, as a save compares them."""
+    """Whether *a* and *b* are one JSON value; a bool never equals a number."""
     if a is b:
         return True
     if isinstance(a, bool) or isinstance(b, bool):

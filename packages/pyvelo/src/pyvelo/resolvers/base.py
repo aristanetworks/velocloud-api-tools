@@ -300,9 +300,9 @@ class BaseResolver[IdentityT]:
 class ResolverRegistry:
     """Registry of resolvers keyed by identity type.
 
-    Resolvers are registered once, then the context is set when the
-    configuration pipeline loads data. All lookup and resolve calls
-    delegate to the registered resolver for the given identity type.
+    Resolvers are registered once, then the context is set with ``set_context``.
+    All lookup and resolve calls delegate to the registered resolver for the
+    given identity type.
     """
 
     def __init__(self) -> None:

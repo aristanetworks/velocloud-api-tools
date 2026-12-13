@@ -42,7 +42,13 @@ def test_no_kept_source_names_the_engine() -> None:
         for p in root.rglob("*.py")
         if any(
             s in p.read_text()
-            for s in ("pyvelo.engine", "pyvelo.config", "client.models.configuration")
+            for s in (
+                "pyvelo.engine",
+                "pyvelo.config",
+                "client.models.configuration",
+                "ConfigPipeline",
+                "configuration pipeline",
+            )
         )
     ]
     assert hits == []

@@ -134,8 +134,7 @@ def test_the_not_loaded_message_names_the_type_and_the_label() -> None:
 
     assert message == (
         "The NetworkServiceIdentity lookups are not loaded, so a network service "
-        "cannot be found yet. ConfigPipeline's apply, plan and save load the "
-        "lookups they need; outside the pipeline, load the resolver first "
+        "cannot be found yet; load the resolver first "
         "(`await resolver.load(ResolverContext(...))`)."
     )
     error = ResolverNotLoadedError(NetworkServiceIdentity)
