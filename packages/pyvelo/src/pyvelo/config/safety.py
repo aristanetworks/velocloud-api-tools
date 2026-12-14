@@ -41,7 +41,7 @@ _COUNTS: Final[Mapping[bool, frozenset[str]]] = {
 }
 
 
-@dataclass(frozen=True)
+@dataclass
 class ScheduleRefused(Exception):  # noqa: N818 (a refusal, not a failure)
     """Steps that cannot all run safely, with the step that fails and why."""
 
@@ -49,11 +49,16 @@ class ScheduleRefused(Exception):  # noqa: N818 (a refusal, not a failure)
     problems: tuple[str, ...]
     rendered: str = ""
 
+    def __post_init__(self) -> None:
+        """Keep the fields as the exception's arguments, so it pickles."""
+        super().__init__(self.step, self.problems, self.rendered)
+
     @override
     def __str__(self) -> str:
         """One line per problem, prefixed with where it was found."""
+        text = f" ({self.rendered})" if self.rendered else ""
         where = {"refused": "refused", "end": "after the last step"}.get(
-            str(self.step), f"step {self.step} ({self.rendered})"
+            str(self.step), f"step {self.step}{text}"
         )
         return "\n".join(f"{where}: {problem}" for problem in self.problems)
 
