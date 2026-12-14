@@ -13,7 +13,6 @@ from pyvelo.client.schemas.metrics import EdgeDestMetricsItem
 from pyvelo.core import ApiInterval, F
 from pyvelo.frames._flow import FlowContext, edge_flow_totals_frame
 from pyvelo.frames._names import Names
-from pyvelo.frames._series import denormalize_timeseries
 from pyvelo.frames._time import align_interval
 from pyvelo.frames.columns import Col, declared_frame
 from pyvelo.frames.enums import FlowGroupBy
@@ -334,34 +333,6 @@ class TestOtherBucketFiltering:
         assert [r["dest_domain"] for r in frame] == ["chat", "other", "mail"]
         assert frame.meta is not None
         assert frame.meta.others is None
-
-    def test_denormalize_timeseries_drops_last_other(self) -> None:
-        items = [
-            {
-                "name": "app1",
-                "series": [
-                    {
-                        "metric": "bytesRx",
-                        "start_time": 1700000000000,
-                        "tick_interval": 300000,
-                        "data": [1, 2],
-                    },
-                ],
-            },
-            {
-                "name": "other",
-                "series": [
-                    {
-                        "metric": "bytesRx",
-                        "start_time": 1700000000000,
-                        "tick_interval": 300000,
-                        "data": [9, 9],
-                    },
-                ],
-            },
-        ]
-        frame = denormalize_timeseries(items, "name", drop_synthetic_other=True)
-        assert [row["name"] for row in frame] == ["app1", "app1"]
 
 
 T0 = datetime(2026, 1, 1, tzinfo=UTC)

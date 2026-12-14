@@ -8,7 +8,6 @@ from pyvelo.client.filters.report import Reported
 from pyvelo.client.schemas.metrics import EdgeDestMetricsItem, EdgeDestSeriesItem
 from pyvelo.core import ApiInterval
 from pyvelo.frames._helpers import without_synthetic_other
-from pyvelo.frames._series import denormalize_timeseries
 from pyvelo.frames.enums import FlowGroupBy
 from pyvelo.frames.reader import FrameReader
 
@@ -46,22 +45,6 @@ def test_last_real_other_with_values_kept() -> None:
 def test_capitalised_other_kept() -> None:
     items = [{"name": "Other"}]
     assert len(without_synthetic_other(items, MEASURES)) == 1
-
-
-def test_series_last_other_dropped_only_when_asked() -> None:
-    items = [{"name": "a", "series": SERIES}, {"name": "other", "series": SERIES}]
-    dropped = denormalize_timeseries(items, "name", drop_synthetic_other=True)
-    assert set(dropped.to_polars()["name"]) == {"a"}
-    assert set(denormalize_timeseries(items, "name").to_polars()["name"]) == {
-        "a",
-        "other",
-    }
-
-
-def test_series_other_not_last_kept() -> None:
-    items = [{"name": "other", "series": SERIES}, {"name": "a", "series": SERIES}]
-    frame = denormalize_timeseries(items, "name", drop_synthetic_other=True)
-    assert set(frame.to_polars()["name"]) == {"other", "a"}
 
 
 @final

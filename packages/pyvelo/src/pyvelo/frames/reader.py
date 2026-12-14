@@ -3,8 +3,8 @@
 Where the VCO has one method per grouping or statistic, one call here takes
 the choice as a parameter (``FlowGroupBy``, ``FirewallType``,
 ``EnterpriseFirewallType``). A ``_metrics`` call totals the interval; a
-``_series`` call gives a row per sample. Flow and QoE series and events stamp
-rows in ``ts``; the other series keep ``timestamp``.
+``_series`` call, and ``get_nsd_tunnel_metrics``, give a row per sample, stamped
+in ``ts``.
 """
 
 from __future__ import annotations
@@ -101,7 +101,6 @@ from pyvelo.frames._health import (
     health_series_frame,
     health_totals_frame,
 )
-from pyvelo.frames._helpers import get_field
 from pyvelo.frames._interface import interface_series_frame, interface_totals_frame
 from pyvelo.frames._inventory import (
     EDGE_FIELDS,
@@ -143,9 +142,9 @@ from pyvelo.frames._names import (
     wanted,
 )
 from pyvelo.frames._nni import nni_series_frame, nni_totals_frame
+from pyvelo.frames._nsd import nsd_metrics, nsd_series_frame
 from pyvelo.frames._path import path_series_frame, path_totals_frame
 from pyvelo.frames._qoe import QoeContext, qoe_frame
-from pyvelo.frames._series import denormalize_timeseries
 from pyvelo.frames._time import align_interval, utc_now
 from pyvelo.frames.enums import EnterpriseFirewallType
 from pyvelo.frames.frame import Frame
@@ -153,7 +152,7 @@ from pyvelo.frames.meta import AppliedFilter, Source, Vantage, source_params
 
 if typing.TYPE_CHECKING:
     import uuid
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Sequence
     from datetime import timedelta
 
     from pyvelo.client.enums.monitoring import DegradationWith
@@ -161,6 +160,10 @@ if typing.TYPE_CHECKING:
     from pyvelo.client.filters.spec import FilterSpec
     from pyvelo.client.paged import Collected
     from pyvelo.client.protocol import VcoClientProtocol
+    from pyvelo.client.schemas.metrics import (
+        NsdEdgeTunnelStatsResultItem,
+        NsdTunnelStatsResultItem,
+    )
     from pyvelo.core import ApiInterval
     from pyvelo.core.base import ApiFilterTree
     from pyvelo.core.filters import Filter, Scalar, Sort
@@ -712,40 +715,46 @@ class FrameReader:
         edge_id: int | None = None,
         metrics: list[NsdTunnelStatsMetric] | None = None,
     ) -> Frame:
-        """The tunnel series of the non-SD-WAN destination *nsd_logical_id*.
-
-        With *edge_id*, only that edge's tunnels. The ``tunnel`` column is the
-        tunnel's public IP; a tunnel with no series gives no rows.
-        """
-        metric_list = metrics or MISSING
-        enterprise_id = self._enterprise_or_missing
-
+        """NSD *nsd_logical_id*'s tunnel series, from its gateways or edge *edge_id*."""
+        sent = nsd_metrics(metrics, edge=edge_id is not None)
+        result: Sequence[NsdTunnelStatsResultItem | NsdEdgeTunnelStatsResultItem]
         if edge_id is not None:
-            request = GetNsdEdgeTunnelStats(
-                enterprise_id=enterprise_id,
-                nsd_logical_id=nsd_logical_id,
-                edge_id=edge_id,
-                interval=interval,
-                metrics=metric_list,
+            result = await self._client.get_nsd_edge_tunnel_stats(
+                GetNsdEdgeTunnelStats(
+                    enterprise_id=self._enterprise_or_missing,
+                    nsd_logical_id=nsd_logical_id,
+                    edge_id=edge_id,
+                    interval=interval,
+                    metrics=sent,
+                )
             )
-            result = await self._client.get_nsd_edge_tunnel_stats(request)
         else:
-            request = GetNsdTunnelStats(
-                enterprise_id=enterprise_id,
-                nsd_logical_id=nsd_logical_id,
-                interval=interval,
-                metrics=metric_list,
+            result = await self._client.get_nsd_tunnel_stats(
+                GetNsdTunnelStats(
+                    enterprise_id=self._enterprise_or_missing,
+                    nsd_logical_id=nsd_logical_id,
+                    interval=interval,
+                    metrics=sent,
+                )
             )
-            result = await self._client.get_nsd_tunnel_stats(request)
-
-        tunnels: list[dict[str, Any]] = []
-        for item in result:
-            public_ip = get_field(item, "data_center_public_ip") or get_field(
-                item, "nvs_public_ip"
-            )
-            if series := get_field(item, "series"):
-                tunnels.append({"name": public_ip or "", "series": series})
-        return denormalize_timeseries(tunnels, "tunnel")
+        return nsd_series_frame(
+            result,
+            sent,
+            nsd_logical_id=nsd_logical_id,
+            edge_id=edge_id,
+            enterprise_id=self._enterprise_id,
+            interval=interval,
+            source=Source(
+                method="get_nsd_tunnel_metrics",
+                params=source_params(
+                    nsd_logical_id=nsd_logical_id,
+                    interval=interval,
+                    edge_id=edge_id,
+                    metrics=metrics,
+                ),
+            ),
+            names=await self._names(ids=edge_id is not None and bool(result)),
+        )
 
     # -----------------------------------------------------------------------
     # Group 8: Edge Firewall (5 → 2)
