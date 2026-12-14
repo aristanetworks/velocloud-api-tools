@@ -5,7 +5,8 @@ from typing import Any, Final
 import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
-from lab_pairs import NORMALISATIONS, PAIRS, SPOKE_2, Pair, after_of, before_of
+from lab_pair_rows import SPOKE_2, Pair
+from lab_pairs import NORMALISATIONS, PAIRS, after_of, before_of
 from lab_stages import CHECK_STAGES, FIXTURES, STAGES, WRITE_CHECKS
 from put_context import (
     REGISTRIES,

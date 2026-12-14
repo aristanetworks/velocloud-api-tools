@@ -3,7 +3,8 @@ from ipaddress import IPv4Interface
 from typing import Any, Final
 
 import pytest
-from lab_pairs import SPOKE_1, derived_before, provisioned
+from lab_pair_rows import SPOKE_1, provisioned
+from lab_pairs import derived_before
 from lab_stages import edge_at, edited, readable
 from put_context import desired_at
 from pyvelo.config.bindings.desired import PutError
