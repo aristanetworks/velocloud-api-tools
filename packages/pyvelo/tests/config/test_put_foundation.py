@@ -2,8 +2,10 @@ import dataclasses
 from typing import Any, Final
 
 import pytest
-from lab_stages import profile_at, snapshot
+from lab_stages import profile_at, readable, snapshot
+from put_context import desired_at
 from pyvelo.config.bindings import PROFILE
+from pyvelo.config.bindings.business_policy_get import BUSINESS_POLICY
 from pyvelo.config.bindings.desired import Desired, PutError
 from pyvelo.config.bindings.helpers import segment_ids
 from pyvelo.config.bindings.interfaces_get import INTERFACES
@@ -17,7 +19,7 @@ from pyvelo.config.bindings.put_helpers import (
     stamped,
     with_module,
 )
-from pyvelo.config.bindings.puts import Put, checked_puts
+from pyvelo.config.bindings.puts import BUSINESS_POLICY_PUT, Put, checked_puts
 from pyvelo.config.bindings.vlans_get import VLANS
 from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.wire import template
@@ -192,6 +194,36 @@ def test_put_refs_stores_one_row_as_an_object_and_none_as_null() -> None:
     put_refs(module, "mine", [])
     put_refs(module, "other", [])
     assert module["refs"] is None
+
+
+def test_put_refs_with_no_rows_leaves_a_module_without_refs_untouched() -> None:
+    module: dict[str, Json] = {"data": {}}
+    put_refs(module, "mine", [])
+    assert module == {"data": {}}
+
+
+def test_put_refs_with_unchanged_rows_leaves_refs_as_stored() -> None:
+    one: dict[str, Json] = {"logicalId": "x"}
+    stored: dict[str, Json] = {"mine": one}
+    module: dict[str, Json] = {"data": {}, "refs": stored}
+    put_refs(module, "mine", [one])
+    assert module["refs"] is stored
+    nulled: dict[str, Json] = {"data": {}, "refs": None}
+    put_refs(nulled, "mine", [])
+    assert nulled["refs"] is None
+
+
+def test_an_identity_business_policy_put_adds_no_refs_key() -> None:
+    stage = "15-css-profile"
+    wire, names = profile_at(stage)
+    assert "refs" not in wire.modules["QOS"]
+    current = readable(BUSINESS_POLICY.get(wire, names))
+    put = BUSINESS_POLICY_PUT.put(
+        wire,
+        {name: readable(rules) for name, rules in current.items()},
+        desired_at(stage),
+    )
+    assert "refs" not in put.modules["QOS"]
 
 
 def test_desired_names_edges_groups_and_applications() -> None:

@@ -118,6 +118,10 @@ def put_refs(
             refs[ref] = row
         case _:
             refs[ref] = list(rows)
+    if refs.get(ref) == (found.get(ref) if is_dict(found) else None) and (
+        (ref in refs) == (is_dict(found) and ref in found)
+    ):
+        return
     module["refs"] = refs or None
 
 
