@@ -51,7 +51,7 @@ def test_every_stage_resolves_its_modules() -> None:
 
 
 def test_every_write_check_resolves_its_modules() -> None:
-    assert len(CHECK_STAGES) == 27
+    assert len(CHECK_STAGES) == 29
     for stage in CHECK_STAGES:
         for digest in module_hashes(stage, WRITE_CHECKS):
             assert (WRITE_CHECKS / "modules" / f"{digest}.json").is_file()

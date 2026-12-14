@@ -3,17 +3,17 @@
  "edges": {
   "chk-6-h": {
    "modules": {
-    "deviceSettings": "0c1031f1a684359a",
-    "firewall": "d9eabef984995fc8"
+    "deviceSettings": "50f826a74058e87d",
+    "firewall": "723112bfbb74a74d"
    },
    "profile": "chk-6-hp",
    "record": {
     "activationState": "PENDING",
     "deviceFamily": "EDGE6X0",
     "edgeState": "NEVER_ACTIVATED",
-    "id": 7607,
+    "id": 7608,
     "licenses": [],
-    "logicalId": "d8d40d93-ad82-5a94-9023-26b02d44c84a",
+    "logicalId": "652c08aa-16f2-5d68-96ac-b3c5a5197e0a",
     "modelNumber": "edge6X0",
     "name": "chk-6-h"
    }
@@ -22,28 +22,28 @@
  "profiles": {
   "chk-6-hp": {
    "modules": {
-    "QOS": "c14b5675913c4ba8",
-    "deviceSettings": "d6c6687f1ab955ce",
-    "firewall": "15c987e66be377cd"
+    "QOS": "b1811be8419abdea",
+    "deviceSettings": "bfde7c0dd32024eb",
+    "firewall": "fdbf51f414ada3c1"
    },
    "record": {
     "configurationType": "SEGMENT_BASED",
-    "id": 11920,
-    "logicalId": "89c40857-ec55-5ab1-820e-e5be5aec6cd7",
+    "id": 11924,
+    "logicalId": "a0377f63-cd1a-5045-8027-5107936e66d3",
     "name": "chk-6-hp",
     "schemaVersion": "3.0.0"
    }
   },
   "chk-6-sp": {
    "modules": {
-    "QOS": "bd598417473551a0",
-    "deviceSettings": "65bf5eb6ea8c68c4",
-    "firewall": "841b15e9306ead83"
+    "QOS": "6fa15bab43229f97",
+    "deviceSettings": "262c905ca6b021a9",
+    "firewall": "8d84f32e1bc50a77"
    },
    "record": {
     "configurationType": "SEGMENT_BASED",
-    "id": 11922,
-    "logicalId": "afbf48c8-afe0-5caa-acef-d147b69cf129",
+    "id": 11926,
+    "logicalId": "13ad534d-aef3-5aaa-9724-a9c4bf87aa8a",
     "name": "chk-6-sp",
     "schemaVersion": "3.0.0"
    }
@@ -52,27 +52,27 @@
  "services": [
   {
    "data": {
-    "logicalId": "d8d40d93-ad82-5a94-9023-26b02d44c84a",
+    "logicalId": "652c08aa-16f2-5d68-96ac-b3c5a5197e0a",
     "roles": {
      "backHaulEdge": false,
      "edgeHub": true,
      "edgeToEdgeBridge": false
     }
    },
-   "edgeId": 7607,
-   "id": 33504,
-   "logicalId": "ee094d6f-03c5-5656-a6e8-bba6ffa31dda",
-   "name": "chk-6-h_11922_59707_26614",
+   "edgeId": 7608,
+   "id": 33506,
+   "logicalId": "202c1184-d086-5846-9d21-73c4c2a56d44",
+   "name": "chk-6-h_11926_59730_26614",
    "object": "NETWORK_SERVICE",
    "parentGroupId": null,
    "type": "edgeHub"
   },
   {
    "data": {},
-   "edgeId": 7607,
-   "id": 33503,
-   "logicalId": "621ff0d0-547b-56cb-83d9-445b348f2857",
-   "name": "Edge VNF-7607-1797233678416",
+   "edgeId": 7608,
+   "id": 33505,
+   "logicalId": "7a155aa5-6c74-5768-a47a-683b6f5c5495",
+   "name": "Edge VNF-7608-1797234012900",
    "object": "NETWORK_SERVICE",
    "parentGroupId": null,
    "type": "securityVnf"

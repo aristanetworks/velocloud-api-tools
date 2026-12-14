@@ -1,0 +1,81 @@
+{
+ "address_groups": [],
+ "edges": {
+  "chk-6-h": {
+   "modules": {
+    "deviceSettings": "50f826a74058e87d",
+    "firewall": "723112bfbb74a74d"
+   },
+   "profile": "chk-6-hp",
+   "record": {
+    "activationState": "PENDING",
+    "deviceFamily": "EDGE6X0",
+    "edgeState": "NEVER_ACTIVATED",
+    "id": 7608,
+    "licenses": [],
+    "logicalId": "652c08aa-16f2-5d68-96ac-b3c5a5197e0a",
+    "modelNumber": "edge6X0",
+    "name": "chk-6-h"
+   }
+  }
+ },
+ "profiles": {
+  "chk-6-hp": {
+   "modules": {
+    "QOS": "b1811be8419abdea",
+    "deviceSettings": "bfde7c0dd32024eb",
+    "firewall": "fdbf51f414ada3c1"
+   },
+   "record": {
+    "configurationType": "SEGMENT_BASED",
+    "id": 11924,
+    "logicalId": "a0377f63-cd1a-5045-8027-5107936e66d3",
+    "name": "chk-6-hp",
+    "schemaVersion": "3.0.0"
+   }
+  },
+  "chk-6-sp": {
+   "modules": {
+    "QOS": "6fa15bab43229f97",
+    "deviceSettings": "d64a53cc140c4dab",
+    "firewall": "8d84f32e1bc50a77"
+   },
+   "record": {
+    "configurationType": "SEGMENT_BASED",
+    "id": 11926,
+    "logicalId": "13ad534d-aef3-5aaa-9724-a9c4bf87aa8a",
+    "name": "chk-6-sp",
+    "schemaVersion": "3.0.0"
+   }
+  }
+ },
+ "services": [
+  {
+   "data": {
+    "logicalId": "652c08aa-16f2-5d68-96ac-b3c5a5197e0a",
+    "roles": {
+     "backHaulEdge": true,
+     "edgeHub": true,
+     "edgeToEdgeBridge": false
+    }
+   },
+   "edgeId": 7608,
+   "id": 33506,
+   "logicalId": "202c1184-d086-5846-9d21-73c4c2a56d44",
+   "name": "chk-6-h_11926_59730_26614",
+   "object": "NETWORK_SERVICE",
+   "parentGroupId": null,
+   "type": "edgeHub"
+  },
+  {
+   "data": {},
+   "edgeId": 7608,
+   "id": 33505,
+   "logicalId": "7a155aa5-6c74-5768-a47a-683b6f5c5495",
+   "name": "Edge VNF-7608-1797234012900",
+   "object": "NETWORK_SERVICE",
+   "parentGroupId": null,
+   "type": "securityVnf"
+  }
+ ]
+}
