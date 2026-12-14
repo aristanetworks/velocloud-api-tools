@@ -1,8 +1,6 @@
 """Reads of a business policy rule's action: class, priority, routes and steering."""
 
-import re
 from dataclasses import dataclass
-from decimal import Decimal
 from typing import Final, Literal, TypedDict
 
 from pyvelo.config.bindings.base import Names, Read, Unrepresentable
@@ -16,8 +14,9 @@ from pyvelo.config.bindings.helpers import (
     typed,
     unknown_key,
 )
+from pyvelo.config.bindings.policy_steering import STEERING_KEYS, read_steering
 from pyvelo.config.bindings.vpn import HUB_REF
-from pyvelo.config.model.policy import DefaultRuleAction, Steering
+from pyvelo.config.model.policy import DefaultRuleAction
 from pyvelo.config.snapshot import ProfileWire
 from pyvelo.core.json import Json, is_dict, is_list
 
@@ -41,21 +40,7 @@ ROUTES: Final[dict[str, tuple[str, dict[str, str]]]] = {
         {"auto": "auto", "gateway": "multi-path", "direct": "direct"},
     ),
 }
-LINK_POLICIES: Final = {
-    "auto": "auto",
-    "preferred": "preferred",
-    "preferredCorrect": "error-correction",
-    "fixed": "mandatory",
-    "available": "available",
-}
-SERVICE_GROUPS: Final = {
-    "ALL": None,
-    "PUBLIC_WIRED": "public-wired",
-    "PUBLIC_WIRELESS": "public-wireless",
-    "PRIVATE_WIRED": "private-wired",
-}
 NSD_ROUTE_TYPE: Final = "edge2DataCenter"
-STEERING_KEYS: Final = ("linkPolicy", "serviceGroup", "interface", "wanlink")
 TYPICAL_SCHEDULER: Final[dict[str, Json]] = {
     "bandwidth": -1,
     "bandwidthCapPct": -1,
@@ -71,13 +56,6 @@ ACTION_FILLER: Final[dict[str, Json]] = {
     "userDisableConditionalBh": False,
     "natIpVersion": None,
 }
-NO_SLA: Final[dict[str, Json]] = {"jitterMs": "0", "latencyMs": "0", "lossPct": "0.0"}
-OFF_LOSS: Final = ("0.0", "0")
-SPELLINGS: Final = {
-    "jitterMs": re.compile(r"[0-9]+"),
-    "lossPct": re.compile(r"[0-9]+\.[0-9]{2}|0\.0|0"),
-}
-EXAMPLES: Final = {"jitterMs": '"15"', "lossPct": '"4.00"'}
 TYPICAL_ROUTE: Final[dict[str, Json]] = {"linkInternalLogicalId": "auto"}
 ROUTE_FILLER: Final[dict[str, Json]] = {
     "icmpLogicalId": None,
@@ -210,82 +188,6 @@ def _dscp(label: str, action: dict[str, Json], internet: str) -> Unrepresentable
     return None
 
 
-def _number[N: (int, Decimal)](
-    label: str, key: str, value: Json, kind: type[N]
-) -> Read[N]:
-    if not isinstance(value, str) or not SPELLINGS[key].fullmatch(value):
-        return Unrepresentable(
-            f"{label} sla: {key} is {shown(value)}, not written as {EXAMPLES[key]}"
-        )
-    return kind(value)
-
-
-def _no_thresholds(label: str, sla: Json) -> Unrepresentable | None:
-    off = as_object(sla)
-    if off.get("lossPct") in OFF_LOSS:
-        off = {**off, "lossPct": NO_SLA["lossPct"]}
-    return unknown_key(f"{label} sla", off, NO_SLA) or expect(
-        f"{label} sla", off, NO_SLA
-    )
-
-
-def _target(label: str, action: dict[str, Json]) -> Read[dict[str, Json]]:
-    copies = {
-        key: [as_object(action.get(key)).get(k) for k in STEERING_KEYS]
-        for key in ROUTES
-    }
-    first, *rest = copies.values()
-    if any(copy != first for copy in rest):
-        return Unrepresentable(
-            f"{label}: the route actions steer differently: {shown(copies)}"
-        )
-    link_policy, group, interface, wanlink = first
-    mode = LINK_POLICIES.get(link_policy) if isinstance(link_policy, str) else None
-    if mode is None or not isinstance(group, str) or group not in SERVICE_GROUPS:
-        return Unrepresentable(
-            f"{label}: steering is {shown(link_policy)} to {shown(group)}"
-        )
-    if interface != wanlink or not isinstance(interface, str):
-        return Unrepresentable(
-            f"{label}: steering interface {shown(interface)}"
-            f" is not wanlink {shown(wanlink)}"
-        )
-    port = None if interface == "auto" else interface
-    return {"mode": mode, "transport_group": SERVICE_GROUPS[group], "port": port}
-
-
-def _thresholds(label: str, sla: Json, service_class: str) -> Read[dict[str, object]]:
-    thresholds = as_object(sla)
-    if problem := unknown_key(f"{label} sla", thresholds, NO_SLA) or expect(
-        f"{label} sla", thresholds, {"latencyMs": "0"}
-    ):
-        return problem
-    loss = _number(label, "lossPct", thresholds.get("lossPct"), Decimal)
-    if isinstance(loss, Unrepresentable):
-        return loss
-    jitter = _number(label, "jitterMs", thresholds.get("jitterMs"), int)
-    if isinstance(jitter, Unrepresentable):
-        return jitter
-    realtime = service_class == "realtime"
-    return {"loss_pct": loss, "jitter_ms": jitter if realtime or jitter else None}
-
-
-def _steering(
-    label: str, action: dict[str, Json], service_class: str
-) -> Read[Steering]:
-    target = _target(label, action)
-    if isinstance(target, Unrepresentable):
-        return target
-    sla = action.get("sla")
-    if target["mode"] == "error-correction" and sla is not None:
-        thresholds = _thresholds(label, sla, service_class)
-    else:
-        thresholds = (sla is not None and _no_thresholds(label, sla)) or {}
-    if isinstance(thresholds, Unrepresentable):
-        return thresholds
-    return built(label, lambda: Steering.model_validate({**target, **thresholds}))
-
-
 def _routes(
     label: str, action: dict[str, Json], names: Names, place: Place
 ) -> Read[tuple[dict[str, str], tuple[str, ...]]]:
@@ -323,7 +225,7 @@ def read_action(
     routes = _routes(label, action, names, place)
     if isinstance(routes, Unrepresentable):
         return routes
-    steering = _steering(label, action, qos[0])
+    steering = read_steering(label, action, qos[0], tuple(ROUTES))
     if isinstance(steering, Unrepresentable):
         return steering
     read = built(
