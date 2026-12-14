@@ -13,7 +13,7 @@ from pyvelo.client.enums.edge import EdgeField
 from pyvelo.core import value_or
 from pyvelo.core.identity import link_name
 from pyvelo.frames._collect import cut_warnings
-from pyvelo.frames.columns import Col, declared_frame
+from pyvelo.frames.columns import UTC_TIMESTAMP, Col, declared_frame
 from pyvelo.frames.id_columns import (
     EDGE_ID,
     EDGE_LOGICAL_ID,
@@ -105,7 +105,6 @@ def attr(name: str, dtype: type[pl.DataType] | pl.DataType, description: str) ->
     return Col(meta, dtype)
 
 
-UTC_TIMESTAMP: Final = pl.Datetime("us", "UTC")
 SITE_ID: Final = Col(
     ColumnMeta(name="site_id", role="id", agg="none", description="The site's VCO ID."),
     pl.Int64,

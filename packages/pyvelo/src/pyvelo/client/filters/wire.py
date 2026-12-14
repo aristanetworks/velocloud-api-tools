@@ -44,6 +44,7 @@ from pyvelo.core.base import (
 )
 from pyvelo.core.filters import (
     EQUALITY_OPS,
+    NEGATIONS,
     NULL_OPS,
     PATTERN_OPS,
     All,
@@ -53,6 +54,7 @@ from pyvelo.core.filters import (
     Op,
     Scalar,
     iter_conditions,
+    scalars,
 )
 
 _LIKE_CHARS: Final = frozenset("%_\\")
@@ -326,18 +328,10 @@ ALERTS_WIRE: Final = TreeWire(
 )
 
 
-_NEGATIONS: Final[frozenset[Op]] = frozenset(
-    {"!=", "not_in", "not_contains", "not_starts_with", "not_ends_with"}
-)
 _ANY_OPS: Final[frozenset[Op]] = frozenset({"==", "in"})
 
 type FlatValues = Literal["list", "each", "one_or_list"]
 type FlatLeaf[L] = Callable[[str, str, Scalar | list[Scalar]], L]
-
-
-def _scalars(condition: Condition) -> list[Scalar]:
-    value = condition.value
-    return list(value) if isinstance(value, list) else [] if value is None else [value]
 
 
 def _disjuncts(node: Filter) -> Iterator[Filter]:
@@ -360,7 +354,7 @@ def _merged(node: Any_) -> Condition:
             "would be read as all: only one field's == and in tests can be "
             "combined with any"
         )
-    values = list(dict.fromkeys(v for c in conditions for v in _scalars(c)))
+    values = list(dict.fromkeys(v for c in conditions for v in scalars(c)))
     if len(values) == 1:
         return Condition(field=conditions[0].field, op="==", value=values[0])
     return Condition(field=conditions[0].field, op="in", value=values)
@@ -376,7 +370,7 @@ def _conjuncts(node: Filter) -> Iterator[Condition]:
         case Any_():
             yield _merged(node)
         case Condition(op="between"):
-            low, high = _scalars(node)
+            low, high = scalars(node)
             yield Condition(field=node.field, op=">=", value=low)
             yield Condition(field=node.field, op="<=", value=high)
         case Condition():
@@ -411,7 +405,7 @@ class FlatWire[L, W]:
                     f"field matches nothing. Test the field once"
                 )
             fields.add(condition.field)
-            if condition.op in _NEGATIONS:
+            if condition.op in NEGATIONS:
                 continue
             key = (condition.field, self.ops[condition.op])
             if key in repeated:
@@ -430,7 +424,7 @@ class FlatWire[L, W]:
                 f"operator it does not take and returns every row. Allowed: "
                 f"{', '.join(map(repr, self.ops))}"
             )
-        values = _scalars(condition)
+        values = scalars(condition)
         if _has_bool(values):
             return (
                 f"field {condition.field!r} has a bool value: the VCO takes strings "
@@ -469,7 +463,7 @@ class FlatWire[L, W]:
         leaves: list[L] = []
         for condition in self._checked(server):
             op = self.ops[condition.op]
-            values = _scalars(condition)
+            values = scalars(condition)
             match self.values:
                 case "list":
                     leaves.append(self.leaf(condition.field, op, values))

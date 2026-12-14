@@ -34,6 +34,7 @@ from pyvelo.core.identity import (
     SegmentIdentity,
     resolution_error,
 )
+from subclasses import subclasses
 
 
 def copies(error: Exception) -> list[Any]:
@@ -51,13 +52,6 @@ def test_a_copy_does_not_share_the_error_s_notes_or_attributes() -> None:
     deep = copy.deepcopy(error)
     deep.data["x"].append(2)
     assert error.data == {"x": [1]}
-
-
-def all_subclasses(cls: type) -> set[type]:
-    found: set[type] = set()
-    for sub in cls.__subclasses__():
-        found |= {sub} | all_subclasses(sub)
-    return found
 
 
 def test_every_error_of_the_module_round_trips() -> None:
@@ -82,7 +76,7 @@ def test_every_error_of_the_module_round_trips() -> None:
         VcoCredentialsError("VCO_HOST is not set"),
         ConfigConflictError(1, "v1", "the VCO refused the version"),
     ]
-    library = set(all_subclasses(VcoError))
+    library = set(subclasses(VcoError))
     assert {type(error) for error in errors} == library | {VcoError}
     for error in errors:
         for copied in copies(error):

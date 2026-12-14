@@ -1082,3 +1082,8 @@ def test_an_any_merged_into_an_in_the_vco_does_not_take_is_applied_here(
 def test_a_sort_given_as_one_key_is_refused_with_its_list_form() -> None:
     with pytest.raises(FilterError, match=r"sort takes a list of keys.*\[S\.score"):
         _ = split(None, _spec(), None, sort=S.score.desc())  # pyright: ignore[reportArgumentType]
+
+
+def test_a_sort_given_as_text_is_refused_with_the_list_form() -> None:
+    with pytest.raises(FilterError, match=r"not the text 'score': give \[S\.<field>"):
+        _ = split(None, _spec(), None, sort="score")  # pyright: ignore[reportArgumentType]  # text, not keys

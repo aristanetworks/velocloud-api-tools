@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
@@ -29,6 +30,14 @@ def camel_to_snake(name: str) -> str:
         else:
             result.append(c)
     return "".join(result)
+
+
+def number_cell(value: object) -> object:
+    """*value* as a cell: unset and NaN to null, a float to a whole number."""
+    value = value_or(value, None)
+    if isinstance(value, float):
+        return None if math.isnan(value) else int(value)
+    return value
 
 
 def metric_columns(metrics: Iterable[StrEnum]) -> list[str]:

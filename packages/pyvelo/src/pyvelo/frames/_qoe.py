@@ -11,16 +11,15 @@ from pydantic import MISSING
 
 from pyvelo.client.enums.link_quality import QualityState, TrafficType
 from pyvelo.core import value_or
-from pyvelo.frames._flow_columns import TS, link_identity_cells
+from pyvelo.frames._flow_columns import link_identity_cells
 from pyvelo.frames._link_insights import (
-    INTERVAL_AS_REQUESTED,
     LINK_IDENTITY_COLUMNS,
     STAGES,
     TRAFFIC_TYPE,
 )
 from pyvelo.frames._time import IRREGULAR, Grid, utc_now
-from pyvelo.frames.columns import Col, declared_frame
-from pyvelo.frames.meta import ColumnMeta, Facets, Vantage
+from pyvelo.frames.columns import TS, Col, declared_frame
+from pyvelo.frames.meta import INTERVAL_AS_REQUESTED, ColumnMeta, Facets, Vantage
 
 if TYPE_CHECKING:
     from collections.abc import Mapping

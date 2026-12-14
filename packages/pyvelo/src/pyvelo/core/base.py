@@ -441,3 +441,8 @@ def missing_or[T, D](value: T | MISSING, default: D) -> T | D:  # ty: ignore[inv
 
 value_or = missing_or
 """Alias of :func:`missing_or`."""
+
+
+def missing_if_none[T](value: T | None) -> T | MISSING:  # ty: ignore[invalid-type-form]
+    """Return *value* unless it is None, in which case return MISSING."""
+    return MISSING if value is None else value

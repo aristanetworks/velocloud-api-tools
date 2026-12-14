@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 import polars as pl
 
@@ -27,6 +27,15 @@ class Col:
     def name(self) -> str:
         """The column name."""
         return self.meta.name
+
+
+UTC_TIMESTAMP: Final = pl.Datetime("us", "UTC")
+TS: Final = Col(
+    ColumnMeta(
+        name="ts", role="time", agg="none", description="The start of the sample."
+    ),
+    UTC_TIMESTAMP,
+)
 
 
 def _utc(name: str, value: object) -> object:

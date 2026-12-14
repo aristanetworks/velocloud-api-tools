@@ -1,9 +1,11 @@
-"""What the firewall IDPS and URL category reads filter and rank by, in one ANDed list.
+"""What the firewall metric reads filter and rank by, filters in one ANDed list.
 
 | rule | meaning |
 | --- | --- |
 | rank | one count, descending, ``threats_count`` by default |
 | IDPS rank | ``threats_count`` only: the VCO fails on its other counts as a sort |
+| edge summary rank | ``total_threats_count``, sent as the VCO's ``totalActions`` |
+| ranks only | ``ranks_only``: edge IDPS, malicious IP, URL reputation, edge summary |
 | URL category | ``segment_logical_id``, ``source_ip``; the enterprise adds the edge |
 | undeclared | the VCO skips an unknown field or fails on it, so only these are sent |
 """
@@ -22,7 +24,22 @@ URL_CATEGORY_RANKS: Final[dict[str, str]] = {
     "urls_monitored_count": "urlsMonitoredCount",
     "urls_allowed_count": "urlsAllowedCount",
 }
+MALICIOUS_IP_RANKS: Final[dict[str, str]] = {
+    "threats_count": "threatsCount",
+    "monitored_threats_count": "monitoredThreatsCount",
+    "blocked_threats_count": "blockedThreatsCount",
+}
+URL_REPUTATION_RANKS: Final[dict[str, str]] = {
+    **URL_CATEGORY_RANKS,
+    "urls_high_risk_count": "urlsHighRiskCount",
+    "urls_medium_risk_count": "urlsMediumRiskCount",
+    "urls_low_risk_count": "urlsLowRiskCount",
+    "urls_trustworthy_count": "urlsTrustworthyCount",
+    "urls_suspicious_count": "urlsSuspiciousCount",
+}
+EDGE_SUMMARY_RANKS: Final[dict[str, str]] = {"total_threats_count": "totalActions"}
 FIREWALL_DEFAULT_RANK: Final[tuple[SortKey, ...]] = (S.threats_count.desc(),)
+EDGE_SUMMARY_DEFAULT_RANK: Final[tuple[SortKey, ...]] = (S.total_threats_count.desc(),)
 
 _SEGMENT: Final = Field(
     "segment_logical_id", Text, server("segmentLogicalId"), ops=EQUALITY_OPS

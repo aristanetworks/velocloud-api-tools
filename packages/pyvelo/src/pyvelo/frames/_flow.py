@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import math
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
 from pydantic import MISSING
@@ -33,29 +32,28 @@ from pyvelo.client.schemas.metrics import (
     GetEdgeSegmentSeries,
     GetEnterpriseFlowMetrics,
 )
-from pyvelo.core import value_or
 from pyvelo.frames._flow_columns import (
     EDGE_GROUPS,
     EDGE_SERIES_GROUPS,
     ENTERPRISE_GROUPS,
     MEASURES,
-    TS,
 )
 from pyvelo.frames._helpers import (
     camel_to_snake,
     metric_columns,
+    number_cell,
     split_synthetic_other,
 )
-from pyvelo.frames._link_insights import INTERVAL_AS_REQUESTED
 from pyvelo.frames._time import (
-    IRREGULAR,
     Grid,
+    common_grid,
     sample_grid,
+    series_span,
 )
-from pyvelo.frames.columns import declared_frame
+from pyvelo.frames.columns import TS, declared_frame
 from pyvelo.frames.enums import FlowGroupBy, FlowMetric
 from pyvelo.frames.id_columns import EDGE_ID, ENTERPRISE_ID
-from pyvelo.frames.meta import VANTAGE_UNKNOWN, Vantage
+from pyvelo.frames.meta import INTERVAL_AS_REQUESTED, VANTAGE_UNKNOWN, Vantage
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -334,7 +332,7 @@ async def read_edge_flow_series(  # noqa: PLR0913 (one argument per VCO request 
 def _others(other: Any) -> dict[str, object] | None:
     if other is None:
         return None
-    count, metrics = _plain(other.count), _plain(other.metrics)
+    count, metrics = number_cell(other.count), number_cell(other.metrics)
     found: dict[str, object] = {} if count is None else {"count": count}
     if isinstance(metrics, dict):
         found |= {camel_to_snake(str(k)): v for k, v in metrics.items()}
@@ -422,7 +420,7 @@ def _totals_frame(
     rows = [
         group.row(item, names)
         | base
-        | {m.name: _plain(getattr(item, m.name, None)) for m in measures}
+        | {m.name: number_cell(getattr(item, m.name, None)) for m in measures}
         for item in kept
     ]
     return _flow_frame(
@@ -439,32 +437,12 @@ def _totals_frame(
     )
 
 
-def _plain(value: object) -> object:
-    value = value_or(value, None)
-    if isinstance(value, float):
-        return None if math.isnan(value) else int(value)
-    return value
-
-
 def _grid(item: Any) -> tuple[Grid, list[Any]] | None:
     series: list[Any] = getattr(item, "series", None) or []
     if not series or not series[0].data:
         return None
     first = series[0]
     return Grid(first.start_time, first.tick_interval, len(first.data)), series
-
-
-def _common(grids: Sequence[Grid]) -> Grid | None:
-    """The grid every series shares, as long as the longest.
-
-    The VCO leaves out a group's last sample when it is empty.
-    """
-    if not grids:
-        return None
-    first = grids[0]
-    if any((g.start, g.tick_ms) != (first.start, first.tick_ms) for g in grids):
-        return None
-    return replace(first, count=max(g.count for g in grids))
 
 
 def edge_flow_series_frame(  # noqa: PLR0913 (the parts of one frame)
@@ -488,7 +466,7 @@ def edge_flow_series_frame(  # noqa: PLR0913 (the parts of one frame)
         for _, _, series in found
         for s in series
     ]
-    common = _common(grids)
+    common = common_grid(grids)
     rows: list[dict[str, object]] = []
     for item, grid, series in found:
         cells = group.row(item, names) | base
@@ -501,7 +479,7 @@ def edge_flow_series_frame(  # noqa: PLR0913 (the parts of one frame)
             cells
             | {"ts": ts}
             | {
-                name: _plain(data[i]) if i < len(data) else None
+                name: number_cell(data[i]) if i < len(data) else None
                 for name, data in values.items()
             }
             for i, ts in enumerate((common or grid).timestamps())
@@ -513,29 +491,5 @@ def edge_flow_series_frame(  # noqa: PLR0913 (the parts of one frame)
         ctx,
         names,
         series=True,
-        **_series_meta(grids, ctx, expected_steps),
+        **series_span(grids, ctx.interval.start, ctx.interval.end, expected_steps),
     )
-
-
-def _series_meta(
-    grids: Sequence[Grid], ctx: FlowContext, expected_steps: int | None
-) -> dict[str, Any]:
-    if not grids:
-        bucket = None if expected_steps is None else expected_steps * 300
-        return {
-            "interval_start": ctx.interval.start,
-            "interval_end": ctx.interval.end,
-            "bucket_s": bucket,
-            "warnings": [
-                INTERVAL_AS_REQUESTED,
-                *([IRREGULAR] if bucket is None else []),
-            ],
-        }
-    common = _common(grids)
-    bucket = None if common is None else common.bucket_s(expected_steps)
-    return {
-        "interval_start": min(g.start for g in grids),
-        "interval_end": max(g.end for g in grids),
-        "bucket_s": bucket,
-        "warnings": [] if bucket is not None else [IRREGULAR],
-    }

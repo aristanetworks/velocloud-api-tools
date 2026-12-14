@@ -2,9 +2,7 @@
 
 import copy
 import enum
-import importlib
 import pickle
-import pkgutil
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -25,6 +23,7 @@ from pyvelo.core.identity import (
     HubIdentity,
     SegmentIdentity,
 )
+from subclasses import import_all, subclasses
 
 
 def marker_of(fi: FieldInfo) -> Resolvable[Any] | None:
@@ -213,17 +212,8 @@ def test_an_optional_attribute_needs_a_field_that_allows_none() -> None:
 
 
 def _vco_models() -> list[type[VcoModel]]:
-    for module in pkgutil.walk_packages(pyvelo.__path__, "pyvelo."):
-        _ = importlib.import_module(module.name)
-    found: list[type[VcoModel]] = []
-    pending = [VcoModel]
-    while pending:
-        model = pending.pop()
-        for sub in model.__subclasses__():
-            if sub not in found:
-                found.append(sub)
-                pending.append(sub)
-    return found
+    _ = import_all(pyvelo)
+    return subclasses(VcoModel)
 
 
 def test_every_resolvable_in_pyvelo_is_an_accessor_on_a_field_of_its_identity() -> None:

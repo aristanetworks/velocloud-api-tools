@@ -86,12 +86,16 @@ from pyvelo.client.filters.spec import Field as FilterField
 from pyvelo.client.filters.spec import FilterSpec
 from pyvelo.client.filters.wire import FLAT_OPS, FlatWire, SortItem
 from pyvelo.client.schemas.firewall_filter_spec import (
+    EDGE_SUMMARY_DEFAULT_RANK,
+    EDGE_SUMMARY_RANKS,
     ENTERPRISE_URL_CATEGORY_FIELDS,
     FIREWALL_DEFAULT_RANK,
     IDPS_FIELDS,
     IDPS_RANKS,
+    MALICIOUS_IP_RANKS,
     URL_CATEGORY_FIELDS,
     URL_CATEGORY_RANKS,
+    URL_REPUTATION_RANKS,
 )
 from pyvelo.client.schemas.flow_filter_spec import (
     APP_CATEGORY_ID,
@@ -112,7 +116,7 @@ from pyvelo.client.schemas.monitoring import (
 from pyvelo.core import Alias, ApiInterval, VcoModel, VcoTimestamp
 from pyvelo.core.base import PaginatedVcoModel
 from pyvelo.core.fields import Resolvable
-from pyvelo.core.filters import Scalar
+from pyvelo.core.filters import Scalar, SortKey
 from pyvelo.core.identity import EdgeIdentity, GatewayIdentity, LinkIdentity
 
 type AddressType = Literal["IPv4", "IPv6", "IPv4v6"]
@@ -242,14 +246,13 @@ FIREWALL_WIRE: Final = _one_value_wire(FirewallFilter)
 
 
 def _firewall(
-    fields: tuple[FilterField, ...], ranks: dict[str, str]
+    fields: tuple[FilterField, ...],
+    ranks: dict[str, str],
+    *,
+    default_sort: tuple[SortKey, ...] = FIREWALL_DEFAULT_RANK,
 ) -> FilterSpec[list[FirewallFilter]]:
     return FilterSpec(
-        fields,
-        FIREWALL_WIRE,
-        ranked=True,
-        ranks=ranks,
-        default_sort=FIREWALL_DEFAULT_RANK,
+        fields, FIREWALL_WIRE, ranked=True, ranks=ranks, default_sort=default_sort
     )
 
 
@@ -403,7 +406,6 @@ class EdgeAppMetricsItem(VcoModel):
 
 
 class GetEdgeDeviceMetrics(FilterableRequest):
-    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
     filterable: ClassVar[FilterSpec[list[EdgeFlowFilter]]] = _ranked(edge_flow_fields())
     enterprise_id: int | MISSING = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
@@ -1559,7 +1561,8 @@ class GatewayStatusSeriesResult(VcoModel):
 # ---------------------------------------------------------------------------
 
 
-class GetEdgeFirewallIdpsMetrics(VcoModel):
+class GetEdgeFirewallIdpsMetrics(FilterableRequest):
+    filterable: ClassVar[FilterSpec[list[FirewallFilter]]] = _firewall((), IDPS_RANKS)
     enterprise_id: int | MISSING = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
@@ -1623,7 +1626,10 @@ class FirewallIdpsSeriesItem(VcoModel):
 # ---------------------------------------------------------------------------
 
 
-class GetEdgeFirewallMaliciousIpMetrics(VcoModel):
+class GetEdgeFirewallMaliciousIpMetrics(FilterableRequest):
+    filterable: ClassVar[FilterSpec[list[FirewallFilter]]] = _firewall(
+        (), MALICIOUS_IP_RANKS
+    )
     enterprise_id: int | MISSING = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
@@ -1683,7 +1689,10 @@ class FirewallUrlCategoryMetricsItem(VcoModel):
 # ---------------------------------------------------------------------------
 
 
-class GetEdgeFirewallUrlReputationMetrics(VcoModel):
+class GetEdgeFirewallUrlReputationMetrics(FilterableRequest):
+    filterable: ClassVar[FilterSpec[list[FirewallFilter]]] = _firewall(
+        (), URL_REPUTATION_RANKS
+    )
     enterprise_id: int | MISSING = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
@@ -1754,13 +1763,39 @@ class EnterpriseFirewallEdgeCountMetricsResult(VcoModel):
 # ---------------------------------------------------------------------------
 
 
-class GetEnterpriseFirewallEdgeSummaryMetrics(VcoModel):
+class GetEnterpriseFirewallEdgeSummaryMetrics(FilterableRequest):
+    filterable: ClassVar[FilterSpec[list[FirewallFilter]]] = _firewall(
+        (), EDGE_SUMMARY_RANKS, default_sort=EDGE_SUMMARY_DEFAULT_RANK
+    )
     enterprise_id: int | MISSING = MISSING
     metrics: list[EnterpriseFirewallEdgeSummaryMetric]
     interval: ApiInterval
     limit: int | MISSING = MISSING
     sort: EnterpriseFirewallEdgeSummarySortMetric | MISSING = MISSING
     edge_logical_ids: list[str] | MISSING = MISSING
+
+
+class FirewallIdpsActions(VcoModel):
+    threats_count: int | MISSING = MISSING
+    detected_threats_count: int | MISSING = MISSING
+    prevented_threats_count: int | MISSING = MISSING
+
+
+class FirewallUrlActions(VcoModel):
+    threats_count: int | MISSING = MISSING
+    urls_blocked_count: int | MISSING = MISSING
+    urls_monitored_count: int | MISSING = MISSING
+    urls_allowed_count: int | MISSING = MISSING
+
+
+class FirewallMaliciousIpActions(VcoModel):
+    threats_count: int | MISSING = MISSING
+    blocked_threats_count: int | MISSING = MISSING
+    monitored_threats_count: int | MISSING = MISSING
+
+
+class FirewallTotalActions(VcoModel):
+    threats_count: int | MISSING = MISSING
 
 
 class FirewallEdgeSummaryMetricsItem(VcoModel):
@@ -1771,11 +1806,11 @@ class FirewallEdgeSummaryMetricsItem(VcoModel):
     edge_id: Annotated[int | MISSING, Resolvable(EdgeIdentity, lambda i: i.id)] = (
         MISSING
     )
-    idps_actions: dict[str, Any] | MISSING = MISSING
-    url_cat_actions: dict[str, Any] | MISSING = MISSING
-    url_rep_actions: dict[str, Any] | MISSING = MISSING
-    mal_ip_actions: dict[str, Any] | MISSING = MISSING
-    total_actions: dict[str, Any] | MISSING = MISSING
+    idps_actions: FirewallIdpsActions | MISSING = MISSING
+    url_cat_actions: FirewallUrlActions | MISSING = MISSING
+    url_rep_actions: FirewallUrlActions | MISSING = MISSING
+    mal_ip_actions: FirewallMaliciousIpActions | MISSING = MISSING
+    total_actions: FirewallTotalActions | MISSING = MISSING
 
 
 # ---------------------------------------------------------------------------
@@ -1783,7 +1818,10 @@ class FirewallEdgeSummaryMetricsItem(VcoModel):
 # ---------------------------------------------------------------------------
 
 
-class GetEnterpriseFirewallMaliciousIpMetrics(VcoModel):
+class GetEnterpriseFirewallMaliciousIpMetrics(FilterableRequest):
+    filterable: ClassVar[FilterSpec[list[FirewallFilter]]] = _firewall(
+        (), MALICIOUS_IP_RANKS
+    )
     enterprise_id: int | MISSING = MISSING
     view_by: EnterpriseFirewallMaliciousIpViewBy
     metrics: list[FirewallMaliciousIpMetric]
@@ -1824,7 +1862,10 @@ class GetEnterpriseFirewallUrlCategoryMetrics(FilterableRequest):
 # ---------------------------------------------------------------------------
 
 
-class GetEnterpriseFirewallUrlReputationMetrics(VcoModel):
+class GetEnterpriseFirewallUrlReputationMetrics(FilterableRequest):
+    filterable: ClassVar[FilterSpec[list[FirewallFilter]]] = _firewall(
+        (), URL_REPUTATION_RANKS
+    )
     enterprise_id: int | MISSING = MISSING
     view_by: EnterpriseFirewallUrlReputationViewBy
     interval: ApiInterval
@@ -1918,10 +1959,14 @@ __all__ = [
     "EnterpriseFlowFilter",
     "EnterpriseFlowMetricsItem",
     "FirewallEdgeSummaryMetricsItem",
+    "FirewallIdpsActions",
     "FirewallIdpsMetricsItem",
     "FirewallIdpsSeriesItem",
     "FirewallIdpsTimeSeries",
+    "FirewallMaliciousIpActions",
     "FirewallMaliciousIpMetricsItem",
+    "FirewallTotalActions",
+    "FirewallUrlActions",
     "FirewallUrlCategoryMetricsItem",
     "FirewallUrlReputationMetricsItem",
     "FlowVisibilityFilter",
