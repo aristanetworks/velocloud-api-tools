@@ -152,4 +152,6 @@ def _not_carried(missing: list[str]) -> str:
     )
 
 
-EDGE_VLANS: Final = Binding[EdgeWire, dict[str, EdgeVlan]]("vlans", _edge_vlans)
+EDGE_VLANS: Final = Binding[EdgeWire, dict[str, EdgeVlan]](
+    "vlans", _edge_vlans, "deviceSettings"
+)

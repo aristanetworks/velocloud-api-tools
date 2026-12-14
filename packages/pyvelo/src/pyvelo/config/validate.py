@@ -14,6 +14,7 @@ from pyvelo.config.model.common import GLOBAL_SEGMENT, names_of
 from pyvelo.config.model.profile import PerEdge, Routed
 from pyvelo.config.ownership import KeysOf, Kind, Ordered, Ref
 from pyvelo.config.problems import DocumentError, Problem
+from pyvelo.config.supported import unsupported
 
 
 @dataclass(frozen=True)
@@ -292,6 +293,7 @@ def validate(documents: Documents) -> tuple[Problem, ...]:
         *dangling(documents),
         *_edge_problems(documents),
         *_hub_problems(documents),
+        *unsupported(documents),
         *_segment_problems(documents),
     )
 

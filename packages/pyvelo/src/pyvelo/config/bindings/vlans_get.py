@@ -203,4 +203,4 @@ def _vlans(wire: ProfileWire, names: Names) -> Read[dict[str, Vlan]]:
     return read_keyed(networks(wire), read, lambda name: f"vlan {name!r}: named twice")
 
 
-VLANS: Final = Binding[ProfileWire, dict[str, Vlan]]("vlans", _vlans)
+VLANS: Final = Binding[ProfileWire, dict[str, Vlan]]("vlans", _vlans, "deviceSettings")

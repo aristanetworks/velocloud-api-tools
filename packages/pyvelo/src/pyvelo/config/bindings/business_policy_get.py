@@ -277,8 +277,8 @@ def _default_rule_actions(
 
 
 BUSINESS_POLICY: Final = SegmentBinding[ProfileWire, tuple[BusinessPolicyRule, ...]](
-    "business_policy", _policies
+    "business_policy", _policies, "QOS"
 )
 DEFAULT_RULE_ACTIONS: Final = SegmentBinding[
     ProfileWire, dict[DefaultRuleName, DefaultRuleAction]
-]("default_rules", _default_rule_actions)
+]("default_rules", _default_rule_actions, "QOS")

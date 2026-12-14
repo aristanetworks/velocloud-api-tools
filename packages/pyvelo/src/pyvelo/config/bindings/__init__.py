@@ -18,10 +18,15 @@ from pyvelo.config.bindings.edge_rules_get import own_business_policy, own_firew
 from pyvelo.config.bindings.edge_vlans_get import EDGE_VLANS
 from pyvelo.config.bindings.firewall_get import FIREWALL
 from pyvelo.config.bindings.interfaces_get import INTERFACES
-from pyvelo.config.bindings.resources_get import EDGE_LICENCE, EDGE_MODEL, EDGE_PROFILE
+from pyvelo.config.bindings.resources_get import (
+    ADDRESS_GROUP_PREFIXES,
+    EDGE_LICENCE,
+    EDGE_MODEL,
+    EDGE_PROFILE,
+)
 from pyvelo.config.bindings.vlans_get import VLANS
 from pyvelo.config.bindings.vpn_get import VPN
-from pyvelo.config.model import Edge, Profile
+from pyvelo.config.model import AddressGroup, Edge, Profile
 from pyvelo.config.model.edge import EdgeSegment
 from pyvelo.config.model.profile import Segment
 
@@ -55,4 +60,6 @@ EDGE: Final = checked(
     (EDGE_PROFILE, EDGE_MODEL, EDGE_LICENCE, EDGE_VLANS, EDGE_INTERFACES), Edge, FIXED
 )
 EDGE_SEGMENT: Final = checked((BGP,), EdgeSegment)
+ADDRESS_GROUP: Final = checked((ADDRESS_GROUP_PREFIXES,), AddressGroup, FIXED)
+RECORD_FIELDS: Final = frozenset({"profile", "model", "licence"})
 EDGE_GUARDS: Final[list[EdgeGuard]] = [own_firewall, own_business_policy]

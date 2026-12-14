@@ -199,7 +199,9 @@ def test_an_edge_reads_its_profile_ports_once(
         row(data["routedInterfaces"], "name", "GE3")["override"] = False
 
     monkeypatch.setattr(
-        edge_interfaces_get, "INTERFACES", Binding(INTERFACES.field, counted)
+        edge_interfaces_get,
+        "INTERFACES",
+        Binding(INTERFACES.field, counted, INTERFACES.source),
     )
     found = EDGE_INTERFACES.get(*changed("05-hub-edge-ge4-bgp", "ut1-hub-1", own_ge3))
     assert found == {**NO_ADDRESSES, "GE4": HUB_GE4}

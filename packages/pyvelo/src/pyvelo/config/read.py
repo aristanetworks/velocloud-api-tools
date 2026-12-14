@@ -10,7 +10,7 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 from pyvelo.config import bindings
 from pyvelo.config.bindings.base import Names, Read, Unrepresentable
 from pyvelo.config.bindings.helpers import refusal
-from pyvelo.config.bindings.resources_get import address_group_prefixes, profile_name
+from pyvelo.config.bindings.resources_get import profile_name
 from pyvelo.config.flatten import FieldPath, Flat, flatten, render_path, render_value
 from pyvelo.config.model import AddressGroup, Edge, Profile, Resource, ResourceKey
 from pyvelo.config.model.edge import EdgeSegment
@@ -136,12 +136,12 @@ def read_edge(name: str, wire: EdgeWire, names: Names) -> Observation:
     return Observation(value, held)
 
 
-def read_address_group(name: str, row: dict[str, Json]) -> Observation:
-    """Address group *name* from its object row."""
+def read_address_group(name: str, row: dict[str, Json], names: Names) -> Observation:
+    """Address group *name* as its registered bindings read its object row."""
     value, held = _assemble(
         AddressGroup,
         {"kind": "AddressGroup", "name": name},
-        {"prefixes": address_group_prefixes(row)},
+        {b.field: b.get(row, names) for b in bindings.ADDRESS_GROUP},
     )
     return Observation(value, held)
 
@@ -150,7 +150,7 @@ def read_snapshot(snapshot: Snapshot) -> dict[ResourceKey, Observation]:
     """Every address group, profile and edge in *snapshot*, read."""
     names = Names.of(snapshot)
     found = {
-        ResourceKey("AddressGroup", name): read_address_group(name, row)
+        ResourceKey("AddressGroup", name): read_address_group(name, row, names)
         for name, row in snapshot.address_groups.items()
     }
     found |= {

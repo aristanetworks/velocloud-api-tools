@@ -167,4 +167,4 @@ def _vpns(wire: ProfileWire, names: Names) -> Read[dict[str, Read[Vpn | None]]]:
     return per_segment(wire, "deviceSettings", segment)
 
 
-VPN: Final = SegmentBinding[ProfileWire, Vpn | None]("vpn", _vpns)
+VPN: Final = SegmentBinding[ProfileWire, Vpn | None]("vpn", _vpns, "deviceSettings")

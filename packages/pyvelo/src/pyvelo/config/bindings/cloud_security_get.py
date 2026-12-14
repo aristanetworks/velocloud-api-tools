@@ -71,5 +71,5 @@ def _cloud_securities(
 
 
 CLOUD_SECURITY: Final = SegmentBinding[ProfileWire, CloudSecurity | None](
-    "cloud_security", _cloud_securities
+    "cloud_security", _cloud_securities, "deviceSettings"
 )
