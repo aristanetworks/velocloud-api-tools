@@ -444,3 +444,18 @@ async def test_peer_series_is_one_row_per_sample_with_max_after_scores() -> None
         (GATEWAY, "gw-1", 8.5),
     ]
     assert not df.select(meta.grain).is_duplicated().any()
+
+
+async def test_path_series_all_without_data_span_the_interval_as_asked() -> None:
+    item = {
+        "source": SOURCE,
+        "destination": TO_EDGE,
+        "timeSeries": [_series("bytesRx", [])],
+    }
+
+    frame = await _series_frame([item])
+
+    meta = _meta(frame)
+    assert list(frame) == []
+    assert (meta.interval_start, meta.interval_end) == (WINDOW.start, WINDOW.end)
+    assert INTERVAL_AS_REQUESTED in meta.warnings

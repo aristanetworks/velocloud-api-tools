@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, cast, final
 
 import pytest
@@ -171,3 +171,21 @@ async def test_interface_series_empty_and_full_same_schema() -> None:
     assert full.columns == empty.columns
     assert full.to_polars().schema == empty.to_polars().schema
     assert len(empty) == 0
+
+
+async def test_interface_series_interface_without_data_leaves_the_span() -> None:
+    items = [
+        {"name": "GE1", "series": [_series("bytesRx", [5, 6], tick=300000)]},
+        {"name": "GE2", "series": [_series("bytesRx", []) | {"startTime": 0}]},
+    ]
+
+    frame = await _reader(items).get_edge_interface_series(1, INTERVAL)
+
+    meta = _meta(frame)
+    assert [r["interface_name"] for r in frame] == ["GE1", "GE1"]
+    assert meta.bucket_s == 300
+    assert "irregular" not in meta.warnings
+    assert (meta.interval_start, meta.interval_end) == (
+        START,
+        START + timedelta(minutes=10),
+    )

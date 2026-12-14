@@ -31,7 +31,7 @@ def metric_series_rows(
     entries: Sequence[tuple[Mapping[str, object], Sequence[MetricSeries]]],
     measures: Sequence[Col],
 ) -> tuple[list[dict[str, object]], list[Grid]]:
-    """A row per entry and sample time, a cell per measure, and each series' grid."""
+    """A row per entry and sample time, a cell per measure, and each sampled grid."""
     convert = {m.name: cell_converter(m) for m in measures}
     rows: list[dict[str, object]] = []
     grids: list[Grid] = []
@@ -42,7 +42,8 @@ def metric_series_rows(
             if name not in convert:
                 continue
             grid = Grid(s.start_time, s.tick_interval, len(s.data))
-            grids.append(grid)
+            if grid.count:
+                grids.append(grid)
             for ts, value in zip(grid.timestamps(), s.data, strict=True):
                 row = by_ts.setdefault(ts, {**cells, "ts": ts} | dict.fromkeys(convert))
                 row[name] = convert[name](value)

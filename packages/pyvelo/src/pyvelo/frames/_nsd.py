@@ -168,9 +168,7 @@ def nsd_series_frame(  # noqa: PLR0913 (the parts of one frame)
     base["nsd_logical_id"] = str(nsd_logical_id)
     entries = [(base | _tunnel_cells(i), value_or(i.series, [])) for i in items]
     rows, grids = metric_series_rows(entries, measures)
-    span = series_span(
-        [g for g in grids if g.count], interval.start, interval_end(interval)
-    )
+    span = series_span(grids, interval.start, interval_end(interval))
     span["warnings"] = [*span["warnings"], *names.warnings]
     return declared_frame(
         _summed(rows, grain, measures),

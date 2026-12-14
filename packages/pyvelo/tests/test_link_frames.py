@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, cast, final
 
 import polars as pl
@@ -336,3 +336,24 @@ async def test_unresolved_link_totals_prefer_item_logical_id() -> None:
     )
 
     assert next(iter(frame))["link_logical_id"] == "cc:dd"
+
+
+async def test_link_series_link_without_data_leaves_the_span_and_bucket() -> None:
+    later = int((START + timedelta(hours=1)).timestamp() * 1000)
+    items = [
+        _link(series=[_series("bytesRx", [1, 2])]),
+        {"linkId": 2, "series": [_series("bytesRx", []) | {"startTime": later}]},
+    ]
+
+    frame = await _reader(items).get_edge_link_series(
+        1, INTERVAL, metrics=[LinkMetric.BYTES_RX]
+    )
+
+    meta = _meta(frame)
+    assert [r["link_id"] for r in frame] == [1, 1]
+    assert meta.bucket_s == 300
+    assert "irregular" not in meta.warnings
+    assert (meta.interval_start, meta.interval_end) == (
+        START,
+        START + timedelta(minutes=10),
+    )

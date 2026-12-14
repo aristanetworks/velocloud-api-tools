@@ -140,9 +140,7 @@ def nni_series_frame(  # noqa: PLR0913 (the parts of one frame)
         for item in items
     ]
     rows, grids = metric_series_rows(entries, measures)
-    span = series_span(
-        [g for g in grids if g.count], interval.start, interval_end(interval)
-    )
+    span = series_span(grids, interval.start, interval_end(interval))
     span["warnings"] = [*span["warnings"], *names.warnings]
     return declared_frame(
         rows,
