@@ -1,0 +1,27 @@
+{
+  "template": {
+    "dhcpServer": {
+      "baseDhcpAddr": 0,
+      "enabled": false,
+      "leaseTimeSeconds": 3600,
+      "numDhcpAddr": 0,
+      "options": null,
+      "staticReserved": 10
+    },
+    "v6Detail": {
+      "dhcpServer": {
+        "baseDhcpAddr": 2,
+        "enabled": false,
+        "ip": null,
+        "leaseTimeSeconds": 3600,
+        "numDhcpAddr": 10,
+        "options": null,
+        "prefixDelegation": {
+          "enabled": true,
+          "pdlist": []
+        },
+        "staticReserved": 10
+      }
+    }
+  }
+}

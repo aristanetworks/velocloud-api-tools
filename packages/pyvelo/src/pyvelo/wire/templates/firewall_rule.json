@@ -1,0 +1,43 @@
+{
+  "template": {
+    "action": {
+      "allow_or_deny": "deny"
+    },
+    "comments": null,
+    "hostedLoggingEnabled": false,
+    "loggingEnabled": false,
+    "match": {
+      "appid": -1,
+      "classid": -1,
+      "dAddressGroup": "98be9510-8085-537f-aff0-830bccf0e98d",
+      "dInterface": "",
+      "dPortGroup": null,
+      "d_rule_type": "prefix",
+      "dip": "any",
+      "dipV6": "any",
+      "dport_high": -1,
+      "dport_low": -1,
+      "dscp": -1,
+      "dsm": "255.255.255.255",
+      "dvlan": -1,
+      "hostname": "",
+      "ipVersion": "IPv4v6",
+      "os_version": -1,
+      "proto": -1,
+      "sInterface": "",
+      "s_rule_type": "prefix",
+      "sip": "any",
+      "sipV6": "any",
+      "smac": "any",
+      "sport_high": -1,
+      "sport_low": -1,
+      "ssm": "255.255.255.255",
+      "svlan": -1,
+      "vlan_type": "end-to-end"
+    },
+    "name": "block-x",
+    "ruleLogicalId": "mcOyodQlQQKpTfFxTFUT2g",
+    "securityServiceGroup": null,
+    "syslogForwardingEnabled": false
+  }
+}

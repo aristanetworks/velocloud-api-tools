@@ -1,0 +1,116 @@
+{
+  "template": {
+    "atp_enabled": false,
+    "etm": {
+      "description": "",
+      "enabled": false,
+      "etmSecurityProfile": "",
+      "etmSecurityProfileName": "",
+      "securityFeatures": {
+        "idpsEnabled": false,
+        "maliciousIpFilteringEnabled": false,
+        "urlFilteringEnabled": false
+      }
+    },
+    "firewall_enabled": true,
+    "firewall_logging_enabled": false,
+    "networkProtectionSettings": {
+      "denylist": false,
+      "denylistDuration": 10,
+      "detectionTime": 10,
+      "icmpBasedAttacks": {
+        "enableFragment": false,
+        "enablePingOfDeath": true
+      },
+      "icmpBasedAttacksEnabled": false,
+      "ipBasedAttacks": {
+        "enableInsecureOptions": false,
+        "enableUnknownProtocol": false
+      },
+      "ipBasedAttacksEnabled": false,
+      "newConnectionThreshold": 25,
+      "tcpBasedAttacks": {
+        "enableLand": false,
+        "enableSynFragment": false,
+        "invalidFlags": false
+      },
+      "tcpBasedAttacksEnabled": false,
+      "tcpHalfOpenThresholdEnabled": false
+    },
+    "networkProtectionSettingsV6": {
+      "denylist": false,
+      "denylistDuration": 10,
+      "detectionTime": 10,
+      "icmpBasedAttacks": {
+        "enableFragment": false,
+        "enablePingOfDeath": true
+      },
+      "icmpBasedAttacksEnabled": false,
+      "ipBasedAttacks": {
+        "enableInsecureOptions": false,
+        "enableUnknownProtocol": false
+      },
+      "ipBasedAttacksEnabled": false,
+      "newConnectionThreshold": 25,
+      "tcpBasedAttacks": {
+        "enableLand": false,
+        "enableSynFragment": false,
+        "invalidFlags": false
+      },
+      "tcpBasedAttacksEnabled": false,
+      "tcpHalfOpenThresholdEnabled": false
+    },
+    "securityFeatures": {
+      "idpsEnabled": false,
+      "maliciousIpFilteringEnabled": false,
+      "urlFilteringEnabled": false
+    },
+    "services": {
+      "console": {
+        "enabled": false,
+        "ruleLogicalId": "IGw7mqOfS7aignr9cCUXaQ"
+      },
+      "icmp": {
+        "allowSelectedIp": [],
+        "allowSelectedIpV6": [],
+        "enabled": false,
+        "ruleLogicalId": "0QXsnp4URfW5ya8cNFokGw"
+      },
+      "localUi": {
+        "allowSelectedIp": [],
+        "enabled": false,
+        "portNumber": 80,
+        "ruleLogicalId": "kBKwxYOpRo2Eizbekm9CuA"
+      },
+      "loggingEnabled": false,
+      "post": {
+        "enabled": false,
+        "ruleLogicalId": "RDhLqpM7Qrq6vyzkPNI3Ug"
+      },
+      "snmp": {
+        "allowSelectedIp": [],
+        "enabled": false,
+        "ruleLogicalId": "1+BpOCqtTMGhcnc9utwG1Q"
+      },
+      "ssh": {
+        "allowSelectedIp": [],
+        "enabled": false,
+        "ruleLogicalId": "rsNTfZ8RRHmWqexGYANmNw"
+      }
+    },
+    "statefulFirewallSettings": {
+      "establishedTcpFlowTimeout": 7440,
+      "nonEstablishedTcpFlowTimeout": 240,
+      "otherFlowTimeout": 60,
+      "udpFlowTimeout": 300
+    },
+    "statefulFirewallSettingsV6": {
+      "establishedTcpFlowTimeout": 7440,
+      "nonEstablishedTcpFlowTimeout": 240,
+      "otherFlowTimeout": 60,
+      "udpFlowTimeout": 300
+    },
+    "stateful_firewall_enabled": true,
+    "syslog_forwarding": false
+  }
+}

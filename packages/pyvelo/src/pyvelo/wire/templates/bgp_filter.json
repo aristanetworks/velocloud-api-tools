@@ -1,0 +1,38 @@
+{
+  "template": {
+    "id": "3139a475-51b2-5e11-8532-9c113ca88063",
+    "name": "allow-dc",
+    "rules": [
+      {
+        "action": {
+          "communityAdditive": false,
+          "type": "PERMIT",
+          "values": [
+            {
+              "type": "NONE",
+              "value": ""
+            }
+          ]
+        },
+        "match": {
+          "exactMatch": false,
+          "type": "PREFIX",
+          "value": "10.0.0.0/8"
+        }
+      },
+      {
+        "action": {
+          "communityAdditive": false,
+          "type": "DENY",
+          "values": []
+        },
+        "match": {
+          "exactMatch": false,
+          "type": "PREFIX",
+          "value": "0.0.0.0/0"
+        }
+      }
+    ],
+    "version": "1797198871164"
+  }
+}
