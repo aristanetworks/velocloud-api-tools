@@ -47,6 +47,15 @@ def _kind(port: Interface) -> str | None:
     return "routed" if isinstance(port, Routed) else None
 
 
+def _change(was: Interface | None, now: Interface) -> str | None:
+    before, after = (None if was is None else _kind(was)), _kind(now)
+    if before and after and before != after:
+        return "a port between switched and routed"
+    if isinstance(was, Routed) and isinstance(now, Routed) and was.role != now.role:
+        return "a routed port between LAN and WAN"
+    return None
+
+
 def _profile_changes(desired: Profile, observed: Profile) -> Iterator[Problem]:
     for family, section in desired.models.items():
         before = observed.models.get(family)
@@ -58,13 +67,11 @@ def _profile_changes(desired: Profile, observed: Profile) -> Iterator[Problem]:
             )
         elif family not in PORT_KINDS_CHANGEABLE:
             for port, mode in section.interfaces.items():
-                was, now = before.interfaces.get(port), _kind(mode)
-                if was is not None and (kind := _kind(was)) and now and kind != now:
+                if change := _change(before.interfaces.get(port), mode):
                     yield Problem(
                         None,
                         render_path(("models", family, "interfaces", port)),
-                        f"{family} {port}: changing a port between switched and"
-                        " routed is not supported yet",
+                        f"{family} {port}: changing {change} is not supported yet",
                     )
 
 

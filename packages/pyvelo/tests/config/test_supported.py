@@ -138,6 +138,43 @@ def test_a_port_changing_kind_outside_edge6x0_is_refused() -> None:
     assert found == [f"{message} is not supported yet"]
 
 
+@pytest.mark.parametrize(
+    ("family", "expected"),
+    [
+        (
+            "edge510",
+            [
+                (
+                    "edge510 GE3: changing a routed port between LAN and WAN"
+                    " is not supported yet"
+                )
+            ],
+        ),
+        ("edge6X0", []),
+    ],
+)
+def test_a_role_change_outside_the_changeable_families_is_refused(
+    family: str, expected: list[str]
+) -> None:
+    observed = profile_at("10-vlans", "ut1-spoke")
+    section = observed.models[family]
+    assert section.interfaces["GE3"] == Routed(
+        mode="routed", role="wan", addressing="dhcp"
+    )
+    lan = Routed(mode="routed", role="lan", addressing="dhcp", segment="global")
+    changed = section.model_copy(
+        update={"interfaces": {**section.interfaces, "GE3": lan}}
+    )
+    desired = observed.model_copy(
+        update={"models": {**observed.models, family: changed}}
+    )
+    found = list(unsupported_changes(desired, observed))
+    assert messages(found) == expected
+    assert [p.location for p in found] == [
+        f"models.{family}.interfaces.GE3" for _ in expected
+    ]
+
+
 def test_an_edge6x0_port_changing_kind_passes() -> None:
     desired = profile_at("03-hub-ge4-routed", "ut1-hub")
     observed = profile_at("02-hub-profile-created", "ut1-hub")

@@ -74,23 +74,27 @@ def _placed(
     into, out = (SWITCHED, ROUTED) if switched else (ROUTED, SWITCHED)
     rows, others = _rows(block, family, into), _rows(block, family, out)
     kind: PortKind = (
-        "switched"
-        if isinstance(mode, Access | Trunk)
-        else "routed_lan"
-        if mode.role == "lan"
-        else "routed_wan"
+        "switched" if switched else "routed_lan" if mode.role == "lan" else "routed_wan"
     )
+    template = port_template(kind, family)
     if (row := _find(rows, port)) is not None:
         role = ROLES.get(row.get("wanOverlay"))
-        new_role = isinstance(mode, Routed) and role not in {None, mode.role}
-        if new_role and (template := port_template(kind, family)) is not None:
+        if isinstance(mode, Routed) and role not in {None, mode.role}:
+            if template is None:
+                raise PutError(
+                    f"models.{family} {port}: changing a routed port between"
+                    " LAN and WAN is not supported yet"
+                )
             row = as_object(rebuilt(template, row))
             rows[:] = [row if is_dict(r) and r.get("name") == port else r for r in rows]
         return row
     if _find(others, port) is None:
         raise PutError(f"models.{family} has no row for port {port}")
-    if (template := port_template(kind, family)) is None:
-        raise PutError(f"no {kind} template for {family}")
+    if template is None:
+        raise PutError(
+            f"models.{family} {port}: changing a port between switched and"
+            " routed is not supported yet"
+        )
     row = template | {"name": port}
     others[:] = [r for r in others if not (is_dict(r) and r.get("name") == port)]
     rows.append(row)
