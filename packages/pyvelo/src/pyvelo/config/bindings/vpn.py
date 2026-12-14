@@ -14,7 +14,6 @@ from pyvelo.config.bindings.helpers import (
     as_object,
     built,
     expect,
-    lacks,
     per_segment,
     segment_refs,
     typed,
@@ -64,13 +63,12 @@ def _edges(label: str, raw: Json, names: Names) -> Read[tuple[str, ...]]:
     for item in raw if is_list(raw) else []:
         if not is_dict(item):
             return Unrepresentable(f"{label}: an entry is not an object")
-        if problem := (
-            unknown_key(label, item, ENTRY_KEYS)
-            or lacks(label, item, _Entry.__required_keys__)
-            or expect(label, item, TYPICAL_ENTRY)
-        ):
+        entry = unknown_key(label, item, ENTRY_KEYS) or typed(label, item, _Entry)
+        if isinstance(entry, Unrepresentable):
+            return entry
+        if problem := expect(label, item, TYPICAL_ENTRY):
             return problem
-        logical_id = typed(item, _Entry)["logicalId"]
+        logical_id = entry["logicalId"]
         name = names.edges.get(logical_id)
         if name is None:
             return Unrepresentable(f"{label}: no edge has logicalId {logical_id!r}")

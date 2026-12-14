@@ -238,6 +238,20 @@ def test_a_list_that_is_no_list_is_unrepresentable(
     )
 
 
+@pytest.mark.parametrize(
+    ("key", "reason"),
+    [
+        ("inboundFilter", "inboundFilter: Input should be a valid dictionary"),
+        ("neighborAS", "neighborAS: Input should be a valid string"),
+    ],
+)
+def test_a_neighbor_of_another_shape_is_unrepresentable(key: str, reason: str) -> None:
+    def null(bgp: Any) -> None:
+        bgp["neighbors"][0][key] = None
+
+    assert read(changed(null)) == Unrepresentable(f"neighbor 192.0.2.1: {reason}")
+
+
 def test_a_filter_rule_with_an_unknown_key_is_unrepresentable() -> None:
     def extra(bgp: Any) -> None:
         bgp["filters"][0]["rules"][0]["id"] = "x"

@@ -8,7 +8,6 @@ from pyvelo.config.bindings.base import Names, ProfileBinding, Read, Unrepresent
 from pyvelo.config.bindings.helpers import (
     built,
     expect,
-    lacks,
     module_data,
     segment_ids,
     typed,
@@ -139,9 +138,9 @@ def _vlan_list(label: str, ids: Json, at: _Context) -> Read[tuple[str, ...]]:
 
 
 def _switched(label: str, raw: dict[str, Json], at: _Context) -> Read[Interface]:
-    if problem := lacks(label, raw, _Switched.__required_keys__):
-        return problem
-    row = typed(raw, _Switched)
+    row = typed(label, raw, _Switched)
+    if isinstance(row, Unrepresentable):
+        return row
     if problem := expect(label, raw, TYPICAL_SWITCHED) or expect(
         f"{label} l2", row["l2"], TYPICAL_L2
     ):
@@ -180,9 +179,9 @@ def _role_and_addressing(
 
 
 def _routed(label: str, raw: dict[str, Json], at: _Context) -> Read[Interface]:
-    if problem := lacks(label, raw, _Routed.__required_keys__):
-        return problem
-    row = typed(raw, _Routed)
+    row = typed(label, raw, _Routed)
+    if isinstance(row, Unrepresentable):
+        return row
     kind = _role_and_addressing(label, row)
     if isinstance(kind, Unrepresentable):
         return kind

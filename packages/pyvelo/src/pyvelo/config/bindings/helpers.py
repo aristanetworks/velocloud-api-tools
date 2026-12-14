@@ -1,11 +1,12 @@
 """Small reads over module JSON that bindings share."""
 
+import functools
 import json
 from collections.abc import Callable, Iterable, Mapping
 from ipaddress import IPv4Interface
 from typing import cast
 
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
 from pyvelo.config.bindings.base import Read, Unrepresentable
 from pyvelo.config.load import validation_problems
@@ -114,8 +115,17 @@ def segment_ids(wire: ProfileWire | EdgeWire) -> dict[int, str]:
     return found
 
 
-def typed[T](row: Mapping[str, Json], _: type[T]) -> T:
-    """*row* as the TypedDict of the slice a binding reads."""
+@functools.cache
+def _adapter(kind: type) -> TypeAdapter[object]:
+    return TypeAdapter[object](kind)
+
+
+def typed[T](label: str, row: Mapping[str, Json], kind: type[T]) -> Read[T]:
+    """*row* as TypedDict *kind* if every declared key has its type, else why not."""
+    try:
+        _adapter(kind).validate_python(row, strict=True)
+    except ValidationError as error:
+        return Unrepresentable(f"{label}: {refusal(error)}")
     return cast("T", row)
 
 
@@ -144,18 +154,6 @@ def expect(
                 f"{item_label}: {key} is {shown(value)}, not {shown(made)}"
             )
     return None
-
-
-def lacks(
-    item_label: str, row: Mapping[str, Json], keys: frozenset[str]
-) -> Unrepresentable | None:
-    """Why *row* is unrepresentable: the *keys* it lacks."""
-    missing = sorted(keys - row.keys())
-    return (
-        Unrepresentable(f"{item_label}: lacks {', '.join(missing)}")
-        if missing
-        else None
-    )
 
 
 def cidr(ip: str, prefix: int | str) -> IPv4Interface:

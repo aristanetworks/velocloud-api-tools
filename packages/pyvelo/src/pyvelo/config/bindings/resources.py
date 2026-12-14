@@ -34,8 +34,10 @@ def profile_name(wire: ProfileWire) -> str:
 
 
 def _identity(wire: EdgeWire) -> Read[dict[str, str | None]]:
-    record = typed(wire.record, _EdgeRecord)
-    label = f"edge {record['name']!r}"
+    label = f"edge {wire.record.get('name')!r}"
+    record = typed(label, wire.record, _EdgeRecord)
+    if isinstance(record, Unrepresentable):
+        return record
     if wire.profile is None:
         return Unrepresentable(f"{label}: has no profile")
     model = record["modelNumber"]
@@ -78,13 +80,15 @@ def address_group_prefixes(row: dict[str, Json]) -> Read[tuple[IPv4Network, ...]
     prefixes: list[IPv4Network] = []
     for value in data:
         item = value if is_dict(value) else {}
-        prefix = typed(item, _Prefix)
-        at = f"{label} entry {prefix.get('ip')}/{prefix.get('mask')}"
+        at = f"{label} entry {item.get('ip')}/{item.get('mask')}"
         if problem := expect(at, item, {"rule_type": "prefix"}):
             return problem
+        prefix = typed(at, item, _Prefix)
+        if isinstance(prefix, Unrepresentable):
+            return prefix
         try:
             address = cidr(prefix["ip"], prefix["mask"])
-        except (KeyError, ValueError):
+        except ValueError:
             return Unrepresentable(f"{at}: not an IPv4 address and mask")
         if address.ip != address.network.network_address:
             return Unrepresentable(f"{at}: the address has host bits set")

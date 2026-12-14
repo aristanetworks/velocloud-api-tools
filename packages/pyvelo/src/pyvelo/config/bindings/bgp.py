@@ -16,7 +16,6 @@ from pyvelo.config.bindings.helpers import (
     as_object,
     built,
     expect,
-    lacks,
     listed,
     per_segment,
     segments_where,
@@ -68,7 +67,7 @@ class _Neighbor(TypedDict):
 class _Filter(TypedDict):
     id: str
     name: str
-    rules: list[Json]
+    rules: Json
 
 
 def _rule(label: str, raw: Json) -> Read[FilterRule]:
@@ -103,9 +102,9 @@ def _rule(label: str, raw: Json) -> Read[FilterRule]:
 def _filter(raw: Json) -> Read[tuple[str, str, tuple[FilterRule, ...]]]:
     if not is_dict(raw):
         return Unrepresentable("a filter is not an object")
-    if problem := lacks("filter", raw, _Filter.__required_keys__):
-        return problem
-    row = typed(raw, _Filter)
+    row = typed("filter", raw, _Filter)
+    if isinstance(row, Unrepresentable):
+        return row
     label = f"filter {row['name']!r}"
     items = listed(label, "rules", row["rules"])
     if isinstance(items, Unrepresentable):
@@ -168,12 +167,10 @@ def _neighbor(raw: Json, names: dict[str, str]) -> Read[tuple[IPv4Address, Neigh
     if not is_dict(raw):
         return Unrepresentable("a neighbor is not an object")
     label = f"neighbor {raw.get('neighborIp')}"
-    if problem := lacks(label, raw, _Neighbor.__required_keys__) or expect(
-        label, raw, TYPICAL_NEIGHBOR
-    ):
-        return problem
-    row = typed(raw, _Neighbor)
-    endpoint = _endpoint(label, row)
+    row = typed(label, raw, _Neighbor)
+    if isinstance(row, Unrepresentable):
+        return row
+    endpoint = expect(label, raw, TYPICAL_NEIGHBOR) or _endpoint(label, row)
     if isinstance(endpoint, Unrepresentable):
         return endpoint
     address, remote_as = endpoint

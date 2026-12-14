@@ -200,6 +200,16 @@ def test_edge_row_for_a_vlan_the_profile_lacks_is_unrepresentable() -> None:
     assert found == Unrepresentable("VLAN 77: the profile has no such VLAN")
 
 
+def test_an_edge_vlan_row_of_another_shape_is_unrepresentable() -> None:
+    def text_prefix(data: Any) -> None:
+        row(data["lan"]["networks"], "vlanId", 10)["cidrPrefix"] = "24"
+
+    found = EDGE_VLANS.get(*changed("17-spoke-edges", "ut1-spoke-1", text_prefix))
+    assert found == Unrepresentable(
+        "VLAN 10: cidrPrefix: Input should be a valid integer"
+    )
+
+
 def test_static_address_on_a_dhcp_port_is_unrepresentable() -> None:
     def ge4_named_ge3(data: Any) -> None:
         row(data["routedInterfaces"], "name", "GE4")["name"] = "GE3"

@@ -9,7 +9,6 @@ from pyvelo.config.bindings.helpers import (
     built,
     expect,
     ipv4_interface,
-    lacks,
     module_data,
     overrides,
     typed,
@@ -37,13 +36,10 @@ class _Addressing(TypedDict):
     netmask: str | None
 
 
-_ADDRESSING_KEYS: Final = _Addressing.__required_keys__
-
-
 class _EdgeRouted(TypedDict):
     name: str
     override: bool
-    addressing: dict[str, Json]
+    addressing: _Addressing
 
 
 def _rows(wire: EdgeWire, *path: str) -> list[dict[str, Json]]:
@@ -106,16 +102,14 @@ def _static(label: str, addressing: _Addressing) -> Read[EdgeInterface]:
 
 
 def _port(label: str, raw: dict[str, Json], made: str) -> Read[EdgeInterface]:
-    if problem := (
-        lacks(label, raw, _EdgeRouted.__required_keys__)
-        or overrides(label, raw["override"])
-        or lacks(label, typed(raw, _EdgeRouted)["addressing"], _ADDRESSING_KEYS)
-        or expect(
-            label, typed(raw, _EdgeRouted)["addressing"], {}, IF_PRESENT_ADDRESSING
-        )
-    ):
+    row = typed(label, raw, _EdgeRouted)
+    if isinstance(row, Unrepresentable):
+        return row
+    if problem := overrides(label, row["override"]):
         return problem
-    addressing = typed(typed(raw, _EdgeRouted)["addressing"], _Addressing)
+    addressing = row["addressing"]
+    if problem := expect(label, addressing, {}, IF_PRESENT_ADDRESSING):
+        return problem
     kind = ADDRESSING.get(addressing["type"])
     if kind != made:
         return Unrepresentable(

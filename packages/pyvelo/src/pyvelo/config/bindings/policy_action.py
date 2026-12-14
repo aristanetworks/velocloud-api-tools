@@ -8,7 +8,7 @@ from pyvelo.config.bindings.helpers import (
     as_object,
     built,
     expect,
-    lacks,
+    read_each,
     segment_refs,
     shown,
     typed,
@@ -75,7 +75,7 @@ BACKHAUL_CFG: Final[dict[str, Json]] = {
     "bypassGateway": False,
 }
 HUB_ENTRY: Final[dict[str, Json]] = {"type": "edgeHub"}
-HUB_ENTRY_KEYS: Final = frozenset({"edgeId", "name"})
+HUB_ENTRY_KEYS: Final = frozenset({"edgeId", "edgeLogicalId", "logicalId", "name"})
 
 
 class _HubEntry(TypedDict):
@@ -117,6 +117,34 @@ def _qos(label: str, qos: dict[str, Json]) -> Read[tuple[str, str]]:
     return service_class, str(priority)
 
 
+def _hub(
+    label: str, entry: Json, names: Names, services: list[dict[str, Json]]
+) -> Read[str]:
+    if not is_dict(entry):
+        return Unrepresentable(f"{label}: a backhaul hub is not an object")
+    hub = unknown_key(label, entry, HUB_ENTRY, HUB_ENTRY_KEYS) or typed(
+        label, entry, _HubEntry
+    )
+    if isinstance(hub, Unrepresentable):
+        return hub
+    if problem := expect(label, entry, HUB_ENTRY):
+        return problem
+    name = names.edges.get(hub["edgeLogicalId"])
+    if name is None:
+        return Unrepresentable(
+            f"{label}: no edge has logicalId {hub['edgeLogicalId']!r}"
+        )
+    if not any(
+        row.get("logicalId") == hub["logicalId"]
+        and as_object(row.get("data")).get("logicalId") == hub["edgeLogicalId"]
+        for row in services
+    ):
+        return Unrepresentable(
+            f"{label}: hub {name!r} is not the profile's hub service"
+        )
+    return name
+
+
 def _hubs(
     label: str, cfg: dict[str, Json], names: Names, place: Place
 ) -> Read[tuple[str, ...]]:
@@ -126,34 +154,10 @@ def _hubs(
     ):
         return problem
     services = segment_refs(place.wire, HUB_REF, place.segment)
-    found: list[str] = []
-    for entry in entries if is_list(entries) else []:
-        if not is_dict(entry):
-            return Unrepresentable(f"{label}: a backhaul hub is not an object")
-        if problem := (
-            unknown_key(
-                label, entry, HUB_ENTRY, HUB_ENTRY_KEYS, _HubEntry.__required_keys__
-            )
-            or lacks(label, entry, _HubEntry.__required_keys__)
-            or expect(label, entry, HUB_ENTRY)
-        ):
-            return problem
-        hub = typed(entry, _HubEntry)
-        name = names.edges.get(hub["edgeLogicalId"])
-        if name is None:
-            return Unrepresentable(
-                f"{label}: no edge has logicalId {hub['edgeLogicalId']!r}"
-            )
-        if not any(
-            row.get("logicalId") == hub["logicalId"]
-            and as_object(row.get("data")).get("logicalId") == hub["edgeLogicalId"]
-            for row in services
-        ):
-            return Unrepresentable(
-                f"{label}: hub {name!r} is not the profile's hub service"
-            )
-        found.append(name)
-    return tuple(found)
+    return read_each(
+        entries if is_list(entries) else [],
+        lambda entry: _hub(label, entry, names, services),
+    )
 
 
 def _route(

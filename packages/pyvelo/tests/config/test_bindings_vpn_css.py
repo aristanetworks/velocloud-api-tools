@@ -106,6 +106,25 @@ def test_a_hub_entry_of_another_type_is_unrepresentable() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        (
+            lambda hub: hub.update(logicalId=["x"]),
+            "logicalId: Input should be a valid string",
+        ),
+        (lambda hub: hub.pop("logicalId"), "logicalId: Field required"),
+    ],
+)
+def test_a_hub_entry_of_another_shape_is_unrepresentable(
+    change: Callable[[Any], object], reason: str
+) -> None:
+    def edit(modules: Any) -> None:
+        change(segment(modules)["vpn"]["edgeToEdgeHub"]["vpnHubs"][0])
+
+    assert vpn(changed("09-backhaul", edit)) == Unrepresentable(f"VPN hub: {reason}")
+
+
 def test_listed_hubs_with_the_hub_list_off_are_unrepresentable() -> None:
     def change(modules: Any) -> None:
         segment(modules)["vpn"]["edgeToEdgeHub"]["enabled"] = False

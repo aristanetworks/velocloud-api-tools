@@ -7,7 +7,6 @@ from pyvelo.config.bindings.base import EdgeBinding, Names, Read, Unrepresentabl
 from pyvelo.config.bindings.helpers import (
     built,
     ipv4_interface,
-    lacks,
     overrides,
     segment_ids,
     typed,
@@ -78,9 +77,9 @@ def _edge_vlan(
     raw: dict[str, Json], by_id: _ByVlanId, segments: dict[int, str]
 ) -> Read[tuple[str, EdgeVlan | None]]:
     label = f"VLAN {raw.get('vlanId')}"
-    if problem := lacks(label, raw, _EdgeNetwork.__required_keys__):
-        return problem
-    row = typed(raw, _EdgeNetwork)
+    row = typed(label, raw, _EdgeNetwork)
+    if isinstance(row, Unrepresentable):
+        return row
     if row["vlanId"] not in by_id:
         return Unrepresentable(f"{label}: the profile has no such VLAN")
     name, vlan, made = by_id[row["vlanId"]]

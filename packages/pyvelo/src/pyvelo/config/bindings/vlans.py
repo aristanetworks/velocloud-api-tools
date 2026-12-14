@@ -11,7 +11,6 @@ from pyvelo.config.bindings.helpers import (
     built,
     cidr,
     expect,
-    lacks,
     module_data,
     segment_ids,
     typed,
@@ -159,10 +158,10 @@ def _dhcp(label: str, row: _Network) -> Read[DhcpServer]:
 
 def read_vlan(raw: dict[str, Json], segments: dict[int, str]) -> Read[tuple[str, Vlan]]:
     """One VLAN row's name and VLAN, given segment names by ID, or why not."""
-    row = typed(raw, _Network)
     label = f"vlan {raw.get('name')!r}"
-    if problem := lacks(label, raw, _Network.__required_keys__):
-        return problem
+    row = typed(label, raw, _Network)
+    if isinstance(row, Unrepresentable):
+        return row
     if problem := expect(label, raw, TYPICAL, IF_PRESENT):
         return problem
     segment = segments.get(row["segmentId"])
