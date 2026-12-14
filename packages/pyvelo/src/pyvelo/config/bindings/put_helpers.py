@@ -13,7 +13,7 @@ from pyvelo.config.bindings.desired import PutError
 from pyvelo.config.bindings.helpers import as_list, segment_ids, segment_name
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
 from pyvelo.core.json import Json, copy_json, is_dict
-from pyvelo.wire import template
+from pyvelo.wire import TemplateName, template
 
 type Wire = ProfileWire | EdgeWire
 
@@ -125,7 +125,7 @@ def put_refs(
     module["refs"] = refs or None
 
 
-def stamped(name: str, **values: Json) -> dict[str, Json]:
+def stamped(name: TemplateName, **values: Json) -> dict[str, Json]:
     """Template *name* with top-level keys set from *values*."""
     found = template(name)
     if not is_dict(found):

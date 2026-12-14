@@ -1,7 +1,7 @@
 """Writes of a profile's per-family port settings: switched, routed and disabled."""
 
 from collections.abc import Mapping
-from typing import Final
+from typing import Final, Literal
 
 from pyvelo.config.bindings.base import Unrepresentable
 from pyvelo.config.bindings.desired import Desired, PutError
@@ -33,11 +33,19 @@ from pyvelo.config.model.profile import (
 )
 from pyvelo.config.snapshot import ProfileWire
 from pyvelo.core.json import Json, is_dict, is_list
+from pyvelo.wire import TemplateName
 
 SWITCHED: Final = ("lan", "interfaces")
 ROUTED: Final = ("routedInterfaces",)
 OVERLAYS: Final = {role: overlay for overlay, role in ROLES.items()}
 ADDRESSING_TYPES: Final = {mode: kind for kind, mode in ADDRESSING.items()}
+
+type PortKind = Literal["switched", "routed_lan", "routed_wan"]
+PORT_TEMPLATES: Final[Mapping[tuple[PortKind, str], TemplateName]] = {
+    ("switched", "edge6X0"): "switched_port_edge6X0",
+    ("routed_lan", "edge6X0"): "routed_lan_port_edge6X0",
+    ("routed_wan", "edge6X0"): "routed_wan_port_edge6X0",
+}
 
 
 def _rows(block: dict[str, Json], family: str, path: tuple[str, ...]) -> list[Json]:
@@ -53,12 +61,10 @@ def _find(rows: list[Json], port: str) -> dict[str, Json] | None:
     return next((r for r in rows if is_dict(r) and r.get("name") == port), None)
 
 
-def port_template(name: str, family: str) -> dict[str, Json] | None:
-    """Port template *name* for *family*, or None where none was captured."""
-    try:
-        return stamped(f"{name}_{family}")
-    except FileNotFoundError:
-        return None
+def port_template(kind: PortKind, family: str) -> dict[str, Json] | None:
+    """Port template for *kind* in *family*, or None where none was captured."""
+    name = PORT_TEMPLATES.get((kind, family))
+    return None if name is None else stamped(name)
 
 
 def _placed(
@@ -67,18 +73,24 @@ def _placed(
     switched = isinstance(mode, Access | Trunk)
     into, out = (SWITCHED, ROUTED) if switched else (ROUTED, SWITCHED)
     rows, others = _rows(block, family, into), _rows(block, family, out)
-    name = "switched_port" if switched else f"routed_{mode.role}_port"
+    kind: PortKind = (
+        "switched"
+        if isinstance(mode, Access | Trunk)
+        else "routed_lan"
+        if mode.role == "lan"
+        else "routed_wan"
+    )
     if (row := _find(rows, port)) is not None:
         role = ROLES.get(row.get("wanOverlay"))
         new_role = isinstance(mode, Routed) and role not in {None, mode.role}
-        if new_role and (template := port_template(name, family)) is not None:
+        if new_role and (template := port_template(kind, family)) is not None:
             row = as_object(rebuilt(template, row))
             rows[:] = [row if is_dict(r) and r.get("name") == port else r for r in rows]
         return row
     if _find(others, port) is None:
         raise PutError(f"models.{family} has no row for port {port}")
-    if (template := port_template(name, family)) is None:
-        raise PutError(f"no {name} template for {family}")
+    if (template := port_template(kind, family)) is None:
+        raise PutError(f"no {kind} template for {family}")
     row = template | {"name": port}
     others[:] = [r for r in others if not (is_dict(r) and r.get("name") == port)]
     rows.append(row)

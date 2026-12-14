@@ -70,8 +70,10 @@ def put_vlans(
     segments = segment_ids(wire)
 
     def stamp(vlan_id: int, named: _Named) -> dict[str, Json]:
-        mode = "per_edge" if isinstance(named[1].addressing, PerEdge) else "shared"
-        row = stamped(f"{mode}_vlan_row", vlanId=vlan_id)
+        per_edge = isinstance(named[1].addressing, PerEdge)
+        row = stamped(
+            "per_edge_vlan_row" if per_edge else "shared_vlan_row", vlanId=vlan_id
+        )
         _patch(wire, row, named)
         return row
 

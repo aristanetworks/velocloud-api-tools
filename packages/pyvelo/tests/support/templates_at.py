@@ -2,13 +2,14 @@ from typing import Final
 
 from lab_stages import snapshot
 from pyvelo.core.json import Json, copy_json, is_dict, is_list
+from pyvelo.wire import TemplateName
 
 REDACTED: Final = "<redacted>"
 GLOBAL: Final = "segment.name=Global Segment"
 HUB_BGP: Final = ("05-hub-edge-ge4-bgp", "ut1-hub-1", "deviceSettings")
 BGP: Final = ("segments", GLOBAL, "bgp")
 
-TEMPLATES: Final[dict[str, tuple[str, str, str, tuple[str | int, ...]]]] = {
+TEMPLATES: Final[dict[TemplateName, tuple[str, str, str, tuple[str | int, ...]]]] = {
     "per_edge_vlan_row": (
         "10-vlans",
         "ut1-spoke",
@@ -148,7 +149,7 @@ def _set(item: dict[str, Json], values: dict[tuple[str, ...], Json]) -> None:
         place[last] = value
 
 
-def captured(name: str) -> Json:
+def captured(name: TemplateName) -> Json:
     stage, resource, module, path = TEMPLATES[name]
     item = root(stage, resource, module)
     for step in path:
