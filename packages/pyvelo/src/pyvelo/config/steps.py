@@ -6,7 +6,7 @@ under segments); its source is the module or record it lives in. A creation writ
 carries the source's creation defaults and no user changes.
 """
 
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, replace
 from typing import Final
 
@@ -120,12 +120,13 @@ def _value(resource: Resource | None, field: FieldPath) -> object:
     return getattr(segments.get(field[1]), field[2], None)
 
 
-def _holds(
-    kind: Kind, observed: Observation | None
-) -> Iterator[tuple[Source | None, str]]:
-    for path, reason in (observed.held if observed else {}).items():
-        why = f"held with {render_path(path)}: {reason}"
-        yield source_of(kind, binding_field(path)), why
+def holding(
+    kind: Kind, held: Iterable[FieldPath], source: Source | None
+) -> FieldPath | None:
+    """The first of *held* that holds *source*; one with no source holds every one."""
+    return next(
+        (p for p in held if source_of(kind, binding_field(p)) in {None, source}), None
+    )
 
 
 def _operations(
@@ -145,16 +146,22 @@ def _operations(
     return found
 
 
+def creation_steps(key: ResourceKey) -> list[Step]:
+    """The steps a new resource gets right after its create."""
+    calls: list[Step] = [Call(make(key)) for make in CREATION_CALLS.get(key.kind, ())]
+    writes = [
+        Write(key, s, (), "build", creation=True)
+        for s in CREATION_WRITES.get(key.kind, ())
+    ]
+    return [*calls, *writes]
+
+
 def _whole(comparison: ResourceComparison, desired: Resource | None) -> list[Step]:
     key, build = comparison.key, list[Step]()
     if comparison.action is Action.CREATE and desired is not None:
         build.append(Call(create_operation(key, desired)))
     if comparison.new:
-        build += [Call(make(key)) for make in CREATION_CALLS.get(key.kind, ())]
-        build += [
-            Write(key, s, (), "build", creation=True)
-            for s in CREATION_WRITES.get(key.kind, ())
-        ]
+        build += creation_steps(key)
     return build
 
 
@@ -176,8 +183,9 @@ def _writes(key: ResourceKey, apply: list[FieldChange], *, new: bool) -> list[Wr
     return writes
 
 
-def _unheld(step: Step, holds: Mapping[Source | None, str]) -> bool:
-    return isinstance(step, Call) or not (None in holds or step.source in holds)
+def _unheld(step: Step, held: Iterable[FieldPath]) -> bool:
+    kind = step.resource.kind
+    return isinstance(step, Call) or holding(kind, held, step.source) is None
 
 
 def steps_for(
@@ -193,17 +201,17 @@ def steps_for(
     building = {Action.CREATE, Action.UPDATE, Action.DRIFT}
     if comparison.action not in building and not comparison.new:
         return ResourceSteps((), (), (), ())
-    holds = dict(_holds(key.kind, observed))
+    holds = observed.held if observed else {}
     apply: list[FieldChange] = []
     held = [c for c in comparison.changes if c.outcome is FieldOutcome.HELD]
     for change in comparison.changes:
         if change.outcome is not FieldOutcome.APPLY or change.path in covered:
             continue
         source = source_of(key.kind, binding_field(change.path))
-        why = holds.get(source, holds.get(None))
-        if why is None:
+        if (path := holding(key.kind, holds, source)) is None:
             apply.append(change)
         else:
+            why = f"held with {render_path(path)}: {holds[path]}"
             held.append(replace(change, outcome=FieldOutcome.HELD, reason=why))
     applied = {binding_field(c.path) for c in apply}
     fields = applied | {binding_field(c.path) for c in held}

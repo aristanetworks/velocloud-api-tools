@@ -12,7 +12,6 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 from pyvelo.config import supported
-from pyvelo.config.bindings.resources_ops import CREATION_CALLS
 from pyvelo.config.compare import Action, FieldChange, FieldOutcome, ResourceComparison
 from pyvelo.config.defaults import with_defaults
 from pyvelo.config.flatten import FieldPath, render_path
@@ -36,7 +35,7 @@ from pyvelo.config.steps import (
     Call,
     ResourceSteps,
     Step,
-    Write,
+    creation_steps,
     steps_for,
 )
 
@@ -123,10 +122,10 @@ def _refs(value: Resource | None, among: set[ResourceKey]) -> set[ResourceKey]:
 
 def _head(key: ResourceKey, steps: ResourceSteps, *, created: bool) -> int:
     """How many leading build steps are the create and its creation steps."""
-    creation = [Call(make(key)) for make in CREATION_CALLS.get(key.kind, ())]
+    creation = creation_steps(key)
     count = int(created)
     for step in steps.build[count:]:
-        if step not in creation and not (isinstance(step, Write) and step.creation):
+        if step not in creation:
             break
         count += 1
     return count

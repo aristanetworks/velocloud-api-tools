@@ -20,7 +20,7 @@ from pyvelo.config.markers import MarkerSite
 from pyvelo.config.model import RESOURCES, ResourceKey
 from pyvelo.config.ownership import KeysOf, Kind, Ref
 from pyvelo.config.plan import Plan, resource_order
-from pyvelo.config.steps import Call, binding_field, render_step, source_of
+from pyvelo.config.steps import Call, binding_field, holding, render_step, source_of
 
 
 class State(Protocol):
@@ -196,10 +196,7 @@ def _held(state: State, key: ResourceKey, at: FieldPath) -> bool:
     if state.state(key, at) == "held":
         return True
     source = source_of(key.kind, at)
-    return any(
-        source_of(key.kind, binding_field(p)) in {None, source}
-        for p in state.held.get(key, ())
-    )
+    return holding(key.kind, state.held.get(key, ()), source) is not None
 
 
 def final_problems(

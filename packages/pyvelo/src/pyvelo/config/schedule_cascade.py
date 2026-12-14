@@ -16,6 +16,7 @@ from pyvelo.config.steps import (
     ResourceSteps,
     Write,
     binding_field,
+    holding,
     source_of,
 )
 from pyvelo.core.json import ABSENT
@@ -106,10 +107,9 @@ def _hold(
     key: ResourceKey, observed: Seen, source: Source
 ) -> tuple[FieldPath, str] | None:
     seen = observed.get(key)
-    for path, reason in (seen.held if seen else {}).items():
-        if source_of(key.kind, binding_field(path)) in {None, source}:
-            return path, reason
-    return None
+    held = seen.held if seen else {}
+    path = holding(key.kind, held, source)
+    return None if path is None else (path, held[path])
 
 
 def rerender(
