@@ -75,6 +75,7 @@ from pyvelo.core.filters import (
     Sort,
     SortKey,
     iter_conditions,
+    scalars,
 )
 from pyvelo.core.identity import ResolutionError
 
@@ -226,10 +227,7 @@ def _resolve(
 def _values(
     condition: Condition, spec: FilterSpec[Any], ids: IdentityLookup | None
 ) -> list[Scalar]:
-    value = condition.value
-    values: list[Scalar] = (
-        list(value) if isinstance(value, list) else [] if value is None else [value]
-    )
+    values = scalars(condition)
     field_ = spec.field(condition.field)
     if isinstance(field_.type, IdOf):
         return [_resolve(v, field_, field_.type, spec, ids) for v in values]

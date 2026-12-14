@@ -240,6 +240,12 @@ def parse_filter(data: object) -> Filter:
     return _FILTER.validate_python(data)
 
 
+def scalars(condition: Condition) -> list[Scalar]:
+    """The values of *condition* as a list; none for a null test."""
+    value = condition.value
+    return list(value) if isinstance(value, list) else [] if value is None else [value]
+
+
 def iter_conditions(filter: Filter) -> Iterator[Condition]:  # noqa: A002
     """Yield every condition of a filter, depth first, in order."""
     match filter:

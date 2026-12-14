@@ -497,8 +497,10 @@ def accepted_values(type_: ValueType) -> AcceptedValues:
     if isinstance(type_, TextType):
         return AcceptedValues("a string", lambda v: isinstance(v, str))
     if isinstance(type_, NumberType):
-        return AcceptedValues(
-            *(("an integer", is_int) if type_.integer else ("a number", is_number))
+        return (
+            AcceptedValues("an integer", is_int)
+            if type_.integer
+            else AcceptedValues("a number", is_number)
         )
     if isinstance(type_, BoolType):
         return AcceptedValues("true or false", lambda v: isinstance(v, bool))

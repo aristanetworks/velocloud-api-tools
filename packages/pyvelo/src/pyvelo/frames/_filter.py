@@ -3,6 +3,7 @@
 import math
 import operator
 from collections.abc import Callable, Sequence
+from datetime import datetime
 from typing import Final
 from zoneinfo import ZoneInfo
 
@@ -30,6 +31,7 @@ from pyvelo.core.filters import (
     Filter,
     Op,
     Scalar,
+    scalars,
 )
 
 _FLOAT_INT_EXACT_LIMIT: Final = 2.0**64
@@ -75,7 +77,7 @@ def _value_type(name: str, dtype: pl.DataType) -> ValueType:
 
 
 def _condition(condition: Condition, dtype: pl.DataType) -> pl.Expr:
-    name, op, value = condition.field, condition.op, condition.value
+    name, op = condition.field, condition.op
     column = pl.col(name)
     if op == "is_null":
         return column.is_null()
@@ -92,8 +94,7 @@ def _condition(condition: Condition, dtype: pl.DataType) -> pl.Expr:
             f"read of that type refuses it, so the frame would keep other rows than "
             f"the read. Allowed: {listed(allowed_ops)}"
         )
-    assert value is not None  # noqa: S101  # only the null ops lack a value
-    values = value if isinstance(value, list) else [value]
+    values: list[Scalar | datetime] = list(scalars(condition))
     expected, accepts = accepted_values(type_)
     for item in values:
         if not accepts(item):
@@ -101,17 +102,18 @@ def _condition(condition: Condition, dtype: pl.DataType) -> pl.Expr:
                 f"column {name!r} holds {dtype} and takes {expected}, got {item!r}: "
                 f"Polars would cast or compare it silently and keep the wrong rows"
             )
+    if isinstance(dtype, pl.Datetime) and dtype.time_zone is not None:
+        zone = ZoneInfo(dtype.time_zone)
+        values = [
+            t.astimezone(zone) for v in values if (t := aware_time(v)) is not None
+        ]
     positive = NEGATIONS.get(op, op)
-    test = _positive(column, dtype, type_, positive, values)
+    test = _positive(column, dtype, positive, values)
     return ~test if op in NEGATIONS else test
 
 
 def _positive(
-    column: pl.Expr,
-    dtype: pl.DataType,
-    type_: ValueType,
-    op: Op,
-    values: Sequence[Scalar],
+    column: pl.Expr, dtype: pl.DataType, op: Op, values: Sequence[Scalar | datetime]
 ) -> pl.Expr:
     if op in PATTERN_OPS:
         text = column.str.to_lowercase()
@@ -122,27 +124,21 @@ def _positive(
             return text.str.starts_with(pattern)
         return text.str.ends_with(pattern)
     if op == "in":
-        return pl.any_horizontal(
-            _compare(column, dtype, type_, "==", v) for v in values
-        )
+        return pl.any_horizontal(_compare(column, dtype, "==", v) for v in values)
     if op == "between":
         low, high = values
-        return _compare(column, dtype, type_, ">=", low) & _compare(
-            column, dtype, type_, "<=", high
-        )
-    return _compare(column, dtype, type_, op, values[0])
+        return _compare(column, dtype, ">=", low) & _compare(column, dtype, "<=", high)
+    return _compare(column, dtype, op, values[0])
 
 
 def _compare(
-    column: pl.Expr, dtype: pl.DataType, type_: ValueType, op: Op, value: Scalar
+    column: pl.Expr, dtype: pl.DataType, op: Op, value: Scalar | datetime
 ) -> pl.Expr:
     # NaN equals and orders against nothing, as in Python; Polars sorts it above
     # every number and equal to itself.
     if isinstance(value, float) and math.isnan(value):
         return pl.when(column.is_not_null()).then(pl.lit(value=False))
-    result = _COMPARE[op](
-        _at_literal_precision(column, dtype), _literal(type_, dtype, value)
-    )
+    result = _COMPARE[op](_at_literal_precision(column, dtype), _literal(dtype, value))
     return result & column.is_not_nan() if dtype.is_float() else result
 
 
@@ -153,11 +149,7 @@ def _at_literal_precision(column: pl.Expr, dtype: pl.DataType) -> pl.Expr:
     return column
 
 
-def _literal(type_: ValueType, dtype: pl.DataType, value: Scalar) -> pl.Expr:
-    if type_ is Date:
-        time = aware_time(value)
-        assert time is not None and isinstance(dtype, pl.Datetime) and dtype.time_zone  # noqa: S101, PT018  # earlier checks
-        return pl.lit(time.astimezone(ZoneInfo(dtype.time_zone)))
+def _literal(dtype: pl.DataType, value: Scalar | datetime) -> pl.Expr:
     # Past 2**64 no integer cell rounds to the value, so Float64 compares exactly.
     if (
         dtype.is_integer()
