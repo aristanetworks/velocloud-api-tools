@@ -2,18 +2,13 @@ from typing import ClassVar
 
 import pytest
 from pydantic import MISSING, ValidationError
+from pyvelo.client import schemas
 from pyvelo.client.filters.request import FilterableRequest
 from pyvelo.client.filters.spec import Field, FilterSpec, Text, server
 from pyvelo.client.filters.wire import EVENTS_WIRE, CheckedSortItem
 from pyvelo.client.schemas.event import GetEnterpriseAlertsList
 from pyvelo.core import ApiFilterTree
-
-
-def all_subclasses(cls: type) -> set[type]:
-    found: set[type] = set()
-    for sub in cls.__subclasses__():
-        found |= {sub} | all_subclasses(sub)
-    return found
+from subclasses import import_all, subclasses
 
 
 def test_a_filterable_request_without_a_filters_field_is_refused() -> None:
@@ -38,9 +33,14 @@ def test_a_sortable_request_without_a_sort_by_field_is_refused() -> None:
 
 
 def test_every_filterable_request_refuses_unknown_keys() -> None:
+    walked = import_all(schemas)
+    assert {
+        f"pyvelo.client.schemas.{name}"
+        for name in ("enterprise", "monitoring", "metrics", "event")
+    } <= set(walked)
     loose = sorted(
         cls.__name__
-        for cls in all_subclasses(FilterableRequest)
+        for cls in subclasses(FilterableRequest)
         if cls.__module__.startswith("pyvelo.")
         and cls.model_config.get("extra") != "forbid"
     )
