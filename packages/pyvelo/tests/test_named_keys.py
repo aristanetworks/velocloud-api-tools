@@ -360,8 +360,6 @@ UNREAD = {
     "EnterpriseConfigurationProfile.modules",  # the same field, inherited
     "GetEdgeResult.ha",
     "GetEdgeSdwanPeers.sort_by",
-    "EdgeFiltersAnd.and_",
-    "EdgeFiltersOr.or_",
     "GetEnterpriseEdgeList.filters",
     "GetEnterpriseEdgeListItem.ha",
     "GetEnterpriseEdges.filters",
