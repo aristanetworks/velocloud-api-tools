@@ -15,7 +15,7 @@ from pyvelo.config.bindings.helpers import (
     per_segment,
     unknown_key,
 )
-from pyvelo.config.bindings.rules import (
+from pyvelo.config.bindings.rules_get import (
     DESTINATION_KEYS,
     RULE_KEYS,
     TYPICAL_MATCH,

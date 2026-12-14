@@ -7,13 +7,13 @@ from typing import Any, Final, TypeAliasType, get_args
 import pytest
 from lab_stages import STAGES, Change, edited, profile_at, readable, rule_step, snapshot
 from pyvelo.config.bindings.base import Names, Unrepresentable
-from pyvelo.config.bindings.business_policy import (
+from pyvelo.config.bindings.business_policy_get import (
     BUSINESS_POLICY,
     DEFAULT_PROTOCOLS,
     DEFAULT_RULE_ACTIONS,
 )
-from pyvelo.config.bindings.firewall import FIREWALL
-from pyvelo.config.bindings.policy_action import (
+from pyvelo.config.bindings.firewall_get import FIREWALL
+from pyvelo.config.bindings.policy_action_get import (
     EDGE_ROUTES,
     INTERNET_ROUTES,
     NSD_ROUTES,
@@ -21,7 +21,7 @@ from pyvelo.config.bindings.policy_action import (
     SCOPES,
     SERVICE_CLASSES,
 )
-from pyvelo.config.bindings.policy_steering import LINK_POLICIES, SERVICE_GROUPS
+from pyvelo.config.bindings.policy_steering_get import LINK_POLICIES, SERVICE_GROUPS
 from pyvelo.config.model.policy import (
     DEFAULT_RULES,
     DefaultRuleAction,

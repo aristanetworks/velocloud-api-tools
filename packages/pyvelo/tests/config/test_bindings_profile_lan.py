@@ -5,10 +5,10 @@ from typing import Any, Final
 
 import pytest
 from lab_stages import Change, edited, profile_at
-from pyvelo.config.bindings import interfaces, vlans
+from pyvelo.config.bindings import interfaces_get, vlans_get
 from pyvelo.config.bindings.base import Names, Read, Unrepresentable
-from pyvelo.config.bindings.interfaces import INTERFACES
-from pyvelo.config.bindings.vlans import VLANS
+from pyvelo.config.bindings.interfaces_get import INTERFACES
+from pyvelo.config.bindings.vlans_get import VLANS
 from pyvelo.config.model.common import lan_ports
 from pyvelo.config.model.profile import (
     Access,
@@ -155,11 +155,11 @@ def test_a_vlan_row_of_another_shape_is_unrepresentable(
 
 def test_vlan_tables_are_the_stage_10_rows() -> None:
     found = rows_of("10-vlans", "ut1-spoke", "lan", "networks")
-    assert_tables_from(found, vlans.TYPICAL, vlans.IF_PRESENT)
-    assert_tables_from([r["dhcp"] for r in found], vlans.TYPICAL_DHCP)
+    assert_tables_from(found, vlans_get.TYPICAL, vlans_get.IF_PRESENT)
+    assert_tables_from([r["dhcp"] for r in found], vlans_get.TYPICAL_DHCP)
     per_edge = [r for r in found if r["name"] in ("corp", "guest")]
-    assert_tables_from(per_edge, vlans.TYPICAL_PER_EDGE)
-    assert_tables_from([row(found, "voice")], vlans.TYPICAL_SHARED)
+    assert_tables_from(per_edge, vlans_get.TYPICAL_PER_EDGE)
+    assert_tables_from([row(found, "voice")], vlans_get.TYPICAL_SHARED)
 
 
 def test_stage_12_ge2_is_a_trunk() -> None:
@@ -318,8 +318,8 @@ def test_switched_tables_are_the_stage_12_rows() -> None:
     found = rows_of("12-ge2-trunk", "ut1-spoke", "models", "edge6X0", "lan")
     wired = [r for r in found["interfaces"] if r["type"] == "wired"]
     assert [r["name"] for r in wired] == ["GE1", "GE2"]
-    assert_tables_from(wired, interfaces.TYPICAL_SWITCHED)
-    assert_tables_from([r["l2"] for r in wired], interfaces.TYPICAL_L2)
+    assert_tables_from(wired, interfaces_get.TYPICAL_SWITCHED)
+    assert_tables_from([r["l2"] for r in wired], interfaces_get.TYPICAL_L2)
 
 
 def test_routed_port_with_a_static_wan_reads_static() -> None:
@@ -353,16 +353,18 @@ def test_routed_tables_are_the_stage_03_rows() -> None:
     lan = [r for r in routed if r["wanOverlay"] == "DISABLED"]
     wan = [r for r in routed if r["wanOverlay"] == "AUTO_DISCOVERED"]
     assert [r["name"] for r in lan] == ["GE4"]
-    assert_tables_from(routed, interfaces.TYPICAL_ROUTED, interfaces.IF_PRESENT_ROUTED)
-    assert_tables_from([r["l2"] for r in routed], interfaces.TYPICAL_L2)
-    assert_tables_from([r["ospf"] for r in routed], interfaces.TYPICAL_OSPF)
+    assert_tables_from(
+        routed, interfaces_get.TYPICAL_ROUTED, interfaces_get.IF_PRESENT_ROUTED
+    )
+    assert_tables_from([r["l2"] for r in routed], interfaces_get.TYPICAL_L2)
+    assert_tables_from([r["ospf"] for r in routed], interfaces_get.TYPICAL_OSPF)
     assert_tables_from(
         [r["addressing"] for r in routed],
-        interfaces.TYPICAL_ADDRESSING,
-        interfaces.IF_PRESENT_ADDRESSING,
+        interfaces_get.TYPICAL_ADDRESSING,
+        interfaces_get.IF_PRESENT_ADDRESSING,
     )
-    assert_tables_from(wan, interfaces.TYPICAL_WAN, interfaces.IF_PRESENT_WAN)
-    assert_tables_from(lan, interfaces.TYPICAL_LAN, interfaces.IF_PRESENT_LAN)
+    assert_tables_from(wan, interfaces_get.TYPICAL_WAN, interfaces_get.IF_PRESENT_WAN)
+    assert_tables_from(lan, interfaces_get.TYPICAL_LAN, interfaces_get.IF_PRESENT_LAN)
 
 
 def test_two_vlans_with_one_vlan_id_are_unrepresentable() -> None:

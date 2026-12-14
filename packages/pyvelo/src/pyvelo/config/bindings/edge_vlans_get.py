@@ -11,7 +11,7 @@ from pyvelo.config.bindings.helpers import (
     segment_ids,
     typed,
 )
-from pyvelo.config.bindings.vlans import VLANS, networks, read_vlan
+from pyvelo.config.bindings.vlans_get import VLANS, networks, read_vlan
 from pyvelo.config.model.edge import EdgeVlan
 from pyvelo.config.model.profile import PerEdge, Vlan
 from pyvelo.config.snapshot import EdgeWire

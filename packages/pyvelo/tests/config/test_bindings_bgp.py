@@ -7,7 +7,7 @@ from typing import Any, Final
 import pytest
 from lab_stages import STAGES, Change, edge_at, edited, readable, snapshot
 from pyvelo.config.bindings.base import Names, Read, Unrepresentable
-from pyvelo.config.bindings.bgp import BGP
+from pyvelo.config.bindings.bgp_get import BGP
 from pyvelo.config.load import load_documents
 from pyvelo.config.model.edge import Bgp, FilterRule, Neighbor
 from pyvelo.config.snapshot import EdgeWire

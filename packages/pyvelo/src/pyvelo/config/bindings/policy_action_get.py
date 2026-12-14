@@ -13,8 +13,8 @@ from pyvelo.config.bindings.helpers import (
     typed,
     unknown_key,
 )
-from pyvelo.config.bindings.policy_steering import STEERING_KEYS, read_steering
-from pyvelo.config.bindings.vpn import edge_name, hub_services
+from pyvelo.config.bindings.policy_steering_get import STEERING_KEYS, read_steering
+from pyvelo.config.bindings.vpn_get import edge_name, hub_services
 from pyvelo.config.flatten import render_value
 from pyvelo.config.model.policy import (
     EdgeRoute,
