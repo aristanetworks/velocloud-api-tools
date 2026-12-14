@@ -27,26 +27,6 @@ from pyvelo.client.filters.spec import (
     client,
     server,
 )
-from pyvelo.client.filters.wire import TreeWire
-
-SOFTWARE_UPDATES_WIRE: Final = TreeWire(
-    {
-        "==": "is",
-        "!=": "isNot",
-        "in": "in",
-        "not_in": "notIn",
-        "contains": "contains",
-        "not_contains": "notContains",
-        "starts_with": "startsWith",
-        "not_starts_with": "notStartsWith",
-        "ends_with": "endsWith",
-        "not_ends_with": "notEndsWith",
-        "is_null": "isNull",
-        "is_not_null": "isNotNull",
-    },
-    like_wildcards=True,
-    and_root=True,
-)
 
 _UPDATE_TYPE: Final = EnumOf(SoftwareUpdateType)
 

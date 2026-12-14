@@ -182,13 +182,19 @@ def test_other_keys_are_sorted_by_pyvelo(request_type: Request, field: str) -> N
 
 @pytest.mark.parametrize("request_type", REQUESTS)
 @pytest.mark.parametrize(
-    "sort",
-    [[S.modified.asc(), S.name.asc()], [S.name.asc(), S.file_name.desc()]],
+    ("sort", "local"),
+    [
+        ([S.modified.asc(), S.name.asc()], "'modified', 'name'"),
+        ([S.name.asc(), S.file_name.desc()], "'file_name'"),
+    ],
 )
 def test_a_name_sort_left_to_pyvelo_is_refused(
-    request_type: Request, sort: list[SortKey]
+    request_type: Request, sort: list[SortKey], local: str
 ) -> None:
-    with pytest.raises(FilterError, match="pyvelo cannot read 'name' on the rows"):
+    with pytest.raises(
+        FilterError,
+        match=f"sort by {local} itself.*cannot reproduce the VCO's order on 'name'",
+    ):
         _ = split(None, request_type.filterable, None, sort=sort)
 
 

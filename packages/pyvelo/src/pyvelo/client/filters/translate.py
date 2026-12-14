@@ -829,9 +829,10 @@ def _refuse_vco_only_sort(sort: Sort, sorts: SortSplit, spec: FilterSpec[Any]) -
     if not named:
         return
     raise FilterError(
-        f"pyvelo cannot read {listed(dict.fromkeys(named))} on the rows, and the VCO "
-        f"cannot sort by {listed(dict.fromkeys(key.field for key in sort))} itself, "
-        f"so pyvelo's order would be wrong, not applied. {_vco_sort_advice(spec)}"
+        f"pyvelo would sort by {listed(dict.fromkeys(k.field for k in sorts.local))} "
+        f"itself, re-sorting by every key, and cannot reproduce the VCO's order on "
+        f"{listed(dict.fromkeys(named))}: the order would be wrong, not applied. "
+        f"{_vco_sort_advice(spec)}"
     )
 
 

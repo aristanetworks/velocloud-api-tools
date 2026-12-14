@@ -10,12 +10,11 @@ from pyvelo.client.enums.software_update import SoftwareUpdateType
 from pyvelo.client.filters.request import FilterableRequest
 from pyvelo.client.filters.spec import Field as FilterField
 from pyvelo.client.filters.spec import FilterSpec
-from pyvelo.client.filters.wire import CheckedSortItem
+from pyvelo.client.filters.wire import EVENTS_WIRE, CheckedSortItem
 from pyvelo.client.schemas.event import check_string_empty, lenient_enum
 from pyvelo.client.schemas.software_update_filter_spec import (
     FIRMWARE_UPDATE_FIELDS,
     SOFTWARE_UPDATE_FIELDS,
-    SOFTWARE_UPDATES_WIRE,
 )
 from pyvelo.core import Alias, ApiFilterTree, VcoModel, VcoTimestamp
 from pyvelo.core.base import PaginatedVcoModel
@@ -43,7 +42,7 @@ class GenericSoftwareUpdateResult(VcoModel):
 def _spec(fields: tuple[FilterField, ...]) -> FilterSpec[ApiFilterTree]:
     return FilterSpec(
         fields,
-        SOFTWARE_UPDATES_WIRE,
+        EVENTS_WIRE,
         max_sort_keys=sum(field.sort == "server" for field in fields),
         text_equality_ignores_case=True,
         item_type=GenericSoftwareUpdateResult,

@@ -617,7 +617,7 @@ def _vco_only_sort_spec() -> FilterSpec[object]:
 def test_a_vco_only_sort_key_left_to_pyvelo_is_refused(sort: list[SortKey]) -> None:
     with pytest.raises(
         FilterError,
-        match=r"pyvelo cannot read 'name' on the rows.*Sort by at most 2 keys",
+        match=r"cannot reproduce the VCO's order on 'name'.*Sort by at most 2 keys",
     ):
         _ = split(None, _vco_only_sort_spec(), None, sort=sort)
 
