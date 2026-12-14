@@ -12,7 +12,7 @@ from pyvelo.config.compare import (
 from pyvelo.config.flatten import flatten
 from pyvelo.config.load import load_documents
 from pyvelo.config.model import ResourceKey
-from pyvelo.config.plan import Plan, plan_offline, render_plan
+from pyvelo.config.plan import Plan, holds_refusals, plan_offline, render_plan
 from pyvelo.config.validate import check
 from pyvelo.core.json import ABSENT, Value
 
@@ -94,6 +94,47 @@ def test_render_plan_prints_absent() -> None:
         (ResourceComparison(ResourceKey("Edge", "e"), Action.UPDATE, (change,)),)
     )
     assert "files 1, VCO absent (held)" in render_plan(result)
+
+
+def test_render_plan_drift_and_converged_headers() -> None:
+    change = FieldChange(("a",), FieldOutcome.DRIFT, 1, 1, 2)
+    result = Plan(
+        (
+            ResourceComparison(ResourceKey("Edge", "x"), Action.DRIFT, (change,)),
+            ResourceComparison(ResourceKey("Edge", "y"), Action.CONVERGED, ()),
+        )
+    )
+    assert render_plan(result) == (
+        "drift Edge x\n  ~ a: files 1, VCO 2 (held)\nconverged Edge y\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("action", "outcome", "held"),
+    [
+        (Action.REFUSE, FieldOutcome.APPLY, True),
+        (Action.DRIFT, FieldOutcome.CONFLICT, True),
+        (Action.UPDATE, FieldOutcome.CONFLICT, True),
+        (Action.DRIFT, FieldOutcome.DRIFT, False),
+        (Action.UPDATE, FieldOutcome.APPLY, False),
+        (Action.MISSING, None, False),
+    ],
+)
+def test_holds_refusals(
+    action: Action,
+    outcome: FieldOutcome | None,
+    held: bool,  # noqa: FBT001 (parametrized flag)
+) -> None:
+    changes = () if outcome is None else (FieldChange(("a",), outcome, 1, 2, 3),)
+    other = ResourceComparison(ResourceKey("Edge", "a"), Action.CREATE, ())
+    result = Plan(
+        (other, ResourceComparison(ResourceKey("Edge", "b"), action, changes))
+    )
+    assert holds_refusals(result) is held
+
+
+def test_holds_refusals_on_an_empty_plan() -> None:
+    assert not holds_refusals(Plan(()))
 
 
 def test_command_reports_problems(

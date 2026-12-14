@@ -17,6 +17,9 @@ from pyvelo.core.json import ABSENT, Json, Value, same_json
 
 EDGE = ResourceKey("Edge", "branch-1")
 FIXED = "fixed after creation; retire the resource and create a new one"
+FIXED_CHANGED = "a field fixed after creation changed; nothing is written"
+MISSING = "deleted in the VCO; retire it in target.yaml or restore it"
+VCO_CHANGED = "changed in the VCO since the last apply; adopt or roll back first"
 NOT_OURS = (
     "exists in the VCO but was not created from these files;"
     " importing it is not supported yet"
@@ -127,12 +130,20 @@ def test_engine_created_without_state_replaces_observed_content() -> None:
     )
 
 
-def test_missing_creates_nothing_and_shows_drift() -> None:
-    same = flat({("a",): 1})
+def test_missing_shows_a_header_only() -> None:
     assert compare_resource(
-        EDGE, same, same, None, engine_created=True
+        EDGE, flat({("a",): 1}), flat({("a",): 2}), None, engine_created=True
+    ) == ResourceComparison(EDGE, Action.MISSING, (), MISSING)
+
+
+def test_recreate_what_the_engine_made_but_never_recorded() -> None:
+    desired = flat({("a",): 1})
+    assert compare_resource(
+        EDGE, None, desired, None, engine_created=True
     ) == ResourceComparison(
-        EDGE, Action.MISSING, (FieldChange(("a",), FieldOutcome.DRIFT, 1, 1, ABSENT),)
+        EDGE,
+        Action.CREATE,
+        (FieldChange(("a",), FieldOutcome.APPLY, ABSENT, 1, ABSENT),),
     )
 
 
@@ -142,6 +153,23 @@ def test_remove() -> None:
         EDGE, same, None, same, engine_created=True
     ) == ResourceComparison(
         EDGE, Action.REMOVE, (FieldChange(("a",), FieldOutcome.APPLY, 1, ABSENT, 1),)
+    )
+
+
+def test_remove_is_refused_while_the_vco_holds_changes() -> None:
+    previous = flat({("a",): 1, ("b",): 1, ("c",): 1})
+    observed = flat({("a",): 1, ("b",): 2, ("c",): 1})
+    assert compare_resource(
+        EDGE, previous, None, observed, engine_created=True
+    ) == ResourceComparison(
+        EDGE,
+        Action.REFUSE,
+        (
+            FieldChange(("a",), FieldOutcome.APPLY, 1, ABSENT, 1),
+            FieldChange(("b",), FieldOutcome.CONFLICT, 1, ABSENT, 2),
+            FieldChange(("c",), FieldOutcome.APPLY, 1, ABSENT, 1),
+        ),
+        VCO_CHANGED,
     )
 
 
@@ -163,14 +191,57 @@ def test_changing_an_edge_model_is_refused() -> None:
         EDGE, previous, desired, previous, engine_created=True
     ) == ResourceComparison(
         EDGE,
-        Action.UPDATE,
+        Action.REFUSE,
         (
             FieldChange(
                 ("model",), FieldOutcome.REFUSED, "edge610", "edge620", "edge610", FIXED
             ),
             FieldChange(("name",), FieldOutcome.APPLY, "x", "y", "x"),
         ),
+        FIXED_CHANGED,
     )
+
+
+def test_a_fixed_field_moved_only_in_the_vco_is_drift() -> None:
+    files = flat({("model",): "edge610"}, ("model",))
+    observed = flat({("model",): "edge620"})
+    assert compare_resource(
+        EDGE, files, files, observed, engine_created=True
+    ) == ResourceComparison(
+        EDGE,
+        Action.DRIFT,
+        (FieldChange(("model",), FieldOutcome.DRIFT, "edge610", "edge610", "edge620"),),
+    )
+
+
+@pytest.mark.parametrize(
+    ("previous", "desired", "observed", "outcome", "action"),
+    [
+        (1, 2, 1, FieldOutcome.APPLY, Action.UPDATE),
+        (1, 1, 2, FieldOutcome.DRIFT, Action.DRIFT),
+        (1, 2, 3, FieldOutcome.CONFLICT, Action.DRIFT),
+        (1, 2, 2, FieldOutcome.CONVERGED, Action.CONVERGED),
+    ],
+)
+def test_header_says_what_will_be_written(
+    previous: Json, desired: Json, observed: Json, outcome: FieldOutcome, action: Action
+) -> None:
+    assert compare_resource(
+        EDGE,
+        flat({("a",): previous}),
+        flat({("a",): desired}),
+        flat({("a",): observed}),
+        engine_created=True,
+    ) == ResourceComparison(
+        EDGE, action, (FieldChange(("a",), outcome, previous, desired, observed),)
+    )
+
+
+def test_nothing_changed_is_no_action() -> None:
+    same = flat({("a",): 1})
+    assert compare_resource(
+        EDGE, same, same, same, engine_created=True
+    ) == ResourceComparison(EDGE, Action.NONE, ())
 
 
 def test_unmanaged_resource_is_left_alone() -> None:

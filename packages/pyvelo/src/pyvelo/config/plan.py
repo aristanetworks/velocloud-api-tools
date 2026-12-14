@@ -57,6 +57,15 @@ def plan_offline(desired: Documents) -> Plan:
     return plan(desired, {}, {}, ())
 
 
+def holds_refusals(plan: Plan) -> bool:
+    """Whether *plan* refuses a resource or holds a conflicting field."""
+    return any(
+        comparison.action is Action.REFUSE
+        or any(c.outcome is FieldOutcome.CONFLICT for c in comparison.changes)
+        for comparison in plan.resources
+    )
+
+
 def _text(value: Value) -> str:
     if value is ABSENT:
         return "absent"

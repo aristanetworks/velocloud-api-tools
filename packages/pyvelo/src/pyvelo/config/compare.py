@@ -17,6 +17,9 @@ _NOT_OURS = (
     " importing it is not supported yet"
 )
 _FIXED = "fixed after creation; retire the resource and create a new one"
+_FIXED_CHANGED = "a field fixed after creation changed; nothing is written"
+_MISSING = "deleted in the VCO; retire it in target.yaml or restore it"
+_VCO_CHANGED = "changed in the VCO since the last apply; adopt or roll back first"
 
 
 class FieldOutcome(StrEnum):
@@ -40,6 +43,8 @@ class Action(StrEnum):
     FORGET = "forget"
     MISSING = "missing"
     REFUSE = "refuse"
+    DRIFT = "drift"
+    CONVERGED = "converged"
 
 
 @dataclass(frozen=True)
@@ -90,6 +95,8 @@ def compare_resource(
     """The action for one resource and the changes behind it."""
     if desired is None and previous is None:
         return ResourceComparison(key, Action.NONE, ())
+    if observed is None and previous is not None and desired is not None:
+        return ResourceComparison(key, Action.MISSING, (), _MISSING)
     if observed is not None and previous is None and desired is not None:
         if not engine_created:
             return ResourceComparison(key, Action.REFUSE, (), _NOT_OURS)
@@ -103,13 +110,35 @@ def compare_resource(
         for path in sorted(values[0].keys() | values[1].keys() | values[2].keys())
         if (change := _change(path, values, fixed))
     )
+    action, reason = _action(desired, observed, {c.outcome for c in changes})
+    return ResourceComparison(key, action, changes, reason)
+
+
+_HELD = {FieldOutcome.DRIFT, FieldOutcome.CONFLICT}
+
+
+def _action(
+    desired: Flat | None, observed: Flat | None, outcomes: set[FieldOutcome]
+) -> tuple[Action, str | None]:
+    if desired is None and observed is None:
+        return Action.FORGET, None
     if desired is None:
-        action = Action.FORGET if observed is None else Action.REMOVE
-    elif observed is None:
-        action = Action.CREATE if previous is None else Action.MISSING
-    else:
-        action = Action.UPDATE if changes else Action.NONE
-    return ResourceComparison(key, action, changes)
+        held = outcomes & _HELD
+        return (Action.REFUSE, _VCO_CHANGED) if held else (Action.REMOVE, None)
+    if observed is None:
+        return Action.CREATE, None
+    action = _written(outcomes)
+    return action, _FIXED_CHANGED if action is Action.REFUSE else None
+
+
+def _written(outcomes: set[FieldOutcome]) -> Action:
+    if FieldOutcome.REFUSED in outcomes:
+        return Action.REFUSE
+    if FieldOutcome.APPLY in outcomes:
+        return Action.UPDATE
+    if outcomes & _HELD:
+        return Action.DRIFT
+    return Action.CONVERGED if outcomes else Action.NONE
 
 
 def _leaves(flat: Flat | None) -> Mapping[FieldPath, Value]:
@@ -125,6 +154,6 @@ def _change(
     outcome = compare_field(p, d, o)
     if outcome is FieldOutcome.NOTHING:
         return None
-    if path in fixed and not _same(o, d):
+    if path in fixed and not _same(p, d) and not _same(o, d):
         return FieldChange(path, FieldOutcome.REFUSED, p, d, o, _FIXED)
     return FieldChange(path, outcome, p, d, o)

@@ -8,7 +8,7 @@ from pathlib import Path
 
 from pyvelo.config.load import load_documents
 from pyvelo.config.model import json_schemas
-from pyvelo.config.plan import plan_offline, render_plan
+from pyvelo.config.plan import holds_refusals, plan_offline, render_plan
 from pyvelo.config.problems import DocumentError
 from pyvelo.config.validate import check
 
@@ -35,8 +35,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     except DocumentError as error:
         sys.stderr.write(f"{error}\n")
         return 1
-    sys.stdout.write(render_plan(plan_offline(documents)))
-    return 0
+    result = plan_offline(documents)
+    sys.stdout.write(render_plan(result))
+    return 2 if holds_refusals(result) else 0
 
 
 if __name__ == "__main__":
