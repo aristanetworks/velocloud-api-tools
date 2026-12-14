@@ -146,11 +146,15 @@ def test_an_all_null_column_passes_only_is_null() -> None:
     assert len(frame.filter(F.b.is_null())) == 1
 
 
-def test_an_empty_frame_checks_only_the_fields() -> None:
-    empty = Frame(columns=["a"], rows=[])
-    assert len(empty.filter(F.a > 1)) == 0
+def test_an_empty_frame_refuses_by_its_column_types() -> None:
+    typed = Frame.from_polars(pl.DataFrame(schema=SCHEMA))
+    with pytest.raises(FilterError, match="takes a number, got '1'"):
+        _ = typed.filter(F.n == "1")
+    untyped = Frame(columns=["n"], rows=[])
+    assert untyped.to_polars().schema["n"] == pl.Null
+    assert len(untyped.filter(F.n > 5)) == 0
     with pytest.raises(FilterError, match="not a column"):
-        _ = empty.filter(F.b == 1)
+        _ = untyped.filter(F.b == 1)
 
 
 @pytest.mark.parametrize(

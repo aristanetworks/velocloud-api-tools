@@ -203,7 +203,7 @@ class Frame:
         """A frame of *rows*, each a dict read by the names in *columns*.
 
         A key a row lacks gives null, and a UUID gives its text. With no rows, every
-        column is a string column. *meta* describes the columns.
+        column is a Null column, its type unknown. *meta* describes the columns.
         """
         _check_meta_names(meta, columns)
         self._meta: FrameMeta | None = meta
@@ -211,7 +211,7 @@ class Frame:
             data = {c: [_uuid_text(row.get(c)) for row in rows] for c in columns}
             self._df: pl.DataFrame = pl.DataFrame(data)
         else:
-            self._df = pl.DataFrame(schema=dict.fromkeys(columns, pl.Utf8))
+            self._df = pl.DataFrame(schema=dict.fromkeys(columns, pl.Null))
 
     @classmethod
     def from_polars(cls, df: pl.DataFrame, meta: FrameMeta | None = None) -> Frame:
@@ -248,8 +248,6 @@ class Frame:
         """The rows *filter*, or its data form, keeps when tested as a read tests."""
         node = parse_filter(filter)
         check_columns(node, self._df.schema)
-        if self._df.is_empty():
-            return Frame.from_polars(self._df, self._meta)
         return Frame.from_polars(
             self._df.filter(filter_expr(node, self._df.schema)), self._meta
         )
