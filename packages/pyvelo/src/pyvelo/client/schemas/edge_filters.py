@@ -25,7 +25,7 @@ from __future__ import annotations
 from typing import Annotated, Any, Literal
 
 import annotated_types
-from pydantic import AliasChoices, BeforeValidator, Discriminator, Field, Tag
+from pydantic import AliasChoices, Discriminator, Field, Tag
 
 from pyvelo.client.enums.edge import ActivationState, EdgeState, HaState
 from pyvelo.core import Alias, VcoModel
@@ -72,7 +72,6 @@ _EdgeDateField = Literal["created", "softwareUpdated"]
 # Lookup sets for discriminator functions
 # ---------------------------------------------------------------------------
 
-_ENUM_FIELDS: frozenset[str] = frozenset({"activationState", "edgeState", "haState"})
 _STRING_FIELDS: frozenset[str] = frozenset(
     {
         "buildNumber",
@@ -265,42 +264,4 @@ type EdgeFilters = Annotated[
         | Annotated[EdgeFiltersOr, Tag("or")]
     ),
     Discriminator(_edge_filters_discriminator),
-]
-
-
-# ---------------------------------------------------------------------------
-# Group-only variant with bare-filter auto-wrapping
-# ---------------------------------------------------------------------------
-
-
-def _wrap_bare_edge_filter(v: Any) -> Any:
-    if isinstance(
-        v,
-        (
-            EdgeActivationStateFilter,
-            EdgeStateFilter,
-            EdgeHaStateFilter,
-            EdgeStringValueFilter,
-            EdgeStringNullFilter,
-            EdgeDateValueFilter,
-            EdgeDateNullFilter,
-        ),
-    ):
-        return EdgeFiltersAnd(and_=[v])
-    if isinstance(v, dict):
-        # LLMs confuse JSON Schema keywords with filter operator keys.
-        if "anyOf" in v or "oneOf" in v:
-            return {"or": v.get("anyOf") or v.get("oneOf")}
-        if "allOf" in v:
-            return {"and": v["allOf"]}
-        if not any(k in v for k in ("and", "and_", "or", "or_")):
-            f = v.get("field") or v.get("fieldName")
-            if f in _ENUM_FIELDS or f in _STRING_FIELDS or f in _DATE_FIELDS:
-                return {"and": [v]}
-    return v
-
-
-type EdgeGroupFilters = Annotated[
-    EdgeFiltersAnd | EdgeFiltersOr,
-    BeforeValidator(_wrap_bare_edge_filter),
 ]

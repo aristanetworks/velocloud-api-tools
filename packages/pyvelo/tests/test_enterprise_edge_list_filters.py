@@ -1,0 +1,186 @@
+from typing import get_args
+
+import pytest
+from pydantic import ValidationError
+from pyvelo.client import FilterError
+from pyvelo.client.filters.spec import Server
+from pyvelo.client.filters.translate import sort_split, split
+from pyvelo.client.schemas.edge_filter_spec import EdgeListSortItem
+from pyvelo.client.schemas.enterprise import GetEnterpriseEdgeList
+from pyvelo.client.vco_client import VcoClient
+from pyvelo.core.filters import F, S
+
+from ._type_support import JsonObject, MockVcoClientFactory, paged_rows_handler
+
+_SPEC = GetEnterpriseEdgeList.filterable
+
+
+@pytest.fixture
+def sent() -> list[JsonObject]:
+    return []
+
+
+@pytest.fixture
+async def client(
+    mock_vco_client: MockVcoClientFactory, sent: list[JsonObject]
+) -> VcoClient:
+    rows: list[JsonObject] = [
+        {"id": 1, "name": "hub-a", "created": "2026-12-01T00:00:00.000Z"},
+        {"id": 2, "name": "b", "created": "2026-12-02T00:00:00.000Z"},
+    ]
+    return await mock_vco_client(paged_rows_handler(sent, rows))
+
+
+async def test_a_name_filter_reaches_the_vco_under_an_and_root(
+    client: VcoClient, sent: list[JsonObject]
+) -> None:
+    paged = client.get_enterprise_edge_list(
+        GetEnterpriseEdgeList(enterprise_id=1), filters=F.name == "hub-a"
+    )
+    _ = await paged
+    assert sent[0]["filters"] == {
+        "and": [{"field": "name", "operator": "is", "value": "hub-a"}]
+    }
+    assert paged.filter_report is not None
+    assert paged.filter_report.sent == (F.name == "hub-a",)
+
+
+async def test_a_created_bound_reaches_the_vco_as_given(
+    client: VcoClient, sent: list[JsonObject]
+) -> None:
+    _ = await client.get_enterprise_edge_list(
+        GetEnterpriseEdgeList(), filters=F.created >= "2026-12-01T00:00:00.000Z"
+    )
+    assert sent[0]["filters"] == {
+        "and": [
+            {
+                "field": "created",
+                "operator": "greaterOrEquals",
+                "value": "2026-12-01T00:00:00.000Z",
+            }
+        ]
+    }
+
+
+async def test_a_name_sort_is_sent_with_the_id_tie(
+    client: VcoClient, sent: list[JsonObject]
+) -> None:
+    paged = client.get_enterprise_edge_list(
+        GetEnterpriseEdgeList(), sort=[S.name.asc()]
+    )
+    _ = await paged
+    assert sent[0]["sortBy"] == [
+        {"attribute": "name", "type": "ASC"},
+        {"attribute": "id", "type": "ASC"},
+    ]
+    assert paged.filter_report is not None
+    assert paged.filter_report.sort_sent == (S.name.asc(), S.id.asc())
+
+
+async def test_quick_search_reaches_the_vco(
+    client: VcoClient, sent: list[JsonObject]
+) -> None:
+    paged = client.get_enterprise_edge_list(GetEnterpriseEdgeList(), quick_search="hub")
+    _ = await paged
+    assert sent[0]["quickSearch"] == "hub"
+    assert paged.filter_report is not None
+    assert paged.filter_report.quick_search is not None
+    assert len(paged.filter_report.quick_search[1]) == 16
+
+
+async def test_a_quick_search_wildcard_is_sent_escaped(
+    client: VcoClient, sent: list[JsonObject]
+) -> None:
+    _ = await client.get_enterprise_edge_list(
+        GetEnterpriseEdgeList(), quick_search="50%_hub"
+    )
+    assert sent[0]["quickSearch"] == "50\\%\\_hub"
+
+
+async def test_a_read_without_filters_sends_no_filter(
+    client: VcoClient, sent: list[JsonObject]
+) -> None:
+    collected = await client.get_enterprise_edge_list(GetEnterpriseEdgeList()).collect(
+        10
+    )
+    assert "filters" not in sent[0]
+    assert [edge.id_ for edge in collected.items] == [1, 2]
+
+
+def test_a_raw_filter_on_the_request_is_refused() -> None:
+    with pytest.raises(ValidationError, match="filters="):
+        _ = GetEnterpriseEdgeList(filters={"and": []})  # pyright: ignore[reportArgumentType]  # the refusal under test
+
+
+def test_a_raw_sort_on_the_request_is_refused() -> None:
+    with pytest.raises(ValidationError, match="sort="):
+        _ = GetEnterpriseEdgeList.model_validate(
+            {"sortBy": [{"attribute": "name", "type": "ASC"}]}
+        )
+
+
+async def test_a_request_that_sets_quick_search_is_refused(client: VcoClient) -> None:
+    with pytest.raises(FilterError, match="quick_search"):
+        _ = await client.get_enterprise_edge_list(
+            GetEnterpriseEdgeList(quick_search="x")
+        )
+
+
+_JOINED = [
+    ("profile", "profile"),
+    ("operator_profile", "operatorProfile"),
+    ("analytics_mode", "analyticsMode"),
+]
+
+
+@pytest.mark.parametrize(("field", "vco_name"), _JOINED)
+def test_a_joined_field_is_sent_at_the_top_level(field: str, vco_name: str) -> None:
+    plan = split((getattr(F, field) == "x") & (F.name == "a"), _SPEC, None)
+    assert plan.request(GetEnterpriseEdgeList()).model_dump(by_alias=True)[
+        "filters"
+    ] == {
+        "and": [
+            {"field": vco_name, "operator": "is", "value": "x"},
+            {"field": "name", "operator": "is", "value": "a"},
+        ]
+    }
+
+
+@pytest.mark.parametrize(("field", "vco_name"), _JOINED)
+def test_a_joined_field_inside_a_group_is_refused(field: str, vco_name: str) -> None:
+    with pytest.raises(FilterError, match="top level"):
+        _ = split((getattr(F, field) == vco_name) | (F.name == "a"), _SPEC, None)
+
+
+def test_a_link_status_filter_reaches_the_vco() -> None:
+    plan = split(F.link_status == "STABLE", _SPEC, None)
+    assert plan.report.sent == (F.link_status == "STABLE",)
+    assert plan.report.local == ()
+
+
+def test_a_link_status_the_vco_does_not_name_is_refused() -> None:
+    with pytest.raises(FilterError, match="takes one of"):
+        _ = split(F.link_status == "DEAD", _SPEC, None)
+
+
+def test_last_contact_is_not_sortable() -> None:
+    with pytest.raises(FilterError, match="no filter field 'last_contact'"):
+        _ = sort_split([S.last_contact.asc()], _SPEC)
+
+
+def test_an_operator_the_vco_was_not_seen_to_honour_is_refused() -> None:
+    with pytest.raises(FilterError, match="does not take 'is_null'"):
+        _ = split(F.serial_number.is_null(), _SPEC, None)
+
+
+def test_every_server_sort_name_is_an_edge_list_sort_attribute() -> None:
+    names = {
+        field_.sort_name or field_.where.vco_name
+        for field_ in _SPEC.fields
+        if field_.sort == "server" and isinstance(field_.where, Server)
+    } | {
+        field_.sort_name
+        for field_ in _SPEC.fields
+        if field_.sort == "server" and not isinstance(field_.where, Server)
+    }
+    assert names == set(get_args(EdgeListSortItem.model_fields["attribute"].annotation))
