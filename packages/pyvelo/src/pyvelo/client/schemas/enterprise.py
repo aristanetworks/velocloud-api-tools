@@ -1231,7 +1231,7 @@ class EnterpriseRouteTableExit(VcoModel):
     area: int | MISSING = MISSING
     attributes: dict[str, Any] | MISSING = MISSING
     cidr_ip: str | MISSING = MISSING
-    cidr_prefix: Annotated[int | MISSING, Ge(0), Le(32)] = MISSING
+    cidr_prefix: Annotated[int | MISSING, Ge(0), Le(128)] = MISSING
     cost: int
     created: VcoTimestamp | MISSING = MISSING
     edge_id: Annotated[int | MISSING, Resolvable(EdgeIdentity, lambda i: i.id)] = (

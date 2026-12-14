@@ -245,3 +245,15 @@ async def test_an_empty_result_keeps_its_report(
 def test_the_request_refuses_a_raw_filter(raw: JsonObject) -> None:
     with pytest.raises(ValidationError, match="Pass the filter"):
         _ = GetEnterpriseRouteTable.model_validate({"filter": raw})
+
+
+def test_an_ipv6_exit_prefix_reads() -> None:
+    exit_ = {"cost": 0, "exitType": "EDGE", "order": 0, "type": "CONNECTED"}
+    entry = {
+        "eligableExits": [{**exit_, "cidrIp": "2001:db8::", "cidrPrefix": 64}],
+        "ipVersion": "IPv6",
+        "preferredExits": [],
+        "subnet": "2001:db8::/64:0",
+    }
+    result = EnterpriseRouteTableResult.model_validate({"subnets": [entry]})
+    assert result.subnets[0].eligable_exits[0].cidr_prefix == 64
