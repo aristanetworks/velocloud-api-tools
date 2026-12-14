@@ -36,7 +36,7 @@ Declarations that shape what is sent beyond the caller's filter and sort:
 | ``widen`` | ``FilterSpec`` | ``Widen``s lifting a narrowing the VCO makes itself |
 | ``default_sort`` | ``FilterSpec`` | sent and reported when the caller gives no sort |
 | ``ranks`` | ``FilterSpec`` | metrics the VCO ranks by, descending, as ``sort`` |
-| ``QuickSearch`` | ``FilterSpec`` | the fields a text search covers; its literal form |
+| ``QuickSearch`` | ``FilterSpec`` | ``quick_search``: fields searched, literal form |
 """
 
 import hashlib
@@ -847,7 +847,7 @@ class FilterSpec[W]:
         conditions = [_condition_schema(field_) for field_ in self.fields]
         digest = hashlib.sha256(json.dumps(conditions).encode()).hexdigest()
         ref = f"urn:pyvelo:filter:{digest[:16]}"
-        schema: JsonObject = {
+        return {
             "$id": ref,
             "oneOf": [
                 *conditions,
@@ -855,12 +855,17 @@ class FilterSpec[W]:
                 _group_schema("any", ref),
             ],
         }
-        if self.quick_search is not None:
-            schema["properties"] = {
-                "quick_search": {
-                    "type": "string",
-                    "description": "Text to find in "
-                    + ", ".join(self.quick_search.fields),
-                }
-            }
+
+    def quick_search_schema(self) -> JsonObject | None:
+        """The JSON Schema of this read's quick search text, or None without one."""
+        declared = self.quick_search
+        if declared is None:
+            return None
+        schema: JsonObject = {
+            "type": "string",
+            "minLength": 1,
+            "description": "Text to find in " + ", ".join(declared.fields),
+        }
+        if declared.max_length is not None:
+            schema["maxLength"] = declared.max_length
         return schema

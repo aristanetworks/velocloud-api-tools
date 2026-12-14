@@ -627,18 +627,19 @@ def _quick_text(text: str | None, spec: FilterSpec[Any]) -> str | None:
         )
     if not text.strip():
         raise FilterError("quick_search is blank, which would match every row")
-    if declared.max_length is not None and len(text) > declared.max_length:
-        raise FilterError(
-            f"quick_search is {len(text)} characters; the VCO takes at most "
-            f"{declared.max_length}, and would cut or refuse the rest"
-        )
     if declared.literal == "refuse" and ("_" in text or "%" in text):
         raise FilterError(
             "quick_search holds a wildcard ('_' or '%'), which would match other rows"
         )
+    sent = text
     if declared.literal == "escape":
-        return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    return text
+        sent = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    if declared.max_length is not None and len(sent) > declared.max_length:
+        raise FilterError(
+            f"quick_search is {len(sent)} characters as sent; the VCO takes at most "
+            f"{declared.max_length}, and would cut or refuse the rest"
+        )
+    return sent
 
 
 def _getter(field_: Field) -> Callable[[object], object]:

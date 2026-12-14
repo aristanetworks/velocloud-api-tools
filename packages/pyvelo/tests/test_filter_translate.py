@@ -48,7 +48,7 @@ from pyvelo.client.schemas.enterprise import (
     GetEnterpriseEdges,
     GetEnterpriseEdgesItem,
 )
-from pyvelo.client.schemas.event import GetEnterpriseEvents
+from pyvelo.client.schemas.event import GetEnterpriseAlertsList, GetEnterpriseEvents
 from pyvelo.client.schemas.route_table_filter_spec import ROUTE_TABLE_WIRE
 from pyvelo.core.base import ApiFilterTree, PaginatedVcoModel, VcoModel
 from pyvelo.core.filters import EQUALITY_OPS, Condition, F, Filter, S, SortKey
@@ -1116,7 +1116,7 @@ def test_blank_quick_search_is_refused(text: str) -> None:
 
 def test_quick_search_on_a_read_without_it_is_refused() -> None:
     with pytest.raises(FilterError, match="no quick search"):
-        _ = split(None, GetEnterpriseEvents.filterable, None, quick_search="x")
+        _ = split(None, GetEnterpriseAlertsList.filterable, None, quick_search="x")
 
 
 def test_refuse_literal_refuses_wildcards() -> None:
@@ -1143,8 +1143,24 @@ def test_a_request_that_sets_quick_search_is_refused() -> None:
         _ = plan.request(GetEnterpriseEdges(enterprise_id=1, quick_search="other"))
 
 
-def test_json_schema_offers_quick_search_only_when_declared() -> None:
-    offered: dict[str, object] = _QUICK_SPEC.json_schema()
-    other: dict[str, object] = GetEnterpriseEvents.filterable.json_schema()
-    assert "quick_search" in json.dumps(offered)
-    assert "quick_search" not in json.dumps(other)
+def test_quick_search_has_its_own_schema_and_leaves_the_filter_schema_alone() -> None:
+    spec = dataclasses.replace(
+        _QUICK_SPEC, quick_search=QuickSearch(("name", "serial_number"), "native", 255)
+    )
+    assert GetEnterpriseAlertsList.filterable.quick_search_schema() is None
+    assert spec.quick_search_schema() == {
+        "type": "string",
+        "minLength": 1,
+        "description": "Text to find in name, serial_number",
+        "maxLength": 255,
+    }
+    assert spec.json_schema() == GetEnterpriseEdges.filterable.json_schema()
+
+
+def test_escaped_quick_search_is_capped_as_sent() -> None:
+    spec = dataclasses.replace(
+        _QUICK_SPEC, quick_search=QuickSearch(("name",), "escape", max_length=5)
+    )
+    assert split(None, spec, None, quick_search="abc").quick_search == "abc"
+    with pytest.raises(FilterError, match="as sent"):
+        _ = split(None, spec, None, quick_search="abc__")
