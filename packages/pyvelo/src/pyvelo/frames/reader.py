@@ -96,6 +96,9 @@ from pyvelo.frames._health import (
 from pyvelo.frames._health import (
     get_edge_health_series as _health_series,
 )
+from pyvelo.frames._health import (
+    summary_cell,
+)
 from pyvelo.frames._helpers import (
     get_field,
     items_to_frame,
@@ -978,11 +981,7 @@ class FrameReader:
             "handoff_queue_drops",
             "connected_edges",
         ):
-            val = getattr(result, field, None)
-            if val is not MISSING:
-                row[field] = val
-            else:
-                row[field] = None
+            row[field] = summary_cell(getattr(result, field, None))
         columns = list(row.keys())
         return Frame(columns=columns, rows=[row])
 

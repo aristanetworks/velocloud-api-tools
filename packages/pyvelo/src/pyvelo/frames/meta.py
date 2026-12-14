@@ -66,7 +66,18 @@ FRAME_FORMAT: Final = "pyvelo.frame/1"
 type Kind = Literal["series", "totals", "events", "snapshot"]
 type Role = Literal["id", "label", "time", "dimension", "measure", "attribute"]
 type Unit = Literal[
-    "ms", "s", "min", "pct", "bytes", "bps", "kbps", "packets", "count", "score", "dbm"
+    "ms",
+    "s",
+    "min",
+    "pct",
+    "bytes",
+    "bps",
+    "kbps",
+    "packets",
+    "count",
+    "score",
+    "dbm",
+    "celsius",
 ]
 type Stat = Literal["sum", "mean", "max", "min", "p95", "count", "last"]
 type Agg = Literal["sum", "mean", "max", "min", "last", "none"]
@@ -75,7 +86,9 @@ type Stage = Literal["before", "after"]
 type Severity = Literal["fair", "critical", "total"]
 type VantageEntity = Literal["edge", "gateway", "enterprise"]
 
-_NO_SUM_UNITS: Final = frozenset({"ms", "pct", "bps", "kbps", "score", "dbm"})
+_NO_SUM_UNITS: Final = frozenset(
+    {"ms", "pct", "bps", "kbps", "score", "dbm", "celsius"}
+)
 PRUNED: Final = "pruned"
 IRREGULAR: Final = "irregular"
 INTERVAL_AS_REQUESTED: Final = "interval as requested"

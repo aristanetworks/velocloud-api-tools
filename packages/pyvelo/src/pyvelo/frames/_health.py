@@ -8,7 +8,9 @@ from pyvelo.client.enums.metrics import StatusMetric
 from pyvelo.client.schemas.metrics import (
     GetEdgeStatusMetrics,
     GetEdgeStatusSeries,
+    StatusSummary,
 )
+from pyvelo.core import value_or
 from pyvelo.core.base import missing_if_none
 from pyvelo.frames._helpers import get_field, metric_columns
 from pyvelo.frames._series import denormalize_flat_series
@@ -17,6 +19,16 @@ from pyvelo.frames.frame import Frame
 if TYPE_CHECKING:
     from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.core import ApiInterval
+
+
+def summary_cell(summary: object) -> dict[str, float | None] | None:
+    if not isinstance(summary, StatusSummary):
+        return None
+    return {
+        "min": value_or(summary.min_, None),
+        "max": value_or(summary.max_, None),
+        "average": value_or(summary.average, None),
+    }
 
 
 async def get_edge_health_metrics(
@@ -38,7 +50,8 @@ async def get_edge_health_metrics(
 
     columns = metric_columns(requested)
     return Frame(
-        columns=columns, rows=[{field: get_field(result, field) for field in columns}]
+        columns=columns,
+        rows=[{field: summary_cell(get_field(result, field)) for field in columns}],
     )
 
 

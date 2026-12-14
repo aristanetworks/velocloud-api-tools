@@ -148,6 +148,7 @@ COLUMN_NAMES: Final[Mapping[str, str]] = MappingProxyType(
         "event": "Event",
         "event_id": "Event ID",
         "event_logical_id": "Event logical ID",
+        "gateway_id": "Gateway ID",
         "ha_state": "HA state",
         "host_name": "Host name",
         "interface": "Interface",
