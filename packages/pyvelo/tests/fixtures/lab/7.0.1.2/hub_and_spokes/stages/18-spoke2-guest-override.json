@@ -162,6 +162,33 @@
    "object": "NETWORK_SERVICE",
    "parentGroupId": null,
    "type": "securityVnf"
+  },
+  {
+   "data": {
+    "config": {
+     "automateDeployment": true,
+     "credentials": "<redacted>",
+     "domain": "<redacted>",
+     "domesticPreferenceEnabled": "<redacted>",
+     "enableTunnels": "<redacted>",
+     "l7HealthCheck": "<redacted>",
+     "loginUrl": "<redacted>",
+     "maxTunnelsPerIkeIdentity": "<redacted>",
+     "primaryServer": "<redacted>",
+     "secondaryServer": "<redacted>",
+     "sharedIkeAuth": "<redacted>",
+     "tunnelingProtocol": "<redacted>"
+    },
+    "provider": "<redacted>",
+    "type": "<redacted>"
+   },
+   "edgeId": null,
+   "id": 30272,
+   "logicalId": "92366371-1977-51b2-856f-5bd20777323c",
+   "name": "zscaler-arista-demo",
+   "object": "NETWORK_SERVICE",
+   "parentGroupId": null,
+   "type": "cloudSecurityService"
   }
  ]
 }
