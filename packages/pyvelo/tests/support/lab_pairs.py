@@ -181,6 +181,12 @@ PAIRS: Final[tuple[Pair, ...]] = (
         clean=False,
     ),
     lab("04-hub-edge-provisioned", "05-hub-edge-ge4-bgp", HUB_EDGE, BGP, clean=False),
+    check(
+        "14-bgp-off",
+        ("0-setup", "1-bgp-off-only"),
+        ResourceKey("Edge", "chk-14-h"),
+        BGP,
+    ),
 )
 NORMALISATIONS: Final = (
     (

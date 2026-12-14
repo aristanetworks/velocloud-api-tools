@@ -101,6 +101,15 @@ def _bgp(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
     return per_segment(wire, "deviceSettings", st.none() | bgp())
 
 
+EMPTY: Final[dict[str, object]] = {"bgp": None}
+
+
+def stated(field: str, wire: Wire, module: str, value: dict[str, object]) -> object:
+    if field not in EMPTY:
+        raise LookupError(f"no empty value for segment field {field!r}")
+    return dict.fromkeys(segments_in(wire, module), EMPTY[field]) | value
+
+
 VALUES: Final[dict[tuple[str, str], Values]] = {
     ("Profile", "vlans"): _vlans,
     ("Profile", "models"): _models,
