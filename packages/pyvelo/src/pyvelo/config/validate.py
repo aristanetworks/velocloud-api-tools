@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from pyvelo.config.flatten import FieldPath, render_path, unwrap
 from pyvelo.config.load import Documents
 from pyvelo.config.model import Edge, Profile, Resource, ResourceKey
+from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.profile import Routed
 from pyvelo.config.ownership import KeysOf, Ordered, Ref
 from pyvelo.config.problems import DocumentError, Problem
@@ -230,9 +231,10 @@ def _hub_problems(documents: Documents) -> Iterator[Problem]:
                 for hub in hubs:
                     edge = documents.edges.get(hub)
                     hub_profile = edge and documents.profiles.get(edge.profile)
-                    if hub_profile is None or any(
-                        s.vpn is not None for s in hub_profile.segments.values()
-                    ):
+                    if hub_profile is None:
+                        continue
+                    there = hub_profile.segments.get(segment)
+                    if there is not None and there.vpn is not None:
                         continue
                     yield Problem(
                         file,
@@ -244,12 +246,42 @@ def _hub_problems(documents: Documents) -> Iterator[Problem]:
                     )
 
 
+def _segments_used(
+    documents: Documents,
+) -> Iterator[tuple[str, PurePosixPath | None, str]]:
+    for name, profile in documents.profiles.items():
+        file = _file(documents, ResourceKey("Profile", name))
+        for segment in profile.segments:
+            yield segment, file, render_path(("segments", segment))
+        for vlan_name, vlan in profile.vlans.items():
+            yield vlan.segment, file, render_path(("vlans", vlan_name, "segment"))
+        for model, section in profile.models.items():
+            for port, mode in section.interfaces.items():
+                if isinstance(mode, Routed) and mode.segment is not None:
+                    path = ("models", model, "interfaces", port, "segment")
+                    yield mode.segment, file, render_path(path)
+    for name, edge in documents.edges.items():
+        file = _file(documents, ResourceKey("Edge", name))
+        for segment in edge.segments:
+            yield segment, file, render_path(("segments", segment))
+
+
+def _segment_problems(documents: Documents) -> Iterator[Problem]:
+    for segment, file, location in _segments_used(documents):
+        if segment != GLOBAL_SEGMENT:
+            message = (
+                f"segment {segment}: only {GLOBAL_SEGMENT} is supported in this version"
+            )
+            yield Problem(file, location, message)
+
+
 def validate(documents: Documents) -> tuple[Problem, ...]:
     """Every problem across *documents*; empty when they are valid."""
     return (
         *dangling(documents),
         *_edge_problems(documents),
         *_hub_problems(documents),
+        *_segment_problems(documents),
     )
 
 

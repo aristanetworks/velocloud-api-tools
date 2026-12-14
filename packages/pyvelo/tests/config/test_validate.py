@@ -254,3 +254,73 @@ def test_generated_documents_are_valid(target: Target, drawn: Drawn) -> None:
         files=files,
     )
     assert validate(docs) == ()
+
+
+def test_profile_segment_other_than_global(root: Path) -> None:
+    edit(root, HUB, "  Global Segment:\n    vpn: {}", "  Branch:\n    vpn: {}")
+    assert Problem(
+        HUB,
+        "segments.Branch",
+        "segment Branch: only Global Segment is supported in this version",
+    ) in found(root)
+
+
+def test_edge_segment_other_than_global(root: Path) -> None:
+    edit(root, HUB_1, "  Global Segment:", "  Branch:")
+    assert found(root) == (
+        Problem(
+            HUB_1,
+            "segments.Branch",
+            "segment Branch: only Global Segment is supported in this version",
+        ),
+    )
+
+
+def test_vlan_segment_other_than_global(root: Path) -> None:
+    edit(
+        root,
+        SPOKE,
+        "    vlan_id: 20\n    segment: Global Segment",
+        "    vlan_id: 20\n    segment: Branch",
+    )
+    assert found(root) == (
+        Problem(
+            SPOKE,
+            "vlans.guest.segment",
+            "segment Branch: only Global Segment is supported in this version",
+        ),
+    )
+
+
+def test_lan_port_segment_other_than_global(root: Path) -> None:
+    edit(root, HUB, "static, segment: Global Segment", "static, segment: Branch")
+    assert found(root) == (
+        Problem(
+            HUB,
+            "models.edge6X0.interfaces.GE4.segment",
+            "segment Branch: only Global Segment is supported in this version",
+        ),
+    )
+
+
+def test_hub_vpn_only_in_another_segment(root: Path) -> None:
+    edit(root, HUB, "  Global Segment:\n    vpn: {}", "  Branch:\n    vpn: {}")
+    assert found(root) == (
+        Problem(
+            SPOKE,
+            'segments["Global Segment"].vpn.hubs',
+            "Edge ut1-hub-1 is a hub but its profile ut1-hub has VPN off;"
+            ' add segments["Global Segment"].vpn to ut1-hub',
+        ),
+        Problem(
+            SPOKE,
+            'segments["Global Segment"].vpn.backhaul',
+            "Edge ut1-hub-1 is a backhaul hub but its profile ut1-hub has VPN off;"
+            ' add segments["Global Segment"].vpn to ut1-hub',
+        ),
+        Problem(
+            HUB,
+            "segments.Branch",
+            "segment Branch: only Global Segment is supported in this version",
+        ),
+    )
