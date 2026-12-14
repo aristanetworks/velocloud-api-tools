@@ -7,6 +7,7 @@ from pyvelo.client.filters.request import FilterableRequest
 from pyvelo.client.filters.spec import Field, FilterSpec, Text, server
 from pyvelo.client.filters.wire import EVENTS_WIRE, CheckedSortItem
 from pyvelo.client.schemas.event import GetEnterpriseAlertsList
+from pyvelo.client.schemas.metrics import GetEdgeDeviceMetrics
 from pyvelo.core import ApiFilterTree
 from subclasses import import_all, subclasses
 
@@ -32,23 +33,35 @@ def test_a_sortable_request_without_a_sort_by_field_is_refused() -> None:
             )
 
 
-def test_every_filterable_request_refuses_unknown_keys() -> None:
+def test_every_filterable_request_refuses_a_key_it_does_not_declare() -> None:
     walked = import_all(schemas)
     assert {
         f"pyvelo.client.schemas.{name}"
         for name in ("enterprise", "monitoring", "metrics", "event")
     } <= set(walked)
-    loose = sorted(
-        cls.__name__
-        for cls in subclasses(FilterableRequest)
-        if cls.__module__.startswith("pyvelo.")
-        and cls.model_config.get("extra") != "forbid"
-    )
-    assert loose == []
+    found = [
+        c for c in subclasses(FilterableRequest) if c.__module__.startswith("pyvelo.")
+    ]
+    assert {GetEdgeDeviceMetrics, GetEnterpriseAlertsList} <= set(found)
+    for cls in found:
+        with pytest.raises(
+            ValidationError, match="notAKey: the request does not declare"
+        ):
+            cls.model_validate({"notAKey": 1})
 
 
-def test_an_unknown_key_on_a_filterable_request_is_refused() -> None:
-    with pytest.raises(ValidationError, match=r"quick_search|quickSearch"):
+def test_a_misspelt_key_is_refused_by_what_it_would_lose() -> None:
+    with pytest.raises(
+        ValidationError, match=r"quickSearch: .* never reach the VCO"
+    ) as caught:
         GetEnterpriseAlertsList.model_validate(
             {"interval": {"start": "2026-12-01T00:00:00Z"}, "quickSearch": "x"}
         )
+    assert caught.value.error_count() == 1
+
+
+def test_a_key_given_by_its_attribute_name_is_known() -> None:
+    request = GetEnterpriseAlertsList.model_validate(
+        {"interval": {"start": "2026-12-01T00:00:00Z"}, "enterprise_id": 3}
+    )
+    assert request.enterprise_id == 3
