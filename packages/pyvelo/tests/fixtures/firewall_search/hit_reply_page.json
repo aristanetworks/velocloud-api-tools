@@ -1,0 +1,203 @@
+{
+  "count": 1930,
+  "data": [
+    {
+      "_index": "firewall-logs-example-000001",
+      "_id": "example-id-0001",
+      "_score": 0,
+      "_source": {
+        "ipsAlert": 0,
+        "extensionHeader": "",
+        "destination": "",
+        "sessionId": 144130,
+        "firewallPolicyName": "policy-1",
+        "segmentName": "Branch 1",
+        "application": "",
+        "bytesSent": 661,
+        "url": "https://site-1.example.invalid/path",
+        "enterpriseLogicalId": "00000000-0000-4000-8000-000000000001",
+        "urlCatFiltering": {
+          "urlCategories": [
+            69
+          ],
+          "urlCatFilterAction": 1
+        },
+        "closeReason": "",
+        "@version": "@version-value-1",
+        "ruleId": "ruleId-value-1",
+        "attackSource": "",
+        "verdict": "",
+        "edgeLogicalId": "00000000-0000-4000-8000-000000000002",
+        "inputInterface": "",
+        "signature": "",
+        "engineType": [
+          4,
+          3
+        ],
+        "sourceIp": "198.51.100.11",
+        "signatureId": 0,
+        "protocol": 6,
+        "segmentLogicalId": "00000000-0000-4000-8000-000000000003",
+        "sourcePort": 57101,
+        "sessionDurationSecs": 0,
+        "destinationPort": 443,
+        "ruleVersion": 0,
+        "edgeName": "edge-a",
+        "timestamp": "2026-01-01T00:00:03.000Z",
+        "urlRepFiltering": {
+          "urlRepAction": 1,
+          "urlReputation": 88
+        },
+        "logType": "logType-value-1",
+        "attackTarget": "",
+        "bytesReceived": 44,
+        "actionTaken": "ALLOW",
+        "destinationIp": "203.0.113.12",
+        "idsAlert": 0,
+        "firewallLogVersion": 1,
+        "domainName": "https://site-1.example.invalid/path",
+        "category": "",
+        "@timestamp": "2026-01-01T00:00:03.000Z",
+        "severity": 0
+      },
+      "sort": [
+        1767225603000,
+        0
+      ]
+    },
+    {
+      "_index": "firewall-logs-example-000001",
+      "_id": "example-id-0002",
+      "_score": 0,
+      "_source": {
+        "sessionId": 144129,
+        "domainName": "https://site-1.example.invalid/path",
+        "firewallPolicyName": "policy-1",
+        "extensionHeader": "",
+        "category": "",
+        "actionTaken": "ALLOW",
+        "segmentLogicalId": "00000000-0000-4000-8000-000000000003",
+        "destinationIp": "203.0.113.12",
+        "closeReason": "",
+        "severity": 0,
+        "enterpriseLogicalId": "00000000-0000-4000-8000-000000000001",
+        "engineType": [
+          4,
+          3
+        ],
+        "sessionDurationSecs": 0,
+        "signature": "",
+        "firewallLogVersion": 1,
+        "sourceIp": "198.51.100.11",
+        "destinationPort": 443,
+        "inputInterface": "",
+        "attackTarget": "",
+        "verdict": "",
+        "ipsAlert": 0,
+        "edgeLogicalId": "00000000-0000-4000-8000-000000000002",
+        "@version": "@version-value-1",
+        "logType": "logType-value-1",
+        "edgeName": "edge-a",
+        "destination": "",
+        "ruleId": "ruleId-value-1",
+        "urlRepFiltering": {
+          "urlRepAction": 1,
+          "urlReputation": 88
+        },
+        "protocol": 6,
+        "urlCatFiltering": {
+          "urlCategories": [
+            69
+          ],
+          "urlCatFilterAction": 1
+        },
+        "idsAlert": 0,
+        "signatureId": 0,
+        "@timestamp": "2026-01-01T00:00:01.000Z",
+        "application": "",
+        "segmentName": "Branch 1",
+        "attackSource": "",
+        "url": "https://site-1.example.invalid/path",
+        "bytesReceived": 44,
+        "timestamp": "2026-01-01T00:00:01.000Z",
+        "ruleVersion": 0,
+        "bytesSent": 1706,
+        "sourcePort": 32833
+      },
+      "sort": [
+        1767225601000,
+        0
+      ]
+    },
+    {
+      "_index": "firewall-logs-example-000001",
+      "_id": "example-id-0003",
+      "_score": 0,
+      "_source": {
+        "sessionId": 144123,
+        "domainName": "host-1.example.invalid",
+        "firewallPolicyName": "policy-1",
+        "extensionHeader": "",
+        "category": "",
+        "actionTaken": "ALLOW",
+        "segmentLogicalId": "00000000-0000-4000-8000-000000000003",
+        "destinationIp": "192.0.2.13",
+        "closeReason": "",
+        "severity": 0,
+        "enterpriseLogicalId": "00000000-0000-4000-8000-000000000001",
+        "engineType": [
+          4,
+          3
+        ],
+        "sessionDurationSecs": 0,
+        "signature": "",
+        "firewallLogVersion": 1,
+        "sourceIp": "198.51.100.11",
+        "destinationPort": 443,
+        "inputInterface": "",
+        "attackTarget": "",
+        "verdict": "",
+        "ipsAlert": 0,
+        "edgeLogicalId": "00000000-0000-4000-8000-000000000002",
+        "@version": "@version-value-1",
+        "logType": "logType-value-1",
+        "edgeName": "edge-a",
+        "destination": "",
+        "ruleId": "ruleId-value-1",
+        "urlRepFiltering": {
+          "urlRepAction": 1,
+          "urlReputation": 81
+        },
+        "protocol": 17,
+        "urlCatFiltering": {
+          "urlCategories": [
+            65
+          ],
+          "urlCatFilterAction": 1
+        },
+        "idsAlert": 0,
+        "signatureId": 0,
+        "@timestamp": "2026-01-01T00:00:00.000Z",
+        "application": "",
+        "segmentName": "Branch 1",
+        "attackSource": "",
+        "url": "host-1.example.invalid",
+        "bytesReceived": 0,
+        "timestamp": "2026-01-01T00:00:00.000Z",
+        "ruleVersion": 0,
+        "bytesSent": 3834,
+        "sourcePort": 40460
+      },
+      "sort": [
+        1767225600000,
+        0
+      ]
+    }
+  ],
+  "metaData": {
+    "limit": 500,
+    "more": false,
+    "nextPageLink": "",
+    "prevPageLink": "https://vco.example.invalid/api/search/v1/page-prev"
+  }
+}

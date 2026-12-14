@@ -4,14 +4,15 @@
 HTTP status, JSON-RPC error and result. ``VcoClient`` subclasses it to add
 retries, rate limiting and concurrency control. An ``ExchangeHook`` sees each
 request and response, as ``Exchange``; ``make_file_dump_hook`` writes them to
-files.
+files. ``search`` reads one page of the REST search API with GET.
 """
 
 import asyncio
 import json
 import re
-from collections.abc import AsyncGenerator, Callable, Sequence
+from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from dataclasses import dataclass
+from http import HTTPStatus
 from pathlib import Path
 from types import TracebackType
 from typing import Any, Literal, Protocol, Self, cast
@@ -55,6 +56,7 @@ from pyvelo.client.operations.software_update import SoftwareUpdateMixin
 from pyvelo.client.operations.system import SystemMixin
 from pyvelo.client.operations.websocket import RemoteDiagnosticsMixin
 from pyvelo.client.paged import Paged
+from pyvelo.client.schemas.search import SearchReply
 from pyvelo.core import (
     JsonRpcRequest,
     JsonRpcResponse,
@@ -446,6 +448,37 @@ class VcoClientProtocol(
             raise
         self._notify_exchange(content, response, result_type=result_type)
         return self._check_rpc_result(method, validated_response)
+
+    async def search(
+        self, resource: str, enterprise_logical_id: str, params: Mapping[str, str]
+    ) -> SearchReply:
+        """One page of the search API's *resource*, read with GET and *params*.
+
+        A status that is not 2xx raises ``VcoHttpError`` with the VCO's message;
+        a 403 on ``edgeFirewall`` names the privilege it needs.
+        """
+        content = json.dumps({"method": f"search/{resource}", "params": dict(params)})
+        response = await self._send_request(
+            "GET",
+            f"/api/search/v1/enterprises/{enterprise_logical_id}/{resource}",
+            params=dict(params),
+        )
+        if response.status_code == HTTPStatus.FORBIDDEN and resource == "edgeFirewall":
+            raise VcoHttpError(
+                response.status_code,
+                "needs the READ_FIREWALL_LOGS_SEARCH_SERVICE privilege: "
+                + response.text,
+            )
+        self._check_http_status(response)
+        try:
+            reply = SearchReply.model_validate_json(response.content)
+        except ValidationError as exc:
+            self._notify_exchange(
+                content, response, result_type=SearchReply, validation_error=exc
+            )
+            raise
+        self._notify_exchange(content, response, result_type=SearchReply)
+        return reply
 
     async def portal_list[T: BaseModel](
         self,
