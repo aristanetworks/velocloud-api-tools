@@ -48,9 +48,12 @@ def _parse(value: str) -> datetime:
 
 @final
 class FakeSearch:
-    def __init__(self, rows: list[dict[str, Any]], *, form: str = "hit") -> None:
+    def __init__(
+        self, rows: list[dict[str, Any]], *, form: str = "hit", max_limit: int = 2000
+    ) -> None:
         self.rows = rows
         self.form = form
+        self.max_limit = max_limit
         self.calls: list[dict[str, str]] = []
 
     def __call__(self, request: httpx2.Request) -> httpx2.Response:
@@ -76,16 +79,15 @@ class FakeSearch:
             if start <= _parse(row["_source"]["timestamp"]) <= end
         ]
         offset, size = int(params["from"]), int(params["size"])
+        if self.form == "row":
+            size = min(size, self.max_limit)
         meta: dict[str, Any] = {"limit": size, "more": offset + size < len(inside)}
         if self.form == "row":
-            meta["maxLimit"] = 2000
+            meta["maxLimit"] = self.max_limit
         page = inside[offset : offset + size]
         return httpx2.Response(
             200, json={"count": len(inside), "data": page, "metaData": meta}
         )
-
-    def pages(self) -> list[dict[str, str]]:
-        return [call for call in self.calls if call["size"] != "1"]
 
 
 def _request(**kwargs: Any) -> GetFirewallLogs:
@@ -225,3 +227,40 @@ async def test_a_refused_search_surfaces_unchanged(
 
     with pytest.raises(VcoHttpError, match="unknown parameter"):
         await client.get_firewall_logs(_request())
+
+
+async def test_collect_on_a_read_tested_in_pyvelo_asks_for_full_pages(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    server = FakeSearch(built_row_reply_rows * 5, form="row")
+    client = await mock_vco_client(server)
+    paged = client.get_firewall_logs(_request(), filters=F.edge_name.contains("a"))
+
+    got = await paged.collect(2)
+
+    assert [e.edge_name for e in got.items] == ["edge-a", "EDGE-A2"]
+    assert [call["size"] for call in server.calls] == ["1", "1000"]
+
+
+async def test_row_reply_pages_keep_within_the_max_limit(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    server = FakeSearch(built_row_reply_rows, form="row", max_limit=2)
+    client = await mock_vco_client(server)
+
+    entries = await client.get_firewall_logs(_request())
+
+    assert len(entries) == 3
+    assert [(c["from"], c["size"]) for c in server.calls] == [("0", "1000"), ("2", "2")]
+
+
+async def test_a_filtered_read_of_an_empty_interval_stops_after_one_row_call(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    server = FakeSearch([])
+    client = await mock_vco_client(server)
+    paged = client.get_firewall_logs(_request(), filters=F.session_id == 1)
+
+    assert await paged == []
+    assert [call["size"] for call in server.calls] == ["1"]
+    assert paged.filter_report is not None

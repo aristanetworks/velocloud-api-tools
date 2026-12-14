@@ -36,7 +36,7 @@ if TYPE_CHECKING:
     from pyvelo.core.filters import Filter
 
 _FIREWALL_LOGS: Final = "edgeFirewall"
-SEARCH_WINDOW: Final = 10_000
+_SEARCH_WINDOW: Final = 10_000
 _EPOCH: Final = datetime(1970, 1, 1, tzinfo=UTC)
 _ARRIVAL: Final = {"hit": "rows arrive newest first", "row": "rows arrive oldest first"}
 _RETENTION: Final = "the VCO keeps about 7 to 14 days of firewall logs"
@@ -65,9 +65,17 @@ def _params(
     return {**times, "from": str(offset), "size": str(size), **server}
 
 
+def _page_limit(
+    request: GetFirewallLogs, sized: PaginatedVcoModel, *, tested_here: bool
+) -> int:
+    asked = request if tested_here else cast("GetFirewallLogs", sized)
+    largest = GetFirewallLogs.max_page_size
+    return min(missing_or(asked.limit, largest), largest)
+
+
 def _size(limit: int, reply: SearchReply, offset: int) -> int:
     size = min(limit, reply.meta_data.max_limit or limit)
-    return min(size, SEARCH_WINDOW - offset) if reply.form == "hit" else size
+    return min(size, _SEARCH_WINDOW - offset) if reply.form == "hit" else size
 
 
 def _halves(span: _Span, count: int) -> list[_Span]:
@@ -76,7 +84,7 @@ def _halves(span: _Span, count: int) -> list[_Span]:
         raise VcoOperationError(
             f"search/{_FIREWALL_LOGS}",
             f"{count} firewall log entries share the timestamp {_iso(start)}, more "
-            f"than the {SEARCH_WINDOW} the search API reads at once: use a narrower "
+            f"than the {_SEARCH_WINDOW} the search API reads at once: use a narrower "
             f"filter",
         )
     middle = (start + end) // 2
@@ -192,10 +200,7 @@ class FirewallMixin(Protocol):
             logical_id = await enterprise_logical_id(
                 cast("VcoClientProtocol", self), missing_or(request.enterprise_id, None)
             )
-            limit = missing_or(
-                cast("GetFirewallLogs", paged_request).limit,
-                GetFirewallLogs.max_page_size,
-            )
+            limit = _page_limit(request, paged_request, tested_here=False)
             span = _span(request.interval)
             reply = await self.search(
                 _FIREWALL_LOGS,
@@ -205,9 +210,14 @@ class FirewallMixin(Protocol):
             unread = filters is None
             plan = split(filters, firewall_log_spec(reply.form), None)
             keep = plan.client
+            limit = _page_limit(request, paged_request, tested_here=keep is not None)
             if cell.value is None:
                 notes = (_ARRIVAL[reply.form], _RETENTION)
                 cell.value = plan.report._replace(notes=notes)
+            if reply.count == 0:
+                meta = PaginationMetadata(more=False)
+                yield PaginatedResult.model_construct(metadata=meta, data=[])
+                return
             server = plan.server or {}
             seen: set[str] = set()
             windows = [span]
@@ -220,7 +230,7 @@ class FirewallMixin(Protocol):
                         params = _params(window, offset, size, server)
                         reply = await self.search(_FIREWALL_LOGS, logical_id, params)
                     unread = False
-                    if reply.form == "hit" and reply.count > SEARCH_WINDOW:
+                    if reply.form == "hit" and reply.count > _SEARCH_WINDOW:
                         windows.extend(_halves(window, reply.count))
                         break
                     rows = [FirewallLogEntry.of(row, reply.form) for row in reply.data]
