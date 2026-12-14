@@ -15,6 +15,7 @@ SEPARATOR: Final = " · "
 
 METRIC_NAMES: Final[Mapping[str, str]] = MappingProxyType(
     {
+        "blocked_threats_count": "Blocked threats",
         "bytes": "Bytes",
         "critical_threats_count": "Critical threats",
         "degradation_min": "Degradation",
@@ -29,6 +30,7 @@ METRIC_NAMES: Final[Mapping[str, str]] = MappingProxyType(
         "latency_ms": "Latency",
         "major_threats_count": "Major threats",
         "minor_threats_count": "Minor threats",
+        "monitored_threats_count": "Monitored threats",
         "num_degraded_edges": "Degraded edges",
         "num_degraded_links": "Degraded links",
         "num_edges": "Edges",
@@ -53,7 +55,12 @@ METRIC_NAMES: Final[Mapping[str, str]] = MappingProxyType(
         "uptime_pct": "Uptime",
         "urls_allowed_count": "URLs allowed",
         "urls_blocked_count": "URLs blocked",
+        "urls_high_risk_count": "High-risk URLs",
+        "urls_low_risk_count": "Low-risk URLs",
+        "urls_medium_risk_count": "Medium-risk URLs",
         "urls_monitored_count": "URLs monitored",
+        "urls_suspicious_count": "Suspicious URLs",
+        "urls_trustworthy_count": "Trustworthy URLs",
     }
 )
 

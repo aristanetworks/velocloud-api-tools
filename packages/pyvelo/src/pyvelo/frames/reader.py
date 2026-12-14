@@ -69,17 +69,13 @@ from pyvelo.frames._buckets import bucket_grid
 from pyvelo.frames._collect import cut_warnings
 from pyvelo.frames._events import events_frame
 from pyvelo.frames._firewall import (
-    RANKED_FIREWALL,
+    PLAIN_FIREWALL,
     FirewallContext,
     RankedRead,
-    edge_url_category,
+    edge_ranked,
     enterprise_ranked,
     ranked_sort,
     refuse_unsent,
-    vco_sort,
-)
-from pyvelo.frames._firewall import (
-    get_edge_firewall_metrics as _edge_fw_metrics,
 )
 from pyvelo.frames._firewall import (
     get_edge_firewall_series as _edge_fw_series,
@@ -153,7 +149,6 @@ from pyvelo.frames._series import (
     denormalize_timeseries,
 )
 from pyvelo.frames._time import align_interval, utc_now
-from pyvelo.frames.enums import FirewallType
 from pyvelo.frames.frame import Frame
 from pyvelo.frames.meta import AppliedFilter, Source, Vantage, source_params
 
@@ -172,7 +167,12 @@ if typing.TYPE_CHECKING:
     from pyvelo.core.filters import Filter, Scalar, Sort
     from pyvelo.frames._buckets import Bucket
     from pyvelo.frames._link_insights import SummaryRows
-    from pyvelo.frames.enums import EnterpriseFirewallType, FlowGroupBy, FlowMetric
+    from pyvelo.frames.enums import (
+        EnterpriseFirewallType,
+        FirewallType,
+        FlowGroupBy,
+        FlowMetric,
+    )
     from pyvelo.frames.meta import Stage
     from pyvelo.resolvers.application import ApplicationResolver
     from pyvelo.resolvers.base import ResolverRegistry
@@ -775,28 +775,16 @@ class FrameReader:
         *,
         filters: Filter | None = None,
         limit: int | None = None,
-        sort: Sort | str | None = None,
+        sort: Sort | None = None,
     ) -> Frame:
         """An edge's firewall statistics of *type*, grouped by *view_by*.
 
-        *view_by* is a value of the VCO method that *type* picks. URL category takes
-        *filters* and ranks by *sort* (``[S.<rank>.desc()]``, threats count unless
-        told), and its frame reports both; the VCO keeps its top rows after
-        filtering, 5 unless *limit* is given. The other types take *sort* as the VCO
-        metric name and no *filters*.
+        *view_by* is a value of the VCO method that *type* picks. The VCO ranks by
+        *sort* (``[S.<rank>.desc()]``, threats count unless told) and keeps its top
+        rows, after filtering on URL category, the only type that takes *filters*;
+        the frame reports both.
         """
         refuse_unsent(type_, filters=filters)
-        if type_ is not FirewallType.URL_CATEGORY:
-            return await _edge_fw_metrics(
-                self._client,
-                edge_id,
-                interval,
-                type_,
-                view_by,
-                enterprise_id=self._enterprise_id,
-                limit=limit,
-                sort=vco_sort(type_, sort),
-            )
         source = Source(
             method="get_edge_firewall_metrics",
             params=source_params(
@@ -809,16 +797,16 @@ class FrameReader:
                 sort=sort,
             ),
         )
-        ranked = edge_url_category(
+        ranked = edge_ranked(
+            type_,
             edge_id,
             interval,
             view_by,
             enterprise_id=self._enterprise_id,
             limit=limit,
         )
-        return await self._ranked_firewall(
-            ranked, interval, source, filters, ranked_sort(type_, sort, ranked)
-        )
+        rank = ranked_sort(type_, sort, ranked.request.filterable.ranks)
+        return await self._ranked_firewall(ranked, interval, source, filters, rank)
 
     async def _ranked_firewall(
         self,
@@ -871,34 +859,35 @@ class FrameReader:
         *,
         filters: Filter | None = None,
         limit: int | None = None,
-        sort: Sort | str | None = None,
+        sort: Sort | None = None,
         edge_logical_ids: list[str] | None = None,
         with_: list[str] | None = None,
     ) -> Frame:
         """The enterprise's firewall statistics of *type* over *interval*.
 
         *view_by* groups the rows, with the VCO method's own default when it is None.
-        IDPS and URL category take *filters* (an edge is ``F.edge_id``) and rank by
-        *sort* (``[S.<rank>.desc()]``, threats count unless told), and their frames
-        report both; the VCO keeps its top rows after filtering, 5 on URL category
-        unless *limit* is given. The other types take *sort* as the VCO metric name, and
-        *edge_logical_ids* limits their rows to those edges. *with_* adds a column
+        Every type but edge count ranks by *sort* (``[S.<rank>.desc()]``, threats
+        count unless told) and the VCO keeps its top rows. IDPS and URL category
+        take *filters* (an edge is ``F.edge_id``); the other types take
+        *edge_logical_ids* to limit their rows to those edges. *with_* adds a column
         per value (``edgeLogicalId`` gives ``edge_logical_id``).
         """
         refuse_unsent(
-            type_, edge_logical_ids=edge_logical_ids, filters=filters, with_=with_
+            type_,
+            edge_logical_ids=edge_logical_ids,
+            filters=filters,
+            with_=with_,
+            sort=sort,
         )
-        if type_ not in RANKED_FIREWALL:
+        if type_ in PLAIN_FIREWALL:
             return await _ent_fw_metrics(
                 self._client,
                 interval,
                 type_,
-                view_by,
                 enterprise_id=self._enterprise_id,
                 limit=limit,
-                sort=vco_sort(type_, sort),
+                sort=sort,
                 edge_logical_ids=edge_logical_ids,
-                with_=with_,
             )
         source = Source(
             method="get_enterprise_firewall_metrics",
@@ -909,6 +898,7 @@ class FrameReader:
                 filters=filters,
                 limit=limit,
                 sort=sort,
+                edge_logical_ids=edge_logical_ids,
                 with_=with_,
             ),
         )
@@ -919,8 +909,9 @@ class FrameReader:
             enterprise_id=self._enterprise_id,
             limit=limit,
             with_=with_,
+            edge_logical_ids=edge_logical_ids,
         )
-        rank = ranked_sort(type_, sort, ranked)
+        rank = ranked_sort(type_, sort, ranked.request.filterable.ranks)
         return await self._ranked_firewall(ranked, interval, source, filters, rank)
 
     # -----------------------------------------------------------------------

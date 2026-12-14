@@ -25,7 +25,7 @@ from pyvelo.client.schemas.metrics import (
 from pyvelo.client.schemas.monitoring import NniIdentifier
 from pyvelo.core import ApiInterval
 from pyvelo.core.filters import F
-from pyvelo.frames._firewall import RANKED_FIREWALL
+from pyvelo.frames._firewall import FILTERED_FIREWALL
 from pyvelo.frames.enums import EnterpriseFirewallType
 from pyvelo.frames.reader import FrameReader
 
@@ -80,7 +80,7 @@ def _value(type_: EnterpriseFirewallType, argument: str) -> Any:
 
 
 def _reason(type_: EnterpriseFirewallType, argument: str) -> str:
-    if argument == "edge_logical_ids" and type_ in RANKED_FIREWALL:
+    if argument == "edge_logical_ids" and type_ in FILTERED_FIREWALL:
         return r"filter by edge with F\.edge_id instead"
     return f"the VCO method for it takes no {argument}; leave it out"
 
