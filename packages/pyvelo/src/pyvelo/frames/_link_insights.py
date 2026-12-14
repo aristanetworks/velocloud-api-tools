@@ -15,14 +15,14 @@ from pyvelo.client.enums.monitoring import (
 )
 from pyvelo.core import value_or
 from pyvelo.frames._helpers import cells, field
-from pyvelo.frames._inventory import UTC_TIMESTAMP, attr, plain
+from pyvelo.frames._inventory import attr, plain
 from pyvelo.frames._names import (
     edge_by_logical_id,
     edge_missing,
     link_by_internal_id,
     link_missing,
 )
-from pyvelo.frames.columns import Col, declared_frame
+from pyvelo.frames.columns import UTC_TIMESTAMP, Col, declared_frame
 from pyvelo.frames.id_columns import (
     EDGE_ID,
     EDGE_LOGICAL_ID,
@@ -35,7 +35,7 @@ from pyvelo.frames.id_columns import (
     LINK_LOGICAL_ID,
     LINK_NAME,
 )
-from pyvelo.frames.meta import ColumnMeta, Facets, Vantage
+from pyvelo.frames.meta import INTERVAL_AS_REQUESTED, ColumnMeta, Facets, Vantage
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -65,7 +65,6 @@ if TYPE_CHECKING:
 
 ZERO_UUID: Final = "00000000-0000-0000-0000-000000000000"
 OTHERS_NAME: Final = "Others Avg"
-INTERVAL_AS_REQUESTED: Final = "interval as requested"
 
 STAGES: Final[tuple[Stage, ...]] = ("before", "after")
 SEVERITIES: Final[tuple[Severity, ...]] = ("fair", "critical", "total")

@@ -10,10 +10,10 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from enum import IntEnum
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, TypedDict
 
 from pyvelo.core import ApiInterval, value_or
-from pyvelo.frames.meta import IRREGULAR
+from pyvelo.frames.meta import INTERVAL_AS_REQUESTED, IRREGULAR
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -53,6 +53,7 @@ __all__ = [
     "common_grid",
     "floor_to",
     "sample_grid",
+    "series_span",
     "utc_now",
     "widen_to",
 ]
@@ -227,13 +228,42 @@ class Grid:
 
 
 def common_grid(grids: Sequence[Grid]) -> Grid | None:
-    """The grid every series shares, as long as the longest.
-
-    The VCO leaves out a group's last sample when it is empty.
-    """
+    """The grid all series share, to the longest: the VCO omits an empty last sample."""
     if not grids:
         return None
     first = grids[0]
     if any((g.start, g.tick_ms) != (first.start, first.tick_ms) for g in grids):
         return None
     return replace(first, count=max(g.count for g in grids))
+
+
+class SeriesSpan(TypedDict):
+    """The ``FrameMeta`` fields a series frame takes from its grids."""
+
+    interval_start: datetime
+    interval_end: datetime
+    bucket_s: int | None
+    warnings: list[str]
+
+
+def series_span(
+    grids: Sequence[Grid],
+    start: datetime,
+    end: datetime,
+    expected_steps: int | None = None,
+) -> SeriesSpan:
+    """The span and bucket of *grids*, or *start* to *end* as asked without any."""
+    if not grids:
+        bucket = None if expected_steps is None else expected_steps * STEP_MS // 1000
+        warnings = [INTERVAL_AS_REQUESTED, *([IRREGULAR] if bucket is None else [])]
+        return SeriesSpan(
+            interval_start=start, interval_end=end, bucket_s=bucket, warnings=warnings
+        )
+    common = common_grid(grids)
+    bucket = None if common is None else common.bucket_s(expected_steps)
+    return SeriesSpan(
+        interval_start=min(g.start for g in grids),
+        interval_end=max(g.end for g in grids),
+        bucket_s=bucket,
+        warnings=[] if bucket is not None else [IRREGULAR],
+    )

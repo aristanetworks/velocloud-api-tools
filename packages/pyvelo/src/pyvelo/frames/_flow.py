@@ -37,7 +37,6 @@ from pyvelo.frames._flow_columns import (
     EDGE_SERIES_GROUPS,
     ENTERPRISE_GROUPS,
     MEASURES,
-    TS,
 )
 from pyvelo.frames._helpers import (
     camel_to_snake,
@@ -45,17 +44,16 @@ from pyvelo.frames._helpers import (
     number_cell,
     split_synthetic_other,
 )
-from pyvelo.frames._link_insights import INTERVAL_AS_REQUESTED
 from pyvelo.frames._time import (
-    IRREGULAR,
     Grid,
     common_grid,
     sample_grid,
+    series_span,
 )
-from pyvelo.frames.columns import declared_frame
+from pyvelo.frames.columns import TS, declared_frame
 from pyvelo.frames.enums import FlowGroupBy, FlowMetric
 from pyvelo.frames.id_columns import EDGE_ID, ENTERPRISE_ID
-from pyvelo.frames.meta import VANTAGE_UNKNOWN, Vantage
+from pyvelo.frames.meta import INTERVAL_AS_REQUESTED, VANTAGE_UNKNOWN, Vantage
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -493,29 +491,5 @@ def edge_flow_series_frame(  # noqa: PLR0913 (the parts of one frame)
         ctx,
         names,
         series=True,
-        **_series_meta(grids, ctx, expected_steps),
+        **series_span(grids, ctx.interval.start, ctx.interval.end, expected_steps),
     )
-
-
-def _series_meta(
-    grids: Sequence[Grid], ctx: FlowContext, expected_steps: int | None
-) -> dict[str, Any]:
-    if not grids:
-        bucket = None if expected_steps is None else expected_steps * 300
-        return {
-            "interval_start": ctx.interval.start,
-            "interval_end": ctx.interval.end,
-            "bucket_s": bucket,
-            "warnings": [
-                INTERVAL_AS_REQUESTED,
-                *([IRREGULAR] if bucket is None else []),
-            ],
-        }
-    common = common_grid(grids)
-    bucket = None if common is None else common.bucket_s(expected_steps)
-    return {
-        "interval_start": min(g.start for g in grids),
-        "interval_end": max(g.end for g in grids),
-        "bucket_s": bucket,
-        "warnings": [] if bucket is not None else [IRREGULAR],
-    }

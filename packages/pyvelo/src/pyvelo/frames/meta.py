@@ -78,6 +78,7 @@ type VantageEntity = Literal["edge", "gateway", "enterprise"]
 _NO_SUM_UNITS: Final = frozenset({"ms", "pct", "bps", "kbps", "score", "dbm"})
 PRUNED: Final = "pruned"
 IRREGULAR: Final = "irregular"
+INTERVAL_AS_REQUESTED: Final = "interval as requested"
 VANTAGE_UNKNOWN: Final = "vantage unknown: no enterprise_id"
 
 

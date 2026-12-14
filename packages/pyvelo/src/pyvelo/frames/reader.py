@@ -70,13 +70,13 @@ from pyvelo.frames._buckets import bucket_grid
 from pyvelo.frames._collect import cut_warnings
 from pyvelo.frames._events import events_frame
 from pyvelo.frames._firewall import (
-    FirewallContext,
     RankedRead,
     edge_count_frame,
     edge_idps_series_frame,
     edge_ranked,
     enterprise_ranked,
     refuse_unsent,
+    totals,
 )
 from pyvelo.frames._flow import (
     ENTERPRISE_NAMES,
@@ -813,14 +813,9 @@ class FrameReader:
         )
         sent_at = utc_now()
         read = await ranked.read(self._client, filters=filters, ids=ids, sort=sort)
-        ctx = FirewallContext(
-            enterprise_id=self._enterprise_id,
-            interval=interval,
-            sent_at=sent_at,
-            source=source,
-            filters=_applied_filter(read.filter_report),
-        )
-        return ranked.frame(read.result, ctx)
+        applied = _applied_filter(read.filter_report)
+        meta = totals(self._enterprise_id, interval, sent_at, source, applied)
+        return ranked.frame(read.result, meta)
 
     async def get_edge_firewall_series(
         self,

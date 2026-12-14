@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Final, Literal
+from typing import TYPE_CHECKING, Final, Literal, TypedDict
 
 import polars as pl
 from pydantic import MISSING
@@ -46,7 +46,6 @@ from pyvelo.client.schemas.metrics import (
 )
 from pyvelo.core import value_or
 from pyvelo.core.base import missing_if_none
-from pyvelo.frames._flow_columns import TS
 from pyvelo.frames._helpers import (
     camel_to_snake,
     get_field,
@@ -54,9 +53,8 @@ from pyvelo.frames._helpers import (
     without_synthetic_other,
 )
 from pyvelo.frames._inventory import plain
-from pyvelo.frames._link_insights import INTERVAL_AS_REQUESTED
-from pyvelo.frames._time import IRREGULAR, Grid, common_grid, utc_now
-from pyvelo.frames.columns import Col, declared_frame
+from pyvelo.frames._time import Grid, series_span, utc_now
+from pyvelo.frames.columns import TS, Col, declared_frame
 from pyvelo.frames.display_names import METRIC_NAMES, SEPARATOR
 from pyvelo.frames.enums import EnterpriseFirewallType, FirewallType
 from pyvelo.frames.id_columns import EDGE_ID, EDGE_LOGICAL_ID
@@ -344,26 +342,37 @@ _READS: Final[
 }
 
 
-@dataclass(frozen=True, slots=True)
-class FirewallContext:
-    """The read a firewall frame answers; *sent_at* ends an open interval."""
+class Totals(TypedDict):
+    """The ``FrameMeta`` fields of a firewall totals frame."""
 
+    kind: Literal["totals"]
     enterprise_id: int | None
-    interval: ApiInterval
-    sent_at: datetime
+    interval_start: datetime
+    interval_end: datetime
     source: Source
     filters: AppliedFilter | None
 
-    def totals(self) -> dict[str, Any]:
-        """The ``FrameMeta`` fields of a totals frame of the read."""
-        return {
-            "kind": "totals",
-            "enterprise_id": self.enterprise_id,
-            "interval_start": self.interval.start,
-            "interval_end": value_or(self.interval.end, None) or self.sent_at,
-            "source": self.source,
-            "filters": self.filters,
-        }
+
+def _end(interval: ApiInterval, sent_at: datetime) -> datetime:
+    return value_or(interval.end, None) or sent_at
+
+
+def totals(
+    enterprise_id: int | None,
+    interval: ApiInterval,
+    sent_at: datetime,
+    source: Source,
+    filters: AppliedFilter | None = None,
+) -> Totals:
+    """The ``FrameMeta`` fields of a totals frame; *sent_at* ends an open interval."""
+    return Totals(
+        kind="totals",
+        enterprise_id=enterprise_id,
+        interval_start=interval.start,
+        interval_end=_end(interval, sent_at),
+        source=source,
+        filters=filters,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -390,7 +399,7 @@ class RankedRead:
             self.request, sort=sort, **{k: v for k, v in given.items() if v is not None}
         )
 
-    def frame(self, items: Sequence[RankedItem], ctx: FirewallContext) -> Frame:
+    def frame(self, items: Sequence[RankedItem], meta: Totals) -> Frame:
         """A totals frame of *items*, one row per group, without the VCO's other row."""
         names = [c.name for c in self.columns]
         measures = [c.name for c in self.columns if c.meta.role == "measure"]
@@ -400,7 +409,7 @@ class RankedRead:
             self.columns,
             entity=self.entity,
             grain=[g for g in self.grain if g in names],
-            **ctx.totals(),
+            **meta,
         )
 
 
@@ -583,19 +592,12 @@ async def edge_count_frame(
     sent_at = utc_now()
     result = await client.get_enterprise_firewall_edge_count_metrics(request)
     row = {c.name: plain(getattr(result, c.name, None)) for c in EDGE_COUNT_COLUMNS}
-    ctx = FirewallContext(
-        enterprise_id=enterprise_id,
-        interval=interval,
-        sent_at=sent_at,
-        source=source,
-        filters=None,
-    )
     return declared_frame(
         [row] if any(v is not None for v in row.values()) else [],
         EDGE_COUNT_COLUMNS,
         entity="firewall_edge_count",
         grain=[],
-        **ctx.totals(),
+        **totals(enterprise_id, interval, sent_at, source),
     )
 
 
@@ -641,24 +643,5 @@ async def edge_idps_series_frame(  # noqa: PLR0913 (one argument per VCO request
         grain=["name", "ts"],
         enterprise_id=enterprise_id,
         source=source,
-        **_series_span(grids, interval, sent_at),
+        **series_span(grids, interval.start, _end(interval, sent_at)),
     )
-
-
-def _series_span(
-    grids: Sequence[Grid], interval: ApiInterval, sent_at: datetime
-) -> dict[str, Any]:
-    if not grids:
-        return {
-            "interval_start": interval.start,
-            "interval_end": value_or(interval.end, None) or sent_at,
-            "warnings": [INTERVAL_AS_REQUESTED, IRREGULAR],
-        }
-    common = common_grid(grids)
-    bucket = None if common is None else common.bucket_s(None)
-    return {
-        "interval_start": min(g.start for g in grids),
-        "interval_end": max(g.end for g in grids),
-        "bucket_s": bucket,
-        "warnings": [] if bucket is not None else [IRREGULAR],
-    }

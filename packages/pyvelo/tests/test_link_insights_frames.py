@@ -17,7 +17,6 @@ from pyvelo.core.identity import EdgeIdentity, LinkIdentity
 from pyvelo.frames._link_insights import (
     COUNT_COLUMNS,
     DEGRADATION_COLUMNS,
-    INTERVAL_AS_REQUESTED,
     OTHERS_NAME,
     VIEW_KEY,
     ZERO_UUID,
@@ -31,7 +30,7 @@ from pyvelo.frames._link_insights import (
     overview_frame,
 )
 from pyvelo.frames.frame import Frame
-from pyvelo.frames.meta import FrameMeta, Source, Stage, Vantage
+from pyvelo.frames.meta import INTERVAL_AS_REQUESTED, FrameMeta, Source, Stage, Vantage
 from pyvelo.resolvers.base import ResolverRegistry
 from pyvelo.resolvers.edge import EdgeResolver
 from pyvelo.resolvers.link import LinkResolver

@@ -11,7 +11,7 @@ import polars as pl
 from pyvelo.client.enums.metrics import BasicMetricViewBy
 from pyvelo.core.base import is_int
 from pyvelo.frames._helpers import cells, field
-from pyvelo.frames._inventory import UTC_TIMESTAMP, attr, plain
+from pyvelo.frames._inventory import attr, plain
 from pyvelo.frames._link_insights import LINK_IDENTITY_COLUMNS
 from pyvelo.frames.columns import Col
 from pyvelo.frames.enums import FlowGroupBy
@@ -82,12 +82,6 @@ MEASURES: Final[Mapping[str, Col]] = {
     "flow_count": _measure("flow_count", "flow_count", "count", "Flows counted."),
 }
 
-TS: Final = Col(
-    ColumnMeta(
-        name="ts", role="time", agg="none", description="The start of the sample."
-    ),
-    UTC_TIMESTAMP,
-)
 SERVICE_GROUPS: Final = attr(
     "service_groups",
     pl.List(pl.Utf8),
