@@ -25,6 +25,7 @@ from pyvelo.config.bindings.rules_get import (
     RULE_KEYS,
     TYPICAL_MATCH,
     TYPICAL_MATCH_IF_PRESENT,
+    V6_KEYS,
     read_rules,
     rule_destination,
 )
@@ -45,7 +46,7 @@ IP_VERSIONS: Final[dict[str, Literal["both", "ipv4"]]] = {
     "IPv4v6": "both",
     "IPv4": "ipv4",
 }
-IPV6_KEYS: Final = ("dipV6", "sipV6", "dip_prenat_enabledV6", "sip_prenat_enabledV6")
+IPV6_KEYS: Final = (*sorted(V6_KEYS), "dip_prenat_enabledV6", "sip_prenat_enabledV6")
 IPV6_NAT: Final = "natV6"
 TYPICAL_POLICY_MATCH: Final[dict[str, Json]] = {
     k: v

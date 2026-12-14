@@ -1,7 +1,12 @@
 import dataclasses
+from typing import Any
 
-from lab_stages import profile_at
+from lab_stages import profile_at, readable
+from put_context import desired_at
 from put_frames import PUT_FRAMES, frame_violations
+from pyvelo.config.bindings.interfaces_get import INTERFACES
+from pyvelo.config.bindings.interfaces_put import put_models
+from pyvelo.config.model.profile import ModelSettings, Routed
 from pyvelo.config.snapshot import ProfileWire
 from pyvelo.core.json import Json
 
@@ -32,3 +37,24 @@ def test_frame_sees_a_module_key_outside_data_and_refs() -> None:
     module = wire.modules["QOS"] | {"version": "changed"}
     written = dataclasses.replace(wire, modules={**wire.modules, "QOS": module})
     assert frame_violations(FRAME, wire, written) == ["QOS: keys outside data and refs"]
+
+
+def test_frame_sees_an_unmapped_key_changed_on_a_written_port_row() -> None:
+    stage = "02-hub-profile-created"
+    wire, names = profile_at(stage, "ut1-hub")
+    value = readable(INTERFACES.get(wire, names))
+    static = Routed(mode="routed", role="wan", addressing="static")
+    assert value["edge6X0"].interfaces["GE3"] != static
+    value["edge6X0"] = ModelSettings(
+        interfaces={**value["edge6X0"].interfaces, "GE3": static}
+    )
+    written = put_models(wire, value, desired_at(stage))
+    frame = PUT_FRAMES["Profile", "models"]
+    assert frame_violations(frame, wire, written) == []
+    data: Any = written.modules["deviceSettings"]["data"]
+    rows = data["models"]["edge6X0"]["routedInterfaces"]
+    row = next(r for r in rows if r["name"] == "GE3")
+    row["l2"]["MTU"] += 1
+    assert frame_violations(frame, wire, written) == [
+        "deviceSettings: unmapped keys of ('edge6X0', 'routedInterfaces', 'GE3', 'wan')"
+    ]

@@ -75,6 +75,17 @@ class Desired:
         """The object row of address group *name*."""
         return _named("address group", self.address_groups, name)
 
+    def address_group_at(self, logical_id: str) -> dict[str, Json] | None:
+        """The object row of the address group whose logicalId is *logical_id*."""
+        return next(
+            (
+                row
+                for row in self.address_groups.values()
+                if row.get("logicalId") == logical_id
+            ),
+            None,
+        )
+
     def application(self, name: str) -> int:
         """The ID of application *name*."""
         if name in self.names.applications.values() and name not in self.applications:

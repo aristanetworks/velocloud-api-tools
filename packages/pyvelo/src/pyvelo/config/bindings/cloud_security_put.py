@@ -9,6 +9,7 @@ from pyvelo.config.bindings.helpers import as_object, module_refs
 from pyvelo.config.bindings.put_helpers import (
     put_refs,
     ref_row,
+    required,
     segment_entry,
     stamped,
     with_module,
@@ -58,7 +59,8 @@ def _write(
     template = stamped("css_block", sites=[])
     block = found if is_dict(found) else template
     block["enabled"] = True
-    block["provider"] = {"logicalId": service["logicalId"], "ref": PROVIDER_REF}
+    logical_id = required(service, "logicalId", f"service {value.service}")
+    block["provider"] = {"logicalId": logical_id, "ref": PROVIDER_REF}
     if "config" not in block:
         block["config"] = template["config"]
     entry["css"] = block
@@ -67,7 +69,7 @@ def _write(
         r
         for r in module_refs(module, PROVIDER_REF)
         if r.get("segmentLogicalId") == owner.get("logicalId")
-        and r.get("logicalId") == service["logicalId"]
+        and r.get("logicalId") == logical_id
     ]
     row = kept[0] if kept else ref_row(service, PROVIDER_REF, owner, module)
     _provider_rows(module, owner.get("logicalId"), row)

@@ -1,11 +1,11 @@
+import copy
 from datetime import timedelta
 from ipaddress import IPv4Interface
 from typing import Any, Final
 
 import pytest
-from lab_stages import profile_at, readable
+from lab_stages import edited, profile_at, readable
 from put_context import desired_at
-from put_frames import PUT_FRAMES, frame_violations
 from pyvelo.config.bindings.desired import PutError
 from pyvelo.config.bindings.interfaces_get import INTERFACES
 from pyvelo.config.bindings.interfaces_put import put_models
@@ -63,6 +63,25 @@ def with_port(stage: str, port: str, mode: Interface) -> dict[str, ModelSettings
     found = models_at(stage)
     interfaces = {**found["edge6X0"].interfaces, port: mode}
     return {**found, "edge6X0": ModelSettings(interfaces=interfaces)}
+
+
+def test_models_put_skips_a_vlan_row_without_a_name() -> None:
+    wire = spoke("17-spoke-edges")
+    nameless = edited(
+        wire, lambda m: m["deviceSettings"]["data"]["lan"]["networks"][0].pop("name")
+    )
+    with pytest.raises(PutError, match="VLAN corp has no row"):
+        put_models(nameless, models_at("17-spoke-edges"), desired_at("17-spoke-edges"))
+
+
+def test_models_put_ignores_a_true_vlan_id() -> None:
+    wire = spoke("17-spoke-edges")
+    one = edited(
+        wire,
+        lambda m: m["deviceSettings"]["data"]["lan"]["networks"][0].update(vlanId=True),
+    )
+    with pytest.raises(PutError, match="VLAN corp has no row"):
+        put_models(one, models_at("17-spoke-edges"), desired_at("17-spoke-edges"))
 
 
 def test_changing_a_lease_patches_only_the_lease() -> None:
@@ -178,22 +197,43 @@ def test_routed_port_changing_role_is_written_as_the_ui_does() -> None:
     assert differences(row, after) == []
 
 
-def test_role_change_without_a_template_keeps_unmapped_keys() -> None:
-    stage = "02-hub-profile-created"
-    wire = spoke(stage, "ut1-hub")
-    value = models_at(stage, "ut1-hub")
+def with_edge510_port(
+    wire: ProfileWire, port: str, mode: Interface
+) -> dict[str, ModelSettings]:
+    found = readable(INTERFACES.get(wire, desired_at("10-vlans").names))
+    interfaces = {**found["edge510"].interfaces, port: mode}
+    return {**found, "edge510": ModelSettings(interfaces=interfaces)}
+
+
+def test_enabling_a_disabled_port_as_the_other_kind_needs_a_template() -> None:
+    wire = edited(
+        spoke("10-vlans"),
+        lambda m: next(
+            row
+            for row in m["deviceSettings"]["data"]["models"]["edge510"][
+                "routedInterfaces"
+            ]
+            if row["name"] == "GE3"
+        ).update(disabled=True),
+    )
+    value = with_edge510_port(wire, "GE3", Access(mode="access", vlan="corp"))
+    message = "models.edge510 GE3: changing a port between switched and routed"
+    with pytest.raises(PutError, match=f"^{message} is not supported yet$"):
+        INTERFACES_PUT.put(wire, value, desired_at("10-vlans"))
+
+
+def test_a_routed_role_change_without_a_template_is_refused() -> None:
+    wire = spoke("10-vlans")
+    before = copy.deepcopy(wire)
     lan = Routed(mode="routed", role="lan", addressing="dhcp", segment=GLOBAL_SEGMENT)
-    interfaces = {**value["virtual"].interfaces, "LAG4": lan}
-    value["virtual"] = ModelSettings(interfaces=interfaces)
-    written = put_models(wire, value, desired_at(stage))
-    frame = PUT_FRAMES["Profile", "models"]
-    row = ports(written, "routedInterfaces", "virtual")["LAG4"]
-    assert row["wanOverlay"] == "DISABLED"
-    assert frame_violations(frame, wire, written) == []
-    row["l2"]["MTU"] += 1
-    assert frame_violations(frame, wire, written) == [
-        "deviceSettings: unmapped keys of ('virtual', 'routedInterfaces', 'LAG4', None)"
-    ]
+    value = with_edge510_port(wire, "GE3", lan)
+    message = "models.edge510 GE3: changing a routed port between LAN and WAN"
+    with pytest.raises(PutError, match=f"^{message} is not supported yet$"):
+        INTERFACES_PUT.put(wire, value, desired_at("10-vlans"))
+    assert wire == before
+    assert ports(wire, "routedInterfaces", "edge510")["GE3"]["wanOverlay"] == (
+        "AUTO_DISCOVERED"
+    )
 
 
 def test_port_made_switched_leaves_no_routed_row() -> None:

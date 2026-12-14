@@ -25,7 +25,7 @@ from pyvelo.config.bindings.rules_get import (
     read_rules,
     rule_destination,
 )
-from pyvelo.config.model.profile import FirewallMatch, FirewallRule
+from pyvelo.config.model.profile import Destination, FirewallMatch, FirewallRule
 from pyvelo.config.snapshot import ProfileWire
 from pyvelo.core.json import Json, is_list
 
@@ -52,7 +52,9 @@ IPV4_PREFIX_MATCH: Final[dict[str, Json]] = {
 ACTIONS: Final = ("allow", "deny")
 
 
-def _typical_match(match: dict[str, Json], destination: object) -> dict[str, Json]:
+def _typical_match(
+    match: dict[str, Json], destination: Read[Destination | None]
+) -> dict[str, Json]:
     if isinstance(destination, IPv4Network) and match.get("ipVersion") == "IPv4":
         return IPV4_PREFIX_MATCH
     return TYPICAL_FIREWALL_MATCH

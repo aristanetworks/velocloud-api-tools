@@ -12,10 +12,10 @@ from pyvelo.config.bindings.put_helpers import (
 )
 from pyvelo.config.bindings.vlans_get import (
     dhcp_pool,
-    prefix_length,
     read_vlan,
+    vlan_id_of,
 )
-from pyvelo.config.model.profile import PerEdge, Vlan
+from pyvelo.config.model.profile import PerEdge, Vlan, prefix_length
 from pyvelo.config.snapshot import ProfileWire
 from pyvelo.config.supported import SUPPORTED_VLAN_PREFIXES
 from pyvelo.core.json import Json, is_dict
@@ -56,12 +56,6 @@ def _patch(wire: ProfileWire, row: dict[str, Json], named: _Named) -> None:
         }
 
 
-def vlan_id_of(row: dict[str, Json]) -> int | None:
-    """The VLAN row's ID, the key VLAN puts match rows by."""
-    found = row.get("vlanId")
-    return found if isinstance(found, int) and not isinstance(found, bool) else None
-
-
 def put_vlans(
     wire: ProfileWire, value: Mapping[str, Vlan], ctx: Desired
 ) -> ProfileWire:
@@ -70,8 +64,10 @@ def put_vlans(
     segments = segment_ids(wire)
 
     def stamp(vlan_id: int, named: _Named) -> dict[str, Json]:
-        mode = "per_edge" if isinstance(named[1].addressing, PerEdge) else "shared"
-        row = stamped(f"{mode}_vlan_row", vlanId=vlan_id)
+        per_edge = isinstance(named[1].addressing, PerEdge)
+        row = stamped(
+            "per_edge_vlan_row" if per_edge else "shared_vlan_row", vlanId=vlan_id
+        )
         _patch(wire, row, named)
         return row
 

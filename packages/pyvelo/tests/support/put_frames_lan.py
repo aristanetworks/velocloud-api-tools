@@ -74,7 +74,8 @@ def _blocks(data: dict[str, Json]) -> dict[str, dict[str, Json]]:
 
 def _rebuilt_role(family: str, row: dict[str, Json]) -> Json:
     role = ROLES.get(row.get("wanOverlay"))
-    if role is None or port_template(f"routed_{role}_port", family) is None:
+    kind = "routed_lan" if role == "lan" else "routed_wan"
+    if role is None or port_template(kind, family) is None:
         return None
     return role
 

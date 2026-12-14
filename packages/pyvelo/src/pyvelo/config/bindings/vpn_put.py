@@ -11,7 +11,9 @@ from pyvelo.config.snapshot import ProfileWire
 from pyvelo.core.json import Json, is_dict, is_list
 
 
-def _hub(wire: ProfileWire, segment: str, name: str, ctx: Desired) -> dict[str, Json]:
+def _hub(
+    wire: ProfileWire, segment: str, name: str, ctx: Desired, *, own_name: bool = False
+) -> dict[str, Json]:
     logical_id = ctx.edge(name).logical_id
     services = hub_services(wire, segment, logical_id)
     if len(services) != 1:
@@ -21,7 +23,8 @@ def _hub(wire: ProfileWire, segment: str, name: str, ctx: Desired) -> dict[str, 
         for r in segment_refs(wire, HUB_REF, segment)
         if r.get("logicalId") in services
     )
-    return {"logicalId": logical_id, "name": row.get("name"), "type": "edgeHub"}
+    listed = name if own_name else row.get("name")
+    return {"logicalId": logical_id, "name": listed, "type": "edgeHub"}
 
 
 def _listed(existing: Json, wanted: list[dict[str, Json]]) -> Json:
@@ -35,10 +38,7 @@ def _on(
     wire: ProfileWire, segment: str, block: dict[str, Json], vpn: Vpn, ctx: Desired
 ) -> None:
     hubs = [_hub(wire, segment, name, ctx) for name in vpn.hubs]
-    backhaul: list[dict[str, Json]] = [
-        {"logicalId": ctx.edge(name).logical_id, "name": name, "type": "edgeHub"}
-        for name in vpn.backhaul
-    ]
+    backhaul = [_hub(wire, segment, name, ctx, own_name=True) for name in vpn.backhaul]
     hub_list = dict(as_object(block.get("edgeToEdgeHub")))
     hub_list["enabled"] = bool(hubs)
     hub_list["vpnHubs"] = _listed(hub_list.get("vpnHubs"), hubs)

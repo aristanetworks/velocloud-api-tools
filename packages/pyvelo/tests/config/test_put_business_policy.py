@@ -1,3 +1,4 @@
+import copy
 from ipaddress import IPv4Network
 from typing import Any, Final
 
@@ -10,6 +11,7 @@ from pyvelo.config.bindings.business_policy_get import (
     IPV6_KEYS,
 )
 from pyvelo.config.bindings.desired import PutError
+from pyvelo.config.bindings.helpers import module_refs
 from pyvelo.config.bindings.puts import (
     BUSINESS_POLICY_PUT,
     DEFAULT_RULE_ACTIONS_PUT,
@@ -210,3 +212,26 @@ def test_a_changed_application_rule_writes_its_own_category_a_new_one_none() -> 
     own = ctx.application_categories[ctx.application("Salesforce")]
     assert row(found, critical.name)["match"]["classid"] == own
     assert row(found, "r1")["match"]["classid"] == -1
+
+
+def test_a_put_leaves_another_segments_unknown_group_alone() -> None:
+    stage = "16-rules"
+    wire = profile_at(stage)[0]
+    value = {SEGMENT: reading(stage)}
+
+    def change(modules: Any) -> None:
+        segments = modules["QOS"]["data"]["segments"]
+        other = copy.deepcopy(segments[0])
+        other["segment"] = {"name": "Other", "segmentId": 1, "type": "REGULAR"}
+        other["rules"][0]["match"]["dAddressGroup"] = "00000000-dead"
+        segments.append(other)
+
+    stale = edited(wire, change)
+    written = BUSINESS_POLICY_PUT.put(stale, value, desired_at(stage))
+    data: Any = written.modules["QOS"]["data"]
+    stored: Any = stale.modules["QOS"]["data"]
+    assert data["segments"][1] == stored["segments"][1]
+    assert "00000000-dead" not in [
+        row["logicalId"]
+        for row in module_refs(written.modules["QOS"], "objectGroup:addressGroup")
+    ]

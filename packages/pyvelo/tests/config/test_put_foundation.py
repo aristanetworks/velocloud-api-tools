@@ -184,6 +184,22 @@ def test_ref_row_copies_its_target() -> None:
     assert ref_row(target, "objectGroup:addressGroup", None, module) == expected
 
 
+def test_ref_row_names_what_the_module_lacks() -> None:
+    target: dict[str, Json] = {
+        "id": 1,
+        "logicalId": "g",
+        "name": "n",
+        "object": "o",
+        "type": "t",
+        "data": [],
+    }
+    with pytest.raises(PutError, match="the module has no configurationId"):
+        ref_row(target, "objectGroup:addressGroup", None, {"id": 7})
+    lacking = {k: v for k, v in target.items() if k != "logicalId"}
+    with pytest.raises(PutError, match="the object row has no logicalId"):
+        ref_row(lacking, "r", None, {"id": 7, "configurationId": 3})
+
+
 def test_put_refs_stores_one_row_as_an_object_and_none_as_null() -> None:
     one: dict[str, Json] = {"logicalId": "x"}
     module: dict[str, Json] = {"data": {}, "refs": {"other": one}}
@@ -236,6 +252,13 @@ def test_desired_names_edges_groups_and_applications() -> None:
     group = desired.address_group("ut1-dc-servers")
     assert group["logicalId"] == "98be9510-8085-537f-aff0-830bccf0e98d"
     assert desired.cloud_security_service("zscaler-arista-demo")["id"] == 30272
+
+
+def test_desired_finds_an_address_group_by_logical_id() -> None:
+    desired = Desired.of(snapshot("20-spoke1-css-automation"), "1797200000000")
+    row = desired.address_group("ut1-dc-servers")
+    assert desired.address_group_at(str(row["logicalId"])) is row
+    assert desired.address_group_at("nope") is None
 
 
 def test_desired_refuses_an_unknown_name() -> None:

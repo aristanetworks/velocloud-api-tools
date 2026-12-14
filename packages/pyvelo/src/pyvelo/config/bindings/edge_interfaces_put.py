@@ -75,9 +75,11 @@ def put_edge_interfaces(
             for row in rows_at(as_object(module.get("data")), "routedInterfaces")
         }
         for port in sorted(static):
-            if (row := by_name.get(port)) is None:
-                raise PutError(f"the edge has no routed row for port {port}")
             want = value.get(port, EdgeInterface())
+            if (row := by_name.get(port)) is None:
+                if want == EdgeInterface():
+                    continue
+                raise PutError(f"the edge has no routed row for port {port}")
             if "override" in row and read_port(port, row, profile[port]) == want:
                 continue
             _addressed(row, port, want)

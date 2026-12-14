@@ -92,6 +92,15 @@ def test_a_hub_without_hub_service_is_refused() -> None:
         put_vpn(spoke(stage), Vpn(hubs=(HUB,)), desired_at(stage))
 
 
+def test_a_backhaul_hub_needs_a_hub_service_on_the_profile() -> None:
+    stage = "38-transport-groups"
+    value = Vpn(hubs=(HUB,), backhaul=("ut1-spoke-1",))
+    with pytest.raises(
+        PutError, match="hub 'ut1-spoke-1' has no hub service on this profile"
+    ):
+        put_vpn(spoke(stage), value, desired_at(stage))
+
+
 def test_conditional_backhaul_off_is_stored_false() -> None:
     stage = "33-trunk-native-vlan"
     wire = spoke(stage)

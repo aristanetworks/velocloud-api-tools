@@ -107,6 +107,13 @@ class Shared(UserModel):
     """The Edge's address and prefix length on the VLAN, such as 172.16.30.1/24."""
 
 
+def prefix_length(addressing: PerEdge | Shared) -> int:
+    """The prefix length of a VLAN's addressing."""
+    if isinstance(addressing, PerEdge):
+        return addressing.prefix_length
+    return addressing.address.network.prefixlen
+
+
 class DhcpServer(UserModel):
     """The Edge serves DHCP on the VLAN."""
 

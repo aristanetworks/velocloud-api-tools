@@ -1,7 +1,7 @@
 import pytest
 from pyvelo.config.bindings.put_helpers import segment_entry
 from pyvelo.core.json import Json, is_dict, is_list
-from pyvelo.wire import template
+from pyvelo.wire import TemplateName, template
 from templates_at import REDACTED, TEMPLATES, captured, key_paths, root
 
 
@@ -22,12 +22,12 @@ def _values(value: Json) -> list[Json]:
 
 
 @pytest.mark.parametrize("name", sorted(TEMPLATES))
-def test_each_template_is_its_captured_item(name: str) -> None:
+def test_each_template_is_its_captured_item(name: TemplateName) -> None:
     assert template(name) == captured(name)
 
 
 @pytest.mark.parametrize("name", sorted(TEMPLATES))
-def test_no_template_holds_a_redacted_value(name: str) -> None:
+def test_no_template_holds_a_redacted_value(name: TemplateName) -> None:
     assert REDACTED not in _values(template(name))
 
 

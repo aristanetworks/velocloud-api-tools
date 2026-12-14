@@ -270,8 +270,8 @@ def _port_settings(
     kind: str | None = None,
 ) -> Any:
     choices: list[st.SearchStrategy[Any]] = [st.just(Disabled(mode="disabled"))]
-    if "ROUTED" in options and kind in {None, "routed"}:
-        addressing = st.sampled_from(("dhcp", "static"))
+    addressing = st.sampled_from(("dhcp", "static"))
+    if "ROUTED" in options and kind in {None, "routed_lan"}:
         choices.append(
             st.builds(
                 Routed,
@@ -281,6 +281,7 @@ def _port_settings(
                 segment=_one_of(segments),
             )
         )
+    if "ROUTED" in options and kind in {None, "routed_wan"}:
         choices.append(
             st.builds(
                 Routed,
@@ -309,7 +310,7 @@ def _kind(port: Any) -> str:
         case Access() | Trunk():
             return "switched"
         case Routed():
-            return "routed"
+            return f"routed_{port.role}"
         case _:
             return "disabled"
 

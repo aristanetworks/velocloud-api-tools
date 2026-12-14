@@ -8,8 +8,7 @@ from pyvelo.config.bindings.desired import Desired, PutError
 from pyvelo.config.bindings.helpers import as_list, as_object, module_data, rows_at
 from pyvelo.config.bindings.put_helpers import put_keyed, with_module
 from pyvelo.config.bindings.resources_get import edge_family
-from pyvelo.config.bindings.vlans_get import VLANS, dhcp_pool, networks
-from pyvelo.config.bindings.vlans_put import vlan_id_of
+from pyvelo.config.bindings.vlans_get import VLANS, dhcp_pool, networks, vlan_id_of
 from pyvelo.config.model.edge import EdgeVlan
 from pyvelo.config.model.profile import PerEdge
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
@@ -29,9 +28,11 @@ def vlan_ports(profile: ProfileWire, family: str, vlan_id: int) -> list[str]:
     if not is_dict(block):
         raise PutError(f"the profile has no {family} ports")
     return [
-        str(row["name"])
+        name
         for row in rows_at(block, "lan", "interfaces")
-        if row.get("disabled") is not True and vlan_id in as_list(row.get("vlanIds"))
+        if isinstance(name := row.get("name"), str)
+        and row.get("disabled") is not True
+        and vlan_id in as_list(row.get("vlanIds"))
     ]
 
 
@@ -102,6 +103,9 @@ def put_edge_vlans(
     rows = networks(wire)
     held = {vlan_id_of(row) for row in rows}
     missing = [str(w.made.get("name")) for i, w in wanted.items() if i not in held]
+    if unknown := sorted(i for i in held if isinstance(i, int) and i not in wanted):
+        ids = ", ".join(map(str, unknown))
+        raise PutError(f"the edge has a row for VLAN {ids} the profile lacks")
     if rows and missing:
         raise PutError(f"the edge has no row for VLAN {', '.join(missing)}")
 
