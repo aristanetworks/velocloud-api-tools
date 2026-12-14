@@ -18,7 +18,9 @@ from pyvelo.frames._edge import edge_series_frame, edge_totals_frame
 from pyvelo.frames._flow_columns import link_identity_cells
 from pyvelo.frames._helpers import (
     VERB,
+    CounterSpec,
     cell_converter,
+    counter_measure,
     metric_columns,
     others_meta,
     split_direction,
@@ -54,7 +56,7 @@ if TYPE_CHECKING:
     from pyvelo.frames._edge import EdgeReadContext
     from pyvelo.frames._names import Names
     from pyvelo.frames.frame import Frame
-    from pyvelo.frames.meta import Direction, Source, Stat, Unit
+    from pyvelo.frames.meta import Source, Stat, Unit
 
 _TRAFFIC: Final = {
     "": "",
@@ -65,15 +67,15 @@ _TRAFFIC: Final = {
 }
 _ENCRYPTION: Final = {"": "", "encrypted_": "encrypted", "unencrypted_": "unencrypted"}
 _COUNTERS: Final = {
-    f"{traffic}{encryption}{unit}": " ".join(
-        w for w in (_ENCRYPTION[encryption], _TRAFFIC[traffic], unit) if w
+    f"{traffic}{encryption}{unit}": CounterSpec(
+        unit,
+        " ".join(w for w in (_ENCRYPTION[encryption], _TRAFFIC[traffic], unit) if w),
     )
     for traffic in _TRAFFIC
     for encryption in _ENCRYPTION
     if not (traffic and encryption == "unencrypted_")
     for unit in ("bytes", "packets")
-}
-_TOTALS: Final = {"total_bytes": "bytes", "total_packets": "packets"}
+} | {f"total_{unit}": CounterSpec(unit, unit) for unit in ("bytes", "packets")}
 
 
 class _Measure(NamedTuple):
@@ -127,31 +129,11 @@ _OTHERS: Final = {
 }
 
 
-def _counter(name: str, metric: str, direction: Direction | None) -> Col:
-    if direction is None:
-        phrase = _TOTALS[metric]
-        description = f"{phrase.capitalize()} in both directions."
-    else:
-        phrase = _COUNTERS[metric]
-        description = f"{phrase.capitalize()} the link {VERB[direction]}."
-    meta = ColumnMeta(
-        name=name,
-        role="measure",
-        unit="bytes" if metric.endswith("bytes") else "packets",
-        stat="sum",
-        agg="sum",
-        metric=metric,
-        facets=Facets(direction=direction),
-        description=description,
-    )
-    return Col(meta, pl.Int64)
-
-
 def link_measure(name: str) -> Col:
     """The declared measure for link column *name*; ``KeyError`` when unknown."""
     metric, direction = split_direction(name)
     if metric.endswith(("bytes", "packets")):
-        return _counter(name, metric, direction)
+        return counter_measure(name, _COUNTERS, actor="the link")
     spec = _OTHERS[metric]
     if spec.directed != (direction is not None):
         raise KeyError(name)

@@ -10,8 +10,10 @@ from pyvelo.client.enums.metrics import PathSeriesViewBy, SdwanPeerPathMetric
 from pyvelo.frames._edge import edge_cells, edge_series_frame, edge_totals_frame
 from pyvelo.frames._helpers import (
     VERB,
+    CounterSpec,
     camel_to_snake,
     cell_converter,
+    counter_measure,
     metric_columns,
     split_direction,
 )
@@ -87,6 +89,11 @@ _SCORES: Final = {
     "video": "video_score",
     "trans": "transactional_score",
 }
+_COUNTERS: Final = {
+    f"{kind}{unit}": CounterSpec(unit, f"{kind.replace('_', ' ')}{unit}")
+    for unit in ("bytes", "packets")
+    for kind in ("", "encrypted_", "unencrypted_")
+} | {f"total_{unit}": CounterSpec(unit, unit) for unit in ("bytes", "packets")}
 _MEANS: Final[dict[str, tuple[str, Unit, str]]] = {
     "bps": ("bps", "bps", "Mean rate"),
     "latency": ("latency_ms", "ms", "Mean latency"),
@@ -118,24 +125,10 @@ def path_measure(name: str, *, peer: bool = False) -> Col:
     if name.startswith("score_"):
         return _score(name, peer=peer)
     metric, direction = split_direction(name)
-    side = "" if direction is None else f" the source link {VERB[direction]}"
     if metric.endswith(("bytes", "packets")):
-        total = metric.startswith("total_")
-        if total == (direction is not None):
-            raise KeyError(name)
-        unit: Unit = "bytes" if metric.endswith("bytes") else "packets"
-        phrase = unit.capitalize() if total else metric.replace("_", " ").capitalize()
-        meta = ColumnMeta(
-            name=name,
-            role="measure",
-            unit=unit,
-            stat="sum",
-            agg="sum",
-            metric=metric,
-            facets=Facets(direction=direction),
-            description=f"{phrase}{side or ' in both directions'} on the path.",
+        return counter_measure(
+            name, _COUNTERS, actor="the source link", place=" on the path"
         )
-        return Col(meta, pl.Int64)
     if direction is None:
         raise KeyError(name)
     measure, unit, phrase = _MEANS[metric]
@@ -147,7 +140,9 @@ def path_measure(name: str, *, peer: bool = False) -> Col:
         agg="mean",
         metric=measure,
         facets=Facets(direction=direction),
-        description=f"{phrase} of traffic{side} on the path.",
+        description=(
+            f"{phrase} of traffic the source link {VERB[direction]} on the path."
+        ),
     )
     return Col(meta, pl.Float64)
 

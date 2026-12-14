@@ -10,7 +10,7 @@ from pyvelo.client.enums.metrics import NsdTunnelStatsMetric
 from pyvelo.client.schemas.metrics import NsdTunnelStatsResultItem
 from pyvelo.core import value_or
 from pyvelo.frames._edge import edge_cells
-from pyvelo.frames._helpers import VERB, metric_columns, split_direction
+from pyvelo.frames._helpers import CounterSpec, counter_measure, metric_columns
 from pyvelo.frames._metric_series import metric_series_frame
 from pyvelo.frames.columns import Col
 from pyvelo.frames.id_columns import (
@@ -23,7 +23,7 @@ from pyvelo.frames.id_columns import (
     NSD_LOGICAL_ID,
     NSD_PUBLIC_IP,
 )
-from pyvelo.frames.meta import ENTITY_KEYS, ColumnMeta, Facets, Vantage
+from pyvelo.frames.meta import ENTITY_KEYS, ColumnMeta, Vantage
 
 if TYPE_CHECKING:
     import uuid
@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from pyvelo.core import ApiInterval
     from pyvelo.frames._names import Names
     from pyvelo.frames.frame import Frame
-    from pyvelo.frames.meta import Source, Unit
+    from pyvelo.frames.meta import Source
 
 _ENTITY: Final = "nsd_tunnel"
 _GATEWAY_IDENTITY: Final[tuple[Col, ...]] = (
@@ -51,6 +51,23 @@ _EDGE_IDENTITY: Final[tuple[Col, ...]] = (
     NSD_LOGICAL_ID,
     NSD_PUBLIC_IP,
     EDGE_IP,
+)
+_COUNTERS: Final = {
+    f"{total}{unit}": CounterSpec(unit, unit)
+    for unit in ("bytes", "packets")
+    for total in ("", "total_")
+}
+_FLOW_COUNT: Final = Col(
+    ColumnMeta(
+        name="flow_count",
+        role="measure",
+        unit="count",
+        stat="sum",
+        agg="sum",
+        metric="flow_count",
+        description="Flows through the tunnel.",
+    ),
+    pl.Int64,
 )
 _GATEWAY_GRAIN: Final = (*ENTITY_KEYS[_ENTITY], GATEWAY_IP.name)
 _EDGE_GRAIN: Final = (
@@ -77,33 +94,11 @@ def nsd_metrics(
 
 def nsd_measure(name: str) -> Col:
     """The declared measure for NSD tunnel column *name*; ``KeyError`` when unknown."""
-    wire, direction = split_direction(name)
-    if wire == "flow_count" and direction is None:
-        unit: Unit = "count"
-        description = "Flows through the tunnel."
-    elif wire.removeprefix("total_") in {"bytes", "packets"}:
-        unit = "bytes" if wire.endswith("bytes") else "packets"
-        if (direction is None) != wire.startswith("total_"):
-            raise KeyError(name)
-        description = (
-            f"{unit.capitalize()} in both directions through the tunnel."
-            if direction is None
-            else f"{unit.capitalize()} the reporting end {VERB[direction]}"
-            " through the tunnel."
-        )
-    else:
-        raise KeyError(name)
-    meta = ColumnMeta(
-        name=name,
-        role="measure",
-        unit=unit,
-        stat="sum",
-        agg="sum",
-        metric=wire,
-        facets=Facets(direction=direction),
-        description=description,
+    if name == _FLOW_COUNT.name:
+        return _FLOW_COUNT
+    return counter_measure(
+        name, _COUNTERS, actor="the reporting end", place=" through the tunnel"
     )
-    return Col(meta, pl.Int64)
 
 
 def _sum(a: object, b: object) -> object:

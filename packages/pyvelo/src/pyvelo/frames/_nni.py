@@ -4,12 +4,15 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Final
 
-import polars as pl
-
 from pyvelo.client.enums.metrics import NniMetric
 from pyvelo.core import value_or
 from pyvelo.core.identity import gateway_logical_id_text
-from pyvelo.frames._helpers import VERB, cell_converter, metric_columns, split_direction
+from pyvelo.frames._helpers import (
+    CounterSpec,
+    cell_converter,
+    counter_measure,
+    metric_columns,
+)
 from pyvelo.frames._metric_series import metric_series_frame
 from pyvelo.frames.columns import Col, totals_frame
 from pyvelo.frames.id_columns import (
@@ -20,7 +23,7 @@ from pyvelo.frames.id_columns import (
     SEGMENT_NAME,
     VNI_ID,
 )
-from pyvelo.frames.meta import ENTITY_KEYS, ColumnMeta, Facets, Vantage
+from pyvelo.frames.meta import ENTITY_KEYS, Vantage
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -32,7 +35,7 @@ if TYPE_CHECKING:
     from pyvelo.core import ApiInterval
     from pyvelo.frames._names import Names
     from pyvelo.frames.frame import Frame
-    from pyvelo.frames.meta import Source, Unit
+    from pyvelo.frames.meta import Source
 
 _IDENTITY: Final[tuple[Col, ...]] = (
     ENTERPRISE_ID,
@@ -41,32 +44,18 @@ _IDENTITY: Final[tuple[Col, ...]] = (
     SEGMENT_NAME,
     SEGMENT_LOGICAL_ID,
 )
-_METRICS: Final[dict[str, tuple[str, Unit, str]]] = {
-    "bytes": ("bytes", "bytes", "Bytes"),
-    "packets": ("packets", "packets", "Packets"),
-    "errors": ("errors", "count", "Errors"),
-    "drops": ("dropped", "packets", "Dropped packets"),
+_COUNTERS: Final = {
+    "bytes": CounterSpec("bytes", "bytes"),
+    "packets": CounterSpec("packets", "packets"),
+    "errors": CounterSpec("count", "errors"),
+    "drops": CounterSpec("packets", "dropped packets", metric="dropped"),
 }
 _VANTAGE: Final = Vantage(entity="gateway", column=GATEWAY_LOGICAL_ID.name)
 
 
 def nni_measure(name: str) -> Col:
     """The declared measure for NNI column *name*; ``KeyError`` when unknown."""
-    wire, direction = split_direction(name)
-    if direction is None:
-        raise KeyError(name)
-    metric, unit, phrase = _METRICS[wire]
-    meta = ColumnMeta(
-        name=name,
-        role="measure",
-        unit=unit,
-        stat="sum",
-        agg="sum",
-        metric=metric,
-        facets=Facets(direction=direction),
-        description=f"{phrase} {VERB[direction]}.",
-    )
-    return Col(meta, pl.Int64)
+    return counter_measure(name, _COUNTERS)
 
 
 def nni_measures(metrics: Sequence[NniMetric] | None) -> list[Col]:

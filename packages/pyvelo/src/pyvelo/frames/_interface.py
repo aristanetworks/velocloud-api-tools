@@ -9,7 +9,14 @@ import polars as pl
 from pyvelo.client.enums.metrics import NetworkInterfaceMetric
 from pyvelo.core import value_or
 from pyvelo.frames._edge import edge_cells, edge_series_frame, edge_totals_frame
-from pyvelo.frames._helpers import VERB, cell_converter, metric_columns, split_direction
+from pyvelo.frames._helpers import (
+    VERB,
+    CounterSpec,
+    cell_converter,
+    counter_measure,
+    metric_columns,
+    split_direction,
+)
 from pyvelo.frames._inventory import attr, plain
 from pyvelo.frames.columns import Col
 from pyvelo.frames.id_columns import (
@@ -31,7 +38,6 @@ if TYPE_CHECKING:
     from pyvelo.frames._edge import EdgeReadContext
     from pyvelo.frames._names import Names
     from pyvelo.frames.frame import Frame
-    from pyvelo.frames.meta import Unit
 
 INTERFACE_TYPE: Final = attr(
     "interface_type", pl.Utf8, "The interface's type, such as ROUTED."
@@ -43,11 +49,15 @@ _IDENTITY: Final[tuple[Col, ...]] = (
     EDGE_LOGICAL_ID,
     INTERFACE_NAME,
 )
-_UNITS: Final[dict[str, tuple[Unit, str]]] = {
-    "bytes": ("bytes", "Bytes"),
-    "packets": ("packets", "Packets"),
-    "dropped": ("packets", "Dropped packets"),
-    "errors": ("count", "Errors"),
+_COUNTERS: Final = {
+    f"{total}{wire}": spec
+    for wire, spec in {
+        "bytes": CounterSpec("bytes", "bytes"),
+        "packets": CounterSpec("packets", "packets"),
+        "dropped": CounterSpec("packets", "dropped packets"),
+        "errors": CounterSpec("count", "errors"),
+    }.items()
+    for total in ("", "total_")
 }
 
 
@@ -79,22 +89,7 @@ def interface_measure(name: str) -> Col:
             ),
         )
         return Col(meta, pl.Int64)
-    total = metric.startswith("total_")
-    unit, phrase = _UNITS[metric.removeprefix("total_")]
-    if total == (direction is not None):
-        raise KeyError(name)
-    side = "in both directions" if direction is None else VERB[direction]
-    meta = ColumnMeta(
-        name=name,
-        role="measure",
-        unit=unit,
-        stat="sum",
-        agg="sum",
-        metric=metric,
-        facets=Facets(direction=direction),
-        description=f"{phrase} {side}.",
-    )
-    return Col(meta, pl.Int64)
+    return counter_measure(name, _COUNTERS)
 
 
 def interface_measures(metrics: Sequence[NetworkInterfaceMetric] | None) -> list[Col]:

@@ -2,19 +2,20 @@ from __future__ import annotations
 
 import math
 from functools import lru_cache
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, NamedTuple
 
 import polars as pl
 
 from pyvelo.core import value_or
+from pyvelo.frames.columns import Col
+from pyvelo.frames.meta import ColumnMeta, Facets
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
     from enum import StrEnum
 
     from pyvelo.core.base import VcoModel
-    from pyvelo.frames.columns import Col
-    from pyvelo.frames.meta import Direction
+    from pyvelo.frames.meta import Direction, Unit
 
 
 VERB: Final = {"rx": "received", "tx": "sent"}
@@ -26,6 +27,40 @@ def split_direction(name: str) -> tuple[str, Direction | None]:
     if name.endswith("_tx"):
         return name[:-3], "tx"
     return name, None
+
+
+class CounterSpec(NamedTuple):
+    """A counted quantity: its unit, its phrase, and its metric when not its name."""
+
+    unit: Unit
+    phrase: str
+    metric: str | None = None
+
+
+def counter_measure(
+    name: str, counters: Mapping[str, CounterSpec], *, actor: str = "", place: str = ""
+) -> Col:
+    """Summed column *name*: ``total_x``, or ``x_rx``/``x_tx``; else ``KeyError``."""
+    wire, direction = split_direction(name)
+    if wire.startswith("total_") != (direction is None):
+        raise KeyError(name)
+    counter = counters[wire]
+    side = (
+        "in both directions"
+        if direction is None
+        else " ".join(w for w in (actor, VERB[direction]) if w)
+    )
+    meta = ColumnMeta(
+        name=name,
+        role="measure",
+        unit=counter.unit,
+        stat="sum",
+        agg="sum",
+        metric=counter.metric or wire,
+        facets=Facets(direction=direction),
+        description=f"{counter.phrase[:1].upper()}{counter.phrase[1:]} {side}{place}.",
+    )
+    return Col(meta, pl.Int64)
 
 
 @lru_cache(maxsize=128)
