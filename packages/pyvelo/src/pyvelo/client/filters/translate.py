@@ -39,7 +39,6 @@ from pydantic import MISSING
 
 from pyvelo.client.filters.report import FilterReport, report_or_none
 from pyvelo.client.filters.spec import (
-    BoolType,
     Client,
     DateType,
     EnumOf,
@@ -47,11 +46,11 @@ from pyvelo.client.filters.spec import (
     FilterError,
     FilterSpec,
     IdOf,
-    NumberType,
     Param,
     Server,
     SortDir,
     TextType,
+    accepted_values,
     listed,
     walk_item_path,
 )
@@ -59,13 +58,12 @@ from pyvelo.core.base import (
     IdentityLookup,
     VcoModel,
     aware_time,
-    is_int,
-    is_number,
     wire_name,
 )
 from pyvelo.core.filters import (
     EQUALITY_OPS,
     LIST_OPS,
+    NEGATIONS,
     NULL_OPS,
     PATTERN_OPS,
     All,
@@ -77,6 +75,7 @@ from pyvelo.core.filters import (
     Sort,
     SortKey,
     iter_conditions,
+    scalars,
 )
 from pyvelo.core.identity import ResolutionError
 
@@ -149,29 +148,6 @@ class Split[W](NamedTuple):
         return paged
 
 
-def _is_date(value: object) -> bool:
-    return aware_time(value) is not None
-
-
-def _expected(field_: Field) -> tuple[str, Callable[[object], bool]]:
-    type_ = field_.type
-    if isinstance(type_, TextType):
-        return "a string", lambda v: isinstance(v, str)
-    if isinstance(type_, NumberType):
-        return ("an integer", is_int) if type_.integer else ("a number", is_number)
-    if isinstance(type_, BoolType):
-        return "true or false", lambda v: isinstance(v, bool)
-    if isinstance(type_, DateType):
-        return (
-            "an ISO 8601 time with an offset, such as '2026-12-01T00:00:00Z'",
-            _is_date,
-        )
-    if isinstance(type_, EnumOf):
-        values = type_.values
-        return f"one of {listed(values)}", lambda v: isinstance(v, str) and v in values
-    return "an integer pyvelo ID", is_int
-
-
 def _check(condition: Condition, spec: FilterSpec[Any]) -> None:
     field_ = spec.field(condition.field)
     field_.check_op(condition.op)
@@ -179,7 +155,7 @@ def _check(condition: Condition, spec: FilterSpec[Any]) -> None:
         return
     value = condition.value
     values = value if isinstance(value, list) else [value]
-    expected, accepts = _expected(field_)
+    expected, accepts = accepted_values(field_.type)
     enum = (
         field_.type if isinstance(field_.type, EnumOf) and field_.type.by_name else None
     )
@@ -251,10 +227,7 @@ def _resolve(
 def _values(
     condition: Condition, spec: FilterSpec[Any], ids: IdentityLookup | None
 ) -> list[Scalar]:
-    value = condition.value
-    values: list[Scalar] = (
-        list(value) if isinstance(value, list) else [] if value is None else [value]
-    )
+    values = scalars(condition)
     field_ = spec.field(condition.field)
     if isinstance(field_.type, IdOf):
         return [_resolve(v, field_, field_.type, spec, ids) for v in values]
@@ -650,11 +623,6 @@ _TESTS: Final[dict[Op, Callable[[Any, Any], bool]]] = {
 }
 
 
-_NEGATION_OPS: Final[frozenset[Op]] = frozenset(
-    {"!=", "not_in", "not_contains", "not_starts_with", "not_ends_with"}
-)
-
-
 def _casefolded(expected: Scalar | list[Scalar]) -> Scalar | list[Scalar]:
     if isinstance(expected, list):
         return [item.casefold() if isinstance(item, str) else item for item in expected]
@@ -696,7 +664,7 @@ def _test(
         if field_.negation_keeps_null is None
         else field_.negation_keeps_null
     )
-    null_passes = keeps_null and op in _NEGATION_OPS
+    null_passes = keeps_null and op in NEGATIONS
     missing_is_null = field_.missing_is_null
     expected: _Expected = None
     if as_id:

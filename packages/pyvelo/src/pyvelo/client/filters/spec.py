@@ -50,6 +50,7 @@ from typing import (
     Any,
     Final,
     Literal,
+    NamedTuple,
     Protocol,
     Union,  # pyright: ignore[reportDeprecated]  # origin of typing.Optional
     get_args,
@@ -59,7 +60,7 @@ from typing import (
 
 from pydantic import BaseModel
 
-from pyvelo.core.base import JsonObject, VcoModel
+from pyvelo.core.base import JsonObject, VcoModel, aware_time, is_int, is_number
 from pyvelo.core.filters import (
     EQUALITY_OPS,
     LIST_OPS,
@@ -478,6 +479,42 @@ class Field:
 def listed(items: Iterable[object]) -> str:
     """The items' reprs, comma-separated, for refusal messages."""
     return ", ".join(repr(item) for item in items)
+
+
+def _is_date(value: object) -> bool:
+    return aware_time(value) is not None
+
+
+class AcceptedValues(NamedTuple):
+    """A value type's description for a refusal, and its check."""
+
+    description: str
+    accepts: Callable[[object], bool]
+
+
+def accepted_values(type_: ValueType) -> AcceptedValues:
+    """How a value of *type_* is described, and its check."""
+    if isinstance(type_, TextType):
+        return AcceptedValues("a string", lambda v: isinstance(v, str))
+    if isinstance(type_, NumberType):
+        return (
+            AcceptedValues("an integer", is_int)
+            if type_.integer
+            else AcceptedValues("a number", is_number)
+        )
+    if isinstance(type_, BoolType):
+        return AcceptedValues("true or false", lambda v: isinstance(v, bool))
+    if isinstance(type_, DateType):
+        return AcceptedValues(
+            "an ISO 8601 time with an offset, such as '2026-12-01T00:00:00Z'",
+            _is_date,
+        )
+    if isinstance(type_, EnumOf):
+        values = type_.values
+        return AcceptedValues(
+            f"one of {listed(values)}", lambda v: isinstance(v, str) and v in values
+        )
+    return AcceptedValues("an integer pyvelo ID", is_int)
 
 
 def walk_item_path(
