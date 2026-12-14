@@ -1,3 +1,4 @@
+import copy
 from ipaddress import IPv4Network
 from typing import Any, Final
 
@@ -57,6 +58,13 @@ def settings(wire: ProfileWire) -> dict[str, Any]:
 def rule_lists(wire: ProfileWire) -> dict[str, Any]:
     data = firewall(wire)["data"]
     return {k: data.get(k) for k in RULE_LISTS}
+
+
+def rule_group(wire: ProfileWire) -> str:
+    rows = firewall(wire)["data"]["segments"][0]["outbound"]
+    return next(r for r in rows if r["match"].get("dAddressGroup"))["match"][
+        "dAddressGroup"
+    ]
 
 
 def new_rule(destination: Destination | None = None) -> FirewallRule:
@@ -188,3 +196,28 @@ def test_creation_settings_on_a_cloned_profile_match_the_ui() -> None:
     )
     assert rule_lists(written) == rule_lists(wire)
     assert readable(FIREWALL.get(written, names)) == readable(FIREWALL.get(wire, names))
+
+
+def test_a_group_used_by_a_kept_rules_source_keeps_its_ref_row() -> None:
+    stage = "20-spoke1-css-automation"
+    wire = spoke(stage)
+    kept = rule(wire, "AllowAny")
+    group = rule_group(wire)
+    kept["match"]["sAddressGroup"] = group
+    written = put(wire, (ALLOW_ANY,), stage)
+    assert firewall(written)["refs"][GROUP_REF]["logicalId"] == group
+
+
+def test_a_group_used_only_in_a_segment_the_put_does_not_name_keeps_its_ref_row() -> (
+    None
+):
+    stage = "20-spoke1-css-automation"
+    wire = spoke(stage)
+    group = rule_group(wire)
+    data = firewall(wire)["data"]
+    other = copy.deepcopy(data["segments"][0])
+    other["segment"] = {"segmentLogicalId": "other", "name": "Other", "type": "REGULAR"}
+    data["segments"].append(other)
+    written = put(wire, (ALLOW_ANY,), stage)
+    assert group in str(firewall(written)["data"]["segments"][1])
+    assert firewall(written)["refs"][GROUP_REF]["logicalId"] == group

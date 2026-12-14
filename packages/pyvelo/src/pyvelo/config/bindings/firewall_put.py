@@ -1,11 +1,11 @@
 """Writes of a profile's outbound firewall rules and a new profile's settings."""
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Mapping
 from typing import Final
 
-from pyvelo.config.bindings.desired import Desired, PutError
+from pyvelo.config.bindings.desired import Desired
 from pyvelo.config.bindings.firewall_get import read_rule
-from pyvelo.config.bindings.helpers import as_list, as_object, rows_at
+from pyvelo.config.bindings.helpers import as_object, rows_at
 from pyvelo.config.bindings.put_helpers import (
     put_keyed,
     rebuilt,
@@ -42,18 +42,6 @@ def _stamp(rule: FirewallRule, ctx: Desired) -> dict[str, Json]:
     return row
 
 
-def _groups(data: dict[str, Json], ctx: Desired) -> Iterator[str]:
-    for entry in as_list(data.get("segments")):
-        for row in rows_at(entry, "outbound"):
-            group = as_object(row.get("match")).get("dAddressGroup")
-            if group is None:
-                continue
-            name = ctx.names.address_groups.get(str(group))
-            if name is None:
-                raise PutError(f"no address group has logicalId {group!r}")
-            yield name
-
-
 def put_firewall(
     wire: ProfileWire, value: Mapping[str, tuple[FirewallRule, ...]], ctx: Desired
 ) -> ProfileWire:
@@ -74,7 +62,7 @@ def put_firewall(
                     ordered=True,
                 )
             )
-        group_refs(module, _groups(data, ctx), ctx)
+        group_refs(module, ctx)
 
     return with_module(wire, "firewall", change)
 
