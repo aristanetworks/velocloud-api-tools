@@ -3,14 +3,8 @@ from dataclasses import dataclass
 from typing import Final
 
 from put_context import Wire
-from put_frame_rows import Rows, without
-from put_frames_firewall import (
-    RULE_KEYS,
-    object_rows,
-    rule_rows,
-    without_prefixes,
-    without_rules,
-)
+from put_frame_rows import Rows, segment_rows, without, without_in_segments
+from put_frames_firewall import RULE_KEYS, object_rows, without_prefixes
 from put_frames_lan import (
     EDGE_INTERFACE_KEYS,
     EDGE_POOL,
@@ -23,19 +17,9 @@ from put_frames_lan import (
     without_routed,
     without_vlans,
 )
-from put_frames_policy import (
-    DEFAULT_RULE_KEYS,
-    POLICY_RULE_KEYS,
-    policy_rows,
-    without_policy_rows,
-)
-from put_frames_routing import BGP_KEYS, bgp_rows, without_bgp
-from put_frames_vpn import (
-    CLOUD_SECURITY_KEYS,
-    VPN_KEYS,
-    segment_blocks,
-    without_segment_blocks,
-)
+from put_frames_policy import DEFAULT_RULE_KEYS, POLICY_RULE_KEYS
+from put_frames_routing import BGP_KEYS, bgp_rows
+from put_frames_vpn import CLOUD_SECURITY_KEYS, VPN_KEYS, segment_blocks
 from pyvelo.config.bindings.cloud_security_get import PROVIDER_REF
 from pyvelo.config.bindings.rules_put import GROUP_REF
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
@@ -85,36 +69,45 @@ FRAMES: Final[dict[tuple[str, str], Frame]] = {
     ("Profile", "vlans"): Frame("deviceSettings", vlan_rows, VLAN_KEYS, without_vlans),
     ("Profile", "models"): Frame("deviceSettings", port_rows, PORT_KEYS, without_ports),
     ("Profile", "vpn"): Frame(
-        "deviceSettings", segment_blocks("vpn"), VPN_KEYS, without_segment_blocks("vpn")
+        "deviceSettings", segment_blocks("vpn"), VPN_KEYS, without_in_segments("vpn")
     ),
     ("Profile", "cloud_security"): Frame(
         "deviceSettings",
         segment_blocks("css"),
         CLOUD_SECURITY_KEYS,
-        without_segment_blocks("css"),
+        without_in_segments("css"),
         frozenset({PROVIDER_REF}),
     ),
     ("Profile", "firewall"): Frame(
-        "firewall", rule_rows, RULE_KEYS, without_rules, frozenset({GROUP_REF})
+        "firewall",
+        segment_rows("outbound"),
+        RULE_KEYS,
+        without_in_segments("outbound"),
+        frozenset({GROUP_REF}),
     ),
     ("Profile", "business_policy"): Frame(
         "QOS",
-        policy_rows("rules"),
+        segment_rows("rules"),
         POLICY_RULE_KEYS,
-        without_policy_rows("rules"),
+        without_in_segments("rules"),
         frozenset({GROUP_REF}),
     ),
     ("Profile", "default_rules"): Frame(
         "QOS",
-        policy_rows("defaults"),
+        segment_rows("defaults"),
         DEFAULT_RULE_KEYS,
-        without_policy_rows("defaults"),
+        without_in_segments("defaults"),
     ),
     ("Edge", "vlans"): Frame("deviceSettings", vlan_rows, EDGE_POOL, without_vlans),
     ("Edge", "interfaces"): Frame(
         "deviceSettings", routed_rows, EDGE_INTERFACE_KEYS, without_routed
     ),
-    ("Edge", "bgp"): Frame("deviceSettings", bgp_rows, BGP_KEYS, without_bgp),
+    ("Edge", "bgp"): Frame(
+        "deviceSettings",
+        bgp_rows,
+        BGP_KEYS,
+        without_in_segments("bgp", "routeMapsVersion"),
+    ),
     ("AddressGroup", "prefixes"): Frame(
         "object", object_rows, frozenset(), without_prefixes
     ),

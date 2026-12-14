@@ -3,7 +3,7 @@ from typing import Final
 
 from put_frame_rows import Rows
 from pyvelo.config.bindings.helpers import as_list, segment_name
-from pyvelo.core.json import Json, copy_json, is_dict
+from pyvelo.core.json import Json, is_dict
 
 VPN_KEYS: Final = frozenset(
     {
@@ -26,14 +26,3 @@ def segment_blocks(key: str) -> Callable[[dict[str, Json]], Rows]:
         }
 
     return rows
-
-
-def without_segment_blocks(key: str) -> Callable[[dict[str, Json]], Json]:
-    def rest(data: dict[str, Json]) -> Json:
-        kept = copy_json(data)
-        for entry in as_list(kept.get("segments")):
-            if is_dict(entry):
-                entry.pop(key, None)
-        return kept
-
-    return rest
