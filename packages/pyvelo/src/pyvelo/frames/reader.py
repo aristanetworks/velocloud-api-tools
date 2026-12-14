@@ -39,7 +39,6 @@ from pyvelo.client.schemas.enterprise import GetEnterpriseEdges
 from pyvelo.client.schemas.event import GetEnterpriseEvents
 from pyvelo.client.schemas.link_quality import GetLinkQualityEvents
 from pyvelo.client.schemas.metrics import (
-    EdgeLinkMetricsItem,
     GetEdgeLinkMetrics,
     GetEdgeLinkSeries,
     GetEdgeNetworkInterfaceMetrics,
@@ -97,10 +96,8 @@ from pyvelo.frames._health import (
     get_edge_health_series as _health_series,
 )
 from pyvelo.frames._helpers import (
-    camel_to_snake,
     get_field,
     items_to_frame,
-    metric_columns,
 )
 from pyvelo.frames._inventory import (
     EDGE_FIELDS,
@@ -109,6 +106,11 @@ from pyvelo.frames._inventory import (
     edges_frame,
     links_frame,
     snapshot_time,
+)
+from pyvelo.frames._link import (
+    LinkContext,
+    edge_link_series_frame,
+    edge_link_totals_frame,
 )
 from pyvelo.frames._link import get_aggregate_link_metrics as _aggregate_link_metrics
 from pyvelo.frames._link_insights import (
@@ -168,13 +170,6 @@ if typing.TYPE_CHECKING:
     from pyvelo.resolvers.application import ApplicationResolver
     from pyvelo.resolvers.base import ResolverRegistry
     from pyvelo.resolvers.segment import SegmentResolver
-
-
-_LINK_DEFAULT = [
-    metric
-    for metric in LinkMetric
-    if camel_to_snake(metric.value) in EdgeLinkMetricsItem.model_fields
-]
 
 
 def _insights_interval(interval: ApiInterval) -> LinkInsightsInterval:
@@ -488,8 +483,17 @@ class FrameReader:
             links=links or MISSING,
         )
         result = await self._client.get_edge_link_metrics(request)
-        return items_to_frame(
-            result, ["link_id", "name", *metric_columns(metrics or _LINK_DEFAULT)]
+        ctx = self._link_context(
+            "get_edge_link_metrics",
+            edge_id,
+            interval,
+            metrics=metrics,
+            limit=limit,
+            sort=sort,
+            links=links,
+        )
+        return edge_link_totals_frame(
+            result, metrics, ctx=ctx, names=await self._names(ids=bool(result))
         )
 
     async def get_edge_link_series(  # noqa: PLR0913 (existing: split it when it next changes)
@@ -502,10 +506,7 @@ class FrameReader:
         sort: LinkMetric | None = None,
         links: list[int] | None = None,
     ) -> Frame:
-        """An edge's traffic series over *interval*, one row per WAN link and sample.
-
-        ``link_name`` is the VCO's own value.
-        """
+        """An edge's link series over *interval*, one row per WAN link and sample."""
         request = GetEdgeLinkSeries(
             edge_id=edge_id,
             interval=interval,
@@ -516,27 +517,31 @@ class FrameReader:
             links=links or MISSING,
         )
         result = await self._client.get_edge_link_series(request)
-        items: list[dict[str, Any]] = []
-        for item in result:
-            link = item.link if item.link is not MISSING else None
-            if link is not None:
-                display = (
-                    link.display_name if link.display_name is not MISSING else None
-                )
-                isp = link.isp if link.isp is not MISSING else None
-                name = display or isp or str(item.link_id)
-            else:
-                name = str(item.link_id)
-            entry: dict[str, Any] = {
-                "name": name,
-                "series": (
-                    list(item.series)
-                    if item.series is not MISSING and item.series
-                    else []
-                ),
-            }
-            items.append(entry)
-        return denormalize_timeseries(items, "link_name")
+        ctx = self._link_context(
+            "get_edge_link_series",
+            edge_id,
+            interval,
+            metrics=metrics,
+            limit=limit,
+            sort=sort,
+            links=links,
+        )
+        return edge_link_series_frame(
+            result, metrics, ctx=ctx, names=await self._names(ids=bool(result))
+        )
+
+    def _link_context(
+        self, method: str, edge_id: int, interval: ApiInterval, **params: object
+    ) -> LinkContext:
+        return LinkContext(
+            enterprise_id=self._enterprise_id,
+            edge_id=edge_id,
+            interval=interval,
+            source=Source(
+                method=method,
+                params=source_params(edge_id=edge_id, interval=interval, **params),
+            ),
+        )
 
     # -----------------------------------------------------------------------
     # Group 4: Aggregate Link (keep as-is)

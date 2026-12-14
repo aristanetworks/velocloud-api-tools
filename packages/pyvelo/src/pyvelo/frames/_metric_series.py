@@ -33,7 +33,8 @@ def _text_cell(value: object) -> str | None:
     return None if value is None else str(value)
 
 
-def _converter(col: Col) -> Callable[[object], object]:
+def cell_converter(col: Col) -> Callable[[object], object]:
+    """The cell conversion for *col*'s dtype."""
     if col.dtype == pl.Int64:
         return number_cell
     if col.dtype == pl.Float64:
@@ -48,7 +49,7 @@ def metric_series_rows(
     measures: Sequence[Col],
 ) -> tuple[list[dict[str, object]], list[Grid]]:
     """A row per entry and sample time, a cell per measure, and each series' grid."""
-    convert = {m.name: _converter(m) for m in measures}
+    convert = {m.name: cell_converter(m) for m in measures}
     rows: list[dict[str, object]] = []
     grids: list[Grid] = []
     for cells, series in entries:

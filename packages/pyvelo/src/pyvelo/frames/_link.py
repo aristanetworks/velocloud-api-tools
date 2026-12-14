@@ -2,20 +2,34 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final, NamedTuple
 
 import polars as pl
 from pydantic import MISSING
 
+from pyvelo.client.enums.metrics import LinkMetric
 from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.client.schemas.metrics import (
     AggregateEdgeLinkMetricsItem,
     GetAggregateEdgeLinkMetrics,
 )
-from pyvelo.frames._helpers import get_field, metric_columns
-from pyvelo.frames.columns import UTC_TIMESTAMP, Col
+from pyvelo.core import value_or
+from pyvelo.frames._flow_columns import link_identity_cells
+from pyvelo.frames._helpers import (
+    get_field,
+    metric_columns,
+    others_meta,
+    split_synthetic_other,
+)
+from pyvelo.frames._inventory import plain
+from pyvelo.frames._link_insights import LINK_IDENTITY_COLUMNS
+from pyvelo.frames._metric_series import cell_converter, metric_series_rows
+from pyvelo.frames._time import series_span, utc_now
+from pyvelo.frames.columns import TS, UTC_TIMESTAMP, Col, declared_frame
 from pyvelo.frames.frame import Frame
-from pyvelo.frames.meta import ColumnMeta, Facets
+from pyvelo.frames.id_columns import ENTITY_KEYS
+from pyvelo.frames.meta import INTERVAL_AS_REQUESTED, ColumnMeta, Facets, Vantage
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -23,8 +37,10 @@ if TYPE_CHECKING:
 
     from pyvelo.client.enums.metrics import AggregateEdgeLinkMetric
     from pyvelo.client.protocol import VcoClientProtocol
+    from pyvelo.client.schemas.metrics import EdgeLinkMetricsItem, EdgeLinkSeriesItem
     from pyvelo.core import ApiInterval
-    from pyvelo.frames.meta import Direction, Stat, Unit
+    from pyvelo.frames._names import Names
+    from pyvelo.frames.meta import Direction, Source, Stat, Unit
 
 _TRAFFIC: Final = {
     "": "",
@@ -195,6 +211,106 @@ LINK_AVAILABILITY_COLUMNS: Final[tuple[Col, ...]] = (
         "When the link entered its current state, which can precede the interval",
     ),
 )
+
+
+@dataclass(frozen=True)
+class LinkContext:
+    """The request an edge link frame answers."""
+
+    enterprise_id: int | None
+    edge_id: int
+    interval: ApiInterval
+    source: Source
+
+
+def _identity(
+    item: EdgeLinkMetricsItem | EdgeLinkSeriesItem, ctx: LinkContext, names: Names
+) -> dict[str, object]:
+    link_id = value_or(item.link_id, None)
+    link = None if link_id is None else names.link_by_id(link_id)
+    where = value_or(item.link, None)
+    return (
+        {c.name: None for c in LINK_IDENTITY_COLUMNS}
+        | link_identity_cells(link, names.edge_by_id(ctx.edge_id))
+        | {
+            "enterprise_id": ctx.enterprise_id,
+            "edge_id": ctx.edge_id,
+            "link_id": link_id,
+            "interface": value_or(where.interface, None) if where else None,
+            "link_ip_address": value_or(where.ip_address, None) if where else None,
+            "isp": value_or(where.isp, None) if where else None,
+        }
+    )
+
+
+def _availability_cells(item: EdgeLinkMetricsItem) -> dict[str, object]:
+    return {c.name: plain(getattr(item, c.name)) for c in LINK_AVAILABILITY_COLUMNS}
+
+
+def edge_link_totals_frame(
+    items: Sequence[EdgeLinkMetricsItem],
+    metrics: Sequence[LinkMetric] | None,
+    *,
+    ctx: LinkContext,
+    names: Names,
+) -> Frame:
+    """One row per link; the VCO's "other" entry goes to ``meta.others``."""
+    measures = link_measures(metrics, LinkMetric)
+    kept, other = split_synthetic_other(items, [m.name for m in measures])
+    convert = {m.name: cell_converter(m) for m in measures}
+    rows = [
+        _identity(item, ctx, names)
+        | {name: f(getattr(item, name, None)) for name, f in convert.items()}
+        | _availability_cells(item)
+        for item in kept
+    ]
+    return declared_frame(
+        rows,
+        [*LINK_IDENTITY_COLUMNS, *measures, *LINK_AVAILABILITY_COLUMNS],
+        kind="totals",
+        entity="link",
+        grain=list(ENTITY_KEYS["link"]),
+        enterprise_id=ctx.enterprise_id,
+        source=ctx.source,
+        vantage=Vantage(entity="edge", id=ctx.edge_id),
+        interval_start=ctx.interval.start,
+        interval_end=value_or(ctx.interval.end, None) or utc_now(),
+        warnings=[INTERVAL_AS_REQUESTED, *names.warnings],
+        others=others_meta(other),
+    )
+
+
+def edge_link_series_frame(
+    items: Sequence[EdgeLinkSeriesItem],
+    metrics: Sequence[LinkMetric] | None,
+    *,
+    ctx: LinkContext,
+    names: Names,
+) -> Frame:
+    """One row per link and sample time; the VCO's "other" entry is left out."""
+    measures = link_measures(metrics, LinkMetric)
+    entries = [
+        (_identity(item, ctx, names), value_or(item.series, []))
+        for item in items
+        if value_or(item.name, None) != "other"
+    ]
+    rows, grids = metric_series_rows(entries, measures)
+    span = series_span(
+        grids, ctx.interval.start, value_or(ctx.interval.end, None) or utc_now()
+    )
+    span["warnings"] = [*span["warnings"], *names.warnings]
+    return declared_frame(
+        rows,
+        [*LINK_IDENTITY_COLUMNS, TS, *measures],
+        kind="series",
+        entity="link",
+        grain=[*ENTITY_KEYS["link"], "ts"],
+        enterprise_id=ctx.enterprise_id,
+        source=ctx.source,
+        vantage=Vantage(entity="edge", id=ctx.edge_id),
+        **span,
+    )
+
 
 _IDENTITY_FIELDS = [
     "enterprise_id",
