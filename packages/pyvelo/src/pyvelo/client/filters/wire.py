@@ -27,7 +27,7 @@ methods, which the VCO ANDs:
 """
 
 from collections.abc import Callable, Iterator, Mapping
-from dataclasses import KW_ONLY, dataclass
+from dataclasses import KW_ONLY, dataclass, replace
 from typing import Annotated, Final, Literal, Self
 
 from pyvelo.client.enums.edge import SortDirection
@@ -291,6 +291,9 @@ EDGES_WIRE: Final = TreeWire(
     },
     like_wildcards=True,
 )
+
+
+EDGE_LIST_WIRE: Final = replace(EDGES_WIRE, and_root=True)
 
 
 EVENTS_WIRE: Final = TreeWire(

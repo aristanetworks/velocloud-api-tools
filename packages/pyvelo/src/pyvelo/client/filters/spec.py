@@ -33,6 +33,7 @@ Declarations that shape what is sent beyond the caller's filter and sort:
 | ``server_values`` | ``Field`` | the only values the VCO filters; others tested here |
 | ``server_ops`` | ``Field`` | the only operators the VCO filters; others tested here |
 | ``vco_only`` | ``Field`` | a server field pyvelo cannot test; the rest refused |
+| ``root_only`` | ``Field`` | a server field the VCO reads at the top level only |
 | ``widen`` | ``FilterSpec`` | ``Widen``s lifting a narrowing the VCO makes itself |
 | ``default_sort`` | ``FilterSpec`` | sent and reported when the caller gives no sort |
 | ``ranks`` | ``FilterSpec`` | metrics the VCO ranks by, descending, as ``sort`` |
@@ -297,6 +298,9 @@ class Field:
     vco_only: bool = dataclass_field(default=False, kw_only=True)
     """Filtered and sorted by the VCO alone: pyvelo cannot read it on the items, so a
     condition or sort key the VCO cannot take is refused."""
+    root_only: bool = dataclass_field(default=False, kw_only=True)
+    """The VCO reads this field only at the top level of its filter, so a condition
+    sent inside a group is refused."""
 
     def __post_init__(self) -> None:
         """Refuse operators the type does not allow and a bad sort, value or op set."""
@@ -315,6 +319,15 @@ class Field:
         self._check_ops()
         self._check_server_ops()
         self._check_vco_only()
+        self._check_root_only()
+
+    def _check_root_only(self) -> None:
+        if self.root_only and not isinstance(self.where, Server):
+            raise FilterError(
+                f"field {self.name!r} is root_only but is filtered by "
+                f"{type(self.where).__name__.lower()}: only a condition sent to the "
+                f"VCO has a top level to keep it at. Declare it with server(...)"
+            )
 
     def _check_vco_only(self) -> None:
         if not self.vco_only:

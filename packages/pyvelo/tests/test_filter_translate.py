@@ -45,6 +45,7 @@ from pyvelo.client.paged import Paged
 from pyvelo.client.schemas.edge_filter_spec import EdgeSortItem
 from pyvelo.client.schemas.enterprise import (
     EDGE_LINK_FILTERS,
+    GetEnterpriseEdgeList,
     GetEnterpriseEdges,
     GetEnterpriseEdgesItem,
 )
@@ -1178,3 +1179,63 @@ def test_escaped_quick_search_is_capped_as_sent() -> None:
     assert split(None, spec, None, quick_search="abc").quick_search == "abc"
     with pytest.raises(FilterError, match="as sent"):
         _ = split(None, spec, None, quick_search="abc__")
+
+
+class _RootOnlyItem(BaseModel):
+    profile: str = ""
+    name: str = ""
+    note: str = ""
+
+
+_ROOT_ONLY_SPEC = FilterSpec(
+    (
+        Field("profile", Text, server("profile"), root_only=True, item="profile"),
+        Field("name", Text, server("name"), item="name"),
+        Field("note", Text, client("note")),
+    ),
+    EDGES_WIRE,
+    item_type=_RootOnlyItem,
+)
+
+
+def test_root_only_field_at_the_root_is_sent() -> None:
+    plan = split((F.profile == "p") & (F.name == "e"), _ROOT_ONLY_SPEC, None)
+    assert plan.server is not None
+
+
+def test_root_only_field_alone_is_sent() -> None:
+    assert split(F.profile == "p", _ROOT_ONLY_SPEC, None).server is not None
+
+
+def test_root_only_field_in_a_nested_group_is_refused() -> None:
+    with pytest.raises(FilterError, match=r"profile.*top level") as error:
+        _ = split((F.profile == "p") | (F.name == "e"), _ROOT_ONLY_SPEC, None)
+    assert "refuses the call" in str(error.value)
+
+
+def test_root_only_field_in_a_group_under_the_root_is_refused() -> None:
+    nested = (F.name == "e") & ((F.profile == "p") | (F.name == "f"))
+    with pytest.raises(FilterError, match=r"profile.*top level"):
+        _ = split(nested, _ROOT_ONLY_SPEC, None)
+
+
+def test_root_only_field_in_a_nested_all_is_flattened_to_the_root() -> None:
+    nested = (F.name == "e") & ((F.profile == "p") & (F.name == "f"))
+    plan = split(nested, _ROOT_ONLY_SPEC, None)
+    assert plan.report.sent == (F.name == "e", F.profile == "p", F.name == "f")
+    assert plan.request(GetEnterpriseEdgeList()).model_dump(by_alias=True)[
+        "filters"
+    ] == {
+        "and": [
+            {"field": "name", "operator": "is", "value": "e"},
+            {"field": "profile", "operator": "is", "value": "p"},
+            {"field": "name", "operator": "is", "value": "f"},
+        ]
+    }
+
+
+def test_root_only_field_in_a_group_left_to_pyvelo_is_not_refused() -> None:
+    group = (F.profile == "p") | (F.note == "n")
+    plan = split(group, _ROOT_ONLY_SPEC, None)
+    assert plan.server is None
+    assert plan.client is not None

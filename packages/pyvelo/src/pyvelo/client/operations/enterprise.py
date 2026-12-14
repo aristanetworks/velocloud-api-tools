@@ -231,15 +231,32 @@ class EnterpriseMixin(Protocol):
     def get_enterprise_edge_list(
         self: VcoClientBaseProtocol,
         request: GetEnterpriseEdgeList,
+        *,
+        filters: Filter | None = None,
+        sort: Sort | None = None,
+        quick_search: str | None = None,
     ) -> Paged[GetEnterpriseEdgeListItem]:
         """List Edge appliances using the UI-oriented edge-list endpoint.
 
         This endpoint supports a broader ``with_`` enum than
         ``enterprise/getEnterpriseEdges`` and returns pruned edge objects intended
-        for inventory-style lists.
+        for inventory-style lists. The VCO applies what it can of *filters* and
+        *sort*, ``id`` breaking ties; pyvelo applies the rest and records the split as
+        the read's ``filter_report``, with *quick_search*, which is matched literally.
         """
-        return self.paged(
-            "enterprise/getEnterpriseEdgeList", request, GetEnterpriseEdgeListItem
+        plan = split(
+            filters,
+            GetEnterpriseEdgeList.filterable,
+            None,
+            sort=sort,
+            quick_search=quick_search,
+        )
+        return plan.apply(
+            self.paged(
+                "enterprise/getEnterpriseEdgeList",
+                plan.request(request),
+                GetEnterpriseEdgeListItem,
+            )
         )
 
     @domain_tag(CONFIG)
