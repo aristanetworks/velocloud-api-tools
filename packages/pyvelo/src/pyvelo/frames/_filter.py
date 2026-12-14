@@ -132,8 +132,14 @@ def _compare(column: pl.Expr, dtype: pl.DataType, op: Op, value: Scalar) -> pl.E
     # every number and equal to itself.
     if isinstance(value, float) and math.isnan(value):
         return pl.when(column.is_null()).then(None).otherwise(pl.lit(value=False))
-    result = _COMPARE[op](column, _literal(dtype, value))
+    result = _COMPARE[op](_exact(column, dtype), _literal(dtype, value))
     return result & column.is_not_nan() if dtype.is_float() else result
+
+
+def _exact(column: pl.Expr, dtype: pl.DataType) -> pl.Expr:
+    if isinstance(dtype, pl.Datetime) and dtype.time_unit == "ms":
+        return column.dt.cast_time_unit("us")
+    return column
 
 
 def _literal(dtype: pl.DataType, value: Scalar) -> pl.Expr:

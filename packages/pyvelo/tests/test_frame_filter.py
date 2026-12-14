@@ -1,6 +1,6 @@
 import math
 from datetime import UTC, datetime, timedelta, timezone
-from typing import Any, Final, cast
+from typing import Any, Final, Literal, cast
 
 import polars as pl
 import pytest
@@ -130,6 +130,22 @@ def test_equality_is_exact_and_text_matches_ignore_case(
 )
 def test_nan_equals_and_orders_against_nothing(filter_: Filter, ids: list[int]) -> None:
     assert _ids(filter_) == ids
+
+
+@pytest.mark.parametrize(
+    ("filter_", "kept"),
+    [
+        (F.t < "2026-01-01T00:00:00.0005Z", 1),
+        (F.t == "2026-01-01T00:00:00.0005Z", 0),
+        (F.t >= "2026-01-01T00:00:00.0005Z", 0),
+    ],
+)
+@pytest.mark.parametrize("unit", ["ms", "us", "ns"])
+def test_a_time_column_compares_at_the_value_precision(
+    filter_: Filter, kept: int, unit: Literal["ms", "us", "ns"]
+) -> None:
+    df = pl.DataFrame({"t": [T0]}, schema={"t": pl.Datetime(unit, "UTC")})
+    assert len(Frame.from_polars(df).filter(filter_)) == kept
 
 
 def test_the_result_keeps_the_frame_meta() -> None:
