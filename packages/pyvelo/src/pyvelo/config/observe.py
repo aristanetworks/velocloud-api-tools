@@ -30,6 +30,7 @@ from pyvelo.config.snapshot import (
     Snapshot,
     edge_from_stack,
     modules_by_name,
+    names_by_logical_id,
     object_rows,
     profile_wire,
     vco_id,
@@ -140,4 +141,6 @@ async def observe(
         },
         services=tuple(object_rows(services)),
         applications={a.id_: a.display_name for a in catalogue.applications},
+        edge_names=names_by_logical_id(listed_edges),
+        address_group_names=names_by_logical_id(groups),
     )

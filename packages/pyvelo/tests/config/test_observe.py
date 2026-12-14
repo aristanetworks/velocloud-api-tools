@@ -8,6 +8,7 @@ from lab_vco import ENTERPRISE, LabVco
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.observe import ObserveError, observe
 from pyvelo.config.ownership import Kind
+from pyvelo.config.read import read_snapshot
 from pyvelo.config.snapshot import Snapshot
 
 STAGE: Final = "17-spoke-edges"
@@ -42,6 +43,18 @@ async def test_observe_reads_only_the_named_edges_stacks() -> None:
     assert found.edges == {"ut1-spoke-1": expected.edges["ut1-spoke-1"]}
     assert vco.count(STACK) == 1
     assert vco.count("configuration/getConfiguration") == 0
+
+
+async def test_a_subset_reads_as_the_whole_stage_reads_it() -> None:
+    vco = LabVco(STAGE)
+    names: Mapping[Kind, frozenset[str]] = {
+        "Profile": frozenset({"ut1-spoke"}),
+        "Edge": frozenset({"ut1-spoke-1"}),
+    }
+    found = await observe(vco.client(), enterprise=ENTERPRISE, names=names, ids={})
+    whole = read_snapshot(snapshot(STAGE))
+    keys = {ResourceKey("Profile", "ut1-spoke"), ResourceKey("Edge", "ut1-spoke-1")}
+    assert read_snapshot(found) == {key: whole[key] for key in keys}
 
 
 async def test_observe_finds_a_recorded_id_under_its_new_name() -> None:

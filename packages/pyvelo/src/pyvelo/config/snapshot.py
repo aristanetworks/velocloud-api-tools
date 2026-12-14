@@ -48,13 +48,17 @@ class EdgeWire:
 
 @dataclass(frozen=True)
 class Snapshot:
-    """Profiles and edges by name, address groups by name, services, applications."""
+    """Profiles, edges and address groups by name, services, applications, names."""
 
     profiles: Mapping[str, ProfileWire]
     edges: Mapping[str, EdgeWire]
     address_groups: Mapping[str, dict[str, Json]]
     services: tuple[dict[str, Json], ...]
     applications: Mapping[int, str]
+    edge_names: Mapping[str, str]
+    """Every listed edge's name by logical ID, read or not."""
+    address_group_names: Mapping[str, str]
+    """Every listed address group's name by logical ID, read or not."""
 
 
 def _object(value: Json) -> dict[str, Json]:
@@ -138,6 +142,11 @@ def edge_from_stack(
     return edge_wire(record, modules_by_name(_rows(own.get("modules", []))), found)
 
 
+def names_by_logical_id(rows: Iterable[Mapping[str, Json]]) -> dict[str, str]:
+    """Each row's name, by its logical ID."""
+    return {str(row["logicalId"]): vco_name(row) for row in rows}
+
+
 def object_rows(rows: Iterable[Json]) -> list[dict[str, Json]]:
     """Object rows, each keeping what the read uses."""
     return [_kept(_object(row), OBJECT_ROW) for row in rows]
@@ -173,4 +182,6 @@ def snapshot_from_json(
         address_groups={vco_name(row): row for row in groups},
         services=tuple(object_rows(_rows(stage["services"]))),
         applications=dict(applications),
+        edge_names=names_by_logical_id(edge.record for edge in edges.values()),
+        address_group_names=names_by_logical_id(groups),
     )

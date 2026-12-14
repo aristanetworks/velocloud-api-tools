@@ -10,12 +10,18 @@ from pyvelo.client.enums.enterprise import (
 )
 from pyvelo.client.exceptions import VcoError
 from pyvelo.client.schemas.configuration import DeleteConfiguration
-from pyvelo.client.schemas.edge import CreateEdge, DeleteEdge, GetEdge
+from pyvelo.client.schemas.edge import (
+    CreateEdge,
+    DeleteEdge,
+    GetEdge,
+    GetEdgeConfigurationStack,
+)
 from pyvelo.client.schemas.enterprise import (
     DeleteEnterpriseNetworkSegment,
     DeleteEnterpriseService,
     DeleteObjectGroup,
     EnterpriseServiceFields,
+    GetEnterpriseEdgeList,
     GetEnterpriseNetworkSegments,
     GetEnterpriseService,
     GetEnterpriseServices,
@@ -33,9 +39,10 @@ from pyvelo.client.schemas.profiles import (
     GetEnterpriseConfigurations,
 )
 from pyvelo.core.enums import ModelNumber
-from pyvelo.testing import MockVcoClient, ObjectStore, RpcError
+from pyvelo.testing import MockVcoClient, ObjectStore, RpcError, make_module_json
 
 DNS: Final = "dns"
+EDGE_LOGICAL_ID: Final = "00000000-0000-4000-8000-000000000007"
 SERVERS: Final = {"isPrivate": False, "ipv4Servers": ["10.0.0.1", "10.0.0.2"]}
 SEGMENT_DATA: Final = {
     "delegateToEnterprise": True,
@@ -495,3 +502,38 @@ async def test_object_writes_count_with_module_writes_for_fail_writes_and_lose_a
         _ = await dns(client)
     (held,) = [o for o in client.store.objects.values() if o["type"] == DNS]
     assert held["name"] == "Corp"
+
+
+async def test_a_listing_of_profiles_answers_each_row_as_stored() -> None:
+    client = MockVcoClient()
+    profile = {"id": 100, "name": "P1", "configurationType": "SEGMENT_BASED"}
+    client.store.add_configuration({**profile, "unmodelled": [1]})
+    rows = await client.get_enterprise_configuration_rows(GetEnterpriseConfigurations())
+    assert rows == [{**profile, "unmodelled": [1]}]
+
+
+async def test_the_edge_list_answers_each_edge_as_its_json() -> None:
+    client = MockVcoClient()
+    client.store.add_edge(7, logical_id=EDGE_LOGICAL_ID, name="e1", model_number="x1")
+    rows = await client.get_enterprise_edge_list_rows(GetEnterpriseEdgeList())
+    assert rows == [
+        {"id": 7, "logicalId": EDGE_LOGICAL_ID, "name": "e1", "modelNumber": "x1"}
+    ]
+
+
+async def test_a_stack_answers_each_configuration_with_its_module_rows() -> None:
+    client = MockVcoClient()
+    module = make_module_json(
+        "deviceSettings", {"unmodelled": 1}, module_id=5, configuration_id=200
+    )
+    own = {"id": 200, "name": "Edge Specific Profile"}
+    client.store.add_configuration({**own, "modules": [module]})
+    client.store.add_configuration({"id": 100, "name": "P1"})
+    client.store.add_stack(200, 100, edge_id=7)
+    rows = await client.get_edge_configuration_stack_rows(
+        GetEdgeConfigurationStack(edge_id=7)
+    )
+    assert rows == [
+        {**own, "modules": [module]},
+        {"id": 100, "name": "P1", "modules": []},
+    ]
