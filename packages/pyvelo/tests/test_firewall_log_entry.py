@@ -1,5 +1,5 @@
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -11,7 +11,10 @@ from pyvelo.client.enums.firewall_log import (
     SecurityEngine,
     UrlReputationBand,
 )
+from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.client.schemas.firewall_log import FirewallLogEntry
+
+from .test_search_transport import built_row_reply_page
 
 _HIT_ROWS: list[dict[str, Any]] = json.loads(
     (Path(__file__).parent / "fixtures/firewall_search/hit_reply_page.json").read_text(
@@ -19,19 +22,7 @@ _HIT_ROWS: list[dict[str, Any]] = json.loads(
     )
 )["data"]
 
-built_row_reply_row: dict[str, Any] = {
-    "_source": {
-        "timestamp": "2026-01-01T00:00:03Z",
-        "actionTaken": "DENY",
-        "severity": "MINOR",
-        "sessionId": 1001,
-        "edgeName": "edge-a",
-        "engineType": [3],
-        "urlCatFiltering": {"urlCategories": [11], "urlCatFilterAction": "DENY"},
-        "urlRepFiltering": {"urlRepAction": "MONITOR", "urlReputation": "LOW"},
-        "malIpFiltering": {"ipCategories": [7], "malIpAction": "ALLOW"},
-    }
-}
+built_row_reply_row: dict[str, Any] = built_row_reply_page["data"][0]
 
 
 def _hit_with(**source: Any) -> dict[str, Any]:
@@ -200,3 +191,62 @@ def test_an_entry_dumps_its_labels_as_strings() -> None:
 
     assert dumped["severity"] == "MAJOR"
     assert dumped["engineTypes"] == ["URL_REPUTATION", "URL_CATEGORY"]
+
+
+def test_a_timestamp_falls_back_to_the_at_timestamp_field() -> None:
+    row = {"_source": {"@timestamp": "2026-01-01T00:00:09Z"}}
+
+    entry = FirewallLogEntry.of(row, "row")
+
+    assert entry.timestamp == datetime(2026, 1, 1, 0, 0, 9, tzinfo=UTC)
+
+
+def test_a_row_without_a_timestamp_is_refused() -> None:
+    with pytest.raises(VcoOperationError, match="no timestamp"):
+        _ = FirewallLogEntry.of({"_source": {"edgeName": "edge-a"}}, "row")
+
+
+def test_a_row_without_a_source_is_refused() -> None:
+    with pytest.raises(VcoOperationError, match="no _source"):
+        _ = FirewallLogEntry.of({"edgeName": "edge-a"}, "row")
+
+
+def test_an_offset_timestamp_is_converted_to_utc() -> None:
+    row = {"_source": {"timestamp": "2026-01-01T02:00:00+02:00"}}
+
+    entry = FirewallLogEntry.of(row, "row")
+
+    assert entry.timestamp == datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
+    assert entry.timestamp.utcoffset() == timedelta(0)
+
+
+def test_engines_read_as_labels_or_codes() -> None:
+    labels = {
+        "_source": {
+            "timestamp": "2026-01-01T00:00:00Z",
+            "engineType": ["IDPS", "URL_CATEGORY"],
+        }
+    }
+    codes = {"_source": {"timestamp": "2026-01-01T00:00:00Z", "engineType": [2, 3]}}
+
+    assert (
+        FirewallLogEntry.of(labels, "row").engine_types
+        == FirewallLogEntry.of(codes, "row").engine_types
+        == (SecurityEngine.IDPS, SecurityEngine.URL_CATEGORY)
+    )
+
+
+def test_empty_text_fields_are_none() -> None:
+    entry = FirewallLogEntry.of(_HIT_ROWS[0], "hit")
+
+    assert entry.verdict is None
+    assert entry.signature is None
+    assert entry.close_reason is None
+    assert entry.edge_name == "edge-a"
+
+
+def test_a_hit_row_reads_its_malicious_ip_section() -> None:
+    entry = FirewallLogEntry.of(_HIT_ROWS[1], "hit")
+
+    assert entry.malicious_ip_action == FilteringAction.DENY
+    assert entry.ip_categories == (21, 22)

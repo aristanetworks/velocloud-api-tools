@@ -10,6 +10,7 @@ from pyvelo.client.enums.firewall_log import (
     SecurityEngine,
     UrlReputationBand,
 )
+from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.core import VcoModel
 
 __all__ = ["FirewallLogEntry"]
@@ -46,9 +47,15 @@ _BAND_UPPER_BOUNDS = (
 )
 
 
-def _label[E: (FirewallAction, FilteringAction, FirewallSeverity, UrlReputationBand)](
-    enum: type[E], by_code: dict[int, E], value: object
-) -> E | None:
+def _label[
+    E: (
+        FirewallAction,
+        FilteringAction,
+        FirewallSeverity,
+        SecurityEngine,
+        UrlReputationBand,
+    )
+](enum: type[E], by_code: dict[int, E], value: object) -> E | None:
     if isinstance(value, bool):
         return None
     if isinstance(value, int):
@@ -73,11 +80,11 @@ def _band(score: object) -> UrlReputationBand | None:
 def _engines(codes: object) -> tuple[SecurityEngine, ...]:
     if not isinstance(codes, list):
         return ()
-    return tuple(
-        engine
+    labelled = (
+        _label(SecurityEngine, _ENGINE_BY_CODE, code)
         for code in codes  # pyright: ignore[reportUnknownVariableType] (JSON list)
-        if isinstance(code, int) and (engine := _ENGINE_BY_CODE.get(code))
     )
+    return tuple(engine for engine in labelled if engine is not None)
 
 
 def _ints(values: object) -> tuple[int, ...]:
@@ -90,9 +97,12 @@ def _ints(values: object) -> tuple[int, ...]:
     )
 
 
-def _timestamp(value: object) -> datetime:
+def _timestamp(source: dict[str, Any]) -> datetime:
+    value = source.get("timestamp") or source.get("@timestamp")
+    if value is None:
+        raise VcoOperationError("search/edgeFirewall", "the row has no timestamp")
     parsed = datetime.fromisoformat(str(value))
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC) if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
 def _section(source: dict[str, Any], key: str) -> dict[str, Any]:
@@ -154,7 +164,11 @@ class FirewallLogEntry(VcoModel):
     @classmethod
     def of(cls, row: dict[str, Any], form: Literal["hit", "row"]) -> Self:
         """Build an entry from one reply row, hit or row form."""
-        source: dict[str, Any] = row.get("_source", row)
+        if "_source" not in row:
+            raise VcoOperationError("search/edgeFirewall", "the row has no _source")
+        source: dict[str, Any] = {
+            key: None if value == "" else value for key, value in row["_source"].items()
+        }
         url_cat = _section(source, "urlCatFiltering")
         url_rep = _section(source, "urlRepFiltering")
         mal_ip = _section(source, "malIpFiltering")
@@ -169,7 +183,7 @@ class FirewallLogEntry(VcoModel):
             {
                 **source,
                 "searchId": search_id,
-                "timestamp": _timestamp(source["timestamp"]),
+                "timestamp": _timestamp(source),
                 "actionTaken": _label(FirewallAction, {}, source.get("actionTaken")),
                 "severity": _label(
                     FirewallSeverity, _SEVERITY_BY_CODE, source.get("severity")

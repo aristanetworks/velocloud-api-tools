@@ -122,7 +122,14 @@
         "timestamp": "2026-01-01T00:00:01.000Z",
         "ruleVersion": 0,
         "bytesSent": 2000,
-        "sourcePort": 50002
+        "sourcePort": 50002,
+        "malIpFiltering": {
+          "ipCategories": [
+            21,
+            22
+          ],
+          "malIpAction": 2
+        }
       },
       "sort": [
         1767225601000,

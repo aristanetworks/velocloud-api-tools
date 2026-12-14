@@ -22,7 +22,27 @@ _HIT_REPLY_PAGE: dict[str, Any] = json.loads(
 )
 built_row_reply_page: dict[str, Any] = {
     "count": 1,
-    "data": [{"_source": {"edgeName": "edge-a", "actionTaken": "ALLOW"}}],
+    "data": [
+        {
+            "_source": {
+                "timestamp": "2026-01-01T00:00:03Z",
+                "actionTaken": "DENY",
+                "severity": "MINOR",
+                "sessionId": 1001,
+                "edgeName": "edge-a",
+                "engineType": [3],
+                "urlCatFiltering": {
+                    "urlCategories": [11],
+                    "urlCatFilterAction": "DENY",
+                },
+                "urlRepFiltering": {
+                    "urlRepAction": "MONITOR",
+                    "urlReputation": "LOW",
+                },
+                "malIpFiltering": {"ipCategories": [7], "malIpAction": "ALLOW"},
+            }
+        }
+    ],
     "metaData": {"limit": 50, "more": False, "maxLimit": 2000},
 }
 
