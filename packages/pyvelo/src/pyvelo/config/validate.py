@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from pyvelo.config.flatten import FieldPath, render_path, unwrap
 from pyvelo.config.load import Documents
 from pyvelo.config.model import Edge, Profile, Resource, ResourceKey
-from pyvelo.config.model.common import GLOBAL_SEGMENT
+from pyvelo.config.model.common import GLOBAL_SEGMENT, names_of
 from pyvelo.config.model.profile import PerEdge, Routed
 from pyvelo.config.ownership import KeysOf, Ordered, Ref
 from pyvelo.config.problems import DocumentError, Problem
@@ -100,7 +100,7 @@ def _ref_problems(
         marker, at = marked.marker, render_path(marked.path)
         if isinstance(marker, Ref) and isinstance(marked.value, str):
             if documents.get(ResourceKey(marker.kind, marked.value)) is None:
-                names = ", ".join(_names(documents, marker.kind)) or "(none)"
+                names = names_of(_names(documents, marker.kind))
                 yield Problem(
                     file,
                     at,
@@ -141,7 +141,7 @@ def _keys_problems(
                 file,
                 render_path(marked.path),
                 f"{key} is not one of {ref.kind.lower()} {name}'s"
-                f" {marker.path[-1]}; name one of: {', '.join(allowed) or '(none)'}",
+                f" {marker.path[-1]}; name one of: {names_of(allowed)}",
             )
 
 

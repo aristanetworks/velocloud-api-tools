@@ -2,7 +2,7 @@
 
 import re
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from ipaddress import IPv4Network
@@ -179,6 +179,6 @@ def refuse(problems: Sequence[FieldProblem]) -> None:
         )
 
 
-def names_of(mapping: Mapping[str, object]) -> str:
-    """The keys of *mapping*, for a message."""
-    return ", ".join(mapping) or "(none)"
+def names_of(names: Iterable[str]) -> str:
+    """*names* as a comma-separated list, or (none) if there are none."""
+    return ", ".join(names) or "(none)"

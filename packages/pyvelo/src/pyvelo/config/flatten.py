@@ -25,7 +25,7 @@ from pyvelo.config.ownership import (
     Set,
     Shape,
 )
-from pyvelo.core.json import Json, is_dict, is_list
+from pyvelo.core.json import ABSENT, Json, Value, is_dict, is_list
 
 type FieldPath = tuple[str, ...]
 
@@ -57,6 +57,13 @@ def render_path(path: FieldPath) -> str:
         else:
             parts.append(f"[{json.dumps(segment, ensure_ascii=False)}]")
     return "".join(parts)
+
+
+def render_value(value: Value) -> str:
+    """*value* as compact JSON, or absent."""
+    if value is ABSENT:
+        return "absent"
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
 def parse_path(text: str) -> FieldPath:

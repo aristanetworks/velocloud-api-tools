@@ -1,6 +1,5 @@
 """The change list for a set of documents, and its text."""
 
-import json
 from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass
 
@@ -11,10 +10,10 @@ from pyvelo.config.compare import (
     ResourceComparison,
     compare_resource,
 )
-from pyvelo.config.flatten import Flat, flatten, render_path
+from pyvelo.config.flatten import Flat, flatten, render_path, render_value
 from pyvelo.config.load import Documents
 from pyvelo.config.model import ResourceKey
-from pyvelo.core.json import ABSENT, Value
+from pyvelo.core.json import ABSENT
 
 _KIND_ORDER = ("AddressGroup", "Profile", "Edge")
 
@@ -65,13 +64,6 @@ def holds_refusals(plan: Plan) -> bool:
         or any(c.outcome is FieldOutcome.CONFLICT for c in comparison.changes)
         for comparison in plan.resources
     )
-
-
-def render_value(value: Value) -> str:
-    """*value* as compact JSON, or absent."""
-    if value is ABSENT:
-        return "absent"
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
 def _line(change: FieldChange) -> str:

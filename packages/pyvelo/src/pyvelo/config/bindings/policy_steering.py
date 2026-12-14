@@ -6,7 +6,8 @@ from decimal import Decimal
 from typing import Final
 
 from pyvelo.config.bindings.base import Read, Unrepresentable
-from pyvelo.config.bindings.helpers import as_object, built, expect, shown, unknown_key
+from pyvelo.config.bindings.helpers import as_object, built, expect, unknown_key
+from pyvelo.config.flatten import render_value
 from pyvelo.config.model.policy import (
     ServiceClass,
     Steering,
@@ -56,7 +57,8 @@ def _number[N: (int, Decimal)](
 ) -> Read[N]:
     if not isinstance(value, str) or not SPELLINGS[key].fullmatch(value):
         return Unrepresentable(
-            f"{label} sla: {key} is {shown(value)}, not written as {EXAMPLES[key]}"
+            f"{label} sla: {key} is {render_value(value)},"
+            f" not written as {EXAMPLES[key]}"
         )
     return kind(value)
 
@@ -80,18 +82,19 @@ def _target(
     first, *rest = copies.values()
     if any(copy != first for copy in rest):
         return Unrepresentable(
-            f"{label}: the route actions steer differently: {shown(copies)}"
+            f"{label}: the route actions steer differently:"
+            f" {render_value(dict[str, Json](copies))}"
         )
     link_policy, group, interface, wanlink = first
     mode = LINK_POLICIES.get(link_policy) if isinstance(link_policy, str) else None
     if mode is None or not isinstance(group, str) or group not in SERVICE_GROUPS:
         return Unrepresentable(
-            f"{label}: steering is {shown(link_policy)} to {shown(group)}"
+            f"{label}: steering is {render_value(link_policy)} to {render_value(group)}"
         )
     if interface != wanlink or not isinstance(interface, str):
         return Unrepresentable(
-            f"{label}: steering interface {shown(interface)}"
-            f" is not wanlink {shown(wanlink)}"
+            f"{label}: steering interface {render_value(interface)}"
+            f" is not wanlink {render_value(wanlink)}"
         )
     port = None if interface == "auto" else interface
     return _Target(mode, SERVICE_GROUPS[group], port)

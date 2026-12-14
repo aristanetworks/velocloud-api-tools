@@ -15,7 +15,6 @@ from pyvelo.config.bindings.helpers import (
     expect,
     per_segment,
     segments_where,
-    shown,
     unknown_key,
 )
 from pyvelo.config.bindings.policy_action import Place, action_keys, read_action
@@ -28,6 +27,7 @@ from pyvelo.config.bindings.rules import (
     read_rules,
     rule_destination,
 )
+from pyvelo.config.flatten import render_value
 from pyvelo.config.model.policy import (
     DEFAULT_RULES,
     DEFAULT_SCOPES,
@@ -82,7 +82,7 @@ def _family(
     stated = match.get("ipVersion")
     version = IP_VERSIONS.get(stated) if isinstance(stated, str) else None
     if version is None:
-        return Unrepresentable(f"{label} match: ipVersion is {shown(stated)}")
+        return Unrepresentable(f"{label} match: ipVersion is {render_value(stated)}")
     if version == "both":
         return (
             expect(f"{label} match", match, {"dipV6": "any", "sipV6": "any"}) or version
@@ -104,7 +104,9 @@ def _what(
     app_id, class_id = match.get("appid"), match.get("classid")
     if not _is_id(app_id) or not _is_id(class_id):
         key, value = ("appid", app_id) if not _is_id(app_id) else ("classid", class_id)
-        return Unrepresentable(f"{label} match: {key} is {shown(value)}, not an ID")
+        return Unrepresentable(
+            f"{label} match: {key} is {render_value(value)}, not an ID"
+        )
     application = names.applications.get(app_id)
     if app_id != -1 and application is None:
         return Unrepresentable(f"{label}: no application has ID {app_id}")
@@ -112,7 +114,7 @@ def _what(
     category = names.categories.get(class_id)
     if class_id not in (-1, own) and category is None:
         return Unrepresentable(
-            f"{label}: no application category has ID {shown(class_id)}"
+            f"{label}: no application category has ID {render_value(class_id)}"
         )
     unstated = class_id in (-1, own)
     return application, None if unstated else category
@@ -222,7 +224,7 @@ def _defaults(
     }
     if len(rows) != len(DEFAULT_RULES) or set(by_name) != set(DEFAULT_RULES):
         listed = [as_object(row).get("name") for row in rows]
-        return Unrepresentable(f"default rules: the segment has {shown(listed)}")
+        return Unrepresentable(f"default rules: the segment has {render_value(listed)}")
     found: dict[DefaultRuleName, DefaultRuleAction] = {}
     for name in DEFAULT_RULES:
         action = _default(name, by_name[name], names, place)

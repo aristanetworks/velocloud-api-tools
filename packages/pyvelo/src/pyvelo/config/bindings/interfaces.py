@@ -9,6 +9,7 @@ from pyvelo.config.bindings.helpers import (
     built,
     expect,
     module_data,
+    rows_at,
     segment_ids,
     typed,
 )
@@ -110,13 +111,6 @@ class _Routed(TypedDict):
 class _Context:
     vlans: dict[int, tuple[str, ...]]
     segments: dict[int, str]
-
-
-def _rows(block: dict[str, Json], *path: str) -> list[dict[str, Json]]:
-    found: Json = block
-    for key in path:
-        found = found.get(key) if is_dict(found) else None
-    return [row for row in found if is_dict(row)] if is_list(found) else []
 
 
 def _vlan_list(label: str, ids: Json, at: _Context) -> Read[tuple[str, ...]]:
@@ -232,8 +226,8 @@ def _unmodelled(family: str, row: dict[str, Json]) -> bool:
 def _family(family: str, block: dict[str, Json], at: _Context) -> Read[ModelSettings]:
     lan = lan_ports(family)
     rows: list[tuple[dict[str, Json], _Reader]] = [
-        *((row, _switched) for row in _rows(block, "lan", "interfaces")),
-        *((row, _routed) for row in _rows(block, "routedInterfaces")),
+        *((row, _switched) for row in rows_at(block, "lan", "interfaces")),
+        *((row, _routed) for row in rows_at(block, "routedInterfaces")),
     ]
     found: dict[str, Interface] = {}
     for row, read in rows:

@@ -11,11 +11,11 @@ from pyvelo.config import bindings
 from pyvelo.config.bindings.base import Names, Read, Unrepresentable
 from pyvelo.config.bindings.helpers import refusal
 from pyvelo.config.bindings.resources import address_group_prefixes, profile_name
-from pyvelo.config.flatten import FieldPath, Flat, flatten, render_path
+from pyvelo.config.flatten import FieldPath, Flat, flatten, render_path, render_value
 from pyvelo.config.model import AddressGroup, Edge, Profile, Resource, ResourceKey
 from pyvelo.config.model.edge import EdgeSegment
 from pyvelo.config.model.profile import Segment
-from pyvelo.config.plan import render_value, resource_order
+from pyvelo.config.plan import resource_order
 from pyvelo.config.snapshot import EdgeWire, ProfileWire, Snapshot
 from pyvelo.core.json import Json
 

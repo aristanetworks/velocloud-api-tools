@@ -22,6 +22,7 @@ from pyvelo.config.model.common import (
     Name,
     RuleName,
     UserModel,
+    names_of,
     refuse,
     repeated_names,
 )
@@ -271,7 +272,7 @@ def policy_problems(
                     (*path, "backhaul_hubs"),
                     (
                         f"{', '.join(unknown)} is not a VPN hub of the segment;"
-                        f" name one of: {', '.join(hubs) or '(none)'}"
+                        f" name one of: {names_of(hubs)}"
                     ),
                 )
             )
@@ -285,7 +286,7 @@ def steering_port_problems(
     defaults: Mapping[DefaultRuleName, DefaultRuleAction] | None,
 ) -> list[FieldProblem]:
     """A problem for each rule that steers to a port the profile does not have."""
-    known = ", ".join(sorted(ports)) or "(none)"
+    known = names_of(sorted(ports))
     return [
         (
             (*path, "steering", "port"),

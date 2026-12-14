@@ -1,6 +1,5 @@
 """Reads of an edge's BGP in each segment: neighbors and route filters."""
 
-import json
 import re
 from ipaddress import IPv4Address, IPv4Network
 from typing import Final, Literal, TypedDict
@@ -21,6 +20,7 @@ from pyvelo.config.bindings.helpers import (
     typed,
     unknown_key,
 )
+from pyvelo.config.flatten import render_value
 from pyvelo.config.model.edge import Bgp, FilterRule, Neighbor
 from pyvelo.config.snapshot import EdgeWire
 from pyvelo.core.json import Json, is_dict
@@ -85,11 +85,11 @@ def _rule(label: str, raw: Json) -> Read[FilterRule]:
     kind = ACTIONS.get(str(action.get("type")))
     if kind is None:
         return Unrepresentable(
-            f"{label}: action.type is {json.dumps(action.get('type'))}"
+            f"{label}: action.type is {render_value(action.get('type'))}"
         )
     values = action.get("values")
     if values != (NO_VALUE if kind == "permit" else []):
-        return Unrepresentable(f"{label}: action.values is {json.dumps(values)}")
+        return Unrepresentable(f"{label}: action.values is {render_value(values)}")
     try:
         prefix = IPv4Network(str(match.get("value")))
     except ValueError:
@@ -206,11 +206,11 @@ def _local_as(block: dict[str, Json]) -> Read[int]:
     asn, lower = block.get("ASN"), block.get("asn")
     if asn is not None and lower is not None and str(lower) != str(asn):
         return Unrepresentable(
-            f"ASN is {json.dumps(asn)} but asn is {json.dumps(lower)}"
+            f"ASN is {render_value(asn)} but asn is {render_value(lower)}"
         )
     key, value = ("asn", lower) if asn is None and lower is not None else ("ASN", asn)
     if isinstance(value, bool) or not DIGITS.fullmatch(str(value)):
-        return Unrepresentable(f"{key} is {json.dumps(value)}, not a number")
+        return Unrepresentable(f"{key} is {render_value(value)}, not a number")
     return int(str(value))
 
 
@@ -265,7 +265,7 @@ def _bgps(wire: EdgeWire, names: Names) -> Read[dict[str, Read[Bgp | None]]]:
         if block.get("enabled") is True:
             return Unrepresentable(
                 "BGP: enabled is true but override is"
-                f" {json.dumps(block.get('override'))};"
+                f" {render_value(block.get('override'))};"
                 " the edge does not own this BGP"
             )
         return None

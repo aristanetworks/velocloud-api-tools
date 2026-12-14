@@ -669,7 +669,7 @@ def test_a_missing_default_rule_holds_the_default_rules() -> None:
     ) == {
         SEGMENT: Unrepresentable(
             'default rules: the segment has ["Default-Internet-UDP",'
-            ' "Default-Internet-Other", "Default-Any-UDP"]'
+            '"Default-Internet-Other","Default-Any-UDP"]'
         )
     }
 
@@ -681,9 +681,9 @@ def test_route_actions_steering_differently_are_unrepresentable() -> None:
 
     assert stepped("00-baseline", change) == Unrepresentable(
         "business policy rule 'critical-app': the route actions steer differently:"
-        ' {"edge2CloudRouteAction": ["preferred", "ALL", "auto", "auto"],'
-        ' "edge2DataCenterRouteAction": ["auto", "ALL", "auto", "auto"],'
-        ' "edge2EdgeRouteAction": ["auto", "ALL", "auto", "auto"]}'
+        ' {"edge2CloudRouteAction":["preferred","ALL","auto","auto"],'
+        '"edge2DataCenterRouteAction":["auto","ALL","auto","auto"],'
+        '"edge2EdgeRouteAction":["auto","ALL","auto","auto"]}'
     )
 
 
@@ -767,8 +767,8 @@ def test_route_actions_with_different_dscp_tags_are_unrepresentable() -> None:
 
     assert stepped("00-baseline", change) == Unrepresentable(
         "business policy rule 'critical-app': the route actions' DSCP tags differ:"
-        ' {"edge2CloudRouteAction": "CS0", "edge2DataCenterRouteAction": "CS0",'
-        ' "edge2EdgeRouteAction": null}'
+        ' {"edge2CloudRouteAction":"CS0","edge2DataCenterRouteAction":"CS0",'
+        '"edge2EdgeRouteAction":null}'
     )
 
 
@@ -820,8 +820,8 @@ def test_one_route_action_with_an_object_dscp_tag_is_unrepresentable() -> None:
 
     assert stepped("00-baseline", change) == Unrepresentable(
         "business policy rule 'critical-app': the route actions' DSCP tags differ:"
-        ' {"edge2CloudRouteAction": "CS0", "edge2DataCenterRouteAction": "CS0",'
-        ' "edge2EdgeRouteAction": {}}'
+        ' {"edge2CloudRouteAction":"CS0","edge2DataCenterRouteAction":"CS0",'
+        '"edge2EdgeRouteAction":{}}'
     )
 
 

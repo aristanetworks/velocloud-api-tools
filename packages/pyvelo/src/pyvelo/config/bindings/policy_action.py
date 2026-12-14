@@ -6,16 +6,17 @@ from typing import Final, TypedDict
 
 from pyvelo.config.bindings.base import Names, Read, Unrepresentable
 from pyvelo.config.bindings.helpers import (
+    as_list,
     as_object,
     expect,
     read_each,
     segment_refs,
-    shown,
     typed,
     unknown_key,
 )
 from pyvelo.config.bindings.policy_steering import STEERING_KEYS, read_steering
 from pyvelo.config.bindings.vpn import HUB_REF
+from pyvelo.config.flatten import render_value
 from pyvelo.config.model.policy import (
     EdgeRoute,
     InternetRoute,
@@ -27,7 +28,7 @@ from pyvelo.config.model.policy import (
     Steering,
 )
 from pyvelo.config.snapshot import ProfileWire
-from pyvelo.core.json import Json, is_dict, is_list
+from pyvelo.core.json import Json, is_dict
 
 SCOPES: Final[dict[str, Scope]] = {
     "edge2Any": "any",
@@ -142,7 +143,7 @@ def _qos(label: str, qos: dict[str, Json]) -> Read[tuple[ServiceClass, Priority]
     stated, priority = qos.get("type"), rx.get("priority")
     service_class = SERVICE_CLASSES.get(stated) if isinstance(stated, str) else None
     if service_class is None:
-        return Unrepresentable(f"{label}: service class is {shown(stated)}")
+        return Unrepresentable(f"{label}: service class is {render_value(stated)}")
     level = PRIORITIES.get(priority) if isinstance(priority, str) else None
     if level is None or tx.get("priority") != priority:
         return Unrepresentable(
@@ -189,7 +190,7 @@ def _hubs(
         return problem
     services = segment_refs(place.wire, HUB_REF, place.segment)
     return read_each(
-        entries if is_list(entries) else [],
+        as_list(entries),
         lambda entry: _hub(label, entry, names, services),
     )
 
@@ -211,7 +212,7 @@ def _route[R: str](  # noqa: PLR0913, PLR0917 (a route action with its table)
     stated = route.get("routePolicy")
     policy = policies.get(stated) if isinstance(stated, str) else None
     if policy is None:
-        return Unrepresentable(f"{at}: routePolicy is {shown(stated)}")
+        return Unrepresentable(f"{at}: routePolicy is {render_value(stated)}")
     cfg = as_object(route.get("routeCfg"))
     hubs = (
         _hubs(f"{at} routeCfg", cfg, names, place)
@@ -228,11 +229,11 @@ def _dscp(label: str, action: dict[str, Json], internet: str) -> Unrepresentable
     first, *rest = tags.values()
     if any(tag != first for tag in rest):
         return Unrepresentable(
-            f"{label}: the route actions' DSCP tags differ: {shown(tags)}"
+            f"{label}: the route actions' DSCP tags differ: {render_value(tags)}"
         )
     tag = first
     if tag not in ((None,) if internet == "direct" else (None, OVERLAY_DSCP)):
-        return Unrepresentable(f"{label}: linkOuterDscpTag is {shown(tag)}")
+        return Unrepresentable(f"{label}: linkOuterDscpTag is {render_value(tag)}")
     return None
 
 
@@ -264,7 +265,7 @@ def read_action(
         return Unrepresentable(
             f"{label}: scope is a Non SD-WAN Destination"
             if route_type == NSD_ROUTE_TYPE
-            else f"{label} action: routeType is {shown(route_type)}"
+            else f"{label} action: routeType is {render_value(route_type)}"
         )
     conditional = (
         {"allowConditionalBh": True} if place.conditional and scope != "edge" else {}

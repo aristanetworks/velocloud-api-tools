@@ -139,7 +139,7 @@ def test_branch_isolation_is_unrepresentable() -> None:
         segment(modules)["vpn"]["edgeToEdgeDetail"]["isolation"]["enabled"] = True
 
     assert vpn(changed("09-backhaul", change)) == Unrepresentable(
-        'VPN edgeToEdgeDetail: isolation is {"enabled": true}, not {"enabled": false}'
+        'VPN edgeToEdgeDetail: isolation is {"enabled":true}, not {"enabled":false}'
     )
 
 

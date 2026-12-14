@@ -10,6 +10,7 @@ from pyvelo.config.bindings.base import (
     Unrepresentable,
 )
 from pyvelo.config.bindings.helpers import (
+    as_list,
     as_object,
     built,
     expect,
@@ -20,7 +21,7 @@ from pyvelo.config.bindings.helpers import (
 )
 from pyvelo.config.model.profile import Vpn
 from pyvelo.config.snapshot import ProfileWire
-from pyvelo.core.json import Json, is_dict, is_list
+from pyvelo.core.json import Json, is_dict
 
 HUB_REF: Final = "deviceSettings:vpn:edgeHub"
 TYPICAL: Final[dict[str, Json]] = {
@@ -59,7 +60,7 @@ class _Entry(TypedDict):
 
 def _edges(label: str, raw: Json, names: Names) -> Read[tuple[str, ...]]:
     found: list[str] = []
-    for item in raw if is_list(raw) else []:
+    for item in as_list(raw):
         if not is_dict(item):
             return Unrepresentable(f"{label}: an entry is not an object")
         entry = unknown_key(label, item, ENTRY_KEYS) or typed(label, item, _Entry)

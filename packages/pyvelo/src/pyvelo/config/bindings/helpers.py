@@ -1,7 +1,6 @@
 """Small reads over module JSON that bindings share."""
 
 import functools
-import json
 from collections.abc import Callable, Iterable, Mapping
 from ipaddress import IPv4Interface
 from typing import cast
@@ -9,14 +8,29 @@ from typing import cast
 from pydantic import TypeAdapter, ValidationError
 
 from pyvelo.config.bindings.base import Read, Unrepresentable
+from pyvelo.config.flatten import render_value
 from pyvelo.config.load import validation_problems
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
-from pyvelo.core.json import ABSENT, Json, is_dict, is_list, same_json
+from pyvelo.core.json import ABSENT, Json, Value, is_dict, is_list, same_json
 
 
 def as_object(value: Json) -> dict[str, Json]:
     """*value* if it is a JSON object, else an empty one."""
     return value if is_dict(value) else {}
+
+
+def as_list(value: Json) -> list[Json]:
+    """*value* if it is a JSON array, else an empty one."""
+    if is_list(value):
+        return value
+    return []
+
+
+def rows_at(value: Json, *path: str) -> list[dict[str, Json]]:
+    """The object rows of the array at *path* in *value*; none if the path is absent."""
+    for key in path:
+        value = value.get(key) if is_dict(value) else None
+    return [row for row in as_list(value) if is_dict(row)]
 
 
 def module_data(wire: ProfileWire | EdgeWire, name: str) -> dict[str, Json]:
@@ -58,7 +72,7 @@ def per_segment[T](
     entries = module_data(wire, module).get("segments")
     seen: set[str] = set()
     found: dict[str, Read[T]] = {}
-    for entry in entries if is_list(entries) else []:
+    for entry in as_list(entries):
         if not is_dict(entry):
             continue
         name = _embedded_name(entry)
@@ -107,7 +121,7 @@ def segment_ids(wire: ProfileWire | EdgeWire) -> dict[int, str]:
     """Segment names by segment ID, from the device settings' segment entries."""
     entries = module_data(wire, "deviceSettings").get("segments")
     found: dict[int, str] = {}
-    for entry in entries if is_list(entries) else []:
+    for entry in as_list(entries):
         embedded = entry.get("segment") if is_dict(entry) else None
         segment_id = embedded.get("segmentId") if is_dict(embedded) else None
         if is_dict(entry) and isinstance(segment_id, int):
@@ -129,11 +143,6 @@ def typed[T](label: str, row: Mapping[str, Json], kind: type[T]) -> Read[T]:
     return cast("T", row)
 
 
-def shown(value: object) -> str:
-    """*value* as JSON, or absent."""
-    return "absent" if value is ABSENT else json.dumps(value, sort_keys=True)
-
-
 def expect(
     item_label: str,
     row: Mapping[str, object],
@@ -146,12 +155,13 @@ def expect(
     """
     optional = if_present or {}
     for key, made in {**typical, **optional}.items():
-        value = row.get(key, ABSENT)
+        value = cast("Value", row.get(key, ABSENT))
         if value is ABSENT and key in optional:
             continue
         if not same_json(value, made):
             return Unrepresentable(
-                f"{item_label}: {key} is {shown(value)}, not {shown(made)}"
+                f"{item_label}: {key} is {render_value(value)},"
+                f" not {render_value(made)}"
             )
     return None
 
@@ -176,7 +186,7 @@ def overrides(label: str, value: Json) -> Unrepresentable | None:
     if value is False:
         return None
     return Unrepresentable(
-        f"{label}: override is {json.dumps(value)}; the edge overrides the profile"
+        f"{label}: override is {render_value(value)}; the edge overrides the profile"
     )
 
 
@@ -199,7 +209,7 @@ def listed(label: str, key: str, value: Json) -> Read[list[Json]]:
         return []
     if is_list(value):
         return value
-    return Unrepresentable(f"{label}: {key} is {shown(value)}, not a list")
+    return Unrepresentable(f"{label}: {key} is {render_value(value)}, not a list")
 
 
 def read_each[T](

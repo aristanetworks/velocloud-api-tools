@@ -10,6 +10,7 @@ from pyvelo.config.bindings.helpers import (
     ipv4_interface,
     module_data,
     overrides,
+    rows_at,
     typed,
 )
 from pyvelo.config.bindings.interfaces import (
@@ -23,7 +24,7 @@ from pyvelo.config.model.common import lan_ports
 from pyvelo.config.model.edge import EdgeInterface
 from pyvelo.config.model.profile import Routed
 from pyvelo.config.snapshot import EdgeWire
-from pyvelo.core.json import Json, is_dict, is_list
+from pyvelo.core.json import Json
 from pyvelo.wire.families import FAMILIES, family_of
 
 
@@ -42,10 +43,7 @@ class _EdgeRouted(TypedDict):
 
 
 def _rows(wire: EdgeWire, *path: str) -> list[dict[str, Json]]:
-    found: Json = module_data(wire, "deviceSettings")
-    for key in path:
-        found = found.get(key) if is_dict(found) else None
-    return [row for row in found if is_dict(row)] if is_list(found) else []
+    return rows_at(module_data(wire, "deviceSettings"), *path)
 
 
 def _family_ports(wire: EdgeWire) -> Read[tuple[str, frozenset[str]]]:

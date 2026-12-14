@@ -1,6 +1,5 @@
 """Reads of a profile's VLANs from its device settings' LAN networks."""
 
-import json
 from datetime import timedelta
 from ipaddress import IPv4Address, IPv4Network
 from typing import Final, TypedDict
@@ -11,12 +10,14 @@ from pyvelo.config.bindings.helpers import (
     cidr,
     expect,
     module_data,
+    rows_at,
     segment_ids,
     typed,
 )
+from pyvelo.config.flatten import render_value
 from pyvelo.config.model.profile import DhcpServer, PerEdge, Shared, Vlan
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
-from pyvelo.core.json import Json, is_dict, is_list
+from pyvelo.core.json import Json
 
 TYPICAL: Final[dict[str, Json]] = {
     "baseDhcpAddr": 13,
@@ -77,9 +78,7 @@ class _Network(TypedDict):
 
 def networks(wire: ProfileWire | EdgeWire) -> list[dict[str, Json]]:
     """The VLAN rows of a profile or edge."""
-    lan = module_data(wire, "deviceSettings").get("lan")
-    rows = lan.get("networks") if is_dict(lan) else None
-    return [row for row in rows if is_dict(row)] if is_list(rows) else []
+    return rows_at(module_data(wire, "deviceSettings"), "lan", "networks")
 
 
 def vlan_names(wire: ProfileWire) -> dict[int, tuple[str, ...]]:
@@ -99,7 +98,7 @@ def _prefix_length(label: str, netmask: str | None) -> Read[int]:
         length = 0
     if length == 0:
         return Unrepresentable(
-            f"{label}: netmask is {json.dumps(netmask)}, not a mask of 1 to 32 bits"
+            f"{label}: netmask is {render_value(netmask)}, not a mask of 1 to 32 bits"
         )
     return length
 
