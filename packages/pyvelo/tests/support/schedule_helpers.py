@@ -1,17 +1,19 @@
 import shutil
 from collections.abc import Mapping, Sequence
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Final
 
+from config_strategies import Drawn
 from lab_stages import snapshot
 from pyvelo.config import bindings
 from pyvelo.config import operations as ops
 from pyvelo.config.bindings.base import Source
 from pyvelo.config.defaults import with_defaults
 from pyvelo.config.load import Documents, load_documents
-from pyvelo.config.model import Edge, Profile, Resource, ResourceKey
+from pyvelo.config.model import Edge, Profile, Resource, ResourceKey, Target
+from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.edge import EdgeSegment
-from pyvelo.config.model.profile import Segment
+from pyvelo.config.model.profile import Segment, Vpn
 from pyvelo.config.plan import Plan
 from pyvelo.config.read import Observation, observed_flat, read_snapshot
 from pyvelo.config.schedule import Schedule
@@ -33,6 +35,50 @@ def observed(docs: Documents) -> dict[ResourceKey, Observation]:
         key: Observation(value, {})
         for key, value in with_defaults(docs, {}).resources()
     }
+
+
+def as_documents(target: Target, drawn: Drawn) -> Documents:
+    files = {
+        ResourceKey("Profile", drawn.profile.name): PurePosixPath(
+            f"profiles/{drawn.profile.name}.yaml"
+        )
+    }
+    files.update(
+        {
+            ResourceKey("Edge", e.name): PurePosixPath(f"edges/{e.name}.yaml")
+            for e in drawn.edges
+        }
+    )
+    files.update(
+        {
+            ResourceKey("AddressGroup", g.name): PurePosixPath(
+                f"objects/address-groups/{g.name}.yaml"
+            )
+            for g in drawn.address_groups
+        }
+    )
+    return Documents(
+        target=target,
+        address_groups={g.name: g for g in drawn.address_groups},
+        profiles={drawn.profile.name: drawn.profile},
+        edges={e.name: e for e in drawn.edges},
+        files=files,
+    )
+
+
+def solo_example() -> tuple[Target, Drawn]:
+    docs = load_documents(HUB_AND_SPOKES)
+    hub = docs.profiles["ut1-hub"]
+    segment = hub.segments[GLOBAL_SEGMENT].model_copy(
+        update={"vpn": Vpn(hubs=("solo-1",))}
+    )
+    profile = hub.model_copy(
+        update={"name": "solo", "segments": {GLOBAL_SEGMENT: segment}}
+    )
+    edge = docs.edges["ut1-hub-1"].model_copy(
+        update={"name": "solo-1", "profile": "solo", "segments": {}}
+    )
+    return docs.target, Drawn(profile=profile, edges=(edge,), address_groups=())
 
 
 def copy_hub_and_spokes(tmp_path: Path) -> Path:
