@@ -100,6 +100,7 @@ from pyvelo.frames._helpers import (
     get_field,
     items_to_frame,
 )
+from pyvelo.frames._interface import interface_series_frame, interface_totals_frame
 from pyvelo.frames._inventory import (
     EDGE_FIELDS,
     LINK_EDGE_FIELDS,
@@ -598,21 +599,11 @@ class FrameReader:
             metrics=metrics or MISSING,
         )
         result = await self._client.get_edge_network_interface_metrics(request)
-        return items_to_frame(
-            result,
-            [
-                "interface_name",
-                "interface_type",
-                "state",
-                "bytes_rx",
-                "bytes_tx",
-                "packets_rx",
-                "packets_tx",
-                "errors_rx",
-                "errors_tx",
-                "dropped_rx",
-                "dropped_tx",
-            ],
+        ctx = self._link_context(
+            "get_edge_interface_metrics", edge_id, interval, metrics=metrics
+        )
+        return interface_totals_frame(
+            result, metrics, ctx=ctx, names=await self._names(ids=bool(result))
         )
 
     async def get_edge_interface_series(
@@ -632,7 +623,16 @@ class FrameReader:
             max_samples=missing_if_none(max_samples),
         )
         result = await self._client.get_edge_network_interface_series(request)
-        return denormalize_timeseries(list(result), "name")
+        ctx = self._link_context(
+            "get_edge_interface_series",
+            edge_id,
+            interval,
+            metrics=metrics,
+            max_samples=max_samples,
+        )
+        return interface_series_frame(
+            result, metrics, ctx=ctx, names=await self._names(ids=bool(result))
+        )
 
     # -----------------------------------------------------------------------
     # Group 6: Edge Peer Path (keep separate)
