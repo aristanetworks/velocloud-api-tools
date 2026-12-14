@@ -17,7 +17,7 @@ from pyvelo.client import paged as paged_module
 from pyvelo.client.schemas.event import GetEnterpriseEvents, GetEnterpriseEventsItem
 from pyvelo.core import ApiInterval
 from pyvelo.core.filters import F, S
-from pyvelo.frames import _events
+from pyvelo.frames import _time
 from pyvelo.frames._collect import scan_budget_warning
 from pyvelo.frames._events import EVENT_COLUMNS
 from pyvelo.frames.frame import Frame
@@ -349,7 +349,7 @@ async def test_events_open_interval_runs_to_now(
     mock_vco_client: MockVcoClientFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     now = datetime(2026, 12, 10, 6, 7, 13, tzinfo=UTC)
-    monkeypatch.setattr(_events, "utc_now", lambda: now)
+    monkeypatch.setattr(_time, "utc_now", lambda: now)
     frame, _ = await _replayed(mock_vco_client, ApiInterval(start=_window().start))
     meta = _meta(frame)
     assert meta.interval_end == now

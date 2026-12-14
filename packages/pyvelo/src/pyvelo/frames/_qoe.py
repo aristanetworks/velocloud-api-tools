@@ -17,7 +17,7 @@ from pyvelo.frames._link_insights import (
     STAGES,
     TRAFFIC_TYPE,
 )
-from pyvelo.frames._time import IRREGULAR, Grid, utc_now
+from pyvelo.frames._time import IRREGULAR, Grid, interval_end
 from pyvelo.frames.columns import TS, Col, declared_frame
 from pyvelo.frames.meta import INTERVAL_AS_REQUESTED, ColumnMeta, Facets, Vantage
 
@@ -163,7 +163,7 @@ def _time_meta(
     if not runs:
         meta: dict[str, object] = {
             "interval_start": ctx.interval.start,
-            "interval_end": value_or(ctx.interval.end, None) or utc_now(),
+            "interval_end": interval_end(ctx.interval),
             "bucket_s": None,
         }
         return meta, [INTERVAL_AS_REQUESTED, IRREGULAR]

@@ -8,9 +8,8 @@ from typing import TYPE_CHECKING, Final, Literal, NamedTuple
 import polars as pl
 
 from pyvelo.core import value_or
-from pyvelo.frames._helpers import metric_columns
-from pyvelo.frames._metric_series import cell_converter
-from pyvelo.frames._time import SeriesSpan, series_span, utc_now
+from pyvelo.frames._helpers import cell_converter, metric_columns
+from pyvelo.frames._time import SeriesSpan, interval_end, series_span
 from pyvelo.frames.columns import TS, Col, declared_frame
 from pyvelo.frames.display_names import with_stat_display
 from pyvelo.frames.id_columns import (
@@ -195,7 +194,7 @@ def health_totals_frame(
         enterprise_id=ctx.enterprise_id,
         source=ctx.source,
         interval_start=ctx.interval.start,
-        interval_end=value_or(ctx.interval.end, None) or utc_now(),
+        interval_end=interval_end(ctx.interval),
         warnings=[INTERVAL_AS_REQUESTED, *ctx.warnings],
     )
 
@@ -205,9 +204,7 @@ def _span(
     interval: ApiInterval,
 ) -> SeriesSpan:
     if not points:
-        return series_span(
-            [], interval.start, value_or(interval.end, None) or utc_now()
-        )
+        return series_span([], interval.start, interval_end(interval))
     ends: list[datetime] = [value_or(p.end_time, p.start_time) for p in points]
     return SeriesSpan(
         interval_start=min(p.start_time for p in points),

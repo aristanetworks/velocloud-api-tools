@@ -4,14 +4,17 @@ import math
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any, Final
 
+import polars as pl
+
 from pyvelo.core import value_or
 from pyvelo.frames.frame import Frame
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping, Sequence
+    from collections.abc import Callable, Iterable, Mapping, Sequence
     from enum import StrEnum
 
     from pyvelo.core.base import VcoModel
+    from pyvelo.frames.columns import Col
     from pyvelo.frames.meta import Direction
 
 
@@ -59,6 +62,23 @@ def float_cell(value: object) -> float | None:
         return None
     number = float(value)  # pyright: ignore[reportArgumentType]  # VCO numbers
     return None if math.isnan(number) else number
+
+
+def text_cell(value: object) -> str | None:
+    """*value* as a text cell: unset and None to null."""
+    value = value_or(value, None)
+    return None if value is None else str(value)
+
+
+def cell_converter(col: Col) -> Callable[[object], object]:
+    """The cell conversion for *col*'s dtype."""
+    if col.dtype == pl.Int64:
+        return number_cell
+    if col.dtype == pl.Float64:
+        return float_cell
+    if col.dtype == pl.Utf8:
+        return text_cell
+    raise TypeError(f"{col.name}: no series cell for {col.dtype}")
 
 
 def others_meta(other: Any) -> dict[str, object] | None:

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, NamedTuple
 
 import polars as pl
@@ -15,9 +14,11 @@ from pyvelo.client.schemas.metrics import (
 )
 from pyvelo.core import value_or
 from pyvelo.core.identity import link_name
+from pyvelo.frames._edge import edge_series_frame, edge_totals_frame
 from pyvelo.frames._flow_columns import link_identity_cells
 from pyvelo.frames._helpers import (
     VERB,
+    cell_converter,
     metric_columns,
     others_meta,
     split_direction,
@@ -25,9 +26,8 @@ from pyvelo.frames._helpers import (
 )
 from pyvelo.frames._inventory import attr, plain
 from pyvelo.frames._link_insights import LINK_IDENTITY_COLUMNS, LINK_IP_ADDRESS
-from pyvelo.frames._metric_series import cell_converter, metric_series_rows
-from pyvelo.frames._time import series_span, utc_now
-from pyvelo.frames.columns import TS, UTC_TIMESTAMP, Col, declared_frame
+from pyvelo.frames._time import interval_end
+from pyvelo.frames.columns import UTC_TIMESTAMP, Col, declared_frame
 from pyvelo.frames.id_columns import (
     EDGE_ID,
     EDGE_LOGICAL_ID,
@@ -53,6 +53,7 @@ if TYPE_CHECKING:
         EdgeLinkSeriesItem,
     )
     from pyvelo.core import ApiInterval
+    from pyvelo.frames._edge import EdgeReadContext
     from pyvelo.frames._names import Names
     from pyvelo.frames.frame import Frame
     from pyvelo.frames.meta import Direction, Source, Stat, Unit
@@ -221,29 +222,6 @@ LINK_AVAILABILITY_COLUMNS: Final[tuple[Col, ...]] = (
 )
 
 
-@dataclass(frozen=True)
-class EdgeReadContext:
-    """The request an edge link frame answers."""
-
-    enterprise_id: int | None
-    edge_id: int
-    interval: ApiInterval
-    source: Source
-
-
-def edge_cells(
-    enterprise_id: int | None, edge_id: int, names: Names
-) -> dict[str, object]:
-    """An edge's identity cells, with its name and logical ID from *names*."""
-    edge = names.edge_by_id(edge_id)
-    return {
-        "enterprise_id": enterprise_id,
-        "edge_id": edge_id,
-        "edge_name": None if edge is None else edge.name,
-        "edge_logical_id": None if edge is None else str(edge.logical_id),
-    }
-
-
 def _unresolved_link_cells(
     item: EdgeLinkMetricsItem | EdgeLinkSeriesItem,
     where: EdgeLinkMetricsLink | None,
@@ -305,18 +283,12 @@ def edge_link_totals_frame(
         | _availability_cells(item)
         for item in kept
     ]
-    return declared_frame(
+    return edge_totals_frame(
         rows,
         [*LINK_IDENTITY_COLUMNS, *measures, *LINK_AVAILABILITY_COLUMNS],
-        kind="totals",
         entity="link",
-        grain=list(ENTITY_KEYS["link"]),
-        enterprise_id=ctx.enterprise_id,
-        source=ctx.source,
-        vantage=Vantage(entity="edge", id=ctx.edge_id),
-        interval_start=ctx.interval.start,
-        interval_end=value_or(ctx.interval.end, None) or utc_now(),
-        warnings=[INTERVAL_AS_REQUESTED, *names.warnings],
+        ctx=ctx,
+        names=names,
         others=others_meta(other),
     )
 
@@ -333,21 +305,8 @@ def edge_link_series_frame(
     entries = [
         (_identity(item, ctx, names), value_or(item.series, [])) for item in items
     ]
-    rows, grids = metric_series_rows(entries, measures)
-    span = series_span(
-        grids, ctx.interval.start, value_or(ctx.interval.end, None) or utc_now()
-    )
-    span["warnings"] = [*span["warnings"], *names.warnings]
-    return declared_frame(
-        rows,
-        [*LINK_IDENTITY_COLUMNS, TS, *measures],
-        kind="series",
-        entity="link",
-        grain=[*ENTITY_KEYS["link"], "ts"],
-        enterprise_id=ctx.enterprise_id,
-        source=ctx.source,
-        vantage=Vantage(entity="edge", id=ctx.edge_id),
-        **span,
+    return edge_series_frame(
+        entries, LINK_IDENTITY_COLUMNS, measures, entity="link", ctx=ctx, names=names
     )
 
 
@@ -443,6 +402,6 @@ def aggregate_link_frame(
         source=source,
         vantage=Vantage(entity="edge", column="edge_id"),
         interval_start=interval.start,
-        interval_end=value_or(interval.end, None) or utc_now(),
+        interval_end=interval_end(interval),
         warnings=[INTERVAL_AS_REQUESTED],
     )
