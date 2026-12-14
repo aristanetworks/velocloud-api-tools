@@ -7,8 +7,13 @@ from pyvelo.client.filters.request import FilterableRequest
 from pyvelo.client.filters.spec import Field, FilterSpec, Text, server
 from pyvelo.client.filters.wire import EVENTS_WIRE, CheckedSortItem
 from pyvelo.client.schemas.event import GetEnterpriseAlertsList
-from pyvelo.client.schemas.metrics import GetEdgeDeviceMetrics
+from pyvelo.client.schemas.metrics import (
+    FIREWALL_WIRE,
+    FirewallFilter,
+    GetEdgeDeviceMetrics,
+)
 from pyvelo.core import ApiFilterTree
+from pyvelo.core.filters import S
 from subclasses import import_all, subclasses
 
 
@@ -19,6 +24,16 @@ def test_a_filterable_request_without_a_filters_field_is_refused() -> None:
             filterable: ClassVar[FilterSpec[ApiFilterTree]] = FilterSpec(
                 (Field("a", Text, server("a")),), EVENTS_WIRE
             )
+
+
+def test_a_ranks_only_request_needs_no_filters_field() -> None:
+    class _RanksOnly(FilterableRequest):
+        filterable: ClassVar[FilterSpec[list[FirewallFilter]]] = FilterSpec(
+            (), FIREWALL_WIRE, ranked=True, ranks={"a": "a"}, default_sort=(S.a.desc(),)
+        )
+        sort: str | MISSING = MISSING
+
+    assert "filters" not in _RanksOnly.model_fields
 
 
 def test_a_sortable_request_without_a_sort_by_field_is_refused() -> None:

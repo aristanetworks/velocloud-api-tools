@@ -32,7 +32,16 @@ import operator
 from collections.abc import Callable, Iterable, Sequence
 from datetime import datetime
 from enum import Enum
-from typing import TYPE_CHECKING, Any, Final, NamedTuple, cast, final, override
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Final,
+    NamedTuple,
+    cast,
+    final,
+    get_args,
+    override,
+)
 from uuid import UUID
 
 from pydantic import MISSING
@@ -91,6 +100,30 @@ _PARAM_OPS: Final[frozenset[Op]] = frozenset({"==", "in"})
 _DIRS: Final[dict[str, SortDir]] = {"asc": "ASC", "desc": "DESC"}
 
 
+def _enum_in(annotation: object) -> type[Enum] | None:
+    if isinstance(annotation, type) and issubclass(annotation, Enum):
+        return annotation
+    return next(
+        (found for arg in get_args(annotation) if (found := _enum_in(arg))), None
+    )
+
+
+def _takes_metric(request: VcoModel, metric: str) -> bool:
+    enum = _enum_in(type(request).model_fields["metrics"].annotation)
+    if enum is None:
+        raise TypeError(
+            f"{type(request).__name__}.metrics names no enum of metrics, so pyvelo "
+            f"cannot tell whether the VCO would take rank {metric!r} in it"
+        )
+    return metric in {member.value for member in enum}
+
+
+def _ranked_as(request: VcoModel, rank: str) -> object:
+    field = type(request).model_fields.get("sort")
+    enum = None if field is None else _enum_in(field.annotation)
+    return rank if enum is None else enum(rank)
+
+
 class Split[W](NamedTuple):
     """What the VCO filters and sorts on a paged read, and what pyvelo does after."""
 
@@ -110,10 +143,14 @@ class Split[W](NamedTuple):
         if self.sort_by:
             update["sort_by"] = self.sort_by
         if self.rank is not None:
-            update["sort"] = self.rank
+            update["sort"] = _ranked_as(request, self.rank)
             metrics: object = getattr(request, "metrics", MISSING)
             # The VCO returns no rows when it ranks by a metric it was not asked for.
-            if isinstance(metrics, list) and self.rank not in metrics:
+            if (
+                isinstance(metrics, list)
+                and self.rank not in metrics
+                and _takes_metric(request, self.rank)
+            ):
                 update["metrics"] = [*cast("list[object]", metrics), self.rank]
         fields = type(request).model_fields
         for name in update:
@@ -471,7 +508,17 @@ def _refuse_ranked_sort(spec: FilterSpec[Any]) -> None:
     )
 
 
-def _refuse_bare_sort_key(sort: object) -> None:
+def _refuse_bare_sort_key(sort: object, spec: FilterSpec[Any]) -> None:
+    if isinstance(sort, str) and spec.ranks:
+        raise FilterError(
+            f"sort is a rank, not the VCO metric name {sort!r}: give "
+            f"[S.<rank>.desc()]; ranks: {', '.join(spec.ranks)}"
+        )
+    if isinstance(sort, str):
+        raise FilterError(
+            f"sort takes a list of keys, not the text {sort!r}: give "
+            f"[S.<field>.asc()] or [S.<field>.desc()]"
+        )
     if isinstance(sort, SortKey):
         raise FilterError(
             "sort takes a list of keys, even for one: give "
@@ -500,7 +547,7 @@ def split[W](
     When *filter* or *sort* names a ``local_text_when`` field, text conditions go to
     pyvelo, an ``Any_`` holding one whole.
     """
-    _refuse_bare_sort_key(sort)
+    _refuse_bare_sort_key(sort, spec)
     sort = sort or list(spec.default_sort)
     children = _with_defaults(filter, spec)
     for child in children:

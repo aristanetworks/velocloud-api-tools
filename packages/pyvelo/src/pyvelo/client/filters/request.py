@@ -70,7 +70,7 @@ class FilterableRequest(VcoModel):
         spec = cls.__dict__.get("filterable")
         if spec is None:
             return
-        if "filters" not in cls.model_fields:
+        if not spec.ranks_only and "filters" not in cls.model_fields:
             raise TypeError(
                 f"{cls.__name__} declares filterable but has no filters field: the "
                 f"read's filter would have no request field to travel in and would "

@@ -33,6 +33,7 @@ from pyvelo.client.schemas.configuration import (
     GetConfiguration,
     GetConfigurationModules,
 )
+from pyvelo.core.base import missing_if_none
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -128,7 +129,7 @@ class ModuleReads:
         """
         rows = await client.get_configuration_module_versions(
             GetConfigurationModules(
-                enterprise_id=enterprise_id if enterprise_id is not None else MISSING,
+                enterprise_id=missing_if_none(enterprise_id),
                 configuration_id=configuration_id,
                 modules=MISSING if modules is None else list(modules),
             )
@@ -187,7 +188,7 @@ class ModuleReads:
         rows = await client.get_configuration_rows(
             GetConfiguration(
                 id_=configuration_id,
-                enterprise_id=enterprise_id if enterprise_id is not None else MISSING,
+                enterprise_id=missing_if_none(enterprise_id),
                 with_=[GetConfigurationWith.MODULES],
             )
         )

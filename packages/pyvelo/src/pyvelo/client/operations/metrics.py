@@ -100,6 +100,7 @@ if TYPE_CHECKING:
 
     from pyvelo.client._client_protocol import VcoClientBaseProtocol
     from pyvelo.client.filters.report import FilterReport
+    from pyvelo.client.filters.request import FilterableRequest
     from pyvelo.client.filters.translate import Split
     from pyvelo.client.paged import Paged
     from pyvelo.core.base import IdentityLookup, VcoModel
@@ -124,6 +125,10 @@ async def _reported[T](
     except VcoEmptyResultError:
         found = []
     return Reported(found, report_or_none(report))
+
+
+def _ranks_only(request: FilterableRequest, sort: Sort | None) -> Split[Any]:
+    return split(None, type(request).filterable, None, sort=sort)
 
 
 class MetricsMixin(Protocol):
@@ -762,28 +767,27 @@ class MetricsMixin(Protocol):
 
     @domain_tag(SECURITY)
     async def get_edge_firewall_idps_metrics(
-        self: VcoClientBaseProtocol, request: GetEdgeFirewallIdpsMetrics
-    ) -> Sequence[FirewallIdpsMetricsItem]:
-        """Get aggregate Firewall IDPS metrics for a specific edge.
+        self: VcoClientBaseProtocol,
+        request: GetEdgeFirewallIdpsMetrics,
+        *,
+        sort: Sort | None = None,
+    ) -> Reported[list[FirewallIdpsMetricsItem]]:
+        """Get an edge's Firewall IDPS (Intrusion Detection and Prevention) metrics.
 
-        IDPS is the Intrusion Detection and Prevention System.
-
-        Returns Firewall IDPS summaries for the specified enterprise and edge over the
-        given time interval, grouped by dimension (e.g., signatureName, threatImpact,
-        alert, threatSourceIp, threatSourceGeoCountry, threatTargetIp). Each entry
-        corresponds to a single dimension value. The Enhanced Firewall Service (EFS)
-        IDPS engine inspects traffic for known threat signatures and reports detections.
-        Use this to investigate security threats detected on a specific edge, including
-        threat counts, severity levels, signature categories, and source/target IP
-        addresses.
-
-        Returns:
-            Array of aggregate IDPS data objects, each containing threat counts,
-            signature IDs, threat impact levels (HIGH/MEDIUM/LOW), and signature
-            categories (e.g., "command-and-control", "trojan-activity")
+        One entry per value of the request's dimension (e.g., signatureName,
+        threatImpact, threatSourceIp), with threat counts, severity, signature IDs and
+        categories (e.g., "trojan-activity") over the interval. The VCO ranks by
+        *sort*, threats count unless told, and keeps its top rows; the
+        ``filter_report`` beside them records the rank sent.
         """
-        return await self.portal_list(
-            "metrics/getEdgeFirewallIdpsMetrics", request, FirewallIdpsMetricsItem
+        plan = _ranks_only(request, sort)
+        return await _reported(
+            self.portal_list(
+                "metrics/getEdgeFirewallIdpsMetrics",
+                plan.request(request),
+                FirewallIdpsMetricsItem,
+            ),
+            plan.report,
         )
 
     @domain_tag(SECURITY)
@@ -810,28 +814,27 @@ class MetricsMixin(Protocol):
 
     @domain_tag(SECURITY)
     async def get_edge_firewall_malicious_ip_metrics(
-        self: VcoClientBaseProtocol, request: GetEdgeFirewallMaliciousIpMetrics
-    ) -> Sequence[FirewallMaliciousIpMetricsItem]:
-        """Get aggregate Firewall Malicious IP metrics for a specific edge.
+        self: VcoClientBaseProtocol,
+        request: GetEdgeFirewallMaliciousIpMetrics,
+        *,
+        sort: Sort | None = None,
+    ) -> Reported[list[FirewallMaliciousIpMetricsItem]]:
+        """Get an edge's Firewall Malicious IP metrics.
 
-        Returns Firewall Malicious IP summaries for the specified enterprise and edge
-        over the given time interval, grouped by dimension (e.g., destIp, action,
-        ipCategory, sourceIp, threatSourceGeoCountry). Each entry corresponds to a
-        single dimension value. The Enhanced Firewall Service (EFS) malicious IP engine
-        checks traffic against known malicious IP address databases and can monitor or
-        block connections. Use this to investigate malicious IP activity on a specific
-        edge, including which IPs were flagged, what actions were taken (block/monitor),
-        and the geographic origin of threats.
-
-        Returns:
-            Array of aggregate malicious IP data objects with threat counts
-            (threatsCount, monitoredThreatsCount, blockedThreatsCount) for each
-            dimension value (e.g., IP addresses, actions, IP categories, countries)
+        One entry per value of the request's dimension (e.g., IP address, action,
+        category, country), with threatsCount, monitoredThreatsCount and
+        blockedThreatsCount over the interval. The VCO ranks by *sort*, threats count
+        unless told, and keeps its top rows; the ``filter_report`` beside them
+        records the rank sent.
         """
-        return await self.portal_list(
-            "metrics/getEdgeFirewallMaliciousIpMetrics",
-            request,
-            FirewallMaliciousIpMetricsItem,
+        plan = _ranks_only(request, sort)
+        return await _reported(
+            self.portal_list(
+                "metrics/getEdgeFirewallMaliciousIpMetrics",
+                plan.request(request),
+                FirewallMaliciousIpMetricsItem,
+            ),
+            plan.report,
         )
 
     @domain_tag(SECURITY)
@@ -875,29 +878,27 @@ class MetricsMixin(Protocol):
 
     @domain_tag(SECURITY)
     async def get_edge_firewall_url_reputation_metrics(
-        self: VcoClientBaseProtocol, request: GetEdgeFirewallUrlReputationMetrics
-    ) -> Sequence[FirewallUrlReputationMetricsItem]:
-        """Get aggregate URL reputation metrics for a specific edge.
+        self: VcoClientBaseProtocol,
+        request: GetEdgeFirewallUrlReputationMetrics,
+        *,
+        sort: Sort | None = None,
+    ) -> Reported[list[FirewallUrlReputationMetricsItem]]:
+        """Get an edge's URL reputation metrics.
 
-        Returns URL reputation summaries for the specified edge over the given time
-        interval, grouped by dimension (e.g., domainName, sourceIp, urlRisk, action).
-        Each entry corresponds to a single dimension value. The Enhanced Firewall
-        Service (EFS) URL reputation engine scores URLs by risk level (high, medium,
-        low, trustworthy, suspicious) and can allow, monitor, or block access based on
-        reputation. Use this to identify risky domains accessed from a specific edge,
-        see which source IPs are visiting high-risk URLs, and review actions taken by
-        the URL reputation policy.
-
-        Returns:
-            Array of aggregate URL reputation data objects with counts per dimension
-            (urlsHighRiskCount, urlsMediumRiskCount, urlsLowRiskCount,
-            urlsTrustworthyCount, urlsSuspiciousCount, urlsBlockedCount,
-            urlsMonitoredCount, urlsAllowedCount)
+        One entry per value of the request's dimension (e.g., domain, source IP,
+        action), with counts per risk level (high, medium, low, trustworthy,
+        suspicious) and per action over the interval. The VCO ranks by *sort*,
+        threats count unless told, and keeps its top rows; the ``filter_report``
+        beside them records the rank sent.
         """
-        return await self.portal_list(
-            "metrics/getEdgeFirewallUrlReputationMetrics",
-            request,
-            FirewallUrlReputationMetricsItem,
+        plan = _ranks_only(request, sort)
+        return await _reported(
+            self.portal_list(
+                "metrics/getEdgeFirewallUrlReputationMetrics",
+                plan.request(request),
+                FirewallUrlReputationMetricsItem,
+            ),
+            plan.report,
         )
 
     @domain_tag(SECURITY)
@@ -967,54 +968,50 @@ class MetricsMixin(Protocol):
 
     @domain_tag(SECURITY)
     async def get_enterprise_firewall_edge_summary_metrics(
-        self: VcoClientBaseProtocol, request: GetEnterpriseFirewallEdgeSummaryMetrics
-    ) -> Sequence[FirewallEdgeSummaryMetricsItem]:
-        """Get aggregate Firewall Edge Summary.
+        self: VcoClientBaseProtocol,
+        request: GetEnterpriseFirewallEdgeSummaryMetrics,
+        *,
+        sort: Sort | None = None,
+    ) -> Reported[list[FirewallEdgeSummaryMetricsItem]]:
+        """Get each edge's firewall action counts per security engine.
 
-        The summary is based on actions taken for various security engine types.
-
-        Returns a per-edge summary of Enhanced Firewall Service (EFS) activity across
-        the enterprise for the specified time interval, broken down by security engine
-        type: IDPS (Intrusion Detection/Prevention), URL Filtering (category-based web
-        filtering), URL Reputation (risk-based URL scoring), and Malicious IP (known bad
-        IP blocking). Each entry corresponds to a single edge and shows the actions
-        taken (allow, monitor, block) for each engine type. Use this to compare firewall
-        activity across edges and identify which edges have the most security events.
-
-        Returns:
-            Array of per-edge summary objects, each containing action counts for
-            idpsActions, urlCatActions, urlRepActions, and malIpActions engine types
+        One entry per edge, with the actions (allow, monitor, block) each engine
+        took: idpsActions, urlCatActions, urlRepActions and malIpActions. The VCO
+        ranks by *sort*, total threats count unless told, and keeps its top rows;
+        the ``filter_report`` beside them records the rank sent.
         """
-        return await self.portal_list(
-            "metrics/getEnterpriseFirewallEdgeSummaryMetrics",
-            request,
-            FirewallEdgeSummaryMetricsItem,
+        plan = _ranks_only(request, sort)
+        return await _reported(
+            self.portal_list(
+                "metrics/getEnterpriseFirewallEdgeSummaryMetrics",
+                plan.request(request),
+                FirewallEdgeSummaryMetricsItem,
+            ),
+            plan.report,
         )
 
     @domain_tag(SECURITY)
     async def get_enterprise_firewall_malicious_ip_metrics(
-        self: VcoClientBaseProtocol, request: GetEnterpriseFirewallMaliciousIpMetrics
-    ) -> Sequence[FirewallMaliciousIpMetricsItem]:
-        """Get aggregate Firewall Malicious IP metrics across all enterprise edges.
+        self: VcoClientBaseProtocol,
+        request: GetEnterpriseFirewallMaliciousIpMetrics,
+        *,
+        sort: Sort | None = None,
+    ) -> Reported[list[FirewallMaliciousIpMetricsItem]]:
+        """Get Firewall Malicious IP metrics across the enterprise's edges.
 
-        Returns Firewall Malicious IP summaries for the entire enterprise over the
-        specified time interval, grouped by dimension (e.g., destIp, action, ipCategory,
-        sourceIp, threatSourceGeoCountry). Each entry corresponds to a single dimension
-        value. Unlike the edge-level malicious IP metrics, this provides a consolidated
-        view across all edges. Use this to get an enterprise-wide view of malicious IP
-        activity, including which destination IPs are flagged, which source IPs are
-        communicating with malicious hosts, and the geographic distribution of threat
-        sources.
-
-        Returns:
-            Array of aggregate malicious IP data objects with threat counts
-            (threatsCount, monitoredThreatsCount, blockedThreatsCount) for each
-            dimension value
+        One entry per value of the request's dimension (e.g., IP address, edge,
+        country), with threatsCount, monitoredThreatsCount and blockedThreatsCount
+        over the interval. The VCO ranks by *sort*, threats count unless told, and
+        keeps its top rows; the ``filter_report`` beside them records the rank sent.
         """
-        return await self.portal_list(
-            "metrics/getEnterpriseFirewallMaliciousIpMetrics",
-            request,
-            FirewallMaliciousIpMetricsItem,
+        plan = _ranks_only(request, sort)
+        return await _reported(
+            self.portal_list(
+                "metrics/getEnterpriseFirewallMaliciousIpMetrics",
+                plan.request(request),
+                FirewallMaliciousIpMetricsItem,
+            ),
+            plan.report,
         )
 
     @domain_tag(SECURITY)
@@ -1058,27 +1055,26 @@ class MetricsMixin(Protocol):
 
     @domain_tag(SECURITY)
     async def get_enterprise_firewall_url_reputation_metrics(
-        self: VcoClientBaseProtocol, request: GetEnterpriseFirewallUrlReputationMetrics
-    ) -> Sequence[FirewallUrlReputationMetricsItem]:
-        """Get aggregate URL reputation metrics across all edges in the enterprise.
+        self: VcoClientBaseProtocol,
+        request: GetEnterpriseFirewallUrlReputationMetrics,
+        *,
+        sort: Sort | None = None,
+    ) -> Reported[list[FirewallUrlReputationMetricsItem]]:
+        """Get URL reputation metrics across the enterprise's edges.
 
-        Returns URL reputation summaries for the entire enterprise over the specified
-        time interval, grouped by dimension (e.g., domainName, edgeLogicalId). Each
-        entry corresponds to a single dimension value. Unlike the edge-level URL
-        reputation metrics, this provides a consolidated view across all edges. Use this
-        to identify the riskiest domains accessed enterprise-wide, see which edges are
-        visiting high-risk URLs, and review the overall URL reputation posture across
-        the organization.
-
-        Returns:
-            Array of aggregate URL reputation data objects with risk-level counts
-            (urlsHighRiskCount, urlsMediumRiskCount, urlsLowRiskCount,
-            urlsTrustworthyCount, urlsSuspiciousCount) for each dimension value
+        One entry per value of the request's dimension (e.g., domain, edge, source
+        IP), with counts per risk level over the interval. The VCO ranks by *sort*,
+        threats count unless told, and keeps its top rows; the ``filter_report``
+        beside them records the rank sent.
         """
-        return await self.portal_list(
-            "metrics/getEnterpriseFirewallUrlReputationMetrics",
-            request,
-            FirewallUrlReputationMetricsItem,
+        plan = _ranks_only(request, sort)
+        return await _reported(
+            self.portal_list(
+                "metrics/getEnterpriseFirewallUrlReputationMetrics",
+                plan.request(request),
+                FirewallUrlReputationMetricsItem,
+            ),
+            plan.report,
         )
 
     @domain_tag(PM_HEALTH)

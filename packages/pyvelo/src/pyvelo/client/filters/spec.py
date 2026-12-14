@@ -650,6 +650,11 @@ class FilterSpec[W]:
     ranks: Mapping[str, str] = dataclass_field(default_factory=dict, kw_only=True)
     """Sort names the VCO ranks by, descending only, sent as the request's ``sort``."""
 
+    @property
+    def ranks_only(self) -> bool:
+        """Whether the read only ranks: it has ranks but no filter fields."""
+        return bool(self.ranks) and not self.fields
+
     def __post_init__(self) -> None:
         """Refuse duplicate fields, bad defaults, widenings, sorts or item type."""
         if self.item_type is not None and _attributes(self.item_type) is None:

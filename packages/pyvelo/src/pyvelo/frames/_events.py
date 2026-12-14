@@ -7,9 +7,9 @@ from typing import TYPE_CHECKING, Final
 import polars as pl
 
 from pyvelo.core import value_or
-from pyvelo.frames._inventory import UTC_TIMESTAMP, attr, plain
+from pyvelo.frames._inventory import attr, plain
 from pyvelo.frames._time import utc_now
-from pyvelo.frames.columns import Col, declared_frame
+from pyvelo.frames.columns import UTC_TIMESTAMP, Col, declared_frame
 from pyvelo.frames.id_columns import (
     EDGE_ID,
     EDGE_NAME,
