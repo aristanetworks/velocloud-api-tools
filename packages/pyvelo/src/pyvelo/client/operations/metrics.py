@@ -836,8 +836,13 @@ class MetricsMixin(Protocol):
 
     @domain_tag(SECURITY)
     async def get_edge_firewall_url_category_metrics(
-        self: VcoClientBaseProtocol, request: GetEdgeFirewallUrlCategoryMetrics
-    ) -> Sequence[FirewallUrlCategoryMetricsItem]:
+        self: VcoClientBaseProtocol,
+        request: GetEdgeFirewallUrlCategoryMetrics,
+        *,
+        filters: Filter | None = None,
+        ids: IdentityLookup | None = None,
+        sort: Sort | None = None,
+    ) -> Reported[list[FirewallUrlCategoryMetricsItem]]:
         """Get aggregate URL category filtering metrics for a specific edge.
 
         Returns URL category summaries for the specified enterprise and edge over the
@@ -849,14 +854,23 @@ class MetricsMixin(Protocol):
         category on a specific edge and to see which categories are being blocked or
         monitored by URL filtering policies.
 
+        The VCO applies *filters* and ranks by *sort* before it keeps its top
+        rows; the ``filter_report`` beside the rows records them.
+
         Returns:
             Array of aggregate URL category data objects with counts per category
             (threatsCount, urlsBlockedCount, urlsMonitoredCount, urlsAllowedCount)
         """
-        return await self.portal_list(
-            "metrics/getEdgeFirewallUrlCategoryMetrics",
-            request,
-            FirewallUrlCategoryMetricsItem,
+        plan = split(
+            filters, GetEdgeFirewallUrlCategoryMetrics.filterable, ids, sort=sort
+        )
+        return await _reported(
+            self.portal_list(
+                "metrics/getEdgeFirewallUrlCategoryMetrics",
+                plan.request(request),
+                FirewallUrlCategoryMetricsItem,
+            ),
+            plan.report,
         )
 
     @domain_tag(SECURITY)
@@ -888,8 +902,13 @@ class MetricsMixin(Protocol):
 
     @domain_tag(SECURITY)
     async def get_enterprise_firewall_idps_metrics(
-        self: VcoClientBaseProtocol, request: GetEnterpriseFirewallIdpsMetrics
-    ) -> Sequence[FirewallIdpsMetricsItem]:
+        self: VcoClientBaseProtocol,
+        request: GetEnterpriseFirewallIdpsMetrics,
+        *,
+        filters: Filter | None = None,
+        ids: IdentityLookup | None = None,
+        sort: Sort | None = None,
+    ) -> Reported[list[FirewallIdpsMetricsItem]]:
         """Get aggregate Firewall IDPS metrics across all edges in the enterprise.
 
         Returns Firewall IDPS summaries for the entire enterprise over the specified
@@ -901,15 +920,24 @@ class MetricsMixin(Protocol):
         posture, identify the most common threat signatures, or find which edges are
         seeing the most IDPS activity.
 
+        The VCO applies *filters* and ranks by *sort* before it keeps its top
+        rows; the ``filter_report`` beside the rows records them.
+
         Returns:
             Array of aggregate IDPS data objects, each containing threat counts,
             signature IDs, threat impact levels (HIGH/MEDIUM/LOW), and signature
             categories (e.g., "command-and-control", "trojan-activity")
         """
-        return await self.portal_list(
-            "metrics/getEnterpriseFirewallIdpsMetrics",
-            request,
-            FirewallIdpsMetricsItem,
+        plan = split(
+            filters, GetEnterpriseFirewallIdpsMetrics.filterable, ids, sort=sort
+        )
+        return await _reported(
+            self.portal_list(
+                "metrics/getEnterpriseFirewallIdpsMetrics",
+                plan.request(request),
+                FirewallIdpsMetricsItem,
+            ),
+            plan.report,
         )
 
     @domain_tag(SECURITY)
@@ -991,8 +1019,13 @@ class MetricsMixin(Protocol):
 
     @domain_tag(SECURITY)
     async def get_enterprise_firewall_url_category_metrics(
-        self: VcoClientBaseProtocol, request: GetEnterpriseFirewallUrlCategoryMetrics
-    ) -> Sequence[FirewallUrlCategoryMetricsItem]:
+        self: VcoClientBaseProtocol,
+        request: GetEnterpriseFirewallUrlCategoryMetrics,
+        *,
+        filters: Filter | None = None,
+        ids: IdentityLookup | None = None,
+        sort: Sort | None = None,
+    ) -> Reported[list[FirewallUrlCategoryMetricsItem]]:
         """Get aggregate URL category filtering metrics across all enterprise edges.
 
         Returns URL category summaries for the entire enterprise over the specified time
@@ -1004,14 +1037,23 @@ class MetricsMixin(Protocol):
         monitored, and see which edges or source IPs generate the most URL filtering
         events.
 
+        The VCO applies *filters* and ranks by *sort* before it keeps its top
+        rows; the ``filter_report`` beside the rows records them.
+
         Returns:
             Array of aggregate URL category data objects with counts per dimension
             (threatsCount, urlsBlockedCount, urlsAllowedCount, urlsMonitoredCount)
         """
-        return await self.portal_list(
-            "metrics/getEnterpriseFirewallUrlCategoryMetrics",
-            request,
-            FirewallUrlCategoryMetricsItem,
+        plan = split(
+            filters, GetEnterpriseFirewallUrlCategoryMetrics.filterable, ids, sort=sort
+        )
+        return await _reported(
+            self.portal_list(
+                "metrics/getEnterpriseFirewallUrlCategoryMetrics",
+                plan.request(request),
+                FirewallUrlCategoryMetricsItem,
+            ),
+            plan.report,
         )
 
     @domain_tag(SECURITY)

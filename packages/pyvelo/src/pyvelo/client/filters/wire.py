@@ -40,6 +40,7 @@ from pyvelo.core.base import (
     TreeOperator,
 )
 from pyvelo.core.filters import (
+    EQUALITY_OPS,
     NULL_OPS,
     PATTERN_OPS,
     All,
@@ -348,8 +349,9 @@ def _merged(node: Any_) -> Condition:
         c.field != field or c.op not in _ANY_OPS for c in conditions
     ):
         raise FilterError(
-            "the VCO ANDs every condition of a flow filter, so an any group would be "
-            "read as all: only one field's == and in tests can be combined with any"
+            "the VCO ANDs every condition of this read's filter, so an any group "
+            "would be read as all: only one field's == and in tests can be "
+            "combined with any"
         )
     values = list(dict.fromkeys(v for c in conditions for v in _scalars(c)))
     if len(values) == 1:
@@ -476,3 +478,9 @@ FLAT_OPS: Final[Mapping[Op, str]] = {
     ">=": "greaterOrEquals",
     "<=": "lesserOrEquals",
 }
+FLAT_ORDERED_OPS: Final[frozenset[Op]] = EQUALITY_OPS | frozenset[Op](
+    {">=", "<=", "between"}
+)
+FLAT_TEXT_OPS: Final[frozenset[Op]] = EQUALITY_OPS | frozenset[Op](
+    {"contains", "not_contains", "starts_with", "not_starts_with"}
+)
