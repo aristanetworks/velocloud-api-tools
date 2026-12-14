@@ -2,7 +2,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from ipaddress import IPv4Address, IPv4Interface, IPv4Network
-from typing import Any
+from typing import Any, Final
 
 from hypothesis import strategies as st
 from pyvelo.config.model import AddressGroup, Edge, Profile, Target
@@ -61,11 +61,16 @@ def _networks(max_prefix: int = 32) -> st.SearchStrategy[IPv4Network]:
     )
 
 
-def _interfaces() -> st.SearchStrategy[IPv4Interface]:
+LENGTHS: Final = st.integers(8, 30)
+
+
+def _interfaces(
+    lengths: st.SearchStrategy[int] = LENGTHS,
+) -> st.SearchStrategy[IPv4Interface]:
     return st.builds(
         lambda value, length: IPv4Interface((value, length)),
         st.integers(0, 2**32 - 1),
-        st.integers(8, 30),
+        lengths,
     )
 
 
@@ -159,7 +164,7 @@ def _vlans(draw: st.DrawFn) -> dict[str, Vlan]:
             segment=GLOBAL_SEGMENT,
             addressing=Shared(mode="shared", address=draw(_interfaces()))
             if shared
-            else PerEdge(mode="per_edge"),
+            else PerEdge(mode="per_edge", prefix_length=draw(LENGTHS)),
             dhcp=DhcpServer(
                 lease=timedelta(seconds=draw(st.sampled_from((3600, 7200, 86400))))
             ),
@@ -327,9 +332,11 @@ def edges(
         )
         for port, mode in settings.items()
     }
-    per_edge = [
-        n for n, v in profile.vlans.items() if isinstance(v.addressing, PerEdge)
-    ]
+    per_edge = {
+        n: v.addressing.prefix_length
+        for n, v in profile.vlans.items()
+        if isinstance(v.addressing, PerEdge)
+    }
     return Edge(
         kind="Edge",
         name=name or draw(st.sampled_from(EDGE_NAMES)),
@@ -338,7 +345,10 @@ def edges(
         licence="std"
         if licensed
         else draw(st.none() | st.sampled_from(("std", "pro"))),
-        vlans={n: EdgeVlan(address=draw(_interfaces())) for n in per_edge},
+        vlans={
+            n: EdgeVlan(address=draw(_interfaces(st.just(length))))
+            for n, length in per_edge.items()
+        },
         interfaces=interfaces,
         segments={GLOBAL_SEGMENT: EdgeSegment(bgp=draw(st.none() | _bgp()))}
         if draw(st.booleans())

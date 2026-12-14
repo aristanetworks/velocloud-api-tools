@@ -16,7 +16,13 @@ Profile ut1-hub
   models.edge6X0.interfaces.SFP1 = {"addressing":"dhcp","mode":"routed","role":"wan","segment":null}
   models.edge6X0.interfaces.SFP2 = {"addressing":"dhcp","mode":"routed","role":"wan","segment":null}
   name = "ut1-hub"
+  segments["Global Segment"].firewall = ["AllowAny"]
+  segments["Global Segment"].firewall.AllowAny = {"action":"allow","match":{"destination":null},"name":"AllowAny"}
+  segments["Global Segment"].vpn.backhaul = []
+  segments["Global Segment"].vpn.conditional_backhaul = false
+  segments["Global Segment"].vpn.hubs = []
   version = 1
+  ? segments["Global Segment"].business_policy: business policy rule 'Box': service class is "bulk", not "transactional"
 Profile ut1-spoke
   kind = "Profile"
   models.edge6X0.interfaces.GE1 = {"mode":"access","vlan":"corp"}
@@ -30,13 +36,21 @@ Profile ut1-spoke
   models.edge6X0.interfaces.SFP1 = {"addressing":"dhcp","mode":"routed","role":"wan","segment":null}
   models.edge6X0.interfaces.SFP2 = {"addressing":"dhcp","mode":"routed","role":"wan","segment":null}
   name = "ut1-spoke"
+  segments["Global Segment"].cloud_security.deployment = "automated"
+  segments["Global Segment"].cloud_security.service = "zscaler-arista-demo"
+  segments["Global Segment"].firewall = ["block-x","AllowAny"]
+  segments["Global Segment"].firewall.AllowAny = {"action":"allow","match":{"destination":null},"name":"AllowAny"}
+  segments["Global Segment"].firewall.block-x = {"action":"deny","match":{"destination":{"address_group":"ut1-dc-servers"}},"name":"block-x"}
+  segments["Global Segment"].vpn.backhaul = ["ut1-hub-1"]
+  segments["Global Segment"].vpn.conditional_backhaul = true
+  segments["Global Segment"].vpn.hubs = ["ut1-hub-1"]
   version = 1
-  vlans.corp.addressing = {"mode":"per_edge"}
+  vlans.corp.addressing = {"mode":"per_edge","prefix_length":24}
   vlans.corp.dhcp.lease = "24h"
   vlans.corp.dhcp.mode = "server"
   vlans.corp.segment = "Global Segment"
   vlans.corp.vlan_id = 10
-  vlans.guest.addressing = {"mode":"per_edge"}
+  vlans.guest.addressing = {"mode":"per_edge","prefix_length":24}
   vlans.guest.dhcp.lease = "4h"
   vlans.guest.dhcp.mode = "server"
   vlans.guest.segment = "Global Segment"
@@ -46,6 +60,7 @@ Profile ut1-spoke
   vlans.voice.dhcp.mode = "server"
   vlans.voice.segment = "Global Segment"
   vlans.voice.vlan_id = 30
+  ? segments["Global Segment"].business_policy: business policy rule 'Box': service class is "bulk", not "transactional"
 Edge ut1-hub-1
   interfaces.GE1 = {}
   interfaces.GE2 = {}
@@ -104,4 +119,4 @@ Edge ut1-spoke-2
   name = "ut1-spoke-2"
   profile = "ut1-spoke"
   version = 1
-  ? vlans: VLAN 20 'guest': override is true; the edge overrides the profile
+  ? vlans: VLAN 20 'guest': override is true; the row is protected from profile writes, and edge overrides are not supported yet

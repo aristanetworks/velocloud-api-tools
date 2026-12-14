@@ -11,7 +11,7 @@ from pyvelo.config.flatten import FieldPath, render_path, unwrap
 from pyvelo.config.load import Documents
 from pyvelo.config.model import Edge, Profile, Resource, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT
-from pyvelo.config.model.profile import Routed
+from pyvelo.config.model.profile import PerEdge, Routed
 from pyvelo.config.ownership import KeysOf, Ordered, Ref
 from pyvelo.config.problems import DocumentError, Problem
 
@@ -165,6 +165,17 @@ def _vlan_problems(
                 file,
                 "vlans",
                 f"VLAN {name} is per-edge on profile {profile.name}; state its address",
+            )
+        elif isinstance(vlan.addressing, PerEdge) and (
+            (address := edge.vlans[name].address).network.prefixlen
+            != vlan.addressing.prefix_length
+        ):
+            yield Problem(
+                file,
+                render_path(("vlans", name, "address")),
+                f"VLAN {name}'s address {address} has prefix length"
+                f" {address.network.prefixlen}; profile {profile.name} gives it"
+                f" {vlan.addressing.prefix_length}",
             )
         elif mode == "shared" and stated:
             yield Problem(

@@ -167,6 +167,13 @@ def test_names_of_a_snapshot() -> None:
         },
         address_groups={"98be9510-8085-537f-aff0-830bccf0e98d": GROUP},
         applications={1465: "Speedtest", 183: "Skype", 767: "Box", 844: "Salesforce"},
+        hub_roles={
+            "6af6f14a-a252-5673-a8df-674443f70b9c": {
+                "backHaulEdge": True,
+                "edgeHub": True,
+                "edgeToEdgeBridge": False,
+            }
+        },
     )
 
 

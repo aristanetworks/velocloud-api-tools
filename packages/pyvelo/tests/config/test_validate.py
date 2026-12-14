@@ -11,6 +11,7 @@ from pyvelo.config.problems import DocumentError, Problem
 from pyvelo.config.validate import check, dangling, references, validate
 
 DATA = Path(__file__).parent / "hub_and_spokes"
+SPOKE_1 = PurePosixPath("edges/ut1-spoke-1.yaml")
 SPOKE_2 = PurePosixPath("edges/ut1-spoke-2.yaml")
 SPOKE = PurePosixPath("profiles/ut1-spoke.yaml")
 HUB = PurePosixPath("profiles/ut1-hub.yaml")
@@ -121,6 +122,18 @@ def test_per_edge_vlan_without_an_address(root: Path) -> None:
             SPOKE_2,
             "vlans",
             "VLAN guest is per-edge on profile ut1-spoke; state its address",
+        ),
+    )
+
+
+def test_edge_address_must_match_the_vlan_prefix_length(root: Path) -> None:
+    edit(root, SPOKE_1, "10.1.10.1/24", "10.1.10.1/25")
+    assert found(root) == (
+        Problem(
+            SPOKE_1,
+            "vlans.corp.address",
+            "VLAN corp's address 10.1.10.1/25 has prefix length 25;"
+            " profile ut1-spoke gives it 24",
         ),
     )
 

@@ -1,7 +1,9 @@
 """Reads of a profile's VLANs from its device settings' LAN networks."""
 
+import json
 from dataclasses import dataclass
 from datetime import timedelta
+from ipaddress import IPv4Address, IPv4Network
 from typing import Final, TypedDict, override
 
 from pyvelo.config.bindings.base import Names, ProfileBinding, Read, Unrepresentable
@@ -52,10 +54,7 @@ TYPICAL_RELAY: Final[dict[str, Json]] = {
     "servers": [],
     "sourceFromSecondaryIp": False,
 }
-TYPICAL_PER_EDGE: Final[dict[str, Json]] = {
-    "advertise": True,
-    "netmask": "255.255.255.0",
-}
+TYPICAL_PER_EDGE: Final[dict[str, Json]] = {"advertise": True}
 TYPICAL_SHARED: Final[dict[str, Json]] = {"advertise": False}
 
 
@@ -94,12 +93,29 @@ def vlan_names(wire: ProfileWire) -> dict[int, str]:
     return found
 
 
+def _prefix_length(label: str, netmask: str | None) -> Read[int]:
+    try:
+        length = IPv4Network((0, str(IPv4Address(str(netmask))))).prefixlen
+    except ValueError:
+        length = 0
+    if length == 0:
+        return Unrepresentable(
+            f"{label}: netmask is {json.dumps(netmask)}, not a mask of 1 to 32 bits"
+        )
+    return length
+
+
 def _per_edge(label: str, row: _Network) -> Read[PerEdge]:
     if problem := expect(label, row, TYPICAL_PER_EDGE):
         return problem
-    if row["cidrPrefix"] not in (None, 24):
-        return Unrepresentable(f"{label}: cidrPrefix is {row['cidrPrefix']}, not 24")
-    return PerEdge(mode="per_edge")
+    length = _prefix_length(label, row["netmask"])
+    if isinstance(length, Unrepresentable):
+        return length
+    if row["cidrPrefix"] not in (None, length):
+        return Unrepresentable(
+            f"{label}: cidrPrefix is {row['cidrPrefix']}, not {length}"
+        )
+    return PerEdge(mode="per_edge", prefix_length=length)
 
 
 def _shared(label: str, row: _Network, ip: str, prefix: int) -> Read[Shared]:
@@ -140,7 +156,8 @@ def _dhcp(label: str, row: _Network) -> Read[DhcpServer]:
     return DhcpServer(lease=timedelta(seconds=lease))
 
 
-def _vlan(raw: dict[str, Json], segments: dict[int, str]) -> Read[Vlan]:
+def read_vlan(raw: dict[str, Json], segments: dict[int, str]) -> Read[tuple[str, Vlan]]:
+    """One VLAN row's name and VLAN, given segment names by ID, or why not."""
     row = typed(raw, _Network)
     label = f"vlan {raw.get('name')!r}"
     if problem := lacks(label, raw, _Network.__required_keys__):
@@ -156,7 +173,7 @@ def _vlan(raw: dict[str, Json], segments: dict[int, str]) -> Read[Vlan]:
     dhcp = _dhcp(label, row)
     if isinstance(dhcp, Unrepresentable):
         return dhcp
-    return Vlan(
+    return str(raw["name"]), Vlan(
         vlan_id=row["vlanId"], segment=segment, addressing=addressing, dhcp=dhcp
     )
 
@@ -173,10 +190,10 @@ class Vlans(ProfileBinding[dict[str, Vlan]]):
         segments = segment_ids(wire)
         found: dict[str, Vlan] = {}
         for raw in networks(wire):
-            vlan = _vlan(raw, segments)
-            if isinstance(vlan, Unrepresentable):
-                return vlan
-            name = str(raw["name"])
+            read = read_vlan(raw, segments)
+            if isinstance(read, Unrepresentable):
+                return read
+            name, vlan = read
             if name in found:
                 return Unrepresentable(f"vlan {name!r}: named twice")
             found[name] = vlan

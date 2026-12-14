@@ -16,7 +16,13 @@ Profile ut1-hub
   models.edge6X0.interfaces.SFP1 = {"addressing":"dhcp","mode":"routed","role":"wan","segment":null}
   models.edge6X0.interfaces.SFP2 = {"addressing":"dhcp","mode":"routed","role":"wan","segment":null}
   name = "ut1-hub"
+  segments["Global Segment"].firewall = ["AllowAny"]
+  segments["Global Segment"].firewall.AllowAny = {"action":"allow","match":{"destination":null},"name":"AllowAny"}
+  segments["Global Segment"].vpn.backhaul = []
+  segments["Global Segment"].vpn.conditional_backhaul = false
+  segments["Global Segment"].vpn.hubs = []
   version = 1
+  ? segments["Global Segment"].business_policy: business policy rule 'Box': service class is "bulk", not "transactional"
 Edge ut1-hub-1
   interfaces.GE1 = {}
   interfaces.GE2 = {}

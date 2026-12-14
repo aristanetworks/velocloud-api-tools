@@ -64,6 +64,7 @@ def test_profile_reads_with_no_bindings_but_existence(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(bindings, "PROFILE", [])
+    monkeypatch.setattr(bindings, "PROFILE_SEGMENT", [])
     stage = snapshot("02-hub-profile-created")
     observation = read_profile(stage.profiles["ut1-hub"], Names.of(stage))
     assert observation.value == Profile(kind="Profile", name="ut1-hub")
@@ -226,6 +227,7 @@ def test_a_wrongly_typed_value_holds_its_field(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(bindings, "PROFILE", [Fixed("vlans", [1, 2])])
+    monkeypatch.setattr(bindings, "PROFILE_SEGMENT", [])
     observation = read_hub_profile()
     assert observation.held == {("vlans",): "Input should be a valid dictionary"}
     assert observed_flat(observation).leaves == {
