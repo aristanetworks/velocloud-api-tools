@@ -1,5 +1,6 @@
 """Reads of a profile's VLANs from its device settings' LAN networks."""
 
+from dataclasses import dataclass
 from datetime import timedelta
 from ipaddress import IPv4Address, IPv4Network
 from typing import Final, TypedDict
@@ -20,10 +21,8 @@ from pyvelo.config.model.profile import DhcpServer, PerEdge, Shared, Vlan
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
 from pyvelo.core.json import Json
 
+IPV4_BITS: Final = 32
 TYPICAL: Final[dict[str, Json]] = {
-    "baseDhcpAddr": 13,
-    "numDhcpAddr": 242,
-    "staticReserved": 10,
     "cost": 10,
     "disableV4": False,
     "disableV6": True,
@@ -57,6 +56,40 @@ TYPICAL_RELAY: Final[dict[str, Json]] = {
 }
 TYPICAL_PER_EDGE: Final[dict[str, Json]] = {"advertise": True}
 TYPICAL_SHARED: Final[dict[str, Json]] = {"advertise": False}
+
+
+@dataclass(frozen=True)
+class DhcpPool:
+    """The DHCP pool of a VLAN: its netmask, first host, size and reserved count."""
+
+    netmask: str
+    base: int
+    count: int
+    static_reserved: int
+
+
+def dhcp_pool(prefix_length: int) -> DhcpPool:
+    """The DHCP pool every VLAN of *prefix_length* takes."""
+    if not 0 < prefix_length < IPV4_BITS - 1:
+        raise ValueError(f"a /{prefix_length} has no DHCP host range")
+    hosts = 2 ** (IPV4_BITS - prefix_length) - 2
+    base = 1 + min(12, hosts // 2)
+    netmask = str(IPv4Network((0, prefix_length)).netmask)
+    return DhcpPool(netmask, base, hosts - base + 1, 10)
+
+
+def _pool(label: str, row: dict[str, Json], length: int) -> Unrepresentable | None:
+    try:
+        pool = dhcp_pool(length)
+    except ValueError as error:
+        return Unrepresentable(f"{label}: {error}")
+    base, count = row.get("baseDhcpAddr"), row.get("numDhcpAddr")
+    if (base, count) != (pool.base, pool.count):
+        return Unrepresentable(
+            f"{label}: the DHCP pool is base {base}, {count} addresses,"
+            f" not the {pool.base}, {pool.count} a /{length} takes"
+        )
+    return expect(label, row, {"staticReserved": pool.static_reserved})
 
 
 class _Dhcp(TypedDict):
@@ -143,6 +176,13 @@ def _addressing(label: str, row: _Network) -> Read[PerEdge | Shared]:
     )
 
 
+def _fitted(label: str, raw: dict[str, Json], row: _Network) -> Read[PerEdge | Shared]:
+    addressing = _addressing(label, row)
+    if isinstance(addressing, Unrepresentable):
+        return addressing
+    return _pool(label, raw, prefix_length(addressing)) or addressing
+
+
 def _dhcp(label: str, row: _Network) -> Read[DhcpServer]:
     dhcp = row["dhcp"]
     if problem := expect(f"{label} dhcp", dhcp, TYPICAL_DHCP):
@@ -166,7 +206,7 @@ def read_vlan(raw: dict[str, Json], segments: dict[int, str]) -> Read[tuple[str,
     segment = segments.get(row["segmentId"])
     if segment is None:
         return Unrepresentable(f"{label}: segmentId {row['segmentId']} is no segment")
-    addressing = _addressing(label, row)
+    addressing = _fitted(label, raw, row)
     if isinstance(addressing, Unrepresentable):
         return addressing
     dhcp = _dhcp(label, row)
@@ -179,6 +219,13 @@ def read_vlan(raw: dict[str, Json], segments: dict[int, str]) -> Read[tuple[str,
         ),
     )
     return vlan if isinstance(vlan, Unrepresentable) else (str(raw["name"]), vlan)
+
+
+def prefix_length(addressing: PerEdge | Shared) -> int:
+    """The prefix length of a VLAN's addressing."""
+    if isinstance(addressing, PerEdge):
+        return addressing.prefix_length
+    return addressing.address.network.prefixlen
 
 
 def _vlans(wire: ProfileWire, names: Names) -> Read[dict[str, Vlan]]:

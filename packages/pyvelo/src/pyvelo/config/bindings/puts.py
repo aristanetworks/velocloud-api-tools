@@ -18,6 +18,10 @@ from pyvelo.config.bindings import (
 )
 from pyvelo.config.bindings.base import Binding, SegmentBinding
 from pyvelo.config.bindings.desired import Desired
+from pyvelo.config.bindings.interfaces_get import INTERFACES
+from pyvelo.config.bindings.interfaces_put import put_models
+from pyvelo.config.bindings.vlans_get import VLANS
+from pyvelo.config.bindings.vlans_put import put_vlans
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
 from pyvelo.core.json import Json
 
@@ -62,7 +66,12 @@ def checked_puts[P: (Put[Any, Any], SegmentPut[Any, Any])](
     return puts
 
 
-PROFILE_PUTS: Final[tuple[Put[ProfileWire, Any], ...]] = checked_puts((), PROFILE)
+VLANS_PUT: Final = Put(VLANS, put_vlans)
+INTERFACES_PUT: Final = Put(INTERFACES, put_models)
+
+PROFILE_PUTS: Final[tuple[Put[ProfileWire, Any], ...]] = checked_puts(
+    (VLANS_PUT, INTERFACES_PUT), PROFILE
+)
 PROFILE_SEGMENT_PUTS: Final[tuple[SegmentPut[ProfileWire, Any], ...]] = checked_puts(
     (), PROFILE_SEGMENT
 )

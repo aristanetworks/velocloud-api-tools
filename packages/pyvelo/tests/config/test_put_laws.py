@@ -221,13 +221,25 @@ def pair_cases(*, ui: bool) -> list[Any]:
     ]
 
 
+def earlier_puts(pair: Pair, put: AnyPut) -> list[AnyPut]:
+    found = [p for kind, p in KINDED if kind == pair.key.kind]
+    return [
+        p
+        for p in found[: found.index(put)]
+        if p.binding.field in pair.fields and p.binding.source == put.binding.source
+    ]
+
+
 def written_as_stored(pair: Pair, put: AnyPut, *, lenient: bool) -> list[str]:
     kind = pair.key.kind
     if skipped(put, pair.before, pair.key) or skipped(put, pair.after, pair.key):
         pytest.skip(f"{kind} {pair.key.name}: {put.binding.source} holds")
     after = wire_of(pair.after[1], pair.key, pair.after[0])
     ctx = desired_at(pair.after[1], pair.after[0])
-    written = put.put(before_of(pair), read(put, after, pair.after), ctx)
+    written = before_of(pair)
+    for earlier in earlier_puts(pair, put):
+        written = earlier.put(written, read(earlier, after, pair.after), ctx)
+    written = put.put(written, read(put, after, pair.after), ctx)
     module = "object" if put.binding.source == "object" else put.binding.source
     if not pair.clean:
         rows = FRAMES[kind, put.binding.field].rows

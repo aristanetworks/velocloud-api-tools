@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from decimal import Decimal
@@ -222,7 +222,10 @@ def default_rules(
 
 @st.composite
 def vlans(
-    draw: st.DrawFn, *, vlan_names: Sequence[str] = VLAN_NAMES
+    draw: st.DrawFn,
+    *,
+    vlan_names: Sequence[str] = VLAN_NAMES,
+    segments: Sequence[str] = (GLOBAL_SEGMENT,),
 ) -> dict[str, Vlan]:
     names = draw(st.lists(_one_of(vlan_names), max_size=3, unique=True))
     ids = draw(
@@ -238,7 +241,7 @@ def vlans(
         shared = draw(st.booleans())
         found[name] = Vlan(
             vlan_id=vlan_id,
-            segment=GLOBAL_SEGMENT,
+            segment=draw(_one_of(segments)),
             addressing=Shared(mode="shared", address=draw(_interfaces(VLAN_LENGTHS)))
             if shared
             else PerEdge(mode="per_edge", prefix_length=draw(VLAN_LENGTHS)),
@@ -251,10 +254,14 @@ def vlans(
 
 @st.composite
 def _port_settings(
-    draw: st.DrawFn, options: tuple[str, ...], vlans: Sequence[str]
+    draw: st.DrawFn,
+    options: tuple[str, ...],
+    vlans: Sequence[str],
+    segments: Sequence[str] = (GLOBAL_SEGMENT,),
+    kind: str | None = None,
 ) -> Any:
     choices: list[st.SearchStrategy[Any]] = [st.just(Disabled(mode="disabled"))]
-    if "ROUTED" in options:
+    if "ROUTED" in options and kind in {None, "routed"}:
         addressing = st.sampled_from(("dhcp", "static"))
         choices.append(
             st.builds(
@@ -262,7 +269,7 @@ def _port_settings(
                 mode=st.just("routed"),
                 role=st.just("lan"),
                 addressing=addressing,
-                segment=st.just(GLOBAL_SEGMENT),
+                segment=_one_of(segments),
             )
         )
         choices.append(
@@ -273,7 +280,7 @@ def _port_settings(
                 addressing=addressing,
             )
         )
-    if "SWITCHED" in options and vlans:
+    if "SWITCHED" in options and vlans and kind in {None, "switched"}:
         choices.append(
             st.builds(Access, mode=st.just("access"), vlan=st.sampled_from(vlans))
         )
@@ -288,22 +295,46 @@ def _trunk(draw: st.DrawFn, vlans: Sequence[str]) -> Trunk:
     return Trunk(mode="trunk", vlans=tuple(carried), untagged=untagged)
 
 
+def _kind(port: Any) -> str:
+    match port:
+        case Access() | Trunk():
+            return "switched"
+        case Routed():
+            return "routed"
+        case _:
+            return "disabled"
+
+
 @st.composite
 def models(
     draw: st.DrawFn,
     vlan_names: Sequence[str],
     *,
     families: Sequence[str] | None = None,
+    segments: Sequence[str] = (GLOBAL_SEGMENT,),
+    current: Mapping[str, ModelSettings] | None = None,
 ) -> dict[str, ModelSettings]:
-    if families is None:
+    if current is not None:
+        chosen = sorted(current)
+    elif families is None:
         extra = draw(st.lists(st.sampled_from(OTHER_FAMILIES), max_size=2, unique=True))
         chosen = ["edge6X0", *extra]
     else:
         chosen = draw(st.lists(st.sampled_from(families), min_size=1, unique=True))
+
+    def kind(family: str, port: str) -> str | None:
+        if current is None or family == "edge6X0":
+            return None
+        return _kind(current[family].interfaces.get(port))
+
     return {
         family: ModelSettings(
             interfaces={
-                port: draw(_port_settings(p.mode_options, vlan_names))
+                port: draw(
+                    _port_settings(
+                        p.mode_options, vlan_names, segments, kind(family, port)
+                    )
+                )
                 for port, p in lan_ports(family).items()
             }
         )

@@ -3,8 +3,13 @@ from dataclasses import dataclass
 from typing import Final
 
 from put_context import Wire
+from pyvelo.config.bindings.helpers import rows_at
+from pyvelo.config.bindings.interfaces_get import ROLES
+from pyvelo.config.bindings.interfaces_put import port_template
+from pyvelo.config.model.common import lan_ports
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
 from pyvelo.core.json import Json, copy_json, is_dict
+from pyvelo.wire.families import FAMILIES
 
 type Rows = dict[object, dict[str, Json]]
 
@@ -16,9 +21,6 @@ class Frame:
     mapped: frozenset[str]
     rest: Callable[[dict[str, Json]], Json]
     refs: frozenset[str] = frozenset()
-
-
-FRAMES: Final[dict[tuple[str, str], Frame]] = {}
 
 
 def kind_of(wire: Wire) -> str:
@@ -59,6 +61,101 @@ def without(item: dict[str, Json], mapped: frozenset[str]) -> dict[str, Json]:
         if is_dict(at):
             at.pop(last, None)
     return kept
+
+
+PORT_LISTS: Final = (("lan", "interfaces"), ("routedInterfaces",))
+
+
+def _vlan_rows(data: dict[str, Json]) -> Rows:
+    return {row.get("vlanId"): row for row in rows_at(data, "lan", "networks")}
+
+
+def _without_vlans(data: dict[str, Json]) -> Json:
+    return without(data, frozenset({"lan.networks"}))
+
+
+def _blocks(data: dict[str, Json]) -> dict[str, dict[str, Json]]:
+    models = data.get("models")
+    found = models if is_dict(models) else {}
+    return {f: b for f, b in found.items() if is_dict(b) and f in FAMILIES}
+
+
+def _rebuilt_role(family: str, row: dict[str, Json]) -> Json:
+    role = ROLES.get(row.get("wanOverlay"))
+    if role is None or port_template(f"routed_{role}_port", family) is None:
+        return None
+    return role
+
+
+def _port_rows(data: dict[str, Json]) -> Rows:
+    return {
+        (family, ".".join(path), name, _rebuilt_role(family, row)): row
+        for family, block in _blocks(data).items()
+        for path in PORT_LISTS
+        for row in rows_at(block, *path)
+        if (name := row.get("name")) in lan_ports(family)
+    }
+
+
+def _without_ports(data: dict[str, Json]) -> Json:
+    kept = copy_json(data)
+    for family, block in _blocks(kept).items():
+        for *parents, last in PORT_LISTS:
+            at: Json = block
+            for key in parents:
+                at = at.get(key) if is_dict(at) else None
+            if is_dict(at) and isinstance(rows := at.get(last), list):
+                at[last] = [
+                    r
+                    for r in rows
+                    if not (is_dict(r) and r.get("name") in lan_ports(family))
+                ]
+    return kept
+
+
+FRAMES: Final[dict[tuple[str, str], Frame]] = {
+    ("Profile", "vlans"): Frame(
+        "deviceSettings",
+        _vlan_rows,
+        frozenset(
+            {
+                "name",
+                "segmentId",
+                "bindEdgeAddress",
+                "cidrIp",
+                "cidrPrefix",
+                "netmask",
+                "baseDhcpAddr",
+                "numDhcpAddr",
+                "staticReserved",
+                "advertise",
+                "dhcp.leaseTimeSeconds",
+            }
+        ),
+        _without_vlans,
+    ),
+    ("Profile", "models"): Frame(
+        "deviceSettings",
+        _port_rows,
+        frozenset(
+            {
+                "portMode",
+                "vlanIds",
+                "untaggedVlan",
+                "disabled",
+                "wanOverlay",
+                "v6Detail.wanOverlay",
+                "addressing.type",
+                "segmentId",
+                "natDirect",
+                "edgeToEdgeEncryption",
+                "advertise",
+                "underlayAccounting",
+            }
+        ),
+        _without_ports,
+    ),
+}
 
 
 def _outside(before: Wire, after: Wire) -> list[str]:
