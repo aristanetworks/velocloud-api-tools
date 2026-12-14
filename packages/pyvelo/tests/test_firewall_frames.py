@@ -1,5 +1,6 @@
 from datetime import UTC, datetime
 from typing import Any
+from uuid import UUID
 
 import pytest
 from pyvelo.client import FilterError
@@ -7,9 +8,10 @@ from pyvelo.core import ApiInterval
 from pyvelo.core.filters import F, S
 from pyvelo.core.identity import EdgeIdentity
 from pyvelo.frames import reader as reader_module
+from pyvelo.frames._firewall import edge_ranked
 from pyvelo.frames.enums import EnterpriseFirewallType, FirewallType
 from pyvelo.frames.frame import Frame
-from pyvelo.frames.meta import FrameMeta
+from pyvelo.frames.meta import Display, FrameMeta
 from pyvelo.frames.reader import FrameReader
 
 from ._type_support import JsonObject, JsonValue, MockVcoClientFactory, recorder
@@ -529,9 +531,10 @@ async def test_edge_summary_ranks_by_its_total_and_edge_count_takes_no_sort(
     sent: list[JsonObject] = []
     reader = await _reader(mock_vco_client, sent, [])
 
-    _ = await reader.get_enterprise_firewall_metrics(
+    frame = await reader.get_enterprise_firewall_metrics(
         INTERVAL, EDGE_SUMMARY, sort=[S.total_threats_count.desc()]
     )
+    assert _meta(frame).filters is not None
     with pytest.raises(ValueError, match=r"ranks: total_threats_count$"):
         _ = await reader.get_enterprise_firewall_metrics(
             INTERVAL,
@@ -552,3 +555,256 @@ async def test_edge_summary_ranks_by_its_total_and_edge_count_takes_no_sort(
         )
 
     assert [s["sort"] for s in sent] == ["totalActions"]
+
+
+EDGE_COUNT = EnterpriseFirewallType.EDGE_COUNT
+SUMMARY_ROWS: list[JsonValue] = [
+    {
+        "name": "edge-a",
+        "edgeLogicalId": str(EDGE_LOGICAL),
+        "edgeId": 7,
+        "idpsActions": {
+            "threatsCount": 6,
+            "detectedThreatsCount": 4,
+            "preventedThreatsCount": 2,
+        },
+        "urlCatActions": {
+            "threatsCount": 10,
+            "urlsBlockedCount": 3,
+            "urlsMonitoredCount": 2,
+            "urlsAllowedCount": 5,
+        },
+        "urlRepActions": {
+            "threatsCount": 36030,
+            "urlsBlockedCount": 1,
+            "urlsMonitoredCount": 36000,
+            "urlsAllowedCount": 29,
+        },
+        "malIpActions": {
+            "threatsCount": 2,
+            "blockedThreatsCount": 1,
+            "monitoredThreatsCount": 1,
+        },
+        "totalActions": {"threatsCount": 36048},
+    },
+    {
+        "name": "edge-b",
+        "edgeLogicalId": str(UUID(int=2)),
+        "edgeId": 8,
+        "idpsActions": {"threatsCount": 1, "detectedThreatsCount": 1},
+        "totalActions": {"threatsCount": 1},
+    },
+    {"name": "other"},
+]
+SUMMARY_COLUMNS = [
+    "name",
+    "edge_logical_id",
+    "edge_id",
+    "idps_threats_count",
+    "idps_detected_threats_count",
+    "idps_prevented_threats_count",
+    "url_category_threats_count",
+    "url_category_urls_blocked_count",
+    "url_category_urls_monitored_count",
+    "url_category_urls_allowed_count",
+    "url_reputation_threats_count",
+    "url_reputation_urls_blocked_count",
+    "url_reputation_urls_monitored_count",
+    "url_reputation_urls_allowed_count",
+    "malicious_ip_threats_count",
+    "malicious_ip_blocked_threats_count",
+    "malicious_ip_monitored_threats_count",
+    "total_threats_count",
+]
+
+
+async def test_edge_summary_frame_flattens_each_action_count(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    sent: list[JsonObject] = []
+    full = await (
+        await _reader(mock_vco_client, sent, SUMMARY_ROWS)
+    ).get_enterprise_firewall_metrics(INTERVAL, EDGE_SUMMARY)
+    empty = await (
+        await _reader(mock_vco_client, [], [])
+    ).get_enterprise_firewall_metrics(INTERVAL, EDGE_SUMMARY)
+
+    assert full.columns == empty.columns == SUMMARY_COLUMNS
+    assert full.to_polars().schema == empty.to_polars().schema
+    first, second = full.rows
+    assert first["edge_id"] == 7
+    assert first["edge_logical_id"] == str(EDGE_LOGICAL)
+    assert first["idps_detected_threats_count"] == 4
+    assert first["url_reputation_urls_monitored_count"] == 36000
+    assert first["malicious_ip_blocked_threats_count"] == 1
+    assert first["total_threats_count"] == 36048
+    assert second["idps_detected_threats_count"] == 1
+    assert second["idps_prevented_threats_count"] is None
+    assert second["malicious_ip_threats_count"] is None
+    assert second["url_category_threats_count"] is None
+    meta = _meta(full)
+    assert (meta.kind, meta.entity, meta.grain) == (
+        "totals",
+        "firewall_edge",
+        ["edge_logical_id"],
+    )
+    assert meta.filters is not None
+    assert meta.filters.sort_sent == [S.total_threats_count.desc()]
+    assert sent[0]["sort"] == "totalActions"
+    assert sent[0]["metrics"] == [
+        "idpsActions",
+        "urlCatActions",
+        "urlRepActions",
+        "malIpActions",
+    ]
+    idps = meta.column("idps_detected_threats_count")
+    assert (idps.metric, idps.unit, idps.agg) == (
+        "detected_threats_count",
+        "count",
+        "none",
+    )
+    assert meta.column("idps_threats_count").display == Display(name="IDPS · Threats")
+    assert meta.column("total_threats_count").display == Display(name="Total · Threats")
+    assert all(c.display is not None for c in meta.columns)
+
+
+async def test_edge_count_frame_is_one_row_of_counts(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    sent: list[JsonObject] = []
+    full = await (
+        await _reader(
+            mock_vco_client, sent, {"totalEdgesCount": 13, "impactedEdgesCount": 1}
+        )
+    ).get_enterprise_firewall_metrics(INTERVAL, EDGE_COUNT)
+    empty = await (
+        await _reader(mock_vco_client, [], {})
+    ).get_enterprise_firewall_metrics(INTERVAL, EDGE_COUNT)
+
+    assert full.rows == [{"total_edges_count": 13, "impacted_edges_count": 1}]
+    assert empty.rows == []
+    assert full.columns == empty.columns
+    assert full.to_polars().schema == empty.to_polars().schema
+    meta = _meta(full)
+    assert (meta.kind, meta.entity, meta.grain) == ("totals", "firewall_edge_count", [])
+    assert (meta.interval_start, meta.interval_end) == (INTERVAL.start, INTERVAL.end)
+    assert meta.filters is None
+    assert meta.source.method == "get_enterprise_firewall_metrics"
+    assert "sort" not in sent[0]
+    assert all(
+        (c.role, c.unit, c.agg) == ("measure", "count", "none") for c in meta.columns
+    )
+    assert all(c.display is not None for c in meta.columns)
+
+
+@pytest.mark.parametrize("type_", [EDGE_COUNT, EDGE_SUMMARY])
+async def test_edge_count_and_summary_refuse_a_view_by(
+    mock_vco_client: MockVcoClientFactory, type_: EnterpriseFirewallType
+) -> None:
+    sent: list[JsonObject] = []
+    reader = await _reader(mock_vco_client, sent, [])
+
+    with pytest.raises(
+        ValueError,
+        match=(
+            rf"^view_by is not sent for type {type_.value}: "
+            r"the VCO method for it takes no view_by; leave it out$"
+        ),
+    ):
+        _ = await reader.get_enterprise_firewall_metrics(INTERVAL, type_, "edge")
+
+    assert sent == []
+
+
+async def test_edge_count_refuses_a_limit(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    sent: list[JsonObject] = []
+    reader = await _reader(mock_vco_client, sent, {})
+
+    with pytest.raises(
+        ValueError,
+        match=(
+            r"^limit is not sent for type edgeCount: "
+            r"the VCO method for it takes no limit; leave it out$"
+        ),
+    ):
+        _ = await reader.get_enterprise_firewall_metrics(INTERVAL, EDGE_COUNT, limit=5)
+
+    assert sent == []
+
+
+SERIES_ROWS: list[JsonValue] = [
+    {
+        "name": "high",
+        "series": [
+            {
+                "metric": metric,
+                "startTime": 1767225600000,
+                "tickInterval": 300000,
+                "data": [5, None],
+            }
+            for metric in (
+                "threatsCount",
+                "criticalThreatsCount",
+                "majorThreatsCount",
+                "minorThreatsCount",
+                "informationalThreatsCount",
+            )
+        ],
+    }
+]
+
+
+async def test_idps_series_frame_declares_its_columns_full_or_empty(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    full = await (
+        await _reader(mock_vco_client, [], SERIES_ROWS)
+    ).get_edge_firewall_series(1, INTERVAL, 2)
+    empty = await (await _reader(mock_vco_client, [], [])).get_edge_firewall_series(
+        1, INTERVAL, 2
+    )
+
+    assert full.columns == empty.columns
+    assert full.to_polars().schema == empty.to_polars().schema
+    assert full.columns == [
+        "ts",
+        "name",
+        "threats_count",
+        "critical_threats_count",
+        "major_threats_count",
+        "minor_threats_count",
+        "informational_threats_count",
+    ]
+    assert [(row["name"], row["threats_count"]) for row in full.rows] == [
+        ("high", 5),
+        ("high", None),
+    ]
+    meta = _meta(full)
+    assert (meta.kind, meta.entity, meta.grain) == (
+        "series",
+        "firewall_idps",
+        ["name", "ts"],
+    )
+    assert meta.bucket_s == 300
+    assert meta.source.method == "get_edge_firewall_series"
+    assert _meta(empty).kind == "series"
+    assert all(c.display is not None for c in meta.columns)
+
+
+async def test_ranks_only_read_refuses_filters_rather_than_drop_them(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    sent: list[JsonObject] = []
+    client = await mock_vco_client(recorder(sent, FULL_ROWS))
+    ranked = edge_ranked(
+        FirewallType.IDPS, 1, INTERVAL, "signatureName", enterprise_id=1, limit=None
+    )
+
+    with pytest.raises(ValueError, match=r"declares no filter fields"):
+        _ = await ranked.read(
+            client, filters=F.source_ip == "10.0.0.1", ids=None, sort=None
+        )
+
+    assert sent == []

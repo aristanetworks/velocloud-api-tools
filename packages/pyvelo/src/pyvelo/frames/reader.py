@@ -69,19 +69,14 @@ from pyvelo.frames._buckets import bucket_grid
 from pyvelo.frames._collect import cut_warnings
 from pyvelo.frames._events import events_frame
 from pyvelo.frames._firewall import (
-    PLAIN_FIREWALL,
     FirewallContext,
     RankedRead,
+    edge_count_frame,
+    edge_idps_series_frame,
     edge_ranked,
     enterprise_ranked,
     ranked_sort,
     refuse_unsent,
-)
-from pyvelo.frames._firewall import (
-    get_edge_firewall_series as _edge_fw_series,
-)
-from pyvelo.frames._firewall import (
-    get_enterprise_firewall_metrics as _ent_fw_metrics,
 )
 from pyvelo.frames._flow import (
     ENTERPRISE_NAMES,
@@ -149,6 +144,7 @@ from pyvelo.frames._series import (
     denormalize_timeseries,
 )
 from pyvelo.frames._time import align_interval, utc_now
+from pyvelo.frames.enums import EnterpriseFirewallType
 from pyvelo.frames.frame import Frame
 from pyvelo.frames.meta import AppliedFilter, Source, Vantage, source_params
 
@@ -167,12 +163,7 @@ if typing.TYPE_CHECKING:
     from pyvelo.core.filters import Filter, Scalar, Sort
     from pyvelo.frames._buckets import Bucket
     from pyvelo.frames._link_insights import SummaryRows
-    from pyvelo.frames.enums import (
-        EnterpriseFirewallType,
-        FirewallType,
-        FlowGroupBy,
-        FlowMetric,
-    )
+    from pyvelo.frames.enums import FirewallType, FlowGroupBy, FlowMetric
     from pyvelo.frames.meta import Stage
     from pyvelo.resolvers.application import ApplicationResolver
     from pyvelo.resolvers.base import ResolverRegistry
@@ -839,12 +830,19 @@ class FrameReader:
         max_samples: int,
     ) -> Frame:
         """An edge's IDPS series over *interval*, by threat impact."""
-        return await _edge_fw_series(
+        source = Source(
+            method="get_edge_firewall_series",
+            params=source_params(
+                edge_id=edge_id, interval=interval, max_samples=max_samples
+            ),
+        )
+        return await edge_idps_series_frame(
             self._client,
             edge_id,
             interval,
             max_samples,
             enterprise_id=self._enterprise_id,
+            source=source,
         )
 
     # -----------------------------------------------------------------------
@@ -865,9 +863,10 @@ class FrameReader:
     ) -> Frame:
         """The enterprise's firewall statistics of *type* over *interval*.
 
-        *view_by* groups the rows, with the VCO method's own default when it is None.
-        Every type but edge count ranks by *sort* (``[S.<rank>.desc()]``, threats
-        count unless told) and the VCO keeps its top rows. IDPS and URL category
+        *view_by* groups the rows, with the VCO method's own default when it is None;
+        edge count and edge summary take none. Every type but edge count ranks by
+        *sort* (``[S.<rank>.desc()]``) and the VCO keeps its top rows: threats count
+        unless told, total threats count for edge summary. IDPS and URL category
         take *filters* (an edge is ``F.edge_id``); the other types take
         *edge_logical_ids* to limit their rows to those edges. *with_* adds a column
         per value (``edgeLogicalId`` gives ``edge_logical_id``).
@@ -878,17 +877,9 @@ class FrameReader:
             filters=filters,
             with_=with_,
             sort=sort,
+            view_by=view_by,
+            limit=limit,
         )
-        if type_ in PLAIN_FIREWALL:
-            return await _ent_fw_metrics(
-                self._client,
-                interval,
-                type_,
-                enterprise_id=self._enterprise_id,
-                limit=limit,
-                sort=sort,
-                edge_logical_ids=edge_logical_ids,
-            )
         source = Source(
             method="get_enterprise_firewall_metrics",
             params=source_params(
@@ -902,6 +893,13 @@ class FrameReader:
                 with_=with_,
             ),
         )
+        if type_ is EnterpriseFirewallType.EDGE_COUNT:
+            return await edge_count_frame(
+                self._client,
+                interval,
+                enterprise_id=self._enterprise_id,
+                source=source,
+            )
         ranked = enterprise_ranked(
             type_,
             interval,
