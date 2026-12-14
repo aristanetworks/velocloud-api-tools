@@ -3,19 +3,31 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
+from pyvelo.frames._helpers import field
+from pyvelo.frames._inventory import plain
 from pyvelo.frames._metric_series import metric_series_frame
-from pyvelo.frames.columns import totals_frame
+from pyvelo.frames.columns import Col, totals_frame
+from pyvelo.frames.id_columns import (
+    EDGE_ID,
+    EDGE_LOGICAL_ID,
+    EDGE_NAME,
+    ENTERPRISE_ID,
+    LINK_ID,
+    LINK_INTERNAL_ID,
+    LINK_LOGICAL_ID,
+    LINK_NAME,
+)
 from pyvelo.frames.meta import Vantage
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
     from pyvelo.core import ApiInterval
+    from pyvelo.core.identity import EdgeIdentity, LinkIdentity
     from pyvelo.frames._metric_series import MetricSeries
     from pyvelo.frames._names import Names
-    from pyvelo.frames.columns import Col
     from pyvelo.frames.frame import Frame
     from pyvelo.frames.meta import FrameEntity, Source
 
@@ -35,16 +47,39 @@ class EdgeReadContext:
         return Vantage(entity="edge", id=self.edge_id)
 
 
+EDGE_IDENTITY: Final[tuple[Col, ...]] = (
+    ENTERPRISE_ID,
+    EDGE_ID,
+    EDGE_NAME,
+    EDGE_LOGICAL_ID,
+)
+
+
+def resolved_edge_cells(edge: EdgeIdentity | None) -> dict[str, object]:
+    """*edge*'s name and logical ID cells; null when unresolved."""
+    return {
+        EDGE_NAME.name: field(edge, "name"),
+        EDGE_LOGICAL_ID.name: plain(field(edge, "logical_id")),
+    }
+
+
 def edge_cells(
     enterprise_id: int | None, edge_id: int, names: Names
 ) -> dict[str, object]:
-    """An edge's identity cells, with its name and logical ID from *names*."""
-    edge = names.edge_by_id(edge_id)
+    """The ``EDGE_IDENTITY`` cells of edge *edge_id*, named from *names*."""
     return {
-        "enterprise_id": enterprise_id,
-        "edge_id": edge_id,
-        "edge_name": None if edge is None else edge.name,
-        "edge_logical_id": None if edge is None else str(edge.logical_id),
+        ENTERPRISE_ID.name: enterprise_id,
+        EDGE_ID.name: edge_id,
+    } | resolved_edge_cells(names.edge_by_id(edge_id))
+
+
+def link_cells(link: LinkIdentity | None) -> dict[str, object]:
+    """*link*'s own identity cells; null when unresolved."""
+    return {
+        LINK_ID.name: field(link, "id"),
+        LINK_NAME.name: field(link, "name"),
+        LINK_LOGICAL_ID.name: field(link, "logical_id") or None,
+        LINK_INTERNAL_ID.name: plain(field(link, "internal_id")),
     }
 
 

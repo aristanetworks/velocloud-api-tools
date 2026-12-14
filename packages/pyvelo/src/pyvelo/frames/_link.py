@@ -14,8 +14,12 @@ from pyvelo.client.schemas.metrics import (
 )
 from pyvelo.core import value_or
 from pyvelo.core.identity import link_name
-from pyvelo.frames._edge import edge_series_frame, edge_totals_frame
-from pyvelo.frames._flow_columns import link_identity_cells
+from pyvelo.frames._edge import (
+    edge_cells,
+    edge_series_frame,
+    edge_totals_frame,
+    link_cells,
+)
 from pyvelo.frames._helpers import (
     VERB,
     CounterSpec,
@@ -204,17 +208,16 @@ LINK_AVAILABILITY_COLUMNS: Final[tuple[Col, ...]] = (
 
 def _unresolved_link_cells(
     item: EdgeLinkMetricsItem | EdgeLinkSeriesItem,
-    where: EdgeLinkMetricsLink | None,
+    where: EdgeLinkMetricsLink,
     item_logical_id: str | None,
 ) -> dict[str, object]:
-    where = where or EdgeLinkMetricsLink()
     logical_id = item_logical_id or value_or(where.logical_id, None)
     return {
-        "link_name": link_name(
+        LINK_NAME.name: link_name(
             value_or(where.display_name, None), value_or(item.name, None), logical_id
         ),
-        "link_logical_id": logical_id,
-        "link_internal_id": value_or(where.internal_id, None),
+        LINK_LOGICAL_ID.name: logical_id,
+        LINK_INTERNAL_ID.name: value_or(where.internal_id, None),
     }
 
 
@@ -226,18 +229,17 @@ def _identity(
 ) -> dict[str, object]:
     link_id = value_or(item.link_id, None)
     link = None if link_id is None else names.link_by_id(link_id)
-    where = value_or(item.link, None)
+    where = value_or(item.link, None) or EdgeLinkMetricsLink()
     return (
         {c.name: None for c in LINK_IDENTITY_COLUMNS}
-        | link_identity_cells(link, names.edge_by_id(ctx.edge_id))
+        | edge_cells(ctx.enterprise_id, ctx.edge_id, names)
+        | link_cells(link)
         | (_unresolved_link_cells(item, where, item_logical_id) if link is None else {})
         | {
-            "enterprise_id": ctx.enterprise_id,
-            "edge_id": ctx.edge_id,
-            "link_id": link_id,
-            "interface": value_or(where.interface, None) if where else None,
-            "link_ip_address": value_or(where.ip_address, None) if where else None,
-            "isp": value_or(where.isp, None) if where else None,
+            LINK_ID.name: link_id,
+            INTERFACE.name: value_or(where.interface, None),
+            LINK_IP_ADDRESS.name: value_or(where.ip_address, None),
+            ISP.name: value_or(where.isp, None),
         }
     )
 
@@ -336,22 +338,23 @@ def _aggregate_identity(
         where.link_logical_id, None
     )
     return {
-        "enterprise_id": row_enterprise,
-        "enterprise_name": value_or(where.enterprise_name, None),
-        "edge_id": value_or(where.edge_id, None),
-        "edge_name": value_or(where.edge_name, None),
-        "edge_logical_id": plain(where.edge_logical_id) or plain(item.edge_logical_id),
-        "link_id": link_id if link_id is not None else nested_id,
-        "link_name": link_name(
+        ENTERPRISE_ID.name: enterprise_id if row_enterprise is None else row_enterprise,
+        ENTERPRISE_NAME.name: value_or(where.enterprise_name, None),
+        EDGE_ID.name: value_or(where.edge_id, None),
+        EDGE_NAME.name: value_or(where.edge_name, None),
+        EDGE_LOGICAL_ID.name: plain(item.edge_logical_id)
+        or plain(where.edge_logical_id),
+        LINK_ID.name: link_id if link_id is not None else nested_id,
+        LINK_NAME.name: link_name(
             value_or(where.display_name, None), value_or(item.name, None), logical_id
         ),
-        "link_logical_id": logical_id,
-        "link_internal_id": value_or(where.internal_id, None),
-        "interface": value_or(where.interface, None),
-        "link_ip_address": value_or(where.link_ip_address, None),
-        "isp": value_or(where.isp, None),
-        "edge_state": plain(value_or(where.edge_state, None)),
-        "link_state": plain(value_or(where.link_state, None)),
+        LINK_LOGICAL_ID.name: logical_id,
+        LINK_INTERNAL_ID.name: value_or(where.internal_id, None),
+        INTERFACE.name: value_or(where.interface, None),
+        LINK_IP_ADDRESS.name: value_or(where.link_ip_address, None),
+        ISP.name: value_or(where.isp, None),
+        EDGE_STATE.name: plain(value_or(where.edge_state, None)),
+        LINK_STATE.name: plain(value_or(where.link_state, None)),
     }
 
 

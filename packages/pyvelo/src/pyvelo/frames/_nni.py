@@ -14,6 +14,7 @@ from pyvelo.frames._helpers import (
     metric_columns,
 )
 from pyvelo.frames._metric_series import metric_series_frame
+from pyvelo.frames._names import segment_cells
 from pyvelo.frames.columns import Col, totals_frame
 from pyvelo.frames.id_columns import (
     ENTERPRISE_ID,
@@ -68,14 +69,11 @@ def _identity(
     item: GetEnterpriseNniMetricsResultItem | GetEnterpriseNniSeriesResultItem,
     names: Names,
 ) -> dict[str, object]:
-    segment = names.segment_by_logical_id(item.segment_logical_id)
     return {
-        "enterprise_id": enterprise_id,
-        "gateway_logical_id": gateway_logical_id_text(item.gateway_logical_id),
-        "segment_id": None if segment is None else segment.segment_id,
-        "segment_name": None if segment is None else segment.name,
-        "segment_logical_id": str(item.segment_logical_id),
-    }
+        ENTERPRISE_ID.name: enterprise_id,
+        GATEWAY_LOGICAL_ID.name: gateway_logical_id_text(item.gateway_logical_id),
+        SEGMENT_LOGICAL_ID.name: str(item.segment_logical_id),
+    } | segment_cells(names.segment_by_logical_id(item.segment_logical_id))
 
 
 def nni_totals_frame(  # noqa: PLR0913 (the parts of one frame)
@@ -92,7 +90,7 @@ def nni_totals_frame(  # noqa: PLR0913 (the parts of one frame)
     convert = {m.name: cell_converter(m) for m in measures}
     rows = [
         _identity(enterprise_id, item, names)
-        | {"vni_id": value_or(item.vni_id, None)}
+        | {VNI_ID.name: value_or(item.vni_id, None)}
         | {n: f(getattr(item, n)) for n, f in convert.items()}
         for item in items
     ]

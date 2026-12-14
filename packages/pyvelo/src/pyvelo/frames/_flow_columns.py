@@ -10,9 +10,11 @@ import polars as pl
 
 from pyvelo.client.enums.metrics import BasicMetricViewBy
 from pyvelo.core.base import is_int
+from pyvelo.frames._edge import link_cells, resolved_edge_cells
 from pyvelo.frames._helpers import cells, field
 from pyvelo.frames._inventory import attr, plain
 from pyvelo.frames._link_insights import LINK_IDENTITY_COLUMNS
+from pyvelo.frames._names import segment_cells
 from pyvelo.frames.columns import Col
 from pyvelo.frames.enums import FlowGroupBy
 from pyvelo.frames.id_columns import (
@@ -27,6 +29,7 @@ from pyvelo.frames.id_columns import (
     EDGE_ID,
     EDGE_LOGICAL_ID,
     EDGE_NAME,
+    LINK_ID,
     SEGMENT_ID,
     SEGMENT_NAME,
     SOURCE_IP,
@@ -37,7 +40,6 @@ from pyvelo.frames.meta import ColumnMeta, Facets
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
-    from pyvelo.core.identity import EdgeIdentity, LinkIdentity
     from pyvelo.frames._names import Names
     from pyvelo.frames.meta import Direction, Unit
 
@@ -150,10 +152,7 @@ def _category_cells(category_id: int | None, names: Names) -> dict[str, object]:
 
 def _segment_cells(segment_id: int | None, names: Names) -> dict[str, object]:
     segment = None if segment_id is None else names.segment(segment_id)
-    return {
-        "segment_id": segment_id,
-        "segment_name": field(segment, "name"),
-    }
+    return segment_cells(segment, segment_id)
 
 
 def _device_cells(key: object) -> dict[str, object]:
@@ -179,30 +178,16 @@ def _device_totals(item: Any, names: Names) -> dict[str, object]:
     }
 
 
-def link_identity_cells(
-    link: LinkIdentity | None, edge: EdgeIdentity | None
-) -> dict[str, object]:
-    """The edge and link identity cells of a resolved *link* on *edge*."""
-    return {
-        "edge_id": field(link, "edge_id"),
-        "edge_name": field(edge, "name"),
-        "edge_logical_id": plain(field(edge, "logical_id")),
-        "link_id": field(link, "id"),
-        "link_name": field(link, "name"),
-        "link_logical_id": field(link, "logical_id") or None,
-        "link_internal_id": plain(field(link, "internal_id")),
-    }
-
-
 def _link_cells(item: Any, names: Names) -> dict[str, object]:
     link_id = _first_int(item, "link_id")
     link = None if link_id is None else names.link_by_id(link_id)
     edge = None if link is None else names.edge_by_id(link.edge_id)
-    blank: dict[str, object] = {c.name: None for c in LINK_GROUP_COLUMNS}
     return (
-        blank
-        | link_identity_cells(link, edge)
-        | {"link_id": link_id, "service_groups": field(item, "service_groups")}
+        {c.name: None for c in LINK_GROUP_COLUMNS}
+        | {EDGE_ID.name: field(link, "edge_id")}
+        | resolved_edge_cells(edge)
+        | link_cells(link)
+        | {LINK_ID.name: link_id, SERVICE_GROUPS.name: field(item, "service_groups")}
     )
 
 

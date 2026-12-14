@@ -14,6 +14,7 @@ from pyvelo.client.enums.monitoring import (
     LinkInsightsWanLinkType,
 )
 from pyvelo.core import value_or
+from pyvelo.frames._edge import EDGE_IDENTITY
 from pyvelo.frames._helpers import cells, field
 from pyvelo.frames._inventory import attr, plain
 from pyvelo.frames._names import (
@@ -24,9 +25,6 @@ from pyvelo.frames._names import (
 )
 from pyvelo.frames.columns import UTC_TIMESTAMP, Col, declared_frame
 from pyvelo.frames.id_columns import (
-    EDGE_ID,
-    EDGE_LOGICAL_ID,
-    EDGE_NAME,
     ENTERPRISE_ID,
     INTERFACE,
     ISP,
@@ -146,10 +144,7 @@ WAN_LINK_MODE: Final = attr(
 RANK: Final = attr("rank", pl.Int64, "The row's place in the VCO's order, from 1.")
 
 LINK_IDENTITY_COLUMNS: Final[tuple[Col, ...]] = (
-    ENTERPRISE_ID,
-    EDGE_ID,
-    EDGE_NAME,
-    EDGE_LOGICAL_ID,
+    *EDGE_IDENTITY,
     LINK_ID,
     LINK_NAME,
     LINK_LOGICAL_ID,
@@ -176,7 +171,7 @@ LINK_GRAIN: Final[tuple[str, ...]] = (
 
 _VIEW_COLUMNS: Final[Mapping[DegradationViewBy, tuple[Col, ...]]] = {
     DegradationViewBy.LINK: LINK_IDENTITY_COLUMNS,
-    DegradationViewBy.EDGE: (ENTERPRISE_ID, EDGE_ID, EDGE_NAME, EDGE_LOGICAL_ID),
+    DegradationViewBy.EDGE: EDGE_IDENTITY,
     DegradationViewBy.ISP: (ENTERPRISE_ID, ISP),
 }
 _VIEW_GRAIN: Final[Mapping[DegradationViewBy, tuple[str, ...]]] = {

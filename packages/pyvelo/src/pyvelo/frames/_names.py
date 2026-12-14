@@ -16,6 +16,7 @@ from pyvelo.core.identity import (
     SegmentId,
     SegmentLogicalId,
 )
+from pyvelo.frames.id_columns import SEGMENT_ID, SEGMENT_NAME
 from pyvelo.resolvers.application import ApplicationResolver
 from pyvelo.resolvers.base import ResolutionError, ResolverContext, ResolverRegistry
 from pyvelo.resolvers.edge import EdgeResolver
@@ -32,6 +33,15 @@ if TYPE_CHECKING:
         LinkIdentity,
         SegmentIdentity,
     )
+
+
+def segment_cells(
+    segment: SegmentIdentity | None, segment_id: int | None = None
+) -> dict[str, object]:
+    """*segment*'s ID and name cells; unresolved, *segment_id* and a null name."""
+    if segment is None:
+        return {SEGMENT_ID.name: segment_id, SEGMENT_NAME.name: None}
+    return {SEGMENT_ID.name: segment.segment_id, SEGMENT_NAME.name: segment.name}
 
 
 def edge_by_logical_id(

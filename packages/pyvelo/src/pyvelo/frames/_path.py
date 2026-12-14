@@ -7,7 +7,12 @@ from typing import TYPE_CHECKING, Final
 import polars as pl
 
 from pyvelo.client.enums.metrics import PathSeriesViewBy, SdwanPeerPathMetric
-from pyvelo.frames._edge import edge_cells, edge_series_frame, edge_totals_frame
+from pyvelo.frames._edge import (
+    EDGE_IDENTITY,
+    edge_cells,
+    edge_series_frame,
+    edge_totals_frame,
+)
 from pyvelo.frames._helpers import (
     VERB,
     CounterSpec,
@@ -23,10 +28,6 @@ from pyvelo.frames.id_columns import (
     DST_INTERFACE_NAME,
     DST_LINK_LOGICAL_ID,
     DST_LINK_NAME,
-    EDGE_ID,
-    EDGE_LOGICAL_ID,
-    EDGE_NAME,
-    ENTERPRISE_ID,
     PEER_LOGICAL_ID,
     PEER_NAME,
     SRC_INTERFACE_NAME,
@@ -51,22 +52,18 @@ if TYPE_CHECKING:
     from pyvelo.frames.meta import Stage, Unit
 
 _PEER_IDENTITY: Final[tuple[Col, ...]] = (
-    ENTERPRISE_ID,
-    EDGE_ID,
-    EDGE_NAME,
-    EDGE_LOGICAL_ID,
+    *EDGE_IDENTITY,
     PEER_LOGICAL_ID,
     PEER_NAME,
 )
-_PATH_IDENTITY: Final[tuple[Col, ...]] = (
-    *_PEER_IDENTITY,
-    SRC_LINK_LOGICAL_ID,
-    SRC_LINK_NAME,
-    SRC_INTERFACE_NAME,
+type _EndColumns = tuple[Col, Col, Col]
+_SOURCE: Final[_EndColumns] = (SRC_LINK_LOGICAL_ID, SRC_LINK_NAME, SRC_INTERFACE_NAME)
+_DESTINATION: Final[_EndColumns] = (
     DST_LINK_LOGICAL_ID,
     DST_LINK_NAME,
     DST_INTERFACE_NAME,
 )
+_PATH_IDENTITY: Final[tuple[Col, ...]] = (*_PEER_IDENTITY, *_SOURCE, *_DESTINATION)
 PATH_TYPE: Final = attr(
     "path_type", pl.Utf8, "The path's address family, such as IPv4."
 )
@@ -165,16 +162,17 @@ def _peer_cells(
 ) -> dict[str, object]:
     device = plain(item.destination.device_logical_id) or str(peer_logical_id)
     return edge_cells(ctx.enterprise_id, ctx.edge_id, names) | {
-        "peer_logical_id": device,
-        "peer_name": plain(item.destination.device_name),
+        PEER_LOGICAL_ID.name: device,
+        PEER_NAME.name: plain(item.destination.device_name),
     }
 
 
-def _end_cells(side: str, end: SdwanEdgePeerPathLink) -> dict[str, object]:
+def _end_cells(end: SdwanEdgePeerPathLink, columns: _EndColumns) -> dict[str, object]:
+    logical_id, name, interface = columns
     return {
-        f"{side}_link_logical_id": plain(end.link_logical_id),
-        f"{side}_link_name": plain(end.link_name),
-        f"{side}_interface_name": plain(end.interface_name),
+        logical_id.name: plain(end.link_logical_id),
+        name.name: plain(end.link_name),
+        interface.name: plain(end.interface_name),
     }
 
 
@@ -186,8 +184,8 @@ def _path_cells(
 ) -> dict[str, object]:
     return (
         _peer_cells(item, peer_logical_id, ctx, names)
-        | _end_cells("src", item.source)
-        | _end_cells("dst", item.destination)
+        | _end_cells(item.source, _SOURCE)
+        | _end_cells(item.destination, _DESTINATION)
     )
 
 
@@ -208,9 +206,9 @@ def path_totals_frame(
         rows.append(
             _path_cells(item, peer_logical_id, ctx, names)
             | {
-                "path_type": plain(item.path_type),
-                "ip_preference": plain(item.ip_preference),
-                "status": plain(item.status),
+                PATH_TYPE.name: plain(item.path_type),
+                IP_PREFERENCE.name: plain(item.ip_preference),
+                PATH_STATUS.name: plain(item.status),
             }
             | {n: f(values.get(n)) for n, f in convert.items()}
         )

@@ -9,15 +9,13 @@ import polars as pl
 from pyvelo.client.enums.metrics import NsdTunnelStatsMetric
 from pyvelo.client.schemas.metrics import NsdTunnelStatsResultItem
 from pyvelo.core import value_or
-from pyvelo.frames._edge import edge_cells
+from pyvelo.frames._edge import EDGE_IDENTITY, edge_cells
 from pyvelo.frames._helpers import CounterSpec, counter_measure, metric_columns
 from pyvelo.frames._metric_series import metric_series_frame
 from pyvelo.frames.columns import Col
 from pyvelo.frames.id_columns import (
     EDGE_ID,
     EDGE_IP,
-    EDGE_LOGICAL_ID,
-    EDGE_NAME,
     ENTERPRISE_ID,
     GATEWAY_IP,
     NSD_LOGICAL_ID,
@@ -44,10 +42,7 @@ _GATEWAY_IDENTITY: Final[tuple[Col, ...]] = (
     GATEWAY_IP,
 )
 _EDGE_IDENTITY: Final[tuple[Col, ...]] = (
-    ENTERPRISE_ID,
-    EDGE_ID,
-    EDGE_NAME,
-    EDGE_LOGICAL_ID,
+    *EDGE_IDENTITY,
     NSD_LOGICAL_ID,
     NSD_PUBLIC_IP,
     EDGE_IP,
@@ -127,12 +122,12 @@ def _tunnel_cells(
 ) -> dict[str, object]:
     if isinstance(item, NsdTunnelStatsResultItem):
         return {
-            "nsd_public_ip": value_or(item.data_center_public_ip, None),
-            "gateway_ip": value_or(item.gateway_ip, None),
+            NSD_PUBLIC_IP.name: value_or(item.data_center_public_ip, None),
+            GATEWAY_IP.name: value_or(item.gateway_ip, None),
         }
     return {
-        "nsd_public_ip": value_or(item.nvs_public_ip, None),
-        "edge_ip": value_or(item.edge_ip, None),
+        NSD_PUBLIC_IP.name: value_or(item.nvs_public_ip, None),
+        EDGE_IP.name: value_or(item.edge_ip, None),
     }
 
 
@@ -151,14 +146,14 @@ def nsd_series_frame(  # noqa: PLR0913 (the parts of one frame)
     measures = [nsd_measure(n) for n in metric_columns(metrics)]
     base: dict[str, object]
     if edge_id is None:
-        base = {"enterprise_id": enterprise_id}
+        base = {ENTERPRISE_ID.name: enterprise_id}
         identity, grain = _GATEWAY_IDENTITY, _GATEWAY_GRAIN
         vantage = Vantage(entity="gateway", column=GATEWAY_IP.name)
     else:
         base = edge_cells(enterprise_id, edge_id, names)
         identity, grain = _EDGE_IDENTITY, _EDGE_GRAIN
         vantage = Vantage(entity="edge", id=edge_id)
-    base["nsd_logical_id"] = str(nsd_logical_id)
+    base[NSD_LOGICAL_ID.name] = str(nsd_logical_id)
     entries = [(base | _tunnel_cells(i), value_or(i.series, [])) for i in items]
     return metric_series_frame(
         entries,

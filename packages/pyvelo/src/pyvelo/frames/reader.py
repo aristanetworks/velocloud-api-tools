@@ -71,7 +71,7 @@ from pyvelo.core.base import missing_if_none
 from pyvelo.core.filters import FieldRef, iter_conditions
 from pyvelo.frames._buckets import bucket_grid
 from pyvelo.frames._collect import cut_warnings
-from pyvelo.frames._edge import EdgeReadContext, edge_cells
+from pyvelo.frames._edge import EDGE_IDENTITY, EdgeReadContext, edge_cells
 from pyvelo.frames._events import events_frame
 from pyvelo.frames._firewall import (
     RankedRead,
@@ -95,7 +95,6 @@ from pyvelo.frames._flow import (
     read_enterprise_flow_metrics,
 )
 from pyvelo.frames._health import (
-    EDGE_IDENTITY,
     GATEWAY_IDENTITY,
     HealthContext,
     health_series_frame,
@@ -148,6 +147,7 @@ from pyvelo.frames._qoe import QoeContext, qoe_frame
 from pyvelo.frames._time import align_interval, utc_now
 from pyvelo.frames.enums import EnterpriseFirewallType
 from pyvelo.frames.frame import Frame
+from pyvelo.frames.id_columns import GATEWAY_ID
 from pyvelo.frames.meta import AppliedFilter, Source, Vantage, source_params
 
 if typing.TYPE_CHECKING:
@@ -978,7 +978,7 @@ class FrameReader:
         return HealthContext(
             entity="gateway",
             identity=GATEWAY_IDENTITY,
-            cells={"gateway_id": gateway_id},
+            cells={GATEWAY_ID.name: gateway_id},
             enterprise_id=None,
             interval=interval,
             source=_source(method, gateway_id=gateway_id, interval=interval, **params),

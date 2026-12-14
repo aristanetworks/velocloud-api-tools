@@ -1,6 +1,7 @@
 """Real protocol regressions for bulk-link scope, identity and coverage."""
 
 from typing import cast
+from uuid import UUID
 
 import httpx2
 import pytest
@@ -218,6 +219,33 @@ async def test_missing_identity_and_duplicate_link_ids_are_not_invented_or_dropp
     assert rows[2]["link_id"] == 12
     assert rows[2]["enterprise_id"] is None
     assert rows[3]["edge_id"] is None
+
+
+async def test_scoped_rows_without_an_enterprise_take_the_scope(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    frame = await _aggregate(
+        mock_vco_client, [{"linkId": 1, "link": {"edgeId": 2}}], enterprise_id=42
+    )
+    assert frame.rows[0]["enterprise_id"] == 42
+
+
+async def test_aggregate_edge_logical_id_prefers_item_value(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    item_id, nested_id = str(UUID(int=1)), str(UUID(int=2))
+    frame = await _aggregate(
+        mock_vco_client,
+        [
+            {
+                "linkId": 1,
+                "edgeLogicalId": item_id,
+                "link": {"edgeLogicalId": nested_id},
+            },
+            {"linkId": 2, "link": {"edgeLogicalId": nested_id}},
+        ],
+    )
+    assert [r["edge_logical_id"] for r in frame.rows] == [item_id, nested_id]
 
 
 @pytest.mark.parametrize(

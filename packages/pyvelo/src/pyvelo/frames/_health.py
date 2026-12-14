@@ -12,13 +12,7 @@ from pyvelo.frames._helpers import cell_converter, metric_columns
 from pyvelo.frames._time import SeriesSpan, interval_end, series_span
 from pyvelo.frames.columns import TS, Col, declared_frame, totals_frame
 from pyvelo.frames.display_names import with_stat_display
-from pyvelo.frames.id_columns import (
-    EDGE_ID,
-    EDGE_LOGICAL_ID,
-    EDGE_NAME,
-    ENTERPRISE_ID,
-    GATEWAY_ID,
-)
+from pyvelo.frames.id_columns import GATEWAY_ID
 from pyvelo.frames.meta import ENTITY_KEYS, IRREGULAR, ColumnMeta
 
 if TYPE_CHECKING:
@@ -85,12 +79,6 @@ SAMPLES: Final = Col(
         description="Stored health samples in the interval.",
     ),
     pl.Int64,
-)
-EDGE_IDENTITY: Final[tuple[Col, ...]] = (
-    ENTERPRISE_ID,
-    EDGE_ID,
-    EDGE_NAME,
-    EDGE_LOGICAL_ID,
 )
 GATEWAY_IDENTITY: Final[tuple[Col, ...]] = (GATEWAY_ID,)
 
