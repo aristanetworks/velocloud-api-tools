@@ -139,6 +139,19 @@ def test_a_missing_row_on_an_addressed_edge_is_refused() -> None:
         put_vlans_at(wire, {"corp": CORP, "guest": GUEST}, SPOKES)
 
 
+def test_an_edge_vlan_row_the_profile_lacks_is_refused() -> None:
+    def extra(modules: Any) -> None:
+        lan = modules["deviceSettings"]["data"]["lan"]
+        lan["networks"].append(lan["networks"][0] | {"vlanId": 99, "name": "x99"})
+
+    wire = edited(spoke_1(), extra)
+    value = readable(EDGE_VLANS.get(spoke_1(), edge_at(SPOKES, "ut1-spoke-1")[1]))
+    with pytest.raises(
+        PutError, match="the edge has a row for VLAN 99 the profile lacks"
+    ):
+        put_vlans_at(wire, value, SPOKES)
+
+
 def test_existing_rows_keep_their_interfaces() -> None:
     stage = "35-scratch-vlan"
     wire, names = edge_at(stage, "ut1-spoke-1")
@@ -200,3 +213,32 @@ def test_an_unchanged_port_keeps_its_stored_addressing(key: str, stored: Json) -
     value = readable(EDGE_INTERFACES.get(wire, names))
     written = EDGE_INTERFACES_PUT.put(wire, value, desired_at(stage))
     assert routed(written, "GE4") == routed(wire, "GE4")
+
+
+def without_ge4(modules: Any) -> None:
+    data = modules["deviceSettings"]["data"]
+    data["routedInterfaces"] = [
+        r for r in data["routedInterfaces"] if r["name"] != "GE4"
+    ]
+
+
+def test_a_static_port_with_no_edge_row_and_nothing_wanted_is_left() -> None:
+    stage = "38-transport-groups"
+    wire = edited(hub_1(stage), without_ge4)
+    names = edge_at(stage, "ut1-hub-1")[1]
+    value = readable(EDGE_INTERFACES.get(wire, names))
+    assert value["GE4"] == EdgeInterface()
+    written = EDGE_INTERFACES_PUT.put(wire, value, desired_at(stage))
+    assert written.modules == wire.modules
+
+
+def test_a_static_port_with_no_edge_row_cannot_take_an_address() -> None:
+    stage = "38-transport-groups"
+    wire = edited(hub_1(stage), without_ge4)
+    names = edge_at(stage, "ut1-hub-1")[1]
+    value = readable(EDGE_INTERFACES.get(wire, names))
+    value["GE4"] = EdgeInterface(
+        address=IPv4Interface("192.0.2.2/30"), gateway=IPv4Address("192.0.2.1")
+    )
+    with pytest.raises(PutError, match="the edge has no routed row for port GE4"):
+        EDGE_INTERFACES_PUT.put(wire, value, desired_at(stage))

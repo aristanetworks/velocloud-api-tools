@@ -103,6 +103,9 @@ def put_edge_vlans(
     rows = networks(wire)
     held = {vlan_id_of(row) for row in rows}
     missing = [str(w.made.get("name")) for i, w in wanted.items() if i not in held]
+    if unknown := sorted(i for i in held if isinstance(i, int) and i not in wanted):
+        ids = ", ".join(map(str, unknown))
+        raise PutError(f"the edge has a row for VLAN {ids} the profile lacks")
     if rows and missing:
         raise PutError(f"the edge has no row for VLAN {', '.join(missing)}")
 
