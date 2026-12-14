@@ -37,6 +37,7 @@ from pyvelo.client.filters.spec import IdOf
 from pyvelo.client.schemas.configuration import EnterpriseConfigurationProfile
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdges
 from pyvelo.client.schemas.event import GetEnterpriseEvents
+from pyvelo.client.schemas.firewall_log import GetFirewallLogs
 from pyvelo.client.schemas.link_quality import GetLinkQualityEvents
 from pyvelo.client.schemas.metrics import (
     GetAggregateEdgeLinkMetrics,
@@ -82,6 +83,7 @@ from pyvelo.frames._firewall import (
     refuse_unsent,
     totals,
 )
+from pyvelo.frames._firewall_log import firewall_log_frame
 from pyvelo.frames._flow import (
     ENTERPRISE_NAMES,
     FLOW_NAMES,
@@ -1160,6 +1162,32 @@ class FrameReader:
             source=source,
             warnings=cut_warnings(collected, max_items),
             filters=applied_filter(paged.filter_report, collected),
+        )
+
+    async def get_firewall_logs(
+        self,
+        interval: ApiInterval,
+        *,
+        filters: Filter | None = None,
+        max_items: int = 10_000,
+    ) -> Frame:
+        """Firewall log entries over *interval*, newest first, up to *max_items*."""
+        source = _source(
+            "get_firewall_logs", interval=interval, filters=filters, max_items=max_items
+        )
+        request = GetFirewallLogs(
+            enterprise_id=self._enterprise_or_missing, interval=interval
+        )
+        paged = self._client.get_firewall_logs(request, filters=filters)
+        collected = await paged.collect(max_items)
+        return firewall_log_frame(
+            collected.items,
+            interval=interval,
+            filters=applied_filter(paged.filter_report, collected),
+            report=paged.filter_report,
+            warnings=cut_warnings(collected, max_items),
+            source=source,
+            enterprise_id=self._enterprise_id,
         )
 
     # -----------------------------------------------------------------------

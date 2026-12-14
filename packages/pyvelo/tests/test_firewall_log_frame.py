@@ -1,19 +1,22 @@
+from collections.abc import AsyncGenerator
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast, final
 
 import polars as pl
 import pytest
 from firewall_search import HIT_REPLY_PAGE, ROW_REPLY_PAGE
 from pyvelo.client.filters.report import FilterReport
 from pyvelo.client.filters.spec import FilterError
-from pyvelo.client.paged import Collected
-from pyvelo.client.schemas.firewall_log import FirewallLogEntry
+from pyvelo.client.paged import Collected, Paged, ReadRecord
+from pyvelo.client.schemas.firewall_log import FirewallLogEntry, GetFirewallLogs
 from pyvelo.client.schemas.search import SearchRow
 from pyvelo.core import ApiInterval
+from pyvelo.core.base import PaginatedResult, PaginationMetadata
 from pyvelo.core.filters import F
 from pyvelo.frames._collect import applied_filter, cut_warnings, scan_budget_warning
 from pyvelo.frames._firewall_log import FIREWALL_LOG_COLUMNS, firewall_log_frame
 from pyvelo.frames.meta import AppliedFilter, FrameMeta, Source
+from pyvelo.frames.reader import FrameReader
 
 START = datetime(2026, 1, 1, tzinfo=UTC)
 INTERVAL = ApiInterval(start=START, end=START + timedelta(hours=1))
@@ -230,3 +233,58 @@ def test_grouping_a_firewall_log_by_timestamp_still_gives_totals() -> None:
     grouped = _frame(_hit_entries()).group_by("timestamp").agg(sum_="bytes_sent")
 
     assert _meta(grouped).kind == "totals"
+
+
+@final
+class _FakeClient:
+    def __init__(self, entries: list[FirewallLogEntry]) -> None:
+        self.entries = entries
+        self.requests: list[GetFirewallLogs] = []
+        self.filters: list[Any] = []
+
+    def get_firewall_logs(
+        self, request: GetFirewallLogs, *, filters: Any = None
+    ) -> Paged[FirewallLogEntry]:
+        self.requests.append(request)
+        self.filters.append(filters)
+        record = ReadRecord()
+
+        async def fetch(_: Any) -> AsyncGenerator[PaginatedResult[FirewallLogEntry]]:
+            record.filter_report = FilterReport(sent=(), local=(), notes=HIT_NOTES)
+            meta = PaginationMetadata(more=False)
+            yield PaginatedResult.model_construct(metadata=meta, data=self.entries)
+
+        return Paged(fetch, request).recorded(record)
+
+
+def _reader(client: _FakeClient) -> FrameReader:
+    return FrameReader(cast("Any", client), enterprise_id=7)
+
+
+async def test_the_reader_passes_the_interval_and_filters_to_the_client() -> None:
+    client = _FakeClient(_hit_entries())
+    wanted = F.session_id == 1002
+
+    frame = await _reader(client).get_firewall_logs(INTERVAL, filters=wanted)
+
+    assert client.requests[0].interval == INTERVAL
+    assert client.requests[0].enterprise_id == 7
+    assert client.filters == [wanted]
+    assert _meta(frame).kind == "firewall_log"
+    assert _meta(frame).interval_start == START
+    assert _meta(frame).interval_end == START + timedelta(hours=1)
+    assert _meta(frame).reply_form == "hit"
+    assert _meta(frame).source.method == "get_firewall_logs"
+    assert _meta(frame).enterprise_id == 7
+
+
+async def test_the_reader_marks_a_read_cut_by_max_items() -> None:
+    client = _FakeClient(_hit_entries())
+
+    frame = await _reader(client).get_firewall_logs(INTERVAL, max_items=2)
+
+    assert frame.to_polars().height == 2
+    assert _meta(frame).warnings == ["truncated at max_items=2"]
+    applied = _meta(frame).filters
+    assert applied is not None
+    assert applied.truncated_reason == "max_items"
