@@ -32,11 +32,19 @@ import operator
 from collections.abc import Callable, Iterable, Sequence
 from datetime import datetime
 from enum import Enum
-from functools import cache
-from typing import TYPE_CHECKING, Any, Final, NamedTuple, cast, final, override
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Final,
+    NamedTuple,
+    cast,
+    final,
+    get_args,
+    override,
+)
 from uuid import UUID
 
-from pydantic import MISSING, TypeAdapter, ValidationError
+from pydantic import MISSING
 
 from pyvelo.client.filters.report import FilterReport, report_or_none
 from pyvelo.client.filters.spec import (
@@ -92,17 +100,28 @@ _PARAM_OPS: Final[frozenset[Op]] = frozenset({"==", "in"})
 _DIRS: Final[dict[str, SortDir]] = {"asc": "ASC", "desc": "DESC"}
 
 
-@cache
-def _metrics_of(model: type[VcoModel]) -> TypeAdapter[object]:
-    return TypeAdapter(model.model_fields["metrics"].annotation or object)
+def _enum_in(annotation: object) -> type[Enum] | None:
+    if isinstance(annotation, type) and issubclass(annotation, Enum):
+        return annotation
+    return next(
+        (found for arg in get_args(annotation) if (found := _enum_in(arg))), None
+    )
 
 
 def _takes_metric(request: VcoModel, metric: str) -> bool:
-    try:
-        _ = _metrics_of(type(request)).validate_python([metric])
-    except ValidationError:
-        return False
-    return True
+    enum = _enum_in(type(request).model_fields["metrics"].annotation)
+    if enum is None:
+        raise TypeError(
+            f"{type(request).__name__}.metrics names no enum of metrics, so pyvelo "
+            f"cannot tell whether the VCO would take rank {metric!r} in it"
+        )
+    return metric in {member.value for member in enum}
+
+
+def _ranked_as(request: VcoModel, rank: str) -> object:
+    field = type(request).model_fields.get("sort")
+    enum = None if field is None else _enum_in(field.annotation)
+    return rank if enum is None else enum(rank)
 
 
 class Split[W](NamedTuple):
@@ -124,7 +143,7 @@ class Split[W](NamedTuple):
         if self.sort_by:
             update["sort_by"] = self.sort_by
         if self.rank is not None:
-            update["sort"] = self.rank
+            update["sort"] = _ranked_as(request, self.rank)
             metrics: object = getattr(request, "metrics", MISSING)
             # The VCO returns no rows when it ranks by a metric it was not asked for.
             if (

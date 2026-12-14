@@ -8,6 +8,7 @@ from pydantic import BaseModel, ValidationError
 from pyvelo.client import FilterError
 from pyvelo.client.enums.metrics import (
     EnterpriseFirewallEdgeSummaryMetric,
+    EnterpriseFirewallEdgeSummarySortMetric,
     EnterpriseFirewallIdpsViewBy,
     EnterpriseFirewallMaliciousIpViewBy,
     EnterpriseFirewallUrlCategoryViewBy,
@@ -392,35 +393,31 @@ def test_ranks_only_requests_refuse_a_raw_sort(method: str) -> None:
         )
 
 
-@pytest.mark.parametrize(
-    ("method", "metrics"),
-    [
-        (
-            "get_enterprise_firewall_edge_summary_metrics",
-            ["idpsActions", "urlCatActions", "urlRepActions", "malIpActions"],
-        ),
-        (
-            "get_edge_firewall_malicious_ip_metrics",
-            ["threatsCount", "monitoredThreatsCount", "blockedThreatsCount"],
-        ),
-    ],
-)
-async def test_a_rank_joins_the_metrics_only_when_it_is_one(
-    mock_vco_client: MockVcoClientFactory, method: str, metrics: list[str]
-) -> None:
-    sent: list[JsonObject] = []
-    client = await mock_vco_client(recorder(sent, []))
-    _ = await _ranks_only(client, method, None)
-    assert sent[0]["metrics"] == metrics
-
-
-def test_a_rank_joins_the_metrics_whatever_else_the_request_holds() -> None:
-    request = m.GetEdgeFirewallMaliciousIpMetrics.model_construct(
+def test_a_rank_joins_the_metrics_only_when_the_metrics_take_it() -> None:
+    summary = m.GetEnterpriseFirewallEdgeSummaryMetrics(
+        metrics=[EnterpriseFirewallEdgeSummaryMetric.IDPS_ACTIONS], interval=INTERVAL
+    )
+    malicious_ip = m.GetEdgeFirewallMaliciousIpMetrics(
         edge_id=1,
         view_by=FirewallMaliciousIpViewBy.DEST_IP,
         metrics=[FirewallMaliciousIpMetric.THREATS_COUNT],
         interval=INTERVAL,
-        limit=cast("int", cast("object", "not a number")),
     )
-    plan = split(None, request.filterable, None, sort=[S.blocked_threats_count.desc()])
-    assert plan.request(request).metrics == ["threatsCount", "blockedThreatsCount"]
+    blocked = [S.blocked_threats_count.desc()]
+
+    summary_plan = split(None, summary.filterable, None)
+    malicious_ip_plan = split(None, malicious_ip.filterable, None, sort=blocked)
+
+    assert summary_plan.request(summary).metrics == ["idpsActions"]
+    assert malicious_ip_plan.request(malicious_ip).metrics == [
+        "threatsCount",
+        "blockedThreatsCount",
+    ]
+
+
+def test_a_rank_is_sent_as_a_member_of_the_requests_sort_type() -> None:
+    request = m.GetEnterpriseFirewallEdgeSummaryMetrics(
+        metrics=list(EnterpriseFirewallEdgeSummaryMetric), interval=INTERVAL
+    )
+    sent = split(None, request.filterable, None).request(request)
+    assert sent.sort is EnterpriseFirewallEdgeSummarySortMetric.TOTAL_ACTIONS
