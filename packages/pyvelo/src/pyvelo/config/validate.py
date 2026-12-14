@@ -1,82 +1,18 @@
 """Checks across files: references, edge completeness and hub VPN."""
 
 from collections.abc import Iterator
-from dataclasses import dataclass
 from pathlib import PurePosixPath
-from typing import cast, get_origin
+from typing import cast
 
-from pydantic import BaseModel
-
-from pyvelo.config.flatten import FieldPath, item_type, marked, render_path
+from pyvelo.config.flatten import marked, render_path
 from pyvelo.config.load import Documents
+from pyvelo.config.markers import MarkerSite, marker_sites
 from pyvelo.config.model import Edge, Profile, Resource, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT, names_of
 from pyvelo.config.model.profile import PerEdge, Routed
-from pyvelo.config.ownership import KeysOf, Kind, Ordered, Ref
+from pyvelo.config.ownership import KeysOf, Kind, Ref
 from pyvelo.config.problems import DocumentError, Problem
 from pyvelo.config.supported import unsupported
-
-
-@dataclass(frozen=True)
-class _Marked:
-    marker: Ref | KeysOf
-    value: object
-    path: FieldPath
-
-
-def _markers(resource: BaseModel) -> Iterator[_Marked]:
-    yield from _model(resource, ())
-
-
-def _model(value: BaseModel, path: FieldPath) -> Iterator[_Marked]:
-    for name, info in type(value).model_fields.items():
-        yield from _value(
-            info.annotation,
-            tuple(info.metadata),
-            _attribute(value, name),
-            (*path, name),
-        )
-
-
-def _value(
-    annotation: object,
-    metadata: tuple[object, ...],
-    value: object,
-    path: FieldPath,
-) -> Iterator[_Marked]:
-    core, marks = marked(annotation, metadata)
-    for marker in marks:
-        if isinstance(marker, Ref | KeysOf):
-            yield _Marked(marker, value, path)
-    if value is None:
-        return
-    if isinstance(value, BaseModel):
-        yield from _model(value, path)
-    elif isinstance(value, dict):
-        for key, item in cast("dict[object, object]", value).items():
-            yield from _value(item_type(core), (), item, (*path, str(key)))
-    elif isinstance(value, tuple) and get_origin(core) is tuple:
-        yield from _items(
-            item_type(core), cast("tuple[object, ...]", value), marks, path
-        )
-
-
-def _items(
-    annotation: object,
-    items: tuple[object, ...],
-    marks: tuple[object, ...],
-    path: FieldPath,
-) -> Iterator[_Marked]:
-    keyed = next((m for m in marks if isinstance(m, Ordered)), None)
-    for item in items:
-        at = path
-        if keyed is not None:
-            at = (*path, str(_attribute(item, keyed.key)))
-        yield from _value(annotation, (), item, at)
-
-
-def _attribute(value: object, name: str) -> object:
-    return cast("object", getattr(value, name))
 
 
 def _keys(value: object) -> list[str]:
@@ -89,7 +25,7 @@ def references(resource: Resource) -> frozenset[ResourceKey]:
     """Every resource that a `Ref` field of *resource* names."""
     return frozenset(
         ResourceKey(m.marker.kind, m.value)
-        for m in _markers(resource)
+        for m in marker_sites(resource)
         if isinstance(m.marker, Ref) and isinstance(m.value, str)
     )
 
@@ -102,7 +38,7 @@ def _ref_problems(
     documents: Documents, key: ResourceKey, resource: Resource
 ) -> Iterator[Problem]:
     file = documents.files.get(key)
-    for site in _markers(resource):
+    for site in marker_sites(resource):
         marker, at = site.marker, render_path(site.path)
         if isinstance(marker, Ref) and isinstance(site.value, str):
             if documents.get(ResourceKey(marker.kind, site.value)) is None:
@@ -120,13 +56,13 @@ def _keys_problems(
     documents: Documents,
     file: PurePosixPath | None,
     resource: Resource,
-    site: _Marked,
+    site: MarkerSite,
     marker: KeysOf,
 ) -> Iterator[Problem]:
     info = type(resource).model_fields[marker.via]
     _, marks = marked(info.annotation, info.metadata)
     ref = next((m for m in marks if isinstance(m, Ref)), None)
-    name = _attribute(resource, marker.via)
+    name = cast("object", getattr(resource, marker.via))
     if ref is None or not isinstance(name, str):
         return
     source = documents.get(ResourceKey(ref.kind, name))
@@ -134,7 +70,7 @@ def _keys_problems(
         return
     available: object = source
     for step in marker.path:
-        available = _attribute(available, step)
+        available = cast("object", getattr(available, step))
     allowed = _keys(available)
     for key in _keys(site.value):
         if key not in allowed:
