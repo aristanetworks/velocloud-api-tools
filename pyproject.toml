@@ -68,6 +68,7 @@ ignore = [
     "S104",    # 0.0.0.0 is address data in patches; no test binds a socket
     "S105",    # names and values of test data, not credentials
     "S301",    # tests pickle objects they made, to check that they copy
+    "S311",    # seeded random drives the property tests
     "ASYNC240", # a test lists its own tmp directory; nothing else runs on its loop
 ]
 "packages/pyvelo/src/pyvelo/client/enums/event.py" = [

@@ -46,8 +46,10 @@ from .enterprise import (
     GetEnterpriseOperatorConfigurationWith,
     GetEnterpriseSecurityObjectsWith,
     GetEnterpriseWith,
+    IpVersion,
     NetworkSegmentType,
     ObjectGroupType,
+    RouteTableFilterField,
     SecurityObjectType,
 )
 from .enterprise_proxy import (
@@ -92,6 +94,7 @@ from .metrics import (
     EnterpriseFirewallUrlCategoryViewBy,
     EnterpriseFirewallUrlReputationViewBy,
     FilterFieldOperator,
+    FirewallFilterField,
     FirewallIdpsMetric,
     FirewallIdpsSeriesViewBy,
     FirewallIdpsViewBy,
@@ -140,6 +143,7 @@ from .network import (
     GetNetworkGatewaysWith,
 )
 from .profiles import GetConfigurationWith, GetEnterpriseConfigurationsWith
+from .software_update import SoftwareUpdateType
 from .user import UserType
 
 __all__ = [
@@ -193,6 +197,7 @@ __all__ = [
     "EventSeverity",
     "EventType",
     "FilterFieldOperator",
+    "FirewallFilterField",
     "FirewallIdpsMetric",
     "FirewallIdpsSeriesViewBy",
     "FirewallIdpsViewBy",
@@ -235,6 +240,7 @@ __all__ = [
     "HaState",
     "HaType",
     "HealthStatsMetric",
+    "IpVersion",
     "LinkBackupState",
     "LinkInsightsWanLinkMode",
     "LinkInsightsWanLinkType",
@@ -259,10 +265,12 @@ __all__ = [
     "PathStatus",
     "PendingActionStatus",
     "QualityState",
+    "RouteTableFilterField",
     "SdwanPeerPathMetric",
     "SdwanPeerType",
     "SecurityObjectType",
     "SegmentMetric",
+    "SoftwareUpdateType",
     "SortDirection",
     "StatusMetric",
     "TrafficType",

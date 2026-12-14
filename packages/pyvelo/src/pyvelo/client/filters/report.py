@@ -7,12 +7,13 @@ from pyvelo.core.filters import Filter, SortKey
 
 
 class FilterReport(NamedTuple):
-    """Top-level filter parts and sort keys applied by the VCO, and by pyvelo."""
+    """Filter parts and sort keys applied by the VCO and pyvelo; widenings sent too."""
 
     sent: tuple[Filter, ...]
     local: tuple[Filter, ...]
     sort_sent: tuple[SortKey, ...] = ()
     sort_local: tuple[SortKey, ...] = ()
+    widened: tuple[Filter, ...] = ()
 
 
 def report_or_none(report: FilterReport) -> FilterReport | None:

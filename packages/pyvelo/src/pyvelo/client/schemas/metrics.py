@@ -7,6 +7,7 @@ stats.
 """
 
 import uuid
+from enum import StrEnum
 from typing import Annotated, Any, ClassVar, Final, Literal
 
 from pydantic import (
@@ -55,6 +56,7 @@ from pyvelo.client.enums.metrics import (
     EnterpriseFirewallUrlCategoryViewBy,
     EnterpriseFirewallUrlReputationViewBy,
     FilterFieldOperator,
+    FirewallFilterField,
     FirewallIdpsMetric,
     FirewallIdpsSeriesViewBy,
     FirewallIdpsViewBy,
@@ -83,6 +85,14 @@ from pyvelo.client.filters.request import FilterableRequest
 from pyvelo.client.filters.spec import Field as FilterField
 from pyvelo.client.filters.spec import FilterSpec
 from pyvelo.client.filters.wire import FLAT_OPS, FlatWire, SortItem
+from pyvelo.client.schemas.firewall_filter_spec import (
+    ENTERPRISE_URL_CATEGORY_FIELDS,
+    FIREWALL_DEFAULT_RANK,
+    IDPS_FIELDS,
+    IDPS_RANKS,
+    URL_CATEGORY_FIELDS,
+    URL_CATEGORY_RANKS,
+)
 from pyvelo.client.schemas.flow_filter_spec import (
     APP_CATEGORY_ID,
     APP_ID,
@@ -196,24 +206,29 @@ class EdgeFlowFilter(VcoModel):
     values: list[FlowValue]
 
 
-class EnterpriseFlowFilter(VcoModel):
-    """One condition of the enterprise flow read, which takes one value each."""
+class OneValueFilter[F: StrEnum](VcoModel):
+    """One condition of a read that takes one value each, its field one of *F*."""
 
-    field: FlowFilterField
+    field: F
     op: FilterFieldOperator
     value: FlowValue
+
+
+EnterpriseFlowFilter = OneValueFilter[FlowFilterField]
+FirewallFilter = OneValueFilter[FirewallFilterField]
 
 
 def _edge_leaf(field: str, op: str, values: Scalar | list[Scalar]) -> EdgeFlowFilter:
     return EdgeFlowFilter.model_validate({"field": field, "op": op, "values": values})
 
 
-def _enterprise_leaf(
-    field: str, op: str, value: Scalar | list[Scalar]
-) -> EnterpriseFlowFilter:
-    return EnterpriseFlowFilter.model_validate(
-        {"field": field, "op": op, "value": value}
-    )
+def _one_value_wire[F: StrEnum](
+    model: type[OneValueFilter[F]],
+) -> FlatWire[OneValueFilter[F], list[OneValueFilter[F]]]:
+    def leaf(field: str, op: str, value: Scalar | list[Scalar]) -> OneValueFilter[F]:
+        return model.model_validate({"field": field, "op": op, "value": value})
+
+    return FlatWire(FLAT_OPS, leaf, list, values="each")
 
 
 EDGE_FLOW_WIRE: Final = FlatWire(
@@ -222,9 +237,20 @@ EDGE_FLOW_WIRE: Final = FlatWire(
     list[EdgeFlowFilter],
     first_value_only=frozenset({"client"}),
 )
-ENTERPRISE_FLOW_WIRE: Final = FlatWire(
-    FLAT_OPS, _enterprise_leaf, list[EnterpriseFlowFilter], values="each"
-)
+ENTERPRISE_FLOW_WIRE: Final = _one_value_wire(EnterpriseFlowFilter)
+FIREWALL_WIRE: Final = _one_value_wire(FirewallFilter)
+
+
+def _firewall(
+    fields: tuple[FilterField, ...], ranks: dict[str, str]
+) -> FilterSpec[list[FirewallFilter]]:
+    return FilterSpec(
+        fields,
+        FIREWALL_WIRE,
+        ranked=True,
+        ranks=ranks,
+        default_sort=FIREWALL_DEFAULT_RANK,
+    )
 
 
 def _ranked(fields: tuple[FilterField, ...]) -> FilterSpec[list[EdgeFlowFilter]]:
@@ -376,24 +402,14 @@ class EdgeAppMetricsItem(VcoModel):
 # ---------------------------------------------------------------------------
 
 
-class EdgeDeviceMetricsFilterRule(VcoModel):
-    field: str = Field(description="Device metric field")
-    op: str = Field(description="Filter operator")
-    values: list[str] = Field(description="Values to match")
-
-
-class EdgeDeviceMetricsFilter(VcoModel):
-    rules: list[EdgeDeviceMetricsFilterRule] = Field(description="List of filter rules")
-
-
 class GetEdgeDeviceMetrics(FilterableRequest):
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
     filterable: ClassVar[FilterSpec[list[EdgeFlowFilter]]] = _ranked(edge_flow_fields())
     enterprise_id: int | MISSING = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
     )
     interval: ApiInterval
-    filter: Annotated[EdgeDeviceMetricsFilter | MISSING, Alias("filter")] = MISSING
     resolve_application_names: bool | MISSING = MISSING
     limit: int | MISSING = MISSING
     sort: DeviceMetric | MISSING = MISSING
@@ -1232,6 +1248,8 @@ class GetEdgeAppLinkSeries(FilterableRequest):
     sort: AppLinkMetric | MISSING = MISSING
     links: list[int] | MISSING = MISSING
     filters: list[EdgeFlowFilter] | MISSING = MISSING
+    max_samples: int | MISSING = MISSING
+    """Honoured by the VCO, though its published schema leaves it out."""
 
 
 class EdgeAppLinkSeriesItem(VcoModel):
@@ -1632,7 +1650,10 @@ class FirewallMaliciousIpMetricsItem(VcoModel):
 # ---------------------------------------------------------------------------
 
 
-class GetEdgeFirewallUrlCategoryMetrics(VcoModel):
+class GetEdgeFirewallUrlCategoryMetrics(FilterableRequest):
+    filterable: ClassVar[FilterSpec[list[FirewallFilter]]] = _firewall(
+        URL_CATEGORY_FIELDS, URL_CATEGORY_RANKS
+    )
     enterprise_id: int | MISSING = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
@@ -1642,7 +1663,7 @@ class GetEdgeFirewallUrlCategoryMetrics(VcoModel):
     limit: int | MISSING = MISSING
     sort: FirewallUrlCategoryMetric | MISSING = MISSING
     metrics: list[FirewallUrlCategoryMetric] | MISSING = MISSING
-    filters: list[dict[str, Any]] | MISSING = MISSING
+    filters: list[FirewallFilter] | MISSING = MISSING
     other: bool | MISSING = MISSING
 
 
@@ -1695,7 +1716,10 @@ class FirewallUrlReputationMetricsItem(VcoModel):
 # ---------------------------------------------------------------------------
 
 
-class GetEnterpriseFirewallIdpsMetrics(VcoModel):
+class GetEnterpriseFirewallIdpsMetrics(FilterableRequest):
+    filterable: ClassVar[FilterSpec[list[FirewallFilter]]] = _firewall(
+        IDPS_FIELDS, IDPS_RANKS
+    )
     enterprise_id: int | MISSING = MISSING
     view_by: EnterpriseFirewallIdpsViewBy
     interval: ApiInterval
@@ -1707,7 +1731,7 @@ class GetEnterpriseFirewallIdpsMetrics(VcoModel):
         MISSING
     )
     edge_logical_ids: list[str] | MISSING = MISSING
-    filters: list[dict[str, Any]] | MISSING = MISSING
+    filters: list[FirewallFilter] | MISSING = MISSING
 
 
 # ---------------------------------------------------------------------------
@@ -1777,7 +1801,10 @@ class GetEnterpriseFirewallMaliciousIpMetrics(VcoModel):
 # ---------------------------------------------------------------------------
 
 
-class GetEnterpriseFirewallUrlCategoryMetrics(VcoModel):
+class GetEnterpriseFirewallUrlCategoryMetrics(FilterableRequest):
+    filterable: ClassVar[FilterSpec[list[FirewallFilter]]] = _firewall(
+        ENTERPRISE_URL_CATEGORY_FIELDS, URL_CATEGORY_RANKS
+    )
     enterprise_id: int | MISSING = MISSING
     view_by: EnterpriseFirewallUrlCategoryViewBy
     interval: ApiInterval
@@ -1789,7 +1816,7 @@ class GetEnterpriseFirewallUrlCategoryMetrics(VcoModel):
         MISSING
     )
     edge_logical_ids: list[str] | MISSING = MISSING
-    filters: list[dict[str, Any]] | MISSING = MISSING
+    filters: list[FirewallFilter] | MISSING = MISSING
 
 
 # ---------------------------------------------------------------------------
@@ -1871,8 +1898,6 @@ __all__ = [
     "EdgeCategorySeriesItem",
     "EdgeDestMetricsItem",
     "EdgeDestSeriesItem",
-    "EdgeDeviceMetricsFilter",
-    "EdgeDeviceMetricsFilterRule",
     "EdgeDeviceMetricsItem",
     "EdgeDeviceSeriesItem",
     "EdgeFlowFilter",

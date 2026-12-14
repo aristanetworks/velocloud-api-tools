@@ -6,7 +6,7 @@ import pytest
 from pydantic import BaseModel, ValidationError
 from pyvelo.client.enums.metrics import BasicMetricViewBy
 from pyvelo.core import ApiInterval
-from pyvelo.core.filters import S
+from pyvelo.core.filters import F, S
 from pyvelo.frames import (
     FRAME_FORMAT,
     ColumnMeta,
@@ -367,6 +367,18 @@ def test_applied_filter_records_sort_placement() -> None:
     assert dumped["sort_sent"] == [{"field": "isp", "dir": "desc"}]
     assert dumped["sort_local"] == [{"field": "current_state", "dir": "asc"}]
     assert AppliedFilter.model_validate_json(applied.model_dump_json()) == applied
+
+
+def test_applied_filter_carries_the_widenings_sent() -> None:
+    widened = AppliedFilter(
+        sent=[F.subnet == "10.0.0.0/24"], widened=[F.ip_version.in_(["IPv4", "IPv6"])]
+    )
+    exact = AppliedFilter(sent=[F.ip_version == "IPv6"])
+    assert widened.model_dump(mode="json")["widened"] == [
+        {"field": "ip_version", "op": "in", "value": ["IPv4", "IPv6"]}
+    ]
+    assert AppliedFilter.model_validate_json(widened.model_dump_json()) == widened
+    assert "widened" not in exact.model_dump(mode="json")
 
 
 def test_column_display_round_trips_through_json() -> None:

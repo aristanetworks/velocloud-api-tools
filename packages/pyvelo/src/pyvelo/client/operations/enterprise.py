@@ -13,7 +13,12 @@ from pydantic import MISSING, RootModel
 
 from pyvelo.client.enums import UserType
 from pyvelo.client.enums.edge import EdgeField, GetEdgesWith
-from pyvelo.client.exceptions import VcoError, VcoUserTypeUnknownError
+from pyvelo.client.exceptions import (
+    VcoEmptyResultError,
+    VcoError,
+    VcoUserTypeUnknownError,
+)
+from pyvelo.client.filters.report import Reported, report_or_none
 from pyvelo.client.filters.translate import item_keys, local_names, split
 from pyvelo.client.operations._tagging import (
     ADMIN,
@@ -1067,26 +1072,28 @@ class EnterpriseMixin(Protocol):
     async def get_enterprise_route_table(
         self: VcoClientBaseProtocol,
         request: GetEnterpriseRouteTable,
-    ) -> EnterpriseRouteTableResult:
-        """Get the composite enterprise route table.
+        *,
+        filters: Filter | None = None,
+    ) -> Reported[EnterpriseRouteTableResult]:
+        """Get the enterprise route table, optionally scoped by profile(s).
 
-        Returns the full enterprise route table, optionally scoped by profile(s). The
-        returned routes include static routes, directly connected routes, and learned
-        routes (from BGP, OSPF, or other dynamic routing protocols). Each route entry
-        includes the destination prefix, next hop, metric, route type, advertising edge,
-        and segment association. Useful for troubleshooting routing issues, verifying
-        route advertisement, and understanding the overall routing topology across the
-        enterprise's SD-WAN overlay.
-
-        Returns:
-            Route table containing static, connected, and learned routes with prefix,
-            next hop, metric, type, and segment information
+        Static, connected and learned routes, each with its preferred and eligible
+        exits and its segment. The conditions the VCO answers wrongly are tested by
+        pyvelo on ``subnets``; the ``filter_report`` beside the result records both.
         """
-        return await self.portal(
-            "enterprise/getEnterpriseRouteTable",
-            request,
-            EnterpriseRouteTableResult,
-        )
+        plan = split(filters, GetEnterpriseRouteTable.filterable, None)
+        try:
+            result = await self.portal(
+                "enterprise/getEnterpriseRouteTable",
+                plan.request(request),
+                EnterpriseRouteTableResult,
+            )
+        except VcoEmptyResultError:
+            result = EnterpriseRouteTableResult()
+        if plan.client is not None:
+            kept = [entry for entry in result.subnets if plan.client(entry)]
+            result = result.model_copy(update={"subnets": kept})
+        return Reported(result, report_or_none(plan.report))
 
     @domain_tag(CONFIG)
     async def get_enterprise_route_configuration(

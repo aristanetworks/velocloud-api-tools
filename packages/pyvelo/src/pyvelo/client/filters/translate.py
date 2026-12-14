@@ -9,7 +9,9 @@
 A ``local_text_when`` spec sends ``contains`` and ``not_contains`` to the client part
 when the filter or sort names one of its fields.
 
-An ``Any_`` with a client child, or one the wire cannot carry, is tested here whole.
+An ``Any_`` with a client child, or one the wire cannot carry, is tested here whole;
+one the wire merges into a single condition is judged by that condition. An ``Any_``
+testing one field alone is a top-level test of it, for ``widen``.
 Text matches tested here (``contains``, ``starts_with``, ``ends_with`` and their
 negations) ignore case, as the VCO's do; ``==``, ``!=``, ``in``, ``not_in`` are exact
 unless the spec sets ``text_equality_ignores_case``, which also makes text sort keys
@@ -21,7 +23,8 @@ missing value is tested as null.
 | --- | --- |
 | ``server_values`` | another value, or a null test, makes a client part |
 | ``server_ops`` | another operator makes a client part |
-| ``widen`` | ``every`` joins parts lacking a top-level ``field`` test; not ``sent`` |
+| ``widen`` | ``every`` joins parts lacking a top-level ``field`` test; in ``widened`` |
+| ``vco_only`` | a condition or sort key on it left to pyvelo is refused |
 | ``default_sort`` | taken for a ``None`` or empty sort; in ``sort_sent`` |
 """
 
@@ -209,8 +212,15 @@ def _with_defaults(filter: Filter | None, spec: FilterSpec[Any]) -> list[Filter]
     return [*_top(filter), *extra]
 
 
+def _vco_conditions(node: Filter, spec: FilterSpec[Any]) -> list[Condition]:
+    try:
+        return spec.wire.conditions(node)
+    except FilterError:
+        return list(iter_conditions(node))
+
+
 def _all_server(node: Filter, spec: FilterSpec[Any]) -> bool:
-    return all(spec.field(c.field).vco_filters(c) for c in iter_conditions(node))
+    return all(spec.field(c.field).vco_filters(c) for c in _vco_conditions(node, spec))
 
 
 def _resolve(
@@ -348,7 +358,7 @@ def _server_names(spec: FilterSpec[Any]) -> list[str]:
 def _wire_reason(
     node: Filter, spec: FilterSpec[Any], beside: Sequence[Filter] = ()
 ) -> str | None:
-    for condition in iter_conditions(node):
+    for condition in _vco_conditions(node, spec):
         field_ = spec.field(condition.field)
         if isinstance(field_.where, Server):
             reason = field_.vco_refusal(condition)
@@ -392,20 +402,23 @@ def _refuse_untestable(
         named = listed(
             dict.fromkeys(key.field for key in sorts.local if key.field not in sent)
         )
-        n = spec.max_sort_keys
-        tie = spec.tie_key
-        instead = (
-            f"The VCO sorts by up to {_keys(n)} on fields it sorts, ending on "
-            f"{tie.field!r} so its pages neither repeat nor skip rows: sort by at "
-            f"most {_keys(n - 1)} besides {tie.field!r}, or name {tie.field!r} "
-            f"among the first {_keys(n)}"
-            if tie is not None
-            else f"Sort by at most {_keys(n)}, on fields the VCO sorts"
-        )
         raise FilterError(
             f"pyvelo cannot sort the items of this read, so a sort on {named} would "
-            f"be ignored, not applied. {instead}"
+            f"be ignored, not applied. {_vco_sort_advice(spec)}"
         )
+
+
+def _vco_sort_advice(spec: FilterSpec[Any]) -> str:
+    n = spec.max_sort_keys
+    tie = spec.tie_key
+    if tie is None:
+        return f"Sort by at most {_keys(n)}, on fields the VCO sorts"
+    return (
+        f"The VCO sorts by up to {_keys(n)} on fields it sorts, ending on "
+        f"{tie.field!r} so its pages neither repeat nor skip rows: sort by at "
+        f"most {_keys(n - 1)} besides {tie.field!r}, or name {tie.field!r} "
+        f"among the first {_keys(n)}"
+    )
 
 
 def _top_level_fields(server: Iterable[Filter]) -> set[str]:
@@ -415,19 +428,21 @@ def _top_level_fields(server: Iterable[Filter]) -> set[str]:
             named.add(node.field)
         elif isinstance(node, All):
             named |= _top_level_fields(node.all)
+        elif len(fields := {c.field for c in iter_conditions(node)}) == 1:
+            named |= fields
     return named
 
 
-def _widened(server: list[Filter], spec: FilterSpec[Any]) -> list[Filter]:
+def _widenings(server: list[Filter], spec: FilterSpec[Any]) -> list[Filter]:
     if not server:
-        return server
+        return []
     named = _top_level_fields(server)
-    widened = [*server]
+    widenings: list[Filter] = []
     for widen in spec.widen:
         if widen.field in named:
             continue
-        widened.append(widen.every)
-        if not spec.wire.carries(All(all=widened)):
+        widenings.append(widen.every)
+        if not spec.wire.carries(All(all=[*server, *widenings])):
             raise FilterError(
                 f"the VCO's filter cannot hold this filter beside the widening of "
                 f"{widen.field!r}, which reads past rows the VCO drops when a filter "
@@ -435,7 +450,26 @@ def _widened(server: list[Filter], spec: FilterSpec[Any]) -> list[Filter]:
                 f"silently missing. Use fewer nested groups, or name {widen.field!r} "
                 f"outside any group"
             )
-    return widened
+    return widenings
+
+
+def _refuse_vco_only(
+    local: Sequence[Filter], server: Sequence[Filter], spec: FilterSpec[Any]
+) -> None:
+    for node in local:
+        for condition in iter_conditions(node):
+            field_ = spec.field(condition.field)
+            if not field_.vco_only:
+                continue
+            why = _wire_reason(node, spec, server) or (
+                "its filter cannot hold it together with the others"
+            )
+            raise FilterError(
+                f"pyvelo cannot test {field_.name!r} on the rows, and the VCO cannot "
+                f"take this condition as written ({why}), so it would be dropped, not "
+                f"applied. Test {field_.name!r} with "
+                f"{listed(field_.effective_ops)}, outside any group with another field"
+            )
 
 
 def _refuse_after_cut(
@@ -464,6 +498,14 @@ def _refuse_ranked_sort(spec: FilterSpec[Any]) -> None:
     )
 
 
+def _refuse_bare_sort_key(sort: object) -> None:
+    if isinstance(sort, SortKey):
+        raise FilterError(
+            "sort takes a list of keys, even for one: give "
+            f"[S.{sort.field}.{sort.dir}()], not S.{sort.field}.{sort.dir}()"
+        )
+
+
 def _keys(n: int) -> str:
     return f"{n} key" if n == 1 else f"{n} keys"
 
@@ -485,23 +527,25 @@ def split[W](
     When *filter* or *sort* names a ``local_text_when`` field, text conditions go to
     pyvelo, an ``Any_`` holding one whole.
     """
+    _refuse_bare_sort_key(sort)
     sort = sort or list(spec.default_sort)
     children = _with_defaults(filter, spec)
     for child in children:
         for condition in iter_conditions(child):
             _check(condition, spec)
     parts = _partition(children, spec, text_local=_text_local(children, sort, spec))
+    _refuse_vco_only(parts.local, parts.server, spec)
     if spec.ranked and parts.local:
         _refuse_after_cut(parts.local, parts.server, spec)
     sorts = sort_split(sort, spec)
-    if spec.ranked and spec.ranks and sorts.local:
-        _refuse_ranked_sort(spec)
+    _refuse_vco_only_sort(sort, sorts, spec)
     if spec.item_type is None:
         _refuse_untestable(parts, sorts, spec)
     params = {
         name: _values(condition, spec, ids) for name, condition in parts.params.items()
     }
-    sent_server = _widened(parts.server, spec)
+    widenings = _widenings(parts.server, spec)
+    sent_server = [*parts.server, *widenings]
     server = (
         spec.wire.encode(All(all=[_to_vco(node, spec, ids) for node in sent_server]))
         if sent_server
@@ -509,7 +553,11 @@ def split[W](
     )
     predicate = _compile(All(all=parts.local), spec, ids) if parts.local else None
     report = FilterReport(
-        tuple(parts.sent), tuple(parts.local), sorts.sent, sorts.local
+        tuple(parts.sent),
+        tuple(parts.local),
+        sorts.sent,
+        sorts.local,
+        tuple(widenings),
     )
     sort_by = (
         [spec.sort_item(name, direction) for name, direction in sorts.keys]
@@ -774,12 +822,33 @@ class SortSplit(NamedTuple):
     rank: str | None = None
 
 
+def _refuse_vco_only_sort(sort: Sort, sorts: SortSplit, spec: FilterSpec[Any]) -> None:
+    if not sorts.local:
+        return
+    named = [key.field for key in sort if spec.field(key.field).vco_only]
+    if not named:
+        return
+    raise FilterError(
+        f"pyvelo would sort by {listed(dict.fromkeys(k.field for k in sorts.local))} "
+        f"itself, re-sorting by every key, and cannot reproduce the VCO's order on "
+        f"{listed(dict.fromkeys(named))}: the order would be wrong, not applied. "
+        f"{_vco_sort_advice(spec)}"
+    )
+
+
 def sort_split(sort: Sort | None, spec: FilterSpec[Any]) -> SortSplit:
     """Split *sort* into VCO keys (a tie key takes the last slot) and a client key.
 
     A first key naming one of the spec's ``ranks``, descending, is the VCO's rank and
     takes its only slot.
     """
+    if (
+        spec.ranked
+        and spec.ranks
+        and sort
+        and (len(sort) > 1 or sort[0].field not in spec.ranks or sort[0].dir != "desc")
+    ):
+        _refuse_ranked_sort(spec)
     if sort and sort[0].field in spec.ranks and sort[0].dir == "desc":
         local = tuple(sort[1:])
         client_key = (

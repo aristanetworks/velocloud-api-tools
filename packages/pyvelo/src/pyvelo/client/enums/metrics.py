@@ -55,6 +55,21 @@ class FlowFilterField(StrEnum):
     BIZ_RULE_ID = "bizRuleId"
 
 
+class FirewallFilterField(StrEnum):
+    EDGE_LOGICAL_ID = "edgeLogicalId"
+    SEGMENT_LOGICAL_ID = "segmentLogicalId"
+    SOURCE_IP = "sourceIp"
+    DEST_IP = "destIp"
+    DEST_PORT = "destPort"
+    PROTOCOL = "protocol"
+    THREAT_SOURCE_IP = "threatSourceIp"
+    THREAT_TARGET_IP = "threatTargetIp"
+    SIGNATURE_ID = "signatureId"
+    SIGNATURE_NAME = "signatureName"
+    SIGNATURE_CATEGORY = "signatureCategory"
+    SIGNATURE_SEVERITY = "signatureSeverity"
+
+
 class FilterFieldOperator(StrEnum):
     IS = "is"
     IS_NOT = "isNot"

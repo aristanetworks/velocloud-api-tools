@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Protocol
 
+from pyvelo.client.filters.translate import split
 from pyvelo.client.operations._tagging import SYSTEM, domain_tag
 from pyvelo.client.schemas.software_update import (
     GenericSoftwareUpdateResult,
@@ -14,6 +15,7 @@ from pyvelo.client.schemas.software_update import (
 if TYPE_CHECKING:
     from pyvelo.client._client_protocol import VcoClientBaseProtocol
     from pyvelo.client.paged import Paged
+    from pyvelo.core.filters import Filter, Sort
 
 
 class SoftwareUpdateMixin(Protocol):
@@ -21,38 +23,44 @@ class SoftwareUpdateMixin(Protocol):
 
     @domain_tag(SYSTEM)
     def get_software_updates_list(
-        self: VcoClientBaseProtocol, request: GetSoftwareUpdatesList
+        self: VcoClientBaseProtocol,
+        request: GetSoftwareUpdatesList,
+        *,
+        filters: Filter | None = None,
+        sort: Sort | None = None,
     ) -> Paged[GenericSoftwareUpdateResult]:
-        """Get all available software image packages for edge updates.
+        """Read the software images available to edges.
 
-        Returns details of all software images uploaded to the VCO that are available
-        for edge software updates. Software images contain the edge operating system and
-        SD-WAN application code. Each image includes version information, supported
-        hardware models, release notes, and deployment status. Useful for planning edge
-        software upgrades, reviewing available versions, and understanding which images
-        are available for deployment.
+        The VCO applies what it can of *filters* and *sort*; pyvelo applies the rest
+        and records the split as the read's ``filter_report``.
         """
-        return self.paged(
-            "softwareUpdate/getSoftwareUpdatesList",
-            request,
-            GenericSoftwareUpdateResult,
+        plan = split(filters, GetSoftwareUpdatesList.filterable, None, sort=sort)
+        return plan.apply(
+            self.paged(
+                "softwareUpdate/getSoftwareUpdatesList",
+                plan.request(request),
+                GenericSoftwareUpdateResult,
+            )
         )
 
     @domain_tag(SYSTEM)
     def get_firmware_updates_list(
-        self: VcoClientBaseProtocol, request: GetFirmwareUpdatesList
+        self: VcoClientBaseProtocol,
+        request: GetFirmwareUpdatesList,
+        *,
+        filters: Filter | None = None,
+        sort: Sort | None = None,
     ) -> Paged[GenericSoftwareUpdateResult]:
-        """Get all available firmware image packages for edge firmware updates.
+        """Read the firmware images available to edges.
 
-        Returns details of all firmware images uploaded to the VCO that are available
-        for edge firmware updates. Firmware images contain the low-level BIOS/UEFI and
-        hardware abstraction layer code, which is separate from the software image.
-        Firmware updates are less frequent than software updates and typically address
-        hardware compatibility or security issues. Useful for planning firmware upgrades
-        and reviewing available firmware versions.
+        The VCO applies what it can of *filters* and *sort*; pyvelo applies the rest
+        and records the split as the read's ``filter_report``.
         """
-        return self.paged(
-            "softwareUpdate/getFirmwareUpdatesList",
-            request,
-            GenericSoftwareUpdateResult,
+        plan = split(filters, GetFirmwareUpdatesList.filterable, None, sort=sort)
+        return plan.apply(
+            self.paged(
+                "softwareUpdate/getFirmwareUpdatesList",
+                plan.request(request),
+                GenericSoftwareUpdateResult,
+            )
         )
