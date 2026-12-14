@@ -2,11 +2,14 @@
 
 | rule | meaning |
 | --- | --- |
-| ``EVERY_IP_VERSION`` | beside a filter naming no ``ip_version``: any hides IPv6 |
+| ``EVERY_IP_VERSION`` | any filter object hides IPv6 rows; this lifts that |
 | values | a list of text; ``in`` goes as one ``is`` with every value |
-| ``subnet`` | one value per VCO test; its negations tested by pyvelo |
-| ``segment_id`` | VCO: ``==`` only; ``in`` and negations tested by pyvelo |
-| ``ip_version`` | VCO: ``==``, ``in``; negations tested by pyvelo |
+| rules | one per field: a second test of a field is pyvelo's, or refused if VCO only |
+| ``subnet`` | one non-empty value per VCO test |
+| ``subnet`` negations | by pyvelo, except ``not_contains``: the VCO applies it |
+| ``segment_id`` | VCO: ``==``, ``in``; negations tested by pyvelo |
+| ``ip_version`` | VCO: ``==``, ``in``, sent in place of ``EVERY_IP_VERSION`` |
+| ``ip_version`` negations | tested by pyvelo |
 | ``route_*`` | VCO only: type, protocol or state of any exit, preferred or eligible |
 | ``preferred_exit_name`` | VCO only: the edge name of any exit, preferred or eligible |
 | exit values | case-sensitive; negations refused |
@@ -54,6 +57,8 @@ ROUTE_TABLE_WIRE: Final = FlatWire(
     lambda rules: RouteTableFilter(rules=rules),
     values="list",
     first_value_only=frozenset({"subnet"}),
+    ignores_empty=frozenset({"subnet"}),
+    one_rule_per_field=True,
 )
 
 ROUTE_TABLE_FIELDS: Final[tuple[Field, ...]] = (
@@ -82,7 +87,7 @@ ROUTE_TABLE_FIELDS: Final[tuple[Field, ...]] = (
         Integer,
         server("segmentId"),
         ops=EQUALITY_OPS,
-        server_ops=frozenset({"=="}),
+        server_ops=_UNION,
         item="subnet.segment_id",
     ),
     Field(

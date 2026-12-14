@@ -119,6 +119,10 @@ class WireForm[W](Protocol):
         """Whether the shape can hold *filter* without narrowing or widening it."""
         ...
 
+    def conditions(self, filter: Filter) -> list[Condition]:  # noqa: A002
+        """The conditions the VCO gets for *filter*, a merged ``Any_`` as one."""
+        ...
+
 
 @dataclass(frozen=True)
 class TextType:
@@ -317,6 +321,12 @@ class Field:
                 f"could apply it, so its conditions would be dropped. Declare it "
                 f"with server(...)"
             )
+        if self.item is not None:
+            raise FilterError(
+                f"field {self.name!r} is vco_only and declares item {self.item!r}: "
+                f"pyvelo never reads it on the items, so the path would promise a "
+                f"test that never runs. Drop item"
+            )
         if self.server_values is not None:
             raise FilterError(
                 f"field {self.name!r} is vco_only and declares server_values: pyvelo "
@@ -402,10 +412,13 @@ class Field:
                 f"{self.name!r} is filtered by {type(self.where).__name__.lower()}, "
                 f"not by the VCO"
             )
-        if self.server_ops is not None and condition.op not in self.server_ops:
+        vco_ops = self.server_ops
+        if vco_ops is None:
+            vco_ops = frozenset(self.effective_ops)
+        if condition.op not in vco_ops:
             return (
                 f"the VCO filters {self.name!r} only with "
-                f"{listed(sorted(self.server_ops))}, never with {condition.op!r}; "
+                f"{listed(sorted(vco_ops))}, never with {condition.op!r}; "
                 f"use one of those operators"
             )
         if self.server_values is None:
@@ -546,6 +559,16 @@ def _group_schema(key: str, ref: str) -> JsonObject:
     }
 
 
+def _probe(field: str, op: Op) -> Condition:
+    if op in NULL_OPS:
+        return Condition(field=field, op=op)
+    if op in LIST_OPS:
+        return Condition(field=field, op=op, value=["v"])
+    if op == "between":
+        return Condition(field=field, op=op, value=[0, 1])
+    return Condition(field=field, op=op, value="v")
+
+
 @dataclass(frozen=True)
 class Widen:
     """A VCO narrowing of rows when no top-level sent condition is on ``field``.
@@ -618,6 +641,7 @@ class FilterSpec[W]:
             if isinstance(field_.type, IdOf):
                 self._check_id_field(field_, field_.type)
             self._check_item_path(field_)
+            self._check_vco_only_ops(field_)
 
     def _check_sorts(self) -> None:
         server_sorted = [f.name for f in self.fields if f.sort == "server"]
@@ -707,6 +731,21 @@ class FilterSpec[W]:
                 f"resolved values against the wrong field"
             )
         self.native(field_)
+
+    def _check_vco_only_ops(self, field_: Field) -> None:
+        if not field_.vco_only or field_.vco_name is None:
+            return
+        name = field_.vco_name
+        uncarried = [
+            op for op in field_.effective_ops if not self.wire.carries(_probe(name, op))
+        ]
+        if uncarried:
+            raise FilterError(
+                f"field {field_.name!r} is vco_only and takes {listed(uncarried)}, "
+                f"which this read's VCO filter does not carry: pyvelo cannot test "
+                f"them on the items, so every condition using them would be refused. "
+                f"Narrow ops to those the filter carries"
+            )
 
     def _check_item_path(self, field_: Field) -> None:
         if field_.vco_only:

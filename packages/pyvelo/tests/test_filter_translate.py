@@ -48,6 +48,7 @@ from pyvelo.client.schemas.enterprise import (
     GetEnterpriseEdgesItem,
 )
 from pyvelo.client.schemas.event import GetEnterpriseEvents
+from pyvelo.client.schemas.route_table_filter_spec import ROUTE_TABLE_WIRE
 from pyvelo.core.base import ApiFilterTree, PaginatedVcoModel, VcoModel
 from pyvelo.core.filters import EQUALITY_OPS, Condition, F, Filter, S, SortKey
 from pyvelo.core.identity import ResolutionError
@@ -1053,6 +1054,29 @@ def test_an_operator_outside_server_ops_is_refused_on_untested_items() -> None:
 def test_an_operator_outside_server_ops_is_refused_on_a_ranked_read() -> None:
     with pytest.raises(FilterError, match="ranked"):
         _ = split(F.name == "abc", _named_spec(ranked=True), None)
+
+
+_FLAT_SPEC = FilterSpec(
+    fields=(
+        Field("name", Text, server("name"), server_ops=frozenset({"==", "contains"})),
+        Field("state", Text, server("state"), ops=frozenset({"=="})),
+    ),
+    wire=ROUTE_TABLE_WIRE,
+    item_type=_NamedItem,
+)
+
+
+@pytest.mark.parametrize("field", ["name", "state"])
+def test_an_any_merged_into_an_in_the_vco_does_not_take_is_applied_here(
+    field: str,
+) -> None:
+    either = Condition(field=field, op="==", value="a") | Condition(
+        field=field, op="==", value="b"
+    )
+    plan = split(either, _FLAT_SPEC, None)
+    assert (plan.server, plan.report.local) == (None, (either,))
+    assert plan.client is not None
+    assert plan.client(_NamedItem(name="b", state="b"))
 
 
 def test_a_sort_given_as_one_key_is_refused_with_its_list_form() -> None:

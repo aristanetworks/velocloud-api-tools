@@ -22,7 +22,17 @@ from pyvelo.client.filters.spec import (
 )
 from pyvelo.client.filters.wire import EDGES_WIRE, CheckedSortItem
 from pyvelo.client.schemas.enterprise import EnterpriseEdgeLink
-from pyvelo.core.filters import Condition, F, Filter, Op, S, SortKey
+from pyvelo.client.schemas.route_table_filter_spec import ROUTE_TABLE_WIRE
+from pyvelo.core.filters import (
+    EQUALITY_OPS,
+    Condition,
+    F,
+    Filter,
+    Op,
+    S,
+    SortKey,
+    iter_conditions,
+)
 
 
 class Color(StrEnum):
@@ -36,6 +46,9 @@ class _Wire:
 
     def carries(self, filter: Filter) -> bool:  # noqa: A002
         return isinstance(filter, Condition)
+
+    def conditions(self, filter: Filter) -> list[Condition]:  # noqa: A002
+        return list(iter_conditions(filter))
 
 
 @final
@@ -538,6 +551,7 @@ def test_server_ops_outside_the_fields_ops_is_refused() -> None:
         (server("name"), {"server_values": frozenset({"a"})}, "server_values"),
         (server("name"), {"server_ops": frozenset({"=="})}, "'in'"),
         (server("name"), {"sort": "client"}, "sorts on the client"),
+        (server("name"), {"item": "name"}, "declares item 'name'"),
     ],
 )
 def test_a_vco_only_field_the_vco_alone_cannot_filter_is_refused(
@@ -547,6 +561,12 @@ def test_a_vco_only_field_the_vco_alone_cannot_filter_is_refused(
         Field(
             "name", Text, where, ops=frozenset({"==", "in"}), vco_only=True, **declared
         )
+
+
+def test_a_vco_only_field_taking_an_operator_the_wire_drops_is_refused() -> None:
+    field_ = Field("name", Text, server("name"), ops=EQUALITY_OPS, vco_only=True)
+    with pytest.raises(FilterError, match=r"takes '!=', 'not_in', which this read"):
+        _ = FilterSpec((field_,), ROUTE_TABLE_WIRE)
 
 
 def test_a_vco_only_field_skips_the_item_path_check() -> None:

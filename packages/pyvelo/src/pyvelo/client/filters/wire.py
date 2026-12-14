@@ -22,6 +22,8 @@ methods, which the VCO ANDs:
 | ``each``: one scalar leaf per value, numbers as text | as ``list``, no ``values`` |
 | ``one_or_list``: one value, else the list | the visibility form |
 | one value for a ``first_value_only`` field | the VCO reads the first value only |
+| no empty text on an ``ignores_empty`` field | the VCO returns every row |
+| ``one_rule_per_field``: one leaf per field | the VCO errs if the first matches none |
 """
 
 from collections.abc import Callable, Iterator, Mapping
@@ -206,6 +208,10 @@ class TreeWire:
         """Whether every operator has a wire name and the tree fits ``max_depth``."""
         return self._refusal(filter) is None and self._depth(filter) <= self.max_depth
 
+    def conditions(self, filter: Filter) -> list[Condition]:  # noqa: A002
+        """The leaves of *filter*: the tree keeps every ``Any_`` as an ``or``."""
+        return list(iter_conditions(filter))
+
     def _depth(self, node: Filter) -> int:
         wrapped = self.and_root and not _is_and(node)
         return filter_depth(node) + int(wrapped)
@@ -387,14 +393,24 @@ class FlatWire[L, W]:
     _: KW_ONLY
     values: FlatValues = "list"
     first_value_only: frozenset[str] = frozenset()
+    ignores_empty: frozenset[str] = frozenset()
+    one_rule_per_field: bool = False
 
     def _checked(self, filter: Filter) -> list[Condition]:  # noqa: A002
         conditions = list(_conjuncts(filter))
         repeated: set[tuple[str, str]] = set()
+        fields: set[str] = set()
         for condition in conditions:
             refusal = self._refusal(condition)
             if refusal is not None:
                 raise FilterError(refusal)
+            if self.one_rule_per_field and condition.field in fields:
+                raise FilterError(
+                    f"field {condition.field!r} has a second test: the VCO answers an "
+                    f"error, not an empty result, when the first of two tests on one "
+                    f"field matches nothing. Test the field once"
+                )
+            fields.add(condition.field)
             if condition.op in _NEGATIONS:
                 continue
             key = (condition.field, self.ops[condition.op])
@@ -427,12 +443,18 @@ class FlatWire[L, W]:
                 f"field {condition.field!r} has {len(values)} values: the VCO reads "
                 f"the first value only and drops the rest. Test one value at a time"
             )
-        if self.values == "each" and "" in values:
+        if "" in values and (
+            self.values == "each" or condition.field in self.ignores_empty
+        ):
             return (
                 f"field {condition.field!r} tests an empty text: this read drops an "
                 f"empty value and returns every row"
             )
         return None
+
+    def conditions(self, filter: Filter) -> list[Condition]:  # noqa: A002
+        """The leaves of *filter*, an ``Any_`` merged into one ``==`` or ``in``."""
+        return list(_conjuncts(filter))
 
     def carries(self, filter: Filter) -> bool:  # noqa: A002
         """Whether every condition reaches the VCO as written, ANDed with the rest."""

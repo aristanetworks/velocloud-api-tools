@@ -32,6 +32,8 @@ def _rules(filter_: Filter | None) -> list[object] | None:
         (F.subnet.starts_with("10."), ("subnet", "startsWith", ["10."])),
         (F.subnet.ends_with("/24"), ("subnet", "endsWith", ["/24"])),
         (F.segment_id == 0, ("segmentId", "is", ["0"])),
+        (F.segment_id.in_([0, 1]), ("segmentId", "is", ["0", "1"])),
+        ((F.segment_id == 0) | (F.segment_id == 1), ("segmentId", "is", ["0", "1"])),
     ],
 )
 def test_a_vco_condition_is_sent_with_every_ip_version(
@@ -48,6 +50,10 @@ def test_a_vco_condition_is_sent_with_every_ip_version(
     [
         (F.ip_version == IpVersion.IPV6, ["IPv6"]),
         (F.ip_version.in_([IpVersion.IPV4, IpVersion.IPV6]), ["IPv4", "IPv6"]),
+        (
+            (F.ip_version == IpVersion.IPV4) | (F.ip_version == IpVersion.IPV6),
+            ["IPv4", "IPv6"],
+        ),
     ],
 )
 def test_an_ip_version_condition_replaces_the_widening(
@@ -55,6 +61,27 @@ def test_an_ip_version_condition_replaces_the_widening(
 ) -> None:
     assert _rules(filter_) == [{"field": "ipVersion", "op": "is", "values": values}]
     assert split(filter_, SPEC, None).report.widened == ()
+
+
+def test_an_any_on_ip_version_beside_a_subnet_test_replaces_the_widening() -> None:
+    either = (F.ip_version == IpVersion.IPV4) | (F.ip_version == IpVersion.IPV6)
+    plan = split(F.subnet.starts_with("10.") & either, SPEC, None)
+    assert _rules(F.subnet.starts_with("10.") & either) == [
+        {"field": "subnet", "op": "startsWith", "values": ["10."]},
+        EVERY,
+    ]
+    assert plan.report.widened == ()
+
+
+def test_a_second_subnet_test_is_left_to_pyvelo() -> None:
+    both = F.subnet.starts_with("10.") & F.subnet.contains(".1")
+    plan = split(both, SPEC, None)
+    assert _rules(both) == [
+        {"field": "subnet", "op": "startsWith", "values": ["10."]},
+        EVERY,
+    ]
+    assert plan.report.sent == (F.subnet.starts_with("10."),)
+    assert plan.report.local == (F.subnet.contains(".1"),)
 
 
 def test_conditions_on_two_fields_go_in_one_list() -> None:
@@ -74,7 +101,7 @@ def test_conditions_on_two_fields_go_in_one_list() -> None:
         F.subnet.not_in(["10.0.0.0/24"]),
         F.subnet.not_starts_with("10."),
         F.subnet.not_ends_with("/24"),
-        F.segment_id.in_([0, 1]),
+        F.subnet == "",
         F.segment_id != 0,
         F.ip_version != IpVersion.IPV4,
         F.ip_version.not_in([IpVersion.IPV4]),
@@ -112,6 +139,7 @@ def test_subnet_refuses_null_tests(filter_: Filter) -> None:
         ),
         (F.route_protocol == "BGP", ("routeProtocol", "is", ["BGP"])),
         (F.route_state == "REACHABLE", ("routeState", "is", ["REACHABLE"])),
+        (F.route_type == "", ("routeType", "is", [""])),
         (
             F.preferred_exit_name.contains("e1"),
             ("preferredExitName", "contains", ["e1"]),
@@ -150,11 +178,23 @@ def test_an_exit_field_refuses_operators_it_does_not_take(
     [
         (F.route_type == "STATIC") | (F.subnet != "10.0.0.0/24"),
         (F.route_type == "STATIC") | (F.subnet == "10.0.0.0/24"),
-        (F.route_type == "STATIC") & (F.route_type == "LEARNED"),
     ],
 )
 def test_an_exit_condition_the_vco_cannot_take_is_refused(filter_: Filter) -> None:
     with pytest.raises(FilterError, match="pyvelo cannot test 'route_type'"):
+        _ = split(filter_, SPEC, None)
+
+
+@pytest.mark.parametrize(
+    "filter_",
+    [
+        (F.route_type == "STATIC") & (F.route_type == "LEARNED"),
+        (F.route_type == "STATIC") & (F.segment_id == 0) & (F.route_type == "x"),
+        F.preferred_exit_name.contains("e") & F.preferred_exit_name.starts_with("e"),
+    ],
+)
+def test_a_second_test_of_an_exit_field_is_refused(filter_: Filter) -> None:
+    with pytest.raises(FilterError, match=r"has a second test.*Test the field once"):
         _ = split(filter_, SPEC, None)
 
 
@@ -214,6 +254,7 @@ async def test_a_vco_filter_is_sent_with_every_ip_version_and_reported(
     assert len(read.result.subnets) == 3
     assert read.filter_report is not None
     assert read.filter_report.sent == (F.subnet.starts_with("10."),)
+    assert read.filter_report.widened == WIDENED
 
 
 async def test_no_filter_sends_none_and_reports_none(
@@ -237,6 +278,7 @@ async def test_an_empty_result_keeps_its_report(
     assert read.result.subnets == []
     assert read.filter_report is not None
     assert read.filter_report.sent == (F.segment_id == 0,)
+    assert read.filter_report.widened == WIDENED
 
 
 @pytest.mark.parametrize(

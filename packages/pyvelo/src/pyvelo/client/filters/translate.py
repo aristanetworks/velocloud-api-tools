@@ -9,7 +9,9 @@
 A ``local_text_when`` spec sends ``contains`` and ``not_contains`` to the client part
 when the filter or sort names one of its fields.
 
-An ``Any_`` with a client child, or one the wire cannot carry, is tested here whole.
+An ``Any_`` with a client child, or one the wire cannot carry, is tested here whole;
+one the wire merges into a single condition is judged by that condition. An ``Any_``
+testing one field alone is a top-level test of it, for ``widen``.
 Text matches tested here (``contains``, ``starts_with``, ``ends_with`` and their
 negations) ignore case, as the VCO's do; ``==``, ``!=``, ``in``, ``not_in`` are exact
 unless the spec sets ``text_equality_ignores_case``, which also makes text sort keys
@@ -210,8 +212,15 @@ def _with_defaults(filter: Filter | None, spec: FilterSpec[Any]) -> list[Filter]
     return [*_top(filter), *extra]
 
 
+def _vco_conditions(node: Filter, spec: FilterSpec[Any]) -> list[Condition]:
+    try:
+        return spec.wire.conditions(node)
+    except FilterError:
+        return list(iter_conditions(node))
+
+
 def _all_server(node: Filter, spec: FilterSpec[Any]) -> bool:
-    return all(spec.field(c.field).vco_filters(c) for c in iter_conditions(node))
+    return all(spec.field(c.field).vco_filters(c) for c in _vco_conditions(node, spec))
 
 
 def _resolve(
@@ -349,7 +358,7 @@ def _server_names(spec: FilterSpec[Any]) -> list[str]:
 def _wire_reason(
     node: Filter, spec: FilterSpec[Any], beside: Sequence[Filter] = ()
 ) -> str | None:
-    for condition in iter_conditions(node):
+    for condition in _vco_conditions(node, spec):
         field_ = spec.field(condition.field)
         if isinstance(field_.where, Server):
             reason = field_.vco_refusal(condition)
@@ -416,6 +425,8 @@ def _top_level_fields(server: Iterable[Filter]) -> set[str]:
             named.add(node.field)
         elif isinstance(node, All):
             named |= _top_level_fields(node.all)
+        elif len(fields := {c.field for c in iter_conditions(node)}) == 1:
+            named |= fields
     return named
 
 
