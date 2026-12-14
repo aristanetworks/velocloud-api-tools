@@ -110,7 +110,7 @@ from pyvelo.frames._inventory import (
     snapshot_time,
 )
 from pyvelo.frames._link import (
-    LinkContext,
+    EdgeReadContext,
     aggregate_link_frame,
     edge_link_series_frame,
     edge_link_totals_frame,
@@ -534,8 +534,8 @@ class FrameReader:
 
     def _link_context(
         self, method: str, edge_id: int, interval: ApiInterval, **params: object
-    ) -> LinkContext:
-        return LinkContext(
+    ) -> EdgeReadContext:
+        return EdgeReadContext(
             enterprise_id=self._enterprise_id,
             edge_id=edge_id,
             interval=interval,

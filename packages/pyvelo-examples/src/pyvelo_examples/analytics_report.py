@@ -193,14 +193,13 @@ def _setup_axes(ax: Axes) -> None:
 def plot_link_series(df: pl.DataFrame) -> Figure:
     """Plot each link's received and sent bytes over time."""
     fig, ax = plt.subplots(figsize=(10, 4))
-    links = cast("list[object]", df["link_name"].unique().to_list())
-    for link in links:
-        ldf = df.filter(pl.col("link_name") == link).sort("timestamp")
+    for _, ldf in df.sort("ts").group_by("link_id", maintain_order=True):
+        link = ldf["link_name"][0]
         if "bytes_rx" in ldf.columns:
-            _ = ax.plot(ldf["timestamp"], ldf["bytes_rx"], label=f"{link} RX")  # pyright: ignore[reportUnknownMemberType]  # Matplotlib exposes flexible style kwargs.
+            _ = ax.plot(ldf["ts"], ldf["bytes_rx"], label=f"{link} RX")  # pyright: ignore[reportUnknownMemberType]  # Matplotlib exposes flexible style kwargs.
         if "bytes_tx" in ldf.columns:
             _ = ax.plot(  # pyright: ignore[reportUnknownMemberType]  # Matplotlib exposes flexible style kwargs.
-                ldf["timestamp"], ldf["bytes_tx"], label=f"{link} TX", linestyle="--"
+                ldf["ts"], ldf["bytes_tx"], label=f"{link} TX", linestyle="--"
             )
     _ = ax.set_ylabel("Bytes")  # pyright: ignore[reportUnknownMemberType]  # Matplotlib exposes flexible style kwargs.
     ax.yaxis.set_major_formatter(FuncFormatter(_format_bytes_tick))

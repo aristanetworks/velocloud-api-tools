@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Protocol
 
 import polars as pl
 
+from pyvelo.core import value_or
 from pyvelo.frames._helpers import camel_to_snake, float_cell, number_cell
 from pyvelo.frames._time import Grid
 
@@ -30,6 +31,7 @@ class MetricSeries(Protocol):
 
 
 def _text_cell(value: object) -> str | None:
+    value = value_or(value, None)
     return None if value is None else str(value)
 
 

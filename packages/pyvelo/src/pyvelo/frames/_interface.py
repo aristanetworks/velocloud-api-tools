@@ -8,7 +8,7 @@ import polars as pl
 
 from pyvelo.client.enums.metrics import NetworkInterfaceMetric
 from pyvelo.core import value_or
-from pyvelo.frames._helpers import metric_columns
+from pyvelo.frames._helpers import VERB, metric_columns, split_direction
 from pyvelo.frames._inventory import attr, plain
 from pyvelo.frames._metric_series import cell_converter, metric_series_rows
 from pyvelo.frames._time import series_span, utc_now
@@ -30,10 +30,10 @@ if TYPE_CHECKING:
         EdgeNetworkInterfaceMetricsItem,
         EdgeNetworkInterfaceSeriesItem,
     )
-    from pyvelo.frames._link import LinkContext
+    from pyvelo.frames._link import EdgeReadContext
     from pyvelo.frames._names import Names
     from pyvelo.frames.frame import Frame
-    from pyvelo.frames.meta import Direction, Unit
+    from pyvelo.frames.meta import Unit
 
 INTERFACE_TYPE: Final = attr(
     "interface_type", pl.Utf8, "The interface's type, such as ROUTED."
@@ -51,20 +51,11 @@ _UNITS: Final[dict[str, tuple[Unit, str]]] = {
     "dropped": ("packets", "Dropped packets"),
     "errors": ("count", "Errors"),
 }
-_VERB: Final = {"rx": "received", "tx": "sent"}
-
-
-def _split(name: str) -> tuple[str, Direction | None]:
-    if name.endswith("_rx"):
-        return name[:-3], "rx"
-    if name.endswith("_tx"):
-        return name[:-3], "tx"
-    return name, None
 
 
 def interface_measure(name: str) -> Col:
     """The declared measure for interface column *name*; ``KeyError`` when unknown."""
-    metric, direction = _split(name)
+    metric, direction = split_direction(name)
     if name == "state":
         meta = ColumnMeta(
             name=name,
@@ -85,8 +76,8 @@ def interface_measure(name: str) -> Col:
             metric=metric,
             facets=Facets(direction=direction),
             description=(
-                "The sum of the per-report average packet sizes, in bytes; "
-                f"not a mean packet size. Packets {_VERB[direction]}."
+                "The sum of the per-report average sizes of packets "
+                f"{VERB[direction]}, in bytes; not a mean packet size."
             ),
         )
         return Col(meta, pl.Int64)
@@ -94,7 +85,7 @@ def interface_measure(name: str) -> Col:
     unit, phrase = _UNITS[metric.removeprefix("total_")]
     if total == (direction is not None):
         raise KeyError(name)
-    side = "in both directions" if direction is None else _VERB[direction]
+    side = "in both directions" if direction is None else VERB[direction]
     meta = ColumnMeta(
         name=name,
         role="measure",
@@ -119,7 +110,7 @@ def interface_measures(metrics: Sequence[NetworkInterfaceMetric] | None) -> list
 def _identity(
     item: EdgeNetworkInterfaceMetricsItem | None,
     name: str | None,
-    ctx: LinkContext,
+    ctx: EdgeReadContext,
     names: Names,
 ) -> dict[str, object]:
     edge = names.edge_by_id(ctx.edge_id)
@@ -137,7 +128,7 @@ def interface_totals_frame(
     items: Sequence[EdgeNetworkInterfaceMetricsItem],
     metrics: Sequence[NetworkInterfaceMetric] | None,
     *,
-    ctx: LinkContext,
+    ctx: EdgeReadContext,
     names: Names,
 ) -> Frame:
     """One row per interface."""
@@ -167,7 +158,7 @@ def interface_series_frame(
     items: Sequence[EdgeNetworkInterfaceSeriesItem],
     metrics: Sequence[NetworkInterfaceMetric] | None,
     *,
-    ctx: LinkContext,
+    ctx: EdgeReadContext,
     names: Names,
 ) -> Frame:
     """One row per interface and sample time."""

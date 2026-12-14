@@ -152,3 +152,22 @@ async def test_interface_state_metric_is_not_link_state() -> None:
     assert column.metric == "interface_state"
     assert display_for(column).name == "Interface state"
     assert METRIC_NAMES["interface_state"] != METRIC_NAMES["state"]
+
+
+async def test_interface_totals_leave_omitted_state_null() -> None:
+    item = {"interfaceName": "GE1", "bytesRx": 1}
+
+    row = next(iter(await _reader([item]).get_edge_interface_metrics(1, INTERVAL)))
+
+    assert row["state"] is None
+
+
+async def test_interface_series_empty_and_full_same_schema() -> None:
+    item = {"name": "GE1", "series": [_series("bytesRx", [5])]}
+
+    full = await _reader([item]).get_edge_interface_series(1, INTERVAL)
+    empty = await _reader([]).get_edge_interface_series(1, INTERVAL)
+
+    assert full.columns == empty.columns
+    assert full.to_polars().schema == empty.to_polars().schema
+    assert len(empty) == 0

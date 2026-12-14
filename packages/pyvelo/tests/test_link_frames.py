@@ -239,3 +239,31 @@ async def test_link_series_with_display_name_other_is_kept() -> None:
     )
 
     assert frame.to_polars()["bytes_rx"].to_list() == [900]
+
+
+async def test_link_totals_leave_omitted_text_measures_null() -> None:
+    frame = await _reader([_link(bytesRx=5)]).get_edge_link_metrics(1, INTERVAL)
+
+    row = next(iter(frame))
+    assert row["state"] is None
+    assert row["auto_dual_mode"] is None
+
+
+async def test_link_series_rows_match_each_links_own_data() -> None:
+    items = [
+        _link(series=[_series("bytesRx", [1, 2, 3]), _series("bytesTx", [7, None, 9])]),
+        {"linkId": 2, "series": [_series("bytesRx", [4, None])]},
+    ]
+
+    frame = await _reader(items).get_edge_link_series(
+        1, INTERVAL, metrics=[LinkMetric.BYTES_RX, LinkMetric.BYTES_TX]
+    )
+
+    rows = [(r["link_id"], r["bytes_rx"], r["bytes_tx"]) for r in frame]
+    assert rows == [
+        (1, 1, 7),
+        (1, 2, None),
+        (1, 3, 9),
+        (2, 4, None),
+        (2, None, None),
+    ]

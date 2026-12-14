@@ -12,8 +12,10 @@ from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.core import value_or
 from pyvelo.frames._flow_columns import link_identity_cells
 from pyvelo.frames._helpers import (
+    VERB,
     metric_columns,
     others_meta,
+    split_direction,
     split_synthetic_other,
 )
 from pyvelo.frames._inventory import attr, plain
@@ -100,7 +102,7 @@ _OTHERS: Final = {
         None,
         "mean",
         pl.Float64,
-        "Modem signal reading, with no common unit across modems",
+        "Mean of nonzero modem readings, with no common unit across modems",
         directed=False,
     ),
     "max_interval_bps": _Measure(
@@ -120,15 +122,6 @@ _OTHERS: Final = {
         None, "last", pl.Utf8, "Link state, such as STABLE", directed=False
     ),
 }
-_VERB: Final = {"rx": "received", "tx": "sent"}
-
-
-def _split(name: str) -> tuple[str, Direction | None]:
-    if name.endswith("_rx"):
-        return name[:-3], "rx"
-    if name.endswith("_tx"):
-        return name[:-3], "tx"
-    return name, None
 
 
 def _counter(name: str, metric: str, direction: Direction | None) -> Col:
@@ -137,7 +130,7 @@ def _counter(name: str, metric: str, direction: Direction | None) -> Col:
         description = f"{phrase.capitalize()} in both directions."
     else:
         phrase = _COUNTERS[metric]
-        description = f"{phrase.capitalize()} the link {_VERB[direction]}."
+        description = f"{phrase.capitalize()} the link {VERB[direction]}."
     meta = ColumnMeta(
         name=name,
         role="measure",
@@ -153,13 +146,13 @@ def _counter(name: str, metric: str, direction: Direction | None) -> Col:
 
 def link_measure(name: str) -> Col:
     """The declared measure for link column *name*; ``KeyError`` when unknown."""
-    metric, direction = _split(name)
+    metric, direction = split_direction(name)
     if metric.endswith(("bytes", "packets")):
         return _counter(name, metric, direction)
     spec = _OTHERS[metric]
     if spec.directed != (direction is not None):
         raise KeyError(name)
-    clause = "" if direction is None else f" on traffic the link {_VERB[direction]}"
+    clause = "" if direction is None else f" on traffic the link {VERB[direction]}"
     meta = ColumnMeta(
         name=name,
         role="measure",
@@ -223,7 +216,7 @@ LINK_AVAILABILITY_COLUMNS: Final[tuple[Col, ...]] = (
 
 
 @dataclass(frozen=True)
-class LinkContext:
+class EdgeReadContext:
     """The request an edge link frame answers."""
 
     enterprise_id: int | None
@@ -233,7 +226,7 @@ class LinkContext:
 
 
 def _identity(
-    item: EdgeLinkMetricsItem | EdgeLinkSeriesItem, ctx: LinkContext, names: Names
+    item: EdgeLinkMetricsItem | EdgeLinkSeriesItem, ctx: EdgeReadContext, names: Names
 ) -> dict[str, object]:
     link_id = value_or(item.link_id, None)
     link = None if link_id is None else names.link_by_id(link_id)
@@ -260,7 +253,7 @@ def edge_link_totals_frame(
     items: Sequence[EdgeLinkMetricsItem],
     metrics: Sequence[LinkMetric] | None,
     *,
-    ctx: LinkContext,
+    ctx: EdgeReadContext,
     names: Names,
 ) -> Frame:
     """One row per link; the VCO's "other" entry goes to ``meta.others``."""
@@ -293,7 +286,7 @@ def edge_link_series_frame(
     items: Sequence[EdgeLinkSeriesItem],
     metrics: Sequence[LinkMetric] | None,
     *,
-    ctx: LinkContext,
+    ctx: EdgeReadContext,
     names: Names,
 ) -> Frame:
     """One row per link and sample time; the VCO's "other" entry is left out."""
