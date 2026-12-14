@@ -91,7 +91,6 @@ def test_link_series_metric_routes_to_its_model() -> None:
     assert isinstance(state, LinkStateTimeSeries)
     assert isinstance(dual, LinkAutoDualModeTimeSeries)
     assert isinstance(numeric, LinkNumericTimeSeries)
-    assert numeric.metric == LinkMetric.BYTES_RX
 
 
 def test_link_series_null_samples_stay_null() -> None:

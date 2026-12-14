@@ -78,7 +78,7 @@ def cell_converter(col: Col) -> Callable[[object], object]:
         return float_cell
     if col.dtype == pl.Utf8:
         return text_cell
-    raise TypeError(f"{col.name}: no series cell for {col.dtype}")
+    raise TypeError(f"{col.name}: no cell conversion for {col.dtype}")
 
 
 def others_meta(other: Any) -> dict[str, object] | None:

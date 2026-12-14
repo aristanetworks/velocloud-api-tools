@@ -352,8 +352,8 @@ def _aggregate_identity(
     link_id, nested_id = value_or(item.link_id, None), value_or(where.link_id, None)
     if link_id is not None and nested_id is not None and link_id != nested_id:
         raise VcoOperationError(_OPERATION, "Returned link identifiers conflict")
-    logical_id = value_or(where.link_logical_id, None) or value_or(
-        item.link_logical_id, None
+    logical_id = value_or(item.link_logical_id, None) or value_or(
+        where.link_logical_id, None
     )
     return {
         "enterprise_id": row_enterprise,

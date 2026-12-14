@@ -815,12 +815,9 @@ class LinkAutoDualModeTimeSeries(VcoModel):
     total: AutoDualMode | None | MISSING = MISSING
 
 
-_LINK_STATE_METRIC: Final = "state"
-
-
 def _link_time_series_discriminator(v: Any) -> str:
     metric = v.get("metric", "") if isinstance(v, dict) else getattr(v, "metric", "")
-    if metric == _LINK_STATE_METRIC:
+    if metric == "state":
         return "state"
     if metric == LinkMetric.AUTO_DUAL_MODE:
         return "auto_dual_mode"

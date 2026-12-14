@@ -307,3 +307,32 @@ async def test_link_series_real_link_named_other_is_a_row() -> None:
     )
 
     assert frame.to_polars()["bytes_rx"].to_list() == [900]
+
+
+async def test_unresolved_link_series_takes_logical_id_from_nested_link() -> None:
+    item = {
+        "linkId": 2,
+        "link": {"logicalId": "cc:dd"},
+        "series": [_series("bytesRx", [1])],
+    }
+
+    frame = await _reader([item]).get_edge_link_series(
+        1, INTERVAL, metrics=[LinkMetric.BYTES_RX]
+    )
+
+    assert next(iter(frame))["link_logical_id"] == "cc:dd"
+
+
+async def test_unresolved_link_totals_prefer_item_logical_id() -> None:
+    item = {
+        "linkId": 2,
+        "linkLogicalId": "cc:dd",
+        "link": {"logicalId": "ee:ff"},
+        "bytesRx": 1,
+    }
+
+    frame = await _reader([item]).get_edge_link_metrics(
+        1, INTERVAL, metrics=[LinkMetric.BYTES_RX]
+    )
+
+    assert next(iter(frame))["link_logical_id"] == "cc:dd"
