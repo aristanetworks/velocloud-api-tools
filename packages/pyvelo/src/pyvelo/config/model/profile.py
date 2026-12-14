@@ -3,15 +3,17 @@
 from collections import Counter
 from datetime import timedelta
 from ipaddress import IPv4Interface, IPv4Network
-from typing import Annotated, Final, Literal, Self
+from typing import Annotated, Final, Literal, Self, cast
 
 from pydantic import Field, model_validator
 
 from pyvelo.config.flatten import render_path
 from pyvelo.config.model.common import (
+    GLOBAL_SEGMENT,
     Duration,
     Family,
     Name,
+    SegmentName,
     SortedSet,
     UserModel,
     VlanId,
@@ -42,15 +44,6 @@ class CloudSecurity(UserModel):
     """The cloud security service to use, by name."""
     deployment: Literal["automated"]
     """How tunnels to the service are set up; only automated."""
-
-
-class Segment(UserModel):
-    """Settings for one segment."""
-
-    vpn: Vpn | None = None
-    """Branch-to-branch and hub VPN; present turns VPN on."""
-    cloud_security: CloudSecurity | None = None
-    """Sending traffic to a cloud security service; absent turns it off."""
 
 
 class PerEdge(UserModel):
@@ -85,6 +78,8 @@ class Vlan(UserModel):
 
     vlan_id: VlanId
     """The 802.1Q VLAN ID, 1 to 4094; unique within the profile."""
+    segment: SegmentName = GLOBAL_SEGMENT
+    """The segment the VLAN belongs to, by name."""
     addressing: Annotated[PerEdge | Shared, Field(discriminator="mode")]
     """Where the Edge's address comes from: per_edge or shared."""
     dhcp: DhcpServer = DhcpServer()
@@ -120,6 +115,24 @@ class Routed(UserModel):
     """lan for a routed LAN port, wan for an internet or private WAN link."""
     addressing: Literal["dhcp", "static"]
     """dhcp to take an address from the link, static to set it on each Edge."""
+    segment: SegmentName | None = None
+    """The segment a lan port belongs to, by name; a wan port belongs to none."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _lan_segment(cls, data: object) -> object:
+        if not isinstance(data, dict):
+            return data
+        stated = cast("dict[str, object]", data)
+        if stated.get("role") == "lan" and stated.get("segment") is None:
+            return {**stated, "segment": GLOBAL_SEGMENT}
+        return stated
+
+    @model_validator(mode="after")
+    def _wan_segment(self) -> Self:
+        if self.role == "wan" and self.segment is not None:
+            raise ValueError("segment: a wan port belongs to no segment; drop segment")
+        return self
 
 
 class Disabled(UserModel):
@@ -209,6 +222,19 @@ class BusinessPolicyRule(UserModel):
     """What the matched traffic gets."""
 
 
+class Segment(UserModel):
+    """Settings for one segment."""
+
+    vpn: Vpn | None = None
+    """Branch-to-branch and hub VPN; present turns VPN on."""
+    cloud_security: CloudSecurity | None = None
+    """Sending traffic to a cloud security service; absent turns it off."""
+    firewall: Annotated[tuple[FirewallRule, ...], Ordered("name")] = ()
+    """Firewall rules, applied in the order listed."""
+    business_policy: Annotated[tuple[BusinessPolicyRule, ...], Ordered("name")] = ()
+    """Business policy rules, applied in the order listed."""
+
+
 class Profile(UserModel):
     """A configuration profile shared by its Edges."""
 
@@ -218,30 +244,30 @@ class Profile(UserModel):
     """The file format version; always 1."""
     name: Name
     """The profile's name, which Edges use to refer to it."""
-    segments: dict[Literal["Global Segment"], Segment] = Field(
-        default_factory=dict[Literal["Global Segment"], Segment]
+    segments: dict[SegmentName, Segment] = Field(
+        default_factory=dict[SegmentName, Segment]
     )
-    """Settings per segment, by segment name; only Global Segment."""
+    """Settings per segment, by segment name."""
     vlans: dict[Name, Vlan] = Field(default_factory=dict[Name, Vlan])
     """The profile's VLANs, by name."""
     models: dict[Family, ModelSettings] = Field(
         default_factory=dict[Family, ModelSettings]
     )
     """Interface settings per device family, such as edge6X0."""
-    firewall: Annotated[tuple[FirewallRule, ...], Ordered("name")] = ()
-    """Firewall rules, applied in the order listed."""
-    business_policy: Annotated[tuple[BusinessPolicyRule, ...], Ordered("name")] = ()
-    """Business policy rules, applied in the order listed."""
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:
         problems = self._vlan_id_problems()
         for family, settings in self.models.items():
             problems += self._interface_problems(family, settings)
-        problems += repeated_names(("firewall",), (r.name for r in self.firewall))
-        problems += repeated_names(
-            ("business_policy",), (r.name for r in self.business_policy)
-        )
+        for name, segment in self.segments.items():
+            at = ("segments", name)
+            problems += repeated_names(
+                (*at, "firewall"), (r.name for r in segment.firewall)
+            )
+            problems += repeated_names(
+                (*at, "business_policy"), (r.name for r in segment.business_policy)
+            )
         refuse(problems)
         return self
 

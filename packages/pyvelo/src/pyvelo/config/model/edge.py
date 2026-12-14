@@ -1,15 +1,16 @@
-"""An Edge: its profile, model, per-edge addresses and BGP."""
+"""An Edge: its profile, model, per-edge addresses and per-segment BGP."""
 
 from ipaddress import IPv4Address, IPv4Interface, IPv4Network
 from typing import Annotated, Literal, Self
 
 from pydantic import Field, model_validator
 
-from pyvelo.config.flatten import render_path
+from pyvelo.config.flatten import FieldPath, render_path
 from pyvelo.config.model.common import (
     Asn,
     Family,
     Name,
+    SegmentName,
     UserModel,
     names_of,
     port_problems,
@@ -71,6 +72,13 @@ class Bgp(UserModel):
     """Route filters, by name; each a list of rules checked in order."""
 
 
+class EdgeSegment(UserModel):
+    """The Edge's own settings for one segment."""
+
+    bgp: Bgp | None = None
+    """BGP on the Edge in the segment; absent turns it off."""
+
+
 class Edge(UserModel):
     """An Edge and its own settings."""
 
@@ -92,16 +100,19 @@ class Edge(UserModel):
     """Addresses for the profile's per_edge VLANs, by VLAN name."""
     interfaces: dict[str, EdgeInterface]
     """Every wired and SFP port of the model, by port name; write GE1: {} for none."""
-    bgp: Bgp | None = None
-    """BGP on the Edge; absent turns it off."""
+    segments: dict[SegmentName, EdgeSegment] = Field(
+        default_factory=dict[SegmentName, EdgeSegment]
+    )
+    """The Edge's own settings per segment, by segment name."""
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:
         problems = port_problems(("interfaces",), self.model, self.interfaces)
         for port, interface in self.interfaces.items():
             problems += _gateway_problems(port, interface)
-        if self.bgp is not None:
-            problems += _filter_problems(self.bgp)
+        for name, segment in self.segments.items():
+            if segment.bgp is not None:
+                problems += _filter_problems(("segments", name, "bgp"), segment.bgp)
         refuse(problems)
         return self
 
@@ -122,7 +133,7 @@ def _gateway_problems(port: str, interface: EdgeInterface) -> list[str]:
     return []
 
 
-def _filter_problems(bgp: Bgp) -> list[str]:
+def _filter_problems(path: FieldPath, bgp: Bgp) -> list[str]:
     problems: list[str] = []
     for address, neighbor in bgp.neighbors.items():
         for direction, names in (
@@ -131,9 +142,9 @@ def _filter_problems(bgp: Bgp) -> list[str]:
         ):
             unknown = [n for n in names if n not in bgp.filters]
             if unknown:
-                at = render_path(("bgp", "neighbors", str(address), direction))
+                at = render_path((*path, "neighbors", str(address), direction))
                 problems.append(
                     f"{at}: unknown filter {', '.join(unknown)}; name one of"
-                    f" bgp.filters: {names_of(bgp.filters)}"
+                    f" {render_path((*path, 'filters'))}: {names_of(bgp.filters)}"
                 )
     return problems

@@ -29,6 +29,8 @@ _UNITS: Final = {"d": 86400, **_SHOWN}
 _DURATION: Final = re.compile(r"([1-9][0-9]*)([smhd])")
 _LAN_PORTS: Final = frozenset({"wired", "sfp"})
 
+GLOBAL_SEGMENT: Final = "Global Segment"
+
 
 class UserModel(BaseModel):
     """The base of every user-model type: strict, frozen, documented."""
@@ -79,6 +81,7 @@ def _sorted_unique[T: (str, IPv4Network)](members: tuple[T, ...]) -> tuple[T, ..
 
 
 type Name = Annotated[str, StringConstraints(pattern=_NAME)]
+type SegmentName = Name
 type Family = Annotated[
     str,
     AfterValidator(_family),

@@ -139,19 +139,41 @@ def test_untagged_outside_trunk_vlans_refused() -> None:
     assert "guest" in message
 
 
-def test_repeated_firewall_rule_name_refused() -> None:
+def test_repeated_firewall_rule_name_within_a_segment_refused() -> None:
     data = load("profiles/ut1-spoke.yaml")
-    data["firewall"].append(copy.deepcopy(data["firewall"][0]))
+    rules = data["segments"]["Global Segment"]["firewall"]
+    rules.append(copy.deepcopy(rules[0]))
     message = refused(Profile, data)
-    assert "firewall" in message
+    assert 'segments["Global Segment"].firewall' in message
     assert "block-x" in message
+
+
+def test_wan_routed_port_stating_a_segment_refused() -> None:
+    data = load("profiles/ut1-hub.yaml")
+    data["models"]["edge6X0"]["interfaces"]["GE3"]["segment"] = "Global Segment"
+    message = refused(Profile, data)
+    assert "models.edge6X0.interfaces.GE3" in message
+    assert "segment" in message
+
+
+def test_lan_routed_port_without_a_segment_dumps_global_segment() -> None:
+    data = load("profiles/ut1-hub.yaml")
+    del data["models"]["edge6X0"]["interfaces"]["GE4"]["segment"]
+    port = Profile.model_validate(data).models["edge6X0"].interfaces["GE4"]
+    assert port.model_dump(mode="json", exclude_defaults=True) == {
+        "mode": "routed",
+        "role": "lan",
+        "addressing": "static",
+        "segment": "Global Segment",
+    }
 
 
 def test_neighbor_inbound_naming_no_filter_refused() -> None:
     data = load("edges/ut1-hub-1.yaml")
-    data["bgp"]["neighbors"]["192.0.2.1"]["inbound"] = ["allow-lab"]
+    bgp = data["segments"]["Global Segment"]["bgp"]
+    bgp["neighbors"]["192.0.2.1"]["inbound"] = ["allow-lab"]
     message = refused(Edge, data)
-    assert 'bgp.neighbors["192.0.2.1"].inbound' in message
+    assert 'segments["Global Segment"].bgp.neighbors["192.0.2.1"].inbound' in message
     assert "allow-lab" in message
 
 

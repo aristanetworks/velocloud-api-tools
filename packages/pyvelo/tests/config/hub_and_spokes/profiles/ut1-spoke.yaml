@@ -9,17 +9,31 @@ segments:
     cloud_security:
       service: zscaler-arista-demo
       deployment: automated
+    firewall:
+      - name: block-x
+        match:
+          destination: {address_group: ut1-dc-servers}
+        action: deny
+    business_policy:
+      - name: critical-app
+        match:
+          application: Salesforce
+        action:
+          priority: high
 vlans:
   corp:
     vlan_id: 10
+    segment: Global Segment
     addressing: {mode: per_edge}
     dhcp: {mode: server, lease: 24h}
   guest:
     vlan_id: 20
+    segment: Global Segment
     addressing: {mode: per_edge}
     dhcp: {mode: server, lease: 4h}
   voice:
     vlan_id: 30
+    segment: Global Segment
     addressing: {mode: shared, address: 172.16.30.1/24}
     dhcp: {mode: server, lease: 24h}
 models:
@@ -35,14 +49,3 @@ models:
       LAG2: {mode: routed, role: wan, addressing: dhcp}
       SFP1: {mode: routed, role: wan, addressing: dhcp}
       SFP2: {mode: routed, role: wan, addressing: dhcp}
-firewall:
-  - name: block-x
-    match:
-      destination: {address_group: ut1-dc-servers}
-    action: deny
-business_policy:
-  - name: critical-app
-    match:
-      application: Salesforce
-    action:
-      priority: high

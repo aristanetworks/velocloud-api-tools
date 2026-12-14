@@ -6,8 +6,15 @@ from typing import Any
 
 from hypothesis import strategies as st
 from pyvelo.config.model import AddressGroup, Edge, Profile, Target
-from pyvelo.config.model.common import lan_ports
-from pyvelo.config.model.edge import Bgp, EdgeInterface, EdgeVlan, FilterRule, Neighbor
+from pyvelo.config.model.common import GLOBAL_SEGMENT, lan_ports
+from pyvelo.config.model.edge import (
+    Bgp,
+    EdgeInterface,
+    EdgeSegment,
+    EdgeVlan,
+    FilterRule,
+    Neighbor,
+)
 from pyvelo.config.model.profile import (
     Access,
     BusinessPolicyRule,
@@ -36,7 +43,6 @@ GROUP_NAMES = ("g1", "g.2", "g 3")
 EDGE_NAMES = ("e1", "e.2", "e 3")
 FILTER_NAMES = ("f1", "f.2")
 LEASES = (3600, 7200, 86400)
-GLOBAL = "Global Segment"
 OTHER_FAMILIES = sorted(set(FAMILIES) - {"edge6X0"})
 
 
@@ -150,6 +156,7 @@ def _vlans(draw: st.DrawFn) -> dict[str, Vlan]:
         shared = draw(st.booleans())
         vlans[name] = Vlan(
             vlan_id=vlan_id,
+            segment=GLOBAL_SEGMENT,
             addressing=Shared(mode="shared", address=draw(_interfaces()))
             if shared
             else PerEdge(mode="per_edge"),
@@ -166,12 +173,22 @@ def _port_settings(
 ) -> Any:
     choices: list[st.SearchStrategy[Any]] = [st.just(Disabled(mode="disabled"))]
     if "ROUTED" in options:
+        addressing = st.sampled_from(("dhcp", "static"))
         choices.append(
             st.builds(
                 Routed,
                 mode=st.just("routed"),
-                role=st.sampled_from(("lan", "wan")),
-                addressing=st.sampled_from(("dhcp", "static")),
+                role=st.just("lan"),
+                addressing=addressing,
+                segment=st.just(GLOBAL_SEGMENT),
+            )
+        )
+        choices.append(
+            st.builds(
+                Routed,
+                mode=st.just("routed"),
+                role=st.just("wan"),
+                addressing=addressing,
             )
         )
     if "SWITCHED" in options and vlans:
@@ -227,15 +244,15 @@ def profiles(
         cloud_security=CloudSecurity(service="zscaler", deployment="automated")
         if cloud
         else None,
+        firewall=draw(_firewall(groups)),
+        business_policy=draw(_business_policy(groups)),
     )
     return Profile(
         kind="Profile",
         name=name or draw(st.sampled_from(("p1", "p.2"))),
-        segments={GLOBAL: segment} if draw(st.booleans()) or vpn_on else {},
+        segments={GLOBAL_SEGMENT: segment} if draw(st.booleans()) or vpn_on else {},
         vlans=vlans,
         models=draw(_models(list(vlans))),
-        firewall=draw(_firewall(groups)),
-        business_policy=draw(_business_policy(groups)),
     )
 
 
@@ -323,14 +340,17 @@ def edges(
         else draw(st.none() | st.sampled_from(("std", "pro"))),
         vlans={n: EdgeVlan(address=draw(_interfaces())) for n in per_edge},
         interfaces=interfaces,
-        bgp=draw(st.none() | _bgp()),
+        segments={GLOBAL_SEGMENT: EdgeSegment(bgp=draw(st.none() | _bgp()))}
+        if draw(st.booleans())
+        else {},
     )
 
 
 def _group_names(profile: Profile) -> list[str]:
     named = [
         r.match.destination.address_group
-        for r in (*profile.firewall, *profile.business_policy)
+        for s in profile.segments.values()
+        for r in (*s.firewall, *s.business_policy)
         if isinstance(r.match.destination, GroupRef)
     ]
     return sorted(set(named))

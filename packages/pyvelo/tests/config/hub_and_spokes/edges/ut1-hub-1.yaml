@@ -13,13 +13,15 @@ interfaces:
   LAG2: {}
   SFP1: {}
   SFP2: {}
-bgp:
-  local_as: 65000
-  neighbors:
-    192.0.2.1:
-      remote_as: 65100
-      inbound: [allow-dc]
-  filters:
-    allow-dc:
-      - {prefix: 10.0.0.0/8, action: permit}
-      - {prefix: 0.0.0.0/0, action: deny}
+segments:
+  Global Segment:
+    bgp:
+      local_as: 65000
+      neighbors:
+        192.0.2.1:
+          remote_as: 65100
+          inbound: [allow-dc]
+      filters:
+        allow-dc:
+          - {prefix: 10.0.0.0/8, action: permit}
+          - {prefix: 0.0.0.0/0, action: deny}
