@@ -21,6 +21,7 @@ from put_frames_policy import DEFAULT_RULE_KEYS, POLICY_RULE_KEYS
 from put_frames_routing import BGP_KEYS, bgp_rows
 from put_frames_vpn import CLOUD_SECURITY_KEYS, VPN_KEYS, segment_blocks
 from pyvelo.config.bindings.cloud_security_get import PROVIDER_REF
+from pyvelo.config.bindings.helpers import as_list
 from pyvelo.config.bindings.rules_put import GROUP_REF
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
 from pyvelo.core.json import Json, is_dict
@@ -65,6 +66,13 @@ def _refs(wire: Wire, module: str) -> dict[str, Json]:
 
 ABSENT: Final = "<absent>"
 SLICED: Final = frozenset({"data", "refs"})
+GENERATED_DATA: Final = ("vnfs", "zscaler")
+GENERATED_REFS: Final = (
+    "deviceSettings:vnfs:edge",
+    "deviceSettings:css:site",
+    "deviceSettings:zscaler:location",
+    "deviceSettings:vpn:edgeHub",
+)
 PUT_FRAMES: Final[dict[tuple[str, str], Frame]] = {
     ("Profile", "vlans"): Frame("deviceSettings", vlan_rows, VLAN_KEYS, without_vlans),
     ("Profile", "models"): Frame("deviceSettings", port_rows, PORT_KEYS, without_ports),
@@ -175,3 +183,29 @@ def frame_violations(frame: Frame, before: Wire, after: Wire) -> list[str]:
         != without(rows_after[key], frame.mapped)
     ]
     return problems
+
+
+def generated(kind: str, wire: Wire) -> dict[str, Json]:
+    modules = modules_of(wire)
+    found: dict[str, Json] = {}
+    if "deviceSettings" in modules:
+        data = data_of(wire, "deviceSettings")
+        refs = modules["deviceSettings"].get("refs")
+        found |= {name: data.get(name) for name in GENERATED_DATA}
+        found["sites"] = [
+            css.get("sites") if is_dict(css := s.get("css")) else None
+            for s in segments(data)
+        ]
+        found |= {r: refs.get(r) if is_dict(refs) else None for r in GENERATED_REFS}
+    if "QOS" in modules:
+        frame = PUT_FRAMES.get((kind, "default_rules"))
+        mapped = frame.mapped if frame else frozenset()
+        found["defaults"] = [
+            [without(d, mapped) for d in as_list(s.get("defaults")) if is_dict(d)]
+            for s in segments(data_of(wire, "QOS"))
+        ]
+    return found
+
+
+def segments(data: dict[str, Json]) -> list[dict[str, Json]]:
+    return [s for s in as_list(data.get("segments")) if is_dict(s)]

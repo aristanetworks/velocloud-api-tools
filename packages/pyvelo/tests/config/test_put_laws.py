@@ -17,10 +17,8 @@ from put_context import (
     resources_at,
     wire_of,
 )
-from put_frame_rows import without
-from put_frames import PUT_FRAMES, data_of, frame_violations, modules_of
+from put_frames import PUT_FRAMES, data_of, frame_violations, generated, modules_of
 from put_strategies import stated, values_for
-from pyvelo.config.bindings.helpers import as_list
 from pyvelo.config.bindings.puts import (
     ADDRESS_GROUP_PUTS,
     ALL_PUTS,
@@ -32,7 +30,7 @@ from pyvelo.config.bindings.puts import (
     SegmentPut,
 )
 from pyvelo.config.model import ResourceKey
-from pyvelo.core.json import Json, is_dict
+from pyvelo.core.json import Json
 from wire_approx import FIRST_SAVES, differences, first_save_paths
 
 type AnyPut = Put[Any, Any] | SegmentPut[Any, Any]
@@ -45,13 +43,6 @@ LAWS: Final = settings(
 )
 SECRET_FIELDS: Final[frozenset[str]] = frozenset()
 GENERATED_STAGE: Final = "20-spoke1-css-automation"
-GENERATED_DATA: Final = ("vnfs", "zscaler")
-GENERATED_REFS: Final = (
-    "deviceSettings:vnfs:edge",
-    "deviceSettings:css:site",
-    "deviceSettings:zscaler:location",
-    "deviceSettings:vpn:edgeHub",
-)
 KINDED: Final[tuple[tuple[str, AnyPut], ...]] = (
     *(("Profile", p) for p in (*PROFILE_PUTS, *PROFILE_SEGMENT_PUTS)),
     *(("Edge", p) for p in (*EDGE_PUTS, *EDGE_SEGMENT_PUTS)),
@@ -191,32 +182,6 @@ def test_frame_keeps_generated_content(
     ctx = desired_at(stage[1], stage[0])
     value: Any = data.draw(values_for(put.binding.field, wire, ctx))
     assert generated(kind, put.put(wire, value, ctx)) == generated(kind, wire)
-
-
-def generated(kind: str, wire: Wire) -> dict[str, Json]:
-    modules = modules_of(wire)
-    found: dict[str, Json] = {}
-    if "deviceSettings" in modules:
-        data = data_of(wire, "deviceSettings")
-        refs = modules["deviceSettings"].get("refs")
-        found |= {name: data.get(name) for name in GENERATED_DATA}
-        found["sites"] = [
-            css.get("sites") if is_dict(css := s.get("css")) else None
-            for s in segments(data)
-        ]
-        found |= {r: refs.get(r) if is_dict(refs) else None for r in GENERATED_REFS}
-    if "QOS" in modules:
-        frame = PUT_FRAMES.get((kind, "default_rules"))
-        mapped = frame.mapped if frame else frozenset()
-        found["defaults"] = [
-            [without(d, mapped) for d in as_list(s.get("defaults")) if is_dict(d)]
-            for s in segments(data_of(wire, "QOS"))
-        ]
-    return found
-
-
-def segments(data: dict[str, Json]) -> list[dict[str, Json]]:
-    return [s for s in as_list(data.get("segments")) if is_dict(s)]
 
 
 def label(pair: Pair) -> str:
