@@ -41,6 +41,15 @@ class _Identity:
     licence: str | None
 
 
+def edge_family(wire: EdgeWire) -> Read[str]:
+    """The edge's device family, or why its model number names none."""
+    model = str(wire.record.get("modelNumber"))
+    family = family_of(model)
+    if family not in FAMILIES:
+        return Unrepresentable(f"modelNumber {model!r} is no known family")
+    return family
+
+
 def _identity(wire: EdgeWire) -> Read[_Identity]:
     label = f"edge {wire.record.get('name')!r}"
     record = typed(label, wire.record, _EdgeRecord)
@@ -48,10 +57,9 @@ def _identity(wire: EdgeWire) -> Read[_Identity]:
         return record
     if wire.profile is None:
         return Unrepresentable(f"{label}: has no profile")
-    model = record["modelNumber"]
-    family = family_of(model)
-    if family not in FAMILIES:
-        return Unrepresentable(f"{label}: modelNumber {model!r} is no known family")
+    family = edge_family(wire)
+    if isinstance(family, Unrepresentable):
+        return Unrepresentable(f"{label}: {family.reason}")
     licences = [licence["name"] for licence in record["licenses"]]
     if len(licences) > 1:
         return Unrepresentable(

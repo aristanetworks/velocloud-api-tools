@@ -16,6 +16,8 @@ from pyvelo.config.bindings.helpers import (
     expect,
     listed,
     per_segment,
+    read_each,
+    read_keyed,
     segments_where,
     typed,
     unknown_key,
@@ -108,13 +110,17 @@ def _filter(raw: Json) -> Read[tuple[str, str, tuple[FilterRule, ...]]]:
     items = listed(label, "rules", row["rules"])
     if isinstance(items, Unrepresentable):
         return items
-    rules: list[FilterRule] = []
-    for number, item in enumerate(items, 1):
-        rule = _rule(f"{label} rule {number}", item)
-        if isinstance(rule, Unrepresentable):
-            return rule
-        rules.append(rule)
-    return row["id"], row["name"], tuple(rules)
+    rules = read_each(
+        enumerate(items, 1),
+        lambda numbered: _rule(f"{label} rule {numbered[0]}", numbered[1]),
+    )
+    if isinstance(rules, Unrepresentable):
+        return rules
+    return row["id"], row["name"], rules
+
+
+def _twice(name: str) -> str:
+    return f"filter {name!r}: listed twice"
 
 
 def _filters(
@@ -123,18 +129,25 @@ def _filters(
     items = listed("BGP", "filters", raw)
     if isinstance(items, Unrepresentable):
         return items
-    names: dict[str, str] = {}
-    found: dict[str, tuple[FilterRule, ...]] = {}
-    for item in items:
-        read = _filter(item)
-        if isinstance(read, Unrepresentable):
-            return read
-        identity, name, rules = read
-        if name in found or identity in names:
-            return Unrepresentable(f"filter {name!r}: listed twice")
-        names[identity] = name
-        found[name] = rules
-    return names, found
+    ids: set[str] = set()
+
+    def read(item: Json) -> Read[tuple[str, tuple[str, tuple[FilterRule, ...]]]]:
+        found = _filter(item)
+        if isinstance(found, Unrepresentable):
+            return found
+        identity, name, rules = found
+        if identity in ids:
+            return Unrepresentable(_twice(name))
+        ids.add(identity)
+        return name, (identity, rules)
+
+    found = read_keyed(items, read, _twice)
+    if isinstance(found, Unrepresentable):
+        return found
+    return (
+        {identity: name for name, (identity, _) in found.items()},
+        {name: rules for name, (_, rules) in found.items()},
+    )
 
 
 def _filter_names(
@@ -190,16 +203,11 @@ def _neighbors(raw: Json, names: dict[str, str]) -> Read[dict[IPv4Address, Neigh
     items = listed("BGP", "neighbors", raw)
     if isinstance(items, Unrepresentable):
         return items
-    found: dict[IPv4Address, Neighbor] = {}
-    for item in items:
-        read = _neighbor(item, names)
-        if isinstance(read, Unrepresentable):
-            return read
-        address, neighbor = read
-        if address in found:
-            return Unrepresentable(f"neighbor {address}: listed twice")
-        found[address] = neighbor
-    return found
+    return read_keyed(
+        items,
+        lambda item: _neighbor(item, names),
+        lambda address: f"neighbor {address}: listed twice",
+    )
 
 
 def _local_as(block: dict[str, Json]) -> Read[int]:

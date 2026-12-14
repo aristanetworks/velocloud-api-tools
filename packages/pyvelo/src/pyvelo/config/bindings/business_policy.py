@@ -14,6 +14,7 @@ from pyvelo.config.bindings.helpers import (
     built,
     expect,
     per_segment,
+    read_keyed,
     segments_where,
     unknown_key,
 )
@@ -225,13 +226,14 @@ def _defaults(
     if len(rows) != len(DEFAULT_RULES) or set(by_name) != set(DEFAULT_RULES):
         listed = [as_object(row).get("name") for row in rows]
         return Unrepresentable(f"default rules: the segment has {render_value(listed)}")
-    found: dict[DefaultRuleName, DefaultRuleAction] = {}
-    for name in DEFAULT_RULES:
+
+    def read(name: DefaultRuleName) -> Read[tuple[DefaultRuleName, DefaultRuleAction]]:
         action = _default(name, by_name[name], names, place)
-        if isinstance(action, Unrepresentable):
-            return action
-        found[name] = action
-    return found
+        return action if isinstance(action, Unrepresentable) else (name, action)
+
+    return read_keyed(
+        DEFAULT_RULES, read, lambda name: f"default rule {name!r}: listed twice"
+    )
 
 
 def _conditional_backhaul(entry: dict[str, Json]) -> bool:

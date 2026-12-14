@@ -5,13 +5,16 @@ from typing import Any, Final
 
 import pytest
 from lab_stages import snapshot
-from pyvelo.config.bindings.base import Names, Read, Unrepresentable
+from pyvelo.config.bindings import edge_interfaces
+from pyvelo.config.bindings.base import Binding, Names, Read, Unrepresentable
 from pyvelo.config.bindings.edge_interfaces import EDGE_INTERFACES
 from pyvelo.config.bindings.edge_vlans import EDGE_VLANS
+from pyvelo.config.bindings.interfaces import INTERFACES
 from pyvelo.config.model.common import lan_ports
 from pyvelo.config.model.edge import EdgeInterface, EdgeVlan
+from pyvelo.config.model.profile import ModelSettings
 from pyvelo.config.read import read_edge
-from pyvelo.config.snapshot import EdgeWire
+from pyvelo.config.snapshot import EdgeWire, ProfileWire
 
 NO_ADDRESSES: Final = dict.fromkeys(lan_ports("edge6X0"), EdgeInterface())
 SPOKE_1_VLANS: Final = {
@@ -174,6 +177,26 @@ def test_hub_edge_reads_a_ge4_gateway() -> None:
     }
 
 
+def test_an_edge_reads_its_profile_ports_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[ProfileWire] = []
+
+    def counted(wire: ProfileWire, names: Names) -> Read[dict[str, ModelSettings]]:
+        calls.append(wire)
+        return INTERFACES.get(wire, names)
+
+    def own_ge3(data: Any) -> None:
+        row(data["routedInterfaces"], "name", "GE3")["override"] = False
+
+    monkeypatch.setattr(
+        edge_interfaces, "INTERFACES", Binding(INTERFACES.field, counted)
+    )
+    found = EDGE_INTERFACES.get(*changed("05-hub-edge-ge4-bgp", "ut1-hub-1", own_ge3))
+    assert found == {**NO_ADDRESSES, "GE4": HUB_GE4}
+    assert len(calls) == 1
+
+
 def test_provisioned_copies_of_the_profile_ports_are_generated() -> None:
     rows = device_settings("04-hub-edge-provisioned", "ut1-hub-1")["routedInterfaces"]
     assert len(rows) == 10
@@ -247,7 +270,7 @@ def test_edge_switched_port_row_is_unrepresentable() -> None:
     wire, names = changed(stage, "ut1-spoke-1", edge_ge2)
     assert read_edge("ut1-spoke-1", wire, names).held == {
         ("interfaces",): (
-            "edge sets switched port GE2: edge overrides are not supported"
+            "edge sets switched port GE2: edge overrides are not supported yet"
         )
     }
 

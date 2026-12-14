@@ -58,6 +58,23 @@ class _Entry(TypedDict):
     type: str
 
 
+def edge_name(label: str, logical_id: str, names: Names) -> Read[str]:
+    """The name of the edge with *logical_id*, or why none has it."""
+    name = names.edges.get(logical_id)
+    if name is None:
+        return Unrepresentable(f"{label}: no edge has logicalId {logical_id!r}")
+    return name
+
+
+def hub_services(wire: ProfileWire, segment: str, edge_logical_id: str) -> list[Json]:
+    """The logicalId of each of the segment's hub service rows for the edge."""
+    return [
+        row.get("logicalId")
+        for row in segment_refs(wire, HUB_REF, segment)
+        if as_object(row.get("data")).get("logicalId") == edge_logical_id
+    ]
+
+
 def _edges(label: str, raw: Json, names: Names) -> Read[tuple[str, ...]]:
     found: list[str] = []
     for item in as_list(raw):
@@ -68,10 +85,9 @@ def _edges(label: str, raw: Json, names: Names) -> Read[tuple[str, ...]]:
             return entry
         if problem := expect(label, item, TYPICAL_ENTRY):
             return problem
-        logical_id = entry["logicalId"]
-        name = names.edges.get(logical_id)
-        if name is None:
-            return Unrepresentable(f"{label}: no edge has logicalId {logical_id!r}")
+        name = edge_name(label, entry["logicalId"], names)
+        if isinstance(name, Unrepresentable):
+            return name
         found.append(name)
     return tuple(found)
 
@@ -91,13 +107,8 @@ def _roles_problem(
     wire: ProfileWire, segment: str, vpn: Vpn, names: Names
 ) -> Unrepresentable | None:
     logical_ids = {name: logical_id for logical_id, name in names.edges.items()}
-    services = segment_refs(wire, HUB_REF, segment)
     for hub in dict.fromkeys((*vpn.hubs, *vpn.backhaul)):
-        listed = [
-            row.get("logicalId")
-            for row in services
-            if as_object(row.get("data")).get("logicalId") == logical_ids[hub]
-        ]
+        listed = hub_services(wire, segment, logical_ids[hub])
         roles = names.hub_roles.get(str(listed[0])) if len(listed) == 1 else None
         if roles is None:
             return Unrepresentable(f"hub {hub!r} has no hub service")

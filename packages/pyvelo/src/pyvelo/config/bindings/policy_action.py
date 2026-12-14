@@ -10,12 +10,11 @@ from pyvelo.config.bindings.helpers import (
     as_object,
     expect,
     read_each,
-    segment_refs,
     typed,
     unknown_key,
 )
 from pyvelo.config.bindings.policy_steering import STEERING_KEYS, read_steering
-from pyvelo.config.bindings.vpn import HUB_REF
+from pyvelo.config.bindings.vpn import edge_name, hub_services
 from pyvelo.config.flatten import render_value
 from pyvelo.config.model.policy import (
     EdgeRoute,
@@ -152,9 +151,7 @@ def _qos(label: str, qos: dict[str, Json]) -> Read[tuple[ServiceClass, Priority]
     return service_class, level
 
 
-def _hub(
-    label: str, entry: Json, names: Names, services: list[dict[str, Json]]
-) -> Read[str]:
+def _hub(label: str, entry: Json, names: Names, place: Place) -> Read[str]:
     if not is_dict(entry):
         return Unrepresentable(f"{label}: a backhaul hub is not an object")
     hub = unknown_key(label, entry, HUB_ENTRY, HUB_ENTRY_KEYS) or typed(
@@ -164,15 +161,11 @@ def _hub(
         return hub
     if problem := expect(label, entry, HUB_ENTRY):
         return problem
-    name = names.edges.get(hub["edgeLogicalId"])
-    if name is None:
-        return Unrepresentable(
-            f"{label}: no edge has logicalId {hub['edgeLogicalId']!r}"
-        )
-    if not any(
-        row.get("logicalId") == hub["logicalId"]
-        and as_object(row.get("data")).get("logicalId") == hub["edgeLogicalId"]
-        for row in services
+    name = edge_name(label, hub["edgeLogicalId"], names)
+    if isinstance(name, Unrepresentable):
+        return name
+    if hub["logicalId"] not in hub_services(
+        place.wire, place.segment, hub["edgeLogicalId"]
     ):
         return Unrepresentable(
             f"{label}: hub {name!r} is not the profile's hub service"
@@ -188,11 +181,7 @@ def _hubs(
         label, cfg, BACKHAUL_CFG
     ):
         return problem
-    services = segment_refs(place.wire, HUB_REF, place.segment)
-    return read_each(
-        as_list(entries),
-        lambda entry: _hub(label, entry, names, services),
-    )
+    return read_each(as_list(entries), lambda entry: _hub(label, entry, names, place))
 
 
 def _route[R: str](  # noqa: PLR0913, PLR0917 (a route action with its table)

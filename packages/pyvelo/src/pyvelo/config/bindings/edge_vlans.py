@@ -4,6 +4,7 @@ from typing import Final, TypedDict
 
 from pyvelo.config.bindings.base import Binding, Names, Read, Unrepresentable
 from pyvelo.config.bindings.helpers import (
+    UNSUPPORTED,
     built,
     ipv4_interface,
     overrides,
@@ -28,7 +29,7 @@ def _protected(label: str, value: Json) -> Unrepresentable | None:
     if value is True:
         return Unrepresentable(
             f"{label}: override is true; the row is protected from profile writes,"
-            " and edge overrides are not supported yet"
+            f" and {UNSUPPORTED}"
         )
     return overrides(label, value)
 

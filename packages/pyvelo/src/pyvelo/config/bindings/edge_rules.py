@@ -1,13 +1,9 @@
 """Checks that an edge runs its profile's rules and no rules of its own."""
 
-from typing import Final
-
 from pyvelo.config.bindings.base import Unrepresentable
-from pyvelo.config.bindings.helpers import as_list, as_object
+from pyvelo.config.bindings.helpers import UNSUPPORTED, as_list, as_object
 from pyvelo.config.snapshot import EdgeWire
 from pyvelo.core.json import Json
-
-UNSUPPORTED: Final = "edge overrides are not supported yet"
 
 
 def _holds_rules(data: Json, key: str) -> bool:

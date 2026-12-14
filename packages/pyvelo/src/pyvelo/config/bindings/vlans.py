@@ -10,6 +10,7 @@ from pyvelo.config.bindings.helpers import (
     cidr,
     expect,
     module_data,
+    read_keyed,
     rows_at,
     segment_ids,
     typed,
@@ -184,22 +185,22 @@ def _vlans(wire: ProfileWire, names: Names) -> Read[dict[str, Vlan]]:
     """The profile's VLANs by name; one unreadable VLAN holds them all."""
     del names
     segments = segment_ids(wire)
-    found: dict[str, Vlan] = {}
     by_id: dict[int, str] = {}
-    for raw in networks(wire):
-        read = read_vlan(raw, segments)
-        if isinstance(read, Unrepresentable):
-            return read
-        name, vlan = read
-        if name in found:
-            return Unrepresentable(f"vlan {name!r}: named twice")
-        if (other := by_id.get(vlan.vlan_id)) is not None:
+
+    def read(raw: dict[str, Json]) -> Read[tuple[str, Vlan]]:
+        found = read_vlan(raw, segments)
+        if isinstance(found, Unrepresentable):
+            return found
+        name, vlan = found
+        other = by_id.get(vlan.vlan_id)
+        if other is not None and name not in by_id.values():
             return Unrepresentable(
                 f"vlan {name!r}: VLAN ID {vlan.vlan_id} is also VLAN {other!r}"
             )
-        found[name] = vlan
         by_id[vlan.vlan_id] = name
-    return found
+        return found
+
+    return read_keyed(networks(wire), read, lambda name: f"vlan {name!r}: named twice")
 
 
 VLANS: Final = Binding[ProfileWire, dict[str, Vlan]]("vlans", _vlans)

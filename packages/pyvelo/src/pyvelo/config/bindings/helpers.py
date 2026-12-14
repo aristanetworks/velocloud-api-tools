@@ -3,7 +3,7 @@
 import functools
 from collections.abc import Callable, Iterable, Mapping
 from ipaddress import IPv4Interface
-from typing import cast
+from typing import Final, cast
 
 from pydantic import TypeAdapter, ValidationError
 
@@ -12,6 +12,8 @@ from pyvelo.config.flatten import render_value
 from pyvelo.config.load import validation_problems
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
 from pyvelo.core.json import ABSENT, Json, Value, is_dict, is_list, same_json
+
+UNSUPPORTED: Final = "edge overrides are not supported yet"
 
 
 def as_object(value: Json) -> dict[str, Json]:
@@ -212,8 +214,8 @@ def listed(label: str, key: str, value: Json) -> Read[list[Json]]:
     return Unrepresentable(f"{label}: {key} is {render_value(value)}, not a list")
 
 
-def read_each[T](
-    rows: list[Json], read: Callable[[Json], Read[T]]
+def read_each[R, T](
+    rows: Iterable[R], read: Callable[[R], Read[T]]
 ) -> Read[tuple[T, ...]]:
     """*read* of each row in order, or why the first unreadable row cannot be read."""
     found: list[T] = []
@@ -223,6 +225,24 @@ def read_each[T](
             return item
         found.append(item)
     return tuple(found)
+
+
+def read_keyed[R, K, V](
+    rows: Iterable[R],
+    read: Callable[[R], Read[tuple[K, V]]],
+    repeated: Callable[[K], str],
+) -> Read[dict[K, V]]:
+    """*read* of each row as key and value, or the first hold or repeated key."""
+    found: dict[K, V] = {}
+    for row in rows:
+        item = read(row)
+        if isinstance(item, Unrepresentable):
+            return item
+        key, value = item
+        if key in found:
+            return Unrepresentable(repeated(key))
+        found[key] = value
+    return found
 
 
 def unknown_key(
