@@ -8,6 +8,7 @@ from typing import Final, TypedDict, override
 
 from pyvelo.config.bindings.base import Names, ProfileBinding, Read, Unrepresentable
 from pyvelo.config.bindings.helpers import (
+    built,
     cidr,
     expect,
     lacks,
@@ -115,7 +116,7 @@ def _per_edge(label: str, row: _Network) -> Read[PerEdge]:
         return Unrepresentable(
             f"{label}: cidrPrefix is {row['cidrPrefix']}, not {length}"
         )
-    return PerEdge(mode="per_edge", prefix_length=length)
+    return built(label, lambda: PerEdge(mode="per_edge", prefix_length=length))
 
 
 def _shared(label: str, row: _Network, ip: str, prefix: int) -> Read[Shared]:
@@ -129,7 +130,7 @@ def _shared(label: str, row: _Network, ip: str, prefix: int) -> Read[Shared]:
         return Unrepresentable(
             f"{label}: netmask is {row['netmask']}, not {address.netmask}"
         )
-    return Shared(mode="shared", address=address)
+    return built(label, lambda: Shared(mode="shared", address=address))
 
 
 def _addressing(label: str, row: _Network) -> Read[PerEdge | Shared]:
@@ -153,7 +154,7 @@ def _dhcp(label: str, row: _Network) -> Read[DhcpServer]:
     lease = dhcp["leaseTimeSeconds"]
     if not isinstance(lease, int) or isinstance(lease, bool) or lease <= 0:
         return Unrepresentable(f"{label}: dhcp.leaseTimeSeconds is {lease!r}")
-    return DhcpServer(lease=timedelta(seconds=lease))
+    return built(label, lambda: DhcpServer(lease=timedelta(seconds=lease)))
 
 
 def read_vlan(raw: dict[str, Json], segments: dict[int, str]) -> Read[tuple[str, Vlan]]:
@@ -173,9 +174,13 @@ def read_vlan(raw: dict[str, Json], segments: dict[int, str]) -> Read[tuple[str,
     dhcp = _dhcp(label, row)
     if isinstance(dhcp, Unrepresentable):
         return dhcp
-    return str(raw["name"]), Vlan(
-        vlan_id=row["vlanId"], segment=segment, addressing=addressing, dhcp=dhcp
+    vlan = built(
+        label,
+        lambda: Vlan(
+            vlan_id=row["vlanId"], segment=segment, addressing=addressing, dhcp=dhcp
+        ),
     )
+    return vlan if isinstance(vlan, Unrepresentable) else (str(raw["name"]), vlan)
 
 
 @dataclass

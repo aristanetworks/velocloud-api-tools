@@ -6,6 +6,7 @@ from typing import Final, TypedDict, override
 
 from pyvelo.config.bindings.base import EdgeBinding, Names, Read, Unrepresentable
 from pyvelo.config.bindings.helpers import (
+    built,
     expect,
     ipv4_interface,
     lacks,
@@ -97,11 +98,10 @@ def _static(label: str, addressing: _Addressing) -> Read[EdgeInterface]:
         )
     gateway = addressing["gateway"]
     try:
-        return EdgeInterface(
-            address=address, gateway=None if gateway is None else IPv4Address(gateway)
-        )
+        via = None if gateway is None else IPv4Address(gateway)
     except ValueError:
         return Unrepresentable(f"{label}: gateway {gateway} is not an IPv4 address")
+    return built(label, lambda: EdgeInterface(address=address, gateway=via))
 
 
 def _port(label: str, raw: dict[str, Json], made: str) -> Read[EdgeInterface]:

@@ -12,6 +12,7 @@ from pyvelo.config.bindings.base import (
     Unrepresentable,
 )
 from pyvelo.config.bindings.helpers import (
+    built,
     expect,
     lacks,
     module_data,
@@ -83,7 +84,8 @@ def _rule(label: str, raw: Json) -> Read[FilterRule]:
         prefix = IPv4Network(str(match.get("value")))
     except ValueError:
         return Unrepresentable(f"{label}: {match.get('value')} is not an IPv4 prefix")
-    return FilterRule(prefix=prefix, exact=match.get("exactMatch") is True, action=kind)
+    exact = match.get("exactMatch") is True
+    return built(label, lambda: FilterRule(prefix=prefix, exact=exact, action=kind))
 
 
 def _filter(raw: Json) -> Read[tuple[str, str, tuple[FilterRule, ...]]]:
@@ -161,7 +163,11 @@ def _neighbor(raw: Json, names: dict[str, str]) -> Read[tuple[IPv4Address, Neigh
     outbound = _filter_names(label, "outboundFilter", row["outboundFilter"], names)
     if isinstance(outbound, Unrepresentable):
         return outbound
-    return address, Neighbor(remote_as=remote_as, inbound=inbound, outbound=outbound)
+    neighbor = built(
+        label,
+        lambda: Neighbor(remote_as=remote_as, inbound=inbound, outbound=outbound),
+    )
+    return neighbor if isinstance(neighbor, Unrepresentable) else (address, neighbor)
 
 
 def _local_as(block: dict[str, Json]) -> Read[int]:
@@ -205,7 +211,9 @@ def _bgp(block: dict[str, Json]) -> Read[Bgp]:
         if address in neighbors:
             return Unrepresentable(f"neighbor {address}: listed twice")
         neighbors[address] = neighbor
-    return Bgp(local_as=local_as, neighbors=neighbors, filters=rules)
+    return built(
+        "BGP", lambda: Bgp(local_as=local_as, neighbors=neighbors, filters=rules)
+    )
 
 
 @dataclass

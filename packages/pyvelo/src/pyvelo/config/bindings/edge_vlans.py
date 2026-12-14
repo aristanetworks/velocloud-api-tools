@@ -5,6 +5,7 @@ from typing import Final, TypedDict, override
 
 from pyvelo.config.bindings.base import EdgeBinding, Names, Read, Unrepresentable
 from pyvelo.config.bindings.helpers import (
+    built,
     ipv4_interface,
     lacks,
     overrides,
@@ -67,7 +68,7 @@ def _vlanipv4_interface(label: str, row: _EdgeNetwork, length: int) -> Read[Edge
         return Unrepresentable(
             f"{label}: cidrPrefix is {row['cidrPrefix']}, not the profile's {length}"
         )
-    return EdgeVlan(address=address)
+    return built(label, lambda: EdgeVlan(address=address))
 
 
 type _ByVlanId = dict[int, tuple[str, Vlan, dict[str, Json]]]

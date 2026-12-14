@@ -5,7 +5,10 @@ from collections.abc import Callable, Iterable, Mapping
 from ipaddress import IPv4Interface
 from typing import cast
 
+from pydantic import ValidationError
+
 from pyvelo.config.bindings.base import Read, Unrepresentable
+from pyvelo.config.load import validation_problems
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
 from pyvelo.core.json import ABSENT, Json, is_dict, is_list, same_json
 
@@ -133,6 +136,19 @@ def overrides(label: str, value: Json) -> Unrepresentable | None:
     return Unrepresentable(
         f"{label}: override is {json.dumps(value)}; the edge overrides the profile"
     )
+
+
+def refusal(error: ValidationError) -> str:
+    """The user model's reasons for refusing values, one per problem."""
+    return "; ".join(str(problem) for problem in validation_problems(error, None))
+
+
+def built[M](label: str, make: Callable[[], M]) -> Read[M]:
+    """What *make* builds, or why the user model refuses the values read for *label*."""
+    try:
+        return make()
+    except ValidationError as error:
+        return Unrepresentable(f"{label}: {refusal(error)}")
 
 
 def read_each[T](

@@ -11,6 +11,7 @@ from pyvelo.config.bindings.base import (
 )
 from pyvelo.config.bindings.helpers import (
     as_object,
+    built,
     expect,
     module_data,
     segment_name,
@@ -51,7 +52,9 @@ def _cloud_security(
     config = as_object(as_object(rows[0].get("data")).get("config"))
     if config.get("automateDeployment") is not True:
         return Unrepresentable("cloud security: manual deployment is not supported yet")
-    return CloudSecurity(service=name, deployment="automated")
+    return built(
+        "cloud security", lambda: CloudSecurity(service=name, deployment="automated")
+    )
 
 
 @dataclass

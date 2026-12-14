@@ -12,6 +12,7 @@ from pyvelo.config.bindings.base import (
 )
 from pyvelo.config.bindings.helpers import (
     as_object,
+    built,
     expect,
     lacks,
     module_data,
@@ -117,11 +118,16 @@ def _vpn(
     backhaul = _edges("VPN backhaul", block.get("backHaulEdges"), names)
     if isinstance(backhaul, Unrepresentable):
         return backhaul
-    vpn = Vpn(
-        hubs=hubs,
-        backhaul=backhaul,
-        conditional_backhaul=block.get("conditionalBackhaul") is True,
+    vpn = built(
+        "VPN",
+        lambda: Vpn(
+            hubs=hubs,
+            backhaul=backhaul,
+            conditional_backhaul=block.get("conditionalBackhaul") is True,
+        ),
     )
+    if isinstance(vpn, Unrepresentable):
+        return vpn
     return _roles_problem(wire, segment, vpn, names) or vpn
 
 

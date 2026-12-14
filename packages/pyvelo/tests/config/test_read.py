@@ -3,7 +3,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from ipaddress import IPv4Interface, IPv4Network
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
 import pytest
 from lab_stages import STAGES, snapshot
@@ -261,3 +261,28 @@ def test_a_wrongly_typed_segment_value_holds_its_segment_field(
         ("name",): "ut1-hub",
         ("segments", "Global Segment"): {},
     }
+
+
+def test_a_rule_name_the_model_refuses_holds_the_segment_firewall() -> None:
+    found = snapshot("20-spoke1-css-automation")
+    data: Any = found.profiles["ut1-spoke"].modules["firewall"]["data"]
+    rules = data["segments"][0]["outbound"]
+    next(r for r in rules if r["name"] == "block-x")["name"] = "block (x)"
+    held = read_snapshot(found)[ResourceKey("Profile", "ut1-spoke")].held
+    assert set(held) == {
+        ("segments", "Global Segment", "firewall"),
+        ("segments", "Global Segment", "business_policy"),
+    }
+    reason = held["segments", "Global Segment", "firewall"]
+    assert reason.startswith("firewall rule 'block (x)': name: ")
+
+
+def test_a_neighbor_as_of_0_holds_the_segment_bgp() -> None:
+    found = snapshot("05-hub-edge-ge4-bgp")
+    data: Any = found.edges["ut1-hub-1"].modules["deviceSettings"]["data"]
+    data["segments"][0]["bgp"]["neighbors"][0]["neighborAS"] = "0"
+    held = read_snapshot(found)[ResourceKey("Edge", "ut1-hub-1")].held
+    assert list(held) == [("segments", "Global Segment", "bgp")]
+    assert held["segments", "Global Segment", "bgp"].startswith(
+        "neighbor 192.0.2.1: remote_as: "
+    )

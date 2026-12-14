@@ -5,7 +5,7 @@ from ipaddress import IPv4Network
 from typing import Final
 
 from pyvelo.config.bindings.base import Names, Read, Unrepresentable
-from pyvelo.config.bindings.helpers import expect, shown
+from pyvelo.config.bindings.helpers import built, expect, shown
 from pyvelo.config.model.profile import Destination, GroupRef
 from pyvelo.core.json import Json
 
@@ -60,7 +60,7 @@ def rule_destination(
         return (
             expect(f"{label} match", match, {"dip": "any"})
             or _any_mask(label, match, "dsm")
-            or GroupRef(address_group=name)
+            or built(label, lambda: GroupRef(address_group=name))
         )
     if ip == "any":
         return _any_mask(label, match, "dsm")

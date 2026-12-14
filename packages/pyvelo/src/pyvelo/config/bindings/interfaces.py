@@ -6,6 +6,7 @@ from typing import Final, Literal, TypedDict, override
 
 from pyvelo.config.bindings.base import Names, ProfileBinding, Read, Unrepresentable
 from pyvelo.config.bindings.helpers import (
+    built,
     expect,
     lacks,
     module_data,
@@ -144,9 +145,14 @@ def _switched(label: str, raw: dict[str, Json], at: _Context) -> Read[Interface]
         return vlans
     match row["portMode"], vlans, raw.get("untaggedVlan"):
         case "access", (vlan,), None:
-            return Access(mode="access", vlan=vlan)
+            return built(label, lambda: Access(mode="access", vlan=vlan))
         case "trunk", (_, *_), "drop":
-            return Trunk(mode="trunk", vlans=tuple(sorted(vlans)), untagged="drop")
+            return built(
+                label,
+                lambda: Trunk(
+                    mode="trunk", vlans=tuple(sorted(vlans)), untagged="drop"
+                ),
+            )
         case mode, _, untagged:
             return Unrepresentable(
                 f"{label}: portMode {mode} with vlanIds {row['vlanIds']} and"
@@ -202,7 +208,12 @@ def _routed(label: str, raw: dict[str, Json], at: _Context) -> Read[Interface]:
     segment = at.segments.get(row["segmentId"])
     if segment is None:
         return Unrepresentable(f"{label}: segmentId {row['segmentId']} is no segment")
-    return Routed(mode="routed", role="lan", addressing=addressing, segment=segment)
+    return built(
+        label,
+        lambda: Routed(
+            mode="routed", role="lan", addressing=addressing, segment=segment
+        ),
+    )
 
 
 type _Reader = Callable[[str, dict[str, Json], _Context], Read[Interface]]
@@ -236,7 +247,10 @@ def _family(family: str, block: dict[str, Json], at: _Context) -> Read[ModelSett
         found[port] = interface
     if missing := [port for port in lan if port not in found]:
         return Unrepresentable(f"models.{family}: no row for {', '.join(missing)}")
-    return ModelSettings(interfaces={port: found[port] for port in lan})
+    return built(
+        f"models.{family}",
+        lambda: ModelSettings(interfaces={port: found[port] for port in lan}),
+    )
 
 
 @dataclass

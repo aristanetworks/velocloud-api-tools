@@ -10,9 +10,9 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from pyvelo.config import bindings
 from pyvelo.config.bindings.base import Names, Read, Unrepresentable
+from pyvelo.config.bindings.helpers import refusal
 from pyvelo.config.bindings.resources import address_group_prefixes, profile_name
 from pyvelo.config.flatten import FieldPath, Flat, flatten, render_path
-from pyvelo.config.load import validation_problems
 from pyvelo.config.model import AddressGroup, Edge, Profile, Resource, ResourceKey
 from pyvelo.config.model.edge import EdgeSegment
 from pyvelo.config.model.profile import Segment
@@ -37,10 +37,6 @@ def _adapter(kind: type[BaseModel], field: str) -> TypeAdapter[object]:
     return TypeAdapter[object](kind.model_fields[field].rebuild_annotation())
 
 
-def _problems(error: ValidationError) -> str:
-    return "; ".join(str(problem) for problem in validation_problems(error, None))
-
-
 def _parts(
     kind: type[BaseModel],
     results: Mapping[str, Read[object]],
@@ -55,7 +51,7 @@ def _parts(
         try:
             parts[field] = _adapter(kind, field).validate_python(result)
         except ValidationError as error:
-            held[(*at, field)] = _problems(error)
+            held[(*at, field)] = refusal(error)
     return parts
 
 
@@ -81,7 +77,7 @@ def _assemble[M: BaseModel](
             whole = {**parts, "segments": segment_parts} if segment_parts else parts
             return kind.model_validate(whole), held
         except ValidationError as error:
-            held[()] = _problems(error)
+            held[()] = refusal(error)
     if segment_kind is not None and segment_parts:
         parts["segments"] = {
             name: segment_kind.model_construct(None, **own)

@@ -11,6 +11,7 @@ from pyvelo.config.bindings.base import (
 )
 from pyvelo.config.bindings.helpers import (
     as_object,
+    built,
     expect,
     module_data,
     read_each,
@@ -125,7 +126,7 @@ def _action(label: str, action: dict[str, Json]) -> Read[PolicyAction]:
             f"{label} {key}", route, typical, TYPICAL_ROUTE_IF_PRESENT
         ) or expect(f"{label} {key}", route, typical, TYPICAL_ROUTE_IF_PRESENT):
             return problem
-    return PolicyAction(priority=priority)
+    return built(label, lambda: PolicyAction(priority=priority))
 
 
 def _match(label: str, match: dict[str, Json], names: Names) -> Read[PolicyMatch]:
@@ -152,7 +153,9 @@ def _match(label: str, match: dict[str, Json], names: Names) -> Read[PolicyMatch
         return destination
     if application is None and destination is None:
         return Unrepresentable(f"{label}: matches any traffic")
-    return PolicyMatch(application=application, destination=destination)
+    return built(
+        label, lambda: PolicyMatch(application=application, destination=destination)
+    )
 
 
 def _rule(row: Json, names: Names) -> Read[BusinessPolicyRule]:
@@ -169,7 +172,9 @@ def _rule(row: Json, names: Names) -> Read[BusinessPolicyRule]:
     action = _action(label, as_object(item.get("action")))
     if isinstance(action, Unrepresentable):
         return action
-    return BusinessPolicyRule(name=name, match=match, action=action)
+    return built(
+        label, lambda: BusinessPolicyRule(name=name, match=match, action=action)
+    )
 
 
 @dataclass

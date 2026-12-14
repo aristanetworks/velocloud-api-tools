@@ -11,6 +11,7 @@ from pyvelo.config.bindings.base import (
 )
 from pyvelo.config.bindings.helpers import (
     as_object,
+    built,
     expect,
     module_data,
     read_each,
@@ -79,10 +80,13 @@ def _rule(row: Json, names: Names) -> Read[FirewallRule]:
     destination = rule_destination(label, match, names)
     if isinstance(destination, Unrepresentable):
         return destination
-    return FirewallRule(
-        name=name,
-        match=FirewallMatch(destination=destination),
-        action="allow" if action == "allow" else "deny",
+    return built(
+        label,
+        lambda: FirewallRule(
+            name=name,
+            match=FirewallMatch(destination=destination),
+            action="allow" if action == "allow" else "deny",
+        ),
     )
 
 
