@@ -5,7 +5,6 @@ from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
 import polars as pl
-from pydantic import MISSING
 
 from pyvelo.frames._helpers import (
     camel_to_snake,
@@ -17,10 +16,6 @@ from pyvelo.frames.frame import Frame
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator, Sequence
 
-    from pyvelo.client.schemas.metrics import (
-        SdwanEdgePeerPathLink,
-        SdwanEdgePeerPathSeriesItem,
-    )
     from pyvelo.core.base import VcoModel
 
 # An epoch timestamp above this is in milliseconds: 1e12 ms is in 2001, while
@@ -74,49 +69,6 @@ type _Grid = tuple[float, float, int]
 type _Values = list[float | None]
 type _Metrics = dict[str, tuple[_Grid, _Values]]
 type _SeriesGroup = tuple[tuple[Any, ...], _Metrics]
-
-_ENDPOINT_FIELDS = ("link_logical_id", "link_name", "device_logical_id", "device_name")
-_PATH_COLUMNS = (
-    "path",
-    *(f"{side}_{field}" for side in ("src", "dst") for field in _ENDPOINT_FIELDS),
-)
-
-
-def _endpoint_fields(endpoint: SdwanEdgePeerPathLink) -> tuple[str | None, ...]:
-    link_id = endpoint.link_logical_id
-    device_id = endpoint.device_logical_id
-    return (
-        None if link_id is None or link_id is MISSING else str(link_id),
-        None if endpoint.link_name is MISSING else endpoint.link_name,
-        None if device_id is None or device_id is MISSING else str(device_id),
-        None if endpoint.device_name is MISSING else endpoint.device_name,
-    )
-
-
-def denormalize_peer_path_series(
-    items: Sequence[SdwanEdgePeerPathSeriesItem],
-) -> Frame:
-    """Align typed peer-path samples and retain both endpoints in the frame."""
-
-    def groups() -> Iterator[_SeriesGroup]:
-        for item in items:
-            if not item.time_series:
-                continue
-            source = _endpoint_fields(item.source)
-            destination = _endpoint_fields(item.destination)
-            src = next((field for field in source if field), None)
-            dst = next((field for field in destination if field), None)
-            label = f"{src or '?'} -> {dst or '?'}" if src or dst else None
-            metrics = {
-                camel_to_snake(str(ts.metric)): (
-                    (_to_millis(ts.start_time), ts.tick_interval, len(ts.data)),
-                    ts.data,
-                )
-                for ts in item.time_series
-            }
-            yield (label, *source, *destination), metrics
-
-    return _series_frame(_PATH_COLUMNS, groups())
 
 
 def _read_series(series: Iterable[VcoModel | dict[str, Any]]) -> _Metrics:

@@ -36,6 +36,7 @@ from pyvelo.client.schemas.metrics import (
     LinkPair,
 )
 from pyvelo.core.filters import F, S
+from pyvelo.frames._helpers import metric_columns
 from pyvelo.frames.enums import (
     EnterpriseFirewallType,
     FirewallType,
@@ -391,6 +392,27 @@ class TestEdgeInterfaceSeries:
 # ---------------------------------------------------------------------------
 
 
+PEER_IDENTITY = [
+    "enterprise_id",
+    "edge_id",
+    "edge_name",
+    "edge_logical_id",
+    "peer_logical_id",
+    "peer_name",
+]
+PATH_IDENTITY = [
+    *PEER_IDENTITY,
+    "src_link_logical_id",
+    "src_link_name",
+    "src_interface_name",
+    "dst_link_logical_id",
+    "dst_link_name",
+    "dst_interface_name",
+]
+PATH_ATTRIBUTES = ["path_type", "ip_preference", "status"]
+PATH_MEASURES = metric_columns(SdwanPeerPathMetric)
+
+
 class TestEdgePathMetrics:
     async def test_defaults(
         self, reader: FrameReader, ctx: VcoTestContext, interval: ApiInterval
@@ -402,7 +424,8 @@ class TestEdgePathMetrics:
             interval=interval,
             peer_logical_id=uuid.UUID(ctx.sdwan_gateway_peer.peer_logical_id),
         )
-        assert_frame_valid(frame, check_other=False)
+        assert frame.meta is not None
+        assert frame.columns == [*PATH_IDENTITY, *PATH_ATTRIBUTES, *PATH_MEASURES]
 
     async def test_with_metric_subset(
         self, reader: FrameReader, ctx: VcoTestContext, interval: ApiInterval
@@ -419,7 +442,13 @@ class TestEdgePathMetrics:
                 SdwanPeerPathMetric.PACKET_LOSS_RX,
             ],
         )
-        assert_frame_valid(frame, check_other=False)
+        assert frame.columns == [
+            *PATH_IDENTITY,
+            *PATH_ATTRIBUTES,
+            "latency_rx",
+            "jitter_rx",
+            "packet_loss_rx",
+        ]
 
 
 class TestEdgePathSeries:
@@ -444,7 +473,8 @@ class TestEdgePathSeries:
                 )
             ],
         )
-        assert_frame_valid(frame, check_other=False)
+        assert frame.meta is not None
+        assert frame.columns == [*PATH_IDENTITY, "ts", *PATH_MEASURES]
 
     async def test_view_by_peer(
         self, reader: FrameReader, ctx: VcoTestContext, interval: ApiInterval
@@ -469,7 +499,9 @@ class TestEdgePathSeries:
             view_by=PathSeriesViewBy.PEER,
             max_samples=10,
         )
-        assert_frame_valid(frame, check_other=False)
+        assert frame.meta is not None
+        assert frame.meta.entity == "peer"
+        assert frame.columns == [*PEER_IDENTITY, "ts", *PATH_MEASURES]
 
 
 # ---------------------------------------------------------------------------

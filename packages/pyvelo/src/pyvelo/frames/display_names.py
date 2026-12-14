@@ -21,6 +21,7 @@ METRIC_NAMES: Final[Mapping[str, str]] = MappingProxyType(
         "best_latency_ms": "Best-path latency",
         "best_loss_pct": "Best-path loss",
         "blocked_threats_count": "Blocked threats",
+        "bps": "Rate",
         "bps_of_best_path": "Best-path rate",
         "bytes": "Bytes",
         "connected_edges": "Connected edges",
@@ -81,6 +82,7 @@ METRIC_NAMES: Final[Mapping[str, str]] = MappingProxyType(
         "p3_packets": "P3 packets",
         "packet_loss_pct": "Packet loss",
         "packets": "Packets",
+        "path_state": "Path state",
         "prevented_threats_count": "Prevented threats",
         "quality": "Quality",
         "route_count": "Routes",
@@ -102,6 +104,7 @@ METRIC_NAMES: Final[Mapping[str, str]] = MappingProxyType(
         "total_isps": "ISPs",
         "total_links": "Links",
         "total_packets": "Total packets",
+        "transactional_score": "Transactional score",
         "tunnel_count": "Tunnels",
         "tunnel_count_v6": "IPv6 tunnels",
         "tunnel_util_pct": "Tunnel use",
@@ -116,6 +119,8 @@ METRIC_NAMES: Final[Mapping[str, str]] = MappingProxyType(
         "urls_monitored_count": "URLs monitored",
         "urls_suspicious_count": "Suspicious URLs",
         "urls_trustworthy_count": "Trustworthy URLs",
+        "video_score": "Video score",
+        "voice_score": "Voice score",
     }
 )
 
@@ -174,6 +179,7 @@ COLUMN_NAMES: Final[Mapping[str, str]] = MappingProxyType(
         "interface": "Interface",
         "interface_name": "Interface name",
         "interface_type": "Interface type",
+        "ip_preference": "IP preference",
         "isp": "ISP",
         "last_active": "Last active",
         "last_contact": "Last contact",
@@ -192,6 +198,7 @@ COLUMN_NAMES: Final[Mapping[str, str]] = MappingProxyType(
         "nsd_logical_id": "NSD logical ID",
         "nsd_public_ip": "NSD public IP",
         "os_name": "OS",
+        "path_type": "Path type",
         "peer_logical_id": "Peer logical ID",
         "peer_name": "Peer",
         "rank": "Rank",

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, cast
-from uuid import UUID
 
 import pytest
 from pydantic import ValidationError
@@ -17,12 +16,8 @@ from pyvelo.client.schemas.metrics import (
     EdgeAppSeriesItem,
     EdgeLinkSeriesItem,
     GetEdgeLinkSeries,
-    LinkPair,
-    SdwanEdgePeerPathLink,
-    SdwanEdgePeerPathSeriesItem,
 )
 from pyvelo.core import ApiInterval
-from pyvelo.frames import _series
 from pyvelo.frames.enums import FlowGroupBy
 from pyvelo.frames.reader import FrameReader
 
@@ -35,7 +30,6 @@ if TYPE_CHECKING:
     from pyvelo.client.schemas.metrics import (
         GetEdgeAppMetrics,
         GetEdgeAppSeries,
-        GetEdgeSdwanPeerPathSeries,
     )
 
 
@@ -118,16 +112,7 @@ class TestLinkFrameRequests:
             self.qoe_requests.append(request)
             return GetLinkQualityEventsResult()
 
-    class FakePathClient:
-        def __init__(self, series: list[SdwanEdgePeerPathSeriesItem]) -> None:
-            self.series: Sequence[SdwanEdgePeerPathSeriesItem] = series
-
-        async def get_edge_sdwan_peer_path_series(
-            self, _request: GetEdgeSdwanPeerPathSeries
-        ) -> Sequence[SdwanEdgePeerPathSeriesItem]:
-            return self.series
-
-    def _reader(self, client: FakeClient | FakePathClient) -> FrameReader:
+    def _reader(self, client: FakeClient) -> FrameReader:
         protocol = cast("VcoClientProtocol", cast("object", client))
         return FrameReader(protocol, enterprise_id=1)
 
@@ -144,154 +129,6 @@ class TestLinkFrameRequests:
         )
 
         assert client.link_series_requests[0].links == [17]
-
-    @pytest.mark.anyio
-    async def test_path_series_merges_samples_at_the_same_output_timestamp(
-        self, interval: ApiInterval
-    ) -> None:
-        pair = LinkPair(
-            src_link_logical_id=UUID(int=1), dest_link_logical_id=UUID(int=2)
-        )
-        series = SdwanEdgePeerPathSeriesItem.model_validate(
-            {
-                "source": {
-                    "linkName": "WAN",
-                    "linkLogicalId": str(pair.src_link_logical_id),
-                },
-                "destination": {
-                    "linkName": "WAN",
-                    "linkLogicalId": str(pair.dest_link_logical_id),
-                },
-                "timeSeries": [
-                    {
-                        "metric": "bytesRx",
-                        "startTime": "2026-01-01T00:00:00Z",
-                        "tickInterval": 1333.329,
-                        "data": [None, 11],
-                    },
-                    {
-                        "metric": "bytesTx",
-                        "startTime": "2026-01-01T00:00:00.000001Z",
-                        "tickInterval": 166.666,
-                        "data": [None] * 8 + [22],
-                    },
-                ],
-            }
-        )
-
-        frame = await self._reader(self.FakePathClient([series])).get_edge_path_series(
-            edge_id=2, interval=interval, peer_logical_id=UUID(int=3), paths=[pair]
-        )
-
-        timestamp = datetime(2026, 1, 1, 0, 0, 1, 333329, tzinfo=UTC)
-        assert [
-            (row["bytes_rx"], row["bytes_tx"])
-            for row in frame.rows
-            if row["timestamp"] == timestamp
-        ] == [(11.0, 22.0)]
-
-    @pytest.mark.anyio
-    async def test_path_series_preserves_distinct_endpoint_identities(
-        self, interval: ApiInterval, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        def unexpected_dump(*_args: object, **_kwargs: object) -> None:
-            pytest.fail("path series serialized an already validated endpoint")
-
-        monkeypatch.setattr(SdwanEdgePeerPathLink, "model_dump", unexpected_dump)
-        generated: list[tuple[float, float, int]] = []
-        timestamps = _series._timestamps  # pyright: ignore[reportPrivateUsage] (spy on grid construction)
-
-        def record_timestamps(grid: tuple[float, float, int]) -> list[datetime]:
-            generated.append(grid)
-            return timestamps(grid)
-
-        monkeypatch.setattr(_series, "_timestamps", record_timestamps)
-        sources = [UUID(int=1), UUID(int=2)]
-        destinations = [UUID(int=3), UUID(int=4)]
-        pairs = [
-            LinkPair(src_link_logical_id=src, dest_link_logical_id=dst)
-            for src, dst in zip(sources, destinations, strict=True)
-        ]
-        series = [
-            SdwanEdgePeerPathSeriesItem.model_validate(
-                {
-                    "source": {
-                        "linkName": "WAN",
-                        "linkLogicalId": str(src),
-                        "deviceName": "Branch",
-                        "deviceLogicalId": str(UUID(int=5)),
-                    },
-                    "destination": {
-                        "linkName": "WAN",
-                        "linkLogicalId": str(dst),
-                    },
-                    "timeSeries": [
-                        {
-                            "metric": "bytesRx",
-                            "startTime": 1767225600000,
-                            "tickInterval": 1000,
-                            "data": [value],
-                        },
-                    ],
-                }
-            )
-            for src, dst, value in zip(sources, destinations, [11, 22], strict=True)
-        ]
-
-        reader = self._reader(self.FakePathClient(series))
-        frame = await reader.get_edge_path_series(
-            edge_id=2, interval=interval, peer_logical_id=UUID(int=6), paths=pairs
-        )
-        assert generated == [(1767225600000.0, 1000.0, 1)]
-
-        again = await reader.get_edge_path_series(
-            edge_id=2, interval=interval, peer_logical_id=UUID(int=6), paths=pairs
-        )
-        assert again.rows == frame.rows
-        assert generated == [(1767225600000.0, 1000.0, 1)] * 2
-
-        first, second = frame.rows
-        assert first["path"] == f"{sources[0]} -> {destinations[0]}"
-        assert second["path"] == f"{sources[1]} -> {destinations[1]}"
-        assert frame.select(
-            [
-                "timestamp",
-                "src_link_name",
-                "src_link_logical_id",
-                "src_device_name",
-                "src_device_logical_id",
-                "dst_link_name",
-                "dst_link_logical_id",
-                "dst_device_name",
-                "dst_device_logical_id",
-                "bytes_rx",
-            ]
-        ).to_polars().rows() == [
-            (
-                interval.start,
-                "WAN",
-                str(sources[0]),
-                "Branch",
-                str(UUID(int=5)),
-                "WAN",
-                str(destinations[0]),
-                None,
-                None,
-                11.0,
-            ),
-            (
-                interval.start,
-                "WAN",
-                str(sources[1]),
-                "Branch",
-                str(UUID(int=5)),
-                "WAN",
-                str(destinations[1]),
-                None,
-                None,
-                22.0,
-            ),
-        ]
 
     @pytest.mark.anyio
     async def test_qoe_request_passes_numeric_link_ids(
