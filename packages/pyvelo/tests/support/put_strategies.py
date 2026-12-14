@@ -7,12 +7,13 @@ from put_context import Wire
 from put_frames import data_of, kind_of
 from pyvelo.config.bindings.base import Unrepresentable
 from pyvelo.config.bindings.desired import Desired
-from pyvelo.config.bindings.helpers import as_list, segment_name
+from pyvelo.config.bindings.helpers import as_list, as_object, segment_name
 from pyvelo.config.bindings.interfaces_get import INTERFACES
 from pyvelo.config.bindings.resources_get import edge_family
 from pyvelo.config.bindings.vlans_get import VLANS, vlan_names
+from pyvelo.config.bindings.vpn_get import hub_services
 from pyvelo.config.model.common import lan_ports
-from pyvelo.config.model.profile import PerEdge, Routed
+from pyvelo.config.model.profile import CloudSecurity, PerEdge, Routed, Vpn
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
 from pyvelo.core.json import is_dict
 
@@ -101,7 +102,61 @@ def _bgp(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
     return per_segment(wire, "deviceSettings", st.none() | bgp())
 
 
-EMPTY: Final[dict[str, object]] = {"bgp": None}
+def _hubs(wire: ProfileWire, segment: str, ctx: Desired) -> dict[str, bool]:
+    found: dict[str, bool] = {}
+    for name, ids in ctx.edges.items():
+        services = hub_services(wire, segment, ids.logical_id)
+        roles = (
+            ctx.names.hub_roles.get(str(services[0])) if len(services) == 1 else None
+        )
+        if roles is not None and roles.get("edgeHub") is True:
+            found[name] = roles.get("backHaulEdge") is True
+    return found
+
+
+def _vpn(hubs: dict[str, bool]) -> st.SearchStrategy[object]:
+    drawn = (
+        st.lists(st.sampled_from(sorted(hubs)), unique=True) if hubs else st.just([])
+    )
+    return st.none() | st.builds(
+        lambda listed, conditional: Vpn(
+            hubs=tuple(listed),
+            backhaul=tuple(h for h in listed if hubs[h]),
+            conditional_backhaul=conditional,
+        ),
+        drawn,
+        st.booleans(),
+    )
+
+
+def _vpns(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
+    profile = _profile(wire)
+    return st.fixed_dictionaries(
+        {
+            segment: _vpn(_hubs(profile, segment, ctx))
+            for segment in segments_in(wire, "deviceSettings")
+        }
+    )
+
+
+def _cloud_security(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
+    automated = sorted(
+        name
+        for name, row in ctx.cloud_security_services.items()
+        if as_object(as_object(row.get("data")).get("config")).get("automateDeployment")
+        is True
+    )
+    services = [
+        CloudSecurity(service=name, deployment="automated") for name in automated
+    ]
+    return per_segment(
+        wire,
+        "deviceSettings",
+        st.none() | st.sampled_from(services) if services else st.none(),
+    )
+
+
+EMPTY: Final[dict[str, object]] = {"bgp": None, "vpn": None, "cloud_security": None}
 
 
 def stated(field: str, wire: Wire, module: str, value: dict[str, object]) -> object:
@@ -113,6 +168,8 @@ def stated(field: str, wire: Wire, module: str, value: dict[str, object]) -> obj
 VALUES: Final[dict[tuple[str, str], Values]] = {
     ("Profile", "vlans"): _vlans,
     ("Profile", "models"): _models,
+    ("Profile", "vpn"): _vpns,
+    ("Profile", "cloud_security"): _cloud_security,
     ("Edge", "vlans"): _edge_vlans,
     ("Edge", "interfaces"): _edge_interfaces,
     ("Edge", "bgp"): _bgp,
