@@ -33,6 +33,7 @@ from pyvelo.client.enums.metrics import (
 )
 from pyvelo.client.enums.monitoring import DegradationViewBy
 from pyvelo.client.enums.profiles import GetEnterpriseConfigurationsWith
+from pyvelo.client.filters.report import report_or_none
 from pyvelo.client.filters.spec import IdOf
 from pyvelo.client.schemas.configuration import EnterpriseConfigurationProfile
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdges
@@ -83,7 +84,11 @@ from pyvelo.frames._firewall import (
     refuse_unsent,
     totals,
 )
-from pyvelo.frames._firewall_log import firewall_log_frame
+from pyvelo.frames._firewall_log import (
+    OLDEST_KEPT,
+    firewall_log_frame,
+    reply_form,
+)
 from pyvelo.frames._flow import (
     ENTERPRISE_NAMES,
     FLOW_NAMES,
@@ -1164,28 +1169,36 @@ class FrameReader:
             filters=applied_filter(paged.filter_report, collected),
         )
 
-    async def get_firewall_logs(
+    async def collect_firewall_logs(
         self,
         interval: ApiInterval,
         *,
         filters: Filter | None = None,
         max_items: int = 10_000,
     ) -> Frame:
-        """Firewall log entries over *interval*, newest first, up to *max_items*."""
+        """Up to *max_items* firewall log entries over *interval*, newest first."""
         source = _source(
-            "get_firewall_logs", interval=interval, filters=filters, max_items=max_items
+            "collect_firewall_logs",
+            interval=interval,
+            filters=filters,
+            max_items=max_items,
         )
         request = GetFirewallLogs(
             enterprise_id=self._enterprise_or_missing, interval=interval
         )
         paged = self._client.get_firewall_logs(request, filters=filters)
         collected = await paged.collect(max_items)
+        report = paged.filter_report
+        warnings = cut_warnings(collected, max_items)
+        if collected.truncated and reply_form(report) == "row":
+            warnings.append(OLDEST_KEPT)
+        bare = None if report is None else report_or_none(report._replace(notes=()))
         return firewall_log_frame(
             collected.items,
             interval=interval,
-            filters=applied_filter(paged.filter_report, collected),
-            report=paged.filter_report,
-            warnings=cut_warnings(collected, max_items),
+            filters=applied_filter(bare, collected),
+            report=report,
+            warnings=warnings,
             source=source,
             enterprise_id=self._enterprise_id,
         )

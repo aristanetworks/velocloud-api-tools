@@ -10,7 +10,7 @@ Terms used by every frame:
 - kind: series (a row per entity and time bucket, ``ts`` the bucket start),
   totals (a row per entity over the whole interval), events (a row per event,
   ``ts`` its time), snapshot (a row per entity's current state, read at
-  ``as_of``), firewall_log (a row per firewall log entry, ``timestamp`` its time,
+  ``as_of``), firewall_log (a row per firewall log entry, ``ts`` its time,
   newest first).
 
 Column roles:
@@ -19,8 +19,7 @@ Column roles:
 - label: another name for an entity (``edge_name``, ``edge_logical_id``).
 - time: the timestamp that places a row in time (``ts``).
 - dimension: a value the VCO breaks an entity's rows down by, not an entity
-  itself (``traffic_type``); part of the grain, except in a frame whose grain is
-  empty.
+  itself (``traffic_type``); part of the grain of a series or totals frame.
 - measure: a number measured or counted (``bytes_rx``, ``latency_ms``).
 - attribute: any other property of the entity (``model_number``,
   ``last_contact``); never rolled up.
@@ -285,8 +284,7 @@ class FrameMeta(BaseModel, frozen=True, use_attribute_docstrings=True):
     format: Literal["pyvelo.frame/1"] = FRAME_FORMAT
     """Metadata format version."""
     kind: Kind
-    """Row per bucket (series), interval (totals), event (events), now (snapshot)
-    or firewall log entry (firewall_log)."""
+    """Series, totals, events, firewall_log or snapshot; see the module legend."""
     entity: str
     """What one row describes, apart from time."""
     grain: list[str]
@@ -374,9 +372,8 @@ class FrameMeta(BaseModel, frozen=True, use_attribute_docstrings=True):
                 )
             case "firewall_log":
                 ok = (
-                    "ts" not in names
-                    and "timestamp" in names
-                    and self.column("timestamp").role == "time"
+                    has_ts
+                    and self.column("ts").role == "time"
                     and self.grain == []
                     and has_interval
                     and self.bucket_s is None

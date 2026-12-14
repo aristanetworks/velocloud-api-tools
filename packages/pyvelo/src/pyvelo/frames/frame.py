@@ -172,6 +172,7 @@ def _grouped_meta(
             "vantage": vantage,
             "warnings": warnings,
             "others": None,
+            "reply_form": None,
             "columns": columns,
         }
     )
