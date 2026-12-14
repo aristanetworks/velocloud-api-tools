@@ -8,9 +8,11 @@ from pyvelo.config.bindings.base import (
     ProfileBinding,
     ProfileSegmentBinding,
 )
+from pyvelo.config.bindings.interfaces import INTERFACES
 from pyvelo.config.bindings.resources import EdgeIdentity
+from pyvelo.config.bindings.vlans import VLANS
 
-PROFILE: Final[list[ProfileBinding[object]]] = []
+PROFILE: Final[list[ProfileBinding[object]]] = [VLANS, INTERFACES]
 PROFILE_SEGMENT: Final[list[ProfileSegmentBinding[object]]] = []
 EDGE: Final[list[EdgeBinding[object]]] = [
     EdgeIdentity("profile"),

@@ -1,0 +1,61 @@
+AddressGroup ut1-dc-servers
+  kind = "AddressGroup"
+  name = "ut1-dc-servers"
+  prefixes["10.99.0.0/16"] = true
+  version = 1
+Profile ut1-hub
+  kind = "Profile"
+  models.edge6X0.interfaces.GE1 = {"addressing":"dhcp","mode":"routed","role":"wan","segment":null}
+  models.edge6X0.interfaces.GE2 = {"addressing":"dhcp","mode":"routed","role":"wan","segment":null}
+  models.edge6X0.interfaces.GE3 = {"addressing":"dhcp","mode":"routed","role":"wan","segment":null}
+  models.edge6X0.interfaces.GE4 = {"addressing":"static","mode":"routed","role":"lan","segment":"Global Segment"}
+  models.edge6X0.interfaces.GE5 = {"addressing":"dhcp","mode":"routed","role":"wan","segment":null}
+  models.edge6X0.interfaces.GE6 = {"addressing":"dhcp","mode":"routed","role":"wan","segment":null}
+  models.edge6X0.interfaces.LAG1 = {"addressing":"dhcp","mode":"routed","role":"wan","segment":null}
+  models.edge6X0.interfaces.LAG2 = {"addressing":"dhcp","mode":"routed","role":"wan","segment":null}
+  models.edge6X0.interfaces.SFP1 = {"addressing":"dhcp","mode":"routed","role":"wan","segment":null}
+  models.edge6X0.interfaces.SFP2 = {"addressing":"dhcp","mode":"routed","role":"wan","segment":null}
+  name = "ut1-hub"
+  version = 1
+Profile ut1-spoke
+  kind = "Profile"
+  models.edge6X0.interfaces.GE1 = {"mode":"access","vlan":"Corporate"}
+  models.edge6X0.interfaces.GE2 = {"mode":"trunk","untagged":"drop","vlans":["corp","guest","voice"]}
+  models.edge6X0.interfaces.GE3 = {"addressing":"dhcp","mode":"routed","role":"wan","segment":null}
+  models.edge6X0.interfaces.GE4 = {"addressing":"dhcp","mode":"routed","role":"wan","segment":null}
+  models.edge6X0.interfaces.GE5 = {"addressing":"dhcp","mode":"routed","role":"wan","segment":null}
+  models.edge6X0.interfaces.GE6 = {"addressing":"dhcp","mode":"routed","role":"wan","segment":null}
+  models.edge6X0.interfaces.LAG1 = {"addressing":"dhcp","mode":"routed","role":"wan","segment":null}
+  models.edge6X0.interfaces.LAG2 = {"addressing":"dhcp","mode":"routed","role":"wan","segment":null}
+  models.edge6X0.interfaces.SFP1 = {"addressing":"dhcp","mode":"routed","role":"wan","segment":null}
+  models.edge6X0.interfaces.SFP2 = {"addressing":"dhcp","mode":"routed","role":"wan","segment":null}
+  name = "ut1-spoke"
+  version = 1
+  vlans.Corporate.addressing = {"mode":"per_edge"}
+  vlans.Corporate.dhcp.lease = "24h"
+  vlans.Corporate.dhcp.mode = "server"
+  vlans.Corporate.segment = "Global Segment"
+  vlans.Corporate.vlan_id = 1
+  vlans.corp.addressing = {"mode":"per_edge"}
+  vlans.corp.dhcp.lease = "24h"
+  vlans.corp.dhcp.mode = "server"
+  vlans.corp.segment = "Global Segment"
+  vlans.corp.vlan_id = 10
+  vlans.guest.addressing = {"mode":"per_edge"}
+  vlans.guest.dhcp.lease = "4h"
+  vlans.guest.dhcp.mode = "server"
+  vlans.guest.segment = "Global Segment"
+  vlans.guest.vlan_id = 20
+  vlans.voice.addressing = {"address":"172.16.30.1/24","mode":"shared"}
+  vlans.voice.dhcp.lease = "24h"
+  vlans.voice.dhcp.mode = "server"
+  vlans.voice.segment = "Global Segment"
+  vlans.voice.vlan_id = 30
+Edge ut1-hub-1
+  kind = "Edge"
+  licence = "VMware SD-WAN by VeloCloud POC edition, applicable to Any region, has a bandwidth up to 10 Gbps and is valid for 60 Months"
+  model = "edge6X0"
+  name = "ut1-hub-1"
+  profile = "ut1-hub"
+  version = 1
+  ? interfaces: not read yet

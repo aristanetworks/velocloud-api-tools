@@ -1,0 +1,249 @@
+import copy
+from collections.abc import Callable, Mapping
+from datetime import timedelta
+from ipaddress import IPv4Interface
+from typing import Any, Final
+
+from lab_stages import snapshot
+from pyvelo.config.bindings import interfaces, vlans
+from pyvelo.config.bindings.base import Names, Read, Unrepresentable
+from pyvelo.config.bindings.interfaces import INTERFACES
+from pyvelo.config.bindings.vlans import VLANS
+from pyvelo.config.model.common import lan_ports
+from pyvelo.config.model.profile import (
+    Access,
+    DhcpServer,
+    Interface,
+    ModelSettings,
+    PerEdge,
+    Routed,
+    Shared,
+    Trunk,
+    Vlan,
+)
+from pyvelo.config.snapshot import ProfileWire
+from pyvelo.core.json import Json
+from pyvelo.wire.families import FAMILIES
+
+WAN: Final = Routed(mode="routed", role="wan", addressing="dhcp")
+DAY: Final = DhcpServer(lease=timedelta(hours=24))
+PER_EDGE: Final = PerEdge(mode="per_edge")
+STAGE_10_VLANS: Final = {
+    "Corporate": Vlan(vlan_id=1, addressing=PER_EDGE, dhcp=DAY),
+    "corp": Vlan(vlan_id=10, addressing=PER_EDGE, dhcp=DAY),
+    "guest": Vlan(
+        vlan_id=20, addressing=PER_EDGE, dhcp=DhcpServer(lease=timedelta(hours=4))
+    ),
+    "voice": Vlan(
+        vlan_id=30,
+        addressing=Shared(mode="shared", address=IPv4Interface("172.16.30.1/24")),
+        dhcp=DAY,
+    ),
+}
+
+
+def profile(stage: str, name: str) -> tuple[ProfileWire, Names]:
+    found = snapshot(stage)
+    return found.profiles[name], Names.of(found)
+
+
+def read_vlans(stage: str, name: str) -> Read[dict[str, Vlan]]:
+    return VLANS.get(*profile(stage, name))
+
+
+def read_models(stage: str, name: str) -> Read[dict[str, ModelSettings]]:
+    return INTERFACES.get(*profile(stage, name))
+
+
+def changed(
+    stage: str, name: str, change: Callable[[Any], None]
+) -> tuple[ProfileWire, Names]:
+    wire, names = profile(stage, name)
+    modules = copy.deepcopy(dict(wire.modules))
+    change(modules["deviceSettings"]["data"])
+    return ProfileWire(wire.record, modules), names
+
+
+def row(rows: list[Any], name: str) -> Any:
+    return next(r for r in rows if r["name"] == name)
+
+
+def edge6x0(**ports: Interface) -> dict[str, ModelSettings]:
+    defaults = dict.fromkeys(lan_ports("edge6X0"), WAN)
+    return {"edge6X0": ModelSettings(interfaces=defaults | ports)}
+
+
+def rows_of(stage: str, name: str, *path: str) -> Any:
+    found: Any = profile(stage, name)[0].modules["deviceSettings"]["data"]
+    for key in path:
+        found = found[key]
+    return found
+
+
+def assert_tables_from(
+    rows: list[dict[str, Json]],
+    typical: Mapping[str, Json],
+    if_present: Mapping[str, Json] | None = None,
+) -> None:
+    for found in rows:
+        assert {k: found.get(k) for k in typical} == typical
+        assert all(found[k] == v for k, v in (if_present or {}).items() if k in found)
+    for key in if_present or {}:
+        assert any(key in found for found in rows), key
+
+
+def test_stage_10_vlans_read() -> None:
+    assert read_vlans("10-vlans", "ut1-spoke") == STAGE_10_VLANS
+
+
+def test_stage_14_drops_corporate_and_keeps_the_others() -> None:
+    assert read_vlans("14-delete-vlan1", "ut1-spoke") == {
+        k: v for k, v in STAGE_10_VLANS.items() if k != "Corporate"
+    }
+
+
+def test_vlan_with_dhcp_relay_is_unrepresentable() -> None:
+    def relay(data: Any) -> None:
+        row(data["lan"]["networks"], "corp")["dhcp"]["dhcpRelay"]["enabled"] = True
+
+    assert VLANS.get(*changed("10-vlans", "ut1-spoke", relay)) == Unrepresentable(
+        "vlan 'corp' dhcp.dhcpRelay: enabled is true, not false"
+    )
+
+
+def test_vlan_tables_are_the_stage_10_rows() -> None:
+    found = rows_of("10-vlans", "ut1-spoke", "lan", "networks")
+    assert_tables_from(found, vlans.TYPICAL, vlans.IF_PRESENT)
+    assert_tables_from([r["dhcp"] for r in found], vlans.TYPICAL_DHCP)
+    per_edge = [r for r in found if r["name"] in ("corp", "guest")]
+    assert_tables_from(per_edge, vlans.TYPICAL_PER_EDGE)
+    assert_tables_from([row(found, "voice")], vlans.TYPICAL_SHARED)
+
+
+def test_stage_12_ge2_is_a_trunk() -> None:
+    assert read_models("12-ge2-trunk", "ut1-spoke") == edge6x0(
+        GE1=Access(mode="access", vlan="Corporate"),
+        GE2=Trunk(mode="trunk", vlans=("corp", "guest", "voice"), untagged="drop"),
+    )
+
+
+def test_stage_13_ge1_moves_to_corp() -> None:
+    assert read_models("13-ge1-off-vlan1", "ut1-spoke") == edge6x0(
+        GE1=Access(mode="access", vlan="corp"),
+        GE2=Trunk(mode="trunk", vlans=("corp", "guest", "voice"), untagged="drop"),
+    )
+
+
+def test_stage_03_hub_ge4_is_a_routed_lan_port() -> None:
+    assert read_models("03-hub-ge4-routed", "ut1-hub") == edge6x0(
+        GE4=Routed(
+            mode="routed", role="lan", addressing="static", segment="Global Segment"
+        )
+    )
+
+
+def test_stage_02_lists_every_family_with_its_wired_and_sfp_ports() -> None:
+    found = read_models("02-hub-profile-created", "ut1-hub")
+    assert not isinstance(found, Unrepresentable)
+    assert len(found) == 13
+    assert {f: list(s.interfaces) for f, s in found.items()} == {
+        f: list(lan_ports(f)) for f in found
+    }
+    assert (
+        found["edge6X0"]
+        == edge6x0(
+            GE1=Access(mode="access", vlan="Corporate"),
+            GE2=Access(mode="access", vlan="Corporate"),
+        )["edge6X0"]
+    )
+
+
+def test_an_unknown_family_holds_models() -> None:
+    def rename(data: Any) -> None:
+        data["models"]["edge9000"] = data["models"].pop("edge840")
+
+    assert "edge9000" not in FAMILIES
+    wire, names = changed("02-hub-profile-created", "ut1-hub", rename)
+    assert INTERFACES.get(wire, names) == Unrepresentable(
+        "models: no known device family edge9000"
+    )
+
+
+def test_a_port_without_a_row_is_unrepresentable() -> None:
+    def drop_ge3(data: Any) -> None:
+        routed = data["models"]["edge6X0"]["routedInterfaces"]
+        routed.remove(row(routed, "GE3"))
+
+    wire, names = changed("12-ge2-trunk", "ut1-spoke", drop_ge3)
+    assert INTERFACES.get(wire, names) == Unrepresentable(
+        "models.edge6X0: no row for GE3"
+    )
+
+
+def test_wireless_rows_are_not_read() -> None:
+    def no_wireless(data: Any) -> None:
+        lan = data["models"]["edge6X0"]["lan"]
+        lan["interfaces"] = [r for r in lan["interfaces"] if r["type"] != "wireless"]
+
+    switched = rows_of("14-delete-vlan1", "ut1-spoke", "models", "edge6X0", "lan")
+    wireless = [r for r in switched["interfaces"] if r["type"] == "wireless"]
+    assert [(r["name"], r["vlanIds"]) for r in wireless] == [
+        ("WLAN1", [1]),
+        ("WLAN2", [1]),
+    ]
+    found = read_models("14-delete-vlan1", "ut1-spoke")
+    assert found == INTERFACES.get(
+        *changed("14-delete-vlan1", "ut1-spoke", no_wireless)
+    )
+    assert found == edge6x0(
+        GE1=Access(mode="access", vlan="corp"),
+        GE2=Trunk(mode="trunk", vlans=("corp", "guest", "voice"), untagged="drop"),
+    )
+
+
+def test_switched_port_on_an_unknown_vlan_is_unrepresentable() -> None:
+    def unknown(data: Any) -> None:
+        interfaces = data["models"]["edge6X0"]["lan"]["interfaces"]
+        row(interfaces, "GE2")["vlanIds"] = [10, 99]
+
+    wire, names = changed("12-ge2-trunk", "ut1-spoke", unknown)
+    assert INTERFACES.get(wire, names) == Unrepresentable(
+        "models.edge6X0 port GE2: vlanIds 99 name no VLAN"
+    )
+
+
+def test_switched_tables_are_the_stage_12_rows() -> None:
+    found = rows_of("12-ge2-trunk", "ut1-spoke", "models", "edge6X0", "lan")
+    wired = [r for r in found["interfaces"] if r["type"] == "wired"]
+    assert [r["name"] for r in wired] == ["GE1", "GE2"]
+    assert_tables_from(wired, interfaces.TYPICAL_SWITCHED)
+    assert_tables_from([r["l2"] for r in wired], interfaces.TYPICAL_L2)
+
+
+def test_routed_port_with_a_static_wan_is_unrepresentable() -> None:
+    def static(data: Any) -> None:
+        routed = data["models"]["edge6X0"]["routedInterfaces"]
+        row(routed, "GE1")["addressing"]["type"] = "STATIC"
+
+    wire, names = changed("03-hub-ge4-routed", "ut1-hub", static)
+    assert INTERFACES.get(wire, names) == Unrepresentable(
+        "models.edge6X0 port GE1: a WAN port with STATIC addressing"
+    )
+
+
+def test_routed_tables_are_the_stage_03_rows() -> None:
+    found = rows_of("03-hub-ge4-routed", "ut1-hub", "models", "edge6X0")
+    routed = found["routedInterfaces"]
+    lan = [r for r in routed if r["wanOverlay"] == "DISABLED"]
+    wan = [r for r in routed if r["wanOverlay"] == "AUTO_DISCOVERED"]
+    assert [r["name"] for r in lan] == ["GE4"]
+    assert_tables_from(routed, interfaces.TYPICAL_ROUTED, interfaces.IF_PRESENT_ROUTED)
+    assert_tables_from([r["l2"] for r in routed], interfaces.TYPICAL_L2)
+    assert_tables_from([r["ospf"] for r in routed], interfaces.TYPICAL_OSPF)
+    assert_tables_from(
+        [r["addressing"] for r in routed],
+        interfaces.TYPICAL_ADDRESSING,
+        interfaces.IF_PRESENT_ADDRESSING,
+    )
+    assert_tables_from(wan, interfaces.TYPICAL_WAN, interfaces.IF_PRESENT_WAN)
+    assert_tables_from(lan, interfaces.TYPICAL_LAN, interfaces.IF_PRESENT_LAN)

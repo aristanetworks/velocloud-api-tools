@@ -1,6 +1,8 @@
+import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from ipaddress import IPv4Interface, IPv4Network
+from pathlib import Path
 from typing import Final
 
 import pytest
@@ -20,6 +22,7 @@ from pyvelo.config.read import (
 )
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
 
+GOLDENS: Final = Path(__file__).parent / "lab_reads"
 LICENCE: Final = (
     "VMware SD-WAN by VeloCloud POC edition, applicable to Any region,"
     " has a bandwidth up to 10 Gbps and is valid for 60 Months"
@@ -56,7 +59,10 @@ def read_hub_profile() -> Observation:
     return read_profile(stage.profiles["ut1-hub"], Names.of(stage))
 
 
-def test_profile_reads_with_no_bindings_but_existence() -> None:
+def test_profile_reads_with_no_bindings_but_existence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(bindings, "PROFILE", [])
     stage = snapshot("02-hub-profile-created")
     observation = read_profile(stage.profiles["ut1-hub"], Names.of(stage))
     assert observation.value == Profile(kind="Profile", name="ut1-hub")
@@ -165,6 +171,15 @@ def test_every_stage_reads_every_resource(stage: str) -> None:
         assert () not in observation.held, key
 
 
+@pytest.mark.parametrize("stage", STAGES)
+def test_lab_reads_match_the_goldens(stage: str) -> None:
+    text = render_observations(read_snapshot(snapshot(stage)))
+    golden = GOLDENS / f"{stage}.txt"
+    if os.environ.get("PYVELO_UPDATE_GOLDENS") == "1":
+        _ = golden.write_text(text)
+    assert golden.read_text() == text
+
+
 def test_a_binding_for_an_unknown_field_is_refused(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -217,6 +232,7 @@ def test_a_wrongly_typed_value_holds_its_field(
 def test_a_wrongly_typed_segment_value_holds_its_segment_field(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(bindings, "PROFILE", [])
     monkeypatch.setattr(
         bindings,
         "PROFILE_SEGMENT",
