@@ -1,0 +1,101 @@
+"""Strict YAML 1.2 core reading: true/false only, plain numbers, no duplicate keys."""
+
+import re
+from collections.abc import Hashable
+from pathlib import PurePosixPath
+from typing import Any, cast, override
+
+import yaml
+
+from pyvelo.config.problems import DocumentError, Problem
+from pyvelo.core.json import Json
+
+_BOOL = re.compile(r"^(?:true|True|TRUE|false|False|FALSE)$")
+_INT = re.compile(r"^(?:[-+]?[0-9]+|0o[0-7]+|0x[0-9a-fA-F]+)$")
+_FLOAT = re.compile(
+    r"^(?:[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?"
+    r"|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$"
+)
+_NULL = re.compile(r"^(?:~|null|Null|NULL|)$")
+
+
+class _Loader(yaml.SafeLoader):
+    @override
+    def construct_mapping(
+        self, node: yaml.MappingNode, deep: bool = False
+    ) -> dict[Hashable, Any]:
+        seen: set[object] = set()
+        for key_node, _ in node.value:
+            key = self.construct_object(key_node, deep=True)  # pyright: ignore[reportUnknownMemberType]  # PyYAML is untyped
+            if not isinstance(key, Hashable):
+                raise yaml.constructor.ConstructorError(
+                    None, None, "found an unhashable key", key_node.start_mark
+                )
+            if key in seen:
+                raise yaml.constructor.ConstructorError(
+                    None, None, f"duplicate key {key!r}", key_node.start_mark
+                )
+            seen.add(key)
+        return super().construct_mapping(node, deep=deep)
+
+
+def _bool(_: yaml.SafeLoader, node: yaml.ScalarNode) -> bool:
+    return str(node.value).lower() == "true"
+
+
+def _int(_: yaml.SafeLoader, node: yaml.ScalarNode) -> int:
+    text = str(node.value)
+    if text.startswith(("0o", "0x")):
+        return int(text[2:], 8 if text[1] == "o" else 16)
+    return int(text)
+
+
+def _float(_: yaml.SafeLoader, node: yaml.ScalarNode) -> float:
+    text = str(node.value)
+    return float(
+        text.replace(".", "", 1)
+        if text.lstrip("+-").startswith(".") and text[-1] in "fFnN"
+        else text
+    )
+
+
+def _null(_loader: yaml.SafeLoader, _node: yaml.ScalarNode) -> None:
+    return None
+
+
+_Loader.yaml_implicit_resolvers = {}
+for _tag, _pattern, _first in (
+    ("bool", _BOOL, "tTfF"),
+    ("int", _INT, "-+0123456789"),
+    ("float", _FLOAT, "-+0123456789."),
+):
+    _Loader.add_implicit_resolver(f"tag:yaml.org,2002:{_tag}", _pattern, list(_first))
+_Loader.add_implicit_resolver("tag:yaml.org,2002:null", _NULL, ["~", "n", "N", ""])
+_Loader.add_constructor("tag:yaml.org,2002:bool", _bool)
+_Loader.add_constructor("tag:yaml.org,2002:int", _int)
+_Loader.add_constructor("tag:yaml.org,2002:float", _float)
+_Loader.add_constructor("tag:yaml.org,2002:null", _null)
+
+
+def load_yaml(text: str, file: PurePosixPath) -> Json:
+    """The one non-empty document in *text*; raises DocumentError naming *file*."""
+    loader = _Loader(text)
+    try:
+        documents: list[object] = []
+        while loader.check_data():  # pyright: ignore[reportUnknownMemberType]  # PyYAML is untyped
+            documents.append(loader.get_data())  # pyright: ignore[reportUnknownMemberType]  # PyYAML is untyped
+    except yaml.YAMLError as error:
+        mark = cast("Any", getattr(error, "problem_mark", None))
+        where = f"line {mark.line + 1}" if mark is not None else ""
+        message = str(getattr(error, "problem", None) or error)
+        raise DocumentError((Problem(file, where, message),)) from error
+    finally:
+        loader.dispose()  # pyright: ignore[reportUnknownMemberType]  # PyYAML is untyped
+    if len(documents) != 1:
+        message = (
+            "file is empty" if not documents else "file holds more than one document"
+        )
+        raise DocumentError((Problem(file, "", message),))
+    if documents[0] is None:
+        raise DocumentError((Problem(file, "", "file is empty"),))
+    return cast("Json", documents[0])

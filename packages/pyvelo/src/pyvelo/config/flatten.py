@@ -118,7 +118,7 @@ class _Walk:
         value: Json,
         path: FieldPath,
     ) -> None:
-        core, found = _unwrap(annotation)
+        core, found = unwrap(annotation)
         shape = next(
             (m for m in (*metadata, *found) if isinstance(m, Shape.__value__)),
             _default(core),
@@ -146,7 +146,8 @@ class _Walk:
                 self.leaves[path] = value
 
 
-def _unwrap(annotation: object) -> tuple[object, tuple[object, ...]]:
+def unwrap(annotation: object) -> tuple[object, tuple[object, ...]]:
+    """*annotation* without aliases, Annotated and None, and the markers found."""
     metadata: list[object] = []
     while True:
         origin = get_origin(annotation)
