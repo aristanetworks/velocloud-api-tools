@@ -1,8 +1,13 @@
+from collections.abc import Mapping
+from dataclasses import dataclass
 from ipaddress import IPv4Interface, IPv4Network
+from typing import Final
 
 import pytest
 from lab_stages import STAGES, snapshot
+from pyvelo.config import bindings
 from pyvelo.config.bindings.base import Names
+from pyvelo.config.bindings.resources import EdgeIdentity
 from pyvelo.config.model import AddressGroup, Edge, Profile, ResourceKey
 from pyvelo.config.model.profile import PerEdge, Shared, Vlan
 from pyvelo.config.read import (
@@ -13,6 +18,42 @@ from pyvelo.config.read import (
     read_snapshot,
     render_observations,
 )
+from pyvelo.config.snapshot import EdgeWire, ProfileWire
+
+LICENCE: Final = (
+    "VMware SD-WAN by VeloCloud POC edition, applicable to Any region,"
+    " has a bandwidth up to 10 Gbps and is valid for 60 Months"
+)
+
+
+@dataclass
+class Fixed:
+    field: str
+    value: object
+
+    def get(self, wire: ProfileWire | EdgeWire, names: Names) -> object:
+        del wire, names
+        return self.value
+
+
+@dataclass
+class FixedPerSegment:
+    field: str
+    value: Mapping[str, object]
+
+    def get(self, wire: ProfileWire | EdgeWire, names: Names) -> Mapping[str, object]:
+        del wire, names
+        return self.value
+
+
+def read_hub_edge() -> Observation:
+    stage = snapshot("04-hub-edge-provisioned")
+    return read_edge("ut1-hub-1", stage.edges["ut1-hub-1"], Names.of(stage))
+
+
+def read_hub_profile() -> Observation:
+    stage = snapshot("02-hub-profile-created")
+    return read_profile(stage.profiles["ut1-hub"], Names.of(stage))
 
 
 def test_profile_reads_with_no_bindings_but_existence() -> None:
@@ -26,10 +67,21 @@ def test_edge_without_an_interfaces_read_holds_interfaces() -> None:
     stage = snapshot("04-hub-edge-provisioned")
     observation = read_edge("ut1-hub-1", stage.edges["ut1-hub-1"], Names.of(stage))
     assert observation.held == {("interfaces",): "not read yet"}
-    assert isinstance(observation.value, Edge)
-    assert observation.value.vlans == {}
-    assert observation.value.segments == {}
-    assert ("interfaces",) not in observed_flat(observation).leaves
+    assert observation.value == Edge.model_construct(
+        kind="Edge",
+        name="ut1-hub-1",
+        profile="ut1-hub",
+        model="edge6X0",
+        licence=LICENCE,
+    )
+    assert observed_flat(observation).leaves == {
+        ("kind",): "Edge",
+        ("version",): 1,
+        ("name",): "ut1-hub-1",
+        ("profile",): "ut1-hub",
+        ("model",): "edge6X0",
+        ("licence",): LICENCE,
+    }
 
 
 def test_held_paths_leave_the_flat_leaves() -> None:
@@ -39,8 +91,11 @@ def test_held_paths_leave_the_flat_leaves() -> None:
         vlans={"corp": Vlan(vlan_id=10, addressing=PerEdge(mode="per_edge"))},
     )
     flat = observed_flat(Observation(profile, {("vlans",): "x"}))
-    assert not [path for path in flat.leaves if path[0] == "vlans"]
-    assert ("name",) in flat.leaves
+    assert flat.leaves == {
+        ("kind",): "Profile",
+        ("version",): 1,
+        ("name",): "ut1-hub",
+    }
 
 
 def test_held_root_leaves_no_leaf() -> None:
@@ -108,3 +163,77 @@ def test_every_stage_reads_every_resource(stage: str) -> None:
     }
     for key, observation in observed.items():
         assert () not in observation.held, key
+
+
+def test_a_binding_for_an_unknown_field_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(bindings, "EDGE", [*bindings.EDGE, Fixed("licnce", "x")])
+    with pytest.raises(ValueError, match=r"^Edge bindings: no field 'licnce' to read"):
+        read_hub_edge()
+
+
+def test_a_binding_for_a_name_field_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(bindings, "PROFILE", [Fixed("name", "x")])
+    with pytest.raises(ValueError, match=r"^Profile bindings: no field 'name' to read"):
+        read_hub_profile()
+
+
+def test_a_segment_binding_for_an_unknown_field_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(bindings, "PROFILE_SEGMENT", [FixedPerSegment("vlans", {})])
+    with pytest.raises(
+        ValueError, match=r"^Segment bindings: no field 'vlans' to read"
+    ):
+        read_hub_profile()
+
+
+def test_two_bindings_for_one_field_are_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(bindings, "EDGE", [*bindings.EDGE, EdgeIdentity("licence")])
+    with pytest.raises(
+        ValueError, match=r"^Edge bindings: 'licence' is read by more than one binding$"
+    ):
+        read_hub_edge()
+
+
+def test_a_wrongly_typed_value_holds_its_field(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(bindings, "PROFILE", [Fixed("vlans", [1, 2])])
+    observation = read_hub_profile()
+    assert observation.held == {("vlans",): "Input should be a valid dictionary"}
+    assert observed_flat(observation).leaves == {
+        ("kind",): "Profile",
+        ("version",): 1,
+        ("name",): "ut1-hub",
+    }
+
+
+def test_a_wrongly_typed_segment_value_holds_its_segment_field(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        bindings,
+        "PROFILE_SEGMENT",
+        [
+            FixedPerSegment("vpn", {"Global Segment": "on"}),
+            FixedPerSegment("firewall", {"Global Segment": ()}),
+        ],
+    )
+    observation = read_hub_profile()
+    assert observation.held == {
+        ("segments", "Global Segment", "vpn"): (
+            "Input should be a valid dictionary or instance of Vpn"
+        )
+    }
+    assert observed_flat(observation).leaves == {
+        ("kind",): "Profile",
+        ("version",): 1,
+        ("name",): "ut1-hub",
+        ("segments", "Global Segment"): {},
+    }

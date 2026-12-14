@@ -1,10 +1,12 @@
 """Read a snapshot into user-model resources, holding what the model cannot state."""
 
+import functools
+from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final, Protocol
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from pyvelo.config import bindings
 from pyvelo.config.bindings.base import Names, Read, Unrepresentable
@@ -19,6 +21,7 @@ from pyvelo.config.snapshot import EdgeWire, ProfileWire, Snapshot
 from pyvelo.core.json import Json
 
 NOT_READ: Final = "not read yet"
+_FIXED: Final = ("kind", "name")
 
 
 @dataclass(frozen=True)
@@ -29,15 +32,30 @@ class Observation:
     held: Mapping[FieldPath, str]
 
 
+@functools.cache
+def _adapter(kind: type[BaseModel], field: str) -> TypeAdapter[object]:
+    return TypeAdapter[object](kind.model_fields[field].rebuild_annotation())
+
+
+def _problems(error: ValidationError) -> str:
+    return "; ".join(str(problem) for problem in validation_problems(error, None))
+
+
 def _parts(
-    results: Mapping[str, Read[object]], at: FieldPath, held: dict[FieldPath, str]
+    kind: type[BaseModel],
+    results: Mapping[str, Read[object]],
+    at: FieldPath,
+    held: dict[FieldPath, str],
 ) -> dict[str, object]:
     parts: dict[str, object] = {}
     for field, result in results.items():
         if isinstance(result, Unrepresentable):
             held[(*at, field)] = result.reason
-        else:
-            parts[field] = result
+            continue
+        try:
+            parts[field] = _adapter(kind, field).validate_python(result)
+        except ValidationError as error:
+            held[(*at, field)] = _problems(error)
     return parts
 
 
@@ -49,10 +67,11 @@ def _assemble[M: BaseModel](
     segments: Mapping[str, Mapping[str, Read[object]]],
 ) -> tuple[M, dict[FieldPath, str]]:
     held: dict[FieldPath, str] = {}
-    parts = {**fixed, **_parts(fields, (), held)}
+    parts = {**fixed, **_parts(kind, fields, (), held)}
     segment_parts = {
-        name: _parts(results, ("segments", name), held)
+        name: _parts(segment_kind, results, ("segments", name), held)
         for name, results in segments.items()
+        if segment_kind is not None
     }
     for name, info in kind.model_fields.items():
         if info.is_required() and name not in parts and (name,) not in held:
@@ -62,8 +81,7 @@ def _assemble[M: BaseModel](
             whole = {**parts, "segments": segment_parts} if segment_parts else parts
             return kind.model_validate(whole), held
         except ValidationError as error:
-            problems = validation_problems(error, None)
-            held[()] = "; ".join(str(problem) for problem in problems)
+            held[()] = _problems(error)
     if segment_kind is not None and segment_parts:
         parts["segments"] = {
             name: segment_kind.model_construct(None, **own)
@@ -72,10 +90,25 @@ def _assemble[M: BaseModel](
     return kind.model_construct(None, **parts), held
 
 
-class _SegmentBinding[W](Protocol):
+class _Bound(Protocol):
     field: str
 
+
+class _SegmentBinding[W](_Bound, Protocol):
     def get(self, wire: W, names: Names) -> Mapping[str, Read[object]]: ...
+
+
+def _checked[B: _Bound](
+    registry: Sequence[B], kind: type[BaseModel], fixed: Sequence[str] = ()
+) -> Sequence[B]:
+    fields = [binding.field for binding in registry]
+    unknown = sorted({f for f in fields if f not in kind.model_fields or f in fixed})
+    repeated = sorted(f for f, count in Counter(fields).items() if count > 1)
+    problems = [f"no field {f!r} to read into" for f in unknown]
+    problems += [f"{f!r} is read by more than one binding" for f in repeated]
+    if problems:
+        raise ValueError(f"{kind.__name__} bindings: {'; '.join(problems)}")
+    return registry
 
 
 def _by_segment[W](
@@ -94,8 +127,11 @@ def read_profile(wire: ProfileWire, names: Names) -> Observation:
         Profile,
         Segment,
         {"kind": "Profile", "name": profile_name(wire)},
-        {b.field: b.get(wire, names) for b in bindings.PROFILE},
-        _by_segment(bindings.PROFILE_SEGMENT, wire, names),
+        {
+            b.field: b.get(wire, names)
+            for b in _checked(bindings.PROFILE, Profile, _FIXED)
+        },
+        _by_segment(_checked(bindings.PROFILE_SEGMENT, Segment), wire, names),
     )
     return Observation(value, held)
 
@@ -106,8 +142,8 @@ def read_edge(name: str, wire: EdgeWire, names: Names) -> Observation:
         Edge,
         EdgeSegment,
         {"kind": "Edge", "name": name},
-        {b.field: b.get(wire, names) for b in bindings.EDGE},
-        _by_segment(bindings.EDGE_SEGMENT, wire, names),
+        {b.field: b.get(wire, names) for b in _checked(bindings.EDGE, Edge, _FIXED)},
+        _by_segment(_checked(bindings.EDGE_SEGMENT, EdgeSegment), wire, names),
     )
     return Observation(value, held)
 
@@ -148,8 +184,10 @@ def _under(path: FieldPath, held: Mapping[FieldPath, str]) -> bool:
 
 def observed_flat(observation: Observation) -> Flat:
     """The leaves of the observed value, minus those under a held path."""
-    flat = flatten(observation.value)
     held = observation.held
+    if () in held:
+        return Flat({}, frozenset())
+    flat = flatten(observation.value)
     return Flat(
         {p: v for p, v in flat.leaves.items() if not _under(p, held)},
         frozenset(p for p in flat.fixed if not _under(p, held)),

@@ -11,8 +11,7 @@ from pyvelo.config.bindings.helpers import (
     segment_name,
 )
 from pyvelo.config.bindings.resources import EdgeIdentity, address_group_prefixes
-from pyvelo.config.model import Edge
-from pyvelo.config.read import read_address_group, read_edge
+from pyvelo.config.read import observed_flat, read_address_group, read_edge
 from pyvelo.config.snapshot import EdgeWire
 from pyvelo.core.json import Json
 
@@ -21,6 +20,13 @@ GROUP = "ut1-dc-servers"
 
 def group_row() -> dict[str, Json]:
     return copy.deepcopy(snapshot("01-address-group").address_groups[GROUP])
+
+
+def entry(row: dict[str, Json]) -> dict[str, Json]:
+    data = row["data"]
+    assert isinstance(data, list)
+    assert isinstance(data[0], dict)
+    return data[0]
 
 
 def identity(wire: EdgeWire, names: Names) -> dict[str, object]:
@@ -46,29 +52,38 @@ def test_address_group_reads_its_prefixes() -> None:
 
 def test_address_group_with_a_range_rule_type_is_unrepresentable() -> None:
     row = group_row()
-    row["data"] = [{"ip": "10.99.0.0", "mask": "255.255.0.0", "rule_type": "range"}]
+    entry(row)["rule_type"] = "range"
     assert address_group_prefixes(row) == Unrepresentable(
         "address group 'ut1-dc-servers' entry 10.99.0.0/255.255.0.0:"
         ' rule_type is "range", not "prefix"'
     )
-    assert set(read_address_group(GROUP, row).held) == {("prefixes",)}
+    observation = read_address_group(GROUP, row)
+    assert observation.held == {
+        ("prefixes",): "address group 'ut1-dc-servers' entry 10.99.0.0/255.255.0.0:"
+        ' rule_type is "range", not "prefix"'
+    }
 
 
 def test_address_group_with_host_bits_in_ip_is_unrepresentable() -> None:
     row = group_row()
-    row["data"] = [{"ip": "10.99.0.1", "mask": "255.255.0.0", "rule_type": "prefix"}]
+    entry(row)["ip"] = "10.99.0.1"
     assert address_group_prefixes(row) == Unrepresentable(
         "address group 'ut1-dc-servers' entry 10.99.0.1/255.255.0.0:"
         " the address has host bits set"
     )
 
 
-def test_address_group_with_empty_data_holds_the_whole_group() -> None:
+def test_address_group_with_empty_data_holds_its_prefixes() -> None:
     row = group_row()
     row["data"] = []
     observation = read_address_group(GROUP, row)
     assert observation.held == {
-        (): "prefixes: Value should have at least 1 item after validation, not 0"
+        ("prefixes",): "Value should have at least 1 item after validation, not 0"
+    }
+    assert observed_flat(observation).leaves == {
+        ("kind",): "AddressGroup",
+        ("version",): 1,
+        ("name",): GROUP,
     }
 
 
@@ -88,9 +103,15 @@ def test_edge_identity() -> None:
     assert spoke.record["modelNumber"] == "edge620"
     assert EdgeIdentity("model").get(spoke, Names.of(activated)) == "edge6X0"
     observation = read_edge("ut1-spoke-1", spoke, Names.of(activated))
-    assert isinstance(observation.value, Edge)
-    assert observation.value.model == "edge6X0"
-    assert observation.value.profile == "ut1-spoke"
+    assert observation.held == {("interfaces",): "not read yet"}
+    assert observed_flat(observation).leaves == {
+        ("kind",): "Edge",
+        ("version",): 1,
+        ("name",): "ut1-spoke-1",
+        ("profile",): "ut1-spoke",
+        ("model",): "edge6X0",
+        ("licence",): licence[0]["name"],
+    }
 
 
 def test_edge_with_no_licenses_reads_no_licence() -> None:
@@ -111,11 +132,11 @@ def test_edge_with_two_licenses_holds_its_whole_identity() -> None:
     edge = EdgeWire(record, wire.modules, wire.profile)
     reason = "edge 'ut1-hub-1': licenses 'A', 'B'; the files state one"
     assert set(identity(edge, Names.of(stage)).values()) == {Unrepresentable(reason)}
-    held = read_edge("ut1-hub-1", edge, Names.of(stage)).held
-    assert {p: held[p] for p in [("profile",), ("model",), ("licence",)]} == {
+    assert read_edge("ut1-hub-1", edge, Names.of(stage)).held == {
         ("profile",): reason,
         ("model",): reason,
         ("licence",): reason,
+        ("interfaces",): "not read yet",
     }
 
 
@@ -132,15 +153,21 @@ def test_edge_with_unknown_model_number_holds_its_whole_identity() -> None:
 def test_names_of_a_snapshot() -> None:
     stage = snapshot("19-spoke1-activated")
     names = Names.of(stage)
-    assert names.edges["e2edf7e2-e475-54f4-bcdb-11a658a58c4a"] == "ut1-spoke-1"
-    assert names.address_groups == {"98be9510-8085-537f-aff0-830bccf0e98d": GROUP}
-    assert names.applications[844] == "Salesforce"
+    assert names == Names(
+        edges={
+            "492a67e5-ba42-5b39-b989-7307e2761e1f": "ut1-hub-1",
+            "e2edf7e2-e475-54f4-bcdb-11a658a58c4a": "ut1-spoke-1",
+            "e8ef2ac3-31fb-555c-a720-def885f72e56": "ut1-spoke-2",
+        },
+        address_groups={"98be9510-8085-537f-aff0-830bccf0e98d": GROUP},
+        applications={1465: "Speedtest", 183: "Skype", 767: "Box", 844: "Salesforce"},
+    )
 
 
 def test_module_data_of_a_missing_module_is_empty() -> None:
     hub = snapshot("04-hub-edge-provisioned").profiles["ut1-hub"]
     assert module_data(hub, "missing") == {}
-    assert "segments" in module_data(hub, "deviceSettings")
+    assert module_data(hub, "deviceSettings") is hub.modules["deviceSettings"]["data"]
 
 
 def test_refs_reads_one_row_or_a_list() -> None:
