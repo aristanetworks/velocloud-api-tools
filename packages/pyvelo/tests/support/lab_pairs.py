@@ -113,6 +113,7 @@ VLANS: Final = frozenset({"vlans"})
 MODELS: Final = frozenset({"models"})
 LAN: Final = VLANS | MODELS
 INTERFACES: Final = frozenset({"interfaces"})
+BGP: Final = frozenset({"bgp"})
 
 
 def lab(
@@ -178,6 +179,13 @@ PAIRS: Final[tuple[Pair, ...]] = (
         HUB_EDGE,
         INTERFACES,
         clean=False,
+    ),
+    lab("04-hub-edge-provisioned", "05-hub-edge-ge4-bgp", HUB_EDGE, BGP, clean=False),
+    check(
+        "14-bgp-off",
+        ("0-setup", "1-bgp-off-only"),
+        ResourceKey("Edge", "chk-14-h"),
+        BGP,
     ),
 )
 NORMALISATIONS: Final = (

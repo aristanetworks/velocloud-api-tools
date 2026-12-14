@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from typing import Final
 
 from put_context import Wire
-from pyvelo.config.bindings.helpers import rows_at
+from pyvelo.config.bindings.helpers import as_list, rows_at, segment_name
 from pyvelo.config.bindings.interfaces_get import ROLES
 from pyvelo.config.bindings.interfaces_put import port_template
 from pyvelo.config.model.common import lan_ports
@@ -121,6 +121,23 @@ def _without_routed(data: dict[str, Json]) -> Json:
     return without(data, frozenset({"routedInterfaces"}))
 
 
+def _bgp_rows(data: dict[str, Json]) -> Rows:
+    return {
+        segment_name(entry): {"bgp": block}
+        for entry in as_list(data.get("segments"))
+        if is_dict(entry) and is_dict(block := entry.get("bgp"))
+    }
+
+
+def _without_bgp(data: dict[str, Json]) -> Json:
+    kept = copy_json(data)
+    for entry in as_list(kept.get("segments")):
+        if is_dict(entry):
+            entry.pop("bgp", None)
+            entry.pop("routeMapsVersion", None)
+    return kept
+
+
 EDGE_POOL: Final = frozenset(
     {"cidrIp", "cidrPrefix", "netmask", "baseDhcpAddr", "numDhcpAddr", "staticReserved"}
 )
@@ -185,6 +202,15 @@ FRAMES: Final[dict[tuple[str, str], Frame]] = {
             }
         ),
         _without_routed,
+    ),
+    ("Edge", "bgp"): Frame(
+        "deviceSettings",
+        _bgp_rows,
+        frozenset(
+            f"bgp.{key}"
+            for key in ("enabled", "override", "ASN", "asn", "neighbors", "filters")
+        ),
+        _without_bgp,
     ),
 }
 

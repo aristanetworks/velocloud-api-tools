@@ -17,6 +17,8 @@ from pyvelo.config.bindings import (
     PROFILE_SEGMENT,
 )
 from pyvelo.config.bindings.base import Binding, SegmentBinding
+from pyvelo.config.bindings.bgp_get import BGP
+from pyvelo.config.bindings.bgp_put import put_bgp
 from pyvelo.config.bindings.desired import Desired
 from pyvelo.config.bindings.edge_interfaces_get import EDGE_INTERFACES
 from pyvelo.config.bindings.edge_interfaces_put import put_edge_interfaces
@@ -74,6 +76,7 @@ VLANS_PUT: Final = Put(VLANS, put_vlans)
 INTERFACES_PUT: Final = Put(INTERFACES, put_models)
 EDGE_VLANS_PUT: Final = Put(EDGE_VLANS, put_edge_vlans)
 EDGE_INTERFACES_PUT: Final = Put(EDGE_INTERFACES, put_edge_interfaces)
+BGP_PUT: Final = SegmentPut(BGP, put_bgp)
 
 PROFILE_PUTS: Final[tuple[Put[ProfileWire, Any], ...]] = checked_puts(
     (VLANS_PUT, INTERFACES_PUT), PROFILE
@@ -85,7 +88,7 @@ EDGE_PUTS: Final[tuple[Put[EdgeWire, Any], ...]] = checked_puts(
     (EDGE_VLANS_PUT, EDGE_INTERFACES_PUT), EDGE
 )
 EDGE_SEGMENT_PUTS: Final[tuple[SegmentPut[EdgeWire, Any], ...]] = checked_puts(
-    (), EDGE_SEGMENT
+    (BGP_PUT,), EDGE_SEGMENT
 )
 ADDRESS_GROUP_PUTS: Final[tuple[Put[dict[str, Json], Any], ...]] = checked_puts(
     (), ADDRESS_GROUP

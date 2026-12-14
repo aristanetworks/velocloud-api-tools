@@ -1,7 +1,7 @@
 from collections.abc import Callable
 from typing import Final
 
-from config_strategies import edge_interface, edge_vlan, models, vlans
+from config_strategies import bgp, edge_interface, edge_vlan, models, vlans
 from hypothesis import strategies as st
 from put_context import Wire
 from put_frames import data_of, kind_of
@@ -96,9 +96,24 @@ def _edge_interfaces(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
     )
 
 
+def _bgp(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
+    del ctx
+    return per_segment(wire, "deviceSettings", st.none() | bgp())
+
+
+EMPTY: Final[dict[str, object]] = {"bgp": None}
+
+
+def stated(field: str, wire: Wire, module: str, value: dict[str, object]) -> object:
+    if field not in EMPTY:
+        raise LookupError(f"no empty value for segment field {field!r}")
+    return dict.fromkeys(segments_in(wire, module), EMPTY[field]) | value
+
+
 VALUES: Final[dict[tuple[str, str], Values]] = {
     ("Profile", "vlans"): _vlans,
     ("Profile", "models"): _models,
     ("Edge", "vlans"): _edge_vlans,
     ("Edge", "interfaces"): _edge_interfaces,
+    ("Edge", "bgp"): _bgp,
 }

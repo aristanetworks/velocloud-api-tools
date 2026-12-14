@@ -18,7 +18,7 @@ from put_context import (
     wire_of,
 )
 from put_frames import FRAMES, data_of, frame_violations, modules_of, without
-from put_strategies import values_for
+from put_strategies import stated, values_for
 from pyvelo.config.bindings.helpers import as_list
 from pyvelo.config.bindings.puts import (
     ADDRESS_GROUP_PUTS,
@@ -230,6 +230,14 @@ def earlier_puts(pair: Pair, put: AnyPut) -> list[AnyPut]:
     ]
 
 
+def stored_value(put: AnyPut, after: Wire, stage: Stage) -> Any:
+    value = read(put, after, stage)
+    if not isinstance(put, SegmentPut):
+        return value
+    module = "object" if put.binding.source == "object" else put.binding.source
+    return stated(put.binding.field, after, module, value)
+
+
 def written_as_stored(pair: Pair, put: AnyPut, *, lenient: bool) -> list[str]:
     kind = pair.key.kind
     if skipped(put, pair.before, pair.key) or skipped(put, pair.after, pair.key):
@@ -238,8 +246,8 @@ def written_as_stored(pair: Pair, put: AnyPut, *, lenient: bool) -> list[str]:
     ctx = desired_at(pair.after[1], pair.after[0])
     written = before_of(pair)
     for earlier in earlier_puts(pair, put):
-        written = earlier.put(written, read(earlier, after, pair.after), ctx)
-    written = put.put(written, read(put, after, pair.after), ctx)
+        written = earlier.put(written, stored_value(earlier, after, pair.after), ctx)
+    written = put.put(written, stored_value(put, after, pair.after), ctx)
     module = "object" if put.binding.source == "object" else put.binding.source
     if not pair.clean:
         rows = FRAMES[kind, put.binding.field].rows
