@@ -8,7 +8,6 @@ from pydantic import MISSING
 
 from pyvelo.client.enums.metrics import (
     EnterpriseFirewallEdgeSummaryMetric,
-    EnterpriseFirewallEdgeSummarySortMetric,
     EnterpriseFirewallIdpsMetric,
     EnterpriseFirewallIdpsViewBy,
     EnterpriseFirewallIdpsWith,
@@ -42,6 +41,7 @@ from pyvelo.client.schemas.metrics import (
     GetEnterpriseFirewallUrlReputationMetrics,
 )
 from pyvelo.core import value_or
+from pyvelo.core.filters import S
 from pyvelo.frames._helpers import (
     camel_to_snake,
     get_field,
@@ -61,6 +61,7 @@ if TYPE_CHECKING:
     from datetime import datetime
 
     from pyvelo.client.filters.report import Reported
+    from pyvelo.client.filters.request import FilterableRequest
     from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.core import ApiInterval
     from pyvelo.core.base import IdentityLookup
@@ -90,10 +91,13 @@ async def get_edge_firewall_metrics(  # noqa: PLR0913 (existing: split it when i
                 enterprise_id=eid,
                 view_by=FirewallIdpsViewBy(view_by),
                 limit=limit_val,
-                sort=FirewallIdpsMetric(sort) if sort else MISSING,
                 metrics=list(FirewallIdpsMetric),
             )
-            result = await client.get_edge_firewall_idps_metrics(request)
+            result = (
+                await client.get_edge_firewall_idps_metrics(
+                    request, sort=_text_rank(GetEdgeFirewallIdpsMetrics, sort)
+                )
+            ).result
             return items_to_frame(result, _IDPS_FIELDS)
 
         case FirewallType.MALICIOUS_IP:
@@ -104,9 +108,12 @@ async def get_edge_firewall_metrics(  # noqa: PLR0913 (existing: split it when i
                 view_by=FirewallMaliciousIpViewBy(view_by),
                 metrics=list(FirewallMaliciousIpMetric),
                 limit=limit_val,
-                sort=FirewallMaliciousIpMetric(sort) if sort else MISSING,
             )
-            result = await client.get_edge_firewall_malicious_ip_metrics(request)
+            result = (
+                await client.get_edge_firewall_malicious_ip_metrics(
+                    request, sort=_text_rank(GetEdgeFirewallMaliciousIpMetrics, sort)
+                )
+            ).result
             return items_to_frame(result, _MAL_IP_FIELDS)
 
         case FirewallType.URL_REPUTATION:
@@ -116,14 +123,31 @@ async def get_edge_firewall_metrics(  # noqa: PLR0913 (existing: split it when i
                 enterprise_id=eid,
                 view_by=FirewallUrlReputationViewBy(view_by),
                 limit=limit_val,
-                sort=FirewallUrlReputationMetric(sort) if sort else MISSING,
                 metrics=list(FirewallUrlReputationMetric),
             )
-            result = await client.get_edge_firewall_url_reputation_metrics(request)
+            result = (
+                await client.get_edge_firewall_url_reputation_metrics(
+                    request, sort=_text_rank(GetEdgeFirewallUrlReputationMetrics, sort)
+                )
+            ).result
             return items_to_frame(result, _URL_REP_FIELDS)
 
         case _:
             raise ValueError(f"No plain frame for firewall type: {type_}")
+
+
+def _text_rank(request_type: type[FilterableRequest], sort: str | None) -> Sort | None:
+    """The rank whose VCO name is *sort*, for the plain frames that take it as text."""
+    if sort is None:
+        return None
+    ranks = request_type.filterable.ranks
+    for name, vco_name in ranks.items():
+        if vco_name == sort:
+            return [getattr(S, name).desc()]
+    raise ValueError(
+        f"sort {sort!r} is not a metric this read ranks by; "
+        f"ranks: {', '.join(ranks.values())}"
+    )
 
 
 async def get_edge_firewall_series(
@@ -182,10 +206,14 @@ async def get_enterprise_firewall_metrics(  # noqa: PLR0913 (existing: split it 
                 enterprise_id=eid,
                 metrics=list(EnterpriseFirewallEdgeSummaryMetric),
                 limit=limit_val,
-                sort=EnterpriseFirewallEdgeSummarySortMetric(sort) if sort else MISSING,
                 edge_logical_ids=logical_ids,
             )
-            result = await client.get_enterprise_firewall_edge_summary_metrics(request)
+            result = (
+                await client.get_enterprise_firewall_edge_summary_metrics(
+                    request,
+                    sort=_text_rank(GetEnterpriseFirewallEdgeSummaryMetrics, sort),
+                )
+            ).result
             return items_to_frame(result, _EDGE_SUMMARY_FIELDS)
 
         case EnterpriseFirewallType.MALICIOUS_IP:
@@ -199,11 +227,15 @@ async def get_enterprise_firewall_metrics(  # noqa: PLR0913 (existing: split it 
                 ),
                 metrics=list(FirewallMaliciousIpMetric),
                 limit=limit_val,
-                sort=FirewallMaliciousIpMetric(sort) if sort else MISSING,
                 with_=_metrics_with(with_),
                 edge_logical_ids=logical_ids,
             )
-            result = await client.get_enterprise_firewall_malicious_ip_metrics(request)
+            result = (
+                await client.get_enterprise_firewall_malicious_ip_metrics(
+                    request,
+                    sort=_text_rank(GetEnterpriseFirewallMaliciousIpMetrics, sort),
+                )
+            ).result
             return items_to_frame(result, _with_columns(_MAL_IP_FIELDS, with_))
 
         case EnterpriseFirewallType.URL_REPUTATION:
@@ -216,14 +248,16 @@ async def get_enterprise_firewall_metrics(  # noqa: PLR0913 (existing: split it 
                     else EnterpriseFirewallUrlReputationViewBy.DOMAIN_NAME
                 ),
                 limit=limit_val,
-                sort=FirewallUrlReputationMetric(sort) if sort else MISSING,
                 metrics=list(FirewallUrlReputationMetric),
                 with_=_metrics_with(with_),
                 edge_logical_ids=logical_ids,
             )
-            result = await client.get_enterprise_firewall_url_reputation_metrics(
-                request
-            )
+            result = (
+                await client.get_enterprise_firewall_url_reputation_metrics(
+                    request,
+                    sort=_text_rank(GetEnterpriseFirewallUrlReputationMetrics, sort),
+                )
+            ).result
             return items_to_frame(result, _with_columns(_URL_REP_FIELDS, with_))
 
         case _:

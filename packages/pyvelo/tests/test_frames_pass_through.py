@@ -132,14 +132,18 @@ class Stub:
         return Reported(await self._firewall(request, FirewallIdpsMetricsItem), None)
 
     async def get_enterprise_firewall_edge_summary_metrics(
-        self, request: Any
-    ) -> list[Any]:
-        return await self._firewall(request, FirewallEdgeSummaryMetricsItem)
+        self, request: Any, **_: object
+    ) -> Reported[list[Any]]:
+        return Reported(
+            await self._firewall(request, FirewallEdgeSummaryMetricsItem), None
+        )
 
     async def get_enterprise_firewall_malicious_ip_metrics(
-        self, request: Any
-    ) -> list[Any]:
-        return await self._firewall(request, FirewallMaliciousIpMetricsItem)
+        self, request: Any, **_: object
+    ) -> Reported[list[Any]]:
+        return Reported(
+            await self._firewall(request, FirewallMaliciousIpMetricsItem), None
+        )
 
     async def get_enterprise_firewall_url_category_metrics(
         self, request: Any, **given: object
@@ -150,9 +154,11 @@ class Stub:
         )
 
     async def get_enterprise_firewall_url_reputation_metrics(
-        self, request: Any
-    ) -> list[Any]:
-        return await self._firewall(request, FirewallUrlReputationMetricsItem)
+        self, request: Any, **_: object
+    ) -> Reported[list[Any]]:
+        return Reported(
+            await self._firewall(request, FirewallUrlReputationMetricsItem), None
+        )
 
 
 @pytest.mark.anyio

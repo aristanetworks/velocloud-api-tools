@@ -35,7 +35,7 @@ from enum import Enum
 from typing import TYPE_CHECKING, Any, Final, NamedTuple, cast, final, override
 from uuid import UUID
 
-from pydantic import MISSING
+from pydantic import MISSING, ValidationError
 
 from pyvelo.client.filters.report import FilterReport, report_or_none
 from pyvelo.client.filters.spec import (
@@ -91,6 +91,14 @@ _PARAM_OPS: Final[frozenset[Op]] = frozenset({"==", "in"})
 _DIRS: Final[dict[str, SortDir]] = {"asc": "ASC", "desc": "DESC"}
 
 
+def _takes_metric(request: VcoModel, metric: str) -> bool:
+    try:
+        _ = type(request).model_validate({**dict(request), "metrics": [metric]})
+    except ValidationError:
+        return False
+    return True
+
+
 class Split[W](NamedTuple):
     """What the VCO filters and sorts on a paged read, and what pyvelo does after."""
 
@@ -113,7 +121,11 @@ class Split[W](NamedTuple):
             update["sort"] = self.rank
             metrics: object = getattr(request, "metrics", MISSING)
             # The VCO returns no rows when it ranks by a metric it was not asked for.
-            if isinstance(metrics, list) and self.rank not in metrics:
+            if (
+                isinstance(metrics, list)
+                and self.rank not in metrics
+                and _takes_metric(request, self.rank)
+            ):
                 update["metrics"] = [*cast("list[object]", metrics), self.rank]
         fields = type(request).model_fields
         for name in update:
