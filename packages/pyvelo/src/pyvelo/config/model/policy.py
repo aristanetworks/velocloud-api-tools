@@ -15,9 +15,10 @@ from typing import Annotated, Final, Literal, Self
 
 from pydantic import Field, model_validator
 
-from pyvelo.config.flatten import FieldPath, render_path
+from pyvelo.config.flatten import FieldPath
 from pyvelo.config.model.common import (
     Destination,
+    FieldProblem,
     Name,
     RuleName,
     UserModel,
@@ -100,12 +101,12 @@ class Steering(UserModel):
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:
-        problems: list[str] = []
+        problems: list[FieldProblem] = []
         if self.transport_group is not None and self.port is not None:
-            problems.append("port: give a transport group or a port, not both")
+            problems.append((("port",), "give a transport group or a port, not both"))
         if self.mode == "auto":
             problems += [
-                f"{name}: mode auto steers to no target; drop {name}"
+                ((name,), f"mode auto steers to no target; drop {name}")
                 for name, value in {
                     "transport_group": self.transport_group,
                     "port": self.port,
@@ -115,13 +116,13 @@ class Steering(UserModel):
         thresholds = {"loss_pct": self.loss_pct, "jitter_ms": self.jitter_ms}
         if self.mode != "error-correction":
             problems += [
-                f"{name}: only error-correction has thresholds; drop {name}"
+                ((name,), f"only error-correction has thresholds; drop {name}")
                 for name, value in thresholds.items()
                 if value is not None
             ]
         elif self.loss_pct is None:
             problems.append(
-                "loss_pct: error-correction needs the loss that turns it on"
+                (("loss_pct",), "error-correction needs the loss that turns it on")
             )
         refuse(problems)
         return self
@@ -143,28 +144,45 @@ class DefaultRuleAction(UserModel):
 
     @model_validator(mode="after")
     def _action(self) -> Self:
-        problems: list[str] = []
+        problems: list[FieldProblem] = []
         backhaul = self.routes.internet == "backhaul"
         if backhaul and not self.backhaul_hubs:
-            problems.append("backhaul_hubs: internet backhaul needs at least one hub")
+            problems.append(
+                (("backhaul_hubs",), "internet backhaul needs at least one hub")
+            )
         if self.backhaul_hubs and not backhaul:
             problems.append(
-                "backhaul_hubs: only internet backhaul has hubs; drop backhaul_hubs"
+                (
+                    ("backhaul_hubs",),
+                    "only internet backhaul has hubs; drop backhaul_hubs",
+                )
             )
         problems += repeated_names(("backhaul_hubs",), self.backhaul_hubs)
         correcting = self.steering.mode == "error-correction"
         if correcting and self.service_class == "bulk":
-            problems.append("steering.mode: bulk traffic cannot use error-correction")
+            problems.append(
+                (("steering", "mode"), "bulk traffic cannot use error-correction")
+            )
         elif correcting and self.service_class == "realtime":
             if self.steering.jitter_ms is None:
                 problems.append(
-                    "steering.jitter_ms: error-correction of realtime traffic needs"
-                    " the jitter that turns it on"
+                    (
+                        ("steering", "jitter_ms"),
+                        (
+                            "error-correction of realtime traffic needs"
+                            " the jitter that turns it on"
+                        ),
+                    )
                 )
         elif self.steering.jitter_ms is not None:
             problems.append(
-                f"steering.jitter_ms: only realtime traffic has a jitter threshold,"
-                f" not {self.service_class}; drop jitter_ms"
+                (
+                    ("steering", "jitter_ms"),
+                    (
+                        "only realtime traffic has a jitter threshold,"
+                        f" not {self.service_class}; drop jitter_ms"
+                    ),
+                )
             )
         refuse(problems)
         return self
@@ -172,13 +190,15 @@ class DefaultRuleAction(UserModel):
 
 def scope_problems(
     scope: Literal["any", "internet", "edge"], action: DefaultRuleAction
-) -> list[str]:
+) -> list[FieldProblem]:
     """What is wrong with *action* in *scope*."""
-    problems: list[str] = []
+    problems: list[FieldProblem] = []
     if action.routes.internet == "backhaul" and scope != "internet":
-        problems.append(f"routes.internet: backhaul needs scope internet, not {scope}")
+        problems.append(
+            (("routes", "internet"), f"backhaul needs scope internet, not {scope}")
+        )
     if scope == "edge" and action.routes.edges != "multi-path":
-        problems.append("routes.edges: scope edge needs multi-path")
+        problems.append((("routes", "edges"), "scope edge needs multi-path"))
     return problems
 
 
@@ -221,30 +241,41 @@ def policy_problems(
     hubs: tuple[str, ...],
     rules: Iterable[BusinessPolicyRule],
     defaults: Mapping[DefaultRuleName, DefaultRuleAction] | None,
-) -> list[str]:
+) -> list[FieldProblem]:
     """What is wrong with a segment's rules given its VPN *hubs*."""
-    problems: list[str] = []
+    problems: list[FieldProblem] = []
     if defaults is not None and (
         missing := [n for n in DEFAULT_RULES if n not in defaults]
     ):
         problems.append(
-            f"{render_path((*at, 'default_rules'))}: missing {', '.join(missing)};"
-            f" give all of {', '.join(DEFAULT_RULES)} or none"
+            (
+                (*at, "default_rules"),
+                (
+                    f"missing {', '.join(missing)};"
+                    f" give all of {', '.join(DEFAULT_RULES)} or none"
+                ),
+            )
         )
     for name, action in (defaults or {}).items():
         refused = scope_problems(DEFAULT_SCOPES[name], action)
         if action.steering.mode == "error-correction":
-            refused.append("steering.mode: a default rule cannot use error-correction")
+            refused.append(
+                (("steering", "mode"), "a default rule cannot use error-correction")
+            )
         problems += [
-            f"{render_path((*at, 'default_rules', name))}.{problem}"
-            for problem in refused
+            ((*at, "default_rules", name, *path), message) for path, message in refused
         ]
     for path, action in _actions(at, rules, defaults):
         unknown = [h for h in action.backhaul_hubs if h not in hubs]
         if unknown:
             problems.append(
-                f"{render_path((*path, 'backhaul_hubs'))}: {', '.join(unknown)} is not"
-                f" a VPN hub of the segment; name one of: {', '.join(hubs) or '(none)'}"
+                (
+                    (*path, "backhaul_hubs"),
+                    (
+                        f"{', '.join(unknown)} is not a VPN hub of the segment;"
+                        f" name one of: {', '.join(hubs) or '(none)'}"
+                    ),
+                )
             )
     return problems
 
@@ -254,13 +285,16 @@ def steering_port_problems(
     ports: frozenset[str],
     rules: Iterable[BusinessPolicyRule],
     defaults: Mapping[DefaultRuleName, DefaultRuleAction] | None,
-) -> list[str]:
+) -> list[FieldProblem]:
     """A problem for each rule that steers to a port the profile does not have."""
     known = ", ".join(sorted(ports)) or "(none)"
     return [
         (
-            f"{render_path((*path, 'steering', 'port'))}: {action.steering.port} is not"
-            f" a port of the profile; name one of: {known}"
+            (*path, "steering", "port"),
+            (
+                f"{action.steering.port} is not a port of the profile;"
+                f" name one of: {known}"
+            ),
         )
         for path, action in _actions(at, rules, defaults)
         if action.steering.port is not None and action.steering.port not in ports

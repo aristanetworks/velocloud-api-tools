@@ -7,12 +7,13 @@ from typing import Annotated, Final, Literal, Self, cast
 
 from pydantic import Field, model_validator
 
-from pyvelo.config.flatten import render_path
+from pyvelo.config.flatten import FieldPath
 from pyvelo.config.model.common import (
     GLOBAL_SEGMENT,
     Destination,
     Duration,
     Family,
+    FieldProblem,
     GroupRef,
     Name,
     RuleName,
@@ -174,7 +175,7 @@ class Routed(UserModel):
     @model_validator(mode="after")
     def _wan_segment(self) -> Self:
         if self.role == "wan" and self.segment is not None:
-            raise ValueError("segment: a wan port belongs to no segment; drop segment")
+            refuse([(("segment",), "a wan port belongs to no segment; drop segment")])
         return self
 
 
@@ -278,52 +279,74 @@ class Profile(UserModel):
         refuse(problems)
         return self
 
-    def _vlan_id_problems(self) -> list[str]:
+    def _vlan_id_problems(self) -> list[FieldProblem]:
         ids = Counter(v.vlan_id for v in self.vlans.values())
-        problems: list[str] = []
+        problems: list[FieldProblem] = []
         for vlan_id, count in sorted(ids.items()):
             if count > 1:
                 users = [n for n, v in self.vlans.items() if v.vlan_id == vlan_id]
                 problems.append(
-                    f"vlans: VLAN ID {vlan_id} is used by {', '.join(users)};"
-                    " give each VLAN its own ID"
+                    (
+                        ("vlans",),
+                        (
+                            f"VLAN ID {vlan_id} is used by {', '.join(users)};"
+                            " give each VLAN its own ID"
+                        ),
+                    )
                 )
         return problems
 
-    def _interface_problems(self, family: str, settings: ModelSettings) -> list[str]:
+    def _interface_problems(
+        self, family: str, settings: ModelSettings
+    ) -> list[FieldProblem]:
         path = ("models", family, "interfaces")
         problems = port_problems(path, family, settings.interfaces)
         known = lan_ports(family)
         for port, interface in settings.interfaces.items():
-            at = render_path((*path, port))
+            at = (*path, port)
             needed = _NEEDS.get(type(interface))
             if port in known and needed and needed not in known[port].mode_options:
                 modes = [m for o in known[port].mode_options for m in _MODES[o]]
                 problems.append(
-                    f"{at}: {port} cannot be {needed.lower()}; use mode"
-                    f" {', '.join(modes)} or disabled"
+                    (
+                        at,
+                        (
+                            f"{port} cannot be {needed.lower()}; use mode"
+                            f" {', '.join(modes)} or disabled"
+                        ),
+                    )
                 )
             match interface:
                 case Access(vlan=vlan):
-                    problems += self._unknown_vlans(f"{at}.vlan", (vlan,))
+                    problems += self._unknown_vlans((*at, "vlan"), (vlan,))
                 case Trunk(vlans=vlans, untagged=untagged):
-                    problems += self._unknown_vlans(f"{at}.vlans", vlans)
+                    problems += self._unknown_vlans((*at, "vlans"), vlans)
                     if untagged != "drop" and untagged not in vlans:
                         problems.append(
-                            f"{at}.untagged: {untagged!r} is not one of the trunk's"
-                            f" vlans; write drop or one of {', '.join(vlans)}"
+                            (
+                                (*at, "untagged"),
+                                (
+                                    f"{untagged!r} is not one of the trunk's"
+                                    f" vlans; write drop or one of {', '.join(vlans)}"
+                                ),
+                            )
                         )
                 case _:
                     pass
         return problems
 
-    def _unknown_vlans(self, at: str, names: tuple[str, ...]) -> list[str]:
+    def _unknown_vlans(
+        self, at: FieldPath, names: tuple[str, ...]
+    ) -> list[FieldProblem]:
         unknown = [n for n in names if n not in self.vlans]
         if not unknown:
             return []
         return [
             (
-                f"{at}: unknown VLAN {', '.join(unknown)}; name one of the"
-                f" profile's vlans: {names_of(self.vlans)}"
+                at,
+                (
+                    f"unknown VLAN {', '.join(unknown)}; name one of the"
+                    f" profile's vlans: {names_of(self.vlans)}"
+                ),
             )
         ]

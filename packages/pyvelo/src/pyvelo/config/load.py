@@ -7,7 +7,7 @@ from pathlib import Path, PurePosixPath
 
 from pydantic import BaseModel, ValidationError
 
-from pyvelo.config.flatten import FieldPath, parse_path, render_path
+from pyvelo.config.flatten import render_path
 from pyvelo.config.model import (
     AddressGroup,
     Edge,
@@ -16,6 +16,7 @@ from pyvelo.config.model import (
     ResourceKey,
     Target,
 )
+from pyvelo.config.model.common import PROBLEMS, FieldProblem
 from pyvelo.config.ownership import Kind
 from pyvelo.config.problems import DocumentError, Problem
 from pyvelo.config.yaml import load_yaml
@@ -75,19 +76,6 @@ def _yaml_files(root: Path) -> Iterator[PurePosixPath]:
                 yield PurePosixPath(*path.parts)
 
 
-_VALUE_ERROR = "Value error, "
-
-
-def _split(line: str) -> tuple[FieldPath, str]:
-    start = line.find(": ")
-    while start != -1:
-        try:
-            return parse_path(line[:start]), line[start + 2 :]
-        except ValueError:
-            start = line.find(": ", start + 1)
-    return (), line
-
-
 def validation_problems(
     error: ValidationError, file: PurePosixPath | None
 ) -> list[Problem]:
@@ -95,14 +83,17 @@ def validation_problems(
     problems: list[Problem] = []
     for item in error.errors(include_url=False):
         loc = tuple(str(part) for part in item["loc"])
-        message = item["msg"]
-        if item["type"] != "value_error":
+        if item["type"] == PROBLEMS:
+            pairs: tuple[FieldProblem, ...] = item.get("ctx", {})["problems"]
+            problems += [
+                Problem(file, render_path((*loc, *path)), message)
+                for path, message in pairs
+            ]
+        elif item["type"] == "value_error":
+            message = item["msg"].removeprefix("Value error, ")
             problems.append(Problem(file, render_path(loc), message))
-            continue
-        message = message.removeprefix(_VALUE_ERROR)
-        for line in message.split("\n"):
-            path, text = _split(line)
-            problems.append(Problem(file, render_path((*loc, *path)), text))
+        else:
+            problems.append(Problem(file, render_path(loc), item["msg"]))
     return problems
 
 
