@@ -5,11 +5,13 @@ Segment binding: as a binding, with one result per segment, by segment name.
 Unrepresentable: wire data in a binding's slice that the user model cannot state;
     the read holds the binding's whole slice and names the item and value.
 Read: a binding's result, a user-model value or Unrepresentable.
+Edge guard: a check that holds a whole edge, for what the edge runs that no field of
+    the user model can state.
 Names: the names of the edges, address groups and applications that wire data refers
     to by logical ID or ID, and the roles of each hub service by its logical ID.
 """
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Protocol, Self
 
@@ -51,6 +53,9 @@ class Names:
                 and is_dict(roles := data.get("roles"))
             },
         )
+
+
+type EdgeGuard = Callable[[EdgeWire], Unrepresentable | None]
 
 
 class ProfileBinding[T](Protocol):

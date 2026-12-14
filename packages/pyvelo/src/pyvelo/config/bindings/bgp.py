@@ -12,6 +12,7 @@ from pyvelo.config.bindings.base import (
     Unrepresentable,
 )
 from pyvelo.config.bindings.helpers import (
+    as_object,
     built,
     expect,
     lacks,
@@ -19,7 +20,7 @@ from pyvelo.config.bindings.helpers import (
     typed,
 )
 from pyvelo.config.model.edge import Bgp, FilterRule, Neighbor
-from pyvelo.config.snapshot import EdgeWire
+from pyvelo.config.snapshot import EdgeWire, ProfileWire
 from pyvelo.core.json import Json, is_dict, is_list
 
 TYPICAL: Final[dict[str, Json]] = {
@@ -42,6 +43,7 @@ TYPICAL_NEIGHBOR: Final[dict[str, Json]] = {
 TYPICAL_MATCH: Final[dict[str, Json]] = {"type": "PREFIX"}
 TYPICAL_ACTION: Final[dict[str, Json]] = {"communityAdditive": False}
 NO_VALUE: Final[list[Json]] = [{"type": "NONE", "value": ""}]
+INHERITED: Final = "BGP comes from the profile; profile BGP is not supported yet"
 ACTIONS: Final[dict[str, Literal["permit", "deny"]]] = {
     "PERMIT": "permit",
     "DENY": "deny",
@@ -215,27 +217,43 @@ def _bgp(block: dict[str, Json]) -> Read[Bgp]:
     )
 
 
+def _profile_bgp(profile: ProfileWire | None) -> set[str]:
+    def enabled(_: str, entry: dict[str, Json]) -> Read[bool] | None:
+        return True if as_object(entry.get("bgp")).get("enabled") is True else None
+
+    return set(per_segment(profile, "deviceSettings", enabled)) if profile else set()
+
+
 @dataclass
 class EdgeBgp(EdgeSegmentBinding[Bgp | None]):
-    """Reads the edge's own BGP per segment; any other BGP block is not read."""
+    """Reads the edge's own BGP per segment; BGP the edge does not own is held."""
 
     field: str = "bgp"
 
     @override
     def get(self, wire: EdgeWire, names: Names) -> dict[str, Read[Bgp | None]]:
-        """The BGP of each segment that has the edge's own, or why not."""
+        """The edge's own BGP of each segment that has some, or why not."""
+        owned: set[str] = set()
 
-        def segment(_: str, entry: dict[str, Json]) -> Read[Bgp | None] | None:
-            block = entry.get("bgp")
-            if (
-                is_dict(block)
-                and block.get("enabled") is True
-                and block.get("override") is True
-            ):
-                return _bgp(block)
+        def segment(name: str, entry: dict[str, Json]) -> Read[Bgp | None] | None:
+            block = as_object(entry.get("bgp"))
+            if block.get("override") is True:
+                owned.add(name)
+                return _bgp(block) if block.get("enabled") is True else None
+            if block.get("enabled") is True:
+                return Unrepresentable(
+                    "BGP: enabled is true but override is"
+                    f" {json.dumps(block.get('override'))};"
+                    " the edge does not own this BGP"
+                )
             return None
 
-        return per_segment(wire, "deviceSettings", segment)
+        found: dict[str, Read[Bgp | None]] = per_segment(
+            wire, "deviceSettings", segment
+        )
+        for name in _profile_bgp(wire.profile) - owned:
+            _ = found.setdefault(name, Unrepresentable(INHERITED))
+        return found
 
 
 BGP: Final = EdgeBgp()

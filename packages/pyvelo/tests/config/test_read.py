@@ -21,7 +21,7 @@ from pyvelo.config.read import (
     read_snapshot,
     render_observations,
 )
-from pyvelo.config.snapshot import EdgeWire, ProfileWire
+from pyvelo.config.snapshot import EdgeWire, ProfileWire, edge_wire
 
 GOLDENS: Final = Path(__file__).parent / "lab_reads"
 LICENCE: Final = (
@@ -286,3 +286,26 @@ def test_a_neighbor_as_of_0_holds_the_segment_bgp() -> None:
     assert held["segments", "Global Segment", "bgp"].startswith(
         "neighbor 192.0.2.1: remote_as: "
     )
+
+
+EDGE_FW_HELD: Final = "edge overrides firewall; edge overrides are not supported yet"
+
+
+def test_an_edge_overriding_the_firewall_is_held_whole() -> None:
+    found = snapshot("20-spoke1-css-automation")
+    module: Any = found.edges["ut1-spoke-1"].modules["firewall"]
+    module["metadata"]["override"] = True
+    held = read_snapshot(found)[ResourceKey("Edge", "ut1-spoke-1")].held
+    assert held == {(): EDGE_FW_HELD}
+
+
+def test_an_edge_with_business_policy_rules_is_held_whole() -> None:
+    found = snapshot("20-spoke1-css-automation")
+    wire = found.edges["ut1-spoke-1"]
+    assert wire.profile is not None
+    qos = wire.profile.modules["QOS"]
+    edge = edge_wire(wire.record, {**wire.modules, "QOS": qos}, wire.profile)
+    assert edge.modules["QOS"] is qos
+    assert read_edge("ut1-spoke-1", edge, Names.of(found)).held == {
+        (): "edge overrides business policy; edge overrides are not supported yet"
+    }

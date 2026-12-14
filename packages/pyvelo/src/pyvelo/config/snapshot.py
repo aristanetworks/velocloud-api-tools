@@ -27,6 +27,7 @@ OBJECT_ROW: Final = frozenset(
 )
 PROFILE_MODULES: Final = frozenset({"deviceSettings", "QOS", "firewall"})
 EDGE_MODULES: Final = frozenset({"deviceSettings", "firewall"})
+EDGE_MODULES_IF_PRESENT: Final = frozenset({"QOS"})
 
 
 @dataclass(frozen=True)
@@ -123,7 +124,10 @@ def edge_wire(
     kept = _kept(record, EDGE_RECORD)
     if "licenses" in kept:
         kept["licenses"] = [_kept(row, LICENCE) for row in _rows(kept["licenses"])]
-    return EdgeWire(kept, _required(modules, EDGE_MODULES), profile)
+    own = _required(modules, EDGE_MODULES) | {
+        name: modules[name] for name in EDGE_MODULES_IF_PRESENT if name in modules
+    }
+    return EdgeWire(kept, own, profile)
 
 
 def _listed_modules(configuration: Mapping[str, Json]) -> dict[str, dict[str, Json]]:

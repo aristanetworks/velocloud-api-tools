@@ -141,6 +141,9 @@ def read_edge(name: str, wire: EdgeWire, names: Names) -> Observation:
         {b.field: b.get(wire, names) for b in _checked(bindings.EDGE, Edge, _FIXED)},
         _by_segment(_checked(bindings.EDGE_SEGMENT, EdgeSegment), wire, names),
     )
+    for guard in bindings.EDGE_GUARDS:
+        if problem := guard(wire):
+            return Observation(value, {(): problem.reason})
     return Observation(value, held)
 
 

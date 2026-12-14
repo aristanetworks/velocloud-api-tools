@@ -76,11 +76,24 @@ def test_no_profile_enables_bgp_in_any_stage() -> None:
                 assert not (entry.get("bgp") or {}).get("enabled"), (stage, name)
 
 
-def test_bgp_without_the_edge_override_is_none() -> None:
+def test_bgp_enabled_without_the_edge_override_is_unrepresentable() -> None:
     def clear(bgp: Any) -> None:
         bgp["override"] = False
 
-    assert read(changed(clear)) is None
+    assert read(changed(clear)) == Unrepresentable(
+        "BGP: enabled is true but override is false; the edge does not own this BGP"
+    )
+
+
+def test_an_edge_on_a_profile_with_bgp_on_is_unrepresentable() -> None:
+    found = snapshot("20-spoke1-css-automation")
+    data: Any = found.profiles["ut1-spoke"].modules["deviceSettings"]["data"]
+    data["segments"][0]["bgp"]["enabled"] = True
+    assert BGP.get(found.edges["ut1-spoke-1"], Names.of(found)) == {
+        SEGMENT: Unrepresentable(
+            "BGP comes from the profile; profile BGP is not supported yet"
+        )
+    }
 
 
 def test_disabled_bgp_is_none() -> None:
