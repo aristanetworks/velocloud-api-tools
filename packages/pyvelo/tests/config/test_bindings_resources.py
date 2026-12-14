@@ -223,3 +223,49 @@ def test_segment_name_reads_the_embedded_segment() -> None:
     assert isinstance(segments, list)
     assert isinstance(segments[0], dict)
     assert segment_name(segments[0]) == "Global Segment"
+
+
+def test_address_group_reads_a_prefix_length_mask() -> None:
+    row = group_row()
+    entry(row)["mask"] = 24
+    assert address_group_prefixes(row) == (IPv4Network("10.99.0.0/24"),)
+
+
+def test_address_group_entry_without_an_ip_is_unrepresentable() -> None:
+    row = group_row()
+    del entry(row)["ip"]
+    assert address_group_prefixes(row) == Unrepresentable(
+        "address group 'ut1-dc-servers' entry None/255.255.0.0: ip: Field required"
+    )
+
+
+def hub_with(**record: Json) -> tuple[EdgeWire, Names]:
+    stage = snapshot("04-hub-edge-provisioned")
+    wire = stage.edges["ut1-hub-1"]
+    return EdgeWire({**wire.record, **record}, wire.modules, wire.profile), Names.of(
+        stage
+    )
+
+
+def test_edge_identity_reads_whatever_licence_id_or_edge_name_it_states() -> None:
+    edge, names = hub_with(licenses=[{"id": "7", "name": "x"}], name=7)
+    assert identity(edge, names) == {
+        "profile": "ut1-hub",
+        "model": "edge6X0",
+        "licence": "x",
+    }
+
+
+def test_edge_with_a_null_licence_name_reads_no_licence() -> None:
+    edge, names = hub_with(licenses=[{"id": 1, "name": None}])
+    assert identity(edge, names) == {
+        "profile": "ut1-hub",
+        "model": "edge6X0",
+        "licence": None,
+    }
+
+
+def test_edge_record_of_another_shape_holds_its_whole_identity() -> None:
+    edge, names = hub_with(modelNumber=7)
+    reason = "edge 'ut1-hub-1': modelNumber: Input should be a valid string"
+    assert set(identity(edge, names).values()) == {Unrepresentable(reason)}

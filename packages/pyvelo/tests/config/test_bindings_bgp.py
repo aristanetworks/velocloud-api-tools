@@ -269,3 +269,20 @@ def test_a_repeated_profile_segment_holds_the_edge_bgp_as_repeated() -> None:
             "segment 'Global Segment': listed twice in deviceSettings"
         )
     }
+
+
+def test_a_neighbor_reads_a_numeric_address() -> None:
+    def numeric(bgp: Any) -> None:
+        bgp["neighbors"][0]["neighborIp"] = int(IPv4Address("192.0.2.1"))
+
+    assert read(changed(numeric)) == read(edge_at(STAGE, HUB))
+
+
+def test_a_filter_no_neighbor_names_reads_whatever_id_it_has() -> None:
+    def unnamed(bgp: Any) -> None:
+        bgp["neighbors"][0]["inboundFilter"]["ids"] = []
+        bgp["filters"][0]["id"] = 7
+
+    found = read(changed(unnamed))
+    assert isinstance(found, Bgp)
+    assert list(found.filters) == ["allow-dc"]

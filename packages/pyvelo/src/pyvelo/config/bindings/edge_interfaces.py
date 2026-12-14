@@ -33,14 +33,18 @@ from pyvelo.core.json import Json
 class _Addressing(TypedDict):
     type: str
     cidrIp: str | None
-    cidrPrefix: int | None
-    gateway: str | None
+    cidrPrefix: int | str | None
+    gateway: str | int | None
     netmask: str | None
 
 
 class _EdgeRouted(TypedDict):
     name: str
-    override: bool
+    override: Json
+    addressing: dict[str, Json]
+
+
+class _Addressed(TypedDict):
     addressing: _Addressing
 
 
@@ -102,9 +106,10 @@ def _port(label: str, raw: dict[str, Json], made: Interface) -> Read[EdgeInterfa
     row = typed(label, raw, _EdgeRouted)
     if isinstance(row, Unrepresentable):
         return row
-    if problem := overrides(label, row["override"]):
-        return problem
-    addressing = row["addressing"]
+    addressed = overrides(label, row["override"]) or typed(label, raw, _Addressed)
+    if isinstance(addressed, Unrepresentable):
+        return addressed
+    addressing = addressed["addressing"]
     if problem := expect(label, addressing, {}, IF_PRESENT_ADDRESSING):
         return problem
     kind = ADDRESSING.get(addressing["type"])

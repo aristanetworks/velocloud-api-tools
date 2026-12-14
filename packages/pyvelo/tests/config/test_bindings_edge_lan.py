@@ -272,3 +272,47 @@ def test_an_edge_port_address_with_a_set_key_is_unrepresentable(key: str) -> Non
 
     found = EDGE_INTERFACES.get(*changed("05-hub-edge-ge4-bgp", "ut1-hub-1", set_key))
     assert found == Unrepresentable(f'port GE4: {key} is "x", not null')
+
+
+@pytest.mark.parametrize(("value", "shown"), [(True, "true"), ("yes", '"yes"')])
+def test_an_overridden_port_of_another_shape_is_held_for_the_override(
+    value: object, shown: str
+) -> None:
+    def override_ge4(data: Any) -> None:
+        ge4 = row(data["routedInterfaces"], "name", "GE4")
+        ge4["override"] = value
+        del ge4["addressing"]["type"]
+
+    found = EDGE_INTERFACES.get(
+        *changed("05-hub-edge-ge4-bgp", "ut1-hub-1", override_ge4)
+    )
+    assert found == Unrepresentable(
+        f"port GE4: override is {shown}; the edge overrides the profile"
+    )
+
+
+def test_a_port_address_of_another_shape_is_unrepresentable() -> None:
+    def numeric_ip(data: Any) -> None:
+        row(data["routedInterfaces"], "name", "GE4")["addressing"]["cidrIp"] = 7
+
+    found = EDGE_INTERFACES.get(
+        *changed("05-hub-edge-ge4-bgp", "ut1-hub-1", numeric_ip)
+    )
+    assert found == Unrepresentable(
+        "port GE4: addressing.cidrIp: Input should be a valid string"
+    )
+
+
+def test_a_port_address_with_a_text_prefix_and_a_numeric_gateway_reads() -> None:
+    def spelled(data: Any) -> None:
+        addressing = row(data["routedInterfaces"], "name", "GE4")["addressing"]
+        addressing["cidrPrefix"] = "30"
+        addressing["gateway"] = int(IPv4Address("192.0.2.1"))
+
+    found = EDGE_INTERFACES.get(*changed("05-hub-edge-ge4-bgp", "ut1-hub-1", spelled))
+    assert found == {
+        **NO_ADDRESSES,
+        "GE4": EdgeInterface(
+            address=IPv4Interface("192.0.2.2/30"), gateway=IPv4Address("192.0.2.1")
+        ),
+    }

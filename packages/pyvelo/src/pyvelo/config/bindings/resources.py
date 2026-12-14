@@ -13,19 +13,18 @@ from pyvelo.wire.families import FAMILIES, family_of
 
 
 class _Licence(TypedDict):
-    id: int
-    name: str
+    name: Json
 
 
 class _EdgeRecord(TypedDict):
-    name: str
+    name: Json
     modelNumber: str
     licenses: list[_Licence]
 
 
 class _Prefix(TypedDict):
     ip: str
-    mask: str
+    mask: str | int
     rule_type: str
 
 
@@ -38,7 +37,7 @@ def profile_name(wire: ProfileWire) -> str:
 class _Identity:
     profile: str
     model: str
-    licence: str | None
+    licence: Json
 
 
 def edge_family(wire: EdgeWire) -> Read[str]:
@@ -70,10 +69,10 @@ def _identity(wire: EdgeWire) -> Read[_Identity]:
     )
 
 
-def _identity_part(
-    part: Callable[[_Identity], str | None],
-) -> Callable[[EdgeWire, Names], Read[str | None]]:
-    def get(wire: EdgeWire, names: Names) -> Read[str | None]:
+def _identity_part[T](
+    part: Callable[[_Identity], T],
+) -> Callable[[EdgeWire, Names], Read[T]]:
+    def get(wire: EdgeWire, names: Names) -> Read[T]:
         del names
         identity = _identity(wire)
         return identity if isinstance(identity, Unrepresentable) else part(identity)
@@ -87,7 +86,7 @@ EDGE_PROFILE: Final = Binding[EdgeWire, str | None](
 EDGE_MODEL: Final = Binding[EdgeWire, str | None](
     "model", _identity_part(lambda identity: identity.model)
 )
-EDGE_LICENCE: Final = Binding[EdgeWire, str | None](
+EDGE_LICENCE: Final = Binding[EdgeWire, Json](
     "licence", _identity_part(lambda identity: identity.licence)
 )
 

@@ -67,12 +67,12 @@ class _Dhcp(TypedDict):
 
 
 class _Network(TypedDict):
-    name: str
+    name: Json
     vlanId: int
     segmentId: int
     bindEdgeAddress: bool
     cidrIp: str | None
-    cidrPrefix: int | None
+    cidrPrefix: int | str | None
     netmask: str | None
     dhcp: _Dhcp
 
@@ -117,7 +117,7 @@ def _per_edge(label: str, row: _Network) -> Read[PerEdge]:
     return built(label, lambda: PerEdge(mode="per_edge", prefix_length=length))
 
 
-def _shared(label: str, row: _Network, ip: str, prefix: int) -> Read[Shared]:
+def _shared(label: str, row: _Network, ip: str, prefix: int | str) -> Read[Shared]:
     if problem := expect(label, row, TYPICAL_SHARED):
         return problem
     try:

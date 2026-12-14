@@ -174,7 +174,7 @@ def cidr(ip: str, prefix: int | str) -> IPv4Interface:
 
 
 def ipv4_interface(
-    label: str, ip: str | None, prefix: int | None
+    label: str, ip: str | None, prefix: int | str | None
 ) -> Read[IPv4Interface]:
     """*ip* with *prefix*, or why the pair is no IPv4 address."""
     try:

@@ -59,14 +59,17 @@ ACTIONS: Final[dict[str, Literal["permit", "deny"]]] = {
 
 
 class _Neighbor(TypedDict):
-    neighborIp: str
+    neighborIp: str | int
     neighborAS: str
     inboundFilter: dict[str, Json]
     outboundFilter: dict[str, Json]
 
 
+type _FilterId = str | int | None
+
+
 class _Filter(TypedDict):
-    id: str
+    id: _FilterId
     name: str
     rules: Json
 
@@ -100,7 +103,7 @@ def _rule(label: str, raw: Json) -> Read[FilterRule]:
     return built(label, lambda: FilterRule(prefix=prefix, exact=exact, action=kind))
 
 
-def _filter(raw: Json) -> Read[tuple[str, str, tuple[FilterRule, ...]]]:
+def _filter(raw: Json) -> Read[tuple[_FilterId, str, tuple[FilterRule, ...]]]:
     if not is_dict(raw):
         return Unrepresentable("a filter is not an object")
     row = typed("filter", raw, _Filter)
@@ -125,13 +128,13 @@ def _twice(name: str) -> str:
 
 def _filters(
     raw: Json,
-) -> Read[tuple[dict[str, str], dict[str, tuple[FilterRule, ...]]]]:
+) -> Read[tuple[dict[_FilterId, str], dict[str, tuple[FilterRule, ...]]]]:
     items = listed("BGP", "filters", raw)
     if isinstance(items, Unrepresentable):
         return items
-    ids: set[str] = set()
+    ids: set[_FilterId] = set()
 
-    def read(item: Json) -> Read[tuple[str, tuple[str, tuple[FilterRule, ...]]]]:
+    def read(item: Json) -> Read[tuple[str, tuple[_FilterId, tuple[FilterRule, ...]]]]:
         found = _filter(item)
         if isinstance(found, Unrepresentable):
             return found
@@ -151,7 +154,7 @@ def _filters(
 
 
 def _filter_names(
-    label: str, side: str, block: dict[str, Json], names: dict[str, str]
+    label: str, side: str, block: dict[str, Json], names: dict[_FilterId, str]
 ) -> Read[tuple[str, ...]]:
     ids = listed(f"{label} {side}", "ids", block.get("ids"))
     if isinstance(ids, Unrepresentable):
@@ -175,7 +178,9 @@ def _endpoint(label: str, row: _Neighbor) -> Read[tuple[IPv4Address, int]]:
         )
 
 
-def _neighbor(raw: Json, names: dict[str, str]) -> Read[tuple[IPv4Address, Neighbor]]:
+def _neighbor(
+    raw: Json, names: dict[_FilterId, str]
+) -> Read[tuple[IPv4Address, Neighbor]]:
     if not is_dict(raw):
         return Unrepresentable("a neighbor is not an object")
     label = f"neighbor {raw.get('neighborIp')}"
@@ -199,7 +204,9 @@ def _neighbor(raw: Json, names: dict[str, str]) -> Read[tuple[IPv4Address, Neigh
     return neighbor if isinstance(neighbor, Unrepresentable) else (address, neighbor)
 
 
-def _neighbors(raw: Json, names: dict[str, str]) -> Read[dict[IPv4Address, Neighbor]]:
+def _neighbors(
+    raw: Json, names: dict[_FilterId, str]
+) -> Read[dict[IPv4Address, Neighbor]]:
     items = listed("BGP", "neighbors", raw)
     if isinstance(items, Unrepresentable):
         return items

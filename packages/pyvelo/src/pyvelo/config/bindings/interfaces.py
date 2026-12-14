@@ -91,7 +91,7 @@ ADDRESSING: Final[dict[Json, Literal["dhcp", "static"]]] = {
 
 class _Switched(TypedDict):
     name: str
-    disabled: bool
+    disabled: Json
     portMode: str
     vlanIds: Json
     l2: dict[str, Json]
@@ -99,7 +99,7 @@ class _Switched(TypedDict):
 
 class _Routed(TypedDict):
     name: str
-    disabled: bool
+    disabled: Json
     wanOverlay: str
     segmentId: int
     addressing: dict[str, Json]

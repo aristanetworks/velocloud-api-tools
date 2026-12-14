@@ -334,3 +334,24 @@ def test_a_port_on_a_vlan_id_two_vlans_carry_is_unrepresentable() -> None:
             "models.edge1000 port GE1: vlanIds 1 is the ID of VLANs Corporate, corp"
         )
     )
+
+
+def test_a_vlan_reads_a_numeric_name_and_a_shared_text_prefix() -> None:
+    def spelled(data: Any) -> None:
+        row(data["lan"]["networks"], "corp")["name"] = 7
+        row(data["lan"]["networks"], "voice")["cidrPrefix"] = "24"
+
+    found = VLANS.get(*changed("10-vlans", "ut1-spoke", spelled))
+    expected = {**STAGE_10_VLANS, "7": STAGE_10_VLANS["corp"]}
+    del expected["corp"]
+    assert found == expected
+
+
+def test_a_port_reads_whatever_disabled_states_when_it_is_not_true() -> None:
+    def disabled(data: Any) -> None:
+        ports = data["models"]["edge6X0"]
+        row(ports["lan"]["interfaces"], "GE1")["disabled"] = "no"
+        row(ports["routedInterfaces"], "GE3")["disabled"] = None
+
+    wire, names = changed("13-ge1-off-vlan1", "ut1-spoke", disabled)
+    assert INTERFACES.get(wire, names) == read_models("13-ge1-off-vlan1", "ut1-spoke")
