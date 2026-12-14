@@ -172,6 +172,10 @@ def _writes(key: ResourceKey, apply: list[FieldChange], *, new: bool) -> list[Wr
     return writes
 
 
+def _unheld(step: Step, holds: Mapping[Source | None, str]) -> bool:
+    return isinstance(step, Call) or not (None in holds or step.source in holds)
+
+
 def steps_for(
     comparison: ResourceComparison,
     desired: Resource | None,
@@ -218,8 +222,8 @@ def steps_for(
     remove: list[Step] = [w for w in writes if w.phase == "remove"]
     remove += [c for c in calls if c.phase == "remove"]
     return ResourceSteps(
-        tuple(build),
-        tuple(remove),
+        tuple(s for s in build if _unheld(s, holds)),
+        tuple(s for s in remove if _unheld(s, holds)),
         tuple(held),
         tuple(r for rs in refused.values() for r in rs),
     )

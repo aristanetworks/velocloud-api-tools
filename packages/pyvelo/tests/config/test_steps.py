@@ -276,3 +276,29 @@ def test_removed_resource_is_one_delete() -> None:
         steps = steps_for(comparison, None, SEEN[SPOKE_1])
         assert steps.remove == (Call(DeleteEdge(SPOKE_1)),)
         assert steps.build == ()
+
+
+def resumed_spoke_build(held: dict[FieldPath, str]) -> list[str]:
+    template = read_snapshot(snapshot("07-spoke-profile-created"))[SPOKE]
+    seen = Observation(template.value, held)
+    steps = steps_for(resumed(SPOKE, seen), desired(SPOKE), seen)
+    return [render_step(s) for s in steps.build if isinstance(s, Write)]
+
+
+def test_a_held_slice_on_a_new_profile_drops_only_its_module_write() -> None:
+    assert resumed_spoke_build({("vlans",): "r"}) == [
+        "write Profile ut1-spoke firewall (creation settings)",
+        "write Profile ut1-spoke QOS",
+        "write Profile ut1-spoke firewall",
+    ]
+
+
+def test_a_held_firewall_slice_drops_both_firewall_writes() -> None:
+    assert resumed_spoke_build({segment_path("firewall"): "r"}) == [
+        "write Profile ut1-spoke deviceSettings",
+        "write Profile ut1-spoke QOS",
+    ]
+
+
+def test_a_whole_hold_on_a_new_profile_writes_nothing() -> None:
+    assert resumed_spoke_build({(): "r"}) == []
