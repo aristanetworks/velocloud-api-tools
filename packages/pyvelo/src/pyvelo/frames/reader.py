@@ -39,6 +39,7 @@ from pyvelo.client.schemas.enterprise import GetEnterpriseEdges
 from pyvelo.client.schemas.event import GetEnterpriseEvents
 from pyvelo.client.schemas.link_quality import GetLinkQualityEvents
 from pyvelo.client.schemas.metrics import (
+    GetAggregateEdgeLinkMetrics,
     GetEdgeLinkMetrics,
     GetEdgeLinkSeries,
     GetEdgeNetworkInterfaceMetrics,
@@ -109,10 +110,10 @@ from pyvelo.frames._inventory import (
 )
 from pyvelo.frames._link import (
     LinkContext,
+    aggregate_link_frame,
     edge_link_series_frame,
     edge_link_totals_frame,
 )
-from pyvelo.frames._link import get_aggregate_link_metrics as _aggregate_link_metrics
 from pyvelo.frames._link_insights import (
     DEGRADATION_COLUMNS,
     STAGES,
@@ -544,7 +545,7 @@ class FrameReader:
         )
 
     # -----------------------------------------------------------------------
-    # Group 4: Aggregate Link (keep as-is)
+    # Group 4: Aggregate Link
     # -----------------------------------------------------------------------
 
     async def get_aggregate_link_metrics(
@@ -555,16 +556,27 @@ class FrameReader:
     ) -> Frame:
         """The enterprise's link metrics over *interval*, one row per link.
 
-        Each row has the link's identity fields beside its metrics, the nested link
-        as ``link``, and the whole VCO item as JSON in ``details``. A link that
-        belongs to another enterprise, or whose two link IDs differ, raises
-        ``VcoOperationError``.
+        Each row carries the link's identity and listed states beside its metrics. A
+        link that belongs to another enterprise, or whose two link IDs differ,
+        raises ``VcoOperationError``.
         """
-        return await _aggregate_link_metrics(
-            self._client,
-            interval,
+        request = GetAggregateEdgeLinkMetrics(
+            enterprises=(
+                [self._enterprise_id] if self._enterprise_id is not None else MISSING
+            ),
+            interval=interval,
+            metrics=metrics or MISSING,
+        )
+        items = await self._client.get_aggregate_edge_link_metrics(request)
+        return aggregate_link_frame(
+            items,
+            metrics,
             enterprise_id=self._enterprise_id,
-            metrics=metrics,
+            interval=interval,
+            source=Source(
+                method="get_aggregate_link_metrics",
+                params=source_params(interval=interval, metrics=metrics),
+            ),
         )
 
     # -----------------------------------------------------------------------

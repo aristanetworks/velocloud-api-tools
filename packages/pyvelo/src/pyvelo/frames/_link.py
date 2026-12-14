@@ -1,4 +1,4 @@
-"""Link measure columns, and the aggregate link mapping."""
+"""Link measure columns, and the link frames built from them."""
 
 from __future__ import annotations
 
@@ -6,40 +6,49 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final, NamedTuple
 
 import polars as pl
-from pydantic import MISSING
 
-from pyvelo.client.enums.metrics import LinkMetric
+from pyvelo.client.enums.metrics import AggregateEdgeLinkMetric, LinkMetric
 from pyvelo.client.exceptions import VcoOperationError
-from pyvelo.client.schemas.metrics import (
-    AggregateEdgeLinkMetricsItem,
-    GetAggregateEdgeLinkMetrics,
-)
 from pyvelo.core import value_or
 from pyvelo.frames._flow_columns import link_identity_cells
 from pyvelo.frames._helpers import (
-    get_field,
     metric_columns,
     others_meta,
     split_synthetic_other,
 )
-from pyvelo.frames._inventory import plain
-from pyvelo.frames._link_insights import LINK_IDENTITY_COLUMNS
+from pyvelo.frames._inventory import attr, plain
+from pyvelo.frames._link_insights import LINK_IDENTITY_COLUMNS, LINK_IP_ADDRESS
 from pyvelo.frames._metric_series import cell_converter, metric_series_rows
 from pyvelo.frames._time import series_span, utc_now
 from pyvelo.frames.columns import TS, UTC_TIMESTAMP, Col, declared_frame
-from pyvelo.frames.frame import Frame
-from pyvelo.frames.id_columns import ENTITY_KEYS
+from pyvelo.frames.id_columns import (
+    EDGE_ID,
+    EDGE_LOGICAL_ID,
+    EDGE_NAME,
+    ENTERPRISE_ID,
+    ENTERPRISE_NAME,
+    ENTITY_KEYS,
+    INTERFACE,
+    ISP,
+    LINK_ID,
+    LINK_INTERNAL_ID,
+    LINK_LOGICAL_ID,
+    LINK_NAME,
+)
 from pyvelo.frames.meta import INTERVAL_AS_REQUESTED, ColumnMeta, Facets, Vantage
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
     from enum import StrEnum
 
-    from pyvelo.client.enums.metrics import AggregateEdgeLinkMetric
-    from pyvelo.client.protocol import VcoClientProtocol
-    from pyvelo.client.schemas.metrics import EdgeLinkMetricsItem, EdgeLinkSeriesItem
+    from pyvelo.client.schemas.metrics import (
+        AggregateEdgeLinkMetricsItem,
+        EdgeLinkMetricsItem,
+        EdgeLinkSeriesItem,
+    )
     from pyvelo.core import ApiInterval
     from pyvelo.frames._names import Names
+    from pyvelo.frames.frame import Frame
     from pyvelo.frames.meta import Direction, Source, Stat, Unit
 
 _TRAFFIC: Final = {
@@ -312,65 +321,101 @@ def edge_link_series_frame(
     )
 
 
-_IDENTITY_FIELDS = [
-    "enterprise_id",
-    "enterprise_name",
-    "edge_id",
-    "edge_name",
-    "internal_id",
-]
-_METRIC_FIELDS = [
-    field for field in AggregateEdgeLinkMetricsItem.model_fields if field != "link"
-]
-_COLUMNS = [*_METRIC_FIELDS, *_IDENTITY_FIELDS, "link", "details"]
 _OPERATION = "monitoring/getAggregateEdgeLinkMetrics"
+EDGE_STATE: Final = attr(
+    "edge_state",
+    pl.Utf8,
+    "The edge's connection state as the VCO lists it now, not over the interval.",
+)
+LINK_STATE: Final = attr(
+    "link_state",
+    pl.Utf8,
+    "The link's connection state as the VCO lists it now; "
+    "the state measure is the latest sampled in the interval.",
+)
+_AGGREGATE_IDENTITY: Final[tuple[Col, ...]] = (
+    ENTERPRISE_ID,
+    ENTERPRISE_NAME,
+    EDGE_ID,
+    EDGE_NAME,
+    EDGE_LOGICAL_ID,
+    LINK_ID,
+    LINK_NAME,
+    LINK_LOGICAL_ID,
+    LINK_INTERNAL_ID,
+    INTERFACE,
+    LINK_IP_ADDRESS,
+    ISP,
+    EDGE_STATE,
+    LINK_STATE,
+)
 
 
-async def get_aggregate_link_metrics(
-    client: VcoClientProtocol,
-    interval: ApiInterval,
+def _aggregate_identity(
+    item: AggregateEdgeLinkMetricsItem, enterprise_id: int | None
+) -> dict[str, object]:
+    where = value_or(item.link, None)
+
+    def pick(name: str) -> Any:
+        return None if where is None else value_or(getattr(where, name), None)
+
+    row_enterprise = pick("enterprise_id")
+    if enterprise_id is not None and row_enterprise not in (None, enterprise_id):
+        raise VcoOperationError(
+            _OPERATION, "Returned link belongs to another enterprise"
+        )
+    link_id, nested_id = value_or(item.link_id, None), pick("link_id")
+    if link_id is not None and nested_id is not None and link_id != nested_id:
+        raise VcoOperationError(_OPERATION, "Returned link identifiers conflict")
+    logical_id = pick("link_logical_id") or value_or(item.link_logical_id, None)
+    return {
+        "enterprise_id": row_enterprise,
+        "enterprise_name": pick("enterprise_name"),
+        "edge_id": pick("edge_id"),
+        "edge_name": pick("edge_name"),
+        "edge_logical_id": pick("edge_logical_id")
+        or value_or(item.edge_logical_id, None),
+        "link_id": link_id if link_id is not None else nested_id,
+        "link_name": pick("display_name") or value_or(item.name, None) or logical_id,
+        "link_logical_id": logical_id,
+        "link_internal_id": pick("internal_id"),
+        "interface": pick("interface"),
+        "link_ip_address": pick("link_ip_address"),
+        "isp": pick("isp"),
+        "edge_state": plain(pick("edge_state")),
+        "link_state": plain(pick("link_state")),
+    }
+
+
+def aggregate_link_frame(
+    items: Sequence[AggregateEdgeLinkMetricsItem],
+    metrics: Sequence[AggregateEdgeLinkMetric] | None,
     *,
-    enterprise_id: int | None = None,
-    metrics: list[AggregateEdgeLinkMetric] | None = None,
+    enterprise_id: int | None,
+    interval: ApiInterval,
+    source: Source,
 ) -> Frame:
-    request = GetAggregateEdgeLinkMetrics(
-        enterprises=[enterprise_id] if enterprise_id is not None else MISSING,
-        interval=interval,
-        metrics=metrics or MISSING,
+    """One row per link across the enterprises the VCO returned."""
+    measures = link_measures(metrics, AggregateEdgeLinkMetric)
+    convert = {m.name: cell_converter(m) for m in measures}
+    rows = [
+        _aggregate_identity(item, enterprise_id)
+        | {
+            name: f(value_or(getattr(item, name, None), None))
+            for name, f in convert.items()
+        }
+        for item in items
+    ]
+    return declared_frame(
+        rows,
+        [*_AGGREGATE_IDENTITY, *measures],
+        kind="totals",
+        entity="link",
+        grain=list(ENTITY_KEYS["link"]),
+        enterprise_id=enterprise_id,
+        source=source,
+        vantage=Vantage(entity="edge", column="edge_id"),
+        interval_start=interval.start,
+        interval_end=value_or(interval.end, None) or utc_now(),
+        warnings=[INTERVAL_AS_REQUESTED],
     )
-    items = await client.get_aggregate_edge_link_metrics(request)
-    rows: list[dict[str, Any]] = []
-    for item in items:
-        link = get_field(item, "link")
-        row = {field: get_field(item, field) for field in _METRIC_FIELDS}
-        row.update(
-            {
-                field: get_field(link, field) if link is not None else None
-                for field in _IDENTITY_FIELDS
-            }
-        )
-        if enterprise_id is not None and row["enterprise_id"] not in (
-            None,
-            enterprise_id,
-        ):
-            raise VcoOperationError(
-                _OPERATION, "Returned link belongs to another enterprise"
-            )
-        nested_id = get_field(link, "link_id") if link is not None else None
-        if (
-            row["link_id"] is not None
-            and nested_id is not None
-            and row["link_id"] != nested_id
-        ):
-            raise VcoOperationError(_OPERATION, "Returned link identifiers conflict")
-        if row["link_id"] is None:
-            row["link_id"] = nested_id
-        row["link"] = (
-            link.model_dump(mode="json", by_alias=True) if link is not None else None
-        )
-        # Native structs normalize absent fields to NULL across rows. Retain the
-        # complete typed source as JSON to preserve missing/null distinctions.
-        row["details"] = item.model_dump_json(by_alias=True)
-        rows.append(row)
-    # A real link may be called "other"; do not discard named rows as buckets.
-    return Frame(columns=_COLUMNS, rows=rows)
