@@ -8,7 +8,17 @@ from pyvelo.client.schemas.metrics import (
     EdgeLinkSeriesItem,
     EdgeNetworkInterfaceMetricsItem,
     EdgeNetworkInterfaceSeriesItem,
+    LinkAutoDualModeTimeSeries,
+    LinkNumericTimeSeries,
+    LinkStateTimeSeries,
 )
+from pyvelo.core import value_or
+
+_START = 1765670400000
+
+
+def _series(metric: str, data: list[object]) -> dict[str, object]:
+    return {"metric": metric, "startTime": _START, "tickInterval": 300000, "data": data}
 
 
 def test_link_enums_drop_what_the_vco_refuses_or_never_sends() -> None:
@@ -55,6 +65,33 @@ def test_link_series_other_with_garbage_series_validates_without_series() -> Non
     )
     assert item.name == "other"
     assert item.series is MISSING
+
+
+def test_link_series_real_link_named_other_keeps_numeric_series() -> None:
+    item = EdgeLinkSeriesItem.model_validate(
+        {"linkId": 7, "name": "other", "series": [_series("bytesRx", [1, 2])]}
+    )
+    series = value_or(item.series, [])
+    assert series
+    assert series[0].data == [1, 2]
+
+
+def test_link_series_metric_routes_to_its_model() -> None:
+    item = EdgeLinkSeriesItem.model_validate(
+        {
+            "linkId": 1,
+            "series": [
+                _series("state", ["STABLE"]),
+                _series("autoDualMode", ["SIM_IN_AS_ENABLE"]),
+                _series("bytesRx", [5]),
+            ],
+        }
+    )
+    state, dual, numeric = value_or(item.series, [])
+    assert isinstance(state, LinkStateTimeSeries)
+    assert isinstance(dual, LinkAutoDualModeTimeSeries)
+    assert isinstance(numeric, LinkNumericTimeSeries)
+    assert numeric.metric == LinkMetric.BYTES_RX
 
 
 def test_link_series_null_samples_stay_null() -> None:

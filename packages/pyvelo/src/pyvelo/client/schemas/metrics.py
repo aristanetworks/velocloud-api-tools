@@ -8,7 +8,7 @@ stats.
 
 import uuid
 from enum import StrEnum
-from typing import Annotated, Any, ClassVar, Final
+from typing import Annotated, Any, ClassVar, Final, Literal
 
 from pydantic import (
     MISSING,
@@ -775,7 +775,7 @@ class GetEdgeLinkSeries(VcoModel):
 
 class LinkNumericTimeSeries(VcoModel):
     data: list[float | None]
-    metric: str
+    metric: LinkMetric | Literal["state"]
     start_time: VcoTimestamp
     tick_interval: float
     min_: Annotated[float | None | MISSING, Alias("min")] = MISSING
@@ -797,7 +797,7 @@ def _coerce_none_in_series(values: Any, default: str | float) -> Any:
 
 class LinkStateTimeSeries(VcoModel):
     data: list[LinkState | None]
-    metric: str
+    metric: LinkMetric | Literal["state"]
     start_time: VcoTimestamp
     tick_interval: float
     min_: Annotated[LinkState | None | MISSING, Alias("min")] = MISSING
@@ -807,7 +807,7 @@ class LinkStateTimeSeries(VcoModel):
 
 class LinkAutoDualModeTimeSeries(VcoModel):
     data: list[AutoDualMode | None]
-    metric: str
+    metric: LinkMetric | Literal["state"]
     start_time: VcoTimestamp
     tick_interval: float
     min_: Annotated[AutoDualMode | None | MISSING, Alias("min")] = MISSING
@@ -815,11 +815,14 @@ class LinkAutoDualModeTimeSeries(VcoModel):
     total: AutoDualMode | None | MISSING = MISSING
 
 
+_LINK_STATE_METRIC: Final = "state"
+
+
 def _link_time_series_discriminator(v: Any) -> str:
     metric = v.get("metric", "") if isinstance(v, dict) else getattr(v, "metric", "")
-    if metric == "state":
+    if metric == _LINK_STATE_METRIC:
         return "state"
-    if metric == "autoDualMode":
+    if metric == LinkMetric.AUTO_DUAL_MODE:
         return "auto_dual_mode"
     return "numeric"
 
@@ -845,9 +848,13 @@ class EdgeLinkSeriesItem(VcoModel):
 
     @model_validator(mode="before")
     @classmethod
-    def _drop_other_series(cls, values: Any) -> Any:
+    def _drop_unsummed_series(cls, values: Any) -> Any:
         # the VCO's "other" item can hold unsummed series as strings
-        if isinstance(values, dict) and values.get("name") == "other":
+        if (
+            isinstance(values, dict)
+            and values.get("name") == "other"
+            and any(not isinstance(s, dict) for s in values.get("series") or [])
+        ):
             return {k: v for k, v in values.items() if k != "series"}
         return values
 

@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Final, NamedTuple
+from typing import TYPE_CHECKING, Final, NamedTuple
 
 import polars as pl
 
 from pyvelo.client.enums.metrics import AggregateEdgeLinkMetric, LinkMetric
 from pyvelo.client.exceptions import VcoOperationError
+from pyvelo.client.schemas.metrics import (
+    AggregateEdgeLinkMetricsLink,
+    EdgeLinkMetricsLink,
+)
 from pyvelo.core import value_or
+from pyvelo.core.identity import link_name
 from pyvelo.frames._flow_columns import link_identity_cells
 from pyvelo.frames._helpers import (
     VERB,
@@ -41,7 +46,6 @@ from pyvelo.frames.meta import INTERVAL_AS_REQUESTED, ColumnMeta, Facets, Vantag
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-    from enum import StrEnum
 
     from pyvelo.client.schemas.metrics import (
         AggregateEdgeLinkMetricsItem,
@@ -169,7 +173,9 @@ def link_measure(name: str) -> Col:
 LINK_STATE_MEASURE: Final = link_measure("state")
 
 
-def link_measures(metrics: Sequence[StrEnum] | None, every: type[StrEnum]) -> list[Col]:
+def link_measures[M: (LinkMetric, AggregateEdgeLinkMetric)](
+    metrics: Sequence[M] | None, every: type[M]
+) -> list[Col]:
     """The measures for *metrics*; with none, every member of *every* and ``state``."""
     if metrics:
         return [link_measure(n) for n in metric_columns(metrics)]
@@ -238,8 +244,27 @@ def edge_cells(
     }
 
 
+def _unresolved_link_cells(
+    item: EdgeLinkMetricsItem | EdgeLinkSeriesItem,
+    where: EdgeLinkMetricsLink | None,
+    item_logical_id: str | None,
+) -> dict[str, object]:
+    where = where or EdgeLinkMetricsLink()
+    logical_id = item_logical_id or value_or(where.logical_id, None)
+    return {
+        "link_name": link_name(
+            value_or(where.display_name, None), value_or(item.name, None), logical_id
+        ),
+        "link_logical_id": logical_id,
+        "link_internal_id": value_or(where.internal_id, None),
+    }
+
+
 def _identity(
-    item: EdgeLinkMetricsItem | EdgeLinkSeriesItem, ctx: EdgeReadContext, names: Names
+    item: EdgeLinkMetricsItem | EdgeLinkSeriesItem,
+    ctx: EdgeReadContext,
+    names: Names,
+    item_logical_id: str | None = None,
 ) -> dict[str, object]:
     link_id = value_or(item.link_id, None)
     link = None if link_id is None else names.link_by_id(link_id)
@@ -247,6 +272,7 @@ def _identity(
     return (
         {c.name: None for c in LINK_IDENTITY_COLUMNS}
         | link_identity_cells(link, names.edge_by_id(ctx.edge_id))
+        | (_unresolved_link_cells(item, where, item_logical_id) if link is None else {})
         | {
             "enterprise_id": ctx.enterprise_id,
             "edge_id": ctx.edge_id,
@@ -274,7 +300,7 @@ def edge_link_totals_frame(
     kept, other = split_synthetic_other(items, [m.name for m in measures])
     convert = {m.name: cell_converter(m) for m in measures}
     rows = [
-        _identity(item, ctx, names)
+        _identity(item, ctx, names, value_or(item.link_logical_id, None))
         | {name: f(getattr(item, name, None)) for name, f in convert.items()}
         | _availability_cells(item)
         for item in kept
@@ -358,36 +384,36 @@ _AGGREGATE_IDENTITY: Final[tuple[Col, ...]] = (
 def _aggregate_identity(
     item: AggregateEdgeLinkMetricsItem, enterprise_id: int | None
 ) -> dict[str, object]:
-    where = value_or(item.link, None)
-
-    def pick(name: str) -> Any:
-        return None if where is None else value_or(getattr(where, name), None)
-
-    row_enterprise = pick("enterprise_id")
+    where = value_or(item.link, None) or AggregateEdgeLinkMetricsLink()
+    row_enterprise = value_or(where.enterprise_id, None)
     if enterprise_id is not None and row_enterprise not in (None, enterprise_id):
         raise VcoOperationError(
             _OPERATION, "Returned link belongs to another enterprise"
         )
-    link_id, nested_id = value_or(item.link_id, None), pick("link_id")
+    link_id, nested_id = value_or(item.link_id, None), value_or(where.link_id, None)
     if link_id is not None and nested_id is not None and link_id != nested_id:
         raise VcoOperationError(_OPERATION, "Returned link identifiers conflict")
-    logical_id = pick("link_logical_id") or value_or(item.link_logical_id, None)
+    logical_id = value_or(where.link_logical_id, None) or value_or(
+        item.link_logical_id, None
+    )
     return {
         "enterprise_id": row_enterprise,
-        "enterprise_name": pick("enterprise_name"),
-        "edge_id": pick("edge_id"),
-        "edge_name": pick("edge_name"),
-        "edge_logical_id": pick("edge_logical_id")
+        "enterprise_name": value_or(where.enterprise_name, None),
+        "edge_id": value_or(where.edge_id, None),
+        "edge_name": value_or(where.edge_name, None),
+        "edge_logical_id": value_or(where.edge_logical_id, None)
         or value_or(item.edge_logical_id, None),
         "link_id": link_id if link_id is not None else nested_id,
-        "link_name": pick("display_name") or value_or(item.name, None) or logical_id,
+        "link_name": link_name(
+            value_or(where.display_name, None), value_or(item.name, None), logical_id
+        ),
         "link_logical_id": logical_id,
-        "link_internal_id": pick("internal_id"),
-        "interface": pick("interface"),
-        "link_ip_address": pick("link_ip_address"),
-        "isp": pick("isp"),
-        "edge_state": plain(pick("edge_state")),
-        "link_state": plain(pick("link_state")),
+        "link_internal_id": value_or(where.internal_id, None),
+        "interface": value_or(where.interface, None),
+        "link_ip_address": value_or(where.link_ip_address, None),
+        "isp": value_or(where.isp, None),
+        "edge_state": plain(value_or(where.edge_state, None)),
+        "link_state": plain(value_or(where.link_state, None)),
     }
 
 
@@ -404,10 +430,7 @@ def aggregate_link_frame(
     convert = {m.name: cell_converter(m) for m in measures}
     rows = [
         _aggregate_identity(item, enterprise_id)
-        | {
-            name: f(value_or(getattr(item, name, None), None))
-            for name, f in convert.items()
-        }
+        | {name: f(getattr(item, name, None)) for name, f in convert.items()}
         for item in items
     ]
     return declared_frame(

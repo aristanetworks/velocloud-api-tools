@@ -194,7 +194,7 @@ def plot_link_series(df: pl.DataFrame) -> Figure:
     """Plot each link's received and sent bytes over time."""
     fig, ax = plt.subplots(figsize=(10, 4))
     for _, ldf in df.sort("ts").group_by("link_id", maintain_order=True):
-        link = ldf["link_name"][0]
+        link = ldf["link_name"][0] or ldf["link_id"][0]
         if "bytes_rx" in ldf.columns:
             _ = ax.plot(ldf["ts"], ldf["bytes_rx"], label=f"{link} RX")  # pyright: ignore[reportUnknownMemberType]  # Matplotlib exposes flexible style kwargs.
         if "bytes_tx" in ldf.columns:
