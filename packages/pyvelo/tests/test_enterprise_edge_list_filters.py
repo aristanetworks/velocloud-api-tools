@@ -8,7 +8,7 @@ from pyvelo.client.filters.translate import sort_split, split
 from pyvelo.client.schemas.edge_filter_spec import EdgeListSortItem
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdgeList
 from pyvelo.client.vco_client import VcoClient
-from pyvelo.core.filters import F, S
+from pyvelo.core.filters import F, Filter, S
 
 from ._type_support import JsonObject, MockVcoClientFactory, paged_rows_handler
 
@@ -184,3 +184,27 @@ def test_every_server_sort_name_is_an_edge_list_sort_attribute() -> None:
         if field_.sort == "server" and not isinstance(field_.where, Server)
     }
     assert names == set(get_args(EdgeListSortItem.model_fields["attribute"].annotation))
+
+
+def test_a_model_number_outside_any_enum_is_sent() -> None:
+    plan = split(F.model_number == "edge620", _SPEC, None)
+    assert plan.report.sent == (F.model_number == "edge620",)
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        F.profile != "x",
+        F.analytics_mode.is_not_null(),
+        F.software_updated.is_not_null(),
+    ],
+)
+def test_a_test_the_vco_was_not_seen_to_apply_is_refused(condition: Filter) -> None:
+    with pytest.raises(FilterError, match="does not take"):
+        _ = split(condition, _SPEC, None)
+
+
+@pytest.mark.parametrize("field", ["profile", "operator_profile"])
+def test_a_joined_profile_is_not_sortable(field: str) -> None:
+    with pytest.raises(FilterError, match="is not sortable"):
+        _ = sort_split([getattr(S, field).asc()], _SPEC)

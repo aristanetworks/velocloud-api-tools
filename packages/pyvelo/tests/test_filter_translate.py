@@ -1209,7 +1209,7 @@ def test_root_only_field_alone_is_sent() -> None:
 def test_root_only_field_in_a_nested_group_is_refused() -> None:
     with pytest.raises(FilterError, match=r"profile.*top level") as error:
         _ = split((F.profile == "p") | (F.name == "e"), _ROOT_ONLY_SPEC, None)
-    assert "would match other rows" in str(error.value)
+    assert "refuses the call" in str(error.value)
 
 
 def test_root_only_field_in_a_nested_all_is_refused() -> None:

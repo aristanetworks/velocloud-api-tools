@@ -492,9 +492,8 @@ def _refuse_nested_root_only(server: Sequence[Filter], spec: FilterSpec[Any]) ->
             if spec.field(condition.field).root_only:
                 raise FilterError(
                     f"the VCO reads {condition.field!r} only at the top level of its "
-                    f"filter, so inside a group the condition would match other "
-                    f"rows. Test {condition.field!r} at the top level, outside any "
-                    f"group"
+                    f"filter and refuses the call when it is inside a group. Test "
+                    f"{condition.field!r} at the top level, outside any group"
                 )
 
 

@@ -25,7 +25,6 @@ from pyvelo.client.enums.edge import (
     LinkMode,
     LinkNetworkType,
     LinkState,
-    ModelNumber,
 )
 from pyvelo.client.filters.spec import (
     Date,
@@ -50,7 +49,7 @@ _NAME_OPS: Final[frozenset[Op]] = EQUALITY_OPS | frozenset[Op](
 )
 _RANGE: Final[frozenset[Op]] = frozenset({"==", ">=", "<="})
 _JOINED_OPS: Final[frozenset[Op]] = frozenset(
-    {"==", "!=", "contains", "starts_with", "is_null", "is_not_null"}
+    {"==", "contains", "starts_with", "is_null"}
 )
 
 EDGE_FILTER_FIELDS: Final[tuple[Field, ...]] = (
@@ -125,13 +124,13 @@ def _text(name: str, vco_name: str, ops: frozenset[Op] = _IS_OR_CONTAINS) -> Fie
     return Field(name, Text, server(vco_name), ops=ops, sort="server")
 
 
-def _joined(name: str, vco_name: str) -> Field:
+def _joined(name: str, vco_name: str, *, sort: bool = False) -> Field:
     return Field(
         name,
         Text,
         server(vco_name),
         ops=_JOINED_OPS,
-        sort="server",
+        sort="server" if sort else None,
         vco_only=True,
         root_only=True,
     )
@@ -160,14 +159,14 @@ EDGE_LIST_FILTER_FIELDS: Final[tuple[Field, ...]] = (
     _text("custom_info", "customInfo", _NULL_TESTS),
     _joined("profile", "profile"),
     _joined("operator_profile", "operatorProfile"),
-    _joined("analytics_mode", "analyticsMode"),
+    _joined("analytics_mode", "analyticsMode", sort=True),
     Field("id", Integer, server("id"), ops=_RANGE, sort="server", item="id_"),
     Field("created", Date, server("created"), ops=_RANGE, sort="server"),
     Field(
         "software_updated",
         Date,
         server("softwareUpdated"),
-        ops=_RANGE | _NULL_TESTS,
+        ops=_RANGE | frozenset[Op]({"is_null"}),
         sort="server",
     ),
     Field(
@@ -177,13 +176,7 @@ EDGE_LIST_FILTER_FIELDS: Final[tuple[Field, ...]] = (
         ops=_IS_OR_NOT,
         sort="server",
     ),
-    Field(
-        "model_number",
-        EnumOf(ModelNumber),
-        server("modelNumber"),
-        ops=_IS_OR_NOT,
-        sort="server",
-    ),
+    Field("model_number", Text, server("modelNumber"), ops=_IS_OR_NOT, sort="server"),
     Field(
         "edge_state",
         EnumOf(EdgeState),
@@ -257,7 +250,5 @@ class EdgeListSortItem(SortItem):
         "customInfo",
         "activationTime",
         "logicalId",
-        "profile",
-        "operatorProfile",
         "analyticsMode",
     ]
