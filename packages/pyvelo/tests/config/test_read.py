@@ -276,7 +276,7 @@ def test_a_rule_name_the_model_refuses_holds_the_segment_firewall() -> None:
     }
     assert held["segments", "Global Segment", "firewall"] == (
         "firewall rule 'block (x)': name:"
-        " String should match pattern '^[A-Za-z0-9][A-Za-z0-9 ._-]*$'"
+        " String should match pattern '^[A-Za-z0-9][A-Za-z0-9 ._/-]*$'"
     )
 
 

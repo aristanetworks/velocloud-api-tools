@@ -1,6 +1,7 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import timedelta
+from decimal import Decimal
 from ipaddress import IPv4Address, IPv4Interface, IPv4Network
 from typing import Any, Final
 
@@ -14,6 +15,13 @@ from pyvelo.config.model.edge import (
     EdgeVlan,
     FilterRule,
     Neighbor,
+)
+from pyvelo.config.model.policy import (
+    DEFAULT_RULES,
+    DefaultRuleAction,
+    DefaultRuleName,
+    PolicyRoutes,
+    Steering,
 )
 from pyvelo.config.model.profile import (
     Access,
@@ -38,7 +46,7 @@ from pyvelo.config.model.profile import (
 from pyvelo.wire.families import FAMILIES
 
 VLAN_NAMES = ("a.b", "x y", "lan")
-RULE_NAMES = ("r1", "r.2", "r 3")
+RULE_NAMES = ("r1", "r.2", "r 3", "r/4")
 GROUP_NAMES = ("g1", "g.2", "g 3")
 EDGE_NAMES = ("e1", "e.2", "e 3")
 FILTER_NAMES = ("f1", "f.2")
@@ -123,6 +131,37 @@ def _firewall(draw: st.DrawFn, groups: Sequence[str]) -> tuple[FirewallRule, ...
 
 
 @st.composite
+def _steering(draw: st.DrawFn, service_class: str) -> Steering:
+    modes = ["auto", "preferred", "mandatory", "available"]
+    mode = draw(st.sampled_from([*modes, "error-correction"]))
+    if service_class == "bulk" and mode == "error-correction":
+        mode = "auto"
+    group = draw(st.none() | st.sampled_from(("public-wired", "private-wired")))
+    if mode != "error-correction":
+        return Steering.model_validate({"mode": mode, "transport_group": group})
+    jitter = draw(st.integers(0, 100)) if service_class == "realtime" else None
+    loss = Decimal(draw(st.integers(0, 1000))) / 100
+    return Steering.model_validate(
+        {"mode": mode, "transport_group": group, "loss_pct": loss, "jitter_ms": jitter}
+    )
+
+
+@st.composite
+def _action_fields(draw: st.DrawFn) -> dict[str, Any]:
+    service_class = draw(st.sampled_from(("transactional", "bulk", "realtime")))
+    return {
+        "priority": draw(st.sampled_from(("high", "normal", "low"))),
+        "service_class": service_class,
+        "routes": PolicyRoutes(
+            internet=draw(st.sampled_from(("multi-path", "direct"))),
+            edges=draw(st.sampled_from(("auto", "multi-path"))),
+            nsds=draw(st.sampled_from(("auto", "multi-path", "direct"))),
+        ),
+        "steering": draw(_steering(service_class)),
+    }
+
+
+@st.composite
 def _business_policy(
     draw: st.DrawFn, groups: Sequence[str]
 ) -> tuple[BusinessPolicyRule, ...]:
@@ -130,19 +169,37 @@ def _business_policy(
     rules: list[BusinessPolicyRule] = []
     for name in names:
         application = draw(st.none() | st.sampled_from(("Salesforce", "Zoom")))
+        category = None if application else draw(st.none() | st.just("Web"))
         destination = draw(st.none() | _destinations(groups))
-        if application is None and destination is None:
+        if application is None and category is None and destination is None:
             application = "Salesforce"
+        fields = draw(_action_fields())
+        scopes = ["any", "internet"]
+        scopes += ["edge"] if fields["routes"].edges == "multi-path" else []
         rules.append(
             BusinessPolicyRule(
                 name=name,
-                match=PolicyMatch(application=application, destination=destination),
-                action=PolicyAction(
-                    priority=draw(st.sampled_from(("high", "normal", "low")))
+                match=PolicyMatch(
+                    application=application,
+                    category=category,
+                    destination=destination,
+                    ip_version=draw(st.sampled_from(("both", "ipv4", "ipv6"))),
+                ),
+                action=PolicyAction.model_validate(
+                    {"scope": draw(st.sampled_from(scopes)), **fields}
                 ),
             )
         )
     return tuple(rules)
+
+
+@st.composite
+def _default_rules(
+    draw: st.DrawFn,
+) -> dict[DefaultRuleName, DefaultRuleAction] | None:
+    if draw(st.booleans()):
+        return None
+    return {name: DefaultRuleAction(**draw(_action_fields())) for name in DEFAULT_RULES}
 
 
 @st.composite
@@ -251,6 +308,7 @@ def profiles(
         else None,
         firewall=draw(_firewall(groups)),
         business_policy=draw(_business_policy(groups)),
+        default_rules=draw(_default_rules()),
     )
     return Profile(
         kind="Profile",
