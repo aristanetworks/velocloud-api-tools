@@ -1,6 +1,6 @@
 import math
 from datetime import UTC, datetime, timedelta, timezone
-from typing import Any, Final, Literal, cast
+from typing import TYPE_CHECKING, Final, Literal
 
 import polars as pl
 import pytest
@@ -23,6 +23,9 @@ from pyvelo.client.filters.wire import EDGES_WIRE
 from pyvelo.core import F
 from pyvelo.core.filters import LIST_OPS, NULL_OPS, All, Any_, Condition, Filter, Scalar
 from pyvelo.frames.frame import Frame
+
+if TYPE_CHECKING:
+    from _typeshed import SupportsRichComparison
 
 T0: Final = datetime(2026, 1, 1, tzinfo=UTC)
 SCHEMA: Final = {
@@ -53,82 +56,69 @@ def _ids(filter_: Filter | dict[str, object]) -> list[int]:
 @pytest.mark.parametrize(
     ("filter_", "ids"),
     [
-        (F.n == 2, [2]),
-        (F.n != 2, [1, 4]),
-        (F.n > 1, [2, 4]),
-        (F.n >= 2, [2, 4]),
-        (F.n < 2, [1]),
-        (F.n <= 2, [1, 2]),
-        (F.n.between(2, 3), [2, 4]),
-        (F.n > 1.5, [2, 4]),
-        (F.name.in_(["Alpha", "beta"]), [1, 2]),
-        (F.name.not_in(["Alpha"]), [2, 4]),
-        (F.name.contains("LP"), [1]),
-        (F.name.not_contains("LP"), [2, 4]),
-        (F.name.starts_with("g"), [4]),
-        (F.name.not_starts_with("g"), [1, 2]),
-        (F.name.ends_with("TA"), [2]),
-        (F.name.not_ends_with("TA"), [1, 4]),
-        (F.name.is_null(), [3]),
-        (F.name.is_not_null(), [1, 2, 4]),
-        (F.up == True, [1, 4]),  # noqa: E712
-        (F.seen >= "2026-01-01T02:00:00+01:00", [2, 4]),
-        (F.seen.between("2025-12-31T19:00:00-05:00", "2026-01-01T01:00:00Z"), [1, 2]),
-        (F.tags.is_null(), [2, 3]),
-        ((F.n == 1) | F.name.is_null(), [1, 3]),
-        ((F.n > 1) & (F.up == True), [4]),  # noqa: E712
-        ({"any": [{"field": "n", "op": "==", "value": 3}, F.n < 2]}, [1, 4]),
+        pytest.param(F.n == 2, [2], id="op-eq"),
+        pytest.param(F.n != 2, [1, 4], id="op-ne"),
+        pytest.param(F.n > 1, [2, 4], id="op-gt"),
+        pytest.param(F.n >= 2, [2, 4], id="op-ge"),
+        pytest.param(F.n < 2, [1], id="op-lt"),
+        pytest.param(F.n <= 2, [1, 2], id="op-le"),
+        pytest.param(F.n.between(2, 3), [2, 4], id="op-between"),
+        pytest.param(F.n > 1.5, [2, 4], id="op-gt-float-bound"),
+        pytest.param(F.name.in_(["Alpha", "beta"]), [1, 2], id="op-in"),
+        pytest.param(F.name.not_in(["Alpha"]), [2, 4], id="op-not_in"),
+        pytest.param(F.name.contains("LP"), [1], id="op-contains"),
+        pytest.param(F.name.not_contains("LP"), [2, 4], id="op-not_contains"),
+        pytest.param(F.name.starts_with("g"), [4], id="op-starts_with"),
+        pytest.param(F.name.not_starts_with("g"), [1, 2], id="op-not_starts_with"),
+        pytest.param(F.name.ends_with("TA"), [2], id="op-ends_with"),
+        pytest.param(F.name.not_ends_with("TA"), [1, 4], id="op-not_ends_with"),
+        pytest.param(F.name.is_null(), [3], id="op-is_null"),
+        pytest.param(F.name.is_not_null(), [1, 2, 4], id="op-is_not_null"),
+        pytest.param(F.up == True, [1, 4], id="op-bool-eq"),  # noqa: E712
+        pytest.param(
+            F.seen >= "2026-01-01T02:00:00+01:00", [2, 4], id="op-date-ge-offset"
+        ),
+        pytest.param(
+            F.seen.between("2025-12-31T19:00:00-05:00", "2026-01-01T01:00:00Z"),
+            [1, 2],
+            id="op-date-between-offsets",
+        ),
+        pytest.param(F.tags.is_null(), [2, 3], id="op-list-is_null"),
+        pytest.param((F.n == 1) | F.name.is_null(), [1, 3], id="combine-or"),
+        pytest.param(
+            (F.n > 1) & (F.up == True),  # noqa: E712
+            [4],
+            id="combine-and",
+        ),
+        pytest.param(
+            {"any": [{"field": "n", "op": "==", "value": 3}, F.n < 2]},
+            [1, 4],
+            id="combine-data-form",
+        ),
+        pytest.param(F.name != "beta", [1, 4], id="null-ne"),
+        pytest.param(F.name.not_in(["zz"]), [1, 2, 4], id="null-not_in"),
+        pytest.param(F.name.not_contains("zz"), [1, 2, 4], id="null-not_contains"),
+        pytest.param(
+            F.name.not_starts_with("zz"), [1, 2, 4], id="null-not_starts_with"
+        ),
+        pytest.param(F.name.not_ends_with("zz"), [1, 2, 4], id="null-not_ends_with"),
+        pytest.param(F.name == "alpha", [], id="case-eq-exact"),
+        pytest.param(F.name != "ALPHA", [1, 2, 4], id="case-ne-exact"),
+        pytest.param(F.name.in_(["ALPHA", "Beta"]), [], id="case-in-exact"),
+        pytest.param(F.name.contains("lPh"), [1], id="case-contains-ignores"),
+        pytest.param(F.name.starts_with("ALP"), [1], id="case-starts_with-ignores"),
+        pytest.param(F.name.ends_with("mma"), [4], id="case-ends_with-ignores"),
+        pytest.param(F.x > 0, [1, 4], id="nan-gt-zero"),
+        pytest.param(F.x != 0.5, [2, 4], id="nan-ne-value"),
+        pytest.param(F.x.not_in([0.5]), [2, 4], id="nan-not_in"),
+        pytest.param(Condition(field="x", op="==", value=math.nan), [], id="nan-eq"),
+        pytest.param(Condition(field="x", op="<", value=math.nan), [], id="nan-lt"),
+        pytest.param(
+            Condition(field="x", op="!=", value=math.nan), [1, 2, 4], id="nan-ne"
+        ),
     ],
 )
-def test_each_op_keeps_its_rows(
-    filter_: Filter | dict[str, object], ids: list[int]
-) -> None:
-    assert _ids(filter_) == ids
-
-
-@pytest.mark.parametrize(
-    ("filter_", "ids"),
-    [
-        (F.name != "beta", [1, 4]),
-        (F.name.not_in(["zz"]), [1, 2, 4]),
-        (F.name.not_contains("zz"), [1, 2, 4]),
-        (F.name.not_starts_with("zz"), [1, 2, 4]),
-        (F.name.not_ends_with("zz"), [1, 2, 4]),
-    ],
-)
-def test_a_null_cell_fails_the_negations(filter_: Filter, ids: list[int]) -> None:
-    assert _ids(filter_) == ids
-
-
-@pytest.mark.parametrize(
-    ("filter_", "ids"),
-    [
-        (F.name == "alpha", []),
-        (F.name != "ALPHA", [1, 2, 4]),
-        (F.name.in_(["ALPHA", "Beta"]), []),
-        (F.name.contains("lPh"), [1]),
-        (F.name.starts_with("ALP"), [1]),
-        (F.name.ends_with("mma"), [4]),
-    ],
-)
-def test_equality_is_exact_and_text_matches_ignore_case(
-    filter_: Filter, ids: list[int]
-) -> None:
-    assert _ids(filter_) == ids
-
-
-@pytest.mark.parametrize(
-    ("filter_", "ids"),
-    [
-        (F.x > 0, [1, 4]),
-        (F.x != 0.5, [2, 4]),
-        (F.x.not_in([0.5]), [2, 4]),
-        (Condition(field="x", op="==", value=math.nan), []),
-        (Condition(field="x", op="<", value=math.nan), []),
-        (Condition(field="x", op="!=", value=math.nan), [1, 2, 4]),
-    ],
-)
-def test_nan_equals_and_orders_against_nothing(filter_: Filter, ids: list[int]) -> None:
+def test_keeps_the_rows(filter_: Filter | dict[str, object], ids: list[int]) -> None:
     assert _ids(filter_) == ids
 
 
@@ -166,12 +156,6 @@ def test_an_integral_float_compares_exactly_with_integers(
         columns=["i"], rows=[{"i": 2**53}, {"i": 2**53 + 1}, {"i": 2**63 - 1}]
     )
     assert [row["i"] for row in frame.filter(filter_)] == kept
-
-
-def test_the_result_keeps_the_frame_meta() -> None:
-    frame = Frame(columns=["a"], rows=[{"a": 1}, {"a": 2}])
-    assert frame.filter(F.a == 1).rows == [{"a": 1}]
-    assert frame.filter(F.a == 1).meta is None
 
 
 def test_an_all_null_column_passes_only_is_null() -> None:
@@ -275,13 +259,22 @@ _VALUES: Final[dict[str, st.SearchStrategy[Scalar | datetime]]] = {
     "up": st.booleans(),
     "seen": _TIMES,
 }
-_CELLS: Final = {
+_CELLS: Final[dict[str, st.SearchStrategy[Scalar | datetime]]] = {
     "name": _VALUES["name"],
     "n": st.integers(-3, 3),
     "x": st.floats(-3, 3) | st.sampled_from([math.nan, math.inf, -math.inf]),
     "up": st.booleans(),
     "seen": _TIMES,
 }
+
+
+def _pair[T: SupportsRichComparison](
+    values: st.SearchStrategy[T],
+) -> st.SearchStrategy[list[T]]:
+    return st.lists(values, min_size=2, max_size=2).map(sorted)
+
+
+_PAIRS: Final = {field: _pair(values) for field, values in _VALUES.items()}
 _OFFSETS: Final = st.integers(-12, 12).map(lambda h: timezone(timedelta(hours=h)))
 
 
@@ -309,9 +302,7 @@ def _conditions(draw: st.DrawFn) -> Condition:
             value=draw(st.lists(_value(field), min_size=1, max_size=3)),
         )
     if op == "between":
-        ends = sorted(
-            cast("list[Any]", draw(st.lists(_VALUES[field], min_size=2, max_size=2)))
-        )
+        ends = draw(_PAIRS[field])
         offset = draw(_OFFSETS)
         return Condition(field=field, op=op, value=[_wire(end, offset) for end in ends])
     return Condition(field=field, op=op, value=draw(_value(field)))

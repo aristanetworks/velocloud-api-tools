@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, date, datetime, time, timedelta, timezone
 from decimal import Decimal
-from typing import cast
+from typing import TYPE_CHECKING, cast
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -19,6 +19,9 @@ from pyvelo.frames.columns import Col, declared_frame
 from pyvelo.frames.enums import FlowGroupBy
 from pyvelo.frames.frame import Frame
 from pyvelo.frames.meta import ColumnMeta, Display, FrameMeta, Source, Vantage
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 class TestMetricFrameBackwardCompat:
@@ -120,6 +123,9 @@ class TestMetricFrameGroupBy:
         result = f.group_by(["a", "b"]).agg(count="n")
         assert len(result) == 2
 
+    def test_an_empty_frame_groups(self) -> None:
+        assert len(Frame(columns=["a"], rows=[]).group_by("a").agg(count="n")) == 0
+
     def test_group_by_with_polars_expr(self) -> None:
         f = Frame(
             columns=["cat", "val"],
@@ -190,6 +196,13 @@ class TestMetricFrameExport:
         df = f.to_polars()
         assert isinstance(df, pl.DataFrame)
         assert df.shape == (1, 1)
+
+    def test_an_empty_frame_round_trips_parquet(self, tmp_path: Path) -> None:
+        path = tmp_path / "empty.parquet"
+        Frame(columns=["a", "b"], rows=[]).write_parquet(path)
+        back = Frame.read_parquet(path)
+        assert back.columns == ["a", "b"]
+        assert len(back) == 0
 
     def test_to_dict(self) -> None:
         f = Frame(columns=["a"], rows=[{"a": i} for i in range(100)])
@@ -483,6 +496,10 @@ class TestDeclaredFrame:
 
 
 class TestMetaThroughOperations:
+    def test_filter_keeps_the_meta(self) -> None:
+        frame = _links()
+        assert frame.filter(F.edge_id == 10).meta == frame.meta
+
     def test_filter_then_select_keeps_meta_for_selected_columns(self) -> None:
         frame = _links().filter(F.edge_id == 10).select(["link_id", "link_name"])
         meta = _meta(frame)
