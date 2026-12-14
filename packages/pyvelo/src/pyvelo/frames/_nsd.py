@@ -35,13 +35,13 @@ if TYPE_CHECKING:
     from pyvelo.frames.meta import Source
 
 _ENTITY: Final = "nsd_tunnel"
-_GATEWAY_IDENTITY: Final[tuple[Col, ...]] = (
+NSD_GATEWAY_IDENTITY: Final[tuple[Col, ...]] = (
     ENTERPRISE_ID,
     NSD_LOGICAL_ID,
     NSD_PUBLIC_IP,
     GATEWAY_IP,
 )
-_EDGE_IDENTITY: Final[tuple[Col, ...]] = (
+NSD_EDGE_IDENTITY: Final[tuple[Col, ...]] = (
     *EDGE_IDENTITY,
     NSD_LOGICAL_ID,
     NSD_PUBLIC_IP,
@@ -153,11 +153,11 @@ def nsd_series_frame(  # noqa: PLR0913 (the parts of one frame)
     base: dict[str, object]
     if edge_id is None:
         base = {ENTERPRISE_ID.name: enterprise_id}
-        identity, grain = _GATEWAY_IDENTITY, _GATEWAY_GRAIN
+        identity, grain = NSD_GATEWAY_IDENTITY, _GATEWAY_GRAIN
         vantage = Vantage(entity="gateway", column=GATEWAY_IP.name)
     else:
         base = edge_cells(enterprise_id, edge_id, names)
-        identity, grain = _EDGE_IDENTITY, _EDGE_GRAIN
+        identity, grain = NSD_EDGE_IDENTITY, _EDGE_GRAIN
         vantage = Vantage(entity="edge", id=edge_id)
     base[NSD_LOGICAL_ID.name] = str(nsd_logical_id)
     entries = [(base | _tunnel_cells(i), value_or(i.series, [])) for i in items]

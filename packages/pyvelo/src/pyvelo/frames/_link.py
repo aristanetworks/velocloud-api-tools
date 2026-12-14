@@ -304,7 +304,7 @@ LINK_STATE: Final = attr(
     "The link's connection state as the VCO lists it now; "
     "the state measure is the latest sampled in the interval.",
 )
-_AGGREGATE_IDENTITY: Final[tuple[Col, ...]] = (
+AGGREGATE_IDENTITY: Final[tuple[Col, ...]] = (
     ENTERPRISE_ID,
     ENTERPRISE_NAME,
     EDGE_ID,
@@ -376,7 +376,7 @@ def aggregate_link_frame(
     ]
     return totals_frame(
         rows,
-        [*_AGGREGATE_IDENTITY, *measures],
+        [*AGGREGATE_IDENTITY, *measures],
         entity="link",
         enterprise_id=enterprise_id,
         source=source,

@@ -41,7 +41,7 @@ if TYPE_CHECKING:
 INTERFACE_TYPE: Final = attr(
     "interface_type", pl.Utf8, "The interface's type, such as ROUTED."
 )
-_IDENTITY: Final[tuple[Col, ...]] = (*EDGE_IDENTITY, INTERFACE_NAME)
+INTERFACE_IDENTITY: Final[tuple[Col, ...]] = (*EDGE_IDENTITY, INTERFACE_NAME)
 _COUNTER_SPECS: Final = {
     "bytes": CounterSpec("bytes", "bytes"),
     "packets": CounterSpec("packets", "packets"),
@@ -120,7 +120,7 @@ def interface_totals_frame(
     ]
     return edge_totals_frame(
         rows,
-        [*_IDENTITY, INTERFACE_TYPE, *measures],
+        [*INTERFACE_IDENTITY, INTERFACE_TYPE, *measures],
         entity="interface",
         ctx=ctx,
         names=names,
@@ -141,5 +141,5 @@ def interface_series_frame(
         for item in items
     ]
     return edge_series_frame(
-        entries, _IDENTITY, measures, entity="interface", ctx=ctx, names=names
+        entries, INTERFACE_IDENTITY, measures, entity="interface", ctx=ctx, names=names
     )

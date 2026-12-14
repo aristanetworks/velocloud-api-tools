@@ -51,7 +51,7 @@ if TYPE_CHECKING:
     from pyvelo.frames.frame import Frame
     from pyvelo.frames.meta import Stage, Unit
 
-_PEER_IDENTITY: Final[tuple[Col, ...]] = (
+PEER_IDENTITY: Final[tuple[Col, ...]] = (
     *EDGE_IDENTITY,
     PEER_LOGICAL_ID,
     PEER_NAME,
@@ -63,7 +63,7 @@ _DESTINATION: Final[_EndColumns] = (
     DST_LINK_NAME,
     DST_INTERFACE_NAME,
 )
-_PATH_IDENTITY: Final[tuple[Col, ...]] = (*_PEER_IDENTITY, *_SOURCE, *_DESTINATION)
+PATH_IDENTITY: Final[tuple[Col, ...]] = (*PEER_IDENTITY, *_SOURCE, *_DESTINATION)
 PATH_TYPE: Final = attr(
     "path_type", pl.Utf8, "The path's address family, such as IPv4."
 )
@@ -214,7 +214,7 @@ def path_totals_frame(
         )
     return edge_totals_frame(
         rows,
-        [*_PATH_IDENTITY, PATH_TYPE, IP_PREFERENCE, PATH_STATUS, *measures],
+        [*PATH_IDENTITY, PATH_TYPE, IP_PREFERENCE, PATH_STATUS, *measures],
         entity="path",
         ctx=ctx,
         names=names,
@@ -238,7 +238,7 @@ def path_series_frame(  # noqa: PLR0913 (the parts of one frame)
     ]
     return edge_series_frame(
         entries,
-        _PEER_IDENTITY if peer else _PATH_IDENTITY,
+        PEER_IDENTITY if peer else PATH_IDENTITY,
         path_measures(metrics, peer=peer),
         entity="peer" if peer else "path",
         ctx=ctx,

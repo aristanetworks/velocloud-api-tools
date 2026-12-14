@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Any, cast, final
 
 import polars as pl
 import pytest
-from frame_helpers import meta_of
+from frame_helpers import assert_same_schema, meta_of
 from pydantic import MISSING
 from pyvelo.client.enums.metrics import NniMetric
 from pyvelo.client.schemas.monitoring import (
@@ -157,7 +157,7 @@ async def test_totals_full_and_empty_share_columns_and_dtypes(
     empty = await _totals([], metrics)
 
     assert full.columns == [*IDENTITY, "vni_id", *measures]
-    assert full.to_polars().schema == empty.to_polars().schema
+    assert_same_schema(full, empty)
     assert len(empty) == 0
 
 
@@ -270,7 +270,7 @@ async def test_series_full_and_empty_share_columns_and_dtypes(
     empty = await _series_frame([], metrics)
 
     assert full.columns == [*IDENTITY, "ts", *measures]
-    assert full.to_polars().schema == empty.to_polars().schema
+    assert_same_schema(full, empty)
     assert full.to_polars().schema["ts"] == pl.Datetime("us", "UTC")
     assert len(empty) == 0
 

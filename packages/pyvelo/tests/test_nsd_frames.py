@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any, cast, final
 
 import polars as pl
 import pytest
-from frame_helpers import fake_ids, meta_of
+from frame_helpers import assert_same_schema, fake_ids, meta_of
 from pyvelo.client.enums.metrics import NsdTunnelStatsMetric
 from pyvelo.client.schemas.metrics import (
     GetNsdEdgeTunnelStats,
@@ -128,7 +128,7 @@ async def test_gateway_full_and_empty_share_columns_and_dtypes(
     empty = await _read([], metrics=metrics)
 
     assert full.columns == [*GATEWAY_COLUMNS, "ts", *measures]
-    assert full.to_polars().schema == empty.to_polars().schema
+    assert_same_schema(full, empty)
     assert len(empty) == 0
 
 
@@ -143,7 +143,7 @@ async def test_edge_full_and_empty_share_columns_and_dtypes(
     empty = await _read([], 1, metrics)
 
     assert full.columns == [*EDGE_COLUMNS, "ts", *measures]
-    assert full.to_polars().schema == empty.to_polars().schema
+    assert_same_schema(full, empty)
     assert len(empty) == 0
 
 

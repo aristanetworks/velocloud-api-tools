@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, cast, final
 
 import pytest
-from frame_helpers import fake_ids, meta_of
+from frame_helpers import assert_same_schema, fake_ids, meta_of
 from pyvelo.client.schemas.metrics import (
     EdgeNetworkInterfaceMetricsItem,
     EdgeNetworkInterfaceSeriesItem,
@@ -76,12 +76,11 @@ async def test_interface_totals_read_wire_fields() -> None:
     assert row["edge_logical_id"] == str(EDGE.logical_id)
 
 
-async def test_interface_totals_empty_and_fullassert_same_schema() -> None:
+async def test_interface_totals_empty_and_full_same_schema() -> None:
     full = await _reader([ITEM]).get_edge_interface_metrics(1, INTERVAL)
     empty = await _reader([]).get_edge_interface_metrics(1, INTERVAL)
 
-    assert full.columns == empty.columns
-    assert full.to_polars().schema == empty.to_polars().schema
+    assert_same_schema(full, empty)
     assert len(empty) == 0
 
 
@@ -144,14 +143,13 @@ async def test_interface_totals_leave_omitted_state_null() -> None:
     assert row["state"] is None
 
 
-async def test_interface_series_empty_and_fullassert_same_schema() -> None:
+async def test_interface_series_empty_and_full_same_schema() -> None:
     item = {"name": "GE1", "series": [_series("bytesRx", [5])]}
 
     full = await _reader([item]).get_edge_interface_series(1, INTERVAL)
     empty = await _reader([]).get_edge_interface_series(1, INTERVAL)
 
-    assert full.columns == empty.columns
-    assert full.to_polars().schema == empty.to_polars().schema
+    assert_same_schema(full, empty)
     assert len(empty) == 0
 
 

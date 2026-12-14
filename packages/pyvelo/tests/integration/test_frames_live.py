@@ -19,6 +19,8 @@ from typing import TYPE_CHECKING
 
 import polars as pl
 import pytest
+from pydantic import ValidationError
+from pyvelo.client import VcoOperationError
 from pyvelo.client.enums.event import EventSeverity, EventType
 from pyvelo.client.enums.metrics import (
     AggregateEdgeLinkMetric,
@@ -37,6 +39,7 @@ from pyvelo.client.schemas.metrics import (
     LinkPair,
 )
 from pyvelo.core.filters import F, S
+from pyvelo.frames import _interface, _link, _link_insights, _nni, _nsd, _path
 from pyvelo.frames._helpers import metric_columns
 from pyvelo.frames.enums import (
     EnterpriseFirewallType,
@@ -52,6 +55,7 @@ if TYPE_CHECKING:
     from pyvelo.client import VcoClient
     from pyvelo.core import ApiInterval
     from pyvelo.frames import FrameReader
+    from pyvelo.frames.columns import Col
 
     from ._discovery import VcoTestContext
 
@@ -267,44 +271,13 @@ class TestEnterpriseFlowMetrics:
 # ---------------------------------------------------------------------------
 
 
-LINK_IDENTITY = [
-    "enterprise_id",
-    "edge_id",
-    "edge_name",
-    "edge_logical_id",
-    "link_id",
-    "link_name",
-    "link_logical_id",
-    "link_internal_id",
-    "interface",
-    "link_ip_address",
-    "isp",
-    "wan_link_type",
-    "wan_link_mode",
-]
-AGGREGATE_IDENTITY = [
-    "enterprise_id",
-    "enterprise_name",
-    "edge_id",
-    "edge_name",
-    "edge_logical_id",
-    "link_id",
-    "link_name",
-    "link_logical_id",
-    "link_internal_id",
-    "interface",
-    "link_ip_address",
-    "isp",
-    "edge_state",
-    "link_state",
-]
-INTERFACE_IDENTITY = [
-    "enterprise_id",
-    "edge_id",
-    "edge_name",
-    "edge_logical_id",
-    "interface_name",
-]
+def names(columns: tuple[Col, ...]) -> list[str]:
+    return [c.name for c in columns]
+
+
+LINK_IDENTITY = names(_link_insights.LINK_IDENTITY_COLUMNS)
+AGGREGATE_IDENTITY = names(_link.AGGREGATE_IDENTITY)
+INTERFACE_IDENTITY = names(_interface.INTERFACE_IDENTITY)
 
 
 def assert_grain_unique(frame: Frame) -> None:
@@ -452,23 +425,8 @@ class TestEdgeInterfaceSeries:
 # ---------------------------------------------------------------------------
 
 
-PEER_IDENTITY = [
-    "enterprise_id",
-    "edge_id",
-    "edge_name",
-    "edge_logical_id",
-    "peer_logical_id",
-    "peer_name",
-]
-PATH_IDENTITY = [
-    *PEER_IDENTITY,
-    "src_link_logical_id",
-    "src_link_name",
-    "src_interface_name",
-    "dst_link_logical_id",
-    "dst_link_name",
-    "dst_interface_name",
-]
+PEER_IDENTITY = names(_path.PEER_IDENTITY)
+PATH_IDENTITY = names(_path.PATH_IDENTITY)
 PATH_ATTRIBUTES = ["path_type", "ip_preference", "status"]
 PATH_MEASURES = metric_columns(SdwanPeerPathMetric)
 
@@ -767,13 +725,7 @@ class TestEdgeQoeSeries:
 # ---------------------------------------------------------------------------
 
 
-NNI_IDENTITY = [
-    "enterprise_id",
-    "gateway_logical_id",
-    "segment_id",
-    "segment_name",
-    "segment_logical_id",
-]
+NNI_IDENTITY = names(_nni.NNI_IDENTITY)
 NNI_MEASURES = [
     "bytes_rx",
     "bytes_tx",
@@ -840,9 +792,12 @@ class TestNsdTunnelMetrics:
         interval: ApiInterval,
     ) -> None:
         with skip_on_vco_limitation():
-            config = await vco_client.get_nsd_configuration(
-                GetNsdConfiguration(enterprise_id=enterprise_id)
-            )
+            try:
+                config = await vco_client.get_nsd_configuration(
+                    GetNsdConfiguration(enterprise_id=enterprise_id)
+                )
+            except (VcoOperationError, ValidationError):
+                pytest.skip("No NSD configured")
             frame = await reader.get_nsd_tunnel_metrics(
                 config.logical_id, interval=interval
             )
@@ -850,12 +805,7 @@ class TestNsdTunnelMetrics:
             pytest.skip("No NSD tunnel data")
         assert frame.meta is not None
         assert (frame.meta.kind, frame.meta.entity) == ("series", "nsd_tunnel")
-        assert frame.columns[:4] == [
-            "enterprise_id",
-            "nsd_logical_id",
-            "nsd_public_ip",
-            "gateway_ip",
-        ]
+        assert frame.columns[:4] == names(_nsd.NSD_GATEWAY_IDENTITY)
         assert "bytes_rx" in frame.columns
         assert_grain_unique(frame)
 

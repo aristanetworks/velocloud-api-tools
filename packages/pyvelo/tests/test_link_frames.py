@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any, cast, final
 
 import polars as pl
 import pytest
-from frame_helpers import fake_ids, meta_of
+from frame_helpers import assert_same_schema, fake_ids, meta_of
 from pyvelo.client.enums.metrics import LinkMetric
 from pyvelo.client.schemas.metrics import EdgeLinkMetricsItem, EdgeLinkSeriesItem
 from pyvelo.core import ApiInterval
@@ -77,8 +77,7 @@ async def test_link_totals_columns_and_dtypes_match_on_empty_and_full_reads() ->
     )
     empty = await _reader([]).get_edge_link_metrics(1, INTERVAL, metrics=metrics)
 
-    assert full.columns == empty.columns
-    assert full.to_polars().schema == empty.to_polars().schema
+    assert_same_schema(full, empty)
     assert len(empty) == 0
 
 

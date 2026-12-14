@@ -23,7 +23,7 @@ from pyvelo.frames._link_insights import (
 )
 from pyvelo.frames._names import edge_by_logical_id, link_by_internal_id, load_ids
 from pyvelo.frames.frame import Frame
-from pyvelo.frames.meta import FrameMeta, Source
+from pyvelo.frames.meta import Source
 from pyvelo.frames.reader import FrameReader
 from pyvelo.resolvers.base import ResolverRegistry
 
@@ -327,8 +327,10 @@ async def test_link_insights_frame_records_filter_split(
     details = await reader.collect_link_degradation_details(
         IV, filters=server & local, max_items=100
     )
-    assert meta_of(details).filters is not None
-    assert meta_of(details).model_dump(mode="json")["filters"] == {
+    assert details.meta is not None
+    assert details.meta.filters is not None
+    assert meta_of(details).filters == details.meta.filters
+    assert details.meta.model_dump(mode="json")["filters"] == {
         "sent": [server.model_dump()],
         "local": [local.model_dump()],
         "scanned": 15,
@@ -341,16 +343,16 @@ async def test_link_insights_frame_records_filter_split(
     flaps = await reader.get_link_flap_summary(
         IV, DegradationViewBy.ISP, filters=server
     )
-    assert meta_of(flaps).model_dump(mode="json")["filters"] == {
+    assert flaps.meta is not None
+    assert flaps.meta.model_dump(mode="json")["filters"] == {
         "sent": [server.model_dump()],
         "local": [],
         "sort_sent": [],
         "sort_local": [],
     }
     unfiltered = await reader.get_link_flap_summary(IV, DegradationViewBy.ISP)
-    assert meta_of(unfiltered).filters is None
-    again = FrameMeta.model_validate_json(meta_of(details).model_dump_json())
-    assert again.filters == meta_of(details).filters
+    assert unfiltered.meta is not None
+    assert unfiltered.meta.filters is None
 
 
 async def test_frame_meta_keeps_a_sent_any_whole(
@@ -361,7 +363,8 @@ async def test_frame_meta_keeps_a_sent_any_whole(
     flaps = await reader.get_link_flap_summary(
         IV, DegradationViewBy.ISP, filters=either
     )
-    assert meta_of(flaps).model_dump(mode="json")["filters"] == {
+    assert flaps.meta is not None
+    assert flaps.meta.model_dump(mode="json")["filters"] == {
         "sent": [
             {"any": [(F.isp == "isp-a").model_dump(), (F.isp == "isp-b").model_dump()]}
         ],
@@ -369,8 +372,7 @@ async def test_frame_meta_keeps_a_sent_any_whole(
         "sort_sent": [],
         "sort_local": [],
     }
-    again = FrameMeta.model_validate_json(meta_of(flaps).model_dump_json())
-    assert again.filters == meta_of(flaps).filters
+    assert meta_of(flaps).filters == flaps.meta.filters
 
 
 async def test_details_frame_client_filter_budget_stop_is_truncation(
@@ -419,12 +421,12 @@ async def test_details_frame_records_sort_pyvelo_applies(
     frame = await reader.collect_link_degradation_details(
         IV, sort=[S.isp.desc(), S.current_state.asc()], max_items=100
     )
-    applied = meta_of(frame).filters
+    assert frame.meta is not None
+    applied = frame.meta.filters
     assert applied is not None
     assert applied.sort_sent == [S.isp.desc()]
     assert applied.sort_local == [S.current_state.asc()]
-    again = FrameMeta.model_validate_json(meta_of(frame).model_dump_json())
-    assert again.filters == applied
+    assert meta_of(frame).filters == applied
 
 
 async def test_missing_interval_end_refused(

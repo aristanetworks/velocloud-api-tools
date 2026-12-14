@@ -4,7 +4,7 @@ from uuid import UUID
 
 import pytest
 from firewall_ranks import VCO_RANK_NAMES
-from frame_helpers import meta_of
+from frame_helpers import assert_same_schema, meta_of
 from pyvelo.client import FilterError
 from pyvelo.core import ApiInterval
 from pyvelo.core.filters import F, S
@@ -406,8 +406,7 @@ async def test_ranks_only_firewall_frames_declare_columns_and_report_the_rank(
     full = await call(await _reader(mock_vco_client, sent, FULL_ROWS))
     empty = await call(await _reader(mock_vco_client, [], []))
 
-    assert full.columns == empty.columns
-    assert full.to_polars().schema == empty.to_polars().schema
+    assert_same_schema(full, empty)
     assert [row["name"] for row in full.rows] == ["a"]
     assert empty.rows == []
     meta = meta_of(full)
@@ -688,7 +687,7 @@ async def test_edge_summary_frame_flattens_each_action_count(
     ).get_enterprise_firewall_metrics(INTERVAL, EDGE_SUMMARY)
 
     assert full.columns == empty.columns == SUMMARY_COLUMNS
-    assert full.to_polars().schema == empty.to_polars().schema
+    assert_same_schema(full, empty)
     first, second = full.rows
     assert first["edge_id"] == 7
     assert first["edge_logical_id"] == str(EDGE_LOGICAL)
@@ -741,8 +740,7 @@ async def test_edge_count_frame_is_one_row_of_counts(
 
     assert full.rows == [{"total_edges_count": 13, "impacted_edges_count": 1}]
     assert empty.rows == []
-    assert full.columns == empty.columns
-    assert full.to_polars().schema == empty.to_polars().schema
+    assert_same_schema(full, empty)
     meta = meta_of(full)
     assert (meta.kind, meta.entity, meta.grain) == ("totals", "firewall_edge_count", [])
     assert (meta.interval_start, meta.interval_end) == (INTERVAL.start, INTERVAL.end)
@@ -827,8 +825,7 @@ async def test_idps_series_frame_declares_its_columns_full_or_empty(
         1, INTERVAL, 2
     )
 
-    assert full.columns == empty.columns
-    assert full.to_polars().schema == empty.to_polars().schema
+    assert_same_schema(full, empty)
     assert full.columns == [
         "ts",
         "name",

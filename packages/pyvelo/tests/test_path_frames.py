@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any, cast, final
 
 import polars as pl
 import pytest
-from frame_helpers import fake_ids, meta_of
+from frame_helpers import assert_same_schema, fake_ids, meta_of
 from pyvelo.client.enums.metrics import PathSeriesViewBy, SdwanPeerPathMetric
 from pyvelo.client.schemas.metrics import (
     LinkPair,
@@ -197,7 +197,7 @@ async def test_totals_full_and_empty_share_columns_and_dtypes(
         "status",
         *measures,
     ]
-    assert full.to_polars().schema == empty.to_polars().schema
+    assert_same_schema(full, empty)
     assert len(empty) == 0
 
 
@@ -327,7 +327,7 @@ async def test_path_series_full_and_empty_share_columns_and_dtypes(
     empty = await _series_frame([], metrics=metrics)
 
     assert full.columns == [*PATH_COLUMNS, "ts", *measures]
-    assert full.to_polars().schema == empty.to_polars().schema
+    assert_same_schema(full, empty)
     assert len(empty) == 0
 
 
@@ -395,7 +395,7 @@ async def test_peer_series_full_and_empty_share_columns_and_dtypes(
 
     measures = ALL_MEASURES if metrics is None else NARROW_COLUMNS
     assert full.columns == [*PEER_COLUMNS, "ts", *measures]
-    assert full.to_polars().schema == empty.to_polars().schema
+    assert_same_schema(full, empty)
 
 
 async def test_peer_series_is_one_row_per_sample_with_max_after_scores() -> None:

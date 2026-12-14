@@ -38,7 +38,7 @@ if TYPE_CHECKING:
     from pyvelo.frames.frame import Frame
     from pyvelo.frames.meta import Source
 
-_IDENTITY: Final[tuple[Col, ...]] = (
+NNI_IDENTITY: Final[tuple[Col, ...]] = (
     ENTERPRISE_ID,
     GATEWAY_LOGICAL_ID,
     SEGMENT_ID,
@@ -96,7 +96,7 @@ def nni_totals_frame(  # noqa: PLR0913 (the parts of one frame)
     ]
     return totals_frame(
         rows,
-        [*_IDENTITY, VNI_ID, *measures],
+        [*NNI_IDENTITY, VNI_ID, *measures],
         entity="nni",
         enterprise_id=enterprise_id,
         source=source,
@@ -124,7 +124,7 @@ def nni_series_frame(  # noqa: PLR0913 (the parts of one frame)
     ]
     return metric_series_frame(
         entries,
-        _IDENTITY,
+        NNI_IDENTITY,
         measures,
         entity="nni",
         enterprise_id=enterprise_id,
