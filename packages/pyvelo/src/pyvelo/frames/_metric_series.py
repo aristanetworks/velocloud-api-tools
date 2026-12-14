@@ -53,7 +53,9 @@ def metric_series_rows(
             if grid.count:
                 grids.append(grid)
             for ts, value in zip(grid.timestamps(), s.data, strict=True):
-                row = by_ts.setdefault(ts, {**cells, "ts": ts} | dict.fromkeys(convert))
+                row = by_ts.setdefault(
+                    ts, {**cells, TS.name: ts} | dict.fromkeys(convert)
+                )
                 row[name] = convert[name](value)
         rows.extend(by_ts[ts] for ts in sorted(by_ts))
     return rows, grids

@@ -41,16 +41,14 @@ NSD_GATEWAY_IDENTITY: Final[tuple[Col, ...]] = (
     NSD_PUBLIC_IP,
     GATEWAY_IP,
 )
-NSD_EDGE_IDENTITY: Final[tuple[Col, ...]] = (
+_EDGE_IDENTITY: Final[tuple[Col, ...]] = (
     *EDGE_IDENTITY,
     NSD_LOGICAL_ID,
     NSD_PUBLIC_IP,
     EDGE_IP,
 )
 _COUNTERS: Final = {
-    f"{total}{unit}": CounterSpec(unit, unit)
-    for unit in ("bytes", "packets")
-    for total in ("", "total_")
+    unit: CounterSpec(unit, unit, totalled=True) for unit in ("bytes", "packets")
 }
 _FLOW_COUNT: Final = Col(
     ColumnMeta(
@@ -157,7 +155,7 @@ def nsd_series_frame(  # noqa: PLR0913 (the parts of one frame)
         vantage = Vantage(entity="gateway", column=GATEWAY_IP.name)
     else:
         base = edge_cells(enterprise_id, edge_id, names)
-        identity, grain = NSD_EDGE_IDENTITY, _EDGE_GRAIN
+        identity, grain = _EDGE_IDENTITY, _EDGE_GRAIN
         vantage = Vantage(entity="edge", id=edge_id)
     base[NSD_LOGICAL_ID.name] = str(nsd_logical_id)
     entries = [(base | _tunnel_cells(i), value_or(i.series, [])) for i in items]

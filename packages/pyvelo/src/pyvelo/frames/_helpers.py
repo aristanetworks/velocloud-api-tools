@@ -37,16 +37,20 @@ class CounterSpec(NamedTuple):
     unit: Unit
     phrase: str
     metric: str | None = None
+    totalled: bool = False
 
 
 def counter_measure(
     name: str, counters: Mapping[str, CounterSpec], *, actor: str = "", place: str = ""
 ) -> Col:
-    """Summed column *name*: ``total_x``, or ``x_rx``/``x_tx``; else ``KeyError``."""
+    """Summed column *name*: ``total_x`` or ``x_rx``/``x_tx``; else ``KeyError``."""
     wire, direction = split_direction(name)
-    if wire.startswith("total_") != (direction is None):
+    total = wire.startswith("total_")
+    if total != (direction is None):
         raise KeyError(name)
-    counter = counters[wire]
+    counter = counters[wire.removeprefix("total_")]
+    if total and not counter.totalled:
+        raise KeyError(name)
     side = (
         "in both directions"
         if direction is None

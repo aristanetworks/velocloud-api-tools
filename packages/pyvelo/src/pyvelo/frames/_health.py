@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     from pyvelo.frames.meta import FrameEntity, Source, Unit
 
 
-class _Measure(NamedTuple):
+class _MeasureSpec(NamedTuple):
     unit: Unit
     phrase: str
     is_count: bool
@@ -39,25 +39,27 @@ class _Measure(NamedTuple):
     note: str = ""
 
 
-_MEASURES: Final[Mapping[str, _Measure]] = {
-    "tunnel_count": _Measure("count", "tunnels", is_count=True),
-    "tunnel_count_v6": _Measure("count", "IPv6 tunnels", is_count=True),
-    "memory_pct": _Measure("pct", "memory use", is_count=False),
-    "cpu_pct": _Measure("pct", "CPU use", is_count=False),
-    "cpu_core_temp": _Measure("celsius", "CPU core temperature", is_count=False),
-    "handoff_queue_drops": _Measure(
+_MEASURES: Final[Mapping[str, _MeasureSpec]] = {
+    "tunnel_count": _MeasureSpec("count", "tunnels", is_count=True),
+    "tunnel_count_v6": _MeasureSpec("count", "IPv6 tunnels", is_count=True),
+    "memory_pct": _MeasureSpec("pct", "memory use", is_count=False),
+    "cpu_pct": _MeasureSpec("pct", "CPU use", is_count=False),
+    "cpu_core_temp": _MeasureSpec("celsius", "CPU core temperature", is_count=False),
+    "handoff_queue_drops": _MeasureSpec(
         "count",
         "handoff queue drops",
         is_count=True,
         note=", as the device reported them",
     ),
-    "route_count": _Measure("count", "routes", is_count=True),
-    "route_count_v6": _Measure("count", "IPv6 routes", is_count=True),
-    "nat_count": _Measure("count", "NAT entries", is_count=True),
-    "flow_count": _Measure("count", "open flows", is_count=True, metric="open_flows"),
-    "flow_util_pct": _Measure("pct", "flow table use", is_count=False),
-    "tunnel_util_pct": _Measure("pct", "tunnel capacity use", is_count=False),
-    "connected_edges": _Measure("count", "connected edges", is_count=True),
+    "route_count": _MeasureSpec("count", "routes", is_count=True),
+    "route_count_v6": _MeasureSpec("count", "IPv6 routes", is_count=True),
+    "nat_count": _MeasureSpec("count", "NAT entries", is_count=True),
+    "flow_count": _MeasureSpec(
+        "count", "open flows", is_count=True, metric="open_flows"
+    ),
+    "flow_util_pct": _MeasureSpec("pct", "flow table use", is_count=False),
+    "tunnel_util_pct": _MeasureSpec("pct", "tunnel capacity use", is_count=False),
+    "connected_edges": _MeasureSpec("count", "connected edges", is_count=True),
 }
 _NOT_ROLLED_UP: Final = frozenset({"handoff_queue_drops"})
 type _Summary = Literal["min", "max", "mean"]
@@ -95,7 +97,7 @@ _UNIT_SUFFIX: Final[Mapping[Unit, str]] = {
 }
 
 
-def _describe(spec: _Measure, lead: str, tail: str) -> str:
+def _describe(spec: _MeasureSpec, lead: str, tail: str) -> str:
     subject = f"number of {spec.phrase}" if spec.is_count else spec.phrase
     unit = "" if spec.is_count else _UNIT_SUFFIX.get(spec.unit, "")
     text = f"{lead} {subject} {tail}{unit}{spec.note}.".strip()

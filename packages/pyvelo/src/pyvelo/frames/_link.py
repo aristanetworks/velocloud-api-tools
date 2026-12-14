@@ -74,12 +74,13 @@ _COUNTERS: Final = {
     f"{traffic}{encryption}{unit}": CounterSpec(
         unit,
         " ".join(w for w in (_ENCRYPTION[encryption], _TRAFFIC[traffic], unit) if w),
+        totalled=not (traffic or encryption),
     )
     for traffic in _TRAFFIC
     for encryption in _ENCRYPTION
     if not (traffic and encryption == "unencrypted_")
     for unit in ("bytes", "packets")
-} | {f"total_{unit}": CounterSpec(unit, unit) for unit in ("bytes", "packets")}
+}
 
 
 class _MeasureSpec(NamedTuple):

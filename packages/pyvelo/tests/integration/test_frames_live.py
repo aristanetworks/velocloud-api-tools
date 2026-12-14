@@ -19,7 +19,6 @@ from typing import TYPE_CHECKING
 
 import polars as pl
 import pytest
-from pydantic import ValidationError
 from pyvelo.client import VcoOperationError
 from pyvelo.client.enums.event import EventSeverity, EventType
 from pyvelo.client.enums.metrics import (
@@ -796,7 +795,7 @@ class TestNsdTunnelMetrics:
                 config = await vco_client.get_nsd_configuration(
                     GetNsdConfiguration(enterprise_id=enterprise_id)
                 )
-            except (VcoOperationError, ValidationError):
+            except VcoOperationError:
                 pytest.skip("No NSD configured")
             frame = await reader.get_nsd_tunnel_metrics(
                 config.logical_id, interval=interval

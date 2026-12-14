@@ -634,7 +634,8 @@ async def edge_idps_series_frame(  # noqa: PLR0913 (one argument per VCO request
                 samples.setdefault(ts, {})[metric] = number_cell(value)
         name = plain(item.name)
         rows.extend(
-            {"ts": ts, "name": name, **cells} for ts, cells in sorted(samples.items())
+            {TS.name: ts, NAME.name: name, **cells}
+            for ts, cells in sorted(samples.items())
         )
     return declared_frame(
         rows,

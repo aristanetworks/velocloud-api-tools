@@ -90,10 +90,12 @@ _SCORE_COLUMNS: Final[Mapping[str, tuple[Stage, str]]] = {
     )
 }
 _COUNTERS: Final = {
-    f"{kind}{unit}": CounterSpec(unit, f"{kind.replace('_', ' ')}{unit}")
+    f"{kind}{unit}": CounterSpec(
+        unit, f"{kind.replace('_', ' ')}{unit}", totalled=not kind
+    )
     for unit in ("bytes", "packets")
     for kind in ("", "encrypted_", "unencrypted_")
-} | {f"total_{unit}": CounterSpec(unit, unit) for unit in ("bytes", "packets")}
+}
 _MEANS: Final[dict[str, tuple[str, Unit, str]]] = {
     "bps": ("bps", "bps", "Mean rate"),
     "latency": ("latency_ms", "ms", "Mean latency"),
@@ -150,7 +152,7 @@ def path_measure(name: str, *, peer: bool = False) -> Col:
 def path_measures(
     metrics: Sequence[SdwanPeerPathMetric], *, peer: bool = False
 ) -> list[Col]:
-    """The measures for *metrics*; with none, every path metric."""
+    """The measures for *metrics*."""
     return [path_measure(n, peer=peer) for n in metric_columns(metrics)]
 
 
