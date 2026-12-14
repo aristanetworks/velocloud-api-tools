@@ -35,7 +35,6 @@ if TYPE_CHECKING:
         GatewayStatusSeriesItem,
     )
     from pyvelo.core import ApiInterval
-    from pyvelo.frames._names import Names
     from pyvelo.frames.frame import Frame
     from pyvelo.frames.meta import Source, Unit
 
@@ -45,27 +44,27 @@ class _Measure(NamedTuple):
     phrase: str
     is_count: bool
     metric: str | None = None
+    note: str = ""
 
 
 _MEASURES: Final[Mapping[str, _Measure]] = {
     "tunnel_count": _Measure("count", "tunnels", is_count=True),
     "tunnel_count_v6": _Measure("count", "IPv6 tunnels", is_count=True),
-    "memory_pct": _Measure("pct", "memory use, in percent", is_count=False),
-    "cpu_pct": _Measure("pct", "CPU use, in percent", is_count=False),
-    "cpu_core_temp": _Measure(
-        "celsius", "CPU core temperature, in degrees Celsius", is_count=False
-    ),
+    "memory_pct": _Measure("pct", "memory use", is_count=False),
+    "cpu_pct": _Measure("pct", "CPU use", is_count=False),
+    "cpu_core_temp": _Measure("celsius", "CPU core temperature", is_count=False),
     "handoff_queue_drops": _Measure(
-        "count", "handoff queue drops, as the device reported them", is_count=True
+        "count",
+        "handoff queue drops",
+        is_count=True,
+        note=", as the device reported them",
     ),
     "route_count": _Measure("count", "routes", is_count=True),
     "route_count_v6": _Measure("count", "IPv6 routes", is_count=True),
     "nat_count": _Measure("count", "NAT entries", is_count=True),
     "flow_count": _Measure("count", "open flows", is_count=True, metric="open_flows"),
-    "flow_util_pct": _Measure("pct", "flow table use, in percent", is_count=False),
-    "tunnel_util_pct": _Measure(
-        "pct", "tunnel capacity use, in percent", is_count=False
-    ),
+    "flow_util_pct": _Measure("pct", "flow table use", is_count=False),
+    "tunnel_util_pct": _Measure("pct", "tunnel capacity use", is_count=False),
     "connected_edges": _Measure("count", "connected edges", is_count=True),
 }
 _NOT_ROLLED_UP: Final = frozenset({"handoff_queue_drops"})
@@ -98,6 +97,19 @@ EDGE_IDENTITY: Final[tuple[Col, ...]] = (
 GATEWAY_IDENTITY: Final[tuple[Col, ...]] = (GATEWAY_ID,)
 
 
+_UNIT_SUFFIX: Final[Mapping[str, str]] = {
+    "pct": ", in percent",
+    "celsius": ", in degrees Celsius",
+}
+
+
+def _describe(spec: _Measure, lead: str, tail: str) -> str:
+    subject = f"number of {spec.phrase}" if spec.is_count else spec.phrase
+    unit = "" if spec.is_count else _UNIT_SUFFIX.get(spec.unit, "")
+    text = f"{lead} {subject} {tail}{unit}{spec.note}.".strip()
+    return text[0].upper() + text[1:]
+
+
 def _summary_col(name: str, stat: _Summary) -> Col:
     spec = _MEASURES[name]
     mean = stat == "mean"
@@ -109,7 +121,7 @@ def _summary_col(name: str, stat: _Summary) -> Col:
         agg="none" if mean and name in _NOT_ROLLED_UP else stat,
         weight_by=SAMPLES.name if mean else None,
         metric=spec.metric or name,
-        description=f"{_SUMMARIES[stat][1]} {spec.phrase} over the interval's samples.",
+        description=_describe(spec, _SUMMARIES[stat][1], "in the interval's samples"),
     )
     dtype = pl.Int64 if spec.is_count and not mean else pl.Float64
     return Col(with_stat_display(meta), dtype)
@@ -117,7 +129,6 @@ def _summary_col(name: str, stat: _Summary) -> Col:
 
 def _series_col(name: str) -> Col:
     spec = _MEASURES[name]
-    phrase = spec.phrase[0].upper() + spec.phrase[1:]
     meta = ColumnMeta(
         name=name,
         role="measure",
@@ -125,7 +136,7 @@ def _series_col(name: str) -> Col:
         stat="last" if spec.is_count else None,
         agg="none" if name in _NOT_ROLLED_UP else "mean",
         metric=spec.metric or name,
-        description=f"{phrase} when the sample was stored.",
+        description=_describe(spec, "", "when the sample was stored"),
     )
     return Col(meta, pl.Int64 if spec.is_count else pl.Float64)
 
@@ -159,19 +170,6 @@ class HealthContext:
     interval: ApiInterval
     source: Source
     warnings: Sequence[str] = ()
-
-
-def edge_cells(
-    enterprise_id: int | None, edge_id: int, names: Names
-) -> dict[str, object]:
-    """The edge identity cells of a health row."""
-    edge = names.edge_by_id(edge_id)
-    return {
-        "enterprise_id": enterprise_id,
-        "edge_id": edge_id,
-        "edge_name": None if edge is None else edge.name,
-        "edge_logical_id": None if edge is None else str(edge.logical_id),
-    }
 
 
 def health_totals_frame(
@@ -230,7 +228,7 @@ def health_series_frame(
     ordered = sorted(points, key=lambda p: p.start_time)
     rows = [
         {**ctx.cells, TS.name: p.start_time}
-        | {n: f(getattr(p, n, None)) for n, f in convert.items()}
+        | {n: f(getattr(p, n)) for n, f in convert.items()}
         for p in ordered
     ]
     span = _span(ordered, ctx.interval)

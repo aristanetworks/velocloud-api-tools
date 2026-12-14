@@ -225,6 +225,19 @@ class EdgeReadContext:
     source: Source
 
 
+def edge_cells(
+    enterprise_id: int | None, edge_id: int, names: Names
+) -> dict[str, object]:
+    """An edge's identity cells, with its name and logical ID from *names*."""
+    edge = names.edge_by_id(edge_id)
+    return {
+        "enterprise_id": enterprise_id,
+        "edge_id": edge_id,
+        "edge_name": None if edge is None else edge.name,
+        "edge_logical_id": None if edge is None else str(edge.logical_id),
+    }
+
+
 def _identity(
     item: EdgeLinkMetricsItem | EdgeLinkSeriesItem, ctx: EdgeReadContext, names: Names
 ) -> dict[str, object]:

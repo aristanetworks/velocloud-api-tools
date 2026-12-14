@@ -112,6 +112,7 @@ from pyvelo.client.schemas.flow_filter_spec import (
 from pyvelo.client.schemas.monitoring import (
     GetEnterpriseEdgeLinkStatus,
     GetEnterpriseEdgeLinkStatusResultItem,
+    MetricSummary,
 )
 from pyvelo.core import Alias, ApiInterval, VcoModel, VcoTimestamp
 from pyvelo.core.base import PaginatedVcoModel
@@ -481,25 +482,19 @@ class GetEdgeStatusMetrics(VcoModel):
     role: HaRole | MISSING = MISSING
 
 
-class StatusSummary(VcoModel):
-    min_: Annotated[float | None | MISSING, Alias("min")] = MISSING
-    max_: Annotated[float | None | MISSING, Alias("max")] = MISSING
-    average: float | None | MISSING = MISSING
-
-
 class EdgeStatusMetricsResult(VcoModel):
-    tunnel_count: StatusSummary | MISSING = MISSING
-    cpu_pct: StatusSummary | MISSING = MISSING
-    memory_pct: StatusSummary | MISSING = MISSING
-    flow_count: StatusSummary | MISSING = MISSING
-    handoff_queue_drops: StatusSummary | MISSING = MISSING
-    tunnel_count_v6: StatusSummary | MISSING = MISSING
-    cpu_core_temp: StatusSummary | MISSING = MISSING
-    route_count: StatusSummary | MISSING = MISSING
-    route_count_v6: StatusSummary | MISSING = MISSING
-    nat_count: StatusSummary | MISSING = MISSING
-    flow_util_pct: StatusSummary | MISSING = MISSING
-    tunnel_util_pct: StatusSummary | MISSING = MISSING
+    tunnel_count: MetricSummary | MISSING = MISSING
+    cpu_pct: MetricSummary | MISSING = MISSING
+    memory_pct: MetricSummary | MISSING = MISSING
+    flow_count: MetricSummary | MISSING = MISSING
+    handoff_queue_drops: MetricSummary | MISSING = MISSING
+    tunnel_count_v6: MetricSummary | MISSING = MISSING
+    cpu_core_temp: MetricSummary | MISSING = MISSING
+    route_count: MetricSummary | MISSING = MISSING
+    route_count_v6: MetricSummary | MISSING = MISSING
+    nat_count: MetricSummary | MISSING = MISSING
+    flow_util_pct: MetricSummary | MISSING = MISSING
+    tunnel_util_pct: MetricSummary | MISSING = MISSING
     total: int | MISSING = MISSING
 
 
@@ -1523,13 +1518,13 @@ class GetGatewayStatusMetrics(VcoModel):
 
 
 class GatewayStatusMetricsResult(VcoModel):
-    tunnel_count: StatusSummary | MISSING = MISSING
-    tunnel_count_v6: StatusSummary | MISSING = MISSING
-    cpu_pct: StatusSummary | MISSING = MISSING
-    memory_pct: StatusSummary | MISSING = MISSING
-    flow_count: StatusSummary | MISSING = MISSING
-    handoff_queue_drops: StatusSummary | MISSING = MISSING
-    connected_edges: StatusSummary | MISSING = MISSING
+    tunnel_count: MetricSummary | MISSING = MISSING
+    tunnel_count_v6: MetricSummary | MISSING = MISSING
+    cpu_pct: MetricSummary | MISSING = MISSING
+    memory_pct: MetricSummary | MISSING = MISSING
+    flow_count: MetricSummary | MISSING = MISSING
+    handoff_queue_drops: MetricSummary | MISSING = MISSING
+    connected_edges: MetricSummary | MISSING = MISSING
     total: int | MISSING = MISSING
 
 

@@ -97,7 +97,6 @@ from pyvelo.frames._health import (
     EDGE_IDENTITY,
     GATEWAY_IDENTITY,
     HealthContext,
-    edge_cells,
     health_series_frame,
     health_totals_frame,
 )
@@ -117,6 +116,7 @@ from pyvelo.frames._inventory import (
 from pyvelo.frames._link import (
     EdgeReadContext,
     aggregate_link_frame,
+    edge_cells,
     edge_link_series_frame,
     edge_link_totals_frame,
 )
@@ -920,9 +920,15 @@ class FrameReader:
     # -----------------------------------------------------------------------
 
     async def _edge_health_context(
-        self, method: str, edge_id: int, interval: ApiInterval, **params: object
+        self,
+        method: str,
+        edge_id: int,
+        interval: ApiInterval,
+        *,
+        ids: bool = True,
+        **params: object,
     ) -> HealthContext:
-        names = await self._names(ids=True)
+        names = await self._names(ids=ids)
         return HealthContext(
             entity="edge",
             identity=EDGE_IDENTITY,
@@ -974,7 +980,11 @@ class FrameReader:
         )
         result = await self._client.get_edge_status_series(request)
         ctx = await self._edge_health_context(
-            "get_edge_health_series", edge_id, interval, metrics=metrics
+            "get_edge_health_series",
+            edge_id,
+            interval,
+            ids=bool(value_or(result.series, [])),
+            metrics=metrics,
         )
         return health_series_frame(value_or(result.series, []), requested, ctx)
 
@@ -1008,16 +1018,17 @@ class FrameReader:
         metrics: list[GatewayStatusMetric] | None = None,
     ) -> Frame:
         """A gateway's min, max and mean per health metric over *interval*, one row."""
+        requested = metrics or list(GatewayStatusMetric)
         request = GetGatewayStatusMetrics(
             gateway_id=gateway_id,
             interval=interval,
-            metrics=metrics or MISSING,
+            metrics=requested,
         )
         result = await self._client.get_gateway_status_metrics(request)
         ctx = self._gateway_health_context(
             "get_gateway_health_metrics", gateway_id, interval, metrics=metrics
         )
-        return health_totals_frame(result, metrics or list(GatewayStatusMetric), ctx)
+        return health_totals_frame(result, requested, ctx)
 
     async def get_gateway_health_series(
         self,
@@ -1027,18 +1038,17 @@ class FrameReader:
         metrics: list[GatewayStatusMetric] | None = None,
     ) -> Frame:
         """A gateway's health samples over *interval*, one row per stored sample."""
+        requested = metrics or list(GatewayStatusMetric)
         request = GetGatewayStatusSeries(
             gateway_id=gateway_id,
             interval=interval,
-            metrics=metrics or MISSING,
+            metrics=requested,
         )
         result = await self._client.get_gateway_status_series(request)
         ctx = self._gateway_health_context(
             "get_gateway_health_series", gateway_id, interval, metrics=metrics
         )
-        return health_series_frame(
-            value_or(result.series, []), metrics or list(GatewayStatusMetric), ctx
-        )
+        return health_series_frame(value_or(result.series, []), requested, ctx)
 
     # -----------------------------------------------------------------------
     # Group 12: QoE

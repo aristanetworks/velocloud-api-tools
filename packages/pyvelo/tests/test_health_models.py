@@ -47,13 +47,13 @@ def test_gateway_totals_read_summaries() -> None:
     result = GatewayStatusMetricsResult.model_validate(
         {
             "total": 5,
-            "connectedEdges": {"min": 10, "max": 12.5, "average": 11},
+            "connectedEdges": {"min": 10, "max": 12, "average": 11},
             "tunnelCountV6": {"min": 0, "max": 0, "average": 0},
         }
     )
 
     assert result.connected_edges is not MISSING
-    assert result.connected_edges.max_ == 12.5
+    assert result.connected_edges.max_ == 12
     assert result.tunnel_count_v6 is not MISSING
     assert result.tunnel_count_v6.average == 0
 
@@ -90,7 +90,7 @@ def test_gateway_series_item_declares_its_metrics() -> None:
                     "endTime": "2026-12-13T16:19:37.000Z",
                     "connectedEdges": 7,
                     "tunnelCountV6": None,
-                    "flowCount": 3.5,
+                    "flowCount": 3,
                 }
             ]
         }
@@ -102,7 +102,7 @@ def test_gateway_series_item_declares_its_metrics() -> None:
     assert item.end_time == END
     assert item.connected_edges == 7
     assert item.tunnel_count_v6 is None
-    assert item.flow_count == 3.5
+    assert item.flow_count == 3
     assert item.cpu_pct is MISSING
 
 

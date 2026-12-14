@@ -276,10 +276,12 @@ async def test_edge_series_narrowed_metrics() -> None:
 
 
 async def test_gateway_totals() -> None:
-    full = await _reader(GATEWAY_TOTALS)[0].get_gateway_health_metrics(5, INTERVAL)
+    reader, stub = _reader(GATEWAY_TOTALS)
+    full = await reader.get_gateway_health_metrics(5, INTERVAL)
     empty = await _reader({"total": 0})[0].get_gateway_health_metrics(5, INTERVAL)
 
     _same_schema(full, empty)
+    assert stub.requests[-1].metrics == list(GatewayStatusMetric)
     metrics = _snake(GatewayStatusMetric)
     assert full.columns == ["gateway_id", "samples", *_summaries(metrics)]
     row = next(iter(full))
@@ -318,10 +320,12 @@ async def test_gateway_series() -> None:
             "cpuPct": 12.5,
         },
     ]
-    full = await _reader({"series": points})[0].get_gateway_health_series(5, INTERVAL)
+    reader, stub = _reader({"series": points})
+    full = await reader.get_gateway_health_series(5, INTERVAL)
     empty = await _reader({"series": []})[0].get_gateway_health_series(5, INTERVAL)
 
     _same_schema(full, empty)
+    assert stub.requests[-1].metrics == list(GatewayStatusMetric)
     assert full.columns == ["gateway_id", "ts", *_snake(GatewayStatusMetric)]
     rows = list(full)
     assert [r["connected_edges"] for r in rows] == [11, None]
