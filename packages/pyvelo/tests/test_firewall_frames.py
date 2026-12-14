@@ -134,7 +134,7 @@ async def test_idps_with_sends_its_values_and_declares_their_columns(
                 INTERVAL, IDPS, sort="threatsCount"
             ),
             (
-                r"^sort for type idps is a rank, not the VCO metric name "
+                r"^sort is a rank, not the VCO metric name "
                 r"'threatsCount': give \[S\.<rank>\.desc\(\)\]; ranks: "
                 r"threats_count$"
             ),
@@ -147,7 +147,7 @@ async def test_idps_with_sends_its_values_and_declares_their_columns(
                 "urlCategory",
                 sort="threatsCount",
             ),
-            r"^sort for type urlCategory is a rank, not the VCO metric name",
+            r"^sort is a rank, not the VCO metric name",
         ),
     ],
     ids=["idps-text", "edge-url-category-text"],
@@ -174,7 +174,7 @@ async def test_firewall_read_refuses_a_sort_given_as_one_key(
         _ = await reader.get_enterprise_firewall_metrics(
             INTERVAL,
             URL_CATEGORY,
-            sort=S.threats_count.desc(),  # pyright: ignore[reportArgumentType]
+            sort=S.threats_count.desc(),  # pyright: ignore[reportArgumentType]  # one key, not a list
         )
 
     assert sent == []
@@ -438,7 +438,7 @@ async def test_ranks_only_firewall_frames_refuse_a_text_sort_and_filters(
     with pytest.raises(
         ValueError,
         match=(
-            rf"^sort for type {type_.value} is a rank, not the VCO metric name "
+            r"^sort is a rank, not the VCO metric name "
             rf"'threatsCount': give \[S\.<rank>\.desc\(\)\]; ranks: {ranks}$"
         ),
     ):
@@ -539,7 +539,7 @@ async def test_edge_summary_ranks_by_its_total_and_edge_count_takes_no_sort(
         _ = await reader.get_enterprise_firewall_metrics(
             INTERVAL,
             EDGE_SUMMARY,
-            sort="totalActions",  # pyright: ignore[reportArgumentType]
+            sort="totalActions",  # pyright: ignore[reportArgumentType]  # text, not keys
         )
     with pytest.raises(
         ValueError,

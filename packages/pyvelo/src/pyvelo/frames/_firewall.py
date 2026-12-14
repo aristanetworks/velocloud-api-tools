@@ -62,7 +62,7 @@ from pyvelo.frames.id_columns import EDGE_ID, EDGE_LOGICAL_ID
 from pyvelo.frames.meta import ColumnMeta, Display
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping, Sequence
+    from collections.abc import Mapping, Sequence
     from datetime import datetime
 
     from pyvelo.client.filters.report import Reported
@@ -120,20 +120,6 @@ def refuse_unsent(
         else:
             reason = f"the VCO method for it takes no {argument}; leave it out"
         raise ValueError(f"{argument} is not sent for type {type_.value}: {reason}")
-
-
-def ranked_sort(
-    type_: EnterpriseFirewallType | FirewallType,
-    sort: Sort | str | None,
-    ranks: Iterable[str],
-) -> Sort | None:
-    """*sort* as one of *ranks*; the VCO metric name is refused."""
-    if not isinstance(sort, str):
-        return sort
-    raise ValueError(
-        f"sort for type {type_.value} is a rank, not the VCO metric name "
-        f"{sort!r}: give [S.<rank>.desc()]; ranks: {', '.join(ranks)}"
-    )
 
 
 def _count(name: str, description: str) -> Col:

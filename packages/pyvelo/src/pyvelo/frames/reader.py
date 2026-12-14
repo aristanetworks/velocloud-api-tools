@@ -75,7 +75,6 @@ from pyvelo.frames._firewall import (
     edge_idps_series_frame,
     edge_ranked,
     enterprise_ranked,
-    ranked_sort,
     refuse_unsent,
 )
 from pyvelo.frames._flow import (
@@ -796,8 +795,7 @@ class FrameReader:
             enterprise_id=self._enterprise_id,
             limit=limit,
         )
-        rank = ranked_sort(type_, sort, ranked.request.filterable.ranks)
-        return await self._ranked_firewall(ranked, interval, source, filters, rank)
+        return await self._ranked_firewall(ranked, interval, source, filters, sort)
 
     async def _ranked_firewall(
         self,
@@ -909,8 +907,7 @@ class FrameReader:
             with_=with_,
             edge_logical_ids=edge_logical_ids,
         )
-        rank = ranked_sort(type_, sort, ranked.request.filterable.ranks)
-        return await self._ranked_firewall(ranked, interval, source, filters, rank)
+        return await self._ranked_firewall(ranked, interval, source, filters, sort)
 
     # -----------------------------------------------------------------------
     # Group 10: Edge Health (3 → 2)
