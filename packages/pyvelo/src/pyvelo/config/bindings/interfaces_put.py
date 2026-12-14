@@ -76,11 +76,10 @@ def _placed(
     kind: PortKind = (
         "switched" if switched else "routed_lan" if mode.role == "lan" else "routed_wan"
     )
-    template = port_template(kind, family)
     if (row := _find(rows, port)) is not None:
         role = ROLES.get(row.get("wanOverlay"))
         if isinstance(mode, Routed) and role not in {None, mode.role}:
-            if template is None:
+            if (template := port_template(kind, family)) is None:
                 raise PutError(
                     f"models.{family} {port}: changing a routed port between"
                     " LAN and WAN is not supported yet"
@@ -90,7 +89,7 @@ def _placed(
         return row
     if _find(others, port) is None:
         raise PutError(f"models.{family} has no row for port {port}")
-    if template is None:
+    if (template := port_template(kind, family)) is None:
         raise PutError(
             f"models.{family} {port}: changing a port between switched and"
             " routed is not supported yet"

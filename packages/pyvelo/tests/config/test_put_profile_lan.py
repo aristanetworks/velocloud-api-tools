@@ -1,3 +1,4 @@
+import copy
 from datetime import timedelta
 from ipaddress import IPv4Interface
 from typing import Any, Final
@@ -223,14 +224,16 @@ def test_enabling_a_disabled_port_as_the_other_kind_needs_a_template() -> None:
 
 def test_a_routed_role_change_without_a_template_is_refused() -> None:
     wire = spoke("10-vlans")
-    before = ports(wire, "routedInterfaces", "edge510")["GE3"]
+    before = copy.deepcopy(wire)
     lan = Routed(mode="routed", role="lan", addressing="dhcp", segment=GLOBAL_SEGMENT)
     value = with_edge510_port(wire, "GE3", lan)
     message = "models.edge510 GE3: changing a routed port between LAN and WAN"
     with pytest.raises(PutError, match=f"^{message} is not supported yet$"):
         INTERFACES_PUT.put(wire, value, desired_at("10-vlans"))
-    assert ports(wire, "routedInterfaces", "edge510")["GE3"] == before
-    assert before["wanOverlay"] == "AUTO_DISCOVERED"
+    assert wire == before
+    assert ports(wire, "routedInterfaces", "edge510")["GE3"]["wanOverlay"] == (
+        "AUTO_DISCOVERED"
+    )
 
 
 def test_port_made_switched_leaves_no_routed_row() -> None:
