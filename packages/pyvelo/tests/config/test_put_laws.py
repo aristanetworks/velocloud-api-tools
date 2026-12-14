@@ -7,10 +7,9 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from lab_pair_rows import SPOKE_2, Pair
 from lab_pairs import NORMALISATIONS, PAIRS, after_of, before_of
-from lab_stages import CHECK_STAGES, FIXTURES, STAGES, WRITE_CHECKS
+from lab_stages import CHECK_STAGES, FIXTURES, STAGES, WRITE_CHECKS, Stage
 from put_context import (
     REGISTRIES,
-    Stage,
     Wire,
     desired_at,
     held_skips,

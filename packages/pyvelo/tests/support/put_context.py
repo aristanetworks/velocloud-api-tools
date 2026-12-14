@@ -2,7 +2,7 @@ import functools
 from pathlib import Path
 from typing import Any, Final
 
-from lab_stages import FIXTURES, snapshot
+from lab_stages import FIXTURES, Stage, snapshot
 from pyvelo.config import bindings
 from pyvelo.config.bindings.base import Names, SegmentBinding, Unrepresentable
 from pyvelo.config.bindings.desired import Desired
@@ -11,7 +11,6 @@ from pyvelo.config.snapshot import EdgeWire, ProfileWire
 from pyvelo.core.json import Json
 
 type Wire = ProfileWire | EdgeWire | dict[str, Json]
-type Stage = tuple[Path, str]
 
 VERSION: Final = "1797198871164"
 REGISTRIES: Final = {
