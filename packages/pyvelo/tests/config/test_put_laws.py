@@ -152,7 +152,7 @@ def test_no_op(kind: str, put: AnyPut, stage: Stage, key: ResourceKey) -> None:
         pytest.skip("secret field")
     wire = law_case(kind, put, stage, key)
     written = put.put(wire, read(put, wire, stage), desired_at(stage[1], stage[0]))
-    assert differences(source_module(put, written), source_module(put, wire)) == []
+    assert source_module(put, written) == source_module(put, wire)
 
 
 @pytest.mark.parametrize(("kind", "put", "stage", "key"), CASES)
