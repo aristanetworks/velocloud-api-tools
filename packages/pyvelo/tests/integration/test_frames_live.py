@@ -551,6 +551,16 @@ class TestEnterpriseFirewallMetrics:
 # ---------------------------------------------------------------------------
 
 
+def _assert_health(frame: Frame, kind: str, measures: list[str]) -> None:
+    assert_frame_valid(frame, check_other=False)
+    assert frame.meta is not None
+    assert frame.meta.kind == kind
+    assert set(measures) <= set(frame.columns)
+    if kind == "totals":
+        assert len(frame) == 1
+        assert "samples" in frame.columns
+
+
 class TestEdgeHealth:
     async def test_metrics_defaults(
         self, reader: FrameReader, ctx: VcoTestContext, interval: ApiInterval
@@ -558,7 +568,7 @@ class TestEdgeHealth:
         frame = await reader.get_edge_health_metrics(
             edge_id=ctx.first_edge.id, interval=interval
         )
-        assert_frame_valid(frame, check_other=False)
+        _assert_health(frame, "totals", ["edge_name", "cpu_pct_mean", "nat_count_max"])
 
     async def test_metrics_subset(
         self, reader: FrameReader, ctx: VcoTestContext, interval: ApiInterval
@@ -568,7 +578,8 @@ class TestEdgeHealth:
             interval=interval,
             metrics=[StatusMetric.CPU_PCT, StatusMetric.MEMORY_PCT],
         )
-        assert_frame_valid(frame, check_other=False)
+        _assert_health(frame, "totals", ["cpu_pct_min", "memory_pct_max"])
+        assert "nat_count_max" not in frame.columns
 
     async def test_series_defaults(
         self, reader: FrameReader, ctx: VcoTestContext, interval: ApiInterval
@@ -576,7 +587,7 @@ class TestEdgeHealth:
         frame = await reader.get_edge_health_series(
             edge_id=ctx.first_edge.id, interval=interval
         )
-        assert_frame_valid(frame, check_other=False)
+        _assert_health(frame, "series", ["ts", "cpu_pct", "cpu_core_temp"])
 
     async def test_series_subset(
         self, reader: FrameReader, ctx: VcoTestContext, interval: ApiInterval
@@ -590,7 +601,8 @@ class TestEdgeHealth:
                 StatusMetric.FLOW_COUNT,
             ],
         )
-        assert_frame_valid(frame, check_other=False)
+        _assert_health(frame, "series", ["ts", "cpu_pct", "memory_pct", "flow_count"])
+        assert "nat_count" not in frame.columns
 
 
 class TestGatewayHealth:
@@ -602,7 +614,7 @@ class TestGatewayHealth:
         frame = await reader.get_gateway_health_metrics(
             gateway_id=ctx.first_gateway.id, interval=interval
         )
-        assert_frame_valid(frame, check_other=False)
+        _assert_health(frame, "totals", ["gateway_id", "connected_edges_mean"])
 
     async def test_metrics_subset(
         self, reader: FrameReader, ctx: VcoTestContext, interval: ApiInterval
@@ -614,7 +626,7 @@ class TestGatewayHealth:
             interval=interval,
             metrics=[GatewayStatusMetric.CPU_PCT, GatewayStatusMetric.MEMORY_PCT],
         )
-        assert_frame_valid(frame, check_other=False)
+        _assert_health(frame, "totals", ["cpu_pct_mean", "memory_pct_mean"])
 
     async def test_series_defaults(
         self, reader: FrameReader, ctx: VcoTestContext, interval: ApiInterval
@@ -624,7 +636,7 @@ class TestGatewayHealth:
         frame = await reader.get_gateway_health_series(
             gateway_id=ctx.first_gateway.id, interval=interval
         )
-        assert_frame_valid(frame, check_other=False)
+        _assert_health(frame, "series", ["gateway_id", "ts", "connected_edges"])
 
 
 # ---------------------------------------------------------------------------

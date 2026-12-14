@@ -16,8 +16,6 @@ from pyvelo.client.filters.report import Reported
 from pyvelo.client.schemas.configuration import GetAllApplicationsResult
 from pyvelo.client.schemas.metrics import (
     EdgeAppMetricsItem,
-    EdgeStatusMetricsResult,
-    EdgeStatusSeriesResult,
     EnterpriseFlowMetricsItem,
 )
 from pyvelo.core import ApiInterval
@@ -31,19 +29,6 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from pyvelo.client.protocol import VcoClientProtocol
-
-STATUS_KEYS = [m.value for m in StatusMetric]
-LAB_STATUS: dict[str, Any] = {
-    **{key: {"min": 0.0, "max": 10.0, "average": 1.4} for key in STATUS_KEYS},
-    "total": 12,
-}
-LAB_SERIES: dict[str, Any] = {
-    "series": [
-        {"startTime": 1767225600000, **dict.fromkeys(STATUS_KEYS, 1.5)},
-        {"startTime": 1767225900000, **dict.fromkeys(STATUS_KEYS, 2.5)},
-    ]
-}
-
 
 APP_GROUP = ["enterprise_id", "edge_id", "app_id", "app_name", "app_category"]
 APP_ITEM = {"name": 4094, "application": 4094, "bytesRx": 1}
@@ -62,14 +47,10 @@ class Stub:
     def __init__(
         self,
         *,
-        status: object = None,
-        series: object = None,
         items: Sequence[object] = (),
         empty: bool = False,
     ) -> None:
         self.requests: list[Any] = []
-        self._status = status
-        self._series = series
         self._items = items
         self._empty = empty
 
@@ -80,14 +61,6 @@ class Stub:
     def _answer(self, request: object) -> Sequence[object]:
         self.requests.append(request)
         return () if self._empty else self._items
-
-    async def get_edge_status_metrics(self, request: object) -> object:
-        self.requests.append(request)
-        return self._status
-
-    async def get_edge_status_series(self, request: object) -> object:
-        self.requests.append(request)
-        return self._series
 
     async def get_applications(self, _request: object) -> GetAllApplicationsResult:
         return GetAllApplicationsResult.model_validate(
@@ -118,78 +91,6 @@ def test_metric_columns_snake_case_in_order_without_duplicates() -> None:
         [StatusMetric.TUNNEL_COUNT_V6, LinkMetric.P1_BYTES_RX, StatusMetric.CPU_PCT]
     ) == ["tunnel_count_v6", "p1_bytes_rx", "cpu_pct"]
     assert metric_columns([AppMetric.BYTES_RX, DestMetric.BYTES_RX]) == ["bytes_rx"]
-
-
-@pytest.mark.anyio
-async def test_health_metrics_frame_has_all_twelve(interval: ApiInterval) -> None:
-    stub = Stub(status=EdgeStatusMetricsResult.model_validate(LAB_STATUS))
-
-    frame = await FrameReader(stub.protocol).get_edge_health_metrics(1, interval)
-
-    assert frame.columns == [camel_to_snake(m.value) for m in StatusMetric]
-    assert frame.to_polars()["route_count"].to_list()[0] == {
-        "min": 0.0,
-        "max": 10.0,
-        "average": 1.4,
-    }
-    assert stub.requests[-1].metrics == list(StatusMetric)
-
-
-@pytest.mark.anyio
-async def test_health_metrics_narrowed(interval: ApiInterval) -> None:
-    stub = Stub(status=EdgeStatusMetricsResult.model_validate(LAB_STATUS))
-
-    frame = await FrameReader(stub.protocol).get_edge_health_metrics(
-        1, interval, metrics=[StatusMetric.CPU_PCT]
-    )
-
-    assert frame.columns == ["cpu_pct"]
-    assert stub.requests[-1].metrics == [StatusMetric.CPU_PCT]
-
-
-@pytest.mark.anyio
-async def test_health_metrics_absent_metric_is_null(interval: ApiInterval) -> None:
-    stub = Stub(
-        status=EdgeStatusMetricsResult.model_validate(
-            {"cpuPct": {"min": 1.0, "max": 2.0, "average": 1.5}}
-        )
-    )
-
-    frame = await FrameReader(stub.protocol).get_edge_health_metrics(
-        1, interval, metrics=[StatusMetric.CPU_PCT, StatusMetric.NAT_COUNT]
-    )
-
-    assert frame.columns == ["cpu_pct", "nat_count"]
-    assert frame.to_polars()["nat_count"].to_list() == [None]
-
-
-def test_status_metrics_result_models_total() -> None:
-    result = EdgeStatusMetricsResult.model_validate(LAB_STATUS)
-
-    assert result.total == 12
-
-
-@pytest.mark.anyio
-async def test_health_series_default_columns_are_all_twelve(
-    interval: ApiInterval,
-) -> None:
-    stub = Stub(series=EdgeStatusSeriesResult.model_validate(LAB_SERIES))
-
-    frame = await FrameReader(stub.protocol).get_edge_health_series(1, interval)
-
-    assert frame.columns == ["timestamp", *(camel_to_snake(m) for m in STATUS_KEYS)]
-
-
-@pytest.mark.anyio
-async def test_health_series_columns_follow_metrics(interval: ApiInterval) -> None:
-    stub = Stub(series=EdgeStatusSeriesResult.model_validate(LAB_SERIES))
-
-    frame = await FrameReader(stub.protocol).get_edge_health_series(
-        1, interval, metrics=[StatusMetric.MEMORY_PCT, StatusMetric.NAT_COUNT]
-    )
-
-    assert frame.columns == ["timestamp", "memory_pct", "nat_count"]
-    assert frame.to_polars()["nat_count"].to_list() == [1.5, 2.5]
 
 
 @pytest.mark.anyio
