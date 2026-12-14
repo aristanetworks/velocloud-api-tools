@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any, Final
 
 import pytest
-from lab_stages import STAGES, snapshot
+from lab_stages import CHECK_STAGES, STAGES, WRITE_CHECKS, snapshot
 from pyvelo.config.flatten import FieldPath, flatten
 from pyvelo.config.load import load_documents
 from pyvelo.config.model import Profile, ResourceKey
@@ -227,6 +227,14 @@ def test_every_stage_reads(stage: str) -> None:
             value = observation.value
             dumped = value.model_dump(mode="json")
             assert type(value).model_validate(dumped) == value
+
+
+@pytest.mark.parametrize("stage", CHECK_STAGES)
+def test_every_write_check_stage_reads(stage: str) -> None:
+    observations = read_snapshot(snapshot(stage, WRITE_CHECKS))
+    assert observations
+    for observation in observations.values():
+        assert all(reason.strip() for reason in observation.held.values())
 
 
 @pytest.mark.parametrize(

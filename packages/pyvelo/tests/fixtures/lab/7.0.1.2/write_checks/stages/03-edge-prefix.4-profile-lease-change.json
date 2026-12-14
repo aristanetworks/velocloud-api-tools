@@ -1,0 +1,50 @@
+{
+ "address_groups": [],
+ "edges": {
+  "chk-3-e": {
+   "modules": {
+    "deviceSettings": "1e5609dc7bed9c6b",
+    "firewall": "b6d0886c299f2ec0"
+   },
+   "profile": "chk-3-p",
+   "record": {
+    "activationState": "PENDING",
+    "deviceFamily": "EDGE6X0",
+    "edgeState": "NEVER_ACTIVATED",
+    "id": 7602,
+    "licenses": [],
+    "logicalId": "d2084ede-1146-5526-8f13-69ee1ae74699",
+    "modelNumber": "edge6X0",
+    "name": "chk-3-e"
+   }
+  }
+ },
+ "profiles": {
+  "chk-3-p": {
+   "modules": {
+    "QOS": "9503037eea721240",
+    "deviceSettings": "1db315a9f21759ce",
+    "firewall": "840207aea5b65f44"
+   },
+   "record": {
+    "configurationType": "SEGMENT_BASED",
+    "id": 11903,
+    "logicalId": "f3d71aef-c00d-5388-bd75-248efd3dc9af",
+    "name": "chk-3-p",
+    "schemaVersion": "3.0.0"
+   }
+  }
+ },
+ "services": [
+  {
+   "data": {},
+   "edgeId": 7602,
+   "id": 33495,
+   "logicalId": "9ec8c503-e1ae-5511-b86e-d7da0a77bc7c",
+   "name": "Edge VNF-7602-1797231782643",
+   "object": "NETWORK_SERVICE",
+   "parentGroupId": null,
+   "type": "securityVnf"
+  }
+ ]
+}

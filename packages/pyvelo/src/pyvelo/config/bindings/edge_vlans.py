@@ -1,6 +1,6 @@
 """Reads of an edge's own addresses on its profile's per-edge VLANs."""
 
-from typing import Final, TypedDict
+from typing import Final, NotRequired, TypedDict
 
 from pyvelo.config.bindings.base import Binding, Names, Read, Unrepresentable
 from pyvelo.config.bindings.helpers import (
@@ -20,7 +20,7 @@ from pyvelo.core.json import Json, is_dict
 
 class _EdgeNetwork(TypedDict):
     vlanId: int
-    override: bool
+    override: NotRequired[bool]
     cidrIp: str | None
     cidrPrefix: int | None
 
@@ -84,11 +84,13 @@ def _edge_vlan(
         return Unrepresentable(f"{label}: the profile has no such VLAN")
     name, vlan, made = by_id[row["vlanId"]]
     label = f"{label} {name!r}"
-    if problem := _protected(label, raw["override"]) or _differs(
+    if problem := _protected(label, raw.get("override", False)) or _differs(
         label, raw, made, segments, (name, vlan)
     ):
         return problem
-    if not isinstance(vlan.addressing, PerEdge):
+    if not isinstance(vlan.addressing, PerEdge) or (
+        row["cidrIp"] is None and row["cidrPrefix"] == made.get("cidrPrefix")
+    ):
         return name, None
     own = _vlan_address(label, row, vlan.addressing.prefix_length)
     return own if isinstance(own, Unrepresentable) else (name, own)

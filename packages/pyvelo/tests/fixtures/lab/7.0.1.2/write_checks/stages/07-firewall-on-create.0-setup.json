@@ -1,0 +1,21 @@
+{
+ "address_groups": [],
+ "edges": {},
+ "profiles": {
+  "chk-7-p": {
+   "modules": {
+    "QOS": "06975eded2978cc2",
+    "deviceSettings": "0188867cb715077b",
+    "firewall": "366fb0f5d58dcda9"
+   },
+   "record": {
+    "configurationType": "SEGMENT_BASED",
+    "id": 11910,
+    "logicalId": "ea4d1555-1e50-5a82-9c07-cc472b4cf360",
+    "name": "chk-7-p",
+    "schemaVersion": "3.0.0"
+   }
+  }
+ },
+ "services": []
+}

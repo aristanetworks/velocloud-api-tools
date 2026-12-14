@@ -3,7 +3,7 @@ from ipaddress import IPv4Address, IPv4Interface
 from typing import Any, Final
 
 import pytest
-from lab_stages import Change, edge_at, edited, snapshot
+from lab_stages import WRITE_CHECKS, Change, edge_at, edited, snapshot
 from pyvelo.config.bindings import edge_interfaces
 from pyvelo.config.bindings.base import Binding, Names, Read, Unrepresentable
 from pyvelo.config.bindings.edge_interfaces import EDGE_INTERFACES
@@ -61,6 +61,30 @@ def test_a_shared_vlan_copy_on_the_edge_is_not_an_address() -> None:
     found = read_vlans("17-spoke-edges", "ut1-spoke-1")
     assert not isinstance(found, Unrepresentable)
     assert "voice" not in found
+
+
+def test_rows_a_profile_write_adds_read_as_no_address_yet() -> None:
+    found = snapshot(
+        "02-profile-vlan-edge-rows.1-add-vlan-and-change-lease", WRITE_CHECKS
+    )
+    wire = found.edges["chk-2-e"]
+    data: Any = wire.modules["deviceSettings"]["data"]
+    rows = data["lan"]["networks"]
+    guest = row(rows, "vlanId", 20)
+    assert (guest["cidrIp"], guest["cidrPrefix"]) == (None, None)
+    assert "override" not in row(rows, "vlanId", 1)
+    assert EDGE_VLANS.get(wire, Names.of(found)) == {
+        "corp": EdgeVlan(address=IPv4Interface("10.42.10.1/24"))
+    }
+
+
+def test_a_per_edge_row_with_a_prefix_and_no_address_holds_vlans() -> None:
+    def half(data: Any) -> None:
+        row(data["lan"]["networks"], "vlanId", 10)["cidrIp"] = None
+
+    found = EDGE_VLANS.get(*changed("17-spoke-edges", "ut1-spoke-1", half))
+    assert isinstance(found, Unrepresentable)
+    assert "VLAN 10 'corp'" in found.reason
 
 
 def test_spoke_edges_list_every_port_with_no_address() -> None:
