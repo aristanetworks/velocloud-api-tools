@@ -12,7 +12,7 @@ from pyvelo.config.load import Documents
 from pyvelo.config.model import Edge, Profile, Resource, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT, names_of
 from pyvelo.config.model.profile import PerEdge, Routed
-from pyvelo.config.ownership import KeysOf, Ordered, Ref
+from pyvelo.config.ownership import KeysOf, Kind, Ordered, Ref
 from pyvelo.config.problems import DocumentError, Problem
 
 
@@ -84,18 +84,14 @@ def references(resource: Resource) -> frozenset[ResourceKey]:
     )
 
 
-def _names(documents: Documents, kind: str) -> list[str]:
+def _names(documents: Documents, kind: Kind) -> list[str]:
     return [key.name for key, _ in documents.resources() if key.kind == kind]
-
-
-def _file(documents: Documents, key: ResourceKey) -> PurePosixPath | None:
-    return documents.files.get(key)
 
 
 def _ref_problems(
     documents: Documents, key: ResourceKey, resource: Resource
 ) -> Iterator[Problem]:
-    file = _file(documents, key)
+    file = documents.files.get(key)
     for marked in _markers(resource):
         marker, at = marked.marker, render_path(marked.path)
         if isinstance(marker, Ref) and isinstance(marked.value, str):
@@ -216,7 +212,7 @@ def _interface_problems(
 
 def _edge_problems(documents: Documents) -> Iterator[Problem]:
     for name, edge in documents.edges.items():
-        file = _file(documents, ResourceKey("Edge", name))
+        file = documents.files.get(ResourceKey("Edge", name))
         profile = documents.profiles.get(edge.profile)
         if profile is not None:
             yield from _vlan_problems(file, edge, profile)
@@ -231,7 +227,7 @@ def _edge_problems(documents: Documents) -> Iterator[Problem]:
 
 def _hub_problems(documents: Documents) -> Iterator[Problem]:
     for name, profile in documents.profiles.items():
-        file = _file(documents, ResourceKey("Profile", name))
+        file = documents.files.get(ResourceKey("Profile", name))
         for segment, settings in profile.segments.items():
             if settings.vpn is None:
                 continue
@@ -261,7 +257,7 @@ def _segments_used(
     documents: Documents,
 ) -> Iterator[tuple[str, PurePosixPath | None, str]]:
     for name, profile in documents.profiles.items():
-        file = _file(documents, ResourceKey("Profile", name))
+        file = documents.files.get(ResourceKey("Profile", name))
         for segment in profile.segments:
             yield segment, file, render_path(("segments", segment))
         for vlan_name, vlan in profile.vlans.items():
@@ -272,7 +268,7 @@ def _segments_used(
                     path = ("models", model, "interfaces", port, "segment")
                     yield mode.segment, file, render_path(path)
     for name, edge in documents.edges.items():
-        file = _file(documents, ResourceKey("Edge", name))
+        file = documents.files.get(ResourceKey("Edge", name))
         for segment in edge.segments:
             yield segment, file, render_path(("segments", segment))
 

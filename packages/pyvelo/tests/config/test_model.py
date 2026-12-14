@@ -2,7 +2,7 @@ import copy
 from datetime import timedelta
 from ipaddress import IPv4Network
 from pathlib import Path
-from typing import Annotated, Any, cast
+from typing import Annotated, Any, Literal, cast, get_args
 
 import pytest
 import yaml
@@ -11,6 +11,7 @@ from pydantic_core import PydanticCustomError
 from pyvelo.config.flatten import flatten
 from pyvelo.config.load import validation_problems
 from pyvelo.config.model import (
+    RESOURCES,
     AddressGroup,
     Edge,
     Profile,
@@ -26,6 +27,7 @@ from pyvelo.config.model.policy import (
     Steering,
 )
 from pyvelo.config.model.profile import PerEdge
+from pyvelo.config.ownership import Kind
 from pyvelo.config.problems import Problem
 
 DATA = Path(__file__).parent / "hub_and_spokes"
@@ -567,3 +569,12 @@ def test_a_message_that_reads_like_a_path_stays_in_the_message() -> None:
     assert validation_problems(caught.value, None) == [
         Problem(None, "a", "vlans.corp: not a path")
     ]
+
+
+def test_the_kind_table_lists_every_kind_in_plan_order() -> None:
+    assert tuple(RESOURCES) == get_args(Kind.__value__)
+    assert set(json_schemas()) == {"Target", *RESOURCES}
+    assert all(
+        model.model_fields["kind"].annotation == Literal[kind]
+        for kind, model in RESOURCES.items()
+    )

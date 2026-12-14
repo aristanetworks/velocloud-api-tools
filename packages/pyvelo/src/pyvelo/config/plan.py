@@ -12,10 +12,8 @@ from pyvelo.config.compare import (
 )
 from pyvelo.config.flatten import Flat, flatten, render_path, render_value
 from pyvelo.config.load import Documents
-from pyvelo.config.model import ResourceKey
+from pyvelo.config.model import RESOURCES, ResourceKey
 from pyvelo.core.json import ABSENT
-
-_KIND_ORDER = ("AddressGroup", "Profile", "Edge")
 
 
 @dataclass(frozen=True)
@@ -27,7 +25,7 @@ class Plan:
 
 def resource_order(key: ResourceKey) -> tuple[int, str]:
     """The sort key that lists address groups, then profiles, then edges, by name."""
-    return _KIND_ORDER.index(key.kind), key.name
+    return tuple(RESOURCES).index(key.kind), key.name
 
 
 def plan(
