@@ -44,7 +44,7 @@ from pyvelo.client.enums.enterprise import (
     SecurityObjectType,
 )
 from pyvelo.client.filters.request import FilterableRequest
-from pyvelo.client.filters.spec import FilterSpec
+from pyvelo.client.filters.spec import FilterSpec, QuickSearch
 from pyvelo.client.filters.wire import EDGES_WIRE
 from pyvelo.client.models.configuration.wan.root import WanData
 from pyvelo.client.models.enterprise import (
@@ -139,7 +139,7 @@ class GetEnterpriseEdges(FilterableRequest, PaginatedVcoModel):
     prev_page_link: str | MISSING = MISSING
     sort_by: SkipJsonSchema[list[EdgeSortItem] | MISSING] = MISSING
     count: Annotated[bool | MISSING, Alias("_count")] = MISSING
-    quick_search: Any | MISSING = MISSING
+    quick_search: str | MISSING = MISSING
     fields_needed: list[EdgeField] | MISSING = MISSING
     filters: SkipJsonSchema[ApiFilterTree | MISSING] = MISSING
     filter_spec: Annotated[bool, Alias("_filterSpec")] = True
@@ -153,6 +153,17 @@ class GetEnterpriseEdges(FilterableRequest, PaginatedVcoModel):
         negation_keeps_null=True,
         item_type=GetEnterpriseEdgesItem,
         sort_item=EdgeSortItem.of,
+        quick_search=QuickSearch(
+            (
+                "name",
+                "model_number",
+                "build_number",
+                "software_version",
+                "serial_number",
+                "logical_id",
+            ),
+            "escape",
+        ),
     )
 
 
@@ -175,6 +186,7 @@ EDGE_LINK_FILTERS: Final[FilterSpec[ApiFilterTree]] = dataclasses.replace(
     GetEnterpriseEdges.filterable,
     fields=EDGE_LINK_FILTER_FIELDS,
     item_type=EnterpriseEdgeLink,
+    quick_search=None,
 )
 
 
@@ -190,7 +202,7 @@ class GetEnterpriseEdgeList(PaginatedVcoModel):
     prev_page_link: str | MISSING = MISSING
     sort_by: Any | MISSING = MISSING
     count: Annotated[bool | MISSING, Alias("_count")] = MISSING
-    quick_search: Any | MISSING = MISSING
+    quick_search: str | MISSING = MISSING
     filters: EdgeGroupFilters | MISSING = MISSING
     filter_spec: Annotated[bool, Alias("_filterSpec")] = True
 

@@ -26,6 +26,7 @@ missing value is tested as null.
 | ``widen`` | ``every`` joins parts lacking a top-level ``field`` test; in ``widened`` |
 | ``vco_only`` | a condition or sort key on it left to pyvelo is refused |
 | ``default_sort`` | taken for a ``None`` or empty sort; in ``sort_sent`` |
+| ``quick_search`` | escaped per ``literal``, sent, reported; refused on a request |
 """
 
 import operator
@@ -134,10 +135,17 @@ class Split[W](NamedTuple):
     sort_key: SortKeyFn | None
     report: FilterReport
     rank: str | None = None
+    quick_search: str | None = None
+    searchable: bool = False
 
     def request[R: VcoModel](self, request: R) -> R:
         """*request* carrying the VCO's filter, request fields and sort keys."""
-        update: dict[str, object] = dict(self.params)
+        update: dict[str, object] = {
+            **self.params,
+            **(
+                {} if self.quick_search is None else {"quick_search": self.quick_search}
+            ),
+        }
         if self.server is not None:
             update["filters"] = self.server
         if self.sort_by:
@@ -161,6 +169,7 @@ class Split[W](NamedTuple):
                     f"as sent but silently dropped. Request fields: "
                     f"{', '.join(map(repr, fields))}"
                 )
+        self._refuse_set_quick_search(request)
         for name in self.params:
             if getattr(request, name) is not MISSING:
                 raise FilterError(
@@ -172,6 +181,18 @@ class Split[W](NamedTuple):
             checked = type(request).model_validate({**dict(request), **self.params})
             update.update({name: getattr(checked, name) for name in self.params})
         return request.model_copy(update=update) if update else request
+
+    def _refuse_set_quick_search(self, request: VcoModel) -> None:
+        if getattr(request, "quick_search", MISSING) is not MISSING:
+            how = (
+                "pass the quick_search= keyword instead"
+                if self.searchable
+                else "this read has no quick search"
+            )
+            raise FilterError(
+                f"the request sets 'quick_search', which the read owns so it can "
+                f"escape and report it: {how}"
+            )
 
     def apply[T](self, paged: "Paged[T]") -> "Paged[T]":
         """*paged* filtered and sorted by pyvelo's part, recording the report if any."""
@@ -536,6 +557,7 @@ def split[W](
     ids: IdentityLookup | None,
     *,
     sort: Sort | None = None,
+    quick_search: str | None = None,
 ) -> Split[W]:
     """Check *filter* and *sort* against *spec*; split them into the VCO's and pyvelo's.
 
@@ -548,6 +570,7 @@ def split[W](
     pyvelo, an ``Any_`` holding one whole.
     """
     _refuse_bare_sort_key(sort, spec)
+    sent_text = _quick_text(quick_search, spec)
     sort = sort or list(spec.default_sort)
     children = _with_defaults(filter, spec)
     for child in children:
@@ -578,6 +601,9 @@ def split[W](
         sorts.sent,
         sorts.local,
         tuple(widenings),
+        None
+        if quick_search is None or spec.quick_search is None
+        else (quick_search, spec.quick_search.fields),
     )
     sort_by = (
         [spec.sort_item(name, direction) for name, direction in sorts.keys]
@@ -585,8 +611,46 @@ def split[W](
         else []
     )
     return Split(
-        server, params, predicate, sort_by, sorts.client_key, report, sorts.rank
+        server,
+        params,
+        predicate,
+        sort_by,
+        sorts.client_key,
+        report,
+        sorts.rank,
+        sent_text,
+        spec.quick_search is not None,
     )
+
+
+def _quick_text(text: str | None, spec: FilterSpec[Any]) -> str | None:
+    if text is None:
+        return None
+    declared = spec.quick_search
+    if declared is None:
+        raise FilterError(
+            "this read has no quick search: the text would be dropped, not searched"
+        )
+    if not isinstance(text, str):  # pyright: ignore[reportUnnecessaryIsInstance]  # untyped callers
+        raise FilterError(  # pyright: ignore[reportUnreachable]  # untyped callers
+            f"quick_search must be text, not {type(text).__name__}"
+        )
+    if not text.strip():
+        raise FilterError("quick_search is blank, which would match every row")
+    if declared.literal == "refuse" and any(c in text for c in "_%\\"):
+        raise FilterError(
+            "quick_search holds a wildcard or escape ('_', '%' or '\\'), which "
+            "would match other rows"
+        )
+    sent = text
+    if declared.literal == "escape":
+        sent = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    if declared.max_length is not None and len(sent) > declared.max_length:
+        raise FilterError(
+            f"quick_search is {len(sent)} characters as sent; the VCO takes at most "
+            f"{declared.max_length}, and would cut or refuse the rest"
+        )
+    return sent
 
 
 def _getter(field_: Field) -> Callable[[object], object]:

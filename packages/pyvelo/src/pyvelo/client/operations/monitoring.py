@@ -83,10 +83,13 @@ if TYPE_CHECKING:
 
 
 def _filtered[R: LinkInsightsRequest](
-    request: R, filters: Filter | None, ids: IdentityLookup | None
+    request: R,
+    filters: Filter | None,
+    ids: IdentityLookup | None,
+    quick_search: str | None = None,
 ) -> tuple[R, FilterReport | None]:
     """*request* with the VCO's part of *filters* (all of it), and where it went."""
-    parts = split(filters, type(request).filterable, ids)
+    parts = split(filters, type(request).filterable, ids, quick_search=quick_search)
     return parts.request(request), report_or_none(parts.report)
 
 
@@ -644,6 +647,7 @@ class MonitoringMixin(Protocol):
         filters: Filter | None = None,
         ids: IdentityLookup | None = None,
         sort: Sort | None = None,
+        quick_search: str | None = None,
     ) -> Paged[DegradationDetailItem]:
         """Retrieve per-link degradation details with uptime, QoE, and flap counts.
 
@@ -653,7 +657,7 @@ class MonitoringMixin(Protocol):
         ``count_link_degradation_details``. The VCO applies what it can of *filters*
         and *sort*; pyvelo applies the rest within the scan budget and records the
         split as the read's ``filter_report``. *ids* resolves ``edge_id`` and
-        ``link_id``.
+        ``link_id``. *quick_search* is sent as given and recorded in the report.
         """
         if request.count is not MISSING:
             raise ValueError(
@@ -663,7 +667,9 @@ class MonitoringMixin(Protocol):
             raise ValueError(
                 "prev_page_link is not read by a paged read, which pages forward"
             )
-        plan = split(filters, type(request).filterable, ids, sort=sort)
+        plan = split(
+            filters, type(request).filterable, ids, sort=sort, quick_search=quick_search
+        )
         return plan.apply(
             self.paged(
                 "monitoring/getLinkDegradationDetails",
@@ -679,9 +685,10 @@ class MonitoringMixin(Protocol):
         *,
         filters: Filter | None = None,
         ids: IdentityLookup | None = None,
+        quick_search: str | None = None,
     ) -> int:
         """The links ``get_link_degradation_details`` reads, given the same filters."""
-        filtered, report = _filtered(request, filters, ids)
+        filtered, report = _filtered(request, filters, ids, quick_search)
         if report is not None and report.local:
             raise FilterError(
                 f"a count is the VCO's own total, which pyvelo cannot narrow: "

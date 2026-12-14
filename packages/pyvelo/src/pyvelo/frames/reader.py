@@ -148,7 +148,13 @@ from pyvelo.frames._time import align_interval, utc_now
 from pyvelo.frames.enums import EnterpriseFirewallType
 from pyvelo.frames.frame import Frame
 from pyvelo.frames.id_columns import GATEWAY_ID
-from pyvelo.frames.meta import AppliedFilter, Source, Vantage, source_params
+from pyvelo.frames.meta import (
+    AppliedFilter,
+    AppliedSearch,
+    Source,
+    Vantage,
+    source_params,
+)
 
 if typing.TYPE_CHECKING:
     import uuid
@@ -223,6 +229,11 @@ def _applied_filter[T](
         sort_sent=list(report.sort_sent),
         sort_local=list(report.sort_local),
         widened=list(report.widened),
+        quick_search=None
+        if report.quick_search is None
+        else AppliedSearch(
+            text=report.quick_search[0], fields=list(report.quick_search[1])
+        ),
         scanned=None if collected is None else collected.scanned,
         matched=None if collected is None else collected.matched,
         truncated_reason=None if collected is None else collected.reason,
@@ -1665,13 +1676,12 @@ class FrameReader:
         request = GetLinkDegradationDetails(
             enterprise_id=self._enterprise_or_missing,
             interval=window,
-            quick_search=MISSING if quick_search is None else quick_search,
         )
         ctx, lookup = await self._insights(
             window, source, filters, GetLinkDegradationDetails.filterable, resolve=True
         )
         paged = self._client.get_link_degradation_details(
-            request, filters=filters, ids=lookup, sort=sort
+            request, filters=filters, ids=lookup, sort=sort, quick_search=quick_search
         )
         collected = await paged.collect(max_items)
         ctx = dataclasses.replace(

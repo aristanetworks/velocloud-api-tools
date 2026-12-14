@@ -232,6 +232,15 @@ class Source(BaseModel, frozen=True, use_attribute_docstrings=True):
     """Its arguments as given, JSON-able, enough to re-run the call."""
 
 
+class AppliedSearch(BaseModel, frozen=True, use_attribute_docstrings=True):
+    """A quick search a frame's read applied."""
+
+    text: str
+    """The search text as the caller gave it."""
+    fields: list[str]
+    """Request fields the VCO searched."""
+
+
 class AppliedFilter(BaseModel, frozen=True, use_attribute_docstrings=True):
     """Where a frame's filter and sort were applied, and how far the read got."""
 
@@ -251,6 +260,8 @@ class AppliedFilter(BaseModel, frozen=True, use_attribute_docstrings=True):
     """Sort keys pyvelo applied after the VCO's, in order."""
     widened: list[Filter] = []
     """Conditions sent beside the filter to lift rows the VCO drops when filtered."""
+    quick_search: AppliedSearch | None = None
+    """The quick search sent beside the filter; null when the read had none."""
 
     @model_serializer(mode="wrap")
     def _drop_unread(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
@@ -260,6 +271,8 @@ class AppliedFilter(BaseModel, frozen=True, use_attribute_docstrings=True):
                 _ = dumped.pop(name, None)
         if not self.widened:
             _ = dumped.pop("widened", None)
+        if self.quick_search is None:
+            _ = dumped.pop("quick_search", None)
         return dumped
 
 

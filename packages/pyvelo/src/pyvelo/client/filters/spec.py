@@ -36,6 +36,10 @@ Declarations that shape what is sent beyond the caller's filter and sort:
 | ``widen`` | ``FilterSpec`` | ``Widen``s lifting a narrowing the VCO makes itself |
 | ``default_sort`` | ``FilterSpec`` | sent and reported when the caller gives no sort |
 | ``ranks`` | ``FilterSpec`` | metrics the VCO ranks by, descending, as ``sort`` |
+| ``quick_search`` | ``FilterSpec`` | a ``QuickSearch``: fields, ``literal`` form |
+
+``literal`` matches the text literally: ``escape`` escapes backslash, ``%`` and ``_``,
+``refuse`` refuses them, ``native`` sends the text as given.
 """
 
 import hashlib
@@ -618,6 +622,15 @@ def _probe(field: str, op: Op) -> Condition:
 
 
 @dataclass(frozen=True)
+class QuickSearch:
+    """The request fields a quick search covers, and how its text is sent literally."""
+
+    fields: tuple[str, ...]
+    literal: Literal["escape", "refuse", "native"]
+    max_length: int | None = None
+
+
+@dataclass(frozen=True)
 class FilterSpec[W]:
     """The filterable fields of one read method and the form the VCO takes them in."""
 
@@ -649,6 +662,8 @@ class FilterSpec[W]:
     """Sent when the caller gives no sort; every key is one the VCO sorts."""
     ranks: Mapping[str, str] = dataclass_field(default_factory=dict, kw_only=True)
     """Sort names the VCO ranks by, descending only, sent as the request's ``sort``."""
+    quick_search: QuickSearch | None = dataclass_field(default=None, kw_only=True)
+    """The text search the VCO offers, with how its text is sent literally."""
 
     @property
     def ranks_only(self) -> bool:
@@ -843,3 +858,17 @@ class FilterSpec[W]:
                 _group_schema("any", ref),
             ],
         }
+
+    def quick_search_schema(self) -> JsonObject | None:
+        """The JSON Schema of this read's quick search text, or None without one."""
+        declared = self.quick_search
+        if declared is None:
+            return None
+        schema: JsonObject = {
+            "type": "string",
+            "minLength": 1,
+            "description": "Text to find in " + ", ".join(declared.fields),
+        }
+        if declared.max_length is not None:
+            schema["maxLength"] = declared.max_length
+        return schema

@@ -34,14 +34,21 @@ class EventMixin(Protocol):
         *,
         filters: Filter | None = None,
         sort: Sort | None = None,
+        quick_search: str | None = None,
     ) -> Paged[GetEnterpriseEventsItem]:
         """Retrieve enterprise events (alerts, edge state changes, link events).
 
         Newest first unless *sort* says otherwise. The VCO applies what it can of
         *filters* and *sort*; pyvelo applies the rest and records the split as the
-        read's ``filter_report``.
+        read's ``filter_report``, with *quick_search*, which is matched literally.
         """
-        plan = split(filters, GetEnterpriseEvents.filterable, None, sort=sort)
+        plan = split(
+            filters,
+            GetEnterpriseEvents.filterable,
+            None,
+            sort=sort,
+            quick_search=quick_search,
+        )
         return plan.apply(
             self.paged(
                 "event/getEnterpriseEventsList",
@@ -57,12 +64,20 @@ class EventMixin(Protocol):
         *,
         filters: Filter | None = None,
         sort: Sort | None = None,
+        quick_search: str | None = None,
     ) -> Paged[OperatorEventItem]:
         """Read the operator's gateway, user and system events, newest first.
 
         The VCO applies *filters* and *sort*; one it cannot apply is refused.
+        *quick_search* is matched literally and recorded in the ``filter_report``.
         """
-        plan = split(filters, GetOperatorEventsList.filterable, None, sort=sort)
+        plan = split(
+            filters,
+            GetOperatorEventsList.filterable,
+            None,
+            sort=sort,
+            quick_search=quick_search,
+        )
         return plan.apply(
             self.paged(
                 "event/getOperatorEventsList", plan.request(request), OperatorEventItem
@@ -76,12 +91,20 @@ class EventMixin(Protocol):
         *,
         filters: Filter | None = None,
         sort: Sort | None = None,
+        quick_search: str | None = None,
     ) -> Paged[ProxyEventItem]:
         """Read a partner's events across its enterprises, newest first.
 
         The VCO applies *filters* and *sort*; one it cannot apply is refused.
+        *quick_search* is matched literally and recorded in the ``filter_report``.
         """
-        plan = split(filters, GetProxyEventsList.filterable, None, sort=sort)
+        plan = split(
+            filters,
+            GetProxyEventsList.filterable,
+            None,
+            sort=sort,
+            quick_search=quick_search,
+        )
         return plan.apply(
             self.paged(
                 "event/getProxyEventsList", plan.request(request), ProxyEventItem

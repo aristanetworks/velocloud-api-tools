@@ -57,6 +57,7 @@ from pyvelo.client.filters.spec import (
     EnumOf,
     FilterSpec,
     Number,
+    QuickSearch,
     Text,
     client,
     server,
@@ -1192,6 +1193,20 @@ class GetLinkDegradationDetails(LinkInsightsRequest, PaginatedVcoModel):
         item_type=DegradationDetailItem,
         local_text_when=_FIELDS_MAKING_CONTAINS_CASE_SENSITIVE,
         sort_item=DegradationDetailsSortItem.of,
+        quick_search=QuickSearch(
+            (
+                "link_name",
+                "edge_name",
+                "interface",
+                "link_ip_address",
+                "isp",
+                "wan_link_type",
+                "wan_link_mode",
+                "traffic_type",
+            ),
+            "native",
+            max_length=255,
+        ),
     )
 
     @field_validator("next_page_link")

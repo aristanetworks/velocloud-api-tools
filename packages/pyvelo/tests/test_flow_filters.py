@@ -399,3 +399,21 @@ def test_two_fields_on_one_vco_field_are_not_sent_as_one_or() -> None:
         _ = split(
             (F.edge_id == 7) & (F.edge_logical_id == str(EDGE_LOGICAL)), ENTERPRISE, ids
         )
+
+
+async def test_visibility_quick_search_is_sent_and_reported(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    sent: list[JsonObject] = []
+    client = await mock_vco_client(paged_rows_handler(sent, []))
+    found = client.get_edge_flow_visibility_metrics(
+        m.GetEdgeFlowVisibilityMetrics(edge_id=1, interval=INTERVAL),
+        quick_search="10.0",
+    )
+    _ = await found
+    assert sent[0]["quickSearch"] == "10.0"
+    assert found.filter_report is not None
+    assert found.filter_report.quick_search == (
+        "10.0",
+        ("source_ip", "dest_ip", "dest_fqdn", "dest_domain"),
+    )

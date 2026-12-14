@@ -60,7 +60,7 @@ class TestEnterpriseEdgeWithEnums:
             prev_page_link="previous",
             sort_by=[{"attribute": "name", "type": "ASC"}],
             count=True,
-            quick_search={"term": "branch"},
+            quick_search="branch",
         )
 
         dumped = req.model_dump(by_alias=True)
@@ -69,7 +69,7 @@ class TestEnterpriseEdgeWithEnums:
         assert dumped["prevPageLink"] == "previous"
         assert dumped["sortBy"] == [{"attribute": "name", "type": "ASC"}]
         assert dumped["_count"] is True
-        assert dumped["quickSearch"] == {"term": "branch"}
+        assert dumped["quickSearch"] == "branch"
 
 
 class TestGetEnterpriseEdgeListOperation:

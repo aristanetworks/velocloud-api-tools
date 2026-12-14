@@ -316,6 +316,7 @@ class MetricsMixin(Protocol):
         *,
         filters: Filter | None = None,
         sort: Sort | None = None,
+        quick_search: str | None = None,
     ) -> Paged[FlowVisibilityItem]:
         """Get individual flow stats for an edge.
 
@@ -326,9 +327,15 @@ class MetricsMixin(Protocol):
 
         The VCO's per-page "other" summary row is dropped. The VCO applies what it can
         of *filters* and *sort*; pyvelo applies the rest and records the split as the
-        read's ``filter_report``.
+        read's ``filter_report``, with *quick_search*, which is matched literally.
         """
-        plan = split(filters, GetEdgeFlowVisibilityMetrics.filterable, None, sort=sort)
+        plan = split(
+            filters,
+            GetEdgeFlowVisibilityMetrics.filterable,
+            None,
+            sort=sort,
+            quick_search=quick_search,
+        )
         return plan.apply(
             self.paged(
                 "metrics/getEdgeFlowVisibilityMetrics",

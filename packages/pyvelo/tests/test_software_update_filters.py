@@ -373,3 +373,28 @@ async def test_the_report_names_what_was_sent_and_what_was_tested_here(
     assert paged.filter_report.sent == (sent_part,)
     assert paged.filter_report.local == (local_part,)
     assert paged.filter_report.sort_local == (S.id.desc(),)
+
+
+@pytest.mark.parametrize("request_type", REQUESTS)
+async def test_quick_search_is_sent_and_reported(
+    client: VcoClient, sent: list[JsonObject], request_type: Request
+) -> None:
+    if request_type is FIRMWARE:
+        paged = client.get_firmware_updates_list(FIRMWARE(), quick_search="edge")
+    else:
+        paged = client.get_software_updates_list(SOFTWARE(), quick_search="edge")
+    _ = await paged
+    shared = (
+        "name",
+        "version",
+        "build_number",
+        "device_family",
+        "bastion_state",
+        "file_name",
+    )
+    assert sent[0]["quickSearch"] == "edge"
+    assert paged.filter_report is not None
+    assert paged.filter_report.quick_search == (
+        "edge",
+        (*shared, "update_type") if request_type is FIRMWARE else shared,
+    )

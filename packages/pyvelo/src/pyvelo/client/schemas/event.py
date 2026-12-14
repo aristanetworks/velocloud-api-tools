@@ -19,7 +19,7 @@ from pydantic.json_schema import SkipJsonSchema
 from pyvelo.client.enums.event import EventCategory, EventSeverity, EventType
 from pyvelo.client.filters.request import FilterableRequest
 from pyvelo.client.filters.spec import Field as FilterField
-from pyvelo.client.filters.spec import FilterSpec, ItemType
+from pyvelo.client.filters.spec import FilterSpec, ItemType, QuickSearch
 from pyvelo.client.filters.wire import ALERTS_WIRE, EVENTS_WIRE, CheckedSortItem
 from pyvelo.client.schemas.alert_filter_spec import (
     ALERT_FILTER_FIELDS,
@@ -47,7 +47,10 @@ from pyvelo.core.identity import EdgeIdentity
 
 
 def _event_spec(
-    fields: tuple[FilterField, ...], *, item_type: ItemType | None = None
+    fields: tuple[FilterField, ...],
+    searched: tuple[str, ...],
+    *,
+    item_type: ItemType | None = None,
 ) -> FilterSpec[ApiFilterTree]:
     return FilterSpec(
         fields,
@@ -56,6 +59,7 @@ def _event_spec(
         text_equality_ignores_case=True,
         item_type=item_type,
         sort_item=CheckedSortItem.of,
+        quick_search=QuickSearch(searched, "escape"),
     )
 
 
@@ -130,9 +134,20 @@ class GetEnterpriseEvents(FilterableRequest, PaginatedVcoModel):
     sort_by: SkipJsonSchema[list[CheckedSortItem] | MISSING] = MISSING
     limit: int | MISSING = MISSING
     next_page_link: str | MISSING = MISSING
+    quick_search: str | MISSING = MISSING
 
     filterable: ClassVar[FilterSpec[ApiFilterTree]] = _event_spec(
-        ENTERPRISE_EVENT_FILTER_FIELDS, item_type=GetEnterpriseEventsItem
+        ENTERPRISE_EVENT_FILTER_FIELDS,
+        (
+            "event",
+            "severity",
+            "username",
+            "detail",
+            "segment_name",
+            "message",
+            "edge_name",
+        ),
+        item_type=GetEnterpriseEventsItem,
     )
 
 
@@ -213,7 +228,8 @@ class GetOperatorEventsList(_EventListRequest):
     sort_by: SkipJsonSchema[list[CheckedSortItem] | MISSING] = MISSING
 
     filterable: ClassVar[FilterSpec[ApiFilterTree]] = _event_spec(
-        OPERATOR_EVENT_FILTER_FIELDS
+        OPERATOR_EVENT_FILTER_FIELDS,
+        ("event", "gateway_name", "username", "severity", "message"),
     )
 
 
@@ -227,7 +243,15 @@ class GetProxyEventsList(_EventListRequest):
     sort_by: SkipJsonSchema[list[CheckedSortItem] | MISSING] = MISSING
 
     filterable: ClassVar[FilterSpec[ApiFilterTree]] = _event_spec(
-        PROXY_EVENT_FILTER_FIELDS
+        PROXY_EVENT_FILTER_FIELDS,
+        (
+            "event",
+            "severity",
+            "enterprise_name",
+            "username",
+            "gateway_name",
+            "message",
+        ),
     )
 
 

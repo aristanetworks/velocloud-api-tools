@@ -82,7 +82,7 @@ from pyvelo.client.enums.metrics import (
 )
 from pyvelo.client.filters.request import FilterableRequest
 from pyvelo.client.filters.spec import Field as FilterField
-from pyvelo.client.filters.spec import FilterSpec
+from pyvelo.client.filters.spec import FilterSpec, QuickSearch
 from pyvelo.client.filters.wire import FLAT_OPS, FlatWire, SortItem
 from pyvelo.client.models.configuration.common import AddressType
 from pyvelo.client.schemas.firewall_filter_spec import (
@@ -745,6 +745,9 @@ class GetEdgeFlowVisibilityMetrics(PaginatedVcoModel, FilterableRequest):
         sort_item=FlowVisibilitySortSpec.of,
         ranks=RANKS,
         text_match_ignores_case=False,
+        quick_search=QuickSearch(
+            ("source_ip", "dest_ip", "dest_fqdn", "dest_domain"), "escape"
+        ),
     )
     enterprise_id: int | MISSING = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
