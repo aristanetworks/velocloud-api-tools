@@ -220,10 +220,10 @@ class GetEnterpriseEdgeList(FilterableRequest, PaginatedVcoModel):
         text_equality_ignores_case=True,
         item_type=GetEnterpriseEdgeListItem,
         sort_item=EdgeListSortItem.of,
-        tie_key=S.id.asc(),
+        tie_key=S.edge_id.asc(),
         quick_search=QuickSearch(
             (
-                "name",
+                "edge_name",
                 "description",
                 "build_number",
                 "software_version",

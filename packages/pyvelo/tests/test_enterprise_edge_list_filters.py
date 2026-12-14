@@ -35,14 +35,14 @@ async def test_a_name_filter_reaches_the_vco_under_an_and_root(
     client: VcoClient, sent: list[JsonObject]
 ) -> None:
     paged = client.get_enterprise_edge_list(
-        GetEnterpriseEdgeList(enterprise_id=1), filters=F.name == "hub-a"
+        GetEnterpriseEdgeList(enterprise_id=1), filters=F.edge_name == "hub-a"
     )
     _ = await paged
     assert sent[0]["filters"] == {
         "and": [{"field": "name", "operator": "is", "value": "hub-a"}]
     }
     assert paged.filter_report is not None
-    assert paged.filter_report.sent == (F.name == "hub-a",)
+    assert paged.filter_report.sent == (F.edge_name == "hub-a",)
 
 
 async def test_a_created_bound_reaches_the_vco_as_given(
@@ -66,7 +66,7 @@ async def test_a_name_sort_is_sent_with_the_id_tie(
     client: VcoClient, sent: list[JsonObject]
 ) -> None:
     paged = client.get_enterprise_edge_list(
-        GetEnterpriseEdgeList(), sort=[S.name.asc()]
+        GetEnterpriseEdgeList(), sort=[S.edge_name.asc()]
     )
     _ = await paged
     assert sent[0]["sortBy"] == [
@@ -74,7 +74,7 @@ async def test_a_name_sort_is_sent_with_the_id_tie(
         {"attribute": "id", "type": "ASC"},
     ]
     assert paged.filter_report is not None
-    assert paged.filter_report.sort_sent == (S.name.asc(), S.id.asc())
+    assert paged.filter_report.sort_sent == (S.edge_name.asc(), S.edge_id.asc())
 
 
 async def test_quick_search_reaches_the_vco(
@@ -135,7 +135,7 @@ _JOINED = [
 
 @pytest.mark.parametrize(("field", "vco_name"), _JOINED)
 def test_a_joined_field_is_sent_at_the_top_level(field: str, vco_name: str) -> None:
-    plan = split((getattr(F, field) == "x") & (F.name == "a"), _SPEC, None)
+    plan = split((getattr(F, field) == "x") & (F.edge_name == "a"), _SPEC, None)
     assert plan.request(GetEnterpriseEdgeList()).model_dump(by_alias=True)[
         "filters"
     ] == {
@@ -149,7 +149,7 @@ def test_a_joined_field_is_sent_at_the_top_level(field: str, vco_name: str) -> N
 @pytest.mark.parametrize(("field", "vco_name"), _JOINED)
 def test_a_joined_field_inside_a_group_is_refused(field: str, vco_name: str) -> None:
     with pytest.raises(FilterError, match="top level"):
-        _ = split((getattr(F, field) == vco_name) | (F.name == "a"), _SPEC, None)
+        _ = split((getattr(F, field) == vco_name) | (F.edge_name == "a"), _SPEC, None)
 
 
 def test_a_link_status_filter_reaches_the_vco() -> None:
@@ -208,3 +208,52 @@ def test_a_test_the_vco_was_not_seen_to_apply_is_refused(condition: Filter) -> N
 def test_a_joined_profile_is_not_sortable(field: str) -> None:
     with pytest.raises(FilterError, match="is not sortable"):
         _ = sort_split([getattr(S, field).asc()], _SPEC)
+
+
+async def test_a_between_on_created_reaches_the_wire_as_two_bounds(
+    client: VcoClient, sent: list[JsonObject]
+) -> None:
+    low, high = "2026-12-01T00:00:00.000Z", "2026-12-02T00:00:00.000Z"
+    _ = await client.get_enterprise_edge_list(
+        GetEnterpriseEdgeList(), filters=F.created.between(low, high)
+    )
+    assert sent[0]["filters"] == {
+        "and": [
+            {"field": "created", "operator": "greaterOrEquals", "value": low},
+            {"field": "created", "operator": "lesserOrEquals", "value": high},
+        ]
+    }
+
+
+def test_a_between_on_software_updated_is_sent() -> None:
+    condition = F.software_updated.between(
+        "2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z"
+    )
+    assert split(condition, _SPEC, None).report.sent == (condition,)
+
+
+async def test_an_ha_state_filter_is_applied_by_pyvelo(
+    mock_vco_client: MockVcoClientFactory, sent: list[JsonObject]
+) -> None:
+    rows: list[JsonObject] = [
+        {"id": 1, "name": "a", "haState": "FAILED"},
+        {"id": 2, "name": "b", "haState": "READY"},
+    ]
+    vco = await mock_vco_client(paged_rows_handler(sent, rows))
+    collected = await vco.get_enterprise_edge_list(
+        GetEnterpriseEdgeList(), filters=F.ha_state == "FAILED"
+    ).collect(10)
+    assert "haState" not in str(sent[0].get("filters"))
+    assert [edge.id_ for edge in collected.items] == [1]
+
+
+async def test_an_ha_state_sort_is_sent_as_ha(
+    client: VcoClient, sent: list[JsonObject]
+) -> None:
+    _ = await client.get_enterprise_edge_list(
+        GetEnterpriseEdgeList(), sort=[S.ha_state.asc()]
+    )
+    assert sent[0]["sortBy"] == [
+        {"attribute": "ha", "type": "ASC"},
+        {"attribute": "id", "type": "ASC"},
+    ]

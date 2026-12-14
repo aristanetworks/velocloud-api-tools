@@ -319,6 +319,15 @@ class Field:
         self._check_ops()
         self._check_server_ops()
         self._check_vco_only()
+        self._check_root_only()
+
+    def _check_root_only(self) -> None:
+        if self.root_only and not isinstance(self.where, Server):
+            raise FilterError(
+                f"field {self.name!r} is root_only but is filtered by "
+                f"{type(self.where).__name__.lower()}: only a condition sent to the "
+                f"VCO has a top level to keep it at. Declare it with server(...)"
+            )
 
     def _check_vco_only(self) -> None:
         if not self.vco_only:

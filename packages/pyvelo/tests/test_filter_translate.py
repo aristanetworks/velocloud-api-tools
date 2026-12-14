@@ -1212,10 +1212,16 @@ def test_root_only_field_in_a_nested_group_is_refused() -> None:
     assert "refuses the call" in str(error.value)
 
 
-def test_root_only_field_in_a_nested_all_is_refused() -> None:
+def test_root_only_field_in_a_group_under_the_root_is_refused() -> None:
     nested = (F.name == "e") & ((F.profile == "p") | (F.name == "f"))
     with pytest.raises(FilterError, match=r"profile.*top level"):
         _ = split(nested, _ROOT_ONLY_SPEC, None)
+
+
+def test_root_only_field_in_a_nested_all_is_flattened_to_the_root() -> None:
+    nested = (F.name == "e") & ((F.profile == "p") & (F.name == "f"))
+    plan = split(nested, _ROOT_ONLY_SPEC, None)
+    assert plan.report.sent == (F.name == "e", F.profile == "p", F.name == "f")
 
 
 def test_root_only_field_in_a_group_left_to_pyvelo_is_not_refused() -> None:

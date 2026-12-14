@@ -10,7 +10,9 @@
 | text ``==`` and ``in`` | the VCO reads no LIKE wildcards in them |
 | edge links | each edge field as ``edge.<path>`` of a link item, plus ``link_*`` |
 | edge list | ``getEnterpriseEdgeList``: only operators seen honoured on a live VCO |
+| edge list ``ha_state`` | applied by pyvelo; the VCO sorts it as ``ha`` |
 | joined | ``profile``, ``operator_profile``, ``analytics_mode``: top level only |
+| joined sort | only ``analytics_mode`` sorts |
 """
 
 from dataclasses import replace
@@ -48,6 +50,7 @@ _NAME_OPS: Final[frozenset[Op]] = EQUALITY_OPS | frozenset[Op](
     {"contains", "not_contains", "starts_with", "ends_with"}
 )
 _RANGE: Final[frozenset[Op]] = frozenset({"==", ">=", "<="})
+_RANGE_DATE: Final[frozenset[Op]] = _RANGE | frozenset[Op]({"between"})
 _JOINED_OPS: Final[frozenset[Op]] = frozenset(
     {"==", "contains", "starts_with", "is_null"}
 )
@@ -137,7 +140,7 @@ def _joined(name: str, vco_name: str, *, sort: bool = False) -> Field:
 
 
 EDGE_LIST_FILTER_FIELDS: Final[tuple[Field, ...]] = (
-    _text("name", "name", _NAME_OPS),
+    Field("edge_name", Text, server("name"), ops=_NAME_OPS, sort="server", item="name"),
     Field(
         "description",
         Text,
@@ -160,13 +163,20 @@ EDGE_LIST_FILTER_FIELDS: Final[tuple[Field, ...]] = (
     _joined("profile", "profile"),
     _joined("operator_profile", "operatorProfile"),
     _joined("analytics_mode", "analyticsMode", sort=True),
-    Field("id", Integer, server("id"), ops=_RANGE, sort="server", item="id_"),
-    Field("created", Date, server("created"), ops=_RANGE, sort="server"),
+    Field(
+        "edge_id",
+        Integer,
+        server("id"),
+        ops=_RANGE,
+        sort="server",
+        item="id_",
+    ),
+    Field("created", Date, server("created"), ops=_RANGE_DATE, sort="server"),
     Field(
         "software_updated",
         Date,
         server("softwareUpdated"),
-        ops=_RANGE | frozenset[Op]({"is_null"}),
+        ops=_RANGE_DATE | frozenset[Op]({"is_null"}),
         sort="server",
     ),
     Field(
@@ -199,7 +209,10 @@ EDGE_LIST_FILTER_FIELDS: Final[tuple[Field, ...]] = (
         sort_name="activationTime",
     ),
     Field(
-        "logical_id",
+        "ha_state", EnumOf(HaState), client("ha_state"), sort="server", sort_name="ha"
+    ),
+    Field(
+        "edge_logical_id",
         Text,
         client("logical_id"),
         ops=EQUALITY_OPS,
@@ -251,4 +264,5 @@ class EdgeListSortItem(SortItem):
         "activationTime",
         "logicalId",
         "analyticsMode",
+        "ha",
     ]
