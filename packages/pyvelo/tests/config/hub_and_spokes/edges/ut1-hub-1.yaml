@@ -1,0 +1,27 @@
+kind: Edge
+name: ut1-hub-1
+profile: ut1-hub
+model: edge6X0
+interfaces:
+  GE1: {}
+  GE2: {}
+  GE3: {}
+  GE4: {address: 192.0.2.2/30}
+  GE5: {}
+  GE6: {}
+  LAG1: {}
+  LAG2: {}
+  SFP1: {}
+  SFP2: {}
+segments:
+  Global Segment:
+    bgp:
+      local_as: 65000
+      neighbors:
+        192.0.2.1:
+          remote_as: 65100
+          inbound: [allow-dc]
+      filters:
+        allow-dc:
+          - {prefix: 10.0.0.0/8, action: permit}
+          - {prefix: 0.0.0.0/0, action: deny}

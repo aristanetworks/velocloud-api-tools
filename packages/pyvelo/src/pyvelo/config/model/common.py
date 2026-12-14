@@ -1,0 +1,157 @@
+"""Value types and checks shared by the user-model resources."""
+
+import re
+from collections import Counter
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from datetime import timedelta
+from ipaddress import IPv4Network
+from typing import Annotated, ClassVar, Final
+
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    PlainSerializer,
+    PlainValidator,
+    StringConstraints,
+    WithJsonSchema,
+)
+
+from pyvelo.config.flatten import FieldPath, render_path
+from pyvelo.config.ownership import Kind, Set
+from pyvelo.wire.families import FAMILIES, Port, ports
+
+_NAME: Final = r"^[A-Za-z0-9][A-Za-z0-9 ._-]*$"
+_SHOWN: Final = {"h": 3600, "m": 60, "s": 1}
+_UNITS: Final = {"d": 86400, **_SHOWN}
+_DURATION: Final = re.compile(r"([1-9][0-9]*)([smhd])")
+_LAN_PORTS: Final = frozenset({"wired", "sfp"})
+
+GLOBAL_SEGMENT: Final = "Global Segment"
+
+
+class UserModel(BaseModel):
+    """The base of every user-model type: strict, frozen, documented."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+
+def _family(value: str) -> str:
+    if value not in FAMILIES:
+        raise ValueError(
+            f"unknown device family {value!r};"
+            f" write one of {', '.join(sorted(FAMILIES))}"
+        )
+    return value
+
+
+def _duration(value: object) -> timedelta:
+    seconds: int | None = None
+    if isinstance(value, timedelta) and value.total_seconds().is_integer():
+        seconds = int(value.total_seconds())
+    elif isinstance(value, int) and not isinstance(value, bool):
+        seconds = value
+    elif isinstance(value, str) and (match := _DURATION.fullmatch(value)):
+        seconds = int(match[1]) * _UNITS[match[2]]
+    if seconds is None or seconds <= 0:
+        raise ValueError(
+            f"not a duration: {value!r}; write whole seconds above 0 or <n>s, <n>m,"
+            " <n>h or <n>d, such as 24h"
+        )
+    return timedelta(seconds=seconds)
+
+
+def _render_duration(value: timedelta) -> str:
+    seconds = int(value.total_seconds())
+    unit, size = next((u, s) for u, s in _SHOWN.items() if seconds % s == 0)
+    return f"{seconds // size}{unit}"
+
+
+def _sorted_unique[T: (str, IPv4Network)](members: tuple[T, ...]) -> tuple[T, ...]:
+    repeated = sorted(str(m) for m, n in Counter(members).items() if n > 1)
+    if repeated:
+        raise ValueError(
+            f"listed more than once: {', '.join(repeated)}; list each once"
+        )
+    return tuple(sorted(members))
+
+
+type Name = Annotated[str, StringConstraints(pattern=_NAME)]
+type SegmentName = Name
+type Family = Annotated[
+    str,
+    AfterValidator(_family),
+    WithJsonSchema({"type": "string", "enum": sorted(FAMILIES)}),
+]
+type Asn = Annotated[int, Field(ge=1, le=4294967295)]
+type VlanId = Annotated[int, Field(ge=1, le=4094)]
+type Duration = Annotated[
+    timedelta,
+    PlainValidator(_duration),
+    PlainSerializer(_render_duration, return_type=str),
+    WithJsonSchema(
+        {
+            "anyOf": [
+                {"type": "integer", "minimum": 1},
+                {"type": "string", "pattern": f"^{_DURATION.pattern}$"},
+            ]
+        }
+    ),
+]
+type SortedSet[T: (str, IPv4Network)] = Annotated[
+    tuple[T, ...], AfterValidator(_sorted_unique), Set()
+]
+
+
+@dataclass(frozen=True)
+class ResourceKey:
+    """A resource's identity: its kind and name."""
+
+    kind: Kind
+    name: str
+
+
+def lan_ports(family: str) -> dict[str, Port]:
+    """The wired and SFP ports of *family* by name."""
+    return {p.name: p for p in ports(family) if p.type in _LAN_PORTS}
+
+
+def port_problems(path: FieldPath, family: str, names: Iterable[str]) -> list[str]:
+    """What is wrong with *names* as the full list of *family*'s ports."""
+    expected = lan_ports(family)
+    missing = sorted(expected.keys() - set(names))
+    unknown = sorted(set(names) - expected.keys())
+    if not missing and not unknown:
+        return []
+    wrong = [f"missing {', '.join(missing)}"] if missing else []
+    wrong += [f"unknown {', '.join(unknown)}"] if unknown else []
+    return [
+        (
+            f"{render_path(path)}: {'; '.join(wrong)}; list exactly the {family}"
+            f" wired and SFP ports: {', '.join(expected)}"
+        )
+    ]
+
+
+def repeated_names(path: FieldPath, names: Iterable[str]) -> list[str]:
+    """A problem for each name listed more than once at *path*."""
+    repeated = sorted(n for n, count in Counter(names).items() if count > 1)
+    return [
+        f"{render_path(path)}: name {n!r} is used more than once; give each its own"
+        for n in repeated
+    ]
+
+
+def refuse(problems: list[str]) -> None:
+    """Raise one error listing *problems*, if any."""
+    if problems:
+        raise ValueError("\n".join(problems))
+
+
+def names_of(mapping: Mapping[str, object]) -> str:
+    """The keys of *mapping*, for a message."""
+    return ", ".join(mapping) or "(none)"
