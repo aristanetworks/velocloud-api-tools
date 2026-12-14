@@ -5,13 +5,14 @@ from typing import Any, Final
 import pytest
 from lab_stages import profile_at, readable
 from put_context import desired_at
+from put_frames import FRAMES, frame_violations
 from pyvelo.config.bindings.desired import PutError
 from pyvelo.config.bindings.interfaces_get import INTERFACES
 from pyvelo.config.bindings.interfaces_put import put_models
 from pyvelo.config.bindings.puts import INTERFACES_PUT, VLANS_PUT
 from pyvelo.config.bindings.vlans_get import VLANS, DhcpPool, dhcp_pool, networks
 from pyvelo.config.bindings.vlans_put import put_vlans
-from pyvelo.config.model.common import lan_ports
+from pyvelo.config.model.common import GLOBAL_SEGMENT, lan_ports
 from pyvelo.config.model.profile import (
     Access,
     DhcpServer,
@@ -19,6 +20,7 @@ from pyvelo.config.model.profile import (
     Interface,
     ModelSettings,
     PerEdge,
+    Routed,
     Shared,
     Trunk,
     Vlan,
@@ -174,6 +176,24 @@ def test_routed_port_changing_role_is_written_as_the_ui_does() -> None:
     row = ports(written, "routedInterfaces")["GE4"]
     assert ports(wire, "routedInterfaces")["GE4"]["wanOverlay"] == "AUTO_DISCOVERED"
     assert differences(row, after) == []
+
+
+def test_role_change_without_a_template_keeps_unmapped_keys() -> None:
+    stage = "02-hub-profile-created"
+    wire = spoke(stage, "ut1-hub")
+    value = models_at(stage, "ut1-hub")
+    lan = Routed(mode="routed", role="lan", addressing="dhcp", segment=GLOBAL_SEGMENT)
+    interfaces = {**value["virtual"].interfaces, "LAG4": lan}
+    value["virtual"] = ModelSettings(interfaces=interfaces)
+    written = put_models(wire, value, desired_at(stage))
+    frame = FRAMES["Profile", "models"]
+    row = ports(written, "routedInterfaces", "virtual")["LAG4"]
+    assert row["wanOverlay"] == "DISABLED"
+    assert frame_violations(frame, wire, written) == []
+    row["l2"]["MTU"] += 1
+    assert frame_violations(frame, wire, written) == [
+        "deviceSettings: unmapped keys of ('virtual', 'routedInterfaces', 'LAG4', None)"
+    ]
 
 
 def test_port_made_switched_leaves_no_routed_row() -> None:

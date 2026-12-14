@@ -5,6 +5,7 @@ from typing import Final
 from put_context import Wire
 from pyvelo.config.bindings.helpers import rows_at
 from pyvelo.config.bindings.interfaces_get import ROLES
+from pyvelo.config.bindings.interfaces_put import port_template
 from pyvelo.config.model.common import lan_ports
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
 from pyvelo.core.json import Json, copy_json, is_dict
@@ -79,9 +80,16 @@ def _blocks(data: dict[str, Json]) -> dict[str, dict[str, Json]]:
     return {f: b for f, b in found.items() if is_dict(b) and f in FAMILIES}
 
 
+def _rebuilt_role(family: str, row: dict[str, Json]) -> Json:
+    role = ROLES.get(row.get("wanOverlay"))
+    if role is None or port_template(f"routed_{role}_port", family) is None:
+        return None
+    return role
+
+
 def _port_rows(data: dict[str, Json]) -> Rows:
     return {
-        (family, ".".join(path), name, ROLES.get(row.get("wanOverlay"))): row
+        (family, ".".join(path), name, _rebuilt_role(family, row)): row
         for family, block in _blocks(data).items()
         for path in PORT_LISTS
         for row in rows_at(block, *path)

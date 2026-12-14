@@ -53,7 +53,8 @@ def _find(rows: list[Json], port: str) -> dict[str, Json] | None:
     return next((r for r in rows if is_dict(r) and r.get("name") == port), None)
 
 
-def _template(name: str, family: str) -> dict[str, Json] | None:
+def port_template(name: str, family: str) -> dict[str, Json] | None:
+    """Port template *name* for *family*, or None where none was captured."""
     try:
         return stamped(f"{name}_{family}")
     except FileNotFoundError:
@@ -70,13 +71,13 @@ def _placed(
     if (row := _find(rows, port)) is not None:
         role = ROLES.get(row.get("wanOverlay"))
         new_role = isinstance(mode, Routed) and role not in {None, mode.role}
-        if new_role and (template := _template(name, family)) is not None:
+        if new_role and (template := port_template(name, family)) is not None:
             row = as_object(rebuilt(template, row))
             rows[:] = [row if is_dict(r) and r.get("name") == port else r for r in rows]
         return row
     if _find(others, port) is None:
         raise PutError(f"models.{family} has no row for port {port}")
-    if (template := _template(name, family)) is None:
+    if (template := port_template(name, family)) is None:
         raise PutError(f"no {name} template for {family}")
     row = template | {"name": port}
     others[:] = [r for r in others if not (is_dict(r) and r.get("name") == port)]
