@@ -61,5 +61,5 @@ EDGE: Final = checked(
 )
 EDGE_SEGMENT: Final = checked((BGP,), EdgeSegment)
 ADDRESS_GROUP: Final = checked((ADDRESS_GROUP_PREFIXES,), AddressGroup, FIXED)
-RECORD_FIELDS: Final = frozenset({"profile", "model", "licence"})
+RECORD_FIELDS: Final = frozenset(b.field for b in EDGE if b.source == "record")
 EDGE_GUARDS: Final[list[EdgeGuard]] = [own_firewall, own_business_policy]

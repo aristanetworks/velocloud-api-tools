@@ -2,7 +2,7 @@
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Final
+from typing import Final, Literal
 
 from pyvelo.core.json import Json, is_dict, is_list
 
@@ -25,9 +25,13 @@ LICENCE: Final = frozenset({"id", "name"})
 OBJECT_ROW: Final = frozenset(
     {"id", "logicalId", "name", "type", "object", "edgeId", "parentGroupId", "data"}
 )
-PROFILE_MODULES: Final = frozenset({"deviceSettings", "QOS", "firewall"})
-EDGE_MODULES: Final = frozenset({"deviceSettings", "firewall"})
-EDGE_MODULES_IF_PRESENT: Final = frozenset({"QOS"})
+type Module = Literal["deviceSettings", "QOS", "firewall"]
+
+PROFILE_MODULES: Final[frozenset[Module]] = frozenset(
+    {"deviceSettings", "QOS", "firewall"}
+)
+EDGE_MODULES: Final[frozenset[Module]] = frozenset({"deviceSettings", "firewall"})
+EDGE_MODULES_IF_PRESENT: Final[frozenset[Module]] = frozenset({"QOS"})
 
 
 @dataclass(frozen=True)

@@ -10,7 +10,7 @@ from pydantic import TypeAdapter, ValidationError
 from pyvelo.config.bindings.base import Read, Unrepresentable
 from pyvelo.config.flatten import render_value
 from pyvelo.config.load import validation_problems
-from pyvelo.config.snapshot import EdgeWire, ProfileWire
+from pyvelo.config.snapshot import EdgeWire, Module, ProfileWire
 from pyvelo.core.json import ABSENT, Json, Value, is_dict, is_list, same_json
 
 UNSUPPORTED: Final = "edge overrides are not supported yet"
@@ -35,7 +35,7 @@ def rows_at(value: Json, *path: str) -> list[dict[str, Json]]:
     return [row for row in as_list(value) if is_dict(row)]
 
 
-def module_data(wire: ProfileWire | EdgeWire, name: str) -> dict[str, Json]:
+def module_data(wire: ProfileWire | EdgeWire, name: Module) -> dict[str, Json]:
     """The data of module *name*, which the snapshot keeps only as an object."""
     data = wire.modules[name].get("data")
     if not is_dict(data):
@@ -43,7 +43,9 @@ def module_data(wire: ProfileWire | EdgeWire, name: str) -> dict[str, Json]:
     return data
 
 
-def refs(wire: ProfileWire | EdgeWire, module: str, ref: str) -> list[dict[str, Json]]:
+def refs(
+    wire: ProfileWire | EdgeWire, module: Module, ref: str
+) -> list[dict[str, Json]]:
     """The rows of *ref* in module *module*, whether stored as one row or a list."""
     found = wire.modules.get(module, {}).get("refs")
     value = found.get(ref) if is_dict(found) else None
@@ -67,7 +69,7 @@ def segment_name(segment: dict[str, Json]) -> str:
 
 def per_segment[T](
     wire: ProfileWire | EdgeWire,
-    module: str,
+    module: Module,
     read: Callable[[str, dict[str, Json]], Read[T] | None],
 ) -> Read[dict[str, Read[T]]]:
     """*read* of each segment of *module* by name; None leaves out, a repeat holds."""
@@ -90,7 +92,9 @@ def per_segment[T](
 
 
 def segments_where(
-    wire: ProfileWire | EdgeWire, module: str, test: Callable[[dict[str, Json]], bool]
+    wire: ProfileWire | EdgeWire,
+    module: Module,
+    test: Callable[[dict[str, Json]], bool],
 ) -> Read[frozenset[str]]:
     """The segments of *module* whose entry passes *test*, or why one cannot be read."""
     found = per_segment(wire, module, lambda _, entry: test(entry))

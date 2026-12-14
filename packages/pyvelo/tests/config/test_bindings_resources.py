@@ -1,4 +1,5 @@
 import copy
+import dataclasses
 from ipaddress import IPv4Interface, IPv4Network
 
 from lab_stages import categories, snapshot
@@ -202,7 +203,8 @@ def test_refs_reads_one_row_or_a_list() -> None:
     rows = refs(hub, "deviceSettings", "deviceSettings:segment")
     assert [row["name"] for row in rows] == ["Global Segment"]
     assert refs(hub, "deviceSettings", "deviceSettings:none") == []
-    assert refs(hub, "missing", "deviceSettings:segment") == []
+    bare = dataclasses.replace(hub, modules={})
+    assert refs(bare, "deviceSettings", "deviceSettings:segment") == []
 
 
 def test_expect_names_the_first_differing_key() -> None:
