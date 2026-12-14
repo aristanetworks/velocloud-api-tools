@@ -206,10 +206,11 @@ def _neighbors(raw: Json, names: dict[str, str]) -> Read[dict[IPv4Address, Neigh
 
 def _local_as(block: dict[str, Json]) -> Read[int]:
     asn, lower = block.get("ASN"), block.get("asn")
-    if lower is not None and str(lower) != str(asn):
+    if asn is not None and lower is not None and str(lower) != str(asn):
         return Unrepresentable(
             f"ASN is {json.dumps(asn)} but asn is {json.dumps(lower)}"
         )
+    asn = lower if asn is None else asn
     try:
         return int(str(asn))
     except ValueError:
