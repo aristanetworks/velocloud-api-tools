@@ -550,6 +550,22 @@ async def test_a_late_report_of_parts_also_sent_spends_no_budget() -> None:
     assert (late.scanned, late.truncated) == (20, False)
 
 
+async def test_a_read_its_cell_counts_rows_missing_from_is_truncated_at_its_end() -> (
+    None
+):
+    paged, _ = make(rows(2, 2))
+    late = paged.reported_late(LateReport(missing=3))
+
+    assert len(await late) == 4
+    assert (late.truncated, late.truncated_reason, late.missing) == (
+        True,
+        "short_of_count",
+        3,
+    )
+    got = await late.collect(1)
+    assert (got.truncated, got.reason) == (True, "max_items")
+
+
 def test_a_report_set_after_a_late_one_replaces_it() -> None:
     paged, _ = make(rows(2, 2))
     assert paged.reported_late(LateReport()).reported(REPORT).filter_report is REPORT

@@ -108,6 +108,30 @@ def _halves(span: _Span, count: int) -> list[_Span]:
     return [(start, middle), (middle + 1, end)]
 
 
+def _fresh(
+    rows: list[FirewallLogEntry], seen: set[str], read: set[str]
+) -> list[FirewallLogEntry]:
+    """The *rows* not yet yielded; their search IDs join *seen* and *read*."""
+    fresh = [e for e in rows if e.search_id not in seen]
+    ids = [e.search_id for e in rows if e.search_id is not None]
+    seen.update(ids)
+    read.update(ids)
+    return fresh
+
+
+def _reread(
+    window: _Span, reply: SearchReply, offset: int, read: set[str], cell: LateReport
+) -> list[_Span]:
+    """The halves of a hit *window* read to its end with fewer rows than it counts."""
+    short = reply.count - len(read)
+    if reply.form != "hit" or offset < reply.count or short <= 0:
+        return []
+    if window[0] == window[1]:
+        cell.missing += short
+        return []
+    return _halves(window, reply.count)
+
+
 class FirewallMixin(Protocol):
     """Operations for firewall/ API endpoints."""
 
@@ -200,7 +224,10 @@ class FirewallMixin(Protocol):
         """Read an enterprise's firewall log entries over the request's interval.
 
         The reply form decides the filter's split, so ``filter_report`` is None until
-        the first page is read and keeps the report recorded then.
+        the first page is read and keeps the report recorded then. A time window whose
+        offset pages come up short of its count is read again in halves, so its late
+        rows can arrive out of order; rows a single millisecond still lacks are counted
+        in ``missing`` and set ``truncated`` with reason ``short_of_count``.
         """
         _ = split(filters, HIT_REPLY_SPEC, None)
         _ = split(filters, ROW_REPLY_SPEC, None)
@@ -216,6 +243,7 @@ class FirewallMixin(Protocol):
             from pyvelo.resolvers.enterprise import enterprise_logical_id  # noqa: PLC0415 (the resolvers import the composed client)
 
             nonlocal keep
+            cell.missing = 0
             logical_id = await enterprise_logical_id(
                 cast("VcoClientProtocol", self), missing_or(request.enterprise_id, None)
             )
@@ -244,6 +272,7 @@ class FirewallMixin(Protocol):
             while windows:
                 window = windows.pop()
                 offset = 0
+                read: set[str] = set()
                 while True:
                     if not unread:
                         size = _size(limit, reply, offset)
@@ -254,10 +283,10 @@ class FirewallMixin(Protocol):
                         windows.extend(_halves(window, reply.count))
                         break
                     rows = _entries(reply, offset)
+                    fresh = _fresh(rows, seen, read)
                     offset += len(rows)
-                    fresh = [e for e in rows if e.search_id not in seen]
-                    seen.update(e.search_id for e in fresh if e.search_id is not None)
                     done = not rows or offset >= reply.count
+                    windows.extend(_reread(window, reply, offset, read, cell))
                     meta = PaginationMetadata(more=not done or bool(windows))
                     yield PaginatedResult.model_construct(metadata=meta, data=fresh)
                     if done:

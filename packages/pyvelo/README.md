@@ -737,7 +737,9 @@ kept but clamped to the largest page.
 without a filter has no scan budget. With one, the budget is `10 * max_items`
 rows in `collect` and 20,000 rows in the other modes. `.within(n)` sets the
 budget; `0` means unlimited. A read stopped by the budget sets `truncated`
-with reason `scan_budget`; one stopped by `max_items` uses `max_items`.
+with reason `scan_budget`; one stopped by `max_items` uses `max_items`. A read
+that reaches its end with fewer rows than the VCO counted sets `truncated` with
+reason `short_of_count`, and `missing` says how many rows it lacks.
 
 To leave an `async for` early, wrap it so the read is closed at once:
 

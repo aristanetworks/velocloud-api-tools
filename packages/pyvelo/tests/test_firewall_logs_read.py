@@ -49,11 +49,17 @@ def _parse(value: str) -> datetime:
 @final
 class FakeSearch:
     def __init__(
-        self, rows: list[dict[str, Any]], *, form: str = "hit", max_limit: int = 2000
+        self,
+        rows: list[dict[str, Any]],
+        *,
+        form: str = "hit",
+        max_limit: int = 2000,
+        unstable: bool = False,
     ) -> None:
         self.rows = rows
         self.form = form
         self.max_limit = max_limit
+        self.unstable = unstable
         self.calls: list[dict[str, str]] = []
 
     def __call__(self, request: httpx2.Request) -> httpx2.Response:
@@ -79,6 +85,8 @@ class FakeSearch:
             if start <= _parse(row["_source"]["timestamp"]) <= end
         ]
         offset, size = int(params["from"]), int(params["size"])
+        if self.unstable and offset == size < len(inside):
+            inside[size - 1], inside[size] = inside[size], inside[size - 1]
         if self.form == "row":
             size = min(size, self.max_limit)
         meta: dict[str, Any] = {"limit": size, "more": offset + size < len(inside)}
@@ -305,3 +313,33 @@ async def test_a_filtered_read_of_an_empty_interval_stops_after_one_row_call(
     assert await paged == []
     assert [call["size"] for call in server.calls] == ["1"]
     assert paged.filter_report is not None
+
+
+async def test_a_window_whose_pages_repeat_one_row_and_skip_another_is_read_again(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    server = FakeSearch(_hit_rows(5, timedelta(minutes=1)), unstable=True)
+    client = await mock_vco_client(server)
+    paged = client.get_firewall_logs(_request(limit=2))
+
+    entries = await paged
+
+    assert [e.session_id for e in entries] == [4, 3, 1, 0, 2]
+    assert not paged.truncated
+    assert paged.missing == 0
+
+
+async def test_a_millisecond_still_short_of_its_count_is_reported_as_missing_rows(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    server = FakeSearch([_hit_row(n, START) for n in range(5)], unstable=True)
+    client = await mock_vco_client(server)
+    paged = client.get_firewall_logs(_request(limit=2))
+
+    entries = await paged
+
+    assert [e.session_id for e in entries] == [0, 1, 3, 4]
+    assert (paged.truncated, paged.truncated_reason) == (True, "short_of_count")
+    assert paged.missing == 1
+    last = server.calls[-1]
+    assert last["startTime"] == last["endTime"] == "2026-01-01T00:00:00.000Z"

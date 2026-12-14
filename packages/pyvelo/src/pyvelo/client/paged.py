@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from pyvelo.client.filters.report import FilterReport
 
 type Fetch = Callable[[PaginatedVcoModel], AsyncGenerator[PaginatedResult[Any]]]
-type TruncationReason = Literal["max_items", "scan_budget"]
+type TruncationReason = Literal["max_items", "scan_budget", "short_of_count"]
 
 FILTERED_SCAN_BUDGET = 20_000
 COLLECT_SCAN_FACTOR = 10
@@ -38,6 +38,8 @@ class LateReport:
     """A read's filter report, recorded when its first page arrives."""
 
     value: FilterReport | None = None
+    missing: int = 0
+    """Rows the VCO counted that the read could not return."""
 
 
 @final
@@ -104,12 +106,17 @@ class Paged[T]:
 
     @property
     def truncated(self) -> bool:
-        """Whether the last read stopped early on a limit."""
+        """Whether the last read stopped early on a limit or came up short of count."""
         return self._truncated
 
     @property
+    def missing(self) -> int:
+        """Rows the VCO counted that the last read reached its end without."""
+        return self._late.missing if self._late is not None else 0
+
+    @property
     def truncated_reason(self) -> TruncationReason | None:
-        """Which limit stopped the last read, or None."""
+        """The limit that stopped the last read, ``short_of_count``, or None."""
         return self._truncated_reason
 
     @override
@@ -300,6 +307,9 @@ class Paged[T]:
                     self._truncated = True
                     self._truncated_reason = "scan_budget"
                     return
+        if self.missing:
+            self._truncated = True
+            self._truncated_reason = "short_of_count"
 
     async def _rows(self) -> AsyncGenerator[T]:
         if self._sort is not None:
