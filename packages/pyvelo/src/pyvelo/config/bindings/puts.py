@@ -18,6 +18,10 @@ from pyvelo.config.bindings import (
 )
 from pyvelo.config.bindings.base import Binding, SegmentBinding
 from pyvelo.config.bindings.desired import Desired
+from pyvelo.config.bindings.edge_interfaces_get import EDGE_INTERFACES
+from pyvelo.config.bindings.edge_interfaces_put import put_edge_interfaces
+from pyvelo.config.bindings.edge_vlans_get import EDGE_VLANS
+from pyvelo.config.bindings.edge_vlans_put import put_edge_vlans
 from pyvelo.config.bindings.interfaces_get import INTERFACES
 from pyvelo.config.bindings.interfaces_put import put_models
 from pyvelo.config.bindings.vlans_get import VLANS
@@ -68,6 +72,8 @@ def checked_puts[P: (Put[Any, Any], SegmentPut[Any, Any])](
 
 VLANS_PUT: Final = Put(VLANS, put_vlans)
 INTERFACES_PUT: Final = Put(INTERFACES, put_models)
+EDGE_VLANS_PUT: Final = Put(EDGE_VLANS, put_edge_vlans)
+EDGE_INTERFACES_PUT: Final = Put(EDGE_INTERFACES, put_edge_interfaces)
 
 PROFILE_PUTS: Final[tuple[Put[ProfileWire, Any], ...]] = checked_puts(
     (VLANS_PUT, INTERFACES_PUT), PROFILE
@@ -75,7 +81,9 @@ PROFILE_PUTS: Final[tuple[Put[ProfileWire, Any], ...]] = checked_puts(
 PROFILE_SEGMENT_PUTS: Final[tuple[SegmentPut[ProfileWire, Any], ...]] = checked_puts(
     (), PROFILE_SEGMENT
 )
-EDGE_PUTS: Final[tuple[Put[EdgeWire, Any], ...]] = checked_puts((), EDGE)
+EDGE_PUTS: Final[tuple[Put[EdgeWire, Any], ...]] = checked_puts(
+    (EDGE_VLANS_PUT, EDGE_INTERFACES_PUT), EDGE
+)
 EDGE_SEGMENT_PUTS: Final[tuple[SegmentPut[EdgeWire, Any], ...]] = checked_puts(
     (), EDGE_SEGMENT
 )

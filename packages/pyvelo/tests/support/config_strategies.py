@@ -390,6 +390,10 @@ def edge_interface(*, static: bool) -> st.SearchStrategy[EdgeInterface]:
     )
 
 
+def edge_vlan(prefix_length: int) -> st.SearchStrategy[EdgeVlan]:
+    return st.builds(EdgeVlan, address=_interfaces(st.just(prefix_length)))
+
+
 @st.composite
 def bgp(draw: st.DrawFn) -> Bgp:
     names = draw(st.lists(st.sampled_from(FILTER_NAMES), max_size=2, unique=True))
@@ -462,10 +466,7 @@ def edges(
         licence="std"
         if licensed
         else draw(st.none() | st.sampled_from(("std", "pro"))),
-        vlans={
-            n: EdgeVlan(address=draw(_interfaces(st.just(length))))
-            for n, length in per_edge.items()
-        },
+        vlans={n: draw(edge_vlan(length)) for n, length in per_edge.items()},
         interfaces=interfaces,
         segments={GLOBAL_SEGMENT: EdgeSegment(bgp=draw(st.none() | bgp()))}
         if draw(st.booleans())

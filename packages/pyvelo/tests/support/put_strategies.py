@@ -1,7 +1,7 @@
 from collections.abc import Callable
 from typing import Final
 
-from config_strategies import models, vlans
+from config_strategies import edge_interface, edge_vlan, models, vlans
 from hypothesis import strategies as st
 from put_context import Wire
 from put_frames import data_of, kind_of
@@ -9,8 +9,11 @@ from pyvelo.config.bindings.base import Unrepresentable
 from pyvelo.config.bindings.desired import Desired
 from pyvelo.config.bindings.helpers import as_list, segment_name
 from pyvelo.config.bindings.interfaces_get import INTERFACES
-from pyvelo.config.bindings.vlans_get import vlan_names
-from pyvelo.config.snapshot import ProfileWire
+from pyvelo.config.bindings.resources_get import edge_family
+from pyvelo.config.bindings.vlans_get import VLANS, vlan_names
+from pyvelo.config.model.common import lan_ports
+from pyvelo.config.model.profile import PerEdge, Routed
+from pyvelo.config.snapshot import EdgeWire, ProfileWire
 from pyvelo.core.json import is_dict
 
 type Values = Callable[[Wire, Desired], st.SearchStrategy[object]]
@@ -54,7 +57,48 @@ def _models(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
     return models(names, segments=segments_in(wire, "deviceSettings"), current=current)
 
 
+def _edge_profile(wire: Wire) -> tuple[EdgeWire, ProfileWire]:
+    if not isinstance(wire, EdgeWire) or wire.profile is None:
+        raise TypeError("not an edge wire with a profile")
+    return wire, wire.profile
+
+
+def _edge_vlans(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
+    _, profile = _edge_profile(wire)
+    found = VLANS.get(profile, ctx.names)
+    if isinstance(found, Unrepresentable):
+        raise TypeError(found.reason)
+    per_edge = {
+        name: st.none() | edge_vlan(vlan.addressing.prefix_length)
+        for name, vlan in found.items()
+        if isinstance(vlan.addressing, PerEdge)
+    }
+    return st.fixed_dictionaries(per_edge).map(
+        lambda drawn: {name: v for name, v in drawn.items() if v is not None}
+    )
+
+
+def _edge_interfaces(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
+    edge, profile = _edge_profile(wire)
+    family = edge_family(edge)
+    found = INTERFACES.get(profile, ctx.names)
+    if isinstance(family, Unrepresentable) or isinstance(found, Unrepresentable):
+        raise TypeError("the edge's family or the profile's ports cannot be read")
+    modes = found[family].interfaces
+    return st.fixed_dictionaries(
+        {
+            port: edge_interface(
+                static=isinstance(mode := modes.get(port), Routed)
+                and mode.addressing == "static"
+            )
+            for port in lan_ports(family)
+        }
+    )
+
+
 VALUES: Final[dict[tuple[str, str], Values]] = {
     ("Profile", "vlans"): _vlans,
     ("Profile", "models"): _models,
+    ("Edge", "vlans"): _edge_vlans,
+    ("Edge", "interfaces"): _edge_interfaces,
 }

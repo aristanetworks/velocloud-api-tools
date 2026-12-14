@@ -112,6 +112,7 @@ class Pair:
 VLANS: Final = frozenset({"vlans"})
 MODELS: Final = frozenset({"models"})
 LAN: Final = VLANS | MODELS
+INTERFACES: Final = frozenset({"interfaces"})
 
 
 def lab(
@@ -121,16 +122,23 @@ def lab(
 
 
 def check(
-    name: str, steps: tuple[str, str], profile: str, fields: frozenset[str]
+    name: str,
+    steps: tuple[str, str],
+    key: ResourceKey | str,
+    fields: frozenset[str],
 ) -> Pair:
     return Pair(
         (WRITE_CHECKS, f"{name}.{steps[0]}"),
         (WRITE_CHECKS, f"{name}.{steps[1]}"),
-        ResourceKey("Profile", profile),
+        key if isinstance(key, ResourceKey) else ResourceKey("Profile", key),
         fields,
         clean=fields != LAN,
         ui=False,
     )
+
+
+def provisioned(stage: str, key: ResourceKey) -> Pair:
+    return Pair((FIXTURES, stage), (FIXTURES, stage), key, VLANS, clean=False, ui=False)
 
 
 PAIRS: Final[tuple[Pair, ...]] = (
@@ -156,6 +164,21 @@ PAIRS: Final[tuple[Pair, ...]] = (
         LAN,
     ),
     check("10-vlan-pool-prefixes", ("0-setup", "1-profile-pools"), "chk-10-p", VLANS),
+    provisioned("17-spoke-edges", SPOKE_1),
+    provisioned("17-spoke-edges", SPOKE_2),
+    check(
+        "10-vlan-pool-prefixes",
+        ("1-profile-pools", "2-edge-addresses"),
+        ResourceKey("Edge", "chk-10-e"),
+        VLANS,
+    ),
+    lab(
+        "04-hub-edge-provisioned",
+        "05-hub-edge-ge4-bgp",
+        HUB_EDGE,
+        INTERFACES,
+        clean=False,
+    ),
 )
 NORMALISATIONS: Final = (
     (

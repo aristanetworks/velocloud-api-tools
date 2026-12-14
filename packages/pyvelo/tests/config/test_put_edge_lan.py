@@ -1,0 +1,169 @@
+import dataclasses
+from ipaddress import IPv4Interface
+from typing import Any, Final
+
+import pytest
+from lab_pairs import SPOKE_1, derived_before, provisioned
+from lab_stages import edge_at, edited, readable
+from put_context import desired_at
+from pyvelo.config.bindings.desired import PutError
+from pyvelo.config.bindings.edge_interfaces_get import EDGE_INTERFACES
+from pyvelo.config.bindings.edge_vlans_get import EDGE_VLANS
+from pyvelo.config.bindings.puts import (
+    EDGE_INTERFACES_PUT,
+    EDGE_PUTS,
+    EDGE_VLANS_PUT,
+)
+from pyvelo.config.bindings.vlans_get import VLANS, dhcp_pool, networks
+from pyvelo.config.bindings.vlans_put import put_vlans
+from pyvelo.config.model.edge import EdgeInterface, EdgeVlan
+from pyvelo.config.model.profile import PerEdge
+from pyvelo.config.snapshot import EdgeWire
+from pyvelo.core.json import Json
+from wire_approx import differences
+
+SPOKES: Final = "17-spoke-edges"
+CORP: Final = EdgeVlan(address=IPv4Interface("10.1.10.1/24"))
+GUEST: Final = EdgeVlan(address=IPv4Interface("10.1.20.1/24"))
+
+
+def spoke_1(stage: str = SPOKES) -> EdgeWire:
+    return edge_at(stage, "ut1-spoke-1")[0]
+
+
+def hub_1(stage: str) -> EdgeWire:
+    return edge_at(stage, "ut1-hub-1")[0]
+
+
+def row(wire: Any, name: str) -> dict[str, Json]:
+    return next(r for r in networks(wire) if r["name"] == name)
+
+
+def routed(wire: EdgeWire, port: str) -> Any:
+    data: Any = wire.modules["deviceSettings"]["data"]
+    return next(r for r in data["routedInterfaces"] if r["name"] == port)
+
+
+def put_vlans_at(wire: EdgeWire, value: dict[str, EdgeVlan], stage: str) -> EdgeWire:
+    return EDGE_VLANS_PUT.put(wire, value, desired_at(stage))
+
+
+def test_edge_puts_are_registered() -> None:
+    assert EDGE_PUTS == (EDGE_VLANS_PUT, EDGE_INTERFACES_PUT)
+
+
+def test_new_edge_rows_copy_the_profile_row_and_derive_ports() -> None:
+    before = derived_before(provisioned(SPOKES, SPOKE_1))
+    written = put_vlans_at(before, {"corp": CORP, "guest": GUEST}, SPOKES)
+    assert [r["interfaces"] for r in networks(written)] == [
+        ["GE1", "GE2"],
+        ["GE2"],
+        ["GE2"],
+    ]
+    for name in ("corp", "guest", "voice"):
+        assert differences(row(spoke_1(), name), row(written, name)) == []
+
+
+def test_removing_an_address_leaves_the_profile_prefix() -> None:
+    wire = spoke_1()
+    written = put_vlans_at(wire, {"guest": GUEST}, SPOKES)
+    assert row(written, "corp")["cidrIp"] is None
+    assert row(written, "corp")["cidrPrefix"] == row(wire.profile, "corp")["cidrPrefix"]
+
+
+def test_edge_vlan_put_refuses_an_edge_without_profile() -> None:
+    wire = dataclasses.replace(spoke_1(), profile=None)
+    with pytest.raises(PutError, match="no profile"):
+        put_vlans_at(wire, {"corp": CORP}, SPOKES)
+
+
+def with_corp_prefix(wire: EdgeWire, length: int) -> EdgeWire:
+    assert wire.profile is not None
+    _, names = edge_at(SPOKES, "ut1-spoke-1")
+    vlans = readable(VLANS.get(wire.profile, names))
+    narrow = PerEdge(mode="per_edge", prefix_length=length)
+    vlans["corp"] = vlans["corp"].model_copy(update={"addressing": narrow})
+    profile = put_vlans(wire.profile, vlans, desired_at(SPOKES))
+    return dataclasses.replace(wire, profile=profile)
+
+
+@pytest.mark.parametrize("length", [25, 28, 30])
+def test_edge_rows_carry_the_pool_of_the_profile_prefix(length: int) -> None:
+    wire = with_corp_prefix(spoke_1(), length)
+    value = {"corp": EdgeVlan(address=IPv4Interface(f"10.1.10.1/{length}"))}
+    written = put_vlans_at(wire, value | {"guest": GUEST}, SPOKES)
+    pool = dhcp_pool(length)
+    corp = row(written, "corp")
+    assert (corp["netmask"], corp["baseDhcpAddr"], corp["numDhcpAddr"]) == (
+        pool.netmask,
+        pool.base,
+        pool.count,
+    )
+    names = edge_at(SPOKES, "ut1-spoke-1")[1]
+    assert EDGE_VLANS.get(written, names) == value | {"guest": GUEST}
+
+
+def test_profile_prefix_change_rewrites_the_edge_pool() -> None:
+    wire = with_corp_prefix(spoke_1(), 25)
+    assert row(wire, "corp")["numDhcpAddr"] == dhcp_pool(24).count
+    value = {"corp": EdgeVlan(address=IPv4Interface("10.1.10.1/25")), "guest": GUEST}
+    corp = row(put_vlans_at(wire, value, SPOKES), "corp")
+    pool = dhcp_pool(25)
+    assert (corp["netmask"], corp["baseDhcpAddr"], corp["numDhcpAddr"]) == (
+        pool.netmask,
+        pool.base,
+        pool.count,
+    )
+
+
+def test_a_missing_row_on_an_addressed_edge_is_refused() -> None:
+    def drop_voice(modules: Any) -> None:
+        lan = modules["deviceSettings"]["data"]["lan"]
+        lan["networks"] = [r for r in lan["networks"] if r["name"] != "voice"]
+
+    wire = edited(spoke_1(), drop_voice)
+    with pytest.raises(PutError, match="voice"):
+        put_vlans_at(wire, {"corp": CORP, "guest": GUEST}, SPOKES)
+
+
+def test_existing_rows_keep_their_interfaces() -> None:
+    stage = "35-scratch-vlan"
+    wire, names = edge_at(stage, "ut1-spoke-1")
+    value = readable(EDGE_VLANS.get(wire, names))
+    value["corp"] = EdgeVlan(address=IPv4Interface("10.9.10.1/24"))
+    written = put_vlans_at(wire, value, stage)
+    assert row(written, "corp")["cidrIp"] == "10.9.10.1"
+    assert [r["interfaces"] for r in networks(written)] == [
+        r["interfaces"] for r in networks(wire)
+    ]
+    assert row(written, "scratch")["interfaces"] == ["GE2"]
+
+
+def interfaces_at(stage: str, **ports: EdgeInterface) -> dict[str, EdgeInterface]:
+    wire, names = edge_at(stage, "ut1-hub-1")
+    return readable(EDGE_INTERFACES.get(wire, names)) | ports
+
+
+def test_first_address_on_a_copied_row_is_stamped_as_the_ui_did() -> None:
+    stage = "04-hub-edge-provisioned"
+    ge4 = EdgeInterface(address=IPv4Interface("192.0.2.2/30"))
+    value = interfaces_at(stage, GE4=ge4)
+    written = EDGE_INTERFACES_PUT.put(hub_1(stage), value, desired_at(stage))
+    assert routed(written, "GE4") == routed(hub_1("05-hub-edge-ge4-bgp"), "GE4")
+
+
+def test_ports_without_addresses_are_left_as_provisioning_copied() -> None:
+    stage = "04-hub-edge-provisioned"
+    wire = hub_1(stage)
+    value = dict.fromkeys(interfaces_at(stage), EdgeInterface())
+    written = EDGE_INTERFACES_PUT.put(wire, value, desired_at(stage))
+    data: Any = wire.modules["deviceSettings"]["data"]
+    found: Any = written.modules["deviceSettings"]["data"]
+    assert found["routedInterfaces"] == data["routedInterfaces"]
+
+
+def test_removing_an_address_from_an_override_row_is_refused() -> None:
+    stage = "05-hub-edge-ge4-bgp"
+    value = interfaces_at(stage, GE4=EdgeInterface())
+    with pytest.raises(PutError, match="GE4"):
+        EDGE_INTERFACES_PUT.put(hub_1(stage), value, desired_at(stage))
