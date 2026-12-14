@@ -181,13 +181,36 @@ def test_the_policy_read_is_equal_across_conditional_backhaul() -> None:
     )
 
 
-def test_conditional_backhaul_on_critical_app_is_not_read() -> None:
+def test_a_rule_out_of_conditional_backhaul_is_unrepresentable() -> None:
     def change(segment: Any) -> None:
         keep_only_critical_app(segment)
-        action = segment["rules"][0]["action"]
-        action.update(allowConditionalBh=False, userDisableConditionalBh=True)
+        segment["rules"][0]["action"]["userDisableConditionalBh"] = True
 
-    assert policy(changed("16-rules", "QOS", change)) == (CRITICAL_APP,)
+    assert policy(changed("16-rules", "QOS", change)) == Unrepresentable(
+        "business policy rule 'critical-app' action:"
+        " userDisableConditionalBh is true, not false"
+    )
+
+
+def test_a_rule_without_conditional_backhaul_when_it_is_on_is_unrepresentable() -> None:
+    def change(segment: Any) -> None:
+        keep_only_critical_app(segment)
+        segment["rules"][0]["action"]["allowConditionalBh"] = False
+
+    assert policy(changed("16-rules", "QOS", change)) == Unrepresentable(
+        "business policy rule 'critical-app' action:"
+        " allowConditionalBh is false, not true"
+    )
+
+
+def test_a_rule_with_conditional_backhaul_when_it_is_off_is_unrepresentable() -> None:
+    wire_names = changed("16-rules", "QOS", keep_only_critical_app)
+    vpn = first_segment(wire_names[0], "deviceSettings")["vpn"]
+    vpn["conditionalBackhaul"] = False
+    assert policy(wire_names) == Unrepresentable(
+        "business policy rule 'critical-app' action:"
+        " allowConditionalBh is true, not false"
+    )
 
 
 def test_the_policy_is_held_at_the_next_seeded_rule_once_box_is_gone() -> None:

@@ -81,24 +81,35 @@ ROUTE_POLICIES: Final = {
     "edge2DataCenterRouteAction": "auto",
     "edge2EdgeRouteAction": "auto",
 }
-NOT_READ: Final = frozenset({"allowConditionalBh", "userDisableConditionalBh"})
+NOT_OPTED_OUT: Final[dict[str, Json]] = {"userDisableConditionalBh": False}
 QOS_KEYS: Final = frozenset({"type", "rxScheduler", "txScheduler"})
 
 
-def _action(label: str, action: dict[str, Json]) -> Read[PolicyAction]:
+def _backhaul(
+    label: str, action: dict[str, Json], *, conditional: bool
+) -> Unrepresentable | None:
+    if conditional:
+        return expect(label, action, {"allowConditionalBh": True}, NOT_OPTED_OUT)
+    return expect(label, action, {}, {"allowConditionalBh": False, **NOT_OPTED_OUT})
+
+
+def _action(
+    label: str, action: dict[str, Json], *, conditional: bool
+) -> Read[PolicyAction]:
     qos = as_object(action.get("QoS"))
     rx, tx = as_object(qos.get("rxScheduler")), as_object(qos.get("txScheduler"))
     if problem := (
         unknown_key(
             f"{label} action",
             action,
-            ("QoS", *ROUTE_POLICIES, *NOT_READ),
+            ("QoS", "allowConditionalBh", *ROUTE_POLICIES, *NOT_OPTED_OUT),
             TYPICAL_ACTION,
             TYPICAL_ACTION_IF_PRESENT,
         )
         or unknown_key(f"{label} QoS", qos, QOS_KEYS)
         or unknown_key(f"{label} rxScheduler", rx, TYPICAL_SCHEDULER, ("priority",))
         or unknown_key(f"{label} txScheduler", tx, TYPICAL_SCHEDULER, ("priority",))
+        or _backhaul(f"{label} action", action, conditional=conditional)
     ):
         return problem
     if (service_class := qos.get("type")) != SERVICE_CLASS:
@@ -157,7 +168,7 @@ def _match(label: str, match: dict[str, Json], names: Names) -> Read[PolicyMatch
     )
 
 
-def _rule(row: Json, names: Names) -> Read[BusinessPolicyRule]:
+def _rule(row: Json, names: Names, *, conditional: bool) -> Read[BusinessPolicyRule]:
     item = as_object(row)
     name = item.get("name")
     if not isinstance(name, str):
@@ -168,12 +179,20 @@ def _rule(row: Json, names: Names) -> Read[BusinessPolicyRule]:
     match = _match(label, as_object(item.get("match")), names)
     if isinstance(match, Unrepresentable):
         return match
-    action = _action(label, as_object(item.get("action")))
+    action = _action(label, as_object(item.get("action")), conditional=conditional)
     if isinstance(action, Unrepresentable):
         return action
     return built(
         label, lambda: BusinessPolicyRule(name=name, match=match, action=action)
     )
+
+
+def _conditional_backhaul(wire: ProfileWire) -> set[str]:
+    def on(_: str, entry: dict[str, Json]) -> Read[bool] | None:
+        vpn = as_object(entry.get("vpn"))
+        return True if vpn.get("conditionalBackhaul") is True else None
+
+    return set(per_segment(wire, "deviceSettings", on))
 
 
 @dataclass
@@ -187,14 +206,18 @@ class ProfileBusinessPolicy(ProfileSegmentBinding[tuple[BusinessPolicyRule, ...]
         self, wire: ProfileWire, names: Names
     ) -> dict[str, Read[tuple[BusinessPolicyRule, ...]]]:
         """The rules of each segment that has some, or why not."""
+        conditional = _conditional_backhaul(wire)
 
         def segment(
-            _: str, entry: dict[str, Json]
+            name: str, entry: dict[str, Json]
         ) -> Read[tuple[BusinessPolicyRule, ...]] | None:
             rows = entry.get("rules")
             if not is_list(rows) or not rows:
                 return None
-            return read_rules("business policy", rows, lambda row: _rule(row, names))
+            on = name in conditional
+            return read_rules(
+                "business policy", rows, lambda row: _rule(row, names, conditional=on)
+            )
 
         return per_segment(wire, "QOS", segment)
 
