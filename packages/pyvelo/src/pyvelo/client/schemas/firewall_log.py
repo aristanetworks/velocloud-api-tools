@@ -204,11 +204,12 @@ class FirewallLogEntry(VcoModel):
             if hit
             else _label(UrlReputationBand, {}, url_rep.get("urlReputation"))
         )
-        identified = hit and row.index is not None and row.id_ is not None
+        if hit and (row.index is None or row.id_ is None):
+            raise VcoOperationError(_METHOD, "the hit row has no _index or _id")
         return cls.model_validate(
             {
                 **source,
-                "searchId": f"{row.index}/{row.id_}" if identified else None,
+                "searchId": f"{row.index}/{row.id_}" if hit else None,
                 "timestamp": _timestamp(source),
                 "actionTaken": _label(FirewallAction, {}, source.get("actionTaken")),
                 "severity": _label(

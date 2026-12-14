@@ -308,3 +308,12 @@ def test_a_bool_score_is_no_score() -> None:
 
     assert entry.url_reputation_score is None
     assert entry.url_reputation is None
+
+
+@pytest.mark.parametrize("key", ["_index", "_id"])
+def test_a_hit_row_without_an_id_is_refused(key: str) -> None:
+    row = _hit_with()
+    del row[key]
+
+    with pytest.raises(VcoOperationError, match="no _index or _id"):
+        _ = _of(row, "hit")
