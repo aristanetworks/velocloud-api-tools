@@ -46,6 +46,8 @@ from pyvelo.client.schemas.metrics import (
     GetEdgeNetworkInterfaceSeries,
     GetEdgeSdwanPeerPathMetrics,
     GetEdgeSdwanPeerPathSeries,
+    GetEdgeStatusMetrics,
+    GetEdgeStatusSeries,
     GetEnterpriseFlowMetrics,
     GetGatewayStatusMetrics,
     GetGatewayStatusSeries,
@@ -64,6 +66,7 @@ from pyvelo.client.schemas.monitoring import (
     NniIdentifier,
 )
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
+from pyvelo.core import value_or
 from pyvelo.core.base import missing_if_none
 from pyvelo.core.filters import FieldRef, iter_conditions
 from pyvelo.frames._buckets import bucket_grid
@@ -91,10 +94,11 @@ from pyvelo.frames._flow import (
     read_enterprise_flow_metrics,
 )
 from pyvelo.frames._health import (
-    get_edge_health_metrics as _health_metrics,
-)
-from pyvelo.frames._health import (
-    get_edge_health_series as _health_series,
+    EDGE_IDENTITY,
+    GATEWAY_IDENTITY,
+    HealthContext,
+    health_series_frame,
+    health_totals_frame,
 )
 from pyvelo.frames._helpers import (
     get_field,
@@ -112,6 +116,7 @@ from pyvelo.frames._inventory import (
 from pyvelo.frames._link import (
     EdgeReadContext,
     aggregate_link_frame,
+    edge_cells,
     edge_link_series_frame,
     edge_link_totals_frame,
 )
@@ -143,7 +148,6 @@ from pyvelo.frames._names import (
 )
 from pyvelo.frames._qoe import QoeContext, qoe_frame
 from pyvelo.frames._series import (
-    denormalize_flat_series,
     denormalize_peer_path_series,
     denormalize_timeseries,
 )
@@ -915,6 +919,29 @@ class FrameReader:
     # Group 10: Edge Health (3 → 2)
     # -----------------------------------------------------------------------
 
+    async def _edge_health_context(
+        self,
+        method: str,
+        edge_id: int,
+        interval: ApiInterval,
+        *,
+        ids: bool = True,
+        **params: object,
+    ) -> HealthContext:
+        names = await self._names(ids=ids)
+        return HealthContext(
+            entity="edge",
+            identity=EDGE_IDENTITY,
+            cells=edge_cells(self._enterprise_id, edge_id, names),
+            enterprise_id=self._enterprise_id,
+            interval=interval,
+            source=Source(
+                method=method,
+                params=source_params(edge_id=edge_id, interval=interval, **params),
+            ),
+            warnings=names.warnings,
+        )
+
     async def get_edge_health_metrics(
         self,
         edge_id: int,
@@ -922,14 +949,19 @@ class FrameReader:
         *,
         metrics: list[StatusMetric] | None = None,
     ) -> Frame:
-        """An edge's status metrics over *interval*; *metrics* picks the columns."""
-        return await _health_metrics(
-            self._client,
-            edge_id,
-            interval,
-            enterprise_id=self._enterprise_id,
-            metrics=metrics,
+        """An edge's min, max and mean per health metric over *interval*, one row."""
+        requested = metrics or list(StatusMetric)
+        request = GetEdgeStatusMetrics(
+            edge_id=edge_id,
+            interval=interval,
+            enterprise_id=self._enterprise_or_missing,
+            metrics=requested,
         )
+        result = await self._client.get_edge_status_metrics(request)
+        ctx = await self._edge_health_context(
+            "get_edge_health_metrics", edge_id, interval, metrics=metrics
+        )
+        return health_totals_frame(result, requested, ctx)
 
     async def get_edge_health_series(
         self,
@@ -938,18 +970,45 @@ class FrameReader:
         *,
         metrics: list[StatusMetric] | None = None,
     ) -> Frame:
-        """An edge's status series over *interval*; *metrics* picks the columns."""
-        return await _health_series(
-            self._client,
+        """An edge's health samples over *interval*, one row per stored sample."""
+        requested = metrics or list(StatusMetric)
+        request = GetEdgeStatusSeries(
+            edge_id=edge_id,
+            interval=interval,
+            enterprise_id=self._enterprise_or_missing,
+            metrics=requested,
+        )
+        result = await self._client.get_edge_status_series(request)
+        ctx = await self._edge_health_context(
+            "get_edge_health_series",
             edge_id,
             interval,
-            enterprise_id=self._enterprise_id,
+            ids=bool(value_or(result.series, [])),
             metrics=metrics,
         )
+        return health_series_frame(value_or(result.series, []), requested, ctx)
 
     # -----------------------------------------------------------------------
-    # Group 11: Gateway Health (keep as-is)
+    # Group 11: Gateway Health
     # -----------------------------------------------------------------------
+
+    @staticmethod
+    def _gateway_health_context(
+        method: str, gateway_id: int, interval: ApiInterval, **params: object
+    ) -> HealthContext:
+        return HealthContext(
+            entity="gateway",
+            identity=GATEWAY_IDENTITY,
+            cells={"gateway_id": gateway_id},
+            enterprise_id=None,
+            interval=interval,
+            source=Source(
+                method=method,
+                params=source_params(
+                    gateway_id=gateway_id, interval=interval, **params
+                ),
+            ),
+        )
 
     async def get_gateway_health_metrics(
         self,
@@ -958,33 +1017,18 @@ class FrameReader:
         *,
         metrics: list[GatewayStatusMetric] | None = None,
     ) -> Frame:
-        """A gateway's status metrics over *interval*, as one row.
-
-        A metric the VCO does not give is null.
-        """
+        """A gateway's min, max and mean per health metric over *interval*, one row."""
+        requested = metrics or list(GatewayStatusMetric)
         request = GetGatewayStatusMetrics(
             gateway_id=gateway_id,
             interval=interval,
-            metrics=metrics or MISSING,
+            metrics=requested,
         )
         result = await self._client.get_gateway_status_metrics(request)
-        row: dict[str, Any] = {}
-        for field in (
-            "tunnel_count",
-            "tunnel_count_v6",
-            "cpu_pct",
-            "memory_pct",
-            "flow_count",
-            "handoff_queue_drops",
-            "connected_edges",
-        ):
-            val = getattr(result, field, None)
-            if val is not MISSING:
-                row[field] = val
-            else:
-                row[field] = None
-        columns = list(row.keys())
-        return Frame(columns=columns, rows=[row])
+        ctx = self._gateway_health_context(
+            "get_gateway_health_metrics", gateway_id, interval, metrics=metrics
+        )
+        return health_totals_frame(result, requested, ctx)
 
     async def get_gateway_health_series(
         self,
@@ -993,24 +1037,18 @@ class FrameReader:
         *,
         metrics: list[GatewayStatusMetric] | None = None,
     ) -> Frame:
-        """A gateway's status series over *interval*, one row per sample."""
+        """A gateway's health samples over *interval*, one row per stored sample."""
+        requested = metrics or list(GatewayStatusMetric)
         request = GetGatewayStatusSeries(
             gateway_id=gateway_id,
             interval=interval,
-            metrics=metrics or MISSING,
+            metrics=requested,
         )
         result = await self._client.get_gateway_status_series(request)
-        points = result.series if result.series is not MISSING and result.series else []
-        gw_fields = [
-            "cpu_pct",
-            "memory_pct",
-            "flow_count",
-            "tunnel_count",
-            "tunnel_count_v6",
-            "handoff_queue_drops",
-            "connected_edges",
-        ]
-        return denormalize_flat_series(list(points), gw_fields)
+        ctx = self._gateway_health_context(
+            "get_gateway_health_series", gateway_id, interval, metrics=metrics
+        )
+        return health_series_frame(value_or(result.series, []), requested, ctx)
 
     # -----------------------------------------------------------------------
     # Group 12: QoE

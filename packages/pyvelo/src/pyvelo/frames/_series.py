@@ -203,34 +203,6 @@ def _series_frame(
     )
 
 
-def denormalize_flat_series(
-    points: list[VcoModel | dict[str, Any]],
-    metric_fields: list[str],
-) -> Frame:
-    """Convert flat series points (like edge/gateway status series) into rows.
-
-    These responses have shape::
-
-        {series: [{start_time: ..., cpu_pct: 5.0, memory_pct: 30.0}, ...]}
-
-    Each point is already a flat row keyed by start_time.
-    """
-    if not points:
-        return Frame(columns=["timestamp", *metric_fields], rows=[])
-
-    rows: list[dict[str, Any]] = []
-    for point in points:
-        start_time = get_field(point, "start_time")
-        row: dict[str, Any] = {
-            "timestamp": _to_datetime(start_time),
-        }
-        for field in metric_fields:
-            row[field] = get_field(point, field)
-        rows.append(row)
-
-    return Frame(columns=["timestamp", *metric_fields], rows=rows)
-
-
 def _to_millis(value: Any) -> float:
     if isinstance(value, (int, float)):
         if value > _EPOCH_MILLIS_ABOVE:
@@ -241,15 +213,3 @@ def _to_millis(value: Any) -> float:
     if hasattr(value, "timestamp"):
         return value.timestamp() * 1000
     return 0.0
-
-
-def _to_datetime(value: Any) -> datetime | None:
-    if isinstance(value, datetime):
-        return value
-    if isinstance(value, (int, float)):
-        if value > _EPOCH_MILLIS_ABOVE:
-            return datetime.fromtimestamp(value / 1000, tz=UTC)
-        return datetime.fromtimestamp(value, tz=UTC)
-    if hasattr(value, "timestamp"):
-        return datetime.fromtimestamp(value.timestamp(), tz=UTC)
-    return None

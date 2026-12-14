@@ -13,7 +13,6 @@ from typing import Annotated, Any, ClassVar, Final
 from pydantic import (
     MISSING,
     BeforeValidator,
-    ConfigDict,
     Discriminator,
     Field,
     PlainSerializer,
@@ -113,6 +112,7 @@ from pyvelo.client.schemas.flow_filter_spec import (
 from pyvelo.client.schemas.monitoring import (
     GetEnterpriseEdgeLinkStatus,
     GetEnterpriseEdgeLinkStatusResultItem,
+    MetricSummary,
 )
 from pyvelo.core import Alias, ApiInterval, VcoModel, VcoTimestamp
 from pyvelo.core.base import PaginatedVcoModel
@@ -483,18 +483,18 @@ class GetEdgeStatusMetrics(VcoModel):
 
 
 class EdgeStatusMetricsResult(VcoModel):
-    tunnel_count: dict[str, float] | MISSING = MISSING
-    cpu_pct: dict[str, float] | MISSING = MISSING
-    memory_pct: dict[str, float] | MISSING = MISSING
-    flow_count: dict[str, float] | MISSING = MISSING
-    handoff_queue_drops: dict[str, float] | MISSING = MISSING
-    tunnel_count_v6: dict[str, float] | MISSING = MISSING
-    cpu_core_temp: dict[str, float] | MISSING = MISSING
-    route_count: dict[str, float] | MISSING = MISSING
-    route_count_v6: dict[str, float] | MISSING = MISSING
-    nat_count: dict[str, float] | MISSING = MISSING
-    flow_util_pct: dict[str, float] | MISSING = MISSING
-    tunnel_util_pct: dict[str, float] | MISSING = MISSING
+    tunnel_count: MetricSummary | MISSING = MISSING
+    cpu_pct: MetricSummary | MISSING = MISSING
+    memory_pct: MetricSummary | MISSING = MISSING
+    flow_count: MetricSummary | MISSING = MISSING
+    handoff_queue_drops: MetricSummary | MISSING = MISSING
+    tunnel_count_v6: MetricSummary | MISSING = MISSING
+    cpu_core_temp: MetricSummary | MISSING = MISSING
+    route_count: MetricSummary | MISSING = MISSING
+    route_count_v6: MetricSummary | MISSING = MISSING
+    nat_count: MetricSummary | MISSING = MISSING
+    flow_util_pct: MetricSummary | MISSING = MISSING
+    tunnel_util_pct: MetricSummary | MISSING = MISSING
     total: int | MISSING = MISSING
 
 
@@ -868,28 +868,22 @@ class GetEdgeStatusSeries(VcoModel):
 
 
 class EdgeStatusSeriesPoint(VcoModel):
-    """One tick in a getEdgeStatusSeries response.
-
-    Each item in the ``series`` array is a flat snapshot at a point in time,
-    with metric values as top-level keys rather than the {metric, data[]}
-    format used by getEdgeStatusSeries.
-    """
-
-    model_config: ClassVar[ConfigDict] = ConfigDict(extra="allow")
+    """One point of an edge status series."""
 
     start_time: VcoTimestamp
+    end_time: VcoTimestamp | MISSING = MISSING
+    tunnel_count: float | None | MISSING = MISSING
     cpu_pct: float | None | MISSING = MISSING
     memory_pct: float | None | MISSING = MISSING
     flow_count: float | None | MISSING = MISSING
-    tunnel_count: float | None | MISSING = MISSING
-    tunnel_count_v6: float | None | MISSING = MISSING
     handoff_queue_drops: float | None | MISSING = MISSING
+    tunnel_count_v6: float | None | MISSING = MISSING
+    cpu_core_temp: float | None | MISSING = MISSING
     route_count: float | None | MISSING = MISSING
     route_count_v6: float | None | MISSING = MISSING
     nat_count: float | None | MISSING = MISSING
     flow_util_pct: float | None | MISSING = MISSING
     tunnel_util_pct: float | None | MISSING = MISSING
-    cpu_core_temp: float | None | MISSING = MISSING
 
 
 class EdgeStatusSeriesResult(VcoModel):
@@ -1524,15 +1518,14 @@ class GetGatewayStatusMetrics(VcoModel):
 
 
 class GatewayStatusMetricsResult(VcoModel):
-    tunnel_count: dict[str, float] | MISSING = MISSING
-    tunnel_count_v6: Annotated[dict[str, float] | MISSING, Alias("tunnelCountV6")] = (
-        MISSING
-    )
-    cpu_pct: dict[str, float] | MISSING = MISSING
-    memory_pct: dict[str, float] | MISSING = MISSING
-    flow_count: dict[str, float] | MISSING = MISSING
-    handoff_queue_drops: dict[str, float] | MISSING = MISSING
-    connected_edges: dict[str, float] | MISSING = MISSING
+    tunnel_count: MetricSummary | MISSING = MISSING
+    tunnel_count_v6: MetricSummary | MISSING = MISSING
+    cpu_pct: MetricSummary | MISSING = MISSING
+    memory_pct: MetricSummary | MISSING = MISSING
+    flow_count: MetricSummary | MISSING = MISSING
+    handoff_queue_drops: MetricSummary | MISSING = MISSING
+    connected_edges: MetricSummary | MISSING = MISSING
+    total: int | MISSING = MISSING
 
 
 # ---------------------------------------------------------------------------
@@ -1550,15 +1543,17 @@ class GetGatewayStatusSeries(VcoModel):
 
 
 class GatewayStatusSeriesItem(VcoModel):
-    """Flat metric snapshot returned by gateway status series endpoints.
+    """One point of a gateway status series."""
 
-    Unlike HealthStatsTimeSeries (which has data/metric/tickInterval structure),
-    gateway status series items are flat dicts with startTime and metric values
-    like cpuPct, memoryPct, connectedEdges, etc.
-    """
-
-    model_config: ClassVar[ConfigDict] = ConfigDict(extra="allow")
-    start_time: VcoTimestamp | MISSING = MISSING
+    start_time: VcoTimestamp
+    end_time: VcoTimestamp | MISSING = MISSING
+    tunnel_count: float | None | MISSING = MISSING
+    tunnel_count_v6: float | None | MISSING = MISSING
+    cpu_pct: float | None | MISSING = MISSING
+    memory_pct: float | None | MISSING = MISSING
+    flow_count: float | None | MISSING = MISSING
+    handoff_queue_drops: float | None | MISSING = MISSING
+    connected_edges: float | None | MISSING = MISSING
 
 
 class GatewayStatusSeriesResult(VcoModel):

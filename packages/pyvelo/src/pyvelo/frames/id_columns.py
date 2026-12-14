@@ -21,6 +21,7 @@ def _label(name: str, description: str) -> Col:
 
 ENTERPRISE_ID: Final = _id("enterprise_id", "The enterprise's VCO ID.")
 EDGE_ID: Final = _id("edge_id", "The edge's VCO ID.")
+GATEWAY_ID: Final = _id("gateway_id", "The gateway's VCO ID.")
 LINK_ID: Final = _id("link_id", "The link's VCO ID.")
 SEGMENT_ID: Final = _id("segment_id", "The segment's VCO ID.")
 APP_ID: Final = _id("app_id", "The application's VCO ID.")
@@ -70,6 +71,7 @@ DEST_PORT: Final = Col(
 ENTITY_KEYS: Final[Mapping[str, tuple[str, ...]]] = {
     "enterprise": ("enterprise_id",),
     "edge": ("enterprise_id", "edge_id"),
+    "gateway": ("gateway_id",),
     "link": ("enterprise_id", "edge_id", "link_id"),
     "interface": ("enterprise_id", "edge_id", "interface_name"),
     "path": ("enterprise_id", "edge_id", "peer_type", "peer_id"),

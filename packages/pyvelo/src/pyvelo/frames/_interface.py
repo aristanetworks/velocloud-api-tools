@@ -10,6 +10,7 @@ from pyvelo.client.enums.metrics import NetworkInterfaceMetric
 from pyvelo.core import value_or
 from pyvelo.frames._helpers import VERB, metric_columns, split_direction
 from pyvelo.frames._inventory import attr, plain
+from pyvelo.frames._link import edge_cells
 from pyvelo.frames._metric_series import cell_converter, metric_series_rows
 from pyvelo.frames._time import series_span, utc_now
 from pyvelo.frames.columns import TS, Col, declared_frame
@@ -113,12 +114,8 @@ def _identity(
     ctx: EdgeReadContext,
     names: Names,
 ) -> dict[str, object]:
-    edge = names.edge_by_id(ctx.edge_id)
     return {
-        "enterprise_id": ctx.enterprise_id,
-        "edge_id": ctx.edge_id,
-        "edge_name": None if edge is None else edge.name,
-        "edge_logical_id": None if edge is None else str(edge.logical_id),
+        **edge_cells(ctx.enterprise_id, ctx.edge_id, names),
         "interface_name": name,
         "interface_type": None if item is None else plain(item.interface_type),
     }

@@ -299,6 +299,7 @@ def test_every_field_is_described(model: type[BaseModel]) -> None:
 IDS = [
     id_columns.ENTERPRISE_ID,
     id_columns.EDGE_ID,
+    id_columns.GATEWAY_ID,
     id_columns.LINK_ID,
     id_columns.SEGMENT_ID,
     id_columns.APP_ID,

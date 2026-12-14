@@ -23,10 +23,13 @@ METRIC_NAMES: Final[Mapping[str, str]] = MappingProxyType(
         "blocked_threats_count": "Blocked threats",
         "bps_of_best_path": "Best-path rate",
         "bytes": "Bytes",
+        "connected_edges": "Connected edges",
         "control_bytes": "Control bytes",
         "control_encrypted_bytes": "Control encrypted bytes",
         "control_encrypted_packets": "Control encrypted packets",
         "control_packets": "Control packets",
+        "cpu_core_temp": "CPU core temperature",
+        "cpu_pct": "CPU",
         "critical_threats_count": "Critical threats",
         "degradation_min": "Degradation",
         "degraded_edges": "Degraded edges",
@@ -41,6 +44,9 @@ METRIC_NAMES: Final[Mapping[str, str]] = MappingProxyType(
         "flapping_isps": "Flapping ISPs",
         "flapping_links": "Flapping links",
         "flow_count": "Flows",
+        "flow_util_pct": "Flow table use",
+        "handoff_queue_drops": "Handoff queue drops",
+        "health_samples": "Health samples",
         "impacted_edges_count": "Impacted edges",
         "informational_threats_count": "Informational threats",
         "interface_state": "Interface state",
@@ -48,16 +54,19 @@ METRIC_NAMES: Final[Mapping[str, str]] = MappingProxyType(
         "latency_ms": "Latency",
         "major_threats_count": "Major threats",
         "max_interval_bps": "Max interval rate",
+        "memory_pct": "Memory",
         "min_interval_bps": "Min interval rate",
         "minor_threats_count": "Minor threats",
         "monitored_threats_count": "Monitored threats",
         "mos_score": "MOS score",
+        "nat_count": "NAT entries",
         "num_degraded_edges": "Degraded edges",
         "num_degraded_links": "Degraded links",
         "num_edges": "Edges",
         "num_flapping_edges": "Flapping edges",
         "num_flapping_links": "Flapping links",
         "num_links": "Links",
+        "open_flows": "Open flows",
         "p1_bytes": "P1 bytes",
         "p1_encrypted_bytes": "P1 encrypted bytes",
         "p1_encrypted_packets": "P1 encrypted packets",
@@ -74,6 +83,8 @@ METRIC_NAMES: Final[Mapping[str, str]] = MappingProxyType(
         "packets": "Packets",
         "prevented_threats_count": "Prevented threats",
         "quality": "Quality",
+        "route_count": "Routes",
+        "route_count_v6": "IPv6 routes",
         "sample_score": "Sample QoE score",
         "score": "QoE score",
         "seconds_down": "Time down",
@@ -91,6 +102,9 @@ METRIC_NAMES: Final[Mapping[str, str]] = MappingProxyType(
         "total_isps": "ISPs",
         "total_links": "Links",
         "total_packets": "Total packets",
+        "tunnel_count": "Tunnels",
+        "tunnel_count_v6": "IPv6 tunnels",
+        "tunnel_util_pct": "Tunnel use",
         "unencrypted_bytes": "Unencrypted bytes",
         "unencrypted_packets": "Unencrypted packets",
         "uptime_pct": "Uptime",
@@ -148,6 +162,7 @@ COLUMN_NAMES: Final[Mapping[str, str]] = MappingProxyType(
         "event": "Event",
         "event_id": "Event ID",
         "event_logical_id": "Event logical ID",
+        "gateway_id": "Gateway ID",
         "ha_state": "HA state",
         "host_name": "Host name",
         "interface": "Interface",
@@ -226,6 +241,12 @@ def display_for(meta: ColumnMeta) -> Display:
         parts = [facets.stage, facets.severity, facets.direction]
         name = SEPARATOR.join([name, *(FACET_NAMES.get(p, p) for p in parts if p)])
     return Display(name=name)
+
+
+def with_stat_display(meta: ColumnMeta) -> ColumnMeta:
+    """Return *meta* with its display name followed by its stat, as in "CPU · min"."""
+    name = SEPARATOR.join([display_for(meta).name, *([meta.stat] if meta.stat else [])])
+    return meta.model_copy(update={"display": Display(name=name)})
 
 
 def with_display(meta: ColumnMeta) -> ColumnMeta:
