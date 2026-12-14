@@ -94,7 +94,7 @@ def _condition(condition: Condition, dtype: pl.DataType) -> pl.Expr:
             f"read of that type refuses it, so the frame would keep other rows than "
             f"the read. Allowed: {listed(allowed_ops)}"
         )
-    values: list[Scalar | datetime] = list(scalars(condition))
+    values: Sequence[Scalar | datetime] = scalars(condition)
     expected, accepts = accepted_values(type_)
     for item in values:
         if not accepts(item):
@@ -134,8 +134,7 @@ def _positive(
 def _compare(
     column: pl.Expr, dtype: pl.DataType, op: Op, value: Scalar | datetime
 ) -> pl.Expr:
-    # NaN equals and orders against nothing, as in Python; Polars sorts it above
-    # every number and equal to itself.
+    # NaN matches nothing, as in Python; Polars sorts it above every number.
     if isinstance(value, float) and math.isnan(value):
         return pl.when(column.is_not_null()).then(pl.lit(value=False))
     result = _COMPARE[op](_at_literal_precision(column, dtype), _literal(dtype, value))

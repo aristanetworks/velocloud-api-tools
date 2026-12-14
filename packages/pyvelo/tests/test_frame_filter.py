@@ -105,9 +105,11 @@ def _ids(filter_: Filter | dict[str, object]) -> list[int]:
         pytest.param(F.name == "alpha", [], id="case-eq-exact"),
         pytest.param(F.name != "ALPHA", [1, 2, 4], id="case-ne-exact"),
         pytest.param(F.name.in_(["ALPHA", "Beta"]), [], id="case-in-exact"),
-        pytest.param(F.name.contains("lPh"), [1], id="case-contains-ignores"),
-        pytest.param(F.name.starts_with("ALP"), [1], id="case-starts_with-ignores"),
-        pytest.param(F.name.ends_with("mma"), [4], id="case-ends_with-ignores"),
+        pytest.param(F.name.contains("lPh"), [1], id="case-contains-ignores-case"),
+        pytest.param(
+            F.name.starts_with("ALP"), [1], id="case-starts_with-ignores-case"
+        ),
+        pytest.param(F.name.ends_with("mma"), [4], id="case-ends_with-ignores-case"),
         pytest.param(F.x > 0, [1, 4], id="nan-gt-zero"),
         pytest.param(F.x != 0.5, [2, 4], id="nan-ne-value"),
         pytest.param(F.x.not_in([0.5]), [2, 4], id="nan-not_in"),

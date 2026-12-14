@@ -245,7 +245,7 @@ class Frame:
     # -- core operations (return new Frame) -----------------------------
 
     def filter(self, filter_: Filter | Mapping[str, object]) -> Frame:
-        """The rows *filter_*, or its data form, keeps when tested as a read tests."""
+        """The rows a read's filter *filter_* (``F.x == 1`` or its data form) keeps."""
         node = parse_filter(filter_)
         return Frame.from_polars(
             self._df.filter(filter_expr(node, self._df.schema)), self._meta

@@ -498,7 +498,7 @@ class TestDeclaredFrame:
 class TestMetaThroughOperations:
     def test_filter_keeps_the_meta(self) -> None:
         frame = _links()
-        assert frame.filter(F.edge_id == 10).meta == frame.meta
+        assert _meta(frame.filter(F.edge_id == 10)) == _meta(frame)
 
     def test_filter_then_select_keeps_meta_for_selected_columns(self) -> None:
         frame = _links().filter(F.edge_id == 10).select(["link_id", "link_name"])
