@@ -11,7 +11,14 @@ from typing import Final
 from pyvelo.config.flatten import render_path
 from pyvelo.config.load import Documents
 from pyvelo.config.model import Edge, Profile, Resource, ResourceKey
-from pyvelo.config.model.profile import Access, Interface, PerEdge, Routed, Trunk
+from pyvelo.config.model.profile import (
+    Access,
+    Interface,
+    PerEdge,
+    Routed,
+    Trunk,
+    prefix_length,
+)
 from pyvelo.config.problems import Problem
 
 SUPPORTED_VLAN_PREFIXES: Final = range(16, 31)
@@ -24,10 +31,8 @@ def unsupported(documents: Documents) -> Iterator[Problem]:
         file = documents.files.get(ResourceKey("Profile", name))
         for vlan_name, vlan in profile.vlans.items():
             addressing = vlan.addressing
-            if isinstance(addressing, PerEdge):
-                length, field = addressing.prefix_length, "prefix_length"
-            else:
-                length, field = addressing.address.network.prefixlen, "address"
+            length = prefix_length(addressing)
+            field = "prefix_length" if isinstance(addressing, PerEdge) else "address"
             if length not in SUPPORTED_VLAN_PREFIXES:
                 yield Problem(
                     file,

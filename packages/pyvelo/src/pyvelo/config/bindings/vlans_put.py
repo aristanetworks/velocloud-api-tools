@@ -12,10 +12,10 @@ from pyvelo.config.bindings.put_helpers import (
 )
 from pyvelo.config.bindings.vlans_get import (
     dhcp_pool,
-    prefix_length,
     read_vlan,
+    vlan_id_of,
 )
-from pyvelo.config.model.profile import PerEdge, Vlan
+from pyvelo.config.model.profile import PerEdge, Vlan, prefix_length
 from pyvelo.config.snapshot import ProfileWire
 from pyvelo.config.supported import SUPPORTED_VLAN_PREFIXES
 from pyvelo.core.json import Json, is_dict
@@ -54,12 +54,6 @@ def _patch(wire: ProfileWire, row: dict[str, Json], named: _Named) -> None:
             "cidrPrefix": length,
             "advertise": False,
         }
-
-
-def vlan_id_of(row: dict[str, Json]) -> int | None:
-    """The VLAN row's ID, the key VLAN puts match rows by."""
-    found = row.get("vlanId")
-    return found if isinstance(found, int) and not isinstance(found, bool) else None
 
 
 def put_vlans(

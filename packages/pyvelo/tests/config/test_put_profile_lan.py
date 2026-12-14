@@ -3,7 +3,7 @@ from ipaddress import IPv4Interface
 from typing import Any, Final
 
 import pytest
-from lab_stages import profile_at, readable
+from lab_stages import edited, profile_at, readable
 from put_context import desired_at
 from put_frames import PUT_FRAMES, frame_violations
 from pyvelo.config.bindings.desired import PutError
@@ -63,6 +63,25 @@ def with_port(stage: str, port: str, mode: Interface) -> dict[str, ModelSettings
     found = models_at(stage)
     interfaces = {**found["edge6X0"].interfaces, port: mode}
     return {**found, "edge6X0": ModelSettings(interfaces=interfaces)}
+
+
+def test_models_put_skips_a_vlan_row_without_a_name() -> None:
+    wire = spoke("17-spoke-edges")
+    nameless = edited(
+        wire, lambda m: m["deviceSettings"]["data"]["lan"]["networks"][0].pop("name")
+    )
+    with pytest.raises(PutError, match="VLAN corp has no row"):
+        put_models(nameless, models_at("17-spoke-edges"), desired_at("17-spoke-edges"))
+
+
+def test_models_put_ignores_a_true_vlan_id() -> None:
+    wire = spoke("17-spoke-edges")
+    one = edited(
+        wire,
+        lambda m: m["deviceSettings"]["data"]["lan"]["networks"][0].update(vlanId=True),
+    )
+    with pytest.raises(PutError, match="VLAN corp has no row"):
+        put_models(one, models_at("17-spoke-edges"), desired_at("17-spoke-edges"))
 
 
 def test_changing_a_lease_patches_only_the_lease() -> None:

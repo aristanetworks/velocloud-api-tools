@@ -6,7 +6,7 @@ from typing import Final
 
 from pyvelo.config.bindings.desired import Desired, PutError
 from pyvelo.config.bindings.helpers import module_refs
-from pyvelo.config.bindings.put_helpers import put_refs, ref_row
+from pyvelo.config.bindings.put_helpers import put_refs, ref_row, required
 from pyvelo.config.bindings.rules_get import ANY_HOST, ANY_MASKS, V6_KEYS
 from pyvelo.config.model.profile import Destination
 from pyvelo.core.json import Json, is_dict
@@ -47,7 +47,9 @@ def write_destination(
     match |= {"dip": "any", "dsm": ANY_HOST}
     if destination is not None:
         group = ctx.address_group(destination.address_group)
-        match["dAddressGroup"] = group["logicalId"]
+        match["dAddressGroup"] = required(
+            group, "logicalId", f"address group {destination.address_group}"
+        )
     if match.get("ipVersion") == "IPv4":
         match["ipVersion"] = "IPv4v6"
         match |= dict.fromkeys(V6_KEYS, "any")

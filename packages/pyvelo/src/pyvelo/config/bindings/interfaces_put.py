@@ -21,7 +21,7 @@ from pyvelo.config.bindings.put_helpers import (
     stamped,
     with_module,
 )
-from pyvelo.config.bindings.vlans_get import networks
+from pyvelo.config.bindings.vlans_get import networks, vlan_id_of
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.profile import (
     Access,
@@ -163,9 +163,10 @@ def put_models(
 ) -> ProfileWire:
     """*wire* with its families' port settings made *value*; other families pruned."""
     ids = {
-        str(row["name"]): vlan_id
+        name: vlan_id
         for row in networks(wire)
-        if isinstance(vlan_id := row.get("vlanId"), int)
+        if isinstance(name := row.get("name"), str)
+        and (vlan_id := vlan_id_of(row)) is not None
     }
     read = INTERFACES.get(wire, ctx.names)
     current = {} if isinstance(read, Unrepresentable) else read

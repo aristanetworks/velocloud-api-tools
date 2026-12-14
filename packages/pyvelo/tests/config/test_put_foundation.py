@@ -184,6 +184,22 @@ def test_ref_row_copies_its_target() -> None:
     assert ref_row(target, "objectGroup:addressGroup", None, module) == expected
 
 
+def test_ref_row_names_what_the_module_lacks() -> None:
+    target: dict[str, Json] = {
+        "id": 1,
+        "logicalId": "g",
+        "name": "n",
+        "object": "o",
+        "type": "t",
+        "data": [],
+    }
+    with pytest.raises(PutError, match="the module has no configurationId"):
+        ref_row(target, "objectGroup:addressGroup", None, {"id": 7})
+    lacking = {k: v for k, v in target.items() if k != "logicalId"}
+    with pytest.raises(PutError, match="the object row has no logicalId"):
+        ref_row(lacking, "r", None, {"id": 7, "configurationId": 3})
+
+
 def test_put_refs_stores_one_row_as_an_object_and_none_as_null() -> None:
     one: dict[str, Json] = {"logicalId": "x"}
     module: dict[str, Json] = {"data": {}, "refs": {"other": one}}

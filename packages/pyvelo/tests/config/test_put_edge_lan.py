@@ -5,11 +5,12 @@ from typing import Any, Final
 import pytest
 from lab_pair_rows import SPOKE_1, provisioned
 from lab_pairs import derived_before
-from lab_stages import edge_at, edited, readable
+from lab_stages import edge_at, edited, profile_at, readable
 from put_context import desired_at
 from pyvelo.config.bindings.desired import PutError
 from pyvelo.config.bindings.edge_interfaces_get import EDGE_INTERFACES
 from pyvelo.config.bindings.edge_vlans_get import EDGE_VLANS
+from pyvelo.config.bindings.edge_vlans_put import vlan_ports
 from pyvelo.config.bindings.puts import (
     EDGE_INTERFACES_PUT,
     EDGE_PUTS,
@@ -47,6 +48,17 @@ def routed(wire: EdgeWire, port: str) -> Any:
 
 def put_vlans_at(wire: EdgeWire, value: dict[str, EdgeVlan], stage: str) -> EdgeWire:
     return EDGE_VLANS_PUT.put(wire, value, desired_at(stage))
+
+
+def test_vlan_ports_skips_a_port_row_without_a_name() -> None:
+    profile = profile_at(SPOKES, "ut1-spoke")[0]
+    assert vlan_ports(profile, "edge6X0", 10) == ["GE1", "GE2"]
+
+    def drop(modules: dict[str, Any]) -> None:
+        lan = modules["deviceSettings"]["data"]["models"]["edge6X0"]["lan"]
+        del lan["interfaces"][0]["name"]
+
+    assert vlan_ports(edited(profile, drop), "edge6X0", 10) == ["GE2"]
 
 
 def test_edge_puts_are_registered() -> None:

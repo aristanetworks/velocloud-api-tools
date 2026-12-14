@@ -17,9 +17,9 @@ from pyvelo.config.bindings.helpers import (
     typed,
 )
 from pyvelo.config.flatten import render_value
-from pyvelo.config.model.profile import DhcpServer, PerEdge, Shared, Vlan
+from pyvelo.config.model.profile import DhcpServer, PerEdge, Shared, Vlan, prefix_length
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
-from pyvelo.core.json import Json
+from pyvelo.core.json import Json, whole
 
 IPV4_BITS: Final = 32
 TYPICAL: Final[dict[str, Json]] = {
@@ -221,11 +221,9 @@ def read_vlan(raw: dict[str, Json], segments: dict[int, str]) -> Read[tuple[str,
     return vlan if isinstance(vlan, Unrepresentable) else (str(raw["name"]), vlan)
 
 
-def prefix_length(addressing: PerEdge | Shared) -> int:
-    """The prefix length of a VLAN's addressing."""
-    if isinstance(addressing, PerEdge):
-        return addressing.prefix_length
-    return addressing.address.network.prefixlen
+def vlan_id_of(row: dict[str, Json]) -> int | None:
+    """The VLAN row's ID, the key VLAN puts match rows by."""
+    return whole(row.get("vlanId"))
 
 
 def _vlans(wire: ProfileWire, names: Names) -> Read[dict[str, Vlan]]:

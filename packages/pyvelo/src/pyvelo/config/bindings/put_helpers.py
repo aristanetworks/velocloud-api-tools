@@ -83,6 +83,13 @@ def put_keyed[K, V](  # noqa: PLR0913, PLR0917 (the slice key and three row writ
     return result
 
 
+def required(row: Mapping[str, Json], key: str, what: str) -> Json:
+    """The value at *key* in *row*, or a PutError naming *what* lacks it."""
+    if key not in row:
+        raise PutError(f"{what} has no {key}")
+    return row[key]
+
+
 def ref_row(
     target: Mapping[str, Json],
     ref: str,
@@ -90,18 +97,25 @@ def ref_row(
     module: Mapping[str, Json],
 ) -> dict[str, Json]:
     """A new *ref* row in *module* copying object row *target*, in *segment* if any."""
+    held = "the module"
+    row = "the object row"
+    seg = "the segment ref row"
     return {
-        "configurationId": module["configurationId"],
-        "moduleId": module["id"],
+        "configurationId": required(module, "configurationId", held),
+        "moduleId": required(module, "id", held),
         "ref": ref,
-        "enterpriseObjectId": target["id"],
-        "logicalId": target["logicalId"],
-        "name": target["name"],
-        "object": target["object"],
-        "type": target["type"],
-        "data": copy_json(target["data"]),
-        "segmentLogicalId": None if segment is None else segment["logicalId"],
-        "segmentObjectId": None if segment is None else segment["enterpriseObjectId"],
+        "enterpriseObjectId": required(target, "id", row),
+        "logicalId": required(target, "logicalId", row),
+        "name": required(target, "name", row),
+        "object": required(target, "object", row),
+        "type": required(target, "type", row),
+        "data": copy_json(required(target, "data", row)),
+        "segmentLogicalId": (
+            None if segment is None else required(segment, "logicalId", seg)
+        ),
+        "segmentObjectId": (
+            None if segment is None else required(segment, "enterpriseObjectId", seg)
+        ),
     }
 
 
