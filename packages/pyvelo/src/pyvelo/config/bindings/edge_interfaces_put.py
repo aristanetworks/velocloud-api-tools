@@ -4,6 +4,7 @@ from collections.abc import Mapping
 
 from pyvelo.config.bindings.base import Unrepresentable
 from pyvelo.config.bindings.desired import Desired, PutError
+from pyvelo.config.bindings.edge_interfaces_get import read_port
 from pyvelo.config.bindings.helpers import as_object, rows_at
 from pyvelo.config.bindings.interfaces_get import INTERFACES
 from pyvelo.config.bindings.put_helpers import stamped, with_module
@@ -76,6 +77,9 @@ def put_edge_interfaces(
         for port in sorted(static):
             if (row := by_name.get(port)) is None:
                 raise PutError(f"the edge has no routed row for port {port}")
-            _addressed(row, port, value.get(port, EdgeInterface()))
+            want = value.get(port, EdgeInterface())
+            if "override" in row and read_port(port, row, profile[port]) == want:
+                continue
+            _addressed(row, port, want)
 
     return with_module(wire, "deviceSettings", change)

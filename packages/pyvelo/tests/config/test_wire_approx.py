@@ -5,7 +5,7 @@ from typing import Any, Final
 import pytest
 from lab_pairs import NORMALISATIONS
 from lab_stages import stage_json
-from put_frames import FRAMES
+from put_frames import PUT_FRAMES
 from pyvelo.core.json import Json, is_dict, is_list
 from wire_approx import (
     FIRST_SAVES,
@@ -110,7 +110,7 @@ def test_first_save_paths_hold_no_owned_path() -> None:
         assert not [p for p in paths for o in OWNED if p[: len(o)] == o]
         frames = [
             frame
-            for (frame_kind, _), frame in FRAMES.items()
+            for (frame_kind, _), frame in PUT_FRAMES.items()
             if (frame_kind, frame.module) == (kind, module)
         ]
         for stage in (before, after):
@@ -243,3 +243,10 @@ def test_approx_holds_a_firewall_rule_without_its_null_keys_equal() -> None:
 def test_approx_sees_a_firewall_rule_comment() -> None:
     commented = allow_any("16-rules") | {"comments": "kept"}
     assert differences(allow_any("15-css-profile"), commented) == ["comments"]
+
+
+def test_approx_forgives_only_the_lenient_path_itself() -> None:
+    expected: Json = {"ha": {"enabled": False}}
+    found: Json = {"ha": {"enabled": False, "extra": 1}}
+    assert differences(expected, {}, lenient=frozenset({("ha",)})) == []
+    assert differences(expected, found, lenient=frozenset({("ha",)})) == ["ha.extra"]

@@ -3,14 +3,8 @@ from dataclasses import dataclass
 from typing import Final
 
 from put_context import Wire
-from put_frame_rows import Rows, without
-from put_frames_firewall import (
-    RULE_KEYS,
-    object_rows,
-    rule_rows,
-    without_prefixes,
-    without_rules,
-)
+from put_frame_rows import Rows, segment_rows, without, without_in_segments
+from put_frames_firewall import RULE_KEYS, object_rows, without_prefixes
 from put_frames_lan import (
     EDGE_INTERFACE_KEYS,
     EDGE_POOL,
@@ -23,20 +17,11 @@ from put_frames_lan import (
     without_routed,
     without_vlans,
 )
-from put_frames_policy import (
-    DEFAULT_RULE_KEYS,
-    POLICY_RULE_KEYS,
-    policy_rows,
-    without_policy_rows,
-)
-from put_frames_routing import BGP_KEYS, bgp_rows, without_bgp
-from put_frames_vpn import (
-    CLOUD_SECURITY_KEYS,
-    VPN_KEYS,
-    segment_blocks,
-    without_segment_blocks,
-)
+from put_frames_policy import DEFAULT_RULE_KEYS, POLICY_RULE_KEYS
+from put_frames_routing import BGP_KEYS, bgp_rows
+from put_frames_vpn import CLOUD_SECURITY_KEYS, VPN_KEYS, segment_blocks
 from pyvelo.config.bindings.cloud_security_get import PROVIDER_REF
+from pyvelo.config.bindings.helpers import as_list
 from pyvelo.config.bindings.rules_put import GROUP_REF
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
 from pyvelo.core.json import Json, is_dict
@@ -79,40 +64,58 @@ def _refs(wire: Wire, module: str) -> dict[str, Json]:
     return found if is_dict(found) else {}
 
 
-FRAMES: Final[dict[tuple[str, str], Frame]] = {
+ABSENT: Final = "<absent>"
+SLICED: Final = frozenset({"data", "refs"})
+GENERATED_DATA: Final = ("vnfs", "zscaler")
+GENERATED_REFS: Final = (
+    "deviceSettings:vnfs:edge",
+    "deviceSettings:css:site",
+    "deviceSettings:zscaler:location",
+    "deviceSettings:vpn:edgeHub",
+)
+PUT_FRAMES: Final[dict[tuple[str, str], Frame]] = {
     ("Profile", "vlans"): Frame("deviceSettings", vlan_rows, VLAN_KEYS, without_vlans),
     ("Profile", "models"): Frame("deviceSettings", port_rows, PORT_KEYS, without_ports),
     ("Profile", "vpn"): Frame(
-        "deviceSettings", segment_blocks("vpn"), VPN_KEYS, without_segment_blocks("vpn")
+        "deviceSettings", segment_blocks("vpn"), VPN_KEYS, without_in_segments("vpn")
     ),
     ("Profile", "cloud_security"): Frame(
         "deviceSettings",
         segment_blocks("css"),
         CLOUD_SECURITY_KEYS,
-        without_segment_blocks("css"),
+        without_in_segments("css"),
         frozenset({PROVIDER_REF}),
     ),
     ("Profile", "firewall"): Frame(
-        "firewall", rule_rows, RULE_KEYS, without_rules, frozenset({GROUP_REF})
+        "firewall",
+        segment_rows("outbound"),
+        RULE_KEYS,
+        without_in_segments("outbound"),
+        frozenset({GROUP_REF}),
     ),
     ("Profile", "business_policy"): Frame(
         "QOS",
-        policy_rows("rules"),
+        segment_rows("rules"),
         POLICY_RULE_KEYS,
-        without_policy_rows("rules"),
+        without_in_segments("rules"),
         frozenset({GROUP_REF}),
     ),
     ("Profile", "default_rules"): Frame(
         "QOS",
-        policy_rows("defaults"),
+        segment_rows("defaults"),
         DEFAULT_RULE_KEYS,
-        without_policy_rows("defaults"),
+        without_in_segments("defaults"),
     ),
     ("Edge", "vlans"): Frame("deviceSettings", vlan_rows, EDGE_POOL, without_vlans),
     ("Edge", "interfaces"): Frame(
         "deviceSettings", routed_rows, EDGE_INTERFACE_KEYS, without_routed
     ),
-    ("Edge", "bgp"): Frame("deviceSettings", bgp_rows, BGP_KEYS, without_bgp),
+    ("Edge", "bgp"): Frame(
+        "deviceSettings",
+        bgp_rows,
+        BGP_KEYS,
+        without_in_segments("bgp", "routeMapsVersion"),
+    ),
     ("AddressGroup", "prefixes"): Frame(
         "object", object_rows, frozenset(), without_prefixes
     ),
@@ -130,14 +133,36 @@ def _outside(before: Wire, after: Wire) -> list[str]:
     return []
 
 
-def frame_violations(frame: Frame, before: Wire, after: Wire) -> list[str]:
-    problems = _outside(before, after)
+def _refs_kept(old: dict[str, Json], new: dict[str, Json]) -> bool:
+    before, after = old.get("refs", ABSENT), new.get("refs", ABSENT)
+    if before == after:
+        return True
+    if is_dict(after) and after:
+        return True
+    return after is None and is_dict(before) and bool(before)
+
+
+def _unsliced(module: dict[str, Json]) -> dict[str, Json]:
+    return {k: v for k, v in module.items() if k not in SLICED}
+
+
+def _module_violations(frame: Frame, before: Wire, after: Wire) -> list[str]:
     old, new = modules_of(before), modules_of(after)
-    problems += [
+    problems = [
         f"module {name}"
         for name in sorted(old.keys() | new.keys())
         if name != frame.module and old.get(name) != new.get(name)
     ]
+    source_before, source_after = old[frame.module], new[frame.module]
+    if _unsliced(source_before) != _unsliced(source_after):
+        problems.append(f"{frame.module}: keys outside data and refs")
+    if not _refs_kept(source_before, source_after):
+        problems.append(f"{frame.module}: refs absent, null or empty changed")
+    return problems
+
+
+def frame_violations(frame: Frame, before: Wire, after: Wire) -> list[str]:
+    problems = _outside(before, after) + _module_violations(frame, before, after)
     data_before, data_after = (
         data_of(before, frame.module),
         data_of(after, frame.module),
@@ -158,3 +183,29 @@ def frame_violations(frame: Frame, before: Wire, after: Wire) -> list[str]:
         != without(rows_after[key], frame.mapped)
     ]
     return problems
+
+
+def generated(kind: str, wire: Wire) -> dict[str, Json]:
+    modules = modules_of(wire)
+    found: dict[str, Json] = {}
+    if "deviceSettings" in modules:
+        data = data_of(wire, "deviceSettings")
+        refs = modules["deviceSettings"].get("refs")
+        found |= {name: data.get(name) for name in GENERATED_DATA}
+        found["sites"] = [
+            css.get("sites") if is_dict(css := s.get("css")) else None
+            for s in segments(data)
+        ]
+        found |= {r: refs.get(r) if is_dict(refs) else None for r in GENERATED_REFS}
+    if "QOS" in modules:
+        frame = PUT_FRAMES.get((kind, "default_rules"))
+        mapped = frame.mapped if frame else frozenset()
+        found["defaults"] = [
+            [without(d, mapped) for d in as_list(s.get("defaults")) if is_dict(d)]
+            for s in segments(data_of(wire, "QOS"))
+        ]
+    return found
+
+
+def segments(data: dict[str, Json]) -> list[dict[str, Json]]:
+    return [s for s in as_list(data.get("segments")) if is_dict(s)]

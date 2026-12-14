@@ -43,14 +43,19 @@ def module_data(wire: ProfileWire | EdgeWire, name: Module) -> dict[str, Json]:
     return data
 
 
+def module_refs(module: Mapping[str, Json], ref: str) -> list[dict[str, Json]]:
+    """The rows of *ref* in *module*, whether stored as one row or a list."""
+    found = module.get("refs")
+    value = found.get(ref) if is_dict(found) else None
+    rows = value if is_list(value) else [value]
+    return [row for row in rows if is_dict(row)]
+
+
 def refs(
     wire: ProfileWire | EdgeWire, module: Module, ref: str
 ) -> list[dict[str, Json]]:
     """The rows of *ref* in module *module*, whether stored as one row or a list."""
-    found = wire.modules.get(module, {}).get("refs")
-    value = found.get(ref) if is_dict(found) else None
-    rows = value if is_list(value) else [value]
-    return [row for row in rows if is_dict(row)]
+    return module_refs(wire.modules.get(module, {}), ref)
 
 
 def _embedded_name(segment: dict[str, Json]) -> str | None:

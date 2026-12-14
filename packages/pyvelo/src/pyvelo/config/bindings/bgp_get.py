@@ -103,7 +103,8 @@ def _rule(label: str, raw: Json) -> Read[FilterRule]:
     return built(label, lambda: FilterRule(prefix=prefix, exact=exact, action=kind))
 
 
-def _filter(raw: Json) -> Read[tuple[_FilterId, str, tuple[FilterRule, ...]]]:
+def read_filter(raw: Json) -> Read[tuple[_FilterId, str, tuple[FilterRule, ...]]]:
+    """Route filter row *raw* as its id, name and rules."""
     if not is_dict(raw):
         return Unrepresentable("a filter is not an object")
     row = typed("filter", raw, _Filter)
@@ -135,7 +136,7 @@ def _filters(
     ids: set[_FilterId] = set()
 
     def read(item: Json) -> Read[tuple[str, tuple[_FilterId, tuple[FilterRule, ...]]]]:
-        found = _filter(item)
+        found = read_filter(item)
         if isinstance(found, Unrepresentable):
             return found
         identity, name, rules = found

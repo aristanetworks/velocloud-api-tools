@@ -5,7 +5,7 @@ from typing import Any, Final
 import pytest
 from lab_stages import profile_at, readable
 from put_context import desired_at
-from put_frames import FRAMES, frame_violations
+from put_frames import PUT_FRAMES, frame_violations
 from pyvelo.config.bindings.desired import PutError
 from pyvelo.config.bindings.interfaces_get import INTERFACES
 from pyvelo.config.bindings.interfaces_put import put_models
@@ -186,7 +186,7 @@ def test_role_change_without_a_template_keeps_unmapped_keys() -> None:
     interfaces = {**value["virtual"].interfaces, "LAG4": lan}
     value["virtual"] = ModelSettings(interfaces=interfaces)
     written = put_models(wire, value, desired_at(stage))
-    frame = FRAMES["Profile", "models"]
+    frame = PUT_FRAMES["Profile", "models"]
     row = ports(written, "routedInterfaces", "virtual")["LAG4"]
     assert row["wanOverlay"] == "DISABLED"
     assert frame_violations(frame, wire, written) == []

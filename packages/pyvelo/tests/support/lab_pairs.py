@@ -41,7 +41,7 @@ def segment(*path: str) -> FieldPath:
     return ("segments", SEGMENT, *path)
 
 
-FRAMES: Final[tuple[tuple[str, str, Changes], ...]] = (
+READ_FRAMES: Final[tuple[tuple[str, str, Changes], ...]] = (
     ("00-baseline", "01-address-group", {GROUP: ((),)}),
     ("05-hub-edge-ge4-bgp", "06-hub-cloud-vpn", {HUB: (segment("vpn"),)}),
     ("08-hub-designated", "09-backhaul", {SPOKE: (segment("vpn"),)}),

@@ -1,5 +1,5 @@
 import dataclasses
-from ipaddress import IPv4Interface
+from ipaddress import IPv4Address, IPv4Interface
 from typing import Any, Final
 
 import pytest
@@ -168,3 +168,23 @@ def test_removing_an_address_from_an_override_row_is_refused() -> None:
     value = interfaces_at(stage, GE4=EdgeInterface())
     with pytest.raises(PutError, match="GE4"):
         EDGE_INTERFACES_PUT.put(hub_1(stage), value, desired_at(stage))
+
+
+@pytest.mark.parametrize(
+    ("key", "stored"),
+    [("cidrPrefix", "30"), ("gateway", int(IPv4Address("192.0.2.1")))],
+    ids=["prefix-as-text", "gateway-as-int"],
+)
+def test_an_unchanged_port_keeps_its_stored_addressing(key: str, stored: Json) -> None:
+    stage = "05-hub-edge-ge4-bgp"
+
+    def restored(modules: Any) -> None:
+        data = modules["deviceSettings"]["data"]
+        ge4 = next(r for r in data["routedInterfaces"] if r["name"] == "GE4")
+        ge4["addressing"][key] = stored
+
+    wire = edited(hub_1(stage), restored)
+    names = edge_at(stage, "ut1-hub-1")[1]
+    value = readable(EDGE_INTERFACES.get(wire, names))
+    written = EDGE_INTERFACES_PUT.put(wire, value, desired_at(stage))
+    assert routed(written, "GE4") == routed(wire, "GE4")

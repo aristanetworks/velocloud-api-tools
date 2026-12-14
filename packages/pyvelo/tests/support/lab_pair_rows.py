@@ -1,13 +1,11 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Final
 
-from lab_stages import FIXTURES, WRITE_CHECKS
+from lab_stages import FIXTURES, WRITE_CHECKS, Stage
 from pyvelo.config.flatten import FieldPath
 from pyvelo.config.model import ResourceKey
 
-type Stage = tuple[Path, str]
 type Changes = Mapping[ResourceKey, tuple[FieldPath, ...]]
 
 GROUP: Final = ResourceKey("AddressGroup", "ut1-dc-servers")

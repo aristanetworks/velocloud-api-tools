@@ -12,6 +12,7 @@ from pyvelo.core.json import Json
 
 type Entries = dict[str, dict[str, Json]]
 type Change = Callable[[Any], None]
+type Stage = tuple[Path, str]
 
 FIXTURES: Final = (
     Path(__file__).parents[1] / "fixtures" / "lab" / "7.0.1.2" / "hub_and_spokes"
