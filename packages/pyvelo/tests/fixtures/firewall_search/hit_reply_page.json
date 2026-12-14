@@ -1,5 +1,5 @@
 {
-  "count": 1930,
+  "count": 3,
   "data": [
     {
       "_index": "firewall-logs-example-000001",
@@ -9,16 +9,16 @@
         "ipsAlert": 0,
         "extensionHeader": "",
         "destination": "",
-        "sessionId": 144130,
+        "sessionId": 1001,
         "firewallPolicyName": "policy-1",
         "segmentName": "Branch 1",
         "application": "",
-        "bytesSent": 661,
+        "bytesSent": 1000,
         "url": "https://site-1.example.invalid/path",
         "enterpriseLogicalId": "00000000-0000-4000-8000-000000000001",
         "urlCatFiltering": {
           "urlCategories": [
-            69
+            11
           ],
           "urlCatFilterAction": 1
         },
@@ -38,7 +38,7 @@
         "signatureId": 0,
         "protocol": 6,
         "segmentLogicalId": "00000000-0000-4000-8000-000000000003",
-        "sourcePort": 57101,
+        "sourcePort": 50001,
         "sessionDurationSecs": 0,
         "destinationPort": 443,
         "ruleVersion": 0,
@@ -46,11 +46,11 @@
         "timestamp": "2026-01-01T00:00:03.000Z",
         "urlRepFiltering": {
           "urlRepAction": 1,
-          "urlReputation": 88
+          "urlReputation": 15
         },
         "logType": "logType-value-1",
         "attackTarget": "",
-        "bytesReceived": 44,
+        "bytesReceived": 100,
         "actionTaken": "ALLOW",
         "destinationIp": "203.0.113.12",
         "idsAlert": 0,
@@ -58,7 +58,7 @@
         "domainName": "https://site-1.example.invalid/path",
         "category": "",
         "@timestamp": "2026-01-01T00:00:03.000Z",
-        "severity": 0
+        "severity": 12
       },
       "sort": [
         1767225603000,
@@ -70,7 +70,7 @@
       "_id": "example-id-0002",
       "_score": 0,
       "_source": {
-        "sessionId": 144129,
+        "sessionId": 1002,
         "domainName": "https://site-1.example.invalid/path",
         "firewallPolicyName": "policy-1",
         "extensionHeader": "",
@@ -79,7 +79,7 @@
         "segmentLogicalId": "00000000-0000-4000-8000-000000000003",
         "destinationIp": "203.0.113.12",
         "closeReason": "",
-        "severity": 0,
+        "severity": 1,
         "enterpriseLogicalId": "00000000-0000-4000-8000-000000000001",
         "engineType": [
           4,
@@ -102,12 +102,12 @@
         "ruleId": "ruleId-value-1",
         "urlRepFiltering": {
           "urlRepAction": 1,
-          "urlReputation": 88
+          "urlReputation": 85
         },
         "protocol": 6,
         "urlCatFiltering": {
           "urlCategories": [
-            69
+            12
           ],
           "urlCatFilterAction": 1
         },
@@ -118,11 +118,11 @@
         "segmentName": "Branch 1",
         "attackSource": "",
         "url": "https://site-1.example.invalid/path",
-        "bytesReceived": 44,
+        "bytesReceived": 200,
         "timestamp": "2026-01-01T00:00:01.000Z",
         "ruleVersion": 0,
-        "bytesSent": 1706,
-        "sourcePort": 32833
+        "bytesSent": 2000,
+        "sourcePort": 50002
       },
       "sort": [
         1767225601000,
@@ -134,7 +134,7 @@
       "_id": "example-id-0003",
       "_score": 0,
       "_source": {
-        "sessionId": 144123,
+        "sessionId": 1003,
         "domainName": "host-1.example.invalid",
         "firewallPolicyName": "policy-1",
         "extensionHeader": "",
@@ -166,12 +166,12 @@
         "ruleId": "ruleId-value-1",
         "urlRepFiltering": {
           "urlRepAction": 1,
-          "urlReputation": 81
+          "urlReputation": 55
         },
         "protocol": 17,
         "urlCatFiltering": {
           "urlCategories": [
-            65
+            13
           ],
           "urlCatFilterAction": 1
         },
@@ -182,11 +182,11 @@
         "segmentName": "Branch 1",
         "attackSource": "",
         "url": "host-1.example.invalid",
-        "bytesReceived": 0,
+        "bytesReceived": 300,
         "timestamp": "2026-01-01T00:00:00.000Z",
         "ruleVersion": 0,
-        "bytesSent": 3834,
-        "sourcePort": 40460
+        "bytesSent": 3000,
+        "sourcePort": 50003
       },
       "sort": [
         1767225600000,
@@ -195,7 +195,7 @@
     }
   ],
   "metaData": {
-    "limit": 500,
+    "limit": 100,
     "more": false,
     "nextPageLink": "",
     "prevPageLink": "https://vco.example.invalid/api/search/v1/page-prev"

@@ -63,10 +63,10 @@ async def test_a_hit_reply_page_parses_as_a_hit_reply(
     reply = await client.search("edgeFirewall", _ENTERPRISE, {})
 
     assert reply.form == "hit"
-    assert reply.count == 1930
+    assert reply.count == 3
     assert len(reply.data) == 3
     assert reply.data[0]["_source"]["edgeName"] == "edge-a"
-    assert reply.meta_data.limit == 500
+    assert reply.meta_data.limit == 100
     assert reply.meta_data.more is False
     assert reply.meta_data.max_limit is None
 
@@ -90,10 +90,18 @@ def test_a_max_limit_with_hit_rows_is_a_hit_reply() -> None:
 
 def test_a_page_past_the_result_window_has_no_rows() -> None:
     reply = SearchReply.model_validate(
-        {"count": 1930, "metaData": {"limit": 100, "more": False}}
+        {"count": 3, "metaData": {"limit": 100, "more": False}}
     )
 
     assert reply.data == []
+
+
+def test_a_reply_without_meta_data_has_an_empty_one() -> None:
+    reply = SearchReply.model_validate({"count": 3})
+
+    assert reply.meta_data.more is False
+    assert reply.meta_data.limit is None
+    assert reply.form == "hit"
 
 
 async def test_a_read_only_client_searches(
