@@ -10,7 +10,8 @@ Terms used by every frame:
 - kind: series (a row per entity and time bucket, ``ts`` the bucket start),
   totals (a row per entity over the whole interval), events (a row per event,
   ``ts`` its time), snapshot (a row per entity's current state, read at
-  ``as_of``).
+  ``as_of``), firewall_log (a row per firewall log entry, ``timestamp`` its time,
+  newest first).
 
 Column roles:
 
@@ -59,11 +60,12 @@ from pydantic import (
 from pydantic_core import to_jsonable_python
 
 from pyvelo.client.paged import TruncationReason
+from pyvelo.client.schemas.search import ReplyForm
 from pyvelo.core.filters import Filter, SortKey
 
 FRAME_FORMAT: Final = "pyvelo.frame/1"
 
-type Kind = Literal["series", "totals", "events", "snapshot"]
+type Kind = Literal["series", "totals", "events", "snapshot", "firewall_log"]
 type Role = Literal["id", "label", "time", "dimension", "measure", "attribute"]
 type Unit = Literal[
     "ms",
@@ -282,7 +284,8 @@ class FrameMeta(BaseModel, frozen=True, use_attribute_docstrings=True):
     format: Literal["pyvelo.frame/1"] = FRAME_FORMAT
     """Metadata format version."""
     kind: Kind
-    """Row per bucket (series), interval (totals), event (events) or now (snapshot)."""
+    """Row per bucket (series), interval (totals), event (events), now (snapshot)
+    or firewall log entry (firewall_log)."""
     entity: str
     """What one row describes, apart from time."""
     grain: list[str]
@@ -305,6 +308,8 @@ class FrameMeta(BaseModel, frozen=True, use_attribute_docstrings=True):
     """Caveats about the rows, such as truncation or unresolved IDs."""
     others: dict[str, JsonValue] | None = None
     """The VCO's aggregate others row, kept out of the rows."""
+    reply_form: ReplyForm | None = None
+    """Which search reply form served a firewall log's rows; null on other frames."""
     filters: AppliedFilter | None = None
     """Where the caller's filter and sort were applied; null when neither was given."""
     columns: list[ColumnMeta]
@@ -360,6 +365,13 @@ class FrameMeta(BaseModel, frozen=True, use_attribute_docstrings=True):
                 ok = (
                     self.grain in (["event_logical_id"], [])
                     and has_ts
+                    and has_interval
+                    and self.bucket_s is None
+                    and self.as_of is None
+                )
+            case "firewall_log":
+                ok = (
+                    "ts" not in names
                     and has_interval
                     and self.bucket_s is None
                     and self.as_of is None

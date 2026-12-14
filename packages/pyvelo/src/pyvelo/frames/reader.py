@@ -70,7 +70,7 @@ from pyvelo.core import value_or
 from pyvelo.core.base import missing_if_none
 from pyvelo.core.filters import FieldRef, iter_conditions
 from pyvelo.frames._buckets import bucket_grid
-from pyvelo.frames._collect import cut_warnings
+from pyvelo.frames._collect import applied_filter, cut_warnings
 from pyvelo.frames._edge import EDGE_IDENTITY, EdgeReadContext, edge_cells
 from pyvelo.frames._events import events_frame
 from pyvelo.frames._firewall import (
@@ -149,8 +149,6 @@ from pyvelo.frames.enums import EnterpriseFirewallType
 from pyvelo.frames.frame import Frame
 from pyvelo.frames.id_columns import GATEWAY_ID
 from pyvelo.frames.meta import (
-    AppliedFilter,
-    AppliedSearch,
     Source,
     Vantage,
     source_params,
@@ -162,9 +160,7 @@ if typing.TYPE_CHECKING:
     from datetime import timedelta
 
     from pyvelo.client.enums.monitoring import DegradationWith
-    from pyvelo.client.filters.report import FilterReport
     from pyvelo.client.filters.spec import FilterSpec
-    from pyvelo.client.paged import Collected
     from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.client.schemas.metrics import (
         NsdEdgeTunnelStatsResultItem,
@@ -215,29 +211,6 @@ def _takes_ids[W](filters: Filter | None, spec: FilterSpec[W]) -> bool:
         return False
     types = [spec.field(c.field).type for c in iter_conditions(filters)]
     return any(isinstance(type_, IdOf) for type_ in types)
-
-
-def _applied_filter[T](
-    report: FilterReport | None, collected: Collected[T] | None = None
-) -> AppliedFilter | None:
-    """The frame's record of *report*, with how far *collected* read."""
-    if report is None:
-        return None
-    return AppliedFilter(
-        sent=list(report.sent),
-        local=list(report.local),
-        sort_sent=list(report.sort_sent),
-        sort_local=list(report.sort_local),
-        widened=list(report.widened),
-        quick_search=None
-        if report.quick_search is None
-        else AppliedSearch(
-            text=report.quick_search.text, fields=list(report.quick_search.fields)
-        ),
-        scanned=None if collected is None else collected.scanned,
-        matched=None if collected is None else collected.matched,
-        truncated_reason=None if collected is None else collected.reason,
-    )
 
 
 class FrameReader:
@@ -349,7 +322,7 @@ class FrameReader:
             metrics=metrics,
             filters=filters,
         )
-        ctx = dataclasses.replace(ctx, filters=_applied_filter(read.filter_report))
+        ctx = dataclasses.replace(ctx, filters=applied_filter(read.filter_report))
         names = await self._names(**FLOW_NAMES.get(group_by, {}))
         return edge_flow_totals_frame(
             read.result, group_by, metrics, ctx=ctx, names=names
@@ -405,7 +378,7 @@ class FrameReader:
             filters=filters,
         )
         ctx = dataclasses.replace(
-            ctx, interval=sent, filters=_applied_filter(read.filter_report)
+            ctx, interval=sent, filters=applied_filter(read.filter_report)
         )
         names = await self._names(**FLOW_NAMES.get(group_by, {}))
         return edge_flow_series_frame(
@@ -466,7 +439,7 @@ class FrameReader:
             metrics=metrics,
             exclude_edge_hubs=exclude_edge_hubs,
         )
-        ctx = dataclasses.replace(ctx, filters=_applied_filter(read.filter_report))
+        ctx = dataclasses.replace(ctx, filters=applied_filter(read.filter_report))
         names = await self._names(**ENTERPRISE_NAMES.get(view_by, {}))
         return enterprise_flow_frame(
             read.result, view_by, metrics, ctx=ctx, names=names
@@ -820,7 +793,7 @@ class FrameReader:
         )
         sent_at = utc_now()
         read = await ranked.read(self._client, filters=filters, ids=ids, sort=sort)
-        applied = _applied_filter(read.filter_report)
+        applied = applied_filter(read.filter_report)
         meta = totals(self._enterprise_id, interval, sent_at, source, applied)
         return ranked.frame(read.result, meta)
 
@@ -1186,7 +1159,7 @@ class FrameReader:
             interval=interval,
             source=source,
             warnings=cut_warnings(collected, max_items),
-            filters=_applied_filter(paged.filter_report, collected),
+            filters=applied_filter(paged.filter_report, collected),
         )
 
     # -----------------------------------------------------------------------
@@ -1223,7 +1196,7 @@ class FrameReader:
             as_of=as_of,
             source=source,
             warnings=cut_warnings(collected, max_items),
-            filters=_applied_filter(paged.filter_report, collected),
+            filters=applied_filter(paged.filter_report, collected),
         )
 
     async def collect_links(
@@ -1256,7 +1229,7 @@ class FrameReader:
             as_of=as_of,
             source=source,
             warnings=read.warnings,
-            filters=_applied_filter(links.filter_report, read.collected),
+            filters=applied_filter(links.filter_report, read.collected),
         )
 
     # -----------------------------------------------------------------------
@@ -1366,7 +1339,7 @@ class FrameReader:
         read = await self._client.get_link_insights_overview(
             request, filters=filters, ids=lookup
         )
-        ctx = dataclasses.replace(ctx, filters=_applied_filter(read.filter_report))
+        ctx = dataclasses.replace(ctx, filters=applied_filter(read.filter_report))
         return overview_frame(read.result, ctx)
 
     async def _degradation_rows(  # noqa: PLR0913 (the summary request)
@@ -1396,7 +1369,7 @@ class FrameReader:
         read = await self._client.get_link_degradation_summary(
             request, filters=filters, ids=lookup
         )
-        ctx = dataclasses.replace(ctx, filters=_applied_filter(read.filter_report))
+        ctx = dataclasses.replace(ctx, filters=applied_filter(read.filter_report))
         rows = degradation_summary_rows(read.result, view_by, _stages(with_), ctx)
         return rows, ctx
 
@@ -1425,7 +1398,7 @@ class FrameReader:
         read = await self._client.get_link_flap_summary(
             request, filters=filters, ids=lookup
         )
-        ctx = dataclasses.replace(ctx, filters=_applied_filter(read.filter_report))
+        ctx = dataclasses.replace(ctx, filters=applied_filter(read.filter_report))
         return flap_summary_rows(read.result, view_by, ctx), ctx
 
     async def get_link_degradation_summary(
@@ -1685,7 +1658,7 @@ class FrameReader:
         )
         collected = await paged.collect(max_items)
         ctx = dataclasses.replace(
-            ctx, filters=_applied_filter(paged.filter_report, collected)
+            ctx, filters=applied_filter(paged.filter_report, collected)
         )
         return details_frame(
             collected.items, ctx, warnings=cut_warnings(collected, max_items)
