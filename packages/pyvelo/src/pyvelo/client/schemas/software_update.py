@@ -1,13 +1,23 @@
 """The requests and result of the ``softwareUpdate/`` software and firmware lists."""
 
-from typing import Annotated, Any
+from typing import Annotated, Any, ClassVar
 
 from pydantic import MISSING, AfterValidator
 from pydantic.functional_validators import PlainValidator
+from pydantic.json_schema import SkipJsonSchema
 
 from pyvelo.client.enums.software_update import SoftwareUpdateType
+from pyvelo.client.filters.request import FilterableRequest
+from pyvelo.client.filters.spec import Field as FilterField
+from pyvelo.client.filters.spec import FilterSpec
+from pyvelo.client.filters.wire import CheckedSortItem
 from pyvelo.client.schemas.event import check_string_empty, lenient_enum
-from pyvelo.core import Alias, VcoModel, VcoTimestamp
+from pyvelo.client.schemas.software_update_filter_spec import (
+    FIRMWARE_UPDATE_FIELDS,
+    SOFTWARE_UPDATE_FIELDS,
+    SOFTWARE_UPDATES_WIRE,
+)
+from pyvelo.core import Alias, ApiFilterTree, VcoModel, VcoTimestamp
 from pyvelo.core.base import PaginatedVcoModel
 
 
@@ -30,23 +40,34 @@ class GenericSoftwareUpdateResult(VcoModel):
     modified: VcoTimestamp | None | MISSING = MISSING
 
 
-class _UpdatesListRequest(PaginatedVcoModel):
+def _spec(fields: tuple[FilterField, ...]) -> FilterSpec[ApiFilterTree]:
+    return FilterSpec(
+        fields,
+        SOFTWARE_UPDATES_WIRE,
+        max_sort_keys=sum(field.sort == "server" for field in fields),
+        text_equality_ignores_case=True,
+        item_type=GenericSoftwareUpdateResult,
+        sort_item=CheckedSortItem.of,
+    )
+
+
+class _UpdatesListRequest(FilterableRequest, PaginatedVcoModel):
     with_: Annotated[list[str] | MISSING, Alias("with")] = MISSING
     update_type: list[SoftwareUpdateType] | MISSING = MISSING
     limit: int | MISSING = MISSING
     quick_search: dict[str, Any] | MISSING = MISSING
-    filters: dict[str, Any] | MISSING = MISSING
-    sort_by: dict[str, Any] | MISSING = MISSING
+    filters: SkipJsonSchema[ApiFilterTree | MISSING] = MISSING
+    sort_by: SkipJsonSchema[list[CheckedSortItem] | MISSING] = MISSING
     count: Annotated[bool | MISSING, Alias("_count")] = MISSING
     filter_spec: Annotated[bool | MISSING, Alias("_filterSpec")] = MISSING
 
 
 class GetSoftwareUpdatesList(_UpdatesListRequest):
-    pass
+    filterable: ClassVar[FilterSpec[ApiFilterTree]] = _spec(SOFTWARE_UPDATE_FIELDS)
 
 
 class GetFirmwareUpdatesList(_UpdatesListRequest):
-    pass
+    filterable: ClassVar[FilterSpec[ApiFilterTree]] = _spec(FIRMWARE_UPDATE_FIELDS)
 
 
 __all__ = [
