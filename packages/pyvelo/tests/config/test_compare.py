@@ -1,0 +1,180 @@
+from collections.abc import Mapping
+
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+from pyvelo.config.compare import (
+    Action,
+    FieldChange,
+    FieldOutcome,
+    ResourceComparison,
+    compare_field,
+    compare_resource,
+)
+from pyvelo.config.flatten import FieldPath, Flat
+from pyvelo.config.model import ResourceKey
+from pyvelo.core.json import ABSENT, Json, Value, same_json
+
+EDGE = ResourceKey("Edge", "branch-1")
+FIXED = "fixed after creation; retire the resource and create a new one"
+NOT_OURS = (
+    "exists in the VCO but was not created from these files;"
+    " importing it is not supported yet"
+)
+
+
+def flat(leaves: Mapping[FieldPath, Json], *fixed: FieldPath) -> Flat:
+    return Flat(leaves, frozenset(fixed))
+
+
+@pytest.mark.parametrize(
+    ("previous", "desired", "observed", "outcome"),
+    [
+        (1, 1, 1, FieldOutcome.NOTHING),
+        (ABSENT, ABSENT, ABSENT, FieldOutcome.NOTHING),
+        (1, 2, 1, FieldOutcome.APPLY),
+        (1, ABSENT, 1, FieldOutcome.APPLY),
+        (ABSENT, 1, ABSENT, FieldOutcome.APPLY),
+        (True, 1, True, FieldOutcome.APPLY),
+        (1, 1, 2, FieldOutcome.DRIFT),
+        (1, 1, ABSENT, FieldOutcome.DRIFT),
+        (ABSENT, ABSENT, 1, FieldOutcome.DRIFT),
+        (1, 2, 2, FieldOutcome.CONVERGED),
+        (ABSENT, 1, 1, FieldOutcome.CONVERGED),
+        (1, ABSENT, ABSENT, FieldOutcome.CONVERGED),
+        (1, 2, 3, FieldOutcome.CONFLICT),
+        (ABSENT, 1, 2, FieldOutcome.CONFLICT),
+        (1, ABSENT, 2, FieldOutcome.CONFLICT),
+        (1, 2, ABSENT, FieldOutcome.CONFLICT),
+    ],
+)
+def test_compare_field_table(
+    previous: Value, desired: Value, observed: Value, outcome: FieldOutcome
+) -> None:
+    assert compare_field(previous, desired, observed) is outcome
+
+
+_DRAWN = st.sampled_from([ABSENT, 0, 1, "a", True, False])
+
+
+def _eq(a: Value, b: Value) -> bool:
+    return a is b if ABSENT in (a, b) else same_json(a, b)
+
+
+@given(_DRAWN, _DRAWN, _DRAWN)
+def test_compare_field_is_total(
+    previous: Value, desired: Value, observed: Value
+) -> None:
+    pd, po, do = _eq(previous, desired), _eq(previous, observed), _eq(desired, observed)
+    patterns = {
+        FieldOutcome.NOTHING: pd and po,
+        FieldOutcome.APPLY: po and not pd,
+        FieldOutcome.DRIFT: pd and not po,
+        FieldOutcome.CONVERGED: do and not pd,
+        FieldOutcome.CONFLICT: not (pd or po or do),
+    }
+    assert sum(patterns.values()) == 1
+    assert patterns[compare_field(previous, desired, observed)]
+
+
+def test_create() -> None:
+    desired = flat({("model",): "edge610", ("site", "city"): "Leeds"}, ("model",))
+    assert compare_resource(
+        EDGE, None, desired, None, engine_created=False
+    ) == ResourceComparison(
+        EDGE,
+        Action.CREATE,
+        (
+            FieldChange(("model",), FieldOutcome.APPLY, ABSENT, "edge610", ABSENT),
+            FieldChange(("site", "city"), FieldOutcome.APPLY, ABSENT, "Leeds", ABSENT),
+        ),
+    )
+
+
+def test_update_with_apply_drift_and_conflict_lines() -> None:
+    previous = flat({("d",): 1, ("c",): 1, ("b",): 1, ("a",): 1})
+    desired = flat({("d",): 2, ("c",): 1, ("b",): 2, ("a",): 1})
+    observed = flat({("d",): 3, ("c",): 2, ("b",): 1, ("a",): 1})
+    assert compare_resource(
+        EDGE, previous, desired, observed, engine_created=True
+    ) == ResourceComparison(
+        EDGE,
+        Action.UPDATE,
+        (
+            FieldChange(("b",), FieldOutcome.APPLY, 1, 2, 1),
+            FieldChange(("c",), FieldOutcome.DRIFT, 1, 1, 2),
+            FieldChange(("d",), FieldOutcome.CONFLICT, 1, 2, 3),
+        ),
+    )
+
+
+def test_refuse_a_vco_resource_not_created_from_the_files() -> None:
+    same = flat({("a",): 1})
+    assert compare_resource(
+        EDGE, None, same, same, engine_created=False
+    ) == ResourceComparison(EDGE, Action.REFUSE, (), NOT_OURS)
+
+
+def test_engine_created_without_state_replaces_observed_content() -> None:
+    desired = flat({("a",): 1})
+    observed = flat({("a",): 1, ("extra",): 2})
+    assert compare_resource(
+        EDGE, None, desired, observed, engine_created=True
+    ) == ResourceComparison(
+        EDGE,
+        Action.UPDATE,
+        (FieldChange(("extra",), FieldOutcome.APPLY, 2, ABSENT, 2),),
+    )
+
+
+def test_missing_creates_nothing_and_shows_drift() -> None:
+    same = flat({("a",): 1})
+    assert compare_resource(
+        EDGE, same, same, None, engine_created=True
+    ) == ResourceComparison(
+        EDGE, Action.MISSING, (FieldChange(("a",), FieldOutcome.DRIFT, 1, 1, ABSENT),)
+    )
+
+
+def test_remove() -> None:
+    same = flat({("a",): 1})
+    assert compare_resource(
+        EDGE, same, None, same, engine_created=True
+    ) == ResourceComparison(
+        EDGE, Action.REMOVE, (FieldChange(("a",), FieldOutcome.APPLY, 1, ABSENT, 1),)
+    )
+
+
+def test_forget() -> None:
+    previous = flat({("a",): 1})
+    assert compare_resource(
+        EDGE, previous, None, None, engine_created=True
+    ) == ResourceComparison(
+        EDGE,
+        Action.FORGET,
+        (FieldChange(("a",), FieldOutcome.CONVERGED, 1, ABSENT, ABSENT),),
+    )
+
+
+def test_changing_an_edge_model_is_refused() -> None:
+    previous = flat({("model",): "edge610", ("name",): "x"}, ("model",))
+    desired = flat({("model",): "edge620", ("name",): "y"}, ("model",))
+    assert compare_resource(
+        EDGE, previous, desired, previous, engine_created=True
+    ) == ResourceComparison(
+        EDGE,
+        Action.UPDATE,
+        (
+            FieldChange(
+                ("model",), FieldOutcome.REFUSED, "edge610", "edge620", "edge610", FIXED
+            ),
+            FieldChange(("name",), FieldOutcome.APPLY, "x", "y", "x"),
+        ),
+    )
+
+
+def test_unmanaged_resource_is_left_alone() -> None:
+    observed = flat({("a",): 1})
+    assert compare_resource(
+        EDGE, None, None, observed, engine_created=False
+    ) == ResourceComparison(EDGE, Action.NONE, ())
