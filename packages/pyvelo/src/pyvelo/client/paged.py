@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncGenerator, Callable, Generator, Iterable, Sequence
 from contextlib import aclosing
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, cast, final, override
 
 from pydantic import MISSING
@@ -15,7 +16,7 @@ if TYPE_CHECKING:
     from pyvelo.client.filters.report import FilterReport
 
 type Fetch = Callable[[PaginatedVcoModel], AsyncGenerator[PaginatedResult[Any]]]
-type TruncationReason = Literal["max_items", "scan_budget"]
+type TruncationReason = Literal["max_items", "scan_budget", "short_of_count"]
 
 FILTERED_SCAN_BUDGET = 20_000
 COLLECT_SCAN_FACTOR = 10
@@ -29,6 +30,16 @@ class Collected[T](NamedTuple):
     reason: TruncationReason | None = None
     scanned: int = 0
     matched: int = 0
+
+
+@final
+@dataclass(slots=True)
+class LateReport:
+    """A read's filter report, recorded when its first page arrives."""
+
+    value: FilterReport | None = None
+    missing: int = 0
+    """Rows the VCO counted that the read could not return."""
 
 
 @final
@@ -63,11 +74,14 @@ class Paged[T]:
         self._has_more = False
         self._next_page_link: str | None = None
         self._filter_report: FilterReport | None = None
+        self._late: LateReport | None = None
         self._sort: tuple[Callable[[Any], Any], bool] | None = None
 
     @property
     def filter_report(self) -> FilterReport | None:
         """What was filtered and sorted on the VCO and what in pyvelo, if recorded."""
+        if self._late is not None:
+            return self._late.value
         return self._filter_report
 
     @property
@@ -92,12 +106,17 @@ class Paged[T]:
 
     @property
     def truncated(self) -> bool:
-        """Whether the last read stopped early on a limit."""
+        """Whether the last read stopped early on a limit or came up short of count."""
         return self._truncated
 
     @property
+    def missing(self) -> int:
+        """Rows the VCO counted that the last read lacks so far, whatever stopped it."""
+        return self._late.missing if self._late is not None else 0
+
+    @property
     def truncated_reason(self) -> TruncationReason | None:
-        """Which limit stopped the last read, or None."""
+        """The limit that stopped the last read, ``short_of_count``, or None."""
         return self._truncated_reason
 
     @override
@@ -158,6 +177,13 @@ class Paged[T]:
         """The same read recording *report* as what was filtered where."""
         derived = self._derive()
         derived._filter_report = report
+        derived._late = None
+        return derived
+
+    def reported_late(self, cell: LateReport) -> Paged[T]:
+        """The same read whose report is *cell*'s; parts only pyvelo tests budget it."""
+        derived = self._derive()
+        derived._late = cell
         return derived
 
     def sorted(self, key: Callable[[T], object], *, reverse: bool = False) -> Paged[T]:
@@ -218,6 +244,7 @@ class Paged[T]:
         )
         derived._filtered = self._filtered
         derived._filter_report = self._filter_report
+        derived._late = self._late
         derived._sort = self._sort
         derived._transform = cast("Callable[[list[Any]], list[U]]", self._transform)
         return derived
@@ -233,7 +260,8 @@ class Paged[T]:
     def _budget(self, max_items: int | None) -> int:
         if self._scan_budget is not None:
             return self._scan_budget
-        if not self._filtered:
+        late = self._late.value if self._late is not None else None
+        if not self._filtered and (late is None or not late.local_only):
             return 0
         if max_items is None:
             return FILTERED_SCAN_BUDGET
@@ -264,9 +292,9 @@ class Paged[T]:
         self._scanned = self._matched = 0
         self._truncated = False
         self._truncated_reason = None
-        budget = self._budget(max_items)
         async with aclosing(self._fetch(self._first_request(max_items))) as results:
             async for result in results:
+                budget = self._budget(max_items)
                 meta = result.metadata
                 self._has_more = meta.more
                 self._next_page_link = meta.next_page_link if meta.more else None
@@ -279,6 +307,9 @@ class Paged[T]:
                     self._truncated = True
                     self._truncated_reason = "scan_budget"
                     return
+        if self.missing:
+            self._truncated = True
+            self._truncated_reason = "short_of_count"
 
     async def _rows(self) -> AsyncGenerator[T]:
         if self._sort is not None:

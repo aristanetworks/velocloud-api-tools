@@ -17,6 +17,11 @@ class FilterReport(NamedTuple):
     quick_search: tuple[str, tuple[str, ...]] | None = None
     notes: tuple[str, ...] = ()
 
+    @property
+    def local_only(self) -> tuple[Filter, ...]:
+        """The local parts that were not also sent to the VCO."""
+        return tuple(part for part in self.local if part not in self.sent)
+
 
 def report_or_none(report: FilterReport) -> FilterReport | None:
     """*report*, or None when the read applied no filter, sort or quick search."""

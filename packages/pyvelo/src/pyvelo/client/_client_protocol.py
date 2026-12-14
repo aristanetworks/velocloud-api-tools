@@ -13,11 +13,12 @@ from pydantic import BaseModel
 
 if TYPE_CHECKING:
     import asyncio
-    from collections.abc import AsyncGenerator, Sequence
+    from collections.abc import AsyncGenerator, Mapping, Sequence
 
     import httpx2
 
     from pyvelo.client.paged import Paged
+    from pyvelo.client.schemas.search import SearchReply
     from pyvelo.core import PaginatedResult, PaginatedVcoModel, VcoModel
 
 
@@ -54,6 +55,10 @@ class VcoClientBaseProtocol(Protocol):
         *,
         hint: Literal["list"] | None = None,
     ) -> Sequence[T]: ...
+
+    async def search(
+        self, resource: str, enterprise_logical_id: str, params: Mapping[str, str]
+    ) -> SearchReply: ...
 
     def portal_paginated[T: BaseModel](
         self, method: str, request: PaginatedVcoModel, item_type: type[T]

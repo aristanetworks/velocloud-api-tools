@@ -24,10 +24,24 @@ methods, which the VCO ANDs:
 | one value for a ``first_value_only`` field | the VCO reads the first value only |
 | no empty text on an ``ignores_empty`` field | the VCO returns every row |
 | ``one_rule_per_field``: one leaf per field | the VCO errs if the first matches none |
+
+``SearchWire`` encodes the query parameters of the search API, which ANDs them:
+
+| rule | why |
+| --- | --- |
+| ``All`` flattens; one condition per parameter | a repeated parameter is refused |
+| ``Any_`` only as one list parameter's ``in``, merged | the API has no OR |
+| ``in`` only on a ``lists`` parameter | it matches any element of a list |
+| a value as JSON under one uppercase operator | a lowercase operator is refused |
+| ``codes``: a label sent as its code | the API filters by codes |
+| ``ranges``: a label's ``==`` sent as ``BETWEEN`` | a band is a range of scores |
+| a null test holds an empty text | the operator needs a value |
 """
 
+import json
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import KW_ONLY, dataclass, replace
+from dataclasses import field as dataclass_field
 from typing import Annotated, Final, Literal, Self
 
 from pyvelo.client.enums.edge import SortDirection
@@ -332,6 +346,7 @@ ALERTS_WIRE: Final = TreeWire(
 
 
 _ANY_OPS: Final[frozenset[Op]] = frozenset({"==", "in"})
+_SEARCH_ANY_OPS: Final[frozenset[Op]] = frozenset({"in"})
 
 type FlatValues = Literal["list", "each", "one_or_list"]
 type FlatLeaf[L] = Callable[[str, str, Scalar | list[Scalar]], L]
@@ -345,33 +360,41 @@ def _disjuncts(node: Filter) -> Iterator[Filter]:
         yield node
 
 
-def _merged(node: Any_) -> Condition:
+_FLAT_ANY: Final = (
+    "the VCO ANDs every condition of this read's filter, so an any group would be "
+    "read as all: only one field's == and in tests can be combined with any"
+)
+_SEARCH_ANY: Final = (
+    "the search API ANDs its parameters, so an any group would be read as all: "
+    "only one list field's in tests can be combined with any"
+)
+
+
+def _merged(node: Any_, ops: frozenset[Op], refusal: str) -> Condition:
     leaves = list(_disjuncts(node))
     conditions = [leaf for leaf in leaves if isinstance(leaf, Condition)]
     field = conditions[0].field if conditions else None
     if len(conditions) != len(leaves) or any(
-        c.field != field or c.op not in _ANY_OPS for c in conditions
+        c.field != field or c.op not in ops for c in conditions
     ):
-        raise FilterError(
-            "the VCO ANDs every condition of this read's filter, so an any group "
-            "would be read as all: only one field's == and in tests can be "
-            "combined with any"
-        )
+        raise FilterError(refusal)
     values = list(dict.fromkeys(v for c in conditions for v in scalars(c)))
-    if len(values) == 1:
+    if len(values) == 1 and "==" in ops:
         return Condition(field=conditions[0].field, op="==", value=values[0])
     return Condition(field=conditions[0].field, op="in", value=values)
 
 
-def _conjuncts(node: Filter) -> Iterator[Condition]:
+def _conjuncts(
+    node: Filter, ops: frozenset[Op] = _ANY_OPS, refusal: str = _FLAT_ANY
+) -> Iterator[Condition]:
     match node:
         case All():
             for child in node.all:
-                yield from _conjuncts(child)
+                yield from _conjuncts(child, ops, refusal)
         case Any_() if len(node.any) == 1:
-            yield from _conjuncts(node.any[0])
+            yield from _conjuncts(node.any[0], ops, refusal)
         case Any_():
-            yield _merged(node)
+            yield _merged(node, ops, refusal)
         case Condition(op="between"):
             low, high = scalars(node)
             yield Condition(field=node.field, op=">=", value=low)
@@ -503,3 +526,101 @@ FLAT_ORDERED_OPS: Final[frozenset[Op]] = EQUALITY_OPS | frozenset[Op](
 FLAT_TEXT_OPS: Final[frozenset[Op]] = EQUALITY_OPS | frozenset[Op](
     {"contains", "not_contains", "starts_with", "not_starts_with"}
 )
+
+
+type SearchCode = str | int
+
+
+@dataclass(frozen=True)
+class SearchWire:
+    """The search API's query parameters: one per condition, JSON under one operator."""
+
+    ops: Mapping[Op, str]
+    _: KW_ONLY
+    lists: frozenset[str] = frozenset()
+    codes: Mapping[str, Mapping[str, SearchCode]] = dataclass_field(
+        default_factory=dict
+    )
+    ranges: Mapping[str, Mapping[str, tuple[int, int]]] = dataclass_field(
+        default_factory=dict
+    )
+
+    def __post_init__(self) -> None:
+        """Refuse a lowercase operator name, which the API answers with an error."""
+        lowercase = [name for name in self.ops.values() if name != name.upper()]
+        if lowercase:
+            raise FilterError(
+                f"operators {', '.join(map(repr, lowercase))} are not uppercase: the "
+                f"search API refuses the call. Name them in uppercase"
+            )
+
+    def _refusal(self, condition: Condition) -> str | None:
+        name, op = condition.field, condition.op
+        if op not in self.ops:
+            return (
+                f"the search API takes no {op!r} here: it would drop the condition "
+                f"and return every row. Allowed: {', '.join(map(repr, self.ops))}"
+            )
+        if _has_bool(condition.value):
+            return (
+                f"field {name!r} has a bool value: the search API takes strings and "
+                f"numbers, so a bool would be misread"
+            )
+        if (op == "in") != (name in self.lists):
+            return (
+                f"field {name!r} cannot take {op!r}: the search API matches in only "
+                f"against a list field, and a list field only with in"
+            )
+        bands = self.ranges.get(name)
+        if bands is not None and (op != "==" or condition.value not in bands):
+            return (
+                f"field {name!r} is sent as a range of scores: only == on "
+                f"{', '.join(map(repr, bands))} has one"
+            )
+        return None
+
+    def _checked(self, filter: Filter) -> list[Condition]:  # noqa: A002
+        conditions = list(_conjuncts(filter, _SEARCH_ANY_OPS, _SEARCH_ANY))
+        seen: set[str] = set()
+        for condition in conditions:
+            refusal = self._refusal(condition)
+            if refusal is None and condition.field in seen:
+                refusal = (
+                    f"field {condition.field!r} has a second condition: the search "
+                    f"API refuses a repeated parameter. Test the field once"
+                )
+            if refusal is not None:
+                raise FilterError(refusal)
+            seen.add(condition.field)
+        return conditions
+
+    def conditions(self, filter: Filter) -> list[Condition]:  # noqa: A002
+        """The conditions of *filter*, an ``Any_`` of ``in`` tests merged into one."""
+        return list(_conjuncts(filter, _SEARCH_ANY_OPS, _SEARCH_ANY))
+
+    def carries(self, filter: Filter) -> bool:  # noqa: A002
+        """Whether every condition reaches the API as written, ANDed with the rest."""
+        try:
+            _ = self._checked(filter)
+        except FilterError:
+            return False
+        return True
+
+    def encode(self, server: Filter) -> dict[str, str]:
+        """One query parameter per condition, refusing one the API would misread."""
+        return {
+            condition.field: json.dumps(self._operand(condition), separators=(",", ":"))
+            for condition in self._checked(server)
+        }
+
+    def _operand(self, condition: Condition) -> dict[str, object]:
+        name = condition.field
+        if condition.op in NULL_OPS:
+            return {self.ops[condition.op]: ""}
+        bands = self.ranges.get(name)
+        if bands is not None:
+            return {"BETWEEN": list(bands[str(condition.value)])}
+        codes = self.codes.get(name, {})
+        values = [codes.get(str(v), v) for v in scalars(condition)]
+        value = values if condition.op == "in" else values[0]
+        return {self.ops[condition.op]: value}

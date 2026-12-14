@@ -57,12 +57,12 @@ _PAGED_OPERATIONS = {
     "EventMixin.get_enterprise_events",
     "EventMixin.get_operator_events",
     "EventMixin.get_proxy_events",
-    "FirewallMixin.get_enterprise_firewall_logs_list",
     "SoftwareUpdateMixin.get_software_updates_list",
     "SoftwareUpdateMixin.get_firmware_updates_list",
     "MonitoringMixin.get_link_degradation_details",
     "MetricsMixin.get_edge_flow_visibility_metrics",
     "MonitoringMixin.get_wss_location_creation_status",
+    "FirewallMixin.get_firewall_logs",
 }
 
 
@@ -314,6 +314,7 @@ _TRANSPORT_CALLS = frozenset(
         "paged",
         "rest",
         "rest_list",
+        "search",
     }
 )
 
