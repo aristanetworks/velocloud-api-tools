@@ -5,7 +5,8 @@ from typing import Any, Final
 
 from lab_stages import snapshot
 from pyvelo.config.bindings.base import Names, Read, Unrepresentable
-from pyvelo.config.bindings.edge_lan import EDGE_INTERFACES, EDGE_VLANS
+from pyvelo.config.bindings.edge_interfaces import EDGE_INTERFACES
+from pyvelo.config.bindings.edge_vlans import EDGE_VLANS
 from pyvelo.config.model.common import lan_ports
 from pyvelo.config.model.edge import EdgeInterface, EdgeVlan
 from pyvelo.config.read import read_edge

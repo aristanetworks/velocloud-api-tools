@@ -11,7 +11,8 @@ from pyvelo.config.bindings.base import (
 from pyvelo.config.bindings.bgp import BGP
 from pyvelo.config.bindings.business_policy import BUSINESS_POLICY
 from pyvelo.config.bindings.cloud_security import CLOUD_SECURITY
-from pyvelo.config.bindings.edge_lan import EDGE_INTERFACES, EDGE_VLANS
+from pyvelo.config.bindings.edge_interfaces import EDGE_INTERFACES
+from pyvelo.config.bindings.edge_vlans import EDGE_VLANS
 from pyvelo.config.bindings.firewall import FIREWALL
 from pyvelo.config.bindings.interfaces import INTERFACES
 from pyvelo.config.bindings.resources import EdgeIdentity

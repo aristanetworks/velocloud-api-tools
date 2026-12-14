@@ -10,17 +10,19 @@ from pyvelo.config.bindings.base import (
     Unrepresentable,
 )
 from pyvelo.config.bindings.helpers import (
-    DESTINATION_KEYS,
-    RULE_KEYS,
-    TYPICAL_MATCH,
-    TYPICAL_MATCH_IF_PRESENT,
     as_object,
     expect,
     module_data,
     read_each,
-    rule_destination,
     segment_name,
     unknown_key,
+)
+from pyvelo.config.bindings.rules import (
+    DESTINATION_KEYS,
+    RULE_KEYS,
+    TYPICAL_MATCH,
+    TYPICAL_MATCH_IF_PRESENT,
+    rule_destination,
 )
 from pyvelo.config.model.profile import FirewallMatch, FirewallRule
 from pyvelo.config.snapshot import ProfileWire

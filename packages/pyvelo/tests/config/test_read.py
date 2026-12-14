@@ -9,7 +9,7 @@ import pytest
 from lab_stages import STAGES, snapshot
 from pyvelo.config import bindings
 from pyvelo.config.bindings.base import Names
-from pyvelo.config.bindings.edge_lan import EDGE_INTERFACES
+from pyvelo.config.bindings.edge_interfaces import EDGE_INTERFACES
 from pyvelo.config.bindings.resources import EdgeIdentity
 from pyvelo.config.model import AddressGroup, Edge, Profile, ResourceKey
 from pyvelo.config.model.profile import PerEdge, Shared, Vlan

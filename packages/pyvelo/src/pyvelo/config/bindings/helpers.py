@@ -2,40 +2,12 @@
 
 import json
 from collections.abc import Callable, Iterable, Mapping
-from ipaddress import IPv4Interface, IPv4Network
-from typing import Final, cast
+from ipaddress import IPv4Interface
+from typing import cast
 
-from pyvelo.config.bindings.base import Names, Read, Unrepresentable
-from pyvelo.config.model.profile import Destination, GroupRef
+from pyvelo.config.bindings.base import Read, Unrepresentable
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
 from pyvelo.core.json import ABSENT, Json, is_dict, is_list, same_json
-
-ANY_MASKS: Final = ("any", "255.255.255.255")
-TYPICAL_MATCH: Final[dict[str, Json]] = {
-    "classid": -1,
-    "dipV6": "any",
-    "dport_high": -1,
-    "dport_low": -1,
-    "dscp": -1,
-    "dvlan": -1,
-    "hostname": "",
-    "ipVersion": "IPv4v6",
-    "os_version": -1,
-    "proto": -1,
-    "sip": "any",
-    "sipV6": "any",
-    "sport_high": -1,
-    "sport_low": -1,
-    "svlan": -1,
-}
-TYPICAL_MATCH_IF_PRESENT: Final[dict[str, Json]] = {
-    "dInterface": "",
-    "d_rule_type": "prefix",
-    "sInterface": "",
-    "s_rule_type": "prefix",
-}
-DESTINATION_KEYS: Final = frozenset({"dip", "dsm", "ssm", "dAddressGroup"})
-RULE_KEYS: Final = frozenset({"name", "match", "action", "ruleLogicalId"})
 
 
 def as_object(value: Json) -> dict[str, Json]:
@@ -100,7 +72,8 @@ def typed[T](row: Mapping[str, Json], _: type[T]) -> T:
     return cast("T", row)
 
 
-def _shown(value: object) -> str:
+def shown(value: object) -> str:
+    """*value* as JSON, or absent."""
     return "absent" if value is ABSENT else json.dumps(value, sort_keys=True)
 
 
@@ -121,7 +94,7 @@ def expect(
             continue
         if not same_json(value, made):
             return Unrepresentable(
-                f"{item_label}: {key} is {_shown(value)}, not {_shown(made)}"
+                f"{item_label}: {key} is {shown(value)}, not {shown(made)}"
             )
     return None
 
@@ -143,37 +116,23 @@ def cidr(ip: str, prefix: int | str) -> IPv4Interface:
     return IPv4Interface(f"{ip}/{prefix}")
 
 
-def _any_mask(
-    label: str, match: Mapping[str, Json], key: str
-) -> Unrepresentable | None:
-    mask = match.get(key)
-    if mask in ANY_MASKS:
-        return None
-    return Unrepresentable(f'{label} match: {key} is {_shown(mask)}, not "any"')
-
-
-def rule_destination(
-    label: str, match: Mapping[str, Json], names: Names
-) -> Read[Destination | None]:
-    """A rule's destination: an address group, a prefix or None; its source is any."""
-    if problem := _any_mask(label, match, "ssm"):
-        return problem
-    ip, mask, group = match.get("dip"), match.get("dsm"), match.get("dAddressGroup")
-    if group is not None:
-        name = names.address_groups.get(str(group))
-        if name is None:
-            return Unrepresentable(f"{label}: no address group has logicalId {group!r}")
-        return (
-            expect(f"{label} match", match, {"dip": "any"})
-            or _any_mask(label, match, "dsm")
-            or GroupRef(address_group=name)
-        )
-    if ip == "any":
-        return _any_mask(label, match, "dsm")
+def ipv4_interface(
+    label: str, ip: str | None, prefix: int | None
+) -> Read[IPv4Interface]:
+    """*ip* with *prefix*, or why the pair is no IPv4 address."""
     try:
-        return IPv4Network(f"{ip}/{mask}")
+        return cidr(str(ip), str(prefix))
     except ValueError:
-        return Unrepresentable(f"{label}: destination {ip}/{mask} is no prefix")
+        return Unrepresentable(f"{label}: {ip}/{prefix} is not an IPv4 address")
+
+
+def overrides(label: str, value: Json) -> Unrepresentable | None:
+    """Why an edge row is not the profile's: its override is not false."""
+    if value is False:
+        return None
+    return Unrepresentable(
+        f"{label}: override is {json.dumps(value)}; the edge overrides the profile"
+    )
 
 
 def read_each[T](
