@@ -20,6 +20,7 @@ from pyvelo.config.bindings.helpers import (
 )
 from pyvelo.config.bindings.policy_action import Place, action_keys, read_action
 from pyvelo.config.bindings.rules import (
+    ANY_HOST,
     DESTINATION_KEYS,
     RULE_KEYS,
     TYPICAL_MATCH,
@@ -58,23 +59,13 @@ POLICY_MATCH_FILLER: Final[dict[str, Json]] = {
     "sip_prenat_enabledV6": 0,
 }
 ENCRYPTED: Final[dict[str, Json]] = {"edgeToEdgeEncryption": True}
-ANY_HOST: Final = "255.255.255.255"
 DEFAULT_MATCH: Final[dict[str, Json]] = {
+    **TYPICAL_POLICY_MATCH,
     "appid": -1,
     "classid": -1,
     "dip": "any",
-    "dport_high": -1,
-    "dport_low": -1,
-    "dscp": -1,
     "dsm": ANY_HOST,
-    "dvlan": -1,
-    "hostname": "",
-    "os_version": -1,
-    "sip": "any",
-    "sport_high": -1,
-    "sport_low": -1,
     "ssm": ANY_HOST,
-    "svlan": -1,
 }
 DEFAULT_PROTOCOLS: Final[dict[DefaultRuleName, int]] = {
     "Default-Internet-UDP": 17,
@@ -107,7 +98,9 @@ def _is_id(value: Json) -> TypeIs[int]:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def _what(label: str, match: dict[str, Json], names: Names) -> Read[dict[str, Json]]:
+def _what(
+    label: str, match: dict[str, Json], names: Names
+) -> Read[tuple[str | None, str | None]]:
     app_id, class_id = match.get("appid"), match.get("classid")
     if not _is_id(app_id) or not _is_id(class_id):
         key, value = ("appid", app_id) if not _is_id(app_id) else ("classid", class_id)
@@ -122,7 +115,7 @@ def _what(label: str, match: dict[str, Json], names: Names) -> Read[dict[str, Js
             f"{label}: no application category has ID {shown(class_id)}"
         )
     unstated = class_id in (-1, own)
-    return {"application": application, "category": None if unstated else category}
+    return application, None if unstated else category
 
 
 def _match(
@@ -146,10 +139,18 @@ def _match(
     destination = rule_destination(label, match, names)
     if isinstance(destination, Unrepresentable):
         return destination
-    if not any(what.values()) and destination is None:
+    application, category = what
+    if application is None and category is None and destination is None:
         return Unrepresentable(f"{label}: matches any traffic")
-    stated = {**what, "destination": destination, "ip_version": version}
-    return built(label, lambda: PolicyMatch.model_validate(stated))
+    return built(
+        label,
+        lambda: PolicyMatch(
+            application=application,
+            category=category,
+            destination=destination,
+            ip_version=version,
+        ),
+    )
 
 
 def _rule(row: Json, names: Names, place: Place) -> Read[BusinessPolicyRule]:
@@ -169,20 +170,18 @@ def _rule(row: Json, names: Names, place: Place) -> Read[BusinessPolicyRule]:
         or expect(f"{label} action", wire_action, ENCRYPTED)
     ):
         return problem
-    action = read_action(label, wire_action, names, place)
+    read = read_action(label, wire_action, names, place)
+    if isinstance(read, Unrepresentable):
+        return read
+    scope, parts = read
+    action = built(label, lambda: PolicyAction(**parts, scope=scope))
     if isinstance(action, Unrepresentable):
         return action
     match = _match(label, as_object(item.get("match")), wire_action, names)
     if isinstance(match, Unrepresentable):
         return match
-    scope, base = action
     return built(
-        label,
-        lambda: BusinessPolicyRule(
-            name=name,
-            match=match,
-            action=PolicyAction.model_validate({**base.model_dump(), "scope": scope}),
-        ),
+        label, lambda: BusinessPolicyRule(name=name, match=match, action=action)
     )
 
 
@@ -208,8 +207,11 @@ def _default(
         )
     ):
         return problem
-    action = read_action(label, wire_action, names, place)
-    return action if isinstance(action, Unrepresentable) else action[1]
+    read = read_action(label, wire_action, names, place)
+    if isinstance(read, Unrepresentable):
+        return read
+    parts = read[1]
+    return built(label, lambda: DefaultRuleAction(**parts))
 
 
 def _defaults(

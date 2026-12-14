@@ -28,6 +28,15 @@ from pyvelo.config.model.common import (
 from pyvelo.config.ownership import Ref
 
 type ServiceClass = Literal["transactional", "bulk", "realtime"]
+type Scope = Literal["any", "internet", "edge"]
+type Priority = Literal["high", "normal", "low"]
+type InternetRoute = Literal["multi-path", "direct", "backhaul"]
+type EdgeRoute = Literal["auto", "multi-path"]
+type NsdRoute = Literal["auto", "multi-path", "direct"]
+type SteeringMode = Literal[
+    "auto", "preferred", "error-correction", "mandatory", "available"
+]
+type TransportGroup = Literal["public-wired", "public-wireless", "private-wired"]
 type DefaultRuleName = Literal[
     "Default-Internet-UDP",
     "Default-Internet-Other",
@@ -35,18 +44,13 @@ type DefaultRuleName = Literal[
     "Default-Any-Other",
 ]
 
-DEFAULT_RULES: Final[tuple[DefaultRuleName, ...]] = (
-    "Default-Internet-UDP",
-    "Default-Internet-Other",
-    "Default-Any-UDP",
-    "Default-Any-Other",
-)
 DEFAULT_SCOPES: Final[Mapping[DefaultRuleName, Literal["any", "internet"]]] = {
     "Default-Internet-UDP": "internet",
     "Default-Internet-Other": "internet",
     "Default-Any-UDP": "any",
     "Default-Any-Other": "any",
 }
+DEFAULT_RULES: Final[tuple[DefaultRuleName, ...]] = tuple(DEFAULT_SCOPES)
 
 
 class PolicyMatch(UserModel):
@@ -73,24 +77,20 @@ class PolicyMatch(UserModel):
 class PolicyRoutes(UserModel):
     """How matched traffic is forwarded to each kind of destination."""
 
-    internet: Literal["multi-path", "direct", "backhaul"] = "multi-path"
+    internet: InternetRoute = "multi-path"
     """Traffic to the internet: multi-path through a gateway, direct, or backhaul."""
-    edges: Literal["auto", "multi-path"] = "multi-path"
+    edges: EdgeRoute = "multi-path"
     """Traffic to other Edges: multi-path, or auto to let the VCO choose."""
-    nsds: Literal["auto", "multi-path", "direct"] = "direct"
+    nsds: NsdRoute = "direct"
     """Traffic to Non SD-WAN Destinations: direct, multi-path, or auto for the VCO."""
 
 
 class Steering(UserModel):
     """Which of an Edge's links carry matched traffic."""
 
-    mode: Literal["auto", "preferred", "error-correction", "mandatory", "available"] = (
-        "auto"
-    )
+    mode: SteeringMode = "auto"
     """auto, preferred, error-correction, mandatory or available."""
-    transport_group: (
-        Literal["public-wired", "public-wireless", "private-wired"] | None
-    ) = None
+    transport_group: TransportGroup | None = None
     """The links to steer to, by transport group; absent means any link."""
     port: str | None = None
     """The link to steer to, by the profile's port name, such as GE3."""
@@ -131,7 +131,7 @@ class Steering(UserModel):
 class DefaultRuleAction(UserModel):
     """What a business policy rule does to matched traffic, its scope aside."""
 
-    priority: Literal["high", "normal", "low"]
+    priority: Priority
     """The priority the matched traffic gets: high, normal or low."""
     service_class: ServiceClass = "transactional"
     """The kind of traffic: transactional, bulk or realtime."""
@@ -188,9 +188,7 @@ class DefaultRuleAction(UserModel):
         return self
 
 
-def scope_problems(
-    scope: Literal["any", "internet", "edge"], action: DefaultRuleAction
-) -> list[FieldProblem]:
+def scope_problems(scope: Scope, action: DefaultRuleAction) -> list[FieldProblem]:
     """What is wrong with *action* in *scope*."""
     problems: list[FieldProblem] = []
     if action.routes.internet == "backhaul" and scope != "internet":
@@ -205,7 +203,7 @@ def scope_problems(
 class PolicyAction(DefaultRuleAction):
     """What a business policy rule does to matched traffic."""
 
-    scope: Literal["any", "internet", "edge"] = "any"
+    scope: Scope = "any"
     """The destinations the rule applies to: any, internet or edge (other Edges)."""
 
     @model_validator(mode="after")

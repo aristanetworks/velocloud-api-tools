@@ -9,7 +9,8 @@ from pyvelo.config.bindings.helpers import built, expect, read_each, shown
 from pyvelo.config.model.profile import Destination, GroupRef
 from pyvelo.core.json import Json, is_dict
 
-ANY_MASKS: Final = ("any", "255.255.255.255")
+ANY_HOST: Final = "255.255.255.255"
+ANY_MASKS: Final = ("any", ANY_HOST)
 TYPICAL_MATCH: Final[dict[str, Json]] = {
     "classid": -1,
     "dipV6": "any",

@@ -3,17 +3,41 @@ import itertools
 from collections.abc import Callable
 from decimal import Decimal
 from ipaddress import IPv4Network
-from typing import Any, Final
+from typing import Any, Final, TypeAliasType, get_args
 
 import pytest
 from lab_stages import STAGES, readable, rule_step, snapshot
 from pyvelo.config.bindings.base import Names, Unrepresentable
 from pyvelo.config.bindings.business_policy import (
     BUSINESS_POLICY,
+    DEFAULT_PROTOCOLS,
     DEFAULT_RULE_ACTIONS,
 )
 from pyvelo.config.bindings.firewall import FIREWALL
-from pyvelo.config.model.policy import DefaultRuleAction, PolicyRoutes, Steering
+from pyvelo.config.bindings.policy_action import (
+    EDGE_ROUTES,
+    INTERNET_ROUTES,
+    NSD_ROUTES,
+    PRIORITIES,
+    SCOPES,
+    SERVICE_CLASSES,
+)
+from pyvelo.config.bindings.policy_steering import LINK_POLICIES, SERVICE_GROUPS
+from pyvelo.config.model.policy import (
+    DEFAULT_RULES,
+    DefaultRuleAction,
+    DefaultRuleName,
+    EdgeRoute,
+    InternetRoute,
+    NsdRoute,
+    PolicyRoutes,
+    Priority,
+    Scope,
+    ServiceClass,
+    Steering,
+    SteeringMode,
+    TransportGroup,
+)
 from pyvelo.config.model.profile import (
     BusinessPolicyRule,
     FirewallMatch,
@@ -820,4 +844,43 @@ def test_a_jitter_threshold_with_a_leading_zero_is_unrepresentable() -> None:
     assert stepped("07-steer-available-and-bc-rt-ec", change) == Unrepresentable(
         "business policy rule 'Business Collaboration' sla: jitterMs is \"015\","
         ' not written as "15"'
+    )
+
+
+def test_the_wire_tables_name_every_value_the_model_allows() -> None:
+    def values(alias: TypeAliasType) -> set[object]:
+        return set(get_args(alias.__value__))
+
+    assert set(SERVICE_CLASSES.values()) == values(ServiceClass)
+    assert set(PRIORITIES.values()) == values(Priority)
+    assert set(SCOPES.values()) == values(Scope)
+    assert set(INTERNET_ROUTES.values()) == values(InternetRoute)
+    assert set(EDGE_ROUTES.values()) == values(EdgeRoute)
+    assert set(NSD_ROUTES.values()) == values(NsdRoute)
+    assert set(LINK_POLICIES.values()) == values(SteeringMode)
+    assert {g for g in SERVICE_GROUPS.values() if g} == values(TransportGroup)
+
+
+def test_default_rule_tables_agree() -> None:
+    assert get_args(DefaultRuleName.__value__) == DEFAULT_RULES
+    assert set(DEFAULT_PROTOCOLS) == set(DEFAULT_RULES)
+
+
+def test_a_refused_action_is_reported_before_an_unreadable_match() -> None:
+    edited: list[str] = []
+
+    def edit(segment: Any) -> None:
+        rule = next(
+            r
+            for r in segment["rules"]
+            if r["action"]["edge2CloudRouteAction"]["linkPolicy"] == "preferredCorrect"
+        )
+        rule["action"]["QoS"]["type"] = "bulk"
+        rule["match"]["appid"] = "x"
+        edited.append(rule["name"])
+
+    found = stepped("05-steer-preferred-ec", edit)
+    assert found == Unrepresentable(
+        f"business policy rule {edited[0]!r}:"
+        " steering.mode: bulk traffic cannot use error-correction"
     )
