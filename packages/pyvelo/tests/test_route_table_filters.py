@@ -1,9 +1,16 @@
 import pytest
+from pydantic import ValidationError
 from pyvelo.client import FilterError
 from pyvelo.client.enums import IpVersion
+from pyvelo.client.filters.report import Reported
 from pyvelo.client.filters.translate import split
-from pyvelo.client.schemas.enterprise import GetEnterpriseRouteTable
+from pyvelo.client.schemas.enterprise import (
+    EnterpriseRouteTableResult,
+    GetEnterpriseRouteTable,
+)
 from pyvelo.core.filters import F, Filter
+
+from ._type_support import JsonObject, JsonValue, MockVcoClientFactory, recorder
 
 SPEC = GetEnterpriseRouteTable.filterable
 EVERY = {"field": "ipVersion", "op": "is", "values": ["IPv4", "IPv6"]}
@@ -94,3 +101,92 @@ def test_subnet_refuses_null_tests(filter_: Filter) -> None:
 def test_undeclared_fields_are_refused_naming_the_declared(filter_: Filter) -> None:
     with pytest.raises(FilterError, match="'subnet', 'segment_id', 'ip_version'"):
         _ = split(filter_, SPEC, None)
+
+
+def _entry(subnet: str, ip_version: str = "IPv4") -> JsonValue:
+    return {
+        "subnet": f"{subnet}:0",
+        "ipVersion": ip_version,
+        "preferredExits": [],
+        "eligableExits": [],
+    }
+
+
+TABLE: JsonValue = {
+    "profiles": [{"id": 1, "name": "p", "description": ""}],
+    "subnets": [
+        _entry("10.0.0.0/24"),
+        _entry("10.0.1.0/24"),
+        _entry("fd00::/64", "IPv6"),
+    ],
+}
+
+
+def _subnets(read: Reported[EnterpriseRouteTableResult]) -> list[str]:
+    return [entry.subnet.subnet for entry in read.result.subnets]
+
+
+async def test_a_filter_pyvelo_tests_sends_no_filter_and_keeps_ipv6(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    sent: list[JsonObject] = []
+    client = await mock_vco_client(recorder(sent, TABLE))
+    read = await client.get_enterprise_route_table(
+        GetEnterpriseRouteTable(enterprise_id=1, profiles=[1]),
+        filters=F.subnet != "10.0.0.0/24",
+    )
+    assert sent == [{"enterpriseId": 1, "profiles": [1]}]
+    assert _subnets(read) == ["10.0.1.0/24", "fd00::/64"]
+    assert [p.name for p in read.result.profiles] == ["p"]
+    assert read.filter_report is not None
+    assert read.filter_report.local == (F.subnet != "10.0.0.0/24",)
+
+
+async def test_a_vco_filter_is_sent_with_every_ip_version_and_reported(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    sent: list[JsonObject] = []
+    client = await mock_vco_client(recorder(sent, TABLE))
+    read = await client.get_enterprise_route_table(
+        GetEnterpriseRouteTable(enterprise_id=1), filters=F.subnet.starts_with("10.")
+    )
+    assert sent[0]["filter"] == {
+        "rules": [
+            {"field": "subnet", "op": "startsWith", "values": ["10."]},
+            EVERY,
+        ]
+    }
+    assert len(read.result.subnets) == 3
+    assert read.filter_report is not None
+    assert read.filter_report.sent == (F.subnet.starts_with("10."),)
+
+
+async def test_no_filter_sends_none_and_reports_none(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    sent: list[JsonObject] = []
+    client = await mock_vco_client(recorder(sent, TABLE))
+    read = await client.get_enterprise_route_table(GetEnterpriseRouteTable())
+    assert sent == [{}]
+    assert len(read.result.subnets) == 3
+    assert read.filter_report is None
+
+
+async def test_an_empty_result_keeps_its_report(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    client = await mock_vco_client(recorder([], None))
+    read = await client.get_enterprise_route_table(
+        GetEnterpriseRouteTable(), filters=F.segment_id == 0
+    )
+    assert read.result.subnets == []
+    assert read.filter_report is not None
+    assert read.filter_report.sent == (F.segment_id == 0,)
+
+
+@pytest.mark.parametrize(
+    "raw", [{"rules": [{"field": "subnet", "op": "is", "values": ["x"]}]}, {}]
+)
+def test_the_request_refuses_a_raw_filter(raw: JsonObject) -> None:
+    with pytest.raises(ValidationError, match="Pass the filter"):
+        _ = GetEnterpriseRouteTable.model_validate({"filter": raw})

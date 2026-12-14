@@ -3,7 +3,6 @@ from datetime import UTC, datetime
 from typing import Any, cast, final, get_args
 from uuid import UUID
 
-import httpx2
 import pytest
 from pydantic import BaseModel, ValidationError
 from pyvelo.client import FilterError
@@ -21,9 +20,8 @@ from ._type_support import (
     JsonObject,
     JsonValue,
     MockVcoClientFactory,
-    json_object,
     paged_rows_handler,
-    parse_json_object,
+    recorder,
 )
 
 INTERVAL = ApiInterval(
@@ -320,24 +318,11 @@ def test_visibility_isp_match_is_applied_here() -> None:
     assert plan.report.local == (F.isp.contains("Tel"),)
 
 
-def _recorder(
-    sent: list[JsonObject], result: JsonValue
-) -> Callable[[httpx2.Request], httpx2.Response]:
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        body = parse_json_object(request.content)
-        sent.append(json_object(body["params"]))
-        return httpx2.Response(
-            200, json={"jsonrpc": "2.0", "id": body["id"], "result": result}
-        )
-
-    return handler
-
-
 async def test_ranked_operation_sends_its_plan_and_reports_it(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
     sent: list[JsonObject] = []
-    client = await mock_vco_client(_recorder(sent, [{"name": 5, "application": 5}]))
+    client = await mock_vco_client(recorder(sent, [{"name": 5, "application": 5}]))
     read = await client.get_edge_app_metrics(
         m.GetEdgeAppMetrics(edge_id=1, interval=INTERVAL, limit=5),
         filters=F.app_id == 5,
@@ -353,7 +338,7 @@ async def test_ranked_operation_sends_its_plan_and_reports_it(
 async def test_empty_ranked_result_keeps_its_report(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
-    client = await mock_vco_client(_recorder([], None))
+    client = await mock_vco_client(recorder([], None))
     read = await client.get_edge_app_series(
         m.GetEdgeAppSeries(edge_id=1, interval=INTERVAL), filters=F.dest_port == 443
     )
