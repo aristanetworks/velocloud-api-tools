@@ -29,8 +29,11 @@ def own_firewall(wire: EdgeWire) -> Unrepresentable | None:
 
 
 def own_business_policy(wire: EdgeWire) -> Unrepresentable | None:
-    """Why the edge cannot be read: its own QOS module holds rules."""
+    """Why the edge cannot be read: its own QOS module overrides or holds rules."""
     module = wire.modules.get("QOS")
-    if module is not None and _holds_rules(module.get("data"), "rules"):
+    if module is not None and (
+        as_object(module.get("metadata")).get("override") is True
+        or _holds_rules(module.get("data"), "rules")
+    ):
         return Unrepresentable(f"edge overrides business policy; {UNSUPPORTED}")
     return None

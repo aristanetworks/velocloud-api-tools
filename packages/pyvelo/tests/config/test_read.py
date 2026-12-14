@@ -1,3 +1,4 @@
+import copy
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -306,6 +307,17 @@ def test_an_edge_with_business_policy_rules_is_held_whole() -> None:
     qos = wire.profile.modules["QOS"]
     edge = edge_wire(wire.record, {**wire.modules, "QOS": qos}, wire.profile)
     assert edge.modules["QOS"] is qos
+    assert read_edge("ut1-spoke-1", edge, Names.of(found)).held == {
+        (): "edge overrides business policy; edge overrides are not supported yet"
+    }
+
+
+def test_an_edge_overriding_business_policy_without_rules_is_held_whole() -> None:
+    found = snapshot("20-spoke1-css-automation")
+    wire = found.edges["ut1-spoke-1"]
+    qos: Any = copy.deepcopy(wire.modules["firewall"])
+    qos["metadata"]["override"] = True
+    edge = edge_wire(wire.record, {**wire.modules, "QOS": qos}, wire.profile)
     assert read_edge("ut1-spoke-1", edge, Names.of(found)).held == {
         (): "edge overrides business policy; edge overrides are not supported yet"
     }
