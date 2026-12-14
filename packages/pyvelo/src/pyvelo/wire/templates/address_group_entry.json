@@ -1,0 +1,7 @@
+{
+  "template": {
+    "ip": "10.99.0.0",
+    "mask": "255.255.0.0",
+    "rule_type": "prefix"
+  }
+}

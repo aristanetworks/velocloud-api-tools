@@ -1,0 +1,139 @@
+"""Small writes over module JSON that puts share.
+
+Slice: the rows or keys a binding reads; a put writes only these.
+Stamp: a new item made from a captured new-item template.
+Patch: a changed row written on a copy, setting only the keys the binding maps.
+Keep: an item whose reading already equals the desired value stays the same object.
+"""
+
+import dataclasses
+from collections.abc import Callable, Mapping, Sequence
+
+from pyvelo.config.bindings.desired import PutError
+from pyvelo.config.bindings.helpers import as_list, segment_ids, segment_name
+from pyvelo.config.snapshot import EdgeWire, ProfileWire
+from pyvelo.core.json import Json, copy_json, is_dict
+from pyvelo.wire import template
+
+type Wire = ProfileWire | EdgeWire
+
+
+def with_module[W: (ProfileWire, EdgeWire)](
+    wire: W, name: str, change: Callable[[dict[str, Json]], None]
+) -> W:
+    """A new wire whose module *name* is a copy that *change* edits; others shared."""
+    module = copy_json(wire.modules[name])
+    change(module)
+    return dataclasses.replace(wire, modules={**wire.modules, name: module})
+
+
+def segment_entry(data: dict[str, Json], segment: str, module: str) -> dict[str, Json]:
+    """The entry for *segment* in module *module*'s data."""
+    for entry in as_list(data.get("segments")):
+        if is_dict(entry) and segment_name(entry) == segment:
+            return entry
+    raise PutError(f"module {module} has no segment {segment!r}")
+
+
+def segment_id(wire: Wire, segment: str) -> int:
+    """The ID of segment *segment*, from the device settings' segment entries."""
+    for found, name in segment_ids(wire).items():
+        if name == segment:
+            return found
+    raise PutError(f"no segment named {segment!r}")
+
+
+def put_keyed[K, V](  # noqa: PLR0913, PLR0917 (the slice key and three row writes)
+    rows: list[dict[str, Json]],
+    desired: Mapping[K, V] | Sequence[tuple[K, V]],
+    key: Callable[[dict[str, Json]], K | None],
+    same: Callable[[dict[str, Json], V], bool],
+    patch: Callable[[dict[str, Json], V], None],
+    stamp: Callable[[K, V], dict[str, Json]],
+    *,
+    ordered: bool,
+) -> list[dict[str, Json]]:
+    """*rows* with the slice keyed by *key* made *desired*; rows keyed None kept."""
+    wanted = dict(desired.items() if isinstance(desired, Mapping) else desired)
+    written: dict[K, dict[str, Json]] = {}
+    for row in rows:
+        found = key(row)
+        if found is None or found not in wanted or found in written:
+            continue
+        value = wanted[found]
+        if same(row, value):
+            written[found] = row
+        else:
+            written[found] = copy_json(row)
+            patch(written[found], value)
+    new = [k for k in wanted if k not in written]
+    written |= {k: stamp(k, wanted[k]) for k in new}
+    result: list[dict[str, Json]] = []
+    slots = iter(wanted)
+    for row in rows:
+        found = key(row)
+        if found is None:
+            result.append(row)
+        elif ordered:
+            if (slot := next(slots, None)) is not None:
+                result.append(written[slot])
+        elif found in written and found not in new:
+            result.append(written.pop(found))
+    result.extend(written[k] for k in (slots if ordered else new))
+    return result
+
+
+def ref_row(
+    target: Mapping[str, Json],
+    ref: str,
+    segment: Mapping[str, Json] | None,
+    module: Mapping[str, Json],
+) -> dict[str, Json]:
+    """A new *ref* row in *module* copying object row *target*, in *segment* if any."""
+    return {
+        "configurationId": module["configurationId"],
+        "moduleId": module["id"],
+        "ref": ref,
+        "enterpriseObjectId": target["id"],
+        "logicalId": target["logicalId"],
+        "name": target["name"],
+        "object": target["object"],
+        "type": target["type"],
+        "data": copy_json(target["data"]),
+        "segmentLogicalId": None if segment is None else segment["logicalId"],
+        "segmentObjectId": None if segment is None else segment["enterpriseObjectId"],
+    }
+
+
+def put_refs(
+    module: dict[str, Json], ref: str, rows: Sequence[dict[str, Json]]
+) -> None:
+    """Sets *ref* in *module*: one row as an object, several as a list, none removed."""
+    found = module.get("refs")
+    refs: dict[str, Json] = dict(found) if is_dict(found) else {}
+    match rows:
+        case []:
+            refs.pop(ref, None)
+        case [row]:
+            refs[ref] = row
+        case _:
+            refs[ref] = list(rows)
+    module["refs"] = refs or None
+
+
+def stamped(name: str, **values: Json) -> dict[str, Json]:
+    """Template *name* with top-level keys set from *values*."""
+    found = template(name)
+    if not is_dict(found):
+        raise TypeError(f"template {name} is not a JSON object")
+    return found | values
+
+
+def rebuilt(template: Json, existing: Json) -> Json:
+    """*template*'s key set, each value from *existing* where it has the key."""
+    if is_dict(template) and is_dict(existing):
+        return {
+            key: rebuilt(value, existing[key]) if key in existing else copy_json(value)
+            for key, value in template.items()
+        }
+    return copy_json(existing)

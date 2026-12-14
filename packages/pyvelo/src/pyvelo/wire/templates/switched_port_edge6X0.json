@@ -1,0 +1,21 @@
+{
+  "template": {
+    "cwp": false,
+    "disabled": false,
+    "l2": {
+      "MTU": 1500,
+      "autonegotiation": true,
+      "duplex": "FULL",
+      "lldp": {
+        "enabled": false
+      },
+      "speed": "100M"
+    },
+    "name": "GE1",
+    "portMode": "access",
+    "type": "wired",
+    "vlanIds": [
+      1
+    ]
+  }
+}

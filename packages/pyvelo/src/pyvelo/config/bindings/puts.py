@@ -1,0 +1,82 @@
+"""The registered puts, each paired with a registered binding, in registry order.
+
+Put: writes one field's user-model value back into a profile's or edge's wire JSON,
+    paired with the binding that reads it; it returns a new wire and leaves the input.
+Segment put: as a put, for a segment binding; it writes only the segments named.
+"""
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from typing import Any, Final
+
+from pyvelo.config.bindings import (
+    ADDRESS_GROUP,
+    EDGE,
+    EDGE_SEGMENT,
+    PROFILE,
+    PROFILE_SEGMENT,
+)
+from pyvelo.config.bindings.base import Binding, SegmentBinding
+from pyvelo.config.bindings.desired import Desired
+from pyvelo.config.snapshot import EdgeWire, ProfileWire
+from pyvelo.core.json import Json
+
+
+@dataclass(frozen=True)
+class Put[W, T]:
+    """Writes one field's value back into the slice *binding* reads."""
+
+    binding: Binding[W, T]
+    put: Callable[[W, T, Desired], W]
+
+
+@dataclass(frozen=True)
+class SegmentPut[W, T]:
+    """Writes one field of each segment named back into the slice *binding* reads."""
+
+    binding: SegmentBinding[W, T]
+    put: Callable[[W, Mapping[str, T], Desired], W]
+
+
+def checked_puts[P: (Put[Any, Any], SegmentPut[Any, Any])](
+    puts: tuple[P, ...], registry: tuple[object, ...]
+) -> tuple[P, ...]:
+    """*puts*, or ValueError if a binding is unregistered, repeated or out of order."""
+    problems: list[str] = []
+    last = -1
+    seen: set[str] = set()
+    for put in puts:
+        field = put.binding.field
+        if put.binding not in registry:
+            problems.append(f"{field!r} is not a registered binding")
+            continue
+        if field in seen:
+            problems.append(f"{field!r} is put twice")
+        elif (place := registry.index(put.binding)) < last:
+            problems.append(f"{field!r} is put out of registry order")
+        else:
+            last = place
+        seen.add(field)
+    if problems:
+        raise ValueError(f"puts: {'; '.join(problems)}")
+    return puts
+
+
+PROFILE_PUTS: Final[tuple[Put[ProfileWire, Any], ...]] = checked_puts((), PROFILE)
+PROFILE_SEGMENT_PUTS: Final[tuple[SegmentPut[ProfileWire, Any], ...]] = checked_puts(
+    (), PROFILE_SEGMENT
+)
+EDGE_PUTS: Final[tuple[Put[EdgeWire, Any], ...]] = checked_puts((), EDGE)
+EDGE_SEGMENT_PUTS: Final[tuple[SegmentPut[EdgeWire, Any], ...]] = checked_puts(
+    (), EDGE_SEGMENT
+)
+ADDRESS_GROUP_PUTS: Final[tuple[Put[dict[str, Json], Any], ...]] = checked_puts(
+    (), ADDRESS_GROUP
+)
+ALL_PUTS: Final[tuple[Put[Any, Any] | SegmentPut[Any, Any], ...]] = (
+    *PROFILE_PUTS,
+    *PROFILE_SEGMENT_PUTS,
+    *EDGE_PUTS,
+    *EDGE_SEGMENT_PUTS,
+    *ADDRESS_GROUP_PUTS,
+)

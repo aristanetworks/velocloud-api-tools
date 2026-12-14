@@ -1,0 +1,19 @@
+{
+  "template": {
+    "config": {
+      "IKEPROP": {
+        "protocolVersion": 2
+      },
+      "authenticationAlgorithm": "SHA_1",
+      "encryptionAlgorithm": "none",
+      "redirect": "policy",
+      "tunnelingProtocol": "IPSEC"
+    },
+    "enabled": true,
+    "provider": {
+      "logicalId": "92366371-1977-51b2-856f-5bd20777323c",
+      "ref": "deviceSettings:css:provider"
+    },
+    "sites": []
+  }
+}

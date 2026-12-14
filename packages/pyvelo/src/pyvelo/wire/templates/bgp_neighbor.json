@@ -1,0 +1,19 @@
+{
+  "template": {
+    "defaultRouteFilterIds": [
+      "sameAsOutbound"
+    ],
+    "id": "19a6bc39-7f5d-53aa-87b6-8ba53e63e596",
+    "inboundFilter": {
+      "ids": [
+        "3139a475-51b2-5e11-8532-9c113ca88063"
+      ]
+    },
+    "maxHop": "1",
+    "neighborAS": "65100",
+    "neighborIp": "192.0.2.1",
+    "outboundFilter": {
+      "ids": []
+    }
+  }
+}

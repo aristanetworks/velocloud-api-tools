@@ -10,7 +10,7 @@ from pyvelo.core.json import Json, copy_json
 @cache
 def _parsed(name: str) -> Json:
     path = files(__name__).joinpath("templates", f"{name}.json")
-    return json.loads(path.read_text(encoding="utf-8"))
+    return json.loads(path.read_text(encoding="utf-8"))["template"]
 
 
 def template(name: str) -> Json:
