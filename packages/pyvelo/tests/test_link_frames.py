@@ -250,3 +250,89 @@ async def test_link_series_rows_match_each_links_own_data() -> None:
         (2, 4, None),
         (2, None, None),
     ]
+
+
+async def test_link_totals_unresolved_link_takes_name_and_ids_from_item() -> None:
+    item = {
+        "linkId": 2,
+        "name": "lte",
+        "linkLogicalId": "cc:dd",
+        "link": {"displayName": "LTE backup", "internalId": str(uuid.UUID(int=6))},
+        "bytesRx": 1,
+    }
+
+    frame = await _reader([item]).get_edge_link_metrics(
+        1, INTERVAL, metrics=[LinkMetric.BYTES_RX]
+    )
+
+    row = next(iter(frame))
+    assert (row["link_name"], row["link_logical_id"], row["link_internal_id"]) == (
+        "LTE backup",
+        "cc:dd",
+        str(uuid.UUID(int=6)),
+    )
+
+
+async def test_link_series_unresolved_link_name_falls_back_to_item_name() -> None:
+    item = {"linkId": 2, "name": "lte", "series": [_series("bytesRx", [1])]}
+
+    frame = await _reader([item]).get_edge_link_series(
+        1, INTERVAL, metrics=[LinkMetric.BYTES_RX]
+    )
+
+    assert next(iter(frame))["link_name"] == "lte"
+
+
+async def test_resolved_link_keeps_resolver_identity() -> None:
+    item = {
+        "linkId": 1,
+        "name": "wire-name",
+        "link": {"displayName": "wire-display", "logicalId": "ee:ff"},
+        "bytesRx": 1,
+    }
+
+    frame = await _reader([item]).get_edge_link_metrics(
+        1, INTERVAL, metrics=[LinkMetric.BYTES_RX]
+    )
+
+    row = next(iter(frame))
+    assert (row["link_name"], row["link_logical_id"]) == ("Fibre", "aa:bb")
+
+
+async def test_link_series_real_link_named_other_is_a_row() -> None:
+    item = {"linkId": 1, "name": "other", "series": [_series("bytesRx", [900])]}
+
+    frame = await _reader([item]).get_edge_link_series(
+        1, INTERVAL, metrics=[LinkMetric.BYTES_RX]
+    )
+
+    assert frame.to_polars()["bytes_rx"].to_list() == [900]
+
+
+async def test_unresolved_link_series_takes_logical_id_from_nested_link() -> None:
+    item = {
+        "linkId": 2,
+        "link": {"logicalId": "cc:dd"},
+        "series": [_series("bytesRx", [1])],
+    }
+
+    frame = await _reader([item]).get_edge_link_series(
+        1, INTERVAL, metrics=[LinkMetric.BYTES_RX]
+    )
+
+    assert next(iter(frame))["link_logical_id"] == "cc:dd"
+
+
+async def test_unresolved_link_totals_prefer_item_logical_id() -> None:
+    item = {
+        "linkId": 2,
+        "linkLogicalId": "cc:dd",
+        "link": {"logicalId": "ee:ff"},
+        "bytesRx": 1,
+    }
+
+    frame = await _reader([item]).get_edge_link_metrics(
+        1, INTERVAL, metrics=[LinkMetric.BYTES_RX]
+    )
+
+    assert next(iter(frame))["link_logical_id"] == "cc:dd"

@@ -190,6 +190,16 @@ async def test_aggregate_link_name_falls_back_to_name_then_logical_id(
     assert [r["link_name"] for r in frame.rows] == ["D", "N", "L"]
 
 
+async def test_aggregate_link_logical_id_prefers_item_value(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    frame = await _aggregate(
+        mock_vco_client,
+        [{"linkId": 1, "linkLogicalId": "T", "link": {"linkLogicalId": "N"}}],
+    )
+    assert frame.rows[0]["link_logical_id"] == "T"
+
+
 async def test_missing_identity_and_duplicate_link_ids_are_not_invented_or_dropped(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:

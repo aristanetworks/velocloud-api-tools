@@ -71,6 +71,7 @@ from pyvelo.core.base import missing_if_none
 from pyvelo.core.filters import FieldRef, iter_conditions
 from pyvelo.frames._buckets import bucket_grid
 from pyvelo.frames._collect import cut_warnings
+from pyvelo.frames._edge import EdgeReadContext, edge_cells
 from pyvelo.frames._events import events_frame
 from pyvelo.frames._firewall import (
     RankedRead,
@@ -114,9 +115,7 @@ from pyvelo.frames._inventory import (
     snapshot_time,
 )
 from pyvelo.frames._link import (
-    EdgeReadContext,
     aggregate_link_frame,
-    edge_cells,
     edge_link_series_frame,
     edge_link_totals_frame,
 )
@@ -485,7 +484,7 @@ class FrameReader:
             links=links or MISSING,
         )
         result = await self._client.get_edge_link_metrics(request)
-        ctx = self._link_context(
+        ctx = self._edge_context(
             "get_edge_link_metrics",
             edge_id,
             interval,
@@ -513,7 +512,7 @@ class FrameReader:
             links=links or MISSING,
         )
         result = await self._client.get_edge_link_series(request)
-        ctx = self._link_context(
+        ctx = self._edge_context(
             "get_edge_link_series",
             edge_id,
             interval,
@@ -524,7 +523,7 @@ class FrameReader:
             result, metrics, ctx=ctx, names=await self._names(ids=bool(result))
         )
 
-    def _link_context(
+    def _edge_context(
         self, method: str, edge_id: int, interval: ApiInterval, **params: object
     ) -> EdgeReadContext:
         return EdgeReadContext(
@@ -591,7 +590,7 @@ class FrameReader:
             metrics=metrics or MISSING,
         )
         result = await self._client.get_edge_network_interface_metrics(request)
-        ctx = self._link_context(
+        ctx = self._edge_context(
             "get_edge_interface_metrics", edge_id, interval, metrics=metrics
         )
         return interface_totals_frame(
@@ -615,7 +614,7 @@ class FrameReader:
             max_samples=missing_if_none(max_samples),
         )
         result = await self._client.get_edge_network_interface_series(request)
-        ctx = self._link_context(
+        ctx = self._edge_context(
             "get_edge_interface_series",
             edge_id,
             interval,

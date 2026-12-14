@@ -4,14 +4,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Protocol
 
-import polars as pl
-
-from pyvelo.core import value_or
-from pyvelo.frames._helpers import camel_to_snake, float_cell, number_cell
+from pyvelo.frames._helpers import camel_to_snake, cell_converter
 from pyvelo.frames._time import Grid
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Mapping, Sequence
     from datetime import datetime
 
     from pyvelo.frames.columns import Col
@@ -28,22 +25,6 @@ class MetricSeries(Protocol):
     def tick_interval(self) -> float: ...
     @property
     def data(self) -> Sequence[object]: ...
-
-
-def _text_cell(value: object) -> str | None:
-    value = value_or(value, None)
-    return None if value is None else str(value)
-
-
-def cell_converter(col: Col) -> Callable[[object], object]:
-    """The cell conversion for *col*'s dtype."""
-    if col.dtype == pl.Int64:
-        return number_cell
-    if col.dtype == pl.Float64:
-        return float_cell
-    if col.dtype == pl.Utf8:
-        return _text_cell
-    raise TypeError(f"{col.name}: no series cell for {col.dtype}")
 
 
 def metric_series_rows(

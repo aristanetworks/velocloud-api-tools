@@ -6,9 +6,8 @@ from typing import TYPE_CHECKING, Final
 
 import polars as pl
 
-from pyvelo.core import value_or
 from pyvelo.frames._inventory import attr, plain
-from pyvelo.frames._time import utc_now
+from pyvelo.frames._time import interval_end
 from pyvelo.frames.columns import UTC_TIMESTAMP, Col, declared_frame
 from pyvelo.frames.id_columns import (
     EDGE_ID,
@@ -99,7 +98,7 @@ def events_frame(  # noqa: PLR0913 (one keyword per frame field)
     filters: AppliedFilter | None,
 ) -> Frame:
     """One row per event in VCO order; *interval* is the window asked for."""
-    end = value_or(interval.end, None) or utc_now()
+    end = interval_end(interval)
     return declared_frame(
         [_event_row(item, enterprise_id) for item in items],
         EVENT_COLUMNS,

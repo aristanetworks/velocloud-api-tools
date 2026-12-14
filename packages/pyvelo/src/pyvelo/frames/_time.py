@@ -120,6 +120,11 @@ def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
+def interval_end(interval: ApiInterval) -> datetime:
+    """*interval*'s end, or now when it has none."""
+    return value_or(interval.end, None) or utc_now()
+
+
 def align_interval(
     interval: ApiInterval, *, now: datetime | None = None
 ) -> AlignedInterval:

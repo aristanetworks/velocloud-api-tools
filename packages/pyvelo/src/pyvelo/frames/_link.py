@@ -2,17 +2,23 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Final, NamedTuple
+from typing import TYPE_CHECKING, Final, NamedTuple
 
 import polars as pl
 
 from pyvelo.client.enums.metrics import AggregateEdgeLinkMetric, LinkMetric
 from pyvelo.client.exceptions import VcoOperationError
+from pyvelo.client.schemas.metrics import (
+    AggregateEdgeLinkMetricsLink,
+    EdgeLinkMetricsLink,
+)
 from pyvelo.core import value_or
+from pyvelo.core.identity import link_name
+from pyvelo.frames._edge import edge_series_frame, edge_totals_frame
 from pyvelo.frames._flow_columns import link_identity_cells
 from pyvelo.frames._helpers import (
     VERB,
+    cell_converter,
     metric_columns,
     others_meta,
     split_direction,
@@ -20,9 +26,8 @@ from pyvelo.frames._helpers import (
 )
 from pyvelo.frames._inventory import attr, plain
 from pyvelo.frames._link_insights import LINK_IDENTITY_COLUMNS, LINK_IP_ADDRESS
-from pyvelo.frames._metric_series import cell_converter, metric_series_rows
-from pyvelo.frames._time import series_span, utc_now
-from pyvelo.frames.columns import TS, UTC_TIMESTAMP, Col, declared_frame
+from pyvelo.frames._time import interval_end
+from pyvelo.frames.columns import UTC_TIMESTAMP, Col, declared_frame
 from pyvelo.frames.id_columns import (
     EDGE_ID,
     EDGE_LOGICAL_ID,
@@ -41,7 +46,6 @@ from pyvelo.frames.meta import INTERVAL_AS_REQUESTED, ColumnMeta, Facets, Vantag
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-    from enum import StrEnum
 
     from pyvelo.client.schemas.metrics import (
         AggregateEdgeLinkMetricsItem,
@@ -49,6 +53,7 @@ if TYPE_CHECKING:
         EdgeLinkSeriesItem,
     )
     from pyvelo.core import ApiInterval
+    from pyvelo.frames._edge import EdgeReadContext
     from pyvelo.frames._names import Names
     from pyvelo.frames.frame import Frame
     from pyvelo.frames.meta import Direction, Source, Stat, Unit
@@ -169,7 +174,9 @@ def link_measure(name: str) -> Col:
 LINK_STATE_MEASURE: Final = link_measure("state")
 
 
-def link_measures(metrics: Sequence[StrEnum] | None, every: type[StrEnum]) -> list[Col]:
+def link_measures[M: (LinkMetric, AggregateEdgeLinkMetric)](
+    metrics: Sequence[M] | None, every: type[M]
+) -> list[Col]:
     """The measures for *metrics*; with none, every member of *every* and ``state``."""
     if metrics:
         return [link_measure(n) for n in metric_columns(metrics)]
@@ -215,31 +222,27 @@ LINK_AVAILABILITY_COLUMNS: Final[tuple[Col, ...]] = (
 )
 
 
-@dataclass(frozen=True)
-class EdgeReadContext:
-    """The request an edge link frame answers."""
-
-    enterprise_id: int | None
-    edge_id: int
-    interval: ApiInterval
-    source: Source
-
-
-def edge_cells(
-    enterprise_id: int | None, edge_id: int, names: Names
+def _unresolved_link_cells(
+    item: EdgeLinkMetricsItem | EdgeLinkSeriesItem,
+    where: EdgeLinkMetricsLink | None,
+    item_logical_id: str | None,
 ) -> dict[str, object]:
-    """An edge's identity cells, with its name and logical ID from *names*."""
-    edge = names.edge_by_id(edge_id)
+    where = where or EdgeLinkMetricsLink()
+    logical_id = item_logical_id or value_or(where.logical_id, None)
     return {
-        "enterprise_id": enterprise_id,
-        "edge_id": edge_id,
-        "edge_name": None if edge is None else edge.name,
-        "edge_logical_id": None if edge is None else str(edge.logical_id),
+        "link_name": link_name(
+            value_or(where.display_name, None), value_or(item.name, None), logical_id
+        ),
+        "link_logical_id": logical_id,
+        "link_internal_id": value_or(where.internal_id, None),
     }
 
 
 def _identity(
-    item: EdgeLinkMetricsItem | EdgeLinkSeriesItem, ctx: EdgeReadContext, names: Names
+    item: EdgeLinkMetricsItem | EdgeLinkSeriesItem,
+    ctx: EdgeReadContext,
+    names: Names,
+    item_logical_id: str | None = None,
 ) -> dict[str, object]:
     link_id = value_or(item.link_id, None)
     link = None if link_id is None else names.link_by_id(link_id)
@@ -247,6 +250,7 @@ def _identity(
     return (
         {c.name: None for c in LINK_IDENTITY_COLUMNS}
         | link_identity_cells(link, names.edge_by_id(ctx.edge_id))
+        | (_unresolved_link_cells(item, where, item_logical_id) if link is None else {})
         | {
             "enterprise_id": ctx.enterprise_id,
             "edge_id": ctx.edge_id,
@@ -274,23 +278,17 @@ def edge_link_totals_frame(
     kept, other = split_synthetic_other(items, [m.name for m in measures])
     convert = {m.name: cell_converter(m) for m in measures}
     rows = [
-        _identity(item, ctx, names)
+        _identity(item, ctx, names, value_or(item.link_logical_id, None))
         | {name: f(getattr(item, name, None)) for name, f in convert.items()}
         | _availability_cells(item)
         for item in kept
     ]
-    return declared_frame(
+    return edge_totals_frame(
         rows,
         [*LINK_IDENTITY_COLUMNS, *measures, *LINK_AVAILABILITY_COLUMNS],
-        kind="totals",
         entity="link",
-        grain=list(ENTITY_KEYS["link"]),
-        enterprise_id=ctx.enterprise_id,
-        source=ctx.source,
-        vantage=Vantage(entity="edge", id=ctx.edge_id),
-        interval_start=ctx.interval.start,
-        interval_end=value_or(ctx.interval.end, None) or utc_now(),
-        warnings=[INTERVAL_AS_REQUESTED, *names.warnings],
+        ctx=ctx,
+        names=names,
         others=others_meta(other),
     )
 
@@ -307,21 +305,8 @@ def edge_link_series_frame(
     entries = [
         (_identity(item, ctx, names), value_or(item.series, [])) for item in items
     ]
-    rows, grids = metric_series_rows(entries, measures)
-    span = series_span(
-        grids, ctx.interval.start, value_or(ctx.interval.end, None) or utc_now()
-    )
-    span["warnings"] = [*span["warnings"], *names.warnings]
-    return declared_frame(
-        rows,
-        [*LINK_IDENTITY_COLUMNS, TS, *measures],
-        kind="series",
-        entity="link",
-        grain=[*ENTITY_KEYS["link"], "ts"],
-        enterprise_id=ctx.enterprise_id,
-        source=ctx.source,
-        vantage=Vantage(entity="edge", id=ctx.edge_id),
-        **span,
+    return edge_series_frame(
+        entries, LINK_IDENTITY_COLUMNS, measures, entity="link", ctx=ctx, names=names
     )
 
 
@@ -358,36 +343,36 @@ _AGGREGATE_IDENTITY: Final[tuple[Col, ...]] = (
 def _aggregate_identity(
     item: AggregateEdgeLinkMetricsItem, enterprise_id: int | None
 ) -> dict[str, object]:
-    where = value_or(item.link, None)
-
-    def pick(name: str) -> Any:
-        return None if where is None else value_or(getattr(where, name), None)
-
-    row_enterprise = pick("enterprise_id")
+    where = value_or(item.link, None) or AggregateEdgeLinkMetricsLink()
+    row_enterprise = value_or(where.enterprise_id, None)
     if enterprise_id is not None and row_enterprise not in (None, enterprise_id):
         raise VcoOperationError(
             _OPERATION, "Returned link belongs to another enterprise"
         )
-    link_id, nested_id = value_or(item.link_id, None), pick("link_id")
+    link_id, nested_id = value_or(item.link_id, None), value_or(where.link_id, None)
     if link_id is not None and nested_id is not None and link_id != nested_id:
         raise VcoOperationError(_OPERATION, "Returned link identifiers conflict")
-    logical_id = pick("link_logical_id") or value_or(item.link_logical_id, None)
+    logical_id = value_or(item.link_logical_id, None) or value_or(
+        where.link_logical_id, None
+    )
     return {
         "enterprise_id": row_enterprise,
-        "enterprise_name": pick("enterprise_name"),
-        "edge_id": pick("edge_id"),
-        "edge_name": pick("edge_name"),
-        "edge_logical_id": pick("edge_logical_id")
+        "enterprise_name": value_or(where.enterprise_name, None),
+        "edge_id": value_or(where.edge_id, None),
+        "edge_name": value_or(where.edge_name, None),
+        "edge_logical_id": value_or(where.edge_logical_id, None)
         or value_or(item.edge_logical_id, None),
         "link_id": link_id if link_id is not None else nested_id,
-        "link_name": pick("display_name") or value_or(item.name, None) or logical_id,
+        "link_name": link_name(
+            value_or(where.display_name, None), value_or(item.name, None), logical_id
+        ),
         "link_logical_id": logical_id,
-        "link_internal_id": pick("internal_id"),
-        "interface": pick("interface"),
-        "link_ip_address": pick("link_ip_address"),
-        "isp": pick("isp"),
-        "edge_state": plain(pick("edge_state")),
-        "link_state": plain(pick("link_state")),
+        "link_internal_id": value_or(where.internal_id, None),
+        "interface": value_or(where.interface, None),
+        "link_ip_address": value_or(where.link_ip_address, None),
+        "isp": value_or(where.isp, None),
+        "edge_state": plain(value_or(where.edge_state, None)),
+        "link_state": plain(value_or(where.link_state, None)),
     }
 
 
@@ -404,10 +389,7 @@ def aggregate_link_frame(
     convert = {m.name: cell_converter(m) for m in measures}
     rows = [
         _aggregate_identity(item, enterprise_id)
-        | {
-            name: f(value_or(getattr(item, name, None), None))
-            for name, f in convert.items()
-        }
+        | {name: f(getattr(item, name, None)) for name, f in convert.items()}
         for item in items
     ]
     return declared_frame(
@@ -420,6 +402,6 @@ def aggregate_link_frame(
         source=source,
         vantage=Vantage(entity="edge", column="edge_id"),
         interval_start=interval.start,
-        interval_end=value_or(interval.end, None) or utc_now(),
+        interval_end=interval_end(interval),
         warnings=[INTERVAL_AS_REQUESTED],
     )
