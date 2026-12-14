@@ -55,7 +55,7 @@ DEFAULT_RULES: Final[tuple[DefaultRuleName, ...]] = tuple(DEFAULT_SCOPES)
 
 
 class PolicyMatch(UserModel):
-    """The traffic a business policy rule matches; give at least one field."""
+    """The traffic a business policy rule matches; with nothing given, any traffic."""
 
     application: str | None = None
     """An application, by the name the VCO shows, such as Salesforce."""
@@ -67,11 +67,9 @@ class PolicyMatch(UserModel):
     """The IP versions matched: both or ipv4."""
 
     @model_validator(mode="after")
-    def _matches_something(self) -> Self:
+    def _application_or_category(self) -> Self:
         if self.application is not None and self.category is not None:
             raise ValueError("give an application or a category, not both")
-        if (self.application, self.category, self.destination) == (None, None, None):
-            raise ValueError("give an application, a category or a destination")
         return self
 
 

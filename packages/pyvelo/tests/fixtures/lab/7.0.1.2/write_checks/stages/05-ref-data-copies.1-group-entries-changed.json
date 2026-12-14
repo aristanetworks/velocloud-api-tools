@@ -1,0 +1,38 @@
+{
+ "address_groups": [
+  {
+   "data": [
+    {
+     "ip": "10.56.0.0",
+     "mask": "255.255.0.0",
+     "rule_type": "prefix"
+    }
+   ],
+   "edgeId": null,
+   "id": 33502,
+   "logicalId": "6c924bb7-5d79-528f-a4f9-b0ba49ca0558",
+   "name": "chk-5-g",
+   "object": "PROPERTY",
+   "parentGroupId": null,
+   "type": "address_group"
+  }
+ ],
+ "edges": {},
+ "profiles": {
+  "chk-5-p": {
+   "modules": {
+    "QOS": "c648a4158a0f1e6b",
+    "deviceSettings": "9597e5dd3664d510",
+    "firewall": "4224845ff87ec02f"
+   },
+   "record": {
+    "configurationType": "SEGMENT_BASED",
+    "id": 11919,
+    "logicalId": "9f2534b6-ca1e-5ebe-abeb-082acecd9436",
+    "name": "chk-5-p",
+    "schemaVersion": "3.0.0"
+   }
+  }
+ },
+ "services": []
+}

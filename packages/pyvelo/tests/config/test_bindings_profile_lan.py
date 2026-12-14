@@ -187,6 +187,55 @@ def test_a_switched_port_row_of_another_shape_is_unrepresentable() -> None:
     )
 
 
+def test_a_true_in_vlan_ids_names_no_vlan() -> None:
+    def true_vlan(data: Any) -> None:
+        row(data["models"]["edge6X0"]["lan"]["interfaces"], "GE1")["vlanIds"] = [True]
+
+    assert INTERFACES.get(*changed("13-ge1-off-vlan1", "ut1-spoke", true_vlan)) == (
+        Unrepresentable("models.edge6X0 port GE1: vlanIds True name no VLAN")
+    )
+
+
+def test_stage_33_ge2_trunk_sends_untagged_frames_to_voice() -> None:
+    assert read_models("33-trunk-native-vlan", "ut1-spoke") == edge6x0(
+        GE1=Access(mode="access", vlan="corp"),
+        GE2=Trunk(mode="trunk", vlans=("corp", "guest", "voice"), untagged="voice"),
+    )
+
+
+def test_a_trunk_untagged_on_a_vlan_it_does_not_carry_is_unrepresentable() -> None:
+    def change(data: Any) -> None:
+        row(data["models"]["edge6X0"]["lan"]["interfaces"], "GE2")["vlanIds"] = [10, 20]
+
+    assert INTERFACES.get(*changed("33-trunk-native-vlan", "ut1-spoke", change)) == (
+        Unrepresentable(
+            "models.edge6X0 port GE2: untaggedVlan 30 is voice,"
+            " not one of the trunk's VLANs"
+        )
+    )
+
+
+def test_a_trunk_untagged_on_an_unknown_vlan_id_is_unrepresentable() -> None:
+    def change(data: Any) -> None:
+        row(data["models"]["edge6X0"]["lan"]["interfaces"], "GE2")["untaggedVlan"] = 99
+
+    assert INTERFACES.get(*changed("33-trunk-native-vlan", "ut1-spoke", change)) == (
+        Unrepresentable("models.edge6X0 port GE2: untaggedVlan 99 names no VLAN")
+    )
+
+
+def test_a_trunk_untagged_on_a_vlan_id_two_vlans_carry_is_unrepresentable() -> None:
+    def change(data: Any) -> None:
+        row(data["lan"]["networks"], "guest")["vlanId"] = 30
+        row(data["models"]["edge6X0"]["lan"]["interfaces"], "GE2")["vlanIds"] = [10]
+
+    assert INTERFACES.get(*changed("33-trunk-native-vlan", "ut1-spoke", change)) == (
+        Unrepresentable(
+            "models.edge6X0 port GE2: untaggedVlan 30 is the ID of VLANs guest, voice"
+        )
+    )
+
+
 def test_stage_03_hub_ge4_is_a_routed_lan_port() -> None:
     assert read_models("03-hub-ge4-routed", "ut1-hub") == edge6x0(
         GE4=Routed(

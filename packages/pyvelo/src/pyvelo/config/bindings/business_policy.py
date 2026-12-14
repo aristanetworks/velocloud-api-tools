@@ -143,8 +143,6 @@ def _match(
     if isinstance(destination, Unrepresentable):
         return destination
     application, category = what
-    if application is None and category is None and destination is None:
-        return Unrepresentable(f"{label}: matches any traffic")
     return built(
         label,
         lambda: PolicyMatch(

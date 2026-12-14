@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any, Final
 
 import pytest
-from lab_stages import STAGES, snapshot
+from lab_stages import CHECK_STAGES, STAGES, WRITE_CHECKS, snapshot
 from pyvelo.config.flatten import FieldPath, flatten
 from pyvelo.config.load import load_documents
 from pyvelo.config.model import Profile, ResourceKey
@@ -111,6 +111,25 @@ FRAMES: Final[tuple[tuple[str, str, Changes], ...]] = (
             )
         },
     ),
+    ("31-network-service", "32-baseline-s3a", {}),
+    (
+        "32-baseline-s3a",
+        "33-trunk-native-vlan",
+        {SPOKE: (("models", "edge6X0", "interfaces", "GE2"),)},
+    ),
+    ("33-trunk-native-vlan", "34-cbh-off", {SPOKE: (segment("vpn"),)}),
+    (
+        "34-cbh-off",
+        "35-scratch-vlan",
+        {SPOKE: (("vlans", "scratch"), ("models", "edge6X0", "interfaces", "GE2"))},
+    ),
+    (
+        "35-scratch-vlan",
+        "36-scratch-removed",
+        {SPOKE: (("vlans", "scratch"), ("models", "edge6X0", "interfaces", "GE2"))},
+    ),
+    ("36-scratch-removed", "37-cbh-stuck", {}),
+    ("37-cbh-stuck", "38-transport-groups", {SPOKE: (segment("business_policy"),)}),
 )
 APPLICATIONS: Final = frozenset({"Box", "Speedtest", "Skype"})
 CATEGORIES: Final = {
@@ -227,6 +246,14 @@ def test_every_stage_reads(stage: str) -> None:
             value = observation.value
             dumped = value.model_dump(mode="json")
             assert type(value).model_validate(dumped) == value
+
+
+@pytest.mark.parametrize("stage", CHECK_STAGES)
+def test_every_write_check_stage_reads(stage: str) -> None:
+    observations = read_snapshot(snapshot(stage, WRITE_CHECKS))
+    assert observations
+    for observation in observations.values():
+        assert all(reason.strip() for reason in observation.held.values())
 
 
 @pytest.mark.parametrize(

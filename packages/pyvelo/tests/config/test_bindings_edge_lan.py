@@ -3,7 +3,7 @@ from ipaddress import IPv4Address, IPv4Interface
 from typing import Any, Final
 
 import pytest
-from lab_stages import Change, edge_at, edited, snapshot
+from lab_stages import WRITE_CHECKS, Change, edge_at, edited, snapshot
 from pyvelo.config.bindings import edge_interfaces
 from pyvelo.config.bindings.base import Binding, Names, Read, Unrepresentable
 from pyvelo.config.bindings.edge_interfaces import EDGE_INTERFACES
@@ -61,6 +61,25 @@ def test_a_shared_vlan_copy_on_the_edge_is_not_an_address() -> None:
     found = read_vlans("17-spoke-edges", "ut1-spoke-1")
     assert not isinstance(found, Unrepresentable)
     assert "voice" not in found
+
+
+def test_rows_a_profile_write_adds_read_as_no_address_yet() -> None:
+    wire, names = edge_at(
+        "02-profile-vlan-edge-rows.1-add-vlan-and-change-lease", "chk-2-e", WRITE_CHECKS
+    )
+    assert EDGE_VLANS.get(wire, names) == {
+        "corp": EdgeVlan(address=IPv4Interface("10.42.10.1/24"))
+    }
+
+
+def test_a_per_edge_row_with_a_prefix_and_no_address_holds_vlans() -> None:
+    def half(data: Any) -> None:
+        row(data["lan"]["networks"], "vlanId", 10)["cidrIp"] = None
+
+    found = EDGE_VLANS.get(*changed("17-spoke-edges", "ut1-spoke-1", half))
+    assert found == Unrepresentable(
+        "VLAN 10 'corp': cidrPrefix is 24 but there is no cidrIp"
+    )
 
 
 def test_spoke_edges_list_every_port_with_no_address() -> None:
@@ -316,3 +335,21 @@ def test_a_port_address_with_a_text_prefix_and_a_numeric_gateway_reads() -> None
             address=IPv4Interface("192.0.2.2/30"), gateway=IPv4Address("192.0.2.1")
         ),
     }
+
+
+def test_an_edge_prefix_and_pool_the_profile_lacks_hold_vlans_as_kept() -> None:
+    wire, names = edge_at("03-edge-prefix.3-profile-rewrite", "chk-3-e", WRITE_CHECKS)
+    assert EDGE_VLANS.get(wire, names) == Unrepresentable(
+        "VLAN 10 'corp': the edge's own prefix or DHCP pool differs from the"
+        " profile's; profile writes keep it, and the model states only the"
+        " profile's prefix length"
+    )
+
+
+def test_a_per_edge_vlan_removed_from_the_profile_leaves_the_edge() -> None:
+    wire, names = edge_at(
+        "02-profile-vlan-edge-rows.2-remove-addressed-per-edge-vlan",
+        "chk-2-e",
+        WRITE_CHECKS,
+    )
+    assert EDGE_VLANS.get(wire, names) == {}

@@ -876,3 +876,24 @@ def test_a_refused_action_is_reported_before_an_unreadable_match() -> None:
         f"business policy rule {edited[0]!r}:"
         " steering.mode: bulk traffic cannot use error-correction"
     )
+
+
+UNCAPTURED_GROUPS: Final = {
+    "pub-wireless": "public-wireless",
+    "priv-wired": "private-wired",
+}
+
+
+@pytest.mark.parametrize(("name", "group"), list(UNCAPTURED_GROUPS.items()))
+def test_the_uncaptured_transport_groups_read_by_their_wire_names(
+    name: str, group: str
+) -> None:
+    rule = rules_of(policy(profile_at("38-transport-groups")))[name]
+    assert rule.action.steering.transport_group == group
+    assert rule.action.steering.mode == "mandatory"
+
+
+@pytest.mark.parametrize("name", list(UNCAPTURED_GROUPS))
+def test_a_business_policy_rule_matching_any_traffic_reads(name: str) -> None:
+    rule = rules_of(policy(profile_at("38-transport-groups")))[name]
+    assert rule.match == PolicyMatch()

@@ -1,7 +1,16 @@
 import json
 import re
 
-from lab_stages import FIXTURES, STAGES, entries, module_hashes, stage_json
+from lab_stages import (
+    CHECK_STAGES,
+    FIXTURES,
+    LAB,
+    STAGES,
+    WRITE_CHECKS,
+    entries,
+    module_hashes,
+    stage_json,
+)
 from pyvelo.core.json import Json
 
 SECRET_KEY = re.compile(
@@ -36,18 +45,23 @@ def strings(value: Json) -> list[str]:
 
 
 def test_every_stage_resolves_its_modules() -> None:
-    assert len(STAGES) == 28
+    assert len(STAGES) == 35
     for stage in STAGES:
         for digest in module_hashes(stage):
             assert (FIXTURES / "modules" / f"{digest}.json").is_file()
 
 
+def test_every_write_check_resolves_its_modules() -> None:
+    assert len(CHECK_STAGES) == 29
+    for stage in CHECK_STAGES:
+        for digest in module_hashes(stage, WRITE_CHECKS):
+            assert (WRITE_CHECKS / "modules" / f"{digest}.json").is_file()
+
+
 def test_stages_hold_no_secret_values() -> None:
-    files = [
-        *(FIXTURES / "modules").glob("*.json"),
-        *(FIXTURES / "stages").glob("*.json"),
-        *(FIXTURES / "rule_steps").glob("*.json"),
-    ]
+    files = sorted(LAB.rglob("*.json"))
+    assert len(files) > 100
+    assert {p.name for p in files} >= {"applications.json", "application_classes.json"}
     found = [v for path in files for v in secret_values(json.loads(path.read_text()))]
     assert found
     assert all(value == "<redacted>" for value in found)

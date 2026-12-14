@@ -24,7 +24,7 @@ from pyvelo.config.model.profile import (
     Trunk,
 )
 from pyvelo.config.snapshot import ProfileWire
-from pyvelo.core.json import Json, is_dict, is_list
+from pyvelo.core.json import Json, is_dict, is_list, whole
 from pyvelo.wire.families import FAMILIES, also_stored, ports
 
 UNMODELLED_TYPES: Final = frozenset({"wireless", "usb"})
@@ -116,7 +116,7 @@ class _Context:
 def _vlan_list(label: str, ids: Json, at: _Context) -> Read[tuple[str, ...]]:
     if not is_list(ids):
         return Unrepresentable(f"{label}: vlanIds is {ids!r}, not a list")
-    names = [at.vlans.get(i, ()) if isinstance(i, int) else () for i in ids]
+    names = [() if (n := whole(i)) is None else at.vlans.get(n, ()) for i in ids]
     if unknown := [str(i) for i, name in zip(ids, names, strict=True) if not name]:
         return Unrepresentable(f"{label}: vlanIds {', '.join(unknown)} name no VLAN")
     if clash := next(
@@ -142,20 +142,47 @@ def _switched(label: str, raw: dict[str, Json], at: _Context) -> Read[Interface]
     vlans = _vlan_list(label, row["vlanIds"], at)
     if isinstance(vlans, Unrepresentable):
         return vlans
-    match row["portMode"], vlans, raw.get("untaggedVlan"):
+    untagged = raw.get("untaggedVlan")
+    match row["portMode"], vlans, untagged:
         case "access", (vlan,), None:
             return built(label, lambda: Access(mode="access", vlan=vlan))
-        case "trunk", (_, *_), "drop":
-            return built(
-                label,
-                lambda: Trunk(
-                    mode="trunk", vlans=tuple(sorted(vlans)), untagged="drop"
-                ),
+        case "trunk", (_, *_), _:
+            native = _untagged(label, untagged, vlans, at)
+            return (
+                native
+                if isinstance(native, Unrepresentable)
+                else built(
+                    label,
+                    lambda: Trunk(
+                        mode="trunk", vlans=tuple(sorted(vlans)), untagged=native
+                    ),
+                )
             )
-        case mode, _, untagged:
+        case mode, _, _:
             return Unrepresentable(
                 f"{label}: portMode {mode} with vlanIds {row['vlanIds']} and"
-                f" untaggedVlan {untagged} is no access or dropping trunk port"
+                f" untaggedVlan {untagged} is no access or trunk port the model states"
+            )
+
+
+def _untagged(
+    label: str, value: Json, vlans: tuple[str, ...], at: _Context
+) -> Read[str]:
+    if value == "drop":
+        return "drop"
+    names = () if (number := whole(value)) is None else at.vlans.get(number, ())
+    match names:
+        case ():
+            return Unrepresentable(f"{label}: untaggedVlan {value} names no VLAN")
+        case (name,) if name in vlans:
+            return name
+        case (name,):
+            return Unrepresentable(
+                f"{label}: untaggedVlan {value} is {name}, not one of the trunk's VLANs"
+            )
+        case _:
+            return Unrepresentable(
+                f"{label}: untaggedVlan {value} is the ID of VLANs {', '.join(names)}"
             )
 
 

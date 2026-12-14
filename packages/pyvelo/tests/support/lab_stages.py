@@ -16,19 +16,24 @@ type Change = Callable[[Any], None]
 FIXTURES: Final = (
     Path(__file__).parents[1] / "fixtures" / "lab" / "7.0.1.2" / "hub_and_spokes"
 )
+LAB: Final = FIXTURES.parent
+WRITE_CHECKS: Final = LAB / "write_checks"
 STAGES: Final = tuple(sorted(p.stem for p in (FIXTURES / "stages").glob("*.json")))
+CHECK_STAGES: Final = tuple(
+    sorted(p.stem for p in (WRITE_CHECKS / "stages").glob("*.json"))
+)
 
 
-def manifest(stage: str) -> dict[str, Json]:
-    return json.loads((FIXTURES / "stages" / f"{stage}.json").read_text())
+def manifest(stage: str, root: Path = FIXTURES) -> dict[str, Json]:
+    return json.loads((root / "stages" / f"{stage}.json").read_text())
 
 
 def entries(found: dict[str, Json], kind: str) -> Entries:
     return cast("Entries", found[kind])
 
 
-def module_hashes(stage: str) -> list[str]:
-    found = manifest(stage)
+def module_hashes(stage: str, root: Path = FIXTURES) -> list[str]:
+    found = manifest(stage, root)
     return [
         digest
         for kind in ("profiles", "edges")
@@ -38,23 +43,24 @@ def module_hashes(stage: str) -> list[str]:
 
 
 @functools.cache
-def module(digest: str) -> str:
-    return (FIXTURES / "modules" / f"{digest}.json").read_text()
+def module(digest: str, root: Path = FIXTURES) -> str:
+    return (root / "modules" / f"{digest}.json").read_text()
 
 
-def stage_json(stage: str) -> dict[str, Json]:
-    found = manifest(stage)
+def stage_json(stage: str, root: Path = FIXTURES) -> dict[str, Json]:
+    found = manifest(stage, root)
     for kind in ("profiles", "edges"):
         for entry in entries(found, kind).values():
             hashes = cast("dict[str, str]", entry["modules"])
             entry["modules"] = {
-                name: json.loads(module(digest)) for name, digest in hashes.items()
+                name: json.loads(module(digest, root))
+                for name, digest in hashes.items()
             }
     return found
 
 
 def _by_id[T](name: str) -> dict[int, T]:
-    found: dict[str, T] = json.loads((FIXTURES / name).read_text())
+    found: dict[str, T] = json.loads((LAB / name).read_text())
     return {int(key): value for key, value in found.items()}
 
 
@@ -73,19 +79,24 @@ def application_categories() -> dict[int, int]:
     return _by_id("application_categories.json")
 
 
-def snapshot(stage: str) -> Snapshot:
+def snapshot(stage: str, root: Path = FIXTURES) -> Snapshot:
     return snapshot_from_json(
-        stage_json(stage), applications(), categories(), application_categories()
+        stage_json(stage, root),
+        applications(),
+        categories(),
+        application_categories(),
     )
 
 
-def profile_at(stage: str, name: str = "ut1-spoke") -> tuple[ProfileWire, Names]:
-    found = snapshot(stage)
+def profile_at(
+    stage: str, name: str = "ut1-spoke", root: Path = FIXTURES
+) -> tuple[ProfileWire, Names]:
+    found = snapshot(stage, root)
     return found.profiles[name], Names.of(found)
 
 
-def edge_at(stage: str, name: str) -> tuple[EdgeWire, Names]:
-    found = snapshot(stage)
+def edge_at(stage: str, name: str, root: Path = FIXTURES) -> tuple[EdgeWire, Names]:
+    found = snapshot(stage, root)
     return found.edges[name], Names.of(found)
 
 

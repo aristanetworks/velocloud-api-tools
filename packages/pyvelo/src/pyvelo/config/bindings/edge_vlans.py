@@ -1,6 +1,6 @@
 """Reads of an edge's own addresses on its profile's per-edge VLANs."""
 
-from typing import Final, TypedDict
+from typing import Final, NotRequired, TypedDict
 
 from pyvelo.config.bindings.base import Binding, Names, Read, Unrepresentable
 from pyvelo.config.bindings.helpers import (
@@ -20,9 +20,12 @@ from pyvelo.core.json import Json, is_dict
 
 class _EdgeNetwork(TypedDict):
     vlanId: int
-    override: bool
+    override: NotRequired[bool]
     cidrIp: str | None
     cidrPrefix: int | None
+
+
+_EDGE_POOL_KEYS: Final = ("netmask", "baseDhcpAddr", "numDhcpAddr", "staticReserved")
 
 
 def _protected(label: str, value: Json) -> Unrepresentable | None:
@@ -46,20 +49,36 @@ def _differs(
     segments: dict[int, str],
     vlan: tuple[str, Vlan],
 ) -> Unrepresentable | None:
-    own = ("cidrIp", "cidrPrefix") if isinstance(vlan[1].addressing, PerEdge) else ()
+    per_edge = isinstance(vlan[1].addressing, PerEdge)
+    own = ("cidrIp", "cidrPrefix") if per_edge else ()
     row = _with(raw, made, *own, "interfaces", "override")
     for key in ("dhcp", "ospf"):
         if is_dict(inner := raw.get(key)) and is_dict(made_inner := made.get(key)):
             row[key] = _with(inner, made_inner, "override")
     if read_vlan(row, segments) == vlan:
         return None
+    if per_edge and read_vlan(_with(row, made, *_EDGE_POOL_KEYS), segments) == vlan:
+        return Unrepresentable(
+            f"{label}: the edge's own prefix or DHCP pool differs from the"
+            " profile's; profile writes keep it, and the model states only the"
+            " profile's prefix length"
+        )
     return Unrepresentable(
         f"{label}: the row differs from the profile's;"
         " the next profile write will rewrite it"
     )
 
 
+def _unaddressed(row: _EdgeNetwork, made: dict[str, Json]) -> bool:
+    """Whether the row is one a profile write adds: no address, the profile's prefix."""
+    return row["cidrIp"] is None and row["cidrPrefix"] == made.get("cidrPrefix")
+
+
 def _vlan_address(label: str, row: _EdgeNetwork, length: int) -> Read[EdgeVlan]:
+    if row["cidrIp"] is None:
+        return Unrepresentable(
+            f"{label}: cidrPrefix is {row['cidrPrefix']} but there is no cidrIp"
+        )
     address = ipv4_interface(label, row["cidrIp"], row["cidrPrefix"])
     if isinstance(address, Unrepresentable):
         return address
@@ -84,11 +103,11 @@ def _edge_vlan(
         return Unrepresentable(f"{label}: the profile has no such VLAN")
     name, vlan, made = by_id[row["vlanId"]]
     label = f"{label} {name!r}"
-    if problem := _protected(label, raw["override"]) or _differs(
+    if problem := _protected(label, row.get("override", False)) or _differs(
         label, raw, made, segments, (name, vlan)
     ):
         return problem
-    if not isinstance(vlan.addressing, PerEdge):
+    if not isinstance(vlan.addressing, PerEdge) or _unaddressed(row, made):
         return name, None
     own = _vlan_address(label, row, vlan.addressing.prefix_length)
     return own if isinstance(own, Unrepresentable) else (name, own)
