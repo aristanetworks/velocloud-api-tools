@@ -4,6 +4,8 @@ from typing import Final
 from config_strategies import (
     address_groups,
     bgp,
+    business_policy,
+    default_rules,
     edge_interface,
     edge_vlan,
     firewall,
@@ -168,6 +170,38 @@ def _firewall(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
     return per_segment(wire, "firewall", firewall(groups=sorted(ctx.address_groups)))
 
 
+def _business_policy(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
+    profile = _profile(wire)
+    return st.fixed_dictionaries(
+        {
+            segment: business_policy(
+                sorted(ctx.address_groups),
+                applications=sorted(ctx.applications),
+                categories=sorted(ctx.categories),
+                hubs=sorted(
+                    name
+                    for name, ids in ctx.edges.items()
+                    if hub_services(profile, segment, ids.logical_id)
+                ),
+            )
+            for segment in segments_in(wire, "QOS")
+        }
+    )
+
+
+def _default_rules(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
+    del ctx
+    return st.fixed_dictionaries(
+        {
+            segment_name(entry): default_rules().filter(lambda d: d is not None)
+            if as_list(entry.get("defaults"))
+            else st.none()
+            for entry in as_list(data_of(wire, "QOS").get("segments"))
+            if is_dict(entry)
+        }
+    )
+
+
 def _prefixes(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
     del wire, ctx
     return address_groups().map(lambda group: group.prefixes)
@@ -178,6 +212,8 @@ EMPTY: Final[dict[str, object]] = {
     "vpn": None,
     "cloud_security": None,
     "firewall": (),
+    "business_policy": (),
+    "default_rules": None,
 }
 
 
@@ -193,6 +229,8 @@ VALUES: Final[dict[tuple[str, str], Values]] = {
     ("Profile", "vpn"): _vpns,
     ("Profile", "cloud_security"): _cloud_security,
     ("Profile", "firewall"): _firewall,
+    ("Profile", "business_policy"): _business_policy,
+    ("Profile", "default_rules"): _default_rules,
     ("Edge", "vlans"): _edge_vlans,
     ("Edge", "interfaces"): _edge_interfaces,
     ("Edge", "bgp"): _bgp,

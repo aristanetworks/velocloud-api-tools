@@ -78,7 +78,7 @@ def put(wire: ProfileWire, rules: tuple[FirewallRule, ...], stage: str) -> Profi
 
 
 def test_firewall_is_put_after_cloud_security() -> None:
-    assert PROFILE_SEGMENT_PUTS[-2:] == (CLOUD_SECURITY_PUT, FIREWALL_PUT)
+    assert PROFILE_SEGMENT_PUTS[1:3] == (CLOUD_SECURITY_PUT, FIREWALL_PUT)
     assert ADDRESS_GROUP_PUTS == (ADDRESS_GROUP_PREFIXES_PUT,)
 
 

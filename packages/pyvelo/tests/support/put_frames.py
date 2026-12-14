@@ -23,6 +23,12 @@ from put_frames_lan import (
     without_routed,
     without_vlans,
 )
+from put_frames_policy import (
+    DEFAULT_RULE_KEYS,
+    POLICY_RULE_KEYS,
+    policy_rows,
+    without_policy_rows,
+)
 from put_frames_routing import BGP_KEYS, bgp_rows, without_bgp
 from put_frames_vpn import (
     CLOUD_SECURITY_KEYS,
@@ -88,6 +94,19 @@ FRAMES: Final[dict[tuple[str, str], Frame]] = {
     ),
     ("Profile", "firewall"): Frame(
         "firewall", rule_rows, RULE_KEYS, without_rules, frozenset({GROUP_REF})
+    ),
+    ("Profile", "business_policy"): Frame(
+        "QOS",
+        policy_rows("rules"),
+        POLICY_RULE_KEYS,
+        without_policy_rows("rules"),
+        frozenset({GROUP_REF}),
+    ),
+    ("Profile", "default_rules"): Frame(
+        "QOS",
+        policy_rows("defaults"),
+        DEFAULT_RULE_KEYS,
+        without_policy_rows("defaults"),
     ),
     ("Edge", "vlans"): Frame("deviceSettings", vlan_rows, EDGE_POOL, without_vlans),
     ("Edge", "interfaces"): Frame(

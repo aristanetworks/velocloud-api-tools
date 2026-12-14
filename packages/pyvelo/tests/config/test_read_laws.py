@@ -6,17 +6,8 @@ from pathlib import Path
 from typing import Any, Final
 
 import pytest
-from lab_pairs import (
-    FRAMES,
-    HUB,
-    HUB_EDGE,
-    SEGMENT,
-    SPOKE,
-    SPOKE_1,
-    SPOKE_2,
-    Changes,
-    segment,
-)
+from lab_pair_rows import HUB, HUB_EDGE, SPOKE, SPOKE_1, SPOKE_2, Changes
+from lab_pairs import FRAMES, SEGMENT, segment
 from lab_stages import CHECK_STAGES, STAGES, WRITE_CHECKS, snapshot
 from pyvelo.config.flatten import FieldPath, flatten
 from pyvelo.config.load import load_documents

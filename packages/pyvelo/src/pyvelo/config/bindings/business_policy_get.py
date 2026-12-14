@@ -154,7 +154,8 @@ def _match(
     )
 
 
-def _rule(row: Json, names: Names, place: Place) -> Read[BusinessPolicyRule]:
+def read_rule(row: Json, names: Names, place: Place) -> Read[BusinessPolicyRule]:
+    """One business policy rule, or why it is unrepresentable."""
     item = as_object(row)
     name = item.get("name")
     if not isinstance(name, str):
@@ -186,9 +187,10 @@ def _rule(row: Json, names: Names, place: Place) -> Read[BusinessPolicyRule]:
     )
 
 
-def _default(
+def read_default(
     name: DefaultRuleName, row: dict[str, Json], names: Names, place: Place
 ) -> Read[DefaultRuleAction]:
+    """The action of default rule *name*, or why it is unrepresentable."""
     label = f"default rule {name!r}"
     match, wire_action = as_object(row.get("match")), as_object(row.get("action"))
     fixed = {**DEFAULT_MATCH, "proto": DEFAULT_PROTOCOLS[name]}
@@ -226,7 +228,7 @@ def _defaults(
         return Unrepresentable(f"default rules: the segment has {render_value(listed)}")
 
     def read(name: DefaultRuleName) -> Read[tuple[DefaultRuleName, DefaultRuleAction]]:
-        action = _default(name, by_name[name], names, place)
+        action = read_default(name, by_name[name], names, place)
         return action if isinstance(action, Unrepresentable) else (name, action)
 
     return read_keyed(
@@ -234,14 +236,15 @@ def _defaults(
     )
 
 
-def _conditional_backhaul(entry: dict[str, Json]) -> bool:
+def conditional_backhaul(entry: dict[str, Json]) -> bool:
+    """Whether a device settings segment entry has conditional backhaul on."""
     return as_object(entry.get("vpn")).get("conditionalBackhaul") is True
 
 
 def _per_segment[T](
     wire: ProfileWire, key: str, read: Callable[[list[Json], Place], Read[T]]
 ) -> Read[dict[str, Read[T]]]:
-    conditional = segments_where(wire, "deviceSettings", _conditional_backhaul)
+    conditional = segments_where(wire, "deviceSettings", conditional_backhaul)
 
     def segment(name: str, entry: dict[str, Json]) -> Read[T] | None:
         rows = entry.get(key)
@@ -262,7 +265,7 @@ def _policies(
         wire,
         "rules",
         lambda rows, place: read_rules(
-            "business policy", rows, lambda row: _rule(row, names, place)
+            "business policy", rows, lambda row: read_rule(row, names, place)
         ),
     )
 
