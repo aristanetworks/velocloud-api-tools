@@ -1,3 +1,4 @@
+import json
 from typing import get_args
 
 import pytest
@@ -247,13 +248,13 @@ async def test_an_ha_state_filter_is_applied_by_pyvelo(
     assert [edge.id_ for edge in collected.items] == [1]
 
 
-async def test_an_ha_state_sort_is_sent_as_ha(
+async def test_an_ha_state_sort_is_left_to_pyvelo(
     client: VcoClient, sent: list[JsonObject]
 ) -> None:
-    _ = await client.get_enterprise_edge_list(
+    paged = client.get_enterprise_edge_list(
         GetEnterpriseEdgeList(), sort=[S.ha_state.asc()]
     )
-    assert sent[0]["sortBy"] == [
-        {"attribute": "ha", "type": "ASC"},
-        {"attribute": "id", "type": "ASC"},
-    ]
+    _ = await paged
+    assert "ha" not in json.dumps(sent[0].get("sortBy"))
+    assert paged.filter_report is not None
+    assert paged.filter_report.sort_local == (S.ha_state.asc(),)

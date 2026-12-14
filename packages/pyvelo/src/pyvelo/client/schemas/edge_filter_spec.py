@@ -10,7 +10,7 @@
 | text ``==`` and ``in`` | the VCO reads no LIKE wildcards in them |
 | edge links | each edge field as ``edge.<path>`` of a link item, plus ``link_*`` |
 | edge list | ``getEnterpriseEdgeList``: only operators seen honoured on a live VCO |
-| edge list ``ha_state`` | applied by pyvelo; the VCO sorts it as ``ha`` |
+| edge list ``ha_state`` | filtered and sorted by pyvelo, as on the edges read |
 | joined | ``profile``, ``operator_profile``, ``analytics_mode``: top level only |
 | joined sort | only ``analytics_mode`` sorts |
 """
@@ -208,9 +208,7 @@ EDGE_LIST_FILTER_FIELDS: Final[tuple[Field, ...]] = (
         sort="server",
         sort_name="activationTime",
     ),
-    Field(
-        "ha_state", EnumOf(HaState), client("ha_state"), sort="server", sort_name="ha"
-    ),
+    Field("ha_state", EnumOf(HaState), client("ha_state"), sort="client"),
     Field(
         "edge_logical_id",
         Text,
@@ -264,5 +262,4 @@ class EdgeListSortItem(SortItem):
         "activationTime",
         "logicalId",
         "analyticsMode",
-        "ha",
     ]
