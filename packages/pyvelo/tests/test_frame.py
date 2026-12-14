@@ -308,7 +308,7 @@ class TestMetricFrameImmutability:
 
 
 class TestOtherBucketFiltering:
-    def test_items_to_frame_keeps_real_other(self) -> None:
+    def test_flow_totals_keep_real_other(self) -> None:
         items = [
             EdgeDestMetricsItem(name="chat", bytes_rx=100, bytes_tx=200),
             EdgeDestMetricsItem(name="other", bytes_rx=50, bytes_tx=75),

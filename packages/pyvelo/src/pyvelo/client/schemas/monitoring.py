@@ -154,8 +154,8 @@ class EventAggregateMetadata(VcoModel):
 
 
 class NniIdentifier(VcoModel):
-    gateway_id: str | None | MISSING = MISSING
-    nni_id: str | None | MISSING = MISSING
+    gateway_logical_id: str
+    segment_logical_id: str
 
 
 # --- Existing schemas (getEnterpriseEdgeLinkStatus) ---
@@ -647,15 +647,17 @@ class GetEnterpriseNniMetrics(VcoModel):
 
 
 class GetEnterpriseNniMetricsResultItem(VcoModel):
-    gateway_id: Annotated[
-        int | None | MISSING, Resolvable(GatewayIdentity, lambda i: i.id)
-    ] = MISSING
-    gateway_name: str | None | MISSING = MISSING
-    nni_id: int | None | MISSING = MISSING
+    gateway_logical_id: str
+    segment_logical_id: str
+    vni_id: int | MISSING = MISSING
     bytes_rx: int | None | MISSING = MISSING
     bytes_tx: int | None | MISSING = MISSING
     packets_rx: int | None | MISSING = MISSING
     packets_tx: int | None | MISSING = MISSING
+    errors_rx: int | None | MISSING = MISSING
+    errors_tx: int | None | MISSING = MISSING
+    drops_rx: int | None | MISSING = MISSING
+    drops_tx: int | None | MISSING = MISSING
 
 
 # --- getEnterpriseNniSeries ---
@@ -670,13 +672,21 @@ class GetEnterpriseNniSeries(VcoModel):
     nnis: list[NniIdentifier] | MISSING = MISSING
 
 
+class NniTimeSeries(VcoModel):
+    metric: NniMetric
+    start_time: VcoTimestamp
+    tick_interval: float
+    data: list[int | None]
+    min_: Annotated[int | None | MISSING, Alias("min")] = MISSING
+    max_: Annotated[int | None | MISSING, Alias("max")] = MISSING
+    total: int | None | MISSING = MISSING
+
+
 class GetEnterpriseNniSeriesResultItem(VcoModel):
-    gateway_id: Annotated[
-        int | None | MISSING, Resolvable(GatewayIdentity, lambda i: i.id)
-    ] = MISSING
-    gateway_name: str | None | MISSING = MISSING
-    nni_id: int | None | MISSING = MISSING
-    series: list[dict[str, Any]] | None | MISSING = MISSING
+    gateway_logical_id: str
+    segment_logical_id: str
+    vni_id: int | MISSING = MISSING
+    series: list[NniTimeSeries] | MISSING = MISSING
 
 
 # --- getNetworkGatewayStatus ---

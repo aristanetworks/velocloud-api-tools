@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING, Any, Final
 import polars as pl
 
 from pyvelo.core import value_or
-from pyvelo.frames.frame import Frame
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -133,26 +132,3 @@ def without_synthetic_other[T: VcoModel | dict[str, Any]](
 ) -> Sequence[T]:
     """Drop the VCO's synthetic last "other" entry: no value in any of *measures*."""
     return split_synthetic_other(items, measures)[0]
-
-
-def items_to_frame(
-    items: Sequence[VcoModel] | Sequence[dict[str, Any]],
-    fields: list[str],
-) -> Frame:
-    if not items:
-        return Frame(columns=fields, rows=[])
-
-    kept = (
-        without_synthetic_other(items, [f for f in fields if f != "name"])
-        if "name" in fields
-        else items
-    )
-    rows: list[dict[str, Any]] = []
-    for item in kept:
-        row: dict[str, Any] = {}
-        for field in fields:
-            val = get_field(item, field)
-            row[field] = val
-        rows.append(row)
-
-    return Frame(columns=fields, rows=rows)

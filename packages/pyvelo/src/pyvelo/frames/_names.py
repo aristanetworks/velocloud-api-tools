@@ -14,6 +14,7 @@ from pyvelo.core.identity import (
     LinkId,
     LinkInternalId,
     SegmentId,
+    SegmentLogicalId,
 )
 from pyvelo.resolvers.application import ApplicationResolver
 from pyvelo.resolvers.base import ResolutionError, ResolverContext, ResolverRegistry
@@ -178,6 +179,19 @@ class Names:
         except ResolutionError:
             self._warn(f"segment {segment_number} not found")
             return None
+
+    def segment_by_logical_id(self, logical_id: str) -> SegmentIdentity | None:
+        """The segment with *logical_id*, else None."""
+        if self.segments is None:
+            return None
+        key = _uuid(logical_id)
+        if key is not None:
+            try:
+                return self.segments.lookup_key(SegmentLogicalId(key))
+            except ResolutionError:
+                pass
+        self._warn(f"segment {logical_id} not found")
+        return None
 
     def edge(self, logical_id: str) -> EdgeIdentity | None:
         """The edge with *logical_id*, else None."""

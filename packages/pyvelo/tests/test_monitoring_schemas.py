@@ -487,9 +487,11 @@ class TestAggregateSubModels:
         assert meta_data.limit == 100
 
     def test_nni_identifier(self) -> None:
-        nni = NniIdentifier.model_validate({"gatewayId": "123", "nniId": "456"})
-        assert nni.gateway_id == "123"
-        assert nni.nni_id == "456"
+        nni = NniIdentifier.model_validate(
+            {"gatewayLogicalId": "g1", "segmentLogicalId": "s1"}
+        )
+        assert nni.gateway_logical_id == "g1"
+        assert nni.segment_logical_id == "s1"
 
 
 # --- Gateway health stats ---
