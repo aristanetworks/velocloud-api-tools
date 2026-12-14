@@ -80,7 +80,11 @@ _WIRE: Final = SearchWire(
         "MALICIOUS_IP_ACTION": _FILTERING_CODES,
         "SECURITY_ENGINE_TYPE": _wire_codes(ENGINE_CODES),
     },
-    ranges={"URL_REPUTATION": {str(band): r for band, r in REPUTATION_SCORES.items()}},
+    ranges={
+        "URL_REPUTATION": {
+            str(band): scores for band, scores in REPUTATION_SCORES.items()
+        }
+    },
 )
 
 _DECLARED: Final[tuple[tuple[str, str, ValueType, _Kind], ...]] = (

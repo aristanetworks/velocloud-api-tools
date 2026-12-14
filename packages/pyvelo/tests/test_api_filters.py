@@ -1,13 +1,25 @@
 import importlib
 import pkgutil
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from pydantic import BaseModel
 from pyvelo.client import schemas
-from pyvelo.client.filters.spec import FilterSpec
-from pyvelo.client.schemas.enterprise import GetEnterpriseEdges
+from pyvelo.client.schemas.enterprise import GetEnterpriseEdgeList, GetEnterpriseEdges
+from pyvelo.client.schemas.event import (
+    GetEnterpriseEvents,
+    GetOperatorEventsList,
+    GetProxyEventsList,
+)
 from pyvelo.client.schemas.metrics import GetEdgeFlowVisibilityMetrics
+from pyvelo.client.schemas.monitoring import GetLinkDegradationDetails
+from pyvelo.client.schemas.software_update import (
+    GetFirmwareUpdatesList,
+    GetSoftwareUpdatesList,
+)
+
+if TYPE_CHECKING:
+    from pyvelo.client.filters.spec import FilterSpec
 
 
 def _quick_search_request_types() -> list[type[BaseModel]]:
@@ -17,8 +29,8 @@ def _quick_search_request_types() -> list[type[BaseModel]]:
         for value in vars(module).values():
             if not (isinstance(value, type) and issubclass(value, BaseModel)):
                 continue
-            spec = getattr(value, "filterable", None)
-            if isinstance(spec, FilterSpec) and cast("Any", spec).quick_search:
+            spec: FilterSpec[Any] | None = getattr(value, "filterable", None)
+            if spec is not None and spec.quick_search is not None:
                 found[value] = None
     return list(found)
 
@@ -37,6 +49,86 @@ def test_quick_search_is_not_in_the_request_schema(
     properties = request_type.model_json_schema(by_alias=True)["properties"]
 
     assert "quickSearch" not in properties
+
+
+_UPDATE_FIELDS = (
+    "name",
+    "version",
+    "build_number",
+    "device_family",
+    "bastion_state",
+    "file_name",
+)
+_SEARCHED_FIELDS: dict[type[BaseModel], tuple[str, ...]] = {
+    GetEnterpriseEdges: (
+        "name",
+        "model_number",
+        "build_number",
+        "software_version",
+        "serial_number",
+        "logical_id",
+    ),
+    GetEnterpriseEdgeList: (
+        "edge_name",
+        "description",
+        "build_number",
+        "software_version",
+        "factory_software_version",
+        "factory_build_number",
+        "platform_firmware_version",
+        "platform_build_number",
+        "modem_firmware_version",
+        "modem_build_number",
+        "serial_number",
+        "ha_serial_number",
+        "custom_info",
+        "profile",
+        "operator_profile",
+        "analytics_mode",
+    ),
+    GetEnterpriseEvents: (
+        "event",
+        "severity",
+        "username",
+        "detail",
+        "segment_name",
+        "message",
+        "edge_name",
+    ),
+    GetOperatorEventsList: ("event", "gateway_name", "username", "severity", "message"),
+    GetProxyEventsList: (
+        "event",
+        "severity",
+        "enterprise_name",
+        "username",
+        "gateway_name",
+        "message",
+    ),
+    GetEdgeFlowVisibilityMetrics: ("source_ip", "dest_ip", "dest_fqdn", "dest_domain"),
+    GetLinkDegradationDetails: (
+        "link_name",
+        "edge_name",
+        "interface",
+        "link_ip_address",
+        "isp",
+        "wan_link_type",
+        "wan_link_mode",
+        "traffic_type",
+    ),
+    GetSoftwareUpdatesList: _UPDATE_FIELDS,
+    GetFirmwareUpdatesList: (*_UPDATE_FIELDS, "update_type"),
+}
+
+
+def test_every_searchable_read_is_in_the_table() -> None:
+    assert set(_SEARCHED_FIELDS) == set(QUICK_SEARCH_REQUESTS)
+
+
+@pytest.mark.parametrize("request_type", _SEARCHED_FIELDS)
+def test_each_read_searches_its_declared_fields(request_type: type[BaseModel]) -> None:
+    spec: FilterSpec[Any] = getattr(request_type, "filterable")  # noqa: B009
+    assert spec.quick_search is not None
+    assert spec.quick_search.fields == _SEARCHED_FIELDS[request_type]
 
 
 class TestPageSize:

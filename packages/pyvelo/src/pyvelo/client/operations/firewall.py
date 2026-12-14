@@ -22,6 +22,7 @@ from pyvelo.client.schemas.firewall import (
     GetUrlFilteringCategoriesResult,
 )
 from pyvelo.client.schemas.firewall_log import (
+    FIREWALL_LOG_METHOD,
     FIREWALL_LOG_RESOURCE,
     FirewallLogEntry,
     GetFirewallLogs,
@@ -41,17 +42,19 @@ from pyvelo.core import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Awaitable, Callable
+    from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 
     from pyvelo.client._client_protocol import VcoClientBaseProtocol
     from pyvelo.client.protocol import VcoClientProtocol
-    from pyvelo.client.schemas.search import SearchReply
+    from pyvelo.client.schemas.search import ReplyForm, SearchReply
     from pyvelo.core.filters import Filter
 
-_METHOD: Final = f"search/{FIREWALL_LOG_RESOURCE}"
 _PRIVILEGE: Final = "needs the READ_FIREWALL_LOGS_SEARCH_SERVICE privilege: "
 _SEARCH_WINDOW: Final = 10_000
-_ARRIVAL: Final = {"hit": "rows arrive newest first", "row": "rows arrive oldest first"}
+_ARRIVAL: Final[Mapping[ReplyForm, str]] = {
+    "hit": "rows arrive newest first",
+    "row": "rows arrive oldest first",
+}
 _RETENTION: Final = "the VCO keeps about 7 to 14 days of firewall logs"
 
 type _Span = tuple[int, int]
@@ -98,7 +101,7 @@ def _entries(
         record.missing += reply.count - offset
     elif not reply.data and offset < reply.count:
         raise VcoOperationError(
-            _METHOD,
+            FIREWALL_LOG_METHOD,
             f"the page at offset {offset} is empty though the reply counts "
             f"{reply.count} entries",
         )
@@ -118,7 +121,7 @@ def _halves(span: _Span, count: int) -> list[_Span]:
     start, end = span
     if start == end:
         raise VcoOperationError(
-            _METHOD,
+            FIREWALL_LOG_METHOD,
             f"{count} firewall log entries share the timestamp {_iso(start)}, more "
             f"than the {_SEARCH_WINDOW} the search API reads at once: use a narrower "
             f"filter",

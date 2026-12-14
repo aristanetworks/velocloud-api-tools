@@ -178,7 +178,10 @@ class Paged[T]:
         return derived
 
     def recorded(self, record: ReadRecord) -> Paged[T]:
-        """The same read writing to *record*; its parts only pyvelo tests budget it."""
+        """The same read whose report and missing count are *record*'s.
+
+        Its parts only pyvelo tests budget it.
+        """
         derived = self._derive()
         derived._record = record
         return derived

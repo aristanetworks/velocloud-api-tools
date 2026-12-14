@@ -21,6 +21,7 @@ from pyvelo.core import ApiInterval, PaginatedVcoModel, VcoModel
 __all__ = [
     "ENGINE_CODES",
     "FILTERING_ACTION_CODES",
+    "FIREWALL_LOG_METHOD",
     "FIREWALL_LOG_RESOURCE",
     "REPUTATION_SCORES",
     "SEVERITY_CODES",
@@ -29,7 +30,7 @@ __all__ = [
 ]
 
 FIREWALL_LOG_RESOURCE: Final = "edgeFirewall"
-_METHOD: Final = f"search/{FIREWALL_LOG_RESOURCE}"
+FIREWALL_LOG_METHOD: Final = f"search/{FIREWALL_LOG_RESOURCE}"
 
 SEVERITY_CODES: Final[Mapping[FirewallSeverity, int]] = {
     FirewallSeverity.CRITICAL: 11,
@@ -119,12 +120,12 @@ def _ints(values: object) -> tuple[int, ...]:
 def _timestamp(source: dict[str, object]) -> datetime:
     value = source.get("timestamp") or source.get("@timestamp")
     if value is None:
-        raise VcoOperationError(_METHOD, "the row has no timestamp")
+        raise VcoOperationError(FIREWALL_LOG_METHOD, "the row has no timestamp")
     try:
         parsed = datetime.fromisoformat(str(value))
     except ValueError:
         raise VcoOperationError(
-            _METHOD, f"the row's timestamp {value!r} is not ISO 8601"
+            FIREWALL_LOG_METHOD, f"the row's timestamp {value!r} is not ISO 8601"
         ) from None
     return parsed.astimezone(UTC) if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
@@ -205,7 +206,9 @@ class FirewallLogEntry(VcoModel):
             else _label(UrlReputationBand, {}, url_rep.get("urlReputation"))
         )
         if hit and (row.index is None or row.id_ is None):
-            raise VcoOperationError(_METHOD, "the hit row has no _index or _id")
+            raise VcoOperationError(
+                FIREWALL_LOG_METHOD, "the hit row has no _index or _id"
+            )
         return cls.model_validate(
             {
                 **source,

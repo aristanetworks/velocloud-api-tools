@@ -584,7 +584,7 @@ def split[W](
     pyvelo, an ``Any_`` holding one whole.
     """
     _refuse_bare_sort_key(sort, spec)
-    quick = _quick_text(quick_search, spec)
+    sent_text, quick_report = _quick_text(quick_search, spec) or (None, None)
     sort = sort or list(spec.default_sort)
     children = _with_defaults(filter, spec)
     for child in children:
@@ -617,7 +617,7 @@ def split[W](
         sorts.sent,
         sorts.local,
         tuple(widenings),
-        None if quick is None else quick[1],
+        quick_report,
     )
     sort_by = (
         [spec.sort_item(name, direction) for name, direction in sorts.keys]
@@ -632,7 +632,7 @@ def split[W](
         sorts.client_key,
         report,
         sorts.rank,
-        None if quick is None else quick[0],
+        sent_text,
         spec.quick_search is not None,
     )
 

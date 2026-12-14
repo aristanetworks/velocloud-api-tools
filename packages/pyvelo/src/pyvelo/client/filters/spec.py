@@ -271,7 +271,9 @@ def client(accessor: str) -> Client:
     return Client(_named("client", accessor))
 
 
-_SERVER_ONLY: Final = {
+type _ServerFlag = Literal["root_only", "vco_only"]
+
+_SERVER_ONLY: Final[Mapping[_ServerFlag, str]] = {
     "root_only": "only a condition sent to the VCO has a top level to keep it at",
     "vco_only": (
         "only the VCO's filter object could apply it, so its conditions would be "
@@ -330,7 +332,7 @@ class Field:
         self._check_vco_only()
         self._check_root_only()
 
-    def _require_server(self, flag: str) -> None:
+    def _require_server(self, flag: _ServerFlag) -> None:
         if not isinstance(self.where, Server):
             raise FilterError(
                 f"field {self.name!r} is {flag} but is filtered by "
