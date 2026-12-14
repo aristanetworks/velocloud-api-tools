@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any, cast, final
 
 import polars as pl
 import pytest
+from frame_helpers import meta_of
 from pydantic import MISSING
 from pyvelo.client.enums.metrics import NniMetric
 from pyvelo.client.schemas.monitoring import (
@@ -14,7 +15,7 @@ from pyvelo.client.schemas.monitoring import (
 )
 from pyvelo.core import ApiInterval
 from pyvelo.frames import reader as reader_module
-from pyvelo.frames.meta import INTERVAL_AS_REQUESTED, FrameMeta
+from pyvelo.frames.meta import INTERVAL_AS_REQUESTED
 from pyvelo.frames.reader import FrameReader
 
 if TYPE_CHECKING:
@@ -122,11 +123,6 @@ def segment_loads(
     return loads
 
 
-def _meta(frame: Frame) -> FrameMeta:
-    assert frame.meta is not None
-    return FrameMeta.model_validate(frame.meta.model_dump())
-
-
 async def _totals(
     items: list[dict[str, Any]], metrics: list[NniMetric] | None = None
 ) -> Frame:
@@ -166,7 +162,7 @@ async def test_totals_full_and_empty_share_columns_and_dtypes(
 
 
 async def test_totals_meta() -> None:
-    meta = _meta(await _totals([_pair(vniId=0, **COUNTS)]))
+    meta = meta_of(await _totals([_pair(vniId=0, **COUNTS)]))
 
     assert (meta.kind, meta.entity, meta.enterprise_id) == ("totals", "nni", 7)
     assert meta.grain == [
@@ -186,7 +182,7 @@ async def test_totals_meta() -> None:
 
 
 async def test_measures_are_directed_counts_summed_over_the_interval() -> None:
-    meta = _meta(await _totals([]))
+    meta = meta_of(await _totals([]))
 
     found = {
         c.name: (c.metric, c.unit, c.facets.direction)
@@ -235,7 +231,7 @@ async def test_two_vnis_of_one_pair_are_two_rows() -> None:
     df = frame.to_polars()
     assert df["vni_id"].to_list() == [0, 5]
     assert df["bytes_rx"].to_list() == [1, 2]
-    assert not df.select(_meta(frame).grain).is_duplicated().any()
+    assert not df.select(meta_of(frame).grain).is_duplicated().any()
 
 
 async def test_unknown_segment_keeps_its_logical_id_and_warns_once() -> None:
@@ -246,7 +242,7 @@ async def test_unknown_segment_keeps_its_logical_id_and_warns_once() -> None:
     rows = list(frame)
     assert [(r["segment_id"], r["segment_name"]) for r in rows] == [(None, None)] * 2
     assert [r["segment_logical_id"] for r in rows] == [STRANGER] * 2
-    assert _meta(frame).warnings == [
+    assert meta_of(frame).warnings == [
         INTERVAL_AS_REQUESTED,
         f"segment logical ID {STRANGER} not found; segment_id left null",
     ]
@@ -284,7 +280,7 @@ async def test_series_meta_span_and_bucket_come_from_the_grids() -> None:
         [_pair(vniId=3, series=[_series("bytesRx", [1, 2, 3])])]
     )
 
-    meta = _meta(frame)
+    meta = meta_of(frame)
     assert (meta.kind, meta.entity, meta.enterprise_id) == ("series", "nni", 7)
     assert meta.grain == [
         "enterprise_id",
@@ -307,7 +303,7 @@ async def test_series_meta_span_and_bucket_come_from_the_grids() -> None:
 
 
 async def test_series_empty_read_spans_the_interval_as_asked() -> None:
-    meta = _meta(await _series_frame([]))
+    meta = meta_of(await _series_frame([]))
 
     assert (meta.interval_start, meta.interval_end) == (WINDOW.start, WINDOW.end)
     assert INTERVAL_AS_REQUESTED in meta.warnings
@@ -344,7 +340,7 @@ async def test_named_pair_without_data_has_no_rows_and_null_data_has_null_rows()
     )
 
     rows = list(frame)
-    meta = _meta(frame)
+    meta = meta_of(frame)
     assert [r["segment_logical_id"] for r in rows] == [STRANGER] * 2
     assert [r["bytes_rx"] for r in rows] == [None, None]
     assert meta.bucket_s == 300
@@ -359,7 +355,7 @@ async def test_named_pairs_all_without_data_span_the_interval_as_asked() -> None
         [_pair(series=[_series("bytesRx", [])])], [NniMetric.BYTES_RX]
     )
 
-    meta = _meta(frame)
+    meta = meta_of(frame)
     assert list(frame) == []
     assert (meta.interval_start, meta.interval_end) == (WINDOW.start, WINDOW.end)
     assert INTERVAL_AS_REQUESTED in meta.warnings
@@ -405,4 +401,4 @@ async def test_series_request_names_pairs_sort_and_limit() -> None:
     pair = {"gatewayLogicalId": GATEWAY, "segmentLogicalId": SEGMENT}
     assert payload["nnis"] == [pair]
     assert (payload["sort"], payload["limit"]) == ("bytesTx", 3)
-    assert _meta(frame).source.params["nnis"] == [pair]
+    assert meta_of(frame).source.params["nnis"] == [pair]

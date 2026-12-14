@@ -4,6 +4,7 @@ from typing import Any, cast
 
 import httpx2
 import pytest
+from frame_helpers import meta_of
 from pyvelo.client import FilterError
 from pyvelo.client.enums.monitoring import DegradationViewBy, DegradationWith
 from pyvelo.client.schemas.monitoring import (
@@ -116,13 +117,8 @@ def _methods(replay: Replay) -> list[str]:
     return [body["method"] for body in replay.requests]
 
 
-def _meta(frame: Frame) -> FrameMeta:
-    assert frame.meta is not None
-    return frame.meta
-
-
 def _sourceless(frame: Frame) -> dict[str, Any]:
-    return _meta(frame).model_dump(exclude={"source"})
+    return meta_of(frame).model_dump(exclude={"source"})
 
 
 async def test_overview_makes_one_call(mock_vco_client: MockVcoClientFactory) -> None:
@@ -144,7 +140,7 @@ async def test_overview_makes_one_call(mock_vco_client: MockVcoClientFactory) ->
     )
     assert frame.rows == expected.rows
     assert _sourceless(frame) == _sourceless(expected)
-    source = _meta(frame).source
+    source = meta_of(frame).source
     assert source.method == "get_link_insights_overview"
     assert source.params["filters"] is None
 
@@ -172,7 +168,7 @@ async def test_link_view_resolves(mock_vco_client: MockVcoClientFactory) -> None
     assert any(row["edge_id"] is not None for row in frame.rows)
     summary = next(b for b in replay.requests if b["method"] == SUMMARY)
     assert summary["params"]["limit"] == 10
-    assert _meta(frame).source.params["limit"] == 10
+    assert meta_of(frame).source.params["limit"] == 10
 
 
 async def test_flap_summary_view_resolves(
@@ -184,7 +180,7 @@ async def test_flap_summary_view_resolves(
     frame = await reader.get_link_flap_summary(IV, DegradationViewBy.LINK)
     assert sorted(_methods(replay)) == [EDGES, EDGES, FLAPS]
     assert "total_flaps" in frame.columns
-    assert _meta(frame).source.method == "get_link_flap_summary"
+    assert meta_of(frame).source.method == "get_link_flap_summary"
 
 
 async def test_with_is_recorded(mock_vco_client: MockVcoClientFactory) -> None:
@@ -194,7 +190,7 @@ async def test_with_is_recorded(mock_vco_client: MockVcoClientFactory) -> None:
         IV, DegradationViewBy.ISP, with_=with_
     )
     assert replay.requests[0]["params"]["with"] == ["before", "after"]
-    assert _meta(frame).source.params["with_"] == ["before", "after"]
+    assert meta_of(frame).source.params["with_"] == ["before", "after"]
     degradation = {c.meta.name for stage in DEGRADATION_COLUMNS.values() for c in stage}
     assert len(degradation & set(frame.columns)) == 6
 
@@ -245,7 +241,7 @@ async def test_details_read_across_pages_equals_one_page(
     assert len(frame.rows) == 15
     assert frame.rows == expected.rows
     assert _sourceless(frame) == _sourceless(expected)
-    assert truncated_warning(max_items) not in _meta(frame).warnings
+    assert truncated_warning(max_items) not in meta_of(frame).warnings
 
 
 async def test_details_max_items_at_last_page_end_no_warning(
@@ -257,15 +253,15 @@ async def test_details_max_items_at_last_page_end_no_warning(
     )
     frame = await exact.collect_link_degradation_details(IV, max_items=15)
     assert len(frame.rows) == 15
-    assert truncated_warning(15) not in _meta(frame).warnings
+    assert truncated_warning(15) not in meta_of(frame).warnings
     first = next(b for b in exact_replay.requests if b["method"] == DETAILS)
     assert first["params"]["limit"] == 15
     cut, cut_replay = await _reader(mock_vco_client, {DETAILS: pages, EDGES: "edges"})
     frame = await cut.collect_link_degradation_details(IV, max_items=12)
     assert len(frame.rows) == 12
-    assert _meta(frame).warnings.count(truncated_warning(12)) == 1
+    assert meta_of(frame).warnings.count(truncated_warning(12)) == 1
     assert _methods(cut_replay).count(DETAILS) == 2
-    assert _meta(frame).source.params["max_items"] == 12
+    assert meta_of(frame).source.params["max_items"] == 12
 
 
 async def test_id_filter_sent(mock_vco_client: MockVcoClientFactory) -> None:
@@ -282,7 +278,7 @@ async def test_id_filter_sent(mock_vco_client: MockVcoClientFactory) -> None:
             {"field": "isp", "operator": "is", "value": "isp-a"},
         ]
     }
-    assert _meta(frame).source.params["filters"] == {
+    assert meta_of(frame).source.params["filters"] == {
         "all": [
             {"field": "edge_id", "op": "in", "value": [EDGE_ID]},
             {"field": "isp", "op": "==", "value": "isp-a"},
@@ -331,8 +327,8 @@ async def test_link_insights_frame_records_filter_split(
     details = await reader.collect_link_degradation_details(
         IV, filters=server & local, max_items=100
     )
-    assert _meta(details).filters is not None
-    assert _meta(details).model_dump(mode="json")["filters"] == {
+    assert meta_of(details).filters is not None
+    assert meta_of(details).model_dump(mode="json")["filters"] == {
         "sent": [server.model_dump()],
         "local": [local.model_dump()],
         "scanned": 15,
@@ -345,16 +341,16 @@ async def test_link_insights_frame_records_filter_split(
     flaps = await reader.get_link_flap_summary(
         IV, DegradationViewBy.ISP, filters=server
     )
-    assert _meta(flaps).model_dump(mode="json")["filters"] == {
+    assert meta_of(flaps).model_dump(mode="json")["filters"] == {
         "sent": [server.model_dump()],
         "local": [],
         "sort_sent": [],
         "sort_local": [],
     }
     unfiltered = await reader.get_link_flap_summary(IV, DegradationViewBy.ISP)
-    assert _meta(unfiltered).filters is None
-    again = FrameMeta.model_validate_json(_meta(details).model_dump_json())
-    assert again.filters == _meta(details).filters
+    assert meta_of(unfiltered).filters is None
+    again = FrameMeta.model_validate_json(meta_of(details).model_dump_json())
+    assert again.filters == meta_of(details).filters
 
 
 async def test_frame_meta_keeps_a_sent_any_whole(
@@ -365,7 +361,7 @@ async def test_frame_meta_keeps_a_sent_any_whole(
     flaps = await reader.get_link_flap_summary(
         IV, DegradationViewBy.ISP, filters=either
     )
-    assert _meta(flaps).model_dump(mode="json")["filters"] == {
+    assert meta_of(flaps).model_dump(mode="json")["filters"] == {
         "sent": [
             {"any": [(F.isp == "isp-a").model_dump(), (F.isp == "isp-b").model_dump()]}
         ],
@@ -373,8 +369,8 @@ async def test_frame_meta_keeps_a_sent_any_whole(
         "sort_sent": [],
         "sort_local": [],
     }
-    again = FrameMeta.model_validate_json(_meta(flaps).model_dump_json())
-    assert again.filters == _meta(flaps).filters
+    again = FrameMeta.model_validate_json(meta_of(flaps).model_dump_json())
+    assert again.filters == meta_of(flaps).filters
 
 
 async def test_details_frame_client_filter_budget_stop_is_truncation(
@@ -389,12 +385,12 @@ async def test_details_frame_client_filter_budget_stop_is_truncation(
     )
     assert frame.rows == []
     assert _methods(replay).count(DETAILS) == 2
-    filters = _meta(frame).model_dump(mode="json")["filters"]
+    filters = meta_of(frame).model_dump(mode="json")["filters"]
     assert filters["scanned"] == 12
     assert filters["matched"] == 0
     assert filters["truncated_reason"] == "scan_budget"
-    assert any("scan budget" in w for w in _meta(frame).warnings)
-    assert truncated_warning(1) not in _meta(frame).warnings
+    assert any("scan budget" in w for w in meta_of(frame).warnings)
+    assert truncated_warning(1) not in meta_of(frame).warnings
 
 
 async def test_details_sort_sent_to_the_vco(
@@ -408,8 +404,8 @@ async def test_details_sort_sent_to_the_vco(
     )
     details = next(b for b in replay.requests if b["method"] == DETAILS)
     assert details["params"]["sortBy"] == [{"attribute": "isp", "type": "DESC"}]
-    assert _meta(frame).source.params["sort"] == [{"field": "isp", "dir": "desc"}]
-    applied = _meta(frame).filters
+    assert meta_of(frame).source.params["sort"] == [{"field": "isp", "dir": "desc"}]
+    applied = meta_of(frame).filters
     assert applied is not None
     assert applied.sent == []
     assert applied.sort_sent == [S.isp.desc()]
@@ -423,11 +419,11 @@ async def test_details_frame_records_sort_pyvelo_applies(
     frame = await reader.collect_link_degradation_details(
         IV, sort=[S.isp.desc(), S.current_state.asc()], max_items=100
     )
-    applied = _meta(frame).filters
+    applied = meta_of(frame).filters
     assert applied is not None
     assert applied.sort_sent == [S.isp.desc()]
     assert applied.sort_local == [S.current_state.asc()]
-    again = FrameMeta.model_validate_json(_meta(frame).model_dump_json())
+    again = FrameMeta.model_validate_json(meta_of(frame).model_dump_json())
     assert again.filters == applied
 
 

@@ -6,12 +6,12 @@ from typing import TYPE_CHECKING, Any, cast, final
 
 import polars as pl
 import pytest
+from frame_helpers import fake_ids, meta_of
 from pyvelo.client.enums.metrics import LinkMetric
 from pyvelo.client.schemas.metrics import EdgeLinkMetricsItem, EdgeLinkSeriesItem
 from pyvelo.core import ApiInterval
-from pyvelo.core.identity import EdgeId, EdgeIdentity, LinkId, LinkIdentity
-from pyvelo.frames import reader as reader_module
-from pyvelo.frames.meta import FrameMeta, Source, Vantage
+from pyvelo.core.identity import EdgeIdentity, LinkIdentity
+from pyvelo.frames.meta import Source, Vantage
 from pyvelo.frames.reader import FrameReader
 
 if TYPE_CHECKING:
@@ -34,16 +34,6 @@ OTHER = {"name": "other", "linkId": -1, "count": 2, "metrics": {"bytesRx": 9}}
 
 
 @final
-class Ids:
-    def find(self, key: object) -> object:
-        if isinstance(key, LinkId) and key.value == 1:
-            return LINK
-        if isinstance(key, EdgeId) and key.value == 1:
-            return EDGE
-        return None
-
-
-@final
 class Stub:
     def __init__(self, items: list[Any]) -> None:
         self.items = items
@@ -55,23 +45,15 @@ class Stub:
         return [EdgeLinkSeriesItem.model_validate(i) for i in self.items]
 
 
-def _meta(frame: Frame) -> FrameMeta:
-    assert frame.meta is not None
-    return frame.meta
-
-
 def _source(frame: Frame) -> Source:
-    source = _meta(frame).source
+    source = meta_of(frame).source
     assert source is not None
     return source
 
 
 @pytest.fixture(autouse=True)
 def ids(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def load_ids(_client: object, _enterprise_id: int | None) -> Ids:
-        return Ids()
-
-    monkeypatch.setattr(reader_module, "load_ids", load_ids)
+    fake_ids(monkeypatch, EDGE, LINK)
 
 
 def _reader(items: list[Any], enterprise_id: int | None = 7) -> FrameReader:
@@ -129,18 +111,18 @@ async def test_link_totals_other_goes_to_meta_others() -> None:
     )
 
     assert len(frame) == 1
-    assert _meta(frame).others == {"count": 2, "bytes_rx": 9}
+    assert meta_of(frame).others == {"count": 2, "bytes_rx": 9}
 
 
 async def test_link_totals_meta() -> None:
     frame = await _reader([_link(bytesRx=5)]).get_edge_link_metrics(1, INTERVAL)
 
-    assert _meta(frame).kind == "totals"
-    assert _meta(frame).entity == "link"
-    assert _meta(frame).grain == ["enterprise_id", "edge_id", "link_id"]
-    assert _meta(frame).vantage == Vantage(entity="edge", id=1)
+    assert meta_of(frame).kind == "totals"
+    assert meta_of(frame).entity == "link"
+    assert meta_of(frame).grain == ["enterprise_id", "edge_id", "link_id"]
+    assert meta_of(frame).vantage == Vantage(entity="edge", id=1)
     assert _source(frame).method == "get_edge_link_metrics"
-    assert "interval as requested" in _meta(frame).warnings
+    assert "interval as requested" in meta_of(frame).warnings
 
 
 async def test_link_totals_names_resolved_and_link_fields_from_response() -> None:
@@ -173,8 +155,8 @@ async def test_link_series_keeps_null_samples() -> None:
 
     assert frame.to_polars()["bytes_rx"].to_list() == [5, None]
     assert set(frame.to_polars()["link_id"]) == {1}
-    assert _meta(frame).kind == "series"
-    assert _meta(frame).grain == ["enterprise_id", "edge_id", "link_id", "ts"]
+    assert meta_of(frame).kind == "series"
+    assert meta_of(frame).grain == ["enterprise_id", "edge_id", "link_id", "ts"]
 
 
 async def test_link_series_seven_day_tick_gives_591_s_buckets() -> None:
@@ -182,7 +164,7 @@ async def test_link_series_seven_day_tick_gives_591_s_buckets() -> None:
 
     frame = await _reader([item]).get_edge_link_series(1, INTERVAL)
 
-    assert _meta(frame).bucket_s == 591
+    assert meta_of(frame).bucket_s == 591
 
 
 async def test_link_series_empty_read_has_interval_as_requested() -> None:
@@ -194,8 +176,8 @@ async def test_link_series_empty_read_has_interval_as_requested() -> None:
     )
 
     assert empty.columns == full.columns
-    assert "interval as requested" in _meta(empty).warnings
-    assert "irregular" in _meta(empty).warnings
+    assert "interval as requested" in meta_of(empty).warnings
+    assert "irregular" in meta_of(empty).warnings
 
 
 async def test_auto_dual_mode_int_is_null_in_frame() -> None:
@@ -210,7 +192,7 @@ async def test_auto_dual_mode_int_is_null_in_frame() -> None:
 async def test_open_interval_ends_now() -> None:
     frame = await _reader([_link(bytesRx=1)]).get_edge_link_metrics(1, OPEN)
 
-    end = _meta(frame).interval_end
+    end = meta_of(frame).interval_end
     assert end is not None
     assert end > START
 
@@ -221,7 +203,7 @@ async def test_link_named_other_with_values_is_a_row() -> None:
     )
 
     assert [(r["link_id"], r["bytes_rx"]) for r in frame] == [(1, 900)]
-    assert _meta(frame).others is None
+    assert meta_of(frame).others is None
 
 
 async def test_link_totals_leave_omitted_text_measures_null() -> None:
@@ -349,7 +331,7 @@ async def test_link_series_link_without_data_leaves_the_span_and_bucket() -> Non
         1, INTERVAL, metrics=[LinkMetric.BYTES_RX]
     )
 
-    meta = _meta(frame)
+    meta = meta_of(frame)
     assert [r["link_id"] for r in frame] == [1, 1]
     assert meta.bucket_s == 300
     assert "irregular" not in meta.warnings

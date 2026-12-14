@@ -5,20 +5,18 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, cast, final
 
 import pytest
+from frame_helpers import fake_ids, meta_of
 from pyvelo.client.schemas.metrics import (
     EdgeNetworkInterfaceMetricsItem,
     EdgeNetworkInterfaceSeriesItem,
 )
 from pyvelo.core import ApiInterval
-from pyvelo.core.identity import EdgeId, EdgeIdentity
-from pyvelo.frames import reader as reader_module
+from pyvelo.core.identity import EdgeIdentity
 from pyvelo.frames.display_names import METRIC_NAMES, display_for
 from pyvelo.frames.reader import FrameReader
 
 if TYPE_CHECKING:
     from pyvelo.client.protocol import VcoClientProtocol
-    from pyvelo.frames.frame import Frame
-    from pyvelo.frames.meta import FrameMeta
 
 START = datetime(2025, 12, 14, tzinfo=UTC)
 INTERVAL = ApiInterval(start=START, end=datetime(2025, 12, 15, tzinfo=UTC))
@@ -35,14 +33,6 @@ ITEM = {
 
 
 @final
-class Ids:
-    def find(self, key: object) -> object:
-        if isinstance(key, EdgeId) and key.value == 1:
-            return EDGE
-        return None
-
-
-@final
 class Stub:
     def __init__(self, items: list[Any]) -> None:
         self.items = items
@@ -54,17 +44,9 @@ class Stub:
         return [EdgeNetworkInterfaceSeriesItem.model_validate(i) for i in self.items]
 
 
-def _meta(frame: Frame) -> FrameMeta:
-    assert frame.meta is not None
-    return frame.meta
-
-
 @pytest.fixture(autouse=True)
 def ids(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def load_ids(_client: object, _enterprise_id: int | None) -> Ids:
-        return Ids()
-
-    monkeypatch.setattr(reader_module, "load_ids", load_ids)
+    fake_ids(monkeypatch, EDGE)
 
 
 def _reader(items: list[Any]) -> FrameReader:
@@ -94,7 +76,7 @@ async def test_interface_totals_read_wire_fields() -> None:
     assert row["edge_logical_id"] == str(EDGE.logical_id)
 
 
-async def test_interface_totals_empty_and_full_same_schema() -> None:
+async def test_interface_totals_empty_and_fullassert_same_schema() -> None:
     full = await _reader([ITEM]).get_edge_interface_metrics(1, INTERVAL)
     empty = await _reader([]).get_edge_interface_metrics(1, INTERVAL)
 
@@ -104,7 +86,7 @@ async def test_interface_totals_empty_and_full_same_schema() -> None:
 
 
 async def test_interface_meta() -> None:
-    meta = _meta(await _reader([ITEM]).get_edge_interface_metrics(1, INTERVAL))
+    meta = meta_of(await _reader([ITEM]).get_edge_interface_metrics(1, INTERVAL))
 
     assert meta.entity == "interface"
     assert meta.grain == ["enterprise_id", "edge_id", "interface_name"]
@@ -117,7 +99,7 @@ async def test_interface_series_iso_start_and_odd_tick() -> None:
 
     frame = await _reader([item]).get_edge_interface_series(1, INTERVAL)
 
-    meta = _meta(frame)
+    meta = meta_of(frame)
     assert meta.bucket_s is None
     assert "irregular" in meta.warnings
     assert meta.grain == ["enterprise_id", "edge_id", "interface_name", "ts"]
@@ -138,17 +120,17 @@ async def test_interface_series_null_state_sample_is_null() -> None:
 async def test_avg_pkt_size_does_not_roll_up() -> None:
     frame = await _reader([ITEM]).get_edge_interface_metrics(1, INTERVAL)
 
-    column = _meta(frame).column("avg_pkt_size_rx")
+    column = meta_of(frame).column("avg_pkt_size_rx")
     assert column.agg == "none"
     assert column.description is not None
     assert "not a mean" in column.description
-    assert _meta(frame).column("bytes_rx").agg == "sum"
+    assert meta_of(frame).column("bytes_rx").agg == "sum"
 
 
 async def test_interface_state_metric_is_not_link_state() -> None:
     frame = await _reader([ITEM]).get_edge_interface_metrics(1, INTERVAL)
 
-    column = _meta(frame).column("state")
+    column = meta_of(frame).column("state")
     assert column.metric == "interface_state"
     assert display_for(column).name == "Interface state"
     assert METRIC_NAMES["interface_state"] != METRIC_NAMES["state"]
@@ -162,7 +144,7 @@ async def test_interface_totals_leave_omitted_state_null() -> None:
     assert row["state"] is None
 
 
-async def test_interface_series_empty_and_full_same_schema() -> None:
+async def test_interface_series_empty_and_fullassert_same_schema() -> None:
     item = {"name": "GE1", "series": [_series("bytesRx", [5])]}
 
     full = await _reader([item]).get_edge_interface_series(1, INTERVAL)
@@ -181,7 +163,7 @@ async def test_interface_series_interface_without_data_leaves_the_span() -> None
 
     frame = await _reader(items).get_edge_interface_series(1, INTERVAL)
 
-    meta = _meta(frame)
+    meta = meta_of(frame)
     assert [r["interface_name"] for r in frame] == ["GE1", "GE1"]
     assert meta.bucket_s == 300
     assert "irregular" not in meta.warnings
