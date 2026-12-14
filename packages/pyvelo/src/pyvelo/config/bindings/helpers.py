@@ -19,10 +19,11 @@ def as_object(value: Json) -> dict[str, Json]:
 
 
 def module_data(wire: ProfileWire | EdgeWire, name: str) -> dict[str, Json]:
-    """The data of module *name*; empty when the module is missing."""
-    module = wire.modules.get(name)
-    data = module.get("data") if module is not None else None
-    return data if is_dict(data) else {}
+    """The data of module *name*, which the snapshot keeps only as an object."""
+    data = wire.modules[name].get("data")
+    if not is_dict(data):
+        raise TypeError(f"module {name} holds no data object")
+    return data
 
 
 def refs(wire: ProfileWire | EdgeWire, module: str, ref: str) -> list[dict[str, Json]]:

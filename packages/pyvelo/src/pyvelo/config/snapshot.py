@@ -95,13 +95,22 @@ def modules_by_name(rows: Iterable[Json]) -> dict[str, dict[str, Json]]:
     return {vco_name(row): row for row in map(_object, rows)}
 
 
+def _required(
+    modules: Mapping[str, dict[str, Json]], names: frozenset[str]
+) -> dict[str, dict[str, Json]]:
+    if missing := sorted(names - modules.keys()):
+        raise ValueError(f"its configuration lacks module {', '.join(missing)}")
+    if empty := sorted(n for n in names if not is_dict(modules[n].get("data"))):
+        raise ValueError(f"its module {', '.join(empty)} holds no data object")
+    return {name: modules[name] for name in names}
+
+
 def profile_wire(
     record: Mapping[str, Json], modules: Mapping[str, dict[str, Json]]
 ) -> ProfileWire:
-    """A profile from its record and modules, keeping what the read uses."""
+    """A profile from its record and the modules read; ValueError if one is missing."""
     return ProfileWire(
-        _kept(record, PROFILE_RECORD),
-        {name: row for name, row in modules.items() if name in PROFILE_MODULES},
+        _kept(record, PROFILE_RECORD), _required(modules, PROFILE_MODULES)
     )
 
 
@@ -110,12 +119,19 @@ def edge_wire(
     modules: Mapping[str, dict[str, Json]],
     profile: ProfileWire | None,
 ) -> EdgeWire:
-    """An edge from its record, its own modules and its profile."""
+    """An edge from its record, modules and profile; ValueError if a module is gone."""
     kept = _kept(record, EDGE_RECORD)
     if "licenses" in kept:
         kept["licenses"] = [_kept(row, LICENCE) for row in _rows(kept["licenses"])]
-    own = {name: row for name, row in modules.items() if name in EDGE_MODULES}
-    return EdgeWire(kept, own, profile)
+    return EdgeWire(kept, _required(modules, EDGE_MODULES), profile)
+
+
+def _listed_modules(configuration: Mapping[str, Json]) -> dict[str, dict[str, Json]]:
+    if "modules" not in configuration:
+        raise ValueError(
+            f"configuration {configuration.get('name')!r} lists no modules"
+        )
+    return modules_by_name(_rows(configuration["modules"]))
 
 
 def edge_from_stack(
@@ -136,10 +152,8 @@ def edge_from_stack(
             )
     found = profiles.get(vco_name(profile))
     if found is None:
-        found = profile_wire(
-            profile, modules_by_name(_rows(profile.get("modules", [])))
-        )
-    return edge_wire(record, modules_by_name(_rows(own.get("modules", []))), found)
+        found = profile_wire(profile, _listed_modules(profile))
+    return edge_wire(record, _listed_modules(own), found)
 
 
 def names_by_logical_id(rows: Iterable[Mapping[str, Json]]) -> dict[str, str]:
