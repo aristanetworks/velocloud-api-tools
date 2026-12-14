@@ -1,12 +1,11 @@
 """Reads of a profile's VLANs from its device settings' LAN networks."""
 
 import json
-from dataclasses import dataclass
 from datetime import timedelta
 from ipaddress import IPv4Address, IPv4Network
-from typing import Final, TypedDict, override
+from typing import Final, TypedDict
 
-from pyvelo.config.bindings.base import Names, ProfileBinding, Read, Unrepresentable
+from pyvelo.config.bindings.base import Binding, Names, Read, Unrepresentable
 from pyvelo.config.bindings.helpers import (
     built,
     cidr,
@@ -182,32 +181,26 @@ def read_vlan(raw: dict[str, Json], segments: dict[int, str]) -> Read[tuple[str,
     return vlan if isinstance(vlan, Unrepresentable) else (str(raw["name"]), vlan)
 
 
-@dataclass
-class Vlans(ProfileBinding[dict[str, Vlan]]):
-    """Reads the profile's VLANs; one unreadable VLAN holds them all."""
-
-    field: str = "vlans"
-
-    @override
-    def get(self, wire: ProfileWire, names: Names) -> Read[dict[str, Vlan]]:
-        """The profile's VLANs by name, or why they cannot be read."""
-        segments = segment_ids(wire)
-        found: dict[str, Vlan] = {}
-        by_id: dict[int, str] = {}
-        for raw in networks(wire):
-            read = read_vlan(raw, segments)
-            if isinstance(read, Unrepresentable):
-                return read
-            name, vlan = read
-            if name in found:
-                return Unrepresentable(f"vlan {name!r}: named twice")
-            if (other := by_id.get(vlan.vlan_id)) is not None:
-                return Unrepresentable(
-                    f"vlan {name!r}: VLAN ID {vlan.vlan_id} is also VLAN {other!r}"
-                )
-            found[name] = vlan
-            by_id[vlan.vlan_id] = name
-        return found
+def _vlans(wire: ProfileWire, names: Names) -> Read[dict[str, Vlan]]:
+    """The profile's VLANs by name; one unreadable VLAN holds them all."""
+    del names
+    segments = segment_ids(wire)
+    found: dict[str, Vlan] = {}
+    by_id: dict[int, str] = {}
+    for raw in networks(wire):
+        read = read_vlan(raw, segments)
+        if isinstance(read, Unrepresentable):
+            return read
+        name, vlan = read
+        if name in found:
+            return Unrepresentable(f"vlan {name!r}: named twice")
+        if (other := by_id.get(vlan.vlan_id)) is not None:
+            return Unrepresentable(
+                f"vlan {name!r}: VLAN ID {vlan.vlan_id} is also VLAN {other!r}"
+            )
+        found[name] = vlan
+        by_id[vlan.vlan_id] = name
+    return found
 
 
-VLANS: Final = Vlans()
+VLANS: Final = Binding[ProfileWire, dict[str, Vlan]]("vlans", _vlans)

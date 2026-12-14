@@ -2,14 +2,13 @@
 
 import json
 import re
-from dataclasses import dataclass
 from ipaddress import IPv4Address, IPv4Network
-from typing import Final, Literal, TypedDict, override
+from typing import Final, Literal, TypedDict
 
 from pyvelo.config.bindings.base import (
-    EdgeSegmentBinding,
     Names,
     Read,
+    SegmentBinding,
     Unrepresentable,
 )
 from pyvelo.config.bindings.helpers import (
@@ -246,45 +245,39 @@ def _bgp_on(entry: dict[str, Json]) -> bool:
     return as_object(entry.get("bgp")).get("enabled") is True
 
 
-@dataclass
-class EdgeBgp(EdgeSegmentBinding[Bgp | None]):
-    """Reads the edge's own BGP per segment; BGP the edge does not own is held."""
+def _bgps(wire: EdgeWire, names: Names) -> Read[dict[str, Read[Bgp | None]]]:
+    """The edge's own BGP of each segment; BGP the edge does not own is held."""
+    del names
+    inherited = (
+        segments_where(wire.profile, "deviceSettings", _bgp_on)
+        if wire.profile
+        else frozenset[str]()
+    )
+    if isinstance(inherited, Unrepresentable):
+        return per_segment(wire, "deviceSettings", lambda _, __: inherited)
+    owned: set[str] = set()
 
-    field: str = "bgp"
+    def segment(name: str, entry: dict[str, Json]) -> Read[Bgp | None] | None:
+        block = as_object(entry.get("bgp"))
+        if block.get("override") is True:
+            owned.add(name)
+            return _bgp(block) if block.get("enabled") is True else None
+        if block.get("enabled") is True:
+            return Unrepresentable(
+                "BGP: enabled is true but override is"
+                f" {json.dumps(block.get('override'))};"
+                " the edge does not own this BGP"
+            )
+        return None
 
-    @override
-    def get(self, wire: EdgeWire, names: Names) -> Read[dict[str, Read[Bgp | None]]]:
-        """The edge's own BGP of each segment that has some, or why not."""
-        inherited = (
-            segments_where(wire.profile, "deviceSettings", _bgp_on)
-            if wire.profile
-            else frozenset[str]()
-        )
-        if isinstance(inherited, Unrepresentable):
-            return per_segment(wire, "deviceSettings", lambda _, __: inherited)
-        owned: set[str] = set()
-
-        def segment(name: str, entry: dict[str, Json]) -> Read[Bgp | None] | None:
-            block = as_object(entry.get("bgp"))
-            if block.get("override") is True:
-                owned.add(name)
-                return _bgp(block) if block.get("enabled") is True else None
-            if block.get("enabled") is True:
-                return Unrepresentable(
-                    "BGP: enabled is true but override is"
-                    f" {json.dumps(block.get('override'))};"
-                    " the edge does not own this BGP"
-                )
-            return None
-
-        found: Read[dict[str, Read[Bgp | None]]] = per_segment(
-            wire, "deviceSettings", segment
-        )
-        if isinstance(found, Unrepresentable):
-            return found
-        for name in inherited - owned:
-            _ = found.setdefault(name, Unrepresentable(INHERITED))
+    found: Read[dict[str, Read[Bgp | None]]] = per_segment(
+        wire, "deviceSettings", segment
+    )
+    if isinstance(found, Unrepresentable):
         return found
+    for name in inherited - owned:
+        _ = found.setdefault(name, Unrepresentable(INHERITED))
+    return found
 
 
-BGP: Final = EdgeBgp()
+BGP: Final = SegmentBinding[EdgeWire, Bgp | None]("bgp", _bgps)

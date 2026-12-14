@@ -1,13 +1,12 @@
 """Reads of a profile's business policy per segment: its rules and its default rules."""
 
 from collections.abc import Callable
-from dataclasses import dataclass
-from typing import Final, Literal, TypeIs, override
+from typing import Final, Literal, TypeIs
 
 from pyvelo.config.bindings.base import (
     Names,
-    ProfileSegmentBinding,
     Read,
+    SegmentBinding,
     Unrepresentable,
 )
 from pyvelo.config.bindings.helpers import (
@@ -251,43 +250,31 @@ def _per_segment[T](
     return per_segment(wire, "QOS", segment)
 
 
-@dataclass
-class ProfileBusinessPolicy(ProfileSegmentBinding[tuple[BusinessPolicyRule, ...]]):
-    """Reads each segment's rules; segments without rules are left out."""
-
-    field: str = "business_policy"
-
-    @override
-    def get(
-        self, wire: ProfileWire, names: Names
-    ) -> Read[dict[str, Read[tuple[BusinessPolicyRule, ...]]]]:
-        """The rules of each segment that has some, or why not."""
-        return _per_segment(
-            wire,
-            "rules",
-            lambda rows, place: read_rules(
-                "business policy", rows, lambda row: _rule(row, names, place)
-            ),
-        )
+def _policies(
+    wire: ProfileWire, names: Names
+) -> Read[dict[str, Read[tuple[BusinessPolicyRule, ...]]]]:
+    """Each segment's rules; segments without rules are left out."""
+    return _per_segment(
+        wire,
+        "rules",
+        lambda rows, place: read_rules(
+            "business policy", rows, lambda row: _rule(row, names, place)
+        ),
+    )
 
 
-@dataclass
-class ProfileDefaultRules(
-    ProfileSegmentBinding[dict[DefaultRuleName, DefaultRuleAction]]
-):
-    """Reads each segment's fixed default rules; segments without them are left out."""
-
-    field: str = "default_rules"
-
-    @override
-    def get(
-        self, wire: ProfileWire, names: Names
-    ) -> Read[dict[str, Read[dict[DefaultRuleName, DefaultRuleAction]]]]:
-        """The default rules' actions of each segment that has them, or why not."""
-        return _per_segment(
-            wire, "defaults", lambda rows, place: _defaults(rows, names, place)
-        )
+def _default_rule_actions(
+    wire: ProfileWire, names: Names
+) -> Read[dict[str, Read[dict[DefaultRuleName, DefaultRuleAction]]]]:
+    """Each segment's default rules' actions; segments without them are left out."""
+    return _per_segment(
+        wire, "defaults", lambda rows, place: _defaults(rows, names, place)
+    )
 
 
-BUSINESS_POLICY: Final = ProfileBusinessPolicy()
-DEFAULT_RULE_ACTIONS: Final = ProfileDefaultRules()
+BUSINESS_POLICY: Final = SegmentBinding[ProfileWire, tuple[BusinessPolicyRule, ...]](
+    "business_policy", _policies
+)
+DEFAULT_RULE_ACTIONS: Final = SegmentBinding[
+    ProfileWire, dict[DefaultRuleName, DefaultRuleAction]
+]("default_rules", _default_rule_actions)

@@ -2,9 +2,9 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Final, Literal, TypedDict, override
+from typing import Final, Literal, TypedDict
 
-from pyvelo.config.bindings.base import Names, ProfileBinding, Read, Unrepresentable
+from pyvelo.config.bindings.base import Binding, Names, Read, Unrepresentable
 from pyvelo.config.bindings.helpers import (
     built,
     expect,
@@ -258,29 +258,21 @@ def _family(family: str, block: dict[str, Json], at: _Context) -> Read[ModelSett
     )
 
 
-@dataclass
-class Interfaces(ProfileBinding[dict[str, ModelSettings]]):
-    """Reads the profile's per-family ports; one unreadable family holds them all."""
-
-    field: str = "models"
-
-    @override
-    def get(self, wire: ProfileWire, names: Names) -> Read[dict[str, ModelSettings]]:
-        """The profile's port settings by family, or why they cannot be read."""
-        models = module_data(wire, "deviceSettings").get("models")
-        blocks = models if is_dict(models) else {}
-        if unknown := sorted(set(blocks) - FAMILIES):
-            return Unrepresentable(
-                f"models: no known device family {', '.join(unknown)}"
-            )
-        at = _Context(vlan_names(wire), segment_ids(wire))
-        found: dict[str, ModelSettings] = {}
-        for family, block in sorted(blocks.items()):
-            settings = _family(family, block if is_dict(block) else {}, at)
-            if isinstance(settings, Unrepresentable):
-                return settings
-            found[family] = settings
-        return found
+def _models(wire: ProfileWire, names: Names) -> Read[dict[str, ModelSettings]]:
+    """The profile's port settings by family; one unreadable family holds them all."""
+    del names
+    models = module_data(wire, "deviceSettings").get("models")
+    blocks = models if is_dict(models) else {}
+    if unknown := sorted(set(blocks) - FAMILIES):
+        return Unrepresentable(f"models: no known device family {', '.join(unknown)}")
+    at = _Context(vlan_names(wire), segment_ids(wire))
+    found: dict[str, ModelSettings] = {}
+    for family, block in sorted(blocks.items()):
+        settings = _family(family, block if is_dict(block) else {}, at)
+        if isinstance(settings, Unrepresentable):
+            return settings
+        found[family] = settings
+    return found
 
 
-INTERFACES: Final = Interfaces()
+INTERFACES: Final = Binding[ProfileWire, dict[str, ModelSettings]]("models", _models)

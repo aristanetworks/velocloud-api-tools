@@ -1,10 +1,9 @@
 """Read a snapshot into user-model resources, holding what the model cannot state."""
 
 import functools
-from collections import Counter
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
-from typing import Final, Protocol
+from typing import Final
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
@@ -21,7 +20,6 @@ from pyvelo.config.snapshot import EdgeWire, ProfileWire, Snapshot
 from pyvelo.core.json import Json
 
 NOT_READ: Final = "not read yet"
-_FIXED: Final = ("kind", "name")
 
 
 @dataclass(frozen=True)
@@ -89,39 +87,17 @@ def _assemble[M: BaseModel](
     return kind.model_construct(None, **parts), held
 
 
-class _Bound(Protocol):
-    field: str
-
-
-class _SegmentBinding[W](_Bound, Protocol):
-    def get(self, wire: W, names: Names) -> Read[Mapping[str, Read[object]]]: ...
-
-
-def _checked[B: _Bound](
-    registry: Sequence[B], kind: type[BaseModel], fixed: Sequence[str] = ()
-) -> Sequence[B]:
-    fields = [binding.field for binding in registry]
-    unknown = sorted({f for f in fields if f not in kind.model_fields or f in fixed})
-    repeated = sorted(f for f, count in Counter(fields).items() if count > 1)
-    problems = [f"no field {f!r} to read into" for f in unknown]
-    problems += [f"{f!r} is read by more than one binding" for f in repeated]
-    if problems:
-        raise ValueError(f"{kind.__name__} bindings: {'; '.join(problems)}")
-    return registry
-
-
-def _by_segment[W](
-    registry: Sequence[_SegmentBinding[W]], wire: W, names: Names
+def _by_segment(
+    by_field: Mapping[str, Read[Mapping[str, Read[object]]]],
 ) -> tuple[dict[str, dict[str, Read[object]]], dict[FieldPath, str]]:
     found: dict[str, dict[str, Read[object]]] = {}
     held: dict[FieldPath, str] = {}
-    for binding in registry:
-        results = binding.get(wire, names)
+    for field, results in by_field.items():
         if isinstance(results, Unrepresentable):
             _ = held.setdefault(("segments",), results.reason)
             continue
         for segment, result in results.items():
-            found.setdefault(segment, {})[binding.field] = result
+            found.setdefault(segment, {})[field] = result
     return found, held
 
 
@@ -131,11 +107,8 @@ def read_profile(wire: ProfileWire, names: Names) -> Observation:
         Profile,
         Segment,
         {"kind": "Profile", "name": profile_name(wire)},
-        {
-            b.field: b.get(wire, names)
-            for b in _checked(bindings.PROFILE, Profile, _FIXED)
-        },
-        _by_segment(_checked(bindings.PROFILE_SEGMENT, Segment), wire, names),
+        {b.field: b.get(wire, names) for b in bindings.PROFILE},
+        _by_segment({b.field: b.get(wire, names) for b in bindings.PROFILE_SEGMENT}),
     )
     return Observation(value, held)
 
@@ -146,8 +119,8 @@ def read_edge(name: str, wire: EdgeWire, names: Names) -> Observation:
         Edge,
         EdgeSegment,
         {"kind": "Edge", "name": name},
-        {b.field: b.get(wire, names) for b in _checked(bindings.EDGE, Edge, _FIXED)},
-        _by_segment(_checked(bindings.EDGE_SEGMENT, EdgeSegment), wire, names),
+        {b.field: b.get(wire, names) for b in bindings.EDGE},
+        _by_segment({b.field: b.get(wire, names) for b in bindings.EDGE_SEGMENT}),
     )
     for guard in bindings.EDGE_GUARDS:
         if problem := guard(wire):

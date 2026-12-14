@@ -10,7 +10,12 @@ from pyvelo.config.bindings.helpers import (
     refs,
     segment_name,
 )
-from pyvelo.config.bindings.resources import EdgeIdentity, address_group_prefixes
+from pyvelo.config.bindings.resources import (
+    EDGE_LICENCE,
+    EDGE_MODEL,
+    EDGE_PROFILE,
+    address_group_prefixes,
+)
 from pyvelo.config.model import Edge
 from pyvelo.config.model.common import lan_ports
 from pyvelo.config.model.edge import EdgeInterface, EdgeVlan
@@ -34,7 +39,7 @@ def entry(row: dict[str, Json]) -> dict[str, Json]:
 
 def identity(wire: EdgeWire, names: Names) -> dict[str, object]:
     return {
-        f: EdgeIdentity(f).get(wire, names) for f in ("profile", "model", "licence")
+        b.field: b.get(wire, names) for b in (EDGE_PROFILE, EDGE_MODEL, EDGE_LICENCE)
     }
 
 
@@ -104,7 +109,7 @@ def test_edge_identity() -> None:
     activated = snapshot("19-spoke1-activated")
     spoke = activated.edges["ut1-spoke-1"]
     assert spoke.record["modelNumber"] == "edge620"
-    assert EdgeIdentity("model").get(spoke, Names.of(activated)) == "edge6X0"
+    assert EDGE_MODEL.get(spoke, Names.of(activated)) == "edge6X0"
     observation = read_edge("ut1-spoke-1", spoke, Names.of(activated))
     assert observation.held == {}
     assert observation.value == Edge(
@@ -126,7 +131,7 @@ def test_edge_with_no_licenses_reads_no_licence() -> None:
     wire = stage.edges["ut1-hub-1"]
     record = {**wire.record, "licenses": []}
     edge = EdgeWire(record, wire.modules, wire.profile)
-    assert EdgeIdentity("licence").get(edge, Names.of(stage)) is None
+    assert EDGE_LICENCE.get(edge, Names.of(stage)) is None
 
 
 def test_edge_with_two_licenses_holds_its_whole_identity() -> None:

@@ -1,13 +1,12 @@
 """Reads of a profile's VPN per segment: hubs, backhaul and conditional backhaul."""
 
 from collections.abc import Mapping
-from dataclasses import dataclass
-from typing import Final, TypedDict, override
+from typing import Final, TypedDict
 
 from pyvelo.config.bindings.base import (
     Names,
-    ProfileSegmentBinding,
     Read,
+    SegmentBinding,
     Unrepresentable,
 )
 from pyvelo.config.bindings.helpers import (
@@ -144,23 +143,16 @@ def _vpn(
     return _roles_problem(wire, segment, vpn, names) or vpn
 
 
-@dataclass
-class ProfileVpn(ProfileSegmentBinding[Vpn | None]):
-    """Reads the profile's VPN per segment; segments with VPN off are left out."""
+def _vpns(wire: ProfileWire, names: Names) -> Read[dict[str, Read[Vpn | None]]]:
+    """The VPN of each segment that has it on; segments with VPN off are left out."""
 
-    field: str = "vpn"
+    def segment(name: str, entry: dict[str, Json]) -> Read[Vpn | None] | None:
+        block = entry.get("vpn")
+        if not is_dict(block) or block.get("enabled") is not True:
+            return None
+        return _vpn(wire, name, block, names)
 
-    @override
-    def get(self, wire: ProfileWire, names: Names) -> Read[dict[str, Read[Vpn | None]]]:
-        """The VPN of each segment that has it on, or why it cannot be read."""
-
-        def segment(name: str, entry: dict[str, Json]) -> Read[Vpn | None] | None:
-            block = entry.get("vpn")
-            if not is_dict(block) or block.get("enabled") is not True:
-                return None
-            return _vpn(wire, name, block, names)
-
-        return per_segment(wire, "deviceSettings", segment)
+    return per_segment(wire, "deviceSettings", segment)
 
 
-VPN: Final = ProfileVpn()
+VPN: Final = SegmentBinding[ProfileWire, Vpn | None]("vpn", _vpns)

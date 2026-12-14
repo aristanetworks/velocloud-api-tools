@@ -1,12 +1,11 @@
 """Reads of a profile's cloud security service per segment."""
 
-from dataclasses import dataclass
-from typing import Final, override
+from typing import Final
 
 from pyvelo.config.bindings.base import (
     Names,
-    ProfileSegmentBinding,
     Read,
+    SegmentBinding,
     Unrepresentable,
 )
 from pyvelo.config.bindings.helpers import (
@@ -56,27 +55,21 @@ def _cloud_security(
     )
 
 
-@dataclass
-class ProfileCloudSecurity(ProfileSegmentBinding[CloudSecurity | None]):
-    """Reads the profile's cloud security per segment; generated sites are not read."""
+def _cloud_securities(
+    wire: ProfileWire, names: Names
+) -> Read[dict[str, Read[CloudSecurity | None]]]:
+    """The cloud security service of each segment; generated sites are not read."""
+    del names
 
-    field: str = "cloud_security"
+    def segment(name: str, entry: dict[str, Json]) -> Read[CloudSecurity | None] | None:
+        block = entry.get("css")
+        if not is_dict(block) or block.get("enabled") is not True:
+            return None
+        return _cloud_security(wire, name, block)
 
-    @override
-    def get(
-        self, wire: ProfileWire, names: Names
-    ) -> Read[dict[str, Read[CloudSecurity | None]]]:
-        """The service of each segment that has cloud security on, or why not."""
-
-        def segment(
-            name: str, entry: dict[str, Json]
-        ) -> Read[CloudSecurity | None] | None:
-            block = entry.get("css")
-            if not is_dict(block) or block.get("enabled") is not True:
-                return None
-            return _cloud_security(wire, name, block)
-
-        return per_segment(wire, "deviceSettings", segment)
+    return per_segment(wire, "deviceSettings", segment)
 
 
-CLOUD_SECURITY: Final = ProfileCloudSecurity()
+CLOUD_SECURITY: Final = SegmentBinding[ProfileWire, CloudSecurity | None](
+    "cloud_security", _cloud_securities
+)

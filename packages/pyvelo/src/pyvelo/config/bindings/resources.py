@@ -1,10 +1,11 @@
 """Reads of what makes a resource: a profile's name, an edge's identity, a group."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from ipaddress import IPv4Network
-from typing import TypedDict, override
+from typing import Final, TypedDict
 
-from pyvelo.config.bindings.base import EdgeBinding, Names, Read, Unrepresentable
+from pyvelo.config.bindings.base import Binding, Names, Read, Unrepresentable
 from pyvelo.config.bindings.helpers import cidr, expect, typed
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
 from pyvelo.core.json import Json, is_dict, is_list
@@ -33,7 +34,14 @@ def profile_name(wire: ProfileWire) -> str:
     return str(wire.record["name"])
 
 
-def _identity(wire: EdgeWire) -> Read[dict[str, str | None]]:
+@dataclass(frozen=True)
+class _Identity:
+    profile: str
+    model: str
+    licence: str | None
+
+
+def _identity(wire: EdgeWire) -> Read[_Identity]:
     label = f"edge {wire.record.get('name')!r}"
     record = typed(label, wire.record, _EdgeRecord)
     if isinstance(record, Unrepresentable):
@@ -49,26 +57,31 @@ def _identity(wire: EdgeWire) -> Read[dict[str, str | None]]:
         return Unrepresentable(
             f"{label}: licenses {', '.join(map(repr, licences))}; the files state one"
         )
-    return {
-        "profile": profile_name(wire.profile),
-        "model": family,
-        "licence": licences[0] if licences else None,
-    }
+    return _Identity(
+        profile_name(wire.profile), family, licences[0] if licences else None
+    )
 
 
-@dataclass
-class EdgeIdentity(EdgeBinding[str | None]):
-    """Reads one field of an edge's identity; one unreadable field holds all three."""
-
-    field: str
-
-    @override
-    def get(self, wire: EdgeWire, names: Names) -> Read[str | None]:
-        """The field's value, or why the identity cannot be read."""
+def _identity_part(
+    part: Callable[[_Identity], str | None],
+) -> Callable[[EdgeWire, Names], Read[str | None]]:
+    def get(wire: EdgeWire, names: Names) -> Read[str | None]:
+        del names
         identity = _identity(wire)
-        if isinstance(identity, Unrepresentable):
-            return identity
-        return identity[self.field]
+        return identity if isinstance(identity, Unrepresentable) else part(identity)
+
+    return get
+
+
+EDGE_PROFILE: Final = Binding[EdgeWire, str | None](
+    "profile", _identity_part(lambda identity: identity.profile)
+)
+EDGE_MODEL: Final = Binding[EdgeWire, str | None](
+    "model", _identity_part(lambda identity: identity.model)
+)
+EDGE_LICENCE: Final = Binding[EdgeWire, str | None](
+    "licence", _identity_part(lambda identity: identity.licence)
+)
 
 
 def address_group_prefixes(row: dict[str, Json]) -> Read[tuple[IPv4Network, ...]]:
