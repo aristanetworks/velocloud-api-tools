@@ -207,18 +207,33 @@ def test_a_trunk_untagged_on_a_vlan_it_does_not_carry_is_unrepresentable() -> No
     def change(data: Any) -> None:
         row(data["models"]["edge6X0"]["lan"]["interfaces"], "GE2")["vlanIds"] = [10, 20]
 
-    found = INTERFACES.get(*changed("33-trunk-native-vlan", "ut1-spoke", change))
-    assert isinstance(found, Unrepresentable)
-    assert "GE2" in found.reason
+    assert INTERFACES.get(*changed("33-trunk-native-vlan", "ut1-spoke", change)) == (
+        Unrepresentable(
+            "models.edge6X0 port GE2: untaggedVlan 30 is voice,"
+            " not one of the trunk's VLANs"
+        )
+    )
 
 
 def test_a_trunk_untagged_on_an_unknown_vlan_id_is_unrepresentable() -> None:
     def change(data: Any) -> None:
         row(data["models"]["edge6X0"]["lan"]["interfaces"], "GE2")["untaggedVlan"] = 99
 
-    found = INTERFACES.get(*changed("33-trunk-native-vlan", "ut1-spoke", change))
-    assert isinstance(found, Unrepresentable)
-    assert "GE2" in found.reason
+    assert INTERFACES.get(*changed("33-trunk-native-vlan", "ut1-spoke", change)) == (
+        Unrepresentable("models.edge6X0 port GE2: untaggedVlan 99 names no VLAN")
+    )
+
+
+def test_a_trunk_untagged_on_a_vlan_id_two_vlans_carry_is_unrepresentable() -> None:
+    def change(data: Any) -> None:
+        row(data["lan"]["networks"], "guest")["vlanId"] = 30
+        row(data["models"]["edge6X0"]["lan"]["interfaces"], "GE2")["vlanIds"] = [10]
+
+    assert INTERFACES.get(*changed("33-trunk-native-vlan", "ut1-spoke", change)) == (
+        Unrepresentable(
+            "models.edge6X0 port GE2: untaggedVlan 30 is the ID of VLANs guest, voice"
+        )
+    )
 
 
 def test_stage_03_hub_ge4_is_a_routed_lan_port() -> None:

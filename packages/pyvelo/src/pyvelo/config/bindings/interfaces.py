@@ -142,32 +142,48 @@ def _switched(label: str, raw: dict[str, Json], at: _Context) -> Read[Interface]
     vlans = _vlan_list(label, row["vlanIds"], at)
     if isinstance(vlans, Unrepresentable):
         return vlans
-    untagged = _untagged(raw.get("untaggedVlan"), vlans, at)
-    match row["portMode"], vlans, raw.get("untaggedVlan"):
+    untagged = raw.get("untaggedVlan")
+    match row["portMode"], vlans, untagged:
         case "access", (vlan,), None:
             return built(label, lambda: Access(mode="access", vlan=vlan))
-        case "trunk", (_, *_), _ if untagged is not None:
-            return built(
-                label,
-                lambda: Trunk(
-                    mode="trunk", vlans=tuple(sorted(vlans)), untagged=untagged
-                ),
+        case "trunk", (_, *_), _:
+            native = _untagged(label, untagged, vlans, at)
+            return (
+                native
+                if isinstance(native, Unrepresentable)
+                else built(
+                    label,
+                    lambda: Trunk(
+                        mode="trunk", vlans=tuple(sorted(vlans)), untagged=native
+                    ),
+                )
             )
-        case mode, _, raw_untagged:
+        case mode, _, _:
             return Unrepresentable(
                 f"{label}: portMode {mode} with vlanIds {row['vlanIds']} and"
-                f" untaggedVlan {raw_untagged} is no access or trunk port"
-                " the model states"
+                f" untaggedVlan {untagged} is no access or trunk port the model states"
             )
 
 
-def _untagged(value: Json, vlans: tuple[str, ...], at: _Context) -> str | None:
+def _untagged(
+    label: str, value: Json, vlans: tuple[str, ...], at: _Context
+) -> Read[str]:
     if value == "drop":
         return "drop"
-    if (number := whole(value)) is None:
-        return None
-    names = at.vlans.get(number, ())
-    return names[0] if len(names) == 1 and names[0] in vlans else None
+    names = () if (number := whole(value)) is None else at.vlans.get(number, ())
+    match names:
+        case ():
+            return Unrepresentable(f"{label}: untaggedVlan {value} names no VLAN")
+        case (name,) if name in vlans:
+            return name
+        case (name,):
+            return Unrepresentable(
+                f"{label}: untaggedVlan {value} is {name}, not one of the trunk's VLANs"
+            )
+        case _:
+            return Unrepresentable(
+                f"{label}: untaggedVlan {value} is the ID of VLANs {', '.join(names)}"
+            )
 
 
 def _role_and_addressing(
