@@ -290,8 +290,8 @@ class Field:
     server_ops: frozenset[Op] | None = dataclass_field(default=None, kw_only=True)
     """The only operators the VCO filters this field by; others are tested here."""
     vco_only: bool = dataclass_field(default=False, kw_only=True)
-    """Filtered by the VCO alone: pyvelo cannot test it on the items, so a condition
-    the VCO cannot take is refused."""
+    """Filtered and sorted by the VCO alone: pyvelo cannot read it on the items, so a
+    condition or sort key the VCO cannot take is refused."""
 
     def __post_init__(self) -> None:
         """Refuse operators the type does not allow and a bad sort, value or op set."""

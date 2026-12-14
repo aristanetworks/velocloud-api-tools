@@ -172,6 +172,18 @@ def test_other_keys_are_sorted_by_pyvelo(request_type: Request, field: str) -> N
 
 
 @pytest.mark.parametrize("request_type", REQUESTS)
+@pytest.mark.parametrize(
+    "sort",
+    [[S.modified.asc(), S.name.asc()], [S.name.asc(), S.file_name.desc()]],
+)
+def test_a_name_sort_left_to_pyvelo_is_refused(
+    request_type: Request, sort: list[SortKey]
+) -> None:
+    with pytest.raises(FilterError, match="pyvelo cannot read 'name' on the rows"):
+        _ = split(None, request_type.filterable, None, sort=sort)
+
+
+@pytest.mark.parametrize("request_type", REQUESTS)
 def test_no_sort_sends_none(request_type: Request) -> None:
     sent = _sent(request_type, None)
     assert "sortBy" not in sent
