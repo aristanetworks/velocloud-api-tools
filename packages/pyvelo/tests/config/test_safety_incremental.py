@@ -12,7 +12,8 @@ from pyvelo.config.load import Documents, load_documents
 from pyvelo.config.model import ResourceKey, Target
 from pyvelo.config.plan import Plan, plan_offline
 from pyvelo.config.read import Observation, observed_flat
-from pyvelo.config.safety import ScheduleRefused, State, check_steps
+from pyvelo.config.safety import ScheduleRefused, check_steps
+from pyvelo.config.safety_state import State
 from pyvelo.config.schedule import schedule
 from pyvelo.config.steps import Step, steps_for
 from schedule_helpers import HUB_AND_SPOKES, as_documents, between

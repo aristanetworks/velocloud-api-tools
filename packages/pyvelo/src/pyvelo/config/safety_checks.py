@@ -4,7 +4,6 @@ import functools
 import types
 from collections.abc import Collection, Iterable, Iterator, Mapping
 from typing import (
-    Protocol,
     Union,  # pyright: ignore[reportDeprecated]  # get_origin of an aliased union is typing.Union
     cast,
     get_args,
@@ -14,74 +13,27 @@ from typing import (
 from pydantic import BaseModel
 
 from pyvelo.config import operations as ops
-from pyvelo.config.compare import Action, FieldChange, FieldOutcome
+from pyvelo.config.compare import Action, FieldOutcome
 from pyvelo.config.flatten import FieldPath, item_type, marked, render_path, unwrap
 from pyvelo.config.markers import MarkerSite
 from pyvelo.config.model import RESOURCES, ResourceKey
 from pyvelo.config.ownership import KeysOf, Kind, Ref
 from pyvelo.config.plan import Plan, resource_order
+from pyvelo.config.safety_state import State
 from pyvelo.config.steps import Call, binding_field, holding, render_step, source_of
 
 
-class State(Protocol):
-    """What the checks read of the abstract state."""
-
-    @property
-    def exists(self) -> set[ResourceKey]:
-        """The resources that exist."""
-        ...
-
-    @property
-    def held(self) -> Mapping[ResourceKey, tuple[FieldPath, ...]]:
-        """The paths each resource's read held."""
-        ...
-
-    @property
-    def dropped(self) -> Mapping[tuple[ResourceKey, FieldPath], frozenset[str]]:
-        """The `KeysOf` keys a cascade dropped, by resource and binding field."""
-        ...
-
-    @property
-    def written(self) -> Mapping[ResourceKey, list[FieldChange]]:
-        """The changes written so far, by resource."""
-        ...
-
-    def state(self, key: ResourceKey, at: FieldPath) -> str:
-        """The state of binding field *at* of *key*."""
-        ...
-
-    def sites(self, key: ResourceKey, at: FieldPath) -> Iterator[MarkerSite]:
-        """The marker sites of binding field *at* of *key* as the state holds it."""
-        ...
-
-    def binding_fields(self, key: ResourceKey) -> list[FieldPath]:
-        """Every binding field of *key* with a marker site in D or O."""
-        ...
-
-    def map_keys(self, key: ResourceKey, path: FieldPath) -> frozenset[str] | None:
-        """The keys of the map at *path* of *key*; None when held."""
-        ...
-
-    def via(self, key: ResourceKey, marker: KeysOf) -> Iterator[ResourceKey]:
-        """The resources the `Ref` field *marker.via* of *key* names."""
-        ...
-
-    def covered(self, key: ResourceKey, change: FieldChange) -> bool:
-        """Whether a cascade already removed what *change* removes."""
-        ...
-
-
-def dangling(state: State, among: Iterable[ResourceKey] | None = None) -> list[str]:
+def unresolved(
+    state: State, among: Iterable[ResourceKey] | None = None
+) -> tuple[str, ...]:
     """Each unresolved `Ref` and `KeysOf` of the existing resources (those *among*)."""
     keys = state.exists if among is None else state.exists.intersection(among)
     problems: dict[str, None] = {}
     for key in sorted(keys, key=resource_order):
         for at in state.binding_fields(key):
-            if state.state(key, at) == "held":
-                continue
             for site in state.sites(key, at):
                 problems.update(dict.fromkeys(_site_problems(state, key, site)))
-    return list(problems)
+    return tuple(problems)
 
 
 def _site_problems(state: State, key: ResourceKey, site: MarkerSite) -> Iterator[str]:
@@ -192,14 +144,14 @@ def _model_kinds(model: type[BaseModel]) -> frozenset[Kind]:
 
 
 def _held(state: State, key: ResourceKey, at: FieldPath) -> bool:
-    if state.state(key, at) == "held":
+    if state.field_state(key, at) == "held":
         return True
     source = source_of(key.kind, at)
     return holding(key.kind, state.held.get(key, ()), source) is not None
 
 
 def final_problems(
-    state: State, plan: Plan, desired: Collection[ResourceKey], initial: list[str]
+    state: State, plan: Plan, desired: Collection[ResourceKey], known: Collection[str]
 ) -> list[str]:
     """What the final state lacks of the files, and its new dangling references."""
     problems = [
@@ -220,13 +172,13 @@ def final_problems(
                 change.outcome is not FieldOutcome.APPLY
                 or source_of(key.kind, at) is None
                 or _held(state, key, at)
-                or state.state(key, at) == "desired"
+                or state.field_state(key, at) == "desired"
                 or change in written
                 or state.covered(key, change)
             ):
                 continue
-            problem = f"{key.label} {render_path(at)} is not as the files state it"
-            if problem not in problems:
-                problems.append(problem)
-    known = set(initial)
-    return problems + [p for p in dangling(state) if p not in known]
+            problems.append(
+                f"{key.label} {render_path(at)} is not as the files state it"
+            )
+    problems += (p for p in unresolved(state) if p not in known)
+    return list(dict.fromkeys(problems))
