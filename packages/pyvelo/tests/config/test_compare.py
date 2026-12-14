@@ -91,6 +91,7 @@ def test_create() -> None:
             FieldChange(("model",), FieldOutcome.APPLY, ABSENT, "edge610", ABSENT),
             FieldChange(("site", "city"), FieldOutcome.APPLY, ABSENT, "Leeds", ABSENT),
         ),
+        new=True,
     )
 
 
@@ -127,6 +128,7 @@ def test_engine_created_without_state_replaces_observed_content() -> None:
         EDGE,
         Action.UPDATE,
         (FieldChange(("extra",), FieldOutcome.APPLY, 2, ABSENT, 2),),
+        new=True,
     )
 
 
@@ -144,6 +146,7 @@ def test_recreate_what_the_engine_made_but_never_recorded() -> None:
         EDGE,
         Action.CREATE,
         (FieldChange(("a",), FieldOutcome.APPLY, ABSENT, 1, ABSENT),),
+        new=True,
     )
 
 
@@ -266,3 +269,102 @@ def test_unmanaged_resource_is_left_alone() -> None:
     assert compare_resource(
         EDGE, None, None, observed, engine_created=False
     ) == ResourceComparison(EDGE, Action.NONE, ())
+
+
+HELD_DELETE = "holds what the files cannot state; deleting it is refused"
+ABANDONED = "created by an unfinished run and no longer in the files; deleted"
+
+
+def test_a_change_under_a_held_path_is_held() -> None:
+    previous = flat({("a",): 1})
+    desired = flat({("vlans", "x", "vlan_id"): 10, ("a",): 2})
+    result = compare_resource(
+        EDGE, previous, desired, previous, engine_created=True, held={("vlans",): "why"}
+    )
+    assert result.changes == (
+        FieldChange(("a",), FieldOutcome.APPLY, 1, 2, 1),
+        FieldChange(
+            ("vlans", "x", "vlan_id"), FieldOutcome.HELD, ABSENT, 10, ABSENT, "why"
+        ),
+    )
+    assert result.action is Action.UPDATE
+
+
+def test_only_held_changes_is_drift() -> None:
+    previous = flat({("a",): 1})
+    desired = flat({("vlans", "x", "vlan_id"): 10, ("a",): 1})
+    result = compare_resource(
+        EDGE, previous, desired, previous, engine_created=True, held={("vlans",): "why"}
+    )
+    assert result.action is Action.DRIFT
+
+
+def test_whole_resource_held() -> None:
+    previous = flat({("a",): 1})
+    desired = flat({("a",): 2, ("b",): 3})
+    result = compare_resource(
+        EDGE,
+        previous,
+        desired,
+        previous,
+        engine_created=True,
+        held={(): "edge runs its own firewall"},
+    )
+    assert {c.outcome for c in result.changes} == {FieldOutcome.HELD}
+    assert {c.reason for c in result.changes} == {"edge runs its own firewall"}
+
+
+def test_refused_wins_over_held() -> None:
+    previous = flat({("model",): "edge610"}, ("model",))
+    desired = flat({("model",): "edge620"}, ("model",))
+    observed = flat({("model",): "edge610"}, ("model",))
+    result = compare_resource(
+        EDGE, previous, desired, observed, engine_created=True, held={(): "r"}
+    )
+    assert [c.outcome for c in result.changes] == [FieldOutcome.REFUSED]
+
+
+def test_new_marks_creates_and_unrecorded_engine_resources() -> None:
+    desired = flat({("a",): 1})
+    seen = flat({("a",): 2})
+    assert compare_resource(EDGE, None, desired, None, engine_created=False).new
+    assert compare_resource(EDGE, None, desired, seen, engine_created=True).new
+    assert not compare_resource(EDGE, seen, desired, seen, engine_created=True).new
+
+
+def test_removing_a_held_resource_is_refused() -> None:
+    seen = flat({("a",): 1})
+    result = compare_resource(
+        EDGE, seen, None, seen, engine_created=True, held={("a",): "r"}
+    )
+    assert (result.action, result.reason) == (Action.REFUSE, HELD_DELETE)
+
+
+def test_an_abandoned_create_is_removed() -> None:
+    result = compare_resource(EDGE, None, None, flat({("a",): 1}), engine_created=True)
+    assert result == ResourceComparison(
+        EDGE,
+        Action.REMOVE,
+        (FieldChange(("a",), FieldOutcome.APPLY, 1, ABSENT, 1),),
+        ABANDONED,
+        abandoned=True,
+    )
+    assert not result.new
+
+
+def test_an_object_neither_created_nor_stated_is_left_alone() -> None:
+    result = compare_resource(EDGE, None, None, flat({("a",): 1}), engine_created=False)
+    assert result.action is Action.NONE
+
+
+def test_an_abandoned_create_holding_a_path_is_refused() -> None:
+    result = compare_resource(
+        EDGE,
+        None,
+        None,
+        flat({("a",): 1}),
+        engine_created=True,
+        held={(): "r"},
+    )
+    assert (result.action, result.reason) == (Action.REFUSE, HELD_DELETE)
+    assert not result.abandoned

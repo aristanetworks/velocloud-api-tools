@@ -1,3 +1,4 @@
+import dataclasses
 import shutil
 from pathlib import Path
 
@@ -11,11 +12,11 @@ from pyvelo.config.compare import (
     FieldOutcome,
     ResourceComparison,
 )
-from pyvelo.config.flatten import flatten
+from pyvelo.config.flatten import Flat, flatten
 from pyvelo.config.load import load_documents
 from pyvelo.config.model import ResourceKey
-from pyvelo.config.plan import Plan, holds_refusals, plan_offline, render_plan
-from pyvelo.config.read import read_snapshot, render_observations
+from pyvelo.config.plan import Plan, holds_refusals, plan, plan_offline, render_plan
+from pyvelo.config.read import observed_flat, read_snapshot, render_observations
 from pyvelo.config.validate import check
 from pyvelo.core.json import ABSENT, Value
 
@@ -79,6 +80,7 @@ def test_render_plan_symbols() -> None:
         change(FieldOutcome.CONVERGED, "d", 1, 2, 2),
         change(FieldOutcome.CONFLICT, "e", 1, 2, 3),
         change(FieldOutcome.REFUSED, "f", 1, 2, 1),
+        change(FieldOutcome.HELD, "g", 1, 2, ABSENT),
     )
     result = Plan((ResourceComparison(key, Action.UPDATE, changes, "because"),))
     assert render_plan(result) == (
@@ -89,6 +91,7 @@ def test_render_plan_symbols() -> None:
         "  = d = 2\n"
         "  ! e: last applied 1, files 2, VCO 3 (held)\n"
         "  x f: why\n"
+        "  ? g: why (held)\n"
     )
 
 
@@ -222,3 +225,39 @@ def test_observe_command_needs_credentials(
     monkeypatch.delenv("VCO_TOKEN", raising=False)
     assert main(["observe", str(DATA)]) == 1
     assert "VCO_HOST and VCO_TOKEN" in capsys.readouterr().err
+
+
+def test_plan_passes_held_paths_per_resource() -> None:
+    documents = check(load_documents(DATA))
+    edge = ResourceKey("Edge", "ut1-spoke-1")
+    now = {key: flatten(r) for key, r in documents.resources()}
+    path = next(p for p in now[edge].leaves if p[0] == "vlans")
+    old = Flat({**now[edge].leaves, path: "old"}, now[edge].fixed)
+    before = {**now, edge: old}
+    free = plan(documents, before, before, before)
+    held = plan(documents, before, before, before, held={edge: {("vlans",): "r"}})
+    [free_edge] = [c for c in free.resources if c.key == edge]
+    [held_edge] = [c for c in held.resources if c.key == edge]
+    assert (free_edge.action, held_edge.action) == (Action.UPDATE, Action.DRIFT)
+    assert [(c.path, c.outcome, c.reason) for c in held_edge.changes] == [
+        (path, FieldOutcome.HELD, "r")
+    ]
+
+
+def test_plan_removes_an_abandoned_create() -> None:
+    documents = check(load_documents(DATA))
+    spoke = ResourceKey("Profile", "ut1-spoke")
+    names = {"ut1-spoke-1", "ut1-spoke-2"}
+    kept = dataclasses.replace(
+        documents,
+        profiles={n: p for n, p in documents.profiles.items() if n != "ut1-spoke"},
+        edges={n: e for n, e in documents.edges.items() if n not in names},
+    )
+    flats = {key: flatten(r) for key, r in kept.resources()}
+    created = observed_flat(read_snapshot(snapshot("07-spoke-profile-created"))[spoke])
+    result = plan(kept, flats, {**flats, spoke: created}, {*flats, spoke})
+    assert render_plan(result).splitlines()[0] == (
+        "remove Profile ut1-spoke:"
+        " created by an unfinished run and no longer in the files; deleted"
+    )
+    assert [c.key for c in result.resources] == [spoke]
