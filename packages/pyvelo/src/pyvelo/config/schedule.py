@@ -9,38 +9,38 @@ Cascade: a write that removes `KeysOf` keys covers the referrers' removals of th
 
 import heapq
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 from pyvelo.config import supported
-from pyvelo.config.bindings.base import Source
 from pyvelo.config.bindings.resources_ops import CREATION_CALLS
 from pyvelo.config.compare import Action, FieldChange, FieldOutcome, ResourceComparison
 from pyvelo.config.defaults import with_defaults
 from pyvelo.config.flatten import FieldPath, render_path
 from pyvelo.config.load import Documents
-from pyvelo.config.markers import keys_of_sites, marker_sites
+from pyvelo.config.markers import marker_sites
 from pyvelo.config.model import Resource, ResourceKey
 from pyvelo.config.operations import needs
-from pyvelo.config.ownership import KeysOf, Ref
+from pyvelo.config.ownership import Ref
 from pyvelo.config.plan import Plan, holds_refusals, resource_order
-from pyvelo.config.read import Observation, observed_flat
-from pyvelo.config.safety import ScheduleRefused, check_steps, removed_keys
+from pyvelo.config.read import observed_flat
+from pyvelo.config.safety import ScheduleRefused, check_steps
+from pyvelo.config.schedule_cascade import (
+    Found,
+    Seen,
+    covered,
+    named,
+    rerender,
+    seen_value,
+)
 from pyvelo.config.steps import (
-    SOURCE_ORDER,
     Call,
     ResourceSteps,
     Step,
     Write,
-    binding_field,
-    source_of,
     steps_for,
 )
-from pyvelo.core.json import ABSENT
 
-type _Found = dict[ResourceKey, ResourceSteps]
 type _Graph = Mapping[ResourceKey, set[ResourceKey]]
-type _Seen = Mapping[ResourceKey, Observation]
-type _Compared = Mapping[ResourceKey, ResourceComparison]
 type _Wanted = Mapping[ResourceKey, Resource]
 
 
@@ -53,133 +53,9 @@ class Schedule:
     reported: tuple[str, ...]
 
 
-def _seen(observed: _Seen, key: ResourceKey) -> Resource | None:
-    seen = observed.get(key)
-    return seen.value if seen is not None else None
-
-
-def _named(key: ResourceKey) -> str:
-    return f"{key.kind} {key.name}"
-
-
 def _refuse(problems: Iterable[str]) -> None:
     if found := tuple(problems):
         raise ScheduleRefused("refused", found)
-
-
-def _via(resource: Resource | None, site: FieldPath, marker: KeysOf) -> str | None:
-    holder: object = resource
-    for name in (*site[:-1], marker.via):
-        holder = getattr(holder, name, None)
-    return holder if isinstance(holder, str) else None
-
-
-def _applied(comparison: ResourceComparison | None) -> set[FieldPath]:
-    changes = comparison.changes if comparison else ()
-    return {c.path for c in changes if c.outcome is FieldOutcome.APPLY}
-
-
-def _writes(steps: ResourceSteps, *, build_only: bool = False) -> list[Write]:
-    found = steps.build if build_only else (*steps.build, *steps.remove)
-    return [s for s in found if isinstance(s, Write)]
-
-
-def _covered(
-    found: _Found, comparisons: _Compared, wanted: _Wanted, observed: _Seen
-) -> dict[ResourceKey, set[FieldPath]]:
-    covered: dict[ResourceKey, set[FieldPath]] = {}
-    for kind, site, marker, target in keys_of_sites():
-        gone = {
-            key.name: {
-                (*site, e) for w in _writes(s) for e in removed_keys(w, marker.path)
-            }
-            for key, s in found.items()
-            if marker.cascade and key.kind == target
-        }
-        for referrer, comparison in comparisons.items():
-            name = _via(wanted.get(referrer), site, marker)
-            seen = _via(_seen(observed, referrer), site, marker)
-            if referrer.kind != kind or name is None or name != seen:
-                continue
-            entries = gone.get(name, set())
-            if paths := {
-                p for p in _applied(comparison) if p[: len(site) + 1] in entries
-            }:
-                covered[referrer] = covered.get(referrer, set()) | paths
-    return covered
-
-
-def _reshapes(steps: ResourceSteps, path: FieldPath) -> bool:
-    return any(
-        {c.path[len(path) :][:1] for c in w.changes if c.path[: len(path)] == path}
-        - {(entry,) for entry in removed_keys(w, path)}
-        for w in _writes(steps, build_only=True)
-    )
-
-
-def _with_write(
-    steps: ResourceSteps, key: ResourceKey, source: Source
-) -> ResourceSteps:
-    if any(w.source == source for w in _writes(steps, build_only=True)):
-        return steps
-    merged = next((s for s in _writes(steps) if s.source == source), None)
-    write = replace(merged or Write(key, source, (), "build"), phase="build")
-    build = sorted(
-        (*steps.build, write),
-        key=lambda s: (
-            SOURCE_ORDER.index(s.source) + 1
-            if isinstance(s, Write) and not s.creation
-            else 0
-        ),
-    )
-    remove = tuple(s for s in steps.remove if s is not merged)
-    return replace(steps, build=tuple(build), remove=remove)
-
-
-def _hold(
-    key: ResourceKey, observed: _Seen, source: Source
-) -> tuple[FieldPath, str] | None:
-    seen = observed.get(key)
-    for path, reason in (seen.held if seen else {}).items():
-        if source_of(key.kind, binding_field(path)) in {None, source}:
-            return path, reason
-    return None
-
-
-def _rerender(
-    found: _Found, comparisons: _Compared, wanted: _Wanted, observed: _Seen
-) -> list[tuple[ResourceKey, FieldChange]]:
-    held: list[tuple[ResourceKey, FieldChange]] = []
-    for kind, site, marker, target in keys_of_sites():
-        source = source_of(kind, binding_field(site))
-        changed = {
-            key.name
-            for key, steps in found.items()
-            if key.kind == target and _reshapes(steps, marker.path)
-        }
-        for referrer, value in wanted.items():
-            name = _via(value, site, marker)
-            if source is None or referrer.kind != kind or name is None:
-                continue
-            via = (*site[:-1], marker.via)
-            moved = comparisons.get(referrer)
-            if name not in changed and via not in _applied(moved):
-                continue
-            steps = found.get(referrer, ResourceSteps((), (), (), ()))
-            if (hold := _hold(referrer, observed, source)) is None:
-                found[referrer] = _with_write(steps, referrer, source)
-            elif all(
-                source_of(kind, binding_field(c.path)) != source for c in steps.held
-            ):
-                why = (
-                    f"not rewritten after {_named(ResourceKey(target, name))} changed:"
-                    f" {render_path(hold[0])} is held: {hold[1]}"
-                )
-                change = FieldChange(
-                    site, FieldOutcome.HELD, ABSENT, ABSENT, ABSENT, why
-                )
-                held.append((referrer, change))
-    return held
 
 
 def _components(
@@ -261,7 +137,7 @@ def _needs(step: Step) -> frozenset[ResourceKey]:
     return needs(step.operation) if isinstance(step, Call) else frozenset()
 
 
-def _build(found: _Found, created: set[ResourceKey], wanted: _Wanted) -> list[Step]:
+def _build(found: Found, created: set[ResourceKey], wanted: _Wanted) -> list[Step]:
     nodes = {key for key, steps in found.items() if steps.build}
     refs = {key: _refs(wanted.get(key), nodes) for key in nodes}
     steps: list[Step] = []
@@ -280,11 +156,11 @@ def _build(found: _Found, created: set[ResourceKey], wanted: _Wanted) -> list[St
     return steps
 
 
-def _remove(found: _Found, observed: _Seen) -> list[Step]:
+def _remove(found: Found, observed: Seen) -> list[Step]:
     nodes = {key for key, steps in found.items() if steps.remove}
     referrers: dict[ResourceKey, set[ResourceKey]] = {key: set() for key in nodes}
     for key in nodes:
-        for target in _refs(_seen(observed, key), nodes):
+        for target in _refs(seen_value(observed, key), nodes):
             referrers[target].add(key)
     ordered = _ordered(nodes, referrers)
     return [s for members in ordered for m in members for s in found[m].remove]
@@ -293,18 +169,18 @@ def _remove(found: _Found, observed: _Seen) -> list[Step]:
 def _plan_problems(plan: Plan) -> Iterable[str]:
     for c in plan.resources:
         if c.action is Action.REFUSE:
-            yield f"{_named(c.key)}: {c.reason}"
+            yield f"{named(c.key)}: {c.reason}"
     for c in plan.resources:
         for f in c.changes:
             if f.outcome is FieldOutcome.CONFLICT:
-                where = f"{_named(c.key)} {render_path(f.path)}"
+                where = f"{named(c.key)} {render_path(f.path)}"
                 yield f"{where}: last applied, files and VCO all differ"
 
 
 def schedule(
     plan: Plan,
     desired: Documents,
-    observed: _Seen,
+    observed: Seen,
     foreign: Mapping[ResourceKey, frozenset[ResourceKey]] | None = None,
 ) -> Schedule:
     """*plan* as ordered steps, checked offline; raises ScheduleRefused."""
@@ -316,24 +192,22 @@ def schedule(
     wanted = dict(defaulted.resources())
     comparisons = {c.key: c for c in plan.resources}
 
-    def steps(
-        c: ResourceComparison, covered: Iterable[FieldPath] = ()
-    ) -> ResourceSteps:
-        return steps_for(c, wanted.get(c.key), observed.get(c.key), set(covered))
+    def steps(c: ResourceComparison, paths: Iterable[FieldPath] = ()) -> ResourceSteps:
+        return steps_for(c, wanted.get(c.key), observed.get(c.key), set(paths))
 
-    found: _Found = {key: steps(c) for key, c in comparisons.items()}
+    found: Found = {key: steps(c) for key, c in comparisons.items()}
     _refuse(
-        f"{_named(r.resource)}: {r.reason}" for s in found.values() for r in s.refused
+        f"{named(r.resource)}: {r.reason}" for s in found.values() for r in s.refused
     )
     _refuse(
-        f"{_named(key)}: {problem.message}"
+        f"{named(key)}: {problem.message}"
         for key, c in comparisons.items()
         if c.changes and (value := wanted.get(key)) is not None
-        for problem in supported.unsupported_changes(value, _seen(observed, key))
+        for problem in supported.unsupported_changes(value, seen_value(observed, key))
     )
-    for key, paths in _covered(found, comparisons, wanted, observed).items():
+    for key, paths in covered(found, comparisons, wanted, observed).items():
         found[key] = steps(comparisons[key], paths)
-    rewritten = _rerender(found, comparisons, wanted, observed)
+    rewritten = rerender(found, comparisons, wanted, observed)
     created = {k for k, c in comparisons.items() if c.action is Action.CREATE}
     ordered = (*_build(found, created, wanted), *_remove(found, observed))
     reported = check_steps(ordered, plan, defaulted, observed, foreign or {})
