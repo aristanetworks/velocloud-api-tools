@@ -59,7 +59,9 @@ def _event_spec(
     )
 
 
-def _lenient_enum(enum_cls: type) -> Any:
+def lenient_enum(enum_cls: type) -> Any:
+    """A validator reading a value as a member of *enum_cls*, else as given."""
+
     def _validate(v: Any) -> Any:
         if isinstance(v, enum_cls):
             return v
@@ -103,14 +105,14 @@ class GetEnterpriseEventsItem(VcoModel):
     segment_name: Annotated[str | MISSING, AfterValidator(check_string_empty)] = MISSING
     created: VcoTimestamp
     event_time: VcoTimestamp = Field(description="When the event occurred on the Edge")
-    event: Annotated[EventType | str, PlainValidator(_lenient_enum(EventType))] = Field(
+    event: Annotated[EventType | str, PlainValidator(lenient_enum(EventType))] = Field(
         description="Event type identifier (e.g. LINK_ALIVE, EDGE_DOWN)"
     )
     category: Annotated[
-        EventCategory | str, PlainValidator(_lenient_enum(EventCategory))
+        EventCategory | str, PlainValidator(lenient_enum(EventCategory))
     ] = Field(description="Event category (SYSTEM, NETWORK, SECURITY, etc.)")
     severity: Annotated[
-        EventSeverity | str, PlainValidator(_lenient_enum(EventSeverity))
+        EventSeverity | str, PlainValidator(lenient_enum(EventSeverity))
     ] = Field(
         description="Severity level (EMERGENCY, ALERT, CRITICAL, WARNING, NOTICE, INFO)"
     )

@@ -143,6 +143,7 @@ from .network import (
     GetNetworkGatewaysWith,
 )
 from .profiles import GetConfigurationWith, GetEnterpriseConfigurationsWith
+from .software_update import SoftwareUpdateType
 from .user import UserType
 
 __all__ = [
@@ -269,6 +270,7 @@ __all__ = [
     "SdwanPeerType",
     "SecurityObjectType",
     "SegmentMetric",
+    "SoftwareUpdateType",
     "SortDirection",
     "StatusMetric",
     "TrafficType",
