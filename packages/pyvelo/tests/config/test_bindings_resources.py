@@ -177,9 +177,8 @@ def test_names_of_a_snapshot() -> None:
     )
 
 
-def test_module_data_of_a_missing_module_is_empty() -> None:
+def test_module_data_is_the_module_data() -> None:
     hub = snapshot("04-hub-edge-provisioned").profiles["ut1-hub"]
-    assert module_data(hub, "missing") == {}
     assert module_data(hub, "deviceSettings") is hub.modules["deviceSettings"]["data"]
 
 

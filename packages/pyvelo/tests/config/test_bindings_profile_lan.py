@@ -284,3 +284,21 @@ def test_routed_tables_are_the_stage_03_rows() -> None:
     )
     assert_tables_from(wan, interfaces.TYPICAL_WAN, interfaces.IF_PRESENT_WAN)
     assert_tables_from(lan, interfaces.TYPICAL_LAN, interfaces.IF_PRESENT_LAN)
+
+
+def test_two_vlans_with_one_vlan_id_are_unrepresentable() -> None:
+    def guest_on_10(data: Any) -> None:
+        row(data["lan"]["networks"], "guest")["vlanId"] = 10
+
+    assert VLANS.get(*changed("10-vlans", "ut1-spoke", guest_on_10)) == (
+        Unrepresentable("vlan 'guest': VLAN ID 10 is also VLAN 'corp'")
+    )
+
+
+def test_a_port_on_a_vlan_id_two_vlans_carry_is_unrepresentable() -> None:
+    def corp_on_1(data: Any) -> None:
+        row(data["lan"]["networks"], "corp")["vlanId"] = 1
+
+    assert INTERFACES.get(*changed("10-vlans", "ut1-spoke", corp_on_1)) == (
+        Unrepresentable("models.edge1000 port GE1: vlanIds 1 name no VLAN")
+    )

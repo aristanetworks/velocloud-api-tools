@@ -10,21 +10,23 @@ from pyvelo.config.bindings.base import (
     Unrepresentable,
 )
 from pyvelo.config.bindings.helpers import (
+    as_object,
+    built,
+    expect,
+    per_segment,
+    unknown_key,
+)
+from pyvelo.config.bindings.rules import (
     DESTINATION_KEYS,
     RULE_KEYS,
     TYPICAL_MATCH,
     TYPICAL_MATCH_IF_PRESENT,
-    as_object,
-    expect,
-    module_data,
-    read_each,
+    read_rules,
     rule_destination,
-    segment_name,
-    unknown_key,
 )
 from pyvelo.config.model.profile import FirewallMatch, FirewallRule
 from pyvelo.config.snapshot import ProfileWire
-from pyvelo.core.json import Json, is_dict, is_list
+from pyvelo.core.json import Json, is_list
 
 TYPICAL_RULE: Final[dict[str, Json]] = {
     "hostedLoggingEnabled": False,
@@ -77,10 +79,13 @@ def _rule(row: Json, names: Names) -> Read[FirewallRule]:
     destination = rule_destination(label, match, names)
     if isinstance(destination, Unrepresentable):
         return destination
-    return FirewallRule(
-        name=name,
-        match=FirewallMatch(destination=destination),
-        action="allow" if action == "allow" else "deny",
+    return built(
+        label,
+        lambda: FirewallRule(
+            name=name,
+            match=FirewallMatch(destination=destination),
+            action="allow" if action == "allow" else "deny",
+        ),
     )
 
 
@@ -93,17 +98,18 @@ class ProfileFirewall(ProfileSegmentBinding[tuple[FirewallRule, ...]]):
     @override
     def get(
         self, wire: ProfileWire, names: Names
-    ) -> dict[str, Read[tuple[FirewallRule, ...]]]:
+    ) -> Read[dict[str, Read[tuple[FirewallRule, ...]]]]:
         """The outbound rules of each segment that has some, or why not."""
-        entries = module_data(wire, "firewall").get("segments")
-        found: dict[str, Read[tuple[FirewallRule, ...]]] = {}
-        for entry in entries if is_list(entries) else []:
-            rows = entry.get("outbound") if is_dict(entry) else None
-            if is_dict(entry) and is_list(rows) and rows:
-                found[segment_name(entry)] = read_each(
-                    rows, lambda row: _rule(row, names)
-                )
-        return found
+
+        def segment(
+            _: str, entry: dict[str, Json]
+        ) -> Read[tuple[FirewallRule, ...]] | None:
+            rows = entry.get("outbound")
+            if not is_list(rows) or not rows:
+                return None
+            return read_rules("firewall", rows, lambda row: _rule(row, names))
+
+        return per_segment(wire, "firewall", segment)
 
 
 FIREWALL: Final = ProfileFirewall()

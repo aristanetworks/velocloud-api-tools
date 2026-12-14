@@ -2,40 +2,15 @@
 
 import json
 from collections.abc import Callable, Iterable, Mapping
-from ipaddress import IPv4Interface, IPv4Network
-from typing import Final, cast
+from ipaddress import IPv4Interface
+from typing import cast
 
-from pyvelo.config.bindings.base import Names, Read, Unrepresentable
-from pyvelo.config.model.profile import Destination, GroupRef
+from pydantic import ValidationError
+
+from pyvelo.config.bindings.base import Read, Unrepresentable
+from pyvelo.config.load import validation_problems
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
 from pyvelo.core.json import ABSENT, Json, is_dict, is_list, same_json
-
-ANY_MASKS: Final = ("any", "255.255.255.255")
-TYPICAL_MATCH: Final[dict[str, Json]] = {
-    "classid": -1,
-    "dipV6": "any",
-    "dport_high": -1,
-    "dport_low": -1,
-    "dscp": -1,
-    "dvlan": -1,
-    "hostname": "",
-    "ipVersion": "IPv4v6",
-    "os_version": -1,
-    "proto": -1,
-    "sip": "any",
-    "sipV6": "any",
-    "sport_high": -1,
-    "sport_low": -1,
-    "svlan": -1,
-}
-TYPICAL_MATCH_IF_PRESENT: Final[dict[str, Json]] = {
-    "dInterface": "",
-    "d_rule_type": "prefix",
-    "sInterface": "",
-    "s_rule_type": "prefix",
-}
-DESTINATION_KEYS: Final = frozenset({"dip", "dsm", "ssm", "dAddressGroup"})
-RULE_KEYS: Final = frozenset({"name", "match", "action", "ruleLogicalId"})
 
 
 def as_object(value: Json) -> dict[str, Json]:
@@ -44,10 +19,11 @@ def as_object(value: Json) -> dict[str, Json]:
 
 
 def module_data(wire: ProfileWire | EdgeWire, name: str) -> dict[str, Json]:
-    """The data of module *name*; empty when the module is missing."""
-    module = wire.modules.get(name)
-    data = module.get("data") if module is not None else None
-    return data if is_dict(data) else {}
+    """The data of module *name*, which the snapshot keeps only as an object."""
+    data = wire.modules[name].get("data")
+    if not is_dict(data):
+        raise TypeError(f"module {name} holds no data object")
+    return data
 
 
 def refs(wire: ProfileWire | EdgeWire, module: str, ref: str) -> list[dict[str, Json]]:
@@ -58,13 +34,56 @@ def refs(wire: ProfileWire | EdgeWire, module: str, ref: str) -> list[dict[str, 
     return [row for row in rows if is_dict(row)]
 
 
-def segment_name(segment: dict[str, Json]) -> str:
-    """The name of the segment a module's segment entry embeds."""
+def _embedded_name(segment: dict[str, Json]) -> str | None:
     embedded = segment.get("segment")
     name = embedded.get("name") if is_dict(embedded) else None
-    if not isinstance(name, str):
+    return name if isinstance(name, str) else None
+
+
+def segment_name(segment: dict[str, Json]) -> str:
+    """The name of the segment a module's segment entry embeds."""
+    name = _embedded_name(segment)
+    if name is None:
         raise TypeError(f"a segment entry without a segment name: {segment!r}")
     return name
+
+
+def per_segment[T](
+    wire: ProfileWire | EdgeWire,
+    module: str,
+    read: Callable[[str, dict[str, Json]], Read[T] | None],
+) -> Read[dict[str, Read[T]]]:
+    """*read* of each segment of *module* by name; None leaves out, a repeat holds."""
+    entries = module_data(wire, module).get("segments")
+    seen: set[str] = set()
+    found: dict[str, Read[T]] = {}
+    for entry in entries if is_list(entries) else []:
+        if not is_dict(entry):
+            continue
+        name = _embedded_name(entry)
+        if name is None:
+            return Unrepresentable(f"{module}: a segment entry has no segment name")
+        if name in seen:
+            found[name] = Unrepresentable(f"segment {name!r}: listed twice in {module}")
+            continue
+        seen.add(name)
+        if (result := read(name, entry)) is not None:
+            found[name] = result
+    return found
+
+
+def segments_where(
+    wire: ProfileWire | EdgeWire, module: str, test: Callable[[dict[str, Json]], bool]
+) -> Read[frozenset[str]]:
+    """The segments of *module* whose entry passes *test*, or why one cannot be read."""
+    found = per_segment(wire, module, lambda _, entry: test(entry))
+    if isinstance(found, Unrepresentable):
+        return found
+    if problem := next(
+        (v for v in found.values() if isinstance(v, Unrepresentable)), None
+    ):
+        return problem
+    return frozenset(name for name, passes in found.items() if passes is True)
 
 
 def segment_refs(
@@ -100,7 +119,8 @@ def typed[T](row: Mapping[str, Json], _: type[T]) -> T:
     return cast("T", row)
 
 
-def _shown(value: object) -> str:
+def shown(value: object) -> str:
+    """*value* as JSON, or absent."""
     return "absent" if value is ABSENT else json.dumps(value, sort_keys=True)
 
 
@@ -121,7 +141,7 @@ def expect(
             continue
         if not same_json(value, made):
             return Unrepresentable(
-                f"{item_label}: {key} is {_shown(value)}, not {_shown(made)}"
+                f"{item_label}: {key} is {shown(value)}, not {shown(made)}"
             )
     return None
 
@@ -143,37 +163,45 @@ def cidr(ip: str, prefix: int | str) -> IPv4Interface:
     return IPv4Interface(f"{ip}/{prefix}")
 
 
-def _any_mask(
-    label: str, match: Mapping[str, Json], key: str
-) -> Unrepresentable | None:
-    mask = match.get(key)
-    if mask in ANY_MASKS:
-        return None
-    return Unrepresentable(f'{label} match: {key} is {_shown(mask)}, not "any"')
-
-
-def rule_destination(
-    label: str, match: Mapping[str, Json], names: Names
-) -> Read[Destination | None]:
-    """A rule's destination: an address group, a prefix or None; its source is any."""
-    if problem := _any_mask(label, match, "ssm"):
-        return problem
-    ip, mask, group = match.get("dip"), match.get("dsm"), match.get("dAddressGroup")
-    if group is not None:
-        name = names.address_groups.get(str(group))
-        if name is None:
-            return Unrepresentable(f"{label}: no address group has logicalId {group!r}")
-        return (
-            expect(f"{label} match", match, {"dip": "any"})
-            or _any_mask(label, match, "dsm")
-            or GroupRef(address_group=name)
-        )
-    if ip == "any":
-        return _any_mask(label, match, "dsm")
+def ipv4_interface(
+    label: str, ip: str | None, prefix: int | None
+) -> Read[IPv4Interface]:
+    """*ip* with *prefix*, or why the pair is no IPv4 address."""
     try:
-        return IPv4Network(f"{ip}/{mask}")
+        return cidr(str(ip), str(prefix))
     except ValueError:
-        return Unrepresentable(f"{label}: destination {ip}/{mask} is no prefix")
+        return Unrepresentable(f"{label}: {ip}/{prefix} is not an IPv4 address")
+
+
+def overrides(label: str, value: Json) -> Unrepresentable | None:
+    """Why an edge row is not the profile's: its override is not false."""
+    if value is False:
+        return None
+    return Unrepresentable(
+        f"{label}: override is {json.dumps(value)}; the edge overrides the profile"
+    )
+
+
+def refusal(error: ValidationError) -> str:
+    """The user model's reasons for refusing values, one per problem."""
+    return "; ".join(str(problem) for problem in validation_problems(error, None))
+
+
+def built[M](label: str, make: Callable[[], M]) -> Read[M]:
+    """What *make* builds, or why the user model refuses the values *label* names."""
+    try:
+        return make()
+    except ValidationError as error:
+        return Unrepresentable(f"{label}: {refusal(error)}")
+
+
+def listed(label: str, key: str, value: Json) -> Read[list[Json]]:
+    """*value* as a list, null as an empty one, or why it is neither."""
+    if value is None:
+        return []
+    if is_list(value):
+        return value
+    return Unrepresentable(f"{label}: {key} is {shown(value)}, not a list")
 
 
 def read_each[T](

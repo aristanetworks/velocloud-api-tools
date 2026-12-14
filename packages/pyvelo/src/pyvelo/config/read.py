@@ -10,9 +10,9 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from pyvelo.config import bindings
 from pyvelo.config.bindings.base import Names, Read, Unrepresentable
+from pyvelo.config.bindings.helpers import refusal
 from pyvelo.config.bindings.resources import address_group_prefixes, profile_name
 from pyvelo.config.flatten import FieldPath, Flat, flatten, render_path
-from pyvelo.config.load import validation_problems
 from pyvelo.config.model import AddressGroup, Edge, Profile, Resource, ResourceKey
 from pyvelo.config.model.edge import EdgeSegment
 from pyvelo.config.model.profile import Segment
@@ -37,10 +37,6 @@ def _adapter(kind: type[BaseModel], field: str) -> TypeAdapter[object]:
     return TypeAdapter[object](kind.model_fields[field].rebuild_annotation())
 
 
-def _problems(error: ValidationError) -> str:
-    return "; ".join(str(problem) for problem in validation_problems(error, None))
-
-
 def _parts(
     kind: type[BaseModel],
     results: Mapping[str, Read[object]],
@@ -55,7 +51,7 @@ def _parts(
         try:
             parts[field] = _adapter(kind, field).validate_python(result)
         except ValidationError as error:
-            held[(*at, field)] = _problems(error)
+            held[(*at, field)] = refusal(error)
     return parts
 
 
@@ -64,9 +60,12 @@ def _assemble[M: BaseModel](
     segment_kind: type[BaseModel] | None,
     fixed: Mapping[str, Json],
     fields: Mapping[str, Read[object]],
-    segments: Mapping[str, Mapping[str, Read[object]]],
+    by_segment: tuple[
+        Mapping[str, Mapping[str, Read[object]]], Mapping[FieldPath, str]
+    ],
 ) -> tuple[M, dict[FieldPath, str]]:
-    held: dict[FieldPath, str] = {}
+    segments, segment_held = by_segment
+    held: dict[FieldPath, str] = dict(segment_held)
     parts = {**fixed, **_parts(kind, fields, (), held)}
     segment_parts = {
         name: _parts(segment_kind, results, ("segments", name), held)
@@ -81,7 +80,7 @@ def _assemble[M: BaseModel](
             whole = {**parts, "segments": segment_parts} if segment_parts else parts
             return kind.model_validate(whole), held
         except ValidationError as error:
-            held[()] = _problems(error)
+            held[()] = refusal(error)
     if segment_kind is not None and segment_parts:
         parts["segments"] = {
             name: segment_kind.model_construct(None, **own)
@@ -95,7 +94,7 @@ class _Bound(Protocol):
 
 
 class _SegmentBinding[W](_Bound, Protocol):
-    def get(self, wire: W, names: Names) -> Mapping[str, Read[object]]: ...
+    def get(self, wire: W, names: Names) -> Read[Mapping[str, Read[object]]]: ...
 
 
 def _checked[B: _Bound](
@@ -113,12 +112,17 @@ def _checked[B: _Bound](
 
 def _by_segment[W](
     registry: Sequence[_SegmentBinding[W]], wire: W, names: Names
-) -> dict[str, dict[str, Read[object]]]:
+) -> tuple[dict[str, dict[str, Read[object]]], dict[FieldPath, str]]:
     found: dict[str, dict[str, Read[object]]] = {}
+    held: dict[FieldPath, str] = {}
     for binding in registry:
-        for segment, result in binding.get(wire, names).items():
+        results = binding.get(wire, names)
+        if isinstance(results, Unrepresentable):
+            _ = held.setdefault(("segments",), results.reason)
+            continue
+        for segment, result in results.items():
             found.setdefault(segment, {})[binding.field] = result
-    return found
+    return found, held
 
 
 def read_profile(wire: ProfileWire, names: Names) -> Observation:
@@ -145,6 +149,9 @@ def read_edge(name: str, wire: EdgeWire, names: Names) -> Observation:
         {b.field: b.get(wire, names) for b in _checked(bindings.EDGE, Edge, _FIXED)},
         _by_segment(_checked(bindings.EDGE_SEGMENT, EdgeSegment), wire, names),
     )
+    for guard in bindings.EDGE_GUARDS:
+        if problem := guard(wire):
+            return Observation(value, {(): problem.reason})
     return Observation(value, held)
 
 
@@ -155,7 +162,7 @@ def read_address_group(name: str, row: dict[str, Json]) -> Observation:
         None,
         {"kind": "AddressGroup", "name": name},
         {"prefixes": address_group_prefixes(row)},
-        {},
+        ({}, {}),
     )
     return Observation(value, held)
 

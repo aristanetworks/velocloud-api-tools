@@ -1,15 +1,22 @@
 """Bindings: reads from VCO JSON into user-model fields.
 
 Binding: reads one slice of a profile's or edge's wire JSON into one user-model field.
-Segment binding: as a binding, with one result per segment, by segment name.
+Segment binding: as a binding, with one result per segment, by segment name, or one
+    Unrepresentable that holds every segment.
 Unrepresentable: wire data in a binding's slice that the user model cannot state;
     the read holds the binding's whole slice and names the item and value.
 Read: a binding's result, a user-model value or Unrepresentable.
+Built: bindings build user-model values only through helpers.built, so a value the
+    model refuses holds the item instead of raising.
+Edge guard: a check that holds a whole edge, for what the edge runs that no field of
+    the user model can state.
+Key sets: items rebuilt whole on write (rules, filter rules, hub entries) have closed
+    key sets, so an unknown key is unrepresentable; rows patched in place, open ones.
 Names: the names of the edges, address groups and applications that wire data refers
     to by logical ID or ID, and the roles of each hub service by its logical ID.
 """
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Protocol, Self
 
@@ -53,6 +60,9 @@ class Names:
         )
 
 
+type EdgeGuard = Callable[[EdgeWire], Unrepresentable | None]
+
+
 class ProfileBinding[T](Protocol):
     """Reads one Profile field."""
 
@@ -68,7 +78,7 @@ class ProfileSegmentBinding[T](Protocol):
 
     field: str
 
-    def get(self, wire: ProfileWire, names: Names) -> Mapping[str, Read[T]]:
+    def get(self, wire: ProfileWire, names: Names) -> Read[Mapping[str, Read[T]]]:
         """The field's value per segment name, or why it cannot be read."""
         ...
 
@@ -88,6 +98,6 @@ class EdgeSegmentBinding[T](Protocol):
 
     field: str
 
-    def get(self, wire: EdgeWire, names: Names) -> Mapping[str, Read[T]]:
+    def get(self, wire: EdgeWire, names: Names) -> Read[Mapping[str, Read[T]]]:
         """The field's value per segment name, or why it cannot be read."""
         ...

@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any, Final
 
 import pytest
-from lab_stages import STAGES, snapshot
+from lab_stages import STAGES, readable, snapshot
 from pyvelo.config.bindings.base import Names, Read, Unrepresentable
 from pyvelo.config.bindings.bgp import BGP
 from pyvelo.config.load import load_documents
@@ -29,7 +29,7 @@ def changed(change: Callable[[Any], None]) -> tuple[EdgeWire, Names]:
 
 
 def read(wire_names: tuple[EdgeWire, Names]) -> Read[Bgp | None]:
-    return BGP.get(*wire_names).get(SEGMENT)
+    return readable(BGP.get(*wire_names)).get(SEGMENT)
 
 
 def test_the_hub_edge_reads_the_bgp_the_files_state() -> None:
@@ -64,7 +64,7 @@ def test_no_edge_in_any_stage_has_unreadable_bgp() -> None:
         for wire in found.edges.values():
             assert not any(
                 isinstance(read, Unrepresentable)
-                for read in BGP.get(wire, names).values()
+                for read in readable(BGP.get(wire, names)).values()
             ), stage
 
 
@@ -76,11 +76,24 @@ def test_no_profile_enables_bgp_in_any_stage() -> None:
                 assert not (entry.get("bgp") or {}).get("enabled"), (stage, name)
 
 
-def test_bgp_without_the_edge_override_is_none() -> None:
+def test_bgp_enabled_without_the_edge_override_is_unrepresentable() -> None:
     def clear(bgp: Any) -> None:
         bgp["override"] = False
 
-    assert read(changed(clear)) is None
+    assert read(changed(clear)) == Unrepresentable(
+        "BGP: enabled is true but override is false; the edge does not own this BGP"
+    )
+
+
+def test_an_edge_on_a_profile_with_bgp_on_is_unrepresentable() -> None:
+    found = snapshot("20-spoke1-css-automation")
+    data: Any = found.profiles["ut1-spoke"].modules["deviceSettings"]["data"]
+    data["segments"][0]["bgp"]["enabled"] = True
+    assert BGP.get(found.edges["ut1-spoke-1"], Names.of(found)) == {
+        SEGMENT: Unrepresentable(
+            "BGP comes from the profile; profile BGP is not supported yet"
+        )
+    }
 
 
 def test_disabled_bgp_is_none() -> None:
@@ -169,3 +182,47 @@ def test_a_changed_timer_is_unrepresentable(key: str) -> None:
     found = read(changed(timer))
     assert isinstance(found, Unrepresentable)
     assert found.reason.startswith(f"BGP: {key} is")
+
+
+@pytest.mark.parametrize(
+    ("label", "key", "at"),
+    [
+        ("BGP", "neighbors", lambda bgp: bgp),
+        ("BGP", "filters", lambda bgp: bgp),
+        ("filter 'allow-dc'", "rules", lambda bgp: bgp["filters"][0]),
+        (
+            "neighbor 192.0.2.1 inboundFilter",
+            "ids",
+            lambda bgp: bgp["neighbors"][0]["inboundFilter"],
+        ),
+    ],
+)
+def test_a_list_that_is_no_list_is_unrepresentable(
+    label: str, key: str, at: Callable[[Any], Any]
+) -> None:
+    def scalar(bgp: Any) -> None:
+        at(bgp)[key] = "x"
+
+    assert read(changed(scalar)) == Unrepresentable(
+        f'{label}: {key} is "x", not a list'
+    )
+
+
+def test_a_filter_rule_with_an_unknown_key_is_unrepresentable() -> None:
+    def extra(bgp: Any) -> None:
+        bgp["filters"][0]["rules"][0]["id"] = "x"
+
+    assert read(changed(extra)) == Unrepresentable(
+        "filter 'allow-dc' rule 1: has key id"
+    )
+
+
+def test_a_repeated_profile_segment_holds_the_edge_bgp_as_repeated() -> None:
+    found = snapshot("20-spoke1-css-automation")
+    data: Any = found.profiles["ut1-spoke"].modules["deviceSettings"]["data"]
+    data["segments"].append(copy.deepcopy(data["segments"][0]))
+    assert BGP.get(found.edges["ut1-spoke-1"], Names.of(found)) == {
+        SEGMENT: Unrepresentable(
+            "segment 'Global Segment': listed twice in deviceSettings"
+        )
+    }

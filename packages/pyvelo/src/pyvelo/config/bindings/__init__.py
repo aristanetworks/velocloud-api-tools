@@ -4,6 +4,7 @@ from typing import Final
 
 from pyvelo.config.bindings.base import (
     EdgeBinding,
+    EdgeGuard,
     EdgeSegmentBinding,
     ProfileBinding,
     ProfileSegmentBinding,
@@ -11,7 +12,9 @@ from pyvelo.config.bindings.base import (
 from pyvelo.config.bindings.bgp import BGP
 from pyvelo.config.bindings.business_policy import BUSINESS_POLICY
 from pyvelo.config.bindings.cloud_security import CLOUD_SECURITY
-from pyvelo.config.bindings.edge_lan import EDGE_INTERFACES, EDGE_VLANS
+from pyvelo.config.bindings.edge_interfaces import EDGE_INTERFACES
+from pyvelo.config.bindings.edge_rules import own_business_policy, own_firewall
+from pyvelo.config.bindings.edge_vlans import EDGE_VLANS
 from pyvelo.config.bindings.firewall import FIREWALL
 from pyvelo.config.bindings.interfaces import INTERFACES
 from pyvelo.config.bindings.resources import EdgeIdentity
@@ -33,3 +36,4 @@ EDGE: Final[list[EdgeBinding[object]]] = [
     EDGE_INTERFACES,
 ]
 EDGE_SEGMENT: Final[list[EdgeSegmentBinding[object]]] = [BGP]
+EDGE_GUARDS: Final[list[EdgeGuard]] = [own_firewall, own_business_policy]

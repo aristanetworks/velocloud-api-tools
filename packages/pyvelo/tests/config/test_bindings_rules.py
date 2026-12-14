@@ -4,7 +4,7 @@ from ipaddress import IPv4Network
 from typing import Any, Final
 
 import pytest
-from lab_stages import STAGES, snapshot
+from lab_stages import STAGES, readable, snapshot
 from pyvelo.config.bindings.base import Names, Unrepresentable
 from pyvelo.config.bindings.business_policy import BUSINESS_POLICY
 from pyvelo.config.bindings.firewall import FIREWALL
@@ -16,6 +16,7 @@ from pyvelo.config.model.profile import (
     PolicyAction,
     PolicyMatch,
 )
+from pyvelo.config.read import read_profile
 from pyvelo.config.snapshot import ProfileWire
 
 SEGMENT: Final = "Global Segment"
@@ -55,11 +56,11 @@ def first_segment(wire: ProfileWire, module: str) -> Any:
 
 
 def firewall(wire_names: tuple[ProfileWire, Names]) -> object:
-    return FIREWALL.get(*wire_names).get(SEGMENT)
+    return readable(FIREWALL.get(*wire_names)).get(SEGMENT)
 
 
 def policy(wire_names: tuple[ProfileWire, Names]) -> object:
-    return BUSINESS_POLICY.get(*wire_names).get(SEGMENT)
+    return readable(BUSINESS_POLICY.get(*wire_names)).get(SEGMENT)
 
 
 def rule(segment: Any, name: str) -> Any:
@@ -181,13 +182,33 @@ def test_the_policy_read_is_equal_across_conditional_backhaul() -> None:
     )
 
 
-def test_conditional_backhaul_on_critical_app_is_not_read() -> None:
+def test_a_rule_out_of_conditional_backhaul_is_unrepresentable() -> None:
     def change(segment: Any) -> None:
         keep_only_critical_app(segment)
-        action = segment["rules"][0]["action"]
-        action.update(allowConditionalBh=False, userDisableConditionalBh=True)
+        segment["rules"][0]["action"]["userDisableConditionalBh"] = True
 
-    assert policy(changed("16-rules", "QOS", change)) == (CRITICAL_APP,)
+    assert policy(changed("16-rules", "QOS", change)) == Unrepresentable(
+        "business policy rule 'critical-app' action:"
+        " userDisableConditionalBh is true, not false"
+    )
+
+
+def test_a_rule_without_conditional_backhaul_when_it_is_on_is_unrepresentable() -> None:
+    def change(segment: Any) -> None:
+        keep_only_critical_app(segment)
+        segment["rules"][0]["action"]["allowConditionalBh"] = False
+
+    assert policy(changed("16-rules", "QOS", change)) == Unrepresentable(
+        "business policy rule 'critical-app' action:"
+        " allowConditionalBh is false, not true"
+    )
+
+
+def test_a_rule_stamped_for_conditional_backhaul_when_it_is_off_reads() -> None:
+    wire_names = changed("16-rules", "QOS", keep_only_critical_app)
+    vpn = first_segment(wire_names[0], "deviceSettings")["vpn"]
+    vpn["conditionalBackhaul"] = False
+    assert policy(wire_names) == (CRITICAL_APP,)
 
 
 def test_the_policy_is_held_at_the_next_seeded_rule_once_box_is_gone() -> None:
@@ -309,5 +330,61 @@ def test_no_firewall_in_any_stage_is_unreadable() -> None:
         found = snapshot(stage)
         names = Names.of(found)
         for wire in found.profiles.values():
-            results = FIREWALL.get(wire, names).values()
+            results = readable(FIREWALL.get(wire, names)).values()
             assert not any(isinstance(r, Unrepresentable) for r in results), stage
+
+
+def test_two_firewall_rules_with_one_name_are_unrepresentable() -> None:
+    def rename(segment: Any) -> None:
+        rule(segment, "AllowAny")["name"] = "block-x"
+
+    assert firewall(changed("20-spoke1-css-automation", "firewall", rename)) == (
+        Unrepresentable("firewall rule 'block-x': named twice")
+    )
+
+
+def test_two_policy_rules_with_one_name_are_unrepresentable() -> None:
+    def rename(segment: Any) -> None:
+        policy_rule(segment, "critical-app")["name"] = "Box"
+
+    assert policy(changed("16-rules", "QOS", rename)) == Unrepresentable(
+        "business policy rule 'Box': named twice"
+    )
+
+
+def test_a_segment_listed_twice_is_unrepresentable() -> None:
+    wire, names = profile("16-rules")
+    modules: Any = copy.deepcopy(dict(wire.modules))
+    segments = modules["firewall"]["data"]["segments"]
+    segments.append(copy.deepcopy(segments[0]))
+    assert FIREWALL.get(ProfileWire(wire.record, modules), names) == {
+        SEGMENT: Unrepresentable("segment 'Global Segment': listed twice in firewall")
+    }
+
+
+def test_a_repeated_vpn_segment_holds_the_policy_as_repeated() -> None:
+    wire_names = changed("16-rules", "QOS", keep_only_critical_app)
+    data: Any = wire_names[0].modules["deviceSettings"]["data"]
+    segments = data["segments"]
+    segments.append(copy.deepcopy(segments[0]))
+    assert policy(wire_names) == Unrepresentable(
+        "segment 'Global Segment': listed twice in deviceSettings"
+    )
+
+
+def test_a_policy_segment_without_a_name_holds_the_policy() -> None:
+    def unnamed(segment: Any) -> None:
+        del segment["segment"]["name"]
+
+    assert BUSINESS_POLICY.get(*changed("16-rules", "QOS", unnamed)) == (
+        Unrepresentable("QOS: a segment entry has no segment name")
+    )
+
+
+def test_a_firewall_segment_without_a_name_holds_every_segment() -> None:
+    def unnamed(segment: Any) -> None:
+        del segment["segment"]["name"]
+
+    wire, names = changed("16-rules", "firewall", unnamed)
+    held = read_profile(wire, names).held
+    assert held["segments",] == "firewall: a segment entry has no segment name"

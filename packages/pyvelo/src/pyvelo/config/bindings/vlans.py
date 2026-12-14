@@ -8,6 +8,7 @@ from typing import Final, TypedDict, override
 
 from pyvelo.config.bindings.base import Names, ProfileBinding, Read, Unrepresentable
 from pyvelo.config.bindings.helpers import (
+    built,
     cidr,
     expect,
     lacks,
@@ -84,13 +85,16 @@ def networks(wire: ProfileWire | EdgeWire) -> list[dict[str, Json]]:
 
 
 def vlan_names(wire: ProfileWire) -> dict[int, str]:
-    """The profile's VLAN names by VLAN ID."""
+    """The profile's VLAN names by VLAN ID; an ID two rows carry names none."""
     found: dict[int, str] = {}
+    repeated: set[int] = set()
     for row in networks(wire):
         vlan_id, name = row.get("vlanId"), row.get("name")
         if isinstance(vlan_id, int) and isinstance(name, str):
+            if vlan_id in found:
+                repeated.add(vlan_id)
             found[vlan_id] = name
-    return found
+    return {vlan_id: name for vlan_id, name in found.items() if vlan_id not in repeated}
 
 
 def _prefix_length(label: str, netmask: str | None) -> Read[int]:
@@ -115,7 +119,7 @@ def _per_edge(label: str, row: _Network) -> Read[PerEdge]:
         return Unrepresentable(
             f"{label}: cidrPrefix is {row['cidrPrefix']}, not {length}"
         )
-    return PerEdge(mode="per_edge", prefix_length=length)
+    return built(label, lambda: PerEdge(mode="per_edge", prefix_length=length))
 
 
 def _shared(label: str, row: _Network, ip: str, prefix: int) -> Read[Shared]:
@@ -129,7 +133,7 @@ def _shared(label: str, row: _Network, ip: str, prefix: int) -> Read[Shared]:
         return Unrepresentable(
             f"{label}: netmask is {row['netmask']}, not {address.netmask}"
         )
-    return Shared(mode="shared", address=address)
+    return built(label, lambda: Shared(mode="shared", address=address))
 
 
 def _addressing(label: str, row: _Network) -> Read[PerEdge | Shared]:
@@ -153,7 +157,7 @@ def _dhcp(label: str, row: _Network) -> Read[DhcpServer]:
     lease = dhcp["leaseTimeSeconds"]
     if not isinstance(lease, int) or isinstance(lease, bool) or lease <= 0:
         return Unrepresentable(f"{label}: dhcp.leaseTimeSeconds is {lease!r}")
-    return DhcpServer(lease=timedelta(seconds=lease))
+    return built(label, lambda: DhcpServer(lease=timedelta(seconds=lease)))
 
 
 def read_vlan(raw: dict[str, Json], segments: dict[int, str]) -> Read[tuple[str, Vlan]]:
@@ -173,9 +177,13 @@ def read_vlan(raw: dict[str, Json], segments: dict[int, str]) -> Read[tuple[str,
     dhcp = _dhcp(label, row)
     if isinstance(dhcp, Unrepresentable):
         return dhcp
-    return str(raw["name"]), Vlan(
-        vlan_id=row["vlanId"], segment=segment, addressing=addressing, dhcp=dhcp
+    vlan = built(
+        label,
+        lambda: Vlan(
+            vlan_id=row["vlanId"], segment=segment, addressing=addressing, dhcp=dhcp
+        ),
     )
+    return vlan if isinstance(vlan, Unrepresentable) else (str(raw["name"]), vlan)
 
 
 @dataclass
@@ -189,6 +197,7 @@ class Vlans(ProfileBinding[dict[str, Vlan]]):
         """The profile's VLANs by name, or why they cannot be read."""
         segments = segment_ids(wire)
         found: dict[str, Vlan] = {}
+        by_id: dict[int, str] = {}
         for raw in networks(wire):
             read = read_vlan(raw, segments)
             if isinstance(read, Unrepresentable):
@@ -196,7 +205,12 @@ class Vlans(ProfileBinding[dict[str, Vlan]]):
             name, vlan = read
             if name in found:
                 return Unrepresentable(f"vlan {name!r}: named twice")
+            if (other := by_id.get(vlan.vlan_id)) is not None:
+                return Unrepresentable(
+                    f"vlan {name!r}: VLAN ID {vlan.vlan_id} is also VLAN {other!r}"
+                )
             found[name] = vlan
+            by_id[vlan.vlan_id] = name
         return found
 
 

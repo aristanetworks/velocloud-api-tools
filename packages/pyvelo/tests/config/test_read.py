@@ -1,15 +1,16 @@
+import copy
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from ipaddress import IPv4Interface, IPv4Network
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
 import pytest
 from lab_stages import STAGES, snapshot
 from pyvelo.config import bindings
 from pyvelo.config.bindings.base import Names
-from pyvelo.config.bindings.edge_lan import EDGE_INTERFACES
+from pyvelo.config.bindings.edge_interfaces import EDGE_INTERFACES
 from pyvelo.config.bindings.resources import EdgeIdentity
 from pyvelo.config.model import AddressGroup, Edge, Profile, ResourceKey
 from pyvelo.config.model.profile import PerEdge, Shared, Vlan
@@ -21,7 +22,7 @@ from pyvelo.config.read import (
     read_snapshot,
     render_observations,
 )
-from pyvelo.config.snapshot import EdgeWire, ProfileWire
+from pyvelo.config.snapshot import EdgeWire, ProfileWire, edge_wire
 
 GOLDENS: Final = Path(__file__).parent / "lab_reads"
 LICENCE: Final = (
@@ -260,4 +261,68 @@ def test_a_wrongly_typed_segment_value_holds_its_segment_field(
         ("version",): 1,
         ("name",): "ut1-hub",
         ("segments", "Global Segment"): {},
+    }
+
+
+def test_a_rule_name_the_model_refuses_holds_the_segment_firewall() -> None:
+    found = snapshot("20-spoke1-css-automation")
+    data: Any = found.profiles["ut1-spoke"].modules["firewall"]["data"]
+    rules = data["segments"][0]["outbound"]
+    next(r for r in rules if r["name"] == "block-x")["name"] = "block (x)"
+    held = read_snapshot(found)[ResourceKey("Profile", "ut1-spoke")].held
+    assert set(held) == {
+        ("segments", "Global Segment", "firewall"),
+        ("segments", "Global Segment", "business_policy"),
+    }
+    assert held["segments", "Global Segment", "firewall"] == (
+        "firewall rule 'block (x)': name:"
+        " String should match pattern '^[A-Za-z0-9][A-Za-z0-9 ._-]*$'"
+    )
+
+
+def test_a_neighbor_as_of_0_holds_the_segment_bgp() -> None:
+    found = snapshot("05-hub-edge-ge4-bgp")
+    data: Any = found.edges["ut1-hub-1"].modules["deviceSettings"]["data"]
+    data["segments"][0]["bgp"]["neighbors"][0]["neighborAS"] = "0"
+    held = read_snapshot(found)[ResourceKey("Edge", "ut1-hub-1")].held
+    assert list(held) == [("segments", "Global Segment", "bgp")]
+    assert held["segments", "Global Segment", "bgp"] == (
+        "neighbor 192.0.2.1: remote_as: Input should be greater than or equal to 1"
+    )
+
+
+EDGE_FW_HELD: Final = "edge overrides firewall; edge overrides are not supported yet"
+
+
+def test_an_edge_overriding_the_firewall_is_held_whole() -> None:
+    found = snapshot("20-spoke1-css-automation")
+    module: Any = found.edges["ut1-spoke-1"].modules["firewall"]
+    module["metadata"]["override"] = True
+    held = read_snapshot(found)[ResourceKey("Edge", "ut1-spoke-1")].held
+    assert held == {(): EDGE_FW_HELD}
+
+
+def test_an_edge_with_business_policy_rules_is_held_whole() -> None:
+    found = snapshot("20-spoke1-css-automation")
+    wire = found.edges["ut1-spoke-1"]
+    assert wire.profile is not None
+    qos = wire.profile.modules["QOS"]
+    edge = edge_wire(wire.record, {**wire.modules, "QOS": qos}, wire.profile)
+    assert edge.modules["QOS"] is qos
+    assert read_edge("ut1-spoke-1", edge, Names.of(found)).held == {
+        (): "edge overrides business policy; edge overrides are not supported yet"
+    }
+
+
+def test_an_edge_overriding_business_policy_without_rules_is_held_whole() -> None:
+    found = snapshot("20-spoke1-css-automation")
+    wire = found.edges["ut1-spoke-1"]
+    assert wire.profile is not None
+    qos: Any = copy.deepcopy(wire.profile.modules["QOS"])
+    for segment in qos["data"]["segments"]:
+        segment["rules"] = []
+    qos["metadata"]["override"] = True
+    edge = edge_wire(wire.record, {**wire.modules, "QOS": qos}, wire.profile)
+    assert read_edge("ut1-spoke-1", edge, Names.of(found)).held == {
+        (): "edge overrides business policy; edge overrides are not supported yet"
     }

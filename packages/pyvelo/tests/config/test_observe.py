@@ -89,3 +89,32 @@ async def test_observe_stops_on_a_failed_list_page() -> None:
     with pytest.raises(ObserveError, match="the edge list"):
         _ = await observe(vco.client(), enterprise=ENTERPRISE, names=EVERYTHING, ids={})
     assert vco.count(STACK) == 0
+
+
+async def test_observe_stops_on_an_edge_without_device_settings() -> None:
+    vco = LabVco(STAGE)
+    modules = vco.edges["ut1-hub-1"]["modules"]
+    assert isinstance(modules, dict)
+    del modules["deviceSettings"]
+    with pytest.raises(
+        ObserveError,
+        match=(
+            r"^cannot read edge 'ut1-hub-1':"
+            r" its configuration lacks module deviceSettings$"
+        ),
+    ):
+        _ = await observe(vco.client(), enterprise=ENTERPRISE, names=EVERYTHING, ids={})
+
+
+async def test_observe_stops_on_a_profile_without_firewall() -> None:
+    vco = LabVco(STAGE)
+    modules = vco.profiles["ut1-spoke"]["modules"]
+    assert isinstance(modules, dict)
+    del modules["firewall"]
+    with pytest.raises(ObserveError) as raised:
+        _ = await observe(vco.client(), enterprise=ENTERPRISE, names=EVERYTHING, ids={})
+    assert str(raised.value) == (
+        "cannot read profile 'ut1-spoke': its configuration lacks module firewall\n"
+        "cannot read edge 'ut1-spoke-1': its configuration lacks module firewall\n"
+        "cannot read edge 'ut1-spoke-2': its configuration lacks module firewall"
+    )
