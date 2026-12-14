@@ -24,7 +24,7 @@ missing value is tested as null.
 | ``server_values`` | another value, or a null test, makes a client part |
 | ``server_ops`` | another operator makes a client part |
 | ``widen`` | ``every`` joins parts lacking a top-level ``field`` test; in ``widened`` |
-| ``vco_only`` | a condition on it left to pyvelo is refused |
+| ``vco_only`` | a condition or sort key on it left to pyvelo is refused |
 | ``default_sort`` | taken for a ``None`` or empty sort; in ``sort_sent`` |
 """
 
@@ -402,20 +402,23 @@ def _refuse_untestable(
         named = listed(
             dict.fromkeys(key.field for key in sorts.local if key.field not in sent)
         )
-        n = spec.max_sort_keys
-        tie = spec.tie_key
-        instead = (
-            f"The VCO sorts by up to {_keys(n)} on fields it sorts, ending on "
-            f"{tie.field!r} so its pages neither repeat nor skip rows: sort by at "
-            f"most {_keys(n - 1)} besides {tie.field!r}, or name {tie.field!r} "
-            f"among the first {_keys(n)}"
-            if tie is not None
-            else f"Sort by at most {_keys(n)}, on fields the VCO sorts"
-        )
         raise FilterError(
             f"pyvelo cannot sort the items of this read, so a sort on {named} would "
-            f"be ignored, not applied. {instead}"
+            f"be ignored, not applied. {_vco_sort_advice(spec)}"
         )
+
+
+def _vco_sort_advice(spec: FilterSpec[Any]) -> str:
+    n = spec.max_sort_keys
+    tie = spec.tie_key
+    if tie is None:
+        return f"Sort by at most {_keys(n)}, on fields the VCO sorts"
+    return (
+        f"The VCO sorts by up to {_keys(n)} on fields it sorts, ending on "
+        f"{tie.field!r} so its pages neither repeat nor skip rows: sort by at "
+        f"most {_keys(n - 1)} besides {tie.field!r}, or name {tie.field!r} "
+        f"among the first {_keys(n)}"
+    )
 
 
 def _top_level_fields(server: Iterable[Filter]) -> set[str]:
@@ -535,6 +538,7 @@ def split[W](
     if spec.ranked and parts.local:
         _refuse_after_cut(parts.local, parts.server, spec)
     sorts = sort_split(sort, spec)
+    _refuse_vco_only_sort(sort, sorts, spec)
     if spec.item_type is None:
         _refuse_untestable(parts, sorts, spec)
     params = {
@@ -816,6 +820,20 @@ class SortSplit(NamedTuple):
     sent: tuple[SortKey, ...]
     local: tuple[SortKey, ...]
     rank: str | None = None
+
+
+def _refuse_vco_only_sort(sort: Sort, sorts: SortSplit, spec: FilterSpec[Any]) -> None:
+    if not sorts.local:
+        return
+    named = [key.field for key in sort if spec.field(key.field).vco_only]
+    if not named:
+        return
+    raise FilterError(
+        f"pyvelo would sort by {listed(dict.fromkeys(k.field for k in sorts.local))} "
+        f"itself, re-sorting by every key, and cannot reproduce the VCO's order on "
+        f"{listed(dict.fromkeys(named))}: the order would be wrong, not applied. "
+        f"{_vco_sort_advice(spec)}"
+    )
 
 
 def sort_split(sort: Sort | None, spec: FilterSpec[Any]) -> SortSplit:

@@ -21,6 +21,7 @@ from pyvelo.client.filters.spec import (
     param,
     server,
 )
+from pyvelo.client.filters.translate import split
 from pyvelo.client.filters.wire import EDGES_WIRE, CheckedSortItem
 from pyvelo.client.schemas.enterprise import EnterpriseEdgeLink
 from pyvelo.client.schemas.route_table_filter_spec import ROUTE_TABLE_WIRE
@@ -581,6 +582,50 @@ def test_a_vco_only_field_skips_the_item_path_check() -> None:
     field_ = Field("absent", Text, server("absent"), vco_only=True)
     spec = FilterSpec((field_,), _Wire(), item_type=EnterpriseEdgeLink)
     assert spec.field("absent").vco_only
+
+
+class _Ranked(BaseModel):
+    size: str
+    kind: str
+    rank: int
+
+
+def _vco_only_sort_spec() -> FilterSpec[object]:
+    return FilterSpec(
+        (
+            Field("name", Text, server("name"), sort="server", vco_only=True),
+            Field("size", Text, server("size"), sort="server"),
+            Field("kind", Text, server("kind"), sort="server"),
+            Field("rank", Number, client("rank"), sort="client"),
+        ),
+        _Wire(),
+        max_sort_keys=2,
+        item_type=_Ranked,
+        sort_item=CheckedSortItem.of,
+    )
+
+
+@pytest.mark.parametrize(
+    "sort",
+    [
+        [S.rank.asc(), S.name.asc()],
+        [S.name.asc(), S.rank.asc()],
+        [S.size.asc(), S.rank.desc(), S.name.asc()],
+        [S.size.asc(), S.kind.desc(), S.name.asc()],
+    ],
+)
+def test_a_vco_only_sort_key_left_to_pyvelo_is_refused(sort: list[SortKey]) -> None:
+    with pytest.raises(
+        FilterError,
+        match=r"cannot reproduce the VCO's order on 'name'.*Sort by at most 2 keys",
+    ):
+        _ = split(None, _vco_only_sort_spec(), None, sort=sort)
+
+
+def test_a_vco_only_sort_key_the_vco_sorts_is_sent() -> None:
+    sort = [S.size.asc(), S.name.desc()]
+    report = split(None, _vco_only_sort_spec(), None, sort=sort).report
+    assert (report.sort_sent, report.sort_local) == (tuple(sort), ())
 
 
 def test_server_ops_decide_which_conditions_the_vco_filters() -> None:
