@@ -1,0 +1,103 @@
+{
+ "address_groups": [
+  {
+   "data": [
+    {
+     "ip": "10.99.0.0",
+     "mask": "255.255.0.0",
+     "rule_type": "prefix"
+    }
+   ],
+   "edgeId": null,
+   "id": 33471,
+   "logicalId": "98be9510-8085-537f-aff0-830bccf0e98d",
+   "name": "ut1-dc-servers",
+   "object": "PROPERTY",
+   "parentGroupId": null,
+   "type": "address_group"
+  }
+ ],
+ "edges": {
+  "ut1-hub-1": {
+   "modules": {
+    "deviceSettings": "9be6b6f38e820991",
+    "firewall": "1188e5a90b6ef458"
+   },
+   "profile": "ut1-hub",
+   "record": {
+    "activationState": "PENDING",
+    "deviceFamily": "EDGE6X0",
+    "edgeState": "NEVER_ACTIVATED",
+    "id": 7590,
+    "licenses": [
+     {
+      "id": 325,
+      "name": "VMware SD-WAN by VeloCloud POC edition, applicable to Any region, has a bandwidth up to 10 Gbps and is valid for 60 Months"
+     }
+    ],
+    "logicalId": "492a67e5-ba42-5b39-b989-7307e2761e1f",
+    "modelNumber": "edge6X0",
+    "name": "ut1-hub-1"
+   }
+  }
+ },
+ "profiles": {
+  "ut1-hub": {
+   "modules": {
+    "QOS": "cefc8a358e17762c",
+    "deviceSettings": "9c895f11aa8b13cf",
+    "firewall": "e4deed5c71cecbcb"
+   },
+   "record": {
+    "configurationType": "SEGMENT_BASED",
+    "id": 11869,
+    "logicalId": "a4165111-d07d-5187-9878-1eafdc35f9b1",
+    "name": "ut1-hub",
+    "schemaVersion": "3.0.0"
+   }
+  },
+  "ut1-spoke": {
+   "modules": {
+    "QOS": "f002de07a3037095",
+    "deviceSettings": "6c2fcdd479e5370e",
+    "firewall": "c157f9dbc3775f47"
+   },
+   "record": {
+    "configurationType": "SEGMENT_BASED",
+    "id": 11871,
+    "logicalId": "198d167e-f97c-5ef2-83f9-eaa877a465ce",
+    "name": "ut1-spoke",
+    "schemaVersion": "3.0.0"
+   }
+  }
+ },
+ "services": [
+  {
+   "data": {
+    "logicalId": "492a67e5-ba42-5b39-b989-7307e2761e1f",
+    "roles": {
+     "backHaulEdge": true,
+     "edgeHub": true,
+     "edgeToEdgeBridge": false
+    }
+   },
+   "edgeId": 7590,
+   "id": 33473,
+   "logicalId": "6af6f14a-a252-5673-a8df-674443f70b9c",
+   "name": "ut1-hub-1_11871_59415_26614",
+   "object": "NETWORK_SERVICE",
+   "parentGroupId": null,
+   "type": "edgeHub"
+  },
+  {
+   "data": {},
+   "edgeId": 7590,
+   "id": 33472,
+   "logicalId": "f240bacf-6808-5e58-ac2f-03b30b5b4bcd",
+   "name": "Edge VNF-7590-1797198687159",
+   "object": "NETWORK_SERVICE",
+   "parentGroupId": null,
+   "type": "securityVnf"
+  }
+ ]
+}

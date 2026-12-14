@@ -1,0 +1,38 @@
+{
+ "address_groups": [
+  {
+   "data": [
+    {
+     "ip": "10.99.0.0",
+     "mask": "255.255.0.0",
+     "rule_type": "prefix"
+    }
+   ],
+   "edgeId": null,
+   "id": 33471,
+   "logicalId": "98be9510-8085-537f-aff0-830bccf0e98d",
+   "name": "ut1-dc-servers",
+   "object": "PROPERTY",
+   "parentGroupId": null,
+   "type": "address_group"
+  }
+ ],
+ "edges": {},
+ "profiles": {
+  "ut1-hub": {
+   "modules": {
+    "QOS": "cefc8a358e17762c",
+    "deviceSettings": "714866ed967e3d39",
+    "firewall": "e4deed5c71cecbcb"
+   },
+   "record": {
+    "configurationType": "SEGMENT_BASED",
+    "id": 11869,
+    "logicalId": "a4165111-d07d-5187-9878-1eafdc35f9b1",
+    "name": "ut1-hub",
+    "schemaVersion": "3.0.0"
+   }
+  }
+ },
+ "services": []
+}
