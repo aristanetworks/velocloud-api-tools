@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, cast, final
 
@@ -7,7 +8,7 @@ import pytest
 from pyvelo.client.filters.report import Reported
 from pyvelo.client.schemas.metrics import EdgeDestMetricsItem, EdgeDestSeriesItem
 from pyvelo.core import ApiInterval
-from pyvelo.frames._helpers import without_synthetic_other
+from pyvelo.frames._helpers import others_meta, without_synthetic_other
 from pyvelo.frames.enums import FlowGroupBy
 from pyvelo.frames.reader import FrameReader
 
@@ -90,3 +91,14 @@ async def test_flow_series_drop_last_other(interval: ApiInterval) -> None:
     assert set(frame.to_polars()["dest_domain"]) == {"x.example"}
     assert frame.meta is not None
     assert frame.meta.others is None
+
+
+@dataclass(frozen=True)
+class _Other:
+    count: int
+    metrics: dict[str, float]
+
+
+def test_others_keep_fractional_metric_values() -> None:
+    other = _Other(3, {"bestLossPct": 0.75, "bytesRx": 9})
+    assert others_meta(other) == {"count": 3, "best_loss_pct": 0.75, "bytes_rx": 9}

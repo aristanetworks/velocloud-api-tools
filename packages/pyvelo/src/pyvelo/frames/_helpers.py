@@ -133,7 +133,7 @@ def others_meta(other: _OtherEntry | None) -> dict[str, object] | None:
     count = number_cell(other.count)
     metrics = value_or(other.metrics, None) or {}
     found: dict[str, object] = {} if count is None else {"count": count}
-    return found | {camel_to_snake(str(k)): number_cell(v) for k, v in metrics.items()}
+    return found | {camel_to_snake(str(k)): v for k, v in metrics.items()}
 
 
 def metric_columns(metrics: Iterable[StrEnum]) -> list[str]:

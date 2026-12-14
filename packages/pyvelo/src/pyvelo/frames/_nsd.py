@@ -97,9 +97,14 @@ def nsd_measure(name: str) -> Col:
 
 
 def _sum(a: object, b: object) -> int | None:
-    if a is None and b is None:
-        return None
-    return sum(v for v in (a, b) if isinstance(v, int))
+    total: int | None = None
+    for v in (a, b):
+        if v is None:
+            continue
+        if not isinstance(v, int):
+            raise TypeError(f"not a count: {v!r}")
+        total = (total or 0) + v
+    return total
 
 
 def _summed(
