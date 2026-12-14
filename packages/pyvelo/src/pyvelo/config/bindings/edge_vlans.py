@@ -60,7 +60,7 @@ def _differs(
     )
 
 
-def _vlanipv4_interface(label: str, row: _EdgeNetwork, length: int) -> Read[EdgeVlan]:
+def _vlan_address(label: str, row: _EdgeNetwork, length: int) -> Read[EdgeVlan]:
     address = ipv4_interface(label, row["cidrIp"], row["cidrPrefix"])
     if isinstance(address, Unrepresentable):
         return address
@@ -91,7 +91,7 @@ def _edge_vlan(
         return problem
     if not isinstance(vlan.addressing, PerEdge):
         return name, None
-    own = _vlanipv4_interface(label, row, vlan.addressing.prefix_length)
+    own = _vlan_address(label, row, vlan.addressing.prefix_length)
     return own if isinstance(own, Unrepresentable) else (name, own)
 
 

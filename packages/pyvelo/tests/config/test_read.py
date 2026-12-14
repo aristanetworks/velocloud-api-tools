@@ -274,8 +274,10 @@ def test_a_rule_name_the_model_refuses_holds_the_segment_firewall() -> None:
         ("segments", "Global Segment", "firewall"),
         ("segments", "Global Segment", "business_policy"),
     }
-    reason = held["segments", "Global Segment", "firewall"]
-    assert reason.startswith("firewall rule 'block (x)': name: ")
+    assert held["segments", "Global Segment", "firewall"] == (
+        "firewall rule 'block (x)': name:"
+        " String should match pattern '^[A-Za-z0-9][A-Za-z0-9 ._-]*$'"
+    )
 
 
 def test_a_neighbor_as_of_0_holds_the_segment_bgp() -> None:
@@ -284,8 +286,8 @@ def test_a_neighbor_as_of_0_holds_the_segment_bgp() -> None:
     data["segments"][0]["bgp"]["neighbors"][0]["neighborAS"] = "0"
     held = read_snapshot(found)[ResourceKey("Edge", "ut1-hub-1")].held
     assert list(held) == [("segments", "Global Segment", "bgp")]
-    assert held["segments", "Global Segment", "bgp"].startswith(
-        "neighbor 192.0.2.1: remote_as: "
+    assert held["segments", "Global Segment", "bgp"] == (
+        "neighbor 192.0.2.1: remote_as: Input should be greater than or equal to 1"
     )
 
 
@@ -315,7 +317,10 @@ def test_an_edge_with_business_policy_rules_is_held_whole() -> None:
 def test_an_edge_overriding_business_policy_without_rules_is_held_whole() -> None:
     found = snapshot("20-spoke1-css-automation")
     wire = found.edges["ut1-spoke-1"]
-    qos: Any = copy.deepcopy(wire.modules["firewall"])
+    assert wire.profile is not None
+    qos: Any = copy.deepcopy(wire.profile.modules["QOS"])
+    for segment in qos["data"]["segments"]:
+        segment["rules"] = []
     qos["metadata"]["override"] = True
     edge = edge_wire(wire.record, {**wire.modules, "QOS": qos}, wire.profile)
     assert read_edge("ut1-spoke-1", edge, Names.of(found)).held == {

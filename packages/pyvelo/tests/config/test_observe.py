@@ -111,11 +111,10 @@ async def test_observe_stops_on_a_profile_without_firewall() -> None:
     modules = vco.profiles["ut1-spoke"]["modules"]
     assert isinstance(modules, dict)
     del modules["firewall"]
-    with pytest.raises(
-        ObserveError,
-        match=(
-            r"^cannot read profile 'ut1-spoke':"
-            r" its configuration lacks module firewall\n"
-        ),
-    ):
+    with pytest.raises(ObserveError) as raised:
         _ = await observe(vco.client(), enterprise=ENTERPRISE, names=EVERYTHING, ids={})
+    assert str(raised.value) == (
+        "cannot read profile 'ut1-spoke': its configuration lacks module firewall\n"
+        "cannot read edge 'ut1-spoke-1': its configuration lacks module firewall\n"
+        "cannot read edge 'ut1-spoke-2': its configuration lacks module firewall"
+    )
