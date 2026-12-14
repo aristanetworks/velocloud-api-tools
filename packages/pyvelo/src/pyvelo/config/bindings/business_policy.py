@@ -1,13 +1,12 @@
 """Reads of a profile's business policy per segment: its rules and its default rules."""
 
 from collections.abc import Callable
-from dataclasses import dataclass
-from typing import Final, Literal, TypeIs, override
+from typing import Final, Literal, TypeIs
 
 from pyvelo.config.bindings.base import (
     Names,
-    ProfileSegmentBinding,
     Read,
+    SegmentBinding,
     Unrepresentable,
 )
 from pyvelo.config.bindings.helpers import (
@@ -15,12 +14,13 @@ from pyvelo.config.bindings.helpers import (
     built,
     expect,
     per_segment,
+    read_keyed,
     segments_where,
-    shown,
     unknown_key,
 )
 from pyvelo.config.bindings.policy_action import Place, action_keys, read_action
 from pyvelo.config.bindings.rules import (
+    ANY_HOST,
     DESTINATION_KEYS,
     RULE_KEYS,
     TYPICAL_MATCH,
@@ -28,6 +28,7 @@ from pyvelo.config.bindings.rules import (
     read_rules,
     rule_destination,
 )
+from pyvelo.config.flatten import render_value
 from pyvelo.config.model.policy import (
     DEFAULT_RULES,
     DEFAULT_SCOPES,
@@ -59,23 +60,13 @@ POLICY_MATCH_FILLER: Final[dict[str, Json]] = {
     "sip_prenat_enabledV6": 0,
 }
 ENCRYPTED: Final[dict[str, Json]] = {"edgeToEdgeEncryption": True}
-ANY_HOST: Final = "255.255.255.255"
 DEFAULT_MATCH: Final[dict[str, Json]] = {
+    **TYPICAL_POLICY_MATCH,
     "appid": -1,
     "classid": -1,
     "dip": "any",
-    "dport_high": -1,
-    "dport_low": -1,
-    "dscp": -1,
     "dsm": ANY_HOST,
-    "dvlan": -1,
-    "hostname": "",
-    "os_version": -1,
-    "sip": "any",
-    "sport_high": -1,
-    "sport_low": -1,
     "ssm": ANY_HOST,
-    "svlan": -1,
 }
 DEFAULT_PROTOCOLS: Final[dict[DefaultRuleName, int]] = {
     "Default-Internet-UDP": 17,
@@ -92,7 +83,7 @@ def _family(
     stated = match.get("ipVersion")
     version = IP_VERSIONS.get(stated) if isinstance(stated, str) else None
     if version is None:
-        return Unrepresentable(f"{label} match: ipVersion is {shown(stated)}")
+        return Unrepresentable(f"{label} match: ipVersion is {render_value(stated)}")
     if version == "both":
         return (
             expect(f"{label} match", match, {"dipV6": "any", "sipV6": "any"}) or version
@@ -108,11 +99,15 @@ def _is_id(value: Json) -> TypeIs[int]:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def _what(label: str, match: dict[str, Json], names: Names) -> Read[dict[str, Json]]:
+def _what(
+    label: str, match: dict[str, Json], names: Names
+) -> Read[tuple[str | None, str | None]]:
     app_id, class_id = match.get("appid"), match.get("classid")
     if not _is_id(app_id) or not _is_id(class_id):
         key, value = ("appid", app_id) if not _is_id(app_id) else ("classid", class_id)
-        return Unrepresentable(f"{label} match: {key} is {shown(value)}, not an ID")
+        return Unrepresentable(
+            f"{label} match: {key} is {render_value(value)}, not an ID"
+        )
     application = names.applications.get(app_id)
     if app_id != -1 and application is None:
         return Unrepresentable(f"{label}: no application has ID {app_id}")
@@ -120,10 +115,10 @@ def _what(label: str, match: dict[str, Json], names: Names) -> Read[dict[str, Js
     category = names.categories.get(class_id)
     if class_id not in (-1, own) and category is None:
         return Unrepresentable(
-            f"{label}: no application category has ID {shown(class_id)}"
+            f"{label}: no application category has ID {render_value(class_id)}"
         )
     unstated = class_id in (-1, own)
-    return {"application": application, "category": None if unstated else category}
+    return application, None if unstated else category
 
 
 def _match(
@@ -147,10 +142,18 @@ def _match(
     destination = rule_destination(label, match, names)
     if isinstance(destination, Unrepresentable):
         return destination
-    if not any(what.values()) and destination is None:
+    application, category = what
+    if application is None and category is None and destination is None:
         return Unrepresentable(f"{label}: matches any traffic")
-    stated = {**what, "destination": destination, "ip_version": version}
-    return built(label, lambda: PolicyMatch.model_validate(stated))
+    return built(
+        label,
+        lambda: PolicyMatch(
+            application=application,
+            category=category,
+            destination=destination,
+            ip_version=version,
+        ),
+    )
 
 
 def _rule(row: Json, names: Names, place: Place) -> Read[BusinessPolicyRule]:
@@ -170,20 +173,18 @@ def _rule(row: Json, names: Names, place: Place) -> Read[BusinessPolicyRule]:
         or expect(f"{label} action", wire_action, ENCRYPTED)
     ):
         return problem
-    action = read_action(label, wire_action, names, place)
+    read = read_action(label, wire_action, names, place)
+    if isinstance(read, Unrepresentable):
+        return read
+    scope, parts = read
+    action = built(label, lambda: PolicyAction(**parts, scope=scope))
     if isinstance(action, Unrepresentable):
         return action
     match = _match(label, as_object(item.get("match")), wire_action, names)
     if isinstance(match, Unrepresentable):
         return match
-    scope, base = action
     return built(
-        label,
-        lambda: BusinessPolicyRule(
-            name=name,
-            match=match,
-            action=PolicyAction.model_validate({**base.model_dump(), "scope": scope}),
-        ),
+        label, lambda: BusinessPolicyRule(name=name, match=match, action=action)
     )
 
 
@@ -209,8 +210,11 @@ def _default(
         )
     ):
         return problem
-    action = read_action(label, wire_action, names, place)
-    return action if isinstance(action, Unrepresentable) else action[1]
+    read = read_action(label, wire_action, names, place)
+    if isinstance(read, Unrepresentable):
+        return read
+    parts = read[1]
+    return built(label, lambda: DefaultRuleAction(**parts))
 
 
 def _defaults(
@@ -221,14 +225,15 @@ def _defaults(
     }
     if len(rows) != len(DEFAULT_RULES) or set(by_name) != set(DEFAULT_RULES):
         listed = [as_object(row).get("name") for row in rows]
-        return Unrepresentable(f"default rules: the segment has {shown(listed)}")
-    found: dict[DefaultRuleName, DefaultRuleAction] = {}
-    for name in DEFAULT_RULES:
+        return Unrepresentable(f"default rules: the segment has {render_value(listed)}")
+
+    def read(name: DefaultRuleName) -> Read[tuple[DefaultRuleName, DefaultRuleAction]]:
         action = _default(name, by_name[name], names, place)
-        if isinstance(action, Unrepresentable):
-            return action
-        found[name] = action
-    return found
+        return action if isinstance(action, Unrepresentable) else (name, action)
+
+    return read_keyed(
+        DEFAULT_RULES, read, lambda name: f"default rule {name!r}: listed twice"
+    )
 
 
 def _conditional_backhaul(entry: dict[str, Json]) -> bool:
@@ -251,43 +256,31 @@ def _per_segment[T](
     return per_segment(wire, "QOS", segment)
 
 
-@dataclass
-class ProfileBusinessPolicy(ProfileSegmentBinding[tuple[BusinessPolicyRule, ...]]):
-    """Reads each segment's rules; segments without rules are left out."""
-
-    field: str = "business_policy"
-
-    @override
-    def get(
-        self, wire: ProfileWire, names: Names
-    ) -> Read[dict[str, Read[tuple[BusinessPolicyRule, ...]]]]:
-        """The rules of each segment that has some, or why not."""
-        return _per_segment(
-            wire,
-            "rules",
-            lambda rows, place: read_rules(
-                "business policy", rows, lambda row: _rule(row, names, place)
-            ),
-        )
+def _policies(
+    wire: ProfileWire, names: Names
+) -> Read[dict[str, Read[tuple[BusinessPolicyRule, ...]]]]:
+    """Each segment's rules; segments without rules are left out."""
+    return _per_segment(
+        wire,
+        "rules",
+        lambda rows, place: read_rules(
+            "business policy", rows, lambda row: _rule(row, names, place)
+        ),
+    )
 
 
-@dataclass
-class ProfileDefaultRules(
-    ProfileSegmentBinding[dict[DefaultRuleName, DefaultRuleAction]]
-):
-    """Reads each segment's fixed default rules; segments without them are left out."""
-
-    field: str = "default_rules"
-
-    @override
-    def get(
-        self, wire: ProfileWire, names: Names
-    ) -> Read[dict[str, Read[dict[DefaultRuleName, DefaultRuleAction]]]]:
-        """The default rules' actions of each segment that has them, or why not."""
-        return _per_segment(
-            wire, "defaults", lambda rows, place: _defaults(rows, names, place)
-        )
+def _default_rule_actions(
+    wire: ProfileWire, names: Names
+) -> Read[dict[str, Read[dict[DefaultRuleName, DefaultRuleAction]]]]:
+    """Each segment's default rules' actions; segments without them are left out."""
+    return _per_segment(
+        wire, "defaults", lambda rows, place: _defaults(rows, names, place)
+    )
 
 
-BUSINESS_POLICY: Final = ProfileBusinessPolicy()
-DEFAULT_RULE_ACTIONS: Final = ProfileDefaultRules()
+BUSINESS_POLICY: Final = SegmentBinding[ProfileWire, tuple[BusinessPolicyRule, ...]](
+    "business_policy", _policies
+)
+DEFAULT_RULE_ACTIONS: Final = SegmentBinding[
+    ProfileWire, dict[DefaultRuleName, DefaultRuleAction]
+]("default_rules", _default_rule_actions)

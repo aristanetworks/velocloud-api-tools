@@ -2,21 +2,23 @@ import copy
 from datetime import timedelta
 from ipaddress import IPv4Network
 from pathlib import Path
-from typing import Any, cast
+from typing import Annotated, Any, Literal, cast, get_args
 
 import pytest
 import yaml
-from pydantic import BaseModel, TypeAdapter, ValidationError
+from pydantic import AfterValidator, BaseModel, TypeAdapter, ValidationError
+from pydantic_core import PydanticCustomError
 from pyvelo.config.flatten import flatten
 from pyvelo.config.load import validation_problems
 from pyvelo.config.model import (
+    RESOURCES,
     AddressGroup,
     Edge,
     Profile,
     Target,
     json_schemas,
 )
-from pyvelo.config.model.common import Duration, SortedSet
+from pyvelo.config.model.common import Duration, SortedSet, UserModel, refuse
 from pyvelo.config.model.policy import (
     DEFAULT_RULES,
     PolicyAction,
@@ -25,6 +27,8 @@ from pyvelo.config.model.policy import (
     Steering,
 )
 from pyvelo.config.model.profile import PerEdge
+from pyvelo.config.ownership import Kind
+from pyvelo.config.problems import Problem
 
 DATA = Path(__file__).parent / "hub_and_spokes"
 KINDS: dict[str, type[BaseModel]] = {
@@ -167,6 +171,17 @@ def test_repeated_firewall_rule_name_within_a_segment_refused() -> None:
     message = refused(Profile, data)
     assert 'segments["Global Segment"].firewall' in message
     assert "block-x" in message
+
+
+def test_a_problem_under_a_quoted_key_is_located_by_its_path() -> None:
+    data = load("profiles/ut1-spoke.yaml")
+    rules = data["segments"]["Global Segment"]["firewall"]
+    rules.append(dict(rules[0]))
+    with pytest.raises(ValidationError) as caught:
+        Profile.model_validate(data)
+    [problem] = validation_problems(caught.value, None)
+    assert problem.location == 'segments["Global Segment"].firewall'
+    assert problem.message.endswith("is used more than once; give each its own")
 
 
 def test_wan_routed_port_stating_a_segment_refused() -> None:
@@ -528,3 +543,38 @@ def test_a_loss_threshold_with_three_decimal_places_refused() -> None:
     assert problems(Steering, steering) == [
         "loss_pct: Decimal input should have no more than 2 decimal places"
     ]
+
+
+def test_refuse_carries_each_problem_with_its_path() -> None:
+    pairs = ((("steering", "port"), "give one"), (("x y",), "second"))
+    with pytest.raises(PydanticCustomError) as caught:
+        refuse(pairs)
+    assert caught.value.context == {
+        "text": 'steering.port: give one\n["x y"]: second',
+        "problems": pairs,
+    }
+
+
+def _path_like(_value: int) -> int:
+    raise ValueError("vlans.corp: not a path")
+
+
+class _Probe(UserModel):
+    a: Annotated[int, AfterValidator(_path_like)]
+
+
+def test_a_message_that_reads_like_a_path_stays_in_the_message() -> None:
+    with pytest.raises(ValidationError) as caught:
+        _Probe(a=1)
+    assert validation_problems(caught.value, None) == [
+        Problem(None, "a", "vlans.corp: not a path")
+    ]
+
+
+def test_the_kind_table_lists_every_kind_in_plan_order() -> None:
+    assert tuple(RESOURCES) == get_args(Kind.__value__)
+    assert set(json_schemas()) == {"Target", *RESOURCES}
+    assert all(
+        model.model_fields["kind"].annotation == Literal[kind]
+        for kind, model in RESOURCES.items()
+    )

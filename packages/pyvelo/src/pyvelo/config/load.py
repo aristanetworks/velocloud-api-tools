@@ -5,10 +5,11 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from pydantic import BaseModel, ValidationError
+from pydantic import ValidationError
 
-from pyvelo.config.flatten import FieldPath, parse_path, render_path
+from pyvelo.config.flatten import render_path
 from pyvelo.config.model import (
+    RESOURCES,
     AddressGroup,
     Edge,
     Profile,
@@ -16,6 +17,7 @@ from pyvelo.config.model import (
     ResourceKey,
     Target,
 )
+from pyvelo.config.model.common import PROBLEMS, FieldProblem
 from pyvelo.config.ownership import Kind
 from pyvelo.config.problems import DocumentError, Problem
 from pyvelo.config.yaml import load_yaml
@@ -30,12 +32,6 @@ _FOLDERS: dict[tuple[str, ...], Kind] = {
 _MISPLACED = (
     "YAML files belong in target.yaml, profiles/, edges/ or objects/address-groups/"
 )
-_MODELS: dict[str, type[BaseModel]] = {
-    "Target": Target,
-    "AddressGroup": AddressGroup,
-    "Profile": Profile,
-    "Edge": Edge,
-}
 
 
 @dataclass(frozen=True)
@@ -75,19 +71,6 @@ def _yaml_files(root: Path) -> Iterator[PurePosixPath]:
                 yield PurePosixPath(*path.parts)
 
 
-_VALUE_ERROR = "Value error, "
-
-
-def _split(line: str) -> tuple[FieldPath, str]:
-    start = line.find(": ")
-    while start != -1:
-        try:
-            return parse_path(line[:start]), line[start + 2 :]
-        except ValueError:
-            start = line.find(": ", start + 1)
-    return (), line
-
-
 def validation_problems(
     error: ValidationError, file: PurePosixPath | None
 ) -> list[Problem]:
@@ -95,14 +78,17 @@ def validation_problems(
     problems: list[Problem] = []
     for item in error.errors(include_url=False):
         loc = tuple(str(part) for part in item["loc"])
-        message = item["msg"]
-        if item["type"] != "value_error":
+        if item["type"] == PROBLEMS:
+            pairs: tuple[FieldProblem, ...] = item.get("ctx", {})["problems"]
+            problems += [
+                Problem(file, render_path((*loc, *path)), message)
+                for path, message in pairs
+            ]
+        elif item["type"] == "value_error":
+            message = item["msg"].removeprefix("Value error, ")
             problems.append(Problem(file, render_path(loc), message))
-            continue
-        message = message.removeprefix(_VALUE_ERROR)
-        for line in message.split("\n"):
-            path, text = _split(line)
-            problems.append(Problem(file, render_path((*loc, *path)), text))
+        else:
+            problems.append(Problem(file, render_path(loc), item["msg"]))
     return problems
 
 
@@ -123,7 +109,9 @@ def _mapping(
     return data
 
 
-def _read(root: Path, file: PurePosixPath, problems: list[Problem]) -> BaseModel | None:
+def _read(
+    root: Path, file: PurePosixPath, problems: list[Problem]
+) -> Target | Resource | None:
     folder_kind = _FOLDERS.get(file.parts[:-1])
     if file != _TARGET and folder_kind is None:
         problems.append(Problem(file, "", _MISPLACED))
@@ -142,8 +130,9 @@ def _read(root: Path, file: PurePosixPath, problems: list[Problem]) -> BaseModel
     if isinstance(name, str) and file != _TARGET and name != file.stem:
         message = f"must equal the file name {file.stem!r}, found {name!r}"
         problems.append(Problem(file, "name", message))
+    model = Target if folder_kind is None else RESOURCES[folder_kind]
     try:
-        return _MODELS[expected].model_validate(data)
+        return model.model_validate(data)
     except ValidationError as error:
         problems.extend(validation_problems(error, file))
         return None
@@ -153,7 +142,9 @@ def load_documents(root: Path) -> Documents:
     """Load every file under *root*; raises DocumentError listing all problems."""
     problems: list[Problem] = []
     target: Target | None = None
-    resources: dict[ResourceKey, Resource] = {}
+    address_groups: dict[str, AddressGroup] = {}
+    profiles: dict[str, Profile] = {}
+    edges: dict[str, Edge] = {}
     files: dict[ResourceKey, PurePosixPath] = {}
     first_by_folded: dict[tuple[str, str], PurePosixPath] = {}
     for file in _yaml_files(root):
@@ -163,7 +154,7 @@ def load_documents(root: Path) -> Documents:
         resource = _read(root, file, problems)
         if isinstance(resource, Target):
             target = resource
-        elif isinstance(resource, AddressGroup | Profile | Edge):
+        elif resource is not None:
             key = ResourceKey(resource.kind, resource.name)
             folded = (key.kind, key.name.casefold())
             if folded in first_by_folded:
@@ -173,7 +164,12 @@ def load_documents(root: Path) -> Documents:
                 problems.append(Problem(file, "name", message))
                 continue
             first_by_folded[folded] = file
-            resources[key] = resource
+            if isinstance(resource, AddressGroup):
+                address_groups[key.name] = resource
+            elif isinstance(resource, Profile):
+                profiles[key.name] = resource
+            else:
+                edges[key.name] = resource
             files[key] = file
     if not (root / _TARGET).is_file() and not any(p.file == _TARGET for p in problems):
         problems.append(Problem(_TARGET, "", "file is missing"))
@@ -181,10 +177,8 @@ def load_documents(root: Path) -> Documents:
         raise DocumentError(tuple(problems))
     return Documents(
         target=target,
-        address_groups={
-            k.name: r for k, r in resources.items() if isinstance(r, AddressGroup)
-        },
-        profiles={k.name: r for k, r in resources.items() if isinstance(r, Profile)},
-        edges={k.name: r for k, r in resources.items() if isinstance(r, Edge)},
+        address_groups=address_groups,
+        profiles=profiles,
+        edges=edges,
         files=files,
     )

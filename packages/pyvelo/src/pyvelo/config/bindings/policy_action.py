@@ -1,45 +1,65 @@
 """Reads of a business policy rule's action: class, priority, routes and steering."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Final, Literal, TypedDict
+from typing import Final, TypedDict
 
 from pyvelo.config.bindings.base import Names, Read, Unrepresentable
 from pyvelo.config.bindings.helpers import (
+    as_list,
     as_object,
-    built,
     expect,
-    lacks,
-    segment_refs,
-    shown,
+    read_each,
     typed,
     unknown_key,
 )
 from pyvelo.config.bindings.policy_steering import STEERING_KEYS, read_steering
-from pyvelo.config.bindings.vpn import HUB_REF
-from pyvelo.config.model.policy import DefaultRuleAction
+from pyvelo.config.bindings.vpn import edge_name, hub_services
+from pyvelo.config.flatten import render_value
+from pyvelo.config.model.policy import (
+    EdgeRoute,
+    InternetRoute,
+    NsdRoute,
+    PolicyRoutes,
+    Priority,
+    Scope,
+    ServiceClass,
+    Steering,
+)
 from pyvelo.config.snapshot import ProfileWire
-from pyvelo.core.json import Json, is_dict, is_list
-
-type Scope = Literal["any", "internet", "edge"]
+from pyvelo.core.json import Json, is_dict
 
 SCOPES: Final[dict[str, Scope]] = {
     "edge2Any": "any",
     "edge2Cloud": "internet",
     "edge2Edge": "edge",
 }
-SERVICE_CLASSES: Final = frozenset({"transactional", "bulk", "realtime"})
-PRIORITIES: Final = frozenset({"high", "normal", "low"})
-ROUTES: Final[dict[str, tuple[str, dict[str, str]]]] = {
-    "edge2CloudRouteAction": (
-        "internet",
-        {"gateway": "multi-path", "direct": "direct", "backhaul": "backhaul"},
-    ),
-    "edge2EdgeRouteAction": ("edges", {"auto": "auto", "gateway": "multi-path"}),
-    "edge2DataCenterRouteAction": (
-        "nsds",
-        {"auto": "auto", "gateway": "multi-path", "direct": "direct"},
-    ),
+SERVICE_CLASSES: Final[dict[str, ServiceClass]] = {
+    "transactional": "transactional",
+    "bulk": "bulk",
+    "realtime": "realtime",
 }
+PRIORITIES: Final[dict[str, Priority]] = {
+    "high": "high",
+    "normal": "normal",
+    "low": "low",
+}
+INTERNET_ROUTES: Final[dict[str, InternetRoute]] = {
+    "gateway": "multi-path",
+    "direct": "direct",
+    "backhaul": "backhaul",
+}
+EDGE_ROUTES: Final[dict[str, EdgeRoute]] = {"auto": "auto", "gateway": "multi-path"}
+NSD_ROUTES: Final[dict[str, NsdRoute]] = {
+    "auto": "auto",
+    "gateway": "multi-path",
+    "direct": "direct",
+}
+ROUTE_ACTIONS: Final = (
+    "edge2CloudRouteAction",
+    "edge2EdgeRouteAction",
+    "edge2DataCenterRouteAction",
+)
 NSD_ROUTE_TYPE: Final = "edge2DataCenter"
 TYPICAL_SCHEDULER: Final[dict[str, Json]] = {
     "bandwidth": -1,
@@ -75,12 +95,22 @@ BACKHAUL_CFG: Final[dict[str, Json]] = {
     "bypassGateway": False,
 }
 HUB_ENTRY: Final[dict[str, Json]] = {"type": "edgeHub"}
-HUB_ENTRY_KEYS: Final = frozenset({"edgeId", "name"})
+HUB_ENTRY_KEYS: Final = frozenset({"edgeId", "edgeLogicalId", "logicalId", "name"})
 
 
 class _HubEntry(TypedDict):
     edgeLogicalId: str
     logicalId: str
+
+
+class ActionParts(TypedDict):
+    """A rule action's fields as read from the wire, its scope aside."""
+
+    priority: Priority
+    service_class: ServiceClass
+    routes: PolicyRoutes
+    backhaul_hubs: tuple[str, ...]
+    steering: Steering
 
 
 @dataclass(frozen=True)
@@ -94,10 +124,12 @@ class Place:
 
 def action_keys(*extra: str) -> frozenset[str]:
     """The keys a rule action may have, with *extra*."""
-    return frozenset({"QoS", "allowConditionalBh", *ROUTES, *ACTION_FILLER, *extra})
+    return frozenset(
+        {"QoS", "allowConditionalBh", *ROUTE_ACTIONS, *ACTION_FILLER, *extra}
+    )
 
 
-def _qos(label: str, qos: dict[str, Json]) -> Read[tuple[str, str]]:
+def _qos(label: str, qos: dict[str, Json]) -> Read[tuple[ServiceClass, Priority]]:
     rx, tx = as_object(qos.get("rxScheduler")), as_object(qos.get("txScheduler"))
     if problem := (
         unknown_key(f"{label} QoS", qos, ("type", "rxScheduler", "txScheduler"))
@@ -107,14 +139,38 @@ def _qos(label: str, qos: dict[str, Json]) -> Read[tuple[str, str]]:
         or expect(f"{label} txScheduler", tx, TYPICAL_SCHEDULER)
     ):
         return problem
-    service_class, priority = qos.get("type"), rx.get("priority")
-    if not isinstance(service_class, str) or service_class not in SERVICE_CLASSES:
-        return Unrepresentable(f"{label}: service class is {shown(service_class)}")
-    if priority not in PRIORITIES or tx.get("priority") != priority:
+    stated, priority = qos.get("type"), rx.get("priority")
+    service_class = SERVICE_CLASSES.get(stated) if isinstance(stated, str) else None
+    if service_class is None:
+        return Unrepresentable(f"{label}: service class is {render_value(stated)}")
+    level = PRIORITIES.get(priority) if isinstance(priority, str) else None
+    if level is None or tx.get("priority") != priority:
         return Unrepresentable(
             f'{label}: priority is "{priority}" in and "{tx.get("priority")}" out'
         )
-    return service_class, str(priority)
+    return service_class, level
+
+
+def _hub(label: str, entry: Json, names: Names, place: Place) -> Read[str]:
+    if not is_dict(entry):
+        return Unrepresentable(f"{label}: a backhaul hub is not an object")
+    hub = unknown_key(label, entry, HUB_ENTRY, HUB_ENTRY_KEYS) or typed(
+        label, entry, _HubEntry
+    )
+    if isinstance(hub, Unrepresentable):
+        return hub
+    if problem := expect(label, entry, HUB_ENTRY):
+        return problem
+    name = edge_name(label, hub["edgeLogicalId"], names)
+    if isinstance(name, Unrepresentable):
+        return name
+    if hub["logicalId"] not in hub_services(
+        place.wire, place.segment, hub["edgeLogicalId"]
+    ):
+        return Unrepresentable(
+            f"{label}: hub {name!r} is not the profile's hub service"
+        )
+    return name
 
 
 def _hubs(
@@ -125,40 +181,17 @@ def _hubs(
         label, cfg, BACKHAUL_CFG
     ):
         return problem
-    services = segment_refs(place.wire, HUB_REF, place.segment)
-    found: list[str] = []
-    for entry in entries if is_list(entries) else []:
-        if not is_dict(entry):
-            return Unrepresentable(f"{label}: a backhaul hub is not an object")
-        if problem := (
-            unknown_key(
-                label, entry, HUB_ENTRY, HUB_ENTRY_KEYS, _HubEntry.__required_keys__
-            )
-            or lacks(label, entry, _HubEntry.__required_keys__)
-            or expect(label, entry, HUB_ENTRY)
-        ):
-            return problem
-        hub = typed(entry, _HubEntry)
-        name = names.edges.get(hub["edgeLogicalId"])
-        if name is None:
-            return Unrepresentable(
-                f"{label}: no edge has logicalId {hub['edgeLogicalId']!r}"
-            )
-        if not any(
-            row.get("logicalId") == hub["logicalId"]
-            and as_object(row.get("data")).get("logicalId") == hub["edgeLogicalId"]
-            for row in services
-        ):
-            return Unrepresentable(
-                f"{label}: hub {name!r} is not the profile's hub service"
-            )
-        found.append(name)
-    return tuple(found)
+    return read_each(as_list(entries), lambda entry: _hub(label, entry, names, place))
 
 
-def _route(
-    label: str, key: str, action: dict[str, Json], names: Names, place: Place
-) -> Read[tuple[str, tuple[str, ...]]]:
+def _route[R: str](  # noqa: PLR0913, PLR0917 (a route action with its table)
+    label: str,
+    key: str,
+    policies: Mapping[str, R],
+    action: dict[str, Json],
+    names: Names,
+    place: Place,
+) -> Read[tuple[R, tuple[str, ...]]]:
     route = as_object(action.get(key))
     at = f"{label} {key}"
     if problem := unknown_key(
@@ -166,54 +199,62 @@ def _route(
     ) or expect(at, route, TYPICAL_ROUTE, ROUTE_FILLER):
         return problem
     stated = route.get("routePolicy")
-    policy = ROUTES[key][1].get(stated) if isinstance(stated, str) else None
+    policy = policies.get(stated) if isinstance(stated, str) else None
     if policy is None:
-        return Unrepresentable(f"{at}: routePolicy is {shown(stated)}")
+        return Unrepresentable(f"{at}: routePolicy is {render_value(stated)}")
     cfg = as_object(route.get("routeCfg"))
-    if policy == "backhaul":
-        hubs = _hubs(f"{at} routeCfg", cfg, names, place)
-        return hubs if isinstance(hubs, Unrepresentable) else (policy, hubs)
-    return expect(at, route, {"routeCfg": {}}) or (policy, ())
+    hubs = (
+        _hubs(f"{at} routeCfg", cfg, names, place)
+        if policy == "backhaul"
+        else expect(at, route, {"routeCfg": {}}) or ()
+    )
+    return hubs if isinstance(hubs, Unrepresentable) else (policy, hubs)
 
 
 def _dscp(label: str, action: dict[str, Json], internet: str) -> Unrepresentable | None:
-    tags = {key: as_object(action.get(key)).get("linkOuterDscpTag") for key in ROUTES}
+    tags = {
+        key: as_object(action.get(key)).get("linkOuterDscpTag") for key in ROUTE_ACTIONS
+    }
     first, *rest = tags.values()
     if any(tag != first for tag in rest):
         return Unrepresentable(
-            f"{label}: the route actions' DSCP tags differ: {shown(tags)}"
+            f"{label}: the route actions' DSCP tags differ: {render_value(tags)}"
         )
     tag = first
     if tag not in ((None,) if internet == "direct" else (None, OVERLAY_DSCP)):
-        return Unrepresentable(f"{label}: linkOuterDscpTag is {shown(tag)}")
+        return Unrepresentable(f"{label}: linkOuterDscpTag is {render_value(tag)}")
     return None
 
 
 def _routes(
     label: str, action: dict[str, Json], names: Names, place: Place
-) -> Read[tuple[dict[str, str], tuple[str, ...]]]:
-    found: dict[str, str] = {}
-    hubs: tuple[str, ...] = ()
-    for key, (field, _) in ROUTES.items():
-        route = _route(label, key, action, names, place)
-        if isinstance(route, Unrepresentable):
-            return route
-        found[field], more = route
-        hubs += more
-    return _dscp(label, action, found["internet"]) or (found, hubs)
+) -> Read[tuple[PolicyRoutes, tuple[str, ...]]]:
+    internet_key, edges_key, nsds_key = ROUTE_ACTIONS
+    internet = _route(label, internet_key, INTERNET_ROUTES, action, names, place)
+    if isinstance(internet, Unrepresentable):
+        return internet
+    edges = _route(label, edges_key, EDGE_ROUTES, action, names, place)
+    if isinstance(edges, Unrepresentable):
+        return edges
+    nsds = _route(label, nsds_key, NSD_ROUTES, action, names, place)
+    if isinstance(nsds, Unrepresentable):
+        return nsds
+    routes = PolicyRoutes(internet=internet[0], edges=edges[0], nsds=nsds[0])
+    hubs = internet[1] + edges[1] + nsds[1]
+    return _dscp(label, action, routes.internet) or (routes, hubs)
 
 
 def read_action(
     label: str, action: dict[str, Json], names: Names, place: Place
-) -> Read[tuple[Scope, DefaultRuleAction]]:
-    """A rule action's wire scope and its action, or why it cannot be read."""
+) -> Read[tuple[Scope, ActionParts]]:
+    """A rule action's wire scope and its parts, or why it cannot be read."""
     route_type = action.get("routeType")
     scope = SCOPES.get(route_type) if isinstance(route_type, str) else None
     if scope is None:
         return Unrepresentable(
             f"{label}: scope is a Non SD-WAN Destination"
             if route_type == NSD_ROUTE_TYPE
-            else f"{label} action: routeType is {shown(route_type)}"
+            else f"{label} action: routeType is {render_value(route_type)}"
         )
     conditional = (
         {"allowConditionalBh": True} if place.conditional and scope != "edge" else {}
@@ -226,19 +267,14 @@ def read_action(
     routes = _routes(label, action, names, place)
     if isinstance(routes, Unrepresentable):
         return routes
-    steering = read_steering(label, action, qos[0], tuple(ROUTES))
+    service_class, priority = qos
+    steering = read_steering(label, action, service_class, ROUTE_ACTIONS)
     if isinstance(steering, Unrepresentable):
         return steering
-    read = built(
-        label,
-        lambda: DefaultRuleAction.model_validate(
-            {
-                "service_class": qos[0],
-                "priority": qos[1],
-                "routes": routes[0],
-                "backhaul_hubs": routes[1],
-                "steering": steering,
-            }
-        ),
+    return scope, ActionParts(
+        priority=priority,
+        service_class=service_class,
+        routes=routes[0],
+        backhaul_hubs=routes[1],
+        steering=steering,
     )
-    return read if isinstance(read, Unrepresentable) else (scope, read)

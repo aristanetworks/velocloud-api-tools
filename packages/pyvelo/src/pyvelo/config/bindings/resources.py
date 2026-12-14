@@ -1,10 +1,11 @@
 """Reads of what makes a resource: a profile's name, an edge's identity, a group."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from ipaddress import IPv4Network
-from typing import TypedDict, override
+from typing import Final, TypedDict
 
-from pyvelo.config.bindings.base import EdgeBinding, Names, Read, Unrepresentable
+from pyvelo.config.bindings.base import Binding, Names, Read, Unrepresentable
 from pyvelo.config.bindings.helpers import cidr, expect, typed
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
 from pyvelo.core.json import Json, is_dict, is_list
@@ -12,19 +13,18 @@ from pyvelo.wire.families import FAMILIES, family_of
 
 
 class _Licence(TypedDict):
-    id: int
-    name: str
+    name: Json
 
 
 class _EdgeRecord(TypedDict):
-    name: str
+    name: Json
     modelNumber: str
     licenses: list[_Licence]
 
 
 class _Prefix(TypedDict):
     ip: str
-    mask: str
+    mask: str | int
     rule_type: str
 
 
@@ -33,40 +33,62 @@ def profile_name(wire: ProfileWire) -> str:
     return str(wire.record["name"])
 
 
-def _identity(wire: EdgeWire) -> Read[dict[str, str | None]]:
-    record = typed(wire.record, _EdgeRecord)
-    label = f"edge {record['name']!r}"
-    if wire.profile is None:
-        return Unrepresentable(f"{label}: has no profile")
-    model = record["modelNumber"]
+@dataclass(frozen=True)
+class _Identity:
+    profile: str
+    model: str
+    licence: Json
+
+
+def edge_family(wire: EdgeWire) -> Read[str]:
+    """The edge's device family, or why its model number names none."""
+    model = str(wire.record.get("modelNumber"))
     family = family_of(model)
     if family not in FAMILIES:
-        return Unrepresentable(f"{label}: modelNumber {model!r} is no known family")
+        return Unrepresentable(f"modelNumber {model!r} is no known family")
+    return family
+
+
+def _identity(wire: EdgeWire) -> Read[_Identity]:
+    label = f"edge {wire.record.get('name')!r}"
+    record = typed(label, wire.record, _EdgeRecord)
+    if isinstance(record, Unrepresentable):
+        return record
+    if wire.profile is None:
+        return Unrepresentable(f"{label}: has no profile")
+    family = edge_family(wire)
+    if isinstance(family, Unrepresentable):
+        return Unrepresentable(f"{label}: {family.reason}")
     licences = [licence["name"] for licence in record["licenses"]]
     if len(licences) > 1:
         return Unrepresentable(
             f"{label}: licenses {', '.join(map(repr, licences))}; the files state one"
         )
-    return {
-        "profile": profile_name(wire.profile),
-        "model": family,
-        "licence": licences[0] if licences else None,
-    }
+    return _Identity(
+        profile_name(wire.profile), family, licences[0] if licences else None
+    )
 
 
-@dataclass
-class EdgeIdentity(EdgeBinding[str | None]):
-    """Reads one field of an edge's identity; one unreadable field holds all three."""
-
-    field: str
-
-    @override
-    def get(self, wire: EdgeWire, names: Names) -> Read[str | None]:
-        """The field's value, or why the identity cannot be read."""
+def _identity_part[T](
+    part: Callable[[_Identity], T],
+) -> Callable[[EdgeWire, Names], Read[T]]:
+    def get(wire: EdgeWire, names: Names) -> Read[T]:
+        del names
         identity = _identity(wire)
-        if isinstance(identity, Unrepresentable):
-            return identity
-        return identity[self.field]
+        return identity if isinstance(identity, Unrepresentable) else part(identity)
+
+    return get
+
+
+EDGE_PROFILE: Final = Binding[EdgeWire, str | None](
+    "profile", _identity_part(lambda identity: identity.profile)
+)
+EDGE_MODEL: Final = Binding[EdgeWire, str | None](
+    "model", _identity_part(lambda identity: identity.model)
+)
+EDGE_LICENCE: Final = Binding[EdgeWire, Json](
+    "licence", _identity_part(lambda identity: identity.licence)
+)
 
 
 def address_group_prefixes(row: dict[str, Json]) -> Read[tuple[IPv4Network, ...]]:
@@ -78,13 +100,15 @@ def address_group_prefixes(row: dict[str, Json]) -> Read[tuple[IPv4Network, ...]
     prefixes: list[IPv4Network] = []
     for value in data:
         item = value if is_dict(value) else {}
-        prefix = typed(item, _Prefix)
-        at = f"{label} entry {prefix.get('ip')}/{prefix.get('mask')}"
+        at = f"{label} entry {item.get('ip')}/{item.get('mask')}"
         if problem := expect(at, item, {"rule_type": "prefix"}):
             return problem
+        prefix = typed(at, item, _Prefix)
+        if isinstance(prefix, Unrepresentable):
+            return prefix
         try:
             address = cidr(prefix["ip"], prefix["mask"])
-        except (KeyError, ValueError):
+        except ValueError:
             return Unrepresentable(f"{at}: not an IPv4 address and mask")
         if address.ip != address.network.network_address:
             return Unrepresentable(f"{at}: the address has host bits set")

@@ -2,7 +2,7 @@
 
 import re
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from ipaddress import IPv4Network
@@ -18,6 +18,7 @@ from pydantic import (
     StringConstraints,
     WithJsonSchema,
 )
+from pydantic_core import PydanticCustomError
 
 from pyvelo.config.flatten import FieldPath, render_path
 from pyvelo.config.ownership import Kind, Ref, Set
@@ -31,6 +32,9 @@ _DURATION: Final = re.compile(r"([1-9][0-9]*)([smhd])")
 _LAN_PORTS: Final = frozenset({"wired", "sfp"})
 
 GLOBAL_SEGMENT: Final = "Global Segment"
+PROBLEMS: Final = "config_problems"
+
+type FieldProblem = tuple[FieldPath, str]
 
 
 class UserModel(BaseModel):
@@ -132,7 +136,9 @@ def lan_ports(family: str) -> dict[str, Port]:
     return {p.name: p for p in ports(family) if p.type in _LAN_PORTS}
 
 
-def port_problems(path: FieldPath, family: str, names: Iterable[str]) -> list[str]:
+def port_problems(
+    path: FieldPath, family: str, names: Iterable[str]
+) -> list[FieldProblem]:
     """What is wrong with *names* as the full list of *family*'s ports."""
     expected = lan_ports(family)
     missing = sorted(expected.keys() - set(names))
@@ -143,27 +149,36 @@ def port_problems(path: FieldPath, family: str, names: Iterable[str]) -> list[st
     wrong += [f"unknown {', '.join(unknown)}"] if unknown else []
     return [
         (
-            f"{render_path(path)}: {'; '.join(wrong)}; list exactly the {family}"
-            f" wired and SFP ports: {', '.join(expected)}"
+            path,
+            (
+                f"{'; '.join(wrong)}; list exactly the {family}"
+                f" wired and SFP ports: {', '.join(expected)}"
+            ),
         )
     ]
 
 
-def repeated_names(path: FieldPath, names: Iterable[str]) -> list[str]:
+def repeated_names(path: FieldPath, names: Iterable[str]) -> list[FieldProblem]:
     """A problem for each name listed more than once at *path*."""
     repeated = sorted(n for n, count in Counter(names).items() if count > 1)
     return [
-        f"{render_path(path)}: name {n!r} is used more than once; give each its own"
+        (path, f"name {n!r} is used more than once; give each its own")
         for n in repeated
     ]
 
 
-def refuse(problems: list[str]) -> None:
-    """Raise one error listing *problems*, if any."""
+def refuse(problems: Sequence[FieldProblem]) -> None:
+    """Raise one error carrying *problems*, if any."""
     if problems:
-        raise ValueError("\n".join(problems))
+        text = "\n".join(
+            f"{render_path(path)}: {message}" if path else message
+            for path, message in problems
+        )
+        raise PydanticCustomError(
+            PROBLEMS, "{text}", {"text": text, "problems": tuple(problems)}
+        )
 
 
-def names_of(mapping: Mapping[str, object]) -> str:
-    """The keys of *mapping*, for a message."""
-    return ", ".join(mapping) or "(none)"
+def names_of(names: Iterable[str]) -> str:
+    """*names* as a comma-separated list, or (none) if there are none."""
+    return ", ".join(names) or "(none)"

@@ -1,7 +1,6 @@
 import copy
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass
 from ipaddress import IPv4Interface, IPv4Network
 from pathlib import Path
 from typing import Any, Final
@@ -9,11 +8,11 @@ from typing import Any, Final
 import pytest
 from lab_stages import STAGES, snapshot
 from pyvelo.config import bindings
-from pyvelo.config.bindings.base import Names
+from pyvelo.config.bindings.base import Binding, Names, SegmentBinding
 from pyvelo.config.bindings.edge_interfaces import EDGE_INTERFACES
-from pyvelo.config.bindings.resources import EdgeIdentity
+from pyvelo.config.bindings.resources import EDGE_LICENCE
 from pyvelo.config.model import AddressGroup, Edge, Profile, ResourceKey
-from pyvelo.config.model.profile import PerEdge, Shared, Vlan
+from pyvelo.config.model.profile import PerEdge, Segment, Shared, Vlan
 from pyvelo.config.read import (
     Observation,
     observed_flat,
@@ -31,24 +30,14 @@ LICENCE: Final = (
 )
 
 
-@dataclass
-class Fixed:
-    field: str
-    value: object
-
-    def get(self, wire: ProfileWire | EdgeWire, names: Names) -> object:
-        del wire, names
-        return self.value
+def fixed(field: str, value: object) -> Binding[ProfileWire | EdgeWire, object]:
+    return Binding(field, lambda _wire, _names: value)
 
 
-@dataclass
-class FixedPerSegment:
-    field: str
-    value: Mapping[str, object]
-
-    def get(self, wire: ProfileWire | EdgeWire, names: Names) -> Mapping[str, object]:
-        del wire, names
-        return self.value
+def fixed_per_segment(
+    field: str, value: Mapping[str, object]
+) -> SegmentBinding[ProfileWire | EdgeWire, object]:
+    return SegmentBinding(field, lambda _wire, _names: value)
 
 
 def read_hub_edge() -> Observation:
@@ -64,8 +53,8 @@ def read_hub_profile() -> Observation:
 def test_profile_reads_with_no_bindings_but_existence(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(bindings, "PROFILE", [])
-    monkeypatch.setattr(bindings, "PROFILE_SEGMENT", [])
+    monkeypatch.setattr(bindings, "PROFILE", ())
+    monkeypatch.setattr(bindings, "PROFILE_SEGMENT", ())
     stage = snapshot("02-hub-profile-created")
     observation = read_profile(stage.profiles["ut1-hub"], Names.of(stage))
     assert observation.value == Profile(kind="Profile", name="ut1-hub")
@@ -76,7 +65,7 @@ def test_edge_without_an_interfaces_read_holds_interfaces(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        bindings, "EDGE", [b for b in bindings.EDGE if b is not EDGE_INTERFACES]
+        bindings, "EDGE", tuple(b for b in bindings.EDGE if b is not EDGE_INTERFACES)
     )
     stage = snapshot("04-hub-edge-provisioned")
     observation = read_edge("ut1-hub-1", stage.edges["ut1-hub-1"], Names.of(stage))
@@ -188,47 +177,39 @@ def test_lab_reads_match_the_goldens(stage: str) -> None:
     assert golden.read_text() == text
 
 
-def test_a_binding_for_an_unknown_field_is_refused(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(bindings, "EDGE", [*bindings.EDGE, Fixed("licnce", "x")])
+def test_a_binding_for_an_unknown_field_is_refused() -> None:
+    registry = (*bindings.EDGE, fixed("licnce", "x"))
     with pytest.raises(ValueError, match=r"^Edge bindings: no field 'licnce' to read"):
-        read_hub_edge()
+        bindings.checked(registry, Edge, bindings.FIXED)
 
 
-def test_a_binding_for_a_name_field_is_refused(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(bindings, "PROFILE", [Fixed("name", "x")])
+def test_a_binding_for_a_name_field_is_refused() -> None:
+    registry = (fixed("name", "x"),)
     with pytest.raises(ValueError, match=r"^Profile bindings: no field 'name' to read"):
-        read_hub_profile()
+        bindings.checked(registry, Profile, bindings.FIXED)
 
 
-def test_a_segment_binding_for_an_unknown_field_is_refused(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(bindings, "PROFILE_SEGMENT", [FixedPerSegment("vlans", {})])
+def test_a_segment_binding_for_an_unknown_field_is_refused() -> None:
+    registry = (fixed_per_segment("vlans", {}),)
     with pytest.raises(
         ValueError, match=r"^Segment bindings: no field 'vlans' to read"
     ):
-        read_hub_profile()
+        bindings.checked(registry, Segment)
 
 
-def test_two_bindings_for_one_field_are_refused(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(bindings, "EDGE", [*bindings.EDGE, EdgeIdentity("licence")])
+def test_two_bindings_for_one_field_are_refused() -> None:
+    registry = (*bindings.EDGE, EDGE_LICENCE)
     with pytest.raises(
         ValueError, match=r"^Edge bindings: 'licence' is read by more than one binding$"
     ):
-        read_hub_edge()
+        bindings.checked(registry, Edge, bindings.FIXED)
 
 
 def test_a_wrongly_typed_value_holds_its_field(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(bindings, "PROFILE", [Fixed("vlans", [1, 2])])
-    monkeypatch.setattr(bindings, "PROFILE_SEGMENT", [])
+    monkeypatch.setattr(bindings, "PROFILE", (fixed("vlans", [1, 2]),))
+    monkeypatch.setattr(bindings, "PROFILE_SEGMENT", ())
     observation = read_hub_profile()
     assert observation.held == {("vlans",): "Input should be a valid dictionary"}
     assert observed_flat(observation).leaves == {
@@ -241,14 +222,14 @@ def test_a_wrongly_typed_value_holds_its_field(
 def test_a_wrongly_typed_segment_value_holds_its_segment_field(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(bindings, "PROFILE", [])
+    monkeypatch.setattr(bindings, "PROFILE", ())
     monkeypatch.setattr(
         bindings,
         "PROFILE_SEGMENT",
-        [
-            FixedPerSegment("vpn", {"Global Segment": "on"}),
-            FixedPerSegment("firewall", {"Global Segment": ()}),
-        ],
+        (
+            fixed_per_segment("vpn", {"Global Segment": "on"}),
+            fixed_per_segment("firewall", {"Global Segment": ()}),
+        ),
     )
     observation = read_hub_profile()
     assert observation.held == {

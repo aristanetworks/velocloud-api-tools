@@ -1,28 +1,28 @@
 """Reads of an edge's BGP in each segment: neighbors and route filters."""
 
-import json
 import re
-from dataclasses import dataclass
 from ipaddress import IPv4Address, IPv4Network
-from typing import Final, Literal, TypedDict, override
+from typing import Final, Literal, TypedDict
 
 from pyvelo.config.bindings.base import (
-    EdgeSegmentBinding,
     Names,
     Read,
+    SegmentBinding,
     Unrepresentable,
 )
 from pyvelo.config.bindings.helpers import (
     as_object,
     built,
     expect,
-    lacks,
     listed,
     per_segment,
+    read_each,
+    read_keyed,
     segments_where,
     typed,
     unknown_key,
 )
+from pyvelo.config.flatten import render_value
 from pyvelo.config.model.edge import Bgp, FilterRule, Neighbor
 from pyvelo.config.snapshot import EdgeWire
 from pyvelo.core.json import Json, is_dict
@@ -59,16 +59,19 @@ ACTIONS: Final[dict[str, Literal["permit", "deny"]]] = {
 
 
 class _Neighbor(TypedDict):
-    neighborIp: str
+    neighborIp: str | int
     neighborAS: str
     inboundFilter: dict[str, Json]
     outboundFilter: dict[str, Json]
 
 
+type _FilterId = str | int | None
+
+
 class _Filter(TypedDict):
-    id: str
+    id: _FilterId
     name: str
-    rules: list[Json]
+    rules: Json
 
 
 def _rule(label: str, raw: Json) -> Read[FilterRule]:
@@ -87,11 +90,11 @@ def _rule(label: str, raw: Json) -> Read[FilterRule]:
     kind = ACTIONS.get(str(action.get("type")))
     if kind is None:
         return Unrepresentable(
-            f"{label}: action.type is {json.dumps(action.get('type'))}"
+            f"{label}: action.type is {render_value(action.get('type'))}"
         )
     values = action.get("values")
     if values != (NO_VALUE if kind == "permit" else []):
-        return Unrepresentable(f"{label}: action.values is {json.dumps(values)}")
+        return Unrepresentable(f"{label}: action.values is {render_value(values)}")
     try:
         prefix = IPv4Network(str(match.get("value")))
     except ValueError:
@@ -100,47 +103,58 @@ def _rule(label: str, raw: Json) -> Read[FilterRule]:
     return built(label, lambda: FilterRule(prefix=prefix, exact=exact, action=kind))
 
 
-def _filter(raw: Json) -> Read[tuple[str, str, tuple[FilterRule, ...]]]:
+def _filter(raw: Json) -> Read[tuple[_FilterId, str, tuple[FilterRule, ...]]]:
     if not is_dict(raw):
         return Unrepresentable("a filter is not an object")
-    if problem := lacks("filter", raw, _Filter.__required_keys__):
-        return problem
-    row = typed(raw, _Filter)
+    row = typed("filter", raw, _Filter)
+    if isinstance(row, Unrepresentable):
+        return row
     label = f"filter {row['name']!r}"
     items = listed(label, "rules", row["rules"])
     if isinstance(items, Unrepresentable):
         return items
-    rules: list[FilterRule] = []
-    for number, item in enumerate(items, 1):
-        rule = _rule(f"{label} rule {number}", item)
-        if isinstance(rule, Unrepresentable):
-            return rule
-        rules.append(rule)
-    return row["id"], row["name"], tuple(rules)
+    rules = read_each(
+        enumerate(items, 1),
+        lambda numbered: _rule(f"{label} rule {numbered[0]}", numbered[1]),
+    )
+    if isinstance(rules, Unrepresentable):
+        return rules
+    return row["id"], row["name"], rules
+
+
+def _twice(name: str) -> str:
+    return f"filter {name!r}: listed twice"
 
 
 def _filters(
     raw: Json,
-) -> Read[tuple[dict[str, str], dict[str, tuple[FilterRule, ...]]]]:
+) -> Read[tuple[dict[_FilterId, str], dict[str, tuple[FilterRule, ...]]]]:
     items = listed("BGP", "filters", raw)
     if isinstance(items, Unrepresentable):
         return items
-    names: dict[str, str] = {}
-    found: dict[str, tuple[FilterRule, ...]] = {}
-    for item in items:
-        read = _filter(item)
-        if isinstance(read, Unrepresentable):
-            return read
-        identity, name, rules = read
-        if name in found or identity in names:
-            return Unrepresentable(f"filter {name!r}: listed twice")
-        names[identity] = name
-        found[name] = rules
-    return names, found
+    ids: set[_FilterId] = set()
+
+    def read(item: Json) -> Read[tuple[str, tuple[_FilterId, tuple[FilterRule, ...]]]]:
+        found = _filter(item)
+        if isinstance(found, Unrepresentable):
+            return found
+        identity, name, rules = found
+        if identity in ids:
+            return Unrepresentable(_twice(name))
+        ids.add(identity)
+        return name, (identity, rules)
+
+    found = read_keyed(items, read, _twice)
+    if isinstance(found, Unrepresentable):
+        return found
+    return (
+        {identity: name for name, (identity, _) in found.items()},
+        {name: rules for name, (_, rules) in found.items()},
+    )
 
 
 def _filter_names(
-    label: str, side: str, block: dict[str, Json], names: dict[str, str]
+    label: str, side: str, block: dict[str, Json], names: dict[_FilterId, str]
 ) -> Read[tuple[str, ...]]:
     ids = listed(f"{label} {side}", "ids", block.get("ids"))
     if isinstance(ids, Unrepresentable):
@@ -164,16 +178,16 @@ def _endpoint(label: str, row: _Neighbor) -> Read[tuple[IPv4Address, int]]:
         )
 
 
-def _neighbor(raw: Json, names: dict[str, str]) -> Read[tuple[IPv4Address, Neighbor]]:
+def _neighbor(
+    raw: Json, names: dict[_FilterId, str]
+) -> Read[tuple[IPv4Address, Neighbor]]:
     if not is_dict(raw):
         return Unrepresentable("a neighbor is not an object")
     label = f"neighbor {raw.get('neighborIp')}"
-    if problem := lacks(label, raw, _Neighbor.__required_keys__) or expect(
-        label, raw, TYPICAL_NEIGHBOR
-    ):
-        return problem
-    row = typed(raw, _Neighbor)
-    endpoint = _endpoint(label, row)
+    row = typed(label, raw, _Neighbor)
+    if isinstance(row, Unrepresentable):
+        return row
+    endpoint = expect(label, raw, TYPICAL_NEIGHBOR) or _endpoint(label, row)
     if isinstance(endpoint, Unrepresentable):
         return endpoint
     address, remote_as = endpoint
@@ -190,31 +204,28 @@ def _neighbor(raw: Json, names: dict[str, str]) -> Read[tuple[IPv4Address, Neigh
     return neighbor if isinstance(neighbor, Unrepresentable) else (address, neighbor)
 
 
-def _neighbors(raw: Json, names: dict[str, str]) -> Read[dict[IPv4Address, Neighbor]]:
+def _neighbors(
+    raw: Json, names: dict[_FilterId, str]
+) -> Read[dict[IPv4Address, Neighbor]]:
     items = listed("BGP", "neighbors", raw)
     if isinstance(items, Unrepresentable):
         return items
-    found: dict[IPv4Address, Neighbor] = {}
-    for item in items:
-        read = _neighbor(item, names)
-        if isinstance(read, Unrepresentable):
-            return read
-        address, neighbor = read
-        if address in found:
-            return Unrepresentable(f"neighbor {address}: listed twice")
-        found[address] = neighbor
-    return found
+    return read_keyed(
+        items,
+        lambda item: _neighbor(item, names),
+        lambda address: f"neighbor {address}: listed twice",
+    )
 
 
 def _local_as(block: dict[str, Json]) -> Read[int]:
     asn, lower = block.get("ASN"), block.get("asn")
     if asn is not None and lower is not None and str(lower) != str(asn):
         return Unrepresentable(
-            f"ASN is {json.dumps(asn)} but asn is {json.dumps(lower)}"
+            f"ASN is {render_value(asn)} but asn is {render_value(lower)}"
         )
     key, value = ("asn", lower) if asn is None and lower is not None else ("ASN", asn)
     if isinstance(value, bool) or not DIGITS.fullmatch(str(value)):
-        return Unrepresentable(f"{key} is {json.dumps(value)}, not a number")
+        return Unrepresentable(f"{key} is {render_value(value)}, not a number")
     return int(str(value))
 
 
@@ -249,45 +260,39 @@ def _bgp_on(entry: dict[str, Json]) -> bool:
     return as_object(entry.get("bgp")).get("enabled") is True
 
 
-@dataclass
-class EdgeBgp(EdgeSegmentBinding[Bgp | None]):
-    """Reads the edge's own BGP per segment; BGP the edge does not own is held."""
+def _bgps(wire: EdgeWire, names: Names) -> Read[dict[str, Read[Bgp | None]]]:
+    """The edge's own BGP of each segment; BGP the edge does not own is held."""
+    del names
+    inherited = (
+        segments_where(wire.profile, "deviceSettings", _bgp_on)
+        if wire.profile
+        else frozenset[str]()
+    )
+    if isinstance(inherited, Unrepresentable):
+        return per_segment(wire, "deviceSettings", lambda _, __: inherited)
+    owned: set[str] = set()
 
-    field: str = "bgp"
+    def segment(name: str, entry: dict[str, Json]) -> Read[Bgp | None] | None:
+        block = as_object(entry.get("bgp"))
+        if block.get("override") is True:
+            owned.add(name)
+            return _bgp(block) if block.get("enabled") is True else None
+        if block.get("enabled") is True:
+            return Unrepresentable(
+                "BGP: enabled is true but override is"
+                f" {render_value(block.get('override'))};"
+                " the edge does not own this BGP"
+            )
+        return None
 
-    @override
-    def get(self, wire: EdgeWire, names: Names) -> Read[dict[str, Read[Bgp | None]]]:
-        """The edge's own BGP of each segment that has some, or why not."""
-        inherited = (
-            segments_where(wire.profile, "deviceSettings", _bgp_on)
-            if wire.profile
-            else frozenset[str]()
-        )
-        if isinstance(inherited, Unrepresentable):
-            return per_segment(wire, "deviceSettings", lambda _, __: inherited)
-        owned: set[str] = set()
-
-        def segment(name: str, entry: dict[str, Json]) -> Read[Bgp | None] | None:
-            block = as_object(entry.get("bgp"))
-            if block.get("override") is True:
-                owned.add(name)
-                return _bgp(block) if block.get("enabled") is True else None
-            if block.get("enabled") is True:
-                return Unrepresentable(
-                    "BGP: enabled is true but override is"
-                    f" {json.dumps(block.get('override'))};"
-                    " the edge does not own this BGP"
-                )
-            return None
-
-        found: Read[dict[str, Read[Bgp | None]]] = per_segment(
-            wire, "deviceSettings", segment
-        )
-        if isinstance(found, Unrepresentable):
-            return found
-        for name in inherited - owned:
-            _ = found.setdefault(name, Unrepresentable(INHERITED))
+    found: Read[dict[str, Read[Bgp | None]]] = per_segment(
+        wire, "deviceSettings", segment
+    )
+    if isinstance(found, Unrepresentable):
         return found
+    for name in inherited - owned:
+        _ = found.setdefault(name, Unrepresentable(INHERITED))
+    return found
 
 
-BGP: Final = EdgeBgp()
+BGP: Final = SegmentBinding[EdgeWire, Bgp | None]("bgp", _bgps)

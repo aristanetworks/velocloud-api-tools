@@ -5,11 +5,13 @@ from ipaddress import IPv4Network
 from typing import Final
 
 from pyvelo.config.bindings.base import Names, Read, Unrepresentable
-from pyvelo.config.bindings.helpers import built, expect, read_each, shown
+from pyvelo.config.bindings.helpers import built, expect, read_each
+from pyvelo.config.flatten import render_value
 from pyvelo.config.model.profile import Destination, GroupRef
 from pyvelo.core.json import Json, is_dict
 
-ANY_MASKS: Final = ("any", "255.255.255.255")
+ANY_HOST: Final = "255.255.255.255"
+ANY_MASKS: Final = ("any", ANY_HOST)
 TYPICAL_MATCH: Final[dict[str, Json]] = {
     "classid": -1,
     "dipV6": "any",
@@ -43,7 +45,7 @@ def _any_mask(
     mask = match.get(key)
     if mask in ANY_MASKS:
         return None
-    return Unrepresentable(f'{label} match: {key} is {shown(mask)}, not "any"')
+    return Unrepresentable(f'{label} match: {key} is {render_value(mask)}, not "any"')
 
 
 def rule_destination(

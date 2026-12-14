@@ -1,19 +1,42 @@
 import copy
 import itertools
-from collections.abc import Callable
 from decimal import Decimal
 from ipaddress import IPv4Network
-from typing import Any, Final
+from typing import Any, Final, TypeAliasType, get_args
 
 import pytest
-from lab_stages import STAGES, readable, rule_step, snapshot
+from lab_stages import STAGES, Change, edited, profile_at, readable, rule_step, snapshot
 from pyvelo.config.bindings.base import Names, Unrepresentable
 from pyvelo.config.bindings.business_policy import (
     BUSINESS_POLICY,
+    DEFAULT_PROTOCOLS,
     DEFAULT_RULE_ACTIONS,
 )
 from pyvelo.config.bindings.firewall import FIREWALL
-from pyvelo.config.model.policy import DefaultRuleAction, PolicyRoutes, Steering
+from pyvelo.config.bindings.policy_action import (
+    EDGE_ROUTES,
+    INTERNET_ROUTES,
+    NSD_ROUTES,
+    PRIORITIES,
+    SCOPES,
+    SERVICE_CLASSES,
+)
+from pyvelo.config.bindings.policy_steering import LINK_POLICIES, SERVICE_GROUPS
+from pyvelo.config.model.policy import (
+    DEFAULT_RULES,
+    DefaultRuleAction,
+    DefaultRuleName,
+    EdgeRoute,
+    InternetRoute,
+    NsdRoute,
+    PolicyRoutes,
+    Priority,
+    Scope,
+    ServiceClass,
+    Steering,
+    SteeringMode,
+    TransportGroup,
+)
 from pyvelo.config.model.profile import (
     BusinessPolicyRule,
     FirewallMatch,
@@ -58,18 +81,9 @@ CORRECTING: Final = Steering(
 )
 
 
-def profile(stage: str, name: str = "ut1-spoke") -> tuple[ProfileWire, Names]:
-    found = snapshot(stage)
-    return found.profiles[name], Names.of(found)
-
-
-def changed(
-    stage: str, module: str, change: Callable[[Any], None]
-) -> tuple[ProfileWire, Names]:
-    wire, names = profile(stage)
-    modules: Any = copy.deepcopy(dict(wire.modules))
-    change(modules[module]["data"]["segments"][0])
-    return ProfileWire(wire.record, modules), names
+def changed(stage: str, module: str, change: Change) -> tuple[ProfileWire, Names]:
+    wire, names = profile_at(stage)
+    return edited(wire, lambda m: change(m[module]["data"]["segments"][0])), names
 
 
 def first_segment(wire: ProfileWire, module: str) -> Any:
@@ -98,11 +112,11 @@ def keep_only_critical_app(segment: Any) -> None:
 
 
 def test_a_new_profile_reads_allow_any() -> None:
-    assert firewall(profile("15-css-profile")) == (ALLOW_ANY,)
+    assert firewall(profile_at("15-css-profile")) == (ALLOW_ANY,)
 
 
 def test_block_x_reads_its_address_group_before_allow_any() -> None:
-    wire, names = profile("16-rules")
+    wire, names = profile_at("16-rules")
     block_x = rule(first_segment(wire, "firewall"), "block-x")
     assert block_x["match"]["dip"] == "any"
     assert names.address_groups[block_x["match"]["dAddressGroup"]] == "ut1-dc-servers"
@@ -110,7 +124,7 @@ def test_block_x_reads_its_address_group_before_allow_any() -> None:
 
 
 def test_removing_block_x_reads_allow_any_alone() -> None:
-    assert firewall(profile("22-remove-block-x")) == (ALLOW_ANY,)
+    assert firewall(profile_at("22-remove-block-x")) == (ALLOW_ANY,)
 
 
 def test_a_firewall_rule_to_a_prefix_reads_the_prefix() -> None:
@@ -180,7 +194,7 @@ def test_a_segment_without_firewall_rules_is_left_out() -> None:
 
 
 def test_the_seeded_business_policy_reads_every_rule_in_order() -> None:
-    wire, names = profile("16-rules")
+    wire, names = profile_at("16-rules")
     rules = readable(policy((wire, names)))
     assert isinstance(rules, tuple)
     by_name = {r.name: r for r in rules}
@@ -211,7 +225,7 @@ def test_critical_app_reads_alone() -> None:
 
 @pytest.mark.parametrize("stage", ["08-hub-designated", "09-backhaul"])
 def test_conditional_backhaul_on_every_rule_is_not_read(stage: str) -> None:
-    wire, names = profile(stage)
+    wire, names = profile_at(stage)
     rules = first_segment(wire, "QOS")["rules"]
     assert all(
         ("allowConditionalBh" in r["action"]) == (stage == "09-backhaul") for r in rules
@@ -222,8 +236,8 @@ def test_conditional_backhaul_on_every_rule_is_not_read(stage: str) -> None:
 
 
 def test_the_policy_read_is_equal_across_conditional_backhaul() -> None:
-    assert BUSINESS_POLICY.get(*profile("08-hub-designated")) == BUSINESS_POLICY.get(
-        *profile("09-backhaul")
+    assert BUSINESS_POLICY.get(*profile_at("08-hub-designated")) == BUSINESS_POLICY.get(
+        *profile_at("09-backhaul")
     )
 
 
@@ -257,14 +271,14 @@ def test_a_rule_stamped_for_conditional_backhaul_when_it_is_off_reads() -> None:
 
 
 def test_deleting_box_reads_the_other_seeded_rules_unchanged() -> None:
-    before = readable(policy(profile("26-delete-address-group")))
-    after = readable(policy(profile("27-delete-box-rule")))
+    before = readable(policy(profile_at("26-delete-address-group")))
+    after = readable(policy(profile_at("27-delete-box-rule")))
     assert isinstance(before, tuple)
     assert after == tuple(r for r in before if r.name != "Box")
 
 
 def test_the_hub_profile_reads_its_seeded_rules() -> None:
-    rules = readable(policy(profile("02-hub-profile-created", "ut1-hub")))
+    rules = readable(policy(profile_at("02-hub-profile-created", "ut1-hub")))
     assert isinstance(rules, tuple)
     assert len(rules) == 22
 
@@ -378,7 +392,7 @@ def test_the_default_rules_alone_read_as_no_policy() -> None:
     def change(segment: Any) -> None:
         segment["rules"] = []
 
-    assert len(first_segment(profile("16-rules")[0], "QOS")["defaults"]) == 4
+    assert len(first_segment(profile_at("16-rules")[0], "QOS")["defaults"]) == 4
     assert BUSINESS_POLICY.get(*changed("16-rules", "QOS", change)) == {}
 
 
@@ -410,11 +424,12 @@ def test_two_policy_rules_with_one_name_are_unrepresentable() -> None:
 
 
 def test_a_segment_listed_twice_is_unrepresentable() -> None:
-    wire, names = profile("16-rules")
-    modules: Any = copy.deepcopy(dict(wire.modules))
-    segments = modules["firewall"]["data"]["segments"]
-    segments.append(copy.deepcopy(segments[0]))
-    assert FIREWALL.get(ProfileWire(wire.record, modules), names) == {
+    def twice(modules: Any) -> None:
+        segments = modules["firewall"]["data"]["segments"]
+        segments.append(copy.deepcopy(segments[0]))
+
+    wire, names = profile_at("16-rules")
+    assert FIREWALL.get(edited(wire, twice), names) == {
         SEGMENT: Unrepresentable("segment 'Global Segment': listed twice in firewall")
     }
 
@@ -448,13 +463,14 @@ def test_a_firewall_segment_without_a_name_holds_every_segment() -> None:
     }
 
 
-def stepped(name: str, change: Callable[[Any], None] | None = None) -> object:
-    wire, names = profile("30-default-rules-saved")
-    modules: Any = copy.deepcopy(dict(wire.modules))
-    modules["QOS"]["data"] = rule_step(name)
-    if change is not None:
-        change(modules["QOS"]["data"]["segments"][0])
-    return policy((ProfileWire(wire.record, modules), names))
+def stepped(name: str, change: Change | None = None) -> object:
+    def step(modules: Any) -> None:
+        modules["QOS"]["data"] = rule_step(name)
+        if change is not None:
+            change(modules["QOS"]["data"]["segments"][0])
+
+    wire, names = profile_at("30-default-rules-saved")
+    return policy((edited(wire, step), names))
 
 
 def rules_of(found: object) -> dict[str, BusinessPolicyRule]:
@@ -559,8 +575,8 @@ def test_restoring_critical_app_reads_the_default_routes() -> None:
 
 
 def test_a_saved_seeded_rule_reads_as_seeded() -> None:
-    before = rules_of(policy(profile("28-default-rules-undeletable")))["Skype"]
-    after = rules_of(policy(profile("29-seeded-rules-saved")))["Skype"]
+    before = rules_of(policy(profile_at("28-default-rules-undeletable")))["Skype"]
+    after = rules_of(policy(profile_at("29-seeded-rules-saved")))["Skype"]
     assert (
         before
         == after
@@ -580,8 +596,8 @@ def defaults(wire_names: tuple[ProfileWire, Names]) -> object:
 
 
 def test_saved_default_rules_read_as_seeded() -> None:
-    seeded = defaults(profile("29-seeded-rules-saved"))
-    assert seeded == defaults(profile("30-default-rules-saved"))
+    seeded = defaults(profile_at("29-seeded-rules-saved"))
+    assert seeded == defaults(profile_at("30-default-rules-saved"))
     realtime = {"priority": "high", "service_class": "realtime"}
     normal: dict[str, object] = {"priority": "normal"}
     assert seeded == {
@@ -645,7 +661,7 @@ def test_a_missing_default_rule_holds_the_default_rules() -> None:
     ) == {
         SEGMENT: Unrepresentable(
             'default rules: the segment has ["Default-Internet-UDP",'
-            ' "Default-Internet-Other", "Default-Any-UDP"]'
+            '"Default-Internet-Other","Default-Any-UDP"]'
         )
     }
 
@@ -657,9 +673,9 @@ def test_route_actions_steering_differently_are_unrepresentable() -> None:
 
     assert stepped("00-baseline", change) == Unrepresentable(
         "business policy rule 'critical-app': the route actions steer differently:"
-        ' {"edge2CloudRouteAction": ["preferred", "ALL", "auto", "auto"],'
-        ' "edge2DataCenterRouteAction": ["auto", "ALL", "auto", "auto"],'
-        ' "edge2EdgeRouteAction": ["auto", "ALL", "auto", "auto"]}'
+        ' {"edge2CloudRouteAction":["preferred","ALL","auto","auto"],'
+        '"edge2DataCenterRouteAction":["auto","ALL","auto","auto"],'
+        '"edge2EdgeRouteAction":["auto","ALL","auto","auto"]}'
     )
 
 
@@ -743,8 +759,8 @@ def test_route_actions_with_different_dscp_tags_are_unrepresentable() -> None:
 
     assert stepped("00-baseline", change) == Unrepresentable(
         "business policy rule 'critical-app': the route actions' DSCP tags differ:"
-        ' {"edge2CloudRouteAction": "CS0", "edge2DataCenterRouteAction": "CS0",'
-        ' "edge2EdgeRouteAction": null}'
+        ' {"edge2CloudRouteAction":"CS0","edge2DataCenterRouteAction":"CS0",'
+        '"edge2EdgeRouteAction":null}'
     )
 
 
@@ -796,8 +812,8 @@ def test_one_route_action_with_an_object_dscp_tag_is_unrepresentable() -> None:
 
     assert stepped("00-baseline", change) == Unrepresentable(
         "business policy rule 'critical-app': the route actions' DSCP tags differ:"
-        ' {"edge2CloudRouteAction": "CS0", "edge2DataCenterRouteAction": "CS0",'
-        ' "edge2EdgeRouteAction": {}}'
+        ' {"edge2CloudRouteAction":"CS0","edge2DataCenterRouteAction":"CS0",'
+        '"edge2EdgeRouteAction":{}}'
     )
 
 
@@ -820,4 +836,43 @@ def test_a_jitter_threshold_with_a_leading_zero_is_unrepresentable() -> None:
     assert stepped("07-steer-available-and-bc-rt-ec", change) == Unrepresentable(
         "business policy rule 'Business Collaboration' sla: jitterMs is \"015\","
         ' not written as "15"'
+    )
+
+
+def test_the_wire_tables_name_every_value_the_model_allows() -> None:
+    def values(alias: TypeAliasType) -> set[object]:
+        return set(get_args(alias.__value__))
+
+    assert set(SERVICE_CLASSES.values()) == values(ServiceClass)
+    assert set(PRIORITIES.values()) == values(Priority)
+    assert set(SCOPES.values()) == values(Scope)
+    assert set(INTERNET_ROUTES.values()) == values(InternetRoute)
+    assert set(EDGE_ROUTES.values()) == values(EdgeRoute)
+    assert set(NSD_ROUTES.values()) == values(NsdRoute)
+    assert set(LINK_POLICIES.values()) == values(SteeringMode)
+    assert {g for g in SERVICE_GROUPS.values() if g} == values(TransportGroup)
+
+
+def test_default_rule_tables_agree() -> None:
+    assert get_args(DefaultRuleName.__value__) == DEFAULT_RULES
+    assert set(DEFAULT_PROTOCOLS) == set(DEFAULT_RULES)
+
+
+def test_a_refused_action_is_reported_before_an_unreadable_match() -> None:
+    edited: list[str] = []
+
+    def edit(segment: Any) -> None:
+        rule = next(
+            r
+            for r in segment["rules"]
+            if r["action"]["edge2CloudRouteAction"]["linkPolicy"] == "preferredCorrect"
+        )
+        rule["action"]["QoS"]["type"] = "bulk"
+        rule["match"]["appid"] = "x"
+        edited.append(rule["name"])
+
+    found = stepped("05-steer-preferred-ec", edit)
+    assert found == Unrepresentable(
+        f"business policy rule {edited[0]!r}:"
+        " steering.mode: bulk traffic cannot use error-correction"
     )

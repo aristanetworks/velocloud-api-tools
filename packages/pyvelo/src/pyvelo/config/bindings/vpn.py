@@ -1,20 +1,19 @@
 """Reads of a profile's VPN per segment: hubs, backhaul and conditional backhaul."""
 
 from collections.abc import Mapping
-from dataclasses import dataclass
-from typing import Final, TypedDict, override
+from typing import Final, TypedDict
 
 from pyvelo.config.bindings.base import (
     Names,
-    ProfileSegmentBinding,
     Read,
+    SegmentBinding,
     Unrepresentable,
 )
 from pyvelo.config.bindings.helpers import (
+    as_list,
     as_object,
     built,
     expect,
-    lacks,
     per_segment,
     segment_refs,
     typed,
@@ -22,7 +21,7 @@ from pyvelo.config.bindings.helpers import (
 )
 from pyvelo.config.model.profile import Vpn
 from pyvelo.config.snapshot import ProfileWire
-from pyvelo.core.json import Json, is_dict, is_list
+from pyvelo.core.json import Json, is_dict
 
 HUB_REF: Final = "deviceSettings:vpn:edgeHub"
 TYPICAL: Final[dict[str, Json]] = {
@@ -59,21 +58,36 @@ class _Entry(TypedDict):
     type: str
 
 
+def edge_name(label: str, logical_id: str, names: Names) -> Read[str]:
+    """The name of the edge with *logical_id*, or why none has it."""
+    name = names.edges.get(logical_id)
+    if name is None:
+        return Unrepresentable(f"{label}: no edge has logicalId {logical_id!r}")
+    return name
+
+
+def hub_services(wire: ProfileWire, segment: str, edge_logical_id: str) -> list[Json]:
+    """The logicalId of each of the segment's hub service rows for the edge."""
+    return [
+        row.get("logicalId")
+        for row in segment_refs(wire, HUB_REF, segment)
+        if as_object(row.get("data")).get("logicalId") == edge_logical_id
+    ]
+
+
 def _edges(label: str, raw: Json, names: Names) -> Read[tuple[str, ...]]:
     found: list[str] = []
-    for item in raw if is_list(raw) else []:
+    for item in as_list(raw):
         if not is_dict(item):
             return Unrepresentable(f"{label}: an entry is not an object")
-        if problem := (
-            unknown_key(label, item, ENTRY_KEYS)
-            or lacks(label, item, _Entry.__required_keys__)
-            or expect(label, item, TYPICAL_ENTRY)
-        ):
+        entry = unknown_key(label, item, ENTRY_KEYS) or typed(label, item, _Entry)
+        if isinstance(entry, Unrepresentable):
+            return entry
+        if problem := expect(label, item, TYPICAL_ENTRY):
             return problem
-        logical_id = typed(item, _Entry)["logicalId"]
-        name = names.edges.get(logical_id)
-        if name is None:
-            return Unrepresentable(f"{label}: no edge has logicalId {logical_id!r}")
+        name = edge_name(label, entry["logicalId"], names)
+        if isinstance(name, Unrepresentable):
+            return name
         found.append(name)
     return tuple(found)
 
@@ -93,13 +107,8 @@ def _roles_problem(
     wire: ProfileWire, segment: str, vpn: Vpn, names: Names
 ) -> Unrepresentable | None:
     logical_ids = {name: logical_id for logical_id, name in names.edges.items()}
-    services = segment_refs(wire, HUB_REF, segment)
     for hub in dict.fromkeys((*vpn.hubs, *vpn.backhaul)):
-        listed = [
-            row.get("logicalId")
-            for row in services
-            if as_object(row.get("data")).get("logicalId") == logical_ids[hub]
-        ]
+        listed = hub_services(wire, segment, logical_ids[hub])
         roles = names.hub_roles.get(str(listed[0])) if len(listed) == 1 else None
         if roles is None:
             return Unrepresentable(f"hub {hub!r} has no hub service")
@@ -146,23 +155,16 @@ def _vpn(
     return _roles_problem(wire, segment, vpn, names) or vpn
 
 
-@dataclass
-class ProfileVpn(ProfileSegmentBinding[Vpn | None]):
-    """Reads the profile's VPN per segment; segments with VPN off are left out."""
+def _vpns(wire: ProfileWire, names: Names) -> Read[dict[str, Read[Vpn | None]]]:
+    """The VPN of each segment that has it on; segments with VPN off are left out."""
 
-    field: str = "vpn"
+    def segment(name: str, entry: dict[str, Json]) -> Read[Vpn | None] | None:
+        block = entry.get("vpn")
+        if not is_dict(block) or block.get("enabled") is not True:
+            return None
+        return _vpn(wire, name, block, names)
 
-    @override
-    def get(self, wire: ProfileWire, names: Names) -> Read[dict[str, Read[Vpn | None]]]:
-        """The VPN of each segment that has it on, or why it cannot be read."""
-
-        def segment(name: str, entry: dict[str, Json]) -> Read[Vpn | None] | None:
-            block = entry.get("vpn")
-            if not is_dict(block) or block.get("enabled") is not True:
-                return None
-            return _vpn(wire, name, block, names)
-
-        return per_segment(wire, "deviceSettings", segment)
+    return per_segment(wire, "deviceSettings", segment)
 
 
-VPN: Final = ProfileVpn()
+VPN: Final = SegmentBinding[ProfileWire, Vpn | None]("vpn", _vpns)

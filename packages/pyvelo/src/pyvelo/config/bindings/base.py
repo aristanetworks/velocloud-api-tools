@@ -19,9 +19,9 @@ Names: the names of the edges, address groups, applications and categories that 
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Protocol, Self
+from typing import Self
 
-from pyvelo.config.snapshot import EdgeWire, ProfileWire, Snapshot
+from pyvelo.config.snapshot import EdgeWire, Snapshot
 from pyvelo.core.json import Json, is_dict
 
 
@@ -68,41 +68,17 @@ class Names:
 type EdgeGuard = Callable[[EdgeWire], Unrepresentable | None]
 
 
-class ProfileBinding[T](Protocol):
-    """Reads one Profile field."""
+@dataclass(frozen=True)
+class Binding[W, T]:
+    """Reads one slice of a profile's or edge's wire JSON into one field."""
 
     field: str
-
-    def get(self, wire: ProfileWire, names: Names) -> Read[T]:
-        """The field's value, or why it cannot be read."""
-        ...
+    get: Callable[[W, Names], Read[T]]
 
 
-class ProfileSegmentBinding[T](Protocol):
-    """Reads one Segment field of each of a profile's segments."""
+@dataclass(frozen=True)
+class SegmentBinding[W, T]:
+    """Reads one field of each segment, by segment name."""
 
     field: str
-
-    def get(self, wire: ProfileWire, names: Names) -> Read[Mapping[str, Read[T]]]:
-        """The field's value per segment name, or why it cannot be read."""
-        ...
-
-
-class EdgeBinding[T](Protocol):
-    """Reads one Edge field."""
-
-    field: str
-
-    def get(self, wire: EdgeWire, names: Names) -> Read[T]:
-        """The field's value, or why it cannot be read."""
-        ...
-
-
-class EdgeSegmentBinding[T](Protocol):
-    """Reads one EdgeSegment field of each of an edge's segments."""
-
-    field: str
-
-    def get(self, wire: EdgeWire, names: Names) -> Read[Mapping[str, Read[T]]]:
-        """The field's value per segment name, or why it cannot be read."""
-        ...
+    get: Callable[[W, Names], Read[Mapping[str, Read[T]]]]

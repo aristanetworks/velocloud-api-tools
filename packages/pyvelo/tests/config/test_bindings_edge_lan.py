@@ -1,17 +1,19 @@
 import copy
-from collections.abc import Callable
 from ipaddress import IPv4Address, IPv4Interface
 from typing import Any, Final
 
 import pytest
-from lab_stages import snapshot
-from pyvelo.config.bindings.base import Names, Read, Unrepresentable
+from lab_stages import Change, edge_at, edited, snapshot
+from pyvelo.config.bindings import edge_interfaces
+from pyvelo.config.bindings.base import Binding, Names, Read, Unrepresentable
 from pyvelo.config.bindings.edge_interfaces import EDGE_INTERFACES
 from pyvelo.config.bindings.edge_vlans import EDGE_VLANS
+from pyvelo.config.bindings.interfaces import INTERFACES
 from pyvelo.config.model.common import lan_ports
 from pyvelo.config.model.edge import EdgeInterface, EdgeVlan
+from pyvelo.config.model.profile import ModelSettings
 from pyvelo.config.read import read_edge
-from pyvelo.config.snapshot import EdgeWire
+from pyvelo.config.snapshot import EdgeWire, ProfileWire
 
 NO_ADDRESSES: Final = dict.fromkeys(lan_ports("edge6X0"), EdgeInterface())
 SPOKE_1_VLANS: Final = {
@@ -25,22 +27,13 @@ SPOKE_2_VLANS: Final = {
 HUB_GE4: Final = EdgeInterface(address=IPv4Interface("192.0.2.2/30"))
 
 
-def edge(stage: str, name: str) -> tuple[EdgeWire, Names]:
-    found = snapshot(stage)
-    return found.edges[name], Names.of(found)
-
-
-def changed(
-    stage: str, name: str, change: Callable[[Any], None]
-) -> tuple[EdgeWire, Names]:
-    wire, names = edge(stage, name)
-    modules = copy.deepcopy(dict(wire.modules))
-    change(modules["deviceSettings"]["data"])
-    return EdgeWire(wire.record, modules, wire.profile), names
+def changed(stage: str, name: str, change: Change) -> tuple[EdgeWire, Names]:
+    wire, names = edge_at(stage, name)
+    return edited(wire, lambda m: change(m["deviceSettings"]["data"])), names
 
 
 def device_settings(stage: str, name: str) -> Any:
-    found: Any = edge(stage, name)[0].modules["deviceSettings"]["data"]
+    found: Any = edge_at(stage, name)[0].modules["deviceSettings"]["data"]
     return found
 
 
@@ -49,11 +42,11 @@ def row(rows: list[Any], key: str, value: object) -> Any:
 
 
 def read_vlans(stage: str, name: str) -> Read[dict[str, EdgeVlan]]:
-    return EDGE_VLANS.get(*edge(stage, name))
+    return EDGE_VLANS.get(*edge_at(stage, name))
 
 
 def read_interfaces(stage: str, name: str) -> Read[dict[str, EdgeInterface]]:
-    return EDGE_INTERFACES.get(*edge(stage, name))
+    return EDGE_INTERFACES.get(*edge_at(stage, name))
 
 
 def test_spoke_edges_read_their_per_edge_vlan_addresses() -> None:
@@ -86,12 +79,12 @@ def test_an_overridden_edge_vlan_holds_the_edge_vlans() -> None:
     )
     assert read_vlans("18-spoke2-guest-override", "ut1-spoke-1") == SPOKE_1_VLANS
     observation = read_edge(
-        "ut1-spoke-2", *edge("18-spoke2-guest-override", "ut1-spoke-2")
+        "ut1-spoke-2", *edge_at("18-spoke2-guest-override", "ut1-spoke-2")
     )
     assert observation.held == {("vlans",): reason}
 
 
-def held_vlans(change: Callable[[Any], None]) -> dict[tuple[str, ...], str]:
+def held_vlans(change: Change) -> dict[tuple[str, ...], str]:
     wire, names = changed("17-spoke-edges", "ut1-spoke-1", change)
     return dict(read_edge("ut1-spoke-1", wire, names).held)
 
@@ -174,6 +167,26 @@ def test_hub_edge_reads_a_ge4_gateway() -> None:
     }
 
 
+def test_an_edge_reads_its_profile_ports_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[ProfileWire] = []
+
+    def counted(wire: ProfileWire, names: Names) -> Read[dict[str, ModelSettings]]:
+        calls.append(wire)
+        return INTERFACES.get(wire, names)
+
+    def own_ge3(data: Any) -> None:
+        row(data["routedInterfaces"], "name", "GE3")["override"] = False
+
+    monkeypatch.setattr(
+        edge_interfaces, "INTERFACES", Binding(INTERFACES.field, counted)
+    )
+    found = EDGE_INTERFACES.get(*changed("05-hub-edge-ge4-bgp", "ut1-hub-1", own_ge3))
+    assert found == {**NO_ADDRESSES, "GE4": HUB_GE4}
+    assert len(calls) == 1
+
+
 def test_provisioned_copies_of_the_profile_ports_are_generated() -> None:
     rows = device_settings("04-hub-edge-provisioned", "ut1-hub-1")["routedInterfaces"]
     assert len(rows) == 10
@@ -198,6 +211,16 @@ def test_edge_row_for_a_vlan_the_profile_lacks_is_unrepresentable() -> None:
 
     found = EDGE_VLANS.get(*changed("17-spoke-edges", "ut1-spoke-1", vlan_77))
     assert found == Unrepresentable("VLAN 77: the profile has no such VLAN")
+
+
+def test_an_edge_vlan_row_of_another_shape_is_unrepresentable() -> None:
+    def text_prefix(data: Any) -> None:
+        row(data["lan"]["networks"], "vlanId", 10)["cidrPrefix"] = "24"
+
+    found = EDGE_VLANS.get(*changed("17-spoke-edges", "ut1-spoke-1", text_prefix))
+    assert found == Unrepresentable(
+        "VLAN 10: cidrPrefix: Input should be a valid integer"
+    )
 
 
 def test_static_address_on_a_dhcp_port_is_unrepresentable() -> None:
@@ -237,7 +260,7 @@ def test_edge_switched_port_row_is_unrepresentable() -> None:
     wire, names = changed(stage, "ut1-spoke-1", edge_ge2)
     assert read_edge("ut1-spoke-1", wire, names).held == {
         ("interfaces",): (
-            "edge sets switched port GE2: edge overrides are not supported"
+            "edge sets switched port GE2: edge overrides are not supported yet"
         )
     }
 
@@ -249,3 +272,47 @@ def test_an_edge_port_address_with_a_set_key_is_unrepresentable(key: str) -> Non
 
     found = EDGE_INTERFACES.get(*changed("05-hub-edge-ge4-bgp", "ut1-hub-1", set_key))
     assert found == Unrepresentable(f'port GE4: {key} is "x", not null')
+
+
+@pytest.mark.parametrize(("value", "shown"), [(True, "true"), ("yes", '"yes"')])
+def test_an_overridden_port_of_another_shape_is_held_for_the_override(
+    value: object, shown: str
+) -> None:
+    def override_ge4(data: Any) -> None:
+        ge4 = row(data["routedInterfaces"], "name", "GE4")
+        ge4["override"] = value
+        del ge4["addressing"]["type"]
+
+    found = EDGE_INTERFACES.get(
+        *changed("05-hub-edge-ge4-bgp", "ut1-hub-1", override_ge4)
+    )
+    assert found == Unrepresentable(
+        f"port GE4: override is {shown}; the edge overrides the profile"
+    )
+
+
+def test_a_port_address_of_another_shape_is_unrepresentable() -> None:
+    def numeric_ip(data: Any) -> None:
+        row(data["routedInterfaces"], "name", "GE4")["addressing"]["cidrIp"] = 7
+
+    found = EDGE_INTERFACES.get(
+        *changed("05-hub-edge-ge4-bgp", "ut1-hub-1", numeric_ip)
+    )
+    assert found == Unrepresentable(
+        "port GE4: addressing.cidrIp: Input should be a valid string"
+    )
+
+
+def test_a_port_address_with_a_text_prefix_and_a_numeric_gateway_reads() -> None:
+    def spelled(data: Any) -> None:
+        addressing = row(data["routedInterfaces"], "name", "GE4")["addressing"]
+        addressing["cidrPrefix"] = "30"
+        addressing["gateway"] = int(IPv4Address("192.0.2.1"))
+
+    found = EDGE_INTERFACES.get(*changed("05-hub-edge-ge4-bgp", "ut1-hub-1", spelled))
+    assert found == {
+        **NO_ADDRESSES,
+        "GE4": EdgeInterface(
+            address=IPv4Interface("192.0.2.2/30"), gateway=IPv4Address("192.0.2.1")
+        ),
+    }

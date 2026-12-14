@@ -9,6 +9,7 @@ from pyvelo.config.flatten import FieldPath, render_path
 from pyvelo.config.model.common import (
     Asn,
     Family,
+    FieldProblem,
     Name,
     SegmentName,
     UserModel,
@@ -117,24 +118,28 @@ class Edge(UserModel):
         return self
 
 
-def _gateway_problems(port: str, interface: EdgeInterface) -> list[str]:
-    at = render_path(("interfaces", port, "gateway"))
+def _gateway_problems(port: str, interface: EdgeInterface) -> list[FieldProblem]:
+    at = ("interfaces", port, "gateway")
     if interface.gateway is None:
         return []
     if interface.address is None:
-        return [f"{at}: a gateway needs an address; add address or drop gateway"]
+        return [(at, "a gateway needs an address; add address or drop gateway")]
     if interface.gateway not in interface.address.network:
         return [
             (
-                f"{at}: {interface.gateway} is outside {interface.address.network};"
-                " write a gateway in the address's network"
+                at,
+                (
+                    f"{interface.gateway} is outside {interface.address.network};"
+                    " write a gateway in the address's network"
+                ),
             )
         ]
     return []
 
 
-def _filter_problems(path: FieldPath, bgp: Bgp) -> list[str]:
-    problems: list[str] = []
+def _filter_problems(path: FieldPath, bgp: Bgp) -> list[FieldProblem]:
+    filters = render_path((*path, "filters"))
+    problems: list[FieldProblem] = []
     for address, neighbor in bgp.neighbors.items():
         for direction, names in (
             ("inbound", neighbor.inbound),
@@ -142,9 +147,13 @@ def _filter_problems(path: FieldPath, bgp: Bgp) -> list[str]:
         ):
             unknown = [n for n in names if n not in bgp.filters]
             if unknown:
-                at = render_path((*path, "neighbors", str(address), direction))
                 problems.append(
-                    f"{at}: unknown filter {', '.join(unknown)}; name one of"
-                    f" {render_path((*path, 'filters'))}: {names_of(bgp.filters)}"
+                    (
+                        (*path, "neighbors", str(address), direction),
+                        (
+                            f"unknown filter {', '.join(unknown)}; name one of"
+                            f" {filters}: {names_of(bgp.filters)}"
+                        ),
+                    )
                 )
     return problems

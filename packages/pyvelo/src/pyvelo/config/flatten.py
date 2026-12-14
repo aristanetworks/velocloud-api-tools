@@ -3,7 +3,7 @@
 import json
 import re
 import types
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import (
     Annotated,
@@ -25,7 +25,7 @@ from pyvelo.config.ownership import (
     Set,
     Shape,
 )
-from pyvelo.core.json import Json, is_dict, is_list
+from pyvelo.core.json import ABSENT, Json, Value, is_dict, is_list
 
 type FieldPath = tuple[str, ...]
 
@@ -57,6 +57,13 @@ def render_path(path: FieldPath) -> str:
         else:
             parts.append(f"[{json.dumps(segment, ensure_ascii=False)}]")
     return "".join(parts)
+
+
+def render_value(value: Value) -> str:
+    """*value* as compact JSON, or absent."""
+    if value is ABSENT:
+        return "absent"
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
 def parse_path(text: str) -> FieldPath:
@@ -118,9 +125,9 @@ class _Walk:
         value: Json,
         path: FieldPath,
     ) -> None:
-        core, found = unwrap(annotation)
+        core, marks = marked(annotation, metadata)
         shape = next(
-            (m for m in (*metadata, *found) if isinstance(m, Shape.__value__)),
+            (m for m in marks if isinstance(m, Shape.__value__)),
             _default(core),
         )
         if isinstance(shape, CreateOnly):
@@ -131,9 +138,8 @@ class _Walk:
             case Granular() if isinstance(core, type) and issubclass(core, BaseModel):
                 self.model(core, value, path)
             case KeyedMap() if is_dict(value):
-                args = get_args(core)
                 for key, item in value.items():
-                    self.value(args[-1] if args else object, (), item, (*path, key))
+                    self.value(item_type(core), (), item, (*path, key))
             case Set() if is_list(value):
                 self.leaves.update({(*path, str(member)): True for member in value})
             case Ordered(key=key) if is_list(value) and value:
@@ -144,6 +150,22 @@ class _Walk:
                 pass
             case _:
                 self.leaves[path] = value
+
+
+def marked(
+    annotation: object, metadata: Iterable[object] = ()
+) -> tuple[object, tuple[object, ...]]:
+    """*annotation* unwrapped, and *metadata* followed by the markers inside it."""
+    core, found = unwrap(annotation)
+    return core, (*metadata, *found)
+
+
+def item_type(core: object) -> object:
+    """What a map's values or a list's items are annotated as, else object."""
+    args = get_args(core)
+    if get_origin(core) is tuple and args:
+        return args[0]
+    return args[-1] if args else object
 
 
 def unwrap(annotation: object) -> tuple[object, tuple[object, ...]]:

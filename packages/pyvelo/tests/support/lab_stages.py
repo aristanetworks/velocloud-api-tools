@@ -1,13 +1,17 @@
+import copy
+import dataclasses
 import functools
 import json
+from collections.abc import Callable
 from pathlib import Path
-from typing import Final, cast
+from typing import Any, Final, cast
 
-from pyvelo.config.bindings.base import Unrepresentable
-from pyvelo.config.snapshot import Snapshot, snapshot_from_json
+from pyvelo.config.bindings.base import Names, Unrepresentable
+from pyvelo.config.snapshot import EdgeWire, ProfileWire, Snapshot, snapshot_from_json
 from pyvelo.core.json import Json
 
 type Entries = dict[str, dict[str, Json]]
+type Change = Callable[[Any], None]
 
 FIXTURES: Final = (
     Path(__file__).parents[1] / "fixtures" / "lab" / "7.0.1.2" / "hub_and_spokes"
@@ -73,6 +77,22 @@ def snapshot(stage: str) -> Snapshot:
     return snapshot_from_json(
         stage_json(stage), applications(), categories(), application_categories()
     )
+
+
+def profile_at(stage: str, name: str = "ut1-spoke") -> tuple[ProfileWire, Names]:
+    found = snapshot(stage)
+    return found.profiles[name], Names.of(found)
+
+
+def edge_at(stage: str, name: str) -> tuple[EdgeWire, Names]:
+    found = snapshot(stage)
+    return found.edges[name], Names.of(found)
+
+
+def edited[W: (ProfileWire, EdgeWire)](wire: W, change: Change) -> W:
+    modules = copy.deepcopy(dict(wire.modules))
+    change(modules)
+    return dataclasses.replace(wire, modules=modules)
 
 
 def rule_step(name: str) -> dict[str, Json]:

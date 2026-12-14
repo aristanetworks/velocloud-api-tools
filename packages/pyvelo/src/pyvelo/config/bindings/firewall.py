@@ -1,12 +1,11 @@
 """Reads of a profile's outbound firewall rules per segment."""
 
-from dataclasses import dataclass
-from typing import Final, override
+from typing import Final
 
 from pyvelo.config.bindings.base import (
     Names,
-    ProfileSegmentBinding,
     Read,
+    SegmentBinding,
     Unrepresentable,
 )
 from pyvelo.config.bindings.helpers import (
@@ -89,27 +88,22 @@ def _rule(row: Json, names: Names) -> Read[FirewallRule]:
     )
 
 
-@dataclass
-class ProfileFirewall(ProfileSegmentBinding[tuple[FirewallRule, ...]]):
-    """Reads each segment's outbound rules; segments without rules are left out."""
+def _firewalls(
+    wire: ProfileWire, names: Names
+) -> Read[dict[str, Read[tuple[FirewallRule, ...]]]]:
+    """Each segment's outbound rules; segments without rules are left out."""
 
-    field: str = "firewall"
+    def segment(
+        _: str, entry: dict[str, Json]
+    ) -> Read[tuple[FirewallRule, ...]] | None:
+        rows = entry.get("outbound")
+        if not is_list(rows) or not rows:
+            return None
+        return read_rules("firewall", rows, lambda row: _rule(row, names))
 
-    @override
-    def get(
-        self, wire: ProfileWire, names: Names
-    ) -> Read[dict[str, Read[tuple[FirewallRule, ...]]]]:
-        """The outbound rules of each segment that has some, or why not."""
-
-        def segment(
-            _: str, entry: dict[str, Json]
-        ) -> Read[tuple[FirewallRule, ...]] | None:
-            rows = entry.get("outbound")
-            if not is_list(rows) or not rows:
-                return None
-            return read_rules("firewall", rows, lambda row: _rule(row, names))
-
-        return per_segment(wire, "firewall", segment)
+    return per_segment(wire, "firewall", segment)
 
 
-FIREWALL: Final = ProfileFirewall()
+FIREWALL: Final = SegmentBinding[ProfileWire, tuple[FirewallRule, ...]](
+    "firewall", _firewalls
+)

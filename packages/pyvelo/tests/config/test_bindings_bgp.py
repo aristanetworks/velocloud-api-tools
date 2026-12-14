@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any, Final
 
 import pytest
-from lab_stages import STAGES, readable, snapshot
+from lab_stages import STAGES, Change, edge_at, edited, readable, snapshot
 from pyvelo.config.bindings.base import Names, Read, Unrepresentable
 from pyvelo.config.bindings.bgp import BGP
 from pyvelo.config.load import load_documents
@@ -14,18 +14,17 @@ from pyvelo.config.snapshot import EdgeWire
 
 DATA: Final = Path(__file__).parent / "hub_and_spokes"
 SEGMENT: Final = "Global Segment"
+STAGE: Final = "05-hub-edge-ge4-bgp"
+HUB: Final = "ut1-hub-1"
 
 
-def hub(stage: str = "05-hub-edge-ge4-bgp") -> tuple[EdgeWire, Names]:
-    found = snapshot(stage)
-    return found.edges["ut1-hub-1"], Names.of(found)
+def bgp_of(modules: Any) -> Any:
+    return modules["deviceSettings"]["data"]["segments"][0]["bgp"]
 
 
-def changed(change: Callable[[Any], None]) -> tuple[EdgeWire, Names]:
-    wire, names = hub()
-    modules: Any = copy.deepcopy(dict(wire.modules))
-    change(modules["deviceSettings"]["data"]["segments"][0]["bgp"])
-    return EdgeWire(wire.record, modules, wire.profile), names
+def changed(change: Change) -> tuple[EdgeWire, Names]:
+    wire, names = edge_at(STAGE, HUB)
+    return edited(wire, lambda m: change(bgp_of(m))), names
 
 
 def read(wire_names: tuple[EdgeWire, Names]) -> Read[Bgp | None]:
@@ -35,11 +34,11 @@ def read(wire_names: tuple[EdgeWire, Names]) -> Read[Bgp | None]:
 def test_the_hub_edge_reads_the_bgp_the_files_state() -> None:
     expected = load_documents(DATA).edges["ut1-hub-1"].segments[SEGMENT].bgp
     assert expected is not None
-    assert read(hub()) == expected
+    assert read(edge_at(STAGE, HUB)) == expected
 
 
 def test_the_hub_edge_reads_its_neighbor_and_filter_in_full() -> None:
-    assert read(hub()) == Bgp(
+    assert read(edge_at(STAGE, HUB)) == Bgp(
         local_as=65000,
         neighbors={
             IPv4Address("192.0.2.1"): Neighbor(remote_as=65100, inbound=("allow-dc",))
@@ -54,7 +53,7 @@ def test_the_hub_edge_reads_its_neighbor_and_filter_in_full() -> None:
 
 
 def test_a_provisioned_edge_has_no_bgp() -> None:
-    assert read(hub("04-hub-edge-provisioned")) is None
+    assert read(edge_at("04-hub-edge-provisioned", HUB)) is None
 
 
 def test_no_edge_in_any_stage_has_unreadable_bgp() -> None:
@@ -238,6 +237,20 @@ def test_a_list_that_is_no_list_is_unrepresentable(
     )
 
 
+@pytest.mark.parametrize(
+    ("key", "reason"),
+    [
+        ("inboundFilter", "inboundFilter: Input should be a valid dictionary"),
+        ("neighborAS", "neighborAS: Input should be a valid string"),
+    ],
+)
+def test_a_neighbor_of_another_shape_is_unrepresentable(key: str, reason: str) -> None:
+    def null(bgp: Any) -> None:
+        bgp["neighbors"][0][key] = None
+
+    assert read(changed(null)) == Unrepresentable(f"neighbor 192.0.2.1: {reason}")
+
+
 def test_a_filter_rule_with_an_unknown_key_is_unrepresentable() -> None:
     def extra(bgp: Any) -> None:
         bgp["filters"][0]["rules"][0]["id"] = "x"
@@ -256,3 +269,20 @@ def test_a_repeated_profile_segment_holds_the_edge_bgp_as_repeated() -> None:
             "segment 'Global Segment': listed twice in deviceSettings"
         )
     }
+
+
+def test_a_neighbor_reads_a_numeric_address() -> None:
+    def numeric(bgp: Any) -> None:
+        bgp["neighbors"][0]["neighborIp"] = int(IPv4Address("192.0.2.1"))
+
+    assert read(changed(numeric)) == read(edge_at(STAGE, HUB))
+
+
+def test_a_filter_no_neighbor_names_reads_whatever_id_it_has() -> None:
+    def unnamed(bgp: Any) -> None:
+        bgp["neighbors"][0]["inboundFilter"]["ids"] = []
+        bgp["filters"][0]["id"] = 7
+
+    found = read(changed(unnamed))
+    assert isinstance(found, Bgp)
+    assert list(found.filters) == ["allow-dc"]

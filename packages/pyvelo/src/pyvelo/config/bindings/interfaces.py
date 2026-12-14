@@ -2,14 +2,14 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Final, Literal, TypedDict, override
+from typing import Final, Literal, TypedDict
 
-from pyvelo.config.bindings.base import Names, ProfileBinding, Read, Unrepresentable
+from pyvelo.config.bindings.base import Binding, Names, Read, Unrepresentable
 from pyvelo.config.bindings.helpers import (
     built,
     expect,
-    lacks,
     module_data,
+    rows_at,
     segment_ids,
     typed,
 )
@@ -91,7 +91,7 @@ ADDRESSING: Final[dict[Json, Literal["dhcp", "static"]]] = {
 
 class _Switched(TypedDict):
     name: str
-    disabled: bool
+    disabled: Json
     portMode: str
     vlanIds: Json
     l2: dict[str, Json]
@@ -99,7 +99,7 @@ class _Switched(TypedDict):
 
 class _Routed(TypedDict):
     name: str
-    disabled: bool
+    disabled: Json
     wanOverlay: str
     segmentId: int
     addressing: dict[str, Json]
@@ -111,13 +111,6 @@ class _Routed(TypedDict):
 class _Context:
     vlans: dict[int, tuple[str, ...]]
     segments: dict[int, str]
-
-
-def _rows(block: dict[str, Json], *path: str) -> list[dict[str, Json]]:
-    found: Json = block
-    for key in path:
-        found = found.get(key) if is_dict(found) else None
-    return [row for row in found if is_dict(row)] if is_list(found) else []
 
 
 def _vlan_list(label: str, ids: Json, at: _Context) -> Read[tuple[str, ...]]:
@@ -139,9 +132,9 @@ def _vlan_list(label: str, ids: Json, at: _Context) -> Read[tuple[str, ...]]:
 
 
 def _switched(label: str, raw: dict[str, Json], at: _Context) -> Read[Interface]:
-    if problem := lacks(label, raw, _Switched.__required_keys__):
-        return problem
-    row = typed(raw, _Switched)
+    row = typed(label, raw, _Switched)
+    if isinstance(row, Unrepresentable):
+        return row
     if problem := expect(label, raw, TYPICAL_SWITCHED) or expect(
         f"{label} l2", row["l2"], TYPICAL_L2
     ):
@@ -180,9 +173,9 @@ def _role_and_addressing(
 
 
 def _routed(label: str, raw: dict[str, Json], at: _Context) -> Read[Interface]:
-    if problem := lacks(label, raw, _Routed.__required_keys__):
-        return problem
-    row = typed(raw, _Routed)
+    row = typed(label, raw, _Routed)
+    if isinstance(row, Unrepresentable):
+        return row
     kind = _role_and_addressing(label, row)
     if isinstance(kind, Unrepresentable):
         return kind
@@ -233,8 +226,8 @@ def _unmodelled(family: str, row: dict[str, Json]) -> bool:
 def _family(family: str, block: dict[str, Json], at: _Context) -> Read[ModelSettings]:
     lan = lan_ports(family)
     rows: list[tuple[dict[str, Json], _Reader]] = [
-        *((row, _switched) for row in _rows(block, "lan", "interfaces")),
-        *((row, _routed) for row in _rows(block, "routedInterfaces")),
+        *((row, _switched) for row in rows_at(block, "lan", "interfaces")),
+        *((row, _routed) for row in rows_at(block, "routedInterfaces")),
     ]
     found: dict[str, Interface] = {}
     for row, read in rows:
@@ -259,29 +252,21 @@ def _family(family: str, block: dict[str, Json], at: _Context) -> Read[ModelSett
     )
 
 
-@dataclass
-class Interfaces(ProfileBinding[dict[str, ModelSettings]]):
-    """Reads the profile's per-family ports; one unreadable family holds them all."""
-
-    field: str = "models"
-
-    @override
-    def get(self, wire: ProfileWire, names: Names) -> Read[dict[str, ModelSettings]]:
-        """The profile's port settings by family, or why they cannot be read."""
-        models = module_data(wire, "deviceSettings").get("models")
-        blocks = models if is_dict(models) else {}
-        if unknown := sorted(set(blocks) - FAMILIES):
-            return Unrepresentable(
-                f"models: no known device family {', '.join(unknown)}"
-            )
-        at = _Context(vlan_names(wire), segment_ids(wire))
-        found: dict[str, ModelSettings] = {}
-        for family, block in sorted(blocks.items()):
-            settings = _family(family, block if is_dict(block) else {}, at)
-            if isinstance(settings, Unrepresentable):
-                return settings
-            found[family] = settings
-        return found
+def _models(wire: ProfileWire, names: Names) -> Read[dict[str, ModelSettings]]:
+    """The profile's port settings by family; one unreadable family holds them all."""
+    del names
+    models = module_data(wire, "deviceSettings").get("models")
+    blocks = models if is_dict(models) else {}
+    if unknown := sorted(set(blocks) - FAMILIES):
+        return Unrepresentable(f"models: no known device family {', '.join(unknown)}")
+    at = _Context(vlan_names(wire), segment_ids(wire))
+    found: dict[str, ModelSettings] = {}
+    for family, block in sorted(blocks.items()):
+        settings = _family(family, block if is_dict(block) else {}, at)
+        if isinstance(settings, Unrepresentable):
+            return settings
+        found[family] = settings
+    return found
 
 
-INTERFACES: Final = Interfaces()
+INTERFACES: Final = Binding[ProfileWire, dict[str, ModelSettings]]("models", _models)

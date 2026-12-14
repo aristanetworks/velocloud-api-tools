@@ -3,16 +3,16 @@
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import PurePosixPath
-from typing import cast, get_args, get_origin
+from typing import cast, get_origin
 
 from pydantic import BaseModel
 
-from pyvelo.config.flatten import FieldPath, render_path, unwrap
+from pyvelo.config.flatten import FieldPath, item_type, marked, render_path
 from pyvelo.config.load import Documents
 from pyvelo.config.model import Edge, Profile, Resource, ResourceKey
-from pyvelo.config.model.common import GLOBAL_SEGMENT
+from pyvelo.config.model.common import GLOBAL_SEGMENT, names_of
 from pyvelo.config.model.profile import PerEdge, Routed
-from pyvelo.config.ownership import KeysOf, Ordered, Ref
+from pyvelo.config.ownership import KeysOf, Kind, Ordered, Ref
 from pyvelo.config.problems import DocumentError, Problem
 
 
@@ -32,7 +32,7 @@ def _model(value: BaseModel, path: FieldPath) -> Iterator[_Marked]:
         yield from _value(
             info.annotation,
             tuple(info.metadata),
-            cast("object", getattr(value, name)),
+            _attribute(value, name),
             (*path, name),
         )
 
@@ -43,26 +43,25 @@ def _value(
     value: object,
     path: FieldPath,
 ) -> Iterator[_Marked]:
-    core, found = unwrap(annotation)
-    marks = (*metadata, *found)
+    core, marks = marked(annotation, metadata)
     for marker in marks:
         if isinstance(marker, Ref | KeysOf):
             yield _Marked(marker, value, path)
     if value is None:
         return
-    args = get_args(core)
     if isinstance(value, BaseModel):
         yield from _model(value, path)
     elif isinstance(value, dict):
-        item_type = args[-1] if args else object
         for key, item in cast("dict[object, object]", value).items():
-            yield from _value(item_type, (), item, (*path, str(key)))
-    elif isinstance(value, tuple) and get_origin(core) is tuple and args:
-        yield from _items(args[0], cast("tuple[object, ...]", value), marks, path)
+            yield from _value(item_type(core), (), item, (*path, str(key)))
+    elif isinstance(value, tuple) and get_origin(core) is tuple:
+        yield from _items(
+            item_type(core), cast("tuple[object, ...]", value), marks, path
+        )
 
 
 def _items(
-    item_type: object,
+    annotation: object,
     items: tuple[object, ...],
     marks: tuple[object, ...],
     path: FieldPath,
@@ -71,8 +70,18 @@ def _items(
     for item in items:
         at = path
         if keyed is not None:
-            at = (*path, str(cast("object", getattr(item, keyed.key))))
-        yield from _value(item_type, (), item, at)
+            at = (*path, str(_attribute(item, keyed.key)))
+        yield from _value(annotation, (), item, at)
+
+
+def _attribute(value: object, name: str) -> object:
+    return cast("object", getattr(value, name))
+
+
+def _keys(value: object) -> list[str]:
+    if not isinstance(value, dict):
+        return []
+    return [str(k) for k in cast("dict[object, object]", value)]
 
 
 def references(resource: Resource) -> frozenset[ResourceKey]:
@@ -84,64 +93,55 @@ def references(resource: Resource) -> frozenset[ResourceKey]:
     )
 
 
-def _names(documents: Documents, kind: str) -> list[str]:
+def _names(documents: Documents, kind: Kind) -> list[str]:
     return [key.name for key, _ in documents.resources() if key.kind == kind]
-
-
-def _file(documents: Documents, key: ResourceKey) -> PurePosixPath | None:
-    return documents.files.get(key)
 
 
 def _ref_problems(
     documents: Documents, key: ResourceKey, resource: Resource
 ) -> Iterator[Problem]:
-    file = _file(documents, key)
-    for marked in _markers(resource):
-        marker, at = marked.marker, render_path(marked.path)
-        if isinstance(marker, Ref) and isinstance(marked.value, str):
-            if documents.get(ResourceKey(marker.kind, marked.value)) is None:
-                names = ", ".join(_names(documents, marker.kind)) or "(none)"
+    file = documents.files.get(key)
+    for site in _markers(resource):
+        marker, at = site.marker, render_path(site.path)
+        if isinstance(marker, Ref) and isinstance(site.value, str):
+            if documents.get(ResourceKey(marker.kind, site.value)) is None:
+                names = names_of(_names(documents, marker.kind))
                 yield Problem(
                     file,
                     at,
-                    f"no {marker.kind} named {marked.value}; name one of: {names}",
+                    f"no {marker.kind} named {site.value}; name one of: {names}",
                 )
         elif isinstance(marker, KeysOf):
-            yield from _keys_problems(documents, file, resource, marked, marker)
+            yield from _keys_problems(documents, file, resource, site, marker)
 
 
 def _keys_problems(
     documents: Documents,
     file: PurePosixPath | None,
     resource: Resource,
-    marked: _Marked,
+    site: _Marked,
     marker: KeysOf,
 ) -> Iterator[Problem]:
-    ref = next(
-        (
-            m.marker
-            for m in _markers(resource)
-            if m.path == (marker.via,) and isinstance(m.marker, Ref)
-        ),
-        None,
-    )
-    name = cast("object", getattr(resource, marker.via))
+    info = type(resource).model_fields[marker.via]
+    _, marks = marked(info.annotation, info.metadata)
+    ref = next((m for m in marks if isinstance(m, Ref)), None)
+    name = _attribute(resource, marker.via)
     if ref is None or not isinstance(name, str):
         return
     source = documents.get(ResourceKey(ref.kind, name))
-    if source is None or not isinstance(marked.value, dict):
+    if source is None or not isinstance(site.value, dict):
         return
     available: object = source
     for step in marker.path:
-        available = cast("object", getattr(available, step))
-    allowed = [str(k) for k in cast("dict[object, object]", available)]
-    for key in cast("dict[object, object]", marked.value):
-        if str(key) not in allowed:
+        available = _attribute(available, step)
+    allowed = _keys(available)
+    for key in _keys(site.value):
+        if key not in allowed:
             yield Problem(
                 file,
-                render_path(marked.path),
+                render_path(site.path),
                 f"{key} is not one of {ref.kind.lower()} {name}'s"
-                f" {marker.path[-1]}; name one of: {', '.join(allowed) or '(none)'}",
+                f" {marker.path[-1]}; name one of: {names_of(allowed)}",
             )
 
 
@@ -216,7 +216,7 @@ def _interface_problems(
 
 def _edge_problems(documents: Documents) -> Iterator[Problem]:
     for name, edge in documents.edges.items():
-        file = _file(documents, ResourceKey("Edge", name))
+        file = documents.files.get(ResourceKey("Edge", name))
         profile = documents.profiles.get(edge.profile)
         if profile is not None:
             yield from _vlan_problems(file, edge, profile)
@@ -231,7 +231,7 @@ def _edge_problems(documents: Documents) -> Iterator[Problem]:
 
 def _hub_problems(documents: Documents) -> Iterator[Problem]:
     for name, profile in documents.profiles.items():
-        file = _file(documents, ResourceKey("Profile", name))
+        file = documents.files.get(ResourceKey("Profile", name))
         for segment, settings in profile.segments.items():
             if settings.vpn is None:
                 continue
@@ -261,7 +261,7 @@ def _segments_used(
     documents: Documents,
 ) -> Iterator[tuple[str, PurePosixPath | None, str]]:
     for name, profile in documents.profiles.items():
-        file = _file(documents, ResourceKey("Profile", name))
+        file = documents.files.get(ResourceKey("Profile", name))
         for segment in profile.segments:
             yield segment, file, render_path(("segments", segment))
         for vlan_name, vlan in profile.vlans.items():
@@ -272,7 +272,7 @@ def _segments_used(
                     path = ("models", model, "interfaces", port, "segment")
                     yield mode.segment, file, render_path(path)
     for name, edge in documents.edges.items():
-        file = _file(documents, ResourceKey("Edge", name))
+        file = documents.files.get(ResourceKey("Edge", name))
         for segment in edge.segments:
             yield segment, file, render_path(("segments", segment))
 

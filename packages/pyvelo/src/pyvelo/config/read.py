@@ -1,10 +1,9 @@
 """Read a snapshot into user-model resources, holding what the model cannot state."""
 
 import functools
-from collections import Counter
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
-from typing import Final, Protocol
+from typing import Final
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
@@ -12,16 +11,15 @@ from pyvelo.config import bindings
 from pyvelo.config.bindings.base import Names, Read, Unrepresentable
 from pyvelo.config.bindings.helpers import refusal
 from pyvelo.config.bindings.resources import address_group_prefixes, profile_name
-from pyvelo.config.flatten import FieldPath, Flat, flatten, render_path
+from pyvelo.config.flatten import FieldPath, Flat, flatten, render_path, render_value
 from pyvelo.config.model import AddressGroup, Edge, Profile, Resource, ResourceKey
 from pyvelo.config.model.edge import EdgeSegment
 from pyvelo.config.model.profile import Segment
-from pyvelo.config.plan import render_value, resource_order
+from pyvelo.config.plan import resource_order
 from pyvelo.config.snapshot import EdgeWire, ProfileWire, Snapshot
 from pyvelo.core.json import Json
 
 NOT_READ: Final = "not read yet"
-_FIXED: Final = ("kind", "name")
 
 
 @dataclass(frozen=True)
@@ -29,6 +27,7 @@ class Observation:
     """A resource as read, and the paths that could not be read, with why."""
 
     value: Resource
+    """Validated when nothing is held; otherwise built unvalidated from what was read: read it through observed_flat."""  # noqa: E501 (one-line docstring)
     held: Mapping[FieldPath, str]
 
 
@@ -55,23 +54,30 @@ def _parts(
     return parts
 
 
+@dataclass(frozen=True)
+class _Segments:
+    found: Mapping[str, Mapping[str, Read[object]]]
+    held: Mapping[FieldPath, str]
+
+
+_NO_SEGMENTS: Final = _Segments({}, {})
+
+
 def _assemble[M: BaseModel](
     kind: type[M],
-    segment_kind: type[BaseModel] | None,
     fixed: Mapping[str, Json],
     fields: Mapping[str, Read[object]],
-    by_segment: tuple[
-        Mapping[str, Mapping[str, Read[object]]], Mapping[FieldPath, str]
-    ],
+    segment_kind: type[BaseModel] | None = None,
+    segments: _Segments = _NO_SEGMENTS,
 ) -> tuple[M, dict[FieldPath, str]]:
-    segments, segment_held = by_segment
-    held: dict[FieldPath, str] = dict(segment_held)
+    held: dict[FieldPath, str] = dict(segments.held)
     parts = {**fixed, **_parts(kind, fields, (), held)}
-    segment_parts = {
-        name: _parts(segment_kind, results, ("segments", name), held)
-        for name, results in segments.items()
-        if segment_kind is not None
-    }
+    segment_parts: dict[str, dict[str, object]] = {}
+    if segment_kind is not None:
+        segment_parts = {
+            name: _parts(segment_kind, results, ("segments", name), held)
+            for name, results in segments.found.items()
+        }
     for name, info in kind.model_fields.items():
         if info.is_required() and name not in parts and (name,) not in held:
             held[(name,)] = NOT_READ
@@ -89,53 +95,28 @@ def _assemble[M: BaseModel](
     return kind.model_construct(None, **parts), held
 
 
-class _Bound(Protocol):
-    field: str
-
-
-class _SegmentBinding[W](_Bound, Protocol):
-    def get(self, wire: W, names: Names) -> Read[Mapping[str, Read[object]]]: ...
-
-
-def _checked[B: _Bound](
-    registry: Sequence[B], kind: type[BaseModel], fixed: Sequence[str] = ()
-) -> Sequence[B]:
-    fields = [binding.field for binding in registry]
-    unknown = sorted({f for f in fields if f not in kind.model_fields or f in fixed})
-    repeated = sorted(f for f, count in Counter(fields).items() if count > 1)
-    problems = [f"no field {f!r} to read into" for f in unknown]
-    problems += [f"{f!r} is read by more than one binding" for f in repeated]
-    if problems:
-        raise ValueError(f"{kind.__name__} bindings: {'; '.join(problems)}")
-    return registry
-
-
-def _by_segment[W](
-    registry: Sequence[_SegmentBinding[W]], wire: W, names: Names
-) -> tuple[dict[str, dict[str, Read[object]]], dict[FieldPath, str]]:
+def _by_segment(
+    by_field: Mapping[str, Read[Mapping[str, Read[object]]]],
+) -> _Segments:
     found: dict[str, dict[str, Read[object]]] = {}
     held: dict[FieldPath, str] = {}
-    for binding in registry:
-        results = binding.get(wire, names)
+    for field, results in by_field.items():
         if isinstance(results, Unrepresentable):
             _ = held.setdefault(("segments",), results.reason)
             continue
         for segment, result in results.items():
-            found.setdefault(segment, {})[binding.field] = result
-    return found, held
+            found.setdefault(segment, {})[field] = result
+    return _Segments(found, held)
 
 
 def read_profile(wire: ProfileWire, names: Names) -> Observation:
     """A profile as its registered bindings read it."""
     value, held = _assemble(
         Profile,
-        Segment,
         {"kind": "Profile", "name": profile_name(wire)},
-        {
-            b.field: b.get(wire, names)
-            for b in _checked(bindings.PROFILE, Profile, _FIXED)
-        },
-        _by_segment(_checked(bindings.PROFILE_SEGMENT, Segment), wire, names),
+        {b.field: b.get(wire, names) for b in bindings.PROFILE},
+        Segment,
+        _by_segment({b.field: b.get(wire, names) for b in bindings.PROFILE_SEGMENT}),
     )
     return Observation(value, held)
 
@@ -144,10 +125,10 @@ def read_edge(name: str, wire: EdgeWire, names: Names) -> Observation:
     """Edge *name* as its registered bindings read it."""
     value, held = _assemble(
         Edge,
-        EdgeSegment,
         {"kind": "Edge", "name": name},
-        {b.field: b.get(wire, names) for b in _checked(bindings.EDGE, Edge, _FIXED)},
-        _by_segment(_checked(bindings.EDGE_SEGMENT, EdgeSegment), wire, names),
+        {b.field: b.get(wire, names) for b in bindings.EDGE},
+        EdgeSegment,
+        _by_segment({b.field: b.get(wire, names) for b in bindings.EDGE_SEGMENT}),
     )
     for guard in bindings.EDGE_GUARDS:
         if problem := guard(wire):
@@ -159,10 +140,8 @@ def read_address_group(name: str, row: dict[str, Json]) -> Observation:
     """Address group *name* from its object row."""
     value, held = _assemble(
         AddressGroup,
-        None,
         {"kind": "AddressGroup", "name": name},
         {"prefixes": address_group_prefixes(row)},
-        ({}, {}),
     )
     return Observation(value, held)
 
