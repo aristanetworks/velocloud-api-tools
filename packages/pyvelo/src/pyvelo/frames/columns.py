@@ -57,6 +57,9 @@ def declared_frame(
     unknown = sorted(meta.keys() - FrameMeta.model_fields.keys())
     if unknown:
         raise TypeError(f"FrameMeta has no fields {unknown}")
+    stray = sorted(set().union(*rows) - {c.name for c in columns})
+    if stray:
+        raise ValueError(f"row keys {stray} are not declared columns")
     data = {c.name: [_utc(c.name, row.get(c.name)) for row in rows] for c in columns}
     schema = {c.name: c.dtype for c in columns}
     df = pl.DataFrame(data, schema=schema, strict=True)

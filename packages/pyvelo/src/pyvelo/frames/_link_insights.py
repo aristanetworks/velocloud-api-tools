@@ -482,7 +482,8 @@ def _summary_rows[I: InsightsItem](
     for rank, item in enumerate(kept, start=1):
         counts, measured = summary.values(item)
         identity = _view_identity_row(item, view, ctx.enterprise_id, resolution)
-        rows.append({**identity, "rank": rank, **counts, **measured})
+        shown = {c.name: counts.get(c.name) for c in summary.counts}
+        rows.append({**identity, RANK.name: rank, **shown, **measured})
     warnings = list(resolution.warnings)
     if view is not DegradationViewBy.ISP:
         warnings += split_warnings(rows, view.value)
