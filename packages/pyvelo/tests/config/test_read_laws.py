@@ -6,6 +6,17 @@ from pathlib import Path
 from typing import Any, Final
 
 import pytest
+from lab_pairs import (
+    FRAMES,
+    HUB,
+    HUB_EDGE,
+    SEGMENT,
+    SPOKE,
+    SPOKE_1,
+    SPOKE_2,
+    Changes,
+    segment,
+)
 from lab_stages import CHECK_STAGES, STAGES, WRITE_CHECKS, snapshot
 from pyvelo.config.flatten import FieldPath, flatten
 from pyvelo.config.load import load_documents
@@ -22,7 +33,6 @@ from pyvelo.core.json import ABSENT, Json
 
 DATA: Final = Path(__file__).parent / "hub_and_spokes"
 BUILT: Final = "20-spoke1-css-automation"
-SEGMENT: Final = "Global Segment"
 LICENCE: Final = (
     "VMware SD-WAN by VeloCloud POC edition, applicable to Any region,"
     " has a bandwidth up to 10 Gbps and is valid for 60 Months"
@@ -32,30 +42,8 @@ ALLOW_ANY: Final[Json] = {
     "match": {"destination": None},
     "action": "allow",
 }
-PRUNED: Final = (
-    "edge1000",
-    "edge1000qat",
-    "edge3X00",
-    "edge500",
-    "edge510",
-    "edge510lte",
-    "edge5X0",
-    "edge710",
-    "edge7105g",
-    "edge7X0",
-    "edge840",
-    "virtual",
-)
-
-GROUP: Final = ResourceKey("AddressGroup", "ut1-dc-servers")
-HUB: Final = ResourceKey("Profile", "ut1-hub")
-SPOKE: Final = ResourceKey("Profile", "ut1-spoke")
-HUB_EDGE: Final = ResourceKey("Edge", "ut1-hub-1")
-SPOKE_1: Final = ResourceKey("Edge", "ut1-spoke-1")
-SPOKE_2: Final = ResourceKey("Edge", "ut1-spoke-2")
 
 type Entry = tuple[ResourceKey, FieldPath]
-type Changes = Mapping[ResourceKey, tuple[FieldPath, ...]]
 
 
 @dataclass(frozen=True)
@@ -70,67 +58,6 @@ class Mark(Enum):
 HELD: Final = Mark.HELD
 
 
-def segment(*path: str) -> FieldPath:
-    return ("segments", SEGMENT, *path)
-
-
-FRAMES: Final[tuple[tuple[str, str, Changes], ...]] = (
-    ("00-baseline", "01-address-group", {GROUP: ((),)}),
-    ("05-hub-edge-ge4-bgp", "06-hub-cloud-vpn", {HUB: (segment("vpn"),)}),
-    ("08-hub-designated", "09-backhaul", {SPOKE: (segment("vpn"),)}),
-    ("09-backhaul", "10-vlans", {SPOKE: (("vlans",),)}),
-    (
-        "10-vlans",
-        "11-spoke-prune-models",
-        {SPOKE: tuple(("models", family) for family in PRUNED)},
-    ),
-    (
-        "11-spoke-prune-models",
-        "12-ge2-trunk",
-        {SPOKE: (("models", "edge6X0", "interfaces", "GE2"),)},
-    ),
-    (
-        "12-ge2-trunk",
-        "13-ge1-off-vlan1",
-        {SPOKE: (("models", "edge6X0", "interfaces", "GE1"),)},
-    ),
-    ("13-ge1-off-vlan1", "14-delete-vlan1", {SPOKE: (("vlans", "Corporate"),)}),
-    ("14-delete-vlan1", "15-css-profile", {SPOKE: (segment("cloud_security"),)}),
-    ("17-spoke-edges", "18-spoke2-guest-override", {SPOKE_2: (("vlans",),)}),
-    ("20-spoke1-css-automation", "22-remove-block-x", {SPOKE: (segment("firewall"),)}),
-    ("27-delete-box-rule", "28-default-rules-undeletable", {}),
-    ("28-default-rules-undeletable", "29-seeded-rules-saved", {}),
-    ("29-seeded-rules-saved", "30-default-rules-saved", {}),
-    (
-        "30-default-rules-saved",
-        "31-network-service",
-        {
-            SPOKE: (
-                segment("business_policy", "critical-app"),
-                segment("business_policy", "Business Collaboration"),
-            )
-        },
-    ),
-    ("31-network-service", "32-baseline-s3a", {}),
-    (
-        "32-baseline-s3a",
-        "33-trunk-native-vlan",
-        {SPOKE: (("models", "edge6X0", "interfaces", "GE2"),)},
-    ),
-    ("33-trunk-native-vlan", "34-cbh-off", {SPOKE: (segment("vpn"),)}),
-    (
-        "34-cbh-off",
-        "35-scratch-vlan",
-        {SPOKE: (("vlans", "scratch"), ("models", "edge6X0", "interfaces", "GE2"))},
-    ),
-    (
-        "35-scratch-vlan",
-        "36-scratch-removed",
-        {SPOKE: (("vlans", "scratch"), ("models", "edge6X0", "interfaces", "GE2"))},
-    ),
-    ("36-scratch-removed", "37-cbh-stuck", {}),
-    ("37-cbh-stuck", "38-transport-groups", {SPOKE: (segment("business_policy"),)}),
-)
 APPLICATIONS: Final = frozenset({"Box", "Speedtest", "Skype"})
 CATEGORIES: Final = {
     "Email bulk/DATA": "Email",

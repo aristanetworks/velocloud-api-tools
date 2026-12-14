@@ -51,7 +51,17 @@ GROUP_NAMES = ("g1", "g.2", "g 3")
 EDGE_NAMES = ("e1", "e.2", "e 3")
 FILTER_NAMES = ("f1", "f.2")
 LEASES = (3600, 7200, 86400)
+APPLICATIONS = ("Salesforce", "Zoom")
+CATEGORIES = ("Web",)
 OTHER_FAMILIES = sorted(set(FAMILIES) - {"edge6X0"})
+
+
+def _one_of(choices: Sequence[str]) -> st.SearchStrategy[str]:
+    return st.sampled_from(choices) if choices else st.nothing()
+
+
+def _maybe(choices: Sequence[str]) -> st.SearchStrategy[str | None]:
+    return st.none() | _one_of(choices)
 
 
 @dataclass(frozen=True)
@@ -118,7 +128,7 @@ def _destinations(groups: Sequence[str]) -> st.SearchStrategy[IPv4Network | Grou
 
 
 @st.composite
-def _firewall(draw: st.DrawFn, groups: Sequence[str]) -> tuple[FirewallRule, ...]:
+def firewall(draw: st.DrawFn, groups: Sequence[str] = ()) -> tuple[FirewallRule, ...]:
     names = draw(st.lists(st.sampled_from(RULE_NAMES), max_size=3, unique=True))
     return tuple(
         FirewallRule(
@@ -163,14 +173,18 @@ def _action_fields(draw: st.DrawFn, *, correcting: bool = True) -> dict[str, Any
 
 
 @st.composite
-def _business_policy(
-    draw: st.DrawFn, groups: Sequence[str]
+def business_policy(
+    draw: st.DrawFn,
+    groups: Sequence[str] = (),
+    *,
+    applications: Sequence[str] = APPLICATIONS,
+    categories: Sequence[str] = CATEGORIES,
 ) -> tuple[BusinessPolicyRule, ...]:
     names = draw(st.lists(st.sampled_from(RULE_NAMES), max_size=3, unique=True))
     rules: list[BusinessPolicyRule] = []
     for name in names:
-        application = draw(st.none() | st.sampled_from(("Salesforce", "Zoom")))
-        category = None if application else draw(st.none() | st.just("Web"))
+        application = draw(_maybe(applications))
+        category = None if application else draw(_maybe(categories))
         destination = draw(st.none() | _destinations(groups))
         fields = draw(_action_fields())
         scopes = ["any", "internet"]
@@ -193,7 +207,7 @@ def _business_policy(
 
 
 @st.composite
-def _default_rules(
+def default_rules(
     draw: st.DrawFn,
 ) -> dict[DefaultRuleName, DefaultRuleAction] | None:
     if draw(st.booleans()):
@@ -205,8 +219,10 @@ def _default_rules(
 
 
 @st.composite
-def _vlans(draw: st.DrawFn) -> dict[str, Vlan]:
-    names = draw(st.lists(st.sampled_from(VLAN_NAMES), max_size=3, unique=True))
+def vlans(
+    draw: st.DrawFn, *, vlan_names: Sequence[str] = VLAN_NAMES
+) -> dict[str, Vlan]:
+    names = draw(st.lists(_one_of(vlan_names), max_size=3, unique=True))
     ids = draw(
         st.lists(
             st.integers(1, 4094),
@@ -215,10 +231,10 @@ def _vlans(draw: st.DrawFn) -> dict[str, Vlan]:
             unique=True,
         )
     )
-    vlans: dict[str, Vlan] = {}
+    found: dict[str, Vlan] = {}
     for name, vlan_id in zip(names, ids, strict=True):
         shared = draw(st.booleans())
-        vlans[name] = Vlan(
+        found[name] = Vlan(
             vlan_id=vlan_id,
             segment=GLOBAL_SEGMENT,
             addressing=Shared(mode="shared", address=draw(_interfaces()))
@@ -228,7 +244,7 @@ def _vlans(draw: st.DrawFn) -> dict[str, Vlan]:
                 lease=timedelta(seconds=draw(st.sampled_from((3600, 7200, 86400))))
             ),
         )
-    return vlans
+    return found
 
 
 @st.composite
@@ -271,17 +287,25 @@ def _trunk(draw: st.DrawFn, vlans: Sequence[str]) -> Trunk:
 
 
 @st.composite
-def _models(draw: st.DrawFn, vlans: Sequence[str]) -> dict[str, ModelSettings]:
-    extra = draw(st.lists(st.sampled_from(OTHER_FAMILIES), max_size=2, unique=True))
-    families = ["edge6X0", *extra]
+def models(
+    draw: st.DrawFn,
+    vlan_names: Sequence[str],
+    *,
+    families: Sequence[str] | None = None,
+) -> dict[str, ModelSettings]:
+    if families is None:
+        extra = draw(st.lists(st.sampled_from(OTHER_FAMILIES), max_size=2, unique=True))
+        chosen = ["edge6X0", *extra]
+    else:
+        chosen = draw(st.lists(st.sampled_from(families), min_size=1, unique=True))
     return {
         family: ModelSettings(
             interfaces={
-                port: draw(_port_settings(p.mode_options, vlans))
+                port: draw(_port_settings(p.mode_options, vlan_names))
                 for port, p in lan_ports(family).items()
             }
         )
-        for family in families
+        for family in chosen
     }
 
 
@@ -292,7 +316,7 @@ def profiles(
     hubs: Sequence[str] = (),
     groups: Sequence[str] = (),
 ) -> Profile:
-    vlans = draw(_vlans())
+    drawn_vlans = draw(vlans())
     chosen_hubs = draw(st.lists(st.sampled_from(hubs), unique=True)) if hubs else []
     chosen_backhaul = draw(st.lists(st.sampled_from(hubs), unique=True)) if hubs else []
     cloud = draw(st.booleans())
@@ -308,20 +332,20 @@ def profiles(
         cloud_security=CloudSecurity(service="zscaler", deployment="automated")
         if cloud
         else None,
-        firewall=draw(_firewall(groups)),
-        business_policy=draw(_business_policy(groups)),
-        default_rules=draw(_default_rules()),
+        firewall=draw(firewall(groups)),
+        business_policy=draw(business_policy(groups)),
+        default_rules=draw(default_rules()),
     )
     return Profile(
         kind="Profile",
         name=name or draw(st.sampled_from(("p1", "p.2"))),
         segments={GLOBAL_SEGMENT: segment} if draw(st.booleans()) or vpn_on else {},
-        vlans=vlans,
-        models=draw(_models(list(vlans))),
+        vlans=drawn_vlans,
+        models=draw(models(list(drawn_vlans))),
     )
 
 
-def _edge_interface(*, static: bool) -> st.SearchStrategy[EdgeInterface]:
+def edge_interface(*, static: bool) -> st.SearchStrategy[EdgeInterface]:
     if not static:
         return st.just(EdgeInterface())
     return _interfaces().flatmap(
@@ -334,7 +358,7 @@ def _edge_interface(*, static: bool) -> st.SearchStrategy[EdgeInterface]:
 
 
 @st.composite
-def _bgp(draw: st.DrawFn) -> Bgp:
+def bgp(draw: st.DrawFn) -> Bgp:
     names = draw(st.lists(st.sampled_from(FILTER_NAMES), max_size=2, unique=True))
     filters = {
         name: tuple(
@@ -386,7 +410,7 @@ def edges(
     settings = profile.models[family].interfaces
     interfaces = {
         port: draw(
-            _edge_interface(
+            edge_interface(
                 static=isinstance(mode, Routed) and mode.addressing == "static"
             )
         )
@@ -410,7 +434,7 @@ def edges(
             for n, length in per_edge.items()
         },
         interfaces=interfaces,
-        segments={GLOBAL_SEGMENT: EdgeSegment(bgp=draw(st.none() | _bgp()))}
+        segments={GLOBAL_SEGMENT: EdgeSegment(bgp=draw(st.none() | bgp()))}
         if draw(st.booleans())
         else {},
     )
