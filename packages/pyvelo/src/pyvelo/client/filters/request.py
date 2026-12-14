@@ -2,7 +2,7 @@
 
 from typing import Any, ClassVar, override
 
-from pydantic import MISSING, field_validator
+from pydantic import MISSING, ConfigDict, field_validator
 
 from pyvelo.client.filters.spec import FilterSpec
 from pyvelo.core.base import VcoModel
@@ -23,6 +23,7 @@ _RAW_SORT = (
 class FilterableRequest(VcoModel):
     """A request whose filters and sort reach the VCO only through the operation."""
 
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
     filterable: ClassVar[FilterSpec[Any]]
 
     @field_validator("filters", mode="before", check_fields=False)

@@ -1,11 +1,19 @@
 from typing import ClassVar
 
 import pytest
-from pydantic import MISSING
+from pydantic import MISSING, ValidationError
 from pyvelo.client.filters.request import FilterableRequest
 from pyvelo.client.filters.spec import Field, FilterSpec, Text, server
 from pyvelo.client.filters.wire import EVENTS_WIRE, CheckedSortItem
+from pyvelo.client.schemas.event import GetEnterpriseAlertsList
 from pyvelo.core import ApiFilterTree
+
+
+def all_subclasses(cls: type) -> set[type]:
+    found: set[type] = set()
+    for sub in cls.__subclasses__():
+        found |= {sub} | all_subclasses(sub)
+    return found
 
 
 def test_a_filterable_request_without_a_filters_field_is_refused() -> None:
@@ -27,3 +35,20 @@ def test_a_sortable_request_without_a_sort_by_field_is_refused() -> None:
                 EVENTS_WIRE,
                 sort_item=CheckedSortItem.of,
             )
+
+
+def test_every_filterable_request_refuses_unknown_keys() -> None:
+    loose = sorted(
+        cls.__name__
+        for cls in all_subclasses(FilterableRequest)
+        if cls.__module__.startswith("pyvelo.")
+        and cls.model_config.get("extra") != "forbid"
+    )
+    assert loose == []
+
+
+def test_an_unknown_key_on_a_filterable_request_is_refused() -> None:
+    with pytest.raises(ValidationError, match=r"quick_search|quickSearch"):
+        GetEnterpriseAlertsList.model_validate(
+            {"interval": {"start": "2026-12-01T00:00:00Z"}, "quickSearch": "x"}
+        )
