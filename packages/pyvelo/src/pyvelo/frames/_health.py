@@ -62,10 +62,16 @@ _MEASURES: Final[Mapping[str, _Measure]] = {
 _NOT_ROLLED_UP: Final = frozenset({"handoff_queue_drops"})
 type _Summary = Literal["min", "max", "mean"]
 
-_SUMMARIES: Final[Mapping[_Summary, tuple[str, str]]] = {
-    "min": ("min_", "Lowest"),
-    "max": ("max_", "Highest"),
-    "mean": ("average", "Mean"),
+
+class _SummarySpec(NamedTuple):
+    field: str
+    word: str
+
+
+_SUMMARIES: Final[Mapping[_Summary, _SummarySpec]] = {
+    "min": _SummarySpec("min_", "Lowest"),
+    "max": _SummarySpec("max_", "Highest"),
+    "mean": _SummarySpec("average", "Mean"),
 }
 
 SAMPLES: Final = Col(
@@ -83,7 +89,7 @@ SAMPLES: Final = Col(
 GATEWAY_IDENTITY: Final[tuple[Col, ...]] = (GATEWAY_ID,)
 
 
-_UNIT_SUFFIX: Final[Mapping[str, str]] = {
+_UNIT_SUFFIX: Final[Mapping[Unit, str]] = {
     "pct": ", in percent",
     "celsius": ", in degrees Celsius",
 }
@@ -107,7 +113,7 @@ def _summary_col(name: str, stat: _Summary) -> Col:
         agg="none" if mean and name in _NOT_ROLLED_UP else stat,
         weight_by=SAMPLES.name if mean else None,
         metric=spec.metric or name,
-        description=_describe(spec, _SUMMARIES[stat][1], "in the interval's samples"),
+        description=_describe(spec, _SUMMARIES[stat].word, "in the interval's samples"),
     )
     dtype = pl.Int64 if spec.is_count and not mean else pl.Float64
     return Col(with_stat_display(meta), dtype)
@@ -127,22 +133,12 @@ def _series_col(name: str) -> Col:
     return Col(meta, pl.Int64 if spec.is_count else pl.Float64)
 
 
-TOTALS_MEASURES: Final[Mapping[str, Mapping[_Summary, Col]]] = {
+_TOTALS_MEASURES: Final[Mapping[str, Mapping[_Summary, Col]]] = {
     name: {stat: _summary_col(name, stat) for stat in _SUMMARIES} for name in _MEASURES
 }
-SERIES_MEASURES: Final[Mapping[str, Col]] = {
+_SERIES_MEASURES: Final[Mapping[str, Col]] = {
     name: _series_col(name) for name in _MEASURES
 }
-
-
-def health_totals_measures(metrics: Sequence[StrEnum]) -> list[Col]:
-    """The min, max and mean columns of each of *metrics*."""
-    return [c for n in metric_columns(metrics) for c in TOTALS_MEASURES[n].values()]
-
-
-def health_series_measures(metrics: Sequence[StrEnum]) -> list[Col]:
-    """The sample column of each of *metrics*."""
-    return [SERIES_MEASURES[n] for n in metric_columns(metrics)]
 
 
 @dataclass(frozen=True)
@@ -164,12 +160,14 @@ def health_totals_frame(
     ctx: HealthContext,
 ) -> Frame:
     """One row for the entity, even when the VCO stored no sample."""
-    measures = health_totals_measures(metrics)
+    measures = [
+        c for n in metric_columns(metrics) for c in _TOTALS_MEASURES[n].values()
+    ]
     row: dict[str, object] = {**ctx.cells, SAMPLES.name: value_or(result.total, None)}
     for name in metric_columns(metrics):
         summary = value_or(getattr(result, name), None)
-        for stat, col in TOTALS_MEASURES[name].items():
-            field = _SUMMARIES[stat][0]
+        for stat, col in _TOTALS_MEASURES[name].items():
+            field = _SUMMARIES[stat].field
             value = None if summary is None else getattr(summary, field)
             row[col.name] = cell_converter(col)(value)
     return totals_frame(
@@ -207,7 +205,7 @@ def health_series_frame(
     ctx: HealthContext,
 ) -> Frame:
     """One row per stored sample; a gap the VCO fills with nulls stays a row."""
-    measures = health_series_measures(metrics)
+    measures = [_SERIES_MEASURES[n] for n in metric_columns(metrics)]
     convert = {m.name: cell_converter(m) for m in measures}
     ordered = sorted(points, key=lambda p: p.start_time)
     rows = [

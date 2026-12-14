@@ -22,6 +22,7 @@ from pyvelo.frames.display_names import (
     METRIC_NAMES,
     display_for,
     uses_fallback,
+    with_stat_display,
 )
 from pyvelo.frames.id_columns import EDGE_ID, EDGE_NAME
 from pyvelo.frames.meta import Direction, Severity, Stage
@@ -130,6 +131,13 @@ def test_group_by_names_function_columns_after_their_source() -> None:
     )
     assert grouped.meta.column("n").display is None
     assert grouped.meta.column("edge_name").display == Display(name="Edge")
+
+
+def test_stat_display_extends_the_display_the_column_carries() -> None:
+    meta = ColumnMeta(
+        name="x_min", role="measure", stat="min", display=Display(name="Custom")
+    )
+    assert with_stat_display(meta).display == Display(name="Custom · min")
 
 
 def test_group_by_on_columns_without_display_gives_none() -> None:

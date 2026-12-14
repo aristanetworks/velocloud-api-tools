@@ -82,7 +82,7 @@ _COUNTERS: Final = {
 } | {f"total_{unit}": CounterSpec(unit, unit) for unit in ("bytes", "packets")}
 
 
-class _Measure(NamedTuple):
+class _MeasureSpec(NamedTuple):
     unit: Unit | None
     stat: Stat
     dtype: type[pl.DataType]
@@ -91,43 +91,43 @@ class _Measure(NamedTuple):
     metric: str | None = None
 
 
-_OTHERS: Final = {
-    "best_jitter_ms": _Measure("ms", "mean", pl.Float64, "Mean best-path jitter"),
-    "best_latency_ms": _Measure(
+_NON_COUNTERS: Final = {
+    "best_jitter_ms": _MeasureSpec("ms", "mean", pl.Float64, "Mean best-path jitter"),
+    "best_latency_ms": _MeasureSpec(
         "ms", "mean", pl.Float64, "Mean of nonzero best-path latency"
     ),
-    "best_loss_pct": _Measure("pct", "mean", pl.Float64, "Mean best-path loss"),
-    "bps_of_best_path": _Measure(
+    "best_loss_pct": _MeasureSpec("pct", "mean", pl.Float64, "Mean best-path loss"),
+    "bps_of_best_path": _MeasureSpec(
         "bps", "mean", pl.Float64, "Mean of nonzero best-path rates"
     ),
-    "score": _Measure(
+    "score": _MeasureSpec(
         "score",
         "mean",
         pl.Float64,
         "Deprecated MOS-style score, mean of nonzero",
         metric="mos_score",
     ),
-    "signal_strength": _Measure(
+    "signal_strength": _MeasureSpec(
         None,
         "mean",
         pl.Float64,
         "Mean of nonzero modem readings, with no common unit across modems",
         directed=False,
     ),
-    "max_interval_bps": _Measure(
+    "max_interval_bps": _MeasureSpec(
         "bps", "p95", pl.Float64, "95th percentile of short-window maximum rates"
     ),
-    "min_interval_bps": _Measure(
+    "min_interval_bps": _MeasureSpec(
         "bps", "p95", pl.Float64, "95th percentile of short-window minimum rates"
     ),
-    "auto_dual_mode": _Measure(
+    "auto_dual_mode": _MeasureSpec(
         None,
         "last",
         pl.Utf8,
         "SIM and auto-switchover state, such as SIM_IN_AS_ENABLE",
         directed=False,
     ),
-    "state": _Measure(
+    "state": _MeasureSpec(
         None, "last", pl.Utf8, "Link state, such as STABLE", directed=False
     ),
 }
@@ -138,7 +138,7 @@ def link_measure(name: str) -> Col:
     metric, direction = split_direction(name)
     if metric.endswith(("bytes", "packets")):
         return counter_measure(name, _COUNTERS, actor="the link")
-    spec = _OTHERS[metric]
+    spec = _NON_COUNTERS[metric]
     if spec.directed != (direction is not None):
         raise KeyError(name)
     clause = "" if direction is None else f" on traffic the link {VERB[direction]}"

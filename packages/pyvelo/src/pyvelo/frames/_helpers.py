@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 from functools import lru_cache
-from typing import TYPE_CHECKING, Any, Final, NamedTuple
+from typing import TYPE_CHECKING, Any, Final, NamedTuple, Protocol
 
 import polars as pl
 
@@ -13,6 +13,8 @@ from pyvelo.frames.meta import ColumnMeta, Facets
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
     from enum import StrEnum
+
+    from pydantic import MISSING
 
     from pyvelo.core.base import VcoModel
     from pyvelo.frames.meta import Direction, Unit
@@ -94,7 +96,9 @@ def float_cell(value: object) -> float | None:
     value = value_or(value, None)
     if value is None:
         return None
-    number = float(value)  # pyright: ignore[reportArgumentType]  # VCO numbers
+    if not isinstance(value, int | float):
+        raise TypeError(f"not a number: {value!r}")
+    number = float(value)
     return None if math.isnan(number) else number
 
 
@@ -115,15 +119,21 @@ def cell_converter(col: Col) -> Callable[[object], object]:
     raise TypeError(f"{col.name}: no cell conversion for {col.dtype}")
 
 
-def others_meta(other: Any) -> dict[str, object] | None:
+class _OtherEntry(Protocol):
+    @property
+    def count(self) -> int | None | MISSING: ...
+    @property
+    def metrics(self) -> Mapping[str, float | None] | MISSING: ...
+
+
+def others_meta(other: _OtherEntry | None) -> dict[str, object] | None:
     """The VCO's others entry as ``FrameMeta.others``: its count and its metrics."""
     if other is None:
         return None
-    count, metrics = number_cell(other.count), number_cell(other.metrics)
+    count = number_cell(other.count)
+    metrics = value_or(other.metrics, None) or {}
     found: dict[str, object] = {} if count is None else {"count": count}
-    if isinstance(metrics, dict):
-        found |= {camel_to_snake(str(k)): v for k, v in metrics.items()}
-    return found
+    return found | {camel_to_snake(str(k)): number_cell(v) for k, v in metrics.items()}
 
 
 def metric_columns(metrics: Iterable[StrEnum]) -> list[str]:
@@ -131,7 +141,7 @@ def metric_columns(metrics: Iterable[StrEnum]) -> list[str]:
     return list(dict.fromkeys(camel_to_snake(m.value) for m in metrics))
 
 
-def get_field(obj: VcoModel | dict[str, Any], field: str) -> Any:
+def get_field(obj: VcoModel | dict[str, Any], field: str) -> object:
     if isinstance(obj, dict):
         return obj.get(field)
     return value_or(getattr(obj, field, None), None)

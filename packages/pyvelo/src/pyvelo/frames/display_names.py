@@ -263,7 +263,8 @@ def display_for(meta: ColumnMeta) -> Display:
 
 def with_stat_display(meta: ColumnMeta) -> ColumnMeta:
     """Return *meta* with its display name followed by its stat, as in "CPU · min"."""
-    name = SEPARATOR.join([display_for(meta).name, *([meta.stat] if meta.stat else [])])
+    base = (meta.display or display_for(meta)).name
+    name = SEPARATOR.join([base, *([meta.stat] if meta.stat else [])])
     return meta.model_copy(update={"display": Display(name=name)})
 
 

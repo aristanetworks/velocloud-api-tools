@@ -42,14 +42,15 @@ INTERFACE_TYPE: Final = attr(
     "interface_type", pl.Utf8, "The interface's type, such as ROUTED."
 )
 _IDENTITY: Final[tuple[Col, ...]] = (*EDGE_IDENTITY, INTERFACE_NAME)
+_COUNTER_SPECS: Final = {
+    "bytes": CounterSpec("bytes", "bytes"),
+    "packets": CounterSpec("packets", "packets"),
+    "dropped": CounterSpec("packets", "dropped packets"),
+    "errors": CounterSpec("count", "errors"),
+}
 _COUNTERS: Final = {
     f"{total}{wire}": spec
-    for wire, spec in {
-        "bytes": CounterSpec("bytes", "bytes"),
-        "packets": CounterSpec("packets", "packets"),
-        "dropped": CounterSpec("packets", "dropped packets"),
-        "errors": CounterSpec("count", "errors"),
-    }.items()
+    for wire, spec in _COUNTER_SPECS.items()
     for total in ("", "total_")
 }
 

@@ -38,7 +38,7 @@ from pyvelo.frames.meta import ColumnMeta, Facets
 
 if TYPE_CHECKING:
     import uuid
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
     from pyvelo.client.schemas.metrics import (
         SdwanEdgePeerPathLink,
@@ -80,11 +80,14 @@ PATH_STATUS: Final = Col(
     ),
     pl.Utf8,
 )
-_STAGES: Final[dict[str, Stage]] = {"before": "before", "after": "after"}
-_SCORES: Final = {
-    "voice": "voice_score",
-    "video": "video_score",
-    "trans": "transactional_score",
+_SCORE_COLUMNS: Final[Mapping[str, tuple[Stage, str]]] = {
+    f"score_{stage}_{kind}": (stage, f"{metric}_score")
+    for stage in ("before", "after")
+    for kind, metric in (
+        ("voice", "voice"),
+        ("video", "video"),
+        ("trans", "transactional"),
+    )
 }
 _COUNTERS: Final = {
     f"{kind}{unit}": CounterSpec(unit, f"{kind.replace('_', ' ')}{unit}")
@@ -100,7 +103,7 @@ _MEANS: Final[dict[str, tuple[str, Unit, str]]] = {
 
 
 def _score(name: str, *, peer: bool) -> Col:
-    _, stage, kind = name.split("_")
+    stage, metric = _SCORE_COLUMNS[name]
     highest = peer and stage == "after"
     word = "Highest" if highest else "Mean"
     meta = ColumnMeta(
@@ -109,9 +112,9 @@ def _score(name: str, *, peer: bool) -> Col:
         unit="score",
         stat="max" if highest else "mean",
         agg="none",
-        metric=_SCORES[kind],
-        facets=Facets(stage=_STAGES[stage]),
-        description=f"{word} {_SCORES[kind].replace('_', ' ')} {stage} "
+        metric=metric,
+        facets=Facets(stage=stage),
+        description=f"{word} {metric.replace('_', ' ')} {stage} "
         "remediation, 0 to 10 (10 best).",
     )
     return Col(meta, pl.Float64)
@@ -145,13 +148,10 @@ def path_measure(name: str, *, peer: bool = False) -> Col:
 
 
 def path_measures(
-    metrics: Sequence[SdwanPeerPathMetric] | None, *, peer: bool = False
+    metrics: Sequence[SdwanPeerPathMetric], *, peer: bool = False
 ) -> list[Col]:
     """The measures for *metrics*; with none, every path metric."""
-    return [
-        path_measure(n, peer=peer)
-        for n in metric_columns(metrics or list(SdwanPeerPathMetric))
-    ]
+    return [path_measure(n, peer=peer) for n in metric_columns(metrics)]
 
 
 def _peer_cells(
@@ -191,7 +191,7 @@ def _path_cells(
 
 def path_totals_frame(
     items: Sequence[SdwanEdgePeerPathMetricsItem],
-    metrics: Sequence[SdwanPeerPathMetric] | None,
+    metrics: Sequence[SdwanPeerPathMetric],
     *,
     peer_logical_id: uuid.UUID,
     ctx: EdgeReadContext,
@@ -223,7 +223,7 @@ def path_totals_frame(
 
 def path_series_frame(  # noqa: PLR0913 (the parts of one frame)
     items: Sequence[SdwanEdgePeerPathSeriesItem],
-    metrics: Sequence[SdwanPeerPathMetric] | None,
+    metrics: Sequence[SdwanPeerPathMetric],
     view_by: PathSeriesViewBy,
     *,
     peer_logical_id: uuid.UUID,

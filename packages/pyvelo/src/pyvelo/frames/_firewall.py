@@ -199,9 +199,6 @@ IDPS_SERIES_COLUMNS: Final[tuple[Col, ...]] = (
     *_IDPS_COUNTS,
     _count("informational_threats_count", "Informational threats seen in the group."),
 )
-_IDPS_MEASURES: Final = frozenset(
-    c.name for c in IDPS_SERIES_COLUMNS if c.meta.role == "measure"
-)
 EDGE_COUNT_COLUMNS: Final[tuple[Col, ...]] = (
     _count("total_edges_count", "Edges in the enterprise."),
     _count("impacted_edges_count", "Edges with a firewall action in the interval."),
@@ -631,8 +628,6 @@ async def edge_idps_series_frame(  # noqa: PLR0913 (one argument per VCO request
         samples: dict[datetime, dict[str, object]] = {}
         for series in value_or(item.series, None) or []:
             metric = camel_to_snake(str(series.metric))
-            if metric not in _IDPS_MEASURES:
-                continue
             grid = Grid(series.start_time, series.tick_interval, len(series.data))
             grids.append(grid)
             for ts, value in zip(grid.timestamps(), series.data, strict=True):

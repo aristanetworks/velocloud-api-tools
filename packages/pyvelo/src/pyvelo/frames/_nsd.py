@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Final, cast
+from datetime import datetime
+from typing import TYPE_CHECKING, Final
 
 import polars as pl
 
@@ -12,7 +13,7 @@ from pyvelo.core import value_or
 from pyvelo.frames._edge import EDGE_IDENTITY, edge_cells
 from pyvelo.frames._helpers import CounterSpec, counter_measure, metric_columns
 from pyvelo.frames._metric_series import metric_series_frame
-from pyvelo.frames.columns import Col
+from pyvelo.frames.columns import TS, Col
 from pyvelo.frames.id_columns import (
     EDGE_ID,
     EDGE_IP,
@@ -26,7 +27,6 @@ from pyvelo.frames.meta import ENTITY_KEYS, ColumnMeta, Vantage
 if TYPE_CHECKING:
     import uuid
     from collections.abc import Sequence
-    from datetime import datetime
 
     from pyvelo.client.schemas.metrics import NsdEdgeTunnelStatsResultItem
     from pyvelo.core import ApiInterval
@@ -96,12 +96,10 @@ def nsd_measure(name: str) -> Col:
     )
 
 
-def _sum(a: object, b: object) -> object:
-    if a is None:
-        return b
-    if b is None:
-        return a
-    return cast("int", a) + cast("int", b)
+def _sum(a: object, b: object) -> int | None:
+    if a is None and b is None:
+        return None
+    return sum(v for v in (a, b) if isinstance(v, int))
 
 
 def _summed(
@@ -110,7 +108,10 @@ def _summed(
     groups: dict[tuple[object, ...], dict[datetime, dict[str, object]]] = {}
     for row in rows:
         by_ts = groups.setdefault(tuple(row[k] for k in keys), {})
-        kept = by_ts.setdefault(cast("datetime", row["ts"]), row)
+        ts = row[TS.name]
+        if not isinstance(ts, datetime):
+            raise TypeError(f"not a time: {ts!r}")
+        kept = by_ts.setdefault(ts, row)
         if kept is not row:
             for m in measures:
                 kept[m.name] = _sum(kept[m.name], row[m.name])

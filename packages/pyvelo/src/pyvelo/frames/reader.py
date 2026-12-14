@@ -632,12 +632,13 @@ class FrameReader:
         metrics: list[SdwanPeerPathMetric] | None = None,
     ) -> Frame:
         """An edge's SD-WAN paths to the peer *peer_logical_id*, a row per path."""
+        requested = metrics or list(SdwanPeerPathMetric)
         request = GetEdgeSdwanPeerPathMetrics(
             edge_id=edge_id,
             interval=interval,
             enterprise_id=self._enterprise_or_missing,
             peer_logical_id=peer_logical_id,
-            metrics=metrics or list(SdwanPeerPathMetric),
+            metrics=requested,
         )
         result = await self._client.get_edge_sdwan_peer_path_metrics(request)
         ctx = self._edge_context(
@@ -649,7 +650,7 @@ class FrameReader:
         )
         return path_totals_frame(
             result,
-            metrics,
+            requested,
             peer_logical_id=peer_logical_id,
             ctx=ctx,
             names=await self._names(ids=bool(result)),
@@ -668,13 +669,14 @@ class FrameReader:
     ) -> Frame:
         """Series of *paths* to a peer, a row per path (or per peer) and sample."""
         view = view_by or PathSeriesViewBy.PATH
+        requested = metrics or list(SdwanPeerPathMetric)
         request = GetEdgeSdwanPeerPathSeries(
             edge_id=edge_id,
             interval=interval,
             enterprise_id=self._enterprise_or_missing,
             peer_logical_id=peer_logical_id,
             paths=paths,
-            metrics=metrics or list(SdwanPeerPathMetric),
+            metrics=requested,
             view_by=view,
             max_samples=missing_if_none(max_samples),
         )
@@ -691,7 +693,7 @@ class FrameReader:
         )
         return path_series_frame(
             result,
-            metrics,
+            requested,
             view,
             peer_logical_id=peer_logical_id,
             ctx=ctx,
