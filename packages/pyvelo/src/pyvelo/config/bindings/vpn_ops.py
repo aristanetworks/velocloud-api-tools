@@ -8,20 +8,23 @@ from pyvelo.config.operations import (
     EnableBackhaul,
     EnableHub,
     Operation,
+    Refused,
 )
 
 
 def vpn_operations(
     resource: ResourceKey,
-    segment: str,
-    before: Vpn | None,
-    after: Vpn | None,
-) -> list[Operation]:
+    segment: str | None,
+    before: object,
+    after: object,
+) -> list[Operation | Refused]:
     """Hub and backhaul changes; turning the VPN off is left to the write."""
-    if after is None:
+    if segment is None:
+        raise ValueError("a VPN belongs to a segment")
+    if not isinstance(after, Vpn):
         return []
-    old_hubs = before.hubs if before else ()
-    old_backhaul = before.backhaul if before else ()
+    old_hubs = before.hubs if isinstance(before, Vpn) else ()
+    old_backhaul = before.backhaul if isinstance(before, Vpn) else ()
 
     def key(name: str) -> ResourceKey:
         return ResourceKey("Edge", name)

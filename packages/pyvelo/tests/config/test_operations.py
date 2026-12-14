@@ -5,6 +5,7 @@ import pytest
 from pyvelo.config.bindings.resources_ops import (
     CREATION_CALLS,
     CREATION_WRITES,
+    FieldOperations,
     assign_operations,
     create_operation,
     delete_operation,
@@ -175,3 +176,23 @@ def test_updating_an_address_group() -> None:
         UpdateAddressGroup(AG, (NET_98,))
     ]
     assert prefix_operations(AG, None, None, (NET_98,)) == []
+
+
+FIELD_FUNCTIONS: dict[str, FieldOperations] = {
+    "profile": assign_operations,
+    "licence": licence_operations,
+    "prefixes": prefix_operations,
+    "vpn": vpn_operations,
+}
+
+
+def test_vpn_operations_is_a_field_function() -> None:
+    assert FIELD_FUNCTIONS["vpn"](SPOKE, SEGMENT, None, spoke_vpn()) == [
+        EnableHub(SPOKE, HUB_1, SEGMENT),
+        EnableBackhaul(SPOKE, HUB_1, SEGMENT),
+    ]
+
+
+def test_vpn_operations_need_a_segment() -> None:
+    with pytest.raises(ValueError, match="segment"):
+        vpn_operations(SPOKE, None, None, spoke_vpn())
