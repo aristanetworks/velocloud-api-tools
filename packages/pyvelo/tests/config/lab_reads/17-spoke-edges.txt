@@ -62,6 +62,11 @@ Edge ut1-hub-1
   model = "edge6X0"
   name = "ut1-hub-1"
   profile = "ut1-hub"
+  segments["Global Segment"].bgp.filters.allow-dc = [{"action":"permit","exact":false,"prefix":"10.0.0.0/8"},{"action":"deny","exact":false,"prefix":"0.0.0.0/0"}]
+  segments["Global Segment"].bgp.local_as = 65000
+  segments["Global Segment"].bgp.neighbors["192.0.2.1"].inbound = ["allow-dc"]
+  segments["Global Segment"].bgp.neighbors["192.0.2.1"].outbound = []
+  segments["Global Segment"].bgp.neighbors["192.0.2.1"].remote_as = 65100
   version = 1
 Edge ut1-spoke-1
   interfaces.GE1 = {}
