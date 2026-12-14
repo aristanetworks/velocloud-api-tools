@@ -166,6 +166,17 @@ async def test_a_configuration_test_inside_an_or_is_sent_with_the_widening(
     }
 
 
+async def test_an_or_on_the_configuration_alone_is_sent_without_the_widening(
+    client: VcoClient, sent: list[JsonObject]
+) -> None:
+    paged = client.get_enterprise_alerts(_request(), filters=EVERY_ALERT.every)
+    _ = await paged
+    assert sent[0]["filters"] == EVERY_CONFIG_OR
+    assert paged.filter_report is not None
+    assert paged.filter_report.sent == (EVERY_ALERT.every,)
+    assert paged.filter_report.widened == ()
+
+
 async def test_a_row_with_a_null_edge_name_is_read_and_kept_by_a_negation(
     client: VcoClient, sent: list[JsonObject], rows: list[JsonObject]
 ) -> None:

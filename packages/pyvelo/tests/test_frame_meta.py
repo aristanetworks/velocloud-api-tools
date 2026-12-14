@@ -5,8 +5,6 @@ import polars as pl
 import pytest
 from pydantic import BaseModel, ValidationError
 from pyvelo.client.enums.metrics import BasicMetricViewBy
-from pyvelo.client.filters.translate import split
-from pyvelo.client.schemas.enterprise import GetEnterpriseRouteTable
 from pyvelo.core import ApiInterval
 from pyvelo.core.filters import F, S
 from pyvelo.frames import (
@@ -21,7 +19,6 @@ from pyvelo.frames import (
     source_params,
 )
 from pyvelo.frames.meta import IRREGULAR, PRUNED, AppliedFilter
-from pyvelo.frames.reader import _applied_filter  # pyright: ignore[reportPrivateUsage]
 
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
 T1 = datetime(2026, 1, 2, tzinfo=UTC)
@@ -373,11 +370,10 @@ def test_applied_filter_records_sort_placement() -> None:
 
 
 def test_applied_filter_carries_the_widenings_sent() -> None:
-    spec = GetEnterpriseRouteTable.filterable
-    widened = _applied_filter(split(F.subnet == "10.0.0.0/24", spec, None).report)
-    exact = _applied_filter(split(F.ip_version == "IPv6", spec, None).report)
-    assert widened is not None
-    assert exact is not None
+    widened = AppliedFilter(
+        sent=[F.subnet == "10.0.0.0/24"], widened=[F.ip_version.in_(["IPv4", "IPv6"])]
+    )
+    exact = AppliedFilter(sent=[F.ip_version == "IPv6"])
     assert widened.model_dump(mode="json")["widened"] == [
         {"field": "ip_version", "op": "in", "value": ["IPv4", "IPv6"]}
     ]

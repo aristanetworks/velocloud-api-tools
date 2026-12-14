@@ -559,6 +559,17 @@ def _group_schema(key: str, ref: str) -> JsonObject:
     }
 
 
+@dataclass(frozen=True)
+class Widen:
+    """A VCO narrowing of rows unless a top-level sent part tests ``field`` alone.
+
+    ``every``, conditions on ``field`` only, is sent beside such a filter to lift it.
+    """
+
+    field: str
+    every: Filter
+
+
 def _probe(field: str, op: Op) -> Condition:
     if op in NULL_OPS:
         return Condition(field=field, op=op)
@@ -567,17 +578,6 @@ def _probe(field: str, op: Op) -> Condition:
     if op == "between":
         return Condition(field=field, op=op, value=[0, 1])
     return Condition(field=field, op=op, value="v")
-
-
-@dataclass(frozen=True)
-class Widen:
-    """A VCO narrowing of rows when no top-level sent condition is on ``field``.
-
-    ``every``, conditions on ``field`` only, is sent beside such a filter to lift it.
-    """
-
-    field: str
-    every: Filter
 
 
 @dataclass(frozen=True)

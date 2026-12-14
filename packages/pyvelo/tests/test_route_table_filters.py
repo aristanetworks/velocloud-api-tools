@@ -10,17 +10,24 @@ from pyvelo.client.schemas.enterprise import (
 )
 from pyvelo.core.filters import F, Filter
 
-from ._type_support import JsonObject, JsonValue, MockVcoClientFactory, recorder
+from ._type_support import (
+    JsonObject,
+    JsonValue,
+    MockVcoClientFactory,
+    json_list,
+    json_object,
+    recorder,
+)
 
 SPEC = GetEnterpriseRouteTable.filterable
-EVERY = {"field": "ipVersion", "op": "is", "values": ["IPv4", "IPv6"]}
+EVERY: JsonObject = {"field": "ipVersion", "op": "is", "values": ["IPv4", "IPv6"]}
 WIDENED = (F.ip_version.in_([IpVersion.IPV4, IpVersion.IPV6]),)
 
 
-def _rules(filter_: Filter | None) -> list[object] | None:
+def _rules(filter_: Filter | None) -> list[JsonValue] | None:
     request = split(filter_, SPEC, None).request(GetEnterpriseRouteTable())
-    sent = request.model_dump(by_alias=True)
-    return sent["filter"]["rules"] if "filter" in sent else None
+    sent = json_object(request.model_dump(mode="json", by_alias=True))
+    return json_list(json_object(sent["filter"])["rules"]) if "filter" in sent else None
 
 
 @pytest.mark.parametrize(
@@ -198,7 +205,7 @@ def test_a_second_test_of_an_exit_field_is_refused(filter_: Filter) -> None:
         _ = split(filter_, SPEC, None)
 
 
-def _entry(subnet: str, ip_version: str = "IPv4") -> JsonValue:
+def _entry(subnet: str, ip_version: str = "IPv4") -> JsonObject:
     return {
         "subnet": f"{subnet}:0",
         "ipVersion": ip_version,
@@ -207,7 +214,7 @@ def _entry(subnet: str, ip_version: str = "IPv4") -> JsonValue:
     }
 
 
-TABLE: JsonValue = {
+TABLE: JsonObject = {
     "profiles": [{"id": 1, "name": "p", "description": ""}],
     "subnets": [
         _entry("10.0.0.0/24"),

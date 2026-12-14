@@ -17,18 +17,19 @@
 
 from typing import Final
 
-from pyvelo.client.enums.enterprise import IpVersion
+from pyvelo.client.enums.enterprise import IpVersion, RouteTableFilterField
+from pyvelo.client.enums.metrics import FilterFieldOperator
 from pyvelo.client.filters.spec import EnumOf, Field, Integer, Text, Widen, server
 from pyvelo.client.filters.wire import FlatWire
 from pyvelo.core.base import VcoModel
-from pyvelo.core.filters import EQUALITY_OPS, F, Op, Scalar
+from pyvelo.core.filters import EQUALITY_OPS, PATTERN_OPS, F, Op, Scalar
 
 _UNION: Final[frozenset[Op]] = frozenset({"==", "in"})
 
 
 class RouteTableRule(VcoModel):
-    field: str
-    op: str
+    field: RouteTableFilterField
+    op: FilterFieldOperator
     values: list[str]
 
 
@@ -48,13 +49,19 @@ ROUTE_TABLE_OPS: Final[dict[Op, str]] = {
 
 def _rule(field: str, op: str, values: Scalar | list[Scalar]) -> RouteTableRule:
     texts = values if isinstance(values, list) else [values]
-    return RouteTableRule(field=field, op=op, values=[str(value) for value in texts])
+    return RouteTableRule.model_validate(
+        {"field": field, "op": op, "values": [str(value) for value in texts]}
+    )
 
 
-ROUTE_TABLE_WIRE: Final = FlatWire(
+def _rules(rules: list[RouteTableRule]) -> RouteTableFilter:
+    return RouteTableFilter(rules=rules)
+
+
+ROUTE_TABLE_WIRE: Final[FlatWire[RouteTableRule, RouteTableFilter]] = FlatWire(
     ROUTE_TABLE_OPS,
     _rule,
-    lambda rules: RouteTableFilter(rules=rules),
+    _rules,
     values="list",
     first_value_only=frozenset({"subnet"}),
     ignores_empty=frozenset({"subnet"}),
@@ -66,17 +73,7 @@ ROUTE_TABLE_FIELDS: Final[tuple[Field, ...]] = (
         "subnet",
         Text,
         server("subnet"),
-        ops=EQUALITY_OPS
-        | frozenset[Op](
-            {
-                "contains",
-                "not_contains",
-                "starts_with",
-                "not_starts_with",
-                "ends_with",
-                "not_ends_with",
-            }
-        ),
+        ops=EQUALITY_OPS | PATTERN_OPS,
         server_ops=frozenset(
             {"==", "contains", "not_contains", "starts_with", "ends_with"}
         ),

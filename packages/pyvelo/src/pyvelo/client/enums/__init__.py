@@ -49,6 +49,7 @@ from .enterprise import (
     IpVersion,
     NetworkSegmentType,
     ObjectGroupType,
+    RouteTableFilterField,
     SecurityObjectType,
 )
 from .enterprise_proxy import (
@@ -263,6 +264,7 @@ __all__ = [
     "PathStatus",
     "PendingActionStatus",
     "QualityState",
+    "RouteTableFilterField",
     "SdwanPeerPathMetric",
     "SdwanPeerType",
     "SecurityObjectType",

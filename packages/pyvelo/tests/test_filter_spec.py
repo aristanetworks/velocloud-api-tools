@@ -1,6 +1,6 @@
 import json
 from enum import IntEnum, StrEnum
-from typing import Any, final
+from typing import Any, Literal, TypedDict, final
 
 import pytest
 from pydantic import BaseModel
@@ -15,6 +15,7 @@ from pyvelo.client.filters.spec import (
     Number,
     Text,
     ValueType,
+    Where,
     Widen,
     client,
     param,
@@ -543,6 +544,13 @@ def test_server_ops_outside_the_fields_ops_is_refused() -> None:
         )
 
 
+class _VcoOnlyExtras(TypedDict, total=False):
+    server_values: frozenset[str]
+    server_ops: frozenset[Op]
+    sort: Literal["server", "client"]
+    item: str
+
+
 @pytest.mark.parametrize(
     ("where", "declared", "match"),
     [
@@ -555,7 +563,7 @@ def test_server_ops_outside_the_fields_ops_is_refused() -> None:
     ],
 )
 def test_a_vco_only_field_the_vco_alone_cannot_filter_is_refused(
-    where: Any, declared: dict[str, Any], match: str
+    where: Where, declared: _VcoOnlyExtras, match: str
 ) -> None:
     with pytest.raises(FilterError, match=match):
         Field(
