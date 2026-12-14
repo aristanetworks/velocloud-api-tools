@@ -135,14 +135,42 @@ def test_edge_row_for_a_vlan_the_profile_lacks_is_unrepresentable() -> None:
 
 
 def test_static_address_on_a_dhcp_port_is_unrepresentable() -> None:
-    def static_ge3(data: Any) -> None:
-        ge3 = row(data["routedInterfaces"], "name", "GE3")
-        ge3["override"] = False
-        ge3["addressing"]["type"] = "STATIC"
+    def ge4_named_ge3(data: Any) -> None:
+        row(data["routedInterfaces"], "name", "GE4")["name"] = "GE3"
 
     found = EDGE_INTERFACES.get(
-        *changed("05-hub-edge-ge4-bgp", "ut1-hub-1", static_ge3)
+        *changed("05-hub-edge-ge4-bgp", "ut1-hub-1", ge4_named_ge3)
     )
     assert found == Unrepresentable(
         "port GE3: addressing.type STATIC overrides the profile's dhcp"
     )
+
+
+def test_routed_row_with_override_true_is_unrepresentable() -> None:
+    def override_ge4(data: Any) -> None:
+        row(data["routedInterfaces"], "name", "GE4")["override"] = True
+
+    found = EDGE_INTERFACES.get(
+        *changed("05-hub-edge-ge4-bgp", "ut1-hub-1", override_ge4)
+    )
+    assert found == Unrepresentable(
+        "port GE4: override is true; the edge overrides the profile"
+    )
+
+
+def test_edge_switched_port_row_is_unrepresentable() -> None:
+    stage = "17-spoke-edges"
+    spoke = snapshot(stage).profiles["ut1-spoke"]
+    data: Any = spoke.modules["deviceSettings"]["data"]
+    profile_rows = data["models"]["edge6X0"]["lan"]["interfaces"]
+    ge2 = copy.deepcopy(row(profile_rows, "name", "GE2"))
+
+    def edge_ge2(data: Any) -> None:
+        data["lan"]["interfaces"] = [ge2]
+
+    wire, names = changed(stage, "ut1-spoke-1", edge_ge2)
+    assert read_edge("ut1-spoke-1", wire, names).held == {
+        ("interfaces",): (
+            "edge sets switched port GE2: edge overrides are not supported"
+        )
+    }

@@ -118,9 +118,30 @@ class EdgeVlans(EdgeBinding[dict[str, EdgeVlan]]):
         return found
 
 
-def _routed_rows(wire: EdgeWire) -> list[dict[str, Json]]:
-    rows = module_data(wire, "deviceSettings").get("routedInterfaces")
-    return [row for row in rows if is_dict(row)] if is_list(rows) else []
+def _rows(wire: EdgeWire, *path: str) -> list[dict[str, Json]]:
+    found: Json = module_data(wire, "deviceSettings")
+    for key in path:
+        found = found.get(key) if is_dict(found) else None
+    return [row for row in found if is_dict(row)] if is_list(found) else []
+
+
+def _family_ports(wire: EdgeWire) -> Read[tuple[str, frozenset[str]]]:
+    model = str(wire.record.get("modelNumber"))
+    family = family_of(model)
+    if family not in FAMILIES:
+        return Unrepresentable(f"modelNumber {model!r} is no known family")
+    lan = frozenset(lan_ports(family))
+    switched = sorted(
+        str(row["name"])
+        for row in _rows(wire, "lan", "interfaces")
+        if row.get("type") not in UNMODELLED_TYPES and row.get("name") in lan
+    )
+    if switched:
+        return Unrepresentable(
+            f"edge sets switched port {', '.join(switched)}:"
+            " edge overrides are not supported"
+        )
+    return family, lan
 
 
 def _profile_addressing(
@@ -185,14 +206,13 @@ class EdgeInterfaces(EdgeBinding[dict[str, EdgeInterface]]):
     @override
     def get(self, wire: EdgeWire, names: Names) -> Read[dict[str, EdgeInterface]]:
         """Every port of the edge's family, with its own address, or why not."""
-        model = str(wire.record.get("modelNumber"))
-        family = family_of(model)
-        if family not in FAMILIES:
-            return Unrepresentable(f"modelNumber {model!r} is no known family")
-        lan = lan_ports(family)
-        found = dict.fromkeys(lan, EdgeInterface())
+        ports = _family_ports(wire)
+        if isinstance(ports, Unrepresentable):
+            return ports
+        family, lan = ports
+        found = dict.fromkeys(lan_ports(family), EdgeInterface())
         owned: set[str] = set()
-        for raw in _routed_rows(wire):
+        for raw in _rows(wire, "routedInterfaces"):
             if "override" not in raw or raw.get("type") in UNMODELLED_TYPES:
                 continue
             port = raw.get("name")
