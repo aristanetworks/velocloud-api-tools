@@ -24,7 +24,7 @@ from pyvelo.config.model.profile import (
     Trunk,
 )
 from pyvelo.config.snapshot import ProfileWire
-from pyvelo.core.json import Json, is_dict, is_list
+from pyvelo.core.json import Json, is_dict, is_list, whole
 from pyvelo.wire.families import FAMILIES, also_stored, ports
 
 UNMODELLED_TYPES: Final = frozenset({"wireless", "usb"})
@@ -116,7 +116,7 @@ class _Context:
 def _vlan_list(label: str, ids: Json, at: _Context) -> Read[tuple[str, ...]]:
     if not is_list(ids):
         return Unrepresentable(f"{label}: vlanIds is {ids!r}, not a list")
-    names = [at.vlans.get(i, ()) if isinstance(i, int) else () for i in ids]
+    names = [() if (n := whole(i)) is None else at.vlans.get(n, ()) for i in ids]
     if unknown := [str(i) for i, name in zip(ids, names, strict=True) if not name]:
         return Unrepresentable(f"{label}: vlanIds {', '.join(unknown)} name no VLAN")
     if clash := next(
@@ -164,9 +164,9 @@ def _switched(label: str, raw: dict[str, Json], at: _Context) -> Read[Interface]
 def _untagged(value: Json, vlans: tuple[str, ...], at: _Context) -> str | None:
     if value == "drop":
         return "drop"
-    if isinstance(value, bool) or not isinstance(value, int):
+    if (number := whole(value)) is None:
         return None
-    names = at.vlans.get(value, ())
+    names = at.vlans.get(number, ())
     return names[0] if len(names) == 1 and names[0] in vlans else None
 
 

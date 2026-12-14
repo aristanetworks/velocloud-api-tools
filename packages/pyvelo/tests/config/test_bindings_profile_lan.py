@@ -187,6 +187,15 @@ def test_a_switched_port_row_of_another_shape_is_unrepresentable() -> None:
     )
 
 
+def test_a_true_in_vlan_ids_names_no_vlan() -> None:
+    def true_vlan(data: Any) -> None:
+        row(data["models"]["edge6X0"]["lan"]["interfaces"], "GE1")["vlanIds"] = [True]
+
+    assert INTERFACES.get(*changed("13-ge1-off-vlan1", "ut1-spoke", true_vlan)) == (
+        Unrepresentable("models.edge6X0 port GE1: vlanIds True name no VLAN")
+    )
+
+
 def test_stage_33_ge2_trunk_sends_untagged_frames_to_voice() -> None:
     assert read_models("33-trunk-native-vlan", "ut1-spoke") == edge6x0(
         GE1=Access(mode="access", vlan="corp"),
