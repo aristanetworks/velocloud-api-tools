@@ -318,6 +318,8 @@ LABELS = [
     id_columns.INTERFACE_NAME,
     id_columns.ISP,
     id_columns.SEGMENT_NAME,
+    id_columns.GATEWAY_LOGICAL_ID,
+    id_columns.SEGMENT_LOGICAL_ID,
     id_columns.APP_NAME,
     id_columns.APP_CATEGORY,
     id_columns.PEER_TYPE,
