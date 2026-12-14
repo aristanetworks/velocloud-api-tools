@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Final, Literal, override
+from typing import Final, Literal, TypeIs, override
 
 from pyvelo.config.bindings.base import (
     Names,
@@ -40,16 +40,12 @@ from pyvelo.config.model.policy import (
 from pyvelo.config.snapshot import ProfileWire
 from pyvelo.core.json import Json, is_dict, is_list
 
-IP_VERSIONS: Final[dict[str, Literal["both", "ipv4", "ipv6"]]] = {
+IP_VERSIONS: Final[dict[str, Literal["both", "ipv4"]]] = {
     "IPv4v6": "both",
     "IPv4": "ipv4",
-    "IPv6": "ipv6",
 }
-FAMILY_KEYS: Final = {
-    "ipv4": ("dipV6", "sipV6", "dip_prenat_enabledV6", "sip_prenat_enabledV6"),
-    "ipv6": ("dip", "sip", "dip_prenat_enabled", "sip_prenat_enabled"),
-}
-FAMILY_NAT: Final = {"ipv4": "natV6", "ipv6": "nat"}
+IPV6_KEYS: Final = ("dipV6", "sipV6", "dip_prenat_enabledV6", "sip_prenat_enabledV6")
+IPV6_NAT: Final = "natV6"
 TYPICAL_POLICY_MATCH: Final[dict[str, Json]] = {
     k: v
     for k, v in TYPICAL_MATCH.items()
@@ -62,8 +58,7 @@ POLICY_MATCH_FILLER: Final[dict[str, Json]] = {
     "sip_prenat_enabled": 0,
     "sip_prenat_enabledV6": 0,
 }
-TYPICAL_RULE_ACTION: Final[dict[str, Json]] = {"edgeToEdgeEncryption": True}
-DEFAULT_ACTION_FILLER: Final[dict[str, Json]] = {"edgeToEdgeEncryption": True}
+ENCRYPTED: Final[dict[str, Json]] = {"edgeToEdgeEncryption": True}
 ANY_HOST: Final = "255.255.255.255"
 DEFAULT_MATCH: Final[dict[str, Json]] = {
     "appid": -1,
@@ -93,7 +88,7 @@ DEFAULT_ROUTE_TYPES: Final = {"internet": "edge2Cloud", "any": "edge2Any"}
 
 def _family(
     label: str, match: dict[str, Json], action: dict[str, Json]
-) -> Read[Literal["both", "ipv4", "ipv6"]]:
+) -> Read[Literal["both", "ipv4"]]:
     stated = match.get("ipVersion")
     version = IP_VERSIONS.get(stated) if isinstance(stated, str) else None
     if version is None:
@@ -102,20 +97,27 @@ def _family(
         return (
             expect(f"{label} match", match, {"dipV6": "any", "sipV6": "any"}) or version
         )
-    present = [k for k in FAMILY_KEYS[version] if k in match]
-    present += [FAMILY_NAT[version]] if FAMILY_NAT[version] in action else []
+    present = [k for k in IPV6_KEYS if k in match]
+    present += [IPV6_NAT] if IPV6_NAT in action else []
     if present:
         return Unrepresentable(f"{label}: an {stated} rule has {', '.join(present)}")
     return version
 
 
+def _is_id(value: Json) -> TypeIs[int]:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def _what(label: str, match: dict[str, Json], names: Names) -> Read[dict[str, Json]]:
     app_id, class_id = match.get("appid"), match.get("classid")
-    application = names.applications.get(app_id) if isinstance(app_id, int) else None
+    if not _is_id(app_id) or not _is_id(class_id):
+        key, value = ("appid", app_id) if not _is_id(app_id) else ("classid", class_id)
+        return Unrepresentable(f"{label} match: {key} is {shown(value)}, not an ID")
+    application = names.applications.get(app_id)
     if app_id != -1 and application is None:
         return Unrepresentable(f"{label}: no application has ID {app_id}")
-    own = names.application_categories.get(app_id) if isinstance(app_id, int) else None
-    category = names.categories.get(class_id) if isinstance(class_id, int) else None
+    own = names.application_categories.get(app_id)
+    category = names.categories.get(class_id)
     if class_id not in (-1, own) and category is None:
         return Unrepresentable(
             f"{label}: no application category has ID {shown(class_id)}"
@@ -163,9 +165,9 @@ def _rule(row: Json, names: Names, place: Place) -> Read[BusinessPolicyRule]:
         or unknown_key(
             f"{label} action",
             wire_action,
-            action_keys("routeType", "sla", *TYPICAL_RULE_ACTION),
+            action_keys("routeType", "sla", *ENCRYPTED),
         )
-        or expect(f"{label} action", wire_action, TYPICAL_RULE_ACTION)
+        or expect(f"{label} action", wire_action, ENCRYPTED)
     ):
         return problem
     action = read_action(label, wire_action, names, place)
@@ -199,9 +201,9 @@ def _default(
         or unknown_key(
             f"{label} action",
             wire_action,
-            action_keys("routeType", *DEFAULT_ACTION_FILLER),
+            action_keys("routeType", *ENCRYPTED),
         )
-        or expect(f"{label} action", wire_action, {}, DEFAULT_ACTION_FILLER)
+        or expect(f"{label} action", wire_action, {}, ENCRYPTED)
         or expect(
             f"{label} action", wire_action, {"routeType": DEFAULT_ROUTE_TYPES[scope]}
         )

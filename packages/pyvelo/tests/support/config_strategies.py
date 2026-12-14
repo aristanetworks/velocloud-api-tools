@@ -131,12 +131,13 @@ def _firewall(draw: st.DrawFn, groups: Sequence[str]) -> tuple[FirewallRule, ...
 
 
 @st.composite
-def _steering(draw: st.DrawFn, service_class: str) -> Steering:
+def _steering(draw: st.DrawFn, service_class: str, *, correcting: bool) -> Steering:
     modes = ["auto", "preferred", "mandatory", "available"]
     mode = draw(st.sampled_from([*modes, "error-correction"]))
-    if service_class == "bulk" and mode == "error-correction":
+    if (service_class == "bulk" or not correcting) and mode == "error-correction":
         mode = "auto"
-    group = draw(st.none() | st.sampled_from(("public-wired", "private-wired")))
+    groups = st.sampled_from(("public-wired", "private-wired"))
+    group = None if mode == "auto" else draw(st.none() | groups)
     if mode != "error-correction":
         return Steering.model_validate({"mode": mode, "transport_group": group})
     jitter = draw(st.integers(0, 100)) if service_class == "realtime" else None
@@ -147,7 +148,7 @@ def _steering(draw: st.DrawFn, service_class: str) -> Steering:
 
 
 @st.composite
-def _action_fields(draw: st.DrawFn) -> dict[str, Any]:
+def _action_fields(draw: st.DrawFn, *, correcting: bool = True) -> dict[str, Any]:
     service_class = draw(st.sampled_from(("transactional", "bulk", "realtime")))
     return {
         "priority": draw(st.sampled_from(("high", "normal", "low"))),
@@ -157,7 +158,7 @@ def _action_fields(draw: st.DrawFn) -> dict[str, Any]:
             edges=draw(st.sampled_from(("auto", "multi-path"))),
             nsds=draw(st.sampled_from(("auto", "multi-path", "direct"))),
         ),
-        "steering": draw(_steering(service_class)),
+        "steering": draw(_steering(service_class, correcting=correcting)),
     }
 
 
@@ -183,7 +184,7 @@ def _business_policy(
                     application=application,
                     category=category,
                     destination=destination,
-                    ip_version=draw(st.sampled_from(("both", "ipv4", "ipv6"))),
+                    ip_version=draw(st.sampled_from(("both", "ipv4"))),
                 ),
                 action=PolicyAction.model_validate(
                     {"scope": draw(st.sampled_from(scopes)), **fields}
@@ -199,7 +200,10 @@ def _default_rules(
 ) -> dict[DefaultRuleName, DefaultRuleAction] | None:
     if draw(st.booleans()):
         return None
-    return {name: DefaultRuleAction(**draw(_action_fields())) for name in DEFAULT_RULES}
+    return {
+        name: DefaultRuleAction(**draw(_action_fields(correcting=False)))
+        for name in DEFAULT_RULES
+    }
 
 
 @st.composite

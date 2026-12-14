@@ -43,6 +43,19 @@ NSD_SCOPE: Final = Unrepresentable(
     "business policy rule 'critical-app': scope is a Non SD-WAN Destination"
 )
 PUBLIC_WIRED: Final = Steering(mode="preferred", transport_group="public-wired")
+BUSINESS_COLLABORATION: Final = BusinessPolicyRule(
+    name="Business Collaboration",
+    match=PolicyMatch(category="Business Collaboration"),
+    action=PolicyAction(
+        priority="high", service_class="realtime", routes=SEEDED_ROUTES
+    ),
+)
+CORRECTING: Final = Steering(
+    mode="error-correction",
+    transport_group="public-wired",
+    loss_pct=Decimal("2.00"),
+    jitter_ms=15,
+)
 
 
 def profile(stage: str, name: str = "ut1-spoke") -> tuple[ProfileWire, Names]:
@@ -505,7 +518,9 @@ def test_each_rule_step_reads_its_change_and_nothing_else(
     found = changed_rules(before, after)
     expected = {"critical-app": with_action(CRITICAL_APP, **CRITICAL_STEPS[after])}
     if after == "07-steer-available-and-bc-rt-ec":
-        expected["Business Collaboration"] = found["Business Collaboration"]
+        expected["Business Collaboration"] = with_action(
+            BUSINESS_COLLABORATION, steering=CORRECTING
+        )
     assert found == expected
 
 
@@ -535,12 +550,12 @@ def test_restoring_critical_app_reads_the_default_routes() -> None:
     restored = with_action(CRITICAL_APP, routes=PolicyRoutes())
     assert changed_rules("00-baseline", "12-restored") == {
         "critical-app": restored,
-        "Business Collaboration": rules_of(stepped("12-restored"))[
-            "Business Collaboration"
-        ],
+        "Business Collaboration": with_action(
+            BUSINESS_COLLABORATION, steering=CORRECTING
+        ),
     }
-    restored: Any = rule_step("12-restored")
-    assert restored["segments"][0]["rules"][0]["match"]["classid"] == 4
+    step: Any = rule_step("12-restored")
+    assert step["segments"][0]["rules"][0]["match"]["classid"] == 4
 
 
 def test_a_saved_seeded_rule_reads_as_seeded() -> None:
@@ -640,10 +655,11 @@ def test_route_actions_steering_differently_are_unrepresentable() -> None:
         action = policy_rule(segment, "critical-app")["action"]
         action["edge2CloudRouteAction"]["linkPolicy"] = "preferred"
 
-    found = stepped("00-baseline", change)
-    assert isinstance(found, Unrepresentable)
-    assert found.reason.startswith(
+    assert stepped("00-baseline", change) == Unrepresentable(
         "business policy rule 'critical-app': the route actions steer differently:"
+        ' {"edge2CloudRouteAction": ["preferred", "ALL", "auto", "auto"],'
+        ' "edge2DataCenterRouteAction": ["auto", "ALL", "auto", "auto"],'
+        ' "edge2EdgeRouteAction": ["auto", "ALL", "auto", "auto"]}'
     )
 
 
@@ -674,4 +690,101 @@ def test_backhaul_through_another_hub_service_is_unrepresentable() -> None:
     assert stepped("02-backhaul", change) == Unrepresentable(
         "business policy rule 'critical-app' edge2CloudRouteAction routeCfg:"
         " hub 'ut1-hub-1' is not the profile's hub service"
+    )
+
+
+ROUTE_ACTIONS: Final = (
+    "edge2CloudRouteAction",
+    "edge2EdgeRouteAction",
+    "edge2DataCenterRouteAction",
+)
+
+
+def critical(segment: Any) -> Any:
+    return policy_rule(segment, "critical-app")
+
+
+@pytest.mark.parametrize("loss", ["4_0", "1e1", "+4"])
+def test_a_loss_threshold_the_vco_does_not_write_is_unrepresentable(loss: str) -> None:
+    def change(segment: Any) -> None:
+        critical(segment)["action"]["sla"]["lossPct"] = loss
+
+    assert stepped("05-steer-preferred-ec", change) == Unrepresentable(
+        f"business policy rule 'critical-app' sla: lossPct is \"{loss}\","
+        ' not written as "4.00"'
+    )
+
+
+@pytest.mark.parametrize("jitter", [" 15", "-3"])
+def test_a_jitter_threshold_the_vco_does_not_write_is_unrepresentable(
+    jitter: str,
+) -> None:
+    def change(segment: Any) -> None:
+        policy_rule(segment, "Business Collaboration")["action"]["sla"]["jitterMs"] = (
+            jitter
+        )
+
+    assert stepped("07-steer-available-and-bc-rt-ec", change) == Unrepresentable(
+        f"business policy rule 'Business Collaboration' sla: jitterMs is \"{jitter}\","
+        ' not written as "15"'
+    )
+
+
+def test_a_whole_zero_loss_off_error_correction_reads_as_none() -> None:
+    def change(segment: Any) -> None:
+        critical(segment)["action"]["sla"]["lossPct"] = "0"
+
+    assert stepped("00-baseline", change) == stepped("00-baseline")
+
+
+def test_route_actions_with_different_dscp_tags_are_unrepresentable() -> None:
+    def change(segment: Any) -> None:
+        critical(segment)["action"]["edge2EdgeRouteAction"]["linkOuterDscpTag"] = None
+
+    assert stepped("00-baseline", change) == Unrepresentable(
+        "business policy rule 'critical-app': the route actions' DSCP tags differ:"
+        ' {"edge2CloudRouteAction": "CS0", "edge2DataCenterRouteAction": "CS0",'
+        ' "edge2EdgeRouteAction": null}'
+    )
+
+
+def test_an_ipv6_rule_is_unrepresentable() -> None:
+    def change(segment: Any) -> None:
+        critical(segment)["match"]["ipVersion"] = "IPv6"
+
+    assert stepped("00-baseline", change) == Unrepresentable(
+        "business policy rule 'critical-app' match: ipVersion is \"IPv6\""
+    )
+
+
+def test_a_transport_group_under_auto_steering_is_unrepresentable() -> None:
+    def change(segment: Any) -> None:
+        for key in ROUTE_ACTIONS:
+            critical(segment)["action"][key]["serviceGroup"] = "PUBLIC_WIRED"
+
+    assert stepped("00-baseline", change) == Unrepresentable(
+        "business policy rule 'critical-app': transport_group: mode auto steers to"
+        " no target; drop transport_group"
+    )
+
+
+def test_a_category_id_of_true_is_unrepresentable() -> None:
+    def change(segment: Any) -> None:
+        policy_rule(segment, "Business Collaboration")["match"]["classid"] = True
+
+    assert stepped("00-baseline", change) == Unrepresentable(
+        "business policy rule 'Business Collaboration' match: classid is true,"
+        " not an ID"
+    )
+
+
+def test_a_backhaul_hub_listed_twice_is_unrepresentable() -> None:
+    def change(segment: Any) -> None:
+        route = critical(segment)["action"]["edge2CloudRouteAction"]
+        hubs = route["routeCfg"]["backhaulEdges"]
+        hubs.append(copy.deepcopy(hubs[0]))
+
+    assert stepped("02-backhaul", change) == Unrepresentable(
+        "business policy rule 'critical-app': backhaul_hubs: name 'ut1-hub-1' is used"
+        " more than once; give each its own"
     )

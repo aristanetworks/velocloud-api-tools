@@ -13,7 +13,7 @@ from collections.abc import Iterable, Mapping
 from decimal import Decimal
 from typing import Annotated, Final, Literal, Self
 
-from pydantic import model_validator
+from pydantic import Field, model_validator
 
 from pyvelo.config.flatten import FieldPath, render_path
 from pyvelo.config.model.common import (
@@ -22,6 +22,7 @@ from pyvelo.config.model.common import (
     RuleName,
     UserModel,
     refuse,
+    repeated_names,
 )
 from pyvelo.config.ownership import Ref
 
@@ -56,8 +57,8 @@ class PolicyMatch(UserModel):
     """An application category, by the name the VCO shows, such as Web."""
     destination: Destination | None = None
     """A prefix or an address group."""
-    ip_version: Literal["both", "ipv4", "ipv6"] = "both"
-    """The IP versions matched: both, ipv4 or ipv6."""
+    ip_version: Literal["both", "ipv4"] = "both"
+    """The IP versions matched: both or ipv4."""
 
     @model_validator(mode="after")
     def _matches_something(self) -> Self:
@@ -92,9 +93,9 @@ class Steering(UserModel):
     """The links to steer to, by transport group; absent means any link."""
     port: str | None = None
     """The link to steer to, by the profile's port name, such as GE3."""
-    loss_pct: Decimal | None = None
+    loss_pct: Annotated[Decimal, Field(ge=0, le=100)] | None = None
     """With error correction: the packet loss, in percent, that turns it on."""
-    jitter_ms: int | None = None
+    jitter_ms: Annotated[int, Field(ge=0)] | None = None
     """With error correction of realtime traffic: the jitter, in ms, to turn it on."""
 
     @model_validator(mode="after")
@@ -102,6 +103,15 @@ class Steering(UserModel):
         problems: list[str] = []
         if self.transport_group is not None and self.port is not None:
             problems.append("port: give a transport group or a port, not both")
+        if self.mode == "auto":
+            problems += [
+                f"{name}: mode auto steers to no target; drop {name}"
+                for name, value in {
+                    "transport_group": self.transport_group,
+                    "port": self.port,
+                }.items()
+                if value is not None
+            ]
         thresholds = {"loss_pct": self.loss_pct, "jitter_ms": self.jitter_ms}
         if self.mode != "error-correction":
             problems += [
@@ -141,6 +151,7 @@ class DefaultRuleAction(UserModel):
             problems.append(
                 "backhaul_hubs: only internet backhaul has hubs; drop backhaul_hubs"
             )
+        problems += repeated_names(("backhaul_hubs",), self.backhaul_hubs)
         correcting = self.steering.mode == "error-correction"
         if correcting and self.service_class == "bulk":
             problems.append("steering.mode: bulk traffic cannot use error-correction")
@@ -221,9 +232,12 @@ def policy_problems(
             f" give all of {', '.join(DEFAULT_RULES)} or none"
         )
     for name, action in (defaults or {}).items():
+        refused = scope_problems(DEFAULT_SCOPES[name], action)
+        if action.steering.mode == "error-correction":
+            refused.append("steering.mode: a default rule cannot use error-correction")
         problems += [
             f"{render_path((*at, 'default_rules', name))}.{problem}"
-            for problem in scope_problems(DEFAULT_SCOPES[name], action)
+            for problem in refused
         ]
     for path, action in _actions(at, rules, defaults):
         unknown = [h for h in action.backhaul_hubs if h not in hubs]

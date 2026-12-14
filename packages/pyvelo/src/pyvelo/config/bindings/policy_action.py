@@ -1,7 +1,8 @@
 """Reads of a business policy rule's action: class, priority, routes and steering."""
 
+import re
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from typing import Final, Literal, TypedDict
 
 from pyvelo.config.bindings.base import Names, Read, Unrepresentable
@@ -71,6 +72,12 @@ ACTION_FILLER: Final[dict[str, Json]] = {
     "natIpVersion": None,
 }
 NO_SLA: Final[dict[str, Json]] = {"jitterMs": "0", "latencyMs": "0", "lossPct": "0.0"}
+OFF_LOSS: Final = ("0.0", "0")
+SPELLINGS: Final = {
+    "jitterMs": re.compile(r"[0-9]+"),
+    "lossPct": re.compile(r"[0-9]+\.[0-9]{2}|0\.0|0"),
+}
+EXAMPLES: Final = {"jitterMs": '"15"', "lossPct": '"4.00"'}
 TYPICAL_ROUTE: Final[dict[str, Json]] = {"linkInternalLogicalId": "auto"}
 ROUTE_FILLER: Final[dict[str, Json]] = {
     "icmpLogicalId": None,
@@ -192,23 +199,34 @@ def _route(
 
 
 def _dscp(label: str, action: dict[str, Json], internet: str) -> Unrepresentable | None:
-    allowed: tuple[Json, ...] = (
-        (None,) if internet == "direct" else (None, OVERLAY_DSCP)
-    )
-    for key in ROUTES:
-        value = as_object(action.get(key)).get("linkOuterDscpTag")
-        if value not in allowed:
-            return Unrepresentable(f"{label} {key}: linkOuterDscpTag is {shown(value)}")
+    tags = {key: as_object(action.get(key)).get("linkOuterDscpTag") for key in ROUTES}
+    if len(set(tags.values())) > 1:
+        return Unrepresentable(
+            f"{label}: the route actions' DSCP tags differ: {shown(tags)}"
+        )
+    tag = next(iter(tags.values()))
+    if tag not in ((None,) if internet == "direct" else (None, OVERLAY_DSCP)):
+        return Unrepresentable(f"{label}: linkOuterDscpTag is {shown(tag)}")
     return None
 
 
 def _number[N: (int, Decimal)](
     label: str, key: str, value: Json, kind: type[N]
 ) -> Read[N]:
-    try:
-        return kind(str(value))
-    except (ValueError, InvalidOperation):
-        return Unrepresentable(f"{label} sla: {key} is {shown(value)}, not a number")
+    if not isinstance(value, str) or not SPELLINGS[key].fullmatch(value):
+        return Unrepresentable(
+            f"{label} sla: {key} is {shown(value)}, not written as {EXAMPLES[key]}"
+        )
+    return kind(value)
+
+
+def _no_thresholds(label: str, sla: Json) -> Unrepresentable | None:
+    off = as_object(sla)
+    if off.get("lossPct") in OFF_LOSS:
+        off = {**off, "lossPct": NO_SLA["lossPct"]}
+    return unknown_key(f"{label} sla", off, NO_SLA) or expect(
+        f"{label} sla", off, NO_SLA
+    )
 
 
 def _target(label: str, action: dict[str, Json]) -> Read[dict[str, Json]]:
@@ -262,8 +280,7 @@ def _steering(
     if target["mode"] == "error-correction" and sla is not None:
         thresholds = _thresholds(label, sla, service_class)
     else:
-        no_sla = sla is not None and expect(f"{label} sla", as_object(sla), NO_SLA)
-        thresholds = no_sla or {}
+        thresholds = (sla is not None and _no_thresholds(label, sla)) or {}
     if isinstance(thresholds, Unrepresentable):
         return thresholds
     return built(label, lambda: Steering.model_validate({**target, **thresholds}))

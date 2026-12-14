@@ -293,9 +293,10 @@ def test_a_match_of_nothing_refused() -> None:
 
 
 def test_transport_group_and_port_together_refused() -> None:
-    assert problems(Steering, {"transport_group": "public-wired", "port": "GE3"}) == [
-        "port: give a transport group or a port, not both"
-    ]
+    assert problems(
+        Steering,
+        {"mode": "preferred", "transport_group": "public-wired", "port": "GE3"},
+    ) == ["port: give a transport group or a port, not both"]
 
 
 def test_a_threshold_without_error_correction_refused() -> None:
@@ -384,7 +385,9 @@ def test_backhaul_through_an_edge_that_is_no_vpn_hub_refused() -> None:
 
 
 def test_steering_to_a_port_the_profile_lacks_refused() -> None:
-    assert problems(Profile, spoke_with(steering={"port": "GE9"})) == [
+    assert problems(
+        Profile, spoke_with(steering={"mode": "available", "port": "GE9"})
+    ) == [
         (
             'segments["Global Segment"].business_policy.critical-app.action'
             ".steering.port: GE9 is not a port of the profile; name one of: GE1, GE2,"
@@ -459,3 +462,62 @@ def test_the_profile_schema_lists_the_policy_fields() -> None:
         for name in ("PolicyRoutes", "Steering", "DefaultRuleAction")
         for field in defs[name]["properties"].values()
     )
+
+
+@pytest.mark.parametrize(
+    ("threshold", "message"),
+    [
+        ({"loss_pct": "100.01"}, "loss_pct: Input should be less than or equal to 100"),
+        ({"loss_pct": "-1"}, "loss_pct: Input should be greater than or equal to 0"),
+        (
+            {"loss_pct": "4.00", "jitter_ms": -1},
+            "jitter_ms: Input should be greater than or equal to 0",
+        ),
+    ],
+)
+def test_thresholds_out_of_range_refused(
+    threshold: dict[str, object], message: str
+) -> None:
+    assert problems(Steering, {"mode": "error-correction", **threshold}) == [message]
+
+
+def test_an_ipv6_only_match_refused() -> None:
+    assert problems(PolicyMatch, {"category": "Web", "ip_version": "ipv6"}) == [
+        "ip_version: Input should be 'both' or 'ipv4'"
+    ]
+
+
+@pytest.mark.parametrize(
+    "target", [{"transport_group": "public-wired"}, {"port": "GE3"}]
+)
+def test_a_target_under_auto_steering_refused(target: dict[str, str]) -> None:
+    (name,) = target
+    assert problems(Steering, target) == [
+        f"{name}: mode auto steers to no target; drop {name}"
+    ]
+
+
+def test_a_backhaul_hub_listed_twice_refused() -> None:
+    data = {
+        "priority": "high",
+        "scope": "internet",
+        "routes": {"internet": "backhaul"},
+        "backhaul_hubs": ["ut1-hub-1", "ut1-hub-1"],
+    }
+    assert problems(PolicyAction, data) == [
+        "backhaul_hubs: name 'ut1-hub-1' is used more than once; give each its own"
+    ]
+
+
+def test_error_correction_on_a_default_rule_refused() -> None:
+    data = load("profiles/ut1-spoke.yaml")
+    defaults: dict[str, Any] = {name: {"priority": "normal"} for name in DEFAULT_RULES}
+    steering = {"mode": "error-correction", "loss_pct": "4.00"}
+    defaults["Default-Any-Other"] = {"priority": "normal", "steering": steering}
+    data["segments"]["Global Segment"]["default_rules"] = defaults
+    assert problems(Profile, data) == [
+        (
+            'segments["Global Segment"].default_rules.Default-Any-Other.steering.mode:'
+            " a default rule cannot use error-correction"
+        )
+    ]
