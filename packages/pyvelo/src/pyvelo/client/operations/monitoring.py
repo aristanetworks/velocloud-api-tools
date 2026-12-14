@@ -644,6 +644,7 @@ class MonitoringMixin(Protocol):
         filters: Filter | None = None,
         ids: IdentityLookup | None = None,
         sort: Sort | None = None,
+        quick_search: str | None = None,
     ) -> Paged[DegradationDetailItem]:
         """Retrieve per-link degradation details with uptime, QoE, and flap counts.
 
@@ -663,7 +664,9 @@ class MonitoringMixin(Protocol):
             raise ValueError(
                 "prev_page_link is not read by a paged read, which pages forward"
             )
-        plan = split(filters, type(request).filterable, ids, sort=sort)
+        plan = split(
+            filters, type(request).filterable, ids, sort=sort, quick_search=quick_search
+        )
         return plan.apply(
             self.paged(
                 "monitoring/getLinkDegradationDetails",

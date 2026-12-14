@@ -296,3 +296,25 @@ def test_every_server_sort_name_is_an_edge_sort_attribute() -> None:
     }
     assert names == set(get_args(EdgeSortItem.model_fields["attribute"].annotation))
     assert GetEnterpriseEdges.filterable.max_sort_keys == len(names)
+
+
+async def test_quick_search_is_sent_escaped_and_reported_as_given(
+    client: VcoClient, sent: list[dict[str, Any]]
+) -> None:
+    paged = client.get_enterprise_edges(
+        GetEnterpriseEdges(enterprise_id=1), quick_search="50%_hub"
+    )
+    _ = await paged
+    assert sent[0]["quickSearch"] == "50\\%\\_hub"
+    assert paged.filter_report is not None
+    assert paged.filter_report.quick_search == (
+        "50%_hub",
+        (
+            "name",
+            "model_number",
+            "build_number",
+            "software_version",
+            "serial_number",
+            "logical_id",
+        ),
+    )

@@ -1665,13 +1665,12 @@ class FrameReader:
         request = GetLinkDegradationDetails(
             enterprise_id=self._enterprise_or_missing,
             interval=window,
-            quick_search=MISSING if quick_search is None else quick_search,
         )
         ctx, lookup = await self._insights(
             window, source, filters, GetLinkDegradationDetails.filterable, resolve=True
         )
         paged = self._client.get_link_degradation_details(
-            request, filters=filters, ids=lookup, sort=sort
+            request, filters=filters, ids=lookup, sort=sort, quick_search=quick_search
         )
         collected = await paged.collect(max_items)
         ctx = dataclasses.replace(

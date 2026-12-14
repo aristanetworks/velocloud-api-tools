@@ -1520,3 +1520,34 @@ async def test_summary_returns_its_result_beside_the_filter_report(
     assert read.filter_report is not None
     assert read.filter_report.sent == (F.isp == "A",)
     assert unfiltered.filter_report is None
+
+
+async def test_details_quick_search_is_sent_as_given_and_reported(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    recorder = _pages([])
+    client = await mock_vco_client(recorder)
+    paged = client.get_link_degradation_details(_details(), quick_search="50%_isp")
+    _ = await paged.collect(100)
+    assert recorder.sent[0]["quickSearch"] == "50%_isp"
+    assert paged.filter_report is not None
+    assert paged.filter_report.quick_search == (
+        "50%_isp",
+        (
+            "link_name",
+            "edge_name",
+            "interface",
+            "link_ip_address",
+            "isp",
+            "wan_link_type",
+            "wan_link_mode",
+            "traffic_type",
+        ),
+    )
+
+
+def test_details_quick_search_over_255_characters_is_refused() -> None:
+    with pytest.raises(FilterError, match="255"):
+        _ = split(
+            None, GetLinkDegradationDetails.filterable, None, quick_search="x" * 256
+        )

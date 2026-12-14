@@ -306,3 +306,24 @@ async def test_a_row_with_an_unknown_event_type_is_still_read(
     rows.append(_row(4, event="NOT_AN_EVENT", edgeId=7, category="SYSTEM", message="m"))
     collected = await client.get_enterprise_events(GetEnterpriseEvents()).collect(10)
     assert [item.event for item in collected.items][-1] == "NOT_AN_EVENT"
+
+
+async def test_quick_search_is_sent_and_reported(
+    client: VcoClient, sent: list[JsonObject]
+) -> None:
+    paged = client.get_enterprise_events(GetEnterpriseEvents(), quick_search="wan")
+    _ = await paged
+    assert sent[0]["quickSearch"] == "wan"
+    assert paged.filter_report is not None
+    assert paged.filter_report.quick_search == (
+        "wan",
+        (
+            "event",
+            "severity",
+            "username",
+            "detail",
+            "segment_name",
+            "message",
+            "edge_name",
+        ),
+    )

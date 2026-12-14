@@ -455,3 +455,11 @@ def test_every_server_field_and_operator_encodes() -> None:
                 field=field_.where.vco_name, op=op, value=_value(field_.name, op)
             )
             _ = ALERTS_WIRE.encode(All(all=[condition]))
+
+
+def test_alerts_have_no_quick_search(client: VcoClient) -> None:
+    with pytest.raises(TypeError):
+        _ = client.get_enterprise_alerts(
+            _request(),
+            quick_search="x",  # pyright: ignore[reportCallIssue]
+        )

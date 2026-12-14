@@ -177,6 +177,7 @@ class EnterpriseMixin(Protocol):
         *,
         filters: Filter | None = None,
         sort: Sort | None = None,
+        quick_search: str | None = None,
     ) -> Paged[GetEnterpriseEdgesItem]:
         """List the enterprise's Edge appliances with optional detail includes.
 
@@ -188,7 +189,7 @@ class EnterpriseMixin(Protocol):
         applies the rest and records the split as the read's ``filter_report``.
         """
         spec = GetEnterpriseEdges.filterable
-        plan = split(filters, spec, None, sort=sort)
+        plan = split(filters, spec, None, sort=sort, quick_search=quick_search)
         return plan.apply(
             self.paged(
                 "enterprise/getEnterpriseEdges",

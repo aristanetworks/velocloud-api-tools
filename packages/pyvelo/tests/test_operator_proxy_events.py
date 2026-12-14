@@ -305,3 +305,38 @@ def test_a_refused_id_test_does_not_point_to_the_interval(case: Case) -> None:
     with pytest.raises(FilterError) as raised:
         _ = split(getattr(F, case.id_field).not_in([3]), case.spec, None)
     assert "interval" not in str(raised.value)
+
+
+QUICK_FIELDS = [
+    ("event", "gateway_name", "username", "severity", "message"),
+    (
+        "event",
+        "severity",
+        "enterprise_name",
+        "username",
+        "gateway_name",
+        "message",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("case", "fields"),
+    list(zip(CASES, QUICK_FIELDS, strict=True)),
+    ids=["operator", "proxy"],
+)
+async def test_quick_search_is_sent_and_reported(
+    case: Case, fields: tuple[str, ...], mock_vco_client: MockVcoClientFactory
+) -> None:
+    sent: list[JsonObject] = []
+    client = await mock_vco_client(_recording_vco(sent))
+    if case is CASES[0]:
+        paged = client.get_operator_events(case.build(), quick_search="gw")
+    else:
+        paged = client.get_proxy_events(case.build(), quick_search="gw")
+    _ = await paged.collect(10)
+    params = sent[0]["params"]
+    assert isinstance(params, dict)
+    assert params["quickSearch"] == "gw"
+    assert paged.filter_report is not None
+    assert paged.filter_report.quick_search == ("gw", fields)
