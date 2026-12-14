@@ -155,3 +155,19 @@ def test_a_filter_rule_stored_without_exact_match_is_kept_as_stored() -> None:
         ][0]["match"]["exactMatch"]
 
     kept_as_stored(no_exact_match)
+
+
+def test_a_neighbor_stored_with_its_address_as_an_int_is_kept_as_stored() -> None:
+    def int_address(modules: Any) -> None:
+        neighbor = modules["deviceSettings"]["data"]["segments"][0]["bgp"]["neighbors"]
+        neighbor[0]["neighborIp"] = int(PEER)
+
+    kept_as_stored(int_address)
+
+
+def test_a_neighbor_as_stored_with_a_leading_zero_is_kept_as_stored() -> None:
+    def leading_zero(modules: Any) -> None:
+        neighbor = modules["deviceSettings"]["data"]["segments"][0]["bgp"]["neighbors"]
+        neighbor[0]["neighborAS"] = "065100"
+
+    kept_as_stored(leading_zero)

@@ -1,6 +1,7 @@
 """Writes of an edge's own BGP in each segment named: neighbors and route filters."""
 
 from collections.abc import Mapping
+from ipaddress import IPv4Address
 from uuid import uuid4
 
 from pyvelo.config.bindings.base import Unrepresentable
@@ -49,6 +50,22 @@ def _rules_read(row: dict[str, Json]) -> tuple[FilterRule, ...] | None:
     return None if isinstance(found, Unrepresentable) else found[2]
 
 
+def _address(row: dict[str, Json]) -> str | None:
+    if "neighborIp" not in row:
+        return None
+    try:
+        return str(IPv4Address(row["neighborIp"]))
+    except ValueError:
+        return str(row["neighborIp"])
+
+
+def _as_number(found: Json) -> int | None:
+    try:
+        return int(found) if isinstance(found, str) else None
+    except ValueError:
+        return None
+
+
 def _filters(block: dict[str, Json], value: Bgp, version: str) -> list[dict[str, Json]]:
     rules = {name: [_rule(r) for r in found] for name, found in value.filters.items()}
     return put_keyed(
@@ -89,7 +106,7 @@ def _neighbors(
     def same(row: dict[str, Json], want: tuple[str, list[Json], list[Json]]) -> bool:
         remote_as, inbound, outbound = want
         return (
-            row.get("neighborAS") == remote_as
+            _as_number(row.get("neighborAS")) == int(remote_as)
             and as_object(row.get("inboundFilter")).get("ids") == inbound
             and as_object(row.get("outboundFilter")).get("ids") == outbound
         )
@@ -110,7 +127,7 @@ def _neighbors(
     return put_keyed(
         rows_at(block, "neighbors"),
         wanted,
-        lambda row: str(row["neighborIp"]) if "neighborIp" in row else None,
+        _address,
         same,
         patch,
         stamp,
