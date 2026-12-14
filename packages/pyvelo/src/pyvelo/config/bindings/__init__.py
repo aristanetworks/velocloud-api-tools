@@ -8,6 +8,8 @@ from pyvelo.config.bindings.base import (
     ProfileBinding,
     ProfileSegmentBinding,
 )
+from pyvelo.config.bindings.bgp import BGP
+from pyvelo.config.bindings.edge_lan import EDGE_INTERFACES, EDGE_VLANS
 from pyvelo.config.bindings.interfaces import INTERFACES
 from pyvelo.config.bindings.resources import EdgeIdentity
 from pyvelo.config.bindings.vlans import VLANS
@@ -18,5 +20,7 @@ EDGE: Final[list[EdgeBinding[object]]] = [
     EdgeIdentity("profile"),
     EdgeIdentity("model"),
     EdgeIdentity("licence"),
+    EDGE_VLANS,
+    EDGE_INTERFACES,
 ]
-EDGE_SEGMENT: Final[list[EdgeSegmentBinding[object]]] = []
+EDGE_SEGMENT: Final[list[EdgeSegmentBinding[object]]] = [BGP]

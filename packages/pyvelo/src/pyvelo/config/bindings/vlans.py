@@ -14,7 +14,7 @@ from pyvelo.config.bindings.helpers import (
     typed,
 )
 from pyvelo.config.model.profile import DhcpServer, PerEdge, Shared, Vlan
-from pyvelo.config.snapshot import ProfileWire
+from pyvelo.config.snapshot import EdgeWire, ProfileWire
 from pyvelo.core.json import Json, is_dict, is_list
 
 TYPICAL: Final[dict[str, Json]] = {
@@ -77,8 +77,8 @@ class _Network(TypedDict):
     dhcp: _Dhcp
 
 
-def networks(wire: ProfileWire) -> list[dict[str, Json]]:
-    """The profile's VLAN rows."""
+def networks(wire: ProfileWire | EdgeWire) -> list[dict[str, Json]]:
+    """The VLAN rows of a profile or edge."""
     lan = module_data(wire, "deviceSettings").get("lan")
     rows = lan.get("networks") if is_dict(lan) else None
     return [row for row in rows if is_dict(row)] if is_list(rows) else []

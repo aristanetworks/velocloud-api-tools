@@ -1,0 +1,171 @@
+import copy
+from collections.abc import Callable
+from ipaddress import IPv4Address, IPv4Network
+from pathlib import Path
+from typing import Any, Final
+
+import pytest
+from lab_stages import STAGES, snapshot
+from pyvelo.config.bindings.base import Names, Read, Unrepresentable
+from pyvelo.config.bindings.bgp import BGP
+from pyvelo.config.load import load_documents
+from pyvelo.config.model.edge import Bgp, FilterRule, Neighbor
+from pyvelo.config.snapshot import EdgeWire
+
+DATA: Final = Path(__file__).parent / "hub_and_spokes"
+SEGMENT: Final = "Global Segment"
+
+
+def hub(stage: str = "05-hub-edge-ge4-bgp") -> tuple[EdgeWire, Names]:
+    found = snapshot(stage)
+    return found.edges["ut1-hub-1"], Names.of(found)
+
+
+def changed(change: Callable[[Any], None]) -> tuple[EdgeWire, Names]:
+    wire, names = hub()
+    modules: Any = copy.deepcopy(dict(wire.modules))
+    change(modules["deviceSettings"]["data"]["segments"][0]["bgp"])
+    return EdgeWire(wire.record, modules, wire.profile), names
+
+
+def read(wire_names: tuple[EdgeWire, Names]) -> Read[Bgp | None]:
+    return BGP.get(*wire_names).get(SEGMENT)
+
+
+def test_the_hub_edge_reads_the_bgp_the_files_state() -> None:
+    expected = load_documents(DATA).edges["ut1-hub-1"].segments[SEGMENT].bgp
+    assert expected is not None
+    assert read(hub()) == expected
+
+
+def test_the_hub_edge_reads_its_neighbor_and_filter_in_full() -> None:
+    assert read(hub()) == Bgp(
+        local_as=65000,
+        neighbors={
+            IPv4Address("192.0.2.1"): Neighbor(remote_as=65100, inbound=("allow-dc",))
+        },
+        filters={
+            "allow-dc": (
+                FilterRule(prefix=IPv4Network("10.0.0.0/8"), action="permit"),
+                FilterRule(prefix=IPv4Network("0.0.0.0/0"), action="deny"),
+            )
+        },
+    )
+
+
+def test_a_provisioned_edge_has_no_bgp() -> None:
+    assert read(hub("04-hub-edge-provisioned")) is None
+
+
+def test_no_edge_in_any_stage_has_unreadable_bgp() -> None:
+    for stage in STAGES:
+        found = snapshot(stage)
+        names = Names.of(found)
+        for wire in found.edges.values():
+            assert not any(
+                isinstance(read, Unrepresentable)
+                for read in BGP.get(wire, names).values()
+            ), stage
+
+
+def test_no_profile_enables_bgp_in_any_stage() -> None:
+    for stage in STAGES:
+        for name, profile in snapshot(stage).profiles.items():
+            data: Any = profile.modules.get("deviceSettings", {}).get("data", {})
+            for entry in data.get("segments", []):
+                assert not (entry.get("bgp") or {}).get("enabled"), (stage, name)
+
+
+def test_bgp_without_the_edge_override_is_none() -> None:
+    def clear(bgp: Any) -> None:
+        bgp["override"] = False
+
+    assert read(changed(clear)) is None
+
+
+def test_disabled_bgp_is_none() -> None:
+    def disable(bgp: Any) -> None:
+        bgp["enabled"] = False
+
+    assert read(changed(disable)) is None
+
+
+def test_neighbor_with_two_hops_is_unrepresentable() -> None:
+    def hops(bgp: Any) -> None:
+        bgp["neighbors"][0]["maxHop"] = "2"
+
+    assert read(changed(hops)) == Unrepresentable(
+        'neighbor 192.0.2.1: maxHop is "2", not "1"'
+    )
+
+
+def test_filter_rule_setting_a_community_is_unrepresentable() -> None:
+    def community(bgp: Any) -> None:
+        bgp["filters"][0]["rules"][0]["action"]["values"] = [
+            {"type": "COMMUNITY", "value": "65000:1"}
+        ]
+
+    found = read(changed(community))
+    assert isinstance(found, Unrepresentable)
+    assert found.reason.startswith("filter 'allow-dc' rule 1: action.values is")
+
+
+def test_conflicting_as_keys_are_unrepresentable() -> None:
+    def conflict(bgp: Any) -> None:
+        bgp["ASN"] = "65000"
+        bgp["asn"] = 65001
+
+    assert read(changed(conflict)) == Unrepresentable('ASN is "65000" but asn is 65001')
+
+
+def test_a_matching_lower_case_asn_is_accepted() -> None:
+    def both(bgp: Any) -> None:
+        bgp["asn"] = 65000
+
+    found = read(changed(both))
+    assert isinstance(found, Bgp)
+    assert found.local_as == 65000
+
+
+def test_a_neighbor_filter_with_no_such_filter_is_unrepresentable() -> None:
+    def dangling(bgp: Any) -> None:
+        bgp["neighbors"][0]["outboundFilter"]["ids"] = ["missing"]
+
+    assert read(changed(dangling)) == Unrepresentable(
+        "neighbor 192.0.2.1: outboundFilter names no filter with id 'missing'"
+    )
+
+
+def test_a_match_on_a_community_is_unrepresentable() -> None:
+    def match(bgp: Any) -> None:
+        bgp["filters"][0]["rules"][1]["match"]["type"] = "COMMUNITY"
+
+    found = read(changed(match))
+    assert isinstance(found, Unrepresentable)
+    assert found.reason.startswith("filter 'allow-dc' rule 2: match: type is")
+
+
+def test_an_exact_match_reads_as_exact() -> None:
+    def exact(bgp: Any) -> None:
+        bgp["filters"][0]["rules"][0]["match"]["exactMatch"] = True
+
+    found = read(changed(exact))
+    assert isinstance(found, Bgp)
+    assert found.filters["allow-dc"][0].exact is True
+
+
+def test_a_neighbor_listed_twice_is_unrepresentable() -> None:
+    def twice(bgp: Any) -> None:
+        bgp["neighbors"].append(copy.deepcopy(bgp["neighbors"][0]))
+
+    assert read(changed(twice)) == Unrepresentable("neighbor 192.0.2.1: listed twice")
+
+
+@pytest.mark.parametrize("key", ["holdtime", "keepalive"])
+def test_a_changed_timer_is_unrepresentable(key: str) -> None:
+    def timer(bgp: Any) -> None:
+        bgp[key] = "5"
+
+    found = read(changed(timer))
+    assert isinstance(found, Unrepresentable)
+    assert found.reason.startswith(f"BGP: {key} is")

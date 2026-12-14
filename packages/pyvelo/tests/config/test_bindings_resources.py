@@ -11,6 +11,9 @@ from pyvelo.config.bindings.helpers import (
     segment_name,
 )
 from pyvelo.config.bindings.resources import EdgeIdentity, address_group_prefixes
+from pyvelo.config.model import Edge
+from pyvelo.config.model.common import lan_ports
+from pyvelo.config.model.edge import EdgeInterface, EdgeVlan
 from pyvelo.config.read import observed_flat, read_address_group, read_edge
 from pyvelo.config.snapshot import EdgeWire
 from pyvelo.core.json import Json
@@ -103,15 +106,19 @@ def test_edge_identity() -> None:
     assert spoke.record["modelNumber"] == "edge620"
     assert EdgeIdentity("model").get(spoke, Names.of(activated)) == "edge6X0"
     observation = read_edge("ut1-spoke-1", spoke, Names.of(activated))
-    assert observation.held == {("interfaces",): "not read yet"}
-    assert observed_flat(observation).leaves == {
-        ("kind",): "Edge",
-        ("version",): 1,
-        ("name",): "ut1-spoke-1",
-        ("profile",): "ut1-spoke",
-        ("model",): "edge6X0",
-        ("licence",): licence[0]["name"],
-    }
+    assert observation.held == {}
+    assert observation.value == Edge(
+        kind="Edge",
+        name="ut1-spoke-1",
+        profile="ut1-spoke",
+        model="edge6X0",
+        licence=str(licence[0]["name"]),
+        vlans={
+            "corp": EdgeVlan(address=IPv4Interface("10.1.10.1/24")),
+            "guest": EdgeVlan(address=IPv4Interface("10.1.20.1/24")),
+        },
+        interfaces=dict.fromkeys(lan_ports("edge6X0"), EdgeInterface()),
+    )
 
 
 def test_edge_with_no_licenses_reads_no_licence() -> None:
@@ -136,7 +143,6 @@ def test_edge_with_two_licenses_holds_its_whole_identity() -> None:
         ("profile",): reason,
         ("model",): reason,
         ("licence",): reason,
-        ("interfaces",): "not read yet",
     }
 
 
