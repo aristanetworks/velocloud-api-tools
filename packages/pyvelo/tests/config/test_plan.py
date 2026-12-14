@@ -154,6 +154,17 @@ def test_command_prints_plan(capsys: pytest.CaptureFixture[str]) -> None:
     assert capsys.readouterr().out == GOLDEN.read_text()
 
 
+def test_command_exits_3_when_the_plan_holds_refusals(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    refused = ResourceComparison(ResourceKey("Edge", "e"), Action.REFUSE, (), "why")
+    monkeypatch.setattr(
+        "pyvelo.config.__main__.plan_offline", lambda _: Plan((refused,))
+    )
+    assert main(["plan", str(DATA)]) == 3
+    assert capsys.readouterr().out == "refuse Edge e: why\n"
+
+
 def test_schema_command_prints_json(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["schema", "Edge"]) == 0
     assert capsys.readouterr().out.startswith("{\n")

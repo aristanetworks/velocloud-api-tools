@@ -37,7 +37,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     result = plan_offline(documents)
     sys.stdout.write(render_plan(result))
-    return 2 if holds_refusals(result) else 0
+    return 3 if holds_refusals(result) else 0
 
 
 if __name__ == "__main__":
