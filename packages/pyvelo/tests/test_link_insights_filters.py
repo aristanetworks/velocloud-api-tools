@@ -12,6 +12,7 @@ from pydantic import MISSING, BaseModel, ValidationError
 from pyvelo.client import FilterError
 from pyvelo.client.enums.link_quality import TrafficType
 from pyvelo.client.enums.monitoring import DegradationDetailsSortAttribute
+from pyvelo.client.filters.report import QuickSearchReport
 from pyvelo.client.filters.spec import (
     Field,
     FilterSpec,
@@ -1553,18 +1554,10 @@ async def test_details_quick_search_is_sent_as_given_and_reported(
     _ = await paged.collect(100)
     assert recorder.sent[0]["quickSearch"] == "50%_isp"
     assert paged.filter_report is not None
-    assert paged.filter_report.quick_search == (
-        "50%_isp",
-        (
-            "link_name",
-            "edge_name",
-            "interface",
-            "link_ip_address",
-            "isp",
-            "wan_link_type",
-            "wan_link_mode",
-            "traffic_type",
-        ),
+    quick = GetLinkDegradationDetails.filterable.quick_search
+    assert quick is not None
+    assert paged.filter_report.quick_search == QuickSearchReport(
+        "50%_isp", quick.fields
     )
 
 

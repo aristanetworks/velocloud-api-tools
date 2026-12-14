@@ -34,6 +34,7 @@ This package exports the public names of those submodules; ``__all__`` lists the
 """
 
 from .base import (
+    EPOCH,
     ApiFilterTree,
     ApiInterval,
     ApiTreeAnd,
@@ -250,6 +251,7 @@ from .walk import (
 )
 
 __all__ = [
+    "EPOCH",
     "HIDDEN",
     "Additive",
     "AddressGroupId",

@@ -7,6 +7,7 @@ import pytest
 from pydantic import BaseModel, ValidationError
 from pyvelo.client import FilterError
 from pyvelo.client.enums.metrics import AppMetric, DestAttribute
+from pyvelo.client.filters.report import QuickSearchReport
 from pyvelo.client.filters.spec import FilterSpec, Param, Server
 from pyvelo.client.filters.translate import split
 from pyvelo.client.filters.wire import FLAT_OPS, FlatWire
@@ -413,7 +414,6 @@ async def test_visibility_quick_search_is_sent_and_reported(
     _ = await found
     assert sent[0]["quickSearch"] == "10.0"
     assert found.filter_report is not None
-    assert found.filter_report.quick_search == (
-        "10.0",
-        ("source_ip", "dest_ip", "dest_fqdn", "dest_domain"),
-    )
+    quick = m.GetEdgeFlowVisibilityMetrics.filterable.quick_search
+    assert quick is not None
+    assert found.filter_report.quick_search == QuickSearchReport("10.0", quick.fields)

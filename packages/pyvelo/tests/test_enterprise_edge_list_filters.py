@@ -1,12 +1,18 @@
 import json
+from dataclasses import replace
 from typing import get_args
 
 import pytest
 from pydantic import ValidationError
 from pyvelo.client import FilterError
+from pyvelo.client.filters.report import QuickSearchReport
 from pyvelo.client.filters.spec import Server
 from pyvelo.client.filters.translate import sort_split, split
-from pyvelo.client.schemas.edge_filter_spec import EdgeListSortItem
+from pyvelo.client.schemas.edge_filter_spec import (
+    EDGE_FILTER_FIELDS,
+    EDGE_LIST_FILTER_FIELDS,
+    EdgeListSortItem,
+)
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdgeList
 from pyvelo.client.vco_client import VcoClient
 from pyvelo.core.filters import F, Filter, S
@@ -14,11 +20,6 @@ from pyvelo.core.filters import F, Filter, S
 from ._type_support import JsonObject, MockVcoClientFactory, paged_rows_handler
 
 _SPEC = GetEnterpriseEdgeList.filterable
-
-
-@pytest.fixture
-def sent() -> list[JsonObject]:
-    return []
 
 
 @pytest.fixture
@@ -85,8 +86,10 @@ async def test_quick_search_reaches_the_vco(
     _ = await paged
     assert sent[0]["quickSearch"] == "hub"
     assert paged.filter_report is not None
-    assert paged.filter_report.quick_search is not None
-    assert len(paged.filter_report.quick_search[1]) == 16
+    assert _SPEC.quick_search is not None
+    assert paged.filter_report.quick_search == QuickSearchReport(
+        "hub", _SPEC.quick_search.fields
+    )
 
 
 async def test_a_quick_search_wildcard_is_sent_escaped(
@@ -127,6 +130,17 @@ async def test_a_request_that_sets_quick_search_is_refused(client: VcoClient) ->
         )
 
 
+_SHARED_WITH_EDGES = (
+    "edge_name",
+    "edge_id",
+    "created",
+    "software_updated",
+    "activation_state",
+    "edge_state",
+    "model_number",
+    "ha_state",
+)
+
 _JOINED = [
     ("profile", "profile"),
     ("operator_profile", "operatorProfile"),
@@ -147,10 +161,10 @@ def test_a_joined_field_is_sent_at_the_top_level(field: str, vco_name: str) -> N
     }
 
 
-@pytest.mark.parametrize(("field", "vco_name"), _JOINED)
-def test_a_joined_field_inside_a_group_is_refused(field: str, vco_name: str) -> None:
+@pytest.mark.parametrize("field", [field for field, _ in _JOINED])
+def test_a_joined_field_inside_a_group_is_refused(field: str) -> None:
     with pytest.raises(FilterError, match="top level"):
-        _ = split((getattr(F, field) == vco_name) | (F.edge_name == "a"), _SPEC, None)
+        _ = split((getattr(F, field) == "x") | (F.edge_name == "a"), _SPEC, None)
 
 
 def test_a_link_status_filter_reaches_the_vco() -> None:
@@ -174,6 +188,13 @@ def test_an_operator_the_vco_was_not_seen_to_honour_is_refused() -> None:
         _ = split(F.serial_number.is_null(), _SPEC, None)
 
 
+def test_edge_list_fields_shared_with_edges_keep_their_declaration() -> None:
+    edges = {field.name: field for field in EDGE_FILTER_FIELDS}
+    listed = {field.name: field for field in EDGE_LIST_FILTER_FIELDS}
+    for name in _SHARED_WITH_EDGES:
+        assert replace(edges[name], ops=listed[name].ops) == listed[name]
+
+
 def test_every_server_sort_name_is_an_edge_list_sort_attribute() -> None:
     names = {
         field_.sort_name or field_.where.vco_name
@@ -184,7 +205,8 @@ def test_every_server_sort_name_is_an_edge_list_sort_attribute() -> None:
         for field_ in _SPEC.fields
         if field_.sort == "server" and not isinstance(field_.where, Server)
     }
-    assert names == set(get_args(EdgeListSortItem.model_fields["attribute"].annotation))
+    arms = get_args(EdgeListSortItem.model_fields["attribute"].annotation)
+    assert names == {key for arm in arms for key in get_args(arm)}
 
 
 def test_a_model_number_outside_any_enum_is_sent() -> None:

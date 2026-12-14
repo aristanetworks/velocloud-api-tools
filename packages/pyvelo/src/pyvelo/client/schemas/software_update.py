@@ -67,7 +67,7 @@ class _UpdatesListRequest(FilterableRequest, PaginatedVcoModel):
     with_: Annotated[list[str] | MISSING, Alias("with")] = MISSING
     update_type: list[SoftwareUpdateType] | MISSING = MISSING
     limit: int | MISSING = MISSING
-    quick_search: str | MISSING = MISSING
+    quick_search: SkipJsonSchema[str | MISSING] = MISSING
     filters: SkipJsonSchema[ApiFilterTree | MISSING] = MISSING
     sort_by: SkipJsonSchema[list[CheckedSortItem] | MISSING] = MISSING
     count: Annotated[bool | MISSING, Alias("_count")] = MISSING

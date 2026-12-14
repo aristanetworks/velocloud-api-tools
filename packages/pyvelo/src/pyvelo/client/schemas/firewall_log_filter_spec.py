@@ -12,7 +12,9 @@
 Row replies match an ID or IP ``==`` as sent, case and all, though pyvelo ignores case.
 """
 
+from collections.abc import Mapping
 from dataclasses import replace
+from enum import StrEnum
 from typing import Final, Literal
 
 from pyvelo.client.enums.firewall_log import (
@@ -32,14 +34,29 @@ from pyvelo.client.filters.spec import (
     client,
     server,
 )
-from pyvelo.client.filters.wire import SearchWire
-from pyvelo.client.schemas.firewall_log import FirewallLogEntry
+from pyvelo.client.filters.wire import SearchCode, SearchWire
+from pyvelo.client.schemas.firewall_log import (
+    ENGINE_CODES,
+    FILTERING_ACTION_CODES,
+    REPUTATION_SCORES,
+    SEVERITY_CODES,
+    FirewallLogEntry,
+)
+from pyvelo.client.schemas.search import ReplyForm
 from pyvelo.core.filters import NULL_OPS, PATTERN_OPS, Op
 
 type _Kind = Literal["id", "caseless", "free", "action", "coded", "integer", "list"]
-type ReplyForm = Literal["hit", "row"]
 
-_FILTERING_CODES: Final = {"ALLOW": "0", "MONITOR": "1", "DENY": "2"}
+
+def _wire_codes[E: StrEnum](
+    table: Mapping[E, int], *, as_text: bool = False
+) -> dict[str, SearchCode]:
+    return {
+        str(member): str(code) if as_text else code for member, code in table.items()
+    }
+
+
+_FILTERING_CODES: Final = _wire_codes(FILTERING_ACTION_CODES, as_text=True)
 
 _WIRE: Final = SearchWire(
     {
@@ -57,25 +74,15 @@ _WIRE: Final = SearchWire(
     },
     lists=frozenset({"URL_CATEGORIES", "IP_CATEGORIES", "SECURITY_ENGINE_TYPE"}),
     codes={
-        "SEVERITY": {"CRITICAL": 11, "MAJOR": 12, "MINOR": 13, "INFORMATIONAL": 14},
+        "SEVERITY": _wire_codes(SEVERITY_CODES),
         "URL_CATF_ACTION": _FILTERING_CODES,
         "URL_REPF_ACTION": _FILTERING_CODES,
         "MALICIOUS_IP_ACTION": _FILTERING_CODES,
-        "SECURITY_ENGINE_TYPE": {
-            "FIREWALL": 1,
-            "IDPS": 2,
-            "URL_CATEGORY": 3,
-            "URL_REPUTATION": 4,
-            "MALICIOUS_IP": 5,
-        },
+        "SECURITY_ENGINE_TYPE": _wire_codes(ENGINE_CODES),
     },
     ranges={
         "URL_REPUTATION": {
-            "HIGH": (1, 20),
-            "SUSPICIOUS": (21, 40),
-            "MEDIUM": (41, 60),
-            "LOW": (61, 80),
-            "TRUSTWORTHY": (81, 100),
+            str(band): scores for band, scores in REPUTATION_SCORES.items()
         }
     },
 )

@@ -293,9 +293,10 @@ class MockVcoClient(VcoClient):
         sort: Sort | None = None,
         quick_search: str | None = None,
     ) -> Paged[GetEnterpriseEdgesItem]:
-        """Every edge, unfiltered and unsorted; *filters* and *sort* are recorded."""
-        _ = quick_search
-        self.calls.append(("get_enterprise_edges", (request, filters, sort)))
+        """Every edge, unfiltered and unsorted; *quick_search* is recorded too."""
+        self.calls.append(
+            ("get_enterprise_edges", (request, filters, sort, quick_search))
+        )
         return Paged.from_pages([self._edges])
 
     @override

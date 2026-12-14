@@ -10,9 +10,9 @@ files. ``search`` reads one page of the REST search API with GET.
 import asyncio
 import json
 import re
+import uuid
 from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from http import HTTPStatus
 from pathlib import Path
 from types import TracebackType
 from typing import Any, Literal, Protocol, Self, cast
@@ -283,6 +283,26 @@ class VcoClientProtocol(
         if not response.is_success:
             raise VcoHttpError(response.status_code, response.text)
 
+    def _validated[M: BaseModel](
+        self,
+        model: type[M],
+        content: str,
+        response: httpx2.Response,
+        *,
+        result_type: type,
+        context: dict[str, Any] | None = None,
+    ) -> M:
+        """*response* validated as *model*; the exchange hook sees it either way."""
+        try:
+            validated = model.model_validate_json(response.content, context=context)
+        except ValidationError as exc:
+            self._notify_exchange(
+                content, response, result_type=result_type, validation_error=exc
+            )
+            raise
+        self._notify_exchange(content, response, result_type=result_type)
+        return validated
+
     def _check_rpc_result[T](self, method: str, response: JsonRpcResponse[T]) -> T:
         """Raise on JSON-RPC error or empty result, otherwise return the result."""
         if response.error is not None:
@@ -359,14 +379,9 @@ class VcoClientProtocol(
             )
 
             self._check_http_status(response)
-            try:
-                validated_response = response_type.model_validate_json(response.content)
-            except ValidationError as exc:
-                self._notify_exchange(
-                    content, response, result_type=item_type, validation_error=exc
-                )
-                raise
-            self._notify_exchange(content, response, result_type=item_type)
+            validated_response = self._validated(
+                response_type, content, response, result_type=item_type
+            )
             result = self._check_rpc_result(method, validated_response)
 
             meta = result.metadata
@@ -435,27 +450,24 @@ class VcoClientProtocol(
         )
 
         self._check_http_status(response)
-        response_type = JsonRpcResponse[result_type]
-
-        try:
-            validated_response = response_type.model_validate_json(
-                response.content, context=validation_context
-            )
-        except ValidationError as exc:
-            self._notify_exchange(
-                content, response, result_type=result_type, validation_error=exc
-            )
-            raise
-        self._notify_exchange(content, response, result_type=result_type)
+        validated_response = self._validated(
+            JsonRpcResponse[result_type],
+            content,
+            response,
+            result_type=result_type,
+            context=validation_context,
+        )
         return self._check_rpc_result(method, validated_response)
 
     async def search(
-        self, resource: str, enterprise_logical_id: str, params: Mapping[str, str]
+        self,
+        resource: str,
+        enterprise_logical_id: uuid.UUID,
+        params: Mapping[str, str],
     ) -> SearchReply:
         """One page of the search API's *resource*, read with GET and *params*.
 
-        A status that is not 2xx raises ``VcoHttpError`` with the VCO's message;
-        a 403 on ``edgeFirewall`` names the privilege it needs.
+        A status that is not 2xx raises ``VcoHttpError`` with the VCO's message.
         """
         content = json.dumps({"method": f"search/{resource}", "params": dict(params)})
         response = await self._send_request(
@@ -463,22 +475,8 @@ class VcoClientProtocol(
             f"/api/search/v1/enterprises/{enterprise_logical_id}/{resource}",
             params=dict(params),
         )
-        if response.status_code == HTTPStatus.FORBIDDEN and resource == "edgeFirewall":
-            raise VcoHttpError(
-                response.status_code,
-                "needs the READ_FIREWALL_LOGS_SEARCH_SERVICE privilege: "
-                + response.text,
-            )
         self._check_http_status(response)
-        try:
-            reply = SearchReply.model_validate_json(response.content)
-        except ValidationError as exc:
-            self._notify_exchange(
-                content, response, result_type=SearchReply, validation_error=exc
-            )
-            raise
-        self._notify_exchange(content, response, result_type=SearchReply)
-        return reply
+        return self._validated(SearchReply, content, response, result_type=SearchReply)
 
     async def portal_list[T: BaseModel](
         self,
@@ -523,16 +521,12 @@ class VcoClientProtocol(
             self._notify_exchange(content, response, result_type=item_type)
             return self._check_rpc_result(method, list_response)
 
-        try:
-            pag_response = JsonRpcResponse[
-                PaginatedResult[item_type]
-            ].model_validate_json(response.content)
-        except ValidationError as exc:
-            self._notify_exchange(
-                content, response, result_type=item_type, validation_error=exc
-            )
-            raise
-        self._notify_exchange(content, response, result_type=item_type)
+        pag_response = self._validated(
+            JsonRpcResponse[PaginatedResult[item_type]],
+            content,
+            response,
+            result_type=item_type,
+        )
         page = self._check_rpc_result(method, pag_response)
 
         if page.metadata.more:

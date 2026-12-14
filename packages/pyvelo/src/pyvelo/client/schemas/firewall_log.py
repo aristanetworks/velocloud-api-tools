@@ -1,7 +1,9 @@
 """A firewall log read, and its entry read from either form of search reply."""
 
+from collections.abc import Mapping
 from datetime import UTC, datetime
-from typing import Any, ClassVar, Final, Literal, Self
+from enum import StrEnum
+from typing import ClassVar, Final, Self
 
 from pydantic import MISSING
 
@@ -13,53 +15,69 @@ from pyvelo.client.enums.firewall_log import (
     UrlReputationBand,
 )
 from pyvelo.client.exceptions import VcoOperationError
+from pyvelo.client.schemas.search import ReplyForm, SearchRow
 from pyvelo.core import ApiInterval, PaginatedVcoModel, VcoModel
 
-__all__ = ["FirewallLogEntry", "GetFirewallLogs"]
+__all__ = [
+    "ENGINE_CODES",
+    "FILTERING_ACTION_CODES",
+    "FIREWALL_LOG_METHOD",
+    "FIREWALL_LOG_RESOURCE",
+    "REPUTATION_SCORES",
+    "SEVERITY_CODES",
+    "FirewallLogEntry",
+    "GetFirewallLogs",
+]
 
-_METHOD: Final = "search/edgeFirewall"
+FIREWALL_LOG_RESOURCE: Final = "edgeFirewall"
+FIREWALL_LOG_METHOD: Final = f"search/{FIREWALL_LOG_RESOURCE}"
 
-_SEVERITY_BY_CODE = {
+SEVERITY_CODES: Final[Mapping[FirewallSeverity, int]] = {
+    FirewallSeverity.CRITICAL: 11,
+    FirewallSeverity.MAJOR: 12,
+    FirewallSeverity.MINOR: 13,
+    FirewallSeverity.INFORMATIONAL: 14,
+}
+FILTERING_ACTION_CODES: Final[Mapping[FilteringAction, int]] = {
+    FilteringAction.ALLOW: 0,
+    FilteringAction.MONITOR: 1,
+    FilteringAction.DENY: 2,
+}
+ENGINE_CODES: Final[Mapping[SecurityEngine, int]] = {
+    SecurityEngine.FIREWALL: 1,
+    SecurityEngine.IDPS: 2,
+    SecurityEngine.URL_CATEGORY: 3,
+    SecurityEngine.URL_REPUTATION: 4,
+    SecurityEngine.MALICIOUS_IP: 5,
+}
+REPUTATION_SCORES: Final[Mapping[UrlReputationBand, tuple[int, int]]] = {
+    UrlReputationBand.HIGH: (1, 20),
+    UrlReputationBand.SUSPICIOUS: (21, 40),
+    UrlReputationBand.MEDIUM: (41, 60),
+    UrlReputationBand.LOW: (61, 80),
+    UrlReputationBand.TRUSTWORTHY: (81, 100),
+}
+_LEGACY_SEVERITY: Final[Mapping[int, FirewallSeverity]] = {
     1: FirewallSeverity.CRITICAL,
-    11: FirewallSeverity.CRITICAL,
     2: FirewallSeverity.MAJOR,
     3: FirewallSeverity.MAJOR,
-    12: FirewallSeverity.MAJOR,
     4: FirewallSeverity.MINOR,
-    13: FirewallSeverity.MINOR,
     5: FirewallSeverity.INFORMATIONAL,
-    14: FirewallSeverity.INFORMATIONAL,
 }
-_FILTERING_ACTION_BY_CODE = {
-    0: FilteringAction.ALLOW,
-    1: FilteringAction.MONITOR,
-    2: FilteringAction.DENY,
-}
-_ENGINE_BY_CODE = {
-    1: SecurityEngine.FIREWALL,
-    2: SecurityEngine.IDPS,
-    3: SecurityEngine.URL_CATEGORY,
-    4: SecurityEngine.URL_REPUTATION,
-    5: SecurityEngine.MALICIOUS_IP,
-}
-_BAND_UPPER_BOUNDS = (
-    (20, UrlReputationBand.HIGH),
-    (40, UrlReputationBand.SUSPICIOUS),
-    (60, UrlReputationBand.MEDIUM),
-    (80, UrlReputationBand.LOW),
-    (100, UrlReputationBand.TRUSTWORTHY),
-)
 
 
-def _label[
-    E: (
-        FirewallAction,
-        FilteringAction,
-        FirewallSeverity,
-        SecurityEngine,
-        UrlReputationBand,
-    )
-](enum: type[E], by_code: dict[int, E], value: object) -> E | None:
+def _by_code[E: StrEnum](codes: Mapping[E, int]) -> dict[int, E]:
+    return {code: member for member, code in codes.items()}
+
+
+_SEVERITY_BY_CODE: Final = {**_LEGACY_SEVERITY, **_by_code(SEVERITY_CODES)}
+_FILTERING_ACTION_BY_CODE: Final = _by_code(FILTERING_ACTION_CODES)
+_ENGINE_BY_CODE: Final = _by_code(ENGINE_CODES)
+
+
+def _label[E: StrEnum](
+    enum: type[E], by_code: Mapping[int, E], value: object
+) -> E | None:
     if isinstance(value, bool):
         return None
     if isinstance(value, int):
@@ -70,53 +88,54 @@ def _label[
         return None
 
 
-def _band(score: object) -> UrlReputationBand | None:
-    if not isinstance(score, int) or isinstance(score, bool):
+def _score(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _band(score: int | None) -> UrlReputationBand | None:
+    if score is None:
         return None
-    if score < 1:
-        return UrlReputationBand.UNRATED
-    for upper, band in _BAND_UPPER_BOUNDS:
-        if score <= upper:
+    for band, (low, high) in REPUTATION_SCORES.items():
+        if low <= score <= high:
             return band
     return UrlReputationBand.UNRATED
 
 
+def _items(values: object) -> list[object]:
+    if not isinstance(values, list):
+        return []
+    items: list[object] = values
+    return items
+
+
 def _engines(codes: object) -> tuple[SecurityEngine, ...]:
-    if not isinstance(codes, list):
-        return ()
-    labelled = (
-        _label(SecurityEngine, _ENGINE_BY_CODE, code)
-        for code in codes  # pyright: ignore[reportUnknownVariableType] (JSON list)
-    )
+    labelled = (_label(SecurityEngine, _ENGINE_BY_CODE, code) for code in _items(codes))
     return tuple(engine for engine in labelled if engine is not None)
 
 
 def _ints(values: object) -> tuple[int, ...]:
-    if not isinstance(values, list):
-        return ()
-    return tuple(
-        v
-        for v in values  # pyright: ignore[reportUnknownVariableType] (JSON list)
-        if isinstance(v, int)
-    )
+    return tuple(v for v in _items(values) if isinstance(v, int))
 
 
-def _timestamp(source: dict[str, Any]) -> datetime:
+def _timestamp(source: dict[str, object]) -> datetime:
     value = source.get("timestamp") or source.get("@timestamp")
     if value is None:
-        raise VcoOperationError(_METHOD, "the row has no timestamp")
+        raise VcoOperationError(FIREWALL_LOG_METHOD, "the row has no timestamp")
     try:
         parsed = datetime.fromisoformat(str(value))
     except ValueError:
         raise VcoOperationError(
-            _METHOD, f"the row's timestamp {value!r} is not ISO 8601"
+            FIREWALL_LOG_METHOD, f"the row's timestamp {value!r} is not ISO 8601"
         ) from None
     return parsed.astimezone(UTC) if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
-def _section(source: dict[str, Any], key: str) -> dict[str, Any]:
+def _section(source: dict[str, object], key: str) -> dict[str, object]:
     value = source.get(key)
-    return value if isinstance(value, dict) else {}  # pyright: ignore[reportUnknownVariableType] (JSON object)
+    if not isinstance(value, dict):
+        return {}
+    section: dict[str, object] = value
+    return section
 
 
 class FirewallLogEntry(VcoModel):
@@ -171,27 +190,29 @@ class FirewallLogEntry(VcoModel):
     ips_alert: int | None = None
 
     @classmethod
-    def of(cls, row: dict[str, Any], form: Literal["hit", "row"]) -> Self:
+    def of(cls, row: SearchRow, form: ReplyForm) -> Self:
         """Build an entry from one reply row, hit or row form."""
-        if "_source" not in row:
-            raise VcoOperationError(_METHOD, "the row has no _source")
-        source: dict[str, Any] = {
-            key: None if value == "" else value for key, value in row["_source"].items()
+        source: dict[str, object] = {
+            key: None if value == "" else value for key, value in row.source.items()
         }
         url_cat = _section(source, "urlCatFiltering")
         url_rep = _section(source, "urlRepFiltering")
         mal_ip = _section(source, "malIpFiltering")
-        score = url_rep.get("urlReputation") if form == "hit" else None
+        hit = form == "hit"
+        score = _score(url_rep.get("urlReputation")) if hit else None
         band = (
             _band(score)
-            if form == "hit"
+            if hit
             else _label(UrlReputationBand, {}, url_rep.get("urlReputation"))
         )
-        search_id = f"{row['_index']}/{row['_id']}" if form == "hit" else None
+        if hit and (row.index is None or row.id_ is None):
+            raise VcoOperationError(
+                FIREWALL_LOG_METHOD, "the hit row has no _index or _id"
+            )
         return cls.model_validate(
             {
                 **source,
-                "searchId": search_id,
+                "searchId": f"{row.index}/{row.id_}" if hit else None,
                 "timestamp": _timestamp(source),
                 "actionTaken": _label(FirewallAction, {}, source.get("actionTaken")),
                 "severity": _label(
@@ -214,7 +235,7 @@ class FirewallLogEntry(VcoModel):
                     mal_ip.get("malIpAction"),
                 ),
                 "urlReputation": band,
-                "urlReputationScore": score if isinstance(score, int) else None,
+                "urlReputationScore": score,
                 "urlCategories": _ints(url_cat.get("urlCategories")),
                 "ipCategories": _ints(mal_ip.get("ipCategories")),
             }

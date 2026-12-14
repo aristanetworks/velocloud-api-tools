@@ -34,10 +34,11 @@ class Collected[T](NamedTuple):
 
 @final
 @dataclass(slots=True)
-class LateReport:
-    """A read's filter report, recorded when its first page arrives."""
+class ReadRecord:
+    """What a read and the reads derived from it record as they are read."""
 
-    value: FilterReport | None = None
+    filter_report: FilterReport | None = None
+    """What was filtered and sorted on the VCO and what in pyvelo."""
     missing: int = 0
     """Rows the VCO counted that the read could not return."""
 
@@ -73,16 +74,13 @@ class Paged[T]:
         self._transform: Callable[[list[Any]], list[T]] = list
         self._has_more = False
         self._next_page_link: str | None = None
-        self._filter_report: FilterReport | None = None
-        self._late: LateReport | None = None
+        self._record = ReadRecord()
         self._sort: tuple[Callable[[Any], Any], bool] | None = None
 
     @property
     def filter_report(self) -> FilterReport | None:
         """What was filtered and sorted on the VCO and what in pyvelo, if recorded."""
-        if self._late is not None:
-            return self._late.value
-        return self._filter_report
+        return self._record.filter_report
 
     @property
     def has_more(self) -> bool:
@@ -112,7 +110,7 @@ class Paged[T]:
     @property
     def missing(self) -> int:
         """Rows the VCO counted that the last read lacks so far, whatever stopped it."""
-        return self._late.missing if self._late is not None else 0
+        return self._record.missing
 
     @property
     def truncated_reason(self) -> TruncationReason | None:
@@ -176,14 +174,16 @@ class Paged[T]:
     def reported(self, report: FilterReport) -> Paged[T]:
         """The same read recording *report* as what was filtered where."""
         derived = self._derive()
-        derived._filter_report = report
-        derived._late = None
+        derived._record = ReadRecord(filter_report=report)
         return derived
 
-    def reported_late(self, cell: LateReport) -> Paged[T]:
-        """The same read whose report is *cell*'s; parts only pyvelo tests budget it."""
+    def recorded(self, record: ReadRecord) -> Paged[T]:
+        """The same read whose report and missing count are *record*'s.
+
+        Its parts only pyvelo tests budget it.
+        """
         derived = self._derive()
-        derived._late = cell
+        derived._record = record
         return derived
 
     def sorted(self, key: Callable[[T], object], *, reverse: bool = False) -> Paged[T]:
@@ -243,8 +243,7 @@ class Paged[T]:
             self._fetch, self._request, scan_budget=self._scan_budget
         )
         derived._filtered = self._filtered
-        derived._filter_report = self._filter_report
-        derived._late = self._late
+        derived._record = self._record
         derived._sort = self._sort
         derived._transform = cast("Callable[[list[Any]], list[U]]", self._transform)
         return derived
@@ -260,8 +259,8 @@ class Paged[T]:
     def _budget(self, max_items: int | None) -> int:
         if self._scan_budget is not None:
             return self._scan_budget
-        late = self._late.value if self._late is not None else None
-        if not self._filtered and (late is None or not late.local_only):
+        report = self._record.filter_report
+        if not self._filtered and (report is None or not report.local_only):
             return 0
         if max_items is None:
             return FILTERED_SCAN_BUDGET

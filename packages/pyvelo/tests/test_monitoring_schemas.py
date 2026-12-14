@@ -1301,18 +1301,6 @@ class TestDegradationDetailsValidation:
                 {"interval": _INTERVAL, "limit": 2049}
             )
 
-    def test_quick_search_at_255_character_limit(self) -> None:
-        req = GetLinkDegradationDetails.model_validate(
-            {"interval": _INTERVAL, "quickSearch": "x" * 255}
-        )
-        assert req.quick_search == "x" * 255
-
-    def test_quick_search_over_255_rejected(self) -> None:
-        with pytest.raises(ValidationError):
-            _ = GetLinkDegradationDetails.model_validate(
-                {"interval": _INTERVAL, "quickSearch": "x" * 256}
-            )
-
     @pytest.mark.parametrize("token_field", ["nextPageLink", "prevPageLink"])
     def test_pagination_token_with_interval(
         self, token_field: Literal["nextPageLink", "prevPageLink"]

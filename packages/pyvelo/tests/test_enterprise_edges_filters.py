@@ -6,6 +6,7 @@ import pytest
 from pydantic import ValidationError
 from pyvelo.client import FilterError
 from pyvelo.client.enums.edge import EdgeField, EdgeServiceState
+from pyvelo.client.filters.report import QuickSearchReport
 from pyvelo.client.filters.spec import Server
 from pyvelo.client.filters.translate import sort_split, split
 from pyvelo.client.schemas.edge_filter_spec import EVERY_EDGE_STATE, EdgeSortItem
@@ -307,16 +308,10 @@ async def test_quick_search_is_sent_escaped_and_reported_as_given(
     _ = await paged
     assert sent[0]["quickSearch"] == "50\\%\\_hub"
     assert paged.filter_report is not None
-    assert paged.filter_report.quick_search == (
-        "50%_hub",
-        (
-            "name",
-            "model_number",
-            "build_number",
-            "software_version",
-            "serial_number",
-            "logical_id",
-        ),
+    quick = GetEnterpriseEdges.filterable.quick_search
+    assert quick is not None
+    assert paged.filter_report.quick_search == QuickSearchReport(
+        "50%_hub", quick.fields
     )
 
 

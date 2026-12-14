@@ -141,7 +141,7 @@ class GetEnterpriseEdges(FilterableRequest, PaginatedVcoModel):
     prev_page_link: str | MISSING = MISSING
     sort_by: SkipJsonSchema[list[EdgeSortItem] | MISSING] = MISSING
     count: Annotated[bool | MISSING, Alias("_count")] = MISSING
-    quick_search: str | MISSING = MISSING
+    quick_search: SkipJsonSchema[str | MISSING] = MISSING
     fields_needed: list[EdgeField] | MISSING = MISSING
     filters: SkipJsonSchema[ApiFilterTree | MISSING] = MISSING
     filter_spec: Annotated[bool, Alias("_filterSpec")] = True
@@ -209,7 +209,7 @@ class GetEnterpriseEdgeList(FilterableRequest, PaginatedVcoModel):
     prev_page_link: str | MISSING = MISSING
     sort_by: SkipJsonSchema[list[EdgeListSortItem] | MISSING] = MISSING
     count: Annotated[bool | MISSING, Alias("_count")] = MISSING
-    quick_search: str | MISSING = MISSING
+    quick_search: SkipJsonSchema[str | MISSING] = MISSING
     filters: SkipJsonSchema[ApiFilterTree | MISSING] = MISSING
     filter_spec: Annotated[bool, Alias("_filterSpec")] = True
 

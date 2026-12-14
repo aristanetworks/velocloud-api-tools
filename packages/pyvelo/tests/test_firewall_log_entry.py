@@ -1,9 +1,11 @@
 import json
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
+from itertools import pairwise
 from typing import Any
 
 import pytest
+from firewall_search import HIT_REPLY_PAGE, ROW_REPLY_PAGE
+from pydantic import ValidationError
 from pyvelo.client.enums.firewall_log import (
     FilteringAction,
     FirewallAction,
@@ -12,17 +14,22 @@ from pyvelo.client.enums.firewall_log import (
     UrlReputationBand,
 )
 from pyvelo.client.exceptions import VcoOperationError
-from pyvelo.client.schemas.firewall_log import FirewallLogEntry
+from pyvelo.client.schemas.firewall_log import (
+    ENGINE_CODES,
+    FILTERING_ACTION_CODES,
+    REPUTATION_SCORES,
+    SEVERITY_CODES,
+    FirewallLogEntry,
+)
+from pyvelo.client.schemas.search import ReplyForm, SearchRow
 
-from .test_search_transport import built_row_reply_page
+_HIT_ROWS: list[dict[str, Any]] = HIT_REPLY_PAGE["data"]
 
-_HIT_ROWS: list[dict[str, Any]] = json.loads(
-    (Path(__file__).parent / "fixtures/firewall_search/hit_reply_page.json").read_text(
-        encoding="utf-8"
-    )
-)["data"]
+built_row_reply_row: dict[str, Any] = ROW_REPLY_PAGE["data"][0]
 
-built_row_reply_row: dict[str, Any] = built_row_reply_page["data"][0]
+
+def _of(row: dict[str, Any], form: ReplyForm) -> FirewallLogEntry:
+    return FirewallLogEntry.of(SearchRow.model_validate(row), form)
 
 
 def _hit_with(**source: Any) -> dict[str, Any]:
@@ -32,7 +39,7 @@ def _hit_with(**source: Any) -> dict[str, Any]:
 
 
 def test_a_hit_row_maps_its_integer_codes_to_labels() -> None:
-    entry = FirewallLogEntry.of(_HIT_ROWS[0], "hit")
+    entry = _of(_HIT_ROWS[0], "hit")
 
     assert entry.action_taken == FirewallAction.ALLOW
     assert entry.url_category_action == FilteringAction.MONITOR
@@ -50,7 +57,7 @@ def test_a_hit_row_maps_its_integer_codes_to_labels() -> None:
 
 
 def test_a_hit_row_carries_its_values_and_search_id() -> None:
-    entry = FirewallLogEntry.of(_HIT_ROWS[0], "hit")
+    entry = _of(_HIT_ROWS[0], "hit")
 
     assert entry.search_id == "firewall-logs-example-000001/example-id-0001"
     assert entry.timestamp == datetime(2026, 1, 1, 0, 0, 3, tzinfo=UTC)
@@ -64,7 +71,7 @@ def test_a_hit_row_carries_its_values_and_search_id() -> None:
 
 
 def test_a_row_reply_row_maps_its_labels_to_the_same_enums() -> None:
-    entry = FirewallLogEntry.of(built_row_reply_row, "row")
+    entry = _of(built_row_reply_row, "row")
 
     assert entry.action_taken == FirewallAction.DENY
     assert entry.severity == FirewallSeverity.MINOR
@@ -77,7 +84,7 @@ def test_a_row_reply_row_maps_its_labels_to_the_same_enums() -> None:
 
 
 def test_a_row_reply_row_has_no_score_or_search_id_and_lacks_absent_fields() -> None:
-    entry = FirewallLogEntry.of(built_row_reply_row, "row")
+    entry = _of(built_row_reply_row, "row")
 
     assert entry.url_reputation_score is None
     assert entry.search_id is None
@@ -103,12 +110,12 @@ def test_a_row_reply_row_has_no_score_or_search_id_and_lacks_absent_fields() -> 
 def test_every_severity_code_maps_to_its_label(
     code: int, expected: FirewallSeverity
 ) -> None:
-    assert FirewallLogEntry.of(_hit_with(severity=code), "hit").severity == expected
+    assert _of(_hit_with(severity=code), "hit").severity == expected
 
 
 @pytest.mark.parametrize("code", [0, 6, 10, 99])
 def test_an_unknown_severity_code_is_none(code: int) -> None:
-    assert FirewallLogEntry.of(_hit_with(severity=code), "hit").severity is None
+    assert _of(_hit_with(severity=code), "hit").severity is None
 
 
 @pytest.mark.parametrize(
@@ -133,7 +140,7 @@ def test_a_reputation_score_falls_in_its_band(
 ) -> None:
     row = _hit_with(urlRepFiltering={"urlRepAction": 0, "urlReputation": score})
 
-    entry = FirewallLogEntry.of(row, "hit")
+    entry = _of(row, "hit")
 
     assert entry.url_reputation == band
     assert entry.url_reputation_score == score
@@ -152,11 +159,11 @@ def test_every_filtering_action_code_maps_to_its_label(
 ) -> None:
     row = _hit_with(urlCatFiltering={"urlCategories": [], "urlCatFilterAction": code})
 
-    assert FirewallLogEntry.of(row, "hit").url_category_action == action
+    assert _of(row, "hit").url_category_action == action
 
 
 def test_every_engine_code_maps_to_its_label() -> None:
-    entry = FirewallLogEntry.of(_hit_with(engineType=[1, 2, 3, 4, 5]), "hit")
+    entry = _of(_hit_with(engineType=[1, 2, 3, 4, 5]), "hit")
 
     assert entry.engine_types == tuple(SecurityEngine)
 
@@ -168,7 +175,7 @@ def test_unknown_labels_are_none_and_unknown_engine_codes_are_dropped() -> None:
         urlCatFiltering={"urlCategories": [], "urlCatFilterAction": 7},
     )
 
-    entry = FirewallLogEntry.of(row, "hit")
+    entry = _of(row, "hit")
 
     assert entry.action_taken is None
     assert entry.url_category_action is None
@@ -178,7 +185,7 @@ def test_unknown_labels_are_none_and_unknown_engine_codes_are_dropped() -> None:
 def test_a_row_without_filtering_sections_has_no_filtering_labels() -> None:
     row = {"_source": {"timestamp": "2026-01-01T00:00:00Z", "actionTaken": "OPEN"}}
 
-    entry = FirewallLogEntry.of(row, "row")
+    entry = _of(row, "row")
 
     assert entry.action_taken == FirewallAction.OPEN
     assert entry.url_reputation is None
@@ -187,7 +194,7 @@ def test_a_row_without_filtering_sections_has_no_filtering_labels() -> None:
 
 
 def test_an_entry_dumps_its_labels_as_strings() -> None:
-    dumped = FirewallLogEntry.of(_HIT_ROWS[0], "hit").model_dump(mode="json")
+    dumped = _of(_HIT_ROWS[0], "hit").model_dump(mode="json")
 
     assert dumped["severity"] == "MAJOR"
     assert dumped["engineTypes"] == ["URL_REPUTATION", "URL_CATEGORY"]
@@ -196,30 +203,30 @@ def test_an_entry_dumps_its_labels_as_strings() -> None:
 def test_a_timestamp_falls_back_to_the_at_timestamp_field() -> None:
     row = {"_source": {"@timestamp": "2026-01-01T00:00:09Z"}}
 
-    entry = FirewallLogEntry.of(row, "row")
+    entry = _of(row, "row")
 
     assert entry.timestamp == datetime(2026, 1, 1, 0, 0, 9, tzinfo=UTC)
 
 
 def test_a_row_without_a_timestamp_is_refused() -> None:
     with pytest.raises(VcoOperationError, match="no timestamp"):
-        _ = FirewallLogEntry.of({"_source": {"edgeName": "edge-a"}}, "row")
+        _ = _of({"_source": {"edgeName": "edge-a"}}, "row")
 
 
 def test_a_row_with_a_malformed_timestamp_is_refused() -> None:
     with pytest.raises(VcoOperationError, match="'yesterday' is not ISO 8601"):
-        _ = FirewallLogEntry.of({"_source": {"timestamp": "yesterday"}}, "row")
+        _ = _of({"_source": {"timestamp": "yesterday"}}, "row")
 
 
 def test_a_row_without_a_source_is_refused() -> None:
-    with pytest.raises(VcoOperationError, match="no _source"):
-        _ = FirewallLogEntry.of({"edgeName": "edge-a"}, "row")
+    with pytest.raises(ValidationError, match="_source"):
+        _ = _of({"edgeName": "edge-a"}, "row")
 
 
 def test_an_offset_timestamp_is_converted_to_utc() -> None:
     row = {"_source": {"timestamp": "2026-01-01T02:00:00+02:00"}}
 
-    entry = FirewallLogEntry.of(row, "row")
+    entry = _of(row, "row")
 
     assert entry.timestamp == datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
     assert entry.timestamp.utcoffset() == timedelta(0)
@@ -235,14 +242,14 @@ def test_engines_read_as_labels_or_codes() -> None:
     codes = {"_source": {"timestamp": "2026-01-01T00:00:00Z", "engineType": [2, 3]}}
 
     assert (
-        FirewallLogEntry.of(labels, "row").engine_types
-        == FirewallLogEntry.of(codes, "row").engine_types
+        _of(labels, "row").engine_types
+        == _of(codes, "row").engine_types
         == (SecurityEngine.IDPS, SecurityEngine.URL_CATEGORY)
     )
 
 
 def test_empty_text_fields_are_none() -> None:
-    entry = FirewallLogEntry.of(_HIT_ROWS[0], "hit")
+    entry = _of(_HIT_ROWS[0], "hit")
 
     assert entry.verdict is None
     assert entry.signature is None
@@ -251,7 +258,56 @@ def test_empty_text_fields_are_none() -> None:
 
 
 def test_a_hit_row_reads_its_malicious_ip_section() -> None:
-    entry = FirewallLogEntry.of(_HIT_ROWS[1], "hit")
+    entry = _of(_HIT_ROWS[1], "hit")
 
     assert entry.malicious_ip_action == FilteringAction.DENY
     assert entry.ip_categories == (21, 22)
+
+
+def test_every_sent_code_decodes_to_its_member() -> None:
+    for member, code in SEVERITY_CODES.items():
+        assert _of(_hit_with(severity=code), "hit").severity == member
+    for member, code in FILTERING_ACTION_CODES.items():
+        section = {"urlCategories": [], "urlCatFilterAction": code}
+        row = _hit_with(urlCatFiltering=section)
+        assert _of(row, "hit").url_category_action == member
+    for member, code in ENGINE_CODES.items():
+        assert _of(_hit_with(engineType=[code]), "hit").engine_types == (member,)
+
+
+def test_legacy_severity_codes_decode() -> None:
+    severities = [_of(_hit_with(severity=code), "hit").severity for code in range(1, 6)]
+
+    assert severities == [
+        FirewallSeverity.CRITICAL,
+        FirewallSeverity.MAJOR,
+        FirewallSeverity.MAJOR,
+        FirewallSeverity.MINOR,
+        FirewallSeverity.INFORMATIONAL,
+    ]
+
+
+def test_reputation_scores_cover_1_to_100_once() -> None:
+    ranges = list(REPUTATION_SCORES.values())
+
+    assert ranges[0][0] == 1
+    assert ranges[-1][1] == 100
+    assert all(low == high + 1 for (_, high), (low, _) in pairwise(ranges))
+
+
+def test_a_bool_score_is_no_score() -> None:
+    row = _hit_with(urlRepFiltering={"urlRepAction": 0, "urlReputation": True})
+
+    entry = _of(row, "hit")
+
+    assert entry.url_reputation_score is None
+    assert entry.url_reputation is None
+
+
+@pytest.mark.parametrize("key", ["_index", "_id"])
+def test_a_hit_row_without_an_id_is_refused(key: str) -> None:
+    row = _hit_with()
+    del row[key]
+
+    with pytest.raises(VcoOperationError, match="no _index or _id"):
+        _ = _of(row, "hit")

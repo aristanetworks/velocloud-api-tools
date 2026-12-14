@@ -112,6 +112,21 @@ def _has_bool(value: object) -> bool:
     return isinstance(value, bool)
 
 
+def _bool_refusal(field: str, receiver: str) -> str:
+    return (
+        f"field {field!r} has a bool value: {receiver} takes strings and numbers, "
+        f"so a bool would be misread"
+    )
+
+
+def _carries(checked: Callable[[Filter], object], filter: Filter) -> bool:  # noqa: A002
+    try:
+        _ = checked(filter)
+    except FilterError:
+        return False
+    return True
+
+
 def _no_value(field: str) -> str:
     return (
         f"field {field!r} has no value: a tree filter leaf always compares one, so "
@@ -201,10 +216,7 @@ class TreeWire:
             if self.like_wildcards and _has_like_wildcard(condition):
                 return _like_refusal(condition)
             if _has_bool(condition.value):
-                return (
-                    f"field {condition.field!r} has a bool value: the VCO takes "
-                    f"strings and numbers, so a bool would be misread"
-                )
+                return _bool_refusal(condition.field, "the VCO")
         return None
 
     def encode(self, server: Filter) -> ApiFilterTree:
@@ -452,10 +464,7 @@ class FlatWire[L, W]:
             )
         values = scalars(condition)
         if _has_bool(values):
-            return (
-                f"field {condition.field!r} has a bool value: the VCO takes strings "
-                f"and numbers, so a bool would be misread"
-            )
+            return _bool_refusal(condition.field, "the VCO")
         if _has_like_wildcard(condition):
             return _like_refusal(condition)
         if condition.field in self.first_value_only and len(values) > 1:
@@ -478,11 +487,7 @@ class FlatWire[L, W]:
 
     def carries(self, filter: Filter) -> bool:  # noqa: A002
         """Whether every condition reaches the VCO as written, ANDed with the rest."""
-        try:
-            _ = self._checked(filter)
-        except FilterError:
-            return False
-        return True
+        return _carries(self._checked, filter)
 
     def encode(self, server: Filter) -> W:
         """The leaves of *server*, refusing a part the flat list would misread."""
@@ -562,10 +567,7 @@ class SearchWire:
                 f"and return every row. Allowed: {', '.join(map(repr, self.ops))}"
             )
         if _has_bool(condition.value):
-            return (
-                f"field {name!r} has a bool value: the search API takes strings and "
-                f"numbers, so a bool would be misread"
-            )
+            return _bool_refusal(name, "the search API")
         if (op == "in") != (name in self.lists):
             return (
                 f"field {name!r} cannot take {op!r}: the search API matches in only "
@@ -600,11 +602,7 @@ class SearchWire:
 
     def carries(self, filter: Filter) -> bool:  # noqa: A002
         """Whether every condition reaches the API as written, ANDed with the rest."""
-        try:
-            _ = self._checked(filter)
-        except FilterError:
-            return False
-        return True
+        return _carries(self._checked, filter)
 
     def encode(self, server: Filter) -> dict[str, str]:
         """One query parameter per condition, refusing one the API would misread."""

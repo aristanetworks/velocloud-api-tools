@@ -2,6 +2,7 @@ import pytest
 from pydantic import ValidationError
 from pyvelo.client import FilterError
 from pyvelo.client.enums import SoftwareUpdateType
+from pyvelo.client.filters.report import QuickSearchReport
 from pyvelo.client.filters.translate import split
 from pyvelo.client.paged import Paged
 from pyvelo.client.schemas.software_update import (
@@ -243,11 +244,6 @@ ROWS: list[JsonObject] = [
 
 
 @pytest.fixture
-def sent() -> list[JsonObject]:
-    return []
-
-
-@pytest.fixture
 async def client(
     mock_vco_client: MockVcoClientFactory, sent: list[JsonObject]
 ) -> VcoClient:
@@ -375,26 +371,26 @@ async def test_the_report_names_what_was_sent_and_what_was_tested_here(
     assert paged.filter_report.sort_local == (S.id.desc(),)
 
 
-@pytest.mark.parametrize("request_type", REQUESTS)
+@pytest.mark.parametrize(
+    ("read_name", "request_"),
+    [
+        ("get_software_updates_list", SOFTWARE()),
+        ("get_firmware_updates_list", FIRMWARE()),
+    ],
+    ids=["software", "firmware"],
+)
 async def test_quick_search_is_sent_and_reported(
-    client: VcoClient, sent: list[JsonObject], request_type: Request
+    client: VcoClient,
+    sent: list[JsonObject],
+    read_name: str,
+    request_: GetSoftwareUpdatesList | GetFirmwareUpdatesList,
 ) -> None:
-    if request_type is FIRMWARE:
-        paged = client.get_firmware_updates_list(FIRMWARE(), quick_search="edge")
-    else:
-        paged = client.get_software_updates_list(SOFTWARE(), quick_search="edge")
-    _ = await paged
-    shared = (
-        "name",
-        "version",
-        "build_number",
-        "device_family",
-        "bastion_state",
-        "file_name",
+    paged: Paged[GenericSoftwareUpdateResult] = getattr(client, read_name)(
+        request_, quick_search="edge"
     )
+    _ = await paged
     assert sent[0]["quickSearch"] == "edge"
     assert paged.filter_report is not None
-    assert paged.filter_report.quick_search == (
-        "edge",
-        (*shared, "update_type") if request_type is FIRMWARE else shared,
-    )
+    quick = request_.filterable.quick_search
+    assert quick is not None
+    assert paged.filter_report.quick_search == QuickSearchReport("edge", quick.fields)

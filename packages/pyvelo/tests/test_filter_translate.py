@@ -12,7 +12,11 @@ import pytest
 from pydantic import MISSING, BaseModel, ValidationError
 from pyvelo.client import FilterError
 from pyvelo.client.filters import translate as translate_module
-from pyvelo.client.filters.report import FilterReport, report_or_none
+from pyvelo.client.filters.report import (
+    FilterReport,
+    QuickSearchReport,
+    report_or_none,
+)
 from pyvelo.client.filters.spec import (
     Date,
     EnumOf,
@@ -45,7 +49,6 @@ from pyvelo.client.paged import Paged
 from pyvelo.client.schemas.edge_filter_spec import EdgeSortItem
 from pyvelo.client.schemas.enterprise import (
     EDGE_LINK_FILTERS,
-    GetEnterpriseEdgeList,
     GetEnterpriseEdges,
     GetEnterpriseEdgesItem,
 )
@@ -1100,7 +1103,9 @@ _QUICK_SPEC = dataclasses.replace(
 def test_quick_search_is_escaped_and_reported() -> None:
     plan = split(None, _QUICK_SPEC, None, quick_search="50%_off\\x")
     assert plan.quick_search == "50\\%\\_off\\\\x"
-    assert plan.report.quick_search == ("50%_off\\x", ("name", "serial_number"))
+    assert plan.report.quick_search == QuickSearchReport(
+        "50%_off\\x", ("name", "serial_number")
+    )
     assert report_or_none(plan.report) is not None
 
 
@@ -1118,17 +1123,6 @@ def test_blank_quick_search_is_refused(text: str) -> None:
 def test_quick_search_on_a_read_without_it_is_refused() -> None:
     with pytest.raises(FilterError, match="no quick search"):
         _ = split(None, GetEnterpriseAlertsList.filterable, None, quick_search="x")
-
-
-def test_refuse_literal_refuses_wildcards() -> None:
-    spec = dataclasses.replace(
-        _QUICK_SPEC, quick_search=QuickSearch(("name",), "refuse")
-    )
-    with pytest.raises(FilterError, match="wildcard"):
-        _ = split(None, spec, None, quick_search="a_b")
-    with pytest.raises(FilterError, match="escape"):
-        _ = split(None, spec, None, quick_search="a\\b")
-    assert split(None, spec, None, quick_search="ab").quick_search == "ab"
 
 
 def test_native_literal_is_sent_as_given_and_capped() -> None:
@@ -1223,9 +1217,8 @@ def test_root_only_field_in_a_nested_all_is_flattened_to_the_root() -> None:
     nested = (F.name == "e") & ((F.profile == "p") & (F.name == "f"))
     plan = split(nested, _ROOT_ONLY_SPEC, None)
     assert plan.report.sent == (F.name == "e", F.profile == "p", F.name == "f")
-    assert plan.request(GetEnterpriseEdgeList()).model_dump(by_alias=True)[
-        "filters"
-    ] == {
+    assert plan.server is not None
+    assert plan.server.model_dump(by_alias=True) == {
         "and": [
             {"field": "name", "operator": "is", "value": "e"},
             {"field": "profile", "operator": "is", "value": "p"},

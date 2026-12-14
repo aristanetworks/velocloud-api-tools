@@ -5,13 +5,15 @@ A search reply comes in one of two forms:
 - a **row reply**: rows of ``{_source}``, with ``maxLimit`` in its ``metaData``.
 """
 
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import Field
 
 from pyvelo.core import VcoModel
 
-__all__ = ["SearchMeta", "SearchReply"]
+__all__ = ["ReplyForm", "SearchMeta", "SearchReply", "SearchRow"]
+
+type ReplyForm = Literal["hit", "row"]
 
 
 class SearchMeta(VcoModel):
@@ -23,18 +25,27 @@ class SearchMeta(VcoModel):
     """The largest page size a row reply allows; absent on hit replies."""
 
 
+class SearchRow(VcoModel):
+    index: str | None = Field(default=None, alias="_index")
+    """The search index the row is in; hit replies only."""
+    id_: str | None = Field(default=None, alias="_id")
+    """The row's ID within its index; hit replies only."""
+    source: dict[str, object] = Field(alias="_source")
+    """The row's values."""
+
+
 class SearchReply(VcoModel):
     count: int
     """The number of rows that match, across every page."""
-    data: list[dict[str, Any]] = Field(default_factory=list)
+    data: list[SearchRow] = Field(default_factory=list)
     """The page's rows; empty when the page starts past the VCO's result window."""
     meta_data: SearchMeta = Field(default_factory=SearchMeta)
 
     @property
-    def form(self) -> Literal["hit", "row"]:
+    def form(self) -> ReplyForm:
         """``"row"`` for a row reply, ``"hit"`` for a hit reply."""
         if self.meta_data.max_limit is not None and not any(
-            "_index" in row for row in self.data
+            row.index is not None for row in self.data
         ):
             return "row"
         return "hit"

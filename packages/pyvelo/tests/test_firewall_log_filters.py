@@ -1,8 +1,5 @@
-import json
-from pathlib import Path
-from typing import Any
-
 import pytest
+from firewall_search import HIT_REPLY_PAGE
 from pyvelo.client import FilterError
 from pyvelo.client.filters.spec import FilterSpec
 from pyvelo.client.filters.translate import split
@@ -13,15 +10,12 @@ from pyvelo.client.schemas.firewall_log_filter_spec import (
     ROW_REPLY_SPEC,
     firewall_log_spec,
 )
+from pyvelo.client.schemas.search import SearchRow
 from pyvelo.core.filters import F, Filter, S
 
 SPECS = pytest.mark.parametrize("spec", [HIT_REPLY_SPEC, ROW_REPLY_SPEC])
 
-_HIT_ROW: dict[str, Any] = json.loads(
-    (Path(__file__).parent / "fixtures/firewall_search/hit_reply_page.json").read_text(
-        encoding="utf-8"
-    )
-)["data"][0]
+_HIT_ROW = SearchRow.model_validate(HIT_REPLY_PAGE["data"][0])
 
 
 def _server(filter_: Filter, spec: FilterSpec[dict[str, str]]) -> dict[str, str] | None:
