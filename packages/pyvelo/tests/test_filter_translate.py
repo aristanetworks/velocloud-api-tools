@@ -903,15 +903,22 @@ def test_a_value_outside_server_values_is_refused_on_untested_items() -> None:
         _ = split(F.kind == "custom", _wide_spec(item_type=None), None)
 
 
-def test_widen_is_sent_beside_a_filter_and_not_reported() -> None:
+def test_widen_is_sent_beside_a_filter_and_reported() -> None:
     plan = split(F.state == "x", SPEC_WITH_WIDEN, None)
     assert _sent(plan) == {"and": [STATE_LEAF, EVERY_CONFIG_OR]}
     assert plan.report.sent == (F.state == "x",)
+    assert plan.report.widened == (_EVERY_CONFIG.every,)
 
 
 def test_widen_is_not_sent_when_the_filter_names_its_field() -> None:
     plan = split(F.config.is_not_null(), SPEC_WITH_WIDEN, None)
     assert _sent(plan) == CONFIG_NOT_NULL_LEAF
+    assert plan.report.widened == ()
+
+
+def test_widen_is_not_reported_when_nothing_is_sent() -> None:
+    plan = split(F.local_field == 1, SPEC_WITH_WIDEN, None)
+    assert (plan.server, plan.report.widened) == (None, ())
 
 
 def test_widen_is_sent_when_the_field_is_named_only_inside_an_any() -> None:

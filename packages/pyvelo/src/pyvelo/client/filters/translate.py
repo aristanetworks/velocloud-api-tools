@@ -21,7 +21,8 @@ missing value is tested as null.
 | --- | --- |
 | ``server_values`` | another value, or a null test, makes a client part |
 | ``server_ops`` | another operator makes a client part |
-| ``widen`` | ``every`` joins parts lacking a top-level ``field`` test; not ``sent`` |
+| ``widen`` | ``every`` joins parts lacking a top-level ``field`` test; in ``widened`` |
+| ``vco_only`` | a condition on it left to pyvelo is refused |
 | ``default_sort`` | taken for a ``None`` or empty sort; in ``sort_sent`` |
 """
 
@@ -418,16 +419,16 @@ def _top_level_fields(server: Iterable[Filter]) -> set[str]:
     return named
 
 
-def _widened(server: list[Filter], spec: FilterSpec[Any]) -> list[Filter]:
+def _widenings(server: list[Filter], spec: FilterSpec[Any]) -> list[Filter]:
     if not server:
-        return server
+        return []
     named = _top_level_fields(server)
-    widened = [*server]
+    widenings: list[Filter] = []
     for widen in spec.widen:
         if widen.field in named:
             continue
-        widened.append(widen.every)
-        if not spec.wire.carries(All(all=widened)):
+        widenings.append(widen.every)
+        if not spec.wire.carries(All(all=[*server, *widenings])):
             raise FilterError(
                 f"the VCO's filter cannot hold this filter beside the widening of "
                 f"{widen.field!r}, which reads past rows the VCO drops when a filter "
@@ -435,7 +436,26 @@ def _widened(server: list[Filter], spec: FilterSpec[Any]) -> list[Filter]:
                 f"silently missing. Use fewer nested groups, or name {widen.field!r} "
                 f"outside any group"
             )
-    return widened
+    return widenings
+
+
+def _refuse_vco_only(
+    local: Sequence[Filter], server: Sequence[Filter], spec: FilterSpec[Any]
+) -> None:
+    for node in local:
+        for condition in iter_conditions(node):
+            field_ = spec.field(condition.field)
+            if not field_.vco_only:
+                continue
+            why = _wire_reason(node, spec, server) or (
+                "its filter cannot hold it together with the others"
+            )
+            raise FilterError(
+                f"pyvelo cannot test {field_.name!r} on the rows, and the VCO cannot "
+                f"take this condition as written ({why}), so it would be dropped, not "
+                f"applied. Test {field_.name!r} with "
+                f"{listed(field_.effective_ops)}, outside any group with another field"
+            )
 
 
 def _refuse_after_cut(
@@ -500,6 +520,7 @@ def split[W](
         for condition in iter_conditions(child):
             _check(condition, spec)
     parts = _partition(children, spec, text_local=_text_local(children, sort, spec))
+    _refuse_vco_only(parts.local, parts.server, spec)
     if spec.ranked and parts.local:
         _refuse_after_cut(parts.local, parts.server, spec)
     sorts = sort_split(sort, spec)
@@ -508,7 +529,8 @@ def split[W](
     params = {
         name: _values(condition, spec, ids) for name, condition in parts.params.items()
     }
-    sent_server = _widened(parts.server, spec)
+    widenings = _widenings(parts.server, spec)
+    sent_server = [*parts.server, *widenings]
     server = (
         spec.wire.encode(All(all=[_to_vco(node, spec, ids) for node in sent_server]))
         if sent_server
@@ -516,7 +538,11 @@ def split[W](
     )
     predicate = _compile(All(all=parts.local), spec, ids) if parts.local else None
     report = FilterReport(
-        tuple(parts.sent), tuple(parts.local), sorts.sent, sorts.local
+        tuple(parts.sent),
+        tuple(parts.local),
+        sorts.sent,
+        sorts.local,
+        tuple(widenings),
     )
     sort_by = (
         [spec.sort_item(name, direction) for name, direction in sorts.keys]

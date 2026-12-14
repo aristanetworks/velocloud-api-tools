@@ -32,6 +32,7 @@ Declarations that shape what is sent beyond the caller's filter and sort:
 | --- | --- | --- |
 | ``server_values`` | ``Field`` | the only values the VCO filters; others tested here |
 | ``server_ops`` | ``Field`` | the only operators the VCO filters; others tested here |
+| ``vco_only`` | ``Field`` | a server field pyvelo cannot test; the rest refused |
 | ``widen`` | ``FilterSpec`` | ``Widen``s lifting a narrowing the VCO makes itself |
 | ``default_sort`` | ``FilterSpec`` | sent and reported when the caller gives no sort |
 | ``ranks`` | ``FilterSpec`` | metrics the VCO ranks by, descending, as ``sort`` |
@@ -284,6 +285,9 @@ class Field:
     """The only values the VCO filters this field by; others are tested here."""
     server_ops: frozenset[Op] | None = dataclass_field(default=None, kw_only=True)
     """The only operators the VCO filters this field by; others are tested here."""
+    vco_only: bool = dataclass_field(default=False, kw_only=True)
+    """Filtered by the VCO alone: pyvelo cannot test it on the items, so a condition
+    the VCO cannot take is refused."""
 
     def __post_init__(self) -> None:
         """Refuse operators the type does not allow and a bad sort, value or op set."""
@@ -301,6 +305,37 @@ class Field:
             )
         self._check_ops()
         self._check_server_ops()
+        self._check_vco_only()
+
+    def _check_vco_only(self) -> None:
+        if not self.vco_only:
+            return
+        if not isinstance(self.where, Server):
+            raise FilterError(
+                f"field {self.name!r} is vco_only but is filtered by "
+                f"{type(self.where).__name__.lower()}: only the VCO's filter object "
+                f"could apply it, so its conditions would be dropped. Declare it "
+                f"with server(...)"
+            )
+        if self.server_values is not None:
+            raise FilterError(
+                f"field {self.name!r} is vco_only and declares server_values: pyvelo "
+                f"cannot test the other values, so every condition on them would be "
+                f"refused. Declare the values in its type, such as EnumOf"
+            )
+        narrower = set(self.effective_ops) - (self.server_ops or frozenset())
+        if self.server_ops is not None and narrower:
+            raise FilterError(
+                f"field {self.name!r} is vco_only and declares server_ops without "
+                f"{listed(sorted(narrower))}: pyvelo cannot test those on the items, "
+                f"so the field could never take them. Narrow ops instead"
+            )
+        if self.sort == "client":
+            raise FilterError(
+                f"field {self.name!r} is vco_only and sorts on the client: pyvelo "
+                f"cannot read it on the items, so the order would be wrong. Sort it "
+                f"on the server or not at all"
+            )
 
     def _check_ops(self) -> None:
         if self.ops is None:
@@ -549,7 +584,7 @@ class FilterSpec[W]:
     tie_key: SortKey | None = dataclass_field(default=None, kw_only=True)
     """Sent after caller keys not naming it: the VCO pages by the sent keys alone."""
     widen: tuple[Widen, ...] = dataclass_field(default=(), kw_only=True)
-    """Sent beside a filter with no top-level condition on their field; not reported."""
+    """Sent and reported beside a filter with no top-level condition on their field."""
     default_sort: tuple[SortKey, ...] = dataclass_field(default=(), kw_only=True)
     """Sent when the caller gives no sort; every key is one the VCO sorts."""
     ranks: Mapping[str, str] = dataclass_field(default_factory=dict, kw_only=True)
@@ -674,6 +709,8 @@ class FilterSpec[W]:
         self.native(field_)
 
     def _check_item_path(self, field_: Field) -> None:
+        if field_.vco_only:
+            return
         deque(walk_item_path(field_.name, self.item_type, field_.item_path), maxlen=0)
 
     def native(self, field_: Field) -> Field:

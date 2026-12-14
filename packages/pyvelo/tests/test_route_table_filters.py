@@ -14,6 +14,7 @@ from ._type_support import JsonObject, JsonValue, MockVcoClientFactory, recorder
 
 SPEC = GetEnterpriseRouteTable.filterable
 EVERY = {"field": "ipVersion", "op": "is", "values": ["IPv4", "IPv6"]}
+WIDENED = (F.ip_version.in_([IpVersion.IPV4, IpVersion.IPV6]),)
 
 
 def _rules(filter_: Filter | None) -> list[object] | None:
@@ -38,7 +39,8 @@ def test_a_vco_condition_is_sent_with_every_ip_version(
 ) -> None:
     field, op, values = rule
     assert _rules(filter_) == [{"field": field, "op": op, "values": values}, EVERY]
-    assert split(filter_, SPEC, None).report.sent == (filter_,)
+    report = split(filter_, SPEC, None).report
+    assert (report.sent, report.widened) == ((filter_,), WIDENED)
 
 
 @pytest.mark.parametrize(
@@ -52,6 +54,7 @@ def test_an_ip_version_condition_replaces_the_widening(
     filter_: Filter, values: list[str]
 ) -> None:
     assert _rules(filter_) == [{"field": "ipVersion", "op": "is", "values": values}]
+    assert split(filter_, SPEC, None).report.widened == ()
 
 
 def test_conditions_on_two_fields_go_in_one_list() -> None:
@@ -82,6 +85,7 @@ def test_tests_the_vco_answers_wrongly_are_left_to_pyvelo(filter_: Filter) -> No
     assert plan.server is None
     assert plan.client is not None
     assert plan.report.local == (filter_,)
+    assert plan.report.widened == ()
     assert _rules(filter_) is None
 
 
@@ -96,10 +100,61 @@ def test_subnet_refuses_null_tests(filter_: Filter) -> None:
 
 
 @pytest.mark.parametrize(
-    "filter_", [F.route_type == "STATIC", F.preferred_exit_name.not_in(["e1"])]
+    ("filter_", "rule"),
+    [
+        (
+            F.route_type.in_(["STATIC", "LEARNED"]),
+            ("routeType", "is", ["STATIC", "LEARNED"]),
+        ),
+        (
+            (F.route_type == "STATIC") | (F.route_type == "LEARNED"),
+            ("routeType", "is", ["STATIC", "LEARNED"]),
+        ),
+        (F.route_protocol == "BGP", ("routeProtocol", "is", ["BGP"])),
+        (F.route_state == "REACHABLE", ("routeState", "is", ["REACHABLE"])),
+        (
+            F.preferred_exit_name.contains("e1"),
+            ("preferredExitName", "contains", ["e1"]),
+        ),
+        (
+            F.preferred_exit_name.starts_with("e"),
+            ("preferredExitName", "startsWith", ["e"]),
+        ),
+    ],
 )
-def test_undeclared_fields_are_refused_naming_the_declared(filter_: Filter) -> None:
-    with pytest.raises(FilterError, match="'subnet', 'segment_id', 'ip_version'"):
+def test_an_exit_condition_is_sent_to_the_vco(
+    filter_: Filter, rule: tuple[str, str, list[str]]
+) -> None:
+    field, op, values = rule
+    assert _rules(filter_) == [{"field": field, "op": op, "values": values}, EVERY]
+
+
+@pytest.mark.parametrize(
+    ("filter_", "allowed"),
+    [
+        (F.route_type != "STATIC", "'==', 'in'"),
+        (F.route_state.not_in(["REACHABLE"]), "'==', 'in'"),
+        (F.preferred_exit_name.not_in(["e1"]), "'==', 'in', 'contains', 'starts_with'"),
+        (F.preferred_exit_name.ends_with("1"), "'==', 'in', 'contains', 'starts_with'"),
+    ],
+)
+def test_an_exit_field_refuses_operators_it_does_not_take(
+    filter_: Filter, allowed: str
+) -> None:
+    with pytest.raises(FilterError, match=f"Allowed: {allowed}$"):
+        _ = split(filter_, SPEC, None)
+
+
+@pytest.mark.parametrize(
+    "filter_",
+    [
+        (F.route_type == "STATIC") | (F.subnet != "10.0.0.0/24"),
+        (F.route_type == "STATIC") | (F.subnet == "10.0.0.0/24"),
+        (F.route_type == "STATIC") & (F.route_type == "LEARNED"),
+    ],
+)
+def test_an_exit_condition_the_vco_cannot_take_is_refused(filter_: Filter) -> None:
+    with pytest.raises(FilterError, match="pyvelo cannot test 'route_type'"):
         _ = split(filter_, SPEC, None)
 
 

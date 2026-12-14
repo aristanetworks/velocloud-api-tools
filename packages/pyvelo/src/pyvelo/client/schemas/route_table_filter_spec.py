@@ -7,6 +7,9 @@
 | ``subnet`` | one value per VCO test; its negations tested by pyvelo |
 | ``segment_id`` | VCO: ``==`` only; ``in`` and negations tested by pyvelo |
 | ``ip_version`` | VCO: ``==``, ``in``; negations tested by pyvelo |
+| ``route_*`` | VCO only: type, protocol or state of any exit, preferred or eligible |
+| ``preferred_exit_name`` | VCO only: the edge name of any exit, preferred or eligible |
+| exit values | case-sensitive; negations refused |
 """
 
 from typing import Final
@@ -16,6 +19,8 @@ from pyvelo.client.filters.spec import EnumOf, Field, Integer, Text, Widen, serv
 from pyvelo.client.filters.wire import FlatWire
 from pyvelo.core.base import VcoModel
 from pyvelo.core.filters import EQUALITY_OPS, F, Op, Scalar
+
+_UNION: Final[frozenset[Op]] = frozenset({"==", "in"})
 
 
 class RouteTableRule(VcoModel):
@@ -84,7 +89,17 @@ ROUTE_TABLE_FIELDS: Final[tuple[Field, ...]] = (
         "ip_version",
         EnumOf(IpVersion),
         server("ipVersion"),
-        server_ops=frozenset({"==", "in"}),
+        server_ops=_UNION,
+    ),
+    Field("route_type", Text, server("routeType"), ops=_UNION, vco_only=True),
+    Field("route_protocol", Text, server("routeProtocol"), ops=_UNION, vco_only=True),
+    Field("route_state", Text, server("routeState"), ops=_UNION, vco_only=True),
+    Field(
+        "preferred_exit_name",
+        Text,
+        server("preferredExitName"),
+        ops=_UNION | frozenset[Op]({"contains", "starts_with"}),
+        vco_only=True,
     ),
 )
 

@@ -530,6 +530,31 @@ def test_server_ops_outside_the_fields_ops_is_refused() -> None:
         )
 
 
+@pytest.mark.parametrize(
+    ("where", "declared", "match"),
+    [
+        (client("name"), {}, "server"),
+        (param("name"), {}, "server"),
+        (server("name"), {"server_values": frozenset({"a"})}, "server_values"),
+        (server("name"), {"server_ops": frozenset({"=="})}, "'in'"),
+        (server("name"), {"sort": "client"}, "sorts on the client"),
+    ],
+)
+def test_a_vco_only_field_the_vco_alone_cannot_filter_is_refused(
+    where: Any, declared: dict[str, Any], match: str
+) -> None:
+    with pytest.raises(FilterError, match=match):
+        Field(
+            "name", Text, where, ops=frozenset({"==", "in"}), vco_only=True, **declared
+        )
+
+
+def test_a_vco_only_field_skips_the_item_path_check() -> None:
+    field_ = Field("absent", Text, server("absent"), vco_only=True)
+    spec = FilterSpec((field_,), _Wire(), item_type=EnterpriseEdgeLink)
+    assert spec.field("absent").vco_only
+
+
 def test_server_ops_decide_which_conditions_the_vco_filters() -> None:
     field_ = Field("name", Text, server("name"), server_ops=frozenset({"contains"}))
     assert field_.vco_filters(Condition(field="name", op="contains", value="a"))
