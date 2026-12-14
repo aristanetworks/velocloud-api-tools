@@ -113,6 +113,18 @@ def _without_ports(data: dict[str, Json]) -> Json:
     return kept
 
 
+def _routed_rows(data: dict[str, Json]) -> Rows:
+    return {row.get("name"): row for row in rows_at(data, "routedInterfaces")}
+
+
+def _without_routed(data: dict[str, Json]) -> Json:
+    return without(data, frozenset({"routedInterfaces"}))
+
+
+EDGE_POOL: Final = frozenset(
+    {"cidrIp", "cidrPrefix", "netmask", "baseDhcpAddr", "numDhcpAddr", "staticReserved"}
+)
+
 FRAMES: Final[dict[tuple[str, str], Frame]] = {
     ("Profile", "vlans"): Frame(
         "deviceSettings",
@@ -154,6 +166,25 @@ FRAMES: Final[dict[tuple[str, str], Frame]] = {
             }
         ),
         _without_ports,
+    ),
+    ("Edge", "vlans"): Frame("deviceSettings", _vlan_rows, EDGE_POOL, _without_vlans),
+    ("Edge", "interfaces"): Frame(
+        "deviceSettings",
+        _routed_rows,
+        frozenset(
+            {
+                "addressing.cidrIp",
+                "addressing.cidrPrefix",
+                "addressing.netmask",
+                "addressing.gateway",
+                "override",
+                "dhcpServer",
+                "v6Detail.dhcpServer.ip",
+                "v6Detail.dhcpServer.options",
+                "v6Detail.dhcpServer.prefixDelegation",
+            }
+        ),
+        _without_routed,
     ),
 }
 
