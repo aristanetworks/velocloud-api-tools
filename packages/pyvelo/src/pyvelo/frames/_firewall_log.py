@@ -6,7 +6,6 @@ from typing import TYPE_CHECKING, Final
 import polars as pl
 
 from pyvelo.client.schemas.firewall_log import REPLY_FORM_NOTES
-from pyvelo.frames._collect import applied_filter
 from pyvelo.frames._time import interval_end
 from pyvelo.frames.columns import UTC_TIMESTAMP, Col, declared_frame
 from pyvelo.frames.meta import ColumnMeta
@@ -17,9 +16,8 @@ if TYPE_CHECKING:
     from pyvelo.client.filters.report import FilterReport
     from pyvelo.client.schemas.firewall_log import FirewallLogEntry
     from pyvelo.core import ApiInterval
-    from pyvelo.core.filters import Filter
     from pyvelo.frames.frame import Frame
-    from pyvelo.frames.meta import Agg, Source, Unit
+    from pyvelo.frames.meta import Agg, AppliedFilter, Source, Unit
 
 
 def _attribute(name: str, dtype: pl.DataType | type[pl.DataType], text: str) -> Col:
@@ -102,7 +100,6 @@ FIREWALL_LOG_COLUMNS: Final = (
     _attribute("ips_alert", pl.Int64, "Whether the IPS alerted."),
 )
 
-_TRUNCATED: Final = "truncated at max_items"
 _FORM_OF_NOTE: Final = {note: form for form, note in REPLY_FORM_NOTES.items()}
 
 
@@ -120,9 +117,9 @@ def firewall_log_frame(  # noqa: PLR0913 (one keyword per frame field)
     entries: Sequence[FirewallLogEntry],
     *,
     interval: ApiInterval,
-    filters: Filter | None,
+    filters: AppliedFilter | None,
     report: FilterReport | None,
-    truncated: bool,
+    warnings: Sequence[str],
     source: Source,
     enterprise_id: int | None = None,
 ) -> Frame:
@@ -130,7 +127,6 @@ def firewall_log_frame(  # noqa: PLR0913 (one keyword per frame field)
     notes = () if report is None else report.notes
     forms = [_FORM_OF_NOTE[n] for n in notes if n in _FORM_OF_NOTE]
     ordered = sorted(entries, key=lambda e: e.timestamp, reverse=True)
-    applied = applied_filter(report) if filters is not None else None
     return declared_frame(
         [_row(e) for e in ordered],
         FIREWALL_LOG_COLUMNS,
@@ -141,7 +137,7 @@ def firewall_log_frame(  # noqa: PLR0913 (one keyword per frame field)
         interval_start=interval.start,
         interval_end=interval_end(interval),
         source=source,
-        warnings=[_TRUNCATED] if truncated else [],
+        warnings=list(warnings),
         reply_form=forms[0] if forms else None,
-        filters=applied,
+        filters=filters,
     )

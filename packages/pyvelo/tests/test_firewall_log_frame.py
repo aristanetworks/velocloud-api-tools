@@ -6,12 +6,14 @@ import pytest
 from firewall_search import HIT_REPLY_PAGE, ROW_REPLY_PAGE
 from pyvelo.client.filters.report import FilterReport
 from pyvelo.client.filters.spec import FilterError
+from pyvelo.client.paged import Collected
 from pyvelo.client.schemas.firewall_log import FirewallLogEntry
 from pyvelo.client.schemas.search import SearchRow
 from pyvelo.core import ApiInterval
 from pyvelo.core.filters import F
+from pyvelo.frames._collect import applied_filter, cut_warnings, scan_budget_warning
 from pyvelo.frames._firewall_log import FIREWALL_LOG_COLUMNS, firewall_log_frame
-from pyvelo.frames.meta import FrameMeta, Source
+from pyvelo.frames.meta import AppliedFilter, FrameMeta, Source
 
 START = datetime(2026, 1, 1, tzinfo=UTC)
 INTERVAL = ApiInterval(start=START, end=START + timedelta(hours=1))
@@ -38,8 +40,8 @@ def _frame(
     entries: list[FirewallLogEntry],
     *,
     notes: tuple[str, ...] = HIT_NOTES,
-    filters: Any = None,
-    truncated: bool = False,
+    filters: AppliedFilter | None = None,
+    warnings: tuple[str, ...] = (),
 ) -> Any:
     report = FilterReport(sent=(), local=(), notes=notes)
     return firewall_log_frame(
@@ -47,7 +49,7 @@ def _frame(
         interval=INTERVAL,
         filters=filters,
         report=report,
-        truncated=truncated,
+        warnings=warnings,
         source=SOURCE,
     )
 
@@ -109,7 +111,7 @@ def test_no_report_records_no_reply_form() -> None:
         interval=INTERVAL,
         filters=None,
         report=None,
-        truncated=False,
+        warnings=[],
         source=SOURCE,
     )
 
@@ -127,27 +129,63 @@ def test_an_empty_read_is_an_empty_frame_with_every_column() -> None:
     ]
 
 
-def test_a_truncated_read_carries_the_truncation_warning() -> None:
-    assert _frame(_hit_entries(), truncated=True).meta.warnings == [
-        "truncated at max_items"
-    ]
-
-
-def test_a_filter_is_recorded_as_the_report_applied_it() -> None:
+def test_a_read_cut_by_max_items_is_marked_as_other_frame_reads_are() -> None:
     report = FilterReport(sent=(F.session_id == 1,), local=(), notes=HIT_NOTES)
-
-    frame = firewall_log_frame(
-        _hit_entries(),
-        interval=INTERVAL,
-        filters=F.session_id == 1,
-        report=report,
-        truncated=False,
-        source=SOURCE,
+    entries = _hit_entries()
+    collected = Collected(
+        entries, truncated=True, reason="max_items", scanned=7, matched=3
     )
 
-    applied = _meta(frame).filters
-    assert applied is not None
-    assert applied.sent == [F.session_id == 1]
+    frame = _frame(
+        entries,
+        filters=applied_filter(report, collected),
+        warnings=tuple(cut_warnings(collected, 3)),
+    )
+
+    meta = _meta(frame)
+    assert meta.warnings == ["truncated at max_items=3"]
+    assert meta.filters is not None
+    assert meta.filters.sent == [F.session_id == 1]
+    assert (meta.filters.scanned, meta.filters.matched) == (7, 3)
+    assert meta.filters.truncated_reason == "max_items"
+
+
+def test_a_scan_budget_stop_is_marked_with_its_warning() -> None:
+    collected = Collected(
+        _hit_entries(), truncated=True, reason="scan_budget", scanned=500, matched=3
+    )
+
+    frame = _frame(
+        collected.items,
+        filters=applied_filter(
+            FilterReport(sent=(), local=(F.session_id == 1,), notes=HIT_NOTES),
+            collected,
+        ),
+        warnings=tuple(cut_warnings(collected, 10)),
+    )
+
+    meta = _meta(frame)
+    assert meta.warnings == [scan_budget_warning(500)]
+    assert meta.filters is not None
+    assert meta.filters.truncated_reason == "scan_budget"
+
+
+def test_a_reply_form_on_another_kind_of_frame_is_refused() -> None:
+    meta = _meta(_frame(_hit_entries()))
+
+    with pytest.raises(ValueError, match="reply form"):
+        FrameMeta.model_validate(meta.model_dump() | {"kind": "totals"})
+
+
+def test_a_firewall_log_without_a_time_column_or_with_a_grain_is_refused() -> None:
+    meta = _meta(_frame(_hit_entries())).model_dump()
+
+    with pytest.raises(ValueError, match="kind"):
+        FrameMeta.model_validate(meta | {"grain": ["session_id"]})
+    with pytest.raises(ValueError, match="kind"):
+        FrameMeta.model_validate(
+            meta | {"columns": [c for c in meta["columns"] if c["name"] != "timestamp"]}
+        )
 
 
 def test_labels_are_text_lists_are_lists_and_units_are_declared() -> None:
@@ -177,12 +215,18 @@ def test_a_filter_on_a_list_column_is_refused_not_a_crash() -> None:
 def test_a_filter_on_a_text_column_keeps_the_matching_rows() -> None:
     frame = _frame(_hit_entries())
 
-    kept = frame.filter(F.edge_name == "edge-a")
+    kept = frame.filter(F.session_id == 1002)
 
-    assert kept.to_polars().height == frame.to_polars().height
+    assert kept.to_polars()["session_id"].to_list() == [1002]
 
 
 def test_grouping_a_firewall_log_makes_totals() -> None:
     grouped = _frame(_hit_entries()).group_by("edge_name").agg(sum_="bytes_sent")
+
+    assert _meta(grouped).kind == "totals"
+
+
+def test_grouping_a_firewall_log_by_timestamp_still_gives_totals() -> None:
+    grouped = _frame(_hit_entries()).group_by("timestamp").agg(sum_="bytes_sent")
 
     assert _meta(grouped).kind == "totals"

@@ -19,7 +19,8 @@ Column roles:
 - label: another name for an entity (``edge_name``, ``edge_logical_id``).
 - time: the timestamp that places a row in time (``ts``).
 - dimension: a value the VCO breaks an entity's rows down by, not an entity
-  itself (``traffic_type``); part of the grain.
+  itself (``traffic_type``); part of the grain, except in a frame whose grain is
+  empty.
 - measure: a number measured or counted (``bytes_rx``, ``latency_ms``).
 - attribute: any other property of the entity (``model_number``,
   ``last_contact``); never rolled up.
@@ -342,6 +343,8 @@ class FrameMeta(BaseModel, frozen=True, use_attribute_docstrings=True):
         return self
 
     def _check_kind(self, names: list[str]) -> None:
+        if self.reply_form is not None and self.kind != "firewall_log":
+            raise ValueError("a reply form belongs to a firewall_log frame")
         has_ts = "ts" in names
         has_interval = self.interval_start is not None and self.interval_end is not None
         match self.kind:
@@ -372,6 +375,9 @@ class FrameMeta(BaseModel, frozen=True, use_attribute_docstrings=True):
             case "firewall_log":
                 ok = (
                     "ts" not in names
+                    and "timestamp" in names
+                    and self.column("timestamp").role == "time"
+                    and self.grain == []
                     and has_interval
                     and self.bucket_s is None
                     and self.as_of is None
