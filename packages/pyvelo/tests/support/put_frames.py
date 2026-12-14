@@ -4,6 +4,13 @@ from typing import Final
 
 from put_context import Wire
 from put_frame_rows import Rows, without
+from put_frames_firewall import (
+    RULE_KEYS,
+    object_rows,
+    rule_rows,
+    without_prefixes,
+    without_rules,
+)
 from put_frames_lan import (
     EDGE_INTERFACE_KEYS,
     EDGE_POOL,
@@ -24,6 +31,7 @@ from put_frames_vpn import (
     without_segment_blocks,
 )
 from pyvelo.config.bindings.cloud_security_get import PROVIDER_REF
+from pyvelo.config.bindings.rules_put import GROUP_REF
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
 from pyvelo.core.json import Json, is_dict
 
@@ -78,11 +86,17 @@ FRAMES: Final[dict[tuple[str, str], Frame]] = {
         without_segment_blocks("css"),
         frozenset({PROVIDER_REF}),
     ),
+    ("Profile", "firewall"): Frame(
+        "firewall", rule_rows, RULE_KEYS, without_rules, frozenset({GROUP_REF})
+    ),
     ("Edge", "vlans"): Frame("deviceSettings", vlan_rows, EDGE_POOL, without_vlans),
     ("Edge", "interfaces"): Frame(
         "deviceSettings", routed_rows, EDGE_INTERFACE_KEYS, without_routed
     ),
     ("Edge", "bgp"): Frame("deviceSettings", bgp_rows, BGP_KEYS, without_bgp),
+    ("AddressGroup", "prefixes"): Frame(
+        "object", object_rows, frozenset(), without_prefixes
+    ),
 }
 
 

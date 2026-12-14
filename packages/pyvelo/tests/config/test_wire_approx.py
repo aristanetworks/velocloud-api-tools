@@ -224,3 +224,22 @@ def test_approx_holds_missing_null_and_empty_refs_equal(refs: Json) -> None:
     if refs != "absent":
         changed["refs"] = refs
     assert differences(module | {"refs": None}, changed) == []
+
+
+def allow_any(stage: str) -> Any:
+    data: Any = module_at("Profile", "ut1-spoke", "firewall", stage)["data"]
+    return next(r for r in data["segments"][0]["outbound"] if r["name"] == "AllowAny")
+
+
+def test_approx_holds_a_firewall_rule_without_its_null_keys_equal() -> None:
+    before, after = allow_any("15-css-profile"), allow_any("16-rules")
+    assert {"comments", "securityServiceGroup"} - before.keys() == {
+        "comments",
+        "securityServiceGroup",
+    }
+    assert differences(after, before) == []
+
+
+def test_approx_sees_a_firewall_rule_comment() -> None:
+    commented = allow_any("16-rules") | {"comments": "kept"}
+    assert differences(allow_any("15-css-profile"), commented) == ["comments"]
