@@ -27,6 +27,7 @@ missing value is tested as null.
 | ``vco_only`` | a condition or sort key on it left to pyvelo is refused |
 | ``default_sort`` | taken for a ``None`` or empty sort; in ``sort_sent`` |
 | ``quick_search`` | escaped per ``literal``, sent, reported; refused on a request |
+| ``text_retested`` | a sent text condition is also a client part, in both lists |
 """
 
 import operator
@@ -608,10 +609,11 @@ def split[W](
         if sent_server
         else None
     )
-    predicate = _compile(All(all=parts.local), spec, ids) if parts.local else None
+    local = [*parts.local, *_retested(parts.server, spec)]
+    predicate = _compile(All(all=local), spec, ids) if local else None
     report = FilterReport(
         tuple(parts.sent),
-        tuple(parts.local),
+        tuple(local),
         sorts.sent,
         sorts.local,
         tuple(widenings),
@@ -635,6 +637,19 @@ def split[W](
         sent_text,
         spec.quick_search is not None,
     )
+
+
+def _retested(server: Iterable[Filter], spec: FilterSpec[Any]) -> list[Filter]:
+    if not spec.text_retested:
+        return []
+    return [
+        node
+        for node in server
+        if any(
+            isinstance(spec.field(c.field).type, TextType)
+            for c in iter_conditions(node)
+        )
+    ]
 
 
 def _quick_text(text: str | None, spec: FilterSpec[Any]) -> str | None:

@@ -24,10 +24,24 @@ methods, which the VCO ANDs:
 | one value for a ``first_value_only`` field | the VCO reads the first value only |
 | no empty text on an ``ignores_empty`` field | the VCO returns every row |
 | ``one_rule_per_field``: one leaf per field | the VCO errs if the first matches none |
+
+``SearchWire`` encodes the query parameters of the search API, which ANDs them:
+
+| rule | why |
+| --- | --- |
+| ``All`` flattens; one condition per parameter | a repeated parameter is refused |
+| ``Any_`` only as one list parameter's ``in``, merged | the API has no OR |
+| ``in`` only on a ``lists`` parameter | it matches any element of a list |
+| a value as JSON under one uppercase operator | a lowercase operator is refused |
+| ``codes``: a label sent as its code | the API filters by codes |
+| ``ranges``: a label's ``==`` sent as ``BETWEEN`` | a band is a range of scores |
+| a null test holds an empty text | the operator needs a value |
 """
 
+import json
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import KW_ONLY, dataclass, replace
+from dataclasses import field as dataclass_field
 from typing import Annotated, Final, Literal, Self
 
 from pyvelo.client.enums.edge import SortDirection
@@ -503,3 +517,128 @@ FLAT_ORDERED_OPS: Final[frozenset[Op]] = EQUALITY_OPS | frozenset[Op](
 FLAT_TEXT_OPS: Final[frozenset[Op]] = EQUALITY_OPS | frozenset[Op](
     {"contains", "not_contains", "starts_with", "not_starts_with"}
 )
+
+
+type SearchCode = str | int
+
+
+def _search_conjuncts(node: Filter) -> Iterator[Condition]:
+    match node:
+        case All():
+            for child in node.all:
+                yield from _search_conjuncts(child)
+        case Any_() if len(node.any) == 1:
+            yield from _search_conjuncts(node.any[0])
+        case Any_():
+            yield _merged_in(node)
+        case Condition():
+            yield node
+
+
+def _merged_in(node: Any_) -> Condition:
+    leaves = list(_disjuncts(node))
+    conditions = [leaf for leaf in leaves if isinstance(leaf, Condition)]
+    if len(conditions) != len(leaves) or any(
+        c.field != conditions[0].field or c.op != "in" for c in conditions
+    ):
+        raise FilterError(
+            "the search API ANDs its parameters, so an any group would be read as "
+            "all: only one list field's in tests can be combined with any"
+        )
+    values = list(dict.fromkeys(v for c in conditions for v in scalars(c)))
+    return Condition(field=conditions[0].field, op="in", value=values)
+
+
+@dataclass(frozen=True)
+class SearchWire:
+    """The search API's query parameters: one per condition, JSON under one operator."""
+
+    ops: Mapping[Op, str]
+    _: KW_ONLY
+    lists: frozenset[str] = frozenset()
+    codes: Mapping[str, Mapping[str, SearchCode]] = dataclass_field(
+        default_factory=dict
+    )
+    ranges: Mapping[str, Mapping[str, tuple[int, int]]] = dataclass_field(
+        default_factory=dict
+    )
+
+    def __post_init__(self) -> None:
+        """Refuse a lowercase operator name, which the API answers with an error."""
+        lowercase = [name for name in self.ops.values() if name != name.upper()]
+        if lowercase:
+            raise FilterError(
+                f"operators {', '.join(map(repr, lowercase))} are not uppercase: the "
+                f"search API refuses the call. Name them in uppercase"
+            )
+
+    def _refusal(self, condition: Condition) -> str | None:
+        name, op = condition.field, condition.op
+        if op not in self.ops:
+            return (
+                f"the search API takes no {op!r} here: it would drop the condition "
+                f"and return every row. Allowed: {', '.join(map(repr, self.ops))}"
+            )
+        if _has_bool(condition.value):
+            return (
+                f"field {name!r} has a bool value: the search API takes strings and "
+                f"numbers, so a bool would be misread"
+            )
+        if (op == "in") != (name in self.lists):
+            return (
+                f"field {name!r} cannot take {op!r}: the search API matches in only "
+                f"against a list field, and a list field only with in"
+            )
+        bands = self.ranges.get(name)
+        if bands is not None and (op != "==" or condition.value not in bands):
+            return (
+                f"field {name!r} is sent as a range of scores: only == on "
+                f"{', '.join(map(repr, bands))} has one"
+            )
+        return None
+
+    def _checked(self, filter: Filter) -> list[Condition]:  # noqa: A002
+        conditions = list(_search_conjuncts(filter))
+        seen: set[str] = set()
+        for condition in conditions:
+            refusal = self._refusal(condition)
+            if refusal is None and condition.field in seen:
+                refusal = (
+                    f"field {condition.field!r} has a second condition: the search "
+                    f"API refuses a repeated parameter. Test the field once"
+                )
+            if refusal is not None:
+                raise FilterError(refusal)
+            seen.add(condition.field)
+        return conditions
+
+    def conditions(self, filter: Filter) -> list[Condition]:  # noqa: A002
+        """The conditions of *filter*, an ``Any_`` of ``in`` tests merged into one."""
+        return list(_search_conjuncts(filter))
+
+    def carries(self, filter: Filter) -> bool:  # noqa: A002
+        """Whether every condition reaches the API as written, ANDed with the rest."""
+        try:
+            _ = self._checked(filter)
+        except FilterError:
+            return False
+        return True
+
+    def encode(self, server: Filter) -> dict[str, str]:
+        """One query parameter per condition, refusing one the API would misread."""
+        return {
+            condition.field: json.dumps(self._operand(condition), separators=(",", ":"))
+            for condition in self._checked(server)
+        }
+
+    def _operand(self, condition: Condition) -> dict[str, object]:
+        name = condition.field
+        if condition.op in NULL_OPS:
+            return {self.ops[condition.op]: ""}
+        bands = self.ranges.get(name)
+        if bands is not None:
+            return {"BETWEEN": list(bands[str(condition.value)])}
+        codes = self.codes.get(name, {})
+        values = [codes.get(str(v), v) for v in scalars(condition)]
+        value = values if condition.op == "in" else values[0]
+        return {self.ops[condition.op]: value}

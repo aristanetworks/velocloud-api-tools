@@ -659,6 +659,9 @@ class FilterSpec[W]:
     text_equality_ignores_case: bool = dataclass_field(default=False, kw_only=True)
     """The VCO's text ``==``, ``!=``, ``in`` and ``not_in`` ignore case, so pyvelo's
     do too; otherwise pyvelo's are exact."""
+    text_retested: bool = dataclass_field(default=False, kw_only=True)
+    """The VCO's text tests may match rows pyvelo's would not, so pyvelo tests every
+    text condition it sends again."""
     text_match_ignores_case: bool = dataclass_field(default=True, kw_only=True)
     """The VCO's ``contains``, ``starts_with`` and their kin ignore case, so pyvelo's
     do too; otherwise pyvelo's are exact."""
