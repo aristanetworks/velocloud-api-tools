@@ -18,7 +18,7 @@ from put_context import (
     wire_of,
 )
 from put_frame_rows import without
-from put_frames import FRAMES, data_of, frame_violations, modules_of
+from put_frames import PUT_FRAMES, data_of, frame_violations, modules_of
 from put_strategies import stated, values_for
 from pyvelo.config.bindings.helpers import as_list
 from pyvelo.config.bindings.puts import (
@@ -163,7 +163,7 @@ def test_frame(
     wire = law_case(kind, put, stage, key)
     ctx = desired_at(stage[1], stage[0])
     value: Any = data.draw(values_for(put.binding.field, wire, ctx))
-    frame = FRAMES[kind, put.binding.field]
+    frame = PUT_FRAMES[kind, put.binding.field]
     assert frame_violations(frame, wire, put.put(wire, value, ctx)) == []
 
 
@@ -206,7 +206,7 @@ def generated(kind: str, wire: Wire) -> dict[str, Json]:
         ]
         found |= {r: refs.get(r) if is_dict(refs) else None for r in GENERATED_REFS}
     if "QOS" in modules:
-        frame = FRAMES.get((kind, "default_rules"))
+        frame = PUT_FRAMES.get((kind, "default_rules"))
         mapped = frame.mapped if frame else frozenset()
         found["defaults"] = [
             [without(d, mapped) for d in as_list(s.get("defaults")) if is_dict(d)]
@@ -268,7 +268,7 @@ def written_as_stored(pair: Pair, put: AnyPut, *, lenient: bool) -> list[str]:
     written = put.put(written, stored_value(put, after, pair.after), ctx)
     module = "object" if put.binding.source == "object" else put.binding.source
     if not pair.clean:
-        rows = FRAMES[kind, put.binding.field].rows
+        rows = PUT_FRAMES[kind, put.binding.field].rows
         expected: Json = {str(k): v for k, v in rows(data_of(after, module)).items()}
         found: Json = {str(k): v for k, v in rows(data_of(written, module)).items()}
         return differences(expected, found)

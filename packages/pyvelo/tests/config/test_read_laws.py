@@ -7,7 +7,7 @@ from typing import Any, Final
 
 import pytest
 from lab_pair_rows import HUB, HUB_EDGE, SPOKE, SPOKE_1, SPOKE_2, Changes
-from lab_pairs import FRAMES, SEGMENT, segment
+from lab_pairs import READ_FRAMES, SEGMENT, segment
 from lab_stages import CHECK_STAGES, STAGES, WRITE_CHECKS, snapshot
 from pyvelo.config.flatten import FieldPath, flatten
 from pyvelo.config.load import load_documents
@@ -176,8 +176,8 @@ def test_every_write_check_stage_reads(stage: str) -> None:
 
 @pytest.mark.parametrize(
     ("before", "after", "changes"),
-    FRAMES,
-    ids=[f"{before[:2]}-{after[:2]}" for before, after, _ in FRAMES],
+    READ_FRAMES,
+    ids=[f"{before[:2]}-{after[:2]}" for before, after, _ in READ_FRAMES],
 )
 def test_clean_pairs_change_only_their_concept(
     before: str, after: str, changes: Changes

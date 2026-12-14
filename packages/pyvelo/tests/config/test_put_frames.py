@@ -1,11 +1,11 @@
 import dataclasses
 
 from lab_stages import profile_at
-from put_frames import FRAMES, frame_violations
+from put_frames import PUT_FRAMES, frame_violations
 from pyvelo.config.snapshot import ProfileWire
 from pyvelo.core.json import Json
 
-FRAME = FRAMES["Profile", "business_policy"]
+FRAME = PUT_FRAMES["Profile", "business_policy"]
 
 
 def with_qos(wire: ProfileWire, **keys: Json) -> ProfileWire:

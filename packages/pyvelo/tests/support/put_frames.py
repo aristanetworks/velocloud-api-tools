@@ -65,7 +65,7 @@ def _refs(wire: Wire, module: str) -> dict[str, Json]:
 
 ABSENT: Final = "<absent>"
 SLICED: Final = frozenset({"data", "refs"})
-FRAMES: Final[dict[tuple[str, str], Frame]] = {
+PUT_FRAMES: Final[dict[tuple[str, str], Frame]] = {
     ("Profile", "vlans"): Frame("deviceSettings", vlan_rows, VLAN_KEYS, without_vlans),
     ("Profile", "models"): Frame("deviceSettings", port_rows, PORT_KEYS, without_ports),
     ("Profile", "vpn"): Frame(
