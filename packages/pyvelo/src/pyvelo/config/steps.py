@@ -190,7 +190,8 @@ def steps_for(
     key = comparison.key
     if comparison.action is Action.REMOVE:
         return ResourceSteps((), (Call(delete_operation(key)),), (), ())
-    if comparison.action not in {Action.CREATE, Action.UPDATE, Action.DRIFT}:
+    building = {Action.CREATE, Action.UPDATE, Action.DRIFT}
+    if comparison.action not in building and not comparison.new:
         return ResourceSteps((), (), (), ())
     holds = dict(_holds(key.kind, observed))
     apply: list[FieldChange] = []
