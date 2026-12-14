@@ -90,7 +90,7 @@ def _backhaul(
 ) -> Unrepresentable | None:
     if conditional:
         return expect(label, action, {"allowConditionalBh": True}, NOT_OPTED_OUT)
-    return expect(label, action, {}, {"allowConditionalBh": False, **NOT_OPTED_OUT})
+    return expect(label, action, {}, NOT_OPTED_OUT)
 
 
 def _action(

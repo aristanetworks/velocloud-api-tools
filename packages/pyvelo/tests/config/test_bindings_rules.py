@@ -203,14 +203,11 @@ def test_a_rule_without_conditional_backhaul_when_it_is_on_is_unrepresentable() 
     )
 
 
-def test_a_rule_with_conditional_backhaul_when_it_is_off_is_unrepresentable() -> None:
+def test_a_rule_stamped_for_conditional_backhaul_when_it_is_off_reads() -> None:
     wire_names = changed("16-rules", "QOS", keep_only_critical_app)
     vpn = first_segment(wire_names[0], "deviceSettings")["vpn"]
     vpn["conditionalBackhaul"] = False
-    assert policy(wire_names) == Unrepresentable(
-        "business policy rule 'critical-app' action:"
-        " allowConditionalBh is true, not false"
-    )
+    assert policy(wire_names) == (CRITICAL_APP,)
 
 
 def test_the_policy_is_held_at_the_next_seeded_rule_once_box_is_gone() -> None:
