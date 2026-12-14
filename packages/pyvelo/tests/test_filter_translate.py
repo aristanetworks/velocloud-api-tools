@@ -1125,6 +1125,8 @@ def test_refuse_literal_refuses_wildcards() -> None:
     )
     with pytest.raises(FilterError, match="wildcard"):
         _ = split(None, spec, None, quick_search="a_b")
+    with pytest.raises(FilterError, match="escape"):
+        _ = split(None, spec, None, quick_search="a\\b")
     assert split(None, spec, None, quick_search="ab").quick_search == "ab"
 
 
@@ -1141,6 +1143,18 @@ def test_a_request_that_sets_quick_search_is_refused() -> None:
     plan = split(None, _QUICK_SPEC, None, quick_search="edge")
     with pytest.raises(FilterError, match="quick_search"):
         _ = plan.request(GetEnterpriseEdges(enterprise_id=1, quick_search="other"))
+
+
+def test_a_request_that_sets_quick_search_on_a_read_without_it_is_refused() -> None:
+    spec = dataclasses.replace(_QUICK_SPEC, quick_search=None)
+    plan = split(None, spec, None)
+    with pytest.raises(FilterError, match="no quick search"):
+        _ = plan.request(GetEnterpriseEdges(enterprise_id=1, quick_search="x"))
+
+
+def test_a_quick_search_that_is_not_text_is_refused() -> None:
+    with pytest.raises(FilterError, match="quick_search"):
+        _ = split(None, _QUICK_SPEC, None, quick_search=5)  # pyright: ignore[reportArgumentType]  # not text
 
 
 def test_quick_search_has_its_own_schema_and_leaves_the_filter_schema_alone() -> None:

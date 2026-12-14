@@ -26,6 +26,7 @@ missing value is tested as null.
 | ``widen`` | ``every`` joins parts lacking a top-level ``field`` test; in ``widened`` |
 | ``vco_only`` | a condition or sort key on it left to pyvelo is refused |
 | ``default_sort`` | taken for a ``None`` or empty sort; in ``sort_sent`` |
+| ``quick_search`` | escaped per ``literal``, sent, reported; refused on a request |
 """
 
 import operator
@@ -135,6 +136,7 @@ class Split[W](NamedTuple):
     report: FilterReport
     rank: str | None = None
     quick_search: str | None = None
+    searchable: bool = False
 
     def request[R: VcoModel](self, request: R) -> R:
         """*request* carrying the VCO's filter, request fields and sort keys."""
@@ -182,9 +184,14 @@ class Split[W](NamedTuple):
 
     def _refuse_set_quick_search(self, request: VcoModel) -> None:
         if getattr(request, "quick_search", MISSING) is not MISSING:
+            how = (
+                "pass the quick_search= keyword instead"
+                if self.searchable
+                else "this read has no quick search"
+            )
             raise FilterError(
-                "the request sets 'quick_search', which the read owns so it can "
-                "escape and report it: pass the quick_search= keyword instead"
+                f"the request sets 'quick_search', which the read owns so it can "
+                f"escape and report it: {how}"
             )
 
     def apply[T](self, paged: "Paged[T]") -> "Paged[T]":
@@ -612,6 +619,7 @@ def split[W](
         report,
         sorts.rank,
         sent_text,
+        spec.quick_search is not None,
     )
 
 
@@ -623,11 +631,16 @@ def _quick_text(text: str | None, spec: FilterSpec[Any]) -> str | None:
         raise FilterError(
             "this read has no quick search: the text would be dropped, not searched"
         )
+    if not isinstance(text, str):  # pyright: ignore[reportUnnecessaryIsInstance]  # untyped callers
+        raise FilterError(  # pyright: ignore[reportUnreachable]  # untyped callers
+            f"quick_search must be text, not {type(text).__name__}"
+        )
     if not text.strip():
         raise FilterError("quick_search is blank, which would match every row")
-    if declared.literal == "refuse" and ("_" in text or "%" in text):
+    if declared.literal == "refuse" and any(c in text for c in "_%\\"):
         raise FilterError(
-            "quick_search holds a wildcard ('_' or '%'), which would match other rows"
+            "quick_search holds a wildcard or escape ('_', '%' or '\\'), which "
+            "would match other rows"
         )
     sent = text
     if declared.literal == "escape":

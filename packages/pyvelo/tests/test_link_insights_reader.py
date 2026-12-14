@@ -607,3 +607,16 @@ async def test_details_quick_search_is_sent_unescaped(
     _ = await reader.collect_link_degradation_details(IV, quick_search="50%_x")
     details = next(b for b in replay.requests if b["method"] == DETAILS)
     assert details["params"]["quickSearch"] == "50%_x"
+
+
+async def test_details_frame_records_the_quick_search(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    reader, _ = await _reader(mock_vco_client, {DETAILS: "det_full", EDGES: "edges"})
+    frame = await reader.collect_link_degradation_details(IV, quick_search="x")
+    assert frame.meta is not None
+    assert frame.meta.filters is not None
+    search = frame.meta.filters.quick_search
+    assert search is not None
+    assert search.text == "x"
+    assert search.fields

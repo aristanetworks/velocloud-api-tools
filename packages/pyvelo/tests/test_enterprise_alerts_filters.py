@@ -461,5 +461,5 @@ def test_alerts_have_no_quick_search(client: VcoClient) -> None:
     with pytest.raises(TypeError):
         _ = client.get_enterprise_alerts(
             _request(),
-            quick_search="x",  # pyright: ignore[reportCallIssue]
+            quick_search="x",  # pyright: ignore[reportCallIssue]  # no such keyword
         )

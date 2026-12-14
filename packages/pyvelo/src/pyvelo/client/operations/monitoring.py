@@ -83,10 +83,13 @@ if TYPE_CHECKING:
 
 
 def _filtered[R: LinkInsightsRequest](
-    request: R, filters: Filter | None, ids: IdentityLookup | None
+    request: R,
+    filters: Filter | None,
+    ids: IdentityLookup | None,
+    quick_search: str | None = None,
 ) -> tuple[R, FilterReport | None]:
     """*request* with the VCO's part of *filters* (all of it), and where it went."""
-    parts = split(filters, type(request).filterable, ids)
+    parts = split(filters, type(request).filterable, ids, quick_search=quick_search)
     return parts.request(request), report_or_none(parts.report)
 
 
@@ -682,9 +685,10 @@ class MonitoringMixin(Protocol):
         *,
         filters: Filter | None = None,
         ids: IdentityLookup | None = None,
+        quick_search: str | None = None,
     ) -> int:
         """The links ``get_link_degradation_details`` reads, given the same filters."""
-        filtered, report = _filtered(request, filters, ids)
+        filtered, report = _filtered(request, filters, ids, quick_search)
         if report is not None and report.local:
             raise FilterError(
                 f"a count is the VCO's own total, which pyvelo cannot narrow: "

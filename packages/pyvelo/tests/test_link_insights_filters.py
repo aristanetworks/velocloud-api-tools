@@ -207,6 +207,28 @@ async def test_count_sends_the_server_filter(
     assert recorder.sent[0]["_count"] is True
 
 
+async def test_count_sends_the_quick_search(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    recorder = _Recorder({"totalCount": 3})
+    client = await mock_vco_client(recorder)
+
+    assert (
+        await client.count_link_degradation_details(_details(), quick_search="Com") == 3
+    )
+    assert recorder.sent[0]["quickSearch"] == "Com"
+
+
+async def test_count_refuses_a_request_that_sets_quick_search(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    client = await mock_vco_client(_pages([]))
+    request = _details().model_copy(update={"quick_search": "Com"})
+
+    with pytest.raises(FilterError, match="quick_search"):
+        _ = await client.count_link_degradation_details(request)
+
+
 async def test_count_refuses_a_condition_pyvelo_would_apply(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:

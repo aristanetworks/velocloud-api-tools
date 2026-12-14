@@ -148,7 +148,13 @@ from pyvelo.frames._time import align_interval, utc_now
 from pyvelo.frames.enums import EnterpriseFirewallType
 from pyvelo.frames.frame import Frame
 from pyvelo.frames.id_columns import GATEWAY_ID
-from pyvelo.frames.meta import AppliedFilter, Source, Vantage, source_params
+from pyvelo.frames.meta import (
+    AppliedFilter,
+    AppliedSearch,
+    Source,
+    Vantage,
+    source_params,
+)
 
 if typing.TYPE_CHECKING:
     import uuid
@@ -223,6 +229,11 @@ def _applied_filter[T](
         sort_sent=list(report.sort_sent),
         sort_local=list(report.sort_local),
         widened=list(report.widened),
+        quick_search=None
+        if report.quick_search is None
+        else AppliedSearch(
+            text=report.quick_search[0], fields=list(report.quick_search[1])
+        ),
         scanned=None if collected is None else collected.scanned,
         matched=None if collected is None else collected.matched,
         truncated_reason=None if collected is None else collected.reason,

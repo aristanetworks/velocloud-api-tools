@@ -36,7 +36,10 @@ Declarations that shape what is sent beyond the caller's filter and sort:
 | ``widen`` | ``FilterSpec`` | ``Widen``s lifting a narrowing the VCO makes itself |
 | ``default_sort`` | ``FilterSpec`` | sent and reported when the caller gives no sort |
 | ``ranks`` | ``FilterSpec`` | metrics the VCO ranks by, descending, as ``sort`` |
-| ``QuickSearch`` | ``FilterSpec`` | ``quick_search``: fields searched, literal form |
+| ``quick_search`` | ``FilterSpec`` | a ``QuickSearch``: fields, ``literal`` form |
+
+``literal`` matches the text literally: ``escape`` escapes backslash, ``%`` and ``_``,
+``refuse`` refuses them, ``native`` sends the text as given.
 """
 
 import hashlib
