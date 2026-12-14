@@ -163,6 +163,7 @@ COLUMN_NAMES: Final[Mapping[str, str]] = MappingProxyType(
         "event_id": "Event ID",
         "event_logical_id": "Event logical ID",
         "gateway_id": "Gateway ID",
+        "gateway_logical_id": "Gateway logical ID",
         "ha_state": "HA state",
         "host_name": "Host name",
         "interface": "Interface",
@@ -190,6 +191,7 @@ COLUMN_NAMES: Final[Mapping[str, str]] = MappingProxyType(
         "peer_type": "Peer type",
         "rank": "Rank",
         "segment_id": "Segment ID",
+        "segment_logical_id": "Segment logical ID",
         "segment_name": "Segment",
         "serial_number": "Serial number",
         "service_groups": "Service groups",
@@ -208,6 +210,7 @@ COLUMN_NAMES: Final[Mapping[str, str]] = MappingProxyType(
         "time_zone": "Time zone",
         "traffic_type": "Traffic type",
         "ts": "Time",
+        "vni_id": "VNI ID",
         "wan_link_mode": "WAN link mode",
         "wan_link_type": "WAN link type",
     }
