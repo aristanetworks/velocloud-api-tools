@@ -44,6 +44,7 @@ from pyvelo.core.base import (
 )
 from pyvelo.core.filters import (
     EQUALITY_OPS,
+    NEGATIONS,
     NULL_OPS,
     PATTERN_OPS,
     All,
@@ -326,9 +327,6 @@ ALERTS_WIRE: Final = TreeWire(
 )
 
 
-_NEGATIONS: Final[frozenset[Op]] = frozenset(
-    {"!=", "not_in", "not_contains", "not_starts_with", "not_ends_with"}
-)
 _ANY_OPS: Final[frozenset[Op]] = frozenset({"==", "in"})
 
 type FlatValues = Literal["list", "each", "one_or_list"]
@@ -411,7 +409,7 @@ class FlatWire[L, W]:
                     f"field matches nothing. Test the field once"
                 )
             fields.add(condition.field)
-            if condition.op in _NEGATIONS:
+            if condition.op in NEGATIONS:
                 continue
             key = (condition.field, self.ops[condition.op])
             if key in repeated:

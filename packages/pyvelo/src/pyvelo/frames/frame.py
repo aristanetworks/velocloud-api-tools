@@ -12,7 +12,7 @@ import pyarrow.parquet as pq
 from pydantic_core import to_jsonable_python
 
 from pyvelo.core.filters import Filter, parse_filter
-from pyvelo.frames._filter import check_columns, filter_expr
+from pyvelo.frames._filter import filter_expr
 from pyvelo.frames.meta import (
     IRREGULAR,
     PRUNED,
@@ -244,10 +244,9 @@ class Frame:
 
     # -- core operations (return new Frame) -----------------------------
 
-    def filter(self, filter: Filter | Mapping[str, object]) -> Frame:  # noqa: A002
-        """The rows *filter*, or its data form, keeps when tested as a read tests."""
-        node = parse_filter(filter)
-        check_columns(node, self._df.schema)
+    def filter(self, filter_: Filter | Mapping[str, object]) -> Frame:
+        """The rows *filter_*, or its data form, keeps when tested as a read tests."""
+        node = parse_filter(filter_)
         return Frame.from_polars(
             self._df.filter(filter_expr(node, self._df.schema)), self._meta
         )

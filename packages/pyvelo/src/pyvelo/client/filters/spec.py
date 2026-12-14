@@ -50,6 +50,7 @@ from typing import (
     Any,
     Final,
     Literal,
+    NamedTuple,
     Protocol,
     Union,  # pyright: ignore[reportDeprecated]  # origin of typing.Optional
     get_args,
@@ -484,23 +485,34 @@ def _is_date(value: object) -> bool:
     return aware_time(value) is not None
 
 
-def accepted_values(type_: ValueType) -> tuple[str, Callable[[object], bool]]:
-    """What a filter value of *type_* must be, in words, and the test of one."""
+class AcceptedValues(NamedTuple):
+    """A value type's description for a refusal, and its check."""
+
+    description: str
+    accepts: Callable[[object], bool]
+
+
+def accepted_values(type_: ValueType) -> AcceptedValues:
+    """How a value of *type_* is described, and its check."""
     if isinstance(type_, TextType):
-        return "a string", lambda v: isinstance(v, str)
+        return AcceptedValues("a string", lambda v: isinstance(v, str))
     if isinstance(type_, NumberType):
-        return ("an integer", is_int) if type_.integer else ("a number", is_number)
+        return AcceptedValues(
+            *(("an integer", is_int) if type_.integer else ("a number", is_number))
+        )
     if isinstance(type_, BoolType):
-        return "true or false", lambda v: isinstance(v, bool)
+        return AcceptedValues("true or false", lambda v: isinstance(v, bool))
     if isinstance(type_, DateType):
-        return (
+        return AcceptedValues(
             "an ISO 8601 time with an offset, such as '2026-12-01T00:00:00Z'",
             _is_date,
         )
     if isinstance(type_, EnumOf):
         values = type_.values
-        return f"one of {listed(values)}", lambda v: isinstance(v, str) and v in values
-    return "an integer pyvelo ID", is_int
+        return AcceptedValues(
+            f"one of {listed(values)}", lambda v: isinstance(v, str) and v in values
+        )
+    return AcceptedValues("an integer pyvelo ID", is_int)
 
 
 def walk_item_path(
