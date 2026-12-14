@@ -5,7 +5,7 @@ from ipaddress import IPv4Network
 from typing import Final
 
 from pyvelo.config.bindings.desired import Desired, PutError
-from pyvelo.config.bindings.helpers import as_list, as_object
+from pyvelo.config.bindings.helpers import module_refs
 from pyvelo.config.bindings.put_helpers import put_refs, ref_row
 from pyvelo.config.bindings.rules_get import ANY_HOST, ANY_MASKS, V6_KEYS
 from pyvelo.config.model.profile import Destination
@@ -65,11 +65,10 @@ def group_refs(module: dict[str, Json], ctx: Desired) -> None:
     for logical_id in used:
         if logical_id not in ctx.names.address_groups:
             raise PutError(f"no address group has logicalId {logical_id!r}")
-    found = as_object(module.get("refs")).get(GROUP_REF)
     kept = [
         row
-        for row in (as_list(found) or [found])
-        if is_dict(row) and str(row.get("logicalId")) in used
+        for row in module_refs(module, GROUP_REF)
+        if str(row.get("logicalId")) in used
     ]
     held = {str(row.get("logicalId")) for row in kept}
     new = [

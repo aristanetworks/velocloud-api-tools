@@ -5,7 +5,7 @@ from typing import Final
 
 from pyvelo.config.bindings.cloud_security_get import PROVIDER_REF
 from pyvelo.config.bindings.desired import Desired, PutError
-from pyvelo.config.bindings.helpers import as_list, as_object
+from pyvelo.config.bindings.helpers import as_object, module_refs
 from pyvelo.config.bindings.put_helpers import (
     put_refs,
     ref_row,
@@ -20,13 +20,8 @@ from pyvelo.core.json import Json, is_dict
 SEGMENT_REF: Final = "deviceSettings:segment"
 
 
-def _rows(module: dict[str, Json], ref: str) -> list[dict[str, Json]]:
-    found = as_object(module.get("refs")).get(ref)
-    return [row for row in (as_list(found) or [found]) if is_dict(row)]
-
-
 def _segment_row(module: dict[str, Json], segment: str) -> dict[str, Json]:
-    for row in _rows(module, SEGMENT_REF):
+    for row in module_refs(module, SEGMENT_REF):
         if row.get("name") == segment:
             return row
     raise PutError(f"no segment ref row for {segment!r}")
@@ -36,7 +31,7 @@ def _provider_rows(
     module: dict[str, Json], owner: Json, row: dict[str, Json] | None
 ) -> None:
     rows: list[dict[str, Json]] = []
-    for found in _rows(module, PROVIDER_REF):
+    for found in module_refs(module, PROVIDER_REF):
         if found.get("segmentLogicalId") != owner:
             rows.append(found)
         elif row is not None and all(r is not row for r in rows):
@@ -70,7 +65,7 @@ def _write(
     owner = _segment_row(module, segment)
     kept = [
         r
-        for r in _rows(module, PROVIDER_REF)
+        for r in module_refs(module, PROVIDER_REF)
         if r.get("segmentLogicalId") == owner.get("logicalId")
         and r.get("logicalId") == service["logicalId"]
     ]
