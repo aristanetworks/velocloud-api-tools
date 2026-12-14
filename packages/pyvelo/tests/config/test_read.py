@@ -53,8 +53,8 @@ def read_hub_profile() -> Observation:
 def test_profile_reads_with_no_bindings_but_existence(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(bindings, "PROFILE", [])
-    monkeypatch.setattr(bindings, "PROFILE_SEGMENT", [])
+    monkeypatch.setattr(bindings, "PROFILE", ())
+    monkeypatch.setattr(bindings, "PROFILE_SEGMENT", ())
     stage = snapshot("02-hub-profile-created")
     observation = read_profile(stage.profiles["ut1-hub"], Names.of(stage))
     assert observation.value == Profile(kind="Profile", name="ut1-hub")
@@ -65,7 +65,7 @@ def test_edge_without_an_interfaces_read_holds_interfaces(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        bindings, "EDGE", [b for b in bindings.EDGE if b is not EDGE_INTERFACES]
+        bindings, "EDGE", tuple(b for b in bindings.EDGE if b is not EDGE_INTERFACES)
     )
     stage = snapshot("04-hub-edge-provisioned")
     observation = read_edge("ut1-hub-1", stage.edges["ut1-hub-1"], Names.of(stage))
@@ -180,13 +180,13 @@ def test_lab_reads_match_the_goldens(stage: str) -> None:
 def test_a_binding_for_an_unknown_field_is_refused() -> None:
     registry = (*bindings.EDGE, fixed("licnce", "x"))
     with pytest.raises(ValueError, match=r"^Edge bindings: no field 'licnce' to read"):
-        bindings.checked([b.field for b in registry], Edge, bindings.FIXED)
+        bindings.checked(registry, Edge, bindings.FIXED)
 
 
 def test_a_binding_for_a_name_field_is_refused() -> None:
     registry = (fixed("name", "x"),)
     with pytest.raises(ValueError, match=r"^Profile bindings: no field 'name' to read"):
-        bindings.checked([b.field for b in registry], Profile, bindings.FIXED)
+        bindings.checked(registry, Profile, bindings.FIXED)
 
 
 def test_a_segment_binding_for_an_unknown_field_is_refused() -> None:
@@ -194,7 +194,7 @@ def test_a_segment_binding_for_an_unknown_field_is_refused() -> None:
     with pytest.raises(
         ValueError, match=r"^Segment bindings: no field 'vlans' to read"
     ):
-        bindings.checked([b.field for b in registry], Segment)
+        bindings.checked(registry, Segment)
 
 
 def test_two_bindings_for_one_field_are_refused() -> None:
@@ -202,14 +202,14 @@ def test_two_bindings_for_one_field_are_refused() -> None:
     with pytest.raises(
         ValueError, match=r"^Edge bindings: 'licence' is read by more than one binding$"
     ):
-        bindings.checked([b.field for b in registry], Edge, bindings.FIXED)
+        bindings.checked(registry, Edge, bindings.FIXED)
 
 
 def test_a_wrongly_typed_value_holds_its_field(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(bindings, "PROFILE", [fixed("vlans", [1, 2])])
-    monkeypatch.setattr(bindings, "PROFILE_SEGMENT", [])
+    monkeypatch.setattr(bindings, "PROFILE", (fixed("vlans", [1, 2]),))
+    monkeypatch.setattr(bindings, "PROFILE_SEGMENT", ())
     observation = read_hub_profile()
     assert observation.held == {("vlans",): "Input should be a valid dictionary"}
     assert observed_flat(observation).leaves == {
@@ -222,14 +222,14 @@ def test_a_wrongly_typed_value_holds_its_field(
 def test_a_wrongly_typed_segment_value_holds_its_segment_field(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(bindings, "PROFILE", [])
+    monkeypatch.setattr(bindings, "PROFILE", ())
     monkeypatch.setattr(
         bindings,
         "PROFILE_SEGMENT",
-        [
+        (
             fixed_per_segment("vpn", {"Global Segment": "on"}),
             fixed_per_segment("firewall", {"Global Segment": ()}),
-        ],
+        ),
     )
     observation = read_hub_profile()
     assert observation.held == {

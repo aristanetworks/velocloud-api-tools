@@ -2,7 +2,7 @@
 
 from collections import Counter
 from collections.abc import Sequence
-from typing import Final
+from typing import Final, Protocol
 
 from pydantic import BaseModel
 
@@ -28,30 +28,31 @@ from pyvelo.config.model.profile import Segment
 FIXED: Final = ("kind", "name")
 
 
-def checked(
-    fields: Sequence[str], kind: type[BaseModel], fixed: Sequence[str] = ()
-) -> None:
-    """ValueError naming each of *fields* read twice or that *kind* lacks."""
+class _Reads(Protocol):
+    @property
+    def field(self) -> str: ...
+
+
+def checked[B: _Reads](
+    registry: tuple[B, ...], kind: type[BaseModel], fixed: Sequence[str] = ()
+) -> tuple[B, ...]:
+    """*registry*, or ValueError naming each field it reads twice or *kind* lacks."""
+    fields = [binding.field for binding in registry]
     unknown = sorted({f for f in fields if f not in kind.model_fields or f in fixed})
     repeated = sorted(f for f, count in Counter(fields).items() if count > 1)
     problems = [f"no field {f!r} to read into" for f in unknown]
     problems += [f"{f!r} is read by more than one binding" for f in repeated]
     if problems:
         raise ValueError(f"{kind.__name__} bindings: {'; '.join(problems)}")
+    return registry
 
 
-PROFILE: Final = (VLANS, INTERFACES)
-checked([b.field for b in PROFILE], Profile, FIXED)
-PROFILE_SEGMENT: Final = (
-    VPN,
-    CLOUD_SECURITY,
-    FIREWALL,
-    BUSINESS_POLICY,
-    DEFAULT_RULE_ACTIONS,
+PROFILE: Final = checked((VLANS, INTERFACES), Profile, FIXED)
+PROFILE_SEGMENT: Final = checked(
+    (VPN, CLOUD_SECURITY, FIREWALL, BUSINESS_POLICY, DEFAULT_RULE_ACTIONS), Segment
 )
-checked([b.field for b in PROFILE_SEGMENT], Segment)
-EDGE: Final = (EDGE_PROFILE, EDGE_MODEL, EDGE_LICENCE, EDGE_VLANS, EDGE_INTERFACES)
-checked([b.field for b in EDGE], Edge, FIXED)
-EDGE_SEGMENT: Final = (BGP,)
-checked([b.field for b in EDGE_SEGMENT], EdgeSegment)
+EDGE: Final = checked(
+    (EDGE_PROFILE, EDGE_MODEL, EDGE_LICENCE, EDGE_VLANS, EDGE_INTERFACES), Edge, FIXED
+)
+EDGE_SEGMENT: Final = checked((BGP,), EdgeSegment)
 EDGE_GUARDS: Final[list[EdgeGuard]] = [own_firewall, own_business_policy]
