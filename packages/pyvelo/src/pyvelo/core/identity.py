@@ -493,6 +493,34 @@ class ProfileName(IdentityKey[ProfileIdentity]):
 
 
 # ---------------------------------------------------------------------------
+# Enterprise
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class EnterpriseIdentity:
+    """An enterprise by its ``enterprise_id``, ``logical_id`` and name."""
+
+    enterprise_id: int
+    logical_id: str
+    name: str
+
+
+@dataclass(frozen=True)
+class EnterpriseId(IdentityKey[EnterpriseIdentity]):
+    """The key of an enterprise by its ``enterprise_id``."""
+
+    value: int
+
+
+@dataclass(frozen=True)
+class EnterpriseName(IdentityKey[EnterpriseIdentity]):
+    """The key of an enterprise by its name."""
+
+    value: str
+
+
+# ---------------------------------------------------------------------------
 # Application
 # ---------------------------------------------------------------------------
 

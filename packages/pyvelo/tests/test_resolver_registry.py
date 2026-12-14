@@ -35,6 +35,7 @@ from pyvelo.resolvers.base import (
     ResolverRegistry,
 )
 from pyvelo.resolvers.edge import EdgeResolver
+from pyvelo.resolvers.enterprise import EnterpriseResolver
 from pyvelo.resolvers.hub import HubResolver
 from pyvelo.resolvers.license import LicenseResolver
 from pyvelo.resolvers.link import LinkResolver
@@ -536,6 +537,7 @@ def test_no_stock_resolver_overrides_load() -> None:
         AddressGroupResolver,
         ApplicationResolver,
         EdgeResolver,
+        EnterpriseResolver,
         HubResolver,
         LicenseResolver,
         LinkResolver,
