@@ -232,7 +232,7 @@ def _applied_filter[T](
         quick_search=None
         if report.quick_search is None
         else AppliedSearch(
-            text=report.quick_search[0], fields=list(report.quick_search[1])
+            text=report.quick_search.text, fields=list(report.quick_search.fields)
         ),
         scanned=None if collected is None else collected.scanned,
         matched=None if collected is None else collected.matched,

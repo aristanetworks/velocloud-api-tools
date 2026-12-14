@@ -386,7 +386,7 @@ class TestCollectEdgesSnapshot:
         )
         reads = [args for name, args in client.calls if name == "get_enterprise_edges"]
         assert len(reads) == 1
-        request = cast("tuple[GetEnterpriseEdges, object, object]", reads[0])[0]
+        request = cast("tuple[GetEnterpriseEdges, object, object, object]", reads[0])[0]
         assert "limit" not in request.model_fields_set
 
     @pytest.mark.anyio

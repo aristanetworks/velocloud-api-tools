@@ -4,6 +4,7 @@ from typing import get_args
 import pytest
 from pydantic import ValidationError
 from pyvelo.client import FilterError
+from pyvelo.client.filters.report import QuickSearchReport
 from pyvelo.client.filters.spec import Server
 from pyvelo.client.filters.translate import sort_split, split
 from pyvelo.client.schemas.edge_filter_spec import EdgeListSortItem
@@ -85,8 +86,10 @@ async def test_quick_search_reaches_the_vco(
     _ = await paged
     assert sent[0]["quickSearch"] == "hub"
     assert paged.filter_report is not None
-    assert paged.filter_report.quick_search is not None
-    assert len(paged.filter_report.quick_search[1]) == 16
+    assert _SPEC.quick_search is not None
+    assert paged.filter_report.quick_search == QuickSearchReport(
+        "hub", _SPEC.quick_search.fields
+    )
 
 
 async def test_a_quick_search_wildcard_is_sent_escaped(

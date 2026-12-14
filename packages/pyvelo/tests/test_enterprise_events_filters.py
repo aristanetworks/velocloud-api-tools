@@ -2,6 +2,7 @@ import pytest
 from pydantic import MISSING, ValidationError
 from pyvelo.client import FilterError
 from pyvelo.client.enums.event import EventCategory
+from pyvelo.client.filters.report import QuickSearchReport
 from pyvelo.client.filters.translate import split
 from pyvelo.client.schemas.event import GetEnterpriseEvents
 from pyvelo.client.vco_client import VcoClient
@@ -315,15 +316,6 @@ async def test_quick_search_is_sent_and_reported(
     _ = await paged
     assert sent[0]["quickSearch"] == "wan"
     assert paged.filter_report is not None
-    assert paged.filter_report.quick_search == (
-        "wan",
-        (
-            "event",
-            "severity",
-            "username",
-            "detail",
-            "segment_name",
-            "message",
-            "edge_name",
-        ),
-    )
+    quick = GetEnterpriseEvents.filterable.quick_search
+    assert quick is not None
+    assert paged.filter_report.quick_search == QuickSearchReport("wan", quick.fields)

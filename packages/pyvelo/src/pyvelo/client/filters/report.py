@@ -6,6 +6,13 @@ from typing import NamedTuple
 from pyvelo.core.filters import Filter, SortKey
 
 
+class QuickSearchReport(NamedTuple):
+    """The quick search text as given, and the request fields it covers."""
+
+    text: str
+    fields: tuple[str, ...]
+
+
 class FilterReport(NamedTuple):
     """Filter, sort and quick search as applied by the VCO and pyvelo; widenings too."""
 
@@ -14,7 +21,7 @@ class FilterReport(NamedTuple):
     sort_sent: tuple[SortKey, ...] = ()
     sort_local: tuple[SortKey, ...] = ()
     widened: tuple[Filter, ...] = ()
-    quick_search: tuple[str, tuple[str, ...]] | None = None
+    quick_search: QuickSearchReport | None = None
     notes: tuple[str, ...] = ()
 
     @property

@@ -40,7 +40,7 @@ Declarations that shape what is sent beyond the caller's filter and sort:
 | ``quick_search`` | ``FilterSpec`` | a ``QuickSearch``: fields, ``literal`` form |
 
 ``literal`` matches the text literally: ``escape`` escapes backslash, ``%`` and ``_``,
-``refuse`` refuses them, ``native`` sends the text as given.
+``native`` sends the text as given.
 """
 
 import hashlib
@@ -639,7 +639,7 @@ class QuickSearch:
     """The request fields a quick search covers, and how its text is sent literally."""
 
     fields: tuple[str, ...]
-    literal: Literal["escape", "refuse", "native"]
+    literal: Literal["escape", "native"]
     max_length: int | None = None
 
 

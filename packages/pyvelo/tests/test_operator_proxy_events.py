@@ -5,6 +5,7 @@ import httpx2
 import pytest
 from pydantic import ValidationError
 from pyvelo.client import FilterError, VcoClient
+from pyvelo.client.filters.report import QuickSearchReport
 from pyvelo.client.filters.translate import split
 from pyvelo.client.paged import Paged
 from pyvelo.client.schemas.event import GetOperatorEventsList, GetProxyEventsList
@@ -308,36 +309,27 @@ def test_a_refused_id_test_does_not_point_to_the_interval(case: Case) -> None:
     assert "interval" not in str(raised.value)
 
 
-QUICK_FIELDS = [
-    ("event", "gateway_name", "username", "severity", "message"),
-    (
-        "event",
-        "severity",
-        "enterprise_name",
-        "username",
-        "gateway_name",
-        "message",
-    ),
-]
-
-
 @pytest.mark.parametrize(
-    ("case", "fields"),
-    list(zip(CASES, QUICK_FIELDS, strict=True)),
+    ("read_name", "request_"),
+    [
+        ("get_operator_events", GetOperatorEventsList(network_id=1)),
+        ("get_proxy_events", GetProxyEventsList(enterprise_proxy_id=1)),
+    ],
     ids=["operator", "proxy"],
 )
 async def test_quick_search_is_sent_and_reported(
-    case: Case, fields: tuple[str, ...], mock_vco_client: MockVcoClientFactory
+    read_name: str,
+    request_: GetOperatorEventsList | GetProxyEventsList,
+    mock_vco_client: MockVcoClientFactory,
 ) -> None:
     sent: list[JsonObject] = []
     client = await mock_vco_client(_recording_vco(sent))
-    if case is CASES[0]:
-        paged = client.get_operator_events(case.build(), quick_search="gw")
-    else:
-        paged = client.get_proxy_events(case.build(), quick_search="gw")
+    paged = getattr(client, read_name)(request_, quick_search="gw")
     _ = await paged.collect(10)
     params = sent[0]["params"]
     assert isinstance(params, dict)
     assert params["quickSearch"] == "gw"
     assert paged.filter_report is not None
-    assert paged.filter_report.quick_search == ("gw", fields)
+    quick = request_.filterable.quick_search
+    assert quick is not None
+    assert paged.filter_report.quick_search == QuickSearchReport("gw", quick.fields)

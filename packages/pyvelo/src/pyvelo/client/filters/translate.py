@@ -48,7 +48,7 @@ from uuid import UUID
 
 from pydantic import MISSING
 
-from pyvelo.client.filters.report import FilterReport, report_or_none
+from pyvelo.client.filters.report import FilterReport, QuickSearchReport, report_or_none
 from pyvelo.client.filters.spec import (
     Client,
     DateType,
@@ -584,7 +584,7 @@ def split[W](
     pyvelo, an ``Any_`` holding one whole.
     """
     _refuse_bare_sort_key(sort, spec)
-    sent_text = _quick_text(quick_search, spec)
+    quick = _quick_text(quick_search, spec)
     sort = sort or list(spec.default_sort)
     children = _with_defaults(filter, spec)
     for child in children:
@@ -617,9 +617,7 @@ def split[W](
         sorts.sent,
         sorts.local,
         tuple(widenings),
-        None
-        if quick_search is None or spec.quick_search is None
-        else (quick_search, spec.quick_search.fields),
+        None if quick is None else quick[1],
     )
     sort_by = (
         [spec.sort_item(name, direction) for name, direction in sorts.keys]
@@ -634,7 +632,7 @@ def split[W](
         sorts.client_key,
         report,
         sorts.rank,
-        sent_text,
+        None if quick is None else quick[0],
         spec.quick_search is not None,
     )
 
@@ -652,7 +650,9 @@ def _retested(server: Iterable[Filter], spec: FilterSpec[Any]) -> list[Filter]:
     ]
 
 
-def _quick_text(text: str | None, spec: FilterSpec[Any]) -> str | None:
+def _quick_text(
+    text: str | None, spec: FilterSpec[Any]
+) -> tuple[str, QuickSearchReport] | None:
     if text is None:
         return None
     declared = spec.quick_search
@@ -666,11 +666,6 @@ def _quick_text(text: str | None, spec: FilterSpec[Any]) -> str | None:
         )
     if not text.strip():
         raise FilterError("quick_search is blank, which would match every row")
-    if declared.literal == "refuse" and any(c in text for c in "_%\\"):
-        raise FilterError(
-            "quick_search holds a wildcard or escape ('_', '%' or '\\'), which "
-            "would match other rows"
-        )
     sent = text
     if declared.literal == "escape":
         sent = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
@@ -679,7 +674,7 @@ def _quick_text(text: str | None, spec: FilterSpec[Any]) -> str | None:
             f"quick_search is {len(sent)} characters as sent; the VCO takes at most "
             f"{declared.max_length}, and would cut or refuse the rest"
         )
-    return sent
+    return sent, QuickSearchReport(text, declared.fields)
 
 
 def _getter(field_: Field) -> Callable[[object], object]:
