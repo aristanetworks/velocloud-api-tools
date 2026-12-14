@@ -388,27 +388,27 @@ class RankedRead:
                 )
             case GetEnterpriseFirewallMaliciousIpMetrics():
                 return await client.get_enterprise_firewall_malicious_ip_metrics(
-                    self.request, ids=ids, sort=sort
+                    self.request, sort=sort
                 )
             case GetEnterpriseFirewallUrlReputationMetrics():
                 return await client.get_enterprise_firewall_url_reputation_metrics(
-                    self.request, ids=ids, sort=sort
+                    self.request, sort=sort
                 )
             case GetEdgeFirewallIdpsMetrics():
                 return await client.get_edge_firewall_idps_metrics(
-                    self.request, ids=ids, sort=sort
+                    self.request, sort=sort
                 )
             case GetEdgeFirewallMaliciousIpMetrics():
                 return await client.get_edge_firewall_malicious_ip_metrics(
-                    self.request, ids=ids, sort=sort
+                    self.request, sort=sort
                 )
             case GetEdgeFirewallUrlReputationMetrics():
                 return await client.get_edge_firewall_url_reputation_metrics(
-                    self.request, ids=ids, sort=sort
+                    self.request, sort=sort
                 )
             case GetEnterpriseFirewallEdgeSummaryMetrics():
                 return await client.get_enterprise_firewall_edge_summary_metrics(
-                    self.request, ids=ids, sort=sort
+                    self.request, sort=sort
                 )
 
     def frame(self, items: Sequence[RankedItem], ctx: FirewallContext) -> Frame:
