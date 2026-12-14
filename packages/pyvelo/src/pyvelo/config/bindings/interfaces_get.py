@@ -296,4 +296,6 @@ def _models(wire: ProfileWire, names: Names) -> Read[dict[str, ModelSettings]]:
     return found
 
 
-INTERFACES: Final = Binding[ProfileWire, dict[str, ModelSettings]]("models", _models)
+INTERFACES: Final = Binding[ProfileWire, dict[str, ModelSettings]](
+    "models", _models, "deviceSettings"
+)

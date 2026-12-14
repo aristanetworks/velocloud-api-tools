@@ -295,4 +295,4 @@ def _bgps(wire: EdgeWire, names: Names) -> Read[dict[str, Read[Bgp | None]]]:
     return found
 
 
-BGP: Final = SegmentBinding[EdgeWire, Bgp | None]("bgp", _bgps)
+BGP: Final = SegmentBinding[EdgeWire, Bgp | None]("bgp", _bgps, "deviceSettings")

@@ -105,5 +105,5 @@ def _firewalls(
 
 
 FIREWALL: Final = SegmentBinding[ProfileWire, tuple[FirewallRule, ...]](
-    "firewall", _firewalls
+    "firewall", _firewalls, "firewall"
 )

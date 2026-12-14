@@ -30,6 +30,10 @@ def group_row() -> dict[str, Json]:
     return copy.deepcopy(snapshot("01-address-group").address_groups[GROUP])
 
 
+def group_names() -> Names:
+    return Names.of(snapshot("01-address-group"))
+
+
 def entry(row: dict[str, Json]) -> dict[str, Json]:
     data = row["data"]
     assert isinstance(data, list)
@@ -48,7 +52,7 @@ def test_address_group_reads_its_prefixes() -> None:
     assert row["data"] == [
         {"ip": "10.99.0.0", "mask": "255.255.0.0", "rule_type": "prefix"}
     ]
-    observation = read_address_group(GROUP, row)
+    observation = read_address_group(GROUP, row, group_names())
     assert observation.value.model_dump() == {
         "kind": "AddressGroup",
         "version": 1,
@@ -65,7 +69,7 @@ def test_address_group_with_a_range_rule_type_is_unrepresentable() -> None:
         "address group 'ut1-dc-servers' entry 10.99.0.0/255.255.0.0:"
         ' rule_type is "range", not "prefix"'
     )
-    observation = read_address_group(GROUP, row)
+    observation = read_address_group(GROUP, row, group_names())
     assert observation.held == {
         ("prefixes",): "address group 'ut1-dc-servers' entry 10.99.0.0/255.255.0.0:"
         ' rule_type is "range", not "prefix"'
@@ -84,7 +88,7 @@ def test_address_group_with_host_bits_in_ip_is_unrepresentable() -> None:
 def test_address_group_with_empty_data_holds_its_prefixes() -> None:
     row = group_row()
     row["data"] = []
-    observation = read_address_group(GROUP, row)
+    observation = read_address_group(GROUP, row, group_names())
     assert observation.held == {
         ("prefixes",): "Value should have at least 1 item after validation, not 0"
     }

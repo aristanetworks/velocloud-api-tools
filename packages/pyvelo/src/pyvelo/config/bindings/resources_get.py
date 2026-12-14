@@ -81,13 +81,13 @@ def _identity_part[T](
 
 
 EDGE_PROFILE: Final = Binding[EdgeWire, str | None](
-    "profile", _identity_part(lambda identity: identity.profile)
+    "profile", _identity_part(lambda identity: identity.profile), "record"
 )
 EDGE_MODEL: Final = Binding[EdgeWire, str | None](
-    "model", _identity_part(lambda identity: identity.model)
+    "model", _identity_part(lambda identity: identity.model), "record"
 )
 EDGE_LICENCE: Final = Binding[EdgeWire, Json](
-    "licence", _identity_part(lambda identity: identity.licence)
+    "licence", _identity_part(lambda identity: identity.licence), "record"
 )
 
 
@@ -114,3 +114,15 @@ def address_group_prefixes(row: dict[str, Json]) -> Read[tuple[IPv4Network, ...]
             return Unrepresentable(f"{at}: the address has host bits set")
         prefixes.append(address.network)
     return tuple(sorted(prefixes))
+
+
+def _address_group_prefixes(
+    row: dict[str, Json], names: Names
+) -> Read[tuple[IPv4Network, ...]]:
+    del names
+    return address_group_prefixes(row)
+
+
+ADDRESS_GROUP_PREFIXES: Final = Binding[dict[str, Json], tuple[IPv4Network, ...]](
+    "prefixes", _address_group_prefixes, "object"
+)

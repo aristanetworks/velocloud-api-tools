@@ -31,13 +31,13 @@ LICENCE: Final = (
 
 
 def fixed(field: str, value: object) -> Binding[ProfileWire | EdgeWire, object]:
-    return Binding(field, lambda _wire, _names: value)
+    return Binding(field, lambda _wire, _names: value, "deviceSettings")
 
 
 def fixed_per_segment(
     field: str, value: Mapping[str, object]
 ) -> SegmentBinding[ProfileWire | EdgeWire, object]:
-    return SegmentBinding(field, lambda _wire, _names: value)
+    return SegmentBinding(field, lambda _wire, _names: value, "deviceSettings")
 
 
 def read_hub_edge() -> Observation:

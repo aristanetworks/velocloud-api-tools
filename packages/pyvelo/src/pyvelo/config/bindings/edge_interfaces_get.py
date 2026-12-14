@@ -152,5 +152,5 @@ def _edge_interfaces(wire: EdgeWire, names: Names) -> Read[dict[str, EdgeInterfa
 
 
 EDGE_INTERFACES: Final = Binding[EdgeWire, dict[str, EdgeInterface]](
-    "interfaces", _edge_interfaces
+    "interfaces", _edge_interfaces, "deviceSettings"
 )
