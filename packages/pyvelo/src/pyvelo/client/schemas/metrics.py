@@ -20,6 +20,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from pydantic.json_schema import SkipJsonSchema
 
 from pyvelo.client.enums.edge import (
     EdgeState,
@@ -757,7 +758,7 @@ class GetEdgeFlowVisibilityMetrics(PaginatedVcoModel, FilterableRequest):
     limit: int | MISSING = MISSING
     sort: FlowVisibilityMetric | MISSING = MISSING
     metrics: list[FlowVisibilityMetric] | MISSING = MISSING
-    quick_search: str | MISSING = MISSING
+    quick_search: SkipJsonSchema[str | MISSING] = MISSING
     filters: FlowVisibilityFilters | MISSING = MISSING
     sort_by: list[FlowVisibilitySortSpec] | MISSING = MISSING
 

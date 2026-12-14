@@ -1155,9 +1155,7 @@ class GetLinkDegradationDetails(LinkInsightsRequest, PaginatedVcoModel):
     interval: LinkInsightsInterval
     limit: Annotated[int | MISSING, Field(ge=1, le=2048)] = MISSING
     sort_by: SkipJsonSchema[list[DegradationDetailsSortItem] | MISSING] = MISSING
-    quick_search: Annotated[str | MISSING, Field(min_length=1, max_length=255)] = (
-        MISSING
-    )
+    quick_search: SkipJsonSchema[str | MISSING] = MISSING
     prev_page_link: Annotated[str | MISSING, Field(min_length=1)] = MISSING
     count: Annotated[bool | MISSING, Alias("_count")] = MISSING
 

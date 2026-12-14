@@ -134,7 +134,7 @@ class GetEnterpriseEvents(FilterableRequest, PaginatedVcoModel):
     sort_by: SkipJsonSchema[list[CheckedSortItem] | MISSING] = MISSING
     limit: int | MISSING = MISSING
     next_page_link: str | MISSING = MISSING
-    quick_search: str | MISSING = MISSING
+    quick_search: SkipJsonSchema[str | MISSING] = MISSING
 
     filterable: ClassVar[FilterSpec[ApiFilterTree]] = _event_spec(
         ENTERPRISE_EVENT_FILTER_FIELDS,
@@ -219,7 +219,7 @@ class _EventListRequest(FilterableRequest, PaginatedVcoModel):
     filters: SkipJsonSchema[ApiFilterTree | MISSING] = MISSING
     interval: ApiInterval | MISSING = MISSING
     limit: int | MISSING = MISSING
-    quick_search: str | MISSING = MISSING
+    quick_search: SkipJsonSchema[str | MISSING] = MISSING
 
 
 class GetOperatorEventsList(_EventListRequest):
