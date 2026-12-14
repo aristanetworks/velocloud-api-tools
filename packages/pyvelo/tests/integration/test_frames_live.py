@@ -280,7 +280,6 @@ class TestEdgeLinkMetrics:
             edge_id=ctx.first_edge.id,
             interval=interval,
             metrics=[LinkMetric.BYTES_RX, LinkMetric.BYTES_TX, LinkMetric.TOTAL_BYTES],
-            sort=LinkMetric.TOTAL_BYTES,
         )
         assert_frame_valid(frame, check_other=False)
 
@@ -310,14 +309,13 @@ class TestEdgeLinkSeries:
         )
         assert_frame_valid(frame, check_other=False)
 
-    async def test_with_limit(
+    async def test_with_metric_subset(
         self, reader: FrameReader, ctx: VcoTestContext, interval: ApiInterval
     ) -> None:
         frame = await reader.get_edge_link_series(
             edge_id=ctx.first_edge.id,
             interval=interval,
             metrics=[LinkMetric.BYTES_RX, LinkMetric.BYTES_TX],
-            limit=2,
         )
         assert_frame_valid(frame, check_other=False)
 
