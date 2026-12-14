@@ -88,13 +88,15 @@ def snapshot(stage: str, root: Path = FIXTURES) -> Snapshot:
     )
 
 
-def profile_at(stage: str, name: str = "ut1-spoke") -> tuple[ProfileWire, Names]:
-    found = snapshot(stage)
+def profile_at(
+    stage: str, name: str = "ut1-spoke", root: Path = FIXTURES
+) -> tuple[ProfileWire, Names]:
+    found = snapshot(stage, root)
     return found.profiles[name], Names.of(found)
 
 
-def edge_at(stage: str, name: str) -> tuple[EdgeWire, Names]:
-    found = snapshot(stage)
+def edge_at(stage: str, name: str, root: Path = FIXTURES) -> tuple[EdgeWire, Names]:
+    found = snapshot(stage, root)
     return found.edges[name], Names.of(found)
 
 

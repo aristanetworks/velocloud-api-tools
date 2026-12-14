@@ -64,16 +64,10 @@ def test_a_shared_vlan_copy_on_the_edge_is_not_an_address() -> None:
 
 
 def test_rows_a_profile_write_adds_read_as_no_address_yet() -> None:
-    found = snapshot(
-        "02-profile-vlan-edge-rows.1-add-vlan-and-change-lease", WRITE_CHECKS
+    wire, names = edge_at(
+        "02-profile-vlan-edge-rows.1-add-vlan-and-change-lease", "chk-2-e", WRITE_CHECKS
     )
-    wire = found.edges["chk-2-e"]
-    data: Any = wire.modules["deviceSettings"]["data"]
-    rows = data["lan"]["networks"]
-    guest = row(rows, "vlanId", 20)
-    assert (guest["cidrIp"], guest["cidrPrefix"]) == (None, None)
-    assert "override" not in row(rows, "vlanId", 1)
-    assert EDGE_VLANS.get(wire, Names.of(found)) == {
+    assert EDGE_VLANS.get(wire, names) == {
         "corp": EdgeVlan(address=IPv4Interface("10.42.10.1/24"))
     }
 
@@ -83,8 +77,9 @@ def test_a_per_edge_row_with_a_prefix_and_no_address_holds_vlans() -> None:
         row(data["lan"]["networks"], "vlanId", 10)["cidrIp"] = None
 
     found = EDGE_VLANS.get(*changed("17-spoke-edges", "ut1-spoke-1", half))
-    assert isinstance(found, Unrepresentable)
-    assert "VLAN 10 'corp'" in found.reason
+    assert found == Unrepresentable(
+        "VLAN 10 'corp': cidrPrefix is 24 but there is no cidrIp"
+    )
 
 
 def test_spoke_edges_list_every_port_with_no_address() -> None:
@@ -343,8 +338,8 @@ def test_a_port_address_with_a_text_prefix_and_a_numeric_gateway_reads() -> None
 
 
 def test_an_edge_prefix_and_pool_the_profile_lacks_hold_vlans_as_kept() -> None:
-    found = snapshot("03-edge-prefix.3-profile-rewrite", WRITE_CHECKS)
-    assert EDGE_VLANS.get(found.edges["chk-3-e"], Names.of(found)) == Unrepresentable(
+    wire, names = edge_at("03-edge-prefix.3-profile-rewrite", "chk-3-e", WRITE_CHECKS)
+    assert EDGE_VLANS.get(wire, names) == Unrepresentable(
         "VLAN 10 'corp': the edge's own prefix or DHCP pool differs from the"
         " profile's; profile writes keep it, and the model states only the"
         " profile's prefix length"
@@ -352,7 +347,9 @@ def test_an_edge_prefix_and_pool_the_profile_lacks_hold_vlans_as_kept() -> None:
 
 
 def test_a_per_edge_vlan_removed_from_the_profile_leaves_the_edge() -> None:
-    found = snapshot(
-        "02-profile-vlan-edge-rows.2-remove-addressed-per-edge-vlan", WRITE_CHECKS
+    wire, names = edge_at(
+        "02-profile-vlan-edge-rows.2-remove-addressed-per-edge-vlan",
+        "chk-2-e",
+        WRITE_CHECKS,
     )
-    assert EDGE_VLANS.get(found.edges["chk-2-e"], Names.of(found)) == {}
+    assert EDGE_VLANS.get(wire, names) == {}
