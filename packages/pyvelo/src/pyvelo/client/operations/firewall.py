@@ -6,9 +6,10 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from http import HTTPStatus
 from typing import TYPE_CHECKING, Final, Protocol, cast
 
-from pyvelo.client.exceptions import VcoOperationError
+from pyvelo.client.exceptions import VcoHttpError, VcoOperationError
 from pyvelo.client.filters.translate import split
 from pyvelo.client.operations._tagging import SECURITY, domain_tag
 from pyvelo.client.paged import LateReport, Paged
@@ -31,6 +32,7 @@ from pyvelo.client.schemas.firewall_log_filter_spec import (
     firewall_log_spec,
 )
 from pyvelo.core import (
+    EPOCH,
     ApiInterval,
     PaginatedResult,
     PaginatedVcoModel,
@@ -39,7 +41,7 @@ from pyvelo.core import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Callable
+    from collections.abc import AsyncGenerator, Awaitable, Callable
 
     from pyvelo.client._client_protocol import VcoClientBaseProtocol
     from pyvelo.client.protocol import VcoClientProtocol
@@ -47,8 +49,8 @@ if TYPE_CHECKING:
     from pyvelo.core.filters import Filter
 
 _METHOD: Final = f"search/{FIREWALL_LOG_RESOURCE}"
+_PRIVILEGE: Final = "needs the READ_FIREWALL_LOGS_SEARCH_SERVICE privilege: "
 _SEARCH_WINDOW: Final = 10_000
-_EPOCH: Final = datetime(1970, 1, 1, tzinfo=UTC)
 _ARRIVAL: Final = {"hit": "rows arrive newest first", "row": "rows arrive oldest first"}
 _RETENTION: Final = "the VCO keeps about 7 to 14 days of firewall logs"
 
@@ -56,11 +58,11 @@ type _Span = tuple[int, int]
 
 
 def _ms(moment: datetime) -> int:
-    return (moment - _EPOCH) // timedelta(milliseconds=1)
+    return (moment - EPOCH) // timedelta(milliseconds=1)
 
 
 def _iso(ms: int) -> str:
-    moment = _EPOCH + timedelta(milliseconds=ms)
+    moment = EPOCH + timedelta(milliseconds=ms)
     return moment.isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
@@ -79,7 +81,7 @@ def _params(
 def _page_limit(
     request: GetFirewallLogs, sized: PaginatedVcoModel, *, tested_here: bool
 ) -> int:
-    asked = request if tested_here else cast("GetFirewallLogs", sized)
+    asked = sized if isinstance(sized, GetFirewallLogs) and not tested_here else request
     largest = GetFirewallLogs.max_page_size
     return min(missing_or(asked.limit, largest), largest)
 
@@ -101,6 +103,15 @@ def _entries(
             f"{reply.count} entries",
         )
     return [FirewallLogEntry.of(row, reply.form) for row in reply.data]
+
+
+async def _privilege_named(search: Awaitable[SearchReply]) -> SearchReply:
+    try:
+        return await search
+    except VcoHttpError as error:
+        if error.status_code != HTTPStatus.FORBIDDEN:
+            raise
+        raise VcoHttpError(error.status_code, _PRIVILEGE + error.text) from None
 
 
 def _halves(span: _Span, count: int) -> list[_Span]:
@@ -262,10 +273,12 @@ class FirewallMixin(Protocol):
             )
             limit = _page_limit(request, paged_request, tested_here=False)
             span = _span(request.interval)
-            reply = await self.search(
-                FIREWALL_LOG_RESOURCE,
-                logical_id,
-                _params(span, 0, 1 if filters is not None else limit, {}),
+            reply = await _privilege_named(
+                self.search(
+                    FIREWALL_LOG_RESOURCE,
+                    logical_id,
+                    _params(span, 0, 1 if filters is not None else limit, {}),
+                )
             )
             unread = filters is None
             plan = split(filters, firewall_log_spec(reply.form), None)
@@ -290,8 +303,8 @@ class FirewallMixin(Protocol):
                     if not unread:
                         size = _size(limit, reply, offset)
                         params = _params(window, offset, size, server)
-                        reply = await self.search(
-                            FIREWALL_LOG_RESOURCE, logical_id, params
+                        reply = await _privilege_named(
+                            self.search(FIREWALL_LOG_RESOURCE, logical_id, params)
                         )
                     unread = False
                     if reply.form == "hit" and reply.count > _SEARCH_WINDOW:

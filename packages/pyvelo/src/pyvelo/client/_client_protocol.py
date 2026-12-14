@@ -13,6 +13,7 @@ from pydantic import BaseModel
 
 if TYPE_CHECKING:
     import asyncio
+    import uuid
     from collections.abc import AsyncGenerator, Mapping, Sequence
 
     import httpx2
@@ -57,7 +58,10 @@ class VcoClientBaseProtocol(Protocol):
     ) -> Sequence[T]: ...
 
     async def search(
-        self, resource: str, enterprise_logical_id: str, params: Mapping[str, str]
+        self,
+        resource: str,
+        enterprise_logical_id: uuid.UUID,
+        params: Mapping[str, str],
     ) -> SearchReply: ...
 
     def portal_paginated[T: BaseModel](

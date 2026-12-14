@@ -27,7 +27,7 @@ def _as_protocol(client: AsyncMock) -> VcoClientProtocol:
 @pytest.mark.asyncio
 async def test_the_logical_id_of_an_enterprise() -> None:
     client = _client(logicalId=LOGICAL_ID)
-    assert await enterprise_logical_id(_as_protocol(client), 7) == LOGICAL_ID
+    assert await enterprise_logical_id(_as_protocol(client), 7) == uuid.UUID(LOGICAL_ID)
     assert client.get_enterprise.await_args.args[0].enterprise_id == 7
 
 
@@ -48,6 +48,7 @@ async def test_an_answer_without_a_logical_id_names_the_enterprise() -> None:
 async def test_the_resolver_finds_the_enterprise_by_id_and_name() -> None:
     resolver = EnterpriseResolver(_as_protocol(_client(logicalId=LOGICAL_ID)))
     await resolver.load(ResolverContext(enterprise_id=7))
-    identity = EnterpriseIdentity(7, str(uuid.UUID(LOGICAL_ID)), "Ent")
-    assert resolver.lookup_key(EnterpriseId(7)) == identity
+    identity = resolver.lookup_key(EnterpriseId(7))
+    assert identity.logical_id == uuid.UUID(LOGICAL_ID)
+    assert identity == EnterpriseIdentity(7, uuid.UUID(LOGICAL_ID), "Ent")
     assert resolver.lookup_key(EnterpriseName("ent")) == identity

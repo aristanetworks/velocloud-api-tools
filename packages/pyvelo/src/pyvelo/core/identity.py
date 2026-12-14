@@ -502,7 +502,7 @@ class EnterpriseIdentity:
     """An enterprise by its ``enterprise_id``, ``logical_id`` and name."""
 
     enterprise_id: int
-    logical_id: str
+    logical_id: uuid.UUID
     name: str
 
 

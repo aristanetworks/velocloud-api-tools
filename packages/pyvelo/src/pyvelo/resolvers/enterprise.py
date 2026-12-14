@@ -1,5 +1,6 @@
 """EnterpriseResolver: the enterprise the client reads, found by name or ID."""
 
+import uuid
 from typing import ClassVar, override
 
 from pydantic import MISSING
@@ -45,13 +46,13 @@ class EnterpriseResolver(BaseResolver[EnterpriseIdentity]):
                 f"enterprise {enterprise.name!r} has no logical ID",
             )
         self._clear()
-        identity = EnterpriseIdentity(enterprise.id_, str(logical_id), enterprise.name)
+        identity = EnterpriseIdentity(enterprise.id_, logical_id, enterprise.name)
         self._register(enterprise.name, identity, enterprise_id=enterprise.id_)
 
 
 async def enterprise_logical_id(
     client: VcoClientProtocol, enterprise_id: int | None
-) -> str:
+) -> uuid.UUID:
     """The logical ID of the enterprise *enterprise_id*, or of the session's own."""
     resolver = EnterpriseResolver(client)
     await resolver.load(ResolverContext(enterprise_id=enterprise_id))

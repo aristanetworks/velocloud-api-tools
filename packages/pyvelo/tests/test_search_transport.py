@@ -1,4 +1,5 @@
 import json
+import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -15,7 +16,7 @@ from ._type_support import MockVcoClientFactory
 if TYPE_CHECKING:
     from pyvelo.client.protocol import Exchange
 
-_ENTERPRISE = "00000000-0000-4000-8000-0000000000e1"
+_ENTERPRISE = uuid.UUID("00000000-0000-4000-8000-0000000000e1")
 _HIT_REPLY_PAGE: dict[str, Any] = json.loads(
     (Path(__file__).parent / "fixtures/firewall_search/hit_reply_page.json").read_text(
         encoding="utf-8"
@@ -167,26 +168,13 @@ async def test_a_400_raises_with_the_vco_message(
     assert "unknown parameter BOGUS" in str(caught.value)
 
 
-async def test_a_403_on_firewall_logs_names_the_privilege(
+async def test_a_403_on_a_direct_search_names_no_privilege(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
     client = await mock_vco_client(_replying(403, "Forbidden"))
 
     with pytest.raises(VcoHttpError) as caught:
-        _ = await client.search("edgeFirewall", _ENTERPRISE, {})
-
-    assert caught.value.status_code == 403
-    assert "Forbidden" in str(caught.value)
-    assert "needs the READ_FIREWALL_LOGS_SEARCH_SERVICE privilege" in str(caught.value)
-
-
-async def test_a_403_on_another_resource_names_no_privilege(
-    mock_vco_client: MockVcoClientFactory,
-) -> None:
-    client = await mock_vco_client(_replying(403, "Forbidden"))
-
-    with pytest.raises(VcoHttpError) as caught:
-        _ = await client.search("other", _ENTERPRISE, {})
+        _ = await client.search("otherResource", _ENTERPRISE, {})
 
     assert caught.value.status_code == 403
     assert "privilege" not in str(caught.value)

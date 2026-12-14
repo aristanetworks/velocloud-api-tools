@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 from enum import IntEnum
 from typing import TYPE_CHECKING, Final, TypedDict
 
-from pyvelo.core import ApiInterval, value_or
+from pyvelo.core import EPOCH, ApiInterval, value_or
 from pyvelo.frames.meta import INTERVAL_AS_REQUESTED, IRREGULAR
 
 if TYPE_CHECKING:
@@ -32,7 +32,6 @@ INTERVAL_ALIGNED_DAYS: Final = (
     " the last sample may be partial"
 )
 DEFAULT_MAX_SAMPLES: Final = 1024
-_EPOCH: Final = datetime(1970, 1, 1, tzinfo=UTC)
 _STEP: Final = timedelta(milliseconds=STEP_MS)
 _FINE_AGE: Final = timedelta(days=14)
 _HOURLY_AGE: Final = timedelta(days=90)
@@ -106,7 +105,7 @@ class AlignedInterval:
 
 def floor_to(moment: datetime, size: timedelta) -> datetime:
     """*moment* moved back to a whole multiple of *size* since the Unix epoch."""
-    return moment - (moment - _EPOCH) % size
+    return moment - (moment - EPOCH) % size
 
 
 def ceil_to(moment: datetime, size: timedelta) -> datetime:

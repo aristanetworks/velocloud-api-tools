@@ -279,6 +279,25 @@ async def test_a_refused_search_surfaces_unchanged(
         await client.get_firewall_logs(_request())
 
 
+async def test_forbidden_firewall_search_names_the_privilege(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.method == "POST":
+            return FakeSearch([])(request)
+        return httpx2.Response(403, text="Forbidden")
+
+    client = await mock_vco_client(handler)
+
+    with pytest.raises(VcoHttpError) as caught:
+        await client.get_firewall_logs(_request())
+
+    assert caught.value.status_code == 403
+    assert str(caught.value) == (
+        "HTTP 403: needs the READ_FIREWALL_LOGS_SEARCH_SERVICE privilege: Forbidden"
+    )
+
+
 async def test_collect_on_a_read_tested_in_pyvelo_asks_for_full_pages(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
