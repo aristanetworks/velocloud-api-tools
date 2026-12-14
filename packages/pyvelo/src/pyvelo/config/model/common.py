@@ -20,10 +20,11 @@ from pydantic import (
 )
 
 from pyvelo.config.flatten import FieldPath, render_path
-from pyvelo.config.ownership import Kind, Set
+from pyvelo.config.ownership import Kind, Ref, Set
 from pyvelo.wire.families import FAMILIES, Port, ports
 
 _NAME: Final = r"^[A-Za-z0-9][A-Za-z0-9 ._-]*$"
+_RULE_NAME: Final = r"^[A-Za-z0-9][A-Za-z0-9 ._/-]*$"
 _SHOWN: Final = {"h": 3600, "m": 60, "s": 1}
 _UNITS: Final = {"d": 86400, **_SHOWN}
 _DURATION: Final = re.compile(r"([1-9][0-9]*)([smhd])")
@@ -81,6 +82,7 @@ def _sorted_unique[T: (str, IPv4Network)](members: tuple[T, ...]) -> tuple[T, ..
 
 
 type Name = Annotated[str, StringConstraints(pattern=_NAME)]
+type RuleName = Annotated[str, StringConstraints(pattern=_RULE_NAME)]
 type SegmentName = Name
 type Family = Annotated[
     str,
@@ -105,6 +107,16 @@ type Duration = Annotated[
 type SortedSet[T: (str, IPv4Network)] = Annotated[
     tuple[T, ...], AfterValidator(_sorted_unique), Set()
 ]
+
+
+class GroupRef(UserModel):
+    """An address group, by name."""
+
+    address_group: Annotated[Name, Ref("AddressGroup")]
+    """An address group, by name."""
+
+
+type Destination = IPv4Network | GroupRef
 
 
 @dataclass(frozen=True)

@@ -3,6 +3,7 @@
 Resolution is via the VCO API.
 """
 
+from collections.abc import Sequence
 from typing import ClassVar, Self, override
 
 from pydantic import MISSING
@@ -16,6 +17,11 @@ from pyvelo.core.identity import (
     IdentityKey,
 )
 from pyvelo.resolvers.base import BaseResolver, ResolverContext
+
+
+def category_names(classes: Sequence[str]) -> dict[int, str]:
+    """Each application class's name in a catalogue, by the class ID that indexes it."""
+    return dict(enumerate(classes))
 
 
 class ApplicationResolver(BaseResolver[ApplicationIdentity]):
@@ -35,21 +41,19 @@ class ApplicationResolver(BaseResolver[ApplicationIdentity]):
     def __init__(self, client: VcoClientProtocol) -> None:
         """An empty resolver that loads the catalog through *client*."""
         super().__init__(client)
-        self._classes: list[str] = []
+        self._classes: dict[int, str] = {}
 
     def category_name(self, category_id: int) -> str | None:
         """The name of application class *category_id*, else None."""
         return self._class_name(category_id) if self.loaded else None
 
     def _class_name(self, category_id: int) -> str | None:
-        if 0 <= category_id < len(self._classes):
-            return self._classes[category_id]
-        return None
+        return self._classes.get(category_id)
 
     @override
     def unloaded(self) -> Self:
         twin = super().unloaded()
-        twin._classes = []
+        twin._classes = {}
         return twin
 
     @override
@@ -75,7 +79,7 @@ class ApplicationResolver(BaseResolver[ApplicationIdentity]):
         self._clear()
 
         catalog = result.all
-        self._classes = list(catalog.application_classes)
+        self._classes = category_names(catalog.application_classes)
         class_of = catalog.application_to_application_class
         apps = catalog.applications or []
         for app in apps:

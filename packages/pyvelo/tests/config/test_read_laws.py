@@ -3,13 +3,19 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
 import pytest
 from lab_stages import STAGES, snapshot
 from pyvelo.config.flatten import FieldPath, flatten
 from pyvelo.config.load import load_documents
-from pyvelo.config.model import ResourceKey
+from pyvelo.config.model import Profile, ResourceKey
+from pyvelo.config.model.policy import (
+    BusinessPolicyRule,
+    DefaultRuleAction,
+    DefaultRuleName,
+)
+from pyvelo.config.model.profile import Segment
 from pyvelo.config.read import observed_flat, read_snapshot
 from pyvelo.config.validate import check
 from pyvelo.core.json import ABSENT, Json
@@ -93,15 +99,105 @@ FRAMES: Final[tuple[tuple[str, str, Changes], ...]] = (
     ("17-spoke-edges", "18-spoke2-guest-override", {SPOKE_2: (("vlans",),)}),
     ("20-spoke1-css-automation", "22-remove-block-x", {SPOKE: (segment("firewall"),)}),
     ("27-delete-box-rule", "28-default-rules-undeletable", {}),
+    ("28-default-rules-undeletable", "29-seeded-rules-saved", {}),
+    ("29-seeded-rules-saved", "30-default-rules-saved", {}),
+    (
+        "30-default-rules-saved",
+        "31-network-service",
+        {
+            SPOKE: (
+                segment("business_policy", "critical-app"),
+                segment("business_policy", "Business Collaboration"),
+            )
+        },
+    ),
 )
+APPLICATIONS: Final = frozenset({"Box", "Speedtest", "Skype"})
+CATEGORIES: Final = {
+    "Email bulk/DATA": "Email",
+    "Audio/Video": "Real Time Audio/Video",
+    "Anonymizers And Proxies": "Anonymizers and Proxies",
+}
+SEEDED: Final = (
+    ("Box", "bulk", "high", "multi-path"),
+    ("Speedtest", "bulk", "high", "multi-path"),
+    ("Skype", "transactional", "low", "direct"),
+    ("Business Application", "transactional", "high", "multi-path"),
+    ("Remote Desktop", "transactional", "high", "multi-path"),
+    ("Business Collaboration", "realtime", "high", "multi-path"),
+    ("Email bulk/DATA", "bulk", "high", "multi-path"),
+    ("Infrastructure", "transactional", "normal", "multi-path"),
+    ("Web", "transactional", "normal", "direct"),
+    ("Authentication", "transactional", "normal", "multi-path"),
+    ("Management", "transactional", "normal", "multi-path"),
+    ("Network Service", "transactional", "normal", "multi-path"),
+    ("Tunneling and VPN", "transactional", "normal", "multi-path"),
+    ("Audio/Video", "realtime", "high", "multi-path"),
+    ("File Sharing", "bulk", "normal", "multi-path"),
+    ("Internet Instant Messaging", "transactional", "low", "direct"),
+    ("Anonymizers And Proxies", "transactional", "low", "direct"),
+    ("Gaming", "transactional", "low", "direct"),
+    ("Media", "transactional", "low", "direct"),
+    ("Social Networking", "transactional", "low", "direct"),
+    ("Peer to Peer", "bulk", "low", "direct"),
+    ("Storage and Backup", "bulk", "low", "direct"),
+)
+DEFAULTS: Final[Mapping[DefaultRuleName, Json]] = {
+    "Default-Internet-UDP": {
+        "priority": "high",
+        "service_class": "realtime",
+        "routes": {"edges": "auto", "nsds": "auto"},
+    },
+    "Default-Internet-Other": {
+        "priority": "normal",
+        "routes": {"internet": "direct", "edges": "auto", "nsds": "auto"},
+    },
+    "Default-Any-UDP": {
+        "priority": "high",
+        "service_class": "realtime",
+        "routes": {"nsds": "auto"},
+    },
+    "Default-Any-Other": {"priority": "normal", "routes": {"nsds": "auto"}},
+}
+
+
+def seeded(name: str, service_class: str, priority: str, internet: str) -> Any:
+    match = (
+        {"application": name}
+        if name in APPLICATIONS
+        else {"category": CATEGORIES.get(name, name)}
+    )
+    routes = {"internet": internet, "nsds": "multi-path"}
+    action = {"priority": priority, "service_class": service_class, "routes": routes}
+    return {"name": name, "match": match, "action": action}
+
+
+def policy_entries(key: ResourceKey, *first: str) -> dict[Entry, Json]:
+    rules = tuple(BusinessPolicyRule.model_validate(seeded(*row)) for row in SEEDED)
+    names = (*first, *(rule.name for rule in rules))
+    defaults: dict[DefaultRuleName, DefaultRuleAction] = {
+        n: DefaultRuleAction.model_validate(a) for n, a in DEFAULTS.items()
+    }
+    profile = Profile(
+        kind="Profile",
+        name=key.name,
+        segments={SEGMENT: Segment(business_policy=rules, default_rules=defaults)},
+    )
+    found = {
+        (key, path): value
+        for path, value in flatten(profile).leaves.items()
+        if path[:3] in {segment("business_policy"), segment("default_rules")}
+    }
+    return {**found, (key, segment("business_policy")): list(names)}
+
 
 EXPECTED: Final[Mapping[Entry, Json | Mark]] = {
     (HUB, segment("firewall")): ["AllowAny"],
     (HUB, segment("firewall", "AllowAny")): ALLOW_ANY,
-    (HUB, segment("business_policy")): HELD,
+    **policy_entries(HUB),
     (SPOKE, segment("firewall")): ["block-x", "AllowAny"],
     (SPOKE, segment("firewall", "AllowAny")): ALLOW_ANY,
-    (SPOKE, segment("business_policy")): HELD,
+    **policy_entries(SPOKE, "critical-app"),
     (SPOKE_2, ("vlans",)): HELD,
     (HUB_EDGE, ("licence",)): LICENCE,
     (SPOKE_1, ("licence",)): LICENCE,

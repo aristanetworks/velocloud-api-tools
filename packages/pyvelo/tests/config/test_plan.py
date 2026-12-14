@@ -181,7 +181,9 @@ def test_schema_rejects_unknown_kind(capsys: pytest.CaptureFixture[str]) -> None
     capsys.readouterr()
 
 
-@pytest.mark.parametrize(("stage", "status"), [("01-address-group", 0), (STAGE, 4)])
+@pytest.mark.parametrize(
+    ("stage", "status"), [("01-address-group", 0), ("18-spoke2-guest-override", 4)]
+)
 def test_observe_command_prints_observations(
     stage: str, status: int, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -270,14 +270,12 @@ def test_a_rule_name_the_model_refuses_holds_the_segment_firewall() -> None:
     rules = data["segments"][0]["outbound"]
     next(r for r in rules if r["name"] == "block-x")["name"] = "block (x)"
     held = read_snapshot(found)[ResourceKey("Profile", "ut1-spoke")].held
-    assert set(held) == {
-        ("segments", "Global Segment", "firewall"),
-        ("segments", "Global Segment", "business_policy"),
+    assert held == {
+        ("segments", "Global Segment", "firewall"): (
+            "firewall rule 'block (x)': name:"
+            " String should match pattern '^[A-Za-z0-9][A-Za-z0-9 ._/-]*$'"
+        )
     }
-    assert held["segments", "Global Segment", "firewall"] == (
-        "firewall rule 'block (x)': name:"
-        " String should match pattern '^[A-Za-z0-9][A-Za-z0-9 ._-]*$'"
-    )
 
 
 def test_a_neighbor_as_of_0_holds_the_segment_bgp() -> None:

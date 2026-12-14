@@ -49,14 +49,34 @@ def stage_json(stage: str) -> dict[str, Json]:
     return found
 
 
+def _by_id[T](name: str) -> dict[int, T]:
+    found: dict[str, T] = json.loads((FIXTURES / name).read_text())
+    return {int(key): value for key, value in found.items()}
+
+
 @functools.cache
 def applications() -> dict[int, str]:
-    found: dict[str, str] = json.loads((FIXTURES / "applications.json").read_text())
-    return {int(key): name for key, name in found.items()}
+    return _by_id("applications.json")
+
+
+@functools.cache
+def categories() -> dict[int, str]:
+    return _by_id("application_classes.json")
+
+
+@functools.cache
+def application_categories() -> dict[int, int]:
+    return _by_id("application_categories.json")
 
 
 def snapshot(stage: str) -> Snapshot:
-    return snapshot_from_json(stage_json(stage), applications())
+    return snapshot_from_json(
+        stage_json(stage), applications(), categories(), application_categories()
+    )
+
+
+def rule_step(name: str) -> dict[str, Json]:
+    return json.loads((FIXTURES / "rule_steps" / f"{name}.json").read_text())
 
 
 def readable[T](found: T | Unrepresentable) -> T:

@@ -8,6 +8,7 @@ import pytest
 import yaml
 from pydantic import BaseModel, TypeAdapter, ValidationError
 from pyvelo.config.flatten import flatten
+from pyvelo.config.load import validation_problems
 from pyvelo.config.model import (
     AddressGroup,
     Edge,
@@ -16,6 +17,13 @@ from pyvelo.config.model import (
     json_schemas,
 )
 from pyvelo.config.model.common import Duration, SortedSet
+from pyvelo.config.model.policy import (
+    DEFAULT_RULES,
+    PolicyAction,
+    PolicyMatch,
+    PolicyRoutes,
+    Steering,
+)
 from pyvelo.config.model.profile import PerEdge
 
 DATA = Path(__file__).parent / "hub_and_spokes"
@@ -35,6 +43,18 @@ def refused(model: type[BaseModel], data: dict[str, Any]) -> str:
     with pytest.raises(ValidationError) as caught:
         model.model_validate(data)
     return str(caught.value)
+
+
+def problems(model: type[BaseModel], data: dict[str, Any]) -> list[str]:
+    with pytest.raises(ValidationError) as caught:
+        model.model_validate(data)
+    return [str(problem) for problem in validation_problems(caught.value, None)]
+
+
+def spoke_with(**action: Any) -> dict[str, Any]:
+    data = load("profiles/ut1-spoke.yaml")
+    data["segments"]["Global Segment"]["business_policy"][0]["action"].update(action)
+    return data
 
 
 @pytest.mark.parametrize(
@@ -239,3 +259,272 @@ def test_interface_modes_are_required_in_the_schema() -> None:
     defs = cast("dict[str, Any]", json_schemas()["Profile"])["$defs"]
     for name in ("Access", "Trunk", "Routed", "Disabled"):
         assert "mode" in defs[name]["required"]
+
+
+def test_a_policy_action_states_its_defaults() -> None:
+    action = PolicyAction(priority="high")
+    assert action.model_dump(mode="json") == {
+        "priority": "high",
+        "service_class": "transactional",
+        "routes": {"internet": "multi-path", "edges": "multi-path", "nsds": "direct"},
+        "backhaul_hubs": [],
+        "steering": {
+            "mode": "auto",
+            "transport_group": None,
+            "port": None,
+            "loss_pct": None,
+            "jitter_ms": None,
+        },
+        "scope": "any",
+    }
+    assert PolicyMatch(category="Web").ip_version == "both"
+
+
+def test_application_and_category_together_refused() -> None:
+    assert problems(PolicyMatch, {"application": "Salesforce", "category": "Web"}) == [
+        "give an application or a category, not both"
+    ]
+
+
+def test_a_match_of_nothing_refused() -> None:
+    assert problems(PolicyMatch, {"ip_version": "ipv4"}) == [
+        "give an application, a category or a destination"
+    ]
+
+
+def test_transport_group_and_port_together_refused() -> None:
+    assert problems(
+        Steering,
+        {"mode": "preferred", "transport_group": "public-wired", "port": "GE3"},
+    ) == ["port: give a transport group or a port, not both"]
+
+
+def test_a_threshold_without_error_correction_refused() -> None:
+    assert problems(Steering, {"mode": "preferred", "loss_pct": "4.00"}) == [
+        "loss_pct: only error-correction has thresholds; drop loss_pct"
+    ]
+
+
+def test_error_correction_without_loss_refused() -> None:
+    assert problems(Steering, {"mode": "error-correction"}) == [
+        "loss_pct: error-correction needs the loss that turns it on"
+    ]
+
+
+def test_realtime_error_correction_without_jitter_refused() -> None:
+    steering = {"mode": "error-correction", "loss_pct": "2.00"}
+    data = {"priority": "high", "service_class": "realtime", "steering": steering}
+    assert problems(PolicyAction, data) == [
+        (
+            "steering.jitter_ms: error-correction of realtime traffic needs the jitter"
+            " that turns it on"
+        )
+    ]
+
+
+def test_jitter_on_transactional_traffic_refused() -> None:
+    steering = {"mode": "error-correction", "loss_pct": "4.00", "jitter_ms": 15}
+    assert problems(PolicyAction, {"priority": "high", "steering": steering}) == [
+        (
+            "steering.jitter_ms: only realtime traffic has a jitter threshold, not"
+            " transactional; drop jitter_ms"
+        )
+    ]
+
+
+def test_error_correction_on_bulk_traffic_refused() -> None:
+    steering = {"mode": "error-correction", "loss_pct": "4.00"}
+    data = {"priority": "high", "service_class": "bulk", "steering": steering}
+    assert problems(PolicyAction, data) == [
+        "steering.mode: bulk traffic cannot use error-correction"
+    ]
+
+
+def test_backhaul_outside_the_internet_scope_refused() -> None:
+    data = {
+        "priority": "high",
+        "routes": {"internet": "backhaul"},
+        "backhaul_hubs": ["ut1-hub-1"],
+    }
+    assert problems(PolicyAction, data) == [
+        "routes.internet: backhaul needs scope internet, not any"
+    ]
+
+
+def test_backhaul_without_a_hub_refused() -> None:
+    data = {"priority": "high", "scope": "internet", "routes": {"internet": "backhaul"}}
+    assert problems(PolicyAction, data) == [
+        "backhaul_hubs: internet backhaul needs at least one hub"
+    ]
+
+
+def test_hubs_without_backhaul_refused() -> None:
+    assert problems(
+        PolicyAction, {"priority": "high", "backhaul_hubs": ["ut1-hub-1"]}
+    ) == ["backhaul_hubs: only internet backhaul has hubs; drop backhaul_hubs"]
+
+
+def test_edge_scope_letting_the_vco_choose_refused() -> None:
+    data = {"priority": "high", "scope": "edge", "routes": {"edges": "auto"}}
+    assert problems(PolicyAction, data) == ["routes.edges: scope edge needs multi-path"]
+
+
+def test_backhaul_through_an_edge_that_is_no_vpn_hub_refused() -> None:
+    data = spoke_with(
+        scope="internet",
+        routes={"internet": "backhaul"},
+        backhaul_hubs=["ut1-spoke-1"],
+    )
+    assert problems(Profile, data) == [
+        (
+            'segments["Global Segment"].business_policy.critical-app.action'
+            ".backhaul_hubs: ut1-spoke-1 is not a VPN hub of the segment; name one"
+            " of: ut1-hub-1"
+        )
+    ]
+
+
+def test_steering_to_a_port_the_profile_lacks_refused() -> None:
+    assert problems(
+        Profile, spoke_with(steering={"mode": "available", "port": "GE9"})
+    ) == [
+        (
+            'segments["Global Segment"].business_policy.critical-app.action'
+            ".steering.port: GE9 is not a port of the profile; name one of: GE1, GE2,"
+            " GE3, GE4, GE5, GE6, LAG1, LAG2, SFP1, SFP2"
+        )
+    ]
+
+
+def test_some_default_rules_refused() -> None:
+    data = load("profiles/ut1-spoke.yaml")
+    data["segments"]["Global Segment"]["default_rules"] = {
+        "Default-Any-UDP": {"priority": "high"}
+    }
+    assert problems(Profile, data) == [
+        (
+            'segments["Global Segment"].default_rules: missing Default-Internet-UDP,'
+            " Default-Internet-Other, Default-Any-Other; give all of"
+            " Default-Internet-UDP, Default-Internet-Other, Default-Any-UDP,"
+            " Default-Any-Other or none"
+        )
+    ]
+
+
+def test_backhaul_on_a_default_rule_for_any_destination_refused() -> None:
+    data = load("profiles/ut1-spoke.yaml")
+    backhaul = {
+        "priority": "high",
+        "routes": {"internet": "backhaul"},
+        "backhaul_hubs": ["ut1-hub-1"],
+    }
+    defaults = {name: {"priority": "normal"} for name in DEFAULT_RULES}
+    data["segments"]["Global Segment"]["default_rules"] = {
+        **defaults,
+        "Default-Any-UDP": backhaul,
+    }
+    assert problems(Profile, data) == [
+        (
+            'segments["Global Segment"].default_rules.Default-Any-UDP.routes.internet:'
+            " backhaul needs scope internet, not any"
+        )
+    ]
+
+
+def test_the_profile_schema_lists_the_policy_fields() -> None:
+    defs = cast("dict[str, Any]", json_schemas()["Profile"])["$defs"]
+    assert set(defs["PolicyMatch"]["properties"]) == {
+        "application",
+        "category",
+        "destination",
+        "ip_version",
+    }
+    assert set(defs["PolicyAction"]["properties"]) == {
+        "priority",
+        "service_class",
+        "scope",
+        "routes",
+        "backhaul_hubs",
+        "steering",
+    }
+    assert "scope" not in defs["DefaultRuleAction"]["properties"]
+    assert set(defs["Steering"]["properties"]) == {
+        "mode",
+        "transport_group",
+        "port",
+        "loss_pct",
+        "jitter_ms",
+    }
+    assert set(defs["PolicyRoutes"]["properties"]) == set(PolicyRoutes.model_fields)
+    assert "default_rules" in defs["Segment"]["properties"]
+    assert all(
+        "description" in field
+        for name in ("PolicyRoutes", "Steering", "DefaultRuleAction")
+        for field in defs[name]["properties"].values()
+    )
+
+
+@pytest.mark.parametrize(
+    ("threshold", "message"),
+    [
+        ({"loss_pct": "100.01"}, "loss_pct: Input should be less than or equal to 100"),
+        ({"loss_pct": "-1"}, "loss_pct: Input should be greater than or equal to 0"),
+        (
+            {"loss_pct": "4.00", "jitter_ms": -1},
+            "jitter_ms: Input should be greater than or equal to 0",
+        ),
+    ],
+)
+def test_thresholds_out_of_range_refused(
+    threshold: dict[str, object], message: str
+) -> None:
+    assert problems(Steering, {"mode": "error-correction", **threshold}) == [message]
+
+
+def test_an_ipv6_only_match_refused() -> None:
+    assert problems(PolicyMatch, {"category": "Web", "ip_version": "ipv6"}) == [
+        "ip_version: Input should be 'both' or 'ipv4'"
+    ]
+
+
+@pytest.mark.parametrize(
+    "target", [{"transport_group": "public-wired"}, {"port": "GE3"}]
+)
+def test_a_target_under_auto_steering_refused(target: dict[str, str]) -> None:
+    (name,) = target
+    assert problems(Steering, target) == [
+        f"{name}: mode auto steers to no target; drop {name}"
+    ]
+
+
+def test_a_backhaul_hub_listed_twice_refused() -> None:
+    data = {
+        "priority": "high",
+        "scope": "internet",
+        "routes": {"internet": "backhaul"},
+        "backhaul_hubs": ["ut1-hub-1", "ut1-hub-1"],
+    }
+    assert problems(PolicyAction, data) == [
+        "backhaul_hubs: name 'ut1-hub-1' is used more than once; give each its own"
+    ]
+
+
+def test_error_correction_on_a_default_rule_refused() -> None:
+    data = load("profiles/ut1-spoke.yaml")
+    defaults: dict[str, Any] = {name: {"priority": "normal"} for name in DEFAULT_RULES}
+    steering = {"mode": "error-correction", "loss_pct": "4.00"}
+    defaults["Default-Any-Other"] = {"priority": "normal", "steering": steering}
+    data["segments"]["Global Segment"]["default_rules"] = defaults
+    assert problems(Profile, data) == [
+        (
+            'segments["Global Segment"].default_rules.Default-Any-Other.steering.mode:'
+            " a default rule cannot use error-correction"
+        )
+    ]
+
+
+def test_a_loss_threshold_with_three_decimal_places_refused() -> None:
+    steering = {"mode": "error-correction", "loss_pct": "4.567"}
+    assert problems(Steering, steering) == [
+        "loss_pct: Decimal input should have no more than 2 decimal places"
+    ]

@@ -3,7 +3,7 @@ from collections import Counter
 from typing import TYPE_CHECKING, Final, cast, final
 
 import httpx2
-from lab_stages import applications, stage_json
+from lab_stages import application_categories, applications, categories, stage_json
 from pyvelo.client import VcoClient
 from pyvelo.core.json import Json
 from pyvelo.testing import make_jsonrpc_response, make_transport
@@ -112,20 +112,26 @@ class LabVco:
         return answers[method]()
 
 
+def catalogue_classes() -> list[str]:
+    found = categories()
+    return [found.get(number, f"class {number}") for number in range(max(found) + 1)]
+
+
 def _catalogue() -> Json:
+    classes: list[Json] = [*catalogue_classes()]
     return {
         "applications": [
             {
                 "id": number,
                 "displayName": name,
-                "class": 0,
+                "class": application_categories()[number],
                 "description": "",
                 "knownIpPortMapping": {},
                 "protocolPortMapping": {},
             }
             for number, name in applications().items()
         ],
-        "applicationClasses": [],
+        "applicationClasses": classes,
         "applicationClassToApplication": {},
         "applicationToApplicationClass": {},
     }

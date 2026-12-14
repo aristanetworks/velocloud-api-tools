@@ -1,6 +1,7 @@
 """Reads of an edge's BGP in each segment: neighbors and route filters."""
 
 import json
+import re
 from dataclasses import dataclass
 from ipaddress import IPv4Address, IPv4Network
 from typing import Final, Literal, TypedDict, override
@@ -26,6 +27,7 @@ from pyvelo.config.model.edge import Bgp, FilterRule, Neighbor
 from pyvelo.config.snapshot import EdgeWire
 from pyvelo.core.json import Json, is_dict
 
+DIGITS: Final = re.compile(r"[0-9]+")
 TYPICAL: Final[dict[str, Json]] = {
     "holdtime": "180",
     "keepalive": "60",
@@ -206,14 +208,14 @@ def _neighbors(raw: Json, names: dict[str, str]) -> Read[dict[IPv4Address, Neigh
 
 def _local_as(block: dict[str, Json]) -> Read[int]:
     asn, lower = block.get("ASN"), block.get("asn")
-    if lower is not None and str(lower) != str(asn):
+    if asn is not None and lower is not None and str(lower) != str(asn):
         return Unrepresentable(
             f"ASN is {json.dumps(asn)} but asn is {json.dumps(lower)}"
         )
-    try:
-        return int(str(asn))
-    except ValueError:
-        return Unrepresentable(f"ASN is {json.dumps(asn)}, not a number")
+    key, value = ("asn", lower) if asn is None and lower is not None else ("ASN", asn)
+    if isinstance(value, bool) or not DIGITS.fullmatch(str(value)):
+        return Unrepresentable(f"{key} is {json.dumps(value)}, not a number")
+    return int(str(value))
 
 
 def _bgp(block: dict[str, Json]) -> Read[Bgp]:

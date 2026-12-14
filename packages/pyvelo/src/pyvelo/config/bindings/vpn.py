@@ -78,6 +78,17 @@ def _edges(label: str, raw: Json, names: Names) -> Read[tuple[str, ...]]:
     return tuple(found)
 
 
+def _dormant(detail: dict[str, Json]) -> dict[str, Json]:
+    dynamic = as_object(TYPICAL_DETAIL["dynamic"])
+    stated = as_object(detail.get("dynamic")).get("enabled")
+    cloud = detail.get("useCloudGateway")
+    return {
+        **TYPICAL_DETAIL,
+        "dynamic": {**dynamic, "enabled": stated if isinstance(stated, bool) else True},
+        "useCloudGateway": cloud if isinstance(cloud, bool) else True,
+    }
+
+
 def _roles_problem(
     wire: ProfileWire, segment: str, vpn: Vpn, names: Names
 ) -> Unrepresentable | None:
@@ -107,8 +118,9 @@ def _vpn(
     wire: ProfileWire, segment: str, block: Mapping[str, Json], names: Names
 ) -> Read[Vpn]:
     hub_list = as_object(block.get("edgeToEdgeHub"))
+    detail = as_object(block.get("edgeToEdgeDetail"))
     if problem := expect("VPN", block, TYPICAL) or expect(
-        "VPN edgeToEdgeDetail", as_object(block.get("edgeToEdgeDetail")), TYPICAL_DETAIL
+        "VPN edgeToEdgeDetail", detail, _dormant(detail)
     ):
         return problem
     hubs = _edges("VPN hub", hub_list.get("vpnHubs"), names)

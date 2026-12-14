@@ -2,7 +2,7 @@
 
 from collections import Counter
 from datetime import timedelta
-from ipaddress import IPv4Interface, IPv4Network
+from ipaddress import IPv4Interface
 from typing import Annotated, Final, Literal, Self, cast
 
 from pydantic import Field, model_validator
@@ -10,9 +10,12 @@ from pydantic import Field, model_validator
 from pyvelo.config.flatten import render_path
 from pyvelo.config.model.common import (
     GLOBAL_SEGMENT,
+    Destination,
     Duration,
     Family,
+    GroupRef,
     Name,
+    RuleName,
     SegmentName,
     SortedSet,
     UserModel,
@@ -23,7 +26,45 @@ from pyvelo.config.model.common import (
     refuse,
     repeated_names,
 )
+from pyvelo.config.model.policy import (
+    BusinessPolicyRule,
+    DefaultRuleAction,
+    DefaultRuleName,
+    PolicyAction,
+    PolicyMatch,
+    PolicyRoutes,
+    Steering,
+    policy_problems,
+    steering_port_problems,
+)
 from pyvelo.config.ownership import Ordered, Ref
+
+__all__ = [
+    "Access",
+    "BusinessPolicyRule",
+    "CloudSecurity",
+    "DefaultRuleAction",
+    "Destination",
+    "DhcpServer",
+    "Disabled",
+    "FirewallMatch",
+    "FirewallRule",
+    "GroupRef",
+    "Interface",
+    "ModelSettings",
+    "PerEdge",
+    "PolicyAction",
+    "PolicyMatch",
+    "PolicyRoutes",
+    "Profile",
+    "Routed",
+    "Segment",
+    "Shared",
+    "Steering",
+    "Trunk",
+    "Vlan",
+    "Vpn",
+]
 
 
 class Vpn(UserModel):
@@ -163,16 +204,6 @@ class ModelSettings(UserModel):
     """Every wired and SFP port of the model, by port name, such as GE1 or SFP1."""
 
 
-class GroupRef(UserModel):
-    """An address group, by name."""
-
-    address_group: Annotated[Name, Ref("AddressGroup")]
-    """An address group, by name."""
-
-
-type Destination = IPv4Network | GroupRef
-
-
 class FirewallMatch(UserModel):
     """The traffic a firewall rule matches."""
 
@@ -183,45 +214,12 @@ class FirewallMatch(UserModel):
 class FirewallRule(UserModel):
     """A firewall rule."""
 
-    name: Name
+    name: RuleName
     """The rule's name; unique within the firewall rules."""
     match: FirewallMatch
     """The traffic the rule applies to."""
     action: Literal["allow", "deny"]
     """allow or deny the matched traffic."""
-
-
-class PolicyMatch(UserModel):
-    """The traffic a business policy rule matches; give at least one field."""
-
-    application: str | None = None
-    """An application, by the name the VCO shows, such as Salesforce."""
-    destination: Destination | None = None
-    """A prefix or an address group."""
-
-    @model_validator(mode="after")
-    def _matches_something(self) -> Self:
-        if self.application is None and self.destination is None:
-            raise ValueError("match: give an application, a destination or both")
-        return self
-
-
-class PolicyAction(UserModel):
-    """What a business policy rule does to matched traffic."""
-
-    priority: Literal["high", "normal", "low"]
-    """The priority the matched traffic gets: high, normal or low."""
-
-
-class BusinessPolicyRule(UserModel):
-    """A business policy rule."""
-
-    name: Name
-    """The rule's name; unique within the business policy."""
-    match: PolicyMatch
-    """The traffic the rule applies to."""
-    action: PolicyAction
-    """What the matched traffic gets."""
 
 
 class Segment(UserModel):
@@ -235,6 +233,8 @@ class Segment(UserModel):
     """Firewall rules, applied in the order listed."""
     business_policy: Annotated[tuple[BusinessPolicyRule, ...], Ordered("name")] = ()
     """Business policy rules, applied in the order listed."""
+    default_rules: dict[DefaultRuleName, DefaultRuleAction] | None = None
+    """The fixed Default-* rules' actions, all four by name; absent leaves them."""
 
 
 class Profile(UserModel):
@@ -260,6 +260,7 @@ class Profile(UserModel):
     @model_validator(mode="after")
     def _consistent(self) -> Self:
         problems = self._vlan_id_problems()
+        ports = frozenset(p for s in self.models.values() for p in s.interfaces)
         for family, settings in self.models.items():
             problems += self._interface_problems(family, settings)
         for name, segment in self.segments.items():
@@ -270,6 +271,10 @@ class Profile(UserModel):
             problems += repeated_names(
                 (*at, "business_policy"), (r.name for r in segment.business_policy)
             )
+            hubs = segment.vpn.hubs if segment.vpn else ()
+            rules, defaults = segment.business_policy, segment.default_rules
+            problems += policy_problems(at, hubs, rules, defaults)
+            problems += steering_port_problems(at, ports, rules, defaults)
         refuse(problems)
         return self
 

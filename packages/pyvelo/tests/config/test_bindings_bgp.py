@@ -140,6 +140,36 @@ def test_a_matching_lower_case_asn_is_accepted() -> None:
     assert found.local_as == 65000
 
 
+@pytest.mark.parametrize("upper", ["absent", None])
+def test_a_lower_case_asn_reads_as_the_as_when_asn_is_unset(upper: object) -> None:
+    def lower_only(bgp: Any) -> None:
+        if upper == "absent":
+            del bgp["ASN"]
+        else:
+            bgp["ASN"] = upper
+        bgp["asn"] = 65001
+
+    found = read(changed(lower_only))
+    assert isinstance(found, Bgp)
+    assert found.local_as == 65001
+
+
+@pytest.mark.parametrize("value", [" 65000", "65_000", "-65000"])
+def test_an_asn_not_in_digits_is_unrepresentable(value: str) -> None:
+    def spelled(bgp: Any) -> None:
+        bgp["ASN"] = value
+
+    assert read(changed(spelled)) == Unrepresentable(f'ASN is "{value}", not a number')
+
+
+def test_a_lower_case_asn_not_in_digits_names_its_key() -> None:
+    def lower_only(bgp: Any) -> None:
+        del bgp["ASN"]
+        bgp["asn"] = "65_000"
+
+    assert read(changed(lower_only)) == Unrepresentable('asn is "65_000", not a number')
+
+
 def test_a_neighbor_filter_with_no_such_filter_is_unrepresentable() -> None:
     def dangling(bgp: Any) -> None:
         bgp["neighbors"][0]["outboundFilter"]["ids"] = ["missing"]
