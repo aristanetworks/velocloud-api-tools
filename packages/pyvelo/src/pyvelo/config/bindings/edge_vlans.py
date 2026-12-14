@@ -70,7 +70,7 @@ def _differs(
 
 
 def _unaddressed(row: _EdgeNetwork, made: dict[str, Json]) -> bool:
-    """Whether the row has no address and the profile row's prefix: no address yet."""
+    """Whether the row is one a profile write adds: no address, the profile's prefix."""
     return row["cidrIp"] is None and row["cidrPrefix"] == made.get("cidrPrefix")
 
 
