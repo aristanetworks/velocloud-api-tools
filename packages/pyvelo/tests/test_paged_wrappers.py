@@ -17,6 +17,7 @@ from pyvelo.client.schemas.event import (
     GetOperatorEventsList,
     GetProxyEventsList,
 )
+from pyvelo.client.schemas.firewall_log import GetFirewallLogs
 from pyvelo.client.schemas.metrics import GetEdgeFlowVisibilityMetrics
 from pyvelo.client.schemas.monitoring import (
     GetLinkDegradationDetails,
@@ -66,6 +67,7 @@ WRAPPERS: list[tuple[str, Callable[[], Any]]] = [
         "get_wss_location_creation_status",
         lambda: GetWssLocationCreationStatus(integration_id=1),
     ),
+    ("get_firewall_logs", lambda: GetFirewallLogs(interval=INTERVAL)),
 ]
 
 

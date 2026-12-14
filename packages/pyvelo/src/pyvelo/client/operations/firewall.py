@@ -1,10 +1,14 @@
-"""The client's ``firewall/`` methods: the firewall rules and categories."""
+"""The client's ``firewall/`` methods: the firewall rules, categories and logs."""
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Protocol
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, Final, Protocol, cast
 
+from pyvelo.client.exceptions import VcoOperationError
+from pyvelo.client.filters.translate import split
 from pyvelo.client.operations._tagging import SECURITY, domain_tag
+from pyvelo.client.paged import LateReport, Paged
 from pyvelo.client.schemas.firewall import (
     GetEnterpriseFirewallRules,
     GetEnterpriseFirewallRulesResult,
@@ -13,9 +17,70 @@ from pyvelo.client.schemas.firewall import (
     GetUrlFilteringCategories,
     GetUrlFilteringCategoriesResult,
 )
+from pyvelo.client.schemas.firewall_log import FirewallLogEntry, GetFirewallLogs
+from pyvelo.client.schemas.firewall_log_filter_spec import firewall_log_spec
+from pyvelo.core import (
+    ApiInterval,
+    PaginatedResult,
+    PaginatedVcoModel,
+    PaginationMetadata,
+    missing_or,
+)
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator, Callable
+
     from pyvelo.client._client_protocol import VcoClientBaseProtocol
+    from pyvelo.client.protocol import VcoClientProtocol
+    from pyvelo.client.schemas.search import SearchReply
+    from pyvelo.core.filters import Filter
+
+_FIREWALL_LOGS: Final = "edgeFirewall"
+SEARCH_WINDOW: Final = 10_000
+_EPOCH: Final = datetime(1970, 1, 1, tzinfo=UTC)
+_ARRIVAL: Final = {"hit": "rows arrive newest first", "row": "rows arrive oldest first"}
+_RETENTION: Final = "the VCO keeps about 7 to 14 days of firewall logs"
+
+type _Span = tuple[int, int]
+
+
+def _ms(moment: datetime) -> int:
+    return (moment - _EPOCH) // timedelta(milliseconds=1)
+
+
+def _iso(ms: int) -> str:
+    moment = _EPOCH + timedelta(milliseconds=ms)
+    return moment.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _span(interval: ApiInterval) -> _Span:
+    return _ms(interval.start), _ms(missing_or(interval.end, datetime.now(UTC)))
+
+
+def _params(
+    span: _Span, offset: int, size: int, server: dict[str, str]
+) -> dict[str, str]:
+    start, end = span
+    times = {"startTime": _iso(start), "endTime": _iso(end)}
+    return {**times, "from": str(offset), "size": str(size), **server}
+
+
+def _size(limit: int, reply: SearchReply, offset: int) -> int:
+    size = min(limit, reply.meta_data.max_limit or limit)
+    return min(size, SEARCH_WINDOW - offset) if reply.form == "hit" else size
+
+
+def _halves(span: _Span, count: int) -> list[_Span]:
+    start, end = span
+    if start == end:
+        raise VcoOperationError(
+            f"search/{_FIREWALL_LOGS}",
+            f"{count} firewall log entries share the timestamp {_iso(start)}, more "
+            f"than the {SEARCH_WINDOW} the search API reads at once: use a narrower "
+            f"filter",
+        )
+    middle = (start + end) // 2
+    return [(start, middle), (middle + 1, end)]
 
 
 class FirewallMixin(Protocol):
@@ -98,4 +163,76 @@ class FirewallMixin(Protocol):
             "firewall/getUrlFilteringCategories",
             request,
             GetUrlFilteringCategoriesResult,
+        )
+
+    @domain_tag(SECURITY)
+    def get_firewall_logs(
+        self: VcoClientBaseProtocol,
+        request: GetFirewallLogs,
+        *,
+        filters: Filter | None = None,
+    ) -> Paged[FirewallLogEntry]:
+        """Read an enterprise's firewall log entries over the request's interval.
+
+        The reply form decides the filter's split, so ``filter_report`` is None until
+        the first page is read and keeps the report recorded then.
+        """
+        cell = LateReport()
+        keep: Callable[[FirewallLogEntry], bool] | None = None
+
+        def cell_keep(entry: FirewallLogEntry) -> bool:
+            return keep is None or keep(entry)
+
+        async def fetch(
+            paged_request: PaginatedVcoModel,
+        ) -> AsyncGenerator[PaginatedResult[FirewallLogEntry]]:
+            from pyvelo.resolvers.enterprise import enterprise_logical_id  # noqa: PLC0415 (the resolvers import the composed client)
+
+            nonlocal keep
+            logical_id = await enterprise_logical_id(
+                cast("VcoClientProtocol", self), missing_or(request.enterprise_id, None)
+            )
+            limit = missing_or(
+                cast("GetFirewallLogs", paged_request).limit,
+                GetFirewallLogs.max_page_size,
+            )
+            span = _span(request.interval)
+            reply = await self.search(
+                _FIREWALL_LOGS,
+                logical_id,
+                _params(span, 0, 1 if filters is not None else limit, {}),
+            )
+            unread = filters is None
+            plan = split(filters, firewall_log_spec(reply.form), None)
+            keep = plan.client
+            if cell.value is None:
+                notes = (_ARRIVAL[reply.form], _RETENTION)
+                cell.value = plan.report._replace(notes=notes)
+            server = plan.server or {}
+            seen: set[str] = set()
+            windows = [span]
+            while windows:
+                window = windows.pop()
+                offset = 0
+                while True:
+                    if not unread:
+                        size = _size(limit, reply, offset)
+                        params = _params(window, offset, size, server)
+                        reply = await self.search(_FIREWALL_LOGS, logical_id, params)
+                    unread = False
+                    if reply.form == "hit" and reply.count > SEARCH_WINDOW:
+                        windows.extend(_halves(window, reply.count))
+                        break
+                    rows = [FirewallLogEntry.of(row, reply.form) for row in reply.data]
+                    offset += len(rows)
+                    fresh = [e for e in rows if e.search_id not in seen]
+                    seen.update(e.search_id for e in fresh if e.search_id is not None)
+                    done = not rows or offset >= reply.count
+                    meta = PaginationMetadata(more=not done or bool(windows))
+                    yield PaginatedResult.model_construct(metadata=meta, data=fresh)
+                    if done:
+                        break
+
+        return (
+            Paged(fetch, request).reported_late(cell).filter(cell_keep, budgeted=False)
         )

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncGenerator, Callable, Generator, Iterable, Sequence
 from contextlib import aclosing
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, cast, final, override
 
 from pydantic import MISSING
@@ -29,6 +30,14 @@ class Collected[T](NamedTuple):
     reason: TruncationReason | None = None
     scanned: int = 0
     matched: int = 0
+
+
+@final
+@dataclass(slots=True)
+class LateReport:
+    """A read's filter report, recorded when its first page arrives."""
+
+    value: FilterReport | None = None
 
 
 @final
@@ -63,11 +72,14 @@ class Paged[T]:
         self._has_more = False
         self._next_page_link: str | None = None
         self._filter_report: FilterReport | None = None
+        self._late: LateReport | None = None
         self._sort: tuple[Callable[[Any], Any], bool] | None = None
 
     @property
     def filter_report(self) -> FilterReport | None:
         """What was filtered and sorted on the VCO and what in pyvelo, if recorded."""
+        if self._late is not None:
+            return self._late.value
         return self._filter_report
 
     @property
@@ -160,6 +172,12 @@ class Paged[T]:
         derived._filter_report = report
         return derived
 
+    def reported_late(self, cell: LateReport) -> Paged[T]:
+        """The same read whose report is *cell*'s; local parts there budget it."""
+        derived = self._derive()
+        derived._late = cell
+        return derived
+
     def sorted(self, key: Callable[[T], object], *, reverse: bool = False) -> Paged[T]:
         """The items in *key* order, served once every page is read within the budget.
 
@@ -218,6 +236,7 @@ class Paged[T]:
         )
         derived._filtered = self._filtered
         derived._filter_report = self._filter_report
+        derived._late = self._late
         derived._sort = self._sort
         derived._transform = cast("Callable[[list[Any]], list[U]]", self._transform)
         return derived
@@ -233,7 +252,8 @@ class Paged[T]:
     def _budget(self, max_items: int | None) -> int:
         if self._scan_budget is not None:
             return self._scan_budget
-        if not self._filtered:
+        late = self._late.value if self._late is not None else None
+        if not self._filtered and (late is None or not late.local):
             return 0
         if max_items is None:
             return FILTERED_SCAN_BUDGET
@@ -264,9 +284,9 @@ class Paged[T]:
         self._scanned = self._matched = 0
         self._truncated = False
         self._truncated_reason = None
-        budget = self._budget(max_items)
         async with aclosing(self._fetch(self._first_request(max_items))) as results:
             async for result in results:
+                budget = self._budget(max_items)
                 meta = result.metadata
                 self._has_more = meta.more
                 self._next_page_link = meta.next_page_link if meta.more else None

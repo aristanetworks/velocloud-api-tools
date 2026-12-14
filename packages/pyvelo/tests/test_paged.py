@@ -6,12 +6,14 @@ import pytest
 from pydantic import MISSING
 from pyvelo.client import Collected, Paged, VcoScanBudgetError
 from pyvelo.client.filters.report import FilterReport
+from pyvelo.client.paged import LateReport
 from pyvelo.core import (
     PaginatedResult,
     PaginatedVcoModel,
     PaginationMetadata,
     VcoModel,
 )
+from pyvelo.core.filters import F
 
 
 class Item(VcoModel):
@@ -512,6 +514,33 @@ async def test_report_survives_derivations() -> None:
     assert reported.sorted(by_n).filter_report is REPORT
     assert reported.sorted(by_n).within(3).filter_report is REPORT
     assert await reported.map(by_n) == [0, 1, 0, 1]
+
+
+async def test_a_late_report_is_read_from_its_cell_by_every_derived_read() -> None:
+    paged, _ = make(rows(2, 2))
+    cell = LateReport()
+    late = paged.reported_late(cell)
+    derived = late.filter(bool).within(3).map(by_n)
+    assert late.filter_report is None
+    assert derived.filter_report is None
+    cell.value = REPORT
+    assert late.filter_report is REPORT
+    assert derived.filter_report is REPORT
+    assert paged.filter_report is None
+
+
+async def test_a_late_report_with_local_parts_budgets_an_unbudgeted_filter() -> None:
+    without, _ = make(rows(10, 2))
+    plain = (
+        await without.reported_late(LateReport())
+        .filter(keep_none, budgeted=False)
+        .collect(1)
+    )
+    assert (plain.scanned, plain.truncated) == (20, False)
+    cell = LateReport(FilterReport(sent=(), local=(F.n == 1,)))
+    paged, _ = make(rows(10, 2))
+    late = await paged.reported_late(cell).filter(keep_none, budgeted=False).collect(1)
+    assert (late.scanned, late.reason) == (10, "scan_budget")
 
 
 async def test_reported_keeps_transform_and_budget() -> None:

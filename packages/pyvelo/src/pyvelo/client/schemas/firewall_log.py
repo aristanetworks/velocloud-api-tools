@@ -1,7 +1,9 @@
-"""A firewall log entry, read from either form of search reply."""
+"""A firewall log read, and its entry read from either form of search reply."""
 
 from datetime import UTC, datetime
-from typing import Any, Literal, Self
+from typing import Any, ClassVar, Literal, Self
+
+from pydantic import MISSING
 
 from pyvelo.client.enums.firewall_log import (
     FilteringAction,
@@ -11,9 +13,9 @@ from pyvelo.client.enums.firewall_log import (
     UrlReputationBand,
 )
 from pyvelo.client.exceptions import VcoOperationError
-from pyvelo.core import VcoModel
+from pyvelo.core import ApiInterval, PaginatedVcoModel, VcoModel
 
-__all__ = ["FirewallLogEntry"]
+__all__ = ["FirewallLogEntry", "GetFirewallLogs"]
 
 _SEVERITY_BY_CODE = {
     1: FirewallSeverity.CRITICAL,
@@ -210,3 +212,15 @@ class FirewallLogEntry(VcoModel):
                 "ipCategories": _ints(mal_ip.get("ipCategories")),
             }
         )
+
+
+class GetFirewallLogs(PaginatedVcoModel):
+    """A read of an enterprise's firewall logs over an interval."""
+
+    enterprise_id: int | MISSING = MISSING
+    """The enterprise; the session's own when unset."""
+    interval: ApiInterval
+    """Both ends inclusive; an unset end is now."""
+    limit: int | MISSING = MISSING
+    """Rows per page."""
+    max_page_size: ClassVar[int] = 1000

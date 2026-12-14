@@ -62,6 +62,7 @@ _PAGED_OPERATIONS = {
     "MonitoringMixin.get_link_degradation_details",
     "MetricsMixin.get_edge_flow_visibility_metrics",
     "MonitoringMixin.get_wss_location_creation_status",
+    "FirewallMixin.get_firewall_logs",
 }
 
 
@@ -313,6 +314,7 @@ _TRANSPORT_CALLS = frozenset(
         "paged",
         "rest",
         "rest_list",
+        "search",
     }
 )
 
