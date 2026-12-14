@@ -7,6 +7,7 @@ import pytest
 from pyvelo.client import FilterError, Paged, VcoOperationError
 from pyvelo.client.exceptions import VcoHttpError
 from pyvelo.client.schemas.firewall_log import FirewallLogEntry, GetFirewallLogs
+from pyvelo.client.schemas.search import ReplyForm
 from pyvelo.core import ApiInterval
 from pyvelo.core.filters import F
 
@@ -52,7 +53,7 @@ class FakeSearch:
         self,
         rows: list[dict[str, Any]],
         *,
-        form: str = "hit",
+        form: ReplyForm = "hit",
         max_limit: int = 2000,
         unstable: bool = False,
     ) -> None:

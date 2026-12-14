@@ -20,7 +20,11 @@ from pyvelo.client.schemas.firewall import (
     GetUrlFilteringCategories,
     GetUrlFilteringCategoriesResult,
 )
-from pyvelo.client.schemas.firewall_log import FirewallLogEntry, GetFirewallLogs
+from pyvelo.client.schemas.firewall_log import (
+    FIREWALL_LOG_RESOURCE,
+    FirewallLogEntry,
+    GetFirewallLogs,
+)
 from pyvelo.client.schemas.firewall_log_filter_spec import (
     HIT_REPLY_SPEC,
     ROW_REPLY_SPEC,
@@ -42,7 +46,7 @@ if TYPE_CHECKING:
     from pyvelo.client.schemas.search import SearchReply
     from pyvelo.core.filters import Filter
 
-_FIREWALL_LOGS: Final = "edgeFirewall"
+_METHOD: Final = f"search/{FIREWALL_LOG_RESOURCE}"
 _SEARCH_WINDOW: Final = 10_000
 _EPOCH: Final = datetime(1970, 1, 1, tzinfo=UTC)
 _ARRIVAL: Final = {"hit": "rows arrive newest first", "row": "rows arrive oldest first"}
@@ -92,7 +96,7 @@ def _entries(
         cell.missing += reply.count - offset
     elif not reply.data and offset < reply.count:
         raise VcoOperationError(
-            f"search/{_FIREWALL_LOGS}",
+            _METHOD,
             f"the page at offset {offset} is empty though the reply counts "
             f"{reply.count} entries",
         )
@@ -103,7 +107,7 @@ def _halves(span: _Span, count: int) -> list[_Span]:
     start, end = span
     if start == end:
         raise VcoOperationError(
-            f"search/{_FIREWALL_LOGS}",
+            _METHOD,
             f"{count} firewall log entries share the timestamp {_iso(start)}, more "
             f"than the {_SEARCH_WINDOW} the search API reads at once: use a narrower "
             f"filter",
@@ -259,7 +263,7 @@ class FirewallMixin(Protocol):
             limit = _page_limit(request, paged_request, tested_here=False)
             span = _span(request.interval)
             reply = await self.search(
-                _FIREWALL_LOGS,
+                FIREWALL_LOG_RESOURCE,
                 logical_id,
                 _params(span, 0, 1 if filters is not None else limit, {}),
             )
@@ -286,7 +290,9 @@ class FirewallMixin(Protocol):
                     if not unread:
                         size = _size(limit, reply, offset)
                         params = _params(window, offset, size, server)
-                        reply = await self.search(_FIREWALL_LOGS, logical_id, params)
+                        reply = await self.search(
+                            FIREWALL_LOG_RESOURCE, logical_id, params
+                        )
                     unread = False
                     if reply.form == "hit" and reply.count > _SEARCH_WINDOW:
                         windows.extend(_halves(window, reply.count))

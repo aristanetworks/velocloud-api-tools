@@ -6,8 +6,9 @@ from unittest.mock import patch
 
 import httpx2
 import pytest
+from pydantic import ValidationError
 from pyvelo.client.exceptions import VcoHttpError, VcoRateLimitError
-from pyvelo.client.schemas.search import SearchReply
+from pyvelo.client.schemas.search import SearchReply, SearchRow
 
 from ._type_support import MockVcoClientFactory
 
@@ -85,7 +86,7 @@ async def test_a_hit_reply_page_parses_as_a_hit_reply(
     assert reply.form == "hit"
     assert reply.count == 3
     assert len(reply.data) == 3
-    assert reply.data[0]["_source"]["edgeName"] == "edge-a"
+    assert reply.data[0].source["edgeName"] == "edge-a"
     assert reply.meta_data.limit == 100
     assert reply.meta_data.more is False
     assert reply.meta_data.max_limit is None
@@ -96,7 +97,9 @@ def test_a_built_row_reply_page_parses_as_a_row_reply() -> None:
 
     assert reply.form == "row"
     assert reply.meta_data.max_limit == 2000
-    assert reply.data == built_row_reply_page["data"]
+    assert reply.model_dump(mode="json")["data"] == [
+        {"_index": None, "_id": None, **row} for row in built_row_reply_page["data"]
+    ]
 
 
 def test_a_max_limit_with_hit_rows_is_a_hit_reply() -> None:
@@ -187,6 +190,26 @@ async def test_a_403_on_another_resource_names_no_privilege(
 
     assert caught.value.status_code == 403
     assert "privilege" not in str(caught.value)
+
+
+def test_a_row_without_a_source_is_refused() -> None:
+    page = {"count": 1, "data": [{"_index": "fw-1", "_id": "id-1"}]}
+
+    with pytest.raises(ValidationError, match="_source"):
+        _ = SearchReply.model_validate(page)
+
+
+def test_a_search_row_round_trips_on_its_underscore_names() -> None:
+    row = {"_index": "fw-1", "_id": "id-1", "_source": {"sessionId": 1}}
+
+    parsed = SearchRow.model_validate(row)
+
+    assert (parsed.index, parsed.id_, parsed.source) == (
+        "fw-1",
+        "id-1",
+        {"sessionId": 1},
+    )
+    assert parsed.model_dump() == row
 
 
 async def test_a_429_raises_rate_limited(
