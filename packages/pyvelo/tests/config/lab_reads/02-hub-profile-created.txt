@@ -133,9 +133,12 @@ Profile ut1-hub
   models.virtual.interfaces.LAG3 = {"addressing":"dhcp","mode":"routed","role":"wan","segment":null}
   models.virtual.interfaces.LAG4 = {"addressing":"dhcp","mode":"routed","role":"wan","segment":null}
   name = "ut1-hub"
+  segments["Global Segment"].firewall = ["AllowAny"]
+  segments["Global Segment"].firewall.AllowAny = {"action":"allow","match":{"destination":null},"name":"AllowAny"}
   version = 1
   vlans.Corporate.addressing = {"mode":"per_edge","prefix_length":24}
   vlans.Corporate.dhcp.lease = "24h"
   vlans.Corporate.dhcp.mode = "server"
   vlans.Corporate.segment = "Global Segment"
   vlans.Corporate.vlan_id = 1
+  ? segments["Global Segment"].business_policy: business policy rule 'Box': service class is "bulk", not "transactional"
