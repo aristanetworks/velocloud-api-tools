@@ -12,6 +12,7 @@ from typing import Final, Literal, cast, override
 
 from pydantic import BaseModel
 
+from pyvelo.config import bindings
 from pyvelo.config import operations as ops
 from pyvelo.config.compare import FieldChange, FieldOutcome, ResourceComparison
 from pyvelo.config.flatten import FieldPath
@@ -34,7 +35,7 @@ from pyvelo.core.json import ABSENT
 
 type FieldState = Literal["observed", "desired", "both", "empty", "held"]
 
-_RECORD: Final = (("profile",), ("model",), ("licence",))
+_RECORD: Final = tuple((f,) for f in sorted(bindings.RECORD_FIELDS))
 _COUNTS: Final[Mapping[bool, frozenset[str]]] = {
     True: frozenset({"both", "desired"}),
     False: frozenset({"both", "observed"}),
