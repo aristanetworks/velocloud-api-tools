@@ -17,7 +17,8 @@ from put_context import (
     resources_at,
     wire_of,
 )
-from put_frames import FRAMES, data_of, frame_violations, modules_of, without
+from put_frame_rows import without
+from put_frames import FRAMES, data_of, frame_violations, modules_of
 from put_strategies import stated, values_for
 from pyvelo.config.bindings.helpers import as_list
 from pyvelo.config.bindings.puts import (

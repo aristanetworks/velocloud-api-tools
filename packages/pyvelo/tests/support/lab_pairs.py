@@ -118,6 +118,7 @@ INTERFACES: Final = frozenset({"interfaces"})
 BGP: Final = frozenset({"bgp"})
 VPN: Final = frozenset({"vpn"})
 CLOUD_SECURITY: Final = frozenset({"cloud_security"})
+FIREWALL: Final = frozenset({"firewall"})
 
 
 def lab(
@@ -210,6 +211,20 @@ PAIRS: Final[tuple[Pair, ...]] = (
         ("2-restore", "3-css-off-first-save-shape"),
         "chk-12-p",
         CLOUD_SECURITY,
+    ),
+    lab("15-css-profile", "16-rules", SPOKE, FIREWALL, clean=False),
+    lab("20-spoke1-css-automation", "22-remove-block-x", SPOKE, FIREWALL, clean=True),
+    check(
+        "13-firewall-prefix-destination",
+        ("0-setup", "1-prefix-dotted-mask"),
+        "chk-13-p",
+        FIREWALL,
+    ),
+    check(
+        "09-qos-rule-address-group",
+        ("2-qos-group-rule-with-ref", "3-firewall-group-rule-with-ref"),
+        "chk-9-p",
+        FIREWALL,
     ),
 )
 NORMALISATIONS: Final = (

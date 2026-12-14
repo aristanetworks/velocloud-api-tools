@@ -5,7 +5,16 @@ from ipaddress import IPv4Network
 from typing import Any, Final, TypeAliasType, get_args
 
 import pytest
-from lab_stages import STAGES, Change, edited, profile_at, readable, rule_step, snapshot
+from lab_stages import (
+    STAGES,
+    WRITE_CHECKS,
+    Change,
+    edited,
+    profile_at,
+    readable,
+    rule_step,
+    snapshot,
+)
 from pyvelo.config.bindings.base import Names, Unrepresentable
 from pyvelo.config.bindings.business_policy_get import (
     BUSINESS_POLICY,
@@ -138,6 +147,31 @@ def test_a_firewall_rule_to_a_prefix_reads_the_prefix() -> None:
             update={"match": FirewallMatch(destination=IPv4Network("10.1.0.0/16"))}
         ),
         ALLOW_ANY,
+    )
+
+
+def test_the_stored_ipv4_prefix_rule_reads_its_prefix() -> None:
+    found = profile_at(
+        "13-firewall-prefix-destination.1-prefix-dotted-mask", "chk-13-p", WRITE_CHECKS
+    )
+    assert firewall(found) == (
+        FirewallRule(
+            name="chk-13-x",
+            match=FirewallMatch(destination=IPv4Network("10.98.0.0/16")),
+            action="deny",
+        ),
+        ALLOW_ANY,
+    )
+
+
+def test_an_ipv4_only_rule_to_any_destination_is_unrepresentable() -> None:
+    def change(segment: Any) -> None:
+        match = rule(segment, "AllowAny")["match"]
+        del match["sipV6"], match["dipV6"]
+        match["ipVersion"] = "IPv4"
+
+    assert firewall(changed("16-rules", "firewall", change)) == Unrepresentable(
+        "firewall rule 'AllowAny' match: dipV6 is absent, not \"any\""
     )
 
 

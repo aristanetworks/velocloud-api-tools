@@ -1,7 +1,15 @@
 from collections.abc import Callable
 from typing import Final
 
-from config_strategies import bgp, edge_interface, edge_vlan, models, vlans
+from config_strategies import (
+    address_groups,
+    bgp,
+    edge_interface,
+    edge_vlan,
+    firewall,
+    models,
+    vlans,
+)
 from hypothesis import strategies as st
 from put_context import Wire
 from put_frames import data_of, kind_of
@@ -156,7 +164,21 @@ def _cloud_security(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
     )
 
 
-EMPTY: Final[dict[str, object]] = {"bgp": None, "vpn": None, "cloud_security": None}
+def _firewall(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
+    return per_segment(wire, "firewall", firewall(groups=sorted(ctx.address_groups)))
+
+
+def _prefixes(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
+    del wire, ctx
+    return address_groups().map(lambda group: group.prefixes)
+
+
+EMPTY: Final[dict[str, object]] = {
+    "bgp": None,
+    "vpn": None,
+    "cloud_security": None,
+    "firewall": (),
+}
 
 
 def stated(field: str, wire: Wire, module: str, value: dict[str, object]) -> object:
@@ -170,7 +192,9 @@ VALUES: Final[dict[tuple[str, str], Values]] = {
     ("Profile", "models"): _models,
     ("Profile", "vpn"): _vpns,
     ("Profile", "cloud_security"): _cloud_security,
+    ("Profile", "firewall"): _firewall,
     ("Edge", "vlans"): _edge_vlans,
     ("Edge", "interfaces"): _edge_interfaces,
     ("Edge", "bgp"): _bgp,
+    ("AddressGroup", "prefixes"): _prefixes,
 }

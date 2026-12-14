@@ -24,6 +24,7 @@ REF_ROW: Final = frozenset(
 SECRET: Final = re.compile(
     "psk|password|passphrase|secret|credential|token|apikey|privatekey", re.IGNORECASE
 )
+FIREWALL_RULE_NULLS: Final = ("comments", "securityServiceGroup")
 FILTER_IDS: Final = frozenset({"ids", "defaultRouteFilterIds"})
 OWNED: Final[tuple[Path, ...]] = (
     ("models",),
@@ -93,6 +94,11 @@ def _profile(found: dict[str, Json]) -> None:
         ]
 
 
+def _is_firewall_rule(value: dict[str, Json]) -> bool:
+    action = value.get("action")
+    return "match" in value and is_dict(action) and "allow_or_deny" in action
+
+
 def _filter_names(bgp: dict[str, Json]) -> dict[str, str]:
     return {
         str(row["id"]): str(row["name"])
@@ -129,6 +135,8 @@ def _normal(value: Json, key: str = "") -> Json:
     if "ref" in value and "enterpriseObjectId" in value:
         return {k: v for k, v in value.items() if k in REF_ROW}
     found = {k: _normal(v, k) for k, v in value.items() if k not in DROPPED}
+    if _is_firewall_rule(value):
+        found = dict.fromkeys(FIREWALL_RULE_NULLS) | found
     if "bgp" in found:
         found.pop("routeMapsVersion", None)
     if is_dict(bgp := found.get("bgp")):

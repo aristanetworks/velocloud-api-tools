@@ -35,6 +35,7 @@ TYPICAL_MATCH_IF_PRESENT: Final[dict[str, Json]] = {
     "sInterface": "",
     "s_rule_type": "prefix",
 }
+V6_KEYS: Final = frozenset({"sipV6", "dipV6"})
 DESTINATION_KEYS: Final = frozenset({"dip", "dsm", "ssm", "dAddressGroup"})
 RULE_KEYS: Final = frozenset({"name", "match", "action", "ruleLogicalId"})
 

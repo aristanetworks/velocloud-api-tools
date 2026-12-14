@@ -16,6 +16,7 @@ from pyvelo.config.bindings import (
     PROFILE,
     PROFILE_SEGMENT,
 )
+from pyvelo.config.bindings.address_group_put import put_address_group
 from pyvelo.config.bindings.base import Binding, SegmentBinding
 from pyvelo.config.bindings.bgp_get import BGP
 from pyvelo.config.bindings.bgp_put import put_bgp
@@ -26,8 +27,11 @@ from pyvelo.config.bindings.edge_interfaces_get import EDGE_INTERFACES
 from pyvelo.config.bindings.edge_interfaces_put import put_edge_interfaces
 from pyvelo.config.bindings.edge_vlans_get import EDGE_VLANS
 from pyvelo.config.bindings.edge_vlans_put import put_edge_vlans
+from pyvelo.config.bindings.firewall_get import FIREWALL
+from pyvelo.config.bindings.firewall_put import put_firewall
 from pyvelo.config.bindings.interfaces_get import INTERFACES
 from pyvelo.config.bindings.interfaces_put import put_models
+from pyvelo.config.bindings.resources_get import ADDRESS_GROUP_PREFIXES
 from pyvelo.config.bindings.vlans_get import VLANS
 from pyvelo.config.bindings.vlans_put import put_vlans
 from pyvelo.config.bindings.vpn_get import VPN
@@ -83,12 +87,14 @@ EDGE_INTERFACES_PUT: Final = Put(EDGE_INTERFACES, put_edge_interfaces)
 BGP_PUT: Final = SegmentPut(BGP, put_bgp)
 VPN_PUT: Final = SegmentPut(VPN, put_vpn)
 CLOUD_SECURITY_PUT: Final = SegmentPut(CLOUD_SECURITY, put_cloud_security)
+FIREWALL_PUT: Final = SegmentPut(FIREWALL, put_firewall)
+ADDRESS_GROUP_PREFIXES_PUT: Final = Put(ADDRESS_GROUP_PREFIXES, put_address_group)
 
 PROFILE_PUTS: Final[tuple[Put[ProfileWire, Any], ...]] = checked_puts(
     (VLANS_PUT, INTERFACES_PUT), PROFILE
 )
 PROFILE_SEGMENT_PUTS: Final[tuple[SegmentPut[ProfileWire, Any], ...]] = checked_puts(
-    (VPN_PUT, CLOUD_SECURITY_PUT), PROFILE_SEGMENT
+    (VPN_PUT, CLOUD_SECURITY_PUT, FIREWALL_PUT), PROFILE_SEGMENT
 )
 EDGE_PUTS: Final[tuple[Put[EdgeWire, Any], ...]] = checked_puts(
     (EDGE_VLANS_PUT, EDGE_INTERFACES_PUT), EDGE
@@ -97,7 +103,7 @@ EDGE_SEGMENT_PUTS: Final[tuple[SegmentPut[EdgeWire, Any], ...]] = checked_puts(
     (BGP_PUT,), EDGE_SEGMENT
 )
 ADDRESS_GROUP_PUTS: Final[tuple[Put[dict[str, Json], Any], ...]] = checked_puts(
-    (), ADDRESS_GROUP
+    (ADDRESS_GROUP_PREFIXES_PUT,), ADDRESS_GROUP
 )
 ALL_PUTS: Final[tuple[Put[Any, Any] | SegmentPut[Any, Any], ...]] = (
     *PROFILE_PUTS,

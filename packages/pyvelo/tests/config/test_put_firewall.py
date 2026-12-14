@@ -1,0 +1,223 @@
+import copy
+from ipaddress import IPv4Network
+from typing import Any, Final
+
+from lab_stages import WRITE_CHECKS, profile_at, readable, snapshot
+from put_context import desired_at, names_at
+from pyvelo.config.bindings.firewall_get import FIREWALL
+from pyvelo.config.bindings.firewall_put import put_creation_settings
+from pyvelo.config.bindings.puts import (
+    ADDRESS_GROUP_PREFIXES_PUT,
+    ADDRESS_GROUP_PUTS,
+    CLOUD_SECURITY_PUT,
+    FIREWALL_PUT,
+    PROFILE_SEGMENT_PUTS,
+)
+from pyvelo.config.model.common import Destination
+from pyvelo.config.model.profile import FirewallMatch, FirewallRule, GroupRef
+from pyvelo.config.snapshot import ProfileWire
+from pyvelo.wire import template
+from wire_approx import differences
+
+SEGMENT: Final = "Global Segment"
+GROUP_REF: Final = "objectGroup:addressGroup"
+RULE_LISTS: Final = ("segments", "inbound", "inboundV6")
+GROUP: Final = "ut1-dc-servers"
+PREFIX_CHECK: Final = "13-firewall-prefix-destination"
+CREATE_CHECK: Final = "07-firewall-on-create.0-setup"
+ALLOW_ANY: Final = FirewallRule(name="AllowAny", match=FirewallMatch(), action="allow")
+BLOCK_X: Final = FirewallRule(
+    name="block-x",
+    match=FirewallMatch(destination=GroupRef(address_group=GROUP)),
+    action="deny",
+)
+
+
+def spoke(stage: str) -> ProfileWire:
+    return profile_at(stage)[0]
+
+
+def checked(stage: str, name: str) -> ProfileWire:
+    return profile_at(stage, name, WRITE_CHECKS)[0]
+
+
+def firewall(wire: ProfileWire) -> Any:
+    return wire.modules["firewall"]
+
+
+def rule(wire: ProfileWire, name: str) -> Any:
+    rows = firewall(wire)["data"]["segments"][0]["outbound"]
+    return next(r for r in rows if r["name"] == name)
+
+
+def settings(wire: ProfileWire) -> dict[str, Any]:
+    data = firewall(wire)["data"]
+    return {k: v for k, v in data.items() if k not in RULE_LISTS}
+
+
+def rule_lists(wire: ProfileWire) -> dict[str, Any]:
+    data = firewall(wire)["data"]
+    return {k: data.get(k) for k in RULE_LISTS}
+
+
+def rule_group(wire: ProfileWire) -> str:
+    rows = firewall(wire)["data"]["segments"][0]["outbound"]
+    return next(r for r in rows if r["match"].get("dAddressGroup"))["match"][
+        "dAddressGroup"
+    ]
+
+
+def new_rule(destination: Destination | None = None) -> FirewallRule:
+    return FirewallRule(
+        name="r1", match=FirewallMatch(destination=destination), action="deny"
+    )
+
+
+def put(wire: ProfileWire, rules: tuple[FirewallRule, ...], stage: str) -> ProfileWire:
+    return FIREWALL_PUT.put(wire, {SEGMENT: rules}, desired_at(stage))
+
+
+def test_firewall_is_put_after_cloud_security() -> None:
+    assert PROFILE_SEGMENT_PUTS[-2:] == (CLOUD_SECURITY_PUT, FIREWALL_PUT)
+    assert ADDRESS_GROUP_PUTS == (ADDRESS_GROUP_PREFIXES_PUT,)
+
+
+def test_editing_one_rule_keeps_the_others_rows() -> None:
+    stage = "20-spoke1-css-automation"
+    wire = spoke(stage)
+    allowed = BLOCK_X.model_copy(update={"action": "allow"})
+    written = put(wire, (allowed, ALLOW_ANY), stage)
+    assert rule(written, "AllowAny") == rule(wire, "AllowAny")
+    assert rule(written, "block-x")["action"] == {"allow_or_deny": "allow"}
+
+
+def test_a_new_rule_has_no_logical_id() -> None:
+    stage = "15-css-profile"
+    written = put(spoke(stage), (new_rule(), ALLOW_ANY), stage)
+    assert "ruleLogicalId" not in rule(written, "r1")
+
+
+def test_a_new_any_rule_writes_the_ui_mask() -> None:
+    stage = "15-css-profile"
+    match = rule(put(spoke(stage), (new_rule(), ALLOW_ANY), stage), "r1")["match"]
+    assert (match["dip"], match["dsm"]) == ("any", "255.255.255.255")
+    assert "dAddressGroup" not in match
+
+
+def test_a_seeded_any_rule_keeps_its_mask() -> None:
+    stage = "22-remove-block-x"
+    denied = ALLOW_ANY.model_copy(update={"action": "deny"})
+    match = rule(put(spoke(stage), (denied,), stage), "AllowAny")["match"]
+    assert match["dsm"] == "any"
+
+
+def test_prefix_destination_writes_the_stored_mask() -> None:
+    setup, stored = f"{PREFIX_CHECK}.0-setup", f"{PREFIX_CHECK}.1-prefix-dotted-mask"
+    prefix_rule = FirewallRule(
+        name="chk-13-x",
+        match=FirewallMatch(destination=IPv4Network("10.98.0.0/16")),
+        action="deny",
+    )
+    written = FIREWALL_PUT.put(
+        checked(setup, "chk-13-p"),
+        {SEGMENT: (prefix_rule, ALLOW_ANY)},
+        desired_at(setup, WRITE_CHECKS),
+    )
+    keys = ("dip", "dsm", "ipVersion", "sipV6", "dipV6", "dAddressGroup")
+    found = rule(written, "chk-13-x")["match"]
+    expected = rule(checked(stored, "chk-13-p"), "chk-13-x")["match"]
+    assert {k: found.get(k) for k in keys} == {k: expected.get(k) for k in keys}
+    assert "dAddressGroup" not in found
+
+
+def test_a_prefix_rule_made_any_takes_the_dual_stack_shape() -> None:
+    stage = f"{PREFIX_CHECK}.1-prefix-dotted-mask"
+    any_rule = FirewallRule(name="chk-13-x", match=FirewallMatch(), action="deny")
+    written = FIREWALL_PUT.put(
+        checked(stage, "chk-13-p"),
+        {SEGMENT: (any_rule, ALLOW_ANY)},
+        desired_at(stage, WRITE_CHECKS),
+    )
+    match = rule(written, "chk-13-x")["match"]
+    assert {k: match.get(k) for k in ("ipVersion", "sipV6", "dipV6", "dip")} == {
+        "ipVersion": "IPv4v6",
+        "sipV6": "any",
+        "dipV6": "any",
+        "dip": "any",
+    }
+
+
+def test_removing_the_last_group_rule_leaves_refs_null() -> None:
+    stage = "20-spoke1-css-automation"
+    assert firewall(put(spoke(stage), (ALLOW_ANY,), stage))["refs"] is None
+
+
+def test_a_group_rule_adds_its_ref_row() -> None:
+    stage = "15-css-profile"
+    written = put(spoke(stage), (BLOCK_X, ALLOW_ANY), stage)
+    expected = firewall(spoke("16-rules"))["refs"][GROUP_REF]
+    assert differences(expected, firewall(written)["refs"][GROUP_REF]) == []
+
+
+def test_address_group_put_writes_dotted_masks_in_order() -> None:
+    stage = "16-rules"
+    row = snapshot(stage).address_groups[GROUP]
+    value = (IPv4Network("10.99.0.0/16"), IPv4Network("10.1.2.0/24"))
+    written = ADDRESS_GROUP_PREFIXES_PUT.put(row, value, desired_at(stage))
+    assert written["data"] == [
+        {"ip": "10.1.2.0", "mask": "255.255.255.0", "rule_type": "prefix"},
+        {"ip": "10.99.0.0", "mask": "255.255.0.0", "rule_type": "prefix"},
+    ]
+    assert {k: v for k, v in written.items() if k != "data"} == {
+        k: v for k, v in row.items() if k != "data"
+    }
+
+
+def test_creation_settings_write_the_template() -> None:
+    stage = "15-css-profile"
+    wire = spoke(stage)
+    written = put_creation_settings(wire, desired_at(stage))
+    expected: Any = template("firewall_settings")
+    assert settings(written).keys() == expected.keys()
+    assert settings(written)["stateful_firewall_enabled"] is True
+    assert "inboundLoggingEnabled" not in firewall(written)["data"]
+    assert rule_lists(written) == rule_lists(wire)
+
+
+def test_creation_settings_on_a_cloned_profile_match_the_ui() -> None:
+    wire = checked(CREATE_CHECK, "chk-7-p")
+    names = names_at(CREATE_CHECK, WRITE_CHECKS)
+    written = put_creation_settings(wire, desired_at(CREATE_CHECK, WRITE_CHECKS))
+    expected = settings(spoke("16-rules")) | {"stateful_firewall_enabled": True}
+    assert differences(expected, settings(written)) == []
+    assert (
+        settings(written)["services"]["console"]
+        == settings(wire)["services"]["console"]
+    )
+    assert rule_lists(written) == rule_lists(wire)
+    assert readable(FIREWALL.get(written, names)) == readable(FIREWALL.get(wire, names))
+
+
+def test_a_group_used_by_a_kept_rules_source_keeps_its_ref_row() -> None:
+    stage = "20-spoke1-css-automation"
+    wire = spoke(stage)
+    kept = rule(wire, "AllowAny")
+    group = rule_group(wire)
+    kept["match"]["sAddressGroup"] = group
+    written = put(wire, (ALLOW_ANY,), stage)
+    assert firewall(written)["refs"][GROUP_REF]["logicalId"] == group
+
+
+def test_a_group_used_only_in_a_segment_the_put_does_not_name_keeps_its_ref_row() -> (
+    None
+):
+    stage = "20-spoke1-css-automation"
+    wire = spoke(stage)
+    group = rule_group(wire)
+    data = firewall(wire)["data"]
+    other = copy.deepcopy(data["segments"][0])
+    other["segment"] = {"segmentLogicalId": "other", "name": "Other", "type": "REGULAR"}
+    data["segments"].append(other)
+    written = put(wire, (ALLOW_ANY,), stage)
+    assert group in str(firewall(written)["data"]["segments"][1])
+    assert firewall(written)["refs"][GROUP_REF]["logicalId"] == group
