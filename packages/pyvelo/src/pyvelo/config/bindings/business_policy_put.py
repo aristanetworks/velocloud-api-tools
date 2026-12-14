@@ -26,7 +26,7 @@ from pyvelo.config.bindings.put_helpers import (
     stamped,
     with_module,
 )
-from pyvelo.config.bindings.rules_put import group_refs, write_destination
+from pyvelo.config.bindings.rules_put import group_refs, rule_name, write_destination
 from pyvelo.config.model.policy import (
     BusinessPolicyRule,
     DefaultRuleAction,
@@ -118,11 +118,6 @@ def _stamp(rule: BusinessPolicyRule, place: Place, ctx: Desired) -> dict[str, Js
     return row
 
 
-def _name(row: dict[str, Json]) -> str | None:
-    name = row.get("name")
-    return name if isinstance(name, str) else None
-
-
 def _write_rules(
     rows: list[dict[str, Json]],
     rules: tuple[BusinessPolicyRule, ...],
@@ -133,7 +128,7 @@ def _write_rules(
         put_keyed(
             rows,
             [(rule.name, rule) for rule in rules],
-            _name,
+            rule_name,
             lambda row, rule: read_rule(row, ctx.names, place) == rule,
             lambda row, rule: _patch(row, rule, place, ctx),
             lambda _, rule: _stamp(rule, place, ctx),

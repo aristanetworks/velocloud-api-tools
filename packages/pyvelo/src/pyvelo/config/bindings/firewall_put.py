@@ -13,18 +13,13 @@ from pyvelo.config.bindings.put_helpers import (
     stamped,
     with_module,
 )
-from pyvelo.config.bindings.rules_put import group_refs, write_destination
+from pyvelo.config.bindings.rules_put import group_refs, rule_name, write_destination
 from pyvelo.config.model.profile import FirewallRule
 from pyvelo.config.snapshot import ProfileWire
 from pyvelo.core.json import Json
 from pyvelo.wire import template
 
 RULE_LISTS: Final = frozenset({"segments", "inbound", "inboundV6"})
-
-
-def _name(row: dict[str, Json]) -> str | None:
-    name = row.get("name")
-    return name if isinstance(name, str) else None
 
 
 def _patch(row: dict[str, Json], rule: FirewallRule, ctx: Desired) -> None:
@@ -55,7 +50,7 @@ def put_firewall(
                 put_keyed(
                     rows_at(entry, "outbound"),
                     [(rule.name, rule) for rule in rules],
-                    _name,
+                    rule_name,
                     lambda row, rule: read_rule(row, ctx.names) == rule,
                     lambda row, rule: _patch(row, rule, ctx),
                     lambda _, rule: _stamp(rule, ctx),

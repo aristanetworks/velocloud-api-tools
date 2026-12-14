@@ -14,6 +14,12 @@ from pyvelo.core.json import Json, is_dict
 GROUP_REF: Final = "objectGroup:addressGroup"
 
 
+def rule_name(row: dict[str, Json]) -> str | None:
+    """The rule row's name, the key its put matches rows by."""
+    name = row.get("name")
+    return name if isinstance(name, str) else None
+
+
 def _reads_as_any(match: dict[str, Json]) -> bool:
     return (
         match.get("dip") == "any"
