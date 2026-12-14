@@ -1,0 +1,66 @@
+"""Ownership markers, used inside `Annotated` on user-model fields.
+
+Granular: each field owned separately; the default for nested models.
+Atomic: owned and replaced whole; the default for unions, unkeyed lists and scalars.
+KeyedMap: entries keyed by identity, the collection owned whole; the default for dicts.
+Set: members, owned whole.
+Ordered(key): a keyed list where position matters, owned whole in file order.
+Ref(kind): a reference by name to another resource.
+KeysOf: the keys must exist in another resource's map.
+CreateOnly: fixed after creation.
+"""
+
+from dataclasses import dataclass
+from typing import Literal
+
+type Kind = Literal["AddressGroup", "Profile", "Edge"]
+
+
+@dataclass(frozen=True)
+class Granular:
+    """Each field owned separately."""
+
+
+@dataclass(frozen=True)
+class Atomic:
+    """Owned and replaced whole."""
+
+
+@dataclass(frozen=True)
+class KeyedMap:
+    """Entries keyed by identity; the collection owned whole."""
+
+
+@dataclass(frozen=True)
+class Set:
+    """Members, owned whole."""
+
+
+@dataclass(frozen=True)
+class Ordered:
+    """Entries keyed by the field *key*, owned whole in file order."""
+
+    key: str
+
+
+@dataclass(frozen=True)
+class CreateOnly:
+    """Fixed after creation."""
+
+
+@dataclass(frozen=True)
+class Ref:
+    """A reference by name to a resource of *kind*."""
+
+    kind: Kind
+
+
+@dataclass(frozen=True)
+class KeysOf:
+    """Keys of the map at *path* in the resource that the field *via* names."""
+
+    via: str
+    path: tuple[str, ...]
+
+
+type Shape = Granular | Atomic | KeyedMap | Set | Ordered | CreateOnly

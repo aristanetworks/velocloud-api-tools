@@ -1,0 +1,129 @@
+from ipaddress import IPv4Address
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, Field
+from pyvelo.config.flatten import flatten
+from pyvelo.config.ownership import Atomic, CreateOnly, Ordered, Ref, Set
+
+type Names[T] = Annotated[tuple[T, ...], Set()]
+
+
+class Inner(BaseModel):
+    b: str | None = None
+
+
+class Outer(BaseModel):
+    a: int
+    inner: Inner | None = None
+
+
+class Entry(BaseModel):
+    x: int
+
+
+class Neighbors(BaseModel):
+    n: dict[IPv4Address, Entry]
+
+
+class Tags(BaseModel):
+    tags: Annotated[tuple[str, ...], Set()] = ()
+    names: Names[str] | None = None
+
+
+class Rule(BaseModel):
+    name: str
+    action: str
+
+
+class Policy(BaseModel):
+    rules: Annotated[tuple[Rule, ...], Ordered("name")] = ()
+    ports: tuple[int, ...] = ()
+
+
+class Allow(BaseModel):
+    kind: Literal["allow"] = "allow"
+
+
+class Deny(BaseModel):
+    kind: Literal["deny"] = "deny"
+    log: bool = False
+
+
+class Action(BaseModel):
+    action: Annotated[Allow | Deny, Field(discriminator="kind")]
+    whole: Annotated[Inner, Atomic()] = Inner()
+
+
+class Site(BaseModel):
+    name: Annotated[str, CreateOnly()]
+    profile: Annotated[str, Ref("Profile")]
+    sites: dict[str, Outer] = {}
+
+
+def test_granular_model_gives_a_leaf_per_field() -> None:
+    flat = flatten(Outer(a=1, inner=Inner(b="x")))
+    assert flat.leaves == {("a",): 1, ("inner", "b"): "x"}
+    assert flat.fixed == frozenset()
+
+
+def test_none_field_gives_no_leaf() -> None:
+    assert flatten(Outer(a=1)).leaves == {("a",): 1}
+
+
+def test_empty_model_gives_an_empty_leaf() -> None:
+    assert flatten(Outer(a=1, inner=Inner())).leaves == {("a",): 1, ("inner",): {}}
+
+
+def test_keyed_map_entries_are_keyed_by_str() -> None:
+    flat = flatten(Neighbors(n={IPv4Address("192.0.2.1"): Entry(x=5)}))
+    assert flat.leaves == {("n", "192.0.2.1", "x"): 5}
+
+
+def test_keyed_map_entries_take_the_value_default() -> None:
+    flat = flatten(
+        Site(name="s", profile="p", sites={"a b": Outer(a=1, inner=Inner())})
+    )
+    assert flat.leaves == {
+        ("name",): "s",
+        ("profile",): "p",
+        ("sites", "a b", "a"): 1,
+        ("sites", "a b", "inner"): {},
+    }
+
+
+def test_set_members_are_leaves() -> None:
+    flat = flatten(Tags(tags=("x", "y"), names=("z",)))
+    assert flat.leaves == {
+        ("tags", "x"): True,
+        ("tags", "y"): True,
+        ("names", "z"): True,
+    }
+
+
+def test_ordered_gives_order_and_atomic_entries() -> None:
+    rules = (Rule(name="r2", action="deny"), Rule(name="r1", action="allow"))
+    flat = flatten(Policy(rules=rules))
+    assert flat.leaves == {
+        ("rules",): ["r2", "r1"],
+        ("rules", "r2"): {"name": "r2", "action": "deny"},
+        ("rules", "r1"): {"name": "r1", "action": "allow"},
+        ("ports",): [],
+    }
+
+
+def test_empty_ordered_gives_no_leaf() -> None:
+    assert flatten(Policy(ports=(2, 1))).leaves == {("ports",): [2, 1]}
+
+
+def test_union_is_atomic() -> None:
+    flat = flatten(Action(action=Deny(log=True), whole=Inner(b="y")))
+    assert flat.leaves == {
+        ("action",): {"kind": "deny", "log": True},
+        ("whole",): {"b": "y"},
+    }
+
+
+def test_create_only_path_is_fixed() -> None:
+    flat = flatten(Site(name="s", profile="p"))
+    assert flat.leaves == {("name",): "s", ("profile",): "p"}
+    assert flat.fixed == frozenset({("name",)})
