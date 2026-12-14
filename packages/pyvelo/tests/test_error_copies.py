@@ -63,6 +63,7 @@ from pyvelo.core.patch import PatchError
 from pyvelo.core.rebase import Key, Path
 from pyvelo.core.references import Reference
 from pyvelo.testing import as_stored
+from subclasses import subclasses
 
 from .write_helpers import fw
 
@@ -288,13 +289,6 @@ def test_a_copy_does_not_share_the_error_s_notes_or_attributes() -> None:
     assert error.data == {"x": [1]}
 
 
-def all_subclasses(cls: type) -> set[type]:
-    found: set[type] = set()
-    for sub in cls.__subclasses__():
-        found |= {sub} | all_subclasses(sub)
-    return found
-
-
 def test_every_error_of_the_module_round_trips() -> None:
     path = Path(("segments", 0))
     plan = plan_module(fw({"segments": []}, layer=Edge))
@@ -380,9 +374,7 @@ def test_every_error_of_the_module_round_trips() -> None:
     ]
     # Test support may subclass an error (a live test's refusal); every
     # subclass the libraries define is listed here, whichever package has it.
-    library = {
-        sub for sub in all_subclasses(VcoError) if sub.__module__ != "live_support"
-    }
+    library = {sub for sub in subclasses(VcoError) if sub.__module__ != "live_support"}
     assert {type(error) for error in errors} == library | {VcoError}
     for error in errors:
         for copied in copies(error):

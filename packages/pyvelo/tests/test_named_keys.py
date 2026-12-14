@@ -6,10 +6,8 @@ two are tried on a model made here and then on every model class of pyvelo.
 """
 
 import functools
-import importlib
 import itertools
 import json
-import pkgutil
 from collections.abc import Iterator, Mapping
 from types import UnionType
 from typing import (
@@ -42,6 +40,7 @@ from pyvelo.core import (
     wire_name,
 )
 from pyvelo.core.secrets import declares_secret
+from subclasses import import_all, subclasses
 
 
 class Hop(VcoModel):
@@ -180,19 +179,13 @@ def model_classes() -> tuple[type[VcoModel], ...]:
     parameter, so the answer does not depend on which of them another test
     has made in this process.
     """
-    for module in pkgutil.walk_packages(pyvelo.__path__, "pyvelo."):
-        _ = importlib.import_module(module.name)
-    found: dict[type[VcoModel], None] = {}
-    seen: set[type[VcoModel]] = set()
-    pending: list[type[VcoModel]] = [VcoModel]
-    while pending:
-        for cls in pending.pop().__subclasses__():
-            if cls in seen or not cls.__module__.startswith("pyvelo."):
-                continue
-            seen.add(cls)
-            pending.append(cls)
-            if cls.__pydantic_generic_metadata__["origin"] is None:
-                found[cls] = None
+    _ = import_all(pyvelo)
+    found: dict[type[VcoModel], None] = {
+        cls: None
+        for cls in subclasses(VcoModel)
+        if cls.__module__.startswith("pyvelo.")
+        and cls.__pydantic_generic_metadata__["origin"] is None
+    }
     for cls in list(found):
         parameters = cls.__pydantic_generic_metadata__["parameters"]
         constraints = [parameter.__constraints__ for parameter in parameters]

@@ -19,6 +19,7 @@ from pyvelo.config.errors import (
 from pyvelo.config.hub_steps import HubRef, HubStep
 from pyvelo.config.validation import ValidationError
 from pyvelo.core.rebase import Path
+from subclasses import subclasses
 
 
 def a_step(action: str = "enable", name: str = "Hub-A") -> HubStep:
@@ -30,13 +31,6 @@ def a_step(action: str = "enable", name: str = "Hub-A") -> HubStep:
 
 def copies(error: Exception) -> list[Any]:
     return [pickle.loads(pickle.dumps(error)), copy.copy(error), copy.deepcopy(error)]
-
-
-def all_subclasses(cls: type) -> set[type]:
-    found: set[type] = set()
-    for sub in cls.__subclasses__():
-        found |= {sub} | all_subclasses(sub)
-    return found
 
 
 def test_every_error_of_the_module_round_trips() -> None:
@@ -60,7 +54,7 @@ def test_every_error_of_the_module_round_trips() -> None:
     ]
     for error in errors:
         error.add_note("a note")
-    assert {type(error) for error in errors} == all_subclasses(IntentError) | {
+    assert {type(error) for error in errors} == set(subclasses(IntentError)) | {
         IntentError,
         UnknownRegistryEntryError,
     }

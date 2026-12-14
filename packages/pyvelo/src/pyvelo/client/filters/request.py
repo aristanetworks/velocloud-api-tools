@@ -2,7 +2,7 @@
 
 from typing import Any, ClassVar, override
 
-from pydantic import MISSING, field_validator
+from pydantic import MISSING, AliasChoices, ConfigDict, field_validator, model_validator
 
 from pyvelo.client.filters.spec import FilterSpec
 from pyvelo.core.base import VcoModel
@@ -12,6 +12,11 @@ _RAW_FILTERS = (
     "the read's defaults, so a misnamed field or a bare condition reaches the VCO "
     "unchecked and the read comes back silently wrong. Pass the filter to the "
     "operation as filters="
+)
+_UNKNOWN_KEYS = (
+    "the request does not declare them, so they would never reach the VCO and the "
+    "read would come back silently as if they were never set: unfiltered, unsorted "
+    "or over another span. Check each against the request's fields"
 )
 _RAW_SORT = (
     "a sort set on the request skips pyvelo's sort checks, its tie key and its "
@@ -23,7 +28,18 @@ _RAW_SORT = (
 class FilterableRequest(VcoModel):
     """A request whose filters and sort reach the VCO only through the operation."""
 
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
     filterable: ClassVar[FilterSpec[Any]]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _refuse_unknown_keys(cls, data: object) -> object:
+        if isinstance(data, dict):
+            keys = _keys(cls)
+            unknown = sorted(str(key) for key in data if key not in keys)
+            if unknown:
+                raise ValueError(f"{', '.join(unknown)}: {_UNKNOWN_KEYS}")
+        return data
 
     @field_validator("filters", mode="before", check_fields=False)
     @classmethod
@@ -72,3 +88,15 @@ class FilterableRequest(VcoModel):
                 f"sort keys would never reach the VCO and rows would come back in "
                 f"another order. Declare a sort_by field that defaults to MISSING"
             )
+
+
+def _keys(cls: type[FilterableRequest]) -> set[str]:
+    keys: set[str] = set()
+    for name, info in cls.model_fields.items():
+        keys |= {name, info.alias or name}
+        alias = info.validation_alias
+        if isinstance(alias, str):
+            keys.add(alias)
+        elif isinstance(alias, AliasChoices):
+            keys |= {choice for choice in alias.choices if isinstance(choice, str)}
+    return keys
