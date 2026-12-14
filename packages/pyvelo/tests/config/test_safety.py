@@ -1,5 +1,6 @@
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
+from datetime import timedelta
 from ipaddress import IPv4Interface
 from pathlib import Path
 
@@ -43,7 +44,7 @@ SPOKE_B = ResourceKey("Profile", "ut1-spoke-b")
 HUB_1 = ResourceKey("Edge", "ut1-hub-1")
 SPOKE_1 = ResourceKey("Edge", "ut1-spoke-1")
 SPOKE_2 = ResourceKey("Edge", "ut1-spoke-2")
-U1_KEYS = (GROUP, HUB, SPOKE, HUB_1, SPOKE_1, SPOKE_2)
+HUB_AND_SPOKE_KEYS = (GROUP, HUB, SPOKE, HUB_1, SPOKE_1, SPOKE_2)
 HUB_1_USED = (
     "Profile ut1-spoke refers to Edge ut1-hub-1, which does not exist after this step"
 )
@@ -78,7 +79,7 @@ def provision(edge: ResourceKey, profile: ResourceKey) -> Call:
     return Call(ProvisionEdge(edge, profile, "edge6X0", "lab-licence"))
 
 
-def u1_steps(p: Plan) -> list[Step]:
+def hub_and_spoke_steps(p: Plan) -> list[Step]:
     prefixes = D.address_groups[GROUP.name].prefixes
     edges = [
         step
@@ -160,9 +161,9 @@ def without(docs: Documents, *keys: ResourceKey) -> Documents:
     )
 
 
-def test_u1_creation_order_is_safe() -> None:
+def test_hub_and_spoke_creation_order_is_safe() -> None:
     p = plan_offline(DOCS)
-    assert check_steps(u1_steps(p), p, D, {}, {}) == ()
+    assert check_steps(hub_and_spoke_steps(p), p, D, {}, {}) == ()
 
 
 def test_editing_an_edge_before_its_profile_exists_is_refused() -> None:
@@ -218,6 +219,32 @@ def test_removing_a_vlan_drops_the_edges_entries() -> None:
     )
     p = planned(docs, SEEN)
     assert check_steps([write(p, SPOKE, "deviceSettings")], p, docs, SEEN, {}) == ()
+
+
+def test_removing_a_vlan_beside_a_drifted_vlan_drops_the_edges_entries() -> None:
+    docs = replace(
+        D,
+        profiles={
+            **D.profiles,
+            SPOKE.name: without_guest_profile(D.profiles[SPOKE.name]),
+        },
+        edges={
+            name: without_guest_edge(e) if e.profile == SPOKE.name else e
+            for name, e in D.edges.items()
+        },
+    )
+    spoke = SEEN[SPOKE].value
+    assert isinstance(spoke, Profile)
+    corp = spoke.vlans["corp"]
+    lease = corp.dhcp.model_copy(update={"lease": timedelta(hours=8)})
+    vlans = {**spoke.vlans, "corp": corp.model_copy(update={"dhcp": lease})}
+    seen = {**SEEN, SPOKE: Observation(spoke.model_copy(update={"vlans": vlans}), {})}
+    previous = {key: observed_flat(o) for key, o in SEEN.items()}
+    now = {key: observed_flat(o) for key, o in seen.items()}
+    p = plan(docs, previous, now, tuple(seen), {})
+    outcomes = {c.path[:2]: c.outcome for c in comparison(p, SPOKE).changes}
+    assert outcomes[("vlans", "corp")] is FieldOutcome.DRIFT
+    assert check_steps([write(p, SPOKE, "deviceSettings")], p, docs, seen, {}) == ()
 
 
 def test_moving_an_edge_to_a_profile_without_its_vlans_is_refused() -> None:
@@ -304,7 +331,7 @@ def test_a_dangling_reference_already_in_the_vco_is_reported_not_refused() -> No
 
 def test_a_step_left_out_fails_the_final_check() -> None:
     p = plan_offline(DOCS)
-    error = refused(u1_steps(p)[:-1], p, D, {})
+    error = refused(hub_and_spoke_steps(p)[:-1], p, D, {})
     assert error.step == "end"
     assert error.problems == (
         "Edge ut1-spoke-2 interfaces is not as the files state it",
@@ -328,7 +355,7 @@ def test_a_held_referrer_is_not_checked() -> None:
 
 
 def test_foreign_references_of_a_stage() -> None:
-    managed = [k for k in U1_KEYS if k != SPOKE_2]
+    managed = [k for k in HUB_AND_SPOKE_KEYS if k != SPOKE_2]
     assert foreign_references(snapshot("17-spoke-edges"), managed) == {
         SPOKE_2: frozenset({SPOKE})
     }
@@ -338,7 +365,7 @@ def test_foreign_references_of_a_hub_listing() -> None:
     found = foreign_references(snapshot("08-hub-designated"), {HUB, HUB_1})
     assert HUB_1 in found[SPOKE]
     stage = snapshot("26-delete-address-group")
-    foreign = foreign_references(stage, U1_KEYS)
+    foreign = foreign_references(stage, HUB_AND_SPOKE_KEYS)
     listing = ResourceKey("Profile", "configuration 11817")
     assert foreign == {listing: frozenset({HUB_1})}
     seen = read_snapshot(stage)

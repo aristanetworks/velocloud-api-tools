@@ -21,6 +21,7 @@ from pyvelo.config.load import load_documents
 from pyvelo.config.model import Edge, Resource, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.edge import Neighbor
+from pyvelo.config.model.profile import Segment
 from pyvelo.config.operations import DeleteEdge, Refused
 from pyvelo.config.ownership import Kind
 from pyvelo.config.read import Observation, observed_flat, read_snapshot
@@ -302,3 +303,21 @@ def test_a_held_firewall_slice_drops_both_firewall_writes() -> None:
 
 def test_a_whole_hold_on_a_new_profile_writes_nothing() -> None:
     assert resumed_spoke_build({(): "r"}) == []
+
+
+def test_an_emptied_segment_writes_the_removals_of_its_fields() -> None:
+    emptied = desired(SPOKE).model_copy(
+        update={"segments": {GLOBAL_SEGMENT: Segment()}}
+    )
+    comparison = updated(SPOKE, emptied, SEEN[SPOKE])
+    assert ("segments", GLOBAL_SEGMENT) in {c.path for c in comparison.changes}
+    assert source_of("Profile", ("segments", GLOBAL_SEGMENT)) is None
+    steps = steps_for(comparison, emptied, SEEN[SPOKE])
+    assert steps.build == steps.held == steps.refused == ()
+    assert [render_step(s) for s in steps.remove] == [
+        "write Profile ut1-spoke deviceSettings",
+        "write Profile ut1-spoke QOS",
+        "write Profile ut1-spoke firewall",
+    ]
+    written = [c.path for s in steps.remove if isinstance(s, Write) for c in s.changes]
+    assert ("segments", GLOBAL_SEGMENT) not in written

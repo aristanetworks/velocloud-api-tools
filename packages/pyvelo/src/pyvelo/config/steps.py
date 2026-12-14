@@ -101,7 +101,9 @@ def binding_field(path: FieldPath) -> FieldPath:
 
 
 def source_of(kind: Kind, field: FieldPath) -> Source | None:
-    """The source of the binding field *field*; None for identity fields."""
+    """The source of the binding field *field*; None for identity and whole segments."""
+    if not field or (field[:1] == ("segments",) and not field[2:]):
+        return None
     if field[:1] == ("segments",):
         return _SOURCES[kind][1][field[2]]
     if field[0] in _UNBOUND:
@@ -123,7 +125,7 @@ def _holds(
 ) -> Iterator[tuple[Source | None, str]]:
     for path, reason in (observed.held if observed else {}).items():
         why = f"held with {render_path(path)}: {reason}"
-        yield (None if path == () else source_of(kind, binding_field(path))), why
+        yield source_of(kind, binding_field(path)), why
 
 
 def _operations(

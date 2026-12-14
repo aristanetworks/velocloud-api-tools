@@ -14,7 +14,6 @@ from typing import (
 from pydantic import BaseModel
 
 from pyvelo.config import operations as ops
-from pyvelo.config.bindings.base import Source
 from pyvelo.config.compare import Action, FieldChange, FieldOutcome
 from pyvelo.config.flatten import FieldPath, item_type, marked, render_path, unwrap
 from pyvelo.config.markers import MarkerSite
@@ -59,9 +58,7 @@ class State(Protocol):
         """Every binding field of *key* with a marker site in D or O."""
         ...
 
-    def map_keys(
-        self, key: ResourceKey, path: FieldPath, *, union: bool
-    ) -> frozenset[str] | None:
+    def map_keys(self, key: ResourceKey, path: FieldPath) -> frozenset[str] | None:
         """The keys of the map at *path* of *key*; None when held."""
         ...
 
@@ -114,7 +111,7 @@ def _lacking(
     for target in state.via(key, marker):
         if target not in state.exists:
             continue
-        available = state.map_keys(target, marker.path, union=False)
+        available = state.map_keys(target, marker.path)
         if available is None:
             continue
         for name in names:
@@ -199,20 +196,13 @@ def _model_kinds(model: type[BaseModel]) -> frozenset[Kind]:
     )
 
 
-def field_source(kind: Kind, path: FieldPath) -> Source | None:
-    """The source of the binding field that reads *path*; None for identity fields."""
-    at = binding_field(path)
-    if not path or (at[:1] == ("segments",) and not at[2:]):
-        return None
-    return source_of(kind, at)
-
-
 def _held(state: State, key: ResourceKey, at: FieldPath) -> bool:
     if state.state(key, at) == "held":
         return True
-    source = field_source(key.kind, at)
+    source = source_of(key.kind, at)
     return any(
-        field_source(key.kind, p) in {None, source} for p in state.held.get(key, ())
+        source_of(key.kind, binding_field(p)) in {None, source}
+        for p in state.held.get(key, ())
     )
 
 
@@ -236,7 +226,7 @@ def final_problems(
             at = binding_field(change.path)
             if (
                 change.outcome is not FieldOutcome.APPLY
-                or field_source(key.kind, at) is None
+                or source_of(key.kind, at) is None
                 or _held(state, key, at)
                 or state.state(key, at) == "desired"
                 or change in written

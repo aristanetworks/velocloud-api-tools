@@ -1,4 +1,4 @@
-"""Law 7 offline: no step leaves a dangling reference.
+"""No step leaves a dangling reference, checked offline.
 
 State: which resources exist and, per resource and binding field, the value the
 field holds: observed, desired, both (applied while some of its leaves stayed held
@@ -21,13 +21,16 @@ from pyvelo.config.model import Resource, ResourceKey
 from pyvelo.config.ownership import KeysOf, Ref
 from pyvelo.config.plan import Plan
 from pyvelo.config.read import Observation
-from pyvelo.config.safety_checks import (
-    call_problems,
-    dangling,
-    field_source,
-    final_problems,
+from pyvelo.config.safety_checks import call_problems, dangling, final_problems
+from pyvelo.config.steps import (
+    Call,
+    Step,
+    Write,
+    binding_field,
+    render_step,
+    source_of,
 )
-from pyvelo.config.steps import Call, Step, Write, binding_field, render_step
+from pyvelo.core.json import ABSENT
 
 type FieldState = Literal["observed", "desired", "both", "empty", "held"]
 
@@ -108,9 +111,7 @@ class State:
         """Every binding field of *key* with a marker site in D or O."""
         return sorted({f for d in _COUNTS for f in self._sites(key, desired=d)})
 
-    def map_keys(
-        self, key: ResourceKey, path: FieldPath, *, union: bool
-    ) -> frozenset[str] | None:
+    def map_keys(self, key: ResourceKey, path: FieldPath) -> frozenset[str] | None:
         """The keys of the map at *path* of *key*; None when held."""
         state = self.state(key, binding_field(path))
         if state == "held":
@@ -120,7 +121,7 @@ class State:
             for d, counted in _COUNTS.items()
             if state in counted
         ] or [frozenset[str]()]
-        return frozenset.union(*found) if union else frozenset.intersection(*found)
+        return frozenset.intersection(*found)
 
     def via(self, key: ResourceKey, marker: KeysOf) -> Iterator[ResourceKey]:
         """The resources the `Ref` field *marker.via* of *key* names."""
@@ -181,22 +182,31 @@ def _apply_call(state: State, op: ops.Operation) -> None:
             pass
 
 
+def _removed(step: Write, path: FieldPath) -> frozenset[str]:
+    gone: dict[str, bool] = {}
+    for change in step.changes:
+        if change.path[: len(path)] == path and change.path[len(path) :]:
+            entry = change.path[len(path)]
+            gone[entry] = gone.get(entry, True) and change.desired is ABSENT
+    return frozenset(entry for entry, removed in gone.items() if removed)
+
+
 def _apply_write(
     state: State, plan: Mapping[ResourceKey, ResourceComparison], step: Write
 ) -> None:
     key = step.resource
     cascades = [
-        (kind, at, marker, state.map_keys(key, marker.path, union=True))
+        (kind, at, marker, removed)
         for kind, at, marker, target in keys_of_sites()
         if marker.cascade
         and target == key.kind
-        and field_source(key.kind, marker.path) == step.source
+        and (removed := _removed(step, marker.path))
     ]
     comparison = plan.get(key)
     by_field: dict[FieldPath, list[FieldChange]] = {}
     for change in comparison.changes if comparison else ():
         at = binding_field(change.path)
-        if field_source(key.kind, at) == step.source:
+        if source_of(key.kind, at) == step.source:
             by_field.setdefault(at, []).append(change)
     state.written.setdefault(key, []).extend(step.changes)
     for at, changes in by_field.items():
@@ -210,10 +220,7 @@ def _apply_write(
             and not state.covered(key, c)
         ]
         state.set(key, at, "both" if rest else "desired")
-    for kind, site, marker, before in cascades:
-        after = state.map_keys(key, marker.path, union=True)
-        if before is None or after is None or not (removed := before - after):
-            continue
+    for kind, site, marker, removed in cascades:
         at = binding_field(site)
         for referrer in [r for r in state.exists if r.kind == kind]:
             if key in state.via(referrer, marker):
