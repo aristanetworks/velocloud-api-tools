@@ -32,11 +32,6 @@ def _row(id_: int, **overrides: JsonValue) -> JsonObject:
 
 
 @pytest.fixture
-def sent() -> list[JsonObject]:
-    return []
-
-
-@pytest.fixture
 def rows() -> list[JsonObject]:
     return [
         _row(1, edgeId=7, category="SYSTEM", message="wan_1 down"),

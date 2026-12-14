@@ -51,11 +51,6 @@ def _row(id_: int, alert_type: str, **overrides: JsonValue) -> JsonObject:
 
 
 @pytest.fixture
-def sent() -> list[JsonObject]:
-    return []
-
-
-@pytest.fixture
 def rows() -> list[JsonObject]:
     return [
         _row(1, "EDGE_DOWN"),

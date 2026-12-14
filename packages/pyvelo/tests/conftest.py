@@ -18,6 +18,7 @@ from pyvelo.testing import (
 from pyvelo.testing import make_segment_resolver as _make_segment_resolver
 
 from ._type_support import (
+    JsonObject,
     JsonRpcResponseFactory,
     MockVcoClientFactory,
     SegmentResolverFactory,
@@ -54,6 +55,11 @@ def pytest_xdist_auto_num_workers(config: pytest.Config) -> int | None:
 def _selects(expression: Expression, marks: set[str]) -> bool:
     """Whether ``-m`` selects a test with these marks."""
     return expression.evaluate(lambda name, /, **_: name in marks)
+
+
+@pytest.fixture
+def sent() -> list[JsonObject]:
+    return []
 
 
 @pytest.fixture

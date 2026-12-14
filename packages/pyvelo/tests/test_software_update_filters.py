@@ -244,11 +244,6 @@ ROWS: list[JsonObject] = [
 
 
 @pytest.fixture
-def sent() -> list[JsonObject]:
-    return []
-
-
-@pytest.fixture
 async def client(
     mock_vco_client: MockVcoClientFactory, sent: list[JsonObject]
 ) -> VcoClient:

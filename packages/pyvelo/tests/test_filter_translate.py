@@ -49,7 +49,6 @@ from pyvelo.client.paged import Paged
 from pyvelo.client.schemas.edge_filter_spec import EdgeSortItem
 from pyvelo.client.schemas.enterprise import (
     EDGE_LINK_FILTERS,
-    GetEnterpriseEdgeList,
     GetEnterpriseEdges,
     GetEnterpriseEdgesItem,
 )
@@ -1218,9 +1217,8 @@ def test_root_only_field_in_a_nested_all_is_flattened_to_the_root() -> None:
     nested = (F.name == "e") & ((F.profile == "p") & (F.name == "f"))
     plan = split(nested, _ROOT_ONLY_SPEC, None)
     assert plan.report.sent == (F.name == "e", F.profile == "p", F.name == "f")
-    assert plan.request(GetEnterpriseEdgeList()).model_dump(by_alias=True)[
-        "filters"
-    ] == {
+    assert plan.server is not None
+    assert plan.server.model_dump(by_alias=True) == {
         "and": [
             {"field": "name", "operator": "is", "value": "e"},
             {"field": "profile", "operator": "is", "value": "p"},

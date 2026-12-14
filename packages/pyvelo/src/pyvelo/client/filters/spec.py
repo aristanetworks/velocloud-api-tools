@@ -271,6 +271,15 @@ def client(accessor: str) -> Client:
     return Client(_named("client", accessor))
 
 
+_SERVER_ONLY: Final = {
+    "root_only": "only a condition sent to the VCO has a top level to keep it at",
+    "vco_only": (
+        "only the VCO's filter object could apply it, so its conditions would be "
+        "dropped"
+    ),
+}
+
+
 @dataclass(frozen=True)
 class Field:
     """One filterable field of a read, its type and where it is filtered."""
@@ -321,24 +330,22 @@ class Field:
         self._check_vco_only()
         self._check_root_only()
 
-    def _check_root_only(self) -> None:
-        if self.root_only and not isinstance(self.where, Server):
+    def _require_server(self, flag: str) -> None:
+        if not isinstance(self.where, Server):
             raise FilterError(
-                f"field {self.name!r} is root_only but is filtered by "
-                f"{type(self.where).__name__.lower()}: only a condition sent to the "
-                f"VCO has a top level to keep it at. Declare it with server(...)"
+                f"field {self.name!r} is {flag} but is filtered by "
+                f"{type(self.where).__name__.lower()}: {_SERVER_ONLY[flag]}. Declare "
+                f"it with server(...)"
             )
+
+    def _check_root_only(self) -> None:
+        if self.root_only:
+            self._require_server("root_only")
 
     def _check_vco_only(self) -> None:
         if not self.vco_only:
             return
-        if not isinstance(self.where, Server):
-            raise FilterError(
-                f"field {self.name!r} is vco_only but is filtered by "
-                f"{type(self.where).__name__.lower()}: only the VCO's filter object "
-                f"could apply it, so its conditions would be dropped. Declare it "
-                f"with server(...)"
-            )
+        self._require_server("vco_only")
         if self.item is not None:
             raise FilterError(
                 f"field {self.name!r} is vco_only and declares item {self.item!r}: "

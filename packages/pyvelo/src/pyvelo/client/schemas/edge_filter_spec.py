@@ -1,4 +1,4 @@
-"""What ``enterprise/getEnterpriseEdges`` filters and sorts on.
+"""What enterprise/getEnterpriseEdges and getEnterpriseEdgeList filter and sort on.
 
 | rule | meaning |
 | --- | --- |
@@ -38,13 +38,13 @@ from pyvelo.client.filters.spec import (
     server,
 )
 from pyvelo.client.filters.wire import SortItem
-from pyvelo.core.filters import EQUALITY_OPS, Condition, F, Filter, Op
+from pyvelo.core.filters import EQUALITY_OPS, NULL_OPS, Condition, F, Filter, Op
 
 _DATE_OPS: Final[frozenset[Op]] = frozenset(
     {">=", "<=", "between", "is_null", "is_not_null"}
 )
+_CONTAINS: Final[frozenset[Op]] = frozenset({"contains"})
 _IS_OR_CONTAINS: Final[frozenset[Op]] = frozenset({"==", "contains"})
-_NULL_TESTS: Final[frozenset[Op]] = frozenset({"is_null", "is_not_null"})
 _IS_OR_NOT: Final[frozenset[Op]] = frozenset({"==", "!="})
 _NAME_OPS: Final[frozenset[Op]] = EQUALITY_OPS | frozenset[Op](
     {"contains", "not_contains", "starts_with", "ends_with"}
@@ -139,61 +139,36 @@ def _joined(name: str, vco_name: str, *, sort: bool = False) -> Field:
     )
 
 
+_EDGE: Final = {field.name: field for field in EDGE_FILTER_FIELDS}
+
 EDGE_LIST_FILTER_FIELDS: Final[tuple[Field, ...]] = (
-    Field("edge_name", Text, server("name"), ops=_NAME_OPS, sort="server", item="name"),
+    replace(_EDGE["edge_name"], ops=_NAME_OPS),
     Field(
         "description",
         Text,
         server("description"),
-        ops=_IS_OR_CONTAINS | _NULL_TESTS,
+        ops=_IS_OR_CONTAINS | NULL_OPS,
     ),
     _text("build_number", "buildNumber"),
-    _text("software_version", "softwareVersion", frozenset({"contains"})),
-    _text(
-        "factory_software_version", "factorySoftwareVersion", frozenset({"contains"})
-    ),
+    _text("software_version", "softwareVersion", _CONTAINS),
+    _text("factory_software_version", "factorySoftwareVersion", _CONTAINS),
     _text("factory_build_number", "factoryBuildNumber"),
     _text("platform_firmware_version", "platformFirmwareVersion"),
     _text("platform_build_number", "platformBuildNumber"),
     _text("modem_firmware_version", "modemFirmwareVersion"),
     _text("modem_build_number", "modemBuildNumber"),
     _text("serial_number", "serialNumber"),
-    _text("ha_serial_number", "haSerialNumber", _IS_OR_CONTAINS | _NULL_TESTS),
-    _text("custom_info", "customInfo", _NULL_TESTS),
+    _text("ha_serial_number", "haSerialNumber", _IS_OR_CONTAINS | NULL_OPS),
+    _text("custom_info", "customInfo", NULL_OPS),
     _joined("profile", "profile"),
     _joined("operator_profile", "operatorProfile"),
     _joined("analytics_mode", "analyticsMode", sort=True),
-    Field(
-        "edge_id",
-        Integer,
-        server("id"),
-        ops=_RANGE,
-        sort="server",
-        item="id_",
-    ),
-    Field("created", Date, server("created"), ops=_RANGE_DATE, sort="server"),
-    Field(
-        "software_updated",
-        Date,
-        server("softwareUpdated"),
-        ops=_RANGE_DATE | frozenset[Op]({"is_null"}),
-        sort="server",
-    ),
-    Field(
-        "activation_state",
-        EnumOf(ActivationState),
-        server("activationState"),
-        ops=_IS_OR_NOT,
-        sort="server",
-    ),
-    Field("model_number", Text, server("modelNumber"), ops=_IS_OR_NOT, sort="server"),
-    Field(
-        "edge_state",
-        EnumOf(EdgeState),
-        server("edgeState"),
-        ops=_IS_OR_NOT,
-        sort="server",
-    ),
+    replace(_EDGE["edge_id"], ops=_RANGE),
+    replace(_EDGE["created"], ops=_RANGE_DATE),
+    replace(_EDGE["software_updated"], ops=_RANGE_DATE | frozenset[Op]({"is_null"})),
+    replace(_EDGE["activation_state"], ops=_IS_OR_NOT),
+    replace(_EDGE["model_number"], ops=_IS_OR_NOT),
+    replace(_EDGE["edge_state"], ops=_IS_OR_NOT),
     Field(
         "link_status",
         EnumOf(LinkEffectiveState),
@@ -208,7 +183,7 @@ EDGE_LIST_FILTER_FIELDS: Final[tuple[Field, ...]] = (
         sort="server",
         sort_name="activationTime",
     ),
-    Field("ha_state", EnumOf(HaState), client("ha_state"), sort="client"),
+    _EDGE["ha_state"],
     Field(
         "edge_logical_id",
         Text,
@@ -220,46 +195,42 @@ EDGE_LIST_FILTER_FIELDS: Final[tuple[Field, ...]] = (
 )
 
 
+EdgeSortKey = Literal[
+    "id",
+    "name",
+    "edgeState",
+    "activationState",
+    "modelNumber",
+    "softwareVersion",
+    "buildNumber",
+    "serialNumber",
+    "created",
+    "softwareUpdated",
+]
+
+
 class EdgeSortItem(SortItem):
     """One ``sortBy`` key of ``enterprise/getEnterpriseEdges``."""
 
-    attribute: Literal[
-        "id",
-        "name",
-        "edgeState",
-        "activationState",
-        "modelNumber",
-        "softwareVersion",
-        "buildNumber",
-        "serialNumber",
-        "created",
-        "softwareUpdated",
-    ]
+    attribute: EdgeSortKey
 
 
 class EdgeListSortItem(SortItem):
     """One ``sortBy`` key of ``enterprise/getEnterpriseEdgeList``."""
 
-    attribute: Literal[
-        "name",
-        "id",
-        "created",
-        "activationState",
-        "modelNumber",
-        "edgeState",
-        "buildNumber",
-        "softwareVersion",
-        "factorySoftwareVersion",
-        "factoryBuildNumber",
-        "platformFirmwareVersion",
-        "platformBuildNumber",
-        "modemFirmwareVersion",
-        "modemBuildNumber",
-        "serialNumber",
-        "haSerialNumber",
-        "softwareUpdated",
-        "customInfo",
-        "activationTime",
-        "logicalId",
-        "analyticsMode",
-    ]
+    attribute: (
+        EdgeSortKey
+        | Literal[
+            "factorySoftwareVersion",
+            "factoryBuildNumber",
+            "platformFirmwareVersion",
+            "platformBuildNumber",
+            "modemFirmwareVersion",
+            "modemBuildNumber",
+            "haSerialNumber",
+            "customInfo",
+            "activationTime",
+            "logicalId",
+            "analyticsMode",
+        ]
+    )
