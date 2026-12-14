@@ -104,7 +104,7 @@ def test_edge_without_a_row_for_a_profile_vlan_holds_vlans() -> None:
     }
 
 
-def test_edge_without_vlan_rows_carries_no_vlans() -> None:
+def test_edge_without_vlan_rows_holds_vlans() -> None:
     def no_rows(data: Any) -> None:
         data["lan"]["networks"] = []
 
@@ -126,6 +126,27 @@ def test_edge_row_differing_from_the_profile_holds_vlans() -> None:
             "VLAN 10 'corp': the row differs from the profile's;"
             " the next profile write will rewrite it"
         )
+    }
+
+
+def test_edge_row_with_another_shared_address_holds_vlans() -> None:
+    def voice_address(data: Any) -> None:
+        row(data["lan"]["networks"], "vlanId", 30)["cidrIp"] = "172.16.99.1"
+
+    assert held_vlans(voice_address) == {
+        ("vlans",): (
+            "VLAN 30 'voice': the row differs from the profile's;"
+            " the next profile write will rewrite it"
+        )
+    }
+
+
+def test_edge_address_with_another_prefix_length_holds_vlans() -> None:
+    def corp_25(data: Any) -> None:
+        row(data["lan"]["networks"], "vlanId", 10)["cidrPrefix"] = 25
+
+    assert held_vlans(corp_25) == {
+        ("vlans",): "VLAN 10 'corp': cidrPrefix is 25, not the profile's 24"
     }
 
 

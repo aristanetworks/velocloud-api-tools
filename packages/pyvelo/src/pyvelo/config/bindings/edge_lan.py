@@ -23,7 +23,7 @@ from pyvelo.config.bindings.interfaces import (
 from pyvelo.config.bindings.vlans import VLANS, networks, read_vlan
 from pyvelo.config.model.common import lan_ports
 from pyvelo.config.model.edge import EdgeInterface, EdgeVlan
-from pyvelo.config.model.profile import Routed, Vlan
+from pyvelo.config.model.profile import PerEdge, Routed, Vlan
 from pyvelo.config.snapshot import EdgeWire
 from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.wire.families import FAMILIES, family_of
@@ -82,14 +82,6 @@ def _with(row: dict[str, Json], made: dict[str, Json], *keys: str) -> dict[str, 
     return kept | {key: made[key] for key in keys if key in made}
 
 
-def _as_profile_row(raw: dict[str, Json], made: dict[str, Json]) -> dict[str, Json]:
-    row = _with(raw, made, "cidrIp", "cidrPrefix", "interfaces", "override")
-    for key in ("dhcp", "ospf"):
-        if is_dict(inner := raw.get(key)) and is_dict(made_inner := made.get(key)):
-            row[key] = _with(inner, made_inner, "override")
-    return row
-
-
 def _differs(
     label: str,
     raw: dict[str, Json],
@@ -97,12 +89,28 @@ def _differs(
     segments: dict[int, str],
     vlan: tuple[str, Vlan],
 ) -> Unrepresentable | None:
-    if read_vlan(_as_profile_row(raw, made), segments) == vlan:
+    own = ("cidrIp", "cidrPrefix") if isinstance(vlan[1].addressing, PerEdge) else ()
+    row = _with(raw, made, *own, "interfaces", "override")
+    for key in ("dhcp", "ospf"):
+        if is_dict(inner := raw.get(key)) and is_dict(made_inner := made.get(key)):
+            row[key] = _with(inner, made_inner, "override")
+    if read_vlan(row, segments) == vlan:
         return None
     return Unrepresentable(
         f"{label}: the row differs from the profile's;"
         " the next profile write will rewrite it"
     )
+
+
+def _vlan_address(label: str, row: _EdgeNetwork, length: int) -> Read[EdgeVlan]:
+    address = _address(label, row["cidrIp"], row["cidrPrefix"])
+    if isinstance(address, Unrepresentable):
+        return address
+    if address.network.prefixlen != length:
+        return Unrepresentable(
+            f"{label}: cidrPrefix is {row['cidrPrefix']}, not the profile's {length}"
+        )
+    return EdgeVlan(address=address)
 
 
 type _ByVlanId = dict[int, tuple[str, Vlan, dict[str, Json]]]
@@ -123,12 +131,10 @@ def _edge_vlan(
         label, raw, made, segments, (name, vlan)
     ):
         return problem
-    if vlan.addressing.mode != "per_edge":
+    if not isinstance(vlan.addressing, PerEdge):
         return name, None
-    address = _address(label, row["cidrIp"], row["cidrPrefix"])
-    if isinstance(address, Unrepresentable):
-        return address
-    return name, EdgeVlan(address=address)
+    own = _vlan_address(label, row, vlan.addressing.prefix_length)
+    return own if isinstance(own, Unrepresentable) else (name, own)
 
 
 @dataclass
