@@ -26,7 +26,7 @@ STEERING_KEYS: Final = ("linkPolicy", "serviceGroup", "interface", "wanlink")
 NO_SLA: Final[dict[str, Json]] = {"jitterMs": "0", "latencyMs": "0", "lossPct": "0.0"}
 OFF_LOSS: Final = ("0.0", "0")
 SPELLINGS: Final = {
-    "jitterMs": re.compile(r"[0-9]+"),
+    "jitterMs": re.compile(r"0|[1-9][0-9]*"),
     "lossPct": re.compile(r"[0-9]+\.[0-9]{2}|0\.0|0"),
 }
 EXAMPLES: Final = {"jitterMs": '"15"', "lossPct": '"4.00"'}

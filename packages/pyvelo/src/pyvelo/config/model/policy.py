@@ -93,7 +93,7 @@ class Steering(UserModel):
     """The links to steer to, by transport group; absent means any link."""
     port: str | None = None
     """The link to steer to, by the profile's port name, such as GE3."""
-    loss_pct: Annotated[Decimal, Field(ge=0, le=100)] | None = None
+    loss_pct: Annotated[Decimal, Field(ge=0, le=100, decimal_places=2)] | None = None
     """With error correction: the packet loss, in percent, that turns it on."""
     jitter_ms: Annotated[int, Field(ge=0)] | None = None
     """With error correction of realtime traffic: the jitter, in ms, to turn it on."""

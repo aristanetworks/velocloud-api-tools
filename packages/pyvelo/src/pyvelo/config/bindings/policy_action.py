@@ -178,11 +178,12 @@ def _route(
 
 def _dscp(label: str, action: dict[str, Json], internet: str) -> Unrepresentable | None:
     tags = {key: as_object(action.get(key)).get("linkOuterDscpTag") for key in ROUTES}
-    if len(set(tags.values())) > 1:
+    first, *rest = tags.values()
+    if any(tag != first for tag in rest):
         return Unrepresentable(
             f"{label}: the route actions' DSCP tags differ: {shown(tags)}"
         )
-    tag = next(iter(tags.values()))
+    tag = first
     if tag not in ((None,) if internet == "direct" else (None, OVERLAY_DSCP)):
         return Unrepresentable(f"{label}: linkOuterDscpTag is {shown(tag)}")
     return None

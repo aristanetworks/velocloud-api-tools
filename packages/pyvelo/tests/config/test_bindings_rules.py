@@ -788,3 +788,36 @@ def test_a_backhaul_hub_listed_twice_is_unrepresentable() -> None:
         "business policy rule 'critical-app': backhaul_hubs: name 'ut1-hub-1' is used"
         " more than once; give each its own"
     )
+
+
+def test_one_route_action_with_an_object_dscp_tag_is_unrepresentable() -> None:
+    def change(segment: Any) -> None:
+        critical(segment)["action"]["edge2EdgeRouteAction"]["linkOuterDscpTag"] = {}
+
+    assert stepped("00-baseline", change) == Unrepresentable(
+        "business policy rule 'critical-app': the route actions' DSCP tags differ:"
+        ' {"edge2CloudRouteAction": "CS0", "edge2DataCenterRouteAction": "CS0",'
+        ' "edge2EdgeRouteAction": {}}'
+    )
+
+
+def test_route_actions_with_a_list_dscp_tag_are_unrepresentable() -> None:
+    def change(segment: Any) -> None:
+        for key in ROUTE_ACTIONS:
+            critical(segment)["action"][key]["linkOuterDscpTag"] = []
+
+    assert stepped("00-baseline", change) == Unrepresentable(
+        "business policy rule 'critical-app': linkOuterDscpTag is []"
+    )
+
+
+def test_a_jitter_threshold_with_a_leading_zero_is_unrepresentable() -> None:
+    def change(segment: Any) -> None:
+        policy_rule(segment, "Business Collaboration")["action"]["sla"]["jitterMs"] = (
+            "015"
+        )
+
+    assert stepped("07-steer-available-and-bc-rt-ec", change) == Unrepresentable(
+        "business policy rule 'Business Collaboration' sla: jitterMs is \"015\","
+        ' not written as "15"'
+    )

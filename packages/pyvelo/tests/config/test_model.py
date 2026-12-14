@@ -521,3 +521,10 @@ def test_error_correction_on_a_default_rule_refused() -> None:
             " a default rule cannot use error-correction"
         )
     ]
+
+
+def test_a_loss_threshold_with_three_decimal_places_refused() -> None:
+    steering = {"mode": "error-correction", "loss_pct": "4.567"}
+    assert problems(Steering, steering) == [
+        "loss_pct: Decimal input should have no more than 2 decimal places"
+    ]
