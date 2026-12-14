@@ -6,7 +6,7 @@ import pytest
 from pydantic import MISSING
 from pyvelo.client import Collected, Paged, VcoScanBudgetError
 from pyvelo.client.filters.report import FilterReport
-from pyvelo.client.paged import LateReport
+from pyvelo.client.paged import ReadRecord
 from pyvelo.core import (
     PaginatedResult,
     PaginatedVcoModel,
@@ -516,14 +516,14 @@ async def test_report_survives_derivations() -> None:
     assert await reported.map(by_n) == [0, 1, 0, 1]
 
 
-async def test_a_late_report_is_read_from_its_cell_by_every_derived_read() -> None:
+async def test_a_late_report_is_read_from_its_record_by_every_derived_read() -> None:
     paged, _ = make(rows(2, 2))
-    cell = LateReport()
-    late = paged.reported_late(cell)
+    record = ReadRecord()
+    late = paged.recorded(record)
     derived = late.filter(bool).within(3).map(by_n)
     assert late.filter_report is None
     assert derived.filter_report is None
-    cell.value = REPORT
+    record.filter_report = REPORT
     assert late.filter_report is REPORT
     assert derived.filter_report is REPORT
     assert paged.filter_report is None
@@ -532,29 +532,27 @@ async def test_a_late_report_is_read_from_its_cell_by_every_derived_read() -> No
 async def test_a_late_report_with_local_parts_budgets_an_unbudgeted_filter() -> None:
     without, _ = make(rows(10, 2))
     plain = (
-        await without.reported_late(LateReport())
+        await without.recorded(ReadRecord())
         .filter(keep_none, budgeted=False)
         .collect(1)
     )
     assert (plain.scanned, plain.truncated) == (20, False)
-    cell = LateReport(FilterReport(sent=(), local=(F.n == 1,)))
+    record = ReadRecord(FilterReport(sent=(), local=(F.n == 1,)))
     paged, _ = make(rows(10, 2))
-    late = await paged.reported_late(cell).filter(keep_none, budgeted=False).collect(1)
+    late = await paged.recorded(record).filter(keep_none, budgeted=False).collect(1)
     assert (late.scanned, late.reason) == (10, "scan_budget")
 
 
 async def test_a_late_report_of_parts_also_sent_spends_no_budget() -> None:
-    cell = LateReport(FilterReport(sent=(F.n == 1,), local=(F.n == 1,)))
+    record = ReadRecord(FilterReport(sent=(F.n == 1,), local=(F.n == 1,)))
     paged, _ = make(rows(10, 2))
-    late = await paged.reported_late(cell).filter(keep_none, budgeted=False).collect(1)
+    late = await paged.recorded(record).filter(keep_none, budgeted=False).collect(1)
     assert (late.scanned, late.truncated) == (20, False)
 
 
-async def test_a_read_its_cell_counts_rows_missing_from_is_truncated_at_its_end() -> (
-    None
-):
+async def test_a_read_missing_rows_is_truncated_at_its_end() -> None:
     paged, _ = make(rows(2, 2))
-    late = paged.reported_late(LateReport(missing=3))
+    late = paged.recorded(ReadRecord(missing=3))
 
     assert len(await late) == 4
     assert (late.truncated, late.truncated_reason, late.missing) == (
@@ -566,9 +564,23 @@ async def test_a_read_its_cell_counts_rows_missing_from_is_truncated_at_its_end(
     assert (got.truncated, got.reason) == (True, "max_items")
 
 
+def test_derived_reads_share_the_read_record() -> None:
+    paged, _ = make(rows(2, 2))
+    record = ReadRecord()
+    recorded = paged.recorded(record)
+    filtered = recorded.filter(bool)
+    ordered = recorded.sorted(by_n)
+    reported = recorded.reported(REPORT)
+    record.missing = 3
+    assert (filtered.missing, ordered.missing) == (3, 3)
+    assert (reported.missing, reported.filter_report) == (0, REPORT)
+    record.filter_report = FilterReport(sent=(), local=(F.n == 1,))
+    assert reported.filter_report is REPORT
+
+
 def test_a_report_set_after_a_late_one_replaces_it() -> None:
     paged, _ = make(rows(2, 2))
-    assert paged.reported_late(LateReport()).reported(REPORT).filter_report is REPORT
+    assert paged.recorded(ReadRecord()).reported(REPORT).filter_report is REPORT
 
 
 async def test_reported_keeps_transform_and_budget() -> None:

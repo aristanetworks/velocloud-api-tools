@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Final, Protocol, cast
 from pyvelo.client.exceptions import VcoHttpError, VcoOperationError
 from pyvelo.client.filters.translate import split
 from pyvelo.client.operations._tagging import SECURITY, domain_tag
-from pyvelo.client.paged import LateReport, Paged
+from pyvelo.client.paged import Paged, ReadRecord
 from pyvelo.client.schemas.firewall import (
     GetEnterpriseFirewallRules,
     GetEnterpriseFirewallRulesResult,
@@ -92,10 +92,10 @@ def _size(limit: int, reply: SearchReply, offset: int) -> int:
 
 
 def _entries(
-    reply: SearchReply, offset: int, cell: LateReport
+    reply: SearchReply, offset: int, record: ReadRecord
 ) -> list[FirewallLogEntry]:
     if not reply.data and reply.form == "row" and offset < reply.count:
-        cell.missing += reply.count - offset
+        record.missing += reply.count - offset
     elif not reply.data and offset < reply.count:
         raise VcoOperationError(
             _METHOD,
@@ -143,14 +143,14 @@ def _fresh(
 
 
 def _reread(
-    window: _Span, reply: SearchReply, offset: int, read: set[str], cell: LateReport
+    window: _Span, reply: SearchReply, offset: int, read: set[str], record: ReadRecord
 ) -> list[_Span]:
     """The halves of a hit *window* read to its end with fewer rows than it counts."""
     short = reply.count - len(read)
     if reply.form != "hit" or offset < reply.count or short <= 0:
         return []
     if window[0] == window[1]:
-        cell.missing += short
+        record.missing += short
         return []
     return _halves(window, reply.count)
 
@@ -255,10 +255,10 @@ class FirewallMixin(Protocol):
         """
         _ = split(filters, HIT_REPLY_SPEC, None)
         _ = split(filters, ROW_REPLY_SPEC, None)
-        cell = LateReport()
+        record = ReadRecord()
         keep: Callable[[FirewallLogEntry], bool] | None = None
 
-        def cell_keep(entry: FirewallLogEntry) -> bool:
+        def keeps(entry: FirewallLogEntry) -> bool:
             return keep is None or keep(entry)
 
         async def fetch(
@@ -267,7 +267,7 @@ class FirewallMixin(Protocol):
             from pyvelo.resolvers.enterprise import enterprise_logical_id  # noqa: PLC0415 (the resolvers import the composed client)
 
             nonlocal keep
-            cell.missing = 0
+            record.missing = 0
             logical_id = await enterprise_logical_id(
                 cast("VcoClientProtocol", self), missing_or(request.enterprise_id, None)
             )
@@ -285,9 +285,9 @@ class FirewallMixin(Protocol):
             keep = plan.client
             tested_here = bool(plan.report.local_only)
             limit = _page_limit(request, paged_request, tested_here=tested_here)
-            if cell.value is None:
+            if record.filter_report is None:
                 notes = (_ARRIVAL[reply.form], _RETENTION)
-                cell.value = plan.report._replace(notes=notes)
+                record.filter_report = plan.report._replace(notes=notes)
             if reply.count == 0:
                 meta = PaginationMetadata(more=False)
                 yield PaginatedResult.model_construct(metadata=meta, data=[])
@@ -310,16 +310,14 @@ class FirewallMixin(Protocol):
                     if reply.form == "hit" and reply.count > _SEARCH_WINDOW:
                         windows.extend(_halves(window, reply.count))
                         break
-                    rows = _entries(reply, offset, cell)
+                    rows = _entries(reply, offset, record)
                     fresh = _fresh(rows, seen, read)
                     offset += len(rows)
                     done = not rows or offset >= reply.count
-                    windows.extend(_reread(window, reply, offset, read, cell))
+                    windows.extend(_reread(window, reply, offset, read, record))
                     meta = PaginationMetadata(more=not done or bool(windows))
                     yield PaginatedResult.model_construct(metadata=meta, data=fresh)
                     if done:
                         break
 
-        return (
-            Paged(fetch, request).reported_late(cell).filter(cell_keep, budgeted=False)
-        )
+        return Paged(fetch, request).recorded(record).filter(keeps, budgeted=False)
