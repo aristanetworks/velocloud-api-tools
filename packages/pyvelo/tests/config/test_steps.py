@@ -34,6 +34,7 @@ from pyvelo.config.steps import (
     steps_for,
 )
 from pyvelo.config.validate import check
+from pyvelo.core.json import ABSENT
 from schedule_helpers import observed
 
 DATA = Path(__file__).parent / "hub_and_spokes"
@@ -188,6 +189,20 @@ def test_a_resumed_profile_writes_its_creation_settings_again() -> None:
         "enable hub ut1-hub-1 on Profile ut1-spoke (Global Segment)",
     ]
     assert "create Profile ut1-spoke" not in rendered
+
+
+def test_a_resumed_profile_builds_with_writes_that_only_remove() -> None:
+    seen = read_snapshot(snapshot("02-hub-profile-created"))[HUB]
+    assert seen.held == {}
+    steps = steps_for(resumed(HUB, seen), desired(HUB), seen)
+    writes = {
+        s.source: s for s in steps.build if isinstance(s, Write) and not s.creation
+    }
+    for source in ("QOS", "firewall"):
+        assert writes[source].changes
+        assert all(c.desired is ABSENT for c in writes[source].changes)
+        assert writes[source].phase == "build"
+    assert steps.remove == ()
 
 
 def test_provisioning_an_edge() -> None:
