@@ -61,7 +61,7 @@ def test_backhaul_and_conditional_backhaul() -> None:
     )
 
 
-def test_the_last_stage_reads_the_vpn_and_cloud_security_the_files_state() -> None:
+def test_stage_31_reads_the_vpn_and_cloud_security_the_files_state() -> None:
     files = load_documents(DATA).profiles
     stage = "31-network-service"
     for name in ("ut1-hub", "ut1-spoke"):

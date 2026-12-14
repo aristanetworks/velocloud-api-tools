@@ -878,16 +878,19 @@ def test_a_refused_action_is_reported_before_an_unreadable_match() -> None:
     )
 
 
-@pytest.mark.parametrize(
-    ("name", "group"),
-    [("pub-wireless", "public-wireless"), ("priv-wired", "private-wired")],
-)
+UNCAPTURED_GROUPS: Final = {
+    "pub-wireless": "public-wireless",
+    "priv-wired": "private-wired",
+}
+
+
+@pytest.mark.parametrize(("name", "group"), list(UNCAPTURED_GROUPS.items()))
 def test_the_uncaptured_transport_groups_read_by_their_wire_names(
     name: str, group: str
 ) -> None:
     def change(segment: Any) -> None:
         web = policy_rule(segment, "Web")["match"]["classid"]
-        for other in ("pub-wireless", "priv-wired"):
+        for other in UNCAPTURED_GROUPS:
             policy_rule(segment, other)["match"]["classid"] = web
 
     rules = rules_of(policy(changed("38-transport-groups", "QOS", change)))
@@ -897,6 +900,8 @@ def test_the_uncaptured_transport_groups_read_by_their_wire_names(
 
 def test_a_business_policy_rule_matching_any_traffic_is_unrepresentable() -> None:
     found = BUSINESS_POLICY.get(*profile_at("38-transport-groups"))
-    assert isinstance(found, Unrepresentable) or isinstance(
-        found.get(SEGMENT), Unrepresentable
-    )
+    assert found == {
+        SEGMENT: Unrepresentable(
+            "business policy rule 'pub-wireless': matches any traffic"
+        )
+    }
