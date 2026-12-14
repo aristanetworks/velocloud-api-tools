@@ -181,6 +181,7 @@ def business_policy(
     *,
     applications: Sequence[str] = APPLICATIONS,
     categories: Sequence[str] = CATEGORIES,
+    hubs: Sequence[str] = (),
 ) -> tuple[BusinessPolicyRule, ...]:
     names = draw(st.lists(st.sampled_from(RULE_NAMES), max_size=3, unique=True))
     rules: list[BusinessPolicyRule] = []
@@ -191,6 +192,14 @@ def business_policy(
         fields = draw(_action_fields())
         scopes = ["any", "internet"]
         scopes += ["edge"] if fields["routes"].edges == "multi-path" else []
+        if hubs and draw(st.booleans()):
+            fields["routes"] = fields["routes"].model_copy(
+                update={"internet": "backhaul"}
+            )
+            fields["backhaul_hubs"] = tuple(
+                draw(st.lists(st.sampled_from(hubs), min_size=1, unique=True))
+            )
+            scopes = ["internet"]
         rules.append(
             BusinessPolicyRule(
                 name=name,

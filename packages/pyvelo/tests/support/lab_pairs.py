@@ -1,9 +1,10 @@
+import itertools
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final, cast
 
-from lab_stages import FIXTURES, WRITE_CHECKS, edited
+from lab_stages import FIXTURES, WRITE_CHECKS, edited, rule_step
 from put_context import Wire, wire_of
 from pyvelo.config.bindings.vpn_get import HUB_REF
 from pyvelo.config.flatten import FieldPath
@@ -109,6 +110,7 @@ class Pair:
     clean: bool
     ui: bool = True
     hubs_designated: bool = False
+    steps: tuple[str, str] | None = None
 
 
 VLANS: Final = frozenset({"vlans"})
@@ -119,6 +121,20 @@ BGP: Final = frozenset({"bgp"})
 VPN: Final = frozenset({"vpn"})
 CLOUD_SECURITY: Final = frozenset({"cloud_security"})
 FIREWALL: Final = frozenset({"firewall"})
+BUSINESS_POLICY: Final = frozenset({"business_policy"})
+RULE_STEP_STAGE: Final = "30-default-rules-saved"
+RULE_STEPS: Final = (
+    "00-baseline",
+    "01-direct",
+    "02-backhaul",
+    "03-multipath",
+    "04-steer-public-wired-preferred",
+    "05-steer-preferred-ec",
+    "06-steer-mandatory",
+    "07-steer-available-and-bc-rt-ec",
+    "08-steer-interface",
+    "09-scope-edge",
+)
 
 
 def lab(
@@ -141,6 +157,11 @@ def check(
         clean=fields != LAN,
         ui=False,
     )
+
+
+def stepped(before: str, after: str) -> Pair:
+    stage = (FIXTURES, RULE_STEP_STAGE)
+    return Pair(stage, stage, SPOKE, BUSINESS_POLICY, clean=True, steps=(before, after))
 
 
 def provisioned(stage: str, key: ResourceKey) -> Pair:
@@ -226,6 +247,35 @@ PAIRS: Final[tuple[Pair, ...]] = (
         "chk-9-p",
         FIREWALL,
     ),
+    lab("15-css-profile", "16-rules", SPOKE, BUSINESS_POLICY, clean=True),
+    lab(
+        "26-delete-address-group",
+        "27-delete-box-rule",
+        SPOKE,
+        BUSINESS_POLICY,
+        clean=True,
+    ),
+    lab(
+        "30-default-rules-saved",
+        "31-network-service",
+        SPOKE,
+        BUSINESS_POLICY,
+        clean=True,
+    ),
+    lab("37-cbh-stuck", "38-transport-groups", SPOKE, BUSINESS_POLICY, clean=True),
+    *(stepped(before, after) for before, after in itertools.pairwise(RULE_STEPS)),
+    check(
+        "09-qos-rule-address-group",
+        ("0-setup", "1-qos-group-rule-no-ref"),
+        "chk-9-p",
+        BUSINESS_POLICY,
+    ),
+    check(
+        "09-qos-rule-address-group",
+        ("1-qos-group-rule-no-ref", "2-qos-group-rule-with-ref"),
+        "chk-9-p",
+        BUSINESS_POLICY,
+    ),
 )
 NORMALISATIONS: Final = (
     (
@@ -260,7 +310,24 @@ def with_hub_services(pair: Pair) -> ProfileWire:
     return edited(cast("ProfileWire", wire_of(stage, pair.key, root)), designate)
 
 
+def _stepped(pair: Pair, step: str) -> ProfileWire:
+    def change(modules: Any) -> None:
+        modules["QOS"]["data"] = rule_step(step)
+
+    root, stage = pair.before
+    return edited(cast("ProfileWire", wire_of(stage, pair.key, root)), change)
+
+
+def after_of(pair: Pair) -> Wire:
+    if pair.steps is not None:
+        return _stepped(pair, pair.steps[1])
+    root, stage = pair.after
+    return wire_of(stage, pair.key, root)
+
+
 def before_of(pair: Pair) -> Wire:
+    if pair.steps is not None:
+        return _stepped(pair, pair.steps[0])
     if pair.before == pair.after:
         return derived_before(pair)
     if pair.hubs_designated:

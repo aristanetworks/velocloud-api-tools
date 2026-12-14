@@ -5,7 +5,7 @@ from typing import Any, Final
 import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
-from lab_pairs import NORMALISATIONS, PAIRS, SPOKE_2, Pair, before_of
+from lab_pairs import NORMALISATIONS, PAIRS, SPOKE_2, Pair, after_of, before_of
 from lab_stages import CHECK_STAGES, FIXTURES, STAGES, WRITE_CHECKS
 from put_context import (
     REGISTRIES,
@@ -208,12 +208,18 @@ def segments(data: dict[str, Json]) -> list[dict[str, Json]]:
     return [s for s in as_list(data.get("segments")) if is_dict(s)]
 
 
+def label(pair: Pair) -> str:
+    if pair.steps is not None:
+        return f"{pair.after[1][:2]}-step-{pair.steps[1]}"
+    return f"{pair.before[1][:2]}-{pair.after[1]}"
+
+
 def pair_cases(*, ui: bool) -> list[Any]:
     return [
         pytest.param(
             pair,
             put,
-            id=f"{pair.before[1][:2]}-{pair.after[1]}-{pair.key.name}-{put.binding.field}",
+            id=f"{label(pair)}-{pair.key.name}-{put.binding.field}",
         )
         for pair in PAIRS
         if pair.ui == ui
@@ -243,7 +249,7 @@ def written_as_stored(pair: Pair, put: AnyPut, *, lenient: bool) -> list[str]:
     kind = pair.key.kind
     if skipped(put, pair.before, pair.key) or skipped(put, pair.after, pair.key):
         pytest.skip(f"{kind} {pair.key.name}: {put.binding.source} holds")
-    after = wire_of(pair.after[1], pair.key, pair.after[0])
+    after = after_of(pair)
     ctx = desired_at(pair.after[1], pair.after[0])
     written = before_of(pair)
     for earlier in earlier_puts(pair, put):

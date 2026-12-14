@@ -20,6 +20,14 @@ from pyvelo.config.bindings.address_group_put import put_address_group
 from pyvelo.config.bindings.base import Binding, SegmentBinding
 from pyvelo.config.bindings.bgp_get import BGP
 from pyvelo.config.bindings.bgp_put import put_bgp
+from pyvelo.config.bindings.business_policy_get import (
+    BUSINESS_POLICY,
+    DEFAULT_RULE_ACTIONS,
+)
+from pyvelo.config.bindings.business_policy_put import (
+    put_business_policy,
+    put_default_rules,
+)
 from pyvelo.config.bindings.cloud_security_get import CLOUD_SECURITY
 from pyvelo.config.bindings.cloud_security_put import put_cloud_security
 from pyvelo.config.bindings.desired import Desired
@@ -88,13 +96,22 @@ BGP_PUT: Final = SegmentPut(BGP, put_bgp)
 VPN_PUT: Final = SegmentPut(VPN, put_vpn)
 CLOUD_SECURITY_PUT: Final = SegmentPut(CLOUD_SECURITY, put_cloud_security)
 FIREWALL_PUT: Final = SegmentPut(FIREWALL, put_firewall)
+BUSINESS_POLICY_PUT: Final = SegmentPut(BUSINESS_POLICY, put_business_policy)
+DEFAULT_RULE_ACTIONS_PUT: Final = SegmentPut(DEFAULT_RULE_ACTIONS, put_default_rules)
 ADDRESS_GROUP_PREFIXES_PUT: Final = Put(ADDRESS_GROUP_PREFIXES, put_address_group)
 
 PROFILE_PUTS: Final[tuple[Put[ProfileWire, Any], ...]] = checked_puts(
     (VLANS_PUT, INTERFACES_PUT), PROFILE
 )
 PROFILE_SEGMENT_PUTS: Final[tuple[SegmentPut[ProfileWire, Any], ...]] = checked_puts(
-    (VPN_PUT, CLOUD_SECURITY_PUT, FIREWALL_PUT), PROFILE_SEGMENT
+    (
+        VPN_PUT,
+        CLOUD_SECURITY_PUT,
+        FIREWALL_PUT,
+        BUSINESS_POLICY_PUT,
+        DEFAULT_RULE_ACTIONS_PUT,
+    ),
+    PROFILE_SEGMENT,
 )
 EDGE_PUTS: Final[tuple[Put[EdgeWire, Any], ...]] = checked_puts(
     (EDGE_VLANS_PUT, EDGE_INTERFACES_PUT), EDGE
