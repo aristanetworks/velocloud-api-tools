@@ -91,7 +91,7 @@ class Edge(UserModel):
     profile: Annotated[Name, Ref("Profile")]
     """The profile the Edge uses, by name."""
     model: Annotated[Family, CreateOnly()]
-    """The Edge's device family, such as edge6X0; fixed once the Edge exists."""
+    """The Edge's device family, such as edge6X0; changed only in the VCO, by an RMA."""
     licence: str | None = None
     """The Edge's licence, by name."""
     vlans: Annotated[dict[Name, EdgeVlan], KeysOf("profile", ("vlans",))] = Field(
