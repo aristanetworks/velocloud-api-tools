@@ -4,6 +4,7 @@ import re
 from lab_stages import (
     CHECK_STAGES,
     FIXTURES,
+    LAB,
     STAGES,
     WRITE_CHECKS,
     entries,
@@ -58,12 +59,9 @@ def test_every_write_check_resolves_its_modules() -> None:
 
 
 def test_stages_hold_no_secret_values() -> None:
-    files = [
-        path
-        for root in (FIXTURES, WRITE_CHECKS)
-        for folder in ("modules", "stages", "rule_steps")
-        for path in (root / folder).glob("*.json")
-    ]
+    files = sorted(LAB.rglob("*.json"))
+    assert len(files) > 100
+    assert {p.name for p in files} >= {"applications.json", "application_classes.json"}
     found = [v for path in files for v in secret_values(json.loads(path.read_text()))]
     assert found
     assert all(value == "<redacted>" for value in found)

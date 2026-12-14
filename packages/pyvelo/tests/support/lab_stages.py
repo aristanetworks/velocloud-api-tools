@@ -16,7 +16,8 @@ type Change = Callable[[Any], None]
 FIXTURES: Final = (
     Path(__file__).parents[1] / "fixtures" / "lab" / "7.0.1.2" / "hub_and_spokes"
 )
-WRITE_CHECKS: Final = FIXTURES.parent / "write_checks"
+LAB: Final = FIXTURES.parent
+WRITE_CHECKS: Final = LAB / "write_checks"
 STAGES: Final = tuple(sorted(p.stem for p in (FIXTURES / "stages").glob("*.json")))
 CHECK_STAGES: Final = tuple(
     sorted(p.stem for p in (WRITE_CHECKS / "stages").glob("*.json"))
@@ -58,32 +59,32 @@ def stage_json(stage: str, root: Path = FIXTURES) -> dict[str, Json]:
     return found
 
 
-def _by_id[T](name: str, root: Path) -> dict[int, T]:
-    found: dict[str, T] = json.loads((root / name).read_text())
+def _by_id[T](name: str) -> dict[int, T]:
+    found: dict[str, T] = json.loads((LAB / name).read_text())
     return {int(key): value for key, value in found.items()}
 
 
 @functools.cache
-def applications(root: Path = FIXTURES) -> dict[int, str]:
-    return _by_id("applications.json", root)
+def applications() -> dict[int, str]:
+    return _by_id("applications.json")
 
 
 @functools.cache
-def categories(root: Path = FIXTURES) -> dict[int, str]:
-    return _by_id("application_classes.json", root)
+def categories() -> dict[int, str]:
+    return _by_id("application_classes.json")
 
 
 @functools.cache
-def application_categories(root: Path = FIXTURES) -> dict[int, int]:
-    return _by_id("application_categories.json", root)
+def application_categories() -> dict[int, int]:
+    return _by_id("application_categories.json")
 
 
 def snapshot(stage: str, root: Path = FIXTURES) -> Snapshot:
     return snapshot_from_json(
         stage_json(stage, root),
-        applications(root),
-        categories(root),
-        application_categories(root),
+        applications(),
+        categories(),
+        application_categories(),
     )
 
 
