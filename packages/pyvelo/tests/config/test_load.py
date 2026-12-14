@@ -192,3 +192,28 @@ def test_unhashable_key_does_not_hide_other_files(root: Path) -> None:
     edit(root, "edges/ut1-hub-1.yaml", "model: edge6X0", "model: nope")
     files = {problem.file for problem in problems_of(root)}
     assert files == {SPOKE, PurePosixPath("edges/ut1-hub-1.yaml")}
+
+
+def test_each_in_file_problem_is_its_own_problem(root: Path) -> None:
+    edit(root, str(SPOKE), "vlan_id: 20", "vlan_id: 10")
+    edit(
+        root,
+        str(SPOKE),
+        "GE1: {mode: access, vlan: corp}",
+        "GE1: {mode: access, vlan: nope}",
+    )
+    with pytest.raises(DocumentError) as caught:
+        load_documents(root)
+    assert caught.value.problems == (
+        Problem(
+            SPOKE,
+            "vlans",
+            "VLAN ID 10 is used by corp, guest; give each VLAN its own ID",
+        ),
+        Problem(
+            SPOKE,
+            "models.edge6X0.interfaces.GE1.vlan",
+            "unknown VLAN nope; name one of the profile's vlans: corp, guest, voice",
+        ),
+    )
+    assert len(str(caught.value).splitlines()) == 2

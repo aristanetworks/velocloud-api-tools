@@ -7,7 +7,7 @@ from pathlib import Path, PurePosixPath
 
 from pydantic import BaseModel, ValidationError
 
-from pyvelo.config.flatten import render_path
+from pyvelo.config.flatten import FieldPath, parse_path, render_path
 from pyvelo.config.model import (
     AddressGroup,
     Edge,
@@ -75,15 +75,32 @@ def _yaml_files(root: Path) -> Iterator[PurePosixPath]:
                 yield PurePosixPath(*path.parts)
 
 
+_VALUE_ERROR = "Value error, "
+
+
+def _split(line: str) -> tuple[FieldPath, str]:
+    start = line.find(": ")
+    while start != -1:
+        try:
+            return parse_path(line[:start]), line[start + 2 :]
+        except ValueError:
+            start = line.find(": ", start + 1)
+    return (), line
+
+
 def _errors(error: ValidationError, file: PurePosixPath) -> list[Problem]:
-    return [
-        Problem(
-            file,
-            render_path(tuple(str(part) for part in item["loc"])),
-            item["msg"],
-        )
-        for item in error.errors(include_url=False)
-    ]
+    problems: list[Problem] = []
+    for item in error.errors(include_url=False):
+        loc = tuple(str(part) for part in item["loc"])
+        message = item["msg"]
+        if item["type"] != "value_error":
+            problems.append(Problem(file, render_path(loc), message))
+            continue
+        message = message.removeprefix(_VALUE_ERROR)
+        for line in message.split("\n"):
+            path, text = _split(line)
+            problems.append(Problem(file, render_path((*loc, *path)), text))
+    return problems
 
 
 def _mapping(
