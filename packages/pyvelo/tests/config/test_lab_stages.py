@@ -1,7 +1,6 @@
 import json
 import re
 from pathlib import Path
-from typing import cast
 
 import pytest
 from lab_stages import (
@@ -14,7 +13,8 @@ from lab_stages import (
     module_hashes,
     stage_json,
 )
-from pyvelo.core.json import Json
+from pyvelo.config.snapshot import vco_id
+from pyvelo.core.json import Json, is_dict, is_list
 
 SECRET_KEY = re.compile(
     r"password|passphrase|secret|token|apikey|api_key|privatekey|private_key"
@@ -77,12 +77,17 @@ def provider_ids(found: Json) -> set[int]:
     ("stage", "root"),
     [(s, FIXTURES) for s in STAGES] + [(s, WRITE_CHECKS) for s in CHECK_STAGES],
 )
-def test_every_cloud_security_provider_a_stage_uses_is_in_its_services(
+def test_a_stage_carries_exactly_the_cloud_security_services_it_uses(
     stage: str, root: Path
 ) -> None:
     found = stage_json(stage, root)
-    services = cast("list[dict[str, int]]", found["services"])
-    assert provider_ids(found) <= {row["id"] for row in services}
+    services = found["services"]
+    assert is_list(services)
+    assert provider_ids(found) == {
+        vco_id(row)
+        for row in services
+        if is_dict(row) and row["type"] == "cloudSecurityService"
+    }
 
 
 def test_stages_hold_no_secret_values() -> None:

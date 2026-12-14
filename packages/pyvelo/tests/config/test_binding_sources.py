@@ -1,5 +1,7 @@
+import dataclasses
+from collections.abc import Callable, Iterator, Mapping
 from ipaddress import IPv4Network
-from typing import get_args
+from typing import Protocol, final, override
 
 from lab_stages import snapshot
 from pyvelo.config.bindings import (
@@ -8,20 +10,66 @@ from pyvelo.config.bindings import (
     EDGE_SEGMENT,
     PROFILE,
     PROFILE_SEGMENT,
-    RECORD_FIELDS,
 )
 from pyvelo.config.bindings.base import Names, Source
 from pyvelo.config.model import AddressGroup
 from pyvelo.config.read import read_address_group
-from pyvelo.config.snapshot import EDGE_MODULES, PROFILE_MODULES
+from pyvelo.config.snapshot import EDGE_MODULES, PROFILE_MODULES, EdgeWire, ProfileWire
+from pyvelo.core.json import Json
 
-REGISTRIES = (PROFILE, PROFILE_SEGMENT, EDGE, EDGE_SEGMENT, ADDRESS_GROUP)
+LATEST = snapshot("38-transport-groups")
 
 
-def test_every_binding_names_a_source() -> None:
-    found = {b.field: b.source for registry in REGISTRIES for b in registry}
-    assert set(found.values()) <= set(get_args(Source.__value__))
-    assert {f for f, s in found.items() if s == "record"} == RECORD_FIELDS
+class _Bound[W](Protocol):
+    @property
+    def source(self) -> Source: ...
+    @property
+    def get(self) -> Callable[[W, Names], object]: ...
+
+
+@final
+class _Recorded(Mapping[str, dict[str, Json]]):
+    def __init__(self, modules: Mapping[str, dict[str, Json]]) -> None:
+        self._modules = modules
+        self.read: set[str] = set()
+
+    @override
+    def __getitem__(self, key: str) -> dict[str, Json]:
+        self.read.add(key)
+        return self._modules[key]
+
+    @override
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._modules)
+
+    @override
+    def __len__(self) -> int:
+        return len(self._modules)
+
+
+def modules_read[W: (ProfileWire, EdgeWire)](
+    binding: _Bound[W], wires: Mapping[str, W]
+) -> set[str]:
+    found: set[str] = set()
+    for wire in wires.values():
+        recorded = _Recorded(wire.modules)
+        binding.get(dataclasses.replace(wire, modules=recorded), Names.of(LATEST))
+        found |= recorded.read
+    return found
+
+
+def test_each_profile_binding_reads_the_module_it_writes() -> None:
+    for binding in (*PROFILE, *PROFILE_SEGMENT):
+        assert binding.source in modules_read(binding, LATEST.profiles), binding.field
+
+
+def test_each_edge_binding_reads_the_module_it_writes() -> None:
+    for binding in (*EDGE, *EDGE_SEGMENT):
+        read = modules_read(binding, LATEST.edges)
+        if binding.source == "record":
+            assert read == set(), binding.field
+        else:
+            assert binding.source in read, binding.field
 
 
 def test_module_sources_are_modules_the_snapshot_keeps() -> None:

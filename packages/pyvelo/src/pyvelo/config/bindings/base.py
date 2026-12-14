@@ -6,8 +6,8 @@ Segment binding: as a binding, with one result per segment, by segment name, or 
 Unrepresentable: wire data in a binding's slice that the user model cannot state;
     the read holds the binding's whole slice and names the item and value.
 Read: a binding's result, a user-model value or Unrepresentable.
-Source: where a binding's slice lives: a module of the resource, the edge record
-    (changed only by operations) or an address group's object row.
+Source: where a change to a binding's field is written: a module of the resource, the
+    edge record (changed only by operations) or an address group's object row.
 Built: bindings build user-model values only through helpers.built, so a value the
     model refuses holds the item instead of raising.
 Edge guard: a check that holds a whole edge, for what the edge runs that no field of
@@ -23,7 +23,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Literal, Self
 
-from pyvelo.config.snapshot import EdgeWire, Snapshot
+from pyvelo.config.snapshot import EdgeWire, Module, Snapshot
 from pyvelo.core.json import Json, is_dict
 
 
@@ -35,7 +35,7 @@ class Unrepresentable:
 
 
 type Read[T] = T | Unrepresentable
-type Source = Literal["deviceSettings", "QOS", "firewall", "record", "object"]
+type Source = Module | Literal["record", "object"]
 
 
 @dataclass(frozen=True)
