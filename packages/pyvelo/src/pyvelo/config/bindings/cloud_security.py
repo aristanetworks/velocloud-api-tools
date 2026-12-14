@@ -13,13 +13,12 @@ from pyvelo.config.bindings.helpers import (
     as_object,
     built,
     expect,
-    module_data,
-    segment_name,
+    per_segment,
     segment_refs,
 )
 from pyvelo.config.model.profile import CloudSecurity
 from pyvelo.config.snapshot import ProfileWire
-from pyvelo.core.json import Json, is_dict, is_list
+from pyvelo.core.json import Json, is_dict
 
 PROVIDER_REF: Final = "deviceSettings:css:provider"
 TYPICAL_CONFIG: Final[dict[str, Json]] = {
@@ -68,14 +67,16 @@ class ProfileCloudSecurity(ProfileSegmentBinding[CloudSecurity | None]):
         self, wire: ProfileWire, names: Names
     ) -> dict[str, Read[CloudSecurity | None]]:
         """The service of each segment that has cloud security on, or why not."""
-        entries = module_data(wire, "deviceSettings").get("segments")
-        found: dict[str, Read[CloudSecurity | None]] = {}
-        for entry in entries if is_list(entries) else []:
-            block = entry.get("css") if is_dict(entry) else None
-            if is_dict(entry) and is_dict(block) and block.get("enabled") is True:
-                name = segment_name(entry)
-                found[name] = _cloud_security(wire, name, block)
-        return found
+
+        def segment(
+            name: str, entry: dict[str, Json]
+        ) -> Read[CloudSecurity | None] | None:
+            block = entry.get("css")
+            if not is_dict(block) or block.get("enabled") is not True:
+                return None
+            return _cloud_security(wire, name, block)
+
+        return per_segment(wire, "deviceSettings", segment)
 
 
 CLOUD_SECURITY: Final = ProfileCloudSecurity()

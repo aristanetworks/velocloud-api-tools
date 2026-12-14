@@ -42,6 +42,28 @@ def segment_name(segment: dict[str, Json]) -> str:
     return name
 
 
+def per_segment[T](
+    wire: ProfileWire | EdgeWire,
+    module: str,
+    read: Callable[[str, dict[str, Json]], Read[T] | None],
+) -> dict[str, Read[T]]:
+    """*read* of each segment of *module* by name; None leaves out, a repeat holds."""
+    entries = module_data(wire, module).get("segments")
+    seen: set[str] = set()
+    found: dict[str, Read[T]] = {}
+    for entry in entries if is_list(entries) else []:
+        if not is_dict(entry):
+            continue
+        name = segment_name(entry)
+        if name in seen:
+            found[name] = Unrepresentable(f"segment {name!r}: listed twice in {module}")
+            continue
+        seen.add(name)
+        if (result := read(name, entry)) is not None:
+            found[name] = result
+    return found
+
+
 def segment_refs(
     wire: ProfileWire | EdgeWire, ref: str, segment: str
 ) -> list[dict[str, Json]]:
@@ -144,7 +166,7 @@ def refusal(error: ValidationError) -> str:
 
 
 def built[M](label: str, make: Callable[[], M]) -> Read[M]:
-    """What *make* builds, or why the user model refuses the values read for *label*."""
+    """What *make* builds, or why the user model refuses the values *label* names."""
     try:
         return make()
     except ValidationError as error:

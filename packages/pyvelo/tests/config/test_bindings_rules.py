@@ -311,3 +311,31 @@ def test_no_firewall_in_any_stage_is_unreadable() -> None:
         for wire in found.profiles.values():
             results = FIREWALL.get(wire, names).values()
             assert not any(isinstance(r, Unrepresentable) for r in results), stage
+
+
+def test_two_firewall_rules_with_one_name_are_unrepresentable() -> None:
+    def rename(segment: Any) -> None:
+        rule(segment, "AllowAny")["name"] = "block-x"
+
+    assert firewall(changed("20-spoke1-css-automation", "firewall", rename)) == (
+        Unrepresentable("firewall rule 'block-x': named twice")
+    )
+
+
+def test_two_policy_rules_with_one_name_are_unrepresentable() -> None:
+    def rename(segment: Any) -> None:
+        policy_rule(segment, "critical-app")["name"] = "Box"
+
+    assert policy(changed("16-rules", "QOS", rename)) == Unrepresentable(
+        "business policy rule 'Box': named twice"
+    )
+
+
+def test_a_segment_listed_twice_is_unrepresentable() -> None:
+    wire, names = profile("16-rules")
+    modules: Any = copy.deepcopy(dict(wire.modules))
+    segments = modules["firewall"]["data"]["segments"]
+    segments.append(copy.deepcopy(segments[0]))
+    assert FIREWALL.get(ProfileWire(wire.record, modules), names) == {
+        SEGMENT: Unrepresentable("segment 'Global Segment': listed twice in firewall")
+    }

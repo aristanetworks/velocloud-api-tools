@@ -13,9 +13,7 @@ from pyvelo.config.bindings.helpers import (
     as_object,
     built,
     expect,
-    module_data,
-    read_each,
-    segment_name,
+    per_segment,
     unknown_key,
 )
 from pyvelo.config.bindings.rules import (
@@ -23,11 +21,12 @@ from pyvelo.config.bindings.rules import (
     RULE_KEYS,
     TYPICAL_MATCH,
     TYPICAL_MATCH_IF_PRESENT,
+    read_rules,
     rule_destination,
 )
 from pyvelo.config.model.profile import BusinessPolicyRule, PolicyAction, PolicyMatch
 from pyvelo.config.snapshot import ProfileWire
-from pyvelo.core.json import Json, is_dict, is_list
+from pyvelo.core.json import Json, is_list
 
 TYPICAL_POLICY_MATCH_IF_PRESENT: Final[dict[str, Json]] = {
     **TYPICAL_MATCH_IF_PRESENT,
@@ -188,15 +187,16 @@ class ProfileBusinessPolicy(ProfileSegmentBinding[tuple[BusinessPolicyRule, ...]
         self, wire: ProfileWire, names: Names
     ) -> dict[str, Read[tuple[BusinessPolicyRule, ...]]]:
         """The rules of each segment that has some, or why not."""
-        entries = module_data(wire, "QOS").get("segments")
-        found: dict[str, Read[tuple[BusinessPolicyRule, ...]]] = {}
-        for entry in entries if is_list(entries) else []:
-            rows = entry.get("rules") if is_dict(entry) else None
-            if is_dict(entry) and is_list(rows) and rows:
-                found[segment_name(entry)] = read_each(
-                    rows, lambda row: _rule(row, names)
-                )
-        return found
+
+        def segment(
+            _: str, entry: dict[str, Json]
+        ) -> Read[tuple[BusinessPolicyRule, ...]] | None:
+            rows = entry.get("rules")
+            if not is_list(rows) or not rows:
+                return None
+            return read_rules("business policy", rows, lambda row: _rule(row, names))
+
+        return per_segment(wire, "QOS", segment)
 
 
 BUSINESS_POLICY: Final = ProfileBusinessPolicy()

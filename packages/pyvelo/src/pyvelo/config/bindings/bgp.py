@@ -15,8 +15,7 @@ from pyvelo.config.bindings.helpers import (
     built,
     expect,
     lacks,
-    module_data,
-    segment_name,
+    per_segment,
     typed,
 )
 from pyvelo.config.model.edge import Bgp, FilterRule, Neighbor
@@ -225,19 +224,18 @@ class EdgeBgp(EdgeSegmentBinding[Bgp | None]):
     @override
     def get(self, wire: EdgeWire, names: Names) -> dict[str, Read[Bgp | None]]:
         """The BGP of each segment that has the edge's own, or why not."""
-        entries = module_data(wire, "deviceSettings").get("segments")
-        found: dict[str, Read[Bgp | None]] = {}
-        for entry in entries if is_list(entries) else []:
-            if not is_dict(entry):
-                continue
+
+        def segment(_: str, entry: dict[str, Json]) -> Read[Bgp | None] | None:
             block = entry.get("bgp")
             if (
                 is_dict(block)
                 and block.get("enabled") is True
                 and block.get("override") is True
             ):
-                found[segment_name(entry)] = _bgp(block)
-        return found
+                return _bgp(block)
+            return None
+
+        return per_segment(wire, "deviceSettings", segment)
 
 
 BGP: Final = EdgeBgp()

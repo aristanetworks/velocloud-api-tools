@@ -15,8 +15,7 @@ from pyvelo.config.bindings.helpers import (
     built,
     expect,
     lacks,
-    module_data,
-    segment_name,
+    per_segment,
     segment_refs,
     typed,
 )
@@ -140,14 +139,14 @@ class ProfileVpn(ProfileSegmentBinding[Vpn | None]):
     @override
     def get(self, wire: ProfileWire, names: Names) -> dict[str, Read[Vpn | None]]:
         """The VPN of each segment that has it on, or why it cannot be read."""
-        entries = module_data(wire, "deviceSettings").get("segments")
-        found: dict[str, Read[Vpn | None]] = {}
-        for entry in entries if is_list(entries) else []:
-            block = entry.get("vpn") if is_dict(entry) else None
-            if is_dict(entry) and is_dict(block) and block.get("enabled") is True:
-                name = segment_name(entry)
-                found[name] = _vpn(wire, name, block, names)
-        return found
+
+        def segment(name: str, entry: dict[str, Json]) -> Read[Vpn | None] | None:
+            block = entry.get("vpn")
+            if not is_dict(block) or block.get("enabled") is not True:
+                return None
+            return _vpn(wire, name, block, names)
+
+        return per_segment(wire, "deviceSettings", segment)
 
 
 VPN: Final = ProfileVpn()

@@ -1,13 +1,13 @@
 """Reads shared by the firewall and business policy rules."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from ipaddress import IPv4Network
 from typing import Final
 
 from pyvelo.config.bindings.base import Names, Read, Unrepresentable
-from pyvelo.config.bindings.helpers import built, expect, shown
+from pyvelo.config.bindings.helpers import built, expect, read_each, shown
 from pyvelo.config.model.profile import Destination, GroupRef
-from pyvelo.core.json import Json
+from pyvelo.core.json import Json, is_dict
 
 ANY_MASKS: Final = ("any", "255.255.255.255")
 TYPICAL_MATCH: Final[dict[str, Json]] = {
@@ -68,3 +68,17 @@ def rule_destination(
         return IPv4Network(f"{ip}/{mask}")
     except ValueError:
         return Unrepresentable(f"{label}: destination {ip}/{mask} is no prefix")
+
+
+def read_rules[T](
+    kind: str, rows: list[Json], read: Callable[[Json], Read[T]]
+) -> Read[tuple[T, ...]]:
+    """*read* of each rule in order, or why not; two rules of one name are held."""
+    seen: set[str] = set()
+    for row in rows:
+        name = row.get("name") if is_dict(row) else None
+        if isinstance(name, str):
+            if name in seen:
+                return Unrepresentable(f"{kind} rule {name!r}: named twice")
+            seen.add(name)
+    return read_each(rows, read)

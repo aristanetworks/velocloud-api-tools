@@ -194,6 +194,7 @@ class Vlans(ProfileBinding[dict[str, Vlan]]):
         """The profile's VLANs by name, or why they cannot be read."""
         segments = segment_ids(wire)
         found: dict[str, Vlan] = {}
+        by_id: dict[int, str] = {}
         for raw in networks(wire):
             read = read_vlan(raw, segments)
             if isinstance(read, Unrepresentable):
@@ -201,7 +202,12 @@ class Vlans(ProfileBinding[dict[str, Vlan]]):
             name, vlan = read
             if name in found:
                 return Unrepresentable(f"vlan {name!r}: named twice")
+            if (other := by_id.get(vlan.vlan_id)) is not None:
+                return Unrepresentable(
+                    f"vlan {name!r}: VLAN ID {vlan.vlan_id} is also VLAN {other!r}"
+                )
             found[name] = vlan
+            by_id[vlan.vlan_id] = name
         return found
 
 
