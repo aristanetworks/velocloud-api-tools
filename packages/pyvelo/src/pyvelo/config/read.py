@@ -27,6 +27,7 @@ class Observation:
     """A resource as read, and the paths that could not be read, with why."""
 
     value: Resource
+    """Validated when nothing is held; otherwise built unvalidated from what was read: read it through observed_flat."""  # noqa: E501 (one-line docstring)
     held: Mapping[FieldPath, str]
 
 
@@ -53,23 +54,30 @@ def _parts(
     return parts
 
 
+@dataclass(frozen=True)
+class _Segments:
+    found: Mapping[str, Mapping[str, Read[object]]]
+    held: Mapping[FieldPath, str]
+
+
+_NO_SEGMENTS: Final = _Segments({}, {})
+
+
 def _assemble[M: BaseModel](
     kind: type[M],
-    segment_kind: type[BaseModel] | None,
     fixed: Mapping[str, Json],
     fields: Mapping[str, Read[object]],
-    by_segment: tuple[
-        Mapping[str, Mapping[str, Read[object]]], Mapping[FieldPath, str]
-    ],
+    segment_kind: type[BaseModel] | None = None,
+    segments: _Segments = _NO_SEGMENTS,
 ) -> tuple[M, dict[FieldPath, str]]:
-    segments, segment_held = by_segment
-    held: dict[FieldPath, str] = dict(segment_held)
+    held: dict[FieldPath, str] = dict(segments.held)
     parts = {**fixed, **_parts(kind, fields, (), held)}
-    segment_parts = {
-        name: _parts(segment_kind, results, ("segments", name), held)
-        for name, results in segments.items()
-        if segment_kind is not None
-    }
+    segment_parts: dict[str, dict[str, object]] = {}
+    if segment_kind is not None:
+        segment_parts = {
+            name: _parts(segment_kind, results, ("segments", name), held)
+            for name, results in segments.found.items()
+        }
     for name, info in kind.model_fields.items():
         if info.is_required() and name not in parts and (name,) not in held:
             held[(name,)] = NOT_READ
@@ -89,7 +97,7 @@ def _assemble[M: BaseModel](
 
 def _by_segment(
     by_field: Mapping[str, Read[Mapping[str, Read[object]]]],
-) -> tuple[dict[str, dict[str, Read[object]]], dict[FieldPath, str]]:
+) -> _Segments:
     found: dict[str, dict[str, Read[object]]] = {}
     held: dict[FieldPath, str] = {}
     for field, results in by_field.items():
@@ -98,16 +106,16 @@ def _by_segment(
             continue
         for segment, result in results.items():
             found.setdefault(segment, {})[field] = result
-    return found, held
+    return _Segments(found, held)
 
 
 def read_profile(wire: ProfileWire, names: Names) -> Observation:
     """A profile as its registered bindings read it."""
     value, held = _assemble(
         Profile,
-        Segment,
         {"kind": "Profile", "name": profile_name(wire)},
         {b.field: b.get(wire, names) for b in bindings.PROFILE},
+        Segment,
         _by_segment({b.field: b.get(wire, names) for b in bindings.PROFILE_SEGMENT}),
     )
     return Observation(value, held)
@@ -117,9 +125,9 @@ def read_edge(name: str, wire: EdgeWire, names: Names) -> Observation:
     """Edge *name* as its registered bindings read it."""
     value, held = _assemble(
         Edge,
-        EdgeSegment,
         {"kind": "Edge", "name": name},
         {b.field: b.get(wire, names) for b in bindings.EDGE},
+        EdgeSegment,
         _by_segment({b.field: b.get(wire, names) for b in bindings.EDGE_SEGMENT}),
     )
     for guard in bindings.EDGE_GUARDS:
@@ -132,10 +140,8 @@ def read_address_group(name: str, row: dict[str, Json]) -> Observation:
     """Address group *name* from its object row."""
     value, held = _assemble(
         AddressGroup,
-        None,
         {"kind": "AddressGroup", "name": name},
         {"prefixes": address_group_prefixes(row)},
-        ({}, {}),
     )
     return Observation(value, held)
 
