@@ -4,6 +4,7 @@ from typing import Any, cast, final, get_args
 from uuid import UUID
 
 import pytest
+from firewall_ranks import VCO_RANK_NAMES
 from pydantic import BaseModel, ValidationError
 from pyvelo.client import FilterError
 from pyvelo.client.enums.metrics import (
@@ -39,28 +40,12 @@ INTERVAL = ApiInterval(
 EDGE_LOGICAL = UUID("00000000-0000-4000-8000-000000000007")
 IDPS = m.GetEnterpriseFirewallIdpsMetrics.filterable
 URL_CATEGORY = m.GetEdgeFirewallUrlCategoryMetrics.filterable
-URL_REPUTATION_RANKS = {
-    "threats_count": "threatsCount",
-    "urls_blocked_count": "urlsBlockedCount",
-    "urls_monitored_count": "urlsMonitoredCount",
-    "urls_allowed_count": "urlsAllowedCount",
-    "urls_high_risk_count": "urlsHighRiskCount",
-    "urls_medium_risk_count": "urlsMediumRiskCount",
-    "urls_low_risk_count": "urlsLowRiskCount",
-    "urls_trustworthy_count": "urlsTrustworthyCount",
-    "urls_suspicious_count": "urlsSuspiciousCount",
-}
-MALICIOUS_IP_RANKS = {
-    "threats_count": "threatsCount",
-    "monitored_threats_count": "monitoredThreatsCount",
-    "blocked_threats_count": "blockedThreatsCount",
-}
-RANKS_ONLY: dict[str, tuple[BaseModel, dict[str, str]]] = {
+RANKS_ONLY_READS: dict[str, tuple[BaseModel, dict[str, str]]] = {
     "get_edge_firewall_idps_metrics": (
         m.GetEdgeFirewallIdpsMetrics(
             edge_id=1, view_by=FirewallIdpsViewBy.SIGNATURE_NAME, interval=INTERVAL
         ),
-        {"threats_count": "threatsCount"},
+        VCO_RANK_NAMES["idps"],
     ),
     "get_edge_firewall_malicious_ip_metrics": (
         m.GetEdgeFirewallMaliciousIpMetrics(
@@ -69,7 +54,7 @@ RANKS_ONLY: dict[str, tuple[BaseModel, dict[str, str]]] = {
             metrics=list(FirewallMaliciousIpMetric),
             interval=INTERVAL,
         ),
-        MALICIOUS_IP_RANKS,
+        VCO_RANK_NAMES["malicious_ip"],
     ),
     "get_enterprise_firewall_malicious_ip_metrics": (
         m.GetEnterpriseFirewallMaliciousIpMetrics(
@@ -77,7 +62,7 @@ RANKS_ONLY: dict[str, tuple[BaseModel, dict[str, str]]] = {
             metrics=list(FirewallMaliciousIpMetric),
             interval=INTERVAL,
         ),
-        MALICIOUS_IP_RANKS,
+        VCO_RANK_NAMES["malicious_ip"],
     ),
     "get_edge_firewall_url_reputation_metrics": (
         m.GetEdgeFirewallUrlReputationMetrics(
@@ -85,31 +70,31 @@ RANKS_ONLY: dict[str, tuple[BaseModel, dict[str, str]]] = {
             view_by=FirewallUrlReputationViewBy.DOMAIN_NAME,
             interval=INTERVAL,
         ),
-        URL_REPUTATION_RANKS,
+        VCO_RANK_NAMES["url_reputation"],
     ),
     "get_enterprise_firewall_url_reputation_metrics": (
         m.GetEnterpriseFirewallUrlReputationMetrics(
             view_by=EnterpriseFirewallUrlReputationViewBy.DOMAIN_NAME,
             interval=INTERVAL,
         ),
-        URL_REPUTATION_RANKS,
+        VCO_RANK_NAMES["url_reputation"],
     ),
     "get_enterprise_firewall_edge_summary_metrics": (
         m.GetEnterpriseFirewallEdgeSummaryMetrics(
             metrics=list(EnterpriseFirewallEdgeSummaryMetric), interval=INTERVAL
         ),
-        {"total_threats_count": "totalActions"},
+        VCO_RANK_NAMES["edge_summary"],
     ),
 }
 FIREWALL_READS: list[type[BaseModel]] = [
     m.GetEnterpriseFirewallIdpsMetrics,
     m.GetEdgeFirewallUrlCategoryMetrics,
     m.GetEnterpriseFirewallUrlCategoryMetrics,
-    *(type(request) for request, _ in RANKS_ONLY.values()),
+    *(type(request) for request, _ in RANKS_ONLY_READS.values()),
 ]
 RANKED_BY = [
     pytest.param(method, rank, wire, id=f"{method}-{rank}")
-    for method, (_, ranks) in RANKS_ONLY.items()
+    for method, (_, ranks) in RANKS_ONLY_READS.items()
     for rank, wire in ranks.items()
 ]
 
@@ -337,17 +322,17 @@ async def _ranks_only(
     read = cast(
         "Callable[..., Awaitable[Reported[list[BaseModel]]]]", getattr(client, method)
     )
-    return await read(RANKS_ONLY[method][0], sort=sort)
+    return await read(RANKS_ONLY_READS[method][0], sort=sort)
 
 
-@pytest.mark.parametrize("method", RANKS_ONLY)
+@pytest.mark.parametrize("method", RANKS_ONLY_READS)
 async def test_ranks_only_reads_send_and_report_their_default_rank(
     mock_vco_client: MockVcoClientFactory, method: str
 ) -> None:
     sent: list[JsonObject] = []
     client = await mock_vco_client(recorder(sent, []))
     read = await _ranks_only(client, method, None)
-    rank, wire = next(iter(RANKS_ONLY[method][1].items()))
+    rank, wire = next(iter(RANKS_ONLY_READS[method][1].items()))
     assert sent[0]["sort"] == wire
     assert read.result == []
     assert read.filter_report is not None
@@ -370,7 +355,7 @@ async def test_ranks_only_reads_send_each_rank_by_its_vco_name(
     ("method", "sort"),
     [
         ("get_edge_firewall_idps_metrics", [S.critical_threats_count.desc()]),
-        *((method, [S.threats_count.asc()]) for method in RANKS_ONLY),
+        *((method, [S.threats_count.asc()]) for method in RANKS_ONLY_READS),
     ],
 )
 async def test_ranks_only_reads_refuse_a_sort_before_sending(
@@ -378,15 +363,15 @@ async def test_ranks_only_reads_refuse_a_sort_before_sending(
 ) -> None:
     sent: list[JsonObject] = []
     client = await mock_vco_client(recorder(sent, []))
-    first_rank = next(iter(RANKS_ONLY[method][1]))
+    first_rank = next(iter(RANKS_ONLY_READS[method][1]))
     with pytest.raises(FilterError, match=first_rank):
         _ = await _ranks_only(client, method, sort)
     assert sent == []
 
 
-@pytest.mark.parametrize("method", RANKS_ONLY)
+@pytest.mark.parametrize("method", RANKS_ONLY_READS)
 def test_ranks_only_requests_refuse_a_raw_sort(method: str) -> None:
-    request = RANKS_ONLY[method][0]
+    request = RANKS_ONLY_READS[method][0]
     with pytest.raises(ValidationError, match="Pass the sort"):
         _ = type(request).model_validate(
             {**request.model_dump(by_alias=True), "sort": "threatsCount"}

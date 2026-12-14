@@ -111,12 +111,12 @@ _EDGE_TAKES: Final[dict[str, frozenset[FirewallType]]] = {
 def refuse_unsent(
     type_: EnterpriseFirewallType | FirewallType, **given: object
 ) -> None:
-    """Refuse each argument in *given* that a read of *type_* does not send."""
+    """Refuse each argument set (not None or []) that *type_* does not send."""
     takes: Mapping[str, frozenset[EnterpriseFirewallType | FirewallType]] = (
         _TAKES if isinstance(type_, EnterpriseFirewallType) else _EDGE_TAKES
     )
     for argument, value in given.items():
-        if not value or type_ in takes[argument]:
+        if value is None or value == [] or type_ in takes[argument]:
             continue
         if argument == "edge_logical_ids" and type_ in FILTERED_FIREWALL:
             reason = "filter by edge with F.edge_id instead"

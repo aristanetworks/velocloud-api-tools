@@ -1,8 +1,9 @@
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
-from typing import Any
 from uuid import UUID
 
 import pytest
+from firewall_ranks import VCO_RANK_NAMES
 from pyvelo.client import FilterError
 from pyvelo.core import ApiInterval
 from pyvelo.core.filters import F, S
@@ -15,6 +16,8 @@ from pyvelo.frames.reader import FrameReader
 
 from ._type_support import JsonObject, JsonValue, MockVcoClientFactory, recorder
 from .test_firewall_filters import EDGE_LOGICAL, INTERVAL, Ids
+
+type FrameCall = Callable[..., Awaitable[Frame]]
 
 IDPS = EnterpriseFirewallType.IDPS
 URL_CATEGORY = EnterpriseFirewallType.URL_CATEGORY
@@ -152,7 +155,7 @@ async def test_idps_with_sends_its_values_and_declares_their_columns(
     ids=["idps-text", "edge-url-category-text"],
 )
 async def test_firewall_reads_refuse_a_text_sort(
-    mock_vco_client: MockVcoClientFactory, call: Any, message: str
+    mock_vco_client: MockVcoClientFactory, call: FrameCall, message: str
 ) -> None:
     sent: list[JsonObject] = []
     reader = await _reader(mock_vco_client, sent)
@@ -341,13 +344,11 @@ FULL_ROWS: list[JsonValue] = [
     },
     {"name": "other"},
 ]
-MALICIOUS_IP_RANKS = "threats_count, monitored_threats_count, blocked_threats_count"
-URL_REPUTATION_RANKS = (
-    "threats_count, urls_blocked_count, urls_monitored_count, urls_allowed_count, "
-    "urls_high_risk_count, urls_medium_risk_count, urls_low_risk_count, "
-    "urls_trustworthy_count, urls_suspicious_count"
-)
-RANKS_ONLY = [
+MALICIOUS_IP_RANK_LIST = ", ".join(VCO_RANK_NAMES["malicious_ip"])
+URL_REPUTATION_RANK_LIST = ", ".join(VCO_RANK_NAMES["url_reputation"])
+RANKS_ONLY_CALLS: list[
+    tuple[str, FrameCall, EnterpriseFirewallType | FirewallType, str, str]
+] = [
     (
         "edge-idps",
         lambda r, **kw: r.get_edge_firewall_metrics(
@@ -364,14 +365,14 @@ RANKS_ONLY = [
         ),
         FirewallType.MALICIOUS_IP,
         "firewall_malicious_ip",
-        MALICIOUS_IP_RANKS,
+        MALICIOUS_IP_RANK_LIST,
     ),
     (
         "malicious-ip",
         lambda r, **kw: r.get_enterprise_firewall_metrics(INTERVAL, MALICIOUS_IP, **kw),
         MALICIOUS_IP,
         "firewall_malicious_ip",
-        MALICIOUS_IP_RANKS,
+        MALICIOUS_IP_RANK_LIST,
     ),
     (
         "edge-url-reputation",
@@ -380,7 +381,7 @@ RANKS_ONLY = [
         ),
         FirewallType.URL_REPUTATION,
         "firewall_url_reputation",
-        URL_REPUTATION_RANKS,
+        URL_REPUTATION_RANK_LIST,
     ),
     (
         "url-reputation",
@@ -389,21 +390,21 @@ RANKS_ONLY = [
         ),
         URL_REPUTATION,
         "firewall_url_reputation",
-        URL_REPUTATION_RANKS,
+        URL_REPUTATION_RANK_LIST,
     ),
 ]
 RANKS_ONLY_FRAMES = [
-    pytest.param(call, entity, id=id_) for id_, call, _, entity, _ in RANKS_ONLY
+    pytest.param(call, entity, id=id_) for id_, call, _, entity, _ in RANKS_ONLY_CALLS
 ]
 RANKS_ONLY_REFUSALS = [
     pytest.param(call, type_, ranks, id=id_)
-    for id_, call, type_, _, ranks in RANKS_ONLY
+    for id_, call, type_, _, ranks in RANKS_ONLY_CALLS
 ]
 
 
 @pytest.mark.parametrize(("call", "entity"), RANKS_ONLY_FRAMES)
 async def test_ranks_only_firewall_frames_declare_columns_and_report_the_rank(
-    mock_vco_client: MockVcoClientFactory, call: Any, entity: str
+    mock_vco_client: MockVcoClientFactory, call: FrameCall, entity: str
 ) -> None:
     sent: list[JsonObject] = []
     full = await call(await _reader(mock_vco_client, sent, FULL_ROWS))
@@ -424,10 +425,37 @@ async def test_ranks_only_firewall_frames_declare_columns_and_report_the_rank(
     assert all(c.display is not None for c in meta.columns)
 
 
+NON_DEFAULT_RANKS = [
+    pytest.param(call, rank, id=f"{id_}-{rank}")
+    for id_, call, _, _, _ in RANKS_ONLY_CALLS
+    for rank in {
+        "edge-malicious-ip": ["blocked_threats_count"],
+        "malicious-ip": ["monitored_threats_count"],
+        "url-reputation": ["urls_high_risk_count"],
+    }.get(id_, [])
+]
+
+
+@pytest.mark.parametrize(("call", "rank"), NON_DEFAULT_RANKS)
+async def test_ranks_only_firewall_frames_send_and_report_a_rank_they_are_given(
+    mock_vco_client: MockVcoClientFactory, call: FrameCall, rank: str
+) -> None:
+    sent: list[JsonObject] = []
+    reader = await _reader(mock_vco_client, sent, FULL_ROWS)
+
+    frame = await call(reader, sort=[getattr(S, rank).desc()])
+
+    filters = _meta(frame).filters
+    assert filters is not None
+    assert filters.sort_sent == [getattr(S, rank).desc()]
+    wire = {**VCO_RANK_NAMES["malicious_ip"], **VCO_RANK_NAMES["url_reputation"]}
+    assert sent[0]["sort"] == wire[rank]
+
+
 @pytest.mark.parametrize(("call", "type_", "ranks"), RANKS_ONLY_REFUSALS)
 async def test_ranks_only_firewall_frames_refuse_a_text_sort_and_filters(
     mock_vco_client: MockVcoClientFactory,
-    call: Any,
+    call: FrameCall,
     type_: EnterpriseFirewallType | FirewallType,
     ranks: str,
 ) -> None:
@@ -524,7 +552,7 @@ async def test_edge_idps_frame_refuses_a_rank_the_vco_fails_on(
     assert sent == []
 
 
-async def test_edge_summary_ranks_by_its_total_and_edge_count_takes_no_sort(
+async def test_edge_summary_sends_and_reports_the_rank_it_is_given(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
     sent: list[JsonObject] = []
@@ -533,13 +561,35 @@ async def test_edge_summary_ranks_by_its_total_and_edge_count_takes_no_sort(
     frame = await reader.get_enterprise_firewall_metrics(
         INTERVAL, EDGE_SUMMARY, sort=[S.total_threats_count.desc()]
     )
-    assert _meta(frame).filters is not None
+
+    filters = _meta(frame).filters
+    assert filters is not None
+    assert filters.sort_sent == [S.total_threats_count.desc()]
+    assert [s["sort"] for s in sent] == ["totalActions"]
+
+
+async def test_edge_summary_refuses_the_vco_name_of_its_rank(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    sent: list[JsonObject] = []
+    reader = await _reader(mock_vco_client, sent, [])
+
     with pytest.raises(ValueError, match=r"ranks: total_threats_count$"):
         _ = await reader.get_enterprise_firewall_metrics(
             INTERVAL,
             EDGE_SUMMARY,
             sort="totalActions",  # pyright: ignore[reportArgumentType]  # text, not keys
         )
+
+    assert sent == []
+
+
+async def test_edge_count_refuses_a_sort(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    sent: list[JsonObject] = []
+    reader = await _reader(mock_vco_client, sent, {})
+
     with pytest.raises(
         ValueError,
         match=(
@@ -553,7 +603,7 @@ async def test_edge_summary_ranks_by_its_total_and_edge_count_takes_no_sort(
             sort=[S.total_threats_count.desc()],
         )
 
-    assert [s["sort"] for s in sent] == ["totalActions"]
+    assert sent == []
 
 
 EDGE_COUNT = EnterpriseFirewallType.EDGE_COUNT
@@ -615,6 +665,19 @@ SUMMARY_COLUMNS = [
     "malicious_ip_monitored_threats_count",
     "total_threats_count",
 ]
+
+
+async def test_edge_summary_frame_takes_a_whole_float_count_as_an_integer(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    rows: list[JsonValue] = [
+        {"name": "edge-a", "totalActions": {"threatsCount": 3.0}},
+    ]
+    reader = await _reader(mock_vco_client, [], rows)
+
+    frame = await reader.get_enterprise_firewall_metrics(INTERVAL, EDGE_SUMMARY)
+
+    assert [row["total_threats_count"] for row in frame.rows] == [3]
 
 
 async def test_edge_summary_frame_flattens_each_action_count(
@@ -715,8 +778,9 @@ async def test_edge_count_and_summary_refuse_a_view_by(
     assert sent == []
 
 
+@pytest.mark.parametrize("limit", [5, 0])
 async def test_edge_count_refuses_a_limit(
-    mock_vco_client: MockVcoClientFactory,
+    mock_vco_client: MockVcoClientFactory, limit: int
 ) -> None:
     sent: list[JsonObject] = []
     reader = await _reader(mock_vco_client, sent, {})
@@ -728,7 +792,9 @@ async def test_edge_count_refuses_a_limit(
             r"the VCO method for it takes no limit; leave it out$"
         ),
     ):
-        _ = await reader.get_enterprise_firewall_metrics(INTERVAL, EDGE_COUNT, limit=5)
+        _ = await reader.get_enterprise_firewall_metrics(
+            INTERVAL, EDGE_COUNT, limit=limit
+        )
 
     assert sent == []
 
