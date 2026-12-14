@@ -3,8 +3,8 @@
 Where the VCO has one method per grouping or statistic, one call here takes
 the choice as a parameter (``FlowGroupBy``, ``FirewallType``,
 ``EnterpriseFirewallType``). A ``_metrics`` call totals the interval; a
-``_series`` call gives a row per sample. Flow and QoE series and events stamp
-rows in ``ts``; the other series keep ``timestamp``.
+``_series`` call, and ``get_nsd_tunnel_metrics``, give a row per sample, stamped
+in ``ts``.
 """
 
 from __future__ import annotations
@@ -101,7 +101,6 @@ from pyvelo.frames._health import (
     health_series_frame,
     health_totals_frame,
 )
-from pyvelo.frames._helpers import get_field
 from pyvelo.frames._interface import interface_series_frame, interface_totals_frame
 from pyvelo.frames._inventory import (
     EDGE_FIELDS,
@@ -143,11 +142,9 @@ from pyvelo.frames._names import (
     wanted,
 )
 from pyvelo.frames._nni import nni_series_frame, nni_totals_frame
+from pyvelo.frames._nsd import nsd_metrics, nsd_series_frame
+from pyvelo.frames._path import path_series_frame, path_totals_frame
 from pyvelo.frames._qoe import QoeContext, qoe_frame
-from pyvelo.frames._series import (
-    denormalize_peer_path_series,
-    denormalize_timeseries,
-)
 from pyvelo.frames._time import align_interval, utc_now
 from pyvelo.frames.enums import EnterpriseFirewallType
 from pyvelo.frames.frame import Frame
@@ -155,7 +152,7 @@ from pyvelo.frames.meta import AppliedFilter, Source, Vantage, source_params
 
 if typing.TYPE_CHECKING:
     import uuid
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Sequence
     from datetime import timedelta
 
     from pyvelo.client.enums.monitoring import DegradationWith
@@ -163,6 +160,10 @@ if typing.TYPE_CHECKING:
     from pyvelo.client.filters.spec import FilterSpec
     from pyvelo.client.paged import Collected
     from pyvelo.client.protocol import VcoClientProtocol
+    from pyvelo.client.schemas.metrics import (
+        NsdEdgeTunnelStatsResultItem,
+        NsdTunnelStatsResultItem,
+    )
     from pyvelo.core import ApiInterval
     from pyvelo.core.base import ApiFilterTree
     from pyvelo.core.filters import Filter, Scalar, Sort
@@ -635,11 +636,7 @@ class FrameReader:
         *,
         metrics: list[SdwanPeerPathMetric] | None = None,
     ) -> Frame:
-        """The SD-WAN paths from an edge to the peer *peer_logical_id*, a row each.
-
-        Each row has the path's status, its source and destination links, and a column
-        per metric of *metrics* (every ``SdwanPeerPathMetric`` when it is None).
-        """
+        """An edge's SD-WAN paths to the peer *peer_logical_id*, a row per path."""
         request = GetEdgeSdwanPeerPathMetrics(
             edge_id=edge_id,
             interval=interval,
@@ -648,34 +645,22 @@ class FrameReader:
             metrics=metrics or list(SdwanPeerPathMetric),
         )
         result = await self._client.get_edge_sdwan_peer_path_metrics(request)
-        rows: list[dict[str, Any]] = []
-        for item in result:
-            row: dict[str, Any] = {"status": str(item.status)}
-            if item.source:
-                row["src_link_logical_id"] = get_field(item.source, "link_logical_id")
-                row["src_link_name"] = get_field(item.source, "link_name")
-            if item.destination:
-                row["dst_link_logical_id"] = get_field(
-                    item.destination, "link_logical_id"
-                )
-                row["dst_link_name"] = get_field(item.destination, "link_name")
-            if item.metrics and item.metrics is not MISSING:
-                for k, v in item.metrics.items():
-                    row[str(k)] = v
-            rows.append(row)
+        ctx = self._edge_context(
+            "get_edge_path_metrics",
+            edge_id,
+            interval,
+            peer_logical_id=peer_logical_id,
+            metrics=metrics,
+        )
+        return path_totals_frame(
+            result,
+            metrics,
+            peer_logical_id=peer_logical_id,
+            ctx=ctx,
+            names=await self._names(ids=bool(result)),
+        )
 
-        metric_cols = [m.value for m in (metrics or list(SdwanPeerPathMetric))]
-        columns = [
-            "status",
-            "src_link_logical_id",
-            "src_link_name",
-            "dst_link_logical_id",
-            "dst_link_name",
-            *metric_cols,
-        ]
-        return Frame(columns=columns, rows=rows)
-
-    async def get_edge_path_series(  # noqa: PLR0913 (existing: split it when it next changes)
+    async def get_edge_path_series(  # noqa: PLR0913 (one argument per VCO request field)
         self,
         edge_id: int,
         interval: ApiInterval,
@@ -686,20 +671,8 @@ class FrameReader:
         metrics: list[SdwanPeerPathMetric] | None = None,
         max_samples: int | None = None,
     ) -> Frame:
-        """The series of *paths* from an edge to the peer *peer_logical_id*.
-
-        The rows are grouped by *view_by*, by path when it is None.
-
-        The ``path`` label identifies the two endpoints using the first available
-        link ID, link name, device ID, or device name for each endpoint. The
-        label uses ``?`` for an unidentified endpoint and is null if both are
-        unidentified.
-        Link columns are ``src_link_name``, ``src_link_logical_id``,
-        ``dst_link_name``, and ``dst_link_logical_id``. Device columns are
-        ``src_device_name``, ``src_device_logical_id``, ``dst_device_name``, and
-        ``dst_device_logical_id``. Logical IDs are UUID strings. Missing fields
-        are null.
-        """
+        """Series of *paths* to a peer, a row per path (or per peer) and sample."""
+        view = view_by or PathSeriesViewBy.PATH
         request = GetEdgeSdwanPeerPathSeries(
             edge_id=edge_id,
             interval=interval,
@@ -707,11 +680,28 @@ class FrameReader:
             peer_logical_id=peer_logical_id,
             paths=paths,
             metrics=metrics or list(SdwanPeerPathMetric),
-            view_by=view_by or PathSeriesViewBy.PATH,
+            view_by=view,
             max_samples=missing_if_none(max_samples),
         )
         result = await self._client.get_edge_sdwan_peer_path_series(request)
-        return denormalize_peer_path_series(result)
+        ctx = self._edge_context(
+            "get_edge_path_series",
+            edge_id,
+            interval,
+            peer_logical_id=peer_logical_id,
+            paths=paths,
+            view_by=view_by,
+            metrics=metrics,
+            max_samples=max_samples,
+        )
+        return path_series_frame(
+            result,
+            metrics,
+            view,
+            peer_logical_id=peer_logical_id,
+            ctx=ctx,
+            names=await self._names(ids=bool(result)),
+        )
 
     # -----------------------------------------------------------------------
     # Group 7: NSD Tunnel (2 → 1)
@@ -725,40 +715,46 @@ class FrameReader:
         edge_id: int | None = None,
         metrics: list[NsdTunnelStatsMetric] | None = None,
     ) -> Frame:
-        """The tunnel series of the non-SD-WAN destination *nsd_logical_id*.
-
-        With *edge_id*, only that edge's tunnels. The ``tunnel`` column is the
-        tunnel's public IP; a tunnel with no series gives no rows.
-        """
-        metric_list = metrics or MISSING
-        enterprise_id = self._enterprise_or_missing
-
+        """NSD *nsd_logical_id*'s tunnel series, from its gateways or edge *edge_id*."""
+        sent = nsd_metrics(metrics, edge=edge_id is not None)
+        result: Sequence[NsdTunnelStatsResultItem | NsdEdgeTunnelStatsResultItem]
         if edge_id is not None:
-            request = GetNsdEdgeTunnelStats(
-                enterprise_id=enterprise_id,
-                nsd_logical_id=nsd_logical_id,
-                edge_id=edge_id,
-                interval=interval,
-                metrics=metric_list,
+            result = await self._client.get_nsd_edge_tunnel_stats(
+                GetNsdEdgeTunnelStats(
+                    enterprise_id=self._enterprise_or_missing,
+                    nsd_logical_id=nsd_logical_id,
+                    edge_id=edge_id,
+                    interval=interval,
+                    metrics=sent,
+                )
             )
-            result = await self._client.get_nsd_edge_tunnel_stats(request)
         else:
-            request = GetNsdTunnelStats(
-                enterprise_id=enterprise_id,
-                nsd_logical_id=nsd_logical_id,
-                interval=interval,
-                metrics=metric_list,
+            result = await self._client.get_nsd_tunnel_stats(
+                GetNsdTunnelStats(
+                    enterprise_id=self._enterprise_or_missing,
+                    nsd_logical_id=nsd_logical_id,
+                    interval=interval,
+                    metrics=sent,
+                )
             )
-            result = await self._client.get_nsd_tunnel_stats(request)
-
-        tunnels: list[dict[str, Any]] = []
-        for item in result:
-            public_ip = get_field(item, "dc_public_ip") or get_field(
-                item, "nvs_public_ip"
-            )
-            if series := get_field(item, "series"):
-                tunnels.append({"name": public_ip or "", "series": series})
-        return denormalize_timeseries(tunnels, "tunnel")
+        return nsd_series_frame(
+            result,
+            sent,
+            nsd_logical_id=nsd_logical_id,
+            edge_id=edge_id,
+            enterprise_id=self._enterprise_id,
+            interval=interval,
+            source=Source(
+                method="get_nsd_tunnel_metrics",
+                params=source_params(
+                    nsd_logical_id=nsd_logical_id,
+                    interval=interval,
+                    edge_id=edge_id,
+                    metrics=metrics,
+                ),
+            ),
+            names=await self._names(ids=edge_id is not None and bool(result)),
+        )
 
     # -----------------------------------------------------------------------
     # Group 8: Edge Firewall (5 → 2)

@@ -304,7 +304,6 @@ IDS = [
     id_columns.SEGMENT_ID,
     id_columns.APP_ID,
     id_columns.EVENT_ID,
-    id_columns.PEER_ID,
     id_columns.APP_CATEGORY_ID,
 ]
 LABELS = [
@@ -322,9 +321,18 @@ LABELS = [
     id_columns.SEGMENT_LOGICAL_ID,
     id_columns.APP_NAME,
     id_columns.APP_CATEGORY,
-    id_columns.PEER_TYPE,
     id_columns.PEER_NAME,
     id_columns.PEER_LOGICAL_ID,
+    id_columns.SRC_LINK_LOGICAL_ID,
+    id_columns.SRC_LINK_NAME,
+    id_columns.SRC_INTERFACE_NAME,
+    id_columns.DST_LINK_LOGICAL_ID,
+    id_columns.DST_LINK_NAME,
+    id_columns.DST_INTERFACE_NAME,
+    id_columns.NSD_LOGICAL_ID,
+    id_columns.NSD_PUBLIC_IP,
+    id_columns.GATEWAY_IP,
+    id_columns.EDGE_IP,
     id_columns.SOURCE_IP,
     id_columns.SOURCE_MAC,
     id_columns.DEST_IP,
@@ -353,8 +361,9 @@ def test_entity_keys_name_declared_identity_columns() -> None:
     assert id_columns.ENTITY_KEYS["path"] == (
         "enterprise_id",
         "edge_id",
-        "peer_type",
-        "peer_id",
+        "peer_logical_id",
+        "src_link_logical_id",
+        "dst_link_logical_id",
     )
     assert id_columns.ENTITY_KEYS["event"] == ("event_logical_id",)
     for keys in id_columns.ENTITY_KEYS.values():

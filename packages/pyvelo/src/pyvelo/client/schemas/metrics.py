@@ -165,6 +165,8 @@ class SdwanEdgePeerPathLink(VcoModel):
     link_name: str | None | MISSING = MISSING
     device_logical_id: uuid.UUID | None | MISSING = MISSING
     device_name: str | None | MISSING = MISSING
+    interface_name: str | None | MISSING = MISSING
+    network_type: str | None | MISSING = MISSING
     should_omit_standby: bool | MISSING = MISSING
 
 
@@ -182,12 +184,13 @@ class SdwanEdgePeerPathMetricsItem(SdwanEdgePeerPathPair):
 
 class PathTimeSeries(VcoModel):
     data: list[float | None]
-    min_: Annotated[float | MISSING, Alias("min")] = MISSING
-    max_: Annotated[float | MISSING, Alias("max")] = MISSING
+    avg: float | None | MISSING = MISSING
+    min_: Annotated[float | None | MISSING, Alias("min")] = MISSING
+    max_: Annotated[float | None | MISSING, Alias("max")] = MISSING
     metric: SdwanPeerPathMetric
     start_time: VcoTimestamp
     tick_interval: float
-    total: float | MISSING = MISSING
+    total: float | None | MISSING = MISSING
 
 
 class SdwanEdgePeerPathSeriesItem(SdwanEdgePeerPathPair):
@@ -1899,17 +1902,18 @@ class GetNsdTunnelStats(VcoModel):
 
 
 class NsdTunnelStatsSeries(VcoModel):
-    data: list[float | None]
+    data: list[int | None]
     metric: NsdTunnelStatsMetric
     start_time: VcoTimestamp
     tick_interval: float
-    min_: Annotated[float | None | MISSING, Alias("min")] = MISSING
-    max_: Annotated[float | None | MISSING, Alias("max")] = MISSING
-    total: float | None | MISSING = MISSING
+    min_: Annotated[int | None | MISSING, Alias("min")] = MISSING
+    max_: Annotated[int | None | MISSING, Alias("max")] = MISSING
+    total: int | None | MISSING = MISSING
 
 
 class NsdTunnelStatsResultItem(VcoModel):
-    dc_public_ip: str | MISSING = MISSING
+    data_center_public_ip: str | MISSING = MISSING
+    gateway_ip: str | None | MISSING = MISSING
     series: list[NsdTunnelStatsSeries] | MISSING = MISSING
 
 
@@ -1930,6 +1934,8 @@ class GetNsdEdgeTunnelStats(VcoModel):
 
 class NsdEdgeTunnelStatsResultItem(VcoModel):
     nvs_public_ip: str | MISSING = MISSING
+    edge_logical_id: str | MISSING = MISSING
+    edge_ip: str | None | MISSING = MISSING
     series: list[NsdTunnelStatsSeries] | MISSING = MISSING
 
 
