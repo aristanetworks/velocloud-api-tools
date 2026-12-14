@@ -10,6 +10,7 @@ from pyvelo.config.compare import (
     ResourceComparison,
     compare_resource,
 )
+from pyvelo.config.defaults import with_defaults
 from pyvelo.config.flatten import FieldPath, Flat, flatten, render_path, render_value
 from pyvelo.config.load import Documents
 from pyvelo.config.model import RESOURCES, ResourceKey
@@ -36,7 +37,8 @@ def plan(
     held: Mapping[ResourceKey, Mapping[FieldPath, str]] | None = None,
 ) -> Plan:
     """One comparison per resource in the files, previous or observed, minus no-ops."""
-    wanted = {key: flatten(resource) for key, resource in desired.resources()}
+    defaulted = with_defaults(desired, observed)
+    wanted = {key: flatten(resource) for key, resource in defaulted.resources()}
     keys = sorted(wanted.keys() | previous.keys() | observed.keys(), key=resource_order)
     comparisons = (
         compare_resource(
