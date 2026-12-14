@@ -254,6 +254,13 @@ def test_desired_names_edges_groups_and_applications() -> None:
     assert desired.cloud_security_service("zscaler-arista-demo")["id"] == 30272
 
 
+def test_desired_finds_an_address_group_by_logical_id() -> None:
+    desired = Desired.of(snapshot("20-spoke1-css-automation"), "1797200000000")
+    row = desired.address_group("ut1-dc-servers")
+    assert desired.address_group_at(str(row["logicalId"])) is row
+    assert desired.address_group_at("nope") is None
+
+
 def test_desired_refuses_an_unknown_name() -> None:
     desired = Desired.of(snapshot("20-spoke1-css-automation"), "1797200000000")
     with pytest.raises(PutError, match="no edge named 'nope'"):

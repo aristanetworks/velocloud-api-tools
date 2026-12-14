@@ -4,7 +4,7 @@ from collections.abc import Iterator
 from ipaddress import IPv4Network
 from typing import Final
 
-from pyvelo.config.bindings.desired import Desired, PutError
+from pyvelo.config.bindings.desired import Desired
 from pyvelo.config.bindings.helpers import module_refs
 from pyvelo.config.bindings.put_helpers import put_refs, ref_row, required
 from pyvelo.config.bindings.rules_get import ANY_HOST, ANY_MASKS, V6_KEYS
@@ -68,11 +68,8 @@ def _used_groups(node: Json) -> Iterator[str]:
 
 
 def group_refs(module: dict[str, Json], ctx: Desired) -> None:
-    """Sets *module*'s address group ref rows to one per group any of its rules uses."""
+    """Sets *module*'s address group ref rows to one per known group its rules use."""
     used = dict.fromkeys(_used_groups(module.get("data")))
-    for logical_id in used:
-        if logical_id not in ctx.names.address_groups:
-            raise PutError(f"no address group has logicalId {logical_id!r}")
     kept = [
         row
         for row in module_refs(module, GROUP_REF)
@@ -80,13 +77,9 @@ def group_refs(module: dict[str, Json], ctx: Desired) -> None:
     ]
     held = {str(row.get("logicalId")) for row in kept}
     new = [
-        ref_row(
-            ctx.address_group(ctx.names.address_groups[logical_id]),
-            GROUP_REF,
-            None,
-            module,
-        )
+        ref_row(group, GROUP_REF, None, module)
         for logical_id in used
         if logical_id not in held
+        and (group := ctx.address_group_at(logical_id)) is not None
     ]
     put_refs(module, GROUP_REF, [*kept, *new])
