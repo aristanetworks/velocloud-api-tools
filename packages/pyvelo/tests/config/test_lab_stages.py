@@ -1,6 +1,9 @@
 import json
 import re
+from pathlib import Path
+from typing import cast
 
+import pytest
 from lab_stages import (
     CHECK_STAGES,
     FIXTURES,
@@ -56,6 +59,30 @@ def test_every_write_check_resolves_its_modules() -> None:
     for stage in CHECK_STAGES:
         for digest in module_hashes(stage, WRITE_CHECKS):
             assert (WRITE_CHECKS / "modules" / f"{digest}.json").is_file()
+
+
+def provider_ids(found: Json) -> set[int]:
+    if isinstance(found, list):
+        return set[int]().union(*(provider_ids(item) for item in found))
+    if not isinstance(found, dict):
+        return set()
+    below = set[int]().union(*(provider_ids(item) for item in found.values()))
+    target = found.get("enterpriseObjectId")
+    if found.get("ref") == "deviceSettings:css:provider" and isinstance(target, int):
+        return below | {target}
+    return below
+
+
+@pytest.mark.parametrize(
+    ("stage", "root"),
+    [(s, FIXTURES) for s in STAGES] + [(s, WRITE_CHECKS) for s in CHECK_STAGES],
+)
+def test_every_cloud_security_provider_a_stage_uses_is_in_its_services(
+    stage: str, root: Path
+) -> None:
+    found = stage_json(stage, root)
+    services = cast("list[dict[str, int]]", found["services"])
+    assert provider_ids(found) <= {row["id"] for row in services}
 
 
 def test_stages_hold_no_secret_values() -> None:
