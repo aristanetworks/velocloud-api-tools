@@ -187,6 +187,31 @@ def test_a_switched_port_row_of_another_shape_is_unrepresentable() -> None:
     )
 
 
+def test_stage_33_ge2_trunk_sends_untagged_frames_to_voice() -> None:
+    assert read_models("33-trunk-native-vlan", "ut1-spoke") == edge6x0(
+        GE1=Access(mode="access", vlan="corp"),
+        GE2=Trunk(mode="trunk", vlans=("corp", "guest", "voice"), untagged="voice"),
+    )
+
+
+def test_a_trunk_untagged_on_a_vlan_it_does_not_carry_is_unrepresentable() -> None:
+    def change(data: Any) -> None:
+        row(data["models"]["edge6X0"]["lan"]["interfaces"], "GE2")["vlanIds"] = [10, 20]
+
+    found = INTERFACES.get(*changed("33-trunk-native-vlan", "ut1-spoke", change))
+    assert isinstance(found, Unrepresentable)
+    assert "GE2" in found.reason
+
+
+def test_a_trunk_untagged_on_an_unknown_vlan_id_is_unrepresentable() -> None:
+    def change(data: Any) -> None:
+        row(data["models"]["edge6X0"]["lan"]["interfaces"], "GE2")["untaggedVlan"] = 99
+
+    found = INTERFACES.get(*changed("33-trunk-native-vlan", "ut1-spoke", change))
+    assert isinstance(found, Unrepresentable)
+    assert "GE2" in found.reason
+
+
 def test_stage_03_hub_ge4_is_a_routed_lan_port() -> None:
     assert read_models("03-hub-ge4-routed", "ut1-hub") == edge6x0(
         GE4=Routed(

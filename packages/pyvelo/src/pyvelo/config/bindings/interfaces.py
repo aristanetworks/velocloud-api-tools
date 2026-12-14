@@ -142,21 +142,32 @@ def _switched(label: str, raw: dict[str, Json], at: _Context) -> Read[Interface]
     vlans = _vlan_list(label, row["vlanIds"], at)
     if isinstance(vlans, Unrepresentable):
         return vlans
+    untagged = _untagged(raw.get("untaggedVlan"), vlans, at)
     match row["portMode"], vlans, raw.get("untaggedVlan"):
         case "access", (vlan,), None:
             return built(label, lambda: Access(mode="access", vlan=vlan))
-        case "trunk", (_, *_), "drop":
+        case "trunk", (_, *_), _ if untagged is not None:
             return built(
                 label,
                 lambda: Trunk(
-                    mode="trunk", vlans=tuple(sorted(vlans)), untagged="drop"
+                    mode="trunk", vlans=tuple(sorted(vlans)), untagged=untagged
                 ),
             )
-        case mode, _, untagged:
+        case mode, _, raw_untagged:
             return Unrepresentable(
                 f"{label}: portMode {mode} with vlanIds {row['vlanIds']} and"
-                f" untaggedVlan {untagged} is no access or dropping trunk port"
+                f" untaggedVlan {raw_untagged} is no access or trunk port"
+                " the model states"
             )
+
+
+def _untagged(value: Json, vlans: tuple[str, ...], at: _Context) -> str | None:
+    if value == "drop":
+        return "drop"
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    names = at.vlans.get(value, ())
+    return names[0] if len(names) == 1 and names[0] in vlans else None
 
 
 def _role_and_addressing(

@@ -111,6 +111,25 @@ FRAMES: Final[tuple[tuple[str, str, Changes], ...]] = (
             )
         },
     ),
+    ("31-network-service", "32-baseline-s3a", {}),
+    (
+        "32-baseline-s3a",
+        "33-trunk-native-vlan",
+        {SPOKE: (("models", "edge6X0", "interfaces", "GE2"),)},
+    ),
+    ("33-trunk-native-vlan", "34-cbh-off", {SPOKE: (segment("vpn"),)}),
+    (
+        "34-cbh-off",
+        "35-scratch-vlan",
+        {SPOKE: (("vlans", "scratch"), ("models", "edge6X0", "interfaces", "GE2"))},
+    ),
+    (
+        "35-scratch-vlan",
+        "36-scratch-removed",
+        {SPOKE: (("vlans", "scratch"), ("models", "edge6X0", "interfaces", "GE2"))},
+    ),
+    ("36-scratch-removed", "37-cbh-stuck", {}),
+    ("37-cbh-stuck", "38-transport-groups", {SPOKE: (segment("business_policy"),)}),
 )
 APPLICATIONS: Final = frozenset({"Box", "Speedtest", "Skype"})
 CATEGORIES: Final = {

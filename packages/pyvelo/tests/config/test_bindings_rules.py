@@ -876,3 +876,27 @@ def test_a_refused_action_is_reported_before_an_unreadable_match() -> None:
         f"business policy rule {edited[0]!r}:"
         " steering.mode: bulk traffic cannot use error-correction"
     )
+
+
+@pytest.mark.parametrize(
+    ("name", "group"),
+    [("pub-wireless", "public-wireless"), ("priv-wired", "private-wired")],
+)
+def test_the_uncaptured_transport_groups_read_by_their_wire_names(
+    name: str, group: str
+) -> None:
+    def change(segment: Any) -> None:
+        web = policy_rule(segment, "Web")["match"]["classid"]
+        for other in ("pub-wireless", "priv-wired"):
+            policy_rule(segment, other)["match"]["classid"] = web
+
+    rules = rules_of(policy(changed("38-transport-groups", "QOS", change)))
+    assert rules[name].action.steering.transport_group == group
+    assert rules[name].action.steering.mode == "mandatory"
+
+
+def test_a_business_policy_rule_matching_any_traffic_is_unrepresentable() -> None:
+    found = BUSINESS_POLICY.get(*profile_at("38-transport-groups"))
+    assert isinstance(found, Unrepresentable) or isinstance(
+        found.get(SEGMENT), Unrepresentable
+    )

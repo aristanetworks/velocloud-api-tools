@@ -44,7 +44,7 @@ def strings(value: Json) -> list[str]:
 
 
 def test_every_stage_resolves_its_modules() -> None:
-    assert len(STAGES) == 28
+    assert len(STAGES) == 35
     for stage in STAGES:
         for digest in module_hashes(stage):
             assert (FIXTURES / "modules" / f"{digest}.json").is_file()
