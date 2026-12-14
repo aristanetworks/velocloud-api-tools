@@ -484,6 +484,20 @@ def _widenings(server: list[Filter], spec: FilterSpec[Any]) -> list[Filter]:
     return widenings
 
 
+def _refuse_nested_root_only(server: Sequence[Filter], spec: FilterSpec[Any]) -> None:
+    for node in server:
+        if isinstance(node, Condition):
+            continue
+        for condition in iter_conditions(node):
+            if spec.field(condition.field).root_only:
+                raise FilterError(
+                    f"the VCO reads {condition.field!r} only at the top level of its "
+                    f"filter, so inside a group the condition would match other "
+                    f"rows. Test {condition.field!r} at the top level, outside any "
+                    f"group"
+                )
+
+
 def _refuse_vco_only(
     local: Sequence[Filter], server: Sequence[Filter], spec: FilterSpec[Any]
 ) -> None:
@@ -587,6 +601,7 @@ def split[W](
     params = {
         name: _values(condition, spec, ids) for name, condition in parts.params.items()
     }
+    _refuse_nested_root_only(parts.server, spec)
     widenings = _widenings(parts.server, spec)
     sent_server = [*parts.server, *widenings]
     server = (

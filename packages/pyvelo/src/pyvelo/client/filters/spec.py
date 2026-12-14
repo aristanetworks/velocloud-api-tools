@@ -33,6 +33,7 @@ Declarations that shape what is sent beyond the caller's filter and sort:
 | ``server_values`` | ``Field`` | the only values the VCO filters; others tested here |
 | ``server_ops`` | ``Field`` | the only operators the VCO filters; others tested here |
 | ``vco_only`` | ``Field`` | a server field pyvelo cannot test; the rest refused |
+| ``root_only`` | ``Field`` | a server field the VCO reads at the top level only |
 | ``widen`` | ``FilterSpec`` | ``Widen``s lifting a narrowing the VCO makes itself |
 | ``default_sort`` | ``FilterSpec`` | sent and reported when the caller gives no sort |
 | ``ranks`` | ``FilterSpec`` | metrics the VCO ranks by, descending, as ``sort`` |
@@ -297,6 +298,9 @@ class Field:
     vco_only: bool = dataclass_field(default=False, kw_only=True)
     """Filtered and sorted by the VCO alone: pyvelo cannot read it on the items, so a
     condition or sort key the VCO cannot take is refused."""
+    root_only: bool = dataclass_field(default=False, kw_only=True)
+    """The VCO reads this field only at the top level of its filter, so a condition
+    sent inside a group is refused."""
 
     def __post_init__(self) -> None:
         """Refuse operators the type does not allow and a bad sort, value or op set."""
