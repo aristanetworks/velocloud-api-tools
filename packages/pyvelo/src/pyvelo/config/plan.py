@@ -26,7 +26,8 @@ class Plan:
     resources: tuple[ResourceComparison, ...]
 
 
-def _order(key: ResourceKey) -> tuple[int, str]:
+def resource_order(key: ResourceKey) -> tuple[int, str]:
+    """The sort key that lists address groups, then profiles, then edges, by name."""
     return _KIND_ORDER.index(key.kind), key.name
 
 
@@ -38,7 +39,7 @@ def plan(
 ) -> Plan:
     """One comparison per resource in the files, previous or observed, minus no-ops."""
     wanted = {key: flatten(resource) for key, resource in desired.resources()}
-    keys = sorted(wanted.keys() | previous.keys() | observed.keys(), key=_order)
+    keys = sorted(wanted.keys() | previous.keys() | observed.keys(), key=resource_order)
     comparisons = (
         compare_resource(
             key,
@@ -66,7 +67,8 @@ def holds_refusals(plan: Plan) -> bool:
     )
 
 
-def _text(value: Value) -> str:
+def render_value(value: Value) -> str:
+    """*value* as compact JSON, or absent."""
     if value is ABSENT:
         return "absent"
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
@@ -75,7 +77,7 @@ def _text(value: Value) -> str:
 def _line(change: FieldChange) -> str:
     path = render_path(change.path)
     previous, desired, observed = (
-        _text(v) for v in (change.previous, change.desired, change.observed)
+        render_value(v) for v in (change.previous, change.desired, change.observed)
     )
     match change.outcome:
         case FieldOutcome.APPLY if change.desired is ABSENT:

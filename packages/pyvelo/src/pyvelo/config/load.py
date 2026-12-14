@@ -88,7 +88,10 @@ def _split(line: str) -> tuple[FieldPath, str]:
     return (), line
 
 
-def _errors(error: ValidationError, file: PurePosixPath) -> list[Problem]:
+def validation_problems(
+    error: ValidationError, file: PurePosixPath | None
+) -> list[Problem]:
+    """One problem per message in *error*, at its field path."""
     problems: list[Problem] = []
     for item in error.errors(include_url=False):
         loc = tuple(str(part) for part in item["loc"])
@@ -142,7 +145,7 @@ def _read(root: Path, file: PurePosixPath, problems: list[Problem]) -> BaseModel
     try:
         return _MODELS[expected].model_validate(data)
     except ValidationError as error:
-        problems.extend(_errors(error, file))
+        problems.extend(validation_problems(error, file))
         return None
 
 

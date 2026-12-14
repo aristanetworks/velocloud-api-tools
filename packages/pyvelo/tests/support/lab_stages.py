@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 from typing import Final, cast
 
+from pyvelo.config.snapshot import Snapshot, snapshot_from_json
 from pyvelo.core.json import Json
 
 type Entries = dict[str, dict[str, Json]]
@@ -45,3 +46,13 @@ def stage_json(stage: str) -> dict[str, Json]:
                 name: json.loads(module(digest)) for name, digest in hashes.items()
             }
     return found
+
+
+@functools.cache
+def applications() -> dict[int, str]:
+    found: dict[str, str] = json.loads((FIXTURES / "applications.json").read_text())
+    return {int(key): name for key, name in found.items()}
+
+
+def snapshot(stage: str) -> Snapshot:
+    return snapshot_from_json(stage_json(stage), applications())

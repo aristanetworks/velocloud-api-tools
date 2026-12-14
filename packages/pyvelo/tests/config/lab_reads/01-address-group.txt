@@ -1,0 +1,5 @@
+AddressGroup ut1-dc-servers
+  kind = "AddressGroup"
+  name = "ut1-dc-servers"
+  prefixes["10.99.0.0/16"] = true
+  version = 1

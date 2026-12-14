@@ -1,0 +1,255 @@
+import os
+from collections.abc import Mapping
+from dataclasses import dataclass
+from ipaddress import IPv4Interface, IPv4Network
+from pathlib import Path
+from typing import Final
+
+import pytest
+from lab_stages import STAGES, snapshot
+from pyvelo.config import bindings
+from pyvelo.config.bindings.base import Names
+from pyvelo.config.bindings.resources import EdgeIdentity
+from pyvelo.config.model import AddressGroup, Edge, Profile, ResourceKey
+from pyvelo.config.model.profile import PerEdge, Shared, Vlan
+from pyvelo.config.read import (
+    Observation,
+    observed_flat,
+    read_edge,
+    read_profile,
+    read_snapshot,
+    render_observations,
+)
+from pyvelo.config.snapshot import EdgeWire, ProfileWire
+
+GOLDENS: Final = Path(__file__).parent / "lab_reads"
+LICENCE: Final = (
+    "VMware SD-WAN by VeloCloud POC edition, applicable to Any region,"
+    " has a bandwidth up to 10 Gbps and is valid for 60 Months"
+)
+
+
+@dataclass
+class Fixed:
+    field: str
+    value: object
+
+    def get(self, wire: ProfileWire | EdgeWire, names: Names) -> object:
+        del wire, names
+        return self.value
+
+
+@dataclass
+class FixedPerSegment:
+    field: str
+    value: Mapping[str, object]
+
+    def get(self, wire: ProfileWire | EdgeWire, names: Names) -> Mapping[str, object]:
+        del wire, names
+        return self.value
+
+
+def read_hub_edge() -> Observation:
+    stage = snapshot("04-hub-edge-provisioned")
+    return read_edge("ut1-hub-1", stage.edges["ut1-hub-1"], Names.of(stage))
+
+
+def read_hub_profile() -> Observation:
+    stage = snapshot("02-hub-profile-created")
+    return read_profile(stage.profiles["ut1-hub"], Names.of(stage))
+
+
+def test_profile_reads_with_no_bindings_but_existence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(bindings, "PROFILE", [])
+    stage = snapshot("02-hub-profile-created")
+    observation = read_profile(stage.profiles["ut1-hub"], Names.of(stage))
+    assert observation.value == Profile(kind="Profile", name="ut1-hub")
+    assert observation.held == {}
+
+
+def test_edge_without_an_interfaces_read_holds_interfaces() -> None:
+    stage = snapshot("04-hub-edge-provisioned")
+    observation = read_edge("ut1-hub-1", stage.edges["ut1-hub-1"], Names.of(stage))
+    assert observation.held == {("interfaces",): "not read yet"}
+    assert observation.value == Edge.model_construct(
+        kind="Edge",
+        name="ut1-hub-1",
+        profile="ut1-hub",
+        model="edge6X0",
+        licence=LICENCE,
+    )
+    assert observed_flat(observation).leaves == {
+        ("kind",): "Edge",
+        ("version",): 1,
+        ("name",): "ut1-hub-1",
+        ("profile",): "ut1-hub",
+        ("model",): "edge6X0",
+        ("licence",): LICENCE,
+    }
+
+
+def test_held_paths_leave_the_flat_leaves() -> None:
+    profile = Profile(
+        kind="Profile",
+        name="ut1-hub",
+        vlans={"corp": Vlan(vlan_id=10, addressing=PerEdge(mode="per_edge"))},
+    )
+    flat = observed_flat(Observation(profile, {("vlans",): "x"}))
+    assert flat.leaves == {
+        ("kind",): "Profile",
+        ("version",): 1,
+        ("name",): "ut1-hub",
+    }
+
+
+def test_held_root_leaves_no_leaf() -> None:
+    profile = Profile(kind="Profile", name="ut1-hub")
+    assert observed_flat(Observation(profile, {(): "x"})).leaves == {}
+
+
+def test_render_observations() -> None:
+    group = AddressGroup(
+        kind="AddressGroup",
+        name="ut1-dc-servers",
+        prefixes=(IPv4Network("10.99.0.0/16"),),
+    )
+    profile = Profile(
+        kind="Profile",
+        name="ut1-spoke",
+        vlans={
+            "voice": Vlan(
+                vlan_id=30,
+                addressing=Shared(
+                    mode="shared", address=IPv4Interface("172.16.30.1/24")
+                ),
+            )
+        },
+    )
+    observations = {
+        ResourceKey("Profile", "ut1-spoke"): Observation(
+            profile, {("vlans", "voice", "dhcp"): "vlan 'voice': relay mode"}
+        ),
+        ResourceKey("AddressGroup", "ut1-dc-servers"): Observation(group, {}),
+    }
+    assert render_observations(observations) == (
+        "AddressGroup ut1-dc-servers\n"
+        '  kind = "AddressGroup"\n'
+        '  name = "ut1-dc-servers"\n'
+        '  prefixes["10.99.0.0/16"] = true\n'
+        "  version = 1\n"
+        "Profile ut1-spoke\n"
+        '  kind = "Profile"\n'
+        '  name = "ut1-spoke"\n'
+        "  version = 1\n"
+        '  vlans.voice.addressing = {"address":"172.16.30.1/24","mode":"shared"}\n'
+        '  vlans.voice.segment = "Global Segment"\n'
+        "  vlans.voice.vlan_id = 30\n"
+        "  ? vlans.voice.dhcp: vlan 'voice': relay mode\n"
+    )
+
+
+def test_render_observations_shows_a_held_resource() -> None:
+    profile = Profile(kind="Profile", name="ut1-hub")
+    text = render_observations(
+        {ResourceKey("Profile", "ut1-hub"): Observation(profile, {(): "bad"})}
+    )
+    assert text == "Profile ut1-hub\n  ? (all): bad\n"
+
+
+@pytest.mark.parametrize("stage", STAGES)
+def test_every_stage_reads_every_resource(stage: str) -> None:
+    found = snapshot(stage)
+    observed = read_snapshot(found)
+    assert set(observed) == {
+        *(ResourceKey("AddressGroup", n) for n in found.address_groups),
+        *(ResourceKey("Profile", n) for n in found.profiles),
+        *(ResourceKey("Edge", n) for n in found.edges),
+    }
+    for key, observation in observed.items():
+        assert () not in observation.held, key
+
+
+@pytest.mark.parametrize("stage", STAGES)
+def test_lab_reads_match_the_goldens(stage: str) -> None:
+    text = render_observations(read_snapshot(snapshot(stage)))
+    golden = GOLDENS / f"{stage}.txt"
+    if os.environ.get("PYVELO_UPDATE_GOLDENS") == "1":
+        _ = golden.write_text(text)
+    assert golden.read_text() == text
+
+
+def test_a_binding_for_an_unknown_field_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(bindings, "EDGE", [*bindings.EDGE, Fixed("licnce", "x")])
+    with pytest.raises(ValueError, match=r"^Edge bindings: no field 'licnce' to read"):
+        read_hub_edge()
+
+
+def test_a_binding_for_a_name_field_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(bindings, "PROFILE", [Fixed("name", "x")])
+    with pytest.raises(ValueError, match=r"^Profile bindings: no field 'name' to read"):
+        read_hub_profile()
+
+
+def test_a_segment_binding_for_an_unknown_field_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(bindings, "PROFILE_SEGMENT", [FixedPerSegment("vlans", {})])
+    with pytest.raises(
+        ValueError, match=r"^Segment bindings: no field 'vlans' to read"
+    ):
+        read_hub_profile()
+
+
+def test_two_bindings_for_one_field_are_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(bindings, "EDGE", [*bindings.EDGE, EdgeIdentity("licence")])
+    with pytest.raises(
+        ValueError, match=r"^Edge bindings: 'licence' is read by more than one binding$"
+    ):
+        read_hub_edge()
+
+
+def test_a_wrongly_typed_value_holds_its_field(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(bindings, "PROFILE", [Fixed("vlans", [1, 2])])
+    observation = read_hub_profile()
+    assert observation.held == {("vlans",): "Input should be a valid dictionary"}
+    assert observed_flat(observation).leaves == {
+        ("kind",): "Profile",
+        ("version",): 1,
+        ("name",): "ut1-hub",
+    }
+
+
+def test_a_wrongly_typed_segment_value_holds_its_segment_field(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(bindings, "PROFILE", [])
+    monkeypatch.setattr(
+        bindings,
+        "PROFILE_SEGMENT",
+        [
+            FixedPerSegment("vpn", {"Global Segment": "on"}),
+            FixedPerSegment("firewall", {"Global Segment": ()}),
+        ],
+    )
+    observation = read_hub_profile()
+    assert observation.held == {
+        ("segments", "Global Segment", "vpn"): (
+            "Input should be a valid dictionary or instance of Vpn"
+        )
+    }
+    assert observed_flat(observation).leaves == {
+        ("kind",): "Profile",
+        ("version",): 1,
+        ("name",): "ut1-hub",
+        ("segments", "Global Segment"): {},
+    }
