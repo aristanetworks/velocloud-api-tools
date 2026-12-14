@@ -7,6 +7,7 @@ stats.
 """
 
 import uuid
+from enum import StrEnum
 from typing import Annotated, Any, ClassVar, Final
 
 from pydantic import (
@@ -55,6 +56,7 @@ from pyvelo.client.enums.metrics import (
     EnterpriseFirewallUrlCategoryViewBy,
     EnterpriseFirewallUrlReputationViewBy,
     FilterFieldOperator,
+    FirewallFilterField,
     FirewallIdpsMetric,
     FirewallIdpsSeriesViewBy,
     FirewallIdpsViewBy,
@@ -203,24 +205,29 @@ class EdgeFlowFilter(VcoModel):
     values: list[FlowValue]
 
 
-class EnterpriseFlowFilter(VcoModel):
-    """One condition of the enterprise flow read, which takes one value each."""
+class OneValueFilter[F: StrEnum](VcoModel):
+    """One condition of a read that takes one value each, its field one of *F*."""
 
-    field: FlowFilterField
+    field: F
     op: FilterFieldOperator
     value: FlowValue
+
+
+EnterpriseFlowFilter = OneValueFilter[FlowFilterField]
+FirewallFilter = OneValueFilter[FirewallFilterField]
 
 
 def _edge_leaf(field: str, op: str, values: Scalar | list[Scalar]) -> EdgeFlowFilter:
     return EdgeFlowFilter.model_validate({"field": field, "op": op, "values": values})
 
 
-def _enterprise_leaf(
-    field: str, op: str, value: Scalar | list[Scalar]
-) -> EnterpriseFlowFilter:
-    return EnterpriseFlowFilter.model_validate(
-        {"field": field, "op": op, "value": value}
-    )
+def _one_value_wire[F: StrEnum](
+    model: type[OneValueFilter[F]],
+) -> FlatWire[OneValueFilter[F], list[OneValueFilter[F]]]:
+    def leaf(field: str, op: str, value: Scalar | list[Scalar]) -> OneValueFilter[F]:
+        return model.model_validate({"field": field, "op": op, "value": value})
+
+    return FlatWire(FLAT_OPS, leaf, list, values="each")
 
 
 EDGE_FLOW_WIRE: Final = FlatWire(
@@ -229,26 +236,8 @@ EDGE_FLOW_WIRE: Final = FlatWire(
     list[EdgeFlowFilter],
     first_value_only=frozenset({"client"}),
 )
-ENTERPRISE_FLOW_WIRE: Final = FlatWire(
-    FLAT_OPS, _enterprise_leaf, list[EnterpriseFlowFilter], values="each"
-)
-
-
-class FirewallFilter(VcoModel):
-    """One condition of a firewall IDPS or URL category read, one value each."""
-
-    field: str
-    op: FilterFieldOperator
-    value: FlowValue
-
-
-def _firewall_leaf(field: str, op: str, value: Scalar | list[Scalar]) -> FirewallFilter:
-    return FirewallFilter.model_validate({"field": field, "op": op, "value": value})
-
-
-FIREWALL_WIRE: Final = FlatWire(
-    FLAT_OPS, _firewall_leaf, list[FirewallFilter], values="each"
-)
+ENTERPRISE_FLOW_WIRE: Final = _one_value_wire(EnterpriseFlowFilter)
+FIREWALL_WIRE: Final = _one_value_wire(FirewallFilter)
 
 
 def _firewall(

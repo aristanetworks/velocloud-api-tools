@@ -27,6 +27,8 @@ from pyvelo.client.enums.metrics import (
     FirewallUrlReputationViewBy,
 )
 from pyvelo.client.schemas.metrics import (
+    FirewallIdpsMetricsItem,
+    FirewallUrlCategoryMetricsItem,
     GetEdgeFirewallIdpsMetrics,
     GetEdgeFirewallIdpsSeries,
     GetEdgeFirewallMaliciousIpMetrics,
@@ -57,12 +59,11 @@ from pyvelo.frames.meta import ColumnMeta
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from datetime import datetime
-    from enum import StrEnum
 
     from pyvelo.client.filters.report import Reported
     from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.core import ApiInterval
-    from pyvelo.core.base import IdentityLookup, VcoModel
+    from pyvelo.core.base import IdentityLookup
     from pyvelo.core.filters import Filter, Sort
     from pyvelo.frames.meta import AppliedFilter, Source
 
@@ -260,7 +261,7 @@ def refuse_unsent(
     type_: EnterpriseFirewallType | FirewallType, **given: object
 ) -> None:
     """Refuse each argument in *given* that a read of *type_* does not send."""
-    takes: Mapping[str, frozenset[Any]] = (
+    takes: Mapping[str, frozenset[EnterpriseFirewallType | FirewallType]] = (
         _TAKES if isinstance(type_, EnterpriseFirewallType) else _EDGE_TAKES
     )
     for argument, value in given.items():
@@ -295,7 +296,9 @@ def vco_sort(
 
 
 def ranked_sort(
-    type_: StrEnum, sort: Sort | str | None, read: RankedRead
+    type_: EnterpriseFirewallType | FirewallType,
+    sort: Sort | str | None,
+    read: RankedRead,
 ) -> Sort | None:
     """*sort* as the rank of a ranked firewall read; the VCO metric name is refused."""
     if not isinstance(sort, str):
@@ -366,6 +369,11 @@ type RankedRequest = (
     | GetEnterpriseFirewallUrlCategoryMetrics
     | GetEdgeFirewallUrlCategoryMetrics
 )
+type RankedItem = FirewallIdpsMetricsItem | FirewallUrlCategoryMetricsItem
+type RankedResult = (
+    Reported[list[FirewallIdpsMetricsItem]]
+    | Reported[list[FirewallUrlCategoryMetricsItem]]
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -394,7 +402,7 @@ class RankedRead:
         filters: Filter | None,
         ids: IdentityLookup | None,
         sort: Sort | None,
-    ) -> Reported[list[Any]]:
+    ) -> RankedResult:
         """The VCO's top rows for the request, with where *filters* and *sort* went."""
         match self.request:
             case GetEnterpriseFirewallIdpsMetrics():
@@ -410,7 +418,7 @@ class RankedRead:
                     self.request, filters=filters, ids=ids, sort=sort
                 )
 
-    def frame(self, items: Sequence[VcoModel], ctx: FirewallContext) -> Frame:
+    def frame(self, items: Sequence[RankedItem], ctx: FirewallContext) -> Frame:
         """A totals frame of *items*, one row per group, without the VCO's other row."""
         names = [c.name for c in self.columns]
         measures = [c.name for c in self.columns if c.meta.role == "measure"]
@@ -503,7 +511,9 @@ def edge_url_category(
     return RankedRead(request, URL_CATEGORY_COLUMNS, "firewall_url_category")
 
 
-def _metrics_with(with_: list[str] | None) -> list[EnterpriseFirewallMetricsWith] | Any:
+def _metrics_with(
+    with_: list[str] | None,
+) -> list[EnterpriseFirewallMetricsWith] | MISSING:
     return [EnterpriseFirewallMetricsWith(w) for w in with_] if with_ else MISSING
 
 

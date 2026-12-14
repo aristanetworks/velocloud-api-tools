@@ -12,7 +12,7 @@ from typing import Final
 
 from pyvelo.client.filters.spec import Field, Integer, Text, server
 from pyvelo.client.filters.wire import FLAT_ORDERED_OPS, FLAT_TEXT_OPS
-from pyvelo.client.schemas.filter_ids import EDGE_LOGICAL_ID
+from pyvelo.client.schemas.flow_filter_spec import EDGE_FIELDS
 from pyvelo.core.filters import EQUALITY_OPS, S, SortKey
 
 IDPS_RANKS: Final[dict[str, str]] = {"threats_count": "threatsCount"}
@@ -24,17 +24,13 @@ URL_CATEGORY_RANKS: Final[dict[str, str]] = {
 }
 FIREWALL_DEFAULT_RANK: Final[tuple[SortKey, ...]] = (S.threats_count.desc(),)
 
-_EDGE: Final[tuple[Field, ...]] = (
-    Field("edge_id", EDGE_LOGICAL_ID, server("edgeLogicalId")),
-    Field("edge_logical_id", Text, server("edgeLogicalId"), ops=EQUALITY_OPS),
-)
 _SEGMENT: Final = Field(
     "segment_logical_id", Text, server("segmentLogicalId"), ops=EQUALITY_OPS
 )
 _SOURCE_IP: Final = Field("source_ip", Text, server("sourceIp"), ops=FLAT_TEXT_OPS)
 
 IDPS_FIELDS: Final[tuple[Field, ...]] = (
-    *_EDGE,
+    *EDGE_FIELDS,
     _SEGMENT,
     _SOURCE_IP,
     *(
@@ -56,6 +52,6 @@ IDPS_FIELDS: Final[tuple[Field, ...]] = (
 )
 URL_CATEGORY_FIELDS: Final[tuple[Field, ...]] = (_SEGMENT, _SOURCE_IP)
 ENTERPRISE_URL_CATEGORY_FIELDS: Final[tuple[Field, ...]] = (
-    *_EDGE,
+    *EDGE_FIELDS,
     *URL_CATEGORY_FIELDS,
 )

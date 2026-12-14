@@ -95,11 +95,11 @@ def dest_flow_fields(attribute: DestAttribute | None) -> tuple[Field, ...]:
     return edge_flow_fields((_DEST_FIELDS[attribute], "destinations"))
 
 
-ENTERPRISE_FLOW_FIELDS: Final[tuple[Field, ...]] = (
-    *_SHARED,
+EDGE_FIELDS: Final[tuple[Field, ...]] = (
     Field("edge_id", EDGE_LOGICAL_ID, server("edgeLogicalId")),
     Field("edge_logical_id", Text, server("edgeLogicalId"), ops=EQUALITY_OPS),
 )
+ENTERPRISE_FLOW_FIELDS: Final[tuple[Field, ...]] = (*_SHARED, *EDGE_FIELDS)
 
 
 def _shown(name: str, vco_name: str, *, sort_name: str | None = None) -> Field:

@@ -503,8 +503,6 @@ def split[W](
     if spec.ranked and parts.local:
         _refuse_after_cut(parts.local, parts.server, spec)
     sorts = sort_split(sort, spec)
-    if spec.ranked and spec.ranks and sorts.local:
-        _refuse_ranked_sort(spec)
     if spec.item_type is None:
         _refuse_untestable(parts, sorts, spec)
     params = {
