@@ -1190,7 +1190,8 @@ class FrameReader:
         collected = await paged.collect(max_items)
         report = paged.filter_report
         warnings = cut_warnings(collected, max_items)
-        if collected.truncated and reply_form(report) == "row":
+        cut = collected.reason in ("max_items", "scan_budget")
+        if cut and reply_form(report) == "row":
             warnings.append(OLDEST_KEPT)
         bare = None if report is None else report_or_none(report._replace(notes=()))
         return firewall_log_frame(

@@ -22,12 +22,19 @@ def scan_budget_warning(scanned: int) -> str:
     )
 
 
+def short_of_count_warning(missing: int) -> str:
+    """The warning a read carries when rows the VCO counted could not be read."""
+    return f"{missing} rows the VCO counted could not be read"
+
+
 def cut_warnings[T](collected: Collected[T], max_items: int) -> list[str]:
     """The warning for whichever limit cut *collected* short, if any."""
     if collected.reason == "max_items":
         return [truncated_warning(max_items)]
     if collected.reason == "scan_budget":
         return [scan_budget_warning(collected.scanned)]
+    if collected.reason == "short_of_count":
+        return [short_of_count_warning(collected.missing)]
     return []
 
 

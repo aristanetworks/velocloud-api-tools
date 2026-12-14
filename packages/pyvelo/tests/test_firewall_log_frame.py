@@ -263,12 +263,45 @@ def test_grouping_a_firewall_log_by_time_gives_an_irregular_series() -> None:
     assert IRREGULAR in _meta(grouped).warnings
 
 
+def test_a_read_short_of_its_count_warns_how_many_rows_could_not_be_read() -> None:
+    report = FilterReport(sent=(F.session_id == 1,), local=(), notes=HIT_NOTES)
+    collected = Collected(
+        _hit_entries(),
+        truncated=True,
+        reason="short_of_count",
+        scanned=3,
+        matched=3,
+        missing=4,
+    )
+
+    frame = _frame(
+        collected.items,
+        filters=applied_filter(report, collected),
+        warnings=tuple(cut_warnings(collected, 10)),
+    )
+
+    meta = _meta(frame)
+    assert meta.warnings == ["4 rows the VCO counted could not be read"]
+    assert meta.filters is not None
+    assert meta.filters.truncated_reason == "short_of_count"
+
+
+def test_other_reasons_keep_their_warnings_whatever_is_missing() -> None:
+    cut = Collected([], truncated=True, reason="max_items", missing=2)
+    assert cut_warnings(cut, 5) == ["truncated at max_items=5"]
+    assert cut_warnings(Collected([], truncated=False), 5) == []
+
+
 @final
 class _FakeClient:
     def __init__(
-        self, entries: list[FirewallLogEntry], notes: tuple[str, ...] = HIT_NOTES
+        self,
+        entries: list[FirewallLogEntry],
+        notes: tuple[str, ...] = HIT_NOTES,
+        missing: int = 0,
     ) -> None:
         self.entries = entries
+        self.missing = missing
         self.notes = notes
         self.requests: list[GetFirewallLogs] = []
         self.filters: list[Any] = []
@@ -282,6 +315,7 @@ class _FakeClient:
 
         async def fetch(_: Any) -> AsyncGenerator[PaginatedResult[FirewallLogEntry]]:
             record.filter_report = FilterReport(sent=(), local=(), notes=self.notes)
+            record.missing = self.missing
             meta = PaginationMetadata(more=False)
             yield PaginatedResult.model_construct(metadata=meta, data=self.entries)
 
@@ -338,3 +372,23 @@ async def test_an_uncut_read_of_row_replies_has_no_warning() -> None:
 
     assert _meta(frame).warnings == []
     assert _meta(frame).reply_form == "row"
+
+
+async def test_the_reader_warns_of_a_read_short_of_its_count() -> None:
+    client = _FakeClient(_hit_entries(), missing=2)
+
+    frame = await _reader(client).collect_firewall_logs(
+        INTERVAL, filters=F.session_id == 1002
+    )
+
+    assert _meta(frame).warnings == ["2 rows the VCO counted could not be read"]
+
+
+async def test_a_short_read_of_row_replies_does_not_claim_the_oldest_were_kept() -> (
+    None
+):
+    client = _FakeClient(_oldest_first_row_entries(3), notes=ROW_NOTES, missing=1)
+
+    frame = await _reader(client).collect_firewall_logs(INTERVAL)
+
+    assert _meta(frame).warnings == ["1 rows the VCO counted could not be read"]
