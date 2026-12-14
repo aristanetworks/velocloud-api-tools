@@ -1,3 +1,5 @@
+from uuid import UUID
+
 from pydantic import MISSING
 from pyvelo.client.enums.metrics import PathStatus, SdwanPeerPathMetric
 from pyvelo.client.schemas.metrics import (
@@ -112,7 +114,7 @@ def test_nsd_edge_item_reads_edge_key_and_empty_edge_ip() -> None:
         }
     )
     assert item.nvs_public_ip == "203.0.113.5"
-    assert item.edge_logical_id == DEVICE
+    assert item.edge_logical_id == UUID(DEVICE)
     assert item.edge_ip == ""
     assert item.series is not MISSING
     assert item.series[0].total is None

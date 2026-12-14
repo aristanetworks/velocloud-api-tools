@@ -154,8 +154,8 @@ class EventAggregateMetadata(VcoModel):
 
 
 class NniIdentifier(VcoModel):
-    gateway_logical_id: str
-    segment_logical_id: str
+    gateway_logical_id: GatewayLogicalId
+    segment_logical_id: uuid.UUID
 
 
 # --- Existing schemas (getEnterpriseEdgeLinkStatus) ---
@@ -647,8 +647,8 @@ class GetEnterpriseNniMetrics(VcoModel):
 
 
 class GetEnterpriseNniMetricsResultItem(VcoModel):
-    gateway_logical_id: str
-    segment_logical_id: str
+    gateway_logical_id: GatewayLogicalId
+    segment_logical_id: uuid.UUID
     vni_id: int | MISSING = MISSING
     bytes_rx: int | None | MISSING = MISSING
     bytes_tx: int | None | MISSING = MISSING
@@ -683,8 +683,8 @@ class NniTimeSeries(VcoModel):
 
 
 class GetEnterpriseNniSeriesResultItem(VcoModel):
-    gateway_logical_id: str
-    segment_logical_id: str
+    gateway_logical_id: GatewayLogicalId
+    segment_logical_id: uuid.UUID
     vni_id: int | MISSING = MISSING
     series: list[NniTimeSeries] | MISSING = MISSING
 

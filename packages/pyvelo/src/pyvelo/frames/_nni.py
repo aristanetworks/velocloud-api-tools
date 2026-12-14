@@ -8,6 +8,7 @@ import polars as pl
 
 from pyvelo.client.enums.metrics import NniMetric
 from pyvelo.core import value_or
+from pyvelo.core.identity import gateway_logical_id_text
 from pyvelo.frames._helpers import VERB, cell_converter, metric_columns, split_direction
 from pyvelo.frames._metric_series import metric_series_rows
 from pyvelo.frames._time import interval_end, series_span
@@ -83,10 +84,10 @@ def _identity(
     segment = names.segment_by_logical_id(item.segment_logical_id)
     return {
         "enterprise_id": enterprise_id,
-        "gateway_logical_id": item.gateway_logical_id,
+        "gateway_logical_id": gateway_logical_id_text(item.gateway_logical_id),
         "segment_id": None if segment is None else segment.segment_id,
         "segment_name": None if segment is None else segment.name,
-        "segment_logical_id": item.segment_logical_id,
+        "segment_logical_id": str(item.segment_logical_id),
     }
 
 

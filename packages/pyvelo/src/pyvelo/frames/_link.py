@@ -360,8 +360,7 @@ def _aggregate_identity(
         "enterprise_name": value_or(where.enterprise_name, None),
         "edge_id": value_or(where.edge_id, None),
         "edge_name": value_or(where.edge_name, None),
-        "edge_logical_id": value_or(where.edge_logical_id, None)
-        or value_or(item.edge_logical_id, None),
+        "edge_logical_id": plain(where.edge_logical_id) or plain(item.edge_logical_id),
         "link_id": link_id if link_id is not None else nested_id,
         "link_name": link_name(
             value_or(where.display_name, None), value_or(item.name, None), logical_id

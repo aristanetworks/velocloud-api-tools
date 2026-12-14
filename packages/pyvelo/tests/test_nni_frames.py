@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 
 START = datetime(2026, 1, 1, tzinfo=UTC)
 WINDOW = ApiInterval(start=START, end=START + timedelta(hours=1))
-GATEWAY = "a0000000-0000-4000-8000-000000000001"
+GATEWAY = "gatewaya0000000-0000-4000-8000-000000000001"
 SEGMENT = "e0000022-0022-4000-8000-000000000022"
 STRANGER = "e0000022-0022-4000-8000-0000000000ff"
 IDENTITY = [
@@ -248,7 +248,7 @@ async def test_unknown_segment_keeps_its_logical_id_and_warns_once() -> None:
     assert [r["segment_logical_id"] for r in rows] == [STRANGER] * 2
     assert _meta(frame).warnings == [
         INTERVAL_AS_REQUESTED,
-        f"segment {STRANGER} not found",
+        f"segment logical ID {STRANGER} not found; segment_id left null",
     ]
 
 
@@ -391,7 +391,9 @@ async def test_metrics_request_sends_the_metrics_asked() -> None:
 
 async def test_series_request_names_pairs_sort_and_limit() -> None:
     client = NniFramesTestClient()
-    nni = NniIdentifier(gateway_logical_id=GATEWAY, segment_logical_id=SEGMENT)
+    nni = NniIdentifier.model_validate(
+        {"gatewayLogicalId": GATEWAY, "segmentLogicalId": SEGMENT}
+    )
 
     frame = await client.reader().get_nni_series(
         WINDOW, sort=NniMetric.BYTES_TX, limit=3, nnis=[nni]

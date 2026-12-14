@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from uuid import UUID
 
 from pydantic import MISSING
 from pyvelo.client.enums.metrics import NniMetric
@@ -12,7 +13,7 @@ from pyvelo.frames._names import Names, load_segments
 from ._replay import Replay
 from ._type_support import MockVcoClientFactory
 
-GATEWAY = "a0000000-0000-4000-8000-000000000001"
+GATEWAY = "gatewaya0000000-0000-4000-8000-000000000001"
 SEGMENT = "e0000022-0022-4000-8000-000000000022"
 ALL_COUNTERS = {
     "bytesRx": 1,
@@ -36,8 +37,8 @@ def test_metrics_item_reads_identity_vni_and_all_counters() -> None:
         }
     )
     assert (item.gateway_logical_id, item.segment_logical_id, item.vni_id) == (
-        GATEWAY,
-        SEGMENT,
+        UUID(GATEWAY.removeprefix("gateway")),
+        UUID(SEGMENT),
         4,
     )
     assert [
@@ -86,7 +87,6 @@ def test_series_item_reads_typed_series_without_vni() -> None:
     )
     assert item.vni_id is MISSING
     assert item.series is not MISSING
-    assert item.series is not None
     (series,) = item.series
     assert series.metric == NniMetric.BYTES_RX
     assert series.start_time == datetime(2026, 1, 1, tzinfo=UTC)
@@ -96,7 +96,9 @@ def test_series_item_reads_typed_series_without_vni() -> None:
 
 
 def test_nni_identifier_dumps_gateway_and_segment_logical_ids() -> None:
-    nni = NniIdentifier(gateway_logical_id=GATEWAY, segment_logical_id=SEGMENT)
+    nni = NniIdentifier.model_validate(
+        {"gatewayLogicalId": GATEWAY, "segmentLogicalId": SEGMENT}
+    )
     assert nni.model_dump(mode="json", by_alias=True) == {
         "gatewayLogicalId": GATEWAY,
         "segmentLogicalId": SEGMENT,
@@ -115,7 +117,7 @@ async def test_segment_by_logical_id_found(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
     names = await _names(mock_vco_client)
-    segment = names.segment_by_logical_id(SEGMENT)
+    segment = names.segment_by_logical_id(UUID(SEGMENT))
     assert segment is not None
     assert segment.name == "Global Segment"
     assert names.warnings == []
@@ -126,10 +128,8 @@ async def test_segment_by_logical_id_unknown_warns_once(
 ) -> None:
     names = await _names(mock_vco_client)
     other = "e0000022-0022-4000-8000-0000000000ff"
-    assert names.segment_by_logical_id(other) is None
-    assert names.segment_by_logical_id(other) is None
-    assert names.segment_by_logical_id("not-a-uuid") is None
+    assert names.segment_by_logical_id(UUID(other)) is None
+    assert names.segment_by_logical_id(UUID(other)) is None
     assert names.warnings == [
-        f"segment {other} not found",
-        "segment not-a-uuid not found",
+        f"segment logical ID {other} not found; segment_id left null"
     ]
