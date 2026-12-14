@@ -71,7 +71,6 @@ def _ids(filter_: Filter | dict[str, object]) -> list[int]:
         (F.name.not_ends_with("TA"), [1, 4]),
         (F.name.is_null(), [3]),
         (F.name.is_not_null(), [1, 2, 4]),
-        (F.name > "B", [2, 4]),
         (F.up == True, [1, 4]),  # noqa: E712
         (F.seen >= "2026-01-01T02:00:00+01:00", [2, 4]),
         (F.seen.between("2025-12-31T19:00:00-05:00", "2026-01-01T01:00:00Z"), [1, 2]),
@@ -158,8 +157,9 @@ def test_an_empty_frame_checks_only_the_fields() -> None:
     ("filter_", "message"),
     [
         (F.nope == 1, "'nope' is not a column of the frame.*Columns: 'id', 'name'"),
-        (F.n.contains("1"), "'n' cannot test 'contains': the column holds Int64"),
-        (F.seen.starts_with("2026"), "cannot test 'starts_with'"),
+        (F.n.contains("1"), "'n' does not take 'contains': the column holds Int64"),
+        (F.seen.starts_with("2026"), "'seen' does not take 'starts_with'"),
+        (F.up.ends_with("t"), "'up' does not take 'ends_with'"),
         (F.n == "1", "takes a number, got '1'"),
         (F.n == True, "takes a number, got True"),  # noqa: E712
         (F.x.in_([1, "2"]), "takes a number, got '2'"),
@@ -173,6 +173,26 @@ def test_an_empty_frame_checks_only_the_fields() -> None:
 )
 def test_refusals(filter_: Filter, message: str) -> None:
     with pytest.raises(FilterError, match=message):
+        _ = _frame().filter(filter_)
+
+
+@pytest.mark.parametrize(
+    "filter_",
+    [
+        F.name > "B",
+        F.name >= "B",
+        F.name < "B",
+        F.name <= "B",
+        F.name.between("A", "B"),
+        F.up > False,
+        F.up >= False,
+        F.up < True,
+        F.up <= True,
+        F.up.between(False, True),  # noqa: FBT003
+    ],
+)
+def test_text_and_bool_columns_refuse_ordering(filter_: Condition) -> None:
+    with pytest.raises(FilterError, match=f"does not take '{filter_.op}'.*Allowed:"):
         _ = _frame().filter(filter_)
 
 

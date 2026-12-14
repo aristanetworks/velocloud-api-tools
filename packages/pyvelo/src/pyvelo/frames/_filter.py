@@ -16,6 +16,7 @@ from pyvelo.client.filters.spec import (
     Text,
     ValueType,
     accepted_values,
+    default_ops,
     listed,
 )
 from pyvelo.core.base import aware_time
@@ -31,6 +32,7 @@ from pyvelo.core.filters import (
     iter_conditions,
 )
 
+_NULL_TESTS: Final[tuple[Op, ...]] = ("is_null", "is_not_null")
 _COMPARE: Final[dict[Op, Callable[[pl.Expr, pl.Expr], pl.Expr]]] = {
     "==": operator.eq,
     ">": operator.gt,
@@ -86,10 +88,12 @@ def _condition(condition: Condition, dtype: pl.DataType) -> pl.Expr:
     if dtype == pl.Null:
         return pl.lit(value=False)
     type_ = _value_type(name, dtype)
-    if op in PATTERN_OPS and type_ is not Text:
+    allowed = default_ops(type_)
+    if op not in allowed:
         raise FilterError(
-            f"field {name!r} cannot test {op!r}: the column holds {dtype}, not text, "
-            f"and matching its values as text would keep the wrong rows"
+            f"field {name!r} does not take {op!r}: the column holds {dtype}, and a "
+            f"read of that type refuses it, so the frame would keep other rows than "
+            f"the read. Allowed: {listed(dict.fromkeys((*allowed, *_NULL_TESTS)))}"
         )
     values = value if isinstance(value, list) else [] if value is None else [value]
     expected, accepts = accepted_values(type_)
