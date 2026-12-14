@@ -4,6 +4,7 @@ from typing import Any, final
 
 import httpx2
 import pytest
+from firewall_search import ENTERPRISE_LOGICAL_ID, ROW_REPLY_PAGE
 from pyvelo.client import FilterError, Paged, VcoOperationError
 from pyvelo.client.exceptions import VcoHttpError
 from pyvelo.client.schemas.firewall_log import FirewallLogEntry, GetFirewallLogs
@@ -12,14 +13,12 @@ from pyvelo.core import ApiInterval
 from pyvelo.core.filters import F
 
 from ._type_support import MockVcoClientFactory
-from .test_search_transport import built_row_reply_page
 
-LOGICAL_ID = "00000000-0000-4000-8000-0000000000e1"
 START = datetime(2026, 1, 1, tzinfo=UTC)
 HOUR = ApiInterval(start=START, end=START + timedelta(hours=1))
 RETENTION = "the VCO keeps about 7 to 14 days of firewall logs"
 
-built_row_reply_source: dict[str, Any] = built_row_reply_page["data"][0]["_source"]
+built_row_reply_source: dict[str, Any] = ROW_REPLY_PAGE["data"][0]["_source"]
 built_row_reply_rows: list[dict[str, Any]] = [
     {"_source": {**built_row_reply_source, "edgeName": "edge-a"}},
     {"_source": {**built_row_reply_source, "edgeName": "edge-b"}},
@@ -71,11 +70,11 @@ class FakeSearch:
                 "id": 7,
                 "created": "2020-01-01T00:00:00.000Z",
                 "name": "Ent",
-                "logicalId": LOGICAL_ID,
+                "logicalId": ENTERPRISE_LOGICAL_ID,
             }
             return httpx2.Response(200, json={"jsonrpc": "2.0", "result": enterprise})
         assert request.url.path == (
-            f"/api/search/v1/enterprises/{LOGICAL_ID}/edgeFirewall"
+            f"/api/search/v1/enterprises/{ENTERPRISE_LOGICAL_ID}/edgeFirewall"
         )
         params = dict(request.url.params)
         self.calls.append(params)

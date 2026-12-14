@@ -1,10 +1,10 @@
 import json
 from datetime import UTC, datetime, timedelta
 from itertools import pairwise
-from pathlib import Path
 from typing import Any
 
 import pytest
+from firewall_search import HIT_REPLY_PAGE, ROW_REPLY_PAGE
 from pydantic import ValidationError
 from pyvelo.client.enums.firewall_log import (
     FilteringAction,
@@ -23,15 +23,9 @@ from pyvelo.client.schemas.firewall_log import (
 )
 from pyvelo.client.schemas.search import ReplyForm, SearchRow
 
-from .test_search_transport import built_row_reply_page
+_HIT_ROWS: list[dict[str, Any]] = HIT_REPLY_PAGE["data"]
 
-_HIT_ROWS: list[dict[str, Any]] = json.loads(
-    (Path(__file__).parent / "fixtures/firewall_search/hit_reply_page.json").read_text(
-        encoding="utf-8"
-    )
-)["data"]
-
-built_row_reply_row: dict[str, Any] = built_row_reply_page["data"][0]
+built_row_reply_row: dict[str, Any] = ROW_REPLY_PAGE["data"][0]
 
 
 def _of(row: dict[str, Any], form: ReplyForm) -> FirewallLogEntry:
