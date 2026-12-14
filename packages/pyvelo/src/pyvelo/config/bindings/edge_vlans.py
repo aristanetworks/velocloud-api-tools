@@ -39,6 +39,9 @@ def _with(row: dict[str, Json], made: dict[str, Json], *keys: str) -> dict[str, 
     return kept | {key: made[key] for key in keys if key in made}
 
 
+_KEPT: Final = ("netmask", "baseDhcpAddr", "numDhcpAddr", "staticReserved")
+
+
 def _differs(
     label: str,
     raw: dict[str, Json],
@@ -46,13 +49,20 @@ def _differs(
     segments: dict[int, str],
     vlan: tuple[str, Vlan],
 ) -> Unrepresentable | None:
-    own = ("cidrIp", "cidrPrefix") if isinstance(vlan[1].addressing, PerEdge) else ()
+    per_edge = isinstance(vlan[1].addressing, PerEdge)
+    own = ("cidrIp", "cidrPrefix") if per_edge else ()
     row = _with(raw, made, *own, "interfaces", "override")
     for key in ("dhcp", "ospf"):
         if is_dict(inner := raw.get(key)) and is_dict(made_inner := made.get(key)):
             row[key] = _with(inner, made_inner, "override")
     if read_vlan(row, segments) == vlan:
         return None
+    if per_edge and read_vlan(_with(row, made, *_KEPT), segments) == vlan:
+        return Unrepresentable(
+            f"{label}: the edge's own prefix or DHCP pool differs from the"
+            " profile's; profile writes keep it, and the model states only the"
+            " profile's prefix length"
+        )
     return Unrepresentable(
         f"{label}: the row differs from the profile's;"
         " the next profile write will rewrite it"

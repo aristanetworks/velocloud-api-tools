@@ -340,3 +340,19 @@ def test_a_port_address_with_a_text_prefix_and_a_numeric_gateway_reads() -> None
             address=IPv4Interface("192.0.2.2/30"), gateway=IPv4Address("192.0.2.1")
         ),
     }
+
+
+def test_an_edge_prefix_and_pool_the_profile_lacks_hold_vlans_as_kept() -> None:
+    found = snapshot("03-edge-prefix.3-profile-rewrite", WRITE_CHECKS)
+    assert EDGE_VLANS.get(found.edges["chk-3-e"], Names.of(found)) == Unrepresentable(
+        "VLAN 10 'corp': the edge's own prefix or DHCP pool differs from the"
+        " profile's; profile writes keep it, and the model states only the"
+        " profile's prefix length"
+    )
+
+
+def test_a_per_edge_vlan_removed_from_the_profile_leaves_the_edge() -> None:
+    found = snapshot(
+        "02-profile-vlan-edge-rows.2-remove-addressed-per-edge-vlan", WRITE_CHECKS
+    )
+    assert EDGE_VLANS.get(found.edges["chk-2-e"], Names.of(found)) == {}

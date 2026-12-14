@@ -3,17 +3,17 @@
  "edges": {
   "chk-3-e": {
    "modules": {
-    "deviceSettings": "33630eb73bbe7ab0",
-    "firewall": "b6d0886c299f2ec0"
+    "deviceSettings": "a18660f3b8d8bb16",
+    "firewall": "f194d22efc6a6bd5"
    },
    "profile": "chk-3-p",
    "record": {
     "activationState": "PENDING",
     "deviceFamily": "EDGE6X0",
     "edgeState": "NEVER_ACTIVATED",
-    "id": 7602,
+    "id": 7606,
     "licenses": [],
-    "logicalId": "d2084ede-1146-5526-8f13-69ee1ae74699",
+    "logicalId": "f3dd015f-4cd3-5077-8c6d-db1cf60fc615",
     "modelNumber": "edge6X0",
     "name": "chk-3-e"
    }
@@ -22,14 +22,14 @@
  "profiles": {
   "chk-3-p": {
    "modules": {
-    "QOS": "9503037eea721240",
-    "deviceSettings": "26ca8a4b1df0870d",
-    "firewall": "840207aea5b65f44"
+    "QOS": "a4e9f06b9f6f07ec",
+    "deviceSettings": "003b69d5b5779c79",
+    "firewall": "3f3e1c156b2a1ff0"
    },
    "record": {
     "configurationType": "SEGMENT_BASED",
-    "id": 11903,
-    "logicalId": "f3d71aef-c00d-5388-bd75-248efd3dc9af",
+    "id": 11916,
+    "logicalId": "d6140d1f-6217-5a0c-8d9e-b527d02f522d",
     "name": "chk-3-p",
     "schemaVersion": "3.0.0"
    }
@@ -38,10 +38,10 @@
  "services": [
   {
    "data": {},
-   "edgeId": 7602,
-   "id": 33495,
-   "logicalId": "9ec8c503-e1ae-5511-b86e-d7da0a77bc7c",
-   "name": "Edge VNF-7602-1797231782643",
+   "edgeId": 7606,
+   "id": 33501,
+   "logicalId": "5e3ed563-7dfd-5558-9789-de582876de40",
+   "name": "Edge VNF-7606-1797233656742",
    "object": "NETWORK_SERVICE",
    "parentGroupId": null,
    "type": "securityVnf"

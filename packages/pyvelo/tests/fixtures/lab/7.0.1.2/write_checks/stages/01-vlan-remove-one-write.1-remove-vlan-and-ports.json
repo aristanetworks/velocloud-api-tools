@@ -4,14 +4,14 @@
  "profiles": {
   "chk-1-p": {
    "modules": {
-    "QOS": "10c7cbcb4f9dc95d",
-    "deviceSettings": "9f124b3c258f937b",
-    "firewall": "bdfc4d4110f51282"
+    "QOS": "a552f389ded77cff",
+    "deviceSettings": "0f5dbcc4ed41d0fa",
+    "firewall": "e97fb1659d0e7d0a"
    },
    "record": {
     "configurationType": "SEGMENT_BASED",
-    "id": 11900,
-    "logicalId": "ce1ebe88-cc53-5caf-a811-056ba1417e59",
+    "id": 11913,
+    "logicalId": "55fbda96-3fe8-5e2f-9e8b-fb1cf8568bfe",
     "name": "chk-1-p",
     "schemaVersion": "3.0.0"
    }
