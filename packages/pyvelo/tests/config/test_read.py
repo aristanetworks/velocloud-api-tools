@@ -9,6 +9,7 @@ import pytest
 from lab_stages import STAGES, snapshot
 from pyvelo.config import bindings
 from pyvelo.config.bindings.base import Names
+from pyvelo.config.bindings.edge_lan import EDGE_INTERFACES
 from pyvelo.config.bindings.resources import EdgeIdentity
 from pyvelo.config.model import AddressGroup, Edge, Profile, ResourceKey
 from pyvelo.config.model.profile import PerEdge, Shared, Vlan
@@ -69,7 +70,12 @@ def test_profile_reads_with_no_bindings_but_existence(
     assert observation.held == {}
 
 
-def test_edge_without_an_interfaces_read_holds_interfaces() -> None:
+def test_edge_without_an_interfaces_read_holds_interfaces(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        bindings, "EDGE", [b for b in bindings.EDGE if b is not EDGE_INTERFACES]
+    )
     stage = snapshot("04-hub-edge-provisioned")
     observation = read_edge("ut1-hub-1", stage.edges["ut1-hub-1"], Names.of(stage))
     assert observation.held == {("interfaces",): "not read yet"}

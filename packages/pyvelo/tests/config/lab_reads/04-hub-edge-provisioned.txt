@@ -18,10 +18,19 @@ Profile ut1-hub
   name = "ut1-hub"
   version = 1
 Edge ut1-hub-1
+  interfaces.GE1 = {}
+  interfaces.GE2 = {}
+  interfaces.GE3 = {}
+  interfaces.GE4 = {}
+  interfaces.GE5 = {}
+  interfaces.GE6 = {}
+  interfaces.LAG1 = {}
+  interfaces.LAG2 = {}
+  interfaces.SFP1 = {}
+  interfaces.SFP2 = {}
   kind = "Edge"
   licence = "VMware SD-WAN by VeloCloud POC edition, applicable to Any region, has a bandwidth up to 10 Gbps and is valid for 60 Months"
   model = "edge6X0"
   name = "ut1-hub-1"
   profile = "ut1-hub"
   version = 1
-  ? interfaces: not read yet
