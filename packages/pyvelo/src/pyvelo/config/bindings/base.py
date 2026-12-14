@@ -40,14 +40,8 @@ class Names:
     def of(cls, snapshot: Snapshot) -> Self:
         """The names *snapshot* holds."""
         return cls(
-            edges={
-                str(edge.record["logicalId"]): name
-                for name, edge in snapshot.edges.items()
-            },
-            address_groups={
-                str(row["logicalId"]): name
-                for name, row in snapshot.address_groups.items()
-            },
+            edges=snapshot.edge_names,
+            address_groups=snapshot.address_group_names,
             applications=snapshot.applications,
             hub_roles={
                 str(row["logicalId"]): roles

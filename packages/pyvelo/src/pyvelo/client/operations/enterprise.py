@@ -199,6 +199,10 @@ class _Row(RootModel[dict[str, Any]]):
     """One object as the JSON object it came as."""
 
 
+def _row_json(row: _Row) -> dict[str, Any]:
+    return row.root
+
+
 class EnterpriseMixin(Protocol):
     """Operations for enterprise/ and enterpriseUser/ API endpoints."""
 
@@ -274,6 +278,16 @@ class EnterpriseMixin(Protocol):
             "enterprise/getEnterpriseEdgeList", request, GetEnterpriseEdgeListItem
         )
 
+    @domain_tag(EDGE, CONFIG)
+    def get_enterprise_edge_list_rows(
+        self: VcoClientBaseProtocol,
+        request: GetEnterpriseEdgeList,
+    ) -> Paged[dict[str, Any]]:
+        """The edge-list read, each edge as the JSON object it came as."""
+        return self.paged("enterprise/getEnterpriseEdgeList", request, _Row).map(
+            _row_json
+        )
+
     @domain_tag(CONFIG)
     async def get_enterprise_configurations(
         self: VcoClientBaseProtocol,
@@ -285,6 +299,17 @@ class EnterpriseMixin(Protocol):
             request,
             EnterpriseConfigurationProfile,
         )
+
+    @domain_tag(CONFIG)
+    async def get_enterprise_configuration_rows(
+        self: VcoClientBaseProtocol,
+        request: GetEnterpriseConfigurations,
+    ) -> list[dict[str, Any]]:
+        """List the configuration profiles, each as the JSON object it came as."""
+        rows = await self.portal_list(
+            "enterprise/getEnterpriseConfigurations", request, _Row
+        )
+        return [row.root for row in rows]
 
     @domain_tag(CONFIG)
     async def get_enterprise_services(

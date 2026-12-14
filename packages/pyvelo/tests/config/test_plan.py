@@ -2,6 +2,8 @@ import shutil
 from pathlib import Path
 
 import pytest
+from lab_stages import snapshot
+from lab_vco import LabVco
 from pyvelo.config.__main__ import main
 from pyvelo.config.compare import (
     Action,
@@ -13,11 +15,13 @@ from pyvelo.config.flatten import flatten
 from pyvelo.config.load import load_documents
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.plan import Plan, holds_refusals, plan_offline, render_plan
+from pyvelo.config.read import read_snapshot, render_observations
 from pyvelo.config.validate import check
 from pyvelo.core.json import ABSENT, Value
 
 DATA = Path(__file__).parent / "hub_and_spokes"
 GOLDEN = Path(__file__).parent / "hub_and_spokes.plan.txt"
+STAGE = "17-spoke-edges"
 
 
 def offline_text() -> str:
@@ -175,3 +179,44 @@ def test_schema_rejects_unknown_kind(capsys: pytest.CaptureFixture[str]) -> None
         main(["schema", "Nope"])
     assert stop.value.code == 2
     capsys.readouterr()
+
+
+@pytest.mark.parametrize(("stage", "status"), [("01-address-group", 0), (STAGE, 4)])
+def test_observe_command_prints_observations(
+    stage: str, status: int, capsys: pytest.CaptureFixture[str]
+) -> None:
+    observations = read_snapshot(snapshot(stage))
+    assert any(o.held for o in observations.values()) is (status == 4)
+    assert main(["observe", str(DATA)], client=LabVco(stage).client()) == status
+    assert capsys.readouterr().out == render_observations(observations)
+
+
+def test_observe_command_refuses_another_enterprise(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    vco = LabVco(STAGE, enterprise="another")
+    assert main(["observe", str(DATA)], client=vco.client()) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "'another', not 'example'" in captured.err
+
+
+def test_observe_command_reports_problems(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    broken = tmp_path / "docs"
+    shutil.copytree(DATA, broken)
+    (broken / "target.yaml").unlink()
+    vco = LabVco(STAGE)
+    assert main(["observe", str(broken)], client=vco.client()) == 1
+    assert "target.yaml" in capsys.readouterr().err
+    assert vco.calls == []
+
+
+def test_observe_command_needs_credentials(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("VCO_HOST", raising=False)
+    monkeypatch.delenv("VCO_TOKEN", raising=False)
+    assert main(["observe", str(DATA)]) == 1
+    assert "VCO_HOST and VCO_TOKEN" in capsys.readouterr().err

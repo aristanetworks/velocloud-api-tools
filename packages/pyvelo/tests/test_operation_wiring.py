@@ -53,6 +53,7 @@ _PAGED_OPERATIONS = {
     "EnterpriseMixin.get_enterprise_edges",
     "EnterpriseMixin.get_enterprise_edge_links",
     "EnterpriseMixin.get_enterprise_edge_list",
+    "EnterpriseMixin.get_enterprise_edge_list_rows",
     "EnterpriseMixin.get_enterprise_alerts",
     "EventMixin.get_enterprise_events",
     "EventMixin.get_operator_events",
