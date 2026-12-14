@@ -17,7 +17,6 @@ from pyvelo.client.schemas.event import (
     GetOperatorEventsList,
     GetProxyEventsList,
 )
-from pyvelo.client.schemas.firewall import GetEnterpriseFirewallLogsList
 from pyvelo.client.schemas.metrics import GetEdgeFlowVisibilityMetrics
 from pyvelo.client.schemas.monitoring import (
     GetLinkDegradationDetails,
@@ -53,10 +52,6 @@ WRAPPERS: list[tuple[str, Callable[[], Any]]] = [
     ),
     ("get_operator_events", lambda: GetOperatorEventsList(network_id=1)),
     ("get_proxy_events", lambda: GetProxyEventsList(enterprise_proxy_id=1)),
-    (
-        "get_enterprise_firewall_logs_list",
-        lambda: GetEnterpriseFirewallLogsList(interval=INTERVAL),
-    ),
     ("get_software_updates_list", GetSoftwareUpdatesList),
     ("get_firmware_updates_list", GetFirmwareUpdatesList),
     (

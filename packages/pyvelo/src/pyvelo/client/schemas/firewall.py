@@ -1,23 +1,19 @@
 """The requests and results of the ``firewall/`` methods.
 
-Firewall logs and their filters, firewall rules, and the malicious IP and URL
+Firewall rules and the malicious IP and URL
 filtering categories.
 """
 
 import uuid
-from typing import Annotated, Any, ClassVar, Self
+from typing import Annotated, Self
 
-from pydantic import MISSING, ConfigDict, RootModel, model_validator
+from pydantic import MISSING, RootModel, model_validator
 
-from pyvelo.client.enums.firewall import GetFirewallLogsWith
 from pyvelo.core import Alias, VcoModel, VcoTimestamp
-from pyvelo.core.base import ApiInterval, PaginatedVcoModel
 from pyvelo.core.fields import Resolvable
 from pyvelo.core.identity import EdgeIdentity, SegmentIdentity
 
 __all__ = [
-    "GetEnterpriseFirewallLogs",
-    "GetEnterpriseFirewallLogsResult",
     "GetEnterpriseFirewallRules",
     "GetEnterpriseFirewallRulesResult",
     "GetMaliciousIpCategories",
@@ -25,45 +21,6 @@ __all__ = [
     "GetUrlFilteringCategories",
     "GetUrlFilteringCategoriesResult",
 ]
-
-
-class GetEnterpriseFirewallLogsInterval(VcoModel):
-    start: int
-    end: int
-
-
-class GetEnterpriseFirewallLogsFilter(VcoModel):
-    limit: int = 100
-
-
-class GetEnterpriseFirewallLogs(VcoModel):
-    enterprise_id: int | MISSING = MISSING
-    interval: GetEnterpriseFirewallLogsInterval
-    filter: GetEnterpriseFirewallLogsFilter | MISSING = MISSING
-    edge_id: Annotated[int | MISSING, Resolvable(EdgeIdentity, lambda i: i.id)] = (
-        MISSING
-    )
-    rules: list[str] | MISSING = MISSING
-    source_ips: list[str] | MISSING = MISSING
-    dest_ips: list[str] | MISSING = MISSING
-    edges: list[int] | MISSING = MISSING
-    with_: Annotated[list[GetFirewallLogsWith] | MISSING, Alias("with")] = MISSING
-
-
-class GetEnterpriseFirewallLogsResult(VcoModel):
-    data: list[dict[str, Any]] | None | MISSING = MISSING
-    meta_data: dict[str, Any] | None | MISSING = MISSING
-    rules: dict[str, Any] | None | MISSING = MISSING
-
-
-class GetEnterpriseFirewallLogsList(PaginatedVcoModel):
-    enterprise_id: int | MISSING = MISSING
-    interval: ApiInterval
-    limit: int | MISSING = MISSING
-
-
-class GetEnterpriseFirewallLogsListItem(VcoModel):
-    model_config: ClassVar[ConfigDict] = ConfigDict(extra="allow")
 
 
 class GetEnterpriseFirewallRules(VcoModel):
