@@ -575,10 +575,8 @@ def _summary_degradation(
     )
     if before is None and after is None:
         return degradation_values(stages[0], degradation) if len(stages) == 1 else {}
-    return {
-        **degradation_values("before", before),
-        **degradation_values("after", after),
-    }
+    nested = {"before": before, "after": after}
+    return {k: v for s in stages for k, v in degradation_values(s, nested[s]).items()}
 
 
 def _detail_counts(detail: Mapping[str, object] | None) -> dict[str, object]:

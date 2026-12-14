@@ -630,11 +630,11 @@ async def edge_idps_series_frame(  # noqa: PLR0913 (one argument per VCO request
     for item in items:
         samples: dict[datetime, dict[str, object]] = {}
         for series in value_or(item.series, None) or []:
-            grid = Grid(series.start_time, series.tick_interval, len(series.data))
-            grids.append(grid)
             metric = camel_to_snake(str(series.metric))
             if metric not in _IDPS_MEASURES:
                 continue
+            grid = Grid(series.start_time, series.tick_interval, len(series.data))
+            grids.append(grid)
             for ts, value in zip(grid.timestamps(), series.data, strict=True):
                 samples.setdefault(ts, {})[metric] = number_cell(value)
         name = plain(item.name)
