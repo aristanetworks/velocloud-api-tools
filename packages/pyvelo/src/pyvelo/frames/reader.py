@@ -464,14 +464,12 @@ class FrameReader:
     # Group 3: Edge Link (keep separate)
     # -----------------------------------------------------------------------
 
-    async def get_edge_link_metrics(  # noqa: PLR0913 (existing: split it when it next changes)
+    async def get_edge_link_metrics(
         self,
         edge_id: int,
         interval: ApiInterval,
         *,
         metrics: list[LinkMetric] | None = None,
-        limit: int | None = None,
-        sort: LinkMetric | None = None,
         links: list[int] | None = None,
     ) -> Frame:
         """An edge's link totals over *interval*, one row per WAN link."""
@@ -480,8 +478,6 @@ class FrameReader:
             interval=interval,
             enterprise_id=self._enterprise_or_missing,
             metrics=metrics or MISSING,
-            limit=missing_if_none(limit),
-            sort=sort or MISSING,
             links=links or MISSING,
         )
         result = await self._client.get_edge_link_metrics(request)
@@ -490,22 +486,18 @@ class FrameReader:
             edge_id,
             interval,
             metrics=metrics,
-            limit=limit,
-            sort=sort,
             links=links,
         )
         return edge_link_totals_frame(
             result, metrics, ctx=ctx, names=await self._names(ids=bool(result))
         )
 
-    async def get_edge_link_series(  # noqa: PLR0913 (existing: split it when it next changes)
+    async def get_edge_link_series(
         self,
         edge_id: int,
         interval: ApiInterval,
         *,
         metrics: list[LinkMetric] | None = None,
-        limit: int | None = None,
-        sort: LinkMetric | None = None,
         links: list[int] | None = None,
     ) -> Frame:
         """An edge's link series over *interval*, one row per WAN link and sample."""
@@ -514,8 +506,6 @@ class FrameReader:
             interval=interval,
             enterprise_id=self._enterprise_or_missing,
             metrics=metrics or MISSING,
-            limit=missing_if_none(limit),
-            sort=sort or MISSING,
             links=links or MISSING,
         )
         result = await self._client.get_edge_link_series(request)
@@ -524,8 +514,6 @@ class FrameReader:
             edge_id,
             interval,
             metrics=metrics,
-            limit=limit,
-            sort=sort,
             links=links,
         )
         return edge_link_series_frame(

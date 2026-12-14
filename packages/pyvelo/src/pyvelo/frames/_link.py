@@ -289,12 +289,10 @@ def edge_link_series_frame(
     ctx: EdgeReadContext,
     names: Names,
 ) -> Frame:
-    """One row per link and sample time; the VCO's "other" entry is left out."""
+    """One row per link and sample time."""
     measures = link_measures(metrics, LinkMetric)
     entries = [
-        (_identity(item, ctx, names), value_or(item.series, []))
-        for item in items
-        if value_or(item.name, None) != "other"
+        (_identity(item, ctx, names), value_or(item.series, [])) for item in items
     ]
     rows, grids = metric_series_rows(entries, measures)
     span = series_span(

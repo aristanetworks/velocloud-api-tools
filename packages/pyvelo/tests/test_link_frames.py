@@ -164,11 +164,8 @@ async def test_link_totals_without_enterprise_has_null_enterprise_id() -> None:
     assert next(iter(frame))["enterprise_id"] is None
 
 
-async def test_link_series_drops_other_and_keeps_null_samples() -> None:
-    items = [
-        _link(name="Fibre", series=[_series("bytesRx", [5, None])]),
-        {"name": "other", "linkId": -1, "series": ["junk", "junk"]},
-    ]
+async def test_link_series_keeps_null_samples() -> None:
+    items = [_link(name="Fibre", series=[_series("bytesRx", [5, None])])]
 
     frame = await _reader(items).get_edge_link_series(
         1, INTERVAL, metrics=[LinkMetric.BYTES_RX]
@@ -225,20 +222,6 @@ async def test_link_named_other_with_values_is_a_row() -> None:
 
     assert [(r["link_id"], r["bytes_rx"]) for r in frame] == [(1, 900)]
     assert _meta(frame).others is None
-
-
-async def test_link_series_with_display_name_other_is_kept() -> None:
-    item = {
-        "linkId": 1,
-        "link": {"displayName": "other"},
-        "series": [_series("bytesRx", [900])],
-    }
-
-    frame = await _reader([item]).get_edge_link_series(
-        1, INTERVAL, metrics=[LinkMetric.BYTES_RX]
-    )
-
-    assert frame.to_polars()["bytes_rx"].to_list() == [900]
 
 
 async def test_link_totals_leave_omitted_text_measures_null() -> None:
