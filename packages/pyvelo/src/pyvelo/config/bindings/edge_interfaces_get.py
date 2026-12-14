@@ -101,7 +101,8 @@ def _static(label: str, addressing: _Addressing) -> Read[EdgeInterface]:
     return built(label, lambda: EdgeInterface(address=address, gateway=via))
 
 
-def _port(label: str, raw: dict[str, Json], made: Interface) -> Read[EdgeInterface]:
+def read_port(label: str, raw: dict[str, Json], made: Interface) -> Read[EdgeInterface]:
+    """The edge's own address on routed row *raw*, whose profile port is *made*."""
     expected = made.addressing if isinstance(made, Routed) else made.mode
     row = typed(label, raw, _EdgeRouted)
     if isinstance(row, Unrepresentable):
@@ -144,7 +145,7 @@ def _edge_interfaces(wire: EdgeWire, names: Names) -> Read[dict[str, EdgeInterfa
         owned.add(port)
         if isinstance(profile, Unrepresentable):
             return Unrepresentable(f"{label}: {profile.reason}")
-        interface = _port(label, raw, profile[port])
+        interface = read_port(label, raw, profile[port])
         if isinstance(interface, Unrepresentable):
             return interface
         found[port] = interface
