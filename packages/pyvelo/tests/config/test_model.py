@@ -301,10 +301,9 @@ def test_application_and_category_together_refused() -> None:
     ]
 
 
-def test_a_match_of_nothing_refused() -> None:
-    assert problems(PolicyMatch, {"ip_version": "ipv4"}) == [
-        "give an application, a category or a destination"
-    ]
+def test_a_match_of_nothing_is_any_traffic() -> None:
+    found = PolicyMatch.model_validate({"ip_version": "ipv4"})
+    assert (found.application, found.category, found.destination) == (None,) * 3
 
 
 def test_transport_group_and_port_together_refused() -> None:

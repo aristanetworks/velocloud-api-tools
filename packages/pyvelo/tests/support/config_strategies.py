@@ -172,8 +172,6 @@ def _business_policy(
         application = draw(st.none() | st.sampled_from(("Salesforce", "Zoom")))
         category = None if application else draw(st.none() | st.just("Web"))
         destination = draw(st.none() | _destinations(groups))
-        if application is None and category is None and destination is None:
-            application = "Salesforce"
         fields = draw(_action_fields())
         scopes = ["any", "internet"]
         scopes += ["edge"] if fields["routes"].edges == "multi-path" else []
