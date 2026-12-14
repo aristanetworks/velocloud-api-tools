@@ -7,20 +7,20 @@ from typing import Final, Protocol
 from pydantic import BaseModel
 
 from pyvelo.config.bindings.base import EdgeGuard
-from pyvelo.config.bindings.bgp import BGP
-from pyvelo.config.bindings.business_policy import (
+from pyvelo.config.bindings.bgp_get import BGP
+from pyvelo.config.bindings.business_policy_get import (
     BUSINESS_POLICY,
     DEFAULT_RULE_ACTIONS,
 )
-from pyvelo.config.bindings.cloud_security import CLOUD_SECURITY
-from pyvelo.config.bindings.edge_interfaces import EDGE_INTERFACES
-from pyvelo.config.bindings.edge_rules import own_business_policy, own_firewall
-from pyvelo.config.bindings.edge_vlans import EDGE_VLANS
-from pyvelo.config.bindings.firewall import FIREWALL
-from pyvelo.config.bindings.interfaces import INTERFACES
-from pyvelo.config.bindings.resources import EDGE_LICENCE, EDGE_MODEL, EDGE_PROFILE
-from pyvelo.config.bindings.vlans import VLANS
-from pyvelo.config.bindings.vpn import VPN
+from pyvelo.config.bindings.cloud_security_get import CLOUD_SECURITY
+from pyvelo.config.bindings.edge_interfaces_get import EDGE_INTERFACES
+from pyvelo.config.bindings.edge_rules_get import own_business_policy, own_firewall
+from pyvelo.config.bindings.edge_vlans_get import EDGE_VLANS
+from pyvelo.config.bindings.firewall_get import FIREWALL
+from pyvelo.config.bindings.interfaces_get import INTERFACES
+from pyvelo.config.bindings.resources_get import EDGE_LICENCE, EDGE_MODEL, EDGE_PROFILE
+from pyvelo.config.bindings.vlans_get import VLANS
+from pyvelo.config.bindings.vpn_get import VPN
 from pyvelo.config.model import Edge, Profile
 from pyvelo.config.model.edge import EdgeSegment
 from pyvelo.config.model.profile import Segment

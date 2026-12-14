@@ -7,8 +7,8 @@ from typing import Any, Final
 import pytest
 from lab_stages import STAGES, Change, edited, profile_at, readable, snapshot
 from pyvelo.config.bindings.base import Names, Unrepresentable
-from pyvelo.config.bindings.cloud_security import CLOUD_SECURITY
-from pyvelo.config.bindings.vpn import VPN
+from pyvelo.config.bindings.cloud_security_get import CLOUD_SECURITY
+from pyvelo.config.bindings.vpn_get import VPN
 from pyvelo.config.load import load_documents
 from pyvelo.config.model.profile import CloudSecurity, Vpn
 from pyvelo.config.snapshot import ProfileWire

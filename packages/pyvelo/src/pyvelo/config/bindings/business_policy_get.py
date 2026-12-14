@@ -18,8 +18,8 @@ from pyvelo.config.bindings.helpers import (
     segments_where,
     unknown_key,
 )
-from pyvelo.config.bindings.policy_action import Place, action_keys, read_action
-from pyvelo.config.bindings.rules import (
+from pyvelo.config.bindings.policy_action_get import Place, action_keys, read_action
+from pyvelo.config.bindings.rules_get import (
     ANY_HOST,
     DESTINATION_KEYS,
     RULE_KEYS,

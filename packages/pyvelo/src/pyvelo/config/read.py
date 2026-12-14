@@ -10,7 +10,7 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 from pyvelo.config import bindings
 from pyvelo.config.bindings.base import Names, Read, Unrepresentable
 from pyvelo.config.bindings.helpers import refusal
-from pyvelo.config.bindings.resources import address_group_prefixes, profile_name
+from pyvelo.config.bindings.resources_get import address_group_prefixes, profile_name
 from pyvelo.config.flatten import FieldPath, Flat, flatten, render_path, render_value
 from pyvelo.config.model import AddressGroup, Edge, Profile, Resource, ResourceKey
 from pyvelo.config.model.edge import EdgeSegment

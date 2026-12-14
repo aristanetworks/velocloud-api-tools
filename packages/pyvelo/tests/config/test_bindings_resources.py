@@ -10,7 +10,7 @@ from pyvelo.config.bindings.helpers import (
     refs,
     segment_name,
 )
-from pyvelo.config.bindings.resources import (
+from pyvelo.config.bindings.resources_get import (
     EDGE_LICENCE,
     EDGE_MODEL,
     EDGE_PROFILE,

@@ -13,7 +13,7 @@ from pyvelo.config.bindings.helpers import (
     segment_ids,
     typed,
 )
-from pyvelo.config.bindings.vlans import vlan_names
+from pyvelo.config.bindings.vlans_get import vlan_names
 from pyvelo.config.model.common import lan_ports
 from pyvelo.config.model.profile import (
     Access,
