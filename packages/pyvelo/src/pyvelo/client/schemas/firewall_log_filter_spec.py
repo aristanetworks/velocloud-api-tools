@@ -8,6 +8,8 @@
 | action | ``action_taken`` | ``==`` | ``==``, ``!=`` |
 | coded, integer | labels as codes, a band (not UNRATED) as a range | ``==`` | ``==`` |
 | list | engine types, URL and IP categories; VCO only | ``in`` | ``in`` |
+
+Row replies match an ID or IP ``==`` as sent, case and all, though pyvelo ignores case.
 """
 
 from dataclasses import replace
@@ -121,7 +123,7 @@ _DECLARED: Final[tuple[tuple[str, str, ValueType, _Kind], ...]] = (
 )
 _KINDS: Final[dict[str, _Kind]] = {name: kind for name, _, _, kind in _DECLARED}
 
-FIREWALL_LOG_FIELDS: Final[tuple[Field, ...]] = tuple(
+_FIELDS: Final[tuple[Field, ...]] = tuple(
     Field(name, type_, server(parameter), ops=frozenset({"in"}), vco_only=True)
     if kind == "list"
     else Field(name, type_, server(parameter))
@@ -163,7 +165,7 @@ def _for_form(field_: Field, form: ReplyForm) -> Field:
 
 def _spec(form: ReplyForm) -> FilterSpec[dict[str, str]]:
     return FilterSpec(
-        tuple(_for_form(field_, form) for field_ in FIREWALL_LOG_FIELDS),
+        tuple(_for_form(field_, form) for field_ in _FIELDS),
         _WIRE,
         item_type=FirewallLogEntry,
         text_equality_ignores_case=True,

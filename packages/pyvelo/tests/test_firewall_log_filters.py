@@ -9,7 +9,6 @@ from pyvelo.client.filters.translate import split
 from pyvelo.client.filters.wire import SearchWire
 from pyvelo.client.schemas.firewall_log import FirewallLogEntry
 from pyvelo.client.schemas.firewall_log_filter_spec import (
-    FIREWALL_LOG_FIELDS,
     HIT_REPLY_SPEC,
     ROW_REPLY_SPEC,
     firewall_log_spec,
@@ -134,6 +133,14 @@ def test_engine_types_are_sent_as_their_codes_and_an_any_merges(
 
 
 @SPECS
+def test_an_any_of_one_list_value_is_sent_as_in(
+    spec: FilterSpec[dict[str, str]],
+) -> None:
+    either = F.engine_types.in_(["IDPS"]) | F.engine_types.in_(["IDPS"])
+    assert _server(either, spec) == {"SECURITY_ENGINE_TYPE": '{"IN":[2]}'}
+
+
+@SPECS
 def test_categories_are_sent_as_a_list(spec: FilterSpec[dict[str, str]]) -> None:
     assert _server(F.url_categories.in_([11, 12]), spec) == {
         "URL_CATEGORIES": '{"IN":[11,12]}'
@@ -159,6 +166,22 @@ def test_an_or_across_fields_is_tested_by_pyvelo_whole(
     plan = split(either, spec, None)
     assert plan.server is None
     assert plan.report.local == (either,)
+
+
+@SPECS
+def test_an_or_across_fields_beside_a_sendable_condition_splits(
+    spec: FilterSpec[dict[str, str]],
+) -> None:
+    either = (F.source_ip == "a") | (F.destination_port == 443)
+    plan = split(either & (F.protocol == 6), spec, None)
+    assert plan.server == {"PROTOCOL": '{"IS":6}'}
+    assert plan.report.sent == (F.protocol == 6,)
+    assert plan.report.local == (either,)
+    assert plan.client is not None
+    entry = FirewallLogEntry.of(_HIT_ROW, "hit")
+    assert plan.client(entry) == (
+        entry.source_ip == "a" or entry.destination_port == 443
+    )
 
 
 @SPECS
@@ -290,8 +313,7 @@ def test_text_equality_ignores_case(spec: FilterSpec[dict[str, str]]) -> None:
 def test_each_form_has_its_spec_over_the_same_fields() -> None:
     assert firewall_log_spec("hit") is HIT_REPLY_SPEC
     assert firewall_log_spec("row") is ROW_REPLY_SPEC
-    names = [field_.name for field_ in FIREWALL_LOG_FIELDS]
-    assert [field_.name for field_ in HIT_REPLY_SPEC.fields] == names
+    names = [field_.name for field_ in HIT_REPLY_SPEC.fields]
     assert [field_.name for field_ in ROW_REPLY_SPEC.fields] == names
     assert {"rule_version", "firewall_log_version"}.isdisjoint(names)
 

@@ -1,7 +1,7 @@
 """A firewall log read, and its entry read from either form of search reply."""
 
 from datetime import UTC, datetime
-from typing import Any, ClassVar, Literal, Self
+from typing import Any, ClassVar, Final, Literal, Self
 
 from pydantic import MISSING
 
@@ -16,6 +16,8 @@ from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.core import ApiInterval, PaginatedVcoModel, VcoModel
 
 __all__ = ["FirewallLogEntry", "GetFirewallLogs"]
+
+_METHOD: Final = "search/edgeFirewall"
 
 _SEVERITY_BY_CODE = {
     1: FirewallSeverity.CRITICAL,
@@ -102,8 +104,13 @@ def _ints(values: object) -> tuple[int, ...]:
 def _timestamp(source: dict[str, Any]) -> datetime:
     value = source.get("timestamp") or source.get("@timestamp")
     if value is None:
-        raise VcoOperationError("search/edgeFirewall", "the row has no timestamp")
-    parsed = datetime.fromisoformat(str(value))
+        raise VcoOperationError(_METHOD, "the row has no timestamp")
+    try:
+        parsed = datetime.fromisoformat(str(value))
+    except ValueError:
+        raise VcoOperationError(
+            _METHOD, f"the row's timestamp {value!r} is not ISO 8601"
+        ) from None
     return parsed.astimezone(UTC) if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
@@ -167,7 +174,7 @@ class FirewallLogEntry(VcoModel):
     def of(cls, row: dict[str, Any], form: Literal["hit", "row"]) -> Self:
         """Build an entry from one reply row, hit or row form."""
         if "_source" not in row:
-            raise VcoOperationError("search/edgeFirewall", "the row has no _source")
+            raise VcoOperationError(_METHOD, "the row has no _source")
         source: dict[str, Any] = {
             key: None if value == "" else value for key, value in row["_source"].items()
         }

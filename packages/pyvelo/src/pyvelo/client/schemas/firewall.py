@@ -1,8 +1,4 @@
-"""The requests and results of the ``firewall/`` methods.
-
-Firewall rules and the malicious IP and URL
-filtering categories.
-"""
+"""Requests and results of the ``firewall/`` methods: rules, IP and URL categories."""
 
 import uuid
 from typing import Annotated, Self

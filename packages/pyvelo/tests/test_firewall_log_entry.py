@@ -206,6 +206,11 @@ def test_a_row_without_a_timestamp_is_refused() -> None:
         _ = FirewallLogEntry.of({"_source": {"edgeName": "edge-a"}}, "row")
 
 
+def test_a_row_with_a_malformed_timestamp_is_refused() -> None:
+    with pytest.raises(VcoOperationError, match="'yesterday' is not ISO 8601"):
+        _ = FirewallLogEntry.of({"_source": {"timestamp": "yesterday"}}, "row")
+
+
 def test_a_row_without_a_source_is_refused() -> None:
     with pytest.raises(VcoOperationError, match="no _source"):
         _ = FirewallLogEntry.of({"edgeName": "edge-a"}, "row")

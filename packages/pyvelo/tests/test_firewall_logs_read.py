@@ -4,7 +4,7 @@ from typing import Any, final
 
 import httpx2
 import pytest
-from pyvelo.client import Paged, VcoOperationError
+from pyvelo.client import FilterError, Paged, VcoOperationError
 from pyvelo.client.exceptions import VcoHttpError
 from pyvelo.client.schemas.firewall_log import FirewallLogEntry, GetFirewallLogs
 from pyvelo.core import ApiInterval
@@ -180,6 +180,47 @@ async def test_a_deep_hit_interval_is_split_into_windows_reading_every_row_once(
     report = paged.filter_report
     assert report is not None
     assert report.notes == ("rows arrive newest first", RETENTION)
+
+
+async def test_a_deep_hit_read_the_search_api_filters_is_not_held_to_a_scan_budget(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    rows = _hit_rows(25_000, timedelta(milliseconds=100))
+    for row in rows:
+        row["_source"]["edgeName"] = "edge-a"
+    client = await mock_vco_client(FakeSearch(rows))
+    paged = client.get_firewall_logs(_request(), filters=F.edge_name == "edge-a")
+
+    entries = await paged
+
+    assert len(entries) == 25_000
+    assert not paged.truncated
+
+
+async def test_a_filter_no_reply_form_takes_is_refused_before_any_call(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    server = FakeSearch([])
+    client = await mock_vco_client(server)
+
+    with pytest.raises(FilterError, match="no_such_field"):
+        _ = client.get_firewall_logs(_request(), filters=F.no_such_field == 1)
+    assert server.calls == []
+
+
+async def test_an_empty_hit_page_short_of_the_count_raises(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.method == "POST":
+            return FakeSearch([])(request)
+        meta = {"limit": 1000, "more": True}
+        return httpx2.Response(200, json={"count": 5, "data": [], "metaData": meta})
+
+    client = await mock_vco_client(handler)
+
+    with pytest.raises(VcoOperationError, match=r"offset 0 is empty .* 5 entries"):
+        await client.get_firewall_logs(_request())
 
 
 async def test_more_rows_at_one_timestamp_than_the_window_raises(

@@ -1,3 +1,6 @@
+# The firewall log read resolves its enterprise through ``pyvelo.resolvers``, which
+# import the client protocol composed from this mixin.
+# pyright: reportImportCycles=false
 """The client's ``firewall/`` methods: the firewall rules, categories and logs."""
 
 from __future__ import annotations
@@ -18,7 +21,11 @@ from pyvelo.client.schemas.firewall import (
     GetUrlFilteringCategoriesResult,
 )
 from pyvelo.client.schemas.firewall_log import FirewallLogEntry, GetFirewallLogs
-from pyvelo.client.schemas.firewall_log_filter_spec import firewall_log_spec
+from pyvelo.client.schemas.firewall_log_filter_spec import (
+    HIT_REPLY_SPEC,
+    ROW_REPLY_SPEC,
+    firewall_log_spec,
+)
 from pyvelo.core import (
     ApiInterval,
     PaginatedResult,
@@ -76,6 +83,16 @@ def _page_limit(
 def _size(limit: int, reply: SearchReply, offset: int) -> int:
     size = min(limit, reply.meta_data.max_limit or limit)
     return min(size, _SEARCH_WINDOW - offset) if reply.form == "hit" else size
+
+
+def _entries(reply: SearchReply, offset: int) -> list[FirewallLogEntry]:
+    if not reply.data and reply.form == "hit" and offset < reply.count:
+        raise VcoOperationError(
+            f"search/{_FIREWALL_LOGS}",
+            f"the page at offset {offset} is empty though the reply counts "
+            f"{reply.count} entries",
+        )
+    return [FirewallLogEntry.of(row, reply.form) for row in reply.data]
 
 
 def _halves(span: _Span, count: int) -> list[_Span]:
@@ -185,6 +202,8 @@ class FirewallMixin(Protocol):
         The reply form decides the filter's split, so ``filter_report`` is None until
         the first page is read and keeps the report recorded then.
         """
+        _ = split(filters, HIT_REPLY_SPEC, None)
+        _ = split(filters, ROW_REPLY_SPEC, None)
         cell = LateReport()
         keep: Callable[[FirewallLogEntry], bool] | None = None
 
@@ -210,7 +229,8 @@ class FirewallMixin(Protocol):
             unread = filters is None
             plan = split(filters, firewall_log_spec(reply.form), None)
             keep = plan.client
-            limit = _page_limit(request, paged_request, tested_here=keep is not None)
+            tested_here = bool(plan.report.local_only)
+            limit = _page_limit(request, paged_request, tested_here=tested_here)
             if cell.value is None:
                 notes = (_ARRIVAL[reply.form], _RETENTION)
                 cell.value = plan.report._replace(notes=notes)
@@ -233,7 +253,7 @@ class FirewallMixin(Protocol):
                     if reply.form == "hit" and reply.count > _SEARCH_WINDOW:
                         windows.extend(_halves(window, reply.count))
                         break
-                    rows = [FirewallLogEntry.of(row, reply.form) for row in reply.data]
+                    rows = _entries(reply, offset)
                     offset += len(rows)
                     fresh = [e for e in rows if e.search_id not in seen]
                     seen.update(e.search_id for e in fresh if e.search_id is not None)

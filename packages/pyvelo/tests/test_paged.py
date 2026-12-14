@@ -543,6 +543,18 @@ async def test_a_late_report_with_local_parts_budgets_an_unbudgeted_filter() -> 
     assert (late.scanned, late.reason) == (10, "scan_budget")
 
 
+async def test_a_late_report_of_parts_also_sent_spends_no_budget() -> None:
+    cell = LateReport(FilterReport(sent=(F.n == 1,), local=(F.n == 1,)))
+    paged, _ = make(rows(10, 2))
+    late = await paged.reported_late(cell).filter(keep_none, budgeted=False).collect(1)
+    assert (late.scanned, late.truncated) == (20, False)
+
+
+def test_a_report_set_after_a_late_one_replaces_it() -> None:
+    paged, _ = make(rows(2, 2))
+    assert paged.reported_late(LateReport()).reported(REPORT).filter_report is REPORT
+
+
 async def test_reported_keeps_transform_and_budget() -> None:
     paged, _ = make(rows(5, 2))
     reported = paged.filter(lambda x: x.n > 1).within(4).reported(REPORT)

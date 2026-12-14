@@ -170,10 +170,11 @@ class Paged[T]:
         """The same read recording *report* as what was filtered where."""
         derived = self._derive()
         derived._filter_report = report
+        derived._late = None
         return derived
 
     def reported_late(self, cell: LateReport) -> Paged[T]:
-        """The same read whose report is *cell*'s; local parts there budget it."""
+        """The same read whose report is *cell*'s; parts only pyvelo tests budget it."""
         derived = self._derive()
         derived._late = cell
         return derived
@@ -253,7 +254,7 @@ class Paged[T]:
         if self._scan_budget is not None:
             return self._scan_budget
         late = self._late.value if self._late is not None else None
-        if not self._filtered and (late is None or not late.local):
+        if not self._filtered and (late is None or not late.local_only):
             return 0
         if max_items is None:
             return FILTERED_SCAN_BUDGET

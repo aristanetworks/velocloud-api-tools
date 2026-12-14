@@ -346,6 +346,7 @@ ALERTS_WIRE: Final = TreeWire(
 
 
 _ANY_OPS: Final[frozenset[Op]] = frozenset({"==", "in"})
+_SEARCH_ANY_OPS: Final[frozenset[Op]] = frozenset({"in"})
 
 type FlatValues = Literal["list", "each", "one_or_list"]
 type FlatLeaf[L] = Callable[[str, str, Scalar | list[Scalar]], L]
@@ -359,33 +360,41 @@ def _disjuncts(node: Filter) -> Iterator[Filter]:
         yield node
 
 
-def _merged(node: Any_) -> Condition:
+_FLAT_ANY: Final = (
+    "the VCO ANDs every condition of this read's filter, so an any group would be "
+    "read as all: only one field's == and in tests can be combined with any"
+)
+_SEARCH_ANY: Final = (
+    "the search API ANDs its parameters, so an any group would be read as all: "
+    "only one list field's in tests can be combined with any"
+)
+
+
+def _merged(node: Any_, ops: frozenset[Op], refusal: str) -> Condition:
     leaves = list(_disjuncts(node))
     conditions = [leaf for leaf in leaves if isinstance(leaf, Condition)]
     field = conditions[0].field if conditions else None
     if len(conditions) != len(leaves) or any(
-        c.field != field or c.op not in _ANY_OPS for c in conditions
+        c.field != field or c.op not in ops for c in conditions
     ):
-        raise FilterError(
-            "the VCO ANDs every condition of this read's filter, so an any group "
-            "would be read as all: only one field's == and in tests can be "
-            "combined with any"
-        )
+        raise FilterError(refusal)
     values = list(dict.fromkeys(v for c in conditions for v in scalars(c)))
-    if len(values) == 1:
+    if len(values) == 1 and "==" in ops:
         return Condition(field=conditions[0].field, op="==", value=values[0])
     return Condition(field=conditions[0].field, op="in", value=values)
 
 
-def _conjuncts(node: Filter) -> Iterator[Condition]:
+def _conjuncts(
+    node: Filter, ops: frozenset[Op] = _ANY_OPS, refusal: str = _FLAT_ANY
+) -> Iterator[Condition]:
     match node:
         case All():
             for child in node.all:
-                yield from _conjuncts(child)
+                yield from _conjuncts(child, ops, refusal)
         case Any_() if len(node.any) == 1:
-            yield from _conjuncts(node.any[0])
+            yield from _conjuncts(node.any[0], ops, refusal)
         case Any_():
-            yield _merged(node)
+            yield _merged(node, ops, refusal)
         case Condition(op="between"):
             low, high = scalars(node)
             yield Condition(field=node.field, op=">=", value=low)
@@ -522,33 +531,6 @@ FLAT_TEXT_OPS: Final[frozenset[Op]] = EQUALITY_OPS | frozenset[Op](
 type SearchCode = str | int
 
 
-def _search_conjuncts(node: Filter) -> Iterator[Condition]:
-    match node:
-        case All():
-            for child in node.all:
-                yield from _search_conjuncts(child)
-        case Any_() if len(node.any) == 1:
-            yield from _search_conjuncts(node.any[0])
-        case Any_():
-            yield _merged_in(node)
-        case Condition():
-            yield node
-
-
-def _merged_in(node: Any_) -> Condition:
-    leaves = list(_disjuncts(node))
-    conditions = [leaf for leaf in leaves if isinstance(leaf, Condition)]
-    if len(conditions) != len(leaves) or any(
-        c.field != conditions[0].field or c.op != "in" for c in conditions
-    ):
-        raise FilterError(
-            "the search API ANDs its parameters, so an any group would be read as "
-            "all: only one list field's in tests can be combined with any"
-        )
-    values = list(dict.fromkeys(v for c in conditions for v in scalars(c)))
-    return Condition(field=conditions[0].field, op="in", value=values)
-
-
 @dataclass(frozen=True)
 class SearchWire:
     """The search API's query parameters: one per condition, JSON under one operator."""
@@ -598,7 +580,7 @@ class SearchWire:
         return None
 
     def _checked(self, filter: Filter) -> list[Condition]:  # noqa: A002
-        conditions = list(_search_conjuncts(filter))
+        conditions = list(_conjuncts(filter, _SEARCH_ANY_OPS, _SEARCH_ANY))
         seen: set[str] = set()
         for condition in conditions:
             refusal = self._refusal(condition)
@@ -614,7 +596,7 @@ class SearchWire:
 
     def conditions(self, filter: Filter) -> list[Condition]:  # noqa: A002
         """The conditions of *filter*, an ``Any_`` of ``in`` tests merged into one."""
-        return list(_search_conjuncts(filter))
+        return list(_conjuncts(filter, _SEARCH_ANY_OPS, _SEARCH_ANY))
 
     def carries(self, filter: Filter) -> bool:  # noqa: A002
         """Whether every condition reaches the API as written, ANDed with the rest."""
