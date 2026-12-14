@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 import pytest
 from pydantic import MISSING
 from pyvelo.client.schemas.configuration import EnterpriseConfigurationProfile
+from pyvelo.core import F
 from pyvelo.frames.reader import FrameReader
 
 from ._type_support import MockListClient
@@ -142,5 +143,5 @@ class TestCollectConfigurationsOutput:
         result = await reader.collect_configurations()
         grouped = result.group_by("name").agg(count="n")
         assert len(grouped) == 2
-        filtered = result.filter("edge_count", ">", 4)
+        filtered = result.filter(F.edge_count > 4)
         assert len(filtered) == 2

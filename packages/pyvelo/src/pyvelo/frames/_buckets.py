@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import MISSING
 
-from pyvelo.frames._time import utc_now
+from pyvelo.frames._time import ceil_to, floor_to, utc_now
 
 if TYPE_CHECKING:
     from pyvelo.core import ApiInterval
@@ -55,15 +55,6 @@ class BucketGrid:
     widened: bool
     cut: bool
     bucket: timedelta
-
-
-def _floor_hour(moment: datetime) -> datetime:
-    return moment.replace(minute=0, second=0, microsecond=0)
-
-
-def _ceil_hour(moment: datetime) -> datetime:
-    floored = _floor_hour(moment)
-    return floored if floored == moment else floored + _HOUR
 
 
 def _zone(tz: str) -> ZoneInfo:
@@ -135,13 +126,13 @@ def bucket_grid(
     if raw_end <= raw_start:
         msg = "interval: end must be after start; swap them or widen the interval"
         raise ValueError(msg)
-    start = _floor_hour(raw_start)
-    end = _ceil_hour(raw_end)
+    start = floor_to(raw_start, _HOUR)
+    end = ceil_to(raw_end, _HOUR)
     if end - start > MAX_SPAN:
         msg = f"interval: {end - start} is over 31 days once widened to whole hours"
         raise ValueError(msg)
     widened = start != raw_start or end != raw_end
-    last_hour = _floor_hour((now or utc_now()).astimezone(UTC) - _CLOCK_SLACK)
+    last_hour = floor_to((now or utc_now()).astimezone(UTC) - _CLOCK_SLACK, _HOUR)
     cut = end > last_hour
     if cut:
         end = last_hour

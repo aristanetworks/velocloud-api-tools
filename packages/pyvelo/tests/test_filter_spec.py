@@ -1,6 +1,6 @@
 import json
 from enum import IntEnum, StrEnum
-from typing import Any, final
+from typing import Any, Literal, TypedDict, final
 
 import pytest
 from pydantic import BaseModel
@@ -15,14 +15,26 @@ from pyvelo.client.filters.spec import (
     Number,
     Text,
     ValueType,
+    Where,
     Widen,
     client,
     param,
     server,
 )
+from pyvelo.client.filters.translate import split
 from pyvelo.client.filters.wire import EDGES_WIRE, CheckedSortItem
 from pyvelo.client.schemas.enterprise import EnterpriseEdgeLink
-from pyvelo.core.filters import Condition, F, Filter, Op, S, SortKey
+from pyvelo.client.schemas.route_table_filter_spec import ROUTE_TABLE_WIRE
+from pyvelo.core.filters import (
+    EQUALITY_OPS,
+    Condition,
+    F,
+    Filter,
+    Op,
+    S,
+    SortKey,
+    iter_conditions,
+)
 
 
 class Color(StrEnum):
@@ -36,6 +48,9 @@ class _Wire:
 
     def carries(self, filter: Filter) -> bool:  # noqa: A002
         return isinstance(filter, Condition)
+
+    def conditions(self, filter: Filter) -> list[Condition]:  # noqa: A002
+        return list(iter_conditions(filter))
 
 
 @final
@@ -528,6 +543,89 @@ def test_server_ops_outside_the_fields_ops_is_refused() -> None:
             ops=frozenset({"==", "contains"}),
             server_ops=frozenset({"contains", "is_null"}),
         )
+
+
+class _VcoOnlyExtras(TypedDict, total=False):
+    server_values: frozenset[str]
+    server_ops: frozenset[Op]
+    sort: Literal["server", "client"]
+    item: str
+
+
+@pytest.mark.parametrize(
+    ("where", "declared", "match"),
+    [
+        (client("name"), {}, "server"),
+        (param("name"), {}, "server"),
+        (server("name"), {"server_values": frozenset({"a"})}, "server_values"),
+        (server("name"), {"server_ops": frozenset({"=="})}, "'in'"),
+        (server("name"), {"sort": "client"}, "sorts on the client"),
+        (server("name"), {"item": "name"}, "declares item 'name'"),
+    ],
+)
+def test_a_vco_only_field_the_vco_alone_cannot_filter_is_refused(
+    where: Where, declared: _VcoOnlyExtras, match: str
+) -> None:
+    with pytest.raises(FilterError, match=match):
+        Field(
+            "name", Text, where, ops=frozenset({"==", "in"}), vco_only=True, **declared
+        )
+
+
+def test_a_vco_only_field_taking_an_operator_the_wire_drops_is_refused() -> None:
+    field_ = Field("name", Text, server("name"), ops=EQUALITY_OPS, vco_only=True)
+    with pytest.raises(FilterError, match=r"takes '!=', 'not_in', which this read"):
+        _ = FilterSpec((field_,), ROUTE_TABLE_WIRE)
+
+
+def test_a_vco_only_field_skips_the_item_path_check() -> None:
+    field_ = Field("absent", Text, server("absent"), vco_only=True)
+    spec = FilterSpec((field_,), _Wire(), item_type=EnterpriseEdgeLink)
+    assert spec.field("absent").vco_only
+
+
+class _Ranked(BaseModel):
+    size: str
+    kind: str
+    rank: int
+
+
+def _vco_only_sort_spec() -> FilterSpec[object]:
+    return FilterSpec(
+        (
+            Field("name", Text, server("name"), sort="server", vco_only=True),
+            Field("size", Text, server("size"), sort="server"),
+            Field("kind", Text, server("kind"), sort="server"),
+            Field("rank", Number, client("rank"), sort="client"),
+        ),
+        _Wire(),
+        max_sort_keys=2,
+        item_type=_Ranked,
+        sort_item=CheckedSortItem.of,
+    )
+
+
+@pytest.mark.parametrize(
+    "sort",
+    [
+        [S.rank.asc(), S.name.asc()],
+        [S.name.asc(), S.rank.asc()],
+        [S.size.asc(), S.rank.desc(), S.name.asc()],
+        [S.size.asc(), S.kind.desc(), S.name.asc()],
+    ],
+)
+def test_a_vco_only_sort_key_left_to_pyvelo_is_refused(sort: list[SortKey]) -> None:
+    with pytest.raises(
+        FilterError,
+        match=r"cannot reproduce the VCO's order on 'name'.*Sort by at most 2 keys",
+    ):
+        _ = split(None, _vco_only_sort_spec(), None, sort=sort)
+
+
+def test_a_vco_only_sort_key_the_vco_sorts_is_sent() -> None:
+    sort = [S.size.asc(), S.name.desc()]
+    report = split(None, _vco_only_sort_spec(), None, sort=sort).report
+    assert (report.sort_sent, report.sort_local) == (tuple(sort), ())
 
 
 def test_server_ops_decide_which_conditions_the_vco_filters() -> None:

@@ -48,6 +48,7 @@ from pyvelo.client.schemas.enterprise import (
     GetEnterpriseEdgesItem,
 )
 from pyvelo.client.schemas.event import GetEnterpriseEvents
+from pyvelo.client.schemas.route_table_filter_spec import ROUTE_TABLE_WIRE
 from pyvelo.core.base import ApiFilterTree, PaginatedVcoModel, VcoModel
 from pyvelo.core.filters import EQUALITY_OPS, Condition, F, Filter, S, SortKey
 from pyvelo.core.identity import ResolutionError
@@ -903,15 +904,22 @@ def test_a_value_outside_server_values_is_refused_on_untested_items() -> None:
         _ = split(F.kind == "custom", _wide_spec(item_type=None), None)
 
 
-def test_widen_is_sent_beside_a_filter_and_not_reported() -> None:
+def test_widen_is_sent_beside_a_filter_and_reported() -> None:
     plan = split(F.state == "x", SPEC_WITH_WIDEN, None)
     assert _sent(plan) == {"and": [STATE_LEAF, EVERY_CONFIG_OR]}
     assert plan.report.sent == (F.state == "x",)
+    assert plan.report.widened == (_EVERY_CONFIG.every,)
 
 
 def test_widen_is_not_sent_when_the_filter_names_its_field() -> None:
     plan = split(F.config.is_not_null(), SPEC_WITH_WIDEN, None)
     assert _sent(plan) == CONFIG_NOT_NULL_LEAF
+    assert plan.report.widened == ()
+
+
+def test_widen_is_not_reported_when_nothing_is_sent() -> None:
+    plan = split(F.local_field == 1, SPEC_WITH_WIDEN, None)
+    assert (plan.server, plan.report.widened) == (None, ())
 
 
 def test_widen_is_sent_when_the_field_is_named_only_inside_an_any() -> None:
@@ -1046,3 +1054,36 @@ def test_an_operator_outside_server_ops_is_refused_on_untested_items() -> None:
 def test_an_operator_outside_server_ops_is_refused_on_a_ranked_read() -> None:
     with pytest.raises(FilterError, match="ranked"):
         _ = split(F.name == "abc", _named_spec(ranked=True), None)
+
+
+_FLAT_SPEC = FilterSpec(
+    fields=(
+        Field("name", Text, server("name"), server_ops=frozenset({"==", "contains"})),
+        Field("state", Text, server("state"), ops=frozenset({"=="})),
+    ),
+    wire=ROUTE_TABLE_WIRE,
+    item_type=_NamedItem,
+)
+
+
+@pytest.mark.parametrize("field", ["name", "state"])
+def test_an_any_merged_into_an_in_the_vco_does_not_take_is_applied_here(
+    field: str,
+) -> None:
+    either = Condition(field=field, op="==", value="a") | Condition(
+        field=field, op="==", value="b"
+    )
+    plan = split(either, _FLAT_SPEC, None)
+    assert (plan.server, plan.report.local) == (None, (either,))
+    assert plan.client is not None
+    assert plan.client(_NamedItem(name="b", state="b"))
+
+
+def test_a_sort_given_as_one_key_is_refused_with_its_list_form() -> None:
+    with pytest.raises(FilterError, match=r"sort takes a list of keys.*\[S\.score"):
+        _ = split(None, _spec(), None, sort=S.score.desc())  # pyright: ignore[reportArgumentType]
+
+
+def test_a_sort_given_as_text_is_refused_with_the_list_form() -> None:
+    with pytest.raises(FilterError, match=r"not the text 'score': give \[S\.<field>"):
+        _ = split(None, _spec(), None, sort="score")  # pyright: ignore[reportArgumentType]  # text, not keys

@@ -82,6 +82,13 @@ PATTERN_OPS: Final[frozenset[Op]] = frozenset(
     }
 )
 NULL_OPS: Final[frozenset[Op]] = frozenset({"is_null", "is_not_null"})
+NEGATIONS: Final[dict[Op, Op]] = {
+    "!=": "==",
+    "not_in": "in",
+    "not_contains": "contains",
+    "not_starts_with": "starts_with",
+    "not_ends_with": "ends_with",
+}
 _BETWEEN_ITEMS: Final = 2
 
 type Scalar = StrictStr | StrictInt | StrictFloat | StrictBool
@@ -231,6 +238,12 @@ _FILTER: Final = TypeAdapter[Filter](Filter)
 def parse_filter(data: object) -> Filter:
     """Read the data form, or a filter itself, into a filter."""
     return _FILTER.validate_python(data)
+
+
+def scalars(condition: Condition) -> list[Scalar]:
+    """The values of *condition* as a list; none for a null test."""
+    value = condition.value
+    return list(value) if isinstance(value, list) else [] if value is None else [value]
 
 
 def iter_conditions(filter: Filter) -> Iterator[Condition]:  # noqa: A002

@@ -6,11 +6,19 @@ from typing import cast
 import httpx2
 from pyvelo.core import ApiInterval
 from pyvelo.frames import FrameReader
+from pyvelo.frames.meta import IRREGULAR
 
 from ._type_support import JsonObject, MockVcoClientFactory, parse_json_object
 
 _START = datetime(2026, 1, 1, tzinfo=UTC)
 _INTERVAL = ApiInterval(start=_START)
+_COUNTS = [
+    "threats_count",
+    "critical_threats_count",
+    "major_threats_count",
+    "minor_threats_count",
+    "informational_threats_count",
+]
 
 
 async def test_idps_series_aligns_wire_format_samples(
@@ -50,32 +58,19 @@ async def test_idps_series_aligns_wire_format_samples(
         7, _INTERVAL, max_samples=3
     )
 
-    assert frame.columns == [
-        "timestamp",
-        "name",
-        "critical_threats_count",
-        "threats_count",
+    assert frame.columns == ["ts", "name", *_COUNTS]
+    assert [
+        (row["ts"], row["threats_count"], row["critical_threats_count"])
+        for row in frame
+    ] == [
+        (_START, 5, None),
+        (_START + timedelta(seconds=1), None, 2),
+        (_START + timedelta(seconds=2), 7, 3),
     ]
-    assert list(frame) == [
-        {
-            "timestamp": _START,
-            "name": "high",
-            "critical_threats_count": None,
-            "threats_count": 5,
-        },
-        {
-            "timestamp": _START + timedelta(seconds=1),
-            "name": "high",
-            "critical_threats_count": 2,
-            "threats_count": None,
-        },
-        {
-            "timestamp": _START + timedelta(seconds=2),
-            "name": "high",
-            "critical_threats_count": 3,
-            "threats_count": 7,
-        },
-    ]
+    assert {row["name"] for row in frame} == {"high"}
+    assert frame.meta is not None
+    assert frame.meta.bucket_s is None
+    assert frame.meta.warnings == [IRREGULAR]
 
 
 async def test_idps_series_accepts_empty_and_missing_series(
@@ -91,5 +86,5 @@ async def test_idps_series_accepts_empty_and_missing_series(
         7, _INTERVAL, max_samples=3
     )
 
-    assert frame.columns == ["timestamp", "name"]
+    assert frame.columns == ["ts", "name", *_COUNTS]
     assert frame.rows == []

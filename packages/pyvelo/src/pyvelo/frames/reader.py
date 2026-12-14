@@ -64,18 +64,19 @@ from pyvelo.client.schemas.monitoring import (
     NniIdentifier,
 )
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
+from pyvelo.core.base import missing_if_none
 from pyvelo.core.filters import FieldRef, iter_conditions
 from pyvelo.frames._buckets import bucket_grid
 from pyvelo.frames._collect import cut_warnings
 from pyvelo.frames._events import events_frame
 from pyvelo.frames._firewall import (
-    get_edge_firewall_metrics as _edge_fw_metrics,
-)
-from pyvelo.frames._firewall import (
-    get_edge_firewall_series as _edge_fw_series,
-)
-from pyvelo.frames._firewall import (
-    get_enterprise_firewall_metrics as _ent_fw_metrics,
+    RankedRead,
+    edge_count_frame,
+    edge_idps_series_frame,
+    edge_ranked,
+    enterprise_ranked,
+    refuse_unsent,
+    totals,
 )
 from pyvelo.frames._flow import (
     ENTERPRISE_NAMES,
@@ -142,7 +143,8 @@ from pyvelo.frames._series import (
     denormalize_peer_path_series,
     denormalize_timeseries,
 )
-from pyvelo.frames._time import align_interval
+from pyvelo.frames._time import align_interval, utc_now
+from pyvelo.frames.enums import EnterpriseFirewallType
 from pyvelo.frames.frame import Frame
 from pyvelo.frames.meta import AppliedFilter, Source, Vantage, source_params
 
@@ -161,12 +163,7 @@ if typing.TYPE_CHECKING:
     from pyvelo.core.filters import Filter, Scalar, Sort
     from pyvelo.frames._buckets import Bucket
     from pyvelo.frames._link_insights import SummaryRows
-    from pyvelo.frames.enums import (
-        EnterpriseFirewallType,
-        FirewallType,
-        FlowGroupBy,
-        FlowMetric,
-    )
+    from pyvelo.frames.enums import FirewallType, FlowGroupBy, FlowMetric
     from pyvelo.frames.meta import Stage
     from pyvelo.resolvers.application import ApplicationResolver
     from pyvelo.resolvers.base import ResolverRegistry
@@ -222,6 +219,7 @@ def _applied_filter[T](
         local=list(report.local),
         sort_sent=list(report.sort_sent),
         sort_local=list(report.sort_local),
+        widened=list(report.widened),
         scanned=None if collected is None else collected.scanned,
         matched=None if collected is None else collected.matched,
         truncated_reason=None if collected is None else collected.reason,
@@ -265,7 +263,7 @@ class FrameReader:
 
     @property
     def _enterprise_or_missing(self) -> int | MISSING:  # ty: ignore[invalid-type-form]
-        return self._enterprise_id if self._enterprise_id is not None else MISSING
+        return missing_if_none(self._enterprise_id)
 
     async def _ids(self) -> ResolverRegistry:
         return await self._ids_cache.get()
@@ -360,14 +358,17 @@ class FrameReader:
     ) -> Frame:
         """An edge's flow series, one row per group of *group_by* and sample.
 
-        *interval* without an end runs to now; it is widened to whole 5 minutes.
-        There are at most *max_samples* (default 1024) samples, each a whole number
-        of 5-minute rollups; the start may move earlier to fit. *filters* and *sort*
+        *interval* without an end runs to now. It is widened to the grid of the
+        VCO's flow data: 5 minutes, but whole UTC hours for samples of an hour or
+        more or a start over 14 days ago, and whole UTC days for a start over 90
+        days ago. There are at most *max_samples* (default 1024) samples, each whole
+        units of that grid; the start may move earlier to fit. *filters* and *sort*
         work as in ``get_edge_flow_metrics``. The VCO keeps its top 10 groups, and
         ignores *limit*, unless *filters* names the groups with ``==`` or ``in`` on
         the grouping field; *limit* without that is refused. The VCO ignores
-        *metrics* for destinations and *max_samples* for APP_LINK; those are
-        refused. The VCO's last "other" entry is dropped.
+        *metrics* for destinations; that is refused. A group's empty last sample,
+        which the VCO leaves out, comes back as nulls. The VCO's last "other" entry
+        is dropped.
         """
         ctx = self._flow_context(
             "get_edge_flow_series",
@@ -482,7 +483,7 @@ class FrameReader:
             interval=interval,
             enterprise_id=self._enterprise_or_missing,
             metrics=metrics or MISSING,
-            limit=limit if limit is not None else MISSING,
+            limit=missing_if_none(limit),
             sort=sort or MISSING,
             links=links or MISSING,
         )
@@ -510,7 +511,7 @@ class FrameReader:
             interval=interval,
             enterprise_id=self._enterprise_or_missing,
             metrics=metrics or MISSING,
-            limit=limit if limit is not None else MISSING,
+            limit=missing_if_none(limit),
             sort=sort or MISSING,
             links=links or MISSING,
         )
@@ -610,7 +611,7 @@ class FrameReader:
             interval=interval,
             enterprise_id=self._enterprise_or_missing,
             metrics=metrics or MISSING,
-            max_samples=max_samples if max_samples is not None else MISSING,
+            max_samples=missing_if_none(max_samples),
         )
         result = await self._client.get_edge_network_interface_series(request)
         return denormalize_timeseries(list(result), "name")
@@ -700,7 +701,7 @@ class FrameReader:
             paths=paths,
             metrics=metrics or list(SdwanPeerPathMetric),
             view_by=view_by or PathSeriesViewBy.PATH,
-            max_samples=max_samples if max_samples is not None else MISSING,
+            max_samples=missing_if_none(max_samples),
         )
         result = await self._client.get_edge_sdwan_peer_path_series(request)
         return denormalize_peer_path_series(result)
@@ -756,30 +757,65 @@ class FrameReader:
     # Group 8: Edge Firewall (5 → 2)
     # -----------------------------------------------------------------------
 
-    async def get_edge_firewall_metrics(  # noqa: PLR0913 (existing: split it when it next changes)
+    async def get_edge_firewall_metrics(  # noqa: PLR0913 (one argument per VCO request field)
         self,
         edge_id: int,
         interval: ApiInterval,
         type_: FirewallType,
         view_by: str,
         *,
+        filters: Filter | None = None,
         limit: int | None = None,
-        sort: str | None = None,
+        sort: Sort | None = None,
     ) -> Frame:
         """An edge's firewall statistics of *type*, grouped by *view_by*.
 
-        *view_by* and *sort* are the values of the VCO method that *type* picks.
+        *view_by* is a value of the VCO method that *type* picks. The VCO ranks by
+        *sort* (``[S.<rank>.desc()]``, threats count unless told) and keeps its top
+        rows, after filtering on URL category, the only type that takes *filters*;
+        the frame reports both.
         """
-        return await _edge_fw_metrics(
-            self._client,
+        refuse_unsent(type_, filters=filters)
+        source = Source(
+            method="get_edge_firewall_metrics",
+            params=source_params(
+                edge_id=edge_id,
+                interval=interval,
+                type_=type_,
+                view_by=view_by,
+                filters=filters,
+                limit=limit,
+                sort=sort,
+            ),
+        )
+        ranked = edge_ranked(
+            type_,
             edge_id,
             interval,
-            type_,
             view_by,
             enterprise_id=self._enterprise_id,
             limit=limit,
-            sort=sort,
         )
+        return await self._ranked_firewall(ranked, interval, source, filters, sort)
+
+    async def _ranked_firewall(
+        self,
+        ranked: RankedRead,
+        interval: ApiInterval,
+        source: Source,
+        filters: Filter | None,
+        sort: Sort | None,
+    ) -> Frame:
+        ids = (
+            await self._ids()
+            if _takes_ids(filters, ranked.request.filterable)
+            else None
+        )
+        sent_at = utc_now()
+        read = await ranked.read(self._client, filters=filters, ids=ids, sort=sort)
+        applied = _applied_filter(read.filter_report)
+        meta = totals(self._enterprise_id, interval, sent_at, source, applied)
+        return ranked.frame(read.result, meta)
 
     async def get_edge_firewall_series(
         self,
@@ -788,12 +824,19 @@ class FrameReader:
         max_samples: int,
     ) -> Frame:
         """An edge's IDPS series over *interval*, by threat impact."""
-        return await _edge_fw_series(
+        source = Source(
+            method="get_edge_firewall_series",
+            params=source_params(
+                edge_id=edge_id, interval=interval, max_samples=max_samples
+            ),
+        )
+        return await edge_idps_series_frame(
             self._client,
             edge_id,
             interval,
             max_samples,
             enterprise_id=self._enterprise_id,
+            source=source,
         )
 
     # -----------------------------------------------------------------------
@@ -806,31 +849,61 @@ class FrameReader:
         type_: EnterpriseFirewallType,
         view_by: str | None = None,
         *,
+        filters: Filter | None = None,
         limit: int | None = None,
-        sort: str | None = None,
+        sort: Sort | None = None,
         edge_logical_ids: list[str] | None = None,
-        filters: list[dict[str, Any]] | None = None,
         with_: list[str] | None = None,
     ) -> Frame:
         """The enterprise's firewall statistics of *type* over *interval*.
 
-        *view_by* groups the rows, with the VCO method's own default when it is None.
-        *edge_logical_ids* limits the rows to those edges, *filters* narrows them, and
-        *with_* adds a column per value (``edgeLogicalId`` gives ``edge_logical_id``).
-        An argument the type's VCO method does not take is refused.
+        *view_by* groups the rows, with the VCO method's own default when it is None;
+        edge count and edge summary take none. Every type but edge count ranks by
+        *sort* (``[S.<rank>.desc()]``) and the VCO keeps its top rows: threats count
+        unless told, total threats count for edge summary. IDPS and URL category
+        take *filters* (an edge is ``F.edge_id``); the other types take
+        *edge_logical_ids* to limit their rows to those edges. *with_* adds a column
+        per value (``edgeLogicalId`` gives ``edge_logical_id``).
         """
-        return await _ent_fw_metrics(
-            self._client,
-            interval,
+        refuse_unsent(
             type_,
-            view_by,
-            enterprise_id=self._enterprise_id,
-            limit=limit,
-            sort=sort,
             edge_logical_ids=edge_logical_ids,
             filters=filters,
             with_=with_,
+            sort=sort,
+            view_by=view_by,
+            limit=limit,
         )
+        source = Source(
+            method="get_enterprise_firewall_metrics",
+            params=source_params(
+                interval=interval,
+                type_=type_,
+                view_by=view_by,
+                filters=filters,
+                limit=limit,
+                sort=sort,
+                edge_logical_ids=edge_logical_ids,
+                with_=with_,
+            ),
+        )
+        if type_ is EnterpriseFirewallType.EDGE_COUNT:
+            return await edge_count_frame(
+                self._client,
+                interval,
+                enterprise_id=self._enterprise_id,
+                source=source,
+            )
+        ranked = enterprise_ranked(
+            type_,
+            interval,
+            view_by,
+            enterprise_id=self._enterprise_id,
+            limit=limit,
+            with_=with_,
+            edge_logical_ids=edge_logical_ids,
+        )
+        return await self._ranked_firewall(ranked, interval, source, filters, sort)
 
     # -----------------------------------------------------------------------
     # Group 10: Edge Health (3 → 2)
@@ -959,14 +1032,10 @@ class FrameReader:
             edge_id=edge_id,
             interval=interval,
             enterprise_id=self._enterprise_or_missing,
-            max_samples=max_samples if max_samples is not None else MISSING,
+            max_samples=missing_if_none(max_samples),
             links=links or MISSING,
-            minutes_per_sample=(
-                minutes_per_sample if minutes_per_sample is not None else MISSING
-            ),
-            individual_scores=(
-                individual_scores if individual_scores is not None else MISSING
-            ),
+            minutes_per_sample=(missing_if_none(minutes_per_sample)),
+            individual_scores=(missing_if_none(individual_scores)),
         )
         result = await self._client.get_link_quality_events(request)
         ctx = QoeContext(
@@ -1038,7 +1107,7 @@ class FrameReader:
             enterprise_id=self._enterprise_or_missing,
             interval=interval,
             metrics=metrics or MISSING,
-            limit=limit if limit is not None else MISSING,
+            limit=missing_if_none(limit),
             sort=sort or MISSING,
             nnis=nnis or MISSING,
         )

@@ -9,7 +9,8 @@ A null test is a leaf with no value. With ``like_wildcards``, a text match holdi
 LIKE wildcard (percent, underscore or backslash) is not carried.
 With ``and_root``, the tree always has an ``and`` root, a leaf or ``or`` wrapped in one.
 
-``FlatWire`` encodes the flat condition list of the flow methods, which the VCO ANDs:
+``FlatWire`` encodes the flat condition list of the flow, firewall and route table
+methods, which the VCO ANDs:
 
 | rule | why |
 | --- | --- |
@@ -20,7 +21,9 @@ With ``and_root``, the tree always has an ``and`` root, a leaf or ``or`` wrapped
 | ``list``: every value list under ``values`` | a scalar zero matches none |
 | ``each``: one scalar leaf per value, numbers as text | as ``list``, no ``values`` |
 | ``one_or_list``: one value, else the list | the visibility form |
-| one value for a ``first_value_only`` field | the VCO resolves it by name from one |
+| one value for a ``first_value_only`` field | the VCO reads the first value only |
+| no empty text on an ``ignores_empty`` field | the VCO returns every row |
+| ``one_rule_per_field``: one leaf per field | the VCO errs if the first matches none |
 """
 
 from collections.abc import Callable, Iterator, Mapping
@@ -40,6 +43,8 @@ from pyvelo.core.base import (
     TreeOperator,
 )
 from pyvelo.core.filters import (
+    EQUALITY_OPS,
+    NEGATIONS,
     NULL_OPS,
     PATTERN_OPS,
     All,
@@ -49,6 +54,7 @@ from pyvelo.core.filters import (
     Op,
     Scalar,
     iter_conditions,
+    scalars,
 )
 
 _LIKE_CHARS: Final = frozenset("%_\\")
@@ -204,6 +210,10 @@ class TreeWire:
         """Whether every operator has a wire name and the tree fits ``max_depth``."""
         return self._refusal(filter) is None and self._depth(filter) <= self.max_depth
 
+    def conditions(self, filter: Filter) -> list[Condition]:  # noqa: A002
+        """The leaves of *filter*: the tree keeps every ``Any_`` as an ``or``."""
+        return list(iter_conditions(filter))
+
     def _depth(self, node: Filter) -> int:
         wrapped = self.and_root and not _is_and(node)
         return filter_depth(node) + int(wrapped)
@@ -318,18 +328,10 @@ ALERTS_WIRE: Final = TreeWire(
 )
 
 
-_NEGATIONS: Final[frozenset[Op]] = frozenset(
-    {"!=", "not_in", "not_contains", "not_starts_with", "not_ends_with"}
-)
 _ANY_OPS: Final[frozenset[Op]] = frozenset({"==", "in"})
 
 type FlatValues = Literal["list", "each", "one_or_list"]
 type FlatLeaf[L] = Callable[[str, str, Scalar | list[Scalar]], L]
-
-
-def _scalars(condition: Condition) -> list[Scalar]:
-    value = condition.value
-    return list(value) if isinstance(value, list) else [] if value is None else [value]
 
 
 def _disjuncts(node: Filter) -> Iterator[Filter]:
@@ -348,10 +350,11 @@ def _merged(node: Any_) -> Condition:
         c.field != field or c.op not in _ANY_OPS for c in conditions
     ):
         raise FilterError(
-            "the VCO ANDs every condition of a flow filter, so an any group would be "
-            "read as all: only one field's == and in tests can be combined with any"
+            "the VCO ANDs every condition of this read's filter, so an any group "
+            "would be read as all: only one field's == and in tests can be "
+            "combined with any"
         )
-    values = list(dict.fromkeys(v for c in conditions for v in _scalars(c)))
+    values = list(dict.fromkeys(v for c in conditions for v in scalars(c)))
     if len(values) == 1:
         return Condition(field=conditions[0].field, op="==", value=values[0])
     return Condition(field=conditions[0].field, op="in", value=values)
@@ -367,7 +370,7 @@ def _conjuncts(node: Filter) -> Iterator[Condition]:
         case Any_():
             yield _merged(node)
         case Condition(op="between"):
-            low, high = _scalars(node)
+            low, high = scalars(node)
             yield Condition(field=node.field, op=">=", value=low)
             yield Condition(field=node.field, op="<=", value=high)
         case Condition():
@@ -376,7 +379,7 @@ def _conjuncts(node: Filter) -> Iterator[Condition]:
 
 @dataclass(frozen=True)
 class FlatWire[L, W]:
-    """The flat condition list of a flow read, built from the read's leaf model."""
+    """The flat condition list of a read, built from the read's leaf model."""
 
     ops: Mapping[Op, str]
     leaf: FlatLeaf[L]
@@ -384,15 +387,25 @@ class FlatWire[L, W]:
     _: KW_ONLY
     values: FlatValues = "list"
     first_value_only: frozenset[str] = frozenset()
+    ignores_empty: frozenset[str] = frozenset()
+    one_rule_per_field: bool = False
 
     def _checked(self, filter: Filter) -> list[Condition]:  # noqa: A002
         conditions = list(_conjuncts(filter))
         repeated: set[tuple[str, str]] = set()
+        fields: set[str] = set()
         for condition in conditions:
             refusal = self._refusal(condition)
             if refusal is not None:
                 raise FilterError(refusal)
-            if condition.op in _NEGATIONS:
+            if self.one_rule_per_field and condition.field in fields:
+                raise FilterError(
+                    f"field {condition.field!r} has a second test: the VCO answers an "
+                    f"error, not an empty result, when the first of two tests on one "
+                    f"field matches nothing. Test the field once"
+                )
+            fields.add(condition.field)
+            if condition.op in NEGATIONS:
                 continue
             key = (condition.field, self.ops[condition.op])
             if key in repeated:
@@ -407,11 +420,11 @@ class FlatWire[L, W]:
     def _refusal(self, condition: Condition) -> str | None:
         if condition.op not in self.ops:
             return (
-                f"the VCO's flow filter has no {condition.op!r}: it ignores an "
-                f"operator it does not know and returns every row. Allowed: "
+                f"this read's VCO filter has no {condition.op!r}: the VCO ignores an "
+                f"operator it does not take and returns every row. Allowed: "
                 f"{', '.join(map(repr, self.ops))}"
             )
-        values = _scalars(condition)
+        values = scalars(condition)
         if _has_bool(values):
             return (
                 f"field {condition.field!r} has a bool value: the VCO takes strings "
@@ -421,16 +434,21 @@ class FlatWire[L, W]:
             return _like_refusal(condition)
         if condition.field in self.first_value_only and len(values) > 1:
             return (
-                f"field {condition.field!r} has {len(values)} values: the VCO looks "
-                f"the field up by name from the first value only and drops the "
-                f"rest. Test one value at a time"
+                f"field {condition.field!r} has {len(values)} values: the VCO reads "
+                f"the first value only and drops the rest. Test one value at a time"
             )
-        if self.values == "each" and "" in values:
+        if "" in values and (
+            self.values == "each" or condition.field in self.ignores_empty
+        ):
             return (
                 f"field {condition.field!r} tests an empty text: this read drops an "
                 f"empty value and returns every row"
             )
         return None
+
+    def conditions(self, filter: Filter) -> list[Condition]:  # noqa: A002
+        """The leaves of *filter*, an ``Any_`` merged into one ``==`` or ``in``."""
+        return list(_conjuncts(filter))
 
     def carries(self, filter: Filter) -> bool:  # noqa: A002
         """Whether every condition reaches the VCO as written, ANDed with the rest."""
@@ -445,7 +463,7 @@ class FlatWire[L, W]:
         leaves: list[L] = []
         for condition in self._checked(server):
             op = self.ops[condition.op]
-            values = _scalars(condition)
+            values = scalars(condition)
             match self.values:
                 case "list":
                     leaves.append(self.leaf(condition.field, op, values))
@@ -476,3 +494,9 @@ FLAT_OPS: Final[Mapping[Op, str]] = {
     ">=": "greaterOrEquals",
     "<=": "lesserOrEquals",
 }
+FLAT_ORDERED_OPS: Final[frozenset[Op]] = EQUALITY_OPS | frozenset[Op](
+    {">=", "<=", "between"}
+)
+FLAT_TEXT_OPS: Final[frozenset[Op]] = EQUALITY_OPS | frozenset[Op](
+    {"contains", "not_contains", "starts_with", "not_starts_with"}
+)

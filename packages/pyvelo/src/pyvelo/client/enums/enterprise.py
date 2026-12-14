@@ -124,3 +124,18 @@ class GetEnterpriseOperatorConfigurationWith(StrEnum):
 class GetEnterpriseSecurityObjectsWith(StrEnum):
     PROFILES = "profiles"
     SECURITY_GROUPS = "securityGroups"
+
+
+class IpVersion(StrEnum):
+    IPV4 = "IPv4"
+    IPV6 = "IPv6"
+
+
+class RouteTableFilterField(StrEnum):
+    SUBNET = "subnet"
+    SEGMENT_ID = "segmentId"
+    IP_VERSION = "ipVersion"
+    ROUTE_TYPE = "routeType"
+    ROUTE_PROTOCOL = "routeProtocol"
+    ROUTE_STATE = "routeState"
+    PREFERRED_EXIT_NAME = "preferredExitName"

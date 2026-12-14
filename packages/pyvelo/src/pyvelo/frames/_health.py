@@ -9,6 +9,7 @@ from pyvelo.client.schemas.metrics import (
     GetEdgeStatusMetrics,
     GetEdgeStatusSeries,
 )
+from pyvelo.core.base import missing_if_none
 from pyvelo.frames._helpers import get_field, metric_columns
 from pyvelo.frames._series import denormalize_flat_series
 from pyvelo.frames.frame import Frame
@@ -30,7 +31,7 @@ async def get_edge_health_metrics(
     request = GetEdgeStatusMetrics(
         edge_id=edge_id,
         interval=interval,
-        enterprise_id=enterprise_id if enterprise_id is not None else MISSING,
+        enterprise_id=missing_if_none(enterprise_id),
         metrics=requested,
     )
     result = await client.get_edge_status_metrics(request)
@@ -53,7 +54,7 @@ async def get_edge_health_series(
     request = GetEdgeStatusSeries(
         edge_id=edge_id,
         interval=interval,
-        enterprise_id=enterprise_id if enterprise_id is not None else MISSING,
+        enterprise_id=missing_if_none(enterprise_id),
         metrics=requested,
     )
     result = await client.get_edge_status_series(request)

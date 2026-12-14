@@ -7,9 +7,9 @@ from typing import TYPE_CHECKING, Final, NamedTuple
 
 from pyvelo.client.enums.monitoring import DegradationViewBy
 from pyvelo.frames._buckets import INTERVAL_CUT, INTERVAL_WIDENED
-from pyvelo.frames._inventory import UTC_TIMESTAMP, attr
+from pyvelo.frames._inventory import attr
 from pyvelo.frames._link_insights import COUNT_COLUMNS, VIEW_KEY, ZERO_UUID
-from pyvelo.frames.columns import Col, declared_frame
+from pyvelo.frames.columns import UTC_TIMESTAMP, Col, declared_frame
 from pyvelo.frames.meta import ColumnMeta
 
 if TYPE_CHECKING:
