@@ -654,7 +654,7 @@ class MonitoringMixin(Protocol):
         ``count_link_degradation_details``. The VCO applies what it can of *filters*
         and *sort*; pyvelo applies the rest within the scan budget and records the
         split as the read's ``filter_report``. *ids* resolves ``edge_id`` and
-        ``link_id``.
+        ``link_id``. *quick_search* is sent as given and recorded in the report.
         """
         if request.count is not MISSING:
             raise ValueError(

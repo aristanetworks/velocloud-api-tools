@@ -186,6 +186,7 @@ EDGE_LINK_FILTERS: Final[FilterSpec[ApiFilterTree]] = dataclasses.replace(
     GetEnterpriseEdges.filterable,
     fields=EDGE_LINK_FILTER_FIELDS,
     item_type=EnterpriseEdgeLink,
+    quick_search=None,
 )
 
 

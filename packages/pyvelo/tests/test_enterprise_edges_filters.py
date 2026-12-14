@@ -9,7 +9,7 @@ from pyvelo.client.enums.edge import EdgeField, EdgeServiceState
 from pyvelo.client.filters.spec import Server
 from pyvelo.client.filters.translate import sort_split, split
 from pyvelo.client.schemas.edge_filter_spec import EVERY_EDGE_STATE, EdgeSortItem
-from pyvelo.client.schemas.enterprise import GetEnterpriseEdges
+from pyvelo.client.schemas.enterprise import EDGE_LINK_FILTERS, GetEnterpriseEdges
 from pyvelo.client.vco_client import VcoClient
 from pyvelo.core.filters import F, Filter, S
 
@@ -318,3 +318,16 @@ async def test_quick_search_is_sent_escaped_and_reported_as_given(
             "logical_id",
         ),
     )
+
+
+async def test_a_request_that_sets_quick_search_is_refused(client: VcoClient) -> None:
+    with pytest.raises(FilterError, match="quick_search"):
+        _ = await client.get_enterprise_edges(
+            GetEnterpriseEdges(enterprise_id=1, quick_search="x")
+        )
+
+
+def test_edge_links_have_no_quick_search() -> None:
+    assert EDGE_LINK_FILTERS.quick_search_schema() is None
+    with pytest.raises(FilterError, match="quick search"):
+        _ = split(None, EDGE_LINK_FILTERS, None, quick_search="x")

@@ -186,7 +186,8 @@ class EnterpriseMixin(Protocol):
         WAN links, licenses or the assigned profile. Without an ``edge_state``
         condition the read skips never-activated edges; pass ``EVERY_EDGE_STATE`` to
         read them all. The VCO applies what it can of *filters* and *sort*; pyvelo
-        applies the rest and records the split as the read's ``filter_report``.
+        applies the rest and records the split as the read's ``filter_report``, with
+        *quick_search*, which is matched literally.
         """
         spec = GetEnterpriseEdges.filterable
         plan = split(filters, spec, None, sort=sort, quick_search=quick_search)

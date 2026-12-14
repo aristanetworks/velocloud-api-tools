@@ -290,11 +290,12 @@ def test_proxy_events_need_enterprise_proxy_id() -> None:
 async def test_operator_request_fields_on_the_wire(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
-    case = CASES[0]
-    request = GetOperatorEventsList(
-        network_id=1, gateway_id=[3], quick_search="up", limit=10
-    )
-    params = await _sent(mock_vco_client, case, request)
+    sent: list[JsonObject] = []
+    client = await mock_vco_client(_recording_vco(sent))
+    request = GetOperatorEventsList(network_id=1, gateway_id=[3], limit=10)
+    _ = await client.get_operator_events(request, quick_search="up").collect(10)
+    params = sent[0]["params"]
+    assert isinstance(params, dict)
     assert params["networkId"] == 1
     assert params["gatewayId"] == [3]
     assert params["quickSearch"] == "up"

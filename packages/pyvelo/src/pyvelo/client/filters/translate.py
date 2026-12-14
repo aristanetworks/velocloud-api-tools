@@ -181,12 +181,10 @@ class Split[W](NamedTuple):
         return request.model_copy(update=update) if update else request
 
     def _refuse_set_quick_search(self, request: VcoModel) -> None:
-        if self.quick_search is not None and (
-            getattr(request, "quick_search", MISSING) is not MISSING
-        ):
+        if getattr(request, "quick_search", MISSING) is not MISSING:
             raise FilterError(
-                "the request already sets 'quick_search', and the quick_search= "
-                "keyword would silently replace it: set it in one place, the keyword"
+                "the request sets 'quick_search', which the read owns so it can "
+                "escape and report it: pass the quick_search= keyword instead"
             )
 
     def apply[T](self, paged: "Paged[T]") -> "Paged[T]":

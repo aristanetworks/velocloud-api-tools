@@ -327,7 +327,7 @@ class MetricsMixin(Protocol):
 
         The VCO's per-page "other" summary row is dropped. The VCO applies what it can
         of *filters* and *sort*; pyvelo applies the rest and records the split as the
-        read's ``filter_report``.
+        read's ``filter_report``, with *quick_search*, which is matched literally.
         """
         plan = split(
             filters,

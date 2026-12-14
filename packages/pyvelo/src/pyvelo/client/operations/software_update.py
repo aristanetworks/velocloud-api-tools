@@ -33,7 +33,8 @@ class SoftwareUpdateMixin(Protocol):
         """Read the software images available to edges.
 
         The VCO applies what it can of *filters* and *sort*; pyvelo applies the rest
-        and records the split as the read's ``filter_report``.
+        and records the split as the read's ``filter_report``, with *quick_search*,
+        which is matched literally.
         """
         plan = split(
             filters,
@@ -62,7 +63,8 @@ class SoftwareUpdateMixin(Protocol):
         """Read the firmware images available to edges.
 
         The VCO applies what it can of *filters* and *sort*; pyvelo applies the rest
-        and records the split as the read's ``filter_report``.
+        and records the split as the read's ``filter_report``, with *quick_search*,
+        which is matched literally.
         """
         plan = split(
             filters,
