@@ -243,3 +243,10 @@ def test_approx_holds_a_firewall_rule_without_its_null_keys_equal() -> None:
 def test_approx_sees_a_firewall_rule_comment() -> None:
     commented = allow_any("16-rules") | {"comments": "kept"}
     assert differences(allow_any("15-css-profile"), commented) == ["comments"]
+
+
+def test_approx_forgives_only_the_lenient_path_itself() -> None:
+    expected: Json = {"ha": {"enabled": False}}
+    found: Json = {"ha": {"enabled": False, "extra": 1}}
+    assert differences(expected, {}, lenient=frozenset({("ha",)})) == []
+    assert differences(expected, found, lenient=frozenset({("ha",)})) == ["ha.extra"]

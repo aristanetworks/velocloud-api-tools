@@ -157,10 +157,6 @@ def comparable(value: Json) -> Json:
     return _normal(value)
 
 
-def _lenient(path: Path, lenient: frozenset[Path]) -> bool:
-    return any(path[: len(p)] == p for p in lenient)
-
-
 def _diff(
     expected: Json, found: Json, at: Path, rel: Path, lenient: frozenset[Path]
 ) -> list[str]:
@@ -168,7 +164,7 @@ def _diff(
         out: list[str] = []
         for key in [*expected, *(k for k in found if k not in expected)]:
             if key not in expected or key not in found:
-                if not _lenient((*rel, key), lenient):
+                if (*rel, key) not in lenient:
                     out.append(".".join((*at, key)))
                 continue
             out += _diff(expected[key], found[key], (*at, key), (*rel, key), lenient)
@@ -238,4 +234,4 @@ def first_save_paths(kind: str, module: str) -> frozenset[Path]:
             old = module_at(k, name, m, before)["data"]
             new = module_at(k, name, m, after)["data"]
             found |= key_changes(old, new)
-    return frozenset(p for p in found if not _lenient(p, frozenset(OWNED)))
+    return frozenset(p for p in found if not any(p[: len(o)] == o for o in OWNED))
