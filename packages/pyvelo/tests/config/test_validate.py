@@ -78,7 +78,10 @@ def test_unknown_address_group_in_a_rule(root: Path) -> None:
     edit(root, SPOKE, "address_group: ut1-dc-servers", "address_group: nope")
     [problem] = dangling(load_documents(root))
     assert problem.file == SPOKE
-    assert problem.location == "firewall.block-x.match.destination.address_group"
+    assert (
+        problem.location
+        == 'segments["Global Segment"].firewall.block-x.match.destination.address_group'
+    )
     assert problem.message == "no AddressGroup named nope; name one of: ut1-dc-servers"
 
 
