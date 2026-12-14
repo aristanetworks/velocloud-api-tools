@@ -118,3 +118,8 @@ class GetEnterpriseOperatorConfigurationWith(StrEnum):
 class GetEnterpriseSecurityObjectsWith(StrEnum):
     PROFILES = "profiles"
     SECURITY_GROUPS = "securityGroups"
+
+
+class IpVersion(StrEnum):
+    IPV4 = "IPv4"
+    IPV6 = "IPv6"

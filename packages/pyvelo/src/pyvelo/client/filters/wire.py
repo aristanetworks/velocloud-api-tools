@@ -9,7 +9,8 @@ A null test is a leaf with no value. With ``like_wildcards``, a text match holdi
 LIKE wildcard (percent, underscore or backslash) is not carried.
 With ``and_root``, the tree always has an ``and`` root, a leaf or ``or`` wrapped in one.
 
-``FlatWire`` encodes the flat condition list of the flow methods, which the VCO ANDs:
+``FlatWire`` encodes the flat condition list of the flow, firewall and route table
+methods, which the VCO ANDs:
 
 | rule | why |
 | --- | --- |
@@ -20,7 +21,7 @@ With ``and_root``, the tree always has an ``and`` root, a leaf or ``or`` wrapped
 | ``list``: every value list under ``values`` | a scalar zero matches none |
 | ``each``: one scalar leaf per value, numbers as text | as ``list``, no ``values`` |
 | ``one_or_list``: one value, else the list | the visibility form |
-| one value for a ``first_value_only`` field | the VCO resolves it by name from one |
+| one value for a ``first_value_only`` field | the VCO reads the first value only |
 """
 
 from collections.abc import Callable, Iterator, Mapping
@@ -378,7 +379,7 @@ def _conjuncts(node: Filter) -> Iterator[Condition]:
 
 @dataclass(frozen=True)
 class FlatWire[L, W]:
-    """The flat condition list of a flow read, built from the read's leaf model."""
+    """The flat condition list of a read, built from the read's leaf model."""
 
     ops: Mapping[Op, str]
     leaf: FlatLeaf[L]
@@ -409,8 +410,8 @@ class FlatWire[L, W]:
     def _refusal(self, condition: Condition) -> str | None:
         if condition.op not in self.ops:
             return (
-                f"the VCO's flow filter has no {condition.op!r}: it ignores an "
-                f"operator it does not know and returns every row. Allowed: "
+                f"this read's VCO filter has no {condition.op!r}: the VCO ignores an "
+                f"operator it does not take and returns every row. Allowed: "
                 f"{', '.join(map(repr, self.ops))}"
             )
         values = _scalars(condition)
@@ -423,9 +424,8 @@ class FlatWire[L, W]:
             return _like_refusal(condition)
         if condition.field in self.first_value_only and len(values) > 1:
             return (
-                f"field {condition.field!r} has {len(values)} values: the VCO looks "
-                f"the field up by name from the first value only and drops the "
-                f"rest. Test one value at a time"
+                f"field {condition.field!r} has {len(values)} values: the VCO reads "
+                f"the first value only and drops the rest. Test one value at a time"
             )
         if self.values == "each" and "" in values:
             return (

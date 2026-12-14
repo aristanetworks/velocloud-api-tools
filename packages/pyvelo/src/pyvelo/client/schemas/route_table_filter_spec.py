@@ -1,0 +1,93 @@
+"""What ``enterprise/getEnterpriseRouteTable`` filters on, in one ANDed ``rules`` list.
+
+| rule | meaning |
+| --- | --- |
+| ``EVERY_IP_VERSION`` | beside a filter naming no ``ip_version``: any hides IPv6 |
+| values | a list of text; ``in`` goes as one ``is`` with every value |
+| ``subnet`` | one value per VCO test; its negations tested by pyvelo |
+| ``segment_id`` | VCO: ``==`` only; ``in`` and negations tested by pyvelo |
+| ``ip_version`` | VCO: ``==``, ``in``; negations tested by pyvelo |
+"""
+
+from typing import Final
+
+from pyvelo.client.enums.enterprise import IpVersion
+from pyvelo.client.filters.spec import EnumOf, Field, Integer, Text, Widen, server
+from pyvelo.client.filters.wire import FlatWire
+from pyvelo.core.base import VcoModel
+from pyvelo.core.filters import EQUALITY_OPS, F, Op, Scalar
+
+
+class RouteTableRule(VcoModel):
+    field: str
+    op: str
+    values: list[str]
+
+
+class RouteTableFilter(VcoModel):
+    rules: list[RouteTableRule]
+
+
+ROUTE_TABLE_OPS: Final[dict[Op, str]] = {
+    "==": "is",
+    "in": "is",
+    "contains": "contains",
+    "not_contains": "notContains",
+    "starts_with": "startsWith",
+    "ends_with": "endsWith",
+}
+
+
+def _rule(field: str, op: str, values: Scalar | list[Scalar]) -> RouteTableRule:
+    texts = values if isinstance(values, list) else [values]
+    return RouteTableRule(field=field, op=op, values=[str(value) for value in texts])
+
+
+ROUTE_TABLE_WIRE: Final = FlatWire(
+    ROUTE_TABLE_OPS,
+    _rule,
+    lambda rules: RouteTableFilter(rules=rules),
+    values="list",
+    first_value_only=frozenset({"subnet"}),
+)
+
+ROUTE_TABLE_FIELDS: Final[tuple[Field, ...]] = (
+    Field(
+        "subnet",
+        Text,
+        server("subnet"),
+        ops=EQUALITY_OPS
+        | frozenset[Op](
+            {
+                "contains",
+                "not_contains",
+                "starts_with",
+                "not_starts_with",
+                "ends_with",
+                "not_ends_with",
+            }
+        ),
+        server_ops=frozenset(
+            {"==", "contains", "not_contains", "starts_with", "ends_with"}
+        ),
+        item="subnet.subnet",
+    ),
+    Field(
+        "segment_id",
+        Integer,
+        server("segmentId"),
+        ops=EQUALITY_OPS,
+        server_ops=frozenset({"=="}),
+        item="subnet.segment_id",
+    ),
+    Field(
+        "ip_version",
+        EnumOf(IpVersion),
+        server("ipVersion"),
+        server_ops=frozenset({"==", "in"}),
+    ),
+)
+
+EVERY_IP_VERSION: Final[Widen] = Widen(
+    "ip_version", F.ip_version.in_([IpVersion.IPV4, IpVersion.IPV6])
+)
