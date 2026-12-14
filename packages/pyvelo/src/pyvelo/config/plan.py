@@ -100,7 +100,7 @@ def _line(change: FieldChange) -> str:
 def _lines(comparison: ResourceComparison) -> Iterator[str]:
     key = comparison.key
     reason = f": {comparison.reason}" if comparison.reason else ""
-    yield f"{comparison.action} {key.kind} {key.name}{reason}"
+    yield f"{comparison.action} {key.label}{reason}"
     for change in sorted(comparison.changes, key=lambda c: c.path):
         yield f"  {_line(change)}"
 

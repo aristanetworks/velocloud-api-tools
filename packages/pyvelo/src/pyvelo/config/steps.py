@@ -250,7 +250,7 @@ _VERBS: Final[Mapping[type, str]] = {
 
 
 def _call_text(op: Operation) -> str:
-    target = f"{op.resource.kind} {op.resource.name}"
+    target = op.resource.label
     match op:
         case ops.ProvisionEdge():
             licence = f"({op.model}, licence {op.licence})"
@@ -273,4 +273,4 @@ def render_step(step: Step) -> str:
     if isinstance(step, Call):
         return _call_text(step.operation)
     creation = " (creation settings)" if step.creation else ""
-    return f"write {step.resource.kind} {step.resource.name} {step.source}{creation}"
+    return f"write {step.resource.label} {step.source}{creation}"

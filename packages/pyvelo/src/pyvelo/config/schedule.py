@@ -27,8 +27,8 @@ from pyvelo.config.safety import ScheduleRefused, check_steps
 from pyvelo.config.schedule_cascade import (
     Found,
     Seen,
+    Wanted,
     covered,
-    named,
     rerender,
     seen_value,
 )
@@ -41,7 +41,6 @@ from pyvelo.config.steps import (
 )
 
 type _Graph = Mapping[ResourceKey, set[ResourceKey]]
-type _Wanted = Mapping[ResourceKey, Resource]
 
 
 @dataclass(frozen=True)
@@ -137,7 +136,7 @@ def _needs(step: Step) -> frozenset[ResourceKey]:
     return needs(step.operation) if isinstance(step, Call) else frozenset()
 
 
-def _build(found: Found, created: set[ResourceKey], wanted: _Wanted) -> list[Step]:
+def _build(found: Found, created: set[ResourceKey], wanted: Wanted) -> list[Step]:
     nodes = {key for key, steps in found.items() if steps.build}
     refs = {key: _refs(wanted.get(key), nodes) for key in nodes}
     steps: list[Step] = []
@@ -169,11 +168,11 @@ def _remove(found: Found, observed: Seen) -> list[Step]:
 def _plan_problems(plan: Plan) -> Iterable[str]:
     for c in plan.resources:
         if c.action is Action.REFUSE:
-            yield f"{named(c.key)}: {c.reason}"
+            yield f"{c.key.label}: {c.reason}"
     for c in plan.resources:
         for f in c.changes:
             if f.outcome is FieldOutcome.CONFLICT:
-                where = f"{named(c.key)} {render_path(f.path)}"
+                where = f"{c.key.label} {render_path(f.path)}"
                 yield f"{where}: last applied, files and VCO all differ"
 
 
@@ -197,10 +196,10 @@ def schedule(
 
     found: Found = {key: steps(c) for key, c in comparisons.items()}
     _refuse(
-        f"{named(r.resource)}: {r.reason}" for s in found.values() for r in s.refused
+        f"{r.resource.label}: {r.reason}" for s in found.values() for r in s.refused
     )
     _refuse(
-        f"{named(key)}: {problem.message}"
+        f"{key.label}: {problem.message}"
         for key, c in comparisons.items()
         if c.changes and (value := wanted.get(key)) is not None
         for problem in supported.unsupported_changes(value, seen_value(observed, key))
