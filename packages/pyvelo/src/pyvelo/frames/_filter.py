@@ -33,6 +33,7 @@ from pyvelo.core.filters import (
 )
 
 _NULL_TESTS: Final[tuple[Op, ...]] = ("is_null", "is_not_null")
+_INTEGER_CELLS: Final = 2.0**64
 _COMPARE: Final[dict[Op, Callable[[pl.Expr, pl.Expr], pl.Expr]]] = {
     "==": operator.eq,
     ">": operator.gt,
@@ -147,4 +148,12 @@ def _literal(dtype: pl.DataType, value: Scalar) -> pl.Expr:
         time = aware_time(value)
         if time is not None:
             return pl.lit(time.astimezone(ZoneInfo(dtype.time_zone)))
+    # Past 2**64 no integer cell rounds to the value, so Float64 compares exactly.
+    if (
+        dtype.is_integer()
+        and isinstance(value, float)
+        and value.is_integer()
+        and abs(value) <= _INTEGER_CELLS
+    ):
+        return pl.lit(int(value))
     return pl.lit(value)

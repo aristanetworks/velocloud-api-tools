@@ -148,6 +148,26 @@ def test_a_time_column_compares_at_the_value_precision(
     assert len(Frame.from_polars(df).filter(filter_)) == kept
 
 
+@pytest.mark.parametrize(
+    ("filter_", "kept"),
+    [
+        (F.i == float(2**53), [2**53]),
+        (F.i > float(2**53), [2**53 + 1, 2**63 - 1]),
+        (F.i.in_([float(2**53 + 2)]), []),
+        (F.i < float(2**63), [2**53, 2**53 + 1, 2**63 - 1]),
+        (F.i == float(2**63), []),
+        (F.i < 1e30, [2**53, 2**53 + 1, 2**63 - 1]),
+    ],
+)
+def test_an_integral_float_compares_exactly_with_integers(
+    filter_: Filter, kept: list[int]
+) -> None:
+    frame = Frame(
+        columns=["i"], rows=[{"i": 2**53}, {"i": 2**53 + 1}, {"i": 2**63 - 1}]
+    )
+    assert [row["i"] for row in frame.filter(filter_)] == kept
+
+
 def test_the_result_keeps_the_frame_meta() -> None:
     frame = Frame(columns=["a"], rows=[{"a": 1}, {"a": 2}])
     assert frame.filter(F.a == 1).rows == [{"a": 1}]
