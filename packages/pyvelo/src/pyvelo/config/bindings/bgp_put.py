@@ -3,6 +3,8 @@
 from collections.abc import Mapping
 from uuid import uuid4
 
+from pyvelo.config.bindings.base import Unrepresentable
+from pyvelo.config.bindings.bgp_get import read_filter
 from pyvelo.config.bindings.desired import Desired, PutError
 from pyvelo.config.bindings.helpers import as_object, rows_at
 from pyvelo.config.bindings.put_helpers import (
@@ -42,13 +44,18 @@ def _with_ids(found: Json, ids: list[Json]) -> dict[str, Json]:
     return kept
 
 
+def _rules_read(row: dict[str, Json]) -> tuple[FilterRule, ...] | None:
+    found = read_filter(row)
+    return None if isinstance(found, Unrepresentable) else found[2]
+
+
 def _filters(block: dict[str, Json], value: Bgp, version: str) -> list[dict[str, Json]]:
     rules = {name: [_rule(r) for r in found] for name, found in value.filters.items()}
     return put_keyed(
         rows_at(block, "filters"),
         value.filters,
         lambda row: str(row["name"]) if "name" in row else None,
-        lambda row, _: row.get("rules") == rules[str(row["name"])],
+        lambda row, want: _rules_read(row) == want,
         lambda row, _: row.update(
             rules=list[Json](rules[str(row["name"])]), version=version
         ),

@@ -140,3 +140,18 @@ def test_bgp_off_writes_the_stored_shape() -> None:
     stored = chk_14("1-bgp-off-only").modules["deviceSettings"]
     assert differences(stored, written.modules["deviceSettings"]) == []
     assert block(written)["enabled"] is False
+
+
+def kept_as_stored(change: Any) -> None:
+    wire = edited(hub_1(), change)
+    written = put(wire, read(wire)[SEGMENT], later())
+    assert entry(written) == entry(wire)
+
+
+def test_a_filter_rule_stored_without_exact_match_is_kept_as_stored() -> None:
+    def no_exact_match(modules: Any) -> None:
+        del modules["deviceSettings"]["data"]["segments"][0]["bgp"]["filters"][0][
+            "rules"
+        ][0]["match"]["exactMatch"]
+
+    kept_as_stored(no_exact_match)
