@@ -21,8 +21,9 @@ A sort is a list of ``{"field": ..., "dir": "asc" | "desc"}``, most significant 
 ``F.<field>`` and ``S.<field>`` build the same data in code.
 """
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import (
     Annotated,
     ClassVar,
@@ -82,6 +83,15 @@ PATTERN_OPS: Final[frozenset[Op]] = frozenset(
     }
 )
 NULL_OPS: Final[frozenset[Op]] = frozenset({"is_null", "is_not_null"})
+NEGATIONS: Final[Mapping[Op, Op]] = MappingProxyType(
+    {
+        "!=": "==",
+        "not_in": "in",
+        "not_contains": "contains",
+        "not_starts_with": "starts_with",
+        "not_ends_with": "ends_with",
+    }
+)
 _BETWEEN_ITEMS: Final = 2
 
 type Scalar = StrictStr | StrictInt | StrictFloat | StrictBool

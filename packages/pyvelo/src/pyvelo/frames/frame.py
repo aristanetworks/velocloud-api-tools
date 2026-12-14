@@ -11,6 +11,8 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 from pydantic_core import to_jsonable_python
 
+from pyvelo.core.filters import Filter, parse_filter
+from pyvelo.frames._filter import check_columns, filter_expr
 from pyvelo.frames.meta import (
     IRREGULAR,
     PRUNED,
@@ -23,7 +25,7 @@ from pyvelo.frames.meta import (
 
 if TYPE_CHECKING:
     import os
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Mapping
 
 _META_KEY: Final = b"pyvelo"
 
@@ -242,36 +244,15 @@ class Frame:
 
     # -- core operations (return new Frame) -----------------------------
 
-    def filter(self, field: str, operator: str, value: Any) -> Frame:
-        """The rows where column *field* matches *value* by *operator*.
-
-        *operator* is a comparison (``==``, ``!=``, ``>``, ``>=``, ``<``, ``<=``),
-        ``in`` or ``not_in`` a list, ``contains``, ``starts_with`` or ``ends_with`` on
-        the value as text, or ``is_null`` or ``is_not_null`` (*value* unused). Any
-        other raises ``ValueError``.
-        """
-        ops: dict[str, Any] = {
-            "==": lambda c, v: c == v,
-            "!=": lambda c, v: c != v,
-            ">": lambda c, v: c > v,
-            ">=": lambda c, v: c >= v,
-            "<": lambda c, v: c < v,
-            "<=": lambda c, v: c <= v,
-            "in": lambda c, v: c.is_in(v),
-            "not_in": lambda c, v: ~c.is_in(v),
-            "contains": lambda c, v: c.cast(pl.Utf8).str.contains(v, literal=True),
-            "starts_with": lambda c, v: c.cast(pl.Utf8).str.starts_with(v),
-            "ends_with": lambda c, v: c.cast(pl.Utf8).str.ends_with(v),
-            "is_null": lambda c, _: c.is_null(),
-            "is_not_null": lambda c, _: c.is_not_null(),
-        }
-        builder = ops.get(operator)
-        if builder is None:
-            raise ValueError(
-                f"Unknown operator {operator!r}. Supported: {', '.join(sorted(ops))}"
-            )
-        expr = builder(pl.col(field), value)
-        return Frame.from_polars(self._df.filter(expr), self._meta)
+    def filter(self, filter: Filter | Mapping[str, object]) -> Frame:  # noqa: A002
+        """The rows *filter*, or its data form, keeps when tested as a read tests."""
+        node = parse_filter(filter)
+        check_columns(node, self._df.schema)
+        if self._df.is_empty():
+            return Frame.from_polars(self._df, self._meta)
+        return Frame.from_polars(
+            self._df.filter(filter_expr(node, self._df.schema)), self._meta
+        )
 
     def group_by(self, fields: str | list[str]) -> GroupByProxy:
         """A grouping by the column or columns *fields*; ``agg`` makes the frame."""

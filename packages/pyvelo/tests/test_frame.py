@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 import polars as pl
 import pytest
 from pyvelo.client.schemas.metrics import EdgeDestMetricsItem
-from pyvelo.core import ApiInterval
+from pyvelo.core import ApiInterval, F
 from pyvelo.frames._flow import FlowContext, edge_flow_totals_frame
 from pyvelo.frames._names import Names
 from pyvelo.frames._series import denormalize_timeseries
@@ -75,61 +75,6 @@ class TestMetricFrameBackwardCompat:
         )
         assert len(f) == 2
         assert all(isinstance(r["name"], int) for r in f)
-
-
-class TestMetricFrameFilter:
-    @pytest.fixture
-    def frame(self) -> Frame:
-        return Frame(
-            columns=["name", "count", "status"],
-            rows=[
-                {"name": "alpha", "count": 10, "status": "up"},
-                {"name": "beta", "count": 20, "status": "down"},
-                {"name": "gamma", "count": 30, "status": "up"},
-                {"name": "delta", "count": 5, "status": "down"},
-            ],
-        )
-
-    def test_filter_eq(self, frame: Frame) -> None:
-        result = frame.filter("status", "==", "up")
-        assert len(result) == 2
-        assert all(r["status"] == "up" for r in result)
-
-    def test_filter_ne(self, frame: Frame) -> None:
-        result = frame.filter("status", "!=", "up")
-        assert len(result) == 2
-
-    def test_filter_gt(self, frame: Frame) -> None:
-        result = frame.filter("count", ">", 10)
-        assert len(result) == 2
-
-    def test_filter_in(self, frame: Frame) -> None:
-        result = frame.filter("name", "in", ["alpha", "delta"])
-        assert len(result) == 2
-        names = {r["name"] for r in result}
-        assert names == {"alpha", "delta"}
-
-    def test_filter_not_in(self, frame: Frame) -> None:
-        result = frame.filter("name", "not_in", ["alpha"])
-        assert len(result) == 3
-
-    def test_filter_contains(self, frame: Frame) -> None:
-        result = frame.filter("name", "contains", "lph")
-        assert len(result) == 1  # alpha
-
-    def test_filter_is_null(self) -> None:
-        f = Frame(columns=["a"], rows=[{"a": 1}, {"a": None}])
-        assert len(f.filter("a", "is_null", None)) == 1
-        assert len(f.filter("a", "is_not_null", None)) == 1
-
-    def test_filter_unknown_operator(self, frame: Frame) -> None:
-        with pytest.raises(ValueError, match="Unknown operator"):
-            _ = frame.filter("count", "~", 5)
-
-    def test_filter_returns_new_frame(self, frame: Frame) -> None:
-        result = frame.filter("count", "==", 10)
-        assert len(frame) == 4
-        assert len(result) == 1
 
 
 class TestMetricFrameGroupBy:
@@ -340,7 +285,7 @@ class TestMetricFrameExport:
 class TestMetricFrameImmutability:
     def test_operations_return_new_frames(self) -> None:
         f = Frame(columns=["a"], rows=[{"a": 1}, {"a": 2}, {"a": 3}])
-        filtered = f.filter("a", ">", 1)
+        filtered = f.filter(F.a > 1)
         sorted_ = f.sort("a", descending=True)
         top = f.top_n(1, by="a")
         assert len(f) == 3
@@ -532,14 +477,14 @@ class TestDeclaredFrame:
 
     def test_frames_without_meta_stay_without(self) -> None:
         f = Frame(columns=["a"], rows=[{"a": 1}])
-        assert f.filter("a", "==", 1).meta is None
+        assert f.filter(F.a == 1).meta is None
         assert f.select(["a"]).meta is None
         assert f.group_by("a").agg(count="n").meta is None
 
 
 class TestMetaThroughOperations:
     def test_filter_then_select_keeps_meta_for_selected_columns(self) -> None:
-        frame = _links().filter("edge_id", "==", 10).select(["link_id", "link_name"])
+        frame = _links().filter(F.edge_id == 10).select(["link_id", "link_name"])
         meta = _meta(frame)
         assert [c.name for c in meta.columns] == frame.columns
         assert meta.column("link_name").role == "label"

@@ -59,7 +59,7 @@ from typing import (
 
 from pydantic import BaseModel
 
-from pyvelo.core.base import JsonObject, VcoModel
+from pyvelo.core.base import JsonObject, VcoModel, aware_time, is_int, is_number
 from pyvelo.core.filters import (
     EQUALITY_OPS,
     LIST_OPS,
@@ -478,6 +478,29 @@ class Field:
 def listed(items: Iterable[object]) -> str:
     """The items' reprs, comma-separated, for refusal messages."""
     return ", ".join(repr(item) for item in items)
+
+
+def _is_date(value: object) -> bool:
+    return aware_time(value) is not None
+
+
+def accepted_values(type_: ValueType) -> tuple[str, Callable[[object], bool]]:
+    """What a filter value of *type_* must be, in words, and the test of one."""
+    if isinstance(type_, TextType):
+        return "a string", lambda v: isinstance(v, str)
+    if isinstance(type_, NumberType):
+        return ("an integer", is_int) if type_.integer else ("a number", is_number)
+    if isinstance(type_, BoolType):
+        return "true or false", lambda v: isinstance(v, bool)
+    if isinstance(type_, DateType):
+        return (
+            "an ISO 8601 time with an offset, such as '2026-12-01T00:00:00Z'",
+            _is_date,
+        )
+    if isinstance(type_, EnumOf):
+        values = type_.values
+        return f"one of {listed(values)}", lambda v: isinstance(v, str) and v in values
+    return "an integer pyvelo ID", is_int
 
 
 def walk_item_path(

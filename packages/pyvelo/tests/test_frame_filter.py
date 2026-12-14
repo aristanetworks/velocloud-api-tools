@@ -1,0 +1,286 @@
+import math
+from datetime import UTC, datetime, timedelta, timezone
+from typing import Any, Final, cast
+
+import polars as pl
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+from pydantic import BaseModel, ValidationError
+from pyvelo.client import FilterError
+from pyvelo.client.filters.spec import (
+    Bool,
+    Date,
+    Field,
+    FilterSpec,
+    Number,
+    Text,
+    client,
+    default_ops,
+)
+from pyvelo.client.filters.translate import split
+from pyvelo.client.filters.wire import EDGES_WIRE
+from pyvelo.core import F
+from pyvelo.core.filters import LIST_OPS, NULL_OPS, All, Any_, Condition, Filter, Scalar
+from pyvelo.frames.frame import Frame
+
+T0: Final = datetime(2026, 1, 1, tzinfo=UTC)
+SCHEMA: Final = {
+    "id": pl.Int64,
+    "name": pl.String,
+    "n": pl.Int64,
+    "x": pl.Float64,
+    "up": pl.Boolean,
+    "seen": pl.Datetime("us", "UTC"),
+    "tags": pl.List(pl.String),
+}
+ROWS: Final = [
+    (1, "Alpha", 1, 0.5, True, T0, ["a"]),
+    (2, "beta", 2, math.nan, False, T0 + timedelta(hours=1), None),
+    (3, None, None, None, None, None, None),
+    (4, "GAMMA", 3, 2.5, True, T0 + timedelta(hours=2), []),
+]
+
+
+def _frame() -> Frame:
+    return Frame.from_polars(pl.DataFrame(ROWS, schema=SCHEMA, orient="row"))
+
+
+def _ids(filter_: Filter | dict[str, object]) -> list[int]:
+    return [row["id"] for row in _frame().filter(filter_)]
+
+
+@pytest.mark.parametrize(
+    ("filter_", "ids"),
+    [
+        (F.n == 2, [2]),
+        (F.n != 2, [1, 4]),
+        (F.n > 1, [2, 4]),
+        (F.n >= 2, [2, 4]),
+        (F.n < 2, [1]),
+        (F.n <= 2, [1, 2]),
+        (F.n.between(2, 3), [2, 4]),
+        (F.n > 1.5, [2, 4]),
+        (F.name.in_(["Alpha", "beta"]), [1, 2]),
+        (F.name.not_in(["Alpha"]), [2, 4]),
+        (F.name.contains("LP"), [1]),
+        (F.name.not_contains("LP"), [2, 4]),
+        (F.name.starts_with("g"), [4]),
+        (F.name.not_starts_with("g"), [1, 2]),
+        (F.name.ends_with("TA"), [2]),
+        (F.name.not_ends_with("TA"), [1, 4]),
+        (F.name.is_null(), [3]),
+        (F.name.is_not_null(), [1, 2, 4]),
+        (F.name > "B", [2, 4]),
+        (F.up == True, [1, 4]),  # noqa: E712
+        (F.seen >= "2026-01-01T02:00:00+01:00", [2, 4]),
+        (F.seen.between("2025-12-31T19:00:00-05:00", "2026-01-01T01:00:00Z"), [1, 2]),
+        (F.tags.is_null(), [2, 3]),
+        ((F.n == 1) | F.name.is_null(), [1, 3]),
+        ((F.n > 1) & (F.up == True), [4]),  # noqa: E712
+        ({"any": [{"field": "n", "op": "==", "value": 3}, F.n < 2]}, [1, 4]),
+    ],
+)
+def test_each_op_keeps_its_rows(
+    filter_: Filter | dict[str, object], ids: list[int]
+) -> None:
+    assert _ids(filter_) == ids
+
+
+@pytest.mark.parametrize(
+    ("filter_", "ids"),
+    [
+        (F.name != "beta", [1, 4]),
+        (F.name.not_in(["zz"]), [1, 2, 4]),
+        (F.name.not_contains("zz"), [1, 2, 4]),
+        (F.name.not_starts_with("zz"), [1, 2, 4]),
+        (F.name.not_ends_with("zz"), [1, 2, 4]),
+    ],
+)
+def test_a_null_cell_fails_the_negations(filter_: Filter, ids: list[int]) -> None:
+    assert _ids(filter_) == ids
+
+
+@pytest.mark.parametrize(
+    ("filter_", "ids"),
+    [
+        (F.name == "alpha", []),
+        (F.name != "ALPHA", [1, 2, 4]),
+        (F.name.in_(["ALPHA", "Beta"]), []),
+        (F.name.contains("lPh"), [1]),
+        (F.name.starts_with("ALP"), [1]),
+        (F.name.ends_with("mma"), [4]),
+    ],
+)
+def test_equality_is_exact_and_text_matches_ignore_case(
+    filter_: Filter, ids: list[int]
+) -> None:
+    assert _ids(filter_) == ids
+
+
+@pytest.mark.parametrize(
+    ("filter_", "ids"),
+    [
+        (F.x > 0, [1, 4]),
+        (F.x != 0.5, [2, 4]),
+        (F.x.not_in([0.5]), [2, 4]),
+        (Condition(field="x", op="==", value=math.nan), []),
+        (Condition(field="x", op="<", value=math.nan), []),
+        (Condition(field="x", op="!=", value=math.nan), [1, 2, 4]),
+    ],
+)
+def test_nan_equals_and_orders_against_nothing(filter_: Filter, ids: list[int]) -> None:
+    assert _ids(filter_) == ids
+
+
+def test_the_result_keeps_the_frame_meta() -> None:
+    frame = Frame(columns=["a"], rows=[{"a": 1}, {"a": 2}])
+    assert frame.filter(F.a == 1).rows == [{"a": 1}]
+    assert frame.filter(F.a == 1).meta is None
+
+
+def test_an_all_null_column_passes_only_is_null() -> None:
+    frame = Frame(columns=["a", "b"], rows=[{"a": 1, "b": None}])
+    assert len(frame.filter(F.b == 3)) == 0
+    assert len(frame.filter(F.b != 3)) == 0
+    assert len(frame.filter(F.b.contains("x"))) == 0
+    assert len(frame.filter(F.b.is_null())) == 1
+
+
+def test_an_empty_frame_checks_only_the_fields() -> None:
+    empty = Frame(columns=["a"], rows=[])
+    assert len(empty.filter(F.a > 1)) == 0
+    with pytest.raises(FilterError, match="not a column"):
+        _ = empty.filter(F.b == 1)
+
+
+@pytest.mark.parametrize(
+    ("filter_", "message"),
+    [
+        (F.nope == 1, "'nope' is not a column of the frame.*Columns: 'id', 'name'"),
+        (F.n.contains("1"), "'n' cannot test 'contains': the column holds Int64"),
+        (F.seen.starts_with("2026"), "cannot test 'starts_with'"),
+        (F.n == "1", "takes a number, got '1'"),
+        (F.n == True, "takes a number, got True"),  # noqa: E712
+        (F.x.in_([1, "2"]), "takes a number, got '2'"),
+        (F.name == 1, "takes a string, got 1"),
+        (F.name.contains(1), "takes a string, got 1"),
+        (F.up == 1, "takes true or false, got 1"),
+        (F.seen > "2026-01-01T00:00:00", "takes an ISO 8601 time with an offset"),
+        (F.seen == 5, "takes an ISO 8601 time with an offset"),
+        (F.tags == "a", "'tags' holds List\\(String\\), which the filter cannot"),
+    ],
+)
+def test_refusals(filter_: Filter, message: str) -> None:
+    with pytest.raises(FilterError, match=message):
+        _ = _frame().filter(filter_)
+
+
+def test_a_naive_time_column_is_refused() -> None:
+    frame = Frame(columns=["t"], rows=[{"t": datetime(2026, 1, 1)}])  # noqa: DTZ001
+    with pytest.raises(FilterError, match="cannot compare as a read does"):
+        _ = frame.filter(F.t > "2026-01-01T00:00:00Z")
+
+
+def test_a_malformed_data_form_is_refused() -> None:
+    with pytest.raises(ValidationError):
+        _ = _frame().filter({"field": "n", "op": "~", "value": 1})
+
+
+class _Row(BaseModel):
+    name: str | None
+    n: int | None
+    x: float | None
+    up: bool | None
+    seen: datetime | None
+
+
+_SPEC: Final = FilterSpec(
+    fields=(
+        Field("name", Text, client("name")),
+        Field("n", Number, client("n")),
+        Field("x", Number, client("x")),
+        Field("up", Bool, client("up")),
+        Field("seen", Date, client("seen")),
+    ),
+    wire=EDGES_WIRE,
+    item_type=_Row,
+)
+_TIMES: Final = st.sampled_from([T0 + timedelta(minutes=30 * k) for k in range(4)])
+_NUMBERS: Final = st.integers(-3, 3) | st.floats(-3, 3) | st.just(math.inf)
+_VALUES: Final[dict[str, st.SearchStrategy[Scalar | datetime]]] = {
+    "name": st.text(alphabet="aAbBéÉ", max_size=3),
+    "n": _NUMBERS,
+    "x": _NUMBERS,
+    "up": st.booleans(),
+    "seen": _TIMES,
+}
+_CELLS: Final = {
+    "name": _VALUES["name"],
+    "n": st.integers(-3, 3),
+    "x": st.floats(-3, 3) | st.sampled_from([math.nan, math.inf, -math.inf]),
+    "up": st.booleans(),
+    "seen": _TIMES,
+}
+_OFFSETS: Final = st.integers(-12, 12).map(lambda h: timezone(timedelta(hours=h)))
+
+
+def _wire(value: Scalar | datetime, offset: timezone) -> Scalar:
+    return (
+        value.astimezone(offset).isoformat() if isinstance(value, datetime) else value
+    )
+
+
+@st.composite
+def _value(draw: st.DrawFn, field: str) -> Scalar:
+    return _wire(draw(_VALUES[field]), draw(_OFFSETS))
+
+
+@st.composite
+def _conditions(draw: st.DrawFn) -> Condition:
+    field = draw(st.sampled_from(list(_VALUES)))
+    op = draw(st.sampled_from(default_ops(_SPEC.field(field).type)))
+    if op in NULL_OPS:
+        return Condition(field=field, op=op)
+    if op in LIST_OPS:
+        return Condition(
+            field=field,
+            op=op,
+            value=draw(st.lists(_value(field), min_size=1, max_size=3)),
+        )
+    if op == "between":
+        ends = sorted(
+            cast("list[Any]", draw(st.lists(_VALUES[field], min_size=2, max_size=2)))
+        )
+        offset = draw(_OFFSETS)
+        return Condition(field=field, op=op, value=[_wire(end, offset) for end in ends])
+    return Condition(field=field, op=op, value=draw(_value(field)))
+
+
+_FILTERS: Final = st.recursive(
+    _conditions(),
+    lambda children: (
+        st.lists(children, min_size=1, max_size=3).map(lambda items: All(all=items))
+        | st.lists(children, min_size=1, max_size=3).map(lambda items: Any_(any=items))
+    ),
+    max_leaves=6,
+)
+_ROWS: Final = st.lists(
+    st.fixed_dictionaries({k: st.none() | cells for k, cells in _CELLS.items()}),
+    max_size=6,
+)
+
+
+@given(filter_=_FILTERS, rows=_ROWS)
+def test_a_frame_keeps_the_rows_a_read_keeps(
+    filter_: Filter, rows: list[dict[str, object]]
+) -> None:
+    predicate = split(filter_, _SPEC, None).client
+    assert predicate is not None
+    read = [i for i, row in enumerate(rows) if predicate(_Row.model_validate(row))]
+    df = pl.DataFrame(
+        [{"i": i, **row} for i, row in enumerate(rows)],
+        schema={"i": pl.Int64} | {k: SCHEMA[k] for k in _CELLS},
+    )
+    kept = Frame.from_polars(df).filter(filter_).to_polars()["i"].to_list()
+    assert kept == read
