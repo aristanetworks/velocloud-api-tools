@@ -57,7 +57,7 @@ from pyvelo.config.hub_steps import (
     vpn_path,
 )
 from pyvelo.config.validation_warning import ValidationWarning
-from pyvelo.core.base import is_dict
+from pyvelo.core.base import is_dict, missing_if_none
 from pyvelo.core.identity import HubServiceNotFoundError
 
 _ROLE_FIELDS: Final[dict[Role, str]] = {
@@ -175,7 +175,7 @@ async def read_services(
     with ``edgeQOSUsage`` when *qos_usage* (an Edge hub leaves a Branch-to-Hub
     list).
     """
-    enterprise = enterprise_id if enterprise_id is not None else MISSING
+    enterprise = missing_if_none(enterprise_id)
     with_ = [EnterpriseServicesParamsWith.CONFIGURATION]
     if qos_usage:
         with_.append(EnterpriseServicesParamsWith.EDGE_QOS_USAGE)
@@ -398,7 +398,7 @@ async def send_step(  # noqa: PLR0913 (existing: split it when it next changes)
         configuration_id=configuration_id,
         module_id=module_id,
         segment_object_id=step.segment_object_id,
-        enterprise_id=enterprise_id if enterprise_id is not None else MISSING,
+        enterprise_id=missing_if_none(enterprise_id),
     )
     send = cast("Callable[[_RoleRequest], Awaitable[object]]", getattr(client, method))
     _ = await send(request)

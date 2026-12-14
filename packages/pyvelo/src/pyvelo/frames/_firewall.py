@@ -45,6 +45,7 @@ from pyvelo.client.schemas.metrics import (
     GetEnterpriseFirewallUrlReputationMetrics,
 )
 from pyvelo.core import value_or
+from pyvelo.core.base import missing_if_none
 from pyvelo.frames._flow_columns import TS
 from pyvelo.frames._helpers import (
     camel_to_snake,
@@ -429,8 +430,8 @@ def enterprise_ranked(  # noqa: PLR0913 (one argument per VCO request field)
     edge_logical_ids: list[str] | None,
 ) -> RankedRead:
     """The enterprise read of *type_*, one with a frame of top rows by rank."""
-    eid = enterprise_id if enterprise_id is not None else MISSING
-    limit_val = limit if limit is not None else MISSING
+    eid = missing_if_none(enterprise_id)
+    limit_val = missing_if_none(limit)
     match type_:
         case EnterpriseFirewallType.IDPS:
             idps_with = [EnterpriseFirewallIdpsWith(w) for w in with_ or []]
@@ -514,8 +515,8 @@ def edge_ranked(  # noqa: PLR0913 (one argument per VCO request field)
     limit: int | None,
 ) -> RankedRead:
     """The edge read of *type_*."""
-    eid = enterprise_id if enterprise_id is not None else MISSING
-    limit_val = limit if limit is not None else MISSING
+    eid = missing_if_none(enterprise_id)
+    limit_val = missing_if_none(limit)
     match type_:
         case FirewallType.IDPS:
             request = GetEdgeFirewallIdpsMetrics(
@@ -577,7 +578,7 @@ async def edge_count_frame(
     """The enterprise's total and impacted edge counts as one row; none when unset."""
     request = GetEnterpriseFirewallEdgeCountMetrics(
         interval=interval,
-        enterprise_id=enterprise_id if enterprise_id is not None else MISSING,
+        enterprise_id=missing_if_none(enterprise_id),
     )
     sent_at = utc_now()
     result = await client.get_enterprise_firewall_edge_count_metrics(request)
@@ -611,7 +612,7 @@ async def edge_idps_series_frame(  # noqa: PLR0913 (one argument per VCO request
     request = GetEdgeFirewallIdpsSeries(
         edge_id=edge_id,
         interval=interval,
-        enterprise_id=enterprise_id if enterprise_id is not None else MISSING,
+        enterprise_id=missing_if_none(enterprise_id),
         view_by=FirewallIdpsSeriesViewBy.THREAT_IMPACT_ALIAS,
         max_samples=max_samples,
         metrics=list(FirewallIdpsMetric),

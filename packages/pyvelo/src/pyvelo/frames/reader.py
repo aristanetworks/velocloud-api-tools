@@ -64,6 +64,7 @@ from pyvelo.client.schemas.monitoring import (
     NniIdentifier,
 )
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
+from pyvelo.core.base import missing_if_none
 from pyvelo.core.filters import FieldRef, iter_conditions
 from pyvelo.frames._buckets import bucket_grid
 from pyvelo.frames._collect import cut_warnings
@@ -262,7 +263,7 @@ class FrameReader:
 
     @property
     def _enterprise_or_missing(self) -> int | MISSING:  # ty: ignore[invalid-type-form]
-        return self._enterprise_id if self._enterprise_id is not None else MISSING
+        return missing_if_none(self._enterprise_id)
 
     async def _ids(self) -> ResolverRegistry:
         return await self._ids_cache.get()
@@ -482,7 +483,7 @@ class FrameReader:
             interval=interval,
             enterprise_id=self._enterprise_or_missing,
             metrics=metrics or MISSING,
-            limit=limit if limit is not None else MISSING,
+            limit=missing_if_none(limit),
             sort=sort or MISSING,
             links=links or MISSING,
         )
@@ -510,7 +511,7 @@ class FrameReader:
             interval=interval,
             enterprise_id=self._enterprise_or_missing,
             metrics=metrics or MISSING,
-            limit=limit if limit is not None else MISSING,
+            limit=missing_if_none(limit),
             sort=sort or MISSING,
             links=links or MISSING,
         )
@@ -610,7 +611,7 @@ class FrameReader:
             interval=interval,
             enterprise_id=self._enterprise_or_missing,
             metrics=metrics or MISSING,
-            max_samples=max_samples if max_samples is not None else MISSING,
+            max_samples=missing_if_none(max_samples),
         )
         result = await self._client.get_edge_network_interface_series(request)
         return denormalize_timeseries(list(result), "name")
@@ -700,7 +701,7 @@ class FrameReader:
             paths=paths,
             metrics=metrics or list(SdwanPeerPathMetric),
             view_by=view_by or PathSeriesViewBy.PATH,
-            max_samples=max_samples if max_samples is not None else MISSING,
+            max_samples=missing_if_none(max_samples),
         )
         result = await self._client.get_edge_sdwan_peer_path_series(request)
         return denormalize_peer_path_series(result)
@@ -1036,14 +1037,10 @@ class FrameReader:
             edge_id=edge_id,
             interval=interval,
             enterprise_id=self._enterprise_or_missing,
-            max_samples=max_samples if max_samples is not None else MISSING,
+            max_samples=missing_if_none(max_samples),
             links=links or MISSING,
-            minutes_per_sample=(
-                minutes_per_sample if minutes_per_sample is not None else MISSING
-            ),
-            individual_scores=(
-                individual_scores if individual_scores is not None else MISSING
-            ),
+            minutes_per_sample=(missing_if_none(minutes_per_sample)),
+            individual_scores=(missing_if_none(individual_scores)),
         )
         result = await self._client.get_link_quality_events(request)
         ctx = QoeContext(
@@ -1115,7 +1112,7 @@ class FrameReader:
             enterprise_id=self._enterprise_or_missing,
             interval=interval,
             metrics=metrics or MISSING,
-            limit=limit if limit is not None else MISSING,
+            limit=missing_if_none(limit),
             sort=sort or MISSING,
             nnis=nnis or MISSING,
         )

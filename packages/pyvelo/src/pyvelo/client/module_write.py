@@ -137,6 +137,7 @@ from pyvelo.core.base import (
     IdentityLookup,
     is_dict,
     is_list,
+    missing_if_none,
     same_json,
 )
 from pyvelo.core.fixed_list import fixed_list_violations
@@ -826,11 +827,11 @@ def update_request(
         raise VersionRequiredError(plan.name)
     return UpdateConfigurationModule(
         configuration_module_id=module.id_,
-        enterprise_id=enterprise_id if enterprise_id is not None else MISSING,
+        enterprise_id=missing_if_none(enterprise_id),
         version=module.version or MISSING,
         update=ConfigurationModuleUpdate(
             data=plan.data,
-            refs=plan.refs if plan.refs is not None else MISSING,
+            refs=missing_if_none(plan.refs),
         ),
         return_data=True if return_data else MISSING,
     )
@@ -851,7 +852,7 @@ def insert_request(
     configuration_id = module.configuration_id
     if configuration_id is None:
         raise ValueError("Cannot insert module: it has no configuration ID")
-    enterprise = enterprise_id if enterprise_id is not None else MISSING
+    enterprise = missing_if_none(enterprise_id)
     if isinstance(module, FirewallConfigurationModule):
         return InsertFirewallConfigurationModule(
             configuration_id=configuration_id,
@@ -863,7 +864,7 @@ def insert_request(
         return InsertQosConfigurationModule(
             configuration_id=configuration_id,
             data=plan.data,
-            refs=plan.refs if plan.refs is not None else MISSING,
+            refs=missing_if_none(plan.refs),
             enterprise_id=enterprise,
             return_data=True,
         )
