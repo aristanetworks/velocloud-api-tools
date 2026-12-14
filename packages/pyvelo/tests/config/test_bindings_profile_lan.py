@@ -220,14 +220,28 @@ def test_switched_tables_are_the_stage_12_rows() -> None:
     assert_tables_from([r["l2"] for r in wired], interfaces.TYPICAL_L2)
 
 
-def test_routed_port_with_a_static_wan_is_unrepresentable() -> None:
+def test_routed_port_with_a_static_wan_reads_static() -> None:
     def static(data: Any) -> None:
         routed = data["models"]["edge6X0"]["routedInterfaces"]
         row(routed, "GE1")["addressing"]["type"] = "STATIC"
 
     wire, names = changed("03-hub-ge4-routed", "ut1-hub", static)
+    assert INTERFACES.get(wire, names) == edge6x0(
+        GE1=Routed(mode="routed", role="wan", addressing="static"),
+        GE4=Routed(
+            mode="routed", role="lan", addressing="static", segment="Global Segment"
+        ),
+    )
+
+
+def test_routed_port_with_a_user_defined_overlay_is_unrepresentable() -> None:
+    def user_defined(data: Any) -> None:
+        routed = data["models"]["edge6X0"]["routedInterfaces"]
+        row(routed, "GE1")["wanOverlay"] = "USER_DEFINED"
+
+    wire, names = changed("03-hub-ge4-routed", "ut1-hub", user_defined)
     assert INTERFACES.get(wire, names) == Unrepresentable(
-        "models.edge6X0 port GE1: a WAN port with STATIC addressing"
+        "models.edge6X0 port GE1: wanOverlay is USER_DEFINED"
     )
 
 

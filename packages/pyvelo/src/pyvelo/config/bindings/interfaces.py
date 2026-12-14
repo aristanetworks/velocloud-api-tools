@@ -164,8 +164,6 @@ def _role_and_addressing(
     if addressing is None:
         shown = row["addressing"].get("type")
         return Unrepresentable(f"{label}: addressing.type is {shown}")
-    if role == "wan" and addressing == "static":
-        return Unrepresentable(f"{label}: a WAN port with STATIC addressing")
     return role, addressing
 
 
