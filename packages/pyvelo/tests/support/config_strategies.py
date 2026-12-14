@@ -361,7 +361,9 @@ def profiles(
 ) -> Profile:
     drawn_vlans = draw(vlans())
     chosen_hubs = draw(st.lists(st.sampled_from(hubs), unique=True)) if hubs else []
-    chosen_backhaul = draw(st.lists(st.sampled_from(hubs), unique=True)) if hubs else []
+    chosen_backhaul = (
+        draw(st.lists(st.sampled_from(chosen_hubs), unique=True)) if chosen_hubs else []
+    )
     cloud = draw(st.booleans())
     vpn_on = bool(chosen_hubs or chosen_backhaul) or draw(st.booleans())
     segment = Segment(

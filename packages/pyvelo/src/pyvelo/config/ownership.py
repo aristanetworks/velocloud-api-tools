@@ -6,7 +6,7 @@ KeyedMap: entries keyed by identity, the collection owned whole; the default for
 Set: members, owned whole.
 Ordered(key): a keyed list where position matters, owned whole in file order.
 Ref(kind): a reference by name to another resource.
-KeysOf: the keys must exist in another resource's map.
+KeysOf: the keys must exist in another resource's map; cascade removes them with it.
 CreateOnly: fixed after creation.
 """
 
@@ -57,10 +57,15 @@ class Ref:
 
 @dataclass(frozen=True)
 class KeysOf:
-    """Keys of the map at *path* in the resource that the field *via* names."""
+    """Keys of the map at *path* in the resource that the field *via* names.
+
+    With *cascade*, a write of the target that removes a key also removes each
+    referrer's entry for it (the VCO does this for edge VLAN rows).
+    """
 
     via: str
     path: tuple[str, ...]
+    cascade: bool = False
 
 
 type Shape = Granular | Atomic | KeyedMap | Set | Ordered | CreateOnly

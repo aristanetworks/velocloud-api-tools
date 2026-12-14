@@ -7,7 +7,8 @@ from typing import cast, get_origin
 from pydantic import BaseModel
 
 from pyvelo.config.flatten import FieldPath, item_type, marked
-from pyvelo.config.ownership import KeysOf, Ordered, Ref
+from pyvelo.config.model import RESOURCES
+from pyvelo.config.ownership import KeysOf, Kind, Ordered, Ref
 
 
 @dataclass(frozen=True)
@@ -72,4 +73,28 @@ def _items(
 
 
 def _attribute(value: object, name: str) -> object:
-    return cast("object", getattr(value, name))
+    return cast("object", getattr(value, name, None))
+
+
+def keys_of_sites() -> tuple[tuple[Kind, FieldPath, KeysOf, Kind], ...]:
+    """Each `KeysOf` on a resource model: referrer kind, field, marker, target kind."""
+    return tuple(
+        (kind, path, marker, target)
+        for kind, model in RESOURCES.items()
+        for path, marker, target in _keys_of(model, ())
+    )
+
+
+def _keys_of(
+    model: type[BaseModel], path: FieldPath
+) -> Iterator[tuple[FieldPath, KeysOf, Kind]]:
+    for name, info in model.model_fields.items():
+        core, marks = marked(info.annotation, info.metadata)
+        for marker in marks:
+            if isinstance(marker, KeysOf):
+                via = model.model_fields[marker.via]
+                _, via_marks = marked(via.annotation, via.metadata)
+                ref = next(m for m in via_marks if isinstance(m, Ref))
+                yield (*path, name), marker, ref.kind
+        if isinstance(core, type) and issubclass(core, BaseModel):
+            yield from _keys_of(core, (*path, name))

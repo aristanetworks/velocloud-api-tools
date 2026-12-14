@@ -172,6 +172,15 @@ def _hub_problems(documents: Documents) -> Iterator[Problem]:
         for segment, settings in profile.segments.items():
             if settings.vpn is None:
                 continue
+            vpn = ("segments", segment, "vpn")
+            for hub in settings.vpn.backhaul:
+                if hub not in settings.vpn.hubs:
+                    yield Problem(
+                        file,
+                        render_path((*vpn, "backhaul")),
+                        f"Edge {hub} is a backhaul hub but not a hub;"
+                        f" add it to {render_path((*vpn, 'hubs'))}",
+                    )
             for field, label, hubs in (
                 ("hubs", "a hub", settings.vpn.hubs),
                 ("backhaul", "a backhaul hub", settings.vpn.backhaul),
@@ -186,10 +195,10 @@ def _hub_problems(documents: Documents) -> Iterator[Problem]:
                         continue
                     yield Problem(
                         file,
-                        render_path(("segments", segment, "vpn", field)),
+                        render_path((*vpn, field)),
                         f"Edge {hub} is {label} but its profile {hub_profile.name}"
                         " has VPN off; add"
-                        f" {render_path(('segments', segment, 'vpn'))} to"
+                        f" {render_path(vpn)} to"
                         f" {hub_profile.name}",
                     )
 

@@ -228,9 +228,16 @@ def test_hub_whose_profile_has_vpn_off(root: Path) -> None:
     )
 
 
-def test_backhaul_need_not_be_a_listed_hub(root: Path) -> None:
+def test_a_backhaul_hub_must_be_a_hub(root: Path) -> None:
     edit(root, SPOKE, "hubs: [ut1-hub-1]", "hubs: []")
-    assert found(root) == ()
+    assert found(root) == (
+        Problem(
+            SPOKE,
+            'segments["Global Segment"].vpn.backhaul',
+            "Edge ut1-hub-1 is a backhaul hub but not a hub;"
+            ' add it to segments["Global Segment"].vpn.hubs',
+        ),
+    )
 
 
 def test_check_raises_every_problem(root: Path) -> None:

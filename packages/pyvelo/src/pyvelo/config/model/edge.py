@@ -95,9 +95,9 @@ class Edge(UserModel):
     """The Edge's device family, such as edge6X0; changed only in the VCO, by an RMA."""
     licence: str | None = None
     """The Edge's licence, by name."""
-    vlans: Annotated[dict[Name, EdgeVlan], KeysOf("profile", ("vlans",))] = Field(
-        default_factory=dict[Name, EdgeVlan]
-    )
+    vlans: Annotated[
+        dict[Name, EdgeVlan], KeysOf("profile", ("vlans",), cascade=True)
+    ] = Field(default_factory=dict[Name, EdgeVlan])
     """Addresses for the profile's per_edge VLANs, by VLAN name."""
     interfaces: dict[str, EdgeInterface]
     """Every wired and SFP port of the model, by port name; write GE1: {} for none."""
