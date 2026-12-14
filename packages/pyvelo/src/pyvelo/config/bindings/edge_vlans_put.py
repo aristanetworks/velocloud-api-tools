@@ -9,6 +9,7 @@ from pyvelo.config.bindings.helpers import as_list, as_object, module_data, rows
 from pyvelo.config.bindings.put_helpers import put_keyed, with_module
 from pyvelo.config.bindings.resources_get import edge_family
 from pyvelo.config.bindings.vlans_get import VLANS, dhcp_pool, networks
+from pyvelo.config.bindings.vlans_put import vlan_id_of
 from pyvelo.config.model.edge import EdgeVlan
 from pyvelo.config.model.profile import PerEdge
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
@@ -34,11 +35,6 @@ def vlan_ports(profile: ProfileWire, family: str, vlan_id: int) -> list[str]:
     ]
 
 
-def _vlan_id(row: dict[str, Json]) -> int | None:
-    found = row.get("vlanId")
-    return found if isinstance(found, int) and not isinstance(found, bool) else None
-
-
 def _wanted(
     profile: ProfileWire, value: Mapping[str, EdgeVlan], ctx: Desired
 ) -> dict[int, _Wanted]:
@@ -47,7 +43,7 @@ def _wanted(
         raise PutError(f"the profile's VLANs cannot be read: {vlans.reason}")
     if unknown := sorted(set(value) - set(vlans)):
         raise PutError(f"the profile has no VLAN {', '.join(unknown)}")
-    made = {_vlan_id(row): row for row in networks(profile)}
+    made = {vlan_id_of(row): row for row in networks(profile)}
     found: dict[int, _Wanted] = {}
     for name, vlan in vlans.items():
         addressing = vlan.addressing
@@ -104,7 +100,7 @@ def put_edge_vlans(
         raise PutError("the edge has no profile")
     wanted = _wanted(profile, value, ctx)
     rows = networks(wire)
-    held = {_vlan_id(row) for row in rows}
+    held = {vlan_id_of(row) for row in rows}
     missing = [str(w.made.get("name")) for i, w in wanted.items() if i not in held]
     if rows and missing:
         raise PutError(f"the edge has no row for VLAN {', '.join(missing)}")
@@ -123,7 +119,7 @@ def put_edge_vlans(
             put_keyed(
                 rows_at(lan, "networks"),
                 wanted,
-                _vlan_id,
+                vlan_id_of,
                 lambda row, found: _patched(row, found) == row,
                 _patch,
                 stamp,

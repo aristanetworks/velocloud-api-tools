@@ -56,16 +56,18 @@ def _patch(wire: ProfileWire, row: dict[str, Json], named: _Named) -> None:
         }
 
 
+def vlan_id_of(row: dict[str, Json]) -> int | None:
+    """The VLAN row's ID, the key VLAN puts match rows by."""
+    found = row.get("vlanId")
+    return found if isinstance(found, int) and not isinstance(found, bool) else None
+
+
 def put_vlans(
     wire: ProfileWire, value: Mapping[str, Vlan], ctx: Desired
 ) -> ProfileWire:
     """*wire* with its VLAN rows made *value*; port rows are left as they are."""
     del ctx
     segments = segment_ids(wire)
-
-    def key(row: dict[str, Json]) -> int | None:
-        found = row.get("vlanId")
-        return found if isinstance(found, int) and not isinstance(found, bool) else None
 
     def stamp(vlan_id: int, named: _Named) -> dict[str, Json]:
         mode = "per_edge" if isinstance(named[1].addressing, PerEdge) else "shared"
@@ -81,7 +83,7 @@ def put_vlans(
             put_keyed(
                 rows_at(lan, "networks"),
                 {vlan.vlan_id: (name, vlan) for name, vlan in value.items()},
-                key,
+                vlan_id_of,
                 lambda row, named: read_vlan(row, segments) == named,
                 lambda row, named: _patch(wire, row, named),
                 stamp,
