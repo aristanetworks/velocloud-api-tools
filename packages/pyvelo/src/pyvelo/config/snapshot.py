@@ -1,9 +1,32 @@
 """What one VCO read holds: profiles, edges and objects, as raw JSON."""
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from typing import Final
 
 from pyvelo.core.json import Json, is_dict, is_list
+
+PROFILE_RECORD: Final = frozenset(
+    {"id", "logicalId", "name", "configurationType", "schemaVersion"}
+)
+EDGE_RECORD: Final = frozenset(
+    {
+        "id",
+        "logicalId",
+        "name",
+        "modelNumber",
+        "deviceFamily",
+        "activationState",
+        "edgeState",
+        "licenses",
+    }
+)
+LICENCE: Final = frozenset({"id", "name"})
+OBJECT_ROW: Final = frozenset(
+    {"id", "logicalId", "name", "type", "object", "edgeId", "parentGroupId", "data"}
+)
+PROFILE_MODULES: Final = frozenset({"deviceSettings", "QOS", "firewall"})
+EDGE_MODULES: Final = frozenset({"deviceSettings", "firewall"})
 
 
 @dataclass(frozen=True)
@@ -46,6 +69,80 @@ def _rows(value: Json) -> list[dict[str, Json]]:
     return [_object(row) for row in value]
 
 
+def _kept(row: Mapping[str, Json], keys: frozenset[str]) -> dict[str, Json]:
+    return {key: value for key, value in row.items() if key in keys}
+
+
+def vco_id(row: Mapping[str, Json]) -> int:
+    """The VCO ID of a record or object row."""
+    found = row["id"]
+    if not isinstance(found, int):
+        raise TypeError(f"expected an integer id, got {found!r}")
+    return found
+
+
+def vco_name(row: Mapping[str, Json]) -> str:
+    """The name of a record or object row."""
+    return str(row["name"])
+
+
+def modules_by_name(rows: Iterable[Json]) -> dict[str, dict[str, Json]]:
+    """Module rows, by module name."""
+    return {vco_name(row): row for row in map(_object, rows)}
+
+
+def profile_wire(
+    record: Mapping[str, Json], modules: Mapping[str, dict[str, Json]]
+) -> ProfileWire:
+    """A profile from its record and modules, keeping what the read uses."""
+    return ProfileWire(
+        _kept(record, PROFILE_RECORD),
+        {name: row for name, row in modules.items() if name in PROFILE_MODULES},
+    )
+
+
+def edge_wire(
+    record: Mapping[str, Json],
+    modules: Mapping[str, dict[str, Json]],
+    profile: ProfileWire | None,
+) -> EdgeWire:
+    """An edge from its record, its own modules and its profile."""
+    kept = _kept(record, EDGE_RECORD)
+    if "licenses" in kept:
+        kept["licenses"] = [_kept(row, LICENCE) for row in _rows(kept["licenses"])]
+    own = {name: row for name, row in modules.items() if name in EDGE_MODULES}
+    return EdgeWire(kept, own, profile)
+
+
+def edge_from_stack(
+    record: Mapping[str, Json],
+    stack: Sequence[Mapping[str, Json]],
+    profiles: Mapping[str, ProfileWire],
+) -> EdgeWire:
+    """An edge from its record and configuration stack.
+
+    Its profile is the one in *profiles* of that name, else the stack's.
+    """
+    match stack:
+        case [own, profile]:
+            pass
+        case _:
+            raise ValueError(
+                f"its configuration stack holds {len(stack)} configurations"
+            )
+    found = profiles.get(vco_name(profile))
+    if found is None:
+        found = profile_wire(
+            profile, modules_by_name(_rows(profile.get("modules", [])))
+        )
+    return edge_wire(record, modules_by_name(_rows(own.get("modules", []))), found)
+
+
+def object_rows(rows: Iterable[Json]) -> list[dict[str, Json]]:
+    """Object rows, each keeping what the read uses."""
+    return [_kept(_object(row), OBJECT_ROW) for row in rows]
+
+
 def _modules(entry: dict[str, Json]) -> dict[str, dict[str, Json]]:
     return {name: _object(module) for name, module in _object(entry["modules"]).items()}
 
@@ -55,7 +152,7 @@ def snapshot_from_json(
 ) -> Snapshot:
     """A snapshot from *stage*, with modules inlined in its entries."""
     profiles = {
-        name: ProfileWire(_object(entry["record"]), _modules(entry))
+        name: profile_wire(_object(entry["record"]), _modules(entry))
         for name, entry in (
             (n, _object(e)) for n, e in _object(stage["profiles"]).items()
         )
@@ -64,16 +161,16 @@ def snapshot_from_json(
     for name, value in _object(stage["edges"]).items():
         entry = _object(value)
         profile = entry.get("profile")
-        edges[name] = EdgeWire(
+        edges[name] = edge_wire(
             _object(entry["record"]),
             _modules(entry),
             profiles[profile] if isinstance(profile, str) else None,
         )
-    groups = _rows(stage["address_groups"])
+    groups = object_rows(_rows(stage["address_groups"]))
     return Snapshot(
         profiles=profiles,
         edges=edges,
-        address_groups={str(row["name"]): row for row in groups},
-        services=tuple(_rows(stage["services"])),
+        address_groups={vco_name(row): row for row in groups},
+        services=tuple(object_rows(_rows(stage["services"]))),
         applications=dict(applications),
     )

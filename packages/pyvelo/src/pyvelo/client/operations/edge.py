@@ -6,7 +6,7 @@ hub roles.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from pydantic import RootModel
 
@@ -62,6 +62,10 @@ GetEdgeConfigurationStackResult = tuple[
 GetEdgeConfigurationStackResultModel = RootModel[GetEdgeConfigurationStackResult]
 
 
+class _RawStack(RootModel[list[dict[str, Any]]]):
+    """A configuration stack as the JSON it came as."""
+
+
 class EdgeMixin(Protocol):
     """Operations for edge/ API endpoints."""
 
@@ -100,6 +104,18 @@ class EdgeMixin(Protocol):
             request,
             GetEdgeConfigurationStackResultModel,
         )
+        return result.root
+
+    @domain_tag(EDGE, CONFIG)
+    async def get_edge_configuration_stack_rows(
+        self: VcoClientBaseProtocol, request: GetEdgeConfigurationStack
+    ) -> list[dict[str, Any]]:
+        """The edge's configuration stack, each configuration as the JSON it came as.
+
+        The edge's own configuration comes first, then its profile's, each with
+        its module rows.
+        """
+        result = await self.portal("edge/getEdgeConfigurationStack", request, _RawStack)
         return result.root
 
     @domain_tag(EDGE, PM_QOE)
