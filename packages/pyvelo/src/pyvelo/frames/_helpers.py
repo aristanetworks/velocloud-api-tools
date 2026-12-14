@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 from functools import lru_cache
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 from pyvelo.core import value_or
 from pyvelo.frames.frame import Frame
@@ -12,6 +12,18 @@ if TYPE_CHECKING:
     from enum import StrEnum
 
     from pyvelo.core.base import VcoModel
+    from pyvelo.frames.meta import Direction
+
+
+VERB: Final = {"rx": "received", "tx": "sent"}
+
+
+def split_direction(name: str) -> tuple[str, Direction | None]:
+    if name.endswith("_rx"):
+        return name[:-3], "rx"
+    if name.endswith("_tx"):
+        return name[:-3], "tx"
+    return name, None
 
 
 @lru_cache(maxsize=128)
@@ -38,6 +50,26 @@ def number_cell(value: object) -> object:
     if isinstance(value, float):
         return None if math.isnan(value) else int(value)
     return value
+
+
+def float_cell(value: object) -> float | None:
+    """*value* as a float cell: unset, None and NaN to null."""
+    value = value_or(value, None)
+    if value is None:
+        return None
+    number = float(value)  # pyright: ignore[reportArgumentType]  # VCO numbers
+    return None if math.isnan(number) else number
+
+
+def others_meta(other: Any) -> dict[str, object] | None:
+    """The VCO's others entry as ``FrameMeta.others``: its count and its metrics."""
+    if other is None:
+        return None
+    count, metrics = number_cell(other.count), number_cell(other.metrics)
+    found: dict[str, object] = {} if count is None else {"count": count}
+    if isinstance(metrics, dict):
+        found |= {camel_to_snake(str(k)): v for k, v in metrics.items()}
+    return found
 
 
 def metric_columns(metrics: Iterable[StrEnum]) -> list[str]:

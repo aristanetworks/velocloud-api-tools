@@ -42,6 +42,7 @@ LINK_INTERNAL_ID: Final = _label(
     "link_internal_id", "The link's internal ID (link insights call it linkLogicalId)."
 )
 INTERFACE: Final = _label("interface", "The interface the link runs on.")
+INTERFACE_NAME: Final = _label("interface_name", "The interface's name on the edge.")
 ISP: Final = _label("isp", "The link's internet service provider.")
 SEGMENT_NAME: Final = _label("segment_name", "The segment's name.")
 APP_NAME: Final = _label("app_name", "The application's name.")
@@ -70,6 +71,7 @@ ENTITY_KEYS: Final[Mapping[str, tuple[str, ...]]] = {
     "enterprise": ("enterprise_id",),
     "edge": ("enterprise_id", "edge_id"),
     "link": ("enterprise_id", "edge_id", "link_id"),
+    "interface": ("enterprise_id", "edge_id", "interface_name"),
     "path": ("enterprise_id", "edge_id", "peer_type", "peer_id"),
     "segment": ("enterprise_id", "segment_id"),
     "app": ("enterprise_id", "edge_id", "app_id"),

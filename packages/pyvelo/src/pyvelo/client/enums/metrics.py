@@ -229,8 +229,6 @@ class LinkMetric(StrEnum):
     UNENCRYPTED_BYTES_TX = "unencryptedBytesTx"
     UNENCRYPTED_PACKETS_RX = "unencryptedPacketsRx"
     UNENCRYPTED_PACKETS_TX = "unencryptedPacketsTx"
-    BEST_BW_KBPS_RX = "bestBwKbpsRx"
-    BEST_BW_KBPS_TX = "bestBwKbpsTx"
     BEST_JITTER_MS_RX = "bestJitterMsRx"
     BEST_JITTER_MS_TX = "bestJitterMsTx"
     BEST_LATENCY_MS_RX = "bestLatencyMsRx"
@@ -242,7 +240,6 @@ class LinkMetric(StrEnum):
     SIGNAL_STRENGTH = "signalStrength"
     SCORE_TX = "scoreTx"
     SCORE_RX = "scoreRx"
-    STATE = "state"
     AUTO_DUAL_MODE = "autoDualMode"
     MAX_INTERVAL_BPS_RX = "maxIntervalBpsRx"
     MAX_INTERVAL_BPS_TX = "maxIntervalBpsTx"
@@ -430,8 +427,6 @@ class AggregateEdgeLinkMetric(StrEnum):
     UNENCRYPTED_BYTES_TX = "unencryptedBytesTx"
     UNENCRYPTED_PACKETS_RX = "unencryptedPacketsRx"
     UNENCRYPTED_PACKETS_TX = "unencryptedPacketsTx"
-    BEST_BW_KBPS_RX = "bestBwKbpsRx"
-    BEST_BW_KBPS_TX = "bestBwKbpsTx"
     BEST_JITTER_MS_RX = "bestJitterMsRx"
     BEST_JITTER_MS_TX = "bestJitterMsTx"
     BEST_LATENCY_MS_RX = "bestLatencyMsRx"
@@ -443,12 +438,7 @@ class AggregateEdgeLinkMetric(StrEnum):
     SIGNAL_STRENGTH = "signalStrength"
     SCORE_TX = "scoreTx"
     SCORE_RX = "scoreRx"
-    STATE = "state"
     AUTO_DUAL_MODE = "autoDualMode"
-    MAX_INTERVAL_BPS_RX = "maxIntervalBpsRx"
-    MAX_INTERVAL_BPS_TX = "maxIntervalBpsTx"
-    MIN_INTERVAL_BPS_RX = "minIntervalBpsRx"
-    MIN_INTERVAL_BPS_TX = "minIntervalBpsTx"
 
 
 class StatusMetric(StrEnum):

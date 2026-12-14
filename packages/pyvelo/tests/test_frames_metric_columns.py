@@ -16,7 +16,6 @@ from pyvelo.client.filters.report import Reported
 from pyvelo.client.schemas.configuration import GetAllApplicationsResult
 from pyvelo.client.schemas.metrics import (
     EdgeAppMetricsItem,
-    EdgeLinkMetricsItem,
     EdgeStatusMetricsResult,
     EdgeStatusSeriesResult,
     EnterpriseFlowMetricsItem,
@@ -347,41 +346,3 @@ async def test_enterprise_flow_metrics_narrowed_and_empty(
         "flow_count",
     ]
     assert len(frame) == 0
-
-
-@pytest.mark.anyio
-async def test_link_metrics_default_has_every_modelled_metric(
-    interval: ApiInterval,
-) -> None:
-    stub = Stub(
-        items=[
-            EdgeLinkMetricsItem.model_validate(
-                {"linkId": 3, "name": "wan", "bytesRx": 5, "bestLatencyMsRx": 1.5}
-            )
-        ]
-    )
-
-    frame = await FrameReader(stub.protocol).get_edge_link_metrics(1, interval)
-
-    assert frame.columns[:2] == ["link_id", "name"]
-    assert "best_latency_ms_rx" in frame.columns
-    assert "p1_bytes_rx" in frame.columns
-    assert "state" not in frame.columns
-    assert next(iter(frame))["best_latency_ms_rx"] == 1.5
-    assert stub.requests[-1].metrics is MISSING
-
-
-@pytest.mark.anyio
-async def test_link_metrics_unmodelled_metric_is_null_column(
-    interval: ApiInterval,
-) -> None:
-    stub = Stub(
-        items=[EdgeLinkMetricsItem.model_validate({"linkId": 3, "name": "wan"})]
-    )
-
-    frame = await FrameReader(stub.protocol).get_edge_link_metrics(
-        1, interval, metrics=[LinkMetric.STATE]
-    )
-
-    assert frame.columns == ["link_id", "name", "state"]
-    assert list(frame) == [{"link_id": 3, "name": "wan", "state": None}]

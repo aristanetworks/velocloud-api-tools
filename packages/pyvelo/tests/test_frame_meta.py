@@ -314,6 +314,7 @@ LABELS = [
     id_columns.LINK_NAME,
     id_columns.LINK_LOGICAL_ID,
     id_columns.INTERFACE,
+    id_columns.INTERFACE_NAME,
     id_columns.ISP,
     id_columns.SEGMENT_NAME,
     id_columns.APP_NAME,

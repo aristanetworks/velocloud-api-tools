@@ -42,6 +42,7 @@ from pyvelo.frames._helpers import (
     camel_to_snake,
     metric_columns,
     number_cell,
+    others_meta,
     split_synthetic_other,
 )
 from pyvelo.frames._time import (
@@ -329,16 +330,6 @@ async def read_edge_flow_series(  # noqa: PLR0913 (one argument per VCO request 
     return items, interval, steps
 
 
-def _others(other: Any) -> dict[str, object] | None:
-    if other is None:
-        return None
-    count, metrics = number_cell(other.count), number_cell(other.metrics)
-    found: dict[str, object] = {} if count is None else {"count": count}
-    if isinstance(metrics, dict):
-        found |= {camel_to_snake(str(k)): v for k, v in metrics.items()}
-    return found
-
-
 def _parents(ctx: FlowContext) -> list[Col]:
     return [ENTERPRISE_ID] if ctx.edge_id is None else [ENTERPRISE_ID, EDGE_ID]
 
@@ -433,7 +424,7 @@ def _totals_frame(
         interval_start=ctx.interval.start,
         interval_end=ctx.interval.end,
         warnings=[INTERVAL_AS_REQUESTED],
-        others=_others(other),
+        others=others_meta(other),
     )
 
 
