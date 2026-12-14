@@ -3,16 +3,29 @@ from dataclasses import dataclass
 from typing import Final
 
 from put_context import Wire
+from put_frame_rows import Rows, without
+from put_frames_lan import (
+    EDGE_INTERFACE_KEYS,
+    EDGE_POOL,
+    PORT_KEYS,
+    VLAN_KEYS,
+    port_rows,
+    routed_rows,
+    vlan_rows,
+    without_ports,
+    without_routed,
+    without_vlans,
+)
+from put_frames_routing import BGP_KEYS, bgp_rows, without_bgp
+from put_frames_vpn import (
+    CLOUD_SECURITY_KEYS,
+    VPN_KEYS,
+    segment_blocks,
+    without_segment_blocks,
+)
 from pyvelo.config.bindings.cloud_security_get import PROVIDER_REF
-from pyvelo.config.bindings.helpers import as_list, rows_at, segment_name
-from pyvelo.config.bindings.interfaces_get import ROLES
-from pyvelo.config.bindings.interfaces_put import port_template
-from pyvelo.config.model.common import lan_ports
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
-from pyvelo.core.json import Json, copy_json, is_dict
-from pyvelo.wire.families import FAMILIES
-
-type Rows = dict[object, dict[str, Json]]
+from pyvelo.core.json import Json, is_dict
 
 
 @dataclass(frozen=True)
@@ -52,210 +65,24 @@ def _refs(wire: Wire, module: str) -> dict[str, Json]:
     return found if is_dict(found) else {}
 
 
-def without(item: dict[str, Json], mapped: frozenset[str]) -> dict[str, Json]:
-    kept = copy_json(item)
-    for dotted in mapped:
-        *parents, last = dotted.split(".")
-        at: Json = kept
-        for key in parents:
-            at = at.get(key) if is_dict(at) else None
-        if is_dict(at):
-            at.pop(last, None)
-    return kept
-
-
-PORT_LISTS: Final = (("lan", "interfaces"), ("routedInterfaces",))
-
-
-def _vlan_rows(data: dict[str, Json]) -> Rows:
-    return {row.get("vlanId"): row for row in rows_at(data, "lan", "networks")}
-
-
-def _without_vlans(data: dict[str, Json]) -> Json:
-    return without(data, frozenset({"lan.networks"}))
-
-
-def _blocks(data: dict[str, Json]) -> dict[str, dict[str, Json]]:
-    models = data.get("models")
-    found = models if is_dict(models) else {}
-    return {f: b for f, b in found.items() if is_dict(b) and f in FAMILIES}
-
-
-def _rebuilt_role(family: str, row: dict[str, Json]) -> Json:
-    role = ROLES.get(row.get("wanOverlay"))
-    if role is None or port_template(f"routed_{role}_port", family) is None:
-        return None
-    return role
-
-
-def _port_rows(data: dict[str, Json]) -> Rows:
-    return {
-        (family, ".".join(path), name, _rebuilt_role(family, row)): row
-        for family, block in _blocks(data).items()
-        for path in PORT_LISTS
-        for row in rows_at(block, *path)
-        if (name := row.get("name")) in lan_ports(family)
-    }
-
-
-def _without_ports(data: dict[str, Json]) -> Json:
-    kept = copy_json(data)
-    for family, block in _blocks(kept).items():
-        for *parents, last in PORT_LISTS:
-            at: Json = block
-            for key in parents:
-                at = at.get(key) if is_dict(at) else None
-            if is_dict(at) and isinstance(rows := at.get(last), list):
-                at[last] = [
-                    r
-                    for r in rows
-                    if not (is_dict(r) and r.get("name") in lan_ports(family))
-                ]
-    return kept
-
-
-def _routed_rows(data: dict[str, Json]) -> Rows:
-    return {row.get("name"): row for row in rows_at(data, "routedInterfaces")}
-
-
-def _without_routed(data: dict[str, Json]) -> Json:
-    return without(data, frozenset({"routedInterfaces"}))
-
-
-def _bgp_rows(data: dict[str, Json]) -> Rows:
-    return {
-        segment_name(entry): {"bgp": block}
-        for entry in as_list(data.get("segments"))
-        if is_dict(entry) and is_dict(block := entry.get("bgp"))
-    }
-
-
-def _without_bgp(data: dict[str, Json]) -> Json:
-    kept = copy_json(data)
-    for entry in as_list(kept.get("segments")):
-        if is_dict(entry):
-            entry.pop("bgp", None)
-            entry.pop("routeMapsVersion", None)
-    return kept
-
-
-def _segment_blocks(key: str) -> Callable[[dict[str, Json]], Rows]:
-    def rows(data: dict[str, Json]) -> Rows:
-        return {
-            segment_name(entry): block
-            for entry in as_list(data.get("segments"))
-            if is_dict(entry) and is_dict(block := entry.get(key))
-        }
-
-    return rows
-
-
-def _without_segment_blocks(key: str) -> Callable[[dict[str, Json]], Json]:
-    def rest(data: dict[str, Json]) -> Json:
-        kept = copy_json(data)
-        for entry in as_list(kept.get("segments")):
-            if is_dict(entry):
-                entry.pop(key, None)
-        return kept
-
-    return rest
-
-
-EDGE_POOL: Final = frozenset(
-    {"cidrIp", "cidrPrefix", "netmask", "baseDhcpAddr", "numDhcpAddr", "staticReserved"}
-)
-
 FRAMES: Final[dict[tuple[str, str], Frame]] = {
-    ("Profile", "vlans"): Frame(
-        "deviceSettings",
-        _vlan_rows,
-        frozenset(
-            {
-                "name",
-                "segmentId",
-                "bindEdgeAddress",
-                "cidrIp",
-                "cidrPrefix",
-                "netmask",
-                "baseDhcpAddr",
-                "numDhcpAddr",
-                "staticReserved",
-                "advertise",
-                "dhcp.leaseTimeSeconds",
-            }
-        ),
-        _without_vlans,
-    ),
-    ("Profile", "models"): Frame(
-        "deviceSettings",
-        _port_rows,
-        frozenset(
-            {
-                "portMode",
-                "vlanIds",
-                "untaggedVlan",
-                "disabled",
-                "wanOverlay",
-                "v6Detail.wanOverlay",
-                "addressing.type",
-                "segmentId",
-                "natDirect",
-                "edgeToEdgeEncryption",
-                "advertise",
-                "underlayAccounting",
-            }
-        ),
-        _without_ports,
-    ),
+    ("Profile", "vlans"): Frame("deviceSettings", vlan_rows, VLAN_KEYS, without_vlans),
+    ("Profile", "models"): Frame("deviceSettings", port_rows, PORT_KEYS, without_ports),
     ("Profile", "vpn"): Frame(
-        "deviceSettings",
-        _segment_blocks("vpn"),
-        frozenset(
-            {
-                "enabled",
-                "edgeToEdgeHub.enabled",
-                "edgeToEdgeHub.vpnHubs",
-                "backHaulEdges",
-                "conditionalBackhaul",
-            }
-        ),
-        _without_segment_blocks("vpn"),
+        "deviceSettings", segment_blocks("vpn"), VPN_KEYS, without_segment_blocks("vpn")
     ),
     ("Profile", "cloud_security"): Frame(
         "deviceSettings",
-        _segment_blocks("css"),
-        frozenset({"enabled", "provider", "config"}),
-        _without_segment_blocks("css"),
+        segment_blocks("css"),
+        CLOUD_SECURITY_KEYS,
+        without_segment_blocks("css"),
         frozenset({PROVIDER_REF}),
     ),
-    ("Edge", "vlans"): Frame("deviceSettings", _vlan_rows, EDGE_POOL, _without_vlans),
+    ("Edge", "vlans"): Frame("deviceSettings", vlan_rows, EDGE_POOL, without_vlans),
     ("Edge", "interfaces"): Frame(
-        "deviceSettings",
-        _routed_rows,
-        frozenset(
-            {
-                "addressing.cidrIp",
-                "addressing.cidrPrefix",
-                "addressing.netmask",
-                "addressing.gateway",
-                "override",
-                "dhcpServer",
-                "v6Detail.dhcpServer.ip",
-                "v6Detail.dhcpServer.options",
-                "v6Detail.dhcpServer.prefixDelegation",
-            }
-        ),
-        _without_routed,
+        "deviceSettings", routed_rows, EDGE_INTERFACE_KEYS, without_routed
     ),
-    ("Edge", "bgp"): Frame(
-        "deviceSettings",
-        _bgp_rows,
-        frozenset(
-            f"bgp.{key}"
-            for key in ("enabled", "override", "ASN", "asn", "neighbors", "filters")
-        ),
-        _without_bgp,
-    ),
+    ("Edge", "bgp"): Frame("deviceSettings", bgp_rows, BGP_KEYS, without_bgp),
 }
 
 
