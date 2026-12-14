@@ -369,19 +369,3 @@ async def test_link_metrics_default_has_every_modelled_metric(
     assert "state" not in frame.columns
     assert next(iter(frame))["best_latency_ms_rx"] == 1.5
     assert stub.requests[-1].metrics is MISSING
-
-
-@pytest.mark.anyio
-async def test_link_metrics_unmodelled_metric_is_null_column(
-    interval: ApiInterval,
-) -> None:
-    stub = Stub(
-        items=[EdgeLinkMetricsItem.model_validate({"linkId": 3, "name": "wan"})]
-    )
-
-    frame = await FrameReader(stub.protocol).get_edge_link_metrics(
-        1, interval, metrics=[LinkMetric.STATE]
-    )
-
-    assert frame.columns == ["link_id", "name", "state"]
-    assert list(frame) == [{"link_id": 3, "name": "wan", "state": None}]

@@ -584,16 +584,17 @@ class FrameReader:
         return items_to_frame(
             result,
             [
-                "name",
-                "interface",
-                "bytes_in",
-                "bytes_out",
-                "packets_in",
-                "packets_out",
-                "errors_in",
-                "errors_out",
-                "drops_in",
-                "drops_out",
+                "interface_name",
+                "interface_type",
+                "state",
+                "bytes_rx",
+                "bytes_tx",
+                "packets_rx",
+                "packets_tx",
+                "errors_rx",
+                "errors_tx",
+                "dropped_rx",
+                "dropped_tx",
             ],
         )
 
