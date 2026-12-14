@@ -98,8 +98,6 @@ from pyvelo.client.schemas.metrics import (
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Sequence
 
-    from pydantic import BaseModel
-
     from pyvelo.client._client_protocol import VcoClientBaseProtocol
     from pyvelo.client.filters.report import FilterReport
     from pyvelo.client.filters.request import FilterableRequest
@@ -129,17 +127,8 @@ async def _reported[T](
     return Reported(found, report_or_none(report))
 
 
-async def _ranked[T: BaseModel](
-    client: VcoClientBaseProtocol,
-    method: str,
-    request: FilterableRequest,
-    item_type: type[T],
-    sort: Sort | None,
-) -> Reported[list[T]]:
-    plan = split(None, type(request).filterable, None, sort=sort)
-    return await _reported(
-        client.portal_list(method, plan.request(request), item_type), plan.report
-    )
+def _ranks_only(request: FilterableRequest, sort: Sort | None) -> Split[Any]:
+    return split(None, type(request).filterable, None, sort=sort)
 
 
 class MetricsMixin(Protocol):
@@ -791,12 +780,14 @@ class MetricsMixin(Protocol):
         *sort*, threats count unless told, and keeps its top rows; the
         ``filter_report`` beside them records the rank sent.
         """
-        return await _ranked(
-            self,
-            "metrics/getEdgeFirewallIdpsMetrics",
-            request,
-            FirewallIdpsMetricsItem,
-            sort,
+        plan = _ranks_only(request, sort)
+        return await _reported(
+            self.portal_list(
+                "metrics/getEdgeFirewallIdpsMetrics",
+                plan.request(request),
+                FirewallIdpsMetricsItem,
+            ),
+            plan.report,
         )
 
     @domain_tag(SECURITY)
@@ -836,12 +827,14 @@ class MetricsMixin(Protocol):
         unless told, and keeps its top rows; the ``filter_report`` beside them
         records the rank sent.
         """
-        return await _ranked(
-            self,
-            "metrics/getEdgeFirewallMaliciousIpMetrics",
-            request,
-            FirewallMaliciousIpMetricsItem,
-            sort,
+        plan = _ranks_only(request, sort)
+        return await _reported(
+            self.portal_list(
+                "metrics/getEdgeFirewallMaliciousIpMetrics",
+                plan.request(request),
+                FirewallMaliciousIpMetricsItem,
+            ),
+            plan.report,
         )
 
     @domain_tag(SECURITY)
@@ -898,12 +891,14 @@ class MetricsMixin(Protocol):
         threats count unless told, and keeps its top rows; the ``filter_report``
         beside them records the rank sent.
         """
-        return await _ranked(
-            self,
-            "metrics/getEdgeFirewallUrlReputationMetrics",
-            request,
-            FirewallUrlReputationMetricsItem,
-            sort,
+        plan = _ranks_only(request, sort)
+        return await _reported(
+            self.portal_list(
+                "metrics/getEdgeFirewallUrlReputationMetrics",
+                plan.request(request),
+                FirewallUrlReputationMetricsItem,
+            ),
+            plan.report,
         )
 
     @domain_tag(SECURITY)
@@ -985,12 +980,14 @@ class MetricsMixin(Protocol):
         ranks by *sort*, total threats count unless told, and keeps its top rows;
         the ``filter_report`` beside them records the rank sent.
         """
-        return await _ranked(
-            self,
-            "metrics/getEnterpriseFirewallEdgeSummaryMetrics",
-            request,
-            FirewallEdgeSummaryMetricsItem,
-            sort,
+        plan = _ranks_only(request, sort)
+        return await _reported(
+            self.portal_list(
+                "metrics/getEnterpriseFirewallEdgeSummaryMetrics",
+                plan.request(request),
+                FirewallEdgeSummaryMetricsItem,
+            ),
+            plan.report,
         )
 
     @domain_tag(SECURITY)
@@ -1007,12 +1004,14 @@ class MetricsMixin(Protocol):
         over the interval. The VCO ranks by *sort*, threats count unless told, and
         keeps its top rows; the ``filter_report`` beside them records the rank sent.
         """
-        return await _ranked(
-            self,
-            "metrics/getEnterpriseFirewallMaliciousIpMetrics",
-            request,
-            FirewallMaliciousIpMetricsItem,
-            sort,
+        plan = _ranks_only(request, sort)
+        return await _reported(
+            self.portal_list(
+                "metrics/getEnterpriseFirewallMaliciousIpMetrics",
+                plan.request(request),
+                FirewallMaliciousIpMetricsItem,
+            ),
+            plan.report,
         )
 
     @domain_tag(SECURITY)
@@ -1068,12 +1067,14 @@ class MetricsMixin(Protocol):
         threats count unless told, and keeps its top rows; the ``filter_report``
         beside them records the rank sent.
         """
-        return await _ranked(
-            self,
-            "metrics/getEnterpriseFirewallUrlReputationMetrics",
-            request,
-            FirewallUrlReputationMetricsItem,
-            sort,
+        plan = _ranks_only(request, sort)
+        return await _reported(
+            self.portal_list(
+                "metrics/getEnterpriseFirewallUrlReputationMetrics",
+                plan.request(request),
+                FirewallUrlReputationMetricsItem,
+            ),
+            plan.report,
         )
 
     @domain_tag(PM_HEALTH)
