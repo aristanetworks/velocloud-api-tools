@@ -12,7 +12,7 @@ import pytest
 from pydantic import MISSING, BaseModel, ValidationError
 from pyvelo.client import FilterError
 from pyvelo.client.filters import translate as translate_module
-from pyvelo.client.filters.report import FilterReport
+from pyvelo.client.filters.report import FilterReport, report_or_none
 from pyvelo.client.filters.spec import (
     Date,
     EnumOf,
@@ -21,6 +21,7 @@ from pyvelo.client.filters.spec import (
     IdOf,
     Integer,
     Number,
+    QuickSearch,
     Text,
     Widen,
     client,
@@ -1087,3 +1088,63 @@ def test_a_sort_given_as_one_key_is_refused_with_its_list_form() -> None:
 def test_a_sort_given_as_text_is_refused_with_the_list_form() -> None:
     with pytest.raises(FilterError, match=r"not the text 'score': give \[S\.<field>"):
         _ = split(None, _spec(), None, sort="score")  # pyright: ignore[reportArgumentType]  # text, not keys
+
+
+_QUICK_SPEC = dataclasses.replace(
+    GetEnterpriseEdges.filterable,
+    quick_search=QuickSearch(("name", "serial_number"), "escape"),
+)
+
+
+def test_quick_search_is_escaped_and_reported() -> None:
+    plan = split(None, _QUICK_SPEC, None, quick_search="50%_off\\x")
+    assert plan.quick_search == "50\\%\\_off\\\\x"
+    assert plan.report.quick_search == ("50%_off\\x", ("name", "serial_number"))
+    assert report_or_none(plan.report) is not None
+
+
+def test_quick_search_reaches_the_request() -> None:
+    plan = split(None, _QUICK_SPEC, None, quick_search="edge")
+    assert plan.request(GetEnterpriseEdges(enterprise_id=1)).quick_search == "edge"
+
+
+@pytest.mark.parametrize("text", ["", "   "])
+def test_blank_quick_search_is_refused(text: str) -> None:
+    with pytest.raises(FilterError, match="quick_search"):
+        _ = split(None, _QUICK_SPEC, None, quick_search=text)
+
+
+def test_quick_search_on_a_read_without_it_is_refused() -> None:
+    with pytest.raises(FilterError, match="no quick search"):
+        _ = split(None, GetEnterpriseEvents.filterable, None, quick_search="x")
+
+
+def test_refuse_literal_refuses_wildcards() -> None:
+    spec = dataclasses.replace(
+        _QUICK_SPEC, quick_search=QuickSearch(("name",), "refuse")
+    )
+    with pytest.raises(FilterError, match="wildcard"):
+        _ = split(None, spec, None, quick_search="a_b")
+    assert split(None, spec, None, quick_search="ab").quick_search == "ab"
+
+
+def test_native_literal_is_sent_as_given_and_capped() -> None:
+    spec = dataclasses.replace(
+        _QUICK_SPEC, quick_search=QuickSearch(("name",), "native", max_length=255)
+    )
+    assert split(None, spec, None, quick_search="a_b").quick_search == "a_b"
+    with pytest.raises(FilterError, match="255"):
+        _ = split(None, spec, None, quick_search="x" * 256)
+
+
+def test_a_request_that_sets_quick_search_is_refused() -> None:
+    plan = split(None, _QUICK_SPEC, None, quick_search="edge")
+    with pytest.raises(FilterError, match="quick_search"):
+        _ = plan.request(GetEnterpriseEdges(enterprise_id=1, quick_search="other"))
+
+
+def test_json_schema_offers_quick_search_only_when_declared() -> None:
+    offered: dict[str, object] = _QUICK_SPEC.json_schema()
+    other: dict[str, object] = GetEnterpriseEvents.filterable.json_schema()
+    assert "quick_search" in json.dumps(offered)
+    assert "quick_search" not in json.dumps(other)

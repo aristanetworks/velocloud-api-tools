@@ -36,6 +36,7 @@ Declarations that shape what is sent beyond the caller's filter and sort:
 | ``widen`` | ``FilterSpec`` | ``Widen``s lifting a narrowing the VCO makes itself |
 | ``default_sort`` | ``FilterSpec`` | sent and reported when the caller gives no sort |
 | ``ranks`` | ``FilterSpec`` | metrics the VCO ranks by, descending, as ``sort`` |
+| ``QuickSearch`` | ``FilterSpec`` | the fields a text search covers; its literal form |
 """
 
 import hashlib
@@ -618,6 +619,15 @@ def _probe(field: str, op: Op) -> Condition:
 
 
 @dataclass(frozen=True)
+class QuickSearch:
+    """The request fields a quick search covers, and how its text is sent literally."""
+
+    fields: tuple[str, ...]
+    literal: Literal["escape", "refuse", "native"]
+    max_length: int | None = None
+
+
+@dataclass(frozen=True)
 class FilterSpec[W]:
     """The filterable fields of one read method and the form the VCO takes them in."""
 
@@ -649,6 +659,8 @@ class FilterSpec[W]:
     """Sent when the caller gives no sort; every key is one the VCO sorts."""
     ranks: Mapping[str, str] = dataclass_field(default_factory=dict, kw_only=True)
     """Sort names the VCO ranks by, descending only, sent as the request's ``sort``."""
+    quick_search: QuickSearch | None = dataclass_field(default=None, kw_only=True)
+    """The text search the VCO offers, with how its text is sent literally."""
 
     @property
     def ranks_only(self) -> bool:
@@ -835,7 +847,7 @@ class FilterSpec[W]:
         conditions = [_condition_schema(field_) for field_ in self.fields]
         digest = hashlib.sha256(json.dumps(conditions).encode()).hexdigest()
         ref = f"urn:pyvelo:filter:{digest[:16]}"
-        return {
+        schema: JsonObject = {
             "$id": ref,
             "oneOf": [
                 *conditions,
@@ -843,3 +855,12 @@ class FilterSpec[W]:
                 _group_schema("any", ref),
             ],
         }
+        if self.quick_search is not None:
+            schema["properties"] = {
+                "quick_search": {
+                    "type": "string",
+                    "description": "Text to find in "
+                    + ", ".join(self.quick_search.fields),
+                }
+            }
+        return schema

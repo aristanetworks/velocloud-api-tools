@@ -134,10 +134,16 @@ class Split[W](NamedTuple):
     sort_key: SortKeyFn | None
     report: FilterReport
     rank: str | None = None
+    quick_search: str | None = None
 
     def request[R: VcoModel](self, request: R) -> R:
         """*request* carrying the VCO's filter, request fields and sort keys."""
-        update: dict[str, object] = dict(self.params)
+        update: dict[str, object] = {
+            **self.params,
+            **(
+                {} if self.quick_search is None else {"quick_search": self.quick_search}
+            ),
+        }
         if self.server is not None:
             update["filters"] = self.server
         if self.sort_by:
@@ -161,6 +167,7 @@ class Split[W](NamedTuple):
                     f"as sent but silently dropped. Request fields: "
                     f"{', '.join(map(repr, fields))}"
                 )
+        self._refuse_set_quick_search(request)
         for name in self.params:
             if getattr(request, name) is not MISSING:
                 raise FilterError(
@@ -172,6 +179,15 @@ class Split[W](NamedTuple):
             checked = type(request).model_validate({**dict(request), **self.params})
             update.update({name: getattr(checked, name) for name in self.params})
         return request.model_copy(update=update) if update else request
+
+    def _refuse_set_quick_search(self, request: VcoModel) -> None:
+        if self.quick_search is not None and (
+            getattr(request, "quick_search", MISSING) is not MISSING
+        ):
+            raise FilterError(
+                "the request already sets 'quick_search', and the quick_search= "
+                "keyword would silently replace it: set it in one place, the keyword"
+            )
 
     def apply[T](self, paged: "Paged[T]") -> "Paged[T]":
         """*paged* filtered and sorted by pyvelo's part, recording the report if any."""
@@ -536,6 +552,7 @@ def split[W](
     ids: IdentityLookup | None,
     *,
     sort: Sort | None = None,
+    quick_search: str | None = None,
 ) -> Split[W]:
     """Check *filter* and *sort* against *spec*; split them into the VCO's and pyvelo's.
 
@@ -548,6 +565,7 @@ def split[W](
     pyvelo, an ``Any_`` holding one whole.
     """
     _refuse_bare_sort_key(sort, spec)
+    sent_text = _quick_text(quick_search, spec)
     sort = sort or list(spec.default_sort)
     children = _with_defaults(filter, spec)
     for child in children:
@@ -578,6 +596,9 @@ def split[W](
         sorts.sent,
         sorts.local,
         tuple(widenings),
+        None
+        if quick_search is None or spec.quick_search is None
+        else (quick_search, spec.quick_search.fields),
     )
     sort_by = (
         [spec.sort_item(name, direction) for name, direction in sorts.keys]
@@ -585,8 +606,39 @@ def split[W](
         else []
     )
     return Split(
-        server, params, predicate, sort_by, sorts.client_key, report, sorts.rank
+        server,
+        params,
+        predicate,
+        sort_by,
+        sorts.client_key,
+        report,
+        sorts.rank,
+        sent_text,
     )
+
+
+def _quick_text(text: str | None, spec: FilterSpec[Any]) -> str | None:
+    if text is None:
+        return None
+    declared = spec.quick_search
+    if declared is None:
+        raise FilterError(
+            "this read has no quick search: the text would be dropped, not searched"
+        )
+    if not text.strip():
+        raise FilterError("quick_search is blank, which would match every row")
+    if declared.max_length is not None and len(text) > declared.max_length:
+        raise FilterError(
+            f"quick_search is {len(text)} characters; the VCO takes at most "
+            f"{declared.max_length}, and would cut or refuse the rest"
+        )
+    if declared.literal == "refuse" and ("_" in text or "%" in text):
+        raise FilterError(
+            "quick_search holds a wildcard ('_' or '%'), which would match other rows"
+        )
+    if declared.literal == "escape":
+        return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return text
 
 
 def _getter(field_: Field) -> Callable[[object], object]:

@@ -7,17 +7,19 @@ from pyvelo.core.filters import Filter, SortKey
 
 
 class FilterReport(NamedTuple):
-    """Filter parts and sort keys applied by the VCO and pyvelo; widenings sent too."""
+    """Filter, sort and quick search as applied by the VCO and pyvelo; widenings too."""
 
     sent: tuple[Filter, ...]
     local: tuple[Filter, ...]
     sort_sent: tuple[SortKey, ...] = ()
     sort_local: tuple[SortKey, ...] = ()
     widened: tuple[Filter, ...] = ()
+    quick_search: tuple[str, tuple[str, ...]] | None = None
+    notes: tuple[str, ...] = ()
 
 
 def report_or_none(report: FilterReport) -> FilterReport | None:
-    """*report*, or None when the read applied no filter and no sort."""
+    """*report*, or None when the read applied no filter, sort or quick search."""
     return report if any(report) else None
 
 
