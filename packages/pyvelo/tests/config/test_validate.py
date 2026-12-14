@@ -1,0 +1,253 @@
+import shutil
+from dataclasses import replace
+from pathlib import Path, PurePosixPath
+
+import pytest
+from config_strategies import Drawn, documents, targets
+from hypothesis import given
+from pyvelo.config.load import Documents, load_documents
+from pyvelo.config.model import ResourceKey, Target
+from pyvelo.config.problems import DocumentError, Problem
+from pyvelo.config.validate import check, dangling, references, validate
+
+DATA = Path(__file__).parent / "hub_and_spokes"
+SPOKE_2 = PurePosixPath("edges/ut1-spoke-2.yaml")
+SPOKE = PurePosixPath("profiles/ut1-spoke.yaml")
+HUB = PurePosixPath("profiles/ut1-hub.yaml")
+HUB_1 = PurePosixPath("edges/ut1-hub-1.yaml")
+TARGET = PurePosixPath("target.yaml")
+
+
+@pytest.fixture
+def root(tmp_path: Path) -> Path:
+    shutil.copytree(DATA, tmp_path / "docs")
+    return tmp_path / "docs"
+
+
+def edit(root: Path, name: PurePosixPath, old: str, new: str) -> None:
+    path = root / name
+    text = path.read_text()
+    assert old in text
+    path.write_text(text.replace(old, new))
+
+
+def found(root: Path) -> tuple[Problem, ...]:
+    return validate(load_documents(root))
+
+
+def test_hub_and_spokes_is_valid(root: Path) -> None:
+    docs = load_documents(root)
+    assert validate(docs) == ()
+    assert check(docs) is docs
+
+
+def test_references_of_a_profile(root: Path) -> None:
+    docs = load_documents(root)
+    assert references(docs.profiles["ut1-spoke"]) == {
+        ResourceKey("AddressGroup", "ut1-dc-servers"),
+        ResourceKey("Edge", "ut1-hub-1"),
+    }
+    assert references(docs.profiles["ut1-hub"]) == frozenset()
+
+
+def test_references_of_an_edge(root: Path) -> None:
+    docs = load_documents(root)
+    assert references(docs.edges["ut1-spoke-1"]) == {
+        ResourceKey("Profile", "ut1-spoke")
+    }
+
+
+def test_dangling_ignores_completeness(root: Path) -> None:
+    edit(root, SPOKE_2, "  guest: {address: 10.2.20.1/24}\n", "")
+    docs = load_documents(root)
+    assert dangling(docs) == ()
+    assert len(validate(docs)) == 1
+
+
+def test_unknown_hub_is_reported_where_it_is_named(root: Path) -> None:
+    edit(root, SPOKE, "hubs: [ut1-hub-1]", "hubs: [ut1-hub-9]")
+    [problem] = dangling(load_documents(root))
+    assert problem.file == SPOKE
+    assert problem.location == 'segments["Global Segment"].vpn.hubs'
+    assert problem.message == (
+        "no Edge named ut1-hub-9; name one of: ut1-hub-1, ut1-spoke-1, ut1-spoke-2"
+    )
+
+
+def test_unknown_address_group_in_a_rule(root: Path) -> None:
+    edit(root, SPOKE, "address_group: ut1-dc-servers", "address_group: nope")
+    [problem] = dangling(load_documents(root))
+    assert problem.file == SPOKE
+    assert problem.location == "firewall.block-x.match.destination.address_group"
+    assert problem.message == "no AddressGroup named nope; name one of: ut1-dc-servers"
+
+
+def test_unknown_profile(root: Path) -> None:
+    edit(root, SPOKE_2, "profile: ut1-spoke", "profile: nope")
+    [problem] = found(root)
+    assert problem.file == SPOKE_2
+    assert problem.location == "profile"
+    assert problem.message.startswith("no Profile named nope; name one of: ")
+
+
+def test_edge_vlan_unknown_to_its_profile(root: Path) -> None:
+    edit(root, SPOKE_2, "  guest:", "  lobby:")
+    problems = found(root)
+    assert (
+        Problem(
+            SPOKE_2,
+            "vlans",
+            "lobby is not one of profile ut1-spoke's vlans;"
+            " name one of: corp, guest, voice",
+        )
+        in problems
+    )
+
+
+def test_dangling_profile_reports_only_the_reference(root: Path) -> None:
+    edit(root, SPOKE_2, "profile: ut1-spoke", "profile: nope")
+    edit(root, SPOKE_2, "  guest:", "  lobby:")
+    [problem] = found(root)
+    assert problem.location == "profile"
+
+
+def test_per_edge_vlan_without_an_address(root: Path) -> None:
+    edit(root, SPOKE_2, "  guest: {address: 10.2.20.1/24}\n", "")
+    assert found(root) == (
+        Problem(
+            SPOKE_2,
+            "vlans",
+            "VLAN guest is per-edge on profile ut1-spoke; state its address",
+        ),
+    )
+
+
+def test_shared_vlan_with_an_address(root: Path) -> None:
+    edit(
+        root,
+        SPOKE_2,
+        "guest: {address: 10.2.20.1/24}",
+        "voice: {address: 1.1.1.1/24}\n  guest: {address: 10.2.20.1/24}",
+    )
+    assert found(root) == (
+        Problem(
+            SPOKE_2,
+            "vlans.voice",
+            "VLAN voice is shared on profile ut1-spoke; remove its address",
+        ),
+    )
+
+
+def test_profile_without_a_section_for_the_model(root: Path) -> None:
+    docs = load_documents(root)
+    spoke = docs.profiles["ut1-spoke"].model_copy(update={"models": {}})
+    docs = replace(docs, profiles={**docs.profiles, "ut1-spoke": spoke})
+    assert Problem(
+        SPOKE_2,
+        "model",
+        "profile ut1-spoke has no settings for edge6X0; add models.edge6X0 to it",
+    ) in validate(docs)
+
+
+def test_static_port_without_an_address(root: Path) -> None:
+    edit(root, HUB_1, "GE4: {address: 192.0.2.2/30}", "GE4: {}")
+    assert found(root) == (
+        Problem(
+            HUB_1,
+            "interfaces.GE4",
+            "GE4 is static on profile ut1-hub; state its address",
+        ),
+    )
+
+
+def test_address_on_a_port_that_is_not_static(root: Path) -> None:
+    edit(root, HUB_1, "GE1: {}", "GE1: {address: 192.0.2.6/30}")
+    assert found(root) == (
+        Problem(
+            HUB_1,
+            "interfaces.GE1.address",
+            "GE1 is not static on profile ut1-hub; remove its address",
+        ),
+    )
+
+
+def test_no_licence_anywhere(root: Path) -> None:
+    edit(root, TARGET, "licence: lab-licence", "")
+    problems = found(root)
+    assert len(problems) == 3
+    assert (
+        Problem(
+            SPOKE_2,
+            "licence",
+            "no licence: state one on the edge or in target.yaml",
+        )
+        in problems
+    )
+
+
+def test_edge_licence_satisfies_a_target_without_one(root: Path) -> None:
+    edit(root, TARGET, "licence: lab-licence", "")
+    for name in ("ut1-hub-1", "ut1-spoke-1", "ut1-spoke-2"):
+        edit(
+            root, PurePosixPath(f"edges/{name}.yaml"), "model:", "licence: std\nmodel:"
+        )
+    assert found(root) == ()
+
+
+def test_hub_whose_profile_has_vpn_off(root: Path) -> None:
+    edit(root, HUB, "    vpn: {}\n", "    cloud_security: null\n")
+    assert found(root) == (
+        Problem(
+            SPOKE,
+            'segments["Global Segment"].vpn.hubs',
+            "Edge ut1-hub-1 is a hub but its profile ut1-hub has VPN off;"
+            ' add segments["Global Segment"].vpn to ut1-hub',
+        ),
+        Problem(
+            SPOKE,
+            'segments["Global Segment"].vpn.backhaul',
+            "Edge ut1-hub-1 is a backhaul hub but its profile ut1-hub has VPN off;"
+            ' add segments["Global Segment"].vpn to ut1-hub',
+        ),
+    )
+
+
+def test_backhaul_need_not_be_a_listed_hub(root: Path) -> None:
+    edit(root, SPOKE, "hubs: [ut1-hub-1]", "hubs: []")
+    assert found(root) == ()
+
+
+def test_check_raises_every_problem(root: Path) -> None:
+    edit(root, SPOKE_2, "  guest: {address: 10.2.20.1/24}\n", "")
+    docs = load_documents(root)
+    with pytest.raises(DocumentError) as caught:
+        check(docs)
+    assert caught.value.problems == validate(docs)
+
+
+@given(targets(), documents())
+def test_generated_documents_are_valid(target: Target, drawn: Drawn) -> None:
+    profile_key = ResourceKey("Profile", drawn.profile.name)
+    files = {profile_key: PurePosixPath(f"profiles/{drawn.profile.name}.yaml")}
+    files.update(
+        {
+            ResourceKey("Edge", e.name): PurePosixPath(f"edges/{e.name}.yaml")
+            for e in drawn.edges
+        }
+    )
+    files.update(
+        {
+            ResourceKey("AddressGroup", g.name): PurePosixPath(
+                f"objects/address-groups/{g.name}.yaml"
+            )
+            for g in drawn.address_groups
+        }
+    )
+    docs = Documents(
+        target=target,
+        address_groups={g.name: g for g in drawn.address_groups},
+        profiles={drawn.profile.name: drawn.profile},
+        edges={e.name: e for e in drawn.edges},
+        files=files,
+    )
+    assert validate(docs) == ()
