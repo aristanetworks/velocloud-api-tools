@@ -1,0 +1,138 @@
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Final, cast
+
+from lab_stages import edited
+from put_context import Wire, wire_of
+from pyvelo.config.flatten import FieldPath
+from pyvelo.config.model import ResourceKey
+from pyvelo.config.snapshot import EdgeWire
+
+type Stage = tuple[Path, str]
+type Changes = Mapping[ResourceKey, tuple[FieldPath, ...]]
+
+SEGMENT: Final = "Global Segment"
+PRUNED: Final = (
+    "edge1000",
+    "edge1000qat",
+    "edge3X00",
+    "edge500",
+    "edge510",
+    "edge510lte",
+    "edge5X0",
+    "edge710",
+    "edge7105g",
+    "edge7X0",
+    "edge840",
+    "virtual",
+)
+
+GROUP: Final = ResourceKey("AddressGroup", "ut1-dc-servers")
+HUB: Final = ResourceKey("Profile", "ut1-hub")
+SPOKE: Final = ResourceKey("Profile", "ut1-spoke")
+HUB_EDGE: Final = ResourceKey("Edge", "ut1-hub-1")
+SPOKE_1: Final = ResourceKey("Edge", "ut1-spoke-1")
+SPOKE_2: Final = ResourceKey("Edge", "ut1-spoke-2")
+
+
+def segment(*path: str) -> FieldPath:
+    return ("segments", SEGMENT, *path)
+
+
+FRAMES: Final[tuple[tuple[str, str, Changes], ...]] = (
+    ("00-baseline", "01-address-group", {GROUP: ((),)}),
+    ("05-hub-edge-ge4-bgp", "06-hub-cloud-vpn", {HUB: (segment("vpn"),)}),
+    ("08-hub-designated", "09-backhaul", {SPOKE: (segment("vpn"),)}),
+    ("09-backhaul", "10-vlans", {SPOKE: (("vlans",),)}),
+    (
+        "10-vlans",
+        "11-spoke-prune-models",
+        {SPOKE: tuple(("models", family) for family in PRUNED)},
+    ),
+    (
+        "11-spoke-prune-models",
+        "12-ge2-trunk",
+        {SPOKE: (("models", "edge6X0", "interfaces", "GE2"),)},
+    ),
+    (
+        "12-ge2-trunk",
+        "13-ge1-off-vlan1",
+        {SPOKE: (("models", "edge6X0", "interfaces", "GE1"),)},
+    ),
+    ("13-ge1-off-vlan1", "14-delete-vlan1", {SPOKE: (("vlans", "Corporate"),)}),
+    ("14-delete-vlan1", "15-css-profile", {SPOKE: (segment("cloud_security"),)}),
+    ("17-spoke-edges", "18-spoke2-guest-override", {SPOKE_2: (("vlans",),)}),
+    ("20-spoke1-css-automation", "22-remove-block-x", {SPOKE: (segment("firewall"),)}),
+    ("27-delete-box-rule", "28-default-rules-undeletable", {}),
+    ("28-default-rules-undeletable", "29-seeded-rules-saved", {}),
+    ("29-seeded-rules-saved", "30-default-rules-saved", {}),
+    (
+        "30-default-rules-saved",
+        "31-network-service",
+        {
+            SPOKE: (
+                segment("business_policy", "critical-app"),
+                segment("business_policy", "Business Collaboration"),
+            )
+        },
+    ),
+    ("31-network-service", "32-baseline-s3a", {}),
+    (
+        "32-baseline-s3a",
+        "33-trunk-native-vlan",
+        {SPOKE: (("models", "edge6X0", "interfaces", "GE2"),)},
+    ),
+    ("33-trunk-native-vlan", "34-cbh-off", {SPOKE: (segment("vpn"),)}),
+    (
+        "34-cbh-off",
+        "35-scratch-vlan",
+        {SPOKE: (("vlans", "scratch"), ("models", "edge6X0", "interfaces", "GE2"))},
+    ),
+    (
+        "35-scratch-vlan",
+        "36-scratch-removed",
+        {SPOKE: (("vlans", "scratch"), ("models", "edge6X0", "interfaces", "GE2"))},
+    ),
+    ("36-scratch-removed", "37-cbh-stuck", {}),
+    ("37-cbh-stuck", "38-transport-groups", {SPOKE: (segment("business_policy"),)}),
+)
+
+
+@dataclass(frozen=True)
+class Pair:
+    before: Stage
+    after: Stage
+    key: ResourceKey
+    fields: frozenset[str]
+    clean: bool
+    ui: bool = True
+
+
+PAIRS: Final[tuple[Pair, ...]] = ()
+NORMALISATIONS: Final = (
+    (
+        "Profile",
+        "ut1-spoke",
+        "QOS",
+        "28-default-rules-undeletable",
+        "29-seeded-rules-saved",
+    ),
+    ("Profile", "ut1-spoke", "QOS", "29-seeded-rules-saved", "30-default-rules-saved"),
+)
+
+
+def _unaddressed(modules: Any) -> None:
+    modules["deviceSettings"]["data"]["lan"]["networks"] = []
+
+
+def derived_before(pair: Pair) -> EdgeWire:
+    root, stage = pair.before
+    return edited(cast("EdgeWire", wire_of(stage, pair.key, root)), _unaddressed)
+
+
+def before_of(pair: Pair) -> Wire:
+    if pair.before == pair.after:
+        return derived_before(pair)
+    root, stage = pair.before
+    return wire_of(stage, pair.key, root)
