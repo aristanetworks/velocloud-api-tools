@@ -16,6 +16,9 @@ Profile ut1-hub
   models.edge6X0.interfaces.SFP1 = {"addressing":"dhcp","mode":"routed","role":"wan","segment":null}
   models.edge6X0.interfaces.SFP2 = {"addressing":"dhcp","mode":"routed","role":"wan","segment":null}
   name = "ut1-hub"
+  segments["Global Segment"].vpn.backhaul = []
+  segments["Global Segment"].vpn.conditional_backhaul = false
+  segments["Global Segment"].vpn.hubs = []
   version = 1
 Profile ut1-spoke
   kind = "Profile"

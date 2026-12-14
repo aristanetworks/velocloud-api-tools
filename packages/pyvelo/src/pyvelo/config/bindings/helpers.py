@@ -10,6 +10,11 @@ from pyvelo.config.snapshot import EdgeWire, ProfileWire
 from pyvelo.core.json import ABSENT, Json, is_dict, is_list, same_json
 
 
+def as_object(value: Json) -> dict[str, Json]:
+    """*value* if it is a JSON object, else an empty one."""
+    return value if is_dict(value) else {}
+
+
 def module_data(wire: ProfileWire | EdgeWire, name: str) -> dict[str, Json]:
     """The data of module *name*; empty when the module is missing."""
     module = wire.modules.get(name)
@@ -32,6 +37,22 @@ def segment_name(segment: dict[str, Json]) -> str:
     if not isinstance(name, str):
         raise TypeError(f"a segment entry without a segment name: {segment!r}")
     return name
+
+
+def segment_refs(
+    wire: ProfileWire | EdgeWire, ref: str, segment: str
+) -> list[dict[str, Json]]:
+    """The rows of device settings ref *ref* that belong to segment *segment*."""
+    owners = {
+        owner
+        for row in refs(wire, "deviceSettings", "deviceSettings:segment")
+        if row.get("name") == segment and isinstance(owner := row.get("logicalId"), str)
+    }
+    return [
+        row
+        for row in refs(wire, "deviceSettings", ref)
+        if row.get("segmentLogicalId") in owners
+    ]
 
 
 def segment_ids(wire: ProfileWire | EdgeWire) -> dict[int, str]:

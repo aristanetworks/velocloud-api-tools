@@ -6,7 +6,7 @@ Unrepresentable: wire data in a binding's slice that the user model cannot state
     the read holds the binding's whole slice and names the item and value.
 Read: a binding's result, a user-model value or Unrepresentable.
 Names: the names of the edges, address groups and applications that wire data refers
-    to by logical ID or ID.
+    to by logical ID or ID, and the roles of each hub service by its logical ID.
 """
 
 from collections.abc import Mapping
@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import Protocol, Self
 
 from pyvelo.config.snapshot import EdgeWire, ProfileWire, Snapshot
+from pyvelo.core.json import Json, is_dict
 
 
 @dataclass(frozen=True)
@@ -33,6 +34,7 @@ class Names:
     edges: Mapping[str, str]
     address_groups: Mapping[str, str]
     applications: Mapping[int, str]
+    hub_roles: Mapping[str, Mapping[str, Json]]
 
     @classmethod
     def of(cls, snapshot: Snapshot) -> Self:
@@ -47,6 +49,13 @@ class Names:
                 for name, row in snapshot.address_groups.items()
             },
             applications=snapshot.applications,
+            hub_roles={
+                str(row["logicalId"]): roles
+                for row in snapshot.services
+                if row.get("type") == "edgeHub"
+                and is_dict(data := row.get("data"))
+                and is_dict(roles := data.get("roles"))
+            },
         )
 
 
