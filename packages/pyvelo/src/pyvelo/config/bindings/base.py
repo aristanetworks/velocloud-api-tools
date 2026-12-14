@@ -7,6 +7,8 @@ Unrepresentable: wire data in a binding's slice that the user model cannot state
 Read: a binding's result, a user-model value or Unrepresentable.
 Edge guard: a check that holds a whole edge, for what the edge runs that no field of
     the user model can state.
+Key sets: items rebuilt whole on write (rules, filter rules, hub entries) have closed
+    key sets, so an unknown key is unrepresentable; rows patched in place, open ones.
 Names: the names of the edges, address groups and applications that wire data refers
     to by logical ID or ID, and the roles of each hub service by its logical ID.
 """

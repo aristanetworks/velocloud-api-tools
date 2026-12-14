@@ -237,3 +237,10 @@ def test_css_naming_an_unknown_service_is_unrepresentable() -> None:
     assert cloud_security(changed("15-css-profile", change)) == Unrepresentable(
         "cloud security: no service with logicalId 'nope'"
     )
+
+
+def test_a_hub_entry_with_an_unknown_key_is_unrepresentable() -> None:
+    def change(modules: Any) -> None:
+        segment(modules)["vpn"]["edgeToEdgeHub"]["vpnHubs"][0]["id"] = "x"
+
+    assert vpn(changed("09-backhaul", change)) == Unrepresentable("VPN hub: has key id")

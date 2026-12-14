@@ -174,6 +174,15 @@ def built[M](label: str, make: Callable[[], M]) -> Read[M]:
         return Unrepresentable(f"{label}: {refusal(error)}")
 
 
+def listed(label: str, key: str, value: Json) -> Read[list[Json]]:
+    """*value* as a list, null as an empty one, or why it is neither."""
+    if value is None:
+        return []
+    if is_list(value):
+        return value
+    return Unrepresentable(f"{label}: {key} is {shown(value)}, not a list")
+
+
 def read_each[T](
     rows: list[Json], read: Callable[[Json], Read[T]]
 ) -> Read[tuple[T, ...]]:

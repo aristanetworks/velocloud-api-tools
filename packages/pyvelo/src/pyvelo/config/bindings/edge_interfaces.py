@@ -16,6 +16,7 @@ from pyvelo.config.bindings.helpers import (
 )
 from pyvelo.config.bindings.interfaces import (
     ADDRESSING,
+    IF_PRESENT_ADDRESSING,
     INTERFACES,
     TYPICAL_ADDRESSING,
     UNMODELLED_TYPES,
@@ -109,6 +110,9 @@ def _port(label: str, raw: dict[str, Json], made: str) -> Read[EdgeInterface]:
         lacks(label, raw, _EdgeRouted.__required_keys__)
         or overrides(label, raw["override"])
         or lacks(label, typed(raw, _EdgeRouted)["addressing"], _ADDRESSING_KEYS)
+        or expect(
+            label, typed(raw, _EdgeRouted)["addressing"], {}, IF_PRESENT_ADDRESSING
+        )
     ):
         return problem
     addressing = typed(typed(raw, _EdgeRouted)["addressing"], _Addressing)

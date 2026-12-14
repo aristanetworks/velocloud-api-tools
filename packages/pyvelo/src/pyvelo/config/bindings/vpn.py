@@ -18,6 +18,7 @@ from pyvelo.config.bindings.helpers import (
     per_segment,
     segment_refs,
     typed,
+    unknown_key,
 )
 from pyvelo.config.model.profile import Vpn
 from pyvelo.config.snapshot import ProfileWire
@@ -50,6 +51,7 @@ TYPICAL_DETAIL: Final[dict[str, Json]] = {
     "vpnHubs": [],
 }
 TYPICAL_ENTRY: Final[dict[str, Json]] = {"type": "edgeHub"}
+ENTRY_KEYS: Final = frozenset({"logicalId", "name", "type"})
 
 
 class _Entry(TypedDict):
@@ -62,8 +64,10 @@ def _edges(label: str, raw: Json, names: Names) -> Read[tuple[str, ...]]:
     for item in raw if is_list(raw) else []:
         if not is_dict(item):
             return Unrepresentable(f"{label}: an entry is not an object")
-        if problem := lacks(label, item, _Entry.__required_keys__) or expect(
-            label, item, TYPICAL_ENTRY
+        if problem := (
+            unknown_key(label, item, ENTRY_KEYS)
+            or lacks(label, item, _Entry.__required_keys__)
+            or expect(label, item, TYPICAL_ENTRY)
         ):
             return problem
         logical_id = typed(item, _Entry)["logicalId"]

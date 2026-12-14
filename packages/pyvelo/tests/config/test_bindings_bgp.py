@@ -182,3 +182,36 @@ def test_a_changed_timer_is_unrepresentable(key: str) -> None:
     found = read(changed(timer))
     assert isinstance(found, Unrepresentable)
     assert found.reason.startswith(f"BGP: {key} is")
+
+
+@pytest.mark.parametrize(
+    ("label", "key", "at"),
+    [
+        ("BGP", "neighbors", lambda bgp: bgp),
+        ("BGP", "filters", lambda bgp: bgp),
+        ("filter 'allow-dc'", "rules", lambda bgp: bgp["filters"][0]),
+        (
+            "neighbor 192.0.2.1 inboundFilter",
+            "ids",
+            lambda bgp: bgp["neighbors"][0]["inboundFilter"],
+        ),
+    ],
+)
+def test_a_list_that_is_no_list_is_unrepresentable(
+    label: str, key: str, at: Callable[[Any], Any]
+) -> None:
+    def scalar(bgp: Any) -> None:
+        at(bgp)[key] = "x"
+
+    assert read(changed(scalar)) == Unrepresentable(
+        f'{label}: {key} is "x", not a list'
+    )
+
+
+def test_a_filter_rule_with_an_unknown_key_is_unrepresentable() -> None:
+    def extra(bgp: Any) -> None:
+        bgp["filters"][0]["rules"][0]["id"] = "x"
+
+    assert read(changed(extra)) == Unrepresentable(
+        "filter 'allow-dc' rule 1: has key id"
+    )

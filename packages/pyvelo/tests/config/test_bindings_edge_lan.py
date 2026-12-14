@@ -3,6 +3,7 @@ from collections.abc import Callable
 from ipaddress import IPv4Address, IPv4Interface
 from typing import Any, Final
 
+import pytest
 from lab_stages import snapshot
 from pyvelo.config.bindings.base import Names, Read, Unrepresentable
 from pyvelo.config.bindings.edge_interfaces import EDGE_INTERFACES
@@ -239,3 +240,12 @@ def test_edge_switched_port_row_is_unrepresentable() -> None:
             "edge sets switched port GE2: edge overrides are not supported"
         )
     }
+
+
+@pytest.mark.parametrize("key", ["interfaceAddress", "tagLogicalId"])
+def test_an_edge_port_address_with_a_set_key_is_unrepresentable(key: str) -> None:
+    def set_key(data: Any) -> None:
+        row(data["routedInterfaces"], "name", "GE4")["addressing"][key] = "x"
+
+    found = EDGE_INTERFACES.get(*changed("05-hub-edge-ge4-bgp", "ut1-hub-1", set_key))
+    assert found == Unrepresentable(f'port GE4: {key} is "x", not null')
