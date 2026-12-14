@@ -10,6 +10,8 @@ from pyvelo.config.bindings.base import (
     Unrepresentable,
 )
 from pyvelo.config.bindings.helpers import (
+    DESTINATION_KEYS,
+    RULE_KEYS,
     TYPICAL_MATCH,
     TYPICAL_MATCH_IF_PRESENT,
     as_object,
@@ -18,6 +20,7 @@ from pyvelo.config.bindings.helpers import (
     read_each,
     rule_destination,
     segment_name,
+    unknown_key,
 )
 from pyvelo.config.model.profile import BusinessPolicyRule, PolicyAction, PolicyMatch
 from pyvelo.config.snapshot import ProfileWire
@@ -25,14 +28,13 @@ from pyvelo.core.json import Json, is_dict, is_list
 
 TYPICAL_POLICY_MATCH_IF_PRESENT: Final[dict[str, Json]] = {
     **TYPICAL_MATCH_IF_PRESENT,
-    "dAddressGroup": None,
     "dip_prenat_enabled": 0,
     "dip_prenat_enabledV6": 0,
     "sip_prenat_enabled": 0,
     "sip_prenat_enabledV6": 0,
 }
 SERVICE_CLASS: Final = "transactional"
-PRIORITIES: Final[dict[Json, Literal["high", "normal", "low"]]] = {
+PRIORITIES: Final[dict[str, Literal["high", "normal", "low"]]] = {
     "high": "high",
     "normal": "normal",
     "low": "low",
@@ -77,16 +79,32 @@ ROUTE_POLICIES: Final = {
     "edge2DataCenterRouteAction": "auto",
     "edge2EdgeRouteAction": "auto",
 }
+NOT_READ: Final = frozenset({"allowConditionalBh", "userDisableConditionalBh"})
+QOS_KEYS: Final = frozenset({"type", "rxScheduler", "txScheduler"})
 
 
 def _action(label: str, action: dict[str, Json]) -> Read[PolicyAction]:
     qos = as_object(action.get("QoS"))
+    rx, tx = as_object(qos.get("rxScheduler")), as_object(qos.get("txScheduler"))
+    if problem := (
+        unknown_key(
+            f"{label} action",
+            action,
+            ("QoS", *ROUTE_POLICIES, *NOT_READ),
+            TYPICAL_ACTION,
+            TYPICAL_ACTION_IF_PRESENT,
+        )
+        or unknown_key(f"{label} QoS", qos, QOS_KEYS)
+        or unknown_key(f"{label} rxScheduler", rx, TYPICAL_SCHEDULER, ("priority",))
+        or unknown_key(f"{label} txScheduler", tx, TYPICAL_SCHEDULER, ("priority",))
+    ):
+        return problem
     if (service_class := qos.get("type")) != SERVICE_CLASS:
         return Unrepresentable(
             f'{label}: service class is "{service_class}", not "{SERVICE_CLASS}"'
         )
-    rx, tx = as_object(qos.get("rxScheduler")), as_object(qos.get("txScheduler"))
-    priority = PRIORITIES.get(rx.get("priority"))
+    stated = rx.get("priority")
+    priority = PRIORITIES.get(stated) if isinstance(stated, str) else None
     if priority is None or tx.get("priority") != priority:
         return Unrepresentable(
             f'{label}: priority is "{rx.get("priority")}" in'
@@ -101,15 +119,22 @@ def _action(label: str, action: dict[str, Json]) -> Read[PolicyAction]:
     for key, route_policy in ROUTE_POLICIES.items():
         typical: dict[str, Json] = {**TYPICAL_ROUTE, "routePolicy": route_policy}
         route = as_object(action.get(key))
-        if problem := expect(
+        if problem := unknown_key(
             f"{label} {key}", route, typical, TYPICAL_ROUTE_IF_PRESENT
-        ):
+        ) or expect(f"{label} {key}", route, typical, TYPICAL_ROUTE_IF_PRESENT):
             return problem
     return PolicyAction(priority=priority)
 
 
 def _match(label: str, match: dict[str, Json], names: Names) -> Read[PolicyMatch]:
-    if problem := expect(
+    if problem := unknown_key(
+        f"{label} match",
+        match,
+        ("appid",),
+        DESTINATION_KEYS,
+        TYPICAL_MATCH,
+        TYPICAL_POLICY_MATCH_IF_PRESENT,
+    ) or expect(
         f"{label} match", match, TYPICAL_MATCH, TYPICAL_POLICY_MATCH_IF_PRESENT
     ):
         return problem
@@ -134,6 +159,8 @@ def _rule(row: Json, names: Names) -> Read[BusinessPolicyRule]:
     if not isinstance(name, str):
         return Unrepresentable("business policy rule: a rule without a name")
     label = f"business policy rule {name!r}"
+    if problem := unknown_key(label, item, RULE_KEYS):
+        return problem
     match = _match(label, as_object(item.get("match")), names)
     if isinstance(match, Unrepresentable):
         return match

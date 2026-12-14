@@ -259,15 +259,40 @@ def test_a_policy_rule_to_a_prefix_reads_the_prefix() -> None:
     )
 
 
-def test_a_policy_rule_to_an_address_group_is_unrepresentable() -> None:
+def test_a_policy_rule_to_an_address_group_reads_the_group() -> None:
     def change(segment: Any) -> None:
         keep_only_critical_app(segment)
         group = "98be9510-8085-537f-aff0-830bccf0e98d"
         segment["rules"][0]["match"]["dAddressGroup"] = group
 
+    assert policy(changed("16-rules", "QOS", change)) == (
+        CRITICAL_APP.model_copy(
+            update={
+                "match": PolicyMatch(
+                    application="Salesforce",
+                    destination=GroupRef(address_group="ut1-dc-servers"),
+                )
+            }
+        ),
+    )
+
+
+def test_a_policy_rule_matching_a_port_group_is_unrepresentable() -> None:
+    def change(segment: Any) -> None:
+        keep_only_critical_app(segment)
+        segment["rules"][0]["match"]["dPortGroup"] = "web-ports"
+
     assert policy(changed("16-rules", "QOS", change)) == Unrepresentable(
-        "business policy rule 'critical-app' match: "
-        'dAddressGroup is "98be9510-8085-537f-aff0-830bccf0e98d", not null'
+        "business policy rule 'critical-app' match: has key dPortGroup"
+    )
+
+
+def test_a_firewall_rule_with_an_unknown_match_key_is_unrepresentable() -> None:
+    def change(segment: Any) -> None:
+        rule(segment, "block-x")["match"]["sPortGroup"] = "web-ports"
+
+    assert firewall(changed("16-rules", "firewall", change)) == Unrepresentable(
+        "firewall rule 'block-x' match: has key sPortGroup"
     )
 
 

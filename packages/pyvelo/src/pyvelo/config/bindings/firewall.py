@@ -10,6 +10,8 @@ from pyvelo.config.bindings.base import (
     Unrepresentable,
 )
 from pyvelo.config.bindings.helpers import (
+    DESTINATION_KEYS,
+    RULE_KEYS,
     TYPICAL_MATCH,
     TYPICAL_MATCH_IF_PRESENT,
     as_object,
@@ -18,6 +20,7 @@ from pyvelo.config.bindings.helpers import (
     read_each,
     rule_destination,
     segment_name,
+    unknown_key,
 )
 from pyvelo.config.model.profile import FirewallMatch, FirewallRule
 from pyvelo.config.snapshot import ProfileWire
@@ -48,15 +51,27 @@ def _rule(row: Json, names: Names) -> Read[FirewallRule]:
     if not isinstance(name, str):
         return Unrepresentable("firewall rule: a rule without a name")
     label = f"firewall rule {name!r}"
-    match = as_object(item.get("match"))
-    if problem := expect(label, item, TYPICAL_RULE, TYPICAL_RULE_IF_PRESENT) or expect(
-        f"{label} match",
-        match,
-        TYPICAL_FIREWALL_MATCH,
-        TYPICAL_FIREWALL_MATCH_IF_PRESENT,
+    match, verdict = as_object(item.get("match")), as_object(item.get("action"))
+    if problem := (
+        unknown_key(label, item, RULE_KEYS, TYPICAL_RULE, TYPICAL_RULE_IF_PRESENT)
+        or unknown_key(
+            f"{label} match",
+            match,
+            DESTINATION_KEYS,
+            TYPICAL_FIREWALL_MATCH,
+            TYPICAL_FIREWALL_MATCH_IF_PRESENT,
+        )
+        or unknown_key(f"{label} action", verdict, ("allow_or_deny",))
+        or expect(label, item, TYPICAL_RULE, TYPICAL_RULE_IF_PRESENT)
+        or expect(
+            f"{label} match",
+            match,
+            TYPICAL_FIREWALL_MATCH,
+            TYPICAL_FIREWALL_MATCH_IF_PRESENT,
+        )
     ):
         return problem
-    action = as_object(item.get("action")).get("allow_or_deny")
+    action = verdict.get("allow_or_deny")
     if action not in ACTIONS:
         return Unrepresentable(f"{label}: action {action!r} is not allow or deny")
     destination = rule_destination(label, match, names)

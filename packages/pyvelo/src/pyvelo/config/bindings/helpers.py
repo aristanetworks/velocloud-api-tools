@@ -1,7 +1,7 @@
 """Small reads over module JSON that bindings share."""
 
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from ipaddress import IPv4Interface, IPv4Network
 from typing import Final, cast
 
@@ -34,6 +34,8 @@ TYPICAL_MATCH_IF_PRESENT: Final[dict[str, Json]] = {
     "sInterface": "",
     "s_rule_type": "prefix",
 }
+DESTINATION_KEYS: Final = frozenset({"dip", "dsm", "ssm", "dAddressGroup"})
+RULE_KEYS: Final = frozenset({"name", "match", "action", "ruleLogicalId"})
 
 
 def as_object(value: Json) -> dict[str, Json]:
@@ -185,3 +187,12 @@ def read_each[T](
             return item
         found.append(item)
     return tuple(found)
+
+
+def unknown_key(
+    item_label: str, row: Mapping[str, Json], *known: Iterable[str]
+) -> Unrepresentable | None:
+    """Why *row* is unrepresentable: its first key in none of *known*."""
+    allowed = {key for keys in known for key in keys}
+    extra = sorted(row.keys() - allowed)
+    return Unrepresentable(f"{item_label}: has key {extra[0]}") if extra else None
