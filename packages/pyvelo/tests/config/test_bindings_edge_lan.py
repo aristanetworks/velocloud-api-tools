@@ -1,5 +1,4 @@
 import copy
-from collections.abc import Callable
 from ipaddress import IPv4Address, IPv4Interface
 from typing import Any, Final
 
@@ -85,7 +84,7 @@ def test_an_overridden_edge_vlan_holds_the_edge_vlans() -> None:
     assert observation.held == {("vlans",): reason}
 
 
-def held_vlans(change: Callable[[Any], None]) -> dict[tuple[str, ...], str]:
+def held_vlans(change: Change) -> dict[tuple[str, ...], str]:
     wire, names = changed("17-spoke-edges", "ut1-spoke-1", change)
     return dict(read_edge("ut1-spoke-1", wire, names).held)
 

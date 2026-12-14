@@ -24,7 +24,7 @@ def changed(stage: str, change: Change) -> tuple[ProfileWire, Names]:
     return edited(wire, lambda m: change(m["deviceSettings"])), names
 
 
-def with_services(stage: str, change: Callable[[Any], None]) -> Names:
+def with_services(stage: str, change: Change) -> Names:
     found = snapshot(stage)
     services: Any = copy.deepcopy(list(found.services))
     change(services)

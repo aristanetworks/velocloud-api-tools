@@ -89,7 +89,7 @@ def edge_at(stage: str, name: str) -> tuple[EdgeWire, Names]:
     return found.edges[name], Names.of(found)
 
 
-def edited[W: (ProfileWire, EdgeWire)](wire: W, change: Callable[[Any], None]) -> W:
+def edited[W: (ProfileWire, EdgeWire)](wire: W, change: Change) -> W:
     modules = copy.deepcopy(dict(wire.modules))
     change(modules)
     return dataclasses.replace(wire, modules=modules)

@@ -18,11 +18,13 @@ STAGE: Final = "05-hub-edge-ge4-bgp"
 HUB: Final = "ut1-hub-1"
 
 
+def bgp_of(modules: Any) -> Any:
+    return modules["deviceSettings"]["data"]["segments"][0]["bgp"]
+
+
 def changed(change: Change) -> tuple[EdgeWire, Names]:
     wire, names = edge_at(STAGE, HUB)
-    return edited(
-        wire, lambda m: change(m["deviceSettings"]["data"]["segments"][0]["bgp"])
-    ), names
+    return edited(wire, lambda m: change(bgp_of(m))), names
 
 
 def read(wire_names: tuple[EdgeWire, Names]) -> Read[Bgp | None]:
