@@ -228,6 +228,7 @@ def _applied_filter[T](
         local=list(report.local),
         sort_sent=list(report.sort_sent),
         sort_local=list(report.sort_local),
+        widened=list(report.widened),
         scanned=None if collected is None else collected.scanned,
         matched=None if collected is None else collected.matched,
         truncated_reason=None if collected is None else collected.reason,

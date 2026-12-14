@@ -186,6 +186,8 @@ class AppliedFilter(BaseModel, frozen=True, use_attribute_docstrings=True):
     """Sort keys the VCO applied, in order."""
     sort_local: list[SortKey] = []
     """Sort keys pyvelo applied after the VCO's, in order."""
+    widened: list[Filter] = []
+    """Conditions sent beside the filter to lift rows the VCO drops when filtered."""
 
     @model_serializer(mode="wrap")
     def _drop_unread(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
@@ -193,6 +195,8 @@ class AppliedFilter(BaseModel, frozen=True, use_attribute_docstrings=True):
         if self.scanned is None:
             for name in ("scanned", "matched", "truncated_reason"):
                 _ = dumped.pop(name, None)
+        if not self.widened:
+            _ = dumped.pop("widened", None)
         return dumped
 
 

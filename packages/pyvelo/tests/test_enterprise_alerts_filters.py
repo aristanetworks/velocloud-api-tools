@@ -7,6 +7,7 @@ from pyvelo.client.enums import AlertState
 from pyvelo.client.filters.spec import Server
 from pyvelo.client.filters.translate import split
 from pyvelo.client.filters.wire import ALERTS_WIRE
+from pyvelo.client.schemas.alert_filter_spec import EVERY_ALERT
 from pyvelo.client.schemas.event import GetEnterpriseAlertsList
 from pyvelo.client.vco_client import VcoClient
 from pyvelo.core import ApiInterval
@@ -103,6 +104,7 @@ async def test_a_state_filter_is_sent_with_the_widening(
     assert paged.filter_report is not None
     assert paged.filter_report.sent == (F.state == "PENDING",)
     assert paged.filter_report.local == ()
+    assert paged.filter_report.widened == (EVERY_ALERT.every,)
 
 
 async def test_a_state_list_the_vco_takes_is_sent(
@@ -131,13 +133,16 @@ async def test_a_state_the_vco_refuses_is_matched_here(
 async def test_a_configuration_filter_is_sent_without_the_widening(
     client: VcoClient, sent: list[JsonObject]
 ) -> None:
-    _ = await client.get_enterprise_alerts(
+    paged = client.get_enterprise_alerts(
         _request(), filters=F.alert_configuration_id.is_not_null()
     )
+    _ = await paged
     assert sent[0]["filters"] == {
         "field": "enterpriseAlertConfigurationId",
         "operator": "isNotNull",
     }
+    assert paged.filter_report is not None
+    assert paged.filter_report.widened == ()
 
 
 async def test_a_configuration_test_inside_an_or_is_sent_with_the_widening(
@@ -159,6 +164,17 @@ async def test_a_configuration_test_inside_an_or_is_sent_with_the_widening(
             EVERY_CONFIG_OR,
         ]
     }
+
+
+async def test_an_or_on_the_configuration_alone_is_sent_without_the_widening(
+    client: VcoClient, sent: list[JsonObject]
+) -> None:
+    paged = client.get_enterprise_alerts(_request(), filters=EVERY_ALERT.every)
+    _ = await paged
+    assert sent[0]["filters"] == EVERY_CONFIG_OR
+    assert paged.filter_report is not None
+    assert paged.filter_report.sent == (EVERY_ALERT.every,)
+    assert paged.filter_report.widened == ()
 
 
 async def test_a_row_with_a_null_edge_name_is_read_and_kept_by_a_negation(

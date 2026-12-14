@@ -38,6 +38,7 @@ from pyvelo.client.enums.enterprise import (
     GetEnterpriseOperatorConfigurationWith,
     GetEnterpriseSecurityObjectsWith,
     GetEnterpriseWith,
+    IpVersion,
     NetworkSegmentType,
     ObjectGroupType,
     SecurityObjectType,
@@ -88,6 +89,12 @@ from pyvelo.client.schemas.edge_filter_spec import (
 )
 from pyvelo.client.schemas.edge_filters import EdgeGroupFilters
 from pyvelo.client.schemas.enterprise_proxy import EnterpriseProxyResult
+from pyvelo.client.schemas.route_table_filter_spec import (
+    EVERY_IP_VERSION,
+    ROUTE_TABLE_FIELDS,
+    ROUTE_TABLE_WIRE,
+    RouteTableFilter,
+)
 from pyvelo.core import (
     Alias,
     NoneIsMissing,
@@ -1184,12 +1191,6 @@ class EnterpriseAlertConfigurationResult(VcoModel):
 # --- get_enterprise_route_table ---
 
 
-class GetEnterpriseRouteTable(VcoModel):
-    enterprise_id: int | MISSING = MISSING
-    profiles: list[int] | MISSING = MISSING
-    filter: Annotated[dict[str, Any] | MISSING, Alias("filter")] = MISSING
-
-
 class EnterpriseRouteTableProfile(VcoModel):
     id_: Annotated[int, Alias("id")]
     name: str
@@ -1230,7 +1231,7 @@ class EnterpriseRouteTableExit(VcoModel):
     area: int | MISSING = MISSING
     attributes: dict[str, Any] | MISSING = MISSING
     cidr_ip: str | MISSING = MISSING
-    cidr_prefix: Annotated[int | MISSING, Ge(0), Le(32)] = MISSING
+    cidr_prefix: Annotated[int | MISSING, Ge(0), Le(128)] = MISSING
     cost: int
     created: VcoTimestamp | MISSING = MISSING
     edge_id: Annotated[int | MISSING, Resolvable(EdgeIdentity, lambda i: i.id)] = (
@@ -1269,7 +1270,7 @@ class EnterpriseRouteTableExit(VcoModel):
 
 class EnterpriseRouteTableEntry(VcoModel):
     eligable_exits: list[EnterpriseRouteTableExit]
-    ip_version: Literal["IPv4", "IPv6"]
+    ip_version: IpVersion
     learned_route: EnterpriseRouteTableRoute | MISSING = MISSING
     preferred_exits: list[EnterpriseRouteTableExit]
     subnet: EnterpriseRouteTableSubnetString
@@ -1278,6 +1279,18 @@ class EnterpriseRouteTableEntry(VcoModel):
 class EnterpriseRouteTableResult(VcoModel):
     profiles: list[EnterpriseRouteTableProfile] = Field(default_factory=list)
     subnets: list[EnterpriseRouteTableEntry] = Field(default_factory=list)
+
+
+class GetEnterpriseRouteTable(FilterableRequest):
+    filterable: ClassVar[FilterSpec[RouteTableFilter]] = FilterSpec(
+        ROUTE_TABLE_FIELDS,
+        ROUTE_TABLE_WIRE,
+        item_type=EnterpriseRouteTableEntry,
+        widen=(EVERY_IP_VERSION,),
+    )
+    enterprise_id: int | MISSING = MISSING
+    profiles: list[int] | MISSING = MISSING
+    filters: Annotated[RouteTableFilter | MISSING, Alias("filter")] = MISSING
 
 
 # --- get_enterprise_route_configuration ---

@@ -12,8 +12,8 @@ from pyvelo.frames.frame import Frame
 from pyvelo.frames.meta import FrameMeta
 from pyvelo.frames.reader import FrameReader
 
-from ._type_support import JsonObject, JsonValue, MockVcoClientFactory
-from .test_firewall_filters import EDGE_LOGICAL, INTERVAL, Ids, recorder
+from ._type_support import JsonObject, JsonValue, MockVcoClientFactory, recorder
+from .test_firewall_filters import EDGE_LOGICAL, INTERVAL, Ids
 
 IDPS = EnterpriseFirewallType.IDPS
 URL_CATEGORY = EnterpriseFirewallType.URL_CATEGORY

@@ -113,6 +113,19 @@ def json_list(value: JsonValue) -> list[JsonValue]:
     return value
 
 
+def recorder(
+    sent: list[JsonObject], result: JsonValue
+) -> Callable[[httpx2.Request], httpx2.Response]:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        body = parse_json_object(request.content)
+        sent.append(json_object(body["params"]))
+        return httpx2.Response(
+            200, json={"jsonrpc": "2.0", "id": body["id"], "result": result}
+        )
+
+    return handler
+
+
 def paged_rows_handler(
     sent: list[JsonObject],
     rows: Sequence[JsonObject],

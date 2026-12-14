@@ -46,8 +46,10 @@ from .enterprise import (
     GetEnterpriseOperatorConfigurationWith,
     GetEnterpriseSecurityObjectsWith,
     GetEnterpriseWith,
+    IpVersion,
     NetworkSegmentType,
     ObjectGroupType,
+    RouteTableFilterField,
     SecurityObjectType,
 )
 from .enterprise_proxy import (
@@ -237,6 +239,7 @@ __all__ = [
     "HaState",
     "HaType",
     "HealthStatsMetric",
+    "IpVersion",
     "LinkBackupState",
     "LinkInsightsWanLinkMode",
     "LinkInsightsWanLinkType",
@@ -261,6 +264,7 @@ __all__ = [
     "PathStatus",
     "PendingActionStatus",
     "QualityState",
+    "RouteTableFilterField",
     "SdwanPeerPathMetric",
     "SdwanPeerType",
     "SecurityObjectType",

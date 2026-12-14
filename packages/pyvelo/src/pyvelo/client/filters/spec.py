@@ -32,6 +32,7 @@ Declarations that shape what is sent beyond the caller's filter and sort:
 | --- | --- | --- |
 | ``server_values`` | ``Field`` | the only values the VCO filters; others tested here |
 | ``server_ops`` | ``Field`` | the only operators the VCO filters; others tested here |
+| ``vco_only`` | ``Field`` | a server field pyvelo cannot test; the rest refused |
 | ``widen`` | ``FilterSpec`` | ``Widen``s lifting a narrowing the VCO makes itself |
 | ``default_sort`` | ``FilterSpec`` | sent and reported when the caller gives no sort |
 | ``ranks`` | ``FilterSpec`` | metrics the VCO ranks by, descending, as ``sort`` |
@@ -116,6 +117,10 @@ class WireForm[W](Protocol):
 
     def carries(self, filter: Filter) -> bool:  # noqa: A002
         """Whether the shape can hold *filter* without narrowing or widening it."""
+        ...
+
+    def conditions(self, filter: Filter) -> list[Condition]:  # noqa: A002
+        """The conditions the VCO gets for *filter*, a merged ``Any_`` as one."""
         ...
 
 
@@ -284,6 +289,9 @@ class Field:
     """The only values the VCO filters this field by; others are tested here."""
     server_ops: frozenset[Op] | None = dataclass_field(default=None, kw_only=True)
     """The only operators the VCO filters this field by; others are tested here."""
+    vco_only: bool = dataclass_field(default=False, kw_only=True)
+    """Filtered by the VCO alone: pyvelo cannot test it on the items, so a condition
+    the VCO cannot take is refused."""
 
     def __post_init__(self) -> None:
         """Refuse operators the type does not allow and a bad sort, value or op set."""
@@ -301,6 +309,43 @@ class Field:
             )
         self._check_ops()
         self._check_server_ops()
+        self._check_vco_only()
+
+    def _check_vco_only(self) -> None:
+        if not self.vco_only:
+            return
+        if not isinstance(self.where, Server):
+            raise FilterError(
+                f"field {self.name!r} is vco_only but is filtered by "
+                f"{type(self.where).__name__.lower()}: only the VCO's filter object "
+                f"could apply it, so its conditions would be dropped. Declare it "
+                f"with server(...)"
+            )
+        if self.item is not None:
+            raise FilterError(
+                f"field {self.name!r} is vco_only and declares item {self.item!r}: "
+                f"pyvelo never reads it on the items, so the path would promise a "
+                f"test that never runs. Drop item"
+            )
+        if self.server_values is not None:
+            raise FilterError(
+                f"field {self.name!r} is vco_only and declares server_values: pyvelo "
+                f"cannot test the other values, so every condition on them would be "
+                f"refused. Declare the values in its type, such as EnumOf"
+            )
+        narrower = set(self.effective_ops) - (self.server_ops or frozenset())
+        if self.server_ops is not None and narrower:
+            raise FilterError(
+                f"field {self.name!r} is vco_only and declares server_ops without "
+                f"{listed(sorted(narrower))}: pyvelo cannot test those on the items, "
+                f"so the field could never take them. Narrow ops instead"
+            )
+        if self.sort == "client":
+            raise FilterError(
+                f"field {self.name!r} is vco_only and sorts on the client: pyvelo "
+                f"cannot read it on the items, so the order would be wrong. Sort it "
+                f"on the server or not at all"
+            )
 
     def _check_ops(self) -> None:
         if self.ops is None:
@@ -367,10 +412,13 @@ class Field:
                 f"{self.name!r} is filtered by {type(self.where).__name__.lower()}, "
                 f"not by the VCO"
             )
-        if self.server_ops is not None and condition.op not in self.server_ops:
+        vco_ops = self.server_ops
+        if vco_ops is None:
+            vco_ops = frozenset(self.effective_ops)
+        if condition.op not in vco_ops:
             return (
                 f"the VCO filters {self.name!r} only with "
-                f"{listed(sorted(self.server_ops))}, never with {condition.op!r}; "
+                f"{listed(sorted(vco_ops))}, never with {condition.op!r}; "
                 f"use one of those operators"
             )
         if self.server_values is None:
@@ -513,13 +561,23 @@ def _group_schema(key: str, ref: str) -> JsonObject:
 
 @dataclass(frozen=True)
 class Widen:
-    """A VCO narrowing of rows when no top-level sent condition is on ``field``.
+    """A VCO narrowing of rows unless a top-level sent part tests ``field`` alone.
 
     ``every``, conditions on ``field`` only, is sent beside such a filter to lift it.
     """
 
     field: str
     every: Filter
+
+
+def _probe(field: str, op: Op) -> Condition:
+    if op in NULL_OPS:
+        return Condition(field=field, op=op)
+    if op in LIST_OPS:
+        return Condition(field=field, op=op, value=["v"])
+    if op == "between":
+        return Condition(field=field, op=op, value=[0, 1])
+    return Condition(field=field, op=op, value="v")
 
 
 @dataclass(frozen=True)
@@ -549,7 +607,7 @@ class FilterSpec[W]:
     tie_key: SortKey | None = dataclass_field(default=None, kw_only=True)
     """Sent after caller keys not naming it: the VCO pages by the sent keys alone."""
     widen: tuple[Widen, ...] = dataclass_field(default=(), kw_only=True)
-    """Sent beside a filter with no top-level condition on their field; not reported."""
+    """Sent and reported beside a filter with no top-level condition on their field."""
     default_sort: tuple[SortKey, ...] = dataclass_field(default=(), kw_only=True)
     """Sent when the caller gives no sort; every key is one the VCO sorts."""
     ranks: Mapping[str, str] = dataclass_field(default_factory=dict, kw_only=True)
@@ -583,6 +641,7 @@ class FilterSpec[W]:
             if isinstance(field_.type, IdOf):
                 self._check_id_field(field_, field_.type)
             self._check_item_path(field_)
+            self._check_vco_only_ops(field_)
 
     def _check_sorts(self) -> None:
         server_sorted = [f.name for f in self.fields if f.sort == "server"]
@@ -673,7 +732,24 @@ class FilterSpec[W]:
             )
         self.native(field_)
 
+    def _check_vco_only_ops(self, field_: Field) -> None:
+        if not field_.vco_only or field_.vco_name is None:
+            return
+        name = field_.vco_name
+        uncarried = [
+            op for op in field_.effective_ops if not self.wire.carries(_probe(name, op))
+        ]
+        if uncarried:
+            raise FilterError(
+                f"field {field_.name!r} is vco_only and takes {listed(uncarried)}, "
+                f"which this read's VCO filter does not carry: pyvelo cannot test "
+                f"them on the items, so every condition using them would be refused. "
+                f"Narrow ops to those the filter carries"
+            )
+
     def _check_item_path(self, field_: Field) -> None:
+        if field_.vco_only:
+            return
         deque(walk_item_path(field_.name, self.item_type, field_.item_path), maxlen=0)
 
     def native(self, field_: Field) -> Field:

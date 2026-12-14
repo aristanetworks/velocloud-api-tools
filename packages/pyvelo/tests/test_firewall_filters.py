@@ -3,7 +3,6 @@ from datetime import UTC, datetime
 from typing import Any, cast, final, get_args
 from uuid import UUID
 
-import httpx2
 import pytest
 from pydantic import BaseModel, ValidationError
 from pyvelo.client import FilterError
@@ -21,10 +20,8 @@ from pyvelo.core.identity import EdgeIdentity, ResolutionError
 
 from ._type_support import (
     JsonObject,
-    JsonValue,
     MockVcoClientFactory,
-    json_object,
-    parse_json_object,
+    recorder,
 )
 
 INTERVAL = ApiInterval(
@@ -173,19 +170,6 @@ def test_every_firewall_rank_is_a_sort_value_the_request_takes(
 def test_firewall_refuses_an_empty_text() -> None:
     with pytest.raises(FilterError, match="empty text"):
         _ = split(F.source_ip == "", URL_CATEGORY, None)
-
-
-def recorder(
-    sent: list[JsonObject], result: JsonValue
-) -> Callable[[httpx2.Request], httpx2.Response]:
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        body = parse_json_object(request.content)
-        sent.append(json_object(body["params"]))
-        return httpx2.Response(
-            200, json={"jsonrpc": "2.0", "id": body["id"], "result": result}
-        )
-
-    return handler
 
 
 async def test_firewall_operations_send_the_flat_list_and_rank(
