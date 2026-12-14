@@ -2,7 +2,7 @@ from ipaddress import IPv4Address
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
-from pyvelo.config.flatten import flatten
+from pyvelo.config.flatten import flatten, item_type, marked
 from pyvelo.config.ownership import Atomic, CreateOnly, Ordered, Ref, Set
 
 type Names[T] = Annotated[tuple[T, ...], Set()]
@@ -127,3 +127,15 @@ def test_create_only_path_is_fixed() -> None:
     flat = flatten(Site(name="s", profile="p"))
     assert flat.leaves == {("name",): "s", ("profile",): "p"}
     assert flat.fixed == frozenset({("name",)})
+
+
+def test_marked_puts_field_metadata_before_the_markers_inside() -> None:
+    core, marks = marked(Annotated[tuple[str, ...], Set()] | None, (Ordered("name"),))  # pyright: ignore[reportOperatorIssue]  # valid at run time
+    assert core == tuple[str, ...]
+    assert marks == (Ordered("name"), Set())
+
+
+def test_item_type_of_maps_lists_and_scalars() -> None:
+    assert item_type(dict[str, int]) is int
+    assert item_type(tuple[str, ...]) is str
+    assert item_type(int) is object

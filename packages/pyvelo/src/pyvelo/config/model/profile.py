@@ -39,6 +39,7 @@ from pyvelo.config.model.policy import (
     steering_port_problems,
 )
 from pyvelo.config.ownership import Ordered, Ref
+from pyvelo.wire.families import PortMode
 
 __all__ = [
     "Access",
@@ -190,12 +191,15 @@ type Interface = Annotated[
     Access | Trunk | Routed | Disabled, Field(discriminator="mode")
 ]
 
-_NEEDS: Final[dict[type[UserModel], str]] = {
+_NEEDS: Final[dict[type[UserModel], PortMode]] = {
     Access: "SWITCHED",
     Trunk: "SWITCHED",
     Routed: "ROUTED",
 }
-_MODES: Final = {"SWITCHED": ("access", "trunk"), "ROUTED": ("routed",)}
+_MODES: Final[dict[PortMode, tuple[str, ...]]] = {
+    "SWITCHED": ("access", "trunk"),
+    "ROUTED": ("routed",),
+}
 
 
 class ModelSettings(UserModel):
