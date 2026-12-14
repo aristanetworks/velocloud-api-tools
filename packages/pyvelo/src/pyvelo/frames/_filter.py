@@ -22,6 +22,7 @@ from pyvelo.client.filters.spec import (
 from pyvelo.core.base import aware_time
 from pyvelo.core.filters import (
     NEGATIONS,
+    NULL_OPS,
     PATTERN_OPS,
     All,
     Any_,
@@ -32,7 +33,6 @@ from pyvelo.core.filters import (
     iter_conditions,
 )
 
-_NULL_TESTS: Final[tuple[Op, ...]] = ("is_null", "is_not_null")
 _INTEGER_CELLS: Final = 2.0**64
 _COMPARE: Final[dict[Op, Callable[[pl.Expr, pl.Expr], pl.Expr]]] = {
     "==": operator.eq,
@@ -94,7 +94,7 @@ def _condition(condition: Condition, dtype: pl.DataType) -> pl.Expr:
         raise FilterError(
             f"field {name!r} does not take {op!r}: the column holds {dtype}, and a "
             f"read of that type refuses it, so the frame would keep other rows than "
-            f"the read. Allowed: {listed(dict.fromkeys((*allowed, *_NULL_TESTS)))}"
+            f"the read. Allowed: {listed(dict.fromkeys((*allowed, *sorted(NULL_OPS))))}"
         )
     values = value if isinstance(value, list) else [] if value is None else [value]
     expected, accepts = accepted_values(type_)
