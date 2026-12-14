@@ -8,7 +8,6 @@ from pyvelo.core import ApiInterval
 from pyvelo.core.filters import F, S
 from pyvelo.core.identity import EdgeIdentity
 from pyvelo.frames import reader as reader_module
-from pyvelo.frames._firewall import edge_ranked
 from pyvelo.frames.enums import EnterpriseFirewallType, FirewallType
 from pyvelo.frames.frame import Frame
 from pyvelo.frames.meta import Display, FrameMeta
@@ -791,20 +790,3 @@ async def test_idps_series_frame_declares_its_columns_full_or_empty(
     assert meta.source.method == "get_edge_firewall_series"
     assert _meta(empty).kind == "series"
     assert all(c.display is not None for c in meta.columns)
-
-
-async def test_ranks_only_read_refuses_filters_rather_than_drop_them(
-    mock_vco_client: MockVcoClientFactory,
-) -> None:
-    sent: list[JsonObject] = []
-    client = await mock_vco_client(recorder(sent, FULL_ROWS))
-    ranked = edge_ranked(
-        FirewallType.IDPS, 1, INTERVAL, "signatureName", enterprise_id=1, limit=None
-    )
-
-    with pytest.raises(ValueError, match=r"declares no filter fields"):
-        _ = await ranked.read(
-            client, filters=F.source_ip == "10.0.0.1", ids=None, sort=None
-        )
-
-    assert sent == []

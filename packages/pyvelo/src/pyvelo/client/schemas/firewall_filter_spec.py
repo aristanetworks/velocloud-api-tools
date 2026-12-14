@@ -5,7 +5,7 @@
 | rank | one count, descending, ``threats_count`` by default |
 | IDPS rank | ``threats_count`` only: the VCO fails on its other counts as a sort |
 | edge summary rank | ``total_threats_count``, sent as the VCO's ``totalActions`` |
-| ranks only | malicious IP, URL reputation, edge summary: ranks, no filter fields |
+| ranks only | ``ranks_only``: edge IDPS, malicious IP, URL reputation, edge summary |
 | URL category | ``segment_logical_id``, ``source_ip``; the enterprise adds the edge |
 | undeclared | the VCO skips an unknown field or fails on it, so only these are sent |
 """

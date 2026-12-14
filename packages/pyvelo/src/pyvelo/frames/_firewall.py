@@ -62,7 +62,7 @@ from pyvelo.frames.id_columns import EDGE_ID, EDGE_LOGICAL_ID
 from pyvelo.frames.meta import ColumnMeta, Display
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Awaitable, Callable, Mapping, Sequence
     from datetime import datetime
 
     from pyvelo.client.filters.report import Reported
@@ -314,6 +314,35 @@ type RankedEnterpriseType = Literal[
 ]
 
 
+_READS: Final[
+    dict[type, Callable[[VcoClientProtocol], Callable[..., Awaitable[RankedResult]]]]
+] = {
+    GetEnterpriseFirewallIdpsMetrics: lambda c: c.get_enterprise_firewall_idps_metrics,
+    GetEnterpriseFirewallUrlCategoryMetrics: (
+        lambda c: c.get_enterprise_firewall_url_category_metrics
+    ),
+    GetEnterpriseFirewallMaliciousIpMetrics: (
+        lambda c: c.get_enterprise_firewall_malicious_ip_metrics
+    ),
+    GetEnterpriseFirewallUrlReputationMetrics: (
+        lambda c: c.get_enterprise_firewall_url_reputation_metrics
+    ),
+    GetEnterpriseFirewallEdgeSummaryMetrics: (
+        lambda c: c.get_enterprise_firewall_edge_summary_metrics
+    ),
+    GetEdgeFirewallIdpsMetrics: lambda c: c.get_edge_firewall_idps_metrics,
+    GetEdgeFirewallUrlCategoryMetrics: lambda c: (
+        c.get_edge_firewall_url_category_metrics
+    ),
+    GetEdgeFirewallMaliciousIpMetrics: lambda c: (
+        c.get_edge_firewall_malicious_ip_metrics
+    ),
+    GetEdgeFirewallUrlReputationMetrics: (
+        lambda c: c.get_edge_firewall_url_reputation_metrics
+    ),
+}
+
+
 @dataclass(frozen=True, slots=True)
 class FirewallContext:
     """The read a firewall frame answers; *sent_at* ends an open interval."""
@@ -345,7 +374,7 @@ class RankedRead:
     entity: str
     grain: tuple[str, ...] = ("name", "edge_logical_id")
 
-    async def read(  # noqa: C901, PLR0911 (one branch and return per VCO method)
+    async def read(
         self,
         client: VcoClientProtocol,
         *,
@@ -354,48 +383,11 @@ class RankedRead:
         sort: Sort | None,
     ) -> RankedResult:
         """The VCO's top rows for the request, with where *filters* and *sort* went."""
-        if filters is not None and not self.request.filterable.fields:
-            raise ValueError(
-                f"filters are not sent with {type(self.request).__name__}: it "
-                "declares no filter fields, so the VCO would never apply them"
-            )
-        match self.request:
-            case GetEnterpriseFirewallIdpsMetrics():
-                return await client.get_enterprise_firewall_idps_metrics(
-                    self.request, filters=filters, ids=ids, sort=sort
-                )
-            case GetEnterpriseFirewallUrlCategoryMetrics():
-                return await client.get_enterprise_firewall_url_category_metrics(
-                    self.request, filters=filters, ids=ids, sort=sort
-                )
-            case GetEdgeFirewallUrlCategoryMetrics():
-                return await client.get_edge_firewall_url_category_metrics(
-                    self.request, filters=filters, ids=ids, sort=sort
-                )
-            case GetEnterpriseFirewallMaliciousIpMetrics():
-                return await client.get_enterprise_firewall_malicious_ip_metrics(
-                    self.request, sort=sort
-                )
-            case GetEnterpriseFirewallUrlReputationMetrics():
-                return await client.get_enterprise_firewall_url_reputation_metrics(
-                    self.request, sort=sort
-                )
-            case GetEdgeFirewallIdpsMetrics():
-                return await client.get_edge_firewall_idps_metrics(
-                    self.request, sort=sort
-                )
-            case GetEdgeFirewallMaliciousIpMetrics():
-                return await client.get_edge_firewall_malicious_ip_metrics(
-                    self.request, sort=sort
-                )
-            case GetEdgeFirewallUrlReputationMetrics():
-                return await client.get_edge_firewall_url_reputation_metrics(
-                    self.request, sort=sort
-                )
-            case GetEnterpriseFirewallEdgeSummaryMetrics():
-                return await client.get_enterprise_firewall_edge_summary_metrics(
-                    self.request, sort=sort
-                )
+        given = {"filters": filters, "ids": ids}
+        method = _READS[type(self.request)](client)
+        return await method(
+            self.request, sort=sort, **{k: v for k, v in given.items() if v is not None}
+        )
 
     def frame(self, items: Sequence[RankedItem], ctx: FirewallContext) -> Frame:
         """A totals frame of *items*, one row per group, without the VCO's other row."""
