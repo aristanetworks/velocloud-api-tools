@@ -1,0 +1,21 @@
+{
+ "address_groups": [],
+ "edges": {},
+ "profiles": {
+  "chk-13-p": {
+   "modules": {
+    "QOS": "bbca4056dd8d309d",
+    "deviceSettings": "2a974a5d4b5226ec",
+    "firewall": "b861d5ff957cf71f"
+   },
+   "record": {
+    "configurationType": "SEGMENT_BASED",
+    "id": 11948,
+    "logicalId": "4afb7921-500b-5130-b578-e3dd82f9f327",
+    "name": "chk-13-p",
+    "schemaVersion": "3.0.0"
+   }
+  }
+ },
+ "services": []
+}

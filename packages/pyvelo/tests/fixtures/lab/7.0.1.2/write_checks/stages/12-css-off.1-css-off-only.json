@@ -1,0 +1,49 @@
+{
+ "address_groups": [],
+ "edges": {},
+ "profiles": {
+  "chk-12-p": {
+   "modules": {
+    "QOS": "d7562f47bfb66070",
+    "deviceSettings": "149937aa8428b199",
+    "firewall": "6d7114fe2ea9c3b7"
+   },
+   "record": {
+    "configurationType": "SEGMENT_BASED",
+    "id": 11944,
+    "logicalId": "8c442ce6-6204-521b-bc02-983b6ddb2c61",
+    "name": "chk-12-p",
+    "schemaVersion": "3.0.0"
+   }
+  }
+ },
+ "services": [
+  {
+   "data": {
+    "config": {
+     "automateDeployment": true,
+     "credentials": "<redacted>",
+     "domain": "<redacted>",
+     "domesticPreferenceEnabled": "<redacted>",
+     "enableTunnels": "<redacted>",
+     "l7HealthCheck": "<redacted>",
+     "loginUrl": "<redacted>",
+     "maxTunnelsPerIkeIdentity": "<redacted>",
+     "primaryServer": "<redacted>",
+     "secondaryServer": "<redacted>",
+     "sharedIkeAuth": "<redacted>",
+     "tunnelingProtocol": "<redacted>"
+    },
+    "provider": "<redacted>",
+    "type": "<redacted>"
+   },
+   "edgeId": null,
+   "id": 30272,
+   "logicalId": "92366371-1977-51b2-856f-5bd20777323c",
+   "name": "zscaler-arista-demo",
+   "object": "NETWORK_SERVICE",
+   "parentGroupId": null,
+   "type": "cloudSecurityService"
+  }
+ ]
+}
