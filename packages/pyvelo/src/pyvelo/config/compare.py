@@ -16,7 +16,7 @@ _NOT_OURS = (
     "exists in the VCO but was not created from these files;"
     " importing it is not supported yet"
 )
-_FIXED = "fixed after creation; retire the resource and create a new one"
+_FIXED = "fixed after creation; only the VCO changes it, then the files follow"
 _FIXED_CHANGED = "a field fixed after creation changed; nothing is written"
 _MISSING = "deleted in the VCO; retire it in target.yaml or restore it"
 _VCO_CHANGED = "changed in the VCO since the last apply; adopt or roll back first"

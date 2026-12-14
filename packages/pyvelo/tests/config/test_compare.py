@@ -16,7 +16,7 @@ from pyvelo.config.model import ResourceKey
 from pyvelo.core.json import ABSENT, Json, Value, same_json
 
 EDGE = ResourceKey("Edge", "branch-1")
-FIXED = "fixed after creation; retire the resource and create a new one"
+FIXED = "fixed after creation; only the VCO changes it, then the files follow"
 FIXED_CHANGED = "a field fixed after creation changed; nothing is written"
 MISSING = "deleted in the VCO; retire it in target.yaml or restore it"
 VCO_CHANGED = "changed in the VCO since the last apply; adopt or roll back first"
@@ -211,6 +211,23 @@ def test_a_fixed_field_moved_only_in_the_vco_is_drift() -> None:
         EDGE,
         Action.DRIFT,
         (FieldChange(("model",), FieldOutcome.DRIFT, "edge610", "edge610", "edge620"),),
+    )
+
+
+def test_files_following_a_new_edge_model_converge() -> None:
+    previous = flat({("model",): "edge610"}, ("model",))
+    desired = flat({("model",): "edge620"}, ("model",))
+    observed = flat({("model",): "edge620"})
+    assert compare_resource(
+        EDGE, previous, desired, observed, engine_created=True
+    ) == ResourceComparison(
+        EDGE,
+        Action.CONVERGED,
+        (
+            FieldChange(
+                ("model",), FieldOutcome.CONVERGED, "edge610", "edge620", "edge620"
+            ),
+        ),
     )
 
 
