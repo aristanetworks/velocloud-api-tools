@@ -558,9 +558,9 @@ class EdgeLinkMetricsLink(VcoModel):
     effective_state: LinkEffectiveState | None | MISSING = MISSING
 
 
-def _int_to_none(v: object) -> object:
-    # VCO bug: a null column comes back as a number
-    return None if isinstance(v, int) and not isinstance(v, bool) else v
+def _zero_to_none(v: object) -> object:
+    # VCO bug: a null column comes back as 0
+    return None if v == 0 and not isinstance(v, bool) else v
 
 
 class EdgeLinkMetricsItem(VcoModel):
@@ -570,7 +570,7 @@ class EdgeLinkMetricsItem(VcoModel):
     name: str | MISSING = MISSING
     link: EdgeLinkMetricsLink | MISSING = MISSING
     link_logical_id: str | MISSING = MISSING
-    state: Annotated[LinkState | None | MISSING, BeforeValidator(_int_to_none)] = (
+    state: Annotated[LinkState | None | MISSING, BeforeValidator(_zero_to_none)] = (
         MISSING
     )
     uptime_pct: float | None | MISSING = MISSING
@@ -645,7 +645,7 @@ class EdgeLinkMetricsItem(VcoModel):
     signal_strength: float | MISSING = MISSING
     score_tx: float | MISSING = MISSING
     score_rx: float | MISSING = MISSING
-    auto_dual_mode: Annotated[str | None | MISSING, BeforeValidator(_int_to_none)] = (
+    auto_dual_mode: Annotated[str | None | MISSING, BeforeValidator(_zero_to_none)] = (
         MISSING
     )
     max_interval_bps_rx: float | MISSING = MISSING
@@ -778,7 +778,7 @@ class GetEdgeLinkSeries(VcoModel):
 
 class LinkNumericTimeSeries(VcoModel):
     data: list[float | None]
-    metric: LinkMetric | Literal["state"]
+    metric: LinkMetric
     start_time: VcoTimestamp
     tick_interval: float
     min_: Annotated[float | None | MISSING, Alias("min")] = MISSING
@@ -786,21 +786,9 @@ class LinkNumericTimeSeries(VcoModel):
     total: float | None | MISSING = MISSING
 
 
-def _coerce_none_in_series(values: Any, default: str | float) -> Any:
-    if not isinstance(values, dict):
-        return values
-    data = values.get("data")
-    if data is not None:
-        values["data"] = [default if v is None else v for v in data]
-    for field in ("min", "max", "total"):
-        if field in values and values[field] is None:
-            values[field] = default
-    return values
-
-
 class LinkStateTimeSeries(VcoModel):
     data: list[LinkState | None]
-    metric: LinkMetric | Literal["state"]
+    metric: Literal["state"]
     start_time: VcoTimestamp
     tick_interval: float
     min_: Annotated[LinkState | None | MISSING, Alias("min")] = MISSING
@@ -810,7 +798,7 @@ class LinkStateTimeSeries(VcoModel):
 
 class LinkAutoDualModeTimeSeries(VcoModel):
     data: list[AutoDualMode | None]
-    metric: LinkMetric | Literal["state"]
+    metric: Literal[LinkMetric.AUTO_DUAL_MODE]
     start_time: VcoTimestamp
     tick_interval: float
     min_: Annotated[AutoDualMode | None | MISSING, Alias("min")] = MISSING
@@ -818,10 +806,13 @@ class LinkAutoDualModeTimeSeries(VcoModel):
     total: AutoDualMode | None | MISSING = MISSING
 
 
+_STATE: Final = "state"
+
+
 def _link_time_series_discriminator(v: Any) -> str:
     metric = v.get("metric", "") if isinstance(v, dict) else getattr(v, "metric", "")
-    if metric == "state":
-        return "state"
+    if metric == _STATE:
+        return _STATE
     if metric == LinkMetric.AUTO_DUAL_MODE:
         return "auto_dual_mode"
     return "numeric"
@@ -829,7 +820,7 @@ def _link_time_series_discriminator(v: Any) -> str:
 
 type LinkTimeSeries = Annotated[
     Annotated[LinkNumericTimeSeries, Tag("numeric")]
-    | Annotated[LinkStateTimeSeries, Tag("state")]
+    | Annotated[LinkStateTimeSeries, Tag(_STATE)]
     | Annotated[LinkAutoDualModeTimeSeries, Tag("auto_dual_mode")],
     Discriminator(_link_time_series_discriminator),
 ]
@@ -918,6 +909,18 @@ class GetEdgeAppSeries(FilterableRequest):
     max_samples: int | MISSING = MISSING
     resolve_application_names: bool | MISSING = MISSING
     filters: list[EdgeFlowFilter] | MISSING = MISSING
+
+
+def _coerce_none_in_series(values: Any, default: str | float) -> Any:
+    if not isinstance(values, dict):
+        return values
+    data = values.get("data")
+    if data is not None:
+        values["data"] = [default if v is None else v for v in data]
+    for field in ("min", "max", "total"):
+        if field in values and values[field] is None:
+            values[field] = default
+    return values
 
 
 class AppTimeSeries(VcoModel):
@@ -1119,8 +1122,8 @@ class GetEdgeNetworkInterfaceMetrics(VcoModel):
 
 
 class EdgeNetworkInterfaceMetricsItem(VcoModel):
-    enterprise_logical_id: str | None | MISSING = MISSING
-    edge_logical_id: str | None | MISSING = MISSING
+    enterprise_logical_id: uuid.UUID | None | MISSING = MISSING
+    edge_logical_id: uuid.UUID | None | MISSING = MISSING
     interface_name: str | None | MISSING = MISSING
     interface_type: str | None | MISSING = MISSING
     state: InterfaceState | None | MISSING = MISSING
@@ -1392,8 +1395,8 @@ class GetAggregateEdgeLinkMetrics(VcoModel):
 
 
 class AggregateEdgeLinkMetricsLink(VcoModel):
-    enterprise_logical_id: str | None | MISSING = MISSING
-    edge_logical_id: str | None | MISSING = MISSING
+    enterprise_logical_id: uuid.UUID | None | MISSING = MISSING
+    edge_logical_id: uuid.UUID | None | MISSING = MISSING
     link_logical_id: str | None | MISSING = MISSING
     enterprise_name: str | None | MISSING = MISSING
     enterprise_id: int | None | MISSING = MISSING
@@ -1439,8 +1442,8 @@ class AggregateEdgeLinkMetricsItem(VcoModel):
     name: str | MISSING = MISSING
     link: AggregateEdgeLinkMetricsLink | MISSING = MISSING
     link_logical_id: str | MISSING = MISSING
-    edge_logical_id: str | MISSING = MISSING
-    state: Annotated[LinkState | None | MISSING, BeforeValidator(_int_to_none)] = (
+    edge_logical_id: uuid.UUID | MISSING = MISSING
+    state: Annotated[LinkState | None | MISSING, BeforeValidator(_zero_to_none)] = (
         MISSING
     )
 
@@ -1506,7 +1509,7 @@ class AggregateEdgeLinkMetricsItem(VcoModel):
     signal_strength: float | MISSING = MISSING
     score_tx: float | MISSING = MISSING
     score_rx: float | MISSING = MISSING
-    auto_dual_mode: Annotated[str | None | MISSING, BeforeValidator(_int_to_none)] = (
+    auto_dual_mode: Annotated[str | None | MISSING, BeforeValidator(_zero_to_none)] = (
         MISSING
     )
 
@@ -1934,7 +1937,7 @@ class GetNsdEdgeTunnelStats(VcoModel):
 
 class NsdEdgeTunnelStatsResultItem(VcoModel):
     nvs_public_ip: str | MISSING = MISSING
-    edge_logical_id: str | MISSING = MISSING
+    edge_logical_id: uuid.UUID | MISSING = MISSING
     edge_ip: str | None | MISSING = MISSING
     series: list[NsdTunnelStatsSeries] | MISSING = MISSING
 

@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any, cast, final
 
 import polars as pl
 import pytest
+from frame_helpers import assert_same_schema, fake_ids, meta_of
 from pyvelo.client.enums.metrics import PathSeriesViewBy, SdwanPeerPathMetric
 from pyvelo.client.schemas.metrics import (
     LinkPair,
@@ -13,9 +14,8 @@ from pyvelo.client.schemas.metrics import (
     SdwanEdgePeerPathSeriesItem,
 )
 from pyvelo.core import ApiInterval
-from pyvelo.core.identity import EdgeId, EdgeIdentity
-from pyvelo.frames import reader as reader_module
-from pyvelo.frames.meta import INTERVAL_AS_REQUESTED, FrameMeta
+from pyvelo.core.identity import EdgeIdentity
+from pyvelo.frames.meta import INTERVAL_AS_REQUESTED, IRREGULAR
 from pyvelo.frames.reader import FrameReader
 
 if TYPE_CHECKING:
@@ -138,14 +138,6 @@ def _series(metric: str, data: list[float | None], **summary: float) -> dict[str
 
 
 @final
-class Ids:
-    def find(self, key: object) -> object:
-        if isinstance(key, EdgeId) and key.value == 1:
-            return EDGE
-        return None
-
-
-@final
 class Stub:
     def __init__(self, items: list[dict[str, Any]]) -> None:
         self.items = items
@@ -163,20 +155,12 @@ class Stub:
 
 @pytest.fixture(autouse=True)
 def ids(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def load_ids(_client: object, _enterprise_id: int | None) -> Ids:
-        return Ids()
-
-    monkeypatch.setattr(reader_module, "load_ids", load_ids)
+    fake_ids(monkeypatch, EDGE)
 
 
 def _reader(items: list[dict[str, Any]]) -> FrameReader:
     client = cast("VcoClientProtocol", cast("object", Stub(items)))
     return FrameReader(client, enterprise_id=7)
-
-
-def _meta(frame: Frame) -> FrameMeta:
-    assert frame.meta is not None
-    return FrameMeta.model_validate(frame.meta.model_dump())
 
 
 async def _totals(
@@ -213,12 +197,12 @@ async def test_totals_full_and_empty_share_columns_and_dtypes(
         "status",
         *measures,
     ]
-    assert full.to_polars().schema == empty.to_polars().schema
+    assert_same_schema(full, empty)
     assert len(empty) == 0
 
 
 async def test_totals_meta() -> None:
-    meta = _meta(await _totals([_path(TO_GATEWAY, **METRICS)]))
+    meta = meta_of(await _totals([_path(TO_GATEWAY, **METRICS)]))
 
     assert (meta.kind, meta.entity, meta.enterprise_id) == ("totals", "path", 7)
     assert meta.grain == [
@@ -273,11 +257,11 @@ async def test_edge_peer_path_row_names_both_links() -> None:
     assert row["dst_interface_name"] == "GE4"
     assert (row["bytes_rx"], row["total_bytes"]) == (1000, 3000)
     assert row["bps_rx"] == 1250.5
-    _ = _meta(frame)
+    _ = meta_of(frame)
 
 
 async def test_measures_declare_units_stats_and_facets() -> None:
-    meta = _meta(await _totals([]))
+    meta = meta_of(await _totals([]))
 
     found = {
         c.name: (c.metric, c.unit, c.stat, c.agg, c.facets.direction, c.facets.stage)
@@ -343,7 +327,7 @@ async def test_path_series_full_and_empty_share_columns_and_dtypes(
     empty = await _series_frame([], metrics=metrics)
 
     assert full.columns == [*PATH_COLUMNS, "ts", *measures]
-    assert full.to_polars().schema == empty.to_polars().schema
+    assert_same_schema(full, empty)
     assert len(empty) == 0
 
 
@@ -370,7 +354,7 @@ async def test_path_series_rows_take_samples_not_summaries() -> None:
         (DST, START + timedelta(minutes=5), None, None),
     ]
     assert df.schema["latency_rx"] == pl.Float64
-    meta = _meta(frame)
+    meta = meta_of(frame)
     assert (meta.kind, meta.entity, meta.bucket_s) == ("series", "path", 300)
     assert meta.grain == [
         "enterprise_id",
@@ -411,7 +395,7 @@ async def test_peer_series_full_and_empty_share_columns_and_dtypes(
 
     measures = ALL_MEASURES if metrics is None else NARROW_COLUMNS
     assert full.columns == [*PEER_COLUMNS, "ts", *measures]
-    assert full.to_polars().schema == empty.to_polars().schema
+    assert_same_schema(full, empty)
 
 
 async def test_peer_series_is_one_row_per_sample_with_max_after_scores() -> None:
@@ -426,7 +410,7 @@ async def test_peer_series_is_one_row_per_sample_with_max_after_scores() -> None
 
     frame = await _series_frame([item], PathSeriesViewBy.PEER)
 
-    meta = _meta(frame)
+    meta = meta_of(frame)
     assert (meta.kind, meta.entity) == ("series", "peer")
     assert meta.grain == ["enterprise_id", "edge_id", "peer_logical_id", "ts"]
     assert meta.vantage is not None
@@ -444,3 +428,48 @@ async def test_peer_series_is_one_row_per_sample_with_max_after_scores() -> None
         (GATEWAY, "gw-1", 8.5),
     ]
     assert not df.select(meta.grain).is_duplicated().any()
+
+
+async def test_path_series_all_without_data_span_the_interval_as_asked() -> None:
+    item = {
+        "source": SOURCE,
+        "destination": TO_EDGE,
+        "timeSeries": [_series("bytesRx", [])],
+    }
+
+    frame = await _series_frame([item])
+
+    meta = meta_of(frame)
+    assert list(frame) == []
+    assert (meta.interval_start, meta.interval_end) == (WINDOW.start, WINDOW.end)
+    assert INTERVAL_AS_REQUESTED in meta.warnings
+
+
+async def test_a_path_without_samples_adds_no_rows_and_keeps_the_bucket_regular() -> (
+    None
+):
+    sampled = {
+        "source": SOURCE,
+        "destination": TO_EDGE,
+        "timeSeries": [_series("bytesRx", [1.0, 2.0])],
+    }
+    empty = {
+        "source": SOURCE,
+        "destination": TO_GATEWAY,
+        "timeSeries": [_series("bytesRx", [])],
+    }
+
+    frame = await _series_frame([sampled, empty])
+
+    meta = meta_of(frame)
+    assert [r["dst_link_logical_id"] for r in frame.rows] == [DST, DST]
+    assert meta.bucket_s == 300
+    assert IRREGULAR not in meta.warnings
+
+
+async def test_path_read_for_an_unknown_edge_warns() -> None:
+    frame = await _reader([_path(TO_GATEWAY, **METRICS)]).get_edge_path_metrics(
+        2, WINDOW, uuid.UUID(GATEWAY)
+    )
+
+    assert "edge 2 not found" in meta_of(frame).warnings

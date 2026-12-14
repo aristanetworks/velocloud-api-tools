@@ -220,7 +220,9 @@ async def test_qoe_false_individual_scores_is_sent(interval: ApiInterval) -> Non
 @pytest.mark.anyio
 async def test_nni_sort_and_nnis_sent(interval: ApiInterval) -> None:
     stub = Stub()
-    nnis = [NniIdentifier(gateway_logical_id="g", segment_logical_id="s")]
+    nnis = [
+        NniIdentifier(gateway_logical_id=UUID(int=1), segment_logical_id=UUID(int=2))
+    ]
 
     _ = await stub.reader.get_nni_series(interval, sort=NniMetric.BYTES_RX, nnis=nnis)
 

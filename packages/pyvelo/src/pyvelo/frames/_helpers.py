@@ -2,19 +2,22 @@ from __future__ import annotations
 
 import math
 from functools import lru_cache
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, NamedTuple, Protocol
 
 import polars as pl
 
 from pyvelo.core import value_or
+from pyvelo.frames.columns import Col
+from pyvelo.frames.meta import ColumnMeta, Facets
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
     from enum import StrEnum
 
+    from pydantic import MISSING
+
     from pyvelo.core.base import VcoModel
-    from pyvelo.frames.columns import Col
-    from pyvelo.frames.meta import Direction
+    from pyvelo.frames.meta import Direction, Unit
 
 
 VERB: Final = {"rx": "received", "tx": "sent"}
@@ -26,6 +29,44 @@ def split_direction(name: str) -> tuple[str, Direction | None]:
     if name.endswith("_tx"):
         return name[:-3], "tx"
     return name, None
+
+
+class CounterSpec(NamedTuple):
+    """A counted quantity: its unit, its phrase, and its metric when not its name."""
+
+    unit: Unit
+    phrase: str
+    metric: str | None = None
+    totalled: bool = False
+
+
+def counter_measure(
+    name: str, counters: Mapping[str, CounterSpec], *, actor: str = "", place: str = ""
+) -> Col:
+    """Summed column *name*: ``total_x`` or ``x_rx``/``x_tx``; else ``KeyError``."""
+    wire, direction = split_direction(name)
+    total = wire.startswith("total_")
+    if total != (direction is None):
+        raise KeyError(name)
+    counter = counters[wire.removeprefix("total_")]
+    if total and not counter.totalled:
+        raise KeyError(name)
+    side = (
+        "in both directions"
+        if direction is None
+        else " ".join(w for w in (actor, VERB[direction]) if w)
+    )
+    meta = ColumnMeta(
+        name=name,
+        role="measure",
+        unit=counter.unit,
+        stat="sum",
+        agg="sum",
+        metric=counter.metric or wire,
+        facets=Facets(direction=direction),
+        description=f"{counter.phrase[:1].upper()}{counter.phrase[1:]} {side}{place}.",
+    )
+    return Col(meta, pl.Int64)
 
 
 @lru_cache(maxsize=128)
@@ -59,7 +100,9 @@ def float_cell(value: object) -> float | None:
     value = value_or(value, None)
     if value is None:
         return None
-    number = float(value)  # pyright: ignore[reportArgumentType]  # VCO numbers
+    if not isinstance(value, int | float):
+        raise TypeError(f"not a number: {value!r}")
+    number = float(value)
     return None if math.isnan(number) else number
 
 
@@ -80,15 +123,21 @@ def cell_converter(col: Col) -> Callable[[object], object]:
     raise TypeError(f"{col.name}: no cell conversion for {col.dtype}")
 
 
-def others_meta(other: Any) -> dict[str, object] | None:
+class _OtherEntry(Protocol):
+    @property
+    def count(self) -> int | None | MISSING: ...
+    @property
+    def metrics(self) -> Mapping[str, float | None] | MISSING: ...
+
+
+def others_meta(other: _OtherEntry | None) -> dict[str, object] | None:
     """The VCO's others entry as ``FrameMeta.others``: its count and its metrics."""
     if other is None:
         return None
-    count, metrics = number_cell(other.count), number_cell(other.metrics)
+    count = number_cell(other.count)
+    metrics = value_or(other.metrics, None) or {}
     found: dict[str, object] = {} if count is None else {"count": count}
-    if isinstance(metrics, dict):
-        found |= {camel_to_snake(str(k)): v for k, v in metrics.items()}
-    return found
+    return found | {camel_to_snake(str(k)): v for k, v in metrics.items()}
 
 
 def metric_columns(metrics: Iterable[StrEnum]) -> list[str]:
@@ -96,7 +145,7 @@ def metric_columns(metrics: Iterable[StrEnum]) -> list[str]:
     return list(dict.fromkeys(camel_to_snake(m.value) for m in metrics))
 
 
-def get_field(obj: VcoModel | dict[str, Any], field: str) -> Any:
+def get_field(obj: VcoModel | dict[str, Any], field: str) -> object:
     if isinstance(obj, dict):
         return obj.get(field)
     return value_or(getattr(obj, field, None), None)

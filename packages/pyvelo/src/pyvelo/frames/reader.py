@@ -71,7 +71,7 @@ from pyvelo.core.base import missing_if_none
 from pyvelo.core.filters import FieldRef, iter_conditions
 from pyvelo.frames._buckets import bucket_grid
 from pyvelo.frames._collect import cut_warnings
-from pyvelo.frames._edge import EdgeReadContext, edge_cells
+from pyvelo.frames._edge import EDGE_IDENTITY, EdgeReadContext, edge_cells
 from pyvelo.frames._events import events_frame
 from pyvelo.frames._firewall import (
     RankedRead,
@@ -95,7 +95,6 @@ from pyvelo.frames._flow import (
     read_enterprise_flow_metrics,
 )
 from pyvelo.frames._health import (
-    EDGE_IDENTITY,
     GATEWAY_IDENTITY,
     HealthContext,
     health_series_frame,
@@ -148,6 +147,7 @@ from pyvelo.frames._qoe import QoeContext, qoe_frame
 from pyvelo.frames._time import align_interval, utc_now
 from pyvelo.frames.enums import EnterpriseFirewallType
 from pyvelo.frames.frame import Frame
+from pyvelo.frames.id_columns import GATEWAY_ID
 from pyvelo.frames.meta import AppliedFilter, Source, Vantage, source_params
 
 if typing.TYPE_CHECKING:
@@ -174,6 +174,10 @@ if typing.TYPE_CHECKING:
     from pyvelo.resolvers.application import ApplicationResolver
     from pyvelo.resolvers.base import ResolverRegistry
     from pyvelo.resolvers.segment import SegmentResolver
+
+
+def _source(method: str, **params: object) -> Source:
+    return Source(method=method, params=source_params(**params))
 
 
 def _insights_interval(interval: ApiInterval) -> LinkInsightsInterval:
@@ -284,10 +288,7 @@ class FrameReader:
     def _flow_context(
         self, method: str, edge_id: int, interval: ApiInterval, **params: object
     ) -> FlowContext:
-        source = Source(
-            method=method,
-            params=source_params(edge_id=edge_id, interval=interval, **params),
-        )
+        source = _source(method, edge_id=edge_id, interval=interval, **params)
         return FlowContext(
             enterprise_id=self._enterprise_id,
             edge_id=edge_id,
@@ -428,17 +429,15 @@ class FrameReader:
             enterprise_id=self._enterprise_id,
             edge_id=None,
             interval=aligned,
-            source=Source(
-                method="get_enterprise_flow_metrics",
-                params=source_params(
-                    interval=interval,
-                    view_by=view_by,
-                    filters=filters,
-                    limit=limit,
-                    sort=sort,
-                    metrics=metrics,
-                    exclude_edge_hubs=exclude_edge_hubs,
-                ),
+            source=_source(
+                "get_enterprise_flow_metrics",
+                interval=interval,
+                view_by=view_by,
+                filters=filters,
+                limit=limit,
+                sort=sort,
+                metrics=metrics,
+                exclude_edge_hubs=exclude_edge_hubs,
             ),
             vantage=enterprise_vantage(view_by, self._enterprise_id),
         )
@@ -529,10 +528,7 @@ class FrameReader:
             enterprise_id=self._enterprise_id,
             edge_id=edge_id,
             interval=interval,
-            source=Source(
-                method=method,
-                params=source_params(edge_id=edge_id, interval=interval, **params),
-            ),
+            source=_source(method, edge_id=edge_id, interval=interval, **params),
         )
 
     # -----------------------------------------------------------------------
@@ -564,9 +560,8 @@ class FrameReader:
             metrics,
             enterprise_id=self._enterprise_id,
             interval=interval,
-            source=Source(
-                method="get_aggregate_link_metrics",
-                params=source_params(interval=interval, metrics=metrics),
+            source=_source(
+                "get_aggregate_link_metrics", interval=interval, metrics=metrics
             ),
         )
 
@@ -637,12 +632,13 @@ class FrameReader:
         metrics: list[SdwanPeerPathMetric] | None = None,
     ) -> Frame:
         """An edge's SD-WAN paths to the peer *peer_logical_id*, a row per path."""
+        requested = metrics or list(SdwanPeerPathMetric)
         request = GetEdgeSdwanPeerPathMetrics(
             edge_id=edge_id,
             interval=interval,
             enterprise_id=self._enterprise_or_missing,
             peer_logical_id=peer_logical_id,
-            metrics=metrics or list(SdwanPeerPathMetric),
+            metrics=requested,
         )
         result = await self._client.get_edge_sdwan_peer_path_metrics(request)
         ctx = self._edge_context(
@@ -654,7 +650,7 @@ class FrameReader:
         )
         return path_totals_frame(
             result,
-            metrics,
+            requested,
             peer_logical_id=peer_logical_id,
             ctx=ctx,
             names=await self._names(ids=bool(result)),
@@ -673,13 +669,14 @@ class FrameReader:
     ) -> Frame:
         """Series of *paths* to a peer, a row per path (or per peer) and sample."""
         view = view_by or PathSeriesViewBy.PATH
+        requested = metrics or list(SdwanPeerPathMetric)
         request = GetEdgeSdwanPeerPathSeries(
             edge_id=edge_id,
             interval=interval,
             enterprise_id=self._enterprise_or_missing,
             peer_logical_id=peer_logical_id,
             paths=paths,
-            metrics=metrics or list(SdwanPeerPathMetric),
+            metrics=requested,
             view_by=view,
             max_samples=missing_if_none(max_samples),
         )
@@ -696,7 +693,7 @@ class FrameReader:
         )
         return path_series_frame(
             result,
-            metrics,
+            requested,
             view,
             peer_logical_id=peer_logical_id,
             ctx=ctx,
@@ -744,14 +741,12 @@ class FrameReader:
             edge_id=edge_id,
             enterprise_id=self._enterprise_id,
             interval=interval,
-            source=Source(
-                method="get_nsd_tunnel_metrics",
-                params=source_params(
-                    nsd_logical_id=nsd_logical_id,
-                    interval=interval,
-                    edge_id=edge_id,
-                    metrics=metrics,
-                ),
+            source=_source(
+                "get_nsd_tunnel_metrics",
+                nsd_logical_id=nsd_logical_id,
+                interval=interval,
+                edge_id=edge_id,
+                metrics=metrics,
             ),
             names=await self._names(ids=edge_id is not None and bool(result)),
         )
@@ -779,17 +774,15 @@ class FrameReader:
         the frame reports both.
         """
         refuse_unsent(type_, filters=filters)
-        source = Source(
-            method="get_edge_firewall_metrics",
-            params=source_params(
-                edge_id=edge_id,
-                interval=interval,
-                type_=type_,
-                view_by=view_by,
-                filters=filters,
-                limit=limit,
-                sort=sort,
-            ),
+        source = _source(
+            "get_edge_firewall_metrics",
+            edge_id=edge_id,
+            interval=interval,
+            type_=type_,
+            view_by=view_by,
+            filters=filters,
+            limit=limit,
+            sort=sort,
         )
         ranked = edge_ranked(
             type_,
@@ -827,11 +820,11 @@ class FrameReader:
         max_samples: int,
     ) -> Frame:
         """An edge's IDPS series over *interval*, by threat impact."""
-        source = Source(
-            method="get_edge_firewall_series",
-            params=source_params(
-                edge_id=edge_id, interval=interval, max_samples=max_samples
-            ),
+        source = _source(
+            "get_edge_firewall_series",
+            edge_id=edge_id,
+            interval=interval,
+            max_samples=max_samples,
         )
         return await edge_idps_series_frame(
             self._client,
@@ -877,18 +870,16 @@ class FrameReader:
             view_by=view_by,
             limit=limit,
         )
-        source = Source(
-            method="get_enterprise_firewall_metrics",
-            params=source_params(
-                interval=interval,
-                type_=type_,
-                view_by=view_by,
-                filters=filters,
-                limit=limit,
-                sort=sort,
-                edge_logical_ids=edge_logical_ids,
-                with_=with_,
-            ),
+        source = _source(
+            "get_enterprise_firewall_metrics",
+            interval=interval,
+            type_=type_,
+            view_by=view_by,
+            filters=filters,
+            limit=limit,
+            sort=sort,
+            edge_logical_ids=edge_logical_ids,
+            with_=with_,
         )
         if type_ is EnterpriseFirewallType.EDGE_COUNT:
             return await edge_count_frame(
@@ -928,10 +919,7 @@ class FrameReader:
             cells=edge_cells(self._enterprise_id, edge_id, names),
             enterprise_id=self._enterprise_id,
             interval=interval,
-            source=Source(
-                method=method,
-                params=source_params(edge_id=edge_id, interval=interval, **params),
-            ),
+            source=_source(method, edge_id=edge_id, interval=interval, **params),
             warnings=names.warnings,
         )
 
@@ -992,15 +980,10 @@ class FrameReader:
         return HealthContext(
             entity="gateway",
             identity=GATEWAY_IDENTITY,
-            cells={"gateway_id": gateway_id},
+            cells={GATEWAY_ID.name: gateway_id},
             enterprise_id=None,
             interval=interval,
-            source=Source(
-                method=method,
-                params=source_params(
-                    gateway_id=gateway_id, interval=interval, **params
-                ),
-            ),
+            source=_source(method, gateway_id=gateway_id, interval=interval, **params),
         )
 
     async def get_gateway_health_metrics(
@@ -1079,16 +1062,14 @@ class FrameReader:
             enterprise_id=self._enterprise_id,
             edge_id=edge_id,
             interval=interval,
-            source=Source(
-                method="get_edge_qoe_series",
-                params=source_params(
-                    edge_id=edge_id,
-                    interval=interval,
-                    max_samples=max_samples,
-                    links=links,
-                    minutes_per_sample=minutes_per_sample,
-                    individual_scores=individual_scores,
-                ),
+            source=_source(
+                "get_edge_qoe_series",
+                edge_id=edge_id,
+                interval=interval,
+                max_samples=max_samples,
+                links=links,
+                minutes_per_sample=minutes_per_sample,
+                individual_scores=individual_scores,
             ),
         )
         entries = result.link_entries
@@ -1119,10 +1100,7 @@ class FrameReader:
             metrics,
             enterprise_id=self._enterprise_id,
             interval=interval,
-            source=Source(
-                method="get_nni_metrics",
-                params=source_params(interval=interval, metrics=metrics),
-            ),
+            source=_source("get_nni_metrics", interval=interval, metrics=metrics),
             names=await self._names(segments=bool(items)),
         )
 
@@ -1150,15 +1128,13 @@ class FrameReader:
             metrics,
             enterprise_id=self._enterprise_id,
             interval=interval,
-            source=Source(
-                method="get_nni_series",
-                params=source_params(
-                    interval=interval,
-                    metrics=metrics,
-                    limit=limit,
-                    sort=sort,
-                    nnis=nnis,
-                ),
+            source=_source(
+                "get_nni_series",
+                interval=interval,
+                metrics=metrics,
+                limit=limit,
+                sort=sort,
+                nnis=nnis,
             ),
             names=await self._names(segments=bool(items)),
         )
@@ -1180,11 +1156,12 @@ class FrameReader:
         What the VCO cannot filter or sort pyvelo does here, within the read's scan
         budget. A read cut by *max_items* or the scan budget adds a warning.
         """
-        source = Source(
-            method="collect_events",
-            params=source_params(
-                interval=interval, filters=filters, sort=sort, max_items=max_items
-            ),
+        source = _source(
+            "collect_events",
+            interval=interval,
+            filters=filters,
+            sort=sort,
+            max_items=max_items,
         )
         request = GetEnterpriseEvents(
             enterprise_id=self._enterprise_or_missing,
@@ -1218,9 +1195,8 @@ class FrameReader:
         What the VCO cannot filter or sort pyvelo does here, within the read's scan
         budget; a sort pyvelo applies raises ``VcoScanBudgetError`` on a budget stop.
         """
-        source = Source(
-            method="collect_edges",
-            params=source_params(filters=filters, sort=sort, max_items=max_items),
+        source = _source(
+            "collect_edges", filters=filters, sort=sort, max_items=max_items
         )
         request = GetEnterpriseEdges(
             enterprise_id=self._enterprise_or_missing,
@@ -1250,9 +1226,8 @@ class FrameReader:
 
         The filters and sorts are those of ``collect_edges``, plus the link fields.
         """
-        source = Source(
-            method="collect_links",
-            params=source_params(filters=filters, sort=sort, max_items=max_items),
+        source = _source(
+            "collect_links", filters=filters, sort=sort, max_items=max_items
         )
         request = GetEnterpriseEdges(
             enterprise_id=self._enterprise_or_missing,
@@ -1368,9 +1343,8 @@ class FrameReader:
         pyvelo IDs.
         """
         window = _insights_interval(interval)
-        source = Source(
-            method="get_link_insights_overview",
-            params=source_params(interval=interval, filters=filters),
+        source = _source(
+            "get_link_insights_overview", interval=interval, filters=filters
         )
         request = GetLinkInsightsOverview(
             enterprise_id=self._enterprise_or_missing,
@@ -1462,15 +1436,13 @@ class FrameReader:
         """
         view_by = DegradationViewBy(view_by)
         window = _insights_interval(interval)
-        source = Source(
-            method="get_link_degradation_summary",
-            params=source_params(
-                interval=interval,
-                view_by=view_by,
-                limit=limit,
-                with_=with_,
-                filters=filters,
-            ),
+        source = _source(
+            "get_link_degradation_summary",
+            interval=interval,
+            view_by=view_by,
+            limit=limit,
+            with_=with_,
+            filters=filters,
         )
         rows, ctx = await self._degradation_rows(
             window, view_by, limit=limit, with_=with_, filters=filters, source=source
@@ -1493,11 +1465,12 @@ class FrameReader:
         """
         view_by = DegradationViewBy(view_by)
         window = _insights_interval(interval)
-        source = Source(
-            method="get_link_flap_summary",
-            params=source_params(
-                interval=interval, view_by=view_by, limit=limit, filters=filters
-            ),
+        source = _source(
+            "get_link_flap_summary",
+            interval=interval,
+            view_by=view_by,
+            limit=limit,
+            filters=filters,
         )
         rows, ctx = await self._flap_rows(
             window, view_by, limit=limit, filters=filters, source=source
@@ -1574,17 +1547,15 @@ class FrameReader:
         whole read.
         """
         view_by = DegradationViewBy(view_by)
-        source = Source(
-            method="get_link_degradation_series",
-            params=source_params(
-                interval=interval,
-                view_by=view_by,
-                bucket=bucket,
-                limit=limit,
-                with_=with_,
-                filters=filters,
-                tz=tz,
-            ),
+        source = _source(
+            "get_link_degradation_series",
+            interval=interval,
+            view_by=view_by,
+            bucket=bucket,
+            limit=limit,
+            with_=with_,
+            filters=filters,
+            tz=tz,
         )
 
         async def read(
@@ -1636,16 +1607,14 @@ class FrameReader:
         (``bucket_end``). Any failed call fails the whole read.
         """
         view_by = DegradationViewBy(view_by)
-        source = Source(
-            method="get_link_flap_series",
-            params=source_params(
-                interval=interval,
-                view_by=view_by,
-                bucket=bucket,
-                limit=limit,
-                filters=filters,
-                tz=tz,
-            ),
+        source = _source(
+            "get_link_flap_series",
+            interval=interval,
+            view_by=view_by,
+            bucket=bucket,
+            limit=limit,
+            filters=filters,
+            tz=tz,
         )
 
         async def read(
@@ -1685,15 +1654,13 @@ class FrameReader:
         which raises ``VcoScanBudgetError`` instead of returning a partial order.
         """
         window = _insights_interval(interval)
-        source = Source(
-            method="collect_link_degradation_details",
-            params=source_params(
-                interval=interval,
-                filters=filters,
-                sort=sort,
-                quick_search=quick_search,
-                max_items=max_items,
-            ),
+        source = _source(
+            "collect_link_degradation_details",
+            interval=interval,
+            filters=filters,
+            sort=sort,
+            quick_search=quick_search,
+            max_items=max_items,
         )
         request = GetLinkDegradationDetails(
             enterprise_id=self._enterprise_or_missing,

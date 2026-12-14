@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 
 import polars as pl
 import pytest
+from pyvelo.client import VcoOperationError
 from pyvelo.client.enums.event import EventSeverity, EventType
 from pyvelo.client.enums.metrics import (
     AggregateEdgeLinkMetric,
@@ -32,10 +33,12 @@ from pyvelo.client.enums.metrics import (
     SdwanPeerPathMetric,
     StatusMetric,
 )
+from pyvelo.client.schemas.enterprise import GetNsdConfiguration
 from pyvelo.client.schemas.metrics import (
     LinkPair,
 )
 from pyvelo.core.filters import F, S
+from pyvelo.frames import _interface, _link, _link_insights, _nni, _nsd, _path
 from pyvelo.frames._helpers import metric_columns
 from pyvelo.frames.enums import (
     EnterpriseFirewallType,
@@ -48,8 +51,10 @@ from pyvelo.frames.frame import Frame
 from .conftest import assert_frame_valid, skip_on_vco_limitation
 
 if TYPE_CHECKING:
+    from pyvelo.client import VcoClient
     from pyvelo.core import ApiInterval
     from pyvelo.frames import FrameReader
+    from pyvelo.frames.columns import Col
 
     from ._discovery import VcoTestContext
 
@@ -265,6 +270,33 @@ class TestEnterpriseFlowMetrics:
 # ---------------------------------------------------------------------------
 
 
+def names(columns: tuple[Col, ...]) -> list[str]:
+    return [c.name for c in columns]
+
+
+LINK_IDENTITY = names(_link_insights.LINK_IDENTITY_COLUMNS)
+AGGREGATE_IDENTITY = names(_link.AGGREGATE_IDENTITY)
+INTERFACE_IDENTITY = names(_interface.INTERFACE_IDENTITY)
+
+
+def assert_grain_unique(frame: Frame) -> None:
+    assert frame.meta is not None
+    duplicated = frame.to_polars().select(frame.meta.grain).is_duplicated()
+    assert not duplicated.any(), (
+        f"{int(duplicated.sum())} rows repeat a grain key {frame.meta.grain}"
+    )
+
+
+def assert_declared(frame: Frame, kind: str, identity: list[str], measure: str) -> None:
+    assert_frame_valid(frame, check_other=False)
+    assert frame.meta is not None
+    assert frame.meta.kind == kind
+    assert frame.columns[: len(identity)] == identity
+    assert measure in frame.columns
+    if kind == "series":
+        assert frame.meta.grain[-1] == "ts"
+
+
 class TestEdgeLinkMetrics:
     async def test_defaults(
         self, reader: FrameReader, ctx: VcoTestContext, interval: ApiInterval
@@ -272,7 +304,7 @@ class TestEdgeLinkMetrics:
         frame = await reader.get_edge_link_metrics(
             edge_id=ctx.first_edge.id, interval=interval
         )
-        assert_frame_valid(frame, check_other=False)
+        assert_declared(frame, "totals", LINK_IDENTITY, "bytes_rx")
 
     async def test_with_throughput_metrics(
         self, reader: FrameReader, ctx: VcoTestContext, interval: ApiInterval
@@ -282,7 +314,7 @@ class TestEdgeLinkMetrics:
             interval=interval,
             metrics=[LinkMetric.BYTES_RX, LinkMetric.BYTES_TX, LinkMetric.TOTAL_BYTES],
         )
-        assert_frame_valid(frame, check_other=False)
+        assert_declared(frame, "totals", LINK_IDENTITY, "bytes_rx")
 
     async def test_with_qoe_metrics(
         self, reader: FrameReader, ctx: VcoTestContext, interval: ApiInterval
@@ -298,7 +330,7 @@ class TestEdgeLinkMetrics:
                 LinkMetric.SCORE_TX,
             ],
         )
-        assert_frame_valid(frame, check_other=False)
+        assert_declared(frame, "totals", LINK_IDENTITY, "score_rx")
 
 
 class TestEdgeLinkSeries:
@@ -308,7 +340,7 @@ class TestEdgeLinkSeries:
         frame = await reader.get_edge_link_series(
             edge_id=ctx.first_edge.id, interval=interval
         )
-        assert_frame_valid(frame, check_other=False)
+        assert_declared(frame, "series", LINK_IDENTITY, "bytes_rx")
 
     async def test_with_metric_subset(
         self, reader: FrameReader, ctx: VcoTestContext, interval: ApiInterval
@@ -318,13 +350,13 @@ class TestEdgeLinkSeries:
             interval=interval,
             metrics=[LinkMetric.BYTES_RX, LinkMetric.BYTES_TX],
         )
-        assert_frame_valid(frame, check_other=False)
+        assert_declared(frame, "series", LINK_IDENTITY, "bytes_rx")
 
 
 class TestAggregateLinkMetrics:
     async def test_defaults(self, reader: FrameReader, interval: ApiInterval) -> None:
         frame = await reader.get_aggregate_link_metrics(interval=interval)
-        assert_frame_valid(frame, check_other=False)
+        assert_declared(frame, "totals", AGGREGATE_IDENTITY, "total_bytes")
 
     async def test_with_metric_subset(
         self, reader: FrameReader, interval: ApiInterval
@@ -336,7 +368,7 @@ class TestAggregateLinkMetrics:
                 AggregateEdgeLinkMetric.SCORE_RX,
             ],
         )
-        assert_frame_valid(frame, check_other=False)
+        assert_declared(frame, "totals", AGGREGATE_IDENTITY, "total_bytes")
 
 
 # ---------------------------------------------------------------------------
@@ -351,7 +383,7 @@ class TestEdgeInterfaceMetrics:
         frame = await reader.get_edge_interface_metrics(
             edge_id=ctx.first_edge.id, interval=interval
         )
-        assert_frame_valid(frame, check_other=False)
+        assert_declared(frame, "totals", INTERFACE_IDENTITY, "bytes_rx")
 
     async def test_with_metric_subset(
         self, reader: FrameReader, ctx: VcoTestContext, interval: ApiInterval
@@ -366,7 +398,7 @@ class TestEdgeInterfaceMetrics:
                 NetworkInterfaceMetric.ERRORS_RX,
             ],
         )
-        assert_frame_valid(frame, check_other=False)
+        assert_declared(frame, "totals", INTERFACE_IDENTITY, "bytes_rx")
 
 
 class TestEdgeInterfaceSeries:
@@ -376,7 +408,7 @@ class TestEdgeInterfaceSeries:
         frame = await reader.get_edge_interface_series(
             edge_id=ctx.first_edge.id, interval=interval
         )
-        assert_frame_valid(frame, check_other=False)
+        assert_declared(frame, "series", INTERFACE_IDENTITY, "bytes_rx")
 
     async def test_with_max_samples(
         self, reader: FrameReader, ctx: VcoTestContext, interval: ApiInterval
@@ -384,7 +416,7 @@ class TestEdgeInterfaceSeries:
         frame = await reader.get_edge_interface_series(
             edge_id=ctx.first_edge.id, interval=interval, max_samples=10
         )
-        assert_frame_valid(frame, check_other=False)
+        assert_declared(frame, "series", INTERFACE_IDENTITY, "bytes_rx")
 
 
 # ---------------------------------------------------------------------------
@@ -392,23 +424,8 @@ class TestEdgeInterfaceSeries:
 # ---------------------------------------------------------------------------
 
 
-PEER_IDENTITY = [
-    "enterprise_id",
-    "edge_id",
-    "edge_name",
-    "edge_logical_id",
-    "peer_logical_id",
-    "peer_name",
-]
-PATH_IDENTITY = [
-    *PEER_IDENTITY,
-    "src_link_logical_id",
-    "src_link_name",
-    "src_interface_name",
-    "dst_link_logical_id",
-    "dst_link_name",
-    "dst_interface_name",
-]
+PEER_IDENTITY = names(_path.PEER_IDENTITY)
+PATH_IDENTITY = names(_path.PATH_IDENTITY)
 PATH_ATTRIBUTES = ["path_type", "ip_preference", "status"]
 PATH_MEASURES = metric_columns(SdwanPeerPathMetric)
 
@@ -426,6 +443,7 @@ class TestEdgePathMetrics:
         )
         assert frame.meta is not None
         assert frame.columns == [*PATH_IDENTITY, *PATH_ATTRIBUTES, *PATH_MEASURES]
+        assert_grain_unique(frame)
 
     async def test_with_metric_subset(
         self, reader: FrameReader, ctx: VcoTestContext, interval: ApiInterval
@@ -449,6 +467,7 @@ class TestEdgePathMetrics:
             "jitter_rx",
             "packet_loss_rx",
         ]
+        assert_grain_unique(frame)
 
 
 class TestEdgePathSeries:
@@ -475,6 +494,7 @@ class TestEdgePathSeries:
         )
         assert frame.meta is not None
         assert frame.columns == [*PATH_IDENTITY, "ts", *PATH_MEASURES]
+        assert_grain_unique(frame)
 
     async def test_view_by_peer(
         self, reader: FrameReader, ctx: VcoTestContext, interval: ApiInterval
@@ -502,6 +522,7 @@ class TestEdgePathSeries:
         assert frame.meta is not None
         assert frame.meta.entity == "peer"
         assert frame.columns == [*PEER_IDENTITY, "ts", *PATH_MEASURES]
+        assert_grain_unique(frame)
 
 
 # ---------------------------------------------------------------------------
@@ -588,6 +609,7 @@ def _assert_health(frame: Frame, kind: str, measures: list[str]) -> None:
     assert frame.meta is not None
     assert frame.meta.kind == kind
     assert set(measures) <= set(frame.columns)
+    assert_grain_unique(frame)
     if kind == "totals":
         assert len(frame) == 1
         assert "samples" in frame.columns
@@ -702,13 +724,7 @@ class TestEdgeQoeSeries:
 # ---------------------------------------------------------------------------
 
 
-NNI_IDENTITY = [
-    "enterprise_id",
-    "gateway_logical_id",
-    "segment_id",
-    "segment_name",
-    "segment_logical_id",
-]
+NNI_IDENTITY = names(_nni.NNI_IDENTITY)
 NNI_MEASURES = [
     "bytes_rx",
     "bytes_tx",
@@ -727,6 +743,7 @@ class TestNniMetrics:
             frame = await reader.get_nni_metrics(interval=interval)
         assert frame.meta is not None
         assert frame.columns == [*NNI_IDENTITY, "vni_id", *NNI_MEASURES]
+        assert_grain_unique(frame)
 
     async def test_with_metric_subset(
         self, reader: FrameReader, interval: ApiInterval
@@ -736,6 +753,7 @@ class TestNniMetrics:
                 interval=interval, metrics=[NniMetric.BYTES_RX, NniMetric.BYTES_TX]
             )
         assert frame.columns == [*NNI_IDENTITY, "vni_id", "bytes_rx", "bytes_tx"]
+        assert_grain_unique(frame)
 
 
 class TestNniSeries:
@@ -744,6 +762,7 @@ class TestNniSeries:
             frame = await reader.get_nni_series(interval=interval)
         assert frame.meta is not None
         assert frame.columns == [*NNI_IDENTITY, "ts", *NNI_MEASURES]
+        assert_grain_unique(frame)
 
     async def test_with_metric_subset(
         self, reader: FrameReader, interval: ApiInterval
@@ -755,6 +774,39 @@ class TestNniSeries:
                 limit=5,
             )
         assert frame.columns == [*NNI_IDENTITY, "ts", "bytes_rx", "packets_rx"]
+        assert_grain_unique(frame)
+
+
+# ---------------------------------------------------------------------------
+# NSD tunnel metrics
+# ---------------------------------------------------------------------------
+
+
+class TestNsdTunnelMetrics:
+    async def test_defaults(
+        self,
+        reader: FrameReader,
+        vco_client: VcoClient,
+        enterprise_id: int,
+        interval: ApiInterval,
+    ) -> None:
+        with skip_on_vco_limitation():
+            try:
+                config = await vco_client.get_nsd_configuration(
+                    GetNsdConfiguration(enterprise_id=enterprise_id)
+                )
+            except VcoOperationError:
+                pytest.skip("No NSD configured")
+            frame = await reader.get_nsd_tunnel_metrics(
+                config.logical_id, interval=interval
+            )
+        if len(frame) == 0:
+            pytest.skip("No NSD tunnel data")
+        assert frame.meta is not None
+        assert (frame.meta.kind, frame.meta.entity) == ("series", "nsd_tunnel")
+        assert frame.columns[:4] == names(_nsd.NSD_GATEWAY_IDENTITY)
+        assert "bytes_rx" in frame.columns
+        assert_grain_unique(frame)
 
 
 # ---------------------------------------------------------------------------

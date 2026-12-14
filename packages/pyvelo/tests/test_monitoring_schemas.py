@@ -48,7 +48,6 @@ from pyvelo.client.schemas.monitoring import (
     GetNetworkGatewayStatusResultItem,
     GetVpnSiteStatusResultItem,
     MetricSummary,
-    NniIdentifier,
     NvsDataCenter,
     TunnelStateCounts,
 )
@@ -485,13 +484,6 @@ class TestAggregateSubModels:
         assert data[0].event == "EDGE_DOWN"
         assert meta_data.more is True
         assert meta_data.limit == 100
-
-    def test_nni_identifier(self) -> None:
-        nni = NniIdentifier.model_validate(
-            {"gatewayLogicalId": "g1", "segmentLogicalId": "s1"}
-        )
-        assert nni.gateway_logical_id == "g1"
-        assert nni.segment_logical_id == "s1"
 
 
 # --- Gateway health stats ---

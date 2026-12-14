@@ -414,6 +414,10 @@ class TestDeclaredFrame:
         assert frame.rows == [{"ts": datetime(2026, 1, 1, 0, tzinfo=UTC)}]
         assert frame.to_polars().schema["ts"] == pl.Datetime("us", "UTC")
 
+    def test_a_row_key_that_is_not_a_column_is_refused_naming_it(self) -> None:
+        with pytest.raises(ValueError, match="'link_nmae'"):
+            _links([{"link_name": "D"}, {"link_nmae": "D"}])
+
     def test_naive_datetime_is_refused_naming_the_column(self) -> None:
         with pytest.raises(ValueError, match="ts"):
             declared_frame(

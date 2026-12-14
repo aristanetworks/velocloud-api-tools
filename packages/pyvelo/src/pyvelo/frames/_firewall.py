@@ -627,14 +627,15 @@ async def edge_idps_series_frame(  # noqa: PLR0913 (one argument per VCO request
     for item in items:
         samples: dict[datetime, dict[str, object]] = {}
         for series in value_or(item.series, None) or []:
+            metric = camel_to_snake(str(series.metric))
             grid = Grid(series.start_time, series.tick_interval, len(series.data))
             grids.append(grid)
-            metric = camel_to_snake(str(series.metric))
             for ts, value in zip(grid.timestamps(), series.data, strict=True):
                 samples.setdefault(ts, {})[metric] = number_cell(value)
         name = plain(item.name)
         rows.extend(
-            {"ts": ts, "name": name, **cells} for ts, cells in sorted(samples.items())
+            {TS.name: ts, NAME.name: name, **cells}
+            for ts, cells in sorted(samples.items())
         )
     return declared_frame(
         rows,

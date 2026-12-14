@@ -14,11 +14,17 @@ from pyvelo.client.schemas.metrics import (
 )
 from pyvelo.core import value_or
 from pyvelo.core.identity import link_name
-from pyvelo.frames._edge import edge_series_frame, edge_totals_frame
-from pyvelo.frames._flow_columns import link_identity_cells
+from pyvelo.frames._edge import (
+    edge_cells,
+    edge_series_frame,
+    edge_totals_frame,
+    link_cells,
+)
 from pyvelo.frames._helpers import (
     VERB,
+    CounterSpec,
     cell_converter,
+    counter_measure,
     metric_columns,
     others_meta,
     split_direction,
@@ -26,15 +32,13 @@ from pyvelo.frames._helpers import (
 )
 from pyvelo.frames._inventory import attr, plain
 from pyvelo.frames._link_insights import LINK_IDENTITY_COLUMNS, LINK_IP_ADDRESS
-from pyvelo.frames._time import interval_end
-from pyvelo.frames.columns import UTC_TIMESTAMP, Col, declared_frame
+from pyvelo.frames.columns import UTC_TIMESTAMP, Col, totals_frame
 from pyvelo.frames.id_columns import (
     EDGE_ID,
     EDGE_LOGICAL_ID,
     EDGE_NAME,
     ENTERPRISE_ID,
     ENTERPRISE_NAME,
-    ENTITY_KEYS,
     INTERFACE,
     ISP,
     LINK_ID,
@@ -42,7 +46,7 @@ from pyvelo.frames.id_columns import (
     LINK_LOGICAL_ID,
     LINK_NAME,
 )
-from pyvelo.frames.meta import INTERVAL_AS_REQUESTED, ColumnMeta, Facets, Vantage
+from pyvelo.frames.meta import ColumnMeta, Facets, Vantage
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -56,7 +60,7 @@ if TYPE_CHECKING:
     from pyvelo.frames._edge import EdgeReadContext
     from pyvelo.frames._names import Names
     from pyvelo.frames.frame import Frame
-    from pyvelo.frames.meta import Direction, Source, Stat, Unit
+    from pyvelo.frames.meta import Source, Stat, Unit
 
 _TRAFFIC: Final = {
     "": "",
@@ -67,18 +71,19 @@ _TRAFFIC: Final = {
 }
 _ENCRYPTION: Final = {"": "", "encrypted_": "encrypted", "unencrypted_": "unencrypted"}
 _COUNTERS: Final = {
-    f"{traffic}{encryption}{unit}": " ".join(
-        w for w in (_ENCRYPTION[encryption], _TRAFFIC[traffic], unit) if w
+    f"{traffic}{encryption}{unit}": CounterSpec(
+        unit,
+        " ".join(w for w in (_ENCRYPTION[encryption], _TRAFFIC[traffic], unit) if w),
+        totalled=not (traffic or encryption),
     )
     for traffic in _TRAFFIC
     for encryption in _ENCRYPTION
     if not (traffic and encryption == "unencrypted_")
     for unit in ("bytes", "packets")
 }
-_TOTALS: Final = {"total_bytes": "bytes", "total_packets": "packets"}
 
 
-class _Measure(NamedTuple):
+class _MeasureSpec(NamedTuple):
     unit: Unit | None
     stat: Stat
     dtype: type[pl.DataType]
@@ -87,74 +92,54 @@ class _Measure(NamedTuple):
     metric: str | None = None
 
 
-_OTHERS: Final = {
-    "best_jitter_ms": _Measure("ms", "mean", pl.Float64, "Mean best-path jitter"),
-    "best_latency_ms": _Measure(
+_NON_COUNTERS: Final = {
+    "best_jitter_ms": _MeasureSpec("ms", "mean", pl.Float64, "Mean best-path jitter"),
+    "best_latency_ms": _MeasureSpec(
         "ms", "mean", pl.Float64, "Mean of nonzero best-path latency"
     ),
-    "best_loss_pct": _Measure("pct", "mean", pl.Float64, "Mean best-path loss"),
-    "bps_of_best_path": _Measure(
+    "best_loss_pct": _MeasureSpec("pct", "mean", pl.Float64, "Mean best-path loss"),
+    "bps_of_best_path": _MeasureSpec(
         "bps", "mean", pl.Float64, "Mean of nonzero best-path rates"
     ),
-    "score": _Measure(
+    "score": _MeasureSpec(
         "score",
         "mean",
         pl.Float64,
         "Deprecated MOS-style score, mean of nonzero",
         metric="mos_score",
     ),
-    "signal_strength": _Measure(
+    "signal_strength": _MeasureSpec(
         None,
         "mean",
         pl.Float64,
         "Mean of nonzero modem readings, with no common unit across modems",
         directed=False,
     ),
-    "max_interval_bps": _Measure(
+    "max_interval_bps": _MeasureSpec(
         "bps", "p95", pl.Float64, "95th percentile of short-window maximum rates"
     ),
-    "min_interval_bps": _Measure(
+    "min_interval_bps": _MeasureSpec(
         "bps", "p95", pl.Float64, "95th percentile of short-window minimum rates"
     ),
-    "auto_dual_mode": _Measure(
+    "auto_dual_mode": _MeasureSpec(
         None,
         "last",
         pl.Utf8,
         "SIM and auto-switchover state, such as SIM_IN_AS_ENABLE",
         directed=False,
     ),
-    "state": _Measure(
+    "state": _MeasureSpec(
         None, "last", pl.Utf8, "Link state, such as STABLE", directed=False
     ),
 }
-
-
-def _counter(name: str, metric: str, direction: Direction | None) -> Col:
-    if direction is None:
-        phrase = _TOTALS[metric]
-        description = f"{phrase.capitalize()} in both directions."
-    else:
-        phrase = _COUNTERS[metric]
-        description = f"{phrase.capitalize()} the link {VERB[direction]}."
-    meta = ColumnMeta(
-        name=name,
-        role="measure",
-        unit="bytes" if metric.endswith("bytes") else "packets",
-        stat="sum",
-        agg="sum",
-        metric=metric,
-        facets=Facets(direction=direction),
-        description=description,
-    )
-    return Col(meta, pl.Int64)
 
 
 def link_measure(name: str) -> Col:
     """The declared measure for link column *name*; ``KeyError`` when unknown."""
     metric, direction = split_direction(name)
     if metric.endswith(("bytes", "packets")):
-        return _counter(name, metric, direction)
-    spec = _OTHERS[metric]
+        return counter_measure(name, _COUNTERS, actor="the link")
+    spec = _NON_COUNTERS[metric]
     if spec.directed != (direction is not None):
         raise KeyError(name)
     clause = "" if direction is None else f" on traffic the link {VERB[direction]}"
@@ -224,17 +209,16 @@ LINK_AVAILABILITY_COLUMNS: Final[tuple[Col, ...]] = (
 
 def _unresolved_link_cells(
     item: EdgeLinkMetricsItem | EdgeLinkSeriesItem,
-    where: EdgeLinkMetricsLink | None,
+    where: EdgeLinkMetricsLink,
     item_logical_id: str | None,
 ) -> dict[str, object]:
-    where = where or EdgeLinkMetricsLink()
     logical_id = item_logical_id or value_or(where.logical_id, None)
     return {
-        "link_name": link_name(
+        LINK_NAME.name: link_name(
             value_or(where.display_name, None), value_or(item.name, None), logical_id
         ),
-        "link_logical_id": logical_id,
-        "link_internal_id": value_or(where.internal_id, None),
+        LINK_LOGICAL_ID.name: logical_id,
+        LINK_INTERNAL_ID.name: value_or(where.internal_id, None),
     }
 
 
@@ -246,18 +230,17 @@ def _identity(
 ) -> dict[str, object]:
     link_id = value_or(item.link_id, None)
     link = None if link_id is None else names.link_by_id(link_id)
-    where = value_or(item.link, None)
+    where = value_or(item.link, None) or EdgeLinkMetricsLink()
     return (
         {c.name: None for c in LINK_IDENTITY_COLUMNS}
-        | link_identity_cells(link, names.edge_by_id(ctx.edge_id))
+        | edge_cells(ctx.enterprise_id, ctx.edge_id, names)
+        | link_cells(link)
         | (_unresolved_link_cells(item, where, item_logical_id) if link is None else {})
         | {
-            "enterprise_id": ctx.enterprise_id,
-            "edge_id": ctx.edge_id,
-            "link_id": link_id,
-            "interface": value_or(where.interface, None) if where else None,
-            "link_ip_address": value_or(where.ip_address, None) if where else None,
-            "isp": value_or(where.isp, None) if where else None,
+            LINK_ID.name: link_id,
+            INTERFACE.name: value_or(where.interface, None),
+            LINK_IP_ADDRESS.name: value_or(where.ip_address, None),
+            ISP.name: value_or(where.isp, None),
         }
     )
 
@@ -322,7 +305,7 @@ LINK_STATE: Final = attr(
     "The link's connection state as the VCO lists it now; "
     "the state measure is the latest sampled in the interval.",
 )
-_AGGREGATE_IDENTITY: Final[tuple[Col, ...]] = (
+AGGREGATE_IDENTITY: Final[tuple[Col, ...]] = (
     ENTERPRISE_ID,
     ENTERPRISE_NAME,
     EDGE_ID,
@@ -356,23 +339,23 @@ def _aggregate_identity(
         where.link_logical_id, None
     )
     return {
-        "enterprise_id": row_enterprise,
-        "enterprise_name": value_or(where.enterprise_name, None),
-        "edge_id": value_or(where.edge_id, None),
-        "edge_name": value_or(where.edge_name, None),
-        "edge_logical_id": value_or(where.edge_logical_id, None)
-        or value_or(item.edge_logical_id, None),
-        "link_id": link_id if link_id is not None else nested_id,
-        "link_name": link_name(
+        ENTERPRISE_ID.name: enterprise_id if row_enterprise is None else row_enterprise,
+        ENTERPRISE_NAME.name: value_or(where.enterprise_name, None),
+        EDGE_ID.name: value_or(where.edge_id, None),
+        EDGE_NAME.name: value_or(where.edge_name, None),
+        EDGE_LOGICAL_ID.name: plain(item.edge_logical_id)
+        or plain(where.edge_logical_id),
+        LINK_ID.name: link_id if link_id is not None else nested_id,
+        LINK_NAME.name: link_name(
             value_or(where.display_name, None), value_or(item.name, None), logical_id
         ),
-        "link_logical_id": logical_id,
-        "link_internal_id": value_or(where.internal_id, None),
-        "interface": value_or(where.interface, None),
-        "link_ip_address": value_or(where.link_ip_address, None),
-        "isp": value_or(where.isp, None),
-        "edge_state": plain(value_or(where.edge_state, None)),
-        "link_state": plain(value_or(where.link_state, None)),
+        LINK_LOGICAL_ID.name: logical_id,
+        LINK_INTERNAL_ID.name: value_or(where.internal_id, None),
+        INTERFACE.name: value_or(where.interface, None),
+        LINK_IP_ADDRESS.name: value_or(where.link_ip_address, None),
+        ISP.name: value_or(where.isp, None),
+        EDGE_STATE.name: plain(value_or(where.edge_state, None)),
+        LINK_STATE.name: plain(value_or(where.link_state, None)),
     }
 
 
@@ -392,16 +375,12 @@ def aggregate_link_frame(
         | {name: f(getattr(item, name, None)) for name, f in convert.items()}
         for item in items
     ]
-    return declared_frame(
+    return totals_frame(
         rows,
-        [*_AGGREGATE_IDENTITY, *measures],
-        kind="totals",
+        [*AGGREGATE_IDENTITY, *measures],
         entity="link",
-        grain=list(ENTITY_KEYS["link"]),
         enterprise_id=enterprise_id,
         source=source,
+        interval=interval,
         vantage=Vantage(entity="edge", column="edge_id"),
-        interval_start=interval.start,
-        interval_end=interval_end(interval),
-        warnings=[INTERVAL_AS_REQUESTED],
     )

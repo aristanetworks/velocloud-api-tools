@@ -453,10 +453,15 @@ def _parse_gateway_logical_id(v: Any) -> uuid.UUID:
     raise ValueError(message)
 
 
+def gateway_logical_id_text(v: uuid.UUID) -> str:
+    """A gateway's logical ID as the VCO writes it."""
+    return f"{_GATEWAY_PREFIX}{v}"
+
+
 type GatewayLogicalId = Annotated[
     uuid.UUID,
     BeforeValidator(_parse_gateway_logical_id),
-    PlainSerializer(lambda v: f"{_GATEWAY_PREFIX}{v}", return_type=str),
+    PlainSerializer(gateway_logical_id_text, return_type=str),
 ]
 
 

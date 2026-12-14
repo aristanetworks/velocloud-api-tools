@@ -11,7 +11,7 @@ from pydantic import MISSING
 
 from pyvelo.client.enums.link_quality import QualityState, TrafficType
 from pyvelo.core import value_or
-from pyvelo.frames._flow_columns import link_identity_cells
+from pyvelo.frames._edge import edge_cells, link_cells
 from pyvelo.frames._link_insights import (
     LINK_IDENTITY_COLUMNS,
     STAGES,
@@ -19,6 +19,7 @@ from pyvelo.frames._link_insights import (
 )
 from pyvelo.frames._time import IRREGULAR, Grid, interval_end
 from pyvelo.frames.columns import TS, Col, declared_frame
+from pyvelo.frames.id_columns import LINK_INTERNAL_ID
 from pyvelo.frames.meta import INTERVAL_AS_REQUESTED, ColumnMeta, Facets, Vantage
 
 if TYPE_CHECKING:
@@ -126,16 +127,11 @@ def _sample_rows(
 
 def _link_cells(internal_id: str, ctx: QoeContext, names: Names) -> dict[str, object]:
     link = names.link(internal_id)
-    edge = names.edge_by_id(ctx.edge_id)
-    cells: dict[str, object] = {c.name: None for c in LINK_IDENTITY_COLUMNS}
     return (
-        cells
-        | link_identity_cells(link, edge)
-        | {
-            "enterprise_id": ctx.enterprise_id,
-            "edge_id": ctx.edge_id,
-            "link_internal_id": internal_id,
-        }
+        {c.name: None for c in LINK_IDENTITY_COLUMNS}
+        | edge_cells(ctx.enterprise_id, ctx.edge_id, names)
+        | link_cells(link)
+        | {LINK_INTERNAL_ID.name: internal_id}
     )
 
 

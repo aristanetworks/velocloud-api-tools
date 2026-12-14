@@ -3,23 +3,33 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
-from pyvelo.frames._metric_series import metric_series_rows
-from pyvelo.frames._time import interval_end, series_span
-from pyvelo.frames.columns import TS, declared_frame
-from pyvelo.frames.id_columns import ENTITY_KEYS
-from pyvelo.frames.meta import INTERVAL_AS_REQUESTED, Vantage
+from pyvelo.frames._helpers import field
+from pyvelo.frames._inventory import plain
+from pyvelo.frames._metric_series import metric_series_frame
+from pyvelo.frames.columns import Col, totals_frame
+from pyvelo.frames.id_columns import (
+    EDGE_ID,
+    EDGE_LOGICAL_ID,
+    EDGE_NAME,
+    ENTERPRISE_ID,
+    LINK_ID,
+    LINK_INTERNAL_ID,
+    LINK_LOGICAL_ID,
+    LINK_NAME,
+)
+from pyvelo.frames.meta import Vantage
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
     from pyvelo.core import ApiInterval
+    from pyvelo.core.identity import EdgeIdentity, LinkIdentity
     from pyvelo.frames._metric_series import MetricSeries
     from pyvelo.frames._names import Names
-    from pyvelo.frames.columns import Col
     from pyvelo.frames.frame import Frame
-    from pyvelo.frames.meta import Source
+    from pyvelo.frames.meta import FrameEntity, Source
 
 
 @dataclass(frozen=True)
@@ -31,17 +41,45 @@ class EdgeReadContext:
     interval: ApiInterval
     source: Source
 
+    @property
+    def vantage(self) -> Vantage:
+        """The edge the frame is seen from."""
+        return Vantage(entity="edge", id=self.edge_id)
+
+
+EDGE_IDENTITY: Final[tuple[Col, ...]] = (
+    ENTERPRISE_ID,
+    EDGE_ID,
+    EDGE_NAME,
+    EDGE_LOGICAL_ID,
+)
+
+
+def resolved_edge_cells(edge: EdgeIdentity | None) -> dict[str, object]:
+    """*edge*'s name and logical ID cells; null when unresolved."""
+    return {
+        EDGE_NAME.name: field(edge, "name"),
+        EDGE_LOGICAL_ID.name: plain(field(edge, "logical_id")),
+    }
+
 
 def edge_cells(
     enterprise_id: int | None, edge_id: int, names: Names
 ) -> dict[str, object]:
-    """An edge's identity cells, with its name and logical ID from *names*."""
-    edge = names.edge_by_id(edge_id)
+    """The ``EDGE_IDENTITY`` cells of edge *edge_id*, named from *names*."""
     return {
-        "enterprise_id": enterprise_id,
-        "edge_id": edge_id,
-        "edge_name": None if edge is None else edge.name,
-        "edge_logical_id": None if edge is None else str(edge.logical_id),
+        ENTERPRISE_ID.name: enterprise_id,
+        EDGE_ID.name: edge_id,
+    } | resolved_edge_cells(names.edge_by_id(edge_id))
+
+
+def link_cells(link: LinkIdentity | None) -> dict[str, object]:
+    """*link*'s own identity cells; null when unresolved."""
+    return {
+        LINK_ID.name: field(link, "id"),
+        LINK_NAME.name: field(link, "name"),
+        LINK_LOGICAL_ID.name: field(link, "logical_id") or None,
+        LINK_INTERNAL_ID.name: plain(field(link, "internal_id")),
     }
 
 
@@ -49,24 +87,21 @@ def edge_totals_frame(  # noqa: PLR0913 (the parts of one frame)
     rows: Sequence[Mapping[str, object]],
     columns: Sequence[Col],
     *,
-    entity: str,
+    entity: FrameEntity,
     ctx: EdgeReadContext,
     names: Names,
     others: dict[str, object] | None = None,
 ) -> Frame:
     """A totals frame of *entity* rows seen from the edge over the asked interval."""
-    return declared_frame(
+    return totals_frame(
         rows,
         columns,
-        kind="totals",
         entity=entity,
-        grain=list(ENTITY_KEYS[entity]),
         enterprise_id=ctx.enterprise_id,
         source=ctx.source,
-        vantage=Vantage(entity="edge", id=ctx.edge_id),
-        interval_start=ctx.interval.start,
-        interval_end=interval_end(ctx.interval),
-        warnings=[INTERVAL_AS_REQUESTED, *names.warnings],
+        interval=ctx.interval,
+        vantage=ctx.vantage,
+        warnings=names.warnings,
         others=others,
     )
 
@@ -76,22 +111,19 @@ def edge_series_frame(  # noqa: PLR0913 (the parts of one frame)
     identity: Sequence[Col],
     measures: Sequence[Col],
     *,
-    entity: str,
+    entity: FrameEntity,
     ctx: EdgeReadContext,
     names: Names,
 ) -> Frame:
     """A series frame of *entity* rows per sample time, seen from the edge."""
-    rows, grids = metric_series_rows(entries, measures)
-    span = series_span(grids, ctx.interval.start, interval_end(ctx.interval))
-    span["warnings"] = [*span["warnings"], *names.warnings]
-    return declared_frame(
-        rows,
-        [*identity, TS, *measures],
-        kind="series",
+    return metric_series_frame(
+        entries,
+        identity,
+        measures,
         entity=entity,
-        grain=[*ENTITY_KEYS[entity], "ts"],
         enterprise_id=ctx.enterprise_id,
         source=ctx.source,
-        vantage=Vantage(entity="edge", id=ctx.edge_id),
-        **span,
+        vantage=ctx.vantage,
+        interval=ctx.interval,
+        warnings=names.warnings,
     )

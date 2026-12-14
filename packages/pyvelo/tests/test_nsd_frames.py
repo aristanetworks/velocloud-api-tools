@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any, cast, final
 
 import polars as pl
 import pytest
+from frame_helpers import assert_same_schema, fake_ids, meta_of
 from pyvelo.client.enums.metrics import NsdTunnelStatsMetric
 from pyvelo.client.schemas.metrics import (
     GetNsdEdgeTunnelStats,
@@ -14,9 +15,8 @@ from pyvelo.client.schemas.metrics import (
     NsdTunnelStatsResultItem,
 )
 from pyvelo.core import ApiInterval
-from pyvelo.core.identity import EdgeId, EdgeIdentity
-from pyvelo.frames import reader as reader_module
-from pyvelo.frames.meta import INTERVAL_AS_REQUESTED, FrameMeta
+from pyvelo.core.identity import EdgeIdentity
+from pyvelo.frames.meta import INTERVAL_AS_REQUESTED
 from pyvelo.frames.reader import FrameReader
 
 if TYPE_CHECKING:
@@ -78,14 +78,6 @@ def _via_edge(ip: str, edge_ip: str, *series: dict[str, Any]) -> dict[str, Any]:
 
 
 @final
-class Ids:
-    def find(self, key: object) -> object:
-        if isinstance(key, EdgeId) and key.value == 1:
-            return EDGE
-        return None
-
-
-@final
 class Stub:
     def __init__(self, items: list[dict[str, Any]]) -> None:
         self.items = items
@@ -110,15 +102,7 @@ class Stub:
 
 @pytest.fixture(autouse=True)
 def ids(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def load_ids(_client: object, _enterprise_id: int | None) -> Ids:
-        return Ids()
-
-    monkeypatch.setattr(reader_module, "load_ids", load_ids)
-
-
-def _meta(frame: Frame) -> FrameMeta:
-    assert frame.meta is not None
-    return FrameMeta.model_validate(frame.meta.model_dump())
+    fake_ids(monkeypatch, EDGE)
 
 
 async def _read(
@@ -144,7 +128,7 @@ async def test_gateway_full_and_empty_share_columns_and_dtypes(
     empty = await _read([], metrics=metrics)
 
     assert full.columns == [*GATEWAY_COLUMNS, "ts", *measures]
-    assert full.to_polars().schema == empty.to_polars().schema
+    assert_same_schema(full, empty)
     assert len(empty) == 0
 
 
@@ -159,7 +143,7 @@ async def test_edge_full_and_empty_share_columns_and_dtypes(
     empty = await _read([], 1, metrics)
 
     assert full.columns == [*EDGE_COLUMNS, "ts", *measures]
-    assert full.to_polars().schema == empty.to_polars().schema
+    assert_same_schema(full, empty)
     assert len(empty) == 0
 
 
@@ -207,7 +191,7 @@ async def test_gateway_rows_per_tunnel_and_sample() -> None:
 
 async def test_gateway_meta() -> None:
     item = _via_gateway("192.0.2.1", "198.51.100.1", _series("flowCount", [2, 3]))
-    meta = _meta(await _read([item]))
+    meta = meta_of(await _read([item]))
 
     assert (meta.kind, meta.entity, meta.enterprise_id) == ("series", "nsd_tunnel", 7)
     assert meta.grain == [
@@ -246,7 +230,7 @@ async def test_edge_rows_and_meta() -> None:
         }
         for ts, value in ((START, None), (LATER, 8))
     ]
-    meta = _meta(frame)
+    meta = meta_of(frame)
     assert (meta.kind, meta.entity) == ("series", "nsd_tunnel")
     assert meta.grain == [
         "enterprise_id",
@@ -262,14 +246,14 @@ async def test_edge_rows_and_meta() -> None:
 
 
 async def test_empty_read_keeps_the_interval_asked() -> None:
-    meta = _meta(await _read([], 1))
+    meta = meta_of(await _read([], 1))
 
     assert (meta.interval_start, meta.interval_end) == (WINDOW.start, WINDOW.end)
     assert INTERVAL_AS_REQUESTED in meta.warnings
 
 
 async def test_measures_declare_units_and_sums() -> None:
-    meta = _meta(await _read([]))
+    meta = meta_of(await _read([]))
 
     found = {
         c.name: (c.metric, c.unit, c.stat, c.agg, c.facets.direction)
@@ -315,7 +299,7 @@ async def test_items_sharing_a_key_are_summed_per_sample() -> None:
         (None, START + timedelta(minutes=10), None, None),
         ("198.51.100.2", START, 5, None),
     ]
-    meta = _meta(frame)
+    meta = meta_of(frame)
     assert not df.select(meta.grain).is_duplicated().any()
     assert meta.bucket_s == 300
 
@@ -359,3 +343,11 @@ async def test_flow_count_with_an_edge_is_refused_before_sending() -> None:
         )
 
     assert stub.requests == []
+
+
+async def test_nsd_read_for_an_unknown_edge_warns() -> None:
+    item = _via_edge("192.0.2.1", "", _series("bytesRx", [1]))
+
+    frame = await _read([item], 2, [NsdTunnelStatsMetric.BYTES_RX])
+
+    assert "edge 2 not found" in meta_of(frame).warnings

@@ -8,17 +8,23 @@ import polars as pl
 
 from pyvelo.client.enums.metrics import NetworkInterfaceMetric
 from pyvelo.core import value_or
-from pyvelo.frames._edge import edge_cells, edge_series_frame, edge_totals_frame
-from pyvelo.frames._helpers import VERB, cell_converter, metric_columns, split_direction
+from pyvelo.frames._edge import (
+    EDGE_IDENTITY,
+    edge_cells,
+    edge_series_frame,
+    edge_totals_frame,
+)
+from pyvelo.frames._helpers import (
+    VERB,
+    CounterSpec,
+    cell_converter,
+    counter_measure,
+    metric_columns,
+    split_direction,
+)
 from pyvelo.frames._inventory import attr, plain
 from pyvelo.frames.columns import Col
-from pyvelo.frames.id_columns import (
-    EDGE_ID,
-    EDGE_LOGICAL_ID,
-    EDGE_NAME,
-    ENTERPRISE_ID,
-    INTERFACE_NAME,
-)
+from pyvelo.frames.id_columns import INTERFACE_NAME
 from pyvelo.frames.meta import ColumnMeta, Facets
 
 if TYPE_CHECKING:
@@ -31,23 +37,16 @@ if TYPE_CHECKING:
     from pyvelo.frames._edge import EdgeReadContext
     from pyvelo.frames._names import Names
     from pyvelo.frames.frame import Frame
-    from pyvelo.frames.meta import Unit
 
 INTERFACE_TYPE: Final = attr(
     "interface_type", pl.Utf8, "The interface's type, such as ROUTED."
 )
-_IDENTITY: Final[tuple[Col, ...]] = (
-    ENTERPRISE_ID,
-    EDGE_ID,
-    EDGE_NAME,
-    EDGE_LOGICAL_ID,
-    INTERFACE_NAME,
-)
-_UNITS: Final[dict[str, tuple[Unit, str]]] = {
-    "bytes": ("bytes", "Bytes"),
-    "packets": ("packets", "Packets"),
-    "dropped": ("packets", "Dropped packets"),
-    "errors": ("count", "Errors"),
+INTERFACE_IDENTITY: Final[tuple[Col, ...]] = (*EDGE_IDENTITY, INTERFACE_NAME)
+_COUNTERS: Final = {
+    "bytes": CounterSpec("bytes", "bytes", totalled=True),
+    "packets": CounterSpec("packets", "packets", totalled=True),
+    "dropped": CounterSpec("packets", "dropped packets", totalled=True),
+    "errors": CounterSpec("count", "errors", totalled=True),
 }
 
 
@@ -79,22 +78,7 @@ def interface_measure(name: str) -> Col:
             ),
         )
         return Col(meta, pl.Int64)
-    total = metric.startswith("total_")
-    unit, phrase = _UNITS[metric.removeprefix("total_")]
-    if total == (direction is not None):
-        raise KeyError(name)
-    side = "in both directions" if direction is None else VERB[direction]
-    meta = ColumnMeta(
-        name=name,
-        role="measure",
-        unit=unit,
-        stat="sum",
-        agg="sum",
-        metric=metric,
-        facets=Facets(direction=direction),
-        description=f"{phrase} {side}.",
-    )
-    return Col(meta, pl.Int64)
+    return counter_measure(name, _COUNTERS)
 
 
 def interface_measures(metrics: Sequence[NetworkInterfaceMetric] | None) -> list[Col]:
@@ -106,15 +90,10 @@ def interface_measures(metrics: Sequence[NetworkInterfaceMetric] | None) -> list
 
 
 def _identity(
-    item: EdgeNetworkInterfaceMetricsItem | None,
-    name: str | None,
-    ctx: EdgeReadContext,
-    names: Names,
+    name: str | None, ctx: EdgeReadContext, names: Names
 ) -> dict[str, object]:
-    return {
-        **edge_cells(ctx.enterprise_id, ctx.edge_id, names),
-        "interface_name": name,
-        "interface_type": None if item is None else plain(item.interface_type),
+    return edge_cells(ctx.enterprise_id, ctx.edge_id, names) | {
+        INTERFACE_NAME.name: name
     }
 
 
@@ -129,13 +108,14 @@ def interface_totals_frame(
     measures = interface_measures(metrics)
     convert = {m.name: cell_converter(m) for m in measures}
     rows = [
-        _identity(item, value_or(item.interface_name, None), ctx, names)
+        _identity(value_or(item.interface_name, None), ctx, names)
+        | {INTERFACE_TYPE.name: plain(item.interface_type)}
         | {n: f(getattr(item, n, None)) for n, f in convert.items()}
         for item in items
     ]
     return edge_totals_frame(
         rows,
-        [*_IDENTITY, INTERFACE_TYPE, *measures],
+        [*INTERFACE_IDENTITY, INTERFACE_TYPE, *measures],
         entity="interface",
         ctx=ctx,
         names=names,
@@ -152,12 +132,9 @@ def interface_series_frame(
     """One row per interface and sample time."""
     measures = interface_measures(metrics)
     entries = [
-        (
-            _identity(None, value_or(item.name, None), ctx, names),
-            value_or(item.series, []),
-        )
+        (_identity(value_or(item.name, None), ctx, names), value_or(item.series, []))
         for item in items
     ]
     return edge_series_frame(
-        entries, _IDENTITY, measures, entity="interface", ctx=ctx, names=names
+        entries, INTERFACE_IDENTITY, measures, entity="interface", ctx=ctx, names=names
     )

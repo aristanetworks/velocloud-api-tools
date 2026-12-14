@@ -352,6 +352,15 @@ def test_degradation_stages() -> None:
     assert first["degradation_min_after_total"] == raw_both["after"]["totalMinutes"]
     assert first["degradation_min_before_fair"] == raw_both["before"]["fairMinutes"]
 
+    before_only = _deg_frame("deg_link_both", ["before"])
+    assert _measures(_meta(before_only)) == [
+        c.name for c in DEGRADATION_COLUMNS["before"]
+    ]
+    assert (
+        before_only.rows[0]["degradation_min_before_fair"]
+        == (raw_both["before"]["fairMinutes"])
+    )
+
     after = _deg_frame("deg_link_after", ["after"])
     meta = _meta(after)
     assert _measures(meta) == [c.name for c in DEGRADATION_COLUMNS["after"]]

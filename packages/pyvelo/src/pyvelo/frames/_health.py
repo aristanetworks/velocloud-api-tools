@@ -10,17 +10,10 @@ import polars as pl
 from pyvelo.core import value_or
 from pyvelo.frames._helpers import cell_converter, metric_columns
 from pyvelo.frames._time import SeriesSpan, interval_end, series_span
-from pyvelo.frames.columns import TS, Col, declared_frame
+from pyvelo.frames.columns import TS, Col, declared_frame, totals_frame
 from pyvelo.frames.display_names import with_stat_display
-from pyvelo.frames.id_columns import (
-    EDGE_ID,
-    EDGE_LOGICAL_ID,
-    EDGE_NAME,
-    ENTERPRISE_ID,
-    ENTITY_KEYS,
-    GATEWAY_ID,
-)
-from pyvelo.frames.meta import INTERVAL_AS_REQUESTED, IRREGULAR, ColumnMeta
+from pyvelo.frames.id_columns import GATEWAY_ID
+from pyvelo.frames.meta import ENTITY_KEYS, IRREGULAR, ColumnMeta
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -35,10 +28,10 @@ if TYPE_CHECKING:
     )
     from pyvelo.core import ApiInterval
     from pyvelo.frames.frame import Frame
-    from pyvelo.frames.meta import Source, Unit
+    from pyvelo.frames.meta import FrameEntity, Source, Unit
 
 
-class _Measure(NamedTuple):
+class _MeasureSpec(NamedTuple):
     unit: Unit
     phrase: str
     is_count: bool
@@ -46,33 +39,41 @@ class _Measure(NamedTuple):
     note: str = ""
 
 
-_MEASURES: Final[Mapping[str, _Measure]] = {
-    "tunnel_count": _Measure("count", "tunnels", is_count=True),
-    "tunnel_count_v6": _Measure("count", "IPv6 tunnels", is_count=True),
-    "memory_pct": _Measure("pct", "memory use", is_count=False),
-    "cpu_pct": _Measure("pct", "CPU use", is_count=False),
-    "cpu_core_temp": _Measure("celsius", "CPU core temperature", is_count=False),
-    "handoff_queue_drops": _Measure(
+_MEASURES: Final[Mapping[str, _MeasureSpec]] = {
+    "tunnel_count": _MeasureSpec("count", "tunnels", is_count=True),
+    "tunnel_count_v6": _MeasureSpec("count", "IPv6 tunnels", is_count=True),
+    "memory_pct": _MeasureSpec("pct", "memory use", is_count=False),
+    "cpu_pct": _MeasureSpec("pct", "CPU use", is_count=False),
+    "cpu_core_temp": _MeasureSpec("celsius", "CPU core temperature", is_count=False),
+    "handoff_queue_drops": _MeasureSpec(
         "count",
         "handoff queue drops",
         is_count=True,
         note=", as the device reported them",
     ),
-    "route_count": _Measure("count", "routes", is_count=True),
-    "route_count_v6": _Measure("count", "IPv6 routes", is_count=True),
-    "nat_count": _Measure("count", "NAT entries", is_count=True),
-    "flow_count": _Measure("count", "open flows", is_count=True, metric="open_flows"),
-    "flow_util_pct": _Measure("pct", "flow table use", is_count=False),
-    "tunnel_util_pct": _Measure("pct", "tunnel capacity use", is_count=False),
-    "connected_edges": _Measure("count", "connected edges", is_count=True),
+    "route_count": _MeasureSpec("count", "routes", is_count=True),
+    "route_count_v6": _MeasureSpec("count", "IPv6 routes", is_count=True),
+    "nat_count": _MeasureSpec("count", "NAT entries", is_count=True),
+    "flow_count": _MeasureSpec(
+        "count", "open flows", is_count=True, metric="open_flows"
+    ),
+    "flow_util_pct": _MeasureSpec("pct", "flow table use", is_count=False),
+    "tunnel_util_pct": _MeasureSpec("pct", "tunnel capacity use", is_count=False),
+    "connected_edges": _MeasureSpec("count", "connected edges", is_count=True),
 }
 _NOT_ROLLED_UP: Final = frozenset({"handoff_queue_drops"})
 type _Summary = Literal["min", "max", "mean"]
 
-_SUMMARIES: Final[Mapping[_Summary, tuple[str, str]]] = {
-    "min": ("min_", "Lowest"),
-    "max": ("max_", "Highest"),
-    "mean": ("average", "Mean"),
+
+class _SummarySpec(NamedTuple):
+    field: str
+    word: str
+
+
+_SUMMARIES: Final[Mapping[_Summary, _SummarySpec]] = {
+    "min": _SummarySpec("min_", "Lowest"),
+    "max": _SummarySpec("max_", "Highest"),
+    "mean": _SummarySpec("average", "Mean"),
 }
 
 SAMPLES: Final = Col(
@@ -87,22 +88,16 @@ SAMPLES: Final = Col(
     ),
     pl.Int64,
 )
-EDGE_IDENTITY: Final[tuple[Col, ...]] = (
-    ENTERPRISE_ID,
-    EDGE_ID,
-    EDGE_NAME,
-    EDGE_LOGICAL_ID,
-)
 GATEWAY_IDENTITY: Final[tuple[Col, ...]] = (GATEWAY_ID,)
 
 
-_UNIT_SUFFIX: Final[Mapping[str, str]] = {
+_UNIT_SUFFIX: Final[Mapping[Unit, str]] = {
     "pct": ", in percent",
     "celsius": ", in degrees Celsius",
 }
 
 
-def _describe(spec: _Measure, lead: str, tail: str) -> str:
+def _describe(spec: _MeasureSpec, lead: str, tail: str) -> str:
     subject = f"number of {spec.phrase}" if spec.is_count else spec.phrase
     unit = "" if spec.is_count else _UNIT_SUFFIX.get(spec.unit, "")
     text = f"{lead} {subject} {tail}{unit}{spec.note}.".strip()
@@ -120,7 +115,7 @@ def _summary_col(name: str, stat: _Summary) -> Col:
         agg="none" if mean and name in _NOT_ROLLED_UP else stat,
         weight_by=SAMPLES.name if mean else None,
         metric=spec.metric or name,
-        description=_describe(spec, _SUMMARIES[stat][1], "in the interval's samples"),
+        description=_describe(spec, _SUMMARIES[stat].word, "in the interval's samples"),
     )
     dtype = pl.Int64 if spec.is_count and not mean else pl.Float64
     return Col(with_stat_display(meta), dtype)
@@ -140,29 +135,19 @@ def _series_col(name: str) -> Col:
     return Col(meta, pl.Int64 if spec.is_count else pl.Float64)
 
 
-TOTALS_MEASURES: Final[Mapping[str, Mapping[_Summary, Col]]] = {
+_TOTALS_MEASURES: Final[Mapping[str, Mapping[_Summary, Col]]] = {
     name: {stat: _summary_col(name, stat) for stat in _SUMMARIES} for name in _MEASURES
 }
-SERIES_MEASURES: Final[Mapping[str, Col]] = {
+_SERIES_MEASURES: Final[Mapping[str, Col]] = {
     name: _series_col(name) for name in _MEASURES
 }
-
-
-def health_totals_measures(metrics: Sequence[StrEnum]) -> list[Col]:
-    """The min, max and mean columns of each of *metrics*."""
-    return [c for n in metric_columns(metrics) for c in TOTALS_MEASURES[n].values()]
-
-
-def health_series_measures(metrics: Sequence[StrEnum]) -> list[Col]:
-    """The sample column of each of *metrics*."""
-    return [SERIES_MEASURES[n] for n in metric_columns(metrics)]
 
 
 @dataclass(frozen=True)
 class HealthContext:
     """The request a health frame answers, and the identity of its one entity."""
 
-    entity: str
+    entity: FrameEntity
     identity: tuple[Col, ...]
     cells: Mapping[str, object]
     enterprise_id: int | None
@@ -177,40 +162,42 @@ def health_totals_frame(
     ctx: HealthContext,
 ) -> Frame:
     """One row for the entity, even when the VCO stored no sample."""
-    measures = health_totals_measures(metrics)
+    measures = [
+        c for n in metric_columns(metrics) for c in _TOTALS_MEASURES[n].values()
+    ]
     row: dict[str, object] = {**ctx.cells, SAMPLES.name: value_or(result.total, None)}
     for name in metric_columns(metrics):
         summary = value_or(getattr(result, name), None)
-        for stat, col in TOTALS_MEASURES[name].items():
-            field = _SUMMARIES[stat][0]
+        for stat, col in _TOTALS_MEASURES[name].items():
+            field = _SUMMARIES[stat].field
             value = None if summary is None else getattr(summary, field)
             row[col.name] = cell_converter(col)(value)
-    return declared_frame(
+    return totals_frame(
         [row],
         [*ctx.identity, SAMPLES, *measures],
-        kind="totals",
         entity=ctx.entity,
-        grain=list(ENTITY_KEYS[ctx.entity]),
         enterprise_id=ctx.enterprise_id,
         source=ctx.source,
-        interval_start=ctx.interval.start,
-        interval_end=interval_end(ctx.interval),
-        warnings=[INTERVAL_AS_REQUESTED, *ctx.warnings],
+        interval=ctx.interval,
+        warnings=ctx.warnings,
     )
 
 
 def _span(
     points: Sequence[EdgeStatusSeriesPoint | GatewayStatusSeriesItem],
     interval: ApiInterval,
+    warnings: Sequence[str],
 ) -> SeriesSpan:
     if not points:
-        return series_span([], interval.start, interval_end(interval))
+        return series_span(
+            [], interval.start, interval_end(interval), warnings=warnings
+        )
     ends: list[datetime] = [value_or(p.end_time, p.start_time) for p in points]
     return SeriesSpan(
         interval_start=min(p.start_time for p in points),
         interval_end=max(ends),
         bucket_s=None,
-        warnings=[IRREGULAR],
+        warnings=[IRREGULAR, *warnings],
     )
 
 
@@ -220,7 +207,7 @@ def health_series_frame(
     ctx: HealthContext,
 ) -> Frame:
     """One row per stored sample; a gap the VCO fills with nulls stays a row."""
-    measures = health_series_measures(metrics)
+    measures = [_SERIES_MEASURES[n] for n in metric_columns(metrics)]
     convert = {m.name: cell_converter(m) for m in measures}
     ordered = sorted(points, key=lambda p: p.start_time)
     rows = [
@@ -228,8 +215,7 @@ def health_series_frame(
         | {n: f(getattr(p, n)) for n, f in convert.items()}
         for p in ordered
     ]
-    span = _span(ordered, ctx.interval)
-    span["warnings"] = [*span["warnings"], *ctx.warnings]
+    span = _span(ordered, ctx.interval, ctx.warnings)
     return declared_frame(
         rows,
         [*ctx.identity, TS, *measures],

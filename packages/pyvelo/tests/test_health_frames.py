@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any, cast, final
 
 import polars as pl
 import pytest
+from frame_helpers import assert_same_schema, fake_ids, meta_of
 from pydantic import MISSING
 from pyvelo.client.enums.metrics import GatewayStatusMetric, StatusMetric
 from pyvelo.client.schemas.metrics import (
@@ -15,15 +16,13 @@ from pyvelo.client.schemas.metrics import (
     GatewayStatusSeriesResult,
 )
 from pyvelo.core import ApiInterval
-from pyvelo.core.identity import EdgeId, EdgeIdentity
-from pyvelo.frames import reader as reader_module
+from pyvelo.core.identity import EdgeIdentity
 from pyvelo.frames._helpers import camel_to_snake
-from pyvelo.frames.meta import INTERVAL_AS_REQUESTED, IRREGULAR, FrameMeta
+from pyvelo.frames.meta import INTERVAL_AS_REQUESTED, IRREGULAR
 from pyvelo.frames.reader import FrameReader
 
 if TYPE_CHECKING:
     from pyvelo.client.protocol import VcoClientProtocol
-    from pyvelo.frames.frame import Frame
 
 START = datetime(2026, 12, 13, tzinfo=UTC)
 END = datetime(2026, 12, 14, tzinfo=UTC)
@@ -71,14 +70,6 @@ def _snake(metrics: type[StatusMetric | GatewayStatusMetric]) -> list[str]:
 
 
 @final
-class Ids:
-    def find(self, key: object) -> object:
-        if isinstance(key, EdgeId) and key.value == 1:
-            return EDGE
-        return None
-
-
-@final
 class Stub:
     def __init__(self, answer: dict[str, Any]) -> None:
         self.answer = answer
@@ -107,10 +98,7 @@ class Stub:
 
 @pytest.fixture(autouse=True)
 def ids(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def load_ids(_client: object, _enterprise_id: int | None) -> Ids:
-        return Ids()
-
-    monkeypatch.setattr(reader_module, "load_ids", load_ids)
+    fake_ids(monkeypatch, EDGE)
 
 
 def _reader(answer: dict[str, Any]) -> tuple[FrameReader, Stub]:
@@ -119,21 +107,11 @@ def _reader(answer: dict[str, Any]) -> tuple[FrameReader, Stub]:
     return FrameReader(client, enterprise_id=7), stub
 
 
-def _meta(frame: Frame) -> FrameMeta:
-    assert frame.meta is not None
-    return FrameMeta.model_validate_json(frame.meta.model_dump_json())
-
-
-def _same_schema(full: Frame, empty: Frame) -> None:
-    assert full.columns == empty.columns
-    assert full.to_polars().schema == empty.to_polars().schema
-
-
 async def test_edge_totals_full_and_empty_share_columns_and_dtypes() -> None:
     full = await _reader(TOTALS)[0].get_edge_health_metrics(1, INTERVAL)
     empty = await _reader({"total": 0})[0].get_edge_health_metrics(1, INTERVAL)
 
-    _same_schema(full, empty)
+    assert_same_schema(full, empty)
     assert full.columns == [*EDGE_IDS, "samples", *_summaries(_snake(StatusMetric))]
     rows = list(empty)
     assert len(rows) == 1
@@ -164,7 +142,7 @@ async def test_edge_totals_rows_and_identity() -> None:
 
 
 async def test_edge_totals_meta() -> None:
-    meta = _meta(await _reader(TOTALS)[0].get_edge_health_metrics(1, INTERVAL))
+    meta = meta_of(await _reader(TOTALS)[0].get_edge_health_metrics(1, INTERVAL))
 
     assert (meta.kind, meta.entity) == ("totals", "edge")
     assert meta.grain == ["enterprise_id", "edge_id"]
@@ -190,7 +168,7 @@ async def test_edge_totals_meta() -> None:
 
 
 async def test_edge_totals_display_names_tell_the_stats_apart() -> None:
-    meta = _meta(await _reader(TOTALS)[0].get_edge_health_metrics(1, INTERVAL))
+    meta = meta_of(await _reader(TOTALS)[0].get_edge_health_metrics(1, INTERVAL))
 
     names = {c.name: c.display.name for c in meta.columns if c.display}
     assert names["cpu_pct_min"] == "CPU · min"
@@ -231,7 +209,7 @@ async def test_edge_series_rows() -> None:
 
 
 async def test_edge_series_meta_spans_the_points_and_is_irregular() -> None:
-    meta = _meta(
+    meta = meta_of(
         await _reader({"series": POINTS})[0].get_edge_health_series(1, INTERVAL)
     )
 
@@ -252,10 +230,10 @@ async def test_edge_series_full_and_empty_share_columns_and_dtypes() -> None:
     full = await _reader({"series": POINTS})[0].get_edge_health_series(1, INTERVAL)
     empty = await _reader({"series": []})[0].get_edge_health_series(1, INTERVAL)
 
-    _same_schema(full, empty)
+    assert_same_schema(full, empty)
     assert full.columns == [*EDGE_IDS, "ts", *_snake(StatusMetric)]
     assert len(empty) == 0
-    meta = _meta(empty)
+    meta = meta_of(empty)
     assert (meta.interval_start, meta.interval_end) == (START, END)
     assert meta.warnings == [INTERVAL_AS_REQUESTED, IRREGULAR]
 
@@ -280,7 +258,7 @@ async def test_gateway_totals() -> None:
     full = await reader.get_gateway_health_metrics(5, INTERVAL)
     empty = await _reader({"total": 0})[0].get_gateway_health_metrics(5, INTERVAL)
 
-    _same_schema(full, empty)
+    assert_same_schema(full, empty)
     assert stub.requests[-1].metrics == list(GatewayStatusMetric)
     metrics = _snake(GatewayStatusMetric)
     assert full.columns == ["gateway_id", "samples", *_summaries(metrics)]
@@ -288,7 +266,7 @@ async def test_gateway_totals() -> None:
     assert (row["gateway_id"], row["samples"]) == (5, 4)
     assert (row["connected_edges_min"], row["connected_edges_mean"]) == (10, 11.25)
     assert row["flow_count_max"] == 140
-    meta = _meta(full)
+    meta = meta_of(full)
     assert (meta.kind, meta.entity, meta.grain) == ("totals", "gateway", ["gateway_id"])
     assert meta.enterprise_id is None
     assert next(iter(empty))["samples"] == 0
@@ -324,14 +302,14 @@ async def test_gateway_series() -> None:
     full = await reader.get_gateway_health_series(5, INTERVAL)
     empty = await _reader({"series": []})[0].get_gateway_health_series(5, INTERVAL)
 
-    _same_schema(full, empty)
+    assert_same_schema(full, empty)
     assert stub.requests[-1].metrics == list(GatewayStatusMetric)
     assert full.columns == ["gateway_id", "ts", *_snake(GatewayStatusMetric)]
     rows = list(full)
     assert [r["connected_edges"] for r in rows] == [11, None]
     assert [r["cpu_pct"] for r in rows] == [12.0, 12.5]
     assert rows[0]["gateway_id"] == 5
-    meta = _meta(full)
+    meta = meta_of(full)
     assert (meta.kind, meta.entity) == ("series", "gateway")
     assert meta.grain == ["gateway_id", "ts"]
     assert meta.enterprise_id is None
@@ -349,3 +327,26 @@ async def test_gateway_series_narrowed_metrics() -> None:
     assert frame.columns == ["gateway_id", "ts", "cpu_pct"]
     assert stub.requests[-1].metrics == [GatewayStatusMetric.CPU_PCT]
     assert stub.requests[-1].enterprise_id is MISSING
+
+
+async def test_series_points_without_end_time_span_to_the_last_start() -> None:
+    points = [
+        {"startTime": "2026-12-13T16:14:36.000Z", "memoryPct": 66},
+        {"startTime": "2026-12-13T16:19:37.000Z", "memoryPct": 67},
+    ]
+
+    frame = await _reader({"series": points})[0].get_edge_health_series(1, INTERVAL)
+
+    meta = meta_of(frame)
+    assert [r["memory_pct"] for r in frame] == [66.0, 67.0]
+    assert meta.interval_start == datetime(2026, 12, 13, 16, 14, 36, tzinfo=UTC)
+    assert meta.interval_end == datetime(2026, 12, 13, 16, 19, 37, tzinfo=UTC)
+
+
+async def test_edge_health_for_an_unknown_edge_warns_and_leaves_identity_null() -> None:
+    frame = await _reader(TOTALS)[0].get_edge_health_metrics(2, INTERVAL)
+
+    row = next(iter(frame))
+    assert row["edge_id"] == 2
+    assert row["edge_name"] is None
+    assert "edge 2 not found" in meta_of(frame).warnings

@@ -1,6 +1,9 @@
 from __future__ import annotations
 
-from pydantic import MISSING
+from uuid import UUID
+
+import pytest
+from pydantic import MISSING, ValidationError
 from pyvelo.client.enums.metrics import AggregateEdgeLinkMetric, LinkMetric
 from pyvelo.client.schemas.metrics import (
     AggregateEdgeLinkMetricsItem,
@@ -34,8 +37,8 @@ def test_link_enums_drop_what_the_vco_refuses_or_never_sends() -> None:
 def test_interface_metrics_item_reads_the_wire_names() -> None:
     item = EdgeNetworkInterfaceMetricsItem.model_validate(
         {
-            "enterpriseLogicalId": "e",
-            "edgeLogicalId": "g",
+            "enterpriseLogicalId": str(UUID(int=1)),
+            "edgeLogicalId": str(UUID(int=2)),
             "interfaceName": "GE1",
             "interfaceType": "ROUTED",
             "state": "UP",
@@ -45,6 +48,10 @@ def test_interface_metrics_item_reads_the_wire_names() -> None:
             "avgPktSizeRx": 64,
             "totalErrors": 0,
         }
+    )
+    assert (item.enterprise_logical_id, item.edge_logical_id) == (
+        UUID(int=1),
+        UUID(int=2),
     )
     assert (item.interface_name, item.interface_type, item.state) == (
         "GE1",
@@ -98,21 +105,8 @@ def test_link_series_null_samples_stay_null() -> None:
         {
             "linkId": 1,
             "series": [
-                {
-                    "metric": "bytesRx",
-                    "startTime": 1765670400000,
-                    "tickInterval": 300000,
-                    "data": [5, None],
-                    "total": None,
-                    "min": None,
-                    "max": 5,
-                },
-                {
-                    "metric": "state",
-                    "startTime": 1765670400000,
-                    "tickInterval": 300000,
-                    "data": ["STABLE", None],
-                },
+                _series("bytesRx", [5, None]) | {"total": None, "min": None, "max": 5},
+                _series("state", ["STABLE", None]),
             ],
         }
     )
@@ -138,12 +132,17 @@ def test_interface_series_iso_start_and_null_state_sample() -> None:
     assert item.series[0].data == ["UNKNOWN", None]
 
 
-def test_auto_dual_mode_and_state_ints_become_none() -> None:
+def test_auto_dual_mode_and_state_zeros_become_none() -> None:
     edge = EdgeLinkMetricsItem.model_validate(
-        {"linkId": 1, "autoDualMode": 3, "state": 0}
+        {"linkId": 1, "autoDualMode": 0, "state": 0}
     )
     agg = AggregateEdgeLinkMetricsItem.model_validate({"linkId": 1, "autoDualMode": 0})
     assert (edge.auto_dual_mode, edge.state, agg.auto_dual_mode) == (None, None, None)
+
+
+def test_a_non_zero_auto_dual_mode_number_is_refused() -> None:
+    with pytest.raises(ValidationError):
+        EdgeLinkMetricsItem.model_validate({"linkId": 1, "autoDualMode": 3})
 
 
 def test_link_metrics_other_item_keeps_count_and_nested_metrics() -> None:

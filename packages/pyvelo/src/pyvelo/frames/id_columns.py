@@ -1,6 +1,5 @@
 """Frame columns that hold entity IDs and labels."""
 
-from collections.abc import Mapping
 from typing import Final
 
 import polars as pl
@@ -107,31 +106,3 @@ DEST_PORT: Final = Col(
     ),
     pl.Int64,
 )
-
-ENTITY_KEYS: Final[Mapping[str, tuple[str, ...]]] = {
-    "enterprise": ("enterprise_id",),
-    "edge": ("enterprise_id", "edge_id"),
-    "gateway": ("gateway_id",),
-    "link": ("enterprise_id", "edge_id", "link_id"),
-    "interface": ("enterprise_id", "edge_id", "interface_name"),
-    "path": (
-        "enterprise_id",
-        "edge_id",
-        "peer_logical_id",
-        "src_link_logical_id",
-        "dst_link_logical_id",
-    ),
-    "peer": ("enterprise_id", "edge_id", "peer_logical_id"),
-    "nsd_tunnel": ("enterprise_id", "nsd_logical_id", "nsd_public_ip"),
-    "segment": ("enterprise_id", "segment_id"),
-    "nni": ("enterprise_id", "gateway_logical_id", "segment_logical_id"),
-    "app": ("enterprise_id", "edge_id", "app_id"),
-    "isp": ("enterprise_id", "isp"),
-    "app_category": ("enterprise_id", "app_category_id"),
-    "source_ip": ("enterprise_id", "source_ip"),
-    "dest_ip": ("enterprise_id", "dest_ip"),
-    "dest_fqdn": ("enterprise_id", "dest_fqdn"),
-    "dest_domain": ("enterprise_id", "dest_domain"),
-    "dest_port": ("enterprise_id", "dest_port"),
-    "event": ("event_logical_id",),
-}

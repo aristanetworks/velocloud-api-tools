@@ -7,11 +7,18 @@ from typing import TYPE_CHECKING, Final
 import polars as pl
 
 from pyvelo.client.enums.metrics import PathSeriesViewBy, SdwanPeerPathMetric
-from pyvelo.frames._edge import edge_cells, edge_series_frame, edge_totals_frame
+from pyvelo.frames._edge import (
+    EDGE_IDENTITY,
+    edge_cells,
+    edge_series_frame,
+    edge_totals_frame,
+)
 from pyvelo.frames._helpers import (
     VERB,
+    CounterSpec,
     camel_to_snake,
     cell_converter,
+    counter_measure,
     metric_columns,
     split_direction,
 )
@@ -21,10 +28,6 @@ from pyvelo.frames.id_columns import (
     DST_INTERFACE_NAME,
     DST_LINK_LOGICAL_ID,
     DST_LINK_NAME,
-    EDGE_ID,
-    EDGE_LOGICAL_ID,
-    EDGE_NAME,
-    ENTERPRISE_ID,
     PEER_LOGICAL_ID,
     PEER_NAME,
     SRC_INTERFACE_NAME,
@@ -35,7 +38,7 @@ from pyvelo.frames.meta import ColumnMeta, Facets
 
 if TYPE_CHECKING:
     import uuid
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
     from pyvelo.client.schemas.metrics import (
         SdwanEdgePeerPathLink,
@@ -48,23 +51,19 @@ if TYPE_CHECKING:
     from pyvelo.frames.frame import Frame
     from pyvelo.frames.meta import Stage, Unit
 
-_PEER_IDENTITY: Final[tuple[Col, ...]] = (
-    ENTERPRISE_ID,
-    EDGE_ID,
-    EDGE_NAME,
-    EDGE_LOGICAL_ID,
+PEER_IDENTITY: Final[tuple[Col, ...]] = (
+    *EDGE_IDENTITY,
     PEER_LOGICAL_ID,
     PEER_NAME,
 )
-_PATH_IDENTITY: Final[tuple[Col, ...]] = (
-    *_PEER_IDENTITY,
-    SRC_LINK_LOGICAL_ID,
-    SRC_LINK_NAME,
-    SRC_INTERFACE_NAME,
+type _EndColumns = tuple[Col, Col, Col]
+_SOURCE: Final[_EndColumns] = (SRC_LINK_LOGICAL_ID, SRC_LINK_NAME, SRC_INTERFACE_NAME)
+_DESTINATION: Final[_EndColumns] = (
     DST_LINK_LOGICAL_ID,
     DST_LINK_NAME,
     DST_INTERFACE_NAME,
 )
+PATH_IDENTITY: Final[tuple[Col, ...]] = (*PEER_IDENTITY, *_SOURCE, *_DESTINATION)
 PATH_TYPE: Final = attr(
     "path_type", pl.Utf8, "The path's address family, such as IPv4."
 )
@@ -81,11 +80,21 @@ PATH_STATUS: Final = Col(
     ),
     pl.Utf8,
 )
-_STAGES: Final[dict[str, Stage]] = {"before": "before", "after": "after"}
-_SCORES: Final = {
-    "voice": "voice_score",
-    "video": "video_score",
-    "trans": "transactional_score",
+_SCORE_COLUMNS: Final[Mapping[str, tuple[Stage, str]]] = {
+    f"score_{stage}_{kind}": (stage, f"{metric}_score")
+    for stage in ("before", "after")
+    for kind, metric in (
+        ("voice", "voice"),
+        ("video", "video"),
+        ("trans", "transactional"),
+    )
+}
+_COUNTERS: Final = {
+    f"{kind}{unit}": CounterSpec(
+        unit, f"{kind.replace('_', ' ')}{unit}", totalled=not kind
+    )
+    for unit in ("bytes", "packets")
+    for kind in ("", "encrypted_", "unencrypted_")
 }
 _MEANS: Final[dict[str, tuple[str, Unit, str]]] = {
     "bps": ("bps", "bps", "Mean rate"),
@@ -96,7 +105,7 @@ _MEANS: Final[dict[str, tuple[str, Unit, str]]] = {
 
 
 def _score(name: str, *, peer: bool) -> Col:
-    _, stage, kind = name.split("_")
+    stage, metric = _SCORE_COLUMNS[name]
     highest = peer and stage == "after"
     word = "Highest" if highest else "Mean"
     meta = ColumnMeta(
@@ -105,9 +114,9 @@ def _score(name: str, *, peer: bool) -> Col:
         unit="score",
         stat="max" if highest else "mean",
         agg="none",
-        metric=_SCORES[kind],
-        facets=Facets(stage=_STAGES[stage]),
-        description=f"{word} {_SCORES[kind].replace('_', ' ')} {stage} "
+        metric=metric,
+        facets=Facets(stage=stage),
+        description=f"{word} {metric.replace('_', ' ')} {stage} "
         "remediation, 0 to 10 (10 best).",
     )
     return Col(meta, pl.Float64)
@@ -118,24 +127,10 @@ def path_measure(name: str, *, peer: bool = False) -> Col:
     if name.startswith("score_"):
         return _score(name, peer=peer)
     metric, direction = split_direction(name)
-    side = "" if direction is None else f" the source link {VERB[direction]}"
     if metric.endswith(("bytes", "packets")):
-        total = metric.startswith("total_")
-        if total == (direction is not None):
-            raise KeyError(name)
-        unit: Unit = "bytes" if metric.endswith("bytes") else "packets"
-        phrase = unit.capitalize() if total else metric.replace("_", " ").capitalize()
-        meta = ColumnMeta(
-            name=name,
-            role="measure",
-            unit=unit,
-            stat="sum",
-            agg="sum",
-            metric=metric,
-            facets=Facets(direction=direction),
-            description=f"{phrase}{side or ' in both directions'} on the path.",
+        return counter_measure(
+            name, _COUNTERS, actor="the source link", place=" on the path"
         )
-        return Col(meta, pl.Int64)
     if direction is None:
         raise KeyError(name)
     measure, unit, phrase = _MEANS[metric]
@@ -147,19 +142,18 @@ def path_measure(name: str, *, peer: bool = False) -> Col:
         agg="mean",
         metric=measure,
         facets=Facets(direction=direction),
-        description=f"{phrase} of traffic{side} on the path.",
+        description=(
+            f"{phrase} of traffic the source link {VERB[direction]} on the path."
+        ),
     )
     return Col(meta, pl.Float64)
 
 
 def path_measures(
-    metrics: Sequence[SdwanPeerPathMetric] | None, *, peer: bool = False
+    metrics: Sequence[SdwanPeerPathMetric], *, peer: bool = False
 ) -> list[Col]:
-    """The measures for *metrics*; with none, every path metric."""
-    return [
-        path_measure(n, peer=peer)
-        for n in metric_columns(metrics or list(SdwanPeerPathMetric))
-    ]
+    """The measures for *metrics*."""
+    return [path_measure(n, peer=peer) for n in metric_columns(metrics)]
 
 
 def _peer_cells(
@@ -170,16 +164,17 @@ def _peer_cells(
 ) -> dict[str, object]:
     device = plain(item.destination.device_logical_id) or str(peer_logical_id)
     return edge_cells(ctx.enterprise_id, ctx.edge_id, names) | {
-        "peer_logical_id": device,
-        "peer_name": plain(item.destination.device_name),
+        PEER_LOGICAL_ID.name: device,
+        PEER_NAME.name: plain(item.destination.device_name),
     }
 
 
-def _end_cells(side: str, end: SdwanEdgePeerPathLink) -> dict[str, object]:
+def _end_cells(end: SdwanEdgePeerPathLink, columns: _EndColumns) -> dict[str, object]:
+    logical_id, name, interface = columns
     return {
-        f"{side}_link_logical_id": plain(end.link_logical_id),
-        f"{side}_link_name": plain(end.link_name),
-        f"{side}_interface_name": plain(end.interface_name),
+        logical_id.name: plain(end.link_logical_id),
+        name.name: plain(end.link_name),
+        interface.name: plain(end.interface_name),
     }
 
 
@@ -191,14 +186,14 @@ def _path_cells(
 ) -> dict[str, object]:
     return (
         _peer_cells(item, peer_logical_id, ctx, names)
-        | _end_cells("src", item.source)
-        | _end_cells("dst", item.destination)
+        | _end_cells(item.source, _SOURCE)
+        | _end_cells(item.destination, _DESTINATION)
     )
 
 
 def path_totals_frame(
     items: Sequence[SdwanEdgePeerPathMetricsItem],
-    metrics: Sequence[SdwanPeerPathMetric] | None,
+    metrics: Sequence[SdwanPeerPathMetric],
     *,
     peer_logical_id: uuid.UUID,
     ctx: EdgeReadContext,
@@ -213,15 +208,15 @@ def path_totals_frame(
         rows.append(
             _path_cells(item, peer_logical_id, ctx, names)
             | {
-                "path_type": plain(item.path_type),
-                "ip_preference": plain(item.ip_preference),
-                "status": plain(item.status),
+                PATH_TYPE.name: plain(item.path_type),
+                IP_PREFERENCE.name: plain(item.ip_preference),
+                PATH_STATUS.name: plain(item.status),
             }
             | {n: f(values.get(n)) for n, f in convert.items()}
         )
     return edge_totals_frame(
         rows,
-        [*_PATH_IDENTITY, PATH_TYPE, IP_PREFERENCE, PATH_STATUS, *measures],
+        [*PATH_IDENTITY, PATH_TYPE, IP_PREFERENCE, PATH_STATUS, *measures],
         entity="path",
         ctx=ctx,
         names=names,
@@ -230,7 +225,7 @@ def path_totals_frame(
 
 def path_series_frame(  # noqa: PLR0913 (the parts of one frame)
     items: Sequence[SdwanEdgePeerPathSeriesItem],
-    metrics: Sequence[SdwanPeerPathMetric] | None,
+    metrics: Sequence[SdwanPeerPathMetric],
     view_by: PathSeriesViewBy,
     *,
     peer_logical_id: uuid.UUID,
@@ -245,7 +240,7 @@ def path_series_frame(  # noqa: PLR0913 (the parts of one frame)
     ]
     return edge_series_frame(
         entries,
-        _PEER_IDENTITY if peer else _PATH_IDENTITY,
+        PEER_IDENTITY if peer else PATH_IDENTITY,
         path_measures(metrics, peer=peer),
         entity="peer" if peer else "path",
         ctx=ctx,

@@ -18,7 +18,7 @@ from pyvelo.frames import (
     id_columns,
     source_params,
 )
-from pyvelo.frames.meta import IRREGULAR, PRUNED, AppliedFilter
+from pyvelo.frames.meta import ENTITY_KEYS, IRREGULAR, PRUNED, AppliedFilter
 
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
 T1 = datetime(2026, 1, 2, tzinfo=UTC)
@@ -358,15 +358,15 @@ def test_entity_keys_name_declared_identity_columns() -> None:
     names = {c.name for c in [*IDS, *LABELS, id_columns.DEST_PORT]}
     assert id_columns.DEST_PORT.dtype == pl.Int64
     assert id_columns.DEST_PORT.meta.role == "dimension"
-    assert id_columns.ENTITY_KEYS["path"] == (
+    assert ENTITY_KEYS["path"] == (
         "enterprise_id",
         "edge_id",
         "peer_logical_id",
         "src_link_logical_id",
         "dst_link_logical_id",
     )
-    assert id_columns.ENTITY_KEYS["event"] == ("event_logical_id",)
-    for keys in id_columns.ENTITY_KEYS.values():
+    assert ENTITY_KEYS["event"] == ("event_logical_id",)
+    for keys in ENTITY_KEYS.values():
         assert set(keys) <= names
 
 
