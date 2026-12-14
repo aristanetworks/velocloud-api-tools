@@ -1,15 +1,100 @@
+from ipaddress import IPv4Interface
 from pathlib import Path
 from typing import Final
 
+import pytest
 from lab_stages import snapshot
-from pyvelo.config.load import load_documents
+from pyvelo.config.load import Documents, load_documents
+from pyvelo.config.model import Edge, Profile, ResourceKey
+from pyvelo.config.model.profile import Access, Routed
+from pyvelo.config.problems import Problem
 from pyvelo.config.read import read_snapshot
 from pyvelo.config.supported import unsupported, unsupported_changes
+from pyvelo.config.validate import validate
 
 DATA: Final = Path(__file__).parent / "hub_and_spokes"
 
 
-def test_nothing_is_refused_yet() -> None:
+def profile_at(stage: str, name: str) -> Profile:
+    value = read_snapshot(snapshot(stage))[ResourceKey("Profile", name)].value
+    assert isinstance(value, Profile)
+    return value
+
+
+def edge_at(stage: str, name: str) -> Edge:
+    value = read_snapshot(snapshot(stage))[ResourceKey("Edge", name)].value
+    assert isinstance(value, Edge)
+    return value
+
+
+def documents_with_corp_prefix(length: int) -> Documents:
+    base = load_documents(DATA)
+    spoke = profile_at("10-vlans", "ut1-spoke")
+    corp = spoke.vlans["corp"]
+    vlans = {
+        **spoke.vlans,
+        "corp": corp.model_copy(
+            update={
+                "addressing": corp.addressing.model_copy(
+                    update={"prefix_length": length}
+                )
+            }
+        ),
+    }
+    return Documents(
+        target=base.target,
+        address_groups={},
+        profiles={"ut1-spoke": spoke.model_copy(update={"vlans": vlans})},
+        edges={},
+        files={},
+    )
+
+
+def messages(problems: object) -> list[str]:
+    assert isinstance(problems, list | tuple)
+    return [p.message for p in problems if isinstance(p, Problem)]
+
+
+@pytest.mark.parametrize("length", [8, 15, 31, 32])
+def test_a_vlan_prefix_outside_the_checked_range_is_refused(length: int) -> None:
+    found = list(unsupported(documents_with_corp_prefix(length)))
+    assert messages(found) == [f"VLAN corp: a /{length} prefix is not supported yet"]
+    assert found[0].location == "vlans.corp.addressing.prefix_length"
+
+
+@pytest.mark.parametrize("length", [16, 24, 30])
+def test_a_vlan_prefix_in_the_checked_range_passes(length: int) -> None:
+    assert list(unsupported(documents_with_corp_prefix(length))) == []
+
+
+def test_a_shared_vlan_prefix_outside_the_checked_range_is_refused() -> None:
+    docs = documents_with_corp_prefix(24)
+    spoke = docs.profiles["ut1-spoke"]
+    shared = spoke.vlans["voice"]
+    assert shared.addressing.mode == "shared"
+    address = IPv4Interface(f"{shared.addressing.address.ip}/31")
+    moved = shared.model_copy(
+        update={"addressing": shared.addressing.model_copy(update={"address": address})}
+    )
+    changed = spoke.model_copy(update={"vlans": {**spoke.vlans, "voice": moved}})
+    only = Documents(
+        target=docs.target,
+        address_groups={},
+        profiles={"ut1-spoke": changed},
+        edges={},
+        files={},
+    )
+    assert messages(list(unsupported(only))) == [
+        "VLAN voice: a /31 prefix is not supported yet"
+    ]
+
+
+def test_validate_reports_an_unsupported_prefix() -> None:
+    problems = validate(documents_with_corp_prefix(31))
+    assert "VLAN corp: a /31 prefix is not supported yet" in messages(problems)
+
+
+def test_the_lab_documents_refuse_nothing() -> None:
     documents = load_documents(DATA)
     observed = read_snapshot(snapshot("38-transport-groups"))
     assert list(unsupported(documents)) == []
@@ -20,3 +105,59 @@ def test_nothing_is_refused_yet() -> None:
             resource, observed[key].value if key in observed else None
         )
     ] == []
+
+
+def test_adding_a_family_the_profile_lacks_is_refused() -> None:
+    read = profile_at("11-spoke-prune-models", "ut1-spoke")
+    section = profile_at("10-vlans", "ut1-spoke").models["edge840"]
+    desired = read.model_copy(update={"models": {**read.models, "edge840": section}})
+    found = list(unsupported_changes(desired, read))
+    assert messages(found) == ["adding device family edge840 is not supported yet"]
+    assert found[0].location == "models.edge840"
+
+
+def test_pruning_a_family_passes() -> None:
+    desired = profile_at("11-spoke-prune-models", "ut1-spoke")
+    observed = profile_at("10-vlans", "ut1-spoke")
+    assert list(unsupported_changes(desired, observed)) == []
+
+
+def test_a_port_changing_kind_outside_edge6x0_is_refused() -> None:
+    observed = profile_at("10-vlans", "ut1-spoke")
+    section = observed.models["edge840"]
+    port = next(p for p, m in section.interfaces.items() if isinstance(m, Access))
+    routed = Routed(mode="routed", role="lan", addressing="dhcp", segment="global")
+    changed = section.model_copy(
+        update={"interfaces": {**section.interfaces, port: routed}}
+    )
+    desired = observed.model_copy(
+        update={"models": {**observed.models, "edge840": changed}}
+    )
+    found = messages(list(unsupported_changes(desired, observed)))
+    message = f"edge840 {port}: changing a port between switched and routed"
+    assert found == [f"{message} is not supported yet"]
+
+
+def test_an_edge6x0_port_changing_kind_passes() -> None:
+    desired = profile_at("03-hub-ge4-routed", "ut1-hub")
+    observed = profile_at("02-hub-profile-created", "ut1-hub")
+    assert list(unsupported_changes(desired, observed)) == []
+
+
+def test_removing_an_edge_interface_address_is_refused() -> None:
+    observed = edge_at("05-hub-edge-ge4-bgp", "ut1-hub-1")
+    bare = observed.interfaces["GE4"].model_copy(update={"address": None})
+    desired = observed.model_copy(
+        update={"interfaces": {**observed.interfaces, "GE4": bare}}
+    )
+    found = list(unsupported_changes(desired, observed))
+    assert messages(found) == [
+        "GE4: removing an edge interface address is not supported yet"
+    ]
+    assert found[0].location == "interfaces.GE4.address"
+
+
+def test_a_new_resource_refuses_nothing() -> None:
+    assert (
+        list(unsupported_changes(edge_at("17-spoke-edges", "ut1-spoke-1"), None)) == []
+    )
