@@ -670,11 +670,31 @@ class TestEdgeQoeSeries:
 # ---------------------------------------------------------------------------
 
 
+NNI_IDENTITY = [
+    "enterprise_id",
+    "gateway_logical_id",
+    "segment_id",
+    "segment_name",
+    "segment_logical_id",
+]
+NNI_MEASURES = [
+    "bytes_rx",
+    "bytes_tx",
+    "packets_rx",
+    "packets_tx",
+    "errors_rx",
+    "errors_tx",
+    "drops_rx",
+    "drops_tx",
+]
+
+
 class TestNniMetrics:
     async def test_defaults(self, reader: FrameReader, interval: ApiInterval) -> None:
         with skip_on_vco_limitation():
             frame = await reader.get_nni_metrics(interval=interval)
-        assert_frame_valid(frame, check_other=False)
+        assert frame.meta is not None
+        assert frame.columns == [*NNI_IDENTITY, "vni_id", *NNI_MEASURES]
 
     async def test_with_metric_subset(
         self, reader: FrameReader, interval: ApiInterval
@@ -683,14 +703,15 @@ class TestNniMetrics:
             frame = await reader.get_nni_metrics(
                 interval=interval, metrics=[NniMetric.BYTES_RX, NniMetric.BYTES_TX]
             )
-        assert_frame_valid(frame, check_other=False)
+        assert frame.columns == [*NNI_IDENTITY, "vni_id", "bytes_rx", "bytes_tx"]
 
 
 class TestNniSeries:
     async def test_defaults(self, reader: FrameReader, interval: ApiInterval) -> None:
         with skip_on_vco_limitation():
             frame = await reader.get_nni_series(interval=interval)
-        assert_frame_valid(frame, check_other=False)
+        assert frame.meta is not None
+        assert frame.columns == [*NNI_IDENTITY, "ts", *NNI_MEASURES]
 
     async def test_with_metric_subset(
         self, reader: FrameReader, interval: ApiInterval
@@ -701,7 +722,7 @@ class TestNniSeries:
                 metrics=[NniMetric.BYTES_RX, NniMetric.PACKETS_RX],
                 limit=5,
             )
-        assert_frame_valid(frame, check_other=False)
+        assert frame.columns == [*NNI_IDENTITY, "ts", "bytes_rx", "packets_rx"]
 
 
 # ---------------------------------------------------------------------------

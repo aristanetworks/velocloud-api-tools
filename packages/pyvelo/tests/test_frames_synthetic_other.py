@@ -7,7 +7,7 @@ import pytest
 from pyvelo.client.filters.report import Reported
 from pyvelo.client.schemas.metrics import EdgeDestMetricsItem, EdgeDestSeriesItem
 from pyvelo.core import ApiInterval
-from pyvelo.frames._helpers import items_to_frame
+from pyvelo.frames._helpers import without_synthetic_other
 from pyvelo.frames._series import denormalize_timeseries
 from pyvelo.frames.enums import FlowGroupBy
 from pyvelo.frames.reader import FrameReader
@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.client.schemas.metrics import GetEdgeDestMetrics, GetEdgeDestSeries
 
-FIELDS = ["name", "bytes_rx", "flow_count"]
+MEASURES = ["bytes_rx", "flow_count"]
 SYNTHETIC = {"name": "other", "count": 14, "metrics": {"bytesRx": 9}}
 SERIES = [{"metric": "bytesRx", "start_time": 0, "tick_interval": 300000, "data": [1]}]
 
@@ -30,22 +30,22 @@ def interval() -> ApiInterval:
 
 def test_last_synthetic_row_dropped() -> None:
     items = [{"name": "a", "bytes_rx": 1, "flow_count": 1}, SYNTHETIC]
-    assert items_to_frame(items, FIELDS).to_polars()["name"].to_list() == ["a"]
+    assert [i["name"] for i in without_synthetic_other(items, MEASURES)] == ["a"]
 
 
 def test_synthetic_shape_not_last_kept() -> None:
     items = [SYNTHETIC, {"name": "a", "bytes_rx": 1, "flow_count": 1}]
-    assert len(items_to_frame(items, FIELDS).to_polars()) == 2
+    assert len(without_synthetic_other(items, MEASURES)) == 2
 
 
 def test_last_real_other_with_values_kept() -> None:
     items = [{"name": "other", "bytes_rx": 5, "flow_count": 1}]
-    assert len(items_to_frame(items, FIELDS).to_polars()) == 1
+    assert len(without_synthetic_other(items, MEASURES)) == 1
 
 
 def test_capitalised_other_kept() -> None:
     items = [{"name": "Other"}]
-    assert len(items_to_frame(items, FIELDS).to_polars()) == 1
+    assert len(without_synthetic_other(items, MEASURES)) == 1
 
 
 def test_series_last_other_dropped_only_when_asked() -> None:

@@ -101,10 +101,7 @@ from pyvelo.frames._health import (
     health_series_frame,
     health_totals_frame,
 )
-from pyvelo.frames._helpers import (
-    get_field,
-    items_to_frame,
-)
+from pyvelo.frames._helpers import get_field
 from pyvelo.frames._interface import interface_series_frame, interface_totals_frame
 from pyvelo.frames._inventory import (
     EDGE_FIELDS,
@@ -145,6 +142,7 @@ from pyvelo.frames._names import (
     load_segments,
     wanted,
 )
+from pyvelo.frames._nni import nni_series_frame, nni_totals_frame
 from pyvelo.frames._qoe import QoeContext, qoe_frame
 from pyvelo.frames._series import (
     denormalize_peer_path_series,
@@ -1104,7 +1102,7 @@ class FrameReader:
         )
 
     # -----------------------------------------------------------------------
-    # Group 13: NNI (keep as-is)
+    # Group 13: NNI
     # -----------------------------------------------------------------------
 
     async def get_nni_metrics(
@@ -1113,24 +1111,23 @@ class FrameReader:
         *,
         metrics: list[NniMetric] | None = None,
     ) -> Frame:
-        """The enterprise's NNI counters over *interval*, one row per gateway NNI."""
+        """NNI counts over *interval*, one row per gateway, segment and VNI."""
         request = GetEnterpriseNniMetrics(
             enterprise_id=self._enterprise_or_missing,
             interval=interval,
             metrics=metrics or MISSING,
         )
-        result = await self._client.get_enterprise_nni_metrics(request)
-        return items_to_frame(
-            result,
-            [
-                "gateway_id",
-                "gateway_name",
-                "nni_id",
-                "bytes_rx",
-                "bytes_tx",
-                "packets_rx",
-                "packets_tx",
-            ],
+        items = await self._client.get_enterprise_nni_metrics(request)
+        return nni_totals_frame(
+            items,
+            metrics,
+            enterprise_id=self._enterprise_id,
+            interval=interval,
+            source=Source(
+                method="get_nni_metrics",
+                params=source_params(interval=interval, metrics=metrics),
+            ),
+            names=await self._names(segments=bool(items)),
         )
 
     async def get_nni_series(
@@ -1142,10 +1139,7 @@ class FrameReader:
         sort: NniMetric | None = None,
         nnis: list[NniIdentifier] | None = None,
     ) -> Frame:
-        """The enterprise's NNI series, one row per gateway NNI and sample.
-
-        *sort* orders the NNIs and *nnis* limits the series to those NNIs.
-        """
+        """NNI counts over *interval*, one row per gateway, segment and sample."""
         request = GetEnterpriseNniSeries(
             enterprise_id=self._enterprise_or_missing,
             interval=interval,
@@ -1154,31 +1148,24 @@ class FrameReader:
             sort=sort or MISSING,
             nnis=nnis or MISSING,
         )
-        result = await self._client.get_enterprise_nni_series(request)
-
-        rows: list[dict[str, Any]] = []
-        for item in result:
-            gw_name = get_field(item, "gateway_name")
-            nni_id = get_field(item, "nni_id")
-            series = get_field(item, "series")
-            if not series:
-                continue
-            for point in series:
-                row: dict[str, Any] = {
-                    "gateway_name": gw_name,
-                    "nni_id": nni_id,
-                }
-                if isinstance(point, dict):
-                    row.update(point)
-                rows.append(row)
-
-        if rows:
-            all_cols: dict[str, None] = {}
-            for r in rows:
-                for k in r:
-                    all_cols[k] = None
-            return Frame(columns=list(all_cols), rows=rows)
-        return Frame(columns=["gateway_name", "nni_id"], rows=[])
+        items = await self._client.get_enterprise_nni_series(request)
+        return nni_series_frame(
+            items,
+            metrics,
+            enterprise_id=self._enterprise_id,
+            interval=interval,
+            source=Source(
+                method="get_nni_series",
+                params=source_params(
+                    interval=interval,
+                    metrics=metrics,
+                    limit=limit,
+                    sort=sort,
+                    nnis=nnis,
+                ),
+            ),
+            names=await self._names(segments=bool(items)),
+        )
 
     # -----------------------------------------------------------------------
     # Group 14: Event Collection
