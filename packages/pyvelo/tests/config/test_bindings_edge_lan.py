@@ -4,7 +4,7 @@ from ipaddress import IPv4Address, IPv4Interface
 from typing import Any, Final
 
 import pytest
-from lab_stages import snapshot
+from lab_stages import Change, edge_at, edited, snapshot
 from pyvelo.config.bindings import edge_interfaces
 from pyvelo.config.bindings.base import Binding, Names, Read, Unrepresentable
 from pyvelo.config.bindings.edge_interfaces import EDGE_INTERFACES
@@ -28,22 +28,13 @@ SPOKE_2_VLANS: Final = {
 HUB_GE4: Final = EdgeInterface(address=IPv4Interface("192.0.2.2/30"))
 
 
-def edge(stage: str, name: str) -> tuple[EdgeWire, Names]:
-    found = snapshot(stage)
-    return found.edges[name], Names.of(found)
-
-
-def changed(
-    stage: str, name: str, change: Callable[[Any], None]
-) -> tuple[EdgeWire, Names]:
-    wire, names = edge(stage, name)
-    modules = copy.deepcopy(dict(wire.modules))
-    change(modules["deviceSettings"]["data"])
-    return EdgeWire(wire.record, modules, wire.profile), names
+def changed(stage: str, name: str, change: Change) -> tuple[EdgeWire, Names]:
+    wire, names = edge_at(stage, name)
+    return edited(wire, lambda m: change(m["deviceSettings"]["data"])), names
 
 
 def device_settings(stage: str, name: str) -> Any:
-    found: Any = edge(stage, name)[0].modules["deviceSettings"]["data"]
+    found: Any = edge_at(stage, name)[0].modules["deviceSettings"]["data"]
     return found
 
 
@@ -52,11 +43,11 @@ def row(rows: list[Any], key: str, value: object) -> Any:
 
 
 def read_vlans(stage: str, name: str) -> Read[dict[str, EdgeVlan]]:
-    return EDGE_VLANS.get(*edge(stage, name))
+    return EDGE_VLANS.get(*edge_at(stage, name))
 
 
 def read_interfaces(stage: str, name: str) -> Read[dict[str, EdgeInterface]]:
-    return EDGE_INTERFACES.get(*edge(stage, name))
+    return EDGE_INTERFACES.get(*edge_at(stage, name))
 
 
 def test_spoke_edges_read_their_per_edge_vlan_addresses() -> None:
@@ -89,7 +80,7 @@ def test_an_overridden_edge_vlan_holds_the_edge_vlans() -> None:
     )
     assert read_vlans("18-spoke2-guest-override", "ut1-spoke-1") == SPOKE_1_VLANS
     observation = read_edge(
-        "ut1-spoke-2", *edge("18-spoke2-guest-override", "ut1-spoke-2")
+        "ut1-spoke-2", *edge_at("18-spoke2-guest-override", "ut1-spoke-2")
     )
     assert observation.held == {("vlans",): reason}
 

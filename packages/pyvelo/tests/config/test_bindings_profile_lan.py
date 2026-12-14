@@ -1,11 +1,10 @@
-import copy
 from collections.abc import Callable, Mapping
 from datetime import timedelta
 from ipaddress import IPv4Interface
 from typing import Any, Final
 
 import pytest
-from lab_stages import snapshot
+from lab_stages import Change, edited, profile_at
 from pyvelo.config.bindings import interfaces, vlans
 from pyvelo.config.bindings.base import Names, Read, Unrepresentable
 from pyvelo.config.bindings.interfaces import INTERFACES
@@ -43,26 +42,17 @@ STAGE_10_VLANS: Final = {
 }
 
 
-def profile(stage: str, name: str) -> tuple[ProfileWire, Names]:
-    found = snapshot(stage)
-    return found.profiles[name], Names.of(found)
-
-
 def read_vlans(stage: str, name: str) -> Read[dict[str, Vlan]]:
-    return VLANS.get(*profile(stage, name))
+    return VLANS.get(*profile_at(stage, name))
 
 
 def read_models(stage: str, name: str) -> Read[dict[str, ModelSettings]]:
-    return INTERFACES.get(*profile(stage, name))
+    return INTERFACES.get(*profile_at(stage, name))
 
 
-def changed(
-    stage: str, name: str, change: Callable[[Any], None]
-) -> tuple[ProfileWire, Names]:
-    wire, names = profile(stage, name)
-    modules = copy.deepcopy(dict(wire.modules))
-    change(modules["deviceSettings"]["data"])
-    return ProfileWire(wire.record, modules), names
+def changed(stage: str, name: str, change: Change) -> tuple[ProfileWire, Names]:
+    wire, names = profile_at(stage, name)
+    return edited(wire, lambda m: change(m["deviceSettings"]["data"])), names
 
 
 def row(rows: list[Any], name: str) -> Any:
@@ -75,7 +65,7 @@ def edge6x0(**ports: Interface) -> dict[str, ModelSettings]:
 
 
 def rows_of(stage: str, name: str, *path: str) -> Any:
-    found: Any = profile(stage, name)[0].modules["deviceSettings"]["data"]
+    found: Any = profile_at(stage, name)[0].modules["deviceSettings"]["data"]
     for key in path:
         found = found[key]
     return found

@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any, Final
 
 import pytest
-from lab_stages import STAGES, readable, snapshot
+from lab_stages import STAGES, Change, edge_at, edited, readable, snapshot
 from pyvelo.config.bindings.base import Names, Read, Unrepresentable
 from pyvelo.config.bindings.bgp import BGP
 from pyvelo.config.load import load_documents
@@ -14,18 +14,15 @@ from pyvelo.config.snapshot import EdgeWire
 
 DATA: Final = Path(__file__).parent / "hub_and_spokes"
 SEGMENT: Final = "Global Segment"
+STAGE: Final = "05-hub-edge-ge4-bgp"
+HUB: Final = "ut1-hub-1"
 
 
-def hub(stage: str = "05-hub-edge-ge4-bgp") -> tuple[EdgeWire, Names]:
-    found = snapshot(stage)
-    return found.edges["ut1-hub-1"], Names.of(found)
-
-
-def changed(change: Callable[[Any], None]) -> tuple[EdgeWire, Names]:
-    wire, names = hub()
-    modules: Any = copy.deepcopy(dict(wire.modules))
-    change(modules["deviceSettings"]["data"]["segments"][0]["bgp"])
-    return EdgeWire(wire.record, modules, wire.profile), names
+def changed(change: Change) -> tuple[EdgeWire, Names]:
+    wire, names = edge_at(STAGE, HUB)
+    return edited(
+        wire, lambda m: change(m["deviceSettings"]["data"]["segments"][0]["bgp"])
+    ), names
 
 
 def read(wire_names: tuple[EdgeWire, Names]) -> Read[Bgp | None]:
@@ -35,11 +32,11 @@ def read(wire_names: tuple[EdgeWire, Names]) -> Read[Bgp | None]:
 def test_the_hub_edge_reads_the_bgp_the_files_state() -> None:
     expected = load_documents(DATA).edges["ut1-hub-1"].segments[SEGMENT].bgp
     assert expected is not None
-    assert read(hub()) == expected
+    assert read(edge_at(STAGE, HUB)) == expected
 
 
 def test_the_hub_edge_reads_its_neighbor_and_filter_in_full() -> None:
-    assert read(hub()) == Bgp(
+    assert read(edge_at(STAGE, HUB)) == Bgp(
         local_as=65000,
         neighbors={
             IPv4Address("192.0.2.1"): Neighbor(remote_as=65100, inbound=("allow-dc",))
@@ -54,7 +51,7 @@ def test_the_hub_edge_reads_its_neighbor_and_filter_in_full() -> None:
 
 
 def test_a_provisioned_edge_has_no_bgp() -> None:
-    assert read(hub("04-hub-edge-provisioned")) is None
+    assert read(edge_at("04-hub-edge-provisioned", HUB)) is None
 
 
 def test_no_edge_in_any_stage_has_unreadable_bgp() -> None:

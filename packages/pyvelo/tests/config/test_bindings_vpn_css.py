@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any, Final
 
 import pytest
-from lab_stages import STAGES, readable, snapshot
+from lab_stages import STAGES, Change, edited, profile_at, readable, snapshot
 from pyvelo.config.bindings.base import Names, Unrepresentable
 from pyvelo.config.bindings.cloud_security import CLOUD_SECURITY
 from pyvelo.config.bindings.vpn import VPN
@@ -19,18 +19,9 @@ HUB: Final = "ut1-hub-1"
 ZSCALER: Final = CloudSecurity(service="zscaler-arista-demo", deployment="automated")
 
 
-def profile(stage: str, name: str = "ut1-spoke") -> tuple[ProfileWire, Names]:
-    found = snapshot(stage)
-    return found.profiles[name], Names.of(found)
-
-
-def changed(
-    stage: str, change: Callable[[Any], None], name: str = "ut1-spoke"
-) -> tuple[ProfileWire, Names]:
-    wire, names = profile(stage, name)
-    modules: Any = copy.deepcopy(dict(wire.modules))
-    change(modules["deviceSettings"])
-    return ProfileWire(wire.record, modules), names
+def changed(stage: str, change: Change) -> tuple[ProfileWire, Names]:
+    wire, names = profile_at(stage)
+    return edited(wire, lambda m: change(m["deviceSettings"])), names
 
 
 def with_services(stage: str, change: Callable[[Any], None]) -> Names:
@@ -53,19 +44,19 @@ def segment(modules: Any) -> Any:
 
 
 def test_the_hub_profile_has_no_vpn_before_cloud_vpn() -> None:
-    assert VPN.get(*profile("05-hub-edge-ge4-bgp", "ut1-hub")) == {}
+    assert VPN.get(*profile_at("05-hub-edge-ge4-bgp", "ut1-hub")) == {}
 
 
 def test_cloud_vpn_on_the_hub_profile_reads_as_vpn_with_no_hubs() -> None:
-    assert vpn(profile("06-hub-cloud-vpn", "ut1-hub")) == Vpn()
+    assert vpn(profile_at("06-hub-cloud-vpn", "ut1-hub")) == Vpn()
 
 
 def test_a_listed_hub_reads_by_edge_name() -> None:
-    assert vpn(profile("08-hub-designated")) == Vpn(hubs=(HUB,))
+    assert vpn(profile_at("08-hub-designated")) == Vpn(hubs=(HUB,))
 
 
 def test_backhaul_and_conditional_backhaul() -> None:
-    assert vpn(profile("09-backhaul")) == Vpn(
+    assert vpn(profile_at("09-backhaul")) == Vpn(
         hubs=(HUB,), backhaul=(HUB,), conditional_backhaul=True
     )
 
@@ -75,8 +66,8 @@ def test_the_last_stage_reads_the_vpn_and_cloud_security_the_files_state() -> No
     stage = STAGES[-1]
     for name in ("ut1-hub", "ut1-spoke"):
         stated = files[name].segments[SEGMENT]
-        assert vpn(profile(stage, name)) == stated.vpn
-        assert cloud_security(profile(stage, name)) == stated.cloud_security
+        assert vpn(profile_at(stage, name)) == stated.vpn
+        assert cloud_security(profile_at(stage, name)) == stated.cloud_security
 
 
 def test_a_hub_entry_for_an_unknown_edge_is_unrepresentable() -> None:
@@ -145,9 +136,10 @@ def test_branch_isolation_is_unrepresentable() -> None:
 
 def test_branch_to_branch_vpn_is_unrepresentable() -> None:
     def change(modules: Any) -> None:
-        segment(modules)["vpn"]["edgeToEdge"] = True
+        segment(modules["deviceSettings"])["vpn"]["edgeToEdge"] = True
 
-    assert vpn(changed("06-hub-cloud-vpn", change, "ut1-hub")) == Unrepresentable(
+    wire, names = profile_at("06-hub-cloud-vpn", "ut1-hub")
+    assert vpn((edited(wire, change), names)) == Unrepresentable(
         "VPN: edgeToEdge is true, not false"
     )
 
@@ -163,7 +155,7 @@ def test_backhaul_through_a_hub_without_the_role_is_unrepresentable() -> None:
     def change(services: Any) -> None:
         services[0]["data"]["roles"]["backHaulEdge"] = False
 
-    wire, _ = profile("09-backhaul")
+    wire, _ = profile_at("09-backhaul")
     names = with_services("09-backhaul", change)
     assert vpn((wire, names)) == Unrepresentable(
         "hub 'ut1-hub-1' service roles: backHaulEdge is false, not true"
@@ -174,7 +166,7 @@ def test_a_backhaul_role_without_backhaul_listed_is_unrepresentable() -> None:
     def change(services: Any) -> None:
         services[0]["data"]["roles"]["backHaulEdge"] = True
 
-    wire, _ = profile("08-hub-designated")
+    wire, _ = profile_at("08-hub-designated")
     names = with_services("08-hub-designated", change)
     assert vpn((wire, names)) == Unrepresentable(
         "hub 'ut1-hub-1' service roles: backHaulEdge is true, not false"
@@ -185,7 +177,7 @@ def test_a_hub_whose_service_is_no_hub_is_unrepresentable() -> None:
     def change(services: Any) -> None:
         services[0]["data"]["roles"]["edgeHub"] = False
 
-    wire, _ = profile("08-hub-designated")
+    wire, _ = profile_at("08-hub-designated")
     names = with_services("08-hub-designated", change)
     assert vpn((wire, names)) == Unrepresentable(
         "hub 'ut1-hub-1' service roles: edgeHub is false, not true"
@@ -196,7 +188,7 @@ def test_a_hub_with_no_hub_service_is_unrepresentable() -> None:
     def change(services: Any) -> None:
         services[:] = [s for s in services if s["type"] != "edgeHub"]
 
-    wire, _ = profile("09-backhaul")
+    wire, _ = profile_at("09-backhaul")
     names = with_services("09-backhaul", change)
     assert vpn((wire, names)) == Unrepresentable("hub 'ut1-hub-1' has no hub service")
 
@@ -222,12 +214,12 @@ def test_no_profile_in_any_stage_has_unreadable_vpn_or_cloud_security() -> None:
 
 @pytest.mark.parametrize("stage", ["07-spoke-profile-created", "14-delete-vlan1"])
 def test_a_profile_without_cloud_security_reads_none(stage: str) -> None:
-    assert CLOUD_SECURITY.get(*profile(stage)) == {}
+    assert CLOUD_SECURITY.get(*profile_at(stage)) == {}
 
 
 @pytest.mark.parametrize("stage", ["15-css-profile", "20-spoke1-css-automation"])
 def test_cloud_security_reads_the_service_by_name(stage: str) -> None:
-    assert cloud_security(profile(stage)) == ZSCALER
+    assert cloud_security(profile_at(stage)) == ZSCALER
 
 
 def test_css_with_a_non_default_tunnel_setting_is_unrepresentable() -> None:
