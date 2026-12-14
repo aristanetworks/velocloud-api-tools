@@ -85,13 +85,16 @@ def networks(wire: ProfileWire | EdgeWire) -> list[dict[str, Json]]:
 
 
 def vlan_names(wire: ProfileWire) -> dict[int, str]:
-    """The profile's VLAN names by VLAN ID."""
+    """The profile's VLAN names by VLAN ID; an ID two rows carry names none."""
     found: dict[int, str] = {}
+    repeated: set[int] = set()
     for row in networks(wire):
         vlan_id, name = row.get("vlanId"), row.get("name")
         if isinstance(vlan_id, int) and isinstance(name, str):
+            if vlan_id in found:
+                repeated.add(vlan_id)
             found[vlan_id] = name
-    return found
+    return {vlan_id: name for vlan_id, name in found.items() if vlan_id not in repeated}
 
 
 def _prefix_length(label: str, netmask: str | None) -> Read[int]:

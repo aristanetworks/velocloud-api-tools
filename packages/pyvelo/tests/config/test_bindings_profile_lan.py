@@ -293,3 +293,12 @@ def test_two_vlans_with_one_vlan_id_are_unrepresentable() -> None:
     assert VLANS.get(*changed("10-vlans", "ut1-spoke", guest_on_10)) == (
         Unrepresentable("vlan 'guest': VLAN ID 10 is also VLAN 'corp'")
     )
+
+
+def test_a_port_on_a_vlan_id_two_vlans_carry_is_unrepresentable() -> None:
+    def corp_on_1(data: Any) -> None:
+        row(data["lan"]["networks"], "corp")["vlanId"] = 1
+
+    assert INTERFACES.get(*changed("10-vlans", "ut1-spoke", corp_on_1)) == (
+        Unrepresentable("models.edge1000 port GE1: vlanIds 1 name no VLAN")
+    )
