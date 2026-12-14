@@ -26,15 +26,13 @@ from pyvelo.frames._helpers import (
 )
 from pyvelo.frames._inventory import attr, plain
 from pyvelo.frames._link_insights import LINK_IDENTITY_COLUMNS, LINK_IP_ADDRESS
-from pyvelo.frames._time import interval_end
-from pyvelo.frames.columns import UTC_TIMESTAMP, Col, declared_frame
+from pyvelo.frames.columns import UTC_TIMESTAMP, Col, totals_frame
 from pyvelo.frames.id_columns import (
     EDGE_ID,
     EDGE_LOGICAL_ID,
     EDGE_NAME,
     ENTERPRISE_ID,
     ENTERPRISE_NAME,
-    ENTITY_KEYS,
     INTERFACE,
     ISP,
     LINK_ID,
@@ -42,7 +40,7 @@ from pyvelo.frames.id_columns import (
     LINK_LOGICAL_ID,
     LINK_NAME,
 )
-from pyvelo.frames.meta import INTERVAL_AS_REQUESTED, ColumnMeta, Facets, Vantage
+from pyvelo.frames.meta import ColumnMeta, Facets, Vantage
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -391,16 +389,12 @@ def aggregate_link_frame(
         | {name: f(getattr(item, name, None)) for name, f in convert.items()}
         for item in items
     ]
-    return declared_frame(
+    return totals_frame(
         rows,
         [*_AGGREGATE_IDENTITY, *measures],
-        kind="totals",
         entity="link",
-        grain=list(ENTITY_KEYS["link"]),
         enterprise_id=enterprise_id,
         source=source,
+        interval=interval,
         vantage=Vantage(entity="edge", column="edge_id"),
-        interval_start=interval.start,
-        interval_end=interval_end(interval),
-        warnings=[INTERVAL_AS_REQUESTED],
     )

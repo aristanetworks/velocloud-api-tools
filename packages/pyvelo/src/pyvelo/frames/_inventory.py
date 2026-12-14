@@ -19,14 +19,13 @@ from pyvelo.frames.id_columns import (
     EDGE_LOGICAL_ID,
     EDGE_NAME,
     ENTERPRISE_ID,
-    ENTITY_KEYS,
     INTERFACE,
     ISP,
     LINK_ID,
     LINK_LOGICAL_ID,
     LINK_NAME,
 )
-from pyvelo.frames.meta import ColumnMeta
+from pyvelo.frames.meta import ENTITY_KEYS, ColumnMeta
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence

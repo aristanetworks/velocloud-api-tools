@@ -5,13 +5,18 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Protocol
 
 from pyvelo.frames._helpers import camel_to_snake, cell_converter
-from pyvelo.frames._time import Grid
+from pyvelo.frames._time import Grid, interval_end, series_span
+from pyvelo.frames.columns import TS, declared_frame
+from pyvelo.frames.meta import ENTITY_KEYS
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Callable, Mapping, Sequence
     from datetime import datetime
 
+    from pyvelo.core import ApiInterval
     from pyvelo.frames.columns import Col
+    from pyvelo.frames.frame import Frame
+    from pyvelo.frames.meta import FrameEntity, Source, Vantage
 
 
 class MetricSeries(Protocol):
@@ -49,3 +54,35 @@ def metric_series_rows(
                 row[name] = convert[name](value)
         rows.extend(by_ts[ts] for ts in sorted(by_ts))
     return rows, grids
+
+
+def metric_series_frame(  # noqa: PLR0913 (the parts of one frame)
+    entries: Sequence[tuple[Mapping[str, object], Sequence[MetricSeries]]],
+    identity: Sequence[Col],
+    measures: Sequence[Col],
+    *,
+    entity: FrameEntity,
+    enterprise_id: int | None,
+    source: Source,
+    vantage: Vantage,
+    interval: ApiInterval,
+    grain: Sequence[str] | None = None,
+    warnings: Sequence[str] = (),
+    merge_rows: Callable[[list[dict[str, object]]], list[dict[str, object]]]
+    | None = None,
+) -> Frame:
+    """A series frame of a row per entry and sample time, spanning its samples."""
+    rows, grids = metric_series_rows(entries, measures)
+    span = series_span(grids, interval.start, interval_end(interval), warnings=warnings)
+    keys = ENTITY_KEYS[entity] if grain is None else grain
+    return declared_frame(
+        rows if merge_rows is None else merge_rows(rows),
+        [*identity, TS, *measures],
+        kind="series",
+        entity=entity,
+        grain=[*keys, TS.name],
+        enterprise_id=enterprise_id,
+        source=source,
+        vantage=vantage,
+        **span,
+    )

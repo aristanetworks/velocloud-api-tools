@@ -10,19 +10,17 @@ from pyvelo.client.enums.metrics import NniMetric
 from pyvelo.core import value_or
 from pyvelo.core.identity import gateway_logical_id_text
 from pyvelo.frames._helpers import VERB, cell_converter, metric_columns, split_direction
-from pyvelo.frames._metric_series import metric_series_rows
-from pyvelo.frames._time import interval_end, series_span
-from pyvelo.frames.columns import TS, Col, declared_frame
+from pyvelo.frames._metric_series import metric_series_frame
+from pyvelo.frames.columns import Col, totals_frame
 from pyvelo.frames.id_columns import (
     ENTERPRISE_ID,
-    ENTITY_KEYS,
     GATEWAY_LOGICAL_ID,
     SEGMENT_ID,
     SEGMENT_LOGICAL_ID,
     SEGMENT_NAME,
     VNI_ID,
 )
-from pyvelo.frames.meta import INTERVAL_AS_REQUESTED, ColumnMeta, Facets, Vantage
+from pyvelo.frames.meta import ENTITY_KEYS, ColumnMeta, Facets, Vantage
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -109,18 +107,16 @@ def nni_totals_frame(  # noqa: PLR0913 (the parts of one frame)
         | {n: f(getattr(item, n)) for n, f in convert.items()}
         for item in items
     ]
-    return declared_frame(
+    return totals_frame(
         rows,
         [*_IDENTITY, VNI_ID, *measures],
-        kind="totals",
         entity="nni",
-        grain=[*ENTITY_KEYS["nni"], VNI_ID.name],
         enterprise_id=enterprise_id,
         source=source,
+        interval=interval,
         vantage=_VANTAGE,
-        interval_start=interval.start,
-        interval_end=interval_end(interval),
-        warnings=[INTERVAL_AS_REQUESTED, *names.warnings],
+        grain=[*ENTITY_KEYS["nni"], VNI_ID.name],
+        warnings=names.warnings,
     )
 
 
@@ -139,17 +135,14 @@ def nni_series_frame(  # noqa: PLR0913 (the parts of one frame)
         (_identity(enterprise_id, item, names), value_or(item.series, []))
         for item in items
     ]
-    rows, grids = metric_series_rows(entries, measures)
-    span = series_span(grids, interval.start, interval_end(interval))
-    span["warnings"] = [*span["warnings"], *names.warnings]
-    return declared_frame(
-        rows,
-        [*_IDENTITY, TS, *measures],
-        kind="series",
+    return metric_series_frame(
+        entries,
+        _IDENTITY,
+        measures,
         entity="nni",
-        grain=[*ENTITY_KEYS["nni"], TS.name],
         enterprise_id=enterprise_id,
         source=source,
         vantage=_VANTAGE,
-        **span,
+        interval=interval,
+        warnings=names.warnings,
     )

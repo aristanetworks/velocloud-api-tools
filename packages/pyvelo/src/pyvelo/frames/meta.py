@@ -43,7 +43,7 @@ Presentation:
   to read the values.
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any, Final, Literal, Self
 
@@ -85,6 +85,55 @@ type Direction = Literal["rx", "tx"]
 type Stage = Literal["before", "after"]
 type Severity = Literal["fair", "critical", "total"]
 type VantageEntity = Literal["edge", "gateway", "enterprise"]
+type FrameEntity = Literal[
+    "enterprise",
+    "edge",
+    "gateway",
+    "link",
+    "interface",
+    "path",
+    "peer",
+    "nsd_tunnel",
+    "segment",
+    "nni",
+    "app",
+    "isp",
+    "app_category",
+    "source_ip",
+    "dest_ip",
+    "dest_fqdn",
+    "dest_domain",
+    "dest_port",
+    "event",
+]
+
+ENTITY_KEYS: Final[Mapping[FrameEntity, tuple[str, ...]]] = {
+    "enterprise": ("enterprise_id",),
+    "edge": ("enterprise_id", "edge_id"),
+    "gateway": ("gateway_id",),
+    "link": ("enterprise_id", "edge_id", "link_id"),
+    "interface": ("enterprise_id", "edge_id", "interface_name"),
+    "path": (
+        "enterprise_id",
+        "edge_id",
+        "peer_logical_id",
+        "src_link_logical_id",
+        "dst_link_logical_id",
+    ),
+    "peer": ("enterprise_id", "edge_id", "peer_logical_id"),
+    "nsd_tunnel": ("enterprise_id", "nsd_logical_id", "nsd_public_ip"),
+    "segment": ("enterprise_id", "segment_id"),
+    "nni": ("enterprise_id", "gateway_logical_id", "segment_logical_id"),
+    "app": ("enterprise_id", "edge_id", "app_id"),
+    "isp": ("enterprise_id", "isp"),
+    "app_category": ("enterprise_id", "app_category_id"),
+    "source_ip": ("enterprise_id", "source_ip"),
+    "dest_ip": ("enterprise_id", "dest_ip"),
+    "dest_fqdn": ("enterprise_id", "dest_fqdn"),
+    "dest_domain": ("enterprise_id", "dest_domain"),
+    "dest_port": ("enterprise_id", "dest_port"),
+    "event": ("event_logical_id",),
+}
 
 _NO_SUM_UNITS: Final = frozenset(
     {"ms", "pct", "bps", "kbps", "score", "dbm", "celsius"}

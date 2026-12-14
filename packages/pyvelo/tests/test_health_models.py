@@ -8,8 +8,8 @@ from pyvelo.client.schemas.metrics import (
     GatewayStatusMetricsResult,
     GatewayStatusSeriesResult,
 )
-from pyvelo.frames.id_columns import ENTITY_KEYS, GATEWAY_ID
-from pyvelo.frames.meta import ColumnMeta
+from pyvelo.frames.id_columns import GATEWAY_ID
+from pyvelo.frames.meta import ENTITY_KEYS, ColumnMeta
 
 START = datetime(2026, 12, 13, 16, 14, 36, tzinfo=UTC)
 END = datetime(2026, 12, 13, 16, 19, 37, tzinfo=UTC)

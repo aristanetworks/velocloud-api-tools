@@ -256,13 +256,17 @@ def series_span(
     start: datetime,
     end: datetime,
     expected_steps: int | None = None,
+    warnings: Sequence[str] = (),
 ) -> SeriesSpan:
     """The span and bucket of *grids*, or *start* to *end* as asked without any."""
     if not grids:
         bucket = None if expected_steps is None else expected_steps * STEP_MS // 1000
-        warnings = [INTERVAL_AS_REQUESTED, *([IRREGULAR] if bucket is None else [])]
+        irregular = [IRREGULAR] if bucket is None else []
         return SeriesSpan(
-            interval_start=start, interval_end=end, bucket_s=bucket, warnings=warnings
+            interval_start=start,
+            interval_end=end,
+            bucket_s=bucket,
+            warnings=[INTERVAL_AS_REQUESTED, *irregular, *warnings],
         )
     common = common_grid(grids)
     bucket = None if common is None else common.bucket_s(expected_steps)
@@ -270,5 +274,5 @@ def series_span(
         interval_start=min(g.start for g in grids),
         interval_end=max(g.end for g in grids),
         bucket_s=bucket,
-        warnings=[] if bucket is not None else [IRREGULAR],
+        warnings=[*([IRREGULAR] if bucket is None else []), *warnings],
     )

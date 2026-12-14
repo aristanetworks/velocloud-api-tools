@@ -11,21 +11,19 @@ from pyvelo.client.schemas.metrics import NsdTunnelStatsResultItem
 from pyvelo.core import value_or
 from pyvelo.frames._edge import edge_cells
 from pyvelo.frames._helpers import VERB, metric_columns, split_direction
-from pyvelo.frames._metric_series import metric_series_rows
-from pyvelo.frames._time import interval_end, series_span
-from pyvelo.frames.columns import TS, Col, declared_frame
+from pyvelo.frames._metric_series import metric_series_frame
+from pyvelo.frames.columns import Col
 from pyvelo.frames.id_columns import (
     EDGE_ID,
     EDGE_IP,
     EDGE_LOGICAL_ID,
     EDGE_NAME,
     ENTERPRISE_ID,
-    ENTITY_KEYS,
     GATEWAY_IP,
     NSD_LOGICAL_ID,
     NSD_PUBLIC_IP,
 )
-from pyvelo.frames.meta import ColumnMeta, Facets, Vantage
+from pyvelo.frames.meta import ENTITY_KEYS, ColumnMeta, Facets, Vantage
 
 if TYPE_CHECKING:
     import uuid
@@ -167,17 +165,16 @@ def nsd_series_frame(  # noqa: PLR0913 (the parts of one frame)
         vantage = Vantage(entity="edge", id=edge_id)
     base["nsd_logical_id"] = str(nsd_logical_id)
     entries = [(base | _tunnel_cells(i), value_or(i.series, [])) for i in items]
-    rows, grids = metric_series_rows(entries, measures)
-    span = series_span(grids, interval.start, interval_end(interval))
-    span["warnings"] = [*span["warnings"], *names.warnings]
-    return declared_frame(
-        _summed(rows, grain, measures),
-        [*identity, TS, *measures],
-        kind="series",
+    return metric_series_frame(
+        entries,
+        identity,
+        measures,
         entity=_ENTITY,
-        grain=[*grain, TS.name],
         enterprise_id=enterprise_id,
         source=source,
         vantage=vantage,
-        **span,
+        interval=interval,
+        grain=grain,
+        warnings=names.warnings,
+        merge_rows=lambda rows: _summed(rows, grain, measures),
     )

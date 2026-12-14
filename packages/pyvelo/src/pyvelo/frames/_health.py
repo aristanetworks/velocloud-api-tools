@@ -10,17 +10,16 @@ import polars as pl
 from pyvelo.core import value_or
 from pyvelo.frames._helpers import cell_converter, metric_columns
 from pyvelo.frames._time import SeriesSpan, interval_end, series_span
-from pyvelo.frames.columns import TS, Col, declared_frame
+from pyvelo.frames.columns import TS, Col, declared_frame, totals_frame
 from pyvelo.frames.display_names import with_stat_display
 from pyvelo.frames.id_columns import (
     EDGE_ID,
     EDGE_LOGICAL_ID,
     EDGE_NAME,
     ENTERPRISE_ID,
-    ENTITY_KEYS,
     GATEWAY_ID,
 )
-from pyvelo.frames.meta import INTERVAL_AS_REQUESTED, IRREGULAR, ColumnMeta
+from pyvelo.frames.meta import ENTITY_KEYS, IRREGULAR, ColumnMeta
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -35,7 +34,7 @@ if TYPE_CHECKING:
     )
     from pyvelo.core import ApiInterval
     from pyvelo.frames.frame import Frame
-    from pyvelo.frames.meta import Source, Unit
+    from pyvelo.frames.meta import FrameEntity, Source, Unit
 
 
 class _Measure(NamedTuple):
@@ -162,7 +161,7 @@ def health_series_measures(metrics: Sequence[StrEnum]) -> list[Col]:
 class HealthContext:
     """The request a health frame answers, and the identity of its one entity."""
 
-    entity: str
+    entity: FrameEntity
     identity: tuple[Col, ...]
     cells: Mapping[str, object]
     enterprise_id: int | None
@@ -185,32 +184,32 @@ def health_totals_frame(
             field = _SUMMARIES[stat][0]
             value = None if summary is None else getattr(summary, field)
             row[col.name] = cell_converter(col)(value)
-    return declared_frame(
+    return totals_frame(
         [row],
         [*ctx.identity, SAMPLES, *measures],
-        kind="totals",
         entity=ctx.entity,
-        grain=list(ENTITY_KEYS[ctx.entity]),
         enterprise_id=ctx.enterprise_id,
         source=ctx.source,
-        interval_start=ctx.interval.start,
-        interval_end=interval_end(ctx.interval),
-        warnings=[INTERVAL_AS_REQUESTED, *ctx.warnings],
+        interval=ctx.interval,
+        warnings=ctx.warnings,
     )
 
 
 def _span(
     points: Sequence[EdgeStatusSeriesPoint | GatewayStatusSeriesItem],
     interval: ApiInterval,
+    warnings: Sequence[str],
 ) -> SeriesSpan:
     if not points:
-        return series_span([], interval.start, interval_end(interval))
+        return series_span(
+            [], interval.start, interval_end(interval), warnings=warnings
+        )
     ends: list[datetime] = [value_or(p.end_time, p.start_time) for p in points]
     return SeriesSpan(
         interval_start=min(p.start_time for p in points),
         interval_end=max(ends),
         bucket_s=None,
-        warnings=[IRREGULAR],
+        warnings=[IRREGULAR, *warnings],
     )
 
 
@@ -228,8 +227,7 @@ def health_series_frame(
         | {n: f(getattr(p, n)) for n, f in convert.items()}
         for p in ordered
     ]
-    span = _span(ordered, ctx.interval)
-    span["warnings"] = [*span["warnings"], *ctx.warnings]
+    span = _span(ordered, ctx.interval, ctx.warnings)
     return declared_frame(
         rows,
         [*ctx.identity, TS, *measures],

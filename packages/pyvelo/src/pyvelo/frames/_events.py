@@ -14,12 +14,11 @@ from pyvelo.frames.id_columns import (
     EDGE_NAME,
     ENTERPRISE_ID,
     ENTERPRISE_NAME,
-    ENTITY_KEYS,
     EVENT_ID,
     EVENT_LOGICAL_ID,
     SEGMENT_NAME,
 )
-from pyvelo.frames.meta import ColumnMeta
+from pyvelo.frames.meta import ENTITY_KEYS, ColumnMeta
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
