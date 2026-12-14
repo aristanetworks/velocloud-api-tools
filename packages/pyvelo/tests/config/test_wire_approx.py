@@ -160,11 +160,42 @@ def test_approx_matches_routed_rows_by_name() -> None:
     edge = module_at("Edge", "ut1-spoke-1", "deviceSettings", "32-baseline-s3a")
     reordered: Any = copy.deepcopy(edge)
     reordered["data"]["routedInterfaces"].reverse()
-    profile = module_at("Profile", "ut1-spoke", "deviceSettings", "32-baseline-s3a")
-    ports: Any = copy.deepcopy(profile)
-    ports["data"]["models"]["edge6X0"]["routedInterfaces"].reverse()
     assert differences(edge, reordered) == []
-    assert differences(profile, ports) != []
+
+
+def test_approx_matches_profile_routed_rows_by_name() -> None:
+    profile = module_at("Profile", "ut1-spoke", "deviceSettings", "12-ge2-trunk")
+    earlier: Any = module_at(
+        "Profile", "ut1-spoke", "deviceSettings", "11-spoke-prune-models"
+    )
+    block = earlier["data"]["models"]["edge6X0"]
+    order = [row["name"] for row in block["routedInterfaces"]]
+    reordered: Any = copy.deepcopy(profile)
+    rows = reordered["data"]["models"]["edge6X0"]["routedInterfaces"]
+    rows.sort(key=lambda row: order.index(row["name"]))
+    changed = copy.deepcopy(reordered)
+    changed["data"]["models"]["edge6X0"]["routedInterfaces"][0]["disabled"] = True
+    assert reordered != profile
+    assert differences(profile, reordered) == []
+    assert differences(profile, changed) == [
+        "data.models.edge6X0.routedInterfaces.GE3.disabled"
+    ]
+
+
+def test_approx_holds_a_profile_vlan_without_override_unoverridden() -> None:
+    profile = module_at("Profile", "ut1-spoke", "deviceSettings", "10-vlans")
+    resaved: Any = copy.deepcopy(profile)
+    corporate = resaved["data"]["lan"]["networks"][0]
+    assert corporate["name"] == "Corporate"
+    del corporate["override"]
+    assert differences(profile, resaved) == []
+
+
+def test_approx_sees_an_edge_vlan_without_override() -> None:
+    edge = module_at("Edge", "ut1-spoke-1", "deviceSettings", "32-baseline-s3a")
+    changed: Any = copy.deepcopy(edge)
+    del changed["data"]["lan"]["networks"][0]["override"]
+    assert differences(edge, changed) == ["data.lan.networks.0.override"]
 
 
 def test_approx_names_bgp_filters_in_neighbor_references() -> None:

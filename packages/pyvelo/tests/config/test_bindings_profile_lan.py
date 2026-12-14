@@ -4,7 +4,7 @@ from ipaddress import IPv4Interface
 from typing import Any, Final
 
 import pytest
-from lab_stages import Change, edited, profile_at
+from lab_stages import WRITE_CHECKS, Change, edited, profile_at
 from pyvelo.config.bindings import interfaces_get, vlans_get
 from pyvelo.config.bindings.base import Names, Read, Unrepresentable
 from pyvelo.config.bindings.interfaces_get import INTERFACES
@@ -95,7 +95,9 @@ def test_stage_14_drops_corporate_and_keeps_the_others() -> None:
 
 def test_per_edge_vlan_with_a_25_netmask_reads_its_prefix_length() -> None:
     def netmask_25(data: Any) -> None:
-        row(data["lan"]["networks"], "corp")["netmask"] = "255.255.255.128"
+        row(data["lan"]["networks"], "corp").update(
+            netmask="255.255.255.128", numDhcpAddr=114
+        )
 
     found = VLANS.get(*changed("10-vlans", "ut1-spoke", netmask_25))
     assert found == {
@@ -103,6 +105,32 @@ def test_per_edge_vlan_with_a_25_netmask_reads_its_prefix_length() -> None:
         "corp": STAGE_10_VLANS["corp"].model_copy(
             update={"addressing": PerEdge(mode="per_edge", prefix_length=25)}
         ),
+    }
+
+
+def test_a_vlan_whose_pool_does_not_fit_its_prefix_holds() -> None:
+    def narrow_pool(data: Any) -> None:
+        row(data["lan"]["networks"], "corp")["numDhcpAddr"] = 100
+
+    found = VLANS.get(*changed("10-vlans", "ut1-spoke", narrow_pool))
+    assert found == Unrepresentable(
+        "vlan 'corp': the DHCP pool is base 13, 100 addresses,"
+        " not the 13, 242 a /24 takes"
+    )
+
+
+def test_check_10_vlans_read_at_every_prefix() -> None:
+    found = VLANS.get(
+        *profile_at("10-vlan-pool-prefixes.1-profile-pools", "chk-10-p", WRITE_CHECKS)
+    )
+    assert not isinstance(found, Unrepresentable), found
+    assert {name: vlan.addressing for name, vlan in found.items()} == {
+        "Corporate": PerEdge(mode="per_edge", prefix_length=24),
+        **{
+            f"chk{n}": PerEdge(mode="per_edge", prefix_length=n)
+            for n in (16, 20, 23, 25, 28, 30)
+        },
+        "chk128": Shared(mode="shared", address=IPv4Interface("10.128.0.1/28")),
     }
 
 

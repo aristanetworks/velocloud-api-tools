@@ -47,6 +47,7 @@
       "MTU": 1380,
       "area": "",
       "authId": 0,
+      "authPassphrase": "",
       "authentication": false,
       "cost": 1,
       "deadTimer": 40,

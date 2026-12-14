@@ -81,8 +81,11 @@ KEPT: Final[dict[str, tuple[tuple[str, ...], ...]]] = {
 DROPPED: Final[dict[str, frozenset[str]]] = {
     "firewall_settings": frozenset({"segments", "inbound", "inboundV6"}),
 }
-SET: Final[dict[str, dict[str, Json]]] = {
-    "firewall_settings": {"stateful_firewall_enabled": True},
+NO_PASSPHRASE: Final[dict[tuple[str, ...], Json]] = {("ospf", "authPassphrase"): ""}
+SET: Final[dict[str, dict[tuple[str, ...], Json]]] = {
+    "firewall_settings": {("stateful_firewall_enabled",): True},
+    "routed_wan_port_edge6X0": NO_PASSPHRASE,
+    "routed_lan_port_edge6X0": NO_PASSPHRASE,
 }
 
 
@@ -135,6 +138,16 @@ def _kept(item: Json, paths: tuple[tuple[str, ...], ...]) -> dict[str, Json]:
     return kept
 
 
+def _set(item: dict[str, Json], values: dict[tuple[str, ...], Json]) -> None:
+    for path, value in values.items():
+        *parents, last = path
+        place: Json = item
+        for key in parents:
+            place = place.get(key) if is_dict(place) else None
+        assert is_dict(place)
+        place[last] = value
+
+
 def captured(name: str) -> Json:
     stage, resource, module, path = TEMPLATES[name]
     item = root(stage, resource, module)
@@ -146,7 +159,7 @@ def captured(name: str) -> Json:
     if is_dict(item):
         dropped = DROPPED.get(name, frozenset())
         item = {k: v for k, v in item.items() if k not in dropped}
-        item |= SET.get(name, {})
+        _set(item, SET.get(name, {}))
     return unredacted(item)
 
 

@@ -71,6 +71,28 @@ def _is_edge_data(value: dict[str, Json]) -> bool:
     )
 
 
+def _is_profile_data(value: dict[str, Json]) -> bool:
+    return is_dict(value.get("models")) and "segments" in value
+
+
+def _by_name(rows: Json) -> Json:
+    if not is_list(rows):
+        return rows
+    return {str(row.get("name")): row for row in rows if is_dict(row)}
+
+
+def _profile(found: dict[str, Json]) -> None:
+    models = found["models"]
+    for block in models.values() if is_dict(models) else ():
+        if is_dict(block) and "routedInterfaces" in block:
+            block["routedInterfaces"] = _by_name(block["routedInterfaces"])
+    lan = found.get("lan")
+    if is_dict(lan) and is_list(rows := lan.get("networks")):
+        lan["networks"] = [
+            {"override": False} | row if is_dict(row) else row for row in rows
+        ]
+
+
 def _filter_names(bgp: dict[str, Json]) -> dict[str, str]:
     return {
         str(row["id"]): str(row["name"])
@@ -112,11 +134,9 @@ def _normal(value: Json, key: str = "") -> Json:
     if is_dict(bgp := found.get("bgp")):
         found["bgp"] = _bgp(bgp, _filter_names(bgp))
     if _is_edge_data(value):
-        rows = found["routedInterfaces"]
-        if is_list(rows):
-            found["routedInterfaces"] = {
-                str(row.get("name")): row for row in rows if is_dict(row)
-            }
+        found["routedInterfaces"] = _by_name(found["routedInterfaces"])
+    if _is_profile_data(value):
+        _profile(found)
     return found
 
 

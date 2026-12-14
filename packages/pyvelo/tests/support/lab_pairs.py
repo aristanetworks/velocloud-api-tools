@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final, cast
 
-from lab_stages import edited
+from lab_stages import FIXTURES, WRITE_CHECKS, edited
 from put_context import Wire, wire_of
 from pyvelo.config.flatten import FieldPath
 from pyvelo.config.model import ResourceKey
@@ -109,7 +109,54 @@ class Pair:
     ui: bool = True
 
 
-PAIRS: Final[tuple[Pair, ...]] = ()
+VLANS: Final = frozenset({"vlans"})
+MODELS: Final = frozenset({"models"})
+LAN: Final = VLANS | MODELS
+
+
+def lab(
+    before: str, after: str, key: ResourceKey, fields: frozenset[str], *, clean: bool
+) -> Pair:
+    return Pair((FIXTURES, before), (FIXTURES, after), key, fields, clean=clean)
+
+
+def check(
+    name: str, steps: tuple[str, str], profile: str, fields: frozenset[str]
+) -> Pair:
+    return Pair(
+        (WRITE_CHECKS, f"{name}.{steps[0]}"),
+        (WRITE_CHECKS, f"{name}.{steps[1]}"),
+        ResourceKey("Profile", profile),
+        fields,
+        clean=fields != LAN,
+        ui=False,
+    )
+
+
+PAIRS: Final[tuple[Pair, ...]] = (
+    lab("09-backhaul", "10-vlans", SPOKE, VLANS, clean=True),
+    lab("13-ge1-off-vlan1", "14-delete-vlan1", SPOKE, VLANS, clean=True),
+    lab("10-vlans", "11-spoke-prune-models", SPOKE, MODELS, clean=True),
+    lab("11-spoke-prune-models", "12-ge2-trunk", SPOKE, MODELS, clean=True),
+    lab("12-ge2-trunk", "13-ge1-off-vlan1", SPOKE, MODELS, clean=True),
+    lab("32-baseline-s3a", "33-trunk-native-vlan", SPOKE, MODELS, clean=True),
+    lab("34-cbh-off", "35-scratch-vlan", SPOKE, LAN, clean=False),
+    lab("35-scratch-vlan", "36-scratch-removed", SPOKE, LAN, clean=False),
+    lab("02-hub-profile-created", "03-hub-ge4-routed", HUB, LAN, clean=False),
+    check(
+        "01-vlan-remove-one-write",
+        ("0-setup", "1-remove-vlan-and-ports"),
+        "chk-1-p",
+        LAN,
+    ),
+    check(
+        "02-profile-vlan-edge-rows",
+        ("0-setup", "1-add-vlan-and-change-lease"),
+        "chk-2-p",
+        LAN,
+    ),
+    check("10-vlan-pool-prefixes", ("0-setup", "1-profile-pools"), "chk-10-p", VLANS),
+)
 NORMALISATIONS: Final = (
     (
         "Profile",
