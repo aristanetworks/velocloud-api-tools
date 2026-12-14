@@ -22,9 +22,9 @@ from schedule_helpers import (
     copy_hub_and_spokes,
     drop,
     edit,
+    just_provisioned,
     lines,
     observed,
-    record_only,
     stage_read,
     write,
 )
@@ -365,7 +365,9 @@ def test_an_abandoned_profile_is_deleted_after_its_abandoned_edges(
     before: Documents, tmp_path: Path
 ) -> None:
     docs = without_spoke_profile(tmp_path)
-    record = Observation(record_only(with_defaults(before, {}).edges[SPOKE_1.name]), {})
+    record = Observation(
+        just_provisioned(with_defaults(before, {}).edges[SPOKE_1.name]), {}
+    )
     result = run(docs, observed(docs), {**spoke_template(), SPOKE_1: record})
     assert lines(result) == ["delete Edge ut1-spoke-1", "delete Profile ut1-spoke"]
     assert [s.phase for s in result.steps] == ["remove", "remove"]

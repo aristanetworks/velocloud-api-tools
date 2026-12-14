@@ -12,7 +12,7 @@ from pyvelo.config.defaults import with_defaults
 from pyvelo.config.load import Documents, load_documents
 from pyvelo.config.model import Edge, Profile, Resource, ResourceKey, Target
 from pyvelo.config.model.common import GLOBAL_SEGMENT
-from pyvelo.config.model.edge import EdgeSegment
+from pyvelo.config.model.edge import EdgeInterface, EdgeSegment
 from pyvelo.config.model.profile import Segment, Vpn
 from pyvelo.config.plan import Plan
 from pyvelo.config.read import Observation, observed_flat, read_snapshot
@@ -122,9 +122,12 @@ def stage_read(stage: str, key: ResourceKey) -> Observation:
     return found
 
 
-def record_only(edge: Edge) -> Edge:
-    return Edge.model_construct(
-        kind="Edge", name=edge.name, **{f: getattr(edge, f) for f in _RECORD}
+def just_provisioned(edge: Edge) -> Edge:
+    return Edge(
+        kind="Edge",
+        name=edge.name,
+        **{f: getattr(edge, f) for f in _RECORD},
+        interfaces={port: EdgeInterface() for port in edge.interfaces},
     )
 
 
@@ -134,7 +137,7 @@ def templates() -> dict[ResourceKey, Resource]:
         key: stage_read(stage, key).value for stage, key in _TEMPLATE_STAGES
     }
     for name in ("ut1-spoke-1", "ut1-spoke-2"):
-        found[ResourceKey("Edge", name)] = record_only(docs.edges[name])
+        found[ResourceKey("Edge", name)] = just_provisioned(docs.edges[name])
     group = ResourceKey("AddressGroup", "ut1-dc-servers")
     found[group] = docs.address_groups[group.name]
     return found
