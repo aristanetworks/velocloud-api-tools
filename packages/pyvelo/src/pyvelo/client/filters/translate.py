@@ -32,10 +32,11 @@ import operator
 from collections.abc import Callable, Iterable, Sequence
 from datetime import datetime
 from enum import Enum
+from functools import cache
 from typing import TYPE_CHECKING, Any, Final, NamedTuple, cast, final, override
 from uuid import UUID
 
-from pydantic import MISSING, ValidationError
+from pydantic import MISSING, TypeAdapter, ValidationError
 
 from pyvelo.client.filters.report import FilterReport, report_or_none
 from pyvelo.client.filters.spec import (
@@ -91,9 +92,14 @@ _PARAM_OPS: Final[frozenset[Op]] = frozenset({"==", "in"})
 _DIRS: Final[dict[str, SortDir]] = {"asc": "ASC", "desc": "DESC"}
 
 
+@cache
+def _metrics_of(model: type[VcoModel]) -> TypeAdapter[object]:
+    return TypeAdapter(model.model_fields["metrics"].annotation or object)
+
+
 def _takes_metric(request: VcoModel, metric: str) -> bool:
     try:
-        _ = type(request).model_validate({**dict(request), "metrics": [metric]})
+        _ = _metrics_of(type(request)).validate_python([metric])
     except ValidationError:
         return False
     return True

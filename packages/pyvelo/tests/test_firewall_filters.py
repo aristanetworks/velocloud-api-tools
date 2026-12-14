@@ -412,3 +412,15 @@ async def test_a_rank_joins_the_metrics_only_when_it_is_one(
     client = await mock_vco_client(recorder(sent, []))
     _ = await _ranks_only(client, method, None)
     assert sent[0]["metrics"] == metrics
+
+
+def test_a_rank_joins_the_metrics_whatever_else_the_request_holds() -> None:
+    request = m.GetEdgeFirewallMaliciousIpMetrics.model_construct(
+        edge_id=1,
+        view_by=FirewallMaliciousIpViewBy.DEST_IP,
+        metrics=[FirewallMaliciousIpMetric.THREATS_COUNT],
+        interval=INTERVAL,
+        limit=cast("int", cast("object", "not a number")),
+    )
+    plan = split(None, request.filterable, None, sort=[S.blocked_threats_count.desc()])
+    assert plan.request(request).metrics == ["threatsCount", "blockedThreatsCount"]
