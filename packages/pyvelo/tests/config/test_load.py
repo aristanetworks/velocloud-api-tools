@@ -176,3 +176,19 @@ def test_document_error_is_one_line_per_problem() -> None:
         )
     )
     assert str(error) == "profiles/ut1-spoke.yaml:name: bad\nworse"
+
+
+@pytest.mark.parametrize("text", ["a: 1\n? [1, 2]\n: x\n", "a: 1\nb: {? {x: 1}: y}\n"])
+def test_unhashable_key_is_a_problem_at_its_line(text: str) -> None:
+    with pytest.raises(DocumentError) as caught:
+        load_yaml(text, SPOKE)
+    [problem] = caught.value.problems
+    assert problem.location == "line 2"
+    assert "unhashable" in problem.message
+
+
+def test_unhashable_key_does_not_hide_other_files(root: Path) -> None:
+    (root / SPOKE).write_text("kind: Profile\nname: ut1-spoke\n? [1, 2]\n: x\n")
+    edit(root, "edges/ut1-hub-1.yaml", "model: edge6X0", "model: nope")
+    files = {problem.file for problem in problems_of(root)}
+    assert files == {SPOKE, PurePosixPath("edges/ut1-hub-1.yaml")}
