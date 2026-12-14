@@ -27,7 +27,7 @@ from pyvelo.wire.families import FAMILIES
 
 WAN: Final = Routed(mode="routed", role="wan", addressing="dhcp")
 DAY: Final = DhcpServer(lease=timedelta(hours=24))
-PER_EDGE: Final = PerEdge(mode="per_edge")
+PER_EDGE: Final = PerEdge(mode="per_edge", prefix_length=24)
 STAGE_10_VLANS: Final = {
     "Corporate": Vlan(vlan_id=1, addressing=PER_EDGE, dhcp=DAY),
     "corp": Vlan(vlan_id=10, addressing=PER_EDGE, dhcp=DAY),
@@ -100,6 +100,29 @@ def test_stage_14_drops_corporate_and_keeps_the_others() -> None:
     assert read_vlans("14-delete-vlan1", "ut1-spoke") == {
         k: v for k, v in STAGE_10_VLANS.items() if k != "Corporate"
     }
+
+
+def test_per_edge_vlan_with_a_25_netmask_reads_its_prefix_length() -> None:
+    def netmask_25(data: Any) -> None:
+        row(data["lan"]["networks"], "corp")["netmask"] = "255.255.255.128"
+
+    found = VLANS.get(*changed("10-vlans", "ut1-spoke", netmask_25))
+    assert found == {
+        **STAGE_10_VLANS,
+        "corp": STAGE_10_VLANS["corp"].model_copy(
+            update={"addressing": PerEdge(mode="per_edge", prefix_length=25)}
+        ),
+    }
+
+
+def test_per_edge_vlan_with_a_non_contiguous_netmask_is_unrepresentable() -> None:
+    def netmask_holes(data: Any) -> None:
+        row(data["lan"]["networks"], "corp")["netmask"] = "255.0.255.0"
+
+    found = VLANS.get(*changed("10-vlans", "ut1-spoke", netmask_holes))
+    assert found == Unrepresentable(
+        "vlan 'corp': netmask is \"255.0.255.0\", not a mask of 1 to 32 bits"
+    )
 
 
 def test_vlan_with_dhcp_relay_is_unrepresentable() -> None:

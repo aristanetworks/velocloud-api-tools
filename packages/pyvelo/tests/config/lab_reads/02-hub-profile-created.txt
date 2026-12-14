@@ -134,7 +134,7 @@ Profile ut1-hub
   models.virtual.interfaces.LAG4 = {"addressing":"dhcp","mode":"routed","role":"wan","segment":null}
   name = "ut1-hub"
   version = 1
-  vlans.Corporate.addressing = {"mode":"per_edge"}
+  vlans.Corporate.addressing = {"mode":"per_edge","prefix_length":24}
   vlans.Corporate.dhcp.lease = "24h"
   vlans.Corporate.dhcp.mode = "server"
   vlans.Corporate.segment = "Global Segment"

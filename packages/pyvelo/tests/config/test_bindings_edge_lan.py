@@ -75,7 +75,10 @@ def test_spoke_edges_list_every_port_with_no_address() -> None:
 
 
 def test_an_overridden_edge_vlan_holds_the_edge_vlans() -> None:
-    reason = "VLAN 20 'guest': override is true; the edge overrides the profile"
+    reason = (
+        "VLAN 20 'guest': override is true; the row is protected from profile"
+        " writes, and edge overrides are not supported yet"
+    )
     assert read_vlans("18-spoke2-guest-override", "ut1-spoke-2") == Unrepresentable(
         reason
     )
@@ -84,6 +87,46 @@ def test_an_overridden_edge_vlan_holds_the_edge_vlans() -> None:
         "ut1-spoke-2", *edge("18-spoke2-guest-override", "ut1-spoke-2")
     )
     assert observation.held == {("vlans",): reason}
+
+
+def held_vlans(change: Callable[[Any], None]) -> dict[tuple[str, ...], str]:
+    wire, names = changed("17-spoke-edges", "ut1-spoke-1", change)
+    return dict(read_edge("ut1-spoke-1", wire, names).held)
+
+
+def test_edge_without_a_row_for_a_profile_vlan_holds_vlans() -> None:
+    def no_voice(data: Any) -> None:
+        networks = data["lan"]["networks"]
+        networks.remove(row(networks, "vlanId", 30))
+
+    assert held_vlans(no_voice) == {
+        ("vlans",): "the edge does not carry VLAN voice: it has no row for it"
+    }
+
+
+def test_edge_without_vlan_rows_carries_no_vlans() -> None:
+    def no_rows(data: Any) -> None:
+        data["lan"]["networks"] = []
+
+    assert held_vlans(no_rows) == {
+        ("vlans",): (
+            "the edge does not carry VLANs corp, guest, voice: it has no rows for them"
+        )
+    }
+
+
+def test_edge_row_differing_from_the_profile_holds_vlans() -> None:
+    def corp_lease(data: Any) -> None:
+        corp = row(data["lan"]["networks"], "vlanId", 10)
+        assert corp["override"] is False
+        corp["dhcp"]["leaseTimeSeconds"] = 3600
+
+    assert held_vlans(corp_lease) == {
+        ("vlans",): (
+            "VLAN 10 'corp': the row differs from the profile's;"
+            " the next profile write will rewrite it"
+        )
+    }
 
 
 def test_hub_edge_reads_its_ge4_address() -> None:

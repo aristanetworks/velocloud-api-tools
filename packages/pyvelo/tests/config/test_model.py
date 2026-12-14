@@ -16,6 +16,7 @@ from pyvelo.config.model import (
     json_schemas,
 )
 from pyvelo.config.model.common import Duration, SortedSet
+from pyvelo.config.model.profile import PerEdge
 
 DATA = Path(__file__).parent / "hub_and_spokes"
 KINDS: dict[str, type[BaseModel]] = {
@@ -181,6 +182,14 @@ def test_gateway_outside_address_network_refused() -> None:
     data = load("edges/ut1-hub-1.yaml")
     data["interfaces"]["GE4"]["gateway"] = "198.51.100.1"
     assert "interfaces.GE4.gateway" in refused(Edge, data)
+
+
+def test_per_edge_vlan_states_its_prefix_length() -> None:
+    assert PerEdge(mode="per_edge").prefix_length == 24
+    data = load("profiles/ut1-spoke.yaml")
+    for length in (0, 33):
+        data["vlans"]["corp"]["addressing"]["prefix_length"] = length
+        assert "prefix_length" in refused(Profile, data)
 
 
 def test_zero_lease_refused() -> None:

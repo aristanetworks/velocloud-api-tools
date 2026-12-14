@@ -154,7 +154,7 @@ Profile ut1-spoke
   segments["Global Segment"].vpn.conditional_backhaul = true
   segments["Global Segment"].vpn.hubs = ["ut1-hub-1"]
   version = 1
-  vlans.Corporate.addressing = {"mode":"per_edge"}
+  vlans.Corporate.addressing = {"mode":"per_edge","prefix_length":24}
   vlans.Corporate.dhcp.lease = "24h"
   vlans.Corporate.dhcp.mode = "server"
   vlans.Corporate.segment = "Global Segment"

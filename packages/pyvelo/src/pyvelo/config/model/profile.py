@@ -51,6 +51,8 @@ class PerEdge(UserModel):
 
     mode: Literal["per_edge"]
     """Each Edge gives the VLAN its own address."""
+    prefix_length: Annotated[int, Field(ge=1, le=32)] = 24
+    """The prefix length of every Edge's address on the VLAN."""
 
 
 class Shared(UserModel):
