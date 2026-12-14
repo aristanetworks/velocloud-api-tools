@@ -39,7 +39,6 @@ VNI_ID: Final = Col(
     ),
     pl.Int64,
 )
-PEER_ID: Final = _id("peer_id", "The path peer's VCO ID (an edge or a gateway).")
 APP_CATEGORY_ID: Final = _id("app_category_id", "The application category's VCO ID.")
 
 ENTERPRISE_NAME: Final = _label("enterprise_name", "The enterprise's name.")
@@ -61,9 +60,37 @@ SEGMENT_LOGICAL_ID: Final = _label("segment_logical_id", "The segment's logical 
 SEGMENT_NAME: Final = _label("segment_name", "The segment's name.")
 APP_NAME: Final = _label("app_name", "The application's name.")
 APP_CATEGORY: Final = _label("app_category", "The application's category.")
-PEER_TYPE: Final = _label("peer_type", "The path peer's kind: edge or gateway.")
 PEER_NAME: Final = _label("peer_name", "The path peer's name.")
 PEER_LOGICAL_ID: Final = _label("peer_logical_id", "The path peer's logical ID.")
+SRC_LINK_LOGICAL_ID: Final = _label(
+    "src_link_logical_id", "The logical ID of the path's link on the requested edge."
+)
+SRC_LINK_NAME: Final = _label(
+    "src_link_name", "The name of the path's link on the requested edge."
+)
+SRC_INTERFACE_NAME: Final = _label(
+    "src_interface_name", "The interface the path's source link runs on."
+)
+DST_LINK_LOGICAL_ID: Final = _label(
+    "dst_link_logical_id",
+    "The logical ID of the path's link on the peer; null on a gateway.",
+)
+DST_LINK_NAME: Final = _label(
+    "dst_link_name", "The name of the path's link on the peer; null on a gateway."
+)
+DST_INTERFACE_NAME: Final = _label(
+    "dst_interface_name", "The interface the path's destination link runs on."
+)
+NSD_LOGICAL_ID: Final = _label(
+    "nsd_logical_id", "The logical ID of the NSD destination requested."
+)
+NSD_PUBLIC_IP: Final = _label(
+    "nsd_public_ip", "The NSD destination's public IP address; empty when unknown."
+)
+GATEWAY_IP: Final = _label(
+    "gateway_ip", "The IP address of the gateway reporting the tunnel."
+)
+EDGE_IP: Final = _label("edge_ip", "The IP address of the edge reporting the tunnel.")
 SOURCE_IP: Final = _label("source_ip", "The source device's IP address.")
 SOURCE_MAC: Final = _label("source_mac", "The source device's MAC address.")
 DEST_IP: Final = _label("dest_ip", "The destination's IP address.")
@@ -87,7 +114,15 @@ ENTITY_KEYS: Final[Mapping[str, tuple[str, ...]]] = {
     "gateway": ("gateway_id",),
     "link": ("enterprise_id", "edge_id", "link_id"),
     "interface": ("enterprise_id", "edge_id", "interface_name"),
-    "path": ("enterprise_id", "edge_id", "peer_type", "peer_id"),
+    "path": (
+        "enterprise_id",
+        "edge_id",
+        "peer_logical_id",
+        "src_link_logical_id",
+        "dst_link_logical_id",
+    ),
+    "peer": ("enterprise_id", "edge_id", "peer_logical_id"),
+    "nsd_tunnel": ("enterprise_id", "nsd_logical_id", "nsd_public_ip"),
     "segment": ("enterprise_id", "segment_id"),
     "nni": ("enterprise_id", "gateway_logical_id", "segment_logical_id"),
     "app": ("enterprise_id", "edge_id", "app_id"),

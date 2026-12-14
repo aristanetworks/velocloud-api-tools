@@ -753,7 +753,7 @@ class FrameReader:
 
         tunnels: list[dict[str, Any]] = []
         for item in result:
-            public_ip = get_field(item, "dc_public_ip") or get_field(
+            public_ip = get_field(item, "data_center_public_ip") or get_field(
                 item, "nvs_public_ip"
             )
             if series := get_field(item, "series"):

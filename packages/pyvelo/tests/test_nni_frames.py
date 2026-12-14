@@ -435,7 +435,7 @@ class NsdTunnelTestClient:
         self.requests.append(request)
         return [
             NsdTunnelStatsResultItem.model_validate(
-                {"dcPublicIp": item["ip"], "series": item["series"]}
+                {"dataCenterPublicIp": item["ip"], "series": item["series"]}
             )
             for item in self.inventory
         ]
