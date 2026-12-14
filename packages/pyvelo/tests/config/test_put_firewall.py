@@ -241,6 +241,7 @@ def test_a_put_leaves_another_rules_unknown_group_alone() -> None:
     written = FIREWALL_PUT.put(edited(wire, change), value, desired_at(stage))
     assert firewall(written)["data"]["inbound"] == stale
     assert group_ids(written) == group_ids(wire)
+    assert "00000000-dead" not in group_ids(written)
 
 
 def test_a_group_ref_row_is_kept_by_logical_id() -> None:
@@ -271,3 +272,23 @@ def test_changing_only_the_action_keeps_a_prefix_rules_match() -> None:
     )
     assert rule(written, "chk-13-x")["match"] == rule(wire, "chk-13-x")["match"]
     assert rule(written, "chk-13-x")["action"]["allow_or_deny"] == "allow"
+
+
+def test_a_new_group_ref_row_is_found_by_logical_id_not_name() -> None:
+    stage = "20-spoke1-css-automation"
+    ctx = desired_at(stage)
+    real = ctx.address_group(GROUP)
+
+    def change(modules: Any) -> None:
+        modules["firewall"]["refs"].pop(GROUP_REF)
+        modules["firewall"]["data"]["inbound"] = [
+            {"name": "in", "match": {"dAddressGroup": real["logicalId"]}}
+        ]
+
+    other = real | {"logicalId": "other", "name": "other"}
+    moved = dataclasses.replace(ctx, address_groups={GROUP: other, "elsewhere": real})
+    written = FIREWALL_PUT.put(
+        edited(spoke(stage), change), {SEGMENT: (ALLOW_ANY,)}, moved
+    )
+    assert group_ids(written) == [real["logicalId"]]
+    assert module_refs(firewall(written), GROUP_REF)[0]["name"] == real["name"]
