@@ -52,6 +52,7 @@ class _Measure(NamedTuple):
     dtype: type[pl.DataType]
     description: str
     directed: bool = True
+    metric: str | None = None
 
 
 _OTHERS: Final = {
@@ -64,7 +65,11 @@ _OTHERS: Final = {
         "bps", "mean", pl.Float64, "Mean of nonzero best-path rates"
     ),
     "score": _Measure(
-        "score", "mean", pl.Float64, "Deprecated MOS-style score, mean of nonzero"
+        "score",
+        "mean",
+        pl.Float64,
+        "Deprecated MOS-style score, mean of nonzero",
+        metric="mos_score",
     ),
     "signal_strength": _Measure(
         None,
@@ -136,7 +141,7 @@ def link_measure(name: str) -> Col:
         unit=spec.unit,
         stat=spec.stat,
         agg="none",
-        metric=metric,
+        metric=spec.metric or metric,
         facets=Facets(direction=direction),
         description=f"{spec.description}{clause}.",
     )

@@ -47,6 +47,7 @@ METRIC_NAMES: Final[Mapping[str, str]] = MappingProxyType(
         "min_interval_bps": "Min interval rate",
         "minor_threats_count": "Minor threats",
         "monitored_threats_count": "Monitored threats",
+        "mos_score": "MOS score",
         "num_degraded_edges": "Degraded edges",
         "num_degraded_links": "Degraded links",
         "num_edges": "Edges",

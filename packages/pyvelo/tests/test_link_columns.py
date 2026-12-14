@@ -8,7 +8,7 @@ from pyvelo.frames._link import (
     link_measure,
     link_measures,
 )
-from pyvelo.frames.display_names import uses_fallback
+from pyvelo.frames.display_names import display_for, uses_fallback
 
 QUALITY = [
     "best_jitter_ms_rx",
@@ -70,3 +70,9 @@ def test_display_names_cover_link_columns() -> None:
     assert all(
         "null on VCO 7.0" in str(c.meta.description) for c in LINK_AVAILABILITY_COLUMNS
     )
+
+
+def test_link_scores_are_their_own_metric() -> None:
+    meta = link_measure("score_rx").meta
+    assert meta.metric == "mos_score"
+    assert display_for(meta).name == "MOS score · received"
