@@ -5,9 +5,10 @@ from typing import Any, Final, cast
 
 from lab_stages import FIXTURES, WRITE_CHECKS, edited
 from put_context import Wire, wire_of
+from pyvelo.config.bindings.vpn_get import HUB_REF
 from pyvelo.config.flatten import FieldPath
 from pyvelo.config.model import ResourceKey
-from pyvelo.config.snapshot import EdgeWire
+from pyvelo.config.snapshot import EdgeWire, ProfileWire
 
 type Stage = tuple[Path, str]
 type Changes = Mapping[ResourceKey, tuple[FieldPath, ...]]
@@ -107,6 +108,7 @@ class Pair:
     fields: frozenset[str]
     clean: bool
     ui: bool = True
+    hubs_designated: bool = False
 
 
 VLANS: Final = frozenset({"vlans"})
@@ -114,6 +116,8 @@ MODELS: Final = frozenset({"models"})
 LAN: Final = VLANS | MODELS
 INTERFACES: Final = frozenset({"interfaces"})
 BGP: Final = frozenset({"bgp"})
+VPN: Final = frozenset({"vpn"})
+CLOUD_SECURITY: Final = frozenset({"cloud_security"})
 
 
 def lab(
@@ -187,6 +191,26 @@ PAIRS: Final[tuple[Pair, ...]] = (
         ResourceKey("Edge", "chk-14-h"),
         BGP,
     ),
+    lab("05-hub-edge-ge4-bgp", "06-hub-cloud-vpn", HUB, VPN, clean=True),
+    Pair(
+        (FIXTURES, "07-spoke-profile-created"),
+        (FIXTURES, "08-hub-designated"),
+        SPOKE,
+        VPN,
+        clean=False,
+        ui=False,
+        hubs_designated=True,
+    ),
+    lab("08-hub-designated", "09-backhaul", SPOKE, VPN, clean=True),
+    lab("33-trunk-native-vlan", "34-cbh-off", SPOKE, VPN, clean=True),
+    lab("14-delete-vlan1", "15-css-profile", SPOKE, CLOUD_SECURITY, clean=True),
+    check("11-vpn-off", ("2-restore", "3-vpn-off-cleared"), "chk-11-sp", VPN),
+    check(
+        "12-css-off",
+        ("2-restore", "3-css-off-first-save-shape"),
+        "chk-12-p",
+        CLOUD_SECURITY,
+    ),
 )
 NORMALISATIONS: Final = (
     (
@@ -209,8 +233,22 @@ def derived_before(pair: Pair) -> EdgeWire:
     return edited(cast("EdgeWire", wire_of(stage, pair.key, root)), _unaddressed)
 
 
+def with_hub_services(pair: Pair) -> ProfileWire:
+    after: Any = wire_of(pair.after[1], pair.key, pair.after[0])
+    rows = (after.modules["deviceSettings"]["refs"] or {}).get(HUB_REF)
+
+    def designate(modules: Any) -> None:
+        settings = modules["deviceSettings"]
+        settings["refs"] = (settings.get("refs") or {}) | {HUB_REF: rows}
+
+    root, stage = pair.before
+    return edited(cast("ProfileWire", wire_of(stage, pair.key, root)), designate)
+
+
 def before_of(pair: Pair) -> Wire:
     if pair.before == pair.after:
         return derived_before(pair)
+    if pair.hubs_designated:
+        return with_hub_services(pair)
     root, stage = pair.before
     return wire_of(stage, pair.key, root)

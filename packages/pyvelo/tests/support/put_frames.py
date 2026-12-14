@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from typing import Final
 
 from put_context import Wire
+from pyvelo.config.bindings.cloud_security_get import PROVIDER_REF
 from pyvelo.config.bindings.helpers import as_list, rows_at, segment_name
 from pyvelo.config.bindings.interfaces_get import ROLES
 from pyvelo.config.bindings.interfaces_put import port_template
@@ -138,6 +139,28 @@ def _without_bgp(data: dict[str, Json]) -> Json:
     return kept
 
 
+def _segment_blocks(key: str) -> Callable[[dict[str, Json]], Rows]:
+    def rows(data: dict[str, Json]) -> Rows:
+        return {
+            segment_name(entry): block
+            for entry in as_list(data.get("segments"))
+            if is_dict(entry) and is_dict(block := entry.get(key))
+        }
+
+    return rows
+
+
+def _without_segment_blocks(key: str) -> Callable[[dict[str, Json]], Json]:
+    def rest(data: dict[str, Json]) -> Json:
+        kept = copy_json(data)
+        for entry in as_list(kept.get("segments")):
+            if is_dict(entry):
+                entry.pop(key, None)
+        return kept
+
+    return rest
+
+
 EDGE_POOL: Final = frozenset(
     {"cidrIp", "cidrPrefix", "netmask", "baseDhcpAddr", "numDhcpAddr", "staticReserved"}
 )
@@ -183,6 +206,27 @@ FRAMES: Final[dict[tuple[str, str], Frame]] = {
             }
         ),
         _without_ports,
+    ),
+    ("Profile", "vpn"): Frame(
+        "deviceSettings",
+        _segment_blocks("vpn"),
+        frozenset(
+            {
+                "enabled",
+                "edgeToEdgeHub.enabled",
+                "edgeToEdgeHub.vpnHubs",
+                "backHaulEdges",
+                "conditionalBackhaul",
+            }
+        ),
+        _without_segment_blocks("vpn"),
+    ),
+    ("Profile", "cloud_security"): Frame(
+        "deviceSettings",
+        _segment_blocks("css"),
+        frozenset({"enabled", "provider", "config"}),
+        _without_segment_blocks("css"),
+        frozenset({PROVIDER_REF}),
     ),
     ("Edge", "vlans"): Frame("deviceSettings", _vlan_rows, EDGE_POOL, _without_vlans),
     ("Edge", "interfaces"): Frame(
