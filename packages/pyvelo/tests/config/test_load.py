@@ -1,0 +1,178 @@
+import shutil
+from pathlib import Path, PurePosixPath
+
+import pytest
+from pyvelo.config.load import load_documents
+from pyvelo.config.model import ResourceKey
+from pyvelo.config.problems import DocumentError, Problem
+from pyvelo.config.yaml import load_yaml
+
+DATA = Path(__file__).parent / "hub_and_spokes"
+SPOKE = PurePosixPath("profiles/ut1-spoke.yaml")
+
+
+@pytest.fixture
+def root(tmp_path: Path) -> Path:
+    shutil.copytree(DATA, tmp_path / "docs")
+    return tmp_path / "docs"
+
+
+def problems_of(root: Path) -> tuple[Problem, ...]:
+    with pytest.raises(DocumentError) as caught:
+        load_documents(root)
+    return caught.value.problems
+
+
+def edit(root: Path, name: str, old: str, new: str) -> None:
+    path = root / name
+    text = path.read_text()
+    assert old in text
+    path.write_text(text.replace(old, new))
+
+
+def test_hub_and_spokes_loads(root: Path) -> None:
+    docs = load_documents(root)
+    assert docs.target.name == "lab"
+    assert sorted(docs.profiles) == ["ut1-hub", "ut1-spoke"]
+    assert sorted(docs.edges) == ["ut1-hub-1", "ut1-spoke-1", "ut1-spoke-2"]
+    assert sorted(docs.address_groups) == ["ut1-dc-servers"]
+    assert len(list(docs.resources())) == 6
+    key = ResourceKey("Profile", "ut1-spoke")
+    assert docs.get(key) is docs.profiles["ut1-spoke"]
+    assert docs.get(ResourceKey("Edge", "nope")) is None
+    assert docs.files[key] == SPOKE
+
+
+def test_dot_folders_are_skipped(root: Path) -> None:
+    (root / ".git").mkdir()
+    (root / ".git" / "stray.yaml").write_text("not: [valid")
+    load_documents(root)
+
+
+def test_untagged_off_is_a_string_not_a_boolean() -> None:
+    assert load_yaml("untagged: off\n", SPOKE) == {"untagged": "off"}
+
+
+def test_untagged_off_fails_as_unknown_vlan(root: Path) -> None:
+    edit(root, str(SPOKE), "untagged: drop", "untagged: off")
+    [problem] = problems_of(root)
+    assert problem.file == SPOKE
+    assert "off" in problem.message
+    assert "boolean" not in problem.message.lower()
+
+
+def test_vlan_named_no_is_a_string(root: Path) -> None:
+    edit(
+        root,
+        str(SPOKE),
+        "  voice:\n",
+        "  no:\n    vlan_id: 40\n    addressing: {mode: per_edge}\n  voice:\n",
+    )
+    assert "no" in load_documents(root).profiles["ut1-spoke"].vlans
+
+
+def test_yaml_one_point_one_scalars_stay_strings_or_fail() -> None:
+    data = load_yaml("a: yes\nb: 0o17\nc: 0777\nd: 1:30\ne: 2001-01-01\n", SPOKE)
+    assert data == {"a": "yes", "b": 15, "c": 777, "d": "1:30", "e": "2001-01-01"}
+
+
+def test_sexagesimal_lease_is_refused(root: Path) -> None:
+    edit(root, str(SPOKE), "lease: 4h", "lease: 1:30")
+    [problem] = problems_of(root)
+    assert problem.file == SPOKE
+    assert problem.location == "vlans.guest.dhcp.lease"
+
+
+def test_duplicate_key_names_its_line(root: Path) -> None:
+    path = root / SPOKE
+    path.write_text(path.read_text() + "vlans: {}\n")
+    line = len(path.read_text().splitlines())
+    [problem] = problems_of(root)
+    assert problem.file == SPOKE
+    assert problem.location == f"line {line}"
+    assert "duplicate key 'vlans'" in problem.message
+
+
+@pytest.mark.parametrize("text", ["", "# only a comment\n", "---\n"])
+def test_empty_documents_are_refused(text: str) -> None:
+    with pytest.raises(DocumentError) as caught:
+        load_yaml(text, SPOKE)
+    assert caught.value.problems == (Problem(SPOKE, "", "file is empty"),)
+
+
+def test_two_documents_are_refused() -> None:
+    with pytest.raises(DocumentError) as caught:
+        load_yaml("a: 1\n---\nb: 2\n", SPOKE)
+    assert "more than one document" in caught.value.problems[0].message
+
+
+def test_syntax_error_names_its_line() -> None:
+    with pytest.raises(DocumentError) as caught:
+        load_yaml("a: 1\nb: [\n", SPOKE)
+    [problem] = caught.value.problems
+    assert problem.file == SPOKE
+    assert problem.location.startswith("line ")
+
+
+def test_names_differing_only_in_case_collide(root: Path) -> None:
+    text = (root / SPOKE).read_text().replace("name: ut1-spoke", "name: UT1-Spoke")
+    (root / "profiles" / "UT1-Spoke.yaml").write_text(text)
+    [problem] = problems_of(root)
+    assert problem.file == PurePosixPath("profiles/ut1-spoke.yaml")
+    assert "differs only in case" in problem.message
+    assert "profiles/UT1-Spoke.yaml" in problem.message
+
+
+def test_yml_extension_is_refused(root: Path) -> None:
+    shutil.copy(root / SPOKE, root / "profiles" / "ut1-spoke.yml")
+    [problem] = problems_of(root)
+    assert problem == Problem(
+        PurePosixPath("profiles/ut1-spoke.yml"), "", "use the .yaml extension"
+    )
+
+
+def test_yaml_in_the_wrong_place_is_refused(root: Path) -> None:
+    shutil.copy(root / SPOKE, root / "notes.yaml")
+    [problem] = problems_of(root)
+    assert problem.file == PurePosixPath("notes.yaml")
+
+
+def test_name_must_equal_file_stem(root: Path) -> None:
+    edit(root, str(SPOKE), "name: ut1-spoke", "name: other")
+    [problem] = problems_of(root)
+    assert problem.file == SPOKE
+    assert problem.location == "name"
+    assert "ut1-spoke" in problem.message
+    assert "other" in problem.message
+
+
+def test_kind_must_match_folder(root: Path) -> None:
+    edit(root, str(SPOKE), "kind: Profile", "kind: Edge")
+    [problem] = problems_of(root)
+    assert problem.file == SPOKE
+    assert problem.location == "kind"
+    assert "'Profile'" in problem.message
+
+
+def test_missing_target_is_a_problem(root: Path) -> None:
+    (root / "target.yaml").unlink()
+    assert problems_of(root) == (
+        Problem(PurePosixPath("target.yaml"), "", "file is missing"),
+    )
+
+
+def test_every_broken_file_is_reported(root: Path) -> None:
+    edit(root, str(SPOKE), "lease: 4h", "lease: 1:30")
+    edit(root, "edges/ut1-hub-1.yaml", "model: edge6X0", "model: nope")
+    files = {problem.file for problem in problems_of(root)}
+    assert files == {SPOKE, PurePosixPath("edges/ut1-hub-1.yaml")}
+
+
+def test_document_error_is_one_line_per_problem() -> None:
+    error = DocumentError(
+        (
+            Problem(SPOKE, "name", "bad"),
+            Problem(None, "", "worse"),
+        )
+    )
+    assert str(error) == "profiles/ut1-spoke.yaml:name: bad\nworse"
