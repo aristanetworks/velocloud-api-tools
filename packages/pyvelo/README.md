@@ -739,7 +739,10 @@ rows in `collect` and 20,000 rows in the other modes. `.within(n)` sets the
 budget; `0` means unlimited. A read stopped by the budget sets `truncated`
 with reason `scan_budget`; one stopped by `max_items` uses `max_items`. A read
 that reaches its end with fewer rows than the VCO counted sets `truncated` with
-reason `short_of_count`, and `missing` says how many rows it lacks.
+reason `short_of_count`, and `missing` says how many rows it lacks. Only the
+firewall log read counts them: rows a hit reply's single millisecond still lacks
+after its window is read again in halves, and rows a row reply counts past an
+empty last page.
 
 To leave an `async for` early, wrap it so the read is closed at once:
 

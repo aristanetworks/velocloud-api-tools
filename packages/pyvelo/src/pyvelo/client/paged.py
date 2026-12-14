@@ -111,7 +111,7 @@ class Paged[T]:
 
     @property
     def missing(self) -> int:
-        """Rows the VCO counted that the last read reached its end without."""
+        """Rows the VCO counted that the last read lacks so far, whatever stopped it."""
         return self._late.missing if self._late is not None else 0
 
     @property

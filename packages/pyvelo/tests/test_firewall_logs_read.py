@@ -343,3 +343,32 @@ async def test_a_millisecond_still_short_of_its_count_is_reported_as_missing_row
     assert paged.missing == 1
     last = server.calls[-1]
     assert last["startTime"] == last["endTime"] == "2026-01-01T00:00:00.000Z"
+
+
+async def test_a_row_repeated_within_one_page_is_returned_once(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    rows = _hit_rows(3, timedelta(minutes=1))
+    client = await mock_vco_client(FakeSearch([*rows[:2], rows[1], rows[2]]))
+
+    entries = await client.get_firewall_logs(_request())
+
+    assert [e.session_id for e in entries] == [2, 1, 0]
+
+
+async def test_a_row_reply_ending_on_an_empty_page_short_of_its_count_is_missing_rows(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.method == "POST":
+            return FakeSearch([])(request)
+        offset = int(request.url.params["from"])
+        page = built_row_reply_rows if offset == 0 else []
+        meta = {"limit": 3, "more": True, "maxLimit": 3}
+        return httpx2.Response(200, json={"count": 5, "data": page, "metaData": meta})
+
+    client = await mock_vco_client(handler)
+    paged = client.get_firewall_logs(_request())
+
+    assert len(await paged) == 3
+    assert (paged.truncated_reason, paged.missing) == ("short_of_count", 2)

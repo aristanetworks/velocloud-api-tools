@@ -85,8 +85,12 @@ def _size(limit: int, reply: SearchReply, offset: int) -> int:
     return min(size, _SEARCH_WINDOW - offset) if reply.form == "hit" else size
 
 
-def _entries(reply: SearchReply, offset: int) -> list[FirewallLogEntry]:
-    if not reply.data and reply.form == "hit" and offset < reply.count:
+def _entries(
+    reply: SearchReply, offset: int, cell: LateReport
+) -> list[FirewallLogEntry]:
+    if not reply.data and reply.form == "row" and offset < reply.count:
+        cell.missing += reply.count - offset
+    elif not reply.data and offset < reply.count:
         raise VcoOperationError(
             f"search/{_FIREWALL_LOGS}",
             f"the page at offset {offset} is empty though the reply counts "
@@ -111,11 +115,15 @@ def _halves(span: _Span, count: int) -> list[_Span]:
 def _fresh(
     rows: list[FirewallLogEntry], seen: set[str], read: set[str]
 ) -> list[FirewallLogEntry]:
-    """The *rows* not yet yielded; their search IDs join *seen* and *read*."""
-    fresh = [e for e in rows if e.search_id not in seen]
-    ids = [e.search_id for e in rows if e.search_id is not None]
-    seen.update(ids)
-    read.update(ids)
+    """The *rows* not yet yielded, each once; their IDs join *seen* and *read*."""
+    fresh: list[FirewallLogEntry] = []
+    for entry in rows:
+        if entry.search_id is None:
+            fresh.append(entry)
+        elif entry.search_id not in seen:
+            seen.add(entry.search_id)
+            fresh.append(entry)
+    read.update(e.search_id for e in rows if e.search_id is not None)
     return fresh
 
 
@@ -224,10 +232,11 @@ class FirewallMixin(Protocol):
         """Read an enterprise's firewall log entries over the request's interval.
 
         The reply form decides the filter's split, so ``filter_report`` is None until
-        the first page is read and keeps the report recorded then. A time window whose
-        offset pages come up short of its count is read again in halves, so its late
-        rows can arrive out of order; rows a single millisecond still lacks are counted
-        in ``missing`` and set ``truncated`` with reason ``short_of_count``.
+        the first page is read and keeps the report recorded then. A hit reply's time
+        window whose unique rows come up short of its count is read again in halves, so
+        its late rows can arrive out of order. Rows a single millisecond still lacks,
+        and rows a row reply counts past its last page, are counted in ``missing`` and
+        set ``truncated`` with reason ``short_of_count``.
         """
         _ = split(filters, HIT_REPLY_SPEC, None)
         _ = split(filters, ROW_REPLY_SPEC, None)
@@ -282,7 +291,7 @@ class FirewallMixin(Protocol):
                     if reply.form == "hit" and reply.count > _SEARCH_WINDOW:
                         windows.extend(_halves(window, reply.count))
                         break
-                    rows = _entries(reply, offset)
+                    rows = _entries(reply, offset, cell)
                     fresh = _fresh(rows, seen, read)
                     offset += len(rows)
                     done = not rows or offset >= reply.count
