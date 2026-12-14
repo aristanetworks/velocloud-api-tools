@@ -79,6 +79,8 @@ def _refs(wire: Wire, module: str) -> dict[str, Json]:
     return found if is_dict(found) else {}
 
 
+ABSENT: Final = "<absent>"
+SLICED: Final = frozenset({"data", "refs"})
 FRAMES: Final[dict[tuple[str, str], Frame]] = {
     ("Profile", "vlans"): Frame("deviceSettings", vlan_rows, VLAN_KEYS, without_vlans),
     ("Profile", "models"): Frame("deviceSettings", port_rows, PORT_KEYS, without_ports),
@@ -130,14 +132,36 @@ def _outside(before: Wire, after: Wire) -> list[str]:
     return []
 
 
-def frame_violations(frame: Frame, before: Wire, after: Wire) -> list[str]:
-    problems = _outside(before, after)
+def _refs_kept(old: dict[str, Json], new: dict[str, Json]) -> bool:
+    before, after = old.get("refs", ABSENT), new.get("refs", ABSENT)
+    if before == after:
+        return True
+    if is_dict(after) and after:
+        return True
+    return after is None and is_dict(before) and bool(before)
+
+
+def _unsliced(module: dict[str, Json]) -> dict[str, Json]:
+    return {k: v for k, v in module.items() if k not in SLICED}
+
+
+def _module_violations(frame: Frame, before: Wire, after: Wire) -> list[str]:
     old, new = modules_of(before), modules_of(after)
-    problems += [
+    problems = [
         f"module {name}"
         for name in sorted(old.keys() | new.keys())
         if name != frame.module and old.get(name) != new.get(name)
     ]
+    source_before, source_after = old[frame.module], new[frame.module]
+    if _unsliced(source_before) != _unsliced(source_after):
+        problems.append(f"{frame.module}: keys outside data and refs")
+    if not _refs_kept(source_before, source_after):
+        problems.append(f"{frame.module}: refs absent, null or empty changed")
+    return problems
+
+
+def frame_violations(frame: Frame, before: Wire, after: Wire) -> list[str]:
+    problems = _outside(before, after) + _module_violations(frame, before, after)
     data_before, data_after = (
         data_of(before, frame.module),
         data_of(after, frame.module),
