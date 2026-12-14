@@ -23,6 +23,7 @@ __all__ = [
     "FILTERING_ACTION_CODES",
     "FIREWALL_LOG_METHOD",
     "FIREWALL_LOG_RESOURCE",
+    "REPLY_FORM_NOTES",
     "REPUTATION_SCORES",
     "SEVERITY_CODES",
     "FirewallLogEntry",
@@ -31,6 +32,11 @@ __all__ = [
 
 FIREWALL_LOG_RESOURCE: Final = "edgeFirewall"
 FIREWALL_LOG_METHOD: Final = f"search/{FIREWALL_LOG_RESOURCE}"
+
+REPLY_FORM_NOTES: Final[Mapping[ReplyForm, str]] = {
+    "hit": "served by hit replies",
+    "row": "served by row replies",
+}
 
 SEVERITY_CODES: Final[Mapping[FirewallSeverity, int]] = {
     FirewallSeverity.CRITICAL: 11,

@@ -147,7 +147,7 @@ def _grouped_meta(
     warnings = [w for w in meta.warnings if w != PRUNED]
     if kind == "series" and "ts" not in key_set:
         kind, bucket_s = "totals", None
-    elif kind == "events":
+    elif kind in ("events", "firewall_log"):
         if "ts" in key_set:
             kind = "series"
             warnings.append(IRREGULAR)
@@ -172,6 +172,7 @@ def _grouped_meta(
             "vantage": vantage,
             "warnings": warnings,
             "others": None,
+            "reply_form": None,
             "columns": columns,
         }
     )

@@ -24,6 +24,7 @@ from pyvelo.client.schemas.firewall import (
 from pyvelo.client.schemas.firewall_log import (
     FIREWALL_LOG_METHOD,
     FIREWALL_LOG_RESOURCE,
+    REPLY_FORM_NOTES,
     FirewallLogEntry,
     GetFirewallLogs,
 )
@@ -289,7 +290,7 @@ class FirewallMixin(Protocol):
             tested_here = bool(plan.report.local_only)
             limit = _page_limit(request, paged_request, tested_here=tested_here)
             if record.filter_report is None:
-                notes = (_ARRIVAL[reply.form], _RETENTION)
+                notes = (REPLY_FORM_NOTES[reply.form], _ARRIVAL[reply.form], _RETENTION)
                 record.filter_report = plan.report._replace(notes=notes)
             if reply.count == 0:
                 meta = PaginationMetadata(more=False)

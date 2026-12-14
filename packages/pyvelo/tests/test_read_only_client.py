@@ -171,6 +171,7 @@ def _reader_calls() -> dict[str, list[tuple[tuple[Any, ...], dict[str, Any]]]]:
         "collect_configurations": [((), {})],
         "collect_edges": [((), {})],
         "collect_events": [((_INTERVAL,), {})],
+        "collect_firewall_logs": [((_INTERVAL,), {})],
         "collect_link_degradation_details": [((_CLOSED,), {})],
         "collect_links": [((), {})],
         "get_aggregate_link_metrics": [((_INTERVAL,), {})],

@@ -30,6 +30,7 @@ class Collected[T](NamedTuple):
     reason: TruncationReason | None = None
     scanned: int = 0
     matched: int = 0
+    missing: int = 0
 
 
 @final
@@ -161,6 +162,7 @@ class Paged[T]:
             self._truncated_reason,
             self._scanned,
             self._matched,
+            self.missing,
         )
 
     def within(self, scan_budget: int) -> Paged[T]:
@@ -362,6 +364,7 @@ class Paged[T]:
             self._truncated_reason,
             self._scanned,
             self._matched,
+            self.missing,
         )
 
     async def _read_all(self) -> list[T]:

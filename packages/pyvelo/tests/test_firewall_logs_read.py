@@ -17,6 +17,8 @@ from ._type_support import MockVcoClientFactory
 START = datetime(2026, 1, 1, tzinfo=UTC)
 HOUR = ApiInterval(start=START, end=START + timedelta(hours=1))
 RETENTION = "the VCO keeps about 7 to 14 days of firewall logs"
+HIT_NOTES = ("served by hit replies", "rows arrive newest first", RETENTION)
+ROW_NOTES = ("served by row replies", "rows arrive oldest first", RETENTION)
 
 built_row_reply_source: dict[str, Any] = ROW_REPLY_PAGE["data"][0]["_source"]
 built_row_reply_rows: list[dict[str, Any]] = [
@@ -121,7 +123,7 @@ async def test_a_read_without_filters_pages_by_offset_and_reports_late(
     report = paged.filter_report
     assert report is not None
     assert report.sent == report.local == ()
-    assert report.notes == ("rows arrive newest first", RETENTION)
+    assert report.notes == HIT_NOTES
 
 
 async def test_a_filtered_read_asks_for_one_row_first_then_sends_the_filter(
@@ -169,7 +171,7 @@ async def test_row_replies_test_free_text_in_pyvelo(
     assert report is not None
     assert report.sent == ()
     assert report.local == (F.edge_name.contains("edge-a"),)
-    assert report.notes == ("rows arrive oldest first", RETENTION)
+    assert report.notes == ROW_NOTES
 
 
 async def test_a_deep_hit_interval_is_split_into_windows_reading_every_row_once(
@@ -187,7 +189,7 @@ async def test_a_deep_hit_interval_is_split_into_windows_reading_every_row_once(
     assert all(int(c["from"]) + int(c["size"]) <= 10_000 for c in server.calls)
     report = paged.filter_report
     assert report is not None
-    assert report.notes == ("rows arrive newest first", RETENTION)
+    assert report.notes == HIT_NOTES
 
 
 async def test_a_deep_hit_read_the_search_api_filters_is_not_held_to_a_scan_budget(
