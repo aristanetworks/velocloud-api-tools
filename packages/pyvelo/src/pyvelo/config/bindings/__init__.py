@@ -10,7 +10,10 @@ from pyvelo.config.bindings.base import (
     ProfileSegmentBinding,
 )
 from pyvelo.config.bindings.bgp import BGP
-from pyvelo.config.bindings.business_policy import BUSINESS_POLICY
+from pyvelo.config.bindings.business_policy import (
+    BUSINESS_POLICY,
+    DEFAULT_RULE_ACTIONS,
+)
 from pyvelo.config.bindings.cloud_security import CLOUD_SECURITY
 from pyvelo.config.bindings.edge_interfaces import EDGE_INTERFACES
 from pyvelo.config.bindings.edge_rules import own_business_policy, own_firewall
@@ -27,6 +30,7 @@ PROFILE_SEGMENT: Final[list[ProfileSegmentBinding[object]]] = [
     CLOUD_SECURITY,
     FIREWALL,
     BUSINESS_POLICY,
+    DEFAULT_RULE_ACTIONS,
 ]
 EDGE: Final[list[EdgeBinding[object]]] = [
     EdgeIdentity("profile"),

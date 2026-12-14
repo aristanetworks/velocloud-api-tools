@@ -49,13 +49,18 @@ class EdgeWire:
 
 @dataclass(frozen=True)
 class Snapshot:
-    """Profiles, edges and address groups by name, services, applications, names."""
+    """Profiles, edges and address groups by name, services, the catalogue, names."""
 
     profiles: Mapping[str, ProfileWire]
     edges: Mapping[str, EdgeWire]
     address_groups: Mapping[str, dict[str, Json]]
     services: tuple[dict[str, Json], ...]
     applications: Mapping[int, str]
+    """Application names by application ID."""
+    categories: Mapping[int, str]
+    """Application category names by category ID."""
+    application_categories: Mapping[int, int]
+    """Each application's own category ID, by application ID."""
     edge_names: Mapping[str, str]
     """Every listed edge's name by logical ID, read or not."""
     address_group_names: Mapping[str, str]
@@ -175,7 +180,10 @@ def _modules(entry: dict[str, Json]) -> dict[str, dict[str, Json]]:
 
 
 def snapshot_from_json(
-    stage: Mapping[str, Json], applications: Mapping[int, str]
+    stage: Mapping[str, Json],
+    applications: Mapping[int, str],
+    categories: Mapping[int, str],
+    application_categories: Mapping[int, int],
 ) -> Snapshot:
     """A snapshot from *stage*, with modules inlined in its entries."""
     profiles = {
@@ -200,6 +208,8 @@ def snapshot_from_json(
         address_groups={vco_name(row): row for row in groups},
         services=tuple(object_rows(_rows(stage["services"]))),
         applications=dict(applications),
+        categories=dict(categories),
+        application_categories=dict(application_categories),
         edge_names=names_by_logical_id(edge.record for edge in edges.values()),
         address_group_names=names_by_logical_id(groups),
     )

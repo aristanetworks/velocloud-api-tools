@@ -109,7 +109,7 @@ class _Routed(TypedDict):
 
 @dataclass(frozen=True)
 class _Context:
-    vlans: dict[int, str]
+    vlans: dict[int, tuple[str, ...]]
     segments: dict[int, str]
 
 
@@ -123,10 +123,16 @@ def _rows(block: dict[str, Json], *path: str) -> list[dict[str, Json]]:
 def _vlan_list(label: str, ids: Json, at: _Context) -> Read[tuple[str, ...]]:
     if not is_list(ids):
         return Unrepresentable(f"{label}: vlanIds is {ids!r}, not a list")
-    names = [at.vlans.get(i) if isinstance(i, int) else None for i in ids]
-    found = [name for name in names if name is not None]
+    names = [at.vlans.get(i, ()) if isinstance(i, int) else () for i in ids]
     if unknown := [str(i) for i, name in zip(ids, names, strict=True) if not name]:
         return Unrepresentable(f"{label}: vlanIds {', '.join(unknown)} name no VLAN")
+    if clash := next(
+        ((i, n) for i, n in zip(ids, names, strict=True) if len(n) > 1), None
+    ):
+        return Unrepresentable(
+            f"{label}: vlanIds {clash[0]} is the ID of VLANs {', '.join(clash[1])}"
+        )
+    found = [n for name in names for n in name[:1]]
     if len(set(found)) < len(found):
         return Unrepresentable(f"{label}: vlanIds {ids} lists a VLAN twice")
     return tuple(found)

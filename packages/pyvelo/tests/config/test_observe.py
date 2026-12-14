@@ -4,7 +4,7 @@ from typing import Final
 
 import pytest
 from lab_stages import snapshot
-from lab_vco import ENTERPRISE, LabVco
+from lab_vco import ENTERPRISE, LabVco, catalogue_classes
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.observe import ObserveError, observe
 from pyvelo.config.ownership import Kind
@@ -20,15 +20,17 @@ EVERYTHING: Final[Mapping[Kind, frozenset[str]]] = {
 }
 
 
-def hub_services(found: Snapshot) -> Snapshot:
+def as_observed(found: Snapshot) -> Snapshot:
     services = tuple(s for s in found.services if s["type"] == "edgeHub")
-    return replace(found, services=services)
+    categories = dict(enumerate(catalogue_classes()))
+    assert categories.items() >= found.categories.items()
+    return replace(found, services=services, categories=categories)
 
 
 async def test_observe_reads_what_the_fixtures_hold() -> None:
     vco = LabVco(STAGE)
     found = await observe(vco.client(), enterprise=ENTERPRISE, names=EVERYTHING, ids={})
-    assert found == hub_services(snapshot(STAGE))
+    assert found == as_observed(snapshot(STAGE))
     assert vco.count(STACK) == 3
     assert vco.count("configuration/getConfiguration") == 2
 

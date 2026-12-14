@@ -1,7 +1,7 @@
 import copy
 from ipaddress import IPv4Interface, IPv4Network
 
-from lab_stages import snapshot
+from lab_stages import categories, snapshot
 from pyvelo.config.bindings.base import Names, Unrepresentable
 from pyvelo.config.bindings.helpers import (
     cidr,
@@ -159,6 +159,10 @@ def test_edge_with_unknown_model_number_holds_its_whole_identity() -> None:
 def test_names_of_a_snapshot() -> None:
     stage = snapshot("19-spoke1-activated")
     names = Names.of(stage)
+    assert (names.categories[5], names.categories[19]) == (
+        "Business Collaboration",
+        "Web",
+    )
     assert names == Names(
         edges={
             "492a67e5-ba42-5b39-b989-7307e2761e1f": "ut1-hub-1",
@@ -167,6 +171,8 @@ def test_names_of_a_snapshot() -> None:
         },
         address_groups={"98be9510-8085-537f-aff0-830bccf0e98d": GROUP},
         applications={1465: "Speedtest", 183: "Skype", 767: "Box", 844: "Salesforce"},
+        categories=categories(),
+        application_categories={1465: 7, 183: 5, 767: 7, 844: 4},
         hub_roles={
             "6af6f14a-a252-5673-a8df-674443f70b9c": {
                 "backHaulEdge": True,

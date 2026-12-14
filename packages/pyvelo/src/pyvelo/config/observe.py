@@ -141,6 +141,8 @@ async def observe(
         },
         services=tuple(object_rows(services)),
         applications={a.id_: a.display_name for a in catalogue.applications},
+        categories=dict(enumerate(catalogue.application_classes)),
+        application_categories={a.id_: a.class_ for a in catalogue.applications},
         edge_names=names_by_logical_id(listed_edges),
         address_group_names=names_by_logical_id(groups),
     )

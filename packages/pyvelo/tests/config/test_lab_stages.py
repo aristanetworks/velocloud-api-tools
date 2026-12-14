@@ -36,7 +36,7 @@ def strings(value: Json) -> list[str]:
 
 
 def test_every_stage_resolves_its_modules() -> None:
-    assert len(STAGES) == 25
+    assert len(STAGES) == 28
     for stage in STAGES:
         for digest in module_hashes(stage):
             assert (FIXTURES / "modules" / f"{digest}.json").is_file()
@@ -46,6 +46,7 @@ def test_stages_hold_no_secret_values() -> None:
     files = [
         *(FIXTURES / "modules").glob("*.json"),
         *(FIXTURES / "stages").glob("*.json"),
+        *(FIXTURES / "rule_steps").glob("*.json"),
     ]
     found = [v for path in files for v in secret_values(json.loads(path.read_text()))]
     assert found
@@ -55,6 +56,6 @@ def test_stages_hold_no_secret_values() -> None:
 
 
 def test_last_stage_names_the_build() -> None:
-    last = stage_json("28-default-rules-undeletable")
+    last = stage_json("31-network-service")
     assert set(entries(last, "profiles")) == {"ut1-hub", "ut1-spoke"}
     assert set(entries(last, "edges")) == {"ut1-hub-1", "ut1-spoke-1", "ut1-spoke-2"}

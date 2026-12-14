@@ -12,8 +12,9 @@ Edge guard: a check that holds a whole edge, for what the edge runs that no fiel
     the user model can state.
 Key sets: items rebuilt whole on write (rules, filter rules, hub entries) have closed
     key sets, so an unknown key is unrepresentable; rows patched in place, open ones.
-Names: the names of the edges, address groups and applications that wire data refers
-    to by logical ID or ID, and the roles of each hub service by its logical ID.
+Names: the names of the edges, address groups, applications and categories that wire
+    data refers to by logical ID or ID, each application's own category, and the
+    roles of each hub service by its logical ID.
 """
 
 from collections.abc import Callable, Mapping
@@ -41,6 +42,8 @@ class Names:
     edges: Mapping[str, str]
     address_groups: Mapping[str, str]
     applications: Mapping[int, str]
+    categories: Mapping[int, str]
+    application_categories: Mapping[int, int]
     hub_roles: Mapping[str, Mapping[str, Json]]
 
     @classmethod
@@ -50,6 +53,8 @@ class Names:
             edges=snapshot.edge_names,
             address_groups=snapshot.address_group_names,
             applications=snapshot.applications,
+            categories=snapshot.categories,
+            application_categories=snapshot.application_categories,
             hub_roles={
                 str(row["logicalId"]): roles
                 for row in snapshot.services

@@ -300,5 +300,7 @@ def test_a_port_on_a_vlan_id_two_vlans_carry_is_unrepresentable() -> None:
         row(data["lan"]["networks"], "corp")["vlanId"] = 1
 
     assert INTERFACES.get(*changed("10-vlans", "ut1-spoke", corp_on_1)) == (
-        Unrepresentable("models.edge1000 port GE1: vlanIds 1 name no VLAN")
+        Unrepresentable(
+            "models.edge1000 port GE1: vlanIds 1 is the ID of VLANs Corporate, corp"
+        )
     )
