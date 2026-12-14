@@ -115,6 +115,17 @@ def test_every_put_is_kinded() -> None:
     assert tuple(put for _, put in KINDED) == ALL_PUTS
 
 
+def test_every_binding_outside_the_record_has_a_put() -> None:
+    bound = {(type(p.binding), p.binding.field, p.binding.source) for p in ALL_PUTS}
+    wanted = {
+        (type(b), b.field, b.source)
+        for r in REGISTRIES.values()
+        for b in r
+        if b.source != "record"
+    }
+    assert bound == wanted
+
+
 @pytest.mark.parametrize("stage", STAGES)
 def test_laws_skip_held_slices_by_name(stage: str) -> None:
     expected = SPOKE_2_HELD if stage >= "18" else frozenset()
