@@ -43,6 +43,7 @@ from pyvelo.config.model.profile import (
     Vlan,
     Vpn,
 )
+from pyvelo.config.supported import SUPPORTED_VLAN_PREFIXES
 from pyvelo.wire.families import FAMILIES
 
 VLAN_NAMES = ("a.b", "x y", "lan")
@@ -80,6 +81,7 @@ def _networks(max_prefix: int = 32) -> st.SearchStrategy[IPv4Network]:
 
 
 LENGTHS: Final = st.integers(8, 30)
+VLAN_LENGTHS: Final = st.sampled_from(SUPPORTED_VLAN_PREFIXES)
 
 
 def _interfaces(
@@ -237,9 +239,9 @@ def vlans(
         found[name] = Vlan(
             vlan_id=vlan_id,
             segment=GLOBAL_SEGMENT,
-            addressing=Shared(mode="shared", address=draw(_interfaces()))
+            addressing=Shared(mode="shared", address=draw(_interfaces(VLAN_LENGTHS)))
             if shared
-            else PerEdge(mode="per_edge", prefix_length=draw(LENGTHS)),
+            else PerEdge(mode="per_edge", prefix_length=draw(VLAN_LENGTHS)),
             dhcp=DhcpServer(
                 lease=timedelta(seconds=draw(st.sampled_from((3600, 7200, 86400))))
             ),

@@ -1,26 +1,84 @@
-"""What v1 cannot write yet, refused before any call.
+"""What v1 cannot write yet, refused as "is not supported yet" before any call.
 
-Not supported yet: a value a file can state that the engine cannot write yet; refused
-    by composed validation when the files alone decide it, or when a run is planned
-    when it depends on what the VCO holds.
+A refusal here is lifted by deleting its rule once the engine can write the value.
+unsupported decides from the documents alone; unsupported_changes needs the observed
+resource.
 """
 
 from collections.abc import Iterator
+from typing import Final
 
+from pyvelo.config.flatten import render_path
 from pyvelo.config.load import Documents
-from pyvelo.config.model import Resource
+from pyvelo.config.model import Edge, Profile, Resource, ResourceKey
+from pyvelo.config.model.profile import Access, Interface, PerEdge, Routed, Trunk
 from pyvelo.config.problems import Problem
+
+SUPPORTED_VLAN_PREFIXES: Final = range(16, 31)
+PORT_KINDS_CHANGEABLE: Final = frozenset({"edge6X0"})
 
 
 def unsupported(documents: Documents) -> Iterator[Problem]:
     """What *documents* state that v1 cannot write yet."""
-    del documents
-    yield from ()
+    for name, profile in documents.profiles.items():
+        file = documents.files.get(ResourceKey("Profile", name))
+        for vlan_name, vlan in profile.vlans.items():
+            addressing = vlan.addressing
+            if isinstance(addressing, PerEdge):
+                length, field = addressing.prefix_length, "prefix_length"
+            else:
+                length, field = addressing.address.network.prefixlen, "address"
+            if length not in SUPPORTED_VLAN_PREFIXES:
+                yield Problem(
+                    file,
+                    render_path(("vlans", vlan_name, "addressing", field)),
+                    f"VLAN {vlan_name}: a /{length} prefix is not supported yet",
+                )
+
+
+def _kind(port: Interface) -> str | None:
+    if isinstance(port, Access | Trunk):
+        return "switched"
+    return "routed" if isinstance(port, Routed) else None
+
+
+def _profile_changes(desired: Profile, observed: Profile) -> Iterator[Problem]:
+    for family, section in desired.models.items():
+        before = observed.models.get(family)
+        if before is None:
+            yield Problem(
+                None,
+                render_path(("models", family)),
+                f"adding device family {family} is not supported yet",
+            )
+        elif family not in PORT_KINDS_CHANGEABLE:
+            for port, mode in section.interfaces.items():
+                was, now = before.interfaces.get(port), _kind(mode)
+                if was is not None and (kind := _kind(was)) and now and kind != now:
+                    yield Problem(
+                        None,
+                        render_path(("models", family, "interfaces", port)),
+                        f"{family} {port}: changing a port between switched and"
+                        " routed is not supported yet",
+                    )
+
+
+def _edge_changes(desired: Edge, observed: Edge) -> Iterator[Problem]:
+    for port, was in observed.interfaces.items():
+        now = desired.interfaces.get(port)
+        if was.address is not None and (now is None or now.address is None):
+            yield Problem(
+                None,
+                render_path(("interfaces", port, "address")),
+                f"{port}: removing an edge interface address is not supported yet",
+            )
 
 
 def unsupported_changes(
     desired: Resource, observed: Resource | None
 ) -> Iterator[Problem]:
     """The changes from *observed* to *desired* that v1 cannot write yet."""
-    del desired, observed
-    yield from ()
+    if isinstance(desired, Profile) and isinstance(observed, Profile):
+        yield from _profile_changes(desired, observed)
+    elif isinstance(desired, Edge) and isinstance(observed, Edge):
+        yield from _edge_changes(desired, observed)
