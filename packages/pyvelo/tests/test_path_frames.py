@@ -15,7 +15,7 @@ from pyvelo.client.schemas.metrics import (
 from pyvelo.core import ApiInterval
 from pyvelo.core.identity import EdgeId, EdgeIdentity
 from pyvelo.frames import reader as reader_module
-from pyvelo.frames.meta import INTERVAL_AS_REQUESTED, FrameMeta
+from pyvelo.frames.meta import INTERVAL_AS_REQUESTED, IRREGULAR, FrameMeta
 from pyvelo.frames.reader import FrameReader
 
 if TYPE_CHECKING:
@@ -459,3 +459,25 @@ async def test_path_series_all_without_data_span_the_interval_as_asked() -> None
     assert list(frame) == []
     assert (meta.interval_start, meta.interval_end) == (WINDOW.start, WINDOW.end)
     assert INTERVAL_AS_REQUESTED in meta.warnings
+
+
+async def test_a_path_without_samples_adds_no_rows_and_keeps_the_bucket_regular() -> (
+    None
+):
+    sampled = {
+        "source": SOURCE,
+        "destination": TO_EDGE,
+        "timeSeries": [_series("bytesRx", [1.0, 2.0])],
+    }
+    empty = {
+        "source": SOURCE,
+        "destination": TO_GATEWAY,
+        "timeSeries": [_series("bytesRx", [])],
+    }
+
+    frame = await _series_frame([sampled, empty])
+
+    meta = _meta(frame)
+    assert [r["dst_link_logical_id"] for r in frame.rows] == [DST, DST]
+    assert meta.bucket_s == 300
+    assert IRREGULAR not in meta.warnings

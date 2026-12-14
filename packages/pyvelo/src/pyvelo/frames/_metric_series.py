@@ -19,6 +19,9 @@ if TYPE_CHECKING:
     from pyvelo.frames.meta import FrameEntity, Source, Vantage
 
 
+type MergeRows = Callable[[list[dict[str, object]]], list[dict[str, object]]]
+
+
 class MetricSeries(Protocol):
     """One metric's samples, evenly spaced from its start."""
 
@@ -68,8 +71,7 @@ def metric_series_frame(  # noqa: PLR0913 (the parts of one frame)
     interval: ApiInterval,
     grain: Sequence[str] | None = None,
     warnings: Sequence[str] = (),
-    merge_rows: Callable[[list[dict[str, object]]], list[dict[str, object]]]
-    | None = None,
+    merge_rows: MergeRows | None = None,
 ) -> Frame:
     """A series frame of a row per entry and sample time, spanning its samples."""
     rows, grids = metric_series_rows(entries, measures)
