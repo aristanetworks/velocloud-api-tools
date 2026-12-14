@@ -49,11 +49,11 @@ def test_offline_plan_orders_kinds_then_names() -> None:
     "line",
     [
         "create Edge ut1-hub-1",
-        '  + bgp.filters.allow-dc = [{"action":"permit","exact":false,"prefix":"10.0.0.0/8"},{"action":"deny","exact":false,"prefix":"0.0.0.0/0"}]',  # noqa: E501
+        '  + segments["Global Segment"].bgp.filters.allow-dc = [{"action":"permit","exact":false,"prefix":"10.0.0.0/8"},{"action":"deny","exact":false,"prefix":"0.0.0.0/0"}]',  # noqa: E501
         '  + segments["Global Segment"].vpn.conditional_backhaul = true',
         '  + vlans.voice.addressing = {"address":"172.16.30.1/24","mode":"shared"}',
-        '  + firewall = ["block-x"]',
-        '  + vlans.corp.dhcp.lease = "24h"',
+        '  + segments["Global Segment"].firewall = ["block-x"]',
+        '  + vlans.corp.segment = "Global Segment"',
     ],
 )
 def test_golden_holds_spot_line(line: str) -> None:
