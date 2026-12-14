@@ -401,24 +401,14 @@ class EdgeAppMetricsItem(VcoModel):
 # ---------------------------------------------------------------------------
 
 
-class EdgeDeviceMetricsFilterRule(VcoModel):
-    field: str = Field(description="Device metric field")
-    op: str = Field(description="Filter operator")
-    values: list[str] = Field(description="Values to match")
-
-
-class EdgeDeviceMetricsFilter(VcoModel):
-    rules: list[EdgeDeviceMetricsFilterRule] = Field(description="List of filter rules")
-
-
 class GetEdgeDeviceMetrics(FilterableRequest):
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
     filterable: ClassVar[FilterSpec[list[EdgeFlowFilter]]] = _ranked(edge_flow_fields())
     enterprise_id: int | MISSING = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
         description="VCO Edge ID"
     )
     interval: ApiInterval
-    filter: Annotated[EdgeDeviceMetricsFilter | MISSING, Alias("filter")] = MISSING
     resolve_application_names: bool | MISSING = MISSING
     limit: int | MISSING = MISSING
     sort: DeviceMetric | MISSING = MISSING
@@ -1907,8 +1897,6 @@ __all__ = [
     "EdgeCategorySeriesItem",
     "EdgeDestMetricsItem",
     "EdgeDestSeriesItem",
-    "EdgeDeviceMetricsFilter",
-    "EdgeDeviceMetricsFilterRule",
     "EdgeDeviceMetricsItem",
     "EdgeDeviceSeriesItem",
     "EdgeFlowFilter",

@@ -266,6 +266,17 @@ def test_ranked_requests_refuse_a_raw_rank() -> None:
         )
 
 
+def test_device_metrics_refuse_a_filter_key() -> None:
+    with pytest.raises(ValidationError, match="filter"):
+        _ = m.GetEdgeDeviceMetrics.model_validate(
+            {
+                "edgeId": 1,
+                "interval": {"start": "2026-12-01T00:00:00Z"},
+                "filter": {"rules": []},
+            }
+        )
+
+
 def test_enterprise_edge_id_resolves_to_its_logical_id() -> None:
     ids = _Ids(EdgeIdentity(name="e7", id=7, logical_id=EDGE_LOGICAL))
     plan = split(F.edge_id == 7, ENTERPRISE, ids)
