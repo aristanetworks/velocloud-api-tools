@@ -3,13 +3,22 @@ from pydantic import ValidationError
 from pyvelo.client import FilterError
 from pyvelo.client.enums import SoftwareUpdateType
 from pyvelo.client.filters.translate import split
+from pyvelo.client.paged import Paged
 from pyvelo.client.schemas.software_update import (
+    GenericSoftwareUpdateResult,
     GetFirmwareUpdatesList,
     GetSoftwareUpdatesList,
 )
+from pyvelo.client.vco_client import VcoClient
 from pyvelo.core.filters import F, Filter, S, SortKey
 
-from ._type_support import JsonObject, JsonValue, json_object
+from ._type_support import (
+    JsonObject,
+    JsonValue,
+    MockVcoClientFactory,
+    json_object,
+    paged_rows_handler,
+)
 
 SOFTWARE = GetSoftwareUpdatesList
 FIRMWARE = GetFirmwareUpdatesList
@@ -203,3 +212,158 @@ def test_the_request_refuses_a_raw_filter_or_sort(
 ) -> None:
     with pytest.raises(ValidationError, match=refusal):
         _ = request_type.model_validate(raw)
+
+
+def _row(id_: int, file_name: str, **overrides: JsonValue) -> JsonObject:
+    row: JsonObject = {
+        "id": id_,
+        "name": file_name,
+        "fileName": file_name,
+        "version": "5.1",
+        "buildNumber": "R51-1",
+        "deviceFamily": "EDGE9X",
+        "updateType": "image",
+        "deprecated": 0,
+        "modified": "2026-12-01T00:00:00.000Z",
+    }
+    return {**row, **overrides}
+
+
+ROWS: list[JsonObject] = [
+    _row(1, "edge-a.zip", version="5_1x", modified="2026-12-03T00:00:00.000Z"),
+    _row(2, "edge-b.zip", version="5%1", updateType="factoryimage", deprecated=1),
+    _row(3, "Edge-C.zip", version="5\\1", modified="2026-12-02T00:00:00.000Z"),
+]
+
+
+@pytest.fixture
+def sent() -> list[JsonObject]:
+    return []
+
+
+@pytest.fixture
+async def client(
+    mock_vco_client: MockVcoClientFactory, sent: list[JsonObject]
+) -> VcoClient:
+    return await mock_vco_client(paged_rows_handler(sent, ROWS))
+
+
+def _read(
+    client: VcoClient,
+    request_type: Request,
+    filters: Filter | None = None,
+    sort: list[SortKey] | None = None,
+) -> Paged[GenericSoftwareUpdateResult]:
+    if request_type is FIRMWARE:
+        return client.get_firmware_updates_list(FIRMWARE(), filters=filters, sort=sort)
+    return client.get_software_updates_list(SOFTWARE(), filters=filters, sort=sort)
+
+
+@pytest.mark.parametrize("request_type", REQUESTS)
+async def test_a_read_sends_its_vco_conditions_under_an_and_root(
+    client: VcoClient, sent: list[JsonObject], request_type: Request
+) -> None:
+    filters = (F.version == "5.1") & F.device_family.in_(["EDGE9X"])
+    _ = await _read(client, request_type, filters).collect(10)
+    assert sent[0]["filters"] == {
+        "and": [
+            _leaf("version", "is", "5.1"),
+            _leaf("devicefamily", "in", ["EDGE9X"]),
+        ]
+    }
+
+
+@pytest.mark.parametrize("request_type", REQUESTS)
+async def test_a_file_name_is_tested_here_ignoring_case(
+    client: VcoClient, sent: list[JsonObject], request_type: Request
+) -> None:
+    paged = _read(client, request_type, F.file_name.in_(["EDGE-A.ZIP", "edge-c.zip"]))
+    assert [item.id_ for item in await paged] == [1, 3]
+    assert "filters" not in sent[0]
+    assert paged.filter_report is not None
+    assert paged.filter_report.local == (F.file_name.in_(["EDGE-A.ZIP", "edge-c.zip"]),)
+
+
+@pytest.mark.parametrize("request_type", REQUESTS)
+@pytest.mark.parametrize(
+    ("filter_", "ids"),
+    [
+        (F.version.contains("5_1"), [1]),
+        (F.version.starts_with("5%"), [2]),
+        (F.version.ends_with("\\1"), [3]),
+    ],
+)
+async def test_a_like_wildcard_is_matched_here_not_sent(
+    client: VcoClient,
+    sent: list[JsonObject],
+    request_type: Request,
+    filter_: Filter,
+    ids: list[int],
+) -> None:
+    paged = _read(client, request_type, filter_)
+    assert [item.id_ for item in await paged] == ids
+    assert "filters" not in sent[0]
+    assert paged.filter_report is not None
+    assert paged.filter_report.local == (filter_,)
+
+
+@pytest.mark.parametrize("request_type", REQUESTS)
+async def test_every_vco_sort_key_is_sent_with_its_type(
+    client: VcoClient, sent: list[JsonObject], request_type: Request
+) -> None:
+    sort = [S.version.asc(), S.device_family.desc()]
+    paged = _read(client, request_type, sort=sort)
+    _ = await paged
+    assert sent[0]["sortBy"] == [
+        {"attribute": "version", "type": "ASC"},
+        {"attribute": "deviceFamily", "type": "DESC"},
+    ]
+    assert paged.filter_report is not None
+    assert paged.filter_report.sort_sent == tuple(sort)
+
+
+@pytest.mark.parametrize("request_type", REQUESTS)
+async def test_a_modified_sort_is_applied_here(
+    client: VcoClient, sent: list[JsonObject], request_type: Request
+) -> None:
+    paged = _read(client, request_type, sort=[S.modified.desc()])
+    assert [item.id_ for item in await paged] == [1, 3, 2]
+    assert "sortBy" not in sent[0]
+    assert paged.filter_report is not None
+    assert paged.filter_report.sort_local == (S.modified.desc(),)
+
+
+async def test_the_firmware_list_sends_update_type(
+    client: VcoClient, sent: list[JsonObject]
+) -> None:
+    filter_ = F.update_type == SoftwareUpdateType.FACTORY_IMAGE
+    paged = _read(client, FIRMWARE, filter_)
+    _ = await paged
+    assert sent[0]["filters"] == {"and": [_leaf("updateType", "is", "factoryimage")]}
+    assert paged.filter_report is not None
+    assert paged.filter_report.sent == (filter_,)
+
+
+async def test_the_software_list_tests_update_type_here(
+    client: VcoClient, sent: list[JsonObject]
+) -> None:
+    filter_ = F.update_type == SoftwareUpdateType.FACTORY_IMAGE
+    paged = _read(client, SOFTWARE, filter_)
+    assert [item.id_ for item in await paged] == [2]
+    assert "filters" not in sent[0]
+    assert paged.filter_report is not None
+    assert paged.filter_report.local == (filter_,)
+
+
+@pytest.mark.parametrize("request_type", REQUESTS)
+async def test_the_report_names_what_was_sent_and_what_was_tested_here(
+    client: VcoClient, request_type: Request
+) -> None:
+    sent_part = F.build_number == "R51-1"
+    local_part = F.deprecated == True  # noqa: E712
+    paged = _read(client, request_type, sent_part & local_part, [S.id.desc()])
+    assert [item.id_ for item in await paged] == [2]
+    assert paged.filter_report is not None
+    assert paged.filter_report.sent == (sent_part,)
+    assert paged.filter_report.local == (local_part,)
+    assert paged.filter_report.sort_local == (S.id.desc(),)
