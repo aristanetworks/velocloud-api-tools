@@ -98,7 +98,7 @@ class ProfileFirewall(ProfileSegmentBinding[tuple[FirewallRule, ...]]):
     @override
     def get(
         self, wire: ProfileWire, names: Names
-    ) -> dict[str, Read[tuple[FirewallRule, ...]]]:
+    ) -> Read[dict[str, Read[tuple[FirewallRule, ...]]]]:
         """The outbound rules of each segment that has some, or why not."""
 
         def segment(

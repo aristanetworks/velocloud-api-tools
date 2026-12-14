@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 from typing import Final, cast
 
+from pyvelo.config.bindings.base import Unrepresentable
 from pyvelo.config.snapshot import Snapshot, snapshot_from_json
 from pyvelo.core.json import Json
 
@@ -56,3 +57,8 @@ def applications() -> dict[int, str]:
 
 def snapshot(stage: str) -> Snapshot:
     return snapshot_from_json(stage_json(stage), applications())
+
+
+def readable[T](found: T | Unrepresentable) -> T:
+    assert not isinstance(found, Unrepresentable), found
+    return found

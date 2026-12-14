@@ -18,11 +18,12 @@ from pyvelo.config.bindings.helpers import (
     lacks,
     listed,
     per_segment,
+    segments_where,
     typed,
     unknown_key,
 )
 from pyvelo.config.model.edge import Bgp, FilterRule, Neighbor
-from pyvelo.config.snapshot import EdgeWire, ProfileWire
+from pyvelo.config.snapshot import EdgeWire
 from pyvelo.core.json import Json, is_dict
 
 TYPICAL: Final[dict[str, Json]] = {
@@ -242,11 +243,8 @@ def _bgp(block: dict[str, Json]) -> Read[Bgp]:
     )
 
 
-def _profile_bgp(profile: ProfileWire | None) -> set[str]:
-    def enabled(_: str, entry: dict[str, Json]) -> Read[bool] | None:
-        return True if as_object(entry.get("bgp")).get("enabled") is True else None
-
-    return set(per_segment(profile, "deviceSettings", enabled)) if profile else set()
+def _bgp_on(entry: dict[str, Json]) -> bool:
+    return as_object(entry.get("bgp")).get("enabled") is True
 
 
 @dataclass
@@ -256,8 +254,15 @@ class EdgeBgp(EdgeSegmentBinding[Bgp | None]):
     field: str = "bgp"
 
     @override
-    def get(self, wire: EdgeWire, names: Names) -> dict[str, Read[Bgp | None]]:
+    def get(self, wire: EdgeWire, names: Names) -> Read[dict[str, Read[Bgp | None]]]:
         """The edge's own BGP of each segment that has some, or why not."""
+        inherited = (
+            segments_where(wire.profile, "deviceSettings", _bgp_on)
+            if wire.profile
+            else frozenset[str]()
+        )
+        if isinstance(inherited, Unrepresentable):
+            return per_segment(wire, "deviceSettings", lambda _, __: inherited)
         owned: set[str] = set()
 
         def segment(name: str, entry: dict[str, Json]) -> Read[Bgp | None] | None:
@@ -273,10 +278,12 @@ class EdgeBgp(EdgeSegmentBinding[Bgp | None]):
                 )
             return None
 
-        found: dict[str, Read[Bgp | None]] = per_segment(
+        found: Read[dict[str, Read[Bgp | None]]] = per_segment(
             wire, "deviceSettings", segment
         )
-        for name in _profile_bgp(wire.profile) - owned:
+        if isinstance(found, Unrepresentable):
+            return found
+        for name in inherited - owned:
             _ = found.setdefault(name, Unrepresentable(INHERITED))
         return found
 

@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any, Final
 
 import pytest
-from lab_stages import STAGES, snapshot
+from lab_stages import STAGES, readable, snapshot
 from pyvelo.config.bindings.base import Names, Read, Unrepresentable
 from pyvelo.config.bindings.bgp import BGP
 from pyvelo.config.load import load_documents
@@ -29,7 +29,7 @@ def changed(change: Callable[[Any], None]) -> tuple[EdgeWire, Names]:
 
 
 def read(wire_names: tuple[EdgeWire, Names]) -> Read[Bgp | None]:
-    return BGP.get(*wire_names).get(SEGMENT)
+    return readable(BGP.get(*wire_names)).get(SEGMENT)
 
 
 def test_the_hub_edge_reads_the_bgp_the_files_state() -> None:
@@ -64,7 +64,7 @@ def test_no_edge_in_any_stage_has_unreadable_bgp() -> None:
         for wire in found.edges.values():
             assert not any(
                 isinstance(read, Unrepresentable)
-                for read in BGP.get(wire, names).values()
+                for read in readable(BGP.get(wire, names)).values()
             ), stage
 
 
@@ -215,3 +215,14 @@ def test_a_filter_rule_with_an_unknown_key_is_unrepresentable() -> None:
     assert read(changed(extra)) == Unrepresentable(
         "filter 'allow-dc' rule 1: has key id"
     )
+
+
+def test_a_repeated_profile_segment_holds_the_edge_bgp_as_repeated() -> None:
+    found = snapshot("20-spoke1-css-automation")
+    data: Any = found.profiles["ut1-spoke"].modules["deviceSettings"]["data"]
+    data["segments"].append(copy.deepcopy(data["segments"][0]))
+    assert BGP.get(found.edges["ut1-spoke-1"], Names.of(found)) == {
+        SEGMENT: Unrepresentable(
+            "segment 'Global Segment': listed twice in deviceSettings"
+        )
+    }

@@ -141,7 +141,7 @@ class ProfileVpn(ProfileSegmentBinding[Vpn | None]):
     field: str = "vpn"
 
     @override
-    def get(self, wire: ProfileWire, names: Names) -> dict[str, Read[Vpn | None]]:
+    def get(self, wire: ProfileWire, names: Names) -> Read[dict[str, Read[Vpn | None]]]:
         """The VPN of each segment that has it on, or why it cannot be read."""
 
         def segment(name: str, entry: dict[str, Json]) -> Read[Vpn | None] | None:

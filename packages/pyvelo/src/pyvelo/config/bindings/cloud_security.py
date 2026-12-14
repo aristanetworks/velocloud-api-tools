@@ -65,7 +65,7 @@ class ProfileCloudSecurity(ProfileSegmentBinding[CloudSecurity | None]):
     @override
     def get(
         self, wire: ProfileWire, names: Names
-    ) -> dict[str, Read[CloudSecurity | None]]:
+    ) -> Read[dict[str, Read[CloudSecurity | None]]]:
         """The service of each segment that has cloud security on, or why not."""
 
         def segment(

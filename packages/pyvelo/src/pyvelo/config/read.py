@@ -60,9 +60,12 @@ def _assemble[M: BaseModel](
     segment_kind: type[BaseModel] | None,
     fixed: Mapping[str, Json],
     fields: Mapping[str, Read[object]],
-    segments: Mapping[str, Mapping[str, Read[object]]],
+    by_segment: tuple[
+        Mapping[str, Mapping[str, Read[object]]], Mapping[FieldPath, str]
+    ],
 ) -> tuple[M, dict[FieldPath, str]]:
-    held: dict[FieldPath, str] = {}
+    segments, segment_held = by_segment
+    held: dict[FieldPath, str] = dict(segment_held)
     parts = {**fixed, **_parts(kind, fields, (), held)}
     segment_parts = {
         name: _parts(segment_kind, results, ("segments", name), held)
@@ -91,7 +94,7 @@ class _Bound(Protocol):
 
 
 class _SegmentBinding[W](_Bound, Protocol):
-    def get(self, wire: W, names: Names) -> Mapping[str, Read[object]]: ...
+    def get(self, wire: W, names: Names) -> Read[Mapping[str, Read[object]]]: ...
 
 
 def _checked[B: _Bound](
@@ -109,12 +112,17 @@ def _checked[B: _Bound](
 
 def _by_segment[W](
     registry: Sequence[_SegmentBinding[W]], wire: W, names: Names
-) -> dict[str, dict[str, Read[object]]]:
+) -> tuple[dict[str, dict[str, Read[object]]], dict[FieldPath, str]]:
     found: dict[str, dict[str, Read[object]]] = {}
+    held: dict[FieldPath, str] = {}
     for binding in registry:
-        for segment, result in binding.get(wire, names).items():
+        results = binding.get(wire, names)
+        if isinstance(results, Unrepresentable):
+            _ = held.setdefault(("segments",), results.reason)
+            continue
+        for segment, result in results.items():
             found.setdefault(segment, {})[binding.field] = result
-    return found
+    return found, held
 
 
 def read_profile(wire: ProfileWire, names: Names) -> Observation:
@@ -154,7 +162,7 @@ def read_address_group(name: str, row: dict[str, Json]) -> Observation:
         None,
         {"kind": "AddressGroup", "name": name},
         {"prefixes": address_group_prefixes(row)},
-        {},
+        ({}, {}),
     )
     return Observation(value, held)
 

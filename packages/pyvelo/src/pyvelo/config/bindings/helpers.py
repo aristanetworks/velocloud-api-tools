@@ -34,11 +34,16 @@ def refs(wire: ProfileWire | EdgeWire, module: str, ref: str) -> list[dict[str, 
     return [row for row in rows if is_dict(row)]
 
 
-def segment_name(segment: dict[str, Json]) -> str:
-    """The name of the segment a module's segment entry embeds."""
+def _embedded_name(segment: dict[str, Json]) -> str | None:
     embedded = segment.get("segment")
     name = embedded.get("name") if is_dict(embedded) else None
-    if not isinstance(name, str):
+    return name if isinstance(name, str) else None
+
+
+def segment_name(segment: dict[str, Json]) -> str:
+    """The name of the segment a module's segment entry embeds."""
+    name = _embedded_name(segment)
+    if name is None:
         raise TypeError(f"a segment entry without a segment name: {segment!r}")
     return name
 
@@ -47,7 +52,7 @@ def per_segment[T](
     wire: ProfileWire | EdgeWire,
     module: str,
     read: Callable[[str, dict[str, Json]], Read[T] | None],
-) -> dict[str, Read[T]]:
+) -> Read[dict[str, Read[T]]]:
     """*read* of each segment of *module* by name; None leaves out, a repeat holds."""
     entries = module_data(wire, module).get("segments")
     seen: set[str] = set()
@@ -55,7 +60,9 @@ def per_segment[T](
     for entry in entries if is_list(entries) else []:
         if not is_dict(entry):
             continue
-        name = segment_name(entry)
+        name = _embedded_name(entry)
+        if name is None:
+            return Unrepresentable(f"{module}: a segment entry has no segment name")
         if name in seen:
             found[name] = Unrepresentable(f"segment {name!r}: listed twice in {module}")
             continue
@@ -63,6 +70,20 @@ def per_segment[T](
         if (result := read(name, entry)) is not None:
             found[name] = result
     return found
+
+
+def segments_where(
+    wire: ProfileWire | EdgeWire, module: str, test: Callable[[dict[str, Json]], bool]
+) -> Read[frozenset[str]]:
+    """The segments of *module* whose entry passes *test*, or why one cannot be read."""
+    found = per_segment(wire, module, lambda _, entry: test(entry))
+    if isinstance(found, Unrepresentable):
+        return found
+    if problem := next(
+        (v for v in found.values() if isinstance(v, Unrepresentable)), None
+    ):
+        return problem
+    return frozenset(name for name, passes in found.items() if passes is True)
 
 
 def segment_refs(

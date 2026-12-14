@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any, Final
 
 import pytest
-from lab_stages import STAGES, snapshot
+from lab_stages import STAGES, readable, snapshot
 from pyvelo.config.bindings.base import Names, Unrepresentable
 from pyvelo.config.bindings.cloud_security import CLOUD_SECURITY
 from pyvelo.config.bindings.vpn import VPN
@@ -41,11 +41,11 @@ def with_services(stage: str, change: Callable[[Any], None]) -> Names:
 
 
 def vpn(wire_names: tuple[ProfileWire, Names]) -> object:
-    return VPN.get(*wire_names).get(SEGMENT)
+    return readable(VPN.get(*wire_names)).get(SEGMENT)
 
 
 def cloud_security(wire_names: tuple[ProfileWire, Names]) -> object:
-    return CLOUD_SECURITY.get(*wire_names).get(SEGMENT)
+    return readable(CLOUD_SECURITY.get(*wire_names)).get(SEGMENT)
 
 
 def segment(modules: Any) -> Any:
@@ -197,7 +197,7 @@ def test_no_profile_in_any_stage_has_unreadable_vpn_or_cloud_security() -> None:
         names = Names.of(found)
         for wire in found.profiles.values():
             for binding in (VPN, CLOUD_SECURITY):
-                results = binding.get(wire, names).values()
+                results = readable(binding.get(wire, names)).values()
                 assert not any(isinstance(r, Unrepresentable) for r in results), stage
 
 

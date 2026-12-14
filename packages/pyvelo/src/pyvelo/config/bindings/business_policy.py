@@ -14,6 +14,7 @@ from pyvelo.config.bindings.helpers import (
     built,
     expect,
     per_segment,
+    segments_where,
     unknown_key,
 )
 from pyvelo.config.bindings.rules import (
@@ -187,12 +188,8 @@ def _rule(row: Json, names: Names, *, conditional: bool) -> Read[BusinessPolicyR
     )
 
 
-def _conditional_backhaul(wire: ProfileWire) -> set[str]:
-    def on(_: str, entry: dict[str, Json]) -> Read[bool] | None:
-        vpn = as_object(entry.get("vpn"))
-        return True if vpn.get("conditionalBackhaul") is True else None
-
-    return set(per_segment(wire, "deviceSettings", on))
+def _conditional_backhaul(entry: dict[str, Json]) -> bool:
+    return as_object(entry.get("vpn")).get("conditionalBackhaul") is True
 
 
 @dataclass
@@ -204,9 +201,9 @@ class ProfileBusinessPolicy(ProfileSegmentBinding[tuple[BusinessPolicyRule, ...]
     @override
     def get(
         self, wire: ProfileWire, names: Names
-    ) -> dict[str, Read[tuple[BusinessPolicyRule, ...]]]:
+    ) -> Read[dict[str, Read[tuple[BusinessPolicyRule, ...]]]]:
         """The rules of each segment that has some, or why not."""
-        conditional = _conditional_backhaul(wire)
+        conditional = segments_where(wire, "deviceSettings", _conditional_backhaul)
 
         def segment(
             name: str, entry: dict[str, Json]
@@ -214,6 +211,8 @@ class ProfileBusinessPolicy(ProfileSegmentBinding[tuple[BusinessPolicyRule, ...]
             rows = entry.get("rules")
             if not is_list(rows) or not rows:
                 return None
+            if isinstance(conditional, Unrepresentable):
+                return conditional
             on = name in conditional
             return read_rules(
                 "business policy", rows, lambda row: _rule(row, names, conditional=on)

@@ -75,7 +75,7 @@ class ProfileSegmentBinding[T](Protocol):
 
     field: str
 
-    def get(self, wire: ProfileWire, names: Names) -> Mapping[str, Read[T]]:
+    def get(self, wire: ProfileWire, names: Names) -> Read[Mapping[str, Read[T]]]:
         """The field's value per segment name, or why it cannot be read."""
         ...
 
@@ -95,6 +95,6 @@ class EdgeSegmentBinding[T](Protocol):
 
     field: str
 
-    def get(self, wire: EdgeWire, names: Names) -> Mapping[str, Read[T]]:
+    def get(self, wire: EdgeWire, names: Names) -> Read[Mapping[str, Read[T]]]:
         """The field's value per segment name, or why it cannot be read."""
         ...
