@@ -1774,6 +1774,29 @@ class GetEnterpriseFirewallEdgeSummaryMetrics(FilterableRequest):
     edge_logical_ids: list[str] | MISSING = MISSING
 
 
+class FirewallIdpsActions(VcoModel):
+    threats_count: int | MISSING = MISSING
+    detected_threats_count: int | MISSING = MISSING
+    prevented_threats_count: int | MISSING = MISSING
+
+
+class FirewallUrlActions(VcoModel):
+    threats_count: int | MISSING = MISSING
+    urls_blocked_count: int | MISSING = MISSING
+    urls_monitored_count: int | MISSING = MISSING
+    urls_allowed_count: int | MISSING = MISSING
+
+
+class FirewallMaliciousIpActions(VcoModel):
+    threats_count: int | MISSING = MISSING
+    blocked_threats_count: int | MISSING = MISSING
+    monitored_threats_count: int | MISSING = MISSING
+
+
+class FirewallTotalActions(VcoModel):
+    threats_count: int | MISSING = MISSING
+
+
 class FirewallEdgeSummaryMetricsItem(VcoModel):
     name: str | MISSING = MISSING
     edge_logical_id: Annotated[
@@ -1782,11 +1805,11 @@ class FirewallEdgeSummaryMetricsItem(VcoModel):
     edge_id: Annotated[int | MISSING, Resolvable(EdgeIdentity, lambda i: i.id)] = (
         MISSING
     )
-    idps_actions: dict[str, Any] | MISSING = MISSING
-    url_cat_actions: dict[str, Any] | MISSING = MISSING
-    url_rep_actions: dict[str, Any] | MISSING = MISSING
-    mal_ip_actions: dict[str, Any] | MISSING = MISSING
-    total_actions: dict[str, Any] | MISSING = MISSING
+    idps_actions: FirewallIdpsActions | MISSING = MISSING
+    url_cat_actions: FirewallUrlActions | MISSING = MISSING
+    url_rep_actions: FirewallUrlActions | MISSING = MISSING
+    mal_ip_actions: FirewallMaliciousIpActions | MISSING = MISSING
+    total_actions: FirewallTotalActions | MISSING = MISSING
 
 
 # ---------------------------------------------------------------------------
@@ -1935,10 +1958,14 @@ __all__ = [
     "EnterpriseFlowFilter",
     "EnterpriseFlowMetricsItem",
     "FirewallEdgeSummaryMetricsItem",
+    "FirewallIdpsActions",
     "FirewallIdpsMetricsItem",
     "FirewallIdpsSeriesItem",
     "FirewallIdpsTimeSeries",
+    "FirewallMaliciousIpActions",
     "FirewallMaliciousIpMetricsItem",
+    "FirewallTotalActions",
+    "FirewallUrlActions",
     "FirewallUrlCategoryMetricsItem",
     "FirewallUrlReputationMetricsItem",
     "FlowVisibilityFilter",

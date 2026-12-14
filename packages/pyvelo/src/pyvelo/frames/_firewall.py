@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Final, Literal, TypedDict
+from typing import TYPE_CHECKING, Final, Literal, NamedTuple, TypedDict
 
 import polars as pl
 from pydantic import MISSING
-from pydantic.alias_generators import to_camel
 
 from pyvelo.client.enums.metrics import (
     EnterpriseFirewallEdgeSummaryMetric,
@@ -28,8 +27,12 @@ from pyvelo.client.enums.metrics import (
 )
 from pyvelo.client.schemas.metrics import (
     FirewallEdgeSummaryMetricsItem,
+    FirewallIdpsActions,
     FirewallIdpsMetricsItem,
+    FirewallMaliciousIpActions,
     FirewallMaliciousIpMetricsItem,
+    FirewallTotalActions,
+    FirewallUrlActions,
     FirewallUrlCategoryMetricsItem,
     FirewallUrlReputationMetricsItem,
     GetEdgeFirewallIdpsMetrics,
@@ -44,10 +47,11 @@ from pyvelo.client.schemas.metrics import (
     GetEnterpriseFirewallUrlCategoryMetrics,
     GetEnterpriseFirewallUrlReputationMetrics,
 )
-from pyvelo.core import value_or
+from pyvelo.core import VcoModel, value_or
 from pyvelo.core.base import missing_if_none
 from pyvelo.frames._helpers import (
     camel_to_snake,
+    field,
     get_field,
     number_cell,
     without_synthetic_other,
@@ -199,47 +203,45 @@ EDGE_COUNT_COLUMNS: Final[tuple[Col, ...]] = (
     _count("total_edges_count", "Edges in the enterprise."),
     _count("impacted_edges_count", "Edges with a firewall action in the interval."),
 )
-_URL_ACTIONS: Final = (
-    "threats_count",
-    "urls_blocked_count",
-    "urls_monitored_count",
-    "urls_allowed_count",
-)
-_ACTIONS: Final[tuple[tuple[str, str, str, str, tuple[str, ...]], ...]] = (
-    (
-        "idps",
-        "IDPS",
-        "IDPS",
-        "idps_actions",
-        ("threats_count", "detected_threats_count", "prevented_threats_count"),
-    ),
-    (
+
+
+class _Engine(NamedTuple):
+    prefix: str
+    label: str
+    source: str
+    field: str
+    actions: type[VcoModel]
+
+
+_ENGINES: Final = (
+    _Engine("idps", "IDPS", "IDPS", "idps_actions", FirewallIdpsActions),
+    _Engine(
         "url_category",
         "URL category",
         "URL category filtering",
         "url_cat_actions",
-        _URL_ACTIONS,
+        FirewallUrlActions,
     ),
-    (
+    _Engine(
         "url_reputation",
         "URL reputation",
         "URL reputation filtering",
         "url_rep_actions",
-        _URL_ACTIONS,
+        FirewallUrlActions,
     ),
-    (
+    _Engine(
         "malicious_ip",
         "Malicious IP",
         "malicious IP filtering",
         "mal_ip_actions",
-        ("threats_count", "blocked_threats_count", "monitored_threats_count"),
+        FirewallMaliciousIpActions,
     ),
-    ("total", "Total", "every engine", "total_actions", ("threats_count",)),
+    _Engine("total", "Total", "every engine", "total_actions", FirewallTotalActions),
 )
 _ACTION_KEYS: Final[dict[str, tuple[str, str]]] = {
-    f"{prefix}_{metric}": (field, to_camel(metric))
-    for prefix, _, _, field, metrics in _ACTIONS
-    for metric in metrics
+    f"{engine.prefix}_{metric}": (engine.field, metric)
+    for engine in _ENGINES
+    for metric in engine.actions.model_fields
 }
 
 
@@ -267,9 +269,9 @@ EDGE_SUMMARY_COLUMNS: Final[tuple[Col, ...]] = (
     EDGE_LOGICAL_ID,
     EDGE_ID,
     *(
-        _action_count(prefix, label, source, metric)
-        for prefix, label, source, _, metrics in _ACTIONS
-        for metric in metrics
+        _action_count(engine.prefix, engine.label, engine.source, metric)
+        for engine in _ENGINES
+        for metric in engine.actions.model_fields
     ),
 )
 _WITH_COLUMNS: Final[dict[str, Col]] = {
@@ -414,12 +416,11 @@ class RankedRead:
 
 
 def _cell(item: RankedItem, name: str) -> object:
-    """*name*'s cell of *item*; an edge summary count is read from its action object."""
+    """*name*'s cell of *item*; an edge summary count is read from its action model."""
     keys = _ACTION_KEYS.get(name)
     if keys is None:
         return plain(get_field(item, name))
-    actions = get_field(item, keys[0])
-    return actions.get(keys[1]) if isinstance(actions, dict) else None
+    return number_cell(field(get_field(item, keys[0]), keys[1]))
 
 
 def _with(columns: tuple[Col, ...], with_: list[str] | None) -> tuple[Col, ...]:
