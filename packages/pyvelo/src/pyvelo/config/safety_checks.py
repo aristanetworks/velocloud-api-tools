@@ -2,7 +2,7 @@
 
 import functools
 import types
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from typing import (
     Protocol,
     Union,  # pyright: ignore[reportDeprecated]  # get_origin of an aliased union is typing.Union
@@ -71,18 +71,17 @@ class State(Protocol):
         ...
 
 
-def dangling(state: State) -> list[str]:
-    """Each `Ref` and `KeysOf` of an existing resource that does not resolve."""
-    problems: list[str] = []
-    for key in sorted(state.exists, key=resource_order):
+def dangling(state: State, among: Iterable[ResourceKey] | None = None) -> list[str]:
+    """Each unresolved `Ref` and `KeysOf` of the existing resources (those *among*)."""
+    keys = state.exists if among is None else state.exists.intersection(among)
+    problems: dict[str, None] = {}
+    for key in sorted(keys, key=resource_order):
         for at in state.binding_fields(key):
             if state.state(key, at) == "held":
                 continue
             for site in state.sites(key, at):
-                problems += [
-                    p for p in _site_problems(state, key, site) if p not in problems
-                ]
-    return problems
+                problems.update(dict.fromkeys(_site_problems(state, key, site)))
+    return list(problems)
 
 
 def _site_problems(state: State, key: ResourceKey, site: MarkerSite) -> Iterator[str]:
@@ -229,4 +228,5 @@ def final_problems(
             problem = f"{key.label} {render_path(at)} is not as the files state it"
             if problem not in problems:
                 problems.append(problem)
-    return problems + [p for p in dangling(state) if p not in initial]
+    known = set(initial)
+    return problems + [p for p in dangling(state) if p not in known]
