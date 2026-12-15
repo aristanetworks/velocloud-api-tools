@@ -160,6 +160,16 @@ def _refs_kept(old: dict[str, Json], new: dict[str, Json]) -> bool:
     return after is None and is_dict(before) and bool(before)
 
 
+def _rowless_refs(old: dict[str, Json], new: dict[str, Json]) -> list[str]:
+    before, after = old.get("refs"), new.get("refs")
+    return [
+        ref
+        for ref, value in (after.items() if is_dict(after) else ())
+        if not module_refs(new, ref)
+        and (not is_dict(before) or before.get(ref, ABSENT) != value)
+    ]
+
+
 def _unsliced(module: dict[str, Json]) -> dict[str, Json]:
     return {k: v for k, v in module.items() if k not in SLICED}
 
@@ -176,6 +186,10 @@ def _module_violations(frame: Frame, before: Wire, after: Wire) -> list[str]:
         problems.append(f"{frame.module}: keys outside data and refs")
     if not _refs_kept(source_before, source_after):
         problems.append(f"{frame.module}: refs absent, null or empty changed")
+    problems += [
+        f"{frame.module}: ref {ref} holds no rows"
+        for ref in _rowless_refs(source_before, source_after)
+    ]
     return problems
 
 
