@@ -26,6 +26,7 @@ from pyvelo.client.schemas.edge import (
     DisableEdgeToEdgeBridge,
     EdgeCertificate,
     EdgeConfigurationModulesResult,
+    EdgeConfigurationSet,
     EdgeGatewayAssignmentResult,
     EdgeSdwanPeerEntry,
     EnableEdgeBackHaul,
@@ -46,6 +47,8 @@ from pyvelo.client.schemas.edge import (
     InterconnectGatewayItem,
     RequestEdgeHaFailover,
     SecureDeviceSecretsOptionResult,
+    SetEdgeEnterpriseConfiguration,
+    SetSecureDeviceSecretsOption,
 )
 from pyvelo.client.schemas.enterprise import EnterpriseServiceBase
 from pyvelo.core import RowsModifiedConfirmation
@@ -317,6 +320,24 @@ class EdgeMixin(Protocol):
             "edge/getSecureDeviceSecretsOption",
             request,
             SecureDeviceSecretsOptionResult,
+        )
+
+    async def set_secure_device_secrets_option(
+        self: VcoClientBaseProtocol, request: SetSecureDeviceSecretsOption
+    ) -> SecureDeviceSecretsOptionResult:
+        """Turn the secure device secrets option on or off for an edge."""
+        return await self.portal(
+            "edge/setSecureDeviceSecretsOption",
+            request,
+            SecureDeviceSecretsOptionResult,
+        )
+
+    async def set_edge_enterprise_configuration(
+        self: VcoClientBaseProtocol, request: SetEdgeEnterpriseConfiguration
+    ) -> EdgeConfigurationSet:
+        """Move an edge to another profile."""
+        return await self.portal(
+            "edge/setEdgeEnterpriseConfiguration", request, EdgeConfigurationSet
         )
 
     @domain_tag(EDGE)

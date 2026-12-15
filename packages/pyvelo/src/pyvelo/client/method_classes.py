@@ -212,6 +212,8 @@ WRITE_METHODS: Final[frozenset[str]] = frozenset(
         "edge/enableEdgeForBackHaul",
         "edge/enableEdgeForEdgeHub",
         "edge/enableEdgeForEdgeToEdgeBridge",
+        "edge/setEdgeEnterpriseConfiguration",
+        "edge/setSecureDeviceSecretsOption",
         "enterprise/deleteEnterpriseNetworkSegment",
         "enterprise/deleteEnterpriseService",
         "enterprise/deleteObjectGroup",
