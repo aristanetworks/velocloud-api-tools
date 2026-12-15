@@ -2,10 +2,8 @@ from typing import Final
 
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.pending import Claims, claims
+from schedule_documents import GROUP, HUB, SPOKE
 
-SPOKE: Final = ResourceKey("Profile", "ut1-spoke")
-GROUP: Final = ResourceKey("AddressGroup", "ut1-dc-servers")
-HUB: Final = ResourceKey("Profile", "ut1-hub")
 EDGE: Final = ResourceKey("Edge", "ut1-spoke-1")
 
 

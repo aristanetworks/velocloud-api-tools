@@ -13,6 +13,7 @@ from typing import Any, cast
 import hub_helpers
 import pytest
 import segment_helpers
+from fake_vco import UPDATE
 from hub_helpers import CLUSTER, HUB_A, HUB_B, MEMBER, NOT_A_HUB, Hub
 from pydantic import TypeAdapter
 from pyvelo.client.schemas.enterprise import (
@@ -39,7 +40,6 @@ CLUSTER_REF = "deviceSettings:vpn:edgeHubCluster"
 BACKHAUL_REF = "deviceSettings:backHaulEdge"
 GET_SERVICES = "enterprise/getEnterpriseServices"
 GET_EDGES = "enterprise/getEnterpriseEdgeList"
-UPDATE = "configuration/updateConfigurationModule"
 
 ENABLE_EDGE = {
     "hub": "edge/enableEdgeForEdgeHub",
@@ -583,6 +583,17 @@ def test_vpn_check_refuses_a_disabled_hub_list_with_an_edge_hub_row() -> None:
     sent = hub_ref(store, HUB_A)
     entry = hub_helpers.ds_with_vpn(GLOBAL, hubs=(HUB_A,), hub_list_enabled=False)
     assert refused_codes(store, entry, sent) == ["DS00000011"]
+
+
+def test_vpn_check_accepts_a_vpn_turned_off_with_its_edge_hub_row() -> None:
+    store = make_store(vpn_check=True)
+    sent = hub_ref(store, HUB_A)
+    entry = hub_helpers.ds_with_vpn(GLOBAL, enabled=False, hub_list_enabled=False)
+    _ = update_ds(store, entry, sent)
+    (row,) = rows_of(store, HUB_REF)
+    assert row["data"]["logicalId"] == HUB_A.logical_id
+    (stored,) = store.rows[DS_ID]["data"]["segments"]
+    assert stored["vpn"]["enabled"] is False
 
 
 def test_vpn_check_refuses_an_edge_hub_row_sent_without_its_segment_logical_id() -> (

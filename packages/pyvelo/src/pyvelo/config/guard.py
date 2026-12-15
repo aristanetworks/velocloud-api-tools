@@ -9,7 +9,7 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 
 from pyvelo.config.compare import same_value
-from pyvelo.config.flatten import FieldPath, Flat, starts_with
+from pyvelo.config.flatten import FieldPath, Flat, starts_with, within
 from pyvelo.config.load import Documents
 from pyvelo.config.markers import keys_of_sites, references, via_name
 from pyvelo.config.model import ResourceKey
@@ -30,7 +30,7 @@ class Guarded:
 def _intended(
     path: FieldPath, observed: Mapping[FieldPath, Json], sending: Sending | None
 ) -> bool:
-    if sending is None or not any(starts_with(path, f) for f in sending.fields):
+    if sending is None or not within(path, sending.fields):
         return False
     return same_value(observed.get(path, ABSENT), sending.leaves.get(path, ABSENT))
 
@@ -56,10 +56,10 @@ def _confirmed(
     if sending is None or observed is None:
         return False
     fields = sending.fields
-    return any(starts_with(path, f) for f in fields) and all(
+    return within(path, fields) and all(
         _intended(p, observed.leaves, sending)
         for p in (*sending.leaves, *observed.leaves)
-        if any(starts_with(p, f) for f in fields)
+        if within(p, fields)
     )
 
 

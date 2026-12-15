@@ -169,13 +169,13 @@ class ModuleStore:
     ``vpn_check`` makes a device settings update of a profile refuse what the
     VCO refuses: ``DS00000020`` when a segment with ``vpn.enabled`` has a
     Branch-to-Hub list and hub rows (in the refs after the write) that differ,
-    ``DS00000010`` when the list is enabled and there is no hub row, and
-    ``DS00000011`` when it is not and there is an Edge hub row, and the recorded
-    ``DS00000010`` and ``DS00000020`` pair when a listed Edge hub's sent rows lack
-    ``segmentLogicalId``. An update
-    whose refs leave out the row of an Edge hub service deletes that service,
-    whatever ``vpn_check`` is. ``fail_calls`` holds method names: a call to one
-    answers ``simulated failure`` once.
+    ``DS00000010`` when the list is enabled and there is no hub row,
+    ``DS00000011`` when a segment with ``vpn.enabled`` has a list that is not
+    enabled and an Edge hub row, and the recorded ``DS00000010`` and
+    ``DS00000020`` pair when a listed Edge hub's sent rows lack
+    ``segmentLogicalId``. An update whose refs leave out the row of an Edge hub
+    service deletes that service, whatever ``vpn_check`` is. ``fail_calls``
+    holds method names: a call to one answers ``simulated failure`` once.
     """
 
     rows: dict[int, dict[str, Any]]
@@ -414,6 +414,15 @@ class ModuleStore:
         """
         self.add_object(cluster_id, logical_id=logical_id, name=name, type_=_CLUSTER)
         self.objects[cluster_id]["version"] = 1
+
+    def module_row(self, configuration_id: int, name: str) -> dict[str, Any]:
+        """The module row *name* of a configuration."""
+        (row,) = (
+            r
+            for r in self.rows.values()
+            if (r.get("configurationId"), r.get("name")) == (configuration_id, name)
+        )
+        return row
 
     def other_writer(
         self, module_id: int, edit: Callable[[dict[str, Any]], None]
@@ -1058,7 +1067,7 @@ class ModuleStore:
                     "the Branch-to-Hub list is enabled and the segment has no hub",
                     code="DS00000010",
                 )
-            if not hub_list.get("enabled") and edge_rows:
+            if vpn.get("enabled") and not hub_list.get("enabled") and edge_rows:
                 raise validation_error(
                     _UPDATE_PATH,
                     "the Branch-to-Hub list is not enabled and the segment has "

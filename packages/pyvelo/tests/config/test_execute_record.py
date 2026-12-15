@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Final
 
 from fake_vco import FakeVco
-from lab_stages import snapshot
+from lab_stages import SPOKE_EDGES_STAGE, snapshot
 from pyvelo.config.compare import Action, FieldOutcome
 from pyvelo.config.execute_record import Context, record_step, record_unstepped
 from pyvelo.config.flatten import FieldPath, Flat, flatten, starts_with
@@ -25,7 +25,6 @@ from schedule_documents import (
     with_profile,
 )
 
-STAGE: Final = "17-spoke-edges"
 LEASE: Final[FieldPath] = ("vlans", "guest", "dhcp", "lease")
 GONE: Final = ResourceKey("AddressGroup", "ut1-gone")
 RULES: Final[FieldPath] = ("segments", "Global Segment", "default_rules")
@@ -52,7 +51,6 @@ def context_at(
         desired=dict(docs.resources()),
         plan=plan_from(docs, previous, seen, tuple(seen.keys() | previous.keys())),
         previous=dict(previous),
-        new=set(),
         version=lambda: "v",
         holds={key: o.held for key, o in seen.items() if o.held},
         scheduled=frozenset(scheduled),
@@ -102,9 +100,9 @@ def test_a_recorded_resource_gets_previous_with_the_steps_changes(
     tmp_path: Path,
 ) -> None:
     docs = with_profile(DEFAULTED, with_guest_lease(DEFAULTED.profiles["ut1-spoke"], 8))
-    seen = read_snapshot(snapshot(STAGE))
+    seen = read_snapshot(snapshot(SPOKE_EDGES_STAGE))
     previous = recorded(seen)
-    context, seen = context_at(STAGE, docs, previous)
+    context, seen = context_at(SPOKE_EDGES_STAGE, docs, previous)
     comparison = next(c for c in context.plan.resources if c.key == SPOKE)
     steps = steps_for(comparison, docs.profiles["ut1-spoke"], seen[SPOKE])
     write = next(s for s in steps.build if isinstance(s, Write))
@@ -121,8 +119,8 @@ def test_a_recorded_resource_gets_previous_with_the_steps_changes(
 
 
 def test_a_verified_delete_drops_its_lines(tmp_path: Path) -> None:
-    seen = read_snapshot(snapshot(STAGE))
-    context, seen = context_at(STAGE, DEFAULTED, recorded(seen))
+    seen = read_snapshot(snapshot(SPOKE_EDGES_STAGE))
+    context, seen = context_at(SPOKE_EDGES_STAGE, DEFAULTED, recorded(seen))
     store = FolderStore(tmp_path, "lab")
     store.set_id(GROUP, 90001)
     store.set_id(SPOKE, 11871)
@@ -138,12 +136,12 @@ def test_a_verified_delete_drops_its_lines(tmp_path: Path) -> None:
 
 
 def test_a_converged_resource_without_steps_is_recorded(tmp_path: Path) -> None:
-    seen = read_snapshot(snapshot(STAGE))
+    seen = read_snapshot(snapshot(SPOKE_EDGES_STAGE))
     assert flatten(DEFAULTED.profiles["ut1-spoke"]).leaves[LEASE] == "4h"
     assert observed_flat(seen[SPOKE]).leaves[LEASE] == "4h"
     previous = recorded(seen)
     stale = Flat({**previous[SPOKE].leaves, LEASE: "8h"}, frozenset())
-    context, seen = context_at(STAGE, DEFAULTED, {**previous, SPOKE: stale})
+    context, seen = context_at(SPOKE_EDGES_STAGE, DEFAULTED, {**previous, SPOKE: stale})
 
     record_unstepped(context, FolderStore(tmp_path / "stepped", "lab"), {SPOKE}, seen)
     assert files(tmp_path / "stepped") == []
@@ -154,10 +152,10 @@ def test_a_converged_resource_without_steps_is_recorded(tmp_path: Path) -> None:
 
 
 def test_released_default_rules_leave_the_state(tmp_path: Path) -> None:
-    seen = read_snapshot(snapshot(STAGE))
+    seen = read_snapshot(snapshot(SPOKE_EDGES_STAGE))
     previous = {key: observed_flat(o) for key, o in seen.items()}
     assert without_rules(previous[HUB]) != previous[HUB]
-    context, seen = context_at(STAGE, DEFAULTED, previous)
+    context, seen = context_at(SPOKE_EDGES_STAGE, DEFAULTED, previous)
     (hub,) = (c for c in context.plan.resources if c.key == HUB)
     rules = {c.outcome for c in hub.changes if starts_with(c.path, RULES)}
     assert rules == {FieldOutcome.RELEASED}
@@ -191,11 +189,15 @@ def test_only_scheduled_new_resources_get_their_building_reading(
 
 def test_held_paths_are_those_the_plan_read(tmp_path: Path) -> None:
     docs = with_profile(DEFAULTED, with_guest_lease(DEFAULTED.profiles["ut1-spoke"], 8))
-    after = read_snapshot(snapshot(STAGE))
+    after = read_snapshot(snapshot(SPOKE_EDGES_STAGE))
     previous = recorded(after)
     held = Observation(after[SPOKE].value, {("models",): "unreadable"})
     context, _ = context_at(
-        STAGE, docs, previous, scheduled={SPOKE}, seen={**after, SPOKE: held}
+        SPOKE_EDGES_STAGE,
+        docs,
+        previous,
+        scheduled={SPOKE},
+        seen={**after, SPOKE: held},
     )
     store = FolderStore(tmp_path, "lab")
     step = Write(SPOKE, "QOS", (), "build")
@@ -204,9 +206,11 @@ def test_held_paths_are_those_the_plan_read(tmp_path: Path) -> None:
 
 
 def test_a_forgotten_resource_is_dropped(tmp_path: Path) -> None:
-    seen = read_snapshot(snapshot(STAGE))
+    seen = read_snapshot(snapshot(SPOKE_EDGES_STAGE))
     gone = Flat({("prefixes",): ["10.9.0.0/24"]}, frozenset())
-    context, _ = context_at(STAGE, DEFAULTED, {**recorded(seen), GONE: gone})
+    context, _ = context_at(
+        SPOKE_EDGES_STAGE, DEFAULTED, {**recorded(seen), GONE: gone}
+    )
     assert any(
         c.key == GONE and c.action is Action.FORGET for c in context.plan.resources
     )
@@ -222,9 +226,9 @@ def test_a_forgotten_resource_is_dropped(tmp_path: Path) -> None:
 def test_a_built_resource_without_state_or_steps_is_recorded(
     tmp_path: Path,
 ) -> None:
-    seen = read_snapshot(snapshot(STAGE))
+    seen = read_snapshot(snapshot(SPOKE_EDGES_STAGE))
     previous = {k: v for k, v in recorded(seen).items() if k != GROUP}
-    context, _ = context_at(STAGE, DEFAULTED, previous)
+    context, _ = context_at(SPOKE_EDGES_STAGE, DEFAULTED, previous)
     comparison = next(c for c in context.plan.resources if c.key == GROUP)
     assert (comparison.action, comparison.changes, comparison.new) == (
         Action.NONE,
@@ -243,11 +247,11 @@ def test_a_built_resource_without_state_or_steps_is_recorded(
 
 
 def test_a_change_another_step_reached_is_recorded(tmp_path: Path) -> None:
-    seen = read_snapshot(snapshot(STAGE))
+    seen = read_snapshot(snapshot(SPOKE_EDGES_STAGE))
     spoke = seen[SPOKE].value
     assert isinstance(spoke, Profile)
     docs = with_profile(DEFAULTED, with_guest_lease(DEFAULTED.profiles[SPOKE.name], 8))
-    context, _ = context_at(STAGE, docs, recorded(seen))
+    context, _ = context_at(SPOKE_EDGES_STAGE, docs, recorded(seen))
     reached = Observation(with_guest_lease(spoke, 8), {})
     unreadable = Observation(reached.value, {("vlans",): "unreadable"})
     for after, lease in ((seen[SPOKE], "4h"), (unreadable, "4h"), (reached, "8h")):

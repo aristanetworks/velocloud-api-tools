@@ -8,22 +8,18 @@ Keep: an item whose reading already equals the desired value stays the same obje
 
 import dataclasses
 from collections.abc import Callable, Mapping, Sequence
-from typing import Final
 
 from pyvelo.config.bindings.desired import PutError
 from pyvelo.config.bindings.helpers import (
+    SEGMENT_REF,
     as_list,
     module_refs,
     segment_ids,
     segment_name,
 )
-from pyvelo.config.snapshot import EdgeWire, ProfileWire
+from pyvelo.config.identity import ConfiguredWire
 from pyvelo.core.json import Json, copy_json, is_dict
 from pyvelo.wire import TemplateName, template
-
-type Wire = ProfileWire | EdgeWire
-
-SEGMENT_REF: Final = "deviceSettings:segment"
 
 
 def segment_row(module: dict[str, Json], segment: str) -> dict[str, Json]:
@@ -34,7 +30,7 @@ def segment_row(module: dict[str, Json], segment: str) -> dict[str, Json]:
     raise PutError(f"no segment ref row for {segment!r}")
 
 
-def with_module[W: (ProfileWire, EdgeWire)](
+def with_module[W: ConfiguredWire](
     wire: W, name: str, change: Callable[[dict[str, Json]], None]
 ) -> W:
     """A new wire whose module *name* is a copy that *change* edits; others shared."""
@@ -51,7 +47,7 @@ def segment_entry(data: dict[str, Json], segment: str, module: str) -> dict[str,
     raise PutError(f"module {module} has no segment {segment!r}")
 
 
-def segment_id(wire: Wire, segment: str) -> int:
+def segment_id(wire: ConfiguredWire, segment: str) -> int:
     """The ID of segment *segment*, from the device settings' segment entries."""
     for found, name in segment_ids(wire).items():
         if name == segment:

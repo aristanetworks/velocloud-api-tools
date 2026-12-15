@@ -4,7 +4,7 @@ from typing import Final
 
 from lab_stages import stage_json
 from pyvelo.config.bindings.helpers import as_list
-from pyvelo.config.flatten import starts_with
+from pyvelo.config.flatten import within
 from pyvelo.core.json import Json, is_dict, is_list
 
 type Path = tuple[str, ...]
@@ -235,4 +235,4 @@ def first_save_paths(kind: str, module: str) -> frozenset[Path]:
             old = module_at(k, name, m, before)["data"]
             new = module_at(k, name, m, after)["data"]
             found |= key_changes(old, new)
-    return frozenset(p for p in found if not any(starts_with(p, o) for o in OWNED))
+    return frozenset(p for p in found if not within(p, OWNED))

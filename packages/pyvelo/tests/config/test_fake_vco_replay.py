@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Any, Final, cast
 
 import httpx2
-from fake_vco import FakeVco, held, rpc
+from fake_vco import CLONE, EDGE_LIST, PROVISION, UPDATE, FakeVco, held, rpc
 from lab_replay import (
     EDGE_SPECIFIC,
     Exchange,
@@ -27,16 +27,13 @@ from wire_approx import comparable
 type Row = dict[str, Any]
 
 GROUPS: Final = "enterprise/getObjectGroups"
-EDGES: Final = "enterprise/getEnterpriseEdgeList"
-PROVISION: Final = "edge/edgeProvision"
 READ: Final = "configuration/getConfiguration"
-UPDATE: Final = "configuration/updateConfigurationModule"
 STACK: Final = "edge/getEdgeConfigurationStack"
 
 
 def clone(fake: FakeVco, name: str) -> int:
     params = {"name": name}
-    return rpc(fake, "configuration/cloneEnterpriseTemplate", params)["result"]["id"]
+    return rpc(fake, CLONE, params)["result"]["id"]
 
 
 def provision(fake: FakeVco, config_id: int) -> Row:
@@ -127,7 +124,7 @@ def test_an_address_group_row_names_no_edge_and_no_parent_group() -> None:
 def test_provisioning_answers_the_new_edges_logical_id() -> None:
     fake = FakeVco()
     made = provision(fake, clone(fake, "ut1-hub"))
-    (row,) = rpc(fake, EDGES, {"with": ["licenses"]})["result"]["data"]
+    (row,) = rpc(fake, EDGE_LIST, {"with": ["licenses"]})["result"]["data"]
     assert made.keys() == cast("Row", recorded(PROVISION).result).keys()
     assert made["logicalId"] == row["logicalId"]
 
@@ -135,11 +132,11 @@ def test_provisioning_answers_the_new_edges_logical_id() -> None:
 def test_the_edge_list_spells_the_device_family_as_the_vco_does() -> None:
     fake = FakeVco()
     provision(fake, clone(fake, "ut1-hub"))
-    (row,) = rpc(fake, EDGES, {"with": ["licenses"]})["result"]["data"]
+    (row,) = rpc(fake, EDGE_LIST, {"with": ["licenses"]})["result"]["data"]
     want = next(
         r
         for e in recording()
-        if e.method == EDGES
+        if e.method == EDGE_LIST
         for r in cast("Row", e.result)["data"]
     )
     assert row["deviceFamily"] == want["deviceFamily"]

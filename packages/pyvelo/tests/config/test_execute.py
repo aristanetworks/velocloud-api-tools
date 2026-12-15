@@ -1,37 +1,52 @@
+import re
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Final
 
+import httpx2
+import pytest
 from execute_helpers import (
     context_for,
     edit_before_call,
+    lower_default_rule,
     observed_documents,
     record_all,
     steps_of,
     store_text,
 )
-from fake_vco import CLONE, FakeVco
+from fake_vco import CLONE, PROVISION, UPDATE, FakeVco
+from fake_vco_seed import LICENCE
+from lab_replay import is_write
+from lab_stages import SPOKE_EDGES_STAGE
+from pyvelo.config import execute as execute_module
 from pyvelo.config.compare import FieldOutcome
 from pyvelo.config.execute import execute
-from pyvelo.config.execute_record import Context
-from pyvelo.config.flatten import FieldPath, Flat, flatten, starts_with
+from pyvelo.config.execute_record import Context, new_resources
+from pyvelo.config.flatten import FieldPath, Flat, flatten, starts_with, under
 from pyvelo.config.load import Documents
 from pyvelo.config.model import Profile
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.profile import Segment
-from pyvelo.config.operations import CreateProfile
+from pyvelo.config.operations import CreateProfile, ProvisionEdge
 from pyvelo.config.state import state_after, with_changes
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.steps import Call, Write
-from schedule_documents import DOCS, HUB, SPOKE, with_guest_lease, with_profile
+from schedule_documents import (
+    DOCS,
+    HUB,
+    SPOKE,
+    SPOKE_1,
+    with_guest_lease,
+    with_profile,
+)
 
-STAGE: Final = "17-spoke-edges"
-UPDATE: Final = "configuration/updateConfigurationModule"
 CHANGED: Final = (
     "QOS of Profile ut1-spoke changed outside the run since it was read; nothing sent"
 )
 POLICY: Final[FieldPath] = ("segments", GLOBAL_SEGMENT, "business_policy")
 CORP_LEASE: Final[FieldPath] = ("vlans", "corp", "dhcp", "lease")
-U1: Final = observed_documents(STAGE)
+U1: Final = observed_documents(SPOKE_EDGES_STAGE)
+LICENCES: Final = "license/getEnterpriseEdgeLicenses"
 
 
 def with_rule_priority(profile: Profile, priority: str) -> Profile:
@@ -58,7 +73,7 @@ def spoke_changed(*, lease: bool = False, rule: bool = False) -> Documents:
 async def applied(
     tmp_path: Path, docs: Documents
 ) -> tuple[FakeVco, FolderStore, Context]:
-    fake = FakeVco(STAGE)
+    fake = FakeVco(SPOKE_EDGES_STAGE)
     store = FolderStore(tmp_path, "lab")
     await record_all(fake, U1, store)
     return fake, store, await context_for(fake, docs, store)
@@ -149,14 +164,15 @@ async def test_a_create_writes_pending_then_its_id(tmp_path: Path) -> None:
         seen.append((state.pending, SPOKE in state.ids))
 
     fake.after[CLONE] = at_clone
+    assert SPOKE in new_resources(context)
     done = await execute([Call(CreateProfile(SPOKE))], context, store)
     assert done.stop is None
     assert seen == [(frozenset({SPOKE}), False)]
     state = store.load()
-    assert (state.pending, SPOKE in state.ids, SPOKE in context.new) == (
+    assert (state.pending, SPOKE in state.ids, SPOKE in new_resources(context)) == (
         frozenset(),
         True,
-        True,
+        False,
     )
 
 
@@ -169,8 +185,26 @@ async def test_a_failed_create_stops_and_keeps_pending(tmp_path: Path) -> None:
     done = await execute([Call(CreateProfile(SPOKE))], context, store)
     assert done.stop is not None
     assert done.stop.step == 1
-    assert done.stop.reason.startswith("the call failed: ")
+    assert re.match(r"^the call failed: .*; nothing sent$", done.stop.reason)
     assert store.load().pending == {SPOKE}
+
+
+async def test_a_licence_read_whose_answer_is_lost_sends_nothing(
+    tmp_path: Path,
+) -> None:
+    fake = FakeVco("08-hub-designated")
+    store = FolderStore(tmp_path, "lab")
+    await record_all(fake, DOCS, store)
+    context = await context_for(fake, DOCS, store)
+    fake.lose_next(LICENCES)
+    op = ProvisionEdge(SPOKE_1, SPOKE, "edge6X0", LICENCE)
+    done = await execute([Call(op)], context, store)
+    assert done.stop is not None
+    assert (done.sent, done.stop.reason) == (
+        0,
+        "the call failed: cannot read the licences: the answer was lost; nothing sent",
+    )
+    assert PROVISION not in methods(fake)
 
 
 async def test_a_failed_module_write_stops(tmp_path: Path) -> None:
@@ -181,12 +215,65 @@ async def test_a_failed_module_write_stops(tmp_path: Path) -> None:
     done = await execute(steps_of(context, docs), context, store)
     assert done.stop is not None
     assert (done.done, done.sent, done.stop.step) == (0, 0, 1)
-    assert done.stop.reason.startswith("the call failed: ")
+    assert re.match(r"^the call failed: .*; nothing sent$", done.stop.reason)
     assert store_text(tmp_path) == before
 
 
+async def test_a_failed_reread_after_a_sent_write_says_it_was_sent(
+    tmp_path: Path,
+) -> None:
+    docs = spoke_changed(lease=True)
+    fake, store, context = await applied(tmp_path, docs)
+    fake.fail_next("enterprise/getEnterprise", nth=2)
+    done = await execute(steps_of(context, docs), context, store)
+    assert done.stop is not None
+    assert (done.sent, done.stop.step) == (1, 1)
+    assert done.stop.reason.startswith(
+        "the step was sent, but the re-read after it failed: cannot read the enterprise"
+    )
+
+
+async def test_a_failed_fetch_before_a_write_sends_nothing(tmp_path: Path) -> None:
+    docs = spoke_changed(lease=True)
+    fake, store, context = await applied(tmp_path, docs)
+    fake.fail_next("enterprise/getEnterprise", nth=1)
+    done = await execute(steps_of(context, docs), context, store)
+    assert done.stop is not None
+    assert done.sent == 0
+    assert re.match(
+        r"^the re-read failed: cannot read the enterprise.*; nothing sent$",
+        done.stop.reason,
+    )
+
+
+async def test_a_lost_answer_counts_as_sent(tmp_path: Path) -> None:
+    docs = spoke_changed(lease=True)
+    fake, store, context = await applied(tmp_path, docs)
+    fake.lose_next(UPDATE)
+    done = await execute(steps_of(context, docs), context, store)
+    assert done.stop is not None
+    assert (done.sent, done.stop.step) == (1, 1)
+    assert done.stop.reason.endswith("the VCO may have applied it")
+
+
+async def test_a_refused_connection_sends_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    docs = spoke_changed(lease=True)
+    _, store, context = await applied(tmp_path, docs)
+
+    async def refuse(*_: object) -> None:
+        raise httpx2.ConnectError("refused")
+
+    monkeypatch.setattr(execute_module, "write_module", refuse)
+    done = await execute(steps_of(context, docs), context, store)
+    assert done.stop is not None
+    assert done.sent == 0
+    assert done.stop.reason == "the call failed: refused; nothing sent"
+
+
 def writes(fake: FakeVco) -> list[str]:
-    return [m for m in methods(fake) if not m.split("/")[1].startswith("get")]
+    return [m for m in methods(fake) if is_write(m)]
 
 
 async def test_the_step_limit_stops_after_k_steps(tmp_path: Path) -> None:
@@ -225,10 +312,6 @@ async def test_a_new_resource_is_recorded_after_its_last_build_step(
     assert store.load().previous[HUB] == state_after(None, wanted, ())
 
 
-def under(flat: Flat, prefix: FieldPath) -> dict[FieldPath, object]:
-    return {p: v for p, v in flat.leaves.items() if starts_with(p, prefix)}
-
-
 async def test_a_recorded_resource_is_written_per_verified_step(
     tmp_path: Path,
 ) -> None:
@@ -243,12 +326,12 @@ async def test_a_recorded_resource_is_written_per_verified_step(
     assert done.done == 1
     stored = store.load().previous[SPOKE]
     assert stored == with_changes(previous, first.changes)
-    assert under(stored, POLICY) == under(previous, POLICY)
+    assert under(stored.leaves, (POLICY,)) == under(previous.leaves, (POLICY,))
 
 
 async def test_a_held_field_keeps_its_previous_value(tmp_path: Path) -> None:
     docs = spoke_changed(rule=True)
-    fake = FakeVco(STAGE)
+    fake = FakeVco(SPOKE_EDGES_STAGE)
     store = FolderStore(tmp_path, "lab")
     await record_all(fake, U1, store)
     recorded = store.load().previous[SPOKE]
@@ -265,7 +348,7 @@ async def test_a_held_field_keeps_its_previous_value(tmp_path: Path) -> None:
 
 async def test_a_drifted_leaf_in_a_written_field_is_kept(tmp_path: Path) -> None:
     docs = spoke_changed(lease=True)
-    fake = FakeVco(STAGE)
+    fake = FakeVco(SPOKE_EDGES_STAGE)
     store = FolderStore(tmp_path, "lab")
     await record_all(fake, U1, store)
     context = await context_for(fake, U1, store)
@@ -329,8 +412,8 @@ RULES: Final[FieldPath] = ("segments", GLOBAL_SEGMENT, "default_rules")
 SEGMENT: Final[FieldPath] = ("segments", GLOBAL_SEGMENT)
 
 
-def under_rules(flat: Flat) -> dict[FieldPath, object]:
-    return under(flat, RULES)
+def under_rules(flat: Flat) -> Mapping[FieldPath, object]:
+    return under(flat.leaves, (RULES,))
 
 
 async def test_a_fresh_build_replans_nothing_for_the_hub(tmp_path: Path) -> None:
@@ -342,12 +425,6 @@ async def test_a_fresh_build_replans_nothing_for_the_hub(tmp_path: Path) -> None
     again = await context_for(fake, DOCS, store)
     assert HUB not in {c.key for c in again.plan.resources}
     assert under_rules(store.load().previous[HUB]) == {}
-
-
-def lower_default_rule(row: dict[str, Any]) -> None:
-    qos = row["data"]["segments"][0]["defaults"][0]["action"]["QoS"]
-    for scheduler in ("rxScheduler", "txScheduler"):
-        qos[scheduler]["priority"] = "low"
 
 
 def without_default_rules(profile: Profile) -> Profile:
@@ -362,7 +439,7 @@ def without_default_rules(profile: Profile) -> Profile:
 async def test_default_rules_no_longer_stated_are_released(tmp_path: Path) -> None:
     hub = without_default_rules(with_rule_priority(U1.profiles["ut1-hub"], "low"))
     docs = with_profile(U1, hub)
-    fake = FakeVco(STAGE)
+    fake = FakeVco(SPOKE_EDGES_STAGE)
     store = FolderStore(tmp_path, "lab")
     await record_all(fake, U1, store)
     recorded = under_rules(store.load().previous[HUB])
@@ -457,7 +534,39 @@ async def test_a_segment_stated_fully_after_it_was_omitted_plans_quietly(
     for docs in (with_hub_segments({GLOBAL_SEGMENT: Segment()}), with_hub_segments({})):
         await ran(fake, store, docs)
     context = await ran(fake, store, DOCS)
-    stated = under(flatten(context.desired[HUB]), SEGMENT)
-    assert under(store.load().previous[HUB], SEGMENT) == stated
+    stated = under(flatten(context.desired[HUB]).leaves, (SEGMENT,))
+    assert under(store.load().previous[HUB].leaves, (SEGMENT,)) == stated
     again = await context_for(fake, DOCS, store)
     assert HUB not in {c.key for c in again.plan.resources}
+
+
+async def test_a_create_answered_with_no_id_stops_and_counts_as_sent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = FolderStore(tmp_path, "lab")
+    context = await context_for(FakeVco(), DOCS, store)
+
+    async def no_id(*_: object) -> None:
+        return None
+
+    monkeypatch.setattr(execute_module, "send", no_id)
+    done = await execute(steps_of(context, DOCS), context, store)
+    assert done.stop is not None
+    assert done.sent == 1
+    assert done.stop.reason == "the step was sent, but the VCO answered no ID"
+
+
+async def test_a_refused_connection_on_a_call_sends_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = FolderStore(tmp_path, "lab")
+    context = await context_for(FakeVco(), DOCS, store)
+
+    async def refuse(*_: object) -> None:
+        raise httpx2.ConnectError("refused")
+
+    monkeypatch.setattr(execute_module, "send", refuse)
+    done = await execute(steps_of(context, DOCS), context, store)
+    assert done.stop is not None
+    assert done.sent == 0
+    assert done.stop.reason == "the call failed: refused; nothing sent"

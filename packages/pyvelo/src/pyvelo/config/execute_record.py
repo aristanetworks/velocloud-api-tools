@@ -18,17 +18,23 @@ from pyvelo.config.compare import (
     ResourceComparison,
     same_value,
 )
-from pyvelo.config.flatten import FieldPath, Flat, flatten, starts_with
+from pyvelo.config.flatten import FieldPath, Flat, flatten, within
 from pyvelo.config.model import ResourceKey, Wanted
 from pyvelo.config.operations import Operation
 from pyvelo.config.plan import Plan, resource_order
 from pyvelo.config.read import Observation, Seen, observed_flat
 from pyvelo.config.snapshot import Module, Snapshot
-from pyvelo.config.state import Building, StateStore, state_after, with_changes
+from pyvelo.config.state import (
+    Building,
+    StateStore,
+    forget,
+    state_after,
+    with_changes,
+)
 from pyvelo.config.steps import Call, Step, binding_field, holding, source_of
 from pyvelo.core.json import ABSENT
 
-_CALL_FIELDS: Final[Mapping[type, FieldPath]] = {
+_CALL_FIELDS: Final[Mapping[type[Operation], FieldPath]] = {
     ops.AssignProfile: ("profile",),
     ops.UpdateAddressGroup: ("prefixes",),
 }
@@ -46,7 +52,6 @@ class Context:
     """D with defaults, as the plan compared it."""
     plan: Plan
     previous: dict[ResourceKey, Flat]
-    new: set[ResourceKey]
     version: Callable[[], str]
     holds: Mapping[ResourceKey, Mapping[FieldPath, str]]
     """The paths the plan's reading held, by resource."""
@@ -89,25 +94,21 @@ def _changes(step: Step, context: Context) -> tuple[FieldChange, ...]:
     return tuple(
         c
         for c in (comparison.changes if comparison is not None else ())
-        if c.outcome is FieldOutcome.APPLY
-        and any(starts_with(c.path, f) for f in fields)
+        if c.outcome is FieldOutcome.APPLY and within(c.path, fields)
     )
 
 
 def new_resources(context: Context) -> set[ResourceKey]:
-    """The scheduled resources with no state: created this run or planned new."""
-    planned = {c.key for c in context.plan.resources if c.new}
+    """The scheduled resources the plan marks new that have no state yet."""
     return {
-        key
-        for key in (context.new | planned) & context.scheduled
-        if key not in context.previous
+        c.key
+        for c in context.plan.resources
+        if c.new and c.key in context.scheduled and c.key not in context.previous
     }
 
 
 def _drop(key: ResourceKey, context: Context, store: StateStore) -> None:
-    store.drop_id(key)
-    store.drop_resource(key)
-    store.drop_building(key)
+    forget(store, key)
     _ = context.previous.pop(key, None)
 
 
@@ -168,7 +169,7 @@ def _settled(
         or (
             c.outcome is FieldOutcome.APPLY
             and found is not None
-            and not any(starts_with(c.path, h) for h in found.held)
+            and not within(c.path, found.held)
             and same_value(leaves.get(c.path, ABSENT), c.desired)
         )
     }

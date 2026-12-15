@@ -9,11 +9,13 @@ from pydantic import TypeAdapter, ValidationError
 
 from pyvelo.config.bindings.base import Read, Unrepresentable
 from pyvelo.config.flatten import render_value
+from pyvelo.config.identity import ConfiguredWire
 from pyvelo.config.load import validation_problems
-from pyvelo.config.snapshot import EdgeWire, Module, ProfileWire
+from pyvelo.config.snapshot import Module
 from pyvelo.core.json import ABSENT, Json, Value, is_dict, is_list, same_json
 
 UNSUPPORTED: Final = "edge overrides are not supported yet"
+SEGMENT_REF: Final = "deviceSettings:segment"
 
 
 def as_object(value: Json) -> dict[str, Json]:
@@ -35,7 +37,7 @@ def rows_at(value: Json, *path: str) -> list[dict[str, Json]]:
     return [row for row in as_list(value) if is_dict(row)]
 
 
-def module_data(wire: ProfileWire | EdgeWire, name: Module) -> dict[str, Json]:
+def module_data(wire: ConfiguredWire, name: Module) -> dict[str, Json]:
     """The data of module *name*, which the snapshot keeps only as an object."""
     data = wire.modules[name].get("data")
     if not is_dict(data):
@@ -51,9 +53,7 @@ def module_refs(module: Mapping[str, Json], ref: str) -> list[dict[str, Json]]:
     return [row for row in rows if is_dict(row)]
 
 
-def refs(
-    wire: ProfileWire | EdgeWire, module: Module, ref: str
-) -> list[dict[str, Json]]:
+def refs(wire: ConfiguredWire, module: Module, ref: str) -> list[dict[str, Json]]:
     """The rows of *ref* in module *module*, whether stored as one row or a list."""
     return module_refs(wire.modules.get(module, {}), ref)
 
@@ -73,7 +73,7 @@ def segment_name(segment: dict[str, Json]) -> str:
 
 
 def per_segment[T](
-    wire: ProfileWire | EdgeWire,
+    wire: ConfiguredWire,
     module: Module,
     read: Callable[[str, dict[str, Json]], Read[T] | None],
 ) -> Read[dict[str, Read[T]]]:
@@ -97,7 +97,7 @@ def per_segment[T](
 
 
 def segments_where(
-    wire: ProfileWire | EdgeWire,
+    wire: ConfiguredWire,
     module: Module,
     test: Callable[[dict[str, Json]], bool],
 ) -> Read[frozenset[str]]:
@@ -118,7 +118,7 @@ def module_segment_refs(
     """The rows of *ref* in device settings *module* that belong to *segment*."""
     owners = {
         owner
-        for row in module_refs(module, "deviceSettings:segment")
+        for row in module_refs(module, SEGMENT_REF)
         if row.get("name") == segment and isinstance(owner := row.get("logicalId"), str)
     }
     return [
@@ -126,14 +126,12 @@ def module_segment_refs(
     ]
 
 
-def segment_refs(
-    wire: ProfileWire | EdgeWire, ref: str, segment: str
-) -> list[dict[str, Json]]:
+def segment_refs(wire: ConfiguredWire, ref: str, segment: str) -> list[dict[str, Json]]:
     """The rows of device settings ref *ref* that belong to segment *segment*."""
     return module_segment_refs(wire.modules.get("deviceSettings", {}), ref, segment)
 
 
-def segment_ids(wire: ProfileWire | EdgeWire) -> dict[int, str]:
+def segment_ids(wire: ConfiguredWire) -> dict[int, str]:
     """Segment names by segment ID, from the device settings' segment entries."""
     entries = module_data(wire, "deviceSettings").get("segments")
     found: dict[int, str] = {}

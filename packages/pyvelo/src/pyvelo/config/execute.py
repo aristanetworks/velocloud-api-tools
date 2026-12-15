@@ -28,8 +28,8 @@ from pyvelo.config.execute_record import (
     record_step,
     record_unstepped,
 )
-from pyvelo.config.execute_write import ModuleWrite, build_write, module_of, under
-from pyvelo.config.flatten import flatten
+from pyvelo.config.execute_write import ModuleWrite, build_write, module_of
+from pyvelo.config.flatten import flatten, under
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.observe import ObserveError
 from pyvelo.config.read import Seen, observed_flat, read_snapshot
@@ -47,6 +47,14 @@ _FAILED: Final = (
     ValidationError,
 )
 
+_MAYBE_SENT: Final = (
+    httpx2.ReadTimeout,
+    httpx2.ReadError,
+    httpx2.RemoteProtocolError,
+    httpx2.WriteTimeout,
+    httpx2.WriteError,
+)
+
 
 @dataclass(frozen=True)
 class Stop:
@@ -59,7 +67,7 @@ class Stop:
 
 @dataclass(frozen=True)
 class Executed:
-    """The steps verified, the calls and writes sent, and the stop if any."""
+    """The steps verified, the steps sent (a lost answer counts), and any stop."""
 
     done: int
     sent: int
@@ -70,6 +78,13 @@ class _Stopped(Exception):  # noqa: N818 (a stop, not an error)
     """A step's reason to stop."""
 
 
+def _lost(error: Exception) -> _Stopped:
+    return _Stopped(
+        f"the step was sent, but its answer was lost: {error};"
+        " the VCO may have applied it"
+    )
+
+
 @dataclass
 class _Run:
     steps: Sequence[Step]
@@ -78,14 +93,18 @@ class _Run:
     seen: Seen
     sent: int = 0
 
-    async def _read(self) -> Snapshot:
+    async def _read(self, *, sent: bool) -> Snapshot:
         try:
             return await self.context.reread()
         except _FAILED as error:
-            raise _Stopped(f"the call failed: {error}") from error
+            if sent:
+                raise _Stopped(
+                    f"the step was sent, but the re-read after it failed: {error}"
+                ) from error
+            raise _Stopped(f"the re-read failed: {error}; nothing sent") from error
 
-    async def _reread(self) -> None:
-        self.context.snapshot = await self._read()
+    async def _reread(self, *, sent: bool) -> None:
+        self.context.snapshot = await self._read(sent=sent)
         self.seen = read_snapshot(self.context.snapshot)
 
     def _mark(self, key: ResourceKey, sending: Sending) -> None:
@@ -108,15 +127,17 @@ class _Run:
         ctx = Desired.of(context.snapshot, context.version())
         try:
             made = await send(context.client, op, context.snapshot, ctx)
+        except _MAYBE_SENT as error:
+            self.sent += 1
+            raise _lost(error) from error
         except _FAILED as error:
-            raise _Stopped(f"the call failed: {error}") from error
+            raise _Stopped(f"the call failed: {error}; nothing sent") from error
         self.sent += 1
         if create:
             if made is None:
-                raise _Stopped("the call failed: the VCO answered no ID")
+                raise _Stopped("the step was sent, but the VCO answered no ID")
             self.store.set_id(key, made)
-            context.new.add(key)
-        await self._reread()
+        await self._reread(sent=True)
         if problems := call_problems(op, context.snapshot, made):
             raise _Stopped("; ".join(problems))
 
@@ -129,7 +150,7 @@ class _Run:
 
     async def _built(self, step: Write, index: int) -> tuple[ModuleWrite, Snapshot]:
         key = step.resource
-        fetched = await self._read()
+        fetched = await self._read(sent=False)
         try:
             self._outside(fetched, index)
             source = module_of(step.source)
@@ -155,10 +176,13 @@ class _Run:
                     built.refs,
                     enterprise_of(fetched),
                 )
+            except _MAYBE_SENT as error:
+                self.sent += 1
+                raise _lost(error) from error
             except _FAILED as error:
-                raise _Stopped(f"the call failed: {error}") from error
+                raise _Stopped(f"the call failed: {error}; nothing sent") from error
             self.sent += 1
-        await self._reread()
+        await self._reread(sent=bool(built.changes))
         if built.value is None:
             return
         found = self.seen.get(key)

@@ -10,6 +10,7 @@ from pyvelo.config.bindings.base import (
     Unrepresentable,
 )
 from pyvelo.config.bindings.helpers import (
+    SEGMENT_REF,
     as_list,
     as_object,
     built,
@@ -80,14 +81,17 @@ def hub_objects(wire: ProfileWire, names: Names) -> dict[tuple[str, str], bool]:
     """Whether each edgeHub object listed, by segment and hub edge, has backhaul."""
     segments = {
         name
-        for row in refs(wire, "deviceSettings", "deviceSettings:segment")
+        for row in refs(wire, "deviceSettings", SEGMENT_REF)
         if isinstance(name := row.get("name"), str)
     }
     found: dict[tuple[str, str], bool] = {}
     for segment in sorted(segments):
         for row in segment_refs(wire, HUB_REF, segment):
-            roles = names.hub_roles.get(str(row.get("logicalId")))
-            edge = names.edges.get(str(as_object(row.get("data")).get("logicalId")))
+            service = row.get("logicalId")
+            hub = as_object(row.get("data")).get("logicalId")
+            if not isinstance(service, str) or not isinstance(hub, str):
+                continue
+            roles, edge = names.hub_roles.get(service), names.edges.get(hub)
             if roles is not None and edge is not None:
                 found[segment, edge] = roles.get("backHaulEdge") is True
     return found

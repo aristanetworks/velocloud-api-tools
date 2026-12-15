@@ -17,6 +17,8 @@ from pyvelo.config.flatten import (
     owned_when_stated,
     shape_of,
     starts_with,
+    under,
+    within,
 )
 from pyvelo.config.load import load_documents
 from pyvelo.config.model import RESOURCES, Profile, Resource, ResourceKey
@@ -26,7 +28,7 @@ from pyvelo.config.model.profile import Segment, Trunk
 from pyvelo.config.overlay import binding_fields, field_value, written
 from pyvelo.config.ownership import KeyedMap, Ordered, Set
 from pyvelo.config.problems import DocumentError
-from pyvelo.config.state import state_after
+from pyvelo.config.state import state_after, with_changes
 from pyvelo.config.steps import Write
 from pyvelo.core.json import ABSENT
 from schedule_documents import DEFAULTED, HUB, SPOKE
@@ -83,7 +85,7 @@ def value_at(resource: Resource, path: FieldPath) -> object:
 
 
 def rebuilt(resource: Resource, path: FieldPath) -> object:
-    leaves = {p: v for p, v in flatten(resource).leaves.items() if starts_with(p, path)}
+    leaves = under(flatten(resource).leaves, (path,))
     if len(path) == 1:
         return field_value(type(resource), path[0], leaves)
     own = {p[2:]: v for p, v in leaves.items()}
@@ -127,8 +129,8 @@ EMPTY_REFUSED: Final[Mapping[tuple[str, str], Callable[[Path], None]]] = {
 }
 
 
-def test_no_binding_field_confuses_none_with_empty(tmp_path: Path) -> None:
-    found: list[tuple[str, str]] = []
+def optional_collections() -> set[tuple[str, type[BaseModel], str]]:
+    found: set[tuple[str, type[BaseModel], str]] = set()
     for kind, registries in BY_KIND.items():
         bound = [(RESOURCES[kind], b.field) for b in registries.resource]
         bound += [(SEGMENT_MODELS[kind], b.field) for b in registries.segment]
@@ -137,10 +139,38 @@ def test_no_binding_field_confuses_none_with_empty(tmp_path: Path) -> None:
             _, shape = shape_of(annotation, model.model_fields[field].metadata)
             collection = isinstance(shape, KeyedMap | Set | Ordered)
             if collection and type(None) in get_args(annotation):
-                found.append((model.__name__, field))
-    assert set(found) <= EMPTY_REFUSED.keys(), found
+                found.add((kind, model, field))
+    return found
+
+
+def test_default_rules_are_the_only_optional_collection_binding_field() -> None:
+    assert {(k, f) for k, _, f in optional_collections()} == {
+        ("Profile", "default_rules")
+    }
+
+
+def test_no_binding_field_confuses_none_with_empty(tmp_path: Path) -> None:
+    found = {(m.__name__, f) for _, m, f in optional_collections()}
+    assert found <= EMPTY_REFUSED.keys(), found
     for key in found:
         EMPTY_REFUSED[key](tmp_path / "_".join(key))
+
+
+def test_empty_default_rules_plan_as_unstated_ones_do() -> None:
+    hub = stage_read("17-spoke-edges", HUB).value
+    assert isinstance(hub, Profile)
+    segment = hub.segments[GLOBAL_SEGMENT]
+    assert segment.default_rules
+    seen = flatten(hub)
+
+    def planned(rules: object) -> tuple[FieldChange, ...]:
+        stated = segment.model_copy(update={"default_rules": rules})
+        wanted = flatten(hub.model_copy(update={"segments": {GLOBAL_SEGMENT: stated}}))
+        return compare_resource(HUB, seen, wanted, seen, engine_created=True).changes
+
+    empty, unstated = planned({}), planned(None)
+    assert empty == unstated
+    assert {c.outcome for c in empty} == {FieldOutcome.RELEASED}
 
 
 def apply_changes(
@@ -154,8 +184,7 @@ def apply_changes(
     return tuple(
         c
         for c in comparison.changes
-        if c.outcome is FieldOutcome.APPLY
-        and any(starts_with(c.path, f) for f in fields)
+        if c.outcome is FieldOutcome.APPLY and within(c.path, fields)
     )
 
 
@@ -233,6 +262,28 @@ def test_written_keeps_a_drifted_leaf() -> None:
     result = flatten(written(observed, desired, write, new=False)).leaves
     assert result[lease] == flatten(observed).leaves[lease]
     assert result[guest] == flatten(desired).leaves[guest]
+
+
+def test_written_overlays_the_changes_as_the_state_does() -> None:
+    guest = ("vlans", "guest", "dhcp", "lease")
+    security = ("segments", GLOBAL_SEGMENT, "cloud_security")
+    observed = with_lease(spoke(), "corp", "12h")
+    seen = flatten(observed)
+    dropped = [p for p in seen.leaves if starts_with(p, security)]
+    changes = (
+        FieldChange(guest, FieldOutcome.APPLY, seen.leaves[guest], "8h", "4h"),
+        *(
+            FieldChange(p, FieldOutcome.APPLY, seen.leaves[p], ABSENT, seen.leaves[p])
+            for p in dropped
+        ),
+    )
+    write = Write(SPOKE, "deviceSettings", changes, "build")
+    fields = binding_fields(observed, "deviceSettings")
+    result = flatten(written(observed, observed, write, new=False))
+    expected = with_changes(seen, changes)
+    assert dropped
+    assert under(result.leaves, fields) == under(expected.leaves, fields)
+    assert not under(result.leaves, (security,))
 
 
 def test_written_of_a_new_resource_takes_desired_whole() -> None:

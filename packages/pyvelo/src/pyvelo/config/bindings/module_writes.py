@@ -15,8 +15,8 @@ from pyvelo.config.bindings.puts import (
     Put,
     SegmentPut,
 )
-from pyvelo.config.bindings.resources_ops import CREATION_WRITES
 from pyvelo.config.flatten import owned_when_stated
+from pyvelo.config.identity import ConfiguredWire, wire_of
 from pyvelo.config.model import Edge, Profile, ResourceKey
 from pyvelo.config.snapshot import EdgeWire, Module, ProfileWire, Snapshot, vco_id
 from pyvelo.core.json import Json, is_dict, same_json
@@ -24,28 +24,10 @@ from pyvelo.core.json import Json, is_dict, same_json
 CREATION_PUTS: Final[Mapping[Module, Callable[[ProfileWire, Desired], ProfileWire]]] = {
     "firewall": put_creation_settings
 }
-if tuple(CREATION_PUTS) != CREATION_WRITES["Profile"]:
-    raise ValueError(
-        f"creation puts {tuple(CREATION_PUTS)} differ from the creation writes"
-        f" {CREATION_WRITES['Profile']}"
-    )
-
-
-def wire_of(
-    snapshot: Snapshot, key: ResourceKey
-) -> ProfileWire | EdgeWire | dict[str, Json]:
-    """The wire *snapshot* holds for *key*; KeyError when it holds none."""
-    match key.kind:
-        case "Profile":
-            return snapshot.profiles[key.name]
-        case "Edge":
-            return snapshot.edges[key.name]
-        case "AddressGroup":
-            return snapshot.address_groups[key.name]
 
 
 def _puts(
-    wire: ProfileWire | EdgeWire,
+    wire: ConfiguredWire,
 ) -> tuple[Put[Any, Any] | SegmentPut[Any, Any], ...]:
     if isinstance(wire, ProfileWire):
         return (*PROFILE_PUTS, *PROFILE_SEGMENT_PUTS)
@@ -57,7 +39,7 @@ def _stated(model: BaseModel, field: str) -> bool:
     return not (unstated and owned_when_stated(type(model), field))
 
 
-def put_source[W: (ProfileWire, EdgeWire)](
+def put_source[W: ConfiguredWire](
     wire: W, source: Module, value: Profile | Edge, ctx: Desired
 ) -> W:
     """*wire* with every registered put of module *source* writing *value*'s fields."""
@@ -81,7 +63,7 @@ def put_creation(wire: ProfileWire, source: Module, ctx: Desired) -> ProfileWire
 
 
 def module_payload(
-    wire: ProfileWire | EdgeWire, source: Module
+    wire: ConfiguredWire, source: Module
 ) -> tuple[int, dict[str, Json], dict[str, Json]]:
     """Module *source*'s ID, data and refs (``{}`` for none), as an update sends."""
     module = wire.modules[source]
@@ -92,14 +74,13 @@ def module_payload(
 
 
 def _module(snapshot: Snapshot, key: ResourceKey, source: Module) -> Json:
-    match key.kind:
-        case "Profile":
-            wire = snapshot.profiles.get(key.name)
-        case "Edge":
-            wire = snapshot.edges.get(key.name)
-        case "AddressGroup":
-            return None
-    return None if wire is None else wire.modules.get(source)
+    try:
+        wire = wire_of(snapshot, key)
+    except KeyError:
+        return None
+    if not isinstance(wire, ProfileWire | EdgeWire):
+        return None
+    return wire.modules.get(source)
 
 
 def module_changed(

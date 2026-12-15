@@ -3,7 +3,7 @@ import shutil
 from pathlib import Path
 
 import pytest
-from lab_stages import snapshot
+from lab_stages import SPOKE_EDGES_STAGE, snapshot
 from lab_vco import LabVco
 from pyvelo.config.__main__ import main
 from pyvelo.config.compare import (
@@ -23,7 +23,6 @@ from pyvelo.core.json import ABSENT, Value
 
 DATA = Path(__file__).parent / "hub_and_spokes"
 GOLDEN = Path(__file__).parent / "hub_and_spokes.plan.txt"
-STAGE = "17-spoke-edges"
 
 
 def offline_text() -> str:
@@ -203,7 +202,7 @@ def test_observe_command_prints_observations(
 def test_observe_command_refuses_another_enterprise(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    vco = LabVco(STAGE, enterprise="another")
+    vco = LabVco(SPOKE_EDGES_STAGE, enterprise="another")
     assert main(["observe", str(DATA)], client=vco.client()) == 1
     captured = capsys.readouterr()
     assert captured.out == ""
@@ -216,7 +215,7 @@ def test_observe_command_reports_problems(
     broken = tmp_path / "docs"
     shutil.copytree(DATA, broken)
     (broken / "target.yaml").unlink()
-    vco = LabVco(STAGE)
+    vco = LabVco(SPOKE_EDGES_STAGE)
     assert main(["observe", str(broken)], client=vco.client()) == 1
     assert "target.yaml" in capsys.readouterr().err
     assert vco.calls == []

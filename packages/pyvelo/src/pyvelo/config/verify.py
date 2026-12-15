@@ -2,7 +2,7 @@
 
 from pyvelo.config import operations as ops
 from pyvelo.config.compare import same_value
-from pyvelo.config.flatten import flatten, render_path, starts_with
+from pyvelo.config.flatten import flatten, render_path, within
 from pyvelo.config.identity import ids_by_name
 from pyvelo.config.model import Resource
 from pyvelo.config.operations import Operation
@@ -22,11 +22,7 @@ def write_problems(
     }
     read = observed_flat(observation).leaves
     sent = flatten(value).leaves
-    paths = {
-        path
-        for path in read.keys() | sent.keys()
-        if any(starts_with(path, field) for field in fields)
-    }
+    paths = {path for path in read.keys() | sent.keys() if within(path, fields)}
     return tuple(
         render_path(path)
         for path in sorted(paths)

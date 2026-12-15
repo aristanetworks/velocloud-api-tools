@@ -1,9 +1,10 @@
 import copy
+import json
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
-from fake_vco import FakeVco, held, rpc
+from fake_vco import UPDATE, FakeVco, held, rpc
 from fake_vco_behaviours import NotModelled
 from lab_replay import lab_edge_module
 from lab_stages import FIXTURES, WRITE_CHECKS, stage_json
@@ -19,6 +20,8 @@ HUB_REF = "deviceSettings:vpn:edgeHub"
 CHECK2 = "02-profile-vlan-edge-rows"
 CHECK3 = "03-edge-prefix"
 CHECK10 = "10-vlan-pool-prefixes"
+CHECK11 = "11-vpn-off"
+VPN_BACK_ON = WRITE_CHECKS / "pairs" / "vpn-back-on.json"
 
 
 def found(stage: str, root: Path = FIXTURES) -> Row:
@@ -32,7 +35,7 @@ def module(stage: Row, kind: str, name: str, which: str = "deviceSettings") -> R
 def save(fake: FakeVco, row: Row, data: Json, refs: Json) -> Row:
     update = {"data": copy.deepcopy(data), "refs": copy.deepcopy(refs)}
     params = {"id": row["id"], "_update": update, "returnData": True}
-    return rpc(fake, "configuration/updateConfigurationModule", params)
+    return rpc(fake, UPDATE, params)
 
 
 def unscrubbed(row: Row) -> Row:
@@ -322,3 +325,55 @@ def test_an_edge_write_missing_a_vlan_address_is_refused() -> None:
     )
     assert fake.store.vpn_check
     assert held(fake, sent["configurationId"])["version"] == sent["version"]
+
+
+def vpn_turned_off(which: str) -> None:
+    fake = FakeVco(f"{CHECK11}.2-restore", root=WRITE_CHECKS)
+    start = module(found(f"{CHECK11}.2-restore", WRITE_CHECKS), "profiles", "chk-11-sp")
+    end = found(f"{CHECK11}.3-vpn-off-cleared", WRITE_CHECKS)
+    assert "result" in save(
+        fake, start, module(end, "profiles", "chk-11-sp")["data"], start["refs"]
+    )
+    expected = module(end, "profiles", "chk-11-sp", which)
+    assert comparable(held(fake, start["configurationId"], which)) == comparable(
+        expected
+    )
+
+
+def test_turning_a_vpn_off_keeps_the_hub_row_as_the_vco_does() -> None:
+    vpn_turned_off("deviceSettings")
+
+
+def test_turning_conditional_backhaul_off_clears_the_qos_marks_as_the_vco_does() -> (
+    None
+):
+    vpn_turned_off("QOS")
+
+
+def qos_marks(row: Row) -> set[bool]:
+    return {
+        rule["action"]["allowConditionalBh"]
+        for entry in row["data"]["segments"]
+        for rule in [*entry["rules"], *entry["defaults"]]
+    }
+
+
+def test_turning_conditional_backhaul_back_on_sets_the_qos_marks_as_the_vco_does() -> (
+    None
+):
+    pair = json.loads(VPN_BACK_ON.read_text())
+    stage = f"{CHECK11}.3-vpn-off-cleared"
+    fake = FakeVco(stage, root=WRITE_CHECKS)
+    sent = module(found(stage, WRITE_CHECKS), "profiles", "chk-11-sp")
+    data = copy.deepcopy(sent["data"])
+    (segment,) = data["segments"]
+    assert segment["vpn"] == pair["before"]["vpn"]
+    (hub,) = pair["sent"]["vpn"]["backHaulEdges"]
+    seed_hub = sent["refs"][HUB_REF]["data"]["logicalId"]
+    segment["vpn"] = swapped(pair["sent"]["vpn"], {hub["logicalId"]: seed_hub})
+    config_id = sent["configurationId"]
+    before = set(pair["before"]["allowConditionalBh"].values())
+    assert qos_marks(held(fake, config_id, "QOS")) == before == {False}
+    assert "result" in save(fake, sent, data, sent["refs"])
+    after = set(pair["after"]["allowConditionalBh"].values())
+    assert qos_marks(held(fake, config_id, "QOS")) == after == {True}

@@ -19,8 +19,6 @@ from pyvelo.wire.families import family_of
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from pyvelo.config.ownership import Kind
-
 CALL_CAP: Final = 2000
 CREATED: Final = "2026-12-13T00:00:00.000Z"
 EDGE_LIST: Final = "enterprise/getEnterpriseEdgeList"
@@ -28,6 +26,10 @@ CLONE: Final = "configuration/cloneEnterpriseTemplate"
 SECRETS: Final = "edge/setSecureDeviceSecretsOption"
 MOVE: Final = "edge/setEdgeEnterpriseConfiguration"
 PROVISION: Final = "edge/edgeProvision"
+UPDATE: Final = "configuration/updateConfigurationModule"
+ENABLE_HUB: Final = "edge/enableEdgeForEdgeHub"
+ENABLE_BACKHAUL: Final = "edge/enableEdgeForBackHaul"
+DISABLE_HUB: Final = "edge/disableEdgeForEdgeHub"
 PENDING: Final = {"activationState": "PENDING", "edgeState": "NEVER_ACTIVATED"}
 
 
@@ -115,12 +117,7 @@ class FakeVco:
 def held(
     fake: FakeVco, config_id: int, which: str = "deviceSettings"
 ) -> dict[str, Any]:
-    (row,) = (
-        r
-        for r in fake.store.rows.values()
-        if (r["configurationId"], r["name"]) == (config_id, which)
-    )
-    return row
+    return fake.store.module_row(config_id, which)
 
 
 def rpc(fake: FakeVco, method: str, params: dict[str, Any]) -> dict[str, Any]:
@@ -130,9 +127,9 @@ def rpc(fake: FakeVco, method: str, params: dict[str, Any]) -> dict[str, Any]:
 
 
 async def snapshot_of(fake: FakeVco, docs: Documents) -> Snapshot:
-    names: dict[Kind, frozenset[str]] = {}
-    for key, _ in docs.resources():
-        names[key.kind] = names.get(key.kind, frozenset()) | {key.name}
     return await observe(
-        fake.client(), enterprise=docs.target.enterprise, names=names, ids={}
+        fake.client(),
+        enterprise=docs.target.enterprise,
+        names=docs.resource_names(),
+        ids={},
     )

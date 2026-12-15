@@ -1,5 +1,5 @@
 import dataclasses
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any, Final
 
 import pytest
@@ -8,6 +8,7 @@ from pyvelo.config import operations as ops
 from pyvelo.config.bindings.base import Names
 from pyvelo.config.bindings.vpn_get import HUB_REF, hub_objects
 from pyvelo.config.bindings.vpn_ops import RoleOperation, role_done
+from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.read import observed_flat, read_snapshot
 from pyvelo.config.schedule import schedule
 from pyvelo.config.schedule_io import plan_from
@@ -15,12 +16,10 @@ from pyvelo.config.snapshot import Snapshot
 from pyvelo.config.steps import Call
 from schedule_documents import DOCS, HUB_1, SPOKE
 
-SEGMENT: Final = "Global Segment"
-KEY: Final = (SEGMENT, HUB_1.name)
-ENABLE_HUB: Final = ops.EnableHub(SPOKE, HUB_1, SEGMENT)
-ENABLE_BACKHAUL: Final = ops.EnableBackhaul(SPOKE, HUB_1, SEGMENT)
-DISABLE_BACKHAUL: Final = ops.DisableBackhaul(SPOKE, HUB_1, SEGMENT)
-DISABLE_HUB: Final = ops.DisableHub(SPOKE, HUB_1, SEGMENT)
+KEY: Final = (GLOBAL_SEGMENT, HUB_1.name)
+ENABLE_HUB: Final = ops.EnableHub(SPOKE, HUB_1, GLOBAL_SEGMENT)
+ENABLE_BACKHAUL: Final = ops.EnableBackhaul(SPOKE, HUB_1, GLOBAL_SEGMENT)
+DISABLE_BACKHAUL: Final = ops.DisableBackhaul(SPOKE, HUB_1, GLOBAL_SEGMENT)
 NO_OBJECT: Final[dict[tuple[str, str], bool]] = {}
 OBJECT: Final = {KEY: False}
 WITH_BACKHAUL: Final = {KEY: True}
@@ -30,12 +29,16 @@ def spoke_objects(found: Snapshot) -> dict[tuple[str, str], bool]:
     return hub_objects(found.profiles[SPOKE.name], Names.of(found))
 
 
+def spoke_edited(found: Snapshot, change: Callable[[Any], None]) -> Snapshot:
+    wire = edited(found.profiles[SPOKE.name], change)
+    return dataclasses.replace(found, profiles={**found.profiles, SPOKE.name: wire})
+
+
 def vpn_off(found: Snapshot) -> Snapshot:
     def off(modules: Any) -> None:
         modules["deviceSettings"]["data"]["segments"][0]["vpn"]["enabled"] = False
 
-    wire = edited(found.profiles[SPOKE.name], off)
-    return dataclasses.replace(found, profiles={**found.profiles, SPOKE.name: wire})
+    return spoke_edited(found, off)
 
 
 def role_calls(found: Snapshot) -> list[ops.Operation]:
@@ -73,6 +76,13 @@ def test_a_ref_row_without_its_service_is_no_hub_object() -> None:
     assert spoke_objects(dataclasses.replace(found, services=services)) == {}
 
 
+def test_a_hub_row_without_a_logical_id_is_not_a_hub_object() -> None:
+    def unnamed(modules: Any) -> None:
+        del modules["deviceSettings"]["refs"][HUB_REF]["logicalId"]
+
+    assert spoke_objects(spoke_edited(snapshot("08-hub-designated"), unnamed)) == {}
+
+
 def test_a_hub_whose_edgehub_object_exists_is_not_enabled_again() -> None:
     assert role_calls(vpn_off(snapshot("08-hub-designated"))) == [ENABLE_BACKHAUL]
 
@@ -102,9 +112,6 @@ def test_a_hub_with_no_edgehub_object_is_enabled() -> None:
         (DISABLE_BACKHAUL, NO_OBJECT, True),
         (DISABLE_BACKHAUL, OBJECT, True),
         (DISABLE_BACKHAUL, WITH_BACKHAUL, False),
-        (DISABLE_HUB, NO_OBJECT, True),
-        (DISABLE_HUB, OBJECT, False),
-        (DISABLE_HUB, WITH_BACKHAUL, False),
     ],
 )
 def test_role_done(

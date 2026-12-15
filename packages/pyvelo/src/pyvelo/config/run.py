@@ -5,7 +5,6 @@ from collections.abc import (
     Awaitable,
     Callable,
     Collection,
-    Iterable,
     Iterator,
     Sequence,
 )
@@ -31,7 +30,7 @@ from pyvelo.config.safety import ScheduleRefused
 from pyvelo.config.schedule import Schedule, schedule
 from pyvelo.config.schedule_io import plan_from, render_schedule
 from pyvelo.config.snapshot import Snapshot
-from pyvelo.config.state import Building, State, StateStore
+from pyvelo.config.state import Building, State, StateError, StateStore, forget
 from pyvelo.config.steps import Step
 
 _NO_CLAIMS = Claims({}, frozenset())
@@ -65,18 +64,6 @@ def _unix_ms() -> str:
     return str(time.time_ns() // 1_000_000)
 
 
-def resource_names(
-    documents: Documents, extra: Iterable[ResourceKey] = ()
-) -> dict[Kind, frozenset[str]]:
-    """The names of the files' resources and of *extra*, by kind."""
-    keys = [*(key for key, _ in documents.resources()), *extra]
-    return {
-        kind: frozenset(k.name for k in keys if k.kind == kind)
-        for kind in RESOURCES
-        if any(k.kind == kind for k in keys)
-    }
-
-
 def reader(
     client: VcoClientProtocol,
     documents: Documents,
@@ -86,12 +73,14 @@ def reader(
     """A full observe of the files' names and the stored IDs and pending creates."""
 
     async def reread() -> Snapshot:
-        state = store.load()
+        lines = store.id_lines()
         return await observe(
             client,
             enterprise=documents.target.enterprise,
-            names=resource_names(documents, state.pending),
-            ids=state.ids,
+            names=documents.resource_names(
+                key for key, number in lines.items() if number is None
+            ),
+            ids={key: number for key, number in lines.items() if number is not None},
             catalogue=catalogue,
         )
 
@@ -120,7 +109,6 @@ def context_of(  # noqa: PLR0913 (the parts of a run's context)
         desired=dict(with_defaults(documents, observed).resources()),
         plan=planned,
         previous=dict(state.previous),
-        new=set(),
         version=version,
         holds={key: o.held for key, o in seen.items() if o.held},
         scheduled=frozenset(s.resource for s in steps),
@@ -195,9 +183,7 @@ def _forget_gone(
 ) -> None:
     for key in state.engine_created:
         if documents.get(key) is None and key not in seen:
-            store.drop_id(key)
-            store.drop_resource(key)
-            store.drop_building(key)
+            forget(store, key)
 
 
 async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
@@ -210,7 +196,11 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
     version: Callable[[], str] = _unix_ms,
 ) -> RunReport:
     """Apply *documents* to the VCO; record *commit* if the run did all and changed."""
-    changes, state = store.changes, store.load()
+    changes = store.changes
+    try:
+        state = store.load()
+    except StateError as error:
+        return RunReport(None, None, str(error), _NO_CLAIMS, None)
     try:
         catalogue = await read_catalogue(client, enterprise=documents.target.enterprise)
         reread = reader(client, documents, store, catalogue)
@@ -219,13 +209,15 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
         return RunReport(None, None, str(error), _NO_CLAIMS, None)
     seen = read_snapshot(snapshot)
     made = _claim(state, snapshot, seen, store)
-    _forget_gone(store.load(), documents, seen, store)
+    _forget_gone(state, documents, seen, store)
     state = store.load()
     observed = {key: observed_flat(o) for key, o in seen.items()}
     building = state.engine_created - state.previous.keys()
-    for key, reading in refreshed(state, observed, documents, building).items():
+    fresh = refreshed(state, observed, documents, building)
+    for key, reading in fresh.items():
         store.write_building(key, reading)
-    guards = guarded(store.load(), observed, building)
+    after = replace(state, building={**state.building, **fresh})
+    guards = guarded(after, observed, building)
     held = blocked(guards, documents)
     desired, seen = narrowed(documents, seen, held, state.ids)
     keys = {guard.key for guard in held}

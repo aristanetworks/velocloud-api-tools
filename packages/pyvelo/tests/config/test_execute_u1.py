@@ -2,8 +2,8 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Final
 
-from execute_helpers import converged, others, requests, run, store_text
-from fake_vco import FakeVco, snapshot_of
+from execute_helpers import converged, others, run, store_text
+from fake_vco import CLONE, FakeVco, snapshot_of
 from pyvelo.config.compare import Action
 from pyvelo.config.model import Profile
 from pyvelo.config.model.common import GLOBAL_SEGMENT
@@ -12,7 +12,6 @@ from pyvelo.config.schedule_io import plan_from
 from pyvelo.config.steps import render_step
 from schedule_documents import DOCS, SPOKE
 
-CLONE: Final = "configuration/cloneEnterpriseTemplate"
 RETIRED: Final = replace(DOCS, address_groups={}, profiles={}, edges={}, files={})
 
 
@@ -68,7 +67,7 @@ async def test_interrupted_u1_removes_the_new_profiles_template(
     segment, stated = spoke.segments[GLOBAL_SEGMENT], wanted.segments[GLOBAL_SEGMENT]
     assert segment.firewall == stated.firewall
     assert segment.business_policy == stated.business_policy
-    assert requests(fake, CLONE) == 2
+    assert fake.count(CLONE) == 2
     assert await converged(fake, DOCS, tmp_path)
 
 

@@ -3,6 +3,8 @@
 from ipaddress import IPv4Network
 from typing import assert_never
 
+import httpx2
+
 from pyvelo.client.enums.enterprise import ObjectGroupType
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import (
@@ -14,7 +16,6 @@ from pyvelo.client.schemas.edge import (
     CreateEdge,
     DeleteEdge,
     DisableEdgeBackHaul,
-    DisableEdgeHub,
     EnableEdgeBackHaul,
     EnableEdgeHub,
     SetEdgeEnterpriseConfiguration,
@@ -30,6 +31,7 @@ from pyvelo.client.schemas.profiles import CreateProfile as CreateProfileRequest
 from pyvelo.config.bindings.address_group_put import put_address_group
 from pyvelo.config.bindings.desired import Desired
 from pyvelo.config.bindings.put_helpers import segment_row
+from pyvelo.config.identity import Wire, ids_by_name, wire_of
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.operations import (
     AssignProfile,
@@ -38,7 +40,6 @@ from pyvelo.config.operations import (
     DeleteAddressGroup,
     DeleteProfile,
     DisableBackhaul,
-    DisableHub,
     EnableBackhaul,
     EnableHub,
     Operation,
@@ -49,9 +50,9 @@ from pyvelo.config.operations import (
 from pyvelo.config.operations import (
     DeleteEdge as DeleteEdgeOperation,
 )
-from pyvelo.config.snapshot import Snapshot, vco_id
+from pyvelo.config.snapshot import ProfileWire, Snapshot, vco_id
 from pyvelo.core.enums import ModelNumber
-from pyvelo.core.json import Json
+from pyvelo.core.json import Json, is_dict
 
 
 class OperationError(Exception):
@@ -65,22 +66,29 @@ def enterprise_of(snapshot: Snapshot) -> int:
     return snapshot.enterprise_id
 
 
-def _profile_id(snapshot: Snapshot, key: ResourceKey) -> int:
-    if key.name not in snapshot.profiles:
-        raise OperationError(f"no Profile named {key.name!r} in the VCO")
-    return vco_id(snapshot.profiles[key.name].record)
+def _missing(key: ResourceKey) -> OperationError:
+    return OperationError(f"no {key.kind} named {key.name!r} in the VCO")
 
 
-def _edge_id(snapshot: Snapshot, key: ResourceKey) -> int:
-    if key.name not in snapshot.edges:
-        raise OperationError(f"no Edge named {key.name!r} in the VCO")
-    return vco_id(snapshot.edges[key.name].record)
+def _id(snapshot: Snapshot, key: ResourceKey) -> int:
+    found = ids_by_name(key.kind, snapshot).get(key.name)
+    if found is None:
+        raise _missing(key)
+    return found
+
+
+def _wire(snapshot: Snapshot, key: ResourceKey) -> Wire:
+    try:
+        return wire_of(snapshot, key)
+    except KeyError as error:
+        raise _missing(key) from error
 
 
 def _group(snapshot: Snapshot, key: ResourceKey) -> dict[str, Json]:
-    if key.name not in snapshot.address_groups:
-        raise OperationError(f"no AddressGroup named {key.name!r} in the VCO")
-    return snapshot.address_groups[key.name]
+    row = _wire(snapshot, key)
+    if not is_dict(row):
+        raise OperationError(f"{key.label} is not an address group")
+    return row
 
 
 def _data(
@@ -88,8 +96,13 @@ def _data(
 ) -> list[dict[str, Json]]:
     written = put_address_group(row, prefixes, ctx)["data"]
     if not isinstance(written, list):
-        raise TypeError("an address group's data is a list")
-    return [row for row in written if isinstance(row, dict)]
+        raise OperationError("an address group's data is not a list")
+    rows = [r for r in written if isinstance(r, dict)]
+    if len(rows) != len(written):
+        raise OperationError(
+            "an address group's data holds a row that is not an object"
+        )
+    return rows
 
 
 async def _licence(client: VcoClientProtocol, name: str, enterprise: int) -> int:
@@ -102,23 +115,27 @@ async def _licence(client: VcoClientProtocol, name: str, enterprise: int) -> int
     raise OperationError(f"no licence named {name!r} in the VCO")
 
 
-def _segment(
-    snapshot: Snapshot, op: EnableHub | EnableBackhaul | DisableBackhaul | DisableHub
-) -> tuple[int, int, int, int]:
-    profile = snapshot.profiles.get(op.resource.name)
-    if profile is None:
-        raise OperationError(f"no Profile named {op.resource.name!r} in the VCO")
-    module = profile.modules.get("deviceSettings")
+def _role_request[R: (EnableEdgeHub, EnableEdgeBackHaul, DisableEdgeBackHaul)](
+    request: type[R],
+    snapshot: Snapshot,
+    op: EnableHub | EnableBackhaul | DisableBackhaul,
+    enterprise: int,
+) -> R:
+    wire = _wire(snapshot, op.resource)
+    if not isinstance(wire, ProfileWire):
+        raise OperationError(f"{op.resource.label} is not a profile")
+    module = wire.modules.get("deviceSettings")
     if module is None:
         raise OperationError(f"Profile {op.resource.name!r} has no deviceSettings read")
-    found = segment_row(module, op.segment)["enterpriseObjectId"]
+    found = segment_row(module, op.segment).get("enterpriseObjectId")
     if not isinstance(found, int):
         raise OperationError(f"segment {op.segment!r} has no enterprise object ID")
-    return (
-        _edge_id(snapshot, op.hub),
-        vco_id(profile.record),
-        vco_id(module),
-        found,
+    return request(
+        id_=_id(snapshot, op.hub),
+        configuration_id=vco_id(wire.record),
+        module_id=vco_id(module),
+        segment_object_id=found,
+        enterprise_id=enterprise,
     )
 
 
@@ -151,20 +168,24 @@ async def send(  # noqa: C901, PLR0912 (one case per operation)
             )
             return made.id_
         case ProvisionEdge():
+            try:
+                licence = await _licence(client, op.licence, enterprise)
+            except httpx2.TransportError as error:
+                raise OperationError(f"cannot read the licences: {error}") from error
             provisioned = await client.create_edge(
                 CreateEdge(
                     enterprise_id=enterprise,
-                    configuration_id=_profile_id(snapshot, op.profile),
+                    configuration_id=_id(snapshot, op.profile),
                     name=op.resource.name,
                     model_number=ModelNumber(op.model),
-                    edge_license_id=await _licence(client, op.licence, enterprise),
+                    edge_license_id=licence,
                 )
             )
             return provisioned.id_
         case SetDeviceSecretsOff():
             _ = await client.set_secure_device_secrets_option(
                 SetSecureDeviceSecretsOption(
-                    edge_id=_edge_id(snapshot, op.resource),
+                    edge_id=_id(snapshot, op.resource),
                     value=False,
                     enterprise_id=enterprise,
                 )
@@ -172,8 +193,8 @@ async def send(  # noqa: C901, PLR0912 (one case per operation)
         case AssignProfile():
             _ = await client.set_edge_enterprise_configuration(
                 SetEdgeEnterpriseConfiguration(
-                    edge_id=_edge_id(snapshot, op.resource),
-                    configuration_id=_profile_id(snapshot, op.profile),
+                    edge_id=_id(snapshot, op.resource),
+                    configuration_id=_id(snapshot, op.profile),
                     enterprise_id=enterprise,
                 )
             )
@@ -199,59 +220,25 @@ async def send(  # noqa: C901, PLR0912 (one case per operation)
                 )
             )
         case EnableHub():
-            hub, config, module, segment = _segment(snapshot, op)
             _ = await client.enable_edge_hub(
-                EnableEdgeHub(
-                    id_=hub,
-                    configuration_id=config,
-                    module_id=module,
-                    segment_object_id=segment,
-                    enterprise_id=enterprise,
-                )
+                _role_request(EnableEdgeHub, snapshot, op, enterprise)
             )
         case EnableBackhaul():
-            hub, config, module, segment = _segment(snapshot, op)
             _ = await client.enable_edge_backhaul(
-                EnableEdgeBackHaul(
-                    id_=hub,
-                    configuration_id=config,
-                    module_id=module,
-                    segment_object_id=segment,
-                    enterprise_id=enterprise,
-                )
+                _role_request(EnableEdgeBackHaul, snapshot, op, enterprise)
             )
         case DisableBackhaul():
-            hub, config, module, segment = _segment(snapshot, op)
             _ = await client.disable_edge_backhaul(
-                DisableEdgeBackHaul(
-                    id_=hub,
-                    configuration_id=config,
-                    module_id=module,
-                    segment_object_id=segment,
-                    enterprise_id=enterprise,
-                )
-            )
-        case DisableHub():
-            hub, config, module, segment = _segment(snapshot, op)
-            await client.disable_edge_hub(
-                DisableEdgeHub(
-                    id_=hub,
-                    configuration_id=config,
-                    module_id=module,
-                    segment_object_id=segment,
-                    enterprise_id=enterprise,
-                )
+                _role_request(DisableEdgeBackHaul, snapshot, op, enterprise)
             )
         case DeleteEdgeOperation():
             await client.delete_edge(
-                DeleteEdge(
-                    id_=_edge_id(snapshot, op.resource), enterprise_id=enterprise
-                )
+                DeleteEdge(id_=_id(snapshot, op.resource), enterprise_id=enterprise)
             )
         case DeleteProfile():
             _ = await client.delete_enterprise_profile(
                 DeleteConfiguration(
-                    id_=_profile_id(snapshot, op.resource), enterprise_id=enterprise
+                    id_=_id(snapshot, op.resource), enterprise_id=enterprise
                 )
             )
         case DeleteAddressGroup():

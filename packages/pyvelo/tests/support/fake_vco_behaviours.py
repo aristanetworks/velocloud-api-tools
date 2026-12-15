@@ -99,7 +99,7 @@ def _refuse_copied_interface_change(store: ModuleStore, new: Row, old: Row) -> N
         if store.stacks[edge_id][1] != new.get("configurationId"):
             continue
         edge = store.edges[edge_id]
-        held = _module(store, edge_config, SETTINGS)["data"].get("routedInterfaces")
+        held = store.module_row(edge_config, SETTINGS)["data"].get("routedInterfaces")
         copied = {row["name"]: row for row in held or []}
         was = _model(old["data"], edge).get("routedInterfaces") or []
         now = {
@@ -117,15 +117,6 @@ def _refuse_copied_interface_change(store: ModuleStore, new: Row, old: Row) -> N
 
 def _edge_configurations(store: ModuleStore) -> dict[int, int]:
     return {c: e for e, (c, _) in store.stacks.items() if e in store.edges}
-
-
-def _module(store: ModuleStore, config_id: int, name: str) -> Row:
-    (row,) = (
-        r
-        for r in store.rows.values()
-        if (r.get("configurationId"), r.get("name")) == (config_id, name)
-    )
-    return row
 
 
 def _refusal(vlans: list[object]) -> RpcError:
@@ -154,7 +145,7 @@ def _on_profile_write(store: ModuleStore, new: Row, old: Row | None) -> None:
     for edge_config, edge_id in edge_configs.items():
         if store.stacks[edge_id][1] != config_id:
             continue
-        lan = _module(store, edge_config, SETTINGS)["data"].setdefault("lan", {})
+        lan = store.module_row(edge_config, SETTINGS)["data"].setdefault("lan", {})
         model = _model(new["data"], store.edges[edge_id])
         lan["networks"] = _rewritten(_networks({"lan": lan}), before, after, model)
 
@@ -176,25 +167,33 @@ def _segment_id(entry: Row) -> object:
     return (entry.get("segment") or {}).get("segmentId")
 
 
+def _backhaul(row: Row | None, *, on: bool) -> set[object]:
+    return {
+        _segment_id(entry)
+        for entry in (row or {}).get("data", {}).get("segments") or []
+        if (entry.get("vpn") or {}).get("conditionalBackhaul") is on
+    }
+
+
 def _on_backhaul_write(store: ModuleStore, new: Row, old: Row | None) -> None:
-    del old
-    config_id = new.get("configurationId")
+    config_id: int = new["configurationId"]
     if new.get("name") != SETTINGS or config_id in _edge_configurations(store):
         return
-    backhauled = {
-        _segment_id(entry)
-        for entry in new["data"].get("segments") or []
-        if (entry.get("vpn") or {}).get("conditionalBackhaul")
-    }
-    qos = [
-        r
-        for r in store.rows.values()
-        if (r.get("configurationId"), r.get("name")) == (config_id, QOS)
-    ]
-    for entry in (e for r in qos for e in r["data"].get("segments") or []):
-        if _segment_id(entry) in backhauled:
-            for rule in [*(entry.get("rules") or []), *(entry.get("defaults") or [])]:
+    backhauled, before = _backhaul(new, on=True), _backhaul(old, on=True)
+    dropped = before - backhauled
+    turned_on = (backhauled - before) & _backhaul(old, on=False)
+    qos = store.module_row(config_id, QOS)
+    for entry in qos["data"].get("segments") or []:
+        rules = [*(entry.get("rules") or []), *(entry.get("defaults") or [])]
+        if _segment_id(entry) in turned_on:
+            for rule in rules:
+                rule["action"]["allowConditionalBh"] = True
+        elif _segment_id(entry) in backhauled:
+            for rule in rules:
                 rule["action"].setdefault("allowConditionalBh", True)
+        elif _segment_id(entry) in dropped:
+            for rule in (r for r in rules if "allowConditionalBh" in r["action"]):
+                rule["action"]["allowConditionalBh"] = False
 
 
 def _new_id(store: ModuleStore) -> int:
@@ -216,7 +215,7 @@ def _vnf(store: ModuleStore, edge_id: int) -> Row:
 
 
 def _settings(store: ModuleStore, template: Row, edge: Row, profile: int) -> Row:
-    profile_data = _module(store, profile, SETTINGS)["data"]
+    profile_data = store.module_row(profile, SETTINGS)["data"]
     model = _model(profile_data, edge)
     data = copy.deepcopy(template["data"])
     data["routedInterfaces"] = copy.deepcopy(model["routedInterfaces"])

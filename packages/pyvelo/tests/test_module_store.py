@@ -9,6 +9,7 @@ from typing import Any, cast
 
 import httpx2
 import pytest
+from fake_vco import UPDATE
 from pydantic import MISSING
 from pyvelo.client.enums.configuration import ConfigurationModuleName
 from pyvelo.client.exceptions import PRECONDITION_FAILED, ConfigConflictError
@@ -32,7 +33,6 @@ from pyvelo.testing.module_store import (
 
 from ._type_support import MockVcoClientFactory
 
-UPDATE = "configuration/updateConfigurationModule"
 INSERT = "configuration/insertConfigurationModule"
 DELETE = "configuration/deleteConfigurationModule"
 GET_CONFIGURATION = "configuration/getConfiguration"

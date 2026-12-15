@@ -12,7 +12,7 @@ OwnedWhenStated: owned while the files state it; absent, the VCO's value is kept
 """
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import Final, Literal, TypeIs, get_args
 
 type Kind = Literal["AddressGroup", "Profile", "Edge"]
 
@@ -75,3 +75,9 @@ class KeysOf:
 
 
 type Shape = Granular | Atomic | KeyedMap | Set | Ordered | CreateOnly
+_SHAPES: Final[tuple[type[Shape], ...]] = get_args(Shape.__value__)
+
+
+def is_shape(mark: object) -> TypeIs[Shape]:
+    """Whether *mark* is one of the shape markers."""
+    return isinstance(mark, _SHAPES)

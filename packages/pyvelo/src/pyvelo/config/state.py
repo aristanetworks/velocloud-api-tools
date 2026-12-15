@@ -10,9 +10,13 @@ from dataclasses import dataclass
 from typing import Final, Protocol
 
 from pyvelo.config.compare import FieldChange
-from pyvelo.config.flatten import FieldPath, Flat, starts_with
+from pyvelo.config.flatten import FieldPath, Flat, within
 from pyvelo.config.model import ResourceKey
 from pyvelo.core.json import Absent, Json
+
+
+class StateError(ValueError):
+    """A malformed state file, named with its path and line."""
 
 
 @dataclass(frozen=True)
@@ -62,6 +66,10 @@ class StateStore(Protocol):
         """The stored state, or `EMPTY`."""
         ...
 
+    def id_lines(self) -> Mapping[ResourceKey, int | None]:
+        """The ids lines: a VCO ID, or None for a pending create."""
+        ...
+
     def set_pending(self, key: ResourceKey) -> None:
         """Record a create about to be sent."""
         ...
@@ -95,20 +103,25 @@ class StateStore(Protocol):
         ...
 
 
+def forget(store: StateStore, key: ResourceKey) -> None:
+    """Drop *key*'s building files, its state, then its ids line."""
+    store.drop_building(key)
+    store.drop_resource(key)
+    store.drop_id(key)
+
+
 def state_after(
     previous: Flat | None, desired: Flat, held: Collection[FieldPath]
 ) -> Flat:
     """Desired leaves outside *held* paths, plus previous leaves under them."""
     leaves = {
-        path: value
-        for path, value in desired.leaves.items()
-        if not any(starts_with(path, hold) for hold in held)
+        path: value for path, value in desired.leaves.items() if not within(path, held)
     }
     if previous is not None:
         leaves.update(
             (path, value)
             for path, value in previous.leaves.items()
-            if any(starts_with(path, hold) for hold in held)
+            if within(path, held)
         )
     return Flat(leaves, frozenset())
 

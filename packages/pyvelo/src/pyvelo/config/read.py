@@ -19,8 +19,9 @@ from pyvelo.config.flatten import (
     flatten,
     render_path,
     render_value,
-    starts_with,
+    within,
 )
+from pyvelo.config.identity import Wire, wire_of
 from pyvelo.config.model import AddressGroup, Edge, Profile, Resource, ResourceKey
 from pyvelo.config.model.edge import EdgeSegment
 from pyvelo.config.model.profile import Segment
@@ -163,26 +164,34 @@ def read_address_group(name: str, row: dict[str, Json], names: Names) -> Observa
     return Observation(value, held)
 
 
+def _read(name: str, wire: Wire, names: Names) -> Observation:
+    if isinstance(wire, ProfileWire):
+        return read_profile(wire, names)
+    if isinstance(wire, EdgeWire):
+        return read_edge(name, wire, names)
+    return read_address_group(name, wire, names)
+
+
+def read_resource(
+    snapshot: Snapshot, key: ResourceKey, names: Names
+) -> Observation | None:
+    """*key*'s object in *snapshot*, read with its *names*; None if it holds none."""
+    try:
+        wire = wire_of(snapshot, key)
+    except KeyError:
+        return None
+    return _read(key.name, wire, names)
+
+
 def read_snapshot(snapshot: Snapshot) -> dict[ResourceKey, Observation]:
     """Every address group, profile and edge in *snapshot*, read."""
     names = Names.of(snapshot)
-    found = {
-        ResourceKey("AddressGroup", name): read_address_group(name, row, names)
-        for name, row in snapshot.address_groups.items()
-    }
-    found |= {
-        ResourceKey("Profile", name): read_profile(wire, names)
-        for name, wire in snapshot.profiles.items()
-    }
-    found |= {
-        ResourceKey("Edge", name): read_edge(name, wire, names)
-        for name, wire in snapshot.edges.items()
-    }
-    return found
-
-
-def _under(path: FieldPath, held: Mapping[FieldPath, str]) -> bool:
-    return any(starts_with(path, prefix) for prefix in held)
+    keys = [
+        *(ResourceKey("AddressGroup", name) for name in snapshot.address_groups),
+        *(ResourceKey("Profile", name) for name in snapshot.profiles),
+        *(ResourceKey("Edge", name) for name in snapshot.edges),
+    ]
+    return {key: _read(key.name, wire_of(snapshot, key), names) for key in keys}
 
 
 def observed_flat(observation: Observation) -> Flat:
@@ -192,8 +201,8 @@ def observed_flat(observation: Observation) -> Flat:
         return Flat({}, frozenset())
     flat = flatten(observation.value)
     return Flat(
-        {p: v for p, v in flat.leaves.items() if not _under(p, held)},
-        frozenset(p for p in flat.fixed if not _under(p, held)),
+        {p: v for p, v in flat.leaves.items() if not within(p, held)},
+        frozenset(p for p in flat.fixed if not within(p, held)),
     )
 
 

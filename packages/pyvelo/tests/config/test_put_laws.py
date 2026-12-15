@@ -9,7 +9,6 @@ from lab_pairs import NORMALISATIONS, PAIRS, after_of, before_of
 from lab_stages import CHECK_STAGES, FIXTURES, STAGES, WRITE_CHECKS, Stage
 from put_context import (
     REGISTRIES,
-    Wire,
     desired_at,
     held_skips,
     names_at,
@@ -28,6 +27,7 @@ from pyvelo.config.bindings.puts import (
     Put,
     SegmentPut,
 )
+from pyvelo.config.identity import Wire
 from pyvelo.config.model import ResourceKey
 from pyvelo.core.json import Json
 from wire_approx import FIRST_SAVES, differences, first_save_paths

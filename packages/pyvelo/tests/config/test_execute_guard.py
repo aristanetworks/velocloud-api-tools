@@ -2,7 +2,8 @@ from pathlib import Path
 from typing import Any, Final
 
 from execute_helpers import context_for, converged, run, steps_of
-from fake_vco import FakeVco, held
+from fake_vco import UPDATE, FakeVco, held
+from lab_replay import is_write
 from pyvelo.config.execute import execute
 from pyvelo.config.flatten import FieldPath
 from pyvelo.config.guard import Guarded
@@ -16,7 +17,6 @@ from schedule_documents import DOCS, HUB, HUB_1, SPOKE, SPOKE_1, SPOKE_2
 from schedule_edits import load
 from schedule_helpers import copy_hub_and_spokes, write
 
-UPDATE: Final = "configuration/updateConfigurationModule"
 HUB_SETTINGS: Final = "write Profile ut1-hub deviceSettings"
 SPOKE_SETTINGS: Final = "write Profile ut1-spoke deviceSettings"
 LAB: Final = ResourceKey("Profile", "ut1-lab")
@@ -57,7 +57,7 @@ def hub_writes(fake: FakeVco) -> list[str]:
     return [
         method
         for method, params in fake.calls
-        if not method.split("/")[1].startswith("get")
+        if is_write(method)
         and (params.get("configurationId") == hub or params.get("id") in modules)
     ]
 
@@ -71,7 +71,9 @@ async def stopped_at_a_lost_hub_write(fake: FakeVco, state: Path) -> None:
     assert first.executed is not None
     assert first.executed.stop is not None
     assert first.executed.stop.rendered == HUB_SETTINGS
-    assert first.executed.stop.reason.startswith("the call failed")
+    assert first.executed.stop.reason.startswith(
+        "the step was sent, but its answer was lost"
+    )
 
 
 async def test_a_new_profile_changed_outside_the_run_is_refused(
@@ -140,7 +142,10 @@ async def test_a_lost_profile_write_resumes_when_the_edges_reading_is_unaffected
     fake.lose_next(UPDATE)
     lost = await execute(steps[at + 2 :], context, store)
     assert lost.stop is not None
-    assert lost.stop.reason == "the call failed: the answer was lost"
+    assert lost.stop.reason == (
+        "the step was sent, but its answer was lost: the answer was lost;"
+        " the VCO may have applied it"
+    )
     report = await run(fake, DOCS, tmp_path)
     assert report.guarded == ()
     assert report.ok

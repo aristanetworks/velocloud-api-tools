@@ -15,8 +15,6 @@ from pyvelo.testing import ModuleStore
 
 from ._type_support import MockVcoClientFactory
 
-UPDATE = "configuration/updateConfigurationModule"
-
 
 class TestUpdateConfigurationModuleErrors:
     async def test_raises_on_error_field(self) -> None:

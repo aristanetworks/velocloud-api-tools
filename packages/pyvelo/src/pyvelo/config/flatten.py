@@ -24,6 +24,7 @@ from pyvelo.config.ownership import (
     OwnedWhenStated,
     Set,
     Shape,
+    is_shape,
 )
 from pyvelo.core.fields import is_union
 from pyvelo.core.json import ABSENT, Json, Value, is_dict, is_list
@@ -48,6 +49,19 @@ class Flat:
 def starts_with(path: FieldPath, prefix: FieldPath) -> bool:
     """Whether *path* is *prefix* or lies under it."""
     return path[: len(prefix)] == prefix
+
+
+def within(path: FieldPath, fields: Iterable[FieldPath]) -> bool:
+    """Whether *path* is or lies under any of *fields*."""
+    return any(starts_with(path, f) for f in fields)
+
+
+def under(
+    leaves: Mapping[FieldPath, Json], fields: Iterable[FieldPath]
+) -> dict[FieldPath, Json]:
+    """The *leaves* under any of *fields*."""
+    fields = tuple(fields)
+    return {p: v for p, v in leaves.items() if within(p, fields)}
 
 
 def flatten(value: BaseModel) -> Flat:
@@ -207,7 +221,7 @@ def shape_of(
     """*annotation* unwrapped, and the shape its markers or its type give it."""
     core, marks = marked(annotation, metadata)
     for mark in marks:
-        if isinstance(mark, Granular | Atomic | KeyedMap | Set | Ordered | CreateOnly):
+        if is_shape(mark):
             return core, mark
     return core, _default(core)
 

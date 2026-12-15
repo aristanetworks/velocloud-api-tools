@@ -9,7 +9,7 @@ import pytest
 from lab_pair_rows import HUB, HUB_EDGE, SPOKE, SPOKE_1, SPOKE_2, Changes
 from lab_pairs import READ_FRAMES, SEGMENT, segment
 from lab_stages import CHECK_STAGES, STAGES, WRITE_CHECKS, snapshot
-from pyvelo.config.flatten import FieldPath, flatten, starts_with
+from pyvelo.config.flatten import FieldPath, flatten, starts_with, within
 from pyvelo.config.load import load_documents
 from pyvelo.config.model import Profile, ResourceKey
 from pyvelo.config.model.policy import (
@@ -185,9 +185,7 @@ def test_clean_pairs_change_only_their_concept(
         if old.get((key, path), ABSENT) != new.get((key, path), ABSENT)
     }
     outside = {
-        (key, path)
-        for key, path in differing
-        if not any(starts_with(path, prefix) for prefix in changes.get(key, ()))
+        (key, path) for key, path in differing if not within(path, changes.get(key, ()))
     }
     unchanged = [
         (key, prefix)

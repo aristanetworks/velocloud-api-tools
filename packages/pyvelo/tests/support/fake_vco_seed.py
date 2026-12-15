@@ -3,8 +3,15 @@ import json
 from pathlib import Path
 from typing import Any, Final, cast
 
-from lab_replay import RUN
-from lab_stages import FIXTURES, WRITE_CHECKS, Stage, entries, stage_json
+from lab_replay import EDGE_SPECIFIC, RUN
+from lab_stages import (
+    FIXTURES,
+    SPOKE_EDGES_STAGE,
+    WRITE_CHECKS,
+    Stage,
+    entries,
+    stage_json,
+)
 from pyvelo.core.json import Json
 from pyvelo.testing import ModuleStore
 
@@ -13,10 +20,8 @@ type Row = dict[str, Any]
 TEMPLATE: Final[Stage] = (WRITE_CHECKS, "07-firewall-on-create.0-setup")
 UNSAVED_SETTINGS: Final = RUN / "modules" / "e323c7661c7f9a43.json"
 LICENCE: Final = "lab-licence"
-EDGE_SPECIFIC: Final = "Edge Specific Profile"
 SERVICE_TYPES: Final = frozenset({"edgeHub", "cloudSecurityService"})
 LICENCE_STAGE: Final = "04-hub-edge-provisioned"
-CSS_STAGE: Final = "17-spoke-edges"
 
 
 def _rows(refs: Json) -> list[Row]:
@@ -87,11 +92,7 @@ def _template(store: ModuleStore) -> None:
     _profile(store, entry)
     config_id = entry["record"]["id"]
     store.configurations[config_id]["name"] = "template"
-    (settings,) = (
-        r
-        for r in store.rows.values()
-        if (r["configurationId"], r["name"]) == (config_id, "deviceSettings")
-    )
+    settings = store.module_row(config_id, "deviceSettings")
     settings["data"] = json.loads(UNSAVED_SETTINGS.read_text())["data"]
     store.object_store.template = config_id
 
@@ -107,7 +108,7 @@ def seed(store: ModuleStore, stage: str | None, root: Path = FIXTURES) -> None:
     store.object_store.licenses = [_licence()]
     found = stage_json(stage, root) if stage is not None else {}
     kept = SERVICE_TYPES if stage is not None else {"cloudSecurityService"}
-    css = found if stage is not None else stage_json(CSS_STAGE, FIXTURES)
+    css = found if stage is not None else stage_json(SPOKE_EDGES_STAGE, FIXTURES)
     for row in cast("list[Row]", found.get("address_groups", [])):
         _hold(store, row, replace=True)
     for row in cast("list[Row]", css.get("services", [])):
