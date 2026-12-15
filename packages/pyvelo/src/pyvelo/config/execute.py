@@ -47,6 +47,14 @@ _FAILED: Final = (
     ValidationError,
 )
 
+_MAYBE_SENT: Final = (
+    httpx2.ReadTimeout,
+    httpx2.ReadError,
+    httpx2.RemoteProtocolError,
+    httpx2.WriteTimeout,
+    httpx2.WriteError,
+)
+
 
 @dataclass(frozen=True)
 class Stop:
@@ -59,7 +67,7 @@ class Stop:
 
 @dataclass(frozen=True)
 class Executed:
-    """The steps verified, the calls and writes sent, and the stop if any."""
+    """The steps verified, the steps sent (a lost answer counts), and any stop."""
 
     done: int
     sent: int
@@ -68,6 +76,13 @@ class Executed:
 
 class _Stopped(Exception):  # noqa: N818 (a stop, not an error)
     """A step's reason to stop."""
+
+
+def _lost(error: Exception) -> _Stopped:
+    return _Stopped(
+        f"the step was sent, but its answer was lost: {error};"
+        " the VCO may have applied it"
+    )
 
 
 @dataclass
@@ -112,12 +127,15 @@ class _Run:
         ctx = Desired.of(context.snapshot, context.version())
         try:
             made = await send(context.client, op, context.snapshot, ctx)
+        except _MAYBE_SENT as error:
+            self.sent += 1
+            raise _lost(error) from error
         except _FAILED as error:
             raise _Stopped(f"the call failed: {error}") from error
         self.sent += 1
         if create:
             if made is None:
-                raise _Stopped("the call failed: the VCO answered no ID")
+                raise _Stopped("the step was sent, but the VCO answered no ID")
             self.store.set_id(key, made)
             context.new.add(key)
         await self._reread(sent=True)
@@ -159,6 +177,9 @@ class _Run:
                     built.refs,
                     enterprise_of(fetched),
                 )
+            except _MAYBE_SENT as error:
+                self.sent += 1
+                raise _lost(error) from error
             except _FAILED as error:
                 raise _Stopped(f"the call failed: {error}") from error
             self.sent += 1

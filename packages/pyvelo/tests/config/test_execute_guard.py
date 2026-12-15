@@ -71,7 +71,9 @@ async def stopped_at_a_lost_hub_write(fake: FakeVco, state: Path) -> None:
     assert first.executed is not None
     assert first.executed.stop is not None
     assert first.executed.stop.rendered == HUB_SETTINGS
-    assert first.executed.stop.reason.startswith("the call failed")
+    assert first.executed.stop.reason.startswith(
+        "the step was sent, but its answer was lost"
+    )
 
 
 async def test_a_new_profile_changed_outside_the_run_is_refused(
@@ -140,7 +142,10 @@ async def test_a_lost_profile_write_resumes_when_the_edges_reading_is_unaffected
     fake.lose_next(UPDATE)
     lost = await execute(steps[at + 2 :], context, store)
     assert lost.stop is not None
-    assert lost.stop.reason == "the call failed: the answer was lost"
+    assert lost.stop.reason == (
+        "the step was sent, but its answer was lost: the answer was lost;"
+        " the VCO may have applied it"
+    )
     report = await run(fake, DOCS, tmp_path)
     assert report.guarded == ()
     assert report.ok

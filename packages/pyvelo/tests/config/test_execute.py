@@ -2,6 +2,8 @@ import re
 from pathlib import Path
 from typing import Any, Final
 
+import httpx2
+import pytest
 from execute_helpers import (
     context_for,
     edit_before_call,
@@ -11,6 +13,7 @@ from execute_helpers import (
     store_text,
 )
 from fake_vco import CLONE, FakeVco
+from pyvelo.config import execute as execute_module
 from pyvelo.config.compare import FieldOutcome
 from pyvelo.config.execute import execute
 from pyvelo.config.execute_record import Context
@@ -211,6 +214,32 @@ async def test_a_failed_fetch_before_a_write_sends_nothing(tmp_path: Path) -> No
         r"^the re-read failed: cannot read the enterprise.*; nothing sent$",
         done.stop.reason,
     )
+
+
+async def test_a_lost_answer_counts_as_sent(tmp_path: Path) -> None:
+    docs = spoke_changed(lease=True)
+    fake, store, context = await applied(tmp_path, docs)
+    fake.lose_next(UPDATE)
+    done = await execute(steps_of(context, docs), context, store)
+    assert done.stop is not None
+    assert (done.sent, done.stop.step) == (1, 1)
+    assert done.stop.reason.endswith("the VCO may have applied it")
+
+
+async def test_a_refused_connection_sends_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    docs = spoke_changed(lease=True)
+    _, store, context = await applied(tmp_path, docs)
+
+    async def refuse(*_: object) -> None:
+        raise httpx2.ConnectError("refused")
+
+    monkeypatch.setattr(execute_module, "write_module", refuse)
+    done = await execute(steps_of(context, docs), context, store)
+    assert done.stop is not None
+    assert done.sent == 0
+    assert done.stop.reason == "the call failed: refused"
 
 
 def writes(fake: FakeVco) -> list[str]:

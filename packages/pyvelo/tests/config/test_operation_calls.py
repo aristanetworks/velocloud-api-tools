@@ -246,7 +246,7 @@ async def test_an_address_group_row_that_is_not_an_object_stops_the_call(
     fake = FakeVco("17-spoke-edges")
     found = await snapshot_of(fake, DOCS)
     monkeypatch.setattr(operation_calls, "put_address_group", lambda *_: {"data": [1]})
-    with pytest.raises(OperationError):
+    with pytest.raises(OperationError, match="not an object"):
         _ = await send(
             fake.client(),
             UpdateAddressGroup(GROUP, PREFIXES),
