@@ -7,6 +7,8 @@ from typing import Any, Final, cast
 
 from lab_stages import LAB, application_categories, applications, categories
 from pyvelo.config.snapshot import (
+    EDGE_MODULES,
+    EDGE_MODULES_IF_PRESENT,
     EDGE_RECORD,
     LICENCE,
     OBJECT_ROW,
@@ -23,26 +25,42 @@ type Resources = dict[str, Json]
 
 RUN: Final = LAB / "runs" / "u1-apply"
 OURS: Final = "ut1-"
+EDGE_SPECIFIC: Final = "Edge Specific Profile"
 HUB_NAME: Final = re.compile(r"^(.+)_(\d+)_(\d+)_(\d+)$")
 VNF_NAME: Final = re.compile(r"^(Edge VNF)-(\d+)-\d+$")
-NAMES_WITH_IDS: Final = (HUB_NAME, VNF_NAME)
+NAMES_WITH_IDS: Final = {
+    HUB_NAME: ("configuration", "module", "object"),
+    VNF_NAME: ("edge",),
+}
 UUID: Final = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 )
-ID_KEYS: Final = frozenset(
-    {
-        "id",
-        "enterpriseId",
-        "configurationId",
-        "edgeId",
-        "licenseId",
-        "edgeLicenseId",
-        "moduleId",
-        "enterpriseObjectId",
-        "segmentObjectId",
-        "parentGroupId",
-    }
-)
+TABLES: Final = {
+    "enterpriseId": "enterprise",
+    "configurationId": "configuration",
+    "edgeId": "edge",
+    "licenseId": "license",
+    "edgeLicenseId": "license",
+    "moduleId": "module",
+    "enterpriseObjectId": "object",
+    "segmentObjectId": "object",
+    "parentGroupId": "object",
+}
+RECORD_TABLES: Final = {
+    "profile": "configuration",
+    "stack": "configuration",
+    "edge": "edge",
+}
+SENT_TABLES: Final = {
+    "configuration/getConfiguration": "configuration",
+    "configuration/updateConfigurationModule": "module",
+    "edge/enableEdgeForEdgeHub": "edge",
+    "edge/enableEdgeForBackHaul": "edge",
+}
+ANSWERED_TABLES: Final = {
+    "configuration/cloneEnterpriseTemplate": "configuration",
+    "edge/edgeProvision": "edge",
+}
 CONFIGURATION: Final = "configuration/getConfiguration"
 SCRUBBED_ANSWER: Final = frozenset({"activationKey"})
 ROWS: Final = {
@@ -105,8 +123,10 @@ def _edge(row: Row) -> Json:
 
 def _configuration(record: Row, at: str) -> Resources:
     out: Resources = {f"{at} {record['name']}": _pick(record, PROFILE_RECORD)}
+    edge = record["name"] == EDGE_SPECIFIC
+    kept = EDGE_MODULES | EDGE_MODULES_IF_PRESENT if edge else PROFILE_MODULES
     for module in cast("list[Row]", record.get("modules") or []):
-        if module["name"] in PROFILE_MODULES:
+        if module["name"] in kept:
             out[f"{at} {record['name']} {module['name']}"] = {
                 "id": module["id"],
                 "configurationId": module["configurationId"],
@@ -129,7 +149,7 @@ def resources(method: str, params: Row, result: Json) -> Resources:
         case "edge/getEdgeConfigurationStack":
             out: Resources = {}
             for record in cast("list[Row]", result):
-                if _ours(record):
+                if _ours(record) or record["name"] == EDGE_SPECIFIC:
                     out |= _configuration(record, "stack")
             return out
         case _:
@@ -144,27 +164,49 @@ def answer(method: str, result: Json) -> Json:
     return comparable({k: v for k, v in result.items() if k not in SCRUBBED_ANSWER})
 
 
+def _table(key: str, at: str) -> str:
+    if key != "id":
+        return TABLES[key]
+    record = re.sub(r"\[\d+\]", "", at).rsplit(".", 2)[-2]
+    if record == "licenses":
+        return "license"
+    words = record.split()
+    if words[-1] in PROFILE_MODULES:
+        return "module"
+    if words[-1] == "sent":
+        return SENT_TABLES.get(words[-2], "object")
+    if words[-1] == "answered":
+        return ANSWERED_TABLES.get(words[-2], "object")
+    return RECORD_TABLES.get(words[0], "object")
+
+
 @dataclass
 class Ids:
-    forward: dict[object, object] = field(default_factory=dict)
+    forward: dict[tuple[str, object], object] = field(default_factory=dict)
+    backward: dict[tuple[str, object], object] = field(default_factory=dict)
 
-    def same(self, lab: object, fake: object) -> bool:
-        return self.forward.setdefault(lab, fake) == fake
+    def same(self, table: str, lab: object, fake: object) -> bool:
+        return (
+            self.forward.setdefault((table, lab), fake) == fake
+            and self.backward.setdefault((table, fake), lab) == lab
+        )
 
     def _named(self, lab: str, fake: str) -> bool | None:
-        for pattern in NAMES_WITH_IDS:
+        for pattern, tables in NAMES_WITH_IDS.items():
             a, b = pattern.match(lab), pattern.match(fake)
             if a and b:
-                ids = zip(a.groups()[1:], b.groups()[1:], strict=True)
-                return a[1] == b[1] and all(self.same(int(x), int(y)) for x, y in ids)
+                ids = zip(tables, a.groups()[1:], b.groups()[1:], strict=True)
+                return a[1] == b[1] and all(
+                    self.same(t, int(x), int(y)) for t, x, y in ids
+                )
         return None
 
-    def _scalar(self, lab: Json, fake: Json, key: str) -> bool:
-        if key in ID_KEYS and type(lab) is int and type(fake) is int:
-            return self.same(lab, fake)
+    def _scalar(self, lab: Json, fake: Json, key: str, at: str) -> bool:
+        if (key in TABLES or key == "id") and type(lab) is int and type(fake) is int:
+            return self.same(_table(key, at), lab, fake)
         if isinstance(lab, str) and isinstance(fake, str):
             if UUID.match(lab) and UUID.match(fake):
-                return self.same(lab, fake)
+                return self.same("logicalId", lab, fake)
             named = self._named(lab, fake)
             if named is not None:
                 return named
@@ -186,7 +228,9 @@ class Ids:
                 for i, (x, y) in enumerate(zip(lab, fake, strict=True))
                 for d in self.differences(x, y, f"{at}[{i}]", key)
             ]
-        return [] if self._scalar(lab, fake, key) else [f"{at}: {lab!r} != {fake!r}"]
+        return (
+            [] if self._scalar(lab, fake, key, at) else [f"{at}: {lab!r} != {fake!r}"]
+        )
 
 
 def recorded(method: str, *, holding: bool = False) -> Exchange:
@@ -210,3 +254,10 @@ def lab_clone() -> Snapshot:
     return snapshot_from_json(
         stage, applications(), categories(), application_categories()
     )
+
+
+def lab_edge_module(which: str) -> Row:
+    stack = cast("list[Row]", recorded("edge/getEdgeConfigurationStack").result)
+    (own,) = (c for c in stack if c["name"] == EDGE_SPECIFIC)
+    (module,) = (m for m in own["modules"] if m["name"] == which)
+    return module

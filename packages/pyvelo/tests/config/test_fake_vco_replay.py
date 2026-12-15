@@ -6,10 +6,12 @@ from typing import Any, Final, cast
 import httpx2
 from fake_vco import FakeVco, held, rpc
 from lab_replay import (
+    EDGE_SPECIFIC,
     Exchange,
     Ids,
     answer,
     is_write,
+    lab_edge_module,
     recorded,
     recording,
     resources,
@@ -29,6 +31,7 @@ EDGES: Final = "enterprise/getEnterpriseEdgeList"
 PROVISION: Final = "edge/edgeProvision"
 READ: Final = "configuration/getConfiguration"
 UPDATE: Final = "configuration/updateConfigurationModule"
+STACK: Final = "edge/getEdgeConfigurationStack"
 
 
 def clone(fake: FakeVco, name: str) -> int:
@@ -96,14 +99,14 @@ async def test_the_fake_matches_the_lab_run_step_by_step(tmp_path: Path) -> None
             resources(got.method, got.params, got.result),
             f"{n} {want.method}",
         )
+        found += ids.differences(
+            comparable(want.params), comparable(got.params), f"{n} {want.method} sent"
+        )
         if is_write(want.method):
-            found += ids.differences(
-                comparable(want.params), comparable(got.params), f"{n} sent"
-            )
             found += ids.differences(
                 answer(want.method, want.result),
                 answer(got.method, got.result),
-                f"{n} answered",
+                f"{n} {want.method} answered",
             )
     assert found == []
 
@@ -152,14 +155,9 @@ def test_provisioning_leaves_the_cloud_security_deployment_unset() -> None:
     fake = FakeVco()
     edge = provision(fake, clone(fake, "ut1-hub"))
     edge_config, _ = fake.store.stacks[edge["id"]]
-    sent = next(
-        e.params["_update"]["data"]
-        for e in recording()
-        if e.method == UPDATE
-        and "deployment" in e.params["_update"]["data"].get("zscaler", {})
-    )
+    want = lab_edge_module("deviceSettings")["data"]["zscaler"]["deployment"]
     deployment = held(fake, edge_config)["data"]["zscaler"]["deployment"]
-    assert deployment == sent["zscaler"]["deployment"]
+    assert deployment == want
 
 
 def test_conditional_backhaul_on_a_profile_marks_its_segments_business_rules() -> None:
@@ -182,3 +180,17 @@ def test_conditional_backhaul_on_a_profile_marks_its_segments_business_rules() -
     after = lab_module("ut1-spoke", "QOS", turned_on)
     assert before != after
     assert same(after, held(fake, config_id, "QOS")) == []
+
+
+def test_an_edges_own_configuration_is_typed_as_its_profile() -> None:
+    fake = FakeVco()
+    edge = provision(fake, clone(fake, "ut1-hub"))
+    read = rpc(fake, STACK, {"edgeId": edge["id"]})["result"]
+    (own,) = (c for c in read if c["name"] == EDGE_SPECIFIC)
+    (want,) = (
+        c
+        for c in cast("list[Row]", recorded(STACK).result)
+        if c["name"] == EDGE_SPECIFIC
+    )
+    keys = ("configurationType", "schemaVersion")
+    assert {k: own[k] for k in keys} == {k: want[k] for k in keys}

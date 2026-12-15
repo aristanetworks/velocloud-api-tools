@@ -4,7 +4,8 @@ from typing import Any, cast
 
 import pytest
 from fake_vco import FakeVco, held, rpc
-from fake_vco_behaviours import UNSET_DEPLOYMENT, NotModelled
+from fake_vco_behaviours import NotModelled
+from lab_replay import lab_edge_module
 from lab_stages import FIXTURES, WRITE_CHECKS, stage_json
 from pyvelo.client.enums.edge import ModelNumber
 from pyvelo.client.schemas.edge import CreateEdge, EnableEdgeBackHaul, EnableEdgeHub
@@ -36,9 +37,10 @@ def save(fake: FakeVco, row: Row, data: Json, refs: Json) -> Row:
 
 def unscrubbed(row: Row) -> Row:
     found = copy.deepcopy(row)
+    lab = lab_edge_module("deviceSettings")["data"]["zscaler"]["deployment"]
     zscaler = found["data"].get("zscaler") or {}
-    if zscaler.get("deployment") == dict.fromkeys(UNSET_DEPLOYMENT, "<redacted>"):
-        zscaler["deployment"] = copy.deepcopy(UNSET_DEPLOYMENT)
+    if zscaler.get("deployment") == dict.fromkeys(lab, "<redacted>"):
+        zscaler["deployment"] = copy.deepcopy(lab)
     return found
 
 
