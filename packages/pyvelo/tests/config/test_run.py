@@ -11,7 +11,7 @@ from execute_helpers import (
     store_text,
     writes,
 )
-from fake_vco import UPDATE, FakeVco
+from fake_vco import SECRETS, UPDATE, FakeVco
 from lab_stages import SPOKE_EDGES_STAGE
 from pyvelo.config import run as run_module
 from pyvelo.config.compare import Action
@@ -42,7 +42,6 @@ from schedule_documents import (
 )
 
 GROUP_ONLY: Final = replace(DOCS, profiles={}, edges={})
-SECRETS: Final = "edge/setSecureDeviceSecretsOption"
 GE1: Final[FieldPath] = ("models", "edge6X0", "interfaces", "GE1")
 UDP_PRIORITY: Final[FieldPath] = (
     "segments",

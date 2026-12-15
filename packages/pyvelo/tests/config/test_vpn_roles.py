@@ -8,6 +8,7 @@ from pyvelo.config import operations as ops
 from pyvelo.config.bindings.base import Names
 from pyvelo.config.bindings.vpn_get import HUB_REF, hub_objects
 from pyvelo.config.bindings.vpn_ops import RoleOperation, role_done
+from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.read import observed_flat, read_snapshot
 from pyvelo.config.schedule import schedule
 from pyvelo.config.schedule_io import plan_from
@@ -15,11 +16,10 @@ from pyvelo.config.snapshot import Snapshot
 from pyvelo.config.steps import Call
 from schedule_documents import DOCS, HUB_1, SPOKE
 
-SEGMENT: Final = "Global Segment"
-KEY: Final = (SEGMENT, HUB_1.name)
-ENABLE_HUB: Final = ops.EnableHub(SPOKE, HUB_1, SEGMENT)
-ENABLE_BACKHAUL: Final = ops.EnableBackhaul(SPOKE, HUB_1, SEGMENT)
-DISABLE_BACKHAUL: Final = ops.DisableBackhaul(SPOKE, HUB_1, SEGMENT)
+KEY: Final = (GLOBAL_SEGMENT, HUB_1.name)
+ENABLE_HUB: Final = ops.EnableHub(SPOKE, HUB_1, GLOBAL_SEGMENT)
+ENABLE_BACKHAUL: Final = ops.EnableBackhaul(SPOKE, HUB_1, GLOBAL_SEGMENT)
+DISABLE_BACKHAUL: Final = ops.DisableBackhaul(SPOKE, HUB_1, GLOBAL_SEGMENT)
 NO_OBJECT: Final[dict[tuple[str, str], bool]] = {}
 OBJECT: Final = {KEY: False}
 WITH_BACKHAUL: Final = {KEY: True}

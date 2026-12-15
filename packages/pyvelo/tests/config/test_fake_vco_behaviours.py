@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
-from fake_vco import FakeVco, held, rpc
+from fake_vco import UPDATE, FakeVco, held, rpc
 from fake_vco_behaviours import NotModelled
 from lab_replay import lab_edge_module
 from lab_stages import FIXTURES, WRITE_CHECKS, stage_json
@@ -35,7 +35,7 @@ def module(stage: Row, kind: str, name: str, which: str = "deviceSettings") -> R
 def save(fake: FakeVco, row: Row, data: Json, refs: Json) -> Row:
     update = {"data": copy.deepcopy(data), "refs": copy.deepcopy(refs)}
     params = {"id": row["id"], "_update": update, "returnData": True}
-    return rpc(fake, "configuration/updateConfigurationModule", params)
+    return rpc(fake, UPDATE, params)
 
 
 def unscrubbed(row: Row) -> Row:

@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Final
 
 from execute_helpers import converged, others, run, store_text
-from fake_vco import FakeVco, snapshot_of
+from fake_vco import CLONE, FakeVco, snapshot_of
 from pyvelo.config.compare import Action
 from pyvelo.config.model import Profile
 from pyvelo.config.model.common import GLOBAL_SEGMENT
@@ -12,7 +12,6 @@ from pyvelo.config.schedule_io import plan_from
 from pyvelo.config.steps import render_step
 from schedule_documents import DOCS, SPOKE
 
-CLONE: Final = "configuration/cloneEnterpriseTemplate"
 RETIRED: Final = replace(DOCS, address_groups={}, profiles={}, edges={}, files={})
 
 
