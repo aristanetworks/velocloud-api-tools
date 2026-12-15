@@ -198,7 +198,7 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
     _forget_gone(state, documents, seen, store)
     state = store.load()
     observed = {key: observed_flat(o) for key, o in seen.items()}
-    building = state.engine_created - state.previous.keys()
+    building = state.created_not_applied
     fresh = refreshed(state, observed, documents, building)
     for key, reading in fresh.items():
         store.write_building(key, reading)
