@@ -1,10 +1,11 @@
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 from fake_vco import FakeVco
 from lab_stages import snapshot
-from pyvelo.config import run
+from pyvelo.config import run as run_module
 from pyvelo.config.execute_record import Context
 from pyvelo.config.identity import ids_by_name
 from pyvelo.config.load import Documents
@@ -14,8 +15,11 @@ from pyvelo.config.schedule import schedule
 from pyvelo.config.schedule_io import plan_from
 from pyvelo.config.snapshot import Snapshot
 from pyvelo.config.state import StateStore
+from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.steps import Step
+from pyvelo.core.json import Json
 from schedule_documents import DOCS
+from wire_approx import comparable
 
 
 def observed_documents(stage: str) -> Documents:
@@ -33,7 +37,7 @@ def observed_documents(stage: str) -> Documents:
 def reader(
     fake: FakeVco, docs: Documents, store: StateStore
 ) -> Callable[[], Awaitable[Snapshot]]:
-    return run.reader(fake.client(), docs, store)
+    return run_module.reader(fake.client(), docs, store)
 
 
 async def record_all(fake: FakeVco, docs: Documents, store: StateStore) -> None:
@@ -45,13 +49,13 @@ async def record_all(fake: FakeVco, docs: Documents, store: StateStore) -> None:
 
 async def context_for(fake: FakeVco, docs: Documents, store: StateStore) -> Context:
     client = fake.client()
-    reread = run.reader(client, docs, store)
+    reread = run_module.reader(client, docs, store)
     found = await reread()
     seen = read_snapshot(found)
     state = store.load()
     planned = plan_from(docs, state.previous, seen, state.engine_created)
     steps = schedule(planned, docs, seen).steps
-    return run.context_of(
+    return run_module.context_of(
         client=client,
         reread=reread,
         snapshot=found,
@@ -87,3 +91,54 @@ def edit_before_call(
         return await reread()
 
     return wrapped
+
+
+async def run(
+    fake: FakeVco, docs: Documents, root: Path, **kw: Any
+) -> run_module.RunReport:
+    store = FolderStore(root, docs.target.name)
+    return await run_module.apply(
+        docs, fake.client(), store, commit="test", version=lambda: "v", **kw
+    )
+
+
+def requests(fake: FakeVco, method: str) -> int:
+    return fake.count(method)
+
+
+def writes(fake: FakeVco) -> list[str]:
+    return [m for m, _ in fake.calls if not m.split("/")[1].startswith("get")]
+
+
+async def converged(fake: FakeVco, docs: Documents, root: Path) -> bool:
+    stored, sent = store_text(root), len(writes(fake))
+    report = await run(fake, docs, root)
+    return (
+        report.plan is not None
+        and report.plan.resources == ()
+        and len(writes(fake)) == sent
+        and store_text(root) == stored
+    )
+
+
+def others(fake: FakeVco, docs: Documents) -> dict[str, Json]:
+    store = fake.store
+    profiles = {
+        c for c, row in store.configurations.items() if row.get("name") in docs.profiles
+    }
+    edges = {e for e, row in store.edges.items() if row.get("name") in docs.edges}
+    configurations = profiles | {store.stacks[e][0] for e in edges}
+    groups = set(docs.address_groups)
+    found: dict[str, Json] = {}
+    for number, row in store.rows.items():
+        if row["configurationId"] not in configurations:
+            found[f"module {number}"] = comparable(row)
+    for number, row in store.objects.items():
+        owned = (
+            row.get("edgeId") in edges
+            or row.get("configurationId") in configurations
+            or (row["type"] == "address_group" and row["name"] in groups)
+        )
+        if not owned:
+            found[f"object {number}"] = comparable(row)
+    return found
