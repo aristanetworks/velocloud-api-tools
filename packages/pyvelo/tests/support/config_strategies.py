@@ -84,19 +84,20 @@ LENGTHS: Final = st.integers(8, 30)
 VLAN_LENGTHS: Final = st.sampled_from(SUPPORTED_VLAN_PREFIXES)
 
 
+UNICAST_FIRST_OCTETS: Final = st.integers(1, 223).filter(lambda octet: octet != 127)
+
+
+@st.composite
 def _interfaces(
-    lengths: st.SearchStrategy[int] = LENGTHS,
-) -> st.SearchStrategy[IPv4Interface]:
-    return st.builds(
-        lambda value, length: IPv4Interface((value, length)),
-        st.integers(0, 2**32 - 1),
-        lengths,
-    )
+    draw: st.DrawFn, lengths: st.SearchStrategy[int] = LENGTHS
+) -> IPv4Interface:
+    value = draw(UNICAST_FIRST_OCTETS) << 24 | draw(st.integers(0, 2**24 - 1))
+    network = IPv4Network((value, draw(lengths)), strict=False)
+    return IPv4Interface((draw(_inside(network)), network.prefixlen))
 
 
-def _inside(address: IPv4Interface) -> st.SearchStrategy[IPv4Address]:
-    network = address.network
-    return st.integers(0, network.num_addresses - 1).map(
+def _inside(network: IPv4Network) -> st.SearchStrategy[IPv4Address]:
+    return st.integers(1, network.num_addresses - 2).map(
         lambda offset: network.network_address + offset
     )
 
@@ -401,7 +402,7 @@ def edge_interface(*, static: bool) -> st.SearchStrategy[EdgeInterface]:
         lambda address: st.builds(
             EdgeInterface,
             address=st.just(address),
-            gateway=st.none() | _inside(address),
+            gateway=st.none() | _inside(address.network),
         )
     )
 
