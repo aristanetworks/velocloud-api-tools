@@ -378,6 +378,8 @@ async def test_default_rules_no_longer_stated_are_released(tmp_path: Path) -> No
     assert under_rules(store.load().previous[HUB]) == {}
     stored = fake.store.rows[qos]["data"]["segments"][0]["defaults"][0]["action"]
     assert stored["QoS"]["rxScheduler"]["priority"] == "low"
+    again = await context_for(fake, docs, store)
+    assert not rules_or_segment(again)
 
 
 def with_hub_segments(segments: dict[str, Segment]) -> Documents:
@@ -437,4 +439,25 @@ async def test_a_segment_stating_nothing_plans_nothing_for_it(
     first, again = await built_and_replanned(tmp_path, docs)
     assert FieldOutcome.DRIFT not in {o for _, o in hub_changes(first)}
     assert not hub_changes(again)
+    assert HUB not in {c.key for c in again.plan.resources}
+
+
+async def ran(fake: FakeVco, store: FolderStore, docs: Documents) -> Context:
+    context = await context_for(fake, docs, store)
+    done = await execute(steps_of(context, docs), context, store)
+    assert done.stop is None
+    return context
+
+
+async def test_a_segment_stated_fully_after_it_was_omitted_plans_quietly(
+    tmp_path: Path,
+) -> None:
+    fake = FakeVco()
+    store = FolderStore(tmp_path, "lab")
+    for docs in (with_hub_segments({GLOBAL_SEGMENT: Segment()}), with_hub_segments({})):
+        await ran(fake, store, docs)
+    context = await ran(fake, store, DOCS)
+    stated = under(flatten(context.desired[HUB]), SEGMENT)
+    assert under(store.load().previous[HUB], SEGMENT) == stated
+    again = await context_for(fake, DOCS, store)
     assert HUB not in {c.key for c in again.plan.resources}

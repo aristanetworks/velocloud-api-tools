@@ -221,7 +221,7 @@ def _leaves(
             under
             and all(any(starts_with(p, u) for u in left) for p in under)
             and desired is not None
-            and any(starts_with(p, owner) for p in desired.leaves)
+            and desired.leaves.get(owner) == {}
         ):
             leaves[owner] = {}
     return leaves
