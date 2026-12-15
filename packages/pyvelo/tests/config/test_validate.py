@@ -5,10 +5,11 @@ from pathlib import Path, PurePosixPath
 import pytest
 from config_strategies import Drawn, documents, targets
 from hypothesis import given
-from pyvelo.config.load import Documents, load_documents
+from pyvelo.config.load import load_documents
 from pyvelo.config.model import ResourceKey, Target
 from pyvelo.config.problems import DocumentError, Problem
 from pyvelo.config.validate import check, dangling, references, validate
+from schedule_helpers import as_documents
 
 DATA = Path(__file__).parent / "hub_and_spokes"
 SPOKE_1 = PurePosixPath("edges/ut1-spoke-1.yaml")
@@ -250,29 +251,7 @@ def test_check_raises_every_problem(root: Path) -> None:
 
 @given(targets(), documents())
 def test_generated_documents_are_valid(target: Target, drawn: Drawn) -> None:
-    profile_key = ResourceKey("Profile", drawn.profile.name)
-    files = {profile_key: PurePosixPath(f"profiles/{drawn.profile.name}.yaml")}
-    files.update(
-        {
-            ResourceKey("Edge", e.name): PurePosixPath(f"edges/{e.name}.yaml")
-            for e in drawn.edges
-        }
-    )
-    files.update(
-        {
-            ResourceKey("AddressGroup", g.name): PurePosixPath(
-                f"objects/address-groups/{g.name}.yaml"
-            )
-            for g in drawn.address_groups
-        }
-    )
-    docs = Documents(
-        target=target,
-        address_groups={g.name: g for g in drawn.address_groups},
-        profiles={drawn.profile.name: drawn.profile},
-        edges={e.name: e for e in drawn.edges},
-        files=files,
-    )
+    docs = as_documents(target, drawn)
     assert validate(docs) == ()
 
 

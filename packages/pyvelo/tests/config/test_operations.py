@@ -148,14 +148,6 @@ def test_vpn_turned_off_leaves_the_write_to_clear_the_listing() -> None:
     assert vpn_operations(SPOKE, SEGMENT, spoke_vpn(), None) == []
 
 
-@pytest.mark.skip(reason="waits on the VPN-off write check")
-def test_vpn_turned_off_disables_every_role() -> None:
-    assert vpn_operations(SPOKE, SEGMENT, spoke_vpn(), None) == [
-        DisableBackhaul(SPOKE, HUB_1, SEGMENT),
-        DisableHub(SPOKE, HUB_1, SEGMENT),
-    ]
-
-
 def test_assign_profile_only_when_it_changes() -> None:
     assert assign_operations(E, None, "ut1-spoke", "ut1-spoke-b") == [
         AssignProfile(E, ResourceKey("Profile", "ut1-spoke-b"))

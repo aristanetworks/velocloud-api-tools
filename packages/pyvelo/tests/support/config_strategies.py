@@ -454,8 +454,9 @@ def edges(
     name: str | None = None,
     *,
     licensed: bool = False,
+    model: str | None = None,
 ) -> Edge:
-    family = draw(st.sampled_from(sorted(profile.models)))
+    family = model or draw(st.sampled_from(sorted(profile.models)))
     settings = profile.models[family].interfaces
     interfaces = {
         port: draw(
@@ -497,10 +498,10 @@ def _group_names(profile: Profile) -> list[str]:
 
 
 @st.composite
-def documents(draw: st.DrawFn) -> Drawn:
+def documents(draw: st.DrawFn, profile_name: str | None = None) -> Drawn:
     edge_names = draw(st.lists(st.sampled_from(EDGE_NAMES), min_size=1, unique=True))
     groups = draw(st.lists(st.sampled_from(GROUP_NAMES), max_size=3, unique=True))
-    profile = draw(profiles(hubs=edge_names, groups=groups))
+    profile = draw(profiles(name=profile_name, hubs=edge_names, groups=groups))
     drawn = tuple(draw(edges(profile, name=n, licensed=True)) for n in edge_names)
     return Drawn(
         profile=profile,

@@ -169,7 +169,9 @@ def _writes(key: ResourceKey, apply: list[FieldChange], *, new: bool) -> list[Wr
     for source in SOURCE_ORDER:
         changes = tuple(by_source.get(source, ()))
         if changes or (new and source in named):
-            removes = bool(changes) and all(c.desired is ABSENT for c in changes)
+            removes = (
+                not new and bool(changes) and all(c.desired is ABSENT for c in changes)
+            )
             writes.append(Write(key, source, changes, "remove" if removes else "build"))
     return writes
 
