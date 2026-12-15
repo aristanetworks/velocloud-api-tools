@@ -52,7 +52,6 @@ class Context:
     """D with defaults, as the plan compared it."""
     plan: Plan
     previous: dict[ResourceKey, Flat]
-    new: set[ResourceKey]
     version: Callable[[], str]
     holds: Mapping[ResourceKey, Mapping[FieldPath, str]]
     """The paths the plan's reading held, by resource."""
@@ -100,12 +99,11 @@ def _changes(step: Step, context: Context) -> tuple[FieldChange, ...]:
 
 
 def new_resources(context: Context) -> set[ResourceKey]:
-    """The scheduled resources with no state: created this run or planned new."""
-    planned = {c.key for c in context.plan.resources if c.new}
+    """The scheduled resources the plan marks new that have no state yet."""
     return {
-        key
-        for key in (context.new | planned) & context.scheduled
-        if key not in context.previous
+        c.key
+        for c in context.plan.resources
+        if c.new and c.key in context.scheduled and c.key not in context.previous
     }
 
 

@@ -52,7 +52,6 @@ def context_at(
         desired=dict(docs.resources()),
         plan=plan_from(docs, previous, seen, tuple(seen.keys() | previous.keys())),
         previous=dict(previous),
-        new=set(),
         version=lambda: "v",
         holds={key: o.held for key, o in seen.items() if o.held},
         scheduled=frozenset(scheduled),

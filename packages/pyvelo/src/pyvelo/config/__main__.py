@@ -17,7 +17,6 @@ from pyvelo.config.observe import ObserveError, observe
 from pyvelo.config.plan import holds_refusals, plan_offline, render_plan
 from pyvelo.config.problems import DocumentError
 from pyvelo.config.read import read_snapshot, render_observations
-from pyvelo.config.run import resource_names
 from pyvelo.config.snapshot import Snapshot
 from pyvelo.config.validate import check
 
@@ -37,7 +36,7 @@ def _parser() -> argparse.ArgumentParser:
 
 
 async def _observe(documents: Documents, client: VcoClientProtocol | None) -> Snapshot:
-    names = resource_names(documents)
+    names = documents.resource_names()
     enterprise = documents.target.enterprise
     if client is not None:
         return await observe(client, enterprise=enterprise, names=names, ids={})

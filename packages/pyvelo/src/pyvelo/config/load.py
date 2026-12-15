@@ -1,7 +1,7 @@
 """Reading a directory of configuration files into typed resources."""
 
 import os
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -70,6 +70,17 @@ class Documents:
     def get(self, key: ResourceKey) -> Resource | None:
         """The resource under *key*, or None."""
         return self._groups()[key.kind].get(key.name)
+
+    def resource_names(
+        self, extra: Iterable[ResourceKey] = ()
+    ) -> dict[Kind, frozenset[str]]:
+        """The names of the files' resources and of *extra*, by kind."""
+        keys = [*(key for key, _ in self.resources()), *extra]
+        return {
+            kind: frozenset(k.name for k in keys if k.kind == kind)
+            for kind in RESOURCES
+            if any(k.kind == kind for k in keys)
+        }
 
 
 def _yaml_files(root: Path) -> Iterator[PurePosixPath]:

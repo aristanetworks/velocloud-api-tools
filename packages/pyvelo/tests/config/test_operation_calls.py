@@ -8,10 +8,10 @@ from fake_vco import FakeVco, snapshot_of
 from fake_vco_behaviours import NotModelled
 from pyvelo.config.bindings import operation_calls
 from pyvelo.config.bindings.desired import Desired
-from pyvelo.config.bindings.helpers import module_refs
+from pyvelo.config.bindings.helpers import SEGMENT_REF, module_refs
 from pyvelo.config.bindings.module_writes import module_payload
 from pyvelo.config.bindings.operation_calls import OperationError, send, write_module
-from pyvelo.config.bindings.put_helpers import SEGMENT_REF, with_module
+from pyvelo.config.bindings.put_helpers import with_module
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.operations import (
     AssignProfile,

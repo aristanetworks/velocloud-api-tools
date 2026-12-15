@@ -137,7 +137,6 @@ class _Run:
             if made is None:
                 raise _Stopped("the step was sent, but the VCO answered no ID")
             self.store.set_id(key, made)
-            context.new.add(key)
         await self._reread(sent=True)
         if problems := call_problems(op, context.snapshot, made):
             raise _Stopped("; ".join(problems))

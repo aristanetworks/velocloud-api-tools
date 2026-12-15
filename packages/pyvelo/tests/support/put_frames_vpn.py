@@ -3,12 +3,12 @@ from typing import Final
 
 from put_frame_rows import Rows
 from pyvelo.config.bindings.helpers import (
+    SEGMENT_REF,
     as_list,
     as_object,
     module_refs,
     segment_name,
 )
-from pyvelo.config.bindings.put_helpers import SEGMENT_REF
 from pyvelo.core.json import Json, is_dict
 
 VPN_KEYS: Final = frozenset(

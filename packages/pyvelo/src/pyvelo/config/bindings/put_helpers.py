@@ -8,10 +8,10 @@ Keep: an item whose reading already equals the desired value stays the same obje
 
 import dataclasses
 from collections.abc import Callable, Mapping, Sequence
-from typing import Final
 
 from pyvelo.config.bindings.desired import PutError
 from pyvelo.config.bindings.helpers import (
+    SEGMENT_REF,
     as_list,
     module_refs,
     segment_ids,
@@ -22,8 +22,6 @@ from pyvelo.core.json import Json, copy_json, is_dict
 from pyvelo.wire import TemplateName, template
 
 type Wire = ProfileWire | EdgeWire
-
-SEGMENT_REF: Final = "deviceSettings:segment"
 
 
 def segment_row(module: dict[str, Json], segment: str) -> dict[str, Json]:

@@ -11,6 +11,7 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 from pyvelo.config import bindings
 from pyvelo.config.bindings.base import Names, Read, Unrepresentable
 from pyvelo.config.bindings.helpers import refusal
+from pyvelo.config.bindings.module_writes import wire_of
 from pyvelo.config.bindings.resources_get import profile_name
 from pyvelo.config.bindings.vpn_get import hub_objects
 from pyvelo.config.flatten import (
@@ -163,22 +164,25 @@ def read_address_group(name: str, row: dict[str, Json], names: Names) -> Observa
     return Observation(value, held)
 
 
-def _read(snapshot: Snapshot, names: Names, key: ResourceKey) -> Observation | None:
-    match key.kind:
-        case "AddressGroup":
-            row = snapshot.address_groups.get(key.name)
-            return None if row is None else read_address_group(key.name, row, names)
-        case "Profile":
-            wire = snapshot.profiles.get(key.name)
-            return None if wire is None else read_profile(wire, names)
-        case "Edge":
-            edge = snapshot.edges.get(key.name)
-            return None if edge is None else read_edge(key.name, edge, names)
+def _read(
+    name: str, wire: ProfileWire | EdgeWire | dict[str, Json], names: Names
+) -> Observation:
+    if isinstance(wire, ProfileWire):
+        return read_profile(wire, names)
+    if isinstance(wire, EdgeWire):
+        return read_edge(name, wire, names)
+    return read_address_group(name, wire, names)
 
 
-def read_resource(snapshot: Snapshot, key: ResourceKey) -> Observation | None:
-    """*key*'s object in *snapshot*, read; None if it holds none."""
-    return _read(snapshot, Names.of(snapshot), key)
+def read_resource(
+    snapshot: Snapshot, key: ResourceKey, names: Names
+) -> Observation | None:
+    """*key*'s object in *snapshot*, read with its *names*; None if it holds none."""
+    try:
+        wire = wire_of(snapshot, key)
+    except KeyError:
+        return None
+    return _read(key.name, wire, names)
 
 
 def read_snapshot(snapshot: Snapshot) -> dict[ResourceKey, Observation]:
@@ -189,11 +193,7 @@ def read_snapshot(snapshot: Snapshot) -> dict[ResourceKey, Observation]:
         *(ResourceKey("Profile", name) for name in snapshot.profiles),
         *(ResourceKey("Edge", name) for name in snapshot.edges),
     ]
-    return {
-        key: observation
-        for key in keys
-        if (observation := _read(snapshot, names, key)) is not None
-    }
+    return {key: _read(key.name, wire_of(snapshot, key), names) for key in keys}
 
 
 def observed_flat(observation: Observation) -> Flat:

@@ -19,8 +19,6 @@ from pyvelo.wire.families import family_of
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from pyvelo.config.ownership import Kind
-
 CALL_CAP: Final = 2000
 CREATED: Final = "2026-12-13T00:00:00.000Z"
 EDGE_LIST: Final = "enterprise/getEnterpriseEdgeList"
@@ -130,9 +128,9 @@ def rpc(fake: FakeVco, method: str, params: dict[str, Any]) -> dict[str, Any]:
 
 
 async def snapshot_of(fake: FakeVco, docs: Documents) -> Snapshot:
-    names: dict[Kind, frozenset[str]] = {}
-    for key, _ in docs.resources():
-        names[key.kind] = names.get(key.kind, frozenset()) | {key.name}
     return await observe(
-        fake.client(), enterprise=docs.target.enterprise, names=names, ids={}
+        fake.client(),
+        enterprise=docs.target.enterprise,
+        names=docs.resource_names(),
+        ids={},
     )

@@ -310,6 +310,7 @@ def test_an_edge_overriding_business_policy_without_rules_is_held_whole() -> Non
 
 def test_read_resource_reads_one_object_as_the_snapshot_read_does() -> None:
     found = snapshot("17-spoke-edges")
+    names = Names.of(found)
     for key, observation in read_snapshot(found).items():
-        assert read_resource(found, key) == observation
-    assert read_resource(found, ResourceKey("Edge", "nowhere")) is None
+        assert read_resource(found, key, names) == observation
+    assert read_resource(found, ResourceKey("Edge", "nowhere"), names) is None

@@ -10,6 +10,7 @@ from pyvelo.config.bindings.base import (
     Unrepresentable,
 )
 from pyvelo.config.bindings.helpers import (
+    SEGMENT_REF,
     as_list,
     as_object,
     built,
@@ -80,7 +81,7 @@ def hub_objects(wire: ProfileWire, names: Names) -> dict[tuple[str, str], bool]:
     """Whether each edgeHub object listed, by segment and hub edge, has backhaul."""
     segments = {
         name
-        for row in refs(wire, "deviceSettings", "deviceSettings:segment")
+        for row in refs(wire, "deviceSettings", SEGMENT_REF)
         if isinstance(name := row.get("name"), str)
     }
     found: dict[tuple[str, str], bool] = {}

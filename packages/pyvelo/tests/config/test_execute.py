@@ -17,7 +17,7 @@ from fake_vco import CLONE, FakeVco
 from pyvelo.config import execute as execute_module
 from pyvelo.config.compare import FieldOutcome
 from pyvelo.config.execute import execute
-from pyvelo.config.execute_record import Context
+from pyvelo.config.execute_record import Context, new_resources
 from pyvelo.config.flatten import FieldPath, Flat, flatten, starts_with, under
 from pyvelo.config.load import Documents
 from pyvelo.config.model import Profile
@@ -154,14 +154,15 @@ async def test_a_create_writes_pending_then_its_id(tmp_path: Path) -> None:
         seen.append((state.pending, SPOKE in state.ids))
 
     fake.after[CLONE] = at_clone
+    assert SPOKE in new_resources(context)
     done = await execute([Call(CreateProfile(SPOKE))], context, store)
     assert done.stop is None
     assert seen == [(frozenset({SPOKE}), False)]
     state = store.load()
-    assert (state.pending, SPOKE in state.ids, SPOKE in context.new) == (
+    assert (state.pending, SPOKE in state.ids, SPOKE in new_resources(context)) == (
         frozenset(),
         True,
-        True,
+        False,
     )
 
 

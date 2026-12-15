@@ -51,14 +51,6 @@ def _wire(snapshot: Snapshot, key: ResourceKey) -> ProfileWire | EdgeWire:
     return wire
 
 
-def _put(
-    wire: ProfileWire | EdgeWire, source: Module, value: Profile | Edge, ctx: Desired
-) -> ProfileWire | EdgeWire:
-    if isinstance(wire, ProfileWire):
-        return put_source(wire, source, value, ctx)
-    return put_source(wire, source, value, ctx)
-
-
 def build_write(step: Write, fetched: Snapshot, context: Context) -> ModuleWrite:
     """*step*'s update over the *fetched* wire; PutError when it cannot be built."""
     key, source = step.resource, module_of(step.source)
@@ -73,7 +65,7 @@ def build_write(step: Write, fetched: Snapshot, context: Context) -> ModuleWrite
         fields = binding_fields(reading.value, source)
         leaves = observed_flat(reading).leaves
     else:
-        reading = read_resource(fetched, key)
+        reading = read_resource(fetched, key, ctx.names)
         if reading is None:
             raise PutError(f"{key.label} is not read")
         observed = reading.value
@@ -82,7 +74,7 @@ def build_write(step: Write, fetched: Snapshot, context: Context) -> ModuleWrite
         if not isinstance(built, Profile | Edge):
             raise PutError(f"{key.label} has no module writes")
         value = built
-        after = _put(wire, source, value, ctx)
+        after = put_source(wire, source, value, ctx)
         fields = binding_fields(value, source)
         leaves = flatten(value).leaves
     module_id, before_data, before_refs = module_payload(wire, source)

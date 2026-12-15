@@ -106,7 +106,7 @@ async def test_u1_applies_and_converges(tmp_path: Path) -> None:
     assert store_text(tmp_path) == stored
 
 
-async def test_a_run_reads_the_state_files_only_at_its_start(
+async def test_a_run_reads_the_state_files_twice_not_at_each_reread(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     loads: list[State] = []

@@ -15,7 +15,6 @@ from pyvelo.config.bindings.puts import (
     Put,
     SegmentPut,
 )
-from pyvelo.config.bindings.resources_ops import CREATION_WRITES
 from pyvelo.config.flatten import owned_when_stated
 from pyvelo.config.model import Edge, Profile, ResourceKey
 from pyvelo.config.snapshot import EdgeWire, Module, ProfileWire, Snapshot, vco_id
@@ -24,11 +23,6 @@ from pyvelo.core.json import Json, is_dict, same_json
 CREATION_PUTS: Final[Mapping[Module, Callable[[ProfileWire, Desired], ProfileWire]]] = {
     "firewall": put_creation_settings
 }
-if tuple(CREATION_PUTS) != CREATION_WRITES["Profile"]:
-    raise ValueError(
-        f"creation puts {tuple(CREATION_PUTS)} differ from the creation writes"
-        f" {CREATION_WRITES['Profile']}"
-    )
 
 
 def wire_of(
@@ -57,7 +51,7 @@ def _stated(model: BaseModel, field: str) -> bool:
     return not (unstated and owned_when_stated(type(model), field))
 
 
-def put_source[W: (ProfileWire, EdgeWire)](
+def put_source[W: ProfileWire | EdgeWire](
     wire: W, source: Module, value: Profile | Edge, ctx: Desired
 ) -> W:
     """*wire* with every registered put of module *source* writing *value*'s fields."""
@@ -92,14 +86,13 @@ def module_payload(
 
 
 def _module(snapshot: Snapshot, key: ResourceKey, source: Module) -> Json:
-    match key.kind:
-        case "Profile":
-            wire = snapshot.profiles.get(key.name)
-        case "Edge":
-            wire = snapshot.edges.get(key.name)
-        case "AddressGroup":
-            return None
-    return None if wire is None else wire.modules.get(source)
+    try:
+        wire = wire_of(snapshot, key)
+    except KeyError:
+        return None
+    if not isinstance(wire, ProfileWire | EdgeWire):
+        return None
+    return wire.modules.get(source)
 
 
 def module_changed(

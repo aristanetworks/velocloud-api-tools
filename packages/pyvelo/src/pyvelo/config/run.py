@@ -5,7 +5,6 @@ from collections.abc import (
     Awaitable,
     Callable,
     Collection,
-    Iterable,
     Iterator,
     Sequence,
 )
@@ -65,18 +64,6 @@ def _unix_ms() -> str:
     return str(time.time_ns() // 1_000_000)
 
 
-def resource_names(
-    documents: Documents, extra: Iterable[ResourceKey] = ()
-) -> dict[Kind, frozenset[str]]:
-    """The names of the files' resources and of *extra*, by kind."""
-    keys = [*(key for key, _ in documents.resources()), *extra]
-    return {
-        kind: frozenset(k.name for k in keys if k.kind == kind)
-        for kind in RESOURCES
-        if any(k.kind == kind for k in keys)
-    }
-
-
 def reader(
     client: VcoClientProtocol,
     documents: Documents,
@@ -90,7 +77,9 @@ def reader(
         return await observe(
             client,
             enterprise=documents.target.enterprise,
-            names=resource_names(documents, (k for k, v in lines.items() if v is None)),
+            names=documents.resource_names(
+                key for key, number in lines.items() if number is None
+            ),
             ids={key: number for key, number in lines.items() if number is not None},
             catalogue=catalogue,
         )
@@ -120,7 +109,6 @@ def context_of(  # noqa: PLR0913 (the parts of a run's context)
         desired=dict(with_defaults(documents, observed).resources()),
         plan=planned,
         previous=dict(state.previous),
-        new=set(),
         version=version,
         holds={key: o.held for key, o in seen.items() if o.held},
         scheduled=frozenset(s.resource for s in steps),

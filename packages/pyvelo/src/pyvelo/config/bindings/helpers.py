@@ -14,6 +14,7 @@ from pyvelo.config.snapshot import EdgeWire, Module, ProfileWire
 from pyvelo.core.json import ABSENT, Json, Value, is_dict, is_list, same_json
 
 UNSUPPORTED: Final = "edge overrides are not supported yet"
+SEGMENT_REF: Final = "deviceSettings:segment"
 
 
 def as_object(value: Json) -> dict[str, Json]:
@@ -118,7 +119,7 @@ def module_segment_refs(
     """The rows of *ref* in device settings *module* that belong to *segment*."""
     owners = {
         owner
-        for row in module_refs(module, "deviceSettings:segment")
+        for row in module_refs(module, SEGMENT_REF)
         if row.get("name") == segment and isinstance(owner := row.get("logicalId"), str)
     }
     return [

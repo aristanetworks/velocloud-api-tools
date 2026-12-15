@@ -6,6 +6,7 @@ from pyvelo.config.load import load_documents
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.problems import DocumentError, Problem
 from pyvelo.config.yaml import load_yaml
+from schedule_documents import DOCS
 from schedule_helpers import copy_hub_and_spokes, edit
 
 SPOKE = PurePosixPath("profiles/ut1-spoke.yaml")
@@ -33,6 +34,14 @@ def test_hub_and_spokes_loads(root: Path) -> None:
     assert docs.get(key) is docs.profiles["ut1-spoke"]
     assert docs.get(ResourceKey("Edge", "nope")) is None
     assert docs.files[key] == SPOKE
+
+
+def test_resource_names_are_the_files_names_by_kind_plus_extra() -> None:
+    assert DOCS.resource_names([ResourceKey("Edge", "x")]) == {
+        "AddressGroup": frozenset({"ut1-dc-servers"}),
+        "Profile": frozenset({"ut1-hub", "ut1-spoke"}),
+        "Edge": frozenset({"ut1-hub-1", "ut1-spoke-1", "ut1-spoke-2", "x"}),
+    }
 
 
 def test_dot_folders_are_skipped(root: Path) -> None:
