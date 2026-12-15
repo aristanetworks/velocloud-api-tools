@@ -20,7 +20,6 @@ KEY: Final = (SEGMENT, HUB_1.name)
 ENABLE_HUB: Final = ops.EnableHub(SPOKE, HUB_1, SEGMENT)
 ENABLE_BACKHAUL: Final = ops.EnableBackhaul(SPOKE, HUB_1, SEGMENT)
 DISABLE_BACKHAUL: Final = ops.DisableBackhaul(SPOKE, HUB_1, SEGMENT)
-DISABLE_HUB: Final = ops.DisableHub(SPOKE, HUB_1, SEGMENT)
 NO_OBJECT: Final[dict[tuple[str, str], bool]] = {}
 OBJECT: Final = {KEY: False}
 WITH_BACKHAUL: Final = {KEY: True}
@@ -102,9 +101,6 @@ def test_a_hub_with_no_edgehub_object_is_enabled() -> None:
         (DISABLE_BACKHAUL, NO_OBJECT, True),
         (DISABLE_BACKHAUL, OBJECT, True),
         (DISABLE_BACKHAUL, WITH_BACKHAUL, False),
-        (DISABLE_HUB, NO_OBJECT, True),
-        (DISABLE_HUB, OBJECT, False),
-        (DISABLE_HUB, WITH_BACKHAUL, False),
     ],
 )
 def test_role_done(

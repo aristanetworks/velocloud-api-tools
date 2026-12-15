@@ -22,7 +22,6 @@ from pyvelo.config.operations import (
     DeleteEdge,
     DeleteProfile,
     DisableBackhaul,
-    DisableHub,
     EnableBackhaul,
     EnableHub,
     Operation,
@@ -60,7 +59,6 @@ def test_phases() -> None:
     ]
     remove: list[Operation] = [
         DisableBackhaul(SPOKE, HUB_1, SEGMENT),
-        DisableHub(SPOKE, HUB_1, SEGMENT),
         DeleteEdge(SPOKE_1),
         DeleteProfile(SPOKE),
         DeleteAddressGroup(GROUP),

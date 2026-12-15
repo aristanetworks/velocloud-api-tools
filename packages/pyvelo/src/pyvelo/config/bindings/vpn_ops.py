@@ -7,15 +7,14 @@ from pyvelo.config.model import ResourceKey
 from pyvelo.config.model.profile import Vpn
 from pyvelo.config.operations import (
     DisableBackhaul,
-    DisableHub,
     EnableBackhaul,
     EnableHub,
     Outcomes,
 )
 
-type RoleOperation = EnableHub | EnableBackhaul | DisableBackhaul | DisableHub
+type RoleOperation = EnableHub | EnableBackhaul | DisableBackhaul
 
-ROLE_OPERATIONS: Final = (EnableHub, EnableBackhaul, DisableBackhaul, DisableHub)
+ROLE_OPERATIONS: Final = (EnableHub, EnableBackhaul, DisableBackhaul)
 
 
 def role_done(op: RoleOperation, hub_objects: Mapping[tuple[str, str], bool]) -> bool:
@@ -28,8 +27,6 @@ def role_done(op: RoleOperation, hub_objects: Mapping[tuple[str, str], bool]) ->
             return hub_objects.get(key) is True
         case DisableBackhaul():
             return hub_objects.get(key) is not True
-        case DisableHub():
-            return key not in hub_objects
 
 
 def vpn_operations(

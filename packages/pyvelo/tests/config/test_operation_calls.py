@@ -21,7 +21,6 @@ from pyvelo.config.operations import (
     DeleteEdge,
     DeleteProfile,
     DisableBackhaul,
-    DisableHub,
     EnableBackhaul,
     EnableHub,
     Operation,
@@ -75,7 +74,6 @@ async def test_enable_hub_names_the_segment_object_not_the_segment() -> None:
     [
         (EnableBackhaul(SPOKE, HUB_1, GLOBAL), "edge/enableEdgeForBackHaul"),
         (DisableBackhaul(SPOKE, HUB_1, GLOBAL), "edge/disableEdgeForBackHaul"),
-        (DisableHub(SPOKE, HUB_1, GLOBAL), "edge/disableEdgeForEdgeHub"),
     ],
 )
 async def test_hub_role_calls_take_the_same_ids(op: Operation, method: str) -> None:

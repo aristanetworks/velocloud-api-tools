@@ -223,8 +223,6 @@ def _role_effect(op: RoleOperation, objects: dict[tuple[str, str], bool]) -> Non
             objects[segment, hub.name] = True
         case ops.DisableBackhaul(hub=hub, segment=segment):
             objects[segment, hub.name] = False
-        case ops.DisableHub(hub=hub, segment=segment):
-            _ = objects.pop((segment, hub.name), None)
 
 
 def observed_after(
@@ -254,10 +252,7 @@ def observed_after(
                     }
                 )
             case (
-                ops.EnableHub()
-                | ops.EnableBackhaul()
-                | ops.DisableBackhaul()
-                | ops.DisableHub()
+                ops.EnableHub() | ops.EnableBackhaul() | ops.DisableBackhaul()
             ) as role:
                 _role_effect(role, objects.setdefault(key, {}))
             case ops.SetDeviceSecretsOff():

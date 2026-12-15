@@ -14,7 +14,6 @@ from pyvelo.client.schemas.edge import (
     CreateEdge,
     DeleteEdge,
     DisableEdgeBackHaul,
-    DisableEdgeHub,
     EnableEdgeBackHaul,
     EnableEdgeHub,
     SetEdgeEnterpriseConfiguration,
@@ -38,7 +37,6 @@ from pyvelo.config.operations import (
     DeleteAddressGroup,
     DeleteProfile,
     DisableBackhaul,
-    DisableHub,
     EnableBackhaul,
     EnableHub,
     Operation,
@@ -108,7 +106,7 @@ async def _licence(client: VcoClientProtocol, name: str, enterprise: int) -> int
 
 
 def _segment(
-    snapshot: Snapshot, op: EnableHub | EnableBackhaul | DisableBackhaul | DisableHub
+    snapshot: Snapshot, op: EnableHub | EnableBackhaul | DisableBackhaul
 ) -> tuple[int, int, int, int]:
     profile = snapshot.profiles.get(op.resource.name)
     if profile is None:
@@ -229,17 +227,6 @@ async def send(  # noqa: C901, PLR0912 (one case per operation)
             hub, config, module, segment = _segment(snapshot, op)
             _ = await client.disable_edge_backhaul(
                 DisableEdgeBackHaul(
-                    id_=hub,
-                    configuration_id=config,
-                    module_id=module,
-                    segment_object_id=segment,
-                    enterprise_id=enterprise,
-                )
-            )
-        case DisableHub():
-            hub, config, module, segment = _segment(snapshot, op)
-            await client.disable_edge_hub(
-                DisableEdgeHub(
                     id_=hub,
                     configuration_id=config,
                     module_id=module,

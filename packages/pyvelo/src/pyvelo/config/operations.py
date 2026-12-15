@@ -1,11 +1,11 @@
-"""Operations in user terms, one call each.
+"""Operations in user terms; each sends one write call.
 
 Build: CreateProfile clones the enterprise template. ProvisionEdge provisions an
 edge on a profile. SetDeviceSecretsOff turns its secure device secrets off, as the
 UI does after provisioning. AssignProfile moves an edge to another profile.
 Create/UpdateAddressGroup set a group's prefixes. EnableHub lists a hub on a
 profile's segment; EnableBackhaul gives it the backhaul role.
-Remove: DisableBackhaul and DisableHub undo those; Delete* removes a resource.
+Remove: DisableBackhaul undoes EnableBackhaul; Delete* removes a resource.
 """
 
 from dataclasses import dataclass
@@ -91,15 +91,6 @@ class DisableBackhaul:
 
 
 @dataclass(frozen=True)
-class DisableHub:
-    """Remove a hub from the profile's segment."""
-
-    resource: ResourceKey
-    hub: ResourceKey
-    segment: str
-
-
-@dataclass(frozen=True)
 class DeleteEdge:
     """Delete the edge."""
 
@@ -138,7 +129,6 @@ type Operation = (
     | EnableHub
     | EnableBackhaul
     | DisableBackhaul
-    | DisableHub
     | DeleteEdge
     | DeleteProfile
     | DeleteAddressGroup
@@ -148,7 +138,7 @@ type Phase = Literal["build", "remove"]
 
 CREATES: Final = (CreateProfile, ProvisionEdge, CreateAddressGroup)
 DELETES: Final = (DeleteEdge, DeleteProfile, DeleteAddressGroup)
-_REMOVALS: Final = (DisableBackhaul, DisableHub, *DELETES)
+_REMOVALS: Final = (DisableBackhaul, *DELETES)
 
 
 def phase_of(op: Operation) -> Phase:
@@ -161,12 +151,7 @@ def needs(op: Operation) -> frozenset[ResourceKey]:
     match op:
         case ProvisionEdge(profile=p) | AssignProfile(profile=p):
             return frozenset({p})
-        case (
-            EnableHub(hub=h)
-            | EnableBackhaul(hub=h)
-            | DisableBackhaul(hub=h)
-            | DisableHub(hub=h)
-        ):
+        case EnableHub(hub=h) | EnableBackhaul(hub=h) | DisableBackhaul(hub=h):
             return frozenset({h})
         case (
             CreateProfile()
@@ -182,7 +167,7 @@ def needs(op: Operation) -> frozenset[ResourceKey]:
             assert_never(op)
 
 
-def _hub_text(op: EnableHub | EnableBackhaul | DisableBackhaul | DisableHub) -> str:
+def _hub_text(op: EnableHub | EnableBackhaul | DisableBackhaul) -> str:
     match op:
         case EnableHub():
             verb = "enable hub"
@@ -190,8 +175,6 @@ def _hub_text(op: EnableHub | EnableBackhaul | DisableBackhaul | DisableHub) -> 
             verb = "enable backhaul"
         case DisableBackhaul():
             verb = "disable backhaul"
-        case DisableHub():
-            verb = "disable hub"
     return f"{verb} {op.hub.name} on {op.resource.label} ({op.segment})"
 
 
@@ -204,7 +187,7 @@ def describe(op: Operation) -> str:
             text += f"({op.model}, licence {op.licence})"
         case AssignProfile():
             text = f"assign {target} to {op.profile.name}"
-        case EnableHub() | EnableBackhaul() | DisableBackhaul() | DisableHub():
+        case EnableHub() | EnableBackhaul() | DisableBackhaul():
             text = _hub_text(op)
         case CreateProfile() | CreateAddressGroup():
             text = f"create {target}"
