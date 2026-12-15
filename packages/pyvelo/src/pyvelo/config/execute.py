@@ -161,8 +161,11 @@ class _Run:
         await self._reread()
         if built.value is None:
             return
+        found = self.seen.get(key)
+        if found is None:
+            raise _Stopped(f"{key.label} reads differently after the write: it is gone")
         source = module_of(step.source)
-        if problems := write_problems(self.seen[key], built.value, source):
+        if problems := write_problems(found, built.value, source):
             raise _Stopped(
                 f"{key.label} reads differently after the write: {', '.join(problems)}"
             )

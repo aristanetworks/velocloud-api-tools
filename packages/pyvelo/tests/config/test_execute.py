@@ -311,3 +311,22 @@ async def test_a_verify_mismatch_stops(tmp_path: Path) -> None:
         "Profile ut1-spoke reads differently after the write: "
     )
     assert "vlans.guest-renamed.vlan_id" in done.stop.reason
+
+
+async def test_a_resource_gone_after_its_write_stops(tmp_path: Path) -> None:
+    docs = spoke_changed(lease=True)
+    fake, store, context = await applied(tmp_path, docs)
+    settings = module_id(context, "deviceSettings")
+
+    def rename_spoke(new: dict[str, Any], _old: dict[str, Any] | None) -> None:
+        if new["id"] == settings:
+            fake.store.configurations[new["configurationId"]]["name"] = "elsewhere"
+
+    fake.store.on_store.append(rename_spoke)
+    done = await execute(steps_of(context, docs), context, store)
+    assert done.stop is not None
+    assert (done.done, done.stop.step, done.stop.reason) == (
+        0,
+        1,
+        "Profile ut1-spoke reads differently after the write: it is gone",
+    )
