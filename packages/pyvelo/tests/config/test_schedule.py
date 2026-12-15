@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from pyvelo.config import schedule as schedule_module
 from pyvelo.config import supported
+from pyvelo.config.bindings.base import OPERATED
 from pyvelo.config.compare import FieldOutcome
 from pyvelo.config.load import Documents, load_documents
 from pyvelo.config.model import Edge, Profile, Resource, ResourceKey
@@ -134,8 +135,7 @@ def test_every_applied_change_is_in_exactly_one_step() -> None:
         for r in p.resources
         for c in r.changes
         if c.outcome is FieldOutcome.APPLY
-        and source_of(r.key.kind, binding_field(c.path))
-        not in {None, "record", "object"}
+        and source_of(r.key.kind, binding_field(c.path)) not in {None, *OPERATED}
     )
     assert written == applied
     assert written

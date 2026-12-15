@@ -14,9 +14,7 @@ type Wire = ProfileWire | EdgeWire | dict[str, Json]
 
 VERSION: Final = "1797198871164"
 REGISTRIES: Final = {
-    "Profile": (*bindings.PROFILE, *bindings.PROFILE_SEGMENT),
-    "Edge": (*bindings.EDGE, *bindings.EDGE_SEGMENT),
-    "AddressGroup": bindings.ADDRESS_GROUP,
+    kind: (*r.resource, *r.segment) for kind, r in bindings.BY_KIND.items()
 }
 
 

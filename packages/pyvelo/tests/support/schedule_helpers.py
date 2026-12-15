@@ -14,6 +14,7 @@ from pyvelo.config.model import Edge, Profile, Resource, ResourceKey, Target
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.edge import EdgeInterface, EdgeSegment
 from pyvelo.config.model.profile import Segment, Vpn
+from pyvelo.config.ownership import Kind
 from pyvelo.config.plan import Plan
 from pyvelo.config.read import Observation, observed_flat, read_snapshot
 from pyvelo.config.schedule import Schedule
@@ -27,7 +28,6 @@ _TEMPLATE_STAGES: Final = (
     ("04-hub-edge-provisioned", ResourceKey("Edge", "ut1-hub-1")),
     ("07-spoke-profile-created", ResourceKey("Profile", "ut1-spoke")),
 )
-_RECORD: Final = ("profile", "model", "licence")
 
 
 def observed(docs: Documents) -> dict[ResourceKey, Observation]:
@@ -126,7 +126,9 @@ def just_provisioned(edge: Edge) -> Edge:
     return Edge(
         kind="Edge",
         name=edge.name,
-        **{f: getattr(edge, f) for f in _RECORD},
+        profile=edge.profile,
+        model=edge.model,
+        licence=edge.licence,
         interfaces={port: EdgeInterface() for port in edge.interfaces},
     )
 
@@ -143,11 +145,8 @@ def templates() -> dict[ResourceKey, Resource]:
     return found
 
 
-def _fields(kind: str, source: Source) -> tuple[list[str], list[str]]:
-    top, segment = {
-        "Profile": (bindings.PROFILE, bindings.PROFILE_SEGMENT),
-        "Edge": (bindings.EDGE, bindings.EDGE_SEGMENT),
-    }[kind]
+def _fields(kind: Kind, source: Source) -> tuple[list[str], list[str]]:
+    top, segment = bindings.BY_KIND[kind]
     return (
         [b.field for b in top if b.source == source],
         [b.field for b in segment if b.source == source],
@@ -206,8 +205,13 @@ def observed_after(
                 values[key] = made[key]
             case ops.ProvisionEdge():
                 edge = wanted[key]
+                assert isinstance(edge, Edge)
                 values[key] = made[key].model_copy(
-                    update={f: getattr(edge, f) for f in _RECORD}
+                    update={
+                        "profile": edge.profile,
+                        "model": edge.model,
+                        "licence": edge.licence,
+                    }
                 )
             case (
                 ops.EnableHub(hub=hub, segment=segment)

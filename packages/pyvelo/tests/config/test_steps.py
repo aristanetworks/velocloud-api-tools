@@ -2,13 +2,8 @@ from ipaddress import IPv4Address
 from pathlib import Path
 
 from lab_stages import snapshot
-from pyvelo.config.bindings import (
-    ADDRESS_GROUP,
-    EDGE,
-    EDGE_SEGMENT,
-    PROFILE,
-    PROFILE_SEGMENT,
-)
+from pyvelo.config.bindings import BY_KIND
+from pyvelo.config.bindings.base import OPERATED
 from pyvelo.config.compare import (
     Action,
     FieldOutcome,
@@ -23,7 +18,6 @@ from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.edge import Neighbor
 from pyvelo.config.model.profile import Segment
 from pyvelo.config.operations import DeleteEdge, Refused
-from pyvelo.config.ownership import Kind
 from pyvelo.config.read import Observation, observed_flat, read_snapshot
 from pyvelo.config.steps import (
     FIELD_OPERATIONS,
@@ -45,12 +39,6 @@ SPOKE = ResourceKey("Profile", "ut1-spoke")
 HUB = ResourceKey("Profile", "ut1-hub")
 SPOKE_1 = ResourceKey("Edge", "ut1-spoke-1")
 HUB_1 = ResourceKey("Edge", "ut1-hub-1")
-KINDS: tuple[Kind, ...] = ("Profile", "Edge", "AddressGroup")
-BINDINGS = {
-    "Profile": (PROFILE, PROFILE_SEGMENT),
-    "Edge": (EDGE, EDGE_SEGMENT),
-    "AddressGroup": (ADDRESS_GROUP, ()),
-}
 
 
 def desired(key: ResourceKey) -> Resource:
@@ -118,8 +106,7 @@ def test_sources_of_every_binding_field() -> None:
 
 
 def test_every_registered_binding_field_has_a_source() -> None:
-    for kind in KINDS:
-        resource, segment = BINDINGS[kind]
+    for kind, (resource, segment) in BY_KIND.items():
         for binding in resource:
             assert source_of(kind, (binding.field,)) == binding.source
         for binding in segment:
@@ -129,17 +116,17 @@ def test_every_registered_binding_field_has_a_source() -> None:
 def test_field_operations_cover_the_operation_fields() -> None:
     fields = {
         (kind, b.field)
-        for kind, registries in BINDINGS.items()
+        for kind, registries in BY_KIND.items()
         for registry in registries
         for b in registry
     }
     assert FIELD_OPERATIONS.keys() <= fields
     operated = {
         (kind, b.field)
-        for kind, registries in BINDINGS.items()
+        for kind, registries in BY_KIND.items()
         for registry in registries
         for b in registry
-        if b.source in {"record", "object"}
+        if b.source in OPERATED
     } - {("Edge", "model")}
     assert operated <= FIELD_OPERATIONS.keys()
     assert operated == {

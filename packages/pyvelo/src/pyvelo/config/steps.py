@@ -10,9 +10,9 @@ from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, replace
 from typing import Final
 
-from pyvelo.config import bindings
 from pyvelo.config import operations as ops
-from pyvelo.config.bindings.base import Source
+from pyvelo.config.bindings import BY_KIND
+from pyvelo.config.bindings.base import OPERATED, Source
 from pyvelo.config.bindings.resources_ops import (
     CREATION_CALLS,
     CREATION_WRITES,
@@ -30,28 +30,24 @@ from pyvelo.config.model import Resource, ResourceKey
 from pyvelo.config.operations import Operation, Outcomes, Phase, Refused, phase_of
 from pyvelo.config.ownership import Kind
 from pyvelo.config.read import Observation
+from pyvelo.config.snapshot import Module
 from pyvelo.core.json import ABSENT
 
-SOURCE_ORDER: Final = ("deviceSettings", "QOS", "firewall")
+SOURCE_ORDER: Final[tuple[Module, ...]] = ("deviceSettings", "QOS", "firewall")
 FIELD_OPERATIONS: Final[Mapping[tuple[Kind, str], FieldOperations]] = {
     ("Edge", "profile"): assign_operations,
     ("Edge", "licence"): licence_operations,
     ("AddressGroup", "prefixes"): prefix_operations,
     ("Profile", "vpn"): vpn_operations,
 }
-_SOURCES: Final[Mapping[Kind, tuple[Mapping[str, Source], Mapping[str, Source]]]] = {
-    "Profile": (
-        {b.field: b.source for b in bindings.PROFILE},
-        {b.field: b.source for b in bindings.PROFILE_SEGMENT},
-    ),
-    "Edge": (
-        {b.field: b.source for b in bindings.EDGE},
-        {b.field: b.source for b in bindings.EDGE_SEGMENT},
-    ),
-    "AddressGroup": ({b.field: b.source for b in bindings.ADDRESS_GROUP}, {}),
+_RESOURCE_SOURCES: Final[Mapping[Kind, Mapping[str, Source]]] = {
+    kind: {b.field: b.source for b in r.resource} for kind, r in BY_KIND.items()
+}
+_SEGMENT_SOURCES: Final[Mapping[Kind, Mapping[str, Source]]] = {
+    kind: {b.field: b.source for b in r.segment} for kind, r in BY_KIND.items()
 }
 _UNBOUND: Final = frozenset({"kind", "name", "version"})
-_OPERATED: Final = frozenset({"record", "object"})
+_BUILDING: Final = frozenset({Action.CREATE, Action.UPDATE, Action.DRIFT})
 
 
 @dataclass(frozen=True)
@@ -89,10 +85,10 @@ type Step = Call | Write
 class ResourceSteps:
     """One resource's steps per phase, and the changes held or refused."""
 
-    build: tuple[Step, ...]
-    remove: tuple[Step, ...]
-    held: tuple[FieldChange, ...]
-    refused: tuple[Refused, ...]
+    build: tuple[Step, ...] = ()
+    remove: tuple[Step, ...] = ()
+    held: tuple[FieldChange, ...] = ()
+    refused: tuple[Refused, ...] = ()
 
 
 def binding_field(path: FieldPath) -> FieldPath:
@@ -100,24 +96,33 @@ def binding_field(path: FieldPath) -> FieldPath:
     return path[:3] if path[:1] == ("segments",) else path[:1]
 
 
+def _segment_field(field: FieldPath) -> tuple[str, str] | None:
+    match field:
+        case ("segments", segment, name, *_):
+            return segment, name
+        case _:
+            return None
+
+
 def source_of(kind: Kind, field: FieldPath) -> Source | None:
     """The source of the binding field *field*; None for identity and whole segments."""
-    if not field or (field[:1] == ("segments",) and not field[2:]):
+    if not field or field[0] in _UNBOUND:
         return None
-    if field[:1] == ("segments",):
-        return _SOURCES[kind][1][field[2]]
-    if field[0] in _UNBOUND:
+    if (found := _segment_field(field)) is not None:
+        return _SEGMENT_SOURCES[kind][found[1]]
+    if field[0] == "segments":
         return None
-    return _SOURCES[kind][0][field[0]]
+    return _RESOURCE_SOURCES[kind][field[0]]
 
 
 def _value(resource: Resource | None, field: FieldPath) -> object:
     if resource is None:
         return None
-    if field[:1] != ("segments",):
+    if (found := _segment_field(field)) is None:
         return getattr(resource, field[0], None)
+    segment, name = found
     segments: Mapping[str, object] = getattr(resource, "segments", None) or {}
-    return getattr(segments.get(field[1]), field[2], None)
+    return getattr(segments.get(segment), name, None)
 
 
 def holding(
@@ -140,7 +145,8 @@ def _operations(
     for field in sorted(fields):
         entry = FIELD_OPERATIONS.get((key.kind, field[-1]))
         if entry is not None:
-            segment = field[1] if field[0] == "segments" else None
+            found_in = _segment_field(field)
+            segment = found_in[0] if found_in is not None else None
             before, after = _value(seen, field), _value(desired, field)
             found[field] = entry(key, segment, before, after)
     return found
@@ -166,11 +172,14 @@ def _whole(comparison: ResourceComparison, desired: Resource | None) -> list[Ste
 
 
 def _writes(key: ResourceKey, apply: list[FieldChange], *, new: bool) -> list[Write]:
-    named = {s for table in _SOURCES[key.kind] for s in table.values()}
+    named = {
+        *_RESOURCE_SOURCES[key.kind].values(),
+        *_SEGMENT_SOURCES[key.kind].values(),
+    }
     by_source: dict[Source, list[FieldChange]] = {}
     for change in apply:
         source = source_of(key.kind, binding_field(change.path))
-        if source is not None and source not in _OPERATED:
+        if source is not None and source not in OPERATED:
             by_source.setdefault(source, []).append(change)
     writes: list[Write] = []
     for source in SOURCE_ORDER:
@@ -197,10 +206,9 @@ def steps_for(
     """The steps that make the resource *desired*, with what is held or refused."""
     key = comparison.key
     if comparison.action is Action.REMOVE:
-        return ResourceSteps((), (Call(delete_operation(key)),), (), ())
-    building = {Action.CREATE, Action.UPDATE, Action.DRIFT}
-    if comparison.action not in building and not comparison.new:
-        return ResourceSteps((), (), (), ())
+        return ResourceSteps(remove=(Call(delete_operation(key)),))
+    if comparison.action not in _BUILDING and not comparison.new:
+        return ResourceSteps()
     holds = observed.held if observed else {}
     apply: list[FieldChange] = []
     held = [c for c in comparison.changes if c.outcome is FieldOutcome.HELD]

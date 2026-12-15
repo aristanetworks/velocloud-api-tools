@@ -1,12 +1,13 @@
 """The registered bindings, by what they read into."""
 
 from collections import Counter
-from collections.abc import Sequence
-from typing import Final, Protocol
+from collections.abc import Mapping, Sequence
+from ipaddress import IPv4Network
+from typing import Final, NamedTuple, Protocol
 
 from pydantic import BaseModel
 
-from pyvelo.config.bindings.base import EdgeGuard
+from pyvelo.config.bindings.base import Binding, EdgeGuard, SegmentBinding
 from pyvelo.config.bindings.bgp_get import BGP
 from pyvelo.config.bindings.business_policy_get import (
     BUSINESS_POLICY,
@@ -27,8 +28,23 @@ from pyvelo.config.bindings.resources_get import (
 from pyvelo.config.bindings.vlans_get import VLANS
 from pyvelo.config.bindings.vpn_get import VPN
 from pyvelo.config.model import AddressGroup, Edge, Profile
-from pyvelo.config.model.edge import EdgeSegment
-from pyvelo.config.model.profile import Segment
+from pyvelo.config.model.edge import Bgp, EdgeInterface, EdgeSegment, EdgeVlan
+from pyvelo.config.model.policy import (
+    BusinessPolicyRule,
+    DefaultRuleAction,
+    DefaultRuleName,
+)
+from pyvelo.config.model.profile import (
+    CloudSecurity,
+    FirewallRule,
+    ModelSettings,
+    Segment,
+    Vlan,
+    Vpn,
+)
+from pyvelo.config.ownership import Kind
+from pyvelo.config.snapshot import EdgeWire, ProfileWire
+from pyvelo.core.json import Json
 
 FIXED: Final = ("kind", "name")
 
@@ -63,3 +79,36 @@ EDGE_SEGMENT: Final = checked((BGP,), EdgeSegment)
 ADDRESS_GROUP: Final = checked((ADDRESS_GROUP_PREFIXES,), AddressGroup, FIXED)
 RECORD_FIELDS: Final = frozenset(b.field for b in EDGE if b.source == "record")
 EDGE_GUARDS: Final[list[EdgeGuard]] = [own_firewall, own_business_policy]
+
+
+type RegisteredBinding = (
+    Binding[ProfileWire, dict[str, Vlan]]
+    | Binding[ProfileWire, dict[str, ModelSettings]]
+    | Binding[EdgeWire, str | None]
+    | Binding[EdgeWire, Json]
+    | Binding[EdgeWire, dict[str, EdgeVlan]]
+    | Binding[EdgeWire, dict[str, EdgeInterface]]
+    | Binding[dict[str, Json], tuple[IPv4Network, ...]]
+)
+type RegisteredSegmentBinding = (
+    SegmentBinding[ProfileWire, Vpn | None]
+    | SegmentBinding[ProfileWire, CloudSecurity | None]
+    | SegmentBinding[ProfileWire, tuple[FirewallRule, ...]]
+    | SegmentBinding[ProfileWire, tuple[BusinessPolicyRule, ...]]
+    | SegmentBinding[ProfileWire, dict[DefaultRuleName, DefaultRuleAction]]
+    | SegmentBinding[EdgeWire, Bgp | None]
+)
+
+
+class Registries(NamedTuple):
+    """A kind's bindings: its resource fields and its per-segment fields."""
+
+    resource: tuple[RegisteredBinding, ...]
+    segment: tuple[RegisteredSegmentBinding, ...]
+
+
+BY_KIND: Final[Mapping[Kind, Registries]] = {
+    "Profile": Registries(PROFILE, PROFILE_SEGMENT),
+    "Edge": Registries(EDGE, EDGE_SEGMENT),
+    "AddressGroup": Registries(ADDRESS_GROUP, ()),
+}

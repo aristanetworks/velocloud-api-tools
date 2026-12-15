@@ -126,7 +126,7 @@ def rerender(
             moved = comparisons.get(referrer)
             if name not in changed and via not in _applied(moved):
                 continue
-            steps = found.get(referrer, ResourceSteps((), (), (), ()))
+            steps = found.get(referrer, ResourceSteps())
             if (hold := _hold(referrer, observed, source)) is None:
                 found[referrer] = _with_write(steps, referrer, source)
             elif all(
