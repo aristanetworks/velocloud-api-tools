@@ -1,10 +1,11 @@
 import copy
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
-from fake_vco import UPDATE, FakeVco, held, rpc
+from fake_vco import MOVE, UPDATE, FakeVco, held, rpc
 from fake_vco_behaviours import NotModelled
 from lab_replay import lab_edge_module
 from lab_stages import FIXTURES, WRITE_CHECKS, stage_json
@@ -22,6 +23,7 @@ CHECK3 = "03-edge-prefix"
 CHECK10 = "10-vlan-pool-prefixes"
 CHECK11 = "11-vpn-off"
 VPN_BACK_ON = WRITE_CHECKS / "pairs" / "vpn-back-on.json"
+CHECK17 = WRITE_CHECKS.parent / "runs" / "check-17-assign"
 
 
 def found(stage: str, root: Path = FIXTURES) -> Row:
@@ -232,31 +234,97 @@ def test_a_profile_write_keeps_an_edge_override_row(before: str, after: str) -> 
     assert overrides(held(fake, spoke["configurationId"])) == [guest]
 
 
-def test_a_vlan_id_change_is_not_modelled() -> None:
+def test_a_vlan_id_change_drops_the_edge_address_as_the_lab_does() -> None:
     stage = f"{CHECK2}.1-add-vlan-and-change-lease"
     fake = FakeVco(stage, root=WRITE_CHECKS)
-    sent = module(found(stage, WRITE_CHECKS), "profiles", "chk-2-p")
+    start = found(stage, WRITE_CHECKS)
+    sent = module(start, "profiles", "chk-2-p")
     data = copy.deepcopy(sent["data"])
     (guest,) = (n for n in data["lan"]["networks"] if n["name"] == "guest")
     guest["vlanId"] = 30
     data["models"]["edge6X0"]["lan"]["interfaces"][1]["vlanIds"] = [30]
-    with pytest.raises(NotModelled, match="'guest' to ID 30"):
-        _ = save(fake, sent, data, sent["refs"])
-    assert held(fake, sent["configurationId"])["data"] == sent["data"]
+    assert "result" in save(fake, sent, data, sent["refs"])
+    edge = module(start, "edges", "chk-2-e")["configurationId"]
+    rows = {n["vlanId"]: n for n in held(fake, edge)["data"]["lan"]["networks"]}
+    assert 20 not in rows
+    assert (rows[30]["cidrIp"], rows[30]["cidrPrefix"]) == (None, None)
 
 
-def test_a_profile_interface_change_an_edge_copied_is_not_modelled() -> None:
+def hub_with_ge5(change: Callable[[Row], None]) -> tuple[FakeVco, Row, Row]:
     stage = "04-hub-edge-provisioned"
-    fake = FakeVco(stage)
-    sent = module(found(stage), "profiles", "ut1-hub")
+    fake, start = FakeVco(stage), found(stage)
+    sent = module(start, "profiles", "ut1-hub")
     data = copy.deepcopy(sent["data"])
     (ge5,) = (
         r for r in data["models"]["edge6X0"]["routedInterfaces"] if r["name"] == "GE5"
     )
-    ge5["disabled"] = True
-    with pytest.raises(NotModelled, match="'GE5' that edge 'ut1-hub-1' copied"):
-        _ = save(fake, sent, data, sent["refs"])
-    assert held(fake, sent["configurationId"])["data"] == sent["data"]
+    change(ge5)
+    edge = module(start, "edges", "ut1-hub-1")
+    return fake, edge, {**sent, "data": data}
+
+
+def test_a_profile_interface_change_reaches_the_edges_copied_row() -> None:
+    fake, edge, profile = hub_with_ge5(lambda r: r.update(disabled=True))
+    assert "result" in save(fake, profile, profile["data"], profile["refs"])
+    rows = held(fake, edge["configurationId"])["data"]["routedInterfaces"]
+    (ge5,) = (r for r in rows if r["name"] == "GE5")
+    assert ge5["disabled"] is True
+
+
+def test_a_profile_interface_change_over_an_edited_edge_row_is_not_modelled() -> None:
+    fake, edge, profile = hub_with_ge5(lambda r: r.update(disabled=True))
+    settings = held(fake, edge["configurationId"])
+    data = copy.deepcopy(settings["data"])
+    (ge5,) = (r for r in data["routedInterfaces"] if r["name"] == "GE5")
+    ge5["mtu"] = 1400
+    assert "result" in save(fake, settings, data, settings.get("refs"))
+    with pytest.raises(NotModelled, match="'GE5' that an edge changed"):
+        _ = save(fake, profile, profile["data"], profile["refs"])
+
+
+def test_a_profile_vpn_change_adds_empty_nsd_routes_to_its_edges() -> None:
+    stage = "04-hub-edge-provisioned"
+    fake, start = FakeVco(stage), found(stage)
+    sent = module(start, "profiles", "ut1-hub")
+    data = copy.deepcopy(sent["data"])
+    data["segments"][0]["vpn"]["edgeToEdge"] = True
+    assert "result" in save(fake, sent, data, sent["refs"])
+    edge = module(start, "edges", "ut1-hub-1")["configurationId"]
+    routes = held(fake, edge)["data"]["segments"][0]["routes"]
+    assert (routes["nsd"], routes["nsdV6"]) == ([], [])
+
+
+def test_a_profile_write_without_a_vpn_change_adds_no_nsd_routes() -> None:
+    stage = "04-hub-edge-provisioned"
+    fake, start = FakeVco(stage), found(stage)
+    sent = module(start, "profiles", "ut1-hub")
+    assert "result" in save(fake, sent, sent["data"], sent["refs"])
+    edge = module(start, "edges", "ut1-hub-1")["configurationId"]
+    assert "nsd" not in held(fake, edge)["data"]["segments"][0]["routes"]
+
+
+def test_dropping_a_groups_last_rule_drops_its_ref_row_as_the_lab_does() -> None:
+    start, end = found("17-spoke-edges"), found("22-remove-block-x")
+    fake = FakeVco("17-spoke-edges")
+    sent = module(start, "profiles", "ut1-spoke", "firewall")
+    data = module(end, "profiles", "ut1-spoke", "firewall")["data"]
+    assert "result" in save(fake, sent, data, sent["refs"])
+    assert "refs" not in held(fake, sent["configurationId"], "firewall")
+
+
+def test_moving_an_edge_rewrites_its_vlan_rows_as_the_lab_does() -> None:
+    before, after = (f"17-assign-other-vlans.{s}" for s in ("0-setup", "1-assign-to-b"))
+    fake = FakeVco(before, root=CHECK17)
+    start, end = found(before, CHECK17), found(after, CHECK17)
+    edge = start["edges"]["chk-17-e"]
+    params = {
+        "edgeId": edge["record"]["id"],
+        "configurationId": start["profiles"]["chk-17-b"]["record"]["id"],
+    }
+    assert rpc(fake, MOVE, params)["result"] == {"affectedRows": 1, "rows": 1}
+    expected = module(end, "edges", "chk-17-e")
+    got = held(fake, expected["configurationId"])
+    assert comparable(got["data"]) == comparable(expected["data"])
 
 
 def device_settings_save(before: str, after: str, kind: str, name: str) -> Row:

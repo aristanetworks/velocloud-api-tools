@@ -138,13 +138,12 @@ async def test_set_device_secrets_off() -> None:
 async def test_assign_profile_records_its_request() -> None:
     fake = FakeVco("17-spoke-edges")
     found = await snapshot_of(fake, DOCS)
-    with pytest.raises(NotModelled):
-        _ = await send(
-            fake.client(),
-            AssignProfile(SPOKE_2, HUB),
-            found,
-            Desired.of(found, "v"),
-        )
+    _ = await send(
+        fake.client(),
+        AssignProfile(SPOKE_2, HUB),
+        found,
+        Desired.of(found, "v"),
+    )
     method, params = fake.calls[-1]
     assert method == MOVE
     assert params["enterpriseId"] == 1

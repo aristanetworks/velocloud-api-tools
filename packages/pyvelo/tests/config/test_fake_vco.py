@@ -4,7 +4,6 @@ from typing import cast
 import httpx2
 import pytest
 from fake_vco import CLONE, FakeVco
-from fake_vco_behaviours import NotModelled
 from lab_replay import lab_clone
 from lab_stages import entries, stage_json
 from pyvelo.client.schemas.edge import SetEdgeEnterpriseConfiguration
@@ -83,13 +82,13 @@ async def test_lose_next_and_fail_next_hit_the_nth_request() -> None:
     assert fake.count(CLONE) == 4
 
 
-async def test_moving_an_edge_is_not_modelled() -> None:
+async def test_moving_an_edge_puts_its_stack_on_the_new_profile() -> None:
     fake = FakeVco("17-spoke-edges")
-    with pytest.raises(NotModelled, match="setEdgeEnterpriseConfiguration"):
-        _ = await fake.client().set_edge_enterprise_configuration(
-            SetEdgeEnterpriseConfiguration(edge_id=7591, configuration_id=11869)
-        )
+    _ = await fake.client().set_edge_enterprise_configuration(
+        SetEdgeEnterpriseConfiguration(edge_id=7591, configuration_id=11869)
+    )
     assert fake.calls[-1][0] == "edge/setEdgeEnterpriseConfiguration"
+    assert fake.store.stacks[7591][1] == 11869
 
 
 def test_a_service_row_carries_the_captured_keys() -> None:
