@@ -1,4 +1,5 @@
 import copy
+import json
 from pathlib import Path
 from typing import Any, cast
 
@@ -20,6 +21,7 @@ CHECK2 = "02-profile-vlan-edge-rows"
 CHECK3 = "03-edge-prefix"
 CHECK10 = "10-vlan-pool-prefixes"
 CHECK11 = "11-vpn-off"
+VPN_BACK_ON = WRITE_CHECKS / "pairs" / "vpn-back-on.json"
 
 
 def found(stage: str, root: Path = FIXTURES) -> Row:
@@ -338,11 +340,40 @@ def vpn_turned_off(which: str) -> None:
     )
 
 
-def test_turning_a_vpn_off_keeps_the_hub_row_as_check_11_shows() -> None:
+def test_turning_a_vpn_off_keeps_the_hub_row_as_the_vco_does() -> None:
     vpn_turned_off("deviceSettings")
 
 
-def test_turning_conditional_backhaul_off_clears_the_qos_marks_as_check_11_shows() -> (
+def test_turning_conditional_backhaul_off_clears_the_qos_marks_as_the_vco_does() -> (
     None
 ):
     vpn_turned_off("QOS")
+
+
+def qos_marks(row: Row) -> set[bool]:
+    return {
+        rule["action"]["allowConditionalBh"]
+        for entry in row["data"]["segments"]
+        for rule in [*entry["rules"], *entry["defaults"]]
+    }
+
+
+def test_turning_conditional_backhaul_back_on_sets_the_qos_marks_as_the_vco_does() -> (
+    None
+):
+    pair = json.loads(VPN_BACK_ON.read_text())
+    stage = f"{CHECK11}.3-vpn-off-cleared"
+    fake = FakeVco(stage, root=WRITE_CHECKS)
+    sent = module(found(stage, WRITE_CHECKS), "profiles", "chk-11-sp")
+    data = copy.deepcopy(sent["data"])
+    (segment,) = data["segments"]
+    assert segment["vpn"] == pair["before"]["vpn"]
+    (hub,) = pair["sent"]["vpn"]["backHaulEdges"]
+    seed_hub = sent["refs"][HUB_REF]["data"]["logicalId"]
+    segment["vpn"] = swapped(pair["sent"]["vpn"], {hub["logicalId"]: seed_hub})
+    config_id = sent["configurationId"]
+    before = set(pair["before"]["allowConditionalBh"].values())
+    assert qos_marks(held(fake, config_id, "QOS")) == before == {False}
+    assert "result" in save(fake, sent, data, sent["refs"])
+    after = set(pair["after"]["allowConditionalBh"].values())
+    assert qos_marks(held(fake, config_id, "QOS")) == after == {True}

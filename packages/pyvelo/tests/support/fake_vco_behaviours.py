@@ -188,8 +188,8 @@ def _on_backhaul_write(store: ModuleStore, new: Row, old: Row | None) -> None:
     config_id = new.get("configurationId")
     if new.get("name") != SETTINGS or config_id in _edge_configurations(store):
         return
-    backhauled = _backhauled(new)
-    dropped = _backhauled(old) - backhauled
+    backhauled, before = _backhauled(new), _backhauled(old)
+    turned_on, dropped = backhauled - before, before - backhauled
     qos = [
         r
         for r in store.rows.values()
@@ -197,7 +197,10 @@ def _on_backhaul_write(store: ModuleStore, new: Row, old: Row | None) -> None:
     ]
     for entry in (e for r in qos for e in r["data"].get("segments") or []):
         rules = [*(entry.get("rules") or []), *(entry.get("defaults") or [])]
-        if _segment_id(entry) in backhauled:
+        if _segment_id(entry) in turned_on:
+            for rule in rules:
+                rule["action"]["allowConditionalBh"] = True
+        elif _segment_id(entry) in backhauled:
             for rule in rules:
                 rule["action"].setdefault("allowConditionalBh", True)
         elif _segment_id(entry) in dropped:

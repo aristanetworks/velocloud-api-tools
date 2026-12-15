@@ -171,12 +171,11 @@ class ModuleStore:
     Branch-to-Hub list and hub rows (in the refs after the write) that differ,
     ``DS00000010`` when the list is enabled and there is no hub row,
     ``DS00000011`` when a segment with ``vpn.enabled`` has a list that is not
-    enabled and an Edge hub row, and the recorded
-    ``DS00000010`` and ``DS00000020`` pair when a listed Edge hub's sent rows lack
-    ``segmentLogicalId``. An update
-    whose refs leave out the row of an Edge hub service deletes that service,
-    whatever ``vpn_check`` is. ``fail_calls`` holds method names: a call to one
-    answers ``simulated failure`` once.
+    enabled and an Edge hub row, and the recorded ``DS00000010`` and
+    ``DS00000020`` pair when a listed Edge hub's sent rows lack
+    ``segmentLogicalId``. An update whose refs leave out the row of an Edge hub
+    service deletes that service, whatever ``vpn_check`` is. ``fail_calls``
+    holds method names: a call to one answers ``simulated failure`` once.
     """
 
     rows: dict[int, dict[str, Any]]

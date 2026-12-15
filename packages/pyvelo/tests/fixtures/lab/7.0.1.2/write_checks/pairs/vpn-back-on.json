@@ -1,0 +1,110 @@
+{
+ "after": {
+  "allowConditionalBh": {
+   "Default-Any-Other": true,
+   "Default-Any-UDP": true,
+   "Default-Internet-Other": true,
+   "Default-Internet-UDP": true,
+   "critical-app": true
+  }
+ },
+ "before": {
+  "allowConditionalBh": {
+   "Default-Any-Other": false,
+   "Default-Any-UDP": false,
+   "Default-Internet-Other": false,
+   "Default-Internet-UDP": false,
+   "critical-app": false
+  },
+  "vpn": {
+   "backHaulEdges": [],
+   "conditionalBackhaul": false,
+   "edgeToDataCenter": false,
+   "edgeToEdge": false,
+   "edgeToEdgeDetail": {
+    "autoSelectVpnHubs": false,
+    "dynamic": {
+     "enabled": true,
+     "isolation": {
+      "enabled": false
+     },
+     "timeout": 180,
+     "type": "DIRECT"
+    },
+    "encryptionProtocol": "GROUP_IPSEC",
+    "isolation": {
+     "enabled": false
+    },
+    "isolationGroupId": null,
+    "isolationGroups": [],
+    "profileIsolation": {
+     "enabled": false,
+     "isolateDynamic": true,
+     "profileLogicalId": null
+    },
+    "useCloudGateway": true,
+    "vpnHubs": []
+   },
+   "edgeToEdgeHub": {
+    "enabled": false,
+    "ref": "deviceSettings:vpn:edgeHub",
+    "vpnHubs": []
+   },
+   "enabled": false,
+   "ref": "deviceSettings:vpn:dataCenter"
+  }
+ },
+ "profile": "ut1-spoke",
+ "segment": "Global Segment",
+ "sent": {
+  "vpn": {
+   "backHaulEdges": [
+    {
+     "logicalId": "0f4e0000-0000-4000-8000-000000000001",
+     "name": "ut1-hub-1",
+     "type": "edgeHub"
+    }
+   ],
+   "conditionalBackhaul": true,
+   "edgeToDataCenter": false,
+   "edgeToEdge": false,
+   "edgeToEdgeDetail": {
+    "autoSelectVpnHubs": false,
+    "dynamic": {
+     "enabled": true,
+     "isolation": {
+      "enabled": false
+     },
+     "timeout": 180,
+     "type": "DIRECT"
+    },
+    "encryptionProtocol": "GROUP_IPSEC",
+    "isolation": {
+     "enabled": false
+    },
+    "isolationGroupId": null,
+    "isolationGroups": [],
+    "profileIsolation": {
+     "enabled": false,
+     "isolateDynamic": true,
+     "profileLogicalId": null
+    },
+    "useCloudGateway": true,
+    "vpnHubs": []
+   },
+   "edgeToEdgeHub": {
+    "enabled": true,
+    "ref": "deviceSettings:vpn:edgeHub",
+    "vpnHubs": [
+     {
+      "logicalId": "0f4e0000-0000-4000-8000-000000000001",
+      "name": "ut1-hub-1_101_201_301",
+      "type": "edgeHub"
+     }
+    ]
+   },
+   "enabled": true,
+   "ref": "deviceSettings:vpn:dataCenter"
+  }
+ }
+}

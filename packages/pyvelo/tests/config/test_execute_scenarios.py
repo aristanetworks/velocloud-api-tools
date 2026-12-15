@@ -173,13 +173,6 @@ async def test_turning_off_a_spokes_vpn_that_lists_a_hub_converges(
     assert requests(fake, DISABLE_HUB) == 0
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="needs a capture: a profile deviceSettings write turning conditional"
-    " backhaul back on over QoS rules whose allowConditionalBh is false, and the QoS"
-    " module after",
-)
 async def test_turning_a_spokes_vpn_back_on_sends_no_role_call(tmp_path: Path) -> None:
     fake, state = await u1_applied(tmp_path)
     files = copy_hub_and_spokes(tmp_path)
