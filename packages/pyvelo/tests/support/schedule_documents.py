@@ -1,4 +1,5 @@
 from dataclasses import replace
+from datetime import timedelta
 from ipaddress import IPv4Address
 from typing import Final
 
@@ -7,6 +8,7 @@ from pyvelo.config.load import Documents, load_documents
 from pyvelo.config.model import Edge, Profile, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.edge import Neighbor
+from pyvelo.config.model.profile import DhcpServer
 from pyvelo.config.validate import check
 from schedule_helpers import HUB_AND_SPOKES, observed
 
@@ -35,6 +37,13 @@ def with_edge(docs: Documents, edge: Edge) -> Documents:
 
 def with_profile(docs: Documents, profile: Profile) -> Documents:
     return replace(docs, profiles={**docs.profiles, profile.name: profile})
+
+
+def with_guest_lease(profile: Profile, hours: int) -> Profile:
+    guest = profile.vlans["guest"]
+    dhcp = DhcpServer(lease=timedelta(hours=hours))
+    vlans = {**profile.vlans, "guest": guest.model_copy(update={"dhcp": dhcp})}
+    return profile.model_copy(update={"vlans": vlans})
 
 
 def without(docs: Documents, *keys: ResourceKey) -> Documents:

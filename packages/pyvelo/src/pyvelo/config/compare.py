@@ -76,17 +76,22 @@ class ResourceComparison:
     abandoned: bool = False
 
 
-def _same(a: Value, b: Value) -> bool:
+def same_value(a: Value, b: Value) -> bool:
+    """Whether *a* and *b* are one value; ABSENT equals only itself."""
     return a is b if a is ABSENT or b is ABSENT else same_json(a, b)
 
 
 def compare_field(previous: Value, desired: Value, observed: Value) -> FieldOutcome:
     """The outcome whose equality pattern the three values match; never REFUSED."""
-    if _same(previous, desired):
-        return FieldOutcome.NOTHING if _same(previous, observed) else FieldOutcome.DRIFT
-    if _same(previous, observed):
+    if same_value(previous, desired):
+        return (
+            FieldOutcome.NOTHING
+            if same_value(previous, observed)
+            else FieldOutcome.DRIFT
+        )
+    if same_value(previous, observed):
         return FieldOutcome.APPLY
-    if _same(desired, observed):
+    if same_value(desired, observed):
         return FieldOutcome.CONVERGED
     return FieldOutcome.CONFLICT
 
@@ -205,7 +210,7 @@ def _change(
         if p is ABSENT:
             return None
         return FieldChange(path, FieldOutcome.RELEASED, p, d, o)
-    if path in fixed and not _same(p, d) and not _same(o, d):
+    if path in fixed and not same_value(p, d) and not same_value(o, d):
         return FieldChange(path, FieldOutcome.REFUSED, p, d, o, _FIXED)
     change = FieldChange(path, outcome, p, d, o)
     return next(
