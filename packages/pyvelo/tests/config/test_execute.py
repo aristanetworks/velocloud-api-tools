@@ -10,12 +10,14 @@ from execute_helpers import (
     store_text,
 )
 from fake_vco import CLONE, FakeVco
+from pyvelo.config.compare import FieldOutcome
 from pyvelo.config.execute import execute
 from pyvelo.config.execute_record import Context
 from pyvelo.config.flatten import FieldPath, Flat, flatten, starts_with
 from pyvelo.config.load import Documents
 from pyvelo.config.model import Profile
 from pyvelo.config.model.common import GLOBAL_SEGMENT
+from pyvelo.config.model.profile import Segment
 from pyvelo.config.operations import CreateProfile
 from pyvelo.config.state import state_after, with_changes
 from pyvelo.config.state_folder import FolderStore
@@ -375,3 +377,57 @@ async def test_unstated_default_rules_are_not_managed(tmp_path: Path) -> None:
     assert under_rules(store.load().previous[HUB]) == {}
     stored = fake.store.rows[qos]["data"]["segments"][0]["defaults"][0]["action"]
     assert stored["QoS"]["rxScheduler"]["priority"] == "low"
+
+
+def with_hub_segments(segments: dict[str, Segment]) -> Documents:
+    hub = DOCS.profiles["ut1-hub"].model_copy(update={"segments": segments})
+    return with_profile(DOCS, hub)
+
+
+def hub_changes(context: Context) -> list[tuple[FieldPath, FieldOutcome]]:
+    return [
+        (c.path, c.outcome)
+        for r in context.plan.resources
+        if r.key == HUB
+        for c in r.changes
+    ]
+
+
+async def built_and_replanned(
+    tmp_path: Path, docs: Documents
+) -> tuple[Context, Context]:
+    fake = FakeVco()
+    store = FolderStore(tmp_path, "lab")
+    context = await context_for(fake, docs, store)
+    done = await execute(steps_of(context, docs), context, store)
+    assert done.stop is None
+    return context, await context_for(fake, docs, store)
+
+
+async def test_a_segment_the_files_leave_out_keeps_its_default_rules(
+    tmp_path: Path,
+) -> None:
+    first, again = await built_and_replanned(tmp_path, with_hub_segments({}))
+    for context in (first, again):
+        assert not [p for p, _ in hub_changes(context) if starts_with(p, RULES)]
+
+
+async def test_a_segment_the_recorded_files_drop_keeps_its_default_rules(
+    tmp_path: Path,
+) -> None:
+    hub = U1.profiles["ut1-hub"].model_copy(update={"segments": {}})
+    fake, store, context = await applied(tmp_path, with_profile(U1, hub))
+    assert not [p for p, _ in hub_changes(context) if starts_with(p, RULES)]
+    done = await execute(steps_of(context, with_profile(U1, hub)), context, store)
+    assert done.stop is None
+    again = await context_for(fake, with_profile(U1, hub), store)
+    assert not [p for p, _ in hub_changes(again) if starts_with(p, RULES)]
+
+
+async def test_a_segment_stating_nothing_plans_nothing_for_it(
+    tmp_path: Path,
+) -> None:
+    docs = with_hub_segments({GLOBAL_SEGMENT: Segment()})
+    first, again = await built_and_replanned(tmp_path, docs)
+    assert FieldOutcome.DRIFT not in {o for _, o in hub_changes(first)}
+    assert HUB not in {c.key for c in again.plan.resources}
