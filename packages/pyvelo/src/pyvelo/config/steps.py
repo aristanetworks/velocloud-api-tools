@@ -27,7 +27,7 @@ from pyvelo.config.bindings.vpn_ops import vpn_operations
 from pyvelo.config.compare import Action, FieldChange, FieldOutcome, ResourceComparison
 from pyvelo.config.flatten import FieldPath, render_path
 from pyvelo.config.model import Resource, ResourceKey
-from pyvelo.config.operations import Operation, Phase, Refused, phase_of
+from pyvelo.config.operations import Operation, Outcomes, Phase, Refused, phase_of
 from pyvelo.config.ownership import Kind
 from pyvelo.config.read import Observation
 from pyvelo.core.json import ABSENT
@@ -134,9 +134,9 @@ def _operations(
     desired: Resource | None,
     observed: Observation | None,
     fields: Collection[FieldPath],
-) -> dict[FieldPath, list[Operation | Refused]]:
+) -> dict[FieldPath, Outcomes]:
     seen = observed.value if observed is not None else None
-    found: dict[FieldPath, list[Operation | Refused]] = {}
+    found: dict[FieldPath, Outcomes] = {}
     for field in sorted(fields):
         entry = FIELD_OPERATIONS.get((key.kind, field[-1]))
         if entry is not None:
@@ -242,43 +242,9 @@ def steps_for(
     )
 
 
-_VERBS: Final[Mapping[type, str]] = {
-    ops.CreateProfile: "create",
-    ops.CreateAddressGroup: "create",
-    ops.UpdateAddressGroup: "update",
-    ops.SetDeviceSecretsOff: "turn device secrets off on",
-    ops.EnableHub: "enable hub",
-    ops.EnableBackhaul: "enable backhaul",
-    ops.DisableBackhaul: "disable backhaul",
-    ops.DisableHub: "disable hub",
-    ops.DeleteEdge: "delete",
-    ops.DeleteProfile: "delete",
-    ops.DeleteAddressGroup: "delete",
-}
-
-
-def _call_text(op: Operation) -> str:
-    target = op.resource.label
-    match op:
-        case ops.ProvisionEdge():
-            licence = f"({op.model}, licence {op.licence})"
-            return f"provision {target} on {op.profile.name} {licence}"
-        case ops.AssignProfile():
-            return f"assign {target} to {op.profile.name}"
-        case (
-            ops.EnableHub()
-            | ops.EnableBackhaul()
-            | ops.DisableBackhaul()
-            | ops.DisableHub()
-        ):
-            return f"{_VERBS[type(op)]} {op.hub.name} on {target} ({op.segment})"
-        case _:
-            return f"{_VERBS[type(op)]} {target}"
-
-
 def render_step(step: Step) -> str:
     """*step* as one line of text."""
     if isinstance(step, Call):
-        return _call_text(step.operation)
+        return ops.describe(step.operation)
     creation = " (creation settings)" if step.creation else ""
     return f"write {step.resource.label} {step.source}{creation}"

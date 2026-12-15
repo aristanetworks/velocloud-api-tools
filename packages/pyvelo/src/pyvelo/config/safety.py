@@ -56,6 +56,9 @@ class ScheduleRefused(Exception):  # noqa: N818 (a refusal, not a failure)
 
 def _apply_call(state: State, op: ops.Operation) -> None:
     key = op.resource
+    if isinstance(op, ops.DELETES):
+        state.remove(key)
+        return
     match op:
         case ops.CreateAddressGroup():
             state.create(key, "desired")
@@ -69,8 +72,6 @@ def _apply_call(state: State, op: ops.Operation) -> None:
             state.set(key, ("profile",), "desired")
         case ops.UpdateAddressGroup():
             state.set(key, ("prefixes",), "desired")
-        case ops.DeleteEdge() | ops.DeleteProfile() | ops.DeleteAddressGroup():
-            state.remove(key)
         case _:
             pass
 

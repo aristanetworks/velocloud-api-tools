@@ -7,8 +7,7 @@ from pyvelo.config.operations import (
     DisableHub,
     EnableBackhaul,
     EnableHub,
-    Operation,
-    Refused,
+    Outcomes,
 )
 
 
@@ -17,7 +16,7 @@ def vpn_operations(
     segment: str | None,
     before: object,
     after: object,
-) -> list[Operation | Refused]:
+) -> Outcomes:
     """Hub and backhaul changes; turning the VPN off is left to the write."""
     if segment is None:
         raise ValueError("a VPN belongs to a segment")

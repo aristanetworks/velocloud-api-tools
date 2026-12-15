@@ -73,17 +73,14 @@ def call_problems(
 ) -> list[str]:
     """What must hold before *step* and does not."""
     op = step.operation
-    creates = isinstance(
-        op, ops.CreateProfile | ops.ProvisionEdge | ops.CreateAddressGroup
-    )
-    needed = [] if creates else [op.resource]
+    needed = [] if isinstance(op, ops.CREATES) else [op.resource]
     needed += sorted(ops.needs(op), key=resource_order)
     problems = [
         f"{render_step(step)} needs {k.label}, which does not exist before this step"
         for k in needed
         if k not in state.exists
     ]
-    if isinstance(op, ops.DeleteEdge | ops.DeleteProfile | ops.DeleteAddressGroup):
+    if isinstance(op, ops.DELETES):
         problems += _delete_problems(state, op.resource, foreign)
     return problems
 

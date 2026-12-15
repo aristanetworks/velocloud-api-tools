@@ -23,7 +23,6 @@ from schedule_helpers import (
 DOCS: Final = check(load_documents(HUB_AND_SPOKES))
 FULL: Final = schedule(plan_offline(DOCS), DOCS, {}).steps
 WANTED: Final = {key: observed_flat(o) for key, o in observed(DOCS).items()}
-CREATES: Final = (ops.CreateProfile, ops.CreateAddressGroup, ops.ProvisionEdge)
 ROLE_CALLS: Final = (ops.EnableHub, ops.EnableBackhaul)
 SPOKE_SETTINGS_RESUMED: Final = [
     "write Profile ut1-spoke firewall (creation settings)",
@@ -39,12 +38,12 @@ def lines_of(steps: Sequence[Step]) -> set[str]:
     return {render_step(s) for s in steps}
 
 
-def is_call(step: Step, kinds: tuple[type, ...]) -> bool:
+def is_call(step: Step, kinds: tuple[type[ops.Operation], ...]) -> bool:
     return isinstance(step, Call) and isinstance(step.operation, kinds)
 
 
 def created_by(done: Sequence[Step]) -> set[ResourceKey]:
-    return {s.resource for s in done if is_call(s, CREATES)}
+    return {s.resource for s in done if is_call(s, ops.CREATES)}
 
 
 def recorded_by(done: Sequence[Step]) -> set[ResourceKey]:
@@ -81,7 +80,7 @@ def test_hub_and_spoke_build_resumes_safely_after_every_step(k: int) -> None:
         s.changes == () for s in again if isinstance(s, Write) and not s.creation
     )
     assert not any(
-        s.resource in created_by(done) for s in resumed.steps if is_call(s, CREATES)
+        s.resource in created_by(done) for s in resumed.steps if is_call(s, ops.CREATES)
     )
     assert not any(is_call(s, ROLE_CALLS) and s in done for s in resumed.steps)
     assert not any(s.resource in recorded_by(done) for s in resumed.steps)
@@ -107,7 +106,7 @@ def test_a_finished_build_with_nothing_recorded_repeats_only_unseen_steps() -> N
         repeatable(s) and (not isinstance(s, Write) or s.creation or s.changes == ())
         for s in resumed.steps
     )
-    assert not any(is_call(s, (*CREATES, *ROLE_CALLS)) for s in resumed.steps)
+    assert not any(is_call(s, (*ops.CREATES, *ROLE_CALLS)) for s in resumed.steps)
     assert lines_of(resumed.steps) == lines_of([s for s in FULL if repeatable(s)])
 
 

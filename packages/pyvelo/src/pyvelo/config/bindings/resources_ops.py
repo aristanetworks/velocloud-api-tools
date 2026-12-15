@@ -13,6 +13,7 @@ from pyvelo.config.operations import (
     DeleteEdge,
     DeleteProfile,
     Operation,
+    Outcomes,
     ProvisionEdge,
     Refused,
     SetDeviceSecretsOff,
@@ -20,9 +21,7 @@ from pyvelo.config.operations import (
 )
 from pyvelo.config.ownership import Kind
 
-type FieldOperations = Callable[
-    [ResourceKey, str | None, object, object], list[Operation | Refused]
-]
+type FieldOperations = Callable[[ResourceKey, str | None, object, object], Outcomes]
 
 CREATION_CALLS: Final[Mapping[Kind, tuple[Callable[[ResourceKey], Operation], ...]]] = {
     "Edge": (SetDeviceSecretsOff,)
@@ -61,7 +60,7 @@ def delete_operation(key: ResourceKey) -> Operation:
 
 def assign_operations(
     resource: ResourceKey, _segment: str | None, before: object, after: object
-) -> list[Operation | Refused]:
+) -> Outcomes:
     """Moves an edge to its new profile."""
     if isinstance(before, str) and isinstance(after, str) and before != after:
         return [AssignProfile(resource, ResourceKey("Profile", after))]
@@ -70,7 +69,7 @@ def assign_operations(
 
 def licence_operations(
     resource: ResourceKey, _segment: str | None, before: object, after: object
-) -> list[Operation | Refused]:
+) -> Outcomes:
     """Refuses a changed licence."""
     if before is not None and after is not None and before != after:
         return [Refused(resource, "changing an Edge's licence is not supported yet")]
@@ -79,7 +78,7 @@ def licence_operations(
 
 def prefix_operations(
     resource: ResourceKey, _segment: str | None, before: object, after: object
-) -> list[Operation | Refused]:
+) -> Outcomes:
     """Updates an existing address group's prefixes."""
     if before is not None and isinstance(after, tuple) and before != after:
         return [UpdateAddressGroup(resource, after)]
