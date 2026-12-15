@@ -11,6 +11,7 @@ Default rules: the four fixed Default-* rules after a segment's own rules; their
 
 from collections.abc import Iterable, Mapping
 from decimal import Decimal
+from ipaddress import IPv4Network
 from typing import Annotated, Final, Literal, Self
 
 from pydantic import Field, model_validator
@@ -64,12 +65,18 @@ class PolicyMatch(UserModel):
     destination: Destination | None = None
     """A prefix or an address group."""
     ip_version: Literal["both", "ipv4"] = "both"
-    """The IP versions matched: both or ipv4."""
+    """The IP versions matched: both or ipv4; a prefix destination needs its own."""
 
     @model_validator(mode="after")
     def _application_or_category(self) -> Self:
         if self.application is not None and self.category is not None:
             raise ValueError("give an application or a category, not both")
+        return self
+
+    @model_validator(mode="after")
+    def _prefix_ip_version(self) -> Self:
+        if isinstance(self.destination, IPv4Network) and self.ip_version != "ipv4":
+            raise ValueError("an IPv4 prefix destination needs ip_version ipv4")
         return self
 
 

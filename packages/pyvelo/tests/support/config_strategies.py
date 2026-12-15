@@ -207,7 +207,11 @@ def business_policy(
                     application=application,
                     category=category,
                     destination=destination,
-                    ip_version=draw(st.sampled_from(("both", "ipv4"))),
+                    ip_version=(
+                        "ipv4"
+                        if isinstance(destination, IPv4Network)
+                        else draw(st.sampled_from(("both", "ipv4")))
+                    ),
                 ),
                 action=PolicyAction.model_validate(
                     {"scope": draw(st.sampled_from(scopes)), **fields}

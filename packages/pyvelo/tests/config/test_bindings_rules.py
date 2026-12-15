@@ -372,13 +372,19 @@ def test_a_policy_rule_with_unequal_priorities_is_unrepresentable() -> None:
 def test_a_policy_rule_to_a_prefix_reads_the_prefix() -> None:
     def change(segment: Any) -> None:
         keep_only_critical_app(segment)
-        segment["rules"][0]["match"].update(dip="10.1.0.0", dsm="255.255.0.0")
+        match = segment["rules"][0]["match"]
+        match.update(dip="10.1.0.0", dsm="255.255.0.0", ipVersion="IPv4")
+        for key in ("dipV6", "sipV6", "dip_prenat_enabledV6", "sip_prenat_enabledV6"):
+            match.pop(key, None)
+        segment["rules"][0]["action"].pop("natV6", None)
 
     assert policy(changed("16-rules", "QOS", change)) == (
         CRITICAL_APP.model_copy(
             update={
                 "match": PolicyMatch(
-                    application="Salesforce", destination=IPv4Network("10.1.0.0/16")
+                    application="Salesforce",
+                    destination=IPv4Network("10.1.0.0/16"),
+                    ip_version="ipv4",
                 )
             }
         ),

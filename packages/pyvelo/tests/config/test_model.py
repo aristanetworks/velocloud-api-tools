@@ -303,6 +303,17 @@ def test_application_and_category_together_refused() -> None:
     ]
 
 
+def test_a_prefix_destination_on_both_ip_versions_refused() -> None:
+    assert problems(PolicyMatch, {"destination": "10.98.0.0/16"}) == [
+        "an IPv4 prefix destination needs ip_version ipv4"
+    ]
+
+
+def test_a_prefix_destination_on_ipv4_and_a_group_on_both_allowed() -> None:
+    PolicyMatch.model_validate({"destination": "10.98.0.0/16", "ip_version": "ipv4"})
+    PolicyMatch.model_validate({"destination": {"address_group": "dc"}})
+
+
 def test_a_match_of_nothing_is_any_traffic() -> None:
     found = PolicyMatch.model_validate({"ip_version": "ipv4"})
     assert (found.application, found.category, found.destination) == (None,) * 3
