@@ -16,6 +16,7 @@ from pyvelo.config.model import Edge, Profile, Resource, ResourceKey, Target
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.edge import EdgeInterface, EdgeSegment
 from pyvelo.config.model.profile import Segment, Vpn
+from pyvelo.config.operations_roles import DisableBackhaul, EnableBackhaul, EnableHub
 from pyvelo.config.ownership import Kind
 from pyvelo.config.plan import Plan
 from pyvelo.config.read import Observation, Seen, observed_flat, read_snapshot
@@ -217,11 +218,11 @@ def _written(value: Resource, wanted: Resource, source: Source) -> Resource:
 
 def _role_effect(op: RoleOperation, objects: dict[tuple[str, str], bool]) -> None:
     match op:
-        case ops.EnableHub(hub=hub, segment=segment):
+        case EnableHub(hub=hub, segment=segment):
             objects[segment, hub.name] = False
-        case ops.EnableBackhaul(hub=hub, segment=segment):
+        case EnableBackhaul(hub=hub, segment=segment):
             objects[segment, hub.name] = True
-        case ops.DisableBackhaul(hub=hub, segment=segment):
+        case DisableBackhaul(hub=hub, segment=segment):
             objects[segment, hub.name] = False
 
 
@@ -251,9 +252,7 @@ def observed_after(
                         "licence": edge.licence,
                     }
                 )
-            case (
-                ops.EnableHub() | ops.EnableBackhaul() | ops.DisableBackhaul()
-            ) as role:
+            case (EnableHub() | EnableBackhaul() | DisableBackhaul()) as role:
                 _role_effect(role, objects.setdefault(key, {}))
             case ops.SetDeviceSecretsOff():
                 pass
