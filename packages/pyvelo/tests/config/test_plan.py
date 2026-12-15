@@ -12,6 +12,7 @@ from pyvelo.config.compare import (
     FieldOutcome,
     ResourceComparison,
 )
+from pyvelo.config.defaults import with_defaults
 from pyvelo.config.flatten import Flat, flatten
 from pyvelo.config.load import load_documents
 from pyvelo.config.model import ResourceKey
@@ -37,7 +38,8 @@ def test_offline_plan_creates_every_leaf() -> None:
     documents = check(load_documents(DATA))
     result = plan_offline(documents)
     assert {r.action for r in result.resources} == {Action.CREATE}
-    leaves = sum(len(flatten(r).leaves) for _, r in documents.resources())
+    defaulted = with_defaults(documents, {})
+    leaves = sum(len(flatten(r).leaves) for _, r in defaulted.resources())
     assert offline_text().count("\n  + ") == leaves
 
 

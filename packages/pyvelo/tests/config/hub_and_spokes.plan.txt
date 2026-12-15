@@ -70,6 +70,7 @@ create Edge ut1-hub-1
   + interfaces.SFP1 = {}
   + interfaces.SFP2 = {}
   + kind = "Edge"
+  + licence = "lab-licence"
   + model = "edge6X0"
   + name = "ut1-hub-1"
   + profile = "ut1-hub"
@@ -91,6 +92,7 @@ create Edge ut1-spoke-1
   + interfaces.SFP1 = {}
   + interfaces.SFP2 = {}
   + kind = "Edge"
+  + licence = "lab-licence"
   + model = "edge6X0"
   + name = "ut1-spoke-1"
   + profile = "ut1-spoke"
@@ -109,6 +111,7 @@ create Edge ut1-spoke-2
   + interfaces.SFP1 = {}
   + interfaces.SFP2 = {}
   + kind = "Edge"
+  + licence = "lab-licence"
   + model = "edge6X0"
   + name = "ut1-spoke-2"
   + profile = "ut1-spoke"
