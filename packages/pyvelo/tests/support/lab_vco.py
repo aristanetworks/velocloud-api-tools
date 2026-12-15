@@ -105,7 +105,7 @@ class LabVco:
             "enterprise/getEnterpriseServices": lambda: [
                 s for s in self.services if s["type"] == params.get("type")
             ],
-            "configuration/getIdentifiableApplications": _catalogue,
+            "configuration/getIdentifiableApplications": catalogue,
         }
         if method not in answers:
             raise AssertionError(f"unexpected call {method}")
@@ -117,7 +117,7 @@ def catalogue_classes() -> list[str]:
     return [found.get(number, f"class {number}") for number in range(max(found) + 1)]
 
 
-def _catalogue() -> Json:
+def catalogue() -> Json:
     classes: list[Json] = [*catalogue_classes()]
     return {
         "applications": [
