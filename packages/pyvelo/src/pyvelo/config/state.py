@@ -1,0 +1,124 @@
+"""Legend for the stored state.
+
+applied = commit last applied; ids = VCO IDs the engine created;
+pending = a create sent, ID not yet known; previous = last applied leaves;
+building = a new resource's reading so far; sending = the step in flight.
+"""
+
+from collections.abc import Collection, Iterable, Mapping
+from dataclasses import dataclass
+from typing import Final, Protocol
+
+from pyvelo.config.compare import FieldChange
+from pyvelo.config.flatten import FieldPath, Flat, starts_with
+from pyvelo.config.model import ResourceKey
+from pyvelo.core.json import Absent, Json
+
+
+@dataclass(frozen=True)
+class Sending:
+    """The fields a step writes and the leaves it intends there."""
+
+    fields: frozenset[FieldPath]
+    leaves: Mapping[FieldPath, Json]
+
+
+@dataclass(frozen=True)
+class Building:
+    """The reading of a new resource, and the step in flight on it."""
+
+    reading: Mapping[FieldPath, Json]
+    sending: Sending | None = None
+
+
+@dataclass(frozen=True)
+class State:
+    """Everything the store holds for one target."""
+
+    applied: str | None
+    ids: Mapping[ResourceKey, int]
+    pending: frozenset[ResourceKey]
+    previous: Mapping[ResourceKey, Flat]
+    building: Mapping[ResourceKey, Building]
+
+    @property
+    def engine_created(self) -> frozenset[ResourceKey]:
+        """The resources the engine created: those with a recorded ID."""
+        return frozenset(self.ids)
+
+
+EMPTY: Final = State(None, {}, frozenset(), {}, {})
+
+
+class StateStore(Protocol):
+    """Where a target's state lives."""
+
+    @property
+    def changed(self) -> bool:
+        """Whether any write changed what is stored."""
+        ...
+
+    def load(self) -> State:
+        """The stored state, or `EMPTY`."""
+        ...
+
+    def set_pending(self, key: ResourceKey) -> None:
+        """Record a create about to be sent."""
+        ...
+
+    def set_id(self, key: ResourceKey, vco_id: int) -> None:
+        """Record the ID the VCO gave *key*."""
+        ...
+
+    def drop_id(self, key: ResourceKey) -> None:
+        """Forget *key*'s ID or pending line."""
+        ...
+
+    def write_resource(self, key: ResourceKey, flat: Flat) -> None:
+        """Replace *key*'s state."""
+        ...
+
+    def drop_resource(self, key: ResourceKey) -> None:
+        """Remove *key*'s state."""
+        ...
+
+    def write_building(self, key: ResourceKey, building: Building) -> None:
+        """Replace *key*'s building files."""
+        ...
+
+    def drop_building(self, key: ResourceKey) -> None:
+        """Remove *key*'s building files."""
+        ...
+
+    def set_applied(self, commit: str) -> None:
+        """Record the commit last applied."""
+        ...
+
+
+def state_after(
+    previous: Flat | None, desired: Flat, held: Collection[FieldPath]
+) -> Flat:
+    """Desired leaves outside *held* paths, plus previous leaves under them."""
+    leaves = {
+        path: value
+        for path, value in desired.leaves.items()
+        if not any(starts_with(path, hold) for hold in held)
+    }
+    if previous is not None:
+        leaves.update(
+            (path, value)
+            for path, value in previous.leaves.items()
+            if any(starts_with(path, hold) for hold in held)
+        )
+    return Flat(leaves, frozenset())
+
+
+def with_changes(previous: Flat, changes: Iterable[FieldChange]) -> Flat:
+    """*previous* with each change's path set to its desired value; absent removes."""
+    leaves = dict(previous.leaves)
+    for change in changes:
+        if isinstance(change.desired, Absent):
+            leaves.pop(change.path, None)
+        else:
+            leaves[change.path] = change.desired
+    return Flat(leaves, previous.fixed)
