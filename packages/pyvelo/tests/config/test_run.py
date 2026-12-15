@@ -333,3 +333,16 @@ async def test_a_guarded_new_edge_gets_no_creation_call(tmp_path: Path) -> None:
     assert report.refused is None
     assert fake.count(SECRETS) == 0
     assert writes(fake) == []
+
+
+async def test_a_claimed_create_is_not_guarded(tmp_path: Path) -> None:
+    fake = FakeVco()
+    store = FolderStore(tmp_path, "lab")
+    fake.lose_next("enterprise/insertObjectGroup")
+    assert not (await run(fake, GROUP_ONLY, store)).ok
+    assert store.load().pending == {GROUP}
+    report = await run(fake, GROUP_ONLY, store)
+    assert set(report.claims.claimed) == {GROUP}
+    assert report.guarded == ()
+    assert report.ok
+    assert store.load().building == {}
