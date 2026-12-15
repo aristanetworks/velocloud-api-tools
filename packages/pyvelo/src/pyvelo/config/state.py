@@ -50,6 +50,11 @@ class State:
         """The resources the engine created: those with a recorded ID."""
         return frozenset(self.ids)
 
+    @property
+    def created_not_applied(self) -> frozenset[ResourceKey]:
+        """The engine-created resources with no previous state recorded."""
+        return self.engine_created - self.previous.keys()
+
 
 EMPTY: Final = State(None, {}, frozenset(), {}, {})
 

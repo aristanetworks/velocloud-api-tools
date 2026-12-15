@@ -21,8 +21,15 @@ from pyvelo.config.flatten import (
     render_value,
     within,
 )
-from pyvelo.config.identity import Wire, wire_of
-from pyvelo.config.model import AddressGroup, Edge, Profile, Resource, ResourceKey
+from pyvelo.config.identity import Wire, wire_of, wires_of
+from pyvelo.config.model import (
+    RESOURCES,
+    AddressGroup,
+    Edge,
+    Profile,
+    Resource,
+    ResourceKey,
+)
 from pyvelo.config.model.edge import EdgeSegment
 from pyvelo.config.model.profile import Segment
 from pyvelo.config.plan import resource_order
@@ -186,12 +193,11 @@ def read_resource(
 def read_snapshot(snapshot: Snapshot) -> dict[ResourceKey, Observation]:
     """Every address group, profile and edge in *snapshot*, read."""
     names = Names.of(snapshot)
-    keys = [
-        *(ResourceKey("AddressGroup", name) for name in snapshot.address_groups),
-        *(ResourceKey("Profile", name) for name in snapshot.profiles),
-        *(ResourceKey("Edge", name) for name in snapshot.edges),
-    ]
-    return {key: _read(key.name, wire_of(snapshot, key), names) for key in keys}
+    return {
+        ResourceKey(kind, name): _read(name, wire, names)
+        for kind in RESOURCES
+        for name, wire in wires_of(kind, snapshot).items()
+    }
 
 
 def observed_flat(observation: Observation) -> Flat:

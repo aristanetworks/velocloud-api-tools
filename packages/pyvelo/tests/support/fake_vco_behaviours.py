@@ -5,6 +5,8 @@ from collections.abc import Callable
 from typing import Any, Final, Protocol, cast
 
 from lab_stages import FIXTURES, entries, stage_json
+from pyvelo.config.bindings.helpers import as_object, rows_at
+from pyvelo.core.json import Json, is_dict
 from pyvelo.testing import ModuleStore
 from pyvelo.testing.answers import ERRORS, RpcError
 from pyvelo.wire.families import block_key
@@ -26,7 +28,7 @@ PROFILE_KEPT: Final = ("configurationType", "schemaVersion")
 
 class Fake(Protocol):
     store: ModuleStore
-    after: dict[str, Callable[[dict[str, Any], Any], None]]
+    after: dict[str, Callable[[dict[str, Json], Json], None]]
 
 
 class NotModelled(AssertionError):  # noqa: N818 (the public name tests import)
@@ -36,19 +38,19 @@ class NotModelled(AssertionError):  # noqa: N818 (the public name tests import)
 @functools.cache
 def _provisioned() -> dict[str, Row]:
     (entry,) = entries(stage_json(PROVISIONED, FIXTURES), "edges").values()
-    return cast("dict[str, Row]", entry["modules"])
+    return {n: m for n, m in as_object(entry["modules"]).items() if is_dict(m)}
 
 
 def _networks(data: Row) -> list[Row]:
-    return cast("list[Row]", (data.get("lan") or {}).get("networks") or [])
+    return rows_at(data, "lan", "networks")
 
 
 def _model(profile_data: Row, edge: Row) -> Row:
-    models = cast("Row", profile_data.get("models") or {})
+    models = as_object(profile_data.get("models"))
     number = edge.get("modelNumber")
     if not isinstance(number, str):
         return {}
-    return cast("Row", models.get(block_key(number, models)) or {})
+    return as_object(models.get(block_key(number, models)))
 
 
 def _ports(model: Row, vlan: object) -> list[str]:

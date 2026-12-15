@@ -8,7 +8,14 @@ from pydantic import BaseModel
 
 from pyvelo.config import operations as ops
 from pyvelo.config.compare import Action, FieldOutcome
-from pyvelo.config.flatten import FieldPath, item_type, marked, render_path, unwrap
+from pyvelo.config.flatten import (
+    FieldPath,
+    is_model,
+    item_type,
+    marked,
+    render_path,
+    unwrap,
+)
 from pyvelo.config.markers import MarkerSite, map_keys
 from pyvelo.config.model import RESOURCES, ResourceKey
 from pyvelo.config.ownership import KeysOf, Kind, Ref
@@ -112,7 +119,7 @@ def _kinds_at(kind: Kind, path: FieldPath) -> frozenset[Kind]:
     metadata: tuple[object, ...] = ()
     for name in path:
         core, _ = unwrap(annotation)
-        if isinstance(core, type) and issubclass(core, BaseModel):
+        if is_model(core):
             info = core.model_fields[name]
             annotation, metadata = info.annotation, tuple(info.metadata)
         else:
@@ -123,7 +130,7 @@ def _kinds_at(kind: Kind, path: FieldPath) -> frozenset[Kind]:
 def _kinds(annotation: object, metadata: tuple[object, ...]) -> frozenset[Kind]:
     core, marks = marked(annotation, metadata)
     found: frozenset[Kind] = frozenset(m.kind for m in marks if isinstance(m, Ref))
-    if isinstance(core, type) and issubclass(core, BaseModel):
+    if is_model(core):
         return found | _model_kinds(core)
     if is_union(core):
         return found.union(*(_kinds(a, ()) for a in get_args(core)))

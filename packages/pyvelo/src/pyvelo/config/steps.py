@@ -30,6 +30,7 @@ from pyvelo.config.bindings.resources_ops import (
 from pyvelo.config.bindings.vpn_ops import ROLE_OPERATIONS, role_done, vpn_operations
 from pyvelo.config.compare import Action, FieldChange, FieldOutcome, ResourceComparison
 from pyvelo.config.flatten import FieldPath, starts_with
+from pyvelo.config.location import Location
 from pyvelo.config.model import Resource, ResourceKey
 from pyvelo.config.operations import Operation, Outcomes, Phase, Refused, phase_of
 from pyvelo.config.ownership import Kind
@@ -119,33 +120,21 @@ def binding_field(path: FieldPath) -> FieldPath:
     return path[:3] if path[:1] == ("segments",) else path[:1]
 
 
-def _segment_field(field: FieldPath) -> tuple[str, str] | None:
-    match field:
-        case ("segments", segment, name, *_):
-            return segment, name
-        case _:
-            return None
-
-
 def source_of(kind: Kind, field: FieldPath) -> Source | None:
     """The source of the binding field *field*; None for identity and whole segments."""
-    if not field or field[0] in _UNBOUND:
+    if not field or field[0] in _UNBOUND or (at := Location.of(field)) is None:
         return None
-    if (found := _segment_field(field)) is not None:
-        return _SEGMENT_SOURCES[kind][found[1]]
-    if field[0] == "segments":
-        return None
-    return _RESOURCE_SOURCES[kind][field[0]]
+    sources = _RESOURCE_SOURCES if at.segment is None else _SEGMENT_SOURCES
+    return sources[kind][at.name]
 
 
 def _value(resource: Resource | None, field: FieldPath) -> object:
     if resource is None:
         return None
-    if (found := _segment_field(field)) is None:
-        return getattr(resource, field[0], None)
-    segment, name = found
-    segments: Mapping[str, object] = getattr(resource, "segments", None) or {}
-    return getattr(segments.get(segment), name, None)
+    if (at := Location.of(field)) is not None and at.segment is not None:
+        segments: Mapping[str, object] = getattr(resource, "segments", None) or {}
+        return getattr(segments.get(at.segment), at.name, None)
+    return getattr(resource, field[0], None)
 
 
 def holding(
@@ -169,8 +158,7 @@ def _operations(
     for field in sorted(fields):
         entry = FIELD_OPERATIONS.get((key.kind, field[-1])) if field else None
         if entry is not None:
-            found_in = _segment_field(field)
-            segment = found_in[0] if found_in is not None else None
+            segment = at.segment if (at := Location.of(field)) is not None else None
             before, after = _value(seen, field), _value(desired, field)
             found[field] = [
                 r

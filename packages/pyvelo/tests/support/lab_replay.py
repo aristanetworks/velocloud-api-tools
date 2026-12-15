@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any, Final, cast
 
 from lab_stages import LAB, application_categories, applications, categories
+from pyvelo.config.bindings.helpers import as_object, rows_at
 from pyvelo.config.snapshot import (
     EDGE_MODULES,
     EDGE_MODULES_IF_PRESENT,
@@ -94,8 +95,12 @@ def recording(root: Path = RUN) -> tuple[Exchange, ...]:
     found = _modules_put_back(json.loads((root / "exchanges.json").read_text()), root)
     return tuple(
         Exchange(e["method"], e["request"].get("params") or {}, e["response"]["result"])
-        for e in cast("list[Row]", found)
+        for e in _rows(found)
     )
+
+
+def _rows(value: Json, *path: str) -> list[Row]:
+    return rows_at(value, *path)
 
 
 def is_write(method: str) -> bool:
@@ -117,15 +122,16 @@ def _head(name: str) -> str:
 
 
 def _edge(row: Row) -> Json:
-    licences = [_pick(r, LICENCE) for r in cast("list[Row]", row.get("licenses") or [])]
-    return cast("Row", _pick(row, EDGE_RECORD)) | {"licenses": licences}
+    licences: list[Json] = [_pick(r, LICENCE) for r in _rows(row, "licenses")]
+    edge: dict[str, Json] = {**as_object(_pick(row, EDGE_RECORD)), "licenses": licences}
+    return edge
 
 
 def _configuration(record: Row, at: str) -> Resources:
     out: Resources = {f"{at} {record['name']}": _pick(record, PROFILE_RECORD)}
     edge = record["name"] == EDGE_SPECIFIC
     kept = EDGE_MODULES | EDGE_MODULES_IF_PRESENT if edge else PROFILE_MODULES
-    for module in cast("list[Row]", record.get("modules") or []):
+    for module in _rows(record, "modules"):
         if module["name"] in kept:
             out[f"{at} {record['name']} {module['name']}"] = {
                 "id": module["id"],
@@ -137,18 +143,18 @@ def _configuration(record: Row, at: str) -> Resources:
 
 def resources(method: str, params: Row, result: Json) -> Resources:
     if method in ROWS:
-        rows = [r for r in cast("list[Row]", result) if _ours(r)]
+        rows = [r for r in _rows(result) if _ours(r)]
         kind = params.get("type", "profile")
         return {f"{kind} {_head(r['name'])}": _pick(r, ROWS[method]) for r in rows}
     match method:
         case "enterprise/getEnterpriseEdgeList":
-            rows = cast("list[Row]", cast("Row", result)["data"])
+            rows = _rows(result, "data")
             return {f"edge {r['name']}": _edge(r) for r in rows}
         case "configuration/getConfiguration":
-            return _configuration(cast("Row", result), "profile")
+            return _configuration(as_object(result), "profile")
         case "edge/getEdgeConfigurationStack":
             out: Resources = {}
-            for record in cast("list[Row]", result):
+            for record in _rows(result):
                 if _ours(record) or record["name"] == EDGE_SPECIFIC:
                     out |= _configuration(record, "stack")
             return out
@@ -243,7 +249,7 @@ def lab_clone() -> Snapshot:
     record = cast(
         "Row", next(e.result for e in recording() if e.method == CONFIGURATION)
     )
-    modules = {m["name"]: m for m in cast("list[Row]", record["modules"])}
+    modules = {m["name"]: m for m in _rows(record, "modules")}
     entry = {"record": _pick(record, PROFILE_RECORD), "modules": modules}
     stage: Row = {
         "profiles": {record["name"]: entry},
@@ -257,7 +263,7 @@ def lab_clone() -> Snapshot:
 
 
 def lab_edge_module(which: str) -> Row:
-    stack = cast("list[Row]", recorded("edge/getEdgeConfigurationStack").result)
+    stack = _rows(recorded("edge/getEdgeConfigurationStack").result)
     (own,) = (c for c in stack if c["name"] == EDGE_SPECIFIC)
     (module,) = (m for m in own["modules"] if m["name"] == which)
     return module

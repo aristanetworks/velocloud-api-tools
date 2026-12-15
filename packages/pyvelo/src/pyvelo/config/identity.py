@@ -33,7 +33,8 @@ type ConfiguredWire = ProfileWire | EdgeWire
 type Wire = ConfiguredWire | dict[str, Json]
 
 
-def _wires(kind: Kind, snapshot: Snapshot) -> Mapping[str, Wire]:
+def wires_of(kind: Kind, snapshot: Snapshot) -> Mapping[str, Wire]:
+    """The wires *snapshot* holds of *kind*, by name."""
     match kind:
         case "Profile":
             return snapshot.profiles
@@ -45,13 +46,13 @@ def _wires(kind: Kind, snapshot: Snapshot) -> Mapping[str, Wire]:
 
 def wire_of(snapshot: Snapshot, key: ResourceKey) -> Wire:
     """The wire *snapshot* holds for *key*; KeyError when it holds none."""
-    return _wires(key.kind, snapshot)[key.name]
+    return wires_of(key.kind, snapshot)[key.name]
 
 
 def _rows(kind: Kind, snapshot: Snapshot) -> Mapping[str, Mapping[str, Json]]:
     return {
         name: wire if isinstance(wire, dict) else wire.record
-        for name, wire in _wires(kind, snapshot).items()
+        for name, wire in wires_of(kind, snapshot).items()
     }
 
 

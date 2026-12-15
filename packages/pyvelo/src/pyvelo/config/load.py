@@ -1,9 +1,10 @@
 """Reading a directory of configuration files into typed resources."""
 
 import os
-from collections.abc import Iterable, Iterator, Mapping
-from dataclasses import dataclass
+from collections.abc import Collection, Iterable, Iterator, Mapping
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
+from typing import Self
 
 from pydantic import ValidationError
 
@@ -70,6 +71,20 @@ class Documents:
     def get(self, key: ResourceKey) -> Resource | None:
         """The resource under *key*, or None."""
         return self._groups()[key.kind].get(key.name)
+
+    def without(self, keys: Collection[ResourceKey]) -> Self:
+        """These documents less the resources under *keys*."""
+
+        def kept[V](kind: Kind, group: Mapping[str, V]) -> dict[str, V]:
+            return {n: v for n, v in group.items() if ResourceKey(kind, n) not in keys}
+
+        return replace(
+            self,
+            address_groups=kept("AddressGroup", self.address_groups),
+            profiles=kept("Profile", self.profiles),
+            edges=kept("Edge", self.edges),
+            files={k: f for k, f in self.files.items() if k not in keys},
+        )
 
     def resource_names(
         self, extra: Iterable[ResourceKey] = ()
