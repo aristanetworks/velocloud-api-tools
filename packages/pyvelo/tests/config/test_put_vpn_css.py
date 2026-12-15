@@ -2,9 +2,9 @@ import dataclasses
 from typing import Any, Final
 
 import pytest
-from lab_stages import WRITE_CHECKS, edited, profile_at
+from lab_stages import WRITE_CHECKS, edited, profile_at, readable
 from put_context import desired_at
-from pyvelo.config.bindings.cloud_security_get import PROVIDER_REF
+from pyvelo.config.bindings.cloud_security_get import CLOUD_SECURITY, PROVIDER_REF
 from pyvelo.config.bindings.desired import Desired, PutError
 from pyvelo.config.bindings.puts import (
     CLOUD_SECURITY_PUT,
@@ -22,6 +22,8 @@ SERVICE: Final = "zscaler-arista-demo"
 ZSCALER: Final = CloudSecurity(service=SERVICE, deployment="automated")
 VPN_OFF: Final = "11-vpn-off"
 CSS_OFF: Final = "12-css-off"
+SITE_REF: Final = "deviceSettings:css:site"
+VNF_REF: Final = "deviceSettings:vnfs:edge"
 
 
 def spoke(stage: str) -> ProfileWire:
@@ -184,3 +186,31 @@ def test_a_hub_leaving_only_the_backhaul_list_keeps_its_hub_row() -> None:
     written = put_vpn(wire, Vpn(hubs=(HUB,)), desired_at(stage))
     assert block(written, "vpn")["backHaulEdges"] == []
     assert ref(written, HUB_REF) == ref(wire, HUB_REF)
+
+
+def test_a_profiles_generated_sites_and_their_refs_are_neither_read_nor_written() -> (
+    None
+):
+    stage = "20-spoke1-css-automation"
+    ctx = desired_at(stage)
+    site = {"logicalId": "site-1", "data": {"ikeIdType": "FQDN", "pskType": "alpha"}}
+
+    def change(modules: Any) -> None:
+        module = modules["deviceSettings"]
+        module["data"]["segments"][0]["css"]["sites"] = [site]
+        module["refs"] |= {
+            SITE_REF: {"logicalId": "site-1", "ref": SITE_REF, "data": {}},
+            VNF_REF: {"logicalId": "vnf-1", "ref": VNF_REF, "data": {}},
+        }
+
+    wire = edited(spoke(stage), change)
+    names = profile_at(stage)[1]
+    assert (
+        readable(readable(CLOUD_SECURITY.get(wire, names))[GLOBAL_SEGMENT]) == ZSCALER
+    )
+    written = put_css(wire, ZSCALER, ctx)
+    assert block(written, "css")["sites"] == [site]
+    assert (ref(written, SITE_REF), ref(written, VNF_REF)) == (
+        ref(wire, SITE_REF),
+        ref(wire, VNF_REF),
+    )
