@@ -1,0 +1,113 @@
+from pathlib import Path
+from typing import Final
+
+from execute_helpers import converged, requests, run, store_text
+from fake_vco import CLONE, FakeVco
+from pyvelo.config.load import Documents
+from schedule_documents import DOCS, SPOKE
+from schedule_edits import SPOKE_EDGE_FILES, SPOKE_FILE, without_files
+from schedule_helpers import copy_hub_and_spokes
+
+DELETE: Final = "configuration/deleteConfiguration"
+PENDING: Final = "Profile ut1-spoke: pending"
+
+
+async def stopped_at_the_spoke_clone(fake: FakeVco, state: Path) -> None:
+    first = await run(fake, DOCS, state)
+    assert first.executed is not None
+    assert first.executed.stop is not None
+    assert first.executed.stop.step == 10
+    assert first.executed.stop.rendered == "create Profile ut1-spoke"
+    assert PENDING in store_text(state)["lab/ids.yaml"].splitlines()
+    assert requests(fake, CLONE) == 2
+
+
+def without_spoke(tmp_path: Path) -> Documents:
+    return without_files(copy_hub_and_spokes(tmp_path), SPOKE_FILE, *SPOKE_EDGE_FILES)
+
+
+def spoke_lines(state: Path) -> list[str]:
+    ids = store_text(state).get("lab/ids.yaml", "")
+    return [line for line in ids.splitlines() if line.startswith("Profile ut1-spoke")]
+
+
+async def test_a_lost_create_answer_is_claimed_on_resume(tmp_path: Path) -> None:
+    fake = FakeVco()
+    fake.lose_next(CLONE, nth=2)
+    await stopped_at_the_spoke_clone(fake, tmp_path)
+    resumed = await run(fake, DOCS, tmp_path)
+    assert set(resumed.claims.claimed) == {SPOKE}
+    assert resumed.claims.dropped == frozenset()
+    assert resumed.ok
+    assert requests(fake, CLONE) == 2
+    assert spoke_lines(tmp_path) == [
+        f"Profile ut1-spoke: {resumed.claims.claimed[SPOKE]}"
+    ]
+    assert await converged(fake, DOCS, tmp_path)
+
+
+async def test_a_pending_create_that_made_nothing_creates_again(
+    tmp_path: Path,
+) -> None:
+    fake = FakeVco()
+    fake.fail_next(CLONE, nth=2)
+    await stopped_at_the_spoke_clone(fake, tmp_path)
+    resumed = await run(fake, DOCS, tmp_path)
+    assert resumed.claims.claimed == {}
+    assert resumed.claims.dropped == {SPOKE}
+    assert resumed.ok
+    assert requests(fake, CLONE) == 3
+    assert await converged(fake, DOCS, tmp_path)
+
+
+async def test_a_pending_create_no_longer_in_the_files_is_deleted(
+    tmp_path: Path,
+) -> None:
+    fake, state = FakeVco(), tmp_path / "state"
+    fake.lose_next(CLONE, nth=2)
+    await stopped_at_the_spoke_clone(fake, state)
+    after = without_spoke(tmp_path)
+    resumed = await run(fake, after, state)
+    assert set(resumed.claims.claimed) == {SPOKE}
+    assert resumed.ok
+    assert requests(fake, DELETE) == 1
+    assert requests(fake, CLONE) == 2
+    assert spoke_lines(state) == []
+    assert SPOKE.name not in {c["name"] for c in fake.store.configurations.values()}
+    assert await converged(fake, after, state)
+
+
+async def test_a_lost_delete_of_a_create_no_longer_in_the_files_is_finished(
+    tmp_path: Path,
+) -> None:
+    fake, state = FakeVco(), tmp_path / "state"
+    fake.lose_next(CLONE, nth=2)
+    await stopped_at_the_spoke_clone(fake, state)
+    after = without_spoke(tmp_path)
+    fake.lose_next(DELETE)
+    lost = await run(fake, after, state)
+    assert not lost.ok
+    assert SPOKE.name not in {c["name"] for c in fake.store.configurations.values()}
+    resumed = await run(fake, after, state)
+    assert resumed.guarded == ()
+    assert resumed.ok
+    assert requests(fake, DELETE) == 1
+    assert spoke_lines(state) == []
+    assert store_text(state)["lab/applied.yaml"] == 'commit: "test"\n'
+    assert await converged(fake, after, state)
+
+
+async def test_a_pending_line_no_longer_stated_with_nothing_made_is_dropped(
+    tmp_path: Path,
+) -> None:
+    fake, state = FakeVco(), tmp_path / "state"
+    fake.fail_next(CLONE, nth=2)
+    await stopped_at_the_spoke_clone(fake, state)
+    after = without_spoke(tmp_path)
+    resumed = await run(fake, after, state)
+    assert resumed.claims.dropped == {SPOKE}
+    assert resumed.ok
+    assert requests(fake, DELETE) == 0
+    assert requests(fake, CLONE) == 2
+    assert spoke_lines(state) == []
+    assert await converged(fake, after, state)

@@ -142,3 +142,9 @@ def others(fake: FakeVco, docs: Documents) -> dict[str, Json]:
         if not owned:
             found[f"object {number}"] = comparable(row)
     return found
+
+
+async def u1_applied(tmp_path: Path) -> tuple[FakeVco, Path]:
+    fake, root = FakeVco(), tmp_path / "state"
+    assert (await run(fake, DOCS, root)).ok
+    return fake, root
