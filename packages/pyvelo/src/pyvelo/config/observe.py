@@ -42,6 +42,10 @@ from pyvelo.core.json import Json
 from pyvelo.resolvers.application import category_names
 
 _FAILED: Final = (VcoError, httpx2.HTTPError, ValueError, TypeError)
+_SERVICES: Final = (
+    (EnterpriseServiceType.EDGE_HUB, "hub"),
+    (EnterpriseServiceType.CLOUD_SECURITY_SERVICE, "cloud security"),
+)
 _WORDS: Final[Mapping[Kind, tuple[str, str]]] = {
     "Profile": ("profile", "profiles"),
     "Edge": ("edge", "edges"),
@@ -136,12 +140,9 @@ async def observe(
     )
     services = [
         row
-        for service_type in (
-            EnterpriseServiceType.EDGE_HUB,
-            EnterpriseServiceType.CLOUD_SECURITY_SERVICE,
-        )
+        for service_type, label in _SERVICES
         for row in await _read(
-            f"the {service_type} services",
+            f"the {label} services",
             client.get_enterprise_service_rows(
                 GetEnterpriseServices(enterprise_id=own, type_=service_type)
             ),

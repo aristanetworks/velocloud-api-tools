@@ -78,14 +78,18 @@ class _Run:
     seen: Seen
     sent: int = 0
 
-    async def _read(self) -> Snapshot:
+    async def _read(self, *, sent: bool) -> Snapshot:
         try:
             return await self.context.reread()
         except _FAILED as error:
-            raise _Stopped(f"the call failed: {error}") from error
+            if sent:
+                raise _Stopped(
+                    f"the step was sent, but the re-read after it failed: {error}"
+                ) from error
+            raise _Stopped(f"the re-read failed: {error}; nothing sent") from error
 
-    async def _reread(self) -> None:
-        self.context.snapshot = await self._read()
+    async def _reread(self, *, sent: bool) -> None:
+        self.context.snapshot = await self._read(sent=sent)
         self.seen = read_snapshot(self.context.snapshot)
 
     def _mark(self, key: ResourceKey, sending: Sending) -> None:
@@ -116,7 +120,7 @@ class _Run:
                 raise _Stopped("the call failed: the VCO answered no ID")
             self.store.set_id(key, made)
             context.new.add(key)
-        await self._reread()
+        await self._reread(sent=True)
         if problems := call_problems(op, context.snapshot, made):
             raise _Stopped("; ".join(problems))
 
@@ -129,7 +133,7 @@ class _Run:
 
     async def _built(self, step: Write, index: int) -> tuple[ModuleWrite, Snapshot]:
         key = step.resource
-        fetched = await self._read()
+        fetched = await self._read(sent=False)
         try:
             self._outside(fetched, index)
             source = module_of(step.source)
@@ -158,7 +162,7 @@ class _Run:
             except _FAILED as error:
                 raise _Stopped(f"the call failed: {error}") from error
             self.sent += 1
-        await self._reread()
+        await self._reread(sent=bool(built.changes))
         if built.value is None:
             return
         found = self.seen.get(key)

@@ -122,6 +122,18 @@ async def test_a_refused_schedule_sends_nothing(tmp_path: Path) -> None:
     assert store_text(tmp_path) == stored
 
 
+async def test_a_malformed_state_file_refuses_the_run_and_sends_nothing(
+    tmp_path: Path,
+) -> None:
+    fake = FakeVco(STAGE)
+    (tmp_path / "lab").mkdir()
+    (tmp_path / "lab" / "ids.yaml").write_text("Widget x: 5\n")
+    report = await run(fake, DOCS, FolderStore(tmp_path, "lab"))
+    assert "ids.yaml:1: unknown kind 'Widget'" in (report.refused or "")
+    assert report.executed is None
+    assert writes(fake) == []
+
+
 async def test_a_stopped_run_writes_no_applied_commit(tmp_path: Path) -> None:
     fake = FakeVco()
     report = await run(fake, DOCS, FolderStore(tmp_path, "lab"), limit=1)

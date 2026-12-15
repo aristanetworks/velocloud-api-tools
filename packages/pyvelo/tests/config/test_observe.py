@@ -13,6 +13,7 @@ from pyvelo.config.observe import ObserveError, observe
 from pyvelo.config.ownership import Kind
 from pyvelo.config.read import read_snapshot
 from pyvelo.config.snapshot import Snapshot
+from schedule_documents import DOCS
 
 if TYPE_CHECKING:
     from pyvelo.core.json import Json
@@ -92,6 +93,15 @@ async def test_observe_stops_on_a_failed_read() -> None:
     with pytest.raises(ObserveError, match="edge 'ut1-spoke-1'") as raised:
         _ = await observe(vco.client(), enterprise=ENTERPRISE, names=EVERYTHING, ids={})
     assert "ut1-hub-1" not in str(raised.value)
+
+
+async def test_a_failed_hub_service_read_is_named_in_words() -> None:
+    fake = FakeVco(STAGE)
+    fake.fail_next("enterprise/getEnterpriseServices")
+    with pytest.raises(ObserveError, match="cannot read the hub services"):
+        _ = await observe(
+            fake.client(), enterprise=DOCS.target.enterprise, names=EVERYTHING, ids={}
+        )
 
 
 async def test_observe_stops_on_a_failed_list_page() -> None:

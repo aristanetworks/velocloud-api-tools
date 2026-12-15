@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 from typing import Any, Final
 
@@ -183,6 +184,33 @@ async def test_a_failed_module_write_stops(tmp_path: Path) -> None:
     assert (done.done, done.sent, done.stop.step) == (0, 0, 1)
     assert done.stop.reason.startswith("the call failed: ")
     assert store_text(tmp_path) == before
+
+
+async def test_a_failed_reread_after_a_sent_write_says_it_was_sent(
+    tmp_path: Path,
+) -> None:
+    docs = spoke_changed(lease=True)
+    fake, store, context = await applied(tmp_path, docs)
+    fake.fail_next("enterprise/getEnterprise", nth=2)
+    done = await execute(steps_of(context, docs), context, store)
+    assert done.stop is not None
+    assert (done.sent, done.stop.step) == (1, 1)
+    assert done.stop.reason.startswith(
+        "the step was sent, but the re-read after it failed: cannot read the enterprise"
+    )
+
+
+async def test_a_failed_fetch_before_a_write_sends_nothing(tmp_path: Path) -> None:
+    docs = spoke_changed(lease=True)
+    fake, store, context = await applied(tmp_path, docs)
+    fake.fail_next("enterprise/getEnterprise", nth=1)
+    done = await execute(steps_of(context, docs), context, store)
+    assert done.stop is not None
+    assert done.sent == 0
+    assert re.match(
+        r"^the re-read failed: cannot read the enterprise.*; nothing sent$",
+        done.stop.reason,
+    )
 
 
 def writes(fake: FakeVco) -> list[str]:

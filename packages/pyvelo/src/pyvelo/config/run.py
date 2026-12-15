@@ -31,7 +31,7 @@ from pyvelo.config.safety import ScheduleRefused
 from pyvelo.config.schedule import Schedule, schedule
 from pyvelo.config.schedule_io import plan_from, render_schedule
 from pyvelo.config.snapshot import Snapshot
-from pyvelo.config.state import Building, State, StateStore, forget
+from pyvelo.config.state import Building, State, StateError, StateStore, forget
 from pyvelo.config.steps import Step
 
 _NO_CLAIMS = Claims({}, frozenset())
@@ -208,7 +208,11 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
     version: Callable[[], str] = _unix_ms,
 ) -> RunReport:
     """Apply *documents* to the VCO; record *commit* if the run did all and changed."""
-    changes, state = store.changes, store.load()
+    changes = store.changes
+    try:
+        state = store.load()
+    except StateError as error:
+        return RunReport(None, None, str(error), _NO_CLAIMS, None)
     try:
         catalogue = await read_catalogue(client, enterprise=documents.target.enterprise)
         reread = reader(client, documents, store, catalogue)

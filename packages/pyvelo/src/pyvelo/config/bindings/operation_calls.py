@@ -88,8 +88,13 @@ def _data(
 ) -> list[dict[str, Json]]:
     written = put_address_group(row, prefixes, ctx)["data"]
     if not isinstance(written, list):
-        raise TypeError("an address group's data is a list")
-    return [row for row in written if isinstance(row, dict)]
+        raise OperationError("an address group's data is not a list")
+    rows = [r for r in written if isinstance(r, dict)]
+    if len(rows) != len(written):
+        raise OperationError(
+            "an address group's data holds a row that is not an object"
+        )
+    return rows
 
 
 async def _licence(client: VcoClientProtocol, name: str, enterprise: int) -> int:
@@ -111,7 +116,7 @@ def _segment(
     module = profile.modules.get("deviceSettings")
     if module is None:
         raise OperationError(f"Profile {op.resource.name!r} has no deviceSettings read")
-    found = segment_row(module, op.segment)["enterpriseObjectId"]
+    found = segment_row(module, op.segment).get("enterpriseObjectId")
     if not isinstance(found, int):
         raise OperationError(f"segment {op.segment!r} has no enterprise object ID")
     return (

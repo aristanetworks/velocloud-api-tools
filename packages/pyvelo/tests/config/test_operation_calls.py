@@ -6,9 +6,12 @@ from typing import Any, cast
 import pytest
 from fake_vco import FakeVco, snapshot_of
 from fake_vco_behaviours import NotModelled
+from pyvelo.config.bindings import operation_calls
 from pyvelo.config.bindings.desired import Desired
+from pyvelo.config.bindings.helpers import module_refs
 from pyvelo.config.bindings.module_writes import module_payload
 from pyvelo.config.bindings.operation_calls import OperationError, send, write_module
+from pyvelo.config.bindings.put_helpers import SEGMENT_REF, with_module
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.operations import (
     AssignProfile,
@@ -26,6 +29,7 @@ from pyvelo.config.operations import (
     SetDeviceSecretsOff,
     UpdateAddressGroup,
 )
+from pyvelo.core.json import Json
 from schedule_documents import DOCS, GROUP, HUB, HUB_1, SPOKE, SPOKE_1, SPOKE_2
 
 GLOBAL = "Global Segment"
@@ -206,6 +210,46 @@ async def test_a_profile_without_device_settings_is_named() -> None:
         _ = await send(
             fake.client(),
             EnableHub(SPOKE, HUB_1, GLOBAL),
+            found,
+            Desired.of(found, "v"),
+        )
+
+
+async def test_a_segment_with_no_object_id_stops_the_call() -> None:
+    fake = FakeVco("17-spoke-edges")
+    found = await snapshot_of(fake, DOCS)
+    wire = found.profiles["ut1-spoke"]
+
+    def strip(module: dict[str, Json]) -> None:
+        for row in module_refs(module, SEGMENT_REF):
+            _ = row.pop("enterpriseObjectId", None)
+
+    found = replace(
+        found,
+        profiles={
+            **found.profiles,
+            "ut1-spoke": with_module(wire, "deviceSettings", strip),
+        },
+    )
+    with pytest.raises(OperationError, match="has no enterprise object ID"):
+        _ = await send(
+            fake.client(),
+            EnableHub(SPOKE, HUB_1, GLOBAL),
+            found,
+            Desired.of(found, "v"),
+        )
+
+
+async def test_an_address_group_row_that_is_not_an_object_stops_the_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = FakeVco("17-spoke-edges")
+    found = await snapshot_of(fake, DOCS)
+    monkeypatch.setattr(operation_calls, "put_address_group", lambda *_: {"data": [1]})
+    with pytest.raises(OperationError):
+        _ = await send(
+            fake.client(),
+            UpdateAddressGroup(GROUP, PREFIXES),
             found,
             Desired.of(found, "v"),
         )
