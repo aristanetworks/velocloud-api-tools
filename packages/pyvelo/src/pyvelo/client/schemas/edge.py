@@ -676,6 +676,22 @@ class SecureDeviceSecretsOptionResult(VcoModel):
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="allow")
 
 
+class SetSecureDeviceSecretsOption(VcoModel):
+    edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)]
+    value: bool
+    enterprise_id: int | MISSING = MISSING
+
+
+class SetEdgeEnterpriseConfiguration(VcoModel):
+    edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)]
+    configuration_id: Annotated[int, Resolvable(ProfileIdentity, lambda i: i.id)]
+    enterprise_id: int | MISSING = MISSING
+
+
+class EdgeConfigurationSet(VcoModel):
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="allow")
+
+
 class EdgeSdwanPeersResult(VcoModel):
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="allow")
 
