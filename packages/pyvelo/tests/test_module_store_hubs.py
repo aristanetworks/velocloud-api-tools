@@ -13,6 +13,7 @@ from typing import Any, cast
 import hub_helpers
 import pytest
 import segment_helpers
+from fake_vco import UPDATE
 from hub_helpers import CLUSTER, HUB_A, HUB_B, MEMBER, NOT_A_HUB, Hub
 from pydantic import TypeAdapter
 from pyvelo.client.schemas.enterprise import (
@@ -39,7 +40,6 @@ CLUSTER_REF = "deviceSettings:vpn:edgeHubCluster"
 BACKHAUL_REF = "deviceSettings:backHaulEdge"
 GET_SERVICES = "enterprise/getEnterpriseServices"
 GET_EDGES = "enterprise/getEnterpriseEdgeList"
-UPDATE = "configuration/updateConfigurationModule"
 
 ENABLE_EDGE = {
     "hub": "edge/enableEdgeForEdgeHub",

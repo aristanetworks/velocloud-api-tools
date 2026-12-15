@@ -2,6 +2,7 @@ from importlib.resources import files
 from typing import Any, Literal
 
 import pytest
+from fake_vco import UPDATE
 from pyvelo.client.exceptions import PRECONDITION_FAILED
 from pyvelo.core.json import ABSENT, Absent, Json, Value, copy_json, is_dict, is_list
 from pyvelo.testing import ModuleStore, RpcError
@@ -14,7 +15,6 @@ from pyvelo.testing.answers import (
 )
 
 GLOBAL: dict[str, Json] = {"segment": {"segmentId": 0, "name": "Global Segment"}}
-UPDATE = "configuration/updateConfigurationModule"
 INSERT = "configuration/insertConfigurationModule"
 EDGE_CONFIG = 1
 PROFILE_CONFIG = 2
