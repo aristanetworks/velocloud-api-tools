@@ -263,12 +263,12 @@ def _change(
         if p is ABSENT:
             return None
         return FieldChange(path, FieldOutcome.RELEASED, p, d, o)
-    if path in fixed and not same_value(p, d) and not same_value(o, d):
+    hold = next(((f, r) for f, r in held.items() if starts_with(path, f)), None)
+    unread = o is ABSENT and hold is not None
+    if path in fixed and not unread and not same_value(p, d) and not same_value(o, d):
         return FieldChange(path, FieldOutcome.REFUSED, p, d, o, _FIXED)
     change = FieldChange(path, outcome, p, d, o)
-    return next(
-        (_held(change, f, r) for f, r in held.items() if starts_with(path, f)), change
-    )
+    return _held(change, *hold) if hold is not None else change
 
 
 def _held(change: FieldChange, field: FieldPath, reason: str) -> FieldChange:

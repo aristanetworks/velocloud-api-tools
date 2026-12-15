@@ -353,6 +353,14 @@ def test_refused_wins_over_held() -> None:
     assert [c.outcome for c in result.changes] == [FieldOutcome.REFUSED]
 
 
+def test_a_fixed_field_a_hold_leaves_unread_is_held() -> None:
+    desired = flat({("model",): "edge620"}, ("model",))
+    result = compare_resource(
+        EDGE, None, desired, flat({}), engine_created=True, held={(): "r"}
+    )
+    assert [c.outcome for c in result.changes] == [FieldOutcome.HELD]
+
+
 def test_new_marks_creates_and_unrecorded_engine_resources() -> None:
     desired = flat({("a",): 1})
     seen = flat({("a",): 2})
