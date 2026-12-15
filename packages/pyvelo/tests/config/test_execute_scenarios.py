@@ -81,9 +81,8 @@ async def test_moving_an_edge_converges(tmp_path: Path) -> None:
 
 @pytest.mark.xfail(
     strict=True,
-    reason="the spoke's device settings write unlists ut1-hub-1 while its hub object"
-    " stands, and the VCO refuses a hub list that differs from the hub objects;"
-    " the hub is disabled only after that write",
+    reason="pyvelo's spoke device settings write sends a hub list of [ut1-hub-2]"
+    " with hub refs for both hubs, and the VCO refuses that (DS00000020)",
 )
 async def test_swapping_a_spoke_profiles_hub_converges(tmp_path: Path) -> None:
     fake, state = await u1_applied(tmp_path)
@@ -95,6 +94,7 @@ async def test_swapping_a_spoke_profiles_hub_converges(tmp_path: Path) -> None:
 
 @pytest.mark.xfail(
     strict=True,
+    raises=NotModelled,
     reason="needs a capture: a profile write changing the interfaces of a profile"
     " an Edge is already provisioned on, and the Edge's routed interface rows after",
 )
