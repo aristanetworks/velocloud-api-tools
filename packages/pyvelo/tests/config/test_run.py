@@ -3,7 +3,7 @@ from ipaddress import IPv4Interface
 from pathlib import Path
 from typing import Any, Final
 
-from execute_helpers import observed_documents, record_all, store_text
+from execute_helpers import observed_documents, record_all, store_text, writes
 from fake_vco import FakeVco
 from pyvelo.config.compare import Action
 from pyvelo.config.flatten import FieldPath, flatten
@@ -61,10 +61,6 @@ async def run(
     return await apply(
         docs, fake.client(), store, commit=commit, limit=limit, version=lambda: "v"
     )
-
-
-def writes(fake: FakeVco) -> list[str]:
-    return [m for m, _ in fake.calls if not m.split("/")[1].startswith("get")]
 
 
 async def test_an_address_group_applies_and_converges(tmp_path: Path) -> None:
