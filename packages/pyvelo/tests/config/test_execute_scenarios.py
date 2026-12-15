@@ -6,12 +6,11 @@ from execute_helpers import (
     context_for,
     converged,
     others,
-    requests,
     run,
     steps_of,
     u1_applied,
 )
-from fake_vco import FakeVco
+from fake_vco import DISABLE_HUB, ENABLE_BACKHAUL, ENABLE_HUB, UPDATE, FakeVco
 from fake_vco_behaviours import NotModelled
 from pyvelo.config.load import Documents
 from pyvelo.config.state_folder import FolderStore
@@ -34,10 +33,6 @@ from schedule_edits import (
 )
 from schedule_helpers import copy_hub_and_spokes
 
-UPDATE: Final = "configuration/updateConfigurationModule"
-DISABLE_HUB: Final = "edge/disableEdgeForEdgeHub"
-ENABLE_HUB: Final = "edge/enableEdgeForEdgeHub"
-ENABLE_BACKHAUL: Final = "edge/enableEdgeForBackHaul"
 SPOKE_WRITE: Final = "write Profile ut1-spoke deviceSettings"
 ROLE_CALL: Final = "enable backhaul ut1-hub-2 on Profile ut1-spoke (Global Segment)"
 
@@ -115,7 +110,7 @@ async def swapped(tmp_path: Path) -> tuple[FakeVco, Path, Documents, int]:
 async def test_swapping_a_spoke_profiles_hub_converges(tmp_path: Path) -> None:
     fake, state, docs, _ = await swapped(tmp_path)
     await applies_and_converges(fake, docs, state)
-    assert requests(fake, DISABLE_HUB) == 0
+    assert fake.count(DISABLE_HUB) == 0
 
 
 async def test_a_hub_swap_stopped_before_the_spoke_write_resumes(
@@ -126,7 +121,7 @@ async def test_a_hub_swap_stopped_before_the_spoke_write_resumes(
     assert first.executed is not None
     assert first.executed.done == before_write
     await applies_and_converges(fake, docs, state)
-    assert requests(fake, DISABLE_HUB) == 0
+    assert fake.count(DISABLE_HUB) == 0
 
 
 async def test_a_hub_swap_whose_spoke_write_answer_is_lost_resumes(
@@ -140,7 +135,7 @@ async def test_a_hub_swap_whose_spoke_write_answer_is_lost_resumes(
     assert lost.executed.stop is not None
     assert lost.executed.stop.rendered == SPOKE_WRITE
     await applies_and_converges(fake, docs, state)
-    assert requests(fake, DISABLE_HUB) == 0
+    assert fake.count(DISABLE_HUB) == 0
 
 
 @pytest.mark.xfail(
@@ -170,7 +165,7 @@ async def test_turning_off_a_spokes_vpn_that_lists_a_hub_converges(
     files = copy_hub_and_spokes(tmp_path)
     turn_spoke_vpn_off(files)
     await applies_and_converges(fake, load(files), state)
-    assert requests(fake, DISABLE_HUB) == 0
+    assert fake.count(DISABLE_HUB) == 0
 
 
 async def test_turning_a_spokes_vpn_back_on_sends_no_role_call(tmp_path: Path) -> None:
@@ -178,6 +173,6 @@ async def test_turning_a_spokes_vpn_back_on_sends_no_role_call(tmp_path: Path) -
     files = copy_hub_and_spokes(tmp_path)
     turn_spoke_vpn_off(files)
     await applies_and_converges(fake, load(files), state)
-    roles = [requests(fake, m) for m in (ENABLE_HUB, ENABLE_BACKHAUL)]
+    roles = [fake.count(m) for m in (ENABLE_HUB, ENABLE_BACKHAUL)]
     await applies_and_converges(fake, load(copy_hub_and_spokes(tmp_path / "on")), state)
-    assert [requests(fake, m) for m in (ENABLE_HUB, ENABLE_BACKHAUL)] == roles
+    assert [fake.count(m) for m in (ENABLE_HUB, ENABLE_BACKHAUL)] == roles

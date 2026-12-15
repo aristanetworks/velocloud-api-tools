@@ -2,7 +2,8 @@ from pathlib import Path
 from typing import Any, Final
 
 from execute_helpers import context_for, converged, run, steps_of
-from fake_vco import FakeVco, held
+from fake_vco import UPDATE, FakeVco, held
+from lab_replay import is_write
 from pyvelo.config.execute import execute
 from pyvelo.config.flatten import FieldPath
 from pyvelo.config.guard import Guarded
@@ -16,7 +17,6 @@ from schedule_documents import DOCS, HUB, HUB_1, SPOKE, SPOKE_1, SPOKE_2
 from schedule_edits import load
 from schedule_helpers import copy_hub_and_spokes, write
 
-UPDATE: Final = "configuration/updateConfigurationModule"
 HUB_SETTINGS: Final = "write Profile ut1-hub deviceSettings"
 SPOKE_SETTINGS: Final = "write Profile ut1-spoke deviceSettings"
 LAB: Final = ResourceKey("Profile", "ut1-lab")
@@ -57,7 +57,7 @@ def hub_writes(fake: FakeVco) -> list[str]:
     return [
         method
         for method, params in fake.calls
-        if not method.split("/")[1].startswith("get")
+        if is_write(method)
         and (params.get("configurationId") == hub or params.get("id") in modules)
     ]
 

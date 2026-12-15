@@ -18,6 +18,7 @@ FIXTURES: Final = (
     Path(__file__).parents[1] / "fixtures" / "lab" / "7.0.1.2" / "hub_and_spokes"
 )
 LAB: Final = FIXTURES.parent
+SPOKE_EDGES_STAGE: Final = "17-spoke-edges"
 WRITE_CHECKS: Final = LAB / "write_checks"
 STAGES: Final = tuple(sorted(p.stem for p in (FIXTURES / "stages").glob("*.json")))
 CHECK_STAGES: Final = tuple(

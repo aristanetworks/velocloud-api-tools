@@ -1,8 +1,10 @@
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 from fake_vco import FakeVco
+from lab_replay import is_write
 from lab_stages import snapshot
 from pyvelo.config import run as run_module
 from pyvelo.config.execute_record import Context
@@ -33,14 +35,8 @@ def observed_documents(stage: str) -> Documents:
     )
 
 
-def reader(
-    fake: FakeVco, docs: Documents, store: StateStore
-) -> Callable[[], Awaitable[Snapshot]]:
-    return run_module.reader(fake.client(), docs, store)
-
-
 async def record_all(fake: FakeVco, docs: Documents, store: StateStore) -> None:
-    found = await reader(fake, docs, store)()
+    found = await run_module.reader(fake.client(), docs, store)()
     for key, observation in read_snapshot(found).items():
         store.set_id(key, ids_by_name(key.kind, found)[key.name])
         store.write_resource(key, observed_flat(observation))
@@ -101,12 +97,8 @@ async def run(
     )
 
 
-def requests(fake: FakeVco, method: str) -> int:
-    return fake.count(method)
-
-
 def writes(fake: FakeVco) -> list[str]:
-    return [m for m, _ in fake.calls if not m.split("/")[1].startswith("get")]
+    return [m for m, _ in fake.calls if is_write(m)]
 
 
 async def converged(fake: FakeVco, docs: Documents, root: Path) -> bool:
@@ -147,3 +139,9 @@ async def u1_applied(tmp_path: Path) -> tuple[FakeVco, Path]:
     fake, root = FakeVco(), tmp_path / "state"
     assert (await run(fake, DOCS, root)).ok
     return fake, root
+
+
+def lower_default_rule(row: dict[str, Any]) -> None:
+    qos = row["data"]["segments"][0]["defaults"][0]["action"]["QoS"]
+    for scheduler in ("rxScheduler", "txScheduler"):
+        qos[scheduler]["priority"] = "low"

@@ -12,11 +12,11 @@ from pyvelo.config.bindings.puts import (
     VPN_PUT,
 )
 from pyvelo.config.bindings.vpn_get import HUB_REF
+from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.profile import CloudSecurity, Vpn
 from pyvelo.config.snapshot import ProfileWire
 from wire_approx import differences
 
-SEGMENT: Final = "Global Segment"
 HUB: Final = "ut1-hub-1"
 SERVICE: Final = "zscaler-arista-demo"
 ZSCALER: Final = CloudSecurity(service=SERVICE, deployment="automated")
@@ -45,13 +45,13 @@ def ref(wire: ProfileWire, name: str) -> Any:
 
 
 def put_vpn(wire: ProfileWire, value: Vpn | None, ctx: Desired) -> ProfileWire:
-    return VPN_PUT.put(wire, {SEGMENT: value}, ctx)
+    return VPN_PUT.put(wire, {GLOBAL_SEGMENT: value}, ctx)
 
 
 def put_css(
     wire: ProfileWire, value: CloudSecurity | None, ctx: Desired
 ) -> ProfileWire:
-    return CLOUD_SECURITY_PUT.put(wire, {SEGMENT: value}, ctx)
+    return CLOUD_SECURITY_PUT.put(wire, {GLOBAL_SEGMENT: value}, ctx)
 
 
 def test_profile_segment_puts_begin_with_vpn_and_cloud_security() -> None:

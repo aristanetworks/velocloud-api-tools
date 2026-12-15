@@ -3,11 +3,10 @@ from pathlib import Path
 from typing import Any, Final
 
 import pytest
-from execute_helpers import converged, requests, run
-from fake_vco import FakeVco
+from execute_helpers import converged, run
+from fake_vco import UPDATE, FakeVco
 from schedule_documents import DOCS
 
-UPDATE: Final = "configuration/updateConfigurationModule"
 READ: Final = "enterprise/getEnterprise"
 ONCE: Final = {
     "configuration/cloneEnterpriseTemplate": 2,
@@ -23,8 +22,8 @@ def updates(tmp_path_factory: pytest.TempPathFactory) -> int:
     fake = FakeVco()
     report = asyncio.run(run(fake, DOCS, tmp_path_factory.mktemp("baseline")))
     assert report.ok
-    assert {m: requests(fake, m) for m in ONCE} == ONCE
-    return requests(fake, UPDATE)
+    assert {m: fake.count(m) for m in ONCE} == ONCE
+    return fake.count(UPDATE)
 
 
 @pytest.mark.parametrize("k", range(1, 22))
@@ -38,8 +37,8 @@ async def test_u1_resumes_after_every_step(
     resumed = await run(fake, DOCS, tmp_path)
     assert resumed.ok
     assert await converged(fake, DOCS, tmp_path)
-    assert {m: requests(fake, m) for m in ONCE} == ONCE
-    assert requests(fake, UPDATE) == updates
+    assert {m: fake.count(m) for m in ONCE} == ONCE
+    assert fake.count(UPDATE) == updates
 
 
 def fail_read_after(fake: FakeVco, method: str, nth: int) -> None:
@@ -81,4 +80,4 @@ async def test_u1_resumes_after_a_failed_read_following_a_create(
     assert resumed.guarded == ()
     assert resumed.ok
     assert await converged(fake, DOCS, tmp_path)
-    assert {m: requests(fake, m) for m in ONCE} == ONCE
+    assert {m: fake.count(m) for m in ONCE} == ONCE

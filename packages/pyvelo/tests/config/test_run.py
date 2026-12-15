@@ -4,8 +4,16 @@ from pathlib import Path
 from typing import Any, Final
 
 import pytest
-from execute_helpers import observed_documents, record_all, store_text, writes
-from fake_vco import FakeVco
+from execute_helpers import (
+    lower_default_rule,
+    observed_documents,
+    record_all,
+    store_text,
+    writes,
+)
+from fake_vco import UPDATE, FakeVco
+from lab_stages import SPOKE_EDGES_STAGE
+from pyvelo.config import run as run_module
 from pyvelo.config.compare import Action
 from pyvelo.config.flatten import FieldPath, flatten
 from pyvelo.config.guard import Guarded
@@ -15,7 +23,7 @@ from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.edge import EdgeInterface
 from pyvelo.config.pending import Claims
 from pyvelo.config.plan import Plan
-from pyvelo.config.run import RunReport, apply, narrowed, reader, render_report
+from pyvelo.config.run import RunReport, apply, narrowed, render_report
 from pyvelo.config.schedule import schedule
 from pyvelo.config.schedule_io import plan_from, render_schedule
 from pyvelo.config.state import Building, State
@@ -33,9 +41,7 @@ from schedule_documents import (
     with_edge,
 )
 
-STAGE: Final = "17-spoke-edges"
 GROUP_ONLY: Final = replace(DOCS, profiles={}, edges={})
-UPDATE: Final = "configuration/updateConfigurationModule"
 SECRETS: Final = "edge/setSecureDeviceSecretsOption"
 GE1: Final[FieldPath] = ("models", "edge6X0", "interfaces", "GE1")
 UDP_PRIORITY: Final[FieldPath] = (
@@ -122,8 +128,8 @@ async def test_a_run_reads_the_state_files_twice_not_at_each_reread(
 
 
 async def test_a_refused_schedule_sends_nothing(tmp_path: Path) -> None:
-    fake = FakeVco(STAGE)
-    u1 = observed_documents(STAGE)
+    fake = FakeVco(SPOKE_EDGES_STAGE)
+    u1 = observed_documents(SPOKE_EDGES_STAGE)
     docs = with_edge(u1, u1.edges[SPOKE_1.name].model_copy(update={"licence": "pro"}))
     store = FolderStore(tmp_path, "lab")
     await record_all(fake, u1, store)
@@ -141,7 +147,7 @@ async def test_a_refused_schedule_sends_nothing(tmp_path: Path) -> None:
 async def test_a_malformed_state_file_refuses_the_run_and_sends_nothing(
     tmp_path: Path,
 ) -> None:
-    fake = FakeVco(STAGE)
+    fake = FakeVco(SPOKE_EDGES_STAGE)
     (tmp_path / "lab").mkdir()
     (tmp_path / "lab" / "ids.yaml").write_text("Widget x: 5\n")
     report = await run(fake, DOCS, FolderStore(tmp_path, "lab"))
@@ -276,14 +282,8 @@ async def test_a_guarded_abandoned_create_is_reported_and_not_deleted(
     assert HUB in store.load().ids
 
 
-def lower_default_rule(row: dict[str, Any]) -> None:
-    qos = row["data"]["segments"][0]["defaults"][0]["action"]["QoS"]
-    for scheduler in ("rxScheduler", "txScheduler"):
-        qos[scheduler]["priority"] = "low"
-
-
 async def hub_module(fake: FakeVco, store: FolderStore, module: str) -> int:
-    found = await reader(fake.client(), DOCS, store)()
+    found = await run_module.reader(fake.client(), DOCS, store)()
     number = found.profiles["ut1-hub"].modules[module]["id"]
     assert isinstance(number, int)
     return number

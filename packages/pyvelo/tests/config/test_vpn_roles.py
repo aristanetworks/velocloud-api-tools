@@ -1,5 +1,5 @@
 import dataclasses
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any, Final
 
 import pytest
@@ -29,12 +29,16 @@ def spoke_objects(found: Snapshot) -> dict[tuple[str, str], bool]:
     return hub_objects(found.profiles[SPOKE.name], Names.of(found))
 
 
+def spoke_edited(found: Snapshot, change: Callable[[Any], None]) -> Snapshot:
+    wire = edited(found.profiles[SPOKE.name], change)
+    return dataclasses.replace(found, profiles={**found.profiles, SPOKE.name: wire})
+
+
 def vpn_off(found: Snapshot) -> Snapshot:
     def off(modules: Any) -> None:
         modules["deviceSettings"]["data"]["segments"][0]["vpn"]["enabled"] = False
 
-    wire = edited(found.profiles[SPOKE.name], off)
-    return dataclasses.replace(found, profiles={**found.profiles, SPOKE.name: wire})
+    return spoke_edited(found, off)
 
 
 def role_calls(found: Snapshot) -> list[ops.Operation]:
@@ -76,10 +80,7 @@ def test_a_hub_row_without_a_logical_id_is_not_a_hub_object() -> None:
     def unnamed(modules: Any) -> None:
         del modules["deviceSettings"]["refs"][HUB_REF]["logicalId"]
 
-    found = snapshot("08-hub-designated")
-    wire = edited(found.profiles[SPOKE.name], unnamed)
-    profiles = {**found.profiles, SPOKE.name: wire}
-    assert spoke_objects(dataclasses.replace(found, profiles=profiles)) == {}
+    assert spoke_objects(spoke_edited(snapshot("08-hub-designated"), unnamed)) == {}
 
 
 def test_a_hub_whose_edgehub_object_exists_is_not_enabled_again() -> None:

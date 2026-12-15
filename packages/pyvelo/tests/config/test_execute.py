@@ -8,12 +8,15 @@ import pytest
 from execute_helpers import (
     context_for,
     edit_before_call,
+    lower_default_rule,
     observed_documents,
     record_all,
     steps_of,
     store_text,
 )
-from fake_vco import CLONE, FakeVco
+from fake_vco import CLONE, UPDATE, FakeVco
+from lab_replay import is_write
+from lab_stages import SPOKE_EDGES_STAGE
 from pyvelo.config import execute as execute_module
 from pyvelo.config.compare import FieldOutcome
 from pyvelo.config.execute import execute
@@ -29,14 +32,12 @@ from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.steps import Call, Write
 from schedule_documents import DOCS, HUB, SPOKE, with_guest_lease, with_profile
 
-STAGE: Final = "17-spoke-edges"
-UPDATE: Final = "configuration/updateConfigurationModule"
 CHANGED: Final = (
     "QOS of Profile ut1-spoke changed outside the run since it was read; nothing sent"
 )
 POLICY: Final[FieldPath] = ("segments", GLOBAL_SEGMENT, "business_policy")
 CORP_LEASE: Final[FieldPath] = ("vlans", "corp", "dhcp", "lease")
-U1: Final = observed_documents(STAGE)
+U1: Final = observed_documents(SPOKE_EDGES_STAGE)
 
 
 def with_rule_priority(profile: Profile, priority: str) -> Profile:
@@ -63,7 +64,7 @@ def spoke_changed(*, lease: bool = False, rule: bool = False) -> Documents:
 async def applied(
     tmp_path: Path, docs: Documents
 ) -> tuple[FakeVco, FolderStore, Context]:
-    fake = FakeVco(STAGE)
+    fake = FakeVco(SPOKE_EDGES_STAGE)
     store = FolderStore(tmp_path, "lab")
     await record_all(fake, U1, store)
     return fake, store, await context_for(fake, docs, store)
@@ -245,7 +246,7 @@ async def test_a_refused_connection_sends_nothing(
 
 
 def writes(fake: FakeVco) -> list[str]:
-    return [m for m in methods(fake) if not m.split("/")[1].startswith("get")]
+    return [m for m in methods(fake) if is_write(m)]
 
 
 async def test_the_step_limit_stops_after_k_steps(tmp_path: Path) -> None:
@@ -303,7 +304,7 @@ async def test_a_recorded_resource_is_written_per_verified_step(
 
 async def test_a_held_field_keeps_its_previous_value(tmp_path: Path) -> None:
     docs = spoke_changed(rule=True)
-    fake = FakeVco(STAGE)
+    fake = FakeVco(SPOKE_EDGES_STAGE)
     store = FolderStore(tmp_path, "lab")
     await record_all(fake, U1, store)
     recorded = store.load().previous[SPOKE]
@@ -320,7 +321,7 @@ async def test_a_held_field_keeps_its_previous_value(tmp_path: Path) -> None:
 
 async def test_a_drifted_leaf_in_a_written_field_is_kept(tmp_path: Path) -> None:
     docs = spoke_changed(lease=True)
-    fake = FakeVco(STAGE)
+    fake = FakeVco(SPOKE_EDGES_STAGE)
     store = FolderStore(tmp_path, "lab")
     await record_all(fake, U1, store)
     context = await context_for(fake, U1, store)
@@ -399,12 +400,6 @@ async def test_a_fresh_build_replans_nothing_for_the_hub(tmp_path: Path) -> None
     assert under_rules(store.load().previous[HUB]) == {}
 
 
-def lower_default_rule(row: dict[str, Any]) -> None:
-    qos = row["data"]["segments"][0]["defaults"][0]["action"]["QoS"]
-    for scheduler in ("rxScheduler", "txScheduler"):
-        qos[scheduler]["priority"] = "low"
-
-
 def without_default_rules(profile: Profile) -> Profile:
     segment = profile.segments[GLOBAL_SEGMENT].model_copy(
         update={"default_rules": None}
@@ -417,7 +412,7 @@ def without_default_rules(profile: Profile) -> Profile:
 async def test_default_rules_no_longer_stated_are_released(tmp_path: Path) -> None:
     hub = without_default_rules(with_rule_priority(U1.profiles["ut1-hub"], "low"))
     docs = with_profile(U1, hub)
-    fake = FakeVco(STAGE)
+    fake = FakeVco(SPOKE_EDGES_STAGE)
     store = FolderStore(tmp_path, "lab")
     await record_all(fake, U1, store)
     recorded = under_rules(store.load().previous[HUB])
@@ -516,3 +511,35 @@ async def test_a_segment_stated_fully_after_it_was_omitted_plans_quietly(
     assert under(store.load().previous[HUB].leaves, (SEGMENT,)) == stated
     again = await context_for(fake, DOCS, store)
     assert HUB not in {c.key for c in again.plan.resources}
+
+
+async def test_a_create_answered_with_no_id_stops_and_counts_as_sent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = FolderStore(tmp_path, "lab")
+    context = await context_for(FakeVco(), DOCS, store)
+
+    async def no_id(*_: object) -> None:
+        return None
+
+    monkeypatch.setattr(execute_module, "send", no_id)
+    done = await execute(steps_of(context, DOCS), context, store)
+    assert done.stop is not None
+    assert done.sent == 1
+    assert done.stop.reason == "the step was sent, but the VCO answered no ID"
+
+
+async def test_a_refused_connection_on_a_call_sends_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = FolderStore(tmp_path, "lab")
+    context = await context_for(FakeVco(), DOCS, store)
+
+    async def refuse(*_: object) -> None:
+        raise httpx2.ConnectError("refused")
+
+    monkeypatch.setattr(execute_module, "send", refuse)
+    done = await execute(steps_of(context, DOCS), context, store)
+    assert done.stop is not None
+    assert done.sent == 0
+    assert done.stop.reason == "the call failed: refused"

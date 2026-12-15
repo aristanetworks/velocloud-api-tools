@@ -415,6 +415,15 @@ class ModuleStore:
         self.add_object(cluster_id, logical_id=logical_id, name=name, type_=_CLUSTER)
         self.objects[cluster_id]["version"] = 1
 
+    def module_row(self, configuration_id: int, name: str) -> dict[str, Any]:
+        """The module row *name* of a configuration."""
+        (row,) = (
+            r
+            for r in self.rows.values()
+            if (r.get("configurationId"), r.get("name")) == (configuration_id, name)
+        )
+        return row
+
     def other_writer(
         self, module_id: int, edit: Callable[[dict[str, Any]], None]
     ) -> None:

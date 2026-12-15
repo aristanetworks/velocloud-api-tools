@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Any, Final, cast
 
 import httpx2
-from fake_vco import FakeVco, held, rpc
+from fake_vco import UPDATE, FakeVco, held, rpc
 from lab_replay import (
     EDGE_SPECIFIC,
     Exchange,
@@ -30,7 +30,6 @@ GROUPS: Final = "enterprise/getObjectGroups"
 EDGES: Final = "enterprise/getEnterpriseEdgeList"
 PROVISION: Final = "edge/edgeProvision"
 READ: Final = "configuration/getConfiguration"
-UPDATE: Final = "configuration/updateConfigurationModule"
 STACK: Final = "edge/getEdgeConfigurationStack"
 
 

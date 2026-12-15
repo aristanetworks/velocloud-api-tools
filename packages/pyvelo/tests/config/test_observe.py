@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING, Final, cast
 
 import pytest
 from fake_vco import FakeVco
-from lab_stages import snapshot
+from lab_stages import SPOKE_EDGES_STAGE, snapshot
 from lab_vco import ENTERPRISE, LabVco, catalogue, catalogue_classes
 from pyvelo.client.schemas.configuration import GetApplicationsResult
 from pyvelo.config.bindings.desired import Desired
@@ -18,7 +18,6 @@ from schedule_documents import DOCS
 if TYPE_CHECKING:
     from pyvelo.core.json import Json
 
-STAGE: Final = "17-spoke-edges"
 STACK: Final = "edge/getEdgeConfigurationStack"
 CATALOGUE: Final = "configuration/getIdentifiableApplications"
 EVERYTHING: Final[Mapping[Kind, frozenset[str]]] = {
@@ -38,18 +37,18 @@ def as_observed(found: Snapshot) -> Snapshot:
 
 
 async def test_observe_reads_what_the_fixtures_hold() -> None:
-    vco = LabVco(STAGE)
+    vco = LabVco(SPOKE_EDGES_STAGE)
     found = await observe(vco.client(), enterprise=ENTERPRISE, names=EVERYTHING, ids={})
-    assert found == as_observed(snapshot(STAGE))
+    assert found == as_observed(snapshot(SPOKE_EDGES_STAGE))
     assert vco.count(STACK) == 3
     assert vco.count("configuration/getConfiguration") == 2
 
 
 async def test_observe_reads_only_the_named_edges_stacks() -> None:
-    vco = LabVco(STAGE)
+    vco = LabVco(SPOKE_EDGES_STAGE)
     names: Mapping[Kind, frozenset[str]] = {"Edge": frozenset({"ut1-spoke-1"})}
     found = await observe(vco.client(), enterprise=ENTERPRISE, names=names, ids={})
-    expected = snapshot(STAGE)
+    expected = snapshot(SPOKE_EDGES_STAGE)
     assert found.profiles == {}
     assert found.address_groups == {}
     assert found.edges == {"ut1-spoke-1": expected.edges["ut1-spoke-1"]}
@@ -58,19 +57,19 @@ async def test_observe_reads_only_the_named_edges_stacks() -> None:
 
 
 async def test_a_subset_reads_as_the_whole_stage_reads_it() -> None:
-    vco = LabVco(STAGE)
+    vco = LabVco(SPOKE_EDGES_STAGE)
     names: Mapping[Kind, frozenset[str]] = {
         "Profile": frozenset({"ut1-spoke"}),
         "Edge": frozenset({"ut1-spoke-1"}),
     }
     found = await observe(vco.client(), enterprise=ENTERPRISE, names=names, ids={})
-    whole = read_snapshot(snapshot(STAGE))
+    whole = read_snapshot(snapshot(SPOKE_EDGES_STAGE))
     keys = {ResourceKey("Profile", "ut1-spoke"), ResourceKey("Edge", "ut1-spoke-1")}
     assert read_snapshot(found) == {key: whole[key] for key in keys}
 
 
 async def test_observe_finds_a_recorded_id_under_its_new_name() -> None:
-    vco = LabVco(STAGE)
+    vco = LabVco(SPOKE_EDGES_STAGE)
     old = ResourceKey("Edge", "ut1-spoke-1-old")
     names: Mapping[Kind, frozenset[str]] = {"Edge": frozenset({old.name})}
     found = await observe(
@@ -81,14 +80,14 @@ async def test_observe_finds_a_recorded_id_under_its_new_name() -> None:
 
 
 async def test_observe_refuses_another_enterprise() -> None:
-    vco = LabVco(STAGE, enterprise="another")
+    vco = LabVco(SPOKE_EDGES_STAGE, enterprise="another")
     with pytest.raises(ObserveError, match="'another', not 'example'"):
         _ = await observe(vco.client(), enterprise=ENTERPRISE, names=EVERYTHING, ids={})
     assert [method for method, _ in vco.calls] == ["enterprise/getEnterprise"]
 
 
 async def test_observe_stops_on_a_failed_read() -> None:
-    vco = LabVco(STAGE)
+    vco = LabVco(SPOKE_EDGES_STAGE)
     vco.failing.add((STACK, 7591))
     with pytest.raises(ObserveError, match="edge 'ut1-spoke-1'") as raised:
         _ = await observe(vco.client(), enterprise=ENTERPRISE, names=EVERYTHING, ids={})
@@ -96,7 +95,7 @@ async def test_observe_stops_on_a_failed_read() -> None:
 
 
 async def test_a_failed_hub_service_read_is_named_in_words() -> None:
-    fake = FakeVco(STAGE)
+    fake = FakeVco(SPOKE_EDGES_STAGE)
     fake.fail_next("enterprise/getEnterpriseServices")
     with pytest.raises(ObserveError, match="cannot read the hub services"):
         _ = await observe(
@@ -105,7 +104,7 @@ async def test_a_failed_hub_service_read_is_named_in_words() -> None:
 
 
 async def test_observe_stops_on_a_failed_list_page() -> None:
-    vco = LabVco(STAGE)
+    vco = LabVco(SPOKE_EDGES_STAGE)
     vco.failing.add(("enterprise/getEnterpriseEdgeList", None))
     with pytest.raises(ObserveError, match="the edge list"):
         _ = await observe(vco.client(), enterprise=ENTERPRISE, names=EVERYTHING, ids={})
@@ -113,7 +112,7 @@ async def test_observe_stops_on_a_failed_list_page() -> None:
 
 
 async def test_observe_stops_on_an_edge_without_device_settings() -> None:
-    vco = LabVco(STAGE)
+    vco = LabVco(SPOKE_EDGES_STAGE)
     modules = vco.edges["ut1-hub-1"]["modules"]
     assert isinstance(modules, dict)
     del modules["deviceSettings"]
@@ -128,7 +127,7 @@ async def test_observe_stops_on_an_edge_without_device_settings() -> None:
 
 
 async def test_observe_stops_on_a_profile_without_firewall() -> None:
-    vco = LabVco(STAGE)
+    vco = LabVco(SPOKE_EDGES_STAGE)
     modules = vco.profiles["ut1-spoke"]["modules"]
     assert isinstance(modules, dict)
     del modules["firewall"]
@@ -142,7 +141,7 @@ async def test_observe_stops_on_a_profile_without_firewall() -> None:
 
 
 async def test_observe_refuses_two_objects_of_one_name() -> None:
-    vco = LabVco(STAGE)
+    vco = LabVco(SPOKE_EDGES_STAGE)
     spoke = vco.profiles["ut1-spoke"]
     record = {**cast("dict[str, Json]", spoke["record"]), "id": 9999}
     vco.profiles["ut1-spoke-copy"] = {**spoke, "record": record}
@@ -162,7 +161,7 @@ async def test_observe_reads_the_cloud_security_services() -> None:
 
 
 async def test_observe_reads_the_catalogue_once_when_given() -> None:
-    vco = LabVco(STAGE)
+    vco = LabVco(SPOKE_EDGES_STAGE)
     given = await observe(vco.client(), enterprise=ENTERPRISE, names={}, ids={})
     assert vco.count(CATALOGUE) == 1
     _ = await observe(

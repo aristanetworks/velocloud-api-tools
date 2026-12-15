@@ -3,14 +3,15 @@ import stat
 from pathlib import Path
 
 import pytest
+from pyvelo.config import state_folder
 from pyvelo.config.flatten import FieldPath, Flat
 from pyvelo.config.model import ResourceKey
+from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.state import EMPTY, Building, Sending, StateError, forget
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.core.json import Json
+from schedule_documents import GROUP, SPOKE
 
-GROUP = ResourceKey("AddressGroup", "ut1-dc-servers")
-SPOKE = ResourceKey("Profile", "ut1-spoke")
 EDGE = ResourceKey("Edge", "ut1-edge")
 ADDRESS = ("vlans", "corp", "address")
 
@@ -33,7 +34,7 @@ def test_round_trip(tmp_path: Path) -> None:
         SPOKE,
         flat(
             {
-                ("segments", "Global Segment", "vpn"): {},
+                ("segments", GLOBAL_SEGMENT, "vpn"): {},
                 ("emoji",): "\U0001f600",
                 ("list",): [1, "a", None],
                 ADDRESS: "10.1.10.1/24",
@@ -49,7 +50,7 @@ def test_round_trip(tmp_path: Path) -> None:
     assert state.applied == "abc123"
     assert state.ids == {GROUP: 90001, SPOKE: 7, EDGE: 8}
     assert state.pending == {ResourceKey("Profile", "ut1-new")}
-    assert state.previous[SPOKE].leaves[("segments", "Global Segment", "vpn")] == {}
+    assert state.previous[SPOKE].leaves[("segments", GLOBAL_SEGMENT, "vpn")] == {}
     assert state.previous[SPOKE].leaves[("emoji",)] == "\U0001f600"
     assert state.previous == {
         SPOKE: store.load().previous[SPOKE],
@@ -238,9 +239,13 @@ def test_the_file_is_synced_before_it_replaces_the_old_one_then_its_folder(
 def test_a_first_write_syncs_the_folders_it_creates(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    calls = record_fsyncs(monkeypatch)
+    real = state_folder._sync_folder  # pyright: ignore[reportPrivateUsage]
+    synced: list[Path] = []
+    monkeypatch.setattr(
+        state_folder, "_sync_folder", lambda path: (synced.append(path), real(path))
+    )
     FolderStore(tmp_path, "lab").set_applied("abc")
-    assert calls == ["fsync-dir", "fsync", "fsync-dir"]
+    assert {tmp_path, tmp_path / "lab"} <= set(synced)
 
 
 def test_dropping_a_file_syncs_its_folder(

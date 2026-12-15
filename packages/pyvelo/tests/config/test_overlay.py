@@ -18,6 +18,7 @@ from pyvelo.config.flatten import (
     shape_of,
     starts_with,
     under,
+    within,
 )
 from pyvelo.config.load import load_documents
 from pyvelo.config.model import RESOURCES, Profile, Resource, ResourceKey
@@ -84,7 +85,7 @@ def value_at(resource: Resource, path: FieldPath) -> object:
 
 
 def rebuilt(resource: Resource, path: FieldPath) -> object:
-    leaves = {p: v for p, v in flatten(resource).leaves.items() if starts_with(p, path)}
+    leaves = under(flatten(resource).leaves, (path,))
     if len(path) == 1:
         return field_value(type(resource), path[0], leaves)
     own = {p[2:]: v for p, v in leaves.items()}
@@ -155,8 +156,7 @@ def apply_changes(
     return tuple(
         c
         for c in comparison.changes
-        if c.outcome is FieldOutcome.APPLY
-        and any(starts_with(c.path, f) for f in fields)
+        if c.outcome is FieldOutcome.APPLY and within(c.path, fields)
     )
 
 

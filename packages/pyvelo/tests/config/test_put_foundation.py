@@ -21,6 +21,7 @@ from pyvelo.config.bindings.put_helpers import (
 )
 from pyvelo.config.bindings.puts import BUSINESS_POLICY_PUT, Put, checked_puts
 from pyvelo.config.bindings.vlans_get import VLANS
+from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.wire import template
 from templates_at import captured, root
@@ -36,7 +37,7 @@ RULE: Final = "Business Collaboration"
 def _segment(stage: str) -> dict[str, Json]:
     data = root(stage, "ut1-spoke", "QOS")
     assert is_dict(data)
-    return segment_entry(data, "Global Segment", "QOS")
+    return segment_entry(data, GLOBAL_SEGMENT, "QOS")
 
 
 def _rows(stage: str, rows: str) -> dict[str, dict[str, Json]]:

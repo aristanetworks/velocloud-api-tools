@@ -26,6 +26,10 @@ CLONE: Final = "configuration/cloneEnterpriseTemplate"
 SECRETS: Final = "edge/setSecureDeviceSecretsOption"
 MOVE: Final = "edge/setEdgeEnterpriseConfiguration"
 PROVISION: Final = "edge/edgeProvision"
+UPDATE: Final = "configuration/updateConfigurationModule"
+ENABLE_HUB: Final = "edge/enableEdgeForEdgeHub"
+ENABLE_BACKHAUL: Final = "edge/enableEdgeForBackHaul"
+DISABLE_HUB: Final = "edge/disableEdgeForEdgeHub"
 PENDING: Final = {"activationState": "PENDING", "edgeState": "NEVER_ACTIVATED"}
 
 
@@ -113,12 +117,7 @@ class FakeVco:
 def held(
     fake: FakeVco, config_id: int, which: str = "deviceSettings"
 ) -> dict[str, Any]:
-    (row,) = (
-        r
-        for r in fake.store.rows.values()
-        if (r["configurationId"], r["name"]) == (config_id, which)
-    )
-    return row
+    return fake.store.module_row(config_id, which)
 
 
 def rpc(fake: FakeVco, method: str, params: dict[str, Any]) -> dict[str, Any]:
