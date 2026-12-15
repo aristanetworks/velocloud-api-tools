@@ -72,6 +72,16 @@ def test_a_ref_row_without_its_service_is_no_hub_object() -> None:
     assert spoke_objects(dataclasses.replace(found, services=services)) == {}
 
 
+def test_a_hub_row_without_a_logical_id_is_not_a_hub_object() -> None:
+    def unnamed(modules: Any) -> None:
+        del modules["deviceSettings"]["refs"][HUB_REF]["logicalId"]
+
+    found = snapshot("08-hub-designated")
+    wire = edited(found.profiles[SPOKE.name], unnamed)
+    profiles = {**found.profiles, SPOKE.name: wire}
+    assert spoke_objects(dataclasses.replace(found, profiles=profiles)) == {}
+
+
 def test_a_hub_whose_edgehub_object_exists_is_not_enabled_again() -> None:
     assert role_calls(vpn_off(snapshot("08-hub-designated"))) == [ENABLE_BACKHAUL]
 

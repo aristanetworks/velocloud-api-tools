@@ -24,6 +24,7 @@ from pyvelo.config.ownership import (
     OwnedWhenStated,
     Set,
     Shape,
+    is_shape,
 )
 from pyvelo.core.fields import is_union
 from pyvelo.core.json import ABSENT, Json, Value, is_dict, is_list
@@ -220,7 +221,7 @@ def shape_of(
     """*annotation* unwrapped, and the shape its markers or its type give it."""
     core, marks = marked(annotation, metadata)
     for mark in marks:
-        if isinstance(mark, Granular | Atomic | KeyedMap | Set | Ordered | CreateOnly):
+        if is_shape(mark):
             return core, mark
     return core, _default(core)
 

@@ -8,10 +8,10 @@ from pyvelo.config.bindings.module_writes import (
     module_payload,
     put_creation,
     put_source,
-    wire_of,
 )
 from pyvelo.config.execute_record import Context, new_resources
 from pyvelo.config.flatten import flatten, under
+from pyvelo.config.identity import wire_of
 from pyvelo.config.model import Edge, Profile, ResourceKey
 from pyvelo.config.overlay import binding_fields, written
 from pyvelo.config.read import observed_flat, read_profile, read_resource

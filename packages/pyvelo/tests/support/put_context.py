@@ -3,15 +3,11 @@ from pathlib import Path
 from typing import Any, Final
 
 from lab_stages import FIXTURES, Stage, snapshot
-from pyvelo.config import bindings
-from pyvelo.config.bindings import module_writes
+from pyvelo.config import bindings, identity
 from pyvelo.config.bindings.base import Names, SegmentBinding, Unrepresentable
 from pyvelo.config.bindings.desired import Desired
+from pyvelo.config.identity import Wire
 from pyvelo.config.model import ResourceKey
-from pyvelo.config.snapshot import EdgeWire, ProfileWire
-from pyvelo.core.json import Json
-
-type Wire = ProfileWire | EdgeWire | dict[str, Json]
 
 VERSION: Final = "1797198871164"
 REGISTRIES: Final = {
@@ -40,7 +36,7 @@ def resources_at(stage: str, root: Path = FIXTURES) -> tuple[ResourceKey, ...]:
 
 
 def wire_of(stage: str, key: ResourceKey, root: Path = FIXTURES) -> Wire:
-    return module_writes.wire_of(snapshot(stage, root), key)
+    return identity.wire_of(snapshot(stage, root), key)
 
 
 def holds(binding: Any, wire: Wire, stage: Stage) -> bool:

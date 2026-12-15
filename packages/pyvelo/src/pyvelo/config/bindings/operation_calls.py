@@ -28,9 +28,8 @@ from pyvelo.client.schemas.license import GetEnterpriseEdgeLicenses
 from pyvelo.client.schemas.profiles import CreateProfile as CreateProfileRequest
 from pyvelo.config.bindings.address_group_put import put_address_group
 from pyvelo.config.bindings.desired import Desired
-from pyvelo.config.bindings.module_writes import wire_of
 from pyvelo.config.bindings.put_helpers import segment_row
-from pyvelo.config.identity import ids_by_name
+from pyvelo.config.identity import Wire, ids_by_name, wire_of
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.operations import (
     AssignProfile,
@@ -49,7 +48,7 @@ from pyvelo.config.operations import (
 from pyvelo.config.operations import (
     DeleteEdge as DeleteEdgeOperation,
 )
-from pyvelo.config.snapshot import Snapshot, vco_id
+from pyvelo.config.snapshot import ProfileWire, Snapshot, vco_id
 from pyvelo.core.enums import ModelNumber
 from pyvelo.core.json import Json, is_dict
 
@@ -76,11 +75,15 @@ def _id(snapshot: Snapshot, key: ResourceKey) -> int:
     return found
 
 
-def _group(snapshot: Snapshot, key: ResourceKey) -> dict[str, Json]:
+def _wire(snapshot: Snapshot, key: ResourceKey) -> Wire:
     try:
-        row = wire_of(snapshot, key)
+        return wire_of(snapshot, key)
     except KeyError as error:
         raise _missing(key) from error
+
+
+def _group(snapshot: Snapshot, key: ResourceKey) -> dict[str, Json]:
+    row = _wire(snapshot, key)
     if not is_dict(row):
         raise OperationError(f"{key.label} is not an address group")
     return row
@@ -116,8 +119,10 @@ def _role_request[R: (EnableEdgeHub, EnableEdgeBackHaul, DisableEdgeBackHaul)](
     op: EnableHub | EnableBackhaul | DisableBackhaul,
     enterprise: int,
 ) -> R:
-    config = _id(snapshot, op.resource)
-    module = snapshot.profiles[op.resource.name].modules.get("deviceSettings")
+    wire = _wire(snapshot, op.resource)
+    if not isinstance(wire, ProfileWire):
+        raise OperationError(f"{op.resource.label} is not a profile")
+    module = wire.modules.get("deviceSettings")
     if module is None:
         raise OperationError(f"Profile {op.resource.name!r} has no deviceSettings read")
     found = segment_row(module, op.segment).get("enterpriseObjectId")
@@ -125,7 +130,7 @@ def _role_request[R: (EnableEdgeHub, EnableEdgeBackHaul, DisableEdgeBackHaul)](
         raise OperationError(f"segment {op.segment!r} has no enterprise object ID")
     return request(
         id_=_id(snapshot, op.hub),
-        configuration_id=config,
+        configuration_id=vco_id(wire.record),
         module_id=vco_id(module),
         segment_object_id=found,
         enterprise_id=enterprise,

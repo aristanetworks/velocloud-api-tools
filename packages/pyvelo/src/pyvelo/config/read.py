@@ -11,7 +11,6 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 from pyvelo.config import bindings
 from pyvelo.config.bindings.base import Names, Read, Unrepresentable
 from pyvelo.config.bindings.helpers import refusal
-from pyvelo.config.bindings.module_writes import wire_of
 from pyvelo.config.bindings.resources_get import profile_name
 from pyvelo.config.bindings.vpn_get import hub_objects
 from pyvelo.config.flatten import (
@@ -22,6 +21,7 @@ from pyvelo.config.flatten import (
     render_value,
     within,
 )
+from pyvelo.config.identity import wire_of
 from pyvelo.config.model import AddressGroup, Edge, Profile, Resource, ResourceKey
 from pyvelo.config.model.edge import EdgeSegment
 from pyvelo.config.model.profile import Segment

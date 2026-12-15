@@ -34,7 +34,7 @@ from pyvelo.config.state import (
 from pyvelo.config.steps import Call, Step, binding_field, holding, source_of
 from pyvelo.core.json import ABSENT
 
-_CALL_FIELDS: Final[Mapping[type, FieldPath]] = {
+_CALL_FIELDS: Final[Mapping[type[Operation], FieldPath]] = {
     ops.AssignProfile: ("profile",),
     ops.UpdateAddressGroup: ("prefixes",),
 }

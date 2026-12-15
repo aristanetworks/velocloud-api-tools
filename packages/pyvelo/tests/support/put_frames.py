@@ -2,7 +2,6 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Final
 
-from put_context import Wire
 from put_frame_rows import Rows, segment_rows, without, without_in_segments
 from put_frames_firewall import RULE_KEYS, object_rows, without_prefixes
 from put_frames_lan import (
@@ -29,6 +28,7 @@ from pyvelo.config.bindings.cloud_security_get import PROVIDER_REF
 from pyvelo.config.bindings.helpers import as_list, module_refs
 from pyvelo.config.bindings.rules_put import GROUP_REF
 from pyvelo.config.bindings.vpn_get import HUB_REF
+from pyvelo.config.identity import Wire
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
 from pyvelo.core.json import Json, is_dict
 

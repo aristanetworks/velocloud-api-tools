@@ -1,7 +1,6 @@
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
 
 from fake_vco import FakeVco
 from lab_stages import snapshot
@@ -94,11 +93,11 @@ def edit_before_call(
 
 
 async def run(
-    fake: FakeVco, docs: Documents, root: Path, **kw: Any
+    fake: FakeVco, docs: Documents, root: Path, *, limit: int | None = None
 ) -> run_module.RunReport:
     store = FolderStore(root, docs.target.name)
     return await run_module.apply(
-        docs, fake.client(), store, commit="test", version=lambda: "v", **kw
+        docs, fake.client(), store, commit="test", limit=limit, version=lambda: "v"
     )
 
 

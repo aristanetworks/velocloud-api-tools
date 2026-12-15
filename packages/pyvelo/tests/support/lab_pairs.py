@@ -13,9 +13,10 @@ from lab_pairs_lan import LAN_PAIRS
 from lab_pairs_policy import POLICY_PAIRS
 from lab_pairs_routing import ROUTING_PAIRS
 from lab_stages import edited, rule_step
-from put_context import Wire, wire_of
+from put_context import wire_of
 from pyvelo.config.bindings.vpn_get import HUB_REF
 from pyvelo.config.flatten import FieldPath
+from pyvelo.config.identity import Wire
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
 
 SEGMENT: Final = "Global Segment"

@@ -1,26 +1,28 @@
 """The user value a module write sends, rebuilt per binding field from leaves."""
 
 from collections.abc import Mapping
-from typing import Final, TypeAliasType, cast, get_args
+from typing import Final, TypeAliasType, get_args
 
 from pydantic import BaseModel
 
 from pyvelo.config.bindings import BY_KIND
 from pyvelo.config.bindings.base import Source
+from pyvelo.config.bindings.desired import PutError
 from pyvelo.config.flatten import (
     FieldPath,
     flatten,
     item_type,
     owned_when_stated,
+    render_path,
     shape_of,
     under,
 )
-from pyvelo.config.model import Resource
+from pyvelo.config.model import Edge, Profile, Resource
 from pyvelo.config.ownership import Granular, KeyedMap, Ordered, Set
 from pyvelo.config.read import field_adapter
 from pyvelo.config.state import with_changes
 from pyvelo.config.steps import Write
-from pyvelo.core.json import Json
+from pyvelo.core.json import Json, is_list
 
 _MISSING: Final = object()
 
@@ -31,10 +33,9 @@ def binding_fields(resource: Resource, source: Source) -> tuple[FieldPath, ...]:
     fields: list[FieldPath] = [
         (b.field,) for b in registries.resource if b.source == source
     ]
-    segments: Mapping[str, object] = getattr(resource, "segments", {})
     fields += [
         ("segments", s, b.field)
-        for s in segments
+        for s in _segments(resource)
         for b in registries.segment
         if b.source == source
     ]
@@ -72,7 +73,7 @@ def written(
         leaves = dict(with_changes(flatten(observed), write.changes).leaves)
     model = type(observed)
     parts: dict[str, object] = dict(observed)
-    segments = {s: dict(v) for s, v in getattr(observed, "segments", {}).items()}
+    segments = {s: dict(v) for s, v in _segments(observed).items()}
     for path in sorted(fields):
         value = _desired(desired, path) if new else _rebuilt(model, path, leaves)
         owner = model if len(path) == 1 else _segment_model(model)
@@ -102,14 +103,19 @@ def _rebuilt(
 def _desired(desired: Resource, path: FieldPath) -> object:
     if len(path) == 1:
         return getattr(desired, path[0])
-    segments: Mapping[str, BaseModel] = getattr(desired, "segments", {})
-    segment = segments[path[1]]
-    return getattr(segment, path[2])
+    return getattr(_segments(desired)[path[1]], path[2])
+
+
+def _segments(resource: Resource) -> Mapping[str, BaseModel]:
+    return resource.segments if isinstance(resource, Profile | Edge) else {}
 
 
 def _segment_model(model: type[BaseModel]) -> type[BaseModel]:
     core, _ = shape_of(model.model_fields["segments"].annotation)
-    return cast("type[BaseModel]", item_type(core))
+    found = item_type(core)
+    if not (isinstance(found, type) and issubclass(found, BaseModel)):
+        raise TypeError(f"{model.__name__}'s segments are not models")
+    return found
 
 
 def _optional(annotation: object) -> bool:
@@ -156,7 +162,9 @@ def _built(
         case Set():
             built = [p[depth] for p in leaves if len(p) == depth + 1]
         case Ordered():
-            order = cast("list[Json]", leaves[path])
+            order = leaves[path]
+            if not is_list(order):
+                raise PutError(f"{render_path(path)} holds no order")
             built = [leaves[(*path, str(key))] for key in order]
         case _:
             built = leaves[path]

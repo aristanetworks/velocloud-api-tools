@@ -16,6 +16,7 @@ from pyvelo.config.bindings.puts import (
     SegmentPut,
 )
 from pyvelo.config.flatten import owned_when_stated
+from pyvelo.config.identity import wire_of
 from pyvelo.config.model import Edge, Profile, ResourceKey
 from pyvelo.config.snapshot import EdgeWire, Module, ProfileWire, Snapshot, vco_id
 from pyvelo.core.json import Json, is_dict, same_json
@@ -23,19 +24,6 @@ from pyvelo.core.json import Json, is_dict, same_json
 CREATION_PUTS: Final[Mapping[Module, Callable[[ProfileWire, Desired], ProfileWire]]] = {
     "firewall": put_creation_settings
 }
-
-
-def wire_of(
-    snapshot: Snapshot, key: ResourceKey
-) -> ProfileWire | EdgeWire | dict[str, Json]:
-    """The wire *snapshot* holds for *key*; KeyError when it holds none."""
-    match key.kind:
-        case "Profile":
-            return snapshot.profiles[key.name]
-        case "Edge":
-            return snapshot.edges[key.name]
-        case "AddressGroup":
-            return snapshot.address_groups[key.name]
 
 
 def _puts(

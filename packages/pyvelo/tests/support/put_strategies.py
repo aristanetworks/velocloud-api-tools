@@ -13,7 +13,6 @@ from config_strategies import (
     vlans,
 )
 from hypothesis import strategies as st
-from put_context import Wire
 from put_frames import data_of, kind_of
 from pyvelo.config.bindings.base import Unrepresentable
 from pyvelo.config.bindings.desired import Desired
@@ -22,6 +21,7 @@ from pyvelo.config.bindings.interfaces_get import INTERFACES
 from pyvelo.config.bindings.resources_get import edge_family
 from pyvelo.config.bindings.vlans_get import VLANS, vlan_names
 from pyvelo.config.bindings.vpn_get import hub_services
+from pyvelo.config.identity import Wire
 from pyvelo.config.model.common import lan_ports
 from pyvelo.config.model.profile import CloudSecurity, PerEdge, Routed, Vpn
 from pyvelo.config.snapshot import EdgeWire, ProfileWire

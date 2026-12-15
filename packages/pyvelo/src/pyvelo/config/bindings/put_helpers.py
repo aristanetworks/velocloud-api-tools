@@ -32,7 +32,7 @@ def segment_row(module: dict[str, Json], segment: str) -> dict[str, Json]:
     raise PutError(f"no segment ref row for {segment!r}")
 
 
-def with_module[W: (ProfileWire, EdgeWire)](
+def with_module[W: ProfileWire | EdgeWire](
     wire: W, name: str, change: Callable[[dict[str, Json]], None]
 ) -> W:
     """A new wire whose module *name* is a copy that *change* edits; others shared."""
