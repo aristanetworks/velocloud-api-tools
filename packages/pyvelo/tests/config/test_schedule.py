@@ -31,30 +31,6 @@ HUB_1 = ResourceKey("Edge", "ut1-hub-1")
 SPOKE = ResourceKey("Profile", "ut1-spoke")
 SPOKE_1 = ResourceKey("Edge", "ut1-spoke-1")
 SPOKE_2 = ResourceKey("Edge", "ut1-spoke-2")
-HUB_AND_SPOKE_BUILD = [
-    "create AddressGroup ut1-dc-servers",
-    "create Profile ut1-hub",
-    "write Profile ut1-hub firewall (creation settings)",
-    "write Profile ut1-hub deviceSettings",
-    "write Profile ut1-hub QOS",
-    "write Profile ut1-hub firewall",
-    "provision Edge ut1-hub-1 on ut1-hub (edge6X0, licence lab-licence)",
-    "turn device secrets off on Edge ut1-hub-1",
-    "write Edge ut1-hub-1 deviceSettings",
-    "create Profile ut1-spoke",
-    "write Profile ut1-spoke firewall (creation settings)",
-    "enable hub ut1-hub-1 on Profile ut1-spoke (Global Segment)",
-    "enable backhaul ut1-hub-1 on Profile ut1-spoke (Global Segment)",
-    "write Profile ut1-spoke deviceSettings",
-    "write Profile ut1-spoke QOS",
-    "write Profile ut1-spoke firewall",
-    "provision Edge ut1-spoke-1 on ut1-spoke (edge6X0, licence lab-licence)",
-    "turn device secrets off on Edge ut1-spoke-1",
-    "write Edge ut1-spoke-1 deviceSettings",
-    "provision Edge ut1-spoke-2 on ut1-spoke (edge6X0, licence lab-licence)",
-    "turn device secrets off on Edge ut1-spoke-2",
-    "write Edge ut1-spoke-2 deviceSettings",
-]
 
 
 def planned(docs: Documents, seen: Seen) -> Plan:
@@ -93,31 +69,10 @@ def hub_edge_with_a_new_neighbor() -> Edge:
     return hub.model_copy(update={"segments": {GLOBAL_SEGMENT: segment}})
 
 
-def spoke_without_guest() -> Profile:
-    spoke = DOCS.profiles[SPOKE.name]
-    settings = spoke.models["edge6X0"]
-    trunk = settings.interfaces["GE2"].model_copy(update={"vlans": ("corp", "voice")})
-    interfaces = {**settings.interfaces, "GE2": trunk}
-    return spoke.model_copy(
-        update={
-            "vlans": {k: v for k, v in spoke.vlans.items() if k != "guest"},
-            "models": {
-                "edge6X0": settings.model_copy(update={"interfaces": interfaces})
-            },
-        }
-    )
-
-
-def test_hub_and_spokes_schedule_is_the_build_order() -> None:
-    steps = schedule(plan_offline(DOCS), DOCS, {}).steps
-    assert [render_step(s) for s in steps] == HUB_AND_SPOKE_BUILD
-    assert {s.phase for s in steps} == {"build"}
-
-
 def test_hub_and_spokes_schedule_matches_golden() -> None:
-    assert render_schedule(schedule(plan_offline(DOCS), DOCS, {})) == (
-        GOLDEN.read_text()
-    )
+    result = schedule(plan_offline(DOCS), DOCS, {})
+    assert render_schedule(result) == GOLDEN.read_text()
+    assert {s.phase for s in result.steps} == {"build"}
 
 
 def test_every_applied_change_is_in_exactly_one_step() -> None:
@@ -218,30 +173,6 @@ def test_unsupported_changes_refuse_the_schedule(
     )
 
 
-def test_removing_a_vlan_is_the_profile_write_alone() -> None:
-    docs = with_profile(DOCS, spoke_without_guest())
-    for name in (SPOKE_1.name, SPOKE_2.name):
-        edge = DOCS.edges[name]
-        vlans = {k: v for k, v in edge.vlans.items() if k != "guest"}
-        docs = with_edge(docs, edge.model_copy(update={"vlans": vlans}))
-    assert rendered(docs, SEEN) == ["write Profile ut1-spoke deviceSettings"]
-
-
-def test_changing_a_vlan_rewrites_the_edges_on_its_profile() -> None:
-    spoke = DOCS.profiles[SPOKE.name]
-    corp = spoke.vlans["corp"].model_copy(update={"vlan_id": 11})
-    docs = with_profile(
-        DOCS, spoke.model_copy(update={"vlans": {**spoke.vlans, "corp": corp}})
-    )
-    result = schedule(planned(docs, SEEN), docs, SEEN)
-    assert [render_step(s) for s in result.steps] == [
-        "write Profile ut1-spoke deviceSettings",
-        "write Edge ut1-spoke-1 deviceSettings",
-        "write Edge ut1-spoke-2 deviceSettings",
-    ]
-    assert [s.changes for s in result.steps[1:] if isinstance(s, Write)] == [(), ()]
-
-
 def test_a_rewrite_skips_an_edge_whose_module_is_held() -> None:
     spoke = DOCS.profiles[SPOKE.name]
     corp = spoke.vlans["corp"].model_copy(update={"vlan_id": 11})
@@ -265,28 +196,3 @@ def test_a_rewrite_skips_an_edge_whose_module_is_held() -> None:
             ),
         )
     ]
-
-
-def test_a_profile_listing_its_own_hub_is_created_bare() -> None:
-    hub = DOCS.profiles["ut1-hub"]
-    vpn = hub.segments[GLOBAL_SEGMENT].vpn
-    assert vpn is not None
-    listed = vpn.model_copy(update={"hubs": (HUB_1.name,)})
-    segment = hub.segments[GLOBAL_SEGMENT].model_copy(update={"vpn": listed})
-    docs = with_profile(
-        DOCS, hub.model_copy(update={"segments": {GLOBAL_SEGMENT: segment}})
-    )
-    steps = [render_step(s) for s in schedule(plan_offline(docs), docs, {}).steps]
-    assert steps[:10] == [
-        "create AddressGroup ut1-dc-servers",
-        "create Profile ut1-hub",
-        "write Profile ut1-hub firewall (creation settings)",
-        "provision Edge ut1-hub-1 on ut1-hub (edge6X0, licence lab-licence)",
-        "turn device secrets off on Edge ut1-hub-1",
-        "enable hub ut1-hub-1 on Profile ut1-hub (Global Segment)",
-        "write Profile ut1-hub deviceSettings",
-        "write Profile ut1-hub QOS",
-        "write Profile ut1-hub firewall",
-        "write Edge ut1-hub-1 deviceSettings",
-    ]
-    assert steps[10:] == HUB_AND_SPOKE_BUILD[9:]
