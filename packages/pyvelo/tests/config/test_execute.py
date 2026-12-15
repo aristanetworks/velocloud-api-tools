@@ -321,3 +321,57 @@ async def test_a_resource_gone_after_its_write_stops(tmp_path: Path) -> None:
         1,
         "Profile ut1-spoke reads differently after the write: it is gone",
     )
+
+
+RULES: Final[FieldPath] = ("segments", GLOBAL_SEGMENT, "default_rules")
+
+
+def under_rules(flat: Flat) -> dict[FieldPath, object]:
+    return under(flat, RULES)
+
+
+async def test_a_fresh_build_replans_nothing_for_the_hub(tmp_path: Path) -> None:
+    fake = FakeVco()
+    store = FolderStore(tmp_path, "lab")
+    context = await context_for(fake, DOCS, store)
+    done = await execute(steps_of(context, DOCS), context, store)
+    assert done.stop is None
+    again = await context_for(fake, DOCS, store)
+    assert HUB not in {c.key for c in again.plan.resources}
+    assert under_rules(store.load().previous[HUB]) == {}
+
+
+def lower_default_rule(row: dict[str, Any]) -> None:
+    qos = row["data"]["segments"][0]["defaults"][0]["action"]["QoS"]
+    for scheduler in ("rxScheduler", "txScheduler"):
+        qos[scheduler]["priority"] = "low"
+
+
+def without_default_rules(profile: Profile) -> Profile:
+    segment = profile.segments[GLOBAL_SEGMENT].model_copy(
+        update={"default_rules": None}
+    )
+    return profile.model_copy(
+        update={"segments": {**profile.segments, GLOBAL_SEGMENT: segment}}
+    )
+
+
+async def test_unstated_default_rules_are_not_managed(tmp_path: Path) -> None:
+    hub = without_default_rules(with_rule_priority(U1.profiles["ut1-hub"], "low"))
+    docs = with_profile(U1, hub)
+    fake = FakeVco(STAGE)
+    store = FolderStore(tmp_path, "lab")
+    await record_all(fake, U1, store)
+    recorded = under_rules(store.load().previous[HUB])
+    assert recorded
+    qos = module_id(await context_for(fake, U1, store), "QOS", "ut1-hub")
+    fake.store.other_writer(qos, lower_default_rule)
+    context = await context_for(fake, docs, store)
+    (hub_plan,) = (c for c in context.plan.resources if c.key == HUB)
+    assert hub_plan.changes
+    assert not [c for c in hub_plan.changes if starts_with(c.path, RULES)]
+    done = await execute(steps_of(context, docs), context, store)
+    assert done.stop is None
+    assert under_rules(store.load().previous[HUB]) == {}
+    stored = fake.store.rows[qos]["data"]["segments"][0]["defaults"][0]["action"]
+    assert stored["QoS"]["rxScheduler"]["priority"] == "low"

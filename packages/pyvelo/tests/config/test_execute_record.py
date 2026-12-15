@@ -6,7 +6,7 @@ from fake_vco import FakeVco
 from lab_stages import snapshot
 from pyvelo.config.compare import Action
 from pyvelo.config.execute_record import Context, record_step, record_unstepped
-from pyvelo.config.flatten import FieldPath, Flat, flatten
+from pyvelo.config.flatten import FieldPath, Flat, flatten, starts_with
 from pyvelo.config.load import Documents
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.operations import DeleteAddressGroup
@@ -28,6 +28,7 @@ from schedule_documents import (
 STAGE: Final = "17-spoke-edges"
 LEASE: Final[FieldPath] = ("vlans", "guest", "dhcp", "lease")
 GONE: Final = ResourceKey("AddressGroup", "ut1-gone")
+RULES: Final[FieldPath] = ("segments", "Global Segment", "default_rules")
 
 
 def context_at(
@@ -144,7 +145,10 @@ def test_a_converged_resource_without_steps_is_recorded(tmp_path: Path) -> None:
 
     store = FolderStore(tmp_path, "lab")
     record_unstepped(context, store, ())
-    assert store.load().previous == {SPOKE: previous[SPOKE]}
+    managed = {
+        p: v for p, v in previous[SPOKE].leaves.items() if not starts_with(p, RULES)
+    }
+    assert store.load().previous == {SPOKE: Flat(managed, frozenset())}
 
 
 def test_only_scheduled_new_resources_get_their_building_reading(
