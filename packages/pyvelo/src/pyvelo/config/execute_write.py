@@ -15,7 +15,7 @@ from pyvelo.config.execute_record import Context, new_resources
 from pyvelo.config.flatten import FieldPath, flatten, starts_with
 from pyvelo.config.model import Edge, Profile, ResourceKey
 from pyvelo.config.overlay import binding_fields, written
-from pyvelo.config.read import observed_flat, read_profile, read_snapshot
+from pyvelo.config.read import observed_flat, read_profile, read_resource
 from pyvelo.config.snapshot import EdgeWire, Module, ProfileWire, Snapshot
 from pyvelo.config.state import Sending
 from pyvelo.config.steps import Write
@@ -81,7 +81,10 @@ def build_write(step: Write, fetched: Snapshot, context: Context) -> ModuleWrite
         fields = binding_fields(reading.value, source)
         leaves = observed_flat(reading).leaves
     else:
-        observed = read_snapshot(fetched)[key].value
+        reading = read_resource(fetched, key)
+        if reading is None:
+            raise PutError(f"{key.label} is not read")
+        observed = reading.value
         new = key in new_resources(context)
         built = written(observed, context.desired[key], step, new=new)
         if not isinstance(built, Profile | Edge):

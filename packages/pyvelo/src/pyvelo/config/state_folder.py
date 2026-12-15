@@ -3,6 +3,7 @@
 import json
 import os
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
 from typing import final
 
@@ -125,6 +126,10 @@ class FolderStore:
             self._read_resources(),
             self._read_building(),
         )
+
+    def id_lines(self) -> Mapping[ResourceKey, int | None]:
+        """The ids lines: a VCO ID, or None for a pending create."""
+        return dict(self._id_lines())
 
     def _files(self, part: str) -> dict[ResourceKey, Path]:
         return {

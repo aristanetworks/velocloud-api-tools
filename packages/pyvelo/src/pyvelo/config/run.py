@@ -86,12 +86,12 @@ def reader(
     """A full observe of the files' names and the stored IDs and pending creates."""
 
     async def reread() -> Snapshot:
-        state = store.load()
+        lines = store.id_lines()
         return await observe(
             client,
             enterprise=documents.target.enterprise,
-            names=resource_names(documents, state.pending),
-            ids=state.ids,
+            names=resource_names(documents, (k for k, v in lines.items() if v is None)),
+            ids={key: number for key, number in lines.items() if number is not None},
             catalogue=catalogue,
         )
 
@@ -221,13 +221,15 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
         return RunReport(None, None, str(error), _NO_CLAIMS, None)
     seen = read_snapshot(snapshot)
     made = _claim(state, snapshot, seen, store)
-    _forget_gone(store.load(), documents, seen, store)
+    _forget_gone(state, documents, seen, store)
     state = store.load()
     observed = {key: observed_flat(o) for key, o in seen.items()}
     building = state.engine_created - state.previous.keys()
-    for key, reading in refreshed(state, observed, documents, building).items():
+    fresh = refreshed(state, observed, documents, building)
+    for key, reading in fresh.items():
         store.write_building(key, reading)
-    guards = guarded(store.load(), observed, building)
+    after = replace(state, building={**state.building, **fresh})
+    guards = guarded(after, observed, building)
     held = blocked(guards, documents)
     desired, seen = narrowed(documents, seen, held, state.ids)
     keys = {guard.key for guard in held}

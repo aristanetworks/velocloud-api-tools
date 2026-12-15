@@ -3,6 +3,7 @@ from ipaddress import IPv4Interface
 from pathlib import Path
 from typing import Any, Final
 
+import pytest
 from execute_helpers import observed_documents, record_all, store_text, writes
 from fake_vco import FakeVco
 from pyvelo.config.compare import Action
@@ -17,7 +18,7 @@ from pyvelo.config.plan import Plan
 from pyvelo.config.run import RunReport, apply, narrowed, reader, render_report
 from pyvelo.config.schedule import schedule
 from pyvelo.config.schedule_io import plan_from, render_schedule
-from pyvelo.config.state import Building
+from pyvelo.config.state import Building, State
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.steps import ResourceSteps, render_step, steps_for
 from schedule_documents import (
@@ -103,6 +104,21 @@ async def test_u1_applies_and_converges(tmp_path: Path) -> None:
     assert second.ok
     assert second.plan == Plan(())
     assert store_text(tmp_path) == stored
+
+
+async def test_a_run_reads_the_state_files_only_at_its_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    loads: list[State] = []
+    real = FolderStore.load
+
+    def counted(self: FolderStore) -> State:
+        loads.append(real(self))
+        return loads[-1]
+
+    monkeypatch.setattr(FolderStore, "load", counted)
+    assert (await run(FakeVco(), DOCS, FolderStore(tmp_path, "lab"))).ok
+    assert len(loads) == 2
 
 
 async def test_a_refused_schedule_sends_nothing(tmp_path: Path) -> None:

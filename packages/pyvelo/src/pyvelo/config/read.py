@@ -163,22 +163,37 @@ def read_address_group(name: str, row: dict[str, Json], names: Names) -> Observa
     return Observation(value, held)
 
 
+def _read(snapshot: Snapshot, names: Names, key: ResourceKey) -> Observation | None:
+    match key.kind:
+        case "AddressGroup":
+            row = snapshot.address_groups.get(key.name)
+            return None if row is None else read_address_group(key.name, row, names)
+        case "Profile":
+            wire = snapshot.profiles.get(key.name)
+            return None if wire is None else read_profile(wire, names)
+        case "Edge":
+            edge = snapshot.edges.get(key.name)
+            return None if edge is None else read_edge(key.name, edge, names)
+
+
+def read_resource(snapshot: Snapshot, key: ResourceKey) -> Observation | None:
+    """*key*'s object in *snapshot*, read; None if it holds none."""
+    return _read(snapshot, Names.of(snapshot), key)
+
+
 def read_snapshot(snapshot: Snapshot) -> dict[ResourceKey, Observation]:
     """Every address group, profile and edge in *snapshot*, read."""
     names = Names.of(snapshot)
-    found = {
-        ResourceKey("AddressGroup", name): read_address_group(name, row, names)
-        for name, row in snapshot.address_groups.items()
+    keys = [
+        *(ResourceKey("AddressGroup", name) for name in snapshot.address_groups),
+        *(ResourceKey("Profile", name) for name in snapshot.profiles),
+        *(ResourceKey("Edge", name) for name in snapshot.edges),
+    ]
+    return {
+        key: observation
+        for key in keys
+        if (observation := _read(snapshot, names, key)) is not None
     }
-    found |= {
-        ResourceKey("Profile", name): read_profile(wire, names)
-        for name, wire in snapshot.profiles.items()
-    }
-    found |= {
-        ResourceKey("Edge", name): read_edge(name, wire, names)
-        for name, wire in snapshot.edges.items()
-    }
-    return found
 
 
 def _under(path: FieldPath, held: Mapping[FieldPath, str]) -> bool:

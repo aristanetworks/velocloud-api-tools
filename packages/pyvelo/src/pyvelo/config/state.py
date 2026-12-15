@@ -66,6 +66,10 @@ class StateStore(Protocol):
         """The stored state, or `EMPTY`."""
         ...
 
+    def id_lines(self) -> Mapping[ResourceKey, int | None]:
+        """The ids lines: a VCO ID, or None for a pending create."""
+        ...
+
     def set_pending(self, key: ResourceKey) -> None:
         """Record a create about to be sent."""
         ...
