@@ -13,13 +13,14 @@ from pyvelo.config.flatten import (
     item_type,
     owned_when_stated,
     shape_of,
-    starts_with,
+    under,
 )
 from pyvelo.config.model import Resource
 from pyvelo.config.ownership import Granular, KeyedMap, Ordered, Set
 from pyvelo.config.read import field_adapter
+from pyvelo.config.state import with_changes
 from pyvelo.config.steps import Write
-from pyvelo.core.json import Absent, Json
+from pyvelo.core.json import Json
 
 _MISSING: Final = object()
 
@@ -46,8 +47,8 @@ def field_value(
     """*model*'s field *field* rebuilt from its *leaves*, the inverse of flatten."""
     info = model.model_fields[field]
     _, shape = shape_of(info.annotation, info.metadata)
-    under = _under(leaves, (field,))
-    built = _built(info.annotation, tuple(info.metadata), (field,), under)
+    own = under(leaves, ((field,),))
+    built = _built(info.annotation, tuple(info.metadata), (field,), own)
     if built is _MISSING:
         if _optional(info.annotation):
             return None
@@ -68,12 +69,7 @@ def written(
     leaves: dict[FieldPath, Json] = {}
     if not new:
         fields |= set(binding_fields(observed, write.source))
-        leaves = dict(flatten(observed).leaves)
-        for change in write.changes:
-            if isinstance(change.desired, Absent):
-                _ = leaves.pop(change.path, None)
-            else:
-                leaves[change.path] = change.desired
+        leaves = dict(with_changes(flatten(observed), write.changes).leaves)
     model = type(observed)
     parts: dict[str, object] = dict(observed)
     segments = {s: dict(v) for s, v in getattr(observed, "segments", {}).items()}
@@ -99,7 +95,7 @@ def _rebuilt(
 ) -> object:
     if len(path) == 1:
         return field_value(model, path[0], leaves)
-    own = {p[2:]: v for p, v in _under(leaves, path).items()}
+    own = {p[2:]: v for p, v in under(leaves, (path,)).items()}
     return field_value(_segment_model(model), path[2], own)
 
 
@@ -122,10 +118,6 @@ def _optional(annotation: object) -> bool:
     return type(None) in get_args(annotation)
 
 
-def _under(leaves: Mapping[FieldPath, Json], path: FieldPath) -> dict[FieldPath, Json]:
-    return {p: v for p, v in leaves.items() if starts_with(p, path)}
-
-
 def _model(
     model: type[BaseModel], path: FieldPath, leaves: Mapping[FieldPath, Json]
 ) -> dict[str, object]:
@@ -134,7 +126,7 @@ def _model(
     found: dict[str, object] = {}
     for name, info in model.model_fields.items():
         at = (*path, name)
-        value = _built(info.annotation, tuple(info.metadata), at, _under(leaves, at))
+        value = _built(info.annotation, tuple(info.metadata), at, under(leaves, (at,)))
         if value is not _MISSING:
             found[name] = value
     return found
@@ -157,7 +149,7 @@ def _built(
             keys = dict.fromkeys(p[depth] for p in leaves if len(p) > depth)
             built = {
                 key: _built(
-                    item_type(core), (), (*path, key), _under(leaves, (*path, key))
+                    item_type(core), (), (*path, key), under(leaves, ((*path, key),))
                 )
                 for key in keys
             }

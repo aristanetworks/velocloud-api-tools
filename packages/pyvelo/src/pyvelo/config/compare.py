@@ -17,6 +17,7 @@ from pyvelo.config.flatten import (
     PathPattern,
     owned_when_stated_paths,
     starts_with,
+    within,
 )
 from pyvelo.config.model import RESOURCES, ResourceKey
 from pyvelo.core.json import ABSENT, Value, same_json
@@ -133,11 +134,7 @@ def compare_resource(  # noqa: PLR0913 (key, three values and two keyword option
     left = _left(RESOURCES[key.kind], (previous, desired, observed), desired)
     values = [_leaves(f, left, desired) for f in (previous, desired, observed)]
     if previous is not recorded:
-        values[0] = {
-            p: v
-            for p, v in values[0].items()
-            if not any(starts_with(p, u) for u in left)
-        }
+        values[0] = {p: v for p, v in values[0].items() if not within(p, left)}
     paths = sorted(values[0].keys() | values[1].keys() | values[2].keys())
     changes = tuple(sorted(_changes(paths, values, fixed, held, left), key=_path))
     action, reason = _action(
@@ -219,7 +216,7 @@ def _leaves(
         under = [p for p in flat.leaves if starts_with(p, owner)]
         if (
             under
-            and all(any(starts_with(p, u) for u in left) for p in under)
+            and all(within(p, left) for p in under)
             and desired is not None
             and desired.leaves.get(owner) == {}
         ):
@@ -259,7 +256,7 @@ def _change(
     outcome = compare_field(p, d, o)
     if outcome is FieldOutcome.NOTHING:
         return None
-    if d is ABSENT and any(starts_with(path, f) for f in left):
+    if d is ABSENT and within(path, left):
         if p is ABSENT:
             return None
         return FieldChange(path, FieldOutcome.RELEASED, p, d, o)

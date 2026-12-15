@@ -17,6 +17,7 @@ from pyvelo.config.flatten import (
     owned_when_stated,
     shape_of,
     starts_with,
+    under,
 )
 from pyvelo.config.load import load_documents
 from pyvelo.config.model import RESOURCES, Profile, Resource, ResourceKey
@@ -26,7 +27,7 @@ from pyvelo.config.model.profile import Segment, Trunk
 from pyvelo.config.overlay import binding_fields, field_value, written
 from pyvelo.config.ownership import KeyedMap, Ordered, Set
 from pyvelo.config.problems import DocumentError
-from pyvelo.config.state import state_after
+from pyvelo.config.state import state_after, with_changes
 from pyvelo.config.steps import Write
 from pyvelo.core.json import ABSENT
 from schedule_documents import DEFAULTED, HUB, SPOKE
@@ -233,6 +234,28 @@ def test_written_keeps_a_drifted_leaf() -> None:
     result = flatten(written(observed, desired, write, new=False)).leaves
     assert result[lease] == flatten(observed).leaves[lease]
     assert result[guest] == flatten(desired).leaves[guest]
+
+
+def test_written_overlays_the_changes_as_the_state_does() -> None:
+    guest = ("vlans", "guest", "dhcp", "lease")
+    security = ("segments", GLOBAL_SEGMENT, "cloud_security")
+    observed = with_lease(spoke(), "corp", "12h")
+    seen = flatten(observed)
+    dropped = [p for p in seen.leaves if starts_with(p, security)]
+    changes = (
+        FieldChange(guest, FieldOutcome.APPLY, seen.leaves[guest], "8h", "4h"),
+        *(
+            FieldChange(p, FieldOutcome.APPLY, seen.leaves[p], ABSENT, seen.leaves[p])
+            for p in dropped
+        ),
+    )
+    write = Write(SPOKE, "deviceSettings", changes, "build")
+    fields = binding_fields(observed, "deviceSettings")
+    result = flatten(written(observed, observed, write, new=False))
+    expected = with_changes(seen, changes)
+    assert dropped
+    assert under(result.leaves, fields) == under(expected.leaves, fields)
+    assert not under(result.leaves, (security,))
 
 
 def test_written_of_a_new_resource_takes_desired_whole() -> None:

@@ -50,6 +50,19 @@ def starts_with(path: FieldPath, prefix: FieldPath) -> bool:
     return path[: len(prefix)] == prefix
 
 
+def within(path: FieldPath, fields: Iterable[FieldPath]) -> bool:
+    """Whether *path* is or lies under any of *fields*."""
+    return any(starts_with(path, f) for f in fields)
+
+
+def under(
+    leaves: Mapping[FieldPath, Json], fields: Iterable[FieldPath]
+) -> dict[FieldPath, Json]:
+    """The *leaves* under any of *fields*."""
+    fields = tuple(fields)
+    return {p: v for p, v in leaves.items() if within(p, fields)}
+
+
 def flatten(value: BaseModel) -> Flat:
     """The leaves of *value*, each exactly as Pydantic dumps it to JSON."""
     walk = _Walk()

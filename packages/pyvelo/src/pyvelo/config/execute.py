@@ -28,8 +28,8 @@ from pyvelo.config.execute_record import (
     record_step,
     record_unstepped,
 )
-from pyvelo.config.execute_write import ModuleWrite, build_write, module_of, under
-from pyvelo.config.flatten import flatten
+from pyvelo.config.execute_write import ModuleWrite, build_write, module_of
+from pyvelo.config.flatten import flatten, under
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.observe import ObserveError
 from pyvelo.config.read import Seen, observed_flat, read_snapshot

@@ -18,7 +18,7 @@ from pyvelo.config.compare import (
     ResourceComparison,
     same_value,
 )
-from pyvelo.config.flatten import FieldPath, Flat, flatten, starts_with
+from pyvelo.config.flatten import FieldPath, Flat, flatten, within
 from pyvelo.config.model import ResourceKey, Wanted
 from pyvelo.config.operations import Operation
 from pyvelo.config.plan import Plan, resource_order
@@ -95,8 +95,7 @@ def _changes(step: Step, context: Context) -> tuple[FieldChange, ...]:
     return tuple(
         c
         for c in (comparison.changes if comparison is not None else ())
-        if c.outcome is FieldOutcome.APPLY
-        and any(starts_with(c.path, f) for f in fields)
+        if c.outcome is FieldOutcome.APPLY and within(c.path, fields)
     )
 
 
@@ -172,7 +171,7 @@ def _settled(
         or (
             c.outcome is FieldOutcome.APPLY
             and found is not None
-            and not any(starts_with(c.path, h) for h in found.held)
+            and not within(c.path, found.held)
             and same_value(leaves.get(c.path, ABSENT), c.desired)
         )
     }

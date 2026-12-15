@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Final, Protocol
 
 from pyvelo.config.compare import FieldChange
-from pyvelo.config.flatten import FieldPath, Flat, starts_with
+from pyvelo.config.flatten import FieldPath, Flat, within
 from pyvelo.config.model import ResourceKey
 from pyvelo.core.json import Absent, Json
 
@@ -115,15 +115,13 @@ def state_after(
 ) -> Flat:
     """Desired leaves outside *held* paths, plus previous leaves under them."""
     leaves = {
-        path: value
-        for path, value in desired.leaves.items()
-        if not any(starts_with(path, hold) for hold in held)
+        path: value for path, value in desired.leaves.items() if not within(path, held)
     }
     if previous is not None:
         leaves.update(
             (path, value)
             for path, value in previous.leaves.items()
-            if any(starts_with(path, hold) for hold in held)
+            if within(path, held)
         )
     return Flat(leaves, frozenset())
 

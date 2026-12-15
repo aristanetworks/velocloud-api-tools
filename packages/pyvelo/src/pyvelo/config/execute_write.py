@@ -1,6 +1,5 @@
 """A module write built from the fetched reading, and whether it changes the module."""
 
-from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 
 from pyvelo.config.bindings.base import Source
@@ -12,7 +11,7 @@ from pyvelo.config.bindings.module_writes import (
     wire_of,
 )
 from pyvelo.config.execute_record import Context, new_resources
-from pyvelo.config.flatten import FieldPath, flatten, starts_with
+from pyvelo.config.flatten import flatten, under
 from pyvelo.config.model import Edge, Profile, ResourceKey
 from pyvelo.config.overlay import binding_fields, written
 from pyvelo.config.read import observed_flat, read_profile, read_resource
@@ -40,13 +39,6 @@ def module_of(source: Source) -> Module:
     if source in ("record", "object"):
         raise PutError(f"{source} is not a module")
     return source
-
-
-def under(
-    leaves: Mapping[FieldPath, Json], fields: Collection[FieldPath]
-) -> dict[FieldPath, Json]:
-    """The *leaves* under any of *fields*."""
-    return {p: v for p, v in leaves.items() if any(starts_with(p, f) for f in fields)}
 
 
 def _wire(snapshot: Snapshot, key: ResourceKey) -> ProfileWire | EdgeWire:

@@ -19,7 +19,7 @@ from pyvelo.config.flatten import (
     flatten,
     render_path,
     render_value,
-    starts_with,
+    within,
 )
 from pyvelo.config.model import AddressGroup, Edge, Profile, Resource, ResourceKey
 from pyvelo.config.model.edge import EdgeSegment
@@ -196,10 +196,6 @@ def read_snapshot(snapshot: Snapshot) -> dict[ResourceKey, Observation]:
     }
 
 
-def _under(path: FieldPath, held: Mapping[FieldPath, str]) -> bool:
-    return any(starts_with(path, prefix) for prefix in held)
-
-
 def observed_flat(observation: Observation) -> Flat:
     """The leaves of the observed value, minus those under a held path."""
     held = observation.held
@@ -207,8 +203,8 @@ def observed_flat(observation: Observation) -> Flat:
         return Flat({}, frozenset())
     flat = flatten(observation.value)
     return Flat(
-        {p: v for p, v in flat.leaves.items() if not _under(p, held)},
-        frozenset(p for p in flat.fixed if not _under(p, held)),
+        {p: v for p, v in flat.leaves.items() if not within(p, held)},
+        frozenset(p for p in flat.fixed if not within(p, held)),
     )
 
 

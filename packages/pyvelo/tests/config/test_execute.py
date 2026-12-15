@@ -1,4 +1,5 @@
 import re
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Final
 
@@ -17,7 +18,7 @@ from pyvelo.config import execute as execute_module
 from pyvelo.config.compare import FieldOutcome
 from pyvelo.config.execute import execute
 from pyvelo.config.execute_record import Context
-from pyvelo.config.flatten import FieldPath, Flat, flatten, starts_with
+from pyvelo.config.flatten import FieldPath, Flat, flatten, starts_with, under
 from pyvelo.config.load import Documents
 from pyvelo.config.model import Profile
 from pyvelo.config.model.common import GLOBAL_SEGMENT
@@ -282,10 +283,6 @@ async def test_a_new_resource_is_recorded_after_its_last_build_step(
     assert store.load().previous[HUB] == state_after(None, wanted, ())
 
 
-def under(flat: Flat, prefix: FieldPath) -> dict[FieldPath, object]:
-    return {p: v for p, v in flat.leaves.items() if starts_with(p, prefix)}
-
-
 async def test_a_recorded_resource_is_written_per_verified_step(
     tmp_path: Path,
 ) -> None:
@@ -300,7 +297,7 @@ async def test_a_recorded_resource_is_written_per_verified_step(
     assert done.done == 1
     stored = store.load().previous[SPOKE]
     assert stored == with_changes(previous, first.changes)
-    assert under(stored, POLICY) == under(previous, POLICY)
+    assert under(stored.leaves, (POLICY,)) == under(previous.leaves, (POLICY,))
 
 
 async def test_a_held_field_keeps_its_previous_value(tmp_path: Path) -> None:
@@ -386,8 +383,8 @@ RULES: Final[FieldPath] = ("segments", GLOBAL_SEGMENT, "default_rules")
 SEGMENT: Final[FieldPath] = ("segments", GLOBAL_SEGMENT)
 
 
-def under_rules(flat: Flat) -> dict[FieldPath, object]:
-    return under(flat, RULES)
+def under_rules(flat: Flat) -> Mapping[FieldPath, object]:
+    return under(flat.leaves, (RULES,))
 
 
 async def test_a_fresh_build_replans_nothing_for_the_hub(tmp_path: Path) -> None:
@@ -514,7 +511,7 @@ async def test_a_segment_stated_fully_after_it_was_omitted_plans_quietly(
     for docs in (with_hub_segments({GLOBAL_SEGMENT: Segment()}), with_hub_segments({})):
         await ran(fake, store, docs)
     context = await ran(fake, store, DOCS)
-    stated = under(flatten(context.desired[HUB]), SEGMENT)
-    assert under(store.load().previous[HUB], SEGMENT) == stated
+    stated = under(flatten(context.desired[HUB]).leaves, (SEGMENT,))
+    assert under(store.load().previous[HUB].leaves, (SEGMENT,)) == stated
     again = await context_for(fake, DOCS, store)
     assert HUB not in {c.key for c in again.plan.resources}

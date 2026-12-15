@@ -2,7 +2,7 @@ from ipaddress import IPv4Address
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
-from pyvelo.config.flatten import flatten, item_type, marked
+from pyvelo.config.flatten import flatten, item_type, marked, under, within
 from pyvelo.config.ownership import (
     Atomic,
     CreateOnly,
@@ -156,3 +156,9 @@ def test_item_type_of_maps_lists_and_scalars() -> None:
     assert item_type(dict[str, int]) is int
     assert item_type(tuple[str, ...]) is str
     assert item_type(int) is object
+
+
+def test_within_and_under_take_any_of_the_fields() -> None:
+    assert within(("a", "b"), [("x",), ("a",)])
+    assert not within(("ab",), [("a",)])
+    assert under({("a", "b"): 1, ("c",): 2}, [("a",)]) == {("a", "b"): 1}
