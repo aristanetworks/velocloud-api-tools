@@ -26,6 +26,7 @@ from pyvelo.config.model.profile import Segment, Trunk
 from pyvelo.config.overlay import binding_fields, field_value, written
 from pyvelo.config.ownership import KeyedMap, Ordered, Set
 from pyvelo.config.problems import DocumentError
+from pyvelo.config.state import state_after
 from pyvelo.config.steps import Write
 from pyvelo.core.json import ABSENT
 from schedule_documents import DEFAULTED, HUB, SPOKE
@@ -173,6 +174,19 @@ def test_written_keeps_the_default_rules_of_a_dropped_segment() -> None:
     v2 = v1.model_copy(update={"segments": {}})
     for source in SOURCES["Profile"]:
         holds_written_law(v1, v2, source)
+
+
+def test_a_dropped_segment_holding_only_default_rules_compares_unchanged() -> None:
+    hub = stage_read("17-spoke-edges", HUB).value
+    assert isinstance(hub, Profile)
+    rules = hub.segments[GLOBAL_SEGMENT].default_rules
+    assert rules
+    only = {GLOBAL_SEGMENT: Segment(default_rules=rules)}
+    seen = flatten(hub.model_copy(update={"segments": only}))
+    wanted = flatten(hub.model_copy(update={"segments": {}}))
+    for previous in (None, seen, state_after(None, wanted, ())):
+        comparison = compare_resource(HUB, previous, wanted, seen, engine_created=True)
+        assert comparison.changes == ()
 
 
 def holds_written_law(v1: Resource, v2: Resource, source: Source) -> None:

@@ -326,6 +326,7 @@ async def test_a_resource_gone_after_its_write_stops(tmp_path: Path) -> None:
 
 
 RULES: Final[FieldPath] = ("segments", GLOBAL_SEGMENT, "default_rules")
+SEGMENT: Final[FieldPath] = ("segments", GLOBAL_SEGMENT)
 
 
 def under_rules(flat: Flat) -> dict[FieldPath, object]:
@@ -384,6 +385,10 @@ def with_hub_segments(segments: dict[str, Segment]) -> Documents:
     return with_profile(DOCS, hub)
 
 
+def rules_or_segment(context: Context) -> list[FieldPath]:
+    return [p for p, _ in hub_changes(context) if p == SEGMENT or starts_with(p, RULES)]
+
+
 def hub_changes(context: Context) -> list[tuple[FieldPath, FieldOutcome]]:
     return [
         (c.path, c.outcome)
@@ -409,7 +414,7 @@ async def test_a_segment_the_files_leave_out_keeps_its_default_rules(
 ) -> None:
     first, again = await built_and_replanned(tmp_path, with_hub_segments({}))
     for context in (first, again):
-        assert not [p for p, _ in hub_changes(context) if starts_with(p, RULES)]
+        assert not rules_or_segment(context)
 
 
 async def test_a_segment_the_recorded_files_drop_keeps_its_default_rules(
@@ -417,11 +422,11 @@ async def test_a_segment_the_recorded_files_drop_keeps_its_default_rules(
 ) -> None:
     hub = U1.profiles["ut1-hub"].model_copy(update={"segments": {}})
     fake, store, context = await applied(tmp_path, with_profile(U1, hub))
-    assert not [p for p, _ in hub_changes(context) if starts_with(p, RULES)]
+    assert not rules_or_segment(context)
     done = await execute(steps_of(context, with_profile(U1, hub)), context, store)
     assert done.stop is None
     again = await context_for(fake, with_profile(U1, hub), store)
-    assert not [p for p, _ in hub_changes(again) if starts_with(p, RULES)]
+    assert not rules_or_segment(again)
 
 
 async def test_a_segment_stating_nothing_plans_nothing_for_it(
@@ -430,4 +435,5 @@ async def test_a_segment_stating_nothing_plans_nothing_for_it(
     docs = with_hub_segments({GLOBAL_SEGMENT: Segment()})
     first, again = await built_and_replanned(tmp_path, docs)
     assert FieldOutcome.DRIFT not in {o for _, o in hub_changes(first)}
+    assert not hub_changes(again)
     assert HUB not in {c.key for c in again.plan.resources}
