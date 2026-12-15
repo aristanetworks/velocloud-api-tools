@@ -388,7 +388,7 @@ def profiles(
     return Profile(
         kind="Profile",
         name=name or draw(st.sampled_from(("p1", "p.2"))),
-        segments={GLOBAL_SEGMENT: segment} if draw(st.booleans()) or vpn_on else {},
+        segments={GLOBAL_SEGMENT: segment},
         vlans=drawn_vlans,
         models=draw(models(list(drawn_vlans))),
     )

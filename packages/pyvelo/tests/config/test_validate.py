@@ -268,6 +268,15 @@ def test_profile_segment_other_than_global(root: Path) -> None:
     ) in found(root)
 
 
+def test_a_profile_without_the_global_segment_is_refused(root: Path) -> None:
+    edit(root, HUB, "segments:\n  Global Segment:\n    vpn: {}\n", "")
+    assert Problem(
+        HUB,
+        "segments",
+        'a profile needs the Global Segment; add segments["Global Segment"]',
+    ) in found(root)
+
+
 def test_edge_segment_other_than_global(root: Path) -> None:
     edit(root, HUB_1, "  Global Segment:", "  Branch:")
     assert found(root) == (
@@ -320,6 +329,11 @@ def test_hub_vpn_only_in_another_segment(root: Path) -> None:
             'segments["Global Segment"].vpn.backhaul',
             "Edge ut1-hub-1 is a backhaul hub but its profile ut1-hub has VPN off;"
             ' add segments["Global Segment"].vpn to ut1-hub',
+        ),
+        Problem(
+            HUB,
+            "segments",
+            'a profile needs the Global Segment; add segments["Global Segment"]',
         ),
         Problem(
             HUB,
