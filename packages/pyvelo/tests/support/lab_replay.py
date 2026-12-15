@@ -54,6 +54,8 @@ RECORD_TABLES: Final = {
 }
 SENT_TABLES: Final = {
     "configuration/getConfiguration": "configuration",
+    "configuration/deleteConfiguration": "configuration",
+    "edge/deleteEdge": "edge",
     "configuration/updateConfigurationModule": "module",
     "edge/enableEdgeForEdgeHub": "edge",
     "edge/enableEdgeForBackHaul": "edge",
@@ -90,12 +92,44 @@ def _modules_put_back(value: Json, root: Path) -> Json:
     return value
 
 
+@dataclass(frozen=True)
+class LabRun:
+    label: str
+    limit: int | None
+    hand: bool
+    files: dict[str, str]
+    exchanges: tuple[Exchange, ...]
+
+
+def _exchanges(path: Path, root: Path) -> tuple[Exchange, ...]:
+    found = _modules_put_back(json.loads(path.read_text()), root)
+    return tuple(
+        Exchange(
+            e["method"],
+            e["request"].get("params") or {},
+            e["response"].get("result", {"error": e["response"].get("error")}),
+        )
+        for e in _rows(found)
+    )
+
+
 @functools.cache
 def recording(root: Path = RUN) -> tuple[Exchange, ...]:
-    found = _modules_put_back(json.loads((root / "exchanges.json").read_text()), root)
+    return _exchanges(root / "exchanges.json", root)
+
+
+@functools.cache
+def chain(name: str) -> tuple[LabRun, ...]:
+    root = LAB / "runs" / name
     return tuple(
-        Exchange(e["method"], e["request"].get("params") or {}, e["response"]["result"])
-        for e in _rows(found)
+        LabRun(
+            run["label"],
+            run["limit"],
+            run["hand"],
+            run["files"],
+            _exchanges(root / "exchanges" / f"{run['label']}.json", root),
+        )
+        for run in json.loads((root / "runs.json").read_text())
     )
 
 
@@ -267,3 +301,29 @@ def lab_edge_module(which: str) -> Row:
     (own,) = (c for c in stack if c["name"] == EDGE_SPECIFIC)
     (module,) = (m for m in own["modules"] if m["name"] == which)
     return module
+
+
+def exchange_differences(
+    ids: Ids, lab: tuple[Exchange, ...], fake: list[Exchange], label: str
+) -> list[str]:
+    methods = [e.method for e in lab], [e.method for e in fake]
+    found = [] if methods[0] == methods[1] else [f"{label}: methods {methods}"]
+    for n, (want, got) in enumerate(zip(lab, fake, strict=False), start=1):
+        if want.method != got.method:
+            break
+        at = f"{label} {n} {want.method}"
+        found += ids.differences(
+            resources(want.method, want.params, want.result),
+            resources(got.method, got.params, got.result),
+            at,
+        )
+        found += ids.differences(
+            comparable(want.params), comparable(got.params), f"{at} sent"
+        )
+        if is_write(want.method):
+            found += ids.differences(
+                answer(want.method, want.result),
+                answer(got.method, got.result),
+                f"{at} answered",
+            )
+    return found

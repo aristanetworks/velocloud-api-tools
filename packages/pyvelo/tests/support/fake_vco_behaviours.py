@@ -24,6 +24,9 @@ MISSING_ADDRESS: Final = "Missing cidr IP address VLAN id [<id>]"
 EDGE_KEPT: Final = ("cidrIp", "cidrPrefix", "netmask", "baseDhcpAddr", "numDhcpAddr")
 TEMPLATE_KEPT: Final = ("metadata", "schemaVersion")
 PROFILE_KEPT: Final = ("configurationType", "schemaVersion")
+NSD_ROUTES: Final = ("nsd", "nsdV6")
+GROUP_REF: Final = "objectGroup:addressGroup"
+RULE_MODULES: Final = frozenset({"firewall", QOS})
 
 
 class Fake(Protocol):
@@ -86,35 +89,48 @@ def _rewritten(
     return out
 
 
-def _refuse_vlan_id_change(before: list[Row], after: list[Row]) -> None:
-    old = {row["name"]: row["vlanId"] for row in before}
-    for row in after:
-        if old.get(row["name"], row["vlanId"]) != row["vlanId"]:
+def _routed(model: Row) -> dict[str, Row]:
+    return {row["name"]: row for row in model.get("routedInterfaces") or []}
+
+
+def _refreshed_routed(
+    held: list[Row], was: dict[str, Row], now: dict[str, Row]
+) -> list[Row]:
+    rows = {row["name"]: row for row in held}
+    out: list[Row] = []
+    for name, row in now.items():
+        kept = rows.get(name)
+        if kept is None and name in was:
             raise NotModelled(
-                f"a profile write changing VLAN {row['name']!r} to ID {row['vlanId']}:"
-                " needs an API check that captures the edge rows after"
+                f"a profile write keeping interface {name!r} an edge lacks"
             )
+        if kept is not None and was.get(name) == row:
+            out.append(kept)
+        elif kept is None or kept == was.get(name):
+            out.append(copy.deepcopy(row))
+        else:
+            raise NotModelled(
+                f"a profile write changing interface {name!r} that an edge changed:"
+                " needs a capture of the edge's routed interface rows after"
+            )
+    for name, kept in rows.items():
+        if name not in now:
+            if name in was:
+                raise NotModelled(f"a profile write dropping interface {name!r}")
+            out.append(kept)
+    return out
 
 
-def _refuse_copied_interface_change(store: ModuleStore, new: Row, old: Row) -> None:
-    for edge_config, edge_id in _edge_configurations(store).items():
-        if store.stacks[edge_id][1] != new.get("configurationId"):
-            continue
-        edge = store.edges[edge_id]
-        held = store.module_row(edge_config, SETTINGS)["data"].get("routedInterfaces")
-        copied = {row["name"]: row for row in held or []}
-        was = _model(old["data"], edge).get("routedInterfaces") or []
-        now = {
-            row["name"]: row
-            for row in _model(new["data"], edge).get("routedInterfaces") or []
-        }
-        for row in was:
-            if copied.get(row["name"]) == row and now.get(row["name"]) != row:
-                raise NotModelled(
-                    f"a profile write changing interface {row['name']!r} that edge"
-                    f" {edge.get('name')!r} copied: needs a capture of the edge's"
-                    " routed interface rows after"
-                )
+def _vpn(data: Row) -> list[object]:
+    return [entry.get("vpn") for entry in data.get("segments") or []]
+
+
+def _with_nsd_routes(data: Row) -> None:
+    for entry in data.get("segments") or []:
+        routes = entry.get("routes")
+        if isinstance(routes, dict):
+            for key in NSD_ROUTES:
+                routes.setdefault(key, [])
 
 
 def _edge_configurations(store: ModuleStore) -> dict[int, int]:
@@ -139,17 +155,79 @@ def _on_profile_write(store: ModuleStore, new: Row, old: Row | None) -> None:
     edge_configs = _edge_configurations(store)
     if old is None or new.get("name") != SETTINGS or config_id in edge_configs:
         return
-    _refuse_copied_interface_change(store, new, old)
     before, after = _networks(old["data"]), _networks(new["data"])
-    if before == after:
-        return
-    _refuse_vlan_id_change(before, after)
+    vpn_changed = _vpn(old["data"]) != _vpn(new["data"])
     for edge_config, edge_id in edge_configs.items():
         if store.stacks[edge_id][1] != config_id:
             continue
-        lan = store.module_row(edge_config, SETTINGS)["data"].setdefault("lan", {})
-        model = _model(new["data"], store.edges[edge_id])
-        lan["networks"] = _rewritten(_networks({"lan": lan}), before, after, model)
+        edge = store.edges[edge_id]
+        data = store.module_row(edge_config, SETTINGS)["data"]
+        was, now = _model(old["data"], edge), _model(new["data"], edge)
+        data["routedInterfaces"] = _refreshed_routed(
+            data.get("routedInterfaces") or [], _routed(was), _routed(now)
+        )
+        if before != after:
+            lan = data.setdefault("lan", {})
+            lan["networks"] = _rewritten(_networks({"lan": lan}), before, after, now)
+        if vpn_changed:
+            _with_nsd_routes(data)
+
+
+def _strings(value: object) -> set[str]:
+    if isinstance(value, dict):
+        return {s for v in cast("Row", value).values() for s in _strings(v)}
+    if isinstance(value, list):
+        return {s for v in cast("list[object]", value) for s in _strings(v)}
+    return {value} if isinstance(value, str) else set()
+
+
+def _on_rule_write(new: Row, old: Row | None) -> None:
+    del old
+    refs = new.get("refs")
+    if (
+        new.get("name") not in RULE_MODULES
+        or not isinstance(refs, dict)
+        or GROUP_REF not in refs
+    ):
+        return
+    held = refs[GROUP_REF]
+    used = _strings(new.get("data"))
+    rows = cast("list[Row]", held if isinstance(held, list) else [held])
+    kept = [row for row in rows if row.get("logicalId") in used]
+    if kept:
+        refs[GROUP_REF] = kept[0] if len(kept) == 1 else kept
+    else:
+        del refs[GROUP_REF]
+    if not refs:
+        del new["refs"]
+
+
+def _area(rows: list[Row], value: object | None = None) -> None:
+    for row in rows:
+        ospf = (row.get("v6Detail") or {}).get("ospf")
+        if isinstance(ospf, dict) and ospf.get("area") == "":
+            if value is None:
+                del ospf["area"]
+            else:
+                ospf["area"] = value
+
+
+def assign(store: ModuleStore, params: dict[str, Any]) -> Row:
+    edge_id = cast("int", params["edgeId"])
+    profile = cast("int", params["configurationId"])
+    edge_config, old_profile = store.stacks[edge_id]
+    was = store.module_row(old_profile, SETTINGS)["data"]
+    now = store.module_row(profile, SETTINGS)["data"]
+    data = store.module_row(edge_config, SETTINGS)["data"]
+    lan = data.setdefault("lan", {})
+    model = _model(now, store.edges[edge_id])
+    lan["networks"] = _rewritten(
+        _networks({"lan": lan}), _networks(was), _networks(now), model
+    )
+    _area(lan["networks"])
+    _area(data.get("routedInterfaces") or [], 0)
+    store.stacks[edge_id] = (edge_config, profile)
+    return {"affectedRows": 1, "rows": 1}
 
 
 def _on_edge_write(store: ModuleStore, new: Row, old: Row | None) -> None:
@@ -278,4 +356,5 @@ def install(fake: Fake) -> None:
     store.on_store.append(functools.partial(_on_profile_write, store))
     store.on_store.append(functools.partial(_on_edge_write, store))
     store.on_store.append(functools.partial(_on_backhaul_write, store))
+    store.on_store.append(_on_rule_write)
     fake.after["edge/edgeProvision"] = functools.partial(_on_provision, fake)

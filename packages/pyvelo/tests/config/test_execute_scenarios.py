@@ -11,7 +11,6 @@ from execute_helpers import (
     u1_applied,
 )
 from fake_vco import DISABLE_HUB, ENABLE_BACKHAUL, ENABLE_HUB, UPDATE, FakeVco
-from fake_vco_behaviours import NotModelled
 from pyvelo.config.load import Documents
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.steps import render_step
@@ -68,9 +67,9 @@ async def test_removing_a_vlan_converges(tmp_path: Path) -> None:
 
 @pytest.mark.xfail(
     strict=True,
-    raises=NotModelled,
-    reason="needs a capture: a profile write changing a VLAN's ID, and the edge rows"
-    " after",
+    raises=AssertionError,
+    reason="engine: a VLAN ID change makes the VCO drop the edge addresses, and the"
+    " edge writes planned before it send none (runs/s3e-chain 06-vlan-id)",
 )
 async def test_vlan_id_change_on_a_trunk_converges(tmp_path: Path) -> None:
     fake, state = await u1_applied(tmp_path)
@@ -79,12 +78,6 @@ async def test_vlan_id_change_on_a_trunk_converges(tmp_path: Path) -> None:
     await applies_and_converges(fake, load(files), state)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=NotModelled,
-    reason="needs a capture: edge/setEdgeEnterpriseConfiguration and the edge's VLAN"
-    " rows after",
-)
 async def test_moving_an_edge_converges(tmp_path: Path) -> None:
     fake, state = await u1_applied(tmp_path)
     files = copy_hub_and_spokes(tmp_path)
@@ -138,12 +131,6 @@ async def test_a_hub_swap_whose_spoke_write_answer_is_lost_resumes(
     assert fake.count(DISABLE_HUB) == 0
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=NotModelled,
-    reason="needs a capture: a profile write changing the interfaces of a profile"
-    " an Edge is already provisioned on, and the Edge's routed interface rows after",
-)
 async def test_two_hubs_listed_on_each_others_profiles_converge(
     tmp_path: Path,
 ) -> None:

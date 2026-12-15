@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, cast, final
 
 import httpx2
-from fake_vco_behaviours import NotModelled, install
+from fake_vco_behaviours import assign, install
 from fake_vco_seed import seed
 from lab_stages import FIXTURES
 from lab_vco import ENTERPRISE, catalogue
@@ -90,10 +90,7 @@ class FakeVco:
             case "edge/setSecureDeviceSecretsOption":
                 result = {"rows": 1}
             case "edge/setEdgeEnterpriseConfiguration":
-                raise NotModelled(
-                    "edge/setEdgeEnterpriseConfiguration: needs an API check that"
-                    " assigns an edge between profiles and captures its VLAN rows"
-                )
+                result = assign(self.store, params)
             case "enterprise/getEnterpriseEdgeList":
                 result = self._edge_list(params)
             case _:
