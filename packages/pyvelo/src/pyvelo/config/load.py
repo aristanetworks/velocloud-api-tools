@@ -24,11 +24,21 @@ from pyvelo.config.yaml import load_yaml
 from pyvelo.core.json import Json
 
 _TARGET = PurePosixPath("target.yaml")
-_FOLDERS: dict[tuple[str, ...], Kind] = {
-    ("profiles",): "Profile",
-    ("edges",): "Edge",
-    ("objects", "address-groups"): "AddressGroup",
+_FOLDERS: dict[Kind, PurePosixPath] = {
+    "Profile": PurePosixPath("profiles"),
+    "Edge": PurePosixPath("edges"),
+    "AddressGroup": PurePosixPath("objects/address-groups"),
 }
+_KINDS: dict[tuple[str, ...], Kind] = {
+    folder.parts: kind for kind, folder in _FOLDERS.items()
+}
+
+
+def folder_of(kind: Kind) -> PurePosixPath:
+    """The folder of the documents of *kind*, under the root."""
+    return _FOLDERS[kind]
+
+
 _MISPLACED = (
     "YAML files belong in target.yaml, profiles/, edges/ or objects/address-groups/"
 )
@@ -112,7 +122,7 @@ def _mapping(
 def _read(
     root: Path, file: PurePosixPath, problems: list[Problem]
 ) -> Target | Resource | None:
-    folder_kind = _FOLDERS.get(file.parts[:-1])
+    folder_kind = _KINDS.get(file.parts[:-1])
     if file != _TARGET and folder_kind is None:
         problems.append(Problem(file, "", _MISPLACED))
         return None
