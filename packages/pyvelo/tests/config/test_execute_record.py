@@ -1,31 +1,45 @@
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from pathlib import Path
 from typing import Final
 
 from fake_vco import FakeVco
 from lab_stages import snapshot
+from pyvelo.config.compare import Action
 from pyvelo.config.execute_record import Context, record_step, record_unstepped
 from pyvelo.config.flatten import FieldPath, Flat, flatten
 from pyvelo.config.load import Documents
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.operations import DeleteAddressGroup
-from pyvelo.config.read import Seen, observed_flat, read_snapshot
+from pyvelo.config.read import Observation, Seen, observed_flat, read_snapshot
 from pyvelo.config.schedule_io import plan_from
 from pyvelo.config.snapshot import Snapshot
 from pyvelo.config.state import Building, Sending, state_after, with_changes
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.steps import Call, Write, steps_for
-from schedule_documents import DEFAULTED, GROUP, SPOKE, with_guest_lease, with_profile
+from schedule_documents import (
+    DEFAULTED,
+    GROUP,
+    HUB,
+    SPOKE,
+    with_guest_lease,
+    with_profile,
+)
 
 STAGE: Final = "17-spoke-edges"
 LEASE: Final[FieldPath] = ("vlans", "guest", "dhcp", "lease")
+GONE: Final = ResourceKey("AddressGroup", "ut1-gone")
 
 
 def context_at(
-    stage: str, docs: Documents, previous: Mapping[ResourceKey, Flat]
+    stage: str,
+    docs: Documents,
+    previous: Mapping[ResourceKey, Flat],
+    *,
+    scheduled: Collection[ResourceKey] = (),
+    seen: Seen | None = None,
 ) -> tuple[Context, Seen]:
     found = snapshot(stage)
-    seen = read_snapshot(found)
+    seen = read_snapshot(found) if seen is None else seen
 
     async def reread() -> Snapshot:
         return found
@@ -34,11 +48,13 @@ def context_at(
         client=FakeVco(stage).client(),
         reread=reread,
         snapshot=found,
-        desired=docs,
-        plan=plan_from(docs, previous, seen, tuple(seen)),
+        desired=dict(docs.resources()),
+        plan=plan_from(docs, previous, seen, tuple(seen.keys() | previous.keys())),
         previous=dict(previous),
         new=set(),
         version=lambda: "v",
+        holds={key: o.held for key, o in seen.items() if o.held},
+        scheduled=frozenset(scheduled),
     )
     return context, seen
 
@@ -56,7 +72,9 @@ def test_a_new_resource_gets_its_building_reading_until_its_last_step(
 ) -> None:
     seen = read_snapshot(snapshot("07-spoke-profile-created"))
     previous = {k: v for k, v in recorded(seen).items() if k != SPOKE}
-    context, seen = context_at("07-spoke-profile-created", DEFAULTED, previous)
+    context, seen = context_at(
+        "07-spoke-profile-created", DEFAULTED, previous, scheduled={SPOKE}
+    )
     store = FolderStore(tmp_path, "lab")
     store.write_building(SPOKE, Building({}, Sending(frozenset({("vlans",)}), {})))
     creation = Write(SPOKE, "firewall", (), "build", creation=True)
@@ -127,3 +145,76 @@ def test_a_converged_resource_without_steps_is_recorded(tmp_path: Path) -> None:
     store = FolderStore(tmp_path, "lab")
     record_unstepped(context, store, ())
     assert store.load().previous == {SPOKE: previous[SPOKE]}
+
+
+def test_only_scheduled_new_resources_get_their_building_reading(
+    tmp_path: Path,
+) -> None:
+    seen = read_snapshot(snapshot("07-spoke-profile-created"))
+    previous = {k: v for k, v in recorded(seen).items() if k != SPOKE}
+    baseline = Building({("name",): "baseline"}, Sending(frozenset(), {}))
+    step = Write(HUB, "QOS", (), "build")
+    for scheduled, expected in (
+        ({HUB}, baseline),
+        ({HUB, SPOKE}, Building(observed_flat(seen[SPOKE]).leaves)),
+    ):
+        context, seen = context_at(
+            "07-spoke-profile-created", DEFAULTED, previous, scheduled=scheduled
+        )
+        store = FolderStore(tmp_path / str(len(scheduled)), "lab")
+        store.write_building(SPOKE, baseline)
+        record_step(step, last=False, context=context, store=store, observations=seen)
+        assert store.load().building == {SPOKE: expected}
+
+
+def test_held_paths_are_those_the_plan_read(tmp_path: Path) -> None:
+    docs = with_profile(DEFAULTED, with_guest_lease(DEFAULTED.profiles["ut1-spoke"], 8))
+    after = read_snapshot(snapshot(STAGE))
+    previous = recorded(after)
+    held = Observation(after[SPOKE].value, {("models",): "unreadable"})
+    context, _ = context_at(
+        STAGE, docs, previous, scheduled={SPOKE}, seen={**after, SPOKE: held}
+    )
+    store = FolderStore(tmp_path, "lab")
+    step = Write(SPOKE, "QOS", (), "build")
+    record_step(step, last=True, context=context, store=store, observations=after)
+    assert store.load().previous[SPOKE].leaves[LEASE] == "4h"
+
+
+def test_a_forgotten_resource_is_dropped(tmp_path: Path) -> None:
+    seen = read_snapshot(snapshot(STAGE))
+    gone = Flat({("prefixes",): ["10.9.0.0/24"]}, frozenset())
+    context, _ = context_at(STAGE, DEFAULTED, {**recorded(seen), GONE: gone})
+    assert any(
+        c.key == GONE and c.action is Action.FORGET for c in context.plan.resources
+    )
+    store = FolderStore(tmp_path, "lab")
+    store.set_id(GONE, 90002)
+    store.write_resource(GONE, gone)
+    record_unstepped(context, store, ())
+    assert store.load().ids == {}
+    assert files(tmp_path) == []
+    assert GONE not in context.previous
+
+
+def test_a_built_resource_without_state_or_steps_is_recorded(
+    tmp_path: Path,
+) -> None:
+    seen = read_snapshot(snapshot(STAGE))
+    previous = {k: v for k, v in recorded(seen).items() if k != GROUP}
+    context, _ = context_at(STAGE, DEFAULTED, previous)
+    comparison = next(c for c in context.plan.resources if c.key == GROUP)
+    assert (comparison.action, comparison.changes, comparison.new) == (
+        Action.NONE,
+        (),
+        True,
+    )
+    store = FolderStore(tmp_path, "lab")
+    store.set_id(GROUP, 90001)
+    store.write_building(GROUP, Building(observed_flat(seen[GROUP]).leaves))
+    stepped = {key for key in seen if key != GROUP}
+    record_unstepped(context, store, stepped)
+    wanted = flatten(DEFAULTED.address_groups["ut1-dc-servers"])
+    state = store.load()
+    assert state.previous == {GROUP: state_after(None, wanted, ())}
+    assert state.building == {}

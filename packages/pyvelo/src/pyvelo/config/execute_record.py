@@ -11,13 +11,12 @@ from typing import Final
 
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.config import operations as ops
-from pyvelo.config.compare import FieldChange, FieldOutcome, ResourceComparison
+from pyvelo.config.compare import Action, FieldChange, FieldOutcome, ResourceComparison
 from pyvelo.config.flatten import FieldPath, Flat, flatten, starts_with
-from pyvelo.config.load import Documents
-from pyvelo.config.model import ResourceKey
+from pyvelo.config.model import ResourceKey, Wanted
 from pyvelo.config.operations import Operation
 from pyvelo.config.plan import Plan, resource_order
-from pyvelo.config.read import Observation, Seen, observed_flat
+from pyvelo.config.read import Seen, observed_flat
 from pyvelo.config.snapshot import Module, Snapshot
 from pyvelo.config.state import Building, StateStore, state_after, with_changes
 from pyvelo.config.steps import Call, Step, binding_field, holding, source_of
@@ -35,11 +34,16 @@ class Context:
     client: VcoClientProtocol
     reread: Callable[[], Awaitable[Snapshot]]
     snapshot: Snapshot
-    desired: Documents
+    desired: Wanted
+    """D with defaults, as the plan compared it."""
     plan: Plan
     previous: dict[ResourceKey, Flat]
     new: set[ResourceKey]
     version: Callable[[], str]
+    holds: Mapping[ResourceKey, Mapping[FieldPath, str]]
+    """The paths the plan's reading held, by resource."""
+    scheduled: frozenset[ResourceKey]
+    """The resources the schedule has steps for."""
     changed: set[tuple[ResourceKey, Module]] = field(default_factory=set)
 
 
@@ -53,32 +57,27 @@ def _comparison(context: Context, key: ResourceKey) -> ResourceComparison | None
     return next((c for c in context.plan.resources if c.key == key), None)
 
 
-def _held(
-    comparison: ResourceComparison | None, observation: Observation | None
-) -> set[FieldPath]:
-    holds = observation.held if observation is not None else {}
+def _held(context: Context, key: ResourceKey) -> set[FieldPath]:
+    holds = context.holds.get(key, {})
     held = set(holds)
-    if comparison is None:
-        return held
-    kind = comparison.key.kind
-    for change in comparison.changes:
+    comparison = _comparison(context, key)
+    for change in comparison.changes if comparison is not None else ():
         if change.outcome is FieldOutcome.CONVERGED:
             continue
-        source = source_of(kind, binding_field(change.path))
+        source = source_of(key.kind, binding_field(change.path))
         if (
             change.outcome is not FieldOutcome.APPLY
-            or holding(kind, holds, source) is not None
+            or holding(key.kind, holds, source) is not None
         ):
             held.add(change.path)
     return held
 
 
-def _changes(
-    step: Step, comparison: ResourceComparison | None
-) -> tuple[FieldChange, ...]:
+def _changes(step: Step, context: Context) -> tuple[FieldChange, ...]:
     if not isinstance(step, Call):
         return step.changes
     fields = call_fields(step.operation)
+    comparison = _comparison(context, step.resource)
     return tuple(
         c
         for c in (comparison.changes if comparison is not None else ())
@@ -87,9 +86,13 @@ def _changes(
     )
 
 
-def _unrecorded(context: Context) -> set[ResourceKey]:
+def _building(context: Context) -> set[ResourceKey]:
     planned = {c.key for c in context.plan.resources if c.new}
-    return {key for key in context.new | planned if key not in context.previous}
+    return {
+        key
+        for key in (context.new | planned) & context.scheduled
+        if key not in context.previous
+    }
 
 
 def _drop(key: ResourceKey, context: Context, store: StateStore) -> None:
@@ -99,54 +102,69 @@ def _drop(key: ResourceKey, context: Context, store: StateStore) -> None:
     _ = context.previous.pop(key, None)
 
 
+def _record(key: ResourceKey, flat: Flat, context: Context, store: StateStore) -> None:
+    store.write_resource(key, flat)
+    context.previous[key] = flat
+
+
 def record_step(
     step: Step, *, last: bool, context: Context, store: StateStore, observations: Seen
 ) -> None:
     """Write the state a verified *step* leaves; *last* for its resource's last."""
     key = step.resource
-    if isinstance(step, Call) and isinstance(step.operation, ops.DELETES):
-        _drop(key, context, store)
-        return
-    building = _unrecorded(context)
-    if key not in context.previous:
-        building.add(key)
+    deleted = isinstance(step, Call) and isinstance(step.operation, ops.DELETES)
+    building = _building(context)
     for other in sorted(building, key=resource_order):
-        if other in observations and not (last and other == key):
+        if other in observations and not ((last or deleted) and other == key):
             reading = observed_flat(observations[other]).leaves
             store.write_building(other, Building(reading))
     desired = context.desired.get(key)
-    if desired is None or (key in building and not last):
+    if deleted:
+        _drop(key, context, store)
+    elif desired is None or (key in building and not last):
         return
-    comparison = _comparison(context, key)
-    held = _held(comparison, observations.get(key))
-    if key in building:
-        flat = state_after(None, flatten(desired), held)
-        store.write_resource(key, flat)
+    elif key in building:
+        _record(
+            key,
+            state_after(None, flatten(desired), _held(context, key)),
+            context,
+            store,
+        )
         store.drop_building(key)
     elif last:
-        flat = state_after(context.previous[key], flatten(desired), held)
-        store.write_resource(key, flat)
+        previous = context.previous[key]
+        _record(
+            key,
+            state_after(previous, flatten(desired), _held(context, key)),
+            context,
+            store,
+        )
     else:
-        flat = with_changes(context.previous[key], _changes(step, comparison))
-        store.write_resource(key, flat)
-    context.previous[key] = flat
+        _record(
+            key,
+            with_changes(context.previous[key], _changes(step, context)),
+            context,
+            store,
+        )
 
 
 def record_unstepped(
     context: Context, store: StateStore, stepped: Collection[ResourceKey]
 ) -> None:
-    """Record each resource with no steps whose plan has converged leaves."""
+    """Record each resource with no steps: forgotten, converged or built."""
     for comparison in context.plan.resources:
-        key = comparison.key
+        key, changes = comparison.key, comparison.changes
         desired = context.desired.get(key)
-        outcomes = {c.outcome for c in comparison.changes}
-        if key in stepped or desired is None or FieldOutcome.CONVERGED not in outcomes:
+        if key in stepped:
             continue
-        held = {
-            c.path
-            for c in comparison.changes
-            if c.outcome is not FieldOutcome.CONVERGED
-        }
-        flat = state_after(context.previous.get(key), flatten(desired), held)
-        store.write_resource(key, flat)
-        context.previous[key] = flat
+        if comparison.action is Action.FORGET:
+            _drop(key, context, store)
+        elif desired is None:
+            continue
+        elif comparison.new and not changes and key not in context.previous:
+            _record(key, state_after(None, flatten(desired), ()), context, store)
+            store.drop_building(key)
+        elif any(c.outcome is FieldOutcome.CONVERGED for c in changes):
+            held = {c.path for c in changes if c.outcome is not FieldOutcome.CONVERGED}
+            flat = state_after(context.previous.get(key), flatten(desired), held)
+            _record(key, flat, context, store)
