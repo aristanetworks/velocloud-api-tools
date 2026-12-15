@@ -2,6 +2,7 @@ from pyvelo.config.bindings import BY_KIND
 from pyvelo.config.bindings.base import OPERATED
 from pyvelo.config.compare import (
     Action,
+    FieldChange,
     FieldOutcome,
     ResourceComparison,
     compare_resource,
@@ -15,6 +16,8 @@ from pyvelo.config.read import Observation, observed_flat
 from pyvelo.config.steps import (
     FIELD_OPERATIONS,
     Call,
+    Hold,
+    HoldCause,
     Write,
     source_of,
     steps_for,
@@ -211,9 +214,11 @@ def test_a_held_slice_holds_its_module() -> None:
     steps = steps_for(updated(HUB_1, wanted, seen), wanted, seen)
     assert steps.build == ()
     assert steps.held
-    assert {c.reason for c in steps.held} == {"held with vlans: r"}
-    assert all(c.path[3:5] == ("neighbors", "192.0.2.5") for c in steps.held)
-    assert all(c.outcome is FieldOutcome.HELD for c in steps.held)
+    assert {(h.cause, h.field, h.change.reason) for h in steps.held} == {
+        (HoldCause.SAME_MODULE, ("vlans",), "r")
+    }
+    assert all(h.change.path[3:5] == ("neighbors", "192.0.2.5") for h in steps.held)
+    assert all(h.change.outcome is FieldOutcome.HELD for h in steps.held)
 
 
 def test_a_licence_change_is_refused() -> None:
@@ -225,6 +230,15 @@ def test_a_licence_change_is_refused() -> None:
     assert steps.build == steps.remove == ()
 
 
+def test_a_held_field_the_files_left_as_it_was_is_one_unreadable_hold() -> None:
+    wanted = DEFAULTED.edges["ut1-spoke-1"]
+    seen = Observation(SEEN[SPOKE_1].value, {("vlans",): "r"})
+    steps = steps_for(updated(SPOKE_1, wanted, seen), wanted, seen)
+    change = FieldChange(("vlans",), FieldOutcome.HELD, ABSENT, ABSENT, ABSENT, "r")
+    assert steps.held == (Hold(SPOKE_1, change, HoldCause.UNREADABLE, ("vlans",)),)
+    assert steps.build == steps.remove == ()
+
+
 def test_a_licence_change_under_a_whole_hold_is_still_refused() -> None:
     wanted = DEFAULTED.edges["ut1-spoke-1"].model_copy(update={"licence": "pro"})
     seen = Observation(SEEN[SPOKE_1].value, {(): "r"})
@@ -232,7 +246,7 @@ def test_a_licence_change_under_a_whole_hold_is_still_refused() -> None:
     assert steps.refused == (
         Refused(SPOKE_1, "changing an Edge's licence is not supported yet"),
     )
-    assert ("licence",) not in {c.path for c in steps.held}
+    assert ("licence",) not in {h.change.path for h in steps.held}
     assert steps.build == steps.remove == ()
 
 

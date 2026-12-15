@@ -290,6 +290,35 @@ def test_a_change_under_a_held_path_is_held() -> None:
     assert result.action is Action.UPDATE
 
 
+def test_what_the_files_left_under_a_held_field_is_one_change_at_the_field() -> None:
+    previous = flat({("vlans", "x", "id"): 10, ("vlans", "y", "id"): 20, ("a",): 1})
+    desired = flat(
+        {
+            ("vlans", "w", "id"): 5,
+            ("vlans", "x", "id"): 10,
+            ("vlans", "y", "id"): 21,
+            ("vlans", "z", "id"): 30,
+            ("a",): 1,
+        }
+    )
+    result = compare_resource(
+        EDGE,
+        previous,
+        desired,
+        flat({("a",): 1}),
+        engine_created=True,
+        held={("vlans",): "why"},
+    )
+    held = FieldOutcome.HELD
+    assert result.changes == (
+        FieldChange(("vlans",), held, ABSENT, ABSENT, ABSENT, "why"),
+        FieldChange(("vlans", "w", "id"), held, ABSENT, 5, ABSENT, "why"),
+        FieldChange(("vlans", "y", "id"), held, 20, 21, ABSENT, "why"),
+        FieldChange(("vlans", "z", "id"), held, ABSENT, 30, ABSENT, "why"),
+    )
+    assert result.action is Action.DRIFT
+
+
 def test_only_held_changes_is_drift() -> None:
     previous = flat({("a",): 1})
     desired = flat({("vlans", "x", "vlan_id"): 10, ("a",): 1})

@@ -16,7 +16,7 @@ from pyvelo.config.read import Observation, Seen
 from pyvelo.config.safety import ScheduleRefused
 from pyvelo.config.schedule import schedule
 from pyvelo.config.schedule_io import render_schedule
-from pyvelo.config.steps import Write, binding_field, source_of
+from pyvelo.config.steps import HoldCause, Write, binding_field, source_of
 from schedule_documents import (
     DOCS,
     HUB_1,
@@ -86,8 +86,8 @@ def test_held_changes_are_reported_not_scheduled() -> None:
     result = schedule(planned(docs, seen), docs, seen)
     assert result.steps == ()
     assert result.held
-    assert {key for key, _ in result.held} == {HUB_1}
-    assert all(c.path[3:5] == ("neighbors", "192.0.2.5") for _, c in result.held)
+    assert {h.resource for h in result.held} == {HUB_1}
+    assert all(h.change.path[3:5] == ("neighbors", "192.0.2.5") for h in result.held)
     assert render_schedule(result).startswith(
         '? Edge ut1-hub-1 segments["Global Segment"].bgp.neighbors["192.0.2.5"]'
     )
@@ -146,13 +146,20 @@ def test_a_rewrite_skips_an_edge_whose_module_is_held() -> None:
         "write Profile ut1-spoke deviceSettings",
         "write Edge ut1-spoke-1 deviceSettings",
     ]
-    assert [(k, c.path, c.reason) for k, c in result.held] == [
+    assert [
+        (h.resource, h.change.path, h.cause, h.field, h.after, h.change.reason)
+        for h in result.held
+    ] == [
         (
             SPOKE_2,
             ("vlans",),
-            (
-                "not rewritten after Profile ut1-spoke changed:"
-                ' segments["Global Segment"].bgp is held: r'
-            ),
+            HoldCause.NOT_REWRITTEN,
+            ("segments", GLOBAL_SEGMENT, "bgp"),
+            SPOKE,
+            "r",
         )
     ]
+    assert render_schedule(result).endswith(
+        "? Edge ut1-spoke-2 vlans: not rewritten after Profile ut1-spoke changed:"
+        ' segments["Global Segment"].bgp is held: r\n'
+    )

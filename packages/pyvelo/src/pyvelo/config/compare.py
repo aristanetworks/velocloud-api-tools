@@ -1,11 +1,12 @@
 """Compare previous, desired and observed values per field and per resource.
 
 Previous is what was last applied, desired what the files state, observed what
-the VCO holds; ABSENT is an ordinary value in each.
+the VCO holds; ABSENT is an ordinary value in each. Under a field the read holds,
+what the files left as it was is one held change at that field.
 """
 
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Iterable, Iterator, Mapping
+from dataclasses import dataclass, replace
 from enum import StrEnum
 
 from pyvelo.config.flatten import FieldPath, Flat, starts_with
@@ -117,11 +118,8 @@ def compare_resource(  # noqa: PLR0913 (key, three values and two keyword option
     )
     values = [_leaves(previous), _leaves(desired), _leaves(observed)]
     left = desired.left if desired is not None else frozenset()
-    changes = tuple(
-        change
-        for path in sorted(values[0].keys() | values[1].keys() | values[2].keys())
-        if (change := _change(path, values, fixed, held, left))
-    )
+    paths = sorted(values[0].keys() | values[1].keys() | values[2].keys())
+    changes = tuple(sorted(_changes(paths, values, fixed, held, left), key=_path))
     action, reason = _action(
         desired, observed, {c.outcome for c in changes}, holds=bool(held)
     )
@@ -171,6 +169,27 @@ def _leaves(flat: Flat | None) -> Mapping[FieldPath, Value]:
     return flat.leaves if flat is not None else {}
 
 
+def _path(change: FieldChange) -> FieldPath:
+    return change.path
+
+
+def _changes(
+    paths: Iterable[FieldPath],
+    values: list[Mapping[FieldPath, Value]],
+    fixed: frozenset[FieldPath],
+    held: Mapping[FieldPath, str],
+    left: frozenset[FieldPath],
+) -> Iterator[FieldChange]:
+    whole: set[FieldPath] = set()
+    for path in paths:
+        change = _change(path, values, fixed, held, left)
+        if change is None or change.path in whole:
+            continue
+        if change.path in held:
+            whole.add(change.path)
+        yield change
+
+
 def _change(
     path: FieldPath,
     values: list[Mapping[FieldPath, Value]],
@@ -188,7 +207,13 @@ def _change(
         return FieldChange(path, FieldOutcome.RELEASED, p, d, o)
     if path in fixed and not _same(p, d) and not _same(o, d):
         return FieldChange(path, FieldOutcome.REFUSED, p, d, o, _FIXED)
-    for prefix, reason in held.items():
-        if starts_with(path, prefix):
-            return FieldChange(path, FieldOutcome.HELD, p, d, o, reason)
-    return FieldChange(path, outcome, p, d, o)
+    change = FieldChange(path, outcome, p, d, o)
+    return next(
+        (_held(change, f, r) for f, r in held.items() if starts_with(path, f)), change
+    )
+
+
+def _held(change: FieldChange, field: FieldPath, reason: str) -> FieldChange:
+    if change.outcome is FieldOutcome.DRIFT:
+        return FieldChange(field, FieldOutcome.HELD, ABSENT, ABSENT, ABSENT, reason)
+    return replace(change, outcome=FieldOutcome.HELD, reason=reason)

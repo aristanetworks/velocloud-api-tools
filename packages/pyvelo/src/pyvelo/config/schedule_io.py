@@ -8,7 +8,7 @@ from pyvelo.config.model import ResourceKey
 from pyvelo.config.plan import Plan, plan
 from pyvelo.config.read import Seen, observed_flat
 from pyvelo.config.schedule import Schedule
-from pyvelo.config.steps import render_step
+from pyvelo.config.steps import Hold, HoldCause, render_step
 
 
 def plan_from(
@@ -23,6 +23,19 @@ def plan_from(
     return plan(desired, previous, observed, engine_created, held)
 
 
+def _why(hold: Hold) -> str:
+    field, reason = render_path(hold.field), hold.change.reason
+    match hold.cause, hold.after:
+        case HoldCause.NOT_REWRITTEN, ResourceKey() as after:
+            return (
+                f"not rewritten after {after.label} changed: {field} is held: {reason}"
+            )
+        case HoldCause.SAME_MODULE, _:
+            return f"held with {field}: {reason}"
+        case _:
+            return f"{reason}"
+
+
 def _lines(schedule: Schedule) -> Iterator[str]:
     for phase in ("build", "remove"):
         numbered = [
@@ -32,8 +45,8 @@ def _lines(schedule: Schedule) -> Iterator[str]:
             yield phase
         for n, step in numbered:
             yield f"  {n}. {render_step(step)}"
-    for key, change in schedule.held:
-        yield f"? {key.label} {render_path(change.path)}: {change.reason}"
+    for hold in schedule.held:
+        yield f"? {hold.resource.label} {render_path(hold.change.path)}: {_why(hold)}"
     for problem in schedule.reported:
         yield f"reported: {problem}"
 
