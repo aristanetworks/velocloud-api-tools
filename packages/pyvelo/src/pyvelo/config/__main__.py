@@ -4,7 +4,7 @@ import argparse
 import asyncio
 import json
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 
 from pyvelo.client import VcoClient
@@ -14,10 +14,10 @@ from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.config.load import Documents, load_documents
 from pyvelo.config.model import json_schemas
 from pyvelo.config.observe import ObserveError, observe
-from pyvelo.config.ownership import Kind
 from pyvelo.config.plan import holds_refusals, plan_offline, render_plan
 from pyvelo.config.problems import DocumentError
 from pyvelo.config.read import read_snapshot, render_observations
+from pyvelo.config.run import resource_names
 from pyvelo.config.snapshot import Snapshot
 from pyvelo.config.validate import check
 
@@ -36,15 +36,8 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _names(documents: Documents) -> Mapping[Kind, frozenset[str]]:
-    found: dict[Kind, set[str]] = {}
-    for key, _ in documents.resources():
-        found.setdefault(key.kind, set()).add(key.name)
-    return {kind: frozenset(names) for kind, names in found.items()}
-
-
 async def _observe(documents: Documents, client: VcoClientProtocol | None) -> Snapshot:
-    names = _names(documents)
+    names = resource_names(documents)
     enterprise = documents.target.enterprise
     if client is not None:
         return await observe(client, enterprise=enterprise, names=names, ids={})

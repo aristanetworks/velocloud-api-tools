@@ -1,6 +1,6 @@
 from collections.abc import Mapping
 from dataclasses import replace
-from typing import Final
+from typing import TYPE_CHECKING, Final, cast
 
 import pytest
 from fake_vco import FakeVco
@@ -13,6 +13,9 @@ from pyvelo.config.observe import ObserveError, observe
 from pyvelo.config.ownership import Kind
 from pyvelo.config.read import read_snapshot
 from pyvelo.config.snapshot import Snapshot
+
+if TYPE_CHECKING:
+    from pyvelo.core.json import Json
 
 STAGE: Final = "17-spoke-edges"
 STACK: Final = "edge/getEdgeConfigurationStack"
@@ -126,6 +129,20 @@ async def test_observe_stops_on_a_profile_without_firewall() -> None:
         "cannot read edge 'ut1-spoke-1': its configuration lacks module firewall\n"
         "cannot read edge 'ut1-spoke-2': its configuration lacks module firewall"
     )
+
+
+async def test_observe_refuses_two_objects_of_one_name() -> None:
+    vco = LabVco(STAGE)
+    spoke = vco.profiles["ut1-spoke"]
+    record = {**cast("dict[str, Json]", spoke["record"]), "id": 9999}
+    vco.profiles["ut1-spoke-copy"] = {**spoke, "record": record}
+    with pytest.raises(ObserveError) as raised:
+        _ = await observe(vco.client(), enterprise=ENTERPRISE, names=EVERYTHING, ids={})
+    assert str(raised.value) == (
+        "which profile to change is ambiguous: 2 profiles are named 'ut1-spoke';"
+        " nothing is changed until one is renamed"
+    )
+    assert vco.count("configuration/getConfiguration") == 0
 
 
 async def test_observe_reads_the_cloud_security_services() -> None:

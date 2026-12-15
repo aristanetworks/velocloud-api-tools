@@ -4,13 +4,11 @@ from pathlib import Path
 
 from fake_vco import FakeVco
 from lab_stages import snapshot
-from pyvelo.config.defaults import with_defaults
+from pyvelo.config import run
 from pyvelo.config.execute_record import Context
 from pyvelo.config.identity import ids_by_name
 from pyvelo.config.load import Documents
 from pyvelo.config.model import AddressGroup, Edge, Profile
-from pyvelo.config.observe import observe
-from pyvelo.config.ownership import Kind
 from pyvelo.config.read import observed_flat, read_snapshot
 from pyvelo.config.schedule import schedule
 from pyvelo.config.schedule_io import plan_from
@@ -18,13 +16,6 @@ from pyvelo.config.snapshot import Snapshot
 from pyvelo.config.state import StateStore
 from pyvelo.config.steps import Step
 from schedule_documents import DOCS
-
-
-def names_of(docs: Documents) -> dict[Kind, frozenset[str]]:
-    names: dict[Kind, frozenset[str]] = {}
-    for key, _ in docs.resources():
-        names[key.kind] = names.get(key.kind, frozenset()) | {key.name}
-    return names
 
 
 def observed_documents(stage: str) -> Documents:
@@ -42,18 +33,7 @@ def observed_documents(stage: str) -> Documents:
 def reader(
     fake: FakeVco, docs: Documents, store: StateStore
 ) -> Callable[[], Awaitable[Snapshot]]:
-    client = fake.client()
-    names = names_of(docs)
-
-    async def reread() -> Snapshot:
-        return await observe(
-            client,
-            enterprise=docs.target.enterprise,
-            names=names,
-            ids=store.load().ids,
-        )
-
-    return reread
+    return run.reader(fake.client(), docs, store)
 
 
 async def record_all(fake: FakeVco, docs: Documents, store: StateStore) -> None:
@@ -65,25 +45,21 @@ async def record_all(fake: FakeVco, docs: Documents, store: StateStore) -> None:
 
 async def context_for(fake: FakeVco, docs: Documents, store: StateStore) -> Context:
     client = fake.client()
-    reread = reader(fake, docs, store)
-
+    reread = run.reader(client, docs, store)
     found = await reread()
     seen = read_snapshot(found)
     state = store.load()
     planned = plan_from(docs, state.previous, seen, state.engine_created)
-    observed = {key: observed_flat(o) for key, o in seen.items()}
     steps = schedule(planned, docs, seen).steps
-    return Context(
+    return run.context_of(
         client=client,
         reread=reread,
         snapshot=found,
-        desired=dict(with_defaults(docs, observed).resources()),
-        plan=planned,
-        previous=dict(state.previous),
-        new=set(),
+        documents=docs,
+        state=state,
+        planned=planned,
+        steps=steps,
         version=lambda: "v",
-        holds={key: o.held for key, o in seen.items() if o.held},
-        scheduled=frozenset(s.resource for s in steps),
     )
 
 
