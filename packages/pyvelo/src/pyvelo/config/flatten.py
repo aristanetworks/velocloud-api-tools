@@ -20,6 +20,7 @@ from pyvelo.config.ownership import (
     Granular,
     KeyedMap,
     Ordered,
+    OwnedWhenStated,
     Set,
     Shape,
 )
@@ -38,6 +39,8 @@ class Flat:
 
     leaves: Mapping[FieldPath, Json]
     fixed: frozenset[FieldPath]
+    left: frozenset[FieldPath] = frozenset()
+    """Paths the files leave out where the VCO's value is kept, not compared."""
 
 
 def starts_with(path: FieldPath, prefix: FieldPath) -> bool:
@@ -49,7 +52,7 @@ def flatten(value: BaseModel) -> Flat:
     """The leaves of *value*, each exactly as Pydantic dumps it to JSON."""
     walk = _Walk()
     walk.model(type(value), cast("Json", value.model_dump(mode="json")), ())
-    return Flat(walk.leaves, frozenset(walk.fixed))
+    return Flat(walk.leaves, frozenset(walk.fixed), frozenset(walk.left))
 
 
 def render_path(path: FieldPath) -> str:
@@ -111,6 +114,7 @@ def _malformed(text: str) -> ValueError:
 class _Walk:
     leaves: dict[FieldPath, Json] = field(default_factory=dict[FieldPath, Json])
     fixed: set[FieldPath] = field(default_factory=set[FieldPath])
+    left: set[FieldPath] = field(default_factory=set[FieldPath])
 
     def model(self, model: type[BaseModel], value: Json, path: FieldPath) -> None:
         fields = value if is_dict(value) else {}
@@ -137,6 +141,8 @@ class _Walk:
         if isinstance(shape, CreateOnly):
             self.fixed.add(path)
         if value is None:
+            if any(isinstance(m, OwnedWhenStated) for m in marks):
+                self.left.add(path)
             return
         match shape:
             case Granular() if isinstance(core, type) and issubclass(core, BaseModel):

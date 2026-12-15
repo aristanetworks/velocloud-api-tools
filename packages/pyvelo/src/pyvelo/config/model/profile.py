@@ -38,7 +38,7 @@ from pyvelo.config.model.policy import (
     policy_problems,
     steering_port_problems,
 )
-from pyvelo.config.ownership import Ordered, Ref
+from pyvelo.config.ownership import Ordered, OwnedWhenStated, Ref
 from pyvelo.wire.families import PortMode
 
 __all__ = [
@@ -245,7 +245,9 @@ class Segment(UserModel):
     """Firewall rules, applied in the order listed."""
     business_policy: Annotated[tuple[BusinessPolicyRule, ...], Ordered("name")] = ()
     """Business policy rules, applied in the order listed."""
-    default_rules: dict[DefaultRuleName, DefaultRuleAction] | None = None
+    default_rules: Annotated[
+        dict[DefaultRuleName, DefaultRuleAction] | None, OwnedWhenStated()
+    ] = None
     """The fixed Default-* rules' actions, all four by name; absent leaves them."""
 
 

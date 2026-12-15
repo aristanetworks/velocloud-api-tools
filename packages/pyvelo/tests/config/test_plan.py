@@ -83,6 +83,7 @@ def test_render_plan_symbols() -> None:
         change(FieldOutcome.CONFLICT, "e", 1, 2, 3),
         change(FieldOutcome.REFUSED, "f", 1, 2, 1),
         change(FieldOutcome.HELD, "g", 1, 2, ABSENT),
+        change(FieldOutcome.RELEASED, "h", 1, ABSENT, 3),
     )
     result = Plan((ResourceComparison(key, Action.UPDATE, changes, "because"),))
     assert render_plan(result) == (
@@ -94,6 +95,7 @@ def test_render_plan_symbols() -> None:
         "  ! e: last applied 1, files 2, VCO 3 (held)\n"
         "  x f: why\n"
         "  ? g: why (held)\n"
+        "  > h: no longer stated; the VCO keeps 3\n"
     )
 
 

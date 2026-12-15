@@ -3,7 +3,14 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 from pyvelo.config.flatten import flatten, item_type, marked
-from pyvelo.config.ownership import Atomic, CreateOnly, Ordered, Ref, Set
+from pyvelo.config.ownership import (
+    Atomic,
+    CreateOnly,
+    Ordered,
+    OwnedWhenStated,
+    Ref,
+    Set,
+)
 
 type Names[T] = Annotated[tuple[T, ...], Set()]
 
@@ -127,6 +134,16 @@ def test_create_only_path_is_fixed() -> None:
     flat = flatten(Site(name="s", profile="p"))
     assert flat.leaves == {("name",): "s", ("profile",): "p"}
     assert flat.fixed == frozenset({("name",)})
+
+
+class Leaving(BaseModel):
+    a: int
+    kept: Annotated[Inner | None, OwnedWhenStated()] = None
+
+
+def test_an_absent_field_owned_when_stated_is_recorded() -> None:
+    assert flatten(Leaving(a=1)).left == frozenset({("kept",)})
+    assert flatten(Leaving(a=1, kept=Inner(b="x"))).left == frozenset()
 
 
 def test_marked_puts_field_metadata_before_the_markers_inside() -> None:

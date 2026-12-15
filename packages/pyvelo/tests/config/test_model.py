@@ -268,6 +268,8 @@ def test_markers_reach_flatten() -> None:
         AddressGroup.model_validate(load("objects/address-groups/ut1-dc-servers.yaml"))
     )
     assert group.leaves[("prefixes", "10.99.0.0/16")] is True
+    hub = flatten(Profile.model_validate(load("profiles/ut1-hub.yaml")))
+    assert hub.left == frozenset({("segments", "Global Segment", "default_rules")})
 
 
 def test_interface_modes_are_required_in_the_schema() -> None:
@@ -299,6 +301,17 @@ def test_application_and_category_together_refused() -> None:
     assert problems(PolicyMatch, {"application": "Salesforce", "category": "Web"}) == [
         "give an application or a category, not both"
     ]
+
+
+def test_a_prefix_destination_on_both_ip_versions_refused() -> None:
+    assert problems(PolicyMatch, {"destination": "10.98.0.0/16"}) == [
+        "an IPv4 prefix destination needs ip_version ipv4"
+    ]
+
+
+def test_a_prefix_destination_on_ipv4_and_a_group_on_both_allowed() -> None:
+    PolicyMatch.model_validate({"destination": "10.98.0.0/16", "ip_version": "ipv4"})
+    PolicyMatch.model_validate({"destination": {"address_group": "dc"}})
 
 
 def test_a_match_of_nothing_is_any_traffic() -> None:

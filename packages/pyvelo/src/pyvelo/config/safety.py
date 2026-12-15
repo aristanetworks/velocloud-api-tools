@@ -112,7 +112,7 @@ def _apply_write(
             c
             for c in changes
             if c not in step.changes
-            and c.outcome is not FieldOutcome.CONVERGED
+            and c.outcome not in {FieldOutcome.CONVERGED, FieldOutcome.RELEASED}
             and not state.covered(key, c)
         ]
         state.set(key, at, "both" if rest else "desired")

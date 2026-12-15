@@ -8,6 +8,7 @@ Ordered(key): a keyed list where position matters, owned whole in file order.
 Ref(kind): a reference by name to another resource.
 KeysOf: the keys must exist in another resource's map; cascade removes them with it.
 CreateOnly: fixed after creation.
+OwnedWhenStated: owned while the files state it; absent, the VCO's value is kept.
 """
 
 from dataclasses import dataclass
@@ -46,6 +47,11 @@ class Ordered:
 @dataclass(frozen=True)
 class CreateOnly:
     """Fixed after creation."""
+
+
+@dataclass(frozen=True)
+class OwnedWhenStated:
+    """Owned while the files state it; absent, the VCO's value is kept, not compared."""
 
 
 @dataclass(frozen=True)

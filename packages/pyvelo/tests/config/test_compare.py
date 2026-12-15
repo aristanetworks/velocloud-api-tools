@@ -368,3 +368,46 @@ def test_an_abandoned_create_holding_a_path_is_refused() -> None:
     )
     assert (result.action, result.reason) == (Action.REFUSE, HELD_DELETE)
     assert not result.abandoned
+
+
+def test_a_field_owned_when_stated_is_not_drift_while_unstated() -> None:
+    left = ("rules",)
+    desired = Flat({("a",): 1}, frozenset(), frozenset({left}))
+    observed = flat({("a",): 1, ("rules", "x"): 2})
+    result = compare_resource(
+        EDGE, flat({("a",): 1}), desired, observed, engine_created=True
+    )
+    assert (result.action, result.changes) == (Action.NONE, ())
+
+
+@pytest.mark.parametrize("observed", [3, 4, None])
+def test_a_field_owned_when_stated_is_released_when_no_longer_stated(
+    observed: Json | None,
+) -> None:
+    desired = Flat({("a",): 1}, frozenset(), frozenset({("rules",)}))
+    previous = flat({("a",): 1, ("rules", "x"): 3})
+    seen: dict[FieldPath, Json] = {("a",): 1}
+    if observed is not None:
+        seen["rules", "x"] = observed
+    result = compare_resource(EDGE, previous, desired, flat(seen), engine_created=True)
+    left = ABSENT if observed is None else observed
+    assert (result.action, result.changes) == (
+        Action.CONVERGED,
+        (FieldChange(("rules", "x"), FieldOutcome.RELEASED, 3, ABSENT, left),),
+    )
+
+
+def test_a_field_owned_when_stated_is_compared_while_stated() -> None:
+    desired = Flat({("a",): 1, ("rules", "x"): 5}, frozenset(), frozenset())
+    previous = flat({("a",): 1, ("rules", "x"): 3})
+    observed = flat({("a",): 1, ("rules", "x"): 3})
+    result = compare_resource(EDGE, previous, desired, observed, engine_created=True)
+    assert result.changes == (FieldChange(("rules", "x"), FieldOutcome.APPLY, 3, 5, 3),)
+
+
+def test_an_unstated_field_not_owned_when_stated_is_drift() -> None:
+    observed = flat({("a",): 1, ("vpn", "on"): True})
+    result = compare_resource(
+        EDGE, flat({("a",): 1}), flat({("a",): 1}), observed, engine_created=True
+    )
+    assert result.action is Action.DRIFT
