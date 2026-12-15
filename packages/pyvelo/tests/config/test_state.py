@@ -1,13 +1,13 @@
 from pyvelo.config.compare import FieldChange, FieldOutcome
-from pyvelo.config.flatten import Flat
+from pyvelo.config.flatten import FieldPath, Flat
 from pyvelo.config.state import state_after, with_changes
-from pyvelo.core.json import ABSENT, Value
+from pyvelo.core.json import ABSENT, Json, Value
 
 ADDRESS = ("vlans", "g", "address")
 
 
-def flat(leaves: dict[tuple[str, ...], object]) -> Flat:
-    return Flat(leaves, frozenset())  # pyright: ignore[reportArgumentType]
+def flat(leaves: dict[FieldPath, Json]) -> Flat:
+    return Flat(leaves, frozenset())
 
 
 def change(path: tuple[str, ...], desired: Value) -> FieldChange:

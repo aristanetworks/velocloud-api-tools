@@ -1,4 +1,9 @@
-"""Legend: applied commit, ids, pending, previous state, building, sending step."""
+"""Legend for the stored state.
+
+applied = commit last applied; ids = VCO IDs the engine created;
+pending = a create sent, ID not yet known; previous = last applied leaves;
+building = a new resource's reading so far; sending = the step in flight.
+"""
 
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
