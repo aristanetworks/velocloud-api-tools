@@ -5,21 +5,28 @@ previous state; new = created this run, or engine-created with no state;
 building = a new resource's reading, kept until its last build step.
 """
 
-from collections.abc import Awaitable, Callable, Collection, Mapping
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Final
 
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.config import operations as ops
-from pyvelo.config.compare import Action, FieldChange, FieldOutcome, ResourceComparison
+from pyvelo.config.compare import (
+    Action,
+    FieldChange,
+    FieldOutcome,
+    ResourceComparison,
+    same_value,
+)
 from pyvelo.config.flatten import FieldPath, Flat, flatten, starts_with
 from pyvelo.config.model import ResourceKey, Wanted
 from pyvelo.config.operations import Operation
 from pyvelo.config.plan import Plan, resource_order
-from pyvelo.config.read import Seen, observed_flat
+from pyvelo.config.read import Observation, Seen, observed_flat
 from pyvelo.config.snapshot import Module, Snapshot
 from pyvelo.config.state import Building, StateStore, state_after, with_changes
 from pyvelo.config.steps import Call, Step, binding_field, holding, source_of
+from pyvelo.core.json import ABSENT
 
 _CALL_FIELDS: Final[Mapping[type, FieldPath]] = {
     ops.AssignProfile: ("profile",),
@@ -150,15 +157,36 @@ def record_step(
         )
 
 
+def _settled(
+    changes: Sequence[FieldChange], found: Observation | None
+) -> set[FieldPath]:
+    leaves = {} if found is None else observed_flat(found).leaves
+    return {
+        c.path
+        for c in changes
+        if c.outcome in _SETTLED
+        or (
+            c.outcome is FieldOutcome.APPLY
+            and found is not None
+            and not any(starts_with(c.path, h) for h in found.held)
+            and same_value(leaves.get(c.path, ABSENT), c.desired)
+        )
+    }
+
+
 def record_unstepped(
-    context: Context, store: StateStore, stepped: Collection[ResourceKey]
+    context: Context,
+    store: StateStore,
+    stepped: Collection[ResourceKey],
+    observations: Seen,
 ) -> None:
-    """Record each resource with no steps: forgotten, converged or built."""
+    """Record each resource with no steps: forgotten, converged, reached or built."""
     for comparison in context.plan.resources:
         key, changes = comparison.key, comparison.changes
-        desired = context.desired.get(key)
         if key in stepped:
             continue
+        desired, found = context.desired.get(key), observations.get(key)
+        settled = _settled(changes, found)
         if comparison.action is Action.FORGET:
             _drop(key, context, store)
         elif desired is None:
@@ -166,7 +194,7 @@ def record_unstepped(
         elif comparison.new and not changes and key not in context.previous:
             _record(key, state_after(None, flatten(desired), ()), context, store)
             store.drop_building(key)
-        elif any(c.outcome in _SETTLED for c in changes):
-            held = {c.path for c in changes if c.outcome not in _SETTLED}
+        elif settled:
+            held = {c.path for c in changes if c.path not in settled}
             flat = state_after(context.previous.get(key), flatten(desired), held)
             _record(key, flat, context, store)

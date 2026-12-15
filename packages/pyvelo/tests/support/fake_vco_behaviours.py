@@ -94,6 +94,27 @@ def _refuse_vlan_id_change(before: list[Row], after: list[Row]) -> None:
             )
 
 
+def _refuse_copied_interface_change(store: ModuleStore, new: Row, old: Row) -> None:
+    for edge_config, edge_id in _edge_configurations(store).items():
+        if store.stacks[edge_id][1] != new.get("configurationId"):
+            continue
+        edge = store.edges[edge_id]
+        held = _module(store, edge_config, SETTINGS)["data"].get("routedInterfaces")
+        copied = {row["name"]: row for row in held or []}
+        was = _model(old["data"], edge).get("routedInterfaces") or []
+        now = {
+            row["name"]: row
+            for row in _model(new["data"], edge).get("routedInterfaces") or []
+        }
+        for row in was:
+            if copied.get(row["name"]) == row and now.get(row["name"]) != row:
+                raise NotModelled(
+                    f"a profile write changing interface {row['name']!r} that edge"
+                    f" {edge.get('name')!r} copied: needs a capture of the edge's"
+                    " routed interface rows after"
+                )
+
+
 def _edge_configurations(store: ModuleStore) -> dict[int, int]:
     return {c: e for e, (c, _) in store.stacks.items() if e in store.edges}
 
@@ -125,6 +146,7 @@ def _on_profile_write(store: ModuleStore, new: Row, old: Row | None) -> None:
     edge_configs = _edge_configurations(store)
     if old is None or new.get("name") != SETTINGS or config_id in edge_configs:
         return
+    _refuse_copied_interface_change(store, new, old)
     before, after = _networks(old["data"]), _networks(new["data"])
     if before == after:
         return

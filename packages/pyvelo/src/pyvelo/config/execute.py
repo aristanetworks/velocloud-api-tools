@@ -206,5 +206,5 @@ async def execute(
                 stop = str(stopped)
         if stop is not None:
             return Executed(index, run.sent, Stop(index + 1, render_step(step), stop))
-    record_unstepped(context, store, {s.resource for s in steps})
+    record_unstepped(context, store, {s.resource for s in steps}, run.seen)
     return Executed(len(steps), run.sent, None)

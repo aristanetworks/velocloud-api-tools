@@ -31,7 +31,7 @@ from pyvelo.config.safety import ScheduleRefused
 from pyvelo.config.schedule import Schedule, schedule
 from pyvelo.config.schedule_io import plan_from, render_schedule
 from pyvelo.config.snapshot import Snapshot
-from pyvelo.config.state import State, StateStore
+from pyvelo.config.state import Building, State, StateStore
 from pyvelo.config.steps import Step
 
 _NO_CLAIMS = Claims({}, frozenset())
@@ -174,7 +174,7 @@ def _unblocked(scheduled: Schedule, blocked: Collection[ResourceKey]) -> Schedul
     )
 
 
-def _claim(state: State, snapshot: Snapshot, store: StateStore) -> Claims:
+def _claim(state: State, snapshot: Snapshot, seen: Seen, store: StateStore) -> Claims:
     found = {
         ResourceKey(kind, name): number
         for kind in RESOURCES
@@ -183,6 +183,8 @@ def _claim(state: State, snapshot: Snapshot, store: StateStore) -> Claims:
     made = claims(state.pending, found, state.ids)
     for key, number in made.claimed.items():
         store.set_id(key, number)
+        if key in seen:
+            store.write_building(key, Building(observed_flat(seen[key]).leaves))
     for key in made.dropped:
         store.drop_id(key)
     return made
@@ -216,7 +218,7 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
     except ObserveError as error:
         return RunReport(None, None, str(error), _NO_CLAIMS, None)
     seen = read_snapshot(snapshot)
-    made = _claim(state, snapshot, store)
+    made = _claim(state, snapshot, seen, store)
     _forget_gone(store.load(), documents, seen, store)
     state = store.load()
     observed = {key: observed_flat(o) for key, o in seen.items()}

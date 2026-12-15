@@ -242,6 +242,20 @@ def test_a_vlan_id_change_is_not_modelled() -> None:
     assert held(fake, sent["configurationId"])["data"] == sent["data"]
 
 
+def test_a_profile_interface_change_an_edge_copied_is_not_modelled() -> None:
+    stage = "04-hub-edge-provisioned"
+    fake = FakeVco(stage)
+    sent = module(found(stage), "profiles", "ut1-hub")
+    data = copy.deepcopy(sent["data"])
+    (ge5,) = (
+        r for r in data["models"]["edge6X0"]["routedInterfaces"] if r["name"] == "GE5"
+    )
+    ge5["disabled"] = True
+    with pytest.raises(NotModelled, match="'GE5' that edge 'ut1-hub-1' copied"):
+        _ = save(fake, sent, data, sent["refs"])
+    assert held(fake, sent["configurationId"])["data"] == sent["data"]
+
+
 def device_settings_save(before: str, after: str, kind: str, name: str) -> Row:
     fake = FakeVco(f"{CHECK10}.{before}", root=WRITE_CHECKS)
     sent = module(found(f"{CHECK10}.{before}", WRITE_CHECKS), kind, name)
