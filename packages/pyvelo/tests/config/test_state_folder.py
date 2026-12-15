@@ -145,7 +145,6 @@ def test_a_failed_write_leaves_the_old_file(
         ("applied.yaml", "commit: 5\n"),
         ("ids.yaml", "Edge a: false\n"),
         ("ids.yaml", "Profile: 5\n"),
-        ("sending/profiles/ut1-spoke.yaml", "leaves: {}\n"),
     ],
 )
 def test_a_malformed_file_is_named(tmp_path: Path, name: str, text: str) -> None:
@@ -153,6 +152,23 @@ def test_a_malformed_file_is_named(tmp_path: Path, name: str, text: str) -> None
     path.parent.mkdir(parents=True)
     path.write_text(text)
     with pytest.raises(StateError, match=name):
+        FolderStore(tmp_path, "lab").load()
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("leaves: {}\n", "expected fields and leaves"),
+        ("fields: [5]\nleaves: {}\n", "expected field paths as strings"),
+    ],
+)
+def test_a_malformed_sending_file_says_what_is_wrong(
+    tmp_path: Path, text: str, message: str
+) -> None:
+    path = tmp_path / "lab/sending/profiles/ut1-spoke.yaml"
+    path.parent.mkdir(parents=True)
+    path.write_text(text)
+    with pytest.raises(StateError, match=message):
         FolderStore(tmp_path, "lab").load()
 
 
@@ -194,9 +210,7 @@ def test_a_name_ending_in_sending_has_its_own_files(tmp_path: Path) -> None:
     }
 
 
-def test_the_file_is_synced_before_it_replaces_the_old_one_then_its_folder(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def record_fsyncs(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     calls: list[str] = []
     monkeypatch.setattr(
         os,
@@ -205,6 +219,14 @@ def test_the_file_is_synced_before_it_replaces_the_old_one_then_its_folder(
             "fsync-dir" if stat.S_ISDIR(os.fstat(fd).st_mode) else "fsync"
         ),
     )
+    return calls
+
+
+def test_the_file_is_synced_before_it_replaces_the_old_one_then_its_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "lab").mkdir()
+    calls = record_fsyncs(monkeypatch)
     real = os.replace
     monkeypatch.setattr(
         os, "replace", lambda a, b: (calls.append("replace"), real(a, b))
@@ -213,19 +235,20 @@ def test_the_file_is_synced_before_it_replaces_the_old_one_then_its_folder(
     assert calls == ["fsync", "replace", "fsync-dir"]
 
 
+def test_a_first_write_syncs_the_folders_it_creates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = record_fsyncs(monkeypatch)
+    FolderStore(tmp_path, "lab").set_applied("abc")
+    assert calls == ["fsync-dir", "fsync", "fsync-dir"]
+
+
 def test_dropping_a_file_syncs_its_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     store = FolderStore(tmp_path, "lab")
     store.write_resource(SPOKE, flat({("a",): 1}))
-    calls: list[str] = []
-    monkeypatch.setattr(
-        os,
-        "fsync",
-        lambda fd: calls.append(
-            "fsync-dir" if stat.S_ISDIR(os.fstat(fd).st_mode) else "fsync"
-        ),
-    )
+    calls = record_fsyncs(monkeypatch)
     store.drop_resource(SPOKE)
     assert calls[-1:] == ["fsync-dir"]
 

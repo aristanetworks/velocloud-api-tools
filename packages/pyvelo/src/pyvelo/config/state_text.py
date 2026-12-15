@@ -121,7 +121,7 @@ def sending_of(data: dict[str, Json]) -> Sending:
     paths: set[FieldPath] = set()
     for text in fields:
         if not isinstance(text, str):
-            raise TypeError("expected fields and leaves")
+            raise TypeError("expected field paths as strings")
         paths.add(_path(text))
     return Sending(frozenset(paths), leaves_of(leaves))
 
