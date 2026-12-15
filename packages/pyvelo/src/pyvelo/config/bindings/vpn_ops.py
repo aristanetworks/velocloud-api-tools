@@ -1,5 +1,8 @@
 """Operations of a segment's VPN: listing hubs and their backhaul role."""
 
+from collections.abc import Mapping
+from typing import Final
+
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.model.profile import Vpn
 from pyvelo.config.operations import (
@@ -9,6 +12,24 @@ from pyvelo.config.operations import (
     EnableHub,
     Outcomes,
 )
+
+type RoleOperation = EnableHub | EnableBackhaul | DisableBackhaul | DisableHub
+
+ROLE_OPERATIONS: Final = (EnableHub, EnableBackhaul, DisableBackhaul, DisableHub)
+
+
+def role_done(op: RoleOperation, hub_objects: Mapping[tuple[str, str], bool]) -> bool:
+    """Whether the hub objects already show *op*'s effect."""
+    key = (op.segment, op.hub.name)
+    match op:
+        case EnableHub():
+            return key in hub_objects
+        case EnableBackhaul():
+            return hub_objects.get(key) is True
+        case DisableBackhaul():
+            return hub_objects.get(key) is not True
+        case DisableHub():
+            return key not in hub_objects
 
 
 def vpn_operations(

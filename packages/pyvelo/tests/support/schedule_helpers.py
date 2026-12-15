@@ -1,7 +1,7 @@
 import shutil
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
-from typing import Final, Literal
+from typing import Final
 
 import pytest
 from config_strategies import Drawn
@@ -9,6 +9,7 @@ from lab_stages import snapshot
 from pyvelo.config import bindings
 from pyvelo.config import operations as ops
 from pyvelo.config.bindings.base import Source
+from pyvelo.config.bindings.vpn_ops import RoleOperation
 from pyvelo.config.defaults import with_defaults
 from pyvelo.config.load import Documents, load_documents
 from pyvelo.config.model import Edge, Profile, Resource, ResourceKey, Target
@@ -32,9 +33,20 @@ _TEMPLATE_STAGES: Final = (
 )
 
 
+def hub_objects_of(value: Resource) -> dict[tuple[str, str], bool]:
+    if not isinstance(value, Profile):
+        return {}
+    return {
+        (name, hub): hub in segment.vpn.backhaul
+        for name, segment in value.segments.items()
+        if segment.vpn is not None
+        for hub in (*segment.vpn.hubs, *segment.vpn.backhaul)
+    }
+
+
 def observed(docs: Documents) -> dict[ResourceKey, Observation]:
     return {
-        key: Observation(value, {})
+        key: Observation(value, {}, hub_objects_of(value))
         for key, value in with_defaults(docs, {}).resources()
     }
 
@@ -203,23 +215,16 @@ def _written(value: Resource, wanted: Resource, source: Source) -> Resource:
     return value.model_copy(update=update)
 
 
-type Role = Literal["hubs", "backhaul"]
-
-
-def _listed(
-    value: Profile, wanted: Profile, segment: str, enabled: Mapping[Role, set[str]]
-) -> Profile:
-    vpn = wanted.segments[segment].vpn
-    assert vpn is not None
-    cut = vpn.model_copy(
-        update={
-            "hubs": tuple(h for h in vpn.hubs if h in enabled["hubs"]),
-            "backhaul": tuple(h for h in vpn.backhaul if h in enabled["backhaul"]),
-        }
-    )
-    have = value.segments.get(segment, Segment())
-    segments = {**value.segments, segment: have.model_copy(update={"vpn": cut})}
-    return value.model_copy(update={"segments": segments})
+def _role_effect(op: RoleOperation, objects: dict[tuple[str, str], bool]) -> None:
+    match op:
+        case ops.EnableHub(hub=hub, segment=segment):
+            objects[segment, hub.name] = False
+        case ops.EnableBackhaul(hub=hub, segment=segment):
+            objects[segment, hub.name] = True
+        case ops.DisableBackhaul(hub=hub, segment=segment):
+            objects[segment, hub.name] = False
+        case ops.DisableHub(hub=hub, segment=segment):
+            _ = objects.pop((segment, hub.name), None)
 
 
 def observed_after(
@@ -228,7 +233,7 @@ def observed_after(
     wanted = dict(with_defaults(docs, {}).resources())
     made = templates()
     values: dict[ResourceKey, Resource] = {}
-    enabled: dict[tuple[ResourceKey, str], dict[Role, set[str]]] = {}
+    objects: dict[ResourceKey, dict[tuple[str, str], bool]] = {}
     for step in steps:
         key = step.resource
         if isinstance(step, Write):
@@ -249,21 +254,17 @@ def observed_after(
                     }
                 )
             case (
-                ops.EnableHub(hub=hub, segment=segment)
-                | ops.EnableBackhaul(hub=hub, segment=segment)
-            ):
-                hub_role = isinstance(step.operation, ops.EnableHub)
-                role: Role = "hubs" if hub_role else "backhaul"
-                listed = enabled.setdefault(
-                    (key, segment), {"hubs": set(), "backhaul": set()}
-                )
-                listed[role].add(hub.name)
-                profile, target = values[key], wanted[key]
-                assert isinstance(profile, Profile)
-                assert isinstance(target, Profile)
-                values[key] = _listed(profile, target, segment, listed)
+                ops.EnableHub()
+                | ops.EnableBackhaul()
+                | ops.DisableBackhaul()
+                | ops.DisableHub()
+            ) as role:
+                _role_effect(role, objects.setdefault(key, {}))
             case ops.SetDeviceSecretsOff():
                 pass
             case other:
                 raise AssertionError(f"no effect stated for {render_step(Call(other))}")
-    return {key: Observation(value, {}) for key, value in values.items()}
+    return {
+        key: Observation(value, {}, objects.get(key, {}))
+        for key, value in values.items()
+    }

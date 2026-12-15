@@ -1,5 +1,6 @@
 """Read a snapshot into user-model resources, holding what the model cannot state."""
 
+import dataclasses
 import functools
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
@@ -11,6 +12,7 @@ from pyvelo.config import bindings
 from pyvelo.config.bindings.base import Names, Read, Unrepresentable
 from pyvelo.config.bindings.helpers import refusal
 from pyvelo.config.bindings.resources_get import profile_name
+from pyvelo.config.bindings.vpn_get import hub_objects
 from pyvelo.config.flatten import (
     FieldPath,
     Flat,
@@ -36,6 +38,10 @@ class Observation:
     value: Resource
     """Validated when nothing is held; otherwise built unvalidated from what was read: read it through observed_flat."""  # noqa: E501 (one-line docstring)
     held: Mapping[FieldPath, str]
+    hub_objects: Mapping[tuple[str, str], bool] = dataclasses.field(
+        default_factory=dict
+    )
+    """A profile's edgeHub objects, by segment and hub: whether each has backhaul."""
 
 
 type Seen = Mapping[ResourceKey, Observation]
@@ -129,7 +135,7 @@ def read_profile(wire: ProfileWire, names: Names) -> Observation:
         Segment,
         _by_segment({b.field: b.get(wire, names) for b in bindings.PROFILE_SEGMENT}),
     )
-    return Observation(value, held)
+    return Observation(value, held, hub_objects(wire, names))
 
 
 def read_edge(name: str, wire: EdgeWire, names: Names) -> Observation:
