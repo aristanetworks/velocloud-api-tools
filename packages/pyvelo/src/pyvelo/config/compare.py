@@ -34,6 +34,7 @@ class FieldOutcome(StrEnum):
     CONFLICT = "conflict"
     REFUSED = "refused"
     HELD = "held"
+    RELEASED = "released"
 
 
 class Action(StrEnum):
@@ -115,10 +116,11 @@ def compare_resource(  # noqa: PLR0913 (key, three values and two keyword option
         desired.fixed if desired is not None and observed is not None else frozenset()
     )
     values = [_leaves(previous), _leaves(desired), _leaves(observed)]
+    left = desired.left if desired is not None else frozenset()
     changes = tuple(
         change
         for path in sorted(values[0].keys() | values[1].keys() | values[2].keys())
-        if (change := _change(path, values, fixed, held))
+        if (change := _change(path, values, fixed, held, left))
     )
     action, reason = _action(
         desired, observed, {c.outcome for c in changes}, holds=bool(held)
@@ -174,11 +176,16 @@ def _change(
     values: list[Mapping[FieldPath, Value]],
     fixed: frozenset[FieldPath],
     held: Mapping[FieldPath, str],
+    left: frozenset[FieldPath],
 ) -> FieldChange | None:
     p, d, o = (v.get(path, ABSENT) for v in values)
     outcome = compare_field(p, d, o)
     if outcome is FieldOutcome.NOTHING:
         return None
+    if d is ABSENT and any(starts_with(path, f) for f in left):
+        if p is ABSENT:
+            return None
+        return FieldChange(path, FieldOutcome.RELEASED, p, d, o)
     if path in fixed and not _same(p, d) and not _same(o, d):
         return FieldChange(path, FieldOutcome.REFUSED, p, d, o, _FIXED)
     for prefix, reason in held.items():

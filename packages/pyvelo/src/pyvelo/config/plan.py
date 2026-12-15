@@ -68,7 +68,7 @@ def holds_refusals(plan: Plan) -> bool:
     )
 
 
-def _line(change: FieldChange) -> str:
+def _line(change: FieldChange) -> str:  # noqa: PLR0911 (one return per outcome)
     path = render_path(change.path)
     previous, desired, observed = (
         render_value(v) for v in (change.previous, change.desired, change.observed)
@@ -93,6 +93,8 @@ def _line(change: FieldChange) -> str:
             return f"x {path}: {change.reason}"
         case FieldOutcome.HELD:
             return f"? {path}: {change.reason} (held)"
+        case FieldOutcome.RELEASED:
+            return f"> {path}: no longer stated; the VCO keeps {observed}"
         case FieldOutcome.NOTHING:
             raise ValueError("a change is never NOTHING")
 
