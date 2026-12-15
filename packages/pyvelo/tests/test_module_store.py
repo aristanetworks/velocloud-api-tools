@@ -848,6 +848,13 @@ def test_sent_append_only_rows_are_added_to_the_stored_ones() -> None:
     assert got[0]["id"] == 77
 
 
+def test_a_sent_append_only_row_for_a_held_target_keeps_the_held_row() -> None:
+    store = append_only_store()
+    sent = {ADDRESS_GROUP: [ref_row(10, 801, ADDRESS_GROUP)]}
+    got = update_refs(store, 10, sent)["refs"][ADDRESS_GROUP]
+    assert (got["enterpriseObjectId"], got["id"]) == (801, 77)
+
+
 def test_processor_rows_replace_the_refs_when_none_are_sent() -> None:
     store = append_only_store()
     css_site = {"id": 5, "enterpriseObjectId": 9}
@@ -997,3 +1004,27 @@ async def test_the_client_reads_the_composed_modules_and_the_store_records_the_r
     ((method, params),) = store.requests
     assert method == COMPOSED
     assert params == {"edgeId": 42, "modules": ["firewall"], "encryptKeys": True}
+
+
+def edge620_profile_store() -> ModuleStore:
+    store = ModuleStore()
+    store.add_configuration({"id": 20, "name": "Profile 20"})
+    store.add_stack(10, 20, edge_id=42)
+    store.add_edge(42, logical_id="e", name="e", model_number="edge620")
+    store.rows[2] = make_module_json(
+        "deviceSettings", {}, module_id=2, configuration_id=20, version="v1"
+    )
+    return store
+
+
+def test_a_profile_write_keeping_an_edge_models_family_block_is_stored() -> None:
+    store = edge620_profile_store()
+    _ = store.handle(UPDATE, update({"models": {"edge6X0": {}}}, module_id=2))
+    assert store.rows[2]["data"] == {"models": {"edge6X0": {}}}
+
+
+def test_a_profile_write_dropping_an_edge_models_family_block_is_refused() -> None:
+    store = edge620_profile_store()
+    with pytest.raises(RpcError) as raised:
+        _ = store.handle(UPDATE, update({"models": {}}, module_id=2))
+    assert "DS00000021" in str(raised.value.data)

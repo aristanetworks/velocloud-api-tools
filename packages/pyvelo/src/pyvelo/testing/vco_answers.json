@@ -100,6 +100,20 @@
         }
       },
       "source": "recorded 2026-12-04"
+    },
+    {
+      "method": "configuration/updateConfigurationModule",
+      "condition": "Missing cidr IP address VLAN id [<id>]",
+      "answer": {
+        "code": -32003,
+        "message": "validationError",
+        "data": {
+          "valid": false,
+          "error": [{"code": "NW00000000"}],
+          "warning": []
+        }
+      },
+      "source": "code NW00000000 and message recorded 2026-12-14; the rest assumed as the DS00000010 answer"
     }
   ]
 }
