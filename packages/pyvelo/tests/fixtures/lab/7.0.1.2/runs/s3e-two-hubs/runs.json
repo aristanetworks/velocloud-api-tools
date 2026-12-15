@@ -1,0 +1,64 @@
+[
+ {
+  "label": "12-two-hubs",
+  "limit": null,
+  "hand": false,
+  "files": {
+   "edges/ut1-hub-a-1.yaml": "kind: Edge\nname: ut1-hub-a-1\nprofile: ut1-hub-a\nmodel: edge6X0\ninterfaces:\n  GE1: {}\n  GE2: {}\n  GE3: {}\n  GE4: {address: 192.0.2.2/30}\n  GE5: {}\n  GE6: {}\n  LAG1: {}\n  LAG2: {}\n  SFP1: {}\n  SFP2: {}\n",
+   "edges/ut1-hub-b-1.yaml": "kind: Edge\nname: ut1-hub-b-1\nprofile: ut1-hub-b\nmodel: edge6X0\ninterfaces:\n  GE1: {}\n  GE2: {}\n  GE3: {}\n  GE4: {address: 192.0.2.2/30}\n  GE5: {}\n  GE6: {}\n  LAG1: {}\n  LAG2: {}\n  SFP1: {}\n  SFP2: {}\n",
+   "profiles/ut1-hub-a.yaml": "kind: Profile\nname: ut1-hub-a\nsegments:\n  Global Segment:\n    vpn: {hubs: [ut1-hub-b-1]}\nmodels:\n  edge6X0:\n    interfaces:\n      GE1: {mode: routed, role: wan, addressing: dhcp}\n      GE2: {mode: routed, role: wan, addressing: dhcp}\n      GE3: {mode: routed, role: wan, addressing: dhcp}\n      GE4: {mode: routed, role: lan, addressing: static, segment: Global Segment}\n      GE5: {mode: routed, role: wan, addressing: dhcp}\n      GE6: {mode: routed, role: wan, addressing: dhcp}\n      LAG1: {mode: routed, role: wan, addressing: dhcp}\n      LAG2: {mode: routed, role: wan, addressing: dhcp}\n      SFP1: {mode: routed, role: wan, addressing: dhcp}\n      SFP2: {mode: routed, role: wan, addressing: dhcp}\n",
+   "profiles/ut1-hub-b.yaml": "kind: Profile\nname: ut1-hub-b\nsegments:\n  Global Segment:\n    vpn: {hubs: [ut1-hub-a-1]}\nmodels:\n  edge6X0:\n    interfaces:\n      GE1: {mode: routed, role: wan, addressing: dhcp}\n      GE2: {mode: routed, role: wan, addressing: dhcp}\n      GE3: {mode: routed, role: wan, addressing: dhcp}\n      GE4: {mode: routed, role: lan, addressing: static, segment: Global Segment}\n      GE5: {mode: routed, role: wan, addressing: dhcp}\n      GE6: {mode: routed, role: wan, addressing: dhcp}\n      LAG1: {mode: routed, role: wan, addressing: dhcp}\n      LAG2: {mode: routed, role: wan, addressing: dhcp}\n      SFP1: {mode: routed, role: wan, addressing: dhcp}\n      SFP2: {mode: routed, role: wan, addressing: dhcp}\n"
+  }
+ },
+ {
+  "label": "12-two-hubs-c",
+  "limit": null,
+  "hand": false,
+  "files": {
+   "edges/ut1-hub-a-1.yaml": "kind: Edge\nname: ut1-hub-a-1\nprofile: ut1-hub-a\nmodel: edge6X0\ninterfaces:\n  GE1: {}\n  GE2: {}\n  GE3: {}\n  GE4: {address: 192.0.2.2/30}\n  GE5: {}\n  GE6: {}\n  LAG1: {}\n  LAG2: {}\n  SFP1: {}\n  SFP2: {}\n",
+   "edges/ut1-hub-b-1.yaml": "kind: Edge\nname: ut1-hub-b-1\nprofile: ut1-hub-b\nmodel: edge6X0\ninterfaces:\n  GE1: {}\n  GE2: {}\n  GE3: {}\n  GE4: {address: 192.0.2.2/30}\n  GE5: {}\n  GE6: {}\n  LAG1: {}\n  LAG2: {}\n  SFP1: {}\n  SFP2: {}\n",
+   "profiles/ut1-hub-a.yaml": "kind: Profile\nname: ut1-hub-a\nsegments:\n  Global Segment:\n    vpn: {hubs: [ut1-hub-b-1]}\nmodels:\n  edge6X0:\n    interfaces:\n      GE1: {mode: routed, role: wan, addressing: dhcp}\n      GE2: {mode: routed, role: wan, addressing: dhcp}\n      GE3: {mode: routed, role: wan, addressing: dhcp}\n      GE4: {mode: routed, role: lan, addressing: static, segment: Global Segment}\n      GE5: {mode: routed, role: wan, addressing: dhcp}\n      GE6: {mode: routed, role: wan, addressing: dhcp}\n      LAG1: {mode: routed, role: wan, addressing: dhcp}\n      LAG2: {mode: routed, role: wan, addressing: dhcp}\n      SFP1: {mode: routed, role: wan, addressing: dhcp}\n      SFP2: {mode: routed, role: wan, addressing: dhcp}\n",
+   "profiles/ut1-hub-b.yaml": "kind: Profile\nname: ut1-hub-b\nsegments:\n  Global Segment:\n    vpn: {hubs: [ut1-hub-a-1]}\nmodels:\n  edge6X0:\n    interfaces:\n      GE1: {mode: routed, role: wan, addressing: dhcp}\n      GE2: {mode: routed, role: wan, addressing: dhcp}\n      GE3: {mode: routed, role: wan, addressing: dhcp}\n      GE4: {mode: routed, role: lan, addressing: static, segment: Global Segment}\n      GE5: {mode: routed, role: wan, addressing: dhcp}\n      GE6: {mode: routed, role: wan, addressing: dhcp}\n      LAG1: {mode: routed, role: wan, addressing: dhcp}\n      LAG2: {mode: routed, role: wan, addressing: dhcp}\n      SFP1: {mode: routed, role: wan, addressing: dhcp}\n      SFP2: {mode: routed, role: wan, addressing: dhcp}\n"
+  }
+ },
+ {
+  "label": "14-retire",
+  "limit": null,
+  "hand": false,
+  "files": {}
+ },
+ {
+  "label": "12b-unlist",
+  "limit": null,
+  "hand": false,
+  "files": {
+   "edges/ut1-hub-a-1.yaml": "kind: Edge\nname: ut1-hub-a-1\nprofile: ut1-hub-a\nmodel: edge6X0\ninterfaces:\n  GE1: {}\n  GE2: {}\n  GE3: {}\n  GE4: {address: 192.0.2.2/30}\n  GE5: {}\n  GE6: {}\n  LAG1: {}\n  LAG2: {}\n  SFP1: {}\n  SFP2: {}\n",
+   "edges/ut1-hub-b-1.yaml": "kind: Edge\nname: ut1-hub-b-1\nprofile: ut1-hub-b\nmodel: edge6X0\ninterfaces:\n  GE1: {}\n  GE2: {}\n  GE3: {}\n  GE4: {address: 192.0.2.2/30}\n  GE5: {}\n  GE6: {}\n  LAG1: {}\n  LAG2: {}\n  SFP1: {}\n  SFP2: {}\n",
+   "profiles/ut1-hub-a.yaml": "kind: Profile\nname: ut1-hub-a\nsegments:\n  Global Segment:\n    vpn: {}\nmodels:\n  edge6X0:\n    interfaces:\n      GE1: {mode: routed, role: wan, addressing: dhcp}\n      GE2: {mode: routed, role: wan, addressing: dhcp}\n      GE3: {mode: routed, role: wan, addressing: dhcp}\n      GE4: {mode: routed, role: lan, addressing: static, segment: Global Segment}\n      GE5: {mode: routed, role: wan, addressing: dhcp}\n      GE6: {mode: routed, role: wan, addressing: dhcp}\n      LAG1: {mode: routed, role: wan, addressing: dhcp}\n      LAG2: {mode: routed, role: wan, addressing: dhcp}\n      SFP1: {mode: routed, role: wan, addressing: dhcp}\n      SFP2: {mode: routed, role: wan, addressing: dhcp}\n",
+   "profiles/ut1-hub-b.yaml": "kind: Profile\nname: ut1-hub-b\nsegments:\n  Global Segment:\n    vpn: {}\nmodels:\n  edge6X0:\n    interfaces:\n      GE1: {mode: routed, role: wan, addressing: dhcp}\n      GE2: {mode: routed, role: wan, addressing: dhcp}\n      GE3: {mode: routed, role: wan, addressing: dhcp}\n      GE4: {mode: routed, role: lan, addressing: static, segment: Global Segment}\n      GE5: {mode: routed, role: wan, addressing: dhcp}\n      GE6: {mode: routed, role: wan, addressing: dhcp}\n      LAG1: {mode: routed, role: wan, addressing: dhcp}\n      LAG2: {mode: routed, role: wan, addressing: dhcp}\n      SFP1: {mode: routed, role: wan, addressing: dhcp}\n      SFP2: {mode: routed, role: wan, addressing: dhcp}\n"
+  }
+ },
+ {
+  "label": "12b-unlist-c",
+  "limit": null,
+  "hand": false,
+  "files": {
+   "edges/ut1-hub-a-1.yaml": "kind: Edge\nname: ut1-hub-a-1\nprofile: ut1-hub-a\nmodel: edge6X0\ninterfaces:\n  GE1: {}\n  GE2: {}\n  GE3: {}\n  GE4: {address: 192.0.2.2/30}\n  GE5: {}\n  GE6: {}\n  LAG1: {}\n  LAG2: {}\n  SFP1: {}\n  SFP2: {}\n",
+   "edges/ut1-hub-b-1.yaml": "kind: Edge\nname: ut1-hub-b-1\nprofile: ut1-hub-b\nmodel: edge6X0\ninterfaces:\n  GE1: {}\n  GE2: {}\n  GE3: {}\n  GE4: {address: 192.0.2.2/30}\n  GE5: {}\n  GE6: {}\n  LAG1: {}\n  LAG2: {}\n  SFP1: {}\n  SFP2: {}\n",
+   "profiles/ut1-hub-a.yaml": "kind: Profile\nname: ut1-hub-a\nsegments:\n  Global Segment:\n    vpn: {}\nmodels:\n  edge6X0:\n    interfaces:\n      GE1: {mode: routed, role: wan, addressing: dhcp}\n      GE2: {mode: routed, role: wan, addressing: dhcp}\n      GE3: {mode: routed, role: wan, addressing: dhcp}\n      GE4: {mode: routed, role: lan, addressing: static, segment: Global Segment}\n      GE5: {mode: routed, role: wan, addressing: dhcp}\n      GE6: {mode: routed, role: wan, addressing: dhcp}\n      LAG1: {mode: routed, role: wan, addressing: dhcp}\n      LAG2: {mode: routed, role: wan, addressing: dhcp}\n      SFP1: {mode: routed, role: wan, addressing: dhcp}\n      SFP2: {mode: routed, role: wan, addressing: dhcp}\n",
+   "profiles/ut1-hub-b.yaml": "kind: Profile\nname: ut1-hub-b\nsegments:\n  Global Segment:\n    vpn: {}\nmodels:\n  edge6X0:\n    interfaces:\n      GE1: {mode: routed, role: wan, addressing: dhcp}\n      GE2: {mode: routed, role: wan, addressing: dhcp}\n      GE3: {mode: routed, role: wan, addressing: dhcp}\n      GE4: {mode: routed, role: lan, addressing: static, segment: Global Segment}\n      GE5: {mode: routed, role: wan, addressing: dhcp}\n      GE6: {mode: routed, role: wan, addressing: dhcp}\n      LAG1: {mode: routed, role: wan, addressing: dhcp}\n      LAG2: {mode: routed, role: wan, addressing: dhcp}\n      SFP1: {mode: routed, role: wan, addressing: dhcp}\n      SFP2: {mode: routed, role: wan, addressing: dhcp}\n"
+  }
+ },
+ {
+  "label": "14-retire-b",
+  "limit": null,
+  "hand": false,
+  "files": {}
+ },
+ {
+  "label": "14-retire-b-c",
+  "limit": null,
+  "hand": false,
+  "files": {}
+ }
+]

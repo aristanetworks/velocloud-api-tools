@@ -9,12 +9,10 @@ from lab_replay import (
     EDGE_SPECIFIC,
     Exchange,
     Ids,
-    answer,
-    is_write,
+    exchange_differences,
     lab_edge_module,
     recorded,
     recording,
-    resources,
 )
 from pyvelo.client import VcoClient
 from pyvelo.config.run import apply
@@ -86,25 +84,7 @@ async def fake_run(tmp_path: Path) -> list[Exchange]:
 
 
 async def test_the_fake_matches_the_lab_run_step_by_step(tmp_path: Path) -> None:
-    lab, fake = recording(), await fake_run(tmp_path)
-    assert [e.method for e in fake] == [e.method for e in lab]
-    ids = Ids()
-    found: list[str] = []
-    for n, (want, got) in enumerate(zip(lab, fake, strict=True), start=1):
-        found += ids.differences(
-            resources(want.method, want.params, want.result),
-            resources(got.method, got.params, got.result),
-            f"{n} {want.method}",
-        )
-        found += ids.differences(
-            comparable(want.params), comparable(got.params), f"{n} {want.method} sent"
-        )
-        if is_write(want.method):
-            found += ids.differences(
-                answer(want.method, want.result),
-                answer(got.method, got.result),
-                f"{n} {want.method} answered",
-            )
+    found = exchange_differences(Ids(), recording(), await fake_run(tmp_path), "u1")
     assert found == []
 
 
