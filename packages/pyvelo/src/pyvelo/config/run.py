@@ -31,7 +31,7 @@ from pyvelo.config.safety import ScheduleRefused
 from pyvelo.config.schedule import Schedule, schedule
 from pyvelo.config.schedule_io import plan_from, render_schedule
 from pyvelo.config.snapshot import Snapshot
-from pyvelo.config.state import Building, State, StateStore
+from pyvelo.config.state import Building, State, StateStore, forget
 from pyvelo.config.steps import Step
 
 _NO_CLAIMS = Claims({}, frozenset())
@@ -195,9 +195,7 @@ def _forget_gone(
 ) -> None:
     for key in state.engine_created:
         if documents.get(key) is None and key not in seen:
-            store.drop_id(key)
-            store.drop_resource(key)
-            store.drop_building(key)
+            forget(store, key)
 
 
 async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)

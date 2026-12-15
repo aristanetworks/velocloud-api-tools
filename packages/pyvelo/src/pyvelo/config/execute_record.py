@@ -24,7 +24,13 @@ from pyvelo.config.operations import Operation
 from pyvelo.config.plan import Plan, resource_order
 from pyvelo.config.read import Observation, Seen, observed_flat
 from pyvelo.config.snapshot import Module, Snapshot
-from pyvelo.config.state import Building, StateStore, state_after, with_changes
+from pyvelo.config.state import (
+    Building,
+    StateStore,
+    forget,
+    state_after,
+    with_changes,
+)
 from pyvelo.config.steps import Call, Step, binding_field, holding, source_of
 from pyvelo.core.json import ABSENT
 
@@ -105,9 +111,7 @@ def new_resources(context: Context) -> set[ResourceKey]:
 
 
 def _drop(key: ResourceKey, context: Context, store: StateStore) -> None:
-    store.drop_id(key)
-    store.drop_resource(key)
-    store.drop_building(key)
+    forget(store, key)
     _ = context.previous.pop(key, None)
 
 

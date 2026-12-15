@@ -15,6 +15,10 @@ from pyvelo.config.model import ResourceKey
 from pyvelo.core.json import Absent, Json
 
 
+class StateError(ValueError):
+    """A malformed state file, named with its path and line."""
+
+
 @dataclass(frozen=True)
 class Sending:
     """The fields a step writes and the leaves it intends there."""
@@ -93,6 +97,13 @@ class StateStore(Protocol):
     def set_applied(self, commit: str) -> None:
         """Record the commit last applied."""
         ...
+
+
+def forget(store: StateStore, key: ResourceKey) -> None:
+    """Drop *key*'s building files, its state, then its ids line."""
+    store.drop_building(key)
+    store.drop_resource(key)
+    store.drop_id(key)
 
 
 def state_after(

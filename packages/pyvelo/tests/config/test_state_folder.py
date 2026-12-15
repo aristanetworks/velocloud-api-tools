@@ -1,11 +1,12 @@
 import os
+import stat
 from pathlib import Path
 
 import pytest
 from pyvelo.config.flatten import FieldPath, Flat
 from pyvelo.config.model import ResourceKey
-from pyvelo.config.state import EMPTY, Building, Sending
-from pyvelo.config.state_folder import FolderStore, StateError
+from pyvelo.config.state import EMPTY, Building, Sending, StateError, forget
+from pyvelo.config.state_folder import FolderStore
 from pyvelo.core.json import Json
 
 GROUP = ResourceKey("AddressGroup", "ut1-dc-servers")
@@ -143,6 +144,8 @@ def test_a_failed_write_leaves_the_old_file(
         ("applied.yaml", "- x\n"),
         ("applied.yaml", "commit: 5\n"),
         ("ids.yaml", "Edge a: false\n"),
+        ("ids.yaml", "Profile: 5\n"),
+        ("sending/profiles/ut1-spoke.yaml", "leaves: {}\n"),
     ],
 )
 def test_a_malformed_file_is_named(tmp_path: Path, name: str, text: str) -> None:
@@ -191,14 +194,71 @@ def test_a_name_ending_in_sending_has_its_own_files(tmp_path: Path) -> None:
     }
 
 
-def test_the_file_is_synced_before_it_replaces_the_old_one(
+def test_the_file_is_synced_before_it_replaces_the_old_one_then_its_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     calls: list[str] = []
-    monkeypatch.setattr(os, "fsync", lambda _: calls.append("fsync"))
+    monkeypatch.setattr(
+        os,
+        "fsync",
+        lambda fd: calls.append(
+            "fsync-dir" if stat.S_ISDIR(os.fstat(fd).st_mode) else "fsync"
+        ),
+    )
     real = os.replace
     monkeypatch.setattr(
         os, "replace", lambda a, b: (calls.append("replace"), real(a, b))
     )
     FolderStore(tmp_path, "lab").set_applied("abc")
-    assert calls == ["fsync", "replace"]
+    assert calls == ["fsync", "replace", "fsync-dir"]
+
+
+def test_dropping_a_file_syncs_its_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = FolderStore(tmp_path, "lab")
+    store.write_resource(SPOKE, flat({("a",): 1}))
+    calls: list[str] = []
+    monkeypatch.setattr(
+        os,
+        "fsync",
+        lambda fd: calls.append(
+            "fsync-dir" if stat.S_ISDIR(os.fstat(fd).st_mode) else "fsync"
+        ),
+    )
+    store.drop_resource(SPOKE)
+    assert calls[-1:] == ["fsync-dir"]
+
+
+def test_a_temporary_file_left_by_a_stop_is_swept_on_load(tmp_path: Path) -> None:
+    store = FolderStore(tmp_path, "lab")
+    store.write_resource(SPOKE, flat({("a",): 1}))
+    leftover = tmp_path / "lab/resources/profiles/.tmp-x"
+    leftover.write_text("a")
+    FolderStore(tmp_path, "lab").load()
+    assert not leftover.exists()
+
+
+def test_a_forget_stopped_before_the_ids_line_can_be_finished(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = FolderStore(tmp_path, "lab")
+    store.set_id(SPOKE, 7)
+    store.write_resource(SPOKE, flat({("a",): 1}))
+    store.write_building(SPOKE, Building({("b",): 2}))
+    real = FolderStore.drop_id
+    stops = [True]
+
+    def stop(self: FolderStore, key: ResourceKey) -> None:
+        if stops:
+            stops.pop()
+            raise RuntimeError("stopped")
+        real(self, key)
+
+    monkeypatch.setattr(FolderStore, "drop_id", stop)
+    with pytest.raises(RuntimeError, match="stopped"):
+        forget(store, SPOKE)
+    assert files(tmp_path) == ["lab/ids.yaml"]
+    assert SPOKE in FolderStore(tmp_path, "lab").load().ids
+    forget(store, SPOKE)
+    assert SPOKE not in FolderStore(tmp_path, "lab").load().ids
