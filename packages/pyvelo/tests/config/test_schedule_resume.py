@@ -1,5 +1,6 @@
 from collections.abc import Sequence
 from dataclasses import replace
+from functools import cache
 from typing import Final
 
 import pytest
@@ -21,7 +22,13 @@ from schedule_helpers import (
 )
 
 DOCS: Final = check(load_documents(HUB_AND_SPOKES))
-FULL: Final = schedule(plan_offline(DOCS), DOCS, {}).steps
+
+
+@cache
+def full() -> tuple[Step, ...]:
+    return schedule(plan_offline(DOCS), DOCS, {}).steps
+
+
 WANTED: Final = {key: observed_flat(o) for key, o in observed(DOCS).items()}
 ROLE_CALLS: Final = (ops.EnableHub, ops.EnableBackhaul)
 SPOKE_SETTINGS_RESUMED: Final = [
@@ -50,7 +57,7 @@ def recorded_by(done: Sequence[Step]) -> set[ResourceKey]:
     return {
         key
         for key in created_by(done)
-        if all(s in done for s in FULL if s.resource == key)
+        if all(s in done for s in full() if s.resource == key)
     }
 
 
@@ -65,15 +72,15 @@ def repeatable(step: Step) -> bool:
     return isinstance(step, Write) or is_call(step, (ops.SetDeviceSecretsOff,))
 
 
-@pytest.mark.parametrize("k", range(1, len(FULL) + 1))
+@pytest.mark.parametrize("k", range(1, 23))
 def test_hub_and_spoke_build_resumes_safely_after_every_step(k: int) -> None:
-    done = FULL[:k]
+    done = full()[:k]
     resumed = resume(done)
     pending = created_by(done) - recorded_by(done)
     assert len(pending) <= 1
     repeated = [s for s in done if s.resource in pending and repeatable(s)]
     assert lines(resumed) == [
-        render_step(s) for s in FULL if s in repeated or s not in done
+        render_step(s) for s in full() if s in repeated or s not in done
     ]
     again = [s for s in resumed.steps if render_step(s) in lines_of(done)]
     assert all(
@@ -89,16 +96,16 @@ def test_hub_and_spoke_build_resumes_safely_after_every_step(k: int) -> None:
 
 
 def test_the_build_has_every_step_checked_above() -> None:
-    assert len(FULL) == 22
+    assert len(full()) == 22
 
 
 def test_a_finished_build_resumes_with_nothing() -> None:
-    assert resume(FULL).steps == ()
+    assert resume(full()).steps == ()
 
 
 def test_a_finished_build_with_nothing_recorded_repeats_only_unseen_steps() -> None:
-    seen = observed_after(FULL, DOCS)
-    created = created_by(FULL)
+    seen = observed_after(full(), DOCS)
+    created = created_by(full())
     replanned = plan_from(DOCS, {}, seen, tuple(created))
     assert {c.key for c in replanned.resources} == created
     resumed = schedule(replanned, DOCS, seen)
@@ -107,7 +114,7 @@ def test_a_finished_build_with_nothing_recorded_repeats_only_unseen_steps() -> N
         for s in resumed.steps
     )
     assert not any(is_call(s, (*ops.CREATES, *ROLE_CALLS)) for s in resumed.steps)
-    assert lines_of(resumed.steps) == lines_of([s for s in FULL if repeatable(s)])
+    assert lines_of(resumed.steps) == lines_of([s for s in full() if repeatable(s)])
 
 
 def test_an_edge_read_as_its_file_right_after_provisioning_gets_its_secrets_call() -> (
@@ -126,7 +133,7 @@ def test_an_edge_read_as_its_file_right_after_provisioning_gets_its_secrets_call
 
 
 def test_a_provision_interrupted_before_its_secrets_call_resumes_with_it() -> None:
-    assert lines(resume(FULL[:7]))[:2] == [
+    assert lines(resume(full()[:7]))[:2] == [
         "turn device secrets off on Edge ut1-hub-1",
         "write Edge ut1-hub-1 deviceSettings",
     ]
@@ -135,12 +142,12 @@ def test_a_provision_interrupted_before_its_secrets_call_resumes_with_it() -> No
 def test_a_spoke_profile_interrupted_after_its_create_resumes_with_its_settings() -> (
     None
 ):
-    resumed = lines(resume(FULL[:10]))
+    resumed = lines(resume(full()[:10]))
     assert resumed[: len(SPOKE_SETTINGS_RESUMED)] == SPOKE_SETTINGS_RESUMED
     assert resumed[len(SPOKE_SETTINGS_RESUMED)].startswith("provision Edge ut1-spoke-1")
 
 
 def test_a_hub_listing_done_resumes_with_the_backhaul_alone() -> None:
-    resumed = lines(resume(FULL[:12]))
+    resumed = lines(resume(full()[:12]))
     assert "enable backhaul ut1-hub-1 on Profile ut1-spoke (Global Segment)" in resumed
     assert not any(line.startswith("enable hub") for line in resumed)
