@@ -3,6 +3,8 @@
 from collections.abc import Callable, Mapping
 from typing import Any, Final
 
+from pydantic import BaseModel
+
 from pyvelo.config.bindings.desired import Desired
 from pyvelo.config.bindings.firewall_put import put_creation_settings
 from pyvelo.config.bindings.puts import (
@@ -14,6 +16,7 @@ from pyvelo.config.bindings.puts import (
     SegmentPut,
 )
 from pyvelo.config.bindings.resources_ops import CREATION_WRITES
+from pyvelo.config.flatten import owned_when_stated
 from pyvelo.config.model import Edge, Profile, ResourceKey
 from pyvelo.config.snapshot import EdgeWire, Module, ProfileWire, Snapshot, vco_id
 from pyvelo.core.json import Json, is_dict
@@ -49,6 +52,11 @@ def _puts(
     return (*EDGE_PUTS, *EDGE_SEGMENT_PUTS)
 
 
+def _stated(model: BaseModel, field: str) -> bool:
+    unstated = getattr(model, field) is None
+    return not (unstated and owned_when_stated(type(model), field))
+
+
 def put_source[W: (ProfileWire, EdgeWire)](
     wire: W, source: Module, value: Profile | Edge, ctx: Desired
 ) -> W:
@@ -60,8 +68,9 @@ def put_source[W: (ProfileWire, EdgeWire)](
         field = put.binding.field
         if isinstance(put, SegmentPut):
             segments = value.segments.items()
-            written = put.put(written, {s: getattr(g, field) for s, g in segments}, ctx)
-        else:
+            stated = {s: getattr(g, field) for s, g in segments if _stated(g, field)}
+            written = put.put(written, stated, ctx)
+        elif _stated(value, field):
             written = put.put(written, getattr(value, field), ctx)
     return written
 

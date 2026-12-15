@@ -178,7 +178,7 @@ def _write_defaults(
 
 def put_default_rules(
     wire: ProfileWire,
-    value: Mapping[str, dict[DefaultRuleName, DefaultRuleAction] | None],
+    value: Mapping[str, dict[DefaultRuleName, DefaultRuleAction]],
     ctx: Desired,
 ) -> ProfileWire:
     """*wire* with the default rules' actions of each segment named made *value*."""
@@ -186,8 +186,6 @@ def put_default_rules(
     def change(module: dict[str, Json]) -> None:
         data = as_object(module.get("data"))
         for segment, actions in value.items():
-            if actions is None:
-                continue
             entry = segment_entry(data, segment, "QOS")
             place = _place(wire, segment)
             entry["defaults"] = _write_defaults(
