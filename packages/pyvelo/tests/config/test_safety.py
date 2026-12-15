@@ -193,8 +193,8 @@ def test_delete_used_by_an_unmanaged_object_is_refused() -> None:
         Call(DeleteEdge(SPOKE_2)),
         Call(DeleteProfile(SPOKE)),
     ]
-    foreign = {ResourceKey("Edge", "other"): frozenset({SPOKE})}
-    error = refused_steps(steps, p, docs, SEEN, foreign)
+    other = ResourceKey("Edge", "other")
+    error = refused_steps(steps, p, docs, SEEN, {other: frozenset({SPOKE})})
     assert (error.step, error.problems) == (
         3,
         (

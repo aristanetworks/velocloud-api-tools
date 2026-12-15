@@ -1,5 +1,4 @@
 import copy
-import os
 from typing import Any, Final
 
 import pytest
@@ -35,7 +34,8 @@ from wire_approx import FIRST_SAVES, differences, first_save_paths
 
 type AnyPut = Put[Any, Any] | SegmentPut[Any, Any]
 
-EXAMPLES: Final = 500 if os.environ.get("HYPOTHESIS_PROFILE") == "deep" else 10
+DEEP: Final = settings.get_current_profile_name() == "deep"
+EXAMPLES: Final = settings().max_examples if DEEP else 10
 LAWS: Final = settings(
     max_examples=EXAMPLES,
     deadline=None,

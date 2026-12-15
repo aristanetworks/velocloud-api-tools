@@ -373,7 +373,7 @@ def test_an_abandoned_profile_under_an_unrecorded_edge_is_refused(
     tmp_path: Path,
 ) -> None:
     docs = without_spoke_profile(tmp_path)
-    foreign = {SPOKE_1: frozenset({SPOKE})}
+    foreign: Foreign = {SPOKE_1: frozenset({SPOKE})}
     assert refusal_text(docs, observed(docs), spoke_template(), foreign) == (
         "step 1 (delete Profile ut1-spoke): Profile ut1-spoke is still used in the"
         " VCO by Edge ut1-spoke-1, which these files do not manage"

@@ -2,6 +2,7 @@
 
 import re
 from collections.abc import Collection, Iterator, Mapping
+from dataclasses import dataclass
 
 from pyvelo.config.bindings.base import Names
 from pyvelo.config.bindings.resources_get import profile_name
@@ -10,7 +11,21 @@ from pyvelo.config.model import ResourceKey
 from pyvelo.config.read import read_edge, read_profile
 from pyvelo.config.snapshot import Snapshot, vco_id
 
-type Foreign = Mapping[ResourceKey, frozenset[ResourceKey]]
+
+@dataclass(frozen=True)
+class Configuration:
+    """A VCO configuration the snapshot shows only by its id."""
+
+    id: int
+
+    @property
+    def label(self) -> str:
+        """The configuration as text names it."""
+        return f"configuration {self.id}"
+
+
+type Referrer = ResourceKey | Configuration
+type Foreign = Mapping[Referrer, frozenset[ResourceKey]]
 
 # The VCO names an edgeHub service "<hub edge>_<configuration id>..."
 _LISTING = re.compile(r"_([0-9]+)(?:_|$)")
@@ -30,7 +45,7 @@ def _listings(snapshot: Snapshot) -> Iterator[tuple[str, int]]:
 def foreign_references(snapshot: Snapshot, managed: Collection[ResourceKey]) -> Foreign:
     """What each VCO object the files do not manage refers to, as far as shown."""
     names = Names.of(snapshot)
-    found: dict[ResourceKey, set[ResourceKey]] = {}
+    found: dict[Referrer, set[ResourceKey]] = {}
     for name, wire in snapshot.profiles.items():
         key = ResourceKey("Profile", name)
         if key in managed:
@@ -54,6 +69,10 @@ def foreign_references(snapshot: Snapshot, managed: Collection[ResourceKey]) -> 
         profile = by_id.get(configuration)
         if profile is not None and ResourceKey("Profile", profile) in managed:
             continue
-        listing = ResourceKey("Profile", profile or f"configuration {configuration}")
+        listing: Referrer = (
+            Configuration(configuration)
+            if profile is None
+            else ResourceKey("Profile", profile)
+        )
         found.setdefault(listing, set()).add(ResourceKey("Edge", hub))
     return {key: frozenset(refs) for key, refs in found.items() if refs}
