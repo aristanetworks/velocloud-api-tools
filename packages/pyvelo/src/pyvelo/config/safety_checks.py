@@ -5,7 +5,6 @@ import types
 from collections.abc import Collection, Iterable, Iterator, Mapping
 from typing import (
     Union,  # pyright: ignore[reportDeprecated]  # get_origin of an aliased union is typing.Union
-    cast,
     get_args,
     get_origin,
 )
@@ -15,7 +14,7 @@ from pydantic import BaseModel
 from pyvelo.config import operations as ops
 from pyvelo.config.compare import Action, FieldOutcome
 from pyvelo.config.flatten import FieldPath, item_type, marked, render_path, unwrap
-from pyvelo.config.markers import MarkerSite
+from pyvelo.config.markers import MarkerSite, map_keys
 from pyvelo.config.model import RESOURCES, ResourceKey
 from pyvelo.config.ownership import KeysOf, Kind, Ref
 from pyvelo.config.plan import Plan, resource_order
@@ -37,8 +36,7 @@ def unresolved(
 
 
 def _site_problems(state: State, key: ResourceKey, site: MarkerSite) -> Iterator[str]:
-    if isinstance(site.marker, Ref) and isinstance(site.value, str):
-        target = ResourceKey(site.marker.kind, site.value)
+    if (target := site.target) is not None:
         if target not in state.exists:
             yield (
                 f"{key.label} refers to {target.label},"
@@ -54,7 +52,7 @@ def _lacking(
     if not isinstance(value, dict):
         return
     dropped = state.dropped.get((key, binding_field(path)), frozenset())
-    names = sorted({str(k) for k in cast("dict[object, object]", value)} - dropped)
+    names = sorted(set(map_keys(value)) - dropped)
     for target in state.via(key, marker):
         if target not in state.exists:
             continue

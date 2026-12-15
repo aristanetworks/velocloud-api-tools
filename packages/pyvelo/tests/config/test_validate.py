@@ -6,9 +6,10 @@ import pytest
 from config_strategies import Drawn, documents, targets
 from hypothesis import given
 from pyvelo.config.load import load_documents
+from pyvelo.config.markers import references
 from pyvelo.config.model import ResourceKey, Target
 from pyvelo.config.problems import DocumentError, Problem
-from pyvelo.config.validate import check, dangling, references, validate
+from pyvelo.config.validate import check, dangling, validate
 from schedule_helpers import as_documents
 
 DATA = Path(__file__).parent / "hub_and_spokes"

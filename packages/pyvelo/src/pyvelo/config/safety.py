@@ -90,11 +90,11 @@ def _apply_write(
 ) -> None:
     key = step.resource
     cascades = [
-        (kind, at, marker, removed)
-        for kind, at, marker, target in keys_of_sites()
-        if marker.cascade
-        and target == key.kind
-        and (removed := removed_keys(step, marker.path))
+        (site, removed)
+        for site in keys_of_sites()
+        if site.marker.cascade
+        and site.target == key.kind
+        and (removed := removed_keys(step, site.marker.path))
     ]
     comparison = plan.get(key)
     by_field: dict[FieldPath, list[FieldChange]] = {}
@@ -114,10 +114,11 @@ def _apply_write(
             and not state.covered(key, c)
         ]
         state.set(key, at, "both" if rest else "desired")
-    for kind, site, marker, removed in cascades:
-        at = binding_field(site)
-        for referrer in state.referrers.get(key, ()):
-            if referrer.kind == kind and key in state.via(referrer, marker):
+    for site, removed in cascades:
+        at = binding_field(site.path)
+        referrers = state.referrers.get(key, ())
+        for referrer in (r for r in referrers if r.kind == site.referrer):
+            if key in state.via(referrer, site.marker):
                 dropped = state.dropped.get((referrer, at), frozenset())
                 state.dropped[referrer, at] = dropped | removed
 

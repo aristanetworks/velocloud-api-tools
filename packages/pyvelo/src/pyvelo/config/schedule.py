@@ -9,6 +9,7 @@ Cascade: a write that removes `KeysOf` keys covers the referrers' removals of th
 
 import heapq
 from collections.abc import Iterable, Mapping
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 
 from pyvelo.config import supported
@@ -16,10 +17,9 @@ from pyvelo.config.compare import Action, FieldChange, FieldOutcome, ResourceCom
 from pyvelo.config.defaults import with_defaults
 from pyvelo.config.flatten import FieldPath, render_path
 from pyvelo.config.load import Documents
-from pyvelo.config.markers import marker_sites
-from pyvelo.config.model import Resource, ResourceKey
+from pyvelo.config.markers import references
+from pyvelo.config.model import ResourceKey
 from pyvelo.config.operations import needs
-from pyvelo.config.ownership import Ref
 from pyvelo.config.plan import Plan, holds_refusals, resource_order
 from pyvelo.config.read import observed_flat
 from pyvelo.config.safety import ScheduleRefused, check_steps
@@ -39,7 +39,7 @@ from pyvelo.config.steps import (
     steps_for,
 )
 
-type _Graph = Mapping[ResourceKey, set[ResourceKey]]
+type _Graph = Mapping[ResourceKey, AbstractSet[ResourceKey]]
 
 
 @dataclass(frozen=True)
@@ -110,16 +110,6 @@ def _ordered(
     return order
 
 
-def _refs(value: Resource | None, among: set[ResourceKey]) -> set[ResourceKey]:
-    return {
-        key
-        for site in (marker_sites(value) if value is not None else ())
-        if isinstance(site.marker, Ref)
-        and isinstance(site.value, str)
-        and (key := ResourceKey(site.marker.kind, site.value)) in among
-    }
-
-
 def _head(key: ResourceKey, steps: ResourceSteps, *, created: bool) -> int:
     """How many leading build steps are the create and its creation steps."""
     creation = creation_steps(key)
@@ -137,7 +127,12 @@ def _needs(step: Step) -> frozenset[ResourceKey]:
 
 def _build(found: Found, created: set[ResourceKey], wanted: Wanted) -> list[Step]:
     nodes = {key for key, steps in found.items() if steps.build}
-    refs = {key: _refs(wanted.get(key), nodes) for key in nodes}
+    refs = {
+        key: references(value) & nodes
+        if (value := wanted.get(key)) is not None
+        else frozenset[ResourceKey]()
+        for key in nodes
+    }
     steps: list[Step] = []
     for members in _ordered(nodes, refs):
         if len(members) == 1 and members[0] not in refs[members[0]]:
@@ -158,7 +153,8 @@ def _remove(found: Found, observed: Seen) -> list[Step]:
     nodes = {key for key, steps in found.items() if steps.remove}
     referrers: dict[ResourceKey, set[ResourceKey]] = {key: set() for key in nodes}
     for key in nodes:
-        for target in _refs(seen_value(observed, key), nodes):
+        value = seen_value(observed, key)
+        for target in references(value) & nodes if value is not None else ():
             referrers[target].add(key)
     ordered = _ordered(nodes, referrers)
     return [s for members in ordered for m in members for s in found[m].remove]

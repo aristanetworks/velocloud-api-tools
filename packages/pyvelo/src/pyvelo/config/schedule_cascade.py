@@ -6,9 +6,8 @@ from dataclasses import replace
 from pyvelo.config.bindings.base import Source
 from pyvelo.config.compare import FieldChange, FieldOutcome, ResourceComparison
 from pyvelo.config.flatten import FieldPath, render_path
-from pyvelo.config.markers import keys_of_sites
+from pyvelo.config.markers import keys_of_sites, via_name
 from pyvelo.config.model import Resource, ResourceKey
-from pyvelo.config.ownership import KeysOf
 from pyvelo.config.read import Observation
 from pyvelo.config.safety import removed_keys
 from pyvelo.config.steps import (
@@ -33,13 +32,6 @@ def seen_value(observed: Seen, key: ResourceKey) -> Resource | None:
     return seen.value if seen is not None else None
 
 
-def _via(resource: Resource | None, site: FieldPath, marker: KeysOf) -> str | None:
-    holder: object = resource
-    for name in (*site[:-1], marker.via):
-        holder = getattr(holder, name, None)
-    return holder if isinstance(holder, str) else None
-
-
 def _applied(comparison: ResourceComparison | None) -> set[FieldPath]:
     changes = comparison.changes if comparison else ()
     return {c.path for c in changes if c.outcome is FieldOutcome.APPLY}
@@ -55,22 +47,23 @@ def covered(
 ) -> dict[ResourceKey, set[FieldPath]]:
     """The applied referrer changes a cascading removal already makes, per referrer."""
     covered: dict[ResourceKey, set[FieldPath]] = {}
-    for kind, site, marker, target in keys_of_sites():
+    for site in keys_of_sites():
+        path, marker = site.path, site.marker
         gone = {
             key.name: {
-                (*site, e) for w in _writes(s) for e in removed_keys(w, marker.path)
+                (*path, e) for w in _writes(s) for e in removed_keys(w, marker.path)
             }
             for key, s in found.items()
-            if marker.cascade and key.kind == target
+            if marker.cascade and key.kind == site.target
         }
         for referrer, comparison in comparisons.items():
-            name = _via(wanted.get(referrer), site, marker)
-            seen = _via(seen_value(observed, referrer), site, marker)
-            if referrer.kind != kind or name is None or name != seen:
+            name = via_name(wanted.get(referrer), path, marker)
+            seen = via_name(seen_value(observed, referrer), path, marker)
+            if referrer.kind != site.referrer or name is None or name != seen:
                 continue
             entries = gone.get(name, set())
             if paths := {
-                p for p in _applied(comparison) if p[: len(site) + 1] in entries
+                p for p in _applied(comparison) if p[: len(path) + 1] in entries
             }:
                 covered[referrer] = covered.get(referrer, set()) | paths
     return covered
@@ -117,18 +110,19 @@ def rerender(
 ) -> list[tuple[ResourceKey, FieldChange]]:
     """Add a write to each referrer a change rewrites; the held ones are returned."""
     held: list[tuple[ResourceKey, FieldChange]] = []
-    for kind, site, marker, target in keys_of_sites():
-        source = source_of(kind, binding_field(site))
+    for site in keys_of_sites():
+        kind, path, marker = site.referrer, site.path, site.marker
+        source = source_of(kind, binding_field(path))
         changed = {
             key.name
             for key, steps in found.items()
-            if key.kind == target and _reshapes(steps, marker.path)
+            if key.kind == site.target and _reshapes(steps, marker.path)
         }
         for referrer, value in wanted.items():
-            name = _via(value, site, marker)
+            name = via_name(value, path, marker)
             if source is None or referrer.kind != kind or name is None:
                 continue
-            via = (*site[:-1], marker.via)
+            via = (*path[:-1], marker.via)
             moved = comparisons.get(referrer)
             if name not in changed and via not in _applied(moved):
                 continue
@@ -139,11 +133,11 @@ def rerender(
                 source_of(kind, binding_field(c.path)) != source for c in steps.held
             ):
                 why = (
-                    f"not rewritten after {ResourceKey(target, name).label} changed:"
-                    f" {render_path(hold[0])} is held: {hold[1]}"
+                    f"not rewritten after {ResourceKey(site.target, name).label}"
+                    f" changed: {render_path(hold[0])} is held: {hold[1]}"
                 )
                 change = FieldChange(
-                    site, FieldOutcome.HELD, ABSENT, ABSENT, ABSENT, why
+                    path, FieldOutcome.HELD, ABSENT, ABSENT, ABSENT, why
                 )
                 held.append((referrer, change))
     return held

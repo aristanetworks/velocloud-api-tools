@@ -8,15 +8,15 @@ or drifted: checked against both), empty (created and not yet written) or held
 
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
-from typing import Final, Literal, cast
+from typing import Final, Literal
 
 from pydantic import BaseModel
 
 from pyvelo.config.compare import FieldChange
 from pyvelo.config.flatten import FieldPath
-from pyvelo.config.markers import MarkerSite, marker_sites
+from pyvelo.config.markers import MarkerSite, map_keys, marker_sites
 from pyvelo.config.model import Resource, ResourceKey
-from pyvelo.config.ownership import KeysOf, Ref
+from pyvelo.config.ownership import KeysOf
 from pyvelo.config.steps import binding_field
 
 type FieldState = Literal["observed", "desired", "both", "empty", "held"]
@@ -97,7 +97,7 @@ class State:
         if held_as == "held":
             return None
         found = [
-            _keys(self._values(side).get(key), path)
+            frozenset(map_keys(self._values(side).get(key), path))
             for side, counted in _SIDES.items()
             if held_as in counted
         ] or [frozenset[str]()]
@@ -106,8 +106,8 @@ class State:
     def via(self, key: ResourceKey, marker: KeysOf) -> Iterator[ResourceKey]:
         """The resources the `Ref` field *marker.via* of *key* names."""
         for site in self.sites(key, (marker.via,)):
-            if isinstance(site.marker, Ref) and isinstance(site.value, str):
-                yield ResourceKey(site.marker.kind, site.value)
+            if (target := site.target) is not None:
+                yield target
 
     def create(self, key: ResourceKey, base: FieldState) -> None:
         """*key* exists with every field in state *base*."""
@@ -142,15 +142,6 @@ def _referrers(
     found: dict[ResourceKey, set[ResourceKey]] = {}
     for (key, _), sites in grouped:
         for site in (s for group in sites.values() for s in group):
-            if isinstance(site.marker, Ref) and isinstance(site.value, str):
-                target = ResourceKey(site.marker.kind, site.value)
+            if (target := site.target) is not None:
                 found.setdefault(target, set()).add(key)
     return {target: frozenset(keys) for target, keys in found.items()}
-
-
-def _keys(value: object, path: FieldPath) -> frozenset[str]:
-    for name in path:
-        value = cast("object", getattr(value, name, None))
-    if not isinstance(value, dict):
-        return frozenset()
-    return frozenset(str(k) for k in cast("dict[object, object]", value))

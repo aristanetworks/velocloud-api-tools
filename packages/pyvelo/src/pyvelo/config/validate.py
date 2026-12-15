@@ -2,32 +2,22 @@
 
 from collections.abc import Iterator
 from pathlib import PurePosixPath
-from typing import cast
 
-from pyvelo.config.flatten import marked, render_path
+from pyvelo.config.flatten import render_path
 from pyvelo.config.load import Documents
-from pyvelo.config.markers import MarkerSite, marker_sites
+from pyvelo.config.markers import (
+    MarkerSite,
+    map_keys,
+    marker_sites,
+    via_kind,
+    via_name,
+)
 from pyvelo.config.model import Edge, Profile, Resource, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT, names_of
 from pyvelo.config.model.profile import PerEdge, Routed
-from pyvelo.config.ownership import KeysOf, Kind, Ref
+from pyvelo.config.ownership import KeysOf, Kind
 from pyvelo.config.problems import DocumentError, Problem
 from pyvelo.config.supported import unsupported
-
-
-def _keys(value: object) -> list[str]:
-    if not isinstance(value, dict):
-        return []
-    return [str(k) for k in cast("dict[object, object]", value)]
-
-
-def references(resource: Resource) -> frozenset[ResourceKey]:
-    """Every resource that a `Ref` field of *resource* names."""
-    return frozenset(
-        ResourceKey(m.marker.kind, m.value)
-        for m in marker_sites(resource)
-        if isinstance(m.marker, Ref) and isinstance(m.value, str)
-    )
 
 
 def _names(documents: Documents, kind: Kind) -> list[str]:
@@ -39,14 +29,14 @@ def _ref_problems(
 ) -> Iterator[Problem]:
     file = documents.files.get(key)
     for site in marker_sites(resource):
-        marker, at = site.marker, render_path(site.path)
-        if isinstance(marker, Ref) and isinstance(site.value, str):
-            if documents.get(ResourceKey(marker.kind, site.value)) is None:
-                names = names_of(_names(documents, marker.kind))
+        marker, target = site.marker, site.target
+        if target is not None:
+            if documents.get(target) is None:
+                names = names_of(_names(documents, target.kind))
                 yield Problem(
                     file,
-                    at,
-                    f"no {marker.kind} named {site.value}; name one of: {names}",
+                    render_path(site.path),
+                    f"no {target.kind} named {target.name}; name one of: {names}",
                 )
         elif isinstance(marker, KeysOf):
             yield from _keys_problems(documents, file, resource, site, marker)
@@ -59,25 +49,18 @@ def _keys_problems(
     site: MarkerSite,
     marker: KeysOf,
 ) -> Iterator[Problem]:
-    info = type(resource).model_fields[marker.via]
-    _, marks = marked(info.annotation, info.metadata)
-    ref = next((m for m in marks if isinstance(m, Ref)), None)
-    name = cast("object", getattr(resource, marker.via))
-    if ref is None or not isinstance(name, str):
+    kind = via_kind(type(resource), marker)
+    name = via_name(resource, site.path, marker)
+    source = None if name is None else documents.get(ResourceKey(kind, name))
+    if source is None:
         return
-    source = documents.get(ResourceKey(ref.kind, name))
-    if source is None or not isinstance(site.value, dict):
-        return
-    available: object = source
-    for step in marker.path:
-        available = cast("object", getattr(available, step))
-    allowed = _keys(available)
-    for key in _keys(site.value):
+    allowed = map_keys(source, marker.path)
+    for key in map_keys(site.value):
         if key not in allowed:
             yield Problem(
                 file,
                 render_path(site.path),
-                f"{key} is not one of {ref.kind.lower()} {name}'s"
+                f"{key} is not one of {kind.lower()} {name}'s"
                 f" {marker.path[-1]}; name one of: {names_of(allowed)}",
             )
 
