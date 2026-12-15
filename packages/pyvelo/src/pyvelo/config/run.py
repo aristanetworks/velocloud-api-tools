@@ -137,7 +137,7 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
     version: Callable[[], str] = _unix_ms,
 ) -> RunReport:
     """Apply *documents* to the VCO; record *commit* if the run did all and changed."""
-    state = store.load()
+    changes, state = store.changes, store.load()
     try:
         catalogue = await read_catalogue(client, enterprise=documents.target.enterprise)
         reread = reader(client, documents, store, catalogue)
@@ -168,7 +168,7 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
     )
     executed = await execute(steps, context, store, limit=limit)
     report = RunReport(planned, scheduled, None, made, executed)
-    if report.ok and store.changed:
+    if report.ok and store.changes > changes:
         store.set_applied(commit)
     return report
 

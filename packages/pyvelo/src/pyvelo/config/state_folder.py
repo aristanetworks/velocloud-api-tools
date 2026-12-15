@@ -160,21 +160,22 @@ class FolderStore:
         self._root = root
         self._home = root / target
         self._lines: dict[ResourceKey, int | None] | None = None
-        self._changed = False
+        self._changes = 0
 
     @property
-    def changed(self) -> bool:
-        """Whether any write changed a byte."""
-        return self._changed
+    def changes(self) -> int:
+        """How many writes changed a byte."""
+        return self._changes
 
     def _write(self, path: Path, text: str) -> None:
-        self._changed = _atomic(path, text) or self._changed
+        if _atomic(path, text):
+            self._changes += 1
 
     def _drop(self, *paths: Path) -> None:
         for path in paths:
             if path.exists():
                 path.unlink()
-                self._changed = True
+                self._changes += 1
 
     def _file(self, part: str, key: ResourceKey) -> Path:
         return self._home / part / folder_of(key.kind) / f"{key.name}.yaml"

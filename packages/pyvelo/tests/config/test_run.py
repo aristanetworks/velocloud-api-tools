@@ -5,6 +5,8 @@ from typing import Final
 from execute_helpers import observed_documents, record_all, store_text
 from fake_vco import FakeVco
 from pyvelo.config.load import Documents
+from pyvelo.config.model import ResourceKey
+from pyvelo.config.pending import Claims
 from pyvelo.config.plan import Plan
 from pyvelo.config.run import RunReport, apply, render_report
 from pyvelo.config.schedule_io import render_schedule
@@ -17,10 +19,14 @@ GROUP_ONLY: Final = replace(DOCS, profiles={}, edges={})
 
 
 async def run(
-    fake: FakeVco, docs: Documents, store: FolderStore, limit: int | None = None
+    fake: FakeVco,
+    docs: Documents,
+    store: FolderStore,
+    limit: int | None = None,
+    commit: str = "c1",
 ) -> RunReport:
     return await apply(
-        docs, fake.client(), store, commit="c1", limit=limit, version=lambda: "v"
+        docs, fake.client(), store, commit=commit, limit=limit, version=lambda: "v"
     )
 
 
@@ -40,11 +46,21 @@ async def test_an_address_group_applies_and_converges(tmp_path: Path) -> None:
         "lab/applied.yaml",
     }
     assert stored["lab/applied.yaml"] == 'commit: "c1"\n'
-    second = await run(fake, GROUP_ONLY, FolderStore(tmp_path, "lab"))
+    second = await run(fake, GROUP_ONLY, FolderStore(tmp_path, "lab"), commit="c2")
     assert second.ok
     assert second.plan == Plan(())
     assert writes(fake) == ["enterprise/insertObjectGroup"]
     assert store_text(tmp_path) == stored
+
+
+async def test_a_run_on_the_same_store_that_changes_nothing_keeps_the_commit(
+    tmp_path: Path,
+) -> None:
+    fake = FakeVco()
+    store = FolderStore(tmp_path, "lab")
+    assert (await run(fake, GROUP_ONLY, store)).ok
+    assert (await run(fake, GROUP_ONLY, store, commit="c2")).ok
+    assert store_text(tmp_path)["lab/applied.yaml"] == 'commit: "c1"\n'
 
 
 async def test_u1_applies_and_converges(tmp_path: Path) -> None:
@@ -101,6 +117,19 @@ async def test_a_lost_create_is_claimed_by_name(tmp_path: Path) -> None:
     )
     assert FolderStore(tmp_path, "lab").load().ids == {GROUP: made}
     assert writes(fake) == ["enterprise/insertObjectGroup"]
+
+
+async def test_a_pending_create_named_like_a_recorded_object_is_not_claimed(
+    tmp_path: Path,
+) -> None:
+    fake = FakeVco()
+    _ = await run(fake, GROUP_ONLY, FolderStore(tmp_path / "first", "lab"))
+    made = FolderStore(tmp_path / "first", "lab").load().ids[GROUP]
+    store = FolderStore(tmp_path / "second", "lab")
+    store.set_id(ResourceKey("AddressGroup", "ut1-dc-servers-old"), made)
+    store.set_pending(GROUP)
+    report = await run(fake, GROUP_ONLY, store)
+    assert report.claims == Claims({}, frozenset({GROUP}))
 
 
 async def test_a_pending_create_with_no_object_is_dropped_and_sent(

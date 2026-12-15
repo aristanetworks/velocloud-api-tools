@@ -93,11 +93,11 @@ def test_rewriting_the_same_content_changes_nothing(tmp_path: Path) -> None:
     again = FolderStore(tmp_path, "lab")
     again.write_resource(SPOKE, flat({("a",): 1}))
     again.set_pending(SPOKE)
-    assert again.changed
+    assert again.changes == 1
     other = FolderStore(tmp_path, "lab")
     other.write_resource(SPOKE, flat({("a",): 1}))
     other.set_pending(SPOKE)
-    assert not other.changed
+    assert other.changes == 0
 
 
 def test_drops_remove_files_and_lines(tmp_path: Path) -> None:
