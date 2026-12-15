@@ -17,7 +17,7 @@ from pyvelo.config.defaults import with_defaults
 from pyvelo.config.execute import Executed, execute
 from pyvelo.config.execute_record import Context
 from pyvelo.config.flatten import render_path
-from pyvelo.config.guard import Guarded, blocked, guarded
+from pyvelo.config.guard import Guarded, blocked, guarded, refreshed
 from pyvelo.config.identity import ids_by_name
 from pyvelo.config.load import Documents
 from pyvelo.config.model import RESOURCES, ResourceKey
@@ -222,7 +222,10 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
     _forget_gone(store.load(), documents, seen, store)
     state = store.load()
     observed = {key: observed_flat(o) for key, o in seen.items()}
-    guards = guarded(state, observed, state.engine_created - state.previous.keys())
+    building = state.engine_created - state.previous.keys()
+    for key, reading in refreshed(state, observed, documents, building).items():
+        store.write_building(key, reading)
+    guards = guarded(store.load(), observed, building)
     held = blocked(guards, documents)
     desired, seen = narrowed(documents, seen, held, state.ids)
     keys = {guard.key for guard in held}
