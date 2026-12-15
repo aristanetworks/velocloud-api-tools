@@ -202,20 +202,11 @@ async def test_the_step_limit_stops_after_k_steps(tmp_path: Path) -> None:
     ]
 
 
-def with_template_default_rules(docs: Documents) -> Documents:
-    cloned = observed_documents("02-hub-profile-created").profiles["ut1-hub"]
-    rules = cloned.segments[GLOBAL_SEGMENT].default_rules
-    hub = docs.profiles["ut1-hub"]
-    segment = hub.segments[GLOBAL_SEGMENT].model_copy(update={"default_rules": rules})
-    segments = {**hub.segments, GLOBAL_SEGMENT: segment}
-    return with_profile(docs, hub.model_copy(update={"segments": segments}))
-
-
 async def test_a_new_resource_is_recorded_after_its_last_build_step(
     tmp_path: Path,
 ) -> None:
     hub_file = "lab/resources/profiles/ut1-hub.yaml"
-    docs = with_template_default_rules(DOCS)
+    docs = DOCS
     for limit, built in ((4, False), (6, True)):
         root = tmp_path / str(limit)
         fake = FakeVco()
