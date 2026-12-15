@@ -9,6 +9,7 @@ from fake_vco_seed import seed
 from lab_stages import FIXTURES
 from lab_vco import ENTERPRISE, catalogue
 from pyvelo.client import VcoClient
+from pyvelo.config.bindings.helpers import as_object
 from pyvelo.config.load import Documents
 from pyvelo.config.observe import observe
 from pyvelo.config.snapshot import Snapshot
@@ -40,7 +41,7 @@ class FakeVco:
         self.calls: list[tuple[str, dict[str, Json]]] = []
         self._lose: dict[str, set[int]] = {}
         self._fail: dict[str, set[int]] = {}
-        self.after: dict[str, Callable[[dict[str, Any], Any], None]] = {}
+        self.after: dict[str, Callable[[dict[str, Json], Json], None]] = {}
         seed(self.store, stage, root)
         install(self)
 
@@ -63,9 +64,9 @@ class FakeVco:
         self._fail.setdefault(method, set()).add(self.count(method) + nth)
 
     def __call__(self, request: httpx2.Request) -> httpx2.Response:
-        body = json.loads(request.content)
-        method: str = body["method"]
-        params: dict[str, Any] = body.get("params") or {}
+        body = as_object(json.loads(request.content))
+        method = str(body["method"])
+        params = as_object(body.get("params"))
         self.calls.append((method, params))
         if len(self.calls) > CALL_CAP:
             raise AssertionError(f"more than {CALL_CAP} calls")
@@ -79,7 +80,7 @@ class FakeVco:
         return answered
 
     def _serve(
-        self, request: httpx2.Request, method: str, params: dict[str, Any]
+        self, request: httpx2.Request, method: str, params: dict[str, Json]
     ) -> httpx2.Response:
         match method:
             case "enterprise/getEnterprise":
@@ -98,13 +99,13 @@ class FakeVco:
             case _:
                 answered = self.store(request)
                 then = self.after.get(method)
-                body = cast("dict[str, Any]", answered.json())
+                body = as_object(answered.json())
                 if then is not None and "result" in body:
                     then(params, body["result"])
                 return answered
         return httpx2.Response(200, json=make_jsonrpc_response(result))
 
-    def _edge_list(self, params: dict[str, Any]) -> Json:
+    def _edge_list(self, params: dict[str, Json]) -> Json:
         answer = cast("dict[str, Any]", self.store.handle(EDGE_LIST, params))
         for row in answer["data"]:
             held = self.store.edges[row["id"]]

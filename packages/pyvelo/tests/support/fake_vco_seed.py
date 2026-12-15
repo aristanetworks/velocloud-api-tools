@@ -12,7 +12,8 @@ from lab_stages import (
     entries,
     stage_json,
 )
-from pyvelo.core.json import Json
+from pyvelo.config.bindings.helpers import as_object, rows_at
+from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.testing import ModuleStore
 
 type Row = dict[str, Any]
@@ -25,16 +26,20 @@ LICENCE_STAGE: Final = "04-hub-edge-provisioned"
 
 
 def _rows(refs: Json) -> list[Row]:
-    held = cast("dict[str, Row | list[Row]]", refs or {})
     return [
         row
-        for value in held.values()
-        for row in (value if isinstance(value, list) else [value])
+        for value in as_object(refs).values()
+        for row in (value if is_list(value) else [value])
+        if is_dict(row)
     ]
 
 
 def _modules(entry: Row) -> list[Row]:
-    return list(cast("dict[str, Row]", entry["modules"]).values())
+    return [m for m in as_object(entry["modules"]).values() if is_dict(m)]
+
+
+def _objects(value: Json) -> dict[str, dict[str, Json]]:
+    return {name: row for name, row in as_object(value).items() if is_dict(row)}
 
 
 def _hold(store: ModuleStore, row: Row, *, replace: bool = False) -> None:
@@ -87,8 +92,8 @@ def _edge(store: ModuleStore, entry: Row, profiles: dict[str, Row]) -> None:
 
 def _template(store: ModuleStore) -> None:
     root, stage = TEMPLATE
-    (found,) = entries(stage_json(stage, root), "profiles").values()
-    entry = cast("Row", found)
+    entry: Row
+    (entry,) = entries(stage_json(stage, root), "profiles").values()
     _profile(store, entry)
     config_id = entry["record"]["id"]
     store.configurations[config_id]["name"] = "template"
@@ -99,7 +104,7 @@ def _template(store: ModuleStore) -> None:
 
 def _licence() -> Row:
     found = stage_json(LICENCE_STAGE, FIXTURES)
-    edge = cast("Row", next(iter(entries(found, "edges").values())))
+    edge: Row = next(iter(entries(found, "edges").values()))
     return {**edge["record"]["licenses"][0], "name": LICENCE}
 
 
@@ -109,13 +114,13 @@ def seed(store: ModuleStore, stage: str | None, root: Path = FIXTURES) -> None:
     found = stage_json(stage, root) if stage is not None else {}
     kept = SERVICE_TYPES if stage is not None else {"cloudSecurityService"}
     css = found if stage is not None else stage_json(SPOKE_EDGES_STAGE, FIXTURES)
-    for row in cast("list[Row]", found.get("address_groups", [])):
+    for row in rows_at(found, "address_groups"):
         _hold(store, row, replace=True)
-    for row in cast("list[Row]", css.get("services", [])):
+    for row in rows_at(css, "services"):
         if row["type"] in kept:
             _hold(store, row, replace=True)
-    profiles = cast("dict[str, Row]", found.get("profiles", {}))
+    profiles: dict[str, Row] = _objects(found.get("profiles"))
     for entry in profiles.values():
         _profile(store, entry)
-    for entry in cast("dict[str, Row]", found.get("edges", {})).values():
+    for entry in _objects(found.get("edges")).values():
         _edge(store, entry, profiles)
