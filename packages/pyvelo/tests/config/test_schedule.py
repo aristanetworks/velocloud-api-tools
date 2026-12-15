@@ -1,5 +1,5 @@
 from collections import Counter
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator
 from dataclasses import replace
 from ipaddress import IPv4Address
 from pathlib import Path
@@ -15,7 +15,7 @@ from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.edge import Neighbor
 from pyvelo.config.plan import Plan, plan_offline
 from pyvelo.config.problems import Problem
-from pyvelo.config.read import Observation, observed_flat
+from pyvelo.config.read import Observation, Seen, observed_flat
 from pyvelo.config.safety import ScheduleRefused
 from pyvelo.config.schedule import schedule
 from pyvelo.config.schedule_io import plan_from, render_schedule
@@ -57,18 +57,16 @@ HUB_AND_SPOKE_BUILD = [
 ]
 
 
-def planned(docs: Documents, seen: Mapping[ResourceKey, Observation]) -> Plan:
+def planned(docs: Documents, seen: Seen) -> Plan:
     previous = {key: observed_flat(o) for key, o in seen.items()}
     return plan_from(docs, previous, seen, tuple(seen))
 
 
-def rendered(docs: Documents, seen: Mapping[ResourceKey, Observation]) -> list[str]:
+def rendered(docs: Documents, seen: Seen) -> list[str]:
     return [render_step(s) for s in schedule(planned(docs, seen), docs, seen).steps]
 
 
-def refusal(
-    docs: Documents, seen: Mapping[ResourceKey, Observation]
-) -> ScheduleRefused:
+def refusal(docs: Documents, seen: Seen) -> ScheduleRefused:
     with pytest.raises(ScheduleRefused) as caught:
         _ = schedule(planned(docs, seen), docs, seen)
     return caught.value

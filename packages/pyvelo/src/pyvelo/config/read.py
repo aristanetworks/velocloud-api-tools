@@ -198,7 +198,7 @@ def _lines(key: ResourceKey, observation: Observation) -> Iterator[str]:
         yield f"  ? {render_path(path) or '(all)'}: {reason}"
 
 
-def render_observations(observations: Mapping[ResourceKey, Observation]) -> str:
+def render_observations(observations: Seen) -> str:
     """*observations* as text: a header per resource, a line per leaf or held path."""
     return "".join(
         f"{line}\n"

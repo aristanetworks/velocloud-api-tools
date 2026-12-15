@@ -6,6 +6,7 @@ import pytest
 from lab_pairs import NORMALISATIONS
 from lab_stages import stage_json
 from put_frames import PUT_FRAMES
+from pyvelo.config.flatten import starts_with
 from pyvelo.core.json import Json, is_dict, is_list
 from wire_approx import (
     FIRST_SAVES,
@@ -107,7 +108,7 @@ def test_first_save_paths_are_the_captured_ones(kind: str, module: str) -> None:
 def test_first_save_paths_hold_no_owned_path() -> None:
     for kind, name, module, before, after in FIRST_SAVES:
         paths = first_save_paths(kind, module)
-        assert not [p for p in paths for o in OWNED if p[: len(o)] == o]
+        assert not [p for p in paths for o in OWNED if starts_with(p, o)]
         frames = [
             frame
             for (frame_kind, _), frame in PUT_FRAMES.items()

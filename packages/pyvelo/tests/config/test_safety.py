@@ -1,4 +1,4 @@
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import timedelta
 from ipaddress import IPv4Interface
@@ -25,8 +25,8 @@ from pyvelo.config.operations import (
     SetDeviceSecretsOff,
 )
 from pyvelo.config.plan import Plan, plan, plan_offline
-from pyvelo.config.read import Observation, observed_flat, read_snapshot
-from pyvelo.config.referrers import foreign_references
+from pyvelo.config.read import Observation, Seen, observed_flat, read_snapshot
+from pyvelo.config.referrers import Foreign, foreign_references
 from pyvelo.config.safety import ScheduleRefused, check_steps
 from pyvelo.config.steps import (
     Call,
@@ -54,7 +54,7 @@ HUB_1_USED = (
 )
 
 
-def planned(docs: Documents, seen: Mapping[ResourceKey, Observation]) -> Plan:
+def planned(docs: Documents, seen: Seen) -> Plan:
     flats = {key: observed_flat(o) for key, o in seen.items()}
     held = {key: o.held for key, o in seen.items() if o.held}
     return plan(docs, flats, flats, tuple(seen), held)
@@ -117,8 +117,8 @@ def refused(
     steps: Sequence[Step],
     p: Plan,
     docs: Documents,
-    seen: Mapping[ResourceKey, Observation],
-    foreign: Mapping[ResourceKey, frozenset[ResourceKey]] | None = None,
+    seen: Seen,
+    foreign: Foreign | None = None,
 ) -> ScheduleRefused:
     with pytest.raises(ScheduleRefused) as caught:
         _ = check_steps(steps, p, docs, seen, foreign or {})

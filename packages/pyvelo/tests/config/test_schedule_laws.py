@@ -1,13 +1,11 @@
-from collections.abc import Mapping
-
 from config_strategies import Drawn, documents, edges, targets
 from hypothesis import assume, example, given
 from hypothesis import strategies as st
 from pyvelo.config import operations as ops
 from pyvelo.config.load import Documents
-from pyvelo.config.model import Edge, ResourceKey, Target
+from pyvelo.config.model import Edge, Target
 from pyvelo.config.plan import Plan, plan_offline
-from pyvelo.config.read import Observation
+from pyvelo.config.read import Seen
 from pyvelo.config.safety import ScheduleRefused
 from pyvelo.config.schedule import schedule
 from pyvelo.config.steps import Call, Write
@@ -59,9 +57,7 @@ def test_every_generated_change_is_safe(target: Target, data: st.DataObject) -> 
     ), refused
 
 
-def _refusal(
-    plan: Plan, desired: Documents, observed: Mapping[ResourceKey, Observation]
-) -> ScheduleRefused | None:
+def _refusal(plan: Plan, desired: Documents, observed: Seen) -> ScheduleRefused | None:
     try:
         _ = schedule(plan, desired, observed)
     except ScheduleRefused as refused:

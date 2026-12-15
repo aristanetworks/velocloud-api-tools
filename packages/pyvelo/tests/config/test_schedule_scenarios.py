@@ -1,4 +1,3 @@
-from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 
 import pytest
@@ -9,7 +8,7 @@ from pyvelo.config.model import ResourceKey
 from pyvelo.config.plan import plan_offline
 from pyvelo.config.problems import Problem
 from pyvelo.config.read import Observation, Seen, observed_flat
-from pyvelo.config.referrers import foreign_references
+from pyvelo.config.referrers import Foreign, foreign_references
 from pyvelo.config.safety import ScheduleRefused
 from pyvelo.config.schedule import Schedule, schedule
 from pyvelo.config.schedule_io import plan_from
@@ -54,7 +53,7 @@ def run(
     docs: Documents,
     recorded: Seen,
     unrecorded: Seen | None = None,
-    foreign: Mapping[ResourceKey, frozenset[ResourceKey]] | None = None,
+    foreign: Foreign | None = None,
 ) -> Schedule:
     previous = {key: observed_flat(o) for key, o in recorded.items()}
     seen = {**recorded, **(unrecorded or {})}
@@ -76,7 +75,7 @@ def refused(
     docs: Documents,
     recorded: Seen,
     unrecorded: Seen | None = None,
-    foreign: Mapping[ResourceKey, frozenset[ResourceKey]] | None = None,
+    foreign: Foreign | None = None,
 ) -> str:
     with pytest.raises(ScheduleRefused) as caught:
         _ = run(docs, recorded, unrecorded, foreign)

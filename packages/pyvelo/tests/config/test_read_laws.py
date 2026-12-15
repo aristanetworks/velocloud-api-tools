@@ -9,7 +9,7 @@ import pytest
 from lab_pair_rows import HUB, HUB_EDGE, SPOKE, SPOKE_1, SPOKE_2, Changes
 from lab_pairs import READ_FRAMES, SEGMENT, segment
 from lab_stages import CHECK_STAGES, STAGES, WRITE_CHECKS, snapshot
-from pyvelo.config.flatten import FieldPath, flatten
+from pyvelo.config.flatten import FieldPath, flatten, starts_with
 from pyvelo.config.load import load_documents
 from pyvelo.config.model import Profile, ResourceKey
 from pyvelo.config.model.policy import (
@@ -151,10 +151,6 @@ def entries(stage: str) -> Mapping[Entry, Json | Held]:
     return found
 
 
-def under(path: FieldPath, prefix: FieldPath) -> bool:
-    return path[: len(prefix)] == prefix
-
-
 @pytest.mark.parametrize("stage", STAGES)
 def test_every_stage_reads(stage: str) -> None:
     observations = read_snapshot(snapshot(stage))
@@ -191,13 +187,13 @@ def test_clean_pairs_change_only_their_concept(
     outside = {
         (key, path)
         for key, path in differing
-        if not any(under(path, prefix) for prefix in changes.get(key, ()))
+        if not any(starts_with(path, prefix) for prefix in changes.get(key, ()))
     }
     unchanged = [
         (key, prefix)
         for key, prefixes in changes.items()
         for prefix in prefixes
-        if not any(k == key and under(path, prefix) for k, path in differing)
+        if not any(k == key and starts_with(path, prefix) for k, path in differing)
     ]
     assert (outside, unchanged) == (set(), [])
 
@@ -215,6 +211,6 @@ def test_the_built_stage_reads_as_the_files() -> None:
         for key, path in observed.keys() | files.keys()
         if (value := observed.get((key, path), ABSENT))
         != files.get((key, path), ABSENT)
-        and not any(k == key and under(path, h) and path != h for k, h in held)
+        and not any(k == key and starts_with(path, h) and path != h for k, h in held)
     }
     assert differences == EXPECTED

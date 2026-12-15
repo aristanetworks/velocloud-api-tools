@@ -1,4 +1,4 @@
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import PurePosixPath
 from unittest.mock import patch
@@ -11,7 +11,7 @@ from pyvelo.config.defaults import with_defaults
 from pyvelo.config.load import Documents, load_documents
 from pyvelo.config.model import ResourceKey, Target
 from pyvelo.config.plan import Plan, plan_offline
-from pyvelo.config.read import Observation, observed_flat
+from pyvelo.config.read import Seen, observed_flat
 from pyvelo.config.safety import ScheduleRefused, check_steps
 from pyvelo.config.safety_state import State
 from pyvelo.config.schedule import schedule
@@ -35,9 +35,7 @@ def outcome(run: Callable[[], tuple[str, ...]]) -> Outcome:
         return refusal
 
 
-def unordered_steps(
-    plan: Plan, docs: Documents, observed: Mapping[ResourceKey, Observation]
-) -> list[Step]:
+def unordered_steps(plan: Plan, docs: Documents, observed: Seen) -> list[Step]:
     wanted = dict(docs.resources())
     found = [
         steps_for(c, wanted.get(c.key), observed.get(c.key)) for c in plan.resources
@@ -49,7 +47,7 @@ def both_checks(
     steps: Sequence[Step],
     plan: Plan,
     docs: Documents,
-    observed: Mapping[ResourceKey, Observation],
+    observed: Seen,
 ) -> tuple[Outcome, Outcome]:
     defaulted = with_defaults(docs, {k: observed_flat(o) for k, o in observed.items()})
 
