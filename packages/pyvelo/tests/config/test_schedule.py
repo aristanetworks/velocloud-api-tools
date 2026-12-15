@@ -1,7 +1,6 @@
 from collections import Counter
 from collections.abc import Iterator
 from dataclasses import replace
-from ipaddress import IPv4Address
 
 import pytest
 from pyvelo.config import schedule as schedule_module
@@ -9,9 +8,8 @@ from pyvelo.config import supported
 from pyvelo.config.bindings.base import OPERATED
 from pyvelo.config.compare import FieldOutcome
 from pyvelo.config.load import Documents
-from pyvelo.config.model import Edge, Profile, Resource
+from pyvelo.config.model import Resource
 from pyvelo.config.model.common import GLOBAL_SEGMENT
-from pyvelo.config.model.edge import Neighbor
 from pyvelo.config.plan import plan_offline
 from pyvelo.config.problems import Problem
 from pyvelo.config.read import Observation, Seen
@@ -19,7 +17,19 @@ from pyvelo.config.safety import ScheduleRefused
 from pyvelo.config.schedule import schedule
 from pyvelo.config.schedule_io import render_schedule
 from pyvelo.config.steps import Write, binding_field, source_of
-from schedule_documents import DOCS, HUB_1, SEEN, SPOKE, SPOKE_1, SPOKE_2
+from schedule_documents import (
+    DOCS,
+    HUB_1,
+    SEEN,
+    SPOKE,
+    SPOKE_1,
+    SPOKE_2,
+    unlisted,
+    with_edge,
+    with_new_neighbor,
+    with_profile,
+    without,
+)
 from schedule_helpers import HUB_AND_SPOKES, planned, refusal, rendered
 
 GOLDEN = HUB_AND_SPOKES.parent / "hub_and_spokes.schedule.txt"
@@ -27,27 +37,6 @@ GOLDEN = HUB_AND_SPOKES.parent / "hub_and_spokes.schedule.txt"
 
 def refused(docs: Documents, seen: Seen) -> ScheduleRefused:
     return refusal(lambda: schedule(planned(docs, seen), docs, seen))
-
-
-def with_edge(docs: Documents, edge: Edge) -> Documents:
-    return replace(docs, edges={**docs.edges, edge.name: edge})
-
-
-def with_profile(docs: Documents, profile: Profile) -> Documents:
-    return replace(docs, profiles={**docs.profiles, profile.name: profile})
-
-
-def hub_edge_with_a_new_neighbor() -> Edge:
-    hub = DOCS.edges[HUB_1.name]
-    segment = hub.segments[GLOBAL_SEGMENT]
-    assert segment.bgp is not None
-    neighbors = {
-        **segment.bgp.neighbors,
-        IPv4Address("192.0.2.5"): Neighbor(remote_as=65200),
-    }
-    bgp = segment.bgp.model_copy(update={"neighbors": neighbors})
-    segment = segment.model_copy(update={"bgp": bgp})
-    return hub.model_copy(update={"segments": {GLOBAL_SEGMENT: segment}})
 
 
 def test_hub_and_spokes_schedule_matches_golden() -> None:
@@ -93,7 +82,7 @@ def test_retiring_everything() -> None:
 
 def test_held_changes_are_reported_not_scheduled() -> None:
     seen = {**SEEN, HUB_1: Observation(SEEN[HUB_1].value, {("vlans",): "r"})}
-    docs = with_edge(DOCS, hub_edge_with_a_new_neighbor())
+    docs = with_edge(DOCS, with_new_neighbor(DOCS.edges[HUB_1.name]))
     result = schedule(planned(docs, seen), docs, seen)
     assert result.steps == ()
     assert result.held
@@ -124,15 +113,7 @@ def test_a_refused_plan_is_not_scheduled(monkeypatch: pytest.MonkeyPatch) -> Non
 
     monkeypatch.setattr(schedule_module, "check_steps", unreachable)
     seen = {**SEEN, HUB_1: Observation(SEEN[HUB_1].value, {("vlans",): "r"})}
-    spoke = DOCS.profiles[SPOKE.name]
-    vpn = spoke.segments[GLOBAL_SEGMENT].vpn
-    assert vpn is not None
-    unlisted = vpn.model_copy(update={"hubs": (), "backhaul": ()})
-    segment = spoke.segments[GLOBAL_SEGMENT].model_copy(update={"vpn": unlisted})
-    docs = with_profile(
-        DOCS, spoke.model_copy(update={"segments": {GLOBAL_SEGMENT: segment}})
-    )
-    docs = replace(docs, edges={n: e for n, e in docs.edges.items() if n != HUB_1.name})
+    docs = without(with_profile(DOCS, unlisted(DOCS.profiles[SPOKE.name])), HUB_1)
     assert refused(docs, seen) == ScheduleRefused(
         "refused",
         ("Edge ut1-hub-1: holds what the files cannot state; deleting it is refused",),

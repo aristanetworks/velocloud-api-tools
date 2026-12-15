@@ -88,7 +88,7 @@ def copy_hub_and_spokes(tmp_path: Path) -> Path:
     return root
 
 
-def edit(root: Path, file: str, old: str, new: str) -> None:
+def edit(root: Path, file: str | PurePosixPath, old: str, new: str) -> None:
     path = root / file
     text = path.read_text()
     assert text.count(old) == 1, f"{old!r} in {file}"

@@ -7,7 +7,7 @@ from lab_stages import snapshot
 from pyvelo.config.bindings.base import Source
 from pyvelo.config.compare import FieldOutcome, ResourceComparison
 from pyvelo.config.load import Documents
-from pyvelo.config.model import Edge, Profile, ResourceKey
+from pyvelo.config.model import Profile, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.edge import EdgeVlan
 from pyvelo.config.operations import (
@@ -41,6 +41,12 @@ from schedule_documents import (
     SPOKE,
     SPOKE_1,
     SPOKE_2,
+    unlisted,
+    with_profile,
+    without,
+    without_guest,
+    without_guest_edge,
+    without_guest_profile,
 )
 from schedule_helpers import planned, refusal
 
@@ -114,44 +120,6 @@ def refused(
     return refusal(lambda: check_steps(steps, p, docs, seen, foreign or {}))
 
 
-def without_guest_profile(profile: Profile, name: str | None = None) -> Profile:
-    settings = profile.models["edge6X0"]
-    trunk = settings.interfaces["GE2"].model_copy(update={"vlans": ("corp", "voice")})
-    interfaces = {**settings.interfaces, "GE2": trunk}
-    return profile.model_copy(
-        update={
-            "name": name or profile.name,
-            "vlans": {k: v for k, v in profile.vlans.items() if k != "guest"},
-            "models": {
-                "edge6X0": settings.model_copy(update={"interfaces": interfaces})
-            },
-        }
-    )
-
-
-def without_guest_edge(edge: Edge, profile: str | None = None) -> Edge:
-    return edge.model_copy(
-        update={
-            "profile": profile or edge.profile,
-            "vlans": {k: v for k, v in edge.vlans.items() if k != "guest"},
-        }
-    )
-
-
-def without(docs: Documents, *keys: ResourceKey) -> Documents:
-    return replace(
-        docs,
-        profiles={
-            n: p
-            for n, p in docs.profiles.items()
-            if ResourceKey("Profile", n) not in keys
-        },
-        edges={
-            n: e for n, e in docs.edges.items() if ResourceKey("Edge", n) not in keys
-        },
-    )
-
-
 def test_hub_and_spoke_creation_order_is_safe() -> None:
     p = plan_offline(DOCS)
     assert check_steps(hub_and_spoke_steps(p), p, DEFAULTED, {}, {}) == ()
@@ -177,20 +145,8 @@ def test_editing_an_edge_before_its_profile_exists_is_refused() -> None:
 
 
 def test_deleting_a_listed_hub_first_is_refused() -> None:
-    spoke = DEFAULTED.profiles[SPOKE.name]
-    vpn = spoke.segments[GLOBAL_SEGMENT].vpn
-    assert vpn is not None
-    unlisted = vpn.model_copy(update={"hubs": (), "backhaul": ()})
-    segment = spoke.segments[GLOBAL_SEGMENT].model_copy(update={"vpn": unlisted})
-    docs = without(DEFAULTED, HUB_1)
-    docs = replace(
-        docs,
-        profiles={
-            **docs.profiles,
-            SPOKE.name: spoke.model_copy(
-                update={"segments": {GLOBAL_SEGMENT: segment}}
-            ),
-        },
+    docs = with_profile(
+        without(DEFAULTED, HUB_1), unlisted(DEFAULTED.profiles[SPOKE.name])
     )
     p = planned(docs, SEEN)
     steps = [Call(DeleteEdge(HUB_1)), write(p, SPOKE, "deviceSettings")]
@@ -199,33 +155,13 @@ def test_deleting_a_listed_hub_first_is_refused() -> None:
 
 
 def test_removing_a_vlan_drops_the_edges_entries() -> None:
-    docs = replace(
-        DEFAULTED,
-        profiles={
-            **DEFAULTED.profiles,
-            SPOKE.name: without_guest_profile(DEFAULTED.profiles[SPOKE.name]),
-        },
-        edges={
-            name: without_guest_edge(e) if e.profile == SPOKE.name else e
-            for name, e in DEFAULTED.edges.items()
-        },
-    )
+    docs = without_guest(DEFAULTED)
     p = planned(docs, SEEN)
     assert check_steps([write(p, SPOKE, "deviceSettings")], p, docs, SEEN, {}) == ()
 
 
 def test_removing_a_vlan_beside_a_drifted_vlan_drops_the_edges_entries() -> None:
-    docs = replace(
-        DEFAULTED,
-        profiles={
-            **DEFAULTED.profiles,
-            SPOKE.name: without_guest_profile(DEFAULTED.profiles[SPOKE.name]),
-        },
-        edges={
-            name: without_guest_edge(e) if e.profile == SPOKE.name else e
-            for name, e in DEFAULTED.edges.items()
-        },
-    )
+    docs = without_guest(DEFAULTED)
     spoke = SEEN[SPOKE].value
     assert isinstance(spoke, Profile)
     corp = spoke.vlans["corp"]

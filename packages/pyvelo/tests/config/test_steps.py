@@ -1,5 +1,3 @@
-from ipaddress import IPv4Address
-
 from pyvelo.config.bindings import BY_KIND
 from pyvelo.config.bindings.base import OPERATED
 from pyvelo.config.compare import (
@@ -11,7 +9,6 @@ from pyvelo.config.compare import (
 from pyvelo.config.flatten import FieldPath, flatten
 from pyvelo.config.model import Resource, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT
-from pyvelo.config.model.edge import Neighbor
 from pyvelo.config.model.profile import Segment
 from pyvelo.config.operations import DeleteEdge, Refused
 from pyvelo.config.read import Observation, observed_flat
@@ -31,6 +28,7 @@ from schedule_documents import (
     SPOKE,
     SPOKE_1,
     SPOKE_PROFILE_SETTINGS,
+    with_new_neighbor,
 )
 from schedule_helpers import just_provisioned, rendered, stage_read
 
@@ -208,17 +206,7 @@ def test_removing_the_only_firewall_rule_is_a_remove_write() -> None:
 
 
 def test_a_held_slice_holds_its_module() -> None:
-    hub = DEFAULTED.edges["ut1-hub-1"]
-    segment = hub.segments[GLOBAL_SEGMENT]
-    assert segment.bgp is not None
-    neighbors = {
-        **segment.bgp.neighbors,
-        IPv4Address("192.0.2.5"): Neighbor(remote_as=65200),
-    }
-    bgp = segment.bgp.model_copy(update={"neighbors": neighbors})
-    wanted = hub.model_copy(
-        update={"segments": {GLOBAL_SEGMENT: segment.model_copy(update={"bgp": bgp})}}
-    )
+    wanted = with_new_neighbor(DEFAULTED.edges["ut1-hub-1"])
     seen = Observation(SEEN[HUB_1].value, {("vlans",): "r"})
     steps = steps_for(updated(HUB_1, wanted, seen), wanted, seen)
     assert steps.build == ()

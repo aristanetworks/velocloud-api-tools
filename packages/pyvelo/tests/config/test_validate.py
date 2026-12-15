@@ -1,4 +1,3 @@
-import shutil
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
 
@@ -10,9 +9,8 @@ from pyvelo.config.markers import references
 from pyvelo.config.model import ResourceKey, Target
 from pyvelo.config.problems import DocumentError, Problem
 from pyvelo.config.validate import check, dangling, validate
-from schedule_helpers import as_documents
+from schedule_helpers import as_documents, copy_hub_and_spokes, edit
 
-DATA = Path(__file__).parent / "hub_and_spokes"
 SPOKE_1 = PurePosixPath("edges/ut1-spoke-1.yaml")
 SPOKE_2 = PurePosixPath("edges/ut1-spoke-2.yaml")
 SPOKE = PurePosixPath("profiles/ut1-spoke.yaml")
@@ -23,15 +21,7 @@ TARGET = PurePosixPath("target.yaml")
 
 @pytest.fixture
 def root(tmp_path: Path) -> Path:
-    shutil.copytree(DATA, tmp_path / "docs")
-    return tmp_path / "docs"
-
-
-def edit(root: Path, name: PurePosixPath, old: str, new: str) -> None:
-    path = root / name
-    text = path.read_text()
-    assert old in text
-    path.write_text(text.replace(old, new))
+    return copy_hub_and_spokes(tmp_path)
 
 
 def found(root: Path) -> tuple[Problem, ...]:
