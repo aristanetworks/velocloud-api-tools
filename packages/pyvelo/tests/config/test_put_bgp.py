@@ -116,6 +116,16 @@ def test_unchanged_filters_keep_id_and_version() -> None:
     assert read(written)[SEGMENT] == value
 
 
+def test_a_changed_filter_keeps_its_id() -> None:
+    value = current()
+    value = value.model_copy(update={"filters": value.filters | {"allow-dc": DENY_ALL}})
+    written = put(hub_1(), value, later())
+    (before,), (after,) = block(hub_1())["filters"], block(written)["filters"]
+    assert after["id"] == before["id"]
+    assert after["version"] == LATER
+    assert read(written)[SEGMENT] == value
+
+
 def test_a_neighbor_naming_no_filter_is_refused() -> None:
     value = current()
     neighbor = Neighbor(remote_as=65100, inbound=("missing",))
