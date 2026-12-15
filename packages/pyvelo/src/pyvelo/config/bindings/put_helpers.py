@@ -34,6 +34,8 @@ def with_module[W: ConfiguredWire](
     wire: W, name: str, change: Callable[[dict[str, Json]], None]
 ) -> W:
     """A new wire whose module *name* is a copy that *change* edits; others shared."""
+    if name not in wire.modules:
+        raise PutError(f"module {name} is not read")
     module = copy_json(wire.modules[name])
     change(module)
     return dataclasses.replace(wire, modules={**wire.modules, name: module})

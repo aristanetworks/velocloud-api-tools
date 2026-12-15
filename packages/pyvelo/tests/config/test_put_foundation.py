@@ -110,6 +110,15 @@ def test_with_module_copies_only_the_named_module() -> None:
     assert found.modules["QOS"] == {}
 
 
+def test_with_module_refuses_a_module_the_wire_lacks() -> None:
+    wire, _ = profile_at("20-spoke1-css-automation")
+    lacking = dataclasses.replace(
+        wire, modules={k: v for k, v in wire.modules.items() if k != "QOS"}
+    )
+    with pytest.raises(PutError, match="module QOS is not read"):
+        with_module(lacking, "QOS", lambda _: None)
+
+
 def test_put_keyed_keeps_unchanged_rows_as_the_same_object() -> None:
     rows: list[dict[str, Json]] = [{"k": "a", "v": 1}, {"k": "b", "v": 2}]
     found = _keyed(rows, [("a", 1), ("b", 3)], ordered=False)
