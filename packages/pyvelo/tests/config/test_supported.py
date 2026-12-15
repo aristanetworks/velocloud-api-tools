@@ -4,12 +4,17 @@ from typing import Final
 
 import pytest
 from lab_stages import snapshot
+from pyvelo.config.bindings.interfaces_put import PORT_TEMPLATES
 from pyvelo.config.load import Documents, load_documents
 from pyvelo.config.model import Edge, Profile, ResourceKey
 from pyvelo.config.model.profile import Access, Routed
 from pyvelo.config.problems import Problem
 from pyvelo.config.read import read_snapshot
-from pyvelo.config.supported import unsupported, unsupported_changes
+from pyvelo.config.supported import (
+    PORT_KINDS_CHANGEABLE,
+    unsupported,
+    unsupported_changes,
+)
 from pyvelo.config.validate import validate
 
 DATA: Final = Path(__file__).parent / "hub_and_spokes"
@@ -198,3 +203,7 @@ def test_a_new_resource_refuses_nothing() -> None:
     assert (
         list(unsupported_changes(edge_at("17-spoke-edges", "ut1-spoke-1"), None)) == []
     )
+
+
+def test_every_changeable_port_family_has_templates() -> None:
+    assert {family for _, family in PORT_TEMPLATES} == PORT_KINDS_CHANGEABLE
