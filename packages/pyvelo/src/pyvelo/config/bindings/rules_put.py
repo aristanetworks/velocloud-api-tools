@@ -12,6 +12,7 @@ from pyvelo.config.model.profile import Destination
 from pyvelo.core.json import Json, is_dict
 
 GROUP_REF: Final = "objectGroup:addressGroup"
+GROUP_KEYS: Final = frozenset({"sAddressGroup", "dAddressGroup"})
 
 
 def rule_name(row: dict[str, Json]) -> str | None:
@@ -58,7 +59,7 @@ def write_destination(
 def _used_groups(node: Json) -> Iterator[str]:
     if is_dict(node):
         for key, value in node.items():
-            if key.endswith("AddressGroup") and value is not None:
+            if key in GROUP_KEYS and value is not None:
                 yield str(value)
             else:
                 yield from _used_groups(value)

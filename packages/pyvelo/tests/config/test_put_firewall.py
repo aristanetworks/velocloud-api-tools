@@ -244,6 +244,16 @@ def test_a_put_leaves_another_rules_unknown_group_alone() -> None:
     assert "00000000-dead" not in group_ids(written)
 
 
+def test_a_key_merely_ending_in_address_group_is_not_a_group_use() -> None:
+    stage = "20-spoke1-css-automation"
+    wire = spoke(stage)
+    group = rule_group(wire)
+    kept = rule(wire, "AllowAny")
+    kept["match"]["xAddressGroup"] = group
+    written = put(wire, (ALLOW_ANY,), stage)
+    assert firewall(written)["refs"] is None
+
+
 def test_a_group_ref_row_is_kept_by_logical_id() -> None:
     stage = "20-spoke1-css-automation"
     wire = spoke(stage)
