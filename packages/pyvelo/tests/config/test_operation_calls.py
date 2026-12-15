@@ -1,0 +1,217 @@
+from contextlib import suppress
+from ipaddress import IPv4Network
+from typing import Any, cast
+
+import pytest
+from fake_vco import FakeVco, snapshot_of
+from fake_vco_behaviours import NotModelled
+from pyvelo.config.bindings.desired import Desired
+from pyvelo.config.bindings.module_writes import module_payload
+from pyvelo.config.bindings.operation_calls import OperationError, send, write_module
+from pyvelo.config.model import ResourceKey
+from pyvelo.config.operations import (
+    AssignProfile,
+    CreateAddressGroup,
+    CreateProfile,
+    DeleteAddressGroup,
+    DeleteEdge,
+    DeleteProfile,
+    DisableBackhaul,
+    DisableHub,
+    EnableBackhaul,
+    EnableHub,
+    Operation,
+    ProvisionEdge,
+    SetDeviceSecretsOff,
+    UpdateAddressGroup,
+)
+from schedule_documents import DOCS, GROUP, HUB, HUB_1, SPOKE, SPOKE_1, SPOKE_2
+
+GLOBAL = "Global Segment"
+NEW_GROUP = ResourceKey("AddressGroup", "ut1-new-group")
+PREFIXES = (IPv4Network("10.9.0.0/24"),)
+
+
+def prefix_pairs(params: dict[str, Any]) -> list[tuple[str, str]]:
+    return [(r["ip"], r["mask"]) for r in cast("list[dict[str, str]]", params["data"])]
+
+
+async def sent(stage: str, op: Operation) -> tuple[FakeVco, int | None]:
+    fake = FakeVco(stage)
+    found = await snapshot_of(fake, DOCS)
+    fake.calls.clear()
+    made = await send(fake.client(), op, found, Desired.of(found, "v"))
+    return fake, made
+
+
+async def last_call(stage: str, op: Operation) -> tuple[str, dict[str, Any]]:
+    fake, _ = await sent(stage, op)
+    assert len(fake.calls) == 1
+    return fake.calls[-1]
+
+
+async def test_enable_hub_names_the_segment_object_not_the_segment() -> None:
+    assert await last_call(
+        "07-spoke-profile-created", EnableHub(SPOKE, HUB_1, GLOBAL)
+    ) == (
+        "edge/enableEdgeForEdgeHub",
+        {
+            "id": 7590,
+            "configurationId": 11871,
+            "moduleId": 59415,
+            "segmentObjectId": 26614,
+            "enterpriseId": 1,
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    ("op", "method"),
+    [
+        (EnableBackhaul(SPOKE, HUB_1, GLOBAL), "edge/enableEdgeForBackHaul"),
+        (DisableBackhaul(SPOKE, HUB_1, GLOBAL), "edge/disableEdgeForBackHaul"),
+        (DisableHub(SPOKE, HUB_1, GLOBAL), "edge/disableEdgeForEdgeHub"),
+    ],
+)
+async def test_hub_role_calls_take_the_same_ids(op: Operation, method: str) -> None:
+    fake = FakeVco("17-spoke-edges")
+    found = await snapshot_of(fake, DOCS)
+    fake.calls.clear()
+    with suppress(NotModelled):
+        _ = await send(fake.client(), op, found, Desired.of(found, "v"))
+    called, params = fake.calls[-1]
+    assert called == method
+    assert params == {
+        "id": 7590,
+        "configurationId": 11871,
+        "moduleId": 59415,
+        "segmentObjectId": 26614,
+        "enterpriseId": 1,
+    }
+    assert len(fake.calls) == 1
+
+
+async def test_provision_edge_returns_the_new_id() -> None:
+    op = ProvisionEdge(SPOKE_1, SPOKE, "edge6X0", "lab-licence")
+    fake, made = await sent("08-hub-designated", op)
+    method, params = fake.calls[-1]
+    assert len(fake.calls) == 2
+    assert fake.calls[0][0] == "license/getEnterpriseEdgeLicenses"
+    assert method == "edge/edgeProvision"
+    assert params["configurationId"] == 11871
+    assert params["modelNumber"] == "edge6X0"
+    assert params["name"] == "ut1-spoke-1"
+    assert params["edgeLicenseId"] == fake.store.object_store.licenses[0]["id"]
+    assert made is not None
+    assert made in fake.store.edges
+
+
+async def test_create_profile_returns_the_new_id() -> None:
+    fake, made = await sent("00-baseline", CreateProfile(HUB))
+    assert fake.calls[-1] == (
+        "configuration/cloneEnterpriseTemplate",
+        {"name": "ut1-hub", "enterpriseId": 1},
+    )
+    assert made is not None
+
+
+async def test_set_device_secrets_off() -> None:
+    assert await last_call("17-spoke-edges", SetDeviceSecretsOff(HUB_1)) == (
+        "edge/setSecureDeviceSecretsOption",
+        {"edgeId": 7590, "value": False, "enterpriseId": 1},
+    )
+
+
+async def test_assign_profile_records_its_request() -> None:
+    fake = FakeVco("17-spoke-edges")
+    found = await snapshot_of(fake, DOCS)
+    with pytest.raises(NotModelled):
+        _ = await send(
+            fake.client(),
+            AssignProfile(SPOKE_2, HUB),
+            found,
+            Desired.of(found, "v"),
+        )
+    method, params = fake.calls[-1]
+    assert method == "edge/setEdgeEnterpriseConfiguration"
+    assert params["enterpriseId"] == 1
+    assert set(params) == {"edgeId", "configurationId", "enterpriseId"}
+
+
+async def test_create_address_group_returns_the_new_id() -> None:
+    fake, made = await sent("17-spoke-edges", CreateAddressGroup(NEW_GROUP, PREFIXES))
+    method, params = fake.calls[-1]
+    assert (method, params["name"], params["type"]) == (
+        "enterprise/insertObjectGroup",
+        "ut1-new-group",
+        "address_group",
+    )
+    assert prefix_pairs(params) == [("10.9.0.0", "255.255.255.0")]
+    assert made is not None
+
+
+async def test_update_address_group_sends_its_id_and_prefixes() -> None:
+    method, params = await last_call(
+        "17-spoke-edges", UpdateAddressGroup(GROUP, PREFIXES)
+    )
+    assert method == "enterprise/updateObjectGroup"
+    assert prefix_pairs(params) == [("10.9.0.0", "255.255.255.0")]
+    assert set(params) == {"id", "data", "enterpriseId"}
+
+
+@pytest.mark.parametrize(
+    ("stage", "op", "method"),
+    [
+        ("17-spoke-edges", DeleteEdge(SPOKE_1), "edge/deleteEdge"),
+        (
+            "07-spoke-profile-created",
+            DeleteProfile(SPOKE),
+            "configuration/deleteConfiguration",
+        ),
+        ("17-spoke-edges", DeleteAddressGroup(GROUP), "enterprise/deleteObjectGroup"),
+    ],
+)
+async def test_deletes_send_the_resources_id(
+    stage: str, op: Operation, method: str
+) -> None:
+    called, params = await last_call(stage, op)
+    assert called == method
+    assert params["enterpriseId"] == 1
+    assert isinstance(params["id"], int)
+
+
+async def test_an_unknown_hub_is_named() -> None:
+    ghost = ResourceKey("Edge", "ut1-hub-9")
+    fake = FakeVco("07-spoke-profile-created")
+    found = await snapshot_of(fake, DOCS)
+    with pytest.raises(OperationError, match="no Edge named 'ut1-hub-9' in the VCO"):
+        _ = await send(
+            fake.client(),
+            EnableHub(SPOKE, ghost, GLOBAL),
+            found,
+            Desired.of(found, "v"),
+        )
+    assert fake.calls[-1][0] != "edge/enableEdgeForEdgeHub"
+
+
+async def test_an_unknown_licence_is_named() -> None:
+    fake = FakeVco("08-hub-designated")
+    found = await snapshot_of(fake, DOCS)
+    op = ProvisionEdge(SPOKE_1, SPOKE, "edge6X0", "no-such-licence")
+    with pytest.raises(OperationError, match="no licence named 'no-such-licence'"):
+        _ = await send(fake.client(), op, found, Desired.of(found, "v"))
+
+
+async def test_write_module_sends_data_and_refs() -> None:
+    fake = FakeVco("17-spoke-edges")
+    found = await snapshot_of(fake, DOCS)
+    module_id, data, refs = module_payload(
+        found.profiles["ut1-spoke"], "deviceSettings"
+    )
+    await write_module(fake.client(), module_id, data, refs, 1)
+    method, params = fake.calls[-1]
+    assert method == "configuration/updateConfigurationModule"
+    assert params["id"] == module_id
+    assert params["enterpriseId"] == 1
+    assert params["_update"] == {"data": data, "refs": refs}
+    assert "version" not in params

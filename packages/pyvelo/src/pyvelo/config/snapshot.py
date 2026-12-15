@@ -69,6 +69,8 @@ class Snapshot:
     """Every listed edge's name by logical ID, read or not."""
     address_group_names: Mapping[str, str]
     """Every listed address group's name by logical ID, read or not."""
+    enterprise_id: int | None = None
+    """The enterprise the snapshot was read from, when read from a VCO."""
 
 
 def _object(value: Json) -> dict[str, Json]:
