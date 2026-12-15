@@ -129,8 +129,8 @@ EMPTY_REFUSED: Final[Mapping[tuple[str, str], Callable[[Path], None]]] = {
 }
 
 
-def test_no_binding_field_confuses_none_with_empty(tmp_path: Path) -> None:
-    found: list[tuple[str, str]] = []
+def optional_collections() -> set[tuple[str, type[BaseModel], str]]:
+    found: set[tuple[str, type[BaseModel], str]] = set()
     for kind, registries in BY_KIND.items():
         bound = [(RESOURCES[kind], b.field) for b in registries.resource]
         bound += [(SEGMENT_MODELS[kind], b.field) for b in registries.segment]
@@ -139,10 +139,38 @@ def test_no_binding_field_confuses_none_with_empty(tmp_path: Path) -> None:
             _, shape = shape_of(annotation, model.model_fields[field].metadata)
             collection = isinstance(shape, KeyedMap | Set | Ordered)
             if collection and type(None) in get_args(annotation):
-                found.append((model.__name__, field))
-    assert set(found) <= EMPTY_REFUSED.keys(), found
+                found.add((kind, model, field))
+    return found
+
+
+def test_default_rules_are_the_only_optional_collection_binding_field() -> None:
+    assert {(k, f) for k, _, f in optional_collections()} == {
+        ("Profile", "default_rules")
+    }
+
+
+def test_no_binding_field_confuses_none_with_empty(tmp_path: Path) -> None:
+    found = {(m.__name__, f) for _, m, f in optional_collections()}
+    assert found <= EMPTY_REFUSED.keys(), found
     for key in found:
         EMPTY_REFUSED[key](tmp_path / "_".join(key))
+
+
+def test_empty_default_rules_plan_as_unstated_ones_do() -> None:
+    hub = stage_read("17-spoke-edges", HUB).value
+    assert isinstance(hub, Profile)
+    segment = hub.segments[GLOBAL_SEGMENT]
+    assert segment.default_rules
+    seen = flatten(hub)
+
+    def planned(rules: object) -> tuple[FieldChange, ...]:
+        stated = segment.model_copy(update={"default_rules": rules})
+        wanted = flatten(hub.model_copy(update={"segments": {GLOBAL_SEGMENT: stated}}))
+        return compare_resource(HUB, seen, wanted, seen, engine_created=True).changes
+
+    empty, unstated = planned({}), planned(None)
+    assert empty == unstated
+    assert {c.outcome for c in empty} == {FieldOutcome.RELEASED}
 
 
 def apply_changes(
