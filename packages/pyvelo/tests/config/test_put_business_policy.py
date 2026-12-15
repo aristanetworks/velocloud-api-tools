@@ -3,7 +3,7 @@ from ipaddress import IPv4Network
 from typing import Any, Final
 
 import pytest
-from lab_stages import edited, profile_at, readable
+from lab_stages import edited, profile_at, readable, snapshot
 from put_context import desired_at
 from pyvelo.config.bindings.business_policy_get import (
     BUSINESS_POLICY,
@@ -12,12 +12,14 @@ from pyvelo.config.bindings.business_policy_get import (
 )
 from pyvelo.config.bindings.desired import PutError
 from pyvelo.config.bindings.helpers import module_refs
+from pyvelo.config.bindings.module_writes import put_source
 from pyvelo.config.bindings.puts import (
     BUSINESS_POLICY_PUT,
     DEFAULT_RULE_ACTIONS_PUT,
     FIREWALL_PUT,
     PROFILE_SEGMENT_PUTS,
 )
+from pyvelo.config.model import Profile, ResourceKey
 from pyvelo.config.model.policy import (
     BusinessPolicyRule,
     DefaultRuleAction,
@@ -25,6 +27,7 @@ from pyvelo.config.model.policy import (
     PolicyAction,
     PolicyMatch,
 )
+from pyvelo.config.read import read_snapshot
 from pyvelo.config.snapshot import ProfileWire
 from templates_at import key_paths
 
@@ -110,7 +113,14 @@ def test_default_rows_are_never_added_or_removed() -> None:
 
 def test_unset_default_rules_are_left_alone() -> None:
     stage = "30-default-rules-saved"
-    assert defaults(put_defaults(stage, None)) == defaults(profile_at(stage)[0])
+    wire = profile_at(stage)[0]
+    found = read_snapshot(snapshot(stage))[ResourceKey("Profile", "ut1-spoke")].value
+    assert isinstance(found, Profile)
+    assert found.segments[SEGMENT].default_rules is not None
+    unset = found.segments[SEGMENT].model_copy(update={"default_rules": None})
+    value = found.model_copy(update={"segments": {SEGMENT: unset}})
+    written = put_source(wire, "QOS", value, desired_at(stage))
+    assert written.modules["QOS"] == wire.modules["QOS"]
 
 
 def test_a_default_rule_the_segment_lacks_is_a_put_error() -> None:

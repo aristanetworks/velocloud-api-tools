@@ -4,6 +4,7 @@ from typing import Any, Final
 
 from lab_stages import FIXTURES, Stage, snapshot
 from pyvelo.config import bindings
+from pyvelo.config.bindings import module_writes
 from pyvelo.config.bindings.base import Names, SegmentBinding, Unrepresentable
 from pyvelo.config.bindings.desired import Desired
 from pyvelo.config.model import ResourceKey
@@ -39,14 +40,7 @@ def resources_at(stage: str, root: Path = FIXTURES) -> tuple[ResourceKey, ...]:
 
 
 def wire_of(stage: str, key: ResourceKey, root: Path = FIXTURES) -> Wire:
-    found = snapshot(stage, root)
-    match key.kind:
-        case "Profile":
-            return found.profiles[key.name]
-        case "Edge":
-            return found.edges[key.name]
-        case "AddressGroup":
-            return found.address_groups[key.name]
+    return module_writes.wire_of(snapshot(stage, root), key)
 
 
 def holds(binding: Any, wire: Wire, stage: Stage) -> bool:
