@@ -21,6 +21,7 @@ INSERT: Final = "configuration/insertConfigurationModule"
 MISSING_ADDRESS: Final = "Missing cidr IP address VLAN id [<id>]"
 EDGE_KEPT: Final = ("cidrIp", "cidrPrefix", "netmask", "baseDhcpAddr", "numDhcpAddr")
 TEMPLATE_KEPT: Final = ("metadata", "schemaVersion")
+PROFILE_KEPT: Final = ("configurationType", "schemaVersion")
 
 
 class Fake(Protocol):
@@ -222,6 +223,8 @@ def _on_provision(fake: Fake, params: dict[str, Any], result: Any) -> None:
     store = fake.store
     edge_id = cast("int", result["id"])
     config_id, profile = store.stacks[edge_id]
+    held = store.configurations[profile]
+    store.configurations[config_id].update({k: held[k] for k in PROFILE_KEPT})
     service = _vnf(store, edge_id)
     for name, template in _provisioned().items():
         data = copy.deepcopy(template["data"])
