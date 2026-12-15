@@ -13,7 +13,7 @@ from pyvelo.config.markers import MarkerSite, map_keys
 from pyvelo.config.model import RESOURCES, ResourceKey
 from pyvelo.config.ownership import KeysOf, Kind, Ref
 from pyvelo.config.plan import Plan, resource_order
-from pyvelo.config.referrers import Foreign
+from pyvelo.config.referrers import Configuration, Foreign, Referrer
 from pyvelo.config.safety_state import State
 from pyvelo.config.steps import Call, binding_field, holding, render_step, source_of
 from pyvelo.core.fields import is_union
@@ -85,7 +85,7 @@ def _delete_problems(
     target: ResourceKey,
     foreign: Foreign,
 ) -> Iterator[str]:
-    for referrer in sorted(foreign, key=resource_order):
+    for referrer in sorted(foreign, key=_referrer_order):
         if target in foreign[referrer]:
             yield (
                 f"{target.label} is still used in the VCO by {referrer.label},"
@@ -99,6 +99,12 @@ def _delete_problems(
                     f"cannot tell whether {referrer.label} uses {target.label}:"
                     f" {what} is held"
                 )
+
+
+def _referrer_order(referrer: Referrer) -> tuple[int, int, str]:
+    if isinstance(referrer, Configuration):
+        return 1, referrer.id, ""
+    return 0, *resource_order(referrer)
 
 
 def _kinds_at(kind: Kind, path: FieldPath) -> frozenset[Kind]:

@@ -17,7 +17,6 @@ from pyvelo.config.flatten import FieldPath, starts_with
 from pyvelo.config.markers import MarkerSite, map_keys, marker_sites
 from pyvelo.config.model import Resource, ResourceKey
 from pyvelo.config.ownership import KeysOf
-from pyvelo.config.referrers import Foreign
 from pyvelo.config.steps import binding_field
 
 type FieldState = Literal["observed", "desired", "both", "empty", "held"]
@@ -50,7 +49,7 @@ class State:
     dropped: dict[tuple[ResourceKey, FieldPath], frozenset[str]] = field(init=False)
     written: dict[ResourceKey, list[FieldChange]] = field(init=False)
     grouped: Mapping[tuple[ResourceKey, Side], _Sites] = field(init=False)
-    referrers: Foreign = field(init=False)
+    referrers: Mapping[ResourceKey, frozenset[ResourceKey]] = field(init=False)
 
     def __post_init__(self) -> None:
         """Start with nothing applied; index each desired and observed value's sites."""

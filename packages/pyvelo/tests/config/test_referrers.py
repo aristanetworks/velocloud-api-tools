@@ -1,8 +1,7 @@
 from lab_stages import snapshot
-from pyvelo.config.model import ResourceKey
 from pyvelo.config.operations import DeleteEdge
 from pyvelo.config.read import read_snapshot
-from pyvelo.config.referrers import foreign_references
+from pyvelo.config.referrers import Configuration, foreign_references
 from pyvelo.config.steps import Call
 from schedule_documents import (
     DEFAULTED,
@@ -31,8 +30,7 @@ def test_foreign_references_of_a_hub_listing() -> None:
     assert HUB_1 in found[SPOKE]
     stage = snapshot("26-delete-address-group")
     foreign = foreign_references(stage, HUB_AND_SPOKE_KEYS)
-    listing = ResourceKey("Profile", "configuration 11817")
-    assert foreign == {listing: frozenset({HUB_1})}
+    assert foreign == {Configuration(11817): frozenset({HUB_1})}
     seen = read_snapshot(stage)
     docs = without(DEFAULTED, HUB_1)
     error = refused_steps(
@@ -42,8 +40,8 @@ def test_foreign_references_of_a_hub_listing() -> None:
         1,
         (
             (
-                "Edge ut1-hub-1 is still used in the VCO by Profile configuration"
-                " 11817, which these files do not manage"
+                "Edge ut1-hub-1 is still used in the VCO by configuration 11817,"
+                " which these files do not manage"
             ),
         ),
     )
