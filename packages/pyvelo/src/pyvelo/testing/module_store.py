@@ -19,13 +19,14 @@ Ref rows are stored, completed and served as the VCO does. The enterprise object
 can point at are the store's ``objects`` (``add_object``). Refs *sent* on an update, or
 given on an insert, replace the module's ordinary rows, which are the rows of every name
 but the three ``APPEND_ONLY_REF_NAMES``; stored rows of those names are kept and sent
-ones are added. A sent row is kept only with a ``configurationId``, a ``moduleId`` (an
-insert sets it first) and an ``enterpriseObjectId``, none null, and with an object not
-in ``skipped_objects``, as the VCO skips a row whose insert fails. A kept row is stored
-with a new ``id`` and, when its object is known, the object's ``logicalId``, ``name``,
-``type``, ``object`` and ``data`` (and a ``segmentLogicalId`` from its
-``segmentObjectId``). Rows are grouped under their ``ref``: one row as an object,
-several as a list. With no refs sent the rows stay, except for an update of a
+ones are added, except one for a target a kept row holds. A sent row is kept only with
+a ``configurationId``, a ``moduleId`` (an insert sets it first) and an
+``enterpriseObjectId``, none null, and with an object not in ``skipped_objects``, as
+the VCO skips a row whose insert fails. A kept row is stored with a new ``id`` and,
+when its object is known, the object's ``logicalId``, ``name``, ``type``, ``object``
+and ``data`` (and a ``segmentLogicalId`` from its ``segmentObjectId``, null without
+one). Rows are grouped under their ``ref``: one row as an object, several as a list.
+With no refs sent the rows stay, except for an update of a
 ``deviceSettings`` or ``QOS`` module with segments and an entry in ``processor_refs``:
 an inline processor then returns its own rows, which replace the ordinary ones as given.
 A kept append-only row keeps its ``id``.
@@ -881,13 +882,13 @@ class ModuleStore:
     ) -> dict[str, Any]:
         """Hold a new ``edgeHub`` service of *edge*.
 
-        It has no roles on that profile, module and segment.
+        It has no roles on that profile, module and segment, and is named for all four.
         """
         object_id = self._new_object_id()
         self.add_object(
             object_id,
             logical_id=_generated_logical_id(object_id),
-            name=edge["name"],
+            name=f"{edge['name']}_{configuration_id}_{module_id}_{segment_object_id}",
             type_=_EDGE_HUB,
             data={"logicalId": edge["logicalId"], "roles": _no_roles()},
         )
@@ -1147,11 +1148,12 @@ class ModuleStore:
     ) -> None:
         """Replace the ordinary rows of *row* by the rows in *sent*.
 
-        It completes and skips them.
+        It completes and skips them; a sent append-only row for a held target adds none.
 
         With *module_id*, every sent row gets it as its ``moduleId`` first.
         """
         pairs = _append_only_rows(row.get("refs"))
+        held = {_target(name, kept) for name, kept in pairs}
         ordinary: list[tuple[str, dict[str, Any]]] = []
         for entry in _flatten(sent):
             if module_id is not None:
@@ -1160,8 +1162,10 @@ class ModuleStore:
             if stored is None:
                 continue
             name = stored.get("ref") or "null"
-            target = pairs if name in APPEND_ONLY_REF_NAMES else ordinary
-            target.append((name, stored))
+            if name not in APPEND_ONLY_REF_NAMES:
+                ordinary.append((name, stored))
+            elif _target(name, stored) not in held:
+                pairs.append((name, stored))
         _set_refs(row, [*ordinary, *pairs])
 
     def _replace_refs_by_processor(self, row: dict[str, Any]) -> None:
@@ -1202,8 +1206,7 @@ class ModuleStore:
         stored["data"] = _row_data(target)
         segment_id = sent.get("segmentObjectId")
         segment = self.objects.get(segment_id) if segment_id is not None else None
-        if segment is not None:
-            stored["segmentLogicalId"] = segment["logicalId"]
+        stored["segmentLogicalId"] = None if segment is None else segment["logicalId"]
         return stored
 
     def _prepare(self, new: dict[str, Any], old: dict[str, Any] | None) -> None:
@@ -1359,6 +1362,11 @@ def _flatten(refs: object) -> list[dict[str, Any]]:
         for entry in (cast("list[Any]", value) if isinstance(value, list) else [value])
         if isinstance(entry, dict)
     ]
+
+
+def _target(name: str, row: dict[str, Any]) -> tuple[str, object, object]:
+    """The ref name, object and segment a ref row points at."""
+    return name, row.get("enterpriseObjectId"), row.get("segmentObjectId")
 
 
 def _append_only_rows(refs: object) -> list[tuple[str, dict[str, Any]]]:

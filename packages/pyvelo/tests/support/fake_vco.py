@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, cast, final
 
 import httpx2
+from fake_vco_behaviours import NotModelled, install
 from fake_vco_seed import seed
 from lab_stages import FIXTURES
 from lab_vco import ENTERPRISE, catalogue
@@ -16,6 +17,8 @@ from pyvelo.testing import ModuleStore, make_jsonrpc_response, make_transport
 from pyvelo.wire.families import family_of
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from pyvelo.config.ownership import Kind
 
 CALL_CAP: Final = 2000
@@ -28,10 +31,6 @@ PROVISION: Final = "edge/edgeProvision"
 PENDING: Final = {"activationState": "PENDING", "edgeState": "NEVER_ACTIVATED"}
 
 
-class NotModelled(AssertionError):  # noqa: N818 (named in the plan and the brief)
-    pass
-
-
 @final
 class FakeVco:
     def __init__(self, stage: str | None = None, *, root: Path = FIXTURES) -> None:
@@ -39,7 +38,9 @@ class FakeVco:
         self.calls: list[tuple[str, dict[str, Json]]] = []
         self._lose: dict[str, set[int]] = {}
         self._fail: dict[str, set[int]] = {}
+        self.after: dict[str, Callable[[dict[str, Any], Any], None]] = {}
         seed(self.store, stage, root)
+        install(self)
 
     def count(self, method: str) -> int:
         return Counter(m for m, _ in self.calls)[method]
@@ -93,7 +94,12 @@ class FakeVco:
             case "enterprise/getEnterpriseEdgeList":
                 result = self._edge_list(params)
             case _:
-                return self.store(request)
+                answered = self.store(request)
+                then = self.after.get(method)
+                body = cast("dict[str, Any]", answered.json())
+                if then is not None and "result" in body:
+                    then(params, body["result"])
+                return answered
         return httpx2.Response(200, json=make_jsonrpc_response(result))
 
     def _edge_list(self, params: dict[str, Any]) -> Json:

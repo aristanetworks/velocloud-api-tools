@@ -30,7 +30,7 @@ def _modules(entry: Row) -> list[Row]:
 
 
 def _hold(store: ModuleStore, row: Row, *, replace: bool = False) -> None:
-    object_id = cast("int", row.get("id", row.get("enterpriseObjectId")))
+    object_id = cast("int", row.get("enterpriseObjectId", row.get("id")))
     if object_id in store.objects and not replace:
         return
     store.add_object(

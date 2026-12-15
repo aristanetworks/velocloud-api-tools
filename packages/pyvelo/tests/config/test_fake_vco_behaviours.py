@@ -1,0 +1,248 @@
+import copy
+from pathlib import Path
+from typing import Any, cast
+
+import httpx2
+import pytest
+from fake_vco import FakeVco
+from fake_vco_behaviours import NotModelled
+from lab_stages import FIXTURES, WRITE_CHECKS, stage_json
+from pyvelo.client.enums.edge import ModelNumber
+from pyvelo.client.schemas.edge import CreateEdge, EnableEdgeBackHaul, EnableEdgeHub
+from pyvelo.core.json import Json, is_dict, is_list
+from pyvelo.testing.answers import ERRORS
+from wire_approx import comparable
+
+type Row = dict[str, Any]
+
+HUB_REF = "deviceSettings:vpn:edgeHub"
+CHECK2 = "02-profile-vlan-edge-rows"
+CHECK3 = "03-edge-prefix"
+CHECK10 = "10-vlan-pool-prefixes"
+
+
+def found(stage: str, root: Path = FIXTURES) -> Row:
+    return cast("Row", stage_json(stage, root))
+
+
+def module(stage: Row, kind: str, name: str, which: str = "deviceSettings") -> Row:
+    return stage[kind][name]["modules"][which]
+
+
+def held(fake: FakeVco, config_id: int, which: str = "deviceSettings") -> Row:
+    (row,) = (
+        r
+        for r in fake.store.rows.values()
+        if (r["configurationId"], r["name"]) == (config_id, which)
+    )
+    return row
+
+
+def rpc(fake: FakeVco, method: str, params: Row) -> Row:
+    body = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+    request = httpx2.Request("POST", "https://vco.example.invalid/portal/", json=body)
+    return cast("Row", fake(request).json())
+
+
+def save(fake: FakeVco, row: Row, data: Json, refs: Json) -> Row:
+    update = {"data": copy.deepcopy(data), "refs": copy.deepcopy(refs)}
+    params = {"id": row["id"], "_update": update, "returnData": True}
+    return rpc(fake, "configuration/updateConfigurationModule", params)
+
+
+def swapped(value: Json, names: dict[Any, Any]) -> Json:
+    if is_dict(value):
+        return {k: swapped(v, names) for k, v in value.items()}
+    if is_list(value):
+        return [swapped(v, names) for v in value]
+    return cast("Json", names.get(value, value))
+
+
+def ref_data(row: Row) -> dict[str, Json]:
+    refs = cast("dict[str, Row]", row.get("refs") or {})
+    return {name: ref["data"] for name, ref in refs.items() if is_dict(ref)}
+
+
+async def test_provisioning_copies_the_profiles_routed_rows() -> None:
+    fake = FakeVco("03-hub-ge4-routed")
+    after = found("04-hub-edge-provisioned")
+    record = after["edges"]["ut1-hub-1"]["record"]
+    made = await fake.client().create_edge(
+        CreateEdge(
+            configuration_id=after["profiles"]["ut1-hub"]["record"]["id"],
+            name="ut1-hub-1",
+            model_number=ModelNumber.EDGE6_X0,
+            edge_license_id=record["licenses"][0]["id"],
+        )
+    )
+    (vnf,) = (o for o in fake.store.objects.values() if o.get("edgeId") == made.id_)
+    (want,) = after["services"]
+    names = {k: want[k] for k in ("id", "logicalId", "name")}
+    names = {vnf[k]: v for k, v in names.items()} | {made.id_: record["id"]}
+    config_id, _ = fake.store.stacks[made.id_]
+    for which in ("deviceSettings", "firewall"):
+        expected = module(after, "edges", "ut1-hub-1", which)
+        assert swapped(comparable(held(fake, config_id, which)), names) == comparable(
+            expected
+        )
+    keys = ("id", "logicalId", "name", "type", "object", "data", "edgeId")
+    assert swapped({k: vnf[k] for k in keys}, names) == {k: want[k] for k in keys}
+
+
+async def test_enabling_a_hub_creates_its_service_and_ref() -> None:
+    fake = FakeVco("07-spoke-profile-created")
+    after = found("08-hub-designated")
+    spoke = module(after, "profiles", "ut1-spoke")
+    hub_row = spoke["refs"][HUB_REF]
+    _ = await fake.client().enable_edge_hub(
+        EnableEdgeHub(
+            id_=after["edges"]["ut1-hub-1"]["record"]["id"],
+            configuration_id=spoke["configurationId"],
+            module_id=spoke["id"],
+            segment_object_id=hub_row["segmentObjectId"],
+        )
+    )
+    (service,) = (o for o in fake.store.objects.values() if o["type"] == "edgeHub")
+    (want,) = (s for s in after["services"] if s["type"] == "edgeHub")
+    names = {service["id"]: want["id"], service["logicalId"]: want["logicalId"]}
+    row = held(fake, spoke["configurationId"])
+    assert swapped(comparable(row["refs"]), names) == comparable(spoke["refs"])
+    assert ref_data(row) == ref_data(spoke)
+    keys = ("id", "logicalId", "name", "type", "data", "edgeId")
+    assert swapped({k: service[k] for k in keys}, names) == {k: want[k] for k in keys}
+
+
+async def test_the_backhaul_call_sets_only_the_role() -> None:
+    fake = FakeVco("06-backhaul-role.3-backhaul-off-ref-copy", root=WRITE_CHECKS)
+    after = found("06-backhaul-role.4-enable-backhaul-id", WRITE_CHECKS)
+    spoke = module(after, "profiles", "chk-6-sp")
+    _ = await fake.client().enable_edge_backhaul(
+        EnableEdgeBackHaul(
+            id_=after["edges"]["chk-6-h"]["record"]["id"],
+            configuration_id=spoke["configurationId"],
+            module_id=spoke["id"],
+            segment_object_id=spoke["refs"][HUB_REF]["segmentObjectId"],
+        )
+    )
+    for kind in ("profiles", "edges"):
+        for entry in after[kind].values():
+            for which, expected in entry["modules"].items():
+                row = held(fake, expected["configurationId"], which)
+                assert comparable(row) == comparable(expected)
+                assert ref_data(row) == ref_data(expected)
+    for service in after["services"]:
+        assert fake.store.objects[service["id"]]["data"] == service["data"]
+
+
+def test_a_save_reissues_ref_row_ids() -> None:
+    fake = FakeVco("10-vlans")
+    before = module(found("10-vlans"), "profiles", "ut1-spoke")
+    after = module(found("11-spoke-prune-models"), "profiles", "ut1-spoke")
+    assert "result" in save(fake, before, after["data"], before["refs"])
+    row = held(fake, before["configurationId"])
+    assert comparable(row) == comparable(after)
+
+    def rows(of: Row) -> dict[str, Row]:
+        return cast("dict[str, Row]", of["refs"])
+
+    assert {r["id"] for r in rows(row).values()}.isdisjoint(
+        r["id"] for r in rows(before).values()
+    )
+    targets = ("enterpriseObjectId", "segmentObjectId")
+    assert {n: [r[k] for k in targets] for n, r in rows(row).items()} == {
+        n: [r[k] for k in targets] for n, r in rows(before).items()
+    }
+
+
+def profile_write(check: str, before: str, after: str) -> None:
+    number = check[:2].lstrip("0")
+    profile, edge = f"chk-{number}-p", f"chk-{number}-e"
+    start = found(f"{check}.{before}", WRITE_CHECKS)
+    end = found(f"{check}.{after}", WRITE_CHECKS)
+    fake = FakeVco(f"{check}.{before}", root=WRITE_CHECKS)
+    sent = module(start, "profiles", profile)
+    assert "result" in save(
+        fake, sent, module(end, "profiles", profile)["data"], sent["refs"]
+    )
+    expected = module(end, "edges", edge)
+    row = held(fake, expected["configurationId"])
+    assert comparable(row) == comparable(expected)
+    assert row["version"] == module(start, "edges", edge)["version"]
+
+
+def test_a_profile_write_adds_edge_rows_for_a_new_vlan() -> None:
+    profile_write(CHECK2, "0-setup", "1-add-vlan-and-change-lease")
+
+
+def test_a_profile_write_removes_edge_rows_of_a_deleted_vlan() -> None:
+    profile_write(
+        CHECK2, "1-add-vlan-and-change-lease", "2-remove-addressed-per-edge-vlan"
+    )
+
+
+def test_a_profile_rewrite_keeps_an_edge_prefix() -> None:
+    profile_write(CHECK3, "2-edge-prefix-25-pool-fitted", "3-profile-rewrite")
+
+
+def test_a_vlan_id_change_is_not_modelled() -> None:
+    stage = f"{CHECK2}.1-add-vlan-and-change-lease"
+    fake = FakeVco(stage, root=WRITE_CHECKS)
+    sent = module(found(stage, WRITE_CHECKS), "profiles", "chk-2-p")
+    data = copy.deepcopy(sent["data"])
+    (guest,) = (n for n in data["lan"]["networks"] if n["name"] == "guest")
+    guest["vlanId"] = 30
+    data["models"]["edge6X0"]["lan"]["interfaces"][1]["vlanIds"] = [30]
+    with pytest.raises(NotModelled, match="'guest' to ID 30"):
+        _ = save(fake, sent, data, sent["refs"])
+    assert held(fake, sent["configurationId"])["data"] == sent["data"]
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "kind", "name"),
+    [
+        ("0-setup", "1-profile-pools", "profiles", "chk-10-p"),
+        ("1-profile-pools", "2-edge-addresses", "edges", "chk-10-e"),
+    ],
+)
+def test_a_first_device_settings_save_fills_nothing(
+    before: str, after: str, kind: str, name: str
+) -> None:
+    fake = FakeVco(f"{CHECK10}.{before}", root=WRITE_CHECKS)
+    sent = module(found(f"{CHECK10}.{before}", WRITE_CHECKS), kind, name)
+    expected = module(found(f"{CHECK10}.{after}", WRITE_CHECKS), kind, name)
+    assert "result" in save(fake, sent, expected["data"], sent["refs"])
+    assert comparable(held(fake, sent["configurationId"])) == comparable(expected)
+
+
+def test_a_first_firewall_save_fills_nothing() -> None:
+    check = "07-firewall-on-create"
+    fake = FakeVco(f"{check}.0-setup", root=WRITE_CHECKS)
+    sent = module(
+        found(f"{check}.0-setup", WRITE_CHECKS), "profiles", "chk-7-p", "firewall"
+    )
+    expected = module(
+        found(f"{check}.1-first-save-unchanged", WRITE_CHECKS),
+        "profiles",
+        "chk-7-p",
+        "firewall",
+    )
+    assert "result" in save(fake, sent, expected["data"], sent.get("refs"))
+    row = held(fake, sent["configurationId"], "firewall")
+    assert comparable(row) == comparable(expected) == comparable(sent)
+
+
+def test_an_edge_write_missing_a_vlan_address_is_refused() -> None:
+    stage = f"{CHECK10}.1-profile-pools"
+    fake = FakeVco(stage, root=WRITE_CHECKS)
+    sent = module(found(stage, WRITE_CHECKS), "edges", "chk-10-e")
+    answer = save(fake, sent, sent["data"], sent["refs"])["error"]
+    entries = cast("list[Row]", answer["data"]["error"])
+    assert [e.pop("message") for e in entries] == [
+        "Missing cidr IP address VLAN id [1]"
+    ]
+    (recorded,) = (
+        e for e in ERRORS if e.condition == "Missing cidr IP address VLAN id"
+    )
+    assert answer == recorded.answer
+    assert fake.store.vpn_check
+    assert held(fake, sent["configurationId"])["version"] == sent["version"]

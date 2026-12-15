@@ -3,7 +3,8 @@ from typing import cast
 
 import httpx2
 import pytest
-from fake_vco import CLONE, FakeVco, NotModelled
+from fake_vco import CLONE, FakeVco
+from fake_vco_behaviours import NotModelled
 from lab_stages import WRITE_CHECKS, entries, snapshot, stage_json
 from pyvelo.client.schemas.edge import SetEdgeEnterpriseConfiguration
 from pyvelo.client.schemas.enterprise import GetEnterprise
