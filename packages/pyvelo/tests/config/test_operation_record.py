@@ -10,6 +10,7 @@ from pyvelo.config.bindings.resources_ops import (
     create_operation,
     delete_operation,
 )
+from pyvelo.config.bindings.vpn_get import shown_roles
 from pyvelo.config.flatten import FieldPath
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT
@@ -160,21 +161,18 @@ def test_families_partition_the_operations() -> None:
 
 
 def test_only_role_calls_are_done_by_what_a_reading_shows() -> None:
-    listed = EnableHub(SPOKE, HUB_1, SEG)
-    backhaul = EnableBackhaul(SPOKE, HUB_1, SEG)
-    everything = frozenset({*SAMPLES.values(), listed, backhaul})
+    everything = frozenset(SAMPLES.values())
     for cls, op in SAMPLES.items():
         if ROWS[cls].done != "shown":
             assert not op.done(frozenset())
             assert not op.done(everything)
     roles = (SAMPLES[EnableHub], SAMPLES[EnableBackhaul], SAMPLES[DisableBackhaul])
-    assert [r.done(frozenset()) for r in roles] == [False, False, True]
-    assert [r.done(frozenset({listed})) for r in roles] == [True, False, True]
-    assert [r.done(frozenset({listed, backhaul})) for r in roles] == [
-        True,
-        True,
-        False,
-    ]
+    for objects, done in [
+        ({}, [False, False, True]),
+        ({(SEG, HUB_1.name): False}, [True, False, True]),
+        ({(SEG, HUB_1.name): True}, [True, True, False]),
+    ]:
+        assert [r.done(shown_roles(SPOKE, objects)) for r in roles] == done
 
 
 def test_every_written_field_is_bound() -> None:

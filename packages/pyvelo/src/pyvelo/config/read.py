@@ -1,6 +1,5 @@
 """Read a snapshot into user-model resources, holding what the model cannot state."""
 
-import dataclasses
 import functools
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
@@ -12,7 +11,7 @@ from pyvelo.config import bindings
 from pyvelo.config.bindings.base import Names, Read, Unrepresentable
 from pyvelo.config.bindings.helpers import refusal
 from pyvelo.config.bindings.resources_get import profile_name
-from pyvelo.config.bindings.vpn_get import hub_objects
+from pyvelo.config.bindings.vpn_get import hub_objects, shown_roles
 from pyvelo.config.flatten import (
     FieldPath,
     Flat,
@@ -32,6 +31,7 @@ from pyvelo.config.model import (
 )
 from pyvelo.config.model.edge import EdgeSegment
 from pyvelo.config.model.profile import Segment
+from pyvelo.config.operations import Operation
 from pyvelo.config.plan import resource_order
 from pyvelo.config.snapshot import EdgeWire, ProfileWire, Snapshot
 from pyvelo.core.json import Json
@@ -46,10 +46,8 @@ class Observation:
     value: Resource
     """Validated when nothing is held; otherwise built unvalidated from what was read: read it through observed_flat."""  # noqa: E501 (one-line docstring)
     held: Mapping[FieldPath, str]
-    hub_objects: Mapping[tuple[str, str], bool] = dataclasses.field(
-        default_factory=dict
-    )
-    """A profile's edgeHub objects, by segment and hub: whether each has backhaul."""
+    shown: frozenset[Operation] = frozenset()
+    """The operations whose effect the reading already shows."""
 
 
 type Seen = Mapping[ResourceKey, Observation]
@@ -136,14 +134,16 @@ def _by_segment(
 
 def read_profile(wire: ProfileWire, names: Names) -> Observation:
     """A profile as its registered bindings read it."""
+    name = profile_name(wire)
     value, held = _assemble(
         Profile,
-        {"kind": "Profile", "name": profile_name(wire)},
+        {"kind": "Profile", "name": name},
         {b.field: b.get(wire, names) for b in bindings.PROFILE},
         Segment,
         _by_segment({b.field: b.get(wire, names) for b in bindings.PROFILE_SEGMENT}),
     )
-    return Observation(value, held, hub_objects(wire, names))
+    shown = shown_roles(ResourceKey("Profile", name), hub_objects(wire, names))
+    return Observation(value, held, shown)
 
 
 def read_edge(name: str, wire: EdgeWire, names: Names) -> Observation:
