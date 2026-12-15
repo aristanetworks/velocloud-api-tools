@@ -14,7 +14,8 @@ from execute_helpers import (
     steps_of,
     store_text,
 )
-from fake_vco import CLONE, UPDATE, FakeVco
+from fake_vco import CLONE, PROVISION, UPDATE, FakeVco
+from fake_vco_seed import LICENCE
 from lab_replay import is_write
 from lab_stages import SPOKE_EDGES_STAGE
 from pyvelo.config import execute as execute_module
@@ -26,11 +27,18 @@ from pyvelo.config.load import Documents
 from pyvelo.config.model import Profile
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.profile import Segment
-from pyvelo.config.operations import CreateProfile
+from pyvelo.config.operations import CreateProfile, ProvisionEdge
 from pyvelo.config.state import state_after, with_changes
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.steps import Call, Write
-from schedule_documents import DOCS, HUB, SPOKE, with_guest_lease, with_profile
+from schedule_documents import (
+    DOCS,
+    HUB,
+    SPOKE,
+    SPOKE_1,
+    with_guest_lease,
+    with_profile,
+)
 
 CHANGED: Final = (
     "QOS of Profile ut1-spoke changed outside the run since it was read; nothing sent"
@@ -38,6 +46,7 @@ CHANGED: Final = (
 POLICY: Final[FieldPath] = ("segments", GLOBAL_SEGMENT, "business_policy")
 CORP_LEASE: Final[FieldPath] = ("vlans", "corp", "dhcp", "lease")
 U1: Final = observed_documents(SPOKE_EDGES_STAGE)
+LICENCES: Final = "license/getEnterpriseEdgeLicenses"
 
 
 def with_rule_priority(profile: Profile, priority: str) -> Profile:
@@ -176,8 +185,26 @@ async def test_a_failed_create_stops_and_keeps_pending(tmp_path: Path) -> None:
     done = await execute([Call(CreateProfile(SPOKE))], context, store)
     assert done.stop is not None
     assert done.stop.step == 1
-    assert done.stop.reason.startswith("the call failed: ")
+    assert re.match(r"^the call failed: .*; nothing sent$", done.stop.reason)
     assert store.load().pending == {SPOKE}
+
+
+async def test_a_licence_read_whose_answer_is_lost_sends_nothing(
+    tmp_path: Path,
+) -> None:
+    fake = FakeVco("08-hub-designated")
+    store = FolderStore(tmp_path, "lab")
+    await record_all(fake, DOCS, store)
+    context = await context_for(fake, DOCS, store)
+    fake.lose_next(LICENCES)
+    op = ProvisionEdge(SPOKE_1, SPOKE, "edge6X0", LICENCE)
+    done = await execute([Call(op)], context, store)
+    assert done.stop is not None
+    assert (done.sent, done.stop.reason) == (
+        0,
+        "the call failed: cannot read the licences: the answer was lost; nothing sent",
+    )
+    assert PROVISION not in methods(fake)
 
 
 async def test_a_failed_module_write_stops(tmp_path: Path) -> None:
@@ -188,7 +215,7 @@ async def test_a_failed_module_write_stops(tmp_path: Path) -> None:
     done = await execute(steps_of(context, docs), context, store)
     assert done.stop is not None
     assert (done.done, done.sent, done.stop.step) == (0, 0, 1)
-    assert done.stop.reason.startswith("the call failed: ")
+    assert re.match(r"^the call failed: .*; nothing sent$", done.stop.reason)
     assert store_text(tmp_path) == before
 
 
@@ -242,7 +269,7 @@ async def test_a_refused_connection_sends_nothing(
     done = await execute(steps_of(context, docs), context, store)
     assert done.stop is not None
     assert done.sent == 0
-    assert done.stop.reason == "the call failed: refused"
+    assert done.stop.reason == "the call failed: refused; nothing sent"
 
 
 def writes(fake: FakeVco) -> list[str]:
@@ -542,4 +569,4 @@ async def test_a_refused_connection_on_a_call_sends_nothing(
     done = await execute(steps_of(context, DOCS), context, store)
     assert done.stop is not None
     assert done.sent == 0
-    assert done.stop.reason == "the call failed: refused"
+    assert done.stop.reason == "the call failed: refused; nothing sent"

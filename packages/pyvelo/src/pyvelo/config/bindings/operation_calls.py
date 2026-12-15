@@ -3,6 +3,8 @@
 from ipaddress import IPv4Network
 from typing import assert_never
 
+import httpx2
+
 from pyvelo.client.enums.enterprise import ObjectGroupType
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import (
@@ -166,13 +168,17 @@ async def send(  # noqa: C901, PLR0912 (one case per operation)
             )
             return made.id_
         case ProvisionEdge():
+            try:
+                licence = await _licence(client, op.licence, enterprise)
+            except httpx2.TransportError as error:
+                raise OperationError(f"cannot read the licences: {error}") from error
             provisioned = await client.create_edge(
                 CreateEdge(
                     enterprise_id=enterprise,
                     configuration_id=_id(snapshot, op.profile),
                     name=op.resource.name,
                     model_number=ModelNumber(op.model),
-                    edge_license_id=await _licence(client, op.licence, enterprise),
+                    edge_license_id=licence,
                 )
             )
             return provisioned.id_

@@ -131,7 +131,7 @@ class _Run:
             self.sent += 1
             raise _lost(error) from error
         except _FAILED as error:
-            raise _Stopped(f"the call failed: {error}") from error
+            raise _Stopped(f"the call failed: {error}; nothing sent") from error
         self.sent += 1
         if create:
             if made is None:
@@ -180,7 +180,7 @@ class _Run:
                 self.sent += 1
                 raise _lost(error) from error
             except _FAILED as error:
-                raise _Stopped(f"the call failed: {error}") from error
+                raise _Stopped(f"the call failed: {error}; nothing sent") from error
             self.sent += 1
         await self._reread(sent=bool(built.changes))
         if built.value is None:
