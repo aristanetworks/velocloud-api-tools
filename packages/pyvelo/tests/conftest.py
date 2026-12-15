@@ -7,6 +7,7 @@ import os
 from typing import cast
 
 import pytest
+from hypothesis import settings
 from pyvelo.testing import (
     FakeEdge,
     FakeSegment,
@@ -30,6 +31,11 @@ __all__ = [
     "make_jsonrpc_response",
     "make_transport",
 ]
+
+
+settings.register_profile("deep", max_examples=500, deadline=None)
+if os.environ.get("HYPOTHESIS_PROFILE") == "deep":
+    settings.load_profile("deep")
 
 
 @pytest.fixture
