@@ -1,7 +1,7 @@
 from collections.abc import Callable
 from typing import Final
 
-from put_frame_rows import Rows
+from put_frame_rows import Rows, segment_entries
 from pyvelo.config.bindings.helpers import (
     SEGMENT_REF,
     as_list,
@@ -27,8 +27,8 @@ def segment_blocks(key: str) -> Callable[[dict[str, Json]], Rows]:
     def rows(data: dict[str, Json]) -> Rows:
         return {
             segment_name(entry): block
-            for entry in as_list(data.get("segments"))
-            if is_dict(entry) and is_dict(block := entry.get(key))
+            for entry in segment_entries(data)
+            if is_dict(block := entry.get(key))
         }
 
     return rows

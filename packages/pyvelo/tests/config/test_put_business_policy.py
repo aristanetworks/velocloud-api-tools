@@ -21,6 +21,7 @@ from pyvelo.config.bindings.puts import (
 )
 from pyvelo.config.bindings.rules_get import DESTINATION_KEYS
 from pyvelo.config.model import Profile, ResourceKey
+from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.policy import (
     BusinessPolicyRule,
     DefaultRuleAction,
@@ -32,7 +33,6 @@ from pyvelo.config.read import read_snapshot
 from pyvelo.config.snapshot import ProfileWire
 from templates_at import key_paths
 
-SEGMENT: Final = "Global Segment"
 NEW_RULE: Final = BusinessPolicyRule(
     name="r1",
     match=PolicyMatch(application="Skype"),
@@ -59,23 +59,23 @@ def row(found: list[Any], name: str) -> Any:
 
 def reading(stage: str) -> tuple[BusinessPolicyRule, ...]:
     wire, names = profile_at(stage)
-    return readable(readable(BUSINESS_POLICY.get(wire, names))[SEGMENT])
+    return readable(readable(BUSINESS_POLICY.get(wire, names))[GLOBAL_SEGMENT])
 
 
 def default_reading(stage: str) -> dict[DefaultRuleName, DefaultRuleAction]:
     wire, names = profile_at(stage)
-    return readable(readable(DEFAULT_RULE_ACTIONS.get(wire, names))[SEGMENT])
+    return readable(readable(DEFAULT_RULE_ACTIONS.get(wire, names))[GLOBAL_SEGMENT])
 
 
 def put(stage: str, value: tuple[BusinessPolicyRule, ...]) -> ProfileWire:
     return BUSINESS_POLICY_PUT.put(
-        profile_at(stage)[0], {SEGMENT: value}, desired_at(stage)
+        profile_at(stage)[0], {GLOBAL_SEGMENT: value}, desired_at(stage)
     )
 
 
 def put_defaults(stage: str, value: Any) -> ProfileWire:
     return DEFAULT_RULE_ACTIONS_PUT.put(
-        profile_at(stage)[0], {SEGMENT: value}, desired_at(stage)
+        profile_at(stage)[0], {GLOBAL_SEGMENT: value}, desired_at(stage)
     )
 
 
@@ -117,9 +117,9 @@ def test_unset_default_rules_are_left_alone() -> None:
     wire = profile_at(stage)[0]
     found = read_snapshot(snapshot(stage))[ResourceKey("Profile", "ut1-spoke")].value
     assert isinstance(found, Profile)
-    assert found.segments[SEGMENT].default_rules is not None
-    unset = found.segments[SEGMENT].model_copy(update={"default_rules": None})
-    value = found.model_copy(update={"segments": {SEGMENT: unset}})
+    assert found.segments[GLOBAL_SEGMENT].default_rules is not None
+    unset = found.segments[GLOBAL_SEGMENT].model_copy(update={"default_rules": None})
+    value = found.model_copy(update={"segments": {GLOBAL_SEGMENT: unset}})
     written = put_source(wire, "QOS", value, desired_at(stage))
     assert written.modules["QOS"] == wire.modules["QOS"]
 
@@ -135,7 +135,7 @@ def test_a_default_rule_the_segment_lacks_is_a_put_error() -> None:
     with pytest.raises(PutError, match=missing):
         DEFAULT_RULE_ACTIONS_PUT.put(
             edited(wire, drop_first),
-            {SEGMENT: default_reading(stage)},
+            {GLOBAL_SEGMENT: default_reading(stage)},
             desired_at(stage),
         )
 
@@ -228,7 +228,7 @@ def test_a_changed_application_rule_writes_its_own_category_a_new_one_none() -> 
 def test_a_put_leaves_another_segments_unknown_group_alone() -> None:
     stage = "16-rules"
     wire = profile_at(stage)[0]
-    value = {SEGMENT: reading(stage)}
+    value = {GLOBAL_SEGMENT: reading(stage)}
 
     def change(modules: Any) -> None:
         segments = modules["QOS"]["data"]["segments"]
@@ -260,7 +260,7 @@ def test_changing_only_the_action_keeps_a_group_rules_match() -> None:
 
     wire = edited(profile_at(stage)[0], change)
     current = readable(
-        readable(BUSINESS_POLICY.get(wire, profile_at(stage)[1]))[SEGMENT]
+        readable(BUSINESS_POLICY.get(wire, profile_at(stage)[1]))[GLOBAL_SEGMENT]
     )
     box = next(r for r in current if r.name == "Box")
     assert box.match.destination is not None
@@ -268,7 +268,7 @@ def test_changing_only_the_action_keeps_a_group_rules_match() -> None:
         update={"action": box.action.model_copy(update={"priority": "low"})}
     )
     value = tuple(lowered if r.name == "Box" else r for r in current)
-    written = BUSINESS_POLICY_PUT.put(wire, {SEGMENT: value}, ctx)
+    written = BUSINESS_POLICY_PUT.put(wire, {GLOBAL_SEGMENT: value}, ctx)
     after, before = (
         row(rules(written), "Box")["match"],
         row(rules(wire), "Box")["match"],
