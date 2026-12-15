@@ -32,9 +32,20 @@ _TEMPLATE_STAGES: Final = (
 )
 
 
+def hub_objects_of(value: Resource) -> dict[tuple[str, str], bool]:
+    if not isinstance(value, Profile):
+        return {}
+    return {
+        (name, hub): hub in segment.vpn.backhaul
+        for name, segment in value.segments.items()
+        if segment.vpn is not None
+        for hub in (*segment.vpn.hubs, *segment.vpn.backhaul)
+    }
+
+
 def observed(docs: Documents) -> dict[ResourceKey, Observation]:
     return {
-        key: Observation(value, {})
+        key: Observation(value, {}, hub_objects_of(value))
         for key, value in with_defaults(docs, {}).resources()
     }
 

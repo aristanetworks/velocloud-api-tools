@@ -15,6 +15,7 @@ from pyvelo.config.bindings.helpers import (
     built,
     expect,
     per_segment,
+    refs,
     segment_refs,
     typed,
     unknown_key,
@@ -73,6 +74,23 @@ def hub_services(wire: ProfileWire, segment: str, edge_logical_id: str) -> list[
         for row in segment_refs(wire, HUB_REF, segment)
         if as_object(row.get("data")).get("logicalId") == edge_logical_id
     ]
+
+
+def hub_objects(wire: ProfileWire, names: Names) -> dict[tuple[str, str], bool]:
+    """Whether each edgeHub object listed, by segment and hub edge, has backhaul."""
+    segments = {
+        name
+        for row in refs(wire, "deviceSettings", "deviceSettings:segment")
+        if isinstance(name := row.get("name"), str)
+    }
+    found: dict[tuple[str, str], bool] = {}
+    for segment in sorted(segments):
+        for row in segment_refs(wire, HUB_REF, segment):
+            roles = names.hub_roles.get(str(row.get("logicalId")))
+            edge = names.edges.get(str(as_object(row.get("data")).get("logicalId")))
+            if roles is not None and edge is not None:
+                found[segment, edge] = roles.get("backHaulEdge") is True
+    return found
 
 
 def _edges(label: str, raw: Json, names: Names) -> Read[tuple[str, ...]]:

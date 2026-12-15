@@ -27,7 +27,7 @@ from pyvelo.config.bindings.resources_ops import (
     licence_operations,
     prefix_operations,
 )
-from pyvelo.config.bindings.vpn_ops import vpn_operations
+from pyvelo.config.bindings.vpn_ops import ROLE_OPERATIONS, role_done, vpn_operations
 from pyvelo.config.compare import Action, FieldChange, FieldOutcome, ResourceComparison
 from pyvelo.config.flatten import FieldPath, starts_with
 from pyvelo.config.model import Resource, ResourceKey
@@ -164,6 +164,7 @@ def _operations(
     fields: Collection[FieldPath],
 ) -> dict[FieldPath, Outcomes]:
     seen = observed.value if observed is not None else None
+    hubs = observed.hub_objects if observed is not None else {}
     found: dict[FieldPath, Outcomes] = {}
     for field in sorted(fields):
         entry = FIELD_OPERATIONS.get((key.kind, field[-1])) if field else None
@@ -171,7 +172,11 @@ def _operations(
             found_in = _segment_field(field)
             segment = found_in[0] if found_in is not None else None
             before, after = _value(seen, field), _value(desired, field)
-            found[field] = entry(key, segment, before, after)
+            found[field] = [
+                r
+                for r in entry(key, segment, before, after)
+                if not (isinstance(r, ROLE_OPERATIONS) and role_done(r, hubs))
+            ]
     return found
 
 
