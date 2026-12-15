@@ -2,14 +2,11 @@ from collections.abc import Sequence
 from dataclasses import replace
 from datetime import timedelta
 from ipaddress import IPv4Interface
-from pathlib import Path
 
-import pytest
 from lab_stages import snapshot
 from pyvelo.config.bindings.base import Source
 from pyvelo.config.compare import FieldOutcome, ResourceComparison
-from pyvelo.config.defaults import with_defaults
-from pyvelo.config.load import Documents, load_documents
+from pyvelo.config.load import Documents
 from pyvelo.config.model import Edge, Profile, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.edge import EdgeVlan
@@ -24,8 +21,8 @@ from pyvelo.config.operations import (
     ProvisionEdge,
     SetDeviceSecretsOff,
 )
-from pyvelo.config.plan import Plan, plan, plan_offline
-from pyvelo.config.read import Observation, Seen, observed_flat, read_snapshot
+from pyvelo.config.plan import Plan, plan_offline
+from pyvelo.config.read import Observation, Seen, read_snapshot
 from pyvelo.config.referrers import Foreign, foreign_references
 from pyvelo.config.safety import ScheduleRefused, check_steps
 from pyvelo.config.steps import (
@@ -34,30 +31,24 @@ from pyvelo.config.steps import (
     Write,
     steps_for,
 )
-from pyvelo.config.validate import check
-from schedule_helpers import observed
+from schedule_documents import (
+    DEFAULTED,
+    DOCS,
+    GROUP,
+    HUB,
+    HUB_1,
+    SEEN,
+    SPOKE,
+    SPOKE_1,
+    SPOKE_2,
+)
+from schedule_helpers import planned, refusal
 
-DATA = Path(__file__).parent / "hub_and_spokes"
-DOCS = check(load_documents(DATA))
-D = with_defaults(DOCS, {})
-SEEN = observed(DOCS)
-GROUP = ResourceKey("AddressGroup", "ut1-dc-servers")
-HUB = ResourceKey("Profile", "ut1-hub")
-SPOKE = ResourceKey("Profile", "ut1-spoke")
 SPOKE_B = ResourceKey("Profile", "ut1-spoke-b")
-HUB_1 = ResourceKey("Edge", "ut1-hub-1")
-SPOKE_1 = ResourceKey("Edge", "ut1-spoke-1")
-SPOKE_2 = ResourceKey("Edge", "ut1-spoke-2")
 HUB_AND_SPOKE_KEYS = (GROUP, HUB, SPOKE, HUB_1, SPOKE_1, SPOKE_2)
 HUB_1_USED = (
     "Profile ut1-spoke refers to Edge ut1-hub-1, which does not exist after this step"
 )
-
-
-def planned(docs: Documents, seen: Seen) -> Plan:
-    flats = {key: observed_flat(o) for key, o in seen.items()}
-    held = {key: o.held for key, o in seen.items() if o.held}
-    return plan(docs, flats, flats, tuple(seen), held)
 
 
 def comparison(p: Plan, key: ResourceKey) -> ResourceComparison:
@@ -82,7 +73,7 @@ def provision(edge: ResourceKey, profile: ResourceKey) -> Call:
 
 
 def hub_and_spoke_steps(p: Plan) -> list[Step]:
-    prefixes = D.address_groups[GROUP.name].prefixes
+    prefixes = DEFAULTED.address_groups[GROUP.name].prefixes
     edges = [
         step
         for edge in (SPOKE_1, SPOKE_2)
@@ -120,9 +111,7 @@ def refused(
     seen: Seen,
     foreign: Foreign | None = None,
 ) -> ScheduleRefused:
-    with pytest.raises(ScheduleRefused) as caught:
-        _ = check_steps(steps, p, docs, seen, foreign or {})
-    return caught.value
+    return refusal(lambda: check_steps(steps, p, docs, seen, foreign or {}))
 
 
 def without_guest_profile(profile: Profile, name: str | None = None) -> Profile:
@@ -165,12 +154,14 @@ def without(docs: Documents, *keys: ResourceKey) -> Documents:
 
 def test_hub_and_spoke_creation_order_is_safe() -> None:
     p = plan_offline(DOCS)
-    assert check_steps(hub_and_spoke_steps(p), p, D, {}, {}) == ()
+    assert check_steps(hub_and_spoke_steps(p), p, DEFAULTED, {}, {}) == ()
 
 
 def test_editing_an_edge_before_its_profile_exists_is_refused() -> None:
     p = plan_offline(DOCS)
-    error = refused([provision(SPOKE_1, SPOKE), Call(CreateProfile(SPOKE))], p, D, {})
+    error = refused(
+        [provision(SPOKE_1, SPOKE), Call(CreateProfile(SPOKE))], p, DEFAULTED, {}
+    )
     assert error.step == 1
     assert error.problems == (
         (
@@ -186,12 +177,12 @@ def test_editing_an_edge_before_its_profile_exists_is_refused() -> None:
 
 
 def test_deleting_a_listed_hub_first_is_refused() -> None:
-    spoke = D.profiles[SPOKE.name]
+    spoke = DEFAULTED.profiles[SPOKE.name]
     vpn = spoke.segments[GLOBAL_SEGMENT].vpn
     assert vpn is not None
     unlisted = vpn.model_copy(update={"hubs": (), "backhaul": ()})
     segment = spoke.segments[GLOBAL_SEGMENT].model_copy(update={"vpn": unlisted})
-    docs = without(D, HUB_1)
+    docs = without(DEFAULTED, HUB_1)
     docs = replace(
         docs,
         profiles={
@@ -209,14 +200,14 @@ def test_deleting_a_listed_hub_first_is_refused() -> None:
 
 def test_removing_a_vlan_drops_the_edges_entries() -> None:
     docs = replace(
-        D,
+        DEFAULTED,
         profiles={
-            **D.profiles,
-            SPOKE.name: without_guest_profile(D.profiles[SPOKE.name]),
+            **DEFAULTED.profiles,
+            SPOKE.name: without_guest_profile(DEFAULTED.profiles[SPOKE.name]),
         },
         edges={
             name: without_guest_edge(e) if e.profile == SPOKE.name else e
-            for name, e in D.edges.items()
+            for name, e in DEFAULTED.edges.items()
         },
     )
     p = planned(docs, SEEN)
@@ -225,14 +216,14 @@ def test_removing_a_vlan_drops_the_edges_entries() -> None:
 
 def test_removing_a_vlan_beside_a_drifted_vlan_drops_the_edges_entries() -> None:
     docs = replace(
-        D,
+        DEFAULTED,
         profiles={
-            **D.profiles,
-            SPOKE.name: without_guest_profile(D.profiles[SPOKE.name]),
+            **DEFAULTED.profiles,
+            SPOKE.name: without_guest_profile(DEFAULTED.profiles[SPOKE.name]),
         },
         edges={
             name: without_guest_edge(e) if e.profile == SPOKE.name else e
-            for name, e in D.edges.items()
+            for name, e in DEFAULTED.edges.items()
         },
     )
     spoke = SEEN[SPOKE].value
@@ -241,22 +232,20 @@ def test_removing_a_vlan_beside_a_drifted_vlan_drops_the_edges_entries() -> None
     lease = corp.dhcp.model_copy(update={"lease": timedelta(hours=8)})
     vlans = {**spoke.vlans, "corp": corp.model_copy(update={"dhcp": lease})}
     seen = {**SEEN, SPOKE: Observation(spoke.model_copy(update={"vlans": vlans}), {})}
-    previous = {key: observed_flat(o) for key, o in SEEN.items()}
-    now = {key: observed_flat(o) for key, o in seen.items()}
-    p = plan(docs, previous, now, tuple(seen), {})
+    p = planned(docs, seen, SEEN)
     outcomes = {c.path[:2]: c.outcome for c in comparison(p, SPOKE).changes}
     assert outcomes[("vlans", "corp")] is FieldOutcome.DRIFT
     assert check_steps([write(p, SPOKE, "deviceSettings")], p, docs, seen, {}) == ()
 
 
 def test_moving_an_edge_to_a_profile_without_its_vlans_is_refused() -> None:
-    spoke_b = without_guest_profile(D.profiles[SPOKE.name], SPOKE_B.name)
+    spoke_b = without_guest_profile(DEFAULTED.profiles[SPOKE.name], SPOKE_B.name)
     seen = {**SEEN, SPOKE_B: Observation(spoke_b, {})}
-    moved = without_guest_edge(D.edges[SPOKE_1.name], SPOKE_B.name)
+    moved = without_guest_edge(DEFAULTED.edges[SPOKE_1.name], SPOKE_B.name)
     docs = replace(
-        D,
-        profiles={**D.profiles, SPOKE_B.name: spoke_b},
-        edges={**D.edges, SPOKE_1.name: moved},
+        DEFAULTED,
+        profiles={**DEFAULTED.profiles, SPOKE_B.name: spoke_b},
+        edges={**DEFAULTED.edges, SPOKE_1.name: moved},
     )
     p = planned(docs, seen)
     steps = [
@@ -276,7 +265,7 @@ def test_moving_an_edge_to_a_profile_without_its_vlans_is_refused() -> None:
 
 
 def test_delete_used_by_an_unmanaged_object_is_refused() -> None:
-    docs = without(D, SPOKE, SPOKE_1, SPOKE_2)
+    docs = without(DEFAULTED, SPOKE, SPOKE_1, SPOKE_2)
     p = planned(docs, SEEN)
     steps = [
         Call(DeleteEdge(SPOKE_1)),
@@ -299,7 +288,7 @@ def test_delete_used_by_an_unmanaged_object_is_refused() -> None:
 def test_held_field_that_may_use_the_target_blocks_its_delete() -> None:
     held = {("segments", GLOBAL_SEGMENT, "vpn"): "r"}
     seen = {**SEEN, SPOKE: Observation(SEEN[SPOKE].value, held)}
-    docs = without(D, HUB_1)
+    docs = without(DEFAULTED, HUB_1)
     p = planned(docs, seen)
     error = refused([Call(DeleteEdge(HUB_1))], p, docs, seen)
     assert (error.step, error.problems) == (
@@ -315,7 +304,7 @@ def test_held_field_that_may_use_the_target_blocks_its_delete() -> None:
 
 def test_a_dangling_reference_already_in_the_vco_is_reported_not_refused() -> None:
     seen = {k: o for k, o in SEEN.items() if k != HUB_1}
-    edge = D.edges[SPOKE_1.name]
+    edge = DEFAULTED.edges[SPOKE_1.name]
     readdressed = edge.model_copy(
         update={
             "vlans": {
@@ -324,7 +313,7 @@ def test_a_dangling_reference_already_in_the_vco_is_reported_not_refused() -> No
             }
         }
     )
-    docs = without(D, HUB_1)
+    docs = without(DEFAULTED, HUB_1)
     docs = replace(docs, edges={**docs.edges, SPOKE_1.name: readdressed})
     p = planned(docs, seen)
     steps = [write(p, SPOKE_1, "deviceSettings")]
@@ -333,7 +322,7 @@ def test_a_dangling_reference_already_in_the_vco_is_reported_not_refused() -> No
 
 def test_a_step_left_out_fails_the_final_check() -> None:
     p = plan_offline(DOCS)
-    error = refused(hub_and_spoke_steps(p)[:-1], p, D, {})
+    error = refused(hub_and_spoke_steps(p)[:-1], p, DEFAULTED, {})
     assert error.step == "end"
     assert error.problems == (
         "Edge ut1-spoke-2 interfaces is not as the files state it",
@@ -345,26 +334,29 @@ def test_a_step_left_out_fails_the_final_check() -> None:
 def test_a_held_referrer_is_not_checked() -> None:
     seen = {**SEEN, SPOKE_2: Observation(SEEN[SPOKE_2].value, {("vlans",): "r"})}
     docs = replace(
-        D,
+        DEFAULTED,
         profiles={
-            **D.profiles,
-            SPOKE.name: without_guest_profile(D.profiles[SPOKE.name]),
+            **DEFAULTED.profiles,
+            SPOKE.name: without_guest_profile(DEFAULTED.profiles[SPOKE.name]),
         },
-        edges={**D.edges, SPOKE_1.name: without_guest_edge(D.edges[SPOKE_1.name])},
+        edges={
+            **DEFAULTED.edges,
+            SPOKE_1.name: without_guest_edge(DEFAULTED.edges[SPOKE_1.name]),
+        },
     )
     p = planned(docs, seen)
     assert check_steps([write(p, SPOKE, "deviceSettings")], p, docs, seen, {}) == ()
 
 
 def test_a_held_referrer_is_not_checked_against_a_profile_it_moves_to() -> None:
-    spoke_b = without_guest_profile(D.profiles[SPOKE.name], SPOKE_B.name)
+    spoke_b = without_guest_profile(DEFAULTED.profiles[SPOKE.name], SPOKE_B.name)
     held = Observation(SEEN[SPOKE_1].value, {("vlans",): "r"})
     seen = {**SEEN, SPOKE_B: Observation(spoke_b, {}), SPOKE_1: held}
-    moved = D.edges[SPOKE_1.name].model_copy(update={"profile": SPOKE_B.name})
+    moved = DEFAULTED.edges[SPOKE_1.name].model_copy(update={"profile": SPOKE_B.name})
     docs = replace(
-        D,
-        profiles={**D.profiles, SPOKE_B.name: spoke_b},
-        edges={**D.edges, SPOKE_1.name: moved},
+        DEFAULTED,
+        profiles={**DEFAULTED.profiles, SPOKE_B.name: spoke_b},
+        edges={**DEFAULTED.edges, SPOKE_1.name: moved},
     )
     p = planned(docs, seen)
     steps = [Call(AssignProfile(SPOKE_1, SPOKE_B))]
@@ -386,7 +378,7 @@ def test_foreign_references_of_a_hub_listing() -> None:
     listing = ResourceKey("Profile", "configuration 11817")
     assert foreign == {listing: frozenset({HUB_1})}
     seen = read_snapshot(stage)
-    docs = without(D, HUB_1)
+    docs = without(DEFAULTED, HUB_1)
     error = refused([Call(DeleteEdge(HUB_1))], planned(docs, seen), docs, seen, foreign)
     assert (error.step, error.problems) == (
         1,

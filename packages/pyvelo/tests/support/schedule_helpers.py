@@ -1,8 +1,9 @@
 import shutil
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
-from typing import Final
+from typing import Final, Literal
 
+import pytest
 from config_strategies import Drawn
 from lab_stages import snapshot
 from pyvelo.config import bindings
@@ -16,8 +17,8 @@ from pyvelo.config.model.edge import EdgeInterface, EdgeSegment
 from pyvelo.config.model.profile import Segment, Vpn
 from pyvelo.config.ownership import Kind
 from pyvelo.config.plan import Plan
-from pyvelo.config.read import Observation, observed_flat, read_snapshot
-from pyvelo.config.schedule import Schedule
+from pyvelo.config.read import Observation, Seen, observed_flat, read_snapshot
+from pyvelo.config.safety import ScheduleRefused
 from pyvelo.config.schedule_io import plan_from
 from pyvelo.config.steps import Call, Step, Write, render_step
 from pyvelo.config.validate import check
@@ -104,16 +105,36 @@ def drop(root: Path, file: str) -> None:
     (root / file).unlink()
 
 
+def planned(docs: Documents, seen: Seen, recorded: Seen | None = None) -> Plan:
+    previous = {
+        key: observed_flat(o)
+        for key, o in (seen if recorded is None else recorded).items()
+    }
+    return plan_from(docs, previous, seen, tuple(seen))
+
+
 def between(
     before: Documents, after: Documents
 ) -> tuple[Plan, dict[ResourceKey, Observation]]:
     seen = observed(before)
-    previous = {key: observed_flat(o) for key, o in seen.items()}
-    return plan_from(after, previous, seen, tuple(seen)), seen
+    return planned(after, seen), seen
 
 
-def lines(s: Schedule) -> list[str]:
-    return [render_step(step) for step in s.steps]
+def rendered(steps: Iterable[Step]) -> list[str]:
+    return [render_step(step) for step in steps]
+
+
+def refusal(run: Callable[[], object]) -> ScheduleRefused:
+    with pytest.raises(ScheduleRefused) as caught:
+        _ = run()
+    return caught.value
+
+
+def outcome[T](run: Callable[[], T]) -> T | ScheduleRefused:
+    try:
+        return run()
+    except ScheduleRefused as refused:
+        return refused
 
 
 def stage_read(stage: str, key: ResourceKey) -> Observation:
@@ -171,8 +192,11 @@ def _written(value: Resource, wanted: Resource, source: Source) -> Resource:
     return value.model_copy(update=update)
 
 
+type Role = Literal["hubs", "backhaul"]
+
+
 def _listed(
-    value: Profile, wanted: Profile, segment: str, enabled: Mapping[str, set[str]]
+    value: Profile, wanted: Profile, segment: str, enabled: Mapping[Role, set[str]]
 ) -> Profile:
     vpn = wanted.segments[segment].vpn
     assert vpn is not None
@@ -193,7 +217,7 @@ def observed_after(
     wanted = dict(with_defaults(docs, {}).resources())
     made = templates()
     values: dict[ResourceKey, Resource] = {}
-    enabled: dict[tuple[ResourceKey, str], dict[str, set[str]]] = {}
+    enabled: dict[tuple[ResourceKey, str], dict[Role, set[str]]] = {}
     for step in steps:
         key = step.resource
         if isinstance(step, Write):
@@ -218,7 +242,7 @@ def observed_after(
                 | ops.EnableBackhaul(hub=hub, segment=segment)
             ):
                 hub_role = isinstance(step.operation, ops.EnableHub)
-                role = "hubs" if hub_role else "backhaul"
+                role: Role = "hubs" if hub_role else "backhaul"
                 listed = enabled.setdefault(
                     (key, segment), {"hubs": set(), "backhaul": set()}
                 )

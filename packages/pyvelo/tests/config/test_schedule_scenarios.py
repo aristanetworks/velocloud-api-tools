@@ -7,14 +7,21 @@ from pyvelo.config.load import Documents, load_documents
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.plan import plan_offline
 from pyvelo.config.problems import Problem
-from pyvelo.config.read import Observation, Seen, observed_flat
+from pyvelo.config.read import Observation, Seen
 from pyvelo.config.referrers import Foreign, foreign_references
-from pyvelo.config.safety import ScheduleRefused
 from pyvelo.config.schedule import Schedule, schedule
-from pyvelo.config.schedule_io import plan_from
 from pyvelo.config.steps import Write
 from pyvelo.config.validate import check, validate
 from pyvelo.core.json import ABSENT
+from schedule_documents import (
+    GROUP,
+    HUB,
+    HUB_1,
+    SPOKE,
+    SPOKE_1,
+    SPOKE_2,
+    SPOKE_PROFILE_SETTINGS,
+)
 from schedule_helpers import (
     HUB_AND_SPOKES,
     between,
@@ -22,18 +29,15 @@ from schedule_helpers import (
     drop,
     edit,
     just_provisioned,
-    lines,
     observed,
+    planned,
+    refusal,
+    rendered,
     stage_read,
     write,
 )
 
-HUB = ResourceKey("Profile", "ut1-hub")
-HUB_1 = ResourceKey("Edge", "ut1-hub-1")
-SPOKE = ResourceKey("Profile", "ut1-spoke")
-SPOKE_1 = ResourceKey("Edge", "ut1-spoke-1")
-SPOKE_2 = ResourceKey("Edge", "ut1-spoke-2")
-MANAGED_AT_HUB_DESIGNATED = (ResourceKey("AddressGroup", "ut1-dc-servers"), HUB, HUB_1)
+MANAGED_AT_HUB_DESIGNATED = (GROUP, HUB, HUB_1)
 SPOKE_FILE = "profiles/ut1-spoke.yaml"
 SPOKE_EDGE_FILES = ("edges/ut1-spoke-1.yaml", "edges/ut1-spoke-2.yaml")
 GUEST_VLAN = (
@@ -55,9 +59,8 @@ def run(
     unrecorded: Seen | None = None,
     foreign: Foreign | None = None,
 ) -> Schedule:
-    previous = {key: observed_flat(o) for key, o in recorded.items()}
     seen = {**recorded, **(unrecorded or {})}
-    return schedule(plan_from(docs, previous, seen, tuple(seen)), docs, seen, foreign)
+    return schedule(planned(docs, seen, recorded), docs, seen, foreign)
 
 
 def scheduled(before: Documents, after: Documents) -> Schedule:
@@ -77,9 +80,7 @@ def refused(
     unrecorded: Seen | None = None,
     foreign: Foreign | None = None,
 ) -> str:
-    with pytest.raises(ScheduleRefused) as caught:
-        _ = run(docs, recorded, unrecorded, foreign)
-    return str(caught.value)
+    return str(refusal(lambda: run(docs, recorded, unrecorded, foreign)))
 
 
 def without_files(root: Path, *files: str) -> Documents:
@@ -166,14 +167,7 @@ def test_new_profile_drops_vlan_1_and_moves_its_ports_in_one_write(
     docs = without_files(root, *SPOKE_EDGE_FILES)
     built = {k: o for k, o in observed(docs).items() if k != SPOKE}
     result = run(docs, built, spoke_template())
-    assert lines(result) == [
-        "write Profile ut1-spoke firewall (creation settings)",
-        "enable hub ut1-hub-1 on Profile ut1-spoke (Global Segment)",
-        "enable backhaul ut1-hub-1 on Profile ut1-spoke (Global Segment)",
-        PROFILE_WRITE,
-        "write Profile ut1-spoke QOS",
-        "write Profile ut1-spoke firewall",
-    ]
+    assert rendered(result.steps) == SPOKE_PROFILE_SETTINGS
     settings = result.steps[3]
     assert isinstance(settings, Write)
     corporate = [c for c in settings.changes if c.path[:2] == ("vlans", "Corporate")]
@@ -187,7 +181,10 @@ def test_adding_a_vlan_writes_the_profile_then_the_edges(
     before: Documents, root: Path
 ) -> None:
     add_lab_vlan(root)
-    assert lines(scheduled(before, load(root))) == [PROFILE_WRITE, *EDGE_WRITES]
+    assert rendered(scheduled(before, load(root)).steps) == [
+        PROFILE_WRITE,
+        *EDGE_WRITES,
+    ]
 
 
 def test_removing_a_vlan_is_the_profile_write_alone(
@@ -195,7 +192,7 @@ def test_removing_a_vlan_is_the_profile_write_alone(
 ) -> None:
     remove_guest_vlan(root)
     remove_guest_addresses(root, *SPOKE_EDGE_FILES)
-    assert lines(scheduled(before, load(root))) == [PROFILE_WRITE]
+    assert rendered(scheduled(before, load(root)).steps) == [PROFILE_WRITE]
 
 
 def test_adding_and_removing_a_vlan_together(before: Documents, root: Path) -> None:
@@ -203,7 +200,7 @@ def test_adding_and_removing_a_vlan_together(before: Documents, root: Path) -> N
     remove_guest_vlan(root)
     remove_guest_addresses(root, *SPOKE_EDGE_FILES)
     result = scheduled(before, load(root))
-    assert lines(result) == [PROFILE_WRITE, *EDGE_WRITES]
+    assert rendered(result.steps) == [PROFILE_WRITE, *EDGE_WRITES]
     for step in result.steps[1:]:
         assert isinstance(step, Write)
         assert step.changes
@@ -215,7 +212,7 @@ def test_adding_a_vlan_skips_an_edge_whose_vlans_are_held(
 ) -> None:
     add_lab_vlan(root)
     result = holding_spoke_2_vlans(before, load(root))
-    assert lines(result) == [PROFILE_WRITE, EDGE_WRITES[0]]
+    assert rendered(result.steps) == [PROFILE_WRITE, EDGE_WRITES[0]]
     assert [(k, c.path, c.reason) for k, c in result.held] == [
         (SPOKE_2, ("vlans", name, "address"), "r") for name in ("corp", "guest", "lab")
     ]
@@ -226,7 +223,7 @@ def test_vlan_id_change_skips_an_edge_whose_vlans_are_held(
 ) -> None:
     change_corp_vlan_id(root)
     result = holding_spoke_2_vlans(before, load(root))
-    assert lines(result) == [PROFILE_WRITE, EDGE_WRITES[0]]
+    assert rendered(result.steps) == [PROFILE_WRITE, EDGE_WRITES[0]]
     assert [(k, c.path, c.reason) for k, c in result.held] == [
         (SPOKE_2, ("vlans", name, "address"), "r") for name in ("corp", "guest")
     ]
@@ -237,7 +234,7 @@ def test_vlan_id_change_on_a_trunk_rewrites_the_edges(
 ) -> None:
     change_corp_vlan_id(root)
     result = scheduled(before, load(root))
-    assert lines(result) == [PROFILE_WRITE, *EDGE_WRITES]
+    assert rendered(result.steps) == [PROFILE_WRITE, *EDGE_WRITES]
     assert [w.changes for w in result.steps[1:] if isinstance(w, Write)] == [(), ()]
 
 
@@ -246,7 +243,7 @@ def test_moving_an_edge_to_another_profile(root: Path) -> None:
     before = load(root)
     move_spoke_1(root)
     result = scheduled(before, load(root))
-    assert lines(result) == [
+    assert rendered(result.steps) == [
         "assign Edge ut1-spoke-1 to ut1-spoke-b",
         "write Edge ut1-spoke-1 deviceSettings",
     ]
@@ -272,7 +269,7 @@ def test_swapping_a_spoke_profiles_hub(root: Path) -> None:
     edit(root, SPOKE_FILE, "hubs: [ut1-hub-1]", "hubs: [ut1-hub-2]")
     edit(root, SPOKE_FILE, "backhaul: [ut1-hub-1]", "backhaul: [ut1-hub-2]")
     result = scheduled(before, load(root))
-    assert lines(result) == [
+    assert rendered(result.steps) == [
         "enable hub ut1-hub-2 on Profile ut1-spoke (Global Segment)",
         "enable backhaul ut1-hub-2 on Profile ut1-spoke (Global Segment)",
         PROFILE_WRITE,
@@ -289,7 +286,7 @@ def test_two_hubs_listed_on_each_others_profiles(tmp_path: Path) -> None:
         for p in ("hub-a", "hub-b")
         for s in ("deviceSettings", "QOS", "firewall")
     ]
-    assert lines(schedule(plan_offline(docs), docs, {})) == [
+    assert rendered(schedule(plan_offline(docs), docs, {}).steps) == [
         "create Profile hub-a",
         "write Profile hub-a firewall (creation settings)",
         "create Profile hub-b",
@@ -311,7 +308,7 @@ def test_a_hub_on_the_profile_that_lists_it(tmp_path: Path) -> None:
     root = only_the_target(tmp_path)
     hub_files(root, "solo", "solo-1", "solo-1")
     docs = load(root)
-    assert lines(schedule(plan_offline(docs), docs, {})) == [
+    assert rendered(schedule(plan_offline(docs), docs, {}).steps) == [
         "create Profile solo",
         "write Profile solo firewall (creation settings)",
         "provision Edge solo-1 on solo (edge6X0, licence lab-licence)",
@@ -344,7 +341,7 @@ def test_removing_a_firewall_rule_and_its_address_group(
     edit(root, SPOKE_FILE, rule, "")
     after = without_files(root, "objects/address-groups/ut1-dc-servers.yaml")
     result = scheduled(before, after)
-    assert lines(result) == [
+    assert rendered(result.steps) == [
         "write Profile ut1-spoke firewall",
         "delete AddressGroup ut1-dc-servers",
     ]
@@ -354,7 +351,7 @@ def test_removing_a_firewall_rule_and_its_address_group(
 def test_an_abandoned_profile_is_deleted(tmp_path: Path) -> None:
     docs = without_spoke_profile(tmp_path)
     result = run(docs, observed(docs), spoke_template())
-    assert lines(result) == ["delete Profile ut1-spoke"]
+    assert rendered(result.steps) == ["delete Profile ut1-spoke"]
     assert [s.phase for s in result.steps] == ["remove"]
 
 
@@ -366,7 +363,10 @@ def test_an_abandoned_profile_is_deleted_after_its_abandoned_edges(
         just_provisioned(with_defaults(before, {}).edges[SPOKE_1.name]), {}
     )
     result = run(docs, observed(docs), {**spoke_template(), SPOKE_1: record})
-    assert lines(result) == ["delete Edge ut1-spoke-1", "delete Profile ut1-spoke"]
+    assert rendered(result.steps) == [
+        "delete Edge ut1-spoke-1",
+        "delete Profile ut1-spoke",
+    ]
     assert [s.phase for s in result.steps] == ["remove", "remove"]
 
 

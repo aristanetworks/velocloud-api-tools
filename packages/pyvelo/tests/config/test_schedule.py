@@ -2,50 +2,31 @@ from collections import Counter
 from collections.abc import Iterator
 from dataclasses import replace
 from ipaddress import IPv4Address
-from pathlib import Path
 
 import pytest
 from pyvelo.config import schedule as schedule_module
 from pyvelo.config import supported
 from pyvelo.config.bindings.base import OPERATED
 from pyvelo.config.compare import FieldOutcome
-from pyvelo.config.load import Documents, load_documents
-from pyvelo.config.model import Edge, Profile, Resource, ResourceKey
+from pyvelo.config.load import Documents
+from pyvelo.config.model import Edge, Profile, Resource
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.edge import Neighbor
-from pyvelo.config.plan import Plan, plan_offline
+from pyvelo.config.plan import plan_offline
 from pyvelo.config.problems import Problem
-from pyvelo.config.read import Observation, Seen, observed_flat
+from pyvelo.config.read import Observation, Seen
 from pyvelo.config.safety import ScheduleRefused
 from pyvelo.config.schedule import schedule
-from pyvelo.config.schedule_io import plan_from, render_schedule
-from pyvelo.config.steps import Write, binding_field, render_step, source_of
-from pyvelo.config.validate import check
-from schedule_helpers import observed
+from pyvelo.config.schedule_io import render_schedule
+from pyvelo.config.steps import Write, binding_field, source_of
+from schedule_documents import DOCS, HUB_1, SEEN, SPOKE, SPOKE_1, SPOKE_2
+from schedule_helpers import HUB_AND_SPOKES, planned, refusal, rendered
 
-DATA = Path(__file__).parent / "hub_and_spokes"
-GOLDEN = Path(__file__).parent / "hub_and_spokes.schedule.txt"
-DOCS = check(load_documents(DATA))
-SEEN = observed(DOCS)
-HUB_1 = ResourceKey("Edge", "ut1-hub-1")
-SPOKE = ResourceKey("Profile", "ut1-spoke")
-SPOKE_1 = ResourceKey("Edge", "ut1-spoke-1")
-SPOKE_2 = ResourceKey("Edge", "ut1-spoke-2")
+GOLDEN = HUB_AND_SPOKES.parent / "hub_and_spokes.schedule.txt"
 
 
-def planned(docs: Documents, seen: Seen) -> Plan:
-    previous = {key: observed_flat(o) for key, o in seen.items()}
-    return plan_from(docs, previous, seen, tuple(seen))
-
-
-def rendered(docs: Documents, seen: Seen) -> list[str]:
-    return [render_step(s) for s in schedule(planned(docs, seen), docs, seen).steps]
-
-
-def refusal(docs: Documents, seen: Seen) -> ScheduleRefused:
-    with pytest.raises(ScheduleRefused) as caught:
-        _ = schedule(planned(docs, seen), docs, seen)
-    return caught.value
+def refused(docs: Documents, seen: Seen) -> ScheduleRefused:
+    return refusal(lambda: schedule(planned(docs, seen), docs, seen))
 
 
 def with_edge(docs: Documents, edge: Edge) -> Documents:
@@ -100,7 +81,7 @@ def test_nothing_to_do_schedules_nothing() -> None:
 
 def test_retiring_everything() -> None:
     docs = replace(DOCS, address_groups={}, profiles={}, edges={})
-    assert rendered(docs, SEEN) == [
+    assert rendered(schedule(planned(docs, SEEN), docs, SEEN).steps) == [
         "delete Edge ut1-spoke-1",
         "delete Edge ut1-spoke-2",
         "delete Profile ut1-spoke",
@@ -127,7 +108,7 @@ def test_a_refused_operation_refuses_the_schedule() -> None:
     docs = with_edge(
         DOCS, DOCS.edges[SPOKE_1.name].model_copy(update={"licence": "pro"})
     )
-    error = refusal(docs, SEEN)
+    error = refused(docs, SEEN)
     assert error == ScheduleRefused(
         "refused",
         ("Edge ut1-spoke-1: changing an Edge's licence is not supported yet",),
@@ -152,7 +133,7 @@ def test_a_refused_plan_is_not_scheduled(monkeypatch: pytest.MonkeyPatch) -> Non
         DOCS, spoke.model_copy(update={"segments": {GLOBAL_SEGMENT: segment}})
     )
     docs = replace(docs, edges={n: e for n, e in docs.edges.items() if n != HUB_1.name})
-    assert refusal(docs, seen) == ScheduleRefused(
+    assert refused(docs, seen) == ScheduleRefused(
         "refused",
         ("Edge ut1-hub-1: holds what the files cannot state; deleting it is refused",),
     )
@@ -166,9 +147,7 @@ def test_unsupported_changes_refuse_the_schedule(
             yield Problem(None, "", "not writable yet")
 
     monkeypatch.setattr(supported, "unsupported_changes", one_problem)
-    with pytest.raises(ScheduleRefused) as caught:
-        _ = schedule(plan_offline(DOCS), DOCS, {})
-    assert caught.value == ScheduleRefused(
+    assert refusal(lambda: schedule(plan_offline(DOCS), DOCS, {})) == ScheduleRefused(
         "refused", ("Edge ut1-spoke-1: not writable yet",)
     )
 
@@ -182,7 +161,7 @@ def test_a_rewrite_skips_an_edge_whose_module_is_held() -> None:
     held = {("segments", GLOBAL_SEGMENT, "bgp"): "r"}
     seen = {**SEEN, SPOKE_2: Observation(SEEN[SPOKE_2].value, held)}
     result = schedule(planned(docs, seen), docs, seen)
-    assert [render_step(s) for s in result.steps] == [
+    assert rendered(result.steps) == [
         "write Profile ut1-spoke deviceSettings",
         "write Edge ut1-spoke-1 deviceSettings",
     ]

@@ -2,14 +2,11 @@ from config_strategies import Drawn, documents, edges, targets
 from hypothesis import assume, example, given
 from hypothesis import strategies as st
 from pyvelo.config import operations as ops
-from pyvelo.config.load import Documents
 from pyvelo.config.model import Edge, Target
-from pyvelo.config.plan import Plan, plan_offline
-from pyvelo.config.read import Seen
-from pyvelo.config.safety import ScheduleRefused
-from pyvelo.config.schedule import schedule
+from pyvelo.config.plan import plan_offline
+from pyvelo.config.schedule import Schedule, schedule
 from pyvelo.config.steps import Call, Write
-from schedule_helpers import as_documents, between, solo_example
+from schedule_helpers import as_documents, between, outcome, solo_example
 
 WRITES_PER_PROFILE = 4
 WRITES_PER_EDGE = 1
@@ -51,15 +48,7 @@ def test_every_generated_change_is_safe(target: Target, data: st.DataObject) -> 
     d2 = Drawn(d2.profile, tuple(kept), d2.address_groups)
     docs1, docs2 = as_documents(target, d1), as_documents(target, d2)
     plan, observed = between(docs1, docs2)
-    refused = _refusal(plan, docs2, observed)
-    assert refused is None or (
+    refused = outcome(lambda: schedule(plan, docs2, observed))
+    assert isinstance(refused, Schedule) or (
         refused.step == "refused" and all(p.endswith(NOT_YET) for p in refused.problems)
     ), refused
-
-
-def _refusal(plan: Plan, desired: Documents, observed: Seen) -> ScheduleRefused | None:
-    try:
-        _ = schedule(plan, desired, observed)
-    except ScheduleRefused as refused:
-        return refused
-    return None

@@ -1,7 +1,5 @@
 from ipaddress import IPv4Address
-from pathlib import Path
 
-from lab_stages import snapshot
 from pyvelo.config.bindings import BY_KIND
 from pyvelo.config.bindings.base import OPERATED
 from pyvelo.config.compare import (
@@ -10,39 +8,35 @@ from pyvelo.config.compare import (
     ResourceComparison,
     compare_resource,
 )
-from pyvelo.config.defaults import with_defaults
 from pyvelo.config.flatten import FieldPath, flatten
-from pyvelo.config.load import load_documents
-from pyvelo.config.model import Edge, Resource, ResourceKey
+from pyvelo.config.model import Resource, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.edge import Neighbor
 from pyvelo.config.model.profile import Segment
 from pyvelo.config.operations import DeleteEdge, Refused
-from pyvelo.config.read import Observation, observed_flat, read_snapshot
+from pyvelo.config.read import Observation, observed_flat
 from pyvelo.config.steps import (
     FIELD_OPERATIONS,
     Call,
     Write,
-    render_step,
     source_of,
     steps_for,
 )
-from pyvelo.config.validate import check
 from pyvelo.core.json import ABSENT
-from schedule_helpers import observed
-
-DATA = Path(__file__).parent / "hub_and_spokes"
-DOCS = check(load_documents(DATA))
-D = with_defaults(DOCS, {})
-SEEN = observed(DOCS)
-SPOKE = ResourceKey("Profile", "ut1-spoke")
-HUB = ResourceKey("Profile", "ut1-hub")
-SPOKE_1 = ResourceKey("Edge", "ut1-spoke-1")
-HUB_1 = ResourceKey("Edge", "ut1-hub-1")
+from schedule_documents import (
+    DEFAULTED,
+    HUB,
+    HUB_1,
+    SEEN,
+    SPOKE,
+    SPOKE_1,
+    SPOKE_PROFILE_SETTINGS,
+)
+from schedule_helpers import just_provisioned, rendered, stage_read
 
 
 def desired(key: ResourceKey) -> Resource:
-    found = D.get(key)
+    found = DEFAULTED.get(key)
     assert found is not None
     return found
 
@@ -138,21 +132,16 @@ def test_field_operations_cover_the_operation_fields() -> None:
 
 def test_creating_the_spoke_profile() -> None:
     steps = steps_for(created(SPOKE), desired(SPOKE), None)
-    assert [render_step(s) for s in steps.build] == [
+    assert rendered(steps.build) == [
         "create Profile ut1-spoke",
-        "write Profile ut1-spoke firewall (creation settings)",
-        "enable hub ut1-hub-1 on Profile ut1-spoke (Global Segment)",
-        "enable backhaul ut1-hub-1 on Profile ut1-spoke (Global Segment)",
-        "write Profile ut1-spoke deviceSettings",
-        "write Profile ut1-spoke QOS",
-        "write Profile ut1-spoke firewall",
+        *SPOKE_PROFILE_SETTINGS,
     ]
     assert steps.remove == steps.held == steps.refused == ()
 
 
 def test_creating_the_hub_profile_writes_every_source() -> None:
     build = steps_for(created(HUB), desired(HUB), None).build
-    assert [render_step(s) for s in build] == [
+    assert rendered(build) == [
         "create Profile ut1-hub",
         "write Profile ut1-hub firewall (creation settings)",
         "write Profile ut1-hub deviceSettings",
@@ -165,22 +154,19 @@ def test_creating_the_hub_profile_writes_every_source() -> None:
 
 
 def test_a_resumed_profile_writes_its_creation_settings_again() -> None:
-    seen = read_snapshot(snapshot("07-spoke-profile-created"))[SPOKE]
+    seen = stage_read("07-spoke-profile-created", SPOKE)
     comparison = resumed(SPOKE, seen)
     assert (comparison.action, comparison.new) == (Action.UPDATE, True)
-    rendered = [
-        render_step(s) for s in steps_for(comparison, desired(SPOKE), seen).build
-    ]
-    assert rendered[:2] == [
+    lines = rendered(steps_for(comparison, desired(SPOKE), seen).build)
+    assert lines[:2] == [
         "write Profile ut1-spoke firewall (creation settings)",
         "enable hub ut1-hub-1 on Profile ut1-spoke (Global Segment)",
     ]
-    assert "create Profile ut1-spoke" not in rendered
+    assert "create Profile ut1-spoke" not in lines
 
 
 def test_a_resumed_profile_builds_with_writes_that_only_remove() -> None:
-    seen = read_snapshot(snapshot("02-hub-profile-created"))[HUB]
-    assert seen.held == {}
+    seen = stage_read("02-hub-profile-created", HUB)
     steps = steps_for(resumed(HUB, seen), desired(HUB), seen)
     writes = {
         s.source: s for s in steps.build if isinstance(s, Write) and not s.creation
@@ -194,7 +180,7 @@ def test_a_resumed_profile_builds_with_writes_that_only_remove() -> None:
 
 def test_provisioning_an_edge() -> None:
     build = steps_for(created(SPOKE_1), desired(SPOKE_1), None).build
-    assert [render_step(s) for s in build] == [
+    assert rendered(build) == [
         "provision Edge ut1-spoke-1 on ut1-spoke (edge6X0, licence lab-licence)",
         "turn device secrets off on Edge ut1-spoke-1",
         "write Edge ut1-spoke-1 deviceSettings",
@@ -203,23 +189,16 @@ def test_provisioning_an_edge() -> None:
 
 
 def test_a_resumed_edge_turns_its_device_secrets_off_again() -> None:
-    record = Edge.model_construct(
-        kind="Edge",
-        name="ut1-spoke-1",
-        profile="ut1-spoke",
-        model="edge6X0",
-        licence="lab-licence",
-    )
-    seen = Observation(record, {})
+    seen = Observation(just_provisioned(DEFAULTED.edges["ut1-spoke-1"]), {})
     steps = steps_for(resumed(SPOKE_1, seen), desired(SPOKE_1), seen)
-    assert [render_step(s) for s in steps.build] == [
+    assert rendered(steps.build) == [
         "turn device secrets off on Edge ut1-spoke-1",
         "write Edge ut1-spoke-1 deviceSettings",
     ]
 
 
 def test_removing_the_only_firewall_rule_is_a_remove_write() -> None:
-    spoke = D.profiles["ut1-spoke"]
+    spoke = DEFAULTED.profiles["ut1-spoke"]
     segment = spoke.segments[GLOBAL_SEGMENT].model_copy(update={"firewall": ()})
     wanted = spoke.model_copy(update={"segments": {GLOBAL_SEGMENT: segment}})
     comparison = updated(SPOKE, wanted, SEEN[SPOKE])
@@ -229,7 +208,7 @@ def test_removing_the_only_firewall_rule_is_a_remove_write() -> None:
 
 
 def test_a_held_slice_holds_its_module() -> None:
-    hub = D.edges["ut1-hub-1"]
+    hub = DEFAULTED.edges["ut1-hub-1"]
     segment = hub.segments[GLOBAL_SEGMENT]
     assert segment.bgp is not None
     neighbors = {
@@ -250,7 +229,7 @@ def test_a_held_slice_holds_its_module() -> None:
 
 
 def test_a_licence_change_is_refused() -> None:
-    wanted = D.edges["ut1-spoke-1"].model_copy(update={"licence": "pro"})
+    wanted = DEFAULTED.edges["ut1-spoke-1"].model_copy(update={"licence": "pro"})
     steps = steps_for(updated(SPOKE_1, wanted, SEEN[SPOKE_1]), wanted, SEEN[SPOKE_1])
     assert steps.refused == (
         Refused(SPOKE_1, "changing an Edge's licence is not supported yet"),
@@ -259,7 +238,7 @@ def test_a_licence_change_is_refused() -> None:
 
 
 def test_a_licence_change_under_a_whole_hold_is_still_refused() -> None:
-    wanted = D.edges["ut1-spoke-1"].model_copy(update={"licence": "pro"})
+    wanted = DEFAULTED.edges["ut1-spoke-1"].model_copy(update={"licence": "pro"})
     seen = Observation(SEEN[SPOKE_1].value, {(): "r"})
     steps = steps_for(updated(SPOKE_1, wanted, seen), wanted, seen)
     assert steps.refused == (
@@ -282,10 +261,10 @@ def test_removed_resource_is_one_delete() -> None:
 
 
 def resumed_spoke_build(held: dict[FieldPath, str]) -> list[str]:
-    template = read_snapshot(snapshot("07-spoke-profile-created"))[SPOKE]
+    template = stage_read("07-spoke-profile-created", SPOKE)
     seen = Observation(template.value, held)
     steps = steps_for(resumed(SPOKE, seen), desired(SPOKE), seen)
-    return [render_step(s) for s in steps.build if isinstance(s, Write)]
+    return rendered(s for s in steps.build if isinstance(s, Write))
 
 
 def test_a_held_slice_on_a_new_profile_drops_only_its_module_write() -> None:
@@ -316,7 +295,7 @@ def test_an_emptied_segment_writes_the_removals_of_its_fields() -> None:
     assert source_of("Profile", ("segments", GLOBAL_SEGMENT)) is None
     steps = steps_for(comparison, emptied, SEEN[SPOKE])
     assert steps.build == steps.held == steps.refused == ()
-    assert [render_step(s) for s in steps.remove] == [
+    assert rendered(steps.remove) == [
         "write Profile ut1-spoke deviceSettings",
         "write Profile ut1-spoke QOS",
         "write Profile ut1-spoke firewall",

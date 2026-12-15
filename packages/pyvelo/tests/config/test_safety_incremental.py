@@ -1,4 +1,4 @@
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import PurePosixPath
 from unittest.mock import patch
@@ -16,7 +16,7 @@ from pyvelo.config.safety import ScheduleRefused, check_steps
 from pyvelo.config.safety_state import State
 from pyvelo.config.schedule import schedule
 from pyvelo.config.steps import Step, steps_for
-from schedule_helpers import HUB_AND_SPOKES, as_documents, between
+from schedule_helpers import HUB_AND_SPOKES, as_documents, between, outcome
 from timing import fastest
 
 type Outcome = tuple[str, ...] | ScheduleRefused
@@ -26,13 +26,6 @@ SCALE_SECONDS = 5.0
 
 def everything(state: State, _key: ResourceKey) -> set[ResourceKey]:
     return set(state.exists)
-
-
-def outcome(run: Callable[[], tuple[str, ...]]) -> Outcome:
-    try:
-        return run()
-    except ScheduleRefused as refusal:
-        return refusal
 
 
 def unordered_steps(plan: Plan, docs: Documents, observed: Seen) -> list[Step]:

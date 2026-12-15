@@ -5,23 +5,20 @@ from typing import Final
 
 import pytest
 from pyvelo.config import operations as ops
-from pyvelo.config.load import load_documents
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.plan import plan_offline
 from pyvelo.config.read import observed_flat
 from pyvelo.config.schedule import Schedule, schedule
 from pyvelo.config.schedule_io import plan_from
 from pyvelo.config.steps import Call, Step, Write, render_step
-from pyvelo.config.validate import check
+from schedule_documents import DOCS, SPOKE_2, SPOKE_PROFILE_SETTINGS
 from schedule_helpers import (
-    HUB_AND_SPOKES,
     just_provisioned,
-    lines,
     observed,
     observed_after,
+    planned,
+    rendered,
 )
-
-DOCS: Final = check(load_documents(HUB_AND_SPOKES))
 
 
 @cache
@@ -31,18 +28,10 @@ def full() -> tuple[Step, ...]:
 
 WANTED: Final = {key: observed_flat(o) for key, o in observed(DOCS).items()}
 ROLE_CALLS: Final = (ops.EnableHub, ops.EnableBackhaul)
-SPOKE_SETTINGS_RESUMED: Final = [
-    "write Profile ut1-spoke firewall (creation settings)",
-    "enable hub ut1-hub-1 on Profile ut1-spoke (Global Segment)",
-    "enable backhaul ut1-hub-1 on Profile ut1-spoke (Global Segment)",
-    "write Profile ut1-spoke deviceSettings",
-    "write Profile ut1-spoke QOS",
-    "write Profile ut1-spoke firewall",
-]
 
 
 def lines_of(steps: Sequence[Step]) -> set[str]:
-    return {render_step(s) for s in steps}
+    return set(rendered(steps))
 
 
 def is_call(step: Step, kinds: tuple[type[ops.Operation], ...]) -> bool:
@@ -79,9 +68,9 @@ def test_hub_and_spoke_build_resumes_safely_after_every_step(k: int) -> None:
     pending = created_by(done) - recorded_by(done)
     assert len(pending) <= 1
     repeated = [s for s in done if s.resource in pending and repeatable(s)]
-    assert lines(resumed) == [
-        render_step(s) for s in full() if s in repeated or s not in done
-    ]
+    assert rendered(resumed.steps) == rendered(
+        s for s in full() if s in repeated or s not in done
+    )
     again = [s for s in resumed.steps if render_step(s) in lines_of(done)]
     assert all(
         s.changes == () for s in again if isinstance(s, Write) and not s.creation
@@ -120,20 +109,19 @@ def test_a_finished_build_with_nothing_recorded_repeats_only_unseen_steps() -> N
 def test_an_edge_read_as_its_file_right_after_provisioning_gets_its_secrets_call() -> (
     None
 ):
-    key = ResourceKey("Edge", "ut1-spoke-2")
-    bare = just_provisioned(DOCS.edges[key.name])
-    docs = replace(DOCS, edges={**DOCS.edges, key.name: bare})
+    bare = just_provisioned(DOCS.edges[SPOKE_2.name])
+    docs = replace(DOCS, edges={**DOCS.edges, SPOKE_2.name: bare})
     seen = observed(docs)
-    previous = {k: observed_flat(o) for k, o in seen.items() if k != key}
-    resumed = schedule(plan_from(docs, previous, seen, tuple(seen)), docs, seen)
-    assert lines(resumed) == [
+    recorded = {k: o for k, o in seen.items() if k != SPOKE_2}
+    resumed = schedule(planned(docs, seen, recorded), docs, seen)
+    assert rendered(resumed.steps) == [
         "turn device secrets off on Edge ut1-spoke-2",
         "write Edge ut1-spoke-2 deviceSettings",
     ]
 
 
 def test_a_provision_interrupted_before_its_secrets_call_resumes_with_it() -> None:
-    assert lines(resume(full()[:7]))[:2] == [
+    assert rendered(resume(full()[:7]).steps)[:2] == [
         "turn device secrets off on Edge ut1-hub-1",
         "write Edge ut1-hub-1 deviceSettings",
     ]
@@ -142,12 +130,12 @@ def test_a_provision_interrupted_before_its_secrets_call_resumes_with_it() -> No
 def test_a_spoke_profile_interrupted_after_its_create_resumes_with_its_settings() -> (
     None
 ):
-    resumed = lines(resume(full()[:10]))
-    assert resumed[: len(SPOKE_SETTINGS_RESUMED)] == SPOKE_SETTINGS_RESUMED
-    assert resumed[len(SPOKE_SETTINGS_RESUMED)].startswith("provision Edge ut1-spoke-1")
+    resumed = rendered(resume(full()[:10]).steps)
+    assert resumed[: len(SPOKE_PROFILE_SETTINGS)] == SPOKE_PROFILE_SETTINGS
+    assert resumed[len(SPOKE_PROFILE_SETTINGS)].startswith("provision Edge ut1-spoke-1")
 
 
 def test_a_hub_listing_done_resumes_with_the_backhaul_alone() -> None:
-    resumed = lines(resume(full()[:12]))
+    resumed = rendered(resume(full()[:12]).steps)
     assert "enable backhaul ut1-hub-1 on Profile ut1-spoke (Global Segment)" in resumed
     assert not any(line.startswith("enable hub") for line in resumed)
