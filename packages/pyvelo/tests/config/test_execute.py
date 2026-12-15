@@ -359,7 +359,7 @@ def without_default_rules(profile: Profile) -> Profile:
     )
 
 
-async def test_unstated_default_rules_are_not_managed(tmp_path: Path) -> None:
+async def test_default_rules_no_longer_stated_are_released(tmp_path: Path) -> None:
     hub = without_default_rules(with_rule_priority(U1.profiles["ut1-hub"], "low"))
     docs = with_profile(U1, hub)
     fake = FakeVco(STAGE)
@@ -371,8 +371,8 @@ async def test_unstated_default_rules_are_not_managed(tmp_path: Path) -> None:
     fake.store.other_writer(qos, lower_default_rule)
     context = await context_for(fake, docs, store)
     (hub_plan,) = (c for c in context.plan.resources if c.key == HUB)
-    assert hub_plan.changes
-    assert not [c for c in hub_plan.changes if starts_with(c.path, RULES)]
+    released = {c.outcome for c in hub_plan.changes if starts_with(c.path, RULES)}
+    assert released == {FieldOutcome.RELEASED}
     done = await execute(steps_of(context, docs), context, store)
     assert done.stop is None
     assert under_rules(store.load().previous[HUB]) == {}
@@ -417,12 +417,13 @@ async def test_a_segment_the_files_leave_out_keeps_its_default_rules(
         assert not rules_or_segment(context)
 
 
-async def test_a_segment_the_recorded_files_drop_keeps_its_default_rules(
+async def test_a_segment_the_recorded_files_drop_releases_its_default_rules(
     tmp_path: Path,
 ) -> None:
     hub = U1.profiles["ut1-hub"].model_copy(update={"segments": {}})
     fake, store, context = await applied(tmp_path, with_profile(U1, hub))
-    assert not rules_or_segment(context)
+    outcomes = {o for p, o in hub_changes(context) if p in rules_or_segment(context)}
+    assert outcomes == {FieldOutcome.RELEASED}
     done = await execute(steps_of(context, with_profile(U1, hub)), context, store)
     assert done.stop is None
     again = await context_for(fake, with_profile(U1, hub), store)

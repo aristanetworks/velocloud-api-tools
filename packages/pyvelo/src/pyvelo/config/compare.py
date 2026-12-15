@@ -134,7 +134,9 @@ def compare_resource(  # noqa: PLR0913 (key, three values and two keyword option
     values = [_leaves(f, left, desired) for f in (previous, desired, observed)]
     if previous is not recorded:
         values[0] = {
-            p: v for p, v in values[0].items() if not any(starts_with(p, u) for u in left)
+            p: v
+            for p, v in values[0].items()
+            if not any(starts_with(p, u) for u in left)
         }
     paths = sorted(values[0].keys() | values[1].keys() | values[2].keys())
     changes = tuple(sorted(_changes(paths, values, fixed, held, left), key=_path))

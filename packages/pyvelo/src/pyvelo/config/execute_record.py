@@ -25,6 +25,7 @@ _CALL_FIELDS: Final[Mapping[type, FieldPath]] = {
     ops.AssignProfile: ("profile",),
     ops.UpdateAddressGroup: ("prefixes",),
 }
+_SETTLED: Final = frozenset({FieldOutcome.CONVERGED, FieldOutcome.RELEASED})
 
 
 @dataclass
@@ -62,7 +63,7 @@ def _held(context: Context, key: ResourceKey) -> set[FieldPath]:
     held = set(holds)
     comparison = _comparison(context, key)
     for change in comparison.changes if comparison is not None else ():
-        if change.outcome is FieldOutcome.CONVERGED:
+        if change.outcome in _SETTLED:
             continue
         source = source_of(key.kind, binding_field(change.path))
         if (
@@ -165,7 +166,7 @@ def record_unstepped(
         elif comparison.new and not changes and key not in context.previous:
             _record(key, state_after(None, flatten(desired), ()), context, store)
             store.drop_building(key)
-        elif any(c.outcome is FieldOutcome.CONVERGED for c in changes):
-            held = {c.path for c in changes if c.outcome is not FieldOutcome.CONVERGED}
+        elif any(c.outcome in _SETTLED for c in changes):
+            held = {c.path for c in changes if c.outcome not in _SETTLED}
             flat = state_after(context.previous.get(key), flatten(desired), held)
             _record(key, flat, context, store)

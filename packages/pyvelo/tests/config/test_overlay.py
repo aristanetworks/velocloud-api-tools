@@ -176,17 +176,23 @@ def test_written_keeps_the_default_rules_of_a_dropped_segment() -> None:
         holds_written_law(v1, v2, source)
 
 
-def test_a_dropped_segment_holding_only_default_rules_compares_unchanged() -> None:
+@pytest.mark.parametrize("stated", [{}, {GLOBAL_SEGMENT: Segment()}])
+def test_a_rules_only_segment_left_unstated_is_unchanged_or_released(
+    stated: dict[str, Segment],
+) -> None:
     hub = stage_read("17-spoke-edges", HUB).value
     assert isinstance(hub, Profile)
     rules = hub.segments[GLOBAL_SEGMENT].default_rules
     assert rules
     only = {GLOBAL_SEGMENT: Segment(default_rules=rules)}
     seen = flatten(hub.model_copy(update={"segments": only}))
-    wanted = flatten(hub.model_copy(update={"segments": {}}))
-    for previous in (None, seen, state_after(None, wanted, ())):
+    wanted = flatten(hub.model_copy(update={"segments": stated}))
+    for previous in (None, state_after(None, wanted, ())):
         comparison = compare_resource(HUB, previous, wanted, seen, engine_created=True)
         assert comparison.changes == ()
+    comparison = compare_resource(HUB, seen, wanted, seen, engine_created=True)
+    assert comparison.changes
+    assert {c.outcome for c in comparison.changes} == {FieldOutcome.RELEASED}
 
 
 def holds_written_law(v1: Resource, v2: Resource, source: Source) -> None:

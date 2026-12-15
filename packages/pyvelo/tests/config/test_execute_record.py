@@ -4,7 +4,7 @@ from typing import Final
 
 from fake_vco import FakeVco
 from lab_stages import snapshot
-from pyvelo.config.compare import Action
+from pyvelo.config.compare import Action, FieldOutcome
 from pyvelo.config.execute_record import Context, record_step, record_unstepped
 from pyvelo.config.flatten import FieldPath, Flat, flatten, starts_with
 from pyvelo.config.load import Documents
@@ -61,7 +61,12 @@ def context_at(
 
 
 def recorded(seen: Seen) -> dict[ResourceKey, Flat]:
-    return {key: observed_flat(o) for key, o in seen.items()}
+    return {key: without_rules(observed_flat(o)) for key, o in seen.items()}
+
+
+def without_rules(flat: Flat) -> Flat:
+    leaves = {p: v for p, v in flat.leaves.items() if not starts_with(p, RULES)}
+    return Flat(leaves, frozenset())
 
 
 def files(root: Path) -> list[str]:
@@ -145,10 +150,23 @@ def test_a_converged_resource_without_steps_is_recorded(tmp_path: Path) -> None:
 
     store = FolderStore(tmp_path, "lab")
     record_unstepped(context, store, ())
-    managed = {
-        p: v for p, v in previous[SPOKE].leaves.items() if not starts_with(p, RULES)
-    }
-    assert store.load().previous == {SPOKE: Flat(managed, frozenset())}
+    assert store.load().previous == {SPOKE: previous[SPOKE]}
+
+
+def test_released_default_rules_leave_the_state(tmp_path: Path) -> None:
+    seen = read_snapshot(snapshot(STAGE))
+    previous = {key: observed_flat(o) for key, o in seen.items()}
+    assert without_rules(previous[HUB]) != previous[HUB]
+    context, seen = context_at(STAGE, DEFAULTED, previous)
+    (hub,) = (c for c in context.plan.resources if c.key == HUB)
+    rules = {c.outcome for c in hub.changes if starts_with(c.path, RULES)}
+    assert rules == {FieldOutcome.RELEASED}
+
+    store = FolderStore(tmp_path, "lab")
+    record_unstepped(context, store, ())
+    stored = store.load().previous[HUB]
+    assert stored.leaves
+    assert without_rules(stored) == stored
 
 
 def test_only_scheduled_new_resources_get_their_building_reading(
