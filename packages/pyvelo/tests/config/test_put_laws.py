@@ -181,7 +181,8 @@ def test_frame_keeps_generated_content(
     wire = law_case(kind, put, stage, key)
     ctx = desired_at(stage[1], stage[0])
     value: Any = data.draw(values_for(put.binding.field, wire, ctx))
-    assert generated(kind, put.put(wire, value, ctx)) == generated(kind, wire)
+    after = put.put(wire, value, ctx)
+    assert generated(kind, after, after) == generated(kind, wire, after)
 
 
 def label(pair: Pair) -> str:

@@ -38,7 +38,7 @@ def vpn_operations(
     before: object,
     after: object,
 ) -> Outcomes:
-    """Hub and backhaul changes; turning the VPN off is left to the write."""
+    """Hub and backhaul role calls; the write unlists a hub or turns the VPN off."""
     if segment is None:
         raise ValueError("a VPN belongs to a segment")
     if not isinstance(after, Vpn):
@@ -63,11 +63,6 @@ def vpn_operations(
         *(
             DisableBackhaul(resource, key(h), segment)
             for h in old_backhaul
-            if h not in after.backhaul
-        ),
-        *(
-            DisableHub(resource, key(h), segment)
-            for h in old_hubs
-            if h not in after.hubs
+            if h not in after.backhaul and h in after.hubs
         ),
     ]

@@ -1,5 +1,5 @@
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Final
 
 from put_context import Wire
@@ -19,12 +19,20 @@ from put_frames_lan import (
 )
 from put_frames_policy import DEFAULT_RULE_KEYS, POLICY_RULE_KEYS
 from put_frames_routing import BGP_KEYS, bgp_rows
-from put_frames_vpn import CLOUD_SECURITY_KEYS, VPN_KEYS, segment_blocks
+from put_frames_vpn import (
+    CLOUD_SECURITY_KEYS,
+    VPN_KEYS,
+    segment_blocks,
+    unlisted_hub,
+)
 from pyvelo.config.bindings.cloud_security_get import PROVIDER_REF
-from pyvelo.config.bindings.helpers import as_list
+from pyvelo.config.bindings.helpers import as_list, module_refs
 from pyvelo.config.bindings.rules_put import GROUP_REF
+from pyvelo.config.bindings.vpn_get import HUB_REF
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
 from pyvelo.core.json import Json, is_dict
+
+type Prunable = Callable[[dict[str, Json], dict[str, Json]], bool]
 
 
 @dataclass(frozen=True)
@@ -34,6 +42,7 @@ class Frame:
     mapped: frozenset[str]
     rest: Callable[[dict[str, Json]], Json]
     refs: frozenset[str] = frozenset()
+    pruned: Mapping[str, Prunable] = field(default_factory=dict[str, Prunable])
 
 
 def kind_of(wire: Wire) -> str:
@@ -71,13 +80,16 @@ GENERATED_REFS: Final = (
     "deviceSettings:vnfs:edge",
     "deviceSettings:css:site",
     "deviceSettings:zscaler:location",
-    "deviceSettings:vpn:edgeHub",
 )
 PUT_FRAMES: Final[dict[tuple[str, str], Frame]] = {
     ("Profile", "vlans"): Frame("deviceSettings", vlan_rows, VLAN_KEYS, without_vlans),
     ("Profile", "models"): Frame("deviceSettings", port_rows, PORT_KEYS, without_ports),
     ("Profile", "vpn"): Frame(
-        "deviceSettings", segment_blocks("vpn"), VPN_KEYS, without_in_segments("vpn")
+        "deviceSettings",
+        segment_blocks("vpn"),
+        VPN_KEYS,
+        without_in_segments("vpn"),
+        pruned={HUB_REF: unlisted_hub},
     ),
     ("Profile", "cloud_security"): Frame(
         "deviceSettings",
@@ -161,6 +173,21 @@ def _module_violations(frame: Frame, before: Wire, after: Wire) -> list[str]:
     return problems
 
 
+def _pruned_violations(frame: Frame, before: Wire, after: Wire) -> list[str]:
+    old, new = modules_of(before)[frame.module], modules_of(after)[frame.module]
+    problems: list[str] = []
+    for ref, prunable in frame.pruned.items():
+        rows = module_refs(old, ref)
+        kept = [r for r in rows if not prunable(new, r)]
+        if module_refs(new, ref) != kept:
+            problems.append(f"{frame.module}: ref {ref} beyond its pruned rows")
+        elif kept == rows and _refs(before, frame.module).get(ref) != _refs(
+            after, frame.module
+        ).get(ref):
+            problems.append(f"{frame.module}: ref {ref} reshaped")
+    return problems
+
+
 def frame_violations(frame: Frame, before: Wire, after: Wire) -> list[str]:
     problems = _outside(before, after) + _module_violations(frame, before, after)
     data_before, data_after = (
@@ -173,8 +200,10 @@ def frame_violations(frame: Frame, before: Wire, after: Wire) -> list[str]:
     problems += [
         f"{frame.module}: ref {ref}"
         for ref in sorted(refs_before.keys() | refs_after.keys())
-        if ref not in frame.refs and refs_before.get(ref) != refs_after.get(ref)
+        if ref not in frame.refs | frame.pruned.keys()
+        and refs_before.get(ref) != refs_after.get(ref)
     ]
+    problems += _pruned_violations(frame, before, after)
     rows_before, rows_after = frame.rows(data_before), frame.rows(data_after)
     problems += [
         f"{frame.module}: unmapped keys of {key!r}"
@@ -185,7 +214,7 @@ def frame_violations(frame: Frame, before: Wire, after: Wire) -> list[str]:
     return problems
 
 
-def generated(kind: str, wire: Wire) -> dict[str, Json]:
+def generated(kind: str, wire: Wire, listing: Wire) -> dict[str, Json]:
     modules = modules_of(wire)
     found: dict[str, Json] = {}
     if "deviceSettings" in modules:
@@ -197,6 +226,12 @@ def generated(kind: str, wire: Wire) -> dict[str, Json]:
             for s in segments(data)
         ]
         found |= {r: refs.get(r) if is_dict(refs) else None for r in GENERATED_REFS}
+        listed = modules_of(listing)["deviceSettings"]
+        found[HUB_REF] = [
+            r
+            for r in module_refs(modules["deviceSettings"], HUB_REF)
+            if not unlisted_hub(listed, r)
+        ]
     if "QOS" in modules:
         frame = PUT_FRAMES.get((kind, "default_rules"))
         mapped = frame.mapped if frame else frozenset()

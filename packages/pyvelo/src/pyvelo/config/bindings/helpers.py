@@ -112,20 +112,25 @@ def segments_where(
     return frozenset(name for name, passes in found.items() if passes is True)
 
 
+def module_segment_refs(
+    module: Mapping[str, Json], ref: str, segment: str
+) -> list[dict[str, Json]]:
+    """The rows of *ref* in device settings *module* that belong to *segment*."""
+    owners = {
+        owner
+        for row in module_refs(module, "deviceSettings:segment")
+        if row.get("name") == segment and isinstance(owner := row.get("logicalId"), str)
+    }
+    return [
+        row for row in module_refs(module, ref) if row.get("segmentLogicalId") in owners
+    ]
+
+
 def segment_refs(
     wire: ProfileWire | EdgeWire, ref: str, segment: str
 ) -> list[dict[str, Json]]:
     """The rows of device settings ref *ref* that belong to segment *segment*."""
-    owners = {
-        owner
-        for row in refs(wire, "deviceSettings", "deviceSettings:segment")
-        if row.get("name") == segment and isinstance(owner := row.get("logicalId"), str)
-    }
-    return [
-        row
-        for row in refs(wire, "deviceSettings", ref)
-        if row.get("segmentLogicalId") in owners
-    ]
+    return module_segment_refs(wire.modules.get("deviceSettings", {}), ref, segment)
 
 
 def segment_ids(wire: ProfileWire | EdgeWire) -> dict[int, str]:

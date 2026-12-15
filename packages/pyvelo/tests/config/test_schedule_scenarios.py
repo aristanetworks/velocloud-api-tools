@@ -214,10 +214,8 @@ def test_swapping_a_spoke_profiles_hub(root: Path) -> None:
         "enable hub ut1-hub-2 on Profile ut1-spoke (Global Segment)",
         "enable backhaul ut1-hub-2 on Profile ut1-spoke (Global Segment)",
         PROFILE_WRITE,
-        "disable backhaul ut1-hub-1 on Profile ut1-spoke (Global Segment)",
-        "disable hub ut1-hub-1 on Profile ut1-spoke (Global Segment)",
     ]
-    assert [s.phase for s in result.steps] == [*["build"] * 3, *["remove"] * 2]
+    assert {s.phase for s in result.steps} == {"build"}
 
 
 def test_two_hubs_listed_on_each_others_profiles(tmp_path: Path) -> None:
