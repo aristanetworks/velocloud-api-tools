@@ -167,3 +167,20 @@ def test_cloud_security_off_removes_only_its_ref() -> None:
     assert ref(written, PROVIDER_REF) is None
     for kept in (HUB_REF, "deviceSettings:segment"):
         assert ref(written, kept) == ref(wire, kept)
+
+
+def test_a_hub_leaving_both_lists_loses_its_hub_row() -> None:
+    stage = "09-backhaul"
+    wire = spoke(stage)
+    assert block(wire, "vpn")["backHaulEdges"]
+    assert ref(wire, HUB_REF)
+    written = put_vpn(wire, Vpn(), desired_at(stage))
+    assert ref(written, HUB_REF) is None
+
+
+def test_a_hub_leaving_only_the_backhaul_list_keeps_its_hub_row() -> None:
+    stage = "09-backhaul"
+    wire = spoke(stage)
+    written = put_vpn(wire, Vpn(hubs=(HUB,)), desired_at(stage))
+    assert block(written, "vpn")["backHaulEdges"] == []
+    assert ref(written, HUB_REF) == ref(wire, HUB_REF)

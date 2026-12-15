@@ -1,10 +1,21 @@
 from pathlib import Path
+from typing import Final
 
 import pytest
-from execute_helpers import converged, others, run, u1_applied
+from execute_helpers import (
+    context_for,
+    converged,
+    others,
+    requests,
+    run,
+    steps_of,
+    u1_applied,
+)
 from fake_vco import FakeVco
 from fake_vco_behaviours import NotModelled
 from pyvelo.config.load import Documents
+from pyvelo.config.state_folder import FolderStore
+from pyvelo.config.steps import render_step
 from schedule_documents import DOCS
 from schedule_edits import (
     SPOKE_EDGE_FILES,
@@ -21,6 +32,11 @@ from schedule_edits import (
     two_hubs,
 )
 from schedule_helpers import copy_hub_and_spokes
+
+UPDATE: Final = "configuration/updateConfigurationModule"
+DISABLE_HUB: Final = "edge/disableEdgeForEdgeHub"
+SPOKE_WRITE: Final = "write Profile ut1-spoke deviceSettings"
+ROLE_CALL: Final = "enable backhaul ut1-hub-2 on Profile ut1-spoke (Global Segment)"
 
 
 async def applies_and_converges(
@@ -79,17 +95,49 @@ async def test_moving_an_edge_converges(tmp_path: Path) -> None:
     await applies_and_converges(fake, load(files), state)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="pyvelo's spoke device settings write sends a hub list of [ut1-hub-2]"
-    " with hub refs for both hubs, and the VCO refuses that (DS00000020)",
-)
-async def test_swapping_a_spoke_profiles_hub_converges(tmp_path: Path) -> None:
+async def swapped(tmp_path: Path) -> tuple[FakeVco, Path, Documents, int]:
     fake, state = await u1_applied(tmp_path)
     files = copy_hub_and_spokes(tmp_path)
     add_hub_2(files)
     swap_spoke_hub(files)
-    await applies_and_converges(fake, load(files), state)
+    docs = load(files)
+    store = FolderStore(state, docs.target.name)
+    steps = [
+        render_step(s) for s in steps_of(await context_for(fake, docs, store), docs)
+    ]
+    assert steps[steps.index(SPOKE_WRITE) - 1] == ROLE_CALL
+    return fake, state, docs, steps.index(SPOKE_WRITE)
+
+
+async def test_swapping_a_spoke_profiles_hub_converges(tmp_path: Path) -> None:
+    fake, state, docs, _ = await swapped(tmp_path)
+    await applies_and_converges(fake, docs, state)
+    assert requests(fake, DISABLE_HUB) == 0
+
+
+async def test_a_hub_swap_stopped_before_the_spoke_write_resumes(
+    tmp_path: Path,
+) -> None:
+    fake, state, docs, before_write = await swapped(tmp_path)
+    first = await run(fake, docs, state, limit=before_write)
+    assert first.executed is not None
+    assert first.executed.done == before_write
+    await applies_and_converges(fake, docs, state)
+    assert requests(fake, DISABLE_HUB) == 0
+
+
+async def test_a_hub_swap_whose_spoke_write_answer_is_lost_resumes(
+    tmp_path: Path,
+) -> None:
+    fake, state, docs, before_write = await swapped(tmp_path)
+    assert (await run(fake, docs, state, limit=before_write)).executed is not None
+    fake.lose_next(UPDATE)
+    lost = await run(fake, docs, state)
+    assert lost.executed is not None
+    assert lost.executed.stop is not None
+    assert lost.executed.stop.rendered == SPOKE_WRITE
+    await applies_and_converges(fake, docs, state)
+    assert requests(fake, DISABLE_HUB) == 0
 
 
 @pytest.mark.xfail(

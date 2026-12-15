@@ -1,7 +1,8 @@
+from dataclasses import replace
 from typing import Final
 
-from pyvelo.config.flatten import FieldPath, Flat, flatten
-from pyvelo.config.guard import Guarded, blocked, guarded
+from pyvelo.config.flatten import FieldPath, Flat, flatten, starts_with
+from pyvelo.config.guard import Guarded, blocked, guarded, refreshed
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.state import EMPTY, Building, Sending, State
 from pyvelo.core.json import Json
@@ -58,3 +59,58 @@ def test_referrers_are_blocked_transitively() -> None:
         Guarded(SPOKE_2, (), HUB),
     )
     assert GROUP not in {g.key for g in blocked((Guarded(HUB, ()),), DOCS)}
+
+
+SPOKE_LEAVES: Final = dict(flatten(DOCS.profiles["ut1-spoke"]).leaves)
+EDGE_LEAVES: Final = dict(flatten(DOCS.edges["ut1-spoke-1"]).leaves)
+VLANS: Final[FieldPath] = ("vlans",)
+GUEST: Final[FieldPath] = ("vlans", "guest")
+LICENCE: Final[FieldPath] = ("licence",)
+
+
+def without_guest(leaves: dict[FieldPath, Json]) -> dict[FieldPath, Json]:
+    return {p: v for p, v in leaves.items() if not starts_with(p, GUEST)}
+
+
+def in_flight() -> State:
+    sent = {p: v for p, v in without_guest(SPOKE_LEAVES).items() if p[:1] == VLANS}
+    return State(
+        None,
+        {SPOKE: 1, SPOKE_1: 2},
+        frozenset(),
+        {},
+        {
+            SPOKE: Building(SPOKE_LEAVES, Sending(frozenset({VLANS}), sent)),
+            SPOKE_1: Building(EDGE_LEAVES),
+        },
+    )
+
+
+def resumed(
+    profile: dict[FieldPath, Json], edge: dict[FieldPath, Json]
+) -> dict[ResourceKey, Flat]:
+    return {SPOKE: Flat(profile, frozenset()), SPOKE_1: Flat(edge, frozenset())}
+
+
+def guarded_after_refresh(seen: dict[ResourceKey, Flat]) -> set[str]:
+    state = in_flight()
+    found = refreshed(state, seen, DOCS, {SPOKE, SPOKE_1})
+    state = replace(state, building={**state.building, **found})
+    return {g.key.name for g in guarded(state, seen, {SPOKE, SPOKE_1})}
+
+
+def test_a_confirmed_write_refreshes_a_referrers_cascaded_vlan_rows() -> None:
+    seen = resumed(without_guest(SPOKE_LEAVES), without_guest(EDGE_LEAVES))
+    assert guarded_after_refresh(seen) == set()
+
+
+def test_a_confirmed_write_leaves_a_referrers_other_differences_guarded() -> None:
+    edge = without_guest(EDGE_LEAVES) | {LICENCE: "other-licence"}
+    seen = resumed(without_guest(SPOKE_LEAVES), edge)
+    assert guarded_after_refresh(seen) == {"ut1-spoke-1"}
+
+
+def test_an_unconfirmed_write_refreshes_nothing() -> None:
+    seen = resumed(SPOKE_LEAVES, without_guest(EDGE_LEAVES))
+    assert refreshed(in_flight(), seen, DOCS, {SPOKE, SPOKE_1}) == {}
+    assert guarded_after_refresh(seen) == {"ut1-spoke-1"}

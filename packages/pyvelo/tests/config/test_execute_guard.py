@@ -1,14 +1,16 @@
 from pathlib import Path
 from typing import Any, Final
 
-from execute_helpers import converged, run
+from execute_helpers import context_for, converged, run, steps_of
 from fake_vco import FakeVco, held
+from pyvelo.config.execute import execute
 from pyvelo.config.flatten import FieldPath
 from pyvelo.config.guard import Guarded
 from pyvelo.config.load import Documents
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.plan import plan_offline
 from pyvelo.config.schedule import schedule
+from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.steps import Step, Write, render_step
 from schedule_documents import DOCS, HUB, HUB_1, SPOKE, SPOKE_1, SPOKE_2
 from schedule_edits import load
@@ -16,6 +18,7 @@ from schedule_helpers import copy_hub_and_spokes, write
 
 UPDATE: Final = "configuration/updateConfigurationModule"
 HUB_SETTINGS: Final = "write Profile ut1-hub deviceSettings"
+SPOKE_SETTINGS: Final = "write Profile ut1-spoke deviceSettings"
 LAB: Final = ResourceKey("Profile", "ut1-lab")
 GE5: Final[FieldPath] = ("models", "edge6X0", "interfaces", "GE5")
 
@@ -119,3 +122,26 @@ async def test_an_outside_edit_under_a_lost_write_is_refused(tmp_path: Path) -> 
     assert report.guarded[0] == Guarded(HUB, (GE5,))
     assert {g.key for g in report.guarded[1:]} == {SPOKE, HUB_1, SPOKE_1, SPOKE_2}
     assert not report.ok
+
+
+async def test_a_lost_profile_write_resumes_when_the_edges_reading_is_unaffected(
+    tmp_path: Path,
+) -> None:
+    fake = FakeVco()
+    store = FolderStore(tmp_path, DOCS.target.name)
+    context = await context_for(fake, DOCS, store)
+    steps = list(steps_of(context, DOCS))
+    at = [render_step(s) for s in steps].index(SPOKE_SETTINGS)
+    edge = [s for s in steps if s.resource == SPOKE_1][:2]
+    steps = [*steps[:at], *edge, *(s for s in steps[at:] if s not in edge)]
+    first = await execute(steps, context, store, limit=at + 2)
+    assert first.stop is not None
+    assert first.stop.rendered == SPOKE_SETTINGS
+    fake.lose_next(UPDATE)
+    lost = await execute(steps[at + 2 :], context, store)
+    assert lost.stop is not None
+    assert lost.stop.reason == "the call failed: the answer was lost"
+    report = await run(fake, DOCS, tmp_path)
+    assert report.guarded == ()
+    assert report.ok
+    assert await converged(fake, DOCS, tmp_path)

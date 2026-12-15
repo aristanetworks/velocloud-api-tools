@@ -223,6 +223,14 @@ def _segments_used(
 
 
 def _segment_problems(documents: Documents) -> Iterator[Problem]:
+    for name, profile in documents.profiles.items():
+        if GLOBAL_SEGMENT not in profile.segments:
+            yield Problem(
+                documents.files.get(ResourceKey("Profile", name)),
+                "segments",
+                f"a profile needs the {GLOBAL_SEGMENT};"
+                f" add {render_path(('segments', GLOBAL_SEGMENT))}",
+            )
     for segment, file, location in _segments_used(documents):
         if segment != GLOBAL_SEGMENT:
             message = (

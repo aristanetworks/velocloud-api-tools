@@ -127,8 +127,14 @@ def test_vpn_operations_swapping_a_hub() -> None:
     assert vpn_operations(SPOKE, SEGMENT, before, after) == [
         EnableHub(SPOKE, ResourceKey("Edge", "h2"), SEGMENT),
         EnableBackhaul(SPOKE, ResourceKey("Edge", "h2"), SEGMENT),
+    ]
+
+
+def test_vpn_operations_taking_only_the_backhaul_role() -> None:
+    before = Vpn(hubs=("h1",), backhaul=("h1",))
+    after = Vpn(hubs=("h1",))
+    assert vpn_operations(SPOKE, SEGMENT, before, after) == [
         DisableBackhaul(SPOKE, ResourceKey("Edge", "h1"), SEGMENT),
-        DisableHub(SPOKE, ResourceKey("Edge", "h1"), SEGMENT),
     ]
 
 

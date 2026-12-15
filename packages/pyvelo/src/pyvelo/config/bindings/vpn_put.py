@@ -1,9 +1,15 @@
-"""Writes of a profile's VPN in each segment named: hubs and backhaul."""
+"""Writes of a profile's VPN in each segment named: hubs, backhaul and hub rows."""
 
 from collections.abc import Mapping
 
 from pyvelo.config.bindings.desired import Desired, PutError
-from pyvelo.config.bindings.helpers import as_list, as_object, segment_refs
+from pyvelo.config.bindings.helpers import (
+    as_list,
+    as_object,
+    module_refs,
+    module_segment_refs,
+    segment_refs,
+)
 from pyvelo.config.bindings.put_helpers import segment_entry, with_module
 from pyvelo.config.bindings.vpn_get import HUB_REF, hub_services
 from pyvelo.config.model.profile import Vpn
@@ -63,6 +69,27 @@ def _off(block: dict[str, Json]) -> None:
             block[key] = value
 
 
+def _drop_unlisted(
+    module: dict[str, Json], segment: str, vpn: Vpn, ctx: Desired
+) -> None:
+    """Drop the segment's hub ref rows of hubs *vpn* no longer lists."""
+    owned = module_segment_refs(module, HUB_REF, segment)
+    listed = {ctx.edge(n).logical_id for n in (*vpn.hubs, *vpn.backhaul)}
+    rows = module_refs(module, HUB_REF)
+    kept = [
+        r
+        for r in rows
+        if r not in owned or as_object(r.get("data")).get("logicalId") in listed
+    ]
+    if len(kept) == len(rows):
+        return
+    refs = as_object(module.get("refs"))
+    if kept:
+        refs[HUB_REF] = list[Json](kept)
+    else:
+        del refs[HUB_REF]
+
+
 def put_vpn(
     wire: ProfileWire, value: Mapping[str, Vpn | None], ctx: Desired
 ) -> ProfileWire:
@@ -79,5 +106,7 @@ def put_vpn(
                 _on(wire, segment, block, vpn, ctx)
             elif vpn is not None:
                 raise PutError(f"segment {segment!r} has no VPN settings")
+            if vpn is not None:
+                _drop_unlisted(module, segment, vpn, ctx)
 
     return with_module(wire, "deviceSettings", change)
