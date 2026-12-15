@@ -1,6 +1,7 @@
 """Checks after a step: a write by its re-read, a create or delete by its object."""
 
-from pyvelo.config import operations as ops
+from typing import assert_never
+
 from pyvelo.config.compare import same_value
 from pyvelo.config.flatten import flatten, render_path, within
 from pyvelo.config.identity import ids_by_name
@@ -36,12 +37,14 @@ def call_problems(
     """What *snapshot* shows wrong after *op*: a create's object, a delete's absence."""
     key = op.resource
     found = ids_by_name(key.kind, snapshot).get(key.name)
-    if isinstance(op, ops.DELETES):
-        return () if found is None else (f"{key.label} is still read",)
-    if not isinstance(op, ops.CREATES):
-        return ()
-    if found is None:
-        return (f"no {key.kind} named {key.name!r} is read",)
-    if found != new_id:
-        return (f"{key.label} reads with ID {found}, not {new_id}",)
-    return ()
+    match op.verified_by:
+        case "deleted":
+            return () if found is None else (f"{key.label} is still read",)
+        case "created" if found is None:
+            return (f"no {key.kind} named {key.name!r} is read",)
+        case "created" if found != new_id:
+            return (f"{key.label} reads with ID {found}, not {new_id}",)
+        case "created" | "written" | "shown" | "unread":
+            return ()
+        case _:
+            assert_never(op.verified_by)
