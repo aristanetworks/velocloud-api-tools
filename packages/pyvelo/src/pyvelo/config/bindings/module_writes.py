@@ -5,7 +5,7 @@ from typing import Any, Final
 
 from pydantic import BaseModel
 
-from pyvelo.config.bindings.desired import Desired
+from pyvelo.config.bindings.desired import Desired, PutError
 from pyvelo.config.bindings.firewall_put import put_creation_settings
 from pyvelo.config.bindings.puts import (
     EDGE_PUTS,
@@ -19,7 +19,7 @@ from pyvelo.config.bindings.resources_ops import CREATION_WRITES
 from pyvelo.config.flatten import owned_when_stated
 from pyvelo.config.model import Edge, Profile, ResourceKey
 from pyvelo.config.snapshot import EdgeWire, Module, ProfileWire, Snapshot, vco_id
-from pyvelo.core.json import Json, is_dict
+from pyvelo.core.json import Json, is_dict, same_json
 
 CREATION_PUTS: Final[Mapping[Module, Callable[[ProfileWire, Desired], ProfileWire]]] = {
     "firewall": put_creation_settings
@@ -87,5 +87,29 @@ def module_payload(
     module = wire.modules[source]
     data, refs = module["data"], module.get("refs") or {}
     if not is_dict(data) or not is_dict(refs):
-        raise TypeError(f"module {source} holds no data or refs object")
+        raise PutError(f"module {source} holds no data or refs object")
     return vco_id(module), data, refs
+
+
+def _module(snapshot: Snapshot, key: ResourceKey, source: Module) -> Json:
+    match key.kind:
+        case "Profile":
+            wire = snapshot.profiles.get(key.name)
+        case "Edge":
+            wire = snapshot.edges.get(key.name)
+        case "AddressGroup":
+            return None
+    return None if wire is None else wire.modules.get(source)
+
+
+def module_changed(
+    before: Snapshot, after: Snapshot, key: ResourceKey, source: Module
+) -> bool:
+    """Whether *key*'s module *source*, read in both, differs in data or refs."""
+    was, now = _module(before, key, source), _module(after, key, source)
+    if not is_dict(was) or not is_dict(now):
+        return False
+    return not (
+        same_json(was.get("data"), now.get("data"))
+        and same_json(was.get("refs"), now.get("refs"))
+    )

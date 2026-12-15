@@ -1,0 +1,210 @@
+"""The scheduled steps run in order, each re-read, verified and recorded.
+
+step = one scheduled call or module write; verified = re-read and found as
+written; stop = where and why a run ended before its last step.
+"""
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Final
+
+import httpx2
+from pydantic import ValidationError
+
+from pyvelo.client.exceptions import VcoError
+from pyvelo.config import operations as ops
+from pyvelo.config.bindings.desired import Desired, PutError
+from pyvelo.config.bindings.module_writes import module_changed
+from pyvelo.config.bindings.operation_calls import (
+    OperationError,
+    enterprise_of,
+    send,
+    write_module,
+)
+from pyvelo.config.execute_record import (
+    Context,
+    call_fields,
+    new_resources,
+    record_step,
+    record_unstepped,
+)
+from pyvelo.config.execute_write import ModuleWrite, build_write, module_of, under
+from pyvelo.config.flatten import flatten
+from pyvelo.config.model import ResourceKey
+from pyvelo.config.observe import ObserveError
+from pyvelo.config.read import Seen, observed_flat, read_snapshot
+from pyvelo.config.snapshot import Snapshot
+from pyvelo.config.state import Building, Sending, StateStore
+from pyvelo.config.steps import Call, Step, Write, render_step
+from pyvelo.config.verify import call_problems, write_problems
+
+_FAILED: Final = (
+    VcoError,
+    httpx2.HTTPError,
+    OperationError,
+    ObserveError,
+    PutError,
+    ValidationError,
+)
+
+
+@dataclass(frozen=True)
+class Stop:
+    """The step a run stopped at, as numbered and rendered, and why."""
+
+    step: int
+    rendered: str
+    reason: str
+
+
+@dataclass(frozen=True)
+class Executed:
+    """The steps verified, the calls and writes sent, and the stop if any."""
+
+    done: int
+    sent: int
+    stop: Stop | None
+
+
+class _Stopped(Exception):  # noqa: N818 (a stop, not an error)
+    """A step's reason to stop."""
+
+
+@dataclass
+class _Run:
+    steps: Sequence[Step]
+    context: Context
+    store: StateStore
+    seen: Seen
+    sent: int = 0
+
+    async def _read(self) -> Snapshot:
+        try:
+            return await self.context.reread()
+        except _FAILED as error:
+            raise _Stopped(f"the call failed: {error}") from error
+
+    async def _reread(self) -> None:
+        self.context.snapshot = await self._read()
+        self.seen = read_snapshot(self.context.snapshot)
+
+    def _mark(self, key: ResourceKey, sending: Sending) -> None:
+        if key not in new_resources(self.context):
+            return
+        found = self.seen.get(key)
+        reading = {} if found is None else observed_flat(found).leaves
+        self.store.write_building(key, Building(reading, sending))
+
+    async def _call(self, step: Call) -> None:
+        op, key, context = step.operation, step.resource, self.context
+        fields = call_fields(op)
+        desired = context.desired.get(key)
+        leaves = {} if desired is None else flatten(desired).leaves
+        create = isinstance(op, ops.CREATES)
+        if create:
+            self.store.set_pending(key)
+        else:
+            self._mark(key, Sending(fields, under(leaves, fields)))
+        ctx = Desired.of(context.snapshot, context.version())
+        try:
+            made = await send(context.client, op, context.snapshot, ctx)
+        except _FAILED as error:
+            raise _Stopped(f"the call failed: {error}") from error
+        self.sent += 1
+        if create:
+            if made is None:
+                raise _Stopped("the call failed: the VCO answered no ID")
+            self.store.set_id(key, made)
+            context.new.add(key)
+        await self._reread()
+        if problems := call_problems(op, context.snapshot, made):
+            raise _Stopped("; ".join(problems))
+
+    def _outside(self, fetched: Snapshot, index: int) -> None:
+        for later in self.steps[index:]:
+            if isinstance(later, Write):
+                key, source = later.resource, module_of(later.source)
+                if module_changed(self.context.snapshot, fetched, key, source):
+                    self.context.changed.add((key, source))
+
+    async def _built(self, step: Write, index: int) -> tuple[ModuleWrite, Snapshot]:
+        key = step.resource
+        fetched = await self._read()
+        try:
+            self._outside(fetched, index)
+            source = module_of(step.source)
+            if (key, source) in self.context.changed:
+                raise _Stopped(
+                    f"{source} of {key.label} changed outside the run since it was"
+                    " read; nothing sent"
+                )
+            return build_write(step, fetched, self.context), fetched
+        except (PutError, ValidationError) as error:
+            raise _Stopped(f"cannot build the write: {error}") from error
+
+    async def _write(self, step: Write, index: int) -> None:
+        key = step.resource
+        built, fetched = await self._built(step, index)
+        if built.changes:
+            self._mark(key, built.sending)
+            try:
+                await write_module(
+                    self.context.client,
+                    built.module_id,
+                    built.data,
+                    built.refs,
+                    enterprise_of(fetched),
+                )
+            except _FAILED as error:
+                raise _Stopped(f"the call failed: {error}") from error
+            self.sent += 1
+        await self._reread()
+        if built.value is None:
+            return
+        found = self.seen.get(key)
+        if found is None:
+            raise _Stopped(f"{key.label} reads differently after the write: it is gone")
+        source = module_of(step.source)
+        if problems := write_problems(found, built.value, source):
+            raise _Stopped(
+                f"{key.label} reads differently after the write: {', '.join(problems)}"
+            )
+
+    async def run(self, index: int) -> None:
+        step = self.steps[index]
+        if isinstance(step, Call):
+            await self._call(step)
+        else:
+            await self._write(step, index)
+        key = step.resource
+        record_step(
+            step,
+            last=all(s.resource != key for s in self.steps[index + 1 :]),
+            context=self.context,
+            store=self.store,
+            observations=self.seen,
+        )
+
+
+async def execute(
+    steps: Sequence[Step],
+    context: Context,
+    store: StateStore,
+    *,
+    limit: int | None = None,
+) -> Executed:
+    """Run *steps* in order, at most *limit*; stop at the first that fails."""
+    run = _Run(steps, context, store, read_snapshot(context.snapshot))
+    for index, step in enumerate(steps):
+        stop: str | None = None
+        if limit is not None and index >= limit:
+            stop = "step limit"
+        else:
+            try:
+                await run.run(index)
+            except _Stopped as stopped:
+                stop = str(stopped)
+        if stop is not None:
+            return Executed(index, run.sent, Stop(index + 1, render_step(step), stop))
+    record_unstepped(context, store, {s.resource for s in steps})
+    return Executed(len(steps), run.sent, None)

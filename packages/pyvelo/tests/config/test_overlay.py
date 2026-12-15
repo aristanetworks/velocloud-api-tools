@@ -26,6 +26,7 @@ from pyvelo.config.model.profile import Segment, Trunk
 from pyvelo.config.overlay import binding_fields, field_value, written
 from pyvelo.config.ownership import KeyedMap, Ordered, Set
 from pyvelo.config.problems import DocumentError
+from pyvelo.config.state import state_after
 from pyvelo.config.steps import Write
 from pyvelo.core.json import ABSENT
 from schedule_documents import DEFAULTED, HUB, SPOKE
@@ -175,6 +176,25 @@ def test_written_keeps_the_default_rules_of_a_dropped_segment() -> None:
         holds_written_law(v1, v2, source)
 
 
+@pytest.mark.parametrize("stated", [{}, {GLOBAL_SEGMENT: Segment()}])
+def test_a_rules_only_segment_left_unstated_is_unchanged_or_released(
+    stated: dict[str, Segment],
+) -> None:
+    hub = stage_read("17-spoke-edges", HUB).value
+    assert isinstance(hub, Profile)
+    rules = hub.segments[GLOBAL_SEGMENT].default_rules
+    assert rules
+    only = {GLOBAL_SEGMENT: Segment(default_rules=rules)}
+    seen = flatten(hub.model_copy(update={"segments": only}))
+    wanted = flatten(hub.model_copy(update={"segments": stated}))
+    for previous in (None, state_after(None, wanted, ())):
+        comparison = compare_resource(HUB, previous, wanted, seen, engine_created=True)
+        assert comparison.changes == ()
+    comparison = compare_resource(HUB, seen, wanted, seen, engine_created=True)
+    assert comparison.changes
+    assert {c.outcome for c in comparison.changes} == {FieldOutcome.RELEASED}
+
+
 def holds_written_law(v1: Resource, v2: Resource, source: Source) -> None:
     key = ResourceKey(v1.kind, v1.name)
     write = Write(key, source, apply_changes(v1, v2, source), "build")
@@ -225,9 +245,6 @@ def test_written_of_a_new_resource_takes_desired_whole() -> None:
     assert observed.vlans.keys() - spoke().vlans.keys()
 
 
-DEFAULT_RULES: Final[FieldPath] = ("segments", GLOBAL_SEGMENT, "default_rules")
-
-
 def observed_spoke(stage: str) -> Profile:
     found = stage_read(stage, SPOKE).value
     assert isinstance(found, Profile)
@@ -240,24 +257,6 @@ def test_a_new_resources_unstated_default_rules_keep_the_vcos() -> None:
     assert spoke().segments[GLOBAL_SEGMENT].default_rules is None
     write = Write(SPOKE, "QOS", (), "build")
     result = written(observed, spoke(), write, new=True)
-    assert isinstance(result, Profile)
-    assert (
-        result.segments[GLOBAL_SEGMENT].default_rules
-        == observed.segments[GLOBAL_SEGMENT].default_rules
-    )
-
-
-def test_unstated_default_rules_of_a_recorded_resource_keep_the_vcos() -> None:
-    observed = observed_spoke("17-spoke-edges")
-    leaves = flatten(observed).leaves
-    changes = tuple(
-        FieldChange(p, FieldOutcome.APPLY, leaves[p], ABSENT, leaves[p])
-        for p in leaves
-        if starts_with(p, DEFAULT_RULES)
-    )
-    assert changes
-    write = Write(SPOKE, "QOS", changes, "build")
-    result = written(observed, spoke(), write, new=False)
     assert isinstance(result, Profile)
     assert (
         result.segments[GLOBAL_SEGMENT].default_rules

@@ -25,6 +25,7 @@ _CALL_FIELDS: Final[Mapping[type, FieldPath]] = {
     ops.AssignProfile: ("profile",),
     ops.UpdateAddressGroup: ("prefixes",),
 }
+_SETTLED: Final = frozenset({FieldOutcome.CONVERGED, FieldOutcome.RELEASED})
 
 
 @dataclass
@@ -62,7 +63,7 @@ def _held(context: Context, key: ResourceKey) -> set[FieldPath]:
     held = set(holds)
     comparison = _comparison(context, key)
     for change in comparison.changes if comparison is not None else ():
-        if change.outcome is FieldOutcome.CONVERGED:
+        if change.outcome in _SETTLED:
             continue
         source = source_of(key.kind, binding_field(change.path))
         if (
@@ -86,7 +87,8 @@ def _changes(step: Step, context: Context) -> tuple[FieldChange, ...]:
     )
 
 
-def _building(context: Context) -> set[ResourceKey]:
+def new_resources(context: Context) -> set[ResourceKey]:
+    """The scheduled resources with no state: created this run or planned new."""
     planned = {c.key for c in context.plan.resources if c.new}
     return {
         key
@@ -113,7 +115,7 @@ def record_step(
     """Write the state a verified *step* leaves; *last* for its resource's last."""
     key = step.resource
     deleted = isinstance(step, Call) and isinstance(step.operation, ops.DELETES)
-    building = _building(context)
+    building = new_resources(context)
     for other in sorted(building, key=resource_order):
         if other in observations and not ((last or deleted) and other == key):
             reading = observed_flat(observations[other]).leaves
@@ -164,7 +166,7 @@ def record_unstepped(
         elif comparison.new and not changes and key not in context.previous:
             _record(key, state_after(None, flatten(desired), ()), context, store)
             store.drop_building(key)
-        elif any(c.outcome is FieldOutcome.CONVERGED for c in changes):
-            held = {c.path for c in changes if c.outcome is not FieldOutcome.CONVERGED}
+        elif any(c.outcome in _SETTLED for c in changes):
+            held = {c.path for c in changes if c.outcome not in _SETTLED}
             flat = state_after(context.previous.get(key), flatten(desired), held)
             _record(key, flat, context, store)

@@ -763,12 +763,13 @@ class ModuleStore:
             "logicalId": obj["logicalId"],
             "name": obj["name"],
             "type": obj["type"],
+            "object": obj["object"],
+            "parentGroupId": obj.get("parentGroupId"),
             "data": copy.deepcopy(obj["data"]),
             "created": _FIXED_TIME,
+            "edgeId": obj.get("edgeId"),
             **self._enterprise_key(),
         }
-        if "edgeId" in obj:
-            answer["edgeId"] = obj["edgeId"]
         if "version" in obj:
             answer["version"] = str(obj["version"])
         requested = cast("list[str]", with_)
