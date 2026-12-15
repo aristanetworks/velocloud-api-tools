@@ -3,8 +3,10 @@ import dataclasses
 from ipaddress import IPv4Network
 from typing import Any, Final
 
+import pytest
 from lab_stages import WRITE_CHECKS, edited, profile_at, readable, snapshot
 from put_context import desired_at, names_at
+from pyvelo.config.bindings.desired import PutError
 from pyvelo.config.bindings.firewall_get import FIREWALL
 from pyvelo.config.bindings.firewall_put import put_creation_settings
 from pyvelo.config.bindings.helpers import module_refs
@@ -228,12 +230,12 @@ def group_ids(wire: ProfileWire) -> list[str]:
     return [str(row["logicalId"]) for row in module_refs(firewall(wire), GROUP_REF)]
 
 
-def test_a_put_leaves_another_rules_unknown_group_alone() -> None:
+def test_a_put_refuses_another_rules_unknown_group() -> None:
     stage = "20-spoke1-css-automation"
     wire = spoke(stage)
-    stale = [{"name": "old", "match": {"sAddressGroup": "00000000-dead"}}]
 
     def change(modules: Any) -> None:
+        stale = [{"name": "old", "match": {"sAddressGroup": "00000000-dead"}}]
         modules["firewall"]["data"]["inbound"] = stale
 
     value = {
@@ -241,10 +243,10 @@ def test_a_put_leaves_another_rules_unknown_group_alone() -> None:
             readable(FIREWALL.get(wire, names_at(stage)))[GLOBAL_SEGMENT]
         )
     }
-    written = FIREWALL_PUT.put(edited(wire, change), value, desired_at(stage))
-    assert firewall(written)["data"]["inbound"] == stale
-    assert group_ids(written) == group_ids(wire)
-    assert "00000000-dead" not in group_ids(written)
+    with pytest.raises(
+        PutError, match="no address group has logicalId '00000000-dead'"
+    ):
+        FIREWALL_PUT.put(edited(wire, change), value, desired_at(stage))
 
 
 def test_a_key_merely_ending_in_address_group_is_not_a_group_use() -> None:
