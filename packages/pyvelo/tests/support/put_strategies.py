@@ -13,6 +13,7 @@ from config_strategies import (
     vlans,
 )
 from hypothesis import strategies as st
+from put_frame_rows import segment_entries
 from put_frames import data_of, kind_of
 from pyvelo.config.bindings.base import Unrepresentable
 from pyvelo.config.bindings.desired import Desired
@@ -25,14 +26,12 @@ from pyvelo.config.identity import Wire
 from pyvelo.config.model.common import lan_ports
 from pyvelo.config.model.profile import CloudSecurity, PerEdge, Routed, Vpn
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
-from pyvelo.core.json import is_dict
 
 type Values = Callable[[Wire, Desired], st.SearchStrategy[object]]
 
 
 def segments_in(wire: Wire, module: str) -> tuple[str, ...]:
-    entries = as_list(data_of(wire, module).get("segments"))
-    return tuple(segment_name(entry) for entry in entries if is_dict(entry))
+    return tuple(segment_name(e) for e in segment_entries(data_of(wire, module)))
 
 
 def per_segment(
@@ -196,8 +195,7 @@ def _default_rules(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
             segment_name(entry): default_rules().filter(lambda d: d is not None)
             if as_list(entry.get("defaults"))
             else st.none()
-            for entry in as_list(data_of(wire, "QOS").get("segments"))
-            if is_dict(entry)
+            for entry in segment_entries(data_of(wire, "QOS"))
         }
     )
 

@@ -7,12 +7,12 @@ from lab_stages import edited, profile_at, readable, rule_step
 from put_context import desired_at
 from pyvelo.config.bindings.policy_action_get import Place, read_action
 from pyvelo.config.bindings.policy_action_put import write_action
+from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.policy import Scope
 from pyvelo.config.snapshot import ProfileWire
 from wire_approx import differences
 
 STAGE: Final = "30-default-rules-saved"
-SEGMENT: Final = "Global Segment"
 STEPS: Final = (
     "00-baseline",
     "01-direct",
@@ -44,7 +44,7 @@ def stepped(step: str) -> ProfileWire:
 def place(wire: ProfileWire, *, conditional: bool | None = None) -> Place:
     settings: Any = wire.modules["deviceSettings"]["data"]
     stated = settings["segments"][0]["vpn"]["conditionalBackhaul"]
-    return Place(wire, SEGMENT, stated if conditional is None else conditional)
+    return Place(wire, GLOBAL_SEGMENT, stated if conditional is None else conditional)
 
 
 def segment(wire: ProfileWire) -> Any:

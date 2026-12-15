@@ -31,6 +31,7 @@ from pyvelo.config.bindings.policy_action_get import (
     SERVICE_CLASSES,
 )
 from pyvelo.config.bindings.policy_steering_get import LINK_POLICIES, SERVICE_GROUPS
+from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.policy import (
     DEFAULT_RULES,
     DefaultRuleAction,
@@ -57,7 +58,6 @@ from pyvelo.config.model.profile import (
 from pyvelo.config.read import read_profile
 from pyvelo.config.snapshot import ProfileWire
 
-SEGMENT: Final = "Global Segment"
 ALLOW_ANY: Final = FirewallRule(name="AllowAny", match=FirewallMatch(), action="allow")
 BLOCK_X: Final = FirewallRule(
     name="block-x",
@@ -101,11 +101,11 @@ def first_segment(wire: ProfileWire, module: str) -> Any:
 
 
 def firewall(wire_names: tuple[ProfileWire, Names]) -> object:
-    return readable(FIREWALL.get(*wire_names)).get(SEGMENT)
+    return readable(FIREWALL.get(*wire_names)).get(GLOBAL_SEGMENT)
 
 
 def policy(wire_names: tuple[ProfileWire, Names]) -> object:
-    return readable(BUSINESS_POLICY.get(*wire_names)).get(SEGMENT)
+    return readable(BUSINESS_POLICY.get(*wire_names)).get(GLOBAL_SEGMENT)
 
 
 def rule(segment: Any, name: str) -> Any:
@@ -254,7 +254,7 @@ def test_the_seeded_business_policy_reads_every_rule_in_order() -> None:
 
 def test_critical_app_reads_alone() -> None:
     wire_names = changed("16-rules", "QOS", keep_only_critical_app)
-    assert BUSINESS_POLICY.get(*wire_names) == {SEGMENT: (CRITICAL_APP,)}
+    assert BUSINESS_POLICY.get(*wire_names) == {GLOBAL_SEGMENT: (CRITICAL_APP,)}
 
 
 @pytest.mark.parametrize("stage", ["08-hub-designated", "09-backhaul"])
@@ -470,7 +470,9 @@ def test_a_segment_listed_twice_is_unrepresentable() -> None:
 
     wire, names = profile_at("16-rules")
     assert FIREWALL.get(edited(wire, twice), names) == {
-        SEGMENT: Unrepresentable("segment 'Global Segment': listed twice in firewall")
+        GLOBAL_SEGMENT: Unrepresentable(
+            "segment 'Global Segment': listed twice in firewall"
+        )
     }
 
 
@@ -632,7 +634,7 @@ def test_a_saved_seeded_rule_reads_as_seeded() -> None:
 
 
 def defaults(wire_names: tuple[ProfileWire, Names]) -> object:
-    return readable(DEFAULT_RULE_ACTIONS.get(*wire_names)).get(SEGMENT)
+    return readable(DEFAULT_RULE_ACTIONS.get(*wire_names)).get(GLOBAL_SEGMENT)
 
 
 def test_saved_default_rules_read_as_seeded() -> None:
@@ -670,7 +672,7 @@ def test_a_default_rule_with_another_match_holds_the_default_rules() -> None:
     assert DEFAULT_RULE_ACTIONS.get(
         *changed("30-default-rules-saved", "QOS", change)
     ) == {
-        SEGMENT: Unrepresentable(
+        GLOBAL_SEGMENT: Unrepresentable(
             "default rule 'Default-Any-UDP' match: proto is 6, not 17"
         )
     }
@@ -685,7 +687,7 @@ def test_a_default_rule_with_another_scope_holds_the_default_rules() -> None:
     assert DEFAULT_RULE_ACTIONS.get(
         *changed("30-default-rules-saved", "QOS", change)
     ) == {
-        SEGMENT: Unrepresentable(
+        GLOBAL_SEGMENT: Unrepresentable(
             "default rule 'Default-Internet-UDP' action:"
             ' routeType is "edge2Any", not "edge2Cloud"'
         )
@@ -699,7 +701,7 @@ def test_a_missing_default_rule_holds_the_default_rules() -> None:
     assert DEFAULT_RULE_ACTIONS.get(
         *changed("30-default-rules-saved", "QOS", change)
     ) == {
-        SEGMENT: Unrepresentable(
+        GLOBAL_SEGMENT: Unrepresentable(
             'default rules: the segment has ["Default-Internet-UDP",'
             '"Default-Internet-Other","Default-Any-UDP"]'
         )

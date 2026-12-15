@@ -15,13 +15,12 @@ from pyvelo.config.bindings.puts import (
     FIREWALL_PUT,
     PROFILE_SEGMENT_PUTS,
 )
-from pyvelo.config.model.common import Destination
+from pyvelo.config.model.common import GLOBAL_SEGMENT, Destination
 from pyvelo.config.model.profile import FirewallMatch, FirewallRule, GroupRef
 from pyvelo.config.snapshot import ProfileWire
 from pyvelo.wire import template
 from wire_approx import differences
 
-SEGMENT: Final = "Global Segment"
 GROUP_REF: Final = "objectGroup:addressGroup"
 RULE_LISTS: Final = ("segments", "inbound", "inboundV6")
 GROUP: Final = "ut1-dc-servers"
@@ -76,7 +75,7 @@ def new_rule(destination: Destination | None = None) -> FirewallRule:
 
 
 def put(wire: ProfileWire, rules: tuple[FirewallRule, ...], stage: str) -> ProfileWire:
-    return FIREWALL_PUT.put(wire, {SEGMENT: rules}, desired_at(stage))
+    return FIREWALL_PUT.put(wire, {GLOBAL_SEGMENT: rules}, desired_at(stage))
 
 
 def test_firewall_is_put_after_cloud_security() -> None:
@@ -122,7 +121,7 @@ def test_prefix_destination_writes_the_stored_mask() -> None:
     )
     written = FIREWALL_PUT.put(
         checked(setup, "chk-13-p"),
-        {SEGMENT: (prefix_rule, ALLOW_ANY)},
+        {GLOBAL_SEGMENT: (prefix_rule, ALLOW_ANY)},
         desired_at(setup, WRITE_CHECKS),
     )
     keys = ("dip", "dsm", "ipVersion", "sipV6", "dipV6", "dAddressGroup")
@@ -137,7 +136,7 @@ def test_a_prefix_rule_made_any_takes_the_dual_stack_shape() -> None:
     any_rule = FirewallRule(name="chk-13-x", match=FirewallMatch(), action="deny")
     written = FIREWALL_PUT.put(
         checked(stage, "chk-13-p"),
-        {SEGMENT: (any_rule, ALLOW_ANY)},
+        {GLOBAL_SEGMENT: (any_rule, ALLOW_ANY)},
         desired_at(stage, WRITE_CHECKS),
     )
     match = rule(written, "chk-13-x")["match"]
@@ -237,7 +236,11 @@ def test_a_put_leaves_another_rules_unknown_group_alone() -> None:
     def change(modules: Any) -> None:
         modules["firewall"]["data"]["inbound"] = stale
 
-    value = {SEGMENT: readable(readable(FIREWALL.get(wire, names_at(stage)))[SEGMENT])}
+    value = {
+        GLOBAL_SEGMENT: readable(
+            readable(FIREWALL.get(wire, names_at(stage)))[GLOBAL_SEGMENT]
+        )
+    }
     written = FIREWALL_PUT.put(edited(wire, change), value, desired_at(stage))
     assert firewall(written)["data"]["inbound"] == stale
     assert group_ids(written) == group_ids(wire)
@@ -260,7 +263,7 @@ def test_a_group_ref_row_is_kept_by_logical_id() -> None:
     ctx = desired_at(stage)
     renamed = ctx.address_group(GROUP) | {"name": "renamed", "description": "x"}
     moved = dataclasses.replace(ctx, address_groups={GROUP: renamed})
-    written = FIREWALL_PUT.put(wire, {SEGMENT: (BLOCK_X, ALLOW_ANY)}, moved)
+    written = FIREWALL_PUT.put(wire, {GLOBAL_SEGMENT: (BLOCK_X, ALLOW_ANY)}, moved)
     assert firewall(written)["refs"] == firewall(wire)["refs"]
 
 
@@ -274,11 +277,11 @@ def test_changing_only_the_action_keeps_a_prefix_rules_match() -> None:
                 row["match"] |= {"ipVersion": "IPv4v6", "sipV6": "any", "dipV6": "any"}
 
     wire = edited(checked(stage, "chk-13-p"), change)
-    prefix_rule = readable(readable(FIREWALL.get(wire, names))[SEGMENT])[0]
+    prefix_rule = readable(readable(FIREWALL.get(wire, names))[GLOBAL_SEGMENT])[0]
     assert prefix_rule.match.destination == IPv4Network("10.98.0.0/16")
     allowed = prefix_rule.model_copy(update={"action": "allow"})
     written = FIREWALL_PUT.put(
-        wire, {SEGMENT: (allowed, ALLOW_ANY)}, desired_at(stage, WRITE_CHECKS)
+        wire, {GLOBAL_SEGMENT: (allowed, ALLOW_ANY)}, desired_at(stage, WRITE_CHECKS)
     )
     assert rule(written, "chk-13-x")["match"] == rule(wire, "chk-13-x")["match"]
     assert rule(written, "chk-13-x")["action"]["allow_or_deny"] == "allow"
@@ -298,7 +301,7 @@ def test_a_new_group_ref_row_is_found_by_logical_id_not_name() -> None:
     other = real | {"logicalId": "other", "name": "other"}
     moved = dataclasses.replace(ctx, address_groups={GROUP: other, "elsewhere": real})
     written = FIREWALL_PUT.put(
-        edited(spoke(stage), change), {SEGMENT: (ALLOW_ANY,)}, moved
+        edited(spoke(stage), change), {GLOBAL_SEGMENT: (ALLOW_ANY,)}, moved
     )
     assert group_ids(written) == [real["logicalId"]]
     assert module_refs(firewall(written), GROUP_REF)[0]["name"] == real["name"]

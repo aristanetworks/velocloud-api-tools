@@ -9,11 +9,11 @@ from lab_stages import STAGES, Change, edge_at, edited, readable, snapshot
 from pyvelo.config.bindings.base import Names, Read, Unrepresentable
 from pyvelo.config.bindings.bgp_get import BGP
 from pyvelo.config.load import load_documents
+from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.edge import Bgp, FilterRule, Neighbor
 from pyvelo.config.snapshot import EdgeWire
 
 DATA: Final = Path(__file__).parent / "hub_and_spokes"
-SEGMENT: Final = "Global Segment"
 STAGE: Final = "05-hub-edge-ge4-bgp"
 HUB: Final = "ut1-hub-1"
 
@@ -28,11 +28,11 @@ def changed(change: Change) -> tuple[EdgeWire, Names]:
 
 
 def read(wire_names: tuple[EdgeWire, Names]) -> Read[Bgp | None]:
-    return readable(BGP.get(*wire_names)).get(SEGMENT)
+    return readable(BGP.get(*wire_names)).get(GLOBAL_SEGMENT)
 
 
 def test_the_hub_edge_reads_the_bgp_the_files_state() -> None:
-    expected = load_documents(DATA).edges["ut1-hub-1"].segments[SEGMENT].bgp
+    expected = load_documents(DATA).edges["ut1-hub-1"].segments[GLOBAL_SEGMENT].bgp
     assert expected is not None
     assert read(edge_at(STAGE, HUB)) == expected
 
@@ -89,7 +89,7 @@ def test_an_edge_on_a_profile_with_bgp_on_is_unrepresentable() -> None:
     data: Any = found.profiles["ut1-spoke"].modules["deviceSettings"]["data"]
     data["segments"][0]["bgp"]["enabled"] = True
     assert BGP.get(found.edges["ut1-spoke-1"], Names.of(found)) == {
-        SEGMENT: Unrepresentable(
+        GLOBAL_SEGMENT: Unrepresentable(
             "BGP comes from the profile; profile BGP is not supported yet"
         )
     }
@@ -265,7 +265,7 @@ def test_a_repeated_profile_segment_holds_the_edge_bgp_as_repeated() -> None:
     data: Any = found.profiles["ut1-spoke"].modules["deviceSettings"]["data"]
     data["segments"].append(copy.deepcopy(data["segments"][0]))
     assert BGP.get(found.edges["ut1-spoke-1"], Names.of(found)) == {
-        SEGMENT: Unrepresentable(
+        GLOBAL_SEGMENT: Unrepresentable(
             "segment 'Global Segment': listed twice in deviceSettings"
         )
     }

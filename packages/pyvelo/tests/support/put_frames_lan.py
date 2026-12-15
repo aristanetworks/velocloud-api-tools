@@ -3,7 +3,7 @@ from typing import Final
 from put_frame_rows import Rows, without
 from pyvelo.config.bindings.helpers import rows_at
 from pyvelo.config.bindings.interfaces_get import ROLES
-from pyvelo.config.bindings.interfaces_put import port_template
+from pyvelo.config.bindings.interfaces_put import PORT_TEMPLATES
 from pyvelo.config.model.common import lan_ports
 from pyvelo.core.json import Json, copy_json, is_dict
 from pyvelo.wire.families import FAMILIES
@@ -75,7 +75,7 @@ def _blocks(data: dict[str, Json]) -> dict[str, dict[str, Json]]:
 def _rebuilt_role(family: str, row: dict[str, Json]) -> Json:
     role = ROLES.get(row.get("wanOverlay"))
     kind = "routed_lan" if role == "lan" else "routed_wan"
-    if role is None or port_template(kind, family) is None:
+    if role is None or (kind, family) not in PORT_TEMPLATES:
         return None
     return role
 

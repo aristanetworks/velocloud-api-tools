@@ -17,10 +17,8 @@ from put_context import wire_of
 from pyvelo.config.bindings.vpn_get import HUB_REF
 from pyvelo.config.flatten import FieldPath
 from pyvelo.config.identity import Wire
+from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
-
-SEGMENT: Final = "Global Segment"
-
 
 PRUNED: Final = (
     "edge1000",
@@ -39,7 +37,7 @@ PRUNED: Final = (
 
 
 def segment(*path: str) -> FieldPath:
-    return ("segments", SEGMENT, *path)
+    return ("segments", GLOBAL_SEGMENT, *path)
 
 
 READ_FRAMES: Final[tuple[tuple[str, str, Changes], ...]] = (
