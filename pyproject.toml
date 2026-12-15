@@ -35,7 +35,7 @@ forbidden_modules = ["pyvelo.config"]
 [[tool.importlinter.contracts]]
 name = "Only the read side knows the wire"
 type = "forbidden"
-source_modules = ["pyvelo.config.model", "pyvelo.config.flatten", "pyvelo.config.ownership", "pyvelo.config.compare", "pyvelo.config.plan", "pyvelo.config.load", "pyvelo.config.validate", "pyvelo.config.defaults"]
+source_modules = ["pyvelo.config.model", "pyvelo.config.flatten", "pyvelo.config.ownership", "pyvelo.config.compare", "pyvelo.config.plan", "pyvelo.config.load", "pyvelo.config.validate", "pyvelo.config.defaults", "pyvelo.config.operations", "pyvelo.config.markers"]
 forbidden_modules = ["pyvelo.config.bindings", "pyvelo.config.snapshot", "pyvelo.config.read"]
 
 [tool.ruff]

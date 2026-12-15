@@ -13,7 +13,7 @@ from typing import Final, Literal
 from pydantic import BaseModel
 
 from pyvelo.config.compare import FieldChange
-from pyvelo.config.flatten import FieldPath
+from pyvelo.config.flatten import FieldPath, starts_with
 from pyvelo.config.markers import MarkerSite, map_keys, marker_sites
 from pyvelo.config.model import Resource, ResourceKey
 from pyvelo.config.ownership import KeysOf
@@ -73,7 +73,7 @@ class State:
         if at in self.fields.get(key, {}):
             return self.fields[key][at]
         held = self.held.get(key, ())
-        if any(at[: len(p)] == p or p[: len(at)] == at for p in held):
+        if any(starts_with(at, p) or starts_with(p, at) for p in held):
             return "held"
         return self.base.get(key, "empty")
 

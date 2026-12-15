@@ -40,6 +40,11 @@ if TYPE_CHECKING:
 # ---------------------------------------------------------------------------
 
 
+def is_union(tp: object) -> bool:
+    """Whether *tp* is a ``Union[...]`` or ``X | Y`` type."""
+    return get_origin(tp) in (Union, UnionType)  # pyright: ignore[reportDeprecated]
+
+
 def _none_to_missing(v: Any) -> Any:
     return MISSING if v is None else v
 
@@ -303,7 +308,7 @@ def _type_atoms(tp: object) -> frozenset[object]:
         return _type_atoms(tp.__value__)
     if get_origin(tp) is Literal:
         return frozenset(_LiteralValue(v) for v in get_args(tp) if v is not None)
-    if get_origin(tp) in (Union, UnionType):  # pyright: ignore[reportDeprecated]
+    if is_union(tp):
         return frozenset().union(*(_type_atoms(m) for m in get_args(tp)))
     return frozenset() if tp is MISSING or tp is type(None) else frozenset({tp})
 
@@ -320,7 +325,7 @@ def _allows_none(tp: object) -> bool:
         return _allows_none(tp.__value__)
     if get_origin(tp) is Literal:
         return None in get_args(tp)
-    if get_origin(tp) in (Union, UnionType):  # pyright: ignore[reportDeprecated]
+    if is_union(tp):
         return any(_allows_none(m) for m in get_args(tp))
     return tp is None or tp is type(None)
 
@@ -379,7 +384,7 @@ def _list_items(tp: object) -> object:
         return _list_items(tp.__value__)
     if get_origin(tp) is list:
         return get_args(tp)[0]
-    if get_origin(tp) in (Union, UnionType):  # pyright: ignore[reportDeprecated]
+    if is_union(tp):
         return Union[tuple(_list_items(m) for m in get_args(tp))]  # pyright: ignore[reportDeprecated]  # noqa: UP007 (the members are only known at run time)
     return tp
 

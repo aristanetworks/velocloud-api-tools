@@ -7,12 +7,13 @@ from typing import Final, Literal, override
 from pyvelo.config import bindings
 from pyvelo.config import operations as ops
 from pyvelo.config.compare import FieldChange, FieldOutcome, ResourceComparison
-from pyvelo.config.flatten import FieldPath
+from pyvelo.config.flatten import FieldPath, starts_with
 from pyvelo.config.load import Documents
 from pyvelo.config.markers import keys_of_sites
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.plan import Plan
-from pyvelo.config.read import Observation
+from pyvelo.config.read import Seen
+from pyvelo.config.referrers import Foreign
 from pyvelo.config.safety_checks import call_problems, final_problems, unresolved
 from pyvelo.config.safety_state import FieldState, State
 from pyvelo.config.steps import (
@@ -80,7 +81,7 @@ def removed_keys(step: Write, path: FieldPath) -> frozenset[str]:
     """The entries of the map at *path* that *step* removes whole."""
     gone: dict[str, bool] = {}
     for change in step.changes:
-        if change.path[: len(path)] == path and change.path[len(path) :]:
+        if starts_with(change.path, path) and len(change.path) > len(path):
             entry = change.path[len(path)]
             gone[entry] = gone.get(entry, True) and change.desired is ABSENT
     return frozenset(entry for entry, removed in gone.items() if removed)
@@ -128,8 +129,8 @@ def check_steps(
     steps: Sequence[Step],
     plan: Plan,
     desired: Documents,
-    observed: Mapping[ResourceKey, Observation],
-    foreign: Mapping[ResourceKey, frozenset[ResourceKey]],
+    observed: Seen,
+    foreign: Foreign,
 ) -> tuple[str, ...]:
     """The dangling references *observed* already has; raises at a failing step."""
     comparisons = {c.key: c for c in plan.resources}

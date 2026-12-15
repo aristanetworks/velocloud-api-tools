@@ -1,7 +1,7 @@
 """What VCO objects the files do not manage still refer to."""
 
 import re
-from collections.abc import Collection, Iterator
+from collections.abc import Collection, Iterator, Mapping
 
 from pyvelo.config.bindings.base import Names
 from pyvelo.config.bindings.resources_get import profile_name
@@ -10,6 +10,9 @@ from pyvelo.config.model import ResourceKey
 from pyvelo.config.read import read_edge, read_profile
 from pyvelo.config.snapshot import Snapshot, vco_id
 
+type Foreign = Mapping[ResourceKey, frozenset[ResourceKey]]
+
+# The VCO names an edgeHub service "<hub edge>_<configuration id>..."
 _LISTING = re.compile(r"_([0-9]+)(?:_|$)")
 
 
@@ -19,14 +22,12 @@ def _listings(snapshot: Snapshot) -> Iterator[tuple[str, int]]:
         if row.get("type") != "edgeHub" or not isinstance(name, str):
             continue
         hubs = [h for h in snapshot.edges if name.startswith(f"{h}_")]
-        for hub in sorted(hubs, key=len, reverse=True)[:1]:
-            if match := _LISTING.match(name, len(hub)):
-                yield hub, int(match[1])
+        hub = max(hubs, key=len, default=None)
+        if hub is not None and (match := _LISTING.match(name, len(hub))):
+            yield hub, int(match[1])
 
 
-def foreign_references(
-    snapshot: Snapshot, managed: Collection[ResourceKey]
-) -> dict[ResourceKey, frozenset[ResourceKey]]:
+def foreign_references(snapshot: Snapshot, managed: Collection[ResourceKey]) -> Foreign:
     """What each VCO object the files do not manage refers to, as far as shown."""
     names = Names.of(snapshot)
     found: dict[ResourceKey, set[ResourceKey]] = {}

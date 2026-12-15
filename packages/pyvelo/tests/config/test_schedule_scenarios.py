@@ -8,7 +8,7 @@ from pyvelo.config.load import Documents, load_documents
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.plan import plan_offline
 from pyvelo.config.problems import Problem
-from pyvelo.config.read import Observation, observed_flat
+from pyvelo.config.read import Observation, Seen, observed_flat
 from pyvelo.config.referrers import foreign_references
 from pyvelo.config.safety import ScheduleRefused
 from pyvelo.config.schedule import Schedule, schedule
@@ -28,8 +28,6 @@ from schedule_helpers import (
     stage_read,
     write,
 )
-
-type Seen = Mapping[ResourceKey, Observation]
 
 HUB = ResourceKey("Profile", "ut1-hub")
 HUB_1 = ResourceKey("Edge", "ut1-hub-1")

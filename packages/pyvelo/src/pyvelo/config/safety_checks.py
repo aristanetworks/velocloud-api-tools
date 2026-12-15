@@ -1,13 +1,8 @@
 """The checks of each step and of the final state, with their messages."""
 
 import functools
-import types
-from collections.abc import Collection, Iterable, Iterator, Mapping
-from typing import (
-    Union,  # pyright: ignore[reportDeprecated]  # get_origin of an aliased union is typing.Union
-    get_args,
-    get_origin,
-)
+from collections.abc import Collection, Iterable, Iterator
+from typing import get_args, get_origin
 
 from pydantic import BaseModel
 
@@ -18,8 +13,10 @@ from pyvelo.config.markers import MarkerSite, map_keys
 from pyvelo.config.model import RESOURCES, ResourceKey
 from pyvelo.config.ownership import KeysOf, Kind, Ref
 from pyvelo.config.plan import Plan, resource_order
+from pyvelo.config.referrers import Foreign
 from pyvelo.config.safety_state import State
 from pyvelo.config.steps import Call, binding_field, holding, render_step, source_of
+from pyvelo.core.fields import is_union
 
 
 def unresolved(
@@ -68,9 +65,7 @@ def _lacking(
                 )
 
 
-def call_problems(
-    state: State, step: Call, foreign: Mapping[ResourceKey, frozenset[ResourceKey]]
-) -> list[str]:
+def call_problems(state: State, step: Call, foreign: Foreign) -> list[str]:
     """What must hold before *step* and does not."""
     op = step.operation
     needed = [] if isinstance(op, ops.CREATES) else [op.resource]
@@ -88,7 +83,7 @@ def call_problems(
 def _delete_problems(
     state: State,
     target: ResourceKey,
-    foreign: Mapping[ResourceKey, frozenset[ResourceKey]],
+    foreign: Foreign,
 ) -> Iterator[str]:
     for referrer in sorted(foreign, key=resource_order):
         if target in foreign[referrer]:
@@ -124,7 +119,7 @@ def _kinds(annotation: object, metadata: tuple[object, ...]) -> frozenset[Kind]:
     found: frozenset[Kind] = frozenset(m.kind for m in marks if isinstance(m, Ref))
     if isinstance(core, type) and issubclass(core, BaseModel):
         return found | _model_kinds(core)
-    if get_origin(core) in {Union, types.UnionType}:  # pyright: ignore[reportDeprecated]
+    if is_union(core):
         return found.union(*(_kinds(a, ()) for a in get_args(core)))
     if get_origin(core) in {dict, tuple}:
         return found | _kinds(item_type(core), ())

@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 
-from pyvelo.config.flatten import FieldPath, Flat
+from pyvelo.config.flatten import FieldPath, Flat, starts_with
 from pyvelo.config.model import ResourceKey
 from pyvelo.core.json import ABSENT, Value, same_json
 
@@ -182,6 +182,6 @@ def _change(
     if path in fixed and not _same(p, d) and not _same(o, d):
         return FieldChange(path, FieldOutcome.REFUSED, p, d, o, _FIXED)
     for prefix, reason in held.items():
-        if path[: len(prefix)] == prefix:
+        if starts_with(path, prefix):
             return FieldChange(path, FieldOutcome.HELD, p, d, o, reason)
     return FieldChange(path, outcome, p, d, o)

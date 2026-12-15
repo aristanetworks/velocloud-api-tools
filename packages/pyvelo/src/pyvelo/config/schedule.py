@@ -8,7 +8,7 @@ Cascade: a write that removes `KeysOf` keys covers the referrers' removals of th
 """
 
 import heapq
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 
@@ -18,17 +18,16 @@ from pyvelo.config.defaults import with_defaults
 from pyvelo.config.flatten import FieldPath, render_path
 from pyvelo.config.load import Documents
 from pyvelo.config.markers import references
-from pyvelo.config.model import ResourceKey
+from pyvelo.config.model import ResourceKey, Wanted
 from pyvelo.config.operations import needs
 from pyvelo.config.plan import Plan, holds_refusals, resource_order
-from pyvelo.config.read import observed_flat
+from pyvelo.config.read import Seen, observed_flat
+from pyvelo.config.referrers import Foreign
 from pyvelo.config.safety import ScheduleRefused, check_steps
 from pyvelo.config.schedule_cascade import (
     Found,
-    Seen,
-    Wanted,
+    add_rewrites,
     covered,
-    rerender,
     seen_value,
 )
 from pyvelo.config.steps import (
@@ -160,14 +159,14 @@ def _remove(found: Found, observed: Seen) -> list[Step]:
     return [s for members in ordered for m in members for s in found[m].remove]
 
 
-def _plan_problems(plan: Plan) -> Iterable[str]:
-    for c in plan.resources:
-        if c.action is Action.REFUSE:
-            yield f"{c.key.label}: {c.reason}"
-    for c in plan.resources:
-        for f in c.changes:
-            if f.outcome is FieldOutcome.CONFLICT:
-                where = f"{c.key.label} {render_path(f.path)}"
+def _plan_problems(plan: Plan) -> Iterator[str]:
+    for comparison in plan.resources:
+        if comparison.action is Action.REFUSE:
+            yield f"{comparison.key.label}: {comparison.reason}"
+    for comparison in plan.resources:
+        for change in comparison.changes:
+            if change.outcome is FieldOutcome.CONFLICT:
+                where = f"{comparison.key.label} {render_path(change.path)}"
                 yield f"{where}: last applied, files and VCO all differ"
 
 
@@ -175,7 +174,7 @@ def schedule(
     plan: Plan,
     desired: Documents,
     observed: Seen,
-    foreign: Mapping[ResourceKey, frozenset[ResourceKey]] | None = None,
+    foreign: Foreign | None = None,
 ) -> Schedule:
     """*plan* as ordered steps, checked offline; raises ScheduleRefused."""
     if holds_refusals(plan):
@@ -201,7 +200,7 @@ def schedule(
     )
     for key, paths in covered(found, comparisons, wanted, observed).items():
         found[key] = steps(comparisons[key], paths)
-    rewritten = rerender(found, comparisons, wanted, observed)
+    rewritten = add_rewrites(found, comparisons, wanted, observed)
     created = {k for k, c in comparisons.items() if c.action is Action.CREATE}
     ordered = (*_build(found, created, wanted), *_remove(found, observed))
     reported = check_steps(ordered, plan, defaulted, observed, foreign or {})
