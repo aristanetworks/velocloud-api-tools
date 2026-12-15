@@ -60,6 +60,7 @@ from pyvelo.client.schemas.configuration import (
 from pyvelo.testing.answers import ERRORS, RpcError, stored_as, validation_error
 from pyvelo.testing.fixtures import make_jsonrpc_response
 from pyvelo.testing.object_store import ObjectStore
+from pyvelo.wire.families import block_key
 
 APPEND_ONLY_REF_NAMES: Final = frozenset(
     {"deviceSettings:vnfs:edge", "objectGroup:addressGroup", "objectGroup:portGroup"}
@@ -1004,7 +1005,7 @@ class ModuleStore:
             if profile == config and edge_id in self.edges
         }
         kept = (new.get("data") or {}).get("models") or {}
-        if any(isinstance(m, str) and m not in kept for m in assigned):
+        if any(isinstance(m, str) and block_key(m, kept) not in kept for m in assigned):
             raise validation_error(
                 "models",
                 "Cannot remove an edge model when there are edges of that type "
