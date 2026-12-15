@@ -14,7 +14,6 @@ from pyvelo.config.compare import FieldChange, FieldOutcome, compare_resource
 from pyvelo.config.flatten import (
     FieldPath,
     flatten,
-    owned_when_stated,
     shape_of,
     starts_with,
     under,
@@ -26,6 +25,7 @@ from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.edge import EdgeSegment
 from pyvelo.config.model.profile import Segment, Trunk
 from pyvelo.config.overlay import binding_fields, field_value, written
+from pyvelo.config.owned import kept
 from pyvelo.config.ownership import KeyedMap, Ordered, Set
 from pyvelo.config.problems import DocumentError
 from pyvelo.config.state import state_after, with_changes
@@ -61,9 +61,9 @@ def same_named() -> st.SearchStrategy[tuple[Resource, Resource]]:
     )
 
 
-def kept(resource: Resource, path: FieldPath) -> bool:
+def kept_vcos_value(resource: Resource, path: FieldPath) -> bool:
     model = type(resource) if len(path) == 1 else SEGMENT_MODELS[resource.kind]
-    return value_at(resource, path) is None and owned_when_stated(model, path[-1])
+    return kept(model, path[-1], value_at(resource, path))
 
 
 def every_field(resource: Resource) -> tuple[FieldPath, ...]:
@@ -230,7 +230,7 @@ def holds_written_law(v1: Resource, v2: Resource, source: Source) -> None:
     ours = set(binding_fields(v1, source)) | set(binding_fields(v2, source))
     result = written(v1, v2, write, new=False)
     for path in {*every_field(v1), *every_field(v2)}:
-        taken = path in ours and not kept(v2, path)
+        taken = path in ours and not kept_vcos_value(v2, path)
         assert value_at(result, path) == value_at(v2 if taken else v1, path), path
 
 
