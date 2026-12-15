@@ -80,7 +80,7 @@ def written(
     for path in sorted(fields):
         value = _desired(desired, path) if new else _rebuilt(model, path, leaves)
         owner = model if len(path) == 1 else _segment_model(model)
-        if value is None and owned_when_stated(owner, path[-1]):
+        if new and value is None and owned_when_stated(owner, path[-1]):
             continue
         if len(path) == 1:
             parts[path[0]] = value

@@ -225,9 +225,6 @@ def test_written_of_a_new_resource_takes_desired_whole() -> None:
     assert observed.vlans.keys() - spoke().vlans.keys()
 
 
-DEFAULT_RULES: Final[FieldPath] = ("segments", GLOBAL_SEGMENT, "default_rules")
-
-
 def observed_spoke(stage: str) -> Profile:
     found = stage_read(stage, SPOKE).value
     assert isinstance(found, Profile)
@@ -240,24 +237,6 @@ def test_a_new_resources_unstated_default_rules_keep_the_vcos() -> None:
     assert spoke().segments[GLOBAL_SEGMENT].default_rules is None
     write = Write(SPOKE, "QOS", (), "build")
     result = written(observed, spoke(), write, new=True)
-    assert isinstance(result, Profile)
-    assert (
-        result.segments[GLOBAL_SEGMENT].default_rules
-        == observed.segments[GLOBAL_SEGMENT].default_rules
-    )
-
-
-def test_unstated_default_rules_of_a_recorded_resource_keep_the_vcos() -> None:
-    observed = observed_spoke("17-spoke-edges")
-    leaves = flatten(observed).leaves
-    changes = tuple(
-        FieldChange(p, FieldOutcome.APPLY, leaves[p], ABSENT, leaves[p])
-        for p in leaves
-        if starts_with(p, DEFAULT_RULES)
-    )
-    assert changes
-    write = Write(SPOKE, "QOS", changes, "build")
-    result = written(observed, spoke(), write, new=False)
     assert isinstance(result, Profile)
     assert (
         result.segments[GLOBAL_SEGMENT].default_rules
