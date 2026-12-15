@@ -14,7 +14,7 @@ from pyvelo.config.markers import (
 )
 from pyvelo.config.model import Edge, Profile, Resource, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT, names_of
-from pyvelo.config.model.profile import PerEdge, Routed
+from pyvelo.config.model.profile import Access, PerEdge, Routed, Trunk
 from pyvelo.config.ownership import KeysOf, Kind
 from pyvelo.config.problems import DocumentError, Problem
 from pyvelo.config.supported import unsupported
@@ -74,6 +74,18 @@ def dangling(documents: Documents) -> tuple[Problem, ...]:
     )
 
 
+def _carrying_ports(edge: Edge, profile: Profile, vlan: str) -> list[str]:
+    settings = profile.models.get(edge.model)
+    if settings is None:
+        return []
+    return [
+        port
+        for port, interface in settings.interfaces.items()
+        if (isinstance(interface, Access) and interface.vlan == vlan)
+        or (isinstance(interface, Trunk) and vlan in interface.vlans)
+    ]
+
+
 def _vlan_problems(
     file: PurePosixPath | None, edge: Edge, profile: Profile
 ) -> Iterator[Problem]:
@@ -81,10 +93,14 @@ def _vlan_problems(
         stated = name in edge.vlans
         mode = vlan.addressing.mode
         if mode == "per_edge" and not stated:
+            ports = _carrying_ports(edge, profile, name)
+            carried = f", and {', '.join(ports)} carries it" if ports else ""
+            why = " (the VCO refuses the edge's settings without one)" if ports else ""
             yield Problem(
                 file,
-                "vlans",
-                f"VLAN {name} is per-edge on profile {profile.name}; state its address",
+                render_path(("vlans", name)),
+                f"VLAN {name} is per-edge on profile {profile.name}{carried};"
+                f" state its address{why}",
             )
         elif isinstance(vlan.addressing, PerEdge) and (
             (address := edge.vlans[name].address).network.prefixlen
