@@ -143,7 +143,7 @@ def _operations(
     seen = observed.value if observed is not None else None
     found: dict[FieldPath, Outcomes] = {}
     for field in sorted(fields):
-        entry = FIELD_OPERATIONS.get((key.kind, field[-1]))
+        entry = FIELD_OPERATIONS.get((key.kind, field[-1])) if field else None
         if entry is not None:
             found_in = _segment_field(field)
             segment = found_in[0] if found_in is not None else None
