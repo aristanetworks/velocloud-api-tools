@@ -27,7 +27,7 @@ def test_foreign_references_of_a_stage() -> None:
 
 def test_foreign_references_of_a_hub_listing() -> None:
     found = foreign_references(snapshot("08-hub-designated"), {HUB, HUB_1})
-    assert HUB_1 in found[SPOKE]
+    assert found == {SPOKE: frozenset({HUB_1})}
     stage = snapshot("26-delete-address-group")
     foreign = foreign_references(stage, HUB_AND_SPOKE_KEYS)
     assert foreign == {Configuration(11817): frozenset({HUB_1})}
