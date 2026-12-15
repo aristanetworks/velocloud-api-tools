@@ -1,7 +1,7 @@
 """The user value a module write sends, rebuilt per binding field from leaves."""
 
 from collections.abc import Mapping
-from typing import Final, TypeAliasType, get_args
+from typing import TypeAliasType, get_args
 
 from pydantic import BaseModel
 
@@ -11,30 +11,32 @@ from pyvelo.config.bindings.desired import PutError
 from pyvelo.config.flatten import (
     FieldPath,
     flatten,
+    is_model,
     item_type,
     owned_when_stated,
     render_path,
     shape_of,
     under,
 )
+from pyvelo.config.location import Location
 from pyvelo.config.model import Edge, Profile, Resource
 from pyvelo.config.ownership import Granular, KeyedMap, Ordered, Set
 from pyvelo.config.read import field_adapter
 from pyvelo.config.state import with_changes
 from pyvelo.config.steps import Write
-from pyvelo.core.json import Json, is_list
-
-_MISSING: Final = object()
+from pyvelo.core.json import ABSENT, Absent, Json, Value, is_list
 
 
 def binding_fields(resource: Resource, source: Source) -> tuple[FieldPath, ...]:
-    """The binding fields of *resource* whose binding writes to *source*."""
+    """The paths of *resource*'s binding fields whose binding writes to *source*."""
+    return tuple(at.path for at in _locations(resource, source))
+
+
+def _locations(resource: Resource, source: Source) -> tuple[Location, ...]:
     registries = BY_KIND[resource.kind]
-    fields: list[FieldPath] = [
-        (b.field,) for b in registries.resource if b.source == source
-    ]
+    fields = [Location(b.field) for b in registries.resource if b.source == source]
     fields += [
-        ("segments", s, b.field)
+        Location(b.field, s)
         for s in _segments(resource)
         for b in registries.segment
         if b.source == source
@@ -50,7 +52,7 @@ def field_value(
     _, shape = shape_of(info.annotation, info.metadata)
     own = under(leaves, ((field,),))
     built = _built(info.annotation, tuple(info.metadata), (field,), own)
-    if built is _MISSING:
+    if isinstance(built, Absent):
         if _optional(info.annotation):
             return None
         if isinstance(shape, KeyedMap):
@@ -66,23 +68,22 @@ def written(
     observed: Resource, desired: Resource, write: Write, *, new: bool
 ) -> Resource:
     """*observed* with *write*'s binding fields as the write sends them."""
-    fields = set(binding_fields(desired, write.source))
+    fields = set(_locations(desired, write.source))
     leaves: dict[FieldPath, Json] = {}
     if not new:
-        fields |= set(binding_fields(observed, write.source))
+        fields |= set(_locations(observed, write.source))
         leaves = dict(with_changes(flatten(observed), write.changes).leaves)
     model = type(observed)
     parts: dict[str, object] = dict(observed)
     segments = {s: dict(v) for s, v in _segments(observed).items()}
-    for path in sorted(fields):
-        value = _desired(desired, path) if new else _rebuilt(model, path, leaves)
-        owner = model if len(path) == 1 else _segment_model(model)
-        if new and value is None and owned_when_stated(owner, path[-1]):
+    for at in sorted(fields, key=lambda f: f.path):
+        value = _desired(desired, at) if new else _rebuilt(model, at, leaves)
+        if new and value is None and owned_when_stated(_owner(model, at), at.name):
             continue
-        if len(path) == 1:
-            parts[path[0]] = value
+        if at.segment is None:
+            parts[at.name] = value
         else:
-            segments.setdefault(path[1], {})[path[2]] = value
+            segments.setdefault(at.segment, {})[at.name] = value
     if "segments" in parts:
         segment_model = _segment_model(model)
         parts["segments"] = {
@@ -92,18 +93,20 @@ def written(
 
 
 def _rebuilt(
-    model: type[BaseModel], path: FieldPath, leaves: Mapping[FieldPath, Json]
+    model: type[BaseModel], at: Location, leaves: Mapping[FieldPath, Json]
 ) -> object:
-    if len(path) == 1:
-        return field_value(model, path[0], leaves)
-    own = {p[2:]: v for p, v in under(leaves, (path,)).items()}
-    return field_value(_segment_model(model), path[2], own)
+    depth = len(at.path) - 1
+    own = {p[depth:]: v for p, v in under(leaves, (at.path,)).items()}
+    return field_value(_owner(model, at), at.name, own)
 
 
-def _desired(desired: Resource, path: FieldPath) -> object:
-    if len(path) == 1:
-        return getattr(desired, path[0])
-    return getattr(_segments(desired)[path[1]], path[2])
+def _desired(desired: Resource, at: Location) -> object:
+    holder = desired if at.segment is None else _segments(desired)[at.segment]
+    return getattr(holder, at.name)
+
+
+def _owner(model: type[BaseModel], at: Location) -> type[BaseModel]:
+    return model if at.segment is None else _segment_model(model)
 
 
 def _segments(resource: Resource) -> Mapping[str, BaseModel]:
@@ -113,7 +116,7 @@ def _segments(resource: Resource) -> Mapping[str, BaseModel]:
 def _segment_model(model: type[BaseModel]) -> type[BaseModel]:
     core, _ = shape_of(model.model_fields["segments"].annotation)
     found = item_type(core)
-    if not (isinstance(found, type) and issubclass(found, BaseModel)):
+    if not is_model(found):
         raise TypeError(f"{model.__name__}'s segments are not models")
     return found
 
@@ -126,14 +129,14 @@ def _optional(annotation: object) -> bool:
 
 def _model(
     model: type[BaseModel], path: FieldPath, leaves: Mapping[FieldPath, Json]
-) -> dict[str, object]:
+) -> dict[str, Json]:
     if leaves.get(path) == {}:
         return {}
-    found: dict[str, object] = {}
+    found: dict[str, Json] = {}
     for name, info in model.model_fields.items():
         at = (*path, name)
         value = _built(info.annotation, tuple(info.metadata), at, under(leaves, (at,)))
-        if value is not _MISSING:
+        if not isinstance(value, Absent):
             found[name] = value
     return found
 
@@ -143,21 +146,28 @@ def _built(
     metadata: tuple[object, ...],
     path: FieldPath,
     leaves: Mapping[FieldPath, Json],
-) -> object:
+) -> Value:
     if not leaves:
-        return _MISSING
+        return ABSENT
     core, shape = shape_of(annotation, metadata)
     depth = len(path)
     match shape:
-        case Granular() if isinstance(core, type) and issubclass(core, BaseModel):
-            built: object = _model(core, path, leaves)
+        case Granular() if is_model(core):
+            built: Json = _model(core, path, leaves)
         case KeyedMap():
             keys = dict.fromkeys(p[depth] for p in leaves if len(p) > depth)
             built = {
-                key: _built(
-                    item_type(core), (), (*path, key), under(leaves, ((*path, key),))
-                )
+                key: item
                 for key in keys
+                if not isinstance(
+                    item := _built(
+                        item_type(core),
+                        (),
+                        (*path, key),
+                        under(leaves, ((*path, key),)),
+                    ),
+                    Absent,
+                )
             }
         case Set():
             built = [p[depth] for p in leaves if len(p) == depth + 1]
