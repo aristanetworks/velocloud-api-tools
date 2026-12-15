@@ -7,7 +7,7 @@ from typing import cast, get_origin
 
 from pydantic import BaseModel
 
-from pyvelo.config.flatten import FieldPath, item_type, marked
+from pyvelo.config.flatten import FieldPath, is_model, item_type, marked
 from pyvelo.config.model import RESOURCES, ResourceKey
 from pyvelo.config.ownership import KeysOf, Kind, Ordered, Ref
 
@@ -141,5 +141,5 @@ def _keys_of(
             if isinstance(marker, KeysOf):
                 target = via_kind(model, marker)
                 yield KeysOfSite(kind, (*path, name), marker, target)
-        if isinstance(core, type) and issubclass(core, BaseModel):
+        if is_model(core):
             yield from _keys_of(kind, core, (*path, name))

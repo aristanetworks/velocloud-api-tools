@@ -8,6 +8,7 @@ from functools import cache
 from typing import (
     Annotated,
     TypeAliasType,
+    TypeIs,
     cast,
     get_args,
     get_origin,
@@ -158,7 +159,7 @@ class _Walk:
                 self.left.add(path)
             return
         match shape:
-            case Granular() if isinstance(core, type) and issubclass(core, BaseModel):
+            case Granular() if is_model(core):
                 self.model(core, value, path)
             case KeyedMap() if is_dict(value):
                 for key, item in value.items():
@@ -205,14 +206,19 @@ def _owned_paths(model: type[BaseModel]) -> Iterator[PathPattern]:
             yield (name,)
         core, shape = shape_of(info.annotation, info.metadata)
         match shape:
-            case Granular() if isinstance(core, type) and issubclass(core, BaseModel):
+            case Granular() if is_model(core):
                 yield from ((name, *p) for p in owned_when_stated_paths(core))
             case KeyedMap():
                 item, _ = unwrap(item_type(core))
-                if isinstance(item, type) and issubclass(item, BaseModel):
+                if is_model(item):
                     yield from ((name, None, *p) for p in owned_when_stated_paths(item))
             case _:
                 pass
+
+
+def is_model(core: object) -> TypeIs[type[BaseModel]]:
+    """Whether *core* is a Pydantic model class."""
+    return isinstance(core, type) and issubclass(core, BaseModel)
 
 
 def shape_of(
@@ -257,7 +263,7 @@ def unwrap(annotation: object) -> tuple[object, tuple[object, ...]]:
 
 
 def _default(core: object) -> Shape:
-    if isinstance(core, type) and issubclass(core, BaseModel):
+    if is_model(core):
         return Granular()
     if get_origin(core) is dict or core is dict:
         return KeyedMap()
