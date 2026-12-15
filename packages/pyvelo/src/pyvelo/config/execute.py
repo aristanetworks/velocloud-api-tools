@@ -119,7 +119,7 @@ class _Run:
         fields = call_fields(op)
         desired = context.desired.get(key)
         leaves = {} if desired is None else flatten(desired).leaves
-        create = isinstance(op, ops.CREATES)
+        create = ops.is_create(op)
         if create:
             self.store.set_pending(key)
         else:
