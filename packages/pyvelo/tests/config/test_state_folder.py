@@ -3,7 +3,6 @@ import stat
 from pathlib import Path
 
 import pytest
-from pyvelo.config import state_folder
 from pyvelo.config.flatten import FieldPath, Flat
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT
@@ -239,13 +238,17 @@ def test_the_file_is_synced_before_it_replaces_the_old_one_then_its_folder(
 def test_a_first_write_syncs_the_folders_it_creates(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    real = state_folder._sync_folder  # pyright: ignore[reportPrivateUsage]
-    synced: list[Path] = []
-    monkeypatch.setattr(
-        state_folder, "_sync_folder", lambda path: (synced.append(path), real(path))
-    )
+    real = os.open
+    opened: list[Path] = []
+
+    def recording_open(path: str | Path, flags: int, *args: int) -> int:
+        if flags == os.O_RDONLY:
+            opened.append(Path(path))
+        return real(path, flags, *args)
+
+    monkeypatch.setattr(os, "open", recording_open)
     FolderStore(tmp_path, "lab").set_applied("abc")
-    assert {tmp_path, tmp_path / "lab"} <= set(synced)
+    assert {tmp_path, tmp_path / "lab"} <= set(opened)
 
 
 def test_dropping_a_file_syncs_its_folder(
