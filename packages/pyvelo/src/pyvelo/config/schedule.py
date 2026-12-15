@@ -196,7 +196,8 @@ def schedule(
     _refuse(
         f"{key.label}: {problem.message}"
         for key, c in comparisons.items()
-        if c.changes and (value := wanted.get(key)) is not None
+        if any(ch.outcome is not FieldOutcome.HELD for ch in c.changes)
+        and (value := wanted.get(key)) is not None
         for problem in supported.unsupported_changes(value, seen_value(observed, key))
     )
     for key, paths in covered(found, comparisons, wanted, observed).items():
