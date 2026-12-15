@@ -19,6 +19,7 @@ from pyvelo.config.bindings.puts import (
     FIREWALL_PUT,
     PROFILE_SEGMENT_PUTS,
 )
+from pyvelo.config.bindings.rules_get import DESTINATION_KEYS
 from pyvelo.config.model import Profile, ResourceKey
 from pyvelo.config.model.policy import (
     BusinessPolicyRule,
@@ -245,3 +246,33 @@ def test_a_put_leaves_another_segments_unknown_group_alone() -> None:
         row["logicalId"]
         for row in module_refs(written.modules["QOS"], "objectGroup:addressGroup")
     ]
+
+
+def test_changing_only_the_action_keeps_a_group_rules_match() -> None:
+    stage = "20-spoke1-css-automation"
+    ctx = desired_at(stage)
+    group = ctx.address_group("ut1-dc-servers")["logicalId"]
+
+    def change(modules: Any) -> None:
+        row(modules["QOS"]["data"]["segments"][0]["rules"], "Box")["match"] |= {
+            "dAddressGroup": group
+        }
+
+    wire = edited(profile_at(stage)[0], change)
+    current = readable(
+        readable(BUSINESS_POLICY.get(wire, profile_at(stage)[1]))[SEGMENT]
+    )
+    box = next(r for r in current if r.name == "Box")
+    assert box.match.destination is not None
+    lowered = box.model_copy(
+        update={"action": box.action.model_copy(update={"priority": "low"})}
+    )
+    value = tuple(lowered if r.name == "Box" else r for r in current)
+    written = BUSINESS_POLICY_PUT.put(wire, {SEGMENT: value}, ctx)
+    after, before = (
+        row(rules(written), "Box")["match"],
+        row(rules(wire), "Box")["match"],
+    )
+    assert {k: after.get(k) for k in DESTINATION_KEYS} == {
+        k: before.get(k) for k in DESTINATION_KEYS
+    }

@@ -26,6 +26,7 @@ from pyvelo.config.bindings.put_helpers import (
     stamped,
     with_module,
 )
+from pyvelo.config.bindings.rules_get import rule_destination
 from pyvelo.config.bindings.rules_put import group_refs, rule_name, write_destination
 from pyvelo.config.model.policy import (
     BusinessPolicyRule,
@@ -77,16 +78,19 @@ def _class_id(wanted: PolicyMatch, app_id: int, ctx: Desired, *, new: bool) -> i
 def _write_match(
     row: dict[str, Json],
     action: dict[str, Json],
-    wanted: PolicyMatch,
+    rule: BusinessPolicyRule,
     ctx: Desired,
     *,
     new: bool,
 ) -> None:
+    wanted = rule.match
     match = as_object(row.get("match"))
     app_id = -1 if wanted.application is None else ctx.application(wanted.application)
     match["appid"] = app_id
     match["classid"] = _class_id(wanted, app_id, ctx, new=new)
-    write_destination(match, wanted.destination, ctx)
+    label = f"business policy rule {rule.name!r}"
+    if rule_destination(label, match, ctx.names) != wanted.destination:
+        write_destination(match, wanted.destination, ctx)
     if wanted.ip_version == "both":
         match |= {"ipVersion": "IPv4v6", "dipV6": "any", "sipV6": "any"}
     else:
@@ -107,7 +111,7 @@ def _patch(
 ) -> None:
     model = as_object(template("business_policy_rule")).get("action")
     action = _action(row.get("action"), model, rule.action, place, ctx)
-    _write_match(row, action, rule.match, ctx, new=new)
+    _write_match(row, action, rule, ctx, new=new)
     row |= {"name": rule.name, "action": action}
 
 
