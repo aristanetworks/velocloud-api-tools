@@ -29,12 +29,15 @@ from schedule_edits import (
     remove_guest_addresses,
     remove_guest_vlan,
     swap_spoke_hub,
+    turn_spoke_vpn_off,
     two_hubs,
 )
 from schedule_helpers import copy_hub_and_spokes
 
 UPDATE: Final = "configuration/updateConfigurationModule"
 DISABLE_HUB: Final = "edge/disableEdgeForEdgeHub"
+ENABLE_HUB: Final = "edge/enableEdgeForEdgeHub"
+ENABLE_BACKHAUL: Final = "edge/enableEdgeForBackHaul"
 SPOKE_WRITE: Final = "write Profile ut1-spoke deviceSettings"
 ROLE_CALL: Final = "enable backhaul ut1-hub-2 on Profile ut1-spoke (Global Segment)"
 
@@ -158,3 +161,30 @@ async def test_removing_a_firewall_rule_and_its_address_group_converges(
     fake, state = await u1_applied(tmp_path)
     after = remove_block_x(copy_hub_and_spokes(tmp_path))
     await applies_and_converges(fake, after, state, DOCS)
+
+
+async def test_turning_off_a_spokes_vpn_that_lists_a_hub_converges(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    files = copy_hub_and_spokes(tmp_path)
+    turn_spoke_vpn_off(files)
+    await applies_and_converges(fake, load(files), state)
+    assert requests(fake, DISABLE_HUB) == 0
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="needs a capture: a profile deviceSettings write turning conditional"
+    " backhaul back on over QoS rules whose allowConditionalBh is false, and the QoS"
+    " module after",
+)
+async def test_turning_a_spokes_vpn_back_on_sends_no_role_call(tmp_path: Path) -> None:
+    fake, state = await u1_applied(tmp_path)
+    files = copy_hub_and_spokes(tmp_path)
+    turn_spoke_vpn_off(files)
+    await applies_and_converges(fake, load(files), state)
+    roles = [requests(fake, m) for m in (ENABLE_HUB, ENABLE_BACKHAUL)]
+    await applies_and_converges(fake, load(copy_hub_and_spokes(tmp_path / "on")), state)
+    assert [requests(fake, m) for m in (ENABLE_HUB, ENABLE_BACKHAUL)] == roles

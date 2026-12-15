@@ -73,6 +73,16 @@ def swap_spoke_hub(root: Path) -> None:
     edit(root, SPOKE_FILE, "backhaul: [ut1-hub-1]", "backhaul: [ut1-hub-2]")
 
 
+def turn_spoke_vpn_off(root: Path) -> None:
+    edit(
+        root,
+        SPOKE_FILE,
+        "    vpn:\n      hubs: [ut1-hub-1]\n      backhaul: [ut1-hub-1]\n"
+        "      conditional_backhaul: true\n",
+        "",
+    )
+
+
 def remove_block_x(root: Path) -> Documents:
     edit(root, SPOKE_FILE, BLOCK_X, "")
     return without_files(root, GROUP_FILE)

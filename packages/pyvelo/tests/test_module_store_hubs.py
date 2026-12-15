@@ -585,6 +585,14 @@ def test_vpn_check_refuses_a_disabled_hub_list_with_an_edge_hub_row() -> None:
     assert refused_codes(store, entry, sent) == ["DS00000011"]
 
 
+def test_vpn_check_accepts_a_vpn_turned_off_with_its_edge_hub_row() -> None:
+    store = make_store(vpn_check=True)
+    sent = hub_ref(store, HUB_A)
+    entry = hub_helpers.ds_with_vpn(GLOBAL, enabled=False, hub_list_enabled=False)
+    _ = update_ds(store, entry, sent)
+    assert len(rows_of(store, HUB_REF)) == 1
+
+
 def test_vpn_check_refuses_an_edge_hub_row_sent_without_its_segment_logical_id() -> (
     None
 ):

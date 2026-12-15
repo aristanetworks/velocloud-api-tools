@@ -19,6 +19,7 @@ HUB_REF = "deviceSettings:vpn:edgeHub"
 CHECK2 = "02-profile-vlan-edge-rows"
 CHECK3 = "03-edge-prefix"
 CHECK10 = "10-vlan-pool-prefixes"
+CHECK11 = "11-vpn-off"
 
 
 def found(stage: str, root: Path = FIXTURES) -> Row:
@@ -322,3 +323,26 @@ def test_an_edge_write_missing_a_vlan_address_is_refused() -> None:
     )
     assert fake.store.vpn_check
     assert held(fake, sent["configurationId"])["version"] == sent["version"]
+
+
+def vpn_turned_off(which: str) -> None:
+    fake = FakeVco(f"{CHECK11}.2-restore", root=WRITE_CHECKS)
+    start = module(found(f"{CHECK11}.2-restore", WRITE_CHECKS), "profiles", "chk-11-sp")
+    end = found(f"{CHECK11}.3-vpn-off-cleared", WRITE_CHECKS)
+    assert "result" in save(
+        fake, start, module(end, "profiles", "chk-11-sp")["data"], start["refs"]
+    )
+    expected = module(end, "profiles", "chk-11-sp", which)
+    assert comparable(held(fake, start["configurationId"], which)) == comparable(
+        expected
+    )
+
+
+def test_turning_a_vpn_off_keeps_the_hub_row_as_check_11_shows() -> None:
+    vpn_turned_off("deviceSettings")
+
+
+def test_turning_conditional_backhaul_off_clears_the_qos_marks_as_check_11_shows() -> (
+    None
+):
+    vpn_turned_off("QOS")

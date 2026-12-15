@@ -176,25 +176,33 @@ def _segment_id(entry: Row) -> object:
     return (entry.get("segment") or {}).get("segmentId")
 
 
+def _backhauled(row: Row | None) -> set[object]:
+    return {
+        _segment_id(entry)
+        for entry in (row or {}).get("data", {}).get("segments") or []
+        if (entry.get("vpn") or {}).get("conditionalBackhaul")
+    }
+
+
 def _on_backhaul_write(store: ModuleStore, new: Row, old: Row | None) -> None:
-    del old
     config_id = new.get("configurationId")
     if new.get("name") != SETTINGS or config_id in _edge_configurations(store):
         return
-    backhauled = {
-        _segment_id(entry)
-        for entry in new["data"].get("segments") or []
-        if (entry.get("vpn") or {}).get("conditionalBackhaul")
-    }
+    backhauled = _backhauled(new)
+    dropped = _backhauled(old) - backhauled
     qos = [
         r
         for r in store.rows.values()
         if (r.get("configurationId"), r.get("name")) == (config_id, QOS)
     ]
     for entry in (e for r in qos for e in r["data"].get("segments") or []):
+        rules = [*(entry.get("rules") or []), *(entry.get("defaults") or [])]
         if _segment_id(entry) in backhauled:
-            for rule in [*(entry.get("rules") or []), *(entry.get("defaults") or [])]:
+            for rule in rules:
                 rule["action"].setdefault("allowConditionalBh", True)
+        elif _segment_id(entry) in dropped:
+            for rule in (r for r in rules if "allowConditionalBh" in r["action"]):
+                rule["action"]["allowConditionalBh"] = False
 
 
 def _new_id(store: ModuleStore) -> int:
