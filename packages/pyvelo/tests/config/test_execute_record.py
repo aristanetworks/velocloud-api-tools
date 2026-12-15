@@ -8,7 +8,7 @@ from pyvelo.config.compare import Action, FieldOutcome
 from pyvelo.config.execute_record import Context, record_step, record_unstepped
 from pyvelo.config.flatten import FieldPath, Flat, flatten, starts_with
 from pyvelo.config.load import Documents
-from pyvelo.config.model import ResourceKey
+from pyvelo.config.model import Profile, ResourceKey
 from pyvelo.config.operations import DeleteAddressGroup
 from pyvelo.config.read import Observation, Seen, observed_flat, read_snapshot
 from pyvelo.config.schedule_io import plan_from
@@ -145,11 +145,11 @@ def test_a_converged_resource_without_steps_is_recorded(tmp_path: Path) -> None:
     stale = Flat({**previous[SPOKE].leaves, LEASE: "8h"}, frozenset())
     context, seen = context_at(STAGE, DEFAULTED, {**previous, SPOKE: stale})
 
-    record_unstepped(context, FolderStore(tmp_path / "stepped", "lab"), {SPOKE})
+    record_unstepped(context, FolderStore(tmp_path / "stepped", "lab"), {SPOKE}, seen)
     assert files(tmp_path / "stepped") == []
 
     store = FolderStore(tmp_path, "lab")
-    record_unstepped(context, store, ())
+    record_unstepped(context, store, (), seen)
     assert store.load().previous == {SPOKE: previous[SPOKE]}
 
 
@@ -163,7 +163,7 @@ def test_released_default_rules_leave_the_state(tmp_path: Path) -> None:
     assert rules == {FieldOutcome.RELEASED}
 
     store = FolderStore(tmp_path, "lab")
-    record_unstepped(context, store, ())
+    record_unstepped(context, store, (), seen)
     stored = store.load().previous[HUB]
     assert stored.leaves
     assert without_rules(stored) == stored
@@ -213,7 +213,7 @@ def test_a_forgotten_resource_is_dropped(tmp_path: Path) -> None:
     store = FolderStore(tmp_path, "lab")
     store.set_id(GONE, 90002)
     store.write_resource(GONE, gone)
-    record_unstepped(context, store, ())
+    record_unstepped(context, store, (), seen)
     assert store.load().ids == {}
     assert files(tmp_path) == []
     assert GONE not in context.previous
@@ -235,8 +235,23 @@ def test_a_built_resource_without_state_or_steps_is_recorded(
     store.set_id(GROUP, 90001)
     store.write_building(GROUP, Building(observed_flat(seen[GROUP]).leaves))
     stepped = {key for key in seen if key != GROUP}
-    record_unstepped(context, store, stepped)
+    record_unstepped(context, store, stepped, seen)
     wanted = flatten(DEFAULTED.address_groups["ut1-dc-servers"])
     state = store.load()
     assert state.previous == {GROUP: state_after(None, wanted, ())}
     assert state.building == {}
+
+
+def test_a_change_another_step_reached_is_recorded(tmp_path: Path) -> None:
+    seen = read_snapshot(snapshot(STAGE))
+    spoke = seen[SPOKE].value
+    assert isinstance(spoke, Profile)
+    docs = with_profile(DEFAULTED, with_guest_lease(DEFAULTED.profiles[SPOKE.name], 8))
+    context, _ = context_at(STAGE, docs, recorded(seen))
+    reached = Observation(with_guest_lease(spoke, 8), {})
+    unreadable = Observation(reached.value, {("vlans",): "unreadable"})
+    for after, lease in ((seen[SPOKE], "4h"), (unreadable, "4h"), (reached, "8h")):
+        store = FolderStore(tmp_path / lease / str(len(after.held)), "lab")
+        record_unstepped(context, store, (), {**seen, SPOKE: after})
+        previous = store.load().previous.get(SPOKE)
+        assert (previous or recorded(seen)[SPOKE]).leaves[LEASE] == lease
