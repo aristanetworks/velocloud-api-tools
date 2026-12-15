@@ -17,11 +17,9 @@ from pyvelo.config.bindings.helpers import (
     segment_ids,
     segment_name,
 )
-from pyvelo.config.snapshot import EdgeWire, ProfileWire
+from pyvelo.config.identity import ConfiguredWire
 from pyvelo.core.json import Json, copy_json, is_dict
 from pyvelo.wire import TemplateName, template
-
-type ConfiguredWire = ProfileWire | EdgeWire
 
 
 def segment_row(module: dict[str, Json], segment: str) -> dict[str, Json]:
@@ -32,7 +30,7 @@ def segment_row(module: dict[str, Json], segment: str) -> dict[str, Json]:
     raise PutError(f"no segment ref row for {segment!r}")
 
 
-def with_module[W: ProfileWire | EdgeWire](
+def with_module[W: ConfiguredWire](
     wire: W, name: str, change: Callable[[dict[str, Json]], None]
 ) -> W:
     """A new wire whose module *name* is a copy that *change* edits; others shared."""

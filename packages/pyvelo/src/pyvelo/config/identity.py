@@ -29,7 +29,8 @@ class Missing:
     """No object has the recorded ID."""
 
 
-type Wire = ProfileWire | EdgeWire | dict[str, Json]
+type ConfiguredWire = ProfileWire | EdgeWire
+type Wire = ConfiguredWire | dict[str, Json]
 
 
 def _wires(kind: Kind, snapshot: Snapshot) -> Mapping[str, Wire]:

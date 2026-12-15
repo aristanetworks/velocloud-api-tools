@@ -11,7 +11,7 @@ from pyvelo.config.bindings.module_writes import (
 )
 from pyvelo.config.execute_record import Context, new_resources
 from pyvelo.config.flatten import flatten, under
-from pyvelo.config.identity import wire_of
+from pyvelo.config.identity import ConfiguredWire, wire_of
 from pyvelo.config.model import Edge, Profile, ResourceKey
 from pyvelo.config.overlay import binding_fields, written
 from pyvelo.config.read import observed_flat, read_profile, read_resource
@@ -41,7 +41,7 @@ def module_of(source: Source) -> Module:
     return source
 
 
-def _wire(snapshot: Snapshot, key: ResourceKey) -> ProfileWire | EdgeWire:
+def _wire(snapshot: Snapshot, key: ResourceKey) -> ConfiguredWire:
     try:
         wire = wire_of(snapshot, key)
     except KeyError as error:

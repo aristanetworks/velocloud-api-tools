@@ -21,7 +21,7 @@ from pyvelo.config.flatten import (
     render_value,
     within,
 )
-from pyvelo.config.identity import wire_of
+from pyvelo.config.identity import Wire, wire_of
 from pyvelo.config.model import AddressGroup, Edge, Profile, Resource, ResourceKey
 from pyvelo.config.model.edge import EdgeSegment
 from pyvelo.config.model.profile import Segment
@@ -164,9 +164,7 @@ def read_address_group(name: str, row: dict[str, Json], names: Names) -> Observa
     return Observation(value, held)
 
 
-def _read(
-    name: str, wire: ProfileWire | EdgeWire | dict[str, Json], names: Names
-) -> Observation:
+def _read(name: str, wire: Wire, names: Names) -> Observation:
     if isinstance(wire, ProfileWire):
         return read_profile(wire, names)
     if isinstance(wire, EdgeWire):

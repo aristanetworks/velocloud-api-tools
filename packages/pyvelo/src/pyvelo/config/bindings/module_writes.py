@@ -16,7 +16,7 @@ from pyvelo.config.bindings.puts import (
     SegmentPut,
 )
 from pyvelo.config.flatten import owned_when_stated
-from pyvelo.config.identity import wire_of
+from pyvelo.config.identity import ConfiguredWire, wire_of
 from pyvelo.config.model import Edge, Profile, ResourceKey
 from pyvelo.config.snapshot import EdgeWire, Module, ProfileWire, Snapshot, vco_id
 from pyvelo.core.json import Json, is_dict, same_json
@@ -27,7 +27,7 @@ CREATION_PUTS: Final[Mapping[Module, Callable[[ProfileWire, Desired], ProfileWir
 
 
 def _puts(
-    wire: ProfileWire | EdgeWire,
+    wire: ConfiguredWire,
 ) -> tuple[Put[Any, Any] | SegmentPut[Any, Any], ...]:
     if isinstance(wire, ProfileWire):
         return (*PROFILE_PUTS, *PROFILE_SEGMENT_PUTS)
@@ -39,7 +39,7 @@ def _stated(model: BaseModel, field: str) -> bool:
     return not (unstated and owned_when_stated(type(model), field))
 
 
-def put_source[W: ProfileWire | EdgeWire](
+def put_source[W: ConfiguredWire](
     wire: W, source: Module, value: Profile | Edge, ctx: Desired
 ) -> W:
     """*wire* with every registered put of module *source* writing *value*'s fields."""
@@ -63,7 +63,7 @@ def put_creation(wire: ProfileWire, source: Module, ctx: Desired) -> ProfileWire
 
 
 def module_payload(
-    wire: ProfileWire | EdgeWire, source: Module
+    wire: ConfiguredWire, source: Module
 ) -> tuple[int, dict[str, Json], dict[str, Json]]:
     """Module *source*'s ID, data and refs (``{}`` for none), as an update sends."""
     module = wire.modules[source]
