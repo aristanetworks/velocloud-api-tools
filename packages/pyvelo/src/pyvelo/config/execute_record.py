@@ -86,7 +86,8 @@ def _changes(step: Step, context: Context) -> tuple[FieldChange, ...]:
     )
 
 
-def _building(context: Context) -> set[ResourceKey]:
+def new_resources(context: Context) -> set[ResourceKey]:
+    """The scheduled resources with no state: created this run or planned new."""
     planned = {c.key for c in context.plan.resources if c.new}
     return {
         key
@@ -113,7 +114,7 @@ def record_step(
     """Write the state a verified *step* leaves; *last* for its resource's last."""
     key = step.resource
     deleted = isinstance(step, Call) and isinstance(step.operation, ops.DELETES)
-    building = _building(context)
+    building = new_resources(context)
     for other in sorted(building, key=resource_order):
         if other in observations and not ((last or deleted) and other == key):
             reading = observed_flat(observations[other]).leaves

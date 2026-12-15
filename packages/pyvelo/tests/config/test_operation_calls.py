@@ -1,4 +1,5 @@
 from contextlib import suppress
+from dataclasses import replace
 from ipaddress import IPv4Network
 from typing import Any, cast
 
@@ -192,6 +193,22 @@ async def test_an_unknown_hub_is_named() -> None:
             Desired.of(found, "v"),
         )
     assert fake.calls[-1][0] != "edge/enableEdgeForEdgeHub"
+
+
+async def test_a_profile_without_device_settings_is_named() -> None:
+    fake = FakeVco("17-spoke-edges")
+    found = await snapshot_of(fake, DOCS)
+    wire = found.profiles["ut1-spoke"]
+    modules = {k: v for k, v in wire.modules.items() if k != "deviceSettings"}
+    profiles = {**found.profiles, "ut1-spoke": replace(wire, modules=modules)}
+    found = replace(found, profiles=profiles)
+    with pytest.raises(OperationError, match="'ut1-spoke' has no deviceSettings"):
+        _ = await send(
+            fake.client(),
+            EnableHub(SPOKE, HUB_1, GLOBAL),
+            found,
+            Desired.of(found, "v"),
+        )
 
 
 async def test_an_unknown_licence_is_named() -> None:

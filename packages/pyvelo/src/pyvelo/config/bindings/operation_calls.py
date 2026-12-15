@@ -58,7 +58,8 @@ class OperationError(Exception):
     """An ID the snapshot cannot resolve, named."""
 
 
-def _enterprise(snapshot: Snapshot) -> int:
+def enterprise_of(snapshot: Snapshot) -> int:
+    """The enterprise ID *snapshot* was read from."""
     if snapshot.enterprise_id is None:
         raise OperationError("the snapshot was not read from a VCO")
     return snapshot.enterprise_id
@@ -107,7 +108,9 @@ def _segment(
     profile = snapshot.profiles.get(op.resource.name)
     if profile is None:
         raise OperationError(f"no Profile named {op.resource.name!r} in the VCO")
-    module = profile.modules["deviceSettings"]
+    module = profile.modules.get("deviceSettings")
+    if module is None:
+        raise OperationError(f"Profile {op.resource.name!r} has no deviceSettings read")
     found = segment_row(module, op.segment)["enterpriseObjectId"]
     if not isinstance(found, int):
         raise OperationError(f"segment {op.segment!r} has no enterprise object ID")
@@ -140,7 +143,7 @@ async def send(  # noqa: C901, PLR0912 (one case per operation)
     client: VcoClientProtocol, op: Operation, snapshot: Snapshot, ctx: Desired
 ) -> int | None:
     """Make *op*'s one call; the new VCO ID for a create, else None."""
-    enterprise = _enterprise(snapshot)
+    enterprise = enterprise_of(snapshot)
     match op:
         case CreateProfile():
             made = await client.create_enterprise_profile(
