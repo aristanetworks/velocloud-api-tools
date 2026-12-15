@@ -6,28 +6,20 @@ from pyvelo.config.load import load_documents
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.problems import DocumentError, Problem
 from pyvelo.config.yaml import load_yaml
+from schedule_helpers import copy_hub_and_spokes, edit
 
-DATA = Path(__file__).parent / "hub_and_spokes"
 SPOKE = PurePosixPath("profiles/ut1-spoke.yaml")
 
 
 @pytest.fixture
 def root(tmp_path: Path) -> Path:
-    shutil.copytree(DATA, tmp_path / "docs")
-    return tmp_path / "docs"
+    return copy_hub_and_spokes(tmp_path)
 
 
 def problems_of(root: Path) -> tuple[Problem, ...]:
     with pytest.raises(DocumentError) as caught:
         load_documents(root)
     return caught.value.problems
-
-
-def edit(root: Path, name: str, old: str, new: str) -> None:
-    path = root / name
-    text = path.read_text()
-    assert old in text
-    path.write_text(text.replace(old, new))
 
 
 def test_hub_and_spokes_loads(root: Path) -> None:

@@ -19,10 +19,12 @@ __all__ = [
     "Resource",
     "ResourceKey",
     "Target",
+    "Wanted",
     "json_schemas",
 ]
 
 type Resource = AddressGroup | Profile | Edge
+type Wanted = Mapping[ResourceKey, Resource]
 
 RESOURCES: Final[Mapping[Kind, type[AddressGroup] | type[Profile] | type[Edge]]] = {
     "AddressGroup": AddressGroup,

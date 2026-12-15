@@ -2,13 +2,11 @@
 
 import json
 import re
-import types
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import (
     Annotated,
     TypeAliasType,
-    Union,  # pyright: ignore[reportDeprecated]  # get_origin(Annotated[X, m] | None) is typing.Union
     cast,
     get_args,
     get_origin,
@@ -25,6 +23,7 @@ from pyvelo.config.ownership import (
     Set,
     Shape,
 )
+from pyvelo.core.fields import is_union
 from pyvelo.core.json import ABSENT, Json, Value, is_dict, is_list
 
 type FieldPath = tuple[str, ...]
@@ -39,6 +38,11 @@ class Flat:
 
     leaves: Mapping[FieldPath, Json]
     fixed: frozenset[FieldPath]
+
+
+def starts_with(path: FieldPath, prefix: FieldPath) -> bool:
+    """Whether *path* is *prefix* or lies under it."""
+    return path[: len(prefix)] == prefix
 
 
 def flatten(value: BaseModel) -> Flat:
@@ -181,7 +185,7 @@ def unwrap(annotation: object) -> tuple[object, tuple[object, ...]]:
         elif origin is Annotated:
             metadata.extend(cast("tuple[object, ...]", annotation.__metadata__))  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]
             annotation = args[0]
-        elif origin in {Union, types.UnionType} and type(None) in args:  # pyright: ignore[reportDeprecated]
+        elif is_union(annotation) and type(None) in args:
             rest = [a for a in args if a is not type(None)]
             if len(rest) != 1:
                 return annotation, tuple(metadata)

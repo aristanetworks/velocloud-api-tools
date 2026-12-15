@@ -21,7 +21,7 @@ Names: the names of the edges, address groups, applications and categories that 
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Literal, Self
+from typing import Final, Literal, Self
 
 from pyvelo.config.snapshot import EdgeWire, Module, Snapshot
 from pyvelo.core.json import Json, is_dict
@@ -35,7 +35,10 @@ class Unrepresentable:
 
 
 type Read[T] = T | Unrepresentable
-type Source = Module | Literal["record", "object"]
+type Operated = Literal["record", "object"]
+type Source = Module | Operated
+
+OPERATED: Final[frozenset[Operated]] = frozenset({"record", "object"})
 
 
 @dataclass(frozen=True)

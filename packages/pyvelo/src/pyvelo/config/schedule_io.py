@@ -6,7 +6,7 @@ from pyvelo.config.flatten import Flat, render_path
 from pyvelo.config.load import Documents
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.plan import Plan, plan
-from pyvelo.config.read import Observation, observed_flat
+from pyvelo.config.read import Seen, observed_flat
 from pyvelo.config.schedule import Schedule
 from pyvelo.config.steps import render_step
 
@@ -14,7 +14,7 @@ from pyvelo.config.steps import render_step
 def plan_from(
     desired: Documents,
     previous: Mapping[ResourceKey, Flat],
-    observations: Mapping[ResourceKey, Observation],
+    observations: Seen,
     engine_created: Collection[ResourceKey],
 ) -> Plan:
     """The plan for *desired* against what *observations* read and hold."""

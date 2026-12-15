@@ -8,7 +8,7 @@ from typing import cast, get_origin
 from pydantic import BaseModel
 
 from pyvelo.config.flatten import FieldPath, item_type, marked
-from pyvelo.config.model import RESOURCES
+from pyvelo.config.model import RESOURCES, ResourceKey
 from pyvelo.config.ownership import KeysOf, Kind, Ordered, Ref
 
 
@@ -20,10 +20,33 @@ class MarkerSite:
     value: object
     path: FieldPath
 
+    @property
+    def target(self) -> ResourceKey | None:
+        """The resource a `Ref` site names, or None."""
+        if isinstance(self.marker, Ref) and isinstance(self.value, str):
+            return ResourceKey(self.marker.kind, self.value)
+        return None
+
+
+@dataclass(frozen=True)
+class KeysOfSite:
+    """A `KeysOf` on a resource model: the referrer, its field and the target kind."""
+
+    referrer: Kind
+    path: FieldPath
+    marker: KeysOf
+    target: Kind
+
 
 def marker_sites(resource: BaseModel) -> Iterator[MarkerSite]:
     """Each marker site in *resource*, depth first."""
     yield from _model(resource, ())
+
+
+def references(resource: BaseModel) -> frozenset[ResourceKey]:
+    """Every resource that a `Ref` field of *resource* names."""
+    sites = marker_sites(resource)
+    return frozenset(site.target for site in sites if site.target is not None)
 
 
 def _model(value: BaseModel, path: FieldPath) -> Iterator[MarkerSite]:
@@ -77,26 +100,46 @@ def _attribute(value: object, name: str) -> object:
     return cast("object", getattr(value, name, None))
 
 
+def map_keys(value: object, path: FieldPath = ()) -> tuple[str, ...]:
+    """The keys of the map at *path* of *value*, in map order; empty if none."""
+    for name in path:
+        value = _attribute(value, name)
+    if not isinstance(value, dict):
+        return ()
+    return tuple(str(k) for k in cast("dict[object, object]", value))
+
+
+def via_kind(model: type[BaseModel], marker: KeysOf) -> Kind:
+    """The `Ref` kind of *model*'s field *marker.via*."""
+    via = model.model_fields[marker.via]
+    _, marks = marked(via.annotation, via.metadata)
+    return next(m for m in marks if isinstance(m, Ref)).kind
+
+
+def via_name(resource: BaseModel | None, path: FieldPath, marker: KeysOf) -> str | None:
+    """The name the via field of the `KeysOf` at *path* of *resource* holds."""
+    holder: object = resource
+    for name in (*path[:-1], marker.via):
+        holder = _attribute(holder, name)
+    return holder if isinstance(holder, str) else None
+
+
 @functools.cache
-def keys_of_sites() -> tuple[tuple[Kind, FieldPath, KeysOf, Kind], ...]:
-    """Each `KeysOf` on a resource model: referrer kind, field, marker, target kind."""
+def keys_of_sites() -> tuple[KeysOfSite, ...]:
+    """Each `KeysOf` on a resource model."""
     return tuple(
-        (kind, path, marker, target)
-        for kind, model in RESOURCES.items()
-        for path, marker, target in _keys_of(model, ())
+        site for kind, model in RESOURCES.items() for site in _keys_of(kind, model, ())
     )
 
 
 def _keys_of(
-    model: type[BaseModel], path: FieldPath
-) -> Iterator[tuple[FieldPath, KeysOf, Kind]]:
+    kind: Kind, model: type[BaseModel], path: FieldPath
+) -> Iterator[KeysOfSite]:
     for name, info in model.model_fields.items():
         core, marks = marked(info.annotation, info.metadata)
         for marker in marks:
             if isinstance(marker, KeysOf):
-                via = model.model_fields[marker.via]
-                _, via_marks = marked(via.annotation, via.metadata)
-                ref = next(m for m in via_marks if isinstance(m, Ref))
-                yield (*path, name), marker, ref.kind
+                target = via_kind(model, marker)
+                yield KeysOfSite(kind, (*path, name), marker, target)
         if isinstance(core, type) and issubclass(core, BaseModel):
-            yield from _keys_of(core, (*path, name))
+            yield from _keys_of(kind, core, (*path, name))

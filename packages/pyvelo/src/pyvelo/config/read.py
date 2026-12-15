@@ -11,7 +11,14 @@ from pyvelo.config import bindings
 from pyvelo.config.bindings.base import Names, Read, Unrepresentable
 from pyvelo.config.bindings.helpers import refusal
 from pyvelo.config.bindings.resources_get import profile_name
-from pyvelo.config.flatten import FieldPath, Flat, flatten, render_path, render_value
+from pyvelo.config.flatten import (
+    FieldPath,
+    Flat,
+    flatten,
+    render_path,
+    render_value,
+    starts_with,
+)
 from pyvelo.config.model import AddressGroup, Edge, Profile, Resource, ResourceKey
 from pyvelo.config.model.edge import EdgeSegment
 from pyvelo.config.model.profile import Segment
@@ -29,6 +36,9 @@ class Observation:
     value: Resource
     """Validated when nothing is held; otherwise built unvalidated from what was read: read it through observed_flat."""  # noqa: E501 (one-line docstring)
     held: Mapping[FieldPath, str]
+
+
+type Seen = Mapping[ResourceKey, Observation]
 
 
 @functools.cache
@@ -165,7 +175,7 @@ def read_snapshot(snapshot: Snapshot) -> dict[ResourceKey, Observation]:
 
 
 def _under(path: FieldPath, held: Mapping[FieldPath, str]) -> bool:
-    return any(path[: len(prefix)] == prefix for prefix in held)
+    return any(starts_with(path, prefix) for prefix in held)
 
 
 def observed_flat(observation: Observation) -> Flat:
@@ -188,7 +198,7 @@ def _lines(key: ResourceKey, observation: Observation) -> Iterator[str]:
         yield f"  ? {render_path(path) or '(all)'}: {reason}"
 
 
-def render_observations(observations: Mapping[ResourceKey, Observation]) -> str:
+def render_observations(observations: Seen) -> str:
     """*observations* as text: a header per resource, a line per leaf or held path."""
     return "".join(
         f"{line}\n"

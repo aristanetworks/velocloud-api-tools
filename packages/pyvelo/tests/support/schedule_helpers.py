@@ -1,8 +1,9 @@
 import shutil
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
-from typing import Final
+from typing import Final, Literal
 
+import pytest
 from config_strategies import Drawn
 from lab_stages import snapshot
 from pyvelo.config import bindings
@@ -14,9 +15,11 @@ from pyvelo.config.model import Edge, Profile, Resource, ResourceKey, Target
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.edge import EdgeInterface, EdgeSegment
 from pyvelo.config.model.profile import Segment, Vpn
+from pyvelo.config.ownership import Kind
 from pyvelo.config.plan import Plan
-from pyvelo.config.read import Observation, observed_flat, read_snapshot
-from pyvelo.config.schedule import Schedule
+from pyvelo.config.read import Observation, Seen, observed_flat, read_snapshot
+from pyvelo.config.referrers import Foreign
+from pyvelo.config.safety import ScheduleRefused, check_steps
 from pyvelo.config.schedule_io import plan_from
 from pyvelo.config.steps import Call, Step, Write, render_step
 from pyvelo.config.validate import check
@@ -27,7 +30,6 @@ _TEMPLATE_STAGES: Final = (
     ("04-hub-edge-provisioned", ResourceKey("Edge", "ut1-hub-1")),
     ("07-spoke-profile-created", ResourceKey("Profile", "ut1-spoke")),
 )
-_RECORD: Final = ("profile", "model", "licence")
 
 
 def observed(docs: Documents) -> dict[ResourceKey, Observation]:
@@ -87,7 +89,7 @@ def copy_hub_and_spokes(tmp_path: Path) -> Path:
     return root
 
 
-def edit(root: Path, file: str, old: str, new: str) -> None:
+def edit(root: Path, file: str | PurePosixPath, old: str, new: str) -> None:
     path = root / file
     text = path.read_text()
     assert text.count(old) == 1, f"{old!r} in {file}"
@@ -100,20 +102,50 @@ def write(root: Path, file: str, text: str) -> None:
     _ = path.write_text(text)
 
 
-def drop(root: Path, file: str) -> None:
+def drop(root: Path, file: str | PurePosixPath) -> None:
     (root / file).unlink()
+
+
+def refused_steps(
+    steps: Sequence[Step],
+    p: Plan,
+    docs: Documents,
+    seen: Seen,
+    foreign: Foreign | None = None,
+) -> ScheduleRefused:
+    return refusal(lambda: check_steps(steps, p, docs, seen, foreign or {}))
+
+
+def planned(docs: Documents, seen: Seen, recorded: Seen | None = None) -> Plan:
+    previous = {
+        key: observed_flat(o)
+        for key, o in (seen if recorded is None else recorded).items()
+    }
+    return plan_from(docs, previous, seen, tuple(seen))
 
 
 def between(
     before: Documents, after: Documents
 ) -> tuple[Plan, dict[ResourceKey, Observation]]:
     seen = observed(before)
-    previous = {key: observed_flat(o) for key, o in seen.items()}
-    return plan_from(after, previous, seen, tuple(seen)), seen
+    return planned(after, seen), seen
 
 
-def lines(s: Schedule) -> list[str]:
-    return [render_step(step) for step in s.steps]
+def rendered(steps: Iterable[Step]) -> list[str]:
+    return [render_step(step) for step in steps]
+
+
+def refusal(run: Callable[[], object]) -> ScheduleRefused:
+    with pytest.raises(ScheduleRefused) as caught:
+        _ = run()
+    return caught.value
+
+
+def outcome[T](run: Callable[[], T]) -> T | ScheduleRefused:
+    try:
+        return run()
+    except ScheduleRefused as refused:
+        return refused
 
 
 def stage_read(stage: str, key: ResourceKey) -> Observation:
@@ -126,7 +158,9 @@ def just_provisioned(edge: Edge) -> Edge:
     return Edge(
         kind="Edge",
         name=edge.name,
-        **{f: getattr(edge, f) for f in _RECORD},
+        profile=edge.profile,
+        model=edge.model,
+        licence=edge.licence,
         interfaces={port: EdgeInterface() for port in edge.interfaces},
     )
 
@@ -143,11 +177,8 @@ def templates() -> dict[ResourceKey, Resource]:
     return found
 
 
-def _fields(kind: str, source: Source) -> tuple[list[str], list[str]]:
-    top, segment = {
-        "Profile": (bindings.PROFILE, bindings.PROFILE_SEGMENT),
-        "Edge": (bindings.EDGE, bindings.EDGE_SEGMENT),
-    }[kind]
+def _fields(kind: Kind, source: Source) -> tuple[list[str], list[str]]:
+    top, segment = bindings.BY_KIND[kind]
     return (
         [b.field for b in top if b.source == source],
         [b.field for b in segment if b.source == source],
@@ -172,8 +203,11 @@ def _written(value: Resource, wanted: Resource, source: Source) -> Resource:
     return value.model_copy(update=update)
 
 
+type Role = Literal["hubs", "backhaul"]
+
+
 def _listed(
-    value: Profile, wanted: Profile, segment: str, enabled: Mapping[str, set[str]]
+    value: Profile, wanted: Profile, segment: str, enabled: Mapping[Role, set[str]]
 ) -> Profile:
     vpn = wanted.segments[segment].vpn
     assert vpn is not None
@@ -194,7 +228,7 @@ def observed_after(
     wanted = dict(with_defaults(docs, {}).resources())
     made = templates()
     values: dict[ResourceKey, Resource] = {}
-    enabled: dict[tuple[ResourceKey, str], dict[str, set[str]]] = {}
+    enabled: dict[tuple[ResourceKey, str], dict[Role, set[str]]] = {}
     for step in steps:
         key = step.resource
         if isinstance(step, Write):
@@ -206,15 +240,20 @@ def observed_after(
                 values[key] = made[key]
             case ops.ProvisionEdge():
                 edge = wanted[key]
+                assert isinstance(edge, Edge)
                 values[key] = made[key].model_copy(
-                    update={f: getattr(edge, f) for f in _RECORD}
+                    update={
+                        "profile": edge.profile,
+                        "model": edge.model,
+                        "licence": edge.licence,
+                    }
                 )
             case (
                 ops.EnableHub(hub=hub, segment=segment)
                 | ops.EnableBackhaul(hub=hub, segment=segment)
             ):
                 hub_role = isinstance(step.operation, ops.EnableHub)
-                role = "hubs" if hub_role else "backhaul"
+                role: Role = "hubs" if hub_role else "backhaul"
                 listed = enabled.setdefault(
                     (key, segment), {"hubs": set(), "backhaul": set()}
                 )

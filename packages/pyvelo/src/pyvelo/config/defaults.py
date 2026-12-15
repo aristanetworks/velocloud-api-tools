@@ -14,7 +14,9 @@ def _edge(desired: Documents, observed: Mapping[ResourceKey, Flat], name: str) -
         return edge
     seen = observed.get(ResourceKey("Edge", name))
     licence = desired.target.licence if seen is None else seen.leaves.get(("licence",))
-    return edge.model_copy(update={"licence": licence})
+    return edge.model_copy(
+        update={"licence": licence if isinstance(licence, str) else None}
+    )
 
 
 def with_defaults(

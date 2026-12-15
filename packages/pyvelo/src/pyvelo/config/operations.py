@@ -8,9 +8,9 @@ profile's segment; EnableBackhaul gives it the backhaul role.
 Remove: DisableBackhaul and DisableHub undo those; Delete* removes a resource.
 """
 
-from dataclasses import dataclass, fields
+from dataclasses import dataclass
 from ipaddress import IPv4Network
-from typing import Literal
+from typing import Final, Literal, assert_never
 
 from pyvelo.config.model import ResourceKey
 
@@ -143,9 +143,12 @@ type Operation = (
     | DeleteProfile
     | DeleteAddressGroup
 )
+type Outcomes = list[Operation | Refused]
 type Phase = Literal["build", "remove"]
 
-_REMOVALS = (DisableBackhaul, DisableHub, DeleteEdge, DeleteProfile, DeleteAddressGroup)
+CREATES: Final = (CreateProfile, ProvisionEdge, CreateAddressGroup)
+DELETES: Final = (DeleteEdge, DeleteProfile, DeleteAddressGroup)
+_REMOVALS: Final = (DisableBackhaul, DisableHub, *DELETES)
 
 
 def phase_of(op: Operation) -> Phase:
@@ -155,9 +158,62 @@ def phase_of(op: Operation) -> Phase:
 
 def needs(op: Operation) -> frozenset[ResourceKey]:
     """The other resources *op* refers to."""
-    return frozenset(
-        value
-        for field in fields(op)
-        if field.name != "resource"
-        and isinstance(value := getattr(op, field.name), ResourceKey)
-    )
+    match op:
+        case ProvisionEdge(profile=p) | AssignProfile(profile=p):
+            return frozenset({p})
+        case (
+            EnableHub(hub=h)
+            | EnableBackhaul(hub=h)
+            | DisableBackhaul(hub=h)
+            | DisableHub(hub=h)
+        ):
+            return frozenset({h})
+        case (
+            CreateProfile()
+            | SetDeviceSecretsOff()
+            | CreateAddressGroup()
+            | UpdateAddressGroup()
+            | DeleteEdge()
+            | DeleteProfile()
+            | DeleteAddressGroup()
+        ):
+            return frozenset()
+        case _:
+            assert_never(op)
+
+
+def _hub_text(op: EnableHub | EnableBackhaul | DisableBackhaul | DisableHub) -> str:
+    match op:
+        case EnableHub():
+            verb = "enable hub"
+        case EnableBackhaul():
+            verb = "enable backhaul"
+        case DisableBackhaul():
+            verb = "disable backhaul"
+        case DisableHub():
+            verb = "disable hub"
+    return f"{verb} {op.hub.name} on {op.resource.label} ({op.segment})"
+
+
+def describe(op: Operation) -> str:
+    """The text of the step that makes *op*'s call."""
+    target = op.resource.label
+    match op:
+        case ProvisionEdge():
+            text = f"provision {target} on {op.profile.name} "
+            text += f"({op.model}, licence {op.licence})"
+        case AssignProfile():
+            text = f"assign {target} to {op.profile.name}"
+        case EnableHub() | EnableBackhaul() | DisableBackhaul() | DisableHub():
+            text = _hub_text(op)
+        case CreateProfile() | CreateAddressGroup():
+            text = f"create {target}"
+        case UpdateAddressGroup():
+            text = f"update {target}"
+        case SetDeviceSecretsOff():
+            text = f"turn device secrets off on {target}"
+        case DeleteEdge() | DeleteProfile() | DeleteAddressGroup():
+            text = f"delete {target}"
+        case _:
+            assert_never(op)
+    return text

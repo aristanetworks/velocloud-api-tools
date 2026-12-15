@@ -34,3 +34,9 @@ def test_a_refusal_at_a_step_without_its_text_names_the_step_alone() -> None:
 def test_a_refusal_before_any_step_and_after_the_last() -> None:
     assert str(ScheduleRefused("refused", ("x",))) == "refused: x"
     assert str(ScheduleRefused("end", ("x",))) == "after the last step: x"
+
+
+def test_a_refusal_is_hashable() -> None:
+    same = ScheduleRefused(3, ("Edge e refers to Profile p",), "delete Profile p")
+    assert hash(REFUSAL) == hash(same)
+    assert {REFUSAL, same} == {REFUSAL}

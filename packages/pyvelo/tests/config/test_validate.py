@@ -1,4 +1,3 @@
-import shutil
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
 
@@ -6,12 +5,12 @@ import pytest
 from config_strategies import Drawn, documents, targets
 from hypothesis import given
 from pyvelo.config.load import load_documents
+from pyvelo.config.markers import references
 from pyvelo.config.model import ResourceKey, Target
 from pyvelo.config.problems import DocumentError, Problem
-from pyvelo.config.validate import check, dangling, references, validate
-from schedule_helpers import as_documents
+from pyvelo.config.validate import check, dangling, validate
+from schedule_helpers import as_documents, copy_hub_and_spokes, drop, edit
 
-DATA = Path(__file__).parent / "hub_and_spokes"
 SPOKE_1 = PurePosixPath("edges/ut1-spoke-1.yaml")
 SPOKE_2 = PurePosixPath("edges/ut1-spoke-2.yaml")
 SPOKE = PurePosixPath("profiles/ut1-spoke.yaml")
@@ -22,15 +21,7 @@ TARGET = PurePosixPath("target.yaml")
 
 @pytest.fixture
 def root(tmp_path: Path) -> Path:
-    shutil.copytree(DATA, tmp_path / "docs")
-    return tmp_path / "docs"
-
-
-def edit(root: Path, name: PurePosixPath, old: str, new: str) -> None:
-    path = root / name
-    text = path.read_text()
-    assert old in text
-    path.write_text(text.replace(old, new))
+    return copy_hub_and_spokes(tmp_path)
 
 
 def found(root: Path) -> tuple[Problem, ...]:
@@ -323,3 +314,13 @@ def test_hub_vpn_only_in_another_segment(root: Path) -> None:
             "segment Branch: only Global Segment is supported in this version",
         ),
     )
+
+
+def test_an_edge_file_on_an_abandoned_profile_is_invalid(root: Path) -> None:
+    drop(root, SPOKE)
+    drop(root, SPOKE_2)
+    assert Problem(
+        SPOKE_1,
+        "profile",
+        "no Profile named ut1-spoke; name one of: ut1-hub",
+    ) in validate(load_documents(root))

@@ -8,7 +8,8 @@ Cascade: a write that removes `KeysOf` keys covers the referrers' removals of th
 """
 
 import heapq
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 
 from pyvelo.config import supported
@@ -16,19 +17,17 @@ from pyvelo.config.compare import Action, FieldChange, FieldOutcome, ResourceCom
 from pyvelo.config.defaults import with_defaults
 from pyvelo.config.flatten import FieldPath, render_path
 from pyvelo.config.load import Documents
-from pyvelo.config.markers import marker_sites
-from pyvelo.config.model import Resource, ResourceKey
+from pyvelo.config.markers import references
+from pyvelo.config.model import ResourceKey, Wanted
 from pyvelo.config.operations import needs
-from pyvelo.config.ownership import Ref
 from pyvelo.config.plan import Plan, holds_refusals, resource_order
-from pyvelo.config.read import observed_flat
+from pyvelo.config.read import Seen, observed_flat
+from pyvelo.config.referrers import Foreign
 from pyvelo.config.safety import ScheduleRefused, check_steps
 from pyvelo.config.schedule_cascade import (
     Found,
-    Seen,
-    Wanted,
+    add_rewrites,
     covered,
-    rerender,
     seen_value,
 )
 from pyvelo.config.steps import (
@@ -39,7 +38,7 @@ from pyvelo.config.steps import (
     steps_for,
 )
 
-type _Graph = Mapping[ResourceKey, set[ResourceKey]]
+type _Graph = Mapping[ResourceKey, AbstractSet[ResourceKey]]
 
 
 @dataclass(frozen=True)
@@ -110,16 +109,6 @@ def _ordered(
     return order
 
 
-def _refs(value: Resource | None, among: set[ResourceKey]) -> set[ResourceKey]:
-    return {
-        key
-        for site in (marker_sites(value) if value is not None else ())
-        if isinstance(site.marker, Ref)
-        and isinstance(site.value, str)
-        and (key := ResourceKey(site.marker.kind, site.value)) in among
-    }
-
-
 def _head(key: ResourceKey, steps: ResourceSteps, *, created: bool) -> int:
     """How many leading build steps are the create and its creation steps."""
     creation = creation_steps(key)
@@ -137,7 +126,12 @@ def _needs(step: Step) -> frozenset[ResourceKey]:
 
 def _build(found: Found, created: set[ResourceKey], wanted: Wanted) -> list[Step]:
     nodes = {key for key, steps in found.items() if steps.build}
-    refs = {key: _refs(wanted.get(key), nodes) for key in nodes}
+    refs = {
+        key: references(value) & nodes
+        if (value := wanted.get(key)) is not None
+        else frozenset[ResourceKey]()
+        for key in nodes
+    }
     steps: list[Step] = []
     for members in _ordered(nodes, refs):
         if len(members) == 1 and members[0] not in refs[members[0]]:
@@ -158,20 +152,21 @@ def _remove(found: Found, observed: Seen) -> list[Step]:
     nodes = {key for key, steps in found.items() if steps.remove}
     referrers: dict[ResourceKey, set[ResourceKey]] = {key: set() for key in nodes}
     for key in nodes:
-        for target in _refs(seen_value(observed, key), nodes):
+        value = seen_value(observed, key)
+        for target in references(value) & nodes if value is not None else ():
             referrers[target].add(key)
     ordered = _ordered(nodes, referrers)
     return [s for members in ordered for m in members for s in found[m].remove]
 
 
-def _plan_problems(plan: Plan) -> Iterable[str]:
-    for c in plan.resources:
-        if c.action is Action.REFUSE:
-            yield f"{c.key.label}: {c.reason}"
-    for c in plan.resources:
-        for f in c.changes:
-            if f.outcome is FieldOutcome.CONFLICT:
-                where = f"{c.key.label} {render_path(f.path)}"
+def _plan_problems(plan: Plan) -> Iterator[str]:
+    for comparison in plan.resources:
+        if comparison.action is Action.REFUSE:
+            yield f"{comparison.key.label}: {comparison.reason}"
+    for comparison in plan.resources:
+        for change in comparison.changes:
+            if change.outcome is FieldOutcome.CONFLICT:
+                where = f"{comparison.key.label} {render_path(change.path)}"
                 yield f"{where}: last applied, files and VCO all differ"
 
 
@@ -179,7 +174,7 @@ def schedule(
     plan: Plan,
     desired: Documents,
     observed: Seen,
-    foreign: Mapping[ResourceKey, frozenset[ResourceKey]] | None = None,
+    foreign: Foreign | None = None,
 ) -> Schedule:
     """*plan* as ordered steps, checked offline; raises ScheduleRefused."""
     if holds_refusals(plan):
@@ -205,7 +200,7 @@ def schedule(
     )
     for key, paths in covered(found, comparisons, wanted, observed).items():
         found[key] = steps(comparisons[key], paths)
-    rewritten = rerender(found, comparisons, wanted, observed)
+    rewritten = add_rewrites(found, comparisons, wanted, observed)
     created = {k for k, c in comparisons.items() if c.action is Action.CREATE}
     ordered = (*_build(found, created, wanted), *_remove(found, observed))
     reported = check_steps(ordered, plan, defaulted, observed, foreign or {})
