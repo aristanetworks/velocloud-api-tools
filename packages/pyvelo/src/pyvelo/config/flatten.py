@@ -133,14 +133,11 @@ class _Walk:
         value: Json,
         path: FieldPath,
     ) -> None:
-        core, marks = marked(annotation, metadata)
-        shape = next(
-            (m for m in marks if isinstance(m, Shape.__value__)),
-            _default(core),
-        )
+        core, shape = shape_of(annotation, metadata)
         if isinstance(shape, CreateOnly):
             self.fixed.add(path)
         if value is None:
+            _, marks = marked(annotation, metadata)
             if any(isinstance(m, OwnedWhenStated) for m in marks):
                 self.left.add(path)
             return
@@ -168,6 +165,24 @@ def marked(
     """*annotation* unwrapped, and *metadata* followed by the markers inside it."""
     core, found = unwrap(annotation)
     return core, (*metadata, *found)
+
+
+def owned_when_stated(model: type[BaseModel], field: str) -> bool:
+    """Whether *model*'s *field* carries `OwnedWhenStated`."""
+    info = model.model_fields[field]
+    _, marks = marked(info.annotation, info.metadata)
+    return any(isinstance(mark, OwnedWhenStated) for mark in marks)
+
+
+def shape_of(
+    annotation: object, metadata: Iterable[object] = ()
+) -> tuple[object, Shape]:
+    """*annotation* unwrapped, and the shape its markers or its type give it."""
+    core, marks = marked(annotation, metadata)
+    for mark in marks:
+        if isinstance(mark, Granular | Atomic | KeyedMap | Set | Ordered | CreateOnly):
+            return core, mark
+    return core, _default(core)
 
 
 def item_type(core: object) -> object:

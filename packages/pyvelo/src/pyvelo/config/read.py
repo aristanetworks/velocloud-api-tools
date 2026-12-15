@@ -42,7 +42,8 @@ type Seen = Mapping[ResourceKey, Observation]
 
 
 @functools.cache
-def _adapter(kind: type[BaseModel], field: str) -> TypeAdapter[object]:
+def field_adapter(kind: type[BaseModel], field: str) -> TypeAdapter[object]:
+    """The adapter that validates *kind*'s field *field*."""
     return TypeAdapter[object](kind.model_fields[field].rebuild_annotation())
 
 
@@ -58,7 +59,7 @@ def _parts(
             held[(*at, field)] = result.reason
             continue
         try:
-            parts[field] = _adapter(kind, field).validate_python(result)
+            parts[field] = field_adapter(kind, field).validate_python(result)
         except ValidationError as error:
             held[(*at, field)] = refusal(error)
     return parts

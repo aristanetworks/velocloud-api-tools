@@ -1,0 +1,303 @@
+import shutil
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from typing import Final, get_args
+
+import pytest
+from config_strategies import address_groups, edges, profiles
+from hypothesis import given
+from hypothesis import strategies as st
+from pydantic import BaseModel, ValidationError
+from pyvelo.config.bindings import BY_KIND
+from pyvelo.config.bindings.base import Source
+from pyvelo.config.compare import FieldChange, FieldOutcome, compare_resource
+from pyvelo.config.flatten import (
+    FieldPath,
+    flatten,
+    owned_when_stated,
+    shape_of,
+    starts_with,
+)
+from pyvelo.config.load import load_documents
+from pyvelo.config.model import RESOURCES, Profile, Resource, ResourceKey
+from pyvelo.config.model.common import GLOBAL_SEGMENT
+from pyvelo.config.model.edge import EdgeSegment
+from pyvelo.config.model.profile import Segment, Trunk
+from pyvelo.config.overlay import binding_fields, field_value, written
+from pyvelo.config.ownership import KeyedMap, Ordered, Set
+from pyvelo.config.problems import DocumentError
+from pyvelo.config.steps import Write
+from pyvelo.core.json import ABSENT
+from schedule_documents import DEFAULTED, HUB, SPOKE
+from schedule_helpers import HUB_AND_SPOKES, stage_read
+
+SEGMENT_MODELS: Final[Mapping[str, type[BaseModel]]] = {
+    "Profile": Segment,
+    "Edge": EdgeSegment,
+}
+SOURCES: Final[Mapping[str, tuple[Source, ...]]] = {
+    kind: tuple(sorted({b.source for b in (*r.resource, *r.segment)}))
+    for kind, r in BY_KIND.items()
+}
+
+
+def resources() -> st.SearchStrategy[Resource]:
+    return st.one_of(address_groups(), profiles(), profiles().flatmap(edges))
+
+
+def same_named() -> st.SearchStrategy[tuple[Resource, Resource]]:
+    def edge_pair(profile: Profile) -> st.SearchStrategy[tuple[Resource, Resource]]:
+        return edges(profile, name="e1").flatmap(
+            lambda e: st.tuples(st.just(e), edges(profile, name="e1", model=e.model))
+        )
+
+    return st.one_of(
+        st.tuples(address_groups(name="g1"), address_groups(name="g1")),
+        st.tuples(profiles(name="p1"), profiles(name="p1")),
+        profiles(name="p1").flatmap(edge_pair),
+    )
+
+
+def kept(resource: Resource, path: FieldPath) -> bool:
+    model = type(resource) if len(path) == 1 else SEGMENT_MODELS[resource.kind]
+    return value_at(resource, path) is None and owned_when_stated(model, path[-1])
+
+
+def every_field(resource: Resource) -> tuple[FieldPath, ...]:
+    return tuple(
+        path
+        for source in SOURCES[resource.kind]
+        for path in binding_fields(resource, source)
+    )
+
+
+def value_at(resource: Resource, path: FieldPath) -> object:
+    if len(path) == 1:
+        return getattr(resource, path[0])
+    segments: Mapping[str, BaseModel] = getattr(resource, "segments", {})
+    if path[1] not in segments:
+        model = SEGMENT_MODELS[resource.kind]
+        return model.model_fields[path[2]].get_default(call_default_factory=True)
+    return getattr(segments[path[1]], path[2])
+
+
+def rebuilt(resource: Resource, path: FieldPath) -> object:
+    leaves = {p: v for p, v in flatten(resource).leaves.items() if starts_with(p, path)}
+    if len(path) == 1:
+        return field_value(type(resource), path[0], leaves)
+    own = {p[2:]: v for p, v in leaves.items()}
+    return field_value(SEGMENT_MODELS[resource.kind], path[2], own)
+
+
+@given(resources())
+def test_field_value_inverts_flatten(resource: Resource) -> None:
+    for path in every_field(resource):
+        assert rebuilt(resource, path) == value_at(resource, path), path
+
+
+def test_field_value_of_an_empty_collection_is_its_default() -> None:
+    assert field_value(Segment, "firewall", {}) == ()
+    assert field_value(Profile, "vlans", {}) == {}
+    assert field_value(Trunk, "vlans", {}) == ()
+
+
+def _refuses_empty_default_rules(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    shutil.copytree(HUB_AND_SPOKES, root)
+    spoke = root / "profiles" / "ut1-spoke.yaml"
+    text = spoke.read_text(encoding="utf-8")
+    stated = text.replace(
+        "      conditional_backhaul: true\n",
+        "      conditional_backhaul: true\n    default_rules: {}\n",
+    )
+    assert stated != text
+    _ = spoke.write_text(stated, encoding="utf-8")
+    with pytest.raises(DocumentError) as raised:
+        _ = load_documents(root)
+    assert any(
+        p.location == 'segments["Global Segment"].default_rules'
+        and "give all of" in p.message
+        for p in raised.value.problems
+    )
+
+
+EMPTY_REFUSED: Final[Mapping[tuple[str, str], Callable[[Path], None]]] = {
+    ("Segment", "default_rules"): _refuses_empty_default_rules,
+}
+
+
+def test_no_binding_field_confuses_none_with_empty(tmp_path: Path) -> None:
+    found: list[tuple[str, str]] = []
+    for kind, registries in BY_KIND.items():
+        bound = [(RESOURCES[kind], b.field) for b in registries.resource]
+        bound += [(SEGMENT_MODELS[kind], b.field) for b in registries.segment]
+        for model, field in bound:
+            annotation = model.model_fields[field].annotation
+            _, shape = shape_of(annotation, model.model_fields[field].metadata)
+            collection = isinstance(shape, KeyedMap | Set | Ordered)
+            if collection and type(None) in get_args(annotation):
+                found.append((model.__name__, field))
+    assert set(found) <= EMPTY_REFUSED.keys(), found
+    for key in found:
+        EMPTY_REFUSED[key](tmp_path / "_".join(key))
+
+
+def apply_changes(
+    v1: Resource, v2: Resource, source: Source
+) -> tuple[FieldChange, ...]:
+    key = ResourceKey(v1.kind, v1.name)
+    comparison = compare_resource(
+        key, flatten(v1), flatten(v2), flatten(v1), engine_created=False
+    )
+    fields = set(binding_fields(v1, source)) | set(binding_fields(v2, source))
+    return tuple(
+        c
+        for c in comparison.changes
+        if c.outcome is FieldOutcome.APPLY
+        and any(starts_with(c.path, f) for f in fields)
+    )
+
+
+@given(same_named(), st.data())
+def test_written_takes_the_changes_and_keeps_the_rest(
+    pair: tuple[Resource, Resource], data: st.DataObject
+) -> None:
+    v1, v2 = pair
+    holds_written_law(v1, v2, data.draw(st.sampled_from(SOURCES[v1.kind])))
+
+
+def test_written_keeps_the_default_rules_of_a_dropped_segment() -> None:
+    v1 = stage_read("17-spoke-edges", HUB).value
+    assert isinstance(v1, Profile)
+    assert v1.segments[GLOBAL_SEGMENT].default_rules
+    v2 = v1.model_copy(update={"segments": {}})
+    for source in SOURCES["Profile"]:
+        holds_written_law(v1, v2, source)
+
+
+def holds_written_law(v1: Resource, v2: Resource, source: Source) -> None:
+    key = ResourceKey(v1.kind, v1.name)
+    write = Write(key, source, apply_changes(v1, v2, source), "build")
+    ours = set(binding_fields(v1, source)) | set(binding_fields(v2, source))
+    result = written(v1, v2, write, new=False)
+    for path in {*every_field(v1), *every_field(v2)}:
+        taken = path in ours and not kept(v2, path)
+        assert value_at(result, path) == value_at(v2 if taken else v1, path), path
+
+
+def spoke() -> Profile:
+    found = DEFAULTED.get(SPOKE)
+    assert isinstance(found, Profile)
+    return found
+
+
+def with_lease(profile: Profile, vlan: str, lease: str) -> Profile:
+    data = profile.model_dump(mode="json")
+    data["vlans"][vlan]["dhcp"]["lease"] = lease
+    return Profile.model_validate(data)
+
+
+def test_written_keeps_a_drifted_leaf() -> None:
+    lease = ("vlans", "corp", "dhcp", "lease")
+    guest = ("vlans", "guest", "dhcp", "lease")
+    observed = with_lease(spoke(), "corp", "12h")
+    desired = with_lease(spoke(), "guest", "8h")
+    change = FieldChange(
+        guest,
+        FieldOutcome.APPLY,
+        flatten(observed).leaves[guest],
+        flatten(desired).leaves[guest],
+        flatten(observed).leaves[guest],
+    )
+    write = Write(SPOKE, "deviceSettings", (change,), "build")
+    result = flatten(written(observed, desired, write, new=False)).leaves
+    assert result[lease] == flatten(observed).leaves[lease]
+    assert result[guest] == flatten(desired).leaves[guest]
+
+
+def test_written_of_a_new_resource_takes_desired_whole() -> None:
+    observed = stage_read("07-spoke-profile-created", SPOKE).value
+    assert isinstance(observed, Profile)
+    write = Write(SPOKE, "deviceSettings", (), "build", creation=False)
+    result = written(observed, spoke(), write, new=True)
+    assert isinstance(result, Profile)
+    assert result.vlans == spoke().vlans
+    assert observed.vlans.keys() - spoke().vlans.keys()
+
+
+DEFAULT_RULES: Final[FieldPath] = ("segments", GLOBAL_SEGMENT, "default_rules")
+
+
+def observed_spoke(stage: str) -> Profile:
+    found = stage_read(stage, SPOKE).value
+    assert isinstance(found, Profile)
+    assert found.segments[GLOBAL_SEGMENT].default_rules
+    return found
+
+
+def test_a_new_resources_unstated_default_rules_keep_the_vcos() -> None:
+    observed = observed_spoke("07-spoke-profile-created")
+    assert spoke().segments[GLOBAL_SEGMENT].default_rules is None
+    write = Write(SPOKE, "QOS", (), "build")
+    result = written(observed, spoke(), write, new=True)
+    assert isinstance(result, Profile)
+    assert (
+        result.segments[GLOBAL_SEGMENT].default_rules
+        == observed.segments[GLOBAL_SEGMENT].default_rules
+    )
+
+
+def test_unstated_default_rules_of_a_recorded_resource_keep_the_vcos() -> None:
+    observed = observed_spoke("17-spoke-edges")
+    leaves = flatten(observed).leaves
+    changes = tuple(
+        FieldChange(p, FieldOutcome.APPLY, leaves[p], ABSENT, leaves[p])
+        for p in leaves
+        if starts_with(p, DEFAULT_RULES)
+    )
+    assert changes
+    write = Write(SPOKE, "QOS", changes, "build")
+    result = written(observed, spoke(), write, new=False)
+    assert isinstance(result, Profile)
+    assert (
+        result.segments[GLOBAL_SEGMENT].default_rules
+        == observed.segments[GLOBAL_SEGMENT].default_rules
+    )
+
+
+def test_a_new_resources_unstated_vpn_and_cloud_security_turn_them_off() -> None:
+    observed = observed_spoke("17-spoke-edges")
+    segment = observed.segments[GLOBAL_SEGMENT]
+    assert segment.vpn is not None
+    assert segment.cloud_security is not None
+    desired = spoke()
+    off = desired.segments[GLOBAL_SEGMENT].model_copy(
+        update={"vpn": None, "cloud_security": None}
+    )
+    desired = desired.model_copy(
+        update={"segments": {**desired.segments, GLOBAL_SEGMENT: off}}
+    )
+    write = Write(SPOKE, "deviceSettings", (), "build")
+    result = written(observed, desired, write, new=True)
+    assert isinstance(result, Profile)
+    found = result.segments[GLOBAL_SEGMENT]
+    assert (found.vpn, found.cloud_security) == (None, None)
+
+
+def test_written_refuses_a_value_the_model_refuses() -> None:
+    observed = spoke()
+    paths = [p for p in flatten(observed).leaves if starts_with(p, ("vlans", "guest"))]
+    changes = tuple(
+        FieldChange(
+            p,
+            FieldOutcome.APPLY,
+            flatten(observed).leaves[p],
+            ABSENT,
+            flatten(observed).leaves[p],
+        )
+        for p in paths
+    )
+    assert GLOBAL_SEGMENT in observed.segments
+    write = Write(SPOKE, "deviceSettings", changes, "build")
+    with pytest.raises(ValidationError):
+        _ = written(observed, observed, write, new=False)
