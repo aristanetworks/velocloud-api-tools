@@ -12,7 +12,7 @@ from pyvelo.client.schemas.profiles import CreateProfile
 from pyvelo.config.observe import observe
 from pyvelo.config.ownership import Kind
 from pyvelo.config.read import read_snapshot, render_observations
-from pyvelo.config.snapshot import Snapshot
+from pyvelo.config.snapshot import OBJECT_ROW, Snapshot
 
 GOLDENS = Path(__file__).parent / "lab_reads"
 CLONE_STAGE = "07-firewall-on-create.0-setup"
@@ -91,3 +91,15 @@ async def test_moving_an_edge_is_not_modelled() -> None:
             SetEdgeEnterpriseConfiguration(edge_id=7591, configuration_id=11869)
         )
     assert fake.calls[-1][0] == "edge/setEdgeEnterpriseConfiguration"
+
+
+def test_a_service_row_carries_the_captured_keys() -> None:
+    fake = FakeVco("17-spoke-edges")
+    body = {"jsonrpc": "2.0", "id": 1, "method": "enterprise/getEnterpriseServices"}
+    request = httpx2.Request("POST", "https://vco.example.invalid/portal/", json=body)
+    answered = {r["id"]: r for r in fake(request).json()["result"]}
+    captured = cast("list[dict[str, object]]", stage_json("17-spoke-edges")["services"])
+    held = [row for row in captured if row["id"] in answered]
+    assert {"edgeHub", "cloudSecurityService"} <= {row["type"] for row in held}
+    for row in held:
+        assert answered[row["id"]].keys() & OBJECT_ROW == row.keys()

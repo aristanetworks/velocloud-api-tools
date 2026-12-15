@@ -949,8 +949,11 @@ def test_get_enterprise_services_lists_the_network_service_objects() -> None:
             "logicalId": DNS_A,
             "name": "dns-a",
             "type": "dnsService",
+            "object": "NETWORK_SERVICE",
+            "parentGroupId": None,
             "data": {},
             "created": "2024-01-01T00:00:00.000Z",
+            "edgeId": None,
             "enterpriseId": 7,
         }
     ]
