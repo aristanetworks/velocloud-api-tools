@@ -1,4 +1,4 @@
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 import pytest
 from lab_stages import snapshot
@@ -6,12 +6,11 @@ from pyvelo.config.defaults import with_defaults
 from pyvelo.config.load import Documents, load_documents
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.plan import plan_offline
-from pyvelo.config.problems import Problem
 from pyvelo.config.read import Observation, Seen
 from pyvelo.config.referrers import Foreign, foreign_references
 from pyvelo.config.schedule import Schedule, schedule
 from pyvelo.config.steps import Write
-from pyvelo.config.validate import check, validate
+from pyvelo.config.validate import check
 from pyvelo.core.json import ABSENT
 from schedule_documents import (
     GROUP,
@@ -368,16 +367,6 @@ def test_an_abandoned_profile_is_deleted_after_its_abandoned_edges(
         "delete Profile ut1-spoke",
     ]
     assert [s.phase for s in result.steps] == ["remove", "remove"]
-
-
-def test_an_edge_file_on_an_abandoned_profile_is_invalid(root: Path) -> None:
-    drop(root, SPOKE_FILE)
-    drop(root, SPOKE_EDGE_FILES[1])
-    assert Problem(
-        PurePosixPath(SPOKE_EDGE_FILES[0]),
-        "profile",
-        "no Profile named ut1-spoke; name one of: ut1-hub",
-    ) in validate(load_documents(root))
 
 
 def test_an_abandoned_profile_under_an_unrecorded_edge_is_refused(

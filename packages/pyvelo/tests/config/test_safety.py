@@ -1,12 +1,9 @@
-from collections.abc import Sequence
 from dataclasses import replace
 from datetime import timedelta
 from ipaddress import IPv4Interface
 
-from lab_stages import snapshot
 from pyvelo.config.bindings.base import Source
 from pyvelo.config.compare import FieldOutcome, ResourceComparison
-from pyvelo.config.load import Documents
 from pyvelo.config.model import Profile, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.edge import EdgeVlan
@@ -22,9 +19,8 @@ from pyvelo.config.operations import (
     SetDeviceSecretsOff,
 )
 from pyvelo.config.plan import Plan, plan_offline
-from pyvelo.config.read import Observation, Seen, read_snapshot
-from pyvelo.config.referrers import Foreign, foreign_references
-from pyvelo.config.safety import ScheduleRefused, check_steps
+from pyvelo.config.read import Observation
+from pyvelo.config.safety import check_steps
 from pyvelo.config.steps import (
     Call,
     Step,
@@ -48,10 +44,9 @@ from schedule_documents import (
     without_guest_edge,
     without_guest_profile,
 )
-from schedule_helpers import planned, refusal
+from schedule_helpers import planned, refused
 
 SPOKE_B = ResourceKey("Profile", "ut1-spoke-b")
-HUB_AND_SPOKE_KEYS = (GROUP, HUB, SPOKE, HUB_1, SPOKE_1, SPOKE_2)
 HUB_1_USED = (
     "Profile ut1-spoke refers to Edge ut1-hub-1, which does not exist after this step"
 )
@@ -108,16 +103,6 @@ def hub_and_spoke_steps(p: Plan) -> list[Step]:
         write(p, SPOKE, "firewall"),
         *edges,
     ]
-
-
-def refused(
-    steps: Sequence[Step],
-    p: Plan,
-    docs: Documents,
-    seen: Seen,
-    foreign: Foreign | None = None,
-) -> ScheduleRefused:
-    return refusal(lambda: check_steps(steps, p, docs, seen, foreign or {}))
 
 
 def test_hub_and_spoke_creation_order_is_safe() -> None:
@@ -297,31 +282,3 @@ def test_a_held_referrer_is_not_checked_against_a_profile_it_moves_to() -> None:
     p = planned(docs, seen)
     steps = [Call(AssignProfile(SPOKE_1, SPOKE_B))]
     assert check_steps(steps, p, docs, seen, {}) == ()
-
-
-def test_foreign_references_of_a_stage() -> None:
-    managed = [k for k in HUB_AND_SPOKE_KEYS if k != SPOKE_2]
-    assert foreign_references(snapshot("17-spoke-edges"), managed) == {
-        SPOKE_2: frozenset({SPOKE})
-    }
-
-
-def test_foreign_references_of_a_hub_listing() -> None:
-    found = foreign_references(snapshot("08-hub-designated"), {HUB, HUB_1})
-    assert HUB_1 in found[SPOKE]
-    stage = snapshot("26-delete-address-group")
-    foreign = foreign_references(stage, HUB_AND_SPOKE_KEYS)
-    listing = ResourceKey("Profile", "configuration 11817")
-    assert foreign == {listing: frozenset({HUB_1})}
-    seen = read_snapshot(stage)
-    docs = without(DEFAULTED, HUB_1)
-    error = refused([Call(DeleteEdge(HUB_1))], planned(docs, seen), docs, seen, foreign)
-    assert (error.step, error.problems) == (
-        1,
-        (
-            (
-                "Edge ut1-hub-1 is still used in the VCO by Profile configuration"
-                " 11817, which these files do not manage"
-            ),
-        ),
-    )

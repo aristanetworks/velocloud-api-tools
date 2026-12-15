@@ -9,7 +9,7 @@ from pyvelo.config.markers import references
 from pyvelo.config.model import ResourceKey, Target
 from pyvelo.config.problems import DocumentError, Problem
 from pyvelo.config.validate import check, dangling, validate
-from schedule_helpers import as_documents, copy_hub_and_spokes, edit
+from schedule_helpers import as_documents, copy_hub_and_spokes, drop, edit
 
 SPOKE_1 = PurePosixPath("edges/ut1-spoke-1.yaml")
 SPOKE_2 = PurePosixPath("edges/ut1-spoke-2.yaml")
@@ -314,3 +314,13 @@ def test_hub_vpn_only_in_another_segment(root: Path) -> None:
             "segment Branch: only Global Segment is supported in this version",
         ),
     )
+
+
+def test_an_edge_file_on_an_abandoned_profile_is_invalid(root: Path) -> None:
+    drop(root, SPOKE)
+    drop(root, SPOKE_2)
+    assert Problem(
+        SPOKE_1,
+        "profile",
+        "no Profile named ut1-spoke; name one of: ut1-hub",
+    ) in validate(load_documents(root))

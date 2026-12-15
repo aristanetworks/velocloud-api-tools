@@ -18,7 +18,8 @@ from pyvelo.config.model.profile import Segment, Vpn
 from pyvelo.config.ownership import Kind
 from pyvelo.config.plan import Plan
 from pyvelo.config.read import Observation, Seen, observed_flat, read_snapshot
-from pyvelo.config.safety import ScheduleRefused
+from pyvelo.config.referrers import Foreign
+from pyvelo.config.safety import ScheduleRefused, check_steps
 from pyvelo.config.schedule_io import plan_from
 from pyvelo.config.steps import Call, Step, Write, render_step
 from pyvelo.config.validate import check
@@ -101,8 +102,18 @@ def write(root: Path, file: str, text: str) -> None:
     _ = path.write_text(text)
 
 
-def drop(root: Path, file: str) -> None:
+def drop(root: Path, file: str | PurePosixPath) -> None:
     (root / file).unlink()
+
+
+def refused(
+    steps: Sequence[Step],
+    p: Plan,
+    docs: Documents,
+    seen: Seen,
+    foreign: Foreign | None = None,
+) -> ScheduleRefused:
+    return refusal(lambda: check_steps(steps, p, docs, seen, foreign or {}))
 
 
 def planned(docs: Documents, seen: Seen, recorded: Seen | None = None) -> Plan:
