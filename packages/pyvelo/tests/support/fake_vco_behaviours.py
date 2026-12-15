@@ -167,11 +167,11 @@ def _segment_id(entry: Row) -> object:
     return (entry.get("segment") or {}).get("segmentId")
 
 
-def _backhauled(row: Row | None) -> set[object]:
+def _backhaul(row: Row | None, *, on: bool) -> set[object]:
     return {
         _segment_id(entry)
         for entry in (row or {}).get("data", {}).get("segments") or []
-        if (entry.get("vpn") or {}).get("conditionalBackhaul")
+        if (entry.get("vpn") or {}).get("conditionalBackhaul") is on
     }
 
 
@@ -179,8 +179,9 @@ def _on_backhaul_write(store: ModuleStore, new: Row, old: Row | None) -> None:
     config_id: int = new["configurationId"]
     if new.get("name") != SETTINGS or config_id in _edge_configurations(store):
         return
-    backhauled, before = _backhauled(new), _backhauled(old)
-    turned_on, dropped = backhauled - before, before - backhauled
+    backhauled, before = _backhaul(new, on=True), _backhaul(old, on=True)
+    dropped = before - backhauled
+    turned_on = (backhauled - before) & _backhaul(old, on=False)
     qos = store.module_row(config_id, QOS)
     for entry in qos["data"].get("segments") or []:
         rules = [*(entry.get("rules") or []), *(entry.get("defaults") or [])]
