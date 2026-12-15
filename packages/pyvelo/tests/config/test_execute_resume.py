@@ -81,3 +81,19 @@ async def test_u1_resumes_after_a_failed_read_following_a_create(
     assert resumed.ok
     assert await converged(fake, DOCS, tmp_path)
     assert {m: fake.count(m) for m in ONCE} == ONCE
+
+
+async def test_hub_and_spoke_resumes_after_a_failed_read_following_a_first_write(
+    tmp_path: Path,
+) -> None:
+    fake = FakeVco()
+    fail_read_after(fake, UPDATE, 1)
+    first = await run(fake, DOCS, tmp_path)
+    assert first.executed is not None
+    assert first.executed.stop is not None
+    assert first.executed.stop.reason.startswith(
+        "the step was sent, but the re-read after it failed: "
+    )
+    resumed = await run(fake, DOCS, tmp_path)
+    assert resumed.ok
+    assert await converged(fake, DOCS, tmp_path)
