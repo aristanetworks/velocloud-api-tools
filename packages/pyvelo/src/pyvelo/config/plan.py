@@ -10,7 +10,7 @@ from pyvelo.config.compare import (
     ResourceComparison,
     compare_resource,
 )
-from pyvelo.config.flatten import Flat, flatten, render_path, render_value
+from pyvelo.config.flatten import FieldPath, Flat, flatten, render_path, render_value
 from pyvelo.config.load import Documents
 from pyvelo.config.model import RESOURCES, ResourceKey
 from pyvelo.core.json import ABSENT
@@ -33,6 +33,7 @@ def plan(
     previous: Mapping[ResourceKey, Flat],
     observed: Mapping[ResourceKey, Flat],
     engine_created: Collection[ResourceKey],
+    held: Mapping[ResourceKey, Mapping[FieldPath, str]] | None = None,
 ) -> Plan:
     """One comparison per resource in the files, previous or observed, minus no-ops."""
     wanted = {key: flatten(resource) for key, resource in desired.resources()}
@@ -44,6 +45,7 @@ def plan(
             wanted.get(key),
             observed.get(key),
             engine_created=key in engine_created,
+            held=(held or {}).get(key),
         )
         for key in keys
     )
@@ -70,10 +72,12 @@ def _line(change: FieldChange) -> str:
         render_value(v) for v in (change.previous, change.desired, change.observed)
     )
     match change.outcome:
-        case FieldOutcome.APPLY if change.desired is ABSENT:
-            return f"- {path} (was {observed})"
         case FieldOutcome.APPLY:
-            return f"+ {path} = {desired}"
+            return (
+                f"- {path} (was {observed})"
+                if change.desired is ABSENT
+                else f"+ {path} = {desired}"
+            )
         case FieldOutcome.DRIFT:
             return f"~ {path}: files {desired}, VCO {observed} (held)"
         case FieldOutcome.CONVERGED:
@@ -85,6 +89,8 @@ def _line(change: FieldChange) -> str:
             )
         case FieldOutcome.REFUSED:
             return f"x {path}: {change.reason}"
+        case FieldOutcome.HELD:
+            return f"? {path}: {change.reason} (held)"
         case FieldOutcome.NOTHING:
             raise ValueError("a change is never NOTHING")
 

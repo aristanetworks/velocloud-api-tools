@@ -20,6 +20,8 @@ _FIXED = "fixed after creation; only the VCO changes it, then the files follow"
 _FIXED_CHANGED = "a field fixed after creation changed; nothing is written"
 _MISSING = "deleted in the VCO; retire it in target.yaml or restore it"
 _VCO_CHANGED = "changed in the VCO since the last apply; adopt or roll back first"
+_HELD_DELETE = "holds what the files cannot state; deleting it is refused"
+_ABANDONED = "created by an unfinished run and no longer in the files; deleted"
 
 
 class FieldOutcome(StrEnum):
@@ -31,6 +33,7 @@ class FieldOutcome(StrEnum):
     CONVERGED = "converged"
     CONFLICT = "conflict"
     REFUSED = "refused"
+    HELD = "held"
 
 
 class Action(StrEnum):
@@ -67,6 +70,8 @@ class ResourceComparison:
     action: Action
     changes: tuple[FieldChange, ...]
     reason: str | None = None
+    new: bool = False
+    abandoned: bool = False
 
 
 def _same(a: Value, b: Value) -> bool:
@@ -84,17 +89,22 @@ def compare_field(previous: Value, desired: Value, observed: Value) -> FieldOutc
     return FieldOutcome.CONFLICT
 
 
-def compare_resource(
+def compare_resource(  # noqa: PLR0913 (key, three values and two keyword options)
     key: ResourceKey,
     previous: Flat | None,
     desired: Flat | None,
     observed: Flat | None,
     *,
     engine_created: bool,
+    held: Mapping[FieldPath, str] | None = None,
 ) -> ResourceComparison:
     """The action for one resource and the changes behind it."""
+    held = held or {}
+    unrecorded = engine_created and previous is None and observed is not None
     if desired is None and previous is None:
-        return ResourceComparison(key, Action.NONE, ())
+        if not unrecorded:
+            return ResourceComparison(key, Action.NONE, ())
+        previous = observed
     if observed is None and previous is not None and desired is not None:
         return ResourceComparison(key, Action.MISSING, (), _MISSING)
     if observed is not None and previous is None and desired is not None:
@@ -108,21 +118,35 @@ def compare_resource(
     changes = tuple(
         change
         for path in sorted(values[0].keys() | values[1].keys() | values[2].keys())
-        if (change := _change(path, values, fixed))
+        if (change := _change(path, values, fixed, held))
     )
-    action, reason = _action(desired, observed, {c.outcome for c in changes})
-    return ResourceComparison(key, action, changes, reason)
+    action, reason = _action(
+        desired, observed, {c.outcome for c in changes}, holds=bool(held)
+    )
+    abandoned = action is Action.REMOVE and unrecorded
+    if abandoned:
+        reason = _ABANDONED
+    new = action is Action.CREATE or (
+        unrecorded and desired is not None and action is not Action.REFUSE
+    )
+    return ResourceComparison(key, action, changes, reason, new, abandoned)
 
 
-_HELD = {FieldOutcome.DRIFT, FieldOutcome.CONFLICT}
+_HELD = {FieldOutcome.DRIFT, FieldOutcome.CONFLICT, FieldOutcome.HELD}
 
 
 def _action(
-    desired: Flat | None, observed: Flat | None, outcomes: set[FieldOutcome]
+    desired: Flat | None,
+    observed: Flat | None,
+    outcomes: set[FieldOutcome],
+    *,
+    holds: bool,
 ) -> tuple[Action, str | None]:
     if desired is None and observed is None:
         return Action.FORGET, None
     if desired is None:
+        if holds:
+            return Action.REFUSE, _HELD_DELETE
         held = outcomes & _HELD
         return (Action.REFUSE, _VCO_CHANGED) if held else (Action.REMOVE, None)
     if observed is None:
@@ -149,6 +173,7 @@ def _change(
     path: FieldPath,
     values: list[Mapping[FieldPath, Value]],
     fixed: frozenset[FieldPath],
+    held: Mapping[FieldPath, str],
 ) -> FieldChange | None:
     p, d, o = (v.get(path, ABSENT) for v in values)
     outcome = compare_field(p, d, o)
@@ -156,4 +181,7 @@ def _change(
         return None
     if path in fixed and not _same(p, d) and not _same(o, d):
         return FieldChange(path, FieldOutcome.REFUSED, p, d, o, _FIXED)
+    for prefix, reason in held.items():
+        if path[: len(prefix)] == prefix:
+            return FieldChange(path, FieldOutcome.HELD, p, d, o, reason)
     return FieldChange(path, outcome, p, d, o)
