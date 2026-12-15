@@ -168,8 +168,18 @@ def needs(op: Operation) -> frozenset[ResourceKey]:
             | DisableHub(hub=h)
         ):
             return frozenset({h})
-        case _:
+        case (
+            CreateProfile()
+            | SetDeviceSecretsOff()
+            | CreateAddressGroup()
+            | UpdateAddressGroup()
+            | DeleteEdge()
+            | DeleteProfile()
+            | DeleteAddressGroup()
+        ):
             return frozenset()
+        case _:
+            assert_never(op)
 
 
 def _hub_text(op: EnableHub | EnableBackhaul | DisableBackhaul | DisableHub) -> str:

@@ -73,7 +73,7 @@ def holding_spoke_2_vlans(before: Documents, after: Documents) -> Schedule:
     return run(after, {**seen, SPOKE_2: held})
 
 
-def refused(
+def refusal_text(
     docs: Documents,
     recorded: Seen,
     unrecorded: Seen | None = None,
@@ -255,7 +255,7 @@ def test_moving_an_edge_to_a_profile_without_its_vlans_is_refused(root: Path) ->
     before = load(root)
     move_spoke_1(root)
     remove_guest_addresses(root, SPOKE_EDGE_FILES[0])
-    assert refused(load(root), observed(before)) == (
+    assert refusal_text(load(root), observed(before)) == (
         "step 1 (assign Edge ut1-spoke-1 to ut1-spoke-b): Edge ut1-spoke-1 vlans"
         " names guest, which Profile ut1-spoke-b vlans lacks after this step"
     )
@@ -323,7 +323,7 @@ def test_a_hub_on_the_profile_that_lists_it(tmp_path: Path) -> None:
 def test_retiring_hubs_that_list_each_other_is_refused(tmp_path: Path) -> None:
     before = two_hubs(tmp_path / "before")
     after = load(only_the_target(tmp_path / "after"))
-    assert refused(after, observed(before)) == (
+    assert refusal_text(after, observed(before)) == (
         "step 1 (delete Profile hub-a): Edge hub-a-1 refers to Profile hub-a,"
         " which does not exist after this step"
     )
@@ -374,7 +374,7 @@ def test_an_abandoned_profile_under_an_unrecorded_edge_is_refused(
 ) -> None:
     docs = without_spoke_profile(tmp_path)
     foreign = {SPOKE_1: frozenset({SPOKE})}
-    assert refused(docs, observed(docs), spoke_template(), foreign) == (
+    assert refusal_text(docs, observed(docs), spoke_template(), foreign) == (
         "step 1 (delete Profile ut1-spoke): Profile ut1-spoke is still used in the"
         " VCO by Edge ut1-spoke-1, which these files do not manage"
     )
@@ -385,7 +385,7 @@ def test_an_abandoned_hub_edge_still_listed_is_refused(root: Path) -> None:
     stage = "08-hub-designated"
     hub_1 = {HUB_1: stage_read(stage, HUB_1)}
     foreign = foreign_references(snapshot(stage), MANAGED_AT_HUB_DESIGNATED)
-    assert refused(docs, observed(docs), hub_1, foreign) == (
+    assert refusal_text(docs, observed(docs), hub_1, foreign) == (
         "step 1 (delete Edge ut1-hub-1): Edge ut1-hub-1 is still used in the VCO"
         " by Profile ut1-spoke, which these files do not manage"
     )

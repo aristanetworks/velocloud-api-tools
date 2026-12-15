@@ -106,7 +106,7 @@ def drop(root: Path, file: str | PurePosixPath) -> None:
     (root / file).unlink()
 
 
-def refused(
+def refused_steps(
     steps: Sequence[Step],
     p: Plan,
     docs: Documents,

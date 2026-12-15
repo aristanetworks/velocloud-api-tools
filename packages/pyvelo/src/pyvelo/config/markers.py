@@ -116,10 +116,10 @@ def via_kind(model: type[BaseModel], marker: KeysOf) -> Kind:
     return next(m for m in marks if isinstance(m, Ref)).kind
 
 
-def via_name(resource: BaseModel | None, site: FieldPath, marker: KeysOf) -> str | None:
-    """The name the via field of the `KeysOf` at *site* of *resource* holds."""
+def via_name(resource: BaseModel | None, path: FieldPath, marker: KeysOf) -> str | None:
+    """The name the via field of the `KeysOf` at *path* of *resource* holds."""
     holder: object = resource
-    for name in (*site[:-1], marker.via):
+    for name in (*path[:-1], marker.via):
         holder = _attribute(holder, name)
     return holder if isinstance(holder, str) else None
 

@@ -44,7 +44,7 @@ def covered(
     found: Found, comparisons: _Compared, wanted: Wanted, observed: Seen
 ) -> dict[ResourceKey, set[FieldPath]]:
     """The applied referrer changes a cascading removal already makes, per referrer."""
-    found_paths: dict[ResourceKey, set[FieldPath]] = {}
+    covered_paths: dict[ResourceKey, set[FieldPath]] = {}
     for site in keys_of_sites():
         path, marker = site.path, site.marker
         gone = {
@@ -63,8 +63,8 @@ def covered(
             if paths := {
                 p for p in _applied(comparison) if p[: len(path) + 1] in entries
             }:
-                found_paths[referrer] = found_paths.get(referrer, set()) | paths
-    return found_paths
+                covered_paths[referrer] = covered_paths.get(referrer, set()) | paths
+    return covered_paths
 
 
 def _reshapes(steps: ResourceSteps, path: FieldPath) -> bool:

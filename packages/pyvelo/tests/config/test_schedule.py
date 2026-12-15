@@ -35,7 +35,7 @@ from schedule_helpers import HUB_AND_SPOKES, planned, refusal, rendered
 GOLDEN = HUB_AND_SPOKES.parent / "hub_and_spokes.schedule.txt"
 
 
-def refused(docs: Documents, seen: Seen) -> ScheduleRefused:
+def schedule_refusal(docs: Documents, seen: Seen) -> ScheduleRefused:
     return refusal(lambda: schedule(planned(docs, seen), docs, seen))
 
 
@@ -97,7 +97,7 @@ def test_a_refused_operation_refuses_the_schedule() -> None:
     docs = with_edge(
         DOCS, DOCS.edges[SPOKE_1.name].model_copy(update={"licence": "pro"})
     )
-    error = refused(docs, SEEN)
+    error = schedule_refusal(docs, SEEN)
     assert error == ScheduleRefused(
         "refused",
         ("Edge ut1-spoke-1: changing an Edge's licence is not supported yet",),
@@ -114,7 +114,7 @@ def test_a_refused_plan_is_not_scheduled(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr(schedule_module, "check_steps", unreachable)
     seen = {**SEEN, HUB_1: Observation(SEEN[HUB_1].value, {("vlans",): "r"})}
     docs = without(with_profile(DOCS, unlisted(DOCS.profiles[SPOKE.name])), HUB_1)
-    assert refused(docs, seen) == ScheduleRefused(
+    assert schedule_refusal(docs, seen) == ScheduleRefused(
         "refused",
         ("Edge ut1-hub-1: holds what the files cannot state; deleting it is refused",),
     )

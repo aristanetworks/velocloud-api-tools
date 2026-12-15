@@ -1,5 +1,4 @@
 from collections.abc import Sequence
-from dataclasses import replace
 from functools import cache
 from typing import Final
 
@@ -11,7 +10,7 @@ from pyvelo.config.read import observed_flat
 from pyvelo.config.schedule import Schedule, schedule
 from pyvelo.config.schedule_io import plan_from
 from pyvelo.config.steps import Call, Step, Write, render_step
-from schedule_documents import DOCS, SPOKE_2, SPOKE_PROFILE_SETTINGS
+from schedule_documents import DOCS, SPOKE_2, SPOKE_PROFILE_SETTINGS, with_edge
 from schedule_helpers import (
     just_provisioned,
     observed,
@@ -110,7 +109,7 @@ def test_an_edge_read_as_its_file_right_after_provisioning_gets_its_secrets_call
     None
 ):
     bare = just_provisioned(DOCS.edges[SPOKE_2.name])
-    docs = replace(DOCS, edges={**DOCS.edges, SPOKE_2.name: bare})
+    docs = with_edge(DOCS, bare)
     seen = observed(docs)
     recorded = {k: o for k, o in seen.items() if k != SPOKE_2}
     resumed = schedule(planned(docs, seen, recorded), docs, seen)

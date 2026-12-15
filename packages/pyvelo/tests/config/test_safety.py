@@ -44,7 +44,7 @@ from schedule_documents import (
     without_guest_edge,
     without_guest_profile,
 )
-from schedule_helpers import planned, refused
+from schedule_helpers import planned, refused_steps
 
 SPOKE_B = ResourceKey("Profile", "ut1-spoke-b")
 HUB_1_USED = (
@@ -112,7 +112,7 @@ def test_hub_and_spoke_creation_order_is_safe() -> None:
 
 def test_editing_an_edge_before_its_profile_exists_is_refused() -> None:
     p = plan_offline(DOCS)
-    error = refused(
+    error = refused_steps(
         [provision(SPOKE_1, SPOKE), Call(CreateProfile(SPOKE))], p, DEFAULTED, {}
     )
     assert error.step == 1
@@ -135,7 +135,7 @@ def test_deleting_a_listed_hub_first_is_refused() -> None:
     )
     p = planned(docs, SEEN)
     steps = [Call(DeleteEdge(HUB_1)), write(p, SPOKE, "deviceSettings")]
-    error = refused(steps, p, docs, SEEN)
+    error = refused_steps(steps, p, docs, SEEN)
     assert (error.step, error.problems) == (1, (HUB_1_USED,))
 
 
@@ -173,7 +173,7 @@ def test_moving_an_edge_to_a_profile_without_its_vlans_is_refused() -> None:
         Call(AssignProfile(SPOKE_1, SPOKE_B)),
         write(p, SPOKE_1, "deviceSettings"),
     ]
-    error = refused(steps, p, docs, seen)
+    error = refused_steps(steps, p, docs, seen)
     assert (error.step, error.problems) == (
         1,
         (
@@ -194,7 +194,7 @@ def test_delete_used_by_an_unmanaged_object_is_refused() -> None:
         Call(DeleteProfile(SPOKE)),
     ]
     foreign = {ResourceKey("Edge", "other"): frozenset({SPOKE})}
-    error = refused(steps, p, docs, SEEN, foreign)
+    error = refused_steps(steps, p, docs, SEEN, foreign)
     assert (error.step, error.problems) == (
         3,
         (
@@ -211,7 +211,7 @@ def test_held_field_that_may_use_the_target_blocks_its_delete() -> None:
     seen = {**SEEN, SPOKE: Observation(SEEN[SPOKE].value, held)}
     docs = without(DEFAULTED, HUB_1)
     p = planned(docs, seen)
-    error = refused([Call(DeleteEdge(HUB_1))], p, docs, seen)
+    error = refused_steps([Call(DeleteEdge(HUB_1))], p, docs, seen)
     assert (error.step, error.problems) == (
         1,
         (
@@ -243,7 +243,7 @@ def test_a_dangling_reference_already_in_the_vco_is_reported_not_refused() -> No
 
 def test_a_step_left_out_fails_the_final_check() -> None:
     p = plan_offline(DOCS)
-    error = refused(hub_and_spoke_steps(p)[:-1], p, DEFAULTED, {})
+    error = refused_steps(hub_and_spoke_steps(p)[:-1], p, DEFAULTED, {})
     assert error.step == "end"
     assert error.problems == (
         "Edge ut1-spoke-2 interfaces is not as the files state it",
