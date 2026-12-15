@@ -5,13 +5,15 @@ from dataclasses import replace
 
 from pyvelo.config.bindings.base import Source
 from pyvelo.config.compare import FieldChange, FieldOutcome, ResourceComparison
-from pyvelo.config.flatten import FieldPath, render_path, starts_with
+from pyvelo.config.flatten import FieldPath, starts_with
 from pyvelo.config.markers import keys_of_sites, via_name
 from pyvelo.config.model import Resource, ResourceKey, Wanted
 from pyvelo.config.read import Seen
 from pyvelo.config.safety import removed_keys
 from pyvelo.config.steps import (
     SOURCE_ORDER,
+    Hold,
+    HoldCause,
     ResourceSteps,
     Write,
     binding_field,
@@ -105,9 +107,9 @@ def _hold(
 
 def add_rewrites(
     found: Found, comparisons: _Compared, wanted: Wanted, observed: Seen
-) -> list[tuple[ResourceKey, FieldChange]]:
+) -> list[Hold]:
     """Add a write to each referrer a change rewrites; the held ones are returned."""
-    held: list[tuple[ResourceKey, FieldChange]] = []
+    held: list[Hold] = []
     for site in keys_of_sites():
         kind, path, marker = site.referrer, site.path, site.marker
         source = source_of(kind, binding_field(path))
@@ -130,14 +132,14 @@ def add_rewrites(
             if (hold := _hold(referrer, observed, source)) is None:
                 found[referrer] = _with_write(steps, referrer, source)
             elif all(
-                source_of(kind, binding_field(c.path)) != source for c in steps.held
+                source_of(kind, binding_field(h.change.path)) != source
+                for h in steps.held
             ):
-                why = (
-                    f"not rewritten after {ResourceKey(site.target, name).label}"
-                    f" changed: {render_path(hold[0])} is held: {hold[1]}"
-                )
                 change = FieldChange(
-                    path, FieldOutcome.HELD, ABSENT, ABSENT, ABSENT, why
+                    path, FieldOutcome.HELD, ABSENT, ABSENT, ABSENT, hold[1]
                 )
-                held.append((referrer, change))
+                after = ResourceKey(site.target, name)
+                held.append(
+                    Hold(referrer, change, HoldCause.NOT_REWRITTEN, hold[0], after)
+                )
     return held

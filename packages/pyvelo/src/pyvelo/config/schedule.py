@@ -13,7 +13,7 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 
 from pyvelo.config import supported
-from pyvelo.config.compare import Action, FieldChange, FieldOutcome, ResourceComparison
+from pyvelo.config.compare import Action, FieldOutcome, ResourceComparison
 from pyvelo.config.defaults import with_defaults
 from pyvelo.config.flatten import FieldPath, render_path
 from pyvelo.config.load import Documents
@@ -32,6 +32,7 @@ from pyvelo.config.schedule_cascade import (
 )
 from pyvelo.config.steps import (
     Call,
+    Hold,
     ResourceSteps,
     Step,
     creation_steps,
@@ -46,7 +47,7 @@ class Schedule:
     """The steps in order, the changes held, and dangling references the VCO has."""
 
     steps: tuple[Step, ...]
-    held: tuple[tuple[ResourceKey, FieldChange], ...]
+    held: tuple[Hold, ...]
     reported: tuple[str, ...]
 
 
@@ -204,5 +205,5 @@ def schedule(
     created = {k for k, c in comparisons.items() if c.action is Action.CREATE}
     ordered = (*_build(found, created, wanted), *_remove(found, observed))
     reported = check_steps(ordered, plan, defaulted, observed, foreign or {})
-    held = [(k, c) for k in sorted(found, key=resource_order) for c in found[k].held]
+    held = [h for k in sorted(found, key=resource_order) for h in found[k].held]
     return Schedule(ordered, (*held, *rewritten), reported)

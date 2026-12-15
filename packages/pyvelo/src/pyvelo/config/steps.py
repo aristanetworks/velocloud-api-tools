@@ -4,10 +4,14 @@ Step: one operation (a Call) or one module write (a Write), in the build or the
 remove phase. A binding field is the field one binding reads (`segments.<name>.<field>`
 under segments); its source is the module or record it lives in. A creation write
 carries the source's creation defaults and no user changes.
+Hold: a change not written because the read holds a field; the change is under that
+field (unreadable), shares its module (same module), or is the rewrite a changed
+resource needs in a referrer whose module it holds (not rewritten).
 """
 
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, replace
+from enum import StrEnum
 from typing import Final
 
 from pyvelo.config import operations as ops
@@ -25,7 +29,7 @@ from pyvelo.config.bindings.resources_ops import (
 )
 from pyvelo.config.bindings.vpn_ops import vpn_operations
 from pyvelo.config.compare import Action, FieldChange, FieldOutcome, ResourceComparison
-from pyvelo.config.flatten import FieldPath, render_path
+from pyvelo.config.flatten import FieldPath, starts_with
 from pyvelo.config.model import Resource, ResourceKey
 from pyvelo.config.operations import Operation, Outcomes, Phase, Refused, phase_of
 from pyvelo.config.ownership import Kind
@@ -81,13 +85,32 @@ class Write:
 type Step = Call | Write
 
 
+class HoldCause(StrEnum):
+    """Why a held field holds a change."""
+
+    UNREADABLE = "unreadable"
+    SAME_MODULE = "same module"
+    NOT_REWRITTEN = "not rewritten"
+
+
+@dataclass(frozen=True)
+class Hold:
+    """A change not written, the held field behind it, and what a rewrite follows."""
+
+    resource: ResourceKey
+    change: FieldChange
+    cause: HoldCause
+    field: FieldPath
+    after: ResourceKey | None = None
+
+
 @dataclass(frozen=True)
 class ResourceSteps:
     """One resource's steps per phase, and the changes held or refused."""
 
     build: tuple[Step, ...] = ()
     remove: tuple[Step, ...] = ()
-    held: tuple[FieldChange, ...] = ()
+    held: tuple[Hold, ...] = ()
     refused: tuple[Refused, ...] = ()
 
 
@@ -192,6 +215,10 @@ def _writes(key: ResourceKey, apply: list[FieldChange], *, new: bool) -> list[Wr
     return writes
 
 
+def _held_field(path: FieldPath, holds: Iterable[FieldPath]) -> FieldPath:
+    return next((p for p in holds if starts_with(path, p)), path)
+
+
 def _unheld(step: Step, held: Iterable[FieldPath]) -> bool:
     kind = step.resource.kind
     return isinstance(step, Call) or holding(kind, held, step.source) is None
@@ -211,7 +238,11 @@ def steps_for(
         return ResourceSteps()
     holds = observed.held if observed else {}
     apply: list[FieldChange] = []
-    held = [c for c in comparison.changes if c.outcome is FieldOutcome.HELD]
+    held = [
+        Hold(key, c, HoldCause.UNREADABLE, _held_field(c.path, holds))
+        for c in comparison.changes
+        if c.outcome is FieldOutcome.HELD
+    ]
     for change in comparison.changes:
         if change.outcome is not FieldOutcome.APPLY or change.path in covered:
             continue
@@ -219,10 +250,10 @@ def steps_for(
         if (path := holding(key.kind, holds, source)) is None:
             apply.append(change)
         else:
-            why = f"held with {render_path(path)}: {holds[path]}"
-            held.append(replace(change, outcome=FieldOutcome.HELD, reason=why))
+            kept = replace(change, outcome=FieldOutcome.HELD, reason=holds[path])
+            held.append(Hold(key, kept, HoldCause.SAME_MODULE, path))
     applied = {binding_field(c.path) for c in apply}
-    fields = applied | {binding_field(c.path) for c in held}
+    fields = applied | {binding_field(h.change.path) for h in held}
     found = _operations(key, desired, observed, fields)
     refused = {
         f: [r for r in results if isinstance(r, Refused)]
@@ -235,7 +266,7 @@ def steps_for(
         for result in results
         if not isinstance(result, Refused)
     ]
-    held = [c for c in held if not refused.get(binding_field(c.path))]
+    held = [h for h in held if not refused.get(binding_field(h.change.path))]
     writes = _writes(key, apply, new=comparison.new)
     build: list[Step] = [*_whole(comparison, desired)]
     build += [c for c in calls if c.phase == "build"]
