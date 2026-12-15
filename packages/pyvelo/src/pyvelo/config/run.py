@@ -21,7 +21,6 @@ from pyvelo.config.identity import ids_by_name
 from pyvelo.config.load import Documents
 from pyvelo.config.model import RESOURCES, ResourceKey
 from pyvelo.config.observe import ObserveError, observe, read_catalogue
-from pyvelo.config.ownership import Kind
 from pyvelo.config.pending import Claims, claims
 from pyvelo.config.plan import Plan, resource_order
 from pyvelo.config.read import Observation, Seen, observed_flat, read_snapshot
@@ -121,19 +120,6 @@ def _reason(guard: Guarded) -> str:
     return _GUARDED.format(", ".join(render_path(p) for p in guard.paths))
 
 
-def _without(documents: Documents, keys: Collection[ResourceKey]) -> Documents:
-    def kept[V](kind: Kind, group: dict[str, V]) -> dict[str, V]:
-        return {n: v for n, v in group.items() if ResourceKey(kind, n) not in keys}
-
-    return replace(
-        documents,
-        address_groups=kept("AddressGroup", dict(documents.address_groups)),
-        profiles=kept("Profile", dict(documents.profiles)),
-        edges=kept("Edge", dict(documents.edges)),
-        files={k: f for k, f in documents.files.items() if k not in keys},
-    )
-
-
 def narrowed(
     desired: Documents,
     observations: Seen,
@@ -151,7 +137,7 @@ def narrowed(
             seen[key] = replace(found, held={(): _reason(guard)})
         elif key not in recorded:
             dropped.add(key)
-    return _without(desired, dropped), seen
+    return desired.without(dropped), seen
 
 
 def _unblocked(scheduled: Schedule, blocked: Collection[ResourceKey]) -> Schedule:
