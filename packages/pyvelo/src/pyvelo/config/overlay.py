@@ -7,7 +7,14 @@ from pydantic import BaseModel
 
 from pyvelo.config.bindings import BY_KIND
 from pyvelo.config.bindings.base import Source
-from pyvelo.config.flatten import FieldPath, flatten, item_type, shape_of, starts_with
+from pyvelo.config.flatten import (
+    FieldPath,
+    flatten,
+    item_type,
+    owned_when_stated,
+    shape_of,
+    starts_with,
+)
 from pyvelo.config.model import Resource
 from pyvelo.config.ownership import Granular, KeyedMap, Ordered, Set
 from pyvelo.config.read import field_adapter
@@ -72,6 +79,9 @@ def written(
     segments = {s: dict(v) for s, v in getattr(observed, "segments", {}).items()}
     for path in sorted(fields):
         value = _desired(desired, path) if new else _rebuilt(model, path, leaves)
+        owner = model if len(path) == 1 else _segment_model(model)
+        if value is None and owned_when_stated(owner, path[-1]):
+            continue
         if len(path) == 1:
             parts[path[0]] = value
         else:

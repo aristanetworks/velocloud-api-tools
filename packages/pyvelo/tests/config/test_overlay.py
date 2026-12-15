@@ -11,7 +11,13 @@ from pydantic import BaseModel, ValidationError
 from pyvelo.config.bindings import BY_KIND
 from pyvelo.config.bindings.base import Source
 from pyvelo.config.compare import FieldChange, FieldOutcome, compare_resource
-from pyvelo.config.flatten import FieldPath, flatten, shape_of, starts_with
+from pyvelo.config.flatten import (
+    FieldPath,
+    flatten,
+    owned_when_stated,
+    shape_of,
+    starts_with,
+)
 from pyvelo.config.load import load_documents
 from pyvelo.config.model import RESOURCES, Profile, Resource, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT
@@ -22,7 +28,7 @@ from pyvelo.config.ownership import KeyedMap, Ordered, Set
 from pyvelo.config.problems import DocumentError
 from pyvelo.config.steps import Write
 from pyvelo.core.json import ABSENT
-from schedule_documents import DEFAULTED, SPOKE
+from schedule_documents import DEFAULTED, HUB, SPOKE
 from schedule_helpers import HUB_AND_SPOKES, stage_read
 
 SEGMENT_MODELS: Final[Mapping[str, type[BaseModel]]] = {
@@ -50,6 +56,11 @@ def same_named() -> st.SearchStrategy[tuple[Resource, Resource]]:
         st.tuples(profiles(name="p1"), profiles(name="p1")),
         profiles(name="p1").flatmap(edge_pair),
     )
+
+
+def kept(resource: Resource, path: FieldPath) -> bool:
+    model = type(resource) if len(path) == 1 else SEGMENT_MODELS[resource.kind]
+    return value_at(resource, path) is None and owned_when_stated(model, path[-1])
 
 
 def every_field(resource: Resource) -> tuple[FieldPath, ...]:
@@ -152,15 +163,26 @@ def test_written_takes_the_changes_and_keeps_the_rest(
     pair: tuple[Resource, Resource], data: st.DataObject
 ) -> None:
     v1, v2 = pair
-    source = data.draw(st.sampled_from(SOURCES[v1.kind]))
+    holds_written_law(v1, v2, data.draw(st.sampled_from(SOURCES[v1.kind])))
+
+
+def test_written_keeps_the_default_rules_of_a_dropped_segment() -> None:
+    v1 = stage_read("17-spoke-edges", HUB).value
+    assert isinstance(v1, Profile)
+    assert v1.segments[GLOBAL_SEGMENT].default_rules
+    v2 = v1.model_copy(update={"segments": {}})
+    for source in SOURCES["Profile"]:
+        holds_written_law(v1, v2, source)
+
+
+def holds_written_law(v1: Resource, v2: Resource, source: Source) -> None:
     key = ResourceKey(v1.kind, v1.name)
     write = Write(key, source, apply_changes(v1, v2, source), "build")
     ours = set(binding_fields(v1, source)) | set(binding_fields(v2, source))
     result = written(v1, v2, write, new=False)
     for path in {*every_field(v1), *every_field(v2)}:
-        assert value_at(result, path) == value_at(v2 if path in ours else v1, path), (
-            path
-        )
+        taken = path in ours and not kept(v2, path)
+        assert value_at(result, path) == value_at(v2 if taken else v1, path), path
 
 
 def spoke() -> Profile:
@@ -201,6 +223,65 @@ def test_written_of_a_new_resource_takes_desired_whole() -> None:
     assert isinstance(result, Profile)
     assert result.vlans == spoke().vlans
     assert observed.vlans.keys() - spoke().vlans.keys()
+
+
+DEFAULT_RULES: Final[FieldPath] = ("segments", GLOBAL_SEGMENT, "default_rules")
+
+
+def observed_spoke(stage: str) -> Profile:
+    found = stage_read(stage, SPOKE).value
+    assert isinstance(found, Profile)
+    assert found.segments[GLOBAL_SEGMENT].default_rules
+    return found
+
+
+def test_a_new_resources_unstated_default_rules_keep_the_vcos() -> None:
+    observed = observed_spoke("07-spoke-profile-created")
+    assert spoke().segments[GLOBAL_SEGMENT].default_rules is None
+    write = Write(SPOKE, "QOS", (), "build")
+    result = written(observed, spoke(), write, new=True)
+    assert isinstance(result, Profile)
+    assert (
+        result.segments[GLOBAL_SEGMENT].default_rules
+        == observed.segments[GLOBAL_SEGMENT].default_rules
+    )
+
+
+def test_unstated_default_rules_of_a_recorded_resource_keep_the_vcos() -> None:
+    observed = observed_spoke("17-spoke-edges")
+    leaves = flatten(observed).leaves
+    changes = tuple(
+        FieldChange(p, FieldOutcome.APPLY, leaves[p], ABSENT, leaves[p])
+        for p in leaves
+        if starts_with(p, DEFAULT_RULES)
+    )
+    assert changes
+    write = Write(SPOKE, "QOS", changes, "build")
+    result = written(observed, spoke(), write, new=False)
+    assert isinstance(result, Profile)
+    assert (
+        result.segments[GLOBAL_SEGMENT].default_rules
+        == observed.segments[GLOBAL_SEGMENT].default_rules
+    )
+
+
+def test_a_new_resources_unstated_vpn_and_cloud_security_turn_them_off() -> None:
+    observed = observed_spoke("17-spoke-edges")
+    segment = observed.segments[GLOBAL_SEGMENT]
+    assert segment.vpn is not None
+    assert segment.cloud_security is not None
+    desired = spoke()
+    off = desired.segments[GLOBAL_SEGMENT].model_copy(
+        update={"vpn": None, "cloud_security": None}
+    )
+    desired = desired.model_copy(
+        update={"segments": {**desired.segments, GLOBAL_SEGMENT: off}}
+    )
+    write = Write(SPOKE, "deviceSettings", (), "build")
+    result = written(observed, desired, write, new=True)
+    assert isinstance(result, Profile)
+    found = result.segments[GLOBAL_SEGMENT]
+    assert (found.vpn, found.cloud_security) == (None, None)
 
 
 def test_written_refuses_a_value_the_model_refuses() -> None:

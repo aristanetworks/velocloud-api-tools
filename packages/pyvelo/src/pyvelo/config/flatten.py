@@ -167,6 +167,13 @@ def marked(
     return core, (*metadata, *found)
 
 
+def owned_when_stated(model: type[BaseModel], field: str) -> bool:
+    """Whether *model*'s *field* carries `OwnedWhenStated`."""
+    info = model.model_fields[field]
+    _, marks = marked(info.annotation, info.metadata)
+    return any(isinstance(mark, OwnedWhenStated) for mark in marks)
+
+
 def shape_of(
     annotation: object, metadata: Iterable[object] = ()
 ) -> tuple[object, Shape]:
