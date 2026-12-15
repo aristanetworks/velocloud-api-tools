@@ -106,10 +106,27 @@ class FakeVco:
         answer = cast("dict[str, Any]", self.store.handle(EDGE_LIST, params))
         for row in answer["data"]:
             held = self.store.edges[row["id"]]
-            row.update(deviceFamily=family_of(row["modelNumber"]), **PENDING)
+            row.update(deviceFamily=family_of(row["modelNumber"]).upper(), **PENDING)
             if "licenses" in held:
                 row["licenses"] = held["licenses"]
         return answer
+
+
+def held(
+    fake: FakeVco, config_id: int, which: str = "deviceSettings"
+) -> dict[str, Any]:
+    (row,) = (
+        r
+        for r in fake.store.rows.values()
+        if (r["configurationId"], r["name"]) == (config_id, which)
+    )
+    return row
+
+
+def rpc(fake: FakeVco, method: str, params: dict[str, Any]) -> dict[str, Any]:
+    body = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+    request = httpx2.Request("POST", "https://vco.example.invalid/portal/", json=body)
+    return cast("dict[str, Any]", fake(request).json())
 
 
 async def snapshot_of(fake: FakeVco, docs: Documents) -> Snapshot:

@@ -13,6 +13,8 @@ type Row = dict[str, Any]
 
 PROVISIONED: Final = "04-hub-edge-provisioned"
 SETTINGS: Final = "deviceSettings"
+QOS: Final = "QOS"
+UNSET_DEPLOYMENT: Final = {"location": {}, "mtgreSite": {}, "subLocations": []}
 VNF: Final = "securityVnf"
 VNF_REF: Final = "deviceSettings:vnfs:edge"
 INSERT: Final = "configuration/insertConfigurationModule"
@@ -147,6 +149,31 @@ def _on_edge_write(store: ModuleStore, new: Row, old: Row | None) -> None:
         raise _refusal(unaddressed)
 
 
+def _segment_id(entry: Row) -> object:
+    return (entry.get("segment") or {}).get("segmentId")
+
+
+def _on_backhaul_write(store: ModuleStore, new: Row, old: Row | None) -> None:
+    del old
+    config_id = new.get("configurationId")
+    if new.get("name") != SETTINGS or config_id in _edge_configurations(store):
+        return
+    backhauled = {
+        _segment_id(entry)
+        for entry in new["data"].get("segments") or []
+        if (entry.get("vpn") or {}).get("conditionalBackhaul")
+    }
+    qos = [
+        r
+        for r in store.rows.values()
+        if (r.get("configurationId"), r.get("name")) == (config_id, QOS)
+    ]
+    for entry in (e for r in qos for e in r["data"].get("segments") or []):
+        if _segment_id(entry) in backhauled:
+            for rule in [*(entry.get("rules") or []), *(entry.get("defaults") or [])]:
+                rule["action"].setdefault("allowConditionalBh", True)
+
+
 def _new_id(store: ModuleStore) -> int:
     held = (*store.objects, *store.configurations, *store.rows, *store.edges)
     return max(held, default=0) + 1
@@ -200,6 +227,7 @@ def _on_provision(fake: Fake, params: dict[str, Any], result: Any) -> None:
         data = copy.deepcopy(template["data"])
         if name == SETTINGS:
             data = _settings(store, template, store.edges[edge_id], profile)
+            data["zscaler"]["deployment"] = copy.deepcopy(UNSET_DEPLOYMENT)
             data["vnfs"]["edge"]["logicalId"] = service["logicalId"]
         stored = cast(
             "Row",
@@ -223,4 +251,5 @@ def install(fake: Fake) -> None:
     store.vpn_check = True
     store.on_store.append(functools.partial(_on_profile_write, store))
     store.on_store.append(functools.partial(_on_edge_write, store))
+    store.on_store.append(functools.partial(_on_backhaul_write, store))
     fake.after["edge/edgeProvision"] = functools.partial(_on_provision, fake)

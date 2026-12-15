@@ -356,6 +356,8 @@ class ObjectStore:
             "modified": _TIME,
             "description": row["description"],
             "data": copy.deepcopy(row["data"]),
+            "edgeId": None,
+            "parentGroupId": None,
             **self._enterprise(),
         }
 
@@ -611,7 +613,11 @@ class ObjectStore:
             **self._enterprise(),
         }
         self.store.stacks[edge_id] = (config_id, profile)
-        return {"id": edge_id, "activationKey": f"KEY-{edge_id}"}
+        return {
+            "id": edge_id,
+            "logicalId": _logical_id(edge_id),
+            "activationKey": f"KEY-{edge_id}",
+        }
 
     def _edge_row(self, edge: Mapping[str, Any], with_: object) -> dict[str, Any]:
         keys = ("id", "logicalId", "name", "modelNumber", "description")

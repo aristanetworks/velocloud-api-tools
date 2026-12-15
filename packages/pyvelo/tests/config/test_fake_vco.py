@@ -5,7 +5,8 @@ import httpx2
 import pytest
 from fake_vco import CLONE, FakeVco
 from fake_vco_behaviours import NotModelled
-from lab_stages import WRITE_CHECKS, entries, snapshot, stage_json
+from lab_replay import lab_clone
+from lab_stages import entries, stage_json
 from pyvelo.client.schemas.edge import SetEdgeEnterpriseConfiguration
 from pyvelo.client.schemas.enterprise import GetEnterprise
 from pyvelo.client.schemas.profiles import CreateProfile
@@ -15,7 +16,6 @@ from pyvelo.config.read import read_snapshot, render_observations
 from pyvelo.config.snapshot import OBJECT_ROW, Snapshot
 
 GOLDENS = Path(__file__).parent / "lab_reads"
-CLONE_STAGE = "07-firewall-on-create.0-setup"
 
 
 async def observed(fake: FakeVco, names: dict[Kind, frozenset[str]]) -> Snapshot:
@@ -51,13 +51,12 @@ async def test_the_fake_reads_as_its_stage(stage: str) -> None:
     )
 
 
-async def test_a_cloned_profile_reads_as_the_clone_capture() -> None:
+async def test_a_cloned_profile_reads_as_the_lab_clone() -> None:
     fake = FakeVco()
     _ = await fake.client().create_enterprise_profile(CreateProfile(name="x"))
     found = await observed(fake, {"Profile": frozenset({"x"})})
-    captured = snapshot(CLONE_STAGE, WRITE_CHECKS)
-    expected = render_observations(read_snapshot(captured))
-    assert render_observations(read_snapshot(found)) == expected.replace("chk-7-p", "x")
+    expected = render_observations(read_snapshot(lab_clone()))
+    assert render_observations(read_snapshot(found)) == expected.replace("ut1-hub", "x")
 
 
 async def test_the_fake_caps_its_calls() -> None:
