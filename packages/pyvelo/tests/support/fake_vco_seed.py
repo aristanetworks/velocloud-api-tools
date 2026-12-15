@@ -1,7 +1,9 @@
 import copy
+import json
 from pathlib import Path
 from typing import Any, Final, cast
 
+from lab_replay import RUN
 from lab_stages import FIXTURES, WRITE_CHECKS, Stage, entries, stage_json
 from pyvelo.core.json import Json
 from pyvelo.testing import ModuleStore
@@ -9,6 +11,7 @@ from pyvelo.testing import ModuleStore
 type Row = dict[str, Any]
 
 TEMPLATE: Final[Stage] = (WRITE_CHECKS, "07-firewall-on-create.0-setup")
+UNSAVED_SETTINGS: Final = RUN / "modules" / "e323c7661c7f9a43.json"
 LICENCE: Final = "lab-licence"
 EDGE_SPECIFIC: Final = "Edge Specific Profile"
 SERVICE_TYPES: Final = frozenset({"edgeHub", "cloudSecurityService"})
@@ -82,8 +85,15 @@ def _template(store: ModuleStore) -> None:
     (found,) = entries(stage_json(stage, root), "profiles").values()
     entry = cast("Row", found)
     _profile(store, entry)
-    store.configurations[entry["record"]["id"]]["name"] = "template"
-    store.object_store.template = entry["record"]["id"]
+    config_id = entry["record"]["id"]
+    store.configurations[config_id]["name"] = "template"
+    (settings,) = (
+        r
+        for r in store.rows.values()
+        if (r["configurationId"], r["name"]) == (config_id, "deviceSettings")
+    )
+    settings["data"] = json.loads(UNSAVED_SETTINGS.read_text())["data"]
+    store.object_store.template = config_id
 
 
 def _licence() -> Row:

@@ -2,10 +2,10 @@ import copy
 from pathlib import Path
 from typing import Any, cast
 
-import httpx2
 import pytest
-from fake_vco import FakeVco
+from fake_vco import FakeVco, held, rpc
 from fake_vco_behaviours import NotModelled
+from lab_replay import lab_edge_module
 from lab_stages import FIXTURES, WRITE_CHECKS, stage_json
 from pyvelo.client.enums.edge import ModelNumber
 from pyvelo.client.schemas.edge import CreateEdge, EnableEdgeBackHaul, EnableEdgeHub
@@ -29,25 +29,19 @@ def module(stage: Row, kind: str, name: str, which: str = "deviceSettings") -> R
     return stage[kind][name]["modules"][which]
 
 
-def held(fake: FakeVco, config_id: int, which: str = "deviceSettings") -> Row:
-    (row,) = (
-        r
-        for r in fake.store.rows.values()
-        if (r["configurationId"], r["name"]) == (config_id, which)
-    )
-    return row
-
-
-def rpc(fake: FakeVco, method: str, params: Row) -> Row:
-    body = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
-    request = httpx2.Request("POST", "https://vco.example.invalid/portal/", json=body)
-    return cast("Row", fake(request).json())
-
-
 def save(fake: FakeVco, row: Row, data: Json, refs: Json) -> Row:
     update = {"data": copy.deepcopy(data), "refs": copy.deepcopy(refs)}
     params = {"id": row["id"], "_update": update, "returnData": True}
     return rpc(fake, "configuration/updateConfigurationModule", params)
+
+
+def unscrubbed(row: Row) -> Row:
+    found = copy.deepcopy(row)
+    lab = lab_edge_module("deviceSettings")["data"]["zscaler"]["deployment"]
+    zscaler = found["data"].get("zscaler") or {}
+    if zscaler.get("deployment") == dict.fromkeys(lab, "<redacted>"):
+        zscaler["deployment"] = copy.deepcopy(lab)
+    return found
 
 
 def swapped(value: Json, names: dict[Any, Any]) -> Json:
@@ -81,7 +75,7 @@ async def test_provisioning_copies_the_profiles_routed_rows() -> None:
     names = {vnf[k]: v for k, v in names.items()} | {made.id_: record["id"]}
     config_id, _ = fake.store.stacks[made.id_]
     for which in ("deviceSettings", "firewall"):
-        expected = module(after, "edges", "ut1-hub-1", which)
+        expected = unscrubbed(module(after, "edges", "ut1-hub-1", which))
         assert swapped(comparable(held(fake, config_id, which)), names) == comparable(
             expected
         )
@@ -107,7 +101,7 @@ async def test_provisioning_copies_the_profiles_vlan_rows_with_the_models_ports(
     (want,) = (s for s in before["services"] if s["type"] == "securityVnf")
     names = {vnf[k]: want[k] for k in ("id", "logicalId", "name")}
     config_id, _ = fake.store.stacks[made.id_]
-    expected = module(before, "edges", "chk-11-h")
+    expected = unscrubbed(module(before, "edges", "chk-11-h"))
     row = held(fake, config_id)
     assert swapped(comparable(row), names) == comparable(expected)
     assert [(n["vlanId"], n["interfaces"]) for n in row["data"]["lan"]["networks"]] == [

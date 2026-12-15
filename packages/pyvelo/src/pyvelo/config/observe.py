@@ -1,5 +1,6 @@
 """Reading the objects the files and recorded IDs name from a VCO into a snapshot."""
 
+from collections import Counter
 from collections.abc import Awaitable, Mapping, Sequence
 from typing import Final
 
@@ -41,6 +42,11 @@ from pyvelo.core.json import Json
 from pyvelo.resolvers.application import category_names
 
 _FAILED: Final = (VcoError, httpx2.HTTPError, ValueError, TypeError)
+_WORDS: Final[Mapping[Kind, tuple[str, str]]] = {
+    "Profile": ("profile", "profiles"),
+    "Edge": ("edge", "edges"),
+    "AddressGroup": ("address group", "address groups"),
+}
 
 
 class ObserveError(Exception):
@@ -62,7 +68,40 @@ def _chosen(
 ) -> list[dict[str, Json]]:
     named = names.get(kind, frozenset()) | {k.name for k in ids if k.kind == kind}
     recorded = {number for k, number in ids.items() if k.kind == kind}
-    return [r for r in rows if vco_name(r) in named or vco_id(r) in recorded]
+    chosen = [r for r in rows if vco_name(r) in named or vco_id(r) in recorded]
+    for name, count in sorted(Counter(vco_name(r) for r in chosen).items()):
+        if count > 1:
+            one, many = _WORDS[kind]
+            raise ObserveError(
+                f"which {one} to change is ambiguous: {count} {many} are named"
+                f" {name!r}; nothing is changed until one is renamed"
+            )
+    return chosen
+
+
+async def _enterprise(client: VcoClientProtocol, enterprise: str) -> int:
+    found = await _read("the enterprise", client.get_enterprise(GetEnterprise()))
+    if found.name != enterprise:
+        raise ObserveError(
+            f"the token's enterprise is {found.name!r}, not {enterprise!r}"
+        )
+    return found.id_
+
+
+async def _catalogue(client: VcoClientProtocol, own: int) -> GetApplicationsResult:
+    return await _read(
+        "the application catalogue",
+        client.get_identifiable_applications(
+            GetIdentifiableApplications(enterprise_id=own)
+        ),
+    )
+
+
+async def read_catalogue(
+    client: VcoClientProtocol, *, enterprise: str
+) -> GetApplicationsResult:
+    """The enterprise's application catalogue, read once for a run's observes."""
+    return await _catalogue(client, await _enterprise(client, enterprise))
 
 
 async def observe(
@@ -74,12 +113,7 @@ async def observe(
     catalogue: GetApplicationsResult | None = None,
 ) -> Snapshot:
     """The named and recorded objects, read; ObserveError if any read fails."""
-    found = await _read("the enterprise", client.get_enterprise(GetEnterprise()))
-    if found.name != enterprise:
-        raise ObserveError(
-            f"the token's enterprise is {found.name!r}, not {enterprise!r}"
-        )
-    own = found.id_
+    own = await _enterprise(client, enterprise)
     listed_profiles = await _read(
         "the profile list",
         client.get_enterprise_configuration_rows(
@@ -113,16 +147,14 @@ async def observe(
             ),
         )
     ]
+    chosen_profiles = _chosen("Profile", listed_profiles, names, ids)
+    chosen_edges = _chosen("Edge", listed_edges, names, ids)
+    chosen_groups = _chosen("AddressGroup", groups, names, ids)
     if catalogue is None:
-        catalogue = await _read(
-            "the application catalogue",
-            client.get_identifiable_applications(
-                GetIdentifiableApplications(enterprise_id=own)
-            ),
-        )
+        catalogue = await _catalogue(client, own)
     failures: list[str] = []
     profiles: dict[str, ProfileWire] = {}
-    for row in _chosen("Profile", listed_profiles, names, ids):
+    for row in chosen_profiles:
         request = GetConfiguration(
             id_=vco_id(row), enterprise_id=own, with_=[GetConfigurationWith.MODULES]
         )
@@ -132,7 +164,7 @@ async def observe(
         except _FAILED as error:
             failures.append(f"cannot read profile {vco_name(row)!r}: {error}")
     edges: dict[str, EdgeWire] = {}
-    for row in _chosen("Edge", listed_edges, names, ids):
+    for row in chosen_edges:
         request = GetEdgeConfigurationStack(edge_id=vco_id(row), enterprise_id=own)
         try:
             stack = await client.get_edge_configuration_stack_rows(request)
@@ -144,10 +176,7 @@ async def observe(
     return Snapshot(
         profiles=profiles,
         edges=edges,
-        address_groups={
-            vco_name(r): r
-            for r in object_rows(_chosen("AddressGroup", groups, names, ids))
-        },
+        address_groups={vco_name(r): r for r in object_rows(chosen_groups)},
         services=tuple(object_rows(services)),
         applications={a.id_: a.display_name for a in catalogue.applications},
         categories=category_names(catalogue.application_classes),

@@ -54,8 +54,8 @@ class StateStore(Protocol):
     """Where a target's state lives."""
 
     @property
-    def changed(self) -> bool:
-        """Whether any write changed what is stored."""
+    def changes(self) -> int:
+        """How many writes changed what is stored."""
         ...
 
     def load(self) -> State:
