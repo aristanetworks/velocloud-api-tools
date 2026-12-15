@@ -182,7 +182,8 @@ def _apply_call(state: State, op: ops.Operation) -> None:
             pass
 
 
-def _removed(step: Write, path: FieldPath) -> frozenset[str]:
+def removed_keys(step: Write, path: FieldPath) -> frozenset[str]:
+    """The entries of the map at *path* that *step* removes whole."""
     gone: dict[str, bool] = {}
     for change in step.changes:
         if change.path[: len(path)] == path and change.path[len(path) :]:
@@ -200,7 +201,7 @@ def _apply_write(
         for kind, at, marker, target in keys_of_sites()
         if marker.cascade
         and target == key.kind
-        and (removed := _removed(step, marker.path))
+        and (removed := removed_keys(step, marker.path))
     ]
     comparison = plan.get(key)
     by_field: dict[FieldPath, list[FieldChange]] = {}
