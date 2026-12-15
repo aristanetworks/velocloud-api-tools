@@ -80,6 +80,7 @@ async def test_a_new_profile_changed_outside_the_run_is_refused(
     first = await run(fake, docs, state, limit=k)
     assert first.schedule is not None
     assert [render_step(s) for s in first.schedule.steps] == rendered
+    assert UPDATE in hub_writes(fake)
     disable_ge5(fake)
     fake.calls.clear()
     report = await run(fake, docs, state)
