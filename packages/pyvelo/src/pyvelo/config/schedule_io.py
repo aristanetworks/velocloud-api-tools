@@ -33,7 +33,7 @@ def _lines(schedule: Schedule) -> Iterator[str]:
         for n, step in numbered:
             yield f"  {n}. {render_step(step)}"
     for key, change in schedule.held:
-        yield f"? {key.kind} {key.name} {render_path(change.path)}: {change.reason}"
+        yield f"? {key.label} {render_path(change.path)}: {change.reason}"
     for problem in schedule.reported:
         yield f"reported: {problem}"
 

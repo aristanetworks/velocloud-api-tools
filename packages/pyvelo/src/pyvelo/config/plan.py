@@ -19,7 +19,7 @@ from pyvelo.core.json import ABSENT
 
 @dataclass(frozen=True)
 class Plan:
-    """The comparison of every resource that has something to do."""
+    """The comparison of every resource that has something to do or is new."""
 
     resources: tuple[ResourceComparison, ...]
 
@@ -36,7 +36,7 @@ def plan(
     engine_created: Collection[ResourceKey],
     held: Mapping[ResourceKey, Mapping[FieldPath, str]] | None = None,
 ) -> Plan:
-    """One comparison per resource in the files, previous or observed, minus no-ops."""
+    """One comparison per resource in the files, previous or observed; no old no-ops."""
     defaulted = with_defaults(desired, observed)
     wanted = {key: flatten(resource) for key, resource in defaulted.resources()}
     keys = sorted(wanted.keys() | previous.keys() | observed.keys(), key=resource_order)
@@ -51,7 +51,7 @@ def plan(
         )
         for key in keys
     )
-    return Plan(tuple(c for c in comparisons if c.action is not Action.NONE))
+    return Plan(tuple(c for c in comparisons if c.action is not Action.NONE or c.new))
 
 
 def plan_offline(desired: Documents) -> Plan:
@@ -100,7 +100,7 @@ def _line(change: FieldChange) -> str:
 def _lines(comparison: ResourceComparison) -> Iterator[str]:
     key = comparison.key
     reason = f": {comparison.reason}" if comparison.reason else ""
-    yield f"{comparison.action} {key.kind} {key.name}{reason}"
+    yield f"{comparison.action} {key.label}{reason}"
     for change in sorted(comparison.changes, key=lambda c: c.path):
         yield f"  {_line(change)}"
 

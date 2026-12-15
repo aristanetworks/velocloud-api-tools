@@ -181,7 +181,7 @@ def observed_flat(observation: Observation) -> Flat:
 
 
 def _lines(key: ResourceKey, observation: Observation) -> Iterator[str]:
-    yield f"{key.kind} {key.name}"
+    yield key.label
     for path, value in sorted(observed_flat(observation).leaves.items()):
         yield f"  {render_path(path)} = {render_value(value)}"
     for path, reason in sorted(observation.held.items()):

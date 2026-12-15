@@ -130,6 +130,11 @@ class ResourceKey:
     kind: Kind
     name: str
 
+    @property
+    def label(self) -> str:
+        """Kind and name, as text names the resource."""
+        return f"{self.kind} {self.name}"
+
 
 def lan_ports(family: str) -> dict[str, Port]:
     """The wired and SFP ports of *family* by name."""

@@ -6,12 +6,13 @@ or drifted: checked against both), empty (created and not yet written) or held
 (unknown); and per resource the `KeysOf` keys a cascade dropped.
 """
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Final, Literal, cast, override
 
 from pydantic import BaseModel
 
+from pyvelo.config import bindings
 from pyvelo.config import operations as ops
 from pyvelo.config.compare import FieldChange, FieldOutcome, ResourceComparison
 from pyvelo.config.flatten import FieldPath
@@ -34,14 +35,14 @@ from pyvelo.core.json import ABSENT
 
 type FieldState = Literal["observed", "desired", "both", "empty", "held"]
 
-_RECORD: Final = (("profile",), ("model",), ("licence",))
+_RECORD: Final = tuple((f,) for f in sorted(bindings.RECORD_FIELDS))
 _COUNTS: Final[Mapping[bool, frozenset[str]]] = {
     True: frozenset({"both", "desired"}),
     False: frozenset({"both", "observed"}),
 }
 
 
-@dataclass(frozen=True)
+@dataclass
 class ScheduleRefused(Exception):  # noqa: N818 (a refusal, not a failure)
     """Steps that cannot all run safely, with the step that fails and why."""
 
@@ -49,11 +50,16 @@ class ScheduleRefused(Exception):  # noqa: N818 (a refusal, not a failure)
     problems: tuple[str, ...]
     rendered: str = ""
 
+    def __post_init__(self) -> None:
+        """Keep the fields as the exception's arguments, so it pickles."""
+        super().__init__(self.step, self.problems, self.rendered)
+
     @override
     def __str__(self) -> str:
         """One line per problem, prefixed with where it was found."""
+        text = f" ({self.rendered})" if self.rendered else ""
         where = {"refused": "refused", "end": "after the last step"}.get(
-            str(self.step), f"step {self.step} ({self.rendered})"
+            str(self.step), f"step {self.step}{text}"
         )
         return "\n".join(f"{where}: {problem}" for problem in self.problems)
 
@@ -81,12 +87,18 @@ class State:
     dropped: dict[tuple[ResourceKey, FieldPath], frozenset[str]] = field(init=False)
     written: dict[ResourceKey, list[FieldChange]] = field(init=False)
     grouped: Mapping[tuple[ResourceKey, bool], _Sites] = field(init=False)
+    referrers: Mapping[ResourceKey, frozenset[ResourceKey]] = field(init=False)
 
     def __post_init__(self) -> None:
-        """Start with nothing applied; group every D and O value's marker sites."""
+        """Start with nothing applied; index every D and O value's marker sites."""
         self.fields, self.dropped, self.written = {}, {}, {}
         values = ((True, self.desired), (False, self.observed))
         self.grouped = {(k, d): _grouped(v) for d, vs in values for k, v in vs.items()}
+        self.referrers = _referrers(self.grouped.items())
+
+    def touched(self, key: ResourceKey) -> set[ResourceKey]:
+        """*key* and every resource whose D or O value refers to it."""
+        return {key, *self.referrers.get(key, ())}
 
     def state(self, key: ResourceKey, at: FieldPath) -> FieldState:
         """The state of binding field *at* of *key*."""
@@ -156,6 +168,18 @@ class State:
         return change.path[len(at) : len(at) + 1] in {(k,) for k in dropped}
 
 
+def _referrers(
+    grouped: Iterable[tuple[tuple[ResourceKey, bool], _Sites]],
+) -> dict[ResourceKey, frozenset[ResourceKey]]:
+    found: dict[ResourceKey, set[ResourceKey]] = {}
+    for (key, _), sites in grouped:
+        for site in (s for group in sites.values() for s in group):
+            if isinstance(site.marker, Ref) and isinstance(site.value, str):
+                target = ResourceKey(site.marker.kind, site.value)
+                found.setdefault(target, set()).add(key)
+    return {target: frozenset(keys) for target, keys in found.items()}
+
+
 def _keys(value: object, path: FieldPath) -> frozenset[str]:
     for name in path:
         value = cast("object", getattr(value, name, None))
@@ -223,8 +247,8 @@ def _apply_write(
         state.set(key, at, "both" if rest else "desired")
     for kind, site, marker, removed in cascades:
         at = binding_field(site)
-        for referrer in [r for r in state.exists if r.kind == kind]:
-            if key in state.via(referrer, marker):
+        for referrer in state.referrers.get(key, ()):
+            if referrer.kind == kind and key in state.via(referrer, marker):
                 dropped = state.dropped.get((referrer, at), frozenset())
                 state.dropped[referrer, at] = dropped | removed
 
@@ -247,6 +271,7 @@ def check_steps(
         dict.fromkeys(observed, cast("FieldState", "observed")),
     )
     initial = dangling(state)
+    known = set(initial)
     for number, step in enumerate(steps, 1):
         if isinstance(step, Call):
             if before := call_problems(state, step, foreign):
@@ -254,7 +279,8 @@ def check_steps(
             _apply_call(state, step.operation)
         else:
             _apply_write(state, comparisons, step)
-        if after := [p for p in dangling(state) if p not in initial]:
+        touched = state.touched(step.resource)
+        if after := [p for p in dangling(state, touched) if p not in known]:
             raise ScheduleRefused(number, tuple(after), render_step(step))
     if end := final_problems(state, plan, wanted, initial):
         raise ScheduleRefused("end", tuple(end))

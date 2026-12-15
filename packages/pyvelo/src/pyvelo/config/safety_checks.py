@@ -2,7 +2,7 @@
 
 import functools
 import types
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from typing import (
     Protocol,
     Union,  # pyright: ignore[reportDeprecated]  # get_origin of an aliased union is typing.Union
@@ -20,7 +20,7 @@ from pyvelo.config.markers import MarkerSite
 from pyvelo.config.model import RESOURCES, ResourceKey
 from pyvelo.config.ownership import KeysOf, Kind, Ref
 from pyvelo.config.plan import Plan, resource_order
-from pyvelo.config.steps import Call, binding_field, render_step, source_of
+from pyvelo.config.steps import Call, binding_field, holding, render_step, source_of
 
 
 class State(Protocol):
@@ -71,22 +71,17 @@ class State(Protocol):
         ...
 
 
-def _named(key: ResourceKey) -> str:
-    return f"{key.kind} {key.name}"
-
-
-def dangling(state: State) -> list[str]:
-    """Each `Ref` and `KeysOf` of an existing resource that does not resolve."""
-    problems: list[str] = []
-    for key in sorted(state.exists, key=resource_order):
+def dangling(state: State, among: Iterable[ResourceKey] | None = None) -> list[str]:
+    """Each unresolved `Ref` and `KeysOf` of the existing resources (those *among*)."""
+    keys = state.exists if among is None else state.exists.intersection(among)
+    problems: dict[str, None] = {}
+    for key in sorted(keys, key=resource_order):
         for at in state.binding_fields(key):
             if state.state(key, at) == "held":
                 continue
             for site in state.sites(key, at):
-                problems += [
-                    p for p in _site_problems(state, key, site) if p not in problems
-                ]
-    return problems
+                problems.update(dict.fromkeys(_site_problems(state, key, site)))
+    return list(problems)
 
 
 def _site_problems(state: State, key: ResourceKey, site: MarkerSite) -> Iterator[str]:
@@ -94,7 +89,7 @@ def _site_problems(state: State, key: ResourceKey, site: MarkerSite) -> Iterator
         target = ResourceKey(site.marker.kind, site.value)
         if target not in state.exists:
             yield (
-                f"{_named(key)} refers to {_named(target)},"
+                f"{key.label} refers to {target.label},"
                 " which does not exist after this step"
             )
     elif isinstance(site.marker, KeysOf):
@@ -117,8 +112,8 @@ def _lacking(
         for name in names:
             if name not in available:
                 yield (
-                    f"{_named(key)} {render_path(path)} names {name}, which"
-                    f" {_named(target)} {render_path(marker.path)} lacks"
+                    f"{key.label} {render_path(path)} names {name}, which"
+                    f" {target.label} {render_path(marker.path)} lacks"
                     " after this step"
                 )
 
@@ -134,7 +129,7 @@ def call_problems(
     needed = [] if creates else [op.resource]
     needed += sorted(ops.needs(op), key=resource_order)
     problems = [
-        f"{render_step(step)} needs {_named(k)}, which does not exist before this step"
+        f"{render_step(step)} needs {k.label}, which does not exist before this step"
         for k in needed
         if k not in state.exists
     ]
@@ -151,7 +146,7 @@ def _delete_problems(
     for referrer in sorted(foreign, key=resource_order):
         if target in foreign[referrer]:
             yield (
-                f"{_named(target)} is still used in the VCO by {_named(referrer)},"
+                f"{target.label} is still used in the VCO by {referrer.label},"
                 " which these files do not manage"
             )
     for referrer in sorted(state.exists - {target}, key=resource_order):
@@ -159,7 +154,7 @@ def _delete_problems(
             if target.kind in _kinds_at(referrer.kind, path):
                 what = render_path(path) if path else "the whole resource"
                 yield (
-                    f"cannot tell whether {_named(referrer)} uses {_named(target)}:"
+                    f"cannot tell whether {referrer.label} uses {target.label}:"
                     f" {what} is held"
                 )
 
@@ -200,10 +195,7 @@ def _held(state: State, key: ResourceKey, at: FieldPath) -> bool:
     if state.state(key, at) == "held":
         return True
     source = source_of(key.kind, at)
-    return any(
-        source_of(key.kind, binding_field(p)) in {None, source}
-        for p in state.held.get(key, ())
-    )
+    return holding(key.kind, state.held.get(key, ()), source) is not None
 
 
 def final_problems(
@@ -211,14 +203,14 @@ def final_problems(
 ) -> list[str]:
     """What the final state lacks of the files, and its new dangling references."""
     problems = [
-        f"{_named(k)} is in the files but does not exist"
+        f"{k.label} is in the files but does not exist"
         for k in sorted(desired, key=resource_order)
         if k not in state.exists
     ]
     for comparison in plan.resources:
         key = comparison.key
         if comparison.action is Action.REMOVE and key in state.exists:
-            problems.append(f"{_named(key)} is to be deleted but still exists")
+            problems.append(f"{key.label} is to be deleted but still exists")
         if key not in desired or key not in state.exists:
             continue
         written = state.written.get(key, [])
@@ -233,7 +225,8 @@ def final_problems(
                 or state.covered(key, change)
             ):
                 continue
-            problem = f"{_named(key)} {render_path(at)} is not as the files state it"
+            problem = f"{key.label} {render_path(at)} is not as the files state it"
             if problem not in problems:
                 problems.append(problem)
-    return problems + [p for p in dangling(state) if p not in initial]
+    known = set(initial)
+    return problems + [p for p in dangling(state) if p not in known]

@@ -16,6 +16,7 @@ from pyvelo.config.steps import (
     ResourceSteps,
     Write,
     binding_field,
+    holding,
     source_of,
 )
 from pyvelo.core.json import ABSENT
@@ -23,18 +24,13 @@ from pyvelo.core.json import ABSENT
 type Found = dict[ResourceKey, ResourceSteps]
 type Seen = Mapping[ResourceKey, Observation]
 type _Compared = Mapping[ResourceKey, ResourceComparison]
-type _Wanted = Mapping[ResourceKey, Resource]
+type Wanted = Mapping[ResourceKey, Resource]
 
 
 def seen_value(observed: Seen, key: ResourceKey) -> Resource | None:
     """The observed value of *key*, or None."""
     seen = observed.get(key)
     return seen.value if seen is not None else None
-
-
-def named(key: ResourceKey) -> str:
-    """*key* as kind and name."""
-    return f"{key.kind} {key.name}"
 
 
 def _via(resource: Resource | None, site: FieldPath, marker: KeysOf) -> str | None:
@@ -55,7 +51,7 @@ def _writes(steps: ResourceSteps, *, build_only: bool = False) -> list[Write]:
 
 
 def covered(
-    found: Found, comparisons: _Compared, wanted: _Wanted, observed: Seen
+    found: Found, comparisons: _Compared, wanted: Wanted, observed: Seen
 ) -> dict[ResourceKey, set[FieldPath]]:
     """The applied referrer changes a cascading removal already makes, per referrer."""
     covered: dict[ResourceKey, set[FieldPath]] = {}
@@ -111,14 +107,13 @@ def _hold(
     key: ResourceKey, observed: Seen, source: Source
 ) -> tuple[FieldPath, str] | None:
     seen = observed.get(key)
-    for path, reason in (seen.held if seen else {}).items():
-        if source_of(key.kind, binding_field(path)) in {None, source}:
-            return path, reason
-    return None
+    held = seen.held if seen else {}
+    path = holding(key.kind, held, source)
+    return None if path is None else (path, held[path])
 
 
 def rerender(
-    found: Found, comparisons: _Compared, wanted: _Wanted, observed: Seen
+    found: Found, comparisons: _Compared, wanted: Wanted, observed: Seen
 ) -> list[tuple[ResourceKey, FieldChange]]:
     """Add a write to each referrer a change rewrites; the held ones are returned."""
     held: list[tuple[ResourceKey, FieldChange]] = []
@@ -144,7 +139,7 @@ def rerender(
                 source_of(kind, binding_field(c.path)) != source for c in steps.held
             ):
                 why = (
-                    f"not rewritten after {named(ResourceKey(target, name))} changed:"
+                    f"not rewritten after {ResourceKey(target, name).label} changed:"
                     f" {render_path(hold[0])} is held: {hold[1]}"
                 )
                 change = FieldChange(

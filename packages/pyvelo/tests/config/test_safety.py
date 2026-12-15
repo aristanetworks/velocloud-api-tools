@@ -28,9 +28,13 @@ from pyvelo.config.plan import Plan, plan, plan_offline
 from pyvelo.config.read import Observation, observed_flat, read_snapshot
 from pyvelo.config.referrers import foreign_references
 from pyvelo.config.safety import ScheduleRefused, check_steps
-from pyvelo.config.steps import Call, Step, Write, binding_field, source_of
+from pyvelo.config.steps import (
+    Call,
+    Step,
+    Write,
+    steps_for,
+)
 from pyvelo.config.validate import check
-from pyvelo.core.json import ABSENT
 from schedule_helpers import observed
 
 DATA = Path(__file__).parent / "hub_and_spokes"
@@ -61,14 +65,12 @@ def comparison(p: Plan, key: ResourceKey) -> ResourceComparison:
 
 
 def write(p: Plan, key: ResourceKey, source: Source) -> Write:
-    changes = tuple(
-        c
-        for c in comparison(p, key).changes
-        if c.outcome is FieldOutcome.APPLY
-        and source_of(key.kind, binding_field(c.path)) == source
+    found = steps_for(comparison(p, key), None, None)
+    return next(
+        s
+        for s in (*found.build, *found.remove)
+        if isinstance(s, Write) and s.source == source and not s.creation
     )
-    removes = bool(changes) and all(c.desired is ABSENT for c in changes)
-    return Write(key, source, changes, "remove" if removes else "build")
 
 
 def creation(key: ResourceKey) -> Write:
@@ -352,6 +354,21 @@ def test_a_held_referrer_is_not_checked() -> None:
     )
     p = planned(docs, seen)
     assert check_steps([write(p, SPOKE, "deviceSettings")], p, docs, seen, {}) == ()
+
+
+def test_a_held_referrer_is_not_checked_against_a_profile_it_moves_to() -> None:
+    spoke_b = without_guest_profile(D.profiles[SPOKE.name], SPOKE_B.name)
+    held = Observation(SEEN[SPOKE_1].value, {("vlans",): "r"})
+    seen = {**SEEN, SPOKE_B: Observation(spoke_b, {}), SPOKE_1: held}
+    moved = D.edges[SPOKE_1.name].model_copy(update={"profile": SPOKE_B.name})
+    docs = replace(
+        D,
+        profiles={**D.profiles, SPOKE_B.name: spoke_b},
+        edges={**D.edges, SPOKE_1.name: moved},
+    )
+    p = planned(docs, seen)
+    steps = [Call(AssignProfile(SPOKE_1, SPOKE_B))]
+    assert check_steps(steps, p, docs, seen, {}) == ()
 
 
 def test_foreign_references_of_a_stage() -> None:

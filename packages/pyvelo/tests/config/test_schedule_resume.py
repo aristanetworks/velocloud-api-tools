@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from dataclasses import replace
 from typing import Final
 
 import pytest
@@ -11,7 +12,13 @@ from pyvelo.config.schedule import Schedule, schedule
 from pyvelo.config.schedule_io import plan_from
 from pyvelo.config.steps import Call, Step, Write, render_step
 from pyvelo.config.validate import check
-from schedule_helpers import HUB_AND_SPOKES, lines, observed, observed_after
+from schedule_helpers import (
+    HUB_AND_SPOKES,
+    just_provisioned,
+    lines,
+    observed,
+    observed_after,
+)
 
 DOCS: Final = check(load_documents(HUB_AND_SPOKES))
 FULL: Final = schedule(plan_offline(DOCS), DOCS, {}).steps
@@ -82,8 +89,41 @@ def test_hub_and_spoke_build_resumes_safely_after_every_step(k: int) -> None:
     assert {key: observed_flat(o) for key, o in end.items()} == WANTED
 
 
+def test_the_build_has_every_step_checked_above() -> None:
+    assert len(FULL) == 22
+
+
 def test_a_finished_build_resumes_with_nothing() -> None:
     assert resume(FULL).steps == ()
+
+
+def test_a_finished_build_with_nothing_recorded_repeats_only_unseen_steps() -> None:
+    seen = observed_after(FULL, DOCS)
+    created = created_by(FULL)
+    replanned = plan_from(DOCS, {}, seen, tuple(created))
+    assert {c.key for c in replanned.resources} == created
+    resumed = schedule(replanned, DOCS, seen)
+    assert all(
+        repeatable(s) and (not isinstance(s, Write) or s.creation or s.changes == ())
+        for s in resumed.steps
+    )
+    assert not any(is_call(s, (*CREATES, *ROLE_CALLS)) for s in resumed.steps)
+    assert lines_of(resumed.steps) == lines_of([s for s in FULL if repeatable(s)])
+
+
+def test_an_edge_read_as_its_file_right_after_provisioning_gets_its_secrets_call() -> (
+    None
+):
+    key = ResourceKey("Edge", "ut1-spoke-2")
+    bare = just_provisioned(DOCS.edges[key.name])
+    docs = replace(DOCS, edges={**DOCS.edges, key.name: bare})
+    seen = observed(docs)
+    previous = {k: observed_flat(o) for k, o in seen.items() if k != key}
+    resumed = schedule(plan_from(docs, previous, seen, tuple(seen)), docs, seen)
+    assert lines(resumed) == [
+        "turn device secrets off on Edge ut1-spoke-2",
+        "write Edge ut1-spoke-2 deviceSettings",
+    ]
 
 
 def test_a_provision_interrupted_before_its_secrets_call_resumes_with_it() -> None:
