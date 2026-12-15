@@ -13,6 +13,7 @@ from pyvelo.config.bindings.resources_ops import (
 )
 from pyvelo.config.bindings.vpn_ops import vpn_operations
 from pyvelo.config.model import Edge, Profile, ResourceKey
+from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.profile import Vpn
 from pyvelo.config.operations import (
     AssignProfile,
@@ -34,13 +35,12 @@ from pyvelo.config.operations import (
 )
 from schedule_documents import DEFAULTED, DOCS, GROUP, HUB, HUB_1, SPOKE, SPOKE_1
 
-SEGMENT = "Global Segment"
 NET_99 = IPv4Network("10.99.0.0/16")
 NET_98 = IPv4Network("10.98.0.0/16")
 
 
 def test_needs_names_every_other_resource() -> None:
-    assert needs(EnableHub(SPOKE, HUB_1, SEGMENT)) == {HUB_1}
+    assert needs(EnableHub(SPOKE, HUB_1, GLOBAL_SEGMENT)) == {HUB_1}
     assert needs(ProvisionEdge(SPOKE_1, SPOKE, "edge6X0", "lab-licence")) == {SPOKE}
     assert needs(CreateProfile(SPOKE)) == frozenset()
     assert needs(SetDeviceSecretsOff(SPOKE_1)) == frozenset()
@@ -54,11 +54,11 @@ def test_phases() -> None:
         AssignProfile(SPOKE_1, SPOKE),
         CreateAddressGroup(GROUP, (NET_99,)),
         UpdateAddressGroup(GROUP, (NET_99,)),
-        EnableHub(SPOKE, HUB_1, SEGMENT),
-        EnableBackhaul(SPOKE, HUB_1, SEGMENT),
+        EnableHub(SPOKE, HUB_1, GLOBAL_SEGMENT),
+        EnableBackhaul(SPOKE, HUB_1, GLOBAL_SEGMENT),
     ]
     remove: list[Operation] = [
-        DisableBackhaul(SPOKE, HUB_1, SEGMENT),
+        DisableBackhaul(SPOKE, HUB_1, GLOBAL_SEGMENT),
         DeleteEdge(SPOKE_1),
         DeleteProfile(SPOKE),
         DeleteAddressGroup(GROUP),
@@ -107,41 +107,41 @@ def test_delete_operations() -> None:
 
 def spoke_vpn() -> Vpn:
     profile: Profile = DOCS.profiles[SPOKE.name]
-    vpn = profile.segments[SEGMENT].vpn
+    vpn = profile.segments[GLOBAL_SEGMENT].vpn
     assert vpn is not None
     return vpn
 
 
 def test_vpn_operations_on_create() -> None:
-    assert vpn_operations(SPOKE, SEGMENT, None, spoke_vpn()) == [
-        EnableHub(SPOKE, HUB_1, SEGMENT),
-        EnableBackhaul(SPOKE, HUB_1, SEGMENT),
+    assert vpn_operations(SPOKE, GLOBAL_SEGMENT, None, spoke_vpn()) == [
+        EnableHub(SPOKE, HUB_1, GLOBAL_SEGMENT),
+        EnableBackhaul(SPOKE, HUB_1, GLOBAL_SEGMENT),
     ]
 
 
 def test_vpn_operations_swapping_a_hub() -> None:
     before = Vpn(hubs=("h1",), backhaul=("h1",))
     after = Vpn(hubs=("h2",), backhaul=("h2",))
-    assert vpn_operations(SPOKE, SEGMENT, before, after) == [
-        EnableHub(SPOKE, ResourceKey("Edge", "h2"), SEGMENT),
-        EnableBackhaul(SPOKE, ResourceKey("Edge", "h2"), SEGMENT),
+    assert vpn_operations(SPOKE, GLOBAL_SEGMENT, before, after) == [
+        EnableHub(SPOKE, ResourceKey("Edge", "h2"), GLOBAL_SEGMENT),
+        EnableBackhaul(SPOKE, ResourceKey("Edge", "h2"), GLOBAL_SEGMENT),
     ]
 
 
 def test_vpn_operations_taking_only_the_backhaul_role() -> None:
     before = Vpn(hubs=("h1",), backhaul=("h1",))
     after = Vpn(hubs=("h1",))
-    assert vpn_operations(SPOKE, SEGMENT, before, after) == [
-        DisableBackhaul(SPOKE, ResourceKey("Edge", "h1"), SEGMENT),
+    assert vpn_operations(SPOKE, GLOBAL_SEGMENT, before, after) == [
+        DisableBackhaul(SPOKE, ResourceKey("Edge", "h1"), GLOBAL_SEGMENT),
     ]
 
 
 def test_vpn_unchanged_gives_nothing() -> None:
-    assert vpn_operations(SPOKE, SEGMENT, spoke_vpn(), spoke_vpn()) == []
+    assert vpn_operations(SPOKE, GLOBAL_SEGMENT, spoke_vpn(), spoke_vpn()) == []
 
 
 def test_vpn_turned_off_leaves_the_write_to_clear_the_listing() -> None:
-    assert vpn_operations(SPOKE, SEGMENT, spoke_vpn(), None) == []
+    assert vpn_operations(SPOKE, GLOBAL_SEGMENT, spoke_vpn(), None) == []
 
 
 def test_assign_profile_only_when_it_changes() -> None:
@@ -175,9 +175,9 @@ FIELD_FUNCTIONS: dict[str, FieldOperations] = {
 
 
 def test_vpn_operations_is_a_field_function() -> None:
-    assert FIELD_FUNCTIONS["vpn"](SPOKE, SEGMENT, None, spoke_vpn()) == [
-        EnableHub(SPOKE, HUB_1, SEGMENT),
-        EnableBackhaul(SPOKE, HUB_1, SEGMENT),
+    assert FIELD_FUNCTIONS["vpn"](SPOKE, GLOBAL_SEGMENT, None, spoke_vpn()) == [
+        EnableHub(SPOKE, HUB_1, GLOBAL_SEGMENT),
+        EnableBackhaul(SPOKE, HUB_1, GLOBAL_SEGMENT),
     ]
 
 

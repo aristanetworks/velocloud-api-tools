@@ -2,7 +2,13 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Final
 
-from put_frame_rows import Rows, segment_rows, without, without_in_segments
+from put_frame_rows import (
+    Rows,
+    segment_entries,
+    segment_rows,
+    without,
+    without_in_segments,
+)
 from put_frames_firewall import RULE_KEYS, object_rows, without_prefixes
 from put_frames_lan import (
     EDGE_INTERFACE_KEYS,
@@ -223,7 +229,7 @@ def generated(kind: str, wire: Wire, listing: Wire) -> dict[str, Json]:
         found |= {name: data.get(name) for name in GENERATED_DATA}
         found["sites"] = [
             css.get("sites") if is_dict(css := s.get("css")) else None
-            for s in segments(data)
+            for s in segment_entries(data)
         ]
         found |= {r: refs.get(r) if is_dict(refs) else None for r in GENERATED_REFS}
         listed = modules_of(listing)["deviceSettings"]
@@ -237,10 +243,6 @@ def generated(kind: str, wire: Wire, listing: Wire) -> dict[str, Json]:
         mapped = frame.mapped if frame else frozenset()
         found["defaults"] = [
             [without(d, mapped) for d in as_list(s.get("defaults")) if is_dict(d)]
-            for s in segments(data_of(wire, "QOS"))
+            for s in segment_entries(data_of(wire, "QOS"))
         ]
     return found
-
-
-def segments(data: dict[str, Json]) -> list[dict[str, Json]]:
-    return [s for s in as_list(data.get("segments")) if is_dict(s)]
