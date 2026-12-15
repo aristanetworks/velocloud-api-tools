@@ -1,6 +1,5 @@
 import copy
 import functools
-import json
 import uuid
 from collections.abc import Callable
 from typing import Any, Final, Protocol, cast
@@ -8,6 +7,7 @@ from typing import Any, Final, Protocol, cast
 from lab_stages import FIXTURES, entries, stage_json
 from pyvelo.testing import ModuleStore
 from pyvelo.testing.answers import ERRORS, RpcError
+from pyvelo.wire.families import block_key
 
 type Row = dict[str, Any]
 
@@ -16,7 +16,7 @@ SETTINGS: Final = "deviceSettings"
 VNF: Final = "securityVnf"
 VNF_REF: Final = "deviceSettings:vnfs:edge"
 INSERT: Final = "configuration/insertConfigurationModule"
-MISSING_ADDRESS: Final = "Missing cidr IP address VLAN id"
+MISSING_ADDRESS: Final = "Missing cidr IP address VLAN id [<id>]"
 EDGE_KEPT: Final = ("cidrIp", "cidrPrefix", "netmask", "baseDhcpAddr", "numDhcpAddr")
 TEMPLATE_KEPT: Final = ("metadata", "schemaVersion")
 
@@ -38,6 +38,14 @@ def _provisioned() -> dict[str, Row]:
 
 def _networks(data: Row) -> list[Row]:
     return cast("list[Row]", (data.get("lan") or {}).get("networks") or [])
+
+
+def _model(profile_data: Row, edge: Row) -> Row:
+    models = cast("Row", profile_data.get("models") or {})
+    number = edge.get("modelNumber")
+    if not isinstance(number, str):
+        return {}
+    return cast("Row", models.get(block_key(number, models)) or {})
 
 
 def _ports(model: Row, vlan: object) -> list[str]:
@@ -97,11 +105,15 @@ def _module(store: ModuleStore, config_id: int, name: str) -> Row:
 
 
 def _refusal(vlans: list[object]) -> RpcError:
+    if len(vlans) > 1:
+        raise NotModelled(
+            f"an edge write missing the address of VLANs {vlans}:"
+            " needs a capture of the refusal's message"
+        )
     (answer,) = (e.answer for e in ERRORS if e.condition == MISSING_ADDRESS)
     found = cast("Row", copy.deepcopy(answer))
-    message = f"{MISSING_ADDRESS} {json.dumps(vlans, separators=(',', ':'))}"
     for entry in found["data"]["error"]:
-        entry["message"] = message
+        entry["message"] = MISSING_ADDRESS.replace("<id>", str(vlans[0]))
     return RpcError(found["code"], found["message"], found["data"])
 
 
@@ -118,8 +130,7 @@ def _on_profile_write(store: ModuleStore, new: Row, old: Row | None) -> None:
         if store.stacks[edge_id][1] != config_id:
             continue
         lan = _module(store, edge_config, SETTINGS)["data"].setdefault("lan", {})
-        models = new["data"].get("models") or {}
-        model = models.get(store.edges[edge_id].get("modelNumber")) or {}
+        model = _model(new["data"], store.edges[edge_id])
         lan["networks"] = _rewritten(_networks({"lan": lan}), before, after, model)
 
 
@@ -156,7 +167,7 @@ def _vnf(store: ModuleStore, edge_id: int) -> Row:
 
 def _settings(store: ModuleStore, template: Row, edge: Row, profile: int) -> Row:
     profile_data = _module(store, profile, SETTINGS)["data"]
-    model = profile_data["models"][edge["modelNumber"]]
+    model = _model(profile_data, edge)
     data = copy.deepcopy(template["data"])
     data["routedInterfaces"] = copy.deepcopy(model["routedInterfaces"])
     data["lan"]["networks"] = [_edge_row(r, model) for r in _networks(profile_data)]

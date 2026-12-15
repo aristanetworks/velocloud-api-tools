@@ -89,6 +89,32 @@ async def test_provisioning_copies_the_profiles_routed_rows() -> None:
     assert swapped({k: vnf[k] for k in keys}, names) == {k: want[k] for k in keys}
 
 
+async def test_provisioning_copies_the_profiles_vlan_rows_with_the_models_ports() -> (
+    None
+):
+    stage = "11-vpn-off.0-setup"
+    fake = FakeVco(stage, root=WRITE_CHECKS)
+    before = found(stage, WRITE_CHECKS)
+    made = await fake.client().create_edge(
+        CreateEdge(
+            configuration_id=before["profiles"]["chk-11-hp"]["record"]["id"],
+            name="chk-11-h2",
+            model_number=ModelNumber.EDGE6_X0,
+            edge_license_id=fake.store.object_store.licenses[0]["id"],
+        )
+    )
+    (vnf,) = (o for o in fake.store.objects.values() if o.get("edgeId") == made.id_)
+    (want,) = (s for s in before["services"] if s["type"] == "securityVnf")
+    names = {vnf[k]: want[k] for k in ("id", "logicalId", "name")}
+    config_id, _ = fake.store.stacks[made.id_]
+    expected = module(before, "edges", "chk-11-h")
+    row = held(fake, config_id)
+    assert swapped(comparable(row), names) == comparable(expected)
+    assert [(n["vlanId"], n["interfaces"]) for n in row["data"]["lan"]["networks"]] == [
+        (1, ["GE1", "GE2"])
+    ]
+
+
 async def test_enabling_a_hub_creates_its_service_and_ref() -> None:
     fake = FakeVco("07-spoke-profile-created")
     after = found("08-hub-designated")
@@ -184,6 +210,31 @@ def test_a_profile_rewrite_keeps_an_edge_prefix() -> None:
     profile_write(CHECK3, "2-edge-prefix-25-pool-fitted", "3-profile-rewrite")
 
 
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [("34-cbh-off", "35-scratch-vlan"), ("35-scratch-vlan", "36-scratch-removed")],
+)
+def test_a_profile_write_keeps_an_edge_override_row(before: str, after: str) -> None:
+    start, end = found(before), found(after)
+    fake = FakeVco(before)
+    sent = module(start, "profiles", "ut1-spoke")
+    data = module(end, "profiles", "ut1-spoke")["data"]
+    assert "result" in save(fake, sent, data, sent["refs"])
+    for edge in ("ut1-spoke-1", "ut1-spoke-2"):
+        expected = module(end, "edges", edge)
+        assert comparable(held(fake, expected["configurationId"])) == comparable(
+            expected
+        )
+
+    def overrides(row: Row) -> list[Row]:
+        return [n for n in row["data"]["lan"]["networks"] if n.get("override")]
+
+    spoke = module(start, "edges", "ut1-spoke-2")
+    (guest,) = overrides(spoke)
+    assert guest["name"] == "guest"
+    assert overrides(held(fake, spoke["configurationId"])) == [guest]
+
+
 def test_a_vlan_id_change_is_not_modelled() -> None:
     stage = f"{CHECK2}.1-add-vlan-and-change-lease"
     fake = FakeVco(stage, root=WRITE_CHECKS)
@@ -197,21 +248,34 @@ def test_a_vlan_id_change_is_not_modelled() -> None:
     assert held(fake, sent["configurationId"])["data"] == sent["data"]
 
 
-@pytest.mark.parametrize(
-    ("before", "after", "kind", "name"),
-    [
-        ("0-setup", "1-profile-pools", "profiles", "chk-10-p"),
-        ("1-profile-pools", "2-edge-addresses", "edges", "chk-10-e"),
-    ],
-)
-def test_a_first_device_settings_save_fills_nothing(
-    before: str, after: str, kind: str, name: str
-) -> None:
+def device_settings_save(before: str, after: str, kind: str, name: str) -> Row:
     fake = FakeVco(f"{CHECK10}.{before}", root=WRITE_CHECKS)
     sent = module(found(f"{CHECK10}.{before}", WRITE_CHECKS), kind, name)
     expected = module(found(f"{CHECK10}.{after}", WRITE_CHECKS), kind, name)
     assert "result" in save(fake, sent, expected["data"], sent["refs"])
-    assert comparable(held(fake, sent["configurationId"])) == comparable(expected)
+    row = held(fake, sent["configurationId"])
+    assert comparable(row) == comparable(expected)
+    return row
+
+
+def test_a_first_edge_device_settings_save_fills_nothing() -> None:
+    _ = device_settings_save("1-profile-pools", "2-edge-addresses", "edges", "chk-10-e")
+
+
+def test_a_profile_saved_once_through_the_api_has_no_first_save_fill() -> None:
+    row = device_settings_save("0-setup", "1-profile-pools", "profiles", "chk-10-p")
+    assert set(row["data"]) == {
+        "ccFirewall",
+        "fips",
+        "globalIPv6Settings",
+        "l2Settings",
+        "lan",
+        "lldp",
+        "models",
+        "radioSettings",
+        "segments",
+        "softwareUpdate",
+    }
 
 
 def test_a_first_firewall_save_fills_nothing() -> None:
@@ -241,8 +305,12 @@ def test_an_edge_write_missing_a_vlan_address_is_refused() -> None:
         "Missing cidr IP address VLAN id [1]"
     ]
     (recorded,) = (
-        e for e in ERRORS if e.condition == "Missing cidr IP address VLAN id"
+        e for e in ERRORS if e.condition == "Missing cidr IP address VLAN id [<id>]"
     )
     assert answer == recorded.answer
+    assert recorded.source == (
+        "code NW00000000 and message recorded 2026-12-14;"
+        " the rest assumed as the DS00000010 answer"
+    )
     assert fake.store.vpn_check
     assert held(fake, sent["configurationId"])["version"] == sent["version"]
