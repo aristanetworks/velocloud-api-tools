@@ -9,11 +9,11 @@ from put_context import desired_at
 from pyvelo.config.bindings.bgp_get import BGP
 from pyvelo.config.bindings.desired import Desired, PutError
 from pyvelo.config.bindings.puts import BGP_PUT, EDGE_SEGMENT_PUTS
+from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.edge import Bgp, FilterRule, Neighbor
 from pyvelo.config.snapshot import EdgeWire
 from wire_approx import differences
 
-SEGMENT: Final = "Global Segment"
 PROVISIONED: Final = "04-hub-edge-provisioned"
 HUB_BGP: Final = "05-hub-edge-ge4-bgp"
 LATER: Final = "1800000000000"
@@ -31,7 +31,7 @@ def read(wire: EdgeWire, stage: str = HUB_BGP) -> Any:
 
 def entry(wire: EdgeWire) -> Any:
     data: Any = wire.modules["deviceSettings"]["data"]
-    return next(e for e in data["segments"] if e["segment"]["name"] == SEGMENT)
+    return next(e for e in data["segments"] if e["segment"]["name"] == GLOBAL_SEGMENT)
 
 
 def block(wire: EdgeWire) -> Any:
@@ -43,11 +43,11 @@ def later(stage: str = HUB_BGP) -> Desired:
 
 
 def put(wire: EdgeWire, value: Bgp | None, ctx: Desired) -> EdgeWire:
-    return BGP_PUT.put(wire, {SEGMENT: value}, ctx)
+    return BGP_PUT.put(wire, {GLOBAL_SEGMENT: value}, ctx)
 
 
 def current() -> Bgp:
-    return read(hub_1())[SEGMENT]
+    return read(hub_1())[GLOBAL_SEGMENT]
 
 
 def test_edge_segment_puts_are_registered() -> None:
@@ -65,10 +65,10 @@ def test_bgp_put_migrates_a_lowercase_asn() -> None:
         found |= {"asn": "65000", "ASN": None}
 
     wire = edited(hub_1(), lowercase)
-    written = put(wire, read(wire)[SEGMENT], desired_at(HUB_BGP))
+    written = put(wire, read(wire)[GLOBAL_SEGMENT], desired_at(HUB_BGP))
     assert block(written)["ASN"] == "65000"
     assert "asn" not in block(written)
-    assert read(written)[SEGMENT].local_as == 65000
+    assert read(written)[GLOBAL_SEGMENT].local_as == 65000
 
 
 def test_bgp_put_keeps_a_null_asn() -> None:
@@ -98,7 +98,7 @@ def test_new_filter_is_referenced_by_its_new_id() -> None:
         new["id"],
     ]
     assert entry(written)["routeMapsVersion"] == LATER
-    assert read(written)[SEGMENT] == value
+    assert read(written)[GLOBAL_SEGMENT] == value
 
 
 def test_unchanged_filters_keep_id_and_version() -> None:
@@ -113,7 +113,7 @@ def test_unchanged_filters_keep_id_and_version() -> None:
     first, second = block(written)["neighbors"]
     assert first == block(hub_1())["neighbors"][0]
     assert second["outboundFilter"]["ids"] == [first["inboundFilter"]["ids"][0]]
-    assert read(written)[SEGMENT] == value
+    assert read(written)[GLOBAL_SEGMENT] == value
 
 
 def test_a_changed_filter_keeps_its_id() -> None:
@@ -123,7 +123,7 @@ def test_a_changed_filter_keeps_its_id() -> None:
     (before,), (after,) = block(hub_1())["filters"], block(written)["filters"]
     assert after["id"] == before["id"]
     assert after["version"] == LATER
-    assert read(written)[SEGMENT] == value
+    assert read(written)[GLOBAL_SEGMENT] == value
 
 
 def test_a_neighbor_naming_no_filter_is_refused() -> None:
@@ -154,7 +154,7 @@ def test_bgp_off_writes_the_stored_shape() -> None:
 
 def kept_as_stored(change: Any) -> None:
     wire = edited(hub_1(), change)
-    written = put(wire, read(wire)[SEGMENT], later())
+    written = put(wire, read(wire)[GLOBAL_SEGMENT], later())
     assert entry(written) == entry(wire)
 
 

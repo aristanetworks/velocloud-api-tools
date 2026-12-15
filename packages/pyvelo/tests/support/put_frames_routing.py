@@ -1,7 +1,7 @@
 from typing import Final
 
-from put_frame_rows import Rows
-from pyvelo.config.bindings.helpers import as_list, segment_name
+from put_frame_rows import Rows, segment_entries
+from pyvelo.config.bindings.helpers import segment_name
 from pyvelo.core.json import Json, is_dict
 
 BGP_KEYS: Final = frozenset(
@@ -13,6 +13,6 @@ BGP_KEYS: Final = frozenset(
 def bgp_rows(data: dict[str, Json]) -> Rows:
     return {
         segment_name(entry): {"bgp": block}
-        for entry in as_list(data.get("segments"))
-        if is_dict(entry) and is_dict(block := entry.get("bgp"))
+        for entry in segment_entries(data)
+        if is_dict(block := entry.get("bgp"))
     }

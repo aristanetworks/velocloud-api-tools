@@ -10,11 +10,11 @@ from pyvelo.config.bindings.base import Names, Unrepresentable
 from pyvelo.config.bindings.cloud_security_get import CLOUD_SECURITY
 from pyvelo.config.bindings.vpn_get import VPN
 from pyvelo.config.load import load_documents
+from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.profile import CloudSecurity, Vpn
 from pyvelo.config.snapshot import ProfileWire
 
 DATA: Final = Path(__file__).parent / "hub_and_spokes"
-SEGMENT: Final = "Global Segment"
 HUB: Final = "ut1-hub-1"
 ZSCALER: Final = CloudSecurity(service="zscaler-arista-demo", deployment="automated")
 
@@ -32,11 +32,11 @@ def with_services(stage: str, change: Change) -> Names:
 
 
 def vpn(wire_names: tuple[ProfileWire, Names]) -> object:
-    return readable(VPN.get(*wire_names)).get(SEGMENT)
+    return readable(VPN.get(*wire_names)).get(GLOBAL_SEGMENT)
 
 
 def cloud_security(wire_names: tuple[ProfileWire, Names]) -> object:
-    return readable(CLOUD_SECURITY.get(*wire_names)).get(SEGMENT)
+    return readable(CLOUD_SECURITY.get(*wire_names)).get(GLOBAL_SEGMENT)
 
 
 def segment(modules: Any) -> Any:
@@ -65,7 +65,7 @@ def test_stage_31_reads_the_vpn_and_cloud_security_the_files_state() -> None:
     files = load_documents(DATA).profiles
     stage = "31-network-service"
     for name in ("ut1-hub", "ut1-spoke"):
-        stated = files[name].segments[SEGMENT]
+        stated = files[name].segments[GLOBAL_SEGMENT]
         assert vpn(profile_at(stage, name)) == stated.vpn
         assert cloud_security(profile_at(stage, name)) == stated.cloud_security
 

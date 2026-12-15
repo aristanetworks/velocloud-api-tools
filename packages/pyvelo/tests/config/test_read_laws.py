@@ -7,11 +7,12 @@ from typing import Any, Final
 
 import pytest
 from lab_pair_rows import HUB, HUB_EDGE, SPOKE, SPOKE_1, SPOKE_2, Changes
-from lab_pairs import READ_FRAMES, SEGMENT, segment
+from lab_pairs import READ_FRAMES, segment
 from lab_stages import CHECK_STAGES, STAGES, WRITE_CHECKS, snapshot
 from pyvelo.config.flatten import FieldPath, flatten, starts_with, within
 from pyvelo.config.load import load_documents
 from pyvelo.config.model import Profile, ResourceKey
+from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.policy import (
     BusinessPolicyRule,
     DefaultRuleAction,
@@ -118,7 +119,9 @@ def policy_entries(key: ResourceKey, *first: str) -> dict[Entry, Json]:
     profile = Profile(
         kind="Profile",
         name=key.name,
-        segments={SEGMENT: Segment(business_policy=rules, default_rules=defaults)},
+        segments={
+            GLOBAL_SEGMENT: Segment(business_policy=rules, default_rules=defaults)
+        },
     )
     found = {
         (key, path): value
