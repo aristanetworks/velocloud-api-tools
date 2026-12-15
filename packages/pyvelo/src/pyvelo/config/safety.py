@@ -57,24 +57,16 @@ class ScheduleRefused(Exception):  # noqa: N818 (a refusal, not a failure)
 
 def _apply_call(state: State, op: ops.Operation) -> None:
     key = op.resource
-    if isinstance(op, ops.DELETES):
+    if ops.is_delete(op):
         state.remove(key)
         return
-    match op:
-        case ops.CreateAddressGroup():
-            state.create(key, "desired")
-        case ops.ProvisionEdge():
-            state.create(key, "empty")
-            for at in _RECORD:
-                state.set(key, at, "desired")
-        case ops.CreateProfile():
-            state.create(key, "empty")
-        case ops.AssignProfile():
-            state.set(key, ("profile",), "desired")
-        case ops.UpdateAddressGroup():
-            state.set(key, ("prefixes",), "desired")
-        case _:
-            pass
+    if op.created is not None:
+        state.create(key, "desired" if op.created == "whole" else "empty")
+    if op.created == "record":
+        for at in _RECORD:
+            state.set(key, at, "desired")
+    if op.writes is not None:
+        state.set(key, op.writes, "desired")
 
 
 def removed_keys(step: Write, path: FieldPath) -> frozenset[str]:
