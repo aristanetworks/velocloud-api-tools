@@ -112,7 +112,20 @@ def test_per_edge_vlan_without_an_address(root: Path) -> None:
     assert found(root) == (
         Problem(
             SPOKE_2,
-            "vlans",
+            "vlans.guest",
+            "VLAN guest is per-edge on profile ut1-spoke, and GE2 carries it;"
+            " state its address (the VCO refuses the edge's settings without one)",
+        ),
+    )
+
+
+def test_per_edge_vlan_on_no_port_without_an_address(root: Path) -> None:
+    edit(root, SPOKE, "vlans: [corp, guest, voice]", "vlans: [corp, voice]")
+    edit(root, SPOKE_2, "  guest: {address: 10.2.20.1/24}\n", "")
+    assert found(root) == (
+        Problem(
+            SPOKE_2,
+            "vlans.guest",
             "VLAN guest is per-edge on profile ut1-spoke; state its address",
         ),
     )
