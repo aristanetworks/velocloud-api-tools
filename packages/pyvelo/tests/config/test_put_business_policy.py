@@ -11,7 +11,6 @@ from pyvelo.config.bindings.business_policy_get import (
     IPV6_KEYS,
 )
 from pyvelo.config.bindings.desired import PutError
-from pyvelo.config.bindings.helpers import module_refs
 from pyvelo.config.bindings.module_writes import put_source
 from pyvelo.config.bindings.puts import (
     BUSINESS_POLICY_PUT,
@@ -225,7 +224,7 @@ def test_a_changed_application_rule_writes_its_own_category_a_new_one_none() -> 
     assert row(found, "r1")["match"]["classid"] == -1
 
 
-def test_a_put_leaves_another_segments_unknown_group_alone() -> None:
+def test_a_put_refuses_another_segments_unknown_group() -> None:
     stage = "16-rules"
     wire = profile_at(stage)[0]
     value = {GLOBAL_SEGMENT: reading(stage)}
@@ -237,15 +236,10 @@ def test_a_put_leaves_another_segments_unknown_group_alone() -> None:
         other["rules"][0]["match"]["dAddressGroup"] = "00000000-dead"
         segments.append(other)
 
-    stale = edited(wire, change)
-    written = BUSINESS_POLICY_PUT.put(stale, value, desired_at(stage))
-    data: Any = written.modules["QOS"]["data"]
-    stored: Any = stale.modules["QOS"]["data"]
-    assert data["segments"][1] == stored["segments"][1]
-    assert "00000000-dead" not in [
-        row["logicalId"]
-        for row in module_refs(written.modules["QOS"], "objectGroup:addressGroup")
-    ]
+    with pytest.raises(
+        PutError, match="no address group has logicalId '00000000-dead'"
+    ):
+        BUSINESS_POLICY_PUT.put(edited(wire, change), value, desired_at(stage))
 
 
 def test_changing_only_the_action_keeps_a_group_rules_match() -> None:
