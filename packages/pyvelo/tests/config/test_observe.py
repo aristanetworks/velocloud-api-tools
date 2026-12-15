@@ -3,8 +3,11 @@ from dataclasses import replace
 from typing import Final
 
 import pytest
+from fake_vco import FakeVco
 from lab_stages import snapshot
-from lab_vco import ENTERPRISE, LabVco, catalogue_classes
+from lab_vco import ENTERPRISE, LabVco, catalogue, catalogue_classes
+from pyvelo.client.schemas.configuration import GetApplicationsResult
+from pyvelo.config.bindings.desired import Desired
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.observe import ObserveError, observe
 from pyvelo.config.ownership import Kind
@@ -13,6 +16,7 @@ from pyvelo.config.snapshot import Snapshot
 
 STAGE: Final = "17-spoke-edges"
 STACK: Final = "edge/getEdgeConfigurationStack"
+CATALOGUE: Final = "configuration/getIdentifiableApplications"
 EVERYTHING: Final[Mapping[Kind, frozenset[str]]] = {
     "Profile": frozenset({"ut1-hub", "ut1-spoke"}),
     "Edge": frozenset({"ut1-hub-1", "ut1-spoke-1", "ut1-spoke-2"}),
@@ -21,10 +25,12 @@ EVERYTHING: Final[Mapping[Kind, frozenset[str]]] = {
 
 
 def as_observed(found: Snapshot) -> Snapshot:
-    services = tuple(s for s in found.services if s["type"] == "edgeHub")
+    services = tuple(
+        s for s in found.services if s["type"] in {"edgeHub", "cloudSecurityService"}
+    )
     categories = dict(enumerate(catalogue_classes()))
     assert categories.items() >= found.categories.items()
-    return replace(found, services=services, categories=categories)
+    return replace(found, services=services, categories=categories, enterprise_id=1)
 
 
 async def test_observe_reads_what_the_fixtures_hold() -> None:
@@ -120,3 +126,24 @@ async def test_observe_stops_on_a_profile_without_firewall() -> None:
         "cannot read edge 'ut1-spoke-1': its configuration lacks module firewall\n"
         "cannot read edge 'ut1-spoke-2': its configuration lacks module firewall"
     )
+
+
+async def test_observe_reads_the_cloud_security_services() -> None:
+    fake = FakeVco(None)
+    found = await observe(fake.client(), enterprise=ENTERPRISE, names={}, ids={})
+    assert Desired.of(found, "v").cloud_security_service("zscaler-arista-demo")
+
+
+async def test_observe_reads_the_catalogue_once_when_given() -> None:
+    vco = LabVco(STAGE)
+    given = await observe(vco.client(), enterprise=ENTERPRISE, names={}, ids={})
+    assert vco.count(CATALOGUE) == 1
+    _ = await observe(
+        vco.client(),
+        enterprise=ENTERPRISE,
+        names={},
+        ids={},
+        catalogue=GetApplicationsResult.model_validate(catalogue()),
+    )
+    assert vco.count(CATALOGUE) == 1
+    assert given.enterprise_id == 1

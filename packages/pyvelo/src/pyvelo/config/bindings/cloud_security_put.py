@@ -1,7 +1,6 @@
 """Writes of a profile's cloud security service in each segment named."""
 
 from collections.abc import Mapping
-from typing import Final
 
 from pyvelo.config.bindings.cloud_security_get import PROVIDER_REF
 from pyvelo.config.bindings.desired import Desired, PutError
@@ -11,21 +10,13 @@ from pyvelo.config.bindings.put_helpers import (
     ref_row,
     required,
     segment_entry,
+    segment_row,
     stamped,
     with_module,
 )
 from pyvelo.config.model.profile import CloudSecurity
 from pyvelo.config.snapshot import ProfileWire
 from pyvelo.core.json import Json, is_dict
-
-SEGMENT_REF: Final = "deviceSettings:segment"
-
-
-def _segment_row(module: dict[str, Json], segment: str) -> dict[str, Json]:
-    for row in module_refs(module, SEGMENT_REF):
-        if row.get("name") == segment:
-            return row
-    raise PutError(f"no segment ref row for {segment!r}")
 
 
 def _provider_rows(
@@ -64,7 +55,7 @@ def _write(
     if "config" not in block:
         block["config"] = template["config"]
     entry["css"] = block
-    owner = _segment_row(module, segment)
+    owner = segment_row(module, segment)
     kept = [
         r
         for r in module_refs(module, PROVIDER_REF)
@@ -83,7 +74,7 @@ def _clear(module: dict[str, Json], segment: str) -> None:
     block.pop("config", None)
     block["enabled"] = False
     block["provider"] = {"logicalId": "", "ref": PROVIDER_REF}
-    _provider_rows(module, _segment_row(module, segment).get("logicalId"), None)
+    _provider_rows(module, segment_row(module, segment).get("logicalId"), None)
 
 
 def put_cloud_security(

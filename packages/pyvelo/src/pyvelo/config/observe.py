@@ -11,6 +11,7 @@ from pyvelo.client.enums.profiles import GetConfigurationWith
 from pyvelo.client.exceptions import VcoError
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import (
+    GetApplicationsResult,
     GetConfiguration,
     GetIdentifiableApplications,
 )
@@ -70,6 +71,7 @@ async def observe(
     enterprise: str,
     names: Mapping[Kind, frozenset[str]],
     ids: Mapping[ResourceKey, int],
+    catalogue: GetApplicationsResult | None = None,
 ) -> Snapshot:
     """The named and recorded objects, read; ObserveError if any read fails."""
     found = await _read("the enterprise", client.get_enterprise(GetEnterprise()))
@@ -98,20 +100,26 @@ async def observe(
             GetObjectGroups(enterprise_id=own, type_=ObjectGroupType.ADDRESS_GROUP)
         ),
     )
-    services = await _read(
-        "the hub services",
-        client.get_enterprise_service_rows(
-            GetEnterpriseServices(
-                enterprise_id=own, type_=EnterpriseServiceType.EDGE_HUB
-            )
-        ),
-    )
-    catalogue = await _read(
-        "the application catalogue",
-        client.get_identifiable_applications(
-            GetIdentifiableApplications(enterprise_id=own)
-        ),
-    )
+    services = [
+        row
+        for service_type in (
+            EnterpriseServiceType.EDGE_HUB,
+            EnterpriseServiceType.CLOUD_SECURITY_SERVICE,
+        )
+        for row in await _read(
+            f"the {service_type} services",
+            client.get_enterprise_service_rows(
+                GetEnterpriseServices(enterprise_id=own, type_=service_type)
+            ),
+        )
+    ]
+    if catalogue is None:
+        catalogue = await _read(
+            "the application catalogue",
+            client.get_identifiable_applications(
+                GetIdentifiableApplications(enterprise_id=own)
+            ),
+        )
     failures: list[str] = []
     profiles: dict[str, ProfileWire] = {}
     for row in _chosen("Profile", listed_profiles, names, ids):
@@ -146,4 +154,5 @@ async def observe(
         application_categories={a.id_: a.class_ for a in catalogue.applications},
         edge_names=names_by_logical_id(listed_edges),
         address_group_names=names_by_logical_id(groups),
+        enterprise_id=own,
     )
