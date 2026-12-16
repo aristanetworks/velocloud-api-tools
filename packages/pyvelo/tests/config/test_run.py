@@ -13,6 +13,8 @@ from execute_helpers import (
 )
 from fake_vco import SECRETS, UPDATE, FakeVco
 from lab_stages import SPOKE_EDGES_STAGE
+from pyvelo.client.enums.enterprise import ObjectGroupType
+from pyvelo.client.schemas.enterprise import InsertObjectGroup
 from pyvelo.config import run as run_module
 from pyvelo.config.compare import Action
 from pyvelo.config.flatten import FieldPath, flatten
@@ -42,6 +44,7 @@ from schedule_documents import (
 )
 
 GROUP_ONLY: Final = replace(DOCS, profiles={}, edges={})
+INSERT_GROUP: Final = "enterprise/insertObjectGroup"
 GE1: Final[FieldPath] = ("models", "edge6X0", "interfaces", "GE1")
 UDP_PRIORITY: Final[FieldPath] = (
     "segments",
@@ -204,6 +207,37 @@ async def test_a_pending_create_with_no_object_is_dropped_and_sent(
     assert report.claims.dropped == {GROUP}
     assert report.ok
     assert writes(fake) == ["enterprise/insertObjectGroup"]
+
+
+async def test_a_create_that_sent_nothing_leaves_no_line(tmp_path: Path) -> None:
+    fake = FakeVco()
+    fake.fail_next(INSERT_GROUP)
+    store = FolderStore(tmp_path, "lab")
+    report = await run(fake, GROUP_ONLY, store)
+    assert not report.ok
+    assert store.id_lines() == {}
+
+
+async def test_an_object_made_outside_after_a_create_sent_nothing_is_not_claimed(
+    tmp_path: Path,
+) -> None:
+    fake = FakeVco()
+    fake.fail_next(INSERT_GROUP)
+    store = FolderStore(tmp_path, "lab")
+    _ = await run(fake, GROUP_ONLY, store)
+    _ = await fake.client().insert_object_group(
+        InsertObjectGroup(
+            name=GROUP.name,
+            type_=ObjectGroupType.ADDRESS_GROUP,
+            data=[],
+            enterprise_id=1,
+        )
+    )
+    report = await run(fake, GROUP_ONLY, store)
+    assert report.claims == Claims({}, frozenset())
+    assert report.refused is not None
+    assert "not created from these files" in report.refused
+    assert writes(fake) == [INSERT_GROUP, INSERT_GROUP]
 
 
 async def test_render_report_names_the_stop(tmp_path: Path) -> None:

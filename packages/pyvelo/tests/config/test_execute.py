@@ -176,7 +176,7 @@ async def test_a_create_writes_pending_then_its_id(tmp_path: Path) -> None:
     )
 
 
-async def test_a_failed_create_stops_and_keeps_pending(tmp_path: Path) -> None:
+async def test_a_failed_create_stops_and_drops_its_line(tmp_path: Path) -> None:
     fake = FakeVco("06-hub-cloud-vpn")
     store = FolderStore(tmp_path, "lab")
     await record_all(fake, DOCS, store)
@@ -186,7 +186,7 @@ async def test_a_failed_create_stops_and_keeps_pending(tmp_path: Path) -> None:
     assert done.stop is not None
     assert done.stop.step == 1
     assert re.match(r"^the call failed: .*; nothing sent$", done.stop.reason)
-    assert store.load().pending == {SPOKE}
+    assert SPOKE not in store.id_lines()
 
 
 async def test_a_licence_read_whose_answer_is_lost_sends_nothing(

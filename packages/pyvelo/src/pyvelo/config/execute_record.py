@@ -40,6 +40,7 @@ from pyvelo.config.steps import Call, Step, binding_field, holding, source_of
 from pyvelo.config.store_writes import (
     StepKind,
     StoreWrite,
+    after_unsent,
     after_verify,
     before_send,
     unstepped,
@@ -174,6 +175,13 @@ def store_write_before(step: Step, context: Context) -> StoreWrite:
     key = step.resource
     life = _life(context, key, _comparison(context, key))
     return possible(before_send(life, _kind(step)), key)
+
+
+def store_write_unsent(step: Step, context: Context) -> StoreWrite:
+    """What the store gets when *step* failed with nothing sent."""
+    key = step.resource
+    life = _life(context, key, _comparison(context, key))
+    return possible(after_unsent(life, _kind(step)), key)
 
 
 _RECORDS: Final = frozenset({StoreWrite.RECORD_WHOLE, StoreWrite.RECORD_AFTER})
