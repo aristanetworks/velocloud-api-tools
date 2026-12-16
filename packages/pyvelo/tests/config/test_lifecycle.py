@@ -80,15 +80,15 @@ LIVES: Final = (
     ((True, N, Line.ID, False, Guard.NONE, False), Life.LOST_UNMARKED),
     ((True, N, Line.ID, False, Guard.PASSES, False), Life.LOST_UNMARKED),
     (
-        (True, True, Line.PENDING, True, Guard.NONE, False),
+        (True, R, Line.PENDING, True, Guard.NONE, False),
         "a pending create with a recorded state",
     ),
     (
-        (True, True, Line.PENDING, False, Guard.PASSES, False),
+        (True, R, Line.PENDING, False, Guard.PASSES, False),
         "a pending create with a building file",
     ),
     (
-        (True, True, Line.NONE, True, Guard.NONE, False),
+        (True, R, Line.NONE, True, Guard.NONE, False),
         "a recorded state with no ID line",
     ),
     ((False, R, Line.NONE, False, Guard.NONE, True), "waits, but is not stated"),

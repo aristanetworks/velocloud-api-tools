@@ -18,6 +18,7 @@ from fake_vco import CLONE, PROVISION, UPDATE, FakeVco
 from fake_vco_seed import LICENCE
 from lab_replay import is_write
 from lab_stages import SPOKE_EDGES_STAGE
+from pyvelo.client.exceptions import VcoHttpError
 from pyvelo.config import execute as execute_module
 from pyvelo.config.compare import FieldOutcome
 from pyvelo.config.execute import execute
@@ -187,6 +188,23 @@ async def test_a_failed_create_stops_and_drops_its_line(tmp_path: Path) -> None:
     assert done.stop.step == 1
     assert re.match(r"^the call failed: .*; nothing sent$", done.stop.reason)
     assert SPOKE not in store.id_lines()
+
+
+async def test_a_create_failing_with_an_http_error_keeps_its_pending_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeVco("06-hub-cloud-vpn")
+    store = FolderStore(tmp_path, "lab")
+    await record_all(fake, DOCS, store)
+    context = await context_for(fake, DOCS, store)
+
+    async def bad_gateway(*_: object) -> int:
+        raise VcoHttpError(502, "bad gateway")
+
+    monkeypatch.setattr(execute_module, "send", bad_gateway)
+    done = await execute([Call(CreateProfile(SPOKE))], context, store)
+    assert done.stop is not None
+    assert store.load().pending == {SPOKE}
 
 
 async def test_a_licence_read_whose_answer_is_lost_sends_nothing(

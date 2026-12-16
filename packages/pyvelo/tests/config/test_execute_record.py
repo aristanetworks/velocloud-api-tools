@@ -300,3 +300,24 @@ def test_a_change_another_step_reached_is_recorded(tmp_path: Path) -> None:
         record_unstepped(context, store, (), {**seen, SPOKE: after})
         previous = store.load().previous.get(SPOKE)
         assert (previous or recorded(seen)[SPOKE]).leaves[LEASE] == lease
+
+
+def test_a_path_an_earlier_step_recorded_and_the_last_step_lost_keeps_the_runs_start(
+    tmp_path: Path,
+) -> None:
+    docs = with_profile(DEFAULTED, with_guest_lease(DEFAULTED.profiles["ut1-spoke"], 8))
+    seen = read_snapshot(snapshot(SPOKE_EDGES_STAGE))
+    previous = recorded(seen)
+    context, seen = context_at(SPOKE_EDGES_STAGE, docs, previous)
+    comparison = next(c for c in context.plan.resources if c.key == SPOKE)
+    write = next(
+        s
+        for s in steps_for(comparison, docs.profiles["ut1-spoke"], seen[SPOKE]).build
+        if isinstance(s, Write)
+    )
+    store = FolderStore(tmp_path, "lab")
+    after = {**seen, SPOKE: Observation(docs.profiles["ut1-spoke"], {})}
+    record_step(write, last=False, context=context, store=store, observations=after)
+    assert store.load().previous[SPOKE].leaves[LEASE] == "8h"
+    record_step(write, last=True, context=context, store=store, observations=seen)
+    assert store.load().previous[SPOKE].leaves[LEASE] == previous[SPOKE].leaves[LEASE]

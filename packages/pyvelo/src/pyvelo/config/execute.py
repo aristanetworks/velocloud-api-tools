@@ -11,7 +11,7 @@ from typing import Final
 import httpx2
 from pydantic import ValidationError
 
-from pyvelo.client.exceptions import VcoError
+from pyvelo.client.exceptions import VcoError, VcoOperationError
 from pyvelo.config import operations as ops
 from pyvelo.config.bindings.calls import send, write_module
 from pyvelo.config.bindings.calls.ids import OperationError, enterprise_of
@@ -43,6 +43,16 @@ _FAILED: Final = (
     PutError,
     ValidationError,
 )
+
+_UNSENT: Final = (OperationError, PutError)
+
+
+def _made_nothing(error: BaseException | None) -> bool:
+    """A refusal before sending, or the VCO's JSON-RPC error answer."""
+    if isinstance(error, VcoOperationError):
+        return error.code is not None
+    return isinstance(error, _UNSENT)
+
 
 _MAYBE_SENT: Final = (
     httpx2.ReadTimeout,
@@ -200,9 +210,11 @@ class _Run:
                 await self._call(step)
             else:
                 await self._write(step, index)
-        except _Stopped:
-            if self.sent == sent and (
-                store_write_unsent(step, self.context) is StoreWrite.DROP_LINE
+        except _Stopped as stopped:
+            if (
+                self.sent == sent
+                and _made_nothing(stopped.__cause__)
+                and store_write_unsent(step, self.context) is StoreWrite.DROP_LINE
             ):
                 self.store.drop_id(step.resource)
             raise

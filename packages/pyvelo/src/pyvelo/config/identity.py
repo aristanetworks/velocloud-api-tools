@@ -2,7 +2,9 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
+from typing import Final
 
+from pyvelo.config.flatten import FieldPath
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.ownership import Kind
 from pyvelo.config.snapshot import EdgeWire, ProfileWire, Snapshot, vco_id, vco_name
@@ -26,7 +28,7 @@ class Renamed:
 
 @dataclass(frozen=True)
 class Replaced:
-    """Another object has the resource's name; the recorded ID's may be elsewhere."""
+    """Another object has the name; ours may still exist under another name."""
 
     recorded: int
     found: int
@@ -35,6 +37,10 @@ class Replaced:
 @dataclass(frozen=True)
 class Missing:
     """No object has the recorded ID."""
+
+
+type Located = Found | Renamed | Replaced | Missing | None
+NAME: Final[FieldPath] = ("name",)
 
 
 type ConfiguredWire = ProfileWire | EdgeWire
@@ -71,7 +77,7 @@ def ids_by_name(kind: Kind, snapshot: Snapshot) -> dict[str, int]:
 
 def locate(
     key: ResourceKey, snapshot: Snapshot, ids: Mapping[ResourceKey, int]
-) -> Found | Renamed | Replaced | Missing | None:
+) -> Located:
     """Where *key*'s object is in *snapshot*; None if not recorded and not found.
 
     A recorded resource is found by its ID; an object under its name with another

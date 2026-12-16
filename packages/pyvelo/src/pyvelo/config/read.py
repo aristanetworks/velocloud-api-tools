@@ -132,8 +132,10 @@ def _by_segment(
     return _Segments(found, held)
 
 
-def read_profile(wire: ProfileWire, names: Names) -> Observation:
-    """A profile as its registered bindings read it."""
+def read_profile(
+    wire: ProfileWire, names: Names, *, filed_as: str | None = None
+) -> Observation:
+    """A profile as its bindings read it; its shown roles under *filed_as* if given."""
     name = profile_name(wire)
     value, held = _assemble(
         Profile,
@@ -142,7 +144,8 @@ def read_profile(wire: ProfileWire, names: Names) -> Observation:
         Segment,
         _by_segment({b.field: b.get(wire, names) for b in bindings.PROFILE_SEGMENT}),
     )
-    shown = shown_roles(ResourceKey("Profile", name), hub_objects(wire, names))
+    key = ResourceKey("Profile", name if filed_as is None else filed_as)
+    shown = shown_roles(key, hub_objects(wire, names))
     return Observation(value, held, shown)
 
 
@@ -171,9 +174,9 @@ def read_address_group(name: str, row: dict[str, Json], names: Names) -> Observa
     return Observation(value, held)
 
 
-def _read(wire: Wire, names: Names) -> Observation:
+def _read(filed_as: str, wire: Wire, names: Names) -> Observation:
     if isinstance(wire, ProfileWire):
-        return read_profile(wire, names)
+        return read_profile(wire, names, filed_as=filed_as)
     if isinstance(wire, EdgeWire):
         return read_edge(vco_name(wire.record), wire, names)
     return read_address_group(vco_name(wire), wire, names)
@@ -187,14 +190,14 @@ def read_resource(
         wire = wire_of(snapshot, key)
     except KeyError:
         return None
-    return _read(wire, names)
+    return _read(key.name, wire, names)
 
 
 def read_snapshot(snapshot: Snapshot) -> dict[ResourceKey, Observation]:
     """Every address group, profile and edge in *snapshot*, read."""
     names = Names.of(snapshot)
     return {
-        ResourceKey(kind, name): _read(wire, names)
+        ResourceKey(kind, name): _read(name, wire, names)
         for kind in RESOURCES
         for name, wire in wires_of(kind, snapshot).items()
     }
