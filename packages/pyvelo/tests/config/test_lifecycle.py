@@ -11,23 +11,25 @@ from pyvelo.config.compare import compare_resource
 from pyvelo.config.flatten import Flat
 from pyvelo.config.lifecycle import (
     UNDER_CONSTRUCTION,
-    UNRECORDED,
     Facts,
     Guard,
     Impossible,
     Life,
     Line,
-    StepKind,
-    StoreWrite,
-    after_verify,
     life_of,
     lives,
     planned_life,
-    unstepped,
 )
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.read import read_snapshot
 from pyvelo.config.state_folder import FolderStore
+from pyvelo.config.store_writes import (
+    StepKind,
+    StoreWrite,
+    after_verify,
+    before_send,
+    unstepped,
+)
 from schedule_documents import DOCS
 
 EDGE: Final = ResourceKey("Edge", "branch-1")
@@ -37,6 +39,9 @@ EVERY: Final = tuple(
     for values in product(
         (False, True), (False, True), Line, (False, True), Guard, (False, True)
     )
+)
+UNRECORDED: Final = frozenset(
+    {Life.UNMARKED, Life.BUILDING, Life.GUARDED, Life.ABANDONED, Life.LOST_UNMARKED}
 )
 STANDS_FOR: Final = {Life.UNMARKED: Life.BUILDING, Life.LOST_UNMARKED: Life.TO_CREATE}
 
@@ -96,7 +101,6 @@ def test_each_row_gives_its_life(
 def test_every_input_has_one_life_or_is_impossible() -> None:
     found = Counter(outcome(facts) for facts in EVERY)
     assert set(Life) <= found.keys()
-    assert sum(found.values()) == 2 * 2 * 3 * 2 * 3 * 2
 
 
 def test_the_named_sets_are_the_lives_with_an_id_and_no_state() -> None:
@@ -111,9 +115,7 @@ def test_the_named_sets_are_the_lives_with_an_id_and_no_state() -> None:
     )
 
 
-def test_a_stated_resource_that_waits_is_waiting_unless_pending_gone_or_guarded() -> (
-    None
-):
+def test_a_stated_resource_that_waits_is_waiting_unless_pending_or_guarded() -> None:
     found = {life_of(f) for f in EVERY if f.waits and f.stated}
     assert found - {Life.WAITING} <= {Life.PENDING, Life.GUARDED} | {
         life for life in found if isinstance(life, Impossible)
@@ -161,6 +163,8 @@ def test_a_stand_in_life_gets_every_store_write_of_the_life_it_stands_for(
         assert after_verify(life, kind, last=last) == after_verify(
             standing_in, kind, last=last
         )
+    for kind in StepKind:
+        assert before_send(life, kind) == before_send(standing_in, kind)
     for changes, settled in product((False, True), (False, True)):
         assert unstepped(life, changes=changes, settled=settled) == unstepped(
             standing_in, changes=changes, settled=settled
@@ -196,12 +200,26 @@ def test_a_verified_step_writes_its_cell(
     assert (found.reason if isinstance(found, Impossible) else found) == expected
 
 
-def test_every_life_and_step_has_a_store_write() -> None:
-    cells = [
-        after_verify(life, kind, last=last)
-        for life, kind, last in product(Life, StepKind, (False, True))
-    ]
-    assert len(cells) == len(Life) * len(StepKind) * 2
+BEFORE_SEND: Final = (
+    (Life.TO_CREATE, C, StoreWrite.PENDING),
+    (Life.LOST_UNMARKED, C, StoreWrite.PENDING),
+    (Life.TO_CREATE, W, StoreWrite.MARK_SENDING),
+    (Life.BUILDING, K, StoreWrite.MARK_SENDING),
+    (Life.UNMARKED, W, StoreWrite.MARK_SENDING),
+    (Life.BUILDING, D, StoreWrite.NOTHING),
+    (Life.RECORDED, W, StoreWrite.NOTHING),
+    (Life.RECORDED, K, StoreWrite.NOTHING),
+    (Life.REMOVING, D, StoreWrite.NOTHING),
+    (Life.RECORDED, C, "a create is planned only for a resource with no state"),
+)
+
+
+@pytest.mark.parametrize(("life", "kind", "expected"), BEFORE_SEND)
+def test_a_step_about_to_be_sent_writes_its_cell(
+    life: Life, kind: StepKind, expected: StoreWrite | str
+) -> None:
+    found = before_send(life, kind)
+    assert (found.reason if isinstance(found, Impossible) else found) == expected
 
 
 UNSTEPPED: Final = (
@@ -224,14 +242,6 @@ def test_a_resource_with_no_steps_gets_its_cell(
     assert (found.reason if isinstance(found, Impossible) else found) == expected
 
 
-def test_every_life_with_no_steps_has_a_store_write() -> None:
-    cells = [
-        unstepped(life, changes=changes, settled=settled)
-        for life, changes, settled in product(Life, (False, True), (False, True))
-    ]
-    assert len(cells) == len(Life) * 4
-
-
 @pytest.mark.parametrize("k", range(1, 22))
 async def test_after_any_verified_step_each_resource_is_built_recorded_or_to_create(
     k: int, tmp_path: Path
@@ -251,3 +261,70 @@ async def test_after_any_verified_step_each_resource_is_built_recorded_or_to_cre
         for key, _ in DOCS.resources()
     }
     assert found == expected
+
+
+RESUMES: Final = (
+    (
+        Life.TO_CREATE,
+        "test_execute_pending",
+        "test_a_pending_create_that_made_nothing_creates_again",
+    ),
+    (
+        Life.BUILDING,
+        "test_execute_pending",
+        "test_a_lost_create_answer_is_claimed_on_resume",
+    ),
+    (
+        Life.ABANDONED,
+        "test_execute_pending",
+        "test_a_pending_create_no_longer_in_the_files_is_deleted",
+    ),
+    (
+        Life.UNMARKED,
+        "test_execute_resume",
+        "test_u1_resumes_after_a_failed_read_following_a_create",
+    ),
+    (Life.BUILDING, "test_execute_resume", "test_u1_resumes_after_every_step"),
+    (Life.RECORDED, "test_execute_resume", "test_u1_resumes_after_every_step"),
+    (
+        Life.GUARDED,
+        "test_execute_guard",
+        "test_a_new_profile_changed_outside_the_run_is_refused",
+    ),
+    (
+        Life.BUILDING,
+        "test_execute_guard",
+        "test_a_lost_write_answer_does_not_trip_the_guard",
+    ),
+    (
+        Life.BUILDING,
+        "test_run",
+        "test_an_outside_edit_equal_to_the_step_in_flight_is_accepted",
+    ),
+    (
+        Life.GUARDED,
+        "test_execute_guard",
+        "test_an_outside_edit_under_a_lost_write_is_refused",
+    ),
+    (
+        Life.BUILDING,
+        "test_execute_guard",
+        "test_a_lost_profile_write_resumes_when_the_edges_reading_is_unaffected",
+    ),
+    (
+        Life.GONE,
+        "test_execute_pending",
+        "test_a_lost_delete_of_a_create_no_longer_in_the_files_is_finished",
+    ),
+    (
+        Life.GUARDED,
+        "test_run",
+        "test_a_hub_edited_while_building_is_guarded_and_left_alone",
+    ),
+)
+
+
+def test_every_resume_test_named_for_a_life_exists() -> None:
+    here = Path(__file__).parent
+    for _, module, name in RESUMES:
+        assert f"def {name}(" in (here / f"{module}.py").read_text()

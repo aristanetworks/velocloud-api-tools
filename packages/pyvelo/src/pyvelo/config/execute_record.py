@@ -21,12 +21,8 @@ from pyvelo.config.lifecycle import (
     UNDER_CONSTRUCTION,
     Life,
     LifecycleError,
-    StepKind,
-    StoreWrite,
-    after_verify,
     planned_life,
     possible,
-    unstepped,
 )
 from pyvelo.config.model import ResourceKey, Wanted
 from pyvelo.config.operations import Operation, is_create, is_delete
@@ -41,6 +37,13 @@ from pyvelo.config.state import (
     with_changes,
 )
 from pyvelo.config.steps import Call, Step, binding_field, holding, source_of
+from pyvelo.config.store_writes import (
+    StepKind,
+    StoreWrite,
+    after_verify,
+    before_send,
+    unstepped,
+)
 from pyvelo.core.json import ABSENT
 
 _SETTLED: Final = frozenset({FieldOutcome.CONVERGED, FieldOutcome.RELEASED})
@@ -74,10 +77,11 @@ def _comparison(context: Context, key: ResourceKey) -> ResourceComparison | None
     return next((c for c in context.plan.resources if c.key == key), None)
 
 
-def _held(context: Context, key: ResourceKey) -> set[FieldPath]:
+def _held(
+    context: Context, key: ResourceKey, comparison: ResourceComparison | None
+) -> set[FieldPath]:
     holds = context.holds.get(key, {})
     held = set(holds)
-    comparison = _comparison(context, key)
     for change in comparison.changes if comparison is not None else ():
         if change.outcome in _SETTLED:
             continue
@@ -90,11 +94,12 @@ def _held(context: Context, key: ResourceKey) -> set[FieldPath]:
     return held
 
 
-def _changes(step: Step, context: Context) -> tuple[FieldChange, ...]:
+def _changes(
+    step: Step, comparison: ResourceComparison | None
+) -> tuple[FieldChange, ...]:
     if not isinstance(step, Call):
         return step.changes
     fields = call_fields(step.operation)
-    comparison = _comparison(context, step.resource)
     return tuple(
         c
         for c in (comparison.changes if comparison is not None else ())
@@ -164,12 +169,23 @@ def _kind(step: Step) -> StepKind:
     return StepKind.DELETE if is_delete(step.operation) else StepKind.CALL
 
 
+def store_write_before(step: Step, context: Context) -> StoreWrite:
+    """What the store gets before *step* is sent."""
+    key = step.resource
+    life = _life(context, key, _comparison(context, key))
+    return possible(before_send(life, _kind(step)), key)
+
+
+_RECORDS: Final = frozenset({StoreWrite.RECORD_WHOLE, StoreWrite.RECORD_AFTER})
+
+
 def record_step(
     step: Step, *, last: bool, context: Context, store: StateStore, observations: Seen
 ) -> None:
     """Write the state a verified *step* leaves; *last* for its resource's last."""
     key = step.resource
-    life = _life(context, key, _comparison(context, key))
+    comparison = _comparison(context, key)
+    life = _life(context, key, comparison)
     write = possible(after_verify(life, _kind(step), last=last), key)
     for other in sorted(new_resources(context), key=resource_order):
         if other in observations and not (last and other == key):
@@ -180,8 +196,10 @@ def record_step(
         key,
         context,
         store,
-        held=_held(context, key),
-        changes=_changes(step, context),
+        held=_held(context, key, comparison) if write in _RECORDS else (),
+        changes=(
+            _changes(step, comparison) if write is StoreWrite.RECORD_CHANGES else ()
+        ),
     )
 
 

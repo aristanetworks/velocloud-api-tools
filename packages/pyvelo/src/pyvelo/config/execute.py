@@ -20,18 +20,18 @@ from pyvelo.config.bindings.module_writes import module_changed
 from pyvelo.config.execute_record import (
     Context,
     call_fields,
-    new_resources,
     record_step,
     record_unstepped,
+    store_write_before,
 )
 from pyvelo.config.execute_write import ModuleWrite, build_write, module_of
 from pyvelo.config.flatten import flatten, under
-from pyvelo.config.model import ResourceKey
 from pyvelo.config.observe import ObserveError
 from pyvelo.config.read import Seen, observed_flat, read_snapshot
 from pyvelo.config.snapshot import Snapshot
 from pyvelo.config.state import Building, Sending, StateStore
 from pyvelo.config.steps import Call, Step, Write, render_step
+from pyvelo.config.store_writes import StoreWrite
 from pyvelo.config.verify import call_problems, write_problems
 
 _FAILED: Final = (
@@ -103,12 +103,15 @@ class _Run:
         self.context.snapshot = await self._read(sent=sent)
         self.seen = read_snapshot(self.context.snapshot)
 
-    def _mark(self, key: ResourceKey, sending: Sending) -> None:
-        if key not in new_resources(self.context):
-            return
-        found = self.seen.get(key)
-        reading = {} if found is None else observed_flat(found).leaves
-        self.store.write_building(key, Building(reading, sending))
+    def _before(self, step: Step, sending: Sending) -> None:
+        key = step.resource
+        write = store_write_before(step, self.context)
+        if write is StoreWrite.PENDING:
+            self.store.set_pending(key)
+        elif write is StoreWrite.MARK_SENDING:
+            found = self.seen.get(key)
+            reading = {} if found is None else observed_flat(found).leaves
+            self.store.write_building(key, Building(reading, sending))
 
     async def _call(self, step: Call) -> None:
         op, key, context = step.operation, step.resource, self.context
@@ -116,10 +119,7 @@ class _Run:
         desired = context.desired.get(key)
         leaves = {} if desired is None else flatten(desired).leaves
         create = ops.is_create(op)
-        if create:
-            self.store.set_pending(key)
-        else:
-            self._mark(key, Sending(fields, under(leaves, fields)))
+        self._before(step, Sending(fields, under(leaves, fields)))
         ctx = Desired.of(context.snapshot, context.version())
         try:
             made = await send(context.client, op, context.snapshot, ctx)
@@ -163,7 +163,7 @@ class _Run:
         key = step.resource
         built, fetched = await self._built(step, index)
         if built.changes:
-            self._mark(key, built.sending)
+            self._before(step, built.sending)
             try:
                 await write_module(
                     self.context.client,
