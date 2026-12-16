@@ -92,11 +92,11 @@ def removed_keys(
     """
     gone: dict[str, bool] = {}
     removing: set[str] = set()
-    removed = {c.path for c in step.changes if c.desired is ABSENT}
+    removed_paths = {c.path for c in step.changes if c.desired is ABSENT}
     for change in planned.changes if planned is not None else ():
         if starts_with(change.path, path) and len(change.path) > len(path):
             entry = change.path[len(path)]
-            written = change.path in removed
+            written = change.path in removed_paths
             if written:
                 removing.add(entry)
             absent = change.observed is ABSENT and change.desired is ABSENT

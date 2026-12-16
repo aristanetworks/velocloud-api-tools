@@ -300,7 +300,6 @@ def test_a_write_removes_an_entry_only_with_every_leaf_planned_under_it() -> Non
     assert removed_keys(step, ("vlans",), converged) == {"guest"}
     only_lost = replace(whole, changes=(lost,))
     firewall = Write(SPOKE, "firewall", (), "build")
-    assert removed_keys(firewall, ("vlans",), only_lost) == frozenset()
-    assert removed_keys(replace(firewall, creation=True), ("vlans",), only_lost) == (
-        frozenset()
-    )
+    for written in (firewall, replace(firewall, creation=True)):
+        assert removed_keys(written, ("vlans",), only_lost) == frozenset()
+    assert removed_keys(step, ("vlans",), None) == frozenset()

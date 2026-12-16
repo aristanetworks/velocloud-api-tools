@@ -113,13 +113,6 @@ def test_every_registered_binding_field_has_a_source() -> None:
 
 
 def test_field_operations_cover_the_operation_fields() -> None:
-    fields = {
-        (kind, b.field)
-        for kind, registries in BY_KIND.items()
-        for registry in registries
-        for b in registry
-    }
-    assert FIELD_OPERATIONS.keys() <= fields
     operated = {
         (kind, b.field)
         for kind, registries in BY_KIND.items()

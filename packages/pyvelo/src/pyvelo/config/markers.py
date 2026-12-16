@@ -1,7 +1,7 @@
 """Walking a resource's `Ref` and `KeysOf` markers with their values and paths."""
 
 import functools
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import cast, get_origin
 
@@ -134,15 +134,10 @@ def keys_of_sites() -> tuple[KeysOfSite, ...]:
 
 
 @functools.cache
-def _by_path(
-    sites: tuple[KeysOfSite, ...],
-) -> Mapping[tuple[Kind, FieldPath], KeysOfSite]:
-    return {(site.referrer, site.path): site for site in sites}
-
-
 def keys_of_site(kind: Kind, path: FieldPath) -> KeysOfSite:
     """The `KeysOf` on *kind*'s model at *path*."""
-    return _by_path(keys_of_sites())[kind, path]
+    sites = {(site.referrer, site.path): site for site in keys_of_sites()}
+    return sites[kind, path]
 
 
 def _keys_of(

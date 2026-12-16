@@ -5,8 +5,8 @@ from typing import Final, cast
 
 from pyvelo.config.model.address_group import AddressGroup
 from pyvelo.config.model.common import ResourceKey
-from pyvelo.config.model.edge import Edge
-from pyvelo.config.model.profile import Profile
+from pyvelo.config.model.edge import Edge, EdgeSegment
+from pyvelo.config.model.profile import Profile, Segment
 from pyvelo.config.model.target import Target
 from pyvelo.config.ownership import Kind
 from pyvelo.core.json import Json
@@ -21,6 +21,7 @@ __all__ = [
     "Target",
     "Wanted",
     "json_schemas",
+    "segments_of",
 ]
 
 type Resource = AddressGroup | Profile | Edge
@@ -32,6 +33,11 @@ RESOURCES: Final[Mapping[Kind, type[AddressGroup] | type[Profile] | type[Edge]]]
     "Edge": Edge,
 }
 """Each kind's model, in the order plans list them."""
+
+
+def segments_of(resource: Resource) -> Mapping[str, Segment | EdgeSegment]:
+    """*resource*'s segments by name; none for a kind without segments."""
+    return resource.segments if isinstance(resource, Profile | Edge) else {}
 
 
 def json_schemas() -> dict[str, Json]:

@@ -85,8 +85,10 @@ def resources(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, type[BaseMo
     found: dict[str, type[BaseModel]] = {}
     monkeypatch.setattr(markers, "RESOURCES", found)
     keys_of_sites.cache_clear()
+    keys_of_site.cache_clear()
     yield found
     keys_of_sites.cache_clear()
+    keys_of_site.cache_clear()
 
 
 def test_a_keys_of_in_a_nested_model_resolves_its_via_beside_it(

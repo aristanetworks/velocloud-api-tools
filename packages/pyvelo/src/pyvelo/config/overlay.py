@@ -18,7 +18,7 @@ from pyvelo.config.flatten import (
     under,
 )
 from pyvelo.config.location import Location
-from pyvelo.config.model import Edge, Profile, Resource
+from pyvelo.config.model import Resource, segments_of
 from pyvelo.config.owned import kept
 from pyvelo.config.ownership import Granular, KeyedMap, Ordered, Set
 from pyvelo.config.read import field_adapter
@@ -37,7 +37,7 @@ def _locations(resource: Resource, source: Source) -> tuple[Location, ...]:
     fields = [Location(b.field) for b in registries.resource if b.source == source]
     fields += [
         Location(b.field, s)
-        for s in _segments(resource)
+        for s in segments_of(resource)
         for b in registries.segment
         if b.source == source
     ]
@@ -75,7 +75,7 @@ def written(
         leaves = dict(with_changes(flatten(observed), write.changes).leaves)
     model = type(observed)
     parts: dict[str, object] = dict(observed)
-    segments = {s: dict(v) for s, v in _segments(observed).items()}
+    segments = {s: dict(v) for s, v in segments_of(observed).items()}
     for at in sorted(fields, key=lambda f: f.path):
         value = _desired(desired, at) if new else _rebuilt(model, at, leaves)
         if new and kept(_owner(model, at), at.name, value):
@@ -101,16 +101,12 @@ def _rebuilt(
 
 
 def _desired(desired: Resource, at: Location) -> object:
-    holder = desired if at.segment is None else _segments(desired)[at.segment]
+    holder = desired if at.segment is None else segments_of(desired)[at.segment]
     return getattr(holder, at.name)
 
 
 def _owner(model: type[BaseModel], at: Location) -> type[BaseModel]:
     return model if at.segment is None else _segment_model(model)
-
-
-def _segments(resource: Resource) -> Mapping[str, BaseModel]:
-    return resource.segments if isinstance(resource, Profile | Edge) else {}
 
 
 def _segment_model(model: type[BaseModel]) -> type[BaseModel]:

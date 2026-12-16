@@ -31,7 +31,7 @@ from pyvelo.config.bindings.vpn_ops import vpn_operations
 from pyvelo.config.compare import Action, FieldChange, FieldOutcome, ResourceComparison
 from pyvelo.config.flatten import FieldPath, starts_with
 from pyvelo.config.location import Location
-from pyvelo.config.model import Resource, ResourceKey
+from pyvelo.config.model import Resource, ResourceKey, segments_of
 from pyvelo.config.operations import Operation, Outcomes, Refused, phase_of
 from pyvelo.config.operations.record import Phase
 from pyvelo.config.ownership import Kind
@@ -135,8 +135,7 @@ def _value(resource: Resource | None, at: Location) -> object:
     if resource is None:
         return None
     if at.segment is not None:
-        segments: Mapping[str, object] = getattr(resource, "segments", None) or {}
-        return getattr(segments.get(at.segment), at.name, None)
+        return getattr(segments_of(resource).get(at.segment), at.name, None)
     return getattr(resource, at.name, None)
 
 
