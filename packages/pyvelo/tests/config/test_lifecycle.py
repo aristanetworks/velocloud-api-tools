@@ -330,7 +330,7 @@ RESUMES: Final = (
     (
         Life.TO_CREATE,
         "test_execute_pending",
-        "test_a_pending_create_that_made_nothing_creates_again",
+        "test_a_create_that_sent_nothing_creates_again",
     ),
     (
         Life.BUILDING,

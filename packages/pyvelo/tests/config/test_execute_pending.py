@@ -12,13 +12,15 @@ DELETE: Final = "configuration/deleteConfiguration"
 PENDING: Final = "Profile ut1-spoke: pending"
 
 
-async def stopped_at_the_spoke_clone(fake: FakeVco, state: Path) -> None:
+async def stopped_at_the_spoke_clone(
+    fake: FakeVco, state: Path, *, pending: bool = True
+) -> None:
     first = await run(fake, DOCS, state)
     assert first.executed is not None
     assert first.executed.stop is not None
     assert first.executed.stop.step == 10
     assert first.executed.stop.rendered == "create Profile ut1-spoke"
-    assert PENDING in store_text(state)["lab/ids.yaml"].splitlines()
+    assert (PENDING in store_text(state)["lab/ids.yaml"].splitlines()) is pending
     assert fake.count(CLONE) == 2
 
 
@@ -46,15 +48,13 @@ async def test_a_lost_create_answer_is_claimed_on_resume(tmp_path: Path) -> None
     assert await converged(fake, DOCS, tmp_path)
 
 
-async def test_a_pending_create_that_made_nothing_creates_again(
-    tmp_path: Path,
-) -> None:
+async def test_a_create_that_sent_nothing_creates_again(tmp_path: Path) -> None:
     fake = FakeVco()
     fake.fail_next(CLONE, nth=2)
-    await stopped_at_the_spoke_clone(fake, tmp_path)
+    await stopped_at_the_spoke_clone(fake, tmp_path, pending=False)
     resumed = await run(fake, DOCS, tmp_path)
     assert resumed.claims.claimed == {}
-    assert resumed.claims.dropped == {SPOKE}
+    assert resumed.claims.dropped == frozenset()
     assert resumed.ok
     assert fake.count(CLONE) == 3
     assert await converged(fake, DOCS, tmp_path)
@@ -97,15 +97,15 @@ async def test_a_lost_delete_of_a_create_no_longer_in_the_files_is_finished(
     assert await converged(fake, after, state)
 
 
-async def test_a_pending_line_no_longer_stated_with_nothing_made_is_dropped(
+async def test_a_create_that_sent_nothing_no_longer_stated_leaves_nothing(
     tmp_path: Path,
 ) -> None:
     fake, state = FakeVco(), tmp_path / "state"
     fake.fail_next(CLONE, nth=2)
-    await stopped_at_the_spoke_clone(fake, state)
+    await stopped_at_the_spoke_clone(fake, state, pending=False)
     after = without_spoke(tmp_path)
     resumed = await run(fake, after, state)
-    assert resumed.claims.dropped == {SPOKE}
+    assert resumed.claims.dropped == frozenset()
     assert resumed.ok
     assert fake.count(DELETE) == 0
     assert fake.count(CLONE) == 2

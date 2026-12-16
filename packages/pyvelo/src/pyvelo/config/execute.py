@@ -23,6 +23,7 @@ from pyvelo.config.execute_record import (
     record_step,
     record_unstepped,
     store_write_before,
+    store_write_unsent,
 )
 from pyvelo.config.execute_write import ModuleWrite, build_write, module_of
 from pyvelo.config.flatten import flatten, under
@@ -193,11 +194,18 @@ class _Run:
             )
 
     async def run(self, index: int) -> None:
-        step = self.steps[index]
-        if isinstance(step, Call):
-            await self._call(step)
-        else:
-            await self._write(step, index)
+        step, sent = self.steps[index], self.sent
+        try:
+            if isinstance(step, Call):
+                await self._call(step)
+            else:
+                await self._write(step, index)
+        except _Stopped:
+            if self.sent == sent and (
+                store_write_unsent(step, self.context) is StoreWrite.DROP_LINE
+            ):
+                self.store.drop_id(step.resource)
+            raise
         key = step.resource
         record_step(
             step,
