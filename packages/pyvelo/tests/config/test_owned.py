@@ -2,6 +2,7 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, replace
 from typing import Final, Literal
 
+from pyvelo.config import overlay
 from pyvelo.config.compare import FieldOutcome, compare_field, compare_resource
 from pyvelo.config.flatten import FieldPath, Flat, flatten, starts_with, under
 from pyvelo.config.model import Profile, ResourceKey
@@ -10,6 +11,7 @@ from pyvelo.config.model.policy import DEFAULT_RULES, DefaultRuleAction, Priorit
 from pyvelo.config.model.profile import FirewallMatch, FirewallRule, Segment
 from pyvelo.config.owned import Verdict, kept, owned
 from pyvelo.config.state import state_after
+from pyvelo.config.steps import Write
 from pyvelo.core.json import ABSENT, Json, Value
 
 type Kind = Literal[
@@ -234,11 +236,13 @@ def segment(rules: DRules | ORules, rest: Rest) -> Segment | None:
     )
 
 
-def profile(holding: Segment | None) -> Flat:
+def profile_model(holding: Segment | None) -> Profile:
     segments = {} if holding is None else {GLOBAL_SEGMENT: holding}
-    return flatten(
-        Profile.model_construct(kind="Profile", name="p1", segments=segments)
-    )
+    return Profile.model_construct(kind="Profile", name="p1", segments=segments)
+
+
+def profile(holding: Segment | None) -> Flat:
+    return flatten(profile_model(holding))
 
 
 def desired_segment(c: Case) -> Segment | None:
@@ -325,6 +329,14 @@ def expected_record(row: Row, c: Case) -> Mapping[FieldPath, Json]:
             }
 
 
+def sends_wrongly(c: Case, row: Row) -> bool:
+    vco = profile_model(segment(c.o_rules, c.o_rest))
+    wanted = profile_model(desired_segment(c))
+    put = Write(KEY, "QOS", (), "build", creation=True)
+    sent = flatten(overlay.written(vco, wanted, put, new=True))
+    return at_f(sent) != at_f(flatten(vco if row.keeps_vcos else wanted))
+
+
 def differences(c: Case, row: Row) -> list[str]:
     i = inputs(c)
     comparison = compare_resource(
@@ -371,6 +383,8 @@ def differences(c: Case, row: Row) -> list[str]:
     stated = None if written is None else written.default_rules
     if kept(Segment, "default_rules", stated) != row.keeps_vcos:
         found.append("kept")
+    if c.kind == "new" and c.d_rules != "{}" and sends_wrongly(c, row):
+        found.append("written")
     settled = {FieldOutcome.APPLY, FieldOutcome.CONVERGED, FieldOutcome.RELEASED}
     unsettled = {ch.path for ch in comparison.changes if ch.outcome not in settled}
     state = state_after(i.previous, i.desired, unsettled)
