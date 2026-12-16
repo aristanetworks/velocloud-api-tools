@@ -1,26 +1,27 @@
 """Operations in user terms; each sends one call, and its class is its record.
 
-Record: phase (build or remove), writes (the binding field the call sets),
-created (what a create leaves: empty, the record fields, or the whole resource),
-verified_by (how the re-read checks the call), needs, describe, and done (whether
-the operations a reading shows, `shown`, already hold its effect).
 Family: create, change or delete, by what the call does to the resource's existence.
+A class states every cell of its record (operation_record.py); none has a default.
 """
 
 from dataclasses import dataclass
 from ipaddress import IPv4Network
-from typing import ClassVar, Final, Protocol, TypeIs
+from typing import ClassVar, Final, TypeIs, override
 
 from pyvelo.config.flatten import FieldPath
 from pyvelo.config.model import ResourceKey
-from pyvelo.config.operation_terms import Created, Phase, VerifiedBy
+from pyvelo.config.operation_record import (
+    Created,
+    OperationRecord,
+    Phase,
+    Shown,
+    VerifiedBy,
+)
 from pyvelo.config.operations_roles import DisableBackhaul, EnableBackhaul, EnableHub
-
-type Shown = frozenset[Operation]
 
 
 @dataclass(frozen=True)
-class CreateProfile:
+class CreateProfile(OperationRecord):
     """Create a profile by cloning the enterprise template."""
 
     phase: ClassVar[Phase] = "build"
@@ -29,21 +30,21 @@ class CreateProfile:
     verified_by: ClassVar[VerifiedBy] = "created"
     resource: ResourceKey
 
+    @override
     def needs(self) -> frozenset[ResourceKey]:
-        """None."""
         return frozenset()
 
+    @override
     def describe(self) -> str:
-        """The step's text."""
         return f"create {self.resource.label}"
 
-    def done(self, _shown: Shown) -> bool:
-        """Never: a reading shows the profile instead."""
+    @override
+    def done(self, shown: Shown) -> bool:
         return False
 
 
 @dataclass(frozen=True)
-class ProvisionEdge:
+class ProvisionEdge(OperationRecord):
     """Provision an edge on a profile."""
 
     phase: ClassVar[Phase] = "build"
@@ -55,22 +56,22 @@ class ProvisionEdge:
     model: str
     licence: str
 
+    @override
     def needs(self) -> frozenset[ResourceKey]:
-        """The profile."""
         return frozenset({self.profile})
 
+    @override
     def describe(self) -> str:
-        """The step's text."""
         text = f"provision {self.resource.label} on {self.profile.name} "
         return text + f"({self.model}, licence {self.licence})"
 
-    def done(self, _shown: Shown) -> bool:
-        """Never: a reading shows the edge instead."""
+    @override
+    def done(self, shown: Shown) -> bool:
         return False
 
 
 @dataclass(frozen=True)
-class SetDeviceSecretsOff:
+class SetDeviceSecretsOff(OperationRecord):
     """Turn the edge's secure device secrets off, as the UI does after provisioning."""
 
     phase: ClassVar[Phase] = "build"
@@ -79,21 +80,21 @@ class SetDeviceSecretsOff:
     verified_by: ClassVar[VerifiedBy] = "unread"
     resource: ResourceKey
 
+    @override
     def needs(self) -> frozenset[ResourceKey]:
-        """None."""
         return frozenset()
 
+    @override
     def describe(self) -> str:
-        """The step's text."""
         return f"turn device secrets off on {self.resource.label}"
 
-    def done(self, _shown: Shown) -> bool:
-        """Never: sent again while the edge is new."""
+    @override
+    def done(self, shown: Shown) -> bool:
         return False
 
 
 @dataclass(frozen=True)
-class AssignProfile:
+class AssignProfile(OperationRecord):
     """Move an existing edge to another profile."""
 
     phase: ClassVar[Phase] = "build"
@@ -103,21 +104,21 @@ class AssignProfile:
     resource: ResourceKey
     profile: ResourceKey
 
+    @override
     def needs(self) -> frozenset[ResourceKey]:
-        """The profile."""
         return frozenset({self.profile})
 
+    @override
     def describe(self) -> str:
-        """The step's text."""
         return f"assign {self.resource.label} to {self.profile.name}"
 
-    def done(self, _shown: Shown) -> bool:
-        """Never: the profile field compares instead."""
+    @override
+    def done(self, shown: Shown) -> bool:
         return False
 
 
 @dataclass(frozen=True)
-class CreateAddressGroup:
+class CreateAddressGroup(OperationRecord):
     """Create an address group with these prefixes."""
 
     phase: ClassVar[Phase] = "build"
@@ -127,21 +128,21 @@ class CreateAddressGroup:
     resource: ResourceKey
     prefixes: tuple[IPv4Network, ...]
 
+    @override
     def needs(self) -> frozenset[ResourceKey]:
-        """None."""
         return frozenset()
 
+    @override
     def describe(self) -> str:
-        """The step's text."""
         return f"create {self.resource.label}"
 
-    def done(self, _shown: Shown) -> bool:
-        """Never: a reading shows the group instead."""
+    @override
+    def done(self, shown: Shown) -> bool:
         return False
 
 
 @dataclass(frozen=True)
-class UpdateAddressGroup:
+class UpdateAddressGroup(OperationRecord):
     """Replace an address group's prefixes."""
 
     phase: ClassVar[Phase] = "build"
@@ -151,37 +152,37 @@ class UpdateAddressGroup:
     resource: ResourceKey
     prefixes: tuple[IPv4Network, ...]
 
+    @override
     def needs(self) -> frozenset[ResourceKey]:
-        """None."""
         return frozenset()
 
+    @override
     def describe(self) -> str:
-        """The step's text."""
         return f"update {self.resource.label}"
 
-    def done(self, _shown: Shown) -> bool:
-        """Never: the prefixes field compares instead."""
+    @override
+    def done(self, shown: Shown) -> bool:
         return False
 
 
 @dataclass(frozen=True)
-class _Delete:
+class _Delete(OperationRecord):
     phase: ClassVar[Phase] = "remove"
     writes: ClassVar[FieldPath | None] = None
     created: ClassVar[Created | None] = None
     verified_by: ClassVar[VerifiedBy] = "deleted"
     resource: ResourceKey
 
+    @override
     def needs(self) -> frozenset[ResourceKey]:
-        """None."""
         return frozenset()
 
+    @override
     def describe(self) -> str:
-        """The step's text."""
         return f"delete {self.resource.label}"
 
-    def done(self, _shown: Shown) -> bool:
-        """Never: a reading shows the resource gone instead."""
+    @override
+    def done(self, shown: Shown) -> bool:
         return False
 
 
@@ -225,36 +226,6 @@ CREATES: Final = (CreateProfile, ProvisionEdge, CreateAddressGroup)
 DELETES: Final = (DeleteEdge, DeleteProfile, DeleteAddressGroup)
 
 
-class OperationRecord(Protocol):
-    """What the engine knows about an operation, besides its call."""
-
-    phase: ClassVar[Phase]
-    writes: ClassVar[FieldPath | None]
-    created: ClassVar[Created | None]
-    verified_by: ClassVar[VerifiedBy]
-
-    @property
-    def resource(self) -> ResourceKey:
-        """The resource the call acts on."""
-        ...
-
-    def needs(self) -> frozenset[ResourceKey]:
-        """The other resources the call refers to."""
-        ...
-
-    def describe(self) -> str:
-        """The text of the step that makes the call."""
-        ...
-
-    def done(self, shown: Shown, /) -> bool:
-        """Whether *shown*, what a reading shows done, already holds the effect."""
-        ...
-
-
-def _recorded(op: Operation) -> OperationRecord:
-    return op
-
-
 def is_create(op: Operation) -> TypeIs[Create]:
     """Whether *op* creates its resource."""
     return isinstance(op, CREATES)
@@ -267,14 +238,14 @@ def is_delete(op: Operation) -> TypeIs[Delete]:
 
 def phase_of(op: Operation) -> Phase:
     """Whether *op* builds or removes."""
-    return _recorded(op).phase
+    return op.phase
 
 
 def needs(op: Operation) -> frozenset[ResourceKey]:
     """The other resources *op* refers to."""
-    return _recorded(op).needs()
+    return op.needs()
 
 
 def describe(op: Operation) -> str:
     """The text of the step that makes *op*'s call."""
-    return _recorded(op).describe()
+    return op.describe()
