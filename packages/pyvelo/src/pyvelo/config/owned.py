@@ -55,7 +55,7 @@ def owned(
     stand_in: bool,
 ) -> Owned:
     """The rule over one resource's flats; a *stand_in* previous drops left paths."""
-    left = _left(model, (previous, desired, observed), desired)
+    left = _left(model, desired, (previous, observed))
     before, wanted, seen = (
         _leaves(f, left, desired) for f in (previous, desired, observed)
     )
@@ -95,11 +95,11 @@ def _owned_paths(model: type[BaseModel]) -> Iterator[PathPattern]:
 
 
 def _left(
-    model: type[BaseModel], flats: tuple[Flat | None, ...], desired: Flat | None
+    model: type[BaseModel], desired: Flat | None, others: tuple[Flat | None, ...]
 ) -> frozenset[FieldPath]:
     found = {
         path[: len(pattern)]
-        for flat in flats
+        for flat in (desired, *others)
         if flat is not None
         for path in flat.leaves
         for pattern in owned_paths(model)
