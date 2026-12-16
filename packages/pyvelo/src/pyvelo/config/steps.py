@@ -147,6 +147,18 @@ def holding(
     )
 
 
+def _field_operations(kind: Kind, field: FieldPath) -> FieldOperations | None:
+    at = Location.of(field)
+    entry = None if at is None else FIELD_OPERATIONS.get((kind, at.name))
+    if at is None or entry is None:
+        return None
+    on_resource = at.name in _RESOURCE_SOURCES.get(kind, {})
+    on_segment = at.name in _SEGMENT_SOURCES.get(kind, {})
+    if on_resource and on_segment:
+        raise TypeError(f"{kind} {at.name} is bound on the resource and its segments")
+    return entry if (on_segment if at.segment else on_resource) else None
+
+
 def _operations(
     key: ResourceKey,
     desired: Resource | None,
@@ -157,8 +169,7 @@ def _operations(
     shown = observed.shown if observed is not None else frozenset()
     found: dict[FieldPath, Outcomes] = {}
     for field in sorted(fields):
-        entry = FIELD_OPERATIONS.get((key.kind, field[-1])) if field else None
-        if entry is not None:
+        if (entry := _field_operations(key.kind, field)) is not None:
             segment = at.segment if (at := Location.of(field)) is not None else None
             before, after = _value(seen, field), _value(desired, field)
             found[field] = [
