@@ -2,9 +2,8 @@
 
 import json
 import re
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from functools import cache
 from typing import (
     Annotated,
     TypeAliasType,
@@ -22,16 +21,15 @@ from pyvelo.config.ownership import (
     Granular,
     KeyedMap,
     Ordered,
-    OwnedWhenStated,
     Set,
     Shape,
     is_shape,
+    owned_when_stated,
 )
 from pyvelo.core.fields import is_union
 from pyvelo.core.json import ABSENT, Json, Value, is_dict, is_list
 
 type FieldPath = tuple[str, ...]
-type PathPattern = tuple[str | None, ...]
 
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
 _DECODER = json.JSONDecoder()
@@ -155,7 +153,7 @@ class _Walk:
             self.fixed.add(path)
         if value is None:
             _, marks = marked(annotation, metadata)
-            if _owned_when_stated(marks):
+            if owned_when_stated(marks):
                 self.left.add(path)
             return
         match shape:
@@ -182,38 +180,6 @@ def marked(
     """*annotation* unwrapped, and *metadata* followed by the markers inside it."""
     core, found = unwrap(annotation)
     return core, (*metadata, *found)
-
-
-def owned_when_stated(model: type[BaseModel], field: str) -> bool:
-    """Whether *model*'s *field* carries `OwnedWhenStated`."""
-    info = model.model_fields[field]
-    return _owned_when_stated(marked(info.annotation, info.metadata)[1])
-
-
-def _owned_when_stated(marks: Iterable[object]) -> bool:
-    return any(isinstance(mark, OwnedWhenStated) for mark in marks)
-
-
-@cache
-def owned_when_stated_paths(model: type[BaseModel]) -> tuple[PathPattern, ...]:
-    """The `OwnedWhenStated` field paths in *model*; None stands for any map key."""
-    return tuple(_owned_paths(model))
-
-
-def _owned_paths(model: type[BaseModel]) -> Iterator[PathPattern]:
-    for name, info in model.model_fields.items():
-        if owned_when_stated(model, name):
-            yield (name,)
-        core, shape = shape_of(info.annotation, info.metadata)
-        match shape:
-            case Granular() if is_model(core):
-                yield from ((name, *p) for p in owned_when_stated_paths(core))
-            case KeyedMap():
-                item, _ = unwrap(item_type(core))
-                if is_model(item):
-                    yield from ((name, None, *p) for p in owned_when_stated_paths(item))
-            case _:
-                pass
 
 
 def is_model(core: object) -> TypeIs[type[BaseModel]]:

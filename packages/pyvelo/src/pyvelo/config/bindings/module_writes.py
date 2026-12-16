@@ -15,9 +15,9 @@ from pyvelo.config.bindings.puts import (
     Put,
     SegmentPut,
 )
-from pyvelo.config.flatten import owned_when_stated
 from pyvelo.config.identity import ConfiguredWire, wire_of
 from pyvelo.config.model import Edge, Profile, ResourceKey
+from pyvelo.config.owned import kept
 from pyvelo.config.snapshot import EdgeWire, Module, ProfileWire, Snapshot, vco_id
 from pyvelo.core.json import Json, is_dict, same_json
 
@@ -35,8 +35,7 @@ def _puts(
 
 
 def _stated(model: BaseModel, field: str) -> bool:
-    unstated = getattr(model, field) is None
-    return not (unstated and owned_when_stated(type(model), field))
+    return not kept(type(model), field, getattr(model, field))
 
 
 def put_source[W: ConfiguredWire](

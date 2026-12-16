@@ -13,13 +13,13 @@ from pyvelo.config.flatten import (
     flatten,
     is_model,
     item_type,
-    owned_when_stated,
     render_path,
     shape_of,
     under,
 )
 from pyvelo.config.location import Location
 from pyvelo.config.model import Edge, Profile, Resource
+from pyvelo.config.owned import kept
 from pyvelo.config.ownership import Granular, KeyedMap, Ordered, Set
 from pyvelo.config.read import field_adapter
 from pyvelo.config.state import with_changes
@@ -78,7 +78,7 @@ def written(
     segments = {s: dict(v) for s, v in _segments(observed).items()}
     for at in sorted(fields, key=lambda f: f.path):
         value = _desired(desired, at) if new else _rebuilt(model, at, leaves)
-        if new and value is None and owned_when_stated(_owner(model, at), at.name):
+        if new and kept(_owner(model, at), at.name, value):
             continue
         if at.segment is None:
             parts[at.name] = value
