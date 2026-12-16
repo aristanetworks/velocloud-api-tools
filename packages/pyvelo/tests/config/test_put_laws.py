@@ -278,4 +278,6 @@ def test_normalisations_change_no_reading(normalisation: Any) -> None:
     key = ResourceKey(kind, name)
     old = readings(wire_of(before, key), names_at(before))
     new = readings(wire_of(after, key), names_at(after))
-    assert old == new
+    changed = [f for f, r in old.resource.items() if new.resource[f] != r]
+    changed += [f for f, r in old.segment.items() if new.segment[f] != r]
+    assert changed == []

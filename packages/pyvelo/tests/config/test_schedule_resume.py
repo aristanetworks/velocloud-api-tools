@@ -18,8 +18,8 @@ from schedule_helpers import (
     observed,
     observed_after,
     observed_flats,
-    planned,
     rendered,
+    scheduled,
 )
 
 
@@ -115,7 +115,7 @@ def test_an_edge_read_as_its_file_right_after_provisioning_gets_its_secrets_call
     docs = with_edge(DOCS, bare)
     seen = observed(docs)
     recorded = {k: o for k, o in seen.items() if k != SPOKE_2}
-    resumed = schedule(planned(docs, seen, recorded), docs, seen)
+    resumed = scheduled(docs, recorded, {SPOKE_2: seen[SPOKE_2]})
     assert rendered(resumed.steps) == [
         "turn device secrets off on Edge ut1-spoke-2",
         "write Edge ut1-spoke-2 deviceSettings",
