@@ -44,8 +44,10 @@ from schedule_documents import (
 from schedule_helpers import planned, refused_steps
 
 SPOKE_B = ResourceKey("Profile", "ut1-spoke-b")
-HUB_1_USED = (
-    "Profile ut1-spoke refers to Edge ut1-hub-1, which does not exist after this step"
+HUB_1_USED = tuple(
+    f'Profile ut1-spoke segments["Global Segment"].vpn.{field} refers to'
+    " Edge ut1-hub-1, which does not exist after this step"
+    for field in ("hubs", "backhaul")
 )
 
 
@@ -133,7 +135,7 @@ def test_deleting_a_listed_hub_first_is_refused() -> None:
     p = planned(docs, SEEN)
     steps = [Call(DeleteEdge(HUB_1)), write(p, SPOKE, "deviceSettings")]
     error = refused_steps(steps, p, docs, SEEN)
-    assert (error.step, error.problems) == (1, (HUB_1_USED,))
+    assert (error.step, error.problems) == (1, HUB_1_USED)
 
 
 def test_removing_a_vlan_drops_the_edges_entries() -> None:
@@ -235,7 +237,7 @@ def test_a_dangling_reference_already_in_the_vco_is_reported_not_refused() -> No
     docs = replace(docs, edges={**docs.edges, SPOKE_1.name: readdressed})
     p = planned(docs, seen)
     steps = [write(p, SPOKE_1, "deviceSettings")]
-    assert check_steps(steps, p, docs, seen, {}) == (HUB_1_USED,)
+    assert check_steps(steps, p, docs, seen, {}) == HUB_1_USED
 
 
 def test_a_step_left_out_fails_the_final_check() -> None:

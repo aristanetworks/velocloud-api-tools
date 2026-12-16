@@ -2,6 +2,7 @@
 
 import functools
 from collections.abc import Collection, Iterable, Iterator
+from dataclasses import dataclass
 from typing import get_args, get_origin
 
 from pydantic import BaseModel
@@ -26,12 +27,52 @@ from pyvelo.config.steps import Call, binding_field, holding, render_step, sourc
 from pyvelo.core.fields import is_union
 
 
+@dataclass(frozen=True)
+class MissingResource:
+    """A `Ref` at *path* of *referrer* names *target*, which does not exist."""
+
+    referrer: ResourceKey
+    path: FieldPath
+    target: ResourceKey
+
+    @property
+    def message(self) -> str:
+        """The problem as one line of text."""
+        return (
+            f"{self.referrer.label} {render_path(self.path)} refers to"
+            f" {self.target.label}, which does not exist after this step"
+        )
+
+
+@dataclass(frozen=True)
+class MissingKey:
+    """A `KeysOf` at *path* of *referrer* names *name*, which *target*'s map lacks."""
+
+    referrer: ResourceKey
+    path: FieldPath
+    name: str
+    target: ResourceKey
+    map_path: FieldPath
+
+    @property
+    def message(self) -> str:
+        """The problem as one line of text."""
+        return (
+            f"{self.referrer.label} {render_path(self.path)} names {self.name},"
+            f" which {self.target.label} {render_path(self.map_path)} lacks"
+            " after this step"
+        )
+
+
+type Dangling = MissingResource | MissingKey
+
+
 def unresolved(
     state: State, among: Iterable[ResourceKey] | None = None
-) -> tuple[str, ...]:
+) -> tuple[Dangling, ...]:
     """Each unresolved `Ref` and `KeysOf` of the existing resources (those *among*)."""
     keys = state.exists if among is None else state.exists.intersection(among)
-    problems: dict[str, None] = {}
+    problems: dict[Dangling, None] = {}
     for key in sorted(keys, key=resource_order):
         for at in state.binding_fields(key):
             for site in state.sites(key, at):
@@ -39,20 +80,19 @@ def unresolved(
     return tuple(problems)
 
 
-def _site_problems(state: State, key: ResourceKey, site: MarkerSite) -> Iterator[str]:
+def _site_problems(
+    state: State, key: ResourceKey, site: MarkerSite
+) -> Iterator[Dangling]:
     if (target := site.target) is not None:
         if target not in state.exists:
-            yield (
-                f"{key.label} refers to {target.label},"
-                " which does not exist after this step"
-            )
+            yield MissingResource(key, site.path, target)
     elif isinstance(site.marker, KeysOf):
         yield from _lacking(state, key, site.marker, site.value, site.path)
 
 
 def _lacking(
     state: State, key: ResourceKey, marker: KeysOf, value: object, path: FieldPath
-) -> Iterator[str]:
+) -> Iterator[Dangling]:
     if not isinstance(value, dict):
         return
     dropped = state.dropped.get((key, binding_field(path)), frozenset())
@@ -65,11 +105,7 @@ def _lacking(
             continue
         for name in names:
             if name not in available:
-                yield (
-                    f"{key.label} {render_path(path)} names {name}, which"
-                    f" {target.label} {render_path(marker.path)} lacks"
-                    " after this step"
-                )
+                yield MissingKey(key, path, name, target, marker.path)
 
 
 def call_problems(state: State, step: Call, foreign: Foreign) -> list[str]:
@@ -154,7 +190,10 @@ def _held(state: State, key: ResourceKey, at: FieldPath) -> bool:
 
 
 def final_problems(
-    state: State, plan: Plan, desired: Collection[ResourceKey], known: Collection[str]
+    state: State,
+    plan: Plan,
+    desired: Collection[ResourceKey],
+    known: Collection[Dangling],
 ) -> list[str]:
     """What the final state lacks of the files, and its new dangling references."""
     problems = [
@@ -169,6 +208,7 @@ def final_problems(
         if key not in desired or key not in state.exists:
             continue
         written = state.written.get(key, [])
+        unmet: dict[FieldPath, None] = {}
         for change in comparison.changes:
             at = binding_field(change.path)
             if (
@@ -180,8 +220,10 @@ def final_problems(
                 or state.covered(key, change)
             ):
                 continue
-            problems.append(
-                f"{key.label} {render_path(at)} is not as the files state it"
-            )
-    problems += (p for p in unresolved(state) if p not in known)
-    return list(dict.fromkeys(problems))
+            unmet[at] = None
+        problems += (
+            f"{key.label} {render_path(at)} is not as the files state it"
+            for at in unmet
+        )
+    problems += (p.message for p in unresolved(state) if p not in known)
+    return problems

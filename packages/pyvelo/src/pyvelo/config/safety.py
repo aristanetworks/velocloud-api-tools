@@ -146,7 +146,8 @@ def check_steps(
             _apply_write(state, comparisons, step)
         touched = state.touched(step.resource)
         if after := [p for p in unresolved(state, touched) if p not in known]:
-            raise ScheduleRefused(number, tuple(after), render_step(step))
+            messages = tuple(p.message for p in after)
+            raise ScheduleRefused(number, messages, render_step(step))
     if end := final_problems(state, plan, wanted, known):
         raise ScheduleRefused("end", tuple(end))
-    return initial
+    return tuple(p.message for p in initial)
