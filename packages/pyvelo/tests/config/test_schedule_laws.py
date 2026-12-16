@@ -2,7 +2,7 @@ from config_strategies import Drawn, documents, edges, targets
 from drawn_documents import as_documents
 from hypothesis import assume, example, given
 from hypothesis import strategies as st
-from pyvelo.config.model import Edge, Target
+from pyvelo.config.model import Edge, ResourceKey, Target
 from pyvelo.config.operations.change import SetDeviceSecretsOff
 from pyvelo.config.operations.create import CreateProfile, ProvisionEdge
 from pyvelo.config.plan import plan_offline
@@ -21,7 +21,11 @@ def test_every_generated_build_is_safe(target: Target, drawn: Drawn) -> None:
     docs = as_documents(target, drawn)
     steps = schedule(plan_offline(docs), docs, {}).steps
     calls = [(i, s.operation) for i, s in enumerate(steps) if isinstance(s, Call)]
-    created = {op.resource: i for i, op in calls if isinstance(op, CreateProfile)}
+    creates = [(i, op) for i, op in calls if isinstance(op, CreateProfile)]
+    assert [op.resource for _, op in creates] == [
+        ResourceKey("Profile", drawn.profile.name)
+    ]
+    created = {op.resource: i for i, op in creates}
     provisions = [(i, op) for i, op in calls if isinstance(op, ProvisionEdge)]
     assert all(created[op.profile] < i for i, op in provisions)
     assert len(provisions) == len(drawn.edges)

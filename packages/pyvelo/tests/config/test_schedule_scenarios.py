@@ -105,6 +105,7 @@ def test_new_profile_drops_vlan_1_and_moves_its_ports_in_one_write(
     built = {k: o for k, o in observed(docs).items() if k != SPOKE}
     result = run(docs, built, spoke_template())
     assert rendered(result.steps) == SPOKE_PROFILE_SETTINGS
+    assert {step.phase for step in result.steps} == {"build"}
     settings = result.steps[3]
     assert isinstance(settings, Write)
     corporate = [c for c in settings.changes if c.path[:2] == ("vlans", "Corporate")]
