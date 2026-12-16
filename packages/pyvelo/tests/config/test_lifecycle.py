@@ -283,3 +283,79 @@ async def test_after_any_verified_step_each_resource_is_built_recorded_or_to_cre
         for key, _ in DOCS.resources()
     }
     assert found == expected
+
+
+RESUMES: Final = (
+    (
+        Life.TO_CREATE,
+        "test_execute_pending",
+        "test_a_pending_create_that_made_nothing_creates_again",
+    ),
+    (
+        Life.BUILDING,
+        "test_execute_pending",
+        "test_a_lost_create_answer_is_claimed_on_resume",
+    ),
+    (
+        Life.ABANDONED,
+        "test_execute_pending",
+        "test_a_pending_create_no_longer_in_the_files_is_deleted",
+    ),
+    (
+        Life.UNMARKED,
+        "test_execute_resume",
+        "test_u1_resumes_after_a_failed_read_following_a_create",
+    ),
+    (Life.BUILDING, "test_execute_resume", "test_u1_resumes_after_every_step"),
+    (Life.RECORDED, "test_execute_resume", "test_u1_resumes_after_every_step"),
+    (
+        Life.GUARDED,
+        "test_execute_guard",
+        "test_a_new_profile_changed_outside_the_run_is_refused",
+    ),
+    (
+        Life.BUILDING,
+        "test_execute_guard",
+        "test_a_lost_write_answer_does_not_trip_the_guard",
+    ),
+    (
+        Life.BUILDING,
+        "test_run",
+        "test_an_outside_edit_equal_to_the_step_in_flight_is_accepted",
+    ),
+    (
+        Life.GUARDED,
+        "test_execute_guard",
+        "test_an_outside_edit_under_a_lost_write_is_refused",
+    ),
+    (
+        Life.BUILDING,
+        "test_execute_guard",
+        "test_a_lost_profile_write_resumes_when_the_edges_reading_is_unaffected",
+    ),
+    (
+        Life.GONE,
+        "test_execute_pending",
+        "test_a_lost_delete_of_a_create_no_longer_in_the_files_is_finished",
+    ),
+    (
+        Life.GUARDED,
+        "test_run",
+        "test_a_hub_edited_while_building_is_guarded_and_left_alone",
+    ),
+)
+
+
+def test_every_life_a_stopped_run_can_leave_has_a_resume_test() -> None:
+    assert {life for life, _, _ in RESUMES} == {
+        Life.TO_CREATE,
+        Life.UNMARKED,
+        Life.BUILDING,
+        Life.GUARDED,
+        Life.ABANDONED,
+        Life.GONE,
+        Life.RECORDED,
+    }
+    here = Path(__file__).parent
+    for _, module, name in RESUMES:
+        assert f"def {name}(" in (here / f"{module}.py").read_text()
