@@ -1,9 +1,18 @@
 import pickle
 from collections.abc import Generator
 from contextlib import contextmanager
+from pathlib import Path
 
 import pytest
+from pyvelo.config import steps
+from pyvelo.config.bindings.resources_ops import CREATION_CALLS
+from pyvelo.config.model import ResourceKey
+from pyvelo.config.model.common import GLOBAL_SEGMENT
+from pyvelo.config.operations.roles import EnableHub
 from pyvelo.config.safety import ScheduleRefused
+from pyvelo.config.schedule import schedule
+from schedule_edits import two_hubs
+from schedule_helpers import planned, refusal
 
 REFUSAL = ScheduleRefused(3, ("Edge e refers to Profile p",), "delete Profile p")
 
@@ -40,3 +49,21 @@ def test_a_refusal_is_hashable() -> None:
     same = ScheduleRefused(3, ("Edge e refers to Profile p",), "delete Profile p")
     assert hash(REFUSAL) == hash(same)
     assert {REFUSAL, same} == {REFUSAL}
+
+
+def test_creates_that_need_each_other_are_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    others = {"hub-a": "hub-b-1", "hub-b": "hub-a-1"}
+
+    def enable_other(key: ResourceKey) -> EnableHub:
+        return EnableHub(key, ResourceKey("Edge", others[key.name]), GLOBAL_SEGMENT)
+
+    monkeypatch.setattr(
+        steps, "CREATION_CALLS", {**CREATION_CALLS, "Profile": (enable_other,)}
+    )
+    docs = two_hubs(tmp_path)
+    assert str(refusal(lambda: schedule(planned(docs, {}), docs, {}))) == (
+        "refused: Profile hub-a, Profile hub-b, Edge hub-a-1, Edge hub-b-1"
+        " each need another of them before their create"
+    )

@@ -143,7 +143,11 @@ def _build(found: Found, created: set[ResourceKey], wanted: Wanted) -> list[Step
             m: set(members) & {n for s in found[m].build[: heads[m]] for n in _needs(s)}
             for m in members
         }
-        for (first,) in _ordered(members, creates):
+        for heads_cycle in _ordered(members, creates):
+            first = heads_cycle[0]
+            if len(heads_cycle) > 1:
+                labels = ", ".join(key.label for key in heads_cycle)
+                _refuse([f"{labels} each need another of them before their create"])
             steps += found[first].build[: heads[first]]
         steps += [s for m in members for s in found[m].build[heads[m] :]]
     return steps
