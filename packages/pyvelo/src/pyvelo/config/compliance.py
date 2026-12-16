@@ -1,0 +1,216 @@
+"""Which profile modules lack the blocks a UI save adds, decided and listed.
+
+complying = a read profile module holds every key of the release's fill.
+"""
+
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Final, NamedTuple
+
+from pyvelo.config.bindings.helpers import module_data
+from pyvelo.config.completion import Decision, FillAction, Inputs, WriteKind, decide
+from pyvelo.config.load import Documents
+from pyvelo.config.model import ResourceKey
+from pyvelo.config.plan import resource_order
+from pyvelo.config.read import Holds
+from pyvelo.config.snapshot import Snapshot
+from pyvelo.config.state import EMPTY, ModuleKey, State
+from pyvelo.config.steps import Step, Write, holding
+from pyvelo.wire.fills import (
+    FILLED_MODULES,
+    Fill,
+    FilledModule,
+    WirePath,
+    fill_for,
+    missing,
+)
+
+type Lacking = Mapping[ResourceKey, Mapping[FilledModule, tuple[WirePath, ...]]]
+"""Per read profile, each module that does not comply and the fill's paths it lacks."""
+
+
+def release_fill(snapshot: Snapshot) -> Fill | None:
+    """The fill of the release *snapshot* was read from, when read and known."""
+    return None if snapshot.release is None else fill_for(snapshot.release)
+
+
+def noncomplying(snapshot: Snapshot, fill: Fill) -> Lacking:
+    """The read profile modules that do not comply with *fill*."""
+    found: dict[ResourceKey, dict[FilledModule, tuple[WirePath, ...]]] = {}
+    for name, wire in snapshot.profiles.items():
+        for module in fill.modules:
+            if paths := missing(module, module_data(wire, module), fill):
+                found.setdefault(ResourceKey("Profile", name), {})[module] = paths
+    return found
+
+
+def _write_kind(
+    module: FilledModule, writes: Sequence[Write], *, read: bool
+) -> WriteKind:
+    if not any(w.source == module for w in writes):
+        return WriteKind.NONE
+    return WriteKind.ORDINARY if read else WriteKind.CREATION
+
+
+def _held(holds: Holds, key: ModuleKey) -> str | None:
+    """Why the read holds *key*'s module, or None when it does not."""
+    held = holds.get(key.resource, {})
+    path = holding("Profile", held, key.module)
+    return None if path is None else held[path]
+
+
+def decisions(  # noqa: PLR0913 (the table's inputs, each from its own part of the run)
+    snapshot: Snapshot,
+    documents: Documents,
+    state: State,
+    steps: Sequence[Step],
+    *,
+    fill: Fill | None,
+    lacking: Lacking,
+    holds: Holds,
+    completing: bool,
+) -> dict[ModuleKey, Decision]:
+    """The completion table's decision for each profile module the run reads or writes.
+
+    A profile not yet read is created this run: it neither complies nor is recorded.
+    A completing run does not complete a module the read holds, as no write of it
+    may be sent.
+    """
+    if fill is None:
+        return {}
+    by_profile: dict[ResourceKey, list[Write]] = {
+        ResourceKey("Profile", name): [] for name in snapshot.profiles
+    }
+    for step in steps:
+        if isinstance(step, Write) and step.resource.kind == "Profile":
+            by_profile.setdefault(step.resource, []).append(step)
+    found: dict[ModuleKey, Decision] = {}
+    for key, written in by_profile.items():
+        read = key.name in snapshot.profiles
+        in_files = documents.get(key) is not None
+        for module in fill.modules:
+            at = ModuleKey(key, module)
+            inputs = Inputs(
+                in_files=in_files,
+                write=_write_kind(module, written, read=read),
+                recorded=read and at in state.completed,
+                complies=in_files and read and module not in lacking.get(key, {}),
+                completing=completing and _held(holds, at) is None,
+            )
+            found[at] = decide(inputs)
+    return found
+
+
+def no_op_writes(
+    steps: Sequence[Step], decided: Mapping[ModuleKey, Decision]
+) -> tuple[Step, ...]:
+    """*steps* with a write per module the table completes with a no-op write.
+
+    The writes go at the end of the build phase.
+    """
+    added = [
+        Write(key.resource, key.module, (), "build")
+        for key, decision in decided.items()
+        if decision.fill is FillAction.NO_OP_WRITE
+    ]
+    split = next((n for n, s in enumerate(steps) if s.phase == "remove"), len(steps))
+    return (*steps[:split], *added, *steps[split:])
+
+
+class Listed(NamedTuple):
+    """A module listed as not complying."""
+
+    paths: tuple[WirePath, ...]
+    """The fill's paths it lacks; none for a profile not read."""
+    held: str | None
+    """Why the read holds it, when it does: a completing run leaves it as it is."""
+
+
+@dataclass(frozen=True)
+class Compliance:
+    """What a read release and its fill say about the profile modules a run lists."""
+
+    release: str
+    known: bool
+    """The release has a fill."""
+    listed: Mapping[ModuleKey, Listed]
+
+
+def _order(key: ModuleKey) -> tuple[tuple[int, str], int]:
+    return resource_order(key.resource), FILLED_MODULES.index(key.module)
+
+
+def compliance(
+    release: str | None,
+    decided: Mapping[ModuleKey, Decision],
+    lacking: Lacking,
+    holds: Holds,
+    *,
+    known: bool,
+) -> Compliance | None:
+    """The modules *decided* lists and what each lacks; None for an unread VCO."""
+    if release is None:
+        return None
+    listed = sorted((k for k, d in decided.items() if d.listed), key=_order)
+    return Compliance(
+        release,
+        known=known,
+        listed={
+            k: Listed(lacking.get(k.resource, {}).get(k.module, ()), _held(holds, k))
+            for k in listed
+        },
+    )
+
+
+def observed_compliance(snapshot: Snapshot, documents: Documents) -> Compliance | None:
+    """What a plan would list for *snapshot* with no state, write, hold or completion.
+
+    A run may list fewer: its writes complete modules, and it can hold a module.
+    """
+    fill = release_fill(snapshot)
+    lacking = {} if fill is None else noncomplying(snapshot, fill)
+    decided = decisions(
+        snapshot,
+        documents,
+        EMPTY,
+        (),
+        fill=fill,
+        lacking=lacking,
+        holds={},
+        completing=False,
+    )
+    return compliance(snapshot.release, decided, lacking, {}, known=fill is not None)
+
+
+_COMPLETING: Final[Mapping[tuple[bool, bool], str]] = {
+    (False, False): "a completing run adds them",
+    (True, False): "a completing run adds those not held",
+    (True, True): "a completing run leaves held modules as they are",
+}
+"""What a completing run does, by (any listed module held, every one held)."""
+
+
+def _lines(found: Compliance) -> Iterator[str]:
+    if not found.known:
+        yield (
+            f"no fill known for VCO release {found.release}: profile modules are"
+            " neither checked nor completed"
+        )
+        return
+    for key, (paths, held) in found.listed.items():
+        lacks = ", ".join(".".join(path) for path in paths) or "not read yet"
+        reason = "" if held is None else f" (held: {held})"
+        label = f"{key.resource.label} {key.module}"
+        yield f"{label} lacks blocks a UI save adds: {lacks}{reason}"
+    if count := len(found.listed):
+        modules = (
+            "1 profile module lacks" if count == 1 else f"{count} profile modules lack"
+        )
+        held = [v.held is not None for v in found.listed.values()]
+        does = _COMPLETING[any(held), all(held)]
+        yield f"{modules} blocks a UI save adds; {does}"
+
+
+def render_compliance(found: Compliance | None) -> str:
+    """A line per listed module and their count, or that the release has no fill."""
+    return "" if found is None else "".join(f"{line}\n" for line in _lines(found))

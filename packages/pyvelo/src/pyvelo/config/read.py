@@ -214,6 +214,15 @@ def observed_flat(observation: Observation) -> Flat:
     )
 
 
+type Holds = Mapping[ResourceKey, Mapping[FieldPath, str]]
+"""The paths each resource's reading holds, with why."""
+
+
+def holds_of(seen: Seen) -> Holds:
+    """The paths each resource's reading holds, for those that hold any."""
+    return {key: o.held for key, o in seen.items() if o.held}
+
+
 def observed_flats(seen: Seen) -> dict[ResourceKey, Flat]:
     """Each resource's `observed_flat`."""
     return {key: observed_flat(o) for key, o in seen.items()}

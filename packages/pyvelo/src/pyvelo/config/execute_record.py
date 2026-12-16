@@ -26,13 +26,14 @@ from pyvelo.config.compare import (
     same_value,
 )
 from pyvelo.config.completion import Decision, FillAction, Record
+from pyvelo.config.compliance import Lacking
 from pyvelo.config.flatten import FieldPath, Flat, flatten, starts_with, within
 from pyvelo.config.life import UNDER_CONSTRUCTION, Life
 from pyvelo.config.lifecycle import LifecycleError, planned_life, possible
 from pyvelo.config.model import ResourceKey, Wanted
 from pyvelo.config.operations import Operation, is_create, is_delete
 from pyvelo.config.plan import Plan, resource_order
-from pyvelo.config.read import Observation, Seen, observed_flat
+from pyvelo.config.read import Holds, Observation, Seen, observed_flat
 from pyvelo.config.snapshot import Module, Snapshot
 from pyvelo.config.state import (
     Building,
@@ -60,7 +61,7 @@ from pyvelo.config.store_writes import (
     unstepped,
 )
 from pyvelo.core.json import ABSENT
-from pyvelo.wire.fills import Fill, is_filled_module
+from pyvelo.wire.fills import Fill, FilledModule, WirePath, is_filled_module
 
 _SETTLED: Final = frozenset({FieldOutcome.CONVERGED, FieldOutcome.RELEASED})
 
@@ -77,7 +78,7 @@ class Context:
     plan: Plan
     previous: dict[ResourceKey, Flat]
     version: Callable[[], str]
-    holds: Mapping[ResourceKey, Mapping[FieldPath, str]]
+    holds: Holds
     """The paths the plan's reading held, by resource."""
     scheduled: frozenset[ResourceKey]
     """The resources the schedule has steps for."""
@@ -87,6 +88,10 @@ class Context:
     )
     fill: Fill | None = None
     """The fill of the VCO's release, when one is known."""
+    lacking: Lacking = field(
+        default_factory=dict[ResourceKey, Mapping[FilledModule, tuple[WirePath, ...]]]
+    )
+    """The read profile modules lacking blocks of the fill, with the paths."""
     today: date = field(default_factory=lambda: datetime.now(UTC).date())
     """The UTC date a completion is recorded on."""
     written: set[ModuleKey] = field(default_factory=set[ModuleKey])

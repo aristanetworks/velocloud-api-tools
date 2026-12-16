@@ -11,6 +11,7 @@ from pyvelo.client import VcoClient
 from pyvelo.client.credentials import get_vco_credentials
 from pyvelo.client.exceptions import VcoCredentialsError
 from pyvelo.client.protocol import VcoClientProtocol
+from pyvelo.config.compliance import observed_compliance, render_compliance
 from pyvelo.config.load import Documents, load_documents
 from pyvelo.config.model import json_schemas
 from pyvelo.config.observe import ObserveError, observe
@@ -67,6 +68,8 @@ def main(
             return 1
         observations = read_snapshot(snapshot)
         sys.stdout.write(render_observations(observations))
+        compliance = observed_compliance(snapshot, documents)
+        sys.stdout.write(render_compliance(compliance))
         return 4 if any(o.held for o in observations.values()) else 0
     result = plan_offline(documents)
     sys.stdout.write(render_plan(result))

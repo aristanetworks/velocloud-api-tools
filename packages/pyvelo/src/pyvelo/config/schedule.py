@@ -11,6 +11,7 @@ from dataclasses import dataclass
 
 from pyvelo.config import supported
 from pyvelo.config.compare import Action, FieldOutcome, ResourceComparison
+from pyvelo.config.compliance import Compliance
 from pyvelo.config.defaults import with_defaults
 from pyvelo.config.flatten import FieldPath, render_path
 from pyvelo.config.load import Documents
@@ -46,6 +47,8 @@ class Schedule:
     steps: tuple[Step, ...]
     held: tuple[Hold, ...]
     reported: tuple[str, ...]
+    compliance: Compliance | None = None
+    """Set by a run; None when the VCO was not read or before a run sets it."""
 
 
 def _refuse(problems: Iterable[str]) -> None:

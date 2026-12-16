@@ -11,13 +11,14 @@ from execute_helpers import (
     converged,
     record_all,
     run,
+    store_text,
     u1_applied,
     writes,
 )
 from fake_vco import UPDATE, FakeVco, held
 from lab_stages import SPOKE_EDGES_STAGE
 from lab_vco import RELEASE
-from pyvelo.config import run as run_module
+from pyvelo.config import compliance as compliance_module
 from pyvelo.config.completion import (
     CompletionError,
     Decision,
@@ -30,12 +31,14 @@ from pyvelo.config.model import Profile
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.profile import Segment
 from pyvelo.config.run_report import RunReport
+from pyvelo.config.schedule_io import render_schedule
 from pyvelo.config.state import Completion, ModuleKey
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.steps import Write, render_step
 from pyvelo.wire.fills import FILLED_MODULES, Fill, FilledModule, fill_for, missing
 from schedule_documents import DOCS, with_guest_lease, with_profile
 from schedule_helpers import HUB, SPOKE
+from segment_helpers import unreadable_default_rule
 
 type Row = dict[str, Any]
 
@@ -159,7 +162,7 @@ async def test_a_completion_the_table_cannot_decide_is_reported_unsent(
         raise CompletionError(f"{inputs}: cannot occur")
 
     fake, _ = await without_snmp(tmp_path)
-    monkeypatch.setattr(run_module, "decide", impossible)
+    monkeypatch.setattr(compliance_module, "decide", impossible)
     report = await run(fake, LEASE_8, tmp_path)
     assert report.refused is not None
     assert report.refused.endswith("cannot occur")
@@ -248,3 +251,111 @@ async def test_a_completed_profile_that_stops_stating_backhaul_empties_it(
     assert global_segment(module_row(fake, SPOKE.name))["vpn"]["backHaulEdges"] == []
     assert completed_in(root) == FILLED
     assert await converged(fake, docs, root)
+
+
+LISTED: Final = (
+    "Profile ut1-hub QOS lacks blocks a UI save adds: qoe\n"
+    "Profile ut1-spoke deviceSettings lacks blocks a UI save adds: ha, snmp\n"
+    "2 profile modules lack blocks a UI save adds; a completing run adds them\n"
+)
+
+
+def rendered(report: RunReport) -> str:
+    assert report.schedule is not None
+    return render_schedule(report.schedule)
+
+
+async def test_an_ordinary_run_lists_modules_lacking_blocks_and_fills_none(
+    tmp_path: Path,
+) -> None:
+    fake, _ = await without_snmp(tmp_path)
+    report = await run(fake, U1, tmp_path)
+    assert report.ok
+    assert rendered(report) == LISTED
+    assert writes(fake) == []
+    assert completed_in(tmp_path) == set()
+
+
+@pytest.mark.parametrize("recorded", [False, True])
+async def test_a_completing_run_writes_each_lacking_module_and_records_every_module(
+    tmp_path: Path, *, recorded: bool
+) -> None:
+    fake, store = await without_snmp(tmp_path)
+    if recorded:
+        store.set_completed(SPOKE_SETTINGS, Completion(RELEASE, date(2026, 12, 1)))
+    report = await run(fake, U1, tmp_path, complete=True)
+    assert report.ok
+    assert rendered(report) == (
+        "build\n"
+        "  1. write Profile ut1-hub QOS (completes: added qoe)\n"
+        "  2. write Profile ut1-spoke deviceSettings (completes: added ha, snmp)\n"
+    )
+    assert writes(fake) == [UPDATE, UPDATE]
+    for module in FILLED_MODULES:
+        assert lacking(fake, HUB.name, module) == ()
+        assert lacking(fake, SPOKE.name, module) == ()
+    assert completed_in(tmp_path) == FILLED
+
+
+@pytest.mark.parametrize("complete", [False, True])
+async def test_after_a_completing_run_the_next_plans_nothing_and_lists_nothing(
+    tmp_path: Path, *, complete: bool
+) -> None:
+    fake, _ = await without_snmp(tmp_path)
+    assert (await run(fake, U1, tmp_path, complete=True)).ok
+    stored, sent = store_text(tmp_path), len(writes(fake))
+    report = await run(fake, U1, tmp_path, complete=complete)
+    assert report.ok
+    assert report.plan is not None
+    assert report.plan.resources == ()
+    assert rendered(report) == ""
+    assert len(writes(fake)) == sent
+    assert store_text(tmp_path) == stored
+
+
+async def test_a_completing_run_over_complying_modules_records_them_unsent(
+    tmp_path: Path,
+) -> None:
+    fake = FakeVco(SPOKE_EDGES_STAGE)
+    edit_module(fake, HUB.name, lambda row: row["data"].setdefault("snmp", {}))
+    hub_qos = module_row(fake, HUB.name, "QOS")
+    fake.store.other_writer(hub_qos["id"], lambda row: row["data"].update(qoe={}))
+    store = FolderStore(tmp_path, DOCS.target.name)
+    await record_all(fake, U1, store)
+    report = await run(fake, U1, tmp_path)
+    assert rendered(report) == ""
+    assert completed_in(tmp_path) == set()
+    report = await run(fake, U1, tmp_path, complete=True)
+    assert report.ok
+    assert rendered(report) == ""
+    assert writes(fake) == []
+    assert completed_in(tmp_path) == FILLED
+
+
+async def test_a_completing_run_lists_a_held_module_and_completes_the_rest(
+    tmp_path: Path,
+) -> None:
+    fake = FakeVco(SPOKE_EDGES_STAGE)
+    edit_module(fake, SPOKE.name, lambda row: row["data"].pop("snmp"))
+    for profile in (HUB.name, SPOKE.name):
+        fake.store.other_writer(
+            module_row(fake, profile, "QOS")["id"],
+            lambda row: unreadable_default_rule(row["data"]["segments"][0]),
+        )
+    await record_all(fake, U1, FolderStore(tmp_path, DOCS.target.name))
+    report = await run(fake, U1, tmp_path, complete=True)
+    lines = rendered(report).splitlines()
+    assert lines[:2] == [
+        "build",
+        "  1. write Profile ut1-spoke deviceSettings (completes: added snmp)",
+    ]
+    assert lines[-2].startswith(
+        "Profile ut1-hub QOS lacks blocks a UI save adds: qoe (held: "
+    )
+    assert lines[-1] == (
+        "1 profile module lacks blocks a UI save adds; a completing run leaves held"
+        " modules as they are"
+    )
+    assert writes(fake) == [UPDATE]
+    assert lacking(fake, HUB.name, "QOS") == (("qoe",),)
+    assert ModuleKey(HUB, "QOS") not in completed_in(tmp_path)

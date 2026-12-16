@@ -8,12 +8,13 @@ from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import GetApplicationsResult
 from pyvelo.config.bindings.helpers import module_data
 from pyvelo.config.compare import same_value
-from pyvelo.config.completion import (
-    CompletionError,
-    Decision,
-    Inputs,
-    WriteKind,
-    decide,
+from pyvelo.config.completion import CompletionError
+from pyvelo.config.compliance import (
+    compliance,
+    decisions,
+    no_op_writes,
+    noncomplying,
+    release_fill,
 )
 from pyvelo.config.defaults import with_defaults
 from pyvelo.config.execute import execute
@@ -25,7 +26,6 @@ from pyvelo.config.identity import (
     ids_by_name,
     locate_all,
     on_id_lines,
-    wires_of,
 )
 from pyvelo.config.life import Life
 from pyvelo.config.lifecycle import LifecycleError, life_of, scheduled_life
@@ -38,6 +38,7 @@ from pyvelo.config.plan import Plan, resource_order
 from pyvelo.config.read import (
     Observation,
     Seen,
+    holds_of,
     observed_flat,
     observed_flats,
     read_snapshot,
@@ -47,7 +48,7 @@ from pyvelo.config.run_report import RunReport, Stuck, guard_reason
 from pyvelo.config.safety import ScheduleRefused
 from pyvelo.config.schedule import Schedule, schedule
 from pyvelo.config.schedule_io import plan_from
-from pyvelo.config.snapshot import ProfileWire, Snapshot
+from pyvelo.config.snapshot import Snapshot
 from pyvelo.config.state import (
     Building,
     ModuleKey,
@@ -57,14 +58,7 @@ from pyvelo.config.state import (
     forget,
 )
 from pyvelo.config.steps import Step, Write
-from pyvelo.wire.fills import (
-    Fill,
-    FilledModule,
-    blocks_added,
-    fill_for,
-    is_filled_module,
-    missing,
-)
+from pyvelo.wire.fills import blocks_added, is_filled_module
 
 _NO_CLAIMS = Claims({}, frozenset())
 
@@ -101,57 +95,6 @@ def reader(
     return reread
 
 
-def _write_kind(
-    module: FilledModule, writes: Sequence[Write], *, read: bool
-) -> WriteKind:
-    if not any(w.source == module for w in writes):
-        return WriteKind.NONE
-    return WriteKind.ORDINARY if read else WriteKind.CREATION
-
-
-def _profile_wire(snapshot: Snapshot, key: ResourceKey) -> ProfileWire | None:
-    wire = wires_of("Profile", snapshot).get(key.name)
-    return wire if isinstance(wire, ProfileWire) else None
-
-
-def _decisions(
-    snapshot: Snapshot,
-    documents: Documents,
-    state: State,
-    steps: Sequence[Step],
-    fill: Fill | None,
-) -> dict[ModuleKey, Decision]:
-    """The completion table's decision for each profile module the run reads or writes.
-
-    A profile not yet read is created this run: it neither complies nor is recorded.
-    """
-    if fill is None:
-        return {}
-    by_profile: dict[ResourceKey, list[Write]] = {
-        ResourceKey("Profile", name): [] for name in wires_of("Profile", snapshot)
-    }
-    for step in steps:
-        if isinstance(step, Write) and step.resource.kind == "Profile":
-            by_profile.setdefault(step.resource, []).append(step)
-    found: dict[ModuleKey, Decision] = {}
-    for key, written in by_profile.items():
-        wire = _profile_wire(snapshot, key)
-        in_files = documents.get(key) is not None
-        for module in fill.modules:
-            at = ModuleKey(key, module)
-            inputs = Inputs(
-                in_files=in_files,
-                write=_write_kind(module, written, read=wire is not None),
-                recorded=wire is not None and at in state.completed,
-                complies=in_files
-                and wire is not None
-                and not missing(module, module_data(wire, module), fill),
-                completing=False,
-            )
-            found[at] = decide(inputs)
-    return found
-
-
 def _completing(step: Step, context: Context) -> Step:
     if not isinstance(step, Write) or not is_filled_module(step.source):
         return step
@@ -159,7 +102,7 @@ def _completing(step: Step, context: Context) -> Step:
     fill = context.filling(ModuleKey(step.resource, module))
     if fill is None:
         return step
-    wire = _profile_wire(context.snapshot, step.resource)
+    wire = context.snapshot.profiles.get(step.resource.name)
     if wire is None:
         return replace(step, completes="unread")
     return replace(
@@ -178,12 +121,24 @@ def context_of(  # noqa: PLR0913 (the parts of a run's context)
     steps: Sequence[Step],
     version: Callable[[], str],
     observations: Seen | None = None,
+    complete: bool = False,
 ) -> Context:
     """The context *steps* run in, from what was observed and stored."""
     seen = read_snapshot(snapshot) if observations is None else observations
     observed = observed_flats(seen)
-    release = snapshot.release
-    fill = None if release is None else fill_for(release)
+    fill = release_fill(snapshot)
+    lacking = {} if fill is None else noncomplying(snapshot, fill)
+    holds = holds_of(seen)
+    decided = decisions(
+        snapshot,
+        documents,
+        state,
+        steps,
+        fill=fill,
+        lacking=lacking,
+        holds=holds,
+        completing=complete,
+    )
     return Context(
         client=client,
         reread=reread,
@@ -192,10 +147,11 @@ def context_of(  # noqa: PLR0913 (the parts of a run's context)
         plan=planned,
         previous=dict(state.previous),
         version=version,
-        holds={key: o.held for key, o in seen.items() if o.held},
+        holds=holds,
         scheduled=frozenset(s.resource for s in steps),
-        decisions=_decisions(snapshot, documents, state, steps, fill),
+        decisions=decided,
         fill=fill,
+        lacking=lacking,
     )
 
 
@@ -275,8 +231,13 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
     commit: str,
     limit: int | None = None,
     version: Callable[[], str] = _unix_ms,
+    complete: bool = False,
 ) -> RunReport:
-    """Apply *documents* to the VCO; record *commit* if the run did all and changed."""
+    """Apply *documents* to the VCO; record *commit* if the run did all and changed.
+
+    *complete* also completes each profile module in the files that lacks a block
+    of the release's fill, with a write of the module as read when it has no other.
+    """
     changes = store.changes
     try:
         state = store.load()
@@ -324,6 +285,7 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
             steps=scheduled.steps,
             version=version,
             observations=seen,
+            complete=complete,
         )
     except (ScheduleRefused, CompletionError) as error:
         return RunReport(planned, None, str(error), made, None, held)
@@ -331,8 +293,18 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
         *sorted(made.claimed, key=resource_order),
         *sorted(found.keys(Life.UNMARKED), key=resource_order),
     )
-    steps = tuple(_completing(step, context) for step in scheduled.steps)
-    scheduled = replace(scheduled, steps=steps)
+    steps = no_op_writes(scheduled.steps, context.decisions)
+    scheduled = replace(
+        scheduled,
+        steps=tuple(_completing(step, context) for step in steps),
+        compliance=compliance(
+            snapshot.release,
+            context.decisions,
+            context.lacking,
+            context.holds,
+            known=context.fill is not None,
+        ),
+    )
     executed = await execute(scheduled.steps, context, store, limit=limit)
     report = RunReport(
         planned,

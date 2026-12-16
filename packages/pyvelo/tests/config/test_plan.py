@@ -1,6 +1,7 @@
 import dataclasses
 import shutil
 from pathlib import Path
+from typing import Final
 
 import pytest
 from lab_stages import SPOKE_EDGES_STAGE, snapshot
@@ -206,18 +207,25 @@ def test_schema_rejects_unknown_kind(capsys: pytest.CaptureFixture[str]) -> None
     capsys.readouterr()
 
 
-@pytest.mark.parametrize(
-    ("stage", "status"), [("01-address-group", 0), ("18-spoke2-guest-override", 4)]
+HUB_QOS_LACKS: Final = (
+    "Profile ut1-hub QOS lacks blocks a UI save adds: qoe\n"
+    "1 profile module lacks blocks a UI save adds; a completing run adds them\n"
 )
-def test_observe_command_prints_observations(
-    stage: str, status: int, capsys: pytest.CaptureFixture[str]
+
+
+@pytest.mark.parametrize(
+    ("stage", "status", "compliance"),
+    [("01-address-group", 0, ""), ("18-spoke2-guest-override", 4, HUB_QOS_LACKS)],
+)
+def test_observe_command_prints_observations_and_compliance(
+    stage: str, status: int, compliance: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
     observations = read_snapshot(snapshot(stage))
     assert any(o.held for o in observations.values()) is (status == 4)
     assert (
         main(["observe", str(HUB_AND_SPOKES)], client=LabVco(stage).client()) == status
     )
-    assert capsys.readouterr().out == render_observations(observations)
+    assert capsys.readouterr().out == render_observations(observations) + compliance
 
 
 def test_observe_command_refuses_another_enterprise(
