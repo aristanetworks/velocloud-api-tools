@@ -69,6 +69,8 @@ def json_token(value: Json) -> Hashable:
 
 def copy_json[V: Value](value: V, copies: dict[int, Json] | None = None) -> V:
     """A deep copy; *copies*, if given, maps each copied container's id to its copy."""
+    if copies is None:
+        return cast("V", _copy(value)) if is_list(value) or is_dict(value) else value
     made: Json
     if is_list(value):
         made = [copy_json(item, copies) for item in value]
@@ -76,6 +78,13 @@ def copy_json[V: Value](value: V, copies: dict[int, Json] | None = None) -> V:
         made = {key: copy_json(item, copies) for key, item in value.items()}
     else:
         return value
-    if copies is not None:
-        copies[id(value)] = made
+    copies[id(value)] = made
     return cast("V", made)
+
+
+def _copy(value: Json) -> Json:
+    if isinstance(value, dict):
+        return {key: _copy(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_copy(item) for item in value]
+    return value

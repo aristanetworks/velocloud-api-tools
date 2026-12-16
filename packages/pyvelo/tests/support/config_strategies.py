@@ -1,3 +1,4 @@
+import functools
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
@@ -57,12 +58,21 @@ CATEGORIES = ("Web",)
 OTHER_FAMILIES = sorted(set(FAMILIES) - {"edge6X0"})
 
 
-def _one_of(choices: Sequence[str]) -> st.SearchStrategy[str]:
+@functools.cache
+def _one_of(choices: tuple[str, ...]) -> st.SearchStrategy[str]:
     return st.sampled_from(choices) if choices else st.nothing()
 
 
-def _maybe(choices: Sequence[str]) -> st.SearchStrategy[str | None]:
+@functools.cache
+def _maybe(choices: tuple[str, ...]) -> st.SearchStrategy[str | None]:
     return st.none() | _one_of(choices)
+
+
+@functools.cache
+def _subsets(
+    choices: tuple[str, ...], *, min_size: int = 0, max_size: int | None = None
+) -> st.SearchStrategy[list[str]]:
+    return st.lists(_one_of(choices), min_size=min_size, max_size=max_size, unique=True)
 
 
 @dataclass(frozen=True)
@@ -72,72 +82,117 @@ class Drawn:
     address_groups: tuple[AddressGroup, ...]
 
 
-def _networks(max_prefix: int = 32) -> st.SearchStrategy[IPv4Network]:
-    return st.builds(
-        lambda value, length: IPv4Network((value, length), strict=False),
-        st.integers(0, 2**32 - 1),
-        st.integers(8, max_prefix),
-    )
-
-
+NETWORKS: Final = st.builds(
+    lambda value, length: IPv4Network((value, length), strict=False),
+    st.integers(0, 2**32 - 1),
+    st.integers(8, 32),
+)
 LENGTHS: Final = st.integers(8, 30)
 VLAN_LENGTHS: Final = st.sampled_from(SUPPORTED_VLAN_PREFIXES)
-
-
 UNICAST_FIRST_OCTETS: Final = st.integers(1, 223).filter(lambda octet: octet != 127)
+HOST_BITS: Final = st.integers(0, 2**24 - 1)
+BOOLEANS: Final = st.booleans()
+LICENCES: Final = st.none() | st.sampled_from(("std", "pro"))
+TARGET_NAMES: Final = st.sampled_from(("t1", "t.2"))
+TARGET_VCOS: Final = st.sampled_from(("vco.example.net", "vco2.example.net"))
+TARGET_ENTERPRISES: Final = st.sampled_from(("Acme", "Acme Two"))
+PREFIX_LISTS: Final = st.lists(NETWORKS, min_size=1, max_size=3, unique=True)
+FIREWALL_ACTIONS: Final = st.sampled_from(("allow", "deny"))
+STEERING_MODES: Final = st.sampled_from(
+    ("auto", "preferred", "mandatory", "available", "error-correction")
+)
+TRANSPORT_GROUPS: Final = st.none() | st.sampled_from(("public-wired", "private-wired"))
+JITTER_MS: Final = st.integers(0, 100)
+LOSS_HUNDREDTHS: Final = st.integers(0, 1000)
+SERVICE_CLASS_NAMES: Final = ("transactional", "bulk", "realtime")
+SERVICE_CLASSES: Final = st.sampled_from(SERVICE_CLASS_NAMES)
+PRIORITIES: Final = st.sampled_from(("high", "normal", "low"))
+INTERNET_ROUTES: Final = st.sampled_from(("multi-path", "direct"))
+EDGE_ROUTES: Final = st.sampled_from(("auto", "multi-path"))
+NSD_ROUTES: Final = st.sampled_from(("auto", "multi-path", "direct"))
+IP_VERSIONS: Final = st.sampled_from(("both", "ipv4"))
+VLAN_IDS: Final = st.integers(1, 4094)
+LEASE_SECONDS: Final = st.sampled_from(LEASES)
+PROFILE_NAMES: Final = st.sampled_from(("p1", "p.2"))
+PORT_ADDRESSING: Final = st.sampled_from(("dhcp", "static"))
+DISABLED_PORT: Final = st.just(Disabled(mode="disabled"))
+FILTER_RULES: Final = st.lists(
+    st.builds(
+        FilterRule,
+        prefix=NETWORKS,
+        exact=st.booleans(),
+        action=st.sampled_from(("permit", "deny")),
+    ),
+    max_size=2,
+)
+AS_NUMBERS: Final = st.integers(1, 4294967295)
+NEIGHBOR_ADDRESSES: Final = st.integers(0, 2**32 - 1).map(IPv4Address)
+
+
+@functools.cache
+def _offsets(num_addresses: int) -> st.SearchStrategy[int]:
+    return st.integers(1, num_addresses - 2)
+
+
+@functools.cache
+def _maybe_offsets(num_addresses: int) -> st.SearchStrategy[int | None]:
+    return st.none() | _offsets(num_addresses)
 
 
 @st.composite
 def _interfaces(
     draw: st.DrawFn, lengths: st.SearchStrategy[int] = LENGTHS
 ) -> IPv4Interface:
-    value = draw(UNICAST_FIRST_OCTETS) << 24 | draw(st.integers(0, 2**24 - 1))
+    value = draw(UNICAST_FIRST_OCTETS) << 24 | draw(HOST_BITS)
     network = IPv4Network((value, draw(lengths)), strict=False)
-    return IPv4Interface((draw(_inside(network)), network.prefixlen))
+    host = network.network_address + draw(_offsets(network.num_addresses))
+    return IPv4Interface((host, network.prefixlen))
 
 
-def _inside(network: IPv4Network) -> st.SearchStrategy[IPv4Address]:
-    return st.integers(1, network.num_addresses - 2).map(
-        lambda offset: network.network_address + offset
-    )
+INTERFACES: Final = _interfaces()
+VLAN_ADDRESSES: Final = _interfaces(VLAN_LENGTHS)
 
 
 @st.composite
 def targets(draw: st.DrawFn) -> Target:
     return Target(
         kind="Target",
-        name=draw(st.sampled_from(("t1", "t.2"))),
-        vco=draw(st.sampled_from(("vco.example.net", "vco2.example.net"))),
-        enterprise=draw(st.sampled_from(("Acme", "Acme Two"))),
-        licence=draw(st.none() | st.sampled_from(("std", "pro"))),
+        name=draw(TARGET_NAMES),
+        vco=draw(TARGET_VCOS),
+        enterprise=draw(TARGET_ENTERPRISES),
+        licence=draw(LICENCES),
     )
 
 
 @st.composite
 def address_groups(draw: st.DrawFn, name: str | None = None) -> AddressGroup:
-    prefixes = draw(st.lists(_networks(), min_size=1, max_size=3, unique=True))
+    prefixes = draw(PREFIX_LISTS)
     return AddressGroup(
         kind="AddressGroup",
-        name=name or draw(st.sampled_from(GROUP_NAMES)),
+        name=name or draw(_one_of(GROUP_NAMES)),
         prefixes=tuple(prefixes),
     )
 
 
-def _destinations(groups: Sequence[str]) -> st.SearchStrategy[IPv4Network | GroupRef]:
-    prefix: st.SearchStrategy[IPv4Network | GroupRef] = _networks()
-    if not groups:
-        return prefix
-    return prefix | st.sampled_from(groups).map(lambda n: GroupRef(address_group=n))
+@functools.cache
+def _destinations(
+    groups: tuple[str, ...],
+) -> st.SearchStrategy[IPv4Network | GroupRef | None]:
+    prefix: st.SearchStrategy[IPv4Network | GroupRef] = NETWORKS
+    if groups:
+        prefix |= st.sampled_from(groups).map(lambda n: GroupRef(address_group=n))
+    return st.none() | prefix
 
 
 @st.composite
 def firewall(draw: st.DrawFn, groups: Sequence[str] = ()) -> tuple[FirewallRule, ...]:
-    names = draw(st.lists(st.sampled_from(RULE_NAMES), max_size=3, unique=True))
+    names = draw(_subsets(RULE_NAMES, max_size=3))
+    destinations = _destinations(tuple(groups))
     return tuple(
         FirewallRule(
             name=name,
-            match=FirewallMatch(destination=draw(st.none() | _destinations(groups))),
-            action=draw(st.sampled_from(("allow", "deny"))),
+            match=FirewallMatch(destination=draw(destinations)),
+            action=draw(FIREWALL_ACTIONS),
         )
         for name in names
     )
@@ -145,34 +200,48 @@ def firewall(draw: st.DrawFn, groups: Sequence[str] = ()) -> tuple[FirewallRule,
 
 @st.composite
 def _steering(draw: st.DrawFn, service_class: str, *, correcting: bool) -> Steering:
-    modes = ["auto", "preferred", "mandatory", "available"]
-    mode = draw(st.sampled_from([*modes, "error-correction"]))
+    mode = draw(STEERING_MODES)
     if (service_class == "bulk" or not correcting) and mode == "error-correction":
         mode = "auto"
-    groups = st.sampled_from(("public-wired", "private-wired"))
-    group = None if mode == "auto" else draw(st.none() | groups)
+    group = None if mode == "auto" else draw(TRANSPORT_GROUPS)
     if mode != "error-correction":
         return Steering.model_validate({"mode": mode, "transport_group": group})
-    jitter = draw(st.integers(0, 100)) if service_class == "realtime" else None
-    loss = Decimal(draw(st.integers(0, 1000))) / 100
+    jitter = draw(JITTER_MS) if service_class == "realtime" else None
+    loss = Decimal(draw(LOSS_HUNDREDTHS)) / 100
     return Steering.model_validate(
         {"mode": mode, "transport_group": group, "loss_pct": loss, "jitter_ms": jitter}
     )
 
 
+STEERING: Final[Mapping[tuple[str, bool], st.SearchStrategy[Steering]]] = {
+    (service_class, correcting): _steering(service_class, correcting=correcting)
+    for service_class in SERVICE_CLASS_NAMES
+    for correcting in (True, False)
+}
+
+
 @st.composite
-def _action_fields(draw: st.DrawFn, *, correcting: bool = True) -> dict[str, Any]:
-    service_class = draw(st.sampled_from(("transactional", "bulk", "realtime")))
+def _action_fields(draw: st.DrawFn, *, correcting: bool) -> dict[str, Any]:
+    service_class = draw(SERVICE_CLASSES)
     return {
-        "priority": draw(st.sampled_from(("high", "normal", "low"))),
+        "priority": draw(PRIORITIES),
         "service_class": service_class,
         "routes": PolicyRoutes(
-            internet=draw(st.sampled_from(("multi-path", "direct"))),
-            edges=draw(st.sampled_from(("auto", "multi-path"))),
-            nsds=draw(st.sampled_from(("auto", "multi-path", "direct"))),
+            internet=draw(INTERNET_ROUTES),
+            edges=draw(EDGE_ROUTES),
+            nsds=draw(NSD_ROUTES),
         ),
-        "steering": draw(_steering(service_class, correcting=correcting)),
+        "steering": draw(STEERING[service_class, correcting]),
     }
+
+
+ACTION_FIELDS: Final = _action_fields(correcting=True)
+DEFAULT_ACTION_FIELDS: Final = _action_fields(correcting=False)
+SCOPES: Final[Mapping[bool, st.SearchStrategy[str]]] = {
+    multi_path: _one_of(("any", "internet", *(("edge",) if multi_path else ())))
+    for multi_path in (True, False)
+}
+BACKHAUL_SCOPE: Final = st.just("internet")
 
 
 @st.composite
@@ -184,23 +253,24 @@ def business_policy(
     categories: Sequence[str] = CATEGORIES,
     hubs: Sequence[str] = (),
 ) -> tuple[BusinessPolicyRule, ...]:
-    names = draw(st.lists(st.sampled_from(RULE_NAMES), max_size=3, unique=True))
+    names = draw(_subsets(RULE_NAMES, max_size=3))
+    maybe_application = _maybe(tuple(applications))
+    maybe_category = _maybe(tuple(categories))
+    destinations = _destinations(tuple(groups))
+    backhaul_hubs = _subsets(tuple(hubs), min_size=1)
     rules: list[BusinessPolicyRule] = []
     for name in names:
-        application = draw(_maybe(applications))
-        category = None if application else draw(_maybe(categories))
-        destination = draw(st.none() | _destinations(groups))
-        fields = draw(_action_fields())
-        scopes = ["any", "internet"]
-        scopes += ["edge"] if fields["routes"].edges == "multi-path" else []
-        if hubs and draw(st.booleans()):
+        application = draw(maybe_application)
+        category = None if application else draw(maybe_category)
+        destination = draw(destinations)
+        fields = draw(ACTION_FIELDS)
+        scopes = SCOPES[fields["routes"].edges == "multi-path"]
+        if hubs and draw(BOOLEANS):
             fields["routes"] = fields["routes"].model_copy(
                 update={"internet": "backhaul"}
             )
-            fields["backhaul_hubs"] = tuple(
-                draw(st.lists(st.sampled_from(hubs), min_size=1, unique=True))
-            )
-            scopes = ["internet"]
+            fields["backhaul_hubs"] = tuple(draw(backhaul_hubs))
+            scopes = BACKHAUL_SCOPE
         rules.append(
             BusinessPolicyRule(
                 name=name,
@@ -211,12 +281,10 @@ def business_policy(
                     ip_version=(
                         "ipv4"
                         if isinstance(destination, IPv4Network)
-                        else draw(st.sampled_from(("both", "ipv4")))
+                        else draw(IP_VERSIONS)
                     ),
                 ),
-                action=PolicyAction.model_validate(
-                    {"scope": draw(st.sampled_from(scopes)), **fields}
-                ),
+                action=PolicyAction.model_validate({"scope": draw(scopes), **fields}),
             )
         )
     return tuple(rules)
@@ -226,12 +294,16 @@ def business_policy(
 def default_rules(
     draw: st.DrawFn,
 ) -> dict[DefaultRuleName, DefaultRuleAction] | None:
-    if draw(st.booleans()):
+    if draw(BOOLEANS):
         return None
     return {
-        name: DefaultRuleAction(**draw(_action_fields(correcting=False)))
-        for name in DEFAULT_RULES
+        name: DefaultRuleAction(**draw(DEFAULT_ACTION_FIELDS)) for name in DEFAULT_RULES
     }
+
+
+@functools.cache
+def _vlan_ids(count: int) -> st.SearchStrategy[list[int]]:
+    return st.lists(VLAN_IDS, min_size=count, max_size=count, unique=True)
 
 
 @st.composite
@@ -241,48 +313,38 @@ def vlans(
     vlan_names: Sequence[str] = VLAN_NAMES,
     segments: Sequence[str] = (GLOBAL_SEGMENT,),
 ) -> dict[str, Vlan]:
-    names = draw(st.lists(_one_of(vlan_names), max_size=3, unique=True))
-    ids = draw(
-        st.lists(
-            st.integers(1, 4094),
-            min_size=len(names),
-            max_size=len(names),
-            unique=True,
-        )
-    )
+    names = draw(_subsets(tuple(vlan_names), max_size=3))
+    ids = draw(_vlan_ids(len(names)))
+    segment = _one_of(tuple(segments))
     found: dict[str, Vlan] = {}
     for name, vlan_id in zip(names, ids, strict=True):
-        shared = draw(st.booleans())
+        shared = draw(BOOLEANS)
         found[name] = Vlan(
             vlan_id=vlan_id,
-            segment=draw(_one_of(segments)),
-            addressing=Shared(mode="shared", address=draw(_interfaces(VLAN_LENGTHS)))
+            segment=draw(segment),
+            addressing=Shared(mode="shared", address=draw(VLAN_ADDRESSES))
             if shared
             else PerEdge(mode="per_edge", prefix_length=draw(VLAN_LENGTHS)),
-            dhcp=DhcpServer(
-                lease=timedelta(seconds=draw(st.sampled_from((3600, 7200, 86400))))
-            ),
+            dhcp=DhcpServer(lease=timedelta(seconds=draw(LEASE_SECONDS))),
         )
     return found
 
 
-@st.composite
+@functools.cache
 def _port_settings(
-    draw: st.DrawFn,
     options: tuple[str, ...],
-    vlans: Sequence[str],
-    segments: Sequence[str] = (GLOBAL_SEGMENT,),
-    kind: str | None = None,
-) -> Any:
-    choices: list[st.SearchStrategy[Any]] = [st.just(Disabled(mode="disabled"))]
-    addressing = st.sampled_from(("dhcp", "static"))
+    vlans: tuple[str, ...],
+    segments: tuple[str, ...],
+    kind: str | None,
+) -> st.SearchStrategy[Any]:
+    choices: list[st.SearchStrategy[Any]] = [DISABLED_PORT]
     if "ROUTED" in options and kind in {None, "routed_lan"}:
         choices.append(
             st.builds(
                 Routed,
                 mode=st.just("routed"),
                 role=st.just("lan"),
-                addressing=addressing,
+                addressing=PORT_ADDRESSING,
                 segment=_one_of(segments),
             )
         )
@@ -292,7 +354,7 @@ def _port_settings(
                 Routed,
                 mode=st.just("routed"),
                 role=st.just("wan"),
-                addressing=addressing,
+                addressing=PORT_ADDRESSING,
             )
         )
     if "SWITCHED" in options and vlans and kind in {None, "switched"}:
@@ -300,13 +362,13 @@ def _port_settings(
             st.builds(Access, mode=st.just("access"), vlan=st.sampled_from(vlans))
         )
         choices.append(_trunk(vlans))
-    return draw(st.one_of(choices))
+    return st.one_of(choices)
 
 
 @st.composite
-def _trunk(draw: st.DrawFn, vlans: Sequence[str]) -> Trunk:
-    carried = draw(st.lists(st.sampled_from(vlans), min_size=1, unique=True))
-    untagged = draw(st.sampled_from(("drop", *carried)))
+def _trunk(draw: st.DrawFn, vlans: tuple[str, ...]) -> Trunk:
+    carried = draw(_subsets(vlans, min_size=1))
+    untagged = draw(_one_of(("drop", *carried)))
     return Trunk(mode="trunk", vlans=tuple(carried), untagged=untagged)
 
 
@@ -332,10 +394,11 @@ def models(
     if current is not None:
         chosen = sorted(current)
     elif families is None:
-        extra = draw(st.lists(st.sampled_from(OTHER_FAMILIES), max_size=2, unique=True))
+        extra = draw(_subsets(tuple(OTHER_FAMILIES), max_size=2))
         chosen = ["edge6X0", *extra]
     else:
-        chosen = draw(st.lists(st.sampled_from(families), min_size=1, unique=True))
+        chosen = draw(_subsets(tuple(families), min_size=1))
+    names, segment_names = tuple(vlan_names), tuple(segments)
 
     def kind(family: str, port: str) -> str | None:
         if current is None or family == "edge6X0":
@@ -347,7 +410,7 @@ def models(
             interfaces={
                 port: draw(
                     _port_settings(
-                        p.mode_options, vlan_names, segments, kind(family, port)
+                        p.mode_options, names, segment_names, kind(family, port)
                     )
                 )
                 for port, p in lan_ports(family).items()
@@ -365,17 +428,15 @@ def profiles(
     groups: Sequence[str] = (),
 ) -> Profile:
     drawn_vlans = draw(vlans())
-    chosen_hubs = draw(st.lists(st.sampled_from(hubs), unique=True)) if hubs else []
-    chosen_backhaul = (
-        draw(st.lists(st.sampled_from(chosen_hubs), unique=True)) if chosen_hubs else []
-    )
-    cloud = draw(st.booleans())
-    vpn_on = bool(chosen_hubs or chosen_backhaul) or draw(st.booleans())
+    chosen_hubs = draw(_subsets(tuple(hubs))) if hubs else []
+    chosen_backhaul = draw(_subsets(tuple(chosen_hubs))) if chosen_hubs else []
+    cloud = draw(BOOLEANS)
+    vpn_on = bool(chosen_hubs or chosen_backhaul) or draw(BOOLEANS)
     segment = Segment(
         vpn=Vpn(
             hubs=tuple(chosen_hubs),
             backhaul=tuple(chosen_backhaul),
-            conditional_backhaul=draw(st.booleans()),
+            conditional_backhaul=draw(BOOLEANS),
         )
         if vpn_on
         else None,
@@ -388,68 +449,61 @@ def profiles(
     )
     return Profile(
         kind="Profile",
-        name=name or draw(st.sampled_from(("p1", "p.2"))),
+        name=name or draw(PROFILE_NAMES),
         segments={GLOBAL_SEGMENT: segment},
         vlans=drawn_vlans,
         models=draw(models(list(drawn_vlans))),
     )
 
 
+@st.composite
+def _static_interfaces(draw: st.DrawFn) -> EdgeInterface:
+    address = draw(INTERFACES)
+    offset = draw(_maybe_offsets(address.network.num_addresses))
+    gateway = None if offset is None else address.network.network_address + offset
+    return EdgeInterface(address=address, gateway=gateway)
+
+
+EDGE_INTERFACE_STRATEGIES: Final[Mapping[bool, st.SearchStrategy[EdgeInterface]]] = {
+    False: st.just(EdgeInterface()),
+    True: _static_interfaces(),
+}
+
+
 def edge_interface(*, static: bool) -> st.SearchStrategy[EdgeInterface]:
-    if not static:
-        return st.just(EdgeInterface())
-    return _interfaces().flatmap(
-        lambda address: st.builds(
-            EdgeInterface,
-            address=st.just(address),
-            gateway=st.none() | _inside(address.network),
-        )
-    )
+    return EDGE_INTERFACE_STRATEGIES[static]
 
 
+@functools.cache
 def edge_vlan(prefix_length: int) -> st.SearchStrategy[EdgeVlan]:
     return st.builds(EdgeVlan, address=_interfaces(st.just(prefix_length)))
 
 
+@functools.cache
+def _neighbors(
+    names: tuple[str, ...],
+) -> st.SearchStrategy[dict[IPv4Address, Neighbor]]:
+    filters = st.lists(_one_of(names), max_size=2).map(tuple) if names else st.just(())
+    neighbor = st.builds(
+        Neighbor, remote_as=AS_NUMBERS, inbound=filters, outbound=filters
+    )
+    return st.dictionaries(NEIGHBOR_ADDRESSES, neighbor, max_size=2)
+
+
 @st.composite
 def bgp(draw: st.DrawFn) -> Bgp:
-    names = draw(st.lists(st.sampled_from(FILTER_NAMES), max_size=2, unique=True))
-    filters = {
-        name: tuple(
-            draw(
-                st.lists(
-                    st.builds(
-                        FilterRule,
-                        prefix=_networks(),
-                        exact=st.booleans(),
-                        action=st.sampled_from(("permit", "deny")),
-                    ),
-                    max_size=2,
-                )
-            )
-        )
-        for name in names
-    }
-    neighbor = st.builds(
-        Neighbor,
-        remote_as=st.integers(1, 4294967295),
-        inbound=st.lists(st.sampled_from(names), max_size=2).map(tuple)
-        if names
-        else st.just(()),
-        outbound=st.lists(st.sampled_from(names), max_size=2).map(tuple)
-        if names
-        else st.just(()),
-    )
-    neighbors = draw(
-        st.dictionaries(
-            st.integers(0, 2**32 - 1).map(IPv4Address), neighbor, max_size=2
-        )
-    )
+    names = draw(_subsets(FILTER_NAMES, max_size=2))
+    filters = {name: tuple(draw(FILTER_RULES)) for name in names}
+    neighbors = draw(_neighbors(tuple(names)))
     return Bgp(
-        local_as=draw(st.integers(1, 4294967295)),
+        local_as=draw(AS_NUMBERS),
         neighbors=neighbors,
         filters=filters,
     )
+
+
+MAYBE_BGP: Final = st.none() | bgp()
+EDGE_NAME: Final = _one_of(EDGE_NAMES)
 
 
 @st.composite
@@ -461,7 +515,7 @@ def edges(
     licensed: bool = False,
     model: str | None = None,
 ) -> Edge:
-    family = model or draw(st.sampled_from(sorted(profile.models)))
+    family = model or draw(_one_of(tuple(sorted(profile.models))))
     settings = profile.models[family].interfaces
     interfaces = {
         port: draw(
@@ -478,16 +532,14 @@ def edges(
     }
     return Edge(
         kind="Edge",
-        name=name or draw(st.sampled_from(EDGE_NAMES)),
+        name=name or draw(EDGE_NAME),
         profile=profile.name,
         model=family,
-        licence="std"
-        if licensed
-        else draw(st.none() | st.sampled_from(("std", "pro"))),
+        licence="std" if licensed else draw(LICENCES),
         vlans={n: draw(edge_vlan(length)) for n, length in per_edge.items()},
         interfaces=interfaces,
-        segments={GLOBAL_SEGMENT: EdgeSegment(bgp=draw(st.none() | bgp()))}
-        if draw(st.booleans())
+        segments={GLOBAL_SEGMENT: EdgeSegment(bgp=draw(MAYBE_BGP))}
+        if draw(BOOLEANS)
         else {},
     )
 
@@ -504,8 +556,8 @@ def _group_names(profile: Profile) -> list[str]:
 
 @st.composite
 def documents(draw: st.DrawFn, profile_name: str | None = None) -> Drawn:
-    edge_names = draw(st.lists(st.sampled_from(EDGE_NAMES), min_size=1, unique=True))
-    groups = draw(st.lists(st.sampled_from(GROUP_NAMES), max_size=3, unique=True))
+    edge_names = draw(_subsets(EDGE_NAMES, min_size=1))
+    groups = draw(_subsets(GROUP_NAMES, max_size=3))
     profile = draw(profiles(name=profile_name, hubs=edge_names, groups=groups))
     drawn = tuple(draw(edges(profile, name=n, licensed=True)) for n in edge_names)
     return Drawn(
