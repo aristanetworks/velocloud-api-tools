@@ -6,7 +6,7 @@ building = a new resource's reading, kept until its last build step.
 """
 
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Final
 
 from pyvelo.client.protocol import VcoClientProtocol
@@ -158,7 +158,8 @@ def _carry_out(  # noqa: PLR0913 (the write, its resource and what it records)
             raise LifecycleError(message)
         whole = write is StoreWrite.RECORD_WHOLE
         previous = None if whole else context.previous.get(key)
-        _record(key, state_after(previous, flatten(desired), held), context, store)
+        after = state_after(previous, flatten(desired), held)
+        _record(key, with_changes(after, changes), context, store)
         if whole:
             store.drop_building(key)
 
@@ -205,14 +206,13 @@ def record_step(
         key,
         context,
         store,
-        held=(
-            _held(context, key, comparison)
-            | _unshown(key, comparison, observations.get(key), context)
+        held=_held(context, key, comparison) if write in _RECORDS else (),
+        changes=(
+            _changes(step, comparison)
+            if write is StoreWrite.RECORD_CHANGES
+            else _unshown(key, comparison, observations.get(key), context)
             if write in _RECORDS
             else ()
-        ),
-        changes=(
-            _changes(step, comparison) if write is StoreWrite.RECORD_CHANGES else ()
         ),
     )
 
@@ -239,26 +239,30 @@ def _unshown(
     comparison: ResourceComparison | None,
     found: Observation | None,
     context: Context,
-) -> set[FieldPath]:
+) -> tuple[FieldChange, ...]:
     changes = () if comparison is None else comparison.changes
-    applied = {c.path for c in changes if c.outcome is FieldOutcome.APPLY}
+    applied = [c for c in changes if c.outcome is FieldOutcome.APPLY]
     desired = context.desired.get(key)
-    if not applied or desired is None or found is None:
-        return applied
-    again = compare_resource(
-        key,
-        context.previous.get(key),
-        flatten(desired),
-        observed_flat(found),
-        engine_created=True,
-        held=found.held,
+    if not applied or desired is None:
+        return ()
+    open_: list[FieldPath] = [c.path for c in applied]
+    if found is not None:
+        again = compare_resource(
+            key,
+            context.previous.get(key),
+            flatten(desired),
+            observed_flat(found),
+            engine_created=True,
+            held=found.held,
+        )
+        open_ = [c.path for c in again.changes if c.outcome not in _SETTLED]
+    return tuple(
+        replace(c, desired=c.previous)
+        for c in applied
+        if any(
+            starts_with(c.path, other) or starts_with(other, c.path) for other in open_
+        )
     )
-    open_ = [c.path for c in again.changes if c.outcome not in _SETTLED]
-    return {
-        path
-        for path in applied
-        if any(starts_with(path, other) or starts_with(other, path) for other in open_)
-    }
 
 
 def record_unstepped(

@@ -3,6 +3,7 @@ from dataclasses import replace
 from lab_stages import snapshot
 from pyvelo.config.identity import Found, Missing, Renamed, Replaced, followed, locate
 from pyvelo.config.model import ResourceKey
+from pyvelo.config.read import read_snapshot
 
 SPOKE = ResourceKey("Profile", "ut1-spoke")
 
@@ -61,3 +62,16 @@ def test_a_followed_snapshot_holds_a_renamed_object_under_both_names() -> None:
 def test_a_resource_neither_recorded_nor_found_is_none() -> None:
     found = snapshot("17-spoke-edges")
     assert locate(ResourceKey("Edge", "ut1-spoke-3"), found, {}) is None
+
+
+def test_a_followed_profiles_shown_roles_are_filed_under_its_recorded_name() -> None:
+    found = snapshot("17-spoke-edges")
+    profiles = dict(found.profiles)
+    wire = profiles.pop("ut1-spoke")
+    profiles["ut1-spoke-renamed"] = replace(
+        wire, record=wire.record | {"name": "ut1-spoke-renamed"}
+    )
+    after = followed(replace(found, profiles=profiles), {SPOKE: 11871})
+    shown = read_snapshot(after)[SPOKE].shown
+    assert shown
+    assert {op.resource for op in shown} == {SPOKE}

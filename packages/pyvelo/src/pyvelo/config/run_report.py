@@ -12,6 +12,7 @@ from pyvelo.config.compare import FieldChange, FieldOutcome
 from pyvelo.config.execute import Executed
 from pyvelo.config.flatten import render_path, render_value
 from pyvelo.config.guard import Guarded
+from pyvelo.config.identity import NAME
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.pending import Claims
 from pyvelo.config.plan import Plan, resource_order
@@ -24,21 +25,20 @@ _GUARDED: Final = (
 _WAITS: Final = "waits on {}, which changed outside the run"
 _RENAMED: Final = "renamed outside the run to {!r}"
 _DRIFT: Final = frozenset({FieldOutcome.DRIFT, FieldOutcome.CONFLICT})
-_NAME: Final = ("name",)
 
 
 def guard_reason(guard: Guarded) -> str:
     """Why *guard*'s resource is held wholly: its outside edits, or what it waits on."""
     if guard.needs is not None:
         return _WAITS.format(guard.needs.label)
-    paths = [render_path(p) for p in guard.paths if p != _NAME]
+    paths = [render_path(p) for p in guard.paths if p != NAME]
     if guard.renamed_to is None:
         return _GUARDED.format(", ".join(paths))
     renamed = f"{_RENAMED.format(guard.renamed_to)}; not overwritten"
     return renamed if not paths else f"{renamed}; {_GUARDED.format(', '.join(paths))}"
 
 
-def held_drift(plan: Plan | None) -> tuple[tuple[ResourceKey, FieldChange], ...]:
+def _held_drift(plan: Plan | None) -> tuple[tuple[ResourceKey, FieldChange], ...]:
     """Each field the VCO changed outside the run that the plan leaves as it is."""
     resources = () if plan is None else plan.resources
     return tuple(
@@ -68,14 +68,14 @@ class RunReport:
             self.refused is None
             and not self.guarded
             and not self.stuck
-            and not held_drift(self.plan)
+            and not _held_drift(self.plan)
             and self.executed is not None
             and self.executed.stop is None
         )
 
 
 def _drift_line(key: ResourceKey, change: FieldChange) -> str:
-    if change.path == _NAME:
+    if change.path == NAME:
         return f"{key.label}: {_RENAMED.format(change.observed)}; held"
     return (
         f"{key.label} {render_path(change.path)}: changed outside the run; held: the"
@@ -110,7 +110,7 @@ def render_report(report: RunReport) -> str:
     if stop is not None:
         lines.append(f"stopped at step {stop.step} ({stop.rendered}): {stop.reason}")
     lines.extend(f"{g.key.label}: {guard_reason(g)}" for g in report.guarded)
-    lines.extend(_drift_line(key, change) for key, change in held_drift(report.plan))
+    lines.extend(_drift_line(key, change) for key, change in _held_drift(report.plan))
     lines.extend(_stuck_line(key, report.schedule) for key in report.stuck)
     lines.extend(
         f"{key.label}: first reading taken unverified" for key in report.unverified

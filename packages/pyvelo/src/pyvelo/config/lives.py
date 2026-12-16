@@ -5,10 +5,17 @@ located = where a resource's object is: under its name, renamed, replaced, missi
 
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import Final
 
 from pyvelo.config.guard import Guarded, blocked, guarded, refreshed
-from pyvelo.config.identity import Found, Missing, Renamed, Replaced, locate
+from pyvelo.config.identity import (
+    NAME,
+    Found,
+    Located,
+    Missing,
+    Renamed,
+    Replaced,
+    locate,
+)
 from pyvelo.config.lifecycle import (
     REFUSALS,
     Facts,
@@ -26,13 +33,8 @@ from pyvelo.config.read import Seen, observed_flat
 from pyvelo.config.snapshot import Snapshot
 from pyvelo.config.state import Building, State
 
-_NAME: Final = ("name",)
 
-
-type Located = Found | Renamed | Replaced | Missing | None
-
-
-def read_of(located: Located) -> Read:
+def _read_of(located: Located) -> Read:
     """How *located* says the resource's object was read."""
     match located:
         case Found():
@@ -57,7 +59,7 @@ class Lives:
     by_key: Mapping[ResourceKey, Life]
     blocked: tuple[Guarded, ...]
     fresh: Mapping[ResourceKey, Building]
-    refused: tuple[str, ...] = ()
+    refused: tuple[str, ...]
 
     def keys(self, *of: Life) -> frozenset[ResourceKey]:
         """The resources whose life is one of *of*."""
@@ -77,7 +79,7 @@ def facts_of(  # noqa: PLR0913 (one resource's inputs)
     line = Line.PENDING if key in state.pending else Line.NONE
     return Facts(
         stated=documents.get(key) is not None,
-        read=read_of(located),
+        read=_read_of(located),
         line=Line.ID if key in state.ids else line,
         recorded=key in state.previous,
         guard=guard,
@@ -93,7 +95,7 @@ def _renamed(
     by_key = {g.key: g for g in guards}
     for key in sorted(unrecorded, key=resource_order):
         if isinstance(found := located.get(key), Renamed):
-            guard = by_key.get(key, Guarded(key, (_NAME,)))
+            guard = by_key.get(key, Guarded(key, (NAME,)))
             by_key[key] = replace(guard, renamed_to=found.new)
     return tuple(by_key[key] for key in sorted(by_key, key=resource_order))
 
