@@ -24,6 +24,10 @@ STAGES: Final = tuple(sorted(p.stem for p in (FIXTURES / "stages").glob("*.json"
 CHECK_STAGES: Final = tuple(
     sorted(p.stem for p in (WRITE_CHECKS / "stages").glob("*.json"))
 )
+ROOTS: Final[tuple[Stage, ...]] = (
+    *((FIXTURES, s) for s in STAGES),
+    *((WRITE_CHECKS, s) for s in CHECK_STAGES),
+)
 
 
 def manifest(stage: str, root: Path = FIXTURES) -> dict[str, Json]:

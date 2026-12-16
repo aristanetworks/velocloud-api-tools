@@ -3,6 +3,7 @@ import re
 from pathlib import Path
 
 import pytest
+from json_strings import strings
 from lab_stages import (
     CHECK_STAGES,
     FIXTURES,
@@ -37,14 +38,6 @@ def secret_values(value: Json) -> list[Json]:
     if isinstance(value, list):
         return [found for item in value for found in secret_values(item)]
     return []
-
-
-def strings(value: Json) -> list[str]:
-    if isinstance(value, dict):
-        return [*value, *(found for item in value.values() for found in strings(item))]
-    if isinstance(value, list):
-        return [found for item in value for found in strings(item)]
-    return [value] if isinstance(value, str) else []
 
 
 def test_every_stage_resolves_its_modules() -> None:

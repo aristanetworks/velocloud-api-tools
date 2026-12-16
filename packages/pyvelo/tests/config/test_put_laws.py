@@ -3,13 +3,15 @@ import pickle
 from typing import TYPE_CHECKING, Any, Final
 
 import pytest
-from hypothesis import HealthCheck, given, settings
+from hypothesis import given
 from hypothesis import strategies as st
 from lab_pair_rows import Pair
 from lab_pairs import NORMALISATIONS, PAIRS, after_of, before_of
-from lab_stages import CHECK_STAGES, FIXTURES, STAGES, WRITE_CHECKS, Stage
+from lab_stages import FIXTURES, ROOTS, STAGES, Stage
 from put_context import (
+    LAWS,
     REGISTRIES,
+    AnyPut,
     desired_at,
     held_skips,
     names_at,
@@ -26,7 +28,6 @@ from pyvelo.config.bindings.puts import (
     EDGE_SEGMENT_PUTS,
     PROFILE_PUTS,
     PROFILE_SEGMENT_PUTS,
-    Put,
     SegmentPut,
 )
 from pyvelo.config.identity import Wire
@@ -38,15 +39,6 @@ from wire_approx import FIRST_SAVES, differences, first_save_paths
 if TYPE_CHECKING:
     from pyvelo.config.bindings.desired import Desired
 
-type AnyPut = Put[Any, Any] | SegmentPut[Any, Any]
-
-DEEP: Final = settings.get_current_profile_name() == "deep"
-EXAMPLES: Final = settings().max_examples if DEEP else 10
-LAWS: Final = settings(
-    max_examples=EXAMPLES,
-    deadline=None,
-    suppress_health_check=[HealthCheck.too_slow, HealthCheck.data_too_large],
-)
 SECRET_FIELDS: Final[frozenset[str]] = frozenset()
 GENERATED_STAGE: Final = "20-spoke1-css-automation"
 KINDED: Final[tuple[tuple[str, AnyPut], ...]] = (
@@ -55,10 +47,6 @@ KINDED: Final[tuple[tuple[str, AnyPut], ...]] = (
     *(("AddressGroup", p) for p in ADDRESS_GROUP_PUTS),
 )
 SPOKE_2_HELD: Final = frozenset((SPOKE_2, f) for f in ("vlans", "interfaces", "bgp"))
-ROOTS: Final[tuple[Stage, ...]] = (
-    *((FIXTURES, s) for s in STAGES),
-    *((WRITE_CHECKS, s) for s in CHECK_STAGES),
-)
 
 
 def skipped(put: AnyPut, stage: Stage, key: ResourceKey) -> bool:

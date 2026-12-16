@@ -2,7 +2,12 @@ import functools
 from typing import Any, Final
 
 import pytest
-from lab_stages import CHECK_STAGES, FIXTURES, STAGES, WRITE_CHECKS, Stage, snapshot
+from lab_stages import (
+    ROOTS,
+    WRITE_CHECKS,
+    Stage,
+    snapshot,
+)
 from put_context import desired_at, held_skips, resources_at, wire_of
 from pyvelo.config.bindings.module_writes import (
     CREATION_PUTS,
@@ -21,10 +26,6 @@ from pyvelo.config.model import ResourceKey
 from pyvelo.config.read import Observation, read_snapshot
 from pyvelo.wire import template
 
-ROOTS: Final[tuple[Stage, ...]] = (
-    *((FIXTURES, s) for s in STAGES),
-    *((WRITE_CHECKS, s) for s in CHECK_STAGES),
-)
 FIELDS: Final = {
     kind: {
         source: frozenset(p.binding.field for p in puts if p.binding.source == source)

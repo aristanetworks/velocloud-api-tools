@@ -1,0 +1,48 @@
+{
+  "release": "7.0.1.2",
+  "captured": "2026-12-16",
+  "modules": {
+    "deviceSettings": {
+      "top": {
+        "analyticsSettings": {},
+        "analyticsSettingsOverride": false,
+        "clientConnector": {},
+        "clientConnectorOverride": false,
+        "ha": {},
+        "ntp": {},
+        "ntpServer": {},
+        "routedInterfaces": null,
+        "snmp": {},
+        "tacacs": {},
+        "vnfs": {},
+        "wan": {"links": [], "linksAttributes": {}},
+        "wirelessLinkManagement": {"limitControlTrafficFrequency": false},
+        "zscaler": {"config": {"enabled": false}}
+      },
+      "lan": {
+        "interfaces": [],
+        "managementTraffic": {}
+      },
+      "segment": {
+        "authOverride": false,
+        "bfd": {"enabled": false, "rules": [], "rulesV6": []},
+        "css": {"enabled": false, "provider": {"logicalId": "", "ref": "deviceSettings:css:provider"}, "sites": []}
+      },
+      "segment.vpn": {
+        "backHaulEdges": []
+      },
+      "segment.dns": {
+        "localDNS": []
+      }
+    },
+    "QOS": {
+      "top": {
+        "qoe": {
+          "trans": {"latency": {"red": 80, "yellow": 50}},
+          "video": {"latency": {"red": 65, "yellow": 25}},
+          "voice": {"latency": {"red": 65, "yellow": 25}}
+        }
+      }
+    }
+  }
+}
