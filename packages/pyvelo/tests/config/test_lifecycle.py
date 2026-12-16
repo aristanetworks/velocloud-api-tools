@@ -17,17 +17,20 @@ from pyvelo.config.lifecycle import (
     Impossible,
     Life,
     Line,
-    StepKind,
-    StoreWrite,
-    after_verify,
     life_of,
     lives,
     planned_life,
-    unstepped,
 )
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.read import read_snapshot
 from pyvelo.config.state_folder import FolderStore
+from pyvelo.config.store_writes import (
+    StepKind,
+    StoreWrite,
+    after_verify,
+    before_send,
+    unstepped,
+)
 from schedule_documents import DOCS
 
 EDGE: Final = ResourceKey("Edge", "branch-1")
@@ -161,6 +164,8 @@ def test_a_stand_in_life_gets_every_store_write_of_the_life_it_stands_for(
         assert after_verify(life, kind, last=last) == after_verify(
             standing_in, kind, last=last
         )
+    for kind in StepKind:
+        assert before_send(life, kind) == before_send(standing_in, kind)
     for changes, settled in product((False, True), (False, True)):
         assert unstepped(life, changes=changes, settled=settled) == unstepped(
             standing_in, changes=changes, settled=settled
@@ -202,6 +207,33 @@ def test_every_life_and_step_has_a_store_write() -> None:
         for life, kind, last in product(Life, StepKind, (False, True))
     ]
     assert len(cells) == len(Life) * len(StepKind) * 2
+
+
+BEFORE_SEND: Final = (
+    (Life.TO_CREATE, C, StoreWrite.PENDING),
+    (Life.LOST_UNMARKED, C, StoreWrite.PENDING),
+    (Life.TO_CREATE, W, StoreWrite.MARK_SENDING),
+    (Life.BUILDING, K, StoreWrite.MARK_SENDING),
+    (Life.UNMARKED, W, StoreWrite.MARK_SENDING),
+    (Life.BUILDING, D, StoreWrite.NOTHING),
+    (Life.RECORDED, W, StoreWrite.NOTHING),
+    (Life.RECORDED, K, StoreWrite.NOTHING),
+    (Life.REMOVING, D, StoreWrite.NOTHING),
+    (Life.RECORDED, C, "a create is planned only for a resource with no state"),
+)
+
+
+@pytest.mark.parametrize(("life", "kind", "expected"), BEFORE_SEND)
+def test_a_step_about_to_be_sent_writes_its_cell(
+    life: Life, kind: StepKind, expected: StoreWrite | str
+) -> None:
+    found = before_send(life, kind)
+    assert (found.reason if isinstance(found, Impossible) else found) == expected
+
+
+def test_every_life_and_step_about_to_be_sent_has_a_store_write() -> None:
+    cells = [before_send(life, kind) for life, kind in product(Life, StepKind)]
+    assert len(cells) == len(Life) * len(StepKind)
 
 
 UNSTEPPED: Final = (

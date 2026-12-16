@@ -1,15 +1,14 @@
-"""Each resource's life in a run, worked out once, and what the store gets in it.
+"""Each resource's life in a run, worked out once.
 
 life = where a resource stands between its files, the store and the VCO;
 line = its ids line: none, a pending create, or a VCO ID; recorded = it has a
-last-applied state; guard = whether its building reading still matches the VCO;
-store write = what the store gets for a resource after a step or with none.
+last-applied state; guard = whether its building reading still matches the VCO.
 """
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum
-from typing import Final, NamedTuple
+from typing import Final
 
 from pyvelo.config.compare import Action, ResourceComparison
 from pyvelo.config.guard import Guarded, blocked, guarded, refreshed
@@ -45,7 +44,7 @@ UNRECORDED: Final = frozenset(
 UNDER_CONSTRUCTION: Final = frozenset(
     {Life.TO_CREATE, Life.UNMARKED, Life.BUILDING, Life.LOST_UNMARKED}
 )
-_LEAVING: Final = frozenset({Life.ABANDONED, Life.REMOVING})
+LEAVING: Final = frozenset({Life.ABANDONED, Life.REMOVING})
 
 
 class Line(StrEnum):
@@ -88,10 +87,11 @@ class LifecycleError(ValueError):
     """A resource whose inputs are impossible, named with the reason."""
 
 
-type _Rule[I, O] = tuple[Callable[[I], bool], O]
+type Rule[I, O] = tuple[Callable[[I], bool], O]
 
 
-def _first[I, O](rules: Sequence[_Rule[I, O]], value: I) -> O:
+def first_match[I, O](rules: Sequence[Rule[I, O]], value: I) -> O:
+    """The outcome of the first of *rules* that applies to *value*."""
     for applies, outcome in rules:
         if applies(value):
             return outcome
@@ -99,7 +99,7 @@ def _first[I, O](rules: Sequence[_Rule[I, O]], value: I) -> O:
     raise LookupError(message)
 
 
-_LIVES: Final[tuple[_Rule[Facts, Life | Impossible], ...]] = (
+_LIVES: Final[tuple[Rule[Facts, Life | Impossible], ...]] = (
     (lambda f: f.waits and not f.stated, Impossible("waits, but is not stated")),
     (
         lambda f: f.line is Line.PENDING and f.recorded,
@@ -136,7 +136,7 @@ _LIVES: Final[tuple[_Rule[Facts, Life | Impossible], ...]] = (
 
 def life_of(facts: Facts) -> Life | Impossible:
     """The one life *facts* give, or why they cannot occur."""
-    return _first(_LIVES, facts)
+    return first_match(_LIVES, facts)
 
 
 def possible[T](outcome: T | Impossible, key: ResourceKey) -> T:
@@ -218,80 +218,3 @@ def planned_life(
     if comparison.action is Action.MISSING:
         return Life.MISSING
     return Life.RECORDED if recorded else Life.NOT_OURS
-
-
-class StepKind(StrEnum):
-    """What a verified step did to its resource."""
-
-    CREATE = "create"
-    CALL = "call"
-    WRITE = "write"
-    DELETE = "delete"
-
-
-class StoreWrite(StrEnum):
-    """What the store gets for one resource."""
-
-    NOTHING = "nothing"
-    RECORD_WHOLE = "the files as the state, building file removed"
-    RECORD_AFTER = "the files as the state, held paths kept from the last state"
-    RECORD_CHANGES = "the last state with the step's changes"
-    FORGET = "forget: building file, state, then line"
-
-
-class _Verified(NamedTuple):
-    life: Life
-    kind: StepKind
-    last: bool
-
-
-_AFTER_VERIFY: Final[tuple[_Rule[_Verified, StoreWrite | Impossible], ...]] = (
-    (lambda v: v.kind is StepKind.DELETE, StoreWrite.FORGET),
-    (
-        lambda v: v.life in _LEAVING,
-        Impossible("a resource no longer stated gets only its delete"),
-    ),
-    (
-        lambda v: v.life in UNDER_CONSTRUCTION and v.last,
-        StoreWrite.RECORD_WHOLE,
-    ),
-    (lambda v: v.life in UNDER_CONSTRUCTION, StoreWrite.NOTHING),
-    (
-        lambda v: v.life is Life.RECORDED and v.kind is StepKind.CREATE,
-        Impossible("a create is planned only for a resource with no state"),
-    ),
-    (lambda v: v.life is Life.RECORDED and v.last, StoreWrite.RECORD_AFTER),
-    (lambda v: v.life is Life.RECORDED, StoreWrite.RECORD_CHANGES),
-    (lambda _: True, Impossible("no step is scheduled for it")),
-)
-
-
-def after_verify(life: Life, kind: StepKind, *, last: bool) -> StoreWrite | Impossible:
-    """What a verified step of *kind* writes for its resource in *life*."""
-    return _first(_AFTER_VERIFY, _Verified(life, kind, last))
-
-
-class _Unstepped(NamedTuple):
-    life: Life
-    changes: bool
-    settled: bool
-
-
-_UNSTEPPED: Final[tuple[_Rule[_Unstepped, StoreWrite | Impossible], ...]] = (
-    (
-        lambda u: u.life is Life.GONE,
-        Impossible("forgotten before planning; never planned"),
-    ),
-    (lambda u: u.life in _LEAVING, StoreWrite.NOTHING),
-    (
-        lambda u: u.life in UNDER_CONSTRUCTION and not u.changes,
-        StoreWrite.RECORD_WHOLE,
-    ),
-    (lambda u: u.settled, StoreWrite.RECORD_AFTER),
-    (lambda _: True, StoreWrite.NOTHING),
-)
-
-
-def unstepped(life: Life, *, changes: bool, settled: bool) -> StoreWrite | Impossible:
-    """What a resource with no steps gets after a run that did every step."""
-    return _first(_UNSTEPPED, _Unstepped(life, changes, settled))

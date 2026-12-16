@@ -21,12 +21,8 @@ from pyvelo.config.lifecycle import (
     UNDER_CONSTRUCTION,
     Life,
     LifecycleError,
-    StepKind,
-    StoreWrite,
-    after_verify,
     planned_life,
     possible,
-    unstepped,
 )
 from pyvelo.config.model import ResourceKey, Wanted
 from pyvelo.config.operations import Operation, is_create, is_delete
@@ -41,6 +37,13 @@ from pyvelo.config.state import (
     with_changes,
 )
 from pyvelo.config.steps import Call, Step, binding_field, holding, source_of
+from pyvelo.config.store_writes import (
+    StepKind,
+    StoreWrite,
+    after_verify,
+    before_send,
+    unstepped,
+)
 from pyvelo.core.json import ABSENT
 
 _SETTLED: Final = frozenset({FieldOutcome.CONVERGED, FieldOutcome.RELEASED})
@@ -162,6 +165,13 @@ def _kind(step: Step) -> StepKind:
     if is_create(step.operation):
         return StepKind.CREATE
     return StepKind.DELETE if is_delete(step.operation) else StepKind.CALL
+
+
+def store_write_before(step: Step, context: Context) -> StoreWrite:
+    """What the store gets before *step* is sent."""
+    key = step.resource
+    life = _life(context, key, _comparison(context, key))
+    return possible(before_send(life, _kind(step)), key)
 
 
 def record_step(
