@@ -395,3 +395,9 @@ def test_every_case_gives_its_rows_columns() -> None:
         if (found := differences(c, row))
     ]
     assert not wrong, "\n".join(wrong)
+
+
+def test_an_unmarked_optional_field_left_unstated_is_not_kept() -> None:
+    assert kept(Segment, "default_rules", None)
+    assert not kept(Segment, "vpn", None)
+    assert not kept(Segment, "cloud_security", None)
