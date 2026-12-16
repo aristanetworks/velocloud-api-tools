@@ -53,9 +53,9 @@ class Line(StrEnum):
 
 
 class Guard(StrEnum):
-    """The guard's verdict on a resource's building reading."""
+    """The guard's verdict on a resource's building reading, when it checks one."""
 
-    NONE = "no building file"
+    NONE = "not checked"
     PASSES = "passes"
     DIFFERS = "differs"
 
@@ -127,7 +127,7 @@ _LIVES: Final[tuple[Rule[Facts, Life | Impossible], ...]] = (
     (lambda f: not f.stated, Life.ABANDONED),
     (lambda f: not f.read, Life.LOST_UNMARKED),
     (lambda f: f.guard is Guard.PASSES, Life.BUILDING),
-    (lambda _: True, Life.UNMARKED),
+    (lambda f: f.guard is Guard.NONE, Life.UNMARKED),
 )
 
 

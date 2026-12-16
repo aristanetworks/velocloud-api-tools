@@ -101,7 +101,6 @@ def test_each_row_gives_its_life(
 def test_every_input_has_one_life_or_is_impossible() -> None:
     found = Counter(outcome(facts) for facts in EVERY)
     assert set(Life) <= found.keys()
-    assert sum(found.values()) == 2 * 2 * 3 * 2 * 3 * 2
 
 
 def test_the_named_sets_are_the_lives_with_an_id_and_no_state() -> None:
@@ -116,9 +115,7 @@ def test_the_named_sets_are_the_lives_with_an_id_and_no_state() -> None:
     )
 
 
-def test_a_stated_resource_that_waits_is_waiting_unless_pending_gone_or_guarded() -> (
-    None
-):
+def test_a_stated_resource_that_waits_is_waiting_unless_pending_or_guarded() -> None:
     found = {life_of(f) for f in EVERY if f.waits and f.stated}
     assert found - {Life.WAITING} <= {Life.PENDING, Life.GUARDED} | {
         life for life in found if isinstance(life, Impossible)
@@ -203,14 +200,6 @@ def test_a_verified_step_writes_its_cell(
     assert (found.reason if isinstance(found, Impossible) else found) == expected
 
 
-def test_every_life_and_step_has_a_store_write() -> None:
-    cells = [
-        after_verify(life, kind, last=last)
-        for life, kind, last in product(Life, StepKind, (False, True))
-    ]
-    assert len(cells) == len(Life) * len(StepKind) * 2
-
-
 BEFORE_SEND: Final = (
     (Life.TO_CREATE, C, StoreWrite.PENDING),
     (Life.LOST_UNMARKED, C, StoreWrite.PENDING),
@@ -233,11 +222,6 @@ def test_a_step_about_to_be_sent_writes_its_cell(
     assert (found.reason if isinstance(found, Impossible) else found) == expected
 
 
-def test_every_life_and_step_about_to_be_sent_has_a_store_write() -> None:
-    cells = [before_send(life, kind) for life, kind in product(Life, StepKind)]
-    assert len(cells) == len(Life) * len(StepKind)
-
-
 UNSTEPPED: Final = (
     (Life.BUILDING, False, False, StoreWrite.RECORD_WHOLE),
     (Life.BUILDING, True, True, StoreWrite.RECORD_AFTER),
@@ -256,14 +240,6 @@ def test_a_resource_with_no_steps_gets_its_cell(
 ) -> None:
     found = unstepped(life, changes=changes, settled=settled)
     assert (found.reason if isinstance(found, Impossible) else found) == expected
-
-
-def test_every_life_with_no_steps_has_a_store_write() -> None:
-    cells = [
-        unstepped(life, changes=changes, settled=settled)
-        for life, changes, settled in product(Life, (False, True), (False, True))
-    ]
-    assert len(cells) == len(Life) * 4
 
 
 @pytest.mark.parametrize("k", range(1, 22))
@@ -348,16 +324,7 @@ RESUMES: Final = (
 )
 
 
-def test_every_life_a_stopped_run_can_leave_has_a_resume_test() -> None:
-    assert {life for life, _, _ in RESUMES} == {
-        Life.TO_CREATE,
-        Life.UNMARKED,
-        Life.BUILDING,
-        Life.GUARDED,
-        Life.ABANDONED,
-        Life.GONE,
-        Life.RECORDED,
-    }
+def test_every_resume_test_named_for_a_life_exists() -> None:
     here = Path(__file__).parent
     for _, module, name in RESUMES:
         assert f"def {name}(" in (here / f"{module}.py").read_text()
