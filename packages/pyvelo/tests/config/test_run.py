@@ -13,6 +13,7 @@ from execute_helpers import (
 )
 from fake_vco import SECRETS, UPDATE, FakeVco
 from lab_stages import SPOKE_EDGES_STAGE
+from lab_vco import RELEASE, VERSION_READ
 from pyvelo.client.enums.enterprise import ObjectGroupType
 from pyvelo.client.schemas.enterprise import InsertObjectGroup
 from pyvelo.config import run as run_module
@@ -126,6 +127,26 @@ async def test_a_run_reads_the_state_files_twice_not_at_each_reread(
     monkeypatch.setattr(FolderStore, "load", counted)
     assert (await run(FakeVco(), DOCS, FolderStore(tmp_path, "lab"))).ok
     assert len(loads) == 2
+
+
+async def test_a_run_reads_the_release_once_for_all_its_observes(
+    tmp_path: Path,
+) -> None:
+    fake = FakeVco()
+    assert (await run(fake, DOCS, FolderStore(tmp_path, "lab"))).ok
+    assert fake.count("enterprise/getEnterprise") > 2
+    assert fake.count(VERSION_READ) == 1
+
+
+async def test_a_failed_release_read_stops_the_run_and_sends_nothing(
+    tmp_path: Path,
+) -> None:
+    fake = FakeVco()
+    fake.fail_next(VERSION_READ)
+    report = await run(fake, DOCS, FolderStore(tmp_path, "lab"))
+    assert "cannot read the VCO's release" in (report.refused or "")
+    assert report.plan is None
+    assert writes(fake) == []
 
 
 async def test_a_refused_schedule_sends_nothing(tmp_path: Path) -> None:
@@ -315,7 +336,7 @@ async def test_a_guarded_abandoned_create_is_reported_and_not_deleted(
 
 
 async def hub_module(fake: FakeVco, store: FolderStore, module: str) -> int:
-    found = await run_module.reader(fake.client(), DOCS, store)()
+    found = await run_module.reader(fake.client(), DOCS, store, release=RELEASE)()
     number = found.profiles["ut1-hub"].modules[module]["id"]
     assert isinstance(number, int)
     return number

@@ -80,7 +80,8 @@ def _available() -> frozenset[Contract]:
     )
 
 
-def _contract(release: str) -> Contract | None:
+def contract_of(release: str) -> Contract | None:
+    """The API contract a release string names, or None when it names none known."""
     match = _RELEASE.fullmatch(release)
     if match is None:
         return None
@@ -115,7 +116,7 @@ def _load(contract: Contract) -> Fill:
     release, captured, modules = raw["release"], raw["captured"], raw["modules"]
     if not isinstance(release, str) or not isinstance(captured, str):
         raise TypeError(f"fill {source}: release and captured are not text")
-    if _contract(release) != contract:
+    if contract_of(release) != contract:
         raise ValueError(f"fill {source}: release {release} is of another contract")
     if not is_dict(modules):
         raise ValueError(f"fill {source}: modules is not an object")
@@ -133,7 +134,7 @@ def fill_for(release: str) -> Fill | None:
     An F release, or one with no suffix, uses its own contract's fill; an M
     release uses the newest earlier fill of the same x.y.
     """
-    contract = _contract(release)
+    contract = contract_of(release)
     if contract is None or contract not in _available():
         return None
     return _load(contract)

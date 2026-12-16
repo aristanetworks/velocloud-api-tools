@@ -1,11 +1,14 @@
+import json
 from collections.abc import Mapping
 from dataclasses import replace
-from typing import TYPE_CHECKING, Final, cast
+from typing import Final, cast
 
+import httpx2
 import pytest
 from fake_vco import FakeVco
 from lab_stages import SPOKE_EDGES_STAGE, snapshot
-from lab_vco import ENTERPRISE, LabVco, catalogue, catalogue_classes
+from lab_vco import ENTERPRISE, VERSION_READ, LabVco, catalogue, catalogue_classes
+from pyvelo.client import VcoClient
 from pyvelo.client.schemas.configuration import GetApplicationsResult
 from pyvelo.config.bindings.desired import Desired
 from pyvelo.config.model import ResourceKey
@@ -13,10 +16,9 @@ from pyvelo.config.observe import ObserveError, observe
 from pyvelo.config.ownership import Kind
 from pyvelo.config.read import read_snapshot
 from pyvelo.config.snapshot import Snapshot
+from pyvelo.core.json import Json
+from pyvelo.testing import make_jsonrpc_response, make_transport
 from schedule_documents import DOCS
-
-if TYPE_CHECKING:
-    from pyvelo.core.json import Json
 
 STACK: Final = "edge/getEdgeConfigurationStack"
 CATALOGUE: Final = "configuration/getIdentifiableApplications"
@@ -33,7 +35,13 @@ def as_observed(found: Snapshot) -> Snapshot:
     )
     categories = dict(enumerate(catalogue_classes()))
     assert categories.items() >= found.categories.items()
-    return replace(found, services=services, categories=categories, enterprise_id=1)
+    return replace(
+        found,
+        services=services,
+        categories=categories,
+        enterprise_id=1,
+        release="7.0.1.2",
+    )
 
 
 async def test_observe_reads_what_the_fixtures_hold() -> None:
@@ -173,3 +181,45 @@ async def test_observe_reads_the_catalogue_once_when_given() -> None:
     )
     assert vco.count(CATALOGUE) == 1
     assert given.enterprise_id == 1
+
+
+async def test_observe_reads_the_release_once_unless_given() -> None:
+    vco = LabVco(SPOKE_EDGES_STAGE)
+    read = await observe(vco.client(), enterprise=ENTERPRISE, names={}, ids={})
+    given = await observe(
+        vco.client(), enterprise=ENTERPRISE, names={}, ids={}, release="7.0.2.1M"
+    )
+    assert (read.release, given.release) == ("7.0.1.2", "7.0.2.1M")
+    assert vco.count(VERSION_READ) == 1
+
+
+async def test_observe_stops_on_a_failed_release_read() -> None:
+    vco = LabVco(SPOKE_EDGES_STAGE)
+    vco.failing.add((VERSION_READ, None))
+    with pytest.raises(ObserveError, match="cannot read the VCO's release"):
+        _ = await observe(vco.client(), enterprise=ENTERPRISE, names=EVERYTHING, ids={})
+    assert vco.count("configuration/getConfiguration") == 0
+
+
+@pytest.mark.parametrize("answer", [{"build": "R7012-GA"}, {"version": ""}])
+async def test_observe_stops_on_an_answer_without_a_release(
+    answer: dict[str, Json],
+) -> None:
+    vco = LabVco(SPOKE_EDGES_STAGE)
+
+    def answering(request: httpx2.Request) -> httpx2.Response:
+        if json.loads(request.content)["method"] == VERSION_READ:
+            return httpx2.Response(200, json=make_jsonrpc_response(answer))
+        return vco.handle(request)
+
+    client = VcoClient(
+        "vco.example.invalid",
+        "test-token",
+        max_retries=0,
+        transport=make_transport(answering),
+        read_only=True,
+    )
+    with pytest.raises(
+        ObserveError, match="cannot read the VCO's release: its answer holds none"
+    ):
+        _ = await observe(client, enterprise=ENTERPRISE, names=EVERYTHING, ids={})

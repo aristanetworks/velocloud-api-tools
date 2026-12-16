@@ -24,6 +24,7 @@ from pyvelo.client.schemas.enterprise import (
     GetObjectGroups,
 )
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
+from pyvelo.client.schemas.system import GetVersionInfo
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.ownership import Kind
 from pyvelo.config.snapshot import (
@@ -108,16 +109,27 @@ async def read_catalogue(
     return await _catalogue(client, await _enterprise(client, enterprise))
 
 
-async def observe(
+async def read_release(client: VcoClientProtocol) -> str:
+    """The VCO's release, read once for a run's observes."""
+    found = await _read("the VCO's release", client.get_version_info(GetVersionInfo()))
+    if not isinstance(found.version, str) or not found.version:
+        raise ObserveError("cannot read the VCO's release: its answer holds none")
+    return found.version
+
+
+async def observe(  # noqa: PLR0913 (the reads' inputs and the two read once per run)
     client: VcoClientProtocol,
     *,
     enterprise: str,
     names: Mapping[Kind, frozenset[str]],
     ids: Mapping[ResourceKey, int],
     catalogue: GetApplicationsResult | None = None,
+    release: str | None = None,
 ) -> Snapshot:
     """The named and recorded objects, read; ObserveError if any read fails."""
     own = await _enterprise(client, enterprise)
+    if release is None:
+        release = await read_release(client)
     listed_profiles = await _read(
         "the profile list",
         client.get_enterprise_configuration_rows(
@@ -185,4 +197,5 @@ async def observe(
         edge_names=names_by_logical_id(listed_edges),
         address_group_names=names_by_logical_id(groups),
         enterprise_id=own,
+        release=release,
     )

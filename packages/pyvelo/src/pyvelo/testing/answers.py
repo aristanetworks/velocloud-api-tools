@@ -1,7 +1,8 @@
-"""The VCO's answers the mock gives: value rewrites on a write, and error answers."""
+"""The VCO's answers the mock gives: rewrites on a write, errors and reads."""
 
 import json
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from importlib.resources import files
 from typing import Final, Literal, cast
@@ -53,11 +54,22 @@ class ErrorAnswer:
     source: str
 
 
+@dataclass(frozen=True)
+class ReadAnswer:
+    """The VCO's answer to a read that takes no parameters."""
+
+    method: str
+    answer: Json
+    source: str
+
+
 def _value(entry: dict[str, Json], key: str) -> Value:
     return entry.get(key, ABSENT)
 
 
-def _loaded() -> tuple[tuple[Rewrite, ...], tuple[ErrorAnswer, ...]]:
+def _loaded() -> tuple[
+    tuple[Rewrite, ...], tuple[ErrorAnswer, ...], Mapping[str, ReadAnswer]
+]:
     text = files("pyvelo.testing").joinpath(ANSWERS_FILE).read_text(encoding="utf-8")
     data = cast("dict[str, list[dict[str, Json]]]", json.loads(text))
     rewrites = tuple(
@@ -81,10 +93,18 @@ def _loaded() -> tuple[tuple[Rewrite, ...], tuple[ErrorAnswer, ...]]:
         )
         for entry in data["errors"]
     )
-    return rewrites, errors
+    reads = (
+        ReadAnswer(
+            method=cast("str", entry["method"]),
+            answer=entry["answer"],
+            source=cast("str", entry["source"]),
+        )
+        for entry in data["reads"]
+    )
+    return rewrites, errors, {read.method: read for read in reads}
 
 
-ANSWERS, ERRORS = _loaded()
+ANSWERS, ERRORS, READS = _loaded()
 
 
 def _steps(path: str) -> tuple[str, ...]:

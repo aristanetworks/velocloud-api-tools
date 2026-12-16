@@ -14,8 +14,9 @@ from pyvelo.config.bindings.helpers import as_object
 from pyvelo.config.load import Documents
 from pyvelo.config.observe import observe
 from pyvelo.config.snapshot import Snapshot
-from pyvelo.core.json import Json
+from pyvelo.core.json import Json, copy_json
 from pyvelo.testing import ModuleStore, make_jsonrpc_response, make_transport
+from pyvelo.testing.answers import READS
 from pyvelo.wire.families import family_of
 
 if TYPE_CHECKING:
@@ -103,6 +104,8 @@ class FakeVco:
                 result = assign(self.store, params)
             case "enterprise/getEnterpriseEdgeList":
                 result = self._edge_list(params)
+            case read if read in READS:
+                result = copy_json(READS[read].answer)
             case _:
                 answered = self.store(request)
                 then = self.after.get(method)
