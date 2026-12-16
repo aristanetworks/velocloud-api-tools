@@ -16,9 +16,11 @@ from pyvelo.config.lifecycle import (
     Impossible,
     Life,
     Line,
+    Read,
     life_of,
     lives,
     planned_life,
+    scheduled_life,
 )
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.read import read_snapshot
@@ -26,6 +28,7 @@ from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.store_writes import (
     StepKind,
     StoreWrite,
+    after_unsent,
     after_verify,
     before_send,
     unstepped,
@@ -37,39 +40,45 @@ SOME: Final = Flat({("a",): 1}, frozenset())
 EVERY: Final = tuple(
     Facts(*values)
     for values in product(
-        (False, True), (False, True), Line, (False, True), Guard, (False, True)
+        (False, True), Read, Line, (False, True), Guard, (False, True)
     )
 )
 UNRECORDED: Final = frozenset(
     {Life.UNMARKED, Life.BUILDING, Life.GUARDED, Life.ABANDONED, Life.LOST_UNMARKED}
 )
-STANDS_FOR: Final = {Life.UNMARKED: Life.BUILDING, Life.LOST_UNMARKED: Life.TO_CREATE}
+STANDS_FOR: Final = {
+    Life.UNMARKED: Life.BUILDING,
+    Life.LOST_UNMARKED: Life.TO_CREATE,
+    Life.RENAMED: Life.RECORDED,
+    Life.STUCK: Life.RECORDED,
+}
+N, R, RN, RP = Read.NOT_READ, Read.READ, Read.RENAMED, Read.REPLACED
 
 LIVES: Final = (
-    ((False, False, Line.NONE, False, Guard.NONE, False), Life.ABSENT),
-    ((False, True, Line.NONE, False, Guard.NONE, False), Life.FOREIGN),
-    ((True, True, Line.NONE, False, Guard.NONE, False), Life.NOT_OURS),
-    ((True, False, Line.NONE, False, Guard.NONE, False), Life.TO_CREATE),
-    ((True, False, Line.NONE, False, Guard.DIFFERS, False), Life.TO_CREATE),
-    ((True, True, Line.PENDING, False, Guard.NONE, False), Life.PENDING),
-    ((True, True, Line.ID, False, Guard.NONE, False), Life.UNMARKED),
-    ((True, True, Line.ID, False, Guard.PASSES, False), Life.BUILDING),
-    ((True, True, Line.ID, False, Guard.DIFFERS, False), Life.GUARDED),
-    ((False, True, Line.ID, False, Guard.DIFFERS, False), Life.GUARDED),
-    ((True, False, Line.ID, False, Guard.DIFFERS, False), Life.GUARDED),
-    ((True, True, Line.ID, False, Guard.DIFFERS, True), Life.GUARDED),
-    ((True, True, Line.ID, True, Guard.NONE, True), Life.WAITING),
-    ((True, False, Line.NONE, False, Guard.NONE, True), Life.WAITING),
-    ((False, True, Line.ID, False, Guard.NONE, False), Life.ABANDONED),
-    ((False, True, Line.ID, False, Guard.PASSES, False), Life.ABANDONED),
-    ((False, False, Line.ID, True, Guard.NONE, False), Life.GONE),
-    ((False, False, Line.ID, False, Guard.DIFFERS, False), Life.GONE),
-    ((True, True, Line.ID, True, Guard.NONE, False), Life.RECORDED),
-    ((True, True, Line.ID, True, Guard.DIFFERS, False), Life.RECORDED),
-    ((True, False, Line.ID, True, Guard.NONE, False), Life.MISSING),
-    ((False, True, Line.ID, True, Guard.NONE, False), Life.REMOVING),
-    ((True, False, Line.ID, False, Guard.NONE, False), Life.LOST_UNMARKED),
-    ((True, False, Line.ID, False, Guard.PASSES, False), Life.LOST_UNMARKED),
+    ((False, N, Line.NONE, False, Guard.NONE, False), Life.ABSENT),
+    ((False, R, Line.NONE, False, Guard.NONE, False), Life.FOREIGN),
+    ((True, R, Line.NONE, False, Guard.NONE, False), Life.NOT_OURS),
+    ((True, N, Line.NONE, False, Guard.NONE, False), Life.TO_CREATE),
+    ((True, N, Line.NONE, False, Guard.DIFFERS, False), Life.TO_CREATE),
+    ((True, R, Line.PENDING, False, Guard.NONE, False), Life.PENDING),
+    ((True, R, Line.ID, False, Guard.NONE, False), Life.UNMARKED),
+    ((True, R, Line.ID, False, Guard.PASSES, False), Life.BUILDING),
+    ((True, R, Line.ID, False, Guard.DIFFERS, False), Life.GUARDED),
+    ((False, R, Line.ID, False, Guard.DIFFERS, False), Life.GUARDED),
+    ((True, N, Line.ID, False, Guard.DIFFERS, False), Life.GUARDED),
+    ((True, R, Line.ID, False, Guard.DIFFERS, True), Life.GUARDED),
+    ((True, R, Line.ID, True, Guard.NONE, True), Life.WAITING),
+    ((True, N, Line.NONE, False, Guard.NONE, True), Life.WAITING),
+    ((False, R, Line.ID, False, Guard.NONE, False), Life.ABANDONED),
+    ((False, R, Line.ID, False, Guard.PASSES, False), Life.ABANDONED),
+    ((False, N, Line.ID, True, Guard.NONE, False), Life.GONE),
+    ((False, N, Line.ID, False, Guard.DIFFERS, False), Life.GONE),
+    ((True, R, Line.ID, True, Guard.NONE, False), Life.RECORDED),
+    ((True, R, Line.ID, True, Guard.DIFFERS, False), Life.RECORDED),
+    ((True, N, Line.ID, True, Guard.NONE, False), Life.MISSING),
+    ((False, R, Line.ID, True, Guard.NONE, False), Life.REMOVING),
+    ((True, N, Line.ID, False, Guard.NONE, False), Life.LOST_UNMARKED),
+    ((True, N, Line.ID, False, Guard.PASSES, False), Life.LOST_UNMARKED),
     (
         (True, True, Line.PENDING, True, Guard.NONE, False),
         "a pending create with a recorded state",
@@ -82,7 +91,25 @@ LIVES: Final = (
         (True, True, Line.NONE, True, Guard.NONE, False),
         "a recorded state with no ID line",
     ),
-    ((False, True, Line.NONE, False, Guard.NONE, True), "waits, but is not stated"),
+    ((False, R, Line.NONE, False, Guard.NONE, True), "waits, but is not stated"),
+    ((True, RN, Line.ID, True, Guard.NONE, False), Life.RENAMED),
+    ((True, RN, Line.ID, False, Guard.NONE, False), Life.GUARDED),
+    ((True, RN, Line.ID, False, Guard.PASSES, False), Life.GUARDED),
+    ((False, RN, Line.ID, False, Guard.NONE, False), Life.GUARDED),
+    ((False, RN, Line.ID, True, Guard.NONE, False), Life.REMOVING),
+    ((True, RN, Line.ID, True, Guard.NONE, True), Life.WAITING),
+    ((True, RP, Line.ID, True, Guard.NONE, False), Life.REPLACED),
+    ((True, RP, Line.ID, False, Guard.PASSES, False), Life.REPLACED),
+    ((False, RP, Line.ID, False, Guard.NONE, False), Life.REPLACED),
+    ((True, RP, Line.ID, True, Guard.NONE, True), Life.REPLACED),
+    (
+        (True, RN, Line.NONE, False, Guard.NONE, False),
+        "a reading by recorded ID with no ID line",
+    ),
+    (
+        (True, RP, Line.PENDING, False, Guard.NONE, False),
+        "a reading by recorded ID with no ID line",
+    ),
 )
 
 
@@ -93,14 +120,31 @@ def outcome(facts: Facts) -> Life | str:
 
 @pytest.mark.parametrize(("inputs", "expected"), LIVES)
 def test_each_row_gives_its_life(
-    inputs: tuple[bool, bool, Line, bool, Guard, bool], expected: Life | str
+    inputs: tuple[bool, Read, Line, bool, Guard, bool], expected: Life | str
 ) -> None:
     assert outcome(Facts(*inputs)) == expected
 
 
 def test_every_input_has_one_life_or_is_impossible() -> None:
     found = Counter(outcome(facts) for facts in EVERY)
-    assert set(Life) <= found.keys()
+    assert set(Life) - {Life.STUCK} <= found.keys()
+
+
+SCHEDULED: Final = (
+    (Life.RECORDED, True, False, Life.STUCK),
+    (Life.RENAMED, True, False, Life.STUCK),
+    (Life.RECORDED, True, True, Life.RECORDED),
+    (Life.RECORDED, False, False, Life.RECORDED),
+    (Life.BUILDING, True, False, Life.BUILDING),
+    (Life.MISSING, True, False, Life.MISSING),
+)
+
+
+@pytest.mark.parametrize(("life", "held", "stepped", "expected"), SCHEDULED)
+def test_a_recorded_resource_held_with_no_step_is_stuck(
+    life: Life, *, held: bool, stepped: bool, expected: Life
+) -> None:
+    assert scheduled_life(life, held=held, stepped=stepped) is expected
 
 
 def test_the_named_sets_are_the_lives_with_an_id_and_no_state() -> None:
@@ -108,7 +152,7 @@ def test_the_named_sets_are_the_lives_with_an_id_and_no_state() -> None:
         life_of(f)
         for f in EVERY
         if f.line is Line.ID and not f.recorded and not f.waits
-    } - {Life.GONE}
+    } - {Life.GONE, Life.REPLACED}
     assert unrecorded == UNRECORDED
     assert UNRECORDED - {Life.GUARDED, Life.ABANDONED} | {Life.TO_CREATE} == (
         UNDER_CONSTRUCTION
@@ -117,7 +161,7 @@ def test_the_named_sets_are_the_lives_with_an_id_and_no_state() -> None:
 
 def test_a_stated_resource_that_waits_is_waiting_unless_pending_or_guarded() -> None:
     found = {life_of(f) for f in EVERY if f.waits and f.stated}
-    assert found - {Life.WAITING} <= {Life.PENDING, Life.GUARDED} | {
+    assert found - {Life.WAITING} <= {Life.PENDING, Life.GUARDED, Life.REPLACED} | {
         life for life in found if isinstance(life, Impossible)
     }
 
@@ -127,7 +171,7 @@ def planned(facts: Facts) -> Life | None:
         EDGE,
         SOME if facts.recorded else None,
         SOME if facts.stated else None,
-        SOME if facts.read else None,
+        None if facts.read is Read.NOT_READ else SOME,
         engine_created=facts.line is Line.ID,
     )
     life = life_of(facts)
@@ -143,7 +187,8 @@ PLANNED: Final = tuple(
     if not f.waits
     and f.guard is not Guard.DIFFERS
     and f.line is not Line.PENDING
-    and life_of(f) not in {Life.GONE, Life.ABSENT, Life.FOREIGN}
+    and life_of(f)
+    not in {Life.GONE, Life.ABSENT, Life.FOREIGN, Life.GUARDED, Life.REPLACED}
     and not isinstance(life_of(f), Impossible)
 )
 
@@ -165,6 +210,7 @@ def test_a_stand_in_life_gets_every_store_write_of_the_life_it_stands_for(
         )
     for kind in StepKind:
         assert before_send(life, kind) == before_send(standing_in, kind)
+        assert after_unsent(life, kind) == after_unsent(standing_in, kind)
     for changes, settled in product((False, True), (False, True)):
         assert unstepped(life, changes=changes, settled=settled) == unstepped(
             standing_in, changes=changes, settled=settled
@@ -219,6 +265,23 @@ def test_a_step_about_to_be_sent_writes_its_cell(
     life: Life, kind: StepKind, expected: StoreWrite | str
 ) -> None:
     found = before_send(life, kind)
+    assert (found.reason if isinstance(found, Impossible) else found) == expected
+
+
+UNSENT: Final = (
+    (Life.TO_CREATE, C, StoreWrite.DROP_LINE),
+    (Life.TO_CREATE, W, StoreWrite.NOTHING),
+    (Life.BUILDING, K, StoreWrite.NOTHING),
+    (Life.RECORDED, W, StoreWrite.NOTHING),
+    (Life.RECORDED, C, "a create is planned only for a resource with no state"),
+)
+
+
+@pytest.mark.parametrize(("life", "kind", "expected"), UNSENT)
+def test_a_step_that_sent_nothing_writes_its_cell(
+    life: Life, kind: StepKind, expected: StoreWrite | str
+) -> None:
+    found = after_unsent(life, kind)
     assert (found.reason if isinstance(found, Impossible) else found) == expected
 
 

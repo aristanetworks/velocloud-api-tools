@@ -9,6 +9,7 @@ from typing import Final, NamedTuple
 
 from pyvelo.config.lifecycle import (
     LEAVING,
+    ON_RECORD,
     UNDER_CONSTRUCTION,
     Impossible,
     Life,
@@ -31,6 +32,7 @@ class StoreWrite(StrEnum):
 
     NOTHING = "nothing"
     PENDING = "the ids line: a create about to be sent"
+    DROP_LINE = "the ids line dropped: a create that sent nothing"
     MARK_SENDING = "the building file: the current reading and the step in flight"
     RECORD_WHOLE = "the files as the state, building file removed"
     RECORD_AFTER = "the files as the state, held paths kept from the last state"
@@ -65,6 +67,24 @@ def before_send(life: Life, kind: StepKind) -> StoreWrite | Impossible:
     return first_match(_BEFORE_SEND, _Sent(life, kind))
 
 
+_UNSENT: Final[tuple[Rule[_Sent, StoreWrite | Impossible], ...]] = (
+    (
+        lambda s: s.kind is StepKind.CREATE and s.life in UNDER_CONSTRUCTION,
+        StoreWrite.DROP_LINE,
+    ),
+    (
+        lambda s: s.kind is StepKind.CREATE,
+        Impossible("a create is planned only for a resource with no state"),
+    ),
+    (lambda _: True, StoreWrite.NOTHING),
+)
+
+
+def after_unsent(life: Life, kind: StepKind) -> StoreWrite | Impossible:
+    """What the store gets when a step of *kind* failed with nothing sent."""
+    return first_match(_UNSENT, _Sent(life, kind))
+
+
 class _Verified(NamedTuple):
     life: Life
     kind: StepKind
@@ -83,11 +103,11 @@ _AFTER_VERIFY: Final[tuple[Rule[_Verified, StoreWrite | Impossible], ...]] = (
     ),
     (lambda v: v.life in UNDER_CONSTRUCTION, StoreWrite.NOTHING),
     (
-        lambda v: v.life is Life.RECORDED and v.kind is StepKind.CREATE,
+        lambda v: v.life in ON_RECORD and v.kind is StepKind.CREATE,
         Impossible("a create is planned only for a resource with no state"),
     ),
-    (lambda v: v.life is Life.RECORDED and v.last, StoreWrite.RECORD_AFTER),
-    (lambda v: v.life is Life.RECORDED, StoreWrite.RECORD_CHANGES),
+    (lambda v: v.life in ON_RECORD and v.last, StoreWrite.RECORD_AFTER),
+    (lambda v: v.life in ON_RECORD, StoreWrite.RECORD_CHANGES),
     (lambda _: True, Impossible("no step is scheduled for it")),
 )
 

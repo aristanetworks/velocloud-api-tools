@@ -2,13 +2,14 @@
 
 life = where a resource stands between its files, the store and the VCO;
 line = its ids line: none, a pending create, or a VCO ID; recorded = it has a
-last-applied state; guard = whether its building reading still matches the VCO.
+last-applied state; guard = whether its building reading still matches the VCO;
+read = how the VCO's object was found: by its recorded ID, or by name with no ID.
 """
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum
-from typing import Final
+from typing import Final, NamedTuple
 
 from pyvelo.config.compare import Action, ResourceComparison
 from pyvelo.config.guard import Guarded, blocked, guarded, refreshed
@@ -36,12 +37,16 @@ class Life(StrEnum):
     MISSING = "missing"
     REMOVING = "removing"
     LOST_UNMARKED = "lost while unmarked"
+    RENAMED = "renamed outside"
+    REPLACED = "replaced outside"
+    STUCK = "stuck"
 
 
 UNDER_CONSTRUCTION: Final = frozenset(
     {Life.TO_CREATE, Life.UNMARKED, Life.BUILDING, Life.LOST_UNMARKED}
 )
 LEAVING: Final = frozenset({Life.ABANDONED, Life.REMOVING})
+ON_RECORD: Final = frozenset({Life.RECORDED, Life.RENAMED, Life.STUCK})
 
 
 class Line(StrEnum):
@@ -50,6 +55,15 @@ class Line(StrEnum):
     NONE = "none"
     PENDING = "pending"
     ID = "id"
+
+
+class Read(StrEnum):
+    """How the VCO's object for a resource was read."""
+
+    NOT_READ = "not read"
+    READ = "read under its name"
+    RENAMED = "read by its recorded ID under another name"
+    REPLACED = "its name read under an ID that is not on its line"
 
 
 class Guard(StrEnum):
@@ -65,7 +79,7 @@ class Facts:
     """One resource's inputs to its life."""
 
     stated: bool
-    read: bool
+    read: Read
     line: Line
     recorded: bool
     guard: Guard
@@ -78,6 +92,9 @@ class Impossible:
     """An input the store and the run never produce, and why."""
 
     reason: str
+
+
+_BY_ID: Final = frozenset({Read.RENAMED, Read.REPLACED})
 
 
 class LifecycleError(ValueError):
@@ -99,6 +116,10 @@ def first_match[I, O](rules: Sequence[Rule[I, O]], value: I) -> O:
 _LIVES: Final[tuple[Rule[Facts, Life | Impossible], ...]] = (
     (lambda f: f.waits and not f.stated, Impossible("waits, but is not stated")),
     (
+        lambda f: f.line is not Line.ID and f.read in _BY_ID,
+        Impossible("a reading by recorded ID with no ID line"),
+    ),
+    (
         lambda f: f.line is Line.PENDING and f.recorded,
         Impossible("a pending create with a recorded state"),
     ),
@@ -111,21 +132,30 @@ _LIVES: Final[tuple[Rule[Facts, Life | Impossible], ...]] = (
         lambda f: f.line is Line.NONE and f.recorded,
         Impossible("a recorded state with no ID line"),
     ),
-    (lambda f: f.line is Line.ID and not f.stated and not f.read, Life.GONE),
+    (lambda f: f.read is Read.REPLACED, Life.REPLACED),
     (
-        lambda f: not f.recorded and f.line is Line.ID and f.guard is Guard.DIFFERS,
+        lambda f: f.line is Line.ID and not f.stated and f.read is Read.NOT_READ,
+        Life.GONE,
+    ),
+    (
+        lambda f: (
+            not f.recorded
+            and f.line is Line.ID
+            and (f.guard is Guard.DIFFERS or f.read is Read.RENAMED)
+        ),
         Life.GUARDED,
     ),
     (lambda f: f.waits, Life.WAITING),
-    (lambda f: f.line is Line.NONE and f.stated and f.read, Life.NOT_OURS),
+    (lambda f: f.line is Line.NONE and f.stated and f.read is Read.READ, Life.NOT_OURS),
     (lambda f: f.line is Line.NONE and f.stated, Life.TO_CREATE),
-    (lambda f: f.line is Line.NONE and f.read, Life.FOREIGN),
+    (lambda f: f.line is Line.NONE and f.read is Read.READ, Life.FOREIGN),
     (lambda f: f.line is Line.NONE, Life.ABSENT),
-    (lambda f: f.recorded and f.stated and f.read, Life.RECORDED),
+    (lambda f: f.recorded and f.stated and f.read is Read.RENAMED, Life.RENAMED),
+    (lambda f: f.recorded and f.stated and f.read is Read.READ, Life.RECORDED),
     (lambda f: f.recorded and f.stated, Life.MISSING),
     (lambda f: f.recorded, Life.REMOVING),
     (lambda f: not f.stated, Life.ABANDONED),
-    (lambda f: not f.read, Life.LOST_UNMARKED),
+    (lambda f: f.read is Read.NOT_READ, Life.LOST_UNMARKED),
     (lambda f: f.guard is Guard.PASSES, Life.BUILDING),
     (lambda f: f.guard is Guard.NONE, Life.UNMARKED),
 )
@@ -146,7 +176,7 @@ def possible[T](outcome: T | Impossible, key: ResourceKey) -> T:
 
 @dataclass(frozen=True)
 class Lives:
-    """Every resource's life in one run, the guard's findings and refreshed readings."""
+    """Every resource's life in one run, the guard's findings, readings and refusals."""
 
     by_key: Mapping[ResourceKey, Life]
     blocked: tuple[Guarded, ...]
@@ -170,7 +200,7 @@ def facts_of(  # noqa: PLR0913 (one resource's inputs)
     line = Line.PENDING if key in state.pending else Line.NONE
     return Facts(
         stated=documents.get(key) is not None,
-        read=key in seen,
+        read=Read.READ if key in seen else Read.NOT_READ,
         line=Line.ID if key in state.ids else line,
         recorded=key in state.previous,
         guard=guard,
@@ -204,6 +234,24 @@ def lives(state: State, documents: Documents, seen: Seen) -> Lives:
         )
         by_key[key] = possible(life_of(facts), key)
     return Lives(by_key, held, fresh)
+
+
+class _Scheduled(NamedTuple):
+    life: Life
+    held: bool
+    stepped: bool
+
+
+_AFTER_SCHEDULE: Final[tuple[Rule[_Scheduled, Life | None], ...]] = (
+    (lambda s: s.life in ON_RECORD and s.held and not s.stepped, Life.STUCK),
+    (lambda _: True, None),
+)
+
+
+def scheduled_life(life: Life, *, held: bool, stepped: bool) -> Life:
+    """*life* once scheduled; *held* = a change the files make is held unread."""
+    found = first_match(_AFTER_SCHEDULE, _Scheduled(life, held, stepped))
+    return life if found is None else found
 
 
 def planned_life(
