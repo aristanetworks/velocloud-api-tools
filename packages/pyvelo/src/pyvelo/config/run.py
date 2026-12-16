@@ -16,8 +16,9 @@ from pyvelo.config.defaults import with_defaults
 from pyvelo.config.execute import Executed, execute
 from pyvelo.config.execute_record import Context
 from pyvelo.config.flatten import render_path
-from pyvelo.config.guard import Guarded, blocked, guarded, refreshed
+from pyvelo.config.guard import Guarded
 from pyvelo.config.identity import ids_by_name
+from pyvelo.config.lifecycle import Life, LifecycleError, facts_of, life_of, lives
 from pyvelo.config.load import Documents
 from pyvelo.config.model import RESOURCES, ResourceKey
 from pyvelo.config.observe import ObserveError, observe, read_catalogue
@@ -157,8 +158,7 @@ def _claim(state: State, snapshot: Snapshot, seen: Seen, store: StateStore) -> C
     made = claims(state.pending, found, state.ids)
     for key, number in made.claimed.items():
         store.set_id(key, number)
-        if key in seen:
-            store.write_building(key, Building(observed_flat(seen[key]).leaves))
+        store.write_building(key, Building(observed_flat(seen[key]).leaves))
     for key in made.dropped:
         store.drop_id(key)
     return made
@@ -168,7 +168,7 @@ def _forget_gone(
     state: State, documents: Documents, seen: Seen, store: StateStore
 ) -> None:
     for key in state.engine_created:
-        if documents.get(key) is None and key not in seen:
+        if life_of(facts_of(key, state, documents, seen)) is Life.GONE:
             forget(store, key)
 
 
@@ -197,19 +197,15 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
     made = _claim(state, snapshot, seen, store)
     _forget_gone(state, documents, seen, store)
     state = store.load()
-    observed = {key: observed_flat(o) for key, o in seen.items()}
-    building = state.created_not_applied
-    fresh = refreshed(state, observed, documents, building)
-    for key, reading in fresh.items():
+    try:
+        found = lives(state, documents, seen)
+    except LifecycleError as error:
+        return RunReport(None, None, str(error), made, None)
+    for key, reading in found.fresh.items():
         store.write_building(key, reading)
-    after = replace(state, building={**state.building, **fresh})
-    guards = guarded(after, observed, building)
-    held = blocked(guards, documents)
+    held = found.blocked
     desired, seen = narrowed(documents, seen, held, state.ids)
-    keys = {guard.key for guard in held}
-    abandoned = {key for key in keys if documents.get(key) is None}
-    created = state.engine_created - abandoned
-    planned = plan_from(desired, state.previous, seen, created)
+    planned = plan_from(desired, state.previous, seen, state.engine_created)
     managed = {key for key, _ in documents.resources()} | set(state.ids)
     try:
         scheduled = schedule(
@@ -217,7 +213,7 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
         )
     except ScheduleRefused as error:
         return RunReport(planned, None, str(error), made, None, held)
-    scheduled = _unblocked(scheduled, keys)
+    scheduled = _unblocked(scheduled, found.keys(Life.GUARDED, Life.WAITING))
     context = context_of(
         client=client,
         reread=reread,

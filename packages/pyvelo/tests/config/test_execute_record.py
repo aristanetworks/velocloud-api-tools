@@ -2,6 +2,7 @@ from collections.abc import Collection, Mapping
 from pathlib import Path
 from typing import Final
 
+from execute_helpers import writes
 from fake_vco import FakeVco
 from lab_stages import SPOKE_EDGES_STAGE, snapshot
 from pyvelo.config.compare import Action, FieldOutcome
@@ -11,6 +12,7 @@ from pyvelo.config.load import Documents
 from pyvelo.config.model import Profile, ResourceKey
 from pyvelo.config.operations.delete import DeleteAddressGroup
 from pyvelo.config.read import Observation, Seen, observed_flat, read_snapshot
+from pyvelo.config.run import apply
 from pyvelo.config.schedule_io import plan_from
 from pyvelo.config.snapshot import Snapshot
 from pyvelo.config.state import Building, Sending, state_after, with_changes
@@ -221,6 +223,18 @@ def test_a_forgotten_resource_is_dropped(tmp_path: Path) -> None:
     assert store.load().ids == {}
     assert files(tmp_path) == []
     assert GONE not in context.previous
+
+
+async def test_a_state_with_no_id_line_refuses_the_run_and_sends_nothing(
+    tmp_path: Path,
+) -> None:
+    fake = FakeVco(SPOKE_EDGES_STAGE)
+    store = FolderStore(tmp_path, "lab")
+    store.write_resource(GONE, Flat({("prefixes",): ["10.9.0.0/24"]}, frozenset()))
+    report = await apply(DEFAULTED, fake.client(), store, commit="c1")
+    assert report.refused == f"{GONE.label}: a recorded state with no ID line"
+    assert (report.plan, report.executed) == (None, None)
+    assert writes(fake) == []
 
 
 def test_a_built_resource_without_state_or_steps_is_recorded(
