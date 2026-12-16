@@ -35,6 +35,7 @@ from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.steps import Call, Write
 from schedule_documents import DOCS, with_guest_lease, with_profile
 from schedule_helpers import HUB, SPOKE, SPOKE_1
+from segment_helpers import unreadable_default_rule
 
 CHANGED: Final = (
     "QOS of Profile ut1-spoke changed outside the run since it was read; nothing sent"
@@ -579,6 +580,33 @@ async def test_a_segment_stated_fully_after_it_was_omitted_plans_quietly(
     stated = under(flatten(context.desired[HUB]).leaves, (SEGMENT,))
     assert under(store.load().previous[HUB].leaves, (SEGMENT,)) == stated
     again = await context_for(fake, DOCS, store)
+    assert HUB not in {c.key for c in again.plan.resources}
+
+
+def hub_rules_only() -> Documents:
+    rules = U1.profiles["ut1-hub"].segments[GLOBAL_SEGMENT].default_rules
+    return with_hub_segments({GLOBAL_SEGMENT: Segment(default_rules=rules)})
+
+
+async def test_a_segment_holding_only_unreadable_default_rules_releases_them(
+    tmp_path: Path,
+) -> None:
+    fake = FakeVco()
+    store = FolderStore(tmp_path, "lab")
+    context = await ran(fake, store, hub_rules_only())
+    assert under_rules(store.load().previous[HUB])
+    fake.store.other_writer(
+        module_id(context, "QOS", "ut1-hub"),
+        lambda row: unreadable_default_rule(row["data"]["segments"][0]),
+    )
+    docs = with_hub_segments({})
+    context = await context_for(fake, docs, store)
+    assert {o for _, o in hub_changes(context)} == {FieldOutcome.RELEASED}
+    sent = writes(fake)
+    await ran(fake, store, docs)
+    assert writes(fake) == sent
+    assert under_rules(store.load().previous[HUB]) == {}
+    again = await context_for(fake, docs, store)
     assert HUB not in {c.key for c in again.plan.resources}
 
 

@@ -227,21 +227,33 @@ def record_step(
         if other in observations and not (last and other == key):
             reading = observed_flat(observations[other]).leaves
             store.write_building(other, Building(reading))
+    changes: tuple[FieldChange, ...]
+    match write:
+        case StoreWrite.RECORD_CHANGES:
+            changes = _changes(step, comparison)
+        case StoreWrite.RECORD_WHOLE | StoreWrite.RECORD_AFTER:
+            found = observations.get(key)
+            changes = (
+                *_unshown(key, comparison, found, context),
+                *_released(comparison),
+            )
+        case _:
+            changes = ()
     _carry_out(
         write,
         key,
         context,
         store,
         held=_held(context, key, comparison) if write in _RECORDS else (),
-        changes=(
-            _changes(step, comparison)
-            if write is StoreWrite.RECORD_CHANGES
-            else _unshown(key, comparison, observations.get(key), context)
-            if write in _RECORDS
-            else ()
-        ),
+        changes=changes,
     )
     _record_written_completions(step, last=last, context=context, store=store)
+
+
+def _released(comparison: ResourceComparison | None) -> tuple[FieldChange, ...]:
+    """The released changes: they drop their paths even under a read hold."""
+    changes = () if comparison is None else comparison.changes
+    return tuple(c for c in changes if c.outcome is FieldOutcome.RELEASED)
 
 
 def _settled(
@@ -309,7 +321,14 @@ def record_unstepped(
         life = _life(context, key, comparison)
         write = unstepped(life, changes=bool(changes), settled=bool(settled))
         held = {c.path for c in changes if c.path not in settled}
-        _carry_out(possible(write, key), key, context, store, held=held, changes=())
+        _carry_out(
+            possible(write, key),
+            key,
+            context,
+            store,
+            held=held,
+            changes=_released(comparison),
+        )
 
 
 def _record_completion(key: ModuleKey, context: Context, store: StateStore) -> None:

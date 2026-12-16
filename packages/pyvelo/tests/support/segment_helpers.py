@@ -73,3 +73,11 @@ def profile_rows(
             configuration_id=CONFIG,
         ),
     ]
+
+
+def default_rule(segment: Any, name: str) -> Any:
+    return next(r for r in segment["defaults"] if r["name"] == name)
+
+
+def unreadable_default_rule(segment: Any) -> None:
+    default_rule(segment, "Default-Any-UDP")["match"]["proto"] = 6

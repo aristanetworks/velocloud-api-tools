@@ -339,30 +339,32 @@ def at_rules(flat: Flat | None) -> dict[FieldPath, Json]:
     return {} if flat is None else under(flat.leaves, (RULES_PATH,))
 
 
-def injected_expected(c: Case, i: Inputs) -> frozenset[str]:
-    if c.kind not in REACHED or i.desired is None or i.desired.leaves.get(OWNER) != {}:
-        return frozenset()
-    before, _, observed = i.compared()
-    return frozenset(
-        name
-        for name, flat in (("P", before), ("O", observed))
-        if flat is not None
-        and (inside := [p for p in flat.leaves if starts_with(p, OWNER)])
-        and all(starts_with(p, RULES_PATH) for p in inside)
-    )
+def holds_only_rules(flat: Flat | None) -> bool:
+    inside = [] if flat is None else [p for p in flat.leaves if starts_with(p, OWNER)]
+    return bool(inside) and all(starts_with(p, RULES_PATH) for p in inside)
+
+
+def owner_values(c: Case, i: Inputs) -> tuple[Value, Value, Value]:
+    before, desired, observed = i.compared()
+    stated_empty = desired is not None and desired.leaves.get(OWNER) == {}
+
+    def at_owner(flat: Flat | None, *, read: bool) -> Value:
+        value = ABSENT if flat is None else flat.leaves.get(OWNER, ABSENT)
+        return ABSENT if read and value == {} and not stated_empty else value
+
+    seen = at_owner(observed, read=True)
+    if stated_empty and holds_only_rules(observed):
+        seen = {}
+    was = at_owner(before, read=c.kind in STAND_IN)
+    if stated_empty and holds_only_rules(before) and seen == {}:
+        was = {}
+    return was, at_owner(desired, read=False), seen
 
 
 def segment_held(c: Case, i: Inputs) -> bool:
     if c.kind not in REACHED or i.desired is None:
         return False
-    injected = injected_expected(c, i)
-    values = [
-        {}
-        if name in injected
-        else (ABSENT if f is None else f.leaves.get(OWNER, ABSENT))
-        for name, f in zip("PDO", i.compared(), strict=True)
-    ]
-    return compare_field(*values) in DIVERGED
+    return compare_field(*owner_values(c, i)) in DIVERGED
 
 
 def outcome(maps: list[dict[FieldPath, Json]], path: FieldPath) -> FieldOutcome:
@@ -423,16 +425,12 @@ def differences(c: Case, i: Inputs, row: Row) -> list[str]:
     )
     if verdicts != row.verdicts:
         found.append(f"verdicts {sorted(verdicts)}")
-    injected = frozenset(
-        name
-        for name, flat, leaves in (
-            ("P", before, rule.previous),
-            ("O", observed, rule.observed),
-        )
-        if OWNER in leaves and (flat is None or OWNER not in flat.leaves)
+    owners = tuple(
+        leaves.get(OWNER, ABSENT)
+        for leaves in (rule.previous, rule.desired, rule.observed)
     )
-    if injected != injected_expected(c, i):
-        found.append(f"injected {sorted(injected)}")
+    if owners != owner_values(c, i):
+        found.append(f"owner {owners}")
     if i.desired is None:
         return found
     written = desired_segment(c)

@@ -57,6 +57,7 @@ from pyvelo.config.model.profile import (
 )
 from pyvelo.config.read import read_profile
 from pyvelo.config.snapshot import ProfileWire
+from segment_helpers import default_rule, unreadable_default_rule
 
 ALLOW_ANY: Final = FirewallRule(name="AllowAny", match=FirewallMatch(), action="allow")
 BLOCK_X: Final = FirewallRule(
@@ -661,16 +662,9 @@ def test_saved_default_rules_read_as_seeded() -> None:
     }
 
 
-def default_rule(segment: Any, name: str) -> Any:
-    return next(r for r in segment["defaults"] if r["name"] == name)
-
-
 def test_a_default_rule_with_another_match_holds_the_default_rules() -> None:
-    def change(segment: Any) -> None:
-        default_rule(segment, "Default-Any-UDP")["match"]["proto"] = 6
-
     assert DEFAULT_RULE_ACTIONS.get(
-        *changed("30-default-rules-saved", "QOS", change)
+        *changed("30-default-rules-saved", "QOS", unreadable_default_rule)
     ) == {
         GLOBAL_SEGMENT: Unrepresentable(
             "default rule 'Default-Any-UDP' match: proto is 6, not 17"
