@@ -1,15 +1,39 @@
+from dataclasses import replace
 from typing import Final
 
 from lab_stages import SPOKE_EDGES_STAGE, snapshot
-from pyvelo.config.model import Profile, ResourceKey
-from pyvelo.config.operations.change import AssignProfile
+from pyvelo.config.flatten import flatten
+from pyvelo.config.model import Edge, Profile, ResourceKey
+from pyvelo.config.model.common import GLOBAL_SEGMENT
+from pyvelo.config.operations import Operation
+from pyvelo.config.operations.change import AssignProfile, SetDeviceSecretsOff
 from pyvelo.config.operations.create import CreateProfile, ProvisionEdge
 from pyvelo.config.operations.delete import DeleteEdge, DeleteProfile
+from pyvelo.config.operations.roles import DisableBackhaul, EnableHub
+from pyvelo.config.read import Seen, read_snapshot
 from pyvelo.config.verify import call_problems, write_problems
-from schedule_documents import HUB, SPOKE, SPOKE_1, with_guest_lease
+from schedule_documents import HUB, HUB_1, SPOKE, SPOKE_1, with_guest_lease
 from schedule_helpers import stage_read
 
 GONE: Final = ResourceKey("Profile", "ut1-gone")
+SEEN: Final = read_snapshot(snapshot(SPOKE_EDGES_STAGE))
+NOT_SHOWN: Final = ("the re-read does not show the call's effect",)
+ENABLE_HUB_1: Final = EnableHub(SPOKE, HUB_1, GLOBAL_SEGMENT)
+DISABLE_BACKHAUL_1: Final = DisableBackhaul(SPOKE, HUB_1, GLOBAL_SEGMENT)
+
+
+def problems(
+    op: Operation, new_id: int | None = None, seen: Seen = SEEN
+) -> tuple[str, ...]:
+    key = op.resource
+    desired = flatten(SEEN[key].value).leaves if key in SEEN else {}
+    return call_problems(
+        op, snapshot(SPOKE_EDGES_STAGE), new_id, seen=seen, desired=desired
+    )
+
+
+def without(key: ResourceKey) -> Seen:
+    return {k: found for k, found in SEEN.items() if k != key}
 
 
 def test_a_matching_reading_has_no_write_problems() -> None:
@@ -27,31 +51,45 @@ def test_write_problems_names_the_differing_paths() -> None:
 
 
 def test_a_create_is_verified_by_its_named_object() -> None:
-    found = snapshot(SPOKE_EDGES_STAGE)
-    assert call_problems(CreateProfile(SPOKE), found, 11871) == ()
-    assert call_problems(CreateProfile(SPOKE), found, 11872) == (
+    assert problems(CreateProfile(SPOKE), 11871) == ()
+    assert problems(CreateProfile(SPOKE), 11872) == (
         "Profile ut1-spoke reads with ID 11871, not 11872",
     )
-    assert call_problems(CreateProfile(GONE), found, 11872) == (
+    assert problems(CreateProfile(GONE), 11872) == (
         "no Profile named 'ut1-gone' is read",
     )
     provision = ProvisionEdge(SPOKE_1, SPOKE, "edge6X0", "lab-licence")
-    assert call_problems(provision, found, 7591) == ()
+    assert problems(provision, 7591) == ()
 
 
 def test_a_delete_is_verified_by_its_absence() -> None:
-    found = snapshot(SPOKE_EDGES_STAGE)
-    assert call_problems(DeleteProfile(GONE), found, None) == ()
-    assert call_problems(DeleteProfile(SPOKE), found, None) == (
-        "Profile ut1-spoke is still read",
-    )
-    assert call_problems(DeleteEdge(SPOKE_1), found, None) == (
-        "Edge ut1-spoke-1 is still read",
-    )
+    assert problems(DeleteProfile(GONE)) == ()
+    assert problems(DeleteProfile(SPOKE)) == ("Profile ut1-spoke is still read",)
+    assert problems(DeleteEdge(SPOKE_1)) == ("Edge ut1-spoke-1 is still read",)
 
 
-def test_other_calls_are_verified_by_their_answer() -> None:
-    assert (
-        call_problems(AssignProfile(SPOKE_1, HUB), snapshot(SPOKE_EDGES_STAGE), None)
-        == ()
+def test_a_written_call_is_verified_by_its_field() -> None:
+    edge = SEEN[SPOKE_1]
+    assert isinstance(edge.value, Edge)
+    assign = AssignProfile(SPOKE_1, ResourceKey("Profile", edge.value.profile))
+    assert problems(assign) == ()
+    moved = edge.value.model_copy(update={"profile": HUB.name})
+    assert problems(assign, seen={**SEEN, SPOKE_1: replace(edge, value=moved)}) == (
+        "Edge ut1-spoke-1 reads differently after the call: profile",
     )
+    held = replace(edge, held={("profile",): "not read yet"})
+    assert problems(assign, seen={**SEEN, SPOKE_1: held}) == (
+        "Edge ut1-spoke-1 reads differently after the call: profile",
+    )
+    assert problems(assign, seen=without(SPOKE_1)) == ("Edge ut1-spoke-1 is not read",)
+
+
+def test_a_role_call_is_verified_by_what_the_reading_shows() -> None:
+    assert problems(ENABLE_HUB_1) == ()
+    assert problems(DISABLE_BACKHAUL_1) == NOT_SHOWN
+    assert problems(ENABLE_HUB_1, seen=without(SPOKE)) == NOT_SHOWN
+    assert problems(DISABLE_BACKHAUL_1, seen=without(SPOKE)) == ()
+
+
+def test_an_unread_call_has_no_problems() -> None:
+    assert problems(SetDeviceSecretsOff(SPOKE_1), seen={}) == ()
