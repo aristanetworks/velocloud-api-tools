@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Final
 
 import pytest
-from execute_helpers import U1, applied, context_for, steps_of, writes
+from execute_helpers import LEASE_8, U1, applied, context_for, steps_of, writes
 from fake_vco import FakeVco
 from lab_stages import SPOKE_EDGES_STAGE, snapshot
 from pyvelo.config.compare import Action, FieldOutcome
@@ -360,7 +360,6 @@ COMPLIES_UNWRITTEN: Final = decided(
     UNWRITTEN, recorded=False, complies=True, completing=True
 )
 CONVERGED: Final = decided(UNWRITTEN, recorded=True, complies=True, completing=False)
-LEASE_8: Final = with_profile(U1, with_guest_lease(U1.profiles["ut1-spoke"], 8))
 
 
 async def test_a_verified_completing_write_records_one_line(tmp_path: Path) -> None:

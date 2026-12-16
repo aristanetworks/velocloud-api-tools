@@ -4,7 +4,7 @@ from typing import Final
 
 import httpx2
 import pytest
-from fake_vco import ENABLE_BACKHAUL, FakeVco, rpc
+from fake_vco import ENABLE_BACKHAUL, UNFILLED_RELEASE, FakeVco, rpc
 from lab_replay import Exchange, Ids, LabRun, chain, exchange_differences
 from pyvelo.client import VcoClient
 from pyvelo.config.run import apply
@@ -31,7 +31,8 @@ def files_of(run: LabRun, root: Path) -> Path:
 
 
 async def replayed(name: str, tmp_path: Path) -> list[str]:
-    fake, seen, history = FakeVco(), list[Exchange](), list[Exchange]()
+    fake, seen = FakeVco(release=UNFILLED_RELEASE), list[Exchange]()
+    history = list[Exchange]()
 
     def handler(request: httpx2.Request) -> httpx2.Response:
         answered = fake(request)

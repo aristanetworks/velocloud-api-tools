@@ -151,6 +151,7 @@ async def test_a_create_writes_pending_then_its_id(tmp_path: Path) -> None:
 
     fake.after[CLONE] = at_clone
     assert SPOKE in new_resources(context)
+    context.decisions = {}
     done = await execute([Call(CreateProfile(SPOKE))], context, store)
     assert done.stop is None
     assert seen == [(frozenset({SPOKE}), False)]

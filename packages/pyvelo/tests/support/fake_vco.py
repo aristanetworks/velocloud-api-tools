@@ -35,13 +35,21 @@ ENABLE_BACKHAUL: Final = "edge/enableEdgeForBackHaul"
 DISABLE_HUB: Final = "edge/disableEdgeForEdgeHub"
 DISABLE_BACKHAUL: Final = "edge/disableEdgeForBackHaul"
 UPDATE_GROUP: Final = "enterprise/updateObjectGroup"
+UNFILLED_RELEASE: Final = "6.4.0.0"
 PENDING: Final = {"activationState": "PENDING", "edgeState": "NEVER_ACTIVATED"}
 
 
 @final
 class FakeVco:
-    def __init__(self, stage: str | None = None, *, root: Path = FIXTURES) -> None:
+    def __init__(
+        self,
+        stage: str | None = None,
+        *,
+        root: Path = FIXTURES,
+        release: str | None = None,
+    ) -> None:
         self.store = ModuleStore()
+        self.release = release
         self.calls: list[tuple[str, dict[str, Json]]] = []
         self._lose: dict[str, set[int]] = {}
         self._fail: dict[str, set[int]] = {}
@@ -104,6 +112,9 @@ class FakeVco:
                 result = assign(self.store, params)
             case "enterprise/getEnterpriseEdgeList":
                 result = self._edge_list(params)
+            case "system/getVersionInfo" if self.release is not None:
+                answer = as_object(READS[method].answer)
+                result = answer | {"apiVersion": self.release, "version": self.release}
             case read if read in READS:
                 result = copy_json(READS[read].answer)
             case _:

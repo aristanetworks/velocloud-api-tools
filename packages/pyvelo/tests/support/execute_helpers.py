@@ -22,7 +22,7 @@ from pyvelo.config.state import StateStore
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.steps import Step
 from pyvelo.core.json import Json
-from schedule_documents import DOCS
+from schedule_documents import DOCS, with_guest_lease, with_profile
 from wire_approx import comparable
 
 READ: Final = "enterprise/getEnterprise"
@@ -41,6 +41,7 @@ def observed_documents(stage: str) -> Documents:
 
 
 U1: Final = observed_documents(SPOKE_EDGES_STAGE)
+LEASE_8: Final = with_profile(U1, with_guest_lease(U1.profiles["ut1-spoke"], 8))
 
 
 async def record_all(fake: FakeVco, docs: Documents, store: StateStore) -> None:
