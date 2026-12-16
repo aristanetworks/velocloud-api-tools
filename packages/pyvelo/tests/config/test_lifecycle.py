@@ -10,7 +10,7 @@ from fake_vco import FakeVco
 from lab_vco import RELEASE
 from pyvelo.config import run as run_module
 from pyvelo.config.compare import compare_resource
-from pyvelo.config.flatten import Flat
+from pyvelo.config.flatten import FieldPath, Flat
 from pyvelo.config.life import UNDER_CONSTRUCTION, Life
 from pyvelo.config.lifecycle import (
     Facts,
@@ -131,19 +131,26 @@ def test_every_input_has_one_life_or_is_impossible() -> None:
     assert set(Life) - {Life.STUCK} <= found.keys()
 
 
+HELD: Final = frozenset({("prefixes",)})
+OTHER: Final = frozenset({("name",)})
 SCHEDULED: Final = (
-    (Life.RECORDED, True, False, Life.STUCK),
-    (Life.RENAMED, True, False, Life.STUCK),
-    (Life.RECORDED, True, True, Life.RECORDED),
-    (Life.RECORDED, False, False, Life.RECORDED),
-    (Life.BUILDING, True, False, Life.BUILDING),
-    (Life.MISSING, True, False, Life.MISSING),
+    (Life.RECORDED, HELD, frozenset(), Life.STUCK),
+    (Life.RECORDED, HELD, OTHER, Life.STUCK),
+    (Life.RENAMED, HELD, frozenset(), Life.STUCK),
+    (Life.RECORDED, HELD, HELD | OTHER, Life.RECORDED),
+    (Life.RECORDED, frozenset(), OTHER, Life.RECORDED),
+    (Life.RECORDED, frozenset(), frozenset(), Life.RECORDED),
+    (Life.BUILDING, HELD, frozenset(), Life.BUILDING),
+    (Life.MISSING, HELD, frozenset(), Life.MISSING),
 )
 
 
 @pytest.mark.parametrize(("life", "held", "stepped", "expected"), SCHEDULED)
-def test_a_recorded_resource_held_with_no_step_is_stuck(
-    life: Life, *, held: bool, stepped: bool, expected: Life
+def test_a_recorded_resource_with_a_held_field_no_step_writes_is_stuck(
+    life: Life,
+    held: frozenset[FieldPath],
+    stepped: frozenset[FieldPath],
+    expected: Life,
 ) -> None:
     assert scheduled_life(life, held=held, stepped=stepped) is expected
 

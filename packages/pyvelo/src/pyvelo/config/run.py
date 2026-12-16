@@ -1,13 +1,12 @@
 """One apply: observe, claim lost creates, plan, schedule and execute."""
 
 import time
-from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from dataclasses import replace
 from typing import NamedTuple
 
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import GetApplicationsResult
-from pyvelo.config.compare import same_value
 from pyvelo.config.completion import CompletionError
 from pyvelo.config.compliance import (
     Compliance,
@@ -20,11 +19,10 @@ from pyvelo.config.compliance import (
 from pyvelo.config.defaults import with_defaults
 from pyvelo.config.execute import execute
 from pyvelo.config.execute_record import Context
-from pyvelo.config.flatten import FieldPath, render_path
 from pyvelo.config.guard import Guarded
 from pyvelo.config.identity import followed, ids_by_name, locate_all, on_id_lines
 from pyvelo.config.life import Life
-from pyvelo.config.lifecycle import LifecycleError, life_of, scheduled_life
+from pyvelo.config.lifecycle import LifecycleError, life_of
 from pyvelo.config.lives import facts_of, lives
 from pyvelo.config.load import Documents
 from pyvelo.config.model import RESOURCES, ResourceKey
@@ -40,7 +38,7 @@ from pyvelo.config.read import (
     read_snapshot,
 )
 from pyvelo.config.referrers import foreign_references
-from pyvelo.config.run_report import RunReport, Stuck, guard_reason
+from pyvelo.config.run_report import RunReport, guard_reason, stuck_of
 from pyvelo.config.safety import ScheduleRefused
 from pyvelo.config.schedule import Schedule, schedule
 from pyvelo.config.schedule_io import plan_from
@@ -165,22 +163,6 @@ def _unblocked(scheduled: Schedule, blocked: Collection[ResourceKey]) -> Schedul
     )
 
 
-def _stuck(
-    scheduled: Schedule, by_key: Mapping[ResourceKey, Life]
-) -> tuple[Stuck, ...]:
-    stepped = {s.resource for s in scheduled.steps}
-    wanted: dict[ResourceKey, set[FieldPath]] = {}
-    for hold in scheduled.held:
-        if not same_value(hold.change.previous, hold.change.desired):
-            wanted.setdefault(hold.resource, set()).add(hold.field)
-    return tuple(
-        Stuck(key, tuple(sorted(wanted[key], key=render_path)))
-        for key in sorted(by_key, key=resource_order)
-        if scheduled_life(by_key[key], held=key in wanted, stepped=key in stepped)
-        is Life.STUCK
-    )
-
-
 def _claim(state: State, snapshot: Snapshot, seen: Seen, store: StateStore) -> Claims:
     found = {
         ResourceKey(kind, name): number
@@ -275,7 +257,7 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
         *sorted(made.claimed, key=resource_order),
         *sorted(found.keys(Life.UNMARKED), key=resource_order),
     )
-    stuck = _stuck(scheduled, found.by_key)
+    stuck = stuck_of(scheduled, found.by_key)
     scheduled = replace(
         scheduled,
         steps=completing_steps(

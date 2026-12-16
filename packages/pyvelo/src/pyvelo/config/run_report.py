@@ -4,20 +4,24 @@ held drift = a field the VCO changed outside the run, left as the VCO has it;
 unverified = a resource whose first reading came from the VCO, not a verified step.
 """
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from typing import Final, NamedTuple
 
-from pyvelo.config.compare import FieldChange, FieldOutcome
+from pyvelo.config.compare import FieldChange, FieldOutcome, same_value
 from pyvelo.config.execute import Executed
+from pyvelo.config.execute_record import call_fields
 from pyvelo.config.flatten import FieldPath, render_path, render_value
 from pyvelo.config.guard import Guarded
 from pyvelo.config.identity import NAME
+from pyvelo.config.life import Life
+from pyvelo.config.lifecycle import scheduled_life
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.pending import Claims
 from pyvelo.config.plan import Plan, refuses, resource_order
 from pyvelo.config.schedule import Schedule
 from pyvelo.config.schedule_io import render_schedule
+from pyvelo.config.steps import Call, Step, binding_field
 
 _GUARDED: Final = (
     "changed outside the run since its last verified step: {}; not overwritten"
@@ -45,11 +49,41 @@ class HeldDrift(NamedTuple):
 
 
 class Stuck(NamedTuple):
-    """A recorded resource with no step whose wanted changes are held unread."""
+    """A recorded resource with a held field the files change that no step writes."""
 
     key: ResourceKey
     fields: tuple[FieldPath, ...]
     """The held fields the files change."""
+
+
+def _step_fields(step: Step) -> frozenset[FieldPath]:
+    if isinstance(step, Call):
+        return call_fields(step.operation)
+    return frozenset(binding_field(c.path) for c in step.changes)
+
+
+def stuck_of(
+    scheduled: Schedule, by_key: Mapping[ResourceKey, Life]
+) -> tuple[Stuck, ...]:
+    """The resources on record that a held field the files change leaves stuck."""
+    stepped: dict[ResourceKey, set[FieldPath]] = {}
+    for step in scheduled.steps:
+        stepped.setdefault(step.resource, set()).update(_step_fields(step))
+    held: dict[ResourceKey, dict[FieldPath, set[FieldPath]]] = {}
+    for hold in scheduled.held:
+        if not same_value(hold.change.previous, hold.change.desired):
+            fields = held.setdefault(hold.resource, {})
+            fields.setdefault(binding_field(hold.change.path), set()).add(hold.field)
+    found: list[Stuck] = []
+    for key in sorted(by_key, key=resource_order):
+        fields, written = held.get(key, {}), stepped.get(key, set())
+        if (
+            scheduled_life(by_key[key], held=fields.keys(), stepped=written)
+            is Life.STUCK
+        ):
+            paths = {p for f, ps in fields.items() if f not in written for p in ps}
+            found.append(Stuck(key, tuple(sorted(paths, key=render_path))))
+    return tuple(found)
 
 
 def _held_drift(plan: Plan | None) -> tuple[HeldDrift, ...]:
