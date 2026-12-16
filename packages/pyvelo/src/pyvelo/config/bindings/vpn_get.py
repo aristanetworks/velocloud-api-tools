@@ -99,11 +99,16 @@ def hub_objects(wire: ProfileWire, names: Names) -> dict[tuple[str, str], bool]:
     return found
 
 
+def hub_key(name: str) -> ResourceKey:
+    """The key of the hub edge *name*, as role calls name it."""
+    return ResourceKey("Edge", name)
+
+
 def shown_roles(
     profile: ResourceKey, objects: Mapping[tuple[str, str], bool]
 ) -> frozenset[EnableHub | EnableBackhaul]:
     """The role calls *profile*'s hub objects show done, from hub_objects."""
-    hubs = {(s, ResourceKey("Edge", h)): b for (s, h), b in objects.items()}
+    hubs = {(s, hub_key(h)): b for (s, h), b in objects.items()}
     return frozenset(
         {
             *(EnableHub(profile, hub, s) for s, hub in hubs),

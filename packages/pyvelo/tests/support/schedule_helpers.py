@@ -10,7 +10,6 @@ from pyvelo.config import bindings
 from pyvelo.config import operations as ops
 from pyvelo.config.bindings.base import Source
 from pyvelo.config.bindings.vpn_get import shown_roles
-from pyvelo.config.bindings.vpn_ops import RoleOperation
 from pyvelo.config.defaults import with_defaults
 from pyvelo.config.load import Documents, load_documents
 from pyvelo.config.model import Edge, Profile, Resource, ResourceKey, Target
@@ -215,6 +214,13 @@ def _written(value: Resource, wanted: Resource, source: Source) -> Resource:
             for name in have.keys() | want.keys()
         }
     return value.model_copy(update=update)
+
+
+type RoleOperation = EnableHub | EnableBackhaul | DisableBackhaul
+
+
+def role_done(op: RoleOperation, hub_objects: Mapping[tuple[str, str], bool]) -> bool:
+    return op.done(shown_roles(op.resource, hub_objects))
 
 
 def _role_effect(op: RoleOperation, objects: dict[tuple[str, str], bool]) -> None:
