@@ -1,3 +1,4 @@
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Final
 
@@ -36,6 +37,10 @@ def with_lab(tmp_path: Path) -> Documents:
     hub = (files / "profiles/ut1-hub.yaml").read_text()
     write(files, "profiles/ut1-lab.yaml", hub.replace("ut1-hub", "ut1-lab"))
     return load(files)
+
+
+def plain(step: Step) -> str:
+    return render_step(replace(step, completes=()) if isinstance(step, Write) else step)
 
 
 def offline(docs: Documents) -> tuple[Step, ...]:
@@ -78,7 +83,7 @@ async def stopped_at_a_lost_hub_write(fake: FakeVco, state: Path) -> None:
     first = await run(fake, DOCS, state)
     assert first.executed is not None
     assert first.executed.stop is not None
-    assert first.executed.stop.rendered == HUB_SETTINGS
+    assert first.executed.stop.rendered.startswith(f"{HUB_SETTINGS} (completes: ")
     assert first.executed.stop.reason.startswith(
         "the step was sent, but its answer was lost"
     )
@@ -92,7 +97,7 @@ async def test_a_new_profile_changed_outside_the_run_is_refused(
     k = rendered.index(HUB_SETTINGS) + 1
     first = await run(fake, docs, state, limit=k)
     assert first.schedule is not None
-    assert [render_step(s) for s in first.schedule.steps] == rendered
+    assert [plain(s) for s in first.schedule.steps] == rendered
     assert UPDATE in hub_writes(fake)
     disable_ge5(fake)
     fake.calls.clear()
@@ -109,7 +114,7 @@ async def test_a_new_profile_changed_outside_the_run_is_refused(
     assert report.schedule is not None
     assert report.executed is not None
     assert report.executed.stop is None
-    remaining = [render_step(s) for s in report.schedule.steps]
+    remaining = [plain(s) for s in report.schedule.steps]
     assert remaining == [s for s in rendered[k:] if LAB.name in s]
     assert remaining
     assert hub_writes(fake) == []

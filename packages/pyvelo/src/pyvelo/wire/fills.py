@@ -22,6 +22,8 @@ from pyvelo.core.json import Json, copy_json, is_dict, is_list
 type FilledModule = Literal["deviceSettings", "QOS"]
 type Level = Literal["top", "lan", "segment", "segment.vpn", "segment.dns"]
 type Contract = tuple[int, ...]
+type Block = tuple[str, ...]
+"""A block of a fill named by level, such as `segments.vpn.backHaulEdges`."""
 
 FILLED_MODULES: Final[tuple[FilledModule, ...]] = get_args(FilledModule.__value__)
 _LEVELS: Final[tuple[Level, ...]] = get_args(Level.__value__)
@@ -57,6 +59,7 @@ class Fill:
 
 
 class _Gap(NamedTuple):
+    level: Level
     path: tuple[str, ...]
     parent: dict[str, Json]
     key: str
@@ -161,7 +164,7 @@ def _gaps(module: FilledModule, data: dict[str, Json], fill: Fill) -> Iterator[_
         for path, parent in _parents(data, _PLACES[level]):
             for key, value in blocks.items():
                 if key not in parent:
-                    yield _Gap(path, parent, key, value)
+                    yield _Gap(level, path, parent, key, value)
 
 
 def missing(
@@ -169,6 +172,23 @@ def missing(
 ) -> tuple[tuple[str, ...], ...]:
     """The wire paths of the fill's blocks *data* lacks, as `segments[n]` paths."""
     return tuple((*gap.path, gap.key) for gap in _gaps(module, dict(data), fill))
+
+
+def _named(level: Level, key: str) -> Block:
+    place = _PLACES[level]
+    return (
+        *(("segments",) if place.per_segment else ()),
+        *((place.under,) if place.under is not None else ()),
+        key,
+    )
+
+
+def blocks_added(
+    module: FilledModule, data: Mapping[str, Json], fill: Fill
+) -> tuple[Block, ...]:
+    """The fill's blocks *data* lacks, each named once."""
+    gaps = _gaps(module, dict(data), fill)
+    return tuple(dict.fromkeys(_named(gap.level, gap.key) for gap in gaps))
 
 
 def completed(

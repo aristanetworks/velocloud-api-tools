@@ -60,7 +60,7 @@ from pyvelo.config.store_writes import (
     unstepped,
 )
 from pyvelo.core.json import ABSENT
-from pyvelo.wire.fills import is_filled_module
+from pyvelo.wire.fills import Fill, is_filled_module
 
 _SETTLED: Final = frozenset({FieldOutcome.CONVERGED, FieldOutcome.RELEASED})
 
@@ -85,10 +85,19 @@ class Context:
     decisions: Mapping[ModuleKey, Decision] = field(
         default_factory=dict[ModuleKey, Decision]
     )
+    fill: Fill | None = None
+    """The fill of the VCO's release, when one is known."""
     today: date = field(default_factory=lambda: datetime.now(UTC).date())
     """The UTC date a completion is recorded on."""
     written: set[ModuleKey] = field(default_factory=set[ModuleKey])
     """The filled modules whose writes verified this run."""
+
+    def filling(self, key: ModuleKey) -> Fill | None:
+        """The fill *key*'s write carries, or None when it carries none."""
+        decision = self.decisions.get(key)
+        if decision is None or decision.fill is FillAction.NONE:
+            return None
+        return self.fill
 
 
 def call_fields(op: Operation) -> frozenset[FieldPath]:

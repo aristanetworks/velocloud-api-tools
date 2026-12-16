@@ -12,7 +12,7 @@ resource needs in a referrer whose module it holds (not rewritten).
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, replace
 from enum import StrEnum
-from typing import Final
+from typing import Final, Literal
 
 from pyvelo.config import operations as ops
 from pyvelo.config.bindings import BY_KIND
@@ -39,6 +39,7 @@ from pyvelo.config.ownership import Kind
 from pyvelo.config.read import Observation
 from pyvelo.config.snapshot import Module
 from pyvelo.core.json import ABSENT
+from pyvelo.wire.fills import Block
 
 SOURCE_ORDER: Final[tuple[Module, ...]] = ("deviceSettings", "QOS", "firewall")
 _RESOURCE_SOURCES: Final[Mapping[Kind, Mapping[str, Source]]] = {
@@ -76,6 +77,9 @@ class Call:
         return phase_of(self.operation)
 
 
+type Completes = tuple[Block, ...] | Literal["unread"]
+
+
 @dataclass(frozen=True)
 class Write:
     """One write of a resource's module with these changes."""
@@ -85,6 +89,8 @@ class Write:
     changes: tuple[FieldChange, ...]
     phase: Phase
     creation: bool = False
+    completes: Completes = ()
+    """The blocks of a UI save the write adds; `unread` for a module not yet read."""
 
 
 type Step = Call | Write
@@ -292,4 +298,14 @@ def render_step(step: Step) -> str:
     if isinstance(step, Call):
         return ops.describe(step.operation)
     creation = " (creation settings)" if step.creation else ""
-    return f"write {step.resource.label} {step.source}{creation}"
+    return f"write {step.resource.label} {step.source}{creation}{_completes(step)}"
+
+
+def _completes(step: Write) -> str:
+    match step.completes:
+        case "unread":
+            return " (completes: adds the blocks a UI save adds)"
+        case ():
+            return ""
+        case blocks:
+            return f" (completes: added {', '.join('.'.join(b) for b in blocks)})"

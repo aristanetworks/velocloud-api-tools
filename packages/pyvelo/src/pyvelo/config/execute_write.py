@@ -4,11 +4,13 @@ from dataclasses import dataclass
 
 from pyvelo.config.bindings.base import Source
 from pyvelo.config.bindings.desired import Desired, PutError
+from pyvelo.config.bindings.helpers import module_data
 from pyvelo.config.bindings.module_writes import (
     module_payload,
     put_creation,
     put_source,
 )
+from pyvelo.config.bindings.put_helpers import with_module
 from pyvelo.config.execute_record import Context, new_resources
 from pyvelo.config.flatten import flatten, under
 from pyvelo.config.identity import ConfiguredWire, wire_of
@@ -16,9 +18,10 @@ from pyvelo.config.model import Edge, Profile, ResourceKey
 from pyvelo.config.overlay import binding_fields, written
 from pyvelo.config.read import observed_flat, read_profile, read_resource
 from pyvelo.config.snapshot import EdgeWire, Module, ProfileWire, Snapshot
-from pyvelo.config.state import Sending
+from pyvelo.config.state import ModuleKey, Sending
 from pyvelo.config.steps import Write
 from pyvelo.core.json import Json, same_json
+from pyvelo.wire.fills import completed, is_filled_module
 
 
 @dataclass(frozen=True)
@@ -51,10 +54,23 @@ def _wire(snapshot: Snapshot, key: ResourceKey) -> ConfiguredWire:
     return wire
 
 
+def _completed[W: ConfiguredWire](
+    wire: W, key: ResourceKey, source: Module, context: Context
+) -> W:
+    if not is_filled_module(source):
+        return wire
+    fill = context.filling(ModuleKey(key, source))
+    if fill is None:
+        return wire
+    data = completed(source, module_data(wire, source), fill)
+    return with_module(wire, source, lambda module: module.update(data=data))
+
+
 def build_write(step: Write, fetched: Snapshot, context: Context) -> ModuleWrite:
-    """*step*'s update over the *fetched* wire; PutError when it cannot be built."""
+    """*step*'s update over the *fetched* wire, filled first when it completes."""
     key, source = step.resource, module_of(step.source)
-    wire = _wire(fetched, key)
+    read = _wire(fetched, key)
+    wire = _completed(read, key, source, context)
     ctx = Desired.of(fetched, context.version())
     value: Profile | Edge | None = None
     if step.creation:
@@ -77,7 +93,7 @@ def build_write(step: Write, fetched: Snapshot, context: Context) -> ModuleWrite
         after = put_source(wire, source, value, ctx)
         fields = binding_fields(value, source)
         leaves = flatten(value).leaves
-    module_id, before_data, before_refs = module_payload(wire, source)
+    module_id, before_data, before_refs = module_payload(read, source)
     _, data, refs = module_payload(after, source)
     same = same_json(data, before_data) and same_json(refs, before_refs)
     sending = Sending(frozenset(fields), under(leaves, fields))

@@ -9,7 +9,7 @@ import pytest
 from fill_helpers import fill
 from json_strings import strings
 from pyvelo.core.json import Json, is_dict, is_list
-from pyvelo.wire.fills import completed, contract_of, fill_for, missing
+from pyvelo.wire.fills import blocks_added, completed, contract_of, fill_for, missing
 
 ALLOWED_STRINGS: Final = frozenset({"", "deviceSettings:css:provider"})
 WIRE_KEY: Final = re.compile(r"[a-z][A-Za-z0-9]*")
@@ -155,6 +155,19 @@ def test_completion_fills_every_segment_where_its_parent_exists() -> None:
         "segments[1].css",
         "segments[0].vpn.backHaulEdges",
     )
+
+
+def test_the_blocks_added_name_each_per_segment_block_once() -> None:
+    held = api_made()
+    held["segments"] = [*segments(held), {"segment": {"segmentId": 1}}]
+    added = dotted(blocks_added("deviceSettings", held, fill()))
+    assert added[-4:] == (
+        "segments.authOverride",
+        "segments.bfd",
+        "segments.css",
+        "segments.vpn.backHaulEdges",
+    )
+    assert len(added) == len(set(added))
 
 
 def test_a_segment_dns_without_local_dns_gets_it() -> None:
