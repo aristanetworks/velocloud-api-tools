@@ -33,7 +33,7 @@ from pyvelo.config.model.edge import EdgeSegment
 from pyvelo.config.model.profile import Segment
 from pyvelo.config.operations import Operation
 from pyvelo.config.plan import resource_order
-from pyvelo.config.snapshot import EdgeWire, ProfileWire, Snapshot
+from pyvelo.config.snapshot import EdgeWire, ProfileWire, Snapshot, vco_name
 from pyvelo.core.json import Json
 
 NOT_READ: Final = "not read yet"
@@ -171,12 +171,12 @@ def read_address_group(name: str, row: dict[str, Json], names: Names) -> Observa
     return Observation(value, held)
 
 
-def _read(name: str, wire: Wire, names: Names) -> Observation:
+def _read(wire: Wire, names: Names) -> Observation:
     if isinstance(wire, ProfileWire):
         return read_profile(wire, names)
     if isinstance(wire, EdgeWire):
-        return read_edge(name, wire, names)
-    return read_address_group(name, wire, names)
+        return read_edge(vco_name(wire.record), wire, names)
+    return read_address_group(vco_name(wire), wire, names)
 
 
 def read_resource(
@@ -187,14 +187,14 @@ def read_resource(
         wire = wire_of(snapshot, key)
     except KeyError:
         return None
-    return _read(key.name, wire, names)
+    return _read(wire, names)
 
 
 def read_snapshot(snapshot: Snapshot) -> dict[ResourceKey, Observation]:
     """Every address group, profile and edge in *snapshot*, read."""
     names = Names.of(snapshot)
     return {
-        ResourceKey(kind, name): _read(name, wire, names)
+        ResourceKey(kind, name): _read(wire, names)
         for kind in RESOURCES
         for name, wire in wires_of(kind, snapshot).items()
     }

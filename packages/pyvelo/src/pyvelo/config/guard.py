@@ -25,6 +25,8 @@ class Guarded:
     key: ResourceKey
     paths: tuple[FieldPath, ...]
     needs: ResourceKey | None = None
+    renamed_to: str | None = None
+    """The name the VCO now gives the object, when it was renamed outside the run."""
 
 
 def _intended(

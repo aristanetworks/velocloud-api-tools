@@ -1,11 +1,11 @@
 """Finding a resource's VCO object by its recorded ID, else by name."""
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.ownership import Kind
-from pyvelo.config.snapshot import EdgeWire, ProfileWire, Snapshot, vco_id
+from pyvelo.config.snapshot import EdgeWire, ProfileWire, Snapshot, vco_id, vco_name
 from pyvelo.core.json import Json
 
 
@@ -22,6 +22,14 @@ class Renamed:
 
     old: str
     new: str
+
+
+@dataclass(frozen=True)
+class Replaced:
+    """Another object has the resource's name; the recorded ID's may be elsewhere."""
+
+    recorded: int
+    found: int
 
 
 @dataclass(frozen=True)
@@ -63,13 +71,47 @@ def ids_by_name(kind: Kind, snapshot: Snapshot) -> dict[str, int]:
 
 def locate(
     key: ResourceKey, snapshot: Snapshot, ids: Mapping[ResourceKey, int]
-) -> Found | Renamed | Missing | None:
-    """Where *key*'s object is in *snapshot*; None if not recorded and not found."""
-    found = ids_by_name(key.kind, snapshot)
+) -> Found | Renamed | Replaced | Missing | None:
+    """Where *key*'s object is in *snapshot*; None if not recorded and not found.
+
+    A recorded resource is found by its ID; an object under its name with another
+    ID is a replacement, whether or not the recorded object is elsewhere.
+    """
+    rows = _rows(key.kind, snapshot)
     recorded = ids.get(key)
+    row = rows.get(key.name)
     if recorded is None:
-        return Found(key.name) if key.name in found else None
-    for name, number in found.items():
-        if number == recorded:
-            return Found(name) if name == key.name else Renamed(key.name, name)
+        return None if row is None else Found(key.name)
+    if row is not None and vco_id(row) != recorded:
+        return Replaced(recorded, vco_id(row))
+    if row is not None:
+        name = vco_name(row)
+        return Found(name) if name == key.name else Renamed(key.name, name)
+    for name, other in rows.items():
+        if vco_id(other) == recorded:
+            return Renamed(key.name, name)
     return Missing()
+
+
+def _aliased[W](
+    wires: Mapping[str, W],
+    kind: Kind,
+    snapshot: Snapshot,
+    ids: Mapping[ResourceKey, int],
+) -> Mapping[str, W]:
+    aliases = {
+        key.name: wires[found.new]
+        for key in ids
+        if key.kind == kind and isinstance(found := locate(key, snapshot, ids), Renamed)
+    }
+    return {**wires, **aliases} if aliases else wires
+
+
+def followed(snapshot: Snapshot, ids: Mapping[ResourceKey, int]) -> Snapshot:
+    """*snapshot* plus each renamed object under the name its ID line records."""
+    return replace(
+        snapshot,
+        profiles=_aliased(snapshot.profiles, "Profile", snapshot, ids),
+        edges=_aliased(snapshot.edges, "Edge", snapshot, ids),
+        address_groups=_aliased(snapshot.address_groups, "AddressGroup", snapshot, ids),
+    )

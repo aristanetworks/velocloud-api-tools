@@ -17,8 +17,9 @@ from pyvelo.config.execute import Executed, execute
 from pyvelo.config.execute_record import Context
 from pyvelo.config.flatten import render_path
 from pyvelo.config.guard import Guarded
-from pyvelo.config.identity import ids_by_name
-from pyvelo.config.lifecycle import Life, LifecycleError, facts_of, life_of, lives
+from pyvelo.config.identity import followed, ids_by_name, locate
+from pyvelo.config.lifecycle import Life, LifecycleError, life_of
+from pyvelo.config.lives import facts_of, lives
 from pyvelo.config.load import Documents
 from pyvelo.config.model import RESOURCES, ResourceKey
 from pyvelo.config.observe import ObserveError, observe, read_catalogue
@@ -36,6 +37,7 @@ from pyvelo.config.steps import Step
 _NO_CLAIMS = Claims({}, frozenset())
 _GUARDED = "changed outside the run since its last verified step: {}; not overwritten"
 _WAITS = "waits on {}, which changed outside the run"
+_RENAMED = "renamed outside the run to {!r}; not overwritten"
 
 
 @dataclass(frozen=True)
@@ -70,19 +72,21 @@ def reader(
     store: StateStore,
     catalogue: GetApplicationsResult | None = None,
 ) -> Callable[[], Awaitable[Snapshot]]:
-    """A full observe of the files' names and the stored IDs and pending creates."""
+    """An observe of the named, recorded and pending objects, renames followed."""
 
     async def reread() -> Snapshot:
         lines = store.id_lines()
-        return await observe(
+        ids = {key: number for key, number in lines.items() if number is not None}
+        found = await observe(
             client,
             enterprise=documents.target.enterprise,
             names=documents.resource_names(
                 key for key, number in lines.items() if number is None
             ),
-            ids={key: number for key, number in lines.items() if number is not None},
+            ids=ids,
             catalogue=catalogue,
         )
+        return followed(found, ids)
 
     return reread
 
@@ -118,7 +122,11 @@ def context_of(  # noqa: PLR0913 (the parts of a run's context)
 def _reason(guard: Guarded) -> str:
     if guard.needs is not None:
         return _WAITS.format(guard.needs.label)
-    return _GUARDED.format(", ".join(render_path(p) for p in guard.paths))
+    paths = [render_path(p) for p in guard.paths if p != ("name",)]
+    if guard.renamed_to is None:
+        return _GUARDED.format(", ".join(paths))
+    renamed = _RENAMED.format(guard.renamed_to)
+    return renamed if not paths else f"{renamed}; {_GUARDED.format(', '.join(paths))}"
 
 
 def narrowed(
@@ -165,10 +173,11 @@ def _claim(state: State, snapshot: Snapshot, seen: Seen, store: StateStore) -> C
 
 
 def _forget_gone(
-    state: State, documents: Documents, seen: Seen, store: StateStore
+    state: State, documents: Documents, snapshot: Snapshot, store: StateStore
 ) -> None:
     for key in state.engine_created:
-        if life_of(facts_of(key, state, documents, seen)) is Life.GONE:
+        located = locate(key, snapshot, state.ids)
+        if life_of(facts_of(key, state, documents, located)) is Life.GONE:
             forget(store, key)
 
 
@@ -195,12 +204,14 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
         return RunReport(None, None, str(error), _NO_CLAIMS, None)
     seen = read_snapshot(snapshot)
     made = _claim(state, snapshot, seen, store)
-    _forget_gone(state, documents, seen, store)
+    _forget_gone(state, documents, snapshot, store)
     state = store.load()
     try:
-        found = lives(state, documents, seen)
+        found = lives(state, documents, seen, snapshot)
     except LifecycleError as error:
         return RunReport(None, None, str(error), made, None)
+    if found.refused:
+        return RunReport(None, None, "\n".join(found.refused), made, None)
     for key, reading in found.fresh.items():
         store.write_building(key, reading)
     held = found.blocked
