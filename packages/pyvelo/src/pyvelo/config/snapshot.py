@@ -75,6 +75,10 @@ class Snapshot:
     """The VCO's release, such as ``7.0.1.2``, when read from a VCO."""
 
 
+NOTHING_READ: Final = Snapshot({}, {}, {}, (), {}, {}, {}, {}, {})
+"""What an offline plan reads: nothing, and no release."""
+
+
 def _object(value: Json) -> dict[str, Json]:
     if not is_dict(value):
         raise TypeError(f"expected a JSON object, got {value!r}")

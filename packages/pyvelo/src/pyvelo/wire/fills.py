@@ -146,6 +146,11 @@ def fill_for(release: str) -> Fill | None:
     return _load(contract)
 
 
+def newest_fill() -> Fill:
+    """The fill of the highest API contract pyvelo has."""
+    return _load(max(_available()))
+
+
 def _parents(
     data: dict[str, Json], place: _Place
 ) -> Iterator[tuple[tuple[str, ...], dict[str, Json]]]:

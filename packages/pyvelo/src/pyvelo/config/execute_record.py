@@ -9,7 +9,7 @@ decisions = the completion table's decision for each profile module the fill cov
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
-from typing import Final, NamedTuple
+from typing import Final
 
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.config.bindings.base import Source
@@ -21,6 +21,7 @@ from pyvelo.config.compare import (
     same_value,
 )
 from pyvelo.config.completion import Decision, FillAction, Record
+from pyvelo.config.compliance import Filling, filling_of
 from pyvelo.config.flatten import FieldPath, Flat, flatten, starts_with, within
 from pyvelo.config.life import UNDER_CONSTRUCTION, Life
 from pyvelo.config.lifecycle import LifecycleError, planned_life, possible
@@ -48,16 +49,9 @@ from pyvelo.config.store_writes import (
     unstepped,
 )
 from pyvelo.core.json import ABSENT
-from pyvelo.wire.fills import Fill, FilledModule, is_filled_module
+from pyvelo.wire.fills import Fill, is_filled_module
 
 _SETTLED: Final = frozenset({FieldOutcome.CONVERGED, FieldOutcome.RELEASED})
-
-
-class Filling(NamedTuple):
-    """A filled module and the fill its write carries."""
-
-    module: FilledModule
-    fill: Fill
 
 
 @dataclass
@@ -89,12 +83,7 @@ class Context:
 
     def filling(self, key: ResourceKey, source: Source) -> Filling | None:
         """The module and fill a write of *key*'s *source* carries; None for none."""
-        if self.fill is None or not is_filled_module(source):
-            return None
-        decision = self.decisions.get(ModuleKey(key, source))
-        if decision is None or decision.fill is FillAction.NONE:
-            return None
-        return Filling(source, self.fill)
+        return filling_of(self.decisions, self.fill, key, source)
 
 
 def call_fields(op: Operation) -> frozenset[FieldPath]:

@@ -16,7 +16,7 @@ from pyvelo.config.plan import plan_offline
 from pyvelo.config.problems import Problem
 from pyvelo.config.read import Observation, Seen
 from pyvelo.config.safety import ScheduleRefused
-from pyvelo.config.schedule import Schedule, schedule
+from pyvelo.config.schedule import Schedule, schedule, schedule_offline
 from pyvelo.config.schedule_io import render_schedule
 from pyvelo.config.steps import HoldCause, Write, binding_field, source_of
 from schedule_documents import (
@@ -57,9 +57,19 @@ def schedule_refusal(docs: Documents, seen: Seen) -> ScheduleRefused:
 
 
 def test_hub_and_spokes_schedule_matches_golden() -> None:
-    result = schedule(plan_offline(DOCS), DOCS, {})
+    result = schedule_offline(DOCS)
     assert render_schedule(result) == GOLDEN.read_text()
     assert {s.phase for s in result.steps} == {"build"}
+
+
+def test_the_offline_schedule_adds_only_completion_to_the_plain_one() -> None:
+    offline = schedule_offline(DOCS).steps
+    plain = schedule(plan_offline(DOCS), DOCS, {}).steps
+    uncompleted = [
+        replace(s, completes=()) if isinstance(s, Write) else s for s in offline
+    ]
+    assert uncompleted == list(plain)
+    assert any(isinstance(s, Write) and s.completes is None for s in offline)
 
 
 def test_every_applied_change_is_in_exactly_one_step() -> None:

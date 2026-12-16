@@ -7,14 +7,13 @@ from typing import NamedTuple
 
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import GetApplicationsResult
-from pyvelo.config.bindings.helpers import module_data
 from pyvelo.config.compare import same_value
 from pyvelo.config.completion import CompletionError
 from pyvelo.config.compliance import (
     Compliance,
+    completing_steps,
     compliance,
     decisions,
-    no_op_writes,
     noncomplying,
     release_fill,
 )
@@ -47,8 +46,7 @@ from pyvelo.config.schedule import Schedule, schedule
 from pyvelo.config.schedule_io import plan_from
 from pyvelo.config.snapshot import Snapshot
 from pyvelo.config.state import Building, State, StateError, StateStore, forget
-from pyvelo.config.steps import Step, Write
-from pyvelo.wire.fills import blocks_added
+from pyvelo.config.steps import Step
 
 _NO_CLAIMS = Claims({}, frozenset())
 
@@ -83,21 +81,6 @@ def reader(
         return followed(found, ids)
 
     return reread
-
-
-def _completing(step: Step, context: Context) -> Step:
-    if not isinstance(step, Write):
-        return step
-    filling = context.filling(step.resource, step.source)
-    if filling is None:
-        return step
-    wire = context.snapshot.profiles.get(step.resource.name)
-    if wire is None:
-        return replace(step, completes=None)
-    module, fill = filling
-    return replace(
-        step, completes=blocks_added(module, module_data(wire, module), fill)
-    )
 
 
 class Prepared(NamedTuple):
@@ -293,10 +276,11 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
         *sorted(found.keys(Life.UNMARKED), key=resource_order),
     )
     stuck = _stuck(scheduled, found.by_key)
-    steps = no_op_writes(scheduled.steps, context.decisions)
     scheduled = replace(
         scheduled,
-        steps=tuple(_completing(step, context) for step in steps),
+        steps=completing_steps(
+            scheduled.steps, context.decisions, context.fill, context.snapshot
+        ),
         compliance=listed,
     )
     executed = await execute(scheduled.steps, context, store, limit=limit)

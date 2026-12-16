@@ -4,9 +4,10 @@ complying = a read profile module holds every key of the release's fill.
 """
 
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Final, NamedTuple
 
+from pyvelo.config.bindings.base import Source
 from pyvelo.config.bindings.helpers import module_data
 from pyvelo.config.completion import Decision, FillAction, Inputs, WriteKind, decide
 from pyvelo.config.load import Documents
@@ -21,8 +22,11 @@ from pyvelo.wire.fills import (
     Fill,
     FilledModule,
     WirePath,
+    blocks_added,
     fill_for,
+    is_filled_module,
     missing,
+    newest_fill,
 )
 
 type Lacking = Mapping[ResourceKey, Mapping[FilledModule, tuple[WirePath, ...]]]
@@ -30,8 +34,8 @@ type Lacking = Mapping[ResourceKey, Mapping[FilledModule, tuple[WirePath, ...]]]
 
 
 def release_fill(snapshot: Snapshot) -> Fill | None:
-    """The fill of the release *snapshot* was read from, when read and known."""
-    return None if snapshot.release is None else fill_for(snapshot.release)
+    """The fill of *snapshot*'s release, if known; the newest fill if none was read."""
+    return newest_fill() if snapshot.release is None else fill_for(snapshot.release)
 
 
 def noncomplying(snapshot: Snapshot, fill: Fill | None) -> Lacking:
@@ -121,6 +125,55 @@ def no_op_writes(
     ]
     split = next((n for n, s in enumerate(steps) if s.phase == "remove"), len(steps))
     return (*steps[:split], *added, *steps[split:])
+
+
+class Filling(NamedTuple):
+    """A filled module and the fill its write carries."""
+
+    module: FilledModule
+    fill: Fill
+
+
+def filling_of(
+    decided: Mapping[ModuleKey, Decision],
+    fill: Fill | None,
+    key: ResourceKey,
+    source: Source,
+) -> Filling | None:
+    """The module and fill a write of *key*'s *source* carries; None for none."""
+    if fill is None or not is_filled_module(source):
+        return None
+    decision = decided.get(ModuleKey(key, source))
+    if decision is None or decision.fill is FillAction.NONE:
+        return None
+    return Filling(source, fill)
+
+
+def _completing(
+    step: Step, decided: Mapping[ModuleKey, Decision], fill: Fill | None, read: Snapshot
+) -> Step:
+    if not isinstance(step, Write):
+        return step
+    found = filling_of(decided, fill, step.resource, step.source)
+    if found is None:
+        return step
+    wire = read.profiles.get(step.resource.name)
+    if wire is None:
+        return replace(step, completes=None)
+    data = module_data(wire, found.module)
+    return replace(step, completes=blocks_added(found.module, data, found.fill))
+
+
+def completing_steps(
+    steps: Sequence[Step],
+    decided: Mapping[ModuleKey, Decision],
+    fill: Fill | None,
+    read: Snapshot,
+) -> tuple[Step, ...]:
+    """*steps* with *decided*'s no-op writes, each write naming the blocks it adds."""
+    return tuple(
+        _completing(step, decided, fill, read) for step in no_op_writes(steps, decided)
+    )
 
 
 class Listed(NamedTuple):
