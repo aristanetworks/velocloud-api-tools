@@ -44,11 +44,11 @@ _FAILED: Final = (
     ValidationError,
 )
 
-_UNSENT: Final = (OperationError, PutError)
+_UNSENT: Final = (OperationError, PutError, httpx2.ConnectError, httpx2.ConnectTimeout)
 
 
 def _made_nothing(error: BaseException | None) -> bool:
-    """A refusal before sending, or the VCO's JSON-RPC error answer."""
+    """A refusal before sending, a connection never made, or a JSON-RPC error answer."""
     if isinstance(error, VcoOperationError):
         return error.code is not None
     return isinstance(error, _UNSENT)

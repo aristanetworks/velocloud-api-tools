@@ -40,20 +40,32 @@ class StoreWrite(StrEnum):
     FORGET = "forget: building file, state, then line"
 
 
+_CREATE_ON_RECORD: Final = Impossible(
+    "a create is planned only for a resource with no state"
+)
+
+
 class _Sent(NamedTuple):
     life: Life
     kind: StepKind
 
 
-_BEFORE_SEND: Final[tuple[Rule[_Sent, StoreWrite | Impossible], ...]] = (
-    (
-        lambda s: s.kind is StepKind.CREATE and s.life in UNDER_CONSTRUCTION,
-        StoreWrite.PENDING,
-    ),
-    (
-        lambda s: s.kind is StepKind.CREATE,
-        Impossible("a create is planned only for a resource with no state"),
-    ),
+type _SentRule = Rule[_Sent, StoreWrite | Impossible]
+
+
+def _create_rows(building: StoreWrite) -> tuple[_SentRule, _SentRule]:
+    """A create's rows: *building* under construction; impossible otherwise."""
+    return (
+        (
+            lambda s: s.kind is StepKind.CREATE and s.life in UNDER_CONSTRUCTION,
+            building,
+        ),
+        (lambda s: s.kind is StepKind.CREATE, _CREATE_ON_RECORD),
+    )
+
+
+_BEFORE_SEND: Final[tuple[_SentRule, ...]] = (
+    *_create_rows(StoreWrite.PENDING),
     (
         lambda s: s.kind is not StepKind.DELETE and s.life in UNDER_CONSTRUCTION,
         StoreWrite.MARK_SENDING,
@@ -67,15 +79,8 @@ def before_send(life: Life, kind: StepKind) -> StoreWrite | Impossible:
     return first_match(_BEFORE_SEND, _Sent(life, kind))
 
 
-_UNSENT: Final[tuple[Rule[_Sent, StoreWrite | Impossible], ...]] = (
-    (
-        lambda s: s.kind is StepKind.CREATE and s.life in UNDER_CONSTRUCTION,
-        StoreWrite.DROP_LINE,
-    ),
-    (
-        lambda s: s.kind is StepKind.CREATE,
-        Impossible("a create is planned only for a resource with no state"),
-    ),
+_UNSENT: Final[tuple[_SentRule, ...]] = (
+    *_create_rows(StoreWrite.DROP_LINE),
     (lambda _: True, StoreWrite.NOTHING),
 )
 
@@ -102,10 +107,7 @@ _AFTER_VERIFY: Final[tuple[Rule[_Verified, StoreWrite | Impossible], ...]] = (
         StoreWrite.RECORD_WHOLE,
     ),
     (lambda v: v.life in UNDER_CONSTRUCTION, StoreWrite.NOTHING),
-    (
-        lambda v: v.life in ON_RECORD and v.kind is StepKind.CREATE,
-        Impossible("a create is planned only for a resource with no state"),
-    ),
+    (lambda v: v.life in ON_RECORD and v.kind is StepKind.CREATE, _CREATE_ON_RECORD),
     (lambda v: v.life in ON_RECORD and v.last, StoreWrite.RECORD_AFTER),
     (lambda v: v.life in ON_RECORD, StoreWrite.RECORD_CHANGES),
     (lambda _: True, Impossible("no step is scheduled for it")),

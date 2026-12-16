@@ -43,7 +43,7 @@ def fixed_per_segment(
 
 def read_hub_edge() -> Observation:
     stage = snapshot("04-hub-edge-provisioned")
-    return read_edge("ut1-hub-1", stage.edges["ut1-hub-1"], Names.of(stage))
+    return read_edge(stage.edges["ut1-hub-1"], Names.of(stage))
 
 
 def read_hub_profile() -> Observation:
@@ -69,7 +69,7 @@ def test_edge_without_an_interfaces_read_holds_interfaces(
         bindings, "EDGE", tuple(b for b in bindings.EDGE if b is not EDGE_INTERFACES)
     )
     stage = snapshot("04-hub-edge-provisioned")
-    observation = read_edge("ut1-hub-1", stage.edges["ut1-hub-1"], Names.of(stage))
+    observation = read_edge(stage.edges["ut1-hub-1"], Names.of(stage))
     assert observation.held == {("interfaces",): "not read yet"}
     assert observation.value == Edge.model_construct(
         kind="Edge",
@@ -289,7 +289,7 @@ def test_an_edge_with_business_policy_rules_is_held_whole() -> None:
     qos = wire.profile.modules["QOS"]
     edge = edge_wire(wire.record, {**wire.modules, "QOS": qos}, wire.profile)
     assert edge.modules["QOS"] is qos
-    assert read_edge("ut1-spoke-1", edge, Names.of(found)).held == {
+    assert read_edge(edge, Names.of(found)).held == {
         (): "edge overrides business policy; edge overrides are not supported yet"
     }
 
@@ -303,7 +303,7 @@ def test_an_edge_overriding_business_policy_without_rules_is_held_whole() -> Non
         segment["rules"] = []
     qos["metadata"]["override"] = True
     edge = edge_wire(wire.record, {**wire.modules, "QOS": qos}, wire.profile)
-    assert read_edge("ut1-spoke-1", edge, Names.of(found)).held == {
+    assert read_edge(edge, Names.of(found)).held == {
         (): "edge overrides business policy; edge overrides are not supported yet"
     }
 

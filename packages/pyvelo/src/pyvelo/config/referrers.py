@@ -5,11 +5,10 @@ from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass
 
 from pyvelo.config.bindings.base import Names
-from pyvelo.config.bindings.resources_get import profile_name
 from pyvelo.config.markers import references
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.read import read_edge, read_profile
-from pyvelo.config.snapshot import Snapshot, vco_id
+from pyvelo.config.snapshot import Snapshot, vco_id, vco_name
 
 
 @dataclass(frozen=True)
@@ -60,8 +59,8 @@ def foreign_references(snapshot: Snapshot, managed: Collection[ResourceKey]) -> 
             continue
         refs = found.setdefault(key, set())
         if wire.profile is not None:
-            refs.add(ResourceKey("Profile", profile_name(wire.profile)))
-        seen = read_edge(name, wire, names)
+            refs.add(ResourceKey("Profile", vco_name(wire.profile.record)))
+        seen = read_edge(wire, names)
         if () not in seen.held:
             refs.update(references(seen.value))
     by_id = {vco_id(w.record): name for name, w in snapshot.profiles.items()}

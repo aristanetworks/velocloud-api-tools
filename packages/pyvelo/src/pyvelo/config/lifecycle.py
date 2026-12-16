@@ -6,10 +6,10 @@ last-applied state; guard = whether its building reading still matches the VCO;
 read = how the VCO's object was found: by its recorded ID, or by name with no ID.
 """
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Final, NamedTuple
+from typing import Final, Literal
 
 from pyvelo.config.compare import Action, ResourceComparison
 from pyvelo.config.model import ResourceKey
@@ -170,34 +170,38 @@ def possible[T](outcome: T | Impossible, key: ResourceKey) -> T:
     return outcome
 
 
-REFUSALS: Final[Mapping[Life, str]] = {
-    Life.REPLACED: (
-        "{label}: replaced outside the run: its ID line holds {recorded}, but the"
-        " VCO object with its name has ID {found}; restore the object or drop its line"
-    ),
-    Life.LOST_UNMARKED: (
-        "{label}: the object this run created (ID {recorded}) is gone or renamed;"
-        " restore it or drop its line"
-    ),
-}
+type Refusing = Literal[Life.REPLACED, Life.LOST_UNMARKED]
+REFUSING: Final[frozenset[Refusing]] = frozenset({Life.REPLACED, Life.LOST_UNMARKED})
 
 
-class _Scheduled(NamedTuple):
-    life: Life
-    held: bool
-    stepped: bool
+@dataclass(frozen=True)
+class Refusal:
+    """A resource whose life refuses the whole run, with the IDs that show why."""
 
+    key: ResourceKey
+    life: Refusing
+    recorded: int
+    """The VCO ID on the resource's ID line."""
+    found: int | None
+    """The ID of the object now under the resource's name; None if there is none."""
 
-_AFTER_SCHEDULE: Final[tuple[Rule[_Scheduled, Life | None], ...]] = (
-    (lambda s: s.life in ON_RECORD and s.held and not s.stepped, Life.STUCK),
-    (lambda _: True, None),
-)
+    def render(self) -> str:
+        """The refusal as the run prints it."""
+        if self.life is Life.REPLACED:
+            return (
+                f"{self.key.label}: replaced outside the run: its ID line holds"
+                f" {self.recorded}, but the VCO object with its name has ID"
+                f" {self.found}; restore the object or drop its line"
+            )
+        return (
+            f"{self.key.label}: the object this run created (ID {self.recorded}) is"
+            " gone or renamed; restore it or drop its line"
+        )
 
 
 def scheduled_life(life: Life, *, held: bool, stepped: bool) -> Life:
     """*life* once scheduled; *held* = a change the files make is held unread."""
-    found = first_match(_AFTER_SCHEDULE, _Scheduled(life, held, stepped))
-    return life if found is None else found
+    return Life.STUCK if life in ON_RECORD and held and not stepped else life
 
 
 def planned_life(

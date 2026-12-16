@@ -53,7 +53,7 @@ def test_address_group_reads_its_prefixes() -> None:
     assert row["data"] == [
         {"ip": "10.99.0.0", "mask": "255.255.0.0", "rule_type": "prefix"}
     ]
-    observation = read_address_group(GROUP, row, group_names())
+    observation = read_address_group(row, group_names())
     assert observation.value.model_dump() == {
         "kind": "AddressGroup",
         "version": 1,
@@ -70,7 +70,7 @@ def test_address_group_with_a_range_rule_type_is_unrepresentable() -> None:
         "address group 'ut1-dc-servers' entry 10.99.0.0/255.255.0.0:"
         ' rule_type is "range", not "prefix"'
     )
-    observation = read_address_group(GROUP, row, group_names())
+    observation = read_address_group(row, group_names())
     assert observation.held == {
         ("prefixes",): "address group 'ut1-dc-servers' entry 10.99.0.0/255.255.0.0:"
         ' rule_type is "range", not "prefix"'
@@ -89,7 +89,7 @@ def test_address_group_with_host_bits_in_ip_is_unrepresentable() -> None:
 def test_address_group_with_empty_data_holds_its_prefixes() -> None:
     row = group_row()
     row["data"] = []
-    observation = read_address_group(GROUP, row, group_names())
+    observation = read_address_group(row, group_names())
     assert observation.held == {
         ("prefixes",): "Value should have at least 1 item after validation, not 0"
     }
@@ -115,7 +115,7 @@ def test_edge_identity() -> None:
     spoke = activated.edges["ut1-spoke-1"]
     assert spoke.record["modelNumber"] == "edge620"
     assert EDGE_MODEL.get(spoke, Names.of(activated)) == "edge6X0"
-    observation = read_edge("ut1-spoke-1", spoke, Names.of(activated))
+    observation = read_edge(spoke, Names.of(activated))
     assert observation.held == {}
     assert observation.value == Edge(
         kind="Edge",
@@ -149,7 +149,7 @@ def test_edge_with_two_licenses_holds_its_whole_identity() -> None:
     edge = EdgeWire(record, wire.modules, wire.profile)
     reason = "edge 'ut1-hub-1': licenses 'A', 'B'; the files state one"
     assert set(identity(edge, Names.of(stage)).values()) == {Unrepresentable(reason)}
-    assert read_edge("ut1-hub-1", edge, Names.of(stage)).held == {
+    assert read_edge(edge, Names.of(stage)).held == {
         ("profile",): reason,
         ("model",): reason,
         ("licence",): reason,

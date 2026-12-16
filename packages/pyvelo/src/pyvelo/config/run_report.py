@@ -6,16 +6,16 @@ unverified = a resource whose first reading came from the VCO, not a verified st
 
 from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import Final
+from typing import Final, NamedTuple
 
 from pyvelo.config.compare import FieldChange, FieldOutcome
 from pyvelo.config.execute import Executed
-from pyvelo.config.flatten import render_path, render_value
+from pyvelo.config.flatten import FieldPath, render_path, render_value
 from pyvelo.config.guard import Guarded
 from pyvelo.config.identity import NAME
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.pending import Claims
-from pyvelo.config.plan import Plan, resource_order
+from pyvelo.config.plan import Plan, refuses, resource_order
 from pyvelo.config.schedule import Schedule
 from pyvelo.config.schedule_io import render_schedule
 
@@ -24,7 +24,6 @@ _GUARDED: Final = (
 )
 _WAITS: Final = "waits on {}, which changed outside the run"
 _RENAMED: Final = "renamed outside the run to {!r}"
-_DRIFT: Final = frozenset({FieldOutcome.DRIFT, FieldOutcome.CONFLICT})
 
 
 def guard_reason(guard: Guarded) -> str:
@@ -38,11 +37,30 @@ def guard_reason(guard: Guarded) -> str:
     return renamed if not paths else f"{renamed}; {_GUARDED.format(', '.join(paths))}"
 
 
-def _held_drift(plan: Plan | None) -> tuple[tuple[ResourceKey, FieldChange], ...]:
-    """Each field the VCO changed outside the run that the plan leaves as it is."""
+class HeldDrift(NamedTuple):
+    """A field the VCO changed outside the run that the plan leaves as it is."""
+
+    key: ResourceKey
+    change: FieldChange
+
+
+class Stuck(NamedTuple):
+    """A recorded resource with no step whose wanted changes are held unread."""
+
+    key: ResourceKey
+    fields: tuple[FieldPath, ...]
+    """The held fields the files change."""
+
+
+def _held_drift(plan: Plan | None) -> tuple[HeldDrift, ...]:
+    """Each drift held on a resource whose comparison does not refuse the run."""
     resources = () if plan is None else plan.resources
     return tuple(
-        (r.key, c) for r in resources for c in r.changes if c.outcome in _DRIFT
+        HeldDrift(r.key, c)
+        for r in resources
+        if not refuses(r)
+        for c in r.changes
+        if c.outcome is FieldOutcome.DRIFT
     )
 
 
@@ -58,7 +76,7 @@ class RunReport:
     guarded: tuple[Guarded, ...] = ()
     unverified: tuple[ResourceKey, ...] = ()
     """Resources whose first reading came from the VCO, not from a verified step."""
-    stuck: tuple[ResourceKey, ...] = ()
+    stuck: tuple[Stuck, ...] = ()
     """Recorded resources whose wanted change is held unread, with no step planned."""
 
     @property
@@ -74,7 +92,8 @@ class RunReport:
         )
 
 
-def _drift_line(key: ResourceKey, change: FieldChange) -> str:
+def _drift_line(drift: HeldDrift) -> str:
+    key, change = drift
     if change.path == NAME:
         return f"{key.label}: {_RENAMED.format(change.observed)}; held"
     return (
@@ -84,11 +103,10 @@ def _drift_line(key: ResourceKey, change: FieldChange) -> str:
     )
 
 
-def _stuck_line(key: ResourceKey, schedule: Schedule | None) -> str:
-    held = () if schedule is None else schedule.held
-    fields = sorted({render_path(h.field) for h in held if h.resource == key})
+def _stuck_line(stuck: Stuck) -> str:
+    fields = ", ".join(render_path(f) for f in stuck.fields)
     return (
-        f"{key.label}: stuck: the files change {', '.join(fields)}, which cannot be"
+        f"{stuck.key.label}: stuck: the files change {fields}, which cannot be"
         " read, and no step is planned for it"
     )
 
@@ -110,8 +128,8 @@ def render_report(report: RunReport) -> str:
     if stop is not None:
         lines.append(f"stopped at step {stop.step} ({stop.rendered}): {stop.reason}")
     lines.extend(f"{g.key.label}: {guard_reason(g)}" for g in report.guarded)
-    lines.extend(_drift_line(key, change) for key, change in _held_drift(report.plan))
-    lines.extend(_stuck_line(key, report.schedule) for key in report.stuck)
+    lines.extend(_drift_line(drift) for drift in _held_drift(report.plan))
+    lines.extend(_stuck_line(stuck) for stuck in report.stuck)
     lines.extend(
         f"{key.label}: first reading taken unverified" for key in report.unverified
     )

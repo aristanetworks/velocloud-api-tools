@@ -1,7 +1,7 @@
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 from fake_vco import FakeVco
 from lab_replay import is_write
@@ -22,6 +22,8 @@ from pyvelo.config.steps import Step
 from pyvelo.core.json import Json
 from schedule_documents import DOCS
 from wire_approx import comparable
+
+READ: Final = "enterprise/getEnterprise"
 
 
 def observed_documents(stage: str) -> Documents:
@@ -146,3 +148,18 @@ def lower_default_rule(row: dict[str, Any]) -> None:
     qos = row["data"]["segments"][0]["defaults"][0]["action"]["QoS"]
     for scheduler in ("rxScheduler", "txScheduler"):
         qos[scheduler]["priority"] = "low"
+
+
+def fail_read_after(fake: FakeVco, method: str, nth: int) -> None:
+    count = 0
+    before = fake.after.get(method)
+
+    def arm(params: dict[str, Any], result: Any) -> None:
+        nonlocal count
+        if before is not None:
+            before(params, result)
+        count += 1
+        if count == nth:
+            fake.fail_next(READ)
+
+    fake.after[method] = arm

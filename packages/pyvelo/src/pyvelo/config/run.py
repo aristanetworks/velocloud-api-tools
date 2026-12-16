@@ -10,8 +10,9 @@ from pyvelo.config.compare import same_value
 from pyvelo.config.defaults import with_defaults
 from pyvelo.config.execute import execute
 from pyvelo.config.execute_record import Context
+from pyvelo.config.flatten import FieldPath, render_path
 from pyvelo.config.guard import Guarded
-from pyvelo.config.identity import followed, ids_by_name, locate
+from pyvelo.config.identity import followed, ids_by_name, locate_all, on_id_lines
 from pyvelo.config.lifecycle import Life, LifecycleError, life_of, scheduled_life
 from pyvelo.config.lives import facts_of, lives
 from pyvelo.config.load import Documents
@@ -21,7 +22,7 @@ from pyvelo.config.pending import Claims, claims
 from pyvelo.config.plan import Plan, resource_order
 from pyvelo.config.read import Observation, Seen, observed_flat, read_snapshot
 from pyvelo.config.referrers import foreign_references
-from pyvelo.config.run_report import RunReport, guard_reason
+from pyvelo.config.run_report import RunReport, Stuck, guard_reason
 from pyvelo.config.safety import ScheduleRefused
 from pyvelo.config.schedule import Schedule, schedule
 from pyvelo.config.schedule_io import plan_from
@@ -119,15 +120,14 @@ def _unblocked(scheduled: Schedule, blocked: Collection[ResourceKey]) -> Schedul
 
 def _stuck(
     scheduled: Schedule, by_key: Mapping[ResourceKey, Life]
-) -> tuple[ResourceKey, ...]:
+) -> tuple[Stuck, ...]:
     stepped = {s.resource for s in scheduled.steps}
-    wanted = {
-        h.resource
-        for h in scheduled.held
-        if not same_value(h.change.previous, h.change.desired)
-    }
+    wanted: dict[ResourceKey, set[FieldPath]] = {}
+    for hold in scheduled.held:
+        if not same_value(hold.change.previous, hold.change.desired):
+            wanted.setdefault(hold.resource, set()).add(hold.field)
     return tuple(
-        key
+        Stuck(key, tuple(sorted(wanted[key], key=render_path)))
         for key in sorted(by_key, key=resource_order)
         if scheduled_life(by_key[key], held=key in wanted, stepped=key in stepped)
         is Life.STUCK
@@ -152,9 +152,9 @@ def _claim(state: State, snapshot: Snapshot, seen: Seen, store: StateStore) -> C
 def _forget_gone(
     state: State, documents: Documents, snapshot: Snapshot, store: StateStore
 ) -> None:
-    for key in state.engine_created:
-        located = locate(key, snapshot, state.ids)
-        if life_of(facts_of(key, state, documents, located)) is Life.GONE:
+    located = locate_all(state.engine_created, snapshot, state.ids)
+    for key, where in located.items():
+        if life_of(facts_of(key, state, documents, where)) is Life.GONE:
             forget(store, key)
 
 
@@ -188,13 +188,15 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
     except LifecycleError as error:
         return RunReport(None, None, str(error), made, None)
     if found.refused:
-        return RunReport(None, None, "\n".join(found.refused), made, None)
+        refused = "\n".join(r.render() for r in found.refused)
+        return RunReport(None, None, refused, made, None)
     for key, reading in found.fresh.items():
         store.write_building(key, reading)
     held = found.blocked
     desired, seen = narrowed(documents, seen, held, state.ids)
     planned = plan_from(desired, state.previous, seen, state.engine_created)
-    managed = {key for key, _ in documents.resources()} | set(state.ids)
+    stated = {key for key, _ in documents.resources()}
+    managed = stated | set(state.ids) | on_id_lines(snapshot, state.ids)
     try:
         scheduled = schedule(
             planned, desired, seen, foreign_references(snapshot, managed)

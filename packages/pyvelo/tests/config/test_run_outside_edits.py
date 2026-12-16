@@ -3,7 +3,7 @@ from ipaddress import IPv4Network
 from pathlib import Path
 from typing import Final
 
-from execute_helpers import store_text, writes
+from execute_helpers import fail_read_after, run, store_text, u1_applied, writes
 from fake_vco import CLONE, FakeVco
 from pyvelo.client.enums.enterprise import ObjectGroupType
 from pyvelo.client.schemas.enterprise import (
@@ -14,22 +14,21 @@ from pyvelo.client.schemas.enterprise import (
 )
 from pyvelo.config.compare import Action, FieldOutcome
 from pyvelo.config.load import Documents
-from pyvelo.config.run import apply
-from pyvelo.config.run_report import RunReport, render_report
+from pyvelo.config.model.common import GLOBAL_SEGMENT
+from pyvelo.config.run_report import render_report
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.core.json import Json
-from schedule_documents import DOCS, GROUP, SPOKE
+from schedule_documents import (
+    DOCS,
+    GROUP,
+    GROUP_ONLY,
+    SPOKE,
+    with_guest_lease,
+    with_profile,
+)
 
-GROUP_ONLY: Final = replace(DOCS, profiles={}, edges={})
 INSERT: Final = "enterprise/insertObjectGroup"
 UPDATE: Final = "enterprise/updateObjectGroup"
-
-
-async def run(fake: FakeVco, docs: Documents, root: Path, **knobs: int) -> RunReport:
-    store = FolderStore(root, "lab")
-    return await apply(
-        docs, fake.client(), store, commit="c1", version=lambda: "v", **knobs
-    )
 
 
 async def group_row(fake: FakeVco, name: str) -> tuple[int, list[dict[str, Json]]]:
@@ -110,19 +109,23 @@ async def test_a_recorded_group_replaced_outside_refuses_the_run_naming_both_ids
     made = await applied_group(fake, tmp_path)
     _, data = await group_row(fake, GROUP.name)
     client = fake.client()
-    for name in ("unrelated", GROUP.name):
-        if name == GROUP.name:
-            _ = await client.delete_object_group(
-                DeleteObjectGroup(id_=made, enterprise_id=1)
-            )
-        other = await client.insert_object_group(
-            InsertObjectGroup(
-                name=name,
-                type_=ObjectGroupType.ADDRESS_GROUP,
-                data=data,
-                enterprise_id=1,
-            )
+    _ = await client.insert_object_group(
+        InsertObjectGroup(
+            name="unrelated",
+            type_=ObjectGroupType.ADDRESS_GROUP,
+            data=data,
+            enterprise_id=1,
         )
+    )
+    _ = await client.delete_object_group(DeleteObjectGroup(id_=made, enterprise_id=1))
+    other = await client.insert_object_group(
+        InsertObjectGroup(
+            name=GROUP.name,
+            type_=ObjectGroupType.ADDRESS_GROUP,
+            data=data,
+            enterprise_id=1,
+        )
+    )
     stored = store_text(tmp_path)
     report = await run(fake, GROUP_ONLY, tmp_path)
     assert report.refused == (
@@ -216,6 +219,23 @@ async def test_a_claimed_create_is_reported_as_read_unverified(
     )
 
 
+async def test_a_create_whose_reread_failed_is_reported_as_read_unverified(
+    tmp_path: Path,
+) -> None:
+    fake = FakeVco()
+    fail_read_after(fake, INSERT, 1)
+    first = await run(fake, GROUP_ONLY, tmp_path)
+    assert first.executed is not None
+    assert first.executed.stop is not None
+    report = await run(fake, GROUP_ONLY, tmp_path)
+    assert report.unverified == (GROUP,)
+    assert report.claims.claimed == {}
+    assert (
+        "AddressGroup ut1-dc-servers: first reading taken unverified\n"
+        in render_report(report)
+    )
+
+
 async def test_a_recorded_group_held_unread_with_no_step_is_stuck(
     tmp_path: Path,
 ) -> None:
@@ -227,9 +247,45 @@ async def test_a_recorded_group_held_unread_with_no_step_is_stuck(
         UpdateObjectGroup(id_=number, name=GROUP.name, data=edited, enterprise_id=1)
     )
     report = await run(fake, with_prefix("10.9.0.0/16"), tmp_path)
-    assert report.stuck == (GROUP,)
+    assert [s.key for s in report.stuck] == [GROUP]
     assert not report.ok
     assert (
         "AddressGroup ut1-dc-servers: stuck: the files change prefixes, which"
         " cannot be read, and no step is planned for it\n"
     ) in render_report(report)
+
+
+async def test_a_recorded_profile_renamed_outside_is_not_named_as_unmanaged(
+    tmp_path: Path,
+) -> None:
+    fake, root = await u1_applied(tmp_path)
+    made = FolderStore(root, "lab").load().ids[SPOKE]
+    fake.store.configurations[made]["name"] = "spoke-elsewhere"
+    spoke = DOCS.profiles[SPOKE.name]
+    segment = spoke.segments[GLOBAL_SEGMENT].model_copy(update={"firewall": ()})
+    unruled = spoke.model_copy(update={"segments": {GLOBAL_SEGMENT: segment}})
+    docs = replace(DOCS, profiles={**DOCS.profiles, SPOKE.name: unruled})
+    report = await run(fake, docs.without((GROUP,)), root)
+    assert "which these files do not manage" not in (report.refused or "")
+
+
+async def test_a_conflicting_change_is_printed_as_the_refusal_alone(
+    tmp_path: Path,
+) -> None:
+    fake, root = await u1_applied(tmp_path)
+    made = FolderStore(root, "lab").load().ids[SPOKE]
+    (settings,) = (
+        row
+        for row in fake.store.rows.values()
+        if row["configurationId"] == made and row["name"] == "deviceSettings"
+    )
+    for network in settings["data"]["lan"]["networks"]:
+        if network["name"] == "guest":
+            network["dhcp"]["leaseTimeSeconds"] = 3600
+    docs = with_profile(DOCS, with_guest_lease(DOCS.profiles[SPOKE.name], 8))
+    report = await run(fake, docs, root)
+    assert report.refused == (
+        "refused: Profile ut1-spoke vlans.guest.dhcp.lease: last applied, files and"
+        " VCO all differ"
+    )
+    assert render_report(report) == f"{report.refused}\n"
