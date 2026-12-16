@@ -12,6 +12,7 @@ from pyvelo.config.identity import ids_by_name
 from pyvelo.config.load import Documents
 from pyvelo.config.model import AddressGroup, Edge, Profile
 from pyvelo.config.read import observed_flat, read_snapshot
+from pyvelo.config.run_report import RunReport
 from pyvelo.config.schedule import schedule
 from pyvelo.config.schedule_io import plan_from
 from pyvelo.config.snapshot import Snapshot
@@ -90,7 +91,7 @@ def edit_before_call(
 
 async def run(
     fake: FakeVco, docs: Documents, root: Path, *, limit: int | None = None
-) -> run_module.RunReport:
+) -> RunReport:
     store = FolderStore(root, docs.target.name)
     return await run_module.apply(
         docs, fake.client(), store, commit="test", limit=limit, version=lambda: "v"

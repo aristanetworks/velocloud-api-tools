@@ -14,7 +14,8 @@ from pyvelo.client.schemas.enterprise import (
 )
 from pyvelo.config.compare import Action, FieldOutcome
 from pyvelo.config.load import Documents
-from pyvelo.config.run import RunReport, apply, render_report
+from pyvelo.config.run import apply
+from pyvelo.config.run_report import RunReport, render_report
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.core.json import Json
 from schedule_documents import DOCS, GROUP, SPOKE
@@ -168,3 +169,67 @@ async def test_a_create_over_an_id_line_whose_object_is_gone_is_refused(
     )
     assert writes(fake) == []
     assert FolderStore(tmp_path, "lab").id_lines() == {GROUP: 4242}
+
+
+async def test_held_drift_is_printed_and_the_run_is_not_ok(tmp_path: Path) -> None:
+    fake = FakeVco()
+    _ = await applied_group(fake, tmp_path)
+    await rename_group(fake, "elsewhere")
+    stored = store_text(tmp_path)
+    report = await run(fake, GROUP_ONLY, tmp_path)
+    assert not report.ok
+    assert render_report(report) == (
+        "AddressGroup ut1-dc-servers: renamed outside the run to 'elsewhere'; held\n"
+    )
+    assert store_text(tmp_path) == stored
+
+
+async def test_a_held_field_change_is_printed_with_both_values(
+    tmp_path: Path,
+) -> None:
+    fake = FakeVco()
+    _ = await applied_group(fake, tmp_path)
+    number, data = await group_row(fake, GROUP.name)
+    edited = [{**data[0], "ip": "10.7.0.0"}, *data[1:]]
+    _ = await fake.client().update_object_group(
+        UpdateObjectGroup(id_=number, name=GROUP.name, data=edited, enterprise_id=1)
+    )
+    report = await run(fake, GROUP_ONLY, tmp_path)
+    assert not report.ok
+    assert "changed outside the run; held: the VCO has" in render_report(report)
+
+
+async def test_a_claimed_create_is_reported_as_read_unverified(
+    tmp_path: Path,
+) -> None:
+    fake = FakeVco()
+    store = FolderStore(tmp_path, "lab")
+    _ = await run(fake, GROUP_ONLY, tmp_path, limit=1)
+    store.drop_resource(GROUP)
+    store.drop_id(GROUP)
+    store.set_pending(GROUP)
+    report = await run(fake, GROUP_ONLY, tmp_path)
+    assert report.unverified == (GROUP,)
+    assert (
+        "AddressGroup ut1-dc-servers: first reading taken unverified\n"
+        in render_report(report)
+    )
+
+
+async def test_a_recorded_group_held_unread_with_no_step_is_stuck(
+    tmp_path: Path,
+) -> None:
+    fake = FakeVco()
+    _ = await applied_group(fake, tmp_path)
+    number, data = await group_row(fake, GROUP.name)
+    edited = [{**data[0], "rule_type": "range"}, *data[1:]]
+    _ = await fake.client().update_object_group(
+        UpdateObjectGroup(id_=number, name=GROUP.name, data=edited, enterprise_id=1)
+    )
+    report = await run(fake, with_prefix("10.9.0.0/16"), tmp_path)
+    assert report.stuck == (GROUP,)
+    assert not report.ok
+    assert (
+        "AddressGroup ut1-dc-servers: stuck: the files change prefixes, which"
+        " cannot be read, and no step is planned for it\n"
+    ) in render_report(report)
