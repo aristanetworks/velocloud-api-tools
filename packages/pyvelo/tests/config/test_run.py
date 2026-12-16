@@ -25,7 +25,8 @@ from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.edge import EdgeInterface
 from pyvelo.config.pending import Claims
 from pyvelo.config.plan import Plan
-from pyvelo.config.run import RunReport, apply, narrowed, render_report
+from pyvelo.config.run import apply, narrowed
+from pyvelo.config.run_report import RunReport, render_report
 from pyvelo.config.schedule import schedule
 from pyvelo.config.schedule_io import plan_from, render_schedule
 from pyvelo.config.state import Building, State
