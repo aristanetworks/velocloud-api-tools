@@ -34,10 +34,6 @@ from pyvelo.config.state import (
 from pyvelo.config.steps import Call, Step, binding_field, holding, source_of
 from pyvelo.core.json import ABSENT
 
-_CALL_FIELDS: Final[Mapping[type[Operation], FieldPath]] = {
-    ops.AssignProfile: ("profile",),
-    ops.UpdateAddressGroup: ("prefixes",),
-}
 _SETTLED: Final = frozenset({FieldOutcome.CONVERGED, FieldOutcome.RELEASED})
 
 
@@ -62,8 +58,7 @@ class Context:
 
 def call_fields(op: Operation) -> frozenset[FieldPath]:
     """The binding fields *op*'s call writes; none for most calls."""
-    found = _CALL_FIELDS.get(type(op))
-    return frozenset() if found is None else frozenset({found})
+    return frozenset() if op.writes is None else frozenset({op.writes})
 
 
 def _comparison(context: Context, key: ResourceKey) -> ResourceComparison | None:

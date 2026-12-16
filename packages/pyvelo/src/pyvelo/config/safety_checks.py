@@ -75,14 +75,14 @@ def _lacking(
 def call_problems(state: State, step: Call, foreign: Foreign) -> list[str]:
     """What must hold before *step* and does not."""
     op = step.operation
-    needed = [] if isinstance(op, ops.CREATES) else [op.resource]
+    needed = [] if ops.is_create(op) else [op.resource]
     needed += sorted(ops.needs(op), key=resource_order)
     problems = [
         f"{render_step(step)} needs {k.label}, which does not exist before this step"
         for k in needed
         if k not in state.exists
     ]
-    if isinstance(op, ops.DELETES):
+    if ops.is_delete(op):
         problems += _delete_problems(state, op.resource, foreign)
     return problems
 
