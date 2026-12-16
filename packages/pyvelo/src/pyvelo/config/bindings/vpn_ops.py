@@ -5,12 +5,8 @@ from typing import Final
 
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.model.profile import Vpn
-from pyvelo.config.operations import (
-    DisableBackhaul,
-    EnableBackhaul,
-    EnableHub,
-    Outcomes,
-)
+from pyvelo.config.operations import Outcomes
+from pyvelo.config.operations_roles import DisableBackhaul, EnableBackhaul, EnableHub
 
 type RoleOperation = EnableHub | EnableBackhaul | DisableBackhaul
 

@@ -39,9 +39,6 @@ from pyvelo.config.operations import (
     CreateProfile,
     DeleteAddressGroup,
     DeleteProfile,
-    DisableBackhaul,
-    EnableBackhaul,
-    EnableHub,
     Operation,
     ProvisionEdge,
     SetDeviceSecretsOff,
@@ -50,6 +47,7 @@ from pyvelo.config.operations import (
 from pyvelo.config.operations import (
     DeleteEdge as DeleteEdgeOperation,
 )
+from pyvelo.config.operations_roles import DisableBackhaul, EnableBackhaul, EnableHub
 from pyvelo.config.snapshot import ProfileWire, Snapshot, vco_id
 from pyvelo.core.enums import ModelNumber
 from pyvelo.core.json import Json, is_dict

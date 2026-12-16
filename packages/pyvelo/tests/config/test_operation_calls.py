@@ -31,14 +31,12 @@ from pyvelo.config.operations import (
     DeleteAddressGroup,
     DeleteEdge,
     DeleteProfile,
-    DisableBackhaul,
-    EnableBackhaul,
-    EnableHub,
     Operation,
     ProvisionEdge,
     SetDeviceSecretsOff,
     UpdateAddressGroup,
 )
+from pyvelo.config.operations_roles import DisableBackhaul, EnableBackhaul, EnableHub
 from pyvelo.core.json import Json
 from schedule_documents import DOCS, GROUP, HUB, HUB_1, SPOKE, SPOKE_1, SPOKE_2
 

@@ -13,11 +13,10 @@ from pyvelo.config.operations import (
     CreateProfile,
     DeleteEdge,
     DeleteProfile,
-    EnableBackhaul,
-    EnableHub,
     ProvisionEdge,
     SetDeviceSecretsOff,
 )
+from pyvelo.config.operations_roles import EnableBackhaul, EnableHub
 from pyvelo.config.plan import Plan, plan_offline
 from pyvelo.config.read import Observation
 from pyvelo.config.safety import check_steps

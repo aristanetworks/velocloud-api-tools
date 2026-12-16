@@ -9,6 +9,7 @@ from pyvelo.config.bindings.base import Names
 from pyvelo.config.bindings.vpn_get import HUB_REF, hub_objects
 from pyvelo.config.bindings.vpn_ops import RoleOperation, role_done
 from pyvelo.config.model.common import GLOBAL_SEGMENT
+from pyvelo.config.operations_roles import DisableBackhaul, EnableBackhaul, EnableHub
 from pyvelo.config.read import observed_flat, read_snapshot
 from pyvelo.config.schedule import schedule
 from pyvelo.config.schedule_io import plan_from
@@ -17,9 +18,9 @@ from pyvelo.config.steps import Call
 from schedule_documents import DOCS, HUB_1, SPOKE
 
 KEY: Final = (GLOBAL_SEGMENT, HUB_1.name)
-ENABLE_HUB: Final = ops.EnableHub(SPOKE, HUB_1, GLOBAL_SEGMENT)
-ENABLE_BACKHAUL: Final = ops.EnableBackhaul(SPOKE, HUB_1, GLOBAL_SEGMENT)
-DISABLE_BACKHAUL: Final = ops.DisableBackhaul(SPOKE, HUB_1, GLOBAL_SEGMENT)
+ENABLE_HUB: Final = EnableHub(SPOKE, HUB_1, GLOBAL_SEGMENT)
+ENABLE_BACKHAUL: Final = EnableBackhaul(SPOKE, HUB_1, GLOBAL_SEGMENT)
+DISABLE_BACKHAUL: Final = DisableBackhaul(SPOKE, HUB_1, GLOBAL_SEGMENT)
 NO_OBJECT: Final[dict[tuple[str, str], bool]] = {}
 OBJECT: Final = {KEY: False}
 WITH_BACKHAUL: Final = {KEY: True}
@@ -48,8 +49,7 @@ def role_calls(found: Snapshot) -> list[ops.Operation]:
     return [
         s.operation
         for s in steps
-        if isinstance(s, Call)
-        and isinstance(s.operation, ops.EnableHub | ops.EnableBackhaul)
+        if isinstance(s, Call) and isinstance(s.operation, EnableHub | EnableBackhaul)
     ]
 
 

@@ -5,6 +5,7 @@ from typing import Final
 import pytest
 from pyvelo.config import operations as ops
 from pyvelo.config.model import ResourceKey
+from pyvelo.config.operations_roles import EnableBackhaul, EnableHub
 from pyvelo.config.plan import plan_offline
 from pyvelo.config.read import observed_flat
 from pyvelo.config.schedule import Schedule, schedule
@@ -26,7 +27,7 @@ def full() -> tuple[Step, ...]:
 
 
 WANTED: Final = {key: observed_flat(o) for key, o in observed(DOCS).items()}
-ROLE_CALLS: Final = (ops.EnableHub, ops.EnableBackhaul)
+ROLE_CALLS: Final = (EnableHub, EnableBackhaul)
 
 
 def lines_of(steps: Sequence[Step]) -> set[str]:
