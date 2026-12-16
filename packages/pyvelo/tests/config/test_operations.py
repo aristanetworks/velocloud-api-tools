@@ -32,7 +32,16 @@ from pyvelo.config.operations.delete import (
     DeleteProfile,
 )
 from pyvelo.config.operations.roles import DisableBackhaul, EnableBackhaul, EnableHub
-from schedule_documents import DEFAULTED, DOCS, GROUP, HUB, HUB_1, SPOKE, SPOKE_1
+from schedule_documents import (
+    DEFAULTED,
+    DOCS,
+    GROUP,
+    HUB,
+    HUB_1,
+    SPOKE,
+    SPOKE_1,
+    SPOKE_2,
+)
 
 NET_99 = IPv4Network("10.99.0.0/16")
 NET_98 = IPv4Network("10.98.0.0/16")
@@ -77,9 +86,10 @@ def test_create_operations_of_the_hub_and_spoke_files() -> None:
     assert create_operation(HUB_1, DEFAULTED.edges[HUB_1.name]) == ProvisionEdge(
         HUB_1, HUB, "edge6X0", "lab-licence"
     )
-    assert create_operation(SPOKE_1, DEFAULTED.edges[SPOKE_1.name]) == ProvisionEdge(
-        SPOKE_1, SPOKE, "edge6X0", "lab-licence"
-    )
+    for spoke in (SPOKE_1, SPOKE_2):
+        assert create_operation(spoke, DEFAULTED.edges[spoke.name]) == ProvisionEdge(
+            spoke, SPOKE, "edge6X0", "lab-licence"
+        )
 
 
 def test_create_without_a_licence_is_an_error() -> None:
