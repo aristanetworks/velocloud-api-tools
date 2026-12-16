@@ -26,6 +26,7 @@ from pyvelo.config.execute_record import (
     record_unwritten_completions,
     store_write_before,
     store_write_unsent,
+    unwritten_fill,
 )
 from pyvelo.config.execute_write import ModuleWrite, build_write, module_of
 from pyvelo.config.flatten import flatten, under
@@ -252,5 +253,12 @@ async def execute(
         if stop is not None:
             return Executed(index, run.sent, Stop(index + 1, render_step(step), stop))
     record_unstepped(context, store, {s.resource for s in steps}, run.seen)
+    missed = unwritten_fill(context)
+    if missed is not None:
+        write = Write(missed.resource, missed.module, (), "build")
+        reason = "the run has no write of the module to complete it"
+        return Executed(
+            len(steps), run.sent, Stop(len(steps) + 1, render_step(write), reason)
+        )
     record_unwritten_completions(context, store)
     return Executed(len(steps), run.sent, None)

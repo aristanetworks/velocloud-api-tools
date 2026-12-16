@@ -9,7 +9,7 @@ from fake_vco import FakeVco
 from lab_stages import SPOKE_EDGES_STAGE, snapshot
 from pyvelo.config.compare import Action, FieldOutcome
 from pyvelo.config.completion import Decision, Inputs, WriteKind, decide
-from pyvelo.config.execute import execute
+from pyvelo.config.execute import Stop, execute
 from pyvelo.config.execute_record import Context, record_step, record_unstepped
 from pyvelo.config.flatten import FieldPath, Flat, flatten, starts_with
 from pyvelo.config.life import Life
@@ -20,6 +20,7 @@ from pyvelo.config.operations.delete import DeleteAddressGroup
 from pyvelo.config.read import (
     Observation,
     Seen,
+    holds_of,
     observed_flat,
     observed_flats,
     read_snapshot,
@@ -66,7 +67,7 @@ def context_at(
         plan=planned_from(docs, previous, seen, tuple(seen.keys() | previous.keys())),
         previous=dict(previous),
         version=lambda: "v",
-        holds={key: o.held for key, o in seen.items() if o.held},
+        holds=holds_of(seen),
         scheduled=frozenset(scheduled),
     )
     return context, seen
@@ -433,11 +434,17 @@ async def test_completion_decisions_without_a_release_send_nothing(
     assert writes(fake) == []
 
 
-async def test_a_fill_with_no_write_of_its_module_is_an_error(tmp_path: Path) -> None:
+async def test_a_fill_with_no_write_of_its_module_stops_the_run_recording_none(
+    tmp_path: Path,
+) -> None:
     _, store, context = await applied(tmp_path, U1)
-    context.decisions = {QOS: FILLED}
-    with pytest.raises(LifecycleError, match="no write of it"):
-        await execute((), context, store)
+    context.decisions = {SETTINGS: COMPLIES_UNWRITTEN, QOS: FILLED}
+    done = await execute((), context, store)
+    assert done.stop == Stop(
+        1,
+        "write Profile ut1-spoke QOS",
+        "the run has no write of the module to complete it",
+    )
     assert store.load().completed == {}
 
 

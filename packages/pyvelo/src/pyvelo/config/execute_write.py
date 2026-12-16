@@ -18,10 +18,10 @@ from pyvelo.config.model import Edge, Profile, ResourceKey
 from pyvelo.config.overlay import binding_fields, written
 from pyvelo.config.read import observed_flat, read_profile, read_resource
 from pyvelo.config.snapshot import EdgeWire, Module, ProfileWire, Snapshot
-from pyvelo.config.state import ModuleKey, Sending
+from pyvelo.config.state import Sending
 from pyvelo.config.steps import Write
 from pyvelo.core.json import Json, same_json
-from pyvelo.wire.fills import completed, is_filled_module
+from pyvelo.wire.fills import completed
 
 
 @dataclass(frozen=True)
@@ -57,13 +57,12 @@ def _wire(snapshot: Snapshot, key: ResourceKey) -> ConfiguredWire:
 def _completed[W: ConfiguredWire](
     wire: W, key: ResourceKey, source: Module, context: Context
 ) -> W:
-    if not is_filled_module(source):
+    filling = context.filling(key, source)
+    if filling is None:
         return wire
-    fill = context.filling(ModuleKey(key, source))
-    if fill is None:
-        return wire
-    data = completed(source, module_data(wire, source), fill)
-    return with_module(wire, source, lambda module: module.update(data=data))
+    module, fill = filling
+    data = completed(module, module_data(wire, module), fill)
+    return with_module(wire, source, lambda found: found.update(data=data))
 
 
 def build_write(step: Write, fetched: Snapshot, context: Context) -> ModuleWrite:

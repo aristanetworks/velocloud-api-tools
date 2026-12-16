@@ -59,11 +59,6 @@ class Decision:
     """The plan lists the module as not complying."""
     record: Record
 
-    @property
-    def write_line(self) -> bool:
-        """The write's step line names the blocks the fill adds."""
-        return self.fill is not FillAction.NONE
-
 
 class CompletionError(ValueError):
     """Completion inputs that cannot occur, named with the reason."""

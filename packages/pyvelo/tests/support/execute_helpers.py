@@ -74,7 +74,7 @@ async def context_for(fake: FakeVco, docs: Documents, store: StateStore) -> Cont
         planned=planned,
         steps=steps,
         version=lambda: "v",
-    )
+    ).context
 
 
 async def applied(

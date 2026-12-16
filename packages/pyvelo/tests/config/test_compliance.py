@@ -2,12 +2,12 @@ from dataclasses import replace
 from typing import Final
 
 from execute_helpers import U1
+from fill_helpers import fill
 from lab_stages import SPOKE_EDGES_STAGE, snapshot
 from lab_vco import RELEASE
 from pyvelo.config.completion import Decision, FillAction, Inputs, WriteKind, decide
 from pyvelo.config.compliance import (
     Lacking,
-    Listed,
     compliance,
     decisions,
     no_op_writes,
@@ -16,7 +16,6 @@ from pyvelo.config.compliance import (
     render_compliance,
 )
 from pyvelo.config.load import Documents
-from pyvelo.config.model import ResourceKey
 from pyvelo.config.read import Holds
 from pyvelo.config.state import EMPTY, ModuleKey
 from pyvelo.config.steps import Write
@@ -78,7 +77,7 @@ def test_a_held_module_is_marked_and_the_count_says_what_a_completing_run_adds()
         ModuleKey(SPOKE, "QOS"): no_write(completing=False),
     }
     qoe: Lacking = {HUB: {"QOS": (("qoe",),)}, SPOKE: {"QOS": (("qoe",),)}}
-    found = compliance(RELEASE, listed, qoe, {HUB: {(): OUTSIDE}}, known=True)
+    found = compliance(RELEASE, listed, qoe, {HUB: {(): OUTSIDE}}, fill=fill())
     assert render_compliance(found) == (
         f"Profile ut1-hub QOS lacks blocks a UI save adds: qoe (held: {OUTSIDE})\n"
         "Profile ut1-spoke QOS lacks blocks a UI save adds: qoe\n"
@@ -87,20 +86,8 @@ def test_a_held_module_is_marked_and_the_count_says_what_a_completing_run_adds()
     )
 
 
-def test_a_listed_module_of_a_profile_not_read_lists_no_paths() -> None:
-    unread = ModuleKey(ResourceKey("Profile", "not-read"), "deviceSettings")
-    found = compliance(
-        RELEASE, {unread: no_write(completing=False)}, {}, {}, known=True
-    )
-    assert found is not None
-    assert found.listed == {unread: Listed((), None)}
-    assert render_compliance(found).startswith(
-        "Profile not-read deviceSettings lacks blocks a UI save adds: not read yet\n"
-    )
-
-
 def test_a_release_with_no_fill_is_said_once_and_lists_nothing() -> None:
-    found = compliance("6.4.0.1", {}, {}, {}, known=False)
+    found = compliance("6.4.0.1", {}, {}, {}, fill=None)
     assert release_fill(replace(READ, release="6.4.0.1")) is None
     assert render_compliance(found) == (
         "no fill known for VCO release 6.4.0.1: profile modules are neither checked"
@@ -110,7 +97,7 @@ def test_a_release_with_no_fill_is_said_once_and_lists_nothing() -> None:
 
 def test_a_snapshot_not_read_from_a_vco_has_no_compliance() -> None:
     assert release_fill(snapshot(SPOKE_EDGES_STAGE)) is None
-    assert compliance(None, {}, {}, {}, known=False) is None
+    assert compliance(None, {}, {}, {}, fill=None) is None
     assert render_compliance(None) == ""
 
 
@@ -121,4 +108,13 @@ def test_no_op_writes_end_the_build_phase() -> None:
         build,
         Write(HUB, "QOS", (), "build"),
         remove,
+    )
+
+
+def test_no_op_writes_follow_the_order_of_the_compliance_lines() -> None:
+    spoke_qos, hub_settings = ModuleKey(SPOKE, "QOS"), ModuleKey(HUB, "deviceSettings")
+    decided = {k: no_write(completing=True) for k in (spoke_qos, HUB_QOS, hub_settings)}
+    assert no_op_writes((), decided) == tuple(
+        Write(k.resource, k.module, (), "build")
+        for k in (hub_settings, HUB_QOS, spoke_qos)
     )

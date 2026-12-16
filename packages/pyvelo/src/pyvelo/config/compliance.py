@@ -34,8 +34,10 @@ def release_fill(snapshot: Snapshot) -> Fill | None:
     return None if snapshot.release is None else fill_for(snapshot.release)
 
 
-def noncomplying(snapshot: Snapshot, fill: Fill) -> Lacking:
-    """The read profile modules that do not comply with *fill*."""
+def noncomplying(snapshot: Snapshot, fill: Fill | None) -> Lacking:
+    """The read profile modules that do not comply with *fill*; none with no fill."""
+    if fill is None:
+        return {}
     found: dict[ResourceKey, dict[FilledModule, tuple[WirePath, ...]]] = {}
     for name, wire in snapshot.profiles.items():
         for module in fill.modules:
@@ -52,7 +54,7 @@ def _write_kind(
     return WriteKind.ORDINARY if read else WriteKind.CREATION
 
 
-def _held(holds: Holds, key: ModuleKey) -> str | None:
+def _hold_reason(holds: Holds, key: ModuleKey) -> str | None:
     """Why the read holds *key*'s module, or None when it does not."""
     held = holds.get(key.resource, {})
     path = holding("Profile", held, key.module)
@@ -95,10 +97,14 @@ def decisions(  # noqa: PLR0913 (the table's inputs, each from its own part of t
                 write=_write_kind(module, written, read=read),
                 recorded=read and at in state.completed,
                 complies=in_files and read and module not in lacking.get(key, {}),
-                completing=completing and _held(holds, at) is None,
+                completing=completing and _hold_reason(holds, at) is None,
             )
             found[at] = decide(inputs)
     return found
+
+
+def _order(key: ModuleKey) -> tuple[tuple[int, str], int]:
+    return resource_order(key.resource), FILLED_MODULES.index(key.module)
 
 
 def no_op_writes(
@@ -110,8 +116,8 @@ def no_op_writes(
     """
     added = [
         Write(key.resource, key.module, (), "build")
-        for key, decision in decided.items()
-        if decision.fill is FillAction.NO_OP_WRITE
+        for key in sorted(decided, key=_order)
+        if decided[key].fill is FillAction.NO_OP_WRITE
     ]
     split = next((n for n, s in enumerate(steps) if s.phase == "remove"), len(steps))
     return (*steps[:split], *added, *steps[split:])
@@ -121,7 +127,7 @@ class Listed(NamedTuple):
     """A module listed as not complying."""
 
     paths: tuple[WirePath, ...]
-    """The fill's paths it lacks; none for a profile not read."""
+    """The fill's paths it lacks."""
     held: str | None
     """Why the read holds it, when it does: a completing run leaves it as it is."""
 
@@ -136,17 +142,13 @@ class Compliance:
     listed: Mapping[ModuleKey, Listed]
 
 
-def _order(key: ModuleKey) -> tuple[tuple[int, str], int]:
-    return resource_order(key.resource), FILLED_MODULES.index(key.module)
-
-
 def compliance(
     release: str | None,
     decided: Mapping[ModuleKey, Decision],
     lacking: Lacking,
     holds: Holds,
     *,
-    known: bool,
+    fill: Fill | None,
 ) -> Compliance | None:
     """The modules *decided* lists and what each lacks; None for an unread VCO."""
     if release is None:
@@ -154,9 +156,11 @@ def compliance(
     listed = sorted((k for k, d in decided.items() if d.listed), key=_order)
     return Compliance(
         release,
-        known=known,
+        known=fill is not None,
         listed={
-            k: Listed(lacking.get(k.resource, {}).get(k.module, ()), _held(holds, k))
+            k: Listed(
+                lacking.get(k.resource, {}).get(k.module, ()), _hold_reason(holds, k)
+            )
             for k in listed
         },
     )
@@ -168,7 +172,7 @@ def observed_compliance(snapshot: Snapshot, documents: Documents) -> Compliance 
     A run may list fewer: its writes complete modules, and it can hold a module.
     """
     fill = release_fill(snapshot)
-    lacking = {} if fill is None else noncomplying(snapshot, fill)
+    lacking = noncomplying(snapshot, fill)
     decided = decisions(
         snapshot,
         documents,
@@ -179,7 +183,7 @@ def observed_compliance(snapshot: Snapshot, documents: Documents) -> Compliance 
         holds={},
         completing=False,
     )
-    return compliance(snapshot.release, decided, lacking, {}, known=fill is not None)
+    return compliance(snapshot.release, decided, lacking, {}, fill=fill)
 
 
 _COMPLETING: Final[Mapping[tuple[bool, bool], str]] = {
@@ -198,7 +202,7 @@ def _lines(found: Compliance) -> Iterator[str]:
         )
         return
     for key, (paths, held) in found.listed.items():
-        lacks = ", ".join(".".join(path) for path in paths) or "not read yet"
+        lacks = ", ".join(".".join(path) for path in paths)
         reason = "" if held is None else f" (held: {held})"
         label = f"{key.resource.label} {key.module}"
         yield f"{label} lacks blocks a UI save adds: {lacks}{reason}"

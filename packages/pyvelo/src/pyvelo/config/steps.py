@@ -12,7 +12,7 @@ resource needs in a referrer whose module it holds (not rewritten).
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, replace
 from enum import StrEnum
-from typing import Final, Literal
+from typing import Final
 
 from pyvelo.config import operations as ops
 from pyvelo.config.bindings import BY_KIND
@@ -77,7 +77,7 @@ class Call:
         return phase_of(self.operation)
 
 
-type Completes = tuple[Block, ...] | Literal["unread"]
+type Completes = tuple[Block, ...] | None
 
 
 @dataclass(frozen=True)
@@ -90,7 +90,7 @@ class Write:
     phase: Phase
     creation: bool = False
     completes: Completes = ()
-    """The blocks of a UI save the write adds; `unread` for a module not yet read."""
+    """The blocks of a UI save the write adds; None for a module not yet read."""
 
 
 type Step = Call | Write
@@ -303,7 +303,7 @@ def render_step(step: Step) -> str:
 
 def _completes(step: Write) -> str:
     match step.completes:
-        case "unread":
+        case None:
             return " (completes: adds the blocks a UI save adds)"
         case ():
             return ""

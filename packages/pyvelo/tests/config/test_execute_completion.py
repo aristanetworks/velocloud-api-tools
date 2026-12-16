@@ -16,6 +16,7 @@ from execute_helpers import (
     writes,
 )
 from fake_vco import UPDATE, FakeVco, held
+from fill_helpers import fill
 from lab_stages import SPOKE_EDGES_STAGE
 from lab_vco import RELEASE
 from pyvelo.config import compliance as compliance_module
@@ -35,7 +36,7 @@ from pyvelo.config.schedule_io import render_schedule
 from pyvelo.config.state import Completion, ModuleKey
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.steps import Write, render_step
-from pyvelo.wire.fills import FILLED_MODULES, Fill, FilledModule, fill_for, missing
+from pyvelo.wire.fills import FILLED_MODULES, FilledModule, missing
 from schedule_documents import DOCS, with_guest_lease, with_profile
 from schedule_helpers import HUB, SPOKE
 from segment_helpers import unreadable_default_rule
@@ -55,12 +56,6 @@ FILLS: Final = decide(
         completing=False,
     )
 )
-
-
-def fill() -> Fill:
-    found = fill_for(RELEASE)
-    assert found is not None
-    return found
 
 
 def module_row(fake: FakeVco, profile: str, which: str = "deviceSettings") -> Row:
@@ -83,7 +78,7 @@ def completes_lines(report: RunReport) -> list[str]:
     return [
         render_step(s)
         for s in report.schedule.steps
-        if isinstance(s, Write) and s.completes
+        if isinstance(s, Write) and s.completes != ()
     ]
 
 
@@ -359,3 +354,24 @@ async def test_a_completing_run_lists_a_held_module_and_completes_the_rest(
     assert writes(fake) == [UPDATE]
     assert lacking(fake, HUB.name, "QOS") == (("qoe",),)
     assert ModuleKey(HUB, "QOS") not in completed_in(tmp_path)
+
+
+async def test_a_completing_run_still_reports_a_profile_stuck_behind_a_held_module(
+    tmp_path: Path,
+) -> None:
+    fake = FakeVco(SPOKE_EDGES_STAGE)
+    edit_module(fake, SPOKE.name, lambda row: row["data"].pop("snmp"))
+    fake.store.other_writer(
+        module_row(fake, SPOKE.name, "QOS")["id"],
+        lambda row: unreadable_default_rule(row["data"]["segments"][0]),
+    )
+    await record_all(fake, U1, FolderStore(tmp_path, DOCS.target.name))
+    spoke = U1.profiles[SPOKE.name]
+    stated = spoke.segments[GLOBAL_SEGMENT]
+    rules = tuple(r for r in stated.business_policy if r.name != "Gaming")
+    segment = stated.model_copy(update={"business_policy": rules})
+    docs = with_profile(U1, with_global_segment(spoke, segment))
+    report = await run(fake, docs, tmp_path, complete=True)
+    assert [s.key for s in report.stuck] == [SPOKE]
+    assert not report.ok
+    assert not (tmp_path / DOCS.target.name / "applied.yaml").exists()
