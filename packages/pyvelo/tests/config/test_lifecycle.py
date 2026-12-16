@@ -1,0 +1,228 @@
+from collections import Counter
+from itertools import product
+from typing import Final
+
+import pytest
+from pyvelo.config.compare import compare_resource
+from pyvelo.config.flatten import Flat
+from pyvelo.config.lifecycle import (
+    UNDER_CONSTRUCTION,
+    UNRECORDED,
+    Facts,
+    Guard,
+    Impossible,
+    Life,
+    Line,
+    StepKind,
+    StoreWrite,
+    after_verify,
+    life_of,
+    planned_life,
+    unstepped,
+)
+from pyvelo.config.model import ResourceKey
+
+EDGE: Final = ResourceKey("Edge", "branch-1")
+SOME: Final = Flat({("a",): 1}, frozenset())
+EVERY: Final = tuple(
+    Facts(*values)
+    for values in product(
+        (False, True), (False, True), Line, (False, True), Guard, (False, True)
+    )
+)
+STANDS_FOR: Final = {Life.UNMARKED: Life.BUILDING, Life.LOST_UNMARKED: Life.TO_CREATE}
+
+LIVES: Final = (
+    ((False, False, Line.NONE, False, Guard.NONE, False), Life.ABSENT),
+    ((False, True, Line.NONE, False, Guard.NONE, False), Life.FOREIGN),
+    ((True, True, Line.NONE, False, Guard.NONE, False), Life.NOT_OURS),
+    ((True, False, Line.NONE, False, Guard.NONE, False), Life.TO_CREATE),
+    ((True, False, Line.NONE, False, Guard.DIFFERS, False), Life.TO_CREATE),
+    ((True, True, Line.PENDING, False, Guard.NONE, False), Life.PENDING),
+    ((True, True, Line.ID, False, Guard.NONE, False), Life.UNMARKED),
+    ((True, True, Line.ID, False, Guard.PASSES, False), Life.BUILDING),
+    ((True, True, Line.ID, False, Guard.DIFFERS, False), Life.GUARDED),
+    ((False, True, Line.ID, False, Guard.DIFFERS, False), Life.GUARDED),
+    ((True, False, Line.ID, False, Guard.DIFFERS, False), Life.GUARDED),
+    ((True, True, Line.ID, False, Guard.DIFFERS, True), Life.GUARDED),
+    ((True, True, Line.ID, True, Guard.NONE, True), Life.WAITING),
+    ((True, False, Line.NONE, False, Guard.NONE, True), Life.WAITING),
+    ((False, True, Line.ID, False, Guard.NONE, False), Life.ABANDONED),
+    ((False, True, Line.ID, False, Guard.PASSES, False), Life.ABANDONED),
+    ((False, False, Line.ID, True, Guard.NONE, False), Life.GONE),
+    ((False, False, Line.ID, False, Guard.DIFFERS, False), Life.GONE),
+    ((True, True, Line.ID, True, Guard.NONE, False), Life.RECORDED),
+    ((True, True, Line.ID, True, Guard.DIFFERS, False), Life.RECORDED),
+    ((True, False, Line.ID, True, Guard.NONE, False), Life.MISSING),
+    ((False, True, Line.ID, True, Guard.NONE, False), Life.REMOVING),
+    ((True, False, Line.ID, False, Guard.NONE, False), Life.LOST_UNMARKED),
+    ((True, False, Line.ID, False, Guard.PASSES, False), Life.LOST_UNMARKED),
+    (
+        (True, True, Line.PENDING, True, Guard.NONE, False),
+        "a pending create with a recorded state",
+    ),
+    (
+        (True, True, Line.PENDING, False, Guard.PASSES, False),
+        "a pending create with a building file",
+    ),
+    (
+        (True, True, Line.NONE, True, Guard.NONE, False),
+        "a recorded state with no ID line",
+    ),
+    ((False, True, Line.NONE, False, Guard.NONE, True), "waits, but is not stated"),
+)
+
+
+def outcome(facts: Facts) -> Life | str:
+    found = life_of(facts)
+    return found.reason if isinstance(found, Impossible) else found
+
+
+@pytest.mark.parametrize(("inputs", "expected"), LIVES)
+def test_each_row_gives_its_life(
+    inputs: tuple[bool, bool, Line, bool, Guard, bool], expected: Life | str
+) -> None:
+    assert outcome(Facts(*inputs)) == expected
+
+
+def test_every_input_has_one_life_or_is_impossible() -> None:
+    found = Counter(outcome(facts) for facts in EVERY)
+    assert set(Life) <= found.keys()
+    assert sum(found.values()) == 2 * 2 * 3 * 2 * 3 * 2
+
+
+def test_the_named_sets_are_the_lives_with_an_id_and_no_state() -> None:
+    unrecorded = {
+        life_of(f)
+        for f in EVERY
+        if f.line is Line.ID and not f.recorded and not f.waits
+    } - {Life.GONE}
+    assert unrecorded == UNRECORDED
+    assert UNRECORDED - {Life.GUARDED, Life.ABANDONED} | {Life.TO_CREATE} == (
+        UNDER_CONSTRUCTION
+    )
+
+
+def test_a_stated_resource_that_waits_is_waiting_unless_pending_gone_or_guarded() -> (
+    None
+):
+    found = {life_of(f) for f in EVERY if f.waits and f.stated}
+    assert found - {Life.WAITING} <= {Life.PENDING, Life.GUARDED} | {
+        life for life in found if isinstance(life, Impossible)
+    }
+
+
+def planned(facts: Facts) -> Life | None:
+    comparison = compare_resource(
+        EDGE,
+        SOME if facts.recorded else None,
+        SOME if facts.stated else None,
+        SOME if facts.read else None,
+        engine_created=facts.line is Line.ID,
+    )
+    life = life_of(facts)
+    assert isinstance(life, Life)
+    assert comparison.new == (life in UNDER_CONSTRUCTION)
+    assert comparison.abandoned == (life is Life.ABANDONED)
+    return planned_life(comparison, stated=facts.stated, recorded=facts.recorded)
+
+
+PLANNED: Final = tuple(
+    f
+    for f in EVERY
+    if not f.waits
+    and f.guard is not Guard.DIFFERS
+    and f.line is not Line.PENDING
+    and life_of(f) not in {Life.GONE, Life.ABSENT, Life.FOREIGN}
+    and not isinstance(life_of(f), Impossible)
+)
+
+
+@pytest.mark.parametrize("facts", PLANNED)
+def test_the_plan_and_the_recorder_see_the_life_the_table_gives(facts: Facts) -> None:
+    life = life_of(facts)
+    assert isinstance(life, Life)
+    assert planned(facts) == STANDS_FOR.get(life, life)
+
+
+@pytest.mark.parametrize(("life", "standing_in"), STANDS_FOR.items())
+def test_a_stand_in_life_gets_every_store_write_of_the_life_it_stands_for(
+    life: Life, standing_in: Life
+) -> None:
+    for kind, last in product(StepKind, (False, True)):
+        assert after_verify(life, kind, last=last) == after_verify(
+            standing_in, kind, last=last
+        )
+    for changes, settled in product((False, True), (False, True)):
+        assert unstepped(life, changes=changes, settled=settled) == unstepped(
+            standing_in, changes=changes, settled=settled
+        )
+
+
+C, K, W, D = StepKind.CREATE, StepKind.CALL, StepKind.WRITE, StepKind.DELETE
+AFTER_VERIFY: Final = (
+    (Life.TO_CREATE, C, False, StoreWrite.NOTHING),
+    (Life.TO_CREATE, C, True, StoreWrite.RECORD_WHOLE),
+    (Life.BUILDING, K, False, StoreWrite.NOTHING),
+    (Life.BUILDING, W, False, StoreWrite.NOTHING),
+    (Life.BUILDING, W, True, StoreWrite.RECORD_WHOLE),
+    (Life.RECORDED, K, False, StoreWrite.RECORD_CHANGES),
+    (Life.RECORDED, W, False, StoreWrite.RECORD_CHANGES),
+    (Life.RECORDED, W, True, StoreWrite.RECORD_AFTER),
+    (Life.ABANDONED, D, True, StoreWrite.FORGET),
+    (Life.REMOVING, D, True, StoreWrite.FORGET),
+    (Life.RECORDED, C, False, "a create is planned only for a resource with no state"),
+    (
+        Life.BUILDING,
+        D,
+        True,
+        "a delete is planned only for a resource no longer stated",
+    ),
+    (Life.REMOVING, W, True, "a resource no longer stated gets only its delete"),
+    (Life.GUARDED, W, True, "no step is scheduled for it"),
+    (Life.MISSING, W, True, "no step is scheduled for it"),
+)
+
+
+@pytest.mark.parametrize(("life", "kind", "last", "expected"), AFTER_VERIFY)
+def test_a_verified_step_writes_its_cell(
+    life: Life, kind: StepKind, *, last: bool, expected: StoreWrite | str
+) -> None:
+    found = after_verify(life, kind, last=last)
+    assert (found.reason if isinstance(found, Impossible) else found) == expected
+
+
+def test_every_life_and_step_has_a_store_write() -> None:
+    cells = [
+        after_verify(life, kind, last=last)
+        for life, kind, last in product(Life, StepKind, (False, True))
+    ]
+    assert len(cells) == len(Life) * len(StepKind) * 2
+
+
+UNSTEPPED: Final = (
+    (Life.BUILDING, False, False, StoreWrite.RECORD_WHOLE),
+    (Life.BUILDING, True, True, StoreWrite.RECORD_AFTER),
+    (Life.BUILDING, True, False, StoreWrite.NOTHING),
+    (Life.RECORDED, True, True, StoreWrite.RECORD_AFTER),
+    (Life.RECORDED, True, False, StoreWrite.NOTHING),
+    (Life.MISSING, False, False, StoreWrite.NOTHING),
+    (Life.REMOVING, True, True, StoreWrite.NOTHING),
+    (Life.GONE, False, False, "forgotten before planning; never planned"),
+)
+
+
+@pytest.mark.parametrize(("life", "changes", "settled", "expected"), UNSTEPPED)
+def test_a_resource_with_no_steps_gets_its_cell(
+    life: Life, *, changes: bool, settled: bool, expected: StoreWrite | str
+) -> None:
+    found = unstepped(life, changes=changes, settled=settled)
+    assert (found.reason if isinstance(found, Impossible) else found) == expected
+
+
+def test_every_life_with_no_steps_has_a_store_write() -> None:
+    cells = [
+        unstepped(life, changes=changes, settled=settled)
+        for life, changes, settled in product(Life, (False, True), (False, True))
+    ]
+    assert len(cells) == len(Life) * 4
