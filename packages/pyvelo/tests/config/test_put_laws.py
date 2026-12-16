@@ -1,5 +1,6 @@
-import copy
-from typing import Any, Final
+import functools
+import pickle
+from typing import TYPE_CHECKING, Any, Final
 
 import pytest
 from hypothesis import HealthCheck, given, settings
@@ -32,6 +33,9 @@ from pyvelo.config.model import ResourceKey
 from pyvelo.core.json import Json
 from wire_approx import FIRST_SAVES, differences, first_save_paths
 
+if TYPE_CHECKING:
+    from pyvelo.config.bindings.desired import Desired
+
 type AnyPut = Put[Any, Any] | SegmentPut[Any, Any]
 
 DEEP: Final = settings.get_current_profile_name() == "deep"
@@ -59,7 +63,25 @@ def skipped(put: AnyPut, stage: Stage, key: ResourceKey) -> bool:
     return (key, put.binding.field) in held_skips(stage)
 
 
+@functools.cache
+def _wire(stage: Stage, key: ResourceKey) -> Wire:
+    return wire_of(stage[1], key, stage[0])
+
+
+def _distinct(stages: tuple[Stage, ...]) -> list[tuple[Stage, ResourceKey]]:
+    found: list[tuple[Stage, ResourceKey]] = []
+    seen: dict[ResourceKey, list[tuple[Wire, Desired]]] = {}
+    for stage in stages:
+        for key in resources_at(stage[1], stage[0]):
+            inputs = (_wire(stage, key), desired_at(stage[1], stage[0]))
+            if inputs not in seen.setdefault(key, []):
+                seen[key].append(inputs)
+                found.append((stage, key))
+    return found
+
+
 def _cases(stages: tuple[Stage, ...]) -> list[Any]:
+    distinct = _distinct(stages)
     return [
         pytest.param(
             kind,
@@ -69,8 +91,7 @@ def _cases(stages: tuple[Stage, ...]) -> list[Any]:
             id=f"{kind}-{put.binding.field}-{stage[1]}-{key.name}",
         )
         for kind, put in KINDED
-        for stage in stages
-        for key in resources_at(stage[1], stage[0])
+        for stage, key in distinct
         if key.kind == kind
     ]
 
@@ -94,11 +115,16 @@ def present(put: AnyPut, value: Any) -> Any:
     return {name: v for name, v in value.items() if v not in (None, ())}
 
 
+@functools.cache
+def _values(field: str, stage: Stage, key: ResourceKey) -> st.SearchStrategy[object]:
+    return values_for(field, _wire(stage, key), desired_at(stage[1], stage[0]))
+
+
 def law_case(kind: str, put: AnyPut, stage: Stage, key: ResourceKey) -> Wire:
     assert key.kind == kind
     if skipped(put, stage, key):
         pytest.skip(f"{key.kind} {key.name}: {put.binding.source} holds")
-    return wire_of(stage[1], key, stage[0])
+    return _wire(stage, key)
 
 
 def test_every_put_is_kinded() -> None:
@@ -125,15 +151,18 @@ def test_laws_skip_held_slices_by_name(stage: str) -> None:
 @pytest.mark.parametrize(("kind", "put", "stage", "key"), CASES)
 @LAWS
 @given(data=st.data())
-def test_read_after_write(
+def test_put_reads_back_keeps_its_frame_and_leaves_its_input(
     kind: str, put: AnyPut, stage: Stage, key: ResourceKey, data: st.DataObject
 ) -> None:
-    if put.binding.field in SECRET_FIELDS:
-        pytest.skip("secret field")
     wire = law_case(kind, put, stage, key)
-    ctx = desired_at(stage[1], stage[0])
-    value: Any = data.draw(values_for(put.binding.field, wire, ctx))
-    assert read(put, put.put(wire, value, ctx), stage) == present(put, value)
+    value: Any = data.draw(_values(put.binding.field, stage, key))
+    before = pickle.dumps(wire, pickle.HIGHEST_PROTOCOL)
+    written = put.put(wire, value, desired_at(stage[1], stage[0]))
+    assert pickle.dumps(wire, pickle.HIGHEST_PROTOCOL) == before
+    frame = PUT_FRAMES[kind, put.binding.field]
+    assert frame_violations(frame, wire, written) == []
+    if put.binding.field not in SECRET_FIELDS:
+        assert read(put, written, stage) == present(put, value)
 
 
 @pytest.mark.parametrize(("kind", "put", "stage", "key"), CASES)
@@ -145,33 +174,6 @@ def test_no_op(kind: str, put: AnyPut, stage: Stage, key: ResourceKey) -> None:
     assert source_module(put, written) == source_module(put, wire)
 
 
-@pytest.mark.parametrize(("kind", "put", "stage", "key"), CASES)
-@LAWS
-@given(data=st.data())
-def test_frame(
-    kind: str, put: AnyPut, stage: Stage, key: ResourceKey, data: st.DataObject
-) -> None:
-    wire = law_case(kind, put, stage, key)
-    ctx = desired_at(stage[1], stage[0])
-    value: Any = data.draw(values_for(put.binding.field, wire, ctx))
-    frame = PUT_FRAMES[kind, put.binding.field]
-    assert frame_violations(frame, wire, put.put(wire, value, ctx)) == []
-
-
-@pytest.mark.parametrize(("kind", "put", "stage", "key"), CASES)
-@LAWS
-@given(data=st.data())
-def test_put_leaves_its_input_untouched(
-    kind: str, put: AnyPut, stage: Stage, key: ResourceKey, data: st.DataObject
-) -> None:
-    wire = law_case(kind, put, stage, key)
-    ctx = desired_at(stage[1], stage[0])
-    value: Any = data.draw(values_for(put.binding.field, wire, ctx))
-    before = copy.deepcopy(wire)
-    put.put(wire, value, ctx)
-    assert wire == before
-
-
 @pytest.mark.parametrize(("kind", "put", "stage", "key"), GENERATED)
 @LAWS
 @given(data=st.data())
@@ -179,9 +181,8 @@ def test_frame_keeps_generated_content(
     kind: str, put: AnyPut, stage: Stage, key: ResourceKey, data: st.DataObject
 ) -> None:
     wire = law_case(kind, put, stage, key)
-    ctx = desired_at(stage[1], stage[0])
-    value: Any = data.draw(values_for(put.binding.field, wire, ctx))
-    after = put.put(wire, value, ctx)
+    value: Any = data.draw(_values(put.binding.field, stage, key))
+    after = put.put(wire, value, desired_at(stage[1], stage[0]))
     assert generated(kind, after, after) == generated(kind, wire, after)
 
 
