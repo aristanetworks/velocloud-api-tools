@@ -1,8 +1,9 @@
 from config_strategies import Drawn, documents, edges, targets
 from hypothesis import assume, example, given
 from hypothesis import strategies as st
-from pyvelo.config import operations as ops
 from pyvelo.config.model import Edge, Target
+from pyvelo.config.operations.change import SetDeviceSecretsOff
+from pyvelo.config.operations.create import CreateProfile, ProvisionEdge
 from pyvelo.config.plan import plan_offline
 from pyvelo.config.schedule import Schedule, schedule
 from pyvelo.config.steps import Call, Write
@@ -19,15 +20,15 @@ def test_every_generated_build_is_safe(target: Target, drawn: Drawn) -> None:
     docs = as_documents(target, drawn)
     steps = schedule(plan_offline(docs), docs, {}).steps
     calls = [(i, s.operation) for i, s in enumerate(steps) if isinstance(s, Call)]
-    created = {op.resource: i for i, op in calls if isinstance(op, ops.CreateProfile)}
-    provisions = [(i, op) for i, op in calls if isinstance(op, ops.ProvisionEdge)]
+    created = {op.resource: i for i, op in calls if isinstance(op, CreateProfile)}
+    provisions = [(i, op) for i, op in calls if isinstance(op, ProvisionEdge)]
     assert all(created[op.profile] < i for i, op in provisions)
     assert len(provisions) == len(drawn.edges)
     assert sum(isinstance(s, Write) for s in steps) == (
         WRITES_PER_PROFILE * len(created) + WRITES_PER_EDGE * len(drawn.edges)
     )
     for i, op in provisions:
-        assert steps[i + 1] == Call(ops.SetDeviceSecretsOff(op.resource))
+        assert steps[i + 1] == Call(SetDeviceSecretsOff(op.resource))
 
 
 @given(targets(), st.data())

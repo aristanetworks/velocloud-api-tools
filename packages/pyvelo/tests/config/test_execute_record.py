@@ -9,7 +9,7 @@ from pyvelo.config.execute_record import Context, record_step, record_unstepped
 from pyvelo.config.flatten import FieldPath, Flat, flatten, starts_with
 from pyvelo.config.load import Documents
 from pyvelo.config.model import Profile, ResourceKey
-from pyvelo.config.operations import DeleteAddressGroup
+from pyvelo.config.operations.delete import DeleteAddressGroup
 from pyvelo.config.read import Observation, Seen, observed_flat, read_snapshot
 from pyvelo.config.schedule_io import plan_from
 from pyvelo.config.snapshot import Snapshot

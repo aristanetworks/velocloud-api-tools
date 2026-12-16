@@ -16,27 +16,31 @@ from fake_vco import (
     snapshot_of,
 )
 from fake_vco_behaviours import NotModelled
-from pyvelo.config.bindings import operation_calls
+from pyvelo.config.bindings.calls import ids, send, write_module
+from pyvelo.config.bindings.calls.ids import OperationError
 from pyvelo.config.bindings.desired import Desired
 from pyvelo.config.bindings.helpers import SEGMENT_REF, module_refs
 from pyvelo.config.bindings.module_writes import module_payload
-from pyvelo.config.bindings.operation_calls import OperationError, send, write_module
 from pyvelo.config.bindings.put_helpers import with_module
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT
-from pyvelo.config.operations import (
+from pyvelo.config.operations import Operation
+from pyvelo.config.operations.change import (
     AssignProfile,
-    CreateAddressGroup,
-    CreateProfile,
-    DeleteAddressGroup,
-    DeleteEdge,
-    DeleteProfile,
-    Operation,
-    ProvisionEdge,
     SetDeviceSecretsOff,
     UpdateAddressGroup,
 )
-from pyvelo.config.operations_roles import DisableBackhaul, EnableBackhaul, EnableHub
+from pyvelo.config.operations.create import (
+    CreateAddressGroup,
+    CreateProfile,
+    ProvisionEdge,
+)
+from pyvelo.config.operations.delete import (
+    DeleteAddressGroup,
+    DeleteEdge,
+    DeleteProfile,
+)
+from pyvelo.config.operations.roles import DisableBackhaul, EnableBackhaul, EnableHub
 from pyvelo.core.json import Json
 from schedule_documents import DOCS, GROUP, HUB, HUB_1, SPOKE, SPOKE_1, SPOKE_2
 
@@ -250,7 +254,7 @@ async def test_an_address_group_row_that_is_not_an_object_stops_the_call(
 ) -> None:
     fake = FakeVco("17-spoke-edges")
     found = await snapshot_of(fake, DOCS)
-    monkeypatch.setattr(operation_calls, "put_address_group", lambda *_: {"data": [1]})
+    monkeypatch.setattr(ids, "put_address_group", lambda *_: {"data": [1]})
     with pytest.raises(OperationError, match="not an object"):
         _ = await send(
             fake.client(),

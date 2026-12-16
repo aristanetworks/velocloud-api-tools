@@ -4,7 +4,7 @@ from pyvelo.config.bindings.vpn_get import hub_key
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.model.profile import Vpn
 from pyvelo.config.operations import Outcomes
-from pyvelo.config.operations_roles import DisableBackhaul, EnableBackhaul, EnableHub
+from pyvelo.config.operations.roles import DisableBackhaul, EnableBackhaul, EnableHub
 
 
 def vpn_operations(

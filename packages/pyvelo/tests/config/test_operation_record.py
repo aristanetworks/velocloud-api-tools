@@ -17,30 +17,36 @@ from pyvelo.config.flatten import FieldPath
 from pyvelo.config.model import Profile, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.profile import Vpn
-from pyvelo.config.operation_record import Created, Phase, VerifiedBy
 from pyvelo.config.operations import (
-    CREATES,
-    DELETES,
-    AssignProfile,
     Change,
-    Create,
-    CreateAddressGroup,
-    CreateProfile,
-    Delete,
-    DeleteAddressGroup,
-    DeleteEdge,
-    DeleteProfile,
     Operation,
     Outcomes,
-    ProvisionEdge,
     Refused,
-    SetDeviceSecretsOff,
-    UpdateAddressGroup,
     describe,
     is_create,
     is_delete,
 )
-from pyvelo.config.operations_roles import DisableBackhaul, EnableBackhaul, EnableHub
+from pyvelo.config.operations.change import (
+    AssignProfile,
+    SetDeviceSecretsOff,
+    UpdateAddressGroup,
+)
+from pyvelo.config.operations.create import (
+    CREATES,
+    Create,
+    CreateAddressGroup,
+    CreateProfile,
+    ProvisionEdge,
+)
+from pyvelo.config.operations.delete import (
+    DELETES,
+    Delete,
+    DeleteAddressGroup,
+    DeleteEdge,
+    DeleteProfile,
+)
+from pyvelo.config.operations.record import Created, Phase, VerifiedBy
+from pyvelo.config.operations.roles import DisableBackhaul, EnableBackhaul, EnableHub
 from pyvelo.config.ownership import Kind
 from pyvelo.config.read import read_snapshot
 from pyvelo.config.steps import FIELD_OPERATIONS, source_of

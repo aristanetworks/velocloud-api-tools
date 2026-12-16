@@ -15,22 +15,23 @@ from pyvelo.config.bindings.vpn_ops import vpn_operations
 from pyvelo.config.model import Edge, Profile, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.profile import Vpn
-from pyvelo.config.operations import (
+from pyvelo.config.operations import Operation, Refused, needs, phase_of
+from pyvelo.config.operations.change import (
     AssignProfile,
+    SetDeviceSecretsOff,
+    UpdateAddressGroup,
+)
+from pyvelo.config.operations.create import (
     CreateAddressGroup,
     CreateProfile,
+    ProvisionEdge,
+)
+from pyvelo.config.operations.delete import (
     DeleteAddressGroup,
     DeleteEdge,
     DeleteProfile,
-    Operation,
-    ProvisionEdge,
-    Refused,
-    SetDeviceSecretsOff,
-    UpdateAddressGroup,
-    needs,
-    phase_of,
 )
-from pyvelo.config.operations_roles import DisableBackhaul, EnableBackhaul, EnableHub
+from pyvelo.config.operations.roles import DisableBackhaul, EnableBackhaul, EnableHub
 from schedule_documents import DEFAULTED, DOCS, GROUP, HUB, HUB_1, SPOKE, SPOKE_1
 
 NET_99 = IPv4Network("10.99.0.0/16")

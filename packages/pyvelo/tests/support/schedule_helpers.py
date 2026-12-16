@@ -7,7 +7,6 @@ import pytest
 from config_strategies import Drawn
 from lab_stages import snapshot
 from pyvelo.config import bindings
-from pyvelo.config import operations as ops
 from pyvelo.config.bindings.base import Source
 from pyvelo.config.bindings.vpn_get import shown_roles
 from pyvelo.config.defaults import with_defaults
@@ -16,7 +15,13 @@ from pyvelo.config.model import Edge, Profile, Resource, ResourceKey, Target
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.edge import EdgeInterface, EdgeSegment
 from pyvelo.config.model.profile import Segment, Vpn
-from pyvelo.config.operations_roles import DisableBackhaul, EnableBackhaul, EnableHub
+from pyvelo.config.operations.change import SetDeviceSecretsOff
+from pyvelo.config.operations.create import (
+    CreateAddressGroup,
+    CreateProfile,
+    ProvisionEdge,
+)
+from pyvelo.config.operations.roles import DisableBackhaul, EnableBackhaul, EnableHub
 from pyvelo.config.ownership import Kind
 from pyvelo.config.plan import Plan
 from pyvelo.config.read import Observation, Seen, observed_flat, read_snapshot
@@ -247,9 +252,9 @@ def observed_after(
                 values[key] = _written(values[key], wanted[key], step.source)
             continue
         match step.operation:
-            case ops.CreateProfile() | ops.CreateAddressGroup():
+            case CreateProfile() | CreateAddressGroup():
                 values[key] = made[key]
-            case ops.ProvisionEdge():
+            case ProvisionEdge():
                 edge = wanted[key]
                 assert isinstance(edge, Edge)
                 values[key] = made[key].model_copy(
@@ -261,7 +266,7 @@ def observed_after(
                 )
             case (EnableHub() | EnableBackhaul() | DisableBackhaul()) as role:
                 _role_effect(role, objects.setdefault(key, {}))
-            case ops.SetDeviceSecretsOff():
+            case SetDeviceSecretsOff():
                 pass
             case other:
                 raise AssertionError(f"no effect stated for {render_step(Call(other))}")

@@ -10,7 +10,6 @@ from dataclasses import dataclass, field
 from typing import Final
 
 from pyvelo.client.protocol import VcoClientProtocol
-from pyvelo.config import operations as ops
 from pyvelo.config.compare import (
     Action,
     FieldChange,
@@ -21,6 +20,7 @@ from pyvelo.config.compare import (
 from pyvelo.config.flatten import FieldPath, Flat, flatten, within
 from pyvelo.config.model import ResourceKey, Wanted
 from pyvelo.config.operations import Operation
+from pyvelo.config.operations.delete import DELETES
 from pyvelo.config.plan import Plan, resource_order
 from pyvelo.config.read import Observation, Seen, observed_flat
 from pyvelo.config.snapshot import Module, Snapshot
@@ -117,7 +117,7 @@ def record_step(
 ) -> None:
     """Write the state a verified *step* leaves; *last* for its resource's last."""
     key = step.resource
-    deleted = isinstance(step, Call) and isinstance(step.operation, ops.DELETES)
+    deleted = isinstance(step, Call) and isinstance(step.operation, DELETES)
     building = new_resources(context)
     for other in sorted(building, key=resource_order):
         if other in observations and not ((last or deleted) and other == key):

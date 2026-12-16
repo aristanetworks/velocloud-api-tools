@@ -2,13 +2,9 @@ from typing import Final
 
 from lab_stages import SPOKE_EDGES_STAGE, snapshot
 from pyvelo.config.model import Profile, ResourceKey
-from pyvelo.config.operations import (
-    AssignProfile,
-    CreateProfile,
-    DeleteEdge,
-    DeleteProfile,
-    ProvisionEdge,
-)
+from pyvelo.config.operations.change import AssignProfile
+from pyvelo.config.operations.create import CreateProfile, ProvisionEdge
+from pyvelo.config.operations.delete import DeleteEdge, DeleteProfile
 from pyvelo.config.verify import call_problems, write_problems
 from schedule_documents import HUB, SPOKE, SPOKE_1, with_guest_lease
 from schedule_helpers import stage_read

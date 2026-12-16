@@ -7,16 +7,14 @@ from pyvelo.config.compare import FieldOutcome, ResourceComparison
 from pyvelo.config.model import Profile, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.edge import EdgeVlan
-from pyvelo.config.operations import (
-    AssignProfile,
+from pyvelo.config.operations.change import AssignProfile, SetDeviceSecretsOff
+from pyvelo.config.operations.create import (
     CreateAddressGroup,
     CreateProfile,
-    DeleteEdge,
-    DeleteProfile,
     ProvisionEdge,
-    SetDeviceSecretsOff,
 )
-from pyvelo.config.operations_roles import EnableBackhaul, EnableHub
+from pyvelo.config.operations.delete import DeleteEdge, DeleteProfile
+from pyvelo.config.operations.roles import EnableBackhaul, EnableHub
 from pyvelo.config.plan import Plan, plan_offline
 from pyvelo.config.read import Observation
 from pyvelo.config.safety import check_steps

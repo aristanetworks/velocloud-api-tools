@@ -13,14 +13,10 @@ from pydantic import ValidationError
 
 from pyvelo.client.exceptions import VcoError
 from pyvelo.config import operations as ops
+from pyvelo.config.bindings.calls import send, write_module
+from pyvelo.config.bindings.calls.ids import OperationError, enterprise_of
 from pyvelo.config.bindings.desired import Desired, PutError
 from pyvelo.config.bindings.module_writes import module_changed
-from pyvelo.config.bindings.operation_calls import (
-    OperationError,
-    enterprise_of,
-    send,
-    write_module,
-)
 from pyvelo.config.execute_record import (
     Context,
     call_fields,
