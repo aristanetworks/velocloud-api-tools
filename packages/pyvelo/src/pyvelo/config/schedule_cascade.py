@@ -51,7 +51,9 @@ def covered(
         path, marker = site.path, site.marker
         gone = {
             key.name: {
-                (*path, e) for w in _writes(s) for e in removed_keys(w, marker.path)
+                (*path, e)
+                for w in _writes(s)
+                for e in removed_keys(w, marker.path, comparisons.get(key))
             }
             for key, s in found.items()
             if marker.cascade and key.kind == site.target
@@ -69,10 +71,12 @@ def covered(
     return covered_paths
 
 
-def _reshapes(steps: ResourceSteps, path: FieldPath) -> bool:
+def _reshapes(
+    steps: ResourceSteps, path: FieldPath, planned: ResourceComparison | None
+) -> bool:
     return any(
         {c.path[len(path) :][:1] for c in w.changes if starts_with(c.path, path)}
-        - {(entry,) for entry in removed_keys(w, path)}
+        - {(entry,) for entry in removed_keys(w, path, planned)}
         for w in _writes(steps, build_only=True)
     )
 
@@ -118,7 +122,8 @@ def add_rewrites(
         changed = {
             key.name
             for key, steps in found.items()
-            if key.kind == site.target and _reshapes(steps, marker.path)
+            if key.kind == site.target
+            and _reshapes(steps, marker.path, comparisons.get(key))
         }
         for referrer, value in wanted.items():
             name = via_name(value, path, marker)

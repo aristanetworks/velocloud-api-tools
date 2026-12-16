@@ -3,7 +3,7 @@ from datetime import timedelta
 from ipaddress import IPv4Interface
 
 from pyvelo.config.bindings.base import Source
-from pyvelo.config.compare import FieldOutcome, ResourceComparison
+from pyvelo.config.compare import Action, FieldChange, FieldOutcome, ResourceComparison
 from pyvelo.config.model import Profile, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.edge import EdgeVlan
@@ -17,13 +17,14 @@ from pyvelo.config.operations.delete import DeleteEdge, DeleteProfile
 from pyvelo.config.operations.roles import EnableBackhaul, EnableHub
 from pyvelo.config.plan import Plan, plan_offline
 from pyvelo.config.read import Observation
-from pyvelo.config.safety import check_steps
+from pyvelo.config.safety import check_steps, removed_keys
 from pyvelo.config.steps import (
     Call,
     Step,
     Write,
     steps_for,
 )
+from pyvelo.core.json import ABSENT
 from schedule_documents import (
     DEFAULTED,
     DOCS,
@@ -281,3 +282,16 @@ def test_a_held_referrer_is_not_checked_against_a_profile_it_moves_to() -> None:
     p = planned(docs, seen)
     steps = [Call(AssignProfile(SPOKE_1, SPOKE_B))]
     assert check_steps(steps, p, docs, seen, {}) == ()
+
+
+def test_a_write_removes_an_entry_only_with_every_leaf_planned_under_it() -> None:
+    gone = FieldChange(
+        ("vlans", "guest", "vlan_id"), FieldOutcome.APPLY, 30, ABSENT, 30
+    )
+    lease = ("vlans", "guest", "dhcp", "lease")
+    kept = FieldChange(lease, FieldOutcome.HELD, "24h", ABSENT, "5h", "r")
+    step = Write(SPOKE, "deviceSettings", (gone,), "build")
+    whole = ResourceComparison(SPOKE, Action.UPDATE, (gone,))
+    assert removed_keys(step, ("vlans",), whole) == {"guest"}
+    partial = replace(whole, changes=(gone, kept))
+    assert removed_keys(step, ("vlans",), partial) == frozenset()
