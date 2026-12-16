@@ -90,8 +90,10 @@ def test_held_changes_are_reported_not_scheduled() -> None:
     assert result.held
     assert {h.resource for h in result.held} == {HUB_1}
     assert all(h.change.path[3:5] == ("neighbors", "192.0.2.5") for h in result.held)
-    assert render_schedule(result).startswith(
-        '? Edge ut1-hub-1 segments["Global Segment"].bgp.neighbors["192.0.2.5"]'
+    neighbor = '? Edge ut1-hub-1 segments["Global Segment"].bgp.neighbors["192.0.2.5"]'
+    assert render_schedule(result) == "".join(
+        f"{neighbor}.{leaf}: held with vlans: r\n"
+        for leaf in ("inbound", "outbound", "remote_as")
     )
 
 
