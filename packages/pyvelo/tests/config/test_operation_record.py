@@ -1,9 +1,10 @@
 import ast
 from ipaddress import IPv4Network
 from pathlib import Path
-from typing import Final, NamedTuple, TypeAliasType, get_args
+from typing import Final, Literal, NamedTuple, TypeAliasType, get_args
 
 import pytest
+from lab_stages import snapshot
 from pyvelo.config import bindings
 from pyvelo.config.bindings.resources_ops import (
     CREATION_CALLS,
@@ -11,11 +12,12 @@ from pyvelo.config.bindings.resources_ops import (
     delete_operation,
 )
 from pyvelo.config.bindings.vpn_get import shown_roles
+from pyvelo.config.bindings.vpn_ops import vpn_operations
 from pyvelo.config.flatten import FieldPath
-from pyvelo.config.model import ResourceKey
+from pyvelo.config.model import Profile, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.profile import Vpn
-from pyvelo.config.operation_terms import Created, Phase, VerifiedBy
+from pyvelo.config.operation_record import Created, Phase, VerifiedBy
 from pyvelo.config.operations import (
     CREATES,
     DELETES,
@@ -29,7 +31,9 @@ from pyvelo.config.operations import (
     DeleteEdge,
     DeleteProfile,
     Operation,
+    Outcomes,
     ProvisionEdge,
+    Refused,
     SetDeviceSecretsOff,
     UpdateAddressGroup,
     describe,
@@ -38,6 +42,7 @@ from pyvelo.config.operations import (
 )
 from pyvelo.config.operations_roles import DisableBackhaul, EnableBackhaul, EnableHub
 from pyvelo.config.ownership import Kind
+from pyvelo.config.read import read_snapshot
 from pyvelo.config.steps import FIELD_OPERATIONS, source_of
 from schedule_documents import DEFAULTED, GROUP, HUB, HUB_1, SPOKE, SPOKE_1
 
@@ -49,15 +54,14 @@ SEG: Final = GLOBAL_SEGMENT
 
 class Row(NamedTuple):
     phase: Phase
-    family: str
+    family: Literal["create", "change", "delete"]
     writes: FieldPath | None
     created: Created | None
-    done: str
+    done: Literal["compare", "identity", "shown", "none"]
     verified_by: VerifiedBy
-    text: str
 
 
-SAMPLES: Final[dict[type, Operation]] = {
+SAMPLES: Final[dict[type[Operation], Operation]] = {
     CreateProfile: CreateProfile(SPOKE),
     ProvisionEdge: ProvisionEdge(SPOKE_1, SPOKE, "edge6X0", "lab-licence"),
     SetDeviceSecretsOff: SetDeviceSecretsOff(SPOKE_1),
@@ -72,35 +76,38 @@ SAMPLES: Final[dict[type, Operation]] = {
     DeleteAddressGroup: DeleteAddressGroup(GROUP),
 }
 
-# fmt: off
-ROWS: Final[dict[type, Row]] = {
-    CreateProfile: Row("build", "create", None, "empty", "identity", "created",
-        "create Profile ut1-spoke"),
-    ProvisionEdge: Row("build", "create", None, "record", "identity", "created",
-        "provision Edge ut1-spoke-1 on ut1-spoke (edge6X0, licence lab-licence)"),
-    SetDeviceSecretsOff: Row("build", "change", None, None, "none", "unread",
-        "turn device secrets off on Edge ut1-spoke-1"),
-    AssignProfile: Row("build", "change", ("profile",), None, "compare", "written",
-        "assign Edge ut1-spoke-1 to ut1-hub"),
-    CreateAddressGroup: Row("build", "create", None, "whole", "identity", "created",
-        "create AddressGroup ut1-dc-servers"),
-    UpdateAddressGroup: Row(
-        "build", "change", ("prefixes",), None, "compare", "written",
-        "update AddressGroup ut1-dc-servers"),
-    EnableHub: Row("build", "change", None, None, "shown", "shown",
-        "enable hub ut1-hub-1 on Profile ut1-spoke (Global Segment)"),
-    EnableBackhaul: Row("build", "change", None, None, "shown", "shown",
-        "enable backhaul ut1-hub-1 on Profile ut1-spoke (Global Segment)"),
-    DisableBackhaul: Row("remove", "change", None, None, "shown", "shown",
-        "disable backhaul ut1-hub-1 on Profile ut1-spoke (Global Segment)"),
-    DeleteEdge: Row("remove", "delete", None, None, "identity", "deleted",
-        "delete Edge ut1-spoke-1"),
-    DeleteProfile: Row("remove", "delete", None, None, "identity", "deleted",
-        "delete Profile ut1-spoke"),
-    DeleteAddressGroup: Row("remove", "delete", None, None, "identity", "deleted",
-        "delete AddressGroup ut1-dc-servers"),
+PROFILE: Final = ("profile",)
+PREFIXES: Final = ("prefixes",)
+ROWS: Final[dict[type[Operation], Row]] = {
+    CreateProfile: Row("build", "create", None, "empty", "identity", "created"),
+    ProvisionEdge: Row("build", "create", None, "record", "identity", "created"),
+    SetDeviceSecretsOff: Row("build", "change", None, None, "none", "unread"),
+    AssignProfile: Row("build", "change", PROFILE, None, "compare", "written"),
+    CreateAddressGroup: Row("build", "create", None, "whole", "identity", "created"),
+    UpdateAddressGroup: Row("build", "change", PREFIXES, None, "compare", "written"),
+    EnableHub: Row("build", "change", None, None, "shown", "shown"),
+    EnableBackhaul: Row("build", "change", None, None, "shown", "shown"),
+    DisableBackhaul: Row("remove", "change", None, None, "shown", "shown"),
+    DeleteEdge: Row("remove", "delete", None, None, "identity", "deleted"),
+    DeleteProfile: Row("remove", "delete", None, None, "identity", "deleted"),
+    DeleteAddressGroup: Row("remove", "delete", None, None, "identity", "deleted"),
 }
-# fmt: on
+TEXT: Final[dict[type[Operation], str]] = {
+    CreateProfile: "create Profile ut1-spoke",
+    ProvisionEdge: (
+        "provision Edge ut1-spoke-1 on ut1-spoke (edge6X0, licence lab-licence)"
+    ),
+    SetDeviceSecretsOff: "turn device secrets off on Edge ut1-spoke-1",
+    AssignProfile: "assign Edge ut1-spoke-1 to ut1-hub",
+    CreateAddressGroup: "create AddressGroup ut1-dc-servers",
+    UpdateAddressGroup: "update AddressGroup ut1-dc-servers",
+    EnableHub: "enable hub ut1-hub-1 on Profile ut1-spoke (Global Segment)",
+    EnableBackhaul: "enable backhaul ut1-hub-1 on Profile ut1-spoke (Global Segment)",
+    DisableBackhaul: "disable backhaul ut1-hub-1 on Profile ut1-spoke (Global Segment)",
+    DeleteEdge: "delete Edge ut1-spoke-1",
+    DeleteProfile: "delete Profile ut1-spoke",
+    DeleteAddressGroup: "delete AddressGroup ut1-dc-servers",
+}
 
 UNREAD: Final = {SetDeviceSecretsOff}
 FIELD_PAIRS: Final[dict[tuple[Kind, str], tuple[object, object]]] = {
@@ -115,8 +122,8 @@ FIELD_PAIRS: Final[dict[tuple[Kind, str], tuple[object, object]]] = {
 CALLS_TESTS: Final = Path(__file__).with_name("test_operation_calls.py")
 
 
-def members(alias: TypeAliasType) -> set[type]:
-    found: set[type] = set()
+def members(alias: TypeAliasType) -> set[type[Operation]]:
+    found: set[type[Operation]] = set()
     for arg in get_args(alias.__value__):
         found |= members(arg) if isinstance(arg, TypeAliasType) else {arg}
     return found
@@ -129,11 +136,12 @@ ORDERED: Final = sorted(OPERATIONS, key=lambda c: c.__name__)
 def test_every_operation_has_a_sample_and_a_row() -> None:
     assert set(SAMPLES) == OPERATIONS
     assert set(ROWS) == OPERATIONS
+    assert set(TEXT) == OPERATIONS
     assert all(type(op) is cls for cls, op in SAMPLES.items())
 
 
 @pytest.mark.parametrize("cls", ORDERED)
-def test_the_record_states_the_row(cls: type) -> None:
+def test_the_record_states_the_row(cls: type[Operation]) -> None:
     op, row = SAMPLES[cls], ROWS[cls]
     assert (op.phase, op.writes, op.created, op.verified_by) == (
         row.phase,
@@ -141,7 +149,15 @@ def test_the_record_states_the_row(cls: type) -> None:
         row.created,
         row.verified_by,
     )
-    assert describe(op) == row.text
+    assert describe(op) == TEXT[cls]
+    if row.family != "change":
+        assert row.done == "identity"
+    elif op.writes is not None:
+        assert row.done == "compare"
+    elif op.verified_by == "shown":
+        assert row.done == "shown"
+    else:
+        assert row.done == "none"
 
 
 def test_families_partition_the_operations() -> None:
@@ -185,12 +201,12 @@ def test_every_written_field_is_bound() -> None:
             )
 
 
-def produced() -> dict[type, set[str]]:
-    found: dict[type, set[str]] = {}
+def produced() -> dict[type[Operation], set[str]]:
+    found: dict[type[Operation], set[str]] = {}
 
-    def add(producer: str, outcomes: object) -> None:
+    def add(producer: str, outcomes: Operation | Outcomes) -> None:
         for op in outcomes if isinstance(outcomes, list) else [outcomes]:
-            if type(op) in OPERATIONS:
+            if not isinstance(op, Refused):
                 found.setdefault(type(op), set()).add(producer)
 
     for key, resource in DEFAULTED.resources():
@@ -224,3 +240,11 @@ def test_every_operation_has_a_request_test() -> None:
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
     }
     assert {cls.__name__ for cls in OPERATIONS} <= called
+
+
+def test_a_reading_shows_the_role_calls_the_planner_makes_for_it() -> None:
+    seen = read_snapshot(snapshot("17-spoke-edges"))[SPOKE]
+    assert isinstance(seen.value, Profile)
+    made = vpn_operations(SPOKE, SEG, None, seen.value.segments[SEG].vpn)
+    assert made
+    assert set(made) <= seen.shown
