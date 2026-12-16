@@ -10,7 +10,8 @@ from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.read import read_snapshot
 from pyvelo.config.schedule_io import plan_from
 from pyvelo.config.steps import render_step
-from schedule_documents import DOCS, SPOKE
+from schedule_documents import DOCS
+from schedule_helpers import SPOKE
 
 RETIRED: Final = replace(DOCS, address_groups={}, profiles={}, edges={}, files={})
 

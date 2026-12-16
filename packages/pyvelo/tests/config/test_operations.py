@@ -32,16 +32,8 @@ from pyvelo.config.operations.delete import (
     DeleteProfile,
 )
 from pyvelo.config.operations.roles import DisableBackhaul, EnableBackhaul, EnableHub
-from schedule_documents import (
-    DEFAULTED,
-    DOCS,
-    GROUP,
-    HUB,
-    HUB_1,
-    SPOKE,
-    SPOKE_1,
-    SPOKE_2,
-)
+from schedule_documents import DEFAULTED, DOCS
+from schedule_helpers import GROUP, HUB, HUB_1, SPOKE, SPOKE_1, SPOKE_2
 
 NET_99 = IPv4Network("10.99.0.0/16")
 NET_98 = IPv4Network("10.98.0.0/16")

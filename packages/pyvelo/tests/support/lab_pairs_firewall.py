@@ -1,7 +1,7 @@
 from typing import Final
 
 from lab_pair_rows import FIREWALL, check, lab
-from schedule_documents import SPOKE
+from schedule_helpers import SPOKE
 
 FIREWALL_PAIRS: Final = (
     lab("15-css-profile", "16-rules", SPOKE, FIREWALL, clean=False),

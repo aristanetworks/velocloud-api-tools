@@ -31,8 +31,8 @@ from pyvelo.config.problems import DocumentError
 from pyvelo.config.state import state_after, with_changes
 from pyvelo.config.steps import Write
 from pyvelo.core.json import ABSENT
-from schedule_documents import DEFAULTED, HUB, SPOKE
-from schedule_helpers import HUB_AND_SPOKES, stage_read
+from schedule_documents import DEFAULTED
+from schedule_helpers import HUB, HUB_AND_SPOKES, SPOKE, stage_read
 
 SEGMENT_MODELS: Final[Mapping[str, type[BaseModel]]] = {
     "Profile": Segment,

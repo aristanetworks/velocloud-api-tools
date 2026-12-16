@@ -12,7 +12,7 @@ from pyvelo.config.flatten import FieldPath
 from pyvelo.config.identity import Wire
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
-from schedule_documents import GROUP, HUB, SPOKE, SPOKE_2
+from schedule_helpers import GROUP, HUB, SPOKE, SPOKE_2
 
 PRUNED: Final = (
     "edge1000",

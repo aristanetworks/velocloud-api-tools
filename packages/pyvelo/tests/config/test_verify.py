@@ -12,8 +12,8 @@ from pyvelo.config.operations.delete import DeleteEdge, DeleteProfile
 from pyvelo.config.operations.roles import DisableBackhaul, EnableHub
 from pyvelo.config.read import Seen, read_snapshot
 from pyvelo.config.verify import call_problems, write_problems
-from schedule_documents import HUB, HUB_1, SPOKE, SPOKE_1, with_guest_lease
-from schedule_helpers import stage_read
+from schedule_documents import with_guest_lease
+from schedule_helpers import HUB, HUB_1, SPOKE, SPOKE_1, stage_read
 
 GONE: Final = ResourceKey("Profile", "ut1-gone")
 SEEN: Final = read_snapshot(snapshot(SPOKE_EDGES_STAGE))

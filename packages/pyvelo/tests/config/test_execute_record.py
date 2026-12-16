@@ -13,21 +13,21 @@ from pyvelo.config.lifecycle import LifecycleError
 from pyvelo.config.load import Documents
 from pyvelo.config.model import Profile, ResourceKey
 from pyvelo.config.operations.delete import DeleteAddressGroup
-from pyvelo.config.read import Observation, Seen, observed_flat, read_snapshot
+from pyvelo.config.read import (
+    Observation,
+    Seen,
+    observed_flat,
+    observed_flats,
+    read_snapshot,
+)
 from pyvelo.config.run import apply
 from pyvelo.config.schedule_io import plan_from
 from pyvelo.config.snapshot import Snapshot
 from pyvelo.config.state import Building, Sending, state_after, with_changes
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.steps import Call, Write, steps_for
-from schedule_documents import (
-    DEFAULTED,
-    GROUP,
-    HUB,
-    SPOKE,
-    with_guest_lease,
-    with_profile,
-)
+from schedule_documents import DEFAULTED, with_guest_lease, with_profile
+from schedule_helpers import GROUP, HUB, SPOKE
 
 LEASE: Final[FieldPath] = ("vlans", "guest", "dhcp", "lease")
 GONE: Final = ResourceKey("AddressGroup", "ut1-gone")
@@ -175,7 +175,7 @@ def test_a_converged_resource_without_steps_is_recorded(tmp_path: Path) -> None:
 
 def test_released_default_rules_leave_the_state(tmp_path: Path) -> None:
     seen = read_snapshot(snapshot(SPOKE_EDGES_STAGE))
-    previous = {key: observed_flat(o) for key, o in seen.items()}
+    previous = observed_flats(seen)
     assert without_rules(previous[HUB]) != previous[HUB]
     context, seen = context_at(SPOKE_EDGES_STAGE, DEFAULTED, previous)
     (hub,) = (c for c in context.plan.resources if c.key == HUB)

@@ -29,35 +29,30 @@ from pyvelo.config.steps import (
 from pyvelo.core.json import ABSENT
 from schedule_documents import (
     DEFAULTED,
-    HUB,
-    HUB_1,
     SEEN,
-    SPOKE,
-    SPOKE_1,
     SPOKE_PROFILE_SETTINGS,
     with_new_neighbor,
 )
-from schedule_helpers import just_provisioned, rendered, stage_read
+from schedule_helpers import (
+    HUB,
+    HUB_1,
+    SPOKE,
+    SPOKE_1,
+    just_provisioned,
+    rendered,
+    stage_read,
+)
 
 
 def desired(key: ResourceKey) -> Resource:
-    found = DEFAULTED.get(key)
-    assert found is not None
-    return found
+    return dict(DEFAULTED.resources())[key]
 
 
-def created(key: ResourceKey) -> ResourceComparison:
-    return compare_resource(key, None, flatten(desired(key)), None, engine_created=True)
-
-
-def resumed(key: ResourceKey, seen: Observation) -> ResourceComparison:
+def created(key: ResourceKey, seen: Observation | None = None) -> ResourceComparison:
+    found = None if seen is None else observed_flat(seen)
+    held = None if seen is None else seen.held
     return compare_resource(
-        key,
-        None,
-        flatten(desired(key)),
-        observed_flat(seen),
-        engine_created=True,
-        held=seen.held,
+        key, None, flatten(desired(key)), found, engine_created=True, held=held
     )
 
 
@@ -153,7 +148,7 @@ def test_creating_the_hub_profile_writes_every_source() -> None:
 
 def test_a_resumed_profile_writes_its_creation_settings_again() -> None:
     seen = stage_read("07-spoke-profile-created", SPOKE)
-    comparison = resumed(SPOKE, seen)
+    comparison = created(SPOKE, seen)
     assert (comparison.action, comparison.new) == (Action.UPDATE, True)
     lines = rendered(steps_for(comparison, desired(SPOKE), seen).build)
     assert lines[:2] == [
@@ -165,7 +160,7 @@ def test_a_resumed_profile_writes_its_creation_settings_again() -> None:
 
 def test_a_resumed_profile_builds_with_writes_that_only_remove() -> None:
     seen = stage_read("02-hub-profile-created", HUB)
-    steps = steps_for(resumed(HUB, seen), desired(HUB), seen)
+    steps = steps_for(created(HUB, seen), desired(HUB), seen)
     writes = {
         s.source: s for s in steps.build if isinstance(s, Write) and not s.creation
     }
@@ -188,7 +183,7 @@ def test_provisioning_an_edge() -> None:
 
 def test_a_resumed_edge_turns_its_device_secrets_off_again() -> None:
     seen = Observation(just_provisioned(DEFAULTED.edges[SPOKE_1.name]), {})
-    steps = steps_for(resumed(SPOKE_1, seen), desired(SPOKE_1), seen)
+    steps = steps_for(created(SPOKE_1, seen), desired(SPOKE_1), seen)
     assert rendered(steps.build) == [
         "turn device secrets off on Edge ut1-spoke-1",
         "write Edge ut1-spoke-1 deviceSettings",
@@ -262,7 +257,7 @@ def test_removed_resource_is_one_delete() -> None:
 def resumed_spoke_build(held: dict[FieldPath, str]) -> list[str]:
     template = stage_read("07-spoke-profile-created", SPOKE)
     seen = Observation(template.value, held)
-    steps = steps_for(resumed(SPOKE, seen), desired(SPOKE), seen)
+    steps = steps_for(created(SPOKE, seen), desired(SPOKE), seen)
     return rendered(s for s in steps.build if isinstance(s, Write))
 
 

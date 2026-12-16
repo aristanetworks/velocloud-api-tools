@@ -3,16 +3,17 @@ from pyvelo.config.operations.delete import DeleteEdge
 from pyvelo.config.read import read_snapshot
 from pyvelo.config.referrers import Configuration, foreign_references
 from pyvelo.config.steps import Call
-from schedule_documents import (
-    DEFAULTED,
+from schedule_documents import DEFAULTED
+from schedule_helpers import (
     GROUP,
     HUB,
     HUB_1,
     SPOKE,
     SPOKE_1,
     SPOKE_2,
+    planned,
+    refused_steps,
 )
-from schedule_helpers import planned, refused_steps
 
 HUB_AND_SPOKE_KEYS = (GROUP, HUB, SPOKE, HUB_1, SPOKE_1, SPOKE_2)
 

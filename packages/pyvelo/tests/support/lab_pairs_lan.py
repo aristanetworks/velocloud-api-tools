@@ -2,7 +2,7 @@ from typing import Final
 
 from lab_pair_rows import LAN, MODELS, VLANS, check, lab, provisioned
 from pyvelo.config.model import ResourceKey
-from schedule_documents import HUB, SPOKE, SPOKE_1, SPOKE_2
+from schedule_helpers import HUB, SPOKE, SPOKE_1, SPOKE_2
 
 LAN_PAIRS: Final = (
     lab("09-backhaul", "10-vlans", SPOKE, VLANS, clean=True),

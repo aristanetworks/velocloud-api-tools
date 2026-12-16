@@ -32,7 +32,7 @@ from pyvelo.config.bindings.puts import (
 from pyvelo.config.identity import Wire
 from pyvelo.config.model import ResourceKey
 from pyvelo.core.json import Json
-from schedule_documents import SPOKE_2
+from schedule_helpers import SPOKE_2
 from wire_approx import FIRST_SAVES, differences, first_save_paths
 
 if TYPE_CHECKING:

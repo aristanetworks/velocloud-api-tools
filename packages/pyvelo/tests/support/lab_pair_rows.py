@@ -5,7 +5,7 @@ from typing import Final
 from lab_stages import FIXTURES, WRITE_CHECKS, Stage
 from pyvelo.config.flatten import FieldPath
 from pyvelo.config.model import ResourceKey
-from schedule_documents import SPOKE
+from schedule_helpers import SPOKE
 
 type Changes = Mapping[ResourceKey, tuple[FieldPath, ...]]
 

@@ -28,20 +28,24 @@ from pyvelo.core.json import ABSENT
 from schedule_documents import (
     DEFAULTED,
     DOCS,
-    GROUP,
-    HUB,
-    HUB_1,
     SEEN,
-    SPOKE,
-    SPOKE_1,
-    SPOKE_2,
     unlisted,
     with_profile,
     without_guest,
     without_guest_edge,
     without_guest_profile,
 )
-from schedule_helpers import checked_steps, planned, refused_steps
+from schedule_helpers import (
+    GROUP,
+    HUB,
+    HUB_1,
+    SPOKE,
+    SPOKE_1,
+    SPOKE_2,
+    checked_steps,
+    planned,
+    refused_steps,
+)
 
 SPOKE_B = ResourceKey("Profile", "ut1-spoke-b")
 HUB_1_USED = tuple(

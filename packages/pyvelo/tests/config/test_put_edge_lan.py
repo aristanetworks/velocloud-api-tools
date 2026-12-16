@@ -22,7 +22,7 @@ from pyvelo.config.model.edge import EdgeInterface, EdgeVlan
 from pyvelo.config.model.profile import PerEdge
 from pyvelo.config.snapshot import EdgeWire
 from pyvelo.core.json import Json
-from schedule_documents import SPOKE_1
+from schedule_helpers import SPOKE_1
 from wire_approx import differences
 
 CORP: Final = EdgeVlan(address=IPv4Interface("10.1.10.1/24"))

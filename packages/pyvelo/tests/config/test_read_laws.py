@@ -19,7 +19,8 @@ from pyvelo.config.model.policy import (
 from pyvelo.config.model.profile import Segment
 from pyvelo.config.read import observed_flat, read_snapshot
 from pyvelo.core.json import ABSENT, Json
-from schedule_documents import DOCS, HUB, HUB_1, SPOKE, SPOKE_1, SPOKE_2
+from schedule_documents import DOCS
+from schedule_helpers import HUB, HUB_1, SPOKE, SPOKE_1, SPOKE_2
 
 BUILT: Final = "20-spoke1-css-automation"
 LICENCE: Final = (

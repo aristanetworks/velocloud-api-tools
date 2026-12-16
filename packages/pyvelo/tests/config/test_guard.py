@@ -6,7 +6,8 @@ from pyvelo.config.guard import Guarded, blocked, guarded, refreshed
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.state import EMPTY, Building, Sending, State
 from pyvelo.core.json import Json
-from schedule_documents import DOCS, GROUP, HUB, HUB_1, SPOKE, SPOKE_1, SPOKE_2
+from schedule_documents import DOCS
+from schedule_helpers import GROUP, HUB, HUB_1, SPOKE, SPOKE_1, SPOKE_2
 
 GE1: Final[FieldPath] = ("models", "edge6X0", "interfaces", "GE1")
 MODELS: Final[FieldPath] = ("models",)

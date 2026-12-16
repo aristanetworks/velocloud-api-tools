@@ -12,13 +12,13 @@ from pyvelo.config.defaults import with_defaults
 from pyvelo.config.load import Documents
 from pyvelo.config.model import ResourceKey, Target
 from pyvelo.config.plan import Plan, plan_offline
-from pyvelo.config.read import Seen
+from pyvelo.config.read import Seen, observed_flats
 from pyvelo.config.safety import ScheduleRefused
 from pyvelo.config.safety_state import State
 from pyvelo.config.schedule import schedule
 from pyvelo.config.steps import Step, steps_for
-from schedule_documents import DOCS, SPOKE_1
-from schedule_helpers import between, checked_steps, observed_flats, outcome
+from schedule_documents import DOCS
+from schedule_helpers import SPOKE_1, between, checked_steps, outcome
 from timing import fastest
 
 type Outcome = tuple[str, ...] | ScheduleRefused

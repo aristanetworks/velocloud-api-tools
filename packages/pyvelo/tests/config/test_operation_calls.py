@@ -42,7 +42,8 @@ from pyvelo.config.operations.delete import (
 )
 from pyvelo.config.operations.roles import DisableBackhaul, EnableBackhaul, EnableHub
 from pyvelo.core.json import Json
-from schedule_documents import DOCS, GROUP, HUB, HUB_1, SPOKE, SPOKE_1, SPOKE_2
+from schedule_documents import DOCS
+from schedule_helpers import GROUP, HUB, HUB_1, SPOKE, SPOKE_1, SPOKE_2
 
 NEW_GROUP = ResourceKey("AddressGroup", "ut1-new-group")
 PREFIXES = (IPv4Network("10.9.0.0/24"),)

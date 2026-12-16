@@ -9,13 +9,13 @@ from pyvelo.config.bindings.base import Names
 from pyvelo.config.bindings.vpn_get import HUB_REF, hub_objects
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.operations.roles import DisableBackhaul, EnableBackhaul, EnableHub
-from pyvelo.config.read import read_snapshot
+from pyvelo.config.read import observed_flats, read_snapshot
 from pyvelo.config.schedule import schedule
 from pyvelo.config.schedule_io import plan_from
 from pyvelo.config.snapshot import Snapshot
 from pyvelo.config.steps import Call
-from schedule_documents import DOCS, HUB_1, SPOKE
-from schedule_helpers import RoleOperation, observed_flats, role_done
+from schedule_documents import DOCS
+from schedule_helpers import HUB_1, SPOKE, RoleOperation, role_done
 
 KEY: Final = (GLOBAL_SEGMENT, HUB_1.name)
 ENABLE_HUB: Final = EnableHub(SPOKE, HUB_1, GLOBAL_SEGMENT)

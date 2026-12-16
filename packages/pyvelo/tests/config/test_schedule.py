@@ -22,12 +22,7 @@ from pyvelo.config.steps import HoldCause, Write, binding_field, source_of
 from schedule_documents import (
     DEFAULTED,
     DOCS,
-    GROUP,
-    HUB_1,
     SEEN,
-    SPOKE,
-    SPOKE_1,
-    SPOKE_2,
     unlisted,
     with_edge,
     with_new_neighbor,
@@ -39,7 +34,12 @@ from schedule_edits import (
     remove_guest_addresses,
 )
 from schedule_helpers import (
+    GROUP,
+    HUB_1,
     HUB_AND_SPOKES,
+    SPOKE,
+    SPOKE_1,
+    SPOKE_2,
     copy_hub_and_spokes,
     load,
     observed,

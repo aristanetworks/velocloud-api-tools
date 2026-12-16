@@ -2,7 +2,7 @@ import itertools
 from typing import Final
 
 from lab_pair_rows import BUSINESS_POLICY, RULE_STEPS, check, lab, stepped
-from schedule_documents import SPOKE
+from schedule_helpers import SPOKE
 
 POLICY_PAIRS: Final = (
     lab("15-css-profile", "16-rules", SPOKE, BUSINESS_POLICY, clean=True),

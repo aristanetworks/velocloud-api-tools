@@ -3,7 +3,7 @@ from typing import Final
 from lab_pair_rows import BGP, CLOUD_SECURITY, INTERFACES, VPN, Pair, check, lab
 from lab_stages import FIXTURES
 from pyvelo.config.model import ResourceKey
-from schedule_documents import HUB, HUB_1, SPOKE
+from schedule_helpers import HUB, HUB_1, SPOKE
 
 ROUTING_PAIRS: Final = (
     lab(

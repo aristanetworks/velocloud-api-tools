@@ -5,22 +5,16 @@ from typing import Final
 
 from pyvelo.config.defaults import with_defaults
 from pyvelo.config.load import Documents
-from pyvelo.config.model import Edge, Profile, ResourceKey
+from pyvelo.config.model import Edge, Profile
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.edge import Neighbor
 from pyvelo.config.model.profile import DhcpServer
-from schedule_helpers import HUB_AND_SPOKES, load, observed
+from schedule_helpers import HUB_AND_SPOKES, SPOKE, load, observed
 
 DOCS: Final = load(HUB_AND_SPOKES)
 DEFAULTED: Final = with_defaults(DOCS, {})
 SEEN: Final = observed(DOCS)
 GROUP_ONLY: Final = replace(DOCS, profiles={}, edges={})
-GROUP: Final = ResourceKey("AddressGroup", "ut1-dc-servers")
-HUB: Final = ResourceKey("Profile", "ut1-hub")
-SPOKE: Final = ResourceKey("Profile", "ut1-spoke")
-HUB_1: Final = ResourceKey("Edge", "ut1-hub-1")
-SPOKE_1: Final = ResourceKey("Edge", "ut1-spoke-1")
-SPOKE_2: Final = ResourceKey("Edge", "ut1-spoke-2")
 SPOKE_PROFILE_SETTINGS: Final = [
     "write Profile ut1-spoke firewall (creation settings)",
     "enable hub ut1-hub-1 on Profile ut1-spoke (Global Segment)",

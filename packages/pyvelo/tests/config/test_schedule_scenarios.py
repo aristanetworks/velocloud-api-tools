@@ -11,15 +11,7 @@ from pyvelo.config.referrers import Foreign, foreign_references
 from pyvelo.config.schedule import Schedule, schedule
 from pyvelo.config.steps import Write
 from pyvelo.core.json import ABSENT
-from schedule_documents import (
-    GROUP,
-    HUB,
-    HUB_1,
-    SPOKE,
-    SPOKE_1,
-    SPOKE_2,
-    SPOKE_PROFILE_SETTINGS,
-)
+from schedule_documents import SPOKE_PROFILE_SETTINGS
 from schedule_edits import (
     SPOKE_EDGE_FILES,
     SPOKE_FILE,
@@ -38,7 +30,13 @@ from schedule_edits import (
     without_files,
 )
 from schedule_helpers import (
+    GROUP,
+    HUB,
+    HUB_1,
     HUB_AND_SPOKES,
+    SPOKE,
+    SPOKE_1,
+    SPOKE_2,
     copy_hub_and_spokes,
     just_provisioned,
     load,
