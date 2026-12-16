@@ -1,3 +1,4 @@
+import copy
 import json
 from collections import Counter
 from pathlib import Path
@@ -41,6 +42,7 @@ class FakeVco:
         self.calls: list[tuple[str, dict[str, Json]]] = []
         self._lose: dict[str, set[int]] = {}
         self._fail: dict[str, set[int]] = {}
+        self._unchanged: set[str] = set()
         self.after: dict[str, Callable[[dict[str, Json], Json], None]] = {}
         seed(self.store, stage, root)
         install(self)
@@ -63,6 +65,9 @@ class FakeVco:
     def fail_next(self, method: str, *, nth: int = 1) -> None:
         self._fail.setdefault(method, set()).add(self.count(method) + nth)
 
+    def leave_unchanged(self, method: str) -> None:
+        self._unchanged.add(method)
+
     def __call__(self, request: httpx2.Request) -> httpx2.Response:
         body = as_object(json.loads(request.content))
         method = str(body["method"])
@@ -74,7 +79,10 @@ class FakeVco:
         if number in self._fail.get(method, ()):
             error = {"code": -32603, "message": "simulated failure"}
             return httpx2.Response(200, json=make_jsonrpc_response(error=error))
-        answered = self._serve(request, method, params)
+        if method in self._unchanged:
+            answered = self._serve_unchanged(request, method, params)
+        else:
+            answered = self._serve(request, method, params)
         if number in self._lose.get(method, ()):
             raise httpx2.ReadTimeout("the answer was lost", request=request)
         return answered
@@ -101,6 +109,35 @@ class FakeVco:
                     then(params, body["result"])
                 return answered
         return httpx2.Response(200, json=make_jsonrpc_response(result))
+
+    def _serve_unchanged(
+        self, request: httpx2.Request, method: str, params: dict[str, Json]
+    ) -> httpx2.Response:
+        store = self.store
+        kept = copy.deepcopy(
+            (
+                store.rows,
+                store.configurations,
+                store.stacks,
+                store.composed,
+                store.security_objects,
+                store.objects,
+                store.processor_refs,
+                store.edges,
+            )
+        )
+        answered = self._serve(request, method, params)
+        (
+            store.rows,
+            store.configurations,
+            store.stacks,
+            store.composed,
+            store.security_objects,
+            store.objects,
+            store.processor_refs,
+            store.edges,
+        ) = kept
+        return answered
 
     def _edge_list(self, params: dict[str, Json]) -> Json:
         answer = cast("dict[str, Any]", self.store.handle(EDGE_LIST, params))

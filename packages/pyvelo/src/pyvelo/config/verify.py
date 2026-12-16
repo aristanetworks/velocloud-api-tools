@@ -1,16 +1,30 @@
-"""Checks after a step: a write by its re-read, a create or delete by its object."""
+"""Checks after a step: a write or call by its re-read, a create or delete by name."""
 
+from collections.abc import Collection, Mapping
 from typing import assert_never
 
 from pyvelo.config.compare import same_value
-from pyvelo.config.flatten import flatten, render_path, within
+from pyvelo.config.flatten import FieldPath, flatten, render_path, within
 from pyvelo.config.identity import ids_by_name
-from pyvelo.config.model import Resource
+from pyvelo.config.model import Resource, Wanted
 from pyvelo.config.operations import Operation
 from pyvelo.config.overlay import binding_fields
-from pyvelo.config.read import Observation, observed_flat
+from pyvelo.config.read import Observation, Seen, observed_flat
 from pyvelo.config.snapshot import Module, Snapshot
-from pyvelo.core.json import ABSENT
+from pyvelo.core.json import ABSENT, Json
+
+
+def _differing(
+    read: Mapping[FieldPath, Json],
+    sent: Mapping[FieldPath, Json],
+    fields: Collection[FieldPath],
+) -> tuple[str, ...]:
+    paths = {path for path in read.keys() | sent.keys() if within(path, fields)}
+    return tuple(
+        render_path(path)
+        for path in sorted(paths)
+        if not same_value(read.get(path, ABSENT), sent.get(path, ABSENT))
+    )
 
 
 def write_problems(
@@ -21,20 +35,37 @@ def write_problems(
         *binding_fields(value, source),
         *binding_fields(observation.value, source),
     }
-    read = observed_flat(observation).leaves
-    sent = flatten(value).leaves
-    paths = {path for path in read.keys() | sent.keys() if within(path, fields)}
-    return tuple(
-        render_path(path)
-        for path in sorted(paths)
-        if not same_value(read.get(path, ABSENT), sent.get(path, ABSENT))
-    )
+    return _differing(observed_flat(observation).leaves, flatten(value).leaves, fields)
+
+
+def _written(op: Operation, seen: Seen, desired: Wanted) -> tuple[str, ...]:
+    key = op.resource
+    found = seen.get(key)
+    if found is None:
+        return (f"{key.label} is not read",)
+    value = desired.get(key)
+    sent = {} if value is None else flatten(value).leaves
+    fields = () if op.writes is None else (op.writes,)
+    if paths := _differing(observed_flat(found).leaves, sent, fields):
+        return (f"{key.label} reads differently after the call: {', '.join(paths)}",)
+    return ()
+
+
+def _shown(op: Operation, seen: Seen) -> tuple[str, ...]:
+    found = seen.get(op.resource)
+    shown = frozenset() if found is None else found.shown
+    return () if op.done(shown) else ("the re-read does not show the call's effect",)
 
 
 def call_problems(
-    op: Operation, snapshot: Snapshot, new_id: int | None
+    op: Operation,
+    snapshot: Snapshot,
+    new_id: int | None,
+    *,
+    seen: Seen,
+    desired: Wanted,
 ) -> tuple[str, ...]:
-    """What *snapshot* shows wrong after *op*: a create's object, a delete's absence."""
+    """What the re-read shows wrong after *op*, by the rule its record names."""
     key = op.resource
     found = ids_by_name(key.kind, snapshot).get(key.name)
     match op.verified_by:
@@ -44,7 +75,11 @@ def call_problems(
             return (f"no {key.kind} named {key.name!r} is read",)
         case "created" if found != new_id:
             return (f"{key.label} reads with ID {found}, not {new_id}",)
-        case "created" | "written" | "shown" | "unread":
+        case "created" | "unread":
             return ()
+        case "written":
+            return _written(op, seen, desired)
+        case "shown":
+            return _shown(op, seen)
         case _:
             assert_never(op.verified_by)

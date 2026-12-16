@@ -134,7 +134,9 @@ class _Run:
                 raise _Stopped("the step was sent, but the VCO answered no ID")
             self.store.set_id(key, made)
         await self._reread(sent=True)
-        if problems := call_problems(op, context.snapshot, made):
+        if problems := call_problems(
+            op, context.snapshot, made, seen=self.seen, desired=context.desired
+        ):
             raise _Stopped("; ".join(problems))
 
     def _outside(self, fetched: Snapshot, index: int) -> None:
