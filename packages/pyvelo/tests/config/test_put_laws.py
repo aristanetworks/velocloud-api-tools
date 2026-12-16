@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Any, Final
 import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
-from lab_pair_rows import SPOKE_2, Pair
+from lab_pair_rows import Pair
 from lab_pairs import NORMALISATIONS, PAIRS, after_of, before_of
 from lab_stages import CHECK_STAGES, FIXTURES, STAGES, WRITE_CHECKS, Stage
 from put_context import (
@@ -32,6 +32,7 @@ from pyvelo.config.bindings.puts import (
 from pyvelo.config.identity import Wire
 from pyvelo.config.model import ResourceKey
 from pyvelo.core.json import Json
+from schedule_documents import SPOKE_2
 from wire_approx import FIRST_SAVES, differences, first_save_paths
 
 if TYPE_CHECKING:

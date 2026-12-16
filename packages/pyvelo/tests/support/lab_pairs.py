@@ -1,13 +1,6 @@
 from typing import Any, Final, cast
 
-from lab_pair_rows import (
-    GROUP,
-    HUB,
-    SPOKE,
-    SPOKE_2,
-    Changes,
-    Pair,
-)
+from lab_pair_rows import Changes, Pair
 from lab_pairs_firewall import FIREWALL_PAIRS
 from lab_pairs_lan import LAN_PAIRS
 from lab_pairs_policy import POLICY_PAIRS
@@ -19,6 +12,7 @@ from pyvelo.config.flatten import FieldPath
 from pyvelo.config.identity import Wire
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
+from schedule_documents import GROUP, HUB, SPOKE, SPOKE_2
 
 PRUNED: Final = (
     "edge1000",
