@@ -334,7 +334,7 @@ def inputs(c: Case) -> Inputs:
     )
 
 
-def at_f(flat: Flat | None) -> dict[FieldPath, Json]:
+def at_rules(flat: Flat | None) -> dict[FieldPath, Json]:
     return {} if flat is None else under(flat.leaves, (RULES_PATH,))
 
 
@@ -370,7 +370,7 @@ def outcome(maps: list[dict[FieldPath, Json]], path: FieldPath) -> FieldOutcome:
 
 
 def expected_record(row: Row, i: Inputs) -> Mapping[FieldPath, Json]:
-    p, d, o = maps = [at_f(f) for f in i.compared()]
+    p, d, o = maps = [at_rules(f) for f in i.compared()]
     match row.record:
         case "none":
             return {}
@@ -392,7 +392,7 @@ def sends_wrongly(c: Case, row: Row) -> bool:
     wanted = profile_model(desired_segment(c))
     put = Write(KEY, "QOS", (), "build", creation=True)
     sent = flatten(overlay.written(vco, wanted, put, new=True))
-    return at_f(sent) != at_f(flatten(vco if row.keeps_vcos else wanted))
+    return at_rules(sent) != at_rules(flatten(vco if row.keeps_vcos else wanted))
 
 
 def differences(c: Case, i: Inputs, row: Row) -> list[str]:
@@ -407,7 +407,7 @@ def differences(c: Case, i: Inputs, row: Row) -> list[str]:
     changes = [ch for ch in comparison.changes if starts_with(ch.path, RULES_PATH)]
     outcomes = frozenset(ch.outcome for ch in changes)
     before, desired, observed = i.compared()
-    maps = [at_f(f) for f in (before, desired, observed)]
+    maps = [at_rules(f) for f in (before, desired, observed)]
     wanted = row.outcomes
     if wanted is None:
         wanted = frozenset(outcome(maps, x) for x in set().union(*maps))
@@ -442,7 +442,7 @@ def differences(c: Case, i: Inputs, row: Row) -> list[str]:
     settled = {FieldOutcome.APPLY, FieldOutcome.CONVERGED, FieldOutcome.RELEASED}
     unsettled = {ch.path for ch in comparison.changes if ch.outcome not in settled}
     state = state_after(i.previous, i.desired, unsettled)
-    if at_f(state) != expected_record(row, i):
+    if at_rules(state) != expected_record(row, i):
         found.append("record")
     return found
 

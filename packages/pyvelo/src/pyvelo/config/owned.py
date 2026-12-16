@@ -11,6 +11,7 @@ from functools import cache
 from typing import Literal
 
 from pydantic import BaseModel
+from pydantic.fields import FieldInfo
 
 from pyvelo.config.flatten import (
     FieldPath,
@@ -40,9 +41,11 @@ class Owned:
     observed: Mapping[FieldPath, Value]
 
     @property
-    def paths(self) -> list[FieldPath]:
+    def paths(self) -> tuple[FieldPath, ...]:
         """Every path any of the three sets holds, sorted."""
-        return sorted(self.previous.keys() | self.desired.keys() | self.observed.keys())
+        return tuple(
+            sorted(self.previous.keys() | self.desired.keys() | self.observed.keys())
+        )
 
     def verdict(self, path: FieldPath) -> Verdict:
         """Whether compare weighs *path*, skips it, or releases it."""
@@ -75,7 +78,10 @@ def kept(model: type[BaseModel], field: str, value: object) -> bool:
 
 
 def _marked(model: type[BaseModel], field: str) -> bool:
-    info = model.model_fields[field]
+    return _is_marked(model.model_fields[field])
+
+
+def _is_marked(info: FieldInfo) -> bool:
     return owned_when_stated(marked(info.annotation, info.metadata)[1])
 
 
@@ -84,7 +90,7 @@ def _owned_paths(model: type[BaseModel]) -> tuple[PathPattern, ...]:
     """The paths of *model*'s fields owned when stated; None stands for any map key."""
     found: list[PathPattern] = []
     for name, info in model.model_fields.items():
-        if _marked(model, name):
+        if _is_marked(info):
             found.append((name,))
         core, shape = shape_of(info.annotation, info.metadata)
         match shape:
