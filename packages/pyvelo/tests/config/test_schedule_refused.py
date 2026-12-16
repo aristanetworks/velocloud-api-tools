@@ -10,9 +10,8 @@ from pyvelo.config.model import ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.operations.roles import EnableHub
 from pyvelo.config.safety import ScheduleRefused
-from pyvelo.config.schedule import schedule
 from schedule_edits import two_hubs
-from schedule_helpers import planned, refusal
+from schedule_helpers import refusal, scheduled
 
 REFUSAL = ScheduleRefused(3, ("Edge e refers to Profile p",), "delete Profile p")
 
@@ -63,7 +62,7 @@ def test_creates_that_need_each_other_are_refused(
         steps, "CREATION_CALLS", {**CREATION_CALLS, "Profile": (enable_other,)}
     )
     docs = two_hubs(tmp_path)
-    assert str(refusal(lambda: schedule(planned(docs, {}), docs, {}))) == (
+    assert str(refusal(lambda: scheduled(docs, {}))) == (
         "refused: Profile hub-a, Profile hub-b, Edge hub-a-1, Edge hub-b-1"
         " each need another of them before their create"
     )

@@ -37,7 +37,6 @@ from schedule_documents import (
     SPOKE_2,
     unlisted,
     with_profile,
-    without,
     without_guest,
     without_guest_edge,
     without_guest_profile,
@@ -131,7 +130,7 @@ def test_editing_an_edge_before_its_profile_exists_is_refused() -> None:
 
 def test_deleting_a_listed_hub_first_is_refused() -> None:
     docs = with_profile(
-        without(DEFAULTED, HUB_1), unlisted(DEFAULTED.profiles[SPOKE.name])
+        DEFAULTED.without((HUB_1,)), unlisted(DEFAULTED.profiles[SPOKE.name])
     )
     p = planned(docs, SEEN)
     steps = [Call(DeleteEdge(HUB_1)), write(p, SPOKE, "deviceSettings")]
@@ -186,7 +185,7 @@ def test_moving_an_edge_to_a_profile_without_its_vlans_is_refused() -> None:
 
 
 def test_delete_used_by_an_unmanaged_object_is_refused() -> None:
-    docs = without(DEFAULTED, SPOKE, SPOKE_1, SPOKE_2)
+    docs = DEFAULTED.without((SPOKE, SPOKE_1, SPOKE_2))
     p = planned(docs, SEEN)
     steps = [
         Call(DeleteEdge(SPOKE_1)),
@@ -209,7 +208,7 @@ def test_delete_used_by_an_unmanaged_object_is_refused() -> None:
 def test_held_field_that_may_use_the_target_blocks_its_delete() -> None:
     held = {("segments", GLOBAL_SEGMENT, "vpn"): "r"}
     seen = {**SEEN, SPOKE: Observation(SEEN[SPOKE].value, held)}
-    docs = without(DEFAULTED, HUB_1)
+    docs = DEFAULTED.without((HUB_1,))
     p = planned(docs, seen)
     error = refused_steps([Call(DeleteEdge(HUB_1))], p, docs, seen)
     assert (error.step, error.problems) == (
@@ -234,7 +233,7 @@ def test_a_dangling_reference_already_in_the_vco_is_reported_not_refused() -> No
             }
         }
     )
-    docs = without(DEFAULTED, HUB_1)
+    docs = DEFAULTED.without((HUB_1,))
     docs = replace(docs, edges={**docs.edges, SPOKE_1.name: readdressed})
     p = planned(docs, seen)
     steps = [write(p, SPOKE_1, "deviceSettings")]

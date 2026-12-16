@@ -1,11 +1,9 @@
 from pathlib import Path
 from typing import Final
 
-import schedule_helpers
 from pyvelo.config.load import Documents
-from schedule_helpers import HUB_AND_SPOKES, drop, edit, write
+from schedule_helpers import HUB_AND_SPOKES, drop, edit, load, write
 
-load: Final = schedule_helpers.load
 SPOKE_FILE: Final = "profiles/ut1-spoke.yaml"
 SPOKE_EDGE_FILES: Final = ("edges/ut1-spoke-1.yaml", "edges/ut1-spoke-2.yaml")
 GROUP_FILE: Final = "objects/address-groups/ut1-dc-servers.yaml"

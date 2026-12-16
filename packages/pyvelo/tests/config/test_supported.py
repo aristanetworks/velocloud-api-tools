@@ -1,6 +1,4 @@
 from ipaddress import IPv4Interface
-from pathlib import Path
-from typing import Final
 
 import pytest
 from lab_stages import snapshot
@@ -16,8 +14,7 @@ from pyvelo.config.supported import (
     unsupported_changes,
 )
 from pyvelo.config.validate import validate
-
-DATA: Final = Path(__file__).parent / "hub_and_spokes"
+from schedule_helpers import HUB_AND_SPOKES
 
 
 def profile_at(stage: str, name: str) -> Profile:
@@ -33,7 +30,7 @@ def edge_at(stage: str, name: str) -> Edge:
 
 
 def documents_with_corp_prefix(length: int) -> Documents:
-    base = load_documents(DATA)
+    base = load_documents(HUB_AND_SPOKES)
     spoke = profile_at("10-vlans", "ut1-spoke")
     corp = spoke.vlans["corp"]
     vlans = {
@@ -100,7 +97,7 @@ def test_validate_reports_an_unsupported_prefix() -> None:
 
 
 def test_the_lab_documents_refuse_nothing() -> None:
-    documents = load_documents(DATA)
+    documents = load_documents(HUB_AND_SPOKES)
     observed = read_snapshot(snapshot("38-transport-groups"))
     assert list(unsupported(documents)) == []
     assert [

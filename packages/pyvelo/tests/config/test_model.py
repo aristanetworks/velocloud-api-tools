@@ -1,7 +1,6 @@
 import copy
 from datetime import timedelta
 from ipaddress import IPv4Network
-from pathlib import Path
 from typing import Annotated, Any, Literal, cast, get_args
 
 import pytest
@@ -29,8 +28,8 @@ from pyvelo.config.model.policy import (
 from pyvelo.config.model.profile import PerEdge
 from pyvelo.config.ownership import Kind
 from pyvelo.config.problems import Problem
+from schedule_helpers import HUB_AND_SPOKES
 
-DATA = Path(__file__).parent / "hub_and_spokes"
 KINDS: dict[str, type[BaseModel]] = {
     "Target": Target,
     "AddressGroup": AddressGroup,
@@ -40,7 +39,7 @@ KINDS: dict[str, type[BaseModel]] = {
 
 
 def load(name: str) -> dict[str, Any]:
-    return cast("dict[str, Any]", yaml.safe_load((DATA / name).read_text()))
+    return cast("dict[str, Any]", yaml.safe_load((HUB_AND_SPOKES / name).read_text()))
 
 
 def refused(model: type[BaseModel], data: dict[str, Any]) -> str:
@@ -62,7 +61,8 @@ def spoke_with(**action: Any) -> dict[str, Any]:
 
 
 @pytest.mark.parametrize(
-    "name", sorted(str(p.relative_to(DATA)) for p in DATA.rglob("*.yaml"))
+    "name",
+    sorted(str(p.relative_to(HUB_AND_SPOKES)) for p in HUB_AND_SPOKES.rglob("*.yaml")),
 )
 def test_hub_and_spokes_file_validates(name: str) -> None:
     data = load(name)

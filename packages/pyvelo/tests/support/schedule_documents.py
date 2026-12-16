@@ -46,10 +46,6 @@ def with_guest_lease(profile: Profile, hours: int) -> Profile:
     return profile.model_copy(update={"vlans": vlans})
 
 
-def without(docs: Documents, *keys: ResourceKey) -> Documents:
-    return docs.without(keys)
-
-
 def without_guest_profile(profile: Profile, name: str | None = None) -> Profile:
     settings = profile.models["edge6X0"]
     trunk = settings.interfaces["GE2"].model_copy(update={"vlans": ("corp", "voice")})

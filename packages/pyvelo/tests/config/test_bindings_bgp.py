@@ -1,7 +1,6 @@
 import copy
 from collections.abc import Callable
 from ipaddress import IPv4Address, IPv4Network
-from pathlib import Path
 from typing import Any, Final
 
 import pytest
@@ -12,8 +11,8 @@ from pyvelo.config.load import load_documents
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.edge import Bgp, FilterRule, Neighbor
 from pyvelo.config.snapshot import EdgeWire
+from schedule_helpers import HUB_AND_SPOKES
 
-DATA: Final = Path(__file__).parent / "hub_and_spokes"
 STAGE: Final = "05-hub-edge-ge4-bgp"
 HUB: Final = "ut1-hub-1"
 
@@ -32,7 +31,9 @@ def read(wire_names: tuple[EdgeWire, Names]) -> Read[Bgp | None]:
 
 
 def test_the_hub_edge_reads_the_bgp_the_files_state() -> None:
-    expected = load_documents(DATA).edges["ut1-hub-1"].segments[GLOBAL_SEGMENT].bgp
+    expected = (
+        load_documents(HUB_AND_SPOKES).edges["ut1-hub-1"].segments[GLOBAL_SEGMENT].bgp
+    )
     assert expected is not None
     assert read(edge_at(STAGE, HUB)) == expected
 

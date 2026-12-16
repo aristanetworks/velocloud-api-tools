@@ -43,9 +43,9 @@ from schedule_helpers import (
     just_provisioned,
     load,
     observed,
-    planned,
     refusal,
     rendered,
+    scheduled,
     stage_read,
 )
 
@@ -54,20 +54,10 @@ PROFILE_WRITE = "write Profile ut1-spoke deviceSettings"
 EDGE_WRITES = [f"write Edge {e.name} deviceSettings" for e in (SPOKE_1, SPOKE_2)]
 
 
-def run(
-    docs: Documents,
-    recorded: Seen,
-    unrecorded: Seen | None = None,
-    foreign: Foreign | None = None,
-) -> Schedule:
-    seen = {**recorded, **(unrecorded or {})}
-    return schedule(planned(docs, seen, recorded), docs, seen, foreign)
-
-
 def holding_spoke_2_vlans(before: Documents, after: Documents) -> Schedule:
     seen = observed(before)
     held = Observation(seen[SPOKE_2].value, {("vlans",): "r"})
-    return run(after, {**seen, SPOKE_2: held})
+    return scheduled(after, {**seen, SPOKE_2: held})
 
 
 def refusal_text(
@@ -76,7 +66,7 @@ def refusal_text(
     unrecorded: Seen | None = None,
     foreign: Foreign | None = None,
 ) -> str:
-    return str(refusal(lambda: run(docs, recorded, unrecorded, foreign)))
+    return str(refusal(lambda: scheduled(docs, recorded, unrecorded, foreign)))
 
 
 def without_spoke_profile(tmp_path: Path) -> Documents:
@@ -103,7 +93,7 @@ def test_new_profile_drops_vlan_1_and_moves_its_ports_in_one_write(
 ) -> None:
     docs = without_files(root, *SPOKE_EDGE_FILES)
     built = {k: o for k, o in observed(docs).items() if k != SPOKE}
-    result = run(docs, built, spoke_template())
+    result = scheduled(docs, built, spoke_template())
     assert rendered(result.steps) == SPOKE_PROFILE_SETTINGS
     assert {step.phase for step in result.steps} == {"build"}
     settings = result.steps[3]
@@ -119,7 +109,7 @@ def test_adding_a_vlan_writes_the_profile_then_the_edges(
     before: Documents, root: Path
 ) -> None:
     add_lab_vlan(root)
-    assert rendered(run(load(root), observed(before)).steps) == [
+    assert rendered(scheduled(load(root), observed(before)).steps) == [
         PROFILE_WRITE,
         *EDGE_WRITES,
     ]
@@ -130,14 +120,14 @@ def test_removing_a_vlan_is_the_profile_write_alone(
 ) -> None:
     remove_guest_vlan(root)
     remove_guest_addresses(root, *SPOKE_EDGE_FILES)
-    assert rendered(run(load(root), observed(before)).steps) == [PROFILE_WRITE]
+    assert rendered(scheduled(load(root), observed(before)).steps) == [PROFILE_WRITE]
 
 
 def test_adding_and_removing_a_vlan_together(before: Documents, root: Path) -> None:
     add_lab_vlan(root)
     remove_guest_vlan(root)
     remove_guest_addresses(root, *SPOKE_EDGE_FILES)
-    result = run(load(root), observed(before))
+    result = scheduled(load(root), observed(before))
     assert rendered(result.steps) == [PROFILE_WRITE, *EDGE_WRITES]
     for step in result.steps[1:]:
         assert isinstance(step, Write)
@@ -171,7 +161,7 @@ def test_vlan_id_change_on_a_trunk_rewrites_the_edges(
     before: Documents, root: Path
 ) -> None:
     change_corp_vlan_id(root)
-    result = run(load(root), observed(before))
+    result = scheduled(load(root), observed(before))
     assert rendered(result.steps) == [PROFILE_WRITE, *EDGE_WRITES]
     assert [w.changes for w in result.steps[1:] if isinstance(w, Write)] == [(), ()]
 
@@ -180,7 +170,7 @@ def test_moving_an_edge_to_another_profile(root: Path) -> None:
     add_spoke_b(root)
     before = load(root)
     move_spoke_1(root)
-    result = run(load(root), observed(before))
+    result = scheduled(load(root), observed(before))
     assert rendered(result.steps) == [
         "assign Edge ut1-spoke-1 to ut1-spoke-b",
         "write Edge ut1-spoke-1 deviceSettings",
@@ -204,7 +194,7 @@ def test_swapping_a_spoke_profiles_hub(root: Path) -> None:
     add_hub_2(root)
     before = load(root)
     swap_spoke_hub(root)
-    result = run(load(root), observed(before))
+    result = scheduled(load(root), observed(before))
     assert rendered(result.steps) == [
         "enable hub ut1-hub-2 on Profile ut1-spoke (Global Segment)",
         "enable backhaul ut1-hub-2 on Profile ut1-spoke (Global Segment)",
@@ -267,7 +257,7 @@ def test_retiring_hubs_that_list_each_other_is_refused(tmp_path: Path) -> None:
 def test_removing_a_firewall_rule_and_its_address_group(
     before: Documents, root: Path
 ) -> None:
-    result = run(remove_block_x(root), observed(before))
+    result = scheduled(remove_block_x(root), observed(before))
     assert rendered(result.steps) == [
         "write Profile ut1-spoke firewall",
         "delete AddressGroup ut1-dc-servers",
@@ -277,7 +267,7 @@ def test_removing_a_firewall_rule_and_its_address_group(
 
 def test_an_abandoned_profile_is_deleted(tmp_path: Path) -> None:
     docs = without_spoke_profile(tmp_path)
-    result = run(docs, observed(docs), spoke_template())
+    result = scheduled(docs, observed(docs), spoke_template())
     assert rendered(result.steps) == ["delete Profile ut1-spoke"]
     assert [s.phase for s in result.steps] == ["remove"]
 
@@ -289,7 +279,7 @@ def test_an_abandoned_profile_is_deleted_after_its_abandoned_edges(
     record = Observation(
         just_provisioned(with_defaults(before, {}).edges[SPOKE_1.name]), {}
     )
-    result = run(docs, observed(docs), {**spoke_template(), SPOKE_1: record})
+    result = scheduled(docs, observed(docs), {**spoke_template(), SPOKE_1: record})
     assert rendered(result.steps) == [
         "delete Edge ut1-spoke-1",
         "delete Profile ut1-spoke",

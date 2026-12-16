@@ -11,7 +11,6 @@ from schedule_documents import (
     SPOKE,
     SPOKE_1,
     SPOKE_2,
-    without,
 )
 from schedule_helpers import planned, refused_steps
 
@@ -32,7 +31,7 @@ def test_foreign_references_of_a_hub_listing() -> None:
     foreign = foreign_references(stage, HUB_AND_SPOKE_KEYS)
     assert foreign == {Configuration(11817): frozenset({HUB_1})}
     seen = read_snapshot(stage)
-    docs = without(DEFAULTED, HUB_1)
+    docs = DEFAULTED.without((HUB_1,))
     error = refused_steps(
         [Call(DeleteEdge(HUB_1))], planned(docs, seen), docs, seen, foreign
     )

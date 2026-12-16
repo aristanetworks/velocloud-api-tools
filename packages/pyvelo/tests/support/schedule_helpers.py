@@ -28,6 +28,7 @@ from pyvelo.config.plan import Plan
 from pyvelo.config.read import Observation, Seen, observed_flat, read_snapshot
 from pyvelo.config.referrers import Foreign
 from pyvelo.config.safety import ScheduleRefused, check_steps, schedule_inputs
+from pyvelo.config.schedule import Schedule, schedule
 from pyvelo.config.schedule_io import plan_from
 from pyvelo.config.steps import Call, Step, Write, render_step
 from pyvelo.config.validate import check
@@ -102,6 +103,16 @@ def write(root: Path, file: str, text: str) -> None:
 
 def drop(root: Path, file: str | PurePosixPath) -> None:
     (root / file).unlink()
+
+
+def scheduled(
+    docs: Documents,
+    recorded: Seen,
+    unrecorded: Seen | None = None,
+    foreign: Foreign | None = None,
+) -> Schedule:
+    seen = {**recorded, **(unrecorded or {})}
+    return schedule(planned(docs, seen, recorded), docs, seen, foreign)
 
 
 def checked_steps(
