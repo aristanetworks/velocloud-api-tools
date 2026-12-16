@@ -4,7 +4,14 @@ from typing import Final
 
 import pytest
 from execute_helpers import context_for, converged, run, u1_applied, writes
-from fake_vco import ENABLE_BACKHAUL, ENABLE_HUB, MOVE, FakeVco
+from fake_vco import (
+    DISABLE_BACKHAUL,
+    ENABLE_BACKHAUL,
+    ENABLE_HUB,
+    MOVE,
+    UPDATE_GROUP,
+    FakeVco,
+)
 from pyvelo.config.execute import Stop, execute
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.operations.roles import DisableBackhaul
@@ -21,8 +28,6 @@ from schedule_edits import (
 )
 from schedule_helpers import copy_hub_and_spokes, edit
 
-UPDATE_GROUP: Final = "enterprise/updateObjectGroup"
-DISABLE_BACKHAUL: Final = "edge/disableEdgeForBackHaul"
 NOT_SHOWN: Final = "the re-read does not show the call's effect"
 type Edits = tuple[Callable[[Path], None], ...]
 

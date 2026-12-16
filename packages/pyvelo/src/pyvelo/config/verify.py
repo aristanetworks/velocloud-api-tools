@@ -43,10 +43,10 @@ def _written(op: Operation, seen: Seen, desired: Wanted) -> tuple[str, ...]:
     found = seen.get(key)
     if found is None:
         return (f"{key.label} is not read",)
-    value = desired.get(key)
-    sent = {} if value is None else flatten(value).leaves
-    fields = () if op.writes is None else (op.writes,)
-    if paths := _differing(observed_flat(found).leaves, sent, fields):
+    if op.writes is None:
+        raise ValueError(f"{type(op).__name__} is verified by a field it does not name")
+    sent = flatten(desired[key]).leaves
+    if paths := _differing(observed_flat(found).leaves, sent, (op.writes,)):
         return (f"{key.label} reads differently after the call: {', '.join(paths)}",)
     return ()
 
