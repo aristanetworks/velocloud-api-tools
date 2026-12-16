@@ -36,14 +36,22 @@ KINDS: Final[tuple[Kind, ...]] = (
     "missing",
     "not ours",
 )
-REACHED: Final[frozenset[Kind]] = frozenset(KINDS[:5])
+REACHED: Final[frozenset[Kind]] = frozenset(
+    {"new", "recorded", "stand-in", "abandoned", "leaving"}
+)
 STAND_IN: Final[frozenset[Kind]] = frozenset({"stand-in", "abandoned"})
 D_SEGMENTS: Final[tuple[DSegment, ...]] = ("with F", "other", "{}", "omitted")
 D_RULES: Final[tuple[DRules, ...]] = ("A", "B", "C", "{}", None)
 P_RULES: Final[tuple[PRules, ...]] = ("A", None)
 O_RULES: Final[tuple[ORules, ...]] = ("A", "B", "held", None)
 RESTS: Final[tuple[Rest, ...]] = ("absent", "nothing", "more")
-HELD: Final = frozenset({FieldOutcome.DRIFT, FieldOutcome.CONFLICT})
+DIVERGED: Final = frozenset({FieldOutcome.DRIFT, FieldOutcome.CONFLICT})
+DOMAINS: Final[Mapping[str, tuple[str, tuple[str | None, ...]]]] = {
+    "p": ("p_rules", P_RULES),
+    "d": ("d_rules", D_RULES),
+    "o": ("o_rules", O_RULES),
+    "rest": ("o_rest", RESTS),
+}
 
 
 @dataclass(frozen=True)
@@ -60,10 +68,10 @@ class Case:
 @dataclass(frozen=True)
 class Row:
     name: str
-    when: Mapping[str, frozenset[object] | None]
+    when: Mapping[str, frozenset[str | None] | None]
     verdicts: frozenset[Verdict] | None
     outcomes: frozenset[FieldOutcome] | None
-    kept: bool = True
+    keeps_vcos: bool = True
     record: Record = "none"
 
     def matches(self, c: Case) -> bool:
@@ -73,10 +81,13 @@ class Row:
         )
 
 
-def pick(text: str) -> frozenset[object] | None:
+def pick(text: str, domain: tuple[str | None, ...]) -> frozenset[str | None] | None:
     if text == "*":
         return None
-    return frozenset(None if v == "-" else v for v in text.split("|"))
+    values = frozenset(None if v == "-" else v for v in text.split("|"))
+    if not values <= set(domain):
+        raise ValueError(text)
+    return values
 
 
 def row(
@@ -84,17 +95,21 @@ def row(
     verdicts: frozenset[Verdict] | None,
     outcomes: frozenset[FieldOutcome] | None,
     *,
-    kept: bool = True,
+    keeps_vcos: bool = True,
     record: Record = "none",
 ) -> Row:
     name, conditions = spec.split(": ")
     kinds, *pairs = conditions.split(" ")
-    given = {"d": "-"} | dict(pair.split("=") for pair in pairs)
-    when = {"kind": pick(kinds.replace("_", " "))}
-    for key, attribute in (("p", "p_rules"), ("d", "d_rules"), ("o", "o_rules")):
-        when[attribute] = pick(given.get(key, "*"))
-    when["o_rest"] = pick(given.get("rest", "*"))
-    return Row(name, when, verdicts, outcomes, kept, record)
+    given = {"d": "-"}
+    for pair in pairs:
+        key, sep, value = pair.partition("=")
+        if not sep or key not in DOMAINS:
+            raise ValueError(spec)
+        given[key] = value
+    when = {"kind": pick(kinds.replace("_", " "), KINDS)}
+    for key, (attribute, domain) in DOMAINS.items():
+        when[attribute] = pick(given.get(key, "*"), domain)
+    return Row(name, when, verdicts, outcomes, keeps_vcos, record)
 
 
 NONE: Final[frozenset[Verdict]] = frozenset()
@@ -105,34 +120,57 @@ QUIET: Final[frozenset[FieldOutcome]] = frozenset()
 RELEASE: Final = frozenset({FieldOutcome.RELEASED})
 HELD_ONLY: Final = frozenset({FieldOutcome.HELD})
 ROWS: Final = (
-    row("F1: recorded|stand-in|abandoned|leaving p=- o=-", NONE, QUIET),
-    row("F1: new p=- o=- rest=absent", NONE, QUIET),
-    row("F2: new p=- o=A|B", NONE, QUIET),
-    row("F3: recorded p=- o=A|B", NOTHING, QUIET),
-    row("F4: new p=- o=- rest=nothing|more", NONE, QUIET),
-    row("F5: recorded p=A o=A", RELEASED, RELEASE),
-    row("F6: recorded p=A o=B|-", RELEASED, RELEASE),
-    row("F7: stand-in o=A|B", NOTHING, QUIET),
-    row("F7a: abandoned o=A|B", NOTHING, QUIET),
+    row("absent everywhere: recorded|stand-in|abandoned|leaving p=- o=-", NONE, QUIET),
+    row("new, its segment absent in the VCO: new p=- o=- rest=absent", NONE, QUIET),
+    row("new, unstated, the VCO holds it: new p=- o=A|B", NONE, QUIET),
+    row("recorded, never stated, the VCO holds it: recorded p=- o=A|B", NOTHING, QUIET),
     row(
-        "F8: new|recorded|stand-in d=A|B|C o=A|B|-",
+        "new, unstated, the VCO's segment lacks it: new p=- o=- rest=nothing|more",
+        NONE,
+        QUIET,
+    ),
+    row("released, the VCO unchanged: recorded p=A o=A", RELEASED, RELEASE),
+    row(
+        "released, the VCO changed or dropped it: recorded p=A o=B|-", RELEASED, RELEASE
+    ),
+    row(
+        "unrecorded engine-made resource, the VCO holds it: stand-in o=A|B",
+        NOTHING,
+        QUIET,
+    ),
+    row(
+        "abandoned engine-made resource, the VCO holds it: abandoned o=A|B",
+        NOTHING,
+        QUIET,
+    ),
+    row(
+        "stated: new|recorded|stand-in d=A|B|C o=A|B|-",
         COMPARED,
         None,
-        kept=False,
+        keeps_vcos=False,
         record="D, P where held",
     ),
     row(
-        "F9: recorded|stand-in d=A|B|C o=held",
+        "stated, the VCO's value held: recorded|stand-in d=A|B|C o=held",
         COMPARED,
         HELD_ONLY,
-        kept=False,
+        keeps_vcos=False,
         record="P",
     ),
-    row("F10: recorded p=A o=held", RELEASED, RELEASE),
-    row("F11: new|recorded|stand-in|abandoned|leaving p=- o=held", NONE, QUIET),
-    row("F13: leaving p=A", RELEASED, RELEASE),
-    row("F13a: leaving p=- o=A|B", NOTHING, QUIET),
-    row("F14: missing|not_ours d=*", None, QUIET),
+    row("released over a held value: recorded p=A o=held", RELEASED, RELEASE),
+    row(
+        "never stated, held in the VCO: "
+        "new|recorded|stand-in|abandoned|leaving p=- o=held",
+        NONE,
+        QUIET,
+    ),
+    row("released as the resource leaves the files: leaving p=A", RELEASED, RELEASE),
+    row(
+        "leaving the files, never stated, the VCO holds it: leaving p=- o=A|B",
+        NOTHING,
+        QUIET,
+    ),
+    row("missing in the VCO or not ours: missing|not_ours d=*", None, QUIET),
 )
 
 
@@ -167,11 +205,14 @@ def cases() -> Iterator[Case]:
 def rows_for(c: Case) -> list[tuple[str, Row]]:
     if c.d_rules == "{}":
         twin = replace(c, d_segment="{}", d_rules=None)
-        found = [(f"F12 as {r.name}", replace(r, kept=False)) for r in plain(twin)]
+        found = [
+            (f"stated empty, as {r.name}", replace(r, keeps_vcos=False))
+            for r in plain(twin)
+        ]
     else:
         found = [(r.name, r) for r in plain(c)]
     if segment_held(c):
-        return [(f"{n}, segment held (open)", replace(r, record="P")) for n, r in found]
+        return [(f"{n}, its segment held", replace(r, record="P")) for n, r in found]
     return found
 
 
@@ -258,7 +299,7 @@ def segment_held(c: Case) -> bool:
         else (ABSENT if f is None else f.leaves.get(OWNER, ABSENT))
         for name, f in zip("PDO", i.compared(c), strict=True)
     ]
-    return compare_field(*values) in HELD
+    return compare_field(*values) in DIVERGED
 
 
 def outcome(maps: list[dict[FieldPath, Json]], path: FieldPath) -> FieldOutcome:
@@ -275,7 +316,9 @@ def expected_record(row: Row, c: Case) -> Mapping[FieldPath, Json]:
             return p
         case "D, P where held":
             held = {
-                x for x in p.keys() | d.keys() | o.keys() if outcome(maps, x) in HELD
+                x
+                for x in p.keys() | d.keys() | o.keys()
+                if outcome(maps, x) in DIVERGED
             }
             return {x: v for x, v in d.items() if x not in held} | {
                 x: v for x, v in p.items() if x in held
@@ -326,7 +369,7 @@ def differences(c: Case, row: Row) -> list[str]:
         return found
     written = desired_segment(c)
     stated = None if written is None else written.default_rules
-    if kept(Segment, "default_rules", stated) != row.kept:
+    if kept(Segment, "default_rules", stated) != row.keeps_vcos:
         found.append("kept")
     settled = {FieldOutcome.APPLY, FieldOutcome.CONVERGED, FieldOutcome.RELEASED}
     unsettled = {ch.path for ch in comparison.changes if ch.outcome not in settled}
@@ -337,6 +380,7 @@ def differences(c: Case, row: Row) -> list[str]:
 
 
 def test_every_case_matches_exactly_one_row() -> None:
+    assert len({r.name for r in ROWS}) == len(ROWS)
     unmatched = [
         f"{c}: {[n for n, _ in rows_for(c)]}" for c in cases() if len(rows_for(c)) != 1
     ]
