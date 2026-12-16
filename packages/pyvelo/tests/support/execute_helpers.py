@@ -5,7 +5,7 @@ from typing import Any, Final
 
 from fake_vco import FakeVco
 from lab_replay import is_write
-from lab_stages import snapshot
+from lab_stages import SPOKE_EDGES_STAGE, snapshot
 from lab_vco import RELEASE
 from pyvelo.config import run as run_module
 from pyvelo.config.execute_record import Context
@@ -40,6 +40,9 @@ def observed_documents(stage: str) -> Documents:
     )
 
 
+U1: Final = observed_documents(SPOKE_EDGES_STAGE)
+
+
 async def record_all(fake: FakeVco, docs: Documents, store: StateStore) -> None:
     found = await run_module.reader(fake.client(), docs, store, release=RELEASE)()
     for key, observation in read_snapshot(found).items():
@@ -71,6 +74,15 @@ async def context_for(fake: FakeVco, docs: Documents, store: StateStore) -> Cont
         steps=steps,
         version=lambda: "v",
     )
+
+
+async def applied(
+    tmp_path: Path, docs: Documents
+) -> tuple[FakeVco, FolderStore, Context]:
+    fake = FakeVco(SPOKE_EDGES_STAGE)
+    store = FolderStore(tmp_path, "lab")
+    await record_all(fake, U1, store)
+    return fake, store, await context_for(fake, docs, store)
 
 
 def steps_of(context: Context, docs: Documents) -> tuple[Step, ...]:

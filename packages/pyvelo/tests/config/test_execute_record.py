@@ -1,12 +1,15 @@
 from collections.abc import Collection, Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Final
 
 import pytest
-from execute_helpers import writes
+from execute_helpers import U1, applied, context_for, steps_of, writes
 from fake_vco import FakeVco
 from lab_stages import SPOKE_EDGES_STAGE, snapshot
 from pyvelo.config.compare import Action, FieldOutcome
+from pyvelo.config.completion import Decision, Inputs, WriteKind, decide
+from pyvelo.config.execute import execute
 from pyvelo.config.execute_record import Context, record_step, record_unstepped
 from pyvelo.config.flatten import FieldPath, Flat, flatten, starts_with
 from pyvelo.config.life import Life
@@ -23,10 +26,17 @@ from pyvelo.config.read import (
 )
 from pyvelo.config.run import apply
 from pyvelo.config.snapshot import Snapshot
-from pyvelo.config.state import Building, Sending, state_after, with_changes
+from pyvelo.config.state import (
+    Building,
+    Completion,
+    ModuleKey,
+    Sending,
+    state_after,
+    with_changes,
+)
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.steps import Call, Write, steps_for
-from schedule_documents import DEFAULTED, with_guest_lease, with_profile
+from schedule_documents import DEFAULTED, DOCS, with_guest_lease, with_profile
 from schedule_helpers import GROUP, HUB, SPOKE, planned_from
 
 LEASE: Final[FieldPath] = ("vlans", "guest", "dhcp", "lease")
@@ -321,3 +331,139 @@ def test_a_path_an_earlier_step_recorded_and_the_last_step_lost_keeps_the_runs_s
     assert store.load().previous[SPOKE].leaves[LEASE] == "8h"
     record_step(write, last=True, context=context, store=store, observations=seen)
     assert store.load().previous[SPOKE].leaves[LEASE] == previous[SPOKE].leaves[LEASE]
+
+
+SETTINGS: Final = ModuleKey(SPOKE, "deviceSettings")
+QOS: Final = ModuleKey(SPOKE, "QOS")
+
+
+def decided(
+    write: WriteKind, *, recorded: bool, complies: bool, completing: bool
+) -> Decision:
+    return decide(
+        Inputs(
+            in_files=True,
+            write=write,
+            recorded=recorded,
+            complies=complies,
+            completing=completing,
+        )
+    )
+
+
+ORDINARY, UNWRITTEN = WriteKind.ORDINARY, WriteKind.NONE
+FILLED: Final = decided(ORDINARY, recorded=False, complies=False, completing=False)
+NOTHING_TO_ADD: Final = decided(
+    ORDINARY, recorded=False, complies=True, completing=False
+)
+COMPLIES_UNWRITTEN: Final = decided(
+    UNWRITTEN, recorded=False, complies=True, completing=True
+)
+CONVERGED: Final = decided(UNWRITTEN, recorded=True, complies=True, completing=False)
+LEASE_8: Final = with_profile(U1, with_guest_lease(U1.profiles["ut1-spoke"], 8))
+
+
+async def test_a_verified_completing_write_records_one_line(tmp_path: Path) -> None:
+    fake, store, context = await applied(tmp_path, LEASE_8)
+    context.decisions = {SETTINGS: FILLED, QOS: CONVERGED}
+    steps = steps_of(context, LEASE_8)
+    spoke = {s.source for s in steps if isinstance(s, Write) and s.resource == SPOKE}
+    assert spoke == {"deviceSettings"}
+    done = await execute(steps, context, store)
+    assert (done.sent, done.stop) == (1, None)
+    assert context.snapshot.release is not None
+    completion = Completion(context.snapshot.release, context.today)
+    assert store.load().completed == {SETTINGS: completion}
+    assert writes(fake)
+
+
+async def test_a_failed_write_records_no_line(tmp_path: Path) -> None:
+    fake, store, context = await applied(tmp_path, LEASE_8)
+    context.decisions = {SETTINGS: FILLED, QOS: COMPLIES_UNWRITTEN}
+    fake.store.fail_writes.add(1)
+    done = await execute(steps_of(context, LEASE_8), context, store)
+    assert done.stop is not None
+    assert store.load().completed == {}
+
+
+async def test_a_stopped_run_records_no_line(tmp_path: Path) -> None:
+    _, store, context = await applied(tmp_path, LEASE_8)
+    context.decisions = {SETTINGS: FILLED, QOS: COMPLIES_UNWRITTEN}
+    done = await execute(steps_of(context, LEASE_8), context, store, limit=0)
+    assert done.stop is not None
+    assert store.load().completed == {}
+
+
+async def test_a_run_with_no_sends_over_converged_modules_writes_no_line(
+    tmp_path: Path,
+) -> None:
+    _, store, context = await applied(tmp_path, U1)
+    context.decisions = {SETTINGS: CONVERGED, QOS: CONVERGED}
+    done = await execute((), context, store)
+    assert (done.sent, done.stop) == (0, None)
+    assert "lab/completed.yaml" not in files(tmp_path)
+
+
+async def test_a_completing_run_over_a_complying_module_records_it_unsent(
+    tmp_path: Path,
+) -> None:
+    _, store, context = await applied(tmp_path, U1)
+    context.decisions = {QOS: COMPLIES_UNWRITTEN, SETTINGS: CONVERGED}
+    done = await execute((), context, store)
+    assert (done.sent, done.stop) == (0, None)
+    assert store.load().completed.keys() == {QOS}
+
+
+async def test_a_write_that_adds_no_block_records_one_line(tmp_path: Path) -> None:
+    _, store, context = await applied(tmp_path, U1)
+    context.decisions = {QOS: NOTHING_TO_ADD}
+    done = await execute([Write(SPOKE, "QOS", (), "build")], context, store)
+    assert (done.sent, done.stop) == (0, None)
+    assert store.load().completed.keys() == {QOS}
+
+
+async def test_completion_decisions_without_a_release_send_nothing(
+    tmp_path: Path,
+) -> None:
+    fake, store, context = await applied(tmp_path, LEASE_8)
+    context.snapshot = replace(context.snapshot, release=None)
+    context.decisions = {SETTINGS: FILLED}
+    fake.calls.clear()
+    with pytest.raises(LifecycleError, match="need the VCO's release"):
+        await execute(steps_of(context, LEASE_8), context, store)
+    assert writes(fake) == []
+
+
+async def test_a_fill_with_no_write_of_its_module_is_an_error(tmp_path: Path) -> None:
+    _, store, context = await applied(tmp_path, U1)
+    context.decisions = {QOS: FILLED}
+    with pytest.raises(LifecycleError, match="no write of it"):
+        await execute((), context, store)
+    assert store.load().completed == {}
+
+
+async def test_a_new_profile_records_its_completions_with_its_state(
+    tmp_path: Path,
+) -> None:
+    created = decided(
+        WriteKind.CREATION, recorded=False, complies=False, completing=False
+    )
+    hub_settings, hub_qos = ModuleKey(HUB, "deviceSettings"), ModuleKey(HUB, "QOS")
+    found: dict[bool, set[ModuleKey]] = {}
+    for last in (False, True):
+        fake, store = FakeVco(), FolderStore(tmp_path / str(last), "lab")
+        context = await context_for(fake, DOCS, store)
+        context.decisions = {hub_settings: created, hub_qos: created}
+        steps = steps_of(context, DOCS)
+        hub = [n for n, s in enumerate(steps) if s.resource == HUB]
+        first = next(
+            n
+            for n, s in enumerate(steps)
+            if isinstance(s, Write) and (s.resource, s.source) == hub_settings
+        )
+        limit = hub[-1] + 1 if last else first + 1
+        assert first < hub[-1]
+        done = await execute(steps, context, store, limit=limit)
+        assert done.done == limit
+        found[last] = set(store.load().completed)
+    assert found == {False: set(), True: {hub_settings, hub_qos}}

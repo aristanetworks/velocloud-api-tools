@@ -1,17 +1,28 @@
 import os
 import stat
+from datetime import date
 from pathlib import Path
+from typing import Final
 
 import pytest
 from pyvelo.config.flatten import FieldPath, Flat
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT
-from pyvelo.config.state import EMPTY, Building, Sending, StateError, forget
+from pyvelo.config.state import (
+    EMPTY,
+    Building,
+    Completion,
+    ModuleKey,
+    Sending,
+    StateError,
+    forget,
+)
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.core.json import Json
 from schedule_helpers import GROUP, SPOKE
 
 EDGE = ResourceKey("Edge", "ut1-edge")
+ON: Final = Completion("7.0.1.2", date(2026, 12, 16))
 ADDRESS = ("vlans", "corp", "address")
 
 
@@ -145,6 +156,11 @@ def test_a_failed_write_leaves_the_old_file(
         ("applied.yaml", "commit: 5\n"),
         ("ids.yaml", "Edge a: false\n"),
         ("ids.yaml", "Profile: 5\n"),
+        ("completed.yaml", "Profile ut1-spoke firewall: 7.0.1.2 2026-12-16\n"),
+        ("completed.yaml", "Gadget ut1-spoke QOS: 7.0.1.2 2026-12-16\n"),
+        ("completed.yaml", "Edge ut1-edge QOS: 7.0.1.2 2026-12-16\n"),
+        ("completed.yaml", "Profile ut1-spoke QOS: 7.0.1.2\n"),
+        ("completed.yaml", "Profile ut1-spoke QOS: 2026-12-16\n"),
     ],
 )
 def test_a_malformed_file_is_named(tmp_path: Path, name: str, text: str) -> None:
@@ -293,3 +309,47 @@ def test_a_forget_stopped_before_the_ids_line_can_be_finished(
     assert SPOKE in FolderStore(tmp_path, "lab").load().ids
     forget(store, SPOKE)
     assert SPOKE not in FolderStore(tmp_path, "lab").load().ids
+
+
+def test_completed_modules_are_one_sorted_line_each(tmp_path: Path) -> None:
+    store = FolderStore(tmp_path, "lab")
+    hub = ResourceKey("Profile", "ut1 hub")
+    store.set_completed(ModuleKey(SPOKE, "QOS"), ON)
+    store.set_completed(ModuleKey(SPOKE, "deviceSettings"), ON)
+    store.set_completed(ModuleKey(hub, "QOS"), Completion("7.0.1.2F", ON.on))
+    assert (tmp_path / "lab/completed.yaml").read_text() == (
+        "Profile ut1 hub QOS: 7.0.1.2F 2026-12-16\n"
+        "Profile ut1-spoke QOS: 7.0.1.2 2026-12-16\n"
+        "Profile ut1-spoke deviceSettings: 7.0.1.2 2026-12-16\n"
+    )
+    assert FolderStore(tmp_path, "lab").load().completed == {
+        ModuleKey(SPOKE, "QOS"): ON,
+        ModuleKey(SPOKE, "deviceSettings"): ON,
+        ModuleKey(hub, "QOS"): Completion("7.0.1.2F", ON.on),
+    }
+
+
+def test_an_odd_release_round_trips(tmp_path: Path) -> None:
+    odd = Completion("7.0: x #1", ON.on)
+    FolderStore(tmp_path, "lab").set_completed(ModuleKey(SPOKE, "QOS"), odd)
+    assert FolderStore(tmp_path, "lab").load().completed == {
+        ModuleKey(SPOKE, "QOS"): odd
+    }
+
+
+def test_forget_drops_the_resources_completed_lines(tmp_path: Path) -> None:
+    store = FolderStore(tmp_path, "lab")
+    store.set_id(SPOKE, 7)
+    store.set_completed(ModuleKey(SPOKE, "QOS"), ON)
+    store.set_completed(ModuleKey(SPOKE, "deviceSettings"), ON)
+    hub = ResourceKey("Profile", "ut1-hub")
+    store.set_completed(ModuleKey(hub, "QOS"), ON)
+    forget(store, SPOKE)
+    assert FolderStore(tmp_path, "lab").load().completed == {ModuleKey(hub, "QOS"): ON}
+    forget(store, hub)
+    assert files(tmp_path) == []
+
+
+def test_only_a_profiles_module_is_recorded_complete(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="only a profile's modules"):
+        FolderStore(tmp_path, "lab").set_completed(ModuleKey(EDGE, "QOS"), ON)

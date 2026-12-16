@@ -1,4 +1,7 @@
-"""A folder per target: applied.yaml, ids.yaml, resources/, building/ and sending/."""
+"""A folder per target.
+
+It holds applied.yaml, ids.yaml, completed.yaml, resources/, building/ and sending/.
+"""
 
 import json
 import os
@@ -11,9 +14,11 @@ from pyvelo.config.flatten import Flat
 from pyvelo.config.load import folder_of
 from pyvelo.config.model import RESOURCES, ResourceKey
 from pyvelo.config.plan import resource_order
-from pyvelo.config.state import EMPTY, Building, State
+from pyvelo.config.state import EMPTY, Building, Completion, ModuleKey, State
 from pyvelo.config.state_text import (
     commit_of,
+    completed_of,
+    completed_text,
     ids_of,
     key_text,
     leaves_of,
@@ -62,6 +67,7 @@ class FolderStore:
         self._root = root
         self._home = root / target
         self._lines: dict[ResourceKey, int | None] | None = None
+        self._completed: dict[ModuleKey, Completion] | None = None
         self._changes = 0
 
     @property
@@ -99,11 +105,28 @@ class FolderStore:
             self._drop(path)
             return
         text = "".join(
-            f"{key_text(f'{key.kind} {key.name}')}: "
+            f"{key_text(key.label)}: "
             f"{'pending' if lines[key] is None else lines[key]}\n"
             for key in sorted(lines, key=resource_order)
         )
         self._write(path, text)
+
+    def _read_completed(self) -> dict[ModuleKey, Completion]:
+        path = self._home / "completed.yaml"
+        return read_state_file(path, self._root, completed_of) if path.exists() else {}
+
+    def _completed_lines(self) -> dict[ModuleKey, Completion]:
+        if self._completed is None:
+            self._completed = self._read_completed()
+        return self._completed
+
+    def _save_completed(self) -> None:
+        lines = self._completed_lines()
+        path = self._home / "completed.yaml"
+        if lines:
+            self._write(path, completed_text(lines))
+        else:
+            self._drop(path)
 
     def load(self) -> State:
         """The stored state, or `EMPTY`."""
@@ -119,12 +142,15 @@ class FolderStore:
         )
         lines = self._read_ids()
         self._lines = dict(lines)
+        completed = self._read_completed()
+        self._completed = dict(completed)
         return State(
             commit,
             {key: vco_id for key, vco_id in lines.items() if vco_id is not None},
             frozenset(key for key, vco_id in lines.items() if vco_id is None),
             self._read_resources(),
             self._read_building(),
+            completed,
         )
 
     def id_lines(self) -> Mapping[ResourceKey, int | None]:
@@ -198,3 +224,20 @@ class FolderStore:
     def set_applied(self, commit: str) -> None:
         """Record the commit last applied."""
         self._write(self._home / "applied.yaml", f"commit: {json.dumps(commit)}\n")
+
+    def set_completed(self, key: ModuleKey, completion: Completion) -> None:
+        """Record that the engine completed *key*, a profile's module."""
+        if key.resource.kind != "Profile":
+            message = f"{key.resource.label}: only a profile's modules are completed"
+            raise ValueError(message)
+        self._completed_lines()[key] = completion
+        self._save_completed()
+
+    def drop_completed(self, key: ResourceKey) -> None:
+        """Forget every module of *key* recorded complete."""
+        lines = self._completed_lines()
+        dropped = [m for m in lines if m.resource == key]
+        for module in dropped:
+            del lines[module]
+        if dropped:
+            self._save_completed()
