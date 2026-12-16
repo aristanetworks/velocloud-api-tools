@@ -38,9 +38,6 @@ class Life(StrEnum):
     LOST_UNMARKED = "lost while unmarked"
 
 
-UNRECORDED: Final = frozenset(
-    {Life.UNMARKED, Life.BUILDING, Life.GUARDED, Life.ABANDONED, Life.LOST_UNMARKED}
-)
 UNDER_CONSTRUCTION: Final = frozenset(
     {Life.TO_CREATE, Life.UNMARKED, Life.BUILDING, Life.LOST_UNMARKED}
 )
@@ -160,16 +157,24 @@ class Lives:
         return frozenset(key for key, life in self.by_key.items() if life in of)
 
 
-def facts_of(key: ResourceKey, state: State, documents: Documents, seen: Seen) -> Facts:
-    """*key*'s inputs from the store, the files and the reading, before the guard."""
+def facts_of(  # noqa: PLR0913 (one resource's inputs)
+    key: ResourceKey,
+    state: State,
+    documents: Documents,
+    seen: Seen,
+    *,
+    guard: Guard = Guard.NONE,
+    waits: bool = False,
+) -> Facts:
+    """*key*'s inputs from the store, the files, the reading and the guard."""
     line = Line.PENDING if key in state.pending else Line.NONE
     return Facts(
         stated=documents.get(key) is not None,
         read=key in seen,
         line=Line.ID if key in state.ids else line,
         recorded=key in state.previous,
-        guard=Guard.NONE,
-        waits=False,
+        guard=guard,
+        waits=waits,
     )
 
 
@@ -189,8 +194,11 @@ def lives(state: State, documents: Documents, seen: Seen) -> Lives:
     )
     by_key: dict[ResourceKey, Life] = {}
     for key in keys:
-        facts = replace(
-            facts_of(key, state, documents, seen),
+        facts = facts_of(
+            key,
+            state,
+            documents,
+            seen,
             guard=verdicts.get(key, Guard.NONE),
             waits=key in waiting,
         )

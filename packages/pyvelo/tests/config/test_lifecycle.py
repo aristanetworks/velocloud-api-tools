@@ -11,7 +11,6 @@ from pyvelo.config.compare import compare_resource
 from pyvelo.config.flatten import Flat
 from pyvelo.config.lifecycle import (
     UNDER_CONSTRUCTION,
-    UNRECORDED,
     Facts,
     Guard,
     Impossible,
@@ -40,6 +39,9 @@ EVERY: Final = tuple(
     for values in product(
         (False, True), (False, True), Line, (False, True), Guard, (False, True)
     )
+)
+UNRECORDED: Final = frozenset(
+    {Life.UNMARKED, Life.BUILDING, Life.GUARDED, Life.ABANDONED, Life.LOST_UNMARKED}
 )
 STANDS_FOR: Final = {Life.UNMARKED: Life.BUILDING, Life.LOST_UNMARKED: Life.TO_CREATE}
 
