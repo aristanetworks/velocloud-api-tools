@@ -49,7 +49,7 @@ def test_every_generated_change_is_safe(target: Target, data: st.DataObject) -> 
     d2 = Drawn(d2.profile, tuple(kept), d2.address_groups)
     docs1, docs2 = as_documents(target, d1), as_documents(target, d2)
     plan, observed = between(docs1, docs2)
-    refused = outcome(lambda: schedule(plan, docs2, observed))
-    assert isinstance(refused, Schedule) or (
-        refused.step == "refused" and all(p.endswith(NOT_YET) for p in refused.problems)
-    ), refused
+    result = outcome(lambda: schedule(plan, docs2, observed))
+    assert isinstance(result, Schedule) or (
+        result.step == "refused" and all(p.endswith(NOT_YET) for p in result.problems)
+    ), result

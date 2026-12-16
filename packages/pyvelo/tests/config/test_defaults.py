@@ -29,22 +29,19 @@ def test_new_edge_without_licence_gets_the_target_default() -> None:
 
 
 def test_stated_licence_is_kept() -> None:
-    docs = DOCS
-    stated = docs.edges[SPOKE_1.name].model_copy(update={"licence": "pro"})
-    docs = replace(docs, edges={**docs.edges, SPOKE_1.name: stated})
+    stated = DOCS.edges[SPOKE_1.name].model_copy(update={"licence": "pro"})
+    docs = replace(DOCS, edges={**DOCS.edges, SPOKE_1.name: stated})
     assert with_defaults(docs, {}).edges[SPOKE_1.name].licence == "pro"
 
 
 def test_existing_edge_without_licence_keeps_the_vco_licence() -> None:
-    docs = DOCS
     observed = observed_with("other")
     assert (
-        with_defaults(docs, {SPOKE_1: observed}).edges[SPOKE_1.name].licence == "other"
+        with_defaults(DOCS, {SPOKE_1: observed}).edges[SPOKE_1.name].licence == "other"
     )
-    assert licence_changes(docs, observed) == []
+    assert licence_changes(DOCS, observed) == []
 
 
 def test_changing_the_default_leaves_existing_edges() -> None:
-    docs = DOCS
-    docs = replace(docs, target=docs.target.model_copy(update={"licence": "new"}))
+    docs = replace(DOCS, target=DOCS.target.model_copy(update={"licence": "new"}))
     assert licence_changes(docs, observed_with("lab-licence")) == []
