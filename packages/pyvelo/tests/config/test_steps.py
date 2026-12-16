@@ -310,25 +310,24 @@ def test_an_emptied_segment_writes_the_removals_of_its_fields() -> None:
     assert ("segments", GLOBAL_SEGMENT) not in written
 
 
-def test_a_field_operation_runs_only_for_the_level_that_declares_it(
+def test_a_resource_field_operation_skips_a_segment_field_of_its_name(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     ran: list[str | None] = []
 
-    def licence(
-        _key: ResourceKey, segment: str, _before: str | None, _after: str | None
-    ) -> Outcomes:
-        ran.append(segment)
+    def licence(_key: ResourceKey, before: str | None, _after: str | None) -> Outcomes:
+        ran.append(before)
         return []
 
-    entry = field_ops.SegmentFieldOperations(licence_operations.holds, licence)
+    entry = field_ops.ResourceFieldOperations(licence_operations.holds, licence)
     monkeypatch.setattr(steps, "FIELD_OPERATIONS", {("Edge", "licence"): entry})
+    monkeypatch.setattr(steps, "_RESOURCE_SOURCES", {"Edge": {}})
     monkeypatch.setattr(steps, "_SEGMENT_SOURCES", {"Edge": {"licence": "QOS"}})
     path = ("segments", GLOBAL_SEGMENT, "licence")
     change = FieldChange(path, FieldOutcome.APPLY, "a", "b", "a")
     comparison = ResourceComparison(SPOKE_1, Action.UPDATE, (change,))
     found = steps_for(comparison, desired(SPOKE_1), SEEN[SPOKE_1])
-    assert ran == [GLOBAL_SEGMENT]
+    assert ran == []
     assert found.build == (Write(SPOKE_1, "QOS", (change,), "build"),)
 
 
