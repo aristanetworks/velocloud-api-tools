@@ -14,15 +14,16 @@ from pyvelo.config.identity import (
     Missing,
     Renamed,
     Replaced,
-    locate,
+    locate_all,
 )
 from pyvelo.config.lifecycle import (
-    REFUSALS,
+    REFUSING,
     Facts,
     Guard,
     Life,
     Line,
     Read,
+    Refusal,
     life_of,
     possible,
 )
@@ -47,11 +48,6 @@ def _read_of(located: Located) -> Read:
             return Read.NOT_READ
 
 
-def _refusal(life: Life, key: ResourceKey, located: Located, recorded: int) -> str:
-    found = located.found if isinstance(located, Replaced) else None
-    return REFUSALS[life].format(label=key.label, recorded=recorded, found=found)
-
-
 @dataclass(frozen=True)
 class Lives:
     """Every resource's life in one run, the guard's findings, readings and refusals."""
@@ -59,7 +55,7 @@ class Lives:
     by_key: Mapping[ResourceKey, Life]
     blocked: tuple[Guarded, ...]
     fresh: Mapping[ResourceKey, Building]
-    refused: tuple[str, ...]
+    refused: tuple[Refusal, ...]
 
     def keys(self, *of: Life) -> frozenset[ResourceKey]:
         """The resources whose life is one of *of*."""
@@ -93,7 +89,7 @@ def _renamed(
     unrecorded: Collection[ResourceKey],
 ) -> tuple[Guarded, ...]:
     by_key = {g.key: g for g in guards}
-    for key in sorted(unrecorded, key=resource_order):
+    for key in unrecorded:
         if isinstance(found := located.get(key), Renamed):
             guard = by_key.get(key, Guarded(key, (NAME,)))
             by_key[key] = replace(guard, renamed_to=found.new)
@@ -110,14 +106,14 @@ def lives(state: State, documents: Documents, seen: Seen, snapshot: Snapshot) ->
     keys = (
         stated | seen.keys() | state.ids.keys() | state.pending | state.previous.keys()
     )
-    located = {key: locate(key, snapshot, state.ids) for key in keys}
+    located = locate_all(keys, snapshot, state.ids)
     guards = _renamed(guarded(after, observed, unrecorded), located, unrecorded)
     held = blocked(guards, documents)
     verdicts = {key: Guard.PASSES for key in unrecorded if key in after.building}
     verdicts |= {g.key: Guard.DIFFERS for g in held if g.needs is None}
     waiting = {g.key for g in held if g.needs is not None}
     by_key: dict[ResourceKey, Life] = {}
-    refused: list[str] = []
+    refused: list[Refusal] = []
     for key in sorted(keys, key=resource_order):
         facts = facts_of(
             key,
@@ -128,6 +124,8 @@ def lives(state: State, documents: Documents, seen: Seen, snapshot: Snapshot) ->
             waits=key in waiting,
         )
         life = by_key[key] = possible(life_of(facts), key)
-        if life in REFUSALS:
-            refused.append(_refusal(life, key, located[key], state.ids[key]))
+        if life in REFUSING:
+            found = located[key]
+            number = found.found if isinstance(found, Replaced) else None
+            refused.append(Refusal(key, life, state.ids[key], number))
     return Lives(by_key, held, fresh, tuple(refused))

@@ -97,15 +97,13 @@ def test_an_overridden_edge_vlan_holds_the_edge_vlans() -> None:
         reason
     )
     assert read_vlans("18-spoke2-guest-override", "ut1-spoke-1") == SPOKE_1_VLANS
-    observation = read_edge(
-        "ut1-spoke-2", *edge_at("18-spoke2-guest-override", "ut1-spoke-2")
-    )
+    observation = read_edge(*edge_at("18-spoke2-guest-override", "ut1-spoke-2"))
     assert observation.held == {("vlans",): reason}
 
 
 def held_vlans(change: Change) -> dict[tuple[str, ...], str]:
     wire, names = changed("17-spoke-edges", "ut1-spoke-1", change)
-    return dict(read_edge("ut1-spoke-1", wire, names).held)
+    return dict(read_edge(wire, names).held)
 
 
 def test_edge_without_a_row_for_a_profile_vlan_holds_vlans() -> None:
@@ -279,7 +277,7 @@ def test_edge_switched_port_row_is_unrepresentable() -> None:
         data["lan"]["interfaces"] = [ge2]
 
     wire, names = changed(stage, "ut1-spoke-1", edge_ge2)
-    assert read_edge("ut1-spoke-1", wire, names).held == {
+    assert read_edge(wire, names).held == {
         ("interfaces",): (
             "edge sets switched port GE2: edge overrides are not supported yet"
         )

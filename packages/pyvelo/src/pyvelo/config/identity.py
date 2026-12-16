@@ -1,11 +1,11 @@
 """Finding a resource's VCO object by its recorded ID, else by name."""
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from typing import Final
 
 from pyvelo.config.flatten import FieldPath
-from pyvelo.config.model import ResourceKey
+from pyvelo.config.model import RESOURCES, ResourceKey
 from pyvelo.config.ownership import Kind
 from pyvelo.config.snapshot import EdgeWire, ProfileWire, Snapshot, vco_id, vco_name
 from pyvelo.core.json import Json
@@ -75,15 +75,24 @@ def ids_by_name(kind: Kind, snapshot: Snapshot) -> dict[str, int]:
     return {name: vco_id(row) for name, row in _rows(kind, snapshot).items()}
 
 
-def locate(
-    key: ResourceKey, snapshot: Snapshot, ids: Mapping[ResourceKey, int]
-) -> Located:
-    """Where *key*'s object is in *snapshot*; None if not recorded and not found.
+def on_id_lines(
+    snapshot: Snapshot, ids: Mapping[ResourceKey, int]
+) -> frozenset[ResourceKey]:
+    """Each object in *snapshot*, under every name it has, whose ID is on an ID line."""
+    lines = {(key.kind, number) for key, number in ids.items()}
+    return frozenset(
+        ResourceKey(kind, name)
+        for kind in RESOURCES
+        for name, number in ids_by_name(kind, snapshot).items()
+        if (kind, number) in lines
+    )
 
-    A recorded resource is found by its ID; an object under its name with another
-    ID is a replacement, whether or not the recorded object is elsewhere.
-    """
-    rows = _rows(key.kind, snapshot)
+
+def _locate(
+    key: ResourceKey,
+    rows: Mapping[str, Mapping[str, Json]],
+    ids: Mapping[ResourceKey, int],
+) -> Located:
     recorded = ids.get(key)
     row = rows.get(key.name)
     if recorded is None:
@@ -99,16 +108,36 @@ def locate(
     return Missing()
 
 
+def locate(
+    key: ResourceKey, snapshot: Snapshot, ids: Mapping[ResourceKey, int]
+) -> Located:
+    """Where *key*'s object is in *snapshot*; None if not recorded and not found.
+
+    A recorded resource is found by its ID; an object under its name with another
+    ID is a replacement, whether or not the recorded object is elsewhere.
+    """
+    return _locate(key, _rows(key.kind, snapshot), ids)
+
+
+def locate_all(
+    keys: Iterable[ResourceKey], snapshot: Snapshot, ids: Mapping[ResourceKey, int]
+) -> dict[ResourceKey, Located]:
+    """Where each of *keys*' objects is in *snapshot*, as `locate` finds it."""
+    rows = {kind: _rows(kind, snapshot) for kind in RESOURCES}
+    return {key: _locate(key, rows[key.kind], ids) for key in keys}
+
+
 def _aliased[W](
     wires: Mapping[str, W],
     kind: Kind,
     snapshot: Snapshot,
     ids: Mapping[ResourceKey, int],
 ) -> Mapping[str, W]:
+    rows = _rows(kind, snapshot)
     aliases = {
         key.name: wires[found.new]
         for key in ids
-        if key.kind == kind and isinstance(found := locate(key, snapshot, ids), Renamed)
+        if key.kind == kind and isinstance(found := _locate(key, rows, ids), Renamed)
     }
     return {**wires, **aliases} if aliases else wires
 

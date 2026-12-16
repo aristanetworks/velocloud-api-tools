@@ -1,13 +1,12 @@
 import asyncio
 from pathlib import Path
-from typing import Any, Final
+from typing import Final
 
 import pytest
-from execute_helpers import converged, run
+from execute_helpers import READ, converged, fail_read_after, run
 from fake_vco import UPDATE, FakeVco
 from schedule_documents import DOCS
 
-READ: Final = "enterprise/getEnterprise"
 ONCE: Final = {
     "configuration/cloneEnterpriseTemplate": 2,
     "edge/edgeProvision": 3,
@@ -39,21 +38,6 @@ async def test_u1_resumes_after_every_step(
     assert await converged(fake, DOCS, tmp_path)
     assert {m: fake.count(m) for m in ONCE} == ONCE
     assert fake.count(UPDATE) == updates
-
-
-def fail_read_after(fake: FakeVco, method: str, nth: int) -> None:
-    count = 0
-    before = fake.after.get(method)
-
-    def arm(params: dict[str, Any], result: Any) -> None:
-        nonlocal count
-        if before is not None:
-            before(params, result)
-        count += 1
-        if count == nth:
-            fake.fail_next(READ)
-
-    fake.after[method] = arm
 
 
 @pytest.mark.parametrize(

@@ -1,4 +1,4 @@
-"""Reads of what makes a resource: a profile's name, an edge's identity, a group."""
+"""Reads of what makes a resource: an edge's identity and profile, a group."""
 
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -7,7 +7,7 @@ from typing import Final, TypedDict
 
 from pyvelo.config.bindings.base import Binding, Names, Read, Unrepresentable
 from pyvelo.config.bindings.helpers import cidr, expect, typed
-from pyvelo.config.snapshot import EdgeWire, ProfileWire
+from pyvelo.config.snapshot import EdgeWire, vco_name
 from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.wire.families import FAMILIES, family_of
 
@@ -26,11 +26,6 @@ class _Prefix(TypedDict):
     ip: str
     mask: str | int
     rule_type: str
-
-
-def profile_name(wire: ProfileWire) -> str:
-    """The profile's name."""
-    return str(wire.record["name"])
 
 
 @dataclass(frozen=True)
@@ -65,7 +60,7 @@ def _identity(wire: EdgeWire) -> Read[_Identity]:
             f"{label}: licenses {', '.join(map(repr, licences))}; the files state one"
         )
     return _Identity(
-        profile_name(wire.profile), family, licences[0] if licences else None
+        vco_name(wire.profile.record), family, licences[0] if licences else None
     )
 
 

@@ -81,7 +81,7 @@ def test_module_sources_are_modules_the_snapshot_keeps() -> None:
 def test_address_groups_read_through_their_registry() -> None:
     found = snapshot("01-address-group")
     row = found.address_groups["ut1-dc-servers"]
-    read = read_address_group("ut1-dc-servers", row, Names.of(found))
+    read = read_address_group(row, Names.of(found))
     assert read.value == AddressGroup(
         kind="AddressGroup",
         name="ut1-dc-servers",

@@ -35,6 +35,7 @@ from pyvelo.config.steps import ResourceSteps, render_step, steps_for
 from schedule_documents import (
     DOCS,
     GROUP,
+    GROUP_ONLY,
     HUB,
     HUB_1,
     SEEN,
@@ -44,7 +45,6 @@ from schedule_documents import (
     with_edge,
 )
 
-GROUP_ONLY: Final = replace(DOCS, profiles={}, edges={})
 INSERT_GROUP: Final = "enterprise/insertObjectGroup"
 GE1: Final[FieldPath] = ("models", "edge6X0", "interfaces", "GE1")
 UDP_PRIORITY: Final[FieldPath] = (

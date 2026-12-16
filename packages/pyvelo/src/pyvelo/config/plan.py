@@ -59,13 +59,16 @@ def plan_offline(desired: Documents) -> Plan:
     return plan(desired, {}, {}, ())
 
 
+def refuses(comparison: ResourceComparison) -> bool:
+    """Whether *comparison* refuses its resource or holds a conflicting field."""
+    return comparison.action is Action.REFUSE or any(
+        c.outcome is FieldOutcome.CONFLICT for c in comparison.changes
+    )
+
+
 def holds_refusals(plan: Plan) -> bool:
     """Whether *plan* refuses a resource or holds a conflicting field."""
-    return any(
-        comparison.action is Action.REFUSE
-        or any(c.outcome is FieldOutcome.CONFLICT for c in comparison.changes)
-        for comparison in plan.resources
-    )
+    return any(refuses(comparison) for comparison in plan.resources)
 
 
 def _line(change: FieldChange) -> str:  # noqa: PLR0911 (one return per outcome)

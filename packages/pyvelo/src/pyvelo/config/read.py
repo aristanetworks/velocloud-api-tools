@@ -10,7 +10,6 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 from pyvelo.config import bindings
 from pyvelo.config.bindings.base import Names, Read, Unrepresentable
 from pyvelo.config.bindings.helpers import refusal
-from pyvelo.config.bindings.resources_get import profile_name
 from pyvelo.config.bindings.vpn_get import hub_objects, shown_roles
 from pyvelo.config.flatten import (
     FieldPath,
@@ -136,7 +135,7 @@ def read_profile(
     wire: ProfileWire, names: Names, *, filed_as: str | None = None
 ) -> Observation:
     """A profile as its bindings read it; its shown roles under *filed_as* if given."""
-    name = profile_name(wire)
+    name = vco_name(wire.record)
     value, held = _assemble(
         Profile,
         {"kind": "Profile", "name": name},
@@ -149,11 +148,11 @@ def read_profile(
     return Observation(value, held, shown)
 
 
-def read_edge(name: str, wire: EdgeWire, names: Names) -> Observation:
-    """Edge *name* as its registered bindings read it."""
+def read_edge(wire: EdgeWire, names: Names) -> Observation:
+    """An edge as its registered bindings read it."""
     value, held = _assemble(
         Edge,
-        {"kind": "Edge", "name": name},
+        {"kind": "Edge", "name": vco_name(wire.record)},
         {b.field: b.get(wire, names) for b in bindings.EDGE},
         EdgeSegment,
         _by_segment({b.field: b.get(wire, names) for b in bindings.EDGE_SEGMENT}),
@@ -164,11 +163,11 @@ def read_edge(name: str, wire: EdgeWire, names: Names) -> Observation:
     return Observation(value, held)
 
 
-def read_address_group(name: str, row: dict[str, Json], names: Names) -> Observation:
-    """Address group *name* as its registered bindings read its object row."""
+def read_address_group(row: dict[str, Json], names: Names) -> Observation:
+    """An address group as its registered bindings read its object row."""
     value, held = _assemble(
         AddressGroup,
-        {"kind": "AddressGroup", "name": name},
+        {"kind": "AddressGroup", "name": vco_name(row)},
         {b.field: b.get(row, names) for b in bindings.ADDRESS_GROUP},
     )
     return Observation(value, held)
@@ -178,8 +177,8 @@ def _read(filed_as: str, wire: Wire, names: Names) -> Observation:
     if isinstance(wire, ProfileWire):
         return read_profile(wire, names, filed_as=filed_as)
     if isinstance(wire, EdgeWire):
-        return read_edge(vco_name(wire.record), wire, names)
-    return read_address_group(vco_name(wire), wire, names)
+        return read_edge(wire, names)
+    return read_address_group(wire, names)
 
 
 def read_resource(

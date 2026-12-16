@@ -14,6 +14,7 @@ from schedule_helpers import HUB_AND_SPOKES, load, observed
 DOCS: Final = load(HUB_AND_SPOKES)
 DEFAULTED: Final = with_defaults(DOCS, {})
 SEEN: Final = observed(DOCS)
+GROUP_ONLY: Final = replace(DOCS, profiles={}, edges={})
 GROUP: Final = ResourceKey("AddressGroup", "ut1-dc-servers")
 HUB: Final = ResourceKey("Profile", "ut1-hub")
 SPOKE: Final = ResourceKey("Profile", "ut1-spoke")

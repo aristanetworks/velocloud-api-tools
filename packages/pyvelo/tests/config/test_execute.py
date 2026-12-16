@@ -207,6 +207,46 @@ async def test_a_create_failing_with_an_http_error_keeps_its_pending_line(
     assert store.load().pending == {SPOKE}
 
 
+@pytest.mark.parametrize("error", [httpx2.ConnectError, httpx2.ConnectTimeout])
+async def test_a_create_whose_connection_failed_drops_its_line(
+    error: type[httpx2.TransportError],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = FakeVco("06-hub-cloud-vpn")
+    store = FolderStore(tmp_path, "lab")
+    await record_all(fake, DOCS, store)
+    context = await context_for(fake, DOCS, store)
+
+    async def unreachable(*_: object) -> int:
+        raise error("connection refused")
+
+    monkeypatch.setattr(execute_module, "send", unreachable)
+    done = await execute([Call(CreateProfile(SPOKE))], context, store)
+    assert done.stop is not None
+    assert done.stop.reason.endswith("; nothing sent")
+    assert SPOKE not in store.id_lines()
+
+
+async def test_a_resource_gone_after_its_module_write_stops(tmp_path: Path) -> None:
+    docs = spoke_changed(lease=True)
+    fake, store, context = await applied(tmp_path, docs)
+    made = store.load().ids[SPOKE]
+    steps = steps_of(context, docs)
+
+    def delete_spoke() -> None:
+        fake.store.edges.clear()
+        del fake.store.configurations[made]
+
+    context.reread = edit_before_call(context.reread, 2, delete_spoke)
+    done = await execute(steps, context, store)
+    assert done.stop is not None
+    assert (done.sent, done.stop.reason) == (
+        1,
+        "Profile ut1-spoke reads differently after the write: it is gone",
+    )
+
+
 async def test_a_licence_read_whose_answer_is_lost_sends_nothing(
     tmp_path: Path,
 ) -> None:
