@@ -3,6 +3,7 @@
 import time
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import replace
+from typing import NamedTuple
 
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import GetApplicationsResult
@@ -10,6 +11,7 @@ from pyvelo.config.bindings.helpers import module_data
 from pyvelo.config.compare import same_value
 from pyvelo.config.completion import CompletionError
 from pyvelo.config.compliance import (
+    Compliance,
     compliance,
     decisions,
     no_op_writes,
@@ -21,12 +23,7 @@ from pyvelo.config.execute import execute
 from pyvelo.config.execute_record import Context
 from pyvelo.config.flatten import FieldPath, render_path
 from pyvelo.config.guard import Guarded
-from pyvelo.config.identity import (
-    followed,
-    ids_by_name,
-    locate_all,
-    on_id_lines,
-)
+from pyvelo.config.identity import followed, ids_by_name, locate_all, on_id_lines
 from pyvelo.config.life import Life
 from pyvelo.config.lifecycle import LifecycleError, life_of, scheduled_life
 from pyvelo.config.lives import facts_of, lives
@@ -49,16 +46,9 @@ from pyvelo.config.safety import ScheduleRefused
 from pyvelo.config.schedule import Schedule, schedule
 from pyvelo.config.schedule_io import plan_from
 from pyvelo.config.snapshot import Snapshot
-from pyvelo.config.state import (
-    Building,
-    ModuleKey,
-    State,
-    StateError,
-    StateStore,
-    forget,
-)
+from pyvelo.config.state import Building, State, StateError, StateStore, forget
 from pyvelo.config.steps import Step, Write
-from pyvelo.wire.fills import blocks_added, is_filled_module
+from pyvelo.wire.fills import blocks_added
 
 _NO_CLAIMS = Claims({}, frozenset())
 
@@ -96,18 +86,25 @@ def reader(
 
 
 def _completing(step: Step, context: Context) -> Step:
-    if not isinstance(step, Write) or not is_filled_module(step.source):
+    if not isinstance(step, Write):
         return step
-    module = step.source
-    fill = context.filling(ModuleKey(step.resource, module))
-    if fill is None:
+    filling = context.filling(step.resource, step.source)
+    if filling is None:
         return step
     wire = context.snapshot.profiles.get(step.resource.name)
     if wire is None:
-        return replace(step, completes="unread")
+        return replace(step, completes=None)
+    module, fill = filling
     return replace(
         step, completes=blocks_added(module, module_data(wire, module), fill)
     )
+
+
+class Prepared(NamedTuple):
+    """The context a run's steps run in, and what its plan lists as not complying."""
+
+    context: Context
+    compliance: Compliance | None
 
 
 def context_of(  # noqa: PLR0913 (the parts of a run's context)
@@ -122,12 +119,12 @@ def context_of(  # noqa: PLR0913 (the parts of a run's context)
     version: Callable[[], str],
     observations: Seen | None = None,
     complete: bool = False,
-) -> Context:
+) -> Prepared:
     """The context *steps* run in, from what was observed and stored."""
     seen = read_snapshot(snapshot) if observations is None else observations
     observed = observed_flats(seen)
     fill = release_fill(snapshot)
-    lacking = {} if fill is None else noncomplying(snapshot, fill)
+    lacking = noncomplying(snapshot, fill)
     holds = holds_of(seen)
     decided = decisions(
         snapshot,
@@ -139,7 +136,7 @@ def context_of(  # noqa: PLR0913 (the parts of a run's context)
         holds=holds,
         completing=complete,
     )
-    return Context(
+    context = Context(
         client=client,
         reread=reread,
         snapshot=snapshot,
@@ -151,7 +148,9 @@ def context_of(  # noqa: PLR0913 (the parts of a run's context)
         scheduled=frozenset(s.resource for s in steps),
         decisions=decided,
         fill=fill,
-        lacking=lacking,
+    )
+    return Prepared(
+        context, compliance(snapshot.release, decided, lacking, holds, fill=fill)
     )
 
 
@@ -275,7 +274,7 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
             schedule(planned, desired, seen, foreign_references(snapshot, managed)),
             found.keys(Life.GUARDED, Life.WAITING),
         )
-        context = context_of(
+        context, listed = context_of(
             client=client,
             reread=reread,
             snapshot=snapshot,
@@ -293,17 +292,12 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
         *sorted(made.claimed, key=resource_order),
         *sorted(found.keys(Life.UNMARKED), key=resource_order),
     )
+    stuck = _stuck(scheduled, found.by_key)
     steps = no_op_writes(scheduled.steps, context.decisions)
     scheduled = replace(
         scheduled,
         steps=tuple(_completing(step, context) for step in steps),
-        compliance=compliance(
-            snapshot.release,
-            context.decisions,
-            context.lacking,
-            context.holds,
-            known=context.fill is not None,
-        ),
+        compliance=listed,
     )
     executed = await execute(scheduled.steps, context, store, limit=limit)
     report = RunReport(
@@ -314,7 +308,7 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
         executed,
         held,
         unverified,
-        _stuck(scheduled, found.by_key),
+        stuck,
     )
     if report.ok and store.changes > changes:
         store.set_applied(commit)

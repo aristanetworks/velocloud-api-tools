@@ -6,18 +6,13 @@ building = a new resource's reading, kept until its last build step;
 decisions = the completion table's decision for each profile module the fill covers.
 """
 
-from collections.abc import (
-    Awaitable,
-    Callable,
-    Collection,
-    Mapping,
-    Sequence,
-)
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
-from typing import Final
+from typing import Final, NamedTuple
 
 from pyvelo.client.protocol import VcoClientProtocol
+from pyvelo.config.bindings.base import Source
 from pyvelo.config.compare import (
     FieldChange,
     FieldOutcome,
@@ -26,7 +21,6 @@ from pyvelo.config.compare import (
     same_value,
 )
 from pyvelo.config.completion import Decision, FillAction, Record
-from pyvelo.config.compliance import Lacking
 from pyvelo.config.flatten import FieldPath, Flat, flatten, starts_with, within
 from pyvelo.config.life import UNDER_CONSTRUCTION, Life
 from pyvelo.config.lifecycle import LifecycleError, planned_life, possible
@@ -44,14 +38,7 @@ from pyvelo.config.state import (
     state_after,
     with_changes,
 )
-from pyvelo.config.steps import (
-    Call,
-    Step,
-    Write,
-    binding_field,
-    holding,
-    source_of,
-)
+from pyvelo.config.steps import Call, Step, Write, binding_field, holding, source_of
 from pyvelo.config.store_writes import (
     StepKind,
     StoreWrite,
@@ -61,9 +48,16 @@ from pyvelo.config.store_writes import (
     unstepped,
 )
 from pyvelo.core.json import ABSENT
-from pyvelo.wire.fills import Fill, FilledModule, WirePath, is_filled_module
+from pyvelo.wire.fills import Fill, FilledModule, is_filled_module
 
 _SETTLED: Final = frozenset({FieldOutcome.CONVERGED, FieldOutcome.RELEASED})
+
+
+class Filling(NamedTuple):
+    """A filled module and the fill its write carries."""
+
+    module: FilledModule
+    fill: Fill
 
 
 @dataclass
@@ -88,21 +82,19 @@ class Context:
     )
     fill: Fill | None = None
     """The fill of the VCO's release, when one is known."""
-    lacking: Lacking = field(
-        default_factory=dict[ResourceKey, Mapping[FilledModule, tuple[WirePath, ...]]]
-    )
-    """The read profile modules lacking blocks of the fill, with the paths."""
     today: date = field(default_factory=lambda: datetime.now(UTC).date())
     """The UTC date a completion is recorded on."""
     written: set[ModuleKey] = field(default_factory=set[ModuleKey])
     """The filled modules whose writes verified this run."""
 
-    def filling(self, key: ModuleKey) -> Fill | None:
-        """The fill *key*'s write carries, or None when it carries none."""
-        decision = self.decisions.get(key)
+    def filling(self, key: ResourceKey, source: Source) -> Filling | None:
+        """The module and fill a write of *key*'s *source* carries; None for none."""
+        if self.fill is None or not is_filled_module(source):
+            return None
+        decision = self.decisions.get(ModuleKey(key, source))
         if decision is None or decision.fill is FillAction.NONE:
             return None
-        return self.fill
+        return Filling(source, self.fill)
 
 
 def call_fields(op: Operation) -> frozenset[FieldPath]:
@@ -337,12 +329,9 @@ def record_unstepped(
 
 
 def _record_completion(key: ModuleKey, context: Context, store: StateStore) -> None:
-    if context.decisions[key].record is Record.NONE:
-        return
     release = context.snapshot.release
-    if release is None:
-        message = f"{key.resource.label}: completing {key.module} needs the release"
-        raise LifecycleError(message)
+    if context.decisions[key].record is Record.NONE or release is None:
+        return
     store.set_completed(key, Completion(release, context.today))
 
 
@@ -350,7 +339,11 @@ def _record_written_completions(
     step: Step, *, last: bool, context: Context, store: StateStore
 ) -> None:
     key = step.resource
-    if isinstance(step, Write) and is_filled_module(step.source):
+    if (
+        isinstance(step, Write)
+        and key.kind == "Profile"
+        and is_filled_module(step.source)
+    ):
         context.written.add(ModuleKey(key, step.source))
     if last:
         for module in context.decisions:
@@ -365,15 +358,20 @@ def check_completions(context: Context) -> None:
         raise LifecycleError(message)
 
 
+def unwritten_fill(context: Context) -> ModuleKey | None:
+    """A module the table fills in a write that this run did not verify."""
+    return next(
+        (
+            key
+            for key, decision in context.decisions.items()
+            if decision.fill is not FillAction.NONE and key not in context.written
+        ),
+        None,
+    )
+
+
 def record_unwritten_completions(context: Context, store: StateStore) -> None:
     """Record each module completed with no write, after a run that did every step."""
-    for key, decision in context.decisions.items():
-        if key in context.written:
-            continue
-        if decision.fill is not FillAction.NONE:
-            message = (
-                f"{key.resource.label}: {key.module} was to be completed"
-                f" {decision.fill}, but the run had no write of it"
-            )
-            raise LifecycleError(message)
-        _record_completion(key, context, store)
+    for key in context.decisions:
+        if key not in context.written:
+            _record_completion(key, context, store)

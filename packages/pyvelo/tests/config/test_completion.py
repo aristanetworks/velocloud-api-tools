@@ -96,8 +96,12 @@ def test_decide_refuses_an_impossible_input_naming_why() -> None:
         decide(creation_of_a_recorded_module)
 
 
-def test_only_a_decision_that_fills_has_a_write_line() -> None:
-    assert [d.write_line for d in (NOTHING, FILLED, RECORDED, LISTED, NO_OP)] == [
+def test_only_a_filled_or_no_op_decision_fills() -> None:
+    fills = [
+        d.fill is not FillAction.NONE
+        for d in (NOTHING, FILLED, RECORDED, LISTED, NO_OP)
+    ]
+    assert fills == [
         False,
         True,
         False,
