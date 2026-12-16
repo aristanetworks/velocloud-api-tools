@@ -1,4 +1,8 @@
-"""Which referrer changes a removal covers, and which referrers a change rewrites."""
+"""Which referrer changes a removal covers, and which referrers a change rewrites.
+
+Cascade: a write that removes `KeysOf` keys covers the referrers' removals of them;
+    any other change to the map, or to the referrer's via, rewrites the referrer.
+"""
 
 from collections.abc import Mapping
 from dataclasses import replace
