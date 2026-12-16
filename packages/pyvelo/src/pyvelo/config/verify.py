@@ -6,7 +6,7 @@ from typing import assert_never
 from pyvelo.config.compare import same_value
 from pyvelo.config.flatten import FieldPath, flatten, render_path, within
 from pyvelo.config.identity import ids_by_name
-from pyvelo.config.model import Resource, Wanted
+from pyvelo.config.model import Resource
 from pyvelo.config.operations import Operation
 from pyvelo.config.overlay import binding_fields
 from pyvelo.config.read import Observation, Seen, observed_flat
@@ -38,15 +38,16 @@ def write_problems(
     return _differing(observed_flat(observation).leaves, flatten(value).leaves, fields)
 
 
-def _written(op: Operation, seen: Seen, desired: Wanted) -> tuple[str, ...]:
+def _written(
+    op: Operation, seen: Seen, desired: Mapping[FieldPath, Json]
+) -> tuple[str, ...]:
+    if op.writes is None:
+        raise ValueError(f"{type(op).__name__} is verified by a field it does not name")
     key = op.resource
     found = seen.get(key)
     if found is None:
         return (f"{key.label} is not read",)
-    if op.writes is None:
-        raise ValueError(f"{type(op).__name__} is verified by a field it does not name")
-    sent = flatten(desired[key]).leaves
-    if paths := _differing(observed_flat(found).leaves, sent, (op.writes,)):
+    if paths := _differing(observed_flat(found).leaves, desired, (op.writes,)):
         return (f"{key.label} reads differently after the call: {', '.join(paths)}",)
     return ()
 
@@ -63,9 +64,12 @@ def call_problems(
     new_id: int | None,
     *,
     seen: Seen,
-    desired: Wanted,
+    desired: Mapping[FieldPath, Json],
 ) -> tuple[str, ...]:
-    """What the re-read shows wrong after *op*, by the rule its record names."""
+    """What the re-read shows wrong after *op*, by the rule its record names.
+
+    *desired* is the leaves the documents give *op*'s resource.
+    """
     key = op.resource
     found = ids_by_name(key.kind, snapshot).get(key.name)
     match op.verified_by:

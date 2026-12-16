@@ -2,6 +2,7 @@ from dataclasses import replace
 from typing import Final
 
 from lab_stages import SPOKE_EDGES_STAGE, snapshot
+from pyvelo.config.flatten import flatten
 from pyvelo.config.model import Edge, Profile, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.operations import Operation
@@ -16,17 +17,18 @@ from schedule_helpers import stage_read
 
 GONE: Final = ResourceKey("Profile", "ut1-gone")
 SEEN: Final = read_snapshot(snapshot(SPOKE_EDGES_STAGE))
-READ: Final = {key: found.value for key, found in SEEN.items()}
 NOT_SHOWN: Final = ("the re-read does not show the call's effect",)
-ENABLE_HUB: Final = EnableHub(SPOKE, HUB_1, GLOBAL_SEGMENT)
-DISABLE_BACKHAUL: Final = DisableBackhaul(SPOKE, HUB_1, GLOBAL_SEGMENT)
+ENABLE_HUB_1: Final = EnableHub(SPOKE, HUB_1, GLOBAL_SEGMENT)
+DISABLE_BACKHAUL_1: Final = DisableBackhaul(SPOKE, HUB_1, GLOBAL_SEGMENT)
 
 
 def problems(
     op: Operation, new_id: int | None = None, seen: Seen = SEEN
 ) -> tuple[str, ...]:
+    key = op.resource
+    desired = flatten(SEEN[key].value).leaves if key in SEEN else {}
     return call_problems(
-        op, snapshot(SPOKE_EDGES_STAGE), new_id, seen=seen, desired=READ
+        op, snapshot(SPOKE_EDGES_STAGE), new_id, seen=seen, desired=desired
     )
 
 
@@ -83,10 +85,10 @@ def test_a_written_call_is_verified_by_its_field() -> None:
 
 
 def test_a_role_call_is_verified_by_what_the_reading_shows() -> None:
-    assert problems(ENABLE_HUB) == ()
-    assert problems(DISABLE_BACKHAUL) == NOT_SHOWN
-    assert problems(ENABLE_HUB, seen=without(SPOKE)) == NOT_SHOWN
-    assert problems(DISABLE_BACKHAUL, seen=without(SPOKE)) == ()
+    assert problems(ENABLE_HUB_1) == ()
+    assert problems(DISABLE_BACKHAUL_1) == NOT_SHOWN
+    assert problems(ENABLE_HUB_1, seen=without(SPOKE)) == NOT_SHOWN
+    assert problems(DISABLE_BACKHAUL_1, seen=without(SPOKE)) == ()
 
 
 def test_an_unread_call_has_no_problems() -> None:

@@ -135,7 +135,7 @@ class _Run:
             self.store.set_id(key, made)
         await self._reread(sent=True)
         if problems := call_problems(
-            op, context.snapshot, made, seen=self.seen, desired=context.desired
+            op, context.snapshot, made, seen=self.seen, desired=leaves
         ):
             raise _Stopped("; ".join(problems))
 
