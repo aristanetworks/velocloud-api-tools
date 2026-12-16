@@ -27,7 +27,7 @@ from pyvelo.config.load import Documents
 from pyvelo.config.model import Profile
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.profile import Segment
-from pyvelo.config.operations import CreateProfile, ProvisionEdge
+from pyvelo.config.operations.create import CreateProfile, ProvisionEdge
 from pyvelo.config.state import state_after, with_changes
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.steps import Call, Write

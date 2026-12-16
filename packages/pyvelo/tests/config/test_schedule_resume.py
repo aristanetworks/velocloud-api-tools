@@ -5,7 +5,9 @@ from typing import Final
 import pytest
 from pyvelo.config import operations as ops
 from pyvelo.config.model import ResourceKey
-from pyvelo.config.operations_roles import EnableBackhaul, EnableHub
+from pyvelo.config.operations.change import SetDeviceSecretsOff
+from pyvelo.config.operations.create import CREATES
+from pyvelo.config.operations.roles import EnableBackhaul, EnableHub
 from pyvelo.config.plan import plan_offline
 from pyvelo.config.read import observed_flat
 from pyvelo.config.schedule import Schedule, schedule
@@ -39,7 +41,7 @@ def is_call(step: Step, kinds: tuple[type[ops.Operation], ...]) -> bool:
 
 
 def created_by(done: Sequence[Step]) -> set[ResourceKey]:
-    return {s.resource for s in done if is_call(s, ops.CREATES)}
+    return {s.resource for s in done if is_call(s, CREATES)}
 
 
 def recorded_by(done: Sequence[Step]) -> set[ResourceKey]:
@@ -58,7 +60,7 @@ def resume(done: Sequence[Step]) -> Schedule:
 
 
 def repeatable(step: Step) -> bool:
-    return isinstance(step, Write) or is_call(step, (ops.SetDeviceSecretsOff,))
+    return isinstance(step, Write) or is_call(step, (SetDeviceSecretsOff,))
 
 
 @pytest.mark.parametrize("k", range(1, 23))
@@ -76,7 +78,7 @@ def test_hub_and_spoke_build_resumes_safely_after_every_step(k: int) -> None:
         s.changes == () for s in again if isinstance(s, Write) and not s.creation
     )
     assert not any(
-        s.resource in created_by(done) for s in resumed.steps if is_call(s, ops.CREATES)
+        s.resource in created_by(done) for s in resumed.steps if is_call(s, CREATES)
     )
     assert not any(is_call(s, ROLE_CALLS) and s in done for s in resumed.steps)
     assert not any(s.resource in recorded_by(done) for s in resumed.steps)
@@ -102,7 +104,7 @@ def test_a_finished_build_with_nothing_recorded_repeats_only_unseen_steps() -> N
         repeatable(s) and (not isinstance(s, Write) or s.creation or s.changes == ())
         for s in resumed.steps
     )
-    assert not any(is_call(s, (*ops.CREATES, *ROLE_CALLS)) for s in resumed.steps)
+    assert not any(is_call(s, (*CREATES, *ROLE_CALLS)) for s in resumed.steps)
     assert lines_of(resumed.steps) == lines_of([s for s in full() if repeatable(s)])
 
 

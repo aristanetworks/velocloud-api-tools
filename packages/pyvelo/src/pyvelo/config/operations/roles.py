@@ -6,7 +6,7 @@ from typing import ClassVar, override
 
 from pyvelo.config.flatten import FieldPath
 from pyvelo.config.model import ResourceKey
-from pyvelo.config.operation_record import (
+from pyvelo.config.operations.record import (
     Created,
     OperationRecord,
     Phase,

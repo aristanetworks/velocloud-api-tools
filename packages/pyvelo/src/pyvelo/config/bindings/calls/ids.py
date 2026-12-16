@@ -1,0 +1,64 @@
+"""IDs and rows an operation's call names, resolved from the latest snapshot."""
+
+from ipaddress import IPv4Network
+
+from pyvelo.config.bindings.address_group_put import put_address_group
+from pyvelo.config.bindings.desired import Desired
+from pyvelo.config.identity import Wire, ids_by_name, wire_of
+from pyvelo.config.model import ResourceKey
+from pyvelo.config.snapshot import Snapshot
+from pyvelo.core.json import Json, is_dict
+
+
+class OperationError(Exception):
+    """An ID the snapshot cannot resolve, named."""
+
+
+def enterprise_of(snapshot: Snapshot) -> int:
+    """The enterprise ID *snapshot* was read from."""
+    if snapshot.enterprise_id is None:
+        raise OperationError("the snapshot was not read from a VCO")
+    return snapshot.enterprise_id
+
+
+def _missing(key: ResourceKey) -> OperationError:
+    return OperationError(f"no {key.kind} named {key.name!r} in the VCO")
+
+
+def id_of(snapshot: Snapshot, key: ResourceKey) -> int:
+    """The VCO ID of *key*, by its name."""
+    found = ids_by_name(key.kind, snapshot).get(key.name)
+    if found is None:
+        raise _missing(key)
+    return found
+
+
+def wire_named(snapshot: Snapshot, key: ResourceKey) -> Wire:
+    """The wire of *key*, by its name."""
+    try:
+        return wire_of(snapshot, key)
+    except KeyError as error:
+        raise _missing(key) from error
+
+
+def group_row(snapshot: Snapshot, key: ResourceKey) -> dict[str, Json]:
+    """The address group *key*'s row."""
+    row = wire_named(snapshot, key)
+    if not is_dict(row):
+        raise OperationError(f"{key.label} is not an address group")
+    return row
+
+
+def group_data(
+    row: dict[str, Json], prefixes: tuple[IPv4Network, ...], ctx: Desired
+) -> list[dict[str, Json]]:
+    """The data rows an address group with *prefixes* is written with."""
+    written = put_address_group(row, prefixes, ctx)["data"]
+    if not isinstance(written, list):
+        raise OperationError("an address group's data is not a list")
+    rows = [r for r in written if isinstance(r, dict)]
+    if len(rows) != len(written):
+        raise OperationError(
+            "an address group's data holds a row that is not an object"
+        )
+    return rows

@@ -5,19 +5,21 @@ from typing import Final
 
 from pyvelo.config.bindings.base import Source
 from pyvelo.config.model import AddressGroup, Edge, Profile, Resource, ResourceKey
-from pyvelo.config.operations import (
+from pyvelo.config.operations import Operation, Outcomes, Refused
+from pyvelo.config.operations.change import (
     AssignProfile,
+    SetDeviceSecretsOff,
+    UpdateAddressGroup,
+)
+from pyvelo.config.operations.create import (
     CreateAddressGroup,
     CreateProfile,
+    ProvisionEdge,
+)
+from pyvelo.config.operations.delete import (
     DeleteAddressGroup,
     DeleteEdge,
     DeleteProfile,
-    Operation,
-    Outcomes,
-    ProvisionEdge,
-    Refused,
-    SetDeviceSecretsOff,
-    UpdateAddressGroup,
 )
 from pyvelo.config.ownership import Kind
 

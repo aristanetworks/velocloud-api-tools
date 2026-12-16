@@ -1,0 +1,65 @@
+"""Operations in user terms; each sends one call, and its class is its record.
+
+Family: create, change or delete, by what the call does to the resource's existence;
+each family has its module, and the hub role calls theirs. A class states every cell
+of its record (record.py); none has a default.
+"""
+
+from dataclasses import dataclass
+from typing import TypeIs
+
+from pyvelo.config.model import ResourceKey
+from pyvelo.config.operations.change import (
+    AssignProfile,
+    SetDeviceSecretsOff,
+    UpdateAddressGroup,
+)
+from pyvelo.config.operations.create import CREATES, Create
+from pyvelo.config.operations.delete import DELETES, Delete
+from pyvelo.config.operations.record import Phase
+from pyvelo.config.operations.roles import DisableBackhaul, EnableBackhaul, EnableHub
+
+
+@dataclass(frozen=True)
+class Refused:
+    """A change the engine will not make, with the reason."""
+
+    resource: ResourceKey
+    reason: str
+
+
+type Change = (
+    SetDeviceSecretsOff
+    | AssignProfile
+    | UpdateAddressGroup
+    | EnableHub
+    | EnableBackhaul
+    | DisableBackhaul
+)
+type Operation = Create | Change | Delete
+type Outcomes = list[Operation | Refused]
+
+
+def is_create(op: Operation) -> TypeIs[Create]:
+    """Whether *op* creates its resource."""
+    return isinstance(op, CREATES)
+
+
+def is_delete(op: Operation) -> TypeIs[Delete]:
+    """Whether *op* deletes its resource."""
+    return isinstance(op, DELETES)
+
+
+def phase_of(op: Operation) -> Phase:
+    """Whether *op* builds or removes."""
+    return op.phase
+
+
+def needs(op: Operation) -> frozenset[ResourceKey]:
+    """The other resources *op* refers to."""
+    return op.needs()
+
+
+def describe(op: Operation) -> str:
+    """The text of the step that makes *op*'s call."""
+    return op.describe()

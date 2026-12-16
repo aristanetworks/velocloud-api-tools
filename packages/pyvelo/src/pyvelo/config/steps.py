@@ -32,8 +32,8 @@ from pyvelo.config.compare import Action, FieldChange, FieldOutcome, ResourceCom
 from pyvelo.config.flatten import FieldPath, starts_with
 from pyvelo.config.location import Location
 from pyvelo.config.model import Resource, ResourceKey
-from pyvelo.config.operation_record import Phase
 from pyvelo.config.operations import Operation, Outcomes, Refused, phase_of
+from pyvelo.config.operations.record import Phase
 from pyvelo.config.ownership import Kind
 from pyvelo.config.read import Observation
 from pyvelo.config.snapshot import Module

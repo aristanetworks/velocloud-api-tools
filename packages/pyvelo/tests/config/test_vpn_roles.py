@@ -8,7 +8,7 @@ from pyvelo.config import operations as ops
 from pyvelo.config.bindings.base import Names
 from pyvelo.config.bindings.vpn_get import HUB_REF, hub_objects
 from pyvelo.config.model.common import GLOBAL_SEGMENT
-from pyvelo.config.operations_roles import DisableBackhaul, EnableBackhaul, EnableHub
+from pyvelo.config.operations.roles import DisableBackhaul, EnableBackhaul, EnableHub
 from pyvelo.config.read import observed_flat, read_snapshot
 from pyvelo.config.schedule import schedule
 from pyvelo.config.schedule_io import plan_from

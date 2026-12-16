@@ -23,7 +23,7 @@ from pyvelo.config.bindings.helpers import (
 )
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.model.profile import Vpn
-from pyvelo.config.operations_roles import EnableBackhaul, EnableHub
+from pyvelo.config.operations.roles import EnableBackhaul, EnableHub
 from pyvelo.config.snapshot import ProfileWire
 from pyvelo.core.json import Json, is_dict
 

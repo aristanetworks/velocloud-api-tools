@@ -11,7 +11,8 @@ from pyvelo.config.flatten import FieldPath, flatten
 from pyvelo.config.model import Resource, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.profile import Segment
-from pyvelo.config.operations import DeleteEdge, Refused
+from pyvelo.config.operations import Refused
+from pyvelo.config.operations.delete import DeleteEdge
 from pyvelo.config.read import Observation, observed_flat
 from pyvelo.config.steps import (
     FIELD_OPERATIONS,

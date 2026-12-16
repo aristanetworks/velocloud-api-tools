@@ -1,5 +1,5 @@
 from lab_stages import snapshot
-from pyvelo.config.operations import DeleteEdge
+from pyvelo.config.operations.delete import DeleteEdge
 from pyvelo.config.read import read_snapshot
 from pyvelo.config.referrers import Configuration, foreign_references
 from pyvelo.config.steps import Call
