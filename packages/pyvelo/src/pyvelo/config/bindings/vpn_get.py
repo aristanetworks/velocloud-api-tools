@@ -21,7 +21,9 @@ from pyvelo.config.bindings.helpers import (
     typed,
     unknown_key,
 )
+from pyvelo.config.model import ResourceKey
 from pyvelo.config.model.profile import Vpn
+from pyvelo.config.operations_roles import EnableBackhaul, EnableHub
 from pyvelo.config.snapshot import ProfileWire
 from pyvelo.core.json import Json, is_dict
 
@@ -95,6 +97,19 @@ def hub_objects(wire: ProfileWire, names: Names) -> dict[tuple[str, str], bool]:
             if roles is not None and edge is not None:
                 found[segment, edge] = roles.get("backHaulEdge") is True
     return found
+
+
+def shown_roles(
+    profile: ResourceKey, objects: Mapping[tuple[str, str], bool]
+) -> frozenset[EnableHub | EnableBackhaul]:
+    """The role calls *profile*'s hub objects show done, from hub_objects."""
+    hubs = {(s, ResourceKey("Edge", h)): b for (s, h), b in objects.items()}
+    return frozenset(
+        {
+            *(EnableHub(profile, hub, s) for s, hub in hubs),
+            *(EnableBackhaul(profile, hub, s) for (s, hub), b in hubs.items() if b),
+        }
+    )
 
 
 def _edges(label: str, raw: Json, names: Names) -> Read[tuple[str, ...]]:

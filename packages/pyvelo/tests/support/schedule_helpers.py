@@ -9,6 +9,7 @@ from lab_stages import snapshot
 from pyvelo.config import bindings
 from pyvelo.config import operations as ops
 from pyvelo.config.bindings.base import Source
+from pyvelo.config.bindings.vpn_get import shown_roles
 from pyvelo.config.bindings.vpn_ops import RoleOperation
 from pyvelo.config.defaults import with_defaults
 from pyvelo.config.load import Documents, load_documents
@@ -47,7 +48,7 @@ def hub_objects_of(value: Resource) -> dict[tuple[str, str], bool]:
 
 def observed(docs: Documents) -> dict[ResourceKey, Observation]:
     return {
-        key: Observation(value, {}, hub_objects_of(value))
+        key: Observation(value, {}, shown_roles(key, hub_objects_of(value)))
         for key, value in with_defaults(docs, {}).resources()
     }
 
@@ -259,6 +260,6 @@ def observed_after(
             case other:
                 raise AssertionError(f"no effect stated for {render_step(Call(other))}")
     return {
-        key: Observation(value, {}, objects.get(key, {}))
+        key: Observation(value, {}, shown_roles(key, objects.get(key, {})))
         for key, value in values.items()
     }
