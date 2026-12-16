@@ -72,7 +72,7 @@ def test_items_only_in_current_are_ignored() -> None:
     assert lossy(base, cur) == []
 
 
-# --- behaviour the cases above do not pin ----------------------------------
+# --- behavior the cases above do not pin ----------------------------------
 
 
 class Inner(VcoModel):

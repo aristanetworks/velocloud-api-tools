@@ -264,7 +264,7 @@ COLUMN_NAMES: Final[Mapping[str, str]] = MappingProxyType(
 )
 
 
-def humanise(key: str) -> str:
+def humanize(key: str) -> str:
     """Return *key* with underscores as spaces and its first letter upper case."""
     text = key.replace("_", " ")
     return text[:1].upper() + text[1:]
@@ -277,7 +277,7 @@ def _key(meta: ColumnMeta) -> tuple[str, Mapping[str, str]]:
 
 
 def uses_fallback(meta: ColumnMeta) -> bool:
-    """Whether *meta*'s name comes from no table and is humanised from its key."""
+    """Whether *meta*'s name comes from no table and is humanized from its key."""
     key, table = _key(meta)
     return key not in table
 
@@ -285,7 +285,7 @@ def uses_fallback(meta: ColumnMeta) -> bool:
 def display_for(meta: ColumnMeta) -> Display:
     """Return the display block the registry composes for *meta*."""
     key, table = _key(meta)
-    name = table.get(key) or humanise(key)
+    name = table.get(key) or humanize(key)
     if meta.role == "measure":
         facets = meta.facets
         parts = [facets.stage, facets.severity, facets.direction]

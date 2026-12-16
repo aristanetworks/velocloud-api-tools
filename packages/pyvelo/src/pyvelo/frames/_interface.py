@@ -43,10 +43,10 @@ INTERFACE_TYPE: Final = attr(
 )
 INTERFACE_IDENTITY: Final[tuple[Col, ...]] = (*EDGE_IDENTITY, INTERFACE_NAME)
 _COUNTERS: Final = {
-    "bytes": CounterSpec("bytes", "bytes", totalled=True),
-    "packets": CounterSpec("packets", "packets", totalled=True),
-    "dropped": CounterSpec("packets", "dropped packets", totalled=True),
-    "errors": CounterSpec("count", "errors", totalled=True),
+    "bytes": CounterSpec("bytes", "bytes", totaled=True),
+    "packets": CounterSpec("packets", "packets", totaled=True),
+    "dropped": CounterSpec("packets", "dropped packets", totaled=True),
+    "errors": CounterSpec("count", "errors", totaled=True),
 }
 
 

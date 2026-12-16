@@ -9,7 +9,7 @@
 | text ``==``, ``in``, ``contains`` | the VCO ignores case; pyvelo's text tests do too |
 | text ``==`` and ``in`` | the VCO reads no LIKE wildcards in them |
 | edge links | each edge field as ``edge.<path>`` of a link item, plus ``link_*`` |
-| edge list | ``getEnterpriseEdgeList``: only operators seen honoured on a live VCO |
+| edge list | ``getEnterpriseEdgeList``: only operators seen honored on a live VCO |
 | edge list ``ha_state`` | filtered and sorted by pyvelo, as on the edges read |
 | joined | ``profile``, ``operator_profile``, ``analytics_mode``: top level only |
 | joined sort | only ``analytics_mode`` sorts |

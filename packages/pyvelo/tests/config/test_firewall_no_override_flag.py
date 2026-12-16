@@ -6,7 +6,7 @@ save must never send one, whatever the level and whatever the edit.
 The regression guard is the absence of the model field (``FirewallSegment`` has no
 override flag, see ``test_firewall_markers.py``): without it these tests fail at
 the edge level. At the profile level override flags were never written, so the
-profile cases are behaviour checks that pin the same payload at both levels. A key
+profile cases are behavior checks that pin the same payload at both levels. A key
 that an older version wrote into the raw data is dropped when the module is
 written, and reported (never written just to strip it).
 """

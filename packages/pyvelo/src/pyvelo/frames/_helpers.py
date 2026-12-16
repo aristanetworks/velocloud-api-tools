@@ -37,7 +37,7 @@ class CounterSpec(NamedTuple):
     unit: Unit
     phrase: str
     metric: str | None = None
-    totalled: bool = False
+    totaled: bool = False
 
 
 def counter_measure(
@@ -49,7 +49,7 @@ def counter_measure(
     if total != (direction is None):
         raise KeyError(name)
     counter = counters[wire.removeprefix("total_")]
-    if total and not counter.totalled:
+    if total and not counter.totaled:
         raise KeyError(name)
     side = (
         "in both directions"

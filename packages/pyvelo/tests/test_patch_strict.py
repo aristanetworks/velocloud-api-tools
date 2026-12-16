@@ -470,7 +470,7 @@ def test_a_patch_that_is_not_a_dict_is_a_type_error() -> None:
     assert root.count == 0
 
 
-class Colour(Enum):
+class Color(Enum):
     RED = "red"
 
 
@@ -478,7 +478,7 @@ class Colour(Enum):
     ("value", "remedy"),
     [
         (uuid.UUID(int=1), "str(value)"),
-        (Colour.RED, "member.value"),
+        (Color.RED, "member.value"),
         (dt.date(2026, 1, 1), "isoformat()"),
         (dt.time(1, 2), "isoformat()"),
         ({"a"}, "as a list"),
@@ -493,7 +493,7 @@ def test_a_value_that_is_not_json_says_what_to_write_instead(
     assert remedy in error.message
 
 
-@pytest.mark.parametrize("value", [uuid.UUID(int=1), Colour.RED])
+@pytest.mark.parametrize("value", [uuid.UUID(int=1), Color.RED])
 def test_a_uuid_or_enum_member_points_to_the_json_dump(value: object) -> None:
     error = raises_at(Root(), {"title": value}, "title")
     assert 'model_dump(mode="json")' in error.message
@@ -505,7 +505,7 @@ def test_a_uuid_or_enum_member_points_to_the_json_dump(value: object) -> None:
         ({"sub": Sub(v=1)}, "sub", "Sub"),
         ({"rules": [Rule(name="x")]}, "rules[#0]", "Rule"),
         ({"maybe": MISSING}, "maybe", "MISSING"),
-        ({"title": Colour.RED}, "title", "Colour"),
+        ({"title": Color.RED}, "title", "Color"),
         ({"title": ipaddress.IPv4Address("10.0.0.1")}, "title", "IPv4Address"),
         ({"title": dt.datetime(2026, 1, 1, tzinfo=dt.UTC)}, "title", "datetime"),
     ],

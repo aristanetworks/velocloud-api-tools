@@ -45,7 +45,7 @@ PASSWORD = "s3cret-old"
 
 
 def ds_module() -> DeviceSettingsConfigurationModule:
-    """A device settings profile module: one BGP filter and a neighbour with a secret.
+    """A device settings profile module: one BGP filter and a neighbor with a secret.
 
     Most of its keys are absent, so the model reads their defaults.
     """

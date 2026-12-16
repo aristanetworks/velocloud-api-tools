@@ -604,7 +604,7 @@ def test_lossy_error_carries_structured_paths() -> None:
     )
 
 
-# --- behaviour the cases above do not pin ----------------------------------
+# --- behavior the cases above do not pin ----------------------------------
 
 
 async def test_unknown_ref_names_are_kept_in_the_refs_sent() -> None:
@@ -1354,7 +1354,7 @@ def test_a_device_settings_placeholder_for_a_later_segment_plans_nothing() -> No
 # A firewall segment has no outbound override flag: the VCO and the edge have no
 # such key, so a rule edit must write the rule and nothing else, at either level.
 # The regression guard is that FirewallSegment declares no such field (see
-# test_firewall_markers.py); the profile-level cases are behaviour checks, as no
+# test_firewall_markers.py); the profile-level cases are behavior checks, as no
 # override flag was ever written at the profile level.
 
 

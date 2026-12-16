@@ -91,7 +91,7 @@ _SCORE_COLUMNS: Final[Mapping[str, tuple[Stage, str]]] = {
 }
 _COUNTERS: Final = {
     f"{kind}{unit}": CounterSpec(
-        unit, f"{kind.replace('_', ' ')}{unit}", totalled=not kind
+        unit, f"{kind.replace('_', ' ')}{unit}", totaled=not kind
     )
     for unit in ("bytes", "packets")
     for kind in ("", "encrypted_", "unencrypted_")

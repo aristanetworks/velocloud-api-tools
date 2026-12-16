@@ -115,8 +115,8 @@ def _items(values: object) -> list[object]:
 
 
 def _engines(codes: object) -> tuple[SecurityEngine, ...]:
-    labelled = (_label(SecurityEngine, _ENGINE_BY_CODE, code) for code in _items(codes))
-    return tuple(engine for engine in labelled if engine is not None)
+    labeled = (_label(SecurityEngine, _ENGINE_BY_CODE, code) for code in _items(codes))
+    return tuple(engine for engine in labeled if engine is not None)
 
 
 def _ints(values: object) -> tuple[int, ...]:

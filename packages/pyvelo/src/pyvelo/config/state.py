@@ -1817,7 +1817,7 @@ def save_progress(error: BaseException) -> SaveProgress | None:
 
     Looks at *error*, then at the error behind it (``__cause__``, else
     ``__context__``), so it answers for the ``TimeoutError`` that
-    ``asyncio.timeout`` raises from a cancelled save. None for an error that
+    ``asyncio.timeout`` raises from a canceled save. None for an error that
     did not come from a save that had started to write.
     """
     seen: set[int] = set()

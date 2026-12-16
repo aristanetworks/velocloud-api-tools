@@ -26,7 +26,7 @@ ignore = [
     # Off for good.
     "COM812",  # conflicts with the formatter
     "ISC001",  # conflicts with the formatter
-    "CPY001",  # the licence is in LICENSE, not in a header in each file
+    "CPY001",  # the license is in LICENSE, not in a header in each file
     "ANN401",  # VCO payloads are JSON, so Any is how the wire types are written
     "SLF001",  # basedpyright's reportPrivateUsage checks this, with its own ignores
     "TRY003",  # an exception's message is written where it is raised

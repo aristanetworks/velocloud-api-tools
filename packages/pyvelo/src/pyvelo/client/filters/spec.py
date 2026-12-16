@@ -5,7 +5,7 @@ MCP filter schema. Each ``Field`` has a pyvelo name (a frame column), a value ty
 where-kind.
 
 Value types, with the operators each allows by default (``Field.ops`` narrows them to
-what the VCO honours):
+what the VCO honors):
 
 | type | value | default operators |
 | --- | --- | --- |

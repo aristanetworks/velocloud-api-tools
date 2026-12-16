@@ -635,9 +635,9 @@ such a section turns the flag on; a field that is always the edge's own, such
 as an interface's address or `description`, does not. From that save on, the
 edge layer's own section applies, as it is stored there and with your change,
 and the profile's no longer does. Nothing is copied from the profile. So
-adding one BGP neighbour to an edge that inherits BGP leaves that edge with
-the one neighbour and the edge layer's own `enabled` and ASN, not with the
-profile's neighbours plus one. Give every field the section needs in the same
+adding one BGP neighbor to an edge that inherits BGP leaves that edge with
+the one neighbor and the edge layer's own `enabled` and ASN, not with the
+profile's neighbors plus one. Give every field the section needs in the same
 patch; `state.profile` holds the profile's values. The plan shows the flag as
 a change and names the section in a line of its own:
 
@@ -895,7 +895,7 @@ secret by giving the new one. The same place is:
 - of an item of a keyed list, the item a save pairs it with: by its alt key
   where the list has one, then by its key. An item that is moved keeps its
   secrets, and so does one that is renamed in a list with an alt key (a BGP
-  neighbour, whose alt key is its `id_`);
+  neighbor, whose alt key is its `id_`);
 - of an item of a list without a key, the one stored item of that list that it
   equals when the secrets of both are hidden. Position plays no part, so
   items that are reordered, removed or added leave every other item its own
@@ -934,7 +934,7 @@ no stored item, or several whose secrets differ. So:
   text, like any other stored value.
 - **A mask in a patch follows the same rule, on the loaded state.** As the
   whole value of a secret it keeps what the item holds: `{"md5_password":
-  "***"}` on a stored BGP neighbour plans no change and sends nothing. The
+  "***"}` on a stored BGP neighbor plans no change and sends nothing. The
   stored value is the one of the item the patch names, so nothing is matched
   by content. A mask with nothing stored to keep is refused (`PatchError`,
   kind `masked_secret`, at the secret's path): on a field that is unset, and
@@ -2347,7 +2347,7 @@ deep copy there, take the object from the state again, or take the module's
 edits back with `pipeline.revert(state, module=...)`.
 
 A write whose answer never arrived (a transport error after the request was
-sent, a cancelled save) may or may not be stored, and so may one that raised
+sent, a canceled save) may or may not be stored, and so may one that raised
 `WriteOutcomeUnknownError`. For an update the next save settles it without
 writing twice: it sends the same version, which the VCO refuses or ignores when
 the first write was stored, and the save goes by the module it then holds. It

@@ -35,12 +35,12 @@ def neighbors_patch(neighbors: object) -> dict[str, Any]:
 
 
 def stored_password(state: ConfigState) -> object:
-    """The password the state's model holds for the neighbour ``NEIGHBOR_IP``."""
+    """The password the state's model holds for the neighbor ``NEIGHBOR_IP``."""
     for segment in state.profile.device_settings.segments:
         if segment.bgp is not MISSING and segment.bgp.neighbors:
             (neighbor,) = segment.bgp.neighbors
             return neighbor.md5_password
-    raise AssertionError("the state has no BGP neighbour")
+    raise AssertionError("the state has no BGP neighbor")
 
 
 def device_settings_writes(requests: list[tuple[str, dict[str, Any]]]) -> list[str]:
@@ -98,8 +98,8 @@ async def test_a_new_secret_given_in_full_is_still_written() -> None:
     assert f'"md5Password": "{NEW_PASSWORD}"' in sent
 
 
-async def test_a_neighbour_copied_whole_from_the_named_dump_plans_no_change() -> None:
-    # The neighbour is stored with few keys: one the VCO did not store reads
+async def test_a_neighbor_copied_whole_from_the_named_dump_plans_no_change() -> None:
+    # The neighbor is stored with few keys: one the VCO did not store reads
     # as its default, which the named dump shows, and a patch that gives it
     # back changes nothing.
     state = await state_with_a_bgp_password(OLD_PASSWORD)
@@ -134,7 +134,7 @@ def refused(caught: pytest.ExceptionInfo[PatchError], path: str) -> str:
     return error.message
 
 
-async def test_a_mask_in_a_new_neighbour_is_refused() -> None:
+async def test_a_mask_in_a_new_neighbor_is_refused() -> None:
     state = await state_with_a_bgp_password(OLD_PASSWORD)
     pipeline, _ = hub_pipeline(state, vpn_check=True)
     body = {"neighbor_as": "65001", "enable_md5": True, "md5_password": HIDDEN}
@@ -152,7 +152,7 @@ async def test_a_mask_in_a_new_neighbour_is_refused() -> None:
 
 
 async def test_a_mask_in_an_item_of_a_list_value_keeps_the_stored_secret() -> None:
-    # A list value is paired with the list: the item of the stored neighbour
+    # A list value is paired with the list: the item of the stored neighbor
     # is a change of it, so the mask keeps its secret as under its selector.
     state = await state_with_a_bgp_password(OLD_PASSWORD)
     pipeline, store = hub_pipeline(state, vpn_check=True)
@@ -173,7 +173,7 @@ async def test_a_mask_in_an_item_of_a_list_value_keeps_the_stored_secret() -> No
 
 
 async def test_a_mask_in_a_new_item_of_a_list_value_is_refused() -> None:
-    # An item that pairs with no stored neighbour is built, and holds nothing
+    # An item that pairs with no stored neighbor is built, and holds nothing
     # of the stored one.
     state = await state_with_a_bgp_password(OLD_PASSWORD)
     pipeline, _ = hub_pipeline(state, vpn_check=True)

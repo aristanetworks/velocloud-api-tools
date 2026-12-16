@@ -501,7 +501,7 @@ def test_none_missing_and_empty_text_hold_no_identity() -> None:
     assert [o.name for o in owners] == ["deviceSettings:segment"]
 
 
-def test_ref_owners_normalises_uuid_text() -> None:
+def test_ref_owners_normalizes_uuid_text() -> None:
     module = primary_module()
     from_uuid = ref_owners(module.data, ConfigContext.PROFILE)
     # Assignment does not validate: a caller can write text.
@@ -512,7 +512,7 @@ def test_ref_owners_normalises_uuid_text() -> None:
     assert isinstance(owner_of(from_text, PRIMARY).value, uuid.UUID)
 
 
-def test_ref_owners_normalises_uuid_text_of_an_owns_ref_identity() -> None:
+def test_ref_owners_normalizes_uuid_text_of_an_owns_ref_identity() -> None:
     module = ds_module(
         [
             segment_entry(

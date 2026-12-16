@@ -79,7 +79,7 @@ def test_plain_columns_use_the_column_table() -> None:
     assert display_for(ColumnMeta(name="ts", role="time")).name == "Time"
 
 
-def test_unknown_key_is_humanised() -> None:
+def test_unknown_key_is_humanized() -> None:
     meta = ColumnMeta(name="made_up_thing", role="attribute")
     assert uses_fallback(meta)
     assert display_for(meta).name == "Made up thing"

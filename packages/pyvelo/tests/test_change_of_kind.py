@@ -202,9 +202,9 @@ def test_a_secret_only_the_old_kind_has_given_as_the_mask_goes_with_it() -> None
 def test_a_field_of_neither_kind_is_refused() -> None:
     module = edge_ds(SFP1_GPON)
 
-    with pytest.raises(PatchError, match="has no field 'colour'"):
+    with pytest.raises(PatchError, match="has no field 'color'"):
         _ = module.data.merge_patch(
-            {"routed_interfaces": {"SFP1": {"sfp_type": "standard", "colour": "red"}}}
+            {"routed_interfaces": {"SFP1": {"sfp_type": "standard", "color": "red"}}}
         )
 
 

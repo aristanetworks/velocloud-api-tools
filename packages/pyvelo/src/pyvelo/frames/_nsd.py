@@ -48,7 +48,7 @@ _EDGE_IDENTITY: Final[tuple[Col, ...]] = (
     EDGE_IP,
 )
 _COUNTERS: Final = {
-    unit: CounterSpec(unit, unit, totalled=True) for unit in ("bytes", "packets")
+    unit: CounterSpec(unit, unit, totaled=True) for unit in ("bytes", "packets")
 }
 _FLOW_COUNT: Final = Col(
     ColumnMeta(

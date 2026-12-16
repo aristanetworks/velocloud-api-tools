@@ -188,7 +188,7 @@ def test_the_hub_list_fields_are_the_marked_fields_with_their_wire_paths() -> No
     assert len(hub_list_fields()) == len(marked)
 
 
-def test_the_hub_lists_are_keyed_by_logical_id_and_labelled_by_name() -> None:
+def test_the_hub_lists_are_keyed_by_logical_id_and_labeled_by_name() -> None:
     for model, name in (
         (EdgeToEdgeHub, "vpn_hubs"),
         (EdgeToEdgeDetail, "vpn_hubs"),

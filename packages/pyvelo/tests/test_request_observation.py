@@ -133,7 +133,7 @@ async def test_timeout_is_one_attempt_and_does_not_trigger_retries() -> None:
     assert "private diagnostic" not in repr(records)
 
 
-async def test_cancelled_retry_wait_is_accounted_and_not_retried() -> None:
+async def test_canceled_retry_wait_is_accounted_and_not_retried() -> None:
     records: list[RequestObservation] = []
     sleeping = asyncio.Event()
 
@@ -151,7 +151,7 @@ async def test_cancelled_retry_wait_is_accounted_and_not_retried() -> None:
             with pytest.raises(asyncio.CancelledError):
                 await task
     assert records[0].http_attempts == 1
-    assert records[0].outcome == "cancelled"
+    assert records[0].outcome == "canceled"
     assert records[0].retry_delays == (3.0,)
     assert records[0].retry_wait_seconds >= 0
 

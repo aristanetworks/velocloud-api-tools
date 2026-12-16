@@ -1843,7 +1843,7 @@ async def a_new_password() -> ConfigState:
 
 
 def take_hub_a_out_and_change_the_password(state: ConfigState) -> None:
-    """``take_hub_a_out``, and ``NEW_PASSWORD`` for the profile's BGP neighbour."""
+    """``take_hub_a_out``, and ``NEW_PASSWORD`` for the profile's BGP neighbor."""
     take_hub_a_out(state)
     _ = state.profile.device_settings.merge_patch(NEW_PASSWORD_PATCH)
 

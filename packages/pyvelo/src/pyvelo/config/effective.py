@@ -568,7 +568,7 @@ def _built_empty(client: object, server: object) -> bool:
 
     That is no difference.
 
-    Only where the view materialises the list (an ``Additive`` list, which is
+    Only where the view materializes the list (an ``Additive`` list, which is
     always there, and ``segments``); a stored empty list the server lacks is
     ``client_only``.
     """

@@ -449,7 +449,7 @@ async def rule_uses_hub() -> ConfigState:
     return await _hub_a_in_guest(ds_entry(GLOBAL))
 
 
-# --- A BGP neighbour with a password, in the Global Segment of that state ----
+# --- A BGP neighbor with a password, in the Global Segment of that state ----
 
 OLD_PASSWORD, NEW_PASSWORD = "OLD-md5-made-up", "NEW-md5-made-up"
 """Two made-up MD5 passwords: the values of ``OLD`` and ``NEW`` in ``test_secrets``."""
@@ -457,10 +457,10 @@ NEIGHBOR_IP = "192.0.2.1"
 
 
 def bgp_with_a_password(password: str, **more: Any) -> dict[str, Any]:
-    """The ``bgp`` of a segment: one neighbour, ``NEIGHBOR_IP``, with *password*.
+    """The ``bgp`` of a segment: one neighbor, ``NEIGHBOR_IP``, with *password*.
 
     The one ``test_secrets`` gives its device settings; the password is the
-    neighbour's last key. *more* are further keys of the neighbour as stored.
+    neighbor's last key. *more* are further keys of the neighbor as stored.
     """
     return {
         "enabled": True,
@@ -480,11 +480,11 @@ def bgp_with_a_password(password: str, **more: Any) -> dict[str, Any]:
 
 
 async def state_with_a_bgp_password(password: str, **more: Any) -> ConfigState:
-    """``rule_uses_hub`` whose Global Segment has a BGP neighbour with *password*.
+    """``rule_uses_hub`` whose Global Segment has a BGP neighbor with *password*.
 
-    A profile state: the neighbour is ``NEIGHBOR_IP`` of the device settings'
+    A profile state: the neighbor is ``NEIGHBOR_IP`` of the device settings'
     ``segments["Global Segment"].bgp``, and its ``md5_password`` is a secret.
-    *more* are further keys of the neighbour as stored.
+    *more* are further keys of the neighbor as stored.
     """
     entry = {**ds_entry(GLOBAL), "bgp": bgp_with_a_password(password, **more)}
     return await _hub_a_in_guest(entry)
@@ -497,7 +497,7 @@ NEW_PASSWORD_PATCH: dict[str, Any] = {
         }
     }
 }
-"""A device settings patch: the neighbour, by ``neighbor_ip``, gets ``NEW_PASSWORD``."""
+"""A device settings patch: the neighbor, by ``neighbor_ip``, gets ``NEW_PASSWORD``."""
 
 
 async def edge_over_a_hub_profile() -> ConfigState:

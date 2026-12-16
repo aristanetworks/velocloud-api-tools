@@ -1,4 +1,4 @@
-"""Three name-resolution behaviours on write, under the strict rules."""
+"""Three name-resolution behaviors on write, under the strict rules."""
 
 import uuid
 from collections.abc import Callable, Collection, Mapping

@@ -29,13 +29,13 @@ exactly these and nothing else):
 How the Orchestrator refuses a stale write is recorded by the run, not assumed.
 Each test that makes one prints a ``refused with`` line naming the form: the
 precondition error (its conditional check on), or the module row as stored, or
-a row count of zero (the check off, ``returnData`` honoured or ignored). With
+a row count of zero (the check off, ``returnData`` honored or ignored). With
 the check off and the module row returned, a stale write that edits a value
 another write also changed raises ``WriteNotAppliedError`` (a clash); with it
 on, ``ConfigConflictError``. A VCO that ignores ``returnData`` answers
 ``rows: 0`` instead, which is a stated refusal (``ConfigConflictError``).
 Seen on the lab (first write-back run, 2026-11-22): the module row as stored,
-so the check is off and ``returnData`` is honoured; a stale ``update_module``
+so the check is off and ``returnData`` is honored; a stale ``update_module``
 of the same value raised ``WriteNotAppliedError``, of another value
 ``ConfigConflictError``.
 
@@ -899,7 +899,7 @@ async def test_writes_answered_without_the_row_are_read_back(
 ) -> None:
     """``write_module`` reads the module back when the answer to a write has no row.
 
-    A VCO that honours ``returnData`` never answers so, so the requests leave
+    A VCO that honors ``returnData`` never answers so, so the requests leave
     without it here (``without_return_data``) and the answer is a row count,
     as from a VCO that ignores ``returnData``. A counted write must come back
     as a read made right after shows the module, at the level of the module
