@@ -3,6 +3,7 @@
 import json
 import re
 from collections.abc import Callable, Mapping
+from datetime import date
 from pathlib import Path, PurePosixPath
 from typing import final
 
@@ -10,13 +11,15 @@ from pyvelo.config.flatten import FieldPath, parse_path, render_path
 from pyvelo.config.model import RESOURCES, ResourceKey
 from pyvelo.config.ownership import Kind
 from pyvelo.config.problems import DocumentError
-from pyvelo.config.state import Sending, StateError
+from pyvelo.config.state import Completion, ModuleKey, Sending, StateError
 from pyvelo.config.yaml import load_yaml
 from pyvelo.core.json import Json, is_dict, is_list
+from pyvelo.wire.fills import is_filled_module
 
 _KINDS: dict[str, Kind] = {kind: kind for kind in RESOURCES}
 _UNSAFE = re.compile("[\x7f-\x9f\u2028\u2029]")
 _PLAIN = re.compile("[A-Za-z_][^:#\x00-\x1f\x7f-\x9f\u2028\u2029]*")
+_PLAIN_COMPLETION = re.compile(r"[0-9][0-9A-Za-z.]* [0-9]{4}-[0-9]{2}-[0-9]{2}")
 _KEYWORDS = frozenset({"true", "false", "null", "yes", "no", "on", "off", "y", "n"})
 
 
@@ -134,20 +137,70 @@ def sending_text(sending: Sending) -> str:
     )
 
 
+def _resource_key(label: str) -> ResourceKey:
+    kind, _, name = label.partition(" ")
+    if not name:
+        raise BadLineError(label, f"expected a kind and a name in {label!r}")
+    known = _KINDS.get(kind)
+    if known is None:
+        raise BadLineError(label, f"unknown kind {kind!r}")
+    return ResourceKey(known, name)
+
+
 def ids_of(data: dict[str, Json]) -> dict[ResourceKey, int | None]:
     """The IDs, and pending creates as `None`, an ids file holds."""
     lines: dict[ResourceKey, int | None] = {}
     for label, value in data.items():
-        kind, _, name = label.partition(" ")
-        if not name:
-            raise BadLineError(label, f"expected a kind and a name in {label!r}")
-        known = _KINDS.get(kind)
-        if known is None:
-            raise BadLineError(label, f"unknown kind {kind!r}")
+        key = _resource_key(label)
         if value == "pending":
-            lines[ResourceKey(known, name)] = None
+            lines[key] = None
         elif type(value) is int:
-            lines[ResourceKey(known, name)] = value
+            lines[key] = value
         else:
             raise BadLineError(label, f"expected an ID or pending for {label!r}")
     return lines
+
+
+def _completion(label: str, value: Json) -> Completion:
+    release, _, on = value.rpartition(" ") if isinstance(value, str) else ("", "", "")
+    try:
+        day = date.fromisoformat(on)
+    except ValueError as error:
+        raise BadLineError(label, f"expected a release and a date: {error}") from error
+    if not release:
+        raise BadLineError(label, "expected a release before the date")
+    return Completion(release, day)
+
+
+def completed_of(data: dict[str, Json]) -> dict[ModuleKey, Completion]:
+    """The modules, and how each was completed, a completed file holds."""
+    lines: dict[ModuleKey, Completion] = {}
+    for label, value in data.items():
+        resource, _, module = label.rpartition(" ")
+        if not is_filled_module(module):
+            raise BadLineError(label, f"expected a completed module in {label!r}")
+        try:
+            key = ModuleKey(_resource_key(resource), module)
+        except BadLineError as error:
+            raise BadLineError(label, str(error)) from error
+        if key.resource.kind != "Profile":
+            raise BadLineError(label, f"expected a profile in {label!r}")
+        lines[key] = _completion(label, value)
+    return lines
+
+
+def completed_text(lines: Mapping[ModuleKey, Completion]) -> str:
+    """*lines* as a completed file's text, one sorted line per module."""
+    entries = {
+        f"{key.resource.label} {key.module}": completion
+        for key, completion in lines.items()
+    }
+    return "".join(
+        f"{key_text(label)}: {_completion_text(entries[label])}\n"
+        for label in sorted(entries)
+    )
+
+
+def _completion_text(completion: Completion) -> str:
+    text = f"{completion.release} {completion.on.isoformat()}"
+    return text if _PLAIN_COMPLETION.fullmatch(text) else json_text(text)

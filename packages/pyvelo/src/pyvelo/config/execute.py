@@ -20,8 +20,10 @@ from pyvelo.config.bindings.module_writes import module_changed
 from pyvelo.config.execute_record import (
     Context,
     call_fields,
+    check_completions,
     record_step,
     record_unstepped,
+    record_unwritten_completions,
     store_write_before,
     store_write_unsent,
 )
@@ -236,6 +238,7 @@ async def execute(
     limit: int | None = None,
 ) -> Executed:
     """Run *steps* in order, at most *limit*; stop at the first that fails."""
+    check_completions(context)
     run = _Run(steps, context, store, read_snapshot(context.snapshot))
     for index, step in enumerate(steps):
         stop: str | None = None
@@ -249,4 +252,5 @@ async def execute(
         if stop is not None:
             return Executed(index, run.sent, Stop(index + 1, render_step(step), stop))
     record_unstepped(context, store, {s.resource for s in steps}, run.seen)
+    record_unwritten_completions(context, store)
     return Executed(len(steps), run.sent, None)

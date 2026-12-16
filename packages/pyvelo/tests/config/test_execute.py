@@ -6,10 +6,11 @@ from typing import Any, Final
 import httpx2
 import pytest
 from execute_helpers import (
+    U1,
+    applied,
     context_for,
     edit_before_call,
     lower_default_rule,
-    observed_documents,
     record_all,
     steps_of,
     store_text,
@@ -40,7 +41,6 @@ CHANGED: Final = (
 )
 POLICY: Final[FieldPath] = ("segments", GLOBAL_SEGMENT, "business_policy")
 CORP_LEASE: Final[FieldPath] = ("vlans", "corp", "dhcp", "lease")
-U1: Final = observed_documents(SPOKE_EDGES_STAGE)
 LICENCES: Final = "license/getEnterpriseEdgeLicenses"
 
 
@@ -63,15 +63,6 @@ def spoke_changed(*, lease: bool = False, rule: bool = False) -> Documents:
     if rule:
         spoke = with_rule_priority(spoke, "low")
     return with_profile(U1, spoke)
-
-
-async def applied(
-    tmp_path: Path, docs: Documents
-) -> tuple[FakeVco, FolderStore, Context]:
-    fake = FakeVco(SPOKE_EDGES_STAGE)
-    store = FolderStore(tmp_path, "lab")
-    await record_all(fake, U1, store)
-    return fake, store, await context_for(fake, docs, store)
 
 
 def module_id(context: Context, module: str, profile: str = "ut1-spoke") -> int:

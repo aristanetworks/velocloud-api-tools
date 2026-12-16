@@ -2,17 +2,20 @@
 
 applied = commit last applied; ids = VCO IDs the engine created;
 pending = a create sent, ID not yet known; previous = last applied leaves;
-building = a new resource's reading so far; sending = the step in flight.
+building = a new resource's reading so far; sending = the step in flight;
+completed = the profile modules the engine completed with a release's fill.
 """
 
 from collections.abc import Collection, Iterable, Mapping
-from dataclasses import dataclass
-from typing import Final, Protocol
+from dataclasses import dataclass, field
+from datetime import date
+from typing import Final, NamedTuple, Protocol
 
 from pyvelo.config.compare import FieldChange
 from pyvelo.config.flatten import FieldPath, Flat, within
 from pyvelo.config.model import ResourceKey
 from pyvelo.core.json import Absent, Json
+from pyvelo.wire.fills import FilledModule
 
 
 class StateError(ValueError):
@@ -35,6 +38,20 @@ class Building:
     sending: Sending | None = None
 
 
+class ModuleKey(NamedTuple):
+    """One module of one resource."""
+
+    resource: ResourceKey
+    module: FilledModule
+
+
+class Completion(NamedTuple):
+    """The release whose fill completed a module, and the day it did."""
+
+    release: str
+    on: date
+
+
 @dataclass(frozen=True)
 class State:
     """Everything the store holds for one target."""
@@ -44,6 +61,9 @@ class State:
     pending: frozenset[ResourceKey]
     previous: Mapping[ResourceKey, Flat]
     building: Mapping[ResourceKey, Building]
+    completed: Mapping[ModuleKey, Completion] = field(
+        default_factory=dict[ModuleKey, Completion]
+    )
 
     @property
     def engine_created(self) -> frozenset[ResourceKey]:
@@ -107,9 +127,18 @@ class StateStore(Protocol):
         """Record the commit last applied."""
         ...
 
+    def set_completed(self, key: ModuleKey, completion: Completion) -> None:
+        """Record that the engine completed *key*."""
+        ...
+
+    def drop_completed(self, key: ResourceKey) -> None:
+        """Forget every module of *key* recorded complete."""
+        ...
+
 
 def forget(store: StateStore, key: ResourceKey) -> None:
-    """Drop *key*'s building files, its state, then its ids line."""
+    """Drop *key*'s completed lines, building files, state, then its ids line."""
+    store.drop_completed(key)
     store.drop_building(key)
     store.drop_resource(key)
     store.drop_id(key)

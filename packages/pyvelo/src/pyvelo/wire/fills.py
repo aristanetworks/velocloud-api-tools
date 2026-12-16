@@ -67,7 +67,8 @@ def _is_level(name: str) -> TypeIs[Level]:
     return name in _LEVELS
 
 
-def _is_module(name: str) -> TypeIs[FilledModule]:
+def is_filled_module(name: str) -> TypeIs[FilledModule]:
+    """*name* is a module a fill covers."""
     return name in FILLED_MODULES
 
 
@@ -122,7 +123,7 @@ def _load(contract: Contract) -> Fill:
         raise ValueError(f"fill {source}: modules is not an object")
     found: dict[FilledModule, Mapping[Level, Mapping[str, Json]]] = {}
     for name, levels in modules.items():
-        if not _is_module(name):
+        if not is_filled_module(name):
             raise ValueError(f"fill {source}: {name} is not a filled module")
         found[name] = _levels(source, name, levels)
     return Fill(release, date.fromisoformat(captured), found)
