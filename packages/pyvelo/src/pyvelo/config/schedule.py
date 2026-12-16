@@ -1,10 +1,7 @@
 """A plan as ordered steps, checked offline for dangling references.
 
-Build: a resource's build steps follow those of the resources its desired value names.
-Remove: a resource's remove steps precede those of what its observed value names.
-Cycle: resources whose references loop; their creates and creation steps go first.
-Cascade: a write that removes `KeysOf` keys covers the referrers' removals of them;
-    any other change to the map, or to the referrer's via, rewrites the referrer.
+Build: after what the desired value names; remove: before what the observed names.
+Cycle: references that loop; their creates go first. Cascade: see schedule_cascade.
 """
 
 import heapq
@@ -23,7 +20,7 @@ from pyvelo.config.operations import needs
 from pyvelo.config.plan import Plan, holds_refusals, resource_order
 from pyvelo.config.read import Seen, observed_flat
 from pyvelo.config.referrers import Foreign
-from pyvelo.config.safety import ScheduleRefused, check_steps
+from pyvelo.config.safety import ScheduleRefused, check_steps, schedule_inputs
 from pyvelo.config.schedule_cascade import (
     Found,
     add_rewrites,
@@ -190,8 +187,7 @@ def schedule(
     defaulted = with_defaults(
         desired, {k: observed_flat(o) for k, o in observed.items()}
     )
-    wanted = dict(defaulted.resources())
-    comparisons = {c.key: c for c in plan.resources}
+    comparisons, wanted = schedule_inputs(plan, defaulted)
 
     def steps(c: ResourceComparison, paths: Iterable[FieldPath] = ()) -> ResourceSteps:
         return steps_for(c, wanted.get(c.key), observed.get(c.key), set(paths))
