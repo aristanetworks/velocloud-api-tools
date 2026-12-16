@@ -1,12 +1,12 @@
 """The registered bindings, by what they read into."""
 
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
-from typing import Final, NamedTuple, Never, Protocol
+from collections.abc import Mapping, Sequence
+from typing import Final, NamedTuple, Protocol
 
 from pydantic import BaseModel
 
-from pyvelo.config.bindings.base import EdgeGuard, Names, Read, Source
+from pyvelo.config.bindings.base import EdgeGuard, Source
 from pyvelo.config.bindings.bgp_get import BGP
 from pyvelo.config.bindings.business_policy_get import (
     BUSINESS_POLICY,
@@ -45,11 +45,6 @@ class RegisteredBinding(Protocol):
     @property
     def source(self) -> Source:
         """The module or record it reads from."""
-        ...
-
-    @property
-    def get(self) -> Callable[[Never, Names], Read[object]]:
-        """Its reading of the wire JSON it is declared for."""
         ...
 
 

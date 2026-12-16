@@ -13,6 +13,7 @@ from put_context import (
     desired_at,
     held_skips,
     names_at,
+    readings,
     resources_at,
     wire_of,
 )
@@ -274,10 +275,6 @@ def test_writes_the_stored_shape(pair: Pair, put: AnyPut) -> None:
 def test_normalisations_change_no_reading(normalisation: Any) -> None:
     kind, name, _, before, after = normalisation
     key = ResourceKey(kind, name)
-    old: Any = wire_of(before, key)
-    new: Any = wire_of(after, key)
-    readings: dict[str, tuple[Any, Any]] = {
-        b.field: (b.get(old, names_at(before)), b.get(new, names_at(after)))
-        for b in REGISTRIES[kind]
-    }
-    assert {f: r for f, r in readings.items() if r[0] != r[1]} == {}
+    old = readings(wire_of(before, key), names_at(before))
+    new = readings(wire_of(after, key), names_at(after))
+    assert old == new
