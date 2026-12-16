@@ -288,7 +288,7 @@ async def test_an_update_retried_with_a_change_the_vco_stores_its_own_way(
     assert state.plan().changed == ()
 
 
-async def test_a_save_cancelled_while_an_insert_is_out_marks_it_unconfirmed() -> None:
+async def test_a_save_canceled_while_an_insert_is_out_marks_it_unconfirmed() -> None:
     state = make_state()
     client = Gated.over(state)
     pipeline = await with_a_new_qos_rule(client, state)

@@ -106,7 +106,7 @@ def desc(sid: int, name: str) -> dict[str, object]:
 
 
 def neighbor(password: object = OLD) -> dict[str, Any]:
-    """A BGP neighbour; the password is its last key.
+    """A BGP neighbor; the password is its last key.
 
     That is where an error's cut-off text shows it.
     """
@@ -435,7 +435,7 @@ def test_the_credentials_of_enterprise_services_are_marked() -> None:
         # A path written with the python name of the field.
         (Path((*NEIGHBOR.parts, "md5_password")), OLD, "***"),
         (Path((*NEIGHBOR.parts, "md5Password")), MISSING, MISSING),
-        # A whole item, as the value of an added neighbour is.
+        # A whole item, as the value of an added neighbor is.
         (
             NEIGHBOR,
             {"neighborIp": "192.0.2.1", "md5Password": OLD},
@@ -539,7 +539,7 @@ def test_hide_secrets_without_a_model_hides_nothing() -> None:
 
 
 def rotated() -> DeviceSettingsConfigurationModule:
-    """Device settings whose one BGP neighbour gets a new password."""
+    """Device settings whose one BGP neighbor gets a new password."""
     module = ds(settings(neighbor(OLD)))
     bgp = require_present(module.data.segments[0].bgp)
     bgp.neighbors[0].md5_password = NEW
@@ -591,7 +591,7 @@ def test_a_shown_change_hides_the_secret_and_the_change_keeps_it() -> None:
 
 
 def neighbor_added() -> DeviceSettingsConfigurationModule:
-    """Device settings with a BGP neighbour added, its password ``NEW``."""
+    """Device settings with a BGP neighbor added, its password ``NEW``."""
     module = ds(settings(neighbor(OLD)))
     bgp = require_present(module.data.segments[0].bgp)
     _ = bgp.merge_patch(
@@ -675,7 +675,7 @@ def test_a_write_error_shows_no_secret_and_keeps_it_on_the_change() -> None:
 
 
 def test_a_lost_secret_the_redo_leaves_out_is_shown_hidden_and_kept_in_full() -> None:
-    """A clash on a neighbour's password: another writer stored ``OTHER``."""
+    """A clash on a neighbor's password: another writer stored ``OTHER``."""
     module = rotated()
     stored = as_stored(module, settings(neighbor(OTHER)))
     with pytest.raises(ModuleWriteError) as exc:
@@ -693,7 +693,7 @@ def test_a_lost_secret_the_redo_leaves_out_is_shown_hidden_and_kept_in_full() ->
 
 
 def test_a_write_error_hides_a_secret_under_a_key_it_shows_by_attribute() -> None:
-    """A lost added neighbour, and one only the VCO has: objects with a password.
+    """A lost added neighbor, and one only the VCO has: objects with a password.
 
     The line writes the object's keys by attribute name (``md5_password``),
     and the secret is found under that name too.
@@ -1445,7 +1445,7 @@ def test_restore_secrets_refuses_what_json_loads_does_not_give(
     assert "s-" not in str(caught.value)
 
 
-def test_a_renamed_neighbour_keeps_its_password() -> None:
+def test_a_renamed_neighbor_keeps_its_password() -> None:
     second = {
         **neighbor(NEW),
         "neighborIp": "192.0.2.2",

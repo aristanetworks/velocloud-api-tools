@@ -63,7 +63,7 @@ def item_part(model: VcoModel, field_name: str, position: int) -> ItemPart | Non
     when it selects exactly that item (``item_selector``). A label and an alt
     key are a ``Key`` of their text; the key is the item's own ``Key``, with
     its parts as they are stored, so a composite key prints as ``Path`` writes
-    it; a position is an ``int``. In ``hubs`` an item labelled ``Hub-A`` is
+    it; a position is an ``int``. In ``hubs`` an item labeled ``Hub-A`` is
     ``Key("Hub-A")``, which a path prints as ``hubs[Hub-A]``, and an item of a
     list without a key is its position, ``plain[#0]``. An entry of a list of
     values is a ``Key`` of the entry, so a number prints bare (``ports[443]``).
@@ -404,7 +404,7 @@ def named_path(
     key is read as a patch's selector is), and where it names exactly one item
     it becomes ``item_part`` of that item, so ``rules[#0].hubs[h1].logicalId``
     is ``rules[Web].hubs[Hub-A].logical_id`` where the first rule is ``Web``
-    and the hub ``h1`` is labelled ``Hub-A``. A bare name after a list is a
+    and the hub ``h1`` is labeled ``Hub-A``. A bare name after a list is a
     selector too (``rules.Web`` is ``rules[Web]``). An entry of a map is its
     key as stored, after a dot. Every other part is kept as written: a key the
     model does not declare and all below it, and an item the data lacks.

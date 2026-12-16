@@ -120,7 +120,7 @@ still there, and no longer than its block: a later block that finds the
 module gone did not delete it. An insert that ended with no answer on what
 became of it may have stored a module whose ID the run was never told: one cut
 off on its way or on the way back (a read or write timeout or error, a
-connection closed mid-answer), one interrupted or cancelled mid-call, one
+connection closed mid-answer), one interrupted or canceled mid-call, one
 answered with an HTTP status of 500 or above, and one whose answer cannot be
 read. No other failed insert counts: not one that was never transmitted, and
 not one the Orchestrator answered with an error or with a lower HTTP status,
@@ -1654,7 +1654,7 @@ def _guarded_insert(
 
     An insert that ends with no answer on what became of it
     (``_left_unanswered``: cut off on its way or on the way back, interrupted
-    or cancelled mid-call, answered with an HTTP status of 500 or above, or
+    or canceled mid-call, answered with an HTTP status of 500 or above, or
     with an answer that cannot be read) may be stored all the same, and
     nothing gave the ID of what it made: the run keeps the block it was sent
     in (``run.unanswered_inserts``), and the restore of that block looks for

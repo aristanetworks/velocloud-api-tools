@@ -97,7 +97,7 @@ PASSWORD_PATCH: Final[dict[str, Any]] = {
         "Global Segment": {"bgp": {"neighbors": {NEIGHBOR_IP: {"md5_password": MEANT}}}}
     }
 }
-"""The BGP neighbour of ``state_with_a_bgp_password`` gets ``MEANT``."""
+"""The BGP neighbor of ``state_with_a_bgp_password`` gets ``MEANT``."""
 
 
 def text(value: object) -> str:
@@ -169,8 +169,8 @@ def wan_with_an_isp_key() -> WanConfigurationModule:
 def write_error(state: ConfigState, plan: ModulePlan) -> ModuleWriteError:
     """The error of a write of *plan*, after which the VCO holds ``KEPT``.
 
-    As the neighbour's password, which the plan sets: a lost edit. And as the
-    password of a neighbour only the VCO has: a server change.
+    As the neighbor's password, which the plan sets: a lost edit. And as the
+    password of a neighbor only the VCO has: a server change.
     """
     row = row_of(state, plan.name)
     stored: dict[str, Any] = copy.deepcopy(plan.data)
@@ -245,11 +245,11 @@ GUEST_PATCH: Final[dict[str, Any]] = {
         },
     }
 }
-"""The first neighbour gets ``MEANT``, and Guest is added with a neighbour with it."""
+"""The first neighbor gets ``MEANT``, and Guest is added with a neighbor with it."""
 
 
-def two_neighbours() -> dict[str, Any]:
-    """The Global Segment of the device settings: two BGP neighbours with ``READ``."""
+def two_neighbors() -> dict[str, Any]:
+    """The Global Segment of the device settings: two BGP neighbors with ``READ``."""
     bgp = bgp_with_a_password(READ)
     neighbors = bgp["neighbors"]
     second = {"neighborIp": SECOND_IP, "id": "00000000-0000-0000-0000-0000000000ab"}
@@ -268,7 +268,7 @@ def keep_the_second_password(data: dict[str, Any]) -> None:
 def second_password_error(state: ConfigState, plan: ModulePlan) -> ModuleWriteError:
     """The error of a write of *plan* after which the VCO holds ``KEPT``.
 
-    As the first neighbour's password, which the plan sets: a lost edit. And
+    As the first neighbor's password, which the plan sets: a lost edit. And
     as the second's, which the plan sends as read: a server change at the
     password itself.
     """
@@ -288,17 +288,17 @@ def second_password_error(state: ConfigState, plan: ModulePlan) -> ModuleWriteEr
     return caught.value
 
 
-async def two_neighbours_outputs() -> tuple[dict[str, str], dict[str, str]]:
+async def two_neighbors_outputs() -> tuple[dict[str, str], dict[str, str]]:
     """The shown outputs and the VCO-form ones of a second plan, save and error.
 
-    A profile whose Global Segment has two BGP neighbours with ``READ`` sets
-    the first to ``MEANT`` and adds Guest with a neighbour with ``MEANT``. A
-    write after which the VCO holds ``KEPT`` at both neighbours raises; then
+    A profile whose Global Segment has two BGP neighbors with ``READ`` sets
+    the first to ``MEANT`` and adds Guest with a neighbor with ``MEANT``. A
+    write after which the VCO holds ``KEPT`` at both neighbors raises; then
     the state is saved through a store that keeps ``KEPT`` as the second's,
     which the save reports as a server change.
     """
     state = await profile_state(
-        [two_neighbours()], [qos_entry(GLOBAL)], [firewall_entry(GLOBAL)]
+        [two_neighbors()], [qos_entry(GLOBAL)], [firewall_entry(GLOBAL)]
     )
     pipeline, store = module_store_pipeline(state)
     _ = await pipeline.apply(state, module="device_settings", patch=GUEST_PATCH)
@@ -347,7 +347,7 @@ async def two_neighbours_outputs() -> tuple[dict[str, str], dict[str, str]]:
 async def device_settings_outputs() -> tuple[dict[str, str], dict[str, str]]:
     """The shown outputs and the VCO-form ones of a plan, a save and a write error.
 
-    A profile whose device settings hold a BGP neighbour whose password is
+    A profile whose device settings hold a BGP neighbor whose password is
     ``READ`` sets it to ``MEANT``; a write of the device settings after which
     the VCO holds ``KEPT`` raises; then the state is saved through the mock
     store. Beside it, a WAN network's ISP key goes from ``READ`` to ``MEANT``,
@@ -449,7 +449,7 @@ async def test_no_shown_output_of_a_plan_a_save_or_a_write_error_holds_a_secret(
 ):
     shown, raw = await device_settings_outputs()
     shown |= effective_comparison_outputs()
-    guest_shown, guest_raw = await two_neighbours_outputs()
+    guest_shown, guest_raw = await two_neighbors_outputs()
     shown |= guest_shown
     leaks = [
         name

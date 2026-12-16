@@ -134,7 +134,7 @@ async def test_two_saves_at_once_insert_a_new_module_once() -> None:
     assert sorted(r["name"] for r in rows) == ["QOS", "firewall"]
 
 
-async def test_a_cancelled_save_releases_the_state() -> None:
+async def test_a_canceled_save_releases_the_state() -> None:
     state = make_state()
     client = Gated.over(state)
     pipeline = ConfigPipeline(client)

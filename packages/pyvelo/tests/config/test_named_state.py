@@ -337,13 +337,13 @@ async def with_a_password() -> tuple[EnterpriseConfigurationProfile, dict[str, A
 
 
 def neighbor_of(row: dict[str, Any]) -> dict[str, Any]:
-    """The BGP neighbour in a named device settings row."""
+    """The BGP neighbor in a named device settings row."""
     (neighbor,) = row["data"]["segments"][0]["bgp"]["neighbors"]
     return neighbor
 
 
 def password_sent_by(config: Config) -> object:
-    """The neighbour's password in what a save of *config* starts from."""
+    """The neighbor's password in what a save of *config* starts from."""
     raw: Any = config.device_settings.raw_data
     (neighbor,) = raw["segments"][0]["bgp"]["neighbors"]
     return neighbor["md5Password"]
@@ -471,7 +471,7 @@ NO_ROW: Final = (
 )
 """What refuses a mask in a row that has no stored row, where `stored` was given."""
 PASSWORD: Final = "modules[#{row}].data.segments[#0].bgp.neighbors[#0].md5_password"
-"""Where the neighbour's password is in a document, in its row at ``row``."""
+"""Where the neighbor's password is in a document, in its row at ``row``."""
 
 
 def refusal_of[C: ConfigurationBase[Any]](

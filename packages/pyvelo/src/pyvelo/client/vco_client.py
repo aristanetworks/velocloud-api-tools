@@ -234,7 +234,7 @@ class VcoClient(VcoClientProtocol):
 
             raise RuntimeError("Unreachable")  # pragma: no cover
         except asyncio.CancelledError:
-            outcome = "cancelled"
+            outcome = "canceled"
             raise
         finally:
             if self._request_observer is not None:

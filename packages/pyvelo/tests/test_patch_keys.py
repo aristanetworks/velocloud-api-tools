@@ -898,7 +898,7 @@ def test_the_third_pass_never_pairs_an_added_item() -> None:
     assert pair_items(old, new, node) is None
 
 
-class Colour(StrEnum):
+class Color(StrEnum):
     RED = "red"
 
 
@@ -945,7 +945,7 @@ TRICKY: list[object] = [
     {2, 1},
     bytearray(b"x"),
     bytearray(b"x"),
-    Colour.RED,
+    Color.RED,
     "red",
     Decimal(1),
 ]
@@ -966,7 +966,7 @@ def test_values_that_are_the_same_json_share_a_bucket() -> None:
         ), (a, b)
     plain = [0, False, 1.0, "1", None, 2**53 + 1, 10**400, NAN, [1, {"y": True}]]
     assert None not in [_json_bucket(value) for value in [*plain, AddedItem()]]
-    assert _json_bucket(Colour.RED) == _json_bucket("red")
+    assert _json_bucket(Color.RED) == _json_bucket("red")
 
 
 def naive_pairs(

@@ -194,7 +194,7 @@ async def test_a_write_error_carries_the_same_and_keeps_completed() -> None:
     assert (progress.failed, progress.pending) == ("QOS", ("WAN",))
 
 
-async def test_a_cancelled_save_carries_them_too() -> None:
+async def test_a_canceled_save_carries_them_too() -> None:
     state = three_module_state()
     client = Gated.over(state)
     edit_all(state)

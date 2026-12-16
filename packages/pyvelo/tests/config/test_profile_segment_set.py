@@ -439,7 +439,7 @@ async def test_get_field_changes_lists_an_added_segment() -> None:
 
 
 async def test_the_field_change_of_an_added_segment_shows_no_secret() -> None:
-    """The added segment's BGP neighbour has a password: it is ``"***"``."""
+    """The added segment's BGP neighbor has a password: it is ``"***"``."""
     secret = "md5-made-up-for-guest"
     state = await state_of(["Global"], ["Global"], ["Global"])
     neighbor = {"neighbor_ip": "192.0.2.7", "neighbor_as": "65001"}

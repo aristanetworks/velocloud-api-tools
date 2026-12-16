@@ -68,7 +68,7 @@ def test_no_edit_returns_raw_even_when_parse_was_lossy() -> None:
     assert rebase(raw, before, before) == raw
 
 
-def test_leaf_change_keeps_unknown_keys_and_lossy_neighbours() -> None:
+def test_leaf_change_keeps_unknown_keys_and_lossy_neighbors() -> None:
     raw = {"n": "5", "m": 1, "unknown": {"x": 1}}
     assert rebase(raw, {"n": 5, "m": 1}, {"n": 5, "m": 2}) == {
         "n": "5",
@@ -82,7 +82,7 @@ def test_key_added_and_key_removed() -> None:
     assert rebase({"a": 1, "u": 0}, {"a": 1}, {}) == {"u": 0}
 
 
-def test_default_materialised_by_dump_is_not_written() -> None:
+def test_default_materialized_by_dump_is_not_written() -> None:
     assert rebase({}, {"a": 1}, {"a": 1, "b": 2}) == {"b": 2}
 
 
@@ -174,7 +174,7 @@ def test_raw_changes_paths() -> None:
     assert raw_changes(old, old, Root) == []
 
 
-# --- behaviour the cases above do not pin ----------------------------------
+# --- behavior the cases above do not pin ----------------------------------
 
 
 class Pol(VcoModel):

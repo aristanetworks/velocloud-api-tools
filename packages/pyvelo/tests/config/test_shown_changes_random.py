@@ -181,7 +181,7 @@ async def patched(rng: random.Random, case: Case) -> None:
         await case.patch({selector(rng, case): move(**place)})
 
 
-def modelled(rng: random.Random, case: Case) -> None:
+def modeled(rng: random.Random, case: Case) -> None:
     """One edit through the model: these make a key repeat, which no patch does."""
     items = case.items()
     if not items:
@@ -355,7 +355,7 @@ async def run(kind: str, seed: int) -> int:
         if rng.random() < 0.5:
             await patched(rng, case)
         else:
-            modelled(rng, case)
+            modeled(rng, case)
     try:
         planned = case.state.plan()
     except (VcoError, ValueError):

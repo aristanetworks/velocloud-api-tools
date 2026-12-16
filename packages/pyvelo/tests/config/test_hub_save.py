@@ -848,18 +848,18 @@ def test_a_step_error_with_the_device_settings_stored_does_not_say_before() -> N
 async def test_a_cancellation_of_a_step_propagates_unchanged() -> None:
     state = await two_lists_state()
     pipeline, _ = hub_pipeline(state, vpn_check=True)
-    cancelled = asyncio.CancelledError()
+    canceled = asyncio.CancelledError()
 
-    async def cancelled_call(_request: Any) -> Any:
-        raise cancelled
+    async def canceled_call(_request: Any) -> Any:
+        raise canceled
 
-    pipeline.client.enable_edge_hub = cancelled_call  # pyright: ignore[reportAttributeAccessIssue]
+    pipeline.client.enable_edge_hub = canceled_call  # pyright: ignore[reportAttributeAccessIssue]
 
     with pytest.raises(asyncio.CancelledError) as raised:
         _ = await pipeline.save(state)
 
-    assert raised.value is cancelled
-    progress = save_progress(cancelled)
+    assert raised.value is canceled
+    progress = save_progress(canceled)
     assert progress is not None
     assert progress.pending == (DS,)
 

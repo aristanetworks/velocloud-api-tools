@@ -10,7 +10,7 @@ apply the caller's edits to what is there, and it raises a conflict only where
 the other change reached a path the caller also edits.
 
 The module is a profile QoS module with a segment, so that it sends its refs.
-The device settings write is modelled by an ``on_store`` hook that changes the
+The device settings write is modeled by an ``on_store`` hook that changes the
 QoS row as another writer would.
 """
 

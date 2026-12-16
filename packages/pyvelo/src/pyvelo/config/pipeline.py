@@ -1341,7 +1341,7 @@ class ConfigPipeline:
         read the hub services, two requests, to say which steps are in place.
 
         When an insert may have reached the VCO and the save failed (the
-        answer timed out, the save was cancelled, or the VCO answered an ID
+        answer timed out, the save was canceled, or the VCO answered an ID
         and the module could not be read back), the state keeps the module as
         new and records its name in ``state.unconfirmed_inserts``. The next
         save first reads the configuration: a module of that name found there

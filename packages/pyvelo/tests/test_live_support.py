@@ -3376,7 +3376,7 @@ async def test_a_later_block_does_not_take_a_module_for_an_earlier_blocks_unansw
     assert deletes_of(fake) == []
 
 
-async def test_an_insert_cancelled_once_it_was_sent_is_recorded_as_one_that_got_no_answer(  # noqa: E501 (a test's name)
+async def test_an_insert_canceled_once_it_was_sent_is_recorded_as_one_that_got_no_answer(  # noqa: E501 (a test's name)
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake = replaceable_lab()
@@ -3656,7 +3656,7 @@ async def test_a_write_that_failed_before_it_was_sent_leaves_what_the_run_last_s
     assert fake.methods().count("updateConfigurationModule") == 1
 
 
-async def test_a_write_cancelled_after_it_was_stored_is_not_blamed_on_anyone(
+async def test_a_write_canceled_after_it_was_stored_is_not_blamed_on_anyone(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake = lab_fake()

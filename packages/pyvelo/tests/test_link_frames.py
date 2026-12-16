@@ -22,7 +22,7 @@ START = datetime(2026, 1, 1, tzinfo=UTC)
 INTERVAL = ApiInterval(start=START, end=datetime(2026, 1, 2, tzinfo=UTC))
 OPEN = ApiInterval(start=START)
 LINK = LinkIdentity(
-    name="Fibre",
+    name="Fiber",
     id=1,
     logical_id="aa:bb",
     internal_id=uuid.UUID(int=5),
@@ -133,7 +133,7 @@ async def test_link_totals_names_resolved_and_link_fields_from_response() -> Non
     assert row["edge_id"] == 1
     assert row["edge_name"] == "edge-one"
     assert row["link_id"] == 1
-    assert row["link_name"] == "Fibre"
+    assert row["link_name"] == "Fiber"
     assert row["interface"] == "GE3"
     assert row["link_ip_address"] == "10.0.0.2"
     assert row["isp"] == "Acme"
@@ -146,7 +146,7 @@ async def test_link_totals_without_enterprise_has_null_enterprise_id() -> None:
 
 
 async def test_link_series_keeps_null_samples() -> None:
-    items = [_link(name="Fibre", series=[_series("bytesRx", [5, None])])]
+    items = [_link(name="Fiber", series=[_series("bytesRx", [5, None])])]
 
     frame = await _reader(items).get_edge_link_series(
         1, INTERVAL, metrics=[LinkMetric.BYTES_RX]
@@ -277,7 +277,7 @@ async def test_resolved_link_keeps_resolver_identity() -> None:
     )
 
     row = next(iter(frame))
-    assert (row["link_name"], row["link_logical_id"]) == ("Fibre", "aa:bb")
+    assert (row["link_name"], row["link_logical_id"]) == ("Fiber", "aa:bb")
 
 
 async def test_link_series_real_link_named_other_is_a_row() -> None:

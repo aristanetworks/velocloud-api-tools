@@ -38,13 +38,13 @@ reconciliation tests compare it before and after a write.
 How the Orchestrator refuses a stale write is recorded by the run, not assumed.
 Each test that makes one prints a ``refused with`` line naming the form: the
 precondition error (its conditional check on), or the module row as stored, or
-a row count of zero (the check off, ``returnData`` honoured or ignored). With
+a row count of zero (the check off, ``returnData`` honored or ignored). With
 the check off and the module row returned, a stale save that edits a value the
 other writer also changed raises ``WriteNotAppliedError`` (a clash); with it
 on, ``ConfigConflictError``. A VCO that ignores ``returnData`` answers
 ``rows: 0`` instead, which is a stated refusal (``ConfigConflictError``).
 Seen on the lab (first write-back run, 2026-11-22): the module row as stored,
-so the check is off and ``returnData`` is honoured; a stale save of the same
+so the check is off and ``returnData`` is honored; a stale save of the same
 value raised ``WriteNotAppliedError``, of another value ``ConfigConflictError``.
 Four tests record what no assertion can know in advance: the level a module
 of an edge comes back at after a refused save

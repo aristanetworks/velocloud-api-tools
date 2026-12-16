@@ -74,7 +74,7 @@ _COUNTERS: Final = {
     f"{traffic}{encryption}{unit}": CounterSpec(
         unit,
         " ".join(w for w in (_ENCRYPTION[encryption], _TRAFFIC[traffic], unit) if w),
-        totalled=not (traffic or encryption),
+        totaled=not (traffic or encryption),
     )
     for traffic in _TRAFFIC
     for encryption in _ENCRYPTION

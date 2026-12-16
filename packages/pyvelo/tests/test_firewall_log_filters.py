@@ -235,7 +235,7 @@ def test_hit_replies_send_no_operator_they_would_drop(filter_: Filter) -> None:
     assert plan.report.local == (filter_,)
 
 
-def test_hit_replies_send_only_what_they_honour() -> None:
+def test_hit_replies_send_only_what_they_honor() -> None:
     for field_ in HIT_REPLY_SPEC.fields:
         assert field_.server_ops is not None or field_.vco_only, field_.name
         assert set(field_.server_ops or {"in"}) <= {"==", "contains", "in"}

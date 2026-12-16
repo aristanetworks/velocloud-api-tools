@@ -183,7 +183,7 @@ def test_last_contact_is_not_sortable() -> None:
         _ = sort_split([S.last_contact.asc()], _SPEC)
 
 
-def test_an_operator_the_vco_was_not_seen_to_honour_is_refused() -> None:
+def test_an_operator_the_vco_was_not_seen_to_honor_is_refused() -> None:
     with pytest.raises(FilterError, match="does not take 'is_null'"):
         _ = split(F.serial_number.is_null(), _SPEC, None)
 
