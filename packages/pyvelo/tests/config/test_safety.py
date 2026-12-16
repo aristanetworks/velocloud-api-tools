@@ -295,3 +295,6 @@ def test_a_write_removes_an_entry_only_with_every_leaf_planned_under_it() -> Non
     assert removed_keys(step, ("vlans",), whole) == {"guest"}
     partial = replace(whole, changes=(gone, kept))
     assert removed_keys(step, ("vlans",), partial) == frozenset()
+    lost = FieldChange(lease, FieldOutcome.CONVERGED, "24h", ABSENT, ABSENT)
+    converged = replace(whole, changes=(gone, lost))
+    assert removed_keys(step, ("vlans",), converged) == {"guest"}
