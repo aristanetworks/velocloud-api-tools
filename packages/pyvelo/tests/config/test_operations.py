@@ -1,10 +1,10 @@
 from ipaddress import IPv4Network
 
 import pytest
+from pyvelo.config.bindings.field_ops import FieldOperations
 from pyvelo.config.bindings.resources_ops import (
     CREATION_CALLS,
     CREATION_WRITES,
-    FieldOperations,
     assign_operations,
     create_operation,
     delete_operation,

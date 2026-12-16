@@ -17,10 +17,10 @@ from typing import Final
 from pyvelo.config import operations as ops
 from pyvelo.config.bindings import BY_KIND
 from pyvelo.config.bindings.base import OPERATED, Source
+from pyvelo.config.bindings.field_ops import FieldOperations
 from pyvelo.config.bindings.resources_ops import (
     CREATION_CALLS,
     CREATION_WRITES,
-    FieldOperations,
     assign_operations,
     create_operation,
     delete_operation,
