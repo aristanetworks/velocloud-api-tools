@@ -204,6 +204,56 @@ def test_a_neighbor_listed_twice_is_unrepresentable() -> None:
     assert read(changed(twice)) == Unrepresentable("neighbor 192.0.2.1: listed twice")
 
 
+@pytest.mark.parametrize(
+    "at",
+    [
+        ("holdtime",),
+        ("keepalive",),
+        ("connectedRoutes",),
+        ("aggregation",),
+        ("networks",),
+        ("enableGracefulRestart",),
+        ("defaultRoute",),
+        ("defaultRoute", "enabled"),
+        ("defaultRoute", "defaultRouteFilterIds"),
+        ("ospf",),
+        ("ospf", "enabled"),
+    ],
+)
+def test_an_absent_typical_key_reads_as_its_typical_value(at: tuple[str, ...]) -> None:
+    def absent(bgp: Any) -> None:
+        *parents, key = at
+        for parent in parents:
+            bgp = bgp[parent]
+        del bgp[key]
+
+    assert read(changed(absent)) == read(edge_at(STAGE, HUB))
+
+
+@pytest.mark.parametrize("key", ["defaultRoute", "ospf"])
+@pytest.mark.parametrize("value", [None, []])
+def test_a_sub_block_that_is_no_object_is_unrepresentable(
+    key: str, value: object
+) -> None:
+    def replaced(bgp: Any) -> None:
+        bgp[key] = value
+
+    found = read(changed(replaced))
+    assert isinstance(found, Unrepresentable)
+    assert found.reason.startswith(f"BGP: {key} is")
+    assert found.reason.endswith("not an object")
+
+
+@pytest.mark.parametrize("key", ["defaultRoute", "ospf"])
+def test_a_sub_block_turned_on_is_unrepresentable(key: str) -> None:
+    def turned_on(bgp: Any) -> None:
+        bgp[key]["enabled"] = True
+
+    found = read(changed(turned_on))
+    assert isinstance(found, Unrepresentable)
+    assert found.reason.startswith(f"BGP {key}: enabled is")
+
+
 @pytest.mark.parametrize("key", ["holdtime", "keepalive"])
 def test_a_changed_timer_is_unrepresentable(key: str) -> None:
     def timer(bgp: Any) -> None:

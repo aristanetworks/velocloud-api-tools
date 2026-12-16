@@ -169,3 +169,16 @@ def rebuilt(template: Json, existing: Json) -> Json:
             for key, value in template.items()
         }
     return copy_json(existing)
+
+
+def laid_over(top: dict[str, Json], base: dict[str, Json]) -> dict[str, Json]:
+    """*top* over *base*: objects merged key by key, any other value from *top*."""
+    merged = {key: copy_json(value) for key, value in base.items()}
+    for key, value in top.items():
+        below = merged.get(key)
+        merged[key] = (
+            laid_over(value, below)
+            if is_dict(value) and is_dict(below)
+            else copy_json(value)
+        )
+    return merged

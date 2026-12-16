@@ -1,6 +1,7 @@
 """Reads of an edge's BGP in each segment: neighbors and route filters."""
 
 import re
+from collections.abc import Mapping
 from ipaddress import IPv4Address, IPv4Network
 from typing import Final, Literal, TypedDict
 
@@ -230,19 +231,23 @@ def _local_as(block: dict[str, Json]) -> Read[int]:
     return int(str(value))
 
 
+def _sub_block_problem(
+    block: dict[str, Json], key: str, typical: Mapping[str, Json]
+) -> Unrepresentable | None:
+    found = block.get(key, {})
+    if not is_dict(found):
+        return Unrepresentable(f"BGP: {key} is {render_value(found)}, not an object")
+    return expect(f"BGP {key}", found, {}, typical)
+
+
 def _bgp(block: dict[str, Json]) -> Read[Bgp]:
     local_as = _local_as(block)
     if isinstance(local_as, Unrepresentable):
         return local_as
-    default_route, ospf = block.get("defaultRoute"), block.get("ospf")
     if problem := (
-        expect("BGP", block, TYPICAL)
-        or expect(
-            "BGP defaultRoute",
-            default_route if is_dict(default_route) else {},
-            TYPICAL_DEFAULT_ROUTE,
-        )
-        or expect("BGP ospf", ospf if is_dict(ospf) else {}, TYPICAL_OSPF)
+        expect("BGP", block, {}, TYPICAL)
+        or _sub_block_problem(block, "defaultRoute", TYPICAL_DEFAULT_ROUTE)
+        or _sub_block_problem(block, "ospf", TYPICAL_OSPF)
     ):
         return problem
     filters = _filters(block.get("filters"))

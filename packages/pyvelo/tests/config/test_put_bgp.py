@@ -1,3 +1,4 @@
+import copy
 import dataclasses
 from ipaddress import IPv4Address, IPv4Network
 from typing import Any, Final
@@ -8,6 +9,7 @@ from lab_stages import WRITE_CHECKS, edge_at, edited, readable
 from put_context import desired_at
 from pyvelo.config.bindings.bgp_get import BGP
 from pyvelo.config.bindings.desired import Desired, PutError
+from pyvelo.config.bindings.put_helpers import stamped
 from pyvelo.config.bindings.puts import BGP_PUT, EDGE_SEGMENT_PUTS
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.edge import Bgp, FilterRule, Neighbor
@@ -19,6 +21,21 @@ HUB_BGP: Final = "05-hub-edge-ge4-bgp"
 LATER: Final = "1800000000000"
 PEER: Final = IPv4Address("192.0.2.1")
 DENY_ALL: Final = (FilterRule(prefix=IPv4Network("0.0.0.0/0"), action="deny"),)
+SHORT_BLOCK: Final = {
+    "asn": None,
+    "enabled": False,
+    "neighbors": [],
+    "v6Detail": {
+        "connectedRoutes": True,
+        "defaultRoute": {"advertise": "CONDITIONAL", "enabled": False},
+        "disableASPathCarryOver": False,
+        "neighbors": [],
+        "networks": [],
+        "ospf": {"enabled": False, "metric": 20},
+        "overlayPrefix": True,
+        "propagateUplink": False,
+    },
+}
 
 
 def hub_1(stage: str = HUB_BGP) -> EdgeWire:
@@ -132,6 +149,32 @@ def test_a_neighbor_naming_no_filter_is_refused() -> None:
     value = value.model_copy(update={"neighbors": {PEER: neighbor}})
     with pytest.raises(PutError, match="no filter named missing"):
         put(hub_1(), value, later())
+
+
+def short_block(modules: Any) -> None:
+    modules["deviceSettings"]["data"]["segments"][0]["bgp"] = copy.deepcopy(SHORT_BLOCK)
+
+
+def test_bgp_on_over_a_short_block_writes_the_whole_default_block() -> None:
+    wire = edited(hub_1(PROVISIONED), short_block)
+    value = Bgp(local_as=65000)
+    written = put(wire, value, desired_at(PROVISIONED))
+    assert block(written) == stamped("bgp_block", neighbors=[], filters=[])
+    assert read(written, PROVISIONED)[GLOBAL_SEGMENT] == value
+
+
+def test_bgp_on_over_a_short_block_keeps_what_the_block_holds() -> None:
+    def tuned(modules: Any) -> None:
+        short_block(modules)
+        found = modules["deviceSettings"]["data"]["segments"][0]["bgp"]
+        found["v6Detail"]["ospf"]["metric"] = 30
+
+    written = put(edited(hub_1(PROVISIONED), tuned), current(), later(PROVISIONED))
+    assert block(written)["v6Detail"]["ospf"] == {"enabled": False, "metric": 30}
+    assert block(written)["v6Detail"]["defaultRoute"]["defaultRouteFilterIds"] == [
+        "sameAsOutbound"
+    ]
+    assert read(written, PROVISIONED)[GLOBAL_SEGMENT] == current()
 
 
 def test_bgp_off_on_a_missing_block_writes_nothing() -> None:

@@ -9,6 +9,7 @@ from pyvelo.config.bindings.bgp_get import read_filter
 from pyvelo.config.bindings.desired import Desired, PutError
 from pyvelo.config.bindings.helpers import as_object, rows_at
 from pyvelo.config.bindings.put_helpers import (
+    laid_over,
     put_keyed,
     segment_entry,
     stamped,
@@ -136,8 +137,9 @@ def _neighbors(
 
 
 def _on(entry: dict[str, Json], value: Bgp, version: str) -> None:
+    defaults = stamped("bgp_block", neighbors=[], filters=[])
     found = entry.get("bgp")
-    block = found if is_dict(found) else stamped("bgp_block", neighbors=[], filters=[])
+    block = laid_over(found, defaults) if is_dict(found) else defaults
     block |= {"enabled": True, "override": True, "ASN": str(value.local_as)}
     if block.get("asn") is not None:
         del block["asn"]
