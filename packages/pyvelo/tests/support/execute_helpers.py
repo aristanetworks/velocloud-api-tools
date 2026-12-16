@@ -113,11 +113,22 @@ def edit_before_call(
 
 
 async def run(
-    fake: FakeVco, docs: Documents, root: Path, *, limit: int | None = None
+    fake: FakeVco,
+    docs: Documents,
+    root: Path,
+    *,
+    limit: int | None = None,
+    complete: bool = False,
 ) -> RunReport:
     store = FolderStore(root, docs.target.name)
     return await run_module.apply(
-        docs, fake.client(), store, commit="test", limit=limit, version=lambda: "v"
+        docs,
+        fake.client(),
+        store,
+        commit="test",
+        limit=limit,
+        version=lambda: "v",
+        complete=complete,
     )
 
 

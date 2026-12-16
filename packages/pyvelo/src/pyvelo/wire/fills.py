@@ -22,6 +22,8 @@ from pyvelo.core.json import Json, copy_json, is_dict, is_list
 type FilledModule = Literal["deviceSettings", "QOS"]
 type Level = Literal["top", "lan", "segment", "segment.vpn", "segment.dns"]
 type Contract = tuple[int, ...]
+type WirePath = tuple[str, ...]
+"""A path into a module's wire data, such as `segments[0]`, `bfd`."""
 type Block = tuple[str, ...]
 """A block of a fill named by level, such as `segments.vpn.backHaulEdges`."""
 
@@ -169,7 +171,7 @@ def _gaps(module: FilledModule, data: dict[str, Json], fill: Fill) -> Iterator[_
 
 def missing(
     module: FilledModule, data: Mapping[str, Json], fill: Fill
-) -> tuple[tuple[str, ...], ...]:
+) -> tuple[WirePath, ...]:
     """The wire paths of the fill's blocks *data* lacks, as `segments[n]` paths."""
     return tuple((*gap.path, gap.key) for gap in _gaps(module, dict(data), fill))
 

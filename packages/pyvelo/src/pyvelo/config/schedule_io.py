@@ -2,12 +2,13 @@
 
 from collections.abc import Collection, Iterator, Mapping
 
+from pyvelo.config.compliance import render_compliance
 from pyvelo.config.flatten import Flat, render_path
 from pyvelo.config.life import Life
 from pyvelo.config.load import Documents
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.plan import Plan, plan
-from pyvelo.config.read import Seen, observed_flats
+from pyvelo.config.read import Seen, holds_of, observed_flats
 from pyvelo.config.schedule import Schedule
 from pyvelo.config.steps import Hold, HoldCause, render_step
 
@@ -21,7 +22,7 @@ def plan_from(
 ) -> Plan:
     """The plan for *desired* against what *observations* read and hold."""
     observed = observed_flats(observations)
-    held = {key: o.held for key, o in observations.items() if o.held}
+    held = holds_of(observations)
     return plan(desired, previous, observed, engine_created, held, lives=lives)
 
 
@@ -54,5 +55,6 @@ def _lines(schedule: Schedule) -> Iterator[str]:
 
 
 def render_schedule(schedule: Schedule) -> str:
-    """*schedule* as text: numbered steps per phase, then what is held and reported."""
-    return "".join(f"{line}\n" for line in _lines(schedule))
+    """*schedule* as text: steps per phase, what is held and reported, compliance."""
+    steps = "".join(f"{line}\n" for line in _lines(schedule))
+    return steps + render_compliance(schedule.compliance)
