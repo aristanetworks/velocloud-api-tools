@@ -11,16 +11,25 @@ from typing import Final
 
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.config.compare import (
-    Action,
     FieldChange,
     FieldOutcome,
     ResourceComparison,
     same_value,
 )
 from pyvelo.config.flatten import FieldPath, Flat, flatten, within
+from pyvelo.config.lifecycle import (
+    UNDER_CONSTRUCTION,
+    Life,
+    LifecycleError,
+    StepKind,
+    StoreWrite,
+    after_verify,
+    planned_life,
+    possible,
+    unstepped,
+)
 from pyvelo.config.model import ResourceKey, Wanted
-from pyvelo.config.operations import Operation
-from pyvelo.config.operations.delete import DELETES
+from pyvelo.config.operations import Operation, is_create, is_delete
 from pyvelo.config.plan import Plan, resource_order
 from pyvelo.config.read import Observation, Seen, observed_flat
 from pyvelo.config.snapshot import Module, Snapshot
@@ -93,12 +102,22 @@ def _changes(step: Step, context: Context) -> tuple[FieldChange, ...]:
     )
 
 
+def _life(
+    context: Context, key: ResourceKey, comparison: ResourceComparison | None
+) -> Life:
+    return planned_life(
+        comparison,
+        stated=context.desired.get(key) is not None,
+        recorded=key in context.previous,
+    )
+
+
 def new_resources(context: Context) -> set[ResourceKey]:
-    """The scheduled resources the plan marks new that have no state yet."""
+    """The scheduled resources under construction with no state yet."""
     return {
         c.key
         for c in context.plan.resources
-        if c.new and c.key in context.scheduled and c.key not in context.previous
+        if c.key in context.scheduled and _life(context, c.key, c) in UNDER_CONSTRUCTION
     }
 
 
@@ -112,45 +131,58 @@ def _record(key: ResourceKey, flat: Flat, context: Context, store: StateStore) -
     context.previous[key] = flat
 
 
+def _carry_out(  # noqa: PLR0913 (the write, its resource and what it records)
+    write: StoreWrite,
+    key: ResourceKey,
+    context: Context,
+    store: StateStore,
+    *,
+    held: Collection[FieldPath],
+    changes: Sequence[FieldChange],
+) -> None:
+    desired = context.desired.get(key)
+    if write is StoreWrite.FORGET:
+        _drop(key, context, store)
+    elif write is StoreWrite.RECORD_CHANGES:
+        _record(key, with_changes(context.previous[key], changes), context, store)
+    elif write is not StoreWrite.NOTHING:
+        if desired is None:
+            message = f"{key.label}: {write} needs the files to state it"
+            raise LifecycleError(message)
+        whole = write is StoreWrite.RECORD_WHOLE
+        previous = None if whole else context.previous.get(key)
+        _record(key, state_after(previous, flatten(desired), held), context, store)
+        if whole:
+            store.drop_building(key)
+
+
+def _kind(step: Step) -> StepKind:
+    if not isinstance(step, Call):
+        return StepKind.WRITE
+    if is_create(step.operation):
+        return StepKind.CREATE
+    return StepKind.DELETE if is_delete(step.operation) else StepKind.CALL
+
+
 def record_step(
     step: Step, *, last: bool, context: Context, store: StateStore, observations: Seen
 ) -> None:
     """Write the state a verified *step* leaves; *last* for its resource's last."""
     key = step.resource
-    deleted = isinstance(step, Call) and isinstance(step.operation, DELETES)
-    building = new_resources(context)
-    for other in sorted(building, key=resource_order):
-        if other in observations and not ((last or deleted) and other == key):
+    life = _life(context, key, _comparison(context, key))
+    write = possible(after_verify(life, _kind(step), last=last), key)
+    for other in sorted(new_resources(context), key=resource_order):
+        if other in observations and not (last and other == key):
             reading = observed_flat(observations[other]).leaves
             store.write_building(other, Building(reading))
-    desired = context.desired.get(key)
-    if deleted:
-        _drop(key, context, store)
-    elif desired is None or (key in building and not last):
-        return
-    elif key in building:
-        _record(
-            key,
-            state_after(None, flatten(desired), _held(context, key)),
-            context,
-            store,
-        )
-        store.drop_building(key)
-    elif last:
-        previous = context.previous[key]
-        _record(
-            key,
-            state_after(previous, flatten(desired), _held(context, key)),
-            context,
-            store,
-        )
-    else:
-        _record(
-            key,
-            with_changes(context.previous[key], _changes(step, context)),
-            context,
-            store,
-        )
+    _carry_out(
+        write,
+        key,
+        context,
+        store,
+        held=_held(context, key),
+        changes=_changes(step, context),
+    )
 
 
 def _settled(
@@ -176,21 +208,13 @@ def record_unstepped(
     stepped: Collection[ResourceKey],
     observations: Seen,
 ) -> None:
-    """Record each resource with no steps: forgotten, converged, reached or built."""
+    """Record each resource with no steps: converged, reached or built."""
     for comparison in context.plan.resources:
         key, changes = comparison.key, comparison.changes
         if key in stepped:
             continue
-        desired, found = context.desired.get(key), observations.get(key)
-        settled = _settled(changes, found)
-        if comparison.action is Action.FORGET:
-            _drop(key, context, store)
-        elif desired is None:
-            continue
-        elif comparison.new and not changes and key not in context.previous:
-            _record(key, state_after(None, flatten(desired), ()), context, store)
-            store.drop_building(key)
-        elif settled:
-            held = {c.path for c in changes if c.path not in settled}
-            flat = state_after(context.previous.get(key), flatten(desired), held)
-            _record(key, flat, context, store)
+        settled = _settled(changes, observations.get(key))
+        life = _life(context, key, comparison)
+        write = unstepped(life, changes=bool(changes), settled=bool(settled))
+        held = {c.path for c in changes if c.path not in settled}
+        _carry_out(possible(write, key), key, context, store, held=held, changes=())

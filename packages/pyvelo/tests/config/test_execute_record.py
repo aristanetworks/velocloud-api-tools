@@ -2,12 +2,14 @@ from collections.abc import Collection, Mapping
 from pathlib import Path
 from typing import Final
 
+import pytest
 from execute_helpers import writes
 from fake_vco import FakeVco
 from lab_stages import SPOKE_EDGES_STAGE, snapshot
 from pyvelo.config.compare import Action, FieldOutcome
 from pyvelo.config.execute_record import Context, record_step, record_unstepped
 from pyvelo.config.flatten import FieldPath, Flat, flatten, starts_with
+from pyvelo.config.lifecycle import LifecycleError
 from pyvelo.config.load import Documents
 from pyvelo.config.model import Profile, ResourceKey
 from pyvelo.config.operations.delete import DeleteAddressGroup
@@ -207,22 +209,29 @@ def test_held_paths_are_those_the_plan_read(tmp_path: Path) -> None:
     assert store.load().previous[SPOKE].leaves[LEASE] == "4h"
 
 
-def test_a_forgotten_resource_is_dropped(tmp_path: Path) -> None:
+async def test_a_forgotten_resource_is_dropped(tmp_path: Path) -> None:
+    gone = Flat({("prefixes",): ["10.9.0.0/24"]}, frozenset())
+    store = FolderStore(tmp_path, "lab")
+    store.set_id(GONE, 90002)
+    store.write_resource(GONE, gone)
+    report = await apply(
+        DEFAULTED, FakeVco(SPOKE_EDGES_STAGE).client(), store, commit="c1"
+    )
+    assert report.plan is not None
+    assert GONE not in {c.key for c in report.plan.resources}
+    assert store.load().ids == {}
+    assert files(tmp_path) == []
+
+
+def test_a_resource_planned_to_be_forgotten_is_an_error(tmp_path: Path) -> None:
     seen = read_snapshot(snapshot(SPOKE_EDGES_STAGE))
     gone = Flat({("prefixes",): ["10.9.0.0/24"]}, frozenset())
     context, _ = context_at(
         SPOKE_EDGES_STAGE, DEFAULTED, {**recorded(seen), GONE: gone}
     )
-    assert any(
-        c.key == GONE and c.action is Action.FORGET for c in context.plan.resources
-    )
     store = FolderStore(tmp_path, "lab")
-    store.set_id(GONE, 90002)
-    store.write_resource(GONE, gone)
-    record_unstepped(context, store, (), seen)
-    assert store.load().ids == {}
-    assert files(tmp_path) == []
-    assert GONE not in context.previous
+    with pytest.raises(LifecycleError, match="forgotten before planning"):
+        record_unstepped(context, store, (), seen)
 
 
 async def test_a_state_with_no_id_line_refuses_the_run_and_sends_nothing(
