@@ -92,9 +92,10 @@ def test_a_new_resource_gets_its_building_reading_until_its_last_step(
     assert SPOKE not in state.previous
 
     final = Write(SPOKE, "firewall", (), "build")
-    record_step(final, last=True, context=context, store=store, observations=seen)
-    state = store.load()
     wanted = flatten(DEFAULTED.profiles["ut1-spoke"])
+    after = {**seen, SPOKE: Observation(DEFAULTED.profiles["ut1-spoke"], {})}
+    record_step(final, last=True, context=context, store=store, observations=after)
+    state = store.load()
     assert state.previous[SPOKE] == state_after(None, wanted, ())
     assert state.building == {}
     assert files(tmp_path) == ["lab/resources/profiles/ut1-spoke.yaml"]
@@ -117,9 +118,26 @@ def test_a_recorded_resource_gets_previous_with_the_steps_changes(
     record_step(write, last=False, context=context, store=store, observations=seen)
     assert store.load().previous[SPOKE] == with_changes(previous[SPOKE], write.changes)
 
-    record_step(write, last=True, context=context, store=store, observations=seen)
+    after = {**seen, SPOKE: Observation(docs.profiles["ut1-spoke"], {})}
+    record_step(write, last=True, context=context, store=store, observations=after)
     assert store.load().previous[SPOKE].leaves[LEASE] == "8h"
     assert store.load().building == {}
+
+
+def test_a_last_step_records_only_what_the_vco_then_shows(tmp_path: Path) -> None:
+    docs = with_profile(DEFAULTED, with_guest_lease(DEFAULTED.profiles["ut1-spoke"], 8))
+    seen = read_snapshot(snapshot(SPOKE_EDGES_STAGE))
+    previous = recorded(seen)
+    context, seen = context_at(SPOKE_EDGES_STAGE, docs, previous)
+    comparison = next(c for c in context.plan.resources if c.key == SPOKE)
+    write = next(
+        s
+        for s in steps_for(comparison, docs.profiles["ut1-spoke"], seen[SPOKE]).build
+        if isinstance(s, Write)
+    )
+    store = FolderStore(tmp_path, "lab")
+    record_step(write, last=True, context=context, store=store, observations=seen)
+    assert store.load().previous[SPOKE].leaves[LEASE] == previous[SPOKE].leaves[LEASE]
 
 
 def test_a_verified_delete_drops_its_lines(tmp_path: Path) -> None:

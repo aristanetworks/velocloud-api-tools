@@ -14,9 +14,10 @@ from pyvelo.config.compare import (
     FieldChange,
     FieldOutcome,
     ResourceComparison,
+    compare_resource,
     same_value,
 )
-from pyvelo.config.flatten import FieldPath, Flat, flatten, within
+from pyvelo.config.flatten import FieldPath, Flat, flatten, starts_with, within
 from pyvelo.config.lifecycle import (
     UNDER_CONSTRUCTION,
     Life,
@@ -204,7 +205,12 @@ def record_step(
         key,
         context,
         store,
-        held=_held(context, key, comparison) if write in _RECORDS else (),
+        held=(
+            _held(context, key, comparison)
+            | _unshown(key, comparison, observations.get(key), context)
+            if write in _RECORDS
+            else ()
+        ),
         changes=(
             _changes(step, comparison) if write is StoreWrite.RECORD_CHANGES else ()
         ),
@@ -225,6 +231,33 @@ def _settled(
             and not within(c.path, found.held)
             and same_value(leaves.get(c.path, ABSENT), c.desired)
         )
+    }
+
+
+def _unshown(
+    key: ResourceKey,
+    comparison: ResourceComparison | None,
+    found: Observation | None,
+    context: Context,
+) -> set[FieldPath]:
+    changes = () if comparison is None else comparison.changes
+    applied = {c.path for c in changes if c.outcome is FieldOutcome.APPLY}
+    desired = context.desired.get(key)
+    if not applied or desired is None or found is None:
+        return applied
+    again = compare_resource(
+        key,
+        context.previous.get(key),
+        flatten(desired),
+        observed_flat(found),
+        engine_created=True,
+        held=found.held,
+    )
+    open_ = [c.path for c in again.changes if c.outcome not in _SETTLED]
+    return {
+        path
+        for path in applied
+        if any(starts_with(path, other) or starts_with(other, path) for other in open_)
     }
 
 
