@@ -72,15 +72,18 @@ def _apply_call(state: State, op: ops.Operation) -> None:
 def removed_keys(
     step: Write, path: FieldPath, planned: ResourceComparison | None
 ) -> frozenset[str]:
-    """The entries at *path* whose every *planned* leaf *step* removes or is gone."""
+    """Entries at *path* *step* removes from, every *planned* leaf removed or gone."""
     gone: dict[str, bool] = {}
+    removing: set[str] = set()
     for change in planned.changes if planned is not None else step.changes:
         if starts_with(change.path, path) and len(change.path) > len(path):
             entry = change.path[len(path)]
+            written = change in step.changes and change.desired is ABSENT
+            if written:
+                removing.add(entry)
             absent = change.observed is ABSENT and change.desired is ABSENT
-            removes = absent or (change in step.changes and change.desired is ABSENT)
-            gone[entry] = gone.get(entry, True) and removes
-    return frozenset(entry for entry, removed in gone.items() if removed)
+            gone[entry] = gone.get(entry, True) and (written or absent)
+    return frozenset(entry for entry, removed in gone.items() if removed) & removing
 
 
 def _apply_write(

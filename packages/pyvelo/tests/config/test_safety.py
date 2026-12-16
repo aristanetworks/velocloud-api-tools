@@ -298,3 +298,9 @@ def test_a_write_removes_an_entry_only_with_every_leaf_planned_under_it() -> Non
     lost = FieldChange(lease, FieldOutcome.CONVERGED, "24h", ABSENT, ABSENT)
     converged = replace(whole, changes=(gone, lost))
     assert removed_keys(step, ("vlans",), converged) == {"guest"}
+    only_lost = replace(whole, changes=(lost,))
+    firewall = Write(SPOKE, "firewall", (), "build")
+    assert removed_keys(firewall, ("vlans",), only_lost) == frozenset()
+    assert removed_keys(replace(firewall, creation=True), ("vlans",), only_lost) == (
+        frozenset()
+    )
