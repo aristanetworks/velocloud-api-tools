@@ -111,9 +111,11 @@ def map_keys(value: object, path: FieldPath = ()) -> tuple[str, ...]:
 
 def via_kind(model: type[BaseModel], marker: KeysOf) -> Kind:
     """The `Ref` kind of *model*'s field *marker.via*."""
-    via = model.model_fields[marker.via]
-    _, marks = marked(via.annotation, via.metadata)
-    return next(m for m in marks if isinstance(m, Ref)).kind
+    if (via := model.model_fields.get(marker.via)) is not None:
+        for mark in marked(via.annotation, via.metadata)[1]:
+            if isinstance(mark, Ref):
+                return mark.kind
+    raise TypeError(f"{model.__name__}.{marker.via} is not a Ref field")
 
 
 def via_name(resource: BaseModel | None, path: FieldPath, marker: KeysOf) -> str | None:
@@ -143,3 +145,9 @@ def _keys_of(
                 yield KeysOfSite(kind, (*path, name), marker, target)
         if is_model(core):
             yield from _keys_of(kind, core, (*path, name))
+        elif (
+            get_origin(core) in {dict, tuple}
+            and is_model(item := item_type(core))
+            and any(_keys_of(kind, item, ()))
+        ):
+            raise TypeError(f"{model.__name__}.{name} holds a KeysOf in its items")
