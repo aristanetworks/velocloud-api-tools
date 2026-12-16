@@ -1,4 +1,5 @@
 from config_strategies import Drawn, documents, edges, targets
+from drawn_documents import as_documents
 from hypothesis import assume, example, given
 from hypothesis import strategies as st
 from pyvelo.config.model import Edge, Target
@@ -7,7 +8,7 @@ from pyvelo.config.operations.create import CreateProfile, ProvisionEdge
 from pyvelo.config.plan import plan_offline
 from pyvelo.config.schedule import Schedule, schedule
 from pyvelo.config.steps import Call, Write
-from schedule_helpers import as_documents, between, outcome, solo_example
+from schedule_helpers import between, outcome, solo_example
 
 WRITES_PER_PROFILE = 4
 WRITES_PER_EDGE = 1

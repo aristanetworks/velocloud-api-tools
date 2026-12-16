@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 import pytest
 from config_strategies import documents, targets
+from drawn_documents import as_documents
 from hypothesis import given
 from hypothesis import strategies as st
 from pyvelo.config.defaults import with_defaults
@@ -17,7 +18,7 @@ from pyvelo.config.safety_state import State
 from pyvelo.config.schedule import schedule
 from pyvelo.config.steps import Step, steps_for
 from schedule_documents import DOCS, SPOKE_1
-from schedule_helpers import as_documents, between, observed_flats, outcome
+from schedule_helpers import between, observed_flats, outcome
 from timing import fastest
 
 type Outcome = tuple[str, ...] | ScheduleRefused
