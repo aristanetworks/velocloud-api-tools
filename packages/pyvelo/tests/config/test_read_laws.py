@@ -2,7 +2,6 @@ import functools
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
-from pathlib import Path
 from typing import Any, Final
 
 import pytest
@@ -10,7 +9,6 @@ from lab_pair_rows import HUB, HUB_EDGE, SPOKE, SPOKE_1, SPOKE_2, Changes
 from lab_pairs import READ_FRAMES, segment
 from lab_stages import CHECK_STAGES, STAGES, WRITE_CHECKS, snapshot
 from pyvelo.config.flatten import FieldPath, flatten, starts_with, within
-from pyvelo.config.load import load_documents
 from pyvelo.config.model import Profile, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.policy import (
@@ -20,10 +18,9 @@ from pyvelo.config.model.policy import (
 )
 from pyvelo.config.model.profile import Segment
 from pyvelo.config.read import observed_flat, read_snapshot
-from pyvelo.config.validate import check
 from pyvelo.core.json import ABSENT, Json
+from schedule_documents import DOCS
 
-DATA: Final = Path(__file__).parent / "hub_and_spokes"
 BUILT: Final = "20-spoke1-css-automation"
 LICENCE: Final = (
     "VMware SD-WAN by VeloCloud POC edition, applicable to Any region,"
@@ -203,7 +200,7 @@ def test_the_built_stage_reads_as_the_files() -> None:
     observed = entries(BUILT)
     files = {
         (key, path): value
-        for key, resource in check(load_documents(DATA)).resources()
+        for key, resource in DOCS.resources()
         for path, value in flatten(resource).leaves.items()
     }
     held = [entry for entry, value in observed.items() if isinstance(value, Held)]

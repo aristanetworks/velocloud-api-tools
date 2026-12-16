@@ -10,6 +10,7 @@ from pyvelo.config import bindings
 from pyvelo.config.bindings.base import Source
 from pyvelo.config.bindings.vpn_get import shown_roles
 from pyvelo.config.defaults import with_defaults
+from pyvelo.config.flatten import Flat
 from pyvelo.config.load import Documents, load_documents
 from pyvelo.config.model import Edge, Profile, Resource, ResourceKey, Target
 from pyvelo.config.model.common import GLOBAL_SEGMENT
@@ -86,8 +87,16 @@ def as_documents(target: Target, drawn: Drawn) -> Documents:
     )
 
 
+def load(root: Path) -> Documents:
+    return check(load_documents(root))
+
+
+def observed_flats(seen: Seen) -> dict[ResourceKey, Flat]:
+    return {key: observed_flat(o) for key, o in seen.items()}
+
+
 def solo_example() -> tuple[Target, Drawn]:
-    docs = load_documents(HUB_AND_SPOKES)
+    docs = load(HUB_AND_SPOKES)
     hub = docs.profiles["ut1-hub"]
     segment = hub.segments[GLOBAL_SEGMENT].model_copy(
         update={"vpn": Vpn(hubs=("solo-1",))}
@@ -135,10 +144,7 @@ def refused_steps(
 
 
 def planned(docs: Documents, seen: Seen, recorded: Seen | None = None) -> Plan:
-    previous = {
-        key: observed_flat(o)
-        for key, o in (seen if recorded is None else recorded).items()
-    }
+    previous = observed_flats(seen if recorded is None else recorded)
     return plan_from(docs, previous, seen, tuple(seen))
 
 
@@ -184,7 +190,7 @@ def just_provisioned(edge: Edge) -> Edge:
 
 
 def templates() -> dict[ResourceKey, Resource]:
-    docs = with_defaults(check(load_documents(HUB_AND_SPOKES)), {})
+    docs = with_defaults(load(HUB_AND_SPOKES), {})
     found: dict[ResourceKey, Resource] = {
         key: stage_read(stage, key).value for stage, key in _TEMPLATE_STAGES
     }

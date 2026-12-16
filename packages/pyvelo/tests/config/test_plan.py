@@ -14,19 +14,18 @@ from pyvelo.config.compare import (
 )
 from pyvelo.config.defaults import with_defaults
 from pyvelo.config.flatten import Flat, flatten
-from pyvelo.config.load import load_documents
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.plan import Plan, holds_refusals, plan, plan_offline, render_plan
 from pyvelo.config.read import observed_flat, read_snapshot, render_observations
-from pyvelo.config.validate import check
 from pyvelo.core.json import ABSENT, Value
+from schedule_documents import DOCS
 
 DATA = Path(__file__).parent / "hub_and_spokes"
 GOLDEN = Path(__file__).parent / "hub_and_spokes.plan.txt"
 
 
 def offline_text() -> str:
-    return render_plan(plan_offline(check(load_documents(DATA))))
+    return render_plan(plan_offline(DOCS))
 
 
 def test_hub_and_spokes_plan_matches_golden() -> None:
@@ -34,7 +33,7 @@ def test_hub_and_spokes_plan_matches_golden() -> None:
 
 
 def test_offline_plan_creates_every_leaf() -> None:
-    documents = check(load_documents(DATA))
+    documents = DOCS
     result = plan_offline(documents)
     assert {r.action for r in result.resources} == {Action.CREATE}
     defaulted = with_defaults(documents, {})
@@ -43,7 +42,7 @@ def test_offline_plan_creates_every_leaf() -> None:
 
 
 def test_offline_plan_orders_kinds_then_names() -> None:
-    keys = [r.key for r in plan_offline(check(load_documents(DATA))).resources]
+    keys = [r.key for r in plan_offline(DOCS).resources]
     kinds = [k.kind for k in keys]
     assert kinds == sorted(kinds, key=["AddressGroup", "Profile", "Edge"].index)
     assert keys == sorted(
@@ -231,7 +230,7 @@ def test_observe_command_needs_credentials(
 
 
 def test_plan_passes_held_paths_per_resource() -> None:
-    documents = check(load_documents(DATA))
+    documents = DOCS
     edge = ResourceKey("Edge", "ut1-spoke-1")
     now = {key: flatten(r) for key, r in documents.resources()}
     path = next(p for p in now[edge].leaves if p[0] == "vlans")
@@ -248,7 +247,7 @@ def test_plan_passes_held_paths_per_resource() -> None:
 
 
 def test_plan_removes_an_abandoned_create() -> None:
-    documents = check(load_documents(DATA))
+    documents = DOCS
     spoke = ResourceKey("Profile", "ut1-spoke")
     names = {"ut1-spoke-1", "ut1-spoke-2"}
     kept = dataclasses.replace(
