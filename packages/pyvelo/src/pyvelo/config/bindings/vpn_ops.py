@@ -1,5 +1,8 @@
 """Operations of a segment's VPN: listing hubs and their backhaul role."""
 
+from typing import Final, TypeIs
+
+from pyvelo.config.bindings.resources_ops import SegmentFieldOperations
 from pyvelo.config.bindings.vpn_get import hub_key
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.model.profile import Vpn
@@ -7,20 +10,17 @@ from pyvelo.config.operations import Outcomes
 from pyvelo.config.operations.roles import DisableBackhaul, EnableBackhaul, EnableHub
 
 
-def vpn_operations(
-    resource: ResourceKey,
-    segment: str | None,
-    before: object,
-    after: object,
-) -> Outcomes:
-    """Hub and backhaul role calls; the write unlists a hub or turns the VPN off."""
-    if segment is None:
-        raise ValueError("a VPN belongs to a segment")
-    if not isinstance(after, Vpn):
-        return []
-    old_hubs = before.hubs if isinstance(before, Vpn) else ()
-    old_backhaul = before.backhaul if isinstance(before, Vpn) else ()
+def _is_vpn(value: object) -> TypeIs[Vpn]:
+    return isinstance(value, Vpn)
 
+
+def _vpn(
+    resource: ResourceKey, segment: str, before: Vpn | None, after: Vpn | None
+) -> Outcomes:
+    if after is None:
+        return []
+    old_hubs = before.hubs if before is not None else ()
+    old_backhaul = before.backhaul if before is not None else ()
     return [
         *(
             EnableHub(resource, hub_key(h), segment)
@@ -38,3 +38,7 @@ def vpn_operations(
             if h not in after.backhaul and h in after.hubs
         ),
     ]
+
+
+vpn_operations: Final = SegmentFieldOperations(_is_vpn, _vpn)
+"""Hub and backhaul role calls; the write unlists a hub or turns the VPN off."""

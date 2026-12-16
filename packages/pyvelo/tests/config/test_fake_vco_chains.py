@@ -7,12 +7,10 @@ import pytest
 from fake_vco import ENABLE_BACKHAUL, FakeVco, rpc
 from lab_replay import Exchange, Ids, LabRun, chain, exchange_differences
 from pyvelo.client import VcoClient
-from pyvelo.config.load import load_documents
 from pyvelo.config.run import apply
 from pyvelo.config.state_folder import FolderStore
-from pyvelo.config.validate import check
 from pyvelo.testing import make_transport
-from schedule_helpers import HUB_AND_SPOKES, write
+from schedule_helpers import HUB_AND_SPOKES, load, write
 
 DISABLE_BACKHAUL: Final = "edge/disableEdgeForBackHaul"
 CHAINS: Final = ("s3e-chain", "s3e-two-hubs")
@@ -55,7 +53,7 @@ async def replayed(name: str, tmp_path: Path) -> list[str]:
         if run.hand:
             seen.append(by_hand(fake, history))
         else:
-            docs = check(load_documents(files_of(run, tmp_path / run.label)))
+            docs = load(files_of(run, tmp_path / run.label))
             _ = await apply(
                 docs,
                 client,

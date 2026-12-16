@@ -1,10 +1,11 @@
 from pathlib import Path
 from typing import Final
 
-from pyvelo.config.load import Documents, load_documents
-from pyvelo.config.validate import check
+import schedule_helpers
+from pyvelo.config.load import Documents
 from schedule_helpers import HUB_AND_SPOKES, drop, edit, write
 
+load: Final = schedule_helpers.load
 SPOKE_FILE: Final = "profiles/ut1-spoke.yaml"
 SPOKE_EDGE_FILES: Final = ("edges/ut1-spoke-1.yaml", "edges/ut1-spoke-2.yaml")
 GROUP_FILE: Final = "objects/address-groups/ut1-dc-servers.yaml"
@@ -20,10 +21,6 @@ BLOCK_X: Final = (
     "          destination: {address_group: ut1-dc-servers}\n"
     "        action: deny\n"
 )
-
-
-def load(root: Path) -> Documents:
-    return check(load_documents(root))
 
 
 def without_files(root: Path, *files: str) -> Documents:

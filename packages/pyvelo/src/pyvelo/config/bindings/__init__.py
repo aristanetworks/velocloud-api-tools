@@ -1,13 +1,12 @@
 """The registered bindings, by what they read into."""
 
 from collections import Counter
-from collections.abc import Mapping, Sequence
-from ipaddress import IPv4Network
-from typing import Final, NamedTuple, Protocol
+from collections.abc import Callable, Mapping, Sequence
+from typing import Final, NamedTuple, Never, Protocol
 
 from pydantic import BaseModel
 
-from pyvelo.config.bindings.base import Binding, EdgeGuard, SegmentBinding
+from pyvelo.config.bindings.base import EdgeGuard, Names, Read, Source
 from pyvelo.config.bindings.bgp_get import BGP
 from pyvelo.config.bindings.business_policy_get import (
     BUSINESS_POLICY,
@@ -28,33 +27,33 @@ from pyvelo.config.bindings.resources_get import (
 from pyvelo.config.bindings.vlans_get import VLANS
 from pyvelo.config.bindings.vpn_get import VPN
 from pyvelo.config.model import AddressGroup, Edge, Profile
-from pyvelo.config.model.edge import Bgp, EdgeInterface, EdgeSegment, EdgeVlan
-from pyvelo.config.model.policy import (
-    BusinessPolicyRule,
-    DefaultRuleAction,
-    DefaultRuleName,
-)
-from pyvelo.config.model.profile import (
-    CloudSecurity,
-    FirewallRule,
-    ModelSettings,
-    Segment,
-    Vlan,
-    Vpn,
-)
+from pyvelo.config.model.edge import EdgeSegment
+from pyvelo.config.model.profile import Segment
 from pyvelo.config.ownership import Kind
-from pyvelo.config.snapshot import EdgeWire, ProfileWire
-from pyvelo.core.json import Json
 
 FIXED: Final = ("kind", "name")
 
 
-class _Reads(Protocol):
+class RegisteredBinding(Protocol):
+    """A registered binding, resource or segment, as its field and source."""
+
     @property
-    def field(self) -> str: ...
+    def field(self) -> str:
+        """The field it reads into."""
+        ...
+
+    @property
+    def source(self) -> Source:
+        """The module or record it reads from."""
+        ...
+
+    @property
+    def get(self) -> Callable[[Never, Names], Read[object]]:
+        """Its reading of the wire JSON it is declared for."""
+        ...
 
 
-def checked[B: _Reads](
+def checked[B: RegisteredBinding](
     registry: tuple[B, ...], kind: type[BaseModel], fixed: Sequence[str] = ()
 ) -> tuple[B, ...]:
     """*registry*, or ValueError naming each field it reads twice or *kind* lacks."""
@@ -81,30 +80,11 @@ RECORD_FIELDS: Final = frozenset(b.field for b in EDGE if b.source == "record")
 EDGE_GUARDS: Final[list[EdgeGuard]] = [own_firewall, own_business_policy]
 
 
-type RegisteredBinding = (
-    Binding[ProfileWire, dict[str, Vlan]]
-    | Binding[ProfileWire, dict[str, ModelSettings]]
-    | Binding[EdgeWire, str | None]
-    | Binding[EdgeWire, Json]
-    | Binding[EdgeWire, dict[str, EdgeVlan]]
-    | Binding[EdgeWire, dict[str, EdgeInterface]]
-    | Binding[dict[str, Json], tuple[IPv4Network, ...]]
-)
-type RegisteredSegmentBinding = (
-    SegmentBinding[ProfileWire, Vpn | None]
-    | SegmentBinding[ProfileWire, CloudSecurity | None]
-    | SegmentBinding[ProfileWire, tuple[FirewallRule, ...]]
-    | SegmentBinding[ProfileWire, tuple[BusinessPolicyRule, ...]]
-    | SegmentBinding[ProfileWire, dict[DefaultRuleName, DefaultRuleAction]]
-    | SegmentBinding[EdgeWire, Bgp | None]
-)
-
-
 class Registries(NamedTuple):
     """A kind's bindings: its resource fields and its per-segment fields."""
 
     resource: tuple[RegisteredBinding, ...]
-    segment: tuple[RegisteredSegmentBinding, ...]
+    segment: tuple[RegisteredBinding, ...]
 
 
 BY_KIND: Final[Mapping[Kind, Registries]] = {

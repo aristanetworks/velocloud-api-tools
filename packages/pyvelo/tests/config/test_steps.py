@@ -193,7 +193,7 @@ def test_provisioning_an_edge() -> None:
 
 
 def test_a_resumed_edge_turns_its_device_secrets_off_again() -> None:
-    seen = Observation(just_provisioned(DEFAULTED.edges["ut1-spoke-1"]), {})
+    seen = Observation(just_provisioned(DEFAULTED.edges[SPOKE_1.name]), {})
     steps = steps_for(resumed(SPOKE_1, seen), desired(SPOKE_1), seen)
     assert rendered(steps.build) == [
         "turn device secrets off on Edge ut1-spoke-1",
@@ -212,7 +212,7 @@ def test_removing_the_only_firewall_rule_is_a_remove_write() -> None:
 
 
 def test_a_held_slice_holds_its_module() -> None:
-    wanted = with_new_neighbor(DEFAULTED.edges["ut1-hub-1"])
+    wanted = with_new_neighbor(DEFAULTED.edges[HUB_1.name])
     seen = Observation(SEEN[HUB_1].value, {("vlans",): "r"})
     steps = steps_for(updated(HUB_1, wanted, seen), wanted, seen)
     assert steps.build == ()
@@ -225,7 +225,7 @@ def test_a_held_slice_holds_its_module() -> None:
 
 
 def test_a_licence_change_is_refused() -> None:
-    wanted = DEFAULTED.edges["ut1-spoke-1"].model_copy(update={"licence": "pro"})
+    wanted = DEFAULTED.edges[SPOKE_1.name].model_copy(update={"licence": "pro"})
     steps = steps_for(updated(SPOKE_1, wanted, SEEN[SPOKE_1]), wanted, SEEN[SPOKE_1])
     assert steps.refused == (
         Refused(SPOKE_1, "changing an Edge's licence is not supported yet"),
@@ -234,7 +234,7 @@ def test_a_licence_change_is_refused() -> None:
 
 
 def test_a_held_field_the_files_left_as_it_was_is_one_unreadable_hold() -> None:
-    wanted = DEFAULTED.edges["ut1-spoke-1"]
+    wanted = DEFAULTED.edges[SPOKE_1.name]
     seen = Observation(SEEN[SPOKE_1].value, {("vlans",): "r"})
     steps = steps_for(updated(SPOKE_1, wanted, seen), wanted, seen)
     change = FieldChange(("vlans",), FieldOutcome.HELD, ABSENT, ABSENT, ABSENT, "r")
@@ -243,7 +243,7 @@ def test_a_held_field_the_files_left_as_it_was_is_one_unreadable_hold() -> None:
 
 
 def test_a_licence_change_under_a_whole_hold_is_still_refused() -> None:
-    wanted = DEFAULTED.edges["ut1-spoke-1"].model_copy(update={"licence": "pro"})
+    wanted = DEFAULTED.edges[SPOKE_1.name].model_copy(update={"licence": "pro"})
     seen = Observation(SEEN[SPOKE_1].value, {(): "r"})
     steps = steps_for(updated(SPOKE_1, wanted, seen), wanted, seen)
     assert steps.refused == (
@@ -345,7 +345,7 @@ def test_a_field_operation_bound_on_both_levels_is_refused(
 
 
 def test_a_hold_on_an_identity_field_holds_every_write() -> None:
-    wanted = with_new_neighbor(DEFAULTED.edges["ut1-hub-1"])
+    wanted = with_new_neighbor(DEFAULTED.edges[HUB_1.name])
     seen = Observation(SEEN[HUB_1].value, {("name",): "r"})
     steps = steps_for(updated(HUB_1, wanted, seen), wanted, seen)
     assert steps.build == ()

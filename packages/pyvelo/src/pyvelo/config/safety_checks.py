@@ -83,7 +83,7 @@ def unresolved(
 def _site_problems(
     state: State, key: ResourceKey, site: MarkerSite
 ) -> Iterator[Dangling]:
-    if (target := site.target) is not None:
+    if (target := site.referenced) is not None:
         if target not in state.exists:
             yield MissingResource(key, site.path, target)
     elif isinstance(site.marker, KeysOf):

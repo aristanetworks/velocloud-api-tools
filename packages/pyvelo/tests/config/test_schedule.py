@@ -1,12 +1,14 @@
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 from pyvelo.config import schedule as schedule_module
 from pyvelo.config import supported
 from pyvelo.config.bindings.base import OPERATED
 from pyvelo.config.compare import Action, FieldOutcome
+from pyvelo.config.flatten import FieldPath
 from pyvelo.config.load import Documents
 from pyvelo.config.model import Resource
 from pyvelo.config.model.common import GLOBAL_SEGMENT
@@ -14,7 +16,7 @@ from pyvelo.config.plan import plan_offline
 from pyvelo.config.problems import Problem
 from pyvelo.config.read import Observation, Seen
 from pyvelo.config.safety import ScheduleRefused
-from pyvelo.config.schedule import schedule
+from pyvelo.config.schedule import Schedule, schedule
 from pyvelo.config.schedule_io import render_schedule
 from pyvelo.config.steps import HoldCause, Write, binding_field, source_of
 from schedule_documents import (
@@ -32,7 +34,20 @@ from schedule_documents import (
     with_profile,
     without,
 )
-from schedule_helpers import HUB_AND_SPOKES, planned, refusal, rendered
+from schedule_edits import (
+    SPOKE_EDGE_FILES,
+    SPOKE_FILE,
+    remove_guest_addresses,
+)
+from schedule_helpers import (
+    HUB_AND_SPOKES,
+    copy_hub_and_spokes,
+    load,
+    observed,
+    planned,
+    refusal,
+    rendered,
+)
 
 GOLDEN = HUB_AND_SPOKES.parent / "hub_and_spokes.schedule.txt"
 
@@ -90,8 +105,10 @@ def test_held_changes_are_reported_not_scheduled() -> None:
     assert result.held
     assert {h.resource for h in result.held} == {HUB_1}
     assert all(h.change.path[3:5] == ("neighbors", "192.0.2.5") for h in result.held)
-    assert render_schedule(result).startswith(
-        '? Edge ut1-hub-1 segments["Global Segment"].bgp.neighbors["192.0.2.5"]'
+    neighbor = '? Edge ut1-hub-1 segments["Global Segment"].bgp.neighbors["192.0.2.5"]'
+    assert render_schedule(result) == "".join(
+        f"{neighbor}.{leaf}: held with vlans: r\n"
+        for leaf in ("inbound", "outbound", "remote_as")
     )
 
 
@@ -171,3 +188,43 @@ def test_an_address_group_left_out_of_the_files_is_removed() -> None:
     docs = without(DEFAULTED, GROUP)
     actions = {c.key: c.action for c in planned(docs, SEEN).resources}
     assert actions[GROUP] is Action.REMOVE
+
+
+def edited(
+    tmp_path: Path,
+    *edits: Callable[[Path], None],
+) -> Schedule:
+    root = copy_hub_and_spokes(tmp_path)
+    before = load(root)
+    for change in edits:
+        change(root)
+    after, seen = load(root), observed(before)
+    return schedule(planned(after, seen), after, seen)
+
+
+def edge_writes(result: Schedule) -> dict[str, tuple[str, list[FieldPath]]]:
+    return {
+        step.resource.name: (step.phase, [c.path for c in step.changes])
+        for step in result.steps
+        if isinstance(step, Write) and step.resource.kind == "Edge"
+    }
+
+
+def guest_shared(root: Path) -> None:
+    text = (root / SPOKE_FILE).read_text()
+    at = text.index("  guest:")
+    shared = "addressing: {mode: shared, address: 172.16.20.1/24}"
+    guest = text[at:].replace("addressing: {mode: per_edge}", shared, 1)
+    (root / SPOKE_FILE).write_text(text[:at] + guest)
+    remove_guest_addresses(root, *SPOKE_EDGE_FILES)
+
+
+def test_an_edge_removal_its_profile_rewrites_is_written_in_the_build(
+    tmp_path: Path,
+) -> None:
+    result = edited(tmp_path, guest_shared)
+    guest = [("vlans", "guest", "address")]
+    assert edge_writes(result) == {
+        SPOKE_1.name: ("build", guest),
+        SPOKE_2.name: ("build", guest),
+    }

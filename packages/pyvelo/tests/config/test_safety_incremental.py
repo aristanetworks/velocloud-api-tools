@@ -5,18 +5,20 @@ from unittest.mock import patch
 
 import pytest
 from config_strategies import documents, targets
+from drawn_documents import as_documents
 from hypothesis import given
 from hypothesis import strategies as st
 from pyvelo.config.defaults import with_defaults
-from pyvelo.config.load import Documents, load_documents
+from pyvelo.config.load import Documents
 from pyvelo.config.model import ResourceKey, Target
 from pyvelo.config.plan import Plan, plan_offline
-from pyvelo.config.read import Seen, observed_flat
+from pyvelo.config.read import Seen
 from pyvelo.config.safety import ScheduleRefused, check_steps
 from pyvelo.config.safety_state import State
 from pyvelo.config.schedule import schedule
 from pyvelo.config.steps import Step, steps_for
-from schedule_helpers import HUB_AND_SPOKES, as_documents, between, outcome
+from schedule_documents import DOCS, SPOKE_1
+from schedule_helpers import between, observed_flats, outcome
 from timing import fastest
 
 type Outcome = tuple[str, ...] | ScheduleRefused
@@ -42,7 +44,7 @@ def both_checks(
     docs: Documents,
     observed: Seen,
 ) -> tuple[Outcome, Outcome]:
-    defaulted = with_defaults(docs, {k: observed_flat(o) for k, o in observed.items()})
+    defaulted = with_defaults(docs, observed_flats(observed))
 
     def run() -> tuple[str, ...]:
         return check_steps(steps, plan, defaulted, observed, {})
@@ -66,14 +68,13 @@ def test_checking_what_a_step_touches_finds_what_checking_everything_finds(
 
 
 def spokes(count: int) -> Documents:
-    docs = load_documents(HUB_AND_SPOKES)
-    base = docs.edges["ut1-spoke-1"]
+    base = DOCS.edges[SPOKE_1.name]
     names = [f"spoke-{i:05d}" for i in range(count)]
     return replace(
-        docs,
-        edges={**docs.edges, **{n: base.model_copy(update={"name": n}) for n in names}},
+        DOCS,
+        edges={**DOCS.edges, **{n: base.model_copy(update={"name": n}) for n in names}},
         files={
-            **docs.files,
+            **DOCS.files,
             **{ResourceKey("Edge", n): PurePosixPath(f"edges/{n}.yaml") for n in names},
         },
     )

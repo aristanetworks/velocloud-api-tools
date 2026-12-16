@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Final, Literal, override
+from typing import Final, Literal, NamedTuple, override
 
 from pyvelo.config import bindings
 from pyvelo.config import operations as ops
@@ -10,7 +10,7 @@ from pyvelo.config.compare import FieldChange, FieldOutcome, ResourceComparison
 from pyvelo.config.flatten import FieldPath, starts_with
 from pyvelo.config.load import Documents
 from pyvelo.config.markers import keys_of_sites
-from pyvelo.config.model import ResourceKey
+from pyvelo.config.model import Resource, ResourceKey
 from pyvelo.config.plan import Plan
 from pyvelo.config.read import Seen
 from pyvelo.config.referrers import Foreign
@@ -53,6 +53,18 @@ class ScheduleRefused(Exception):  # noqa: N818 (a refusal, not a failure)
             case _:
                 where = f"step {self.step}{text}"
         return "\n".join(f"{where}: {problem}" for problem in self.problems)
+
+
+class ScheduleInputs(NamedTuple):
+    """The plan's comparisons and the defaulted files' resources, by resource."""
+
+    comparisons: dict[ResourceKey, ResourceComparison]
+    wanted: dict[ResourceKey, Resource]
+
+
+def schedule_inputs(plan: Plan, desired: Documents) -> ScheduleInputs:
+    """*plan* and *desired* (the files with their defaults) keyed by resource."""
+    return ScheduleInputs({c.key: c for c in plan.resources}, dict(desired.resources()))
 
 
 def _apply_call(state: State, op: ops.Operation) -> None:
@@ -132,8 +144,7 @@ def check_steps(
     foreign: Foreign,
 ) -> tuple[str, ...]:
     """The dangling references *observed* already has; raises at a failing step."""
-    comparisons = {c.key: c for c in plan.resources}
-    wanted = dict(desired.resources())
+    comparisons, wanted = schedule_inputs(plan, desired)
     base: dict[ResourceKey, FieldState] = dict.fromkeys(observed, "observed")
     state = State(
         wanted,

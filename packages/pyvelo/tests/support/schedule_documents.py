@@ -4,15 +4,14 @@ from ipaddress import IPv4Address
 from typing import Final
 
 from pyvelo.config.defaults import with_defaults
-from pyvelo.config.load import Documents, load_documents
+from pyvelo.config.load import Documents
 from pyvelo.config.model import Edge, Profile, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.edge import Neighbor
 from pyvelo.config.model.profile import DhcpServer
-from pyvelo.config.validate import check
-from schedule_helpers import HUB_AND_SPOKES, observed
+from schedule_helpers import HUB_AND_SPOKES, load, observed
 
-DOCS: Final = check(load_documents(HUB_AND_SPOKES))
+DOCS: Final = load(HUB_AND_SPOKES)
 DEFAULTED: Final = with_defaults(DOCS, {})
 SEEN: Final = observed(DOCS)
 GROUP: Final = ResourceKey("AddressGroup", "ut1-dc-servers")

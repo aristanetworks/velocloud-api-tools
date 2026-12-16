@@ -9,7 +9,6 @@ from pyvelo.config.operations.change import SetDeviceSecretsOff
 from pyvelo.config.operations.create import CREATES
 from pyvelo.config.operations.roles import EnableBackhaul, EnableHub
 from pyvelo.config.plan import plan_offline
-from pyvelo.config.read import observed_flat
 from pyvelo.config.schedule import Schedule, schedule
 from pyvelo.config.schedule_io import plan_from
 from pyvelo.config.steps import Call, Step, Write, render_step
@@ -18,6 +17,7 @@ from schedule_helpers import (
     just_provisioned,
     observed,
     observed_after,
+    observed_flats,
     planned,
     rendered,
 )
@@ -28,7 +28,7 @@ def full() -> tuple[Step, ...]:
     return schedule(plan_offline(DOCS), DOCS, {}).steps
 
 
-WANTED: Final = {key: observed_flat(o) for key, o in observed(DOCS).items()}
+WANTED: Final = observed_flats(observed(DOCS))
 ROLE_CALLS: Final = (EnableHub, EnableBackhaul)
 
 
@@ -83,7 +83,7 @@ def test_hub_and_spoke_build_resumes_safely_after_every_step(k: int) -> None:
     assert not any(is_call(s, ROLE_CALLS) and s in done for s in resumed.steps)
     assert not any(s.resource in recorded_by(done) for s in resumed.steps)
     end = observed_after([*done, *resumed.steps], DOCS)
-    assert {key: observed_flat(o) for key, o in end.items()} == WANTED
+    assert observed_flats(end) == WANTED
 
 
 def test_the_build_has_every_step_checked_above() -> None:
