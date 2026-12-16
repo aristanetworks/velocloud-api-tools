@@ -6,6 +6,7 @@ from typing import Any, Final
 from fake_vco import FakeVco
 from lab_replay import is_write
 from lab_stages import snapshot
+from lab_vco import RELEASE
 from pyvelo.config import run as run_module
 from pyvelo.config.execute_record import Context
 from pyvelo.config.identity import ids_by_name
@@ -40,7 +41,7 @@ def observed_documents(stage: str) -> Documents:
 
 
 async def record_all(fake: FakeVco, docs: Documents, store: StateStore) -> None:
-    found = await run_module.reader(fake.client(), docs, store)()
+    found = await run_module.reader(fake.client(), docs, store, release=RELEASE)()
     for key, observation in read_snapshot(found).items():
         store.set_id(key, ids_by_name(key.kind, found)[key.name])
         store.write_resource(key, observed_flat(observation))
@@ -48,7 +49,7 @@ async def record_all(fake: FakeVco, docs: Documents, store: StateStore) -> None:
 
 async def context_for(fake: FakeVco, docs: Documents, store: StateStore) -> Context:
     client = fake.client()
-    reread = run_module.reader(client, docs, store)
+    reread = run_module.reader(client, docs, store, release=RELEASE)
     found = await reread()
     seen = read_snapshot(found)
     state = store.load()

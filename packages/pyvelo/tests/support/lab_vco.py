@@ -5,14 +5,18 @@ from typing import TYPE_CHECKING, Final, cast, final
 import httpx2
 from lab_stages import application_categories, applications, categories, stage_json
 from pyvelo.client import VcoClient
-from pyvelo.core.json import Json
+from pyvelo.config.bindings.helpers import as_object
+from pyvelo.core.json import Json, copy_json
 from pyvelo.testing import make_jsonrpc_response, make_transport
+from pyvelo.testing.answers import READS
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
 ENTERPRISE: Final = "example"
 CALL_CAP: Final = 40
+VERSION_READ: Final = "system/getVersionInfo"
+RELEASE: Final = str(as_object(READS[VERSION_READ].answer)["version"])
 
 type Row = dict[str, Json]
 
@@ -106,6 +110,10 @@ class LabVco:
                 s for s in self.services if s["type"] == params.get("type")
             ],
             "configuration/getIdentifiableApplications": catalogue,
+            **{
+                method: lambda read=read: copy_json(read.answer)
+                for method, read in READS.items()
+            },
         }
         if method not in answers:
             raise AssertionError(f"unexpected call {method}")

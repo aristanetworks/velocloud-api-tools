@@ -71,6 +71,8 @@ class Snapshot:
     """Every listed address group's name by logical ID, read or not."""
     enterprise_id: int | None = None
     """The enterprise the snapshot was read from, when read from a VCO."""
+    release: str | None = None
+    """The VCO's release, such as ``7.0.1.2``, when read from a VCO."""
 
 
 def _object(value: Json) -> dict[str, Json]:

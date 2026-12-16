@@ -7,6 +7,7 @@ from typing import Final
 import pytest
 from execute_helpers import run
 from fake_vco import FakeVco
+from lab_vco import RELEASE
 from pyvelo.config import run as run_module
 from pyvelo.config.compare import compare_resource
 from pyvelo.config.flatten import Flat
@@ -316,7 +317,9 @@ async def test_after_any_verified_step_each_resource_is_built_recorded_or_to_cre
     fake = FakeVco()
     _ = await run(fake, DOCS, tmp_path, limit=k)
     store = FolderStore(tmp_path, DOCS.target.name)
-    found_snapshot = await run_module.reader(fake.client(), DOCS, store)()
+    found_snapshot = await run_module.reader(
+        fake.client(), DOCS, store, release=RELEASE
+    )()
     seen = read_snapshot(found_snapshot)
     state = store.load()
     found = lives(state, DOCS, seen, found_snapshot).by_key

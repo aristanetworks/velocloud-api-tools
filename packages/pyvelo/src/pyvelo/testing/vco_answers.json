@@ -115,5 +115,17 @@
       },
       "source": "code NW00000000 and message recorded 2026-12-14; the rest assumed as the DS00000010 answer"
     }
+  ],
+  "reads": [
+    {
+      "method": "system/getVersionInfo",
+      "answer": {
+        "apiVersion": "7.0.1.2",
+        "build": "R7012-20261216-GA-0000000",
+        "buildType": "GA",
+        "version": "7.0.1.2"
+      },
+      "source": "keys and release recorded 2026-12-16; the build's date and hash invented"
+    }
   ]
 }

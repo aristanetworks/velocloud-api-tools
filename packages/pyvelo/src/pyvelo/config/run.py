@@ -18,7 +18,7 @@ from pyvelo.config.lifecycle import LifecycleError, life_of, scheduled_life
 from pyvelo.config.lives import facts_of, lives
 from pyvelo.config.load import Documents
 from pyvelo.config.model import RESOURCES, ResourceKey
-from pyvelo.config.observe import ObserveError, observe, read_catalogue
+from pyvelo.config.observe import ObserveError, observe, read_catalogue, read_release
 from pyvelo.config.pending import Claims, claims
 from pyvelo.config.plan import Plan, resource_order
 from pyvelo.config.read import (
@@ -48,7 +48,9 @@ def reader(
     client: VcoClientProtocol,
     documents: Documents,
     store: StateStore,
+    *,
     catalogue: GetApplicationsResult | None = None,
+    release: str,
 ) -> Callable[[], Awaitable[Snapshot]]:
     """An observe of the named, recorded and pending objects, renames followed."""
 
@@ -63,6 +65,7 @@ def reader(
             ),
             ids=ids,
             catalogue=catalogue,
+            release=release,
         )
         return followed(found, ids)
 
@@ -182,7 +185,8 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
         return RunReport(None, None, str(error), _NO_CLAIMS, None)
     try:
         catalogue = await read_catalogue(client, enterprise=documents.target.enterprise)
-        reread = reader(client, documents, store, catalogue)
+        release = await read_release(client)
+        reread = reader(client, documents, store, catalogue=catalogue, release=release)
         snapshot = await reread()
     except ObserveError as error:
         return RunReport(None, None, str(error), _NO_CLAIMS, None)

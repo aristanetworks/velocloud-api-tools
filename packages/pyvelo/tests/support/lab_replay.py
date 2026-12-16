@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any, Final, cast
 
 from lab_stages import LAB, application_categories, applications, categories
+from lab_vco import VERSION_READ
 from pyvelo.config.bindings.helpers import as_object, rows_at
 from pyvelo.config.snapshot import (
     EDGE_MODULES,
@@ -27,6 +28,7 @@ type Resources = dict[str, Json]
 RUN: Final = LAB / "runs" / "u1-apply"
 OURS: Final = "ut1-"
 EDGE_SPECIFIC: Final = "Edge Specific Profile"
+UNRECORDED: Final = frozenset({VERSION_READ})
 HUB_NAME: Final = re.compile(r"^(.+)_(\d+)_(\d+)_(\d+)$")
 VNF_NAME: Final = re.compile(r"^(Edge VNF)-(\d+)-\d+$")
 NAMES_WITH_IDS: Final = {
@@ -306,6 +308,7 @@ def lab_edge_module(which: str) -> Row:
 def exchange_differences(
     ids: Ids, lab: tuple[Exchange, ...], fake: list[Exchange], label: str
 ) -> list[str]:
+    fake = [e for e in fake if e.method not in UNRECORDED]
     methods = [e.method for e in lab], [e.method for e in fake]
     found = [] if methods[0] == methods[1] else [f"{label}: methods {methods}"]
     for n, (want, got) in enumerate(zip(lab, fake, strict=False), start=1):

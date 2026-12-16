@@ -9,7 +9,7 @@ import pytest
 from fill_helpers import fill
 from json_strings import strings
 from pyvelo.core.json import Json, is_dict, is_list
-from pyvelo.wire.fills import completed, fill_for, missing
+from pyvelo.wire.fills import completed, contract_of, fill_for, missing
 
 ALLOWED_STRINGS: Final = frozenset({"", "deviceSettings:css:provider"})
 WIRE_KEY: Final = re.compile(r"[a-z][A-Za-z0-9]*")
@@ -78,6 +78,26 @@ def test_a_release_uses_the_fill_of_its_api_contract() -> None:
     assert fill().release == "7.0.1.2"
     assert fill_for("7.0.1.3F") is fill()
     assert fill_for("7.0.2.1M") is fill()
+
+
+@pytest.mark.parametrize(
+    ("release", "contract"),
+    [
+        ("6.1.0.3", (6, 1)),
+        ("6.4.2.1F", (6, 4)),
+        ("7.0.0.0", (7, 0, 0)),
+        ("7.0.1.2", (7, 0, 1)),
+        ("7.0.1.2F", (7, 0, 1)),
+        ("7.0.2.1M", (7, 0, 1)),
+        ("7.0.1.2M", None),
+        ("7.0", None),
+        ("7.0.1.2X", None),
+    ],
+)
+def test_a_release_names_its_api_contract(
+    release: str, contract: tuple[int, ...] | None
+) -> None:
+    assert contract_of(release) == contract
 
 
 @pytest.mark.parametrize("release", ["7.0.2.1", "7.0.1.2M", "6.4.0.1", "7.0.1"])
