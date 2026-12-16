@@ -175,6 +175,10 @@ REFUSALS: Final[Mapping[Life, str]] = {
         "{label}: replaced outside the run: its ID line holds {recorded}, but the"
         " VCO object with its name has ID {found}; restore the object or drop its line"
     ),
+    Life.LOST_UNMARKED: (
+        "{label}: the object this run created (ID {recorded}) is gone or renamed;"
+        " restore it or drop its line"
+    ),
 }
 
 
