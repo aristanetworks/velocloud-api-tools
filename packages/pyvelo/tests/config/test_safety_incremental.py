@@ -13,12 +13,12 @@ from pyvelo.config.load import Documents
 from pyvelo.config.model import ResourceKey, Target
 from pyvelo.config.plan import Plan, plan_offline
 from pyvelo.config.read import Seen
-from pyvelo.config.safety import ScheduleRefused, check_steps
+from pyvelo.config.safety import ScheduleRefused
 from pyvelo.config.safety_state import State
 from pyvelo.config.schedule import schedule
 from pyvelo.config.steps import Step, steps_for
 from schedule_documents import DOCS, SPOKE_1
-from schedule_helpers import between, observed_flats, outcome
+from schedule_helpers import between, checked_steps, observed_flats, outcome
 from timing import fastest
 
 type Outcome = tuple[str, ...] | ScheduleRefused
@@ -47,7 +47,7 @@ def both_checks(
     defaulted = with_defaults(docs, observed_flats(observed))
 
     def run() -> tuple[str, ...]:
-        return check_steps(steps, plan, defaulted, observed, {})
+        return checked_steps(steps, plan, defaulted, observed)
 
     touched = outcome(run)
     with patch.object(State, "touched", everything):

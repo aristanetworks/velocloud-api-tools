@@ -20,7 +20,13 @@ from pyvelo.config.model import RESOURCES, ResourceKey
 from pyvelo.config.observe import ObserveError, observe, read_catalogue
 from pyvelo.config.pending import Claims, claims
 from pyvelo.config.plan import Plan, resource_order
-from pyvelo.config.read import Observation, Seen, observed_flat, read_snapshot
+from pyvelo.config.read import (
+    Observation,
+    Seen,
+    observed_flat,
+    observed_flats,
+    read_snapshot,
+)
 from pyvelo.config.referrers import foreign_references
 from pyvelo.config.run_report import RunReport, Stuck, guard_reason
 from pyvelo.config.safety import ScheduleRefused
@@ -76,7 +82,7 @@ def context_of(  # noqa: PLR0913 (the parts of a run's context)
 ) -> Context:
     """The context *steps* run in, from what was observed and stored."""
     seen = read_snapshot(snapshot) if observations is None else observations
-    observed = {key: observed_flat(o) for key, o in seen.items()}
+    observed = observed_flats(seen)
     return Context(
         client=client,
         reread=reread,

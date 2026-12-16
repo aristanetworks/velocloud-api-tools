@@ -18,7 +18,7 @@ from pyvelo.config.markers import references
 from pyvelo.config.model import ResourceKey, Wanted
 from pyvelo.config.operations import needs
 from pyvelo.config.plan import Plan, holds_refusals, resource_order
-from pyvelo.config.read import Seen, observed_flat
+from pyvelo.config.read import Seen, observed_flats
 from pyvelo.config.referrers import Foreign
 from pyvelo.config.safety import ScheduleRefused, check_steps, schedule_inputs
 from pyvelo.config.schedule_cascade import (
@@ -147,7 +147,8 @@ def _build(found: Found, created: set[ResourceKey], wanted: Wanted) -> list[Step
             first = heads_cycle[0]
             if len(heads_cycle) > 1:
                 labels = ", ".join(key.label for key in heads_cycle)
-                _refuse([f"{labels} each need another of them before their create"])
+                problem = f"{labels} each need another of them before their create"
+                raise ScheduleRefused("refused", (problem,))
             steps += found[first].build[: heads[first]]
         steps += [s for m in members for s in found[m].build[heads[m] :]]
     return steps
@@ -184,10 +185,9 @@ def schedule(
     """*plan* as ordered steps, checked offline; raises ScheduleRefused."""
     if holds_refusals(plan):
         _refuse(_plan_problems(plan))
-    defaulted = with_defaults(
-        desired, {k: observed_flat(o) for k, o in observed.items()}
-    )
-    comparisons, wanted = schedule_inputs(plan, defaulted)
+    defaulted = with_defaults(desired, observed_flats(observed))
+    inputs = schedule_inputs(plan, defaulted)
+    comparisons, wanted = inputs.comparisons, inputs.wanted
 
     def steps(c: ResourceComparison, paths: Iterable[FieldPath] = ()) -> ResourceSteps:
         return steps_for(c, wanted.get(c.key), observed.get(c.key), set(paths))
@@ -208,6 +208,6 @@ def schedule(
     rewritten = add_rewrites(found, comparisons, wanted, observed)
     created = {k for k, c in comparisons.items() if c.action is Action.CREATE}
     ordered = (*_build(found, created, wanted), *_remove(found, observed))
-    reported = check_steps(ordered, plan, defaulted, observed, foreign or {})
+    reported = check_steps(ordered, inputs, observed, foreign or {})
     held = [h for k in sorted(found, key=resource_order) for h in found[k].held]
     return Schedule(ordered, (*held, *rewritten), reported)

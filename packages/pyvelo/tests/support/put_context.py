@@ -1,13 +1,15 @@
 import functools
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Final
+from typing import Final, NamedTuple
 
 from lab_stages import FIXTURES, Stage, snapshot
 from pyvelo.config import bindings, identity
-from pyvelo.config.bindings.base import Names, SegmentBinding, Unrepresentable
+from pyvelo.config.bindings.base import Names, Read, Unrepresentable
 from pyvelo.config.bindings.desired import Desired
 from pyvelo.config.identity import Wire
 from pyvelo.config.model import ResourceKey
+from pyvelo.config.snapshot import EdgeWire, ProfileWire
 
 VERSION: Final = "1797198871164"
 REGISTRIES: Final = {
@@ -39,13 +41,32 @@ def wire_of(stage: str, key: ResourceKey, root: Path = FIXTURES) -> Wire:
     return identity.wire_of(snapshot(stage, root), key)
 
 
-def holds(binding: Any, wire: Wire, stage: Stage) -> bool:
-    found = binding.get(wire, names_at(stage[1], stage[0]))
-    if isinstance(found, Unrepresentable):
-        return True
-    return isinstance(binding, SegmentBinding) and any(
-        isinstance(v, Unrepresentable) for v in found.values()
-    )
+class Readings(NamedTuple):
+    resource: dict[str, Read[object]]
+    segment: dict[str, Read[Mapping[str, Read[object]]]]
+
+    def held(self) -> frozenset[str]:
+        unread = {f for f, r in self.resource.items() if isinstance(r, Unrepresentable)}
+        return frozenset(unread) | {
+            f
+            for f, r in self.segment.items()
+            if isinstance(r, Unrepresentable)
+            or any(isinstance(v, Unrepresentable) for v in r.values())
+        }
+
+
+def readings(wire: Wire, names: Names) -> Readings:
+    if isinstance(wire, ProfileWire):
+        return Readings(
+            {b.field: b.get(wire, names) for b in bindings.PROFILE},
+            {b.field: b.get(wire, names) for b in bindings.PROFILE_SEGMENT},
+        )
+    if isinstance(wire, EdgeWire):
+        return Readings(
+            {b.field: b.get(wire, names) for b in bindings.EDGE},
+            {b.field: b.get(wire, names) for b in bindings.EDGE_SEGMENT},
+        )
+    return Readings({b.field: b.get(wire, names) for b in bindings.ADDRESS_GROUP}, {})
 
 
 @functools.cache
@@ -54,6 +75,7 @@ def held_skips(stage: Stage) -> frozenset[tuple[ResourceKey, str]]:
     for key in resources_at(stage[1], stage[0]):
         wire = wire_of(stage[1], key, stage[0])
         registry = REGISTRIES[key.kind]
-        held = {b.source for b in registry if holds(b, wire, stage)}
+        fields = readings(wire, names_at(stage[1], stage[0])).held()
+        held = {b.source for b in registry if b.field in fields}
         found |= {(key, b.field) for b in registry if b.source in held}
     return frozenset(found)

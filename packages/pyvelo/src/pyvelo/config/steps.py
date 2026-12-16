@@ -17,10 +17,10 @@ from typing import Final
 from pyvelo.config import operations as ops
 from pyvelo.config.bindings import BY_KIND
 from pyvelo.config.bindings.base import OPERATED, Source
+from pyvelo.config.bindings.field_ops import FieldOperations, checked_operations
 from pyvelo.config.bindings.resources_ops import (
     CREATION_CALLS,
     CREATION_WRITES,
-    FieldOperations,
     assign_operations,
     create_operation,
     delete_operation,
@@ -31,7 +31,7 @@ from pyvelo.config.bindings.vpn_ops import vpn_operations
 from pyvelo.config.compare import Action, FieldChange, FieldOutcome, ResourceComparison
 from pyvelo.config.flatten import FieldPath, starts_with
 from pyvelo.config.location import Location
-from pyvelo.config.model import Resource, ResourceKey
+from pyvelo.config.model import Resource, ResourceKey, segments_of
 from pyvelo.config.operations import Operation, Outcomes, Refused, phase_of
 from pyvelo.config.operations.record import Phase
 from pyvelo.config.ownership import Kind
@@ -40,18 +40,20 @@ from pyvelo.config.snapshot import Module
 from pyvelo.core.json import ABSENT
 
 SOURCE_ORDER: Final[tuple[Module, ...]] = ("deviceSettings", "QOS", "firewall")
-FIELD_OPERATIONS: Final[Mapping[tuple[Kind, str], FieldOperations]] = {
-    ("Edge", "profile"): assign_operations,
-    ("Edge", "licence"): licence_operations,
-    ("AddressGroup", "prefixes"): prefix_operations,
-    ("Profile", "vpn"): vpn_operations,
-}
 _RESOURCE_SOURCES: Final[Mapping[Kind, Mapping[str, Source]]] = {
     kind: {b.field: b.source for b in r.resource} for kind, r in BY_KIND.items()
 }
 _SEGMENT_SOURCES: Final[Mapping[Kind, Mapping[str, Source]]] = {
     kind: {b.field: b.source for b in r.segment} for kind, r in BY_KIND.items()
 }
+FIELD_OPERATIONS: Final = checked_operations(
+    {
+        ("Edge", "profile"): assign_operations,
+        ("Edge", "licence"): licence_operations,
+        ("AddressGroup", "prefixes"): prefix_operations,
+        ("Profile", "vpn"): vpn_operations,
+    }
+)
 _UNBOUND: Final = frozenset({"kind", "name", "version"})
 _BUILDING: Final = frozenset({Action.CREATE, Action.UPDATE, Action.DRIFT})
 
@@ -129,13 +131,12 @@ def source_of(kind: Kind, field: FieldPath) -> Source | None:
     return sources[kind][at.name]
 
 
-def _value(resource: Resource | None, field: FieldPath) -> object:
+def _value(resource: Resource | None, at: Location) -> object:
     if resource is None:
         return None
-    if (at := Location.of(field)) is not None and at.segment is not None:
-        segments: Mapping[str, object] = getattr(resource, "segments", None) or {}
-        return getattr(segments.get(at.segment), at.name, None)
-    return getattr(resource, field[0], None)
+    if at.segment is not None:
+        return getattr(segments_of(resource).get(at.segment), at.name, None)
+    return getattr(resource, at.name, None)
 
 
 def holding(
@@ -151,16 +152,10 @@ def holding(
     )
 
 
-def _field_operations(kind: Kind, field: FieldPath) -> FieldOperations | None:
-    at = Location.of(field)
-    entry = None if at is None else FIELD_OPERATIONS.get((kind, at.name))
-    if at is None or entry is None:
-        return None
-    on_resource = at.name in _RESOURCE_SOURCES.get(kind, {})
-    on_segment = at.name in _SEGMENT_SOURCES.get(kind, {})
-    if on_resource and on_segment:
-        raise TypeError(f"{kind} {at.name} is bound on the resource and its segments")
-    return entry if (on_segment if at.segment else on_resource) else None
+def _field_operations(kind: Kind, at: Location) -> FieldOperations | None:
+    entry = FIELD_OPERATIONS.get((kind, at.name))
+    on_segment = at.segment is not None
+    return entry if entry is not None and entry.on_segment == on_segment else None
 
 
 def _operations(
@@ -173,12 +168,12 @@ def _operations(
     shown = observed.shown if observed is not None else frozenset()
     found: dict[FieldPath, Outcomes] = {}
     for field in sorted(fields):
-        if (entry := _field_operations(key.kind, field)) is not None:
-            segment = at.segment if (at := Location.of(field)) is not None else None
-            before, after = _value(seen, field), _value(desired, field)
+        at = Location.of(field)
+        if at is not None and (entry := _field_operations(key.kind, at)) is not None:
+            before, after = _value(seen, at), _value(desired, at)
             found[field] = [
                 r
-                for r in entry(key, segment, before, after)
+                for r in entry(key, at.segment, before, after)
                 if isinstance(r, Refused) or not r.done(shown)
             ]
     return found

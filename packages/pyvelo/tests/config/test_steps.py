@@ -1,7 +1,8 @@
 import pytest
 from pyvelo.config import steps
-from pyvelo.config.bindings import BY_KIND
+from pyvelo.config.bindings import BY_KIND, Registries, field_ops
 from pyvelo.config.bindings.base import OPERATED
+from pyvelo.config.bindings.resources_ops import licence_operations
 from pyvelo.config.compare import (
     Action,
     FieldChange,
@@ -13,7 +14,7 @@ from pyvelo.config.flatten import FieldPath, flatten
 from pyvelo.config.model import Resource, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.profile import Segment
-from pyvelo.config.operations import Operation, Refused
+from pyvelo.config.operations import Outcomes, Refused
 from pyvelo.config.operations.delete import DeleteEdge
 from pyvelo.config.read import Observation, observed_flat
 from pyvelo.config.steps import (
@@ -112,13 +113,6 @@ def test_every_registered_binding_field_has_a_source() -> None:
 
 
 def test_field_operations_cover_the_operation_fields() -> None:
-    fields = {
-        (kind, b.field)
-        for kind, registries in BY_KIND.items()
-        for registry in registries
-        for b in registry
-    }
-    assert FIELD_OPERATIONS.keys() <= fields
     operated = {
         (kind, b.field)
         for kind, registries in BY_KIND.items()
@@ -309,39 +303,37 @@ def test_an_emptied_segment_writes_the_removals_of_its_fields() -> None:
     assert ("segments", GLOBAL_SEGMENT) not in written
 
 
-def test_a_field_operation_runs_only_for_the_level_that_declares_it(
+def test_a_resource_field_operation_skips_a_segment_field_of_its_name(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     ran: list[str | None] = []
 
-    def licence(
-        _key: ResourceKey, segment: str | None, _before: object, _after: object
-    ) -> list[Operation | Refused]:
-        ran.append(segment)
+    def licence(_key: ResourceKey, before: str | None, _after: str | None) -> Outcomes:
+        ran.append(before)
         return []
 
-    monkeypatch.setattr(steps, "FIELD_OPERATIONS", {("Edge", "licence"): licence})
+    entry = field_ops.ResourceFieldOperations(licence_operations.holds, licence)
+    monkeypatch.setattr(steps, "FIELD_OPERATIONS", {("Edge", "licence"): entry})
     monkeypatch.setattr(steps, "_RESOURCE_SOURCES", {"Edge": {}})
     monkeypatch.setattr(steps, "_SEGMENT_SOURCES", {"Edge": {"licence": "QOS"}})
     path = ("segments", GLOBAL_SEGMENT, "licence")
     change = FieldChange(path, FieldOutcome.APPLY, "a", "b", "a")
     comparison = ResourceComparison(SPOKE_1, Action.UPDATE, (change,))
     found = steps_for(comparison, desired(SPOKE_1), SEEN[SPOKE_1])
-    assert ran == [GLOBAL_SEGMENT]
+    assert ran == []
     assert found.build == (Write(SPOKE_1, "QOS", (change,), "build"),)
 
 
-def test_a_field_operation_bound_on_both_levels_is_refused(
+def test_a_field_operation_bound_off_its_level_is_refused(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(steps, "_SEGMENT_SOURCES", {"Edge": {"licence": "QOS"}})
-    path = ("segments", GLOBAL_SEGMENT, "licence")
-    change = FieldChange(path, FieldOutcome.APPLY, "a", "b", "a")
-    comparison = ResourceComparison(SPOKE_1, Action.UPDATE, (change,))
-    with pytest.raises(
-        TypeError, match=r"^Edge licence is bound on the resource and its segments$"
-    ):
-        _ = steps_for(comparison, desired(SPOKE_1), SEEN[SPOKE_1])
+    segment = field_ops.SegmentFieldOperations(licence_operations.holds, lambda *_: [])
+    with pytest.raises(TypeError, match=r"^Edge licence is not bound on the segment"):
+        _ = field_ops.checked_operations({("Edge", "licence"): segment})
+    both = Registries(BY_KIND["Edge"].resource, BY_KIND["Edge"].resource)
+    monkeypatch.setattr(field_ops, "BY_KIND", {"Edge": both})
+    with pytest.raises(TypeError, match=r"^Edge licence is not bound on the resource"):
+        _ = field_ops.checked_operations({("Edge", "licence"): licence_operations})
 
 
 def test_a_hold_on_an_identity_field_holds_every_write() -> None:

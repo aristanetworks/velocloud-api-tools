@@ -58,6 +58,23 @@ class _InMap(BaseModel):
     lans: dict[str, _Lan]
 
 
+class _InAnnotatedMap(BaseModel):
+    lans: dict[str, Annotated[_Lan, "item"]]
+
+
+class _InOptionalItems(BaseModel):
+    lans: tuple[_Lan | None, ...]
+
+
+class _OnItems(BaseModel):
+    owner: Annotated[str, Ref("Profile")]
+    vlans: dict[str, Annotated[str, KeysOf("owner", ("vlans",))]]
+
+
+class _InNestedMap(BaseModel):
+    lans: dict[str, dict[str, _Lan]]
+
+
 class _NoRef(BaseModel):
     owner: str
     vlans: Annotated[dict[str, int], KeysOf("owner", ("vlans",))]
@@ -68,8 +85,10 @@ def resources(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, type[BaseMo
     found: dict[str, type[BaseModel]] = {}
     monkeypatch.setattr(markers, "RESOURCES", found)
     keys_of_sites.cache_clear()
+    keys_of_site.cache_clear()
     yield found
     keys_of_sites.cache_clear()
+    keys_of_site.cache_clear()
 
 
 def test_a_keys_of_in_a_nested_model_resolves_its_via_beside_it(
@@ -80,11 +99,16 @@ def test_a_keys_of_in_a_nested_model_resolves_its_via_beside_it(
     assert (site.path, site.target) == (("lan", "vlans"), "Profile")
 
 
-def test_a_keys_of_in_the_items_of_a_map_is_refused(
-    resources: dict[str, type[BaseModel]],
+@pytest.mark.parametrize(
+    "model", [_InMap, _InAnnotatedMap, _InOptionalItems, _OnItems, _InNestedMap]
+)
+def test_a_keys_of_in_the_items_of_a_map_or_list_is_refused(
+    resources: dict[str, type[BaseModel]], model: type[BaseModel]
 ) -> None:
-    resources["Edge"] = _InMap
-    with pytest.raises(TypeError, match=r"^_InMap\.lans holds a KeysOf in its items$"):
+    resources["Edge"] = model
+    field = "vlans" if model is _OnItems else "lans"
+    message = rf"^{model.__name__}\.{field} holds a KeysOf in its items$"
+    with pytest.raises(TypeError, match=message):
         keys_of_sites()
 
 

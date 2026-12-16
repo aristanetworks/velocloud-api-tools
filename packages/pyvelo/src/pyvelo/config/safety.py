@@ -56,15 +56,17 @@ class ScheduleRefused(Exception):  # noqa: N818 (a refusal, not a failure)
 
 
 class ScheduleInputs(NamedTuple):
-    """The plan's comparisons and the defaulted files' resources, by resource."""
+    """The plan, its comparisons and the defaulted files' resources, by resource."""
 
+    plan: Plan
     comparisons: dict[ResourceKey, ResourceComparison]
     wanted: dict[ResourceKey, Resource]
 
 
 def schedule_inputs(plan: Plan, desired: Documents) -> ScheduleInputs:
     """*plan* and *desired* (the files with their defaults) keyed by resource."""
-    return ScheduleInputs({c.key: c for c in plan.resources}, dict(desired.resources()))
+    comparisons = {c.key: c for c in plan.resources}
+    return ScheduleInputs(plan, comparisons, dict(desired.resources()))
 
 
 def _apply_call(state: State, op: ops.Operation) -> None:
@@ -84,13 +86,17 @@ def _apply_call(state: State, op: ops.Operation) -> None:
 def removed_keys(
     step: Write, path: FieldPath, planned: ResourceComparison | None
 ) -> frozenset[str]:
-    """Entries at *path* *step* removes from, every *planned* leaf removed or gone."""
+    """Entries at *path* *step* removes from, every *planned* leaf removed or gone.
+
+    *planned* is None for a resource with nothing planned; its writes change nothing.
+    """
     gone: dict[str, bool] = {}
     removing: set[str] = set()
-    for change in planned.changes if planned is not None else step.changes:
+    removed_paths = {c.path for c in step.changes if c.desired is ABSENT}
+    for change in planned.changes if planned is not None else ():
         if starts_with(change.path, path) and len(change.path) > len(path):
             entry = change.path[len(path)]
-            written = change in step.changes and change.desired is ABSENT
+            written = change.path in removed_paths
             if written:
                 removing.add(entry)
             absent = change.observed is ABSENT and change.desired is ABSENT
@@ -137,14 +143,10 @@ def _apply_write(
 
 
 def check_steps(
-    steps: Sequence[Step],
-    plan: Plan,
-    desired: Documents,
-    observed: Seen,
-    foreign: Foreign,
+    steps: Sequence[Step], inputs: ScheduleInputs, observed: Seen, foreign: Foreign
 ) -> tuple[str, ...]:
     """The dangling references *observed* already has; raises at a failing step."""
-    comparisons, wanted = schedule_inputs(plan, desired)
+    plan, comparisons, wanted = inputs.plan, inputs.comparisons, inputs.wanted
     base: dict[ResourceKey, FieldState] = dict.fromkeys(observed, "observed")
     state = State(
         wanted,

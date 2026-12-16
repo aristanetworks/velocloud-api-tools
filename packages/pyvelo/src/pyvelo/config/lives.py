@@ -30,7 +30,7 @@ from pyvelo.config.lifecycle import (
 from pyvelo.config.load import Documents
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.plan import resource_order
-from pyvelo.config.read import Seen, observed_flat
+from pyvelo.config.read import Seen, observed_flats
 from pyvelo.config.snapshot import Snapshot
 from pyvelo.config.state import Building, State
 
@@ -98,7 +98,7 @@ def _renamed(
 
 def lives(state: State, documents: Documents, seen: Seen, snapshot: Snapshot) -> Lives:
     """Each resource's life, after the claim and the forget; impossible inputs raise."""
-    observed = {key: observed_flat(o) for key, o in seen.items()}
+    observed = observed_flats(seen)
     unrecorded = state.created_not_applied
     fresh = refreshed(state, observed, documents, unrecorded)
     after = replace(state, building={**state.building, **fresh})
