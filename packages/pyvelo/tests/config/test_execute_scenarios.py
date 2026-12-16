@@ -21,7 +21,6 @@ from schedule_edits import (
     add_lab_vlan,
     add_spoke_b,
     change_corp_vlan_id,
-    load,
     move_spoke_1,
     remove_block_x,
     remove_guest_addresses,
@@ -30,7 +29,7 @@ from schedule_edits import (
     turn_spoke_vpn_off,
     two_hubs,
 )
-from schedule_helpers import copy_hub_and_spokes
+from schedule_helpers import copy_hub_and_spokes, load
 
 SPOKE_WRITE: Final = "write Profile ut1-spoke deviceSettings"
 ROLE_CALL: Final = "enable backhaul ut1-hub-2 on Profile ut1-spoke (Global Segment)"

@@ -5,7 +5,7 @@ from enum import Enum
 from typing import Any, Final
 
 import pytest
-from lab_pair_rows import HUB, HUB_EDGE, SPOKE, SPOKE_1, SPOKE_2, Changes
+from lab_pair_rows import Changes
 from lab_pairs import READ_FRAMES, segment
 from lab_stages import CHECK_STAGES, STAGES, WRITE_CHECKS, snapshot
 from pyvelo.config.flatten import FieldPath, flatten, starts_with, within
@@ -20,6 +20,7 @@ from pyvelo.config.model.profile import Segment
 from pyvelo.config.read import observed_flat, read_snapshot
 from pyvelo.core.json import ABSENT, Json
 from schedule_documents import DOCS
+from schedule_helpers import HUB, HUB_1, SPOKE, SPOKE_1, SPOKE_2
 
 BUILT: Final = "20-spoke1-css-automation"
 LICENCE: Final = (
@@ -136,7 +137,7 @@ EXPECTED: Final[Mapping[Entry, Json | Mark]] = {
     (SPOKE, segment("firewall", "AllowAny")): ALLOW_ANY,
     **policy_entries(SPOKE, "critical-app"),
     (SPOKE_2, ("vlans",)): HELD,
-    (HUB_EDGE, ("licence",)): LICENCE,
+    (HUB_1, ("licence",)): LICENCE,
     (SPOKE_1, ("licence",)): LICENCE,
     (SPOKE_2, ("licence",)): LICENCE,
 }

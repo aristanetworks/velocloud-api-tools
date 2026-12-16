@@ -9,7 +9,7 @@ from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.state import EMPTY, Building, Sending, StateError, forget
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.core.json import Json
-from schedule_documents import GROUP, SPOKE
+from schedule_helpers import GROUP, SPOKE
 
 EDGE = ResourceKey("Edge", "ut1-edge")
 ADDRESS = ("vlans", "corp", "address")

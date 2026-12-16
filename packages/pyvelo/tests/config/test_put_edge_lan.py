@@ -3,7 +3,7 @@ from ipaddress import IPv4Address, IPv4Interface
 from typing import Any, Final
 
 import pytest
-from lab_pair_rows import SPOKE_1, provisioned
+from lab_pair_rows import provisioned
 from lab_pairs import derived_before
 from lab_stages import SPOKE_EDGES_STAGE, edge_at, edited, profile_at, readable
 from put_context import desired_at
@@ -22,6 +22,7 @@ from pyvelo.config.model.edge import EdgeInterface, EdgeVlan
 from pyvelo.config.model.profile import PerEdge
 from pyvelo.config.snapshot import EdgeWire
 from pyvelo.core.json import Json
+from schedule_helpers import SPOKE_1
 from wire_approx import differences
 
 CORP: Final = EdgeVlan(address=IPv4Interface("10.1.10.1/24"))

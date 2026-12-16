@@ -1,7 +1,6 @@
 import copy
 import dataclasses
 from collections.abc import Callable
-from pathlib import Path
 from typing import Any, Final
 
 import pytest
@@ -13,8 +12,8 @@ from pyvelo.config.load import load_documents
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.profile import CloudSecurity, Vpn
 from pyvelo.config.snapshot import ProfileWire
+from schedule_helpers import HUB_AND_SPOKES
 
-DATA: Final = Path(__file__).parent / "hub_and_spokes"
 HUB: Final = "ut1-hub-1"
 ZSCALER: Final = CloudSecurity(service="zscaler-arista-demo", deployment="automated")
 
@@ -62,7 +61,7 @@ def test_backhaul_and_conditional_backhaul() -> None:
 
 
 def test_stage_31_reads_the_vpn_and_cloud_security_the_files_state() -> None:
-    files = load_documents(DATA).profiles
+    files = load_documents(HUB_AND_SPOKES).profiles
     stage = "31-network-service"
     for name in ("ut1-hub", "ut1-spoke"):
         stated = files[name].segments[GLOBAL_SEGMENT]

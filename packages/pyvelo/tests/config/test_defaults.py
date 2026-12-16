@@ -5,7 +5,8 @@ from pyvelo.config.defaults import with_defaults
 from pyvelo.config.flatten import Flat, flatten
 from pyvelo.config.load import Documents
 from pyvelo.config.plan import plan
-from schedule_documents import DOCS, SPOKE_1
+from schedule_documents import DOCS
+from schedule_helpers import SPOKE_1
 
 
 def observed_with(licence: str) -> Flat:

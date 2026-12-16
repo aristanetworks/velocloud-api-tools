@@ -13,9 +13,17 @@ from pyvelo.config.plan import plan_offline
 from pyvelo.config.schedule import schedule
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.steps import Step, Write, render_step
-from schedule_documents import DOCS, HUB, HUB_1, SPOKE, SPOKE_1, SPOKE_2
-from schedule_edits import load
-from schedule_helpers import copy_hub_and_spokes, write
+from schedule_documents import DOCS
+from schedule_helpers import (
+    HUB,
+    HUB_1,
+    SPOKE,
+    SPOKE_1,
+    SPOKE_2,
+    copy_hub_and_spokes,
+    load,
+    write,
+)
 
 HUB_SETTINGS: Final = "write Profile ut1-hub deviceSettings"
 SPOKE_SETTINGS: Final = "write Profile ut1-spoke deviceSettings"

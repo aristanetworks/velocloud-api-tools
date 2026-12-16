@@ -18,14 +18,8 @@ from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.run_report import render_report
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.core.json import Json
-from schedule_documents import (
-    DOCS,
-    GROUP,
-    GROUP_ONLY,
-    SPOKE,
-    with_guest_lease,
-    with_profile,
-)
+from schedule_documents import DOCS, GROUP_ONLY, with_guest_lease, with_profile
+from schedule_helpers import GROUP, SPOKE
 
 INSERT: Final = "enterprise/insertObjectGroup"
 UPDATE: Final = "enterprise/updateObjectGroup"

@@ -19,8 +19,8 @@ from pyvelo.config.plan import Plan, holds_refusals, plan, plan_offline, render_
 from pyvelo.config.read import observed_flat, read_snapshot, render_observations
 from pyvelo.core.json import ABSENT, Value
 from schedule_documents import DOCS
+from schedule_helpers import HUB_AND_SPOKES
 
-DATA = Path(__file__).parent / "hub_and_spokes"
 GOLDEN = Path(__file__).parent / "hub_and_spokes.plan.txt"
 
 
@@ -150,7 +150,7 @@ def test_command_reports_problems(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     broken = tmp_path / "docs"
-    shutil.copytree(DATA, broken)
+    shutil.copytree(HUB_AND_SPOKES, broken)
     (broken / "edges" / "ut1-hub-1.yaml").write_text(
         "kind: Edge\nname: ut1-hub-1\n: [\n"
     )
@@ -159,7 +159,7 @@ def test_command_reports_problems(
 
 
 def test_command_prints_plan(capsys: pytest.CaptureFixture[str]) -> None:
-    assert main(["plan", str(DATA)]) == 0
+    assert main(["plan", str(HUB_AND_SPOKES)]) == 0
     assert capsys.readouterr().out == GOLDEN.read_text()
 
 
@@ -170,7 +170,7 @@ def test_command_exits_3_when_the_plan_holds_refusals(
     monkeypatch.setattr(
         "pyvelo.config.__main__.plan_offline", lambda _: Plan((refused,))
     )
-    assert main(["plan", str(DATA)]) == 3
+    assert main(["plan", str(HUB_AND_SPOKES)]) == 3
     assert capsys.readouterr().out == "refuse Edge e: why\n"
 
 
@@ -194,7 +194,9 @@ def test_observe_command_prints_observations(
 ) -> None:
     observations = read_snapshot(snapshot(stage))
     assert any(o.held for o in observations.values()) is (status == 4)
-    assert main(["observe", str(DATA)], client=LabVco(stage).client()) == status
+    assert (
+        main(["observe", str(HUB_AND_SPOKES)], client=LabVco(stage).client()) == status
+    )
     assert capsys.readouterr().out == render_observations(observations)
 
 
@@ -202,7 +204,7 @@ def test_observe_command_refuses_another_enterprise(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     vco = LabVco(SPOKE_EDGES_STAGE, enterprise="another")
-    assert main(["observe", str(DATA)], client=vco.client()) == 1
+    assert main(["observe", str(HUB_AND_SPOKES)], client=vco.client()) == 1
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "'another', not 'example'" in captured.err
@@ -212,7 +214,7 @@ def test_observe_command_reports_problems(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     broken = tmp_path / "docs"
-    shutil.copytree(DATA, broken)
+    shutil.copytree(HUB_AND_SPOKES, broken)
     (broken / "target.yaml").unlink()
     vco = LabVco(SPOKE_EDGES_STAGE)
     assert main(["observe", str(broken)], client=vco.client()) == 1
@@ -225,7 +227,7 @@ def test_observe_command_needs_credentials(
 ) -> None:
     monkeypatch.delenv("VCO_HOST", raising=False)
     monkeypatch.delenv("VCO_TOKEN", raising=False)
-    assert main(["observe", str(DATA)]) == 1
+    assert main(["observe", str(HUB_AND_SPOKES)]) == 1
     assert "VCO_HOST and VCO_TOKEN" in capsys.readouterr().err
 
 

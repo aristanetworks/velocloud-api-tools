@@ -22,17 +22,11 @@ from pyvelo.config.steps import HoldCause, Write, binding_field, source_of
 from schedule_documents import (
     DEFAULTED,
     DOCS,
-    GROUP,
-    HUB_1,
     SEEN,
-    SPOKE,
-    SPOKE_1,
-    SPOKE_2,
     unlisted,
     with_edge,
     with_new_neighbor,
     with_profile,
-    without,
 )
 from schedule_edits import (
     SPOKE_EDGE_FILES,
@@ -40,20 +34,26 @@ from schedule_edits import (
     remove_guest_addresses,
 )
 from schedule_helpers import (
+    GROUP,
+    HUB_1,
     HUB_AND_SPOKES,
+    SPOKE,
+    SPOKE_1,
+    SPOKE_2,
     copy_hub_and_spokes,
     load,
     observed,
     planned,
     refusal,
     rendered,
+    scheduled,
 )
 
 GOLDEN = HUB_AND_SPOKES.parent / "hub_and_spokes.schedule.txt"
 
 
 def schedule_refusal(docs: Documents, seen: Seen) -> ScheduleRefused:
-    return refusal(lambda: schedule(planned(docs, seen), docs, seen))
+    return refusal(lambda: scheduled(docs, seen))
 
 
 def test_hub_and_spokes_schedule_matches_golden() -> None:
@@ -82,12 +82,12 @@ def test_every_applied_change_is_in_exactly_one_step() -> None:
 
 
 def test_nothing_to_do_schedules_nothing() -> None:
-    assert schedule(planned(DOCS, SEEN), DOCS, SEEN).steps == ()
+    assert scheduled(DOCS, SEEN).steps == ()
 
 
 def test_retiring_everything() -> None:
     docs = replace(DOCS, address_groups={}, profiles={}, edges={})
-    assert rendered(schedule(planned(docs, SEEN), docs, SEEN).steps) == [
+    assert rendered(scheduled(docs, SEEN).steps) == [
         "delete Edge ut1-spoke-1",
         "delete Edge ut1-spoke-2",
         "delete Profile ut1-spoke",
@@ -100,7 +100,7 @@ def test_retiring_everything() -> None:
 def test_held_changes_are_reported_not_scheduled() -> None:
     seen = {**SEEN, HUB_1: Observation(SEEN[HUB_1].value, {("vlans",): "r"})}
     docs = with_edge(DOCS, with_new_neighbor(DOCS.edges[HUB_1.name]))
-    result = schedule(planned(docs, seen), docs, seen)
+    result = scheduled(docs, seen)
     assert result.steps == ()
     assert result.held
     assert {h.resource for h in result.held} == {HUB_1}
@@ -132,7 +132,7 @@ def test_a_refused_plan_is_not_scheduled(monkeypatch: pytest.MonkeyPatch) -> Non
 
     monkeypatch.setattr(schedule_module, "check_steps", unreachable)
     seen = {**SEEN, HUB_1: Observation(SEEN[HUB_1].value, {("vlans",): "r"})}
-    docs = without(with_profile(DOCS, unlisted(DOCS.profiles[SPOKE.name])), HUB_1)
+    docs = with_profile(DOCS, unlisted(DOCS.profiles[SPOKE.name])).without((HUB_1,))
     assert schedule_refusal(docs, seen) == ScheduleRefused(
         "refused",
         ("Edge ut1-hub-1: holds what the files cannot state; deleting it is refused",),
@@ -160,7 +160,7 @@ def test_a_rewrite_skips_an_edge_whose_module_is_held() -> None:
     )
     held = {("segments", GLOBAL_SEGMENT, "bgp"): "r"}
     seen = {**SEEN, SPOKE_2: Observation(SEEN[SPOKE_2].value, held)}
-    result = schedule(planned(docs, seen), docs, seen)
+    result = scheduled(docs, seen)
     assert rendered(result.steps) == [
         "write Profile ut1-spoke deviceSettings",
         "write Edge ut1-spoke-1 deviceSettings",
@@ -185,7 +185,7 @@ def test_a_rewrite_skips_an_edge_whose_module_is_held() -> None:
 
 
 def test_an_address_group_left_out_of_the_files_is_removed() -> None:
-    docs = without(DEFAULTED, GROUP)
+    docs = DEFAULTED.without((GROUP,))
     actions = {c.key: c.action for c in planned(docs, SEEN).resources}
     assert actions[GROUP] is Action.REMOVE
 
@@ -198,8 +198,7 @@ def edited(
     before = load(root)
     for change in edits:
         change(root)
-    after, seen = load(root), observed(before)
-    return schedule(planned(after, seen), after, seen)
+    return scheduled(load(root), observed(before))
 
 
 def edge_writes(result: Schedule) -> dict[str, tuple[str, list[FieldPath]]]:

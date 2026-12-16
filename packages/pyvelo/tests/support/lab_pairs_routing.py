@@ -1,29 +1,19 @@
 from typing import Final
 
-from lab_pair_rows import (
-    BGP,
-    CLOUD_SECURITY,
-    HUB,
-    HUB_EDGE,
-    INTERFACES,
-    SPOKE,
-    VPN,
-    Pair,
-    check,
-    lab,
-)
+from lab_pair_rows import BGP, CLOUD_SECURITY, INTERFACES, VPN, Pair, check, lab
 from lab_stages import FIXTURES
 from pyvelo.config.model import ResourceKey
+from schedule_helpers import HUB, HUB_1, SPOKE
 
 ROUTING_PAIRS: Final = (
     lab(
         "04-hub-edge-provisioned",
         "05-hub-edge-ge4-bgp",
-        HUB_EDGE,
+        HUB_1,
         INTERFACES,
         clean=False,
     ),
-    lab("04-hub-edge-provisioned", "05-hub-edge-ge4-bgp", HUB_EDGE, BGP, clean=False),
+    lab("04-hub-edge-provisioned", "05-hub-edge-ge4-bgp", HUB_1, BGP, clean=False),
     check(
         "14-bgp-off",
         ("0-setup", "1-bgp-off-only"),

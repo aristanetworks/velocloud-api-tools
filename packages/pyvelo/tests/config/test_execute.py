@@ -32,14 +32,8 @@ from pyvelo.config.operations.create import CreateProfile, ProvisionEdge
 from pyvelo.config.state import state_after, with_changes
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.steps import Call, Write
-from schedule_documents import (
-    DOCS,
-    HUB,
-    SPOKE,
-    SPOKE_1,
-    with_guest_lease,
-    with_profile,
-)
+from schedule_documents import DOCS, with_guest_lease, with_profile
+from schedule_helpers import HUB, SPOKE, SPOKE_1
 
 CHANGED: Final = (
     "QOS of Profile ut1-spoke changed outside the run since it was read; nothing sent"

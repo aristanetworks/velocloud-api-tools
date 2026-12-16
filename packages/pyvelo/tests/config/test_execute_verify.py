@@ -17,16 +17,15 @@ from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.operations.roles import DisableBackhaul
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.steps import Call
-from schedule_documents import DOCS, HUB_1, SPOKE
+from schedule_documents import DOCS
 from schedule_edits import (
     GROUP_FILE,
     add_hub_2,
     add_spoke_b,
-    load,
     move_spoke_1,
     swap_spoke_hub,
 )
-from schedule_helpers import copy_hub_and_spokes, edit
+from schedule_helpers import HUB_1, SPOKE, copy_hub_and_spokes, edit, load
 
 NOT_SHOWN: Final = "the re-read does not show the call's effect"
 type Edits = tuple[Callable[[Path], None], ...]

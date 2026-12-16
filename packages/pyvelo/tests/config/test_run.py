@@ -32,18 +32,8 @@ from pyvelo.config.schedule_io import plan_from, render_schedule
 from pyvelo.config.state import Building, State
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.steps import ResourceSteps, render_step, steps_for
-from schedule_documents import (
-    DOCS,
-    GROUP,
-    GROUP_ONLY,
-    HUB,
-    HUB_1,
-    SEEN,
-    SPOKE,
-    SPOKE_1,
-    SPOKE_2,
-    with_edge,
-)
+from schedule_documents import DOCS, GROUP_ONLY, SEEN, with_edge
+from schedule_helpers import GROUP, HUB, HUB_1, SPOKE, SPOKE_1, SPOKE_2
 
 INSERT_GROUP: Final = "enterprise/insertObjectGroup"
 GE1: Final[FieldPath] = ("models", "edge6X0", "interfaces", "GE1")

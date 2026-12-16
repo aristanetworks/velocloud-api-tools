@@ -10,7 +10,6 @@ from pyvelo.config import bindings
 from pyvelo.config.bindings.base import Source
 from pyvelo.config.bindings.vpn_get import shown_roles
 from pyvelo.config.defaults import with_defaults
-from pyvelo.config.flatten import Flat
 from pyvelo.config.load import Documents, load_documents
 from pyvelo.config.model import Edge, Profile, Resource, ResourceKey, Target
 from pyvelo.config.model.common import GLOBAL_SEGMENT
@@ -25,18 +24,25 @@ from pyvelo.config.operations.create import (
 from pyvelo.config.operations.roles import DisableBackhaul, EnableBackhaul, EnableHub
 from pyvelo.config.ownership import Kind
 from pyvelo.config.plan import Plan
-from pyvelo.config.read import Observation, Seen, observed_flat, read_snapshot
+from pyvelo.config.read import Observation, Seen, observed_flats, read_snapshot
 from pyvelo.config.referrers import Foreign
 from pyvelo.config.safety import ScheduleRefused, check_steps, schedule_inputs
+from pyvelo.config.schedule import Schedule, schedule
 from pyvelo.config.schedule_io import plan_from
 from pyvelo.config.steps import Call, Step, Write, render_step
 from pyvelo.config.validate import check
 
 HUB_AND_SPOKES: Final = Path(__file__).parents[1] / "config" / "hub_and_spokes"
+GROUP: Final = ResourceKey("AddressGroup", "ut1-dc-servers")
+HUB: Final = ResourceKey("Profile", "ut1-hub")
+SPOKE: Final = ResourceKey("Profile", "ut1-spoke")
+HUB_1: Final = ResourceKey("Edge", "ut1-hub-1")
+SPOKE_1: Final = ResourceKey("Edge", "ut1-spoke-1")
+SPOKE_2: Final = ResourceKey("Edge", "ut1-spoke-2")
 _TEMPLATE_STAGES: Final = (
-    ("02-hub-profile-created", ResourceKey("Profile", "ut1-hub")),
-    ("04-hub-edge-provisioned", ResourceKey("Edge", "ut1-hub-1")),
-    ("07-spoke-profile-created", ResourceKey("Profile", "ut1-spoke")),
+    ("02-hub-profile-created", HUB),
+    ("04-hub-edge-provisioned", HUB_1),
+    ("07-spoke-profile-created", SPOKE),
 )
 
 
@@ -60,10 +66,6 @@ def observed(docs: Documents) -> dict[ResourceKey, Observation]:
 
 def load(root: Path) -> Documents:
     return check(load_documents(root))
-
-
-def observed_flats(seen: Seen) -> dict[ResourceKey, Flat]:
-    return {key: observed_flat(o) for key, o in seen.items()}
 
 
 def solo_example() -> tuple[Target, Drawn]:
@@ -102,6 +104,16 @@ def write(root: Path, file: str, text: str) -> None:
 
 def drop(root: Path, file: str | PurePosixPath) -> None:
     (root / file).unlink()
+
+
+def scheduled(
+    docs: Documents,
+    recorded: Seen,
+    unrecorded: Seen | None = None,
+    foreign: Foreign | None = None,
+) -> Schedule:
+    seen = {**recorded, **(unrecorded or {})}
+    return schedule(planned(docs, seen, recorded), docs, seen, foreign)
 
 
 def checked_steps(
@@ -175,10 +187,9 @@ def templates() -> dict[ResourceKey, Resource]:
     found: dict[ResourceKey, Resource] = {
         key: stage_read(stage, key).value for stage, key in _TEMPLATE_STAGES
     }
-    for name in ("ut1-spoke-1", "ut1-spoke-2"):
-        found[ResourceKey("Edge", name)] = just_provisioned(docs.edges[name])
-    group = ResourceKey("AddressGroup", "ut1-dc-servers")
-    found[group] = docs.address_groups[group.name]
+    for edge in (SPOKE_1, SPOKE_2):
+        found[edge] = just_provisioned(docs.edges[edge.name])
+    found[GROUP] = docs.address_groups[GROUP.name]
     return found
 
 

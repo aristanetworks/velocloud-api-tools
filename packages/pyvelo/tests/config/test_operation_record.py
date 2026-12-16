@@ -50,7 +50,8 @@ from pyvelo.config.operations.roles import DisableBackhaul, EnableBackhaul, Enab
 from pyvelo.config.ownership import Kind
 from pyvelo.config.read import read_snapshot
 from pyvelo.config.steps import FIELD_OPERATIONS, source_of
-from schedule_documents import DEFAULTED, GROUP, HUB, HUB_1, SPOKE, SPOKE_1
+from schedule_documents import DEFAULTED
+from schedule_helpers import GROUP, HUB, HUB_1, SPOKE, SPOKE_1
 
 NET: Final = (IPv4Network("10.9.0.0/24"),)
 NET_OLD: Final = (IPv4Network("10.8.0.0/24"),)
