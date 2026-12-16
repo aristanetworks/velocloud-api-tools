@@ -39,7 +39,6 @@ from schedule_edits import (
 )
 from schedule_helpers import (
     HUB_AND_SPOKES,
-    between,
     copy_hub_and_spokes,
     just_provisioned,
     load,
@@ -63,11 +62,6 @@ def run(
 ) -> Schedule:
     seen = {**recorded, **(unrecorded or {})}
     return schedule(planned(docs, seen, recorded), docs, seen, foreign)
-
-
-def scheduled(before: Documents, after: Documents) -> Schedule:
-    p, seen = between(before, after)
-    return schedule(p, after, seen)
 
 
 def holding_spoke_2_vlans(before: Documents, after: Documents) -> Schedule:
@@ -124,7 +118,7 @@ def test_adding_a_vlan_writes_the_profile_then_the_edges(
     before: Documents, root: Path
 ) -> None:
     add_lab_vlan(root)
-    assert rendered(scheduled(before, load(root)).steps) == [
+    assert rendered(run(load(root), observed(before)).steps) == [
         PROFILE_WRITE,
         *EDGE_WRITES,
     ]
@@ -135,14 +129,14 @@ def test_removing_a_vlan_is_the_profile_write_alone(
 ) -> None:
     remove_guest_vlan(root)
     remove_guest_addresses(root, *SPOKE_EDGE_FILES)
-    assert rendered(scheduled(before, load(root)).steps) == [PROFILE_WRITE]
+    assert rendered(run(load(root), observed(before)).steps) == [PROFILE_WRITE]
 
 
 def test_adding_and_removing_a_vlan_together(before: Documents, root: Path) -> None:
     add_lab_vlan(root)
     remove_guest_vlan(root)
     remove_guest_addresses(root, *SPOKE_EDGE_FILES)
-    result = scheduled(before, load(root))
+    result = run(load(root), observed(before))
     assert rendered(result.steps) == [PROFILE_WRITE, *EDGE_WRITES]
     for step in result.steps[1:]:
         assert isinstance(step, Write)
@@ -176,7 +170,7 @@ def test_vlan_id_change_on_a_trunk_rewrites_the_edges(
     before: Documents, root: Path
 ) -> None:
     change_corp_vlan_id(root)
-    result = scheduled(before, load(root))
+    result = run(load(root), observed(before))
     assert rendered(result.steps) == [PROFILE_WRITE, *EDGE_WRITES]
     assert [w.changes for w in result.steps[1:] if isinstance(w, Write)] == [(), ()]
 
@@ -185,7 +179,7 @@ def test_moving_an_edge_to_another_profile(root: Path) -> None:
     add_spoke_b(root)
     before = load(root)
     move_spoke_1(root)
-    result = scheduled(before, load(root))
+    result = run(load(root), observed(before))
     assert rendered(result.steps) == [
         "assign Edge ut1-spoke-1 to ut1-spoke-b",
         "write Edge ut1-spoke-1 deviceSettings",
@@ -209,7 +203,7 @@ def test_swapping_a_spoke_profiles_hub(root: Path) -> None:
     add_hub_2(root)
     before = load(root)
     swap_spoke_hub(root)
-    result = scheduled(before, load(root))
+    result = run(load(root), observed(before))
     assert rendered(result.steps) == [
         "enable hub ut1-hub-2 on Profile ut1-spoke (Global Segment)",
         "enable backhaul ut1-hub-2 on Profile ut1-spoke (Global Segment)",
@@ -272,7 +266,7 @@ def test_retiring_hubs_that_list_each_other_is_refused(tmp_path: Path) -> None:
 def test_removing_a_firewall_rule_and_its_address_group(
     before: Documents, root: Path
 ) -> None:
-    result = scheduled(before, remove_block_x(root))
+    result = run(remove_block_x(root), observed(before))
     assert rendered(result.steps) == [
         "write Profile ut1-spoke firewall",
         "delete AddressGroup ut1-dc-servers",
