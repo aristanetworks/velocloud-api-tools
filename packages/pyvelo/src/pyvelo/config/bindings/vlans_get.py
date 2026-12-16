@@ -202,7 +202,10 @@ def read_vlan(raw: dict[str, Json], segments: dict[int, str]) -> Read[tuple[str,
     row = typed(label, raw, _Network)
     if isinstance(row, Unrepresentable):
         return row
-    if problem := expect(label, raw, TYPICAL, IF_PRESENT):
+    # The VCO UI shows an absent or null pingResponse as off.
+    ping = raw.get("pingResponse")
+    ping_response: dict[str, Json] = {"pingResponse": False if ping is None else ping}
+    if problem := expect(label, raw | ping_response, TYPICAL, IF_PRESENT):
         return problem
     segment = segments.get(row["segmentId"])
     if segment is None:

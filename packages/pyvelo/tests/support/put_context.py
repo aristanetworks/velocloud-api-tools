@@ -1,16 +1,27 @@
 import functools
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Final, NamedTuple
+from typing import Any, Final, NamedTuple
 
+from hypothesis import HealthCheck, settings
 from lab_stages import FIXTURES, Stage, snapshot
 from pyvelo.config import bindings, identity
 from pyvelo.config.bindings.base import Names, Read, Unrepresentable
 from pyvelo.config.bindings.desired import Desired
+from pyvelo.config.bindings.puts import Put, SegmentPut
 from pyvelo.config.identity import Wire
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
 
+type AnyPut = Put[Any, Any] | SegmentPut[Any, Any]
+
+LAWS: Final = settings(
+    max_examples=settings().max_examples
+    if settings.get_current_profile_name() == "deep"
+    else 10,
+    deadline=None,
+    suppress_health_check=[HealthCheck.too_slow, HealthCheck.data_too_large],
+)
 VERSION: Final = "1797198871164"
 REGISTRIES: Final = {
     kind: (*r.resource, *r.segment) for kind, r in bindings.BY_KIND.items()

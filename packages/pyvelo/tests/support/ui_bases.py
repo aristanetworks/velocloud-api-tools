@@ -17,6 +17,10 @@ def _profile() -> dict[str, Any]:
     return json.loads(PROFILE_FILE.read_text())
 
 
+def ui_profile_modules() -> dict[str, Any]:
+    return copy.deepcopy(_profile())
+
+
 def _entry_for(
     entries: Sequence[Mapping[str, Any]], descriptor: Mapping[str, Any]
 ) -> dict[str, Any]:
