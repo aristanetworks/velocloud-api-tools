@@ -1,4 +1,16 @@
-from pyvelo.config.markers import KeysOfSite, keys_of_sites, map_keys, marker_sites
+from collections.abc import Iterator
+from typing import Annotated
+
+import pytest
+from pydantic import BaseModel
+from pyvelo.config import markers
+from pyvelo.config.markers import (
+    KeysOfSite,
+    keys_of_site,
+    keys_of_sites,
+    map_keys,
+    marker_sites,
+)
 from pyvelo.config.model import Edge, ResourceKey
 from pyvelo.config.ownership import KeysOf, Ref
 
@@ -30,3 +42,55 @@ def test_a_ref_site_targets_the_resource_it_names() -> None:
 def test_map_keys_keep_the_map_order() -> None:
     assert map_keys({"b": 1, "a": 2}) == ("b", "a")
     assert map_keys(None, ("vlans",)) == ()
+
+
+class _Lan(BaseModel):
+    owner: Annotated[str, Ref("Profile")]
+    vlans: Annotated[dict[str, int], KeysOf("owner", ("vlans",))]
+
+
+class _Nested(BaseModel):
+    profile: Annotated[str, Ref("Edge")]
+    lan: _Lan
+
+
+class _InMap(BaseModel):
+    lans: dict[str, _Lan]
+
+
+class _NoRef(BaseModel):
+    owner: str
+    vlans: Annotated[dict[str, int], KeysOf("owner", ("vlans",))]
+
+
+@pytest.fixture
+def resources(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, type[BaseModel]]]:
+    found: dict[str, type[BaseModel]] = {}
+    monkeypatch.setattr(markers, "RESOURCES", found)
+    keys_of_sites.cache_clear()
+    yield found
+    keys_of_sites.cache_clear()
+
+
+def test_a_keys_of_in_a_nested_model_resolves_its_via_beside_it(
+    resources: dict[str, type[BaseModel]],
+) -> None:
+    resources["Edge"] = _Nested
+    site = keys_of_site("Edge", ("lan", "vlans"))
+    assert (site.path, site.target) == (("lan", "vlans"), "Profile")
+
+
+def test_a_keys_of_in_the_items_of_a_map_is_refused(
+    resources: dict[str, type[BaseModel]],
+) -> None:
+    resources["Edge"] = _InMap
+    with pytest.raises(TypeError, match=r"^_InMap\.lans holds a KeysOf in its items$"):
+        keys_of_sites()
+
+
+def test_a_keys_of_whose_via_is_not_a_ref_is_refused(
+    resources: dict[str, type[BaseModel]],
+) -> None:
+    resources["Edge"] = _NoRef
+    with pytest.raises(TypeError, match=r"^_NoRef\.owner is not a Ref field$"):
+        keys_of_sites()

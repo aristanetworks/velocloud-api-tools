@@ -47,17 +47,7 @@ def with_guest_lease(profile: Profile, hours: int) -> Profile:
 
 
 def without(docs: Documents, *keys: ResourceKey) -> Documents:
-    return replace(
-        docs,
-        profiles={
-            n: p
-            for n, p in docs.profiles.items()
-            if ResourceKey("Profile", n) not in keys
-        },
-        edges={
-            n: e for n, e in docs.edges.items() if ResourceKey("Edge", n) not in keys
-        },
-    )
+    return docs.without(keys)
 
 
 def without_guest_profile(profile: Profile, name: str | None = None) -> Profile:

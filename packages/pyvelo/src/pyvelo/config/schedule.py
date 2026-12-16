@@ -94,6 +94,10 @@ def _ordered(
         {of[d] for m in members for d in after.get(m, ())} - {i}
         for i, members in enumerate(components)
     ]
+    unblocks: list[list[int]] = [[] for _ in components]
+    for j, waiting in enumerate(waits):
+        for i in waiting:
+            unblocks[i].append(j)
     ready = [
         (resource_order(c[0]), i) for i, c in enumerate(components) if not waits[i]
     ]
@@ -102,11 +106,10 @@ def _ordered(
     while ready:
         i = heapq.heappop(ready)[1]
         order.append(components[i])
-        for j, waiting in enumerate(waits):
-            if i in waiting:
-                waiting.discard(i)
-                if not waiting:
-                    heapq.heappush(ready, (resource_order(components[j][0]), j))
+        for j in unblocks[i]:
+            waits[j].discard(i)
+            if not waits[j]:
+                heapq.heappush(ready, (resource_order(components[j][0]), j))
     return order
 
 
@@ -143,7 +146,11 @@ def _build(found: Found, created: set[ResourceKey], wanted: Wanted) -> list[Step
             m: set(members) & {n for s in found[m].build[: heads[m]] for n in _needs(s)}
             for m in members
         }
-        for (first,) in _ordered(members, creates):
+        for heads_cycle in _ordered(members, creates):
+            first = heads_cycle[0]
+            if len(heads_cycle) > 1:
+                labels = ", ".join(key.label for key in heads_cycle)
+                _refuse([f"{labels} each need another of them before their create"])
             steps += found[first].build[: heads[first]]
         steps += [s for m in members for s in found[m].build[heads[m] :]]
     return steps

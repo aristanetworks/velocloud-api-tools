@@ -69,28 +69,35 @@ def _apply_call(state: State, op: ops.Operation) -> None:
         state.set(key, op.writes, "desired")
 
 
-def removed_keys(step: Write, path: FieldPath) -> frozenset[str]:
-    """The entries of the map at *path* that *step* removes whole."""
+def removed_keys(
+    step: Write, path: FieldPath, planned: ResourceComparison | None
+) -> frozenset[str]:
+    """Entries at *path* *step* removes from, every *planned* leaf removed or gone."""
     gone: dict[str, bool] = {}
-    for change in step.changes:
+    removing: set[str] = set()
+    for change in planned.changes if planned is not None else step.changes:
         if starts_with(change.path, path) and len(change.path) > len(path):
             entry = change.path[len(path)]
-            gone[entry] = gone.get(entry, True) and change.desired is ABSENT
-    return frozenset(entry for entry, removed in gone.items() if removed)
+            written = change in step.changes and change.desired is ABSENT
+            if written:
+                removing.add(entry)
+            absent = change.observed is ABSENT and change.desired is ABSENT
+            gone[entry] = gone.get(entry, True) and (written or absent)
+    return frozenset(entry for entry, removed in gone.items() if removed) & removing
 
 
 def _apply_write(
     state: State, plan: Mapping[ResourceKey, ResourceComparison], step: Write
 ) -> None:
     key = step.resource
+    comparison = plan.get(key)
     cascades = [
         (site, removed)
         for site in keys_of_sites()
         if site.marker.cascade
         and site.target == key.kind
-        and (removed := removed_keys(step, site.marker.path))
+        and (removed := removed_keys(step, site.marker.path, comparison))
     ]
-    comparison = plan.get(key)
     by_field: dict[FieldPath, list[FieldChange]] = {}
     for change in comparison.changes if comparison else ():
         at = binding_field(change.path)
@@ -146,7 +153,8 @@ def check_steps(
             _apply_write(state, comparisons, step)
         touched = state.touched(step.resource)
         if after := [p for p in unresolved(state, touched) if p not in known]:
-            raise ScheduleRefused(number, tuple(after), render_step(step))
+            messages = tuple(p.message for p in after)
+            raise ScheduleRefused(number, messages, render_step(step))
     if end := final_problems(state, plan, wanted, known):
         raise ScheduleRefused("end", tuple(end))
-    return initial
+    return tuple(p.message for p in initial)

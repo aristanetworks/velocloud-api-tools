@@ -6,7 +6,7 @@ import pytest
 from pyvelo.config import schedule as schedule_module
 from pyvelo.config import supported
 from pyvelo.config.bindings.base import OPERATED
-from pyvelo.config.compare import FieldOutcome
+from pyvelo.config.compare import Action, FieldOutcome
 from pyvelo.config.load import Documents
 from pyvelo.config.model import Resource
 from pyvelo.config.model.common import GLOBAL_SEGMENT
@@ -18,7 +18,9 @@ from pyvelo.config.schedule import schedule
 from pyvelo.config.schedule_io import render_schedule
 from pyvelo.config.steps import HoldCause, Write, binding_field, source_of
 from schedule_documents import (
+    DEFAULTED,
     DOCS,
+    GROUP,
     HUB_1,
     SEEN,
     SPOKE,
@@ -163,3 +165,9 @@ def test_a_rewrite_skips_an_edge_whose_module_is_held() -> None:
         "? Edge ut1-spoke-2 vlans: not rewritten after Profile ut1-spoke changed:"
         ' segments["Global Segment"].bgp is held: r\n'
     )
+
+
+def test_an_address_group_left_out_of_the_files_is_removed() -> None:
+    docs = without(DEFAULTED, GROUP)
+    actions = {c.key: c.action for c in planned(docs, SEEN).resources}
+    assert actions[GROUP] is Action.REMOVE

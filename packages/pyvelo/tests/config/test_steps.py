@@ -1,3 +1,5 @@
+import pytest
+from pyvelo.config import steps
 from pyvelo.config.bindings import BY_KIND
 from pyvelo.config.bindings.base import OPERATED
 from pyvelo.config.compare import (
@@ -11,7 +13,7 @@ from pyvelo.config.flatten import FieldPath, flatten
 from pyvelo.config.model import Resource, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.profile import Segment
-from pyvelo.config.operations import Refused
+from pyvelo.config.operations import Operation, Refused
 from pyvelo.config.operations.delete import DeleteEdge
 from pyvelo.config.read import Observation, observed_flat
 from pyvelo.config.steps import (
@@ -305,3 +307,47 @@ def test_an_emptied_segment_writes_the_removals_of_its_fields() -> None:
     ]
     written = [c.path for s in steps.remove if isinstance(s, Write) for c in s.changes]
     assert ("segments", GLOBAL_SEGMENT) not in written
+
+
+def test_a_field_operation_runs_only_for_the_level_that_declares_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ran: list[str | None] = []
+
+    def licence(
+        _key: ResourceKey, segment: str | None, _before: object, _after: object
+    ) -> list[Operation | Refused]:
+        ran.append(segment)
+        return []
+
+    monkeypatch.setattr(steps, "FIELD_OPERATIONS", {("Edge", "licence"): licence})
+    monkeypatch.setattr(steps, "_RESOURCE_SOURCES", {"Edge": {}})
+    monkeypatch.setattr(steps, "_SEGMENT_SOURCES", {"Edge": {"licence": "QOS"}})
+    path = ("segments", GLOBAL_SEGMENT, "licence")
+    change = FieldChange(path, FieldOutcome.APPLY, "a", "b", "a")
+    comparison = ResourceComparison(SPOKE_1, Action.UPDATE, (change,))
+    found = steps_for(comparison, desired(SPOKE_1), SEEN[SPOKE_1])
+    assert ran == [GLOBAL_SEGMENT]
+    assert found.build == (Write(SPOKE_1, "QOS", (change,), "build"),)
+
+
+def test_a_field_operation_bound_on_both_levels_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(steps, "_SEGMENT_SOURCES", {"Edge": {"licence": "QOS"}})
+    path = ("segments", GLOBAL_SEGMENT, "licence")
+    change = FieldChange(path, FieldOutcome.APPLY, "a", "b", "a")
+    comparison = ResourceComparison(SPOKE_1, Action.UPDATE, (change,))
+    with pytest.raises(
+        TypeError, match=r"^Edge licence is bound on the resource and its segments$"
+    ):
+        _ = steps_for(comparison, desired(SPOKE_1), SEEN[SPOKE_1])
+
+
+def test_a_hold_on_an_identity_field_holds_every_write() -> None:
+    wanted = with_new_neighbor(DEFAULTED.edges["ut1-hub-1"])
+    seen = Observation(SEEN[HUB_1].value, {("name",): "r"})
+    steps = steps_for(updated(HUB_1, wanted, seen), wanted, seen)
+    assert steps.build == ()
+    assert HoldCause.SAME_MODULE in {h.cause for h in steps.held}
+    assert {h.field for h in steps.held} == {("name",)}

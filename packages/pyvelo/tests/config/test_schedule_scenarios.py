@@ -264,7 +264,7 @@ def test_retiring_hubs_that_list_each_other_is_refused(tmp_path: Path) -> None:
     before = two_hubs(tmp_path / "before")
     after = load(only_the_target(tmp_path / "after"))
     assert refusal_text(after, observed(before)) == (
-        "step 1 (delete Profile hub-a): Edge hub-a-1 refers to Profile hub-a,"
+        "step 1 (delete Profile hub-a): Edge hub-a-1 profile refers to Profile hub-a,"
         " which does not exist after this step"
     )
 

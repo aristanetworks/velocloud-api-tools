@@ -3,7 +3,7 @@ from datetime import timedelta
 from ipaddress import IPv4Interface
 
 from pyvelo.config.bindings.base import Source
-from pyvelo.config.compare import FieldOutcome, ResourceComparison
+from pyvelo.config.compare import Action, FieldChange, FieldOutcome, ResourceComparison
 from pyvelo.config.model import Profile, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.edge import EdgeVlan
@@ -17,13 +17,14 @@ from pyvelo.config.operations.delete import DeleteEdge, DeleteProfile
 from pyvelo.config.operations.roles import EnableBackhaul, EnableHub
 from pyvelo.config.plan import Plan, plan_offline
 from pyvelo.config.read import Observation
-from pyvelo.config.safety import check_steps
+from pyvelo.config.safety import check_steps, removed_keys
 from pyvelo.config.steps import (
     Call,
     Step,
     Write,
     steps_for,
 )
+from pyvelo.core.json import ABSENT
 from schedule_documents import (
     DEFAULTED,
     DOCS,
@@ -44,8 +45,10 @@ from schedule_documents import (
 from schedule_helpers import planned, refused_steps
 
 SPOKE_B = ResourceKey("Profile", "ut1-spoke-b")
-HUB_1_USED = (
-    "Profile ut1-spoke refers to Edge ut1-hub-1, which does not exist after this step"
+HUB_1_USED = tuple(
+    f'Profile ut1-spoke segments["Global Segment"].vpn.{field} refers to'
+    " Edge ut1-hub-1, which does not exist after this step"
+    for field in ("hubs", "backhaul")
 )
 
 
@@ -133,7 +136,7 @@ def test_deleting_a_listed_hub_first_is_refused() -> None:
     p = planned(docs, SEEN)
     steps = [Call(DeleteEdge(HUB_1)), write(p, SPOKE, "deviceSettings")]
     error = refused_steps(steps, p, docs, SEEN)
-    assert (error.step, error.problems) == (1, (HUB_1_USED,))
+    assert (error.step, error.problems) == (1, HUB_1_USED)
 
 
 def test_removing_a_vlan_drops_the_edges_entries() -> None:
@@ -235,7 +238,7 @@ def test_a_dangling_reference_already_in_the_vco_is_reported_not_refused() -> No
     docs = replace(docs, edges={**docs.edges, SPOKE_1.name: readdressed})
     p = planned(docs, seen)
     steps = [write(p, SPOKE_1, "deviceSettings")]
-    assert check_steps(steps, p, docs, seen, {}) == (HUB_1_USED,)
+    assert check_steps(steps, p, docs, seen, {}) == HUB_1_USED
 
 
 def test_a_step_left_out_fails_the_final_check() -> None:
@@ -279,3 +282,25 @@ def test_a_held_referrer_is_not_checked_against_a_profile_it_moves_to() -> None:
     p = planned(docs, seen)
     steps = [Call(AssignProfile(SPOKE_1, SPOKE_B))]
     assert check_steps(steps, p, docs, seen, {}) == ()
+
+
+def test_a_write_removes_an_entry_only_with_every_leaf_planned_under_it() -> None:
+    gone = FieldChange(
+        ("vlans", "guest", "vlan_id"), FieldOutcome.APPLY, 30, ABSENT, 30
+    )
+    lease = ("vlans", "guest", "dhcp", "lease")
+    kept = FieldChange(lease, FieldOutcome.HELD, "24h", ABSENT, "5h", "r")
+    step = Write(SPOKE, "deviceSettings", (gone,), "build")
+    whole = ResourceComparison(SPOKE, Action.UPDATE, (gone,))
+    assert removed_keys(step, ("vlans",), whole) == {"guest"}
+    partial = replace(whole, changes=(gone, kept))
+    assert removed_keys(step, ("vlans",), partial) == frozenset()
+    lost = FieldChange(lease, FieldOutcome.CONVERGED, "24h", ABSENT, ABSENT)
+    converged = replace(whole, changes=(gone, lost))
+    assert removed_keys(step, ("vlans",), converged) == {"guest"}
+    only_lost = replace(whole, changes=(lost,))
+    firewall = Write(SPOKE, "firewall", (), "build")
+    assert removed_keys(firewall, ("vlans",), only_lost) == frozenset()
+    assert removed_keys(replace(firewall, creation=True), ("vlans",), only_lost) == (
+        frozenset()
+    )

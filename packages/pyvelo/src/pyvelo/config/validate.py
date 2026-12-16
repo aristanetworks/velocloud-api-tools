@@ -7,9 +7,9 @@ from pyvelo.config.flatten import render_path
 from pyvelo.config.load import Documents
 from pyvelo.config.markers import (
     MarkerSite,
+    keys_of_site,
     map_keys,
     marker_sites,
-    via_kind,
     via_name,
 )
 from pyvelo.config.model import Edge, Profile, Resource, ResourceKey
@@ -39,28 +39,29 @@ def _ref_problems(
                     f"no {target.kind} named {target.name}; name one of: {names}",
                 )
         elif isinstance(marker, KeysOf):
-            yield from _keys_problems(documents, file, resource, site, marker)
+            yield from _keys_problems(documents, file, key, resource, site)
 
 
 def _keys_problems(
     documents: Documents,
     file: PurePosixPath | None,
+    key: ResourceKey,
     resource: Resource,
     site: MarkerSite,
-    marker: KeysOf,
 ) -> Iterator[Problem]:
-    kind = via_kind(type(resource), marker)
+    found = keys_of_site(key.kind, site.path)
+    kind, marker = found.target, found.marker
     name = via_name(resource, site.path, marker)
     source = None if name is None else documents.get(ResourceKey(kind, name))
     if source is None:
         return
     allowed = map_keys(source, marker.path)
-    for key in map_keys(site.value):
-        if key not in allowed:
+    for entry in map_keys(site.value):
+        if entry not in allowed:
             yield Problem(
                 file,
                 render_path(site.path),
-                f"{key} is not one of {kind.lower()} {name}'s"
+                f"{entry} is not one of {kind.lower()} {name}'s"
                 f" {marker.path[-1]}; name one of: {names_of(allowed)}",
             )
 
