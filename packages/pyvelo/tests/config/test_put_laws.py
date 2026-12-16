@@ -120,6 +120,10 @@ def _values(field: str, stage: Stage, key: ResourceKey) -> st.SearchStrategy[obj
     return values_for(field, _wire(stage, key), desired_at(stage[1], stage[0]))
 
 
+def _fingerprint(wire: Wire) -> bytes:
+    return pickle.dumps(wire, pickle.HIGHEST_PROTOCOL)
+
+
 def law_case(kind: str, put: AnyPut, stage: Stage, key: ResourceKey) -> Wire:
     assert key.kind == kind
     if skipped(put, stage, key):
@@ -156,9 +160,9 @@ def test_put_reads_back_keeps_its_frame_and_leaves_its_input(
 ) -> None:
     wire = law_case(kind, put, stage, key)
     value: Any = data.draw(_values(put.binding.field, stage, key))
-    before = pickle.dumps(wire, pickle.HIGHEST_PROTOCOL)
+    before = _fingerprint(wire)
     written = put.put(wire, value, desired_at(stage[1], stage[0]))
-    assert pickle.dumps(wire, pickle.HIGHEST_PROTOCOL) == before
+    assert _fingerprint(wire) == before
     frame = PUT_FRAMES[kind, put.binding.field]
     assert frame_violations(frame, wire, written) == []
     if put.binding.field not in SECRET_FIELDS:
@@ -170,7 +174,9 @@ def test_no_op(kind: str, put: AnyPut, stage: Stage, key: ResourceKey) -> None:
     if put.binding.field in SECRET_FIELDS:
         pytest.skip("secret field")
     wire = law_case(kind, put, stage, key)
+    before = _fingerprint(wire)
     written = put.put(wire, read(put, wire, stage), desired_at(stage[1], stage[0]))
+    assert _fingerprint(wire) == before
     assert source_module(put, written) == source_module(put, wire)
 
 
@@ -182,7 +188,9 @@ def test_frame_keeps_generated_content(
 ) -> None:
     wire = law_case(kind, put, stage, key)
     value: Any = data.draw(_values(put.binding.field, stage, key))
+    before = _fingerprint(wire)
     after = put.put(wire, value, desired_at(stage[1], stage[0]))
+    assert _fingerprint(wire) == before
     assert generated(kind, after, after) == generated(kind, wire, after)
 
 

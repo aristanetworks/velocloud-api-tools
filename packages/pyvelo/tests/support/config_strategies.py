@@ -104,7 +104,8 @@ STEERING_MODES: Final = st.sampled_from(
 TRANSPORT_GROUPS: Final = st.none() | st.sampled_from(("public-wired", "private-wired"))
 JITTER_MS: Final = st.integers(0, 100)
 LOSS_HUNDREDTHS: Final = st.integers(0, 1000)
-SERVICE_CLASSES: Final = st.sampled_from(("transactional", "bulk", "realtime"))
+SERVICE_CLASS_NAMES: Final = ("transactional", "bulk", "realtime")
+SERVICE_CLASSES: Final = st.sampled_from(SERVICE_CLASS_NAMES)
 PRIORITIES: Final = st.sampled_from(("high", "normal", "low"))
 INTERNET_ROUTES: Final = st.sampled_from(("multi-path", "direct"))
 EDGE_ROUTES: Final = st.sampled_from(("auto", "multi-path"))
@@ -212,9 +213,9 @@ def _steering(draw: st.DrawFn, service_class: str, *, correcting: bool) -> Steer
     )
 
 
-STEERING: Final = {
+STEERING: Final[Mapping[tuple[str, bool], st.SearchStrategy[Steering]]] = {
     (service_class, correcting): _steering(service_class, correcting=correcting)
-    for service_class in ("transactional", "bulk", "realtime")
+    for service_class in SERVICE_CLASS_NAMES
     for correcting in (True, False)
 }
 
@@ -236,7 +237,7 @@ def _action_fields(draw: st.DrawFn, *, correcting: bool) -> dict[str, Any]:
 
 ACTION_FIELDS: Final = _action_fields(correcting=True)
 DEFAULT_ACTION_FIELDS: Final = _action_fields(correcting=False)
-SCOPES: Final = {
+SCOPES: Final[Mapping[bool, st.SearchStrategy[str]]] = {
     multi_path: _one_of(("any", "internet", *(("edge",) if multi_path else ())))
     for multi_path in (True, False)
 }
@@ -463,14 +464,14 @@ def _static_interfaces(draw: st.DrawFn) -> EdgeInterface:
     return EdgeInterface(address=address, gateway=gateway)
 
 
-EDGE_INTERFACES: Final = {
+EDGE_INTERFACE_STRATEGIES: Final[Mapping[bool, st.SearchStrategy[EdgeInterface]]] = {
     False: st.just(EdgeInterface()),
     True: _static_interfaces(),
 }
 
 
 def edge_interface(*, static: bool) -> st.SearchStrategy[EdgeInterface]:
-    return EDGE_INTERFACES[static]
+    return EDGE_INTERFACE_STRATEGIES[static]
 
 
 @functools.cache
