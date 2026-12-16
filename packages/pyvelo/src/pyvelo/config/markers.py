@@ -150,9 +150,16 @@ def _keys_of(
                 yield KeysOfSite(kind, (*path, name), marker, target)
         if is_model(core):
             yield from _keys_of(kind, core, (*path, name))
-        elif (
-            get_origin(core) in {dict, tuple}
-            and is_model(item := item_type(core))
-            and any(_keys_of(kind, item, ()))
-        ):
+        elif _items_hold_keys_of(kind, core):
             raise TypeError(f"{model.__name__}.{name} holds a KeysOf in its items")
+
+
+def _items_hold_keys_of(kind: Kind, core: object) -> bool:
+    if get_origin(core) not in {dict, tuple}:
+        return False
+    item, marks = marked(item_type(core))
+    return (
+        any(isinstance(mark, KeysOf) for mark in marks)
+        or (is_model(item) and any(_keys_of(kind, item, ())))
+        or _items_hold_keys_of(kind, item)
+    )
