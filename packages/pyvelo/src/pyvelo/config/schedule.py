@@ -18,7 +18,7 @@ from pyvelo.config.markers import references
 from pyvelo.config.model import ResourceKey, Wanted
 from pyvelo.config.operations import needs
 from pyvelo.config.plan import Plan, holds_refusals, resource_order
-from pyvelo.config.read import Seen, observed_flat
+from pyvelo.config.read import Seen, observed_flats
 from pyvelo.config.referrers import Foreign
 from pyvelo.config.safety import ScheduleRefused, check_steps, schedule_inputs
 from pyvelo.config.schedule_cascade import (
@@ -185,9 +185,7 @@ def schedule(
     """*plan* as ordered steps, checked offline; raises ScheduleRefused."""
     if holds_refusals(plan):
         _refuse(_plan_problems(plan))
-    defaulted = with_defaults(
-        desired, {k: observed_flat(o) for k, o in observed.items()}
-    )
+    defaulted = with_defaults(desired, observed_flats(observed))
     inputs = schedule_inputs(plan, defaulted)
     comparisons, wanted = inputs.comparisons, inputs.wanted
 

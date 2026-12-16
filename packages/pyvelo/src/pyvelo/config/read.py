@@ -214,6 +214,11 @@ def observed_flat(observation: Observation) -> Flat:
     )
 
 
+def observed_flats(seen: Seen) -> dict[ResourceKey, Flat]:
+    """Each resource's `observed_flat`."""
+    return {key: observed_flat(o) for key, o in seen.items()}
+
+
 def _lines(key: ResourceKey, observation: Observation) -> Iterator[str]:
     yield key.label
     for path, value in sorted(observed_flat(observation).leaves.items()):
