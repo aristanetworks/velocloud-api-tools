@@ -5,7 +5,7 @@ written or recorded. Released: a left field the last apply stated; the VCO keeps
 its value and the state drops it. Owner: the model value holding such a field.
 """
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cache
 from typing import Literal
@@ -39,11 +39,16 @@ class Owned:
     desired: Mapping[FieldPath, Value]
     observed: Mapping[FieldPath, Value]
 
-    def verdict(self, path: FieldPath, previous: Value, desired: Value) -> Verdict:
+    @property
+    def paths(self) -> list[FieldPath]:
+        """Every path any of the three sets holds, sorted."""
+        return sorted(self.previous.keys() | self.desired.keys() | self.observed.keys())
+
+    def verdict(self, path: FieldPath) -> Verdict:
         """Whether compare weighs *path*, skips it, or releases it."""
-        if desired is not ABSENT or not within(path, self.left):
+        if self.desired.get(path, ABSENT) is not ABSENT or not within(path, self.left):
             return "compare"
-        return "nothing" if previous is ABSENT else "released"
+        return "nothing" if self.previous.get(path, ABSENT) is ABSENT else "released"
 
 
 def owned(
@@ -66,32 +71,32 @@ def owned(
 
 def kept(model: type[BaseModel], field: str, value: object) -> bool:
     """Whether a write leaves *model*'s binding *field* as the VCO holds it."""
+    return value is None and _marked(model, field)
+
+
+def _marked(model: type[BaseModel], field: str) -> bool:
     info = model.model_fields[field]
-    return value is None and owned_when_stated(
-        marked(info.annotation, info.metadata)[1]
-    )
+    return owned_when_stated(marked(info.annotation, info.metadata)[1])
 
 
 @cache
-def owned_paths(model: type[BaseModel]) -> tuple[PathPattern, ...]:
+def _owned_paths(model: type[BaseModel]) -> tuple[PathPattern, ...]:
     """The paths of *model*'s fields owned when stated; None stands for any map key."""
-    return tuple(_owned_paths(model))
-
-
-def _owned_paths(model: type[BaseModel]) -> Iterator[PathPattern]:
+    found: list[PathPattern] = []
     for name, info in model.model_fields.items():
-        if owned_when_stated(marked(info.annotation, info.metadata)[1]):
-            yield (name,)
+        if _marked(model, name):
+            found.append((name,))
         core, shape = shape_of(info.annotation, info.metadata)
         match shape:
             case Granular() if is_model(core):
-                yield from ((name, *p) for p in owned_paths(core))
+                found.extend((name, *p) for p in _owned_paths(core))
             case KeyedMap():
                 item, _ = unwrap(item_type(core))
                 if is_model(item):
-                    yield from ((name, None, *p) for p in owned_paths(item))
+                    found.extend((name, None, *p) for p in _owned_paths(item))
             case _:
                 pass
+    return tuple(found)
 
 
 def _left(
@@ -102,7 +107,7 @@ def _left(
         for flat in (desired, *others)
         if flat is not None
         for path in flat.leaves
-        for pattern in owned_paths(model)
+        for pattern in _owned_paths(model)
         if _matches(pattern, path)
     }
     if desired is not None:

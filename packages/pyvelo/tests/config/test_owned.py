@@ -359,12 +359,7 @@ def differences(c: Case, row: Row) -> list[str]:
         return found + ([] if row.verdicts is None else ["verdicts"])
     before, desired, observed = i.compared(c)
     rule = owned(Profile, before, desired, observed, stand_in=c.kind in STAND_IN)
-    paths = rule.previous.keys() | rule.desired.keys() | rule.observed.keys()
-    verdicts = frozenset(
-        rule.verdict(p, rule.previous.get(p, ABSENT), rule.desired.get(p, ABSENT))
-        for p in paths
-        if starts_with(p, F)
-    )
+    verdicts = frozenset(rule.verdict(p) for p in rule.paths if starts_with(p, F))
     if verdicts != row.verdicts:
         found.append(f"verdicts {sorted(verdicts)}")
     injected = frozenset(
