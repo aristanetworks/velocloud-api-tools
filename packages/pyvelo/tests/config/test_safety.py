@@ -17,7 +17,7 @@ from pyvelo.config.operations.delete import DeleteEdge, DeleteProfile
 from pyvelo.config.operations.roles import EnableBackhaul, EnableHub
 from pyvelo.config.plan import Plan, plan_offline
 from pyvelo.config.read import Observation
-from pyvelo.config.safety import check_steps, removed_keys
+from pyvelo.config.safety import removed_keys
 from pyvelo.config.steps import (
     Call,
     Step,
@@ -42,7 +42,7 @@ from schedule_documents import (
     without_guest_edge,
     without_guest_profile,
 )
-from schedule_helpers import planned, refused_steps
+from schedule_helpers import checked_steps, planned, refused_steps
 
 SPOKE_B = ResourceKey("Profile", "ut1-spoke-b")
 HUB_1_USED = tuple(
@@ -107,7 +107,7 @@ def hub_and_spoke_steps(p: Plan) -> list[Step]:
 
 def test_hub_and_spoke_creation_order_is_safe() -> None:
     p = plan_offline(DOCS)
-    assert check_steps(hub_and_spoke_steps(p), p, DEFAULTED, {}, {}) == ()
+    assert checked_steps(hub_and_spoke_steps(p), p, DEFAULTED, {}) == ()
 
 
 def test_editing_an_edge_before_its_profile_exists_is_refused() -> None:
@@ -142,7 +142,7 @@ def test_deleting_a_listed_hub_first_is_refused() -> None:
 def test_removing_a_vlan_drops_the_edges_entries() -> None:
     docs = without_guest(DEFAULTED)
     p = planned(docs, SEEN)
-    assert check_steps([write(p, SPOKE, "deviceSettings")], p, docs, SEEN, {}) == ()
+    assert checked_steps([write(p, SPOKE, "deviceSettings")], p, docs, SEEN) == ()
 
 
 def test_removing_a_vlan_beside_a_drifted_vlan_drops_the_edges_entries() -> None:
@@ -156,7 +156,7 @@ def test_removing_a_vlan_beside_a_drifted_vlan_drops_the_edges_entries() -> None
     p = planned(docs, seen, SEEN)
     outcomes = {c.path[:2]: c.outcome for c in comparison(p, SPOKE).changes}
     assert outcomes[("vlans", "corp")] is FieldOutcome.DRIFT
-    assert check_steps([write(p, SPOKE, "deviceSettings")], p, docs, seen, {}) == ()
+    assert checked_steps([write(p, SPOKE, "deviceSettings")], p, docs, seen) == ()
 
 
 def test_moving_an_edge_to_a_profile_without_its_vlans_is_refused() -> None:
@@ -238,7 +238,7 @@ def test_a_dangling_reference_already_in_the_vco_is_reported_not_refused() -> No
     docs = replace(docs, edges={**docs.edges, SPOKE_1.name: readdressed})
     p = planned(docs, seen)
     steps = [write(p, SPOKE_1, "deviceSettings")]
-    assert check_steps(steps, p, docs, seen, {}) == HUB_1_USED
+    assert checked_steps(steps, p, docs, seen) == HUB_1_USED
 
 
 def test_a_step_left_out_fails_the_final_check() -> None:
@@ -266,7 +266,7 @@ def test_a_held_referrer_is_not_checked() -> None:
         },
     )
     p = planned(docs, seen)
-    assert check_steps([write(p, SPOKE, "deviceSettings")], p, docs, seen, {}) == ()
+    assert checked_steps([write(p, SPOKE, "deviceSettings")], p, docs, seen) == ()
 
 
 def test_a_held_referrer_is_not_checked_against_a_profile_it_moves_to() -> None:
@@ -281,7 +281,7 @@ def test_a_held_referrer_is_not_checked_against_a_profile_it_moves_to() -> None:
     )
     p = planned(docs, seen)
     steps = [Call(AssignProfile(SPOKE_1, SPOKE_B))]
-    assert check_steps(steps, p, docs, seen, {}) == ()
+    assert checked_steps(steps, p, docs, seen) == ()
 
 
 def test_a_write_removes_an_entry_only_with_every_leaf_planned_under_it() -> None:

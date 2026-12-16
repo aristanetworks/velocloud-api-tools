@@ -27,7 +27,7 @@ from pyvelo.config.ownership import Kind
 from pyvelo.config.plan import Plan
 from pyvelo.config.read import Observation, Seen, observed_flat, read_snapshot
 from pyvelo.config.referrers import Foreign
-from pyvelo.config.safety import ScheduleRefused, check_steps
+from pyvelo.config.safety import ScheduleRefused, check_steps, schedule_inputs
 from pyvelo.config.schedule_io import plan_from
 from pyvelo.config.steps import Call, Step, Write, render_step
 from pyvelo.config.validate import check
@@ -104,6 +104,16 @@ def drop(root: Path, file: str | PurePosixPath) -> None:
     (root / file).unlink()
 
 
+def checked_steps(
+    steps: Sequence[Step],
+    p: Plan,
+    docs: Documents,
+    seen: Seen,
+    foreign: Foreign | None = None,
+) -> tuple[str, ...]:
+    return check_steps(steps, schedule_inputs(p, docs), seen, foreign or {})
+
+
 def refused_steps(
     steps: Sequence[Step],
     p: Plan,
@@ -111,7 +121,7 @@ def refused_steps(
     seen: Seen,
     foreign: Foreign | None = None,
 ) -> ScheduleRefused:
-    return refusal(lambda: check_steps(steps, p, docs, seen, foreign or {}))
+    return refusal(lambda: checked_steps(steps, p, docs, seen, foreign))
 
 
 def planned(docs: Documents, seen: Seen, recorded: Seen | None = None) -> Plan:

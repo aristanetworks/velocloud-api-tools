@@ -188,7 +188,8 @@ def schedule(
     defaulted = with_defaults(
         desired, {k: observed_flat(o) for k, o in observed.items()}
     )
-    comparisons, wanted = schedule_inputs(plan, defaulted)
+    inputs = schedule_inputs(plan, defaulted)
+    comparisons, wanted = inputs.comparisons, inputs.wanted
 
     def steps(c: ResourceComparison, paths: Iterable[FieldPath] = ()) -> ResourceSteps:
         return steps_for(c, wanted.get(c.key), observed.get(c.key), set(paths))
@@ -209,6 +210,6 @@ def schedule(
     rewritten = add_rewrites(found, comparisons, wanted, observed)
     created = {k for k, c in comparisons.items() if c.action is Action.CREATE}
     ordered = (*_build(found, created, wanted), *_remove(found, observed))
-    reported = check_steps(ordered, plan, defaulted, observed, foreign or {})
+    reported = check_steps(ordered, inputs, observed, foreign or {})
     held = [h for k in sorted(found, key=resource_order) for h in found[k].held]
     return Schedule(ordered, (*held, *rewritten), reported)
