@@ -30,7 +30,6 @@ from pyvelo.core.fields import is_union
 from pyvelo.core.json import ABSENT, Json, Value, is_dict, is_list
 
 type FieldPath = tuple[str, ...]
-type PathPattern = tuple[str | None, ...]
 
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
 _DECODER = json.JSONDecoder()

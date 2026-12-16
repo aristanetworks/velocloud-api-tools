@@ -16,7 +16,6 @@ from pydantic.fields import FieldInfo
 from pyvelo.config.flatten import (
     FieldPath,
     Flat,
-    PathPattern,
     is_model,
     item_type,
     marked,
@@ -29,6 +28,7 @@ from pyvelo.config.ownership import Granular, KeyedMap, owned_when_stated
 from pyvelo.core.json import ABSENT, Value
 
 type Verdict = Literal["compare", "nothing", "released"]
+type _PathPattern = tuple[str | None, ...]
 
 
 @dataclass(frozen=True)
@@ -86,9 +86,9 @@ def _is_marked(info: FieldInfo) -> bool:
 
 
 @cache
-def _owned_paths(model: type[BaseModel]) -> tuple[PathPattern, ...]:
+def _owned_paths(model: type[BaseModel]) -> tuple[_PathPattern, ...]:
     """The paths of *model*'s fields owned when stated; None stands for any map key."""
-    found: list[PathPattern] = []
+    found: list[_PathPattern] = []
     for name, info in model.model_fields.items():
         if _is_marked(info):
             found.append((name,))
@@ -122,7 +122,7 @@ def _left(
     return frozenset(u for u in found if not any(starts_with(p, u) for p in stated))
 
 
-def _matches(pattern: PathPattern, path: FieldPath) -> bool:
+def _matches(pattern: _PathPattern, path: FieldPath) -> bool:
     head = path[: len(pattern)]
     return len(head) == len(pattern) and all(
         k in (None, p) for k, p in zip(pattern, head, strict=True)
