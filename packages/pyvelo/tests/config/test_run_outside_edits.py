@@ -161,8 +161,8 @@ async def test_a_create_over_an_id_line_whose_object_is_gone_is_refused(
     FolderStore(tmp_path, "lab").set_id(GROUP, 4242)
     report = await run(fake, GROUP_ONLY, tmp_path)
     assert report.refused == (
-        "AddressGroup ut1-dc-servers: the object this run created (ID 4242) is gone"
-        " or renamed; restore it or drop its line"
+        "AddressGroup ut1-dc-servers: the object this run created (ID 4242) is gone;"
+        " restore it or drop its line"
     )
     assert writes(fake) == []
     assert FolderStore(tmp_path, "lab").id_lines() == {GROUP: 4242}

@@ -166,7 +166,7 @@ class Refusal:
             )
         return (
             f"{self.key.label}: the object this run created (ID {self.recorded}) is"
-            " gone or renamed; restore it or drop its line"
+            " gone; restore it or drop its line"
         )
 
 
