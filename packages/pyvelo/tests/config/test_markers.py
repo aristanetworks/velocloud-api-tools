@@ -6,6 +6,7 @@ from pydantic import BaseModel
 from pyvelo.config import markers
 from pyvelo.config.markers import (
     KeysOfSite,
+    keys_of_site,
     keys_of_sites,
     map_keys,
     marker_sites,
@@ -69,6 +70,14 @@ def resources(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, type[BaseMo
     keys_of_sites.cache_clear()
     yield found
     keys_of_sites.cache_clear()
+
+
+def test_a_keys_of_in_a_nested_model_resolves_its_via_beside_it(
+    resources: dict[str, type[BaseModel]],
+) -> None:
+    resources["Edge"] = _Nested
+    site = keys_of_site("Edge", ("lan", "vlans"))
+    assert (site.path, site.target) == (("lan", "vlans"), "Profile")
 
 
 def test_a_keys_of_in_the_items_of_a_map_is_refused(

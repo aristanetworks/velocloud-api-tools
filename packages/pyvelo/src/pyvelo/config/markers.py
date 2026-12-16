@@ -109,8 +109,7 @@ def map_keys(value: object, path: FieldPath = ()) -> tuple[str, ...]:
     return tuple(str(k) for k in cast("dict[object, object]", value))
 
 
-def via_kind(model: type[BaseModel], marker: KeysOf) -> Kind:
-    """The `Ref` kind of *model*'s field *marker.via*."""
+def _via_kind(model: type[BaseModel], marker: KeysOf) -> Kind:
     if (via := model.model_fields.get(marker.via)) is not None:
         for mark in marked(via.annotation, via.metadata)[1]:
             if isinstance(mark, Ref):
@@ -134,6 +133,12 @@ def keys_of_sites() -> tuple[KeysOfSite, ...]:
     )
 
 
+def keys_of_site(kind: Kind, path: FieldPath) -> KeysOfSite:
+    """The `KeysOf` on *kind*'s model at *path*."""
+    sites = {(site.referrer, site.path): site for site in keys_of_sites()}
+    return sites[kind, path]
+
+
 def _keys_of(
     kind: Kind, model: type[BaseModel], path: FieldPath
 ) -> Iterator[KeysOfSite]:
@@ -141,7 +146,7 @@ def _keys_of(
         core, marks = marked(info.annotation, info.metadata)
         for marker in marks:
             if isinstance(marker, KeysOf):
-                target = via_kind(model, marker)
+                target = _via_kind(model, marker)
                 yield KeysOfSite(kind, (*path, name), marker, target)
         if is_model(core):
             yield from _keys_of(kind, core, (*path, name))
