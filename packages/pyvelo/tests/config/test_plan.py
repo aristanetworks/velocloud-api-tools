@@ -14,12 +14,13 @@ from pyvelo.config.compare import (
 )
 from pyvelo.config.defaults import with_defaults
 from pyvelo.config.flatten import Flat, flatten
+from pyvelo.config.life import Life
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.plan import Plan, holds_refusals, plan, plan_offline, render_plan
 from pyvelo.config.read import observed_flat, read_snapshot, render_observations
 from pyvelo.core.json import ABSENT, Value
 from schedule_documents import DOCS
-from schedule_helpers import HUB_AND_SPOKES
+from schedule_helpers import HUB_AND_SPOKES, lives_of
 
 GOLDEN = Path(__file__).parent / "hub_and_spokes.plan.txt"
 
@@ -83,7 +84,9 @@ def test_render_plan_symbols() -> None:
         change(FieldOutcome.HELD, "g", 1, 2, ABSENT),
         change(FieldOutcome.RELEASED, "h", 1, ABSENT, 3),
     )
-    result = Plan((ResourceComparison(key, Action.UPDATE, changes, "because"),))
+    result = Plan(
+        (ResourceComparison(key, Action.UPDATE, changes, Life.RECORDED, "because"),)
+    )
     assert render_plan(result) == (
         "update Edge e1: because\n"
         "  + a = 2\n"
@@ -100,7 +103,11 @@ def test_render_plan_symbols() -> None:
 def test_render_plan_prints_absent() -> None:
     change = FieldChange(("a",), FieldOutcome.DRIFT, 1, 1, ABSENT)
     result = Plan(
-        (ResourceComparison(ResourceKey("Edge", "e"), Action.UPDATE, (change,)),)
+        (
+            ResourceComparison(
+                ResourceKey("Edge", "e"), Action.UPDATE, (change,), Life.RECORDED
+            ),
+        )
     )
     assert "files 1, VCO absent (held)" in render_plan(result)
 
@@ -109,8 +116,12 @@ def test_render_plan_drift_and_converged_headers() -> None:
     change = FieldChange(("a",), FieldOutcome.DRIFT, 1, 1, 2)
     result = Plan(
         (
-            ResourceComparison(ResourceKey("Edge", "x"), Action.DRIFT, (change,)),
-            ResourceComparison(ResourceKey("Edge", "y"), Action.CONVERGED, ()),
+            ResourceComparison(
+                ResourceKey("Edge", "x"), Action.DRIFT, (change,), Life.RECORDED
+            ),
+            ResourceComparison(
+                ResourceKey("Edge", "y"), Action.CONVERGED, (), Life.RECORDED
+            ),
         )
     )
     assert render_plan(result) == (
@@ -135,9 +146,16 @@ def test_holds_refusals(
     held: bool,  # noqa: FBT001 (parametrized flag)
 ) -> None:
     changes = () if outcome is None else (FieldChange(("a",), outcome, 1, 2, 3),)
-    other = ResourceComparison(ResourceKey("Edge", "a"), Action.CREATE, ())
+    other = ResourceComparison(
+        ResourceKey("Edge", "a"), Action.CREATE, (), Life.TO_CREATE
+    )
     result = Plan(
-        (other, ResourceComparison(ResourceKey("Edge", "b"), action, changes))
+        (
+            other,
+            ResourceComparison(
+                ResourceKey("Edge", "b"), action, changes, Life.RECORDED
+            ),
+        )
     )
     assert holds_refusals(result) is held
 
@@ -166,7 +184,9 @@ def test_command_prints_plan(capsys: pytest.CaptureFixture[str]) -> None:
 def test_command_exits_3_when_the_plan_holds_refusals(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    refused = ResourceComparison(ResourceKey("Edge", "e"), Action.REFUSE, (), "why")
+    refused = ResourceComparison(
+        ResourceKey("Edge", "e"), Action.REFUSE, (), Life.RECORDED, "why"
+    )
     monkeypatch.setattr(
         "pyvelo.config.__main__.plan_offline", lambda _: Plan((refused,))
     )
@@ -238,8 +258,11 @@ def test_plan_passes_held_paths_per_resource() -> None:
     path = next(p for p in now[edge].leaves if p[0] == "vlans")
     old = Flat({**now[edge].leaves, path: "old"}, now[edge].fixed)
     before = {**now, edge: old}
-    free = plan(documents, before, before, before)
-    held = plan(documents, before, before, before, held={edge: {("vlans",): "r"}})
+    lives = lives_of(documents, before.keys(), before.keys(), before.keys())
+    free = plan(documents, before, before, before, lives=lives)
+    held = plan(
+        documents, before, before, before, held={edge: {("vlans",): "r"}}, lives=lives
+    )
     [free_edge] = [c for c in free.resources if c.key == edge]
     [held_edge] = [c for c in held.resources if c.key == edge]
     assert (free_edge.action, held_edge.action) == (Action.UPDATE, Action.DRIFT)
@@ -259,7 +282,9 @@ def test_plan_removes_an_abandoned_create() -> None:
     )
     flats = {key: flatten(r) for key, r in kept.resources()}
     created = observed_flat(read_snapshot(snapshot("07-spoke-profile-created"))[spoke])
-    result = plan(kept, flats, {**flats, spoke: created}, {*flats, spoke})
+    observed = {**flats, spoke: created}
+    lives = lives_of(kept, flats.keys(), observed.keys(), observed.keys())
+    result = plan(kept, flats, observed, {*flats, spoke}, lives=lives)
     assert render_plan(result).splitlines()[0] == (
         "remove Profile ut1-spoke:"
         " created by an unfinished run and no longer in the files; deleted"

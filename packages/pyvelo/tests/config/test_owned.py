@@ -5,6 +5,7 @@ from typing import Final, Literal, TypeAliasType, get_args
 from pyvelo.config import overlay
 from pyvelo.config.compare import FieldOutcome, compare_field, compare_resource
 from pyvelo.config.flatten import FieldPath, Flat, flatten, starts_with, under
+from pyvelo.config.life import Life
 from pyvelo.config.model import Profile, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.policy import DEFAULT_RULES, DefaultRuleAction, Priority
@@ -402,6 +403,7 @@ def differences(c: Case, i: Inputs, row: Row) -> list[str]:
         i.desired,
         i.observed,
         engine_created=c.kind != "not ours",
+        life=Life.RECORDED,
         held=i.held,
     )
     changes = [ch for ch in comparison.changes if starts_with(ch.path, RULES_PATH)]

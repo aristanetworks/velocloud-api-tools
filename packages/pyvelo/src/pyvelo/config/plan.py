@@ -12,6 +12,7 @@ from pyvelo.config.compare import (
 )
 from pyvelo.config.defaults import with_defaults
 from pyvelo.config.flatten import FieldPath, Flat, flatten, render_path, render_value
+from pyvelo.config.life import NOT_YET_RECORDED, Life
 from pyvelo.config.load import Documents
 from pyvelo.config.model import RESOURCES, ResourceKey
 from pyvelo.core.json import ABSENT
@@ -29,12 +30,14 @@ def resource_order(key: ResourceKey) -> tuple[int, str]:
     return tuple(RESOURCES).index(key.kind), key.name
 
 
-def plan(
+def plan(  # noqa: PLR0913 (the files, three readings, the holds and the lives)
     desired: Documents,
     previous: Mapping[ResourceKey, Flat],
     observed: Mapping[ResourceKey, Flat],
     engine_created: Collection[ResourceKey],
     held: Mapping[ResourceKey, Mapping[FieldPath, str]] | None = None,
+    *,
+    lives: Mapping[ResourceKey, Life],
 ) -> Plan:
     """One comparison per resource in the files, previous or observed; no old no-ops."""
     defaulted = with_defaults(desired, observed)
@@ -47,16 +50,24 @@ def plan(
             wanted.get(key),
             observed.get(key),
             engine_created=key in engine_created,
+            life=lives[key],
             held=(held or {}).get(key),
         )
         for key in keys
     )
-    return Plan(tuple(c for c in comparisons if c.action is not Action.NONE or c.new))
+    return Plan(
+        tuple(
+            c
+            for c in comparisons
+            if c.action is not Action.NONE or c.life in NOT_YET_RECORDED
+        )
+    )
 
 
 def plan_offline(desired: Documents) -> Plan:
     """The plan with nothing yet applied and nothing yet in the VCO."""
-    return plan(desired, {}, {}, ())
+    lives = {key: Life.TO_CREATE for key, _ in desired.resources()}
+    return plan(desired, {}, {}, (), lives=lives)
 
 
 def refuses(comparison: ResourceComparison) -> bool:

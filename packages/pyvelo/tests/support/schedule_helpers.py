@@ -1,5 +1,5 @@
 import shutil
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Final
 
@@ -10,6 +10,9 @@ from pyvelo.config import bindings
 from pyvelo.config.bindings.base import Source
 from pyvelo.config.bindings.vpn_get import shown_roles
 from pyvelo.config.defaults import with_defaults
+from pyvelo.config.flatten import Flat
+from pyvelo.config.life import Life
+from pyvelo.config.lifecycle import Facts, Guard, Line, Read, life_of, possible
 from pyvelo.config.load import Documents, load_documents
 from pyvelo.config.model import Edge, Profile, Resource, ResourceKey, Target
 from pyvelo.config.model.common import GLOBAL_SEGMENT
@@ -136,9 +139,44 @@ def refused_steps(
     return refusal(lambda: checked_steps(steps, p, docs, seen, foreign))
 
 
+def lives_of(
+    docs: Documents,
+    recorded: Collection[ResourceKey],
+    read: Collection[ResourceKey],
+    engine_created: Collection[ResourceKey],
+) -> dict[ResourceKey, Life]:
+    keys = {key for key, _ in docs.resources()} | set(recorded) | set(read)
+    return {
+        key: possible(
+            life_of(
+                Facts(
+                    stated=docs.get(key) is not None,
+                    read=Read.READ if key in read else Read.NOT_READ,
+                    line=Line.ID if key in engine_created else Line.NONE,
+                    recorded=key in recorded,
+                    guard=Guard.NONE,
+                    waits=False,
+                )
+            ),
+            key,
+        )
+        for key in keys
+    }
+
+
+def planned_from(
+    docs: Documents,
+    previous: Mapping[ResourceKey, Flat],
+    seen: Seen,
+    engine_created: Collection[ResourceKey],
+) -> Plan:
+    lives = lives_of(docs, previous.keys(), seen.keys(), engine_created)
+    return plan_from(docs, previous, seen, engine_created, lives)
+
+
 def planned(docs: Documents, seen: Seen, recorded: Seen | None = None) -> Plan:
     previous = observed_flats(seen if recorded is None else recorded)
-    return plan_from(docs, previous, seen, tuple(seen))
+    return planned_from(docs, previous, seen, tuple(seen))
 
 
 def between(

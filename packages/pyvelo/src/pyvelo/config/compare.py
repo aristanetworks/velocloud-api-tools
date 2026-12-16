@@ -10,6 +10,7 @@ from dataclasses import dataclass, replace
 from enum import StrEnum
 
 from pyvelo.config.flatten import FieldPath, Flat, starts_with
+from pyvelo.config.life import Life
 from pyvelo.config.model import RESOURCES, ResourceKey
 from pyvelo.config.owned import Owned, owned
 from pyvelo.core.json import ABSENT, Value, same_json
@@ -72,9 +73,8 @@ class ResourceComparison:
     key: ResourceKey
     action: Action
     changes: tuple[FieldChange, ...]
+    life: Life
     reason: str | None = None
-    new: bool = False
-    abandoned: bool = False
 
 
 def same_value(a: Value, b: Value) -> bool:
@@ -97,13 +97,14 @@ def compare_field(previous: Value, desired: Value, observed: Value) -> FieldOutc
     return FieldOutcome.CONFLICT
 
 
-def compare_resource(  # noqa: PLR0913 (key, three values and two keyword options)
+def compare_resource(  # noqa: PLR0913 (key, three values and three keyword options)
     key: ResourceKey,
     previous: Flat | None,
     desired: Flat | None,
     observed: Flat | None,
     *,
     engine_created: bool,
+    life: Life,
     held: Mapping[FieldPath, str] | None = None,
 ) -> ResourceComparison:
     """The action for one resource and the changes behind it."""
@@ -112,13 +113,13 @@ def compare_resource(  # noqa: PLR0913 (key, three values and two keyword option
     unrecorded = engine_created and previous is None and observed is not None
     if desired is None and previous is None:
         if not unrecorded:
-            return ResourceComparison(key, Action.NONE, ())
+            return ResourceComparison(key, Action.NONE, (), life)
         previous = observed
     if observed is None and previous is not None and desired is not None:
-        return ResourceComparison(key, Action.MISSING, (), _MISSING)
+        return ResourceComparison(key, Action.MISSING, (), life, _MISSING)
     if observed is not None and previous is None and desired is not None:
         if not engine_created:
-            return ResourceComparison(key, Action.REFUSE, (), _NOT_OURS)
+            return ResourceComparison(key, Action.REFUSE, (), life, _NOT_OURS)
         previous = observed
     fixed = (
         desired.fixed if desired is not None and observed is not None else frozenset()
@@ -134,13 +135,9 @@ def compare_resource(  # noqa: PLR0913 (key, three values and two keyword option
     action, reason = _action(
         desired, observed, {c.outcome for c in changes}, holds=bool(held)
     )
-    abandoned = action is Action.REMOVE and unrecorded
-    if abandoned:
+    if action is Action.REMOVE and unrecorded:
         reason = _ABANDONED
-    new = action is Action.CREATE or (
-        unrecorded and desired is not None and action is not Action.REFUSE
-    )
-    return ResourceComparison(key, action, changes, reason, new, abandoned)
+    return ResourceComparison(key, action, changes, life, reason)
 
 
 _HELD = {FieldOutcome.DRIFT, FieldOutcome.CONFLICT, FieldOutcome.HELD}

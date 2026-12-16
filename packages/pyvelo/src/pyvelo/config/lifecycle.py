@@ -11,38 +11,9 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final, Literal
 
-from pyvelo.config.compare import Action, ResourceComparison
+from pyvelo.config.compare import ResourceComparison
+from pyvelo.config.life import ON_RECORD, UNDER_CONSTRUCTION, Life
 from pyvelo.config.model import ResourceKey
-
-
-class Life(StrEnum):
-    """Where one resource stands in a run."""
-
-    ABSENT = "absent"
-    FOREIGN = "foreign"
-    NOT_OURS = "not ours"
-    TO_CREATE = "to create"
-    PENDING = "pending"
-    UNMARKED = "unmarked"
-    BUILDING = "being built"
-    GUARDED = "guarded"
-    WAITING = "waiting"
-    ABANDONED = "abandoned"
-    GONE = "gone"
-    RECORDED = "recorded"
-    MISSING = "missing"
-    REMOVING = "removing"
-    LOST_UNMARKED = "lost while unmarked"
-    RENAMED = "renamed outside"
-    REPLACED = "replaced outside"
-    STUCK = "stuck"
-
-
-UNDER_CONSTRUCTION: Final = frozenset(
-    {Life.TO_CREATE, Life.UNMARKED, Life.BUILDING, Life.LOST_UNMARKED}
-)
-LEAVING: Final = frozenset({Life.ABANDONED, Life.REMOVING})
-ON_RECORD: Final = frozenset({Life.RECORDED, Life.RENAMED, Life.STUCK})
 
 
 class Line(StrEnum):
@@ -204,23 +175,14 @@ def scheduled_life(life: Life, *, held: bool, stepped: bool) -> Life:
     return Life.STUCK if life in ON_RECORD and held and not stepped else life
 
 
-def planned_life(
-    comparison: ResourceComparison | None, *, stated: bool, recorded: bool
-) -> Life:
-    """The life the plan's *comparison* shows, as the recorder sees it.
+def planned_life(comparison: ResourceComparison | None, *, recorded: bool) -> Life:
+    """The life the plan's *comparison* shows, once *recorded* in this run.
 
-    Lives the comparison cannot tell apart share every store write, so one stands
-    for the others: being built for unmarked, to create for lost while unmarked.
-    A resource the plan leaves out is unchanged: recorded, or absent.
+    A guarded resource is recorded as one being built; a resource the plan
+    leaves out is unchanged: recorded, or absent.
     """
     if comparison is None:
         return Life.RECORDED if recorded else Life.ABSENT
-    if comparison.action is Action.FORGET:
-        return Life.GONE
-    if not stated:
-        return Life.ABANDONED if comparison.abandoned else Life.REMOVING
-    if comparison.new and not recorded:
-        return Life.TO_CREATE if comparison.action is Action.CREATE else Life.BUILDING
-    if comparison.action is Action.MISSING:
-        return Life.MISSING
-    return Life.RECORDED if recorded else Life.NOT_OURS
+    if recorded and comparison.life in UNDER_CONSTRUCTION:
+        return Life.RECORDED
+    return Life.BUILDING if comparison.life is Life.GUARDED else comparison.life

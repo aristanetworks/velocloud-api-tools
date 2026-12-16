@@ -7,15 +7,8 @@ does to its resource: create it, call on it, write a module of it, or delete it.
 from enum import StrEnum
 from typing import Final, NamedTuple
 
-from pyvelo.config.lifecycle import (
-    LEAVING,
-    ON_RECORD,
-    UNDER_CONSTRUCTION,
-    Impossible,
-    Life,
-    Rule,
-    first_match,
-)
+from pyvelo.config.life import LEAVING, ON_RECORD, UNDER_CONSTRUCTION, Life
+from pyvelo.config.lifecycle import Impossible, Rule, first_match
 
 
 class StepKind(StrEnum):

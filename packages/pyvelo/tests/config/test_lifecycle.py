@@ -1,4 +1,5 @@
 from collections import Counter
+from dataclasses import replace
 from itertools import product
 from pathlib import Path
 from typing import Final
@@ -9,12 +10,11 @@ from fake_vco import FakeVco
 from pyvelo.config import run as run_module
 from pyvelo.config.compare import compare_resource
 from pyvelo.config.flatten import Flat
+from pyvelo.config.life import UNDER_CONSTRUCTION, Life
 from pyvelo.config.lifecycle import (
-    UNDER_CONSTRUCTION,
     Facts,
     Guard,
     Impossible,
-    Life,
     Line,
     Read,
     life_of,
@@ -166,38 +166,42 @@ def test_a_stated_resource_that_waits_is_waiting_unless_pending_or_guarded() -> 
     }
 
 
-def planned(facts: Facts) -> Life | None:
+POSSIBLE: Final = tuple(f for f in EVERY if isinstance(life_of(f), Life))
+
+
+@pytest.mark.parametrize("facts", POSSIBLE)
+def test_the_comparison_and_the_recorder_see_the_life_the_table_gives(
+    facts: Facts,
+) -> None:
+    life = life_of(facts)
+    assert isinstance(life, Life)
     comparison = compare_resource(
         EDGE,
         SOME if facts.recorded else None,
         SOME if facts.stated else None,
         None if facts.read is Read.NOT_READ else SOME,
         engine_created=facts.line is Line.ID,
+        life=life,
     )
-    life = life_of(facts)
-    assert isinstance(life, Life)
-    assert comparison.new == (life in UNDER_CONSTRUCTION)
-    assert comparison.abandoned == (life is Life.ABANDONED)
-    return planned_life(comparison, stated=facts.stated, recorded=facts.recorded)
+    assert comparison.life is life
+    recorded_as = Life.BUILDING if life is Life.GUARDED else life
+    assert planned_life(comparison, recorded=facts.recorded) is recorded_as
 
 
-PLANNED: Final = tuple(
-    f
-    for f in EVERY
-    if not f.waits
-    and f.guard is not Guard.DIFFERS
-    and f.line is not Line.PENDING
-    and life_of(f)
-    not in {Life.GONE, Life.ABSENT, Life.FOREIGN, Life.GUARDED, Life.REPLACED}
-    and not isinstance(life_of(f), Impossible)
+@pytest.mark.parametrize(
+    "facts", [f for f in POSSIBLE if f.waits or f.guard is Guard.DIFFERS]
 )
+def test_a_wait_or_a_guard_verdict_leaves_the_life_the_plan_compares(
+    facts: Facts,
+) -> None:
+    plain = replace(facts, guard=Guard.NONE, waits=False)
+    assert life_of(plain) is not Life.WAITING
+    assert life_of(plain) is not Life.GUARDED or facts.read is Read.RENAMED
 
 
-@pytest.mark.parametrize("facts", PLANNED)
-def test_the_plan_and_the_recorder_see_the_life_the_table_gives(facts: Facts) -> None:
-    life = life_of(facts)
-    assert isinstance(life, Life)
-    assert planned(facts) == STANDS_FOR.get(life, life)
+def test_a_resource_the_plan_leaves_out_is_unchanged() -> None:
+    assert planned_life(None, recorded=True) is Life.RECORDED
+    assert planned_life(None, recorded=False) is Life.ABSENT
 
 
 @pytest.mark.parametrize(("life", "standing_in"), STANDS_FOR.items())

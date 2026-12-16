@@ -4,6 +4,7 @@ from ipaddress import IPv4Interface
 
 from pyvelo.config.bindings.base import Source
 from pyvelo.config.compare import Action, FieldChange, FieldOutcome, ResourceComparison
+from pyvelo.config.life import Life
 from pyvelo.config.model import Profile, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.edge import EdgeVlan
@@ -294,7 +295,7 @@ def test_a_write_removes_an_entry_only_with_every_leaf_planned_under_it() -> Non
     lease = ("vlans", "guest", "dhcp", "lease")
     kept = FieldChange(lease, FieldOutcome.HELD, "24h", ABSENT, "5h", "r")
     step = Write(SPOKE, "deviceSettings", (gone,), "build")
-    whole = ResourceComparison(SPOKE, Action.UPDATE, (gone,))
+    whole = ResourceComparison(SPOKE, Action.UPDATE, (gone,), Life.RECORDED)
     assert removed_keys(step, ("vlans",), whole) == {"guest"}
     partial = replace(whole, changes=(gone, kept))
     assert removed_keys(step, ("vlans",), partial) == frozenset()

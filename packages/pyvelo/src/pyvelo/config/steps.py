@@ -30,6 +30,7 @@ from pyvelo.config.bindings.resources_ops import (
 from pyvelo.config.bindings.vpn_ops import vpn_operations
 from pyvelo.config.compare import Action, FieldChange, FieldOutcome, ResourceComparison
 from pyvelo.config.flatten import FieldPath, starts_with
+from pyvelo.config.life import NOT_YET_RECORDED
 from pyvelo.config.location import Location
 from pyvelo.config.model import Resource, ResourceKey, segments_of
 from pyvelo.config.operations import Operation, Outcomes, Refused, phase_of
@@ -193,7 +194,7 @@ def _whole(comparison: ResourceComparison, desired: Resource | None) -> list[Ste
     key, build = comparison.key, list[Step]()
     if comparison.action is Action.CREATE and desired is not None:
         build.append(Call(create_operation(key, desired)))
-    if comparison.new:
+    if comparison.life in NOT_YET_RECORDED:
         build += creation_steps(key)
     return build
 
@@ -238,7 +239,8 @@ def steps_for(
     key = comparison.key
     if comparison.action is Action.REMOVE:
         return ResourceSteps(remove=(Call(delete_operation(key)),))
-    if comparison.action not in _BUILDING and not comparison.new:
+    new = comparison.life in NOT_YET_RECORDED
+    if comparison.action not in _BUILDING and not new:
         return ResourceSteps()
     holds = observed.held if observed else {}
     apply: list[FieldChange] = []
@@ -271,7 +273,7 @@ def steps_for(
         if not isinstance(result, Refused)
     ]
     held = [h for h in held if not refused.get(binding_field(h.change.path))]
-    writes = _writes(key, apply, new=comparison.new)
+    writes = _writes(key, apply, new=new)
     build: list[Step] = [*_whole(comparison, desired)]
     build += [c for c in calls if c.phase == "build"]
     build += [w for w in writes if w.phase == "build"]

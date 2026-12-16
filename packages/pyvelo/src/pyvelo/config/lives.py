@@ -16,11 +16,11 @@ from pyvelo.config.identity import (
     Replaced,
     locate_all,
 )
+from pyvelo.config.life import Life
 from pyvelo.config.lifecycle import (
     REFUSING,
     Facts,
     Guard,
-    Life,
     Line,
     Read,
     Refusal,
@@ -53,6 +53,8 @@ class Lives:
     """Every resource's life in one run, the guard's findings, readings and refusals."""
 
     by_key: Mapping[ResourceKey, Life]
+    compared: Mapping[ResourceKey, Life]
+    """Each life as the plan compares it: with no guard verdict and no wait."""
     blocked: tuple[Guarded, ...]
     fresh: Mapping[ResourceKey, Building]
     refused: tuple[Refusal, ...]
@@ -113,6 +115,7 @@ def lives(state: State, documents: Documents, seen: Seen, snapshot: Snapshot) ->
     verdicts |= {g.key: Guard.DIFFERS for g in held if g.needs is None}
     waiting = {g.key for g in held if g.needs is not None}
     by_key: dict[ResourceKey, Life] = {}
+    compared: dict[ResourceKey, Life] = {}
     refused: list[Refusal] = []
     for key in sorted(keys, key=resource_order):
         facts = facts_of(
@@ -124,8 +127,10 @@ def lives(state: State, documents: Documents, seen: Seen, snapshot: Snapshot) ->
             waits=key in waiting,
         )
         life = by_key[key] = possible(life_of(facts), key)
+        plain = replace(facts, guard=Guard.NONE, waits=False)
+        compared[key] = possible(life_of(plain), key)
         if life in REFUSING:
             found = located[key]
             number = found.found if isinstance(found, Replaced) else None
             refused.append(Refusal(key, life, state.ids[key], number))
-    return Lives(by_key, held, fresh, tuple(refused))
+    return Lives(by_key, compared, held, fresh, tuple(refused))

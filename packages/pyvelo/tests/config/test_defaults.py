@@ -3,6 +3,7 @@ from dataclasses import replace
 from pyvelo.config.compare import FieldChange
 from pyvelo.config.defaults import with_defaults
 from pyvelo.config.flatten import Flat, flatten
+from pyvelo.config.life import Life
 from pyvelo.config.load import Documents
 from pyvelo.config.plan import plan
 from schedule_documents import DOCS
@@ -15,7 +16,10 @@ def observed_with(licence: str) -> Flat:
 
 
 def licence_changes(docs: Documents, observed: Flat) -> list[FieldChange]:
-    result = plan(docs, {SPOKE_1: observed}, {SPOKE_1: observed}, {SPOKE_1})
+    lives = {key: Life.RECORDED for key, _ in docs.resources()}
+    result = plan(
+        docs, {SPOKE_1: observed}, {SPOKE_1: observed}, {SPOKE_1}, lives=lives
+    )
     return [
         change
         for comparison in result.resources
