@@ -106,7 +106,7 @@ class State:
     def via(self, key: ResourceKey, marker: KeysOf) -> Iterator[ResourceKey]:
         """The resources the `Ref` field *marker.via* of *key* names."""
         for site in self.sites(key, (marker.via,)):
-            if (target := site.target) is not None:
+            if (target := site.referenced) is not None:
                 yield target
 
     def create(self, key: ResourceKey, base: FieldState) -> None:
@@ -142,6 +142,6 @@ def _referrers(
     found: dict[ResourceKey, set[ResourceKey]] = {}
     for (key, _), sites in grouped:
         for site in (s for group in sites.values() for s in group):
-            if (target := site.target) is not None:
+            if (target := site.referenced) is not None:
                 found.setdefault(target, set()).add(key)
     return {target: frozenset(keys) for target, keys in found.items()}

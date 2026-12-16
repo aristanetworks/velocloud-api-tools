@@ -34,9 +34,9 @@ def test_a_ref_site_targets_the_resource_it_names() -> None:
     sites = list(marker_sites(Edge.model_construct(name="e", profile="p")))
     (ref,) = (s for s in sites if s.path == ("profile",))
     keys_of = [s for s in sites if isinstance(s.marker, KeysOf)]
-    assert ref.target == ResourceKey("Profile", "p")
+    assert ref.referenced == ResourceKey("Profile", "p")
     assert keys_of
-    assert all(s.target is None for s in keys_of)
+    assert all(s.referenced is None for s in keys_of)
 
 
 def test_map_keys_keep_the_map_order() -> None:

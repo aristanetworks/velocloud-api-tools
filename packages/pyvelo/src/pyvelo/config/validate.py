@@ -29,7 +29,7 @@ def _ref_problems(
 ) -> Iterator[Problem]:
     file = documents.files.get(key)
     for site in marker_sites(resource):
-        marker, target = site.marker, site.target
+        marker, target = site.marker, site.referenced
         if target is not None:
             if documents.get(target) is None:
                 names = names_of(_names(documents, target.kind))

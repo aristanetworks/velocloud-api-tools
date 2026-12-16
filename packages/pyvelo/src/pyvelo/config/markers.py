@@ -21,7 +21,7 @@ class MarkerSite:
     path: FieldPath
 
     @property
-    def target(self) -> ResourceKey | None:
+    def referenced(self) -> ResourceKey | None:
         """The resource a `Ref` site names, or None."""
         if isinstance(self.marker, Ref) and isinstance(self.value, str):
             return ResourceKey(self.marker.kind, self.value)
@@ -46,7 +46,7 @@ def marker_sites(resource: BaseModel) -> Iterator[MarkerSite]:
 def references(resource: BaseModel) -> frozenset[ResourceKey]:
     """Every resource that a `Ref` field of *resource* names."""
     sites = marker_sites(resource)
-    return frozenset(site.target for site in sites if site.target is not None)
+    return frozenset(site.referenced for site in sites if site.referenced is not None)
 
 
 def _model(value: BaseModel, path: FieldPath) -> Iterator[MarkerSite]:
