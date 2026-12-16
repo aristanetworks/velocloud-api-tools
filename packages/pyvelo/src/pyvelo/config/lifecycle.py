@@ -199,13 +199,16 @@ def lives(state: State, documents: Documents, seen: Seen) -> Lives:
 
 
 def planned_life(
-    comparison: ResourceComparison, *, stated: bool, recorded: bool
+    comparison: ResourceComparison | None, *, stated: bool, recorded: bool
 ) -> Life:
     """The life the plan's *comparison* shows, as the recorder sees it.
 
     Lives the comparison cannot tell apart share every store write, so one stands
     for the others: being built for unmarked, to create for lost while unmarked.
+    A resource the plan leaves out is unchanged: recorded, or absent.
     """
+    if comparison is None:
+        return Life.RECORDED if recorded else Life.ABSENT
     if comparison.action is Action.FORGET:
         return Life.GONE
     if not stated:
@@ -243,11 +246,7 @@ class _Verified(NamedTuple):
 
 
 _AFTER_VERIFY: Final[tuple[_Rule[_Verified, StoreWrite | Impossible], ...]] = (
-    (lambda v: v.life in _LEAVING and v.kind is StepKind.DELETE, StoreWrite.FORGET),
-    (
-        lambda v: v.kind is StepKind.DELETE,
-        Impossible("a delete is planned only for a resource no longer stated"),
-    ),
+    (lambda v: v.kind is StepKind.DELETE, StoreWrite.FORGET),
     (
         lambda v: v.life in _LEAVING,
         Impossible("a resource no longer stated gets only its delete"),

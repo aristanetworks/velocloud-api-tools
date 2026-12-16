@@ -1,8 +1,12 @@
 from collections import Counter
 from itertools import product
+from pathlib import Path
 from typing import Final
 
 import pytest
+from execute_helpers import run
+from fake_vco import FakeVco
+from pyvelo.config import run as run_module
 from pyvelo.config.compare import compare_resource
 from pyvelo.config.flatten import Flat
 from pyvelo.config.lifecycle import (
@@ -17,10 +21,14 @@ from pyvelo.config.lifecycle import (
     StoreWrite,
     after_verify,
     life_of,
+    lives,
     planned_life,
     unstepped,
 )
 from pyvelo.config.model import ResourceKey
+from pyvelo.config.read import read_snapshot
+from pyvelo.config.state_folder import FolderStore
+from schedule_documents import DOCS
 
 EDGE: Final = ResourceKey("Edge", "branch-1")
 SOME: Final = Flat({("a",): 1}, frozenset())
@@ -172,12 +180,8 @@ AFTER_VERIFY: Final = (
     (Life.ABANDONED, D, True, StoreWrite.FORGET),
     (Life.REMOVING, D, True, StoreWrite.FORGET),
     (Life.RECORDED, C, False, "a create is planned only for a resource with no state"),
-    (
-        Life.BUILDING,
-        D,
-        True,
-        "a delete is planned only for a resource no longer stated",
-    ),
+    (Life.BUILDING, D, True, StoreWrite.FORGET),
+    (Life.RECORDED, D, False, StoreWrite.FORGET),
     (Life.REMOVING, W, True, "a resource no longer stated gets only its delete"),
     (Life.GUARDED, W, True, "no step is scheduled for it"),
     (Life.MISSING, W, True, "no step is scheduled for it"),
@@ -226,3 +230,24 @@ def test_every_life_with_no_steps_has_a_store_write() -> None:
         for life, changes, settled in product(Life, (False, True), (False, True))
     ]
     assert len(cells) == len(Life) * 4
+
+
+@pytest.mark.parametrize("k", range(1, 22))
+async def test_after_any_verified_step_each_resource_is_built_recorded_or_to_create(
+    k: int, tmp_path: Path
+) -> None:
+    fake = FakeVco()
+    _ = await run(fake, DOCS, tmp_path, limit=k)
+    store = FolderStore(tmp_path, DOCS.target.name)
+    seen = read_snapshot(await run_module.reader(fake.client(), DOCS, store)())
+    state = store.load()
+    found = lives(state, DOCS, seen).by_key
+    expected = {
+        key: Life.RECORDED
+        if key in state.previous
+        else Life.BUILDING
+        if key in state.ids
+        else Life.TO_CREATE
+        for key, _ in DOCS.resources()
+    }
+    assert found == expected
