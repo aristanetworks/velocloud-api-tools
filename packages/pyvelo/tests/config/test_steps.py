@@ -342,3 +342,12 @@ def test_a_field_operation_bound_on_both_levels_is_refused(
         TypeError, match=r"^Edge licence is bound on the resource and its segments$"
     ):
         _ = steps_for(comparison, desired(SPOKE_1), SEEN[SPOKE_1])
+
+
+def test_a_hold_on_an_identity_field_holds_every_write() -> None:
+    wanted = with_new_neighbor(DEFAULTED.edges["ut1-hub-1"])
+    seen = Observation(SEEN[HUB_1].value, {("name",): "r"})
+    steps = steps_for(updated(HUB_1, wanted, seen), wanted, seen)
+    assert steps.build == ()
+    assert HoldCause.SAME_MODULE in {h.cause for h in steps.held}
+    assert {h.field for h in steps.held} == {("name",)}

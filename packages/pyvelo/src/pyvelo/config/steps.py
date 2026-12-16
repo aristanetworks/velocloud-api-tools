@@ -141,7 +141,11 @@ def _value(resource: Resource | None, field: FieldPath) -> object:
 def holding(
     kind: Kind, held: Iterable[FieldPath], source: Source | None
 ) -> FieldPath | None:
-    """The first of *held* that holds *source*; one with no source holds every one."""
+    """The first of *held* that holds *source*.
+
+    A held path with no source (the whole value, whole segments, an identity field)
+    holds every source.
+    """
     return next(
         (p for p in held if source_of(kind, binding_field(p)) in {None, source}), None
     )
