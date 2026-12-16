@@ -18,13 +18,8 @@ from pyvelo.config.compare import (
     same_value,
 )
 from pyvelo.config.flatten import FieldPath, Flat, flatten, starts_with, within
-from pyvelo.config.lifecycle import (
-    UNDER_CONSTRUCTION,
-    Life,
-    LifecycleError,
-    planned_life,
-    possible,
-)
+from pyvelo.config.life import UNDER_CONSTRUCTION, Life
+from pyvelo.config.lifecycle import LifecycleError, planned_life, possible
 from pyvelo.config.model import ResourceKey, Wanted
 from pyvelo.config.operations import Operation, is_create, is_delete
 from pyvelo.config.plan import Plan, resource_order
@@ -112,11 +107,7 @@ def _changes(
 def _life(
     context: Context, key: ResourceKey, comparison: ResourceComparison | None
 ) -> Life:
-    return planned_life(
-        comparison,
-        stated=context.desired.get(key) is not None,
-        recorded=key in context.previous,
-    )
+    return planned_life(comparison, recorded=key in context.previous)
 
 
 def new_resources(context: Context) -> set[ResourceKey]:
@@ -240,10 +231,11 @@ def _unshown(
     found: Observation | None,
     context: Context,
 ) -> tuple[FieldChange, ...]:
-    changes = () if comparison is None else comparison.changes
-    applied = [c for c in changes if c.outcome is FieldOutcome.APPLY]
     desired = context.desired.get(key)
-    if not applied or desired is None:
+    if comparison is None or desired is None:
+        return ()
+    applied = [c for c in comparison.changes if c.outcome is FieldOutcome.APPLY]
+    if not applied:
         return ()
     open_: list[FieldPath] = [c.path for c in applied]
     if found is not None:
@@ -253,6 +245,7 @@ def _unshown(
             flatten(desired),
             observed_flat(found),
             engine_created=True,
+            life=comparison.life,
             held=found.held,
         )
         open_ = [c.path for c in again.changes if c.outcome not in _SETTLED]

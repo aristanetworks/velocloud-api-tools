@@ -11,6 +11,7 @@ from pyvelo.config.compare import (
     compare_resource,
 )
 from pyvelo.config.flatten import FieldPath, flatten
+from pyvelo.config.life import Life
 from pyvelo.config.model import Resource, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.profile import Segment
@@ -52,7 +53,13 @@ def created(key: ResourceKey, seen: Observation | None = None) -> ResourceCompar
     found = None if seen is None else observed_flat(seen)
     held = None if seen is None else seen.held
     return compare_resource(
-        key, None, flatten(desired(key)), found, engine_created=True, held=held
+        key,
+        None,
+        flatten(desired(key)),
+        found,
+        engine_created=True,
+        life=Life.TO_CREATE if seen is None else Life.BUILDING,
+        held=held,
     )
 
 
@@ -65,6 +72,7 @@ def updated(
         flatten(wanted),
         observed_flat(seen),
         engine_created=True,
+        life=Life.RECORDED,
         held=seen.held,
     )
 
@@ -149,7 +157,7 @@ def test_creating_the_hub_profile_writes_every_source() -> None:
 def test_a_resumed_profile_writes_its_creation_settings_again() -> None:
     seen = stage_read("07-spoke-profile-created", SPOKE)
     comparison = created(SPOKE, seen)
-    assert (comparison.action, comparison.new) == (Action.UPDATE, True)
+    assert (comparison.action, comparison.life) == (Action.UPDATE, Life.BUILDING)
     lines = rendered(steps_for(comparison, desired(SPOKE), seen).build)
     assert lines[:2] == [
         "write Profile ut1-spoke firewall (creation settings)",
@@ -244,10 +252,13 @@ def test_a_licence_change_under_a_whole_hold_is_still_refused() -> None:
 
 def test_removed_resource_is_one_delete() -> None:
     seen = flatten(SEEN[SPOKE_1].value)
-    removed = compare_resource(SPOKE_1, seen, None, seen, engine_created=True)
-    abandoned = compare_resource(SPOKE_1, None, None, seen, engine_created=True)
+    removed = compare_resource(
+        SPOKE_1, seen, None, seen, engine_created=True, life=Life.REMOVING
+    )
+    abandoned = compare_resource(
+        SPOKE_1, None, None, seen, engine_created=True, life=Life.ABANDONED
+    )
     assert (removed.action, abandoned.action) == (Action.REMOVE, Action.REMOVE)
-    assert abandoned.abandoned
     for comparison in (removed, abandoned):
         steps = steps_for(comparison, None, SEEN[SPOKE_1])
         assert steps.remove == (Call(DeleteEdge(SPOKE_1)),)
@@ -313,7 +324,7 @@ def test_a_resource_field_operation_skips_a_segment_field_of_its_name(
     monkeypatch.setattr(steps, "_SEGMENT_SOURCES", {"Edge": {"licence": "QOS"}})
     path = ("segments", GLOBAL_SEGMENT, "licence")
     change = FieldChange(path, FieldOutcome.APPLY, "a", "b", "a")
-    comparison = ResourceComparison(SPOKE_1, Action.UPDATE, (change,))
+    comparison = ResourceComparison(SPOKE_1, Action.UPDATE, (change,), Life.RECORDED)
     found = steps_for(comparison, desired(SPOKE_1), SEEN[SPOKE_1])
     assert ran == []
     assert found.build == (Write(SPOKE_1, "QOS", (change,), "build"),)

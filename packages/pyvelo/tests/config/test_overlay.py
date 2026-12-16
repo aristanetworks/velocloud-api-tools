@@ -19,6 +19,7 @@ from pyvelo.config.flatten import (
     under,
     within,
 )
+from pyvelo.config.life import Life
 from pyvelo.config.load import load_documents
 from pyvelo.config.model import RESOURCES, Profile, Resource, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT
@@ -166,7 +167,9 @@ def test_empty_default_rules_plan_as_unstated_ones_do() -> None:
     def planned(rules: object) -> tuple[FieldChange, ...]:
         stated = segment.model_copy(update={"default_rules": rules})
         wanted = flatten(hub.model_copy(update={"segments": {GLOBAL_SEGMENT: stated}}))
-        return compare_resource(HUB, seen, wanted, seen, engine_created=True).changes
+        return compare_resource(
+            HUB, seen, wanted, seen, engine_created=True, life=Life.RECORDED
+        ).changes
 
     empty, unstated = planned({}), planned(None)
     assert empty == unstated
@@ -178,7 +181,12 @@ def apply_changes(
 ) -> tuple[FieldChange, ...]:
     key = ResourceKey(v1.kind, v1.name)
     comparison = compare_resource(
-        key, flatten(v1), flatten(v2), flatten(v1), engine_created=False
+        key,
+        flatten(v1),
+        flatten(v2),
+        flatten(v1),
+        engine_created=False,
+        life=Life.RECORDED,
     )
     fields = set(binding_fields(v1, source)) | set(binding_fields(v2, source))
     return tuple(
@@ -217,9 +225,13 @@ def test_a_rules_only_segment_left_unstated_is_unchanged_or_released(
     seen = flatten(hub.model_copy(update={"segments": only}))
     wanted = flatten(hub.model_copy(update={"segments": stated}))
     for previous in (None, state_after(None, wanted, ())):
-        comparison = compare_resource(HUB, previous, wanted, seen, engine_created=True)
+        comparison = compare_resource(
+            HUB, previous, wanted, seen, engine_created=True, life=Life.RECORDED
+        )
         assert comparison.changes == ()
-    comparison = compare_resource(HUB, seen, wanted, seen, engine_created=True)
+    comparison = compare_resource(
+        HUB, seen, wanted, seen, engine_created=True, life=Life.RECORDED
+    )
     assert comparison.changes
     assert {c.outcome for c in comparison.changes} == {FieldOutcome.RELEASED}
 

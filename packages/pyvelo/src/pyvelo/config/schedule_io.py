@@ -3,6 +3,7 @@
 from collections.abc import Collection, Iterator, Mapping
 
 from pyvelo.config.flatten import Flat, render_path
+from pyvelo.config.life import Life
 from pyvelo.config.load import Documents
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.plan import Plan, plan
@@ -16,11 +17,12 @@ def plan_from(
     previous: Mapping[ResourceKey, Flat],
     observations: Seen,
     engine_created: Collection[ResourceKey],
+    lives: Mapping[ResourceKey, Life],
 ) -> Plan:
     """The plan for *desired* against what *observations* read and hold."""
     observed = observed_flats(observations)
     held = {key: o.held for key, o in observations.items() if o.held}
-    return plan(desired, previous, observed, engine_created, held)
+    return plan(desired, previous, observed, engine_created, held, lives=lives)
 
 
 def _why(hold: Hold) -> str:

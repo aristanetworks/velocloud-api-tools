@@ -11,11 +11,10 @@ from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.operations.roles import DisableBackhaul, EnableBackhaul, EnableHub
 from pyvelo.config.read import observed_flats, read_snapshot
 from pyvelo.config.schedule import schedule
-from pyvelo.config.schedule_io import plan_from
 from pyvelo.config.snapshot import Snapshot
 from pyvelo.config.steps import Call
 from schedule_documents import DOCS
-from schedule_helpers import HUB_1, SPOKE, RoleOperation, role_done
+from schedule_helpers import HUB_1, SPOKE, RoleOperation, planned_from, role_done
 
 KEY: Final = (GLOBAL_SEGMENT, HUB_1.name)
 ENABLE_HUB: Final = EnableHub(SPOKE, HUB_1, GLOBAL_SEGMENT)
@@ -45,7 +44,7 @@ def vpn_off(found: Snapshot) -> Snapshot:
 def role_calls(found: Snapshot) -> list[ops.Operation]:
     seen = read_snapshot(found)
     recorded = {k: f for k, f in observed_flats(seen).items() if k != SPOKE}
-    steps = schedule(plan_from(DOCS, recorded, seen, (SPOKE,)), DOCS, seen).steps
+    steps = schedule(planned_from(DOCS, recorded, seen, tuple(seen)), DOCS, seen).steps
     return [
         s.operation
         for s in steps

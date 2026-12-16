@@ -12,10 +12,12 @@ from pyvelo.config.compare import (
     compare_resource,
 )
 from pyvelo.config.flatten import FieldPath, Flat
+from pyvelo.config.life import Life
 from pyvelo.config.model import ResourceKey
 from pyvelo.core.json import ABSENT, Json, Value, same_json
 
 EDGE = ResourceKey("Edge", "branch-1")
+LIFE = Life.RECORDED
 FIXED = "fixed after creation; only the VCO changes it, then the files follow"
 FIXED_CHANGED = "a field fixed after creation changed; nothing is written"
 MISSING = "deleted in the VCO; retire it in target.yaml or restore it"
@@ -83,7 +85,7 @@ def test_compare_field_is_total(
 def test_create() -> None:
     desired = flat({("model",): "edge610", ("site", "city"): "Leeds"}, ("model",))
     assert compare_resource(
-        EDGE, None, desired, None, engine_created=False
+        EDGE, None, desired, None, engine_created=False, life=Life.TO_CREATE
     ) == ResourceComparison(
         EDGE,
         Action.CREATE,
@@ -91,7 +93,7 @@ def test_create() -> None:
             FieldChange(("model",), FieldOutcome.APPLY, ABSENT, "edge610", ABSENT),
             FieldChange(("site", "city"), FieldOutcome.APPLY, ABSENT, "Leeds", ABSENT),
         ),
-        new=True,
+        Life.TO_CREATE,
     )
 
 
@@ -100,7 +102,7 @@ def test_update_with_apply_drift_and_conflict_lines() -> None:
     desired = flat({("d",): 2, ("c",): 1, ("b",): 2, ("a",): 1})
     observed = flat({("d",): 3, ("c",): 2, ("b",): 1, ("a",): 1})
     assert compare_resource(
-        EDGE, previous, desired, observed, engine_created=True
+        EDGE, previous, desired, observed, engine_created=True, life=Life.RECORDED
     ) == ResourceComparison(
         EDGE,
         Action.UPDATE,
@@ -109,53 +111,62 @@ def test_update_with_apply_drift_and_conflict_lines() -> None:
             FieldChange(("c",), FieldOutcome.DRIFT, 1, 1, 2),
             FieldChange(("d",), FieldOutcome.CONFLICT, 1, 2, 3),
         ),
+        LIFE,
     )
 
 
 def test_refuse_a_vco_resource_not_created_from_the_files() -> None:
     same = flat({("a",): 1})
     assert compare_resource(
-        EDGE, None, same, same, engine_created=False
-    ) == ResourceComparison(EDGE, Action.REFUSE, (), NOT_OURS)
+        EDGE, None, same, same, engine_created=False, life=Life.NOT_OURS
+    ) == ResourceComparison(EDGE, Action.REFUSE, (), Life.NOT_OURS, NOT_OURS)
 
 
 def test_engine_created_without_state_replaces_observed_content() -> None:
     desired = flat({("a",): 1})
     observed = flat({("a",): 1, ("extra",): 2})
     assert compare_resource(
-        EDGE, None, desired, observed, engine_created=True
+        EDGE, None, desired, observed, engine_created=True, life=Life.BUILDING
     ) == ResourceComparison(
         EDGE,
         Action.UPDATE,
         (FieldChange(("extra",), FieldOutcome.APPLY, 2, ABSENT, 2),),
-        new=True,
+        Life.BUILDING,
     )
 
 
 def test_missing_shows_a_header_only() -> None:
     assert compare_resource(
-        EDGE, flat({("a",): 1}), flat({("a",): 2}), None, engine_created=True
-    ) == ResourceComparison(EDGE, Action.MISSING, (), MISSING)
+        EDGE,
+        flat({("a",): 1}),
+        flat({("a",): 2}),
+        None,
+        engine_created=True,
+        life=Life.MISSING,
+    ) == ResourceComparison(EDGE, Action.MISSING, (), Life.MISSING, MISSING)
 
 
 def test_recreate_what_the_engine_made_but_never_recorded() -> None:
     desired = flat({("a",): 1})
     assert compare_resource(
-        EDGE, None, desired, None, engine_created=True
+        EDGE, None, desired, None, engine_created=True, life=Life.TO_CREATE
     ) == ResourceComparison(
         EDGE,
         Action.CREATE,
         (FieldChange(("a",), FieldOutcome.APPLY, ABSENT, 1, ABSENT),),
-        new=True,
+        Life.TO_CREATE,
     )
 
 
 def test_remove() -> None:
     same = flat({("a",): 1})
     assert compare_resource(
-        EDGE, same, None, same, engine_created=True
+        EDGE, same, None, same, engine_created=True, life=Life.REMOVING
     ) == ResourceComparison(
-        EDGE, Action.REMOVE, (FieldChange(("a",), FieldOutcome.APPLY, 1, ABSENT, 1),)
+        EDGE,
+        Action.REMOVE,
+        (FieldChange(("a",), FieldOutcome.APPLY, 1, ABSENT, 1),),
+        Life.REMOVING,
     )
 
 
@@ -163,7 +174,7 @@ def test_remove_is_refused_while_the_vco_holds_changes() -> None:
     previous = flat({("a",): 1, ("b",): 1, ("c",): 1})
     observed = flat({("a",): 1, ("b",): 2, ("c",): 1})
     assert compare_resource(
-        EDGE, previous, None, observed, engine_created=True
+        EDGE, previous, None, observed, engine_created=True, life=Life.RECORDED
     ) == ResourceComparison(
         EDGE,
         Action.REFUSE,
@@ -172,6 +183,7 @@ def test_remove_is_refused_while_the_vco_holds_changes() -> None:
             FieldChange(("b",), FieldOutcome.CONFLICT, 1, ABSENT, 2),
             FieldChange(("c",), FieldOutcome.APPLY, 1, ABSENT, 1),
         ),
+        LIFE,
         VCO_CHANGED,
     )
 
@@ -179,11 +191,12 @@ def test_remove_is_refused_while_the_vco_holds_changes() -> None:
 def test_forget() -> None:
     previous = flat({("a",): 1})
     assert compare_resource(
-        EDGE, previous, None, None, engine_created=True
+        EDGE, previous, None, None, engine_created=True, life=Life.GONE
     ) == ResourceComparison(
         EDGE,
         Action.FORGET,
         (FieldChange(("a",), FieldOutcome.CONVERGED, 1, ABSENT, ABSENT),),
+        Life.GONE,
     )
 
 
@@ -191,7 +204,7 @@ def test_changing_an_edge_model_is_refused() -> None:
     previous = flat({("model",): "edge610", ("name",): "x"}, ("model",))
     desired = flat({("model",): "edge620", ("name",): "y"}, ("model",))
     assert compare_resource(
-        EDGE, previous, desired, previous, engine_created=True
+        EDGE, previous, desired, previous, engine_created=True, life=Life.RECORDED
     ) == ResourceComparison(
         EDGE,
         Action.REFUSE,
@@ -201,6 +214,7 @@ def test_changing_an_edge_model_is_refused() -> None:
             ),
             FieldChange(("name",), FieldOutcome.APPLY, "x", "y", "x"),
         ),
+        LIFE,
         FIXED_CHANGED,
     )
 
@@ -209,11 +223,12 @@ def test_a_fixed_field_moved_only_in_the_vco_is_drift() -> None:
     files = flat({("model",): "edge610"}, ("model",))
     observed = flat({("model",): "edge620"})
     assert compare_resource(
-        EDGE, files, files, observed, engine_created=True
+        EDGE, files, files, observed, engine_created=True, life=Life.RECORDED
     ) == ResourceComparison(
         EDGE,
         Action.DRIFT,
         (FieldChange(("model",), FieldOutcome.DRIFT, "edge610", "edge610", "edge620"),),
+        LIFE,
     )
 
 
@@ -222,7 +237,7 @@ def test_files_following_a_new_edge_model_converge() -> None:
     desired = flat({("model",): "edge620"}, ("model",))
     observed = flat({("model",): "edge620"})
     assert compare_resource(
-        EDGE, previous, desired, observed, engine_created=True
+        EDGE, previous, desired, observed, engine_created=True, life=Life.RECORDED
     ) == ResourceComparison(
         EDGE,
         Action.CONVERGED,
@@ -231,6 +246,7 @@ def test_files_following_a_new_edge_model_converge() -> None:
                 ("model",), FieldOutcome.CONVERGED, "edge610", "edge620", "edge620"
             ),
         ),
+        LIFE,
     )
 
 
@@ -252,23 +268,27 @@ def test_header_says_what_will_be_written(
         flat({("a",): desired}),
         flat({("a",): observed}),
         engine_created=True,
+        life=Life.RECORDED,
     ) == ResourceComparison(
-        EDGE, action, (FieldChange(("a",), outcome, previous, desired, observed),)
+        EDGE,
+        action,
+        (FieldChange(("a",), outcome, previous, desired, observed),),
+        LIFE,
     )
 
 
 def test_nothing_changed_is_no_action() -> None:
     same = flat({("a",): 1})
     assert compare_resource(
-        EDGE, same, same, same, engine_created=True
-    ) == ResourceComparison(EDGE, Action.NONE, ())
+        EDGE, same, same, same, engine_created=True, life=LIFE
+    ) == ResourceComparison(EDGE, Action.NONE, (), LIFE)
 
 
 def test_unmanaged_resource_is_left_alone() -> None:
     observed = flat({("a",): 1})
     assert compare_resource(
-        EDGE, None, None, observed, engine_created=False
-    ) == ResourceComparison(EDGE, Action.NONE, ())
+        EDGE, None, None, observed, engine_created=False, life=Life.ABSENT
+    ) == ResourceComparison(EDGE, Action.NONE, (), Life.ABSENT)
 
 
 HELD_DELETE = "holds what the files cannot state; deleting it is refused"
@@ -279,7 +299,13 @@ def test_a_change_under_a_held_path_is_held() -> None:
     previous = flat({("a",): 1})
     desired = flat({("vlans", "x", "vlan_id"): 10, ("a",): 2})
     result = compare_resource(
-        EDGE, previous, desired, previous, engine_created=True, held={("vlans",): "why"}
+        EDGE,
+        previous,
+        desired,
+        previous,
+        engine_created=True,
+        life=LIFE,
+        held={("vlans",): "why"},
     )
     assert result.changes == (
         FieldChange(("a",), FieldOutcome.APPLY, 1, 2, 1),
@@ -307,6 +333,7 @@ def test_what_the_files_left_under_a_held_field_is_one_change_at_the_field() -> 
         desired,
         flat({("a",): 1}),
         engine_created=True,
+        life=LIFE,
         held={("vlans",): "why"},
     )
     held = FieldOutcome.HELD
@@ -323,7 +350,13 @@ def test_only_held_changes_is_drift() -> None:
     previous = flat({("a",): 1})
     desired = flat({("vlans", "x", "vlan_id"): 10, ("a",): 1})
     result = compare_resource(
-        EDGE, previous, desired, previous, engine_created=True, held={("vlans",): "why"}
+        EDGE,
+        previous,
+        desired,
+        previous,
+        engine_created=True,
+        life=LIFE,
+        held={("vlans",): "why"},
     )
     assert result.action is Action.DRIFT
 
@@ -337,6 +370,7 @@ def test_whole_resource_held() -> None:
         desired,
         previous,
         engine_created=True,
+        life=LIFE,
         held={(): "edge runs its own firewall"},
     )
     assert {c.outcome for c in result.changes} == {FieldOutcome.HELD}
@@ -348,7 +382,13 @@ def test_refused_wins_over_held() -> None:
     desired = flat({("model",): "edge620"}, ("model",))
     observed = flat({("model",): "edge610"}, ("model",))
     result = compare_resource(
-        EDGE, previous, desired, observed, engine_created=True, held={(): "r"}
+        EDGE,
+        previous,
+        desired,
+        observed,
+        engine_created=True,
+        life=LIFE,
+        held={(): "r"},
     )
     assert [c.outcome for c in result.changes] == [FieldOutcome.REFUSED]
 
@@ -356,41 +396,44 @@ def test_refused_wins_over_held() -> None:
 def test_a_fixed_field_a_hold_leaves_unread_is_held() -> None:
     desired = flat({("model",): "edge620"}, ("model",))
     result = compare_resource(
-        EDGE, None, desired, flat({}), engine_created=True, held={(): "r"}
+        EDGE, None, desired, flat({}), engine_created=True, life=LIFE, held={(): "r"}
     )
     assert [c.outcome for c in result.changes] == [FieldOutcome.HELD]
 
 
-def test_new_marks_creates_and_unrecorded_engine_resources() -> None:
-    desired = flat({("a",): 1})
-    seen = flat({("a",): 2})
-    assert compare_resource(EDGE, None, desired, None, engine_created=False).new
-    assert compare_resource(EDGE, None, desired, seen, engine_created=True).new
-    assert not compare_resource(EDGE, seen, desired, seen, engine_created=True).new
+@pytest.mark.parametrize("life", Life)
+def test_the_comparison_carries_the_life_it_is_given(life: Life) -> None:
+    result = compare_resource(
+        EDGE, None, flat({("a",): 1}), None, engine_created=False, life=life
+    )
+    assert result.life is life
 
 
 def test_removing_a_held_resource_is_refused() -> None:
     seen = flat({("a",): 1})
     result = compare_resource(
-        EDGE, seen, None, seen, engine_created=True, held={("a",): "r"}
+        EDGE, seen, None, seen, engine_created=True, life=LIFE, held={("a",): "r"}
     )
     assert (result.action, result.reason) == (Action.REFUSE, HELD_DELETE)
 
 
 def test_an_abandoned_create_is_removed() -> None:
-    result = compare_resource(EDGE, None, None, flat({("a",): 1}), engine_created=True)
+    result = compare_resource(
+        EDGE, None, None, flat({("a",): 1}), engine_created=True, life=Life.ABANDONED
+    )
     assert result == ResourceComparison(
         EDGE,
         Action.REMOVE,
         (FieldChange(("a",), FieldOutcome.APPLY, 1, ABSENT, 1),),
+        Life.ABANDONED,
         ABANDONED,
-        abandoned=True,
     )
-    assert not result.new
 
 
 def test_an_object_neither_created_nor_stated_is_left_alone() -> None:
-    result = compare_resource(EDGE, None, None, flat({("a",): 1}), engine_created=False)
+    result = compare_resource(
+        EDGE, None, None, flat({("a",): 1}), engine_created=False, life=Life.ABSENT
+    )
     assert result.action is Action.NONE
 
 
@@ -401,10 +444,10 @@ def test_an_abandoned_create_holding_a_path_is_refused() -> None:
         None,
         flat({("a",): 1}),
         engine_created=True,
+        life=Life.ABANDONED,
         held={(): "r"},
     )
     assert (result.action, result.reason) == (Action.REFUSE, HELD_DELETE)
-    assert not result.abandoned
 
 
 def test_a_field_owned_when_stated_is_not_drift_while_unstated() -> None:
@@ -412,7 +455,7 @@ def test_a_field_owned_when_stated_is_not_drift_while_unstated() -> None:
     desired = Flat({("a",): 1}, frozenset(), frozenset({left}))
     observed = flat({("a",): 1, ("rules", "x"): 2})
     result = compare_resource(
-        EDGE, flat({("a",): 1}), desired, observed, engine_created=True
+        EDGE, flat({("a",): 1}), desired, observed, engine_created=True, life=LIFE
     )
     assert (result.action, result.changes) == (Action.NONE, ())
 
@@ -426,7 +469,9 @@ def test_a_field_owned_when_stated_is_released_when_no_longer_stated(
     seen: dict[FieldPath, Json] = {("a",): 1}
     if observed is not None:
         seen["rules", "x"] = observed
-    result = compare_resource(EDGE, previous, desired, flat(seen), engine_created=True)
+    result = compare_resource(
+        EDGE, previous, desired, flat(seen), engine_created=True, life=LIFE
+    )
     left = ABSENT if observed is None else observed
     assert (result.action, result.changes) == (
         Action.CONVERGED,
@@ -438,13 +483,20 @@ def test_a_field_owned_when_stated_is_compared_while_stated() -> None:
     desired = Flat({("a",): 1, ("rules", "x"): 5}, frozenset(), frozenset())
     previous = flat({("a",): 1, ("rules", "x"): 3})
     observed = flat({("a",): 1, ("rules", "x"): 3})
-    result = compare_resource(EDGE, previous, desired, observed, engine_created=True)
+    result = compare_resource(
+        EDGE, previous, desired, observed, engine_created=True, life=LIFE
+    )
     assert result.changes == (FieldChange(("rules", "x"), FieldOutcome.APPLY, 3, 5, 3),)
 
 
 def test_an_unstated_field_not_owned_when_stated_is_drift() -> None:
     observed = flat({("a",): 1, ("vpn", "on"): True})
     result = compare_resource(
-        EDGE, flat({("a",): 1}), flat({("a",): 1}), observed, engine_created=True
+        EDGE,
+        flat({("a",): 1}),
+        flat({("a",): 1}),
+        observed,
+        engine_created=True,
+        life=LIFE,
     )
     assert result.action is Action.DRIFT

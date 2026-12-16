@@ -13,7 +13,8 @@ from pyvelo.config.execute_record import Context
 from pyvelo.config.flatten import FieldPath, render_path
 from pyvelo.config.guard import Guarded
 from pyvelo.config.identity import followed, ids_by_name, locate_all, on_id_lines
-from pyvelo.config.lifecycle import Life, LifecycleError, life_of, scheduled_life
+from pyvelo.config.life import Life
+from pyvelo.config.lifecycle import LifecycleError, life_of, scheduled_life
 from pyvelo.config.lives import facts_of, lives
 from pyvelo.config.load import Documents
 from pyvelo.config.model import RESOURCES, ResourceKey
@@ -200,7 +201,9 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
         store.write_building(key, reading)
     held = found.blocked
     desired, seen = narrowed(documents, seen, held, state.ids)
-    planned = plan_from(desired, state.previous, seen, state.engine_created)
+    planned = plan_from(
+        desired, state.previous, seen, state.engine_created, found.compared
+    )
     stated = {key for key, _ in documents.resources()}
     managed = stated | set(state.ids) | on_id_lines(snapshot, state.ids)
     try:

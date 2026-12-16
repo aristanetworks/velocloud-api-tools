@@ -28,12 +28,20 @@ from pyvelo.config.plan import Plan
 from pyvelo.config.run import apply, narrowed
 from pyvelo.config.run_report import RunReport, render_report
 from pyvelo.config.schedule import schedule
-from pyvelo.config.schedule_io import plan_from, render_schedule
+from pyvelo.config.schedule_io import render_schedule
 from pyvelo.config.state import Building, State
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.steps import ResourceSteps, render_step, steps_for
 from schedule_documents import DOCS, GROUP_ONLY, SEEN, with_edge
-from schedule_helpers import GROUP, HUB, HUB_1, SPOKE, SPOKE_1, SPOKE_2
+from schedule_helpers import (
+    GROUP,
+    HUB,
+    HUB_1,
+    SPOKE,
+    SPOKE_1,
+    SPOKE_2,
+    planned_from,
+)
 
 INSERT_GROUP: Final = "enterprise/insertObjectGroup"
 GE1: Final[FieldPath] = ("models", "edge6X0", "interfaces", "GE1")
@@ -271,7 +279,7 @@ def test_narrowed_keeps_an_unobserved_recorded_resource() -> None:
     previous = {SPOKE_1: flatten(DOCS.edges["ut1-spoke-1"])}
     docs, found = narrowed(DOCS, seen, blocked_by_hub((GE1,)), {SPOKE_1})
     assert docs.get(SPOKE_1) is not None
-    planned = plan_from(docs, previous, found, set(SEEN))
+    planned = planned_from(docs, previous, found, set(SEEN))
     comparison = next(c for c in planned.resources if c.key == SPOKE_1)
     assert comparison.action is Action.MISSING
     assert steps_for(comparison, docs.get(SPOKE_1), None) == ResourceSteps()
@@ -284,7 +292,7 @@ def test_a_wholly_held_resource_is_not_checked_for_unsupported_changes() -> None
     edited = edge.model_copy(update={"interfaces": {**edge.interfaces, "GE3": port}})
     seen = {**SEEN, HUB_1: replace(SEEN[HUB_1], value=edited)}
     docs, found = narrowed(DOCS, seen, (Guarded(HUB_1, (("interfaces",),)),), set())
-    planned = plan_from(docs, {}, found, set(SEEN))
+    planned = planned_from(docs, {}, found, set(SEEN))
     assert HUB_1 in {c.key for c in planned.resources}
     assert schedule(planned, docs, found).steps
 

@@ -9,6 +9,7 @@ from lab_stages import SPOKE_EDGES_STAGE, snapshot
 from pyvelo.config.compare import Action, FieldOutcome
 from pyvelo.config.execute_record import Context, record_step, record_unstepped
 from pyvelo.config.flatten import FieldPath, Flat, flatten, starts_with
+from pyvelo.config.life import Life
 from pyvelo.config.lifecycle import LifecycleError
 from pyvelo.config.load import Documents
 from pyvelo.config.model import Profile, ResourceKey
@@ -21,13 +22,12 @@ from pyvelo.config.read import (
     read_snapshot,
 )
 from pyvelo.config.run import apply
-from pyvelo.config.schedule_io import plan_from
 from pyvelo.config.snapshot import Snapshot
 from pyvelo.config.state import Building, Sending, state_after, with_changes
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.steps import Call, Write, steps_for
 from schedule_documents import DEFAULTED, with_guest_lease, with_profile
-from schedule_helpers import GROUP, HUB, SPOKE
+from schedule_helpers import GROUP, HUB, SPOKE, planned_from
 
 LEASE: Final[FieldPath] = ("vlans", "guest", "dhcp", "lease")
 GONE: Final = ResourceKey("AddressGroup", "ut1-gone")
@@ -53,7 +53,7 @@ def context_at(
         reread=reread,
         snapshot=found,
         desired=dict(docs.resources()),
-        plan=plan_from(docs, previous, seen, tuple(seen.keys() | previous.keys())),
+        plan=planned_from(docs, previous, seen, tuple(seen.keys() | previous.keys())),
         previous=dict(previous),
         version=lambda: "v",
         holds={key: o.held for key, o in seen.items() if o.held},
@@ -271,10 +271,10 @@ def test_a_built_resource_without_state_or_steps_is_recorded(
     previous = {k: v for k, v in recorded(seen).items() if k != GROUP}
     context, _ = context_at(SPOKE_EDGES_STAGE, DEFAULTED, previous)
     comparison = next(c for c in context.plan.resources if c.key == GROUP)
-    assert (comparison.action, comparison.changes, comparison.new) == (
+    assert (comparison.action, comparison.changes, comparison.life) == (
         Action.NONE,
         (),
-        True,
+        Life.UNMARKED,
     )
     store = FolderStore(tmp_path, "lab")
     store.set_id(GROUP, 90001)

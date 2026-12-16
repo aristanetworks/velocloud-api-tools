@@ -8,10 +8,9 @@ from pyvelo.config.compare import Action
 from pyvelo.config.model import Profile
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.read import read_snapshot
-from pyvelo.config.schedule_io import plan_from
 from pyvelo.config.steps import render_step
 from schedule_documents import DOCS
-from schedule_helpers import SPOKE
+from schedule_helpers import SPOKE, planned_from
 
 RETIRED: Final = replace(DOCS, address_groups={}, profiles={}, edges={}, files={})
 
@@ -33,7 +32,7 @@ async def test_u1_applies(tmp_path: Path) -> None:
     assert len(full) == 22
     assert report.executed.done == 22
     seen = read_snapshot(await snapshot_of(fake, DOCS))
-    final = plan_from(DOCS, {}, seen, set(seen))
+    final = planned_from(DOCS, {}, seen, set(seen))
     assert len(final.resources) == 6
     assert {c.action for c in final.resources} == {Action.NONE}
     assert others(fake, DOCS) == before

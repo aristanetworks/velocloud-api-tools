@@ -11,7 +11,6 @@ from pyvelo.config.operations.roles import EnableBackhaul, EnableHub
 from pyvelo.config.plan import plan_offline
 from pyvelo.config.read import observed_flats
 from pyvelo.config.schedule import Schedule, schedule
-from pyvelo.config.schedule_io import plan_from
 from pyvelo.config.steps import Call, Step, Write, render_step
 from schedule_documents import DOCS, SPOKE_PROFILE_SETTINGS, with_edge
 from schedule_helpers import (
@@ -19,6 +18,7 @@ from schedule_helpers import (
     just_provisioned,
     observed,
     observed_after,
+    planned_from,
     rendered,
     scheduled,
 )
@@ -57,7 +57,7 @@ def resume(done: Sequence[Step]) -> Schedule:
     created = created_by(done)
     seen = observed_after(done, DOCS)
     previous = {key: WANTED[key] for key in recorded_by(done)}
-    return schedule(plan_from(DOCS, previous, seen, tuple(created)), DOCS, seen)
+    return schedule(planned_from(DOCS, previous, seen, tuple(created)), DOCS, seen)
 
 
 def repeatable(step: Step) -> bool:
@@ -98,7 +98,7 @@ def test_a_finished_build_resumes_with_nothing() -> None:
 def test_a_finished_build_with_nothing_recorded_repeats_only_unseen_steps() -> None:
     seen = observed_after(full(), DOCS)
     created = created_by(full())
-    replanned = plan_from(DOCS, {}, seen, tuple(created))
+    replanned = planned_from(DOCS, {}, seen, tuple(created))
     assert {c.key for c in replanned.resources} == created
     resumed = schedule(replanned, DOCS, seen)
     assert all(

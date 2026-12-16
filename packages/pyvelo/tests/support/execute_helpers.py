@@ -9,6 +9,7 @@ from lab_stages import snapshot
 from pyvelo.config import run as run_module
 from pyvelo.config.execute_record import Context
 from pyvelo.config.identity import ids_by_name
+from pyvelo.config.lives import lives
 from pyvelo.config.load import Documents
 from pyvelo.config.model import AddressGroup, Edge, Profile
 from pyvelo.config.read import observed_flat, read_snapshot
@@ -51,7 +52,13 @@ async def context_for(fake: FakeVco, docs: Documents, store: StateStore) -> Cont
     found = await reread()
     seen = read_snapshot(found)
     state = store.load()
-    planned = plan_from(docs, state.previous, seen, state.engine_created)
+    planned = plan_from(
+        docs,
+        state.previous,
+        seen,
+        state.engine_created,
+        lives(state, docs, seen, found).compared,
+    )
     steps = schedule(planned, docs, seen).steps
     return run_module.context_of(
         client=client,
