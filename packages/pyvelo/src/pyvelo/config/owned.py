@@ -62,13 +62,17 @@ def owned(
     *,
     stand_in: bool,
 ) -> Owned:
-    """The rule over one resource's flats; a *stand_in* previous drops left paths."""
+    """The rule over one resource's flats.
+
+    A *stand_in* previous is compared as the observed leaves, less left paths.
+    """
     left = _left(model, desired, (previous, observed))
-    before, wanted, seen = (
-        _leaves(f, left, desired) for f in (previous, desired, observed)
-    )
+    seen = _observed(model, observed, left, desired)
     if stand_in:
-        before = {p: v for p, v in before.items() if not within(p, left)}
+        before = {p: v for p, v in seen.items() if not within(p, left)}
+    else:
+        before = _previous(previous, left, desired, seen)
+    wanted = {} if desired is None else desired.leaves
     return Owned(left, before, wanted, seen)
 
 
@@ -129,19 +133,62 @@ def _matches(pattern: _PathPattern, path: FieldPath) -> bool:
     )
 
 
-def _leaves(
-    flat: Flat | None, left: frozenset[FieldPath], desired: Flat | None
-) -> Mapping[FieldPath, Value]:
-    if flat is None:
+@cache
+def _owner_patterns(model: type[BaseModel]) -> frozenset[_PathPattern]:
+    return frozenset(p[:-1] for p in _owned_paths(model) if len(p) > 1)
+
+
+def _stated_empty(desired: Flat | None, owner: FieldPath) -> bool:
+    return desired is not None and desired.leaves.get(owner) == {}
+
+
+def _only_left(flat: Flat, owner: FieldPath, left: frozenset[FieldPath]) -> bool:
+    under = [p for p in flat.leaves if starts_with(p, owner)]
+    return bool(under) and all(within(p, left) for p in under)
+
+
+def _owners(left: frozenset[FieldPath]) -> set[FieldPath]:
+    return {u[:-1] for u in left}
+
+
+def _observed(
+    model: type[BaseModel],
+    observed: Flat | None,
+    left: frozenset[FieldPath],
+    desired: Flat | None,
+) -> dict[FieldPath, Value]:
+    """O's leaves: an owner read empty is absent unless the files state it empty."""
+    if observed is None:
         return {}
-    leaves: dict[FieldPath, Value] = dict(flat.leaves)
-    for owner in {u[:-1] for u in left}:
-        under = [p for p in flat.leaves if starts_with(p, owner)]
+    patterns = _owner_patterns(model)
+    leaves: dict[FieldPath, Value] = {
+        path: value
+        for path, value in observed.leaves.items()
+        if value != {}
+        or _stated_empty(desired, path)
+        or not any(len(o) == len(path) and _matches(o, path) for o in patterns)
+    }
+    for owner in _owners(left):
+        if _stated_empty(desired, owner) and _only_left(observed, owner, left):
+            leaves[owner] = {}
+    return leaves
+
+
+def _previous(
+    previous: Flat | None,
+    left: frozenset[FieldPath],
+    desired: Flat | None,
+    observed: Mapping[FieldPath, Value],
+) -> dict[FieldPath, Value]:
+    """P's leaves: an owner holding only left fields is empty where O's is too."""
+    if previous is None:
+        return {}
+    leaves: dict[FieldPath, Value] = dict(previous.leaves)
+    for owner in _owners(left):
         if (
-            under
-            and all(within(p, left) for p in under)
-            and desired is not None
-            and desired.leaves.get(owner) == {}
+            _stated_empty(desired, owner)
+            and observed.get(owner) == {}
+            and _only_left(previous, owner, left)
         ):
             leaves[owner] = {}
     return leaves

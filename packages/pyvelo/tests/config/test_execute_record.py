@@ -466,3 +466,28 @@ async def test_a_new_profile_records_its_completions_with_its_state(
         assert done.done == limit
         found[last] = set(store.load().completed)
     assert found == {False: set(), True: {hub_settings, hub_qos}}
+
+
+def test_released_default_rules_the_read_holds_leave_the_state_after_a_step(
+    tmp_path: Path,
+) -> None:
+    seen = read_snapshot(snapshot(SPOKE_EDGES_STAGE))
+    previous = observed_flats(seen)
+    unreadable = Observation(seen[HUB].value, {RULES: "unreadable"})
+    context, _ = context_at(
+        SPOKE_EDGES_STAGE,
+        DEFAULTED,
+        previous,
+        scheduled={HUB},
+        seen={**seen, HUB: unreadable},
+    )
+    (hub,) = (c for c in context.plan.resources if c.key == HUB)
+    assert {c.outcome for c in hub.changes if starts_with(c.path, RULES)} == {
+        FieldOutcome.RELEASED
+    }
+    store = FolderStore(tmp_path, "lab")
+    step = Write(HUB, "deviceSettings", (), "build")
+    record_step(step, last=True, context=context, store=store, observations=seen)
+    stored = store.load().previous[HUB]
+    assert stored.leaves
+    assert without_rules(stored) == stored
