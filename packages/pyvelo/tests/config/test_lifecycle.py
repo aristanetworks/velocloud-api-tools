@@ -18,10 +18,10 @@ from pyvelo.config.lifecycle import (
     Line,
     Read,
     life_of,
-    lives,
     planned_life,
     scheduled_life,
 )
+from pyvelo.config.lives import lives
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.read import read_snapshot
 from pyvelo.config.state_folder import FolderStore
@@ -312,9 +312,10 @@ async def test_after_any_verified_step_each_resource_is_built_recorded_or_to_cre
     fake = FakeVco()
     _ = await run(fake, DOCS, tmp_path, limit=k)
     store = FolderStore(tmp_path, DOCS.target.name)
-    seen = read_snapshot(await run_module.reader(fake.client(), DOCS, store)())
+    found_snapshot = await run_module.reader(fake.client(), DOCS, store)()
+    seen = read_snapshot(found_snapshot)
     state = store.load()
-    found = lives(state, DOCS, seen).by_key
+    found = lives(state, DOCS, seen, found_snapshot).by_key
     expected = {
         key: Life.RECORDED
         if key in state.previous

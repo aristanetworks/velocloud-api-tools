@@ -7,16 +7,12 @@ read = how the VCO's object was found: by its recorded ID, or by name with no ID
 """
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final, NamedTuple
 
 from pyvelo.config.compare import Action, ResourceComparison
-from pyvelo.config.guard import Guarded, blocked, guarded, refreshed
-from pyvelo.config.load import Documents
 from pyvelo.config.model import ResourceKey
-from pyvelo.config.read import Seen, observed_flat
-from pyvelo.config.state import Building, State
 
 
 class Life(StrEnum):
@@ -174,66 +170,12 @@ def possible[T](outcome: T | Impossible, key: ResourceKey) -> T:
     return outcome
 
 
-@dataclass(frozen=True)
-class Lives:
-    """Every resource's life in one run, the guard's findings, readings and refusals."""
-
-    by_key: Mapping[ResourceKey, Life]
-    blocked: tuple[Guarded, ...]
-    fresh: Mapping[ResourceKey, Building]
-
-    def keys(self, *of: Life) -> frozenset[ResourceKey]:
-        """The resources whose life is one of *of*."""
-        return frozenset(key for key, life in self.by_key.items() if life in of)
-
-
-def facts_of(  # noqa: PLR0913 (one resource's inputs)
-    key: ResourceKey,
-    state: State,
-    documents: Documents,
-    seen: Seen,
-    *,
-    guard: Guard = Guard.NONE,
-    waits: bool = False,
-) -> Facts:
-    """*key*'s inputs from the store, the files, the reading and the guard."""
-    line = Line.PENDING if key in state.pending else Line.NONE
-    return Facts(
-        stated=documents.get(key) is not None,
-        read=Read.READ if key in seen else Read.NOT_READ,
-        line=Line.ID if key in state.ids else line,
-        recorded=key in state.previous,
-        guard=guard,
-        waits=waits,
-    )
-
-
-def lives(state: State, documents: Documents, seen: Seen) -> Lives:
-    """Each resource's life, after the claim and the forget; impossible inputs raise."""
-    observed = {key: observed_flat(o) for key, o in seen.items()}
-    unrecorded = state.created_not_applied
-    fresh = refreshed(state, observed, documents, unrecorded)
-    after = replace(state, building={**state.building, **fresh})
-    held = blocked(guarded(after, observed, unrecorded), documents)
-    verdicts = {key: Guard.PASSES for key in unrecorded if key in after.building}
-    verdicts |= {g.key: Guard.DIFFERS for g in held if g.needs is None}
-    waiting = {g.key for g in held if g.needs is not None}
-    stated = {key for key, _ in documents.resources()}
-    keys = (
-        stated | seen.keys() | state.ids.keys() | state.pending | state.previous.keys()
-    )
-    by_key: dict[ResourceKey, Life] = {}
-    for key in keys:
-        facts = facts_of(
-            key,
-            state,
-            documents,
-            seen,
-            guard=verdicts.get(key, Guard.NONE),
-            waits=key in waiting,
-        )
-        by_key[key] = possible(life_of(facts), key)
-    return Lives(by_key, held, fresh)
+REFUSALS: Final[Mapping[Life, str]] = {
+    Life.REPLACED: (
+        "{label}: replaced outside the run: its ID line holds {recorded}, but the"
+        " VCO object with its name has ID {found}; restore the object or drop its line"
+    ),
+}
 
 
 class _Scheduled(NamedTuple):

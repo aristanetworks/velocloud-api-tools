@@ -389,7 +389,9 @@ async def test_a_verify_mismatch_stops(tmp_path: Path) -> None:
     assert "vlans.guest-renamed.vlan_id" in done.stop.reason
 
 
-async def test_a_resource_gone_after_its_write_stops(tmp_path: Path) -> None:
+async def test_a_profile_renamed_outside_during_its_write_is_followed(
+    tmp_path: Path,
+) -> None:
     docs = spoke_changed(lease=True)
     fake, store, context = await applied(tmp_path, docs)
     settings = module_id(context, "deviceSettings")
@@ -399,13 +401,9 @@ async def test_a_resource_gone_after_its_write_stops(tmp_path: Path) -> None:
             fake.store.configurations[new["configurationId"]]["name"] = "elsewhere"
 
     fake.store.on_store.append(rename_spoke)
-    done = await execute(steps_of(context, docs), context, store)
-    assert done.stop is not None
-    assert (done.done, done.stop.step, done.stop.reason) == (
-        0,
-        1,
-        "Profile ut1-spoke reads differently after the write: it is gone",
-    )
+    steps = steps_of(context, docs)
+    done = await execute(steps, context, store)
+    assert (done.done, done.stop) == (len(steps), None)
 
 
 RULES: Final[FieldPath] = ("segments", GLOBAL_SEGMENT, "default_rules")
