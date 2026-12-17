@@ -1,23 +1,64 @@
 import json
-from collections.abc import Iterable
+import shutil
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path, PurePosixPath
 from typing import Final
 
 import httpx2
 import pytest
 import yaml
+from execute_helpers import ids_of, store_text
 from fake_vco import ENABLE_BACKHAUL, UNFILLED_RELEASE, FakeVco, rpc
+from fake_vco_ui import ui_rename_profile, ui_save_vlan_address
 from lab_replay import Exchange, Ids, LabRun, chain, exchange_differences
 from lab_vco import RELEASE
 from pyvelo.client import VcoClient
+from pyvelo.config.__main__ import main
+from pyvelo.config.model import ResourceKey
 from pyvelo.config.run import apply
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.testing import make_transport
-from schedule_helpers import HUB_AND_SPOKES, load, write
+from schedule_helpers import HUB_AND_SPOKES, SPOKE_1, load, write
 
 DISABLE_BACKHAUL: Final = "edge/disableEdgeForBackHaul"
 CHAINS: Final = ("s3e-chain", "s3e-two-hubs", "change-chain")
 RECORDED_BEFORE_COMPLETION: Final = frozenset({"s3e-chain", "s3e-two-hubs"})
+type UiEdit = Callable[[FakeVco, Path], None]
+
+
+def _address_save(address: str) -> UiEdit:
+    return lambda fake, state: ui_save_vlan_address(
+        fake.store, ids_of(state)[SPOKE_1], address
+    )
+
+
+def _profile_rename(name: str, to: str) -> UiEdit:
+    key = ResourceKey("Profile", name)
+    return lambda fake, state: ui_rename_profile(fake.store, ids_of(state)[key], to)
+
+
+ADDRESS: Final = ("edge", "ut1-spoke-1", "vlans.corp.address")
+DRIFT_COMMANDS: Final[Mapping[str, tuple[str, ...]]] = {
+    "drift-0": ("drift",),
+    "drift-1": ("drift",),
+    "adopt-1": ("adopt", *ADDRESS),
+    "apply-1": ("apply", "--commit", "adopt-1"),
+    "drift-2": ("drift",),
+    "rollback-1": ("rollback", *ADDRESS, "--commit", "adopt-1"),
+    "drift-3": ("drift",),
+    "drift-4": ("drift",),
+    "adopt-2": ("adopt", "profile", "ut1-spoke", "name"),
+    "apply-2": ("apply", "--commit", "adopt-2"),
+    "drift-5": ("drift",),
+    "rollback-2": ("rollback", "profile", "ut1-branch", "name", "--commit", "adopt-2"),
+    "drift-6": ("drift",),
+}
+UI_EDITS_BEFORE: Final[Mapping[str, UiEdit]] = {
+    "drift-1": _address_save("10.1.10.5"),
+    "drift-2": _address_save("10.1.10.7"),
+    "drift-4": _profile_rename("ut1-spoke", "ut1-branch"),
+    "drift-5": _profile_rename("ut1-branch", "ut1-elsewhere"),
+}
 
 
 def by_hand(fake: FakeVco, history: list[Exchange]) -> Exchange:
@@ -40,11 +81,7 @@ def files_of(run: LabRun, root: Path, dropped: Iterable[str]) -> Path:
     return root
 
 
-async def replayed(name: str, tmp_path: Path) -> list[str]:
-    release = UNFILLED_RELEASE if name in RECORDED_BEFORE_COMPLETION else RELEASE
-    fake, seen = FakeVco(release=release), list[Exchange]()
-    history = list[Exchange]()
-
+def recording_client(fake: FakeVco, seen: list[Exchange]) -> VcoClient:
     def handler(request: httpx2.Request) -> httpx2.Response:
         answered = fake(request)
         body, got = json.loads(request.content), answered.json()
@@ -52,13 +89,20 @@ async def replayed(name: str, tmp_path: Path) -> list[str]:
         seen.append(Exchange(body["method"], body.get("params") or {}, result))
         return answered
 
-    client = VcoClient(
+    return VcoClient(
         "vco.example.invalid",
         "test-token",
         max_retries=0,
         transport=make_transport(handler),
         read_only=False,
     )
+
+
+async def replayed(name: str, tmp_path: Path) -> list[str]:
+    release = UNFILLED_RELEASE if name in RECORDED_BEFORE_COMPLETION else RELEASE
+    fake, seen = FakeVco(release=release), list[Exchange]()
+    history = list[Exchange]()
+    client = recording_client(fake, seen)
     store, ids, found = FolderStore(tmp_path / "state", "lab"), Ids(), list[str]()
     stated = set[str]()
     for run in chain(name):
@@ -87,3 +131,26 @@ async def test_the_fake_matches_every_recorded_lab_run(
     name: str, tmp_path: Path
 ) -> None:
     assert await replayed(name, tmp_path) == []
+
+
+def test_the_fake_matches_the_recorded_lab_drift_chain(tmp_path: Path) -> None:
+    fake, seen = FakeVco(release=RELEASE), list[Exchange]()
+    client = recording_client(fake, seen)
+    folder, state = tmp_path / "files", tmp_path / "state"
+    ids, found, stated = Ids(), list[str](), set[str]()
+    for run in chain("drift-chain"):
+        words = DRIFT_COMMANDS.get(run.label, ("apply", "--commit", run.label))
+        if words[0] == "adopt":
+            stated = set(run.files)
+        else:
+            stated |= run.files.keys()
+            shutil.rmtree(folder, ignore_errors=True)
+            _ = files_of(run, folder, stated - run.files.keys())
+        if (edit := UI_EDITS_BEFORE.get(run.label)) is not None:
+            edit(fake, state)
+        seen.clear()
+        _ = main([words[0], str(folder), "--state", str(state), *words[1:]], client)
+        found += exchange_differences(ids, run.exchanges, seen, run.label)
+        files = {k: v for k, v in store_text(folder).items() if k != "target.yaml"}
+        found += [f"{run.label}: files differ"] if files != run.files else []
+    assert found == []
