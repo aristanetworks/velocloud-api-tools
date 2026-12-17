@@ -13,9 +13,11 @@ from pyvelo.config.bindings.resources_ops import (
 )
 from pyvelo.config.bindings.vpn_get import shown_roles
 from pyvelo.config.bindings.vpn_ops import vpn_operations
+from pyvelo.config.compare import Action, FieldChange, FieldOutcome, ResourceComparison
 from pyvelo.config.flatten import FieldPath
+from pyvelo.config.life import Life
 from pyvelo.config.model import Profile, ResourceKey
-from pyvelo.config.model.common import GLOBAL_SEGMENT
+from pyvelo.config.model.common import GLOBAL_SEGMENT, NAME
 from pyvelo.config.model.profile import Vpn
 from pyvelo.config.operations import (
     Change,
@@ -25,6 +27,7 @@ from pyvelo.config.operations import (
     describe,
     is_create,
     is_delete,
+    is_rename,
 )
 from pyvelo.config.operations.change import (
     AssignProfile,
@@ -46,10 +49,17 @@ from pyvelo.config.operations.delete import (
     DeleteProfile,
 )
 from pyvelo.config.operations.record import Created, Phase, VerifiedBy
+from pyvelo.config.operations.rename import (
+    RENAMES,
+    Rename,
+    RenameAddressGroup,
+    RenameEdge,
+    RenameProfile,
+)
 from pyvelo.config.operations.roles import DisableBackhaul, EnableBackhaul, EnableHub
 from pyvelo.config.ownership import Kind
 from pyvelo.config.read import read_snapshot
-from pyvelo.config.steps import source_of
+from pyvelo.config.steps import Call, source_of, steps_for
 from pyvelo.config.steps_calls import FIELD_OPERATIONS
 from schedule_documents import DEFAULTED
 from schedule_helpers import GROUP, HUB, HUB_1, SPOKE, SPOKE_1
@@ -62,7 +72,7 @@ SEG: Final = GLOBAL_SEGMENT
 
 class Row(NamedTuple):
     phase: Phase
-    family: Literal["create", "change", "delete"]
+    family: Literal["create", "change", "rename", "delete"]
     writes: FieldPath | None
     created: Created | None
     done: Literal["compare", "identity", "shown", "none"]
@@ -82,6 +92,9 @@ SAMPLES: Final[dict[type[Operation], Operation]] = {
     DeleteEdge: DeleteEdge(SPOKE_1),
     DeleteProfile: DeleteProfile(SPOKE),
     DeleteAddressGroup: DeleteAddressGroup(GROUP),
+    RenameProfile: RenameProfile(SPOKE, "ut1-spoke-0"),
+    RenameEdge: RenameEdge(SPOKE_1, "ut1-spoke-0"),
+    RenameAddressGroup: RenameAddressGroup(GROUP, "ut1-dc-0"),
 }
 
 PROFILE: Final = ("profile",)
@@ -99,6 +112,9 @@ ROWS: Final[dict[type[Operation], Row]] = {
     DeleteEdge: Row("remove", "delete", None, None, "identity", "deleted"),
     DeleteProfile: Row("remove", "delete", None, None, "identity", "deleted"),
     DeleteAddressGroup: Row("remove", "delete", None, None, "identity", "deleted"),
+    RenameProfile: Row("build", "rename", NAME, None, "identity", "renamed"),
+    RenameEdge: Row("build", "rename", NAME, None, "identity", "renamed"),
+    RenameAddressGroup: Row("build", "rename", NAME, None, "identity", "renamed"),
 }
 TEXT: Final[dict[type[Operation], str]] = {
     CreateProfile: "create Profile ut1-spoke",
@@ -115,6 +131,9 @@ TEXT: Final[dict[type[Operation], str]] = {
     DeleteEdge: "delete Edge ut1-spoke-1",
     DeleteProfile: "delete Profile ut1-spoke",
     DeleteAddressGroup: "delete AddressGroup ut1-dc-servers",
+    RenameProfile: "rename Profile ut1-spoke-0 to ut1-spoke",
+    RenameEdge: "rename Edge ut1-spoke-0 to ut1-spoke-1",
+    RenameAddressGroup: "rename AddressGroup ut1-dc-0 to ut1-dc-servers",
 }
 
 UNREAD: Final = {SetDeviceSecretsOff}
@@ -169,18 +188,22 @@ def test_the_record_states_the_row(cls: type[Operation]) -> None:
 
 
 def test_families_partition_the_operations() -> None:
-    creates, changes, deletes = members(Create), members(Change), members(Delete)
-    assert set(CREATES) == creates
-    assert set(DELETES) == deletes
-    assert creates | changes | deletes == OPERATIONS
-    assert not creates & changes
-    assert not creates & deletes
-    assert not changes & deletes
+    families = {
+        "create": members(Create),
+        "change": members(Change),
+        "rename": members(Rename),
+        "delete": members(Delete),
+    }
+    assert set(CREATES) == families["create"]
+    assert set(DELETES) == families["delete"]
+    assert set(RENAMES.values()) == families["rename"]
+    assert sum(len(f) for f in families.values()) == len(OPERATIONS)
+    assert set().union(*families.values()) == OPERATIONS
     for cls, row in ROWS.items():
-        family = {cls in creates: "create", cls in deletes: "delete"}.get(True)
-        assert (family or "change") == row.family
+        assert cls in families[row.family]
         assert is_create(SAMPLES[cls]) is (row.family == "create")
         assert is_delete(SAMPLES[cls]) is (row.family == "delete")
+        assert is_rename(SAMPLES[cls]) is (row.family == "rename")
         assert (row.created is not None) is (row.family == "create")
 
 
@@ -206,6 +229,7 @@ def test_every_written_field_is_bound() -> None:
             assert (
                 source_of(kind, op.writes) is not None
                 or op.writes[0] in bindings.RECORD_FIELDS
+                or op.writes == NAME
             )
 
 
@@ -227,6 +251,13 @@ def produced() -> dict[type[Operation], set[str]]:
     for (kind, field), (before, after) in FIELD_PAIRS.items():
         made = FIELD_OPERATIONS[kind, field](ResourceKey(kind, "x"), SEG, before, after)
         add(f"FIELD_OPERATIONS {field}", made)
+    for kind in get_args(Kind.__value__):
+        renamed = FieldChange(NAME, FieldOutcome.APPLY, "x-0", "x", "x-0")
+        comparison = ResourceComparison(
+            ResourceKey(kind, "x"), Action.UPDATE, (renamed,), Life.RECORDED
+        )
+        steps = steps_for(comparison, None, None).build
+        add("steps_for name", [s.operation for s in steps if isinstance(s, Call)])
     return found
 
 

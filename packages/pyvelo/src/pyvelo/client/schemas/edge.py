@@ -278,6 +278,20 @@ class DeleteEdge(VcoModel):
     enterprise_id: Annotated[int | MISSING, NoneIsMissing] = MISSING
 
 
+class EdgeAttributesUpdate(VcoModel):
+    """The ``_update`` payload of an edge's own attributes."""
+
+    name: str | MISSING = MISSING
+
+
+class UpdateEdgeAttributes(VcoModel):
+    """Request to change an edge's own attributes, such as its name."""
+
+    id_: Annotated[int, Alias("id"), Resolvable(EdgeIdentity, lambda i: i.id)]
+    enterprise_id: int | MISSING = MISSING
+    update: Annotated[EdgeAttributesUpdate, Alias("_update")]
+
+
 class RequestEdgeHaFailover(VcoModel):
     """Request to trigger HA failover on an edge."""
 

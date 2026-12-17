@@ -36,6 +36,7 @@ from pyvelo.client.schemas.configuration import (
     InsertConfigurationModule,
     InsertConfigurationModuleResult,
     InsertedConfigurationModule,
+    UpdateConfiguration,
     UpdateConfigurationModule,
     UpdateConfigurationModuleResult,
 )
@@ -130,6 +131,17 @@ class ConfigurationMixin(Protocol):
         """Delete a configuration/profile from the enterprise."""
         return await self.portal(
             "configuration/deleteConfiguration",
+            request,
+            RowsModifiedConfirmation,
+        )
+
+    @domain_tag(CONFIG)
+    async def update_configuration(
+        self: VcoClientBaseProtocol, request: UpdateConfiguration
+    ) -> RowsModifiedConfirmation:
+        """Change a configuration's own attributes, such as a profile's name."""
+        return await self.portal(
+            "configuration/updateConfiguration",
             request,
             RowsModifiedConfirmation,
         )

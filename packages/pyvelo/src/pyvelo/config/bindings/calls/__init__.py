@@ -13,8 +13,9 @@ from pyvelo.config.bindings.calls.change import send_change
 from pyvelo.config.bindings.calls.create import send_create
 from pyvelo.config.bindings.calls.delete import send_delete
 from pyvelo.config.bindings.calls.ids import enterprise_of
+from pyvelo.config.bindings.calls.rename import send_rename
 from pyvelo.config.bindings.desired import Desired
-from pyvelo.config.operations import Operation, is_create, is_delete
+from pyvelo.config.operations import Operation, is_create, is_delete, is_rename
 from pyvelo.config.snapshot import Snapshot
 from pyvelo.core.json import Json
 
@@ -45,6 +46,9 @@ async def send(
         return await send_create(client, op, snapshot, ctx, enterprise)
     if is_delete(op):
         await send_delete(client, op, snapshot, enterprise)
+        return None
+    if is_rename(op):
+        await send_rename(client, op, snapshot, enterprise)
         return None
     await send_change(client, op, snapshot, ctx, enterprise)
     return None

@@ -3,14 +3,17 @@ from typing import Final
 
 from lab_stages import SPOKE_EDGES_STAGE, snapshot
 from pyvelo.config.flatten import flatten
+from pyvelo.config.identity import followed
 from pyvelo.config.model import Edge, Profile, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.operations import Operation
 from pyvelo.config.operations.change import AssignProfile, SetDeviceSecretsOff
 from pyvelo.config.operations.create import CreateProfile, ProvisionEdge
 from pyvelo.config.operations.delete import DeleteEdge, DeleteProfile
+from pyvelo.config.operations.rename import RenameProfile
 from pyvelo.config.operations.roles import DisableBackhaul, EnableHub
 from pyvelo.config.read import Seen, read_snapshot
+from pyvelo.config.snapshot import Snapshot, vco_id
 from pyvelo.config.verify import call_problems, write_problems
 from schedule_documents import with_guest_lease
 from schedule_helpers import HUB, HUB_1, SPOKE, SPOKE_1, stage_read
@@ -93,3 +96,37 @@ def test_a_role_call_is_verified_by_what_the_reading_shows() -> None:
 
 def test_an_unread_call_has_no_problems() -> None:
     assert problems(SetDeviceSecretsOff(SPOKE_1), seen={}) == ()
+
+
+RENAMED: Final = ResourceKey("Profile", "ut1-spoke-x")
+RENAME: Final = RenameProfile(RENAMED, SPOKE.name)
+
+
+def renamed_in_vco() -> Snapshot:
+    found = snapshot(SPOKE_EDGES_STAGE)
+    wire = found.profiles[SPOKE.name]
+    profiles = {k: v for k, v in found.profiles.items() if k != SPOKE.name}
+    record = {**wire.record, "name": RENAMED.name}
+    return replace(
+        found, profiles={**profiles, RENAMED.name: replace(wire, record=record)}
+    )
+
+
+def rename_problems(found: Snapshot) -> tuple[str, ...]:
+    return call_problems(RENAME, found, None, seen=SEEN, desired={})
+
+
+def test_a_rename_reads_under_the_new_name() -> None:
+    found = renamed_in_vco()
+    number = vco_id(found.profiles[RENAMED.name].record)
+    assert rename_problems(found) == ()
+    assert rename_problems(followed(found, {SPOKE: number})) == ()
+
+
+def test_a_rename_still_read_under_the_old_name_is_a_problem() -> None:
+    found = snapshot(SPOKE_EDGES_STAGE)
+    number = vco_id(found.profiles[SPOKE.name].record)
+    assert rename_problems(followed(found, {RENAMED: number})) == (
+        "no Profile named 'ut1-spoke-x' is read",
+        "Profile 'ut1-spoke' is still read",
+    )

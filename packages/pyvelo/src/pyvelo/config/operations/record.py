@@ -13,7 +13,7 @@ from pyvelo.config.model import ResourceKey
 
 type Phase = Literal["build", "remove"]
 type Created = Literal["empty", "record", "whole"]
-type VerifiedBy = Literal["created", "deleted", "written", "shown", "unread"]
+type VerifiedBy = Literal["created", "deleted", "written", "shown", "renamed", "unread"]
 type Shown = frozenset[OperationRecord]
 
 

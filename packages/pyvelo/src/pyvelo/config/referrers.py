@@ -9,6 +9,7 @@ from pyvelo.config.markers import references
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.read import read_edge, read_profile
 from pyvelo.config.snapshot import Snapshot, vco_id, vco_name
+from pyvelo.core.json import Json, is_dict
 
 
 @dataclass(frozen=True)
@@ -26,19 +27,39 @@ class Configuration:
 type Referrer = ResourceKey | Configuration
 type Foreign = Mapping[Referrer, frozenset[ResourceKey]]
 
-# The VCO names an edgeHub service "<hub edge>_<configuration id>..."
-_LISTING = re.compile(r"_([0-9]+)(?:_|$)")
+# The VCO names an edgeHub service "<hub edge>_<configuration>_<n>_<n>", sometimes
+# with more "_<n>_<n>" pairs, and keeps that name when the hub is renamed.
+_AFTER_HUB = re.compile(r"_([0-9]+)(?:_|$)")
+_RENAMED_HUB = re.compile(r"_([0-9]+)_[0-9]+_[0-9]+(?:_[0-9]+_[0-9]+)*$")
+
+
+def _logical_id(row: Mapping[str, Json]) -> str | None:
+    found = row.get("logicalId")
+    return found if isinstance(found, str) else None
+
+
+def _configuration(service: str, hubs: Collection[str]) -> int | None:
+    named = max((h for h in hubs if service.startswith(f"{h}_")), key=len, default=None)
+    if named is not None:
+        match = _AFTER_HUB.match(service, len(named))
+    else:
+        match = _RENAMED_HUB.search(service)
+    return None if match is None else int(match[1])
 
 
 def _listings(snapshot: Snapshot) -> Iterator[tuple[str, int]]:
+    hubs: dict[str | None, list[str]] = {}
+    for name, wire in snapshot.edges.items():
+        hubs.setdefault(_logical_id(wire.record), []).append(name)
+    _ = hubs.pop(None, None)
     for row in snapshot.services:
-        name = row.get("name")
+        name, data = row.get("name"), row.get("data")
         if row.get("type") != "edgeHub" or not isinstance(name, str):
             continue
-        hubs = [h for h in snapshot.edges if name.startswith(f"{h}_")]
-        hub = max(hubs, key=len, default=None)
-        if hub is not None and (match := _LISTING.match(name, len(hub))):
-            yield hub, int(match[1])
+        found = hubs.get(_logical_id(data), []) if is_dict(data) else []
+        if found and (configuration := _configuration(name, found)) is not None:
+            for hub in found:
+                yield hub, configuration
 
 
 def foreign_references(snapshot: Snapshot, managed: Collection[ResourceKey]) -> Foreign:

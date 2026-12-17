@@ -9,9 +9,9 @@ from fake_vco import (
     ENABLE_BACKHAUL,
     ENABLE_HUB,
     MOVE,
-    UPDATE_GROUP,
     FakeVco,
 )
+from fake_vco_renames import UPDATE_GROUP
 from pyvelo.config.execute import Stop, execute
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.operations.roles import DisableBackhaul

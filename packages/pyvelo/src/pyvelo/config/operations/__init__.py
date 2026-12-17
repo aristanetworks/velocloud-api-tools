@@ -1,12 +1,12 @@
 """Operations in user terms; each sends one call, and its class is its record.
 
-Family: create, change or delete, by what the call does to the resource's existence;
+Family: create, change, rename or delete, by what the call does to the resource;
 each family has its module, and the hub role calls theirs. A class states every cell
 of its record (record.py); none has a default.
 """
 
 from dataclasses import dataclass
-from typing import TypeIs
+from typing import Final, TypeIs
 
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.operations.change import (
@@ -17,6 +17,7 @@ from pyvelo.config.operations.change import (
 from pyvelo.config.operations.create import CREATES, Create
 from pyvelo.config.operations.delete import DELETES, Delete
 from pyvelo.config.operations.record import Phase
+from pyvelo.config.operations.rename import RENAMES, Rename
 from pyvelo.config.operations.roles import DisableBackhaul, EnableBackhaul, EnableHub
 
 
@@ -36,8 +37,10 @@ type Change = (
     | EnableBackhaul
     | DisableBackhaul
 )
-type Operation = Create | Change | Delete
+type Operation = Create | Change | Rename | Delete
 type Outcomes = list[Operation | Refused]
+
+_RENAMES: Final = tuple(RENAMES.values())
 
 
 def is_create(op: Operation) -> TypeIs[Create]:
@@ -48,6 +51,11 @@ def is_create(op: Operation) -> TypeIs[Create]:
 def is_delete(op: Operation) -> TypeIs[Delete]:
     """Whether *op* deletes its resource."""
     return isinstance(op, DELETES)
+
+
+def is_rename(op: Operation) -> TypeIs[Rename]:
+    """Whether *op* renames its resource."""
+    return isinstance(op, _RENAMES)
 
 
 def phase_of(op: Operation) -> Phase:

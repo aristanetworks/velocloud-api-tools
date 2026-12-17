@@ -2,15 +2,23 @@ from typing import Any
 
 import httpx2
 from pyvelo.client.method_classes import WRITE_METHODS, is_read
+from pyvelo.client.schemas.configuration import (
+    ConfigurationUpdate,
+    UpdateConfiguration,
+)
 from pyvelo.client.schemas.edge import (
+    EdgeAttributesUpdate,
     SetEdgeEnterpriseConfiguration,
     SetSecureDeviceSecretsOption,
+    UpdateEdgeAttributes,
 )
 
 from ._type_support import MockVcoClientFactory, parse_json_object
 
 SECRETS = "edge/setSecureDeviceSecretsOption"
 PROFILE = "edge/setEdgeEnterpriseConfiguration"
+RENAME_PROFILE = "configuration/updateConfiguration"
+RENAME_EDGE = "edge/updateEdgeAttributes"
 
 
 def capture(sent: list[dict[str, Any]]) -> Any:
@@ -49,7 +57,43 @@ async def test_set_edge_enterprise_configuration_sends_edge_and_profile(
     }
 
 
+async def test_update_configuration_sends_the_name_under_update(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    sent: list[dict[str, Any]] = []
+    client = await mock_vco_client(capture(sent))
+    await client.update_configuration(
+        UpdateConfiguration(
+            id_=11, enterprise_id=1, update=ConfigurationUpdate(name="ut1-spoke-x")
+        )
+    )
+    assert sent[0]["method"] == RENAME_PROFILE
+    assert sent[0]["params"] == {
+        "id": 11,
+        "enterpriseId": 1,
+        "_update": {"name": "ut1-spoke-x"},
+    }
+
+
+async def test_update_edge_attributes_sends_the_name_under_update(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    sent: list[dict[str, Any]] = []
+    client = await mock_vco_client(capture(sent))
+    await client.update_edge_attributes(
+        UpdateEdgeAttributes(
+            id_=7, enterprise_id=1, update=EdgeAttributesUpdate(name="ut1-core-1")
+        )
+    )
+    assert sent[0]["method"] == RENAME_EDGE
+    assert sent[0]["params"] == {
+        "id": 7,
+        "enterpriseId": 1,
+        "_update": {"name": "ut1-core-1"},
+    }
+
+
 def test_the_new_calls_are_writes() -> None:
-    for method in (SECRETS, PROFILE):
+    for method in (SECRETS, PROFILE, RENAME_PROFILE, RENAME_EDGE):
         assert not is_read(method)
         assert method in WRITE_METHODS

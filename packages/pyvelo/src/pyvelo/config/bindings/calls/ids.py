@@ -49,16 +49,24 @@ def group_row(snapshot: Snapshot, key: ResourceKey) -> dict[str, Json]:
     return row
 
 
-def group_data(
-    row: dict[str, Json], prefixes: tuple[IPv4Network, ...], ctx: Desired
-) -> list[dict[str, Json]]:
-    """The data rows an address group with *prefixes* is written with."""
-    written = put_address_group(row, prefixes, ctx)["data"]
-    if not isinstance(written, list):
+def _data_rows(data: Json) -> list[dict[str, Json]]:
+    if not isinstance(data, list):
         raise OperationError("an address group's data is not a list")
-    rows = [r for r in written if isinstance(r, dict)]
-    if len(rows) != len(written):
+    rows = [r for r in data if isinstance(r, dict)]
+    if len(rows) != len(data):
         raise OperationError(
             "an address group's data holds a row that is not an object"
         )
     return rows
+
+
+def group_entries(row: dict[str, Json]) -> list[dict[str, Json]]:
+    """The data rows the address group *row* holds, as read."""
+    return _data_rows(row.get("data"))
+
+
+def group_data(
+    row: dict[str, Json], prefixes: tuple[IPv4Network, ...], ctx: Desired
+) -> list[dict[str, Json]]:
+    """The data rows an address group with *prefixes* is written with."""
+    return _data_rows(put_address_group(row, prefixes, ctx)["data"])

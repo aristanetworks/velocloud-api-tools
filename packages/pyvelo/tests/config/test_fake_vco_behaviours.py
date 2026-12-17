@@ -6,7 +6,8 @@ from typing import Any, cast
 
 import pytest
 from fake_vco import MOVE, UPDATE, FakeVco, held, rpc
-from fake_vco_behaviours import NotModelled
+from fake_vco_behaviours import GROUP_REF, NotModelled
+from fake_vco_renames import RENAME_EDGE, RENAME_PROFILE, UPDATE_GROUP
 from lab_replay import lab_edge_module
 from lab_stages import FIXTURES, WRITE_CHECKS, stage_json
 from pyvelo.client.enums.edge import ModelNumber
@@ -445,3 +446,58 @@ def test_turning_conditional_backhaul_back_on_sets_the_qos_marks_as_the_vco_does
     assert "result" in save(fake, sent, data, sent["refs"])
     after = set(pair["after"]["allowConditionalBh"].values())
     assert qos_marks(held(fake, config_id, "QOS")) == after == {True}
+
+
+def by_name(rows: dict[int, Row], name: str) -> Row:
+    (found,) = (row for row in rows.values() if row["name"] == name)
+    return found
+
+
+def ref_names(fake: FakeVco, ref: str) -> list[str]:
+    return [
+        row["name"]
+        for module in fake.store.rows.values()
+        for name, held in (module.get("refs") or {}).items()
+        if name == ref
+        for row in (held if isinstance(held, list) else [held])
+    ]
+
+
+def renamed(fake: FakeVco, method: str, number: int, name: str) -> Json:
+    params = {"id": number, "enterpriseId": 1, "_update": {"name": name}}
+    return rpc(fake, method, params)["result"]
+
+
+def test_renaming_a_profile_changes_only_its_name_as_the_vco_does() -> None:
+    fake = FakeVco("17-spoke-edges")
+    services = copy.deepcopy(fake.store.objects)
+    profile = by_name(fake.store.configurations, "ut1-spoke")
+    assert renamed(fake, RENAME_PROFILE, profile["id"], "ut1-spoke-x") == {"rows": 1}
+    assert profile["name"] == "ut1-spoke-x"
+    assert fake.store.objects == services
+
+
+def test_renaming_a_hub_keeps_its_service_and_listing_names_as_the_vco_does() -> None:
+    fake = FakeVco("17-spoke-edges")
+    listed = ref_names(fake, HUB_REF)
+    hub = by_name(fake.store.edges, "ut1-hub-1")
+    assert renamed(fake, RENAME_EDGE, hub["id"], "ut1-core-1") == {"rows": 1}
+    assert hub["name"] == "ut1-core-1"
+    assert ref_names(fake, HUB_REF) == listed == ["ut1-hub-1_11871_59415_26614"]
+    service = by_name(fake.store.objects, listed[0])
+    assert service["data"]["logicalId"] == hub["logicalId"]
+
+
+def test_renaming_a_group_renames_its_rule_ref_rows_as_the_vco_does() -> None:
+    fake = FakeVco("17-spoke-edges")
+    group = by_name(fake.store.objects, "ut1-dc-servers")
+    params = {"id": group["id"], "enterpriseId": 1, "name": "ut1-dc"}
+    refused = rpc(fake, UPDATE_GROUP, params)["error"]
+    assert (refused["code"], refused["message"]) == (
+        -32603,
+        "data object is not an array",
+    )
+    assert ref_names(fake, GROUP_REF) == ["ut1-dc-servers"]
+    answer = rpc(fake, UPDATE_GROUP, params | {"data": group["data"]})
+    assert answer["result"] == {"rows": 1}
+    assert (group["name"], ref_names(fake, GROUP_REF)) == ("ut1-dc", ["ut1-dc"])

@@ -1,3 +1,5 @@
+from ipaddress import IPv4Network
+
 import pytest
 from pyvelo.config import steps, steps_calls
 from pyvelo.config.bindings import BY_KIND, Registries, field_ops
@@ -12,7 +14,7 @@ from pyvelo.config.compare import (
 )
 from pyvelo.config.flatten import FieldPath, flatten
 from pyvelo.config.life import Life
-from pyvelo.config.model import Resource, ResourceKey
+from pyvelo.config.model import Profile, Resource, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.profile import Segment
 from pyvelo.config.operations import Outcomes, Refused
@@ -32,9 +34,11 @@ from schedule_documents import (
     DEFAULTED,
     SEEN,
     SPOKE_PROFILE_SETTINGS,
+    with_guest_lease,
     with_new_neighbor,
 )
 from schedule_helpers import (
+    GROUP,
     HUB,
     HUB_1,
     SPOKE,
@@ -349,3 +353,50 @@ def test_a_hold_on_an_identity_field_holds_every_write() -> None:
     assert steps.build == ()
     assert HoldCause.SAME_MODULE in {h.cause for h in steps.held}
     assert {h.field for h in steps.held} == {("name",)}
+
+
+def renamed_steps(key: ResourceKey, wanted: Resource) -> list[str]:
+    named = wanted.model_copy(update={"name": f"{key.name}-x"})
+    seen = SEEN[key]
+    comparison = compare_resource(
+        ResourceKey(key.kind, named.name),
+        flatten(seen.value),
+        flatten(named),
+        observed_flat(seen),
+        engine_created=True,
+        life=Life.RECORDED,
+        held=seen.held,
+    )
+    return rendered(steps_for(comparison, named, seen).build)
+
+
+def test_a_name_change_is_one_rename_call() -> None:
+    assert renamed_steps(SPOKE, desired(SPOKE)) == [
+        "rename Profile ut1-spoke to ut1-spoke-x"
+    ]
+
+
+def test_a_rename_comes_before_the_resources_module_writes() -> None:
+    profile = desired(SPOKE)
+    assert isinstance(profile, Profile)
+    assert renamed_steps(SPOKE, with_guest_lease(profile, 8)) == [
+        "rename Profile ut1-spoke to ut1-spoke-x",
+        "write Profile ut1-spoke-x deviceSettings",
+    ]
+
+
+def test_an_edge_rename_comes_before_its_profile_assignment() -> None:
+    wanted = desired(SPOKE_1).model_copy(update={"profile": HUB.name})
+    assert renamed_steps(SPOKE_1, wanted)[:2] == [
+        "rename Edge ut1-spoke-1 to ut1-spoke-1-x",
+        "assign Edge ut1-spoke-1-x to ut1-hub",
+    ]
+
+
+def test_a_group_rename_comes_before_its_prefix_update() -> None:
+    prefixes = (IPv4Network("10.9.0.0/24"),)
+    wanted = desired(GROUP).model_copy(update={"prefixes": prefixes})
+    assert renamed_steps(GROUP, wanted) == [
+        "rename AddressGroup ut1-dc-servers to ut1-dc-servers-x",
+        "update AddressGroup ut1-dc-servers-x",
+    ]

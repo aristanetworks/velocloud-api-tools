@@ -286,4 +286,4 @@ def test_a_renamed_profile_with_unchanged_edges_schedules_one_call() -> None:
     ] == [(SPOKE_X, Action.UPDATE, [(NAME, FieldOutcome.APPLY)])]
     found = schedule(planned, RENAMED, seen, None)
     assert checked_steps(found.steps, planned, RENAMED, seen) == ()
-    assert rendered(found.steps) == []
+    assert rendered(found.steps) == ["rename Profile ut1-spoke to ut1-spoke-x"]
