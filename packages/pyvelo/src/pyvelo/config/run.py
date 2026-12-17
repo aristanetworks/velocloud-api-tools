@@ -18,7 +18,7 @@ from pyvelo.config.compliance import (
 )
 from pyvelo.config.defaults import with_defaults
 from pyvelo.config.execute import execute
-from pyvelo.config.execute_record import Context
+from pyvelo.config.execute_context import Context
 from pyvelo.config.guard import Guarded
 from pyvelo.config.identity import followed, ids_by_name, locate_all, on_id_lines
 from pyvelo.config.life import Life

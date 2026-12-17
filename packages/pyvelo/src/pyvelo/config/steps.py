@@ -17,27 +17,23 @@ from typing import Final
 from pyvelo.config import operations as ops
 from pyvelo.config.bindings import BY_KIND
 from pyvelo.config.bindings.base import OPERATED, Source
-from pyvelo.config.bindings.field_ops import FieldOperations, checked_operations
 from pyvelo.config.bindings.resources_ops import (
     CREATION_CALLS,
     CREATION_WRITES,
-    assign_operations,
     create_operation,
     delete_operation,
-    licence_operations,
-    prefix_operations,
 )
-from pyvelo.config.bindings.vpn_ops import vpn_operations
 from pyvelo.config.compare import Action, FieldChange, FieldOutcome, ResourceComparison
 from pyvelo.config.flatten import FieldPath, starts_with
 from pyvelo.config.life import NOT_YET_RECORDED
 from pyvelo.config.location import Location
-from pyvelo.config.model import Resource, ResourceKey, segments_of
-from pyvelo.config.operations import Operation, Outcomes, Refused, phase_of
+from pyvelo.config.model import Resource, ResourceKey
+from pyvelo.config.operations import Operation, Refused, phase_of
 from pyvelo.config.operations.record import Phase
 from pyvelo.config.ownership import Kind
 from pyvelo.config.read import Observation
 from pyvelo.config.snapshot import Module
+from pyvelo.config.steps_calls import field_outcomes
 from pyvelo.core.json import ABSENT
 from pyvelo.wire.fills import Block
 
@@ -48,14 +44,6 @@ _RESOURCE_SOURCES: Final[Mapping[Kind, Mapping[str, Source]]] = {
 _SEGMENT_SOURCES: Final[Mapping[Kind, Mapping[str, Source]]] = {
     kind: {b.field: b.source for b in r.segment} for kind, r in BY_KIND.items()
 }
-FIELD_OPERATIONS: Final = checked_operations(
-    {
-        ("Edge", "profile"): assign_operations,
-        ("Edge", "licence"): licence_operations,
-        ("AddressGroup", "prefixes"): prefix_operations,
-        ("Profile", "vpn"): vpn_operations,
-    }
-)
 _UNBOUND: Final = frozenset({"kind", "name", "version"})
 _BUILDING: Final = frozenset({Action.CREATE, Action.UPDATE, Action.DRIFT})
 
@@ -138,14 +126,6 @@ def source_of(kind: Kind, field: FieldPath) -> Source | None:
     return sources[kind][at.name]
 
 
-def _value(resource: Resource | None, at: Location) -> object:
-    if resource is None:
-        return None
-    if at.segment is not None:
-        return getattr(segments_of(resource).get(at.segment), at.name, None)
-    return getattr(resource, at.name, None)
-
-
 def holding(
     kind: Kind, held: Iterable[FieldPath], source: Source | None
 ) -> FieldPath | None:
@@ -157,33 +137,6 @@ def holding(
     return next(
         (p for p in held if source_of(kind, binding_field(p)) in {None, source}), None
     )
-
-
-def _field_operations(kind: Kind, at: Location) -> FieldOperations | None:
-    entry = FIELD_OPERATIONS.get((kind, at.name))
-    on_segment = at.segment is not None
-    return entry if entry is not None and entry.on_segment == on_segment else None
-
-
-def _operations(
-    key: ResourceKey,
-    desired: Resource | None,
-    observed: Observation | None,
-    fields: Collection[FieldPath],
-) -> dict[FieldPath, Outcomes]:
-    seen = observed.value if observed is not None else None
-    shown = observed.shown if observed is not None else frozenset()
-    found: dict[FieldPath, Outcomes] = {}
-    for field in sorted(fields):
-        at = Location.of(field)
-        if at is not None and (entry := _field_operations(key.kind, at)) is not None:
-            before, after = _value(seen, at), _value(desired, at)
-            found[field] = [
-                r
-                for r in entry(key, at.segment, before, after)
-                if isinstance(r, Refused) or not r.done(shown)
-            ]
-    return found
 
 
 def creation_steps(key: ResourceKey) -> list[Step]:
@@ -266,7 +219,7 @@ def steps_for(
             held.append(Hold(key, kept, HoldCause.SAME_MODULE, path))
     applied = {binding_field(c.path) for c in apply}
     fields = applied | {binding_field(h.change.path) for h in held}
-    found = _operations(key, desired, observed, fields)
+    found = field_outcomes(key, desired, observed, fields)
     refused = {
         f: [r for r in results if isinstance(r, Refused)]
         for f, results in found.items()

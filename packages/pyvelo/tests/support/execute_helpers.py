@@ -8,7 +8,7 @@ from lab_replay import is_write
 from lab_stages import SPOKE_EDGES_STAGE, snapshot
 from lab_vco import RELEASE
 from pyvelo.config import run as run_module
-from pyvelo.config.execute_record import Context
+from pyvelo.config.execute_context import Context
 from pyvelo.config.identity import ids_by_name
 from pyvelo.config.lives import lives
 from pyvelo.config.load import Documents

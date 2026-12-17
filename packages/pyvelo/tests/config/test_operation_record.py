@@ -49,7 +49,8 @@ from pyvelo.config.operations.record import Created, Phase, VerifiedBy
 from pyvelo.config.operations.roles import DisableBackhaul, EnableBackhaul, EnableHub
 from pyvelo.config.ownership import Kind
 from pyvelo.config.read import read_snapshot
-from pyvelo.config.steps import FIELD_OPERATIONS, source_of
+from pyvelo.config.steps import source_of
+from pyvelo.config.steps_calls import FIELD_OPERATIONS
 from schedule_documents import DEFAULTED
 from schedule_helpers import GROUP, HUB, HUB_1, SPOKE, SPOKE_1
 

@@ -23,7 +23,7 @@ from pyvelo.client.exceptions import VcoHttpError
 from pyvelo.config import execute as execute_module
 from pyvelo.config.compare import FieldOutcome
 from pyvelo.config.execute import execute
-from pyvelo.config.execute_record import Context, new_resources
+from pyvelo.config.execute_context import Context, new_resources
 from pyvelo.config.flatten import FieldPath, Flat, flatten, starts_with, under
 from pyvelo.config.load import Documents
 from pyvelo.config.model import Profile
