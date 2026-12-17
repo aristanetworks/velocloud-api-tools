@@ -1,8 +1,16 @@
 from typing import Final
 
-from capture_export import EDGE_NAME, PROFILE_NAME, RENAMED, UI_EDIT_STAGES
+from capture_export import EDGE_NAME, PROFILE_NAME, RENAMED
+from fake_vco_ui import (
+    ADDRESS_EDITED,
+    BEFORE,
+    PROFILE_RENAMED,
+    UI_EDITS,
+    device_data,
+    edge_modules,
+)
 from json_strings import object_at
-from lab_stages import LAB, snapshot, stage_json
+from lab_stages import snapshot
 from pyvelo.config.compare import (
     Action,
     FieldChange,
@@ -15,13 +23,10 @@ from pyvelo.config.life import Life
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.read import Observation, observed_flat, read_snapshot
 from pyvelo.config.snapshot import vco_id
-from pyvelo.core.json import Json
 
-FIXTURE: Final = LAB / "runs" / "ui-edits"
-BEFORE, ADDRESS_EDITED, PROFILE_RENAMED = UI_EDIT_STAGES.values()
 EDGE: Final = ResourceKey("Edge", EDGE_NAME)
 PROFILE: Final = ResourceKey("Profile", PROFILE_NAME)
-FIRST: Final = snapshot(BEFORE, FIXTURE)
+FIRST: Final = snapshot(BEFORE, UI_EDITS)
 IDS: Final = {
     EDGE: vco_id(FIRST.edges[EDGE.name].record),
     PROFILE: vco_id(FIRST.profiles[PROFILE.name].record),
@@ -29,7 +34,7 @@ IDS: Final = {
 
 
 def read(stage: str) -> dict[ResourceKey, Observation]:
-    return read_snapshot(followed(snapshot(stage, FIXTURE), IDS))
+    return read_snapshot(followed(snapshot(stage, UI_EDITS), IDS))
 
 
 def drift(
@@ -45,14 +50,6 @@ def drift(
         life=life,
         held=after.held,
     )
-
-
-def edge_modules(stage: str) -> dict[str, Json]:
-    return object_at(stage_json(stage, FIXTURE), "edges", EDGE.name, "modules")
-
-
-def device_data(stage: str) -> dict[str, Json]:
-    return object_at(edge_modules(stage), "deviceSettings", "data")
 
 
 def test_the_ui_edge_save_writes_filler_beside_the_address() -> None:
