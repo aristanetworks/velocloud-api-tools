@@ -1,57 +1,29 @@
 """What one apply did, and the report printed at its end.
 
-held drift = a field the VCO changed outside the run, left as the VCO has it;
 unverified = a resource whose first reading came from the VCO, not a verified step.
 """
 
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass
-from typing import Final, NamedTuple
+from dataclasses import dataclass, field
+from pathlib import PurePosixPath
+from typing import NamedTuple
 
-from pyvelo.config.compare import (
-    RENAMED_OUTSIDE,
-    FieldChange,
-    FieldOutcome,
-    same_value,
-)
+from pyvelo.config.compare import same_value
+from pyvelo.config.drift_report import drift_lines, drifted
 from pyvelo.config.execute import Executed
 from pyvelo.config.execute_context import call_fields
-from pyvelo.config.flatten import FieldPath, render_path, render_value
+from pyvelo.config.flatten import FieldPath, render_path
 from pyvelo.config.guard import Guarded
 from pyvelo.config.life import Life
 from pyvelo.config.lifecycle import scheduled_life
 from pyvelo.config.model import ResourceKey
-from pyvelo.config.model.common import NAME
 from pyvelo.config.operations import is_rename
 from pyvelo.config.pending import Claims
-from pyvelo.config.plan import Plan, refuses, resource_order
+from pyvelo.config.plan import Plan, resource_order
 from pyvelo.config.renames import Renames
 from pyvelo.config.schedule import Schedule
 from pyvelo.config.schedule_io import render_schedule
 from pyvelo.config.steps import Call, Step, binding_field
-
-_GUARDED: Final = (
-    "changed outside the run since its last verified step: {}; not overwritten"
-)
-_WAITS: Final = "waits on {}, which changed outside the run"
-
-
-def guard_reason(guard: Guarded) -> str:
-    """Why *guard*'s resource is held wholly: its outside edits, or what it waits on."""
-    if guard.needs is not None:
-        return _WAITS.format(guard.needs.label)
-    paths = [render_path(p) for p in guard.paths if p != NAME]
-    if guard.renamed_to is None:
-        return _GUARDED.format(", ".join(paths))
-    renamed = f"{RENAMED_OUTSIDE.format(guard.renamed_to)}; not overwritten"
-    return renamed if not paths else f"{renamed}; {_GUARDED.format(', '.join(paths))}"
-
-
-class HeldDrift(NamedTuple):
-    """A field the VCO changed outside the run that the plan leaves as it is."""
-
-    key: ResourceKey
-    change: FieldChange
 
 
 class Stuck(NamedTuple):
@@ -92,18 +64,6 @@ def stuck_of(
     return tuple(found)
 
 
-def _held_drift(plan: Plan | None) -> tuple[HeldDrift, ...]:
-    """Each drift held on a resource whose comparison does not refuse the run."""
-    resources = () if plan is None else plan.resources
-    return tuple(
-        HeldDrift(r.key, c)
-        for r in resources
-        if not refuses(r)
-        for c in r.changes
-        if c.outcome is FieldOutcome.DRIFT
-    )
-
-
 @dataclass(frozen=True)
 class RunReport:
     """What one apply planned, scheduled, refused, claimed and executed."""
@@ -120,6 +80,10 @@ class RunReport:
     """Recorded resources whose wanted change is held unread, with no step planned."""
     renames: Renames | None = None
     """The renames the files state, as resolved against the state."""
+    files: Mapping[ResourceKey, PurePosixPath] = field(
+        default_factory=dict[ResourceKey, PurePosixPath]
+    )
+    """The file each resource the files state came from."""
 
     @property
     def ok(self) -> bool:
@@ -128,21 +92,10 @@ class RunReport:
             self.refused is None
             and not self.guarded
             and not self.stuck
-            and not _held_drift(self.plan)
+            and not drifted(self.plan)
             and self.executed is not None
             and self.executed.stop is None
         )
-
-
-def _drift_line(drift: HeldDrift) -> str:
-    key, change = drift
-    if change.path == NAME:
-        return f"{key.label}: {RENAMED_OUTSIDE.format(change.observed)}; held"
-    return (
-        f"{key.label} {render_path(change.path)}: changed outside the run; held: the"
-        f" VCO has {render_value(change.observed)}, the files"
-        f" {render_value(change.desired)}"
-    )
 
 
 def _stuck_line(stuck: Stuck) -> str:
@@ -186,8 +139,7 @@ def render_report(report: RunReport) -> str:
     stop = None if report.executed is None else report.executed.stop
     if stop is not None:
         lines.append(f"stopped at step {stop.step} ({stop.rendered}): {stop.reason}")
-    lines.extend(f"{g.key.label}: {guard_reason(g)}" for g in report.guarded)
-    lines.extend(_drift_line(drift) for drift in _held_drift(report.plan))
+    lines.extend(drift_lines(report.plan, report.guarded, report.files))
     lines.extend(_stuck_line(stuck) for stuck in report.stuck)
     lines.extend(
         f"{key.label}: first reading taken unverified" for key in report.unverified

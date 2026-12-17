@@ -160,7 +160,9 @@ async def plan_run(
             complete=complete,
         )
     except (ScheduleRefused, CompletionError) as error:
-        return RunReport(planned, None, str(error), made, None, held)
+        return RunReport(
+            planned, None, str(error), made, None, held, files=documents.files
+        )
     prepared.context.renaming = renaming
     renaming.update(sending)
     return Planned(planned, scheduled, prepared, made, held, renames, found)

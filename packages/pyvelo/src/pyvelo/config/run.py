@@ -59,6 +59,7 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
         unverified,
         stuck,
         planned.renames,
+        documents.files,
     )
     if report.ok and store.changes > changes:
         store.set_applied(commit)

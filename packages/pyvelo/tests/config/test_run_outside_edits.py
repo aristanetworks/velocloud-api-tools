@@ -38,6 +38,7 @@ from schedule_helpers import GROUP, HUB, SPOKE
 
 INSERT: Final = "enterprise/insertObjectGroup"
 UPDATE: Final = "enterprise/updateObjectGroup"
+GROUP_FILE: Final = "objects/address-groups/ut1-dc-servers.yaml"
 
 
 async def applied_group(fake: FakeVco, root: Path) -> int:
@@ -176,7 +177,8 @@ async def test_held_drift_is_printed_and_the_run_is_not_ok(tmp_path: Path) -> No
     report = await run(fake, GROUP_ONLY, tmp_path)
     assert not report.ok
     assert render_report(report) == (
-        "AddressGroup ut1-dc-servers: renamed outside the run to 'elsewhere'; held\n"
+        f"{GROUP_FILE} name: renamed outside the run from"
+        ' "ut1-dc-servers" to "elsewhere"\n'
     )
     assert store_text(tmp_path) == stored
 
@@ -193,7 +195,12 @@ async def test_a_held_field_change_is_printed_with_both_values(
     )
     report = await run(fake, GROUP_ONLY, tmp_path)
     assert not report.ok
-    assert "changed outside the run; held: the VCO has" in render_report(report)
+    assert render_report(report) == (
+        f'{GROUP_FILE} prefixes["10.7.0.0/16"] (object): last applied and files'
+        " absent, VCO true\n"
+        f'{GROUP_FILE} prefixes["10.99.0.0/16"] (object): last applied and files'
+        " true, VCO absent\n"
+    )
 
 
 async def test_a_claimed_create_is_reported_as_read_unverified(
@@ -263,7 +270,7 @@ async def test_a_recorded_profile_renamed_outside_is_not_named_as_unmanaged(
     assert "which these files do not manage" not in (report.refused or "")
 
 
-async def test_a_conflicting_change_is_printed_as_the_refusal_alone(
+async def test_a_conflicting_change_refuses_the_run_and_prints_as_a_drift_line(
     tmp_path: Path,
 ) -> None:
     fake, root = await u1_applied(tmp_path)
@@ -282,7 +289,10 @@ async def test_a_conflicting_change_is_printed_as_the_refusal_alone(
         "refused: Profile ut1-spoke vlans.guest.dhcp.lease: last applied, files and"
         " VCO all differ"
     )
-    assert render_report(report) == f"{report.refused}\n"
+    assert render_report(report) == (
+        f"{report.refused}\nprofiles/ut1-spoke.yaml vlans.guest.dhcp.lease"
+        ' (deviceSettings): last applied "4h", files "8h", VCO "1h"\n'
+    )
 
 
 SPOKE_2: Final = ResourceKey("Edge", "ut1-spoke-2")
