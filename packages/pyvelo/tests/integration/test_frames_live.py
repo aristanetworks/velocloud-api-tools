@@ -862,6 +862,17 @@ class TestCollectEdges:
         assert isinstance(frame, Frame)
         assert len(frame) <= 5
 
+    async def test_with_profile_every_edge_has_its_profile(
+        self, reader: FrameReader
+    ) -> None:
+        frame = await reader.collect_edges(with_profile=True)
+        assert len(frame) > 0
+        df = frame.to_polars()
+        assert df["profile_id"].null_count() == 0
+        assert df["profile_name"].null_count() == 0
+        assert frame.meta is not None
+        assert frame.meta.warnings == []
+
 
 class TestCollectConfigurations:
     async def test_defaults(self, reader: FrameReader) -> None:

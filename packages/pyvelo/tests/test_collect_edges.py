@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import json
 import zoneinfo
 from datetime import UTC, datetime
 from functools import reduce
 from operator import and_
 from typing import TYPE_CHECKING, cast
 
+import httpx2
 import polars as pl
 import pyarrow as pa
 import pytest
@@ -17,16 +19,21 @@ from pyvelo.client.schemas.enterprise import GetEnterpriseEdges, GetEnterpriseEd
 from pyvelo.core.filters import F, S
 from pyvelo.frames import _inventory
 from pyvelo.frames._collect import scan_budget_warning
+from pyvelo.frames._inventory import profile_warning
 from pyvelo.frames.frame import Frame
 from pyvelo.frames.reader import FrameReader
 from pyvelo.testing import MockVcoClient
 
 from ._display import check_golden
-from ._type_support import MockPaginatedClient
+from ._type_support import MockPaginatedClient, parse_json_object
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
+
+    from pyvelo.testing import MockVcoClientFactory
+
+    from ._type_support import JsonObject
 
 
 def _make_edge(  # noqa: PLR0913, PLR0917 (existing: split it when it next changes)
@@ -512,3 +519,143 @@ async def test_collect_edges_display_names() -> None:
     client = _make_client([[_make_edge()]])
     frame = await FrameReader(client.protocol, enterprise_id=1).collect_edges()
     check_golden("collect_edges", frame)
+
+
+def _wire_edge(id_: int) -> dict[str, object]:
+    return {"id": id_, "name": f"e{id_}", "enterpriseId": 1}
+
+
+def _wire_profiled(id_: int) -> dict[str, object]:
+    profile = {"id": 100 + id_ % 2, "name": f"profile-{id_ % 2}"}
+    return {"id": id_, "configuration": {"enterprise": profile, "operator": None}}
+
+
+def _vco(
+    edge_ids: list[int], profiled: set[int], sent: list[JsonObject]
+) -> Callable[[httpx2.Request], httpx2.Response]:
+    def handle(request: httpx2.Request) -> httpx2.Response:
+        body = parse_json_object(request.content)
+        sent.append(body)
+        params = body["params"]
+        assert isinstance(params, dict)
+        if body["method"] == "enterprise/getEnterpriseEdges":
+            data = [_wire_edge(i) for i in edge_ids]
+        else:
+            named = params["edgeIds"]
+            assert isinstance(named, list)
+            data = [_wire_profiled(i) for i in sorted(profiled) if i in named]
+        page = {"metadata": {"more": False}, "data": data}
+        reply = {"jsonrpc": "2.0", "id": body["id"], "result": page}
+        return httpx2.Response(200, content=json.dumps(reply))
+
+    return handle
+
+
+async def _read(
+    mock_vco_client: MockVcoClientFactory,
+    edge_ids: list[int],
+    profiled: set[int],
+    *,
+    with_profile: bool,
+) -> tuple[Frame, list[JsonObject]]:
+    sent: list[JsonObject] = []
+    client = await mock_vco_client(_vco(edge_ids, profiled, sent))
+    reader = FrameReader(client, enterprise_id=1)
+    return await reader.collect_edges(with_profile=with_profile), sent
+
+
+def _edge_list_params(sent: list[JsonObject]) -> list[JsonObject]:
+    found: list[JsonObject] = []
+    for body in sent:
+        params = body["params"]
+        if body["method"] == "enterprise/getEnterpriseEdgeList":
+            assert isinstance(params, dict)
+            found.append(params)
+    return found
+
+
+class TestCollectEdgesProfile:
+    @pytest.mark.anyio
+    async def test_without_it_one_edge_read_and_no_profile_columns(
+        self, mock_vco_client: MockVcoClientFactory
+    ) -> None:
+        frame, sent = await _read(mock_vco_client, [1, 2], {1, 2}, with_profile=False)
+        assert [b["method"] for b in sent] == ["enterprise/getEnterpriseEdges"]
+        assert sent[0]["params"] == {
+            "enterpriseId": 1,
+            "with": ["site"],
+            "limit": GetEnterpriseEdges.max_page_size,
+            "fieldsNeeded": [str(f) for f in _inventory.EDGE_FIELDS],
+            "filters": {
+                "field": "edgeState",
+                "operator": "isNot",
+                "value": "NEVER_ACTIVATED",
+            },
+            "_filterSpec": True,
+        }
+        assert not {"profile_id", "profile_name"} & set(frame.columns)
+        assert frame.meta is not None
+        assert frame.meta.source.params["with_profile"] is False
+
+    @pytest.mark.anyio
+    async def test_adds_each_edges_profile_from_the_edge_list(
+        self, mock_vco_client: MockVcoClientFactory
+    ) -> None:
+        frame, sent = await _read(mock_vco_client, [1, 2], {1, 2}, with_profile=True)
+        assert _edge_list_params(sent) == [
+            {
+                "enterpriseId": 1,
+                "with": ["configuration"],
+                "edgeIds": [1, 2],
+                "limit": 200,
+                "sortBy": [{"type": "ASC", "attribute": "id"}],
+                "_filterSpec": True,
+            }
+        ]
+        assert frame.columns[-2:] == ["profile_id", "profile_name"]
+        assert [
+            (r["edge_id"], r["profile_id"], r["profile_name"]) for r in frame.rows
+        ] == [
+            (1, 101, "profile-1"),
+            (2, 100, "profile-0"),
+        ]
+        meta = frame.meta
+        assert meta is not None
+        assert meta.warnings == []
+        assert meta.source.params["with_profile"] is True
+        for name in ("profile_id", "profile_name"):
+            assert meta.column(name).refers_to == "profile"
+
+    @pytest.mark.anyio
+    async def test_an_edge_the_edge_list_omits_has_nulls_and_a_warning(
+        self, mock_vco_client: MockVcoClientFactory
+    ) -> None:
+        frame, _ = await _read(mock_vco_client, [1, 2, 3], {2}, with_profile=True)
+        rows = {r["edge_id"]: r for r in frame.rows}
+        assert rows[2]["profile_id"] == 100
+        for edge_id in (1, 3):
+            assert rows[edge_id]["profile_id"] is None
+            assert rows[edge_id]["profile_name"] is None
+        assert frame.meta is not None
+        assert frame.meta.warnings == [profile_warning(2)]
+
+    @pytest.mark.anyio
+    async def test_names_at_most_200_edges_a_request(
+        self, mock_vco_client: MockVcoClientFactory
+    ) -> None:
+        edge_ids = list(range(1, 451))
+        frame, sent = await _read(
+            mock_vco_client, edge_ids, set(edge_ids), with_profile=True
+        )
+        named = [p["edgeIds"] for p in _edge_list_params(sent)]
+        assert named == [edge_ids[:200], edge_ids[200:400], edge_ids[400:]]
+        assert frame.to_polars()["profile_id"].null_count() == 0
+
+    @pytest.mark.anyio
+    async def test_no_edges_no_edge_list_read(
+        self, mock_vco_client: MockVcoClientFactory
+    ) -> None:
+        frame, sent = await _read(mock_vco_client, [], set(), with_profile=True)
+        assert [b["method"] for b in sent] == ["enterprise/getEnterpriseEdges"]
+        assert len(frame) == 0
+        assert frame.columns[-2:] == ["profile_id", "profile_name"]

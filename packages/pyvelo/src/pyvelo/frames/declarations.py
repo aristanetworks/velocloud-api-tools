@@ -87,7 +87,7 @@ from pyvelo.frames._interface import (
     interface_series,
     interface_totals,
 )
-from pyvelo.frames._inventory import EDGES, LINKS
+from pyvelo.frames._inventory import EDGES, LINKS, PROFILE_COLUMNS
 from pyvelo.frames._link import (
     aggregate_link,
     edge_link_series,
@@ -197,7 +197,7 @@ class ReadDecl[V: StrEnum = Never]:
     variants_by: ByValue[V] | ByPresence | None = None
     """The argument that picks the variant; None when the read has one output."""
     picked_by: Mapping[str, tuple[Col, ...]] = field(default_factory=dict)
-    """Each list argument that picks a subset of the columns, and the columns."""
+    """Each argument that picks columns (a list of them, or a flag adding them)."""
     filters: AnySpec | Mapping[V, AnySpec] | Mapping[ReplyForm, AnySpec] | None = None
     """The spec of ``filters``, per variant or reply form when they differ."""
     lookups: tuple[Lookup[V], ...] = ()
@@ -672,8 +672,12 @@ COLLECT_FIREWALL_LOGS: Final = ReadDecl(
 COLLECT_EDGES: Final = ReadDecl(
     kind="snapshot",
     output=EDGES,
+    picked_by={"with_profile": PROFILE_COLUMNS},
     filters=GetEnterpriseEdges.filterable,
-    calls=Calls(("enterprise/getEnterpriseEdges",), "per_page"),
+    calls=Calls(
+        ("enterprise/getEnterpriseEdges", "enterprise/getEnterpriseEdgeList"),
+        "per_page",
+    ),
 )
 
 COLLECT_LINKS: Final = ReadDecl(

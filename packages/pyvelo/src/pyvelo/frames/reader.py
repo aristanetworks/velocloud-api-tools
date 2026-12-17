@@ -120,6 +120,7 @@ from pyvelo.frames._inventory import (
     collect_link_rows,
     edges_frame,
     links_frame,
+    read_edge_profiles,
     snapshot_time,
 )
 from pyvelo.frames._link import (
@@ -1290,15 +1291,22 @@ class FrameReader:
         filters: Filter | None = None,
         sort: Sort | None = None,
         max_items: int = 10_000,
+        with_profile: bool = False,
     ) -> Frame:
         """One row per edge; one VCO call per page of edges.
 
         Never-activated edges are skipped unless *filters* names ``edge_state``.
         What the VCO cannot filter or sort pyvelo does here, within the read's scan
         budget; a sort pyvelo applies raises ``VcoScanBudgetError`` on a budget stop.
+        *with_profile* adds ``profile_id`` and ``profile_name``, read with one more
+        call per 200 edges; an edge the VCO gives no profile has nulls and a warning.
         """
         source = _source(
-            "collect_edges", filters=filters, sort=sort, max_items=max_items
+            "collect_edges",
+            filters=filters,
+            sort=sort,
+            max_items=max_items,
+            with_profile=with_profile,
         )
         request = GetEnterpriseEdges(
             enterprise_id=self._enterprise_or_missing,
@@ -1308,6 +1316,12 @@ class FrameReader:
         as_of = snapshot_time()
         paged = self._client.get_enterprise_edges(request, filters=filters, sort=sort)
         collected = await paged.collect(max_items)
+        profiles = None
+        if with_profile:
+            edge_ids = [i for e in collected.items if isinstance(i := e.id_, int)]
+            profiles = await read_edge_profiles(
+                self._client, self._enterprise_id, edge_ids
+            )
         return edges_frame(
             collected.items,
             reader_enterprise_id=self._enterprise_id,
@@ -1315,6 +1329,7 @@ class FrameReader:
             source=source,
             warnings=cut_warnings(collected, max_items),
             filters=applied_filter(paged.filter_report, collected),
+            profiles=profiles,
         )
 
     @declared(COLLECT_LINKS)
