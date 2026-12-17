@@ -1,5 +1,5 @@
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Final
 
@@ -9,7 +9,7 @@ from pyvelo.config.plan import Plan
 from pyvelo.config.read import Observation, observed_flats
 from pyvelo.config.renames import Moved, Renames, rekeyed, renamed_observation, resolve
 from pyvelo.config.schedule import Schedule, schedule
-from pyvelo.config.snapshot import NOTHING_READ
+from pyvelo.config.snapshot import NOTHING_READ, Snapshot
 from pyvelo.config.state import State
 from schedule_helpers import HUB_AND_SPOKES, load, observed, planned
 
@@ -85,8 +85,17 @@ def applied_state(docs: Documents) -> State:
     return State(None, ids, frozenset(), flats, {})
 
 
+def _groups_shown(state: State) -> Snapshot:
+    groups = {
+        key.name: {"id": number, "name": key.name}
+        for key, number in state.ids.items()
+        if key.kind == "AddressGroup"
+    }
+    return replace(NOTHING_READ, address_groups=groups)
+
+
 def _moved(after: Documents, state: State) -> Moved:
-    found = resolve(after, state, NOTHING_READ)
+    found = resolve(after, state, _groups_shown(state))
     assert isinstance(found, Renames), found
     return found.moved
 
