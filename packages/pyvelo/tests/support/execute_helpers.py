@@ -1,5 +1,6 @@
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from dataclasses import replace
+from ipaddress import IPv4Network
 from pathlib import Path
 from typing import Any, Final, NamedTuple
 
@@ -14,8 +15,9 @@ from pyvelo.config.execute_context import Context
 from pyvelo.config.identity import ids_by_name
 from pyvelo.config.lives import lives
 from pyvelo.config.load import Documents
-from pyvelo.config.model import AddressGroup, Edge, Profile
+from pyvelo.config.model import AddressGroup, Edge, Profile, ResourceKey
 from pyvelo.config.read import observed_flat, read_snapshot
+from pyvelo.config.run_context import context_of, reader
 from pyvelo.config.run_report import RunReport
 from pyvelo.config.schedule import schedule
 from pyvelo.config.schedule_io import plan_from
@@ -24,7 +26,7 @@ from pyvelo.config.state import StateStore
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.steps import Step
 from pyvelo.core.json import Json
-from schedule_documents import DOCS, with_guest_lease, with_profile
+from schedule_documents import DOCS, GROUP_ONLY, with_guest_lease, with_profile
 from schedule_helpers import GROUP, load
 from wire_approx import comparable
 
@@ -48,9 +50,7 @@ LEASE_8: Final = with_profile(U1, with_guest_lease(U1.profiles["ut1-spoke"], 8))
 
 
 async def record_all(fake: FakeVco, docs: Documents, store: StateStore) -> None:
-    found = await run_module.reader(
-        fake.client(), docs, store, release=RELEASE, renaming={}
-    )()
+    found = await reader(fake.client(), docs, store, release=RELEASE, renaming={})()
     for key, observation in read_snapshot(found).items():
         store.set_id(key, ids_by_name(key.kind, found)[key.name])
         store.write_resource(key, observed_flat(observation))
@@ -58,7 +58,7 @@ async def record_all(fake: FakeVco, docs: Documents, store: StateStore) -> None:
 
 async def context_for(fake: FakeVco, docs: Documents, store: StateStore) -> Context:
     client = fake.client()
-    reread = run_module.reader(client, docs, store, release=RELEASE, renaming={})
+    reread = reader(client, docs, store, release=RELEASE, renaming={})
     found = await reread()
     seen = read_snapshot(found)
     state = store.load()
@@ -70,7 +70,7 @@ async def context_for(fake: FakeVco, docs: Documents, store: StateStore) -> Cont
         lives(state, docs, seen, found).compared,
     )
     steps = schedule(planned, docs, seen).steps
-    return run_module.context_of(
+    return context_of(
         client=client,
         reread=reread,
         snapshot=found,
@@ -229,3 +229,28 @@ async def rename_group(fake: FakeVco, new: str) -> None:
     _ = await fake.client().update_object_group(
         UpdateObjectGroup(id_=number, name=new, data=data, enterprise_id=1)
     )
+
+
+GROUP_X: Final = ResourceKey("AddressGroup", "ut1-dc-x")
+
+
+def ids_of(root: Path) -> dict[ResourceKey, int]:
+    return dict(FolderStore(root, "lab").load().ids)
+
+
+async def group_applied(tmp_path: Path) -> tuple[FakeVco, int]:
+    fake = FakeVco()
+    assert (await run(fake, GROUP_ONLY, tmp_path)).ok
+    return fake, ids_of(tmp_path)[GROUP]
+
+
+def with_group(docs: Documents, name: str, renamed_from: str | None) -> Documents:
+    group = docs.address_groups[GROUP.name].model_copy(
+        update={
+            "name": name,
+            "renamed_from": renamed_from,
+            "prefixes": (IPv4Network("10.98.0.0/16"),),
+        }
+    )
+    kept = {} if renamed_from == GROUP.name else docs.address_groups
+    return replace(docs, address_groups={**kept, name: group})

@@ -1,0 +1,188 @@
+"""A run's planning half: observe, claim, rename, forget, plan and schedule."""
+
+import shutil
+import tempfile
+import time
+from collections.abc import Callable, Collection
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+from pyvelo.client.protocol import VcoClientProtocol
+from pyvelo.config.completion import CompletionError
+from pyvelo.config.execute_context import Context, PendingRename
+from pyvelo.config.guard import Guarded
+from pyvelo.config.identity import ids_by_name, locate_all
+from pyvelo.config.life import Life
+from pyvelo.config.lifecycle import LifecycleError, life_of
+from pyvelo.config.lives import Lives, facts_of, lives
+from pyvelo.config.load import Documents
+from pyvelo.config.model import RESOURCES, ResourceKey
+from pyvelo.config.observe import ObserveError, read_catalogue, read_release
+from pyvelo.config.pending import Claims, claims
+from pyvelo.config.plan import Plan
+from pyvelo.config.read import Seen, observed_flat, read_snapshot
+from pyvelo.config.referrers import foreign_references
+from pyvelo.config.renames import Renames
+from pyvelo.config.run_context import Prepared, context_of, narrowed, reader
+from pyvelo.config.run_renames import RenameError, rekeyed_run, resolved
+from pyvelo.config.run_report import RunReport
+from pyvelo.config.safety import ScheduleRefused
+from pyvelo.config.schedule import Schedule, schedule
+from pyvelo.config.schedule_io import plan_from
+from pyvelo.config.snapshot import Snapshot
+from pyvelo.config.state import Building, State, StateError, StateStore, forget
+from pyvelo.config.state_folder import FolderStore
+
+_NO_CLAIMS = Claims({}, frozenset())
+
+
+@dataclass(frozen=True, slots=True)
+class Planned:
+    """A run planned and scheduled, with what its execution needs."""
+
+    plan: Plan
+    scheduled: Schedule
+    prepared: Prepared
+    claims: Claims
+    held: tuple[Guarded, ...]
+    renames: Renames
+    lives: Lives
+
+    @property
+    def context(self) -> Context:
+        """The context the scheduled steps run in."""
+        return self.prepared.context
+
+
+def unix_ms() -> str:
+    """The current time in milliseconds, as a version string."""
+    return str(time.time_ns() // 1_000_000)
+
+
+def _unblocked(scheduled: Schedule, blocked: Collection[ResourceKey]) -> Schedule:
+    return replace(
+        scheduled,
+        steps=tuple(s for s in scheduled.steps if s.resource not in blocked),
+        held=tuple(h for h in scheduled.held if h.resource not in blocked),
+    )
+
+
+def _claim(state: State, snapshot: Snapshot, seen: Seen, store: StateStore) -> Claims:
+    found = {
+        ResourceKey(kind, name): number
+        for kind in RESOURCES
+        for name, number in ids_by_name(kind, snapshot.as_read).items()
+    }
+    made = claims(state.pending, found, state.ids)
+    for key, number in made.claimed.items():
+        store.set_id(key, number)
+        store.write_building(key, Building(observed_flat(seen[key]).leaves))
+    for key in made.dropped:
+        store.drop_id(key)
+    return made
+
+
+def _forget_gone(
+    state: State, documents: Documents, snapshot: Snapshot, store: StateStore
+) -> None:
+    located = locate_all(state.engine_created, snapshot, state.ids)
+    for key, where in located.items():
+        if life_of(facts_of(key, state, documents, where)) is Life.GONE:
+            forget(store, key)
+
+
+async def plan_run(
+    documents: Documents,
+    client: VcoClientProtocol,
+    store: StateStore,
+    *,
+    version: Callable[[], str],
+    complete: bool = False,
+) -> Planned | RunReport:
+    """Plan a run of *documents*, or the report that refuses it."""
+    try:
+        state = store.load()
+    except StateError as error:
+        return RunReport(None, None, str(error), _NO_CLAIMS, None)
+    renaming: dict[ResourceKey, PendingRename] = {}
+    try:
+        catalogue = await read_catalogue(client, enterprise=documents.target.enterprise)
+        release = await read_release(client)
+        reread = reader(
+            client,
+            documents,
+            store,
+            catalogue=catalogue,
+            release=release,
+            renaming=renaming,
+        )
+        snapshot = await reread()
+    except ObserveError as error:
+        return RunReport(None, None, str(error), _NO_CLAIMS, None)
+    seen = read_snapshot(snapshot)
+    made = _claim(state, snapshot, seen, store)
+    try:
+        renames = resolved(documents, state, store, snapshot)
+        _forget_gone(state, documents, snapshot, store)
+        state, seen, snapshot, sending = rekeyed_run(
+            renames, store.load(), seen, snapshot
+        )
+        found = lives(state, documents, seen, snapshot)
+    except (RenameError, LifecycleError) as error:
+        return RunReport(None, None, str(error), made, None)
+    if found.refused:
+        refused = "\n".join(r.render() for r in found.refused)
+        return RunReport(None, None, refused, made, None)
+    for key, reading in found.fresh.items():
+        store.write_building(key, reading)
+    held = found.blocked
+    desired, seen = narrowed(documents, seen, held, state.ids)
+    planned = plan_from(
+        desired, state.previous, seen, state.engine_created, found.compared
+    )
+    stated = {key for key, _ in documents.resources()}
+    managed = stated | {*state.ids, *renames.moved}
+    try:
+        scheduled = _unblocked(
+            schedule(planned, desired, seen, foreign_references(snapshot, managed)),
+            found.keys(Life.GUARDED, Life.WAITING),
+        )
+        prepared = context_of(
+            client=client,
+            reread=reread,
+            snapshot=snapshot,
+            documents=desired,
+            state=state,
+            planned=planned,
+            steps=scheduled.steps,
+            version=version,
+            observations=seen,
+            complete=complete,
+        )
+    except (ScheduleRefused, CompletionError) as error:
+        return RunReport(planned, None, str(error), made, None, held)
+    prepared.context.renaming = renaming
+    renaming.update(sending)
+    return Planned(planned, scheduled, prepared, made, held, renames, found)
+
+
+async def plan_unwritten(
+    documents: Documents,
+    client: VcoClientProtocol,
+    root: Path,
+    *,
+    version: Callable[[], str] = unix_ms,
+    complete: bool = False,
+) -> Planned | RunReport:
+    """Plan a run on a temporary copy of the state under *root*; write nothing to it."""
+    name = documents.target.name
+    with tempfile.TemporaryDirectory(prefix="pyvelo-plan-") as scratch:
+        if (root / name).exists():
+            _ = shutil.copytree(root / name, Path(scratch) / name)
+        return await plan_run(
+            documents,
+            client,
+            FolderStore(Path(scratch), name),
+            version=version,
+            complete=complete,
+        )

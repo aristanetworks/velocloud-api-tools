@@ -16,7 +16,6 @@ from lab_stages import SPOKE_EDGES_STAGE
 from lab_vco import RELEASE, VERSION_READ
 from pyvelo.client.enums.enterprise import ObjectGroupType
 from pyvelo.client.schemas.enterprise import InsertObjectGroup
-from pyvelo.config import run as run_module
 from pyvelo.config.compare import Action
 from pyvelo.config.flatten import FieldPath, flatten
 from pyvelo.config.guard import Guarded
@@ -26,7 +25,8 @@ from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.edge import EdgeInterface
 from pyvelo.config.pending import Claims
 from pyvelo.config.plan import Plan
-from pyvelo.config.run import apply, narrowed
+from pyvelo.config.run import apply
+from pyvelo.config.run_context import narrowed, reader
 from pyvelo.config.run_report import RunReport, render_report
 from pyvelo.config.schedule import schedule
 from pyvelo.config.schedule_io import render_schedule
@@ -336,9 +336,7 @@ async def test_a_guarded_abandoned_create_is_reported_and_not_deleted(
 
 
 async def hub_module(fake: FakeVco, store: FolderStore, module: str) -> int:
-    found = await run_module.reader(
-        fake.client(), DOCS, store, release=RELEASE, renaming={}
-    )()
+    found = await reader(fake.client(), DOCS, store, release=RELEASE, renaming={})()
     number = found.profiles["ut1-hub"].modules[module]["id"]
     assert isinstance(number, int)
     return number
