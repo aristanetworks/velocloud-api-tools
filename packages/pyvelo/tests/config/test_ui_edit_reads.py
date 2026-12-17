@@ -4,6 +4,8 @@ from capture_export import EDGE_NAME, PROFILE_NAME, RENAMED
 from fake_vco_ui import (
     ADDRESS_EDITED,
     BEFORE,
+    CAPTURED_EDGE,
+    CAPTURED_PROFILE,
     PROFILE_RENAMED,
     UI_EDITS,
     device_data,
@@ -22,15 +24,10 @@ from pyvelo.config.identity import followed
 from pyvelo.config.life import Life
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.read import Observation, observed_flat, read_snapshot
-from pyvelo.config.snapshot import vco_id
 
 EDGE: Final = ResourceKey("Edge", EDGE_NAME)
 PROFILE: Final = ResourceKey("Profile", PROFILE_NAME)
-FIRST: Final = snapshot(BEFORE, UI_EDITS)
-IDS: Final = {
-    EDGE: vco_id(FIRST.edges[EDGE.name].record),
-    PROFILE: vco_id(FIRST.profiles[PROFILE.name].record),
-}
+IDS: Final = {EDGE: CAPTURED_EDGE, PROFILE: CAPTURED_PROFILE}
 
 
 def read(stage: str) -> dict[ResourceKey, Observation]:

@@ -8,19 +8,22 @@ import functools
 from collections.abc import Iterable, Sequence
 from typing import Final, NamedTuple
 
-from capture_export import EDGE_NAME, UI_EDIT_STAGES
+from capture_export import EDGE_NAME, PROFILE_NAME, UI_EDIT_STAGES
 from fake_vco_behaviours import INSERT, SETTINGS, NotModelled
 from json_strings import object_at
-from lab_stages import LAB, stage_json
+from lab_stages import LAB, snapshot, stage_json
+from pyvelo.config.snapshot import vco_id
 from pyvelo.core.json import ABSENT, Absent, Json, Value, is_dict, is_list
 from pyvelo.testing import ModuleStore
 
 UI_EDITS: Final = LAB / "runs" / "ui-edits"
 BEFORE, ADDRESS_EDITED, PROFILE_RENAMED = UI_EDIT_STAGES.values()
 ANALYTICS: Final = "analyticsSettings"
-VLAN_ID: Final = "vlanId"
-ADDRESS: Final = "cidrIp"
-UI_SAVED_AT: Final = "2026-12-15T13:31:00.000Z"
+_VLAN_ID: Final = "vlanId"
+_UI_SAVED_AT: Final = "2026-12-15T13:31:00.000Z"
+_CAPTURED: Final = snapshot(BEFORE, UI_EDITS)
+CAPTURED_EDGE: Final = vco_id(_CAPTURED.edges[EDGE_NAME].record)
+CAPTURED_PROFILE: Final = vco_id(_CAPTURED.profiles[PROFILE_NAME].record)
 
 
 class VlanRow(NamedTuple):
@@ -28,6 +31,8 @@ class VlanRow(NamedTuple):
 
 
 type Key = str | int | VlanRow
+
+_CIDR_IP: Final[tuple[Key, ...]] = ("lan", "networks", VlanRow(10), "cidrIp")
 
 
 class Edit(NamedTuple):
@@ -46,7 +51,7 @@ def device_data(stage: str) -> dict[str, Json]:
 def _vlan_rows(value: Sequence[Json]) -> dict[Key, Json] | None:
     rows: dict[Key, Json] = {}
     for row in value:
-        vlan = row.get(VLAN_ID) if is_dict(row) else None
+        vlan = row.get(_VLAN_ID) if is_dict(row) else None
         if type(vlan) is not int:
             return None
         rows[VlanRow(vlan)] = row
@@ -95,7 +100,7 @@ def _put(parent: Json, key: Key, value: Value) -> None:
         return
     if is_list(parent) and not isinstance(value, Absent):
         index = parent.index(_child(parent, key)) if isinstance(key, VlanRow) else key
-        if isinstance(index, int):
+        if isinstance(index, int) and 0 <= index < len(parent):
             parent[index] = copy.deepcopy(value)
             return
     raise NotModelled(f"a UI save putting {value!r} at {key!r}")
@@ -113,22 +118,25 @@ def _captured_save() -> tuple[Edit, ...]:
 
 
 def ui_address_save(address: str) -> list[Edit]:
+    captured = _captured_save()
+    if all(path != _CIDR_IP for path, _ in captured):
+        raise NotModelled(f"a captured UI save without an address at {_CIDR_IP!r}")
     return [
-        Edit(path, address) if path[-1] == ADDRESS else Edit(path, value)
-        for path, value in _captured_save()
+        Edit(path, address if path == _CIDR_IP else value) for path, value in captured
     ]
 
 
 def ui_save_vlan_address(store: ModuleStore, edge_id: int, address: str) -> None:
     config_id = store.stacks[edge_id][0]
     settings = store.module_row(config_id, SETTINGS)
+    # A repeated save replays the captured edits; only a first save was captured.
     store.other_writer(
         settings["id"], lambda row: applied(row["data"], ui_address_save(address))
     )
-    modules = {
-        r["name"] for r in store.rows.values() if r["configurationId"] == config_id
-    }
-    if ANALYTICS not in modules:
+    if not any(
+        (r["configurationId"], r["name"]) == (config_id, ANALYTICS)
+        for r in store.rows.values()
+    ):
         added = object_at(edge_modules(ADDRESS_EDITED), ANALYTICS)
         _ = store.handle(
             INSERT,
@@ -137,6 +145,10 @@ def ui_save_vlan_address(store: ModuleStore, edge_id: int, address: str) -> None
 
 
 def ui_rename_profile(store: ModuleStore, config_id: int, name: str) -> None:
-    row = store.configurations[config_id]
+    row = store.configurations.get(config_id)
+    if row is None:
+        raise NotModelled(
+            f"a UI rename of configuration {config_id}, which is not held"
+        )
     version = int(row.get("version") or 0) + 1
-    row.update(name=name, modified=UI_SAVED_AT, version=str(version))
+    row.update(name=name, modified=_UI_SAVED_AT, version=str(version))

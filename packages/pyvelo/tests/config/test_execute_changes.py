@@ -5,9 +5,16 @@ from typing import Final
 
 import pytest
 from change_sets import CHANGES, sets_in_order
-from execute_helpers import chain, converged, others, run, store_text, u1_applied
+from execute_helpers import (
+    chain,
+    converged,
+    others,
+    run,
+    store_text,
+    u1_applied,
+    writes,
+)
 from fake_vco import ENABLE_HUB, PROVISION, UPDATE, FakeVco, held
-from lab_replay import is_write
 from pyvelo.config.load import Documents, load_documents
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.schedule_io import render_schedule
@@ -31,10 +38,6 @@ def owned_by_either(first: Documents, second: Documents) -> Documents:
         edges={**first.edges, **second.edges},
         address_groups={**first.address_groups, **second.address_groups},
     )
-
-
-def methods_since(fake: FakeVco, since: int) -> list[str]:
-    return [m for m, _ in fake.calls[since:]]
 
 
 def profile_writes(fake: FakeVco, docs: Documents, since: int) -> list[int]:
@@ -133,7 +136,7 @@ async def test_u3_alone_provisions_one_edge(tmp_path: Path) -> None:
     docs, since = spoke_3_alone(tmp_path), len(fake.calls)
     report = await run(fake, docs, state)
     assert report.ok
-    assert methods_since(fake, since).count(PROVISION) == 1
+    assert writes(fake, since).count(PROVISION) == 1
     assert profile_writes(fake, docs, since) == []
     assert await converged(fake, docs, state)
 
@@ -184,7 +187,7 @@ async def test_retiring_a_hub_unlists_it_first(tmp_path: Path) -> None:
         "write Profile ut1-spoke deviceSettings",
         "delete Edge ut1-hub-2",
     ]
-    assert [m for m in methods_since(fake, since) if is_write(m)] == [
+    assert writes(fake, since) == [
         UPDATE,
         DELETE_EDGE,
     ]

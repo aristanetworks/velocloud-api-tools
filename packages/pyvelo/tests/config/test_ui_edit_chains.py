@@ -1,6 +1,7 @@
 import asyncio
 import copy
 import shutil
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final
@@ -12,6 +13,7 @@ from execute_helpers import (
     converged,
     device_settings_row,
     ids_of,
+    sent_since,
     store_text,
 )
 from fake_vco import UPDATE, FakeVco
@@ -21,6 +23,8 @@ from fake_vco_ui import (
     ADDRESS_EDITED,
     ANALYTICS,
     BEFORE,
+    CAPTURED_EDGE,
+    CAPTURED_PROFILE,
     PROFILE_RENAMED,
     UI_EDITS,
     applied,
@@ -31,7 +35,6 @@ from fake_vco_ui import (
     ui_save_vlan_address,
 )
 from json_strings import object_at
-from lab_replay import is_write
 from lab_stages import stage_json
 from pyvelo.config.__main__ import main
 from pyvelo.config.model import ResourceKey
@@ -42,10 +45,6 @@ from schedule_helpers import HUB_AND_SPOKES, SPOKE, SPOKE_1, load
 ADDRESS: Final = ("vlans", "corp", "address")
 EDGE_FILE: Final = "edges/ut1-spoke-1.yaml"
 MOVED: Final = ResourceKey("Profile", "spoke-elsewhere")
-CAPTURED_EDGE: Final = 7641
-CAPTURED_PROFILE: Final = 11999
-
-type Sent = list[tuple[str, dict[str, Json]]]
 
 
 @dataclass
@@ -62,11 +61,13 @@ class Chain:
     def state(self) -> Path:
         return self.root / "state"
 
-    def command(self, verb: str, *words: str) -> tuple[int, str, Sent]:
+    def command(
+        self, verb: str, *words: str
+    ) -> tuple[int, str, list[tuple[str, dict[str, Json]]]]:
         before = len(self.fake.calls)
         common = [str(self.folder), "--state", str(self.state)]
         status = main([verb, *common, *words], client=self.fake.client())
-        sent = [(m, p) for m, p in self.fake.calls[before:] if is_write(m)]
+        sent = sent_since(self.fake, before)
         return status, self.capsys.readouterr().out, sent
 
     def unwritten(self, verb: str, *words: str) -> tuple[int, str]:
@@ -83,8 +84,8 @@ def u1(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Chain:
     return chain
 
 
-def files_except(folder: Path, *changed: str) -> dict[str, str]:
-    return {k: v for k, v in store_text(folder).items() if k not in changed}
+def files_except(files: Mapping[str, str], *changed: str) -> dict[str, str]:
+    return {k: v for k, v in files.items() if k not in changed}
 
 
 def test_the_ui_save_applied_to_the_captured_edge_gives_the_captured_save() -> None:
@@ -136,7 +137,7 @@ def test_a_ui_vlan_address_edit_is_adopted_then_rolled_back(
             " 10.1.10.1/24, VCO 10.1.10.5/24\n"
         ),
     )
-    others = files_except(chain.folder, EDGE_FILE)
+    before = store_text(chain.folder)
     text = (chain.folder / EDGE_FILE).read_text()
     named = ("edge", SPOKE_1.name, "vlans.corp.address")
     assert chain.unwritten("adopt", *named) == (
@@ -146,7 +147,8 @@ def test_a_ui_vlan_address_edit_is_adopted_then_rolled_back(
     assert (chain.folder / EDGE_FILE).read_text() == text.replace(
         "10.1.10.1/24", "10.1.10.5/24"
     )
-    assert files_except(chain.folder, EDGE_FILE) == others
+    after = files_except(store_text(chain.folder), EDGE_FILE)
+    assert after == files_except(before, EDGE_FILE)
     stored = asyncio.run(
         recorded_as_converged(chain.fake, chain.folder, chain.state, SPOKE_1, ADDRESS)
     )
@@ -168,6 +170,7 @@ def test_a_ui_profile_rename_is_adopted_then_rolled_back(
     chain = u1(tmp_path, capsys)
     made = ids_of(chain.state)[SPOKE]
     ui_rename_profile(chain.fake.store, made, MOVED.name)
+    before = store_text(chain.folder)
     assert chain.unwritten("drift") == (
         5,
         (
@@ -184,6 +187,16 @@ def test_a_ui_profile_rename_is_adopted_then_rolled_back(
             "adopted edges/ut1-spoke-2.yaml: profile\n"
         ),
     )
+    old, new = "profiles/ut1-spoke.yaml", "profiles/spoke-elsewhere.yaml"
+    edges = ("edges/ut1-spoke-1.yaml", "edges/ut1-spoke-2.yaml")
+    after = store_text(chain.folder)
+    assert (old in after, new in after) == (False, True)
+    assert files_except(after, new, *edges) == files_except(before, old, *edges)
+    for edge in edges:
+        assert after[edge] == before[edge].replace(
+            "profile: ut1-spoke\n", "profile: spoke-elsewhere\n"
+        )
+        assert after[edge] != before[edge]
     _ = asyncio.run(
         recorded_as_converged(chain.fake, chain.folder, chain.state, MOVED, NAME)
     )
