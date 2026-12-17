@@ -1,0 +1,79 @@
+import asyncio
+import shutil
+from pathlib import Path
+from typing import Final
+
+import pytest
+from execute_helpers import GROUP_FILE, group_row, shorten_guest_lease, store_text
+from fake_vco import FakeVco
+from pyvelo.client.schemas.enterprise import UpdateObjectGroup
+from pyvelo.config.__main__ import main
+from pyvelo.config.state_folder import FolderStore
+from schedule_helpers import HUB_AND_SPOKES, SPOKE
+
+APPLIED: Final = "build\n  1. create AddressGroup ut1-dc-servers\n"
+
+
+def group_folder(root: Path) -> Path:
+    folder = root / "docs"
+    (folder / GROUP_FILE).parent.mkdir(parents=True)
+    for name in ("target.yaml", GROUP_FILE):
+        _ = shutil.copyfile(HUB_AND_SPOKES / name, folder / name)
+    return folder
+
+
+async def edit_group(fake: FakeVco) -> None:
+    number, data = await group_row(fake, "ut1-dc-servers")
+    edited = [{**data[0], "ip": "10.7.0.0"}, *data[1:]]
+    _ = await fake.client().update_object_group(
+        UpdateObjectGroup(id_=number, name="elsewhere", data=edited, enterprise_id=1)
+    )
+
+
+def test_drift_prints_each_outside_change_and_writes_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake, folder, state = FakeVco(), group_folder(tmp_path), tmp_path / "state"
+    common = [str(folder), "--state", str(state)]
+    assert main(["apply", *common, "--commit", "c1"], client=fake.client()) == 0
+    assert capsys.readouterr().out == APPLIED
+    assert FolderStore(state, "lab").load().applied == "c1"
+    assert main(["drift", *common], client=fake.client()) == 0
+    assert capsys.readouterr().out == ""
+    asyncio.run(edit_group(fake))
+    stored = store_text(state)
+    assert main(["drift", *common], client=fake.client()) == 5
+    assert capsys.readouterr().out == (
+        f'{GROUP_FILE} name: renamed outside the run from "ut1-dc-servers" to'
+        ' "elsewhere"\n'
+        f'{GROUP_FILE} prefixes["10.7.0.0/16"] (object): last applied and files'
+        " absent, VCO true\n"
+        f'{GROUP_FILE} prefixes["10.99.0.0/16"] (object): last applied and files'
+        " true, VCO absent\n"
+    )
+    assert store_text(state) == stored
+
+
+def test_drift_prints_a_conflict_with_its_refusal(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake, folder, state = FakeVco(), tmp_path / "docs", tmp_path / "state"
+    _ = shutil.copytree(HUB_AND_SPOKES, folder)
+    common = [str(folder), "--state", str(state)]
+    assert main(["apply", *common, "--commit", "c1"], client=fake.client()) == 0
+    _ = capsys.readouterr()
+    made = FolderStore(state, "lab").load().ids[SPOKE]
+    shorten_guest_lease(fake, made)
+    spoke = folder / "profiles" / "ut1-spoke.yaml"
+    _ = spoke.write_text(spoke.read_text().replace("lease: 4h", "lease: 8h"))
+    stored = store_text(state)
+    assert main(["drift", *common], client=fake.client()) == 3
+    assert capsys.readouterr().out == (
+        "refused: Profile ut1-spoke vlans.guest.dhcp.lease: last applied, files and"
+        " VCO all differ\n"
+        "profiles/ut1-spoke.yaml vlans.guest.dhcp.lease (deviceSettings): last"
+        ' applied "4h", files "8h", VCO "1h"\n'
+    )
+    assert store_text(state) == stored
+    assert main(["apply", *common, "--commit", "c2"], client=fake.client()) == 3
+    assert FolderStore(state, "lab").load().applied == "c1"

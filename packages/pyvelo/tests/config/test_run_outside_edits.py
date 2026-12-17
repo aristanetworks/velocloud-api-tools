@@ -4,11 +4,13 @@ from pathlib import Path
 from typing import Final
 
 from execute_helpers import (
+    GROUP_FILE,
     converged,
     fail_read_after,
     group_row,
     rename_group,
     run,
+    shorten_guest_lease,
     store_text,
     u1_applied,
     writes,
@@ -38,7 +40,6 @@ from schedule_helpers import GROUP, HUB, SPOKE
 
 INSERT: Final = "enterprise/insertObjectGroup"
 UPDATE: Final = "enterprise/updateObjectGroup"
-GROUP_FILE: Final = "objects/address-groups/ut1-dc-servers.yaml"
 
 
 async def applied_group(fake: FakeVco, root: Path) -> int:
@@ -275,14 +276,7 @@ async def test_a_conflicting_change_refuses_the_run_and_prints_as_a_drift_line(
 ) -> None:
     fake, root = await u1_applied(tmp_path)
     made = FolderStore(root, "lab").load().ids[SPOKE]
-    (settings,) = (
-        row
-        for row in fake.store.rows.values()
-        if row["configurationId"] == made and row["name"] == "deviceSettings"
-    )
-    for network in settings["data"]["lan"]["networks"]:
-        if network["name"] == "guest":
-            network["dhcp"]["leaseTimeSeconds"] = 3600
+    shorten_guest_lease(fake, made)
     docs = with_profile(DOCS, with_guest_lease(DOCS.profiles[SPOKE.name], 8))
     report = await run(fake, docs, root)
     assert report.refused == (

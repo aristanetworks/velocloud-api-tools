@@ -1,25 +1,35 @@
-"""Command line: `python -m pyvelo.config plan DIR`, `observe DIR` and `schema KIND`."""
+"""Command line: `plan DIR`, `observe DIR`, `apply DIR`, `drift DIR`, `schema KIND`."""
 
 import argparse
 import asyncio
 import json
 import sys
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
+from typing import Final
 
 from pyvelo.client import VcoClient
 from pyvelo.client.credentials import get_vco_credentials
 from pyvelo.client.exceptions import VcoCredentialsError
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.config.compliance import observed_compliance, render_compliance
+from pyvelo.config.drift_report import drift_lines
 from pyvelo.config.load import Documents, load_documents
 from pyvelo.config.model import json_schemas
 from pyvelo.config.observe import ObserveError, observe
 from pyvelo.config.plan import holds_refusals, plan_offline, render_plan
+from pyvelo.config.plan_run import Planned, plan_unwritten
 from pyvelo.config.problems import DocumentError
 from pyvelo.config.read import read_snapshot, render_observations
+from pyvelo.config.run import apply
+from pyvelo.config.run_report import RunReport, render_report
 from pyvelo.config.snapshot import Snapshot
+from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.validate import check
+
+_REFUSED: Final = 3
+_HELD: Final = 4
+_NOT_DONE: Final = 5
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -31,19 +41,89 @@ def _parser() -> argparse.ArgumentParser:
         "observe", help="print what the VCO holds for the resources the files name"
     )
     observed.add_argument("directory", type=Path)
+    applied = commands.add_parser("apply", help="apply the files to the VCO")
+    applied.add_argument("directory", type=Path)
+    applied.add_argument("--state", type=Path, required=True)
+    applied.add_argument("--commit", required=True)
+    drift = commands.add_parser(
+        "drift", help="print what changed in the VCO since the last apply"
+    )
+    drift.add_argument("directory", type=Path)
+    drift.add_argument("--state", type=Path, required=True)
     schema = commands.add_parser("schema", help="print the JSON Schema of a kind")
     schema.add_argument("kind", choices=sorted(json_schemas()))
     return parser
 
 
+async def _with_client[T](
+    client: VcoClientProtocol | None,
+    act: Callable[[VcoClientProtocol], Awaitable[T]],
+    *,
+    read_only: bool,
+) -> T:
+    if client is not None:
+        return await act(client)
+    host, token = get_vco_credentials()
+    async with VcoClient(host, token, read_only=read_only) as live:
+        return await act(live)
+
+
 async def _observe(documents: Documents, client: VcoClientProtocol | None) -> Snapshot:
     names = documents.resource_names()
     enterprise = documents.target.enterprise
-    if client is not None:
-        return await observe(client, enterprise=enterprise, names=names, ids={})
-    host, token = get_vco_credentials()
-    async with VcoClient(host, token, read_only=True) as live:
-        return await observe(live, enterprise=enterprise, names=names, ids={})
+
+    async def act(vco: VcoClientProtocol) -> Snapshot:
+        return await observe(vco, enterprise=enterprise, names=names, ids={})
+
+    return await _with_client(client, act, read_only=True)
+
+
+def _applied(report: RunReport) -> int:
+    sys.stdout.write(render_report(report))
+    if report.ok:
+        return 0
+    return _REFUSED if report.refused is not None else _NOT_DONE
+
+
+def _drifted(documents: Documents, planned: Planned | RunReport) -> int:
+    files = documents.files
+    if isinstance(planned, Planned):
+        lines = list(drift_lines(planned.plan, planned.held, files))
+        sys.stdout.write("".join(f"{line}\n" for line in lines))
+        return _NOT_DONE if lines else 0
+    refused = [] if planned.refused is None else [planned.refused]
+    lines = [*refused, *drift_lines(planned.plan, planned.guarded, files)]
+    sys.stdout.write("".join(f"{line}\n" for line in lines))
+    return _REFUSED
+
+
+def _online(
+    documents: Documents, args: argparse.Namespace, client: VcoClientProtocol | None
+) -> int:
+    state: Path = args.state
+    try:
+        if args.command == "apply":
+            commit: str = args.commit
+            store = FolderStore(state, documents.target.name)
+            report = asyncio.run(
+                _with_client(
+                    client,
+                    lambda vco: apply(documents, vco, store, commit=commit),
+                    read_only=False,
+                )
+            )
+            return _applied(report)
+        planned = asyncio.run(
+            _with_client(
+                client,
+                lambda vco: plan_unwritten(documents, vco, state),
+                read_only=True,
+            )
+        )
+    except VcoCredentialsError as error:
+        sys.stderr.write(f"{error}\n")
+        return 1
+    return _drifted(documents, planned)
 
 
 def main(
@@ -70,10 +150,12 @@ def main(
         sys.stdout.write(render_observations(observations))
         compliance = observed_compliance(snapshot, documents)
         sys.stdout.write(render_compliance(compliance))
-        return 4 if any(o.held for o in observations.values()) else 0
+        return _HELD if any(o.held for o in observations.values()) else 0
+    if args.command in {"apply", "drift"}:
+        return _online(documents, args, client)
     result = plan_offline(documents)
     sys.stdout.write(render_plan(result))
-    return 3 if holds_refusals(result) else 0
+    return _REFUSED if holds_refusals(result) else 0
 
 
 if __name__ == "__main__":

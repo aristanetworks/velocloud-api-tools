@@ -232,6 +232,18 @@ async def rename_group(fake: FakeVco, new: str) -> None:
 
 
 GROUP_X: Final = ResourceKey("AddressGroup", "ut1-dc-x")
+GROUP_FILE: Final = "objects/address-groups/ut1-dc-servers.yaml"
+
+
+def shorten_guest_lease(fake: FakeVco, configuration: int) -> None:
+    (settings,) = (
+        row
+        for row in fake.store.rows.values()
+        if row["configurationId"] == configuration and row["name"] == "deviceSettings"
+    )
+    for network in settings["data"]["lan"]["networks"]:
+        if network["name"] == "guest":
+            network["dhcp"]["leaseTimeSeconds"] = 3600
 
 
 def ids_of(root: Path) -> dict[ResourceKey, int]:
