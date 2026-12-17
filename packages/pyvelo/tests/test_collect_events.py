@@ -332,7 +332,13 @@ async def test_every_page_is_observed_in_the_callers_context(
 ) -> None:
     observer = CallerTagObserver()
     replay = Replay({METHOD: PAGES}, folder=FOLDER)
-    client = await mock_vco_client(_with_last_page(replay), request_observer=observer)
+    reply = _with_last_page(replay)
+
+    def observed_before_next_page(request: httpx2.Request) -> httpx2.Response:
+        assert len(observer.seen) == len(replay.requests)
+        return reply(request)
+
+    client = await mock_vco_client(observed_before_next_page, request_observer=observer)
     token = CALLER_TAG.set("events-read")
     try:
         _ = await FrameReader(client, enterprise_id=1).collect_events(_window())
