@@ -67,6 +67,7 @@ def context_at(
         desired=dict(docs.resources()),
         plan=planned_from(docs, previous, seen, tuple(seen.keys() | previous.keys())),
         previous=dict(previous),
+        stored=dict(previous),
         version=lambda: "v",
         holds=holds_of(seen),
         scheduled=frozenset(scheduled),
@@ -150,6 +151,27 @@ def test_a_last_step_records_only_what_the_vco_then_shows(tmp_path: Path) -> Non
     store = FolderStore(tmp_path, "lab")
     record_step(write, last=True, context=context, store=store, observations=seen)
     assert store.load().previous[SPOKE].leaves[LEASE] == previous[SPOKE].leaves[LEASE]
+
+
+def test_a_last_step_keeps_the_stored_value_where_the_vco_does_not_show_it(
+    tmp_path: Path,
+) -> None:
+    docs = with_profile(DEFAULTED, with_guest_lease(DEFAULTED.profiles["ut1-spoke"], 8))
+    seen = read_snapshot(snapshot(SPOKE_EDGES_STAGE))
+    rolled_back = recorded(seen)
+    spoke = rolled_back[SPOKE]
+    stored = {**rolled_back, SPOKE: Flat({**spoke.leaves, LEASE: "2h"}, spoke.fixed)}
+    planned, seen = context_at(SPOKE_EDGES_STAGE, docs, rolled_back)
+    context = replace(planned, previous=dict(stored), stored=stored)
+    comparison = next(c for c in context.plan.resources if c.key == SPOKE)
+    write = next(
+        s
+        for s in steps_for(comparison, docs.profiles["ut1-spoke"], seen[SPOKE]).build
+        if isinstance(s, Write)
+    )
+    store = FolderStore(tmp_path, "lab")
+    record_step(write, last=True, context=context, store=store, observations=seen)
+    assert store.load().previous[SPOKE].leaves[LEASE] == "2h"
 
 
 def test_a_verified_delete_drops_its_lines(tmp_path: Path) -> None:

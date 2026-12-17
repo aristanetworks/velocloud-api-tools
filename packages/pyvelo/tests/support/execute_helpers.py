@@ -28,7 +28,7 @@ from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.steps import Step
 from pyvelo.core.json import Json
 from schedule_documents import DOCS, GROUP_ONLY, with_guest_lease, with_profile
-from schedule_helpers import GROUP, load
+from schedule_helpers import GROUP, SPOKE, load
 from wire_approx import comparable
 
 READ: Final = "enterprise/getEnterprise"
@@ -254,6 +254,20 @@ def shorten_guest_lease(fake: FakeVco, configuration: int) -> None:
 
 def ids_of(root: Path) -> dict[ResourceKey, int]:
     return dict(FolderStore(root, "lab").load().ids)
+
+
+def first_network(fake: FakeVco, configuration: int) -> Row:
+    return device_settings_row(fake, configuration)["data"]["lan"]["networks"][0]
+
+
+def edit_corp_address(fake: FakeVco, configuration: int, value: str) -> None:
+    first_network(fake, configuration)["cidrIp"] = value
+
+
+async def stopped_while_building_spoke(root: Path) -> tuple[FakeVco, int]:
+    fake = FakeVco()
+    assert not (await run(fake, DOCS, root, limit=11)).ok
+    return fake, ids_of(root)[SPOKE]
 
 
 async def group_applied(tmp_path: Path) -> tuple[FakeVco, int]:

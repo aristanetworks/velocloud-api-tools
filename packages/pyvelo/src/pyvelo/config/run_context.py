@@ -108,6 +108,7 @@ def context_of(  # noqa: PLR0913 (the parts of a run's context)
         desired=dict(with_defaults(documents, observed).resources()),
         plan=planned,
         previous=dict(state.previous),
+        stored=state.previous,
         version=version,
         holds=holds,
         scheduled=frozenset(s.resource for s in steps),

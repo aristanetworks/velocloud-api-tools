@@ -8,6 +8,7 @@ import re
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import PurePosixPath
+from types import MappingProxyType
 from typing import Final, Literal, override
 
 from pyvelo.config.compare import VCO_CHANGED, Action, FieldOutcome, ResourceComparison
@@ -79,6 +80,9 @@ class Chosen:
     """The drifted and conflicting leaves by resource, with each list item's order."""
     guarded: tuple[Guarded, ...]
     """Resources being built and changed outside the run, settled whole."""
+
+
+NOTHING_CHOSEN: Final = Chosen(MappingProxyType({}), ())
 
 
 def parse_selection(
