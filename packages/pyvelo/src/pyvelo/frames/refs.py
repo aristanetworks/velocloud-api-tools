@@ -25,7 +25,7 @@ class Identifies:
 
 
 @dataclass(frozen=True)
-class Identified:
+class ReadInput:
     """The entity an argument names, and whether it takes a list of them."""
 
     entity: FrameEntity
@@ -42,35 +42,35 @@ type PathRef = Annotated[LinkPair, Identifies("path")]
 type NniRef = Annotated[NniIdentifier, Identifies("nni")]
 
 
-def _identified(annotation: object) -> Identified | None:
+def _read_input(annotation: object) -> ReadInput | None:
     if isinstance(annotation, typing.TypeAliasType):
-        return _identified(annotation.__value__)
+        return _read_input(annotation.__value__)
     origin = get_origin(annotation)
     if origin is Annotated:
         for marker in get_args(annotation)[1:]:
             if isinstance(marker, Identifies):
-                return Identified(marker.entity, many=False)
+                return ReadInput(marker.entity, many=False)
         return None
     if origin is list:
         (item,) = get_args(annotation)
-        inner = _identified(item)
-        return None if inner is None else Identified(inner.entity, many=True)
+        inner = _read_input(item)
+        return None if inner is None else ReadInput(inner.entity, many=True)
     if origin is types.UnionType:
         found = [
-            identified
+            read_input
             for member in get_args(annotation)
-            if (identified := _identified(member)) is not None
+            if (read_input := _read_input(member)) is not None
         ]
         return found[0] if found else None
     return None
 
 
-def read_inputs(method: Callable[..., object]) -> dict[str, Identified]:
+def read_inputs(method: Callable[..., object]) -> dict[str, ReadInput]:
     """The parameters of *method* that carry an ``Identifies`` marker, by name."""
     hints = typing.get_type_hints(method, include_extras=True)
-    inputs: dict[str, Identified] = {}
+    inputs: dict[str, ReadInput] = {}
     for name, annotation in hints.items():
-        identified = _identified(annotation)
-        if identified is not None:
-            inputs[name] = identified
+        read_input = _read_input(annotation)
+        if read_input is not None:
+            inputs[name] = read_input
     return inputs
