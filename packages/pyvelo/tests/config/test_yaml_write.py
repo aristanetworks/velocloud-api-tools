@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 from pydantic import BaseModel
-from pyvelo.config import yaml_write
+from pyvelo.config import yaml_edit, yaml_write
 from pyvelo.config.flatten import FieldPath
 from pyvelo.config.load import folder_of
 from pyvelo.config.model import RESOURCES, Profile, Target
@@ -141,9 +141,8 @@ def test_reordering_carries_the_comments_before_each_item() -> None:
 
 def test_set_members_are_added_in_sorted_place_and_removed() -> None:
     text = "kind: Target\nname: t\nvco: v\nenterprise: e\nretire:\n  edges: [a, c]\n"
-    model = Target
     edges = ("retire", "edges")
-    added = edited_text(text, model, {(*edges, "b"): True, (*edges, "a"): ABSENT})
+    added = edited_text(text, Target, {(*edges, "b"): True, (*edges, "a"): ABSENT})
     assert added.endswith("  edges: [b, c]\n")
 
 
@@ -216,6 +215,50 @@ def test_a_written_file_that_reads_back_otherwise_is_refused(
     assert caught.value.paths == (("vlans", "guest", "vlan_id"),)
     assert file.read_text(encoding="utf-8") == _PROFILE
     assert [p.name for p in tmp_path.iterdir()] == ["p.yaml"]
+
+
+def test_an_edit_that_lands_on_another_node_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    file = tmp_path / "p.yaml"
+    file.write_text(_PROFILE, encoding="utf-8")
+    apply_edits = yaml_edit.apply_edits
+
+    def misplaced(
+        root: dict[str, object],
+        model: type[BaseModel],
+        edits: Mapping[FieldPath, Value],
+    ) -> None:
+        moved = {("vlans", "guest", *p[2:]): v for p, v in edits.items()}
+        apply_edits(root, model, moved)
+
+    monkeypatch.setattr(yaml_write, "apply_edits", misplaced)
+    with pytest.raises(WriteRefused) as caught:
+        write_yaml(file, Profile, {("vlans", "corp", "vlan_id"): 11})
+    assert set(caught.value.paths) == {
+        ("vlans", "corp", "vlan_id"),
+        ("vlans", "guest", "vlan_id"),
+    }
+    assert file.read_text(encoding="utf-8") == _PROFILE
+
+
+def test_an_edit_that_drops_a_comment_outside_the_edited_nodes_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    file = tmp_path / "p.yaml"
+    file.write_text(_PROFILE, encoding="utf-8")
+    edit = edited_text
+
+    def dropping(
+        text: str, model: type[BaseModel], edits: Mapping[FieldPath, Value]
+    ) -> str:
+        result = edit(text, model, edits)
+        return result.replace("  # guests\n", "") if edits else result
+
+    monkeypatch.setattr(yaml_write, "edited_text", dropping)
+    with pytest.raises(WriteRefused, match="drop a comment line"):
+        write_yaml(file, Profile, {("vlans", "corp", "vlan_id"): 11})
+    assert file.read_text(encoding="utf-8") == _PROFILE
 
 
 def test_a_file_whose_comment_lines_ruamel_would_drop_is_refused(

@@ -9,18 +9,23 @@ from dataclasses import dataclass
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
 from pyvelo.config.yaml_comments import (
+    Container,
     Key,
+    Owner,
+    drop_comments,
     give_leading,
     give_trailing,
     is_block,
+    is_flow,
     keys_of,
+    put_item_comments,
+    set_style,
     take_before,
+    take_item_comments,
     take_leading,
     take_trailing,
 )
 from pyvelo.core.json import Json, is_dict, is_list
-
-type Container = dict[str, object] | list[object]
 
 
 @dataclass(frozen=True)
@@ -33,7 +38,9 @@ class Emptied:
     lines: str
 
 
-def node(value: Json, *, flow: bool | None = None) -> object:
+def node(
+    value: Json, *, flow: bool | None = None
+) -> CommentedMap | CommentedSeq | Json:
     """*value* as a ruamel.yaml node, in flow style when it holds no collection."""
     built: CommentedMap | CommentedSeq
     if is_dict(value):
@@ -46,10 +53,7 @@ def node(value: Json, *, flow: bool | None = None) -> object:
         return value
     if flow is None:
         flow = not any(isinstance(i, dict | list) for i in items)
-    if flow:
-        built.fa.set_flow_style()
-    else:
-        built.fa.set_block_style()
+    set_style(built, flow=flow)
     return built
 
 
@@ -62,8 +66,7 @@ def put_entry(
         owner = (mapping, key)
         header = take_leading(old, owner) if is_block(old) and len(old) else ""
         lines = take_trailing(mapping, key)
-        was_flow = isinstance(old, CommentedMap | CommentedSeq) and not is_block(old)
-        new = mapping[key] = node(value, flow=True if was_flow else flow)
+        new = mapping[key] = node(value, flow=True if is_flow(old) else flow)
         if is_block(new) and len(new):
             give_leading(new, owner, header)
         else:
@@ -90,17 +93,14 @@ def replace_item(sequence: list[object], index: int, value: Json) -> None:
     give_trailing(sequence, index, lines)
 
 
-def remove_entry(
-    container: Container, key: Key, owner: tuple[Container, Key] | None
-) -> Emptied | None:
+def remove_entry(container: Container, key: Key, owner: Owner) -> Emptied | None:
     """Delete the entry at *key*; when that empties *container*, what `finish` needs."""
     keys = keys_of(container)
     lines = take_before(container, key) + take_trailing(container, key)
     at = keys.index(key)
     if isinstance(container, dict) and isinstance(key, str):
         del container[key]
-        if isinstance(container, CommentedMap):
-            container.ca.items.pop(key, None)
+        drop_comments(container, key)
     elif isinstance(container, list) and isinstance(key, int):
         del container[key]
     if at:
@@ -120,29 +120,25 @@ def finish(emptied: Sequence[Emptied]) -> None:
             give_trailing(container, keys_of(container)[-1], record.lines)
             continue
         lines = take_leading(container, owner) + record.lines
-        if isinstance(container, CommentedMap | CommentedSeq):
-            container.fa.set_flow_style()
+        set_style(container, flow=True)
         give_trailing(*owner, lines)
 
 
-def reorder(
-    sequence: list[object], owner: tuple[Container, Key], moved: Sequence[int]
-) -> None:
+def reorder(sequence: list[object], owner: Owner, moved: Sequence[int]) -> None:
     """Put the items in the order *moved* names by old index; comments go with them."""
     last = len(sequence) - 1
     after = take_trailing(sequence, last)
     leading = [take_leading(sequence, owner)]
     leading += [take_trailing(sequence, i) for i in range(last)]
     items = list(sequence)
-    comments: dict[int, object] = {}
-    if isinstance(sequence, CommentedSeq):
-        comments = dict(sequence.ca.items)
-        sequence.ca.items.clear()
+    comments = take_item_comments(sequence)
     sequence.clear()
     sequence.extend(items[i] for i in moved)
+    put_item_comments(
+        sequence,
+        {new: comments[old] for new, old in enumerate(moved) if old in comments},
+    )
     for new, old in enumerate(moved):
-        if old in comments and isinstance(sequence, CommentedSeq):
-            sequence.ca.items[new] = comments[old]
         if new:
             give_trailing(sequence, new - 1, leading[old])
         else:

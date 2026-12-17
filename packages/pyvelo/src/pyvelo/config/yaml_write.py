@@ -3,7 +3,8 @@
 import os
 import stat
 import tempfile
-from collections.abc import Mapping
+from collections import Counter
+from collections.abc import Mapping, Sequence
 from io import StringIO
 from pathlib import Path, PurePosixPath
 
@@ -15,8 +16,11 @@ from pyvelo.config.load import validation_problems
 from pyvelo.config.model_path import PathRefused
 from pyvelo.config.problems import DocumentError
 from pyvelo.config.yaml import load_yaml
-from pyvelo.config.yaml_edit import apply_edits
-from pyvelo.core.json import ABSENT, Value, is_dict, same_json
+from pyvelo.config.yaml_check import intended, misplaced
+from pyvelo.config.yaml_edit import apply_edits, edited_spans
+from pyvelo.core.json import Json, Value, is_dict
+
+_DROPS = "ruamel.yaml would drop a comment line of this file; edit it by hand"
 
 
 class WriteRefused(Exception):  # noqa: N818 (a refusal, not a failure)
@@ -63,47 +67,64 @@ def write_yaml(
     """Make *edits* in *file*; raises WriteRefused unless it reads back as intended.
 
     The edited text goes to a temporary file in the same folder, which is read
-    with the strict loader and *model*. It replaces *file* only when its model
-    values equal those of the file as written with *edits* made.
+    with the strict loader and *model*. It replaces *file* only when every leaf
+    holds the file's value with *edits* made, and no comment line outside the
+    edited nodes is lost.
     """
     text = file.read_text(encoding="utf-8")
-    intended = _as_written(text, file)
+    paths = tuple(edits)
+    as_written = _as_written(text, file)
+    before = flatten(_validated(file, model, as_written, (), "as written")).leaves
     if _comment_lines(edited_text(text, model, {})) != _comment_lines(text):
-        reason = "ruamel.yaml would drop a comment line of this file; edit it by hand"
-        raise WriteRefused(file, tuple(edits), reason)
+        raise WriteRefused(file, paths, _DROPS)
     try:
-        apply_edits(intended, model, edits)
         new_text = edited_text(text, model, edits)
+        kept = _comment_lines(text, outside=_spans(text, model, edits))
+        wanted = intended(model, as_written, edits)
     except PathRefused as error:
         raise WriteRefused(file, (error.path,), error.reason) from error
-    expected = _validated(file, model, intended, tuple(edits))
-    descriptor, temporary = tempfile.mkstemp(dir=file.parent, prefix=".", suffix=".tmp")
+    if Counter(kept) - Counter(_comment_lines(new_text)):
+        raise WriteRefused(file, paths, _DROPS)
+    descriptor, name = tempfile.mkstemp(dir=file.parent, prefix=".", suffix=".tmp")
+    temporary = Path(name)
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
             stream.write(new_text)
-        written = Path(temporary)
-        actual = _validated(file, model, _read_back(written, file), tuple(edits))
-        differ = _differing(flatten(expected).leaves, flatten(actual).leaves)
-        if differ:
-            raise WriteRefused(file, differ, "the written file reads back otherwise")
-        written.chmod(stat.S_IMODE(file.stat().st_mode))
-        written.replace(file)
+        read_back = _read_back(temporary, file)
+        after = _validated(file, model, read_back, paths, "with the edits")
+        expected = flatten(_validated(file, model, wanted, paths, "with the edits"))
+        wrong = misplaced(model, before, expected.leaves, flatten(after).leaves, edits)
+        if wrong:
+            raise WriteRefused(file, wrong, "the written file reads back otherwise")
+        temporary.chmod(stat.S_IMODE(file.stat().st_mode))
+        temporary.replace(file)
     finally:
-        Path(temporary).unlink(missing_ok=True)
+        temporary.unlink(missing_ok=True)
 
 
-def _comment_lines(text: str) -> list[str]:
-    return [line.strip() for line in text.splitlines() if line.lstrip().startswith("#")]
+def _spans(
+    text: str, model: type[BaseModel], edits: Mapping[FieldPath, Value]
+) -> list[range]:
+    root: object = _yaml().load(text)
+    return edited_spans(root, model, edits) if isinstance(root, dict) else []
 
 
-def _as_written(text: str, file: Path) -> dict[str, object]:
+def _comment_lines(text: str, outside: Sequence[range] = ()) -> list[str]:
+    return [
+        line.strip()
+        for at, line in enumerate(text.splitlines())
+        if line.lstrip().startswith("#") and not any(at in span for span in outside)
+    ]
+
+
+def _as_written(text: str, file: Path) -> dict[str, Json]:
     try:
         document = load_yaml(text, PurePosixPath(file.name))
     except DocumentError as error:
         raise WriteRefused(file, (), f"the file does not load: {error}") from error
     if not is_dict(document):
         raise WriteRefused(file, (), "the document is not a mapping")
-    return {**document}
+    return document
 
 
 def _read_back(written: Path, file: Path) -> object:
@@ -119,21 +140,11 @@ def _validated(
     model: type[BaseModel],
     document: object,
     paths: tuple[FieldPath, ...],
+    when: str,
 ) -> BaseModel:
     try:
         return model.model_validate(document)
     except ValidationError as error:
         problems = validation_problems(error, PurePosixPath(file.name))
         reason = "; ".join(f"{p.location}: {p.message}" for p in problems)
-        raise WriteRefused(file, paths, f"invalid with the edits: {reason}") from error
-
-
-def _differing(
-    expected: Mapping[FieldPath, object], actual: Mapping[FieldPath, object]
-) -> tuple[FieldPath, ...]:
-    paths = sorted(expected.keys() | actual.keys())
-    return tuple(
-        p
-        for p in paths
-        if not same_json(expected.get(p, ABSENT), actual.get(p, ABSENT))
-    )
+        raise WriteRefused(file, paths, f"invalid {when}: {reason}") from error

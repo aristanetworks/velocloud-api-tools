@@ -1,5 +1,6 @@
 """Reading a field path against the user model: what each segment names."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -20,6 +21,7 @@ from pyvelo.config.ownership import (
     Set,
     Shape,
 )
+from pyvelo.core.json import Absent, Value
 
 type Role = Literal["field", "entry", "member", "item"]
 
@@ -75,3 +77,8 @@ def model_steps(model: type[BaseModel], path: FieldPath) -> tuple[PathStep, ...]
                 raise PathRefused(path, "it lies under a value written whole")
         steps.append(PathStep(segment, role, shape))
     return tuple(steps)
+
+
+def is_order(steps: Sequence[PathStep], value: Value) -> bool:
+    """Whether an edit of *value* at *steps* sets an ordered list's order."""
+    return isinstance(steps[-1].shape, Ordered) and not isinstance(value, Absent)

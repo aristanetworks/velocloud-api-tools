@@ -8,7 +8,7 @@ from config_strategies import address_groups, edges, profiles
 from hypothesis import given, reject, settings
 from hypothesis import strategies as st
 from pydantic import BaseModel, ValidationError
-from pyvelo.config.flatten import FieldPath, flatten, starts_with
+from pyvelo.config.flatten import FieldPath, flatten, starts_with, under
 from pyvelo.config.model import AddressGroup, Edge, Profile
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.profile import Segment
@@ -25,10 +25,6 @@ _COMMENT = re.compile(r"# ([ef]\d+)$", re.MULTILINE)
 _FILE = "doc.yaml"
 
 
-def _present(leaves: dict[FieldPath, Json], path: FieldPath) -> bool:
-    return any(starts_with(p, path) for p in leaves)
-
-
 def _target(
     model: type[BaseModel],
     path: FieldPath,
@@ -38,9 +34,9 @@ def _target(
     for size in range(1, len(path)):
         prefix = path[:size]
         ordered = isinstance(model_steps(model, prefix)[-1].shape, Ordered)
-        if ordered and _present(new, prefix):
+        if ordered and under(new, [prefix]):
             continue
-        if not _present(old, prefix) or not _present(new, prefix):
+        if not under(old, [prefix]) or not under(new, [prefix]):
             return prefix
     return path
 
@@ -70,14 +66,14 @@ def _edits(
             and t != path
             and not (
                 isinstance(model_steps(model, t)[-1].shape, Ordered)
-                and _present(new, t)
+                and under(new, [t])
                 and len(path) == len(t) + 1
             )
             for t in targets
         )
 
     return {
-        t: ABSENT if not _present(new, t) else new[t] if t in new else _subtree(dump, t)
+        t: ABSENT if not under(new, [t]) else new[t] if t in new else _subtree(dump, t)
         for t in targets
         if not covered(t)
     }
