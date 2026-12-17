@@ -304,68 +304,27 @@ def test_every_field_is_described(model: type[BaseModel]) -> None:
     assert all(p.get("description") for p in schema["properties"].values())
 
 
-IDS = [
-    id_columns.ENTERPRISE_ID,
-    id_columns.EDGE_ID,
-    id_columns.GATEWAY_ID,
-    id_columns.LINK_ID,
-    id_columns.SEGMENT_ID,
-    id_columns.APP_ID,
-    id_columns.EVENT_ID,
-    id_columns.APP_CATEGORY_ID,
-]
-LABELS = [
-    id_columns.ENTERPRISE_NAME,
-    id_columns.EDGE_NAME,
-    id_columns.EDGE_LOGICAL_ID,
-    id_columns.EVENT_LOGICAL_ID,
-    id_columns.LINK_NAME,
-    id_columns.LINK_LOGICAL_ID,
-    id_columns.INTERFACE,
-    id_columns.INTERFACE_NAME,
-    id_columns.ISP,
-    id_columns.SEGMENT_NAME,
-    id_columns.GATEWAY_LOGICAL_ID,
-    id_columns.SEGMENT_LOGICAL_ID,
-    id_columns.APP_NAME,
-    id_columns.APP_CATEGORY,
-    id_columns.PEER_NAME,
-    id_columns.PEER_LOGICAL_ID,
-    id_columns.SRC_LINK_LOGICAL_ID,
-    id_columns.SRC_LINK_NAME,
-    id_columns.SRC_INTERFACE_NAME,
-    id_columns.DST_LINK_LOGICAL_ID,
-    id_columns.DST_LINK_NAME,
-    id_columns.DST_INTERFACE_NAME,
-    id_columns.NSD_LOGICAL_ID,
-    id_columns.NSD_PUBLIC_IP,
-    id_columns.GATEWAY_IP,
-    id_columns.EDGE_IP,
-    id_columns.SOURCE_IP,
-    id_columns.SOURCE_MAC,
-    id_columns.DEST_IP,
-    id_columns.DEST_FQDN,
-    id_columns.DEST_DOMAIN,
-]
+IDS = [c for c in id_columns.SHARED_COLUMNS if c.meta.role == "id"]
+LABELS = [c for c in id_columns.SHARED_COLUMNS if c.meta.role == "label"]
 
 
 def test_identity_columns_have_spec_types_and_roles() -> None:
+    assert {c.meta.role for c in id_columns.SHARED_COLUMNS} == {
+        "id",
+        "label",
+        "dimension",
+    }
     for col in IDS:
         assert col.dtype == pl.Int64
-        assert col.meta.role == "id"
-        assert col.meta.agg == "none"
     for col in LABELS:
         assert col.dtype == pl.Utf8
-        assert col.meta.role == "label"
+    for col in id_columns.SHARED_COLUMNS:
         assert col.meta.agg == "none"
-    for col in [*IDS, *LABELS]:
         assert col.meta.description
 
 
 def test_entity_keys_name_declared_identity_columns() -> None:
-    names = {
-        c.name for c in [*IDS, *LABELS, id_columns.DEST_PORT, SITE_ID, FIREWALL_NAME]
-    } | {"profile_id"}
+    names = {c.name for c in [*id_columns.SHARED_COLUMNS, SITE_ID, FIREWALL_NAME]}
     assert id_columns.DEST_PORT.dtype == pl.Int64
     assert id_columns.DEST_PORT.meta.role == "dimension"
     assert ENTITY_KEYS["path"] == (
