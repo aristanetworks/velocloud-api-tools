@@ -10,7 +10,6 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 from pyvelo.config import bindings
 from pyvelo.config.bindings.base import Names, Read, Unrepresentable
 from pyvelo.config.bindings.helpers import refusal
-from pyvelo.config.bindings.resources_get import ignored_family_edges
 from pyvelo.config.bindings.vpn_get import hub_objects, shown_roles
 from pyvelo.config.flatten import (
     FieldPath,
@@ -147,8 +146,8 @@ def read_profile(
     )
     key = ResourceKey("Profile", name if filed_as is None else filed_as)
     shown = shown_roles(key, hub_objects(wire, names))
-    if problem := ignored_family_edges(names):
-        return Observation(value, {(): problem.reason}, shown)
+    if refused := names.ignored_family_edges:
+        return Observation(value, {(): refused}, shown)
     return Observation(value, held, shown)
 
 

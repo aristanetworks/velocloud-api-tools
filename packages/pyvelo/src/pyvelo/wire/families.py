@@ -49,10 +49,10 @@ def _port(held: Mapping[str, Any]) -> Port:
 
 @dataclass(frozen=True, slots=True)
 class _Table:
-    families_by_model: dict[str, str]
-    ports: dict[str, tuple[Port, ...]]
-    also_stored: dict[str, tuple[str, ...]]
-    ignored: dict[str, str]
+    families_by_model: Mapping[str, str]
+    ports: Mapping[str, tuple[Port, ...]]
+    also_stored: Mapping[str, tuple[str, ...]]
+    ignored: Mapping[str, str]
 
 
 @cache

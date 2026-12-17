@@ -192,9 +192,14 @@ def names_by_logical_id(rows: Iterable[Mapping[str, Json]]) -> dict[str, str]:
     return {str(row["logicalId"]): vco_name(row) for row in rows}
 
 
+def edge_record_family(row: Mapping[str, Json]) -> str:
+    """The device family an edge row's model number names; an unknown one is its own."""
+    return family_of(str(row.get("modelNumber")))
+
+
 def families_by_name(rows: Iterable[Mapping[str, Json]]) -> dict[str, str]:
     """Each edge row's device family, by its name."""
-    return {vco_name(row): family_of(str(row.get("modelNumber"))) for row in rows}
+    return {vco_name(row): edge_record_family(row) for row in rows}
 
 
 def object_rows(rows: Iterable[Json]) -> list[dict[str, Json]]:
