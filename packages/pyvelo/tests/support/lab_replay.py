@@ -57,6 +57,7 @@ RECORD_TABLES: Final = {
 SENT_TABLES: Final = {
     "configuration/getConfiguration": "configuration",
     "configuration/deleteConfiguration": "configuration",
+    "configuration/updateConfiguration": "configuration",
     "edge/deleteEdge": "edge",
     "configuration/updateConfigurationModule": "module",
     "edge/enableEdgeForEdgeHub": "edge",
