@@ -6,15 +6,15 @@ from typing import Final, Literal
 from pyvelo.config.bindings.base import Unrepresentable
 from pyvelo.config.bindings.desired import Desired, PutError
 from pyvelo.config.bindings.helpers import as_object
-from pyvelo.config.bindings.interfaces_get import (
+from pyvelo.config.bindings.interface_rows import (
     ADDRESSING,
     IF_PRESENT_LAN,
     IF_PRESENT_WAN,
-    INTERFACES,
     ROLES,
     TYPICAL_LAN,
     TYPICAL_WAN,
 )
+from pyvelo.config.bindings.interfaces_get import INTERFACES
 from pyvelo.config.bindings.put_helpers import (
     rebuilt,
     segment_id,

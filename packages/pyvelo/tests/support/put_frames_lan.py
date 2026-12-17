@@ -2,7 +2,7 @@ from typing import Final
 
 from put_frame_rows import Rows, without
 from pyvelo.config.bindings.helpers import rows_at
-from pyvelo.config.bindings.interfaces_get import ROLES
+from pyvelo.config.bindings.interface_rows import ROLES
 from pyvelo.config.bindings.interfaces_put import PORT_TEMPLATES
 from pyvelo.config.model.common import lan_ports
 from pyvelo.core.json import Json, copy_json, is_dict
