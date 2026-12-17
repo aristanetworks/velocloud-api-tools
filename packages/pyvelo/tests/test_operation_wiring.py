@@ -368,3 +368,35 @@ def test_every_api_call_is_an_operation_of_a_mixin() -> None:
         if (calls := _transport_calls_outside_mixins(path))
     }
     assert found == {}
+
+
+def _operation_named(node: ast.expr) -> str:
+    match node:
+        case ast.Attribute(attr=name) | ast.Name(id=name):
+            return name
+        case _:
+            return ast.unparse(node)
+
+
+def _foreign_methods_sent(source_path: Path) -> list[str]:
+    tree = ast.parse(source_path.read_text())
+    return [
+        f"{function.name} sends the method of {named}"
+        for function in ast.walk(tree)
+        if isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef)
+        for statement in function.body
+        for node in ast.walk(statement)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "vco_method_of"
+        and (named := _operation_named(node.args[0])) != function.name
+    ]
+
+
+def test_an_operation_sends_the_vco_method_it_declares() -> None:
+    found = {
+        str(path.relative_to(_OPERATIONS_DIR)): sent
+        for path in sorted(_OPERATIONS_DIR.rglob("*.py"))
+        if (sent := _foreign_methods_sent(path))
+    }
+    assert found == {}

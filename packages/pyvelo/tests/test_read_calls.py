@@ -1,14 +1,12 @@
-import contextlib
 import json
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from typing import Any
+from typing import NamedTuple
 
 import httpx2
 import pytest
-from pydantic import ValidationError
 from pyvelo.client.enums.metrics import (
     FirewallIdpsViewBy,
     FirewallMaliciousIpViewBy,
@@ -18,6 +16,7 @@ from pyvelo.client.enums.metrics import (
 from pyvelo.client.operations import vco_method_of
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.core import ApiInterval
+from pyvelo.frames._names import NameLookup
 from pyvelo.frames.declarations import AnyReadDecl, ByPresence, ByValue
 from pyvelo.frames.enums import FirewallType
 from pyvelo.frames.reader import READS, FrameReader
@@ -80,14 +79,16 @@ ARGUMENTS: dict[str, dict[str, object]] = {
     "get_link_flap_series": {"interval": INTERVAL, "bucket": timedelta(hours=6)},
     "collect_link_degradation_details": {"interval": INTERVAL},
 }
-LOOKUP_METHODS = frozenset(
-    vco_method_of(operation)
-    for operation in (
-        VcoClientProtocol.get_enterprise_edges,
-        VcoClientProtocol.get_applications,
-        VcoClientProtocol.get_enterprise_network_segments,
-    )
-)
+LOOKUP_METHODS: Mapping[NameLookup, str] = {
+    "edges_links": vco_method_of(VcoClientProtocol.get_enterprise_edges),
+    "apps": vco_method_of(VcoClientProtocol.get_applications),
+    "segments": vco_method_of(VcoClientProtocol.get_enterprise_network_segments),
+}
+
+
+class Case(NamedTuple):
+    arguments: dict[str, object]
+    replies: Mapping[str, object]
 
 
 def _variant_arguments(decl: AnyReadDecl) -> list[dict[str, object]]:
@@ -100,33 +101,68 @@ def _variant_arguments(decl: AnyReadDecl) -> list[dict[str, object]]:
             return [{name: v} for v in decl.variants]
 
 
-def _cases() -> list[tuple[str, dict[str, object]]]:
-    cases: list[tuple[str, dict[str, object]]] = []
-    for name, decl in READS.items():
-        for variant in _variant_arguments(decl):
-            arguments = ARGUMENTS[name] | variant
-            type_ = arguments.get("type_")
-            if name == "get_edge_firewall_metrics" and isinstance(type_, str):
-                arguments["view_by"] = EDGE_FIREWALL_VIEW[type_]
-            cases.append((name, arguments))
-    return cases
-
-
 PAGE: dict[str, object] = {"metadata": {"more": False}, "data": []}
-REPLIES: dict[str, object] = {
-    "enterprise/getEnterpriseEdges": PAGE,
-    "event/getEnterpriseEventsList": PAGE,
-    "monitoring/getLinkDegradationDetails": PAGE,
-    "enterprise/getEnterprise": {
+EDGE_ROW: dict[str, object] = {
+    **PAGE,
+    "data": [{"id": 1, "name": "e1", "enterpriseId": 1}],
+}
+CATALOG: dict[str, object] = {
+    "applications": [],
+    "applicationClasses": [],
+    "applicationClassToApplication": {},
+    "applicationToApplicationClass": {},
+}
+REPLIES: Mapping[str, object] = {
+    vco_method_of(VcoClientProtocol.get_enterprise_edges): PAGE,
+    vco_method_of(VcoClientProtocol.get_enterprise_edge_list): PAGE,
+    vco_method_of(VcoClientProtocol.get_enterprise_events): PAGE,
+    vco_method_of(VcoClientProtocol.get_link_degradation_details): PAGE,
+    vco_method_of(VcoClientProtocol.get_applications): {
+        "all": CATALOG,
+        "routable": CATALOG,
+    },
+    vco_method_of(VcoClientProtocol.get_edge_status_metrics): {},
+    vco_method_of(VcoClientProtocol.get_edge_status_series): {},
+    vco_method_of(VcoClientProtocol.get_gateway_status_metrics): {},
+    vco_method_of(VcoClientProtocol.get_gateway_status_series): {},
+    vco_method_of(VcoClientProtocol.get_enterprise_firewall_edge_count_metrics): {},
+    vco_method_of(VcoClientProtocol.get_link_insights_overview): {},
+    vco_method_of(VcoClientProtocol.get_link_degradation_summary): {},
+    vco_method_of(VcoClientProtocol.get_link_flap_summary): {},
+    vco_method_of(VcoClientProtocol.get_enterprise): {
         "id": 1,
         "created": "2020-01-01T00:00:00.000Z",
         "name": "test",
         "logicalId": str(uuid.UUID(int=9)),
     },
 }
+EDGES_WITH_PROFILE: Mapping[str, object] = {
+    **REPLIES,
+    vco_method_of(VcoClientProtocol.get_enterprise_edges): EDGE_ROW,
+}
+FLAG_CASES: Mapping[str, tuple[Case, ...]] = {
+    "collect_edges": (Case({"with_profile": True}, EDGES_WITH_PROFILE),),
+}
 
 
-def _empty_reply(methods: list[str], replies: Mapping[str, object] = REPLIES) -> Any:
+def _cases(name: str, decl: AnyReadDecl) -> list[Case]:
+    cases: list[Case] = []
+    for variant in _variant_arguments(decl):
+        arguments = ARGUMENTS[name] | variant
+        type_ = arguments.get("type_")
+        if name == "get_edge_firewall_metrics" and isinstance(type_, str):
+            arguments["view_by"] = EDGE_FIREWALL_VIEW[type_]
+        cases.append(Case(arguments, REPLIES))
+    flagged = (
+        Case(ARGUMENTS[name] | case.arguments, case.replies)
+        for case in FLAG_CASES.get(name, ())
+    )
+    return [*cases, *flagged]
+
+
+def _recording(
+    methods: list[str], replies: Mapping[str, object]
+) -> Callable[[httpx2.Request], httpx2.Response]:
     def handler(request: httpx2.Request) -> httpx2.Response:
         if not request.content:
             methods.append(f"search/{request.url.path.rsplit('/', 1)[-1]}")
@@ -141,29 +177,20 @@ def _empty_reply(methods: list[str], replies: Mapping[str, object] = REPLIES) ->
     return handler
 
 
-@pytest.mark.parametrize(("name", "arguments"), _cases(), ids=str)
-async def test_a_read_calls_only_the_vco_methods_it_declares(
-    mock_vco_client: MockVcoClientFactory, name: str, arguments: dict[str, object]
+@pytest.mark.parametrize("name", sorted(READS))
+async def test_a_read_calls_exactly_the_vco_methods_it_declares(
+    mock_vco_client: MockVcoClientFactory, name: str
 ) -> None:
-    methods: list[str] = []
-    reader = FrameReader(await mock_vco_client(_empty_reply(methods)), enterprise_id=1)
-    with contextlib.suppress(ValidationError):
-        _ = await getattr(reader, name)(**arguments)
-    own = set(READS[name].calls.methods)
-    assert set(methods) <= own | LOOKUP_METHODS
-    assert own & set(methods)
-
-
-async def test_collect_edges_with_profile_calls_both_declared_methods(
-    mock_vco_client: MockVcoClientFactory,
-) -> None:
-    methods: list[str] = []
-    edges = {**PAGE, "data": [{"id": 1, "name": "e1", "enterpriseId": 1}]}
-    replies = {
-        **REPLIES,
-        "enterprise/getEnterpriseEdges": edges,
-        "enterprise/getEnterpriseEdgeList": PAGE,
-    }
-    client = await mock_vco_client(_empty_reply(methods, replies))
-    _ = await FrameReader(client, enterprise_id=1).collect_edges(with_profile=True)
-    assert set(methods) == set(READS["collect_edges"].calls.methods)
+    decl = READS[name]
+    own = set(decl.calls.methods)
+    lookups = {LOOKUP_METHODS[lookup.names] for lookup in decl.lookups}
+    called: set[str] = set()
+    for case in _cases(name, decl):
+        methods: list[str] = []
+        client = await mock_vco_client(_recording(methods, case.replies))
+        _ = await getattr(FrameReader(client, enterprise_id=1), name)(**case.arguments)
+        sent = set(methods) - lookups
+        assert sent <= own, case.arguments
+        assert sent, case.arguments
+        called |= sent
+    assert called == own

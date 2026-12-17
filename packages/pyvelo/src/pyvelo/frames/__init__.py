@@ -70,7 +70,7 @@ from pyvelo.frames.meta import (
     source_params,
 )
 from pyvelo.frames.reader import READS, FrameReader
-from pyvelo.frames.refs import Identified, Identifies, read_inputs
+from pyvelo.frames.refs import Identifies, ReadInput, read_inputs
 
 __all__ = [
     "FRAME_FORMAT",
@@ -105,13 +105,13 @@ __all__ = [
     "FrameMeta",
     "FrameReader",
     "HaState",
-    "Identified",
     "Identifies",
     "Kind",
     "Lookup",
     "Output",
     "Presence",
     "ReadDecl",
+    "ReadInput",
     "Role",
     "Severity",
     "SortDirection",

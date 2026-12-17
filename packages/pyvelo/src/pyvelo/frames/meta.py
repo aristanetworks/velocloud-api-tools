@@ -168,7 +168,17 @@ PEER_KINDS: Final[Mapping[FrameEntity, tuple[FrameEntity, ...]]] = {
     "peer": ("edge", "gateway")
 }
 
-IDENTITY_ENTITY: Final[Mapping[type, FrameEntity]] = {
+type _FramedIdentity = (
+    EdgeIdentity
+    | LinkIdentity
+    | GatewayIdentity
+    | ProfileIdentity
+    | SegmentIdentity
+    | EnterpriseIdentity
+    | ApplicationIdentity
+)
+
+IDENTITY_ENTITY: Final[Mapping[type[_FramedIdentity], FrameEntity]] = {
     EdgeIdentity: "edge",
     LinkIdentity: "link",
     GatewayIdentity: "gateway",

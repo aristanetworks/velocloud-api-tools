@@ -119,7 +119,6 @@ from pyvelo.frames._inventory import (
     EDGE_FIELDS,
     LINK_EDGE_FIELDS,
     collect_link_rows,
-    edge_id_of,
     edges_frame,
     links_frame,
     read_edge_profiles,
@@ -1320,7 +1319,9 @@ class FrameReader:
         collected = await paged.collect(max_items)
         profiles: dict[int, ProfileIdentity] = {}
         if with_profile:
-            edge_ids = [i for e in collected.items if (i := edge_id_of(e)) is not None]
+            edge_ids = [
+                i for e in collected.items if (i := value_or(e.id_, None)) is not None
+            ]
             profiles = await read_edge_profiles(
                 self._client, self._enterprise_id, edge_ids
             )
