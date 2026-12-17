@@ -224,3 +224,15 @@ def test_a_neighbor_as_stored_with_a_leading_zero_is_kept_as_stored() -> None:
         neighbor[0]["neighborAS"] = "065100"
 
     kept_as_stored(leading_zero)
+
+
+def test_removing_a_neighbor_drops_only_its_row() -> None:
+    value = current()
+    added = Neighbor(remote_as=65200, inbound=("allow-dc",))
+    both = value.neighbors | {IPv4Address("192.0.2.3"): added}
+    two = put(hub_1(), value.model_copy(update={"neighbors": both}), later())
+    kept = {k: v for k, v in both.items() if k != PEER}
+    written = put(two, value.model_copy(update={"neighbors": kept}), later())
+    assert block(written)["neighbors"] == block(two)["neighbors"][1:]
+    assert block(written)["filters"] == block(two)["filters"]
+    assert read(written)[GLOBAL_SEGMENT].neighbors == kept

@@ -1,0 +1,208 @@
+from dataclasses import replace
+from functools import reduce
+from pathlib import Path, PurePosixPath
+from typing import Final
+
+import pytest
+from change_sets import CHANGES, sets_in_order
+from execute_helpers import chain, converged, others, run, store_text, u1_applied
+from fake_vco import ENABLE_HUB, PROVISION, UPDATE, FakeVco
+from lab_replay import is_write
+from pyvelo.config.load import Documents, load_documents
+from pyvelo.config.schedule_io import render_schedule
+from pyvelo.config.steps import render_step
+from pyvelo.config.validate import validate
+from pyvelo.core.json import Json
+from schedule_documents import DOCS
+from schedule_edits import SPOKE_FILE, add_hub_2, only_the_target
+from schedule_helpers import copy_hub_and_spokes, drop, edit, load, write
+
+HUB_2_FILE: Final = "edges/ut1-hub-2.yaml"
+SPOKE_3_FILE: Final = "edges/ut1-spoke-3.yaml"
+DELETE_EDGE: Final = "edge/deleteEdge"
+
+
+def owned_by_either(first: Documents, second: Documents) -> Documents:
+    return replace(
+        second,
+        profiles={**first.profiles, **second.profiles},
+        edges={**first.edges, **second.edges},
+        address_groups={**first.address_groups, **second.address_groups},
+    )
+
+
+def methods_since(fake: FakeVco, since: int) -> list[str]:
+    return [m for m, _ in fake.calls[since:]]
+
+
+def profile_writes(fake: FakeVco, docs: Documents, since: int) -> list[int]:
+    store = fake.store
+    profiles = {
+        c for c, row in store.configurations.items() if row["name"] in docs.profiles
+    }
+    modules = [p["id"] for m, p in fake.calls[since:] if m == UPDATE]
+    return [
+        n
+        for n in modules
+        if isinstance(n, int) and store.rows[n]["configurationId"] in profiles
+    ]
+
+
+def hub_neighbors(fake: FakeVco) -> list[str]:
+    store = fake.store
+    [edge] = (e for e, row in store.edges.items() if row["name"] == "ut1-hub-1")
+    [settings] = (
+        row
+        for row in store.rows.values()
+        if row["configurationId"] == store.stacks[edge][0]
+        and row["name"] == "deviceSettings"
+    )
+    return [
+        n["neighborIp"] for n in settings["data"]["segments"][0]["bgp"]["neighbors"]
+    ]
+
+
+def every_set() -> Documents:
+    return reduce(owned_by_either, (load(f) for _, f in sets_in_order()), DOCS)
+
+
+def edge_ids(fake: FakeVco, docs: Documents) -> set[int]:
+    return {e for e, row in fake.store.edges.items() if row["name"] in docs.edges}
+
+
+def not_of(found: dict[str, Json], edges: set[int]) -> dict[str, Json]:
+    return {
+        k: v
+        for k, v in found.items()
+        if not (isinstance(v, dict) and v.get("edgeId") in edges)
+    }
+
+
+async def test_the_change_chain_converges_after_every_set(tmp_path: Path) -> None:
+    fake, state = FakeVco(), tmp_path / "state"
+    owned = every_set()
+    untouched = others(fake, owned)
+    assert (await run(fake, DOCS, state)).ok
+    managed = edge_ids(fake, owned)
+    async for applied in chain(fake, state, sets_in_order()):
+        report = applied.report
+        assert report.ok, applied.name
+        assert report.schedule is not None
+        golden = (CHANGES / f"{applied.name}.schedule.txt").read_text()
+        assert render_schedule(report.schedule) == golden, applied.name
+        assert report.executed is not None
+        assert report.executed.done == len(report.schedule.steps)
+        assert not_of(others(fake, owned), managed) == untouched, applied.name
+        assert await converged(fake, applied.documents, state), applied.name
+        managed |= edge_ids(fake, owned)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="needs a capture: whether deleteEdge removes the edge's security VNF"
+    " service",
+)
+async def test_retiring_an_edge_leaves_no_object_of_it(tmp_path: Path) -> None:
+    fake, state = await u1_applied(tmp_path)
+    owned = every_set()
+    untouched = others(fake, owned)
+    async for applied in chain(fake, state, sets_in_order()):
+        assert applied.report.ok, applied.name
+    assert others(fake, owned) == untouched
+
+
+def spoke_3_alone(tmp_path: Path) -> Documents:
+    files = copy_hub_and_spokes(tmp_path)
+    edge = (CHANGES / "u3-new-spoke" / SPOKE_3_FILE).read_text()
+    write(files, SPOKE_3_FILE, edge.replace("  lab: {address: 10.3.40.1/24}\n", ""))
+    return load(files)
+
+
+async def test_u3_alone_provisions_one_edge(tmp_path: Path) -> None:
+    fake, state = await u1_applied(tmp_path)
+    docs, since = spoke_3_alone(tmp_path), len(fake.calls)
+    report = await run(fake, docs, state)
+    assert report.ok
+    assert methods_since(fake, since).count(PROVISION) == 1
+    assert profile_writes(fake, docs, since) == []
+    assert await converged(fake, docs, state)
+
+
+async def test_u2_2_deletes_only_the_old_neighbor(tmp_path: Path) -> None:
+    fake, state = await u1_applied(tmp_path)
+    [(_, _, added)] = [a async for a in chain(fake, state, sets_in_order()[:1])]
+    assert added.ok
+    assert hub_neighbors(fake) == ["192.0.2.1", "192.0.2.3"]
+    since = len(fake.calls)
+    [(_, docs, report)] = [a async for a in chain(fake, state, sets_in_order()[1:2])]
+    assert report.ok
+    assert hub_neighbors(fake) == ["192.0.2.3"]
+    assert profile_writes(fake, docs, since) == []
+    assert await converged(fake, docs, state)
+
+
+def hub_2_listed(tmp_path: Path) -> Path:
+    files = copy_hub_and_spokes(tmp_path)
+    add_hub_2(files)
+    edit(files, SPOKE_FILE, "hubs: [ut1-hub-1]", "hubs: [ut1-hub-1, ut1-hub-2]")
+    return files
+
+
+def hub_2_retired(files: Path) -> Documents:
+    drop(files, HUB_2_FILE)
+    with (files / "target.yaml").open("a") as target:
+        target.write("retire:\n  edges: [ut1-hub-2]\n")
+    [problem] = validate(load_documents(files))
+    assert problem.file == PurePosixPath(SPOKE_FILE)
+    assert "ut1-hub-2" in problem.message
+    edit(files, SPOKE_FILE, "hubs: [ut1-hub-1, ut1-hub-2]", "hubs: [ut1-hub-1]")
+    return load(files)
+
+
+async def test_retiring_a_hub_unlists_it_first(tmp_path: Path) -> None:
+    fake, state = await u1_applied(tmp_path)
+    files, enabled = hub_2_listed(tmp_path), fake.count(ENABLE_HUB)
+    assert (await run(fake, load(files), state)).ok
+    assert fake.count(ENABLE_HUB) == enabled + 1
+    docs, since = hub_2_retired(files), len(fake.calls)
+    assert (files / "profiles/ut1-hub.yaml").exists()
+    report = await run(fake, docs, state)
+    assert report.ok
+    assert report.schedule is not None
+    assert [render_step(s) for s in report.schedule.steps] == [
+        "write Profile ut1-spoke deviceSettings",
+        "delete Edge ut1-hub-2",
+    ]
+    assert [m for m in methods_since(fake, since) if is_write(m)] == [
+        UPDATE,
+        DELETE_EDGE,
+    ]
+    [written] = profile_writes(fake, docs, since)
+    spoke = fake.store.rows[written]["configurationId"]
+    assert fake.store.configurations[spoke]["name"] == "ut1-spoke"
+    assert await converged(fake, docs, state)
+
+
+async def test_retire_all_with_the_list(tmp_path: Path) -> None:
+    fake, state = await u1_applied(tmp_path)
+    reports = [a.report async for a in chain(fake, state, sets_in_order())]
+    assert all(r.ok for r in reports)
+    last = load(sets_in_order()[-1][1])
+    files = only_the_target(tmp_path)
+    with (files / "target.yaml").open("a") as target:
+        target.write(
+            f"retire:\n  profiles: [{', '.join(sorted(last.profiles))}]\n"
+            f"  edges: [{', '.join(sorted(last.edges))}]\n"
+        )
+    docs = load(files)
+    report = await run(fake, docs, state)
+    assert report.ok
+    store = fake.store
+    named = [
+        *(c["name"] for c in store.configurations.values()),
+        *(e["name"] for e in store.edges.values()),
+        *(o["name"] for o in store.objects.values() if o["type"] == "address_group"),
+    ]
+    assert not [n for n in named if n.startswith("ut1-")]
+    assert store_text(state).get("lab/ids.yaml", "") == ""
+    assert await converged(fake, docs, state)

@@ -270,3 +270,14 @@ def test_changing_only_the_action_keeps_a_group_rules_match() -> None:
     assert {k: after.get(k) for k in DESTINATION_KEYS} == {
         k: before.get(k) for k in DESTINATION_KEYS
     }
+
+
+def test_removing_a_rule_drops_only_its_row() -> None:
+    stage = "31-network-service"
+    wire = profile_at(stage)[0]
+    first, *kept = reading(stage)
+    written = put(stage, tuple(kept))
+    assert kept
+    assert rules(wire)[0]["name"] == first.name
+    assert rules(written) == rules(wire)[1:]
+    assert defaults(written) == defaults(wire)
