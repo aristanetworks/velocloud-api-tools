@@ -127,15 +127,13 @@ async def test_read_only_flag_is_exposed(
         "test-token",
         transport=make_transport(_recording_handler(sent, {})),
     )
-    from_factory = await MockVcoClientFactory()(
-        _recording_handler(sent, {}), read_only=True
-    )
-    from_fixture = await mock_vco_client(_recording_handler(sent, {}))
+    read_only = await mock_vco_client(_recording_handler(sent, {}), read_only=True)
+    writable = await mock_vco_client(_recording_handler(sent, {}))
 
     assert _read_only_client(sent, {}).read_only is True
-    assert from_factory.read_only is True
+    assert read_only.read_only is True
     assert default.read_only is False
-    assert from_fixture.read_only is False
+    assert writable.read_only is False
 
 
 def _method_sources() -> set[Path]:

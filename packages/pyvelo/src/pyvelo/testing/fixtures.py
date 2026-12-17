@@ -269,7 +269,7 @@ async def make_hub_resolver(
 
 
 class MockVcoClientFactory:
-    """Builds a ``VcoClient`` whose requests are answered by *handler*."""
+    """The ``mock_vco_client`` fixture: builds clients of a fake VCO."""
 
     async def __call__(  # noqa: PLR0913 (mirrors the VcoClient options)
         self,
