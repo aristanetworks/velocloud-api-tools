@@ -24,27 +24,13 @@ from schedule_helpers import (
     drop,
     edit,
     load,
+    renamed,
     write,
 )
 
 SPOKE_X: Final = ResourceKey("Profile", "ut1-spoke-x")
 CORE_1: Final = ResourceKey("Edge", "ut1-core-1")
 GROUP_X: Final = ResourceKey("AddressGroup", "ut1-dc-x")
-FOLDERS: Final = {
-    "Profile": "profiles",
-    "Edge": "edges",
-    "AddressGroup": "objects/address-groups",
-}
-
-
-def renamed(files: Path, old: ResourceKey, new: ResourceKey) -> None:
-    folder = FOLDERS[old.kind]
-    text = (files / folder / f"{old.name}.yaml").read_text()
-    named = f"name: {new.name}\nrenamed_from: {old.name}\n"
-    write(
-        files, f"{folder}/{new.name}.yaml", text.replace(f"name: {old.name}\n", named)
-    )
-    drop(files, f"{folder}/{old.name}.yaml")
 
 
 def spoke_renamed(files: Path) -> Documents:

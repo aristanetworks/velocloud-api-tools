@@ -18,7 +18,7 @@ from pyvelo.config.model.target import LISTED_KINDS
 from pyvelo.config.owned import Owned, owned
 from pyvelo.core.json import ABSENT, Value, same_json
 
-_NOT_OURS = (
+NOT_OURS: Final = (
     "exists in the VCO but was not created from these files;"
     " importing it is not supported yet"
 )
@@ -131,7 +131,7 @@ def compare_resource(  # noqa: PLR0913 (key, three values and four keyword optio
         return ResourceComparison(key, Action.MISSING, (), life, _MISSING)
     if observed is not None and previous is None and desired is not None:
         if not engine_created:
-            return ResourceComparison(key, Action.REFUSE, (), life, _NOT_OURS)
+            return ResourceComparison(key, Action.REFUSE, (), life, NOT_OURS)
         previous = observed
     fixed = (
         desired.fixed if desired is not None and observed is not None else frozenset()

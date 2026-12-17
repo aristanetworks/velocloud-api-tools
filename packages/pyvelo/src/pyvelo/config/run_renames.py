@@ -90,7 +90,7 @@ class Rekeyed(NamedTuple):
     state: State
     seen: Seen
     snapshot: Snapshot
-    """The snapshot read, plus each object still to rename under its new name too."""
+    """The snapshot read, with each object still to rename under its new name."""
     renaming: dict[ResourceKey, PendingRename]
 
 

@@ -325,7 +325,7 @@ async def test_after_any_verified_step_each_resource_is_built_recorded_or_to_cre
     _ = await run(fake, DOCS, tmp_path, limit=k)
     store = FolderStore(tmp_path, DOCS.target.name)
     found_snapshot = await run_module.reader(
-        fake.client(), DOCS, store, release=RELEASE
+        fake.client(), DOCS, store, release=RELEASE, renaming={}
     )()
     seen = read_snapshot(found_snapshot)
     state = store.load()
@@ -402,7 +402,36 @@ RESUMES: Final = (
 )
 
 
-def test_every_resume_test_named_for_a_life_exists() -> None:
+FOLLOWED_RENAMES: Final = (
+    (
+        "a referrer of a renamed object reads no drift of its own",
+        "test_run_followed_names",
+        "test_referrers_of_objects_renamed_outside_read_no_drift_of_their_own",
+    ),
+    (
+        "a renamed profile retired with its edges is deleted with them",
+        "test_run_outside_edits",
+        "test_retiring_a_profile_renamed_outside_with_its_edges_deletes_them",
+    ),
+    (
+        "renamed outside onto a name the files give another resource: refused",
+        "test_run_followed_names",
+        "test_a_rename_outside_onto_a_name_the_files_give_another_resource_is_refused",
+    ),
+    (
+        "two recorded objects swap names outside: each replaced, refused",
+        "test_run_followed_names",
+        "test_two_recorded_objects_that_swap_names_outside_refuse_the_run",
+    ),
+    (
+        "renamed outside and differently in the files: refused",
+        "test_run_followed_names",
+        "test_a_rename_outside_that_differs_from_the_files_rename_is_refused",
+    ),
+)
+
+
+def test_every_test_named_for_a_life_or_a_followed_rename_exists() -> None:
     here = Path(__file__).parent
-    for _, module, name in RESUMES:
+    for _, module, name in (*RESUMES, *FOLLOWED_RENAMES):
         assert f"def {name}(" in (here / f"{module}.py").read_text()

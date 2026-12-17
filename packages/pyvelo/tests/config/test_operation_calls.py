@@ -379,7 +379,7 @@ async def test_a_group_rename_sends_its_entries_as_read() -> None:
 
 
 @pytest.mark.parametrize("old", [SPOKE, SPOKE_1, GROUP])
-async def test_a_rename_of_an_object_without_the_recorded_id_is_not_sent(
+async def test_a_rename_with_no_object_read_under_the_recorded_id_is_not_sent(
     old: ResourceKey,
 ) -> None:
     fake = FakeVco("17-spoke-edges")
@@ -387,11 +387,11 @@ async def test_a_rename_of_an_object_without_the_recorded_id_is_not_sent(
     other = ids_by_name(old.kind, found)[old.name] + 1000
     op = RENAMES[old.kind](new_key(old), old.name)
     fake.calls.clear()
-    with pytest.raises(OperationError, match="not the ID recorded"):
+    with pytest.raises(OperationError, match="with the ID recorded"):
         _ = await send(
             fake.client(), op, found, Desired.of(found, "v"), ids={op.resource: other}
         )
-    with pytest.raises(OperationError, match="not the ID recorded"):
+    with pytest.raises(OperationError, match="with the ID recorded"):
         _ = await send(fake.client(), op, found, Desired.of(found, "v"), ids={})
     assert fake.calls == []
 

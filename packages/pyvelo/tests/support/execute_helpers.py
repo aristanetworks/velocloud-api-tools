@@ -7,6 +7,8 @@ from fake_vco import FakeVco
 from lab_replay import is_write
 from lab_stages import SPOKE_EDGES_STAGE, snapshot
 from lab_vco import RELEASE
+from pyvelo.client.enums.enterprise import ObjectGroupType
+from pyvelo.client.schemas.enterprise import GetObjectGroups, UpdateObjectGroup
 from pyvelo.config import run as run_module
 from pyvelo.config.execute_context import Context
 from pyvelo.config.identity import ids_by_name
@@ -23,7 +25,7 @@ from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.steps import Step
 from pyvelo.core.json import Json
 from schedule_documents import DOCS, with_guest_lease, with_profile
-from schedule_helpers import load
+from schedule_helpers import GROUP, load
 from wire_approx import comparable
 
 READ: Final = "enterprise/getEnterprise"
@@ -46,7 +48,9 @@ LEASE_8: Final = with_profile(U1, with_guest_lease(U1.profiles["ut1-spoke"], 8))
 
 
 async def record_all(fake: FakeVco, docs: Documents, store: StateStore) -> None:
-    found = await run_module.reader(fake.client(), docs, store, release=RELEASE)()
+    found = await run_module.reader(
+        fake.client(), docs, store, release=RELEASE, renaming={}
+    )()
     for key, observation in read_snapshot(found).items():
         store.set_id(key, ids_by_name(key.kind, found)[key.name])
         store.write_resource(key, observed_flat(observation))
@@ -54,7 +58,7 @@ async def record_all(fake: FakeVco, docs: Documents, store: StateStore) -> None:
 
 async def context_for(fake: FakeVco, docs: Documents, store: StateStore) -> Context:
     client = fake.client()
-    reread = run_module.reader(client, docs, store, release=RELEASE)
+    reread = run_module.reader(client, docs, store, release=RELEASE, renaming={})
     found = await reread()
     seen = read_snapshot(found)
     state = store.load()
@@ -210,3 +214,18 @@ def fail_read_after(fake: FakeVco, method: str, nth: int) -> None:
             fake.fail_next(READ)
 
     fake.after[method] = arm
+
+
+async def group_row(fake: FakeVco, name: str) -> tuple[int, list[dict[str, Json]]]:
+    rows = await fake.client().get_object_group_rows(
+        GetObjectGroups(enterprise_id=1, type_=ObjectGroupType.ADDRESS_GROUP)
+    )
+    row = next(row for row in rows if row["name"] == name)
+    return row["id"], row["data"]
+
+
+async def rename_group(fake: FakeVco, new: str) -> None:
+    number, data = await group_row(fake, GROUP.name)
+    _ = await fake.client().update_object_group(
+        UpdateObjectGroup(id_=number, name=new, data=data, enterprise_id=1)
+    )

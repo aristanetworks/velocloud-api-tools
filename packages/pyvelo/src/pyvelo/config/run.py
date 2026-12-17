@@ -1,7 +1,7 @@
 """One apply: observe, claim lost creates, plan, schedule and execute."""
 
 import time
-from collections.abc import Awaitable, Callable, Collection, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import replace
 from typing import NamedTuple
 
@@ -18,9 +18,9 @@ from pyvelo.config.compliance import (
 )
 from pyvelo.config.defaults import with_defaults
 from pyvelo.config.execute import execute
-from pyvelo.config.execute_context import Context
+from pyvelo.config.execute_context import Context, PendingRename
 from pyvelo.config.guard import Guarded
-from pyvelo.config.identity import followed, ids_by_name, locate_all, on_id_lines
+from pyvelo.config.identity import followed, ids_by_name, locate_all
 from pyvelo.config.life import Life
 from pyvelo.config.lifecycle import LifecycleError, life_of
 from pyvelo.config.lives import facts_of, lives
@@ -38,6 +38,7 @@ from pyvelo.config.read import (
     read_snapshot,
 )
 from pyvelo.config.referrers import foreign_references
+from pyvelo.config.renames import rekeyed
 from pyvelo.config.run_renames import RenameError, rekeyed_run, resolved
 from pyvelo.config.run_report import RunReport, guard_reason, stuck_of
 from pyvelo.config.safety import ScheduleRefused
@@ -54,15 +55,16 @@ def _unix_ms() -> str:
     return str(time.time_ns() // 1_000_000)
 
 
-def reader(
+def reader(  # noqa: PLR0913 (the observe's inputs and the run's renames)
     client: VcoClientProtocol,
     documents: Documents,
     store: StateStore,
     *,
     catalogue: GetApplicationsResult | None = None,
     release: str,
+    renaming: Mapping[ResourceKey, PendingRename],
 ) -> Callable[[], Awaitable[Snapshot]]:
-    """An observe of the named, recorded and pending objects, renames followed."""
+    """Observe the files' objects; follow renames, and *renaming*'s by the new key."""
 
     async def reread() -> Snapshot:
         lines = store.id_lines()
@@ -77,7 +79,8 @@ def reader(
             catalogue=catalogue,
             release=release,
         )
-        return followed(found, ids)
+        moved = {pending.old: new for new, pending in renaming.items()}
+        return followed(found, rekeyed(ids, moved))
 
     return reread
 
@@ -168,7 +171,7 @@ def _claim(state: State, snapshot: Snapshot, seen: Seen, store: StateStore) -> C
     found = {
         ResourceKey(kind, name): number
         for kind in RESOURCES
-        for name, number in ids_by_name(kind, snapshot).items()
+        for name, number in ids_by_name(kind, snapshot.as_read).items()
     }
     made = claims(state.pending, found, state.ids)
     for key, number in made.claimed.items():
@@ -211,7 +214,15 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
     try:
         catalogue = await read_catalogue(client, enterprise=documents.target.enterprise)
         release = await read_release(client)
-        reread = reader(client, documents, store, catalogue=catalogue, release=release)
+        renaming: dict[ResourceKey, PendingRename] = {}
+        reread = reader(
+            client,
+            documents,
+            store,
+            catalogue=catalogue,
+            release=release,
+            renaming=renaming,
+        )
         snapshot = await reread()
     except ObserveError as error:
         return RunReport(None, None, str(error), _NO_CLAIMS, None)
@@ -220,7 +231,7 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
     try:
         renames = resolved(documents, state, store, snapshot)
         _forget_gone(state, documents, snapshot, store)
-        state, seen, snapshot, renaming = rekeyed_run(
+        state, seen, snapshot, sending = rekeyed_run(
             renames, store.load(), seen, snapshot
         )
         found = lives(state, documents, seen, snapshot)
@@ -237,7 +248,7 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
         desired, state.previous, seen, state.engine_created, found.compared
     )
     stated = {key for key, _ in documents.resources()}
-    managed = stated | {*state.ids, *renames.moved} | on_id_lines(snapshot, state.ids)
+    managed = stated | {*state.ids, *renames.moved}
     try:
         scheduled = _unblocked(
             schedule(planned, desired, seen, foreign_references(snapshot, managed)),
@@ -257,7 +268,8 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
         )
     except (ScheduleRefused, CompletionError) as error:
         return RunReport(planned, None, str(error), made, None, held)
-    context.renaming.update(renaming)
+    context.renaming = renaming
+    renaming.update(sending)
     unverified = (
         *sorted(made.claimed, key=resource_order),
         *sorted(found.keys(Life.UNMARKED), key=resource_order),

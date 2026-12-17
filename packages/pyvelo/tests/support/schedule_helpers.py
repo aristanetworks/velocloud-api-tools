@@ -13,7 +13,7 @@ from pyvelo.config.defaults import with_defaults
 from pyvelo.config.flatten import Flat
 from pyvelo.config.life import Life
 from pyvelo.config.lifecycle import Facts, Guard, Line, Read, life_of, possible
-from pyvelo.config.load import Documents, load_documents
+from pyvelo.config.load import Documents, folder_of, load_documents
 from pyvelo.config.model import Edge, Profile, Resource, ResourceKey, Target
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.edge import EdgeInterface, EdgeSegment
@@ -112,6 +112,16 @@ def write(root: Path, file: str, text: str) -> None:
 
 def drop(root: Path, file: str | PurePosixPath) -> None:
     (root / file).unlink()
+
+
+def renamed(files: Path, old: ResourceKey, new: ResourceKey) -> None:
+    folder = folder_of(old.kind)
+    text = (files / folder / f"{old.name}.yaml").read_text()
+    named = f"name: {new.name}\nrenamed_from: {old.name}\n"
+    write(
+        files, f"{folder}/{new.name}.yaml", text.replace(f"name: {old.name}\n", named)
+    )
+    drop(files, f"{folder}/{old.name}.yaml")
 
 
 def scheduled(
