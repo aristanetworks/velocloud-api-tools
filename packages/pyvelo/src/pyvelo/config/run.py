@@ -3,7 +3,6 @@
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
-from typing import Final
 
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.config.compliance import completing_steps
@@ -17,15 +16,9 @@ from pyvelo.config.selection import (
     NOTHING_CHOSEN,
     Chosen,
     Selection,
-    SelectionRefused,
 )
 from pyvelo.config.state import StateStore
 from pyvelo.config.state_folder import FolderStore
-
-_RENAMED_WHILE_BUILT: Final = (
-    "{}: renamed outside the run to {} while being built; rolling that back is not"
-    " supported yet"
-)
 
 
 async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
@@ -108,12 +101,6 @@ async def roll_back(  # noqa: PLR0913 (the run's inputs, what it rolls back, tes
     if isinstance(found, RunReport):
         return found
     _, picked = found
-    if renamed := [g for g in picked.guarded if g.renamed_to is not None]:
-        raise SelectionRefused(
-            tuple(
-                _RENAMED_WHILE_BUILT.format(g.key.label, g.renamed_to) for g in renamed
-            )
-        )
     store = FolderStore(root, documents.target.name)
     return await apply(
         documents,

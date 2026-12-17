@@ -38,6 +38,10 @@ _GUARDED: Final = (
     "being built and changed outside the run; roll it back or undo the edit in the VCO"
 )
 _RETIRED: Final = "retired; to keep it, restore its file"
+_RENAMED_WHILE_BUILT: Final[Mapping[Verb, str]] = {
+    "rollback": "rolling that back is not supported yet",
+    "adopt": "undo the rename in the VCO",
+}
 
 
 @dataclass(unsafe_hash=True)
@@ -202,6 +206,9 @@ def _guarded(one: Named, verb: Verb, guard: Guarded) -> str | Guarded:
         return f"{one.key.label}: {guard_reason(guard)}; nothing to {verb}"
     if not any(_related(p, one.path) for p in guard.paths):
         return _nothing(one, verb)
+    if guard.renamed_to is not None:
+        renamed = f"renamed outside the run to {guard.renamed_to} while being built"
+        return f"{one.key.label}: {renamed}; {_RENAMED_WHILE_BUILT[verb]}"
     return f"{one.key.label}: {_GUARDED}" if verb == "adopt" else guard
 
 
