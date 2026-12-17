@@ -89,6 +89,8 @@ class Edge(UserModel):
     """The file format version; always 1."""
     name: Name
     """The Edge's name."""
+    renamed_from: Annotated[Name | None, Field(exclude=True)] = None
+    """The name this resource had before; the run renames it in the VCO."""
     profile: Annotated[Name, Ref("Profile")]
     """The profile the Edge uses, by name."""
     model: Annotated[Family, CreateOnly()]
