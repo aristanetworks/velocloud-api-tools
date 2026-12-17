@@ -1,6 +1,6 @@
 """The state written as each step verifies (terms as in `execute_context`)."""
 
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from typing import Final
 
@@ -22,7 +22,7 @@ from pyvelo.config.execute_context import (
 from pyvelo.config.flatten import FieldPath, Flat, flatten, starts_with, within
 from pyvelo.config.lifecycle import LifecycleError, possible
 from pyvelo.config.model import ResourceKey
-from pyvelo.config.operations import is_create, is_delete
+from pyvelo.config.operations import is_create, is_delete, is_rename
 from pyvelo.config.plan import resource_order
 from pyvelo.config.read import Observation, Seen, observed_flat
 from pyvelo.config.state import (
@@ -117,6 +117,8 @@ def _kind(step: Step) -> StepKind:
         return StepKind.WRITE
     if is_create(step.operation):
         return StepKind.CREATE
+    if is_rename(step.operation):
+        return StepKind.RENAME
     return StepKind.DELETE if is_delete(step.operation) else StepKind.CALL
 
 
@@ -137,6 +139,27 @@ def store_write_unsent(step: Step, context: Context) -> StoreWrite:
 _RECORDS: Final = frozenset({StoreWrite.RECORD_WHOLE, StoreWrite.RECORD_AFTER})
 
 
+def record_rename(
+    store: StateStore,
+    old: ResourceKey,
+    new: ResourceKey,
+    referrers: Mapping[ResourceKey, Flat],
+) -> None:
+    """Move *old*'s stored state to *new*, then store each rewritten referrer."""
+    store.rename(old, new)
+    for key in sorted(referrers, key=resource_order):
+        store.write_resource(key, referrers[key])
+
+
+def _renamed(key: ResourceKey, context: Context, store: StateStore) -> None:
+    renaming = context.renaming.pop(key)
+    referrers = {
+        context.renaming[k].old if k in context.renaming else k: context.previous[k]
+        for k in renaming.referrers
+    }
+    record_rename(store, renaming.old, key, referrers)
+
+
 def record_step(
     step: Step, *, last: bool, context: Context, store: StateStore, observations: Seen
 ) -> None:
@@ -144,7 +167,10 @@ def record_step(
     key = step.resource
     comparison = comparison_of(context, key)
     life = life_of(context, key, comparison)
-    write = possible(after_verify(life, _kind(step), last=last), key)
+    kind = _kind(step)
+    write = possible(after_verify(life, kind, last=last), key)
+    if kind is StepKind.RENAME:
+        _renamed(key, context, store)
     for other in sorted(new_resources(context), key=resource_order):
         if other in observations and not (last and other == key):
             reading = observed_flat(observations[other]).leaves

@@ -22,8 +22,10 @@ from pyvelo.config.life import Life
 from pyvelo.config.lifecycle import scheduled_life
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.model.common import NAME
+from pyvelo.config.operations import is_rename
 from pyvelo.config.pending import Claims
 from pyvelo.config.plan import Plan, refuses, resource_order
+from pyvelo.config.renames import Renames
 from pyvelo.config.schedule import Schedule
 from pyvelo.config.schedule_io import render_schedule
 from pyvelo.config.steps import Call, Step, binding_field
@@ -116,6 +118,8 @@ class RunReport:
     """Resources whose first reading came from the VCO, not from a verified step."""
     stuck: tuple[Stuck, ...] = ()
     """Recorded resources whose wanted change is held unread, with no step planned."""
+    renames: Renames | None = None
+    """The renames the files state, as resolved against the state."""
 
     @property
     def ok(self) -> bool:
@@ -156,6 +160,23 @@ def _claim_lines(made: Claims) -> Iterator[str]:
         yield f"dropped {key.label}: pending, and no object has its name"
 
 
+def _rename_lines(report: RunReport) -> Iterator[str]:
+    renames, executed, scheduled = report.renames, report.executed, report.schedule
+    if renames is None:
+        return
+    steps = () if executed is None or scheduled is None else scheduled.steps
+    made = renames.shown | {
+        s.resource
+        for s in steps[: 0 if executed is None else executed.done]
+        if isinstance(s, Call) and is_rename(s.operation)
+    }
+    for old in sorted(renames.moved, key=resource_order):
+        if (new := renames.moved[old]) in made:
+            yield f"renamed {old.label} to {new.name}"
+    for new in sorted(renames.done, key=resource_order):
+        yield f"renamed_from on {new.label} is applied and can be removed"
+
+
 def render_report(report: RunReport) -> str:
     """The schedule, the refusal or stop, what is held or stuck, then the claims."""
     text = "" if report.schedule is None else render_schedule(report.schedule)
@@ -172,4 +193,5 @@ def render_report(report: RunReport) -> str:
         f"{key.label}: first reading taken unverified" for key in report.unverified
     )
     lines.extend(_claim_lines(report.claims))
+    lines.extend(_rename_lines(report))
     return text + "".join(f"{line}\n" for line in lines)

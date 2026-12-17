@@ -38,6 +38,7 @@ from pyvelo.config.read import (
     read_snapshot,
 )
 from pyvelo.config.referrers import foreign_references
+from pyvelo.config.run_renames import RenameError, rekeyed_run, resolved
 from pyvelo.config.run_report import RunReport, guard_reason, stuck_of
 from pyvelo.config.safety import ScheduleRefused
 from pyvelo.config.schedule import Schedule, schedule
@@ -216,11 +217,14 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
         return RunReport(None, None, str(error), _NO_CLAIMS, None)
     seen = read_snapshot(snapshot)
     made = _claim(state, snapshot, seen, store)
-    _forget_gone(state, documents, snapshot, store)
-    state = store.load()
     try:
+        renames = resolved(documents, state, store, snapshot)
+        _forget_gone(state, documents, snapshot, store)
+        state, seen, snapshot, renaming = rekeyed_run(
+            renames, store.load(), seen, snapshot
+        )
         found = lives(state, documents, seen, snapshot)
-    except LifecycleError as error:
+    except (RenameError, LifecycleError) as error:
         return RunReport(None, None, str(error), made, None)
     if found.refused:
         refused = "\n".join(r.render() for r in found.refused)
@@ -233,7 +237,7 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
         desired, state.previous, seen, state.engine_created, found.compared
     )
     stated = {key for key, _ in documents.resources()}
-    managed = stated | set(state.ids) | on_id_lines(snapshot, state.ids)
+    managed = stated | {*state.ids, *renames.moved} | on_id_lines(snapshot, state.ids)
     try:
         scheduled = _unblocked(
             schedule(planned, desired, seen, foreign_references(snapshot, managed)),
@@ -253,6 +257,7 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
         )
     except (ScheduleRefused, CompletionError) as error:
         return RunReport(planned, None, str(error), made, None, held)
+    context.renaming.update(renaming)
     unverified = (
         *sorted(made.claimed, key=resource_order),
         *sorted(found.keys(Life.UNMARKED), key=resource_order),
@@ -275,6 +280,7 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
         held,
         unverified,
         stuck,
+        renames,
     )
     if report.ok and store.changes > changes:
         store.set_applied(commit)

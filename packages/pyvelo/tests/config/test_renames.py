@@ -85,7 +85,23 @@ def test_a_rename_the_vco_already_shows_is_moved() -> None:
     ids = {SPOKE: SPOKE_ID}
     state = _state(ids, previous=(SPOKE,))
     found = followed(renamed_in_vco(snapshot(STAGE), SPOKE, SPOKE_X.name), ids)
-    assert resolve(RENAMED, state, found) == Renames({SPOKE: SPOKE_X}, frozenset())
+    assert resolve(RENAMED, state, found) == Renames(
+        {SPOKE: SPOKE_X}, frozenset(), frozenset({SPOKE_X})
+    )
+
+
+def test_an_old_name_gone_from_the_vco_is_refused() -> None:
+    state = _state({SPOKE: SPOKE_ID}, previous=(SPOKE,))
+    stage = snapshot(STAGE)
+    gone = replace(
+        stage, profiles={n: p for n, p in stage.profiles.items() if n != SPOKE.name}
+    )
+    assert resolve(RENAMED, state, gone) == (
+        (
+            "renamed_from names Profile ut1-spoke, which is gone from the VCO;"
+            " restore it, or drop renamed_from to create ut1-spoke-x"
+        ),
+    )
 
 
 def test_an_applied_rename_is_done() -> None:

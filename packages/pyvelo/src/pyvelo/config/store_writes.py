@@ -1,7 +1,8 @@
 """What the store gets for a resource before a step, after it, or with none.
 
 store write = one write to the store for one resource; step kind = what a step
-does to its resource: create it, call on it, write a module of it, or delete it.
+does to its resource: create it, rename it, call on it, write a module of it, or
+delete it.
 """
 
 from enum import StrEnum
@@ -15,6 +16,7 @@ class StepKind(StrEnum):
     """What a step does to its resource."""
 
     CREATE = "create"
+    RENAME = "rename"
     CALL = "call"
     WRITE = "write"
     DELETE = "delete"
@@ -46,19 +48,37 @@ class _Sent(NamedTuple):
 type _SentRule = Rule[_Sent, StoreWrite | Impossible]
 
 
-def _create_rows(building: StoreWrite) -> tuple[_SentRule, _SentRule]:
-    """A create's rows: *building* under construction; impossible otherwise."""
+class _Verified(NamedTuple):
+    life: Life
+    kind: StepKind
+    last: bool
+
+
+_RENAME_UNRECORDED: Final = Impossible(
+    "a rename is planned only for a resource on record"
+)
+
+
+def _renames_unrecorded(step: _Sent | _Verified) -> bool:
+    return step.kind is StepKind.RENAME and step.life not in ON_RECORD
+
+
+def _create_and_rename_rows(
+    building: StoreWrite,
+) -> tuple[_SentRule, _SentRule, _SentRule]:
+    """A create's rows, *building* under construction, then a rename's refusal."""
     return (
         (
             lambda s: s.kind is StepKind.CREATE and s.life in UNDER_CONSTRUCTION,
             building,
         ),
         (lambda s: s.kind is StepKind.CREATE, _CREATE_ON_RECORD),
+        (_renames_unrecorded, _RENAME_UNRECORDED),
     )
 
 
 _BEFORE_SEND: Final[tuple[_SentRule, ...]] = (
-    *_create_rows(StoreWrite.PENDING),
+    *_create_and_rename_rows(StoreWrite.PENDING),
     (
         lambda s: s.kind is not StepKind.DELETE and s.life in UNDER_CONSTRUCTION,
         StoreWrite.MARK_SENDING,
@@ -73,7 +93,7 @@ def before_send(life: Life, kind: StepKind) -> StoreWrite | Impossible:
 
 
 _UNSENT: Final[tuple[_SentRule, ...]] = (
-    *_create_rows(StoreWrite.DROP_LINE),
+    *_create_and_rename_rows(StoreWrite.DROP_LINE),
     (lambda _: True, StoreWrite.NOTHING),
 )
 
@@ -83,14 +103,9 @@ def after_unsent(life: Life, kind: StepKind) -> StoreWrite | Impossible:
     return first_match(_UNSENT, _Sent(life, kind))
 
 
-class _Verified(NamedTuple):
-    life: Life
-    kind: StepKind
-    last: bool
-
-
 _AFTER_VERIFY: Final[tuple[Rule[_Verified, StoreWrite | Impossible], ...]] = (
     (lambda v: v.kind is StepKind.DELETE, StoreWrite.FORGET),
+    (_renames_unrecorded, _RENAME_UNRECORDED),
     (
         lambda v: v.life in LEAVING,
         Impossible("a resource no longer stated gets only its delete"),
