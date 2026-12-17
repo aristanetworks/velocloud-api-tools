@@ -6,17 +6,19 @@ from enum import StrEnum
 from typing import get_args
 
 import pytest
-from pyvelo.client.filters.spec import IdOf
+from pydantic import BaseModel
+from pyvelo.client.filters.spec import Field, FilterSpec, IdOf, Number, client
+from pyvelo.client.filters.wire import LINK_INSIGHTS_WIRE
 from pyvelo.client.method_classes import READ_METHODS
 from pyvelo.client.schemas.firewall_log import FIREWALL_LOG_RESOURCE
 from pyvelo.frames.columns import Col, Output, declared_frame
 from pyvelo.frames.declarations import (
+    AnyReadDecl,
     ByPresence,
     ByValue,
     Calls,
     EntityFilter,
     FrameDeclarationError,
-    Presence,
     ReadDecl,
     declaration_of,
     declared,
@@ -98,13 +100,15 @@ def test_a_variant_per_member_of_the_argument_enum(name: str) -> None:
     decl = READS[name]
     assert isinstance(decl.variants_by, ByValue)
     enum = _enum_of(name, decl.variants_by.argument)
-    assert set(decl.outputs) == set(enum)
+    assert set(decl.variants) == set(enum)
 
 
 def test_the_nsd_read_varies_with_whether_an_edge_is_given() -> None:
     decl = READS["get_nsd_tunnel_metrics"]
     assert decl.variants_by == ByPresence("edge_id")
-    given, absent = decl.outputs[Presence.GIVEN], decl.outputs[Presence.ABSENT]
+    arguments = {"edge_id": 7}
+    given = decl.output_for(arguments)
+    absent = decl.output_for({"edge_id": None})
     assert "edge_id" in {c.name for c in given.columns}
     assert "edge_id" not in {c.name for c in absent.columns}
 
@@ -149,7 +153,7 @@ def test_a_firewall_log_edge_filter_is_tested_here_in_either_reply_form() -> Non
     ]
 
 
-def _id_filtered_variants(decl: ReadDecl) -> set[object]:
+def _id_filtered_variants(decl: AnyReadDecl) -> set[object]:
     filters = decl.filters
     if filters is None:
         return set()
@@ -159,7 +163,7 @@ def _id_filtered_variants(decl: ReadDecl) -> set[object]:
     }
 
 
-def _id_filter_lookup_variants(decl: ReadDecl) -> set[object]:
+def _id_filter_lookup_variants(decl: AnyReadDecl) -> set[object]:
     found: set[object] = set()
     for lookup in decl.lookups:
         if lookup.when == "id_filter":
@@ -193,6 +197,33 @@ UNNAMED_EDGE_ID = Col(
 )
 
 
+class _EdgeItem(BaseModel):
+    edge_id: int
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        FilterSpec(
+            fields=(Field("edge_id", Number, client("edge_id")),),
+            wire=LINK_INSIGHTS_WIRE,
+        ),
+        FilterSpec(
+            fields=(Field("edge_id", Number, client("edge_id")),),
+            wire=LINK_INSIGHTS_WIRE,
+            item_type=_EdgeItem,
+            ranked=True,
+        ),
+    ],
+    ids=["no_item_type", "ranked"],
+)
+def test_an_in_that_pyvelo_would_test_is_refused_where_split_refuses_it(
+    spec: FilterSpec[object],
+) -> None:
+    decl = ReadDecl(kind="snapshot", output=EDGES, filters=spec, calls=Calls((), "one"))
+    assert entity_filters(decl) == (EntityFilter("edge_id", "edge", "refused", None),)
+
+
 def _snapshot() -> Frame:
     return declared_frame(
         [{"enterprise_id": 1, "edge_id": 2}],
@@ -206,7 +237,7 @@ def _snapshot() -> Frame:
 
 
 def _decl(output: Output, *, kind: typing.Literal["snapshot", "totals"]) -> ReadDecl:
-    return ReadDecl(kind=kind, outputs={None: output}, calls=Calls((), "one"))
+    return ReadDecl(kind=kind, output=output, calls=Calls((), "one"))
 
 
 async def _read(decl: ReadDecl) -> Frame:
@@ -250,7 +281,7 @@ def test_a_variant_is_picked_by_value_or_default() -> None:
     decl = ReadDecl(
         kind="snapshot",
         variants_by=ByValue("view", when_none=_Pick.EDGE),
-        outputs={_Pick.EDGE: EDGES, _Pick.ENTERPRISE: Output("enterprise", ())},
+        output={_Pick.EDGE: EDGES, _Pick.ENTERPRISE: Output("enterprise", ())},
         calls=Calls((), "one"),
     )
     assert decl.variant({"view": "enterprise"}) is _Pick.ENTERPRISE
@@ -264,7 +295,7 @@ def test_a_declaration_whose_variants_do_not_fit_is_refused() -> None:
         _ = ReadDecl(
             kind="snapshot",
             variants_by=ByValue("view"),
-            outputs={None: EDGES},
+            output=EDGES,
             calls=Calls((), "one"),
         )
 
@@ -273,7 +304,7 @@ def test_a_declaration_picking_an_undeclared_column_is_refused() -> None:
     with pytest.raises(ValueError, match="picks undeclared columns"):
         _ = ReadDecl(
             kind="snapshot",
-            outputs={None: Output("edge", (ENTERPRISE_ID,))},
+            output=Output("edge", (ENTERPRISE_ID,)),
             picked_by={"metrics": (EDGE_ID,)},
             calls=Calls((), "one"),
         )

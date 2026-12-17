@@ -30,7 +30,19 @@ from pyvelo.client.enums.monitoring import (
     DegradationWith,
 )
 from pyvelo.client.schemas.monitoring import DegradationDetailsSortItem
-from pyvelo.frames.declarations import ReadDecl
+from pyvelo.frames.columns import Output
+from pyvelo.frames.declarations import (
+    AnyReadDecl,
+    ByPresence,
+    ByValue,
+    Calls,
+    EntityFilter,
+    FrameDeclarationError,
+    Lookup,
+    Presence,
+    ReadDecl,
+    entity_filters,
+)
 from pyvelo.frames.enums import (
     EnterpriseFirewallType,
     FirewallType,
@@ -58,12 +70,17 @@ from pyvelo.frames.meta import (
     source_params,
 )
 from pyvelo.frames.reader import READS, FrameReader
+from pyvelo.frames.refs import Identified, Identifies, read_inputs
 
 __all__ = [
     "FRAME_FORMAT",
     "READS",
     "ActivationState",
     "Agg",
+    "AnyReadDecl",
+    "ByPresence",
+    "ByValue",
+    "Calls",
     "ColumnMeta",
     "DegradationDetailsSortAttribute",
     "DegradationDetailsSortItem",
@@ -74,6 +91,7 @@ __all__ = [
     "EdgeServiceState",
     "EdgeState",
     "EnterpriseFirewallType",
+    "EntityFilter",
     "EventSeverity",
     "EventType",
     "Facets",
@@ -83,10 +101,16 @@ __all__ = [
     "FlowGroupBy",
     "FlowMetric",
     "Frame",
+    "FrameDeclarationError",
     "FrameMeta",
     "FrameReader",
     "HaState",
+    "Identified",
+    "Identifies",
     "Kind",
+    "Lookup",
+    "Output",
+    "Presence",
     "ReadDecl",
     "Role",
     "Severity",
@@ -97,5 +121,7 @@ __all__ = [
     "Unit",
     "Vantage",
     "VantageEntity",
+    "entity_filters",
+    "read_inputs",
     "source_params",
 ]

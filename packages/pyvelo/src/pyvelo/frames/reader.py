@@ -193,7 +193,7 @@ from pyvelo.frames.declarations import (
     NNI_METRICS,
     NNI_SERIES,
     NSD_TUNNEL_METRICS,
-    ReadDecl,
+    AnyReadDecl,
     declaration_of,
     declared,
 )
@@ -1790,7 +1790,7 @@ class FrameReader:
         )
 
 
-READS: Final[Mapping[str, ReadDecl]] = {
+READS: Final[Mapping[str, AnyReadDecl]] = {
     name: decl
     for name, member in inspect.getmembers(FrameReader, inspect.isfunction)
     if (decl := declaration_of(member)) is not None

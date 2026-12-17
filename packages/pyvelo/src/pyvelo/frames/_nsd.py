@@ -41,7 +41,7 @@ NSD_GATEWAY_IDENTITY: Final[tuple[Col, ...]] = (
     NSD_PUBLIC_IP,
     GATEWAY_IP,
 )
-NSD_EDGE_IDENTITY: Final[tuple[Col, ...]] = (
+_EDGE_IDENTITY: Final[tuple[Col, ...]] = (
     *EDGE_IDENTITY,
     NSD_LOGICAL_ID,
     NSD_PUBLIC_IP,
@@ -101,7 +101,7 @@ def nsd_measures(metrics: Sequence[NsdTunnelStatsMetric]) -> list[Col]:
 
 def nsd_series(measures: Sequence[Col], *, edge: bool) -> Output:
     """The output of an NSD tunnel series from an edge or from the gateways."""
-    identity = NSD_EDGE_IDENTITY if edge else NSD_GATEWAY_IDENTITY
+    identity = _EDGE_IDENTITY if edge else NSD_GATEWAY_IDENTITY
     return series_output(_ENTITY, identity, measures)
 
 
