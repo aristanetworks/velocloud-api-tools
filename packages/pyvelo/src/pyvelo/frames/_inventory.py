@@ -105,7 +105,13 @@ def attr(name: str, dtype: type[pl.DataType] | pl.DataType, description: str) ->
 
 
 SITE_ID: Final = Col(
-    ColumnMeta(name="site_id", role="id", agg="none", description="The site's VCO ID."),
+    ColumnMeta(
+        name="site_id",
+        role="id",
+        agg="none",
+        refers_to="site",
+        description="The site's VCO ID.",
+    ),
     pl.Int64,
 )
 SITE_LATITUDE: Final = attr("site_latitude", pl.Float64, "The site's latitude.")

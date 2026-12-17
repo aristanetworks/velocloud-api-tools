@@ -108,7 +108,7 @@ def test_the_frame_is_a_firewall_log_with_the_interval_and_source() -> None:
     frame = _frame(_hit_entries())
 
     assert _meta(frame).kind == "firewall_log"
-    assert _meta(frame).entity == "firewall log entry"
+    assert _meta(frame).entity == "firewall_log_entry"
     assert _meta(frame).grain == []
     assert _meta(frame).interval_start == START
     assert _meta(frame).interval_end == START + timedelta(hours=1)

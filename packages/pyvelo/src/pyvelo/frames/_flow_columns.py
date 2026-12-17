@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, Literal
 
 import polars as pl
 
@@ -41,7 +41,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
     from pyvelo.frames._names import Names
-    from pyvelo.frames.meta import Direction, Unit
+    from pyvelo.frames.meta import Direction, FrameEntity, Unit
 
 
 def _measure(
@@ -110,7 +110,7 @@ type RowCells = Callable[[Any, Names], dict[str, object]]
 class FlowGroup:
     """One flow grouping: what a row describes, its columns, keys and cells."""
 
-    entity: str
+    entity: FrameEntity
     columns: tuple[Col, ...]
     keys: tuple[str, ...]
     row: RowCells
@@ -200,12 +200,15 @@ def _edge_cells(item: Any, names: Names) -> dict[str, object]:
     }
 
 
-def _dest(column: Col, name: str) -> FlowGroup:
+type DestEntity = Literal["dest_ip", "dest_fqdn", "dest_domain"]
+
+
+def _dest(column: Col, name: DestEntity) -> FlowGroup:
     def row(item: Any, _names: Names) -> dict[str, object]:
         found = field(item, name)
         return {column.name: field(item, "name") if found is None else found}
 
-    return FlowGroup(column.name, (column,), (column.name,), row)
+    return FlowGroup(name, (column,), (column.name,), row)
 
 
 _DEVICE_KEYS: Final = ("source_ip", "source_mac")

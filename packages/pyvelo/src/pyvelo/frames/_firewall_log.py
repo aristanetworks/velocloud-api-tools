@@ -149,7 +149,7 @@ def firewall_log_frame(  # noqa: PLR0913 (one keyword per frame field)
         [_row(e) for e in ordered],
         FIREWALL_LOG_COLUMNS,
         kind="firewall_log",
-        entity="firewall log entry",
+        entity="firewall_log_entry",
         grain=[],
         enterprise_id=enterprise_id,
         interval_start=interval.start,
