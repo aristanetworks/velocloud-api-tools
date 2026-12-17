@@ -132,6 +132,7 @@ def test_field_operations_cover_the_operation_fields() -> None:
         ("Edge", "profile"),
         ("Edge", "licence"),
         ("AddressGroup", "prefixes"),
+        ("AddressGroup", "domains"),
     }
 
 
@@ -398,5 +399,5 @@ def test_a_group_rename_comes_before_its_prefix_update() -> None:
     wanted = desired(GROUP).model_copy(update={"prefixes": prefixes})
     assert renamed_steps(GROUP, wanted) == [
         "rename AddressGroup ut1-dc-servers to ut1-dc-servers-x",
-        "update AddressGroup ut1-dc-servers-x",
+        "update AddressGroup ut1-dc-servers-x prefixes",
     ]

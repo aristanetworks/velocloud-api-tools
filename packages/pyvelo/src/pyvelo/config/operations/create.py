@@ -67,7 +67,7 @@ class ProvisionEdge(OperationRecord):
 
 @dataclass(frozen=True)
 class CreateAddressGroup(OperationRecord):
-    """Create an address group with these prefixes."""
+    """Create an address group with these prefixes and domains."""
 
     phase: ClassVar[Phase] = "build"
     writes: ClassVar[FieldPath | None] = None
@@ -75,6 +75,7 @@ class CreateAddressGroup(OperationRecord):
     verified_by: ClassVar[VerifiedBy] = "created"
     resource: ResourceKey
     prefixes: tuple[IPv4Network, ...]
+    domains: tuple[str, ...]
 
     @override
     def needs(self) -> frozenset[ResourceKey]:

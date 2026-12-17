@@ -9,7 +9,12 @@ from put_frame_rows import (
     without,
     without_in_segments,
 )
-from put_frames_firewall import RULE_KEYS, object_rows, without_prefixes
+from put_frames_firewall import (
+    RULE_KEYS,
+    object_rows,
+    without_domains,
+    without_prefixes,
+)
 from put_frames_lan import (
     EDGE_INTERFACE_KEYS,
     EDGE_POOL,
@@ -136,6 +141,9 @@ PUT_FRAMES: Final[dict[tuple[str, str], Frame]] = {
     ),
     ("AddressGroup", "prefixes"): Frame(
         "object", object_rows, frozenset(), without_prefixes
+    ),
+    ("AddressGroup", "domains"): Frame(
+        "object", object_rows, frozenset(), without_domains
     ),
 }
 

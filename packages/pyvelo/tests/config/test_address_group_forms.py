@@ -1,0 +1,150 @@
+from ipaddress import IPv4Network
+from typing import Final
+
+import pytest
+from put_context import desired_at, names_at
+from pydantic import ValidationError
+from pyvelo.config.bindings.address_group_put import (
+    put_address_group_domains,
+    put_address_group_prefixes,
+)
+from pyvelo.config.bindings.base import Unrepresentable
+from pyvelo.config.bindings.resources_get import (
+    address_group_domains,
+    address_group_prefixes,
+)
+from pyvelo.config.model import AddressGroup
+from pyvelo.config.read import read_address_group
+from pyvelo.core.json import Json
+
+STAGE: Final = "16-rules"
+LABEL: Final = "address group 'g'"
+NO_PREFIX: Final = "not an IPv4 address with a contiguous netmask"
+
+
+def address(ip: str, rule_type: str, mask: str) -> dict[str, Json]:
+    return {"ip": ip, "rule_type": rule_type, "mask": mask}
+
+
+EXACT: Final = address("10.62.3.7", "exact", "255.255.255.255")
+PREFIX: Final = address("10.62.1.0", "prefix", "255.255.255.0")
+DOMAIN: Final[dict[str, Json]] = {"domain": "Mixed.Example.net"}
+
+
+def group(*data: Json) -> dict[str, Json]:
+    return {"name": "g", "data": list(data)}
+
+
+def nets(*texts: str) -> tuple[IPv4Network, ...]:
+    return tuple(IPv4Network(t) for t in texts)
+
+
+@pytest.mark.parametrize(
+    ("entry", "prefix"),
+    [
+        (PREFIX, "10.62.1.0/24"),
+        (address("10.62.2.0", "wildcard", "255.255.255.0"), "10.62.2.0/24"),
+        (EXACT, "10.62.3.7/32"),
+        (address("10.62.4.0", "netmask", "255.255.255.0"), "10.62.4.0/24"),
+    ],
+)
+def test_each_stored_address_form_reads_as_its_prefix(
+    entry: dict[str, Json], prefix: str
+) -> None:
+    assert address_group_prefixes(group(entry)) == nets(prefix)
+
+
+@pytest.mark.parametrize(
+    ("entry", "reason"),
+    [
+        (address("10.62.5.0", "wildcard", "255.255.0.255"), NO_PREFIX),
+        (address("10.62.5.0", "wildcard", "0.0.0.255"), NO_PREFIX),
+        (address("fd00::", "prefix", "64"), NO_PREFIX),
+        (
+            address("10.62.1.1", "prefix", "255.255.255.0"),
+            "the address has host bits set",
+        ),
+        ({**PREFIX, "name": "x"}, "name: Extra inputs are not permitted"),
+    ],
+)
+def test_an_address_that_is_no_prefix_holds_the_prefixes(
+    entry: dict[str, Json], reason: str
+) -> None:
+    row = group(entry, DOMAIN)
+    at = f"{LABEL} entry {entry['ip']}/{entry['mask']}"
+    assert address_group_prefixes(row) == Unrepresentable(f"{at}: {reason}")
+    assert address_group_domains(row) == ("Mixed.Example.net",)
+
+
+def test_an_entry_that_is_no_object_holds_the_prefixes() -> None:
+    assert address_group_prefixes(group(7)) == Unrepresentable(
+        f"{LABEL} entry 7: not an object"
+    )
+
+
+def test_a_domain_entry_with_other_keys_holds_the_domains() -> None:
+    row = group(PREFIX, {"domain": "example.com", "ip": "10.0.0.0"})
+    assert address_group_domains(row) == Unrepresentable(
+        f'{LABEL} entry "example.com": ip: Extra inputs are not permitted'
+    )
+
+
+def test_a_domain_only_group_reads_no_prefixes_and_keeps_case() -> None:
+    observation = read_address_group(
+        group(DOMAIN, {"domain": "example.com"}), names_at(STAGE)
+    )
+    assert observation.held == {}
+    assert isinstance(observation.value, AddressGroup)
+    assert observation.value.prefixes == ()
+    assert observation.value.domains == ("Mixed.Example.net", "example.com")
+
+
+def test_a_mixed_group_reads_both() -> None:
+    observation = read_address_group(group(EXACT, DOMAIN, PREFIX), names_at(STAGE))
+    assert observation.held == {}
+    assert isinstance(observation.value, AddressGroup)
+    assert observation.value.prefixes == nets("10.62.1.0/24", "10.62.3.7/32")
+    assert observation.value.domains == ("Mixed.Example.net",)
+
+
+def test_a_wildcard_domain_read_from_the_vco_is_held() -> None:
+    observation = read_address_group(
+        group(PREFIX, {"domain": "*.example.org"}), names_at(STAGE)
+    )
+    assert list(observation.held) == [("domains",)]
+
+
+@pytest.mark.parametrize(
+    ("fields", "message"),
+    [
+        ({}, "the group is empty; list prefixes or domains"),
+        ({"domains": ["*.example.org"]}, "String should match pattern"),
+        ({"domains": ["localhost"]}, "String should match pattern"),
+    ],
+)
+def test_the_model_refuses(fields: dict[str, object], message: str) -> None:
+    with pytest.raises(ValidationError, match=message):
+        _ = AddressGroup.model_validate({"kind": "AddressGroup", "name": "g", **fields})
+
+
+def test_an_exact_entry_is_no_drift_against_its_host_prefix() -> None:
+    row = group(EXACT, DOMAIN)
+    written = put_address_group_prefixes(row, nets("10.62.3.7/32"), desired_at(STAGE))
+    assert written == row
+
+
+def test_a_domains_change_keeps_the_exact_entry_as_stored() -> None:
+    row = group(DOMAIN, EXACT)
+    written = put_address_group_domains(row, ("example.com",), desired_at(STAGE))
+    assert written == group(EXACT, {"domain": "example.com"})
+
+
+def test_a_prefixes_change_writes_prefixes_first_and_keeps_the_domain_rows() -> None:
+    row = group(DOMAIN, EXACT)
+    value = nets("10.62.3.7/32", "10.1.0.0/16")
+    written = put_address_group_prefixes(row, value, desired_at(STAGE))
+    assert written == group(
+        {"ip": "10.1.0.0", "mask": "255.255.0.0", "rule_type": "prefix"},
+        {"ip": "10.62.3.7", "mask": "255.255.255.255", "rule_type": "prefix"},
+        DOMAIN,
+    )

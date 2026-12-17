@@ -96,7 +96,12 @@ LICENCES: Final = st.none() | st.sampled_from(("std", "pro"))
 TARGET_NAMES: Final = st.sampled_from(("t1", "t.2"))
 TARGET_VCOS: Final = st.sampled_from(("vco.example.net", "vco2.example.net"))
 TARGET_ENTERPRISES: Final = st.sampled_from(("Acme", "Acme Two"))
-PREFIX_LISTS: Final = st.lists(NETWORKS, min_size=1, max_size=3, unique=True)
+PREFIX_LISTS: Final = st.lists(NETWORKS, max_size=3, unique=True)
+DOMAIN_LISTS: Final = st.lists(
+    st.sampled_from(("example.com", "login.Example.net", "a-1.b2.example.org")),
+    max_size=2,
+    unique=True,
+)
 FIREWALL_ACTIONS: Final = st.sampled_from(("allow", "deny"))
 STEERING_MODES: Final = st.sampled_from(
     ("auto", "preferred", "mandatory", "available", "error-correction")
@@ -167,10 +172,14 @@ def targets(draw: st.DrawFn) -> Target:
 @st.composite
 def address_groups(draw: st.DrawFn, name: str | None = None) -> AddressGroup:
     prefixes = draw(PREFIX_LISTS)
+    domains = draw(DOMAIN_LISTS)
+    if not prefixes and not domains:
+        prefixes = [draw(NETWORKS)]
     return AddressGroup(
         kind="AddressGroup",
         name=name or draw(_one_of(GROUP_NAMES)),
         prefixes=tuple(prefixes),
+        domains=tuple(domains),
     )
 
 

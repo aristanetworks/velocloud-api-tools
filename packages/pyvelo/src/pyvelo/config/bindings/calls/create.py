@@ -66,9 +66,7 @@ async def send_create(
                 InsertObjectGroup(
                     name=op.resource.name,
                     type_=ObjectGroupType.ADDRESS_GROUP,
-                    data=group_data(
-                        {"name": op.resource.name, "data": []}, op.prefixes, ctx
-                    ),
+                    data=group_data({"name": op.resource.name, "data": []}, op, ctx),
                     enterprise_id=enterprise,
                 )
             )

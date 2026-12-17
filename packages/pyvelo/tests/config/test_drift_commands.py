@@ -108,7 +108,7 @@ def test_rollback_writes_the_files_back_over_the_vco_changes_named(
     assert capsys.readouterr().out == (
         "build\n"
         "  1. rename AddressGroup elsewhere to ut1-dc-servers\n"
-        "  2. update AddressGroup ut1-dc-servers\n"
+        "  2. update AddressGroup ut1-dc-servers prefixes\n"
     )
     assert main(["drift", *common], client=fake.client()) == 0
     assert capsys.readouterr().out == ""

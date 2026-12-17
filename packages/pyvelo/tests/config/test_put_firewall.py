@@ -11,6 +11,7 @@ from pyvelo.config.bindings.firewall_get import FIREWALL
 from pyvelo.config.bindings.firewall_put import put_creation_settings
 from pyvelo.config.bindings.helpers import module_refs
 from pyvelo.config.bindings.puts import (
+    ADDRESS_GROUP_DOMAINS_PUT,
     ADDRESS_GROUP_PREFIXES_PUT,
     ADDRESS_GROUP_PUTS,
     CLOUD_SECURITY_PUT,
@@ -82,7 +83,7 @@ def put(wire: ProfileWire, rules: tuple[FirewallRule, ...], stage: str) -> Profi
 
 def test_firewall_is_put_after_cloud_security() -> None:
     assert PROFILE_SEGMENT_PUTS[1:3] == (CLOUD_SECURITY_PUT, FIREWALL_PUT)
-    assert ADDRESS_GROUP_PUTS == (ADDRESS_GROUP_PREFIXES_PUT,)
+    assert ADDRESS_GROUP_PUTS == (ADDRESS_GROUP_PREFIXES_PUT, ADDRESS_GROUP_DOMAINS_PUT)
 
 
 def test_editing_one_rule_keeps_the_others_rows() -> None:

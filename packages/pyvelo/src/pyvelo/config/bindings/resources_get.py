@@ -1,12 +1,16 @@
-"""Reads of what makes a resource: an edge's identity and profile, a group."""
+"""Reads of what makes a resource: an edge's identity and profile, a group's entries."""
 
 from collections.abc import Callable
 from dataclasses import dataclass
 from ipaddress import IPv4Network
-from typing import Final, TypedDict
+from typing import Final, NamedTuple, TypedDict
 
+from pydantic import ConfigDict, with_config
+
+from pyvelo.client.models.enterprise.object_group import AddressRuleType
 from pyvelo.config.bindings.base import Binding, Names, Read, Unrepresentable
-from pyvelo.config.bindings.helpers import cidr, expect, typed
+from pyvelo.config.bindings.helpers import cidr, typed
+from pyvelo.config.flatten import render_value
 from pyvelo.config.snapshot import EdgeWire, edge_record_family, vco_name
 from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.wire.families import FAMILIES, ignored
@@ -22,10 +26,16 @@ class _EdgeRecord(TypedDict):
     licenses: list[_Licence]
 
 
-class _Prefix(TypedDict):
+@with_config(ConfigDict(extra="forbid"))
+class _Address(TypedDict):
     ip: str
     mask: str | int
-    rule_type: str
+    rule_type: AddressRuleType
+
+
+@with_config(ConfigDict(extra="forbid"))
+class _Domain(TypedDict):
+    domain: str
 
 
 @dataclass(frozen=True)
@@ -94,38 +104,100 @@ EDGE_LICENCE: Final = Binding[EdgeWire, Json](
 )
 
 
-def address_group_prefixes(row: dict[str, Json]) -> Read[tuple[IPv4Network, ...]]:
-    """An address group's prefixes, from its rows of address and dotted mask."""
-    label = f"address group {row['name']!r}"
+class GroupEntries(NamedTuple):
+    """An address group's stored data rows by kind, each in stored order."""
+
+    addresses: list[Json]
+    domains: list[dict[str, Json]]
+
+
+def split_entries(row: dict[str, Json]) -> Read[GroupEntries]:
+    """The address group's data rows: domain rows, and every other row as an address."""
     data = row.get("data")
     if not is_list(data):
-        return Unrepresentable(f"{label}: data is {data!r}, not a list of prefixes")
-    prefixes: list[IPv4Network] = []
+        return Unrepresentable(
+            f"{_group_label(row)}: data is {data!r}, not a list of entries"
+        )
+    entries = GroupEntries([], [])
     for value in data:
-        item = value if is_dict(value) else {}
-        at = f"{label} entry {item.get('ip')}/{item.get('mask')}"
-        if problem := expect(at, item, {"rule_type": "prefix"}):
-            return problem
-        prefix = typed(at, item, _Prefix)
-        if isinstance(prefix, Unrepresentable):
-            return prefix
-        try:
-            address = cidr(prefix["ip"], prefix["mask"])
-        except ValueError:
-            return Unrepresentable(f"{at}: not an IPv4 address and mask")
-        if address.ip != address.network.network_address:
-            return Unrepresentable(f"{at}: the address has host bits set")
-        prefixes.append(address.network)
-    return tuple(sorted(prefixes))
+        if is_dict(value) and "domain" in value:
+            entries.domains.append(value)
+        else:
+            entries.addresses.append(value)
+    return entries
 
 
-def _address_group_prefixes(
-    row: dict[str, Json], names: Names
-) -> Read[tuple[IPv4Network, ...]]:
-    del names
-    return address_group_prefixes(row)
+def _group_label(row: dict[str, Json]) -> str:
+    return f"address group {row['name']!r}"
+
+
+def _prefix(label: str, value: Json) -> Read[IPv4Network]:
+    if not is_dict(value):
+        return Unrepresentable(f"{label} entry {render_value(value)}: not an object")
+    at = f"{label} entry {value.get('ip')}/{value.get('mask')}"
+    entry = typed(at, value, _Address)
+    if isinstance(entry, Unrepresentable):
+        return entry
+    try:
+        address = cidr(entry["ip"], entry["mask"])
+    except ValueError:
+        address = None
+    if address is None or str(entry["mask"]) not in {
+        str(address.netmask),
+        str(address.network.prefixlen),
+    }:
+        return Unrepresentable(f"{at}: not an IPv4 address with a contiguous netmask")
+    if address.ip != address.network.network_address:
+        return Unrepresentable(f"{at}: the address has host bits set")
+    return address.network
+
+
+def _domain(label: str, value: dict[str, Json]) -> Read[str]:
+    at = f"{label} entry {render_value(value.get('domain'))}"
+    entry = typed(at, value, _Domain)
+    return entry if isinstance(entry, Unrepresentable) else entry["domain"]
+
+
+def _entries[E: Json, T: (IPv4Network, str)](
+    row: dict[str, Json],
+    kind: Callable[[GroupEntries], list[E]],
+    parse: Callable[[str, E], Read[T]],
+) -> Read[tuple[T, ...]]:
+    entries = split_entries(row)
+    if isinstance(entries, Unrepresentable):
+        return entries
+    found: list[T] = []
+    for value in kind(entries):
+        parsed = parse(_group_label(row), value)
+        if isinstance(parsed, Unrepresentable):
+            return parsed
+        found.append(parsed)
+    return tuple(sorted(found))
+
+
+def address_group_prefixes(row: dict[str, Json]) -> Read[tuple[IPv4Network, ...]]:
+    """An address group's prefixes, from its address rows' stored netmasks."""
+    return _entries(row, lambda entries: entries.addresses, _prefix)
+
+
+def address_group_domains(row: dict[str, Json]) -> Read[tuple[str, ...]]:
+    """An address group's domains, from its domain rows."""
+    return _entries(row, lambda entries: entries.domains, _domain)
+
+
+def _by_row[T](
+    read: Callable[[dict[str, Json]], Read[T]],
+) -> Callable[[dict[str, Json], Names], Read[T]]:
+    def get(row: dict[str, Json], names: Names) -> Read[T]:
+        del names
+        return read(row)
+
+    return get
 
 
 ADDRESS_GROUP_PREFIXES: Final = Binding[dict[str, Json], tuple[IPv4Network, ...]](
-    "prefixes", _address_group_prefixes, "object"
+    "prefixes", _by_row(address_group_prefixes), "object"
+)
+ADDRESS_GROUP_DOMAINS: Final = Binding[dict[str, Json], tuple[str, ...]](
+    "domains", _by_row(address_group_domains), "object"
 )

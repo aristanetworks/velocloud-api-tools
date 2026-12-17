@@ -1,7 +1,9 @@
+from collections.abc import Callable
 from typing import Final
 
 from put_frame_rows import Rows, without
-from pyvelo.core.json import Json
+from pyvelo.config.bindings.helpers import as_list
+from pyvelo.core.json import Json, is_dict
 
 RULE_KEYS: Final = frozenset(
     {
@@ -22,5 +24,18 @@ def object_rows(data: dict[str, Json]) -> Rows:
     return {}
 
 
-def without_prefixes(data: dict[str, Json]) -> Json:
-    return without(data, frozenset({"data"}))
+def _is_domain(entry: Json) -> bool:
+    return is_dict(entry) and "domain" in entry
+
+
+def _keeping(keep: Callable[[Json], bool]) -> Callable[[dict[str, Json]], Json]:
+    def rest(data: dict[str, Json]) -> Json:
+        kept = without(data, frozenset({"data"}))
+        kept["data"] = [e for e in as_list(data.get("data")) if keep(e)]
+        return kept
+
+    return rest
+
+
+without_prefixes: Final = _keeping(_is_domain)
+without_domains: Final = _keeping(lambda entry: not _is_domain(entry))
