@@ -2,7 +2,7 @@ from pathlib import Path
 from typing import Final
 
 import pytest
-from execute_helpers import run, u1_applied
+from execute_helpers import device_settings_row, run, u1_applied
 from fake_vco import FakeVco
 from pyvelo.config.compare import (
     NOT_OURS,
@@ -29,7 +29,7 @@ from pyvelo.config.selection import (
 )
 from pyvelo.config.state_folder import FolderStore
 from schedule_documents import DOCS, retiring
-from schedule_helpers import SPOKE
+from schedule_helpers import GROUP, HUB, SPOKE, SPOKE_1, SPOKE_2
 
 D, C, A, H = (
     FieldOutcome.DRIFT,
@@ -37,8 +37,6 @@ D, C, A, H = (
     FieldOutcome.APPLY,
     FieldOutcome.HELD,
 )
-SPOKE_1: Final = ResourceKey("Edge", "ut1-spoke-1")
-SPOKE_2: Final = ResourceKey("Edge", "ut1-spoke-2")
 STRANGER: Final = ResourceKey("Edge", "stranger")
 HUB_1: Final = ResourceKey("Edge", "ut1-hub 1")
 ADDRESS: Final = ("vlans", "corp", "address")
@@ -89,33 +87,55 @@ def refusal(selection: Selection, verb: Verb = "rollback", plan: Plan = PLAN) ->
     return str(refused.value)
 
 
+def parse(*words: str) -> Selection:
+    return parse_selection(words, DOCS.files)
+
+
 def test_a_selection_is_parsed_as_the_report_names_resources_and_fields() -> None:
-    words = ["Profile", "ut1-spoke", "vlans.corp.address", "Edge", "ut1-hub 1"]
-    assert parse_selection(words) == (Named(SPOKE, ADDRESS), Named(HUB_1))
-    assert parse_selection(["Profile", "ut1-spoke", 'segments["Global Segment"]']) == (
+    assert parse("profile", "ut1-spoke", "vlans.corp.address", "edge", "ut1-hub 1") == (
+        Named(SPOKE, ADDRESS),
+        Named(HUB_1),
+    )
+    assert parse("Profile", "ut1-spoke", 'segments["Global Segment"]') == (
         Named(SPOKE, ("segments", "Global Segment")),
     )
-    assert parse_selection(["--all"]) == EVERYTHING
+    assert parse("address-group", "ut1-dc-servers") == (Named(GROUP),)
+    assert parse("--all") == EVERYTHING
+
+
+def test_a_selection_may_lead_with_a_report_lines_file() -> None:
+    assert parse("profiles/ut1-spoke.yaml", "vlans.corp.address", "edge", "x") == (
+        Named(SPOKE, ADDRESS),
+        Named(ResourceKey("Edge", "x")),
+    )
+    assert parse("edges/ut1-spoke-1.yaml", "profile", "profile", "ut1-hub") == (
+        Named(SPOKE_1, ("profile",)),
+        Named(HUB),
+    )
+    assert parse("edges/ut1-spoke-1.yaml", "profile") == (Named(SPOKE_1, ("profile",)),)
 
 
 @pytest.mark.parametrize(
     ("words", "expected"),
     [
-        ([], "refused: name a resource, a field of one, or --all"),
-        (["--all", "Edge", "x"], "refused: --all names everything; name no more"),
+        ((), "refused: name a resource, a field of one, or --all"),
+        (("--all", "edge", "x"), "refused: --all names everything; name no more"),
         (
-            ["edge", "x"],
-            "refused: 'edge' is not a kind: one of AddressGroup, Profile, Edge",
+            ("edges", "x"),
+            (
+                "refused: 'edges' is neither a kind (address-group, profile, edge)"
+                " nor a file of the files"
+            ),
         ),
-        (["Edge"], "refused: Edge names no resource"),
-        (["Edge", "x", "a..b"], "refused: not a field path: 'a..b'"),
+        (("edge",), "refused: edge names no resource"),
+        (("edge", "x", "a..b"), "refused: not a field path: 'a..b'"),
     ],
 )
 def test_a_selection_that_cannot_be_parsed_is_refused(
-    words: list[str], expected: str
+    words: tuple[str, ...], expected: str
 ) -> None:
     with pytest.raises(SelectionRefused) as refused:
-        _ = parse_selection(words)
+        _ = parse(*words)
     assert str(refused.value) == expected
 
 
@@ -131,6 +151,13 @@ def test_a_field_takes_what_drifts_or_conflicts_under_it_a_resource_all() -> Non
 
 def test_an_ordered_list_item_is_chosen_with_its_list_order() -> None:
     assert settle((Named(SPOKE, RULE),)).fields == {SPOKE: frozenset({RULE, RULES})}
+
+
+def test_an_item_is_chosen_when_its_list_order_drifts_too() -> None:
+    ordered = Plan((comparison(SPOKE, change(RULES, D), change(RULE, D)),))
+    assert settle((Named(SPOKE, RULE),), plan=ordered).fields == {
+        SPOKE: frozenset({RULE, RULES})
+    }
 
 
 def test_a_path_inside_a_list_item_is_refused_naming_the_item() -> None:
@@ -212,12 +239,7 @@ async def test_adopting_a_retired_resource_changed_in_the_vco_is_refused(
 ) -> None:
     fake, state = await u1_applied(tmp_path)
     made = FolderStore(state, "lab").load().ids[SPOKE_2]
-    (settings,) = (
-        row
-        for row in fake.store.rows.values()
-        if row["configurationId"] == fake.store.stacks[made][0]
-        and row["name"] == "deviceSettings"
-    )
+    settings = device_settings_row(fake, fake.store.stacks[made][0])
     settings["data"]["lan"]["networks"][0]["cidrIp"] = "10.2.10.5"
     docs = retiring(DOCS, SPOKE_2)
     report = await plan_unwritten(docs, fake.client(), state)

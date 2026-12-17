@@ -22,7 +22,7 @@ from pyvelo.config.plan_run import Planned, plan_unwritten
 from pyvelo.config.problems import DocumentError
 from pyvelo.config.read import read_snapshot, render_observations
 from pyvelo.config.run import apply
-from pyvelo.config.run_report import RunReport, render_report
+from pyvelo.config.run_report import render_report
 from pyvelo.config.snapshot import Snapshot
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.validate import check
@@ -78,52 +78,66 @@ async def _observe(documents: Documents, client: VcoClientProtocol | None) -> Sn
     return await _with_client(client, act, read_only=True)
 
 
-def _applied(report: RunReport) -> int:
+def _reached[T](
+    client: VcoClientProtocol | None,
+    act: Callable[[VcoClientProtocol], Awaitable[T]],
+    *,
+    read_only: bool,
+) -> T | None:
+    """*act*'s result, or None when no credentials reach the VCO (said on stderr)."""
+    try:
+        return asyncio.run(_with_client(client, act, read_only=read_only))
+    except VcoCredentialsError as error:
+        sys.stderr.write(f"{error}\n")
+        return None
+
+
+def _print_observed(documents: Documents, client: VcoClientProtocol | None) -> int:
+    try:
+        snapshot = asyncio.run(_observe(documents, client))
+    except (ObserveError, VcoCredentialsError) as error:
+        sys.stderr.write(f"{error}\n")
+        return 1
+    observations = read_snapshot(snapshot)
+    sys.stdout.write(render_observations(observations))
+    compliance = observed_compliance(snapshot, documents)
+    sys.stdout.write(render_compliance(compliance))
+    return _HELD if any(o.held for o in observations.values()) else 0
+
+
+def _apply(
+    documents: Documents, state: Path, commit: str, client: VcoClientProtocol | None
+) -> int:
+    store = FolderStore(state, documents.target.name)
+    report = _reached(
+        client,
+        lambda vco: apply(documents, vco, store, commit=commit),
+        read_only=False,
+    )
+    if report is None:
+        return 1
     sys.stdout.write(render_report(report))
     if report.ok:
         return 0
     return _REFUSED if report.refused is not None else _NOT_DONE
 
 
-def _drifted(documents: Documents, planned: Planned | RunReport) -> int:
+def _drift(documents: Documents, state: Path, client: VcoClientProtocol | None) -> int:
+    planned = _reached(
+        client, lambda vco: plan_unwritten(documents, vco, state), read_only=True
+    )
+    if planned is None:
+        return 1
     files = documents.files
     if isinstance(planned, Planned):
-        lines = list(drift_lines(planned.plan, planned.held, files))
-        sys.stdout.write("".join(f"{line}\n" for line in lines))
-        return _NOT_DONE if lines else 0
-    refused = [] if planned.refused is None else [planned.refused]
-    lines = [*refused, *drift_lines(planned.plan, planned.guarded, files)]
+        lines = [*drift_lines(planned.plan, planned.held, files)]
+        status = _NOT_DONE if lines else 0
+    else:
+        refused = planned.refused or ""
+        lines = [refused, *drift_lines(planned.plan, planned.guarded, files)]
+        status = _REFUSED
     sys.stdout.write("".join(f"{line}\n" for line in lines))
-    return _REFUSED
-
-
-def _online(
-    documents: Documents, args: argparse.Namespace, client: VcoClientProtocol | None
-) -> int:
-    state: Path = args.state
-    try:
-        if args.command == "apply":
-            commit: str = args.commit
-            store = FolderStore(state, documents.target.name)
-            report = asyncio.run(
-                _with_client(
-                    client,
-                    lambda vco: apply(documents, vco, store, commit=commit),
-                    read_only=False,
-                )
-            )
-            return _applied(report)
-        planned = asyncio.run(
-            _with_client(
-                client,
-                lambda vco: plan_unwritten(documents, vco, state),
-                read_only=True,
-            )
-        )
-    except VcoCredentialsError as error:
-        sys.stderr.write(f"{error}\n")
-        return 1
-    return _drifted(documents, planned)
+    return status
 
 
 def main(
@@ -141,18 +155,11 @@ def main(
         sys.stderr.write(f"{error}\n")
         return 1
     if args.command == "observe":
-        try:
-            snapshot = asyncio.run(_observe(documents, client))
-        except (ObserveError, VcoCredentialsError) as error:
-            sys.stderr.write(f"{error}\n")
-            return 1
-        observations = read_snapshot(snapshot)
-        sys.stdout.write(render_observations(observations))
-        compliance = observed_compliance(snapshot, documents)
-        sys.stdout.write(render_compliance(compliance))
-        return _HELD if any(o.held for o in observations.values()) else 0
-    if args.command in {"apply", "drift"}:
-        return _online(documents, args, client)
+        return _print_observed(documents, client)
+    if args.command == "apply":
+        return _apply(documents, args.state, args.commit, client)
+    if args.command == "drift":
+        return _drift(documents, args.state, client)
     result = plan_offline(documents)
     sys.stdout.write(render_plan(result))
     return _REFUSED if holds_refusals(result) else 0

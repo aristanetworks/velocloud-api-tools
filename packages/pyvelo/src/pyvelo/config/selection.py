@@ -4,8 +4,10 @@ selection = resources and fields as the user names them, or all the report lists
 chosen = a selection resolved against a plan: fields to settle, guarded resources.
 """
 
+import re
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 from typing import Final, Literal, override
 
 from pyvelo.config.compare import VCO_CHANGED, Action, FieldOutcome, ResourceComparison
@@ -21,7 +23,7 @@ from pyvelo.config.flatten import (
 )
 from pyvelo.config.guard import Guarded
 from pyvelo.config.load import Documents
-from pyvelo.config.model import RESOURCES, ResourceKey
+from pyvelo.config.model import RESOURCES, ResourceKey, kind_named
 from pyvelo.config.ownership import Granular, KeyedMap, Kind, Ordered
 from pyvelo.config.plan import Plan
 
@@ -29,14 +31,17 @@ type Verb = Literal["adopt", "rollback"]
 type Selection = tuple[Named, ...] | Literal["--all"]
 
 EVERYTHING: Final = "--all"
-_KINDS: Final[Mapping[str, Kind]] = {kind: kind for kind in RESOURCES}
+_WORDS: Final[Mapping[str, Kind]] = {
+    re.sub(r"(?<=[a-z])(?=[A-Z])", "-", kind).lower(): kind for kind in RESOURCES
+}
+"""Each kind as a selection's lowercase word: profile, edge, address-group."""
 _GUARDED: Final = (
     "being built and changed outside the run; roll it back or undo the edit in the VCO"
 )
 _RETIRED: Final = "retired; to keep it, restore its file"
 
 
-@dataclass(frozen=True)
+@dataclass(unsafe_hash=True)
 class SelectionRefused(Exception):  # noqa: N818 (a refusal, not a failure)
     """A selection a verb cannot act on, with each part it refuses."""
 
@@ -76,25 +81,22 @@ class Chosen:
     """Resources being built and changed outside the run, settled whole."""
 
 
-def parse_selection(words: Sequence[str]) -> Selection:
-    """`<kind> <name> [field path]`, repeated, or `--all` alone."""
+def parse_selection(
+    words: Sequence[str], files: Mapping[ResourceKey, PurePosixPath]
+) -> Selection:
+    """`<kind> <name> [field path]` or `<file> [field path]`, repeated, or `--all`."""
     if EVERYTHING in words:
         if len(words) > 1:
             raise SelectionRefused((f"{EVERYTHING} names everything; name no more",))
         return EVERYTHING
     if not words:
         raise SelectionRefused((f"name a resource, a field of one, or {EVERYTHING}",))
+    by_file = {file: key for key, file in files.items()}
     named: list[Named] = []
     at = 0
     while at < len(words):
-        kind = _KINDS.get(words[at])
-        if kind is None:
-            kinds = ", ".join(_KINDS)
-            raise SelectionRefused((f"{words[at]!r} is not a kind: one of {kinds}",))
-        if at + 1 == len(words):
-            raise SelectionRefused((f"{kind} names no resource",))
-        key, at = ResourceKey(kind, words[at + 1]), at + 2
-        if at < len(words) and words[at] not in _KINDS:
+        key, at = _resource(words, at, by_file)
+        if at < len(words) and _is_path(words, at, by_file):
             try:
                 named.append(Named(key, parse_path(words[at])))
             except ValueError as error:
@@ -103,6 +105,42 @@ def parse_selection(words: Sequence[str]) -> Selection:
         else:
             named.append(Named(key))
     return tuple(named)
+
+
+def _kind_of(word: str) -> Kind | None:
+    return _WORDS.get(word) or kind_named(word)
+
+
+def _starts(word: str, by_file: Mapping[PurePosixPath, ResourceKey]) -> bool:
+    return _kind_of(word) is not None or PurePosixPath(word) in by_file
+
+
+def _is_path(
+    words: Sequence[str], at: int, by_file: Mapping[PurePosixPath, ResourceKey]
+) -> bool:
+    """Whether *words[at]* is a field path: not a file, and not a kind with a name."""
+    if PurePosixPath(words[at]) in by_file:
+        return False
+    if _kind_of(words[at]) is None:
+        return True
+    return at + 1 == len(words) or _starts(words[at + 1], by_file)
+
+
+def _resource(
+    words: Sequence[str], at: int, by_file: Mapping[PurePosixPath, ResourceKey]
+) -> tuple[ResourceKey, int]:
+    """The resource named at *words[at]*, and where the words after it start."""
+    word = words[at]
+    if (key := by_file.get(PurePosixPath(word))) is not None:
+        return key, at + 1
+    kind = _kind_of(word)
+    if kind is None:
+        kinds = ", ".join(_WORDS)
+        problem = f"{word!r} is neither a kind ({kinds}) nor a file of the files"
+        raise SelectionRefused((problem,))
+    if at + 1 == len(words):
+        raise SelectionRefused((f"{word} names no resource",))
+    return ResourceKey(kind, words[at + 1]), at + 2
 
 
 def chosen(
@@ -175,7 +213,14 @@ def _compared(
         return f"{one.key.label}: {comparison.reason}; nothing to {verb}"
     outside = [c.path for c in comparison.changes if c.outcome in OUTSIDE]
     whole = next(
-        (p for p in outside if p != one.path and starts_with(one.path, p)), None
+        (
+            p
+            for p in outside
+            if p != one.path
+            and starts_with(one.path, p)
+            and _order_of(one.key.kind, one.path[: len(p) + 1]) != p
+        ),
+        None,
     )
     if whole is not None:
         field = render_path(whole)

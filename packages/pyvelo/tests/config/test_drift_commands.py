@@ -44,8 +44,8 @@ def test_drift_prints_each_outside_change_and_writes_nothing(
     stored = store_text(state)
     assert main(["drift", *common], client=fake.client()) == 5
     assert capsys.readouterr().out == (
-        f'{GROUP_FILE} name: renamed outside the run from "ut1-dc-servers" to'
-        ' "elsewhere"\n'
+        f"{GROUP_FILE} name: renamed outside the run from ut1-dc-servers to"
+        " elsewhere\n"
         f'{GROUP_FILE} prefixes["10.7.0.0/16"] (object): last applied and files'
         " absent, VCO true\n"
         f'{GROUP_FILE} prefixes["10.99.0.0/16"] (object): last applied and files'
@@ -72,7 +72,7 @@ def test_drift_prints_a_conflict_with_its_refusal(
         "refused: Profile ut1-spoke vlans.guest.dhcp.lease: last applied, files and"
         " VCO all differ\n"
         "profiles/ut1-spoke.yaml vlans.guest.dhcp.lease (deviceSettings): last"
-        ' applied "4h", files "8h", VCO "1h"\n'
+        " applied 4h, files 8h, VCO 1h\n"
     )
     assert store_text(state) == stored
     assert main(["apply", *common, "--commit", "c2"], client=fake.client()) == 3

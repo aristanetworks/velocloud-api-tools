@@ -24,7 +24,6 @@ from pyvelo.client.schemas.enterprise import (
 )
 from pyvelo.config.compare import Action, FieldOutcome
 from pyvelo.config.load import Documents
-from pyvelo.config.model import ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.plan import Plan, render_plan
 from pyvelo.config.run_report import render_report
@@ -36,7 +35,7 @@ from schedule_documents import (
     with_guest_lease,
     with_profile,
 )
-from schedule_helpers import GROUP, HUB, SPOKE
+from schedule_helpers import GROUP, HUB, SPOKE, SPOKE_1, SPOKE_2
 
 INSERT: Final = "enterprise/insertObjectGroup"
 UPDATE: Final = "enterprise/updateObjectGroup"
@@ -145,7 +144,7 @@ async def test_a_profile_renamed_outside_while_being_built_is_guarded(
     report = await run(fake, DOCS, tmp_path)
     assert [g.key for g in report.guarded if g.needs is None] == [SPOKE]
     assert (
-        "Profile ut1-spoke: renamed outside the run to 'spoke-elsewhere';"
+        "Profile ut1-spoke: renamed outside the run to spoke-elsewhere;"
         " not overwritten\n"
     ) in render_report(report)
     assert fake.count(CLONE) == 2
@@ -178,8 +177,7 @@ async def test_held_drift_is_printed_and_the_run_is_not_ok(tmp_path: Path) -> No
     report = await run(fake, GROUP_ONLY, tmp_path)
     assert not report.ok
     assert render_report(report) == (
-        f"{GROUP_FILE} name: renamed outside the run from"
-        ' "ut1-dc-servers" to "elsewhere"\n'
+        f"{GROUP_FILE} name: renamed outside the run from ut1-dc-servers to elsewhere\n"
     )
     assert store_text(tmp_path) == stored
 
@@ -285,12 +283,11 @@ async def test_a_conflicting_change_refuses_the_run_and_prints_as_a_drift_line(
     )
     assert render_report(report) == (
         f"{report.refused}\nprofiles/ut1-spoke.yaml vlans.guest.dhcp.lease"
-        ' (deviceSettings): last applied "4h", files "8h", VCO "1h"\n'
+        " (deviceSettings): last applied 4h, files 8h, VCO 1h\n"
     )
 
 
-SPOKE_2: Final = ResourceKey("Edge", "ut1-spoke-2")
-SPOKE_EDGES: Final = (ResourceKey("Edge", "ut1-spoke-1"), SPOKE_2)
+SPOKE_EDGES: Final = (SPOKE_1, SPOKE_2)
 
 
 async def test_a_retired_edge_renamed_outside_is_deleted_and_its_rename_shown(
