@@ -15,13 +15,13 @@ from pyvelo.config.bindings.helpers import (
     rows_at,
     typed,
 )
-from pyvelo.config.bindings.interfaces_get import (
+from pyvelo.config.bindings.interface_rows import (
     ADDRESSING,
     IF_PRESENT_ADDRESSING,
-    INTERFACES,
     TYPICAL_ADDRESSING,
     UNMODELLED_TYPES,
 )
+from pyvelo.config.bindings.interfaces_get import INTERFACES
 from pyvelo.config.bindings.resources_get import edge_family
 from pyvelo.config.model.common import lan_ports
 from pyvelo.config.model.edge import EdgeInterface
