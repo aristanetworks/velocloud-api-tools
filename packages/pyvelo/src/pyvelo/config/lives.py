@@ -67,8 +67,8 @@ class NameTaken:
             return f"refused: {self.key.label}: {NOT_OURS}"
         return (
             f"{self.key.label}: the VCO shows {self.holder.label} (ID {self.number})"
-            f" under this name; roll back its rename, or rename {self.key.name} in"
-            " the files"
+            f" under this name; undo its rename in the VCO, or rename {self.key.name}"
+            " in the files"
         )
 
 

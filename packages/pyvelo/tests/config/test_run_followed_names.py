@@ -67,7 +67,7 @@ async def test_a_rename_outside_onto_a_name_the_files_give_another_resource_is_r
     report = await run(fake, with_group(GROUP_ONLY, GROUP_X.name, None), tmp_path)
     assert report.refused == (
         f"AddressGroup ut1-dc-x: the VCO shows AddressGroup ut1-dc-servers (ID {made})"
-        " under this name; roll back its rename, or rename ut1-dc-x in the files"
+        " under this name; undo its rename in the VCO, or rename ut1-dc-x in the files"
     )
     assert writes(fake) == sent
 
