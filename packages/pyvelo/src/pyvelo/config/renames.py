@@ -7,18 +7,18 @@ reference to the old name; done = a rename the state already holds under the new
 
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, replace
-from typing import cast, get_origin
 
 from pydantic import BaseModel
 
-from pyvelo.config.flatten import Flat, flatten, item_type, marked
-from pyvelo.config.identity import Renamed, locate_all
+from pyvelo.config.flatten import Flat, flatten
+from pyvelo.config.identity import Renamed, Replaced, locate_all
 from pyvelo.config.load import Documents
+from pyvelo.config.markers import with_refs
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.operations import Operation
-from pyvelo.config.operations.roles import DisableBackhaul, EnableBackhaul, EnableHub
+from pyvelo.config.operations.roles import is_hub_role
 from pyvelo.config.overlay import resource_of
-from pyvelo.config.ownership import Kind, Ref
+from pyvelo.config.ownership import Kind
 from pyvelo.config.plan import resource_order
 from pyvelo.config.read import Observation
 from pyvelo.config.snapshot import Snapshot
@@ -32,6 +32,7 @@ class Renames:
     """The renames a run makes, old key to new, and those already done."""
 
     moved: Moved
+    """Each renamed resource's old key, to the new key the files state it under."""
     done: frozenset[ResourceKey]
     """The new keys whose `renamed_from` the state already holds."""
 
@@ -51,12 +52,17 @@ def resolve(
     object under the new name must be the old one, renamed in the VCO already.
     """
     pairs = sorted(_renaming(documents), key=lambda pair: resource_order(pair[0]))
+    if not pairs:
+        return Renames({}, frozenset())
     located = locate_all({k for pair in pairs for k in pair}, snapshot, state.ids)
     moved: dict[ResourceKey, ResourceKey] = {}
     done: set[ResourceKey] = set()
     refused: list[str] = []
     for new, old in pairs:
-        if new in state.ids and old not in state.ids:
+        found = located[old]
+        if new in state.pending:
+            refused.append(f"finish building {new.label} before renaming onto it")
+        elif new in state.previous and old not in state.ids:
             done.add(new)
         elif old in state.pending or old in state.created_not_applied:
             refused.append(f"finish building {old.label} before renaming it")
@@ -68,7 +74,13 @@ def resolve(
             refused.append(
                 f"{new.label} is applied, so it cannot be renamed from {old.name}"
             )
-        elif located[new] is not None and located[old] != Renamed(old.name, new.name):
+        elif isinstance(found, Replaced):
+            refused.append(
+                f"{old.label}: replaced outside the run: its ID line holds"
+                f" {found.recorded}, but the VCO object with its name has ID"
+                f" {found.found}; restore the object before renaming it"
+            )
+        elif located[new] is not None and found != Renamed(old.name, new.name):
             refused.append(f"{new.label} already exists in the VCO under another ID")
         else:
             moved[old] = new
@@ -77,52 +89,14 @@ def resolve(
 
 def renamed_value[M: BaseModel](value: M, moved: Moved) -> M:
     """*value* with each `Ref` naming a moved resource naming its new key."""
-    names = {old: new.name for old, new in moved.items()}
-    return _model(value, names)
-
-
-def _model[M: BaseModel](value: M, names: Mapping[ResourceKey, str]) -> M:
-    fields = type(value).model_fields
-    update: dict[str, object] = {}
-    for field, was in value:
-        if (info := fields.get(field)) is None:
-            continue
-        now = _value(info.annotation, tuple(info.metadata), was, names)
-        if now is not was:
-            update[field] = now
-    return value.model_copy(update=update) if update else value
-
-
-def _value(
-    annotation: object,
-    metadata: tuple[object, ...],
-    value: object,
-    names: Mapping[ResourceKey, str],
-) -> object:
-    core, marks = marked(annotation, metadata)
-    ref = next((m for m in marks if isinstance(m, Ref)), None)
-    if ref is not None and isinstance(value, str):
-        return names.get(ResourceKey(ref.kind, value), value)
-    if isinstance(value, BaseModel):
-        return _model(value, names)
-    if isinstance(value, dict):
-        entries = cast("dict[object, object]", value)
-        now = {k: _value(item_type(core), (), v, names) for k, v in entries.items()}
-        return value if all(now[k] is v for k, v in entries.items()) else now
-    if isinstance(value, tuple) and get_origin(core) is tuple:
-        items = cast("tuple[object, ...]", value)
-        found = tuple(_value(item_type(core), (), item, names) for item in items)
-        return (
-            value if all(a is b for a, b in zip(found, items, strict=True)) else found
-        )
-    return value
+    return with_refs(value, {old: new.name for old, new in moved.items()})
 
 
 def _rekeyed_operation(operation: Operation, moved: Moved) -> Operation:
     operation = replace(
         operation, resource=moved.get(operation.resource, operation.resource)
     )
-    if isinstance(operation, EnableHub | EnableBackhaul | DisableBackhaul):
+    if is_hub_role(operation):
         return replace(operation, hub=moved.get(operation.hub, operation.hub))
     return operation
 
@@ -141,6 +115,8 @@ def renamed_flat(flat: Flat, kind: Kind, moved: Moved) -> Flat:
 
     Only the leaves the rewrite changes are replaced; the rest are kept as stored.
     """
+    if not moved:
+        return flat
     value = resource_of(kind, flat.leaves)
     renamed = renamed_value(value, moved)
     if renamed is value:

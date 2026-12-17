@@ -8,13 +8,18 @@ from pyvelo.config import operations as ops
 from pyvelo.config.bindings.base import Names
 from pyvelo.config.bindings.vpn_get import HUB_REF, hub_objects
 from pyvelo.config.model.common import GLOBAL_SEGMENT
-from pyvelo.config.operations.roles import DisableBackhaul, EnableBackhaul, EnableHub
+from pyvelo.config.operations.roles import (
+    DisableBackhaul,
+    EnableBackhaul,
+    EnableHub,
+    HubRole,
+)
 from pyvelo.config.read import observed_flats, read_snapshot
 from pyvelo.config.schedule import schedule
 from pyvelo.config.snapshot import Snapshot
 from pyvelo.config.steps import Call
 from schedule_documents import DOCS
-from schedule_helpers import HUB_1, SPOKE, RoleOperation, planned_from, role_done
+from schedule_helpers import HUB_1, SPOKE, planned_from, role_done
 
 KEY: Final = (GLOBAL_SEGMENT, HUB_1.name)
 ENABLE_HUB: Final = EnableHub(SPOKE, HUB_1, GLOBAL_SEGMENT)
@@ -114,7 +119,7 @@ def test_a_hub_with_no_edgehub_object_is_enabled() -> None:
     ],
 )
 def test_role_done(
-    op: RoleOperation,
+    op: HubRole,
     objects: Mapping[tuple[str, str], bool],
     done: bool,  # noqa: FBT001 (parametrized flag)
 ) -> None:

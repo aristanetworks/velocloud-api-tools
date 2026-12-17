@@ -2,7 +2,7 @@
 
 from abc import ABC
 from dataclasses import dataclass
-from typing import ClassVar, override
+from typing import ClassVar, TypeIs, override
 
 from pyvelo.config.flatten import FieldPath
 from pyvelo.config.model import ResourceKey
@@ -75,3 +75,11 @@ class DisableBackhaul(_Role):
     @override
     def done(self, shown: Shown) -> bool:
         return EnableBackhaul(self.resource, self.hub, self.segment) not in shown
+
+
+type HubRole = EnableHub | EnableBackhaul | DisableBackhaul
+
+
+def is_hub_role(operation: object) -> TypeIs[HubRole]:
+    """Whether *operation* is a hub role call."""
+    return isinstance(operation, _Role)

@@ -4,11 +4,12 @@ from typing import Final
 
 from lab_stages import snapshot
 from pyvelo.config.compare import Action, FieldOutcome
-from pyvelo.config.flatten import FieldPath, Flat
+from pyvelo.config.flatten import FieldPath, Flat, flatten
 from pyvelo.config.identity import followed
 from pyvelo.config.load import Documents
 from pyvelo.config.model import Profile, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT, NAME, GroupRef
+from pyvelo.config.model.policy import PolicyAction, PolicyRoutes
 from pyvelo.config.operations.roles import EnableBackhaul, EnableHub
 from pyvelo.config.read import observed_flats
 from pyvelo.config.renames import (
@@ -69,7 +70,7 @@ def _state(
         None,
         ids,
         frozenset(pending),
-        {key: PREVIOUS[key] for key in previous},
+        {key: Flat({}, frozenset()) for key in previous},
         {key: Building({}) for key in building},
     )
 
@@ -96,9 +97,34 @@ def test_a_rename_the_vco_already_shows_is_moved() -> None:
 
 
 def test_an_applied_rename_is_done() -> None:
-    state = _state({SPOKE_X: SPOKE_ID}, previous=())
+    state = _state({SPOKE_X: SPOKE_ID}, previous=(SPOKE_X,))
     found = _vco_renamed(snapshot(STAGE), SPOKE.name, SPOKE_X.name)
     assert resolve(RENAMED, state, found) == Renames({}, frozenset({SPOKE_X}))
+
+
+def test_a_replaced_old_name_is_refused() -> None:
+    state = _state({SPOKE: 99999}, previous=(SPOKE,))
+    assert resolve(RENAMED, state, snapshot(STAGE)) == (
+        (
+            "Profile ut1-spoke: replaced outside the run: its ID line holds 99999,"
+            " but the VCO object with its name has ID 11871;"
+            " restore the object before renaming it"
+        ),
+    )
+
+
+def test_a_pending_new_name_is_refused() -> None:
+    state = _state({SPOKE: SPOKE_ID}, pending=(SPOKE_X,), previous=(SPOKE,))
+    assert resolve(RENAMED, state, snapshot(STAGE)) == (
+        "finish building Profile ut1-spoke-x before renaming onto it",
+    )
+
+
+def test_a_building_new_name_with_a_never_applied_old_name_is_refused() -> None:
+    state = _state({SPOKE_X: SPOKE_ID}, building=(SPOKE_X,))
+    assert resolve(RENAMED, state, snapshot(STAGE)) == (
+        "renamed_from names Profile ut1-spoke, which these files never applied",
+    )
 
 
 def test_a_never_applied_old_name_is_refused() -> None:
@@ -174,23 +200,47 @@ def test_renamed_flat_without_a_moved_reference_is_unchanged() -> None:
     assert renamed_flat(edge, "Edge", {HUB_1: CORE_1}) is edge
 
 
-def test_renamed_value_reaches_inside_rules() -> None:
+def _backhauled_spoke() -> Profile:
     spoke = DEFAULTED.profiles[SPOKE.name]
     segment = spoke.segments[GLOBAL_SEGMENT]
     rule = segment.business_policy[0]
-    backhauled = rule.model_copy(
-        update={
-            "action": rule.action.model_copy(update={"backhaul_hubs": (HUB_1.name,)})
-        }
+    action = PolicyAction(
+        priority="high",
+        scope="internet",
+        routes=PolicyRoutes(internet="backhaul"),
+        backhaul_hubs=(HUB_1.name,),
     )
-    policy = (backhauled, *segment.business_policy[1:])
-    profile = spoke.model_copy(
-        update={
-            "segments": {
-                GLOBAL_SEGMENT: segment.model_copy(update={"business_policy": policy})
-            }
-        }
+    policy = (rule.model_copy(update={"action": action}), *segment.business_policy[1:])
+    segments = {GLOBAL_SEGMENT: segment.model_copy(update={"business_policy": policy})}
+    return Profile.model_validate(
+        spoke.model_copy(update={"segments": segments}).model_dump()
     )
+
+
+def test_renamed_flat_reaches_inside_a_rule_leaf() -> None:
+    profile = _backhauled_spoke()
+    flat = flatten(profile)
+    rule = profile.segments[GLOBAL_SEGMENT].business_policy[0].name
+    at = ("segments", GLOBAL_SEGMENT, "business_policy", rule)
+    renamed = renamed_flat(flat, "Profile", {HUB_1: CORE_1})
+    leaf = renamed.leaves[at]
+    assert isinstance(leaf, dict)
+    action = leaf["action"]
+    assert isinstance(action, dict)
+    assert action["backhaul_hubs"] == ["ut1-core-1"]
+    assert {p for p, v in renamed.leaves.items() if v != flat.leaves.get(p)} == {
+        at,
+        ("segments", GLOBAL_SEGMENT, "vpn", "hubs"),
+        ("segments", GLOBAL_SEGMENT, "vpn", "backhaul"),
+    }
+
+
+def test_renamed_flat_with_nothing_moved_is_the_same_flat() -> None:
+    assert renamed_flat(PREVIOUS[SPOKE], "Profile", {}) is PREVIOUS[SPOKE]
+
+
+def test_renamed_value_reaches_inside_rules() -> None:
+    profile = _backhauled_spoke()
     moved = {GROUP: ResourceKey("AddressGroup", "ut1-dc"), HUB_1: CORE_1}
     renamed = renamed_value(profile, moved)
     after = renamed.segments[GLOBAL_SEGMENT]
