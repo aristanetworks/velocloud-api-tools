@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 import httpx2
 from pydantic import MISSING
 
-from pyvelo.client import VcoClient
+from pyvelo.client import RequestObserver, VcoClient
 from pyvelo.client.enums.enterprise import EnterpriseServiceType, NetworkSegmentType
 from pyvelo.client.schemas.enterprise import (
     AnyEnterpriseService,
@@ -275,13 +275,14 @@ def mock_vco_client_factory() -> Callable[..., Any]:
     in both packages' conftests.
     """
 
-    async def _factory(
+    async def _factory(  # noqa: PLR0913 (mirrors the VcoClient options)
         handler: Callable[[httpx2.Request], httpx2.Response],
         *,
         max_retries: int = 5,
         max_concurrent_requests: int | None = None,
         max_requests_per_window: int | None = None,
         read_only: bool = False,
+        request_observer: RequestObserver | None = None,
     ) -> VcoClient:
         return VcoClient(
             "test.velocloud.net",
@@ -291,6 +292,7 @@ def mock_vco_client_factory() -> Callable[..., Any]:
             max_requests_per_window=max_requests_per_window,
             transport=make_transport(handler),
             read_only=read_only,
+            request_observer=request_observer,
         )
 
     return _factory

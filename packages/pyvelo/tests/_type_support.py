@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, Protocol, cast
+from contextvars import ContextVar
+from typing import TYPE_CHECKING, NamedTuple, Protocol, cast
 
 import httpx2
 from pydantic import MISSING, BaseModel
@@ -15,7 +16,7 @@ from pyvelo.core import PaginatedResult, PaginationMetadata
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
 
-    from pyvelo.client import VcoClient
+    from pyvelo.client import RequestObservation, RequestObserver, VcoClient
     from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.client.schemas.enterprise import (
         EnterpriseEdgeLink,
@@ -81,7 +82,7 @@ class JsonRpcResponseFactory(Protocol):
 
 
 class MockVcoClientFactory(Protocol):
-    def __call__(
+    def __call__(  # noqa: PLR0913 (mirrors the VcoClient options)
         self,
         handler: Callable[[httpx2.Request], httpx2.Response],
         *,
@@ -89,6 +90,7 @@ class MockVcoClientFactory(Protocol):
         max_concurrent_requests: int | None = None,
         max_requests_per_window: int | None = None,
         read_only: bool = False,
+        request_observer: RequestObserver | None = None,
     ) -> Awaitable[VcoClient]: ...
 
 
@@ -264,3 +266,19 @@ def require_present[T](value: T | MISSING) -> T:
     if value is MISSING:
         raise AssertionError("expected a present model field")
     return value
+
+
+CALLER_TAG: ContextVar[str | None] = ContextVar("caller_tag", default=None)
+
+
+class TaggedObservation(NamedTuple):
+    observation: RequestObservation
+    caller_tag: str | None
+
+
+class CallerTagObserver:
+    def __init__(self) -> None:
+        self.seen: list[TaggedObservation] = []
+
+    def __call__(self, observation: RequestObservation) -> None:
+        self.seen.append(TaggedObservation(observation, CALLER_TAG.get()))
