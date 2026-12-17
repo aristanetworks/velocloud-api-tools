@@ -5,15 +5,18 @@ import pytest
 from execute_helpers import (
     converged,
     device_settings_row,
+    edit_corp_address,
+    first_network,
+    ids_of,
     run,
     shorten_guest_lease,
+    stopped_while_building_spoke,
     u1_applied,
     writes,
 )
 from fake_vco import CLONE, UPDATE, FakeVco
 from fake_vco_renames import RENAME_PROFILE
 from pyvelo.config.load import Documents
-from pyvelo.config.model import ResourceKey
 from pyvelo.config.model.common import NAME
 from pyvelo.config.run import roll_back
 from pyvelo.config.run_report import RunReport
@@ -35,28 +38,16 @@ async def rolled(
     )
 
 
-def ids_of(root: Path) -> dict[ResourceKey, int]:
-    return dict(FolderStore(root, "lab").load().ids)
-
-
-def corp_address(fake: FakeVco, configuration: int) -> str:
-    return device_settings_row(fake, configuration)["data"]["lan"]["networks"][0][
-        "cidrIp"
-    ]
-
-
 async def test_rolling_back_drift_writes_the_files_value_back(tmp_path: Path) -> None:
     fake, state = await u1_applied(tmp_path)
     stack = fake.store.stacks[ids_of(state)[SPOKE_2]][0]
-    applied = corp_address(fake, stack)
-    device_settings_row(fake, stack)["data"]["lan"]["networks"][0]["cidrIp"] = (
-        "10.2.10.5"
-    )
+    applied = first_network(fake, stack)["cidrIp"]
+    edit_corp_address(fake, stack, "10.2.10.5")
     sent = len(writes(fake))
     report = await rolled(fake, DOCS, state, Named(SPOKE_2, ADDRESS))
     assert report.ok
     assert writes(fake)[sent:] == [UPDATE]
-    assert corp_address(fake, stack) == applied
+    assert first_network(fake, stack)["cidrIp"] == applied
     assert await converged(fake, DOCS, state)
 
 
@@ -65,8 +56,10 @@ async def test_rolling_back_a_conflict_applies_the_files_value(tmp_path: Path) -
     made = ids_of(state)[SPOKE]
     shorten_guest_lease(fake, made)
     assert not (await run(fake, LEASE_8, state)).ok
+    sent = len(writes(fake))
     report = await rolled(fake, LEASE_8, state, Named(SPOKE, LEASE))
     assert report.ok
+    assert writes(fake)[sent:] == [UPDATE]
     (guest,) = (
         n
         for n in device_settings_row(fake, made)["data"]["lan"]["networks"]
@@ -97,8 +90,7 @@ async def test_rolling_back_a_retired_resource_changed_in_the_vco_deletes_it(
 ) -> None:
     fake, state = await u1_applied(tmp_path)
     made = ids_of(state)[SPOKE_2]
-    settings = device_settings_row(fake, fake.store.stacks[made][0])
-    settings["data"]["lan"]["networks"][0]["cidrIp"] = "10.2.10.5"
+    edit_corp_address(fake, fake.store.stacks[made][0], "10.2.10.5")
     docs = retiring(DOCS, SPOKE_2)
     assert (await run(fake, docs, state)).refused is not None
     report = await rolled(fake, docs, state, Named(SPOKE_2))
@@ -109,11 +101,8 @@ async def test_rolling_back_a_retired_resource_changed_in_the_vco_deletes_it(
 
 
 async def built_then_edited(root: Path) -> tuple[FakeVco, int]:
-    fake = FakeVco()
-    assert not (await run(fake, DOCS, root, limit=11)).ok
-    made = ids_of(root)[SPOKE]
-    corp = device_settings_row(fake, made)["data"]["lan"]["networks"][0]
-    corp["dhcp"]["leaseTimeSeconds"] = 3600
+    fake, made = await stopped_while_building_spoke(root)
+    first_network(fake, made)["dhcp"]["leaseTimeSeconds"] = 3600
     report = await run(fake, DOCS, root)
     assert [g.key for g in report.guarded if g.needs is None] == [SPOKE]
     return fake, made
@@ -143,9 +132,7 @@ async def test_a_refused_selection_writes_nothing(tmp_path: Path) -> None:
 
 
 async def renamed_while_built(root: Path) -> tuple[FakeVco, int]:
-    fake = FakeVco()
-    assert not (await run(fake, DOCS, root, limit=11)).ok
-    made = ids_of(root)[SPOKE]
+    fake, made = await stopped_while_building_spoke(root)
     fake.store.configurations[made]["name"] = "spoke-elsewhere"
     return fake, made
 
@@ -167,8 +154,8 @@ async def test_rolling_back_a_resource_renamed_while_built_is_refused_for_now(
 @pytest.mark.xfail(
     strict=True,
     reason=(
-        "refused for now: a building reading that took in a rename outside still"
-        " reads as guarded, and a rename step is refused for a resource being built"
+        "deferred: rolling back a resource renamed outside while being"
+        " built stays refused; it needs its own lifecycle rows"
     ),
 )
 async def test_rolling_back_a_resource_renamed_while_built_renames_it_back(

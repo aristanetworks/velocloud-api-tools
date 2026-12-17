@@ -6,7 +6,6 @@ import time
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Final
 
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.config.completion import CompletionError
@@ -22,7 +21,7 @@ from pyvelo.config.model import RESOURCES, ResourceKey
 from pyvelo.config.observe import ObserveError, read_catalogue, read_release
 from pyvelo.config.pending import Claims, claims
 from pyvelo.config.plan import Plan
-from pyvelo.config.read import Seen, observed_flat, observed_flats, read_snapshot
+from pyvelo.config.read import Seen, observed_flat, read_snapshot
 from pyvelo.config.referrers import foreign_references
 from pyvelo.config.renames import Renames
 from pyvelo.config.run_context import Prepared, context_of, narrowed, reader
@@ -31,13 +30,12 @@ from pyvelo.config.run_report import RunReport
 from pyvelo.config.safety import ScheduleRefused
 from pyvelo.config.schedule import Schedule, schedule
 from pyvelo.config.schedule_io import plan_from
-from pyvelo.config.selection import Chosen
+from pyvelo.config.selection import NOTHING_CHOSEN, Chosen
 from pyvelo.config.snapshot import Snapshot
 from pyvelo.config.state import Building, State, StateError, StateStore, forget
 from pyvelo.config.state_folder import FolderStore
 
 _NO_CLAIMS = Claims({}, frozenset())
-NOTHING_ROLLED_BACK: Final = Chosen({}, ())
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,12 +95,10 @@ def _forget_gone(
 
 def _rebuilt(state: State, seen: Seen, store: StateStore, chosen: Chosen) -> State:
     """*state* with each chosen guarded resource's reading as its building file."""
-    observed = observed_flats(seen)
     building = dict(state.building)
-    for guard in chosen.guarded:
-        found = observed.get(guard.key)
-        building[guard.key] = Building({} if found is None else found.leaves)
-        store.write_building(guard.key, building[guard.key])
+    for key in (g.key for g in chosen.guarded if g.key in seen):
+        building[key] = Building(observed_flat(seen[key]).leaves)
+        store.write_building(key, building[key])
     return replace(state, building=building)
 
 
@@ -112,13 +108,14 @@ def _rolled_back(
     fields: Mapping[ResourceKey, frozenset[FieldPath]],
 ) -> dict[ResourceKey, Flat]:
     """*previous* with the VCO's value at each of *fields*: those fields then APPLY."""
-    observed = observed_flats(seen)
     taken = dict(previous)
     for key, paths in fields.items():
-        found = observed[key].leaves
-        leaves = {p: v for p, v in previous[key].leaves.items() if p not in paths}
+        if (stored := previous.get(key)) is None:
+            continue
+        found = observed_flat(seen[key]).leaves if key in seen else {}
+        leaves = {p: v for p, v in stored.leaves.items() if p not in paths}
         leaves |= {p: found[p] for p in paths if p in found}
-        taken[key] = Flat(leaves, previous[key].fixed)
+        taken[key] = Flat(leaves, stored.fixed)
     return taken
 
 
@@ -129,7 +126,7 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
     *,
     version: Callable[[], str],
     complete: bool = False,
-    rolled_back: Chosen = NOTHING_ROLLED_BACK,
+    rolled_back: Chosen = NOTHING_CHOSEN,
 ) -> Planned | RunReport:
     """Plan a run of *documents*, or the report that refuses it.
 

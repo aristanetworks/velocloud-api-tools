@@ -199,8 +199,9 @@ def main(
             args.commit,
             client,
         ),
+        "plan": lambda: _print_plan(documents),
     }
-    return commands.get(args.command, lambda: _print_plan(documents))()
+    return commands[args.command]()
 
 
 def _print_plan(documents: Documents) -> int:

@@ -10,16 +10,21 @@ from pyvelo.config.compliance import completing_steps
 from pyvelo.config.execute import execute
 from pyvelo.config.life import Life
 from pyvelo.config.load import Documents
-from pyvelo.config.plan import Plan, resource_order
+from pyvelo.config.plan import resource_order
 from pyvelo.config.plan_run import (
-    NOTHING_ROLLED_BACK,
     Planned,
     plan_run,
     plan_unwritten,
     unix_ms,
 )
 from pyvelo.config.run_report import RunReport, stuck_of
-from pyvelo.config.selection import Chosen, Selection, SelectionRefused, chosen
+from pyvelo.config.selection import (
+    NOTHING_CHOSEN,
+    Chosen,
+    Selection,
+    SelectionRefused,
+    chosen,
+)
 from pyvelo.config.state import StateStore
 from pyvelo.config.state_folder import FolderStore
 
@@ -38,7 +43,7 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
     limit: int | None = None,
     version: Callable[[], str] = unix_ms,
     complete: bool = False,
-    rolled_back: Chosen = NOTHING_ROLLED_BACK,
+    rolled_back: Chosen = NOTHING_CHOSEN,
 ) -> RunReport:
     """Apply *documents* to the VCO; record *commit* if the run did all and changed.
 
@@ -104,16 +109,15 @@ async def roll_back(  # noqa: PLR0913 (the run's inputs, what it rolls back, tes
     refuses raises `SelectionRefused`, and a run refused before planning is returned.
     """
     planned = await plan_unwritten(documents, client, root, version=version)
-    match planned:
-        case (
-            Planned(plan=plan, held=guarded)
-            | RunReport(plan=Plan() as plan, guarded=guarded)
-        ):
-            pass
-        case RunReport():
-            return planned
+    if planned.plan is None:
+        return planned
+    guarded = planned.held if isinstance(planned, Planned) else planned.guarded
     picked = chosen(
-        selection, verb="rollback", plan=plan, guarded=guarded, documents=documents
+        selection,
+        verb="rollback",
+        plan=planned.plan,
+        guarded=guarded,
+        documents=documents,
     )
     if renamed := [g for g in picked.guarded if g.renamed_to is not None]:
         raise SelectionRefused(

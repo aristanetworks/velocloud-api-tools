@@ -2,8 +2,11 @@ from pathlib import Path
 from typing import Final
 
 import pytest
-from execute_helpers import device_settings_row, run, u1_applied
-from fake_vco import FakeVco
+from execute_helpers import (
+    edit_corp_address,
+    stopped_while_building_spoke,
+    u1_applied,
+)
 from pyvelo.config.compare import (
     NOT_OURS,
     Action,
@@ -195,9 +198,7 @@ def test_all_takes_every_drift_and_conflict_and_refuses_when_there_is_none() -> 
 
 
 async def guarded_spoke(root: Path) -> Planned:
-    fake = FakeVco()
-    assert not (await run(fake, DOCS, root, limit=11)).ok
-    made = FolderStore(root, "lab").load().ids[SPOKE]
+    fake, made = await stopped_while_building_spoke(root)
     fake.store.configurations[made]["name"] = "spoke-elsewhere"
     planned = await plan_unwritten(DOCS, fake.client(), root)
     assert isinstance(planned, Planned)
@@ -239,8 +240,7 @@ async def test_adopting_a_retired_resource_changed_in_the_vco_is_refused(
 ) -> None:
     fake, state = await u1_applied(tmp_path)
     made = FolderStore(state, "lab").load().ids[SPOKE_2]
-    settings = device_settings_row(fake, fake.store.stacks[made][0])
-    settings["data"]["lan"]["networks"][0]["cidrIp"] = "10.2.10.5"
+    edit_corp_address(fake, fake.store.stacks[made][0], "10.2.10.5")
     docs = retiring(DOCS, SPOKE_2)
     report = await plan_unwritten(docs, fake.client(), state)
     assert not isinstance(report, Planned)
