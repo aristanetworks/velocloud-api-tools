@@ -1,6 +1,7 @@
 """A named group of IPv4 prefixes and domains that rules can match."""
 
 import re
+from collections import Counter
 from ipaddress import IPv4Network
 from typing import Annotated, Final, Literal, Self
 
@@ -51,4 +52,8 @@ class AddressGroup(UserModel):
     def _not_empty(self) -> Self:
         if not self.prefixes and not self.domains:
             refuse([(("prefixes",), "the group is empty; list prefixes or domains")])
+        folded = Counter(domain.lower() for domain in self.domains)
+        if repeated := sorted(d for d in self.domains if folded[d.lower()] > 1):
+            message = f"{', '.join(repeated)} name one host; host names ignore case"
+            refuse([(("domains",), f"{message}, so list it once")])
         return self

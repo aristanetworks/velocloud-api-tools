@@ -2,8 +2,8 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from ipaddress import IPv4Network
-from typing import Final, NamedTuple, TypedDict
+from ipaddress import IPv4Interface, IPv4Network
+from typing import Final, NamedTuple, TypedDict, TypeIs
 
 from pydantic import ConfigDict, with_config
 
@@ -111,6 +111,11 @@ class GroupEntries(NamedTuple):
     domains: list[dict[str, Json]]
 
 
+def is_domain_entry(value: Json) -> TypeIs[dict[str, Json]]:
+    """Whether an address group data row is a domain entry (an object with domain)."""
+    return is_dict(value) and "domain" in value
+
+
 def split_entries(row: dict[str, Json]) -> Read[GroupEntries]:
     """The address group's data rows: domain rows, and every other row as an address."""
     data = row.get("data")
@@ -120,7 +125,7 @@ def split_entries(row: dict[str, Json]) -> Read[GroupEntries]:
         )
     entries = GroupEntries([], [])
     for value in data:
-        if is_dict(value) and "domain" in value:
+        if is_domain_entry(value):
             entries.domains.append(value)
         else:
             entries.addresses.append(value)
@@ -131,6 +136,15 @@ def _group_label(row: dict[str, Json]) -> str:
     return f"address group {row['name']!r}"
 
 
+def _with_netmask(entry: _Address) -> IPv4Interface | None:
+    try:
+        address = cidr(entry["ip"], entry["mask"])
+    except ValueError:
+        return None
+    shown = {str(address.netmask), str(address.network.prefixlen)}
+    return address if str(entry["mask"]) in shown else None
+
+
 def _prefix(label: str, value: Json) -> Read[IPv4Network]:
     if not is_dict(value):
         return Unrepresentable(f"{label} entry {render_value(value)}: not an object")
@@ -138,14 +152,8 @@ def _prefix(label: str, value: Json) -> Read[IPv4Network]:
     entry = typed(at, value, _Address)
     if isinstance(entry, Unrepresentable):
         return entry
-    try:
-        address = cidr(entry["ip"], entry["mask"])
-    except ValueError:
-        address = None
-    if address is None or str(entry["mask"]) not in {
-        str(address.netmask),
-        str(address.network.prefixlen),
-    }:
+    address = _with_netmask(entry)
+    if address is None:
         return Unrepresentable(f"{at}: not an IPv4 address with a contiguous netmask")
     if address.ip != address.network.network_address:
         return Unrepresentable(f"{at}: the address has host bits set")

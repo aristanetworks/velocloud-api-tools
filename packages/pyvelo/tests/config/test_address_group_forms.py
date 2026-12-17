@@ -4,6 +4,7 @@ from typing import Final
 import pytest
 from put_context import desired_at, names_at
 from pydantic import ValidationError
+from pyvelo.client.models.enterprise.object_group import AddressRuleType
 from pyvelo.config.bindings.address_group_put import (
     put_address_group_domains,
     put_address_group_prefixes,
@@ -22,7 +23,7 @@ LABEL: Final = "address group 'g'"
 NO_PREFIX: Final = "not an IPv4 address with a contiguous netmask"
 
 
-def address(ip: str, rule_type: str, mask: str) -> dict[str, Json]:
+def address(ip: str, rule_type: AddressRuleType, mask: str) -> dict[str, Json]:
     return {"ip": ip, "rule_type": rule_type, "mask": mask}
 
 
@@ -127,6 +128,10 @@ def test_a_wildcard_domain_read_from_the_vco_is_held() -> None:
         ({"domains": ["-a.example.com"]}, "is no host name"),
         ({"domains": ["a-.example.com"]}, "is no host name"),
         ({"domains": ["10.0.0.1"]}, "is an address; list it under prefixes"),
+        (
+            {"domains": ["Example.com", "example.com"]},
+            "Example.com, example.com name one host",
+        ),
     ],
 )
 def test_the_model_refuses(fields: dict[str, object], message: str) -> None:

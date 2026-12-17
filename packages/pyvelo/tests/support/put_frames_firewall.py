@@ -3,7 +3,8 @@ from typing import Final
 
 from put_frame_rows import Rows, without
 from pyvelo.config.bindings.helpers import as_list
-from pyvelo.core.json import Json, is_dict
+from pyvelo.config.bindings.resources_get import is_domain_entry
+from pyvelo.core.json import Json
 
 RULE_KEYS: Final = frozenset(
     {
@@ -24,10 +25,6 @@ def object_rows(data: dict[str, Json]) -> Rows:
     return {}
 
 
-def _is_domain(entry: Json) -> bool:
-    return is_dict(entry) and "domain" in entry
-
-
 def _keeping(keep: Callable[[Json], bool]) -> Callable[[dict[str, Json]], Json]:
     def rest(data: dict[str, Json]) -> Json:
         kept = without(data, frozenset({"data"}))
@@ -37,5 +34,5 @@ def _keeping(keep: Callable[[Json], bool]) -> Callable[[dict[str, Json]], Json]:
     return rest
 
 
-without_prefixes: Final = _keeping(_is_domain)
-without_domains: Final = _keeping(lambda entry: not _is_domain(entry))
+without_prefixes: Final = _keeping(is_domain_entry)
+without_domains: Final = _keeping(lambda entry: not is_domain_entry(entry))
