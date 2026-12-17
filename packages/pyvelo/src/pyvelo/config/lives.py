@@ -6,6 +6,7 @@ located = where a resource's object is: under its name, renamed, replaced, missi
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 
+from pyvelo.config.compare import NOT_OURS
 from pyvelo.config.guard import Guarded, blocked, guarded, refreshed
 from pyvelo.config.identity import (
     Found,
@@ -26,7 +27,7 @@ from pyvelo.config.lifecycle import (
     life_of,
     possible,
 )
-from pyvelo.config.load import Documents
+from pyvelo.config.load import Documents, StatedRename
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.model.common import NAME
 from pyvelo.config.plan import resource_order
@@ -57,9 +58,13 @@ class NameTaken:
     """The recorded resource whose object the VCO shows under *key*'s name."""
     number: int
     """The VCO ID on the holder's ID line."""
+    outside: bool
+    """Whether the VCO rename was made outside the run, not by the files' rename."""
 
     def render(self) -> str:
         """The refusal as the run prints it."""
+        if not self.outside:
+            return f"refused: {self.key.label}: {NOT_OURS}"
         return (
             f"{self.key.label}: the VCO shows {self.holder.label} (ID {self.number})"
             f" under this name; roll back its rename, or rename {self.key.name} in"
@@ -68,7 +73,7 @@ class NameTaken:
 
 
 def _names_taken(
-    stated: Collection[ResourceKey],
+    documents: Documents,
     located: Mapping[ResourceKey, Located],
     ids: Mapping[ResourceKey, int],
 ) -> Iterator[NameTaken]:
@@ -77,9 +82,11 @@ def _names_taken(
         for key, found in located.items()
         if isinstance(found, Renamed)
     }
-    for key in sorted(stated, key=resource_order):
+    renames = set(documents.renames())
+    for key in sorted((k for k, _ in documents.resources()), key=resource_order):
         if key not in ids and (holder := holders.get(key)) is not None:
-            yield NameTaken(key, holder, ids[holder])
+            outside = StatedRename(holder, key) not in renames
+            yield NameTaken(key, holder, ids[holder], outside)
 
 
 @dataclass(frozen=True)
@@ -150,7 +157,7 @@ def lives(state: State, documents: Documents, seen: Seen, snapshot: Snapshot) ->
     waiting = {g.key for g in held if g.needs is not None}
     by_key: dict[ResourceKey, Life] = {}
     compared: dict[ResourceKey, Life] = {}
-    refused: list[Refusal | NameTaken] = [*_names_taken(stated, located, state.ids)]
+    refused: list[Refusal | NameTaken] = [*_names_taken(documents, located, state.ids)]
     for key in sorted(keys, key=resource_order):
         facts = facts_of(
             key,

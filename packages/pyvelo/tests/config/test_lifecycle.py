@@ -325,7 +325,7 @@ async def test_after_any_verified_step_each_resource_is_built_recorded_or_to_cre
     _ = await run(fake, DOCS, tmp_path, limit=k)
     store = FolderStore(tmp_path, DOCS.target.name)
     found_snapshot = await run_module.reader(
-        fake.client(), DOCS, store, release=RELEASE
+        fake.client(), DOCS, store, release=RELEASE, renaming={}
     )()
     seen = read_snapshot(found_snapshot)
     state = store.load()

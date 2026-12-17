@@ -145,3 +145,19 @@ async def test_an_adopted_rename_converges_with_a_write_that_names_the_object(
     after = ids_of(state)
     assert (GROUP in after, after[GROUP_X]) == (False, made)
     assert await converged(fake, docs, state)
+
+
+async def test_a_new_resource_under_a_name_the_files_rename_away_is_refused(
+    tmp_path: Path,
+) -> None:
+    fake, _ = await group_applied(tmp_path)
+    docs = with_group(GROUP_ONLY, GROUP_X.name, GROUP.name)
+    new = with_group(GROUP_ONLY, GROUP.name, None).address_groups
+    again = replace(docs, address_groups={**docs.address_groups, **new})
+    sent = writes(fake)
+    report = await run(fake, again, tmp_path)
+    assert report.refused == (
+        "refused: AddressGroup ut1-dc-servers: exists in the VCO but was not created"
+        " from these files; importing it is not supported yet"
+    )
+    assert writes(fake) == sent

@@ -31,10 +31,8 @@ from pyvelo.config.execute_record import (
 )
 from pyvelo.config.execute_write import ModuleWrite, build_write, module_of
 from pyvelo.config.flatten import flatten, under
-from pyvelo.config.identity import followed
 from pyvelo.config.observe import ObserveError
 from pyvelo.config.read import Seen, observed_flat, read_snapshot
-from pyvelo.config.renames import rekeyed
 from pyvelo.config.snapshot import Snapshot
 from pyvelo.config.state import Building, Sending, StateStore
 from pyvelo.config.steps import Call, Step, Write, render_step
@@ -108,18 +106,13 @@ class _Run:
 
     async def _read(self, *, sent: bool) -> Snapshot:
         try:
-            found = await self.context.reread()
+            return await self.context.reread()
         except _FAILED as error:
             if sent:
                 raise _Stopped(
                     f"the step was sent, but the re-read after it failed: {error}"
                 ) from error
             raise _Stopped(f"the re-read failed: {error}; nothing sent") from error
-        moved = {pending.old: new for new, pending in self.context.renaming.items()}
-        if not moved:
-            return found
-        lines = {k: n for k, n in self.store.id_lines().items() if n is not None}
-        return followed(found, rekeyed(lines, moved))
 
     async def _reread(self, *, sent: bool) -> None:
         self.context.snapshot = await self._read(sent=sent)

@@ -41,12 +41,16 @@ def wire_named(snapshot: Snapshot, key: ResourceKey) -> Wire:
         raise _missing(key) from error
 
 
+def as_group_row(wire: Wire, key: ResourceKey) -> dict[str, Json]:
+    """*wire*, read for *key*, as an address group's row."""
+    if not is_dict(wire):
+        raise OperationError(f"{key.label} is not an address group")
+    return wire
+
+
 def group_row(snapshot: Snapshot, key: ResourceKey) -> dict[str, Json]:
     """The address group *key*'s row."""
-    row = wire_named(snapshot, key)
-    if not is_dict(row):
-        raise OperationError(f"{key.label} is not an address group")
-    return row
+    return as_group_row(wire_named(snapshot, key), key)
 
 
 def _data_rows(data: Json) -> list[dict[str, Json]]:

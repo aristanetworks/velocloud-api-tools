@@ -10,7 +10,11 @@ from pyvelo.client.schemas.configuration import (
 )
 from pyvelo.client.schemas.edge import EdgeAttributesUpdate, UpdateEdgeAttributes
 from pyvelo.client.schemas.enterprise import UpdateObjectGroup
-from pyvelo.config.bindings.calls.ids import OperationError, group_entries
+from pyvelo.config.bindings.calls.ids import (
+    OperationError,
+    as_group_row,
+    group_entries,
+)
 from pyvelo.config.identity import Wire, wire_by_id
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.operations.rename import (
@@ -66,14 +70,13 @@ async def send_rename(
                 )
             )
         case RenameAddressGroup():
-            if not isinstance(wire, dict):
-                raise OperationError(f"{op.resource.label} is not an address group")
+            row = as_group_row(wire, op.resource)
             _ = await client.update_object_group(
                 UpdateObjectGroup(
                     id_=number,
                     enterprise_id=enterprise,
                     name=name,
-                    data=group_entries(wire),
+                    data=group_entries(row),
                 )
             )
         case _:

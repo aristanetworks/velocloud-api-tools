@@ -48,7 +48,9 @@ LEASE_8: Final = with_profile(U1, with_guest_lease(U1.profiles["ut1-spoke"], 8))
 
 
 async def record_all(fake: FakeVco, docs: Documents, store: StateStore) -> None:
-    found = await run_module.reader(fake.client(), docs, store, release=RELEASE)()
+    found = await run_module.reader(
+        fake.client(), docs, store, release=RELEASE, renaming={}
+    )()
     for key, observation in read_snapshot(found).items():
         store.set_id(key, ids_by_name(key.kind, found)[key.name])
         store.write_resource(key, observed_flat(observation))
@@ -56,7 +58,7 @@ async def record_all(fake: FakeVco, docs: Documents, store: StateStore) -> None:
 
 async def context_for(fake: FakeVco, docs: Documents, store: StateStore) -> Context:
     client = fake.client()
-    reread = run_module.reader(client, docs, store, release=RELEASE)
+    reread = run_module.reader(client, docs, store, release=RELEASE, renaming={})
     found = await reread()
     seen = read_snapshot(found)
     state = store.load()

@@ -5,7 +5,14 @@ from dataclasses import dataclass, replace
 
 from pyvelo.config.model import RESOURCES, ResourceKey
 from pyvelo.config.ownership import Kind
-from pyvelo.config.snapshot import EdgeWire, ProfileWire, Snapshot, vco_id, vco_name
+from pyvelo.config.snapshot import (
+    EdgeWire,
+    ProfileWire,
+    Snapshot,
+    names_by_logical_id,
+    vco_id,
+    vco_name,
+)
 from pyvelo.core.json import Json
 
 
@@ -60,19 +67,18 @@ def wire_of(snapshot: Snapshot, key: ResourceKey) -> Wire:
     return wires_of(key.kind, snapshot)[key.name]
 
 
-def record_of(wire: Wire) -> Mapping[str, Json]:
-    """The record of a profile or edge, or an address group's object row."""
+def _record_of(wire: Wire) -> Mapping[str, Json]:
     return wire if isinstance(wire, dict) else wire.record
 
 
 def wire_by_id(kind: Kind, snapshot: Snapshot, number: int) -> Wire | None:
     """The wire *snapshot* holds of *kind* with VCO ID *number*, or None."""
     wires = wires_of(kind, snapshot).values()
-    return next((w for w in wires if vco_id(record_of(w)) == number), None)
+    return next((w for w in wires if vco_id(_record_of(w)) == number), None)
 
 
 def _rows(kind: Kind, snapshot: Snapshot) -> Mapping[str, Mapping[str, Json]]:
-    return {name: record_of(wire) for name, wire in wires_of(kind, snapshot).items()}
+    return {name: _record_of(wire) for name, wire in wires_of(kind, snapshot).items()}
 
 
 def ids_by_name(kind: Kind, snapshot: Snapshot) -> dict[str, int]:
@@ -140,17 +146,17 @@ def _recorded_names(
 def _filed[W: Wire](
     wires: Mapping[str, W], recorded: Mapping[int, str]
 ) -> dict[str, W]:
-    return {recorded.get(vco_id(record_of(w)), name): w for name, w in wires.items()}
+    return {recorded.get(vco_id(_record_of(w)), name): w for name, w in wires.items()}
 
 
 def _named_by_logical_id(
     names: Mapping[str, str], wires: Iterable[Wire], recorded: Mapping[int, str]
 ) -> dict[str, str]:
-    moved = {
-        str(row["logicalId"]): recorded[number]
-        for row in map(record_of, wires)
+    moved = names_by_logical_id(
+        {**row, "name": recorded[number]}
+        for row in map(_record_of, wires)
         if (number := vco_id(row)) in recorded
-    }
+    )
     return {**names, **moved}
 
 

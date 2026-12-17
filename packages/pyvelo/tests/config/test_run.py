@@ -336,7 +336,9 @@ async def test_a_guarded_abandoned_create_is_reported_and_not_deleted(
 
 
 async def hub_module(fake: FakeVco, store: FolderStore, module: str) -> int:
-    found = await run_module.reader(fake.client(), DOCS, store, release=RELEASE)()
+    found = await run_module.reader(
+        fake.client(), DOCS, store, release=RELEASE, renaming={}
+    )()
     number = found.profiles["ut1-hub"].modules[module]["id"]
     assert isinstance(number, int)
     return number

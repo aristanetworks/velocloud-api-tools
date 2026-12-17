@@ -8,6 +8,7 @@ from pyvelo.config.model import ResourceKey
 from pyvelo.config.read import read_snapshot
 from pyvelo.config.referrers import foreign_references
 from pyvelo.config.snapshot import Snapshot, vco_id, vco_name
+from schedule_documents import DOCS
 
 SPOKE: Final = ResourceKey("Profile", "ut1-spoke")
 SPOKE_ID: Final = 11871
@@ -112,8 +113,10 @@ def test_a_renamed_object_is_read_and_referred_to_once() -> None:
     after = followed(spoke_renamed_to(RENAMED), {SPOKE: SPOKE_ID})
     renamed_key = ResourceKey("Profile", RENAMED)
     assert renamed_key not in read_snapshot(after)
-    managed = set(read_snapshot(after))
-    assert renamed_key not in foreign_references(after, managed)
+    stated = {key for key, _ in DOCS.resources()}
+    foreign = foreign_references(after, stated | {SPOKE})
+    assert all(renamed_key not in refs for refs in foreign.values())
+    assert renamed_key not in foreign
 
 
 def test_a_resource_neither_recorded_nor_found_is_none() -> None:
